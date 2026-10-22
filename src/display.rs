@@ -169,9 +169,16 @@ pub(crate) fn run_loop<D: Shown>(
 ) -> Result<(), D::Error> {
     let frame = (fps > 0).then(|| Duration::from_secs_f64(1.0 / fps as f64));
     let mut next = Instant::now();
+    // Once the handler has asked to stop, deliver nothing more: some platforms (macOS) keep delivering queued
+    // events for a while before the loop actually exits, and a callback must not run after returning `false`.
+    let mut stopping = false;
     let mut outcome: Result<(), D::Error> = Ok(());
     let mut panicked: Option<Box<dyn std::any::Any + Send>> = None;
     let mut callback = |event: Event<()>, elwt: &EventLoopWindowTarget<()>| {
+        if stopping {
+            elwt.exit();
+            return;
+        }
         let mut stop = false;
         match event {
             Event::WindowEvent { window_id, event } if window_id == d.window_id() => match event {
@@ -180,6 +187,16 @@ pub(crate) fn run_loop<D: Shown>(
                         if let Err(e) = d.present() {
                             outcome = Err(e);
                             stop = true;
+                        } else if let Some(f) = frame {
+                            // Pace by sleeping the rest of the frame. (A timer-based wait is avoided on
+                            // purpose: timers may not fire while the OS is tracking the window.)
+                            next += f;
+                            let now = Instant::now();
+                            if next > now {
+                                std::thread::sleep(next - now);
+                            } else {
+                                next = now; // running behind: do not try to catch up
+                            }
                         }
                     }
                     Ok(false) => stop = true,
@@ -206,23 +223,16 @@ pub(crate) fn run_loop<D: Shown>(
                     }
                 }
             },
-            Event::AboutToWait => match frame {
-                Some(f) => {
-                    let now = Instant::now();
-                    if now >= next {
-                        next = now + f;
-                        d.request_redraw();
-                    }
-                    elwt.set_control_flow(ControlFlow::WaitUntil(next));
-                }
-                None => {
-                    elwt.set_control_flow(ControlFlow::Poll);
-                    d.request_redraw();
-                }
-            },
+            Event::AboutToWait => {
+                // Always poll. On macOS the OS runs its own loop while a window edge or title bar is held;
+                // it keeps calling a polling handler, but timer-based waits (`WaitUntil`) may not fire.
+                elwt.set_control_flow(ControlFlow::Poll);
+                d.request_redraw();
+            }
             _ => {}
         }
         if stop {
+            stopping = true;
             elwt.exit();
         }
     };
@@ -266,6 +276,7 @@ pub struct Display {
 
 impl Drop for Display {
     fn drop(&mut self) {
+        self.st.window.set_visible(false); // vanish at once, even if releasing the rest takes a moment
         if let Some(el) = self.event_loop.take() {
             park_event_loop(el);
         }

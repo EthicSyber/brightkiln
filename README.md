@@ -29,6 +29,10 @@ def on_event(e):                      # optional; return False to stop (default:
 win.run(on_frame, on_event, fps=0)     # gpu.Window: fps=0 follows vsync.  bk.display.run(...): default 60
 ```
 
+The demos show both styles side by side: `python3 python/bounce.py` and `python3 python/bounce_gpu.py` use the callback loop;
+add `--poll` for the polling loop, `--fps N` to set the callback loop's frame rate, and `--log-stalls` to print any pause between frames longer than 100 ms (on macOS, hold
+the window by its edge or title bar and watch: the callback loop keeps going, the polling loop stalls).
+
 An exception in a callback stops the loop and is re-raised from `run()`. `win.set_size((w, h))` asks for a resize. From
 C: `bk_gpu_window_run` / `bk_display_run` take function pointers and a user-data pointer (`tests/c/run_smoke.c`).
 
@@ -108,7 +112,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | C ABI | real C program built against the generated header | `tests/c/abi_smoke.c` |
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
 | GPU vs software | the headless wgpu renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
-| Callback main loop | frames keep coming and a resize requested mid-run is reported; pacing; pixels on the real screen are correct after resizing a running window; callback exceptions propagate; polling still works afterwards; C function-pointer API for both windows | `tests/gpu_window.rs`, `python/tests/test_run.py`, `tests/c/run_smoke.c` |
+| Callback main loop | frames keep coming and a resize requested mid-run is reported; pacing; pixels on the real screen are correct after resizing a running window; callback exceptions propagate; polling still works afterwards; C function-pointer API for both windows | `tests/gpu_window.rs`, `python/tests/test_run.py`, `python/tests/test_demos.py`, `tests/c/run_smoke.c` |
 | GPU text | `Font.draw` / `Canvas::draw_text` place every glyph exactly where the software renderer does, across sizes, scripts, clipping, extreme positions, bad sizes and a glyph atlas that overflows and resets | `tests/gpu_golden.rs`, `python/tests/test_gpu.py` |
 | Python GPU API | the same `bk.draw` calls give identical pixels on a `Surface` and a `gpu.Canvas`; images, errors, lifetimes; a window driven from Python shows correct screen pixels; a C smoke test of the `bk_gpu_*` ABI | `python/tests/test_gpu.py`, `test_gpu_window.py`, `tests/c/gpu_smoke.c` |
 | GPU window | window opens, presents and reopens (smoke test); the captured X screen matches the software renderer at 1:1, 2x, downscaled and odd sizes | `tests/gpu_window.rs`, `python/tests/test_gpu_screen.py` |
@@ -143,6 +147,8 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
   kerning, subpixel positioning or complex shaping yet.
   The window path is still software. Large software alpha blits cost about 1 ns/pixel on an M4.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
+- The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
+  paces frames by sleeping after each one.
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
   loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).

@@ -16,7 +16,7 @@ import pytest
 
 import brightkiln as bk
 from brightkiln import gpu
-from screen_helpers import H, W, compare, expected, grab, scene, window_origin
+from screen_helpers import H, W, compare, expected, grab, request_close, scene, window_origin
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("DISPLAY") or not shutil.which("xdotool"),
@@ -147,8 +147,7 @@ def test_input_events_reach_on_event_and_returning_false_stops_the_loop(kind):
 
         def on_frame(t):
             frames[0] += 1
-            if frames[0] == 3 and not sent[0]:
-                sent[0] = True
+            if frames[0] % 25 == 3:  # resend now and then: a single synthetic press can be lost on a busy X server
                 subprocess.Popen(["sh", "-c", f"xdotool windowfocus --sync {wid}; xdotool mousemove --window {wid} 100 50; xdotool key space"])
             return frames[0] < 600  # safety net if the key never arrives
 
@@ -216,3 +215,46 @@ def test_the_screen_is_correct_after_resizing_a_window_that_is_running(size):
     # Opaque shapes are identical; only the translucent circle (~10% of the scene) may differ by rounding.
     assert worst <= 2, f"largest channel difference {worst}"
     assert fraction <= 0.12, f"{100 * fraction:.1f}% of pixels differ"
+
+
+@pytest.mark.parametrize("kind", ["software", "gpu"])
+def test_a_close_request_from_the_window_ends_the_loop(kind):
+    """What the window's close button does: the window system asks the window to close, which arrives as a
+    QUIT event. With no `on_event` it ends the loop; with an `on_event`, returning False does."""
+    if kind == "gpu" and not gpu.HAS_WINDOW:
+        pytest.skip("libbrightkiln has no GPU window support")
+    pytest.importorskip("Xlib")
+    caption = "bk-run-close"
+    try:
+        if kind == "software":
+            bk.display.set_mode((160, 120), caption)
+            win = bk.display
+        else:
+            win = gpu.Window((160, 120), caption)
+    except (RuntimeError, bk.BrightkilnError) as e:
+        _cannot_open(e)
+    try:
+        wid, _, _ = window_origin_when_ready(win, caption, kind)
+
+        def ask_to_close_at_frame_3(counter):
+            def on_frame(t):
+                counter[0] += 1
+                if counter[0] == 3:
+                    request_close(wid)
+                return counter[0] < 600  # safety net: the close request must arrive long before this
+            return on_frame
+
+        frames = [0]
+        win.run(ask_to_close_at_frame_3(frames), fps=60)  # no on_event: QUIT stops the loop by default
+        assert frames[0] < 600, "a close request must end the loop when there is no on_event"
+
+        seen, frames = [], [0]
+
+        def on_event(e):
+            seen.append(e.type)
+            return e.type != bk.QUIT
+
+        win.run(ask_to_close_at_frame_3(frames), on_event, fps=60)
+        assert bk.QUIT in seen and frames[0] < 600, (seen, frames)
+    finally:
+        bk.display.quit() if kind == "software" else win.close()

@@ -12,6 +12,7 @@ import pytest
 
 import brightkiln as bk
 from brightkiln import gpu
+from screen_helpers import space_press_events
 
 Xlib = pytest.importorskip("Xlib")
 from Xlib import X, display as xdisplay
@@ -117,10 +118,7 @@ def test_keyboard_and_mouse_events_arrive():
     with open_window((200, 100), caption) as win:
         pump(win, 0.8, lambda c: c.clear((10, 20, 30)))
         wid, _, _ = window_origin(caption)
-        subprocess.run(["xdotool", "windowfocus", "--sync", wid])
-        subprocess.run(["xdotool", "mousemove", "--window", wid, "100", "50"])
-        subprocess.run(["xdotool", "key", "space"])
-        events = pump(win, 1.5)
+        events = space_press_events(wid, lambda seconds: pump(win, seconds))
     assert any(e.type == bk.MOUSEMOTION and e.pos == (100, 50) for e in events), events
     assert any(e.type == bk.KEYDOWN and e.key == bk.K_SPACE for e in events), events
 

@@ -65,16 +65,29 @@ fn main() {
     assert!(resized, "the loop must report a resize requested while it runs");
     assert!(after_resize >= 15, "frames must keep coming after the resize (got {after_resize})");
 
-    // 3. Frame pacing: about 20 frames in a second.
-    let (start, mut paced) = (Instant::now(), 0);
+    // 3. Frame pacing: about 20 frames in a second. Frames are counted up to the moment the handler first asks to
+    //    stop; after that no callback may run at all (some platforms keep delivering queued events for a while).
+    let (start, mut paced, mut stopped, mut calls_after_stop) = (Instant::now(), 0, false, 0);
     d.run(20, |_, step| {
+        if stopped {
+            calls_after_stop += 1;
+            return false;
+        }
         if let RunEvent::Frame = step {
             paced += 1;
         }
-        start.elapsed() < Duration::from_millis(1000)
+        if start.elapsed() >= Duration::from_millis(1000) {
+            stopped = true;
+            return false;
+        }
+        true
     })
     .expect("paced run");
-    assert!((8..=32).contains(&paced), "20 fps should give roughly 20 frames in a second, got {paced}");
+    assert!(
+        (8..=32).contains(&paced),
+        "20 fps should give roughly 20 frames in a second, got {paced} before the stop request"
+    );
+    assert_eq!(calls_after_stop, 0, "the handler was called {calls_after_stop} more times after it returned false");
 
     // 4. A panic in the handler propagates, and the loop can be used again afterwards.
     std::panic::set_hook(Box::new(|_| {}));

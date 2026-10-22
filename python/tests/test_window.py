@@ -2,6 +2,7 @@
 import os, shutil, subprocess, time
 import pytest
 import brightkiln as bk
+from screen_helpers import space_press_events
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DISPLAY") or not shutil.which("xdotool"),
                                 reason="needs DISPLAY and xdotool (try xvfb-run)")
@@ -14,14 +15,17 @@ def test_open_draw_flip_and_input():
         bk.display.flip(); bk.event.get(); time.sleep(0.05)
     assert s.get_at((10, 10)) == (255, 0, 0, 255)
     wid = subprocess.check_output(["xdotool", "search", "--name", "^kilntest$"]).split()[0].decode()
-    subprocess.run(["xdotool", "windowfocus", "--sync", wid])
-    subprocess.run(["xdotool", "mousemove", "--window", wid, "100", "50"])
-    subprocess.run(["xdotool", "key", "space"])
-    got, t0 = [], time.time()
-    while time.time() - t0 < 3 and not any(e.type == bk.KEYDOWN for e in got):
-        got += bk.event.get(); time.sleep(0.02)
-    assert any(e.type == bk.MOUSEMOTION and e.pos == (100, 50) for e in got)
-    assert any(e.type == bk.KEYDOWN and e.key == bk.K_SPACE for e in got)
+
+    def collect(seconds):
+        out, end = [], time.time() + seconds
+        while time.time() < end:
+            out += bk.event.get()
+            time.sleep(0.02)
+        return out
+
+    got = space_press_events(wid, collect)
+    assert any(e.type == bk.MOUSEMOTION and e.pos == (100, 50) for e in got), got
+    assert any(e.type == bk.KEYDOWN and e.key == bk.K_SPACE for e in got), got
     bk.display.quit()
 
 

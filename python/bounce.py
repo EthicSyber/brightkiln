@@ -1,27 +1,47 @@
-"""Interactive demo: bouncing ball, arrow keys nudge it, click to teleport, Esc/close quits."""
-import sys, os
-sys.path.insert(0, os.path.dirname(__file__))
-import brightkiln as bk
+"""Bouncing ball on the software window.
 
-screen = bk.display.set_mode((640, 480), "brightkiln bounce")
-clock = bk.Clock()
-x, y, vx, vy, r = 320.0, 240.0, 180.0, 140.0, 24
-running = True
-while running:
-    dt = clock.tick(60) / 1000
-    for e in bk.event.get():
-        if e.type == bk.QUIT or (e.type == bk.KEYDOWN and e.key == bk.K_ESCAPE):
-            running = False
-        elif e.type == bk.KEYDOWN:
-            vx += {bk.K_LEFT: -80, bk.K_RIGHT: 80}.get(e.key, 0)
-            vy += {bk.K_UP: -80, bk.K_DOWN: 80}.get(e.key, 0)
-        elif e.type == bk.MOUSEBUTTONDOWN:
-            x, y = e.pos
-    x += vx * dt; y += vy * dt
-    if x < r or x > 640 - r: vx = -vx; x = min(max(x, r), 640 - r)
-    if y < r or y > 480 - r: vy = -vy; y = min(max(y, r), 480 - r)
-    screen.fill((16, 18, 28))
-    bk.draw.circle(screen, (240, 170, 60), (int(x), int(y)), r)
-    bk.draw.line(screen, (90, 90, 120), (0, 479), (639, 479))
-    bk.display.flip()
-bk.display.quit()
+    python3 python/bounce.py            # callback loop: keeps drawing while you hold or drag the window (macOS)
+    python3 python/bounce.py --poll     # the polling loop, for comparison: freezes on macOS while you hold the window
+
+Arrow keys nudge the ball, a click teleports it, Esc quits. See demo_common.py for `--frames` and `--log-stalls`.
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import brightkiln as bk
+import demo_common as demo
+
+
+def main():
+    opts = demo.Options(sys.argv[1:])
+    font = bk.Font(demo.FONT_PATH)
+    bk.display.set_mode((demo.W, demo.H), "brightkiln bounce")
+    ball, stats = demo.Ball(), demo.Stats(opts.log_stalls)
+
+    def frame(surface):
+        ball.step(stats.tick())
+        ball.draw(surface, time.perf_counter())
+        font.draw(surface, stats.label(), (12, 10), 22, (255, 255, 255))
+        return opts.frames is None or stats.frames < opts.frames
+
+    print("loop:", "polling" if opts.poll else "callbacks (run)", flush=True)
+    if opts.poll:
+        clock, running = bk.Clock(), True
+        while running:
+            for e in bk.event.get():
+                running = demo.handle(e, ball, stats) and running
+            running = frame(bk.display.get_surface()) and running
+            bk.display.flip()
+            clock.tick(60)
+    else:
+        bk.display.run(frame, lambda e: demo.handle(e, ball, stats), fps=60 if opts.fps is None else opts.fps)
+    print("main loop finished", flush=True)
+    bk.display.quit()
+    print("window closed", flush=True)
+    print(stats.summary())
+
+
+if __name__ == "__main__":
+    main()

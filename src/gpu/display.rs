@@ -57,6 +57,7 @@ pub struct GpuDisplay {
 
 impl Drop for GpuDisplay {
     fn drop(&mut self) {
+        self.window.set_visible(false); // vanish at once, even if releasing the GPU objects takes a moment
         if let Some(el) = self.event_loop.take() {
             park_event_loop(el);
         }
