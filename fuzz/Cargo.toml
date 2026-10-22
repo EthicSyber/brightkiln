@@ -1,0 +1,32 @@
+[package]
+name = "brightkiln-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+brightkiln = { path = "..", default-features = false }
+
+[[bin]]
+name = "decode_image"
+path = "fuzz_targets/decode_image.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "load_font"
+path = "fuzz_targets/load_font.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "draw_ops"
+path = "fuzz_targets/draw_ops.rs"
+test = false
+doc = false
+
+[workspace]

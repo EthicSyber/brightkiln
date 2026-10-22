@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4236cbf6bef62b7527b3ec15bf0402ebd9d749eba2509870bdcd25c86f52bb5d # shrinks to ops = [RectOutline(0, 58556316, 2008608247, 2088927332, 1, 0)]

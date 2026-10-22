@@ -1,0 +1,486 @@
+#![forbid(unsafe_code)]
+//! Safe software surface: RGBA8, row-major, origin top-left.
+//! Every drawing call accepts arbitrary i32 coordinates; clipping is done in i64/f64
+//! so extreme values can neither overflow nor cause long loops.
+
+/// Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
+pub const BK_MAX_PIXELS: u64 = 1 << 28;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Color {
+    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+    /// 0xRRGGBBAA
+    pub fn from_u32(v: u32) -> Self {
+        Self::new((v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+    pub fn to_u32(self) -> u32 {
+        ((self.r as u32) << 24) | ((self.g as u32) << 16) | ((self.b as u32) << 8) | self.a as u32
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Surface {
+    w: u32,
+    h: u32,
+    px: Vec<u8>,
+}
+
+impl Surface {
+    /// Allocate a transparent surface, or `None` if the size is zero-overflowing/too large.
+    pub fn try_new(w: u32, h: u32) -> Option<Self> {
+        let n = (w as u64).checked_mul(h as u64)?;
+        if n > BK_MAX_PIXELS {
+            return None;
+        }
+        Some(Self { w, h, px: vec![0; n as usize * 4] })
+    }
+
+    /// Panicking convenience for tests/examples; prefer `try_new` at API boundaries.
+    pub fn new(w: u32, h: u32) -> Self {
+        Self::try_new(w, h).expect("surface too large")
+    }
+
+    pub fn from_rgba(w: u32, h: u32, data: Vec<u8>) -> Option<Self> {
+        let n = (w as u64).checked_mul(h as u64)?;
+        if n > BK_MAX_PIXELS || data.len() as u64 != n * 4 {
+            return None;
+        }
+        Some(Self { w, h, px: data })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.w
+    }
+    pub fn height(&self) -> u32 {
+        self.h
+    }
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.px
+    }
+
+    fn idx(&self, x: i64, y: i64) -> Option<usize> {
+        if x < 0 || y < 0 || x >= self.w as i64 || y >= self.h as i64 {
+            None
+        } else {
+            Some((y as usize * self.w as usize + x as usize) * 4)
+        }
+    }
+
+    pub fn get(&self, x: i32, y: i32) -> Option<Color> {
+        self.idx(x as i64, y as i64).map(|i| Color::new(self.px[i], self.px[i + 1], self.px[i + 2], self.px[i + 3]))
+    }
+
+    pub fn fill(&mut self, c: Color) {
+        for p in self.px.chunks_exact_mut(4) {
+            p.copy_from_slice(&[c.r, c.g, c.b, c.a]);
+        }
+    }
+
+    /// Alpha-blended write; out of bounds is a silent no-op.
+    pub fn set(&mut self, x: i32, y: i32, c: Color) {
+        self.set_i64(x as i64, y as i64, c);
+    }
+
+    fn set_i64(&mut self, x: i64, y: i64, c: Color) {
+        if let Some(i) = self.idx(x, y) {
+            let out = if c.a == 255 {
+                c
+            } else if c.a == 0 {
+                return;
+            } else {
+                blend(c, Color::new(self.px[i], self.px[i + 1], self.px[i + 2], self.px[i + 3]))
+            };
+            self.px[i..i + 4].copy_from_slice(&[out.r, out.g, out.b, out.a]);
+        }
+    }
+
+    /// Fill the span [x0, x1) on row y, clipped.
+    fn hspan(&mut self, y: i64, x0: i64, x1: i64, c: Color) {
+        if y < 0 || y >= self.h as i64 {
+            return;
+        }
+        let (x0, x1) = (x0.max(0), x1.min(self.w as i64));
+        if x0 >= x1 {
+            return;
+        }
+        if c.a == 255 {
+            // fast path: opaque spans are a straight memory fill
+            let start = (y as usize * self.w as usize + x0 as usize) * 4;
+            let end = start + (x1 - x0) as usize * 4;
+            for px in self.px[start..end].chunks_exact_mut(4) {
+                px.copy_from_slice(&[c.r, c.g, c.b, c.a]);
+            }
+        } else {
+            for x in x0..x1 {
+                self.set_i64(x, y, c);
+            }
+        }
+    }
+
+    pub fn rect(&mut self, r: Rect, c: Color) {
+        self.rect64(r.x as i64, r.y as i64, r.w.max(0) as i64, r.h.max(0) as i64, c);
+    }
+
+    fn rect64(&mut self, x: i64, y: i64, w: i64, h: i64, c: Color) {
+        for row in y.max(0)..(y + h).min(self.h as i64) {
+            self.hspan(row, x, x + w, c);
+        }
+    }
+
+    /// Rectangle outline drawn inward with the given thickness.
+    pub fn rect_outline(&mut self, r: Rect, thickness: i32, c: Color) {
+        if r.w <= 0 || r.h <= 0 || thickness <= 0 {
+            return;
+        }
+        let (x, y, w, h) = (r.x as i64, r.y as i64, r.w as i64, r.h as i64);
+        let t = (thickness as i64).min(w / 2 + 1).min(h / 2 + 1).max(1);
+        if w <= 2 * t || h <= 2 * t {
+            return self.rect64(x, y, w, h, c);
+        }
+        self.rect64(x, y, w, t, c);
+        self.rect64(x, y + h - t, w, t, c);
+        self.rect64(x, y + t, t, h - 2 * t, c);
+        self.rect64(x + w - t, y + t, t, h - 2 * t, c);
+    }
+
+    /// Bresenham line; endpoints are clipped to the surface first (Liang-Barsky).
+    pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) {
+        let inside = |x: i32, y: i32| x >= 0 && y >= 0 && (x as i64) < self.w as i64 && (y as i64) < self.h as i64;
+        let (mut ax, mut ay, mut bx, mut by) = (x0 as i64, y0 as i64, x1 as i64, y1 as i64);
+        if !(inside(x0, y0) && inside(x1, y1)) {
+            match clip_line(x0 as f64, y0 as f64, x1 as f64, y1 as f64, self.w as f64 - 1.0, self.h as f64 - 1.0) {
+                Some((a, b, cx, d)) => {
+                    ax = a.round() as i64;
+                    ay = b.round() as i64;
+                    bx = cx.round() as i64;
+                    by = d.round() as i64;
+                }
+                None => return,
+            }
+        }
+        let dx = (bx - ax).abs();
+        let dy = -(by - ay).abs();
+        let sx = if ax < bx { 1 } else { -1 };
+        let sy = if ay < by { 1 } else { -1 };
+        let mut err = dx + dy;
+        let (mut x, mut y) = (ax, ay);
+        loop {
+            self.set_i64(x, y, c);
+            if x == bx && y == by {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+    }
+
+    /// Line with a pixel width, drawn as a filled quad. Width <= 1 falls back to `line`.
+    pub fn line_thick(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, width: f32, c: Color) {
+        if !width.is_finite() || width <= 0.0 {
+            return;
+        }
+        if width <= 1.0 {
+            return self.line(x0, y0, x1, y1, c);
+        }
+        let (fx0, fy0, fx1, fy1) = (x0 as f64, y0 as f64, x1 as f64, y1 as f64);
+        let (dx, dy) = (fx1 - fx0, fy1 - fy0);
+        let len = (dx * dx + dy * dy).sqrt();
+        let half = (width as f64).min(1.0e6) / 2.0;
+        let (nx, ny) = if len == 0.0 { (0.0, half) } else { (-dy / len * half, dx / len * half) };
+        let pts = [(fx0 + nx, fy0 + ny), (fx1 + nx, fy1 + ny), (fx1 - nx, fy1 - ny), (fx0 - nx, fy0 - ny)];
+        self.polygon_f(&pts, c);
+    }
+
+    /// Filled circle, clipped to the visible rows.
+    pub fn circle(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        if r < 0 {
+            return;
+        }
+        let (cx, cy, r) = (cx as i64, cy as i64, r as i64);
+        for y in (cy - r).max(0)..=(cy + r).min(self.h as i64 - 1) {
+            let dy = y - cy;
+            let dx = isqrt((r * r - dy * dy) as u64) as i64;
+            self.hspan(y, cx - dx, cx + dx + 1, c);
+        }
+    }
+
+    /// One-pixel-wide circle outline (pixels whose centre lies within 0.5 of radius r).
+    pub fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        if r < 0 {
+            return;
+        }
+        let (cx, cy, r) = (cx as i64, cy as i64, r as i64);
+        let outer = r * r + r; // d2 <= r^2 + r
+        let inner = r * r - r + 1; // d2 >= r^2 - r + 1
+        for y in (cy - r).max(0)..=(cy + r).min(self.h as i64 - 1) {
+            let dy = y - cy;
+            let xo = isqrt((outer - dy * dy).max(0) as u64) as i64;
+            let rem = inner - dy * dy;
+            if rem <= 0 {
+                self.hspan(y, cx - xo, cx + xo + 1, c);
+            } else {
+                let mut xi = isqrt(rem as u64) as i64;
+                if xi * xi < rem {
+                    xi += 1;
+                }
+                if xi <= xo {
+                    self.hspan(y, cx - xo, cx - xi + 1, c);
+                    self.hspan(y, cx + xi, cx + xo + 1, c);
+                }
+            }
+        }
+    }
+
+    /// Even-odd filled polygon from integer vertices.
+    pub fn polygon(&mut self, pts: &[(i32, i32)], c: Color) {
+        let f: Vec<(f64, f64)> = pts.iter().map(|&(x, y)| (x as f64, y as f64)).collect();
+        self.polygon_f(&f, c);
+    }
+
+    fn polygon_f(&mut self, pts: &[(f64, f64)], c: Color) {
+        if pts.len() < 3 {
+            return;
+        }
+        let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        let y_start = (min_y.floor().max(0.0)) as i64;
+        let y_end = (max_y.ceil().min(self.h as f64 - 1.0)) as i64;
+        let mut xs: Vec<f64> = Vec::with_capacity(pts.len());
+        for y in y_start..=y_end {
+            let sy = y as f64 + 0.5; // sample at pixel centre
+            xs.clear();
+            for i in 0..pts.len() {
+                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                if (a.1 <= sy && b.1 > sy) || (b.1 <= sy && a.1 > sy) {
+                    xs.push(a.0 + (sy - a.1) / (b.1 - a.1) * (b.0 - a.0));
+                }
+            }
+            xs.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+            for pair in xs.chunks_exact(2) {
+                let x0 = (pair[0] - 0.5).ceil().max(-1.0e9) as i64;
+                let x1 = (pair[1] - 0.5).ceil().min(1.0e9) as i64;
+                self.hspan(y, x0, x1, c);
+            }
+        }
+    }
+
+    /// Copy `src` onto self at (dx, dy), alpha-blended, clipped. Works row by row:
+    /// opaque source pixels are copied, fully transparent ones skipped, the rest blended.
+    pub fn blit(&mut self, src: &Surface, dx: i32, dy: i32) {
+        let (dx, dy) = (dx as i64, dy as i64);
+        let sx0 = (-dx).max(0);
+        let sx1 = (self.w as i64 - dx).min(src.w as i64);
+        let sy0 = (-dy).max(0);
+        let sy1 = (self.h as i64 - dy).min(src.h as i64);
+        if sx0 >= sx1 || sy0 >= sy1 {
+            return;
+        }
+        let n = (sx1 - sx0) as usize * 4;
+        for sy in sy0..sy1 {
+            let s_start = (sy as usize * src.w as usize + sx0 as usize) * 4;
+            let d_start = ((dy + sy) as usize * self.w as usize + (dx + sx0) as usize) * 4;
+            let s_row = &src.px[s_start..s_start + n];
+            let d_row = &mut self.px[d_start..d_start + n];
+            for (sp, dp) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
+                match sp[3] {
+                    0 => {}
+                    255 => dp.copy_from_slice(sp),
+                    _ => {
+                        let out = blend(Color::new(sp[0], sp[1], sp[2], sp[3]), Color::new(dp[0], dp[1], dp[2], dp[3]));
+                        dp.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Largest per-channel difference and number of differing pixels vs `other`.
+    pub fn diff(&self, other: &Surface) -> Option<(u8, usize)> {
+        if self.w != other.w || self.h != other.h {
+            return None;
+        }
+        let mut max = 0u8;
+        let mut count = 0;
+        for (a, b) in self.px.chunks_exact(4).zip(other.px.chunks_exact(4)) {
+            let d = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+            if d > 0 {
+                count += 1;
+                max = max.max(d);
+            }
+        }
+        Some((max, count))
+    }
+}
+
+/// Exact v / 255 for 0 <= v <= 65025 without a division.
+#[inline(always)]
+fn div255(v: u32) -> u32 {
+    (v + 1 + (v >> 8)) >> 8
+}
+
+#[inline]
+fn blend(s: Color, d: Color) -> Color {
+    let sa = s.a as u32;
+    let inv = 255 - sa;
+    let mix = |a: u8, b: u8| div255(a as u32 * sa + b as u32 * inv) as u8;
+    let oa = (sa + div255(d.a as u32 * inv)).min(255) as u8;
+    Color::new(mix(s.r, d.r), mix(s.g, d.g), mix(s.b, d.b), oa)
+}
+
+fn isqrt(n: u64) -> u64 {
+    let mut r = (n as f64).sqrt() as u64;
+    while r * r > n {
+        r -= 1;
+    }
+    while (r + 1) * (r + 1) <= n {
+        r += 1;
+    }
+    r
+}
+
+/// Liang-Barsky clip of a segment to [0, maxx] x [0, maxy].
+fn clip_line(x0: f64, y0: f64, x1: f64, y1: f64, maxx: f64, maxy: f64) -> Option<(f64, f64, f64, f64)> {
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [(-dx, x0), (dx, maxx - x0), (-dy, y0), (dy, maxy - y0)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > t1 {
+                    return None;
+                }
+                t0 = t0.max(t);
+            } else {
+                if t < t0 {
+                    return None;
+                }
+                t1 = t1.min(t);
+            }
+        }
+    }
+    Some((x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RED: Color = Color::new(255, 0, 0, 255);
+
+    #[test]
+    fn fill_and_clip() {
+        let mut s = Surface::new(4, 4);
+        s.fill(Color::new(1, 2, 3, 255));
+        s.rect(Rect { x: -5, y: -5, w: 7, h: 7 }, Color::new(9, 9, 9, 255));
+        assert_eq!(s.get(0, 0).unwrap().r, 9);
+        assert_eq!(s.get(3, 3).unwrap().r, 1);
+        assert!(s.get(4, 0).is_none());
+    }
+
+    #[test]
+    fn line_endpoints() {
+        let mut s = Surface::new(8, 8);
+        s.line(0, 0, 7, 7, RED);
+        assert_eq!(s.get(0, 0), Some(RED));
+        assert_eq!(s.get(7, 7), Some(RED));
+    }
+
+    #[test]
+    fn alpha_blend() {
+        let mut s = Surface::new(1, 1);
+        s.fill(Color::new(0, 0, 0, 255));
+        s.set(0, 0, Color::new(255, 255, 255, 128));
+        let p = s.get(0, 0).unwrap();
+        assert!(p.r > 120 && p.r < 135);
+    }
+
+    #[test]
+    fn extreme_coordinates_terminate_and_dont_panic() {
+        let mut s = Surface::new(16, 16);
+        s.line(i32::MIN, i32::MIN, i32::MAX, i32::MAX, RED);
+        s.line(i32::MIN, 5, i32::MAX, 5, RED);
+        s.circle(i32::MAX, i32::MIN, i32::MAX, RED);
+        s.circle_outline(0, 0, i32::MAX, RED);
+        s.rect(Rect { x: i32::MIN, y: i32::MIN, w: i32::MAX, h: i32::MAX }, RED);
+        s.rect_outline(Rect { x: i32::MAX - 1, y: 0, w: i32::MAX, h: 5 }, 3, RED);
+        s.line_thick(i32::MIN, 0, i32::MAX, 15, 1.0e9, RED);
+        s.polygon(&[(i32::MIN, i32::MIN), (i32::MAX, 0), (0, i32::MAX)], RED);
+        s.blit(&Surface::new(4, 4), i32::MIN, i32::MAX);
+        assert_eq!(s.as_bytes().len(), 16 * 16 * 4);
+    }
+
+    /// Regression: property tests found i32 overflow in rect_outline (y + h - t).
+    #[test]
+    fn rect_outline_does_not_overflow() {
+        let mut s = Surface::new(8, 8);
+        s.rect_outline(Rect { x: 0, y: i32::MAX - 2, w: i32::MAX, h: i32::MAX }, i32::MAX, RED);
+        s.rect_outline(Rect { x: -3, y: -3, w: i32::MAX, h: i32::MAX }, 2, RED);
+        assert_eq!(s.as_bytes().len(), 8 * 8 * 4);
+    }
+
+    #[test]
+    fn diagonal_line_is_clipped_not_lost() {
+        let mut s = Surface::new(10, 10);
+        s.line(-100, -100, 100, 100, RED);
+        assert_eq!(s.get(5, 5), Some(RED));
+    }
+
+    #[test]
+    fn div255_is_exact() {
+        for v in 0..=65025u32 {
+            assert_eq!(div255(v), v / 255, "v={v}");
+        }
+    }
+
+    #[test]
+    fn size_limits() {
+        assert!(Surface::try_new(u32::MAX, u32::MAX).is_none());
+        assert!(Surface::try_new(1 << 15, 1 << 15).is_none());
+        assert!(Surface::try_new(0, 100).is_some());
+        assert!(Surface::from_rgba(2, 2, vec![0; 15]).is_none());
+    }
+
+    #[test]
+    fn circle_outline_is_hollow() {
+        let mut s = Surface::new(41, 41);
+        s.circle_outline(20, 20, 15, RED);
+        assert_eq!(s.get(20, 20), None.or(Some(Color::new(0, 0, 0, 0))));
+        assert_eq!(s.get(35, 20), Some(RED));
+        assert_eq!(s.get(20, 5), Some(RED));
+    }
+
+    #[test]
+    fn polygon_triangle_fills_inside_only() {
+        let mut s = Surface::new(20, 20);
+        s.polygon(&[(2, 2), (17, 2), (2, 17)], RED);
+        assert_eq!(s.get(4, 4), Some(RED));
+        assert_eq!(s.get(16, 16), Some(Color::new(0, 0, 0, 0)));
+    }
+}

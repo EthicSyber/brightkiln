@@ -1,0 +1,78 @@
+# brightkiln
+
+A Rust graphics and game-engine core, exported over a stable C ABI so it can be used from any
+language, with a Python API on top. It currently provides a software-rendered `Surface`, 2D drawing,
+image loading/saving, TrueType text, a window with keyboard and mouse input, and a test suite built
+to keep all of that honest. A GPU backend, entity/physics layer, 3D, and editor tools are planned.
+
+```
+cargo build --release                      # X11 window support on Linux by default
+cargo build --release --features wayland   # needs rustc >= 1.79
+python3 python/bounce.py                   # interactive demo (arrows, click, Esc)
+```
+
+Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
+
+## Python
+
+```python
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 480), "demo")
+font = bk.Font("DejaVuSans.ttf")
+bk.draw.circle(screen, (240, 170, 60), (320, 240), 40, 3)
+bk.draw.polygon(screen, (80, 200, 140), [(10, 10), (120, 20), (60, 90)])
+font.draw(screen, "hello", (20, 400), 32)
+sprite = bk.image.load("player.png"); screen.blit(sprite, (100, 100))
+bk.display.flip()
+```
+
+## C
+
+`include/brightkiln.h` is generated (`scripts/gen_header.sh`) and checked in CI; see `tests/c/abi_smoke.c`.
+Functions are prefixed `bk_`, types `Bk`. Every function returns `0` or a negative `BK_ERR_*`; handles are
+opaque; nothing unwinds across the ABI.
+
+## Testing
+
+Run everything available locally: `sh scripts/test_all.sh`
+
+| Layer | What | Where |
+|---|---|---|
+| Unit | clipping, blending (`div255` exhaustive), shapes, size limits | `src/*.rs` |
+| Present path | optimised framebuffer-to-window conversion equals the original algorithm for any size/scale | `tests/present.rs` |
+| Golden images | shapes / text / alpha blits vs stored PNGs; diffs saved to `target/golden-failures` | `tests/golden.rs` (`BRIGHTKILN_UPDATE_GOLDEN=1` to regenerate) |
+| Property | no panics on any `i32`; drawing stays inside its bounding box; PNG round-trip | `tests/properties.rs` (proptest) |
+| FFI abuse | null handles, absurd sizes/lengths, bad UTF-8, random call sequences | `tests/ffi.rs` |
+| Decoder robustness | mutated PNG/fonts, decompression-bomb headers | `tests/decode_robust.rs` |
+| C ABI | real C program built against the generated header | `tests/c/abi_smoke.c` |
+| Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
+| Screen pixels | real X-screen readback after `flip()` at 1:1, 2x and downscaled window sizes (Linux/Xvfb) | `python/tests/test_screen.py` |
+| Fuzzing (CI, nightly) | libFuzzer on image decode, font load, draw ops | `fuzz/` |
+| Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
+
+`cargo run --release --no-default-features --example bench` prints software-renderer timings,
+including before/after numbers for the `flip` conversion at 1x, 1.33x and 2x (Retina) window sizes.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this
+project, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional
+terms or conditions.
+
+The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its own permissive license
+(`tests/assets/DejaVu-LICENSE.txt`).
+
+## Known limits
+
+- Software rendering only; the GPU (`wgpu`) backend is next. Large alpha blits cost about 1 ns/pixel on an M4.
+- Pinned `image =0.25.2` / `fontdue =0.9.2` so it builds on older Rust; loosen on a current toolchain.
+- On macOS the window pauses while you drag its edge (the OS blocks the event loop); it redraws on release.
+- Only common keys are mapped; no audio or gamepads yet; text has no kerning or complex shaping.

@@ -1,0 +1,37 @@
+[package]
+name = "brightkiln"
+version = "0.4.1"
+edition = "2021"
+description = "A Rust graphics and game-engine core with a stable C ABI and Python bindings."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["graphics", "game-engine", "2d", "software-renderer", "ffi"]
+categories = ["graphics", "game-engines", "rendering"]
+# Keep private/unpublished until the project is ready; remove this line to allow `cargo publish`.
+publish = false
+
+[features]
+default = ["window"]
+window = ["dep:winit", "dep:softbuffer"]
+# Needs a newer Rust (>=1.79) than some CI images; enable locally for Wayland.
+wayland = ["window", "winit/wayland", "softbuffer/wayland"]
+
+[dependencies]
+image = { version = "=0.25.2", default-features = false, features = ["png", "jpeg"] }
+fontdue = { version = "=0.9.2", default-features = false }
+winit = { version = "=0.29.15", optional = true, default-features = false, features = ["x11", "rwh_06"] }
+softbuffer = { version = "=0.4.6", optional = true, default-features = false, features = ["x11"] }
+
+[lib]
+name = "brightkiln"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+
+[dev-dependencies]
+proptest = { version = "=1.5.0", default-features = false, features = ["std"] }
+
+[profile.dev]
+overflow-checks = true
