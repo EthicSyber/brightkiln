@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 
 def _load():
@@ -206,6 +206,9 @@ class Surface:
     def _polygon(self, flat, n, c):
         _check(_L.bk_draw_polygon(self._handle, flat, n, c))
 
+    def _font_draw(self, font, text, x, y, px, c):
+        _check(_L.bk_font_draw(font._h, self._handle, text, len(text), x, y, px, c))
+
     def get_size(self):
         return (_L.bk_surface_width(self._handle), _L.bk_surface_height(self._handle))
 
@@ -387,8 +390,12 @@ class Font:
         return (w.value, h.value)
 
     def draw(self, surf, text, pos, size, color=(255, 255, 255)):
+        """Draw text on a Surface or a gpu.Canvas; both get the same glyphs at the same pixels."""
+        hook = getattr(surf, "_font_draw", None)
+        if hook is None:
+            raise TypeError("draw target must be a Surface or a gpu.Canvas")
         t, (x, y) = text.encode(), _pt(pos, "pos")
-        _check(_L.bk_font_draw(self._h, surf._handle, t, len(t), x, y, self._px(size), _rgba(color)))
+        hook(self, t, x, y, self._px(size), _rgba(color))
 
     def render(self, text, size, color=(255, 255, 255)):
         """Render `text` onto a new transparent Surface just large enough to hold it."""

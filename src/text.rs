@@ -1,12 +1,30 @@
 #![forbid(unsafe_code)]
 //! TrueType/OpenType text via fontdue, with a per-size glyph cache.
+//!
+//! Layout (where each glyph goes) is done once, by [`Font::layout`], and shared by the software renderer
+//! (`Font::draw`) and the GPU renderer (`Canvas::draw_text`), so both put every glyph at the same pixel.
 
 use crate::surface::{Color, Surface};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_FONT_ID: AtomicU64 = AtomicU64::new(1);
 
 pub struct Font {
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))] // only the GPU glyph atlas reads it
+    id: u64,
     inner: fontdue::Font,
     cache: HashMap<(char, u32), (fontdue::Metrics, Vec<u8>)>,
+}
+
+/// One visible glyph, positioned: its bitmap's top-left pixel and size.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PlacedGlyph {
+    pub ch: char,
+    pub x: i32,
+    pub y: i32,
+    pub width: usize,
+    pub height: usize,
 }
 
 const MAX_PX: f32 = 512.0;
@@ -22,7 +40,13 @@ fn clamp_px(px: f32) -> f32 {
 impl Font {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         let inner = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).map_err(|e| e.to_string())?;
-        Ok(Self { inner, cache: HashMap::new() })
+        Ok(Self { id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed), inner, cache: HashMap::new() })
+    }
+
+    /// Unique per loaded font; lets the GPU glyph atlas tell fonts apart.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    pub(crate) fn id(&self) -> u64 {
+        self.id
     }
 
     fn glyph(&mut self, ch: char, px: f32) -> &(fontdue::Metrics, Vec<u8>) {
@@ -60,39 +84,54 @@ impl Font {
         (max_w.ceil() as i32, (line_h * lines as f32).ceil() as i32)
     }
 
-    /// Draw `text` with its top-left corner at (x, y).
-    pub fn draw(&mut self, dst: &mut Surface, text: &str, x: i32, y: i32, px: f32, color: Color) {
+    /// Where every visible glyph of `text` goes when its top-left corner is at (x, y), plus the pixel
+    /// size actually used (sizes are clamped). Invisible glyphs (spaces) are left out.
+    pub(crate) fn layout(&mut self, text: &str, x: i32, y: i32, px: f32) -> (Vec<PlacedGlyph>, f32) {
         let px = clamp_px(px);
         let (ascent, line_h) = self.line_metrics(px);
         let (mut pen_x, mut baseline) = (x as f32, y as f32 + ascent);
+        let mut out = Vec::new();
         for ch in text.chars() {
             if ch == '\n' {
                 pen_x = x as f32;
                 baseline += line_h;
                 continue;
             }
-            let (m, bitmap) = {
-                let g = self.glyph(ch, px);
-                (g.0, g.1.clone())
-            };
-            let gx = (pen_x + m.xmin as f32).round() as i32;
-            let gy = (baseline - m.height as f32 - m.ymin as f32).round() as i32;
-            if m.width > 0 {
-                for row in 0..m.height {
-                    for col in 0..m.width {
-                        let cov = bitmap[row * m.width + col] as u32;
-                        if cov > 0 {
-                            let a = (cov * color.a as u32 / 255) as u8;
-                            dst.set(
-                                gx.saturating_add(col as i32),
-                                gy.saturating_add(row as i32),
-                                Color::new(color.r, color.g, color.b, a),
-                            );
-                        }
+            let m = self.glyph(ch, px).0;
+            if m.width > 0 && m.height > 0 {
+                out.push(PlacedGlyph {
+                    ch,
+                    x: (pen_x + m.xmin as f32).round() as i32,
+                    y: (baseline - m.height as f32 - m.ymin as f32).round() as i32,
+                    width: m.width,
+                    height: m.height,
+                });
+            }
+            pen_x += m.advance_width;
+        }
+        (out, px)
+    }
+
+    /// Coverage (0-255, row-major, `width * height`) of one glyph at an already-clamped pixel size.
+    pub(crate) fn coverage(&mut self, ch: char, px: f32) -> Vec<u8> {
+        self.glyph(ch, px).1.clone()
+    }
+
+    /// Draw `text` with its top-left corner at (x, y).
+    pub fn draw(&mut self, dst: &mut Surface, text: &str, x: i32, y: i32, px: f32, color: Color) {
+        let (glyphs, px) = self.layout(text, x, y, px);
+        for g in glyphs {
+            let bitmap = self.coverage(g.ch, px);
+            for row in 0..g.height {
+                for col in 0..g.width {
+                    let cov = bitmap[row * g.width + col] as u32;
+                    if cov > 0 {
+                        let a = (cov * color.a as u32 / 255) as u8;
+                        let c = Color::new(color.r, color.g, color.b, a);
+                        dst.set(g.x.saturating_add(col as i32), g.y.saturating_add(row as i32), c);
                     }
                 }
             }
-            pen_x += m.advance_width;
         }
     }
 }
@@ -105,5 +144,22 @@ mod tests {
     fn bad_font_data_is_an_error() {
         assert!(Font::from_bytes(b"").is_err());
         assert!(Font::from_bytes(&[0u8; 64]).is_err());
+    }
+
+    #[test]
+    fn fonts_get_distinct_ids() {
+        let ttf = include_bytes!("../tests/assets/DejaVuSans.ttf");
+        let (a, b) = (Font::from_bytes(ttf).unwrap(), Font::from_bytes(ttf).unwrap());
+        assert_ne!(a.id(), b.id());
+    }
+
+    #[test]
+    fn layout_skips_spaces_and_follows_newlines() {
+        let mut f = Font::from_bytes(include_bytes!("../tests/assets/DejaVuSans.ttf")).unwrap();
+        let (g, px) = f.layout("a b\nc", 5, 7, 20.0);
+        assert_eq!(px, 20.0);
+        assert_eq!(g.iter().map(|g| g.ch).collect::<String>(), "abc"); // the space has no bitmap
+        assert!(g[2].y > g[0].y, "the second line is lower");
+        assert_eq!(f.layout("x", 0, 0, f32::NAN).1, 16.0); // bad sizes are clamped identically everywhere
     }
 }

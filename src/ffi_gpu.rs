@@ -210,6 +210,27 @@ pub unsafe extern "C" fn bk_gpu_fill_polygon(c: *mut Canvas, pts: *const i32, n:
     })
 }
 
+/// Draw UTF-8 `text` (`len` bytes) with its top-left at (x, y), at pixel size `px`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_font_draw(
+    c: *mut Canvas,
+    f: *mut crate::Font,
+    text: *const std::os::raw::c_char,
+    len: usize,
+    x: i32,
+    y: i32,
+    px: f32,
+    rgba: u32,
+) -> i32 {
+    let c = canvas!(c);
+    let Some(f) = f.as_mut() else { return BK_ERR_NULL };
+    let Some(t) = crate::text_arg(text, len) else { return BK_ERR_INVALID };
+    guard(|| {
+        c.draw_text(f, t, x, y, px, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
 // -------------------------------------------------------------------- images
 
 /// Upload a software surface to the GPU. Null on failure.

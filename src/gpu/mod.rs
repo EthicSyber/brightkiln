@@ -12,6 +12,8 @@ use crate::surface::{
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+mod text;
+
 #[cfg(feature = "window")]
 mod display;
 #[cfg(feature = "window")]
@@ -75,6 +77,7 @@ pub struct GpuContext {
     globals_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     white: wgpu::BindGroup,
+    atlas: std::sync::Mutex<text::Atlas>,
 }
 
 impl GpuContext {
@@ -177,7 +180,17 @@ impl GpuContext {
         });
 
         let white = texture_bind_group(&device, &queue, &texture_layout, 1, 1, &[255, 255, 255, 255]);
-        Ok(Arc::new(Self { _instance: instance, device, queue, info, pipeline, globals_layout, texture_layout, white }))
+        Ok(Arc::new(Self {
+            _instance: instance,
+            device,
+            queue,
+            info,
+            pipeline,
+            globals_layout,
+            texture_layout,
+            white,
+            atlas: std::sync::Mutex::new(text::Atlas::default()),
+        }))
     }
 
     pub fn adapter_name(&self) -> String {
@@ -226,7 +239,16 @@ impl GpuImage {
     }
 }
 
+/// Which consecutive quads may share one draw call.
+#[derive(Clone, Copy, PartialEq)]
+enum BatchKey {
+    White,     // flat colours and circles: the shared white texture
+    Page(u64), // glyphs from one atlas page
+    Unique,    // an image: never merged
+}
+
 struct Batch {
+    key: BatchKey,
     bind: Option<wgpu::BindGroup>, // None = the shared white texture (flat colour)
     start: u32,
     end: u32,
@@ -318,7 +340,7 @@ impl Canvas {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        self.push_quad(None, (x0, y0, x1, y1), None, to_f32(c), NO_SHAPE);
+        self.push_quad(BatchKey::White, None, (x0, y0, x1, y1), None, to_f32(c), NO_SHAPE);
     }
 
     /// Rectangle outline drawn inward with the given thickness.
@@ -404,9 +426,29 @@ impl Canvas {
         let (x1, y1) = ((cx64 + r64 + 1).min(self.w as i64), (cy64 + r64 + 1).min(self.h as i64));
         if x0 < x1 && y0 < y1 {
             let shape = [kind, cx as f32 + 0.5, cy as f32 + 0.5, r as f32];
-            self.push_quad(None, (x0, y0, x1, y1), None, to_f32(c), shape);
+            self.push_quad(BatchKey::White, None, (x0, y0, x1, y1), None, to_f32(c), shape);
         }
         true
+    }
+
+    /// Draw text with its top-left corner at (x, y), at pixel size `px`. Glyph positions come from the same
+    /// layout code as the software renderer, so both draw each glyph at the same pixel.
+    pub fn draw_text(&mut self, font: &mut crate::Font, text: &str, x: i32, y: i32, px: f32, c: Color) {
+        let (glyphs, px) = font.layout(text, x, y, px);
+        let (ctx, tint) = (self.ctx.clone(), to_f32(c));
+        let mut atlas = ctx.atlas.lock().unwrap_or_else(|e| e.into_inner());
+        for g in glyphs {
+            let slot = atlas.slot(&ctx, font, &g, px);
+            let (gx, gy) = (g.x as i64, g.y as i64);
+            let (sx0, sy0) = ((-gx).max(0), (-gy).max(0));
+            let (sx1, sy1) = ((self.w as i64 - gx).min(g.width as i64), (self.h as i64 - gy).min(g.height as i64));
+            if sx0 >= sx1 || sy0 >= sy1 {
+                continue;
+            }
+            let dst = (gx + sx0, gy + sy0, gx + sx1, gy + sy1);
+            let texel0 = (slot.x as f32 + sx0 as f32, slot.y as f32 + sy0 as f32);
+            self.push_quad(BatchKey::Page(slot.page), Some(&slot.bind), dst, Some(texel0), tint, NO_SHAPE);
+        }
     }
 
     /// Alpha-blended sprite at (x, y), clipped to the canvas.
@@ -423,11 +465,12 @@ impl Canvas {
             return;
         }
         let dst = (x + sx0, y + sy0, x + sx1, y + sy1);
-        self.push_quad(Some(bind), dst, Some((sx0 as f32, sy0 as f32)), [1.0; 4], NO_SHAPE);
+        self.push_quad(BatchKey::Unique, Some(bind), dst, Some((sx0 as f32, sy0 as f32)), [1.0; 4], NO_SHAPE);
     }
 
     fn push_quad(
         &mut self,
+        key: BatchKey,
         bind: Option<&wgpu::BindGroup>,
         dst: (i64, i64, i64, i64),
         texel0: Option<(f32, f32)>,
@@ -444,9 +487,9 @@ impl Canvas {
         let start = self.verts.len() as u32;
         self.verts.extend_from_slice(&[v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y0), v(x1, y1), v(x0, y1)]);
         let end = self.verts.len() as u32;
-        match (self.batches.last_mut(), bind) {
-            (Some(last), None) if last.bind.is_none() => last.end = end, // merge consecutive flat quads
-            _ => self.batches.push(Batch { bind: bind.cloned(), start, end }),
+        match self.batches.last_mut() {
+            Some(last) if key != BatchKey::Unique && last.key == key => last.end = end, // merge consecutive quads
+            _ => self.batches.push(Batch { key, bind: bind.cloned(), start, end }),
         }
     }
 

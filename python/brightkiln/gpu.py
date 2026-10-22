@@ -46,6 +46,7 @@ _sig = {
     "bk_gpu_fill_circle": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_gpu_circle_outline": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_gpu_fill_polygon": (c_int32, [_P, POINTER(c_int32), c_size_t, c_uint32]),
+    "bk_gpu_font_draw": (c_int32, [_P, _P, c_char_p, c_size_t, c_int32, c_int32, ctypes.c_float, c_uint32]),
     "bk_gpu_image_new": (_P, [_P, _P]),
     "bk_gpu_image_free": (None, [_P]),
     "bk_gpu_image_width": (c_uint32, [_P]),
@@ -256,6 +257,9 @@ class Canvas:
 
     def _polygon(self, flat, n, c):
         _check(_L.bk_gpu_fill_polygon(self._handle, flat, n, c))
+
+    def _font_draw(self, font, text, x, y, px, c):
+        _check(_L.bk_gpu_font_draw(self._handle, font._h, text, len(text), x, y, px, c))
 
 
 class Image:

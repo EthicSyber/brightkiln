@@ -208,3 +208,37 @@ def test_random_opaque_scenes_are_pixel_identical(ctx, ops):
                     t.blit(s, op[2])
 
     both(ctx, (67, 53), draw)
+
+
+# ------------------------------------------------------------------------------------------ text
+FONT = os.path.join(os.path.dirname(__file__), "..", "..", "tests", "assets", "DejaVuSans.ttf")
+
+
+@pytest.mark.parametrize("size", [8, 14.5, 24, 60])
+def test_font_draw_puts_the_same_glyphs_on_gpu_and_software(ctx, size):
+    font = bk.Font(FONT)
+    both(ctx, (260, 120), lambda t: font.draw(t, "Hello, brightkiln!\nsecond line", (6, 4), size, (240, 120, 60)), tol=2)
+
+
+def test_font_draw_clips_and_handles_unicode_on_both(ctx):
+    font = bk.Font(FONT)
+
+    def draw(t):
+        font.draw(t, "Wörld ✓ 日本語", (-20, -4), 22, (255, 255, 255))
+        font.draw(t, "edge", (170, 60), 22, (255, 200, 0, 140))
+        font.draw(t, "gone", (5000, 5000), 22)
+
+    both(ctx, (200, 80), draw, tol=3)
+
+
+def test_font_draw_rejects_bad_arguments_on_a_canvas(ctx):
+    font, cv = bk.Font(FONT), gpu.Canvas((20, 20), ctx)
+    for bad_size in [0, -3, 513, float("nan"), True, "16"]:
+        with pytest.raises(ValueError):
+            font.draw(cv, "x", (0, 0), bad_size)
+    with pytest.raises(TypeError):
+        font.draw(object(), "x", (0, 0), 16)
+    with pytest.raises(OverflowError):
+        font.draw(cv, "x", (2**31, 0), 16)
+    with pytest.raises(ValueError):
+        font.draw(cv, "x", (0, 0), 16, (300, 0, 0))

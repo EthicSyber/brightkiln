@@ -317,6 +317,20 @@ int32_t bk_gpu_fill_polygon(BkGpuCanvas *c, const int32_t *pts, size_t n, uint32
 
 #if defined(BK_GPU)
 /**
+ * Draw UTF-8 `text` (`len` bytes) with its top-left at (x, y), at pixel size `px`.
+ */
+int32_t bk_gpu_font_draw(BkGpuCanvas *c,
+                         BkFont *f,
+                         const char *text,
+                         size_t len,
+                         int32_t x,
+                         int32_t y,
+                         float px,
+                         uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+/**
  * Upload a software surface to the GPU. Null on failure.
  */
 BkGpuImage *bk_gpu_image_new(const BkGpuContext *ctx, const BkSurface *s);

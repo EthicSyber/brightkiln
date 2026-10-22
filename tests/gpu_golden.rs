@@ -4,7 +4,7 @@
 #![cfg(feature = "gpu")]
 
 use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
-use brightkiln::{imageio, Color, Rect, Surface};
+use brightkiln::{imageio, Color, Font, Rect, Surface};
 use proptest::prelude::*;
 use std::sync::{Arc, OnceLock};
 
@@ -281,6 +281,7 @@ trait Painter {
     fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color);
     fn polygon(&mut self, pts: &[(i32, i32)], c: Color);
     fn blit(&mut self, s: &Sprite, x: i32, y: i32);
+    fn text(&mut self, font: &mut Font, s: &str, x: i32, y: i32, px: f32, c: Color);
 }
 
 impl Painter for Surface {
@@ -311,6 +312,9 @@ impl Painter for Surface {
     fn blit(&mut self, s: &Sprite, x: i32, y: i32) {
         Surface::blit(self, &s.sw, x, y)
     }
+    fn text(&mut self, font: &mut Font, s: &str, x: i32, y: i32, px: f32, c: Color) {
+        font.draw(self, s, x, y, px, c)
+    }
 }
 
 impl Painter for Canvas {
@@ -340,6 +344,9 @@ impl Painter for Canvas {
     }
     fn blit(&mut self, s: &Sprite, x: i32, y: i32) {
         Canvas::blit(self, &s.gpu, x, y)
+    }
+    fn text(&mut self, font: &mut Font, s: &str, x: i32, y: i32, px: f32, c: Color) {
+        self.draw_text(font, s, x, y, px, c)
     }
 }
 
@@ -628,4 +635,148 @@ fn huge_circle_boundary_near_ties_are_exact() {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Text: the GPU draws glyph bitmaps from an atlas. Glyph positions come from the same layout code as
+// the software renderer, so the two must agree up to blending rounding.
+// ---------------------------------------------------------------------------------------------
+
+fn dejavu() -> Font {
+    Font::from_bytes(include_bytes!("assets/DejaVuSans.ttf")).unwrap()
+}
+
+/// Like `compare`, for scenes that need a font.
+fn compare_text(
+    ctx: &Arc<GpuContext>,
+    name: &str,
+    size: (u32, u32),
+    tol: u8,
+    font: &mut Font,
+    draw: impl Fn(&mut dyn Painter, &mut Font),
+) {
+    let mut canvas = Canvas::new(ctx, size.0, size.1).unwrap();
+    let mut sw = Surface::new(size.0, size.1);
+    Painter::clear(&mut canvas, BG);
+    Painter::clear(&mut sw, BG);
+    draw(&mut canvas, font);
+    draw(&mut sw, font);
+    assert_close(name, &canvas.read_pixels().unwrap(), &sw, tol);
+}
+
+#[test]
+fn text_matches_software_across_strings_and_sizes() {
+    let ctx = gpu!();
+    let mut font = dejavu();
+    let strings = [
+        "Hello, brightkiln!",
+        "Line one\nline two\n\nline four",
+        "Wörld ✓ 日本語 ÀÉÎ", // includes glyphs this font lacks
+        "iiiiWWWW",
+        "  spaces  ",
+        "",
+        "\n",
+        "0123456789 .,;:!?",
+    ];
+    for (si, s) in strings.iter().enumerate() {
+        for px in [8.0, 12.5, 16.0, 24.0, 48.0] {
+            compare_text(&ctx, &format!("text_s{si}_px{px}"), (300, 160), 2, &mut font, |p, f| {
+                p.text(f, s, 6, 4, px, FG)
+            });
+        }
+    }
+}
+
+#[test]
+fn text_is_clipped_like_software_at_every_edge_and_extreme() {
+    let ctx = gpu!();
+    let mut font = dejavu();
+    let positions = [
+        (-30, -5),
+        (-200, 10),
+        (150, 100),
+        (250, 130),
+        (5000, 5000),
+        (-5000, -5000),
+        (i32::MIN, i32::MIN),
+        (i32::MAX, i32::MAX),
+        (i32::MIN, 20),
+        (20, i32::MAX),
+    ];
+    for (i, (x, y)) in positions.into_iter().enumerate() {
+        compare_text(&ctx, &format!("text_pos{i}"), (160, 120), 2, &mut font, |p, f| {
+            p.text(f, "Clip me\nplease", x, y, 24.0, FG)
+        });
+    }
+}
+
+#[test]
+fn text_with_bad_sizes_behaves_like_software() {
+    let ctx = gpu!();
+    let mut font = dejavu();
+    for px in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -5.0, 0.0, 0.5, 1e30, 512.0, 513.0] {
+        compare_text(&ctx, &format!("text_px{px}"), (200, 120), 2, &mut font, |p, f| p.text(f, "Ag", 2, 2, px, FG));
+    }
+}
+
+#[test]
+fn translucent_and_overlapping_text_stays_within_rounding() {
+    let ctx = gpu!();
+    let mut font = dejavu();
+    compare_text(&ctx, "text_alpha", (220, 90), 3, &mut font, |p, f| {
+        p.text(f, "Overlap", 10, 10, 40.0, c(255, 255, 255, 128));
+        p.text(f, "Overlap", 14, 18, 40.0, c(255, 80, 80, 160));
+    });
+}
+
+#[test]
+fn text_keeps_draw_order_with_shapes() {
+    let ctx = gpu!();
+    let mut font = dejavu();
+    // Up to four translucent layers meet here (anti-aliased text, a translucent circle, more text), and each
+    // can differ from software by 1 through blending rounding, so the allowed difference is the layer count.
+    compare_text(&ctx, "text_order", (200, 100), 4, &mut font, |p, f| {
+        p.rect(Rect { x: 10, y: 10, w: 120, h: 40 }, c(40, 90, 200, 255));
+        p.text(f, "above", 14, 14, 28.0, c(255, 255, 0, 255));
+        p.circle(60, 30, 24, c(200, 40, 40, 150));
+        p.text(f, "over", 40, 20, 28.0, c(255, 255, 255, 255));
+        p.line((0, 99), (199, 0), c(0, 255, 0, 255));
+    });
+}
+
+#[test]
+fn the_glyph_atlas_survives_growth_reuse_and_a_reset() {
+    // ~1,350 large glyph bitmaps overflow the sixteen 1024x1024 pages, forcing the atlas to start over.
+    // Drawing must stay correct before, across and after that, including glyphs it had to re-create.
+    let ctx = gpu!();
+    let mut font = dejavu();
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    for px in (150..=200).step_by(2) {
+        let px = px as f32;
+        compare_text(&ctx, &format!("atlas_px{px}"), (96, 96), 2, &mut font, |p, f| {
+            p.text(f, alphabet, -40, -20, px, FG)
+        });
+    }
+    for px in [8.0, 24.0, 150.0, 200.0] {
+        compare_text(&ctx, &format!("atlas_again_px{px}"), (160, 100), 2, &mut font, |p, f| {
+            p.text(f, "Hello again", 4, 4, px, FG)
+        });
+    }
+}
+
+#[test]
+fn two_fonts_and_two_canvases_share_one_atlas_correctly() {
+    let ctx = gpu!();
+    let (mut a, mut b) = (dejavu(), dejavu());
+    let (mut c1, mut c2) = (Canvas::new(&ctx, 120, 40).unwrap(), Canvas::new(&ctx, 120, 40).unwrap());
+    let (mut s1, mut s2) = (Surface::new(120, 40), Surface::new(120, 40));
+    for p in [&mut c1 as &mut dyn Painter, &mut s1, &mut c2, &mut s2] {
+        p.clear(BG);
+    }
+    c1.draw_text(&mut a, "first", 2, 2, 24.0, FG);
+    a.draw(&mut s1, "first", 2, 2, 24.0, FG);
+    c2.draw_text(&mut b, "second", 2, 2, 24.0, c(120, 220, 255, 255));
+    b.draw(&mut s2, "second", 2, 2, 24.0, c(120, 220, 255, 255));
+    assert_close("two_canvases_1", &c1.read_pixels().unwrap(), &s1, 2);
+    assert_close("two_canvases_2", &c2.read_pixels().unwrap(), &s2, 2);
 }
