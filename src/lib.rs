@@ -268,11 +268,15 @@ pub unsafe extern "C" fn bk_draw_polygon(s: *mut Surface, pts: *const i32, n: us
 
 #[no_mangle]
 pub unsafe extern "C" fn bk_blit(dst: *mut Surface, src: *const Surface, x: i32, y: i32) -> i32 {
-    let dst = surf!(dst);
-    let Some(src) = src.as_ref() else { return BK_ERR_NULL };
-    if std::ptr::eq(dst as *const Surface, src as *const Surface) {
+    if dst.is_null() || src.is_null() {
+        return BK_ERR_NULL;
+    }
+    // Compare the raw pointers *before* creating any references: a `&mut` and a `&` to the same
+    // surface existing together is undefined behaviour in Rust, even if we return right after.
+    if std::ptr::eq(dst as *const Surface, src) {
         return BK_ERR_INVALID; // a surface cannot be blitted onto itself
     }
+    let (dst, src) = (&mut *dst, &*src);
     guard(|| {
         dst.blit(src, x, y);
         BK_OK
