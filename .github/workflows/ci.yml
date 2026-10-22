@@ -110,7 +110,10 @@ jobs:
           cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/gpu_smoke.c -Ltarget/release -lbrightkiln -o gpu_smoke
           LD_LIBRARY_PATH=target/release ./gpu_smoke | tee gpu_smoke.txt
           grep -q "GPU C ABI ok" gpu_smoke.txt
-          BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py -q
+          cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/run_smoke.c -Ltarget/release -lbrightkiln -o run_smoke
+          LD_LIBRARY_PATH=target/release xvfb-run -a ./run_smoke | tee run_smoke.txt
+          grep -q "run loop ok" run_smoke.txt
+          BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py python/tests/test_run.py -q
       - name: GPU/software diffs on failure
         if: failure()
         uses: actions/upload-artifact@v4

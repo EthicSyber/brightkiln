@@ -19,13 +19,15 @@ pub mod gpu;
 
 #[cfg(feature = "gpu")]
 mod ffi_gpu;
+#[cfg(feature = "window")]
+mod ffi_window;
 
 #[cfg(feature = "window")]
 mod display;
 #[cfg(feature = "window")]
 pub use display::{
-    Display, InputEvent, BK_EV_KEYDOWN, BK_EV_KEYUP, BK_EV_MOUSEDOWN, BK_EV_MOUSEMOTION, BK_EV_MOUSEUP, BK_EV_QUIT,
-    BK_EV_RESIZED,
+    Display, InputEvent, RunEvent, BK_EV_KEYDOWN, BK_EV_KEYUP, BK_EV_MOUSEDOWN, BK_EV_MOUSEMOTION, BK_EV_MOUSEUP,
+    BK_EV_QUIT, BK_EV_RESIZED,
 };
 
 pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
@@ -107,7 +109,7 @@ macro_rules! surf {
 
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_0a00
+    0x0000_0b00
 }
 
 // ------------------------------------------------------------------ surfaces

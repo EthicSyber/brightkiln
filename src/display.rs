@@ -6,13 +6,16 @@
 use crate::surface::Surface;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use winit::error::EventLoopError;
 use winit::event::{ElementState, Event, MouseButton, WindowEvent};
-use winit::event_loop::{EventLoop, EventLoopBuilder};
+use winit::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopWindowTarget};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::platform::pump_events::EventLoopExtPumpEvents;
-use winit::window::{Window, WindowBuilder};
+use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
+use winit::window::{Window, WindowBuilder, WindowId};
 
 pub const BK_EV_QUIT: u32 = 1;
 pub const BK_EV_KEYDOWN: u32 = 2;
@@ -86,21 +89,28 @@ impl Input {
     }
 
     fn handle(&mut self, ev: Event<()>, window: &Window, logical: (u32, u32)) {
-        let Event::WindowEvent { event, .. } = ev else { return };
-        let push = |q: &mut VecDeque<InputEvent>, kind, a, b, c| q.push_back(InputEvent { kind, a, b, c });
-        match event {
-            WindowEvent::CloseRequested => push(&mut self.queue, BK_EV_QUIT, 0, 0, 0),
-            WindowEvent::Resized(s) => push(&mut self.queue, BK_EV_RESIZED, s.width as i32, s.height as i32, 0),
+        if let Event::WindowEvent { event, .. } = ev {
+            if let Some(e) = self.translate(&event, window, logical) {
+                self.queue.push_back(e);
+            }
+        }
+    }
+
+    /// The `InputEvent` for a window event, if it is one we report.
+    pub(crate) fn translate(&mut self, ev: &WindowEvent, window: &Window, logical: (u32, u32)) -> Option<InputEvent> {
+        let ie = |kind: u32, a: i32, b: i32, c: i32| Some(InputEvent { kind, a, b, c });
+        match ev {
+            WindowEvent::CloseRequested => ie(BK_EV_QUIT, 0, 0, 0),
+            WindowEvent::Resized(s) => ie(BK_EV_RESIZED, s.width as i32, s.height as i32, 0),
             WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    let kind = if event.state == ElementState::Pressed { BK_EV_KEYDOWN } else { BK_EV_KEYUP };
-                    push(&mut self.queue, kind, key_code(code), 0, 0);
-                }
+                let PhysicalKey::Code(code) = event.physical_key else { return None };
+                let kind = if event.state == ElementState::Pressed { BK_EV_KEYDOWN } else { BK_EV_KEYUP };
+                ie(kind, key_code(code), 0, 0)
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x, position.y);
                 let (x, y) = self.to_logical(window, logical);
-                push(&mut self.queue, BK_EV_MOUSEMOTION, x, y, 0);
+                ie(BK_EV_MOUSEMOTION, x, y, 0)
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let (x, y) = self.to_logical(window, logical);
@@ -110,12 +120,12 @@ impl Input {
                     MouseButton::Right => 3,
                     MouseButton::Back => 4,
                     MouseButton::Forward => 5,
-                    MouseButton::Other(n) => 6 + n as i32,
+                    MouseButton::Other(n) => 6 + *n as i32,
                 };
-                let kind = if state == ElementState::Pressed { BK_EV_MOUSEDOWN } else { BK_EV_MOUSEUP };
-                push(&mut self.queue, kind, b, x, y);
+                let kind = if *state == ElementState::Pressed { BK_EV_MOUSEDOWN } else { BK_EV_MOUSEUP };
+                ie(kind, b, x, y)
             }
-            _ => {}
+            _ => None,
         }
     }
 
@@ -126,6 +136,119 @@ impl Input {
         let y = self.mouse.1 * logical.1 as f64 / (s.height.max(1) as f64);
         (x.floor() as i32, y.floor() as i32)
     }
+}
+
+/// What a running window hands to your handler.
+pub enum RunEvent {
+    /// Input from the user (including `BK_EV_RESIZED` and `BK_EV_QUIT`).
+    Input(InputEvent),
+    /// Time to draw the next frame; the loop presents it when the handler returns.
+    Frame,
+}
+
+/// What the run loop needs from a window (software or GPU).
+pub(crate) trait Shown {
+    type Error: From<String>;
+    fn window_id(&self) -> WindowId;
+    fn request_redraw(&self);
+    fn translate(&mut self, ev: &WindowEvent) -> Option<InputEvent>;
+    fn present(&mut self) -> Result<(), Self::Error>;
+}
+
+/// Run a callback-driven main loop until the handler returns `false`.
+///
+/// Unlike polling, the window system calls us, so frames keep being drawn while the OS is busy with the
+/// window itself (on macOS, dragging an edge to resize it). `fps == 0` draws as fast as presenting allows
+/// (GPU windows are paced by vsync); otherwise frames are paced to `fps`. A panic in the handler stops the
+/// loop and is re-raised once the window system has been left cleanly.
+pub(crate) fn run_loop<D: Shown>(
+    d: &mut D,
+    el: &mut EventLoop<()>,
+    fps: u32,
+    mut handler: impl FnMut(&mut D, RunEvent) -> bool,
+) -> Result<(), D::Error> {
+    let frame = (fps > 0).then(|| Duration::from_secs_f64(1.0 / fps as f64));
+    let mut next = Instant::now();
+    let mut outcome: Result<(), D::Error> = Ok(());
+    let mut panicked: Option<Box<dyn std::any::Any + Send>> = None;
+    let mut callback = |event: Event<()>, elwt: &EventLoopWindowTarget<()>| {
+        let mut stop = false;
+        match event {
+            Event::WindowEvent { window_id, event } if window_id == d.window_id() => match event {
+                WindowEvent::RedrawRequested => match catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Frame))) {
+                    Ok(true) => {
+                        if let Err(e) = d.present() {
+                            outcome = Err(e);
+                            stop = true;
+                        }
+                    }
+                    Ok(false) => stop = true,
+                    Err(p) => {
+                        panicked = Some(p);
+                        stop = true;
+                    }
+                },
+                other => {
+                    if let Some(i) = d.translate(&other) {
+                        let resized = i.kind == BK_EV_RESIZED;
+                        match catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Input(i)))) {
+                            Ok(true) => {
+                                if resized {
+                                    d.request_redraw(); // redraw at the new size right away, even mid-drag
+                                }
+                            }
+                            Ok(false) => stop = true,
+                            Err(p) => {
+                                panicked = Some(p);
+                                stop = true;
+                            }
+                        }
+                    }
+                }
+            },
+            Event::AboutToWait => match frame {
+                Some(f) => {
+                    let now = Instant::now();
+                    if now >= next {
+                        next = now + f;
+                        d.request_redraw();
+                    }
+                    elwt.set_control_flow(ControlFlow::WaitUntil(next));
+                }
+                None => {
+                    elwt.set_control_flow(ControlFlow::Poll);
+                    d.request_redraw();
+                }
+            },
+            _ => {}
+        }
+        if stop {
+            elwt.exit();
+        }
+    };
+    let mut status = el.run_on_demand(&mut callback);
+    if matches!(status, Err(EventLoopError::AlreadyRunning)) {
+        // The loop was being polled (`pump_events`), which counts as running. End that session, then run.
+        // A pump only calls its callback when there is an event, so wake the loop with a user event; the
+        // callback then asks to exit. Repeat until winit reports that the session has ended.
+        let proxy = el.create_proxy();
+        for _ in 0..16 {
+            let _ = proxy.send_event(());
+            if let PumpStatus::Exit(_) = el.pump_events(Some(Duration::from_millis(50)), |_, elwt| elwt.exit()) {
+                break;
+            }
+        }
+        status = el.run_on_demand(&mut callback);
+    }
+    if let Some(p) = panicked {
+        std::panic::resume_unwind(p);
+    }
+    if let Err(e) = status {
+        if outcome.is_ok() {
+            outcome = Err(D::Error::from(e.to_string()));
+        }
+    }
+    outcome
 }
 
 struct State {
@@ -149,6 +272,23 @@ impl Drop for Display {
     }
 }
 
+impl Shown for Display {
+    type Error = String;
+    fn window_id(&self) -> WindowId {
+        self.st.window.id()
+    }
+    fn request_redraw(&self) {
+        self.st.window.request_redraw();
+    }
+    fn translate(&mut self, ev: &WindowEvent) -> Option<InputEvent> {
+        let logical = (self.st.framebuffer.width(), self.st.framebuffer.height());
+        self.st.input.translate(ev, &self.st.window, logical)
+    }
+    fn present(&mut self) -> Result<(), String> {
+        self.flip()
+    }
+}
+
 impl Display {
     pub fn open(w: u32, h: u32, title: &str) -> Result<Self, String> {
         let event_loop = take_event_loop()?;
@@ -167,12 +307,35 @@ impl Display {
         })
     }
 
+    /// The drawing surface (what `flip` presents).
+    pub fn surface(&mut self) -> &mut Surface {
+        &mut self.st.framebuffer
+    }
+
     pub fn surface_ptr(&mut self) -> *mut Surface {
         &mut *self.st.framebuffer as *mut Surface
     }
 
     pub fn set_title(&self, t: &str) {
         self.st.window.set_title(t);
+    }
+
+    /// Ask the window system to resize the window to `w` x `h` (logical pixels); it may decline.
+    pub fn set_size(&self, w: u32, h: u32) {
+        let _ = self.st.window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+    }
+
+    /// Run the callback-driven main loop: `handler` gets input events and a `Frame` event each time a frame
+    /// is due (draw on `display.surface()`; the loop presents it). Return `false` to stop. `fps` 0 means
+    /// as fast as possible. Do not call `flip` from the handler.
+    pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut Display, RunEvent) -> bool) -> Result<(), String> {
+        let mut el = self.event_loop.take().ok_or("the event loop is already running")?;
+        let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
+        self.event_loop = Some(el);
+        match res {
+            Ok(r) => r,
+            Err(p) => std::panic::resume_unwind(p),
+        }
     }
 
     /// Pump OS events without blocking, then return the next queued event if any.

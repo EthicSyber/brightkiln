@@ -111,6 +111,30 @@ typedef struct {
 } BkInputEvent;
 #endif
 
+#if defined(BK_WINDOW)
+/**
+ * Called for each input event. Return 0 to stop the loop, nonzero to keep going. With no callback, the
+ * loop stops when the window is closed.
+ */
+typedef int32_t (*BkEventCallback)(void *user, const BkInputEvent *event);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Called when a frame is due. Draw on the window's canvas, then return nonzero to present it and keep
+ * going, or 0 to stop. Do not call `bk_gpu_window_flip` from inside it.
+ */
+typedef int32_t (*BkGpuFrameCallback)(void *user, BkGpuWindow *window);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Called when a frame is due. Draw on the display's surface, then return nonzero to present it and keep
+ * going, or 0 to stop. Do not call `bk_display_flip` from inside it.
+ */
+typedef int32_t (*BkDisplayFrameCallback)(void *user, BkDisplay *display);
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -357,6 +381,25 @@ int32_t bk_gpu_blit(BkGpuCanvas *c, const BkGpuImage *img, int32_t x, int32_t y)
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
+ * Run the main loop until a callback returns 0 (see `bk_display_run`). `fps` 0 paces frames by vsync.
+ * Frames keep coming while the window is being resized. Main thread only.
+ */
+int32_t bk_gpu_window_run(BkGpuWindow *d,
+                          BkEventCallback on_event,
+                          BkGpuFrameCallback on_frame,
+                          void *user,
+                          uint32_t fps);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Ask for the window to be resized to `w` x `h` logical pixels (the window system may decline).
+ */
+int32_t bk_gpu_window_set_size(BkGpuWindow *d, uint32_t w, uint32_t h);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
  * Open a window showing a GPU canvas. Must run on the main thread. Null on failure.
  */
 BkGpuWindow *bk_gpu_window_open(uint32_t w, uint32_t h, const char *title);
@@ -400,6 +443,25 @@ int32_t bk_gpu_window_set_title(BkGpuWindow *d, const char *title);
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 size_t bk_gpu_window_adapter_name(const BkGpuWindow *d, uint8_t *buf, size_t cap);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Run the main loop until a callback returns 0. `fps` 0 means as fast as possible. Must be called from the
+ * main thread. Returns 0 or a negative `BK_ERR_*`.
+ */
+int32_t bk_display_run(BkDisplay *d,
+                       BkEventCallback on_event,
+                       BkDisplayFrameCallback on_frame,
+                       void *user,
+                       uint32_t fps);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Ask for the window to be resized to `w` x `h` logical pixels (the window system may decline).
+ */
+int32_t bk_display_set_size(BkDisplay *d, uint32_t w, uint32_t h);
 #endif
 
 #if defined(BK_WINDOW)

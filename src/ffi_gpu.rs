@@ -277,9 +277,56 @@ pub unsafe extern "C" fn bk_gpu_blit(c: *mut Canvas, img: *const GpuImage, x: i3
 #[cfg(feature = "window")]
 mod window {
     use super::*;
+    use crate::ffi_window::BkEventCallback;
     use crate::gpu::GpuDisplay;
     use crate::InputEvent;
-    use std::ffi::{c_char, CStr};
+    use crate::{RunEvent, BK_EV_QUIT};
+    use std::ffi::{c_char, c_void, CStr};
+
+    /// Called when a frame is due. Draw on the window's canvas, then return nonzero to present it and keep
+    /// going, or 0 to stop. Do not call `bk_gpu_window_flip` from inside it.
+    pub type BkGpuFrameCallback = Option<unsafe extern "C" fn(user: *mut c_void, window: *mut GpuDisplay) -> i32>;
+
+    /// Run the main loop until a callback returns 0 (see `bk_display_run`). `fps` 0 paces frames by vsync.
+    /// Frames keep coming while the window is being resized. Main thread only.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_run(
+        d: *mut GpuDisplay,
+        on_event: BkEventCallback,
+        on_frame: BkGpuFrameCallback,
+        user: *mut c_void,
+        fps: u32,
+    ) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            d.run(fps, |win, step| match step {
+                RunEvent::Input(e) => match on_event {
+                    Some(f) => f(user, &e) != 0,
+                    None => e.kind != BK_EV_QUIT,
+                },
+                RunEvent::Frame => match on_frame {
+                    Some(f) => f(user, win as *mut GpuDisplay) != 0,
+                    None => true,
+                },
+            })
+        }));
+        match r {
+            Ok(Ok(())) => BK_OK,
+            Ok(Err(e)) => failed(&e),
+            Err(_) => {
+                set_last_error("a callback panicked");
+                crate::BK_ERR_PANIC
+            }
+        }
+    }
+
+    /// Ask for the window to be resized to `w` x `h` logical pixels (the window system may decline).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_size(d: *mut GpuDisplay, w: u32, h: u32) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        d.set_size(w, h);
+        BK_OK
+    }
 
     /// Open a window showing a GPU canvas. Must run on the main thread. Null on failure.
     #[no_mangle]

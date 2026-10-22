@@ -57,6 +57,12 @@ impl std::fmt::Display for GpuError {
 
 impl std::error::Error for GpuError {}
 
+impl From<String> for GpuError {
+    fn from(e: String) -> Self {
+        GpuError::Device(e)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Vertex {

@@ -6,10 +6,12 @@
 //! integer mapping as the software window, so the two look identical at any window size).
 
 use super::{Canvas, GpuContext, GpuError};
-use crate::display::{create_window, park_event_loop, take_event_loop, Input, InputEvent};
+use crate::display::{create_window, park_event_loop, run_loop, take_event_loop, Input, InputEvent, RunEvent, Shown};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
+use winit::event::WindowEvent;
 use winit::event_loop::EventLoop;
-use winit::window::Window;
+use winit::window::{Window, WindowId};
 
 /// Full-screen triangle that copies the canvas onto the window. Texels are fetched with integer
 /// maths, `canvas_px = window_px * canvas_size / window_size`, exactly like the software path.
@@ -198,6 +200,26 @@ impl GpuDisplay {
         &self.ctx
     }
 
+    /// Ask the window system to resize the window to `w` x `h` (logical pixels); it may decline. The canvas
+    /// keeps its size and is scaled to fit.
+    pub fn set_size(&self, w: u32, h: u32) {
+        let _ = self.window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+    }
+
+    /// Run the callback-driven main loop: `handler` gets input events and a `Frame` event each time a frame
+    /// is due (draw on `display.canvas()`; the loop presents it). Return `false` to stop. `fps` 0 means as
+    /// fast as vsync allows. Do not call `flip` from the handler.
+    pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut GpuDisplay, RunEvent) -> bool) -> Result<(), GpuError> {
+        let mut el =
+            self.event_loop.take().ok_or_else(|| GpuError::Device("the event loop is already running".into()))?;
+        let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
+        self.event_loop = Some(el);
+        match res {
+            Ok(r) => r,
+            Err(p) => std::panic::resume_unwind(p),
+        }
+    }
+
     pub fn adapter_name(&self) -> String {
         self.ctx.adapter_name()
     }
@@ -285,5 +307,22 @@ impl GpuDisplay {
             Some(e) => Err(GpuError::Validation(e.to_string())),
             None => Ok(()),
         }
+    }
+}
+
+impl Shown for GpuDisplay {
+    type Error = GpuError;
+    fn window_id(&self) -> WindowId {
+        self.window.id()
+    }
+    fn request_redraw(&self) {
+        self.window.request_redraw();
+    }
+    fn translate(&mut self, ev: &WindowEvent) -> Option<InputEvent> {
+        let logical = (self.canvas.w, self.canvas.h);
+        self.input.translate(ev, &self.window, logical)
+    }
+    fn present(&mut self) -> Result<(), GpuError> {
+        self.flip()
     }
 }

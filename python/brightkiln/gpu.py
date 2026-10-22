@@ -25,7 +25,23 @@ import atexit
 import ctypes
 from ctypes import POINTER, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
 
-from . import BrightkilnError, Event, Surface, _CEvent, _L, _check, _convert, _i, _last_error, _pt, _rgba, _size
+from . import (
+    BrightkilnError,
+    Event,
+    Surface,
+    _CEvent,
+    _EVENT_CB,
+    _FRAME_CB,
+    _L,
+    _check,
+    _convert,
+    _i,
+    _last_error,
+    _pt,
+    _rgba,
+    _run_loop,
+    _size,
+)
 
 _P = c_void_p
 _sig = {
@@ -60,6 +76,7 @@ _sig = {
     "bk_gpu_window_poll": (c_int32, [_P, _P]),
     "bk_gpu_window_set_title": (c_int32, [_P, c_char_p]),
     "bk_gpu_window_adapter_name": (c_size_t, [_P, c_void_p, c_size_t]),
+    "bk_gpu_window_set_size": (c_int32, [_P, c_uint32, c_uint32]),
 }
 for _n, (_r, _a) in _sig.items():
     try:
@@ -73,6 +90,10 @@ _context_free = getattr(_L, "bk_gpu_context_free", None)
 _canvas_free = getattr(_L, "bk_gpu_canvas_free", None)
 _image_free = getattr(_L, "bk_gpu_image_free", None)
 _window_close = getattr(_L, "bk_gpu_window_close", None)
+
+if hasattr(_L, "bk_gpu_window_run"):
+    _L.bk_gpu_window_run.restype = c_int32
+    _L.bk_gpu_window_run.argtypes = [_P, _EVENT_CB, _FRAME_CB, c_void_p, c_uint32]
 
 HAS_GPU = hasattr(_L, "bk_gpu_context_new")
 HAS_WINDOW = hasattr(_L, "bk_gpu_window_open")
@@ -362,6 +383,28 @@ class Window:
 
     def set_caption(self, title):
         _check(_L.bk_gpu_window_set_title(self._handle, str(title).encode()))
+
+    def set_size(self, size):
+        """Ask for the window to be resized (logical pixels). The window system may decline; the canvas
+        keeps its size and is scaled to fit."""
+        w, h = _size(size)
+        _check(_L.bk_gpu_window_set_size(self._handle, w, h))
+
+    def run(self, on_frame, on_event=None, fps=0):
+        """Run a callback-driven main loop instead of polling.
+
+        `on_frame(canvas)` is called whenever a frame is due: draw on `canvas`; the loop presents it. Return
+        False to stop. `on_event(event)` gets input events; return False to stop (by default the loop stops
+        when the window is closed). `fps=0` is paced by vsync. Frames keep coming while the window is being
+        resized, which polling cannot do on macOS. Call from the main thread; do not call `flip()`::
+
+            def frame(canvas):
+                canvas.clear((16, 18, 28))
+                bk.draw.circle(canvas, (240, 170, 60), (400, 300), 40)
+
+            win.run(frame)
+        """
+        _run_loop(_L.bk_gpu_window_run, self._handle, self.canvas, on_frame, on_event, fps)
 
 
 __all__ = ["Context", "Canvas", "Image", "Window", "default_context", "is_available", "HAS_GPU", "HAS_WINDOW"]

@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 
 
 def _load():
@@ -31,6 +31,7 @@ _P = c_void_p
 _sig = {
     "bk_version": (c_uint32, []),
     "bk_last_error_message": (c_size_t, [c_void_p, c_size_t]),
+    "bk_display_set_size": (c_int32, [_P, c_uint32, c_uint32]),
     "bk_surface_new": (_P, [c_uint32, c_uint32]),
     "bk_surface_free": (None, [_P]),
     "bk_surface_from_rgba": (_P, [c_uint32, c_uint32, c_char_p, c_size_t]),
@@ -417,6 +418,13 @@ class _CEvent(ctypes.Structure):
     _fields_ = [("kind", c_uint32), ("a", c_int32), ("b", c_int32), ("c", c_int32)]
 
 
+_EVENT_CB = ctypes.CFUNCTYPE(c_int32, c_void_p, POINTER(_CEvent))
+_FRAME_CB = ctypes.CFUNCTYPE(c_int32, c_void_p, c_void_p)
+if hasattr(_L, "bk_display_run"):
+    _L.bk_display_run.restype = c_int32
+    _L.bk_display_run.argtypes = [c_void_p, _EVENT_CB, _FRAME_CB, c_void_p, c_uint32]
+
+
 class Event:
     __slots__ = ("type", "key", "pos", "button", "size")
 
@@ -443,6 +451,43 @@ def _convert(e):
     return Event(t)
 
 
+def _run_loop(native_run, handle, target, on_frame, on_event, fps):
+    """Shared by `display.run` and `gpu.Window.run`: adapt Python callbacks to the native main loop.
+
+    A callback that returns False stops the loop. An exception in a callback stops it too and is re-raised
+    here, once the window system has been left cleanly."""
+    if isinstance(fps, bool) or not isinstance(fps, int) or fps < 0:
+        raise ValueError("fps must be an integer >= 0 (0 means as fast as the display allows)")
+    if not callable(on_frame):
+        raise TypeError("on_frame must be callable")
+    if on_event is not None and not callable(on_event):
+        raise TypeError("on_event must be callable or None")
+    errors = []
+
+    def on_native_event(_user, raw):
+        try:
+            e = _convert(raw.contents)
+            if on_event is None:
+                return 0 if e.type == QUIT else 1
+            return 0 if on_event(e) is False else 1
+        except BaseException as exc:  # noqa: BLE001 - must not unwind into native code
+            errors.append(exc)
+            return 0
+
+    def on_native_frame(_user, _window):
+        try:
+            return 0 if on_frame(target) is False else 1
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+            return 0
+
+    ev_cb, fr_cb = _EVENT_CB(on_native_event), _FRAME_CB(on_native_frame)  # kept alive for the whole call
+    code = native_run(handle, ev_cb, fr_cb, None, fps)
+    if errors:
+        raise errors[0]
+    _check(code)
+
+
 class _Display:
     def __init__(self):
         self._h = None
@@ -461,6 +506,23 @@ class _Display:
 
     def get_surface(self):
         return self._surf
+
+    def set_size(self, size):
+        """Ask for the window to be resized (logical pixels). The window system may decline; the surface
+        keeps its size and is scaled to fit."""
+        w, h = _size(size)
+        _check(_L.bk_display_set_size(self._need(), w, h))
+
+    def run(self, on_frame, on_event=None, fps=60):
+        """Run a callback-driven main loop instead of polling.
+
+        `on_frame(surface)` is called whenever a frame is due: draw on `surface`; the loop presents it. Return
+        False to stop. `on_event(event)` gets input events; return False to stop (by default the loop stops
+        when the window is closed). `fps=0` runs as fast as possible. Frames keep coming while the window is
+        being resized, which polling cannot do on macOS. Call from the main thread; do not call `flip()`."""
+        if not hasattr(_L, "bk_display_run"):
+            raise RuntimeError("this build of libbrightkiln has no window support")
+        _run_loop(_L.bk_display_run, self._need(), self._surf, on_frame, on_event, fps)
 
     def _need(self):
         if not self._h:
