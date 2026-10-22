@@ -1,0 +1,325 @@
+//! C ABI for the GPU renderer (feature `gpu`).
+//!
+//! Same conventions as the rest of the ABI: opaque handles owned by the caller until the matching
+//! `*_free` / `*_close`, null checks on every pointer, no unwinding across the boundary, and a status
+//! code (0 or negative `BK_ERR_*`). On failure `bk_last_error_message` explains what went wrong.
+//!
+//! Images and canvases keep their GPU context alive, so a context may be freed before them.
+
+#![allow(clippy::missing_safety_doc)]
+
+use crate::gpu::{Canvas, GpuContext, GpuError, GpuImage};
+use crate::{
+    copy_out, guard, set_last_error, Color, Rect, Surface, BK_ERR_GPU, BK_ERR_INVALID, BK_ERR_NULL, BK_MAX_POLY_POINTS,
+    BK_OK,
+};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
+
+/// A GPU device. Create canvases and images from it.
+pub struct GpuContextHandle(Arc<GpuContext>);
+
+fn failed(e: &GpuError) -> i32 {
+    set_last_error(e.to_string());
+    match e {
+        GpuError::InvalidSize { .. } => BK_ERR_INVALID,
+        _ => BK_ERR_GPU,
+    }
+}
+
+fn boxed<T>(r: Result<Result<T, GpuError>, Box<dyn std::any::Any + Send>>) -> *mut T {
+    match r {
+        Ok(Ok(v)) => Box::into_raw(Box::new(v)),
+        Ok(Err(e)) => {
+            failed(&e);
+            std::ptr::null_mut()
+        }
+        Err(_) => {
+            set_last_error("internal panic");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+macro_rules! canvas {
+    ($p:expr) => {
+        match unsafe { $p.as_mut() } {
+            Some(c) => c,
+            None => return BK_ERR_NULL,
+        }
+    };
+}
+
+// ------------------------------------------------------------------ context
+
+/// Create a headless GPU context (software fallback if no GPU). Null on failure.
+#[no_mangle]
+pub extern "C" fn bk_gpu_context_new() -> *mut GpuContextHandle {
+    boxed(catch_unwind(|| GpuContext::new_headless().map(GpuContextHandle)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_context_free(c: *mut GpuContextHandle) {
+    if !c.is_null() {
+        drop(Box::from_raw(c));
+    }
+}
+
+/// Adapter description, e.g. "Apple M4 Pro (Metal, IntegratedGpu)". Returns the full length.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_context_adapter_name(c: *const GpuContextHandle, buf: *mut u8, cap: usize) -> usize {
+    c.as_ref().map_or(0, |c| copy_out(&c.0.adapter_name(), buf, cap))
+}
+
+// ------------------------------------------------------------------- canvas
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_new(ctx: *const GpuContextHandle, w: u32, h: u32) -> *mut Canvas {
+    let Some(ctx) = ctx.as_ref() else { return std::ptr::null_mut() };
+    boxed(catch_unwind(AssertUnwindSafe(|| Canvas::new(&ctx.0, w, h))))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_free(c: *mut Canvas) {
+    if !c.is_null() {
+        drop(Box::from_raw(c));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_width(c: *const Canvas) -> u32 {
+    c.as_ref().map_or(0, |c| c.width())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_height(c: *const Canvas) -> u32 {
+    c.as_ref().map_or(0, |c| c.height())
+}
+
+/// Fill the whole canvas, discarding anything drawn before it.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_clear(c: *mut Canvas, rgba: u32) -> i32 {
+    let c = canvas!(c);
+    guard(|| {
+        c.clear(Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+/// Send queued drawing to the GPU.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_flush(c: *mut Canvas) -> i32 {
+    let c = canvas!(c);
+    guard(|| c.flush().map_or_else(|e| failed(&e), |()| BK_OK))
+}
+
+/// Flush and copy the canvas into a new software surface (free it with `bk_surface_free`). Null on failure.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_read(c: *mut Canvas) -> *mut Surface {
+    let Some(c) = c.as_mut() else { return std::ptr::null_mut() };
+    boxed(catch_unwind(AssertUnwindSafe(|| c.read_pixels())))
+}
+
+// ------------------------------------------------------------------ drawing
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_fill_rect(c: *mut Canvas, x: i32, y: i32, w: i32, h: i32, rgba: u32) -> i32 {
+    let c = canvas!(c);
+    guard(|| {
+        c.fill_rect(Rect { x, y, w, h }, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_rect_outline(
+    c: *mut Canvas,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    thickness: i32,
+    rgba: u32,
+) -> i32 {
+    let c = canvas!(c);
+    guard(|| {
+        c.rect_outline(Rect { x, y, w, h }, thickness, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_line(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, rgba: u32) -> i32 {
+    let c = canvas!(c);
+    guard(|| {
+        c.line(x0, y0, x1, y1, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_line_thick(
+    c: *mut Canvas,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    width: f32,
+    rgba: u32,
+) -> i32 {
+    let c = canvas!(c);
+    guard(|| {
+        c.line_thick(x0, y0, x1, y1, width, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_fill_circle(c: *mut Canvas, cx: i32, cy: i32, r: i32, rgba: u32) -> i32 {
+    let c = canvas!(c);
+    guard(|| {
+        c.fill_circle(cx, cy, r, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_circle_outline(c: *mut Canvas, cx: i32, cy: i32, r: i32, rgba: u32) -> i32 {
+    let c = canvas!(c);
+    guard(|| {
+        c.circle_outline(cx, cy, r, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+/// `pts` holds `n` (x, y) pairs, i.e. 2*n i32 values. Even-odd fill.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_fill_polygon(c: *mut Canvas, pts: *const i32, n: usize, rgba: u32) -> i32 {
+    let c = canvas!(c);
+    if n > BK_MAX_POLY_POINTS {
+        return BK_ERR_INVALID;
+    }
+    if n > 0 && pts.is_null() {
+        return BK_ERR_NULL;
+    }
+    let raw: &[i32] = if n == 0 { &[] } else { std::slice::from_raw_parts(pts, n * 2) };
+    guard(|| {
+        let v: Vec<(i32, i32)> = raw.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        c.fill_polygon(&v, Color::from_u32(rgba));
+        BK_OK
+    })
+}
+
+// -------------------------------------------------------------------- images
+
+/// Upload a software surface to the GPU. Null on failure.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_image_new(ctx: *const GpuContextHandle, s: *const Surface) -> *mut GpuImage {
+    let (Some(ctx), Some(s)) = (ctx.as_ref(), s.as_ref()) else { return std::ptr::null_mut() };
+    boxed(catch_unwind(AssertUnwindSafe(|| GpuImage::from_surface(&ctx.0, s))))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_image_free(i: *mut GpuImage) {
+    if !i.is_null() {
+        drop(Box::from_raw(i));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_image_width(i: *const GpuImage) -> u32 {
+    i.as_ref().map_or(0, |i| i.width())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_image_height(i: *const GpuImage) -> u32 {
+    i.as_ref().map_or(0, |i| i.height())
+}
+
+/// Draw an image onto a canvas. They must belong to the same context (`BK_ERR_INVALID` otherwise).
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_blit(c: *mut Canvas, img: *const GpuImage, x: i32, y: i32) -> i32 {
+    let c = canvas!(c);
+    let Some(img) = img.as_ref() else { return BK_ERR_NULL };
+    if !Arc::ptr_eq(img.context(), c.context()) {
+        set_last_error("the image and the canvas belong to different GPU contexts");
+        return BK_ERR_INVALID;
+    }
+    guard(|| {
+        c.blit(img, x, y);
+        BK_OK
+    })
+}
+
+// ------------------------------------------------------------------- windows
+
+#[cfg(feature = "window")]
+mod window {
+    use super::*;
+    use crate::gpu::GpuDisplay;
+    use crate::InputEvent;
+    use std::ffi::{c_char, CStr};
+
+    /// Open a window showing a GPU canvas. Must run on the main thread. Null on failure.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_open(w: u32, h: u32, title: *const c_char) -> *mut GpuDisplay {
+        let title = if title.is_null() { String::new() } else { CStr::from_ptr(title).to_string_lossy().into_owned() };
+        boxed(catch_unwind(AssertUnwindSafe(|| GpuDisplay::open(w, h, &title))))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_close(d: *mut GpuDisplay) {
+        if !d.is_null() {
+            drop(Box::from_raw(d));
+        }
+    }
+
+    /// The window's canvas. Owned by the window: valid until `bk_gpu_window_close`; do not free it.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_canvas(d: *mut GpuDisplay) -> *mut Canvas {
+        d.as_mut().map_or(std::ptr::null_mut(), |d| d.canvas() as *mut Canvas)
+    }
+
+    /// Upload a surface as an image usable on this window's canvas. Free it with `bk_gpu_image_free`.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_image_new(d: *mut GpuDisplay, s: *const Surface) -> *mut GpuImage {
+        let (Some(d), Some(s)) = (d.as_ref(), s.as_ref()) else { return std::ptr::null_mut() };
+        boxed(catch_unwind(AssertUnwindSafe(|| GpuImage::from_surface(d.context(), s))))
+    }
+
+    /// Present the canvas (blocks for vsync).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_flip(d: *mut GpuDisplay) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        guard(|| d.flip().map_or_else(|e| failed(&e), |()| BK_OK))
+    }
+
+    /// 1 = event written to `out`, 0 = none pending, <0 = error.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_poll(d: *mut GpuDisplay, out: *mut InputEvent) -> i32 {
+        if d.is_null() || out.is_null() {
+            return BK_ERR_NULL;
+        }
+        match catch_unwind(AssertUnwindSafe(|| (*d).poll())) {
+            Ok(Some(e)) => {
+                *out = e;
+                1
+            }
+            Ok(None) => 0,
+            Err(_) => crate::BK_ERR_PANIC,
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_title(d: *mut GpuDisplay, title: *const c_char) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        let t = if title.is_null() { String::new() } else { CStr::from_ptr(title).to_string_lossy().into_owned() };
+        d.set_title(&t);
+        BK_OK
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_adapter_name(d: *const GpuDisplay, buf: *mut u8, cap: usize) -> usize {
+        d.as_ref().map_or(0, |d| copy_out(&d.adapter_name(), buf, cap))
+    }
+}

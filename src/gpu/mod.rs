@@ -196,6 +196,7 @@ impl GpuContext {
 
 /// A sprite uploaded to the GPU from a software [`Surface`].
 pub struct GpuImage {
+    ctx: Arc<GpuContext>,
     bind: Option<wgpu::BindGroup>, // None for empty images (nothing to draw)
     w: u32,
     h: u32,
@@ -210,7 +211,7 @@ impl GpuImage {
         }
         let bind = (w > 0 && h > 0)
             .then(|| texture_bind_group(&ctx.device, &ctx.queue, &ctx.texture_layout, w, h, s.as_bytes()));
-        Ok(Self { bind, w, h })
+        Ok(Self { ctx: ctx.clone(), bind, w, h })
     }
 
     pub fn width(&self) -> u32 {
@@ -218,6 +219,10 @@ impl GpuImage {
     }
     pub fn height(&self) -> u32 {
         self.h
+    }
+    /// The GPU context this image lives on; it can only be drawn onto canvases of the same context.
+    pub fn context(&self) -> &Arc<GpuContext> {
+        &self.ctx
     }
 }
 
@@ -290,6 +295,9 @@ impl Canvas {
     }
     pub fn height(&self) -> u32 {
         self.h
+    }
+    pub fn context(&self) -> &Arc<GpuContext> {
+        &self.ctx
     }
 
     /// Fill the whole canvas, discarding anything queued before it.
@@ -402,7 +410,11 @@ impl Canvas {
     }
 
     /// Alpha-blended sprite at (x, y), clipped to the canvas.
+    ///
+    /// # Panics
+    /// If `img` was created on a different [`GpuContext`] than this canvas.
     pub fn blit(&mut self, img: &GpuImage, x: i32, y: i32) {
+        assert!(Arc::ptr_eq(&img.ctx, &self.ctx), "image and canvas belong to different GPU contexts");
         let Some(bind) = &img.bind else { return };
         let (x, y) = (x as i64, y as i64);
         let (sx0, sy0) = ((-x).max(0), (-y).max(0));

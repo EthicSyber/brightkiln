@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 
 def _load():
@@ -30,6 +30,7 @@ _L = _load()
 _P = c_void_p
 _sig = {
     "bk_version": (c_uint32, []),
+    "bk_last_error_message": (c_size_t, [c_void_p, c_size_t]),
     "bk_surface_new": (_P, [c_uint32, c_uint32]),
     "bk_surface_free": (None, [_P]),
     "bk_surface_from_rgba": (_P, [c_uint32, c_uint32, c_char_p, c_size_t]),
@@ -70,7 +71,14 @@ for _n, (_r, _a) in _sig.items():
         raise
     _f.restype, _f.argtypes = _r, _a
 
-_ERRORS = {-1: "null handle", -2: "internal panic", -3: "display error", -4: "invalid argument", -5: "decode error"}
+_ERRORS = {
+    -1: "null handle",
+    -2: "internal panic",
+    -3: "display error",
+    -4: "invalid argument",
+    -5: "decode error",
+    -6: "gpu error",
+}
 _I32_MIN, _I32_MAX = -(2**31), 2**31 - 1
 
 
@@ -78,9 +86,21 @@ class BrightkilnError(RuntimeError):
     """Raised when the native library reports a failure."""
 
 
+def _last_error():
+    """The native library's message for the most recent failure on this thread ('' if none)."""
+    n = _L.bk_last_error_message(None, 0)
+    if not n:
+        return ""
+    buf = ctypes.create_string_buffer(n)
+    _L.bk_last_error_message(buf, n)
+    return buf.raw[:n].decode("utf-8", "replace")
+
+
 def _check(code):
     if code != 0:
-        raise BrightkilnError(f"brightkiln: {_ERRORS.get(code, 'error')} (code {code})")
+        msg = f"brightkiln: {_ERRORS.get(code, 'error')} (code {code})"
+        detail = _last_error() if code in (-3, -4, -6) else ""
+        raise BrightkilnError(f"{msg}: {detail}" if detail else msg)
 
 
 def _i(v, name="value"):
@@ -164,6 +184,28 @@ class Surface:
             raise ValueError("surface is closed (its display was closed)")
         return self._h
 
+    # Primitive hooks. `draw.*` validates its arguments, then calls these; gpu.Canvas has the same set.
+    def _rect(self, x, y, w, h, c):
+        _check(_L.bk_draw_rect(self._handle, x, y, w, h, c))
+
+    def _rect_outline(self, x, y, w, h, t, c):
+        _check(_L.bk_draw_rect_outline(self._handle, x, y, w, h, t, c))
+
+    def _line(self, x0, y0, x1, y1, c):
+        _check(_L.bk_draw_line(self._handle, x0, y0, x1, y1, c))
+
+    def _line_thick(self, x0, y0, x1, y1, width, c):
+        _check(_L.bk_draw_line_thick(self._handle, x0, y0, x1, y1, float(width), c))
+
+    def _circle(self, cx, cy, r, c):
+        _check(_L.bk_draw_circle(self._handle, cx, cy, r, c))
+
+    def _circle_outline(self, cx, cy, r, c):
+        _check(_L.bk_draw_circle_outline(self._handle, cx, cy, r, c))
+
+    def _polygon(self, flat, n, c):
+        _check(_L.bk_draw_polygon(self._handle, flat, n, c))
+
     def get_size(self):
         return (_L.bk_surface_width(self._handle), _L.bk_surface_height(self._handle))
 
@@ -209,54 +251,66 @@ class Surface:
         return ctypes.string_at(_L.bk_surface_pixels(self._handle), n) if n else b""
 
 
+def _target(t):
+    if not hasattr(t, "_polygon"):
+        raise TypeError("draw target must be a Surface or a gpu.Canvas")
+    return t
+
+
 class draw:
-    """Drawing functions. `width=0` fills; `width>0` draws an outline/stroke."""
+    """Drawing functions. `width=0` fills; `width>0` draws an outline/stroke.
+
+    The target can be a software `Surface` or a `gpu.Canvas`; the same calls work on both."""
 
     @staticmethod
     def rect(surf, color, rect, width=0):
+        t = _target(surf)
         x, y, w, h = (_i(v, "rect") for v in rect)
         c, wd = _rgba(color), _i(width, "width")
         if wd == 0:
-            _check(_L.bk_draw_rect(surf._handle, x, y, w, h, c))
+            t._rect(x, y, w, h, c)
         elif wd > 0:
-            _check(_L.bk_draw_rect_outline(surf._handle, x, y, w, h, wd, c))
+            t._rect_outline(x, y, w, h, wd, c)
         else:
             raise ValueError("width must be >= 0")
 
     @staticmethod
     def line(surf, color, a, b, width=1):
+        t = _target(surf)
         (x0, y0), (x1, y1) = _pt(a, "a"), _pt(b, "b")
         if not isinstance(width, (int, float)) or isinstance(width, bool) or width != width or width < 0:
             raise ValueError("width must be a non-negative number")
         if width <= 1:
-            _check(_L.bk_draw_line(surf._handle, x0, y0, x1, y1, _rgba(color)))
+            t._line(x0, y0, x1, y1, _rgba(color))
         else:
-            _check(_L.bk_draw_line_thick(surf._handle, x0, y0, x1, y1, float(width), _rgba(color)))
+            t._line_thick(x0, y0, x1, y1, width, _rgba(color))
 
     @staticmethod
     def circle(surf, color, center, radius, width=0):
+        t = _target(surf)
         cx, cy = _pt(center, "center")
         r, wd = _i(radius, "radius"), _i(width, "width")
         if wd == 0:
-            _check(_L.bk_draw_circle(surf._handle, cx, cy, r, _rgba(color)))
+            t._circle(cx, cy, r, _rgba(color))
         elif wd > 0:  # ring: concentric outlines (exact for width 1)
             for k in range(min(wd, max(r, 1))):
-                _check(_L.bk_draw_circle_outline(surf._handle, cx, cy, r - k, _rgba(color)))
+                t._circle_outline(cx, cy, r - k, _rgba(color))
         else:
             raise ValueError("width must be >= 0")
 
     @staticmethod
     def polygon(surf, color, points, width=0):
+        t = _target(surf)
         pts = [_pt(p, "points") for p in points]
         wd = _i(width, "width")
         if wd < 0:
             raise ValueError("width must be >= 0")
         if wd == 0:
             flat = (c_int32 * (2 * len(pts)))(*[v for p in pts for v in p])
-            _check(_L.bk_draw_polygon(surf._handle, flat, len(pts), _rgba(color)))
+            t._polygon(flat, len(pts), _rgba(color))
         else:
             for i, a in enumerate(pts):
-                draw.line(surf, color, a, pts[(i + 1) % len(pts)], wd)
+                draw.line(t, color, a, pts[(i + 1) % len(pts)], wd)
 
 
 class image:
@@ -456,7 +510,9 @@ class Clock:
         return 1.0 / self._dt if self._dt else 0.0
 
 
+from . import gpu  # noqa: E402  (needs the helpers above)
+
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "draw", "image", "display", "event", "Event", "Clock",
+    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "display", "event", "Event", "Clock",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE",
 ]

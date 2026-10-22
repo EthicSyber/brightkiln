@@ -1,0 +1,363 @@
+"""GPU rendering through wgpu: Metal on macOS, Vulkan on Linux, DirectX 12 on Windows.
+
+Needs a libbrightkiln built with GPU support: ``cargo build --release --features gpu``.
+
+A `Canvas` is a drawing surface on the GPU. The ordinary ``brightkiln.draw`` functions work on it exactly
+as they do on a software `Surface`, and produce the same pixels::
+
+    import brightkiln as bk
+
+    win = bk.gpu.Window((800, 600), "demo")
+    while True:
+        for e in win.events():
+            ...
+        win.canvas.clear((16, 18, 28))
+        bk.draw.circle(win.canvas, (240, 170, 60), (400, 300), 40)
+        win.flip()
+
+Headless use (no window), e.g. to render to an image::
+
+    canvas = bk.gpu.Canvas((256, 256))
+    bk.draw.polygon(canvas, (80, 200, 140), [(10, 10), (240, 40), (120, 230)])
+    bk.image.save(canvas.read(), "out.png")
+"""
+import atexit
+import ctypes
+from ctypes import POINTER, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
+
+from . import BrightkilnError, Event, Surface, _CEvent, _L, _check, _convert, _i, _last_error, _pt, _rgba, _size
+
+_P = c_void_p
+_sig = {
+    "bk_gpu_context_new": (_P, []),
+    "bk_gpu_context_free": (None, [_P]),
+    "bk_gpu_context_adapter_name": (c_size_t, [_P, c_void_p, c_size_t]),
+    "bk_gpu_canvas_new": (_P, [_P, c_uint32, c_uint32]),
+    "bk_gpu_canvas_free": (None, [_P]),
+    "bk_gpu_canvas_width": (c_uint32, [_P]),
+    "bk_gpu_canvas_height": (c_uint32, [_P]),
+    "bk_gpu_canvas_clear": (c_int32, [_P, c_uint32]),
+    "bk_gpu_canvas_flush": (c_int32, [_P]),
+    "bk_gpu_canvas_read": (_P, [_P]),
+    "bk_gpu_fill_rect": (c_int32, [_P] + [c_int32] * 4 + [c_uint32]),
+    "bk_gpu_rect_outline": (c_int32, [_P] + [c_int32] * 5 + [c_uint32]),
+    "bk_gpu_line": (c_int32, [_P] + [c_int32] * 4 + [c_uint32]),
+    "bk_gpu_line_thick": (c_int32, [_P] + [c_int32] * 4 + [ctypes.c_float, c_uint32]),
+    "bk_gpu_fill_circle": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
+    "bk_gpu_circle_outline": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
+    "bk_gpu_fill_polygon": (c_int32, [_P, POINTER(c_int32), c_size_t, c_uint32]),
+    "bk_gpu_image_new": (_P, [_P, _P]),
+    "bk_gpu_image_free": (None, [_P]),
+    "bk_gpu_image_width": (c_uint32, [_P]),
+    "bk_gpu_image_height": (c_uint32, [_P]),
+    "bk_gpu_blit": (c_int32, [_P, _P, c_int32, c_int32]),
+    "bk_gpu_window_open": (_P, [c_uint32, c_uint32, c_char_p]),
+    "bk_gpu_window_close": (None, [_P]),
+    "bk_gpu_window_canvas": (_P, [_P]),
+    "bk_gpu_window_image_new": (_P, [_P, _P]),
+    "bk_gpu_window_flip": (c_int32, [_P]),
+    "bk_gpu_window_poll": (c_int32, [_P, _P]),
+    "bk_gpu_window_set_title": (c_int32, [_P, c_char_p]),
+    "bk_gpu_window_adapter_name": (c_size_t, [_P, c_void_p, c_size_t]),
+}
+for _n, (_r, _a) in _sig.items():
+    try:
+        _f = getattr(_L, _n)
+    except AttributeError:  # this build has no GPU (or no window) support
+        continue
+    _f.restype, _f.argtypes = _r, _a
+
+# Bound now so destructors keep working while the interpreter shuts down and module globals are cleared.
+_context_free = getattr(_L, "bk_gpu_context_free", None)
+_canvas_free = getattr(_L, "bk_gpu_canvas_free", None)
+_image_free = getattr(_L, "bk_gpu_image_free", None)
+_window_close = getattr(_L, "bk_gpu_window_close", None)
+
+HAS_GPU = hasattr(_L, "bk_gpu_context_new")
+HAS_WINDOW = hasattr(_L, "bk_gpu_window_open")
+
+_NO_GPU = "this build of libbrightkiln has no GPU support; rebuild it with `cargo build --release --features gpu`"
+_NO_WINDOW = "this build of libbrightkiln has no GPU window support (it needs the `gpu` and `window` features)"
+
+
+def _require():
+    if not HAS_GPU:
+        raise RuntimeError(_NO_GPU)
+
+
+def _fail(what):
+    """The exception for a native constructor that returned null, with the library's explanation."""
+    detail = _last_error()
+    return BrightkilnError(f"{what}: {detail}" if detail else what)
+
+
+def _name(fn, handle):
+    n = fn(handle, None, 0)
+    if not n:
+        return ""
+    buf = ctypes.create_string_buffer(n)
+    fn(handle, buf, n)
+    return buf.raw[:n].decode("utf-8", "replace")
+
+
+class Context:
+    """A GPU device. Canvases and images belong to one context, and can only be used together."""
+
+    def __init__(self):
+        _require()
+        self._h = _L.bk_gpu_context_new()
+        if not self._h:
+            raise _fail("could not create a GPU context")
+
+    def __del__(self):
+        self.close()
+
+    def close(self, _free=_context_free):
+        """Release this handle. Canvases and images made from it keep working."""
+        h, self._h = getattr(self, "_h", None), None
+        if h and _free:
+            _free(h)
+
+    @property
+    def _handle(self):
+        if not self._h:
+            raise ValueError("GPU context is closed")
+        return self._h
+
+    @property
+    def adapter(self):
+        """Description of the GPU in use, e.g. 'Apple M4 Pro (Metal, IntegratedGpu)'."""
+        return _name(_L.bk_gpu_context_adapter_name, self._handle)
+
+    def canvas(self, size):
+        return Canvas(size, self)
+
+    def image(self, surface):
+        return Image(surface, self)
+
+
+_default = None
+
+
+def default_context():
+    """The shared headless context used when you do not pass one."""
+    global _default
+    if _default is None:
+        _default = Context()
+    return _default
+
+
+@atexit.register
+def _release_default_context():
+    global _default
+    if _default is not None:
+        _default.close()
+        _default = None
+
+
+def is_available():
+    """True if this build has GPU support and a GPU (or software fallback) can be opened."""
+    if not HAS_GPU:
+        return False
+    try:
+        default_context()
+        return True
+    except (BrightkilnError, RuntimeError):
+        return False
+
+
+class Canvas:
+    """A GPU drawing surface. Use ``brightkiln.draw.*`` on it, then `read()` it back or `flip()` its window."""
+
+    def __init__(self, size, context=None):
+        _require()
+        ctx = context if context is not None else default_context()
+        w, h = _size(size)
+        self._owned, self._owner, self._ctx = True, None, ctx
+        self._h = _L.bk_gpu_canvas_new(ctx._handle, w, h)
+        if not self._h:
+            raise _fail(f"could not create a {w}x{h} GPU canvas")
+
+    @classmethod
+    def _borrow(cls, handle, owner):
+        """Wrap a canvas owned by a window; never freed here, and invalid once the window closes."""
+        self = cls.__new__(cls)
+        self._h, self._owned, self._owner, self._ctx = handle, False, owner, None
+        return self
+
+    def __del__(self, _free=_canvas_free):
+        h, self._h = getattr(self, "_h", None), None
+        if h and _free and getattr(self, "_owned", False):
+            _free(h)
+
+    @property
+    def _handle(self):
+        if not self._h:
+            raise ValueError("canvas is closed (its window was closed)")
+        return self._h
+
+    def get_size(self):
+        return (_L.bk_gpu_canvas_width(self._handle), _L.bk_gpu_canvas_height(self._handle))
+
+    def get_width(self):
+        return self.get_size()[0]
+
+    def get_height(self):
+        return self.get_size()[1]
+
+    def clear(self, color):
+        """Fill the whole canvas, discarding anything drawn before."""
+        _check(_L.bk_gpu_canvas_clear(self._handle, _rgba(color)))
+
+    fill = clear
+
+    def blit(self, image, dest=(0, 0)):
+        if not isinstance(image, Image):
+            raise TypeError("blit needs a gpu.Image; make one with context.image(surface) or window.image(surface)")
+        x, y = _pt(dest, "dest")
+        _check(_L.bk_gpu_blit(self._handle, image._handle, x, y))
+
+    def flush(self):
+        """Send queued drawing to the GPU (read() and Window.flip() do this for you)."""
+        _check(_L.bk_gpu_canvas_flush(self._handle))
+
+    def read(self):
+        """Copy the canvas into a new software `Surface`."""
+        h = _L.bk_gpu_canvas_read(self._handle)
+        if not h:
+            raise _fail("could not read the canvas back")
+        return Surface._adopt(h)
+
+    def get_at(self, pos):
+        """One pixel. This reads the whole canvas back, so use `read()` when you need many."""
+        return self.read().get_at(pos)
+
+    def to_bytes(self):
+        return self.read().to_bytes()
+
+    # Primitive hooks used by brightkiln.draw.* (a Surface provides the same set).
+    def _rect(self, x, y, w, h, c):
+        _check(_L.bk_gpu_fill_rect(self._handle, x, y, w, h, c))
+
+    def _rect_outline(self, x, y, w, h, t, c):
+        _check(_L.bk_gpu_rect_outline(self._handle, x, y, w, h, t, c))
+
+    def _line(self, x0, y0, x1, y1, c):
+        _check(_L.bk_gpu_line(self._handle, x0, y0, x1, y1, c))
+
+    def _line_thick(self, x0, y0, x1, y1, width, c):
+        _check(_L.bk_gpu_line_thick(self._handle, x0, y0, x1, y1, float(width), c))
+
+    def _circle(self, cx, cy, r, c):
+        _check(_L.bk_gpu_fill_circle(self._handle, cx, cy, r, c))
+
+    def _circle_outline(self, cx, cy, r, c):
+        _check(_L.bk_gpu_circle_outline(self._handle, cx, cy, r, c))
+
+    def _polygon(self, flat, n, c):
+        _check(_L.bk_gpu_fill_polygon(self._handle, flat, n, c))
+
+
+class Image:
+    """A picture uploaded to the GPU, for drawing onto a `Canvas` of the same context with `Canvas.blit`."""
+
+    def __init__(self, surface, context=None):
+        _require()
+        if not isinstance(surface, Surface):
+            raise TypeError("an Image is made from a Surface")
+        ctx = context if context is not None else default_context()
+        self._owner = ctx
+        self._h = _L.bk_gpu_image_new(ctx._handle, surface._handle)
+        if not self._h:
+            raise _fail("could not upload the image")
+
+    @classmethod
+    def _adopt(cls, handle, owner):
+        self = cls.__new__(cls)
+        self._h, self._owner = handle, owner
+        return self
+
+    def __del__(self, _free=_image_free):
+        h, self._h = getattr(self, "_h", None), None
+        if h and _free:
+            _free(h)
+
+    @property
+    def _handle(self):
+        if not self._h:
+            raise ValueError("image is closed")
+        return self._h
+
+    def get_size(self):
+        return (_L.bk_gpu_image_width(self._handle), _L.bk_gpu_image_height(self._handle))
+
+
+class Window:
+    """A window showing a GPU canvas. Open it on the main thread; only one window can exist at a time.
+
+    The canvas keeps the size you gave here; the window can be resized and the canvas is scaled to fit.
+    Close it with `close()` or a ``with`` block."""
+
+    def __init__(self, size, caption="brightkiln"):
+        _require()
+        if not HAS_WINDOW:
+            raise RuntimeError(_NO_WINDOW)
+        w, h = _size(size)
+        self._h = _L.bk_gpu_window_open(w, h, str(caption).encode())
+        if not self._h:
+            raise _fail("could not open a GPU window (is a display available?)")
+        self.canvas = Canvas._borrow(_L.bk_gpu_window_canvas(self._h), self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        self.close()
+
+    def close(self, _close=_window_close):
+        """Close the window. Its canvas becomes unusable; images made from it keep working."""
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            canvas._h = None
+        h, self._h = getattr(self, "_h", None), None
+        if h and _close:
+            _close(h)
+
+    @property
+    def _handle(self):
+        if not self._h:
+            raise ValueError("window is closed")
+        return self._h
+
+    @property
+    def adapter(self):
+        return _name(_L.bk_gpu_window_adapter_name, self._handle)
+
+    def image(self, surface):
+        """Upload a software Surface as an Image for this window's canvas."""
+        if not isinstance(surface, Surface):
+            raise TypeError("an Image is made from a Surface")
+        h = _L.bk_gpu_window_image_new(self._handle, surface._handle)
+        if not h:
+            raise _fail("could not upload the image")
+        return Image._adopt(h, self)
+
+    def flip(self):
+        """Present the canvas (waits for the display's vertical sync)."""
+        _check(_L.bk_gpu_window_flip(self._handle))
+
+    def events(self):
+        """All pending input events, as a list of `brightkiln.Event`."""
+        out, raw, h = [], _CEvent(), self._handle
+        while _L.bk_gpu_window_poll(h, ctypes.byref(raw)) == 1:
+            out.append(_convert(raw))
+        return out
+
+    def set_caption(self, title):
+        _check(_L.bk_gpu_window_set_title(self._handle, str(title).encode()))
+
+
+__all__ = ["Context", "Canvas", "Image", "Window", "default_context", "is_available", "HAS_GPU", "HAS_WINDOW"]

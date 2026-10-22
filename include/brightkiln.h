@@ -22,6 +22,11 @@
 #define BK_ERR_DECODE -5
 
 /**
+ * The GPU reported a failure; `bk_last_error_message` says what.
+ */
+#define BK_ERR_GPU -6
+
+/**
  * Maximum polygon vertex count accepted over the C ABI.
  */
 #define BK_MAX_POLY_POINTS (1 << 20)
@@ -59,11 +64,37 @@
 #define BK_EV_RESIZED 7
 #endif
 
+#if defined(BK_GPU)
+/**
+ * An offscreen render target. Drawing calls are queued; [`Canvas::flush`] (or
+ * [`Canvas::read_pixels`]) sends them to the GPU in order.
+ */
+typedef struct BkGpuCanvas BkGpuCanvas;
+#endif
+
 #if defined(BK_WINDOW)
 typedef struct BkDisplay BkDisplay;
 #endif
 
 typedef struct BkFont BkFont;
+
+#if defined(BK_GPU)
+/**
+ * A GPU device. Create canvases and images from it.
+ */
+typedef struct BkGpuContext BkGpuContext;
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+typedef struct BkGpuWindow BkGpuWindow;
+#endif
+
+#if defined(BK_GPU)
+/**
+ * A sprite uploaded to the GPU from a software [`Surface`].
+ */
+typedef struct BkGpuImage BkGpuImage;
+#endif
 
 typedef struct BkSurface BkSurface;
 
@@ -83,6 +114,12 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Message describing the last failure on this thread (UTF-8, not NUL-terminated). Returns its full
+ * length; pass a null buffer to ask for the length first.
+ */
+size_t bk_last_error_message(uint8_t *buf, size_t cap);
 
 uint32_t bk_version(void);
 
@@ -179,6 +216,177 @@ int32_t bk_font_draw(BkFont *f,
                      uint32_t rgba);
 
 int32_t bk_font_measure(BkFont *f, const char *text, size_t len, float px, int32_t *w, int32_t *h);
+
+#if defined(BK_GPU)
+/**
+ * Create a headless GPU context (software fallback if no GPU). Null on failure.
+ */
+BkGpuContext *bk_gpu_context_new(void);
+#endif
+
+#if defined(BK_GPU)
+void bk_gpu_context_free(BkGpuContext *c);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Adapter description, e.g. "Apple M4 Pro (Metal, IntegratedGpu)". Returns the full length.
+ */
+size_t bk_gpu_context_adapter_name(const BkGpuContext *c, uint8_t *buf, size_t cap);
+#endif
+
+#if defined(BK_GPU)
+BkGpuCanvas *bk_gpu_canvas_new(const BkGpuContext *ctx, uint32_t w, uint32_t h);
+#endif
+
+#if defined(BK_GPU)
+void bk_gpu_canvas_free(BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+uint32_t bk_gpu_canvas_width(const BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+uint32_t bk_gpu_canvas_height(const BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Fill the whole canvas, discarding anything drawn before it.
+ */
+int32_t bk_gpu_canvas_clear(BkGpuCanvas *c, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Send queued drawing to the GPU.
+ */
+int32_t bk_gpu_canvas_flush(BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Flush and copy the canvas into a new software surface (free it with `bk_surface_free`). Null on failure.
+ */
+BkSurface *bk_gpu_canvas_read(BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+int32_t bk_gpu_fill_rect(BkGpuCanvas *c, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+int32_t bk_gpu_rect_outline(BkGpuCanvas *c,
+                            int32_t x,
+                            int32_t y,
+                            int32_t w,
+                            int32_t h,
+                            int32_t thickness,
+                            uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+int32_t bk_gpu_line(BkGpuCanvas *c, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+int32_t bk_gpu_line_thick(BkGpuCanvas *c,
+                          int32_t x0,
+                          int32_t y0,
+                          int32_t x1,
+                          int32_t y1,
+                          float width,
+                          uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+int32_t bk_gpu_fill_circle(BkGpuCanvas *c, int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+int32_t bk_gpu_circle_outline(BkGpuCanvas *c, int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * `pts` holds `n` (x, y) pairs, i.e. 2*n i32 values. Even-odd fill.
+ */
+int32_t bk_gpu_fill_polygon(BkGpuCanvas *c, const int32_t *pts, size_t n, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Upload a software surface to the GPU. Null on failure.
+ */
+BkGpuImage *bk_gpu_image_new(const BkGpuContext *ctx, const BkSurface *s);
+#endif
+
+#if defined(BK_GPU)
+void bk_gpu_image_free(BkGpuImage *i);
+#endif
+
+#if defined(BK_GPU)
+uint32_t bk_gpu_image_width(const BkGpuImage *i);
+#endif
+
+#if defined(BK_GPU)
+uint32_t bk_gpu_image_height(const BkGpuImage *i);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Draw an image onto a canvas. They must belong to the same context (`BK_ERR_INVALID` otherwise).
+ */
+int32_t bk_gpu_blit(BkGpuCanvas *c, const BkGpuImage *img, int32_t x, int32_t y);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Open a window showing a GPU canvas. Must run on the main thread. Null on failure.
+ */
+BkGpuWindow *bk_gpu_window_open(uint32_t w, uint32_t h, const char *title);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+void bk_gpu_window_close(BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The window's canvas. Owned by the window: valid until `bk_gpu_window_close`; do not free it.
+ */
+BkGpuCanvas *bk_gpu_window_canvas(BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Upload a surface as an image usable on this window's canvas. Free it with `bk_gpu_image_free`.
+ */
+BkGpuImage *bk_gpu_window_image_new(BkGpuWindow *d, const BkSurface *s);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Present the canvas (blocks for vsync).
+ */
+int32_t bk_gpu_window_flip(BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * 1 = event written to `out`, 0 = none pending, <0 = error.
+ */
+int32_t bk_gpu_window_poll(BkGpuWindow *d, BkInputEvent *out);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+int32_t bk_gpu_window_set_title(BkGpuWindow *d, const char *title);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+size_t bk_gpu_window_adapter_name(const BkGpuWindow *d, uint8_t *buf, size_t cap);
+#endif
 
 #if defined(BK_WINDOW)
 /**

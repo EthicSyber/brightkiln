@@ -194,6 +194,10 @@ impl GpuDisplay {
         &mut self.canvas
     }
 
+    pub fn context(&self) -> &Arc<GpuContext> {
+        &self.ctx
+    }
+
     pub fn adapter_name(&self) -> String {
         self.ctx.adapter_name()
     }

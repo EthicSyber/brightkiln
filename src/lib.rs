@@ -17,6 +17,9 @@ mod text;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 
+#[cfg(feature = "gpu")]
+mod ffi_gpu;
+
 #[cfg(feature = "window")]
 mod display;
 #[cfg(feature = "window")]
@@ -41,9 +44,37 @@ pub const BK_ERR_PANIC: i32 = -2;
 pub const BK_ERR_DISPLAY: i32 = -3;
 pub const BK_ERR_INVALID: i32 = -4;
 pub const BK_ERR_DECODE: i32 = -5;
+/// The GPU reported a failure; `bk_last_error_message` says what.
+pub const BK_ERR_GPU: i32 = -6;
 
 /// Maximum polygon vertex count accepted over the C ABI.
 pub const BK_MAX_POLY_POINTS: usize = 1 << 20;
+
+thread_local! {
+    static LAST_ERROR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Remember a human-readable message for the most recent failure on this thread.
+#[cfg_attr(not(any(feature = "window", feature = "gpu")), allow(dead_code))] // only the window and GPU paths report errors
+pub(crate) fn set_last_error(msg: impl Into<String>) {
+    LAST_ERROR.with(|e| *e.borrow_mut() = msg.into());
+}
+
+/// Copy `s` into `buf` (at most `cap` bytes, no terminator) and return the full length of `s`.
+pub(crate) unsafe fn copy_out(s: &str, buf: *mut u8, cap: usize) -> usize {
+    let b = s.as_bytes();
+    if !buf.is_null() && cap > 0 {
+        std::ptr::copy_nonoverlapping(b.as_ptr(), buf, b.len().min(cap));
+    }
+    b.len()
+}
+
+/// Message describing the last failure on this thread (UTF-8, not NUL-terminated). Returns its full
+/// length; pass a null buffer to ask for the length first.
+#[no_mangle]
+pub unsafe extern "C" fn bk_last_error_message(buf: *mut u8, cap: usize) -> usize {
+    LAST_ERROR.with(|e| copy_out(&e.borrow(), buf, cap))
+}
 
 fn guard<F: FnOnce() -> i32>(f: F) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(BK_ERR_PANIC)
@@ -76,7 +107,7 @@ macro_rules! surf {
 
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_0700
+    0x0000_0800
 }
 
 // ------------------------------------------------------------------ surfaces
@@ -367,6 +398,7 @@ mod display_ffi {
         match catch_unwind(AssertUnwindSafe(|| Display::open(w, h, &title))) {
             Ok(Ok(d)) => Box::into_raw(Box::new(d)),
             Ok(Err(e)) => {
+                set_last_error(format!("display open failed: {e}"));
                 eprintln!("brightkiln: display open failed: {e}");
                 std::ptr::null_mut()
             }

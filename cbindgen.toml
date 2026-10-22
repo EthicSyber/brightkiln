@@ -15,9 +15,14 @@ parse_deps = false
 
 [defines]
 "feature = window" = "BK_WINDOW"
+"feature = gpu" = "BK_GPU"
 
 [export.rename]
 "Surface" = "BkSurface"
 "Font" = "BkFont"
 "Display" = "BkDisplay"
 "InputEvent" = "BkInputEvent"
+"GpuContextHandle" = "BkGpuContext"
+"Canvas" = "BkGpuCanvas"
+"GpuImage" = "BkGpuImage"
+"GpuDisplay" = "BkGpuWindow"

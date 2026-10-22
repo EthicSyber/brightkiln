@@ -8,9 +8,10 @@ step "clippy (default features)"; cargo clippy --all-targets -- -D warnings
 step "clippy (no window)"; cargo clippy --all-targets --no-default-features -- -D warnings
 step "rust tests (headless)"; cargo test --no-default-features
 step "rust tests (with window feature)"; cargo test
-step "release build"; cargo build --release
+step "release build (with GPU support)"; cargo build --release --features gpu
 if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/check_header.sh
   step "C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/abi_smoke.c -Ltarget/release -lbrightkiln -o /tmp/bk_abi_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_abi_smoke
+  step "GPU C ABI smoke test (skips if no GPU)"; cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/gpu_smoke.c -Ltarget/release -lbrightkiln -o /tmp/bk_gpu_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_gpu_smoke
 else echo "(skip) cbindgen not installed: cargo install cbindgen --version 0.26.0 --locked"; fi
 step "GPU demo build (used by the Python screen test)"; cargo build --features gpu --example gpu_bounce
 step "python tests"
