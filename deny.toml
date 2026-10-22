@@ -1,13 +1,24 @@
 # cargo-deny: supply-chain policy. Run: cargo deny check
 [advisories]
 yanked = "deny"
+ignore = [
+    # fontdue -> ttf-parser. This is an "unmaintained" notice, not a known vulnerability, and no patched
+    # version exists. We only parse fonts the developer supplies, and font loading is fuzzed in CI and
+    # guarded at the C boundary. Remove this entry when the font stack is replaced (planned with the
+    # GPU text work).
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; pulled in by fontdue; replacement planned" },
+]
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "MPL-2.0"]
+# Trimmed to the licenses actually present in the dependency tree. A new dependency with a different
+# license will fail the check, which forces a conscious decision about adding it here.
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
 confidence-threshold = 0.8
 
 [bans]
-multiple-versions = "warn"
+# winit's platform backends pull in several versions of the same support crates. Not actionable
+# from here, so allowed to keep the output readable. Revisit when winit is upgraded or replaced.
+multiple-versions = "allow"
 wildcards = "deny"
 
 [sources]
