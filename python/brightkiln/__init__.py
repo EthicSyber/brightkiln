@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.11.4"
+__version__ = "0.11.5"
 
 
 def _load():
@@ -211,18 +211,23 @@ class Surface:
         _check(_L.bk_font_draw(font._h, self._handle, text, len(text), x, y, px, c))
 
     def get_size(self):
+        """(width, height) in pixels."""
         return (_L.bk_surface_width(self._handle), _L.bk_surface_height(self._handle))
 
     def get_width(self):
+        """Width in pixels."""
         return self.get_size()[0]
 
     def get_height(self):
+        """Height in pixels."""
         return self.get_size()[1]
 
     def fill(self, color):
+        """Set every pixel to `color`, replacing what was there (alpha included)."""
         _check(_L.bk_surface_fill(self._handle, _rgba(color)))
 
     def blit(self, src, dest=(0, 0)):
+        """Draw `src` (a Surface) onto this one with its top-left corner at `dest`, blending its alpha over what is there. Anything outside is clipped. A surface cannot be blitted onto itself; use `copy()` first."""
         if not isinstance(src, Surface):
             raise TypeError("src must be a Surface")
         if src._handle == self._handle:
@@ -231,11 +236,13 @@ class Surface:
         _check(_L.bk_blit(self._handle, src._handle, x, y))
 
     def copy(self):
+        """A new Surface with the same size and pixels."""
         out = Surface(self.get_size())
         out.blit(self)
         return out
 
     def get_at(self, pos):
+        """The (r, g, b, a) of the pixel at `pos`. Raises IndexError if it is outside the surface."""
         x, y = _pt(pos, "pos")
         out = c_uint32()
         code = _L.bk_surface_get_pixel(self._handle, x, y, ctypes.byref(out))
@@ -246,10 +253,12 @@ class Surface:
         return ((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255)
 
     def set_at(self, pos, color):
+        """Draw one pixel, blending `color`'s alpha over it. Positions outside the surface are ignored."""
         x, y = _pt(pos, "pos")
         _check(_L.bk_surface_set_pixel(self._handle, x, y, _rgba(color)))
 
     def to_bytes(self):
+        """The pixels as raw RGBA bytes, row by row from the top-left (width * height * 4 bytes)."""
         w, h = self.get_size()
         n = w * h * 4
         return ctypes.string_at(_L.bk_surface_pixels(self._handle), n) if n else b""
@@ -268,6 +277,7 @@ class draw:
 
     @staticmethod
     def rect(surf, color, rect, width=0):
+        """Draw a rectangle `(x, y, width, height)`. `width=0` fills it; `width>0` draws an outline that many pixels thick, inside the rectangle."""
         t = _target(surf)
         x, y, w, h = (_i(v, "rect") for v in rect)
         c, wd = _rgba(color), _i(width, "width")
@@ -280,6 +290,7 @@ class draw:
 
     @staticmethod
     def line(surf, color, a, b, width=1):
+        """Draw a line from `a` to `b`. A `width` of 1 or less gives a one-pixel line; larger gives a thick line. Parts outside the target are clipped."""
         t = _target(surf)
         (x0, y0), (x1, y1) = _pt(a, "a"), _pt(b, "b")
         if not isinstance(width, (int, float)) or isinstance(width, bool) or width != width or width < 0:
@@ -291,6 +302,7 @@ class draw:
 
     @staticmethod
     def circle(surf, color, center, radius, width=0):
+        """Draw a circle with the given centre and radius. `width=0` fills it; `width>0` draws a ring that many pixels thick, inside the radius."""
         t = _target(surf)
         cx, cy = _pt(center, "center")
         r, wd = _i(radius, "radius"), _i(width, "width")
@@ -304,6 +316,7 @@ class draw:
 
     @staticmethod
     def polygon(surf, color, points, width=0):
+        """Fill the polygon with vertices `points` (even-odd rule, so concave and self-intersecting shapes work); `width>0` draws its outline instead."""
         t = _target(surf)
         pts = [_pt(p, "points") for p in points]
         wd = _i(width, "width")
@@ -330,6 +343,7 @@ class image:
 
     @staticmethod
     def loads(data):
+        """Decode PNG or JPEG bytes into a Surface. Raises ValueError if they cannot be decoded."""
         data = bytes(data)
         handle = _L.bk_surface_load(data, len(data))
         if not handle:
@@ -338,6 +352,7 @@ class image:
 
     @staticmethod
     def load(path):
+        """Load a PNG or JPEG file as a Surface. Raises ValueError if it cannot be decoded."""
         with open(path, "rb") as f:
             return image.loads(f.read())
 
@@ -353,6 +368,7 @@ class image:
 
     @staticmethod
     def save(surf, path):
+        """Save a Surface as a PNG file."""
         data = image.dumps(surf)
         with open(path, "wb") as f:
             f.write(data)
@@ -494,6 +510,7 @@ class _Display:
         self._surf = None
 
     def set_mode(self, size, caption="brightkiln"):
+        """Open a window with a drawing surface of `size` and return that Surface. There is one window at a time: calling it again replaces the first. Raises RuntimeError if no window can be opened."""
         w, h = _size(size)
         if not hasattr(_L, "bk_display_open"):
             raise RuntimeError("this build of libbrightkiln has no window support")
@@ -505,6 +522,7 @@ class _Display:
         return self._surf
 
     def get_surface(self):
+        """The window's drawing surface (None before `set_mode`)."""
         return self._surf
 
     def set_size(self, size):
@@ -530,14 +548,17 @@ class _Display:
         return self._h
 
     def flip(self):
+        """Show what you have drawn on the window's surface. Call it once per frame (not needed inside `run()`)."""
         _check(_L.bk_display_flip(self._need()))
 
     update = flip
 
     def set_caption(self, title):
+        """Change the window's title."""
         _check(_L.bk_display_set_title(self._need(), str(title).encode()))
 
     def quit(self):
+        """Close the window. Its surface becomes unusable."""
         if self._surf is not None:
             self._surf._h = None  # invalidate: the native framebuffer dies with the display
         if self._h:
@@ -576,6 +597,7 @@ class Clock:
         return int(self._dt * 1000)
 
     def get_fps(self):
+        """Frames per second implied by the last two ticks (0 before the second tick)."""
         return 1.0 / self._dt if self._dt else 0.0
 
 

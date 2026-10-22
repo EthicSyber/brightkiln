@@ -1,6 +1,6 @@
 [package]
 name = "brightkiln"
-version = "0.11.4"
+version = "0.11.5"
 edition = "2021"
 description = "A Rust graphics and game-engine core with a stable C ABI and Python bindings."
 license = "MIT OR Apache-2.0"

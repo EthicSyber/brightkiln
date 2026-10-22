@@ -1,0 +1,151 @@
+"""The documentation is tested: every example runs, every link resolves, and every public name is described.
+
+Python examples in docs/*.md are run in a subprocess by docs_runner.py, in a temporary directory that holds
+the font the examples load. Tags after the language say what an example needs:
+
+    ```python           runs anywhere
+    ```python window    opens a window (needs a display)
+    ```python gpu       needs a GPU (or the software fallback)
+    ```python no-run    shown but never run (a fragment)
+    ```c                compiled against the built library and run
+
+BRIGHTKILN_REQUIRE_GPU and BRIGHTKILN_REQUIRE_DISPLAY turn a missing GPU or display into a failure instead of
+a skip."""
+import inspect
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+import brightkiln as bk
+from brightkiln import gpu
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DOCS = os.path.join(ROOT, "docs")
+RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs_runner.py")
+FONT = os.path.join(ROOT, "tests", "assets", "DejaVuSans.ttf")
+KNOWN_TAGS = {"window", "gpu", "no-run"}
+FENCE = re.compile(r"^```(\w+)([^\n]*)\n(.*?)^```", re.M | re.S)
+
+
+def doc_files():
+    return sorted(f for f in os.listdir(DOCS) if f.endswith(".md"))
+
+
+def examples():
+    for name in doc_files():
+        text = open(os.path.join(DOCS, name), encoding="utf-8").read()
+        for m in FENCE.finditer(text):
+            lang, tags, code = m.group(1), m.group(2).split(), m.group(3)
+            if lang in ("python", "c"):
+                yield pytest.param(name, lang, tags, code, id=f"{name}:{text[:m.start()].count(chr(10)) + 1}:{lang}")
+
+
+ALL = list(examples())
+RUNNABLE = [p for p in ALL if "no-run" not in p.values[2]]
+
+
+def _skip_or_fail(reason, require_env):
+    if os.environ.get(require_env):
+        pytest.fail(f"{reason} (and {require_env} is set)")
+    pytest.skip(reason)
+
+
+def test_the_examples_were_found():
+    """Guards against the extraction quietly finding nothing."""
+    tutorial = [p for p in ALL if p.values[0] == "tutorial.md" and p.values[1] == "python"]
+    assert len(tutorial) >= 10, f"expected the tutorial's 10 Python examples, found {len(tutorial)}"
+    assert any(p.values[1] == "c" for p in ALL), "expected at least one C example"
+    for p in ALL:
+        assert set(p.values[2]) <= KNOWN_TAGS, f"unknown tag in {p.id}: {p.values[2]}"
+
+
+@pytest.mark.parametrize("doc,lang,tags,code", RUNNABLE)
+def test_example_runs(doc, lang, tags, code, tmp_path):
+    if lang == "c":
+        return run_c_example(code, tmp_path)
+    if "gpu" in tags and not (gpu.HAS_GPU and gpu.is_available()):
+        _skip_or_fail("no GPU is available here", "BRIGHTKILN_REQUIRE_GPU")
+    if "window" in tags:
+        if not (os.environ.get("DISPLAY") or sys.platform == "darwin"):
+            _skip_or_fail("no display is available here (try xvfb-run)", "BRIGHTKILN_REQUIRE_DISPLAY")
+        if "gpu" in tags and not gpu.HAS_WINDOW:
+            _skip_or_fail("the library has no GPU window support", "BRIGHTKILN_REQUIRE_GPU")
+    shutil.copy(FONT, tmp_path / "DejaVuSans.ttf")
+    script = tmp_path / "example.py"
+    script.write_text(code, encoding="utf-8")
+    r = subprocess.run([sys.executable, RUNNER, str(script)], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    if r.returncode != 0 and "window" in tags and "could not open" in r.stderr:
+        _skip_or_fail(f"a window could not be opened here: {r.stderr.strip().splitlines()[-1]}", "BRIGHTKILN_REQUIRE_DISPLAY")
+    assert r.returncode == 0, f"{doc} example failed:\n{r.stderr}"
+
+
+def run_c_example(code, tmp_path):
+    cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    libdir = os.path.join(ROOT, "target", "release")
+    has_lib = any(os.path.exists(os.path.join(libdir, n)) for n in ("libbrightkiln.so", "libbrightkiln.dylib"))
+    if not cc or not has_lib or sys.platform == "win32":
+        pytest.skip("needs a C compiler and a built libbrightkiln (cargo build --release)")
+    (tmp_path / "prog.c").write_text(code, encoding="utf-8")
+    build = subprocess.run(
+        [cc, "-Wall", "-Wextra", "-Werror", f"-I{os.path.join(ROOT, 'include')}", "prog.c", f"-L{libdir}", "-lbrightkiln", "-o", "prog"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert build.returncode == 0, build.stderr
+    env = dict(os.environ, LD_LIBRARY_PATH=libdir, DYLD_LIBRARY_PATH=libdir)
+    run = subprocess.run([str(tmp_path / "prog")], cwd=tmp_path, capture_output=True, text=True, env=env, timeout=60)
+    assert run.returncode == 0, f"the C example exited with {run.returncode}:\n{run.stdout}{run.stderr}"
+
+
+def test_relative_links_resolve():
+    files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, "README.md")]
+    broken = []
+    for path in files:
+        for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", open(path, encoding="utf-8").read()):
+            if re.match(r"^(https?:|mailto:|#)", target):
+                continue
+            file_part = target.split("#")[0]
+            if file_part and not os.path.exists(os.path.normpath(os.path.join(os.path.dirname(path), file_part))):
+                broken.append(f"{os.path.relpath(path, ROOT)} -> {target}")
+    assert not broken, broken
+
+
+PUBLIC = [
+    ("Surface", bk.Surface), ("Font", bk.Font), ("Clock", bk.Clock), ("draw", bk.draw), ("image", bk.image),
+    ("display", bk.display), ("event", bk.event), ("Context", gpu.Context), ("Canvas", gpu.Canvas),
+    ("Image", gpu.Image), ("Window", gpu.Window),
+]
+
+
+def public_members(obj):
+    return [n for n, m in inspect.getmembers(obj) if not n.startswith("_") and (callable(m) or isinstance(m, property))]
+
+
+def test_the_reference_describes_every_public_name():
+    reference = open(os.path.join(DOCS, "reference.md"), encoding="utf-8").read()
+    missing = [f"{label}.{n}" for label, obj in PUBLIC for n in public_members(obj) if f"{label}.{n}" not in reference]
+    for name in ["BrightkilnError", "Event", "Clock", "Font", "Surface", "HAS_GPU", "HAS_WINDOW", "is_available", "default_context"]:
+        if name not in reference:
+            missing.append(name)
+    for name in dir(bk):
+        constant = name.isupper() and name != "POINTER" and not name.startswith(("_", "K_"))
+        named_key = name.startswith("K_") and len(name) > 3
+        if (constant or named_key) and name not in reference:
+            missing.append(name)
+    for letters_and_digits in ("K_a", "K_z", "K_0", "K_9"):
+        if letters_and_digits not in reference:
+            missing.append(letters_and_digits)
+    for attribute in bk.Event.__slots__:
+        if f"`{attribute}`" not in reference:
+            missing.append(f"Event.{attribute}")
+    assert not missing, f"docs/reference.md does not describe: {missing}"
+
+
+def test_every_public_api_member_has_a_docstring():
+    undocumented = [f"{label}.{n}" for label, obj in PUBLIC for n in public_members(obj) if not inspect.getdoc(getattr(obj, n))]
+    assert not undocumented, f"missing docstrings: {undocumented}"

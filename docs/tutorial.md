@@ -1,0 +1,364 @@
+# brightkiln tutorial (Python)
+
+This walks you from your first picture to a small game, then shows how to draw on the GPU. Every
+example is a complete program: copy it into a file and run it. They are all run by the test suite
+(`python/tests/test_docs.py`), so they work as written.
+
+## Before you start
+
+1. Build the library: `cargo build --release` in the repository. For the GPU parts of the tutorial add
+   `--features gpu`: `cargo build --release --features gpu`.
+2. Run scripts from the repository root with the Python package on the path:
+   `PYTHONPATH=python python3 myscript.py` (or put your script in `python/`).
+3. The text examples load a font file called `DejaVuSans.ttf`. Any TrueType or OpenType file works; a copy
+   lives in `tests/assets/`. Put the one you use next to your script.
+
+Pixels are numbered from the **top-left** corner: `x` grows to the right and `y` grows **downwards**.
+Colours are `(red, green, blue)` or `(red, green, blue, alpha)` with each number from 0 to 255; alpha 255 is
+solid and 0 is invisible.
+
+## 1. Your first picture
+
+A `Surface` is a grid of pixels in memory. You draw on it with `bk.draw`, and you can save it as a PNG. No
+window is needed.
+
+```python
+import brightkiln as bk
+
+picture = bk.Surface((320, 200))             # 320 pixels wide, 200 tall, fully transparent
+picture.fill((20, 24, 40))                   # a dark blue background
+bk.draw.circle(picture, (240, 170, 60), (160, 100), 50)   # centre (160, 100), radius 50
+bk.draw.rect(picture, (200, 60, 60), (20, 20, 80, 40))    # x, y, width, height
+
+assert picture.get_at((160, 100)) == (240, 170, 60, 255)  # the pixel at the circle's centre
+bk.image.save(picture, "first.png")
+print("saved first.png,", picture.get_size())
+```
+
+Open `first.png` to see the result. Drawing happens in the order you write it: later shapes cover earlier ones.
+
+## 2. Colours, alpha and shapes
+
+Every `bk.draw` function takes the surface, a colour, and the shape. A `width` of 0 (the default) fills the
+shape; a larger `width` draws just an outline that many pixels thick. A colour with alpha below 255 blends
+over what is already there.
+
+```python
+import brightkiln as bk
+
+canvas = bk.Surface((360, 240))
+canvas.fill((16, 18, 28))
+
+bk.draw.rect(canvas, (200, 60, 60), (10, 10, 100, 60))            # filled
+bk.draw.rect(canvas, (240, 200, 80), (120, 10, 100, 60), 3)       # outline, 3 pixels thick
+bk.draw.circle(canvas, (80, 200, 140), (60, 140), 40)             # filled circle
+bk.draw.circle(canvas, (120, 160, 255), (160, 140), 40, 4)        # ring, 4 pixels thick
+bk.draw.line(canvas, (255, 255, 255), (10, 200), (350, 230))      # one-pixel line
+bk.draw.line(canvas, (200, 120, 255), (10, 230), (350, 200), 6)   # thick line
+bk.draw.polygon(canvas, (255, 160, 40), [(260, 20), (290, 90), (235, 50), (285, 50), (230, 90)])  # a star
+
+bk.draw.circle(canvas, (255, 255, 255, 90), (100, 100), 50)       # translucent: alpha 90 of 255
+bk.draw.rect(canvas, (255, 0, 0), (-50, -50, 100, 100))           # partly off the canvas: clipped, no error
+
+assert canvas.get_at((60, 140)) == (80, 200, 140, 255)            # inside the green circle
+red, green, blue, alpha = canvas.get_at((100, 100))               # under the translucent circle
+assert alpha == 255 and red > 16                                  # background, lightened by the white
+bk.image.save(canvas, "shapes.png")
+```
+
+Nothing outside the surface is an error: shapes are simply clipped. A polygon fills with the *even-odd rule*,
+so concave and self-crossing shapes (like the star's overlap) work.
+
+## 3. Images
+
+`bk.image.load` reads a PNG or JPEG into a `Surface`; `bk.image.save` writes a PNG. `blit` copies one surface
+onto another, keeping transparent parts transparent.
+
+```python
+import brightkiln as bk
+
+# Build a small sprite and save it.
+sprite = bk.Surface((32, 32))
+bk.draw.circle(sprite, (240, 170, 60), (16, 16), 14)
+bk.draw.circle(sprite, (255, 255, 255), (11, 12), 4)
+bk.image.save(sprite, "sprite.png")
+
+same = bk.image.load("sprite.png")                  # and read it back
+assert same.to_bytes() == sprite.to_bytes()         # PNG is lossless
+
+scene = bk.Surface((200, 120))
+scene.fill((16, 18, 28))
+for x in range(10, 170, 40):
+    scene.blit(sprite, (x, 40))                     # top-left corner of the sprite goes at (x, 40)
+scene.blit(sprite, (-16, -16))                      # partly off the edge: clipped
+
+raw = scene.to_bytes()                              # width * height * 4 bytes of RGBA
+again = bk.image.frombytes(raw, (200, 120))         # build a surface from raw bytes
+assert again.to_bytes() == raw
+backup = scene.copy()                               # an independent copy
+```
+
+## 4. Text
+
+A `Font` is loaded from a font file. `size()` measures text, `draw()` paints it onto a surface, and `render()`
+makes a new surface just big enough for the text. Sizes are in pixels (1 to 512).
+
+```python
+import brightkiln as bk
+
+font = bk.Font("DejaVuSans.ttf")
+
+width, height = font.size("Hello, brightkiln!", 32)        # measure before drawing
+card = bk.Surface((width + 40, height + 40))
+card.fill((16, 18, 28))
+font.draw(card, "Hello, brightkiln!", (20, 20), 32, (255, 255, 255))   # top-left of the text at (20, 20)
+
+label = font.render("score: 42", 20, (240, 170, 60))       # a Surface sized to fit
+card.blit(label, (20, height + 10))
+font.draw(card, "two\nlines", (width - 60, 20), 16)         # "\n" starts a new line
+bk.image.save(card, "text.png")
+```
+
+Text uses straight rendering: no kerning or complex shaping yet. Characters the font does not have show the
+font's placeholder glyph.
+
+## 5. Opening a window
+
+`bk.display.set_mode` opens a window and returns the `Surface` you draw on. The classic game loop is: handle
+events, update, draw, `flip()` to show the frame, and wait for the next one with a `Clock`.
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "My first window")
+clock = bk.Clock()
+x = 0
+running = True
+while running:
+    for event in bk.event.get():              # always drain the events, or the window stops responding
+        if event.type == bk.QUIT:             # the window's close button
+            running = False
+
+    x = (x + 4) % 640
+    screen.fill((16, 18, 28))
+    bk.draw.circle(screen, (240, 170, 60), (x, 180), 30)
+    bk.display.flip()                         # show what we drew
+    clock.tick(60)                            # sleep so we run at about 60 frames per second
+bk.display.quit()
+```
+
+Open the window on the **main thread**, and only one window can exist at a time. If a window cannot be opened
+(for example on a machine with no display) `set_mode` raises `RuntimeError`.
+
+## 6. Keyboard and mouse
+
+`bk.event.get()` returns the input events since the last call. Each has a `type`; keyboard events have `key`,
+mouse events have `pos` (in your surface's coordinates, even if the window is resized) and mouse button events
+also have `button` (1 left, 2 middle, 3 right). A resize reports `size`, the window's new size in pixels.
+
+There is no "is this key held" call. Keep that state yourself, as `held` does here:
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "Input")
+font = bk.Font("DejaVuSans.ttf")
+clock = bk.Clock()
+
+held = set()
+x, y = 320, 180
+last_click = None
+running = True
+while running:
+    for event in bk.event.get():
+        if event.type == bk.QUIT:
+            running = False
+        elif event.type == bk.KEYDOWN:
+            if event.key == bk.K_ESCAPE:
+                running = False
+            held.add(event.key)
+        elif event.type == bk.KEYUP:
+            held.discard(event.key)
+        elif event.type == bk.MOUSEBUTTONDOWN and event.button == 1:
+            last_click = event.pos
+        elif event.type == bk.VIDEORESIZE:
+            print("the window is now", event.size)
+
+    x += 5 * ((bk.K_RIGHT in held) - (bk.K_LEFT in held))     # True counts as 1, False as 0
+    y += 5 * ((bk.K_DOWN in held) - (bk.K_UP in held))
+
+    screen.fill((16, 18, 28))
+    bk.draw.circle(screen, (240, 170, 60), (x, y), 20)
+    if last_click:
+        bk.draw.circle(screen, (255, 255, 255), last_click, 8, 2)
+    font.draw(screen, "arrows move, click marks, Esc quits", (12, 10), 20)
+    bk.display.flip()
+    clock.tick(60)
+bk.display.quit()
+```
+
+Keys are named `bk.K_a` to `bk.K_z`, `bk.K_0` to `bk.K_9`, `bk.K_SPACE`, `bk.K_RETURN`, `bk.K_ESCAPE`,
+`bk.K_BACKSPACE`, `bk.K_TAB` and the four arrows `bk.K_UP`, `bk.K_DOWN`, `bk.K_LEFT`, `bk.K_RIGHT`. Other keys
+report `key == 0`.
+
+## 7. The callback loop: `run()`
+
+The loop above is *polling*: your code asks the window for events. On macOS the operating system takes over
+while you hold a window by its edge or title bar, so a polling loop **freezes** until you let go. The
+callback loop avoids this: you hand your code to `run()` and the window system calls it.
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "Callbacks")
+state = {"x": 0}
+
+def on_frame(surface):                        # called whenever a frame is due
+    state["x"] = (state["x"] + 4) % 640
+    surface.fill((16, 18, 28))
+    bk.draw.circle(surface, (240, 170, 60), (state["x"], 180), 30)
+    # no flip() here: the loop shows the frame for you
+
+def on_event(event):                          # optional
+    if event.type == bk.KEYDOWN and event.key == bk.K_ESCAPE:
+        return False                          # False stops the loop
+
+bk.display.run(on_frame, on_event, fps=60)    # returns when the loop stops (the close button also stops it)
+bk.display.quit()
+```
+
+The rules: return `False` from either callback to stop; do not call `flip()` yourself; if a callback raises an
+exception the loop stops and the exception is raised from `run()`. `fps=60` is the default for the software
+window; `fps=0` means "as fast as possible". Use whichever style you like: both do the same job.
+
+## 8. A small game
+
+Here is everything together: catch the falling stars with the paddle. Move with the left and right arrows.
+Miss five and the game ends.
+
+```python window
+import random
+import brightkiln as bk
+
+W, H = 640, 400
+random.seed(1)
+screen = bk.display.set_mode((W, H), "Catch the stars")
+font = bk.Font("DejaVuSans.ttf")
+
+paddle_x, paddle_w, paddle_h = W // 2, 90, 14
+paddle_y = H - 30
+stars = []                    # each star is [x, y, speed]
+held = set()
+score = misses = 0
+
+def on_event(event):
+    if event.type == bk.KEYDOWN:
+        if event.key == bk.K_ESCAPE:
+            return False
+        held.add(event.key)
+    elif event.type == bk.KEYUP:
+        held.discard(event.key)
+
+def on_frame(surface):
+    global paddle_x, score, misses
+    paddle_x += 8 * ((bk.K_RIGHT in held) - (bk.K_LEFT in held))
+    paddle_x = max(paddle_w // 2, min(W - paddle_w // 2, paddle_x))
+
+    if random.random() < 0.04:                                  # now and then, drop a new star
+        stars.append([random.randrange(20, W - 20), -10, random.uniform(2, 5)])
+    for star in stars[:]:                                       # [:] so we can remove while looping
+        star[1] += star[2]
+        on_paddle = abs(star[0] - paddle_x) < paddle_w // 2 + 8
+        if paddle_y - 12 < star[1] < paddle_y + paddle_h and on_paddle:
+            stars.remove(star)
+            score += 1
+        elif star[1] > H + 10:
+            stars.remove(star)
+            misses += 1
+
+    surface.fill((16, 18, 28))
+    for sx, sy, _ in stars:
+        bk.draw.polygon(surface, (255, 220, 90), [(sx, sy - 9), (sx + 3, sy - 3), (sx + 9, sy - 3),
+                                                  (sx + 4, sy + 2), (sx + 6, sy + 9), (sx, sy + 5),
+                                                  (sx - 6, sy + 9), (sx - 4, sy + 2), (sx - 9, sy - 3),
+                                                  (sx - 3, sy - 3)])
+    bk.draw.rect(surface, (80, 200, 140), (paddle_x - paddle_w // 2, paddle_y, paddle_w, paddle_h))
+    font.draw(surface, f"score {score}   misses {misses}/5", (12, 10), 22)
+    return misses < 5                                           # False ends the game
+
+bk.display.run(on_frame, on_event)
+bk.display.quit()
+print("final score:", score)
+```
+
+## 9. Using the GPU
+
+If the library was built with `--features gpu`, you can draw on the GPU instead. A `bk.gpu.Canvas` accepts
+the **same** `bk.draw` calls as a `Surface` and produces the same pixels (translucent blending can differ by a
+rounding step), so most code only changes where the target comes from. Check `bk.gpu.is_available()` if your
+program should work without a GPU.
+
+A canvas needs no window. `read()` copies it back to an ordinary `Surface`:
+
+```python gpu
+import brightkiln as bk
+
+canvas = bk.gpu.Canvas((320, 200))                        # a GPU drawing surface
+canvas.clear((20, 24, 40))
+bk.draw.circle(canvas, (240, 170, 60), (160, 100), 50)    # the very same draw calls
+bk.draw.rect(canvas, (200, 60, 60), (20, 20, 80, 40))
+
+picture = canvas.read()                                   # back to a normal Surface
+assert picture.get_at((160, 100)) == (240, 170, 60, 255)
+bk.image.save(picture, "gpu.png")
+print("rendered on", bk.gpu.default_context().adapter)
+```
+
+A `bk.gpu.Window` is a window whose canvas is drawn by the GPU. Pictures to draw are uploaded once as
+`Image`s, then drawn as often as you like:
+
+```python gpu window
+import brightkiln as bk
+
+font = bk.Font("DejaVuSans.ttf")
+with bk.gpu.Window((640, 360), "GPU window") as window:    # the with-block closes the window for you
+    sprite_surface = bk.Surface((32, 32))
+    bk.draw.circle(sprite_surface, (240, 170, 60), (16, 16), 14)
+    sprite = window.image(sprite_surface)                  # upload once
+
+    state = {"x": 0}
+
+    def on_frame(canvas):
+        state["x"] = (state["x"] + 4) % 640
+        canvas.clear((16, 18, 28))
+        canvas.blit(sprite, (state["x"], 160))             # draw it as often as you like
+        font.draw(canvas, f"x = {state['x']}", (12, 10), 24, (255, 255, 255))
+
+    window.run(on_frame)                                   # GPU windows are paced by the display's refresh rate
+```
+
+Two things to remember. Images and canvases belong to one GPU "context": an image made by `window.image(...)`
+only draws on that window's canvas, and mixing them raises `BrightkilnError`. And the canvas keeps the size you
+asked for even if the window is resized: it is scaled to fit.
+
+## 10. When something goes wrong
+
+| You see | Why, and what to do |
+|---|---|
+| `OSError: could not find libbrightkiln...` | The library is not built, or Python cannot find it. Run `cargo build --release`, or set `BRIGHTKILN_LIB` to the library's path. |
+| `RuntimeError: this build of libbrightkiln has no GPU support` | Build with `cargo build --release --features gpu`. |
+| `RuntimeError: could not open a window` | No display is available (a remote shell?), or another window is already open: only one window can exist at a time. |
+| `BrightkilnError: ... different GPU contexts` | An image was made on one context and drawn on a canvas from another. Make images with `window.image(...)` (or `context.image(...)`) for the canvas you draw on. |
+| `ValueError: color components must be ints in 0..255` | Colours are whole numbers from 0 to 255, as 3 or 4 values. |
+| `OverflowError: ... does not fit in a 32-bit integer` | Coordinates must fit in a signed 32-bit integer. |
+| `MemoryError: cannot allocate ...` | A surface can have at most 2**28 pixels. |
+| `ValueError: surface is closed` | You kept using the surface of a window after closing it (or after opening a new window). |
+| The window freezes on macOS while held | Use the callback loop, `run()` (section 7). |
+| Nothing is drawn | You forgot `bk.display.flip()` in a polling loop, or you are drawing on a different surface than the window's. |
+
+## Where next
+
+- `docs/reference.md` lists every function, class and constant.
+- `docs/c-api.md` explains using the library from C and other languages.
+- `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
+  `--log-stalls` options).

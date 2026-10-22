@@ -152,9 +152,11 @@ class Context:
         return _name(_L.bk_gpu_context_adapter_name, self._handle)
 
     def canvas(self, size):
+        """A new offscreen Canvas of `size` on this context."""
         return Canvas(size, self)
 
     def image(self, surface):
+        """Upload a Surface to the GPU as an Image on this context."""
         return Image(surface, self)
 
 
@@ -219,12 +221,15 @@ class Canvas:
         return self._h
 
     def get_size(self):
+        """(width, height) in pixels."""
         return (_L.bk_gpu_canvas_width(self._handle), _L.bk_gpu_canvas_height(self._handle))
 
     def get_width(self):
+        """Width in pixels."""
         return self.get_size()[0]
 
     def get_height(self):
+        """Height in pixels."""
         return self.get_size()[1]
 
     def clear(self, color):
@@ -234,6 +239,7 @@ class Canvas:
     fill = clear
 
     def blit(self, image, dest=(0, 0)):
+        """Draw a gpu.Image with its top-left corner at `dest`, blending its alpha. The image must come from the same context as the canvas (BrightkilnError otherwise)."""
         if not isinstance(image, Image):
             raise TypeError("blit needs a gpu.Image; make one with context.image(surface) or window.image(surface)")
         x, y = _pt(dest, "dest")
@@ -255,6 +261,7 @@ class Canvas:
         return self.read().get_at(pos)
 
     def to_bytes(self):
+        """The canvas as raw RGBA bytes (reads the whole canvas back, like `read()`)."""
         return self.read().to_bytes()
 
     # Primitive hooks used by brightkiln.draw.* (a Surface provides the same set).
@@ -314,6 +321,7 @@ class Image:
         return self._h
 
     def get_size(self):
+        """(width, height) in pixels."""
         return (_L.bk_gpu_image_width(self._handle), _L.bk_gpu_image_height(self._handle))
 
 
@@ -359,6 +367,7 @@ class Window:
 
     @property
     def adapter(self):
+        """Description of the GPU this window uses, e.g. 'Apple M4 Pro (Metal, IntegratedGpu)'."""
         return _name(_L.bk_gpu_window_adapter_name, self._handle)
 
     def image(self, surface):
@@ -382,6 +391,7 @@ class Window:
         return out
 
     def set_caption(self, title):
+        """Change the window's title."""
         _check(_L.bk_gpu_window_set_title(self._handle, str(title).encode()))
 
     def set_size(self, size):
