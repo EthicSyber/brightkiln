@@ -1,13 +1,6 @@
 # cargo-deny: supply-chain policy. Run: cargo deny check
 [advisories]
 yanked = "deny"
-ignore = [
-    # fontdue -> ttf-parser. This is an "unmaintained" notice, not a known vulnerability, and no patched
-    # version exists. We only parse fonts the developer supplies, and font loading is fuzzed in CI and
-    # guarded at the C boundary. Remove this entry when the font stack is replaced (planned with the
-    # GPU text work).
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; pulled in by fontdue; replacement planned" },
-]
 
 [licenses]
 # Trimmed to the licenses actually present in the dependency tree. A new dependency with a different

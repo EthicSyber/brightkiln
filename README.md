@@ -119,10 +119,10 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
 
 - The GPU backend is in progress. Today (`--features gpu`, Rust API only) it renders rectangles and outlines, image sprites,
   lines (plain and thick), circles and rings, and even-odd polygons offscreen and reads them back, matching the software
-  renderer pixel for pixel. GPU text uses the same glyph rasterizer and layout as software, so text lines up pixel for pixel. That rasterizer still
-  depends on the unmaintained `ttf-parser` crate (tracked in `deny.toml`); replacing it is next.
+  renderer pixel for pixel. GPU text uses the same glyph rasterizer (`swash`) and layout as software, so text lines up pixel for pixel. There is no
+  kerning, subpixel positioning or complex shaping yet.
   The window path is still software. Large software alpha blits cost about 1 ns/pixel on an M4.
-- Pinned `image =0.25.2` / `fontdue =0.9.2` so it builds on older Rust; loosen on a current toolchain.
+- Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - On macOS the window pauses while you drag its edge (the OS blocks the event loop); it redraws on release. This needs a
   callback-driven event loop rather than polling, and applies to both the software and the GPU window.
 - Only common keys are mapped; no audio or gamepads yet; text has no kerning or complex shaping.

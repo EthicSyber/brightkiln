@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! TrueType/OpenType text via fontdue, with a per-size glyph cache.
+//! TrueType/OpenType text via swash (a maintained pure-Rust font scaler), with a per-size glyph cache.
 //!
 //! Layout (where each glyph goes) is done once, by [`Font::layout`], and shared by the software renderer
 //! (`Font::draw`) and the GPU renderer (`Canvas::draw_text`), so both put every glyph at the same pixel.
@@ -7,14 +7,30 @@
 use crate::surface::{Color, Surface};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use swash::scale::{Render, ScaleContext, Source};
+use swash::zeno::Format;
+use swash::{CacheKey, FontRef};
 
 static NEXT_FONT_ID: AtomicU64 = AtomicU64::new(1);
 
 pub struct Font {
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))] // only the GPU glyph atlas reads it
     id: u64,
-    inner: fontdue::Font,
-    cache: HashMap<(char, u32), (fontdue::Metrics, Vec<u8>)>,
+    data: Vec<u8>,
+    offset: u32,
+    key: CacheKey,
+    scaler_cache: ScaleContext,
+    cache: HashMap<(char, u32), (GlyphInfo, Vec<u8>)>,
+}
+
+/// Size and placement of one rasterized glyph, relative to its pen position and the baseline.
+#[derive(Clone, Copy)]
+struct GlyphInfo {
+    width: usize,
+    height: usize,
+    left: i32, // pixels from the pen position to the bitmap's left edge
+    top: i32,  // pixels from the baseline up to the bitmap's top edge
+    advance: f32,
 }
 
 /// One visible glyph, positioned: its bitmap's top-left pixel and size.
@@ -39,8 +55,16 @@ fn clamp_px(px: f32) -> f32 {
 
 impl Font {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        let inner = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).map_err(|e| e.to_string())?;
-        Ok(Self { id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed), inner, cache: HashMap::new() })
+        let font = FontRef::from_index(data, 0).ok_or("not a valid font file")?;
+        let (offset, key) = (font.offset, font.key);
+        Ok(Self {
+            id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed),
+            data: data.to_vec(),
+            offset,
+            key,
+            scaler_cache: ScaleContext::new(),
+            cache: HashMap::new(),
+        })
     }
 
     /// Unique per loaded font; lets the GPU glyph atlas tell fonts apart.
@@ -49,20 +73,43 @@ impl Font {
         self.id
     }
 
-    fn glyph(&mut self, ch: char, px: f32) -> &(fontdue::Metrics, Vec<u8>) {
+    fn glyph(&mut self, ch: char, px: f32) -> &(GlyphInfo, Vec<u8>) {
         let key = (ch, px.to_bits());
         if self.cache.len() > 4096 {
             self.cache.clear();
         }
-        let font = &self.inner;
-        self.cache.entry(key).or_insert_with(|| font.rasterize(ch, px))
+        if !self.cache.contains_key(&key) {
+            let entry = self.rasterize(ch, px);
+            self.cache.insert(key, entry);
+        }
+        &self.cache[&key]
     }
 
-    fn line_metrics(&self, px: f32) -> (f32, f32) {
-        match self.inner.horizontal_line_metrics(px) {
-            Some(m) => (m.ascent, m.new_line_size),
-            None => (px, px * 1.2),
+    fn rasterize(&mut self, ch: char, px: f32) -> (GlyphInfo, Vec<u8>) {
+        let font = FontRef { data: &self.data, offset: self.offset, key: self.key };
+        let glyph_id = font.charmap().map(ch);
+        let advance = font.glyph_metrics(&[]).scale(px).advance_width(glyph_id);
+        let mut scaler = self.scaler_cache.builder(font).size(px).hint(false).build();
+        match Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph_id) {
+            Some(img)
+                if img.placement.width > 0
+                    && img.placement.height > 0
+                    && img.data.len() == img.placement.width as usize * img.placement.height as usize =>
+            {
+                let p = img.placement;
+                let info =
+                    GlyphInfo { width: p.width as usize, height: p.height as usize, left: p.left, top: p.top, advance };
+                (info, img.data)
+            }
+            _ => (GlyphInfo { width: 0, height: 0, left: 0, top: 0, advance }, Vec::new()),
         }
+    }
+
+    /// (ascent, line height) in pixels at `px`.
+    fn line_metrics(&self, px: f32) -> (f32, f32) {
+        let font = FontRef { data: &self.data, offset: self.offset, key: self.key };
+        let m = font.metrics(&[]).scale(px);
+        (m.ascent, m.ascent + m.descent + m.leading)
     }
 
     /// Size in pixels of `text` (handles '\n').
@@ -77,7 +124,7 @@ impl Font {
                 pen = 0.0;
                 lines += 1;
             } else {
-                pen += self.glyph(ch, px).0.advance_width;
+                pen += self.glyph(ch, px).0.advance;
             }
         }
         max_w = max_w.max(pen);
@@ -101,13 +148,13 @@ impl Font {
             if m.width > 0 && m.height > 0 {
                 out.push(PlacedGlyph {
                     ch,
-                    x: (pen_x + m.xmin as f32).round() as i32,
-                    y: (baseline - m.height as f32 - m.ymin as f32).round() as i32,
+                    x: (pen_x + m.left as f32).round() as i32,
+                    y: (baseline - m.top as f32).round() as i32,
                     width: m.width,
                     height: m.height,
                 });
             }
-            pen_x += m.advance_width;
+            pen_x += m.advance;
         }
         (out, px)
     }
