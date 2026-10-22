@@ -226,27 +226,406 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
+/// Opaque-only scenes have no blending, so the two renderers must agree on every pixel.
+fn opaque_sprite() -> Surface {
+    let mut s = Surface::new(24, 20);
+    s.fill(c(30, 60, 200, 255));
+    s.circle(12, 10, 9, c(255, 220, 80, 255));
+    s.rect(Rect { x: 0, y: 0, w: 6, h: 6 }, c(10, 200, 90, 255));
+    s.rect(Rect { x: 18, y: 14, w: 6, h: 6 }, c(200, 30, 30, 255));
+    s
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]
-    fn random_scenes_match_software(ops in proptest::collection::vec(op(), 1..25)) {
+    fn random_opaque_scenes_match_software_exactly(ops in proptest::collection::vec(op(), 1..25)) {
         let Some(ctx) = ctx() else { return Ok(()) };
-        let s = sprite();
+        let s = opaque_sprite();
         let img = GpuImage::from_surface(&ctx, &s).unwrap();
         let mut canvas = Canvas::new(&ctx, 61, 47).unwrap();
         let mut sw = Surface::new(61, 47);
+        let opaque = |v: u32| Color::from_u32(v | 0xff);
         for o in &ops {
             match o {
-                Op::Clear(v) => { canvas.clear(Color::from_u32(*v)); sw.fill(Color::from_u32(*v)); }
+                Op::Clear(v) => { canvas.clear(opaque(*v)); sw.fill(opaque(*v)); }
                 Op::Rect(x, y, w, h, v) => {
                     let r = Rect { x: *x, y: *y, w: *w, h: *h };
-                    canvas.fill_rect(r, Color::from_u32(*v)); sw.rect(r, Color::from_u32(*v));
+                    canvas.fill_rect(r, opaque(*v)); sw.rect(r, opaque(*v));
                 }
                 Op::Blit(x, y) => { canvas.blit(&img, *x, *y); sw.blit(&s, *x, *y); }
             }
         }
         let got = canvas.read_pixels().unwrap();
-        let (max, _) = got.diff(&sw).unwrap();
-        prop_assert!(max <= 2, "max channel difference {max}");
+        prop_assert_eq!(got.diff(&sw), Some((0, 0)));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shapes: lines, circles, polygons, outlines. The same scene is drawn by the software renderer and
+// by the GPU renderer through one trait, so each test below is written once.
+// ---------------------------------------------------------------------------------------------
+
+struct Sprite {
+    sw: Surface,
+    gpu: GpuImage,
+}
+
+trait Painter {
+    fn clear(&mut self, c: Color);
+    fn rect(&mut self, r: Rect, c: Color);
+    fn rect_outline(&mut self, r: Rect, t: i32, c: Color);
+    fn line(&mut self, a: (i32, i32), b: (i32, i32), c: Color);
+    fn line_thick(&mut self, a: (i32, i32), b: (i32, i32), w: f32, c: Color);
+    fn circle(&mut self, cx: i32, cy: i32, r: i32, c: Color);
+    fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color);
+    fn polygon(&mut self, pts: &[(i32, i32)], c: Color);
+    fn blit(&mut self, s: &Sprite, x: i32, y: i32);
+}
+
+impl Painter for Surface {
+    fn clear(&mut self, c: Color) {
+        self.fill(c)
+    }
+    fn rect(&mut self, r: Rect, c: Color) {
+        Surface::rect(self, r, c)
+    }
+    fn rect_outline(&mut self, r: Rect, t: i32, c: Color) {
+        Surface::rect_outline(self, r, t, c)
+    }
+    fn line(&mut self, a: (i32, i32), b: (i32, i32), c: Color) {
+        Surface::line(self, a.0, a.1, b.0, b.1, c)
+    }
+    fn line_thick(&mut self, a: (i32, i32), b: (i32, i32), w: f32, c: Color) {
+        Surface::line_thick(self, a.0, a.1, b.0, b.1, w, c)
+    }
+    fn circle(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        Surface::circle(self, cx, cy, r, c)
+    }
+    fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        Surface::circle_outline(self, cx, cy, r, c)
+    }
+    fn polygon(&mut self, pts: &[(i32, i32)], c: Color) {
+        Surface::polygon(self, pts, c)
+    }
+    fn blit(&mut self, s: &Sprite, x: i32, y: i32) {
+        Surface::blit(self, &s.sw, x, y)
+    }
+}
+
+impl Painter for Canvas {
+    fn clear(&mut self, c: Color) {
+        Canvas::clear(self, c)
+    }
+    fn rect(&mut self, r: Rect, c: Color) {
+        self.fill_rect(r, c)
+    }
+    fn rect_outline(&mut self, r: Rect, t: i32, c: Color) {
+        Canvas::rect_outline(self, r, t, c)
+    }
+    fn line(&mut self, a: (i32, i32), b: (i32, i32), c: Color) {
+        Canvas::line(self, a.0, a.1, b.0, b.1, c)
+    }
+    fn line_thick(&mut self, a: (i32, i32), b: (i32, i32), w: f32, c: Color) {
+        Canvas::line_thick(self, a.0, a.1, b.0, b.1, w, c)
+    }
+    fn circle(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        self.fill_circle(cx, cy, r, c)
+    }
+    fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        Canvas::circle_outline(self, cx, cy, r, c)
+    }
+    fn polygon(&mut self, pts: &[(i32, i32)], c: Color) {
+        self.fill_polygon(pts, c)
+    }
+    fn blit(&mut self, s: &Sprite, x: i32, y: i32) {
+        Canvas::blit(self, &s.gpu, x, y)
+    }
+}
+
+fn make_sprite(ctx: &Arc<GpuContext>) -> Sprite {
+    let sw = sprite();
+    let gpu = GpuImage::from_surface(ctx, &sw).unwrap();
+    Sprite { sw, gpu }
+}
+
+const BG: Color = c(10, 12, 20, 255);
+const FG: Color = c(240, 120, 60, 255);
+const SEE_THROUGH: Color = c(240, 120, 60, 100);
+
+/// Draw the same scene on a fresh GPU canvas and a fresh software surface, and compare.
+fn compare(ctx: &Arc<GpuContext>, name: &str, size: (u32, u32), tol: u8, draw: impl Fn(&mut dyn Painter)) {
+    let mut canvas = Canvas::new(ctx, size.0, size.1).unwrap();
+    let mut sw = Surface::new(size.0, size.1);
+    Painter::clear(&mut canvas, BG);
+    Painter::clear(&mut sw, BG);
+    draw(&mut canvas);
+    draw(&mut sw);
+    assert_close(name, &canvas.read_pixels().unwrap(), &sw, tol);
+}
+
+#[test]
+fn circles_match_software_exactly() {
+    let ctx = gpu!();
+    let centres = [(20, 20), (0, 0), (63, 63), (-5, 30), (30, 70), (100, 100), (31, 32)];
+    for r in 0..=40 {
+        for (cx, cy) in centres {
+            compare(&ctx, &format!("circle_r{r}_at_{cx}_{cy}"), (64, 64), 0, |p| p.circle(cx, cy, r, FG));
+            compare(&ctx, &format!("ring_r{r}_at_{cx}_{cy}"), (64, 64), 0, |p| p.circle_outline(cx, cy, r, FG));
+        }
+    }
+    for r in [1, 5, 17, 33] {
+        compare(&ctx, &format!("circle_alpha_r{r}"), (64, 64), 2, |p| p.circle(30, 30, r, SEE_THROUGH));
+        compare(&ctx, &format!("ring_alpha_r{r}"), (64, 64), 2, |p| p.circle_outline(30, 30, r, SEE_THROUGH));
+    }
+    compare(&ctx, "negative_radius", (16, 16), 0, |p| {
+        p.circle(8, 8, -3, FG);
+        p.circle_outline(8, 8, -1, FG);
+    });
+}
+
+#[test]
+fn large_circles_fall_back_to_exact_cpu_spans() {
+    // Radii beyond what the shader can compute exactly in f32 must still match, bit for bit.
+    let ctx = gpu!();
+    let cases = [
+        (20, 20, 2048),
+        (20, 20, 2049),
+        (20, 20, 3000),
+        (-3000, 20, 3010),
+        (20, 20, 100_000),
+        (1 << 22, 5, 2048),
+        ((1 << 22) + 1, 5, 40),
+        (i32::MAX, i32::MIN, i32::MAX),
+        (i32::MIN, i32::MAX, i32::MAX),
+        (0, 0, i32::MAX),
+    ];
+    for (cx, cy, r) in cases {
+        compare(&ctx, &format!("big_circle_{cx}_{cy}_{r}"), (40, 40), 0, |p| p.circle(cx, cy, r, FG));
+        compare(&ctx, &format!("big_ring_{cx}_{cy}_{r}"), (40, 40), 0, |p| p.circle_outline(cx, cy, r, FG));
+    }
+}
+
+#[test]
+fn lines_match_software_exactly_in_every_direction() {
+    let ctx = gpu!();
+    // 64 directions around a centre covers every octant, plus axis-aligned and diagonal cases.
+    for i in 0..64 {
+        let a = i as f64 * std::f64::consts::TAU / 64.0;
+        let end = (32 + (28.0 * a.cos()).round() as i32, 32 + (28.0 * a.sin()).round() as i32);
+        compare(&ctx, &format!("line_dir{i}"), (64, 64), 0, |p| p.line((32, 32), end, FG));
+    }
+    let cases: [((i32, i32), (i32, i32)); 12] = [
+        ((5, 5), (5, 5)),   // a single point
+        ((0, 0), (63, 63)), // corner to corner
+        ((63, 0), (0, 63)),
+        ((-20, 5), (90, 40)),     // enters and leaves the canvas
+        ((-50, -50), (-10, -10)), // entirely off-canvas
+        ((10, -30), (12, 120)),   // steep, crosses top and bottom
+        ((-30, 10), (120, 12)),   // shallow, crosses both sides
+        ((3, 40), (60, 40)),      // horizontal
+        ((40, 3), (40, 60)),      // vertical
+        ((i32::MIN, i32::MIN), (i32::MAX, i32::MAX)),
+        ((i32::MIN, 7), (i32::MAX, 7)),
+        ((7, i32::MIN), (30, i32::MAX)),
+    ];
+    for (n, (a, b)) in cases.into_iter().enumerate() {
+        compare(&ctx, &format!("line_case{n}"), (64, 64), 0, |p| p.line(a, b, FG));
+        compare(&ctx, &format!("line_alpha_case{n}"), (64, 64), 2, |p| p.line(a, b, SEE_THROUGH));
+    }
+}
+
+#[test]
+fn thick_lines_match_software_exactly() {
+    let ctx = gpu!();
+    let widths = [0.5, 1.0, 1.5, 2.0, 3.0, 8.0, 21.5, 0.0, -2.0, f32::NAN, f32::INFINITY, 1e9];
+    let segments: [((i32, i32), (i32, i32)); 6] = [
+        ((8, 8), (55, 40)),
+        ((8, 50), (55, 10)),
+        ((10, 32), (54, 32)),
+        ((32, 5), (32, 58)),
+        ((20, 20), (20, 20)), // zero length
+        ((-40, 10), (120, 50)),
+    ];
+    for (wi, w) in widths.into_iter().enumerate() {
+        for (si, (a, b)) in segments.into_iter().enumerate() {
+            compare(&ctx, &format!("thick_w{wi}_seg{si}"), (64, 64), 0, |p| p.line_thick(a, b, w, FG));
+        }
+    }
+    compare(&ctx, "thick_alpha", (64, 64), 2, |p| p.line_thick((6, 6), (58, 40), 5.0, SEE_THROUGH));
+}
+
+#[test]
+fn polygons_match_software_exactly() {
+    let ctx = gpu!();
+    let shapes: Vec<(&str, Vec<(i32, i32)>)> = vec![
+        ("triangle", vec![(5, 5), (58, 12), (20, 55)]),
+        ("hexagon", vec![(32, 4), (56, 18), (56, 44), (32, 58), (8, 44), (8, 18)]),
+        ("concave_arrow", vec![(5, 30), (30, 5), (30, 20), (58, 20), (58, 40), (30, 40), (30, 58)]),
+        ("pentagram_self_intersecting", vec![(32, 3), (50, 58), (4, 22), (60, 22), (14, 58)]),
+        ("bowtie", vec![(5, 5), (58, 58), (58, 5), (5, 58)]),
+        ("two_points", vec![(5, 5), (50, 50)]),
+        ("one_point", vec![(5, 5)]),
+        ("empty", vec![]),
+        ("collinear", vec![(5, 5), (30, 30), (55, 55)]),
+        ("partly_off_canvas", vec![(-20, -20), (80, 10), (30, 90)]),
+        ("fully_off_canvas", vec![(100, 100), (150, 100), (120, 150)]),
+        ("extreme", vec![(i32::MIN, i32::MIN), (i32::MAX, 0), (0, i32::MAX)]),
+        ("extreme_2", vec![(i32::MIN, 10), (i32::MAX, 10), (i32::MAX, 40), (i32::MIN, 40)]),
+        ("repeated_vertices", vec![(10, 10), (10, 10), (50, 10), (50, 10), (30, 50)]),
+    ];
+    for (name, pts) in &shapes {
+        compare(&ctx, &format!("polygon_{name}"), (64, 64), 0, |p| p.polygon(pts, FG));
+    }
+    // overlapping translucent shapes: every pixel must be blended exactly once per shape
+    compare(&ctx, "polygon_alpha", (64, 64), 2, |p| {
+        p.polygon(&shapes[3].1, SEE_THROUGH);
+        p.polygon(&shapes[0].1, c(20, 200, 90, 90));
+    });
+}
+
+#[test]
+fn rect_outlines_match_software_exactly() {
+    let ctx = gpu!();
+    let rects = [
+        Rect { x: 5, y: 5, w: 40, h: 30 },
+        Rect { x: -10, y: -10, w: 50, h: 40 },
+        Rect { x: 40, y: 40, w: 60, h: 60 },
+        Rect { x: 10, y: 10, w: 3, h: 3 },
+        Rect { x: 10, y: 10, w: 1, h: 1 },
+        Rect { x: 10, y: 10, w: 0, h: 9 },
+        Rect { x: 10, y: 10, w: -5, h: 9 },
+        Rect { x: i32::MAX - 1, y: 0, w: i32::MAX, h: 5 },
+        Rect { x: i32::MIN, y: i32::MIN, w: i32::MAX, h: i32::MAX },
+    ];
+    for (ri, r) in rects.into_iter().enumerate() {
+        for t in [i32::MIN, -1, 0, 1, 2, 3, 7, 25, i32::MAX] {
+            compare(&ctx, &format!("outline_r{ri}_t{t}"), (64, 64), 0, |p| p.rect_outline(r, t, FG));
+        }
+    }
+    compare(&ctx, "outline_alpha", (64, 64), 2, |p| p.rect_outline(rects[0], 4, SEE_THROUGH));
+}
+
+#[test]
+fn mixed_scene_with_every_primitive_keeps_draw_order() {
+    let ctx = gpu!();
+    let sprite = make_sprite(&ctx);
+    compare(&ctx, "mixed_scene", (96, 72), 2, |p| {
+        p.rect(Rect { x: 4, y: 4, w: 88, h: 64 }, c(30, 40, 90, 255));
+        p.circle(48, 36, 30, c(200, 60, 60, 180));
+        p.polygon(&[(10, 60), (48, 8), (86, 60)], c(60, 200, 90, 140));
+        p.line_thick((6, 6), (90, 66), 4.0, c(255, 255, 255, 200));
+        p.circle_outline(48, 36, 20, c(0, 0, 0, 255));
+        p.blit(&sprite, 30, 20);
+        p.rect_outline(Rect { x: 2, y: 2, w: 92, h: 68 }, 2, c(255, 220, 0, 255));
+        p.line((0, 71), (95, 0), c(0, 255, 255, 128));
+    });
+}
+
+#[derive(Debug, Clone)]
+enum ShapeOp {
+    Clear(u32),
+    Rect(i32, i32, i32, i32, u32),
+    Outline(i32, i32, i32, i32, i32, u32),
+    Line(i32, i32, i32, i32, u32),
+    Thick(i32, i32, i32, i32, f32, u32),
+    Circle(i32, i32, i32, u32),
+    Ring(i32, i32, i32, u32),
+    Poly(Vec<(i32, i32)>, u32),
+    Blit(i32, i32),
+}
+
+fn shape_op() -> impl Strategy<Value = ShapeOp> {
+    let x = -40i32..110;
+    let y = -40i32..90;
+    prop_oneof![
+        1 => any::<u32>().prop_map(ShapeOp::Clear),
+        3 => (x.clone(), y.clone(), -5i32..70, -5i32..70, any::<u32>()).prop_map(|(a, b, w, h, c)| ShapeOp::Rect(a, b, w, h, c)),
+        2 => (x.clone(), y.clone(), -5i32..70, -5i32..70, -2i32..12, any::<u32>()).prop_map(|(a, b, w, h, t, c)| ShapeOp::Outline(a, b, w, h, t, c)),
+        3 => (x.clone(), y.clone(), x.clone(), y.clone(), any::<u32>()).prop_map(|(a, b, p, q, c)| ShapeOp::Line(a, b, p, q, c)),
+        2 => (x.clone(), y.clone(), x.clone(), y.clone(), 0.0f32..12.0, any::<u32>()).prop_map(|(a, b, p, q, w, c)| ShapeOp::Thick(a, b, p, q, w, c)),
+        3 => (x.clone(), y.clone(), -2i32..50, any::<u32>()).prop_map(|(a, b, r, c)| ShapeOp::Circle(a, b, r, c)),
+        2 => (x.clone(), y.clone(), -2i32..50, any::<u32>()).prop_map(|(a, b, r, c)| ShapeOp::Ring(a, b, r, c)),
+        3 => (proptest::collection::vec((x.clone(), y.clone()), 0..8), any::<u32>()).prop_map(|(p, c)| ShapeOp::Poly(p, c)),
+        2 => (x, y).prop_map(|(a, b)| ShapeOp::Blit(a, b)),
+    ]
+}
+
+fn colour(v: u32, opaque: bool) -> Color {
+    Color::from_u32(if opaque { v | 0xff } else { v })
+}
+
+fn apply(p: &mut dyn Painter, sprite: &Sprite, o: &ShapeOp, opaque: bool) {
+    let k = |v: &u32| colour(*v, opaque);
+    match o {
+        ShapeOp::Clear(v) => p.clear(colour(*v, true)), // a translucent clear would be a no-op on alpha-less targets
+        ShapeOp::Rect(a, b, w, h, v) => p.rect(Rect { x: *a, y: *b, w: *w, h: *h }, k(v)),
+        ShapeOp::Outline(a, b, w, h, t, v) => p.rect_outline(Rect { x: *a, y: *b, w: *w, h: *h }, *t, k(v)),
+        ShapeOp::Line(a, b, x, y, v) => p.line((*a, *b), (*x, *y), k(v)),
+        ShapeOp::Thick(a, b, x, y, w, v) => p.line_thick((*a, *b), (*x, *y), *w, k(v)),
+        ShapeOp::Circle(a, b, r, v) => p.circle(*a, *b, *r, k(v)),
+        ShapeOp::Ring(a, b, r, v) => p.circle_outline(*a, *b, *r, k(v)),
+        ShapeOp::Poly(pts, v) => p.polygon(pts, k(v)),
+        ShapeOp::Blit(a, b) => p.blit(sprite, *a, *b),
+    }
+}
+
+fn run_scene(ctx: &Arc<GpuContext>, ops: &[ShapeOp], sprite: &Sprite, opaque: bool) -> (Surface, Surface) {
+    let mut canvas = Canvas::new(ctx, 67, 53).unwrap();
+    let mut sw = Surface::new(67, 53);
+    for o in ops {
+        apply(&mut canvas, sprite, o, opaque);
+        apply(&mut sw, sprite, o, opaque);
+    }
+    (canvas.read_pixels().unwrap(), sw)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(60))]
+
+    /// With opaque colours and an opaque sprite there is no blending, so geometry, clipping and
+    /// draw order must agree on every single pixel, for every shape type at once.
+    #[test]
+    fn random_opaque_shape_scenes_match_software_exactly(ops in proptest::collection::vec(shape_op(), 1..30)) {
+        let Some(ctx) = ctx() else { return Ok(()) };
+        let sw_sprite = opaque_sprite();
+        let sprite = Sprite { gpu: GpuImage::from_surface(&ctx, &sw_sprite).unwrap(), sw: sw_sprite };
+        let (got, want) = run_scene(&ctx, &ops, &sprite, true);
+        prop_assert_eq!(got.diff(&want), Some((0, 0)));
+    }
+
+    /// Translucent blending differs from software only by rounding, at most 1 per layer. Short
+    /// scenes keep the layer count (and so the allowed error) small and meaningful.
+    #[test]
+    fn short_translucent_scenes_stay_within_rounding(ops in proptest::collection::vec(shape_op(), 1..4)) {
+        let Some(ctx) = ctx() else { return Ok(()) };
+        let sprite = make_sprite(&ctx);
+        let (got, want) = run_scene(&ctx, &ops, &sprite, false);
+        let (max, _) = got.diff(&want).unwrap();
+        prop_assert!(max <= 4, "max channel difference {max} after {} ops", ops.len());
+    }
+}
+
+/// At large radii f32 cannot tell d^2 = r^2 + 1 from d^2 = r^2, so a shader-only circle would get
+/// these pixels wrong. Each case places pixel (10, 10) at an integer offset (dx, dy) from the centre
+/// whose squared distance is a hair outside (or exactly on) the boundary, e.g. 28680^2 + 8801^2 =
+/// 30000^2 + 1. Radii beyond the shader's exact range must take the exact CPU path and agree.
+#[test]
+fn huge_circle_boundary_near_ties_are_exact() {
+    let ctx = gpu!();
+    let cases = [
+        (30_000, 28_680, 8_801),   // d^2 = r^2 + 1      (outside a filled circle)
+        (30_000, 11_815, 27_576),  // d^2 = r^2 + r + 1  (just outside a ring)
+        (30_000, 10_560, 28_080),  // d^2 = r^2          (exactly on the boundary: inside)
+        (100_000, 48_320, 87_551), // d^2 = r^2 + 1
+    ];
+    for (r, dx, dy) in cases {
+        for (sx, sy) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let (cx, cy) = (10 - sx * dx, 10 - sy * dy);
+            compare(&ctx, &format!("tie_fill_r{r}_{dx}_{dy}_{sx}_{sy}"), (40, 40), 0, |p| p.circle(cx, cy, r, FG));
+            compare(&ctx, &format!("tie_ring_r{r}_{dx}_{dy}_{sx}_{sy}"), (40, 40), 0, |p| {
+                p.circle_outline(cx, cy, r, FG)
+            });
+        }
     }
 }

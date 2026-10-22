@@ -5,11 +5,19 @@
 //! straight-alpha "over" formula as the software renderer, so the two can be compared directly.
 #![forbid(unsafe_code)]
 
-use crate::surface::{Color, Rect, Surface};
+use crate::surface::{
+    circle_outline_spans, circle_spans, outline_rects, polygon_spans, thick_line, Color, LinePixels, Rect, Surface,
+    ThickLine,
+};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const NO_SHAPE: [f32; 4] = [0.0; 4];
+/// Circles up to this radius (and centres within `MAX_CENTRE`) are tested in the shader, where the
+/// f32 arithmetic is exact. Larger ones use the exact CPU span path instead.
+const MAX_SHADER_RADIUS: u32 = 2048;
+const MAX_CENTRE: u32 = 1 << 22;
 
 #[derive(Debug)]
 pub enum GpuError {
@@ -48,6 +56,8 @@ struct Vertex {
     pos: [f32; 2],
     texel: [f32; 2],
     color: [f32; 4],
+    /// (kind, centre x, centre y, radius). Kind 0 means "no shape test"; see shader.wgsl.
+    shape: [f32; 4],
 }
 
 /// The GPU device, queue and the one render pipeline everything shares.
@@ -135,7 +145,7 @@ impl GpuContext {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4],
                 })],
             },
             fragment: Some(wgpu::FragmentState {
@@ -278,13 +288,104 @@ impl Canvas {
 
     /// Alpha-blended filled rectangle, clipped to the canvas.
     pub fn fill_rect(&mut self, r: Rect, c: Color) {
-        let (x, y) = (r.x as i64, r.y as i64);
+        self.rect64(r.x as i64, r.y as i64, r.w.max(0) as i64, r.h.max(0) as i64, c);
+    }
+
+    fn rect64(&mut self, x: i64, y: i64, w: i64, h: i64, c: Color) {
         let (x0, y0) = (x.max(0), y.max(0));
-        let (x1, y1) = ((x + r.w.max(0) as i64).min(self.w as i64), (y + r.h.max(0) as i64).min(self.h as i64));
+        let (x1, y1) = ((x + w).min(self.w as i64), (y + h).min(self.h as i64));
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        self.push_quad(None, (x0, y0, x1, y1), None, to_f32(c));
+        self.push_quad(None, (x0, y0, x1, y1), None, to_f32(c), NO_SHAPE);
+    }
+
+    /// Rectangle outline drawn inward with the given thickness.
+    pub fn rect_outline(&mut self, r: Rect, thickness: i32, c: Color) {
+        for (x, y, w, h) in outline_rects(r, thickness) {
+            self.rect64(x, y, w, h, c);
+        }
+    }
+
+    /// One-pixel line, pixel-for-pixel identical to the software renderer's Bresenham line.
+    /// Runs of pixels in one row or column are merged into single rectangles.
+    pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) {
+        let mut run: Option<(i64, i64, i64, i64)> = None; // x0, y0, x1, y1 (end exclusive)
+        for (x, y) in LinePixels::new(x0, y0, x1, y1, self.w, self.h) {
+            run = match run {
+                Some((rx0, ry0, rx1, ry1)) if ry1 == ry0 + 1 && y == ry0 && x == rx1 => Some((rx0, ry0, rx1 + 1, ry1)),
+                Some((rx0, ry0, rx1, ry1)) if rx1 == rx0 + 1 && x == rx0 && y == ry1 => Some((rx0, ry0, rx1, ry1 + 1)),
+                Some((rx0, ry0, rx1, ry1)) => {
+                    self.rect64(rx0, ry0, rx1 - rx0, ry1 - ry0, c);
+                    Some((x, y, x + 1, y + 1))
+                }
+                None => Some((x, y, x + 1, y + 1)),
+            };
+        }
+        if let Some((rx0, ry0, rx1, ry1)) = run {
+            self.rect64(rx0, ry0, rx1 - rx0, ry1 - ry0, c);
+        }
+    }
+
+    /// Line with a pixel width, drawn as a filled quad. Width <= 1 draws a plain line.
+    pub fn line_thick(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, width: f32, c: Color) {
+        match thick_line(x0, y0, x1, y1, width) {
+            ThickLine::Skip => {}
+            ThickLine::Plain => self.line(x0, y0, x1, y1, c),
+            ThickLine::Quad(q) => self.fill_polygon_f(&q, c),
+        }
+    }
+
+    /// Even-odd filled polygon. Handles concave and self-intersecting shapes.
+    pub fn fill_polygon(&mut self, pts: &[(i32, i32)], c: Color) {
+        let f: Vec<(f64, f64)> = pts.iter().map(|&(x, y)| (x as f64, y as f64)).collect();
+        self.fill_polygon_f(&f, c);
+    }
+
+    fn fill_polygon_f(&mut self, pts: &[(f64, f64)], c: Color) {
+        let spans = polygon_spans(pts, self.h as i64);
+        self.spans(spans, c);
+    }
+
+    fn spans(&mut self, spans: Vec<(i64, i64, i64)>, c: Color) {
+        for (y, x0, x1) in spans {
+            self.rect64(x0, y, x1 - x0, 1, c);
+        }
+    }
+
+    /// Filled circle whose centre pixel is (cx, cy).
+    pub fn fill_circle(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        if !self.circle_in_shader(cx, cy, r, 1.0, c) {
+            let spans = circle_spans(cx, cy, r, self.h);
+            self.spans(spans, c);
+        }
+    }
+
+    /// One-pixel circle outline.
+    pub fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
+        if !self.circle_in_shader(cx, cy, r, 2.0, c) {
+            let spans = circle_outline_spans(cx, cy, r, self.h);
+            self.spans(spans, c);
+        }
+    }
+
+    /// Draw a circle as one quad tested per pixel in the shader. Returns false if the numbers are
+    /// too large for exact f32 maths, in which case the caller uses the CPU span path.
+    fn circle_in_shader(&mut self, cx: i32, cy: i32, r: i32, kind: f32, c: Color) -> bool {
+        if r < 0 {
+            return true; // nothing to draw, same as the software renderer
+        }
+        if r as u32 > MAX_SHADER_RADIUS || cx.unsigned_abs() > MAX_CENTRE || cy.unsigned_abs() > MAX_CENTRE {
+            return false;
+        }
+        let (cx64, cy64, r64) = (cx as i64, cy as i64, r as i64);
+        let (x0, y0) = ((cx64 - r64).max(0), (cy64 - r64).max(0));
+        let (x1, y1) = ((cx64 + r64 + 1).min(self.w as i64), (cy64 + r64 + 1).min(self.h as i64));
+        if x0 < x1 && y0 < y1 {
+            let shape = [kind, cx as f32 + 0.5, cy as f32 + 0.5, r as f32];
+            self.push_quad(None, (x0, y0, x1, y1), None, to_f32(c), shape);
+        }
+        true
     }
 
     /// Alpha-blended sprite at (x, y), clipped to the canvas.
@@ -297,7 +398,7 @@ impl Canvas {
             return;
         }
         let dst = (x + sx0, y + sy0, x + sx1, y + sy1);
-        self.push_quad(Some(bind), dst, Some((sx0 as f32, sy0 as f32)), [1.0; 4]);
+        self.push_quad(Some(bind), dst, Some((sx0 as f32, sy0 as f32)), [1.0; 4], NO_SHAPE);
     }
 
     fn push_quad(
@@ -306,6 +407,7 @@ impl Canvas {
         dst: (i64, i64, i64, i64),
         texel0: Option<(f32, f32)>,
         color: [f32; 4],
+        shape: [f32; 4],
     ) {
         let (x0, y0, x1, y1) = (dst.0 as f32, dst.1 as f32, dst.2 as f32, dst.3 as f32);
         // Flat quads read texel (0.5, 0.5) of the 1x1 white texture; sprites map pixels 1:1.
@@ -313,7 +415,7 @@ impl Canvas {
             Some((tx, ty)) => [tx + (px - x0), ty + (py - y0)],
             None => [0.5, 0.5],
         };
-        let v = |px: f32, py: f32| Vertex { pos: [px, py], texel: t(px, py), color };
+        let v = |px: f32, py: f32| Vertex { pos: [px, py], texel: t(px, py), color, shape };
         let start = self.verts.len() as u32;
         self.verts.extend_from_slice(&[v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y0), v(x1, y1), v(x0, y1)]);
         let end = self.verts.len() as u32;

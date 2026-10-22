@@ -146,112 +146,38 @@ impl Surface {
 
     /// Rectangle outline drawn inward with the given thickness.
     pub fn rect_outline(&mut self, r: Rect, thickness: i32, c: Color) {
-        if r.w <= 0 || r.h <= 0 || thickness <= 0 {
-            return;
+        for (x, y, w, h) in outline_rects(r, thickness) {
+            self.rect64(x, y, w, h, c);
         }
-        let (x, y, w, h) = (r.x as i64, r.y as i64, r.w as i64, r.h as i64);
-        let t = (thickness as i64).min(w / 2 + 1).min(h / 2 + 1).max(1);
-        if w <= 2 * t || h <= 2 * t {
-            return self.rect64(x, y, w, h, c);
-        }
-        self.rect64(x, y, w, t, c);
-        self.rect64(x, y + h - t, w, t, c);
-        self.rect64(x, y + t, t, h - 2 * t, c);
-        self.rect64(x + w - t, y + t, t, h - 2 * t, c);
     }
 
     /// Bresenham line; endpoints are clipped to the surface first (Liang-Barsky).
     pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) {
-        let inside = |x: i32, y: i32| x >= 0 && y >= 0 && (x as i64) < self.w as i64 && (y as i64) < self.h as i64;
-        let (mut ax, mut ay, mut bx, mut by) = (x0 as i64, y0 as i64, x1 as i64, y1 as i64);
-        if !(inside(x0, y0) && inside(x1, y1)) {
-            match clip_line(x0 as f64, y0 as f64, x1 as f64, y1 as f64, self.w as f64 - 1.0, self.h as f64 - 1.0) {
-                Some((a, b, cx, d)) => {
-                    ax = a.round() as i64;
-                    ay = b.round() as i64;
-                    bx = cx.round() as i64;
-                    by = d.round() as i64;
-                }
-                None => return,
-            }
-        }
-        let dx = (bx - ax).abs();
-        let dy = -(by - ay).abs();
-        let sx = if ax < bx { 1 } else { -1 };
-        let sy = if ay < by { 1 } else { -1 };
-        let mut err = dx + dy;
-        let (mut x, mut y) = (ax, ay);
-        loop {
+        for (x, y) in LinePixels::new(x0, y0, x1, y1, self.w, self.h) {
             self.set_i64(x, y, c);
-            if x == bx && y == by {
-                break;
-            }
-            let e2 = 2 * err;
-            if e2 >= dy {
-                err += dy;
-                x += sx;
-            }
-            if e2 <= dx {
-                err += dx;
-                y += sy;
-            }
         }
     }
 
     /// Line with a pixel width, drawn as a filled quad. Width <= 1 falls back to `line`.
     pub fn line_thick(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, width: f32, c: Color) {
-        if !width.is_finite() || width <= 0.0 {
-            return;
+        match thick_line(x0, y0, x1, y1, width) {
+            ThickLine::Skip => {}
+            ThickLine::Plain => self.line(x0, y0, x1, y1, c),
+            ThickLine::Quad(q) => self.polygon_f(&q, c),
         }
-        if width <= 1.0 {
-            return self.line(x0, y0, x1, y1, c);
-        }
-        let (fx0, fy0, fx1, fy1) = (x0 as f64, y0 as f64, x1 as f64, y1 as f64);
-        let (dx, dy) = (fx1 - fx0, fy1 - fy0);
-        let len = (dx * dx + dy * dy).sqrt();
-        let half = (width as f64).min(1.0e6) / 2.0;
-        let (nx, ny) = if len == 0.0 { (0.0, half) } else { (-dy / len * half, dx / len * half) };
-        let pts = [(fx0 + nx, fy0 + ny), (fx1 + nx, fy1 + ny), (fx1 - nx, fy1 - ny), (fx0 - nx, fy0 - ny)];
-        self.polygon_f(&pts, c);
     }
 
     /// Filled circle, clipped to the visible rows.
     pub fn circle(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
-        if r < 0 {
-            return;
-        }
-        let (cx, cy, r) = (cx as i64, cy as i64, r as i64);
-        for y in (cy - r).max(0)..=(cy + r).min(self.h as i64 - 1) {
-            let dy = y - cy;
-            let dx = isqrt((r * r - dy * dy) as u64) as i64;
-            self.hspan(y, cx - dx, cx + dx + 1, c);
+        for (y, x0, x1) in circle_spans(cx, cy, r, self.h) {
+            self.hspan(y, x0, x1, c);
         }
     }
 
     /// One-pixel-wide circle outline (pixels whose centre lies within 0.5 of radius r).
     pub fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
-        if r < 0 {
-            return;
-        }
-        let (cx, cy, r) = (cx as i64, cy as i64, r as i64);
-        let outer = r * r + r; // d2 <= r^2 + r
-        let inner = r * r - r + 1; // d2 >= r^2 - r + 1
-        for y in (cy - r).max(0)..=(cy + r).min(self.h as i64 - 1) {
-            let dy = y - cy;
-            let xo = isqrt((outer - dy * dy).max(0) as u64) as i64;
-            let rem = inner - dy * dy;
-            if rem <= 0 {
-                self.hspan(y, cx - xo, cx + xo + 1, c);
-            } else {
-                let mut xi = isqrt(rem as u64) as i64;
-                if xi * xi < rem {
-                    xi += 1;
-                }
-                if xi <= xo {
-                    self.hspan(y, cx - xo, cx - xi + 1, c);
-                    self.hspan(y, cx + xi, cx + xo + 1, c);
-                }
-            }
+        for (y, x0, x1) in circle_outline_spans(cx, cy, r, self.h) {
+            self.hspan(y, x0, x1, c);
         }
     }
 
@@ -262,29 +188,8 @@ impl Surface {
     }
 
     fn polygon_f(&mut self, pts: &[(f64, f64)], c: Color) {
-        if pts.len() < 3 {
-            return;
-        }
-        let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-        let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-        let y_start = (min_y.floor().max(0.0)) as i64;
-        let y_end = (max_y.ceil().min(self.h as f64 - 1.0)) as i64;
-        let mut xs: Vec<f64> = Vec::with_capacity(pts.len());
-        for y in y_start..=y_end {
-            let sy = y as f64 + 0.5; // sample at pixel centre
-            xs.clear();
-            for i in 0..pts.len() {
-                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-                if (a.1 <= sy && b.1 > sy) || (b.1 <= sy && a.1 > sy) {
-                    xs.push(a.0 + (sy - a.1) / (b.1 - a.1) * (b.0 - a.0));
-                }
-            }
-            xs.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
-            for pair in xs.chunks_exact(2) {
-                let x0 = (pair[0] - 0.5).ceil().max(-1.0e9) as i64;
-                let x1 = (pair[1] - 0.5).ceil().min(1.0e9) as i64;
-                self.hspan(y, x0, x1, c);
-            }
+        for (y, x0, x1) in polygon_spans(pts, self.h as i64) {
+            self.hspan(y, x0, x1, c);
         }
     }
 
@@ -334,6 +239,193 @@ impl Surface {
         }
         Some((max, count))
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shape geometry shared by the software renderer and the GPU renderer. Keeping one definition of
+// "which pixels does this shape cover" is what lets the two be compared pixel-for-pixel.
+// ---------------------------------------------------------------------------------------------
+
+/// The pixels of a segment's visible part (Bresenham), clipped to a `w` x `h` surface.
+pub(crate) struct LinePixels {
+    x: i64,
+    y: i64,
+    bx: i64,
+    by: i64,
+    dx: i64,
+    dy: i64,
+    sx: i64,
+    sy: i64,
+    err: i64,
+    done: bool,
+}
+
+impl LinePixels {
+    pub(crate) fn new(x0: i32, y0: i32, x1: i32, y1: i32, w: u32, h: u32) -> Self {
+        let inside = |x: i32, y: i32| x >= 0 && y >= 0 && (x as i64) < w as i64 && (y as i64) < h as i64;
+        let (mut ax, mut ay, mut bx, mut by) = (x0 as i64, y0 as i64, x1 as i64, y1 as i64);
+        let mut done = false;
+        if !(inside(x0, y0) && inside(x1, y1)) {
+            match clip_line(x0 as f64, y0 as f64, x1 as f64, y1 as f64, w as f64 - 1.0, h as f64 - 1.0) {
+                Some((a, b, c, d)) => {
+                    ax = a.round() as i64;
+                    ay = b.round() as i64;
+                    bx = c.round() as i64;
+                    by = d.round() as i64;
+                }
+                None => done = true,
+            }
+        }
+        let dx = (bx - ax).abs();
+        let dy = -(by - ay).abs();
+        Self {
+            x: ax,
+            y: ay,
+            bx,
+            by,
+            dx,
+            dy,
+            sx: if ax < bx { 1 } else { -1 },
+            sy: if ay < by { 1 } else { -1 },
+            err: dx + dy,
+            done,
+        }
+    }
+}
+
+impl Iterator for LinePixels {
+    type Item = (i64, i64);
+
+    fn next(&mut self) -> Option<(i64, i64)> {
+        if self.done {
+            return None;
+        }
+        let cur = (self.x, self.y);
+        if self.x == self.bx && self.y == self.by {
+            self.done = true;
+        } else {
+            let e2 = 2 * self.err;
+            if e2 >= self.dy {
+                self.err += self.dy;
+                self.x += self.sx;
+            }
+            if e2 <= self.dx {
+                self.err += self.dx;
+                self.y += self.sy;
+            }
+        }
+        Some(cur)
+    }
+}
+
+/// Even-odd scanline spans `(y, x_start, x_end)` (end exclusive, x not clipped) of a polygon,
+/// sampled at pixel centres, for rows within `0..height`.
+pub(crate) fn polygon_spans(pts: &[(f64, f64)], height: i64) -> Vec<(i64, i64, i64)> {
+    let mut out = Vec::new();
+    if pts.len() < 3 {
+        return out;
+    }
+    let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+    let y_start = (min_y.floor().max(0.0)) as i64;
+    let y_end = (max_y.ceil().min(height as f64 - 1.0)) as i64;
+    let mut xs: Vec<f64> = Vec::with_capacity(pts.len());
+    for y in y_start..=y_end {
+        let sy = y as f64 + 0.5; // sample at pixel centre
+        xs.clear();
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            if (a.1 <= sy && b.1 > sy) || (b.1 <= sy && a.1 > sy) {
+                xs.push(a.0 + (sy - a.1) / (b.1 - a.1) * (b.0 - a.0));
+            }
+        }
+        xs.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+        for pair in xs.chunks_exact(2) {
+            let x0 = (pair[0] - 0.5).ceil().max(-1.0e9) as i64;
+            let x1 = (pair[1] - 0.5).ceil().min(1.0e9) as i64;
+            out.push((y, x0, x1));
+        }
+    }
+    out
+}
+
+/// Row spans of a filled circle whose centre pixel is (cx, cy): pixels with (x-cx)^2 + (y-cy)^2 <= r^2.
+pub(crate) fn circle_spans(cx: i32, cy: i32, r: i32, height: u32) -> Vec<(i64, i64, i64)> {
+    let mut out = Vec::new();
+    if r < 0 {
+        return out;
+    }
+    let (cx, cy, r) = (cx as i64, cy as i64, r as i64);
+    for y in (cy - r).max(0)..=(cy + r).min(height as i64 - 1) {
+        let dy = y - cy;
+        let dx = isqrt((r * r - dy * dy) as u64) as i64;
+        out.push((y, cx - dx, cx + dx + 1));
+    }
+    out
+}
+
+/// Row spans of a one-pixel circle outline: pixels with r^2 - r + 1 <= d^2 <= r^2 + r.
+pub(crate) fn circle_outline_spans(cx: i32, cy: i32, r: i32, height: u32) -> Vec<(i64, i64, i64)> {
+    let mut out = Vec::new();
+    if r < 0 {
+        return out;
+    }
+    let (cx, cy, r) = (cx as i64, cy as i64, r as i64);
+    let outer = r * r + r;
+    let inner = r * r - r + 1;
+    for y in (cy - r).max(0)..=(cy + r).min(height as i64 - 1) {
+        let dy = y - cy;
+        let xo = isqrt((outer - dy * dy).max(0) as u64) as i64;
+        let rem = inner - dy * dy;
+        if rem <= 0 {
+            out.push((y, cx - xo, cx + xo + 1));
+        } else {
+            let mut xi = isqrt(rem as u64) as i64;
+            if xi * xi < rem {
+                xi += 1;
+            }
+            if xi <= xo {
+                out.push((y, cx - xo, cx - xi + 1));
+                out.push((y, cx + xi, cx + xo + 1));
+            }
+        }
+    }
+    out
+}
+
+/// The up-to-four rectangles `(x, y, w, h)` that make up a rectangle outline drawn inward.
+pub(crate) fn outline_rects(r: Rect, thickness: i32) -> Vec<(i64, i64, i64, i64)> {
+    if r.w <= 0 || r.h <= 0 || thickness <= 0 {
+        return Vec::new();
+    }
+    let (x, y, w, h) = (r.x as i64, r.y as i64, r.w as i64, r.h as i64);
+    let t = (thickness as i64).min(w / 2 + 1).min(h / 2 + 1).max(1);
+    if w <= 2 * t || h <= 2 * t {
+        return vec![(x, y, w, h)];
+    }
+    vec![(x, y, w, t), (x, y + h - t, w, t), (x, y + t, t, h - 2 * t), (x + w - t, y + t, t, h - 2 * t)]
+}
+
+/// How a thick line is drawn: nothing, as a plain 1px line, or as a filled quad.
+pub(crate) enum ThickLine {
+    Skip,
+    Plain,
+    Quad([(f64, f64); 4]),
+}
+
+pub(crate) fn thick_line(x0: i32, y0: i32, x1: i32, y1: i32, width: f32) -> ThickLine {
+    if !width.is_finite() || width <= 0.0 {
+        return ThickLine::Skip;
+    }
+    if width <= 1.0 {
+        return ThickLine::Plain;
+    }
+    let (fx0, fy0, fx1, fy1) = (x0 as f64, y0 as f64, x1 as f64, y1 as f64);
+    let (dx, dy) = (fx1 - fx0, fy1 - fy0);
+    let len = (dx * dx + dy * dy).sqrt();
+    let half = (width as f64).min(1.0e6) / 2.0;
+    let (nx, ny) = if len == 0.0 { (0.0, half) } else { (-dy / len * half, dx / len * half) };
+    ThickLine::Quad([(fx0 + nx, fy0 + ny), (fx1 + nx, fy1 + ny), (fx1 - nx, fy1 - ny), (fx0 - nx, fy0 - ny)])
 }
 
 /// Exact v / 255 for 0 <= v <= 65025 without a division.
