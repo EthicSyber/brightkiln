@@ -14,3 +14,4 @@ if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/c
 else echo "(skip) cbindgen not installed: cargo install cbindgen --version 0.26.0 --locked"; fi
 step "python tests"
 if [ -n "$DISPLAY" ] || ! command -v xvfb-run >/dev/null; then python3 -m pytest python/tests -q; else xvfb-run -a python3 -m pytest python/tests -q; fi
+step "GPU renderer vs software renderer (skips if no GPU adapter)"; cargo test --no-default-features --features gpu --test gpu_golden

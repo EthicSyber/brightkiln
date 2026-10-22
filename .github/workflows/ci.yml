@@ -82,6 +82,29 @@ jobs:
       - if: runner.os != 'Linux'
         run: python -m pytest python/tests -q     # window tests skip without DISPLAY/xdotool
 
+  gpu:
+    name: gpu (software Vulkan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy" }
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+      - run: vulkaninfo --summary
+      - run: cargo clippy --no-default-features --features gpu --all-targets -- -D warnings
+      - run: cargo test --no-default-features --features gpu --test gpu_golden
+        env:
+          BRIGHTKILN_REQUIRE_GPU: "1"      # fail, rather than skip, if the driver is missing
+      - name: GPU/software diffs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-failures
+          path: target/golden-failures
+          if-no-files-found: ignore
+
   miri:            # undefined-behaviour checker for the (few) unsafe blocks and FFI helpers
     runs-on: ubuntu-latest
     timeout-minutes: 45

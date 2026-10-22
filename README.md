@@ -47,6 +47,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Decoder robustness | mutated PNG/fonts, decompression-bomb headers | `tests/decode_robust.rs` |
 | C ABI | real C program built against the generated header | `tests/c/abi_smoke.c` |
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
+| GPU vs software | headless wgpu renderer must match the software renderer (exact for opaque, within rounding for blends); also run on a software Vulkan driver in CI | `tests/gpu_golden.rs` (`--features gpu`) |
 | Screen pixels | real X-screen readback after `flip()` at 1:1, 2x and downscaled window sizes (Linux/Xvfb) | `python/tests/test_screen.py` |
 | Fuzzing (CI, nightly) | libFuzzer on image decode, font load, draw ops | `fuzz/` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
@@ -72,7 +73,9 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
 
 ## Known limits
 
-- Software rendering only; the GPU (`wgpu`) backend is next. Large alpha blits cost about 1 ns/pixel on an M4.
+- The GPU backend is in progress. Today (`--features gpu`, Rust API only) it renders rectangles and image sprites offscreen
+  and reads them back; lines, circles, polygons, text, window presentation and the C/Python API are next.
+  The window path is still software. Large software alpha blits cost about 1 ns/pixel on an M4.
 - Pinned `image =0.25.2` / `fontdue =0.9.2` so it builds on older Rust; loosen on a current toolchain.
 - On macOS the window pauses while you drag its edge (the OS blocks the event loop); it redraws on release.
 - Only common keys are mapped; no audio or gamepads yet; text has no kerning or complex shaping.
