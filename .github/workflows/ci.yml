@@ -85,18 +85,29 @@ jobs:
   gpu:
     name: gpu (software Vulkan)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "clippy" }
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS mesa-vulkan-drivers libvulkan1 vulkan-tools
       - run: vulkaninfo --summary
-      - run: cargo clippy --no-default-features --features gpu --all-targets -- -D warnings
+      - run: cargo clippy --features gpu --all-targets -- -D warnings
       - run: cargo test --no-default-features --features gpu --test gpu_golden
         env:
           BRIGHTKILN_REQUIRE_GPU: "1"      # fail, rather than skip, if the driver is missing
+      - run: xvfb-run -a cargo test --features gpu --test gpu_window
+        env:
+          BRIGHTKILN_REQUIRE_DISPLAY: "1"  # a window that cannot open is a failure here
+      - name: Window pixels vs software renderer
+        run: |
+          pip install pytest hypothesis python-xlib
+          cargo build --release
+          cargo build --features gpu --example gpu_bounce
+          BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu_screen.py -q
       - name: GPU/software diffs on failure
         if: failure()
         uses: actions/upload-artifact@v4

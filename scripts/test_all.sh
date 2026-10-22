@@ -12,7 +12,15 @@ step "release build"; cargo build --release
 if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/check_header.sh
   step "C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/abi_smoke.c -Ltarget/release -lbrightkiln -o /tmp/bk_abi_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_abi_smoke
 else echo "(skip) cbindgen not installed: cargo install cbindgen --version 0.26.0 --locked"; fi
+step "GPU demo build (used by the Python screen test)"; cargo build --features gpu --example gpu_bounce
 step "python tests"
 if [ -n "$DISPLAY" ] || ! command -v xvfb-run >/dev/null; then python3 -m pytest python/tests -q; else xvfb-run -a python3 -m pytest python/tests -q; fi
-step "clippy (gpu)"; cargo clippy --no-default-features --features gpu --all-targets -- -D warnings
+step "clippy (gpu, headless)"; cargo clippy --no-default-features --features gpu --all-targets -- -D warnings
+step "clippy (gpu + window)"; cargo clippy --features gpu --all-targets -- -D warnings
 step "GPU renderer vs software renderer (skips if no GPU adapter)"; cargo test --no-default-features --features gpu --test gpu_golden
+step "GPU window smoke test (opens a window briefly; skips if there is no display)"
+if [ -n "$DISPLAY" ] || [ "$(uname)" = "Darwin" ] || ! command -v xvfb-run >/dev/null; then
+  cargo test --features gpu --test gpu_window
+else
+  xvfb-run -a cargo test --features gpu --test gpu_window
+fi

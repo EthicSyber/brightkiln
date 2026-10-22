@@ -1,6 +1,6 @@
 [package]
 name = "brightkiln"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "A Rust graphics and game-engine core with a stable C ABI and Python bindings."
 license = "MIT OR Apache-2.0"
@@ -40,3 +40,13 @@ proptest = { version = "=1.5.0", default-features = false, features = ["std"] }
 
 [profile.dev]
 overflow-checks = true
+
+[[example]]
+name = "gpu_bounce"
+required-features = ["gpu", "window"]
+
+# Runs on the main thread (winit requires it), so it provides its own `main`.
+[[test]]
+name = "gpu_window"
+harness = false
+required-features = ["gpu", "window"]

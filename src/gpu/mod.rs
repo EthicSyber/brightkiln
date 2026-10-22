@@ -12,6 +12,11 @@ use crate::surface::{
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+#[cfg(feature = "window")]
+mod display;
+#[cfg(feature = "window")]
+pub use display::GpuDisplay;
+
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const NO_SHAPE: [f32; 4] = [0.0; 4];
 /// Circles up to this radius (and centres within `MAX_CENTRE`) are tested in the shader, where the
@@ -62,6 +67,7 @@ struct Vertex {
 
 /// The GPU device, queue and the one render pipeline everything shares.
 pub struct GpuContext {
+    _instance: wgpu::Instance, // keeps the instance alive for as long as surfaces made from it exist
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
@@ -83,6 +89,11 @@ impl GpuContext {
                 }))
             })
             .map_err(|_| GpuError::NoAdapter)?;
+        Self::from_adapter(instance, adapter)
+    }
+
+    /// Build a context on a chosen adapter. Windows use this so the adapter is one that can present to them.
+    pub(crate) fn from_adapter(instance: wgpu::Instance, adapter: wgpu::Adapter) -> Result<Arc<Self>, GpuError> {
         let info = adapter.get_info();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .map_err(|e| GpuError::Device(e.to_string()))?;
@@ -166,7 +177,7 @@ impl GpuContext {
         });
 
         let white = texture_bind_group(&device, &queue, &texture_layout, 1, 1, &[255, 255, 255, 255]);
-        Ok(Arc::new(Self { device, queue, info, pipeline, globals_layout, texture_layout, white }))
+        Ok(Arc::new(Self { _instance: instance, device, queue, info, pipeline, globals_layout, texture_layout, white }))
     }
 
     pub fn adapter_name(&self) -> String {
@@ -243,7 +254,9 @@ impl Canvas {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
