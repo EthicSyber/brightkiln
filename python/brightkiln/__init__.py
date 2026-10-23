@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.12.1"
+__version__ = "0.13.0"
 
 
 def _load():
@@ -425,6 +425,7 @@ class Font:
 # ------------------------------------------------------------ events / keys
 (QUIT, KEYDOWN, KEYUP, MOUSEMOTION, MOUSEBUTTONDOWN, MOUSEBUTTONUP, VIDEORESIZE, MOUSEWHEEL, MOUSEENTER, MOUSELEAVE,
  FOCUSGAINED, FOCUSLOST, TEXTINPUT, DROPFILE) = range(1, 15)
+TIMER = 15  # made by the library itself (see Scheduler), not by the window system
 
 # Modifier keys, as bits of `Event.mods` and the result of `key.get_mods()`. SUPER is the Command key on macOS
 # and the Windows key elsewhere.
@@ -514,7 +515,7 @@ class Event:
     `type` says what happened; the other attributes are filled in for the types they belong to and are None
     otherwise. See the reference for which type has which."""
 
-    __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path")
+    __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path", "timer")
 
     def __init__(self, type, **kw):
         self.type = type
@@ -572,6 +573,10 @@ def _run_loop(native_run, handle, target, on_frame, on_event, fps):
 
     def on_native_frame(_user, _window):
         try:
+            timer.update()  # once per frame, before your drawing
+            for e in timer.take_events():
+                if on_event is not None and on_event(e) is False:
+                    return 0
             return 0 if on_frame(target) is False else 1
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
@@ -662,6 +667,8 @@ class event:
         out, raw, h = [], _CEvent(), display._need()
         while _L.bk_display_poll(h, ctypes.byref(raw)) == 1:
             out.append(_convert(raw))
+        timer.update()  # timers that are due run here, on your thread
+        out.extend(timer.take_events())
         return out
 
 
@@ -769,6 +776,176 @@ class mouse:
         _check(getattr(_L, prefix + "set_cursor_grab")(handle, mode))
 
 
+# ------------------------------------------------------------ timers
+for _name, _res, _args in (
+    ("bk_timers_new", c_void_p, [c_int32]),
+    ("bk_timers_free", None, [c_void_p]),
+    ("bk_timers_add", c_int32, [c_void_p, ctypes.c_uint64, ctypes.c_uint64, POINTER(c_uint32)]),
+    ("bk_timers_cancel", c_int32, [c_void_p, c_uint32]),
+    ("bk_timers_is_active", c_int32, [c_void_p, c_uint32]),
+    ("bk_timers_poll", ctypes.c_size_t, [c_void_p, POINTER(c_uint32), ctypes.c_size_t]),
+    ("bk_timers_next_due", ctypes.c_int64, [c_void_p]),
+    ("bk_timers_now", ctypes.c_uint64, [c_void_p]),
+    ("bk_timers_advance", c_int32, [c_void_p, ctypes.c_uint64]),
+    ("bk_timers_count", ctypes.c_size_t, [c_void_p]),
+    ("bk_timers_clear", c_int32, [c_void_p]),
+):
+    _fn = getattr(_L, _name)
+    _fn.restype, _fn.argtypes = _res, _args
+
+_U64_MAX = 2**64 - 1
+
+
+def _milliseconds(ms, what, minimum):
+    if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+        raise TypeError(f"{what} must be a number of milliseconds")
+    if ms != ms or ms in (float("inf"), float("-inf")):
+        raise ValueError(f"{what} must be a finite number of milliseconds")
+    if ms < minimum:
+        raise ValueError(f"{what} must be at least {minimum} ms")
+    return min(int(ms), _U64_MAX)
+
+
+class Timer:
+    """A timer made by `Scheduler.after` or `Scheduler.every`. Keep it if you may want to cancel it.
+
+    `interval` is the delay in milliseconds (for a repeating timer, the time between ticks); `repeating` says
+    which kind it is; `callback` is the function it calls (None if it posts `TIMER` events instead)."""
+
+    __slots__ = ("_sched", "_id", "callback", "interval", "repeating")
+
+    def __init__(self, sched, timer_id, interval, repeating, callback):
+        self._sched, self._id, self.interval, self.repeating, self.callback = sched, timer_id, interval, repeating, callback
+
+    @property
+    def active(self):
+        """True while the timer is still going to fire (a one-shot timer is not active once it has fired)."""
+        return self._sched._is_active(self._id)
+
+    def cancel(self):
+        """Stop the timer. Returns True if it was still active. Safe to call from inside any callback."""
+        return self._sched._cancel(self._id)
+
+    def __repr__(self):
+        kind = "every" if self.repeating else "after"
+        return f"<Timer {kind} {self.interval} ms {'active' if self.active else 'done'}>"
+
+
+class Scheduler:
+    """Runs functions, or posts events, after a delay or at a steady rhythm.
+
+    Timers do not run by themselves in the background. They run when you call `update()`, which the default
+    scheduler `bk.timer` is given automatically by `event.get()`, `gpu.Window.events()` and every frame of a `run()`
+    loop. So a timer's function runs on your own thread, between your own frames, and never needs locking. Its
+    precision is that of your loop: a 60 fps loop checks about every 16 ms.
+
+    `Scheduler(manual=True)` makes a scheduler whose clock only moves when you call `advance(ms)`: for tests and
+    for simulations that should run at any speed."""
+
+    def __init__(self, manual=False):
+        self._h = _L.bk_timers_new(1 if manual else 0)
+        if not self._h:
+            raise MemoryError("could not create a timer scheduler")
+        self._manual = bool(manual)
+        self._timers = {}  # id -> Timer, for the timers that are active
+        self._events = []  # TIMER events waiting to be taken
+
+    def __del__(self, _free=_L.bk_timers_free):
+        h, self._h = getattr(self, "_h", None), None
+        if h and _free:
+            _free(h)
+
+    def __len__(self):
+        return int(_L.bk_timers_count(self._h))
+
+    def _add(self, delay, repeat, callback, interval, repeating):
+        if callback is not None and not callable(callback):
+            raise TypeError("callback must be callable, or None to receive TIMER events instead")
+        out = c_uint32()
+        _check(_L.bk_timers_add(self._h, delay, repeat, ctypes.byref(out)))
+        t = Timer(self, out.value, interval, repeating, callback)
+        self._timers[out.value] = t
+        return t
+
+    def after(self, ms, callback=None):
+        """Call `callback()` once, `ms` milliseconds from now, and return the Timer. With no callback, a `TIMER`
+        event (its `timer` attribute is this Timer) is delivered to your event handling instead."""
+        ms = _milliseconds(ms, "ms", 0)
+        return self._add(ms, 0, callback, ms, False)
+
+    def every(self, ms, callback=None):
+        """Call `callback()` every `ms` milliseconds (at least 1), starting `ms` from now, and return the Timer.
+        If the program falls behind, a late tick happens once and the ticks it missed are skipped, so the rhythm
+        stays steady and there is never a burst to catch up. With no callback, `TIMER` events are delivered
+        instead (at most one is waiting for each timer)."""
+        ms = _milliseconds(ms, "ms", 1)
+        return self._add(ms, ms, callback, ms, True)
+
+    def update(self):
+        """Run every timer that is due, and return how many fired. Timers made by those callbacks wait for the
+        next call. If callbacks raise, all the due callbacks still run, and then the first exception is raised."""
+        due, buf = [], (c_uint32 * 64)()
+        while True:  # collect first, so a callback that makes a timer cannot keep this loop going
+            n = _L.bk_timers_poll(self._h, buf, 64)
+            due.extend(buf[:n])
+            if n < 64:
+                break
+        fired, errors = 0, []
+        for timer_id in due:
+            t = self._timers.get(timer_id)
+            if t is None:  # cancelled by an earlier callback in this batch
+                continue
+            if not t.repeating:
+                del self._timers[timer_id]
+            fired += 1
+            if t.callback is not None:
+                try:
+                    t.callback()
+                except BaseException as exc:  # noqa: BLE001 - every due callback still runs
+                    errors.append(exc)
+            elif not any(e.timer is t for e in self._events):
+                self._events.append(Event(TIMER, timer=t))
+        if errors:
+            raise errors[0]
+        return fired
+
+    def take_events(self):
+        """The `TIMER` events of callback-less timers that have fired since you last took them."""
+        out, self._events = self._events, []
+        return out
+
+    def cancel_all(self):
+        """Cancel every timer."""
+        _check(_L.bk_timers_clear(self._h))
+        self._timers.clear()
+        self._events.clear()
+
+    def advance(self, ms):
+        """Move a manual scheduler's clock forward by `ms`. Raises BrightkilnError for a real-time scheduler."""
+        _check(_L.bk_timers_advance(self._h, _milliseconds(ms, "ms", 0)))
+
+    def now(self):
+        """The scheduler's clock, in milliseconds."""
+        return int(_L.bk_timers_now(self._h))
+
+    def next_due(self):
+        """Milliseconds until the next timer is due (0 if one is due now), or None if there are no timers."""
+        ms = _L.bk_timers_next_due(self._h)
+        return None if ms < 0 else int(ms)
+
+    def _is_active(self, timer_id):
+        return _L.bk_timers_is_active(self._h, timer_id) == 1
+
+    def _cancel(self, timer_id):
+        was = _L.bk_timers_cancel(self._h, timer_id) == 1
+        self._timers.pop(timer_id, None)
+        self._events[:] = [e for e in self._events if e.timer._id != timer_id]
+        return was
+
+
+timer = Scheduler()  # the default scheduler: event.get() and run() loops keep it going
+
+
 class Clock:
     def __init__(self):
         self._last = _time.perf_counter()
@@ -795,6 +972,7 @@ from . import gpu  # noqa: E402  (needs the helpers above)
 
 __all__ = [
     "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "display", "event", "Event", "Clock", "key", "mouse",
+    "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",
     "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",

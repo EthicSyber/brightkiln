@@ -86,6 +86,28 @@ given, so poll events every frame. When the window loses the focus every key and
 Keys have one table: `bk_key_count()` and `bk_key_info()` list every key with its code, its constant's name and a
 readable name, which is how the Python constants are generated.
 
+## Timers
+
+A `BkTimers` scheduler holds no function pointers: you add a timer and get an id, and ask which ids are due. Keep your own
+table of what each id means. That keeps the interface the same in every language.
+
+```
+BkTimers *t = bk_timers_new(0);                       /* 0: real time; nonzero: a manual clock (see bk_timers_advance) */
+uint32_t blink, spawn;
+bk_timers_add(t, 500, 500, &blink);                   /* first in 500 ms, then every 500 ms */
+bk_timers_add(t, 2000, 0, &spawn);                    /* once, in 2000 ms (repeat 0 = one-shot) */
+
+uint32_t due[16];
+size_t n = bk_timers_poll(t, due, 16);                /* in your loop: the ids that are due now, earliest first */
+for (size_t i = 0; i < n; i++) { /* ... what each id means is up to you ... */ }
+bk_timers_free(t);
+```
+
+A repeating timer that fell behind is reported once and keeps its rhythm (missed ticks are skipped). `bk_timers_cancel`,
+`bk_timers_is_active`, `bk_timers_count`, `bk_timers_clear`, `bk_timers_now` and `bk_timers_next_due` (how long your loop may
+sleep) complete the set. `bk_timers_advance` moves a manual clock, which is how the tests run timers exactly and instantly.
+A scheduler is not thread-safe: use one from one thread.
+
 ## Callback main loops
 
 Windows run their main loop through function pointers, so frames keep coming while the OS is busy with the

@@ -59,6 +59,7 @@ def test_an_event_has_every_field_and_unused_ones_are_none():
     assert (e.type, e.key, e.pos, e.button, e.size, e.mods, e.text, e.rel, e.wheel, e.precise, e.repeat, e.scancode, e.path) == (
         bk.KEYDOWN, bk.K_a, None, None, None, None, None, None, None, None, None, None, None,
     )
+    assert e.timer is None
     assert "key" in repr(e) and "pos" not in repr(e)
 
 

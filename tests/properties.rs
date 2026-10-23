@@ -131,3 +131,100 @@ proptest! {
         prop_assert_eq!(Color::from_u32(v).to_u32(), v);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Timers: the scheduler must agree with a deliberately simple model for any sequence of operations.
+
+mod timers {
+    use brightkiln::Timers;
+    use proptest::prelude::*;
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Add { delay: u64, repeat: u64 },
+        Cancel(usize),
+        Advance(u64),
+        Poll(usize),
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            3 => (0u64..200, prop_oneof![Just(0u64), 5u64..60]).prop_map(|(delay, repeat)| Op::Add { delay, repeat }),
+            2 => (0usize..20).prop_map(Op::Cancel),
+            3 => (0u64..120).prop_map(Op::Advance),
+            3 => (1usize..5).prop_map(Op::Poll),
+        ]
+    }
+
+    /// The obvious implementation: a list, scanned each time.
+    #[derive(Default)]
+    struct Model {
+        now: u64,
+        timers: Vec<(u32, u64, u64)>, // id, due, interval
+    }
+
+    impl Model {
+        fn poll(&mut self, max: usize) -> Vec<u32> {
+            let mut fired = Vec::new();
+            while fired.len() < max {
+                let Some(i) = (0..self.timers.len())
+                    .filter(|&i| self.timers[i].1 <= self.now)
+                    .min_by_key(|&i| (self.timers[i].1, self.timers[i].0))
+                else {
+                    break;
+                };
+                let (id, due, interval) = self.timers[i];
+                fired.push(id);
+                if interval == 0 {
+                    self.timers.remove(i);
+                } else {
+                    self.timers[i].1 = due + interval * (1 + (self.now - due) / interval);
+                }
+            }
+            fired
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn the_scheduler_matches_a_simple_model(ops in proptest::collection::vec(op(), 0..80)) {
+            let mut real = Timers::new(true);
+            let mut model = Model::default();
+            let mut ids: Vec<u32> = Vec::new();
+            for op in ops {
+                match op {
+                    Op::Add { delay, repeat } => {
+                        let id = real.add(delay, repeat).unwrap();
+                        ids.push(id);
+                        model.timers.push((id, model.now + delay, repeat));
+                    }
+                    Op::Cancel(i) => {
+                        if let Some(&id) = ids.get(i) {
+                            let was = model.timers.iter().any(|t| t.0 == id);
+                            prop_assert_eq!(real.cancel(id), was);
+                            model.timers.retain(|t| t.0 != id);
+                        }
+                    }
+                    Op::Advance(ms) => {
+                        real.advance(ms).unwrap();
+                        model.now += ms;
+                    }
+                    Op::Poll(max) => {
+                        let got = real.poll(max);
+                        let mut seen = got.clone();
+                        seen.sort_unstable();
+                        seen.dedup();
+                        prop_assert_eq!(seen.len(), got.len(), "a timer appeared twice in one poll");
+                        prop_assert_eq!(got, model.poll(max));
+                    }
+                }
+                prop_assert_eq!(real.len(), model.timers.len());
+                for &id in &ids {
+                    prop_assert_eq!(real.is_active(id), model.timers.iter().any(|t| t.0 == id));
+                }
+                let want_next = model.timers.iter().map(|t| t.1).min().map(|due| due.saturating_sub(model.now));
+                prop_assert_eq!(real.next_due_in_ms(), want_next);
+            }
+        }
+    }
+}

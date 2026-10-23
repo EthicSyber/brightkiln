@@ -400,7 +400,96 @@ bk.display.quit()
 print("final score:", score)
 ```
 
-## 9. Using the GPU
+## 9. Timers
+
+Things that should happen "in two seconds" or "every half second" (a respawn, a blinking cursor, a cooldown) are
+timers. `bk.timer.after(ms, function)` calls your function once, `ms` milliseconds from now, and
+`bk.timer.every(ms, function)` calls it over and over. Both return a `Timer`, which you can keep and `cancel()`.
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "Timers")
+font = bk.Font("DejaVuSans.ttf")
+state = {"blink": True, "seconds": 0, "message": ""}
+
+bk.timer.every(500, lambda: state.update(blink=not state["blink"]))        # blink twice a second
+bk.timer.every(1000, lambda: state.update(seconds=state["seconds"] + 1))   # a clock
+bk.timer.after(2000, lambda: state.update(message="two seconds have passed"))
+
+def on_frame(surface):
+    surface.fill((16, 18, 28))
+    if state["blink"]:
+        bk.draw.circle(surface, (240, 170, 60), (320, 150), 40)
+    font.draw(surface, f"seconds: {state['seconds']}", (20, 20), 24)
+    font.draw(surface, state["message"], (20, 300), 24, (140, 220, 160))
+
+bk.display.run(on_frame)          # run() keeps the timers going
+bk.timer.cancel_all()
+bk.display.quit()
+```
+
+Timers do not run in the background. They run **on your own thread, between your own frames**: whenever your loop
+handles events (`bk.event.get()`, a GPU window's `events()`, or every frame of `run()`). So a timer's function can use
+your game's data freely, with no locks, and its precision is that of your loop: a 60 fps loop checks about every
+16 milliseconds. A program with no window can call `bk.timer.update()` itself.
+
+A few rules worth knowing:
+
+- If the program falls behind, a repeating timer fires **once** for the ticks it missed and then carries on at its
+  original rhythm, so there is never a burst of catch-up calls.
+- A timer made inside a timer's function waits for the next update, so a function cannot trap the program in a loop.
+- If functions raise exceptions, every function that was due still runs, and then the first exception is raised.
+- Timers that are due together run in the order they were made.
+
+A timer made with no function sends a `TIMER` event instead, which suits code that already handles events (its
+`event.timer` tells you which timer it was):
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((400, 200), "Timer events")
+spawn = bk.timer.every(300)                   # no function: a TIMER event arrives instead
+stars = []
+
+def on_event(event):
+    if event.type == bk.TIMER and event.timer is spawn:
+        stars.append(len(stars) * 40 + 20)
+        if len(stars) == 8:
+            spawn.cancel()                    # enough
+
+def on_frame(surface):
+    surface.fill((16, 18, 28))
+    for x in stars:
+        bk.draw.circle(surface, (255, 220, 90), (x, 100), 12)
+
+bk.display.run(on_frame, on_event)
+bk.timer.cancel_all()
+bk.display.quit()
+```
+
+For tests, and for simulations that should run at any speed, make your own scheduler with a **manual clock**. It
+moves only when you say so, so timing becomes exact and instant:
+
+```python
+import brightkiln as bk
+
+clock = bk.Scheduler(manual=True)         # time stands still until we advance it
+log = []
+
+clock.after(500, lambda: log.append("half a second"))
+ticker = clock.every(200, lambda: log.append("tick"))
+
+for _ in range(10):
+    clock.advance(100)                    # pretend 100 ms went by...
+    clock.update()                        # ...and run whatever came due
+ticker.cancel()
+
+assert log == ["tick", "tick", "half a second", "tick", "tick", "tick"]   # ticks at 200, 400, 600, 800, 1000
+assert clock.now() == 1000
+```
+
+## 10. Using the GPU
 
 If the library was built with `--features gpu`, you can draw on the GPU instead. A `bk.gpu.Canvas` accepts
 the **same** `bk.draw` calls as a `Surface` and produces the same pixels (translucent blending can differ by a
@@ -450,7 +539,7 @@ Two things to remember. Images and canvases belong to one GPU "context": an imag
 only draws on that window's canvas, and mixing them raises `BrightkilnError`. And the canvas keeps the size you
 asked for even if the window is resized: it is scaled to fit.
 
-## 10. When something goes wrong
+## 11. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

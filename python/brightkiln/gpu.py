@@ -27,6 +27,7 @@ import weakref
 from ctypes import POINTER, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
 
 from . import (
+    timer,
     _forget_window,
     _pointer,
     _register_window,
@@ -398,6 +399,8 @@ class Window:
         out, raw, h = [], _CEvent(), self._handle
         while _L.bk_gpu_window_poll(h, ctypes.byref(raw)) == 1:
             out.append(_convert(raw))
+        timer.update()  # timers that are due run here, on your thread
+        out.extend(timer.take_events())
         return out
 
     def set_caption(self, title):

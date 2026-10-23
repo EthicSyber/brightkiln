@@ -424,6 +424,11 @@
  */
 #define BK_MAX_PIXELS (1 << 28)
 
+/**
+ * The most timers that can exist at once.
+ */
+#define BK_MAX_TIMERS 100000
+
 #if defined(BK_WINDOW)
 #define BK_EV_QUIT 1
 #endif
@@ -549,6 +554,8 @@ typedef struct BkGpuImage BkGpuImage;
 #endif
 
 typedef struct BkSurface BkSurface;
+
+typedef struct BkTimers BkTimers;
 
 #if defined(BK_WINDOW)
 /**
@@ -748,6 +755,69 @@ int32_t bk_font_draw(BkFont *f,
                      uint32_t rgba);
 
 int32_t bk_font_measure(BkFont *f, const char *text, size_t len, float px, int32_t *w, int32_t *h);
+
+/**
+ * Make a timer scheduler. With `manual` nonzero its clock only moves when you call `bk_timers_advance` (for
+ * tests and simulations); with 0 it follows real time. Free it with `bk_timers_free`.
+ */
+BkTimers *bk_timers_new(int32_t manual);
+
+void bk_timers_free(BkTimers *t);
+
+/**
+ * Start a timer that is first due `delay_ms` from now and then, if `repeat_ms` is not 0, every `repeat_ms`.
+ * Its id is written to `*out_id`. `BK_ERR_INVALID` if there are too many timers.
+ */
+int32_t bk_timers_add(BkTimers *t,
+                      uint64_t delay_ms,
+                      uint64_t repeat_ms,
+                      uint32_t *out_id);
+
+/**
+ * Stop a timer: 1 if it was active, 0 if it was not (already fired, already cancelled, or never existed).
+ */
+int32_t bk_timers_cancel(BkTimers *t,
+                         uint32_t id);
+
+/**
+ * 1 if the timer is still going to fire, 0 if not.
+ */
+int32_t bk_timers_is_active(const BkTimers *t, uint32_t id);
+
+/**
+ * Write the ids of the timers that are due now to `out` (at most `cap`, earliest first, ties in creation order)
+ * and return how many. Repeating timers are rescheduled; a repeating timer that fell behind is reported once and
+ * keeps its rhythm (missed ticks are skipped). If more than `cap` are due, the rest stay due for the next call.
+ */
+size_t bk_timers_poll(BkTimers *t,
+                      uint32_t *out,
+                      size_t cap);
+
+/**
+ * Milliseconds until the next timer is due (0 if one is due now), or -1 if there are no timers. Handy for
+ * deciding how long your own loop may sleep.
+ */
+int64_t bk_timers_next_due(BkTimers *t);
+
+/**
+ * The scheduler's clock in milliseconds.
+ */
+uint64_t bk_timers_now(const BkTimers *t);
+
+/**
+ * Move a manual clock forward by `ms`. `BK_ERR_INVALID` for a scheduler that uses the real clock.
+ */
+int32_t bk_timers_advance(BkTimers *t, uint64_t ms);
+
+/**
+ * How many timers are active.
+ */
+size_t bk_timers_count(const BkTimers *t);
+
+/**
+ * Cancel every timer.
+ */
+int32_t bk_timers_clear(BkTimers *t);
 
 #if defined(BK_GPU)
 /**

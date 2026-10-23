@@ -226,6 +226,7 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
 | `precise` | `MOUSEWHEEL` | True if the device reports smooth pixel scrolling (a touchpad), so `wheel` can be fractional |
 | `size` | `VIDEORESIZE` | the window's new size in pixels, `(width, height)` |
 | `path` | `DROPFILE` | the path of the file that was dropped on the window |
+| `timer` | `TIMER` | the `Timer` that fired |
 
 ### Event types
 
@@ -245,6 +246,8 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
   the window gains focus is not reported as pressed until it is pressed again.
 - `VIDEORESIZE`: the window was resized.
 - `DROPFILE`: a file was dragged onto the window.
+- `TIMER`: a timer made without a function fired. Unlike the others it is made by the library, not the window system, and
+  is delivered by `event.get()` or to `on_event`, like any event (see `Scheduler`).
 
 ### Modifier constants
 
@@ -360,6 +363,77 @@ the milliseconds since the previous `tick`.
 ### Clock.get_fps()
 
 The frame rate implied by the last two ticks (0 before the second tick).
+
+## Scheduler
+
+Runs functions, or posts events, after a delay or at a steady rhythm.
+
+Timers do not run in the background. They run when `update()` is called, which for the default scheduler `timer` happens
+automatically inside `event.get()`, `Window.events()` and every frame of a `run()` loop. So a timer's function runs on
+your own thread, between your own frames, and never needs locking; its precision is that of your loop. If a program falls
+behind, a repeating timer fires once for the ticks it missed and keeps its rhythm: missed ticks are skipped, never replayed.
+Timers that are due together run in the order they were made. A scheduler holds at most 100,000 timers.
+
+### Scheduler(manual=False)
+
+Make a scheduler. With `manual=True` its clock only moves when you call `advance(ms)`: for tests, and for simulations that
+should run at any speed. A scheduler you make yourself is not run automatically: call its `update()`.
+
+### Scheduler.after(ms, callback=None)
+
+Call `callback()` once, `ms` milliseconds from now, and return the `Timer`. `ms` is a number of at least 0 (fractions are cut
+to whole milliseconds; absurdly large values are capped). With no `callback`, a `TIMER` event is delivered instead.
+`ValueError` for a negative or non-finite `ms`, `TypeError` if `ms` is not a number or `callback` is not callable.
+
+### Scheduler.every(ms, callback=None)
+
+Call `callback()` every `ms` milliseconds (at least 1), starting `ms` from now, and return the `Timer`. With no `callback`,
+`TIMER` events are delivered instead, at most one waiting for each timer.
+
+### Scheduler.update()
+
+Run every timer that is due and return how many fired. A timer made by one of those functions waits for the next call. If
+functions raise, all the due functions still run, and then the first exception is raised.
+
+### Scheduler.take_events()
+
+The `TIMER` events of function-less timers that have fired since you last took them (the default scheduler's are handed to
+you by `event.get()` and to `on_event`, so you only need this for a scheduler you made yourself).
+
+### Scheduler.cancel_all()
+
+Cancel every timer.
+
+### Scheduler.advance(ms)
+
+Move a manual scheduler's clock forward by `ms`. A scheduler that uses the real clock raises `BrightkilnError`.
+
+### Scheduler.now()
+
+The scheduler's clock, in milliseconds.
+
+### Scheduler.next_due()
+
+Milliseconds until the next timer is due (0 if one is due now), or `None` if there are no timers. `len(scheduler)` is the number
+of active timers.
+
+## Timer
+
+What `after` and `every` return. Its attributes: `interval` (the delay in milliseconds; for a repeating timer, the time between
+ticks), `repeating` (True for `every`) and `callback` (the function, or `None` for a timer that posts events).
+
+### Timer.cancel()
+
+Stop the timer. Returns True if it was still active. Safe to call from inside any timer's function, including its own.
+
+### Timer.active
+
+True while the timer is still going to fire. A one-shot timer is not active once it has fired.
+
+## timer
+
+The default `Scheduler`. `event.get()`, `Window.events()` and `run()` loops keep it going, so `bk.timer.after(...)` and
+`bk.timer.every(...)` are all most programs need.
 
 ## gpu
 
@@ -518,3 +592,5 @@ for you.
   Chinese and Japanese, the state of the lock keys (Caps Lock and the like: you see them being pressed), mouse cursor
   shapes (you can hide or grab the cursor), and drag-and-drop *hovering* (only the final drop is reported).
 - Text input is limited to 511 bytes per event, and file paths to 511 bytes.
+- Timers run when your loop runs them, so they cannot be more precise than your frame rate, and they stop while the program is
+  blocked.

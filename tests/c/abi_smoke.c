@@ -14,6 +14,23 @@ int main(void){
   BkSurface *back = bk_surface_load(buf, n);
   uint32_t px2 = 0; bk_surface_get_pixel(back, 8, 8, &px2);
   bk_buffer_free(buf, n); bk_surface_free(back); bk_surface_free(s);
+  /* timers, on a manual clock so the check is exact and instant */
+  BkTimers *tm = bk_timers_new(1);
+  uint32_t once = 0, rep = 0, due[4];
+  if (!tm || bk_timers_add(tm, 10, 0, &once) || bk_timers_add(tm, 4, 4, &rep)) return 20;
+  if (bk_timers_poll(tm, due, 4) != 0 || bk_timers_next_due(tm) != 4 || bk_timers_count(tm) != 2) return 21;
+  bk_timers_advance(tm, 4);
+  if (bk_timers_poll(tm, due, 4) != 1 || due[0] != rep) return 22;
+  bk_timers_advance(tm, 6); /* now 10: the repeater (due 8) and the one-shot (due 10) */
+  if (bk_timers_poll(tm, due, 4) != 2 || due[0] != rep || due[1] != once) return 23;
+  if (bk_timers_is_active(tm, once) != 0 || bk_timers_is_active(tm, rep) != 1) return 24;
+  if (bk_timers_cancel(tm, rep) != 1 || bk_timers_cancel(tm, rep) != 0) return 25;
+  BkTimers *real = bk_timers_new(0);
+  if (bk_timers_advance(real, 5) != BK_ERR_INVALID) return 26; /* only a manual clock can be advanced */
+  if (bk_timers_add(NULL, 1, 0, &once) != BK_ERR_NULL || bk_timers_poll(NULL, due, 4) != 0) return 27;
+  bk_timers_free(tm);
+  bk_timers_free(real);
+  printf("timers ok\n");
   /* the key table: ascending codes, and the well-known keys are where they should be */
   size_t nk = bk_key_count();
   int32_t prev = 0, found_space = 0, found_a = 0;

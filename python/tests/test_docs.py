@@ -57,7 +57,7 @@ def _skip_or_fail(reason, require_env):
 def test_the_examples_were_found():
     """Guards against the extraction quietly finding nothing."""
     tutorial = [p for p in ALL if p.values[0] == "tutorial.md" and p.values[1] == "python"]
-    assert len(tutorial) >= 12, f"expected the tutorial's 12 Python examples, found {len(tutorial)}"
+    assert len(tutorial) >= 15, f"expected the tutorial's 15 Python examples, found {len(tutorial)}"
     assert any(p.values[1] == "c" for p in ALL), "expected at least one C example"
     for p in ALL:
         assert set(p.values[2]) <= KNOWN_TAGS, f"unknown tag in {p.id}: {p.values[2]}"
@@ -118,7 +118,7 @@ def test_relative_links_resolve():
 PUBLIC = [
     ("Surface", bk.Surface), ("Font", bk.Font), ("Clock", bk.Clock), ("draw", bk.draw), ("image", bk.image),
     ("display", bk.display), ("event", bk.event), ("key", bk.key), ("mouse", bk.mouse), ("Context", gpu.Context), ("Canvas", gpu.Canvas),
-    ("Image", gpu.Image), ("Window", gpu.Window),
+    ("Image", gpu.Image), ("Window", gpu.Window), ("Scheduler", bk.Scheduler), ("Timer", bk.Timer),
 ]
 
 
@@ -130,7 +130,7 @@ def test_the_reference_describes_every_public_name():
     reference = open(os.path.join(DOCS, "reference.md"), encoding="utf-8").read()
     reference += open(os.path.join(DOCS, "keys.md"), encoding="utf-8").read()  # the key constants are listed there
     missing = [f"{label}.{n}" for label, obj in PUBLIC for n in public_members(obj) if f"{label}.{n}" not in reference]
-    for name in ["BrightkilnError", "Event", "Clock", "Font", "Surface", "HAS_GPU", "HAS_WINDOW", "is_available", "default_context"]:
+    for name in ["BrightkilnError", "Event", "Clock", "Font", "Surface", "HAS_GPU", "HAS_WINDOW", "is_available", "default_context", "Scheduler", "Timer", "timer"]:
         if name not in reference:
             missing.append(name)
     for name in dir(bk):
