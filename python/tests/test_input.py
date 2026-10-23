@@ -290,6 +290,34 @@ def test_losing_focus_is_reported_and_releases_held_keys(win):
         d.close()
 
 
+def test_a_key_held_when_the_window_gains_focus_is_not_reported_as_a_new_key_down(win):
+    """The window system makes up key presses for keys already held when a window gains focus. A program would
+    see a second KEYDOWN for a key that went down once, with no release between, so the library ignores them."""
+    from Xlib import X, display as xdisplay
+
+    d = xdisplay.Display()
+    other = d.screen().root.create_window(700, 500, 60, 60, 0, d.screen().root_depth, X.InputOutput, X.CopyFromParent)
+    other.map()
+    d.sync()
+    try:
+        xdo("windowfocus", "--sync", other.id)  # the focus is elsewhere...
+        win.collect(5, until=lambda ev: not win.window.has_focus())
+        xdo("keydown", "a")  # ...while a key goes down...
+        xdo("windowfocus", "--sync", win.wid)  # ...and then the focus comes to the window
+        events = win.collect(5, until=lambda ev: bk.FOCUSGAINED in [e.type for e in ev])
+        events += win.collect(0.5)
+        assert bk.FOCUSGAINED in [e.type for e in events]
+        assert not [e for e in downs(events) if e.key == bk.K_a], "a phantom KEYDOWN for a key that was already held"
+        xdo("keyup", "a")
+        win.collect(0.3)
+        assert bk.K_a not in bk.key.get_pressed()
+    finally:
+        xdo("keyup", "a")
+        other.destroy()
+        d.sync()
+        d.close()
+
+
 def test_cursor_visibility_and_grab_can_be_asked_for(win):
     bk.mouse.set_visible(False)
     bk.mouse.set_visible(True)

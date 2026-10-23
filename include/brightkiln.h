@@ -554,8 +554,8 @@ typedef struct BkSurface BkSurface;
 /**
  * Fixed-layout event for the C ABI. Field meaning depends on `kind`:
  *
- * - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (0 if
- *   unknown), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
+ * - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (-1 if
+ *   there is none; 0 is a real code), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
  * - `BK_EV_TEXTINPUT`: `text` = the characters typed.
  * - `BK_EV_MOUSEMOTION`: `a`, `b` = x, y; `c`, `d` = movement since the previous motion event.
  * - `BK_EV_MOUSEDOWN`, `BK_EV_MOUSEUP`: `a` = button (1 left, 2 middle, 3 right, 4 back, 5 forward),

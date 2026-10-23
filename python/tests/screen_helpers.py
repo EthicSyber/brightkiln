@@ -87,6 +87,8 @@ def space_press_events(wid, collect, attempts=4, wait=1.5):
     got = []
     for _ in range(attempts):
         subprocess.run(["xdotool", "windowfocus", "--sync", wid])
+        # move from somewhere else: a pointer already at the target would produce no motion event
+        subprocess.run(["xdotool", "mousemove", "--window", wid, "90", "40"])
         subprocess.run(["xdotool", "mousemove", "--window", wid, "100", "50"])
         got += collect(0.3)  # let the window process the focus change and the pointer motion first
         subprocess.run(["xdotool", "key", "space"])

@@ -148,7 +148,7 @@ def test_input_events_reach_on_event_and_returning_false_stops_the_loop(kind):
         def on_frame(t):
             frames[0] += 1
             if frames[0] % 25 == 3:  # resend now and then: a single synthetic press can be lost on a busy X server
-                subprocess.Popen(["sh", "-c", f"xdotool windowfocus --sync {wid}; xdotool mousemove --window {wid} 100 50; xdotool key space"])
+                subprocess.Popen(["sh", "-c", f"xdotool windowfocus --sync {wid}; xdotool mousemove --window {wid} 90 40; xdotool mousemove --window {wid} 100 50; xdotool key space"])
             return frames[0] < 600  # safety net if the key never arrives
 
         def on_event(e):

@@ -216,7 +216,7 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
 | `type` | all | one of the event type constants below |
 | `mods` | all | the modifier keys held, a bit mask of the `KMOD_` constants |
 | `key` | `KEYDOWN`, `KEYUP` | the key code (a `K_` constant); 0 for a key the library does not know |
-| `scancode` | `KEYDOWN`, `KEYUP` | the platform's raw code for the physical key (0 if none), for keys with no `K_` constant |
+| `scancode` | `KEYDOWN`, `KEYUP` | the platform's raw code for the physical key, or `None` if the platform gives none (0 is a real code: on macOS it is the A key). Useful for keys with no `K_` constant |
 | `text` | `KEYDOWN`, `TEXTINPUT` | the characters the key types (see below); `''` when it types none |
 | `repeat` | `KEYDOWN`, `KEYUP` | True if the event is the operating system's auto-repeat of a held key |
 | `pos` | `MOUSEMOTION`, `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP`, `MOUSEWHEEL`, `MOUSEENTER`, `MOUSELEAVE` | `(x, y)` of the pointer, in the surface's (or canvas's) coordinates |
@@ -241,7 +241,8 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
   `WHEEL_PIXELS_PER_LINE`.
 - `MOUSEENTER`, `MOUSELEAVE`: the pointer crossed the window's edge.
 - `FOCUSGAINED`, `FOCUSLOST`: the window became or stopped being the active window. On `FOCUSLOST` every held key
-  and mouse button is treated as released (their release events would never arrive).
+  and mouse button is treated as released (their release events would never arrive). A key that is already held when
+  the window gains focus is not reported as pressed until it is pressed again.
 - `VIDEORESIZE`: the window was resized.
 - `DROPFILE`: a file was dragged onto the window.
 

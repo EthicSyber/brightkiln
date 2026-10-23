@@ -76,3 +76,15 @@ def test_bad_arguments_are_rejected_before_anything_is_sent():
             bk.mouse.is_down(bad)  # validation happens before the window is consulted
     with pytest.raises(ValueError):
         bk.mouse.set_grab(5)
+
+
+def test_a_missing_scancode_is_none_but_zero_is_a_real_scancode():
+    """macOS numbers the A key 0, so 'no scancode' must be told apart from it."""
+    def key_event(scancode):
+        raw = bk._CEvent()
+        raw.kind, raw.a, raw.b = bk.KEYDOWN, bk.K_a, scancode
+        return bk._convert(raw)
+
+    assert key_event(-1).scancode is None
+    assert key_event(0).scancode == 0
+    assert key_event(30).scancode == 30

@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.12.0"
+__version__ = "0.12.1"
 
 
 def _load():
@@ -529,7 +529,7 @@ class Event:
 def _convert(e):
     t, mods = e.kind, e.mods
     if t in (KEYDOWN, KEYUP):
-        return Event(t, key=e.a, scancode=e.b, repeat=bool(e.c), text=e.text.decode("utf-8", "replace"), mods=mods)
+        return Event(t, key=e.a, scancode=e.b if e.b >= 0 else None, repeat=bool(e.c), text=e.text.decode("utf-8", "replace"), mods=mods)
     if t == MOUSEMOTION:
         return Event(t, pos=(e.a, e.b), rel=(e.c, e.d), mods=mods)
     if t in (MOUSEBUTTONDOWN, MOUSEBUTTONUP):

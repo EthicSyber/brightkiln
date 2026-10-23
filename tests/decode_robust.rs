@@ -113,3 +113,88 @@ fn mutated_fonts_are_handled_by_the_ffi_boundary() {
     eprintln!("truncated/mutated fonts that still loaded: {loaded}/150");
     let _ = null::<u8>();
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Fonts with broken metrics. These run with overflow checks on (debug builds, like the fuzzer), which is how a
+// subtraction overflow inside the font library showed up as a panic.
+
+mod font_metrics {
+    use brightkiln::{Color, Font, Surface};
+
+    const DEJAVU: &[u8] = include_bytes!("assets/DejaVuSans.ttf");
+
+    /// What the fuzz target does with a font it manages to load.
+    fn use_font(data: &[u8]) -> bool {
+        match Font::from_bytes(data) {
+            Ok(mut f) => {
+                let mut s = Surface::new(64, 64);
+                f.draw(&mut s, "Hello, fuzz!\nline 2", 0, 0, 20.0, Color::new(255, 255, 255, 255));
+                let _ = f.measure("Hello", 20.0);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Where a table's bytes start in an sfnt font file.
+    fn table_offset(font: &[u8], tag: &[u8; 4]) -> Option<usize> {
+        let n = u16::from_be_bytes([font[4], font[5]]) as usize;
+        (0..n).find_map(|i| {
+            let rec = 12 + i * 16;
+            (&font[rec..rec + 4] == tag)
+                .then(|| u32::from_be_bytes(font[rec + 8..rec + 12].try_into().unwrap()) as usize)
+        })
+    }
+
+    #[test]
+    fn the_input_the_fuzzer_found_is_refused_without_panicking() {
+        // "OTTO" plus two bytes: a font header with no tables at all
+        assert!(!use_font(&[0x4f, 0x54, 0x54, 0x4f, 0x74, 0x0a]));
+    }
+
+    #[test]
+    fn a_real_font_still_loads_and_measures() {
+        assert!(use_font(DEJAVU));
+        let mut f = Font::from_bytes(DEJAVU).unwrap();
+        assert!(f.measure("Hello", 20.0).0 > 20);
+    }
+
+    #[test]
+    fn a_font_whose_metric_count_is_zero_is_refused() {
+        let mut bad = DEJAVU.to_vec();
+        let hhea = table_offset(&bad, b"hhea").expect("DejaVu has an hhea table");
+        bad[hhea + 34] = 0;
+        bad[hhea + 35] = 0; // numberOfHMetrics = 0
+        assert!(!use_font(&bad));
+    }
+
+    #[test]
+    fn a_font_without_horizontal_metrics_tables_is_refused() {
+        for tag in [b"hhea", b"hmtx"] {
+            let mut bad = DEJAVU.to_vec();
+            let n = u16::from_be_bytes([bad[4], bad[5]]) as usize;
+            let rec = (0..n).map(|i| 12 + i * 16).find(|r| &bad[*r..*r + 4] == tag).unwrap();
+            bad[rec..rec + 4].copy_from_slice(b"xxxx"); // the table is no longer found under its name
+            assert!(!use_font(&bad), "a font without {} must be refused", String::from_utf8_lossy(tag));
+        }
+    }
+
+    #[test]
+    fn damaging_the_font_header_and_metrics_never_panics() {
+        let hhea = table_offset(DEJAVU, b"hhea").unwrap();
+        let head = table_offset(DEJAVU, b"head").unwrap();
+        let ranges = [0..400, hhea..hhea + 36, head..head + 54];
+        for range in ranges {
+            for i in range {
+                for value in [0x00u8, 0xff, 0x01, 0x80] {
+                    let mut data = DEJAVU.to_vec();
+                    data[i] = value;
+                    // may load or be refused; it must not panic
+                    if std::panic::catch_unwind(|| use_font(&data)).is_err() {
+                        panic!("byte {i} set to {value:#04x} makes the font code panic");
+                    }
+                }
+            }
+        }
+    }
+}

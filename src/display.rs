@@ -48,8 +48,8 @@ pub const BK_WHEEL_PIXELS_PER_LINE: f32 = 20.0;
 
 /// Fixed-layout event for the C ABI. Field meaning depends on `kind`:
 ///
-/// - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (0 if
-///   unknown), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
+/// - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (-1 if
+///   there is none; 0 is a real code), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
 /// - `BK_EV_TEXTINPUT`: `text` = the characters typed.
 /// - `BK_EV_MOUSEMOTION`: `a`, `b` = x, y; `c`, `d` = movement since the previous motion event.
 /// - `BK_EV_MOUSEDOWN`, `BK_EV_MOUSEUP`: `a` = button (1 left, 2 middle, 3 right, 4 back, 5 forward),
@@ -321,7 +321,18 @@ impl Input {
                 self.mods = mods_from(mods.state()); // the exact state, as the OS reports it
                 Vec::new()
             }
-            WindowEvent::KeyboardInput { event, .. } => self.key_events(event),
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                // When a window gains focus, the window system makes up a key press for every key it finds held
+                // at that moment. If the focus event is handled a little late, that includes a key that was only
+                // just pressed, so a program would see a second KEYDOWN for one press (and ahead of the events
+                // that really came first). Made-up presses are ignored. Made-up *releases*, which the window
+                // system sends when focus is lost, are kept: they are true.
+                if *is_synthetic && event.state == ElementState::Pressed {
+                    Vec::new()
+                } else {
+                    self.key_events(event)
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x, position.y);
                 let (x, y) = to_logical(self.mouse, phys, logical);
@@ -375,7 +386,8 @@ impl Input {
             PhysicalKey::Code(code) => keys::from_winit(code),
             PhysicalKey::Unidentified(_) => 0,
         };
-        let scancode = e.physical_key.to_scancode().unwrap_or(0) as i32;
+        // -1 means the platform gave none: 0 is a real scancode (it is the A key on macOS)
+        let scancode = e.physical_key.to_scancode().map_or(-1, |s| s as i32);
         let text = e.text.as_ref().map_or("", |t| t.as_str());
         self.key_input(e.state == ElementState::Pressed, e.repeat, key, scancode, text)
     }

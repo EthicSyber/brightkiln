@@ -6,6 +6,7 @@
 
 use crate::surface::{Color, Surface};
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
@@ -55,8 +56,9 @@ fn clamp_px(px: f32) -> f32 {
 
 impl Font {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        let font = FontRef::from_index(data, 0).ok_or("not a valid font file")?;
-        let (offset, key) = (font.offset, font.key);
+        // The font libraries parse untrusted bytes. A bug in them must never take the caller down, so a panic
+        // while reading the file means "not a valid font".
+        let (offset, key) = catch_unwind(|| Self::check(data)).map_err(|_| "not a valid font file".to_string())??;
         Ok(Self {
             id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed),
             data: data.to_vec(),
@@ -65,6 +67,22 @@ impl Font {
             scaler_cache: ScaleContext::new(),
             cache: HashMap::new(),
         })
+    }
+
+    /// Parse the font header and refuse fonts the rest of the code cannot safely use.
+    fn check(data: &[u8]) -> Result<(u32, CacheKey), String> {
+        let font = FontRef::from_index(data, 0).ok_or("not a valid font file")?;
+        // Every font must have horizontal metrics: the OpenType specification requires `hhea` and `hmtx`.
+        // This is also a safety check. swash subtracts one from the metric count in `hhea` when it looks up a
+        // glyph's width, and a missing or truncated table reads as a count of 0, which overflows (a panic in
+        // builds with overflow checks, which includes debug builds and the fuzzer). Real fonts always have at
+        // least one metric.
+        let hhea = font.table(swash::tag_from_bytes(b"hhea")).unwrap_or(&[]);
+        let long_metrics = hhea.get(34..36).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
+        if long_metrics == 0 || font.table(swash::tag_from_bytes(b"hmtx")).is_none() {
+            return Err("not a valid font file (it has no horizontal metrics)".to_string());
+        }
+        Ok((font.offset, font.key))
     }
 
     /// Unique per loaded font; lets the GPU glyph atlas tell fonts apart.
@@ -86,6 +104,19 @@ impl Font {
     }
 
     fn rasterize(&mut self, ch: char, px: f32) -> (GlyphInfo, Vec<u8>) {
+        // A damaged font can make the font libraries panic while they read glyph data. That must not escape:
+        // the glyph is drawn blank instead, and the scaler (whose state a panic may have left half-updated) is
+        // started afresh.
+        match catch_unwind(AssertUnwindSafe(|| self.rasterize_unchecked(ch, px))) {
+            Ok(entry) => entry,
+            Err(_) => {
+                self.scaler_cache = ScaleContext::new();
+                (GlyphInfo { width: 0, height: 0, left: 0, top: 0, advance: 0.0 }, Vec::new())
+            }
+        }
+    }
+
+    fn rasterize_unchecked(&mut self, ch: char, px: f32) -> (GlyphInfo, Vec<u8>) {
         let font = FontRef { data: &self.data, offset: self.offset, key: self.key };
         let glyph_id = font.charmap().map(ch);
         let advance = font.glyph_metrics(&[]).scale(px).advance_width(glyph_id);
@@ -108,8 +139,10 @@ impl Font {
     /// (ascent, line height) in pixels at `px`.
     fn line_metrics(&self, px: f32) -> (f32, f32) {
         let font = FontRef { data: &self.data, offset: self.offset, key: self.key };
-        let m = font.metrics(&[]).scale(px);
-        (m.ascent, m.ascent + m.descent + m.leading)
+        match catch_unwind(AssertUnwindSafe(|| font.metrics(&[]).scale(px))) {
+            Ok(m) => (m.ascent, m.ascent + m.descent + m.leading),
+            Err(_) => (px * 0.8, px * 1.2), // a damaged font: sensible proportions
+        }
     }
 
     /// Size in pixels of `text` (handles '\n').
