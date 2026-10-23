@@ -16,6 +16,7 @@ parse_deps = false
 [defines]
 "feature = window" = "BK_WINDOW"
 "feature = gpu" = "BK_GPU"
+"feature = audio" = "BK_AUDIO"
 
 [export.rename]
 "Surface" = "BkSurface"

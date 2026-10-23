@@ -419,6 +419,46 @@
 
 #define BK_K_KATAKANA 463
 
+#if defined(BK_AUDIO)
+/**
+ * The largest FFT size accepted.
+ */
+#define BK_AUDIO_MAX_FFT_SIZE (1 << 20)
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most channels a buffer can have.
+ */
+#define BK_AUDIO_MAX_CHANNELS 8
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The lowest and highest sample rates accepted (in Hz).
+ */
+#define BK_AUDIO_MIN_SAMPLE_RATE 1000
+#endif
+
+#if defined(BK_AUDIO)
+#define BK_AUDIO_MAX_SAMPLE_RATE 768000
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most samples (all channels together) one buffer can hold: 2^27, which is 512 MiB of 32-bit floats, or about
+ * 25 minutes of 44.1 kHz stereo.
+ */
+#define BK_AUDIO_MAX_SAMPLES (1 << 27)
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The biggest file read from disk (1 GiB).
+ */
+#define BK_AUDIO_MAX_FILE_BYTES (1 << 30)
+#endif
+
 /**
  * Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
  */

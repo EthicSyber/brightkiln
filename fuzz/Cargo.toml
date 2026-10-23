@@ -9,11 +9,17 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-brightkiln = { path = "..", default-features = false }
+brightkiln = { path = "..", default-features = false, features = ["audio"] }
 
 [[bin]]
 name = "decode_image"
 path = "fuzz_targets/decode_image.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "decode_audio"
+path = "fuzz_targets/decode_audio.rs"
 test = false
 doc = false
 

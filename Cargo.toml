@@ -1,6 +1,6 @@
 [package]
 name = "brightkiln"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "A Rust graphics and game-engine core with a stable C ABI and Python bindings."
 license = "MIT OR Apache-2.0"
@@ -11,7 +11,9 @@ categories = ["graphics", "game-engines", "rendering"]
 publish = false
 
 [features]
-default = ["window"]
+default = ["window", "audio"]
+# Audio: decoding, buffers, synthesis, effects and mixing. All written in this crate: no extra dependencies.
+audio = []
 window = ["dep:winit", "dep:softbuffer"]
 # Headless GPU renderer (wgpu): Vulkan, Metal and DirectX. Optional so the core stays light.
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
