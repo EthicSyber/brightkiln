@@ -8,7 +8,9 @@
 
 Press keys, move and click the mouse, scroll, type, drag a file onto the window, click away and back. Every key
 (Esc included) is for testing: close the window to quit. If a key is shown as "unknown key (0)", it is one the
-library does not recognise; its scancode is shown so it can be added. `--frames N` quits after N frames.
+library does not recognise; its scancode is shown so it can be added. On a Mac, F1 to F12 reach the window only while
+you hold Fn (and F11 not at all: the system keeps it), and the media and volume keys never do. `--frames N` quits after
+N frames.
 """
 import os
 import sys

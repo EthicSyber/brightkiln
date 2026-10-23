@@ -207,6 +207,8 @@ the keypad (`K_KP0`...), the modifiers (`K_LSHIFT`, `K_RCTRL`, `K_LALT`, `K_LSUP
 `bk.key.name(code)` gives a readable name ("left shift") and `bk.key.code("left shift")` goes back, which is handy
 for settings files. A key the library does not know reports `key == 0`; its `event.scancode` is still there.
 
+One platform note: On a Mac the top row of the keyboard normally controls the system: brightness (F1, F2), Mission Control (F3), Spotlight (F4), dictation (F5), Do Not Disturb (F6), media playback (F7 to F9) and volume (F10 to F12). The operating system handles those presses itself and does not pass them on, so a program never sees the media and volume keys (`K_MEDIA_*`, `K_VOLUME_*`), and sees F1 to F12 only while **Fn is held**. On the test Mac, holding Fn delivered F1 to F10 and F12; F11 stayed with the system (it shows the desktop), because that macOS shortcut takes priority. macOS also has a setting, "Use F1, F2, etc. keys as standard function keys" (in System Settings, under Keyboard), that makes the top row ordinary function keys without Fn; that setting, and reassigning the F11 shortcut, have not been tried with brightkiln. A program that must run on a Mac should not depend on the top row alone, and should tell its users that function keys need Fn.
+
 ### Modifiers
 
 Every event carries `mods`, a bit mask of `bk.KMOD_SHIFT`, `bk.KMOD_CTRL`, `bk.KMOD_ALT` and `bk.KMOD_SUPER` (the

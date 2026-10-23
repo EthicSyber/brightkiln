@@ -8,6 +8,16 @@ A code names a *position* on the keyboard rather than the character it types, so
 keys on macOS and the Windows keys elsewhere; which keys a keyboard has, and which of them the operating
 system passes to programs, varies.
 
+**macOS function keys.** On a Mac the top row of the keyboard normally controls the system: brightness (F1, F2),
+Mission Control (F3), Spotlight (F4), dictation (F5), Do Not Disturb (F6), media playback (F7 to F9) and volume
+(F10 to F12). The operating system handles those presses itself and does not pass them on, so a program never sees
+the media and volume keys (`K_MEDIA_*`, `K_VOLUME_*`), and sees `K_F1` to `K_F12` only while **Fn is held**. On the
+test Mac, holding Fn delivered F1 to F10 and F12; F11 stayed with the system (it shows the desktop), because that
+macOS shortcut takes priority. macOS also has a setting, "Use F1, F2, etc. keys as standard function keys" (in
+System Settings, under Keyboard), that makes the top row ordinary function keys without Fn; that setting, and
+reassigning the F11 shortcut, have not been tried with brightkiln. A program that must run on a Mac should not
+depend on the top row alone, and should tell its users that function keys need Fn.
+
 | Constant | Code | Name |
 |---|---|---|
 | `K_BACKSPACE` | 8 | backspace |

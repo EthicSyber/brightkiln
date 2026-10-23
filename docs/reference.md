@@ -264,6 +264,8 @@ Every key has a constant named `K_` plus its name, such as `K_a`, `K_5`, `K_SPAC
 ASCII, the arrows 273 to 276, and so on) are stable and will not change. A key that is not known reports `key == 0`
 with its `scancode`.
 
+**macOS function keys.** On a Mac the top row of the keyboard normally controls the system: brightness (F1, F2), Mission Control (F3), Spotlight (F4), dictation (F5), Do Not Disturb (F6), media playback (F7 to F9) and volume (F10 to F12). The operating system handles those presses itself and does not pass them on, so a program never sees the media and volume keys (`K_MEDIA_*`, `K_VOLUME_*`), and sees F1 to F12 only while **Fn is held**. On the test Mac, holding Fn delivered F1 to F10 and F12; F11 stayed with the system (it shows the desktop), because that macOS shortcut takes priority. macOS also has a setting, "Use F1, F2, etc. keys as standard function keys" (in System Settings, under Keyboard), that makes the top row ordinary function keys without Fn; that setting, and reassigning the F11 shortcut, have not been tried with brightkiln. A program that must run on a Mac should not depend on the top row alone, and should tell its users that function keys need Fn.
+
 ### KEY_NAMES
 
 A dictionary from each key code to its human-readable name, as `key.name` returns it.
@@ -509,6 +511,9 @@ for you.
 - Font sizes are 1 to 512 pixels.
 - Coordinates must fit a signed 32-bit integer.
 - One window at a time, on the main thread.
+- Keys the operating system keeps for itself are not delivered: on a Mac that is, by default, the top row (F1 to F12
+  arrive only while Fn is held, and F11 not at all on the test Mac) and the media and volume keys; see the note under
+  "Key constants".
 - Not supported yet: audio, gamepads, timers, touch screens, input-method (IME) composition for languages like
   Chinese and Japanese, the state of the lock keys (Caps Lock and the like: you see them being pressed), mouse cursor
   shapes (you can hide or grab the cursor), and drag-and-drop *hovering* (only the final drop is reported).
