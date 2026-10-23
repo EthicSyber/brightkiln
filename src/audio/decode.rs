@@ -8,14 +8,15 @@
 //! | AIFF, AIFF-C | big-endian PCM 8 to 32-bit, little-endian (`sowt`), float, A-law, µ-law |
 //! | CAF | linear PCM 8 to 32-bit either way round, float, A-law, µ-law |
 //! | FLAC | everything the format allows (1 to 8 channels, 4 to 32 bits) |
+//! | Ogg Vorbis | what libvorbis writes (floor type 1, all residue types, channel coupling, 1 to 8 channels) |
 //!
-//! Not supported yet, and said so in the error: Ogg Vorbis, MP3, AAC and ALAC (MP4/M4A), Opus, Matroska, WMA.
+//! Not supported yet, and said so in the error: MP3, AAC and ALAC (MP4/M4A), Opus (also inside Ogg), Matroska, WMA.
 //!
 //! A damaged file gives what could be decoded before the damage when there is any, and an error otherwise. Nothing
 //! here panics on bad input.
 
 use super::buffer::AudioBuffer;
-use super::{aiff, caf, flac, wav};
+use super::{aiff, caf, flac, vorbis, wav};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// The biggest file read from disk (1 GiB).
@@ -86,7 +87,7 @@ fn decode_inner(data: &[u8]) -> Result<AudioBuffer, String> {
         Some("aiff") => aiff::decode_aiff(data),
         Some("caf") => caf::decode_caf(data),
         Some("flac") => flac::decode_flac(data),
-        Some("ogg") => Err("Ogg files (Vorbis, Opus) are not supported yet".to_string()),
+        Some("ogg") => vorbis::decode_ogg_vorbis(data),
         Some("mp3") => Err("MP3 files are not supported yet".to_string()),
         Some("mp4") => Err("MP4/M4A files (AAC, ALAC) are not supported yet".to_string()),
         Some("matroska") => Err("Matroska/WebM files are not supported yet".to_string()),
@@ -132,6 +133,7 @@ mod tests {
         ("flac_level0.flac", 0.001),
         ("flac_level12.flac", 0.001),
         ("flac_24bit.flac", 0.001),
+        ("tone.ogg", 0.08),
         ("tone_ima_adpcm.wav", 0.05),
         ("tone_ms_adpcm.wav", 0.05),
     ];
@@ -149,7 +151,7 @@ mod tests {
 
     #[test]
     fn stereo_keeps_the_channels_in_order() {
-        for name in ["stereo_44k.wav", "stereo_44k.flac"] {
+        for name in ["stereo_44k.wav", "stereo_44k.flac", "stereo_44k.ogg"] {
             let b = decode(&fixture(name)).unwrap();
             assert_eq!((b.sample_rate(), b.channels(), b.frames()), (44100, 2, 22050), "{name}");
             let (l, r) = (dominant_frequency(&channel(&b, 0)).unwrap(), dominant_frequency(&channel(&b, 1)).unwrap());
@@ -181,7 +183,7 @@ mod tests {
 
     #[test]
     fn formats_not_supported_yet_say_so_and_do_not_pretend() {
-        for name in ["tone.ogg", "tone.opus", "tone.mp3", "tone_aac.m4a", "tone_alac.m4a", "tone.mka"] {
+        for name in ["tone.opus", "tone.mp3", "tone_aac.m4a", "tone_alac.m4a", "tone.mka"] {
             let e = decode(&fixture(name)).unwrap_err();
             assert!(e.contains("not supported yet"), "{name}: {e}");
         }
@@ -224,7 +226,7 @@ mod tests {
         assert_eq!(decode_file(path).unwrap().frames(), 11025);
         assert!(decode_file("/no/such/file.wav").unwrap_err().contains("/no/such/file.wav"));
         assert!(decode_file(env!("CARGO_MANIFEST_DIR")).unwrap_err().contains("not a file"));
-        let ogg = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/audio/tone.ogg");
-        assert!(decode_file(ogg).unwrap_err().contains("tone.ogg"), "an error names the file");
+        let opus = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/audio/tone.opus");
+        assert!(decode_file(opus).unwrap_err().contains("tone.opus"), "an error names the file");
     }
 }

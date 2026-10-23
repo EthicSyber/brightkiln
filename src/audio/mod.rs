@@ -22,8 +22,10 @@ pub mod buffer;
 pub mod caf;
 pub mod decode;
 pub mod flac;
+pub mod ogg;
 pub mod resample;
 pub mod synth;
+pub mod vorbis;
 pub mod wav;
 
 pub use buffer::{
