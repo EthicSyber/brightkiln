@@ -9,14 +9,15 @@
 //! | CAF | linear PCM 8 to 32-bit either way round, float, A-law, µ-law |
 //! | FLAC | everything the format allows (1 to 8 channels, 4 to 32 bits) |
 //! | Ogg Vorbis | what libvorbis writes (floor type 1, all residue types, channel coupling, 1 to 8 channels) |
+//! | MP3 | MPEG-1, 2 and 2.5 Layer III, all nine sample rates, mono and stereo (not Layers I and II, not free format) |
 //!
-//! Not supported yet, and said so in the error: MP3, AAC and ALAC (MP4/M4A), Opus (also inside Ogg), Matroska, WMA.
+//! Not supported yet, and said so in the error: AAC and ALAC (MP4/M4A), Opus (also inside Ogg), Matroska, WMA.
 //!
 //! A damaged file gives what could be decoded before the damage when there is any, and an error otherwise. Nothing
 //! here panics on bad input.
 
 use super::buffer::AudioBuffer;
-use super::{aiff, caf, flac, vorbis, wav};
+use super::{aiff, caf, flac, mp3, vorbis, wav};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// The biggest file read from disk (1 GiB).
@@ -88,10 +89,13 @@ fn decode_inner(data: &[u8]) -> Result<AudioBuffer, String> {
         Some("caf") => caf::decode_caf(data),
         Some("flac") => flac::decode_flac(data),
         Some("ogg") => vorbis::decode_ogg_vorbis(data),
-        Some("mp3") => Err("MP3 files are not supported yet".to_string()),
+        Some("mp3") => mp3::decode_mp3(data),
         Some("mp4") => Err("MP4/M4A files (AAC, ALAC) are not supported yet".to_string()),
         Some("matroska") => Err("Matroska/WebM files are not supported yet".to_string()),
-        _ => Err("this is not a recognised audio file (WAV, AIFF, CAF and FLAC are supported)".to_string()),
+        _ => {
+            Err("this is not a recognised audio file (WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 are supported)"
+                .to_string())
+        }
     }
 }
 
@@ -183,7 +187,7 @@ mod tests {
 
     #[test]
     fn formats_not_supported_yet_say_so_and_do_not_pretend() {
-        for name in ["tone.opus", "tone.mp3", "tone_aac.m4a", "tone_alac.m4a", "tone.mka"] {
+        for name in ["tone.opus", "tone_aac.m4a", "tone_alac.m4a", "tone.mka"] {
             let e = decode(&fixture(name)).unwrap_err();
             assert!(e.contains("not supported yet"), "{name}: {e}");
         }
