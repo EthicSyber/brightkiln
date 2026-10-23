@@ -22,12 +22,14 @@ CASES = [
     ("bounce_gpu.py", []),
     ("bounce_gpu.py", ["--poll"]),
     ("bounce_gpu.py", ["--fps", "30"]),
+    ("input_demo.py", []),
+    ("input_demo.py", ["--gpu"]),
 ]
 
 
 @pytest.mark.parametrize("script,extra", CASES, ids=lambda v: " ".join(v) if isinstance(v, list) else v)
 def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
-    if script == "bounce_gpu.py" and not gpu.HAS_WINDOW:
+    if (script == "bounce_gpu.py" or "--gpu" in extra) and not (gpu.HAS_WINDOW and gpu.is_available()):
         pytest.skip("libbrightkiln has no GPU window support")
     r = subprocess.run(
         [sys.executable, os.path.join(PYTHON_DIR, script), "--frames", "20", "--log-stalls", *extra],

@@ -6,7 +6,10 @@
 //! integer mapping as the software window, so the two look identical at any window size).
 
 use super::{Canvas, GpuContext, GpuError};
-use crate::display::{create_window, park_event_loop, run_loop, take_event_loop, Input, InputEvent, RunEvent, Shown};
+use crate::display::{
+    create_window, park_event_loop, run_loop, set_grab, take_event_loop, Input, InputEvent, PointerState, RunEvent,
+    Shown,
+};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use winit::event::WindowEvent;
@@ -201,6 +204,36 @@ impl GpuDisplay {
         &self.ctx
     }
 
+    /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (off by default). Text input
+    /// events always repeat.
+    pub fn set_key_repeat(&mut self, on: bool) {
+        self.input.set_repeat(on);
+    }
+
+    /// Is this key held? Answers as of the last event you were given.
+    pub fn key_down(&self, key: i32) -> bool {
+        self.input.key_down(key)
+    }
+
+    /// The keys currently held, in code order.
+    pub fn pressed_keys(&self) -> Vec<i32> {
+        self.input.pressed_keys()
+    }
+
+    /// Where the pointer is, which buttons are held, which modifiers, and whether the window has focus.
+    pub fn pointer_state(&self) -> PointerState {
+        self.input.pointer()
+    }
+
+    pub fn set_cursor_visible(&self, visible: bool) {
+        self.window.set_cursor_visible(visible);
+    }
+
+    /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.
+    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), String> {
+        set_grab(&self.window, mode)
+    }
+
     /// Ask the window system to resize the window to `w` x `h` (logical pixels); it may decline. The canvas
     /// keeps its size and is scaled to fit.
     pub fn set_size(&self, w: u32, h: u32) {
@@ -319,9 +352,13 @@ impl Shown for GpuDisplay {
     fn request_redraw(&self) {
         self.window.request_redraw();
     }
-    fn translate(&mut self, ev: &WindowEvent) -> Option<InputEvent> {
+    fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent> {
         let logical = (self.canvas.w, self.canvas.h);
-        self.input.translate(ev, &self.window, logical)
+        let size = self.window.inner_size();
+        self.input.translate(ev, (size.width, size.height), logical)
+    }
+    fn deliver(&mut self, e: &InputEvent) {
+        self.input.deliver(e);
     }
     fn present(&mut self) -> Result<(), GpuError> {
         self.flip()

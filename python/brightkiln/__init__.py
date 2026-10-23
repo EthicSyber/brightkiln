@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.11.5"
+__version__ = "0.12.0"
 
 
 def _load():
@@ -423,15 +423,82 @@ class Font:
 
 
 # ------------------------------------------------------------ events / keys
-QUIT, KEYDOWN, KEYUP, MOUSEMOTION, MOUSEBUTTONDOWN, MOUSEBUTTONUP, VIDEORESIZE = 1, 2, 3, 4, 5, 6, 7
-K_BACKSPACE, K_TAB, K_RETURN, K_ESCAPE, K_SPACE = 8, 9, 13, 27, 32
-K_UP, K_DOWN, K_RIGHT, K_LEFT = 273, 274, 275, 276
-for _c in "abcdefghijklmnopqrstuvwxyz0123456789":
-    globals()["K_" + _c] = ord(_c)
+(QUIT, KEYDOWN, KEYUP, MOUSEMOTION, MOUSEBUTTONDOWN, MOUSEBUTTONUP, VIDEORESIZE, MOUSEWHEEL, MOUSEENTER, MOUSELEAVE,
+ FOCUSGAINED, FOCUSLOST, TEXTINPUT, DROPFILE) = range(1, 15)
+
+# Modifier keys, as bits of `Event.mods` and the result of `key.get_mods()`. SUPER is the Command key on macOS
+# and the Windows key elsewhere.
+KMOD_NONE, KMOD_SHIFT, KMOD_CTRL, KMOD_ALT, KMOD_SUPER = 0, 1, 2, 4, 8
+
+# Mouse buttons, as `Event.button` reports them.
+BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_BACK, BUTTON_FORWARD = 1, 2, 3, 4, 5
+
+# Cursor grab modes for `mouse.set_grab`.
+GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED = 0, 1, 2
+
+# Scroll distances reported in pixels (touchpads) are divided by this to express them in lines.
+WHEEL_PIXELS_PER_LINE = 20.0
+
+from .keys import *  # noqa: E402,F401,F403 - the K_* constants and KEY_NAMES, generated from the library's key table
+from .keys import KEY_NAMES  # noqa: E402
 
 
 class _CEvent(ctypes.Structure):
-    _fields_ = [("kind", c_uint32), ("a", c_int32), ("b", c_int32), ("c", c_int32)]
+    _fields_ = [
+        ("kind", c_uint32), ("a", c_int32), ("b", c_int32), ("c", c_int32), ("d", c_int32), ("mods", c_uint32),
+        ("fx", ctypes.c_float), ("fy", ctypes.c_float), ("text", ctypes.c_char * 512),
+    ]
+
+
+class _CPointer(ctypes.Structure):
+    _fields_ = [
+        ("x", c_int32), ("y", c_int32), ("buttons", c_uint32), ("mods", c_uint32),
+        ("focused", ctypes.c_bool), ("inside", ctypes.c_bool),
+    ]
+
+
+# Input state and control functions exist once for each kind of window (software and GPU).
+_INPUT_SIGS = {
+    "key_down": (c_int32, [c_void_p, c_int32]),
+    "pressed_keys": (ctypes.c_size_t, [c_void_p, POINTER(c_int32), ctypes.c_size_t]),
+    "pointer_state": (c_int32, [c_void_p, POINTER(_CPointer)]),
+    "set_key_repeat": (c_int32, [c_void_p, c_int32]),
+    "set_cursor_visible": (c_int32, [c_void_p, c_int32]),
+    "set_cursor_grab": (c_int32, [c_void_p, c_uint32]),
+}
+for _prefix in ("bk_display_", "bk_gpu_window_"):
+    for _name, (_res, _args) in _INPUT_SIGS.items():
+        _fn = getattr(_L, _prefix + _name, None)
+        if _fn is not None:
+            _fn.restype, _fn.argtypes = _res, _args
+
+# The window that the `key` and `mouse` functions talk to: (function prefix, handle getter, owner). There is one
+# window at a time; opening a window registers it, closing it forgets it.
+_current = [None]
+
+
+def _register_window(prefix, get_handle, owner):
+    _current[0] = (prefix, get_handle, owner)
+
+
+def _forget_window(owner):
+    if _current[0] is not None and _current[0][2] is owner:
+        _current[0] = None
+
+
+def _input_target():
+    target = _current[0]
+    handle = target[1]() if target else None
+    if not handle:
+        raise RuntimeError("no window is open: call display.set_mode() or open a gpu.Window first")
+    return target[0], handle
+
+
+def _pointer():
+    prefix, handle = _input_target()
+    state = _CPointer()
+    _check(getattr(_L, prefix + "pointer_state")(handle, ctypes.byref(state)))
+    return state
 
 
 _EVENT_CB = ctypes.CFUNCTYPE(c_int32, c_void_p, POINTER(_CEvent))
@@ -442,7 +509,12 @@ if hasattr(_L, "bk_display_run"):
 
 
 class Event:
-    __slots__ = ("type", "key", "pos", "button", "size")
+    """An input event from `event.get()` (or a gpu.Window's `events()`).
+
+    `type` says what happened; the other attributes are filled in for the types they belong to and are None
+    otherwise. See the reference for which type has which."""
+
+    __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path")
 
     def __init__(self, type, **kw):
         self.type = type
@@ -455,16 +527,24 @@ class Event:
 
 
 def _convert(e):
-    t = e.kind
+    t, mods = e.kind, e.mods
     if t in (KEYDOWN, KEYUP):
-        return Event(t, key=e.a)
+        return Event(t, key=e.a, scancode=e.b, repeat=bool(e.c), text=e.text.decode("utf-8", "replace"), mods=mods)
     if t == MOUSEMOTION:
-        return Event(t, pos=(e.a, e.b))
+        return Event(t, pos=(e.a, e.b), rel=(e.c, e.d), mods=mods)
     if t in (MOUSEBUTTONDOWN, MOUSEBUTTONUP):
-        return Event(t, button=e.a, pos=(e.b, e.c))
+        return Event(t, button=e.a, pos=(e.b, e.c), mods=mods)
+    if t == MOUSEWHEEL:
+        return Event(t, wheel=(e.fx, e.fy), precise=bool(e.c), pos=(e.a, e.b), mods=mods)
+    if t in (MOUSEENTER, MOUSELEAVE):
+        return Event(t, pos=(e.a, e.b), mods=mods)
+    if t == TEXTINPUT:
+        return Event(t, text=e.text.decode("utf-8", "replace"), mods=mods)
+    if t == DROPFILE:
+        return Event(t, path=e.text.decode("utf-8", "replace"), mods=mods)
     if t == VIDEORESIZE:
-        return Event(t, size=(e.a, e.b))
-    return Event(t)
+        return Event(t, size=(e.a, e.b), mods=mods)
+    return Event(t, mods=mods)
 
 
 def _run_loop(native_run, handle, target, on_frame, on_event, fps):
@@ -519,6 +599,7 @@ class _Display:
         if not self._h:
             raise RuntimeError("could not open a window (is a display available?)")
         self._surf = Surface._borrow(_L.bk_display_surface(self._h))
+        _register_window("bk_display_", lambda: display._h, self)
         return self._surf
 
     def get_surface(self):
@@ -564,6 +645,11 @@ class _Display:
         if self._h:
             _L.bk_display_close(self._h)
         self._h = self._surf = None
+        _forget_window(self)
+
+    def has_focus(self):
+        """True while the window has the keyboard focus (as of the last event you were given)."""
+        return bool(_pointer().focused)
 
 
 display = _Display()
@@ -577,6 +663,110 @@ class event:
         while _L.bk_display_poll(h, ctypes.byref(raw)) == 1:
             out.append(_convert(raw))
         return out
+
+
+class key:
+    """Keyboard state. It reflects the events you have been given, so call `event.get()` (or run a `run()`
+    loop) every frame; it describes the window opened last."""
+
+    _by_name = None
+
+    @staticmethod
+    def is_down(code):
+        """True while the key with this code (a `K_` constant) is held."""
+        prefix, handle = _input_target()
+        r = getattr(_L, prefix + "key_down")(handle, int(code))
+        if r < 0:
+            _check(r)
+        return r == 1
+
+    @staticmethod
+    def get_pressed():
+        """A frozenset of the codes of the keys now held."""
+        prefix, handle = _input_target()
+        fn = getattr(_L, prefix + "pressed_keys")
+        n = fn(handle, None, 0)
+        buf = (c_int32 * max(n, 1))()
+        got = min(n, fn(handle, buf, n))
+        return frozenset(buf[:got])
+
+    @staticmethod
+    def get_mods():
+        """The modifier keys now held, as a bit mask of `KMOD_SHIFT`, `KMOD_CTRL`, `KMOD_ALT` and `KMOD_SUPER`."""
+        return int(_pointer().mods)
+
+    @staticmethod
+    def set_repeat(enabled):
+        """Deliver the operating system's auto-repeat for a held key as repeated KEYDOWN events (with
+        `repeat` True). Off by default. `TEXTINPUT` events always repeat."""
+        prefix, handle = _input_target()
+        _check(getattr(_L, prefix + "set_key_repeat")(handle, 1 if enabled else 0))
+
+    @staticmethod
+    def name(code):
+        """A human-readable name for a key code, such as 'space' or 'left shift'. Unknown codes give
+        'unknown key (code)'."""
+        return KEY_NAMES.get(code, f"unknown key ({code})")
+
+    @staticmethod
+    def code(name):
+        """The key code for a name as `key.name` gives it ('left shift') or a constant's name ('K_LSHIFT'),
+        ignoring case. Raises ValueError for an unknown name."""
+        if key._by_name is None:
+            key._by_name = {n.lower(): c for c, n in KEY_NAMES.items()}
+            key._by_name.update({n.lower(): v for n, v in globals().items() if n.startswith("K_") and isinstance(v, int)})
+        try:
+            return key._by_name[str(name).strip().lower()]
+        except KeyError:
+            raise ValueError(f"unknown key name {name!r}") from None
+
+
+class mouse:
+    """Mouse state and cursor control. State reflects the events you have been given, so call `event.get()`
+    (or run a `run()` loop) every frame; it describes the window opened last. Positions are in the
+    coordinates of the window's surface (or canvas), however the window is scaled."""
+
+    @staticmethod
+    def get_pos():
+        """The pointer's `(x, y)` as of the last event you were given."""
+        p = _pointer()
+        return (p.x, p.y)
+
+    @staticmethod
+    def get_pressed(num_buttons=3):
+        """A tuple of booleans, one per button from the left (`BUTTON_LEFT`, `BUTTON_MIDDLE`, `BUTTON_RIGHT` by
+        default): True while held."""
+        buttons = _pointer().buttons
+        return tuple(bool(buttons >> i & 1) for i in range(num_buttons))
+
+    @staticmethod
+    def is_down(button):
+        """True while this mouse button (1 left, 2 middle, 3 right, 4 back, 5 forward) is held."""
+        if isinstance(button, bool) or not isinstance(button, int) or not 1 <= button <= 32:
+            raise ValueError("button must be an integer from 1 to 32")
+        return bool(_pointer().buttons >> (button - 1) & 1)
+
+    @staticmethod
+    def in_window():
+        """True while the pointer is over the window."""
+        return bool(_pointer().inside)
+
+    @staticmethod
+    def set_visible(visible):
+        """Show or hide the mouse cursor while it is over the window."""
+        prefix, handle = _input_target()
+        _check(getattr(_L, prefix + "set_cursor_visible")(handle, 1 if visible else 0))
+
+    @staticmethod
+    def set_grab(mode):
+        """Grab the cursor: `GRAB_NONE` (or False), `GRAB_CONFINED` (or True: it cannot leave the window) or
+        `GRAB_LOCKED` (it stays put and you read `Event.rel`). Not every platform supports every mode; an
+        unsupported one raises BrightkilnError."""
+        mode = int(mode)
+        if mode not in (GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED):
+            raise ValueError("mode must be GRAB_NONE, GRAB_CONFINED or GRAB_LOCKED")
+        prefix, handle = _input_target()
+        _check(getattr(_L, prefix + "set_cursor_grab")(handle, mode))
 
 
 class Clock:
@@ -604,6 +794,10 @@ class Clock:
 from . import gpu  # noqa: E402  (needs the helpers above)
 
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "display", "event", "Event", "Clock",
-    "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE",
+    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "display", "event", "Event", "Clock", "key", "mouse",
+    "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
+    "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",
+    "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",
+    "BUTTON_LEFT", "BUTTON_MIDDLE", "BUTTON_RIGHT", "BUTTON_BACK", "BUTTON_FORWARD",
+    "GRAB_NONE", "GRAB_CONFINED", "GRAB_LOCKED", "WHEEL_PIXELS_PER_LINE", "KEY_NAMES",
 ]

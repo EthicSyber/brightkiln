@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "brightkiln"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "bytemuck",
  "image",

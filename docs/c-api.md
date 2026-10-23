@@ -59,6 +59,33 @@ int main(void) {
 }
 ```
 
+## Input
+
+Events arrive as a `BkInputEvent` from `bk_display_poll` / `bk_gpu_window_poll` or in the callbacks below. Its `kind`
+is one of the `BK_EV_*` values and says which of the fields mean something: key events carry `a` (the key code, a
+`BK_K_*` value), `b` (the platform scancode), `c` (1 for an auto-repeat) and `text`; mouse events carry positions and
+buttons; wheel events carry `fx` and `fy` in lines; `text` holds typed characters (`BK_EV_TEXTINPUT`) or a dropped
+file's path (`BK_EV_DROPFILE`), as zero-terminated UTF-8 of at most `BK_TEXT_CAP - 1` bytes. `mods` is a mask of
+`BK_MOD_SHIFT`, `BK_MOD_CTRL`, `BK_MOD_ALT` and `BK_MOD_SUPER`. The comment on `BkInputEvent` in the header lists
+every field for every kind.
+
+You can also ask for the current state instead of watching events:
+
+```
+int32_t bk_display_key_down(const BkDisplay *d, int32_t key);                          /* 1 held, 0 not */
+size_t  bk_display_pressed_keys(const BkDisplay *d, int32_t *out, size_t cap);         /* the keys held; returns how many */
+int32_t bk_display_pointer_state(const BkDisplay *d, BkPointerState *out);             /* pointer, buttons, mods, focus */
+int32_t bk_display_set_key_repeat(BkDisplay *d, int32_t enabled);
+int32_t bk_display_set_cursor_visible(const BkDisplay *d, int32_t visible);
+int32_t bk_display_set_cursor_grab(const BkDisplay *d, uint32_t mode);                 /* 0 free, 1 confined, 2 locked */
+```
+
+Every one of these has a `bk_gpu_window_` twin for the GPU window. The state answers as of the last event you were
+given, so poll events every frame. When the window loses the focus every key and button counts as released.
+
+Keys have one table: `bk_key_count()` and `bk_key_info()` list every key with its code, its constant's name and a
+readable name, which is how the Python constants are generated.
+
 ## Callback main loops
 
 Windows run their main loop through function pointers, so frames keep coming while the OS is busy with the

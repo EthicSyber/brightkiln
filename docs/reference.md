@@ -1,7 +1,8 @@
 # brightkiln Python reference
 
-Every public name in the `brightkiln` package. For a guided introduction read `docs/tutorial.md`. The test
-suite checks that every public function, method and constant is described here.
+Every public name in the `brightkiln` package. For a guided introduction read `docs/tutorial.md`; the key codes are
+listed in `docs/keys.md`. The test suite checks that every public function, method and constant is described here
+or there.
 
 ```python
 import brightkiln as bk
@@ -171,6 +172,11 @@ Show what has been drawn on the window's surface. Call it once per frame in a po
 
 The same as `flip()`.
 
+### display.has_focus()
+
+True while the window has the keyboard focus, as of the last event you were given. Needs `event.get()` (or a
+`run()` loop) to be called regularly.
+
 ### display.set_caption(title)
 
 Change the window's title.
@@ -202,30 +208,138 @@ polling loop.
 
 ## Event
 
-What `event.get()` returns. Every event has `type`; the other fields are `None` when they do not apply.
+What `event.get()` (or `Window.events()`) returns. Every event has `type` and `mods`; the other attributes are
+`None` when they do not apply.
 
 | Attribute | Set for | Meaning |
 |---|---|---|
 | `type` | all | one of the event type constants below |
-| `key` | `KEYDOWN`, `KEYUP` | the key code (a `K_` constant) |
-| `pos` | `MOUSEMOTION`, `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP` | `(x, y)` in the window's surface coordinates |
-| `button` | `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP` | 1 left, 2 middle, 3 right, 4 back, 5 forward |
+| `mods` | all | the modifier keys held, a bit mask of the `KMOD_` constants |
+| `key` | `KEYDOWN`, `KEYUP` | the key code (a `K_` constant); 0 for a key the library does not know |
+| `scancode` | `KEYDOWN`, `KEYUP` | the platform's raw code for the physical key (0 if none), for keys with no `K_` constant |
+| `text` | `KEYDOWN`, `TEXTINPUT` | the characters the key types (see below); `''` when it types none |
+| `repeat` | `KEYDOWN`, `KEYUP` | True if the event is the operating system's auto-repeat of a held key |
+| `pos` | `MOUSEMOTION`, `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP`, `MOUSEWHEEL`, `MOUSEENTER`, `MOUSELEAVE` | `(x, y)` of the pointer, in the surface's (or canvas's) coordinates |
+| `rel` | `MOUSEMOTION` | `(dx, dy)`: movement since the previous motion event (`(0, 0)` for the first) |
+| `button` | `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP` | 1 left, 2 middle, 3 right, 4 back, 5 forward, 6 and up for others |
+| `wheel` | `MOUSEWHEEL` | `(x, y)` scrolled, in lines: positive is right and up |
+| `precise` | `MOUSEWHEEL` | True if the device reports smooth pixel scrolling (a touchpad), so `wheel` can be fractional |
 | `size` | `VIDEORESIZE` | the window's new size in pixels, `(width, height)` |
+| `path` | `DROPFILE` | the path of the file that was dropped on the window |
 
 ### Event types
 
 - `QUIT`: the window's close button was pressed (nothing closes until your code does).
-- `KEYDOWN`, `KEYUP`: a key was pressed or released. Holding a key does not repeat `KEYDOWN`.
+- `KEYDOWN`, `KEYUP`: a key was pressed or released. A held key gives one `KEYDOWN` unless `key.set_repeat(True)`.
+- `TEXTINPUT`: characters were typed. `text` holds what was produced using the person's keyboard layout and modifiers.
+  Auto-repeat gives more of them; Enter, Tab, Backspace and other control keys give none, and neither do shortcuts
+  with Ctrl or Command held. Use this, not `KEYDOWN`, to read typed text. (Input-method composition for languages
+  like Chinese and Japanese is not supported yet.)
 - `MOUSEMOTION`: the pointer moved over the window.
 - `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP`: a mouse button was pressed or released.
+- `MOUSEWHEEL`: a scroll wheel or touchpad scrolled. One notch of a wheel is 1.0 line; pixel scrolling is divided by
+  `WHEEL_PIXELS_PER_LINE`.
+- `MOUSEENTER`, `MOUSELEAVE`: the pointer crossed the window's edge.
+- `FOCUSGAINED`, `FOCUSLOST`: the window became or stopped being the active window. On `FOCUSLOST` every held key
+  and mouse button is treated as released (their release events would never arrive).
 - `VIDEORESIZE`: the window was resized.
+- `DROPFILE`: a file was dragged onto the window.
+
+### Modifier constants
+
+`KMOD_SHIFT`, `KMOD_CTRL`, `KMOD_ALT` and `KMOD_SUPER` (the Command key on macOS, the Windows key elsewhere) are bits
+of `Event.mods` and of `key.get_mods()`; `KMOD_NONE` is 0. Test with `event.mods & KMOD_CTRL`. A modifier key's own
+`KEYDOWN` already shows its bit.
+
+### Mouse button constants
+
+`BUTTON_LEFT` (1), `BUTTON_MIDDLE` (2), `BUTTON_RIGHT` (3), `BUTTON_BACK` (4) and `BUTTON_FORWARD` (5).
 
 ### Key constants
 
-`K_a` to `K_z` are the letters and `K_0` to `K_9` the digits (their values are the lowercase ASCII codes).
-`K_SPACE`, `K_RETURN`, `K_ESCAPE`, `K_BACKSPACE` and `K_TAB` are the usual keys, and `K_UP`, `K_DOWN`,
-`K_LEFT` and `K_RIGHT` the arrows. Shift and Ctrl report 303/304 and 305/306 (there are no names for them
-yet); every other key reports `key == 0`.
+Every key has a constant named `K_` plus its name, such as `K_a`, `K_5`, `K_SPACE`, `K_RETURN`, `K_ESCAPE`, `K_LEFT`,
+`K_F1`, `K_KP0`, `K_LSHIFT`: 194 keys in all, listed with their codes in `docs/keys.md`. A code names a
+*position* on the keyboard, not the character it types (see `TEXTINPUT`). The classic codes (letters and digits as
+ASCII, the arrows 273 to 276, and so on) are stable and will not change. A key that is not known reports `key == 0`
+with its `scancode`.
+
+### KEY_NAMES
+
+A dictionary from each key code to its human-readable name, as `key.name` returns it.
+
+### WHEEL_PIXELS_PER_LINE
+
+20.0: how many pixels of smooth (touchpad) scrolling count as one line in `Event.wheel`.
+
+## key
+
+Keyboard state and control. The state reflects the events you have been given, so call `event.get()` (or run a
+`run()` loop) every frame. It describes the window opened most recently; with no window open these raise
+`RuntimeError`.
+
+### key.is_down(code)
+
+True while the key with this code (a `K_` constant) is held.
+
+### key.get_pressed()
+
+A `frozenset` of the codes of the keys now held. Written as `K_LEFT in bk.key.get_pressed()`.
+
+### key.get_mods()
+
+The modifier keys now held, as a bit mask of the `KMOD_` constants.
+
+### key.set_repeat(enabled)
+
+With `True`, a held key's auto-repeat is delivered as repeated `KEYDOWN` events with `repeat` set (off by default).
+`TEXTINPUT` events always repeat.
+
+### key.name(code)
+
+A readable name for a key code, such as `'space'` or `'left shift'`; `'unknown key (N)'` for a code that is not in
+the table.
+
+### key.code(name)
+
+The key code for a name as `key.name` gives it (`'left shift'`) or for a constant's name (`'K_LSHIFT'`), ignoring
+case. Raises `ValueError` for a name that is not known.
+
+## mouse
+
+Mouse state and cursor control, for the window opened most recently (`RuntimeError` if none is open). Positions
+are in the coordinates of the window's surface or canvas, however the window is scaled. State reflects the events you
+have been given.
+
+### mouse.get_pos()
+
+The pointer's `(x, y)` as of the last event you were given.
+
+### mouse.get_pressed(num_buttons=3)
+
+A tuple of booleans, one per button from the left: by default `(left, middle, right)`. True while held.
+
+### mouse.is_down(button)
+
+True while the mouse button numbered 1 to 32 (see the `BUTTON_` constants) is held. Anything else raises `ValueError`.
+
+### mouse.in_window()
+
+True while the pointer is over the window.
+
+### mouse.set_visible(visible)
+
+Show or hide the mouse cursor while it is over the window.
+
+### mouse.set_grab(mode)
+
+Grab the cursor. `GRAB_NONE` (0 or `False`) releases it; `GRAB_CONFINED` (1 or `True`) keeps it inside the window;
+`GRAB_LOCKED` (2) holds it in place so you can steer with `Event.rel`. Platforms differ: macOS supports both grabbing
+modes, X11 only confines, and Windows only confines. A mode the platform does not support raises `BrightkilnError`
+saying so. Any other value raises `ValueError`.
+
+### GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED
+
+The modes for `mouse.set_grab`: 0, 1 and 2.
 
 ## Clock
 
@@ -366,6 +480,10 @@ Present the canvas. Waits for the display's refresh. Use it in a polling loop.
 
 A list of the pending input events, like `event.get()`.
 
+### Window.has_focus()
+
+True while the window has the keyboard focus, as of the last event you were given.
+
 ### Window.set_caption(title)
 
 Change the window's title.
@@ -390,5 +508,7 @@ for you.
 - Font sizes are 1 to 512 pixels.
 - Coordinates must fit a signed 32-bit integer.
 - One window at a time, on the main thread.
-- There is no audio, gamepad or timer support yet, and no call to ask whether a key is currently held (track
-  `KEYDOWN` and `KEYUP` yourself, as the tutorial shows).
+- Not supported yet: audio, gamepads, timers, touch screens, input-method (IME) composition for languages like
+  Chinese and Japanese, the state of the lock keys (Caps Lock and the like: you see them being pressed), mouse cursor
+  shapes (you can hide or grab the cursor), and drag-and-drop *hovering* (only the final drop is reported).
+- Text input is limited to 511 bytes per event, and file paths to 511 bytes.

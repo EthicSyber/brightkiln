@@ -82,6 +82,7 @@ supported by `wgpu`.
 - [Tutorial](docs/tutorial.md): from a first picture to a small game, with the GPU at the end. Every example is
   run by the test suite.
 - [Reference](docs/reference.md): every function, class and constant of the Python package.
+- [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
 - [C API](docs/c-api.md): using the library from C and other languages.
 
 ## Python
@@ -119,6 +120,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | C ABI | real C program built against the generated header | `tests/c/abi_smoke.c` |
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
 | GPU vs software | the headless wgpu renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
+| Keyboard, mouse and focus input | the key table (every winit key mapped once, unique codes and names, classic codes unchanged, Python and docs generated from it); typed text, repeats, modifiers, state, relative motion, wheel, enter/leave, drops and focus loss in unit tests; real synthetic key, mouse, wheel, text and focus input on both the software and GPU windows (every key group, held and released); state is current inside `run()` callbacks; C key table and state queries | `src/keys.rs`, `src/display.rs`, `python/tests/test_keys.py`, `python/tests/test_input.py`, `tests/c/abi_smoke.c`, `tests/c/run_smoke.c` |
 | Documentation | every example in `docs/` is run (windows and GPU ones with a frame budget; the C one is compiled and run); every link resolves; every public function, method and constant is described in the reference; every public member has a docstring | `python/tests/test_docs.py`, `python/tests/docs_runner.py` |
 | Callback main loop | frames keep coming and a resize requested mid-run is reported; pacing; pixels on the real screen are correct after resizing a running window; callback exceptions propagate; polling still works afterwards; C function-pointer API for both windows | `tests/gpu_window.rs`, `python/tests/test_run.py`, `python/tests/test_demos.py`, `tests/c/run_smoke.c` |
 | GPU text | `Font.draw` / `Canvas::draw_text` place every glyph exactly where the software renderer does, across sizes, scripts, clipping, extreme positions, bad sizes and a glyph atlas that overflows and resets | `tests/gpu_golden.rs`, `python/tests/test_gpu.py` |

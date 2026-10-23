@@ -150,13 +150,18 @@ bk.display.quit()
 Open the window on the **main thread**, and only one window can exist at a time. If a window cannot be opened
 (for example on a machine with no display) `set_mode` raises `RuntimeError`.
 
-## 6. Keyboard and mouse
+## 6. Keyboard, mouse and focus
 
-`bk.event.get()` returns the input events since the last call. Each has a `type`; keyboard events have `key`,
-mouse events have `pos` (in your surface's coordinates, even if the window is resized) and mouse button events
-also have `button` (1 left, 2 middle, 3 right). A resize reports `size`, the window's new size in pixels.
+There are two ways to learn what the player is doing, and they answer different questions:
 
-There is no "is this key held" call. Keep that state yourself, as `held` does here:
+- **Events** tell you *what happened*, once: a key went down, a button was clicked, the wheel turned.
+  `bk.event.get()` returns the ones since the last call. Use them for things that happen once (a click, a
+  jump, a menu choice).
+- **State** tells you *what is true right now*: is this key held, where is the pointer. `bk.key` and `bk.mouse`
+  answer those. Use it for things that last (walking while an arrow is held).
+
+State follows the events you have been given, so call `bk.event.get()` (or use a `run()` loop) every frame.
+Here both are used together:
 
 ```python window
 import brightkiln as bk
@@ -165,27 +170,23 @@ screen = bk.display.set_mode((640, 360), "Input")
 font = bk.Font("DejaVuSans.ttf")
 clock = bk.Clock()
 
-held = set()
 x, y = 320, 180
 last_click = None
 running = True
 while running:
-    for event in bk.event.get():
+    for event in bk.event.get():                      # events: things that happened
         if event.type == bk.QUIT:
             running = False
-        elif event.type == bk.KEYDOWN:
-            if event.key == bk.K_ESCAPE:
-                running = False
-            held.add(event.key)
-        elif event.type == bk.KEYUP:
-            held.discard(event.key)
-        elif event.type == bk.MOUSEBUTTONDOWN and event.button == 1:
+        elif event.type == bk.KEYDOWN and event.key == bk.K_ESCAPE:
+            running = False
+        elif event.type == bk.MOUSEBUTTONDOWN and event.button == bk.BUTTON_LEFT:
             last_click = event.pos
         elif event.type == bk.VIDEORESIZE:
             print("the window is now", event.size)
 
-    x += 5 * ((bk.K_RIGHT in held) - (bk.K_LEFT in held))     # True counts as 1, False as 0
-    y += 5 * ((bk.K_DOWN in held) - (bk.K_UP in held))
+    keys = bk.key.get_pressed()                       # state: what is held right now
+    x += 5 * ((bk.K_RIGHT in keys) - (bk.K_LEFT in keys))     # True counts as 1, False as 0
+    y += 5 * ((bk.K_DOWN in keys) - (bk.K_UP in keys))
 
     screen.fill((16, 18, 28))
     bk.draw.circle(screen, (240, 170, 60), (x, y), 20)
@@ -197,9 +198,115 @@ while running:
 bk.display.quit()
 ```
 
-Keys are named `bk.K_a` to `bk.K_z`, `bk.K_0` to `bk.K_9`, `bk.K_SPACE`, `bk.K_RETURN`, `bk.K_ESCAPE`,
-`bk.K_BACKSPACE`, `bk.K_TAB` and the four arrows `bk.K_UP`, `bk.K_DOWN`, `bk.K_LEFT`, `bk.K_RIGHT`. Other keys
-report `key == 0`.
+### Keys are positions
+
+A key code such as `bk.K_a` names a *position* on the keyboard, not the character it types: `K_a` is the key in the
+"A" place on a US keyboard, so WASD controls work on every layout. Every key has a constant (all 194 are listed in
+`docs/keys.md`): letters `K_a`...`K_z`, digits `K_0`...`K_9`, `K_SPACE`, `K_RETURN`, `K_ESCAPE`, the arrows, `K_F1`...`K_F35`,
+the keypad (`K_KP0`...), the modifiers (`K_LSHIFT`, `K_RCTRL`, `K_LALT`, `K_LSUPER`...), the media keys and more.
+`bk.key.name(code)` gives a readable name ("left shift") and `bk.key.code("left shift")` goes back, which is handy
+for settings files. A key the library does not know reports `key == 0`; its `event.scancode` is still there.
+
+### Modifiers
+
+Every event carries `mods`, a bit mask of `bk.KMOD_SHIFT`, `bk.KMOD_CTRL`, `bk.KMOD_ALT` and `bk.KMOD_SUPER` (the
+Command key on macOS, the Windows key elsewhere), and `bk.key.get_mods()` gives the current mask.
+
+### Typed text is not the same as keys
+
+To read what someone *types* (a name box, a chat line) use `TEXTINPUT` events. They carry the characters produced
+with the person's layout, shift state and key repeat, and none for keys like Enter or for Ctrl and Command
+shortcuts. Use `KEYDOWN` for the keys themselves (Backspace, Enter, shortcuts):
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 200), "Typing")
+font = bk.Font("DejaVuSans.ttf")
+text = ""
+
+def on_event(event):
+    global text
+    if event.type == bk.TEXTINPUT:
+        text += event.text                                    # the characters typed
+    elif event.type == bk.KEYDOWN:
+        if event.key == bk.K_BACKSPACE:
+            text = text[:-1]
+        elif event.key == bk.K_RETURN:
+            print("you typed:", text)
+            text = ""
+        elif event.key == bk.K_s and event.mods & bk.KMOD_CTRL:   # Ctrl+S
+            print("save!")
+
+def on_frame(surface):
+    surface.fill((16, 18, 28))
+    font.draw(surface, "type something, Enter to finish:", (16, 16), 20, (170, 180, 210))
+    font.draw(surface, text + "_", (16, 60), 32)
+
+bk.key.set_repeat(True)             # also deliver held-key repeats as KEYDOWN events (so Backspace can repeat)
+bk.display.run(on_frame, on_event)
+bk.display.quit()
+```
+
+By default a held key gives one `KEYDOWN`; `bk.key.set_repeat(True)` delivers the operating system's auto-repeat as
+more of them, marked `event.repeat`. Typed text always repeats.
+
+### The mouse
+
+Mouse events carry the pointer position in your surface's coordinates (even if the window has been resized) and
+`MOUSEMOTION` also carries `rel`, the movement since the previous one. `MOUSEWHEEL` carries `wheel`, in lines
+(positive is up and to the right), and `MOUSEENTER` and `MOUSELEAVE` tell you when the pointer crosses the window's
+edge. Touchpads scroll smoothly, so `wheel` can be fractional there (`event.precise` is True):
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "Mouse")
+position = [320, 180]
+zoom = 1.0
+
+def on_event(event):
+    global zoom
+    if event.type == bk.MOUSEWHEEL:
+        zoom = max(0.2, min(5.0, zoom * 1.1 ** event.wheel[1]))      # scroll to zoom
+    elif event.type == bk.MOUSEMOTION and bk.mouse.is_down(bk.BUTTON_LEFT):
+        position[0] += event.rel[0]                                  # drag with the left button
+        position[1] += event.rel[1]
+
+def on_frame(surface):
+    surface.fill((16, 18, 28))
+    if not bk.display.has_focus():                                   # the window is not the active one
+        surface.fill((10, 10, 14))
+    bk.draw.circle(surface, (240, 170, 60), tuple(position), int(30 * zoom))
+    mouse_x, mouse_y = bk.mouse.get_pos()                            # state: where the pointer is now
+    bk.draw.line(surface, (255, 255, 255, 90), (mouse_x, 0), (mouse_x, 360))
+    bk.draw.line(surface, (255, 255, 255, 90), (0, mouse_y), (640, mouse_y))
+
+bk.display.run(on_frame, on_event)
+bk.display.quit()
+```
+
+`bk.mouse.get_pressed()` gives `(left, middle, right)` as booleans, `bk.mouse.is_down(button)` checks any button (1 to
+5 are left, middle, right, back and forward), and `bk.mouse.in_window()` says whether the pointer is over the window.
+`bk.mouse.set_visible(False)` hides the cursor, and `bk.mouse.set_grab(bk.GRAB_CONFINED)` keeps it inside the window
+(`GRAB_LOCKED` holds it still so you can steer with `rel`, as a first-person camera does). Not every platform
+supports every grab mode; an unsupported one raises `BrightkilnError`.
+
+### Focus
+
+`FOCUSLOST` and `FOCUSGAINED` events (and `bk.display.has_focus()`) tell you when the player clicks away. While the
+window is not focused, key-up events never arrive, so the library treats every key and mouse button as released
+when focus is lost, and your "held" state can never get stuck. A good game pauses on `FOCUSLOST`.
+
+### Dropped files
+
+Dragging a file onto the window gives a `DROPFILE` event whose `path` is the file's location.
+
+### Try it
+
+`python3 python/input_demo.py` shows everything above live: every key you press (by name, code and scancode), the
+modifiers, the pointer, the wheel, the typed text and a log of events. It is the quickest way to see what a particular
+keyboard or mouse reports. Add `--gpu` for the GPU window.
 
 ## 7. The callback loop: `run()`
 
@@ -358,7 +465,7 @@ asked for even if the window is resized: it is scaled to fit.
 
 ## Where next
 
-- `docs/reference.md` lists every function, class and constant.
+- `docs/reference.md` lists every function, class and constant; `docs/keys.md` lists every key.
 - `docs/c-api.md` explains using the library from C and other languages.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
   `--log-stalls` options).

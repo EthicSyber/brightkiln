@@ -328,6 +328,73 @@ mod window {
         BK_OK
     }
 
+    /// Is the key with code `key` (a `BK_K_*` value) held? 1 or 0, negative on error. The answer is as of the
+    /// last event you were given, so poll events every frame.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_key_down(d: *const GpuDisplay, key: i32) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        d.key_down(key) as i32
+    }
+
+    /// Write up to `cap` of the codes of the keys now held to `out` (in code order). Returns how many keys are
+    /// held in all, which may be more than `cap`. `out` may be null to just count.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_pressed_keys(d: *const GpuDisplay, out: *mut i32, cap: usize) -> usize {
+        let Some(d) = d.as_ref() else { return 0 };
+        let keys = d.pressed_keys();
+        if !out.is_null() {
+            for (i, k) in keys.iter().take(cap).enumerate() {
+                *out.add(i) = *k;
+            }
+        }
+        keys.len()
+    }
+
+    /// Where the pointer is, which mouse buttons and modifiers are held, and whether the window has the focus.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_pointer_state(
+        d: *const GpuDisplay,
+        out: *mut crate::display::PointerState,
+    ) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        if out.is_null() {
+            return BK_ERR_NULL;
+        }
+        *out = d.pointer_state();
+        BK_OK
+    }
+
+    /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (nonzero) or not (0, the default).
+    /// Text input events always repeat.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_key_repeat(d: *mut GpuDisplay, enabled: i32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        d.set_key_repeat(enabled != 0);
+        BK_OK
+    }
+
+    /// Show (nonzero) or hide (0) the mouse cursor while it is over the window.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_cursor_visible(d: *const GpuDisplay, visible: i32) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        d.set_cursor_visible(visible != 0);
+        BK_OK
+    }
+
+    /// Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
+    /// message from `bk_last_error_message`) if the platform does not support that mode.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_cursor_grab(d: *const GpuDisplay, mode: u32) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        match d.set_cursor_grab(mode) {
+            Ok(()) => BK_OK,
+            Err(e) => {
+                crate::set_last_error(e);
+                crate::BK_ERR_DISPLAY
+            }
+        }
+    }
+
     /// Open a window showing a GPU canvas. Must run on the main thread. Null on failure.
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_open(w: u32, h: u32, title: *const c_char) -> *mut GpuDisplay {

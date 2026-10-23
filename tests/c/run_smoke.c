@@ -49,6 +49,10 @@ int main(void) {
     return 0;
   }
   int code = bk_gpu_window_run(gw, on_event, on_gpu_frame, &g, 0);
+  BkPointerState gps;
+  if (bk_gpu_window_pointer_state(gw, &gps) != BK_OK || bk_gpu_window_pressed_keys(gw, NULL, 0) != 0) return 11;
+  if (bk_gpu_window_key_down(gw, BK_K_A) != 0 || bk_gpu_window_set_key_repeat(gw, 1) != BK_OK) return 12;
+  if (bk_gpu_window_set_cursor_grab(gw, 9) != BK_ERR_DISPLAY) return 13; /* an invalid mode is refused, not ignored */
   bk_gpu_window_close(gw);
   if (code != BK_OK) return 2;
   if (bk_gpu_window_run(NULL, on_event, on_gpu_frame, &g, 0) != BK_ERR_NULL) return 3;
@@ -56,6 +60,10 @@ int main(void) {
   BkDisplay *dw = bk_display_open(160, 120, "run smoke (software)");
   if (!dw) return 4;
   code = bk_display_run(dw, on_event, on_sw_frame, &w, 30);
+  BkPointerState dps;
+  if (bk_display_pointer_state(dw, &dps) != BK_OK || bk_display_pressed_keys(dw, NULL, 0) != 0) return 14;
+  if (bk_display_key_down(dw, BK_K_A) != 0 || bk_display_set_cursor_visible(dw, 1) != BK_OK) return 15;
+  if (bk_display_set_cursor_grab(dw, 9) != BK_ERR_DISPLAY) return 16;
   bk_display_close(dw);
   if (code != BK_OK) return 5;
 

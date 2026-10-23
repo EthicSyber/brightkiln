@@ -3,18 +3,20 @@
 //! The input handling, event-loop reuse and window creation here are shared with the GPU window
 //! (`gpu::GpuDisplay`); only the way pixels reach the screen differs.
 
+use crate::keys;
 use crate::surface::Surface;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::error::EventLoopError;
-use winit::event::{ElementState, Event, MouseButton, WindowEvent};
+use winit::event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopWindowTarget};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
+use winit::platform::scancode::PhysicalKeyExtScancode;
 use winit::window::{Window, WindowBuilder, WindowId};
 
 pub const BK_EV_QUIT: u32 = 1;
@@ -24,16 +26,82 @@ pub const BK_EV_MOUSEMOTION: u32 = 4;
 pub const BK_EV_MOUSEDOWN: u32 = 5;
 pub const BK_EV_MOUSEUP: u32 = 6;
 pub const BK_EV_RESIZED: u32 = 7;
+pub const BK_EV_MOUSEWHEEL: u32 = 8;
+pub const BK_EV_MOUSEENTER: u32 = 9;
+pub const BK_EV_MOUSELEAVE: u32 = 10;
+pub const BK_EV_FOCUSGAINED: u32 = 11;
+pub const BK_EV_FOCUSLOST: u32 = 12;
+pub const BK_EV_TEXTINPUT: u32 = 13;
+pub const BK_EV_DROPFILE: u32 = 14;
+
+/// Modifier keys held, as a bit mask in `InputEvent::mods`.
+pub const BK_MOD_SHIFT: u32 = 1;
+pub const BK_MOD_CTRL: u32 = 2;
+pub const BK_MOD_ALT: u32 = 4;
+/// The Command key on macOS, the Windows key elsewhere.
+pub const BK_MOD_SUPER: u32 = 8;
+
+/// Size of `InputEvent::text`, including the terminating zero.
+pub const BK_TEXT_CAP: usize = 512;
+/// Scroll deltas reported in pixels (touchpads) are divided by this to express them in lines.
+pub const BK_WHEEL_PIXELS_PER_LINE: f32 = 20.0;
 
 /// Fixed-layout event for the C ABI. Field meaning depends on `kind`:
-/// KEY*: a=key; MOUSEMOTION: a=x, b=y; MOUSE{DOWN,UP}: a=button, b=x, c=y; RESIZED: a=w, b=h.
+///
+/// - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (0 if
+///   unknown), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
+/// - `BK_EV_TEXTINPUT`: `text` = the characters typed.
+/// - `BK_EV_MOUSEMOTION`: `a`, `b` = x, y; `c`, `d` = movement since the previous motion event.
+/// - `BK_EV_MOUSEDOWN`, `BK_EV_MOUSEUP`: `a` = button (1 left, 2 middle, 3 right, 4 back, 5 forward),
+///   `b`, `c` = x, y.
+/// - `BK_EV_MOUSEWHEEL`: `fx`, `fy` = scroll in lines (positive: right / up), `c` = 1 if the device reports
+///   pixels (a touchpad), `a`, `b` = pointer x, y.
+/// - `BK_EV_MOUSEENTER`, `BK_EV_MOUSELEAVE`: `a`, `b` = last pointer x, y.
+/// - `BK_EV_RESIZED`: `a`, `b` = new window size in pixels.
+/// - `BK_EV_DROPFILE`: `text` = the dropped file's path.
+/// - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
+///
+/// `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened.
 #[repr(C)]
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct InputEvent {
     pub kind: u32,
     pub a: i32,
     pub b: i32,
     pub c: i32,
+    pub d: i32,
+    pub mods: u32,
+    pub fx: f32,
+    pub fy: f32,
+    pub text: [u8; BK_TEXT_CAP],
+}
+
+impl Default for InputEvent {
+    fn default() -> Self {
+        Self { kind: 0, a: 0, b: 0, c: 0, d: 0, mods: 0, fx: 0.0, fy: 0.0, text: [0; BK_TEXT_CAP] }
+    }
+}
+
+impl InputEvent {
+    fn new(kind: u32, a: i32, b: i32, c: i32, d: i32, mods: u32) -> Self {
+        Self { kind, a, b, c, d, mods, ..Self::default() }
+    }
+
+    /// Set `text` (cut at a character boundary if it does not fit).
+    fn with_text(mut self, s: &str) -> Self {
+        let mut n = s.len().min(BK_TEXT_CAP - 1);
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.text[..n].copy_from_slice(&s.as_bytes()[..n]);
+        self
+    }
+
+    /// `text` as a string (empty if it is not valid UTF-8).
+    pub fn text_str(&self) -> &str {
+        let end = self.text.iter().position(|&b| b == 0).unwrap_or(BK_TEXT_CAP);
+        std::str::from_utf8(&self.text[..end]).unwrap_or("")
+    }
 }
 
 thread_local! {
@@ -67,15 +135,157 @@ pub(crate) fn create_window(el: &EventLoop<()>, w: u32, h: u32, title: &str) -> 
     Ok(Arc::new(window))
 }
 
-/// Translates OS events into [`InputEvent`]s and tracks the mouse position.
+/// What the program has been shown so far: the answers to "is this key down?" and "where is the pointer?".
+/// It changes when an event is *delivered* to the program, so it always agrees with the events it has seen.
+#[derive(Default)]
+struct InputState {
+    keys: HashSet<i32>,
+    buttons: u32,
+    mods: u32,
+    pos: (i32, i32),
+    focused: bool,
+    inside: bool,
+}
+
+/// A snapshot of the pointer and modifiers, as of the last event the program was given.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerState {
+    pub x: i32,
+    pub y: i32,
+    /// Bit `n - 1` is set while mouse button `n` is held (1 left, 2 middle, 3 right, ...).
+    pub buttons: u32,
+    pub mods: u32,
+    pub focused: bool,
+    /// The pointer is over the window.
+    pub inside: bool,
+}
+
+fn button_bit(button: i32) -> u32 {
+    if (1..=32).contains(&button) {
+        1 << (button - 1)
+    } else {
+        0
+    }
+}
+
+fn mods_from(state: ModifiersState) -> u32 {
+    let mut m = 0;
+    for (flag, bit) in [
+        (ModifiersState::SHIFT, BK_MOD_SHIFT),
+        (ModifiersState::CONTROL, BK_MOD_CTRL),
+        (ModifiersState::ALT, BK_MOD_ALT),
+        (ModifiersState::SUPER, BK_MOD_SUPER),
+    ] {
+        if state.contains(flag) {
+            m |= bit;
+        }
+    }
+    m
+}
+
+/// The modifier bit a modifier key controls (0 for other keys).
+fn modifier_bit(key: i32) -> u32 {
+    match key {
+        keys::BK_K_LSHIFT | keys::BK_K_RSHIFT => BK_MOD_SHIFT,
+        keys::BK_K_LCTRL | keys::BK_K_RCTRL => BK_MOD_CTRL,
+        keys::BK_K_LALT | keys::BK_K_RALT => BK_MOD_ALT,
+        keys::BK_K_LSUPER | keys::BK_K_RSUPER => BK_MOD_SUPER,
+        _ => 0,
+    }
+}
+
+/// Window pixels -> the coordinates of the thing being shown (framebuffer or canvas).
+fn to_logical(pos: (f64, f64), phys: (u32, u32), logical: (u32, u32)) -> (i32, i32) {
+    let x = pos.0 * logical.0 as f64 / (phys.0.max(1) as f64);
+    let y = pos.1 * logical.1 as f64 / (phys.1.max(1) as f64);
+    (x.floor() as i32, y.floor() as i32)
+}
+
+/// Translates OS events into [`InputEvent`]s and keeps the input state.
 pub(crate) struct Input {
     queue: VecDeque<InputEvent>,
+    // What the OS has told us so far (used to fill in events as they are translated).
     mouse: (f64, f64), // physical pixels
+    last_pos: Option<(i32, i32)>,
+    mods: u32,
+    held_mod_keys: HashSet<i32>,
+    repeat_keys: bool,
+    // What the program has been shown (the answers to state queries).
+    state: InputState,
 }
 
 impl Input {
     pub(crate) fn new() -> Self {
-        Self { queue: VecDeque::new(), mouse: (0.0, 0.0) }
+        Self {
+            queue: VecDeque::new(),
+            mouse: (0.0, 0.0),
+            last_pos: None,
+            mods: 0,
+            held_mod_keys: HashSet::new(),
+            repeat_keys: false,
+            state: InputState::default(),
+        }
+    }
+
+    /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (off by default).
+    pub(crate) fn set_repeat(&mut self, on: bool) {
+        self.repeat_keys = on;
+    }
+
+    pub(crate) fn key_down(&self, key: i32) -> bool {
+        self.state.keys.contains(&key)
+    }
+
+    /// The keys currently held, in code order.
+    pub(crate) fn pressed_keys(&self) -> Vec<i32> {
+        let mut v: Vec<i32> = self.state.keys.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    pub(crate) fn pointer(&self) -> PointerState {
+        let s = &self.state;
+        PointerState { x: s.pos.0, y: s.pos.1, buttons: s.buttons, mods: s.mods, focused: s.focused, inside: s.inside }
+    }
+
+    /// Record that the program has been given `e`, updating what the state queries answer.
+    pub(crate) fn deliver(&mut self, e: &InputEvent) {
+        let s = &mut self.state;
+        s.mods = e.mods;
+        match e.kind {
+            BK_EV_KEYDOWN if e.a != 0 => {
+                s.keys.insert(e.a);
+            }
+            BK_EV_KEYUP => {
+                s.keys.remove(&e.a);
+            }
+            BK_EV_MOUSEMOTION => {
+                s.pos = (e.a, e.b);
+                s.inside = true;
+            }
+            BK_EV_MOUSEDOWN => {
+                s.buttons |= button_bit(e.a);
+                s.pos = (e.b, e.c);
+            }
+            BK_EV_MOUSEUP => {
+                s.buttons &= !button_bit(e.a);
+                s.pos = (e.b, e.c);
+            }
+            BK_EV_MOUSEWHEEL | BK_EV_MOUSEENTER => {
+                s.pos = (e.a, e.b);
+                s.inside = true;
+            }
+            BK_EV_MOUSELEAVE => s.inside = false,
+            BK_EV_FOCUSGAINED => s.focused = true,
+            BK_EV_FOCUSLOST => {
+                // key-up and button-up events will not arrive while another window has the focus
+                s.focused = false;
+                s.keys.clear();
+                s.buttons = 0;
+            }
+            _ => {}
+        }
     }
 
     /// Pump OS events without blocking, then return the next queued event if any.
@@ -85,35 +295,51 @@ impl Input {
         if self.queue.is_empty() {
             let _ = el.pump_events(Some(Duration::ZERO), |ev, _| self.handle(ev, window, logical));
         }
-        self.queue.pop_front()
+        let e = self.queue.pop_front()?;
+        self.deliver(&e);
+        Some(e)
     }
 
     fn handle(&mut self, ev: Event<()>, window: &Window, logical: (u32, u32)) {
         if let Event::WindowEvent { event, .. } = ev {
-            if let Some(e) = self.translate(&event, window, logical) {
-                self.queue.push_back(e);
-            }
+            let size = window.inner_size();
+            let events = self.translate(&event, (size.width, size.height), logical);
+            self.queue.extend(events);
         }
     }
 
-    /// The `InputEvent` for a window event, if it is one we report.
-    pub(crate) fn translate(&mut self, ev: &WindowEvent, window: &Window, logical: (u32, u32)) -> Option<InputEvent> {
-        let ie = |kind: u32, a: i32, b: i32, c: i32| Some(InputEvent { kind, a, b, c });
+    /// The `InputEvent`s for a window event (none if it is not one we report; a key press can give two:
+    /// the key and the text it types). `phys` is the window's size in pixels.
+    pub(crate) fn translate(&mut self, ev: &WindowEvent, phys: (u32, u32), logical: (u32, u32)) -> Vec<InputEvent> {
+        let m = self.mods;
+        let one = |kind: u32, a: i32, b: i32, c: i32, d: i32| vec![InputEvent::new(kind, a, b, c, d, m)];
         match ev {
-            WindowEvent::CloseRequested => ie(BK_EV_QUIT, 0, 0, 0),
-            WindowEvent::Resized(s) => ie(BK_EV_RESIZED, s.width as i32, s.height as i32, 0),
-            WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
-                let PhysicalKey::Code(code) = event.physical_key else { return None };
-                let kind = if event.state == ElementState::Pressed { BK_EV_KEYDOWN } else { BK_EV_KEYUP };
-                ie(kind, key_code(code), 0, 0)
+            WindowEvent::CloseRequested => one(BK_EV_QUIT, 0, 0, 0, 0),
+            WindowEvent::Resized(s) => one(BK_EV_RESIZED, s.width as i32, s.height as i32, 0, 0),
+            WindowEvent::Focused(gained) => one(if *gained { BK_EV_FOCUSGAINED } else { BK_EV_FOCUSLOST }, 0, 0, 0, 0),
+            WindowEvent::ModifiersChanged(mods) => {
+                self.mods = mods_from(mods.state()); // the exact state, as the OS reports it
+                Vec::new()
             }
+            WindowEvent::KeyboardInput { event, .. } => self.key_events(event),
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x, position.y);
-                let (x, y) = self.to_logical(window, logical);
-                ie(BK_EV_MOUSEMOTION, x, y, 0)
+                let (x, y) = to_logical(self.mouse, phys, logical);
+                let (dx, dy) = self.last_pos.map_or((0, 0), |(px, py)| (x - px, y - py));
+                self.last_pos = Some((x, y));
+                one(BK_EV_MOUSEMOTION, x, y, dx, dy)
+            }
+            WindowEvent::CursorEntered { .. } => {
+                let (x, y) = self.last_pos.unwrap_or((0, 0));
+                one(BK_EV_MOUSEENTER, x, y, 0, 0)
+            }
+            WindowEvent::CursorLeft { .. } => {
+                let (x, y) = self.last_pos.unwrap_or((0, 0));
+                self.last_pos = None; // the next motion has no meaningful "previous" position
+                one(BK_EV_MOUSELEAVE, x, y, 0, 0)
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let (x, y) = self.to_logical(window, logical);
+                let (x, y) = to_logical(self.mouse, phys, logical);
                 let b = match button {
                     MouseButton::Left => 1,
                     MouseButton::Middle => 2,
@@ -123,22 +349,93 @@ impl Input {
                     MouseButton::Other(n) => 6 + *n as i32,
                 };
                 let kind = if *state == ElementState::Pressed { BK_EV_MOUSEDOWN } else { BK_EV_MOUSEUP };
-                ie(kind, b, x, y)
+                one(kind, b, x, y, 0)
             }
-            _ => None,
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (x, y) = to_logical(self.mouse, phys, logical);
+                let (fx, fy, precise) = match delta {
+                    MouseScrollDelta::LineDelta(dx, dy) => (*dx, *dy, 0),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        (p.x as f32 / BK_WHEEL_PIXELS_PER_LINE, p.y as f32 / BK_WHEEL_PIXELS_PER_LINE, 1)
+                    }
+                };
+                let mut e = InputEvent::new(BK_EV_MOUSEWHEEL, x, y, precise, 0, m);
+                (e.fx, e.fy) = (fx, fy);
+                vec![e]
+            }
+            WindowEvent::DroppedFile(path) => {
+                vec![InputEvent::new(BK_EV_DROPFILE, 0, 0, 0, 0, m).with_text(&path.to_string_lossy())]
+            }
+            _ => Vec::new(),
         }
     }
 
-    /// Window pixels -> logical coordinates.
-    fn to_logical(&self, window: &Window, logical: (u32, u32)) -> (i32, i32) {
-        let s = window.inner_size();
-        let x = self.mouse.0 * logical.0 as f64 / (s.width.max(1) as f64);
-        let y = self.mouse.1 * logical.1 as f64 / (s.height.max(1) as f64);
-        (x.floor() as i32, y.floor() as i32)
+    fn key_events(&mut self, e: &KeyEvent) -> Vec<InputEvent> {
+        let key = match e.physical_key {
+            PhysicalKey::Code(code) => keys::from_winit(code),
+            PhysicalKey::Unidentified(_) => 0,
+        };
+        let scancode = e.physical_key.to_scancode().unwrap_or(0) as i32;
+        let text = e.text.as_ref().map_or("", |t| t.as_str());
+        self.key_input(e.state == ElementState::Pressed, e.repeat, key, scancode, text)
+    }
+
+    /// A key press or release: everything `key_events` does except reading the winit `KeyEvent`.
+    pub(crate) fn key_input(
+        &mut self,
+        pressed: bool,
+        repeat: bool,
+        key: i32,
+        scancode: i32,
+        text: &str,
+    ) -> Vec<InputEvent> {
+        // Keep `mods` right for the modifier keys themselves: the OS may report the change after the key.
+        let bit = modifier_bit(key);
+        if bit != 0 {
+            if pressed {
+                self.held_mod_keys.insert(key);
+                self.mods |= bit;
+            } else {
+                self.held_mod_keys.remove(&key);
+                if !self.held_mod_keys.iter().any(|k| modifier_bit(*k) == bit) {
+                    self.mods &= !bit;
+                }
+            }
+        }
+        let m = self.mods;
+        let mut out = Vec::new();
+        if !pressed {
+            out.push(InputEvent::new(BK_EV_KEYUP, key, scancode, 0, 0, m));
+            return out;
+        }
+        if !repeat || self.repeat_keys {
+            out.push(InputEvent::new(BK_EV_KEYDOWN, key, scancode, repeat as i32, 0, m).with_text(text));
+        }
+        // Typed characters (control characters, and shortcuts with Ctrl or Command held, are not text).
+        let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+        if !typed.is_empty() && m & (BK_MOD_CTRL | BK_MOD_SUPER) == 0 {
+            out.push(InputEvent::new(BK_EV_TEXTINPUT, 0, 0, 0, 0, m).with_text(&typed));
+        }
+        out
     }
 }
 
+/// Apply a cursor grab mode to a window: 0 free, 1 confined to the window, 2 locked in place.
+pub(crate) fn set_grab(window: &Window, mode: u32) -> Result<(), String> {
+    use winit::window::CursorGrabMode;
+    let mode = match mode {
+        0 => CursorGrabMode::None,
+        1 => CursorGrabMode::Confined,
+        2 => CursorGrabMode::Locked,
+        _ => return Err("the cursor grab mode must be 0 (free), 1 (confined) or 2 (locked)".to_string()),
+    };
+    window.set_cursor_grab(mode).map_err(|e| e.to_string())
+}
+
 /// What a running window hands to your handler.
+// An input event is large (it can carry text) and a frame is empty. The event is handed to the handler by value,
+// once, so boxing it would only add an allocation to every mouse movement.
+#[allow(clippy::large_enum_variant)]
 pub enum RunEvent {
     /// Input from the user (including `BK_EV_RESIZED` and `BK_EV_QUIT`).
     Input(InputEvent),
@@ -151,7 +448,9 @@ pub(crate) trait Shown {
     type Error: From<String>;
     fn window_id(&self) -> WindowId;
     fn request_redraw(&self);
-    fn translate(&mut self, ev: &WindowEvent) -> Option<InputEvent>;
+    fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent>;
+    /// Record that the program has been given an event (updates the input state).
+    fn deliver(&mut self, e: &InputEvent);
     fn present(&mut self) -> Result<(), Self::Error>;
 }
 
@@ -206,7 +505,8 @@ pub(crate) fn run_loop<D: Shown>(
                     }
                 },
                 other => {
-                    if let Some(i) = d.translate(&other) {
+                    for i in d.translate(&other) {
+                        d.deliver(&i);
                         let resized = i.kind == BK_EV_RESIZED;
                         match catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Input(i)))) {
                             Ok(true) => {
@@ -214,10 +514,14 @@ pub(crate) fn run_loop<D: Shown>(
                                     d.request_redraw(); // redraw at the new size right away, even mid-drag
                                 }
                             }
-                            Ok(false) => stop = true,
+                            Ok(false) => {
+                                stop = true;
+                                break;
+                            }
                             Err(p) => {
                                 panicked = Some(p);
                                 stop = true;
+                                break;
                             }
                         }
                     }
@@ -291,9 +595,13 @@ impl Shown for Display {
     fn request_redraw(&self) {
         self.st.window.request_redraw();
     }
-    fn translate(&mut self, ev: &WindowEvent) -> Option<InputEvent> {
+    fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent> {
         let logical = (self.st.framebuffer.width(), self.st.framebuffer.height());
-        self.st.input.translate(ev, &self.st.window, logical)
+        let size = self.st.window.inner_size();
+        self.st.input.translate(ev, (size.width, size.height), logical)
+    }
+    fn deliver(&mut self, e: &InputEvent) {
+        self.st.input.deliver(e);
     }
     fn present(&mut self) -> Result<(), String> {
         self.flip()
@@ -329,6 +637,36 @@ impl Display {
 
     pub fn set_title(&self, t: &str) {
         self.st.window.set_title(t);
+    }
+
+    /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (off by default). Text input
+    /// events always repeat.
+    pub fn set_key_repeat(&mut self, on: bool) {
+        self.st.input.set_repeat(on);
+    }
+
+    /// Is this key held? Answers as of the last event you were given.
+    pub fn key_down(&self, key: i32) -> bool {
+        self.st.input.key_down(key)
+    }
+
+    /// The keys currently held, in code order.
+    pub fn pressed_keys(&self) -> Vec<i32> {
+        self.st.input.pressed_keys()
+    }
+
+    /// Where the pointer is, which buttons are held, which modifiers, and whether the window has focus.
+    pub fn pointer_state(&self) -> PointerState {
+        self.st.input.pointer()
+    }
+
+    pub fn set_cursor_visible(&self, visible: bool) {
+        self.st.window.set_cursor_visible(visible);
+    }
+
+    /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.
+    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), String> {
+        set_grab(&self.st.window, mode)
     }
 
     /// Ask the window system to resize the window to `w` x `h` (logical pixels); it may decline.
@@ -369,59 +707,210 @@ impl Display {
     }
 }
 
-/// Key values for common keys; letters and digits are lowercase ASCII.
-fn key_code(k: KeyCode) -> i32 {
-    use KeyCode::*;
-    match k {
-        KeyA => 97,
-        KeyB => 98,
-        KeyC => 99,
-        KeyD => 100,
-        KeyE => 101,
-        KeyF => 102,
-        KeyG => 103,
-        KeyH => 104,
-        KeyI => 105,
-        KeyJ => 106,
-        KeyK => 107,
-        KeyL => 108,
-        KeyM => 109,
-        KeyN => 110,
-        KeyO => 111,
-        KeyP => 112,
-        KeyQ => 113,
-        KeyR => 114,
-        KeyS => 115,
-        KeyT => 116,
-        KeyU => 117,
-        KeyV => 118,
-        KeyW => 119,
-        KeyX => 120,
-        KeyY => 121,
-        KeyZ => 122,
-        Digit0 => 48,
-        Digit1 => 49,
-        Digit2 => 50,
-        Digit3 => 51,
-        Digit4 => 52,
-        Digit5 => 53,
-        Digit6 => 54,
-        Digit7 => 55,
-        Digit8 => 56,
-        Digit9 => 57,
-        Space => 32,
-        Enter => 13,
-        Escape => 27,
-        Backspace => 8,
-        Tab => 9,
-        ArrowUp => 273,
-        ArrowDown => 274,
-        ArrowRight => 275,
-        ArrowLeft => 276,
-        ShiftLeft => 304,
-        ShiftRight => 303,
-        ControlLeft => 306,
-        ControlRight => 305,
-        _ => 0,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{DeviceId, TouchPhase};
+
+    fn dev() -> DeviceId {
+        // SAFETY: only used to build events for these tests
+        unsafe { DeviceId::dummy() }
+    }
+
+    fn kinds(v: &[InputEvent]) -> Vec<u32> {
+        v.iter().map(|e| e.kind).collect()
+    }
+
+    const WIN: (u32, u32) = (200, 100);
+    const FB: (u32, u32) = (100, 50);
+
+    fn moved(inp: &mut Input, x: f64, y: f64) -> InputEvent {
+        let ev = WindowEvent::CursorMoved { device_id: dev(), position: PhysicalPosition::new(x, y) };
+        inp.translate(&ev, WIN, FB).remove(0)
+    }
+
+    #[test]
+    fn a_typed_key_gives_a_key_event_and_a_text_event() {
+        let mut inp = Input::new();
+        let ev = inp.key_input(true, false, keys::BK_K_A, 30, "a");
+        assert_eq!(kinds(&ev), vec![BK_EV_KEYDOWN, BK_EV_TEXTINPUT]);
+        assert_eq!((ev[0].a, ev[0].b, ev[0].c, ev[0].text_str()), (keys::BK_K_A, 30, 0, "a"));
+        assert_eq!(ev[1].text_str(), "a");
+        let up = inp.key_input(false, false, keys::BK_K_A, 30, "");
+        assert_eq!(kinds(&up), vec![BK_EV_KEYUP]);
+    }
+
+    #[test]
+    fn control_characters_are_keys_but_not_text() {
+        let mut inp = Input::new();
+        for (key, text) in [
+            (keys::BK_K_RETURN, "\r"),
+            (keys::BK_K_BACKSPACE, "\u{8}"),
+            (keys::BK_K_ESCAPE, "\u{1b}"),
+            (keys::BK_K_TAB, "\t"),
+        ] {
+            assert_eq!(kinds(&inp.key_input(true, false, key, 0, text)), vec![BK_EV_KEYDOWN], "key {key}");
+        }
+        assert_eq!(kinds(&inp.key_input(true, false, keys::BK_K_F5, 0, "")), vec![BK_EV_KEYDOWN]);
+    }
+
+    #[test]
+    fn repeats_are_text_but_only_keys_when_asked() {
+        let mut inp = Input::new();
+        assert_eq!(kinds(&inp.key_input(true, true, keys::BK_K_A, 30, "a")), vec![BK_EV_TEXTINPUT]);
+        inp.set_repeat(true);
+        let ev = inp.key_input(true, true, keys::BK_K_A, 30, "a");
+        assert_eq!(kinds(&ev), vec![BK_EV_KEYDOWN, BK_EV_TEXTINPUT]);
+        assert_eq!(ev[0].c, 1, "a repeated key says so");
+    }
+
+    #[test]
+    fn shortcuts_with_ctrl_or_super_are_not_text_but_alt_and_shift_are() {
+        let mut inp = Input::new();
+        inp.key_input(true, false, keys::BK_K_LCTRL, 0, "");
+        assert_eq!(kinds(&inp.key_input(true, false, keys::BK_K_A, 30, "a")), vec![BK_EV_KEYDOWN]);
+        inp.key_input(false, false, keys::BK_K_LCTRL, 0, "");
+        inp.key_input(true, false, keys::BK_K_LSUPER, 0, "");
+        assert_eq!(kinds(&inp.key_input(true, false, keys::BK_K_A, 30, "a")), vec![BK_EV_KEYDOWN]);
+        inp.key_input(false, false, keys::BK_K_LSUPER, 0, "");
+        inp.key_input(true, false, keys::BK_K_LALT, 0, "");
+        inp.key_input(true, false, keys::BK_K_LSHIFT, 0, "");
+        assert_eq!(kinds(&inp.key_input(true, false, keys::BK_K_A, 30, "A")), vec![BK_EV_KEYDOWN, BK_EV_TEXTINPUT]);
+    }
+
+    #[test]
+    fn modifier_keys_set_and_clear_the_mask_even_with_two_of_a_kind() {
+        let mut inp = Input::new();
+        assert_eq!(
+            inp.key_input(true, false, keys::BK_K_LSHIFT, 0, "")[0].mods,
+            BK_MOD_SHIFT,
+            "on the key's own event"
+        );
+        inp.key_input(true, false, keys::BK_K_RSHIFT, 0, "");
+        inp.key_input(true, false, keys::BK_K_LCTRL, 0, "");
+        assert_eq!(inp.key_input(true, false, keys::BK_K_X, 0, "x")[0].mods, BK_MOD_SHIFT | BK_MOD_CTRL);
+        inp.key_input(false, false, keys::BK_K_LSHIFT, 0, "");
+        assert_eq!(
+            inp.key_input(true, false, keys::BK_K_X, 0, "X")[0].mods,
+            BK_MOD_SHIFT | BK_MOD_CTRL,
+            "right shift still held"
+        );
+        inp.key_input(false, false, keys::BK_K_RSHIFT, 0, "");
+        assert_eq!(inp.key_input(true, false, keys::BK_K_X, 0, "x")[0].mods, BK_MOD_CTRL);
+        // the OS's own report wins
+        inp.translate(&WindowEvent::ModifiersChanged(ModifiersState::ALT.into()), WIN, FB);
+        assert_eq!(inp.key_input(true, false, keys::BK_K_X, 0, "x")[0].mods, BK_MOD_ALT);
+    }
+
+    #[test]
+    fn an_unknown_key_is_reported_as_zero_and_not_tracked() {
+        let mut inp = Input::new();
+        let ev = inp.key_input(true, false, 0, 777, "");
+        assert_eq!((ev[0].a, ev[0].b), (0, 777), "the scancode is still there");
+        inp.deliver(&ev[0]);
+        assert!(inp.pressed_keys().is_empty());
+    }
+
+    #[test]
+    fn the_state_follows_the_events_the_program_has_been_given() {
+        let mut inp = Input::new();
+        let down = |k| InputEvent::new(BK_EV_KEYDOWN, k, 0, 0, 0, BK_MOD_SHIFT);
+        inp.deliver(&down(keys::BK_K_W));
+        inp.deliver(&down(keys::BK_K_A));
+        assert!(inp.key_down(keys::BK_K_W) && inp.key_down(keys::BK_K_A) && !inp.key_down(keys::BK_K_S));
+        assert_eq!(inp.pressed_keys(), vec![keys::BK_K_A, keys::BK_K_W]);
+        inp.deliver(&InputEvent::new(BK_EV_KEYUP, keys::BK_K_W, 0, 0, 0, 0));
+        assert_eq!(inp.pressed_keys(), vec![keys::BK_K_A]);
+        assert_eq!(inp.pointer().mods, 0, "the mask is that of the latest event");
+
+        inp.deliver(&InputEvent::new(BK_EV_MOUSEMOTION, 40, 30, 1, 1, 0));
+        inp.deliver(&InputEvent::new(BK_EV_MOUSEDOWN, 1, 41, 31, 0, 0));
+        inp.deliver(&InputEvent::new(BK_EV_MOUSEDOWN, 3, 41, 31, 0, 0));
+        let p = inp.pointer();
+        assert_eq!((p.x, p.y, p.buttons, p.inside), (41, 31, 0b101, true));
+        inp.deliver(&InputEvent::new(BK_EV_MOUSEUP, 1, 42, 32, 0, 0));
+        assert_eq!(inp.pointer().buttons, 0b100);
+        inp.deliver(&InputEvent::new(BK_EV_MOUSELEAVE, 42, 32, 0, 0, 0));
+        assert!(!inp.pointer().inside);
+    }
+
+    #[test]
+    fn losing_focus_releases_everything_because_the_releases_will_never_arrive() {
+        let mut inp = Input::new();
+        inp.deliver(&InputEvent::new(BK_EV_FOCUSGAINED, 0, 0, 0, 0, 0));
+        assert!(inp.pointer().focused);
+        inp.deliver(&InputEvent::new(BK_EV_KEYDOWN, keys::BK_K_W, 0, 0, 0, 0));
+        inp.deliver(&InputEvent::new(BK_EV_MOUSEDOWN, 1, 5, 5, 0, 0));
+        inp.deliver(&InputEvent::new(BK_EV_FOCUSLOST, 0, 0, 0, 0, 0));
+        assert!(inp.pressed_keys().is_empty());
+        assert_eq!(inp.pointer().buttons, 0);
+        assert!(!inp.pointer().focused);
+    }
+
+    #[test]
+    fn motion_reports_position_in_window_coordinates_and_movement_since_the_last() {
+        let mut inp = Input::new();
+        let first = moved(&mut inp, 100.0, 60.0); // the window is twice the framebuffer's size
+        assert_eq!(
+            (first.a, first.b, first.c, first.d),
+            (50, 30, 0, 0),
+            "no movement before there is a previous position"
+        );
+        let second = moved(&mut inp, 110.0, 50.0);
+        assert_eq!((second.a, second.b, second.c, second.d), (55, 25, 5, -5));
+        inp.translate(&WindowEvent::CursorLeft { device_id: dev() }, WIN, FB);
+        let after = moved(&mut inp, 10.0, 10.0);
+        assert_eq!((after.c, after.d), (0, 0), "re-entering does not report a jump");
+    }
+
+    #[test]
+    fn buttons_and_wheel_carry_the_pointer_position() {
+        let mut inp = Input::new();
+        moved(&mut inp, 100.0, 60.0);
+        let click =
+            WindowEvent::MouseInput { device_id: dev(), state: ElementState::Pressed, button: MouseButton::Right };
+        let e = inp.translate(&click, WIN, FB).remove(0);
+        assert_eq!((e.kind, e.a, e.b, e.c), (BK_EV_MOUSEDOWN, 3, 50, 30));
+        let other =
+            WindowEvent::MouseInput { device_id: dev(), state: ElementState::Released, button: MouseButton::Other(2) };
+        assert_eq!(inp.translate(&other, WIN, FB)[0].a, 8, "buttons beyond the five named ones are numbered from 6");
+
+        let lines = WindowEvent::MouseWheel {
+            device_id: dev(),
+            delta: MouseScrollDelta::LineDelta(0.0, -2.0),
+            phase: TouchPhase::Moved,
+        };
+        let w = inp.translate(&lines, WIN, FB).remove(0);
+        assert_eq!((w.kind, w.fx, w.fy, w.c, w.a, w.b), (BK_EV_MOUSEWHEEL, 0.0, -2.0, 0, 50, 30));
+        let pixels = WindowEvent::MouseWheel {
+            device_id: dev(),
+            delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(10.0, 40.0)),
+            phase: TouchPhase::Moved,
+        };
+        let w = inp.translate(&pixels, WIN, FB).remove(0);
+        assert_eq!((w.fx, w.fy, w.c), (0.5, 2.0, 1), "pixels become lines, and the event says it was precise");
+    }
+
+    #[test]
+    fn focus_enter_leave_and_dropped_files() {
+        let mut inp = Input::new();
+        assert_eq!(kinds(&inp.translate(&WindowEvent::Focused(true), WIN, FB)), vec![BK_EV_FOCUSGAINED]);
+        assert_eq!(kinds(&inp.translate(&WindowEvent::Focused(false), WIN, FB)), vec![BK_EV_FOCUSLOST]);
+        assert_eq!(
+            kinds(&inp.translate(&WindowEvent::CursorEntered { device_id: dev() }, WIN, FB)),
+            vec![BK_EV_MOUSEENTER]
+        );
+        let drop = inp.translate(&WindowEvent::DroppedFile("/tmp/héllo wörld.png".into()), WIN, FB).remove(0);
+        assert_eq!((drop.kind, drop.text_str()), (BK_EV_DROPFILE, "/tmp/héllo wörld.png"));
+    }
+
+    #[test]
+    fn text_is_cut_at_a_character_boundary_not_in_the_middle_of_one() {
+        let long = "é".repeat(400); // 800 bytes
+        let e = InputEvent::default().with_text(&long);
+        let s = e.text_str();
+        assert!(s.len() < BK_TEXT_CAP && s.len() >= BK_TEXT_CAP - 2, "kept as much as fits: {}", s.len());
+        assert!(s.chars().all(|c| c == 'é'), "no broken character at the end");
     }
 }

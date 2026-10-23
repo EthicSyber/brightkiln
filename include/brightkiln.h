@@ -31,6 +31,394 @@
  */
 #define BK_MAX_POLY_POINTS (1 << 20)
 
+#define BK_K_BACKSPACE 8
+
+#define BK_K_TAB 9
+
+#define BK_K_RETURN 13
+
+#define BK_K_PAUSE 19
+
+#define BK_K_ESCAPE 27
+
+#define BK_K_SPACE 32
+
+#define BK_K_QUOTE 39
+
+#define BK_K_COMMA 44
+
+#define BK_K_MINUS 45
+
+#define BK_K_PERIOD 46
+
+#define BK_K_SLASH 47
+
+#define BK_K_0 48
+
+#define BK_K_1 49
+
+#define BK_K_2 50
+
+#define BK_K_3 51
+
+#define BK_K_4 52
+
+#define BK_K_5 53
+
+#define BK_K_6 54
+
+#define BK_K_7 55
+
+#define BK_K_8 56
+
+#define BK_K_9 57
+
+#define BK_K_SEMICOLON 59
+
+#define BK_K_EQUALS 61
+
+#define BK_K_LEFTBRACKET 91
+
+#define BK_K_BACKSLASH 92
+
+#define BK_K_RIGHTBRACKET 93
+
+#define BK_K_BACKQUOTE 96
+
+#define BK_K_A 97
+
+#define BK_K_B 98
+
+#define BK_K_C 99
+
+#define BK_K_D 100
+
+#define BK_K_E 101
+
+#define BK_K_F 102
+
+#define BK_K_G 103
+
+#define BK_K_H 104
+
+#define BK_K_I 105
+
+#define BK_K_J 106
+
+#define BK_K_K 107
+
+#define BK_K_L 108
+
+#define BK_K_M 109
+
+#define BK_K_N 110
+
+#define BK_K_O 111
+
+#define BK_K_P 112
+
+#define BK_K_Q 113
+
+#define BK_K_R 114
+
+#define BK_K_S 115
+
+#define BK_K_T 116
+
+#define BK_K_U 117
+
+#define BK_K_V 118
+
+#define BK_K_W 119
+
+#define BK_K_X 120
+
+#define BK_K_Y 121
+
+#define BK_K_Z 122
+
+#define BK_K_DELETE 127
+
+#define BK_K_KP0 256
+
+#define BK_K_KP1 257
+
+#define BK_K_KP2 258
+
+#define BK_K_KP3 259
+
+#define BK_K_KP4 260
+
+#define BK_K_KP5 261
+
+#define BK_K_KP6 262
+
+#define BK_K_KP7 263
+
+#define BK_K_KP8 264
+
+#define BK_K_KP9 265
+
+#define BK_K_KP_PERIOD 266
+
+#define BK_K_KP_DIVIDE 267
+
+#define BK_K_KP_MULTIPLY 268
+
+#define BK_K_KP_MINUS 269
+
+#define BK_K_KP_PLUS 270
+
+#define BK_K_KP_ENTER 271
+
+#define BK_K_KP_EQUALS 272
+
+#define BK_K_UP 273
+
+#define BK_K_DOWN 274
+
+#define BK_K_RIGHT 275
+
+#define BK_K_LEFT 276
+
+#define BK_K_INSERT 277
+
+#define BK_K_HOME 278
+
+#define BK_K_END 279
+
+#define BK_K_PAGEUP 280
+
+#define BK_K_PAGEDOWN 281
+
+#define BK_K_F1 282
+
+#define BK_K_F2 283
+
+#define BK_K_F3 284
+
+#define BK_K_F4 285
+
+#define BK_K_F5 286
+
+#define BK_K_F6 287
+
+#define BK_K_F7 288
+
+#define BK_K_F8 289
+
+#define BK_K_F9 290
+
+#define BK_K_F10 291
+
+#define BK_K_F11 292
+
+#define BK_K_F12 293
+
+#define BK_K_F13 294
+
+#define BK_K_F14 295
+
+#define BK_K_F15 296
+
+#define BK_K_NUMLOCK 300
+
+#define BK_K_CAPSLOCK 301
+
+#define BK_K_SCROLLLOCK 302
+
+#define BK_K_RSHIFT 303
+
+#define BK_K_LSHIFT 304
+
+#define BK_K_RCTRL 305
+
+#define BK_K_LCTRL 306
+
+#define BK_K_RALT 307
+
+#define BK_K_LALT 308
+
+#define BK_K_LSUPER 311
+
+#define BK_K_RSUPER 312
+
+#define BK_K_HELP 315
+
+#define BK_K_PRINTSCREEN 316
+
+#define BK_K_MENU 319
+
+#define BK_K_POWER 320
+
+#define BK_K_F16 330
+
+#define BK_K_F17 331
+
+#define BK_K_F18 332
+
+#define BK_K_F19 333
+
+#define BK_K_F20 334
+
+#define BK_K_F21 335
+
+#define BK_K_F22 336
+
+#define BK_K_F23 337
+
+#define BK_K_F24 338
+
+#define BK_K_F25 339
+
+#define BK_K_F26 340
+
+#define BK_K_F27 341
+
+#define BK_K_F28 342
+
+#define BK_K_F29 343
+
+#define BK_K_F30 344
+
+#define BK_K_F31 345
+
+#define BK_K_F32 346
+
+#define BK_K_F33 347
+
+#define BK_K_F34 348
+
+#define BK_K_F35 349
+
+#define BK_K_INTL_BACKSLASH 400
+
+#define BK_K_INTL_RO 401
+
+#define BK_K_INTL_YEN 402
+
+#define BK_K_CONVERT 403
+
+#define BK_K_KANA 404
+
+#define BK_K_LANG1 405
+
+#define BK_K_LANG2 406
+
+#define BK_K_LANG3 407
+
+#define BK_K_LANG4 408
+
+#define BK_K_LANG5 409
+
+#define BK_K_NONCONVERT 410
+
+#define BK_K_FN 411
+
+#define BK_K_FNLOCK 412
+
+#define BK_K_KP_BACKSPACE 413
+
+#define BK_K_KP_CLEAR 414
+
+#define BK_K_KP_CLEARENTRY 415
+
+#define BK_K_KP_COMMA 416
+
+#define BK_K_KP_HASH 417
+
+#define BK_K_KP_MEMADD 418
+
+#define BK_K_KP_MEMCLEAR 419
+
+#define BK_K_KP_MEMRECALL 420
+
+#define BK_K_KP_MEMSTORE 421
+
+#define BK_K_KP_MEMSUBTRACT 422
+
+#define BK_K_KP_LEFTPAREN 423
+
+#define BK_K_KP_RIGHTPAREN 424
+
+#define BK_K_KP_STAR 425
+
+#define BK_K_BROWSER_BACK 426
+
+#define BK_K_BROWSER_FAVORITES 427
+
+#define BK_K_BROWSER_FORWARD 428
+
+#define BK_K_BROWSER_HOME 429
+
+#define BK_K_BROWSER_REFRESH 430
+
+#define BK_K_BROWSER_SEARCH 431
+
+#define BK_K_BROWSER_STOP 432
+
+#define BK_K_EJECT 433
+
+#define BK_K_LAUNCH_APP1 434
+
+#define BK_K_LAUNCH_APP2 435
+
+#define BK_K_LAUNCH_MAIL 436
+
+#define BK_K_MEDIA_PLAY_PAUSE 437
+
+#define BK_K_MEDIA_SELECT 438
+
+#define BK_K_MEDIA_STOP 439
+
+#define BK_K_MEDIA_NEXT 440
+
+#define BK_K_MEDIA_PREVIOUS 441
+
+#define BK_K_SLEEP 442
+
+#define BK_K_VOLUME_DOWN 443
+
+#define BK_K_VOLUME_MUTE 444
+
+#define BK_K_VOLUME_UP 445
+
+#define BK_K_WAKEUP 446
+
+#define BK_K_META 447
+
+#define BK_K_HYPER 448
+
+#define BK_K_TURBO 449
+
+#define BK_K_ABORT 450
+
+#define BK_K_RESUME 451
+
+#define BK_K_SUSPEND 452
+
+#define BK_K_AGAIN 453
+
+#define BK_K_COPY 454
+
+#define BK_K_CUT 455
+
+#define BK_K_FIND 456
+
+#define BK_K_OPEN 457
+
+#define BK_K_PASTE 458
+
+#define BK_K_PROPS 459
+
+#define BK_K_SELECT 460
+
+#define BK_K_UNDO 461
+
+#define BK_K_HIRAGANA 462
+
+#define BK_K_KATAKANA 463
+
 /**
  * Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
  */
@@ -62,6 +450,70 @@
 
 #if defined(BK_WINDOW)
 #define BK_EV_RESIZED 7
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_EV_MOUSEWHEEL 8
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_EV_MOUSEENTER 9
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_EV_MOUSELEAVE 10
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_EV_FOCUSGAINED 11
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_EV_FOCUSLOST 12
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_EV_TEXTINPUT 13
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_EV_DROPFILE 14
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Modifier keys held, as a bit mask in `InputEvent::mods`.
+ */
+#define BK_MOD_SHIFT 1
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_MOD_CTRL 2
+#endif
+
+#if defined(BK_WINDOW)
+#define BK_MOD_ALT 4
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The Command key on macOS, the Windows key elsewhere.
+ */
+#define BK_MOD_SUPER 8
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Size of `InputEvent::text`, including the terminating zero.
+ */
+#define BK_TEXT_CAP 512
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Scroll deltas reported in pixels (touchpads) are divided by this to express them in lines.
+ */
+#define BK_WHEEL_PIXELS_PER_LINE 20.0
 #endif
 
 #if defined(BK_GPU)
@@ -101,13 +553,32 @@ typedef struct BkSurface BkSurface;
 #if defined(BK_WINDOW)
 /**
  * Fixed-layout event for the C ABI. Field meaning depends on `kind`:
- * KEY*: a=key; MOUSEMOTION: a=x, b=y; MOUSE{DOWN,UP}: a=button, b=x, c=y; RESIZED: a=w, b=h.
+ *
+ * - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (0 if
+ *   unknown), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
+ * - `BK_EV_TEXTINPUT`: `text` = the characters typed.
+ * - `BK_EV_MOUSEMOTION`: `a`, `b` = x, y; `c`, `d` = movement since the previous motion event.
+ * - `BK_EV_MOUSEDOWN`, `BK_EV_MOUSEUP`: `a` = button (1 left, 2 middle, 3 right, 4 back, 5 forward),
+ *   `b`, `c` = x, y.
+ * - `BK_EV_MOUSEWHEEL`: `fx`, `fy` = scroll in lines (positive: right / up), `c` = 1 if the device reports
+ *   pixels (a touchpad), `a`, `b` = pointer x, y.
+ * - `BK_EV_MOUSEENTER`, `BK_EV_MOUSELEAVE`: `a`, `b` = last pointer x, y.
+ * - `BK_EV_RESIZED`: `a`, `b` = new window size in pixels.
+ * - `BK_EV_DROPFILE`: `text` = the dropped file's path.
+ * - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
+ *
+ * `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened.
  */
 typedef struct {
   uint32_t kind;
   int32_t a;
   int32_t b;
   int32_t c;
+  int32_t d;
+  uint32_t mods;
+  float fx;
+  float fy;
+  uint8_t text[BK_TEXT_CAP];
 } BkInputEvent;
 #endif
 
@@ -129,6 +600,26 @@ typedef int32_t (*BkGpuFrameCallback)(void *user, BkGpuWindow *window);
 
 #if defined(BK_WINDOW)
 /**
+ * A snapshot of the pointer and modifiers, as of the last event the program was given.
+ */
+typedef struct {
+  int32_t x;
+  int32_t y;
+  /**
+   * Bit `n - 1` is set while mouse button `n` is held (1 left, 2 middle, 3 right, ...).
+   */
+  uint32_t buttons;
+  uint32_t mods;
+  bool focused;
+  /**
+   * The pointer is over the window.
+   */
+  bool inside;
+} BkPointerState;
+#endif
+
+#if defined(BK_WINDOW)
+/**
  * Called when a frame is due. Draw on the display's surface, then return nonzero to present it and keep
  * going, or 0 to stop. Do not call `bk_display_flip` from inside it.
  */
@@ -138,6 +629,23 @@ typedef int32_t (*BkDisplayFrameCallback)(void *user, BkDisplay *display);
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * How many keys the key table has (see `bk_key_info`).
+ */
+size_t bk_key_count(void);
+
+/**
+ * Describe key number `index` (0-based, in code order): its code (`BK_K_*`), the name of its Python
+ * constant (such as `K_SPACE`) and a human-readable name (such as `space`). The names are written like
+ * `bk_last_error_message`: zero-terminated and cut to fit. `BK_ERR_INVALID` if `index` is out of range.
+ */
+int32_t bk_key_info(size_t index,
+                    int32_t *code,
+                    uint8_t *constant,
+                    size_t constant_cap,
+                    uint8_t *name,
+                    size_t name_cap);
 
 /**
  * Message describing the last failure on this thread (UTF-8, not NUL-terminated). Returns its full
@@ -400,6 +908,58 @@ int32_t bk_gpu_window_set_size(BkGpuWindow *d, uint32_t w, uint32_t h);
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
+ * Is the key with code `key` (a `BK_K_*` value) held? 1 or 0, negative on error. The answer is as of the
+ * last event you were given, so poll events every frame.
+ */
+int32_t bk_gpu_window_key_down(const BkGpuWindow *d,
+                               int32_t key);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Write up to `cap` of the codes of the keys now held to `out` (in code order). Returns how many keys are
+ * held in all, which may be more than `cap`. `out` may be null to just count.
+ */
+size_t bk_gpu_window_pressed_keys(const BkGpuWindow *d,
+                                  int32_t *out,
+                                  size_t cap);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Where the pointer is, which mouse buttons and modifiers are held, and whether the window has the focus.
+ */
+int32_t bk_gpu_window_pointer_state(const BkGpuWindow *d,
+                                    BkPointerState *out);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (nonzero) or not (0, the default).
+ * Text input events always repeat.
+ */
+int32_t bk_gpu_window_set_key_repeat(BkGpuWindow *d,
+                                     int32_t enabled);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Show (nonzero) or hide (0) the mouse cursor while it is over the window.
+ */
+int32_t bk_gpu_window_set_cursor_visible(const BkGpuWindow *d, int32_t visible);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
+ * message from `bk_last_error_message`) if the platform does not support that mode.
+ */
+int32_t bk_gpu_window_set_cursor_grab(const BkGpuWindow *d,
+                                      uint32_t mode);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
  * Open a window showing a GPU canvas. Must run on the main thread. Null on failure.
  */
 BkGpuWindow *bk_gpu_window_open(uint32_t w, uint32_t h, const char *title);
@@ -462,6 +1022,58 @@ int32_t bk_display_run(BkDisplay *d,
  * Ask for the window to be resized to `w` x `h` logical pixels (the window system may decline).
  */
 int32_t bk_display_set_size(BkDisplay *d, uint32_t w, uint32_t h);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Is the key with code `key` (a `BK_K_*` value) held? 1 or 0, negative on error. The answer is as of the last
+ * event you were given, so poll events every frame.
+ */
+int32_t bk_display_key_down(const BkDisplay *d,
+                            int32_t key);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Write up to `cap` of the codes of the keys now held to `out` (in code order). Returns how many keys are
+ * held in all, which may be more than `cap`. `out` may be null to just count.
+ */
+size_t bk_display_pressed_keys(const BkDisplay *d,
+                               int32_t *out,
+                               size_t cap);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Where the pointer is, which mouse buttons and modifiers are held, and whether the window has the focus.
+ */
+int32_t bk_display_pointer_state(const BkDisplay *d,
+                                 BkPointerState *out);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (nonzero) or not (0, the default).
+ * Text input events always repeat.
+ */
+int32_t bk_display_set_key_repeat(BkDisplay *d,
+                                  int32_t enabled);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Show (nonzero) or hide (0) the mouse cursor while it is over the window.
+ */
+int32_t bk_display_set_cursor_visible(const BkDisplay *d, int32_t visible);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
+ * message from `bk_last_error_message`) if the platform does not support that mode.
+ */
+int32_t bk_display_set_cursor_grab(const BkDisplay *d,
+                                   uint32_t mode);
 #endif
 
 #if defined(BK_WINDOW)

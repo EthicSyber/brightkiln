@@ -23,9 +23,13 @@ Headless use (no window), e.g. to render to an image::
 """
 import atexit
 import ctypes
+import weakref
 from ctypes import POINTER, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
 
 from . import (
+    _forget_window,
+    _pointer,
+    _register_window,
     BrightkilnError,
     Event,
     Surface,
@@ -340,6 +344,7 @@ class Window:
         if not self._h:
             raise _fail("could not open a GPU window (is a display available?)")
         self.canvas = Canvas._borrow(_L.bk_gpu_window_canvas(self._h), self)
+        _register_window("bk_gpu_window_", lambda ref=weakref.ref(self): getattr(ref(), "_h", None), self)
 
     def __enter__(self):
         return self
@@ -356,6 +361,7 @@ class Window:
         if canvas is not None:
             canvas._h = None
         h, self._h = getattr(self, "_h", None), None
+        _forget_window(self)
         if h and _close:
             _close(h)
 
@@ -378,6 +384,10 @@ class Window:
         if not h:
             raise _fail("could not upload the image")
         return Image._adopt(h, self)
+
+    def has_focus(self):
+        """True while the window has the keyboard focus (as of the last event you were given)."""
+        return bool(_pointer().focused)
 
     def flip(self):
         """Present the canvas (waits for the display's vertical sync)."""
