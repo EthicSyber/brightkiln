@@ -24,6 +24,7 @@
 use super::buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
 };
+use super::effects::{self, Chain, Effect, EffectId, BK_EFFECT_MAX_PER_TARGET};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -43,6 +44,10 @@ pub const BK_MIXER_MAX_VOLUME: f32 = 16.0;
 
 const MAX_EVENTS: usize = 4096;
 const RAMP_SECONDS: f64 = 0.005;
+/// The longest a voice's effects ring on after its sound has ended.
+const TAIL_SECONDS: f64 = 30.0;
+/// Below this, a tail counts as quiet (-120 dB).
+const TAIL_QUIET: f32 = 1e-6;
 
 /// Which loaded sound. Stale once the sound is unloaded: it then refers to nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,6 +94,13 @@ pub enum MixerEvent {
     Finished(VoiceId),
     /// The voice was taken to make room for a more important one.
     Stolen(VoiceId),
+}
+
+/// Where an effect goes: on one voice, or on a bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectTarget {
+    Voice(VoiceId),
+    Bus(BusId),
 }
 
 /// How to play a sound. `PlayOptions::default()` plays it once, at full volume, centred, at its own pitch, into the master.
@@ -173,6 +185,13 @@ struct Voice {
     paused: bool,
     /// The gains used at the end of the last block, so the next block can ramp from them.
     gain: Option<(f32, f32)>,
+    /// The voice's effects. After the sound ends, they keep running on silence until they are quiet (the tail).
+    effects: Chain,
+    tail: bool,
+    /// Frames in a row the tail has been quiet, and frames of tail so far.
+    quiet: usize,
+    tail_frames: usize,
+    rate_hz: u32,
 }
 
 struct VoiceSlot {
@@ -188,6 +207,7 @@ struct Bus {
     /// The gain used at the end of the last block (None until the bus has been rendered once, so a bus set up before it
     /// first plays starts at its volume instead of ramping to it).
     last_gain: Option<f32>,
+    effects: Chain,
 }
 
 impl Voice {
@@ -269,6 +289,9 @@ impl Voice {
 
     /// Adds this voice's next `frames` frames to `out`. Returns whether the voice has ended.
     fn render(&mut self, out: &mut [f32], channels: usize, frames: usize, ramp: usize) -> bool {
+        if !self.effects.is_empty() || self.tail {
+            return self.render_with_effects(out, channels, frames, ramp);
+        }
         let (ta, tb) = self.target_gains(channels);
         let (ca, cb) = self.gain.unwrap_or((ta, tb));
         let mut finished = false;
@@ -320,6 +343,88 @@ impl Voice {
     }
 }
 
+impl Voice {
+    /// Like `render`, through the voice's effects: the sound goes through the effects, then the volume, pan and fades are
+    /// applied (so a fade or a stop fades the effects too). When the sound ends, the effects carry on over silence until
+    /// they have been quiet for longer than they can hold sound, or for at most `TAIL_SECONDS`, after which it fades out.
+    fn render_with_effects(&mut self, out: &mut [f32], channels: usize, frames: usize, ramp: usize) -> bool {
+        let (ta, tb) = self.target_gains(channels);
+        let (ca, cb) = self.gain.unwrap_or((ta, tb));
+        let hold = self.effects.memory() + (self.rate_hz as usize / 100).max(1);
+        let limit = (TAIL_SECONDS * self.rate_hz as f64) as usize;
+        let mut finished = false;
+        for f in 0..frames {
+            if self.delay > 0 {
+                self.delay -= 1;
+                continue;
+            }
+            if self.paused {
+                continue;
+            }
+            if self.env != self.env_target {
+                self.env = if self.env < self.env_target {
+                    (self.env + self.env_step).min(self.env_target)
+                } else {
+                    (self.env - self.env_step).max(self.env_target)
+                };
+                if self.env == 0.0 && self.env_target == 0.0 {
+                    if self.kill_at_zero {
+                        finished = true;
+                        break;
+                    }
+                    if self.pause_at_zero {
+                        self.paused = true;
+                        self.pause_at_zero = false;
+                        continue;
+                    }
+                }
+            }
+            let t = if f < ramp { (f + 1) as f32 / ramp as f32 } else { 1.0 };
+            let ga = ca + (ta - ca) * t;
+            let gb = cb + (tb - cb) * t;
+            let (l, r) = if self.tail { (0.0, 0.0) } else { self.read() };
+            let mut frame = [l, r];
+            if channels == 1 {
+                frame[0] = 0.5 * (l + r);
+            }
+            self.effects.process(&mut frame[..channels]);
+            let e = self.env;
+            if channels == 1 {
+                out[f] += frame[0] * ga * e;
+            } else {
+                out[2 * f] += frame[0] * ga * e;
+                out[2 * f + 1] += frame[1] * gb * e;
+            }
+            if self.tail {
+                self.tail_frames += 1;
+                if frame[..channels].iter().all(|s| s.abs() < TAIL_QUIET) {
+                    self.quiet += 1;
+                } else {
+                    self.quiet = 0;
+                }
+                if self.quiet > hold || self.effects.is_empty() {
+                    finished = true;
+                    break;
+                }
+                if self.tail_frames == limit && !self.kill_at_zero {
+                    self.env_target = 0.0;
+                    self.env_step =
+                        (self.env / (RAMP_SECONDS * self.rate_hz as f64).max(1.0) as f32).max(f32::MIN_POSITIVE);
+                    self.kill_at_zero = true;
+                }
+            } else {
+                self.advance();
+                if self.at_end() {
+                    self.tail = true;
+                }
+            }
+        }
+        self.effects.tidy();
+        self.gain = Some((ta, tb));
+        finished
+    }
+}
+
 /// Adds `src` to `dst`, scaled by a gain that moves from `from` to `to` over the first `ramp` frames.
 fn add_ramped(dst: &mut [f32], src: &[f32], from: f32, to: f32, channels: usize, ramp: usize) {
     if from == to {
@@ -335,6 +440,17 @@ fn add_ramped(dst: &mut [f32], src: &[f32], from: f32, to: f32, channels: usize,
             dst[f * channels + c] += src[f * channels + c] * g;
         }
     }
+}
+
+/// Runs a bus's effects over its block.
+fn run_chain(chain: &mut Chain, buf: &mut [f32], channels: usize) {
+    if chain.is_empty() {
+        return;
+    }
+    for frame in buf.chunks_exact_mut(channels) {
+        chain.process(frame);
+    }
+    chain.tidy();
 }
 
 fn check_finite(what: &str, v: f64) -> Result<(), String> {
@@ -366,6 +482,7 @@ pub struct Mixer {
     limiter_gain: f64,
     events: Vec<MixerEvent>,
     frames_rendered: u64,
+    next_effect: u64,
 }
 
 impl Mixer {
@@ -388,7 +505,14 @@ impl Mixer {
             free_voices: Vec::new(),
             active: 0,
             serial: 0,
-            buses: vec![Bus { name: "master".to_string(), parent: 0, volume: 1.0, muted: false, last_gain: None }],
+            buses: vec![Bus {
+                name: "master".to_string(),
+                parent: 0,
+                volume: 1.0,
+                muted: false,
+                last_gain: None,
+                effects: Chain::default(),
+            }],
             scratch: vec![Vec::new()],
             limiter_on: false,
             limiter_ceiling: 1.0,
@@ -396,6 +520,7 @@ impl Mixer {
             limiter_gain: 1.0,
             events: Vec::new(),
             frames_rendered: 0,
+            next_effect: 0,
         })
     }
 
@@ -541,6 +666,7 @@ impl Mixer {
             volume: 1.0,
             muted: false,
             last_gain: None,
+            effects: Chain::default(),
         });
         self.scratch.push(Vec::new());
         Ok(BusId((self.buses.len() - 1) as u32))
@@ -705,6 +831,11 @@ impl Mixer {
             pause_at_zero: false,
             paused: false,
             gain: None,
+            effects: Chain::default(),
+            tail: false,
+            quiet: 0,
+            tail_frames: 0,
+            rate_hz: self.sample_rate,
         };
         let index = match self.free_voices.pop() {
             Some(i) => i as usize,
@@ -822,6 +953,134 @@ impl Mixer {
         std::mem::take(&mut self.events)
     }
 
+    // ---- effects
+
+    fn chain_mut(&mut self, target: EffectTarget) -> Option<(&mut Chain, bool)> {
+        match target {
+            EffectTarget::Bus(b) => self.buses.get_mut(b.index()).map(|b| {
+                let started = b.last_gain.is_some();
+                (&mut b.effects, started)
+            }),
+            EffectTarget::Voice(v) => self.voice_mut(v).map(|v| {
+                let started = v.gain.is_some();
+                (&mut v.effects, started)
+            }),
+        }
+    }
+
+    fn find_effect(&mut self, id: EffectId) -> Option<(&mut Chain, usize)> {
+        let buses = self.buses.iter_mut().map(|b| &mut b.effects);
+        let voices = self.voices.iter_mut().filter_map(|s| s.voice.as_mut()).map(|v| &mut v.effects);
+        for chain in buses.chain(voices) {
+            if let Some(i) = chain.slots.iter().position(|s| s.id == id && !s.removing) {
+                return Some((chain, i));
+            }
+        }
+        None
+    }
+
+    fn find_effect_ref(&self, id: EffectId) -> Option<&effects::Slot> {
+        let buses = self.buses.iter().map(|b| &b.effects);
+        let voices = self.voices.iter().filter_map(|s| s.voice.as_ref()).map(|v| &v.effects);
+        buses.chain(voices).flat_map(|c| c.slots.iter()).find(|s| s.id == id && !s.removing)
+    }
+
+    /// Adds an effect at the end of a voice's or a bus's effects. On something already playing it fades in.
+    ///
+    /// The sound of a voice goes through its effects before its volume, pan and fades; when the sound ends, the voice
+    /// stays (it is still playing) while its effects ring out, until they are quiet or for at most 30 seconds. A bus's
+    /// effects work on everything that plays into it, before the bus's volume (and, on the master, before the limiter).
+    pub fn add_effect(&mut self, target: EffectTarget, effect: impl Into<Effect>) -> Result<EffectId, String> {
+        self.insert_effect(target, usize::MAX, effect)
+    }
+
+    /// Like [`add_effect`](Self::add_effect), at a position in the effects (0 is the first; past the end is the end).
+    pub fn insert_effect(
+        &mut self,
+        target: EffectTarget,
+        index: usize,
+        effect: impl Into<Effect>,
+    ) -> Result<EffectId, String> {
+        let effect = effects::checked(&effect.into(), self.sample_rate)?;
+        let id = EffectId(self.next_effect);
+        let rate = self.sample_rate;
+        let (chain, started) = self.chain_mut(target).ok_or(match target {
+            EffectTarget::Bus(_) => "that bus does not exist",
+            EffectTarget::Voice(_) => "that voice is not playing",
+        })?;
+        if chain.slots.len() >= BK_EFFECT_MAX_PER_TARGET {
+            return Err(format!("a voice or bus has at most {BK_EFFECT_MAX_PER_TARGET} effects"));
+        }
+        let index = index.min(chain.slots.len());
+        chain.insert(index, id, effect, rate, started);
+        self.next_effect += 1;
+        Ok(id)
+    }
+
+    /// Changes an effect's settings (they glide to the new values). The effect must stay the same kind (a filter can
+    /// change its `FilterKind`). Returns whether the effect was still there.
+    pub fn set_effect(&mut self, id: EffectId, effect: impl Into<Effect>) -> Result<bool, String> {
+        let effect = effects::checked(&effect.into(), self.sample_rate)?;
+        let rate = self.sample_rate;
+        let Some((chain, i)) = self.find_effect(id) else {
+            return Ok(false);
+        };
+        let slot = &mut chain.slots[i];
+        if std::mem::discriminant(&slot.settings) != std::mem::discriminant(&effect) {
+            return Err(format!("that effect is a {}, not a {}", slot.settings.name(), effect.name()));
+        }
+        Chain::set(slot, effect, rate);
+        Ok(true)
+    }
+
+    /// An effect's settings (as clamped when they were set).
+    pub fn effect(&self, id: EffectId) -> Option<Effect> {
+        self.find_effect_ref(id).map(|s| s.settings.clone())
+    }
+
+    /// Bypasses an effect (it crossfades to the dry sound and stops working) or brings it back (from silence, as if new).
+    /// Returns whether the effect was still there.
+    pub fn set_effect_bypassed(&mut self, id: EffectId, bypassed: bool) -> bool {
+        let rate = self.sample_rate;
+        match self.find_effect(id) {
+            Some((chain, i)) => {
+                Chain::set_bypassed(&mut chain.slots[i], bypassed, rate);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn effect_bypassed(&self, id: EffectId) -> Option<bool> {
+        self.find_effect_ref(id).map(|s| s.bypassed)
+    }
+
+    /// Takes an effect out, fading it out first. Returns whether it was there.
+    pub fn remove_effect(&mut self, id: EffectId) -> bool {
+        let rate = self.sample_rate;
+        match self.find_effect(id) {
+            Some((chain, i)) => {
+                chain.remove(i, false, rate);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The effects on a voice or a bus, in order (empty if there is no such voice or bus).
+    pub fn effects(&self, target: EffectTarget) -> Vec<EffectId> {
+        let chain = match target {
+            EffectTarget::Bus(b) => self.buses.get(b.index()).map(|b| &b.effects),
+            EffectTarget::Voice(v) => self
+                .voices
+                .get(v.index as usize)
+                .filter(|s| s.generation == v.generation)
+                .and_then(|s| s.voice.as_ref())
+                .map(|v| &v.effects),
+        };
+        chain.map(|c| c.slots.iter().filter(|s| !s.removing).map(|s| s.id).collect()).unwrap_or_default()
+    }
+
     // ---- rendering
 
     /// Renders the next `frames` frames.
@@ -862,12 +1121,14 @@ impl Mixer {
         }
         // buses play into their parents, children first (a parent always has a lower number than its children)
         for b in (1..self.buses.len()).rev() {
+            run_chain(&mut self.buses[b].effects, &mut self.scratch[b], ch);
             let (head, tail) = self.scratch.split_at_mut(b);
             let target = if self.buses[b].muted { 0.0 } else { self.buses[b].volume };
             let from = self.buses[b].last_gain.unwrap_or(target);
             add_ramped(&mut head[self.buses[b].parent], &tail[0], from, target, ch, ramp);
             self.buses[b].last_gain = Some(target);
         }
+        run_chain(&mut self.buses[0].effects, &mut self.scratch[0], ch);
         let master_target = if self.buses[0].muted { 0.0 } else { self.buses[0].volume };
         let n = frames * ch;
         let from = self.buses[0].last_gain.unwrap_or(master_target);

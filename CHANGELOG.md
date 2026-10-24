@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.19.0
+
+- **Effects in the mixer** (`audio::effects`, Rust API): on any voice or bus, up to 16 each, in order.
+  - Filters: low-pass, high-pass, band-pass, notch, peak, low shelf and high shelf (the cookbook responses, run as a
+    trapezoidal state-variable filter so they can move while they play).
+  - Delay with feedback, damping and ping-pong; a reverb (eight-line feedback delay network, diffusion, pre-delay,
+    damping, width); a compressor (soft knee, peak-sensing, stereo-linked, makeup gain); distortion (soft clip, hard
+    clip, foldback or your own curve); chorus and flanger.
+  - Every change of setting glides over 20 ms, a filter can change kind while it plays, and delay times crossfade instead
+    of bending the pitch. Inserting fades in, removing fades out, bypassing crossfades. Every effect has a wet/dry `mix`.
+  - Rendering stays independent of block size, to the bit, even while effects change.
+  - A voice's effects run before its volume, pan and fades; when its sound ends it rings out until quiet (at most 30 s,
+    then a fade). A bus's effects run before its volume; the master's before the limiter.
+  - New calls on `Mixer`: `add_effect`, `insert_effect`, `set_effect`, `effect`, `set_effect_bypassed`,
+    `effect_bypassed`, `remove_effect`, `effects`, with `EffectTarget::Voice` or `EffectTarget::Bus`. The limits are in
+    the C header as `BK_EFFECT_MAX_PER_TARGET`, `BK_EFFECT_MAX_DELAY_SECONDS` and `BK_EFFECT_MAX_CURVE_POINTS`.
+- **Checked against scipy**: `scripts/gen_filter_reference.py` designs 16 filters with scipy (`butter`, `iirpeak`,
+  `iirnotch`, and the analog prototypes through `bilinear`), cross-checks the routes, and stores impulse, step and
+  magnitude responses; ours match to 1e-6 and 0.001 dB. Also checked against each filter's transfer function computed
+  separately (to 2e-6 in magnitude and phase), exact echoes and chorus delays, the compressor's curve and time constants,
+  the reverb's decay time (Schroeder integration, within 5%), extreme settings and random changes (always finite), and
+  clicks. Broken on purpose in 56 ways: 55 caught; the other one (still running an effect that is fully bypassed) gives
+  the same sound and only wastes work. Not verified: how the reverb sounds, or anything by ear on real hardware.
+
 ## 0.18.0
 
 - **Sound output on Linux** (ALSA): `AudioOutput::start_default()` now opens ALSA's `default` device. `libasound.so.2` is

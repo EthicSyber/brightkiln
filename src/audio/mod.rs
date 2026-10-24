@@ -1,4 +1,4 @@
-//! Audio: buffers, decoding, synthesis and analysis (and, in later layers, effects and mixing).
+//! Audio: buffers, decoding, synthesis, analysis, mixing and effects.
 //!
 //! The foundation is [`AudioBuffer`]: interleaved 32-bit float samples with a sample rate and a channel count.
 //! Everything else produces or transforms one:
@@ -8,6 +8,7 @@
 //! - [`synth`] generates sound: oscillators, noise, sweeps, envelopes, notes;
 //! - [`resample`] converts sample rates; [`analysis`] measures what you have (spectrum, pitch, level);
 //! - [`mixer`] plays many sounds at once (voices, buses, a limiter) and renders them into a buffer;
+//! - [`effects`] are filters, delay, reverb, a compressor, distortion and chorus for the mixer's voices and buses;
 //! - [`soundboard`] is a set of pads over a mixer, with layouts that can be saved and loaded;
 //! - [`output`] plays a mixer through the sound card (CoreAudio on macOS, ALSA on Linux, WASAPI on Windows).
 //!
@@ -34,6 +35,7 @@ pub mod caf;
 #[cfg(any(target_os = "macos", test))]
 mod coreaudio;
 pub mod decode;
+pub mod effects;
 pub mod flac;
 mod json;
 pub mod mixer;

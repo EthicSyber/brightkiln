@@ -461,6 +461,27 @@
 
 #if defined(BK_AUDIO)
 /**
+ * The most effects on one voice or one bus.
+ */
+#define BK_EFFECT_MAX_PER_TARGET 16
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The longest delay time, in seconds.
+ */
+#define BK_EFFECT_MAX_DELAY_SECONDS 10.0
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most points in a waveshaper curve.
+ */
+#define BK_EFFECT_MAX_CURVE_POINTS 4096
+#endif
+
+#if defined(BK_AUDIO)
+/**
  * The most voices a mixer can be asked to play at once.
  */
 #define BK_MIXER_MAX_VOICES 1024

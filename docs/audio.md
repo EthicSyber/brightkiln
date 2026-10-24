@@ -3,9 +3,10 @@
 brightkiln reads audio files, holds sound in memory, makes sound from nothing, measures it, converts it, and writes
 WAV files. Everything here is written in this crate: there are no audio libraries underneath.
 
-**What is not here yet:** effects and filters, and the Python and C interfaces. Today audio is a **Rust API**, behind the
-`audio` feature, which is on by default. Sound output is written for **macOS**, **Linux** and **Windows** (see the end of the
-output section for what has been run where); the other pieces are planned, in that order: effects, then Python and C. The **mixer** and **soundboard** render to
+**What is not here yet:** the Python and C interfaces, and streaming. Today audio is a **Rust API**, behind the `audio`
+feature, which is on by default. Sound output is written for **macOS**, **Linux** and **Windows** (see the end of the
+output section for what has been run where). The **mixer**, with its **effects** (filters, delay, reverb, a compressor,
+distortion, chorus and flanger), and the **soundboard** render to
 buffers you can write to a file, which is also how they are tested.
 
 Every example on this page is compiled and run by `cargo test`, from the root of the repository.
@@ -349,6 +350,67 @@ The **limiter** is off until you turn it on with `set_limiter(on, ceiling, relea
 brought down at once, so the output never exceeds the ceiling, and the level returns over the release time. Sound below the
 ceiling is not touched at all.
 
+### Effects
+
+Effects go on a voice or on a bus. They are in `brightkiln::audio::effects`, and the mixer runs them.
+
+```rust
+use brightkiln::audio::effects::{Chorus, Compressor, Delay, Filter, Reverb};
+use brightkiln::audio::mixer::{BusId, EffectTarget, Mixer, PlayOptions};
+use brightkiln::audio::synth::{tone, Waveform};
+
+let mut mixer = Mixer::new(48000, 2).unwrap();
+let hall = mixer.add_bus("hall", BusId::MASTER).unwrap();
+mixer.add_effect(EffectTarget::Bus(hall), Reverb { decay_secs: 2.5, ..Reverb::default() }).unwrap();
+mixer.add_effect(EffectTarget::Bus(BusId::MASTER), Compressor::default()).unwrap();
+
+let note = mixer.load(&tone(Waveform::Saw, 220.0, 0.3, 48000, 0.5).unwrap()).unwrap();
+let voice = mixer.play(note, &PlayOptions { bus: hall, ..PlayOptions::default() }).unwrap();
+let sweep = mixer.add_effect(EffectTarget::Voice(voice), Filter::low_pass(400.0)).unwrap();
+mixer.add_effect(EffectTarget::Voice(voice), Delay { time_secs: 0.12, ..Delay::default() }).unwrap();
+
+mixer.render(4800).unwrap();
+mixer.set_effect(sweep, Filter::low_pass(4000.0)).unwrap(); // glides there over 20 ms: no click
+mixer.render(48000).unwrap();
+assert!(mixer.is_playing(voice)); // the note was 0.3 s, but its echoes are still ringing
+
+let wide = mixer.add_effect(EffectTarget::Bus(hall), Chorus::default()).unwrap();
+mixer.set_effect_bypassed(wide, true);
+mixer.remove_effect(wide);
+```
+
+| Effect | What it does | Settings |
+|---|---|---|
+| `Filter` | a second-order filter: `LowPass`, `HighPass`, `BandPass`, `Notch`, `Peak`, `LowShelf`, `HighShelf` | frequency, Q, gain (peak and shelves) |
+| `Delay` | echoes, each `feedback` times the last; optional damping and ping-pong | time (up to 10 s), feedback, damping frequency |
+| `Reverb` | a feedback delay network of eight lines with diffusion and a pre-delay | decay time (to -60 dB), pre-delay, damping, width |
+| `Compressor` | turns loud sound down; stereo-linked, peak-sensing, soft knee | threshold, ratio, knee, attack, release, makeup gain |
+| `Distortion` | a waveshaper: `SoftClip` (tanh), `HardClip`, `Foldback`, or your own `Curve` | drive, output gain |
+| `Chorus` | copies of the sound under a moving delay; `Chorus::flanger()` is the flanger | rate, depth, delay, feedback, voices (1 to 4), stereo spread |
+
+Every effect also has a `mix`, from 0.0 (dry) to 1.0 (only the effect). Each field's range is in its documentation; a
+value outside it is clamped (`mixer.effect(id)` gives back what is in use), and a value that is not a number is an error.
+
+**Where they sit.** A voice's sound goes through its effects first, then its volume, pan and fades, so a fade or a stop
+with a fade takes the effects with it. When the sound itself ends, the voice keeps playing (`is_playing` stays true and
+`Finished` waits) while its effects ring out over silence, until they have been quiet (below -120 dB) for longer than they
+can hold sound, or for 30 seconds at most, when it fades out. Stopping a voice with no fade ends it at once. A bus's effects
+work on everything that plays into it, before the bus's volume; the master's come before the limiter.
+
+**No clicks.** Every change of setting glides over 20 ms, and a filter can even change kind while it plays. Changing a
+delay time (or the reverb's pre-delay) crossfades from the old echo to the new one over 30 ms instead of gliding, which
+would bend the pitch. Adding an effect to something already playing fades it in; `remove_effect` fades it out first;
+`set_effect_bypassed` crossfades to the dry sound, after which the effect does no work. Brought back, it starts from
+silence. `set_effect` keeps the kind of effect: a filter stays a filter.
+
+**Block sizes.** Effects work frame by frame and their glides count frames, so a mixer with effects, even while their
+settings change, gives the same sound to the last bit whether it is rendered in blocks of 1 frame or 5000.
+
+A voice or bus has at most 16 effects (`BK_EFFECT_MAX_PER_TARGET`); `insert_effect` puts one at a position, and
+`mixer.effects(target)` lists them. An effect's id refers to nothing once it is removed or its voice has ended, and using
+it is harmless. Not done yet: oversampling (strong distortion of high notes aliases), sidechain inputs, and sending one
+bus to another as a parallel send.
+
 ## The soundboard
 
 `brightkiln::audio::soundboard::Soundboard` is a list of **pads**. Each pad has a sound and settings, and plays through a
@@ -554,6 +616,7 @@ middle of a stream (frames whose data is missing come out silent until enough ha
 | Buses in a mixer | 64, the master included |
 | Sounds loaded in a mixer | 4096, and 2^28 samples (1 GiB) in all |
 | Pitch, volume | 1/16 to 16; 0 to 16 |
+| Effects | 16 per voice or bus; delay time up to 10 s; reverb decay up to 30 s; a voice's tail up to 30 s |
 | Pads in a soundboard | 256; polyphony 1 to 32 per pad |
 | A layout file | 1 MiB |
 
@@ -591,6 +654,34 @@ pitch comes out as a bit-exact copy; the pan law keeps its power; a pitch change
 compared with the ideal sine; fades, ramps and pauses are checked sample by sample; and the same mixer rendered in blocks of 1,
 7, 64, 333 or 5999 frames must give identical sound. Layouts are written, read, refused when they make no sense, and loaded
 from real files, and a long random sequence of calls must never break either of them. They were broken on purpose too, in more than fifty ways, and a test had to fail on each.
+
+Effects are checked against things they did not come from:
+
+- **scipy.** `scripts/gen_filter_reference.py` designs 16 filters with scipy (its own `butter`, `iirpeak` and `iirnotch`
+  where scipy has them, the cookbook's analog prototypes through `scipy.signal.bilinear` for peaks and shelves), checks
+  that the routes agree where they overlap, and stores each filter's impulse and step responses (`lfilter`) and its
+  magnitude at several frequencies (`freqz`). Ours must match to 1e-6 and 0.001 dB. scipy is used only to make those
+  numbers; it is not needed to run the tests and is not part of brightkiln.
+- **The transfer function, computed separately.** In the tests, each prototype's H(s) is written out again and evaluated
+  through the bilinear map at 11 frequencies; the filter's response, measured from a 65,536-sample impulse response, must
+  match in magnitude and phase to 2e-6, for every kind at four settings. Step responses settle where the prototype says
+  at 0 Hz, and an alternating signal comes out at its gain at infinity.
+- **Exact numbers where there are some.** A delay's echoes are exactly 1, 0.5, 0.25 ... at exactly the right frames; ping-pong
+  alternates sides; a still chorus is an exact delay, and a moving one puts each click where the sine says; the damping
+  matches the one-pole formula; the compressor settles on its static curve (with the knee joining both lines in value and
+  slope) and its attack and release are 63% time constants; the waveshapers give their exact values, and a symmetric one
+  only odd harmonics. The reverb's decay is measured by Schroeder's backward integration and must be within 5% of the time
+  asked for (0.5, 2 and 8 s); its left and right are uncorrelated, its pre-delay and damping do what they say, and at 30 s
+  of decay it falls 50 dB in 25 s without growing.
+- **Abuse.** Every effect at the ends of every range, at 1 kHz and 768 kHz sample rates, fed loud noise and square waves,
+  with every setting jumping somewhere random every few frames, must stay finite and bounded. Changes are checked for
+  clicks (no spike in the second difference); bypassing ends exactly on the dry sound; removing leaves the chain; a voice's
+  tail ends when it should, and a tail that would never end fades out at 30 s.
+- **Deliberate breakage.** The effects were broken on purpose in 56 ways; a test fails on 55. The other one (still running an effect that
+  is fully bypassed) changes no sound, only the work done. Every break that first went unnoticed led to a better test (ten did).
+
+What is not verified: how the reverb *sounds* (only its decay, density and width are measured), and anything by ear on real
+hardware.
 
 Sound output is checked in two halves. The logic that does not depend on a platform (the lock the audio thread only tries, the
 silent block when it is busy, panic and poisoning handling, starting and stopping, the counters, the real-time pacing of the
@@ -654,3 +745,8 @@ regenerate either file you need `minimp3.h`, `gcc` and `numpy`:
 python3 scripts/gen_mp3_tables.py path/to/minimp3.h
 python3 scripts/gen_mp3_window.py path/to/minimp3.h
 ```
+
+The filter reference responses in `src/audio/effects_reference.rs` are generated the same way, by
+`scripts/gen_filter_reference.py` (it needs numpy and scipy, and checks its own results before writing; see "How it is
+checked"). The reverb's delay lengths have no table: they are primes near times spread evenly from 31 to 79 ms, computed
+for the mixer's sample rate.
