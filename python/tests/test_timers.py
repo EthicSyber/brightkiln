@@ -188,11 +188,11 @@ def test_only_a_manual_scheduler_can_be_advanced():
 
 def test_the_real_clock_fires_a_short_timer_after_about_that_long():
     s, calls = bk.Scheduler(), []
-    start = time.monotonic()
-    s.after(40, lambda: calls.append(time.monotonic() - start))
+    start = time.perf_counter()
+    s.after(40, lambda: calls.append(time.perf_counter() - start))
     assert s.update() == 0, "not immediately"
-    deadline = time.monotonic() + 5
-    while not calls and time.monotonic() < deadline:
+    deadline = time.perf_counter() + 5
+    while not calls and time.perf_counter() < deadline:
         s.update()
         time.sleep(0.005)
     assert calls and calls[0] >= 0.035, calls  # never early
