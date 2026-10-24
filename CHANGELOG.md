@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.20.0
+
+- **Audio from C and Python.** Everything in the Rust audio layer now has a C interface (`bk_audio_*`, `bk_mixer_*`,
+  `bk_soundboard_*`, `bk_audio_output_*`; declarations behind `BK_AUDIO` in `include/brightkiln.h`) and a Python module,
+  `brightkiln.audio`, that wraps it: buffers and their editing, decoding (every format), WAV writing, synthesis, the mixer
+  (voices, buses, the limiter, effects on voices and buses), the soundboard (pads, keys, layouts) and `AudioOutput`, whose
+  mixer is what you hear.
+  - Handles are checked: they are numbers looked up in a table and never reused, so a freed handle, a double free or a
+    handle of the wrong kind is the new `BK_ERR_HANDLE`, with a message, not a crash. Also new: `BK_ERR_DEVICE` (the sound
+    card) and `BK_ERR_IO` (files). Every audio function leaves a message for `bk_last_error_message` when it fails, and no
+    panic crosses the boundary.
+  - Handles can be used from any thread: each call locks the object it works on, never two of a kind at once. Freeing a
+    handle while another thread is using it is safe. The last-error message belongs to the calling thread.
+  - Sounds, voices and effects are 64-bit ids (never 0); stale or made-up ids are harmless. Structures (`BkPlayOptions`,
+    `BkEffect`, `BkPad`) are filled with defaults by the library first. `bk_audio_live_handles` counts live handles.
+  - `bk_version` is `0x1400`.
+- **Checked** three ways. Against the Rust API, bit for bit: `tests/ffi_audio.rs` (C functions and Rust side by side) and
+  `python/tests/test_audio.py` against `examples/audio_reference.rs`, for synthesis, buffer editing, WAV bytes, a mixer with
+  buses, effects, the limiter, looping, pitch and pan, and a soundboard. Against code that is not ours: a sine against libm
+  and Python's `math`, WAV files read by hand in C and written and read with Python's `wave`, the pan law against its
+  formula, and the mixer's low-pass against `scipy.signal` (to 1e-4; scipy is used only by the tests). Misuse: null, freed,
+  forged and wrong-kind handles, double frees, stale ids, bad enums and unterminated strings, one mixer from four threads in
+  Rust, C and Python, a free during a render, random call sequences, leaks. Broken on purpose in 30 ways (handles, ids, options, effects, pads, events, reading, the output, and the Python layer): all caught, 6 of them only after tests were added for them. Not verified: the
+  new interfaces with a real sound card, and running them on macOS or Windows (both are linted for those targets; CI runs
+  the Python tests there).
+
 ## 0.19.0
 
 - **Effects in the mixer** (`audio::effects`, Rust API): on any voice or bus, up to 16 each, in order.

@@ -55,8 +55,9 @@ jobs:
       - run: sudo apt-get install -y libasound2-dev gcc-mingw-w64-x86-64
       - run: sh scripts/check_alsa_decls.sh    # ALSA declarations vs alsa/asoundlib.h
       - run: sh scripts/check_wasapi_decls.sh  # WASAPI declarations vs the MinGW-w64 headers
-      - run: cargo build --release --no-default-features
+      - run: cargo build --release --no-default-features --features audio
       - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/abi_smoke.c -Ltarget/release -lbrightkiln -o abi_smoke && LD_LIBRARY_PATH=target/release ./abi_smoke
+      - run: gcc -Wall -Wextra -Werror -DBK_AUDIO -Iinclude tests/c/audio_smoke.c -Ltarget/release -lbrightkiln -lpthread -lm -o audio_smoke && LD_LIBRARY_PATH=target/release ./audio_smoke
 
   python:
     name: python ${{ matrix.py }} (${{ matrix.os }})
@@ -79,7 +80,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
       - run: cargo build --release
-      - run: pip install pytest hypothesis python-xlib
+      - run: pip install pytest hypothesis python-xlib scipy   # scipy is a test-only reference (audio filter check)
       - if: runner.os == 'Linux'
         run: xvfb-run -a python -m pytest python/tests -q
       - if: runner.os != 'Linux'

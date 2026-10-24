@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 
 def _load():
@@ -79,6 +79,9 @@ _ERRORS = {
     -4: "invalid argument",
     -5: "decode error",
     -6: "gpu error",
+    -7: "not a live handle",
+    -8: "sound device error",
+    -9: "file error",
 }
 _I32_MIN, _I32_MAX = -(2**31), 2**31 - 1
 
@@ -100,7 +103,7 @@ def _last_error():
 def _check(code):
     if code != 0:
         msg = f"brightkiln: {_ERRORS.get(code, 'error')} (code {code})"
-        detail = _last_error() if code in (-3, -4, -6) else ""
+        detail = _last_error() if code in (-3, -4, -6, -7, -8, -9) else ""
         raise BrightkilnError(f"{msg}: {detail}" if detail else msg)
 
 
@@ -970,8 +973,11 @@ class Clock:
 
 from . import gpu  # noqa: E402  (needs the helpers above)
 
+if hasattr(_L, "bk_mixer_new"):  # a library built without the "audio" feature has no sound
+    from . import audio  # noqa: E402
+
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "display", "event", "Event", "Clock", "key", "mouse",
+    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "audio", "display", "event", "Event", "Clock", "key", "mouse",
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",

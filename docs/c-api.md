@@ -22,14 +22,16 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
 - **Colours** are packed as `0xRRGGBBAA` in a `uint32_t`.
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
   handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` and
-  `BK_ERR_GPU`. After a failure, `bk_last_error_message` copies a human-readable explanation into your buffer.
+  `BK_ERR_GPU`, and for audio `BK_ERR_HANDLE` (a freed or wrong-kind handle), `BK_ERR_DEVICE` (the sound card) and
+  `BK_ERR_IO` (a file). After a failure, `bk_last_error_message` copies a human-readable explanation into your buffer.
 - **Constructors return a handle or `NULL`** (for example `bk_surface_new`); check for `NULL`.
 - **Ownership.** You own what a constructor returns and release it with the matching `*_free` or `*_close`.
   Buffers the library allocates (such as encoded PNG data) are released with `bk_buffer_free`, never with
   `free`. A window's canvas belongs to the window: do not free it.
 - **Safety.** Every function checks for null handles and bad sizes, never crashes on out-of-range coordinates,
   and never lets a panic cross into your code.
-- **Threads.** Windows must be used from the main thread, and only one window can exist at a time.
+- **Threads.** Windows must be used from the main thread, and only one window can exist at a time. Audio handles can be
+  used from any thread (see [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread.
 
 ## A first program
 
@@ -122,6 +124,34 @@ bk_gpu_window_run(window, on_event, on_frame, user_data, 0 /* fps: 0 = display r
 `bk_display_run` does the same for the software window. The frame callback must not call the flip function:
 the loop presents the frame itself.
 
+## Audio
+
+Define `BK_AUDIO` before including `brightkiln.h` to see these declarations (the library has them when it is built with the
+`audio` feature, which is on by default). What each part does is explained in [the audio guide](audio.md); the example there
+is compiled and run by the tests.
+
+- **Four handle types:** `BkAudioBuffer`, `BkMixer`, `BkSoundboard` and `BkAudioOutput`. They are made by functions that
+  write the new handle through their last argument and return a status, and freed with `bk_audio_buffer_free`,
+  `bk_mixer_free`, `bk_soundboard_free` and `bk_audio_output_free`.
+- **Handles are checked.** An audio handle is not an address but a number the library looks up, and numbers are never
+  reused. Using a freed handle, freeing one twice, or passing a mixer where a buffer belongs gives `BK_ERR_HANDLE` and a
+  message saying which; it never touches freed memory. Freeing `NULL` does nothing.
+- **Any thread.** Each call locks the object it works on, so one mixer can be played on one thread and rendered on another.
+  A call never holds two locks of the same kind, so calls cannot deadlock each other. Freeing a handle while another thread
+  is in the middle of a call with it is safe: that call finishes, and later calls get `BK_ERR_HANDLE`.
+- **Ids.** Sounds, voices and effects are `uint64_t` ids, never 0; buses are `uint32_t` numbers (`BK_BUS_MASTER` is 0). An id
+  that refers to nothing any more (a finished voice, an unloaded sound) is harmless: functions that look one up return 1
+  for found and 0 for not found, and actions on it do nothing.
+- **Structures** are filled with defaults first: `bk_play_options_default`, `bk_effect_default` (or `bk_effect_flanger`)
+  and `bk_pad_default`; then change the fields you need. `BkEffect` holds the fields of every kind of effect, and `kind`
+  says which are used. `BkPad`'s strings are zero-terminated UTF-8 in fixed arrays.
+- **Text out** (a bus's name, a soundboard's problems) is written like `bk_last_error_message`: not zero-terminated, with the
+  full length returned. **Bytes out** (WAV files, layout JSON) are released with `bk_buffer_free`.
+- **An output's mixer.** `bk_audio_output_mixer` gives a `BkMixer` for the mixer the output plays; every `bk_mixer_*` call
+  on it changes what you hear. Keep those calls short: while one runs, the audio thread's next block is silent.
+  `bk_mixer_load` converts the sound before it takes the mixer. The mixer handle stays usable after the output is freed.
+- `bk_audio_live_handles` counts the audio handles that are alive, for finding leaks.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -129,12 +159,12 @@ These are compiled and run by the test suite on every change:
 - `tests/c/abi_smoke.c`: surfaces, drawing, PNG encode/decode.
 - `tests/c/gpu_smoke.c`: the GPU context, canvas and read-back.
 - `tests/c/run_smoke.c`: callback main loops for both windows, including a resize while running.
+- `tests/c/audio_smoke.c`: synthesis checked against libm, a WAV file read by hand, a mixer with a bus and an effect, a
+  soundboard, a silent output, and misuse (double frees, wrong-kind handles, one mixer from four threads).
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.
 
 ## Not in the C API yet
 
-Audio (decoding, buffers, synthesis, analysis) is a Rust API for now: see [the audio guide](audio.md). It gets `bk_audio_*`
-functions once effects exist and sound output covers more platforms, so the C interface is added once, for the whole of audio. There is no
-gamepad support yet either.
+Streaming sound (playing a long file while it is read) and gamepads.

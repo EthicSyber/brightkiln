@@ -67,6 +67,32 @@ pub struct VoiceId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BusId(u32);
 
+impl SoundId {
+    /// The id as one number for the C interface: never 0 for a real sound.
+    pub(crate) fn to_raw(self) -> u64 {
+        ((self.generation as u64) << 32 | self.index as u64).wrapping_add(1)
+    }
+
+    /// Any number is accepted: one that names no loaded sound simply refers to nothing.
+    pub(crate) fn from_raw(raw: u64) -> SoundId {
+        let v = raw.wrapping_sub(1);
+        SoundId { index: v as u32, generation: (v >> 32) as u32 }
+    }
+}
+
+impl VoiceId {
+    /// The id as one number for the C interface: never 0 for a real voice.
+    pub(crate) fn to_raw(self) -> u64 {
+        ((self.generation as u64) << 32 | self.index as u64).wrapping_add(1)
+    }
+
+    /// Any number is accepted: one that names no voice simply refers to nothing.
+    pub(crate) fn from_raw(raw: u64) -> VoiceId {
+        let v = raw.wrapping_sub(1);
+        VoiceId { index: v as u32, generation: (v >> 32) as u32 }
+    }
+}
+
 impl BusId {
     /// The master: every bus ends here.
     pub const MASTER: BusId = BusId(0);

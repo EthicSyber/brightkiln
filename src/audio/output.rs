@@ -43,6 +43,11 @@ impl Shared {
         }
     }
 
+    /// Locks the mixer (from the program's side: this waits for the audio thread's block to finish).
+    pub(crate) fn lock_mixer(&self) -> std::sync::MutexGuard<'_, Mixer> {
+        self.mixer.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[cfg(any(target_os = "macos", test))]
     pub(crate) fn channels(&self) -> usize {
         self.channels
@@ -165,8 +170,12 @@ impl AudioOutput {
     /// Runs `change` with the mixer. Keep it short: while it runs, the audio thread cannot use the mixer, and the block it was
     /// about to render is silent.
     pub fn with_mixer<R>(&self, change: impl FnOnce(&mut Mixer) -> R) -> R {
-        let mut mixer = self.shared.mixer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        change(&mut mixer)
+        change(&mut self.shared.lock_mixer())
+    }
+
+    /// What the audio thread shares: the C interface hands out mixer handles that point at it.
+    pub(crate) fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
     }
 
     /// Loads a sound into the mixer. The conversion (the slow part) happens before the mixer is locked, so playing is not interrupted.

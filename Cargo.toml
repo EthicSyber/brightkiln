@@ -1,6 +1,6 @@
 [package]
 name = "brightkiln"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 description = "A Rust graphics and game-engine core with a stable C ABI and Python bindings."
 license = "MIT OR Apache-2.0"
@@ -35,6 +35,11 @@ crate-type = ["cdylib", "rlib"]
 
 [[example]]
 name = "sound_demo"
+required-features = ["audio"]
+
+# Writes the Rust API's results for the Python tests to compare with.
+[[example]]
+name = "audio_reference"
 required-features = ["audio"]
 
 [profile.release]

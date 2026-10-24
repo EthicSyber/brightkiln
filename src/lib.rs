@@ -19,6 +19,10 @@ pub mod audio;
 #[doc = include_str!("../docs/audio.md")]
 #[allow(dead_code)]
 struct AudioGuide;
+#[cfg(feature = "audio")]
+mod ffi_audio;
+#[cfg(feature = "audio")]
+pub use ffi_audio::*;
 mod ffi_timers;
 pub mod present;
 mod surface;
@@ -94,7 +98,6 @@ pub unsafe extern "C" fn bk_key_info(
 }
 
 /// Remember a human-readable message for the most recent failure on this thread.
-#[cfg_attr(not(any(feature = "window", feature = "gpu")), allow(dead_code))] // only the window and GPU paths report errors
 pub(crate) fn set_last_error(msg: impl Into<String>) {
     LAST_ERROR.with(|e| *e.borrow_mut() = msg.into());
 }
@@ -156,7 +159,7 @@ macro_rules! surf {
 
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_1300
+    0x0000_1400
 }
 
 // ------------------------------------------------------------------ surfaces

@@ -3,11 +3,11 @@
 brightkiln reads audio files, holds sound in memory, makes sound from nothing, measures it, converts it, and writes
 WAV files. Everything here is written in this crate: there are no audio libraries underneath.
 
-**What is not here yet:** the Python and C interfaces, and streaming. Today audio is a **Rust API**, behind the `audio`
-feature, which is on by default. Sound output is written for **macOS**, **Linux** and **Windows** (see the end of the
-output section for what has been run where). The **mixer**, with its **effects** (filters, delay, reverb, a compressor,
-distortion, chorus and flanger), and the **soundboard** render to
-buffers you can write to a file, which is also how they are tested.
+Audio is behind the `audio` feature, which is on by default, and can be used from **Rust**, **C** and **Python**
+([From Python](#from-python), [From C](#from-c)). Sound output is written for **macOS**, **Linux** and **Windows** (see the
+end of the output section for what has been run where). The **mixer**, with its **effects** (filters, delay, reverb, a
+compressor, distortion, chorus and flanger), and the **soundboard** render to buffers you can write to a file, which is also
+how they are tested. **Not here yet:** streaming (playing a long file while it is read).
 
 Every example on this page is compiled and run by `cargo test`, from the root of the repository.
 
@@ -22,6 +22,8 @@ Every example on this page is compiled and run by `cargo test`, from the root of
 - [The mixer](#the-mixer)
 - [The soundboard](#the-soundboard)
 - [Sound output](#sound-output)
+- [From Python](#from-python)
+- [From C](#from-c)
 - [MP3 notes](#mp3-notes)
 - [Limits and errors](#limits-and-errors)
 - [How it is checked](#how-it-is-checked)
@@ -582,6 +584,74 @@ output.stop();
 
 The soundboard works the same way: `output.with_mixer(|mixer| board.press(mixer, pad))`.
 
+## From Python
+
+`brightkiln.audio` wraps the C interface below, so it gives exactly the samples the Rust API gives (the tests compare them
+bit for bit). Every name is described in [the Python reference](reference.md#audio).
+
+```python
+from brightkiln import audio
+
+# Offline: render to a buffer, which you can save.
+mixer = audio.Mixer(48000, 2)
+kick = mixer.load(audio.tone(60, 0.15, amplitude=0.8).envelope(0.002, 0.1, 0.0, 0.04))
+lead = mixer.load(audio.tone(audio.note_frequency("A4"), 0.5, wave="saw", amplitude=0.3))
+music = mixer.add_bus("music")
+mixer.add_effect(audio.Filter("low_pass", 1800), bus=music)
+mixer.add_effect(audio.Reverb(decay_secs=1.2, mix=0.2), bus=audio.MASTER)
+mixer.set_limiter(True, ceiling=0.9)
+mixer.play(kick)
+voice = mixer.play(lead, bus=music, pan=0.3, loops=2)
+out = mixer.render(48000)
+print(out, round(out.peak(), 3), mixer.is_playing(voice))
+
+# A soundboard over the same mixer: keys trigger pads.
+board = audio.Soundboard(mixer, "kit")
+board.add_pad(audio.Pad("kick", key=32), audio.tone(60, 0.15, amplitude=0.8))
+print(board.press_key(32))
+
+# Live: an output's mixer is what you hear. silent() needs no sound card; default() opens the real one.
+with audio.AudioOutput.silent() as speakers:
+    beep = speakers.mixer.load(audio.tone(880, 0.1))
+    speakers.mixer.play(beep, volume=0.5)
+```
+
+In a game, open the output once with `AudioOutput.default()`, load your sounds at the start, and call
+`speakers.mixer.play(...)` from your game-style polling loop when things happen. Keep what you do to an output's mixer short
+(play, stop, change a volume): while a call runs, the audio thread's next block is silent. `load` does its slow part before
+taking the mixer.
+
+## From C
+
+The same in C: `bk_audio_*` for buffers, files and synthesis, `bk_mixer_*`, `bk_soundboard_*` and `bk_audio_output_*`.
+Define `BK_AUDIO` before including the header to see these declarations. [The C guide](c-api.md#audio) gives the
+conventions; `tests/c/audio_smoke.c` is a complete program.
+
+```c
+#define BK_AUDIO 1
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *beep = NULL, *out = NULL;
+  BkMixer *mixer = NULL;
+  uint64_t sound = 0, voice = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 880.0, 0.1, 48000, 0.5f, &beep) || bk_mixer_new(48000, 2, &mixer)) return 1;
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.pan = -0.5f;
+  if (bk_mixer_load(mixer, beep, &sound) || bk_mixer_play(mixer, sound, &opt, &voice)) return 2;
+  if (bk_mixer_render(mixer, 4800, &out)) return 3;
+  float peak = 0;
+  bk_audio_buffer_level(out, &peak, NULL);
+  printf("peak %.3f\n", peak);
+  bk_audio_buffer_free(out);
+  bk_mixer_free(mixer);
+  bk_audio_buffer_free(beep);
+  return 0;
+}
+```
+
 ## MP3 notes
 
 **Gapless playback.** MP3 encoders add a little silence at the start and end of the sound (the encoder's delay and
@@ -710,6 +780,17 @@ every COM object released exactly once, and COM left as it was found, after ever
 method's slot and arguments, the structures, constants and GUIDs) are compiled against the MinGW-w64 headers by
 `scripts/check_wasapi_decls.sh`, and were compared with the `windows` crate's bindings (generated from Microsoft's metadata);
 the Windows build is type-checked and linted for `x86_64-pc-windows-gnu`. Not yet run: Windows itself.
+
+The **C and Python interfaces** are checked three ways. Against the Rust API: `tests/ffi_audio.rs` runs the same synthesis,
+buffer editing, WAV writing, mixer (buses, effects, the limiter, looping, pitch, pan) and soundboard through the C functions
+and through Rust and requires identical samples and bytes; `examples/audio_reference.rs` writes the Rust results for the
+Python tests to compare with, bit for bit. Against code that is not ours: the C smoke test compares a sine with libm's and
+reads the WAV header and samples by hand; the Python tests compare with Python's `math`, write and read WAV files with the
+standard library's `wave` module, check the pan law against its formula, and run white noise through the mixer's low-pass and
+through `scipy.signal.lfilter` with `scipy.signal.butter`'s design (within 1e-4; scipy is used only by the tests). Misuse:
+null, freed, forged and wrong-kind handles, double frees, stale and made-up ids, null output pointers, every enum out of
+range, unterminated pad names, one mixer driven from four threads at once (in Rust, C and Python), a handle freed on one
+thread while another renders with it, per-thread error messages, random call sequences (`proptest`), and no handle leaks.
 
 Run the audio tests with `cargo test --lib audio` (about two minutes in a debug build; the decoders are much faster in a
 release build: MP3 decodes at over 100 times real time, Ogg Vorbis at about 50 to 150 times).
