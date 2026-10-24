@@ -16,7 +16,8 @@
 //! The declarations were also compared, structure by structure, constant by constant and function by function, with bindings
 //! generated mechanically from Apple's own headers (the `objc2-audio-toolbox` and `objc2-core-audio-types` crates), and the
 //! macOS build is type-checked and linted for `aarch64-apple-darwin` on every run of `scripts/test_all.sh` where that target
-//! is installed. Only running it on a Mac can show that it sounds right.
+//! is installed. It has also been run on a Mac's built-in output (48 kHz, stereo, 512-frame blocks at real-time pace, no lost
+//! blocks, pan correct); headphones plugged in mid-play and devices at 44.1 or 96 kHz are still unchecked.
 
 use super::output::{fill, Device, Shared};
 use std::ffi::c_void;

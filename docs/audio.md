@@ -3,9 +3,9 @@
 brightkiln reads audio files, holds sound in memory, makes sound from nothing, measures it, converts it, and writes
 WAV files. Everything here is written in this crate: there are no audio libraries underneath.
 
-**What is not here yet:** sound output on Linux and Windows, effects and filters, and the Python and C interfaces. Today
-audio is a **Rust API**, behind the `audio` feature, which is on by default. Sound output works on **macOS**; the other pieces
-are planned, in that order: Linux and Windows output, effects, then Python and C. The **mixer** and **soundboard** render to
+**What is not here yet:** effects and filters, and the Python and C interfaces. Today audio is a **Rust API**, behind the
+`audio` feature, which is on by default. Sound output is written for **macOS**, **Linux** and **Windows** (see the end of the
+output section for what has been run where); the other pieces are planned, in that order: effects, then Python and C. The **mixer** and **soundboard** render to
 buffers you can write to a file, which is also how they are tested.
 
 Every example on this page is compiled and run by `cargo test`, from the root of the repository.
@@ -491,7 +491,7 @@ arpeggio and a short beat from a soundboard.)
 
 | | |
 |---|---|
-| `AudioOutput::start_default()` | opens the default output. **macOS** today (CoreAudio); elsewhere it returns an error that says so |
+| `AudioOutput::start_default()` | opens the default output: CoreAudio on **macOS**, ALSA's `default` device on **Linux** (usually routed on to PipeWire or PulseAudio), WASAPI's default endpoint on **Windows**; elsewhere it returns an error that says so |
 | `AudioOutput::start_silent(rate, channels)` | no sound card: blocks are pulled from the mixer in real time and thrown away. For programs and tests without a device |
 | `with_mixer(\|mixer\| ...)` | runs your change with the mixer: start a sound, stop a voice, press a pad |
 | `load(&buffer)` | loads a sound, converting it *before* the mixer is locked |
@@ -598,8 +598,27 @@ silent device) is tested directly. The macOS glue is tested on every platform ag
 used correctly: the calls in the order the real one needs, the sizes of the structures, the format set before the callback, the
 unit stopped before it is torn down, and everything released after any failure; and the sound that comes out of the callback is
 the mixer's. The declarations are also compared with bindings generated mechanically from Apple's own headers (every structure, constant and
-function signature), and the real macOS build is type-checked and linted for `aarch64-apple-darwin`. What none of that can
-show is that it sounds right on real hardware, which only running it on a Mac can.
+function signature), and the real macOS build is type-checked and linted for `aarch64-apple-darwin`. None of that can show
+that it sounds right on real hardware, so it was also run on a Mac: the built-in output opened at 48 kHz, stereo, in
+512-frame blocks delivered at real-time pace, with no blocks lost, and pan moved the sound the right way. Not yet checked
+there: plugging headphones in while it plays, and devices running at 44.1 or 96 kHz.
+
+On **Linux**, ALSA's library is found when an output is opened (`libasound.so.2`), so building needs no ALSA development
+files and a machine without ALSA gets an error rather than a program that will not start. The tests run the real library with
+ALSA's `null` device (which takes sound faster than it plays it; the output keeps to real time anyway) and its `file` device,
+whose output is read back: it is exactly what the mixer renders, sample for sample, and its sine matches a true sine computed
+separately. A fake ALSA covers the error paths: a device that refuses float (16-bit is used, rounded correctly), one that
+refuses everything, underruns and resumes (recovered), a device that cannot recover (the thread gives up; stop still cleans
+up), and stopping promptly when the device never has room. `scripts/check_alsa_decls.sh` compiles every declaration against
+ALSA's own header. Not yet run: a real sound card, or PipeWire or PulseAudio behind ALSA.
+
+On **Windows**, the default endpoint is opened in shared mode, event-driven, and fed 32-bit float at the endpoint's own rate
+(mono or stereo; the system converts the rest). It is tested on every other platform against a fake WASAPI that checks the
+call order, the format, the event set before starting, never writing more than there is room for, every buffer released,
+every COM object released exactly once, and COM left as it was found, after every possible failure. The declarations (every
+method's slot and arguments, the structures, constants and GUIDs) are compiled against the MinGW-w64 headers by
+`scripts/check_wasapi_decls.sh`, and were compared with the `windows` crate's bindings (generated from Microsoft's metadata);
+the Windows build is type-checked and linted for `x86_64-pc-windows-gnu`. Not yet run: Windows itself.
 
 Run the audio tests with `cargo test --lib audio` (about two minutes in a debug build; the decoders are much faster in a
 release build: MP3 decodes at over 100 times real time, Ogg Vorbis at about 50 to 150 times).

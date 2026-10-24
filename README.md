@@ -8,7 +8,7 @@ loading/saving, TrueType text, windows with full keyboard, mouse, text and focus
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, in Rust,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer and a soundboard. It comes with a test suite built to keep all of that honest. An entity/physics
-layer, 3D, editor tools, and sound output on Linux and Windows are planned. Sound output works on macOS.
+layer, 3D, editor tools, and audio effects are planned. Sound output is written for macOS, Linux and Windows.
 
 ```
 cargo build --release                      # X11 window support on Linux by default
@@ -86,7 +86,7 @@ supported by `wgpu`.
 
 Audio is a Rust API for now (the `audio` feature, on by default): every decoder is written in this crate, with no audio
 libraries underneath. A mixer (voices with volume, pan, pitch and looping, buses, a limiter) and a soundboard (pads, choke
-groups, saved layouts) render to buffers, and `AudioOutput` plays a mixer through the sound card (macOS today; Linux and Windows planned). Python and
+groups, saved layouts) render to buffers, and `AudioOutput` plays a mixer through the sound card (CoreAudio on macOS, ALSA on Linux, WASAPI on Windows). Python and
 C interfaces are planned.
 
 ```rust
@@ -157,7 +157,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
 | GPU vs software | the headless wgpu renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
 | Audio (Rust API so far) | decoding WAV (PCM, float, A-law, µ-law, IMA and Microsoft ADPCM), AIFF/AIFF-C, CAF, FLAC, Ogg Vorbis and MP3 (MPEG-1, 2 and 2.5 Layer III, all nine sample rates; MP3 matches ffmpeg to float rounding, about 2e-6, on 17 files made by an encoder, with gapless trimming from the Xing/LAME header), each checked against reference data (lossless formats sample-exact; ADPCM identical to ffmpeg's output; Vorbis within 5e-7 of ffmpeg's decode, sample-aligned with it, and checked against the true tones the files were made from; the Ogg container, checksums and multi-page packets tested separately); a test-only FLAC encoder covering every channel mode, bit depth, block size and rate code; damaged and truncated files; resampling (pitch, level, anti-aliasing), synthesis (pitch and harmonics of each wave, noise spectra, envelopes), analysis (FFT, pitch) | `src/audio/`, `tests/assets/audio/`, `scripts/make_audio_fixtures.py`, `fuzz/fuzz_targets/decode_audio.rs` |
-| Sound output | the platform-independent core (a lock the audio thread only tries, a silent block when it is busy, panic and poisoning, real-time pacing, start and stop); the macOS CoreAudio glue against a fake that checks call order, structure sizes, format and cleanup after every failure | `src/audio/output.rs`, `coreaudio.rs` |
+| Sound output | the platform-independent core (a lock the audio thread only tries, a silent block when it is busy, panic and poisoning, real-time pacing, start and stop); the macOS CoreAudio and Windows WASAPI glue against fakes that check call order, structure sizes, format and cleanup after every failure; ALSA against the real libasound (`null` and `file` devices: the file holds exactly the mixer's sound) and a fake for its error paths; declarations compiled against ALSA's and MinGW-w64's headers; CoreAudio run by hand on a Mac (built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way) | `src/audio/output.rs`, `coreaudio.rs`, `alsa.rs`, `wasapi.rs`, `scripts/check_*_decls.sh` |
 | Mixer and soundboard | exact numbers: a bit-exact copy at unit settings, the pan law, pitch measured and compared with the ideal sine, fades and ramps sample by sample, identical sound however the blocks are sized, voice stealing, buses, the limiter; layouts written, read, refused and loaded from real files; random call sequences; more than 50 deliberate breakages | `src/audio/mixer.rs`, `soundboard.rs`, `json.rs` |
 | Audio guide | every Rust example in `docs/audio.md` is compiled and run as a doctest, so the guide cannot go stale | `cargo test` |
 | Timers | the scheduler against a plain model for any sequence of adds, cancels, clock advances and polls; one-shot and repeating timers, late timers skipping missed ticks, ordering, cancelling, limits, huge delays; the Python side with a manual clock (callbacks, events, exceptions, timers made inside callbacks) and the default timer inside `event.get()` and `run()` loops with real windows; C checks | `src/timers.rs`, `tests/properties.rs`, `python/tests/test_timers.py`, `python/tests/test_timer_loops.py`, `tests/c/abi_smoke.c` |
@@ -203,5 +203,6 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
   loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).
-- No gamepads yet. Audio is a Rust API only ([guide](docs/audio.md)): sound output works on macOS only, there are no
-  effects, and no Python or C interface yet. Text has no kerning or complex shaping.
+- No gamepads yet. Audio is a Rust API only ([guide](docs/audio.md)), with no effects and no Python or C interface yet. Sound
+  output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
+  plugged in mid-play, and devices at 44.1 or 96 kHz. ALSA and WASAPI have not yet been run on a real sound card or on Windows. Text has no kerning or complex shaping.

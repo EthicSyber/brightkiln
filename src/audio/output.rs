@@ -8,8 +8,8 @@
 //! the device stalling. So keep the work inside `with_mixer` short (start a sound, stop a voice, change a volume), and do the
 //! slow things (decoding a file, converting a sound) outside it. [`AudioOutput::load`] already does that for you.
 //!
-//! **Which devices.** [`AudioOutput::start_default`] opens the system's default output. That works on macOS today (CoreAudio);
-//! Linux and Windows are planned, and give an error that says so. [`AudioOutput::start_silent`] needs no sound card: it
+//! **Which devices.** [`AudioOutput::start_default`] opens the system's default output: CoreAudio on macOS, ALSA on Linux
+//! (which most desktops route on to PipeWire or PulseAudio), WASAPI on Windows. Elsewhere it gives an error that says so. [`AudioOutput::start_silent`] needs no sound card: it
 //! pulls blocks from the mixer in real time and throws them away, for programs and tests that should behave as if sound
 //! were playing without a device.
 
@@ -116,11 +116,22 @@ impl AudioOutput {
         AudioOutput::start_with_device(Box::new(super::coreaudio::CoreAudioDevice::open()?))
     }
 
-    /// Opens the system's default sound output and starts it.
-    #[cfg(not(target_os = "macos"))]
+    /// Opens the system's default sound output and starts it. The mixer is created at the device's sample rate.
+    #[cfg(target_os = "linux")]
     pub fn start_default() -> Result<AudioOutput, String> {
-        Err("sound output is not available on this platform yet: it works on macOS, and Linux and Windows are planned"
-            .to_string())
+        AudioOutput::start_with_device(Box::new(super::alsa::AlsaDevice::open_default()?))
+    }
+
+    /// Opens the system's default sound output and starts it. The mixer is created at the device's sample rate.
+    #[cfg(windows)]
+    pub fn start_default() -> Result<AudioOutput, String> {
+        AudioOutput::start_with_device(Box::new(super::wasapi::WasapiDevice::open()?))
+    }
+
+    /// Opens the system's default sound output and starts it.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    pub fn start_default() -> Result<AudioOutput, String> {
+        Err("sound output is not available on this platform: it works on macOS, Linux and Windows".to_string())
     }
 
     /// Starts an output with no sound card behind it: blocks are pulled from the mixer in real time and discarded. Use it where
@@ -395,7 +406,7 @@ mod tests {
     #[test]
     fn devices_and_formats_that_cannot_work_are_refused() {
         assert!(AudioOutput::start_silent(500, 2).is_err() && AudioOutput::start_silent(44100, 3).is_err());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         assert!(AudioOutput::start_default().err().unwrap().contains("not available on this platform"));
     }
 }

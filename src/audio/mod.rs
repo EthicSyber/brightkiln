@@ -9,7 +9,7 @@
 //! - [`resample`] converts sample rates; [`analysis`] measures what you have (spectrum, pitch, level);
 //! - [`mixer`] plays many sounds at once (voices, buses, a limiter) and renders them into a buffer;
 //! - [`soundboard`] is a set of pads over a mixer, with layouts that can be saved and loaded;
-//! - [`output`] plays a mixer through the sound card (macOS today).
+//! - [`output`] plays a mixer through the sound card (CoreAudio on macOS, ALSA on Linux, WASAPI on Windows).
 //!
 //! The guide, with examples that `cargo test` runs, is `docs/audio.md`.
 //!
@@ -22,6 +22,10 @@
 
 pub mod adpcm;
 pub mod aiff;
+// ALSA's functions are declared in here; they are not part of this library's C interface (cbindgen: ignore)
+/// cbindgen:ignore
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod alsa;
 pub mod analysis;
 pub mod buffer;
 pub mod caf;
@@ -42,6 +46,10 @@ pub mod resample;
 pub mod soundboard;
 pub mod synth;
 pub mod vorbis;
+// Microsoft's COM interfaces are declared in here; they are not part of this library's C interface (cbindgen: ignore)
+/// cbindgen:ignore
+#[cfg(any(windows, test))]
+mod wasapi;
 pub mod wav;
 
 pub use buffer::{

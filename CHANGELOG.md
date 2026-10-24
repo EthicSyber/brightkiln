@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.18.0
+
+- **Sound output on Linux** (ALSA): `AudioOutput::start_default()` now opens ALSA's `default` device. `libasound.so.2` is
+  looked up when an output is opened, so building needs no ALSA development files. Float samples (16-bit if the device
+  refuses float), stereo, 48 kHz (44.1 kHz if refused); underruns and resumes recovered; the output keeps to real time even on
+  devices that take sound instantly. Tested against the real libasound (`null` device, and `file` device read back: exactly
+  the mixer's sound, and a true sine) and a fake for every error path. Not yet run on a real sound card.
+- **Sound output on Windows** (WASAPI): the default endpoint in shared, event-driven mode, fed float at its own rate. Tested
+  on every platform against a fake WASAPI that checks call order, format, buffer handling and that every COM object is
+  released; type-checked and linted for `x86_64-pc-windows-gnu`. Not yet run on Windows.
+- **CoreAudio checked on real hardware**: on a Mac's built-in output, 48 kHz, stereo, 512-frame blocks at real-time pace,
+  no lost blocks, pan correct. Not yet checked: headphones plugged in mid-play, devices at 44.1 or 96 kHz.
+- `scripts/check_alsa_decls.sh` and `scripts/check_wasapi_decls.sh` compile our declarations against ALSA's header and the
+  MinGW-w64 headers (run by `test_all.sh` and CI).
+
 ## 0.17.0
 
 - **Mixer** (`audio::mixer`): voices with volume, pan (constant-power for mono sounds, balance for stereo), pitch (cubic

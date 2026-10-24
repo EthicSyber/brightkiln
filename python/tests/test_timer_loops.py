@@ -64,7 +64,7 @@ def test_a_timer_without_a_callback_arrives_as_a_timer_event(win):
 def test_run_keeps_timers_going_every_frame(win):
     window, _ = win
     ticks, frames = [], [0]
-    bk.timer.every(25, lambda: ticks.append(time.monotonic()))
+    bk.timer.every(25, lambda: ticks.append(time.perf_counter()))
 
     def on_frame(target):
         frames[0] += 1
