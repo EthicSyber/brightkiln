@@ -14,6 +14,11 @@ mod image_io;
 pub mod keys;
 #[cfg(feature = "audio")]
 pub mod audio;
+// The audio guide's examples are compiled and run as doctests, so they cannot go stale.
+#[cfg(all(doctest, feature = "audio"))]
+#[doc = include_str!("../docs/audio.md")]
+#[allow(dead_code)]
+struct AudioGuide;
 mod ffi_timers;
 pub mod present;
 mod surface;
@@ -151,7 +156,7 @@ macro_rules! surf {
 
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_1000
+    0x0000_1001
 }
 
 // ------------------------------------------------------------------ surfaces

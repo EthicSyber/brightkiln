@@ -588,7 +588,7 @@ for you.
 - Keys the operating system keeps for itself are not delivered: on a Mac that is, by default, the top row (F1 to F12
   arrive only while Fn is held, and F11 not at all on the test Mac) and the media and volume keys; see the note under
   "Key constants".
-- Not supported yet: audio, gamepads, timers, touch screens, input-method (IME) composition for languages like
+- Not supported yet: audio from Python (the Rust API has it: see [the audio guide](audio.md)), gamepads, touch screens, input-method (IME) composition for languages like
   Chinese and Japanese, the state of the lock keys (Caps Lock and the like: you see them being pressed), mouse cursor
   shapes (you can hide or grab the cursor), and drag-and-drop *hovering* (only the final drop is reported).
 - Text input is limited to 511 bytes per event, and file paths to 511 bytes.

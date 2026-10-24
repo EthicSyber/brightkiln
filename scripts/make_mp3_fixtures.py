@@ -78,7 +78,9 @@ for name, rate, ch, secs, extra in VARIANTS:
     mp3, ref = os.path.join(OUT, name + ".mp3"), os.path.join(OUT, name + ".ref.wav")
     flags = [] if "-write_xing" in extra else ["-write_xing", "0"]          # without it, nothing is trimmed on decode
     cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-i", wav, "-c:a", "libmp3lame", "-ar", str(rate)] + flags + extra + [mp3]
-    subprocess.run(cmd, check=True)
-    subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-i", mp3, "-c:a", "pcm_f32le", ref], check=True)
-    os.remove(wav)
+    try:
+        subprocess.run(cmd, check=True)
+        subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-i", mp3, "-c:a", "pcm_f32le", ref], check=True)
+    finally:
+        os.remove(wav)                                # never leave the source sound behind, even if an encode fails
     print("%-22s %6d Hz %d ch  %6d bytes mp3, %6d bytes reference" % (name, rate, ch, os.path.getsize(mp3), os.path.getsize(ref)))

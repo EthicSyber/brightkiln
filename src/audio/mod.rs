@@ -3,10 +3,12 @@
 //! The foundation is [`AudioBuffer`]: interleaved 32-bit float samples with a sample rate and a channel count.
 //! Everything else produces or transforms one:
 //!
-//! - [`decode`] reads audio files: WAV, AIFF, CAF and FLAC today (each decoder is written in this crate), and [`wav`]
-//!   writes WAV files;
+//! - [`decode`] reads audio files: WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (each decoder is written in this crate), and
+//!   [`wav`] writes WAV files;
 //! - [`synth`] generates sound: oscillators, noise, sweeps, envelopes, notes;
 //! - [`resample`] converts sample rates; [`analysis`] measures what you have (spectrum, pitch, level).
+//!
+//! The guide, with examples that `cargo test` runs, is `docs/audio.md`.
 //!
 //! No function here panics on bad input: sizes, rates and channel counts are validated and reported as errors.
 
@@ -22,7 +24,7 @@ pub mod buffer;
 pub mod caf;
 pub mod decode;
 pub mod flac;
-mod mp3;
+pub mod mp3;
 mod mp3_tables;
 mod mp3_window;
 pub mod ogg;
