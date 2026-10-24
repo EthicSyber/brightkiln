@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.17.0
+
+- **Mixer** (`audio::mixer`): voices with volume, pan (constant-power for mono sounds, balance for stereo), pitch (cubic
+  interpolation), looping (forever, a number of times, or a region), delays, fades, pause and resume, and priorities with
+  voice stealing; a tree of buses ending at the master; a limiter that never lets the output past its ceiling. All changes
+  are smoothed, so nothing clicks. It renders to a buffer on request, so it is exactly testable and ready for a sound-output
+  backend.
+- **Soundboard** (`audio::soundboard`): pads with one-shot, loop and hold modes, polyphony limits, choke groups and key
+  bindings; layouts saved to and loaded from JSON files, with validation, forward-compatible reading and restricted file paths.
+  A small strict JSON reader and writer is written for it (no dependencies).
+- **Sound output** (`audio::output`): `AudioOutput` runs a mixer against a sound device on the device's audio thread, which only
+  *tries* the mixer's lock (a busy moment costs one silent block, never a stall) and survives panics. CoreAudio on macOS,
+  written from Apple's documented interface with no dependency; `start_silent` for no device. The macOS glue is tested on
+  every platform against a fake CoreAudio, its declarations were compared with bindings generated from Apple's headers, and the
+  macOS build is type-checked and linted from Linux when the target is installed. `examples/sound_demo.rs` plays something.
+- The audio guide gains sections for all of it, with examples that `cargo test` runs.
+
 ## 0.16.1
 
 - Documentation: a new [audio guide](docs/audio.md) whose examples `cargo test` compiles and runs; the README brought up to

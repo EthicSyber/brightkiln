@@ -10,7 +10,7 @@ that every winit key is mapped and that no code or name is used twice.
 
 Codes: letters, digits and the classic editing keys keep the values programs have always used (ASCII for
 letters, digits, space, return, escape, tab, backspace, delete and punctuation; 256-321 for keypad,
-arrows, F1-F15, locks and modifiers, as in pygame 1). Keys with no classic value are numbered from 400 and
+arrows, F1-F15, locks and modifiers, the long-standing game-library numbering). Keys with no classic value are numbered from 400 and
 F16-F35 from 330."""
 import os
 

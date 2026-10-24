@@ -6,6 +6,12 @@ step() { printf '\n== %s ==\n' "$1"; }
 step "format";  cargo fmt --check
 step "clippy (default features)"; cargo clippy --all-targets -- -D warnings
 step "clippy (no window)"; cargo clippy --all-targets --no-default-features -- -D warnings
+step "macOS build of the audio code (cross-check; skips if the target is not installed)"
+if [ -d "$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/lib" ]; then
+  cargo clippy --lib --target aarch64-apple-darwin --no-default-features --features audio -- -D warnings
+else
+  echo "skipped: rustup target add aarch64-apple-darwin"
+fi
 step "rust tests (headless)"; cargo test --no-default-features
 step "rust tests (with window feature)"; cargo test
 step "release build (with GPU support)"; cargo build --release --features gpu

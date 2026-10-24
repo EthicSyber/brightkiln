@@ -170,7 +170,7 @@ fn main() {
         return;
     }
 
-    // Polling main loop (the pygame-style one).
+    // Polling main loop (the game-style one).
     let (mut last, mut running) = (Instant::now(), true);
     while running {
         let now = Instant::now();

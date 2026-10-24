@@ -1,6 +1,6 @@
 [package]
 name = "brightkiln"
-version = "0.16.1"
+version = "0.17.0"
 edition = "2021"
 description = "A Rust graphics and game-engine core with a stable C ABI and Python bindings."
 license = "MIT OR Apache-2.0"
@@ -32,6 +32,10 @@ swash = "0.2.10"
 [lib]
 name = "brightkiln"
 crate-type = ["cdylib", "rlib"]
+
+[[example]]
+name = "sound_demo"
+required-features = ["audio"]
 
 [profile.release]
 opt-level = 3

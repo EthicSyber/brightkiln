@@ -3,9 +3,10 @@
 brightkiln reads audio files, holds sound in memory, makes sound from nothing, measures it, converts it, and writes
 WAV files. Everything here is written in this crate: there are no audio libraries underneath.
 
-**What is not here yet:** playing sound (to the speakers), mixing several sounds, effects and filters, and the Python and C
-interfaces. Today audio is a **Rust API**, behind the `audio` feature, which is on by default. Those pieces are planned,
-in that order: mixer and soundboard, effects, sound output, then Python and C.
+**What is not here yet:** sound output on Linux and Windows, effects and filters, and the Python and C interfaces. Today
+audio is a **Rust API**, behind the `audio` feature, which is on by default. Sound output works on **macOS**; the other pieces
+are planned, in that order: Linux and Windows output, effects, then Python and C. The **mixer** and **soundboard** render to
+buffers you can write to a file, which is also how they are tested.
 
 Every example on this page is compiled and run by `cargo test`, from the root of the repository.
 
@@ -17,6 +18,9 @@ Every example on this page is compiled and run by `cargo test`, from the root of
 - [Making sound](#making-sound)
 - [Measuring sound](#measuring-sound)
 - [Changing the sample rate](#changing-the-sample-rate)
+- [The mixer](#the-mixer)
+- [The soundboard](#the-soundboard)
+- [Sound output](#sound-output)
 - [MP3 notes](#mp3-notes)
 - [Limits and errors](#limits-and-errors)
 - [How it is checked](#how-it-is-checked)
@@ -233,6 +237,289 @@ let at_48k = one_second.resampled(48000).unwrap();
 assert_eq!((at_48k.sample_rate(), at_48k.frames()), (48000, 48000));
 ```
 
+## The mixer
+
+`brightkiln::audio::mixer::Mixer` plays many sounds at once into one stream. It does not touch the sound card: you ask it
+for audio with `render(frames)` (or `render_into(&mut slice)`) and do what you like with the result, such as writing a WAV
+file. A sound-output backend will do the same thing for each block the device wants.
+
+| Word | Meaning |
+|---|---|
+| **sound** | audio you have loaded with `mixer.load(&buffer)`. It is converted once to the mixer's sample rate and to mono or stereo (more channels are mixed down), so playing it costs no conversion. You get a `SoundId` |
+| **voice** | one playing instance of a sound, started with `mixer.play(sound, &options)`. You get a `VoiceId`. Play the same sound ten times and you have ten voices. When a voice ends, its id refers to nothing, and using it is harmless |
+| **bus** | a channel strip with a volume and a mute. A voice plays into a bus, and a bus plays into its parent. The tree ends at the **master**, `BusId::MASTER` |
+
+```rust
+use brightkiln::audio::mixer::{Mixer, PlayOptions};
+use brightkiln::audio::synth::{tone, Waveform};
+
+let mut mixer = Mixer::new(44100, 2).unwrap(); // 44.1 kHz, stereo
+let note = mixer.load(&tone(Waveform::Sine, 440.0, 0.5, 44100, 0.5).unwrap()).unwrap();
+
+mixer.play(note, &PlayOptions { pan: -0.8, ..PlayOptions::default() }).unwrap();            // on the left
+mixer.play(note, &PlayOptions { pan: 0.8, pitch: 1.5, ..PlayOptions::default() }).unwrap(); // on the right, a fifth up
+
+let one_second = mixer.render(44100).unwrap();
+assert_eq!((one_second.channels(), one_second.frames()), (2, 44100));
+assert!(one_second.peak() > 0.1);
+assert_eq!(mixer.voice_count(), 0); // both were shorter than a second, and have ended
+```
+
+### What a voice can do
+
+`PlayOptions::default()` plays a sound once, at full volume, centred, at its own pitch, into the master. Everything else is a
+field you can set:
+
+| Option | |
+|---|---|
+| `volume` | linear, 0.0 to 16.0 (more counts as 16) |
+| `pan` | -1.0 (left) to 1.0 (right) |
+| `pitch` | playback speed, 1/16 to 16: 2.0 is an octave up and twice as fast |
+| `looping` | `Loop::Off`, `Loop::Forever`, or `Loop::Times(n)` (n times in all) |
+| `loop_start`, `loop_end` | loop a region of the sound instead of all of it (frames) |
+| `bus` | which bus it plays into |
+| `priority` | 0 to 255: who is taken when the voices run out (below) |
+| `delay_frames` | start this many frames after the next block begins |
+| `start_frame` | start this far into the sound |
+| `fade_in_frames` | fade in over this many frames |
+
+While a voice plays you can `set_volume`, `set_pan` and `set_pitch`, `pause` and `resume` it, and `stop(voice, fade_frames)` it
+(a fade of 0 stops it at once). `is_playing` and `position` ask about it, and `take_events()` reports each voice that finished
+(`MixerEvent::Finished`) or was taken (`MixerEvent::Stolen`).
+
+```rust
+use brightkiln::audio::mixer::{Loop, Mixer, MixerEvent, PlayOptions};
+use brightkiln::audio::synth::{tone, Waveform};
+
+let mut mixer = Mixer::new(44100, 2).unwrap();
+let hum = mixer.load(&tone(Waveform::Triangle, 110.0, 0.1, 44100, 0.4).unwrap()).unwrap();
+
+let options = PlayOptions { looping: Loop::Forever, fade_in_frames: 4410, ..PlayOptions::default() };
+let voice = mixer.play(hum, &options).unwrap();
+mixer.render(44100).unwrap(); // a whole second, ten times the length of the sound: it loops
+assert!(mixer.is_playing(voice));
+
+mixer.stop(voice, 2205); // fade out over 50 ms
+mixer.render(4410).unwrap();
+assert!(!mixer.is_playing(voice));
+assert_eq!(mixer.take_events(), vec![MixerEvent::Finished(voice)]);
+```
+
+**Pan.** A mono sound is panned with a constant-power law, so it keeps its loudness wherever it sits (3 dB down in each
+side at the centre). A stereo sound is *balanced* instead: at the centre it passes unchanged, and panning left or right
+turns the other side down in a straight line. On a mono mixer there is no pan, and a stereo sound is mixed down.
+
+**Pitch** is interpolated with a cubic, and at exactly 1.0 the samples are copied untouched.
+
+**No clicks.** Changes to a voice's volume or pan, a bus's volume or mute, and fades, pause and resume are all smoothed over
+5 ms. A bus that has not played yet starts at the volume you gave it.
+
+**When the voices run out.** A mixer plays up to 64 voices by default (`set_max_voices`, up to 1024). A new voice takes
+the least important voice, the oldest of those at equal priority, and a `Stolen` event says which. If every voice is *more*
+important than the new one, the new one is refused with an error.
+
+### Buses, the master and the limiter
+
+```rust
+use brightkiln::audio::mixer::{BusId, Loop, Mixer, PlayOptions};
+use brightkiln::audio::synth::{tone, Waveform};
+
+let mut mixer = Mixer::new(44100, 2).unwrap();
+let music = mixer.add_bus("music", BusId::MASTER).unwrap();
+let effects = mixer.add_bus("effects", BusId::MASTER).unwrap();
+mixer.set_bus_volume(music, 0.4).unwrap();
+
+let drone = mixer.load(&tone(Waveform::Square, 55.0, 0.1, 44100, 0.9).unwrap()).unwrap();
+let beep = mixer.load(&tone(Waveform::Sine, 880.0, 0.1, 44100, 0.9).unwrap()).unwrap();
+mixer.play(drone, &PlayOptions { bus: music, looping: Loop::Forever, ..PlayOptions::default() }).unwrap();
+mixer.play(beep, &PlayOptions { bus: effects, looping: Loop::Forever, ..PlayOptions::default() }).unwrap();
+
+// the limiter: whatever is playing, the output never goes above 0.95. It comes back up over 100 ms
+mixer.set_limiter(true, 0.95, 0.1).unwrap();
+assert!(mixer.render(22050).unwrap().peak() <= 0.95);
+
+mixer.set_bus_muted(music, true).unwrap(); // the music goes quiet (smoothly); the effects carry on
+```
+
+A bus plays into its parent, so a volume on a bus multiplies with the volumes above it. `add_bus(name, parent)` makes a bus
+(names are unique, "master" is taken, and a mixer has at most 64). `bus_by_name`, `bus_name`, `bus_parent`, `bus_volume` and
+`bus_muted` look them up. `set_master_volume` is the master bus's volume.
+
+The **limiter** is off until you turn it on with `set_limiter(on, ceiling, release_seconds)`. When it is on, a peak is
+brought down at once, so the output never exceeds the ceiling, and the level returns over the release time. Sound below the
+ceiling is not touched at all.
+
+## The soundboard
+
+`brightkiln::audio::soundboard::Soundboard` is a list of **pads**. Each pad has a sound and settings, and plays through a
+mixer. The soundboard does not own the mixer: every call that needs it takes it as an argument, so one mixer can serve a
+soundboard and anything else that plays sound.
+
+| A pad setting | |
+|---|---|
+| `mode` | `OneShot`: plays the sound once and lets it finish. `Loop`: a press starts it looping, the next press stops it. `Hold`: loops while the pad is held, stops when released |
+| `polyphony` | how many copies can play at once (1 to 32). Pressing again beyond that fades out the oldest |
+| `choke_group` | pads in the same group silence each other, **the pad itself included**: a closed hi-hat cutting off an open one |
+| `fade_out_ms` | how long a stopped pad's voices take to fade out (0 to 10000 ms) |
+| `volume`, `pan`, `pitch_semitones` | as for a voice; 12 semitones is an octave |
+| `bus` | which bus it plays into: "master", or a bus's name |
+| `key` | a number your program uses for a key (the `K_` constants will do) that triggers the pad |
+
+```rust
+use brightkiln::audio::mixer::Mixer;
+use brightkiln::audio::soundboard::{PadSpec, Soundboard};
+use brightkiln::audio::synth::{noise, NoiseKind};
+
+let mut mixer = Mixer::new(44100, 2).unwrap();
+let mut board = Soundboard::new("drums");
+
+let mut open = PadSpec::new("hat open");
+open.choke_group = Some(1);
+open.key = Some(1);
+let mut closed = PadSpec::new("hat closed");
+closed.choke_group = Some(1);
+closed.key = Some(2);
+let hiss = noise(NoiseKind::White, 2.0, 44100, 0.2, 1).unwrap();
+let tick = noise(NoiseKind::White, 0.05, 44100, 0.2, 2).unwrap();
+let open_pad = board.add_pad(&mut mixer, open, Some(&hiss)).unwrap();
+let closed_pad = board.add_pad(&mut mixer, closed, Some(&tick)).unwrap();
+
+board.press(&mut mixer, open_pad).unwrap();
+mixer.render(4410).unwrap();
+assert!(board.is_active(&mixer, open_pad));
+
+board.press_key(&mut mixer, 2); // the key bound to the closed hat: it chokes the open one
+mixer.render(4410).unwrap();
+assert!(!board.is_active(&mixer, open_pad) && !board.is_active(&mixer, closed_pad));
+```
+
+`press(&mut mixer, pad)` starts a pad (it returns the voice, or `None` if it started nothing: the pad has no sound, or it
+was a loop pad that the press switched off). `release` ends a hold pad. `press_key` and `release_key` do the same for every
+pad bound to a key. `stop_pad` and `stop_all` stop things, `is_active` asks. If the mixer refuses, because every voice is busy
+with something more important, `press` says so as an error.
+
+### Saving and loading layouts
+
+A **layout** is the whole setup as data: the master volume, the buses, and the pads. It is a plain JSON text file that you
+can read and edit by hand. Sounds are not stored in it: a pad names a file, relative to the layout file, and loading reads it.
+
+```json
+{
+  "format": "brightkiln-soundboard",
+  "version": 1,
+  "name": "drum kit",
+  "master_volume": 0.8,
+  "buses": [
+    { "name": "drums", "parent": "master", "volume": 0.9, "muted": false }
+  ],
+  "pads": [
+    {
+      "name": "kick", "file": "sounds/kick.wav", "key": 32, "mode": "one-shot",
+      "volume": 1.0, "pan": 0.0, "pitch_semitones": 0.0, "polyphony": 1,
+      "choke_group": null, "bus": "drums", "fade_out_ms": 0.0
+    }
+  ]
+}
+```
+
+Fields that are missing take their usual values and unknown fields are ignored, so a file with extras still loads. A file
+made by a newer version is refused, with a message that says so. Use forward slashes in file paths.
+
+```rust
+use brightkiln::audio::decode::decode_file;
+use brightkiln::audio::mixer::Mixer;
+use brightkiln::audio::soundboard::{BusSpec, Layout, PadSpec, Soundboard};
+use brightkiln::audio::synth::{tone, Waveform};
+use brightkiln::audio::wav::{encode_wav, WavFormat};
+
+// a folder with one sound in it, and a layout that uses it
+let dir = std::env::temp_dir().join("brightkiln_doc_soundboard");
+std::fs::create_dir_all(&dir).unwrap();
+let beep = tone(Waveform::Sine, 660.0, 0.2, 44100, 0.5).unwrap();
+std::fs::write(dir.join("beep.wav"), encode_wav(&beep, WavFormat::Float32).unwrap()).unwrap();
+
+let mut layout = Layout::new("demo");
+layout.buses.push(BusSpec { name: "sfx".into(), parent: "master".into(), volume: 0.8, muted: false });
+let mut pad = PadSpec::new("beep");
+pad.file = "beep.wav".into();
+pad.bus = "sfx".into();
+layout.pads.push(pad);
+layout.save(dir.join("demo.json")).unwrap();
+
+// load it into a mixer: the buses are created, the sounds read, and a pad whose file is missing is kept without a sound
+let mut mixer = Mixer::new(44100, 2).unwrap();
+let (mut board, problems) = Soundboard::load(&mut mixer, dir.join("demo.json"), false).unwrap();
+assert!(problems.is_empty(), "{problems:?}");
+board.press(&mut mixer, 0).unwrap();
+assert!(mixer.render(1000).unwrap().peak() > 0.1);
+
+// and what you have now can be saved again, buses and all
+board.save(&mixer, dir.join("copy.json")).unwrap();
+assert_eq!(Layout::load(dir.join("copy.json")).unwrap(), layout);
+assert!(decode_file(dir.join("beep.wav").to_str().unwrap()).is_ok());
+```
+
+**File paths are restricted.** Unless you pass `trusted = true`, a pad's file must be relative and stay inside the layout's
+folder: no `..`, no absolute paths. That way a layout from somewhere else cannot make your program read arbitrary files.
+Pass `true` for layouts you wrote yourself that point elsewhere.
+
+**Problems do not lose the layout.** A pad whose file is missing, unreadable or not allowed is still added, without a sound,
+and each such problem comes back in the list of messages beside the soundboard. `Layout::validate()` (which loading and
+saving run) checks everything else: ranges, names, that buses are listed after their parents, and that pads name buses that exist.
+
+## Sound output
+
+`brightkiln::audio::output::AudioOutput` runs a mixer against a sound device. The device asks, on its own audio thread, for
+each next block of sound, and the mixer renders it. Your program changes what plays from its own thread.
+
+```rust,no_run
+use brightkiln::audio::mixer::PlayOptions;
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::synth::{note_frequency, tone, Waveform};
+
+let output = AudioOutput::start_default().unwrap();   // the system's default sound output
+let rate = output.sample_rate();                       // the mixer runs at the device's own rate
+let note = tone(Waveform::Sine, note_frequency("A4").unwrap(), 1.0, rate, 0.4).unwrap();
+let sound = output.load(&note).unwrap();               // converted before the mixer is touched
+output.with_mixer(|mixer| mixer.play(sound, &PlayOptions::default())).unwrap();
+std::thread::sleep(std::time::Duration::from_secs(1));
+println!("{:?}", output.status());
+```
+
+(That example is compiled but not run, because running it needs a sound card. `cargo run --release --example sound_demo` plays an
+arpeggio and a short beat from a soundboard.)
+
+| | |
+|---|---|
+| `AudioOutput::start_default()` | opens the default output. **macOS** today (CoreAudio); elsewhere it returns an error that says so |
+| `AudioOutput::start_silent(rate, channels)` | no sound card: blocks are pulled from the mixer in real time and thrown away. For programs and tests without a device |
+| `with_mixer(\|mixer\| ...)` | runs your change with the mixer: start a sound, stop a voice, press a pad |
+| `load(&buffer)` | loads a sound, converting it *before* the mixer is locked |
+| `status()` | blocks asked for, frames rendered, blocks lost to contention, blocks lost to a panic |
+| `stop()` | stops the output (dropping it does the same) |
+
+**The audio thread never waits.** It only *tries* to take the mixer. If your thread happens to hold it at that instant, that one
+block is silent (and counted in `status().contended`) instead of the device stalling. So keep the work inside `with_mixer`
+short, and do slow things (decoding a file, converting a sound) outside it. A panic in your closure does not stop the sound,
+and a panic inside the mixer is caught and gives a silent block.
+
+```rust
+use brightkiln::audio::mixer::{Loop, PlayOptions};
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::synth::{tone, Waveform};
+
+let output = AudioOutput::start_silent(44100, 2).unwrap();
+let hum = output.load(&tone(Waveform::Sine, 110.0, 0.5, 44100, 0.3).unwrap()).unwrap();
+let voice = output.with_mixer(|m| m.play(hum, &PlayOptions { looping: Loop::Forever, ..PlayOptions::default() })).unwrap();
+
+std::thread::sleep(std::time::Duration::from_millis(100));
+assert!(output.status().callbacks > 0, "the device has been asking for sound");
+assert!(output.with_mixer(|m| m.is_playing(voice)));
+output.stop();
+```
+
+The soundboard works the same way: `output.with_mixer(|mixer| board.press(mixer, pad))`.
+
 ## MP3 notes
 
 **Gapless playback.** MP3 encoders add a little silence at the start and end of the sound (the encoder's delay and
@@ -263,6 +550,12 @@ middle of a stream (frames whose data is missing come out silent until enough ha
 | One buffer | 2^27 samples, all channels together (about 25 minutes of CD-quality stereo) |
 | A file read from disk | 1 GiB |
 | FFT size | a power of two, 2 to 2^20 |
+| Voices in a mixer | 64 by default; at most 1024 |
+| Buses in a mixer | 64, the master included |
+| Sounds loaded in a mixer | 4096, and 2^28 samples (1 GiB) in all |
+| Pitch, volume | 1/16 to 16; 0 to 16 |
+| Pads in a soundboard | 256; polyphony 1 to 32 per pad |
+| A layout file | 1 MiB |
 
 Going over a limit is an error, never a crash. The constants are `BK_AUDIO_MAX_CHANNELS`, `BK_AUDIO_MIN_SAMPLE_RATE`,
 `BK_AUDIO_MAX_SAMPLE_RATE` and `BK_AUDIO_MAX_SAMPLES` in `brightkiln::audio`, and `BK_AUDIO_MAX_FILE_BYTES` in
@@ -292,6 +585,21 @@ Decoders are only worth having if they are right, so each is checked against som
 - **Deliberate breakage.** Each decoder is broken on purpose in dozens of specific ways (a wrong sign, a table off by
   one, a window shifted), and a test has to fail on every one. A few such breaks went unnoticed at first and each led to a
   better test.
+
+The mixer and the soundboard are checked with exact numbers, since they make sound from known input: a sound played at its own
+pitch comes out as a bit-exact copy; the pan law keeps its power; a pitch change is measured with the analysis code and
+compared with the ideal sine; fades, ramps and pauses are checked sample by sample; and the same mixer rendered in blocks of 1,
+7, 64, 333 or 5999 frames must give identical sound. Layouts are written, read, refused when they make no sense, and loaded
+from real files, and a long random sequence of calls must never break either of them. They were broken on purpose too, in more than fifty ways, and a test had to fail on each.
+
+Sound output is checked in two halves. The logic that does not depend on a platform (the lock the audio thread only tries, the
+silent block when it is busy, panic and poisoning handling, starting and stopping, the counters, the real-time pacing of the
+silent device) is tested directly. The macOS glue is tested on every platform against a *fake* CoreAudio that insists on being
+used correctly: the calls in the order the real one needs, the sizes of the structures, the format set before the callback, the
+unit stopped before it is torn down, and everything released after any failure; and the sound that comes out of the callback is
+the mixer's. The declarations are also compared with bindings generated mechanically from Apple's own headers (every structure, constant and
+function signature), and the real macOS build is type-checked and linted for `aarch64-apple-darwin`. What none of that can
+show is that it sounds right on real hardware, which only running it on a Mac can.
 
 Run the audio tests with `cargo test --lib audio` (about two minutes in a debug build; the decoders are much faster in a
 release build: MP3 decodes at over 100 times real time, Ogg Vorbis at about 50 to 150 times).

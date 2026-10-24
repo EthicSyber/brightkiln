@@ -6,7 +6,10 @@
 //! - [`decode`] reads audio files: WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (each decoder is written in this crate), and
 //!   [`wav`] writes WAV files;
 //! - [`synth`] generates sound: oscillators, noise, sweeps, envelopes, notes;
-//! - [`resample`] converts sample rates; [`analysis`] measures what you have (spectrum, pitch, level).
+//! - [`resample`] converts sample rates; [`analysis`] measures what you have (spectrum, pitch, level);
+//! - [`mixer`] plays many sounds at once (voices, buses, a limiter) and renders them into a buffer;
+//! - [`soundboard`] is a set of pads over a mixer, with layouts that can be saved and loaded;
+//! - [`output`] plays a mixer through the sound card (macOS today).
 //!
 //! The guide, with examples that `cargo test` runs, is `docs/audio.md`.
 //!
@@ -22,13 +25,21 @@ pub mod aiff;
 pub mod analysis;
 pub mod buffer;
 pub mod caf;
+// Apple's functions are declared in here; they are not part of this library's C interface (cbindgen: ignore)
+/// cbindgen:ignore
+#[cfg(any(target_os = "macos", test))]
+mod coreaudio;
 pub mod decode;
 pub mod flac;
+mod json;
+pub mod mixer;
 pub mod mp3;
 mod mp3_tables;
 mod mp3_window;
 pub mod ogg;
+pub mod output;
 pub mod resample;
+pub mod soundboard;
 pub mod synth;
 pub mod vorbis;
 pub mod wav;

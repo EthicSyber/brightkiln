@@ -459,6 +459,73 @@
 #define BK_AUDIO_MAX_FILE_BYTES (1 << 30)
 #endif
 
+#if defined(BK_AUDIO)
+/**
+ * The most voices a mixer can be asked to play at once.
+ */
+#define BK_MIXER_MAX_VOICES 1024
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most buses, the master included.
+ */
+#define BK_MIXER_MAX_BUSES 64
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most sounds loaded at once.
+ */
+#define BK_MIXER_MAX_SOUNDS 4096
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most samples (all channels, all sounds) a mixer holds: 2^28, 1 GiB of floats.
+ */
+#define BK_MIXER_MAX_TOTAL_SAMPLES (1 << 28)
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The slowest and fastest playback speed.
+ */
+#define BK_MIXER_MIN_PITCH (1.0 / 16.0)
+#endif
+
+#if defined(BK_AUDIO)
+#define BK_MIXER_MAX_PITCH 16.0
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The loudest a voice or bus can be set (linear).
+ */
+#define BK_MIXER_MAX_VOLUME 16.0
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most pads in a soundboard.
+ */
+#define BK_SOUNDBOARD_MAX_PADS 256
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The most copies of a pad's sound that can play at once.
+ */
+#define BK_SOUNDBOARD_MAX_POLYPHONY 32
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The layout file version this code writes (and the newest it reads).
+ */
+#define BK_SOUNDBOARD_VERSION 1
+#endif
+
 /**
  * Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
  */
@@ -559,6 +626,13 @@
  * Scroll deltas reported in pixels (touchpads) are divided by this to express them in lines.
  */
 #define BK_WHEEL_PIXELS_PER_LINE 20.0
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Which bus.
+ */
+typedef struct BusId BusId;
 #endif
 
 #if defined(BK_GPU)
@@ -672,6 +746,8 @@ typedef struct {
  */
 typedef int32_t (*BkDisplayFrameCallback)(void *user, BkDisplay *display);
 #endif
+
+
 
 #ifdef __cplusplus
 extern "C" {

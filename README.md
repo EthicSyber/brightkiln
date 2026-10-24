@@ -7,8 +7,8 @@ language, with a Python API on top. It provides a software-rendered `Surface`, 2
 loading/saving, TrueType text, windows with full keyboard, mouse, text and focus input, timers, a callback
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, in Rust,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
-resampling. It comes with a test suite built to keep all of that honest. An entity/physics layer, 3D, audio
-mixing and playback, and editor tools are planned.
+resampling, a mixer and a soundboard. It comes with a test suite built to keep all of that honest. An entity/physics
+layer, 3D, editor tools, and sound output on Linux and Windows are planned. Sound output works on macOS.
 
 ```
 cargo build --release                      # X11 window support on Linux by default
@@ -20,7 +20,7 @@ Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkb
 
 ## Main loop: polling or callbacks
 
-Two styles, same windows. **Polling** is the pygame-style loop: `events()`, draw, `flip()`. **Callbacks** hand the loop to
+Two styles, same windows. **Polling** is game-style polling: `events()`, draw, `flip()`. **Callbacks** hand the loop to
 the window system so it can keep drawing when the OS is busy with the window itself:
 
 ```python
@@ -85,7 +85,9 @@ supported by `wgpu`.
 ## Audio (Rust)
 
 Audio is a Rust API for now (the `audio` feature, on by default): every decoder is written in this crate, with no audio
-libraries underneath. Playback, a mixer and Python/C interfaces are planned.
+libraries underneath. A mixer (voices with volume, pan, pitch and looping, buses, a limiter) and a soundboard (pads, choke
+groups, saved layouts) render to buffers, and `AudioOutput` plays a mixer through the sound card (macOS today; Linux and Windows planned). Python and
+C interfaces are planned.
 
 ```rust
 use brightkiln::audio::decode::decode_file;
@@ -103,8 +105,8 @@ See [the audio guide](docs/audio.md) for the formats, what is and is not support
 - [Reference](docs/reference.md): every function, class and constant of the Python package.
 - [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
 - [C API](docs/c-api.md): using the library from C and other languages.
-- [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis and resampling (Rust API), with examples
-  that `cargo test` runs.
+- [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and the
+  soundboard (Rust API), with examples that `cargo test` runs.
 
 ## Python
 
@@ -155,6 +157,8 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
 | GPU vs software | the headless wgpu renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
 | Audio (Rust API so far) | decoding WAV (PCM, float, A-law, µ-law, IMA and Microsoft ADPCM), AIFF/AIFF-C, CAF, FLAC, Ogg Vorbis and MP3 (MPEG-1, 2 and 2.5 Layer III, all nine sample rates; MP3 matches ffmpeg to float rounding, about 2e-6, on 17 files made by an encoder, with gapless trimming from the Xing/LAME header), each checked against reference data (lossless formats sample-exact; ADPCM identical to ffmpeg's output; Vorbis within 5e-7 of ffmpeg's decode, sample-aligned with it, and checked against the true tones the files were made from; the Ogg container, checksums and multi-page packets tested separately); a test-only FLAC encoder covering every channel mode, bit depth, block size and rate code; damaged and truncated files; resampling (pitch, level, anti-aliasing), synthesis (pitch and harmonics of each wave, noise spectra, envelopes), analysis (FFT, pitch) | `src/audio/`, `tests/assets/audio/`, `scripts/make_audio_fixtures.py`, `fuzz/fuzz_targets/decode_audio.rs` |
+| Sound output | the platform-independent core (a lock the audio thread only tries, a silent block when it is busy, panic and poisoning, real-time pacing, start and stop); the macOS CoreAudio glue against a fake that checks call order, structure sizes, format and cleanup after every failure | `src/audio/output.rs`, `coreaudio.rs` |
+| Mixer and soundboard | exact numbers: a bit-exact copy at unit settings, the pan law, pitch measured and compared with the ideal sine, fades and ramps sample by sample, identical sound however the blocks are sized, voice stealing, buses, the limiter; layouts written, read, refused and loaded from real files; random call sequences; more than 50 deliberate breakages | `src/audio/mixer.rs`, `soundboard.rs`, `json.rs` |
 | Audio guide | every Rust example in `docs/audio.md` is compiled and run as a doctest, so the guide cannot go stale | `cargo test` |
 | Timers | the scheduler against a plain model for any sequence of adds, cancels, clock advances and polls; one-shot and repeating timers, late timers skipping missed ticks, ordering, cancelling, limits, huge delays; the Python side with a manual clock (callbacks, events, exceptions, timers made inside callbacks) and the default timer inside `event.get()` and `run()` loops with real windows; C checks | `src/timers.rs`, `tests/properties.rs`, `python/tests/test_timers.py`, `python/tests/test_timer_loops.py`, `tests/c/abi_smoke.c` |
 | Keyboard, mouse and focus input | the key table (every winit key mapped once, unique codes and names, classic codes unchanged, Python and docs generated from it); typed text, repeats, modifiers, state, relative motion, wheel, enter/leave, drops and focus loss in unit tests; real synthetic key, mouse, wheel, text and focus input on both the software and GPU windows (every key group, held and released); state is current inside `run()` callbacks; C key table and state queries | `src/keys.rs`, `src/display.rs`, `python/tests/test_keys.py`, `python/tests/test_input.py`, `tests/c/abi_smoke.c`, `tests/c/run_smoke.c` |
@@ -199,5 +203,5 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
   loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).
-- No gamepads yet. Audio is decoding, synthesis and analysis in the Rust API only ([guide](docs/audio.md)): no playback,
-  mixer or effects, and no Python or C interface yet. Text has no kerning or complex shaping.
+- No gamepads yet. Audio is a Rust API only ([guide](docs/audio.md)): sound output works on macOS only, there are no
+  effects, and no Python or C interface yet. Text has no kerning or complex shaping.

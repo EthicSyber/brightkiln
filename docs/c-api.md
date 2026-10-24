@@ -136,5 +136,5 @@ The Python package (`python/brightkiln/`) is itself a small, complete example of
 ## Not in the C API yet
 
 Audio (decoding, buffers, synthesis, analysis) is a Rust API for now: see [the audio guide](audio.md). It gets `bk_audio_*`
-functions once the mixer and sound output exist, so the C interface is added once, for the whole of audio. There is no
+functions once effects exist and sound output covers more platforms, so the C interface is added once, for the whole of audio. There is no
 gamepad support yet either.

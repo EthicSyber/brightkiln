@@ -3,7 +3,7 @@
 Both demos have two main loops so you can compare them:
   default   the callback loop, `run()`: the window system calls the demo, so drawing continues while the
             operating system is busy with the window (on macOS, while you hold or drag its edge);
-  --poll    the pygame-style polling loop: `events()`, draw, `flip()`. On macOS this freezes while you hold the
+  --poll    the game-style polling loop: `events()`, draw, `flip()`. On macOS this freezes while you hold the
             window, because the OS blocks the loop.
 
 Other options: `--frames N` quits after N frames; `--log-stalls` prints any pause between frames longer than
