@@ -8,13 +8,13 @@ step "clippy (default features)"; cargo clippy --all-targets -- -D warnings
 step "clippy (no window)"; cargo clippy --all-targets --no-default-features -- -D warnings
 step "macOS build of the audio code (cross-check; skips if the target is not installed)"
 if [ -d "$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/lib" ]; then
-  cargo clippy --lib --target aarch64-apple-darwin --no-default-features --features audio -- -D warnings
+  cargo clippy --lib --tests --target aarch64-apple-darwin --no-default-features --features audio -- -D warnings
 else
   echo "skipped: rustup target add aarch64-apple-darwin"
 fi
 step "Windows build of the audio code (cross-check; skips if the target is not installed)"
 if [ -d "$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-gnu/lib" ]; then
-  cargo clippy --lib --target x86_64-pc-windows-gnu --no-default-features --features audio -- -D warnings
+  cargo clippy --lib --tests --target x86_64-pc-windows-gnu --no-default-features --features audio -- -D warnings
 else
   echo "skipped: rustup target add x86_64-pc-windows-gnu"
 fi

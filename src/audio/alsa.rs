@@ -168,6 +168,7 @@ unsafe impl Send for SendPcm {}
 
 impl AlsaDevice {
     /// Opens the system's default ALSA output.
+    #[cfg(target_os = "linux")] // only start_default uses it; the tests open named devices
     pub(crate) fn open_default() -> Result<AlsaDevice, String> {
         AlsaDevice::open(Lib::load()?, "default")
     }
