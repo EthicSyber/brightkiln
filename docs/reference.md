@@ -135,6 +135,91 @@ The height in pixels.
 
 The pixels as raw RGBA bytes, row by row from the top-left: `width * height * 4` bytes.
 
+## SpriteSheet
+
+### SpriteSheet(image, frame_size, margin=0, spacing=0)
+
+A grid of equal frames on a picture, numbered left to right, then top to bottom, from 0. `image` is a `Surface`,
+a `gpu.Image` or a `(width, height)` pair; `frame_size` is `(width, height)`; `margin` is the gap round the edges
+of the picture and `spacing` the gap between frames, in pixels. Only whole frames count, so a sheet can have no
+frames; a frame size of 0 is a `BrightkilnError`. `sheet[n]` is frame `n`'s `(x, y, width, height)`, ready for
+`blit(..., area=sheet[n])`; negative numbers count from the end, and `len(sheet)` is the number of frames.
+Iterating gives every frame's rectangle in order.
+
+### SpriteSheet.columns
+
+Frames across the sheet.
+
+### SpriteSheet.rows
+
+Frames down the sheet.
+
+### SpriteSheet.frame_size
+
+`(width, height)` of each frame.
+
+```python
+import brightkiln as bk
+
+picture = bk.Surface((100, 70))
+sheet = bk.SpriteSheet(picture, (32, 32))            # 3 columns, 2 rows: the spare pixels are not a frame
+assert (sheet.columns, sheet.rows, len(sheet)) == (3, 2, 6)
+assert sheet[4] == (32, 32, 32, 32) and sheet[-1] == (64, 32, 32, 32)
+tiles = bk.SpriteSheet((54, 20), (16, 16), margin=2, spacing=1)
+assert list(tiles) == [(2, 2, 16, 16), (19, 2, 16, 16), (36, 2, 16, 16)]
+```
+
+## Animation
+
+### Animation(frames, frame_time=0.1, mode="loop")
+
+A sequence of frame numbers (usually `SpriteSheet` frames), each shown for its own time. `frames` is a list of
+frame numbers, or a `SpriteSheet` for all of its frames in order; `frame_time` is the seconds each one is shown, or
+a list with a time for each (above 0, at most a million seconds); `mode` is `"loop"`, `"once"` (stop on the last
+frame) or `"pingpong"` (back and forth, without showing the end frames twice). Time is kept in whole microseconds,
+so the same updates always show the same frames, on every platform. Bad arguments raise `ValueError` or
+`TypeError`.
+
+### Animation.update(dt)
+
+Let `dt` seconds pass and return the frame number to show now. Negative, zero and non-finite times are ignored.
+
+### Animation.frame
+
+The frame number to show now.
+
+### Animation.step
+
+Which step of the sequence is showing (0 for the first).
+
+### Animation.time
+
+Seconds since the start; set it to jump.
+
+### Animation.finished
+
+`True` once a `"once"` animation has played to the end; never for the other modes.
+
+### Animation.restart()
+
+Go back to the start.
+
+```python
+import brightkiln as bk
+
+sheet = bk.SpriteSheet((64, 16), (16, 16))
+walk = bk.Animation(sheet, 0.125)                      # all four frames, eight a second, looping
+assert walk.update(0.3) == 2                           # 0.3 s in: the third frame
+screen = bk.Surface((40, 40))
+screen.blit(bk.Surface((64, 16)), (10, 10), sheet[walk.frame], scale=2)
+
+blink = bk.Animation([0, 1, 0], [2.0, 0.1, 0.0001], "once")   # each frame its own time
+blink.update(5)
+assert blink.finished and blink.frame == 0
+bounce = bk.Animation([0, 1, 2], 0.1, "pingpong")      # 0, 1, 2, 1, 0, 1, ...
+assert [bounce.update(0.1) for _ in range(4)] == [1, 2, 1, 0]
+```
+
 ## draw
 
 Drawing functions. The first argument is the target (a `Surface` or `gpu.Canvas`) and the second a colour.
@@ -592,6 +677,34 @@ Send queued drawing to the GPU. `read()` and `Window.flip()` do this for you.
 
 Copy the canvas into a new software `Surface`.
 
+### Canvas.context
+
+The `Context` the canvas belongs to; for a window's canvas, `Window.context`. Offscreen canvases and images made
+on it can be drawn onto this canvas.
+
+### Canvas.to_image()
+
+Copy the canvas, as it is now, into a new `gpu.Image` on the same context: **render to texture**. The copy stays
+on the GPU, so it is much cheaper than `read()` and uploading the result, and draws exactly the same pixels.
+Drawing on the canvas afterwards does not change the image, and the image can be drawn back onto the same canvas.
+Use it to draw something once (a mini-map, a background, a whole scene) and then place it scaled, turned or faded
+like any other image. To draw it onto a window's canvas, make the offscreen canvas on `window.context`.
+
+```python gpu
+import brightkiln as bk
+
+badge = bk.gpu.Canvas((32, 32))                          # draw a badge once...
+bk.draw.circle(badge, (240, 170, 60), (16, 16), 15)
+bk.draw.rect(badge, (40, 40, 80), (10, 10, 12, 12))
+image = badge.to_image()                                 # ...and keep it as an image
+
+screen = bk.gpu.Canvas((160, 100))
+screen.clear((22, 26, 40))
+for k in range(4):                                       # then place it as often as you like
+    screen.blit(image, (30 + k * 35, 50), pivot="center", angle=k * 30, scale=0.5 + k * 0.25)
+assert screen.get_at((30, 50)) == (40, 40, 80, 255)      # the first badge's middle
+```
+
 ### Canvas.get_at(pos)
 
 One pixel's `(r, g, b, a)`. This reads the whole canvas back, so use `read()` when you need many pixels.
@@ -633,6 +746,12 @@ A description of the GPU the window uses.
 ### Window.image(surface)
 
 Upload a `Surface` as an `Image` for this window's canvas.
+
+### Window.context
+
+The window's GPU `Context`. Offscreen canvases made on it (`window.context.canvas(size)`) can be turned into
+images with `Canvas.to_image()` and drawn onto `window.canvas`; images from `window.context.image(surface)` work like
+`window.image(surface)`.
 
 ### Window.flip()
 

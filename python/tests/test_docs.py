@@ -119,6 +119,7 @@ PUBLIC = [
     ("Surface", bk.Surface), ("Font", bk.Font), ("Clock", bk.Clock), ("draw", bk.draw), ("image", bk.image),
     ("display", bk.display), ("event", bk.event), ("key", bk.key), ("mouse", bk.mouse), ("Context", gpu.Context), ("Canvas", gpu.Canvas),
     ("Image", gpu.Image), ("Window", gpu.Window), ("Scheduler", bk.Scheduler), ("Timer", bk.Timer),
+    ("SpriteSheet", bk.SpriteSheet), ("Animation", bk.Animation),
     ("AudioBuffer", audio.AudioBuffer), ("Mixer", audio.Mixer), ("Soundboard", audio.Soundboard), ("Pad", audio.Pad),
     ("AudioOutput", audio.AudioOutput), ("AudioStream", audio.AudioStream), ("Effect", audio.Effect), ("Filter", audio.Filter), ("Delay", audio.Delay),
     ("Reverb", audio.Reverb), ("Compressor", audio.Compressor), ("Distortion", audio.Distortion), ("Chorus", audio.Chorus),

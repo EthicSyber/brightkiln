@@ -76,6 +76,7 @@ _sig = {
     "bk_gpu_image_width": (c_uint32, [_P]),
     "bk_gpu_image_height": (c_uint32, [_P]),
     "bk_gpu_blit": (c_int32, [_P, _P, c_int32, c_int32]),
+    "bk_gpu_canvas_to_image": (_P, [_P]),
     "bk_gpu_canvas_blit_ex": (c_int32, [_P, _P, ctypes.c_float, ctypes.c_float, c_void_p]),
     "bk_gpu_canvas_set_clip": (c_int32, [_P, c_int32, c_int32, c_int32, c_int32]),
     "bk_gpu_canvas_reset_clip": (c_int32, [_P]),
@@ -89,6 +90,7 @@ _sig = {
     "bk_gpu_window_set_title": (c_int32, [_P, c_char_p]),
     "bk_gpu_window_adapter_name": (c_size_t, [_P, c_void_p, c_size_t]),
     "bk_gpu_window_set_size": (c_int32, [_P, c_uint32, c_uint32]),
+    "bk_gpu_window_context": (_P, [_P]),
 }
 for _n, (_r, _a) in _sig.items():
     try:
@@ -142,6 +144,12 @@ class Context:
         self._h = _L.bk_gpu_context_new()
         if not self._h:
             raise _fail("could not create a GPU context")
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = cls.__new__(cls)
+        self._h = handle
+        return self
 
     def __del__(self):
         self.close()
@@ -232,6 +240,11 @@ class Canvas:
             raise ValueError("canvas is closed (its window was closed)")
         return self._h
 
+    @property
+    def context(self):
+        """The `Context` this canvas belongs to (for a window's canvas, the window's context)."""
+        return self._ctx if self._ctx is not None else self._owner.context
+
     def get_size(self):
         """(width, height) in pixels."""
         return (_L.bk_gpu_canvas_width(self._handle), _L.bk_gpu_canvas_height(self._handle))
@@ -289,6 +302,15 @@ class Canvas:
         if not h:
             raise _fail("could not read the canvas back")
         return Surface._adopt(h)
+
+    def to_image(self):
+        """Copy the canvas, as it is now, into a new `Image` on its context (render to texture). The copy stays on
+        the GPU, so it is much cheaper than ``read()`` and draws exactly the same pixels. Drawing on the canvas
+        afterwards does not change the image, and the image may be drawn onto this canvas too."""
+        h = _L.bk_gpu_canvas_to_image(self._handle)
+        if not h:
+            raise _fail("could not copy the canvas into an image")
+        return Image._adopt(h, self._ctx if self._ctx is not None else self._owner)
 
     def get_at(self, pos):
         """One pixel. This reads the whole canvas back, so use `read()` when you need many."""
@@ -405,6 +427,17 @@ class Window:
     def adapter(self):
         """Description of the GPU this window uses, e.g. 'Apple M4 Pro (Metal, IntegratedGpu)'."""
         return _name(_L.bk_gpu_window_adapter_name, self._handle)
+
+    @property
+    def context(self):
+        """The window's GPU `Context`: offscreen canvases made on it (``window.context.canvas(size)``) can be
+        turned into images with `Canvas.to_image` and drawn onto the window's canvas."""
+        if getattr(self, "_context", None) is None:
+            h = _L.bk_gpu_window_context(self._handle)
+            if not h:
+                raise _fail("could not get the window's GPU context")
+            self._context = Context._adopt(h)
+        return self._context
 
     def image(self, surface):
         """Upload a software Surface as an Image for this window's canvas."""

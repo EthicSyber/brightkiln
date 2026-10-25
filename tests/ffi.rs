@@ -257,3 +257,35 @@ fn blit_ex_options_reach_the_core_field_by_field() {
         }
     }
 }
+
+#[test]
+fn sprite_sheets_and_animations_over_the_c_abi() {
+    unsafe {
+        let mut sh = SpriteSheet::default();
+        assert_eq!(bk_sprite_sheet_init(&mut sh, 100, 70, 32, 32, 0, 0), BK_OK);
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+        assert_eq!(bk_sprite_sheet_frame(&sh, 5, &mut x, &mut y, &mut w, &mut h), BK_OK);
+        assert_eq!((x, y, w, h), (64, 32, 32, 32));
+        assert_eq!(bk_sprite_sheet_frame(&sh, 6, null_mut(), null_mut(), null_mut(), null_mut()), BK_ERR_INVALID);
+        assert_eq!(bk_sprite_sheet_frame(null(), 0, null_mut(), null_mut(), null_mut(), null_mut()), BK_ERR_NULL);
+        // A sheet filled in by hand that would overflow i32 is refused, not wrapped.
+        let huge = SpriteSheet { frame_w: u32::MAX, frame_h: 1, margin: 0, spacing: 0, columns: 2, rows: 1 };
+        assert_eq!(bk_sprite_sheet_frame(&huge, 1, &mut x, null_mut(), null_mut(), null_mut()), BK_ERR_INVALID);
+
+        let frames = [3u32, 4];
+        let times = [0.25f64, 0.5];
+        let a = bk_animation_new(frames.as_ptr(), times.as_ptr(), 2, BK_ANIM_LOOP);
+        assert!(!a.is_null());
+        assert_eq!(bk_animation_update(a, 0.3), BK_OK);
+        assert_eq!((bk_animation_frame(a), bk_animation_step(a)), (4, 1));
+        assert_eq!(bk_animation_update(a, 0.45), BK_OK); // 0.75 s: the start again
+        assert_eq!(bk_animation_frame(a), 3);
+        bk_animation_free(a);
+        assert!(bk_animation_new(null(), times.as_ptr(), 2, BK_ANIM_LOOP).is_null());
+        assert!(bk_animation_new(frames.as_ptr(), times.as_ptr(), usize::MAX, BK_ANIM_LOOP).is_null());
+        assert!(bk_animation_new(frames.as_ptr(), [0.1, f64::NAN].as_ptr(), 2, BK_ANIM_ONCE).is_null());
+        assert!(bk_animation_new(frames.as_ptr(), times.as_ptr(), 2, 3).is_null());
+        assert_eq!(bk_animation_set_time(null_mut(), 1.0), BK_ERR_NULL);
+        assert_eq!((bk_animation_time(null()), bk_animation_step(null()), bk_animation_finished(null())), (0.0, 0, 0));
+    }
+}

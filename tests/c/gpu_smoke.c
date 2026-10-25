@@ -43,6 +43,11 @@ int main(void) {
     if (bk_gpu_canvas_blit_ex(cv2, img, 0.0f, 0.0f, &o) != BK_ERR_INVALID) return 28;
     if (bk_gpu_canvas_blit_ex(NULL, img, 0.0f, 0.0f, NULL) != BK_ERR_NULL || bk_gpu_canvas_set_clip(NULL, 0, 0, 1, 1) != BK_ERR_NULL) return 29;
     if (bk_gpu_canvas_reset_clip(NULL) != BK_ERR_NULL || bk_gpu_canvas_clip(NULL, &cx, 0, 0, 0) != BK_ERR_NULL) return 30;
+    /* Render to texture: the canvas copied into an image and drawn 1:1 onto a cleared canvas gives it back. */
+    BkGpuImage *snap = bk_gpu_canvas_to_image(cv2);
+    if (!snap || bk_gpu_image_width(snap) != 32 || bk_gpu_image_height(snap) != 32 || bk_gpu_canvas_to_image(NULL)) return 33;
+    if (bk_gpu_canvas_clear(cv2, 0xff00ffffu) || bk_gpu_blit(cv2, snap, 0, 0)) return 34;
+    bk_gpu_image_free(snap);
     BkSurface *got = bk_gpu_canvas_read(cv2);
     if (!got) return 31;
     int differ = 0, sprite = 0;

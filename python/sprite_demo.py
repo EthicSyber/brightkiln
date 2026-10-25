@@ -4,10 +4,11 @@
     python3 python/sprite_demo.py --gpu      # GPU window (needs a libbrightkiln built with `--features gpu`)
     python3 python/sprite_demo.py --poll     # the game-style polling loop instead (either window)
 
-The character is a 4-frame walk cycle on one sprite sheet, drawn in code at start-up. Each frame is picked from the
-sheet with `area=`; `flip=` turns the walker round at the edges, `pivot=` keeps its feet on the ground as it scales,
+The character is a 4-frame walk cycle on one sprite sheet, drawn in code at start-up. A `bk.SpriteSheet` gives each
+frame's rectangle for `area=` and a `bk.Animation` picks the frame from the time; `flip=` turns the walker round at the edges, `pivot=` keeps its feet on the ground as it scales,
 `angle=` and `scale=` spin and pulse a copy, `alpha=` fades a ring of copies, and `set_clip` keeps a scrolling strip
-inside its panel. The same `Scene.draw` draws on a software Surface or a GPU Canvas, with the same pixels.
+inside its panel. A radar badge is drawn offscreen each frame and then used as an image (render to texture:
+`gpu.Canvas.to_image()` on the GPU, a plain Surface in software). The same `Scene.draw` draws on a software Surface or a GPU Canvas, with the same pixels.
 
 Left/Right turn the walker, Up/Down make it bigger or smaller, Space turns it upside down, a click moves it there,
 Esc quits. See demo_common.py for `--frames`, `--log-stalls` and `--fps`.
@@ -42,9 +43,12 @@ def make_sheet():
     return sheet
 
 
+SHEET = bk.SpriteSheet((CELL * FRAMES, CELL), (CELL, CELL))  # where each frame is on the sheet
+
+
 def cell(frame):
-    """The area of the sheet holding `frame`."""
-    return (frame % FRAMES * CELL, 0, CELL, CELL)
+    """The area of the sheet holding `frame` (counting on round the walk cycle)."""
+    return SHEET[frame % len(SHEET)]
 
 
 class Scene:
@@ -53,6 +57,8 @@ class Scene:
 
     def __init__(self):
         self.x, self.dir, self.size, self.upside_down = W / 3, 1, 3.0, False
+        self.walk = bk.Animation(SHEET, 0.125)  # every frame of the sheet, eight a second, looping
+        self.offscreen = {}  # one badge target per kind of target (software, or each GPU context)
 
     def step(self, dt):
         self.x += self.dir * 140 * dt
@@ -67,8 +73,24 @@ class Scene:
         elif key == bk.K_SPACE:
             self.upside_down = not self.upside_down
 
+    def badge(self, target, t):
+        """Render to texture: draw a radar badge offscreen, then return it as something `target` can blit."""
+        gpu_target = not isinstance(target, bk.Surface)
+        key = id(target.context) if gpu_target else "software"
+        if key not in self.offscreen:
+            self.offscreen[key] = target.context.canvas((48, 48)) if gpu_target else bk.Surface((48, 48))
+        off = self.offscreen[key]
+        off.fill((0, 0, 0, 0))
+        bk.draw.circle(off, (20, 50, 30), (24, 24), 23)
+        bk.draw.circle(off, (60, 200, 90), (24, 24), 23, 2)
+        a = t * 2
+        bk.draw.line(off, (120, 255, 150), (24, 24), (round(24 + 19 * math.cos(a)), round(24 + 19 * math.sin(a))), 3)
+        bk.draw.circle(off, (240, 220, 80), (34, 16), 3)
+        return off.to_image() if gpu_target else off
+
     def draw(self, target, sheet, t):
-        frame = int(t * 8)
+        self.walk.time = t
+        frame = self.walk.frame
         target.fill((22, 26, 40))
         bk.draw.rect(target, (40, 60, 50), (0, GROUND, W, H - GROUND))
 
@@ -99,7 +121,13 @@ class Scene:
 
         # The whole sheet, plain, with the current frame outlined.
         target.blit(sheet, (16, 530))
-        bk.draw.rect(target, (255, 220, 120), (16 + frame % FRAMES * CELL, 530, CELL, CELL), 1)
+        fx, fy, fw, fh = cell(frame)
+        bk.draw.rect(target, (255, 220, 120), (16 + fx, 530 + fy, fw, fh), 1)
+
+        # The radar badge, drawn offscreen this frame, placed twice: tilted and big, and small and faded.
+        badge = self.badge(target, t)
+        target.blit(badge, (720, 520), pivot="center", angle=-15, scale=1.5)
+        target.blit(badge, (630, 530), pivot="center", scale=0.75, alpha=150)
 
 
 def handle(e, scene, stats):

@@ -96,6 +96,38 @@ int main(void){
     bk_surface_free(dst);
     printf("transformed blits and clip ok\n");
   }
+  {
+    /* Sprite sheets and animations. */
+    BkSpriteSheet sh;
+    int32_t fx = -1, fy = -1, fw = -1, fh = -1;
+    if (bk_sprite_sheet_init(&sh, 2 + 3 * 16 + 2 + 2, 2 + 2 * 16 + 1 + 2, 16, 16, 2, 1)) return 60;
+    if (sh.columns != 3 || sh.rows != 2) return 61;
+    if (bk_sprite_sheet_frame(&sh, 4, &fx, &fy, &fw, &fh) || fx != 2 + 17 || fy != 2 + 17 || fw != 16 || fh != 16) return 62;
+    if (bk_sprite_sheet_frame(&sh, 6, &fx, NULL, NULL, NULL) != BK_ERR_INVALID) return 63;
+    if (bk_sprite_sheet_init(&sh, 10, 10, 0, 4, 0, 0) != BK_ERR_INVALID || bk_sprite_sheet_init(NULL, 1, 1, 1, 1, 0, 0) != BK_ERR_NULL) return 64;
+    uint32_t frames[4] = {10, 11, 12, 13};
+    double times[4] = {0.1, 0.1, 0.1, 0.1};
+    BkAnimation *an = bk_animation_new(frames, times, 4, BK_ANIM_PINGPONG);
+    if (!an) return 65;
+    uint32_t want[8] = {10, 11, 12, 13, 12, 11, 10, 11};
+    for (int i = 0; i < 8; i++) {
+      if (bk_animation_frame(an) != want[i]) return 66;
+      if (bk_animation_update(an, 0.1)) return 67;
+    }
+    if (bk_animation_finished(an) || bk_animation_set_time(an, 0.25) || bk_animation_step(an) != 2) return 68;
+    if (bk_animation_time(an) != 0.25) return 69;
+    bk_animation_free(an);
+    times[2] = 0.0;
+    if (bk_animation_new(frames, times, 4, BK_ANIM_LOOP) || bk_animation_new(frames, NULL, 4, BK_ANIM_LOOP)) return 70;
+    if (bk_animation_new(frames, times, 0, BK_ANIM_LOOP) || bk_animation_new(frames, times, 1, 99)) return 71;
+    times[0] = 0.05;
+    an = bk_animation_new(frames, times, 1, BK_ANIM_ONCE);
+    if (!an || bk_animation_update(an, 0.06) || !bk_animation_finished(an) || bk_animation_frame(an) != 10) return 72;
+    bk_animation_free(an);
+    bk_animation_free(NULL);
+    if (bk_animation_update(NULL, 1.0) != BK_ERR_NULL || bk_animation_frame(NULL) != 0) return 73;
+    printf("sprite sheets and animations ok\n");
+  }
   printf("C ABI ok: center=%08x roundtrip=%08x png=%zu bytes\n", px, px2, n);
   return px == 0xff0000ffu && px2 == px ? 0 : 6;
 }

@@ -1015,3 +1015,64 @@ proptest! {
         prop_assert_eq!(got.diff(&sw), Some((0, 0)));
     }
 }
+
+// ------------------------------------------------------------------ render to texture
+
+/// A canvas copied into an image draws exactly what its pixels read back would, and the copy is a snapshot.
+#[test]
+fn to_image_draws_like_its_read_back_pixels() {
+    let ctx = gpu!();
+    let mut src = Canvas::new(&ctx, 37, 23).unwrap();
+    src.clear(c(0, 0, 0, 0));
+    src.fill_circle(18, 11, 10, c(240, 120, 40, 180)); // translucent over transparent: partial alpha kept
+    src.fill_rect(Rect { x: 2, y: 2, w: 9, h: 5 }, c(30, 200, 90, 255));
+    src.blit_ex(
+        &GpuImage::from_surface(&ctx, &sprite()).unwrap(),
+        20.0,
+        4.0,
+        &BlitOptions { angle: 30.0, ..Default::default() },
+    );
+    let snap = src.to_image().unwrap();
+    assert_eq!((snap.width(), snap.height()), (37, 23));
+    let pixels = src.read_pixels().unwrap();
+    let uploaded = GpuImage::from_surface(&ctx, &pixels).unwrap();
+
+    // Drawing on the source afterwards does not change the copy.
+    src.clear(c(255, 0, 255, 255));
+    src.flush().unwrap();
+
+    let opts = BlitOptions { angle: -17.0, scale: (2.5, 1.5), flip_x: true, alpha: 200, ..Default::default() };
+    let scene = |img: &GpuImage| {
+        let mut dst = Canvas::new(&ctx, 120, 90).unwrap();
+        dst.clear(c(20, 30, 50, 255));
+        dst.blit(img, 3, 4);
+        dst.blit_ex(img, 60.5, 40.25, &opts);
+        dst.read_pixels().unwrap()
+    };
+    let (a, b) = (scene(&snap), scene(&uploaded));
+    assert_eq!(a.diff(&b), Some((0, 0)));
+    let mut sw = Surface::new(120, 90);
+    sw.fill(c(20, 30, 50, 255));
+    sw.blit(&pixels, 3, 4);
+    sw.blit_ex(&pixels, 60.5, 40.25, &opts);
+    assert_close("to_image", &a, &sw, 2);
+}
+
+/// A canvas's copy can be drawn back onto the same canvas (feedback), like a software surface's copy.
+#[test]
+fn to_image_onto_its_own_canvas() {
+    let ctx = gpu!();
+    let mut canvas = Canvas::new(&ctx, 40, 30).unwrap();
+    let mut sw = Surface::new(40, 30);
+    for k in 0..3 {
+        let r = Rect { x: 2 + k * 3, y: 2, w: 6, h: 4 };
+        canvas.fill_rect(r, c(200, 60 * k as u8, 90, 255));
+        sw.rect(r, c(200, 60 * k as u8, 90, 255));
+        let img = canvas.to_image().unwrap();
+        let copy = sw.clone();
+        let o = BlitOptions { scale: (0.5, 0.5), ..Default::default() };
+        canvas.blit_ex(&img, 20.0, 15.0, &o);
+        sw.blit_ex(&copy, 20.0, 15.0, &o);
+    }
+    assert_eq!(canvas.read_pixels().unwrap().diff(&sw), Some((0, 0)));
+}

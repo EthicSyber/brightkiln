@@ -279,6 +279,46 @@ int main(void) {
 }
 ```
 
+### Sheets, animations and render to texture
+
+`bk_sprite_sheet_init` fills a `BkSpriteSheet` with the grid of equal frames that fits on an image (with a margin
+round the edges and spacing between frames, 0 for none); `bk_sprite_sheet_frame` gives frame `n`'s rectangle (left
+to right, then top to bottom), ready for `area_*`. A `BkAnimation` is a sequence of frame numbers, each shown for
+its own time: `bk_animation_new(frames, seconds, n, BK_ANIM_LOOP)` (or `BK_ANIM_ONCE`, `BK_ANIM_PINGPONG`), then
+`bk_animation_update` with the seconds that passed and `bk_animation_frame` for the frame to draw;
+`bk_animation_finished`, `bk_animation_step`, `bk_animation_time` and `bk_animation_set_time` do the rest. Free it
+with `bk_animation_free`. Time is kept in whole microseconds, so the same updates always give the same frames.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkSpriteSheet sheet;
+  if (bk_sprite_sheet_init(&sheet, 128, 32, 32, 32, 0, 0) != BK_OK) return 1;   /* four 32 x 32 frames */
+  uint32_t frames[4] = {0, 1, 2, 3};
+  double seconds[4] = {0.125, 0.125, 0.125, 0.125};
+  BkAnimation *walk = bk_animation_new(frames, seconds, 4, BK_ANIM_LOOP);
+  if (!walk) return 2;
+  bk_animation_update(walk, 0.3);                                  /* 0.3 s in: the third frame */
+
+  BkBlitOptions o;
+  bk_blit_options_init(&o);
+  o.flags = BK_BLIT_AREA;
+  bk_sprite_sheet_frame(&sheet, bk_animation_frame(walk), &o.area_x, &o.area_y, &o.area_w, &o.area_h);
+  printf("frame %u at x=%d\n", bk_animation_frame(walk), o.area_x);   /* frame 2 at x=64 */
+  int ok = bk_animation_frame(walk) == 2 && o.area_x == 64;
+  bk_animation_free(walk);
+  return ok ? 0 : 3;
+}
+```
+
+On the GPU, `bk_gpu_canvas_to_image` copies a canvas, as it is now, into a new `BkGpuImage` without leaving the GPU
+(render to texture): draw something once, then blit it scaled, turned or faded like any image, even onto the same
+canvas. For a window, make the offscreen canvas on `bk_gpu_window_context(window)` (a new context handle; free it
+with `bk_gpu_context_free`) so its images can be drawn on the window's canvas.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:

@@ -41,6 +41,11 @@
  */
 #define BK_MAX_POLY_POINTS (1 << 20)
 
+/**
+ * The longest time one frame may be shown: a million seconds.
+ */
+#define BK_MAX_FRAME_TIME 1000000.0
+
 #define BK_K_BACKSPACE 8
 
 #define BK_K_TAB 9
@@ -812,6 +817,21 @@
  */
 #define BK_BLIT_AREA 4
 
+/**
+ * `bk_animation_new` playback: start again from the first frame after the last.
+ */
+#define BK_ANIM_LOOP 0
+
+/**
+ * `bk_animation_new` playback: stop on the last frame (`bk_animation_finished` then returns 1).
+ */
+#define BK_ANIM_ONCE 1
+
+/**
+ * `bk_animation_new` playback: back and forth, without showing the end frames twice.
+ */
+#define BK_ANIM_PINGPONG 2
+
 #define BK_PAD_BUTTON_SOUTH 0
 
 #define BK_PAD_BUTTON_EAST 1
@@ -1061,6 +1081,14 @@
  */
 #define BK_WHEEL_PIXELS_PER_LINE 20.0
 #endif
+
+/**
+ * A sequence of frame numbers (usually [`SpriteSheet`] frames), each shown for its own time.
+ *
+ * Time is kept as a whole number of microseconds, so an animation fed the same updates always shows
+ * the same frames, however long it runs. Each update's time is rounded to the nearest microsecond.
+ */
+typedef struct BkAnimation BkAnimation;
 
 #if defined(BK_AUDIO)
 /**
@@ -1470,6 +1498,20 @@ typedef struct {
    */
   uint8_t alpha;
 } BkBlitOptions;
+
+/**
+ * A grid of equal frames on an image: `columns` x `rows` frames of `frame_w` x `frame_h`, `margin`
+ * pixels in from the image's edges and `spacing` pixels apart. Frames are numbered left to right,
+ * then top to bottom, from 0.
+ */
+typedef struct {
+  uint32_t frame_w;
+  uint32_t frame_h;
+  uint32_t margin;
+  uint32_t spacing;
+  uint32_t columns;
+  uint32_t rows;
+} BkSpriteSheet;
 
 #if defined(BK_WINDOW)
 /**
@@ -2903,6 +2945,74 @@ int32_t bk_surface_reset_clip(BkSurface *s);
 int32_t bk_surface_clip(const BkSurface *s, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
 
 /**
+ * Fill `*out` with the grid of `frame_w` x `frame_h` frames that fits on an `image_w` x `image_h` image, `margin`
+ * pixels in from its edges and `spacing` pixels apart (0 and 0 for a plain grid). Only whole frames count, so a
+ * sheet may have no frames. `BK_ERR_INVALID` if a frame size is 0.
+ */
+int32_t bk_sprite_sheet_init(BkSpriteSheet *out,
+                             uint32_t image_w,
+                             uint32_t image_h,
+                             uint32_t frame_w,
+                             uint32_t frame_h,
+                             uint32_t margin,
+                             uint32_t spacing);
+
+/**
+ * Write the rectangle of frame `index` (left to right, then top to bottom, from 0) to the non-null outputs, ready
+ * for `BkBlitOptions.area_*`. `BK_ERR_INVALID` if the sheet has no such frame.
+ */
+int32_t bk_sprite_sheet_frame(const BkSpriteSheet *sheet,
+                              uint32_t index,
+                              int32_t *x,
+                              int32_t *y,
+                              int32_t *w,
+                              int32_t *h);
+
+/**
+ * A new animation of `n` steps: step `i` shows frame number `frames[i]` for `seconds[i]` seconds (each above 0 and
+ * at most `BK_MAX_FRAME_TIME`), played as `playback` says (`BK_ANIM_*`). Free it with `bk_animation_free`. Null
+ * if `n` is 0, a pointer is null, a time or the playback is out of range; `bk_last_error_message` says which.
+ */
+BkAnimation *bk_animation_new(const uint32_t *frames,
+                              const double *seconds,
+                              size_t n,
+                              uint32_t playback);
+
+void bk_animation_free(BkAnimation *a);
+
+/**
+ * Let `seconds` pass. Negative, zero and non-finite times are ignored. Time is kept in whole microseconds, so the
+ * same updates always give the same frames.
+ */
+int32_t bk_animation_update(BkAnimation *a,
+                            double seconds);
+
+/**
+ * Jump to `seconds` after the start (0 restarts it).
+ */
+int32_t bk_animation_set_time(BkAnimation *a, double seconds);
+
+/**
+ * Seconds since the start (0 for null).
+ */
+double bk_animation_time(const BkAnimation *a);
+
+/**
+ * The frame number to show now (0 for null).
+ */
+uint32_t bk_animation_frame(const BkAnimation *a);
+
+/**
+ * Which step is showing now, 0 for the first (0 for null).
+ */
+size_t bk_animation_step(const BkAnimation *a);
+
+/**
+ * 1 once a `BK_ANIM_ONCE` animation has played to the end, else 0 (also for null).
+ */
+int32_t bk_animation_finished(const BkAnimation *a);
+
+/**
  * Make a timer scheduler. With `manual` nonzero its clock only moves when you call `bk_timers_advance` (for
  * tests and simulations); with 0 it follows real time. Free it with `bk_timers_free`.
  */
@@ -3018,6 +3128,15 @@ int32_t bk_gpu_canvas_flush(BkGpuCanvas *c);
  * Flush and copy the canvas into a new software surface (free it with `bk_surface_free`). Null on failure.
  */
 BkSurface *bk_gpu_canvas_read(BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Flush and copy the canvas, as it is now, into a new image on the same context (render to texture; free it with
+ * `bk_gpu_image_free`). The copy stays on the GPU and draws exactly what `bk_gpu_canvas_read` would show; later
+ * drawing on the canvas does not change it, and it may be drawn onto this canvas too. Null on failure.
+ */
+BkGpuImage *bk_gpu_canvas_to_image(BkGpuCanvas *c);
 #endif
 
 #if defined(BK_GPU)
@@ -3236,6 +3355,14 @@ BkGpuCanvas *bk_gpu_window_canvas(BkGpuWindow *d);
  * Upload a surface as an image usable on this window's canvas. Free it with `bk_gpu_image_free`.
  */
 BkGpuImage *bk_gpu_window_image_new(BkGpuWindow *d, const BkSurface *s);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * A new handle to the window's GPU context (free it with `bk_gpu_context_free`; the window keeps working), for
+ * offscreen canvases and images that can be drawn onto the window's canvas. Null for a null window.
+ */
+BkGpuContext *bk_gpu_window_context(const BkGpuWindow *d);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))

@@ -121,6 +121,15 @@ pub unsafe extern "C" fn bk_gpu_canvas_read(c: *mut Canvas) -> *mut Surface {
     boxed(catch_unwind(AssertUnwindSafe(|| c.read_pixels())))
 }
 
+/// Flush and copy the canvas, as it is now, into a new image on the same context (render to texture; free it with
+/// `bk_gpu_image_free`). The copy stays on the GPU and draws exactly what `bk_gpu_canvas_read` would show; later
+/// drawing on the canvas does not change it, and it may be drawn onto this canvas too. Null on failure.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_to_image(c: *mut Canvas) -> *mut GpuImage {
+    let Some(c) = c.as_mut() else { return std::ptr::null_mut() };
+    boxed(catch_unwind(AssertUnwindSafe(|| c.to_image())))
+}
+
 // ------------------------------------------------------------------ drawing
 
 #[no_mangle]
@@ -479,6 +488,13 @@ mod window {
     pub unsafe extern "C" fn bk_gpu_window_image_new(d: *mut GpuDisplay, s: *const Surface) -> *mut GpuImage {
         let (Some(d), Some(s)) = (d.as_ref(), s.as_ref()) else { return std::ptr::null_mut() };
         boxed(catch_unwind(AssertUnwindSafe(|| GpuImage::from_surface(d.context(), s))))
+    }
+
+    /// A new handle to the window's GPU context (free it with `bk_gpu_context_free`; the window keeps working), for
+    /// offscreen canvases and images that can be drawn onto the window's canvas. Null for a null window.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_context(d: *const GpuDisplay) -> *mut GpuContextHandle {
+        d.as_ref().map_or(std::ptr::null_mut(), |d| Box::into_raw(Box::new(GpuContextHandle(d.context().clone()))))
     }
 
     /// Present the canvas (blocks for vsync).

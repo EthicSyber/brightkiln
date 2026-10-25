@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.23.0 (in progress)
+## 0.23.0
 
 - **Sprites and transforms**, piece 1: the software renderer, from Rust. `Surface::blit_ex` draws an image, or part of
   it (`area`), scaled, rotated (degrees, clockwise on screen) and flipped about a pivot, with an opacity, using
@@ -37,6 +37,23 @@
   (sprite sheets, the pivot, clipping, an animated walker), the reference has runnable sprite and clip examples, and
   the README lists the limits (nearest-neighbour sampling only, the scale limits, translucent GPU sprites within 2 per
   channel).
+- Sprites and transforms, piece 5: **sprite sheets, animations and render to texture**. `SpriteSheet` (new `anim`
+  module) cuts an image into a grid of equal frames, with an optional margin and spacing, and gives each frame's
+  rectangle for `area`; `Animation` is a sequence of frame numbers, each shown for its own time, played in a loop,
+  once (`is_finished`) or back and forth without repeating the end frames (`Playback::PingPong`). Time is kept in whole
+  microseconds, so the same updates always give the same frames on every platform. Neither holds an image, so both
+  work with a `Surface` and a GPU image. `Canvas::to_image` copies a canvas into a new `GpuImage` on the GPU (render to
+  texture): a snapshot that draws exactly the pixels the canvas read back would, and that can be drawn onto the same
+  canvas. C: `BkSpriteSheet` (`bk_sprite_sheet_init`, `bk_sprite_sheet_frame`), `BkAnimation` (`bk_animation_new`
+  with `BK_ANIM_LOOP` / `BK_ANIM_ONCE` / `BK_ANIM_PINGPONG`, `_update`, `_frame`, `_step`, `_time`, `_set_time`,
+  `_finished`, `_free`), `bk_gpu_canvas_to_image`, and `bk_gpu_window_context` for offscreen canvases a window can
+  draw. Python: `bk.SpriteSheet` (`sheet[n]`, `len`, iteration), `bk.Animation` (`update(dt)` returns the frame),
+  `gpu.Canvas.to_image()`, `gpu.Window.context`. `sprite_demo.py` now uses them and adds a render-to-texture badge.
+  Tested with unit tests (grids with gaps, every playback mode, uneven times, bad input), a Python property test
+  against a plain model, C ABI tests and smoke tests, and `gpu_golden` (a copied canvas draws exactly like its pixels
+  read back and uploaded, and feeding a canvas back onto itself matches software). Documented in the reference, the
+  tutorial (section 11) and the C API guide.
+- Version 0.23.0 (`bk_version` 0x1700).
 
 ## 0.22.0
 

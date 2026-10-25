@@ -10,7 +10,7 @@ import sys
 import time as _time
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.22.0"
+__version__ = "0.23.0"
 
 
 def _load():
@@ -60,6 +60,16 @@ _sig = {
     "bk_font_free": (None, [_P]),
     "bk_font_draw": (c_int32, [_P, _P, c_char_p, c_size_t, c_int32, c_int32, c_float, c_uint32]),
     "bk_font_measure": (c_int32, [_P, c_char_p, c_size_t, c_float, POINTER(c_int32), POINTER(c_int32)]),
+    "bk_sprite_sheet_init": (c_int32, [c_void_p] + [c_uint32] * 6),
+    "bk_sprite_sheet_frame": (c_int32, [c_void_p, c_uint32] + [POINTER(c_int32)] * 4),
+    "bk_animation_new": (_P, [POINTER(c_uint32), POINTER(ctypes.c_double), c_size_t, c_uint32]),
+    "bk_animation_free": (None, [_P]),
+    "bk_animation_update": (c_int32, [_P, ctypes.c_double]),
+    "bk_animation_set_time": (c_int32, [_P, ctypes.c_double]),
+    "bk_animation_time": (ctypes.c_double, [_P]),
+    "bk_animation_frame": (c_uint32, [_P]),
+    "bk_animation_step": (c_size_t, [_P]),
+    "bk_animation_finished": (c_int32, [_P]),
     "bk_display_open": (_P, [c_uint32, c_uint32, c_char_p]),
     "bk_display_close": (None, [_P]),
     "bk_display_surface": (_P, [_P]),
@@ -1087,6 +1097,132 @@ class Clock:
         return 1.0 / self._dt if self._dt else 0.0
 
 
+class _CSpriteSheet(ctypes.Structure):
+    _fields_ = [(n, c_uint32) for n in ("frame_w", "frame_h", "margin", "spacing", "columns", "rows")]
+
+
+class SpriteSheet:
+    """A grid of equal frames on an image, numbered left to right, then top to bottom, from 0.
+
+    `image` is a Surface, a gpu.Image or a (width, height) pair; `frame_size` is (width, height); `margin` is the
+    gap round the edges of the image and `spacing` the gap between frames, in pixels. Only whole frames count.
+    ``sheet[i]`` is frame i's (x, y, width, height), ready for ``blit(..., area=sheet[i])``; negative numbers count
+    from the end, and ``len(sheet)`` is the number of frames."""
+
+    def __init__(self, image, frame_size, margin=0, spacing=0):
+        iw, ih = _size(image if isinstance(image, (tuple, list)) else image.get_size())
+        fw, fh = _size(frame_size)
+        for n, v in (("margin", margin), ("spacing", spacing)):
+            if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 2**32 - 1:
+                raise ValueError(f"{n} must be an integer in 0..2^32-1")
+        m, sp = margin, spacing
+        self._c = _CSpriteSheet()
+        _check(_L.bk_sprite_sheet_init(ctypes.byref(self._c), iw, ih, fw, fh, m, sp))
+
+    @property
+    def columns(self):
+        """Frames across the sheet."""
+        return self._c.columns
+
+    @property
+    def rows(self):
+        """Frames down the sheet."""
+        return self._c.rows
+
+    @property
+    def frame_size(self):
+        """(width, height) of each frame."""
+        return (self._c.frame_w, self._c.frame_h)
+
+    def __len__(self):
+        return self._c.columns * self._c.rows
+
+    def __getitem__(self, index):
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise TypeError("a frame number must be an integer")
+        n = len(self)
+        if not -n <= index < n:
+            raise IndexError(f"frame {index} is not on the sheet ({n} frames)")
+        return _clip_out(lambda h, *out: _L.bk_sprite_sheet_frame(h, index % n, *out), ctypes.byref(self._c))
+
+    def __iter__(self):
+        return (self[i] for i in range(len(self)))
+
+    def __repr__(self):
+        return f"SpriteSheet({self.columns}x{self.rows} frames of {self._c.frame_w}x{self._c.frame_h})"
+
+
+_PLAYBACK = {"loop": 0, "once": 1, "pingpong": 2}
+
+
+class Animation:
+    """A sequence of frame numbers (usually SpriteSheet frames), each shown for its own time.
+
+    `frames` is a list of frame numbers (or a SpriteSheet, for all of its frames in order); `frame_time` is the
+    seconds each is shown, or a list with one time per frame; `mode` is ``"loop"``, ``"once"`` (stop on the last
+    frame) or ``"pingpong"`` (back and forth). Call ``update(dt)`` each frame with the seconds that passed, then
+    draw ``sheet[anim.frame]``. Time is kept in whole microseconds, so the same updates always give the same frames."""
+
+    def __init__(self, frames, frame_time=0.1, mode="loop"):
+        frames = list(range(len(frames))) if isinstance(frames, SpriteSheet) else list(frames)
+        if not frames:
+            raise ValueError("an animation needs at least one frame")
+        for f in frames:
+            if isinstance(f, bool) or not isinstance(f, int) or not 0 <= f <= 2**32 - 1:
+                raise ValueError(f"frame numbers must be integers in 0..2^32-1, got {f!r}")
+        times = list(frame_time) if isinstance(frame_time, (list, tuple)) else [frame_time] * len(frames)
+        if len(times) != len(frames):
+            raise ValueError(f"{len(frames)} frames but {len(times)} frame times")
+        times = [_f(t, "frame_time") for t in times]
+        if mode not in _PLAYBACK:
+            raise ValueError(f"mode must be one of {sorted(_PLAYBACK)}, got {mode!r}")
+        n = len(frames)
+        self.mode = mode
+        self._h = _L.bk_animation_new((c_uint32 * n)(*frames), (ctypes.c_double * n)(*times), n, _PLAYBACK[mode])
+        if not self._h:
+            raise ValueError(f"bad animation: {_last_error()}")
+
+    def __del__(self, _free=_L.bk_animation_free):
+        h, self._h = getattr(self, "_h", None), None
+        if h and _free:
+            _free(h)
+
+    def update(self, dt):
+        """Let `dt` seconds pass (negative or non-finite times are ignored); returns the frame to show now."""
+        if isinstance(dt, bool) or not isinstance(dt, (int, float)):
+            raise TypeError(f"dt must be a number, got {type(dt).__name__}")
+        _check(_L.bk_animation_update(self._h, float(dt)))
+        return self.frame
+
+    def restart(self):
+        """Go back to the start."""
+        _check(_L.bk_animation_set_time(self._h, 0.0))
+
+    @property
+    def frame(self):
+        """The frame number to show now."""
+        return _L.bk_animation_frame(self._h)
+
+    @property
+    def step(self):
+        """Which step of the sequence is showing (0 is the first)."""
+        return _L.bk_animation_step(self._h)
+
+    @property
+    def time(self):
+        """Seconds since the start; set it to jump."""
+        return _L.bk_animation_time(self._h)
+
+    @time.setter
+    def time(self, seconds):
+        _check(_L.bk_animation_set_time(self._h, _f(seconds, "time")))
+
+    @property
+    def finished(self):
+        """True once a "once" animation has played to the end; never for the others."""
+        return bool(_L.bk_animation_finished(self._h))
+
+
 from . import gpu  # noqa: E402  (needs the helpers above)
 
 if hasattr(_L, "bk_mixer_new"):  # a library built without the "audio" feature has no sound
@@ -1094,7 +1230,7 @@ if hasattr(_L, "bk_mixer_new"):  # a library built without the "audio" feature h
 from . import gamepad  # noqa: E402
 
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "audio", "gamepad", "display", "event", "Event", "Clock", "key", "mouse",
+    "Surface", "Font", "BrightkilnError", "SpriteSheet", "Animation", "draw", "image", "gpu", "audio", "gamepad", "display", "event", "Event", "Clock", "key", "mouse",
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",

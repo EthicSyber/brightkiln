@@ -672,7 +672,64 @@ bk.display.run(on_frame)
 bk.display.quit()
 ```
 
-`python/sprite_demo.py` is a larger version, in a software or GPU window (`--gpu`).
+### Sheets and animations, without the arithmetic
+
+Working out frame rectangles and frame numbers by hand gets old quickly. A `SpriteSheet` cuts a picture into
+equal frames (with an optional margin and spacing), and an `Animation` keeps track of which frame to show: give it
+the frame numbers and how long each lasts, call `update(dt)` every frame, and draw `sheet[anim.frame]`. It can
+loop, play once and stop (`"once"`, with `anim.finished` to tell you), or go back and forth (`"pingpong"`), and each
+frame can have its own time:
+
+```python
+import brightkiln as bk
+
+picture = bk.Surface((64, 16))                        # the 4-frame walker from above, say
+sheet = bk.SpriteSheet(picture, (16, 16))
+walk = bk.Animation(sheet, 0.125)                     # every frame, eight a second, looping
+idle = bk.Animation([0, 3], [1.5, 0.1])               # stand still, with a quick blink now and then
+wave = bk.Animation([1, 2, 3], 0.1, "pingpong")       # 1, 2, 3, 2, 1, 2, ...
+
+screen = bk.Surface((100, 40))
+dt = 1 / 60
+for _ in range(25):                                   # 25 frames: about 0.42 seconds
+    walk.update(dt)
+    screen.fill((22, 26, 40))
+    screen.blit(picture, (50, 36), sheet[walk.frame], pivot=(8, 16), scale=2)
+assert walk.frame == 3                                # 0.42 s at eight frames a second: the fourth frame
+```
+
+The time is counted in whole microseconds, so a game that feeds the same `dt`s always shows the same frames.
+
+### Drawing into an image (GPU)
+
+On the GPU, `canvas.to_image()` turns what a canvas shows into a `gpu.Image` without leaving the GPU: draw a
+mini-map, a fancy background or a whole scene once, then blit it scaled, turned or faded like any other image. In a
+window, make the offscreen canvas on the window's context so its images can be drawn on the window:
+
+```python gpu window
+import brightkiln as bk
+
+window = bk.gpu.Window((320, 200), "Render to texture")
+radar = window.context.canvas((64, 64))               # an offscreen canvas the window can use
+spin = 0.0
+running = True
+while running:
+    for event in window.events():
+        if event.type == bk.QUIT:
+            running = False
+    spin += 3
+    radar.clear((10, 40, 20))                         # draw the radar...
+    bk.draw.circle(radar, (60, 200, 90), (32, 32), 30, 1)
+    bk.draw.circle(radar, (240, 220, 80), (44, 24), 3)
+    image = radar.to_image()                          # ...turn it into an image...
+    window.canvas.clear((22, 26, 40))
+    window.canvas.blit(image, (90, 100), pivot="center", angle=spin, scale=2)           # ...and use it twice
+    window.canvas.blit(image, (240, 100), pivot="center", scale=(1.5, 0.75), alpha=160)
+    window.flip()
+window.close()
+```
+
+`python/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
 
 ## 12. When something goes wrong
 

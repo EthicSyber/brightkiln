@@ -1,8 +1,10 @@
-//! C ABI for transformed blits and clip rectangles on software surfaces. The GPU versions are in
-//! `ffi_gpu.rs` and take the same `BkBlitOptions`.
+//! C ABI for transformed blits and clip rectangles on software surfaces, and for sprite sheets and
+//! animations. The GPU blits are in `ffi_gpu.rs` and take the same `BkBlitOptions`.
 
+use crate::anim::{Animation, Playback, SpriteSheet};
 use crate::sprite::BlitOptions;
-use crate::{guard, set_last_error, Rect, Surface, BK_ERR_INVALID, BK_ERR_NULL, BK_OK};
+use crate::{bytes, guard, set_last_error, Rect, Surface, BK_ERR_INVALID, BK_ERR_NULL, BK_OK};
+use std::panic::catch_unwind;
 
 /// `BkBlitOptions.flags`: mirror the image left to right.
 pub const BK_BLIT_FLIP_X: u32 = 1;
@@ -143,4 +145,147 @@ pub(crate) unsafe fn write_rect(r: Rect, x: *mut i32, y: *mut i32, w: *mut i32, 
             *p = v;
         }
     }
+}
+
+// ------------------------------------------------------------ sheets and animations
+
+/// Fill `*out` with the grid of `frame_w` x `frame_h` frames that fits on an `image_w` x `image_h` image, `margin`
+/// pixels in from its edges and `spacing` pixels apart (0 and 0 for a plain grid). Only whole frames count, so a
+/// sheet may have no frames. `BK_ERR_INVALID` if a frame size is 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_sprite_sheet_init(
+    out: *mut SpriteSheet,
+    image_w: u32,
+    image_h: u32,
+    frame_w: u32,
+    frame_h: u32,
+    margin: u32,
+    spacing: u32,
+) -> i32 {
+    let Some(out) = out.as_mut() else { return BK_ERR_NULL };
+    match SpriteSheet::with_gaps(image_w, image_h, frame_w, frame_h, margin, spacing) {
+        Some(s) => {
+            *out = s;
+            BK_OK
+        }
+        None => {
+            set_last_error("a sprite sheet's frames must be at least 1 x 1");
+            BK_ERR_INVALID
+        }
+    }
+}
+
+/// Write the rectangle of frame `index` (left to right, then top to bottom, from 0) to the non-null outputs, ready
+/// for `BkBlitOptions.area_*`. `BK_ERR_INVALID` if the sheet has no such frame.
+#[no_mangle]
+pub unsafe extern "C" fn bk_sprite_sheet_frame(
+    sheet: *const SpriteSheet,
+    index: u32,
+    x: *mut i32,
+    y: *mut i32,
+    w: *mut i32,
+    h: *mut i32,
+) -> i32 {
+    let Some(sheet) = sheet.as_ref() else { return BK_ERR_NULL };
+    match sheet.frame(index) {
+        Some(r) => {
+            write_rect(r, x, y, w, h);
+            BK_OK
+        }
+        None => {
+            set_last_error(format!("frame {index} is not on the sheet ({} frames)", sheet.len()));
+            BK_ERR_INVALID
+        }
+    }
+}
+
+/// `bk_animation_new` playback: start again from the first frame after the last.
+pub const BK_ANIM_LOOP: u32 = 0;
+/// `bk_animation_new` playback: stop on the last frame (`bk_animation_finished` then returns 1).
+pub const BK_ANIM_ONCE: u32 = 1;
+/// `bk_animation_new` playback: back and forth, without showing the end frames twice.
+pub const BK_ANIM_PINGPONG: u32 = 2;
+
+/// A new animation of `n` steps: step `i` shows frame number `frames[i]` for `seconds[i]` seconds (each above 0 and
+/// at most `BK_MAX_FRAME_TIME`), played as `playback` says (`BK_ANIM_*`). Free it with `bk_animation_free`. Null
+/// if `n` is 0, a pointer is null, a time or the playback is out of range; `bk_last_error_message` says which.
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_new(
+    frames: *const u32,
+    seconds: *const f64,
+    n: usize,
+    playback: u32,
+) -> *mut Animation {
+    let fail = |msg: &str| {
+        set_last_error(msg);
+        std::ptr::null_mut()
+    };
+    let playback = match playback {
+        BK_ANIM_LOOP => Playback::Loop,
+        BK_ANIM_ONCE => Playback::Once,
+        BK_ANIM_PINGPONG => Playback::PingPong,
+        _ => return fail("unknown playback (use BK_ANIM_LOOP, BK_ANIM_ONCE or BK_ANIM_PINGPONG)"),
+    };
+    let size = |each: usize| n.checked_mul(each).filter(|&b| b <= isize::MAX as usize);
+    let (Some(fb), Some(sb)) = (size(4), size(8)) else { return fail("too many frames") };
+    if n == 0 {
+        return fail("an animation needs at least one frame");
+    }
+    let (Some(_), Some(_)) = (bytes(frames as *const u8, fb), bytes(seconds as *const u8, sb)) else {
+        return fail("null frames or seconds");
+    };
+    let (frames, seconds) = (std::slice::from_raw_parts(frames, n), std::slice::from_raw_parts(seconds, n));
+    let steps: Vec<(u32, f64)> = frames.iter().copied().zip(seconds.iter().copied()).collect();
+    catch_unwind(|| Animation::with_times(&steps, playback)).ok().flatten().map_or_else(
+        || fail("each frame's time must be above 0 and at most BK_MAX_FRAME_TIME"),
+        |a| Box::into_raw(Box::new(a)),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_free(a: *mut Animation) {
+    if !a.is_null() {
+        drop(Box::from_raw(a));
+    }
+}
+
+/// Let `seconds` pass. Negative, zero and non-finite times are ignored. Time is kept in whole microseconds, so the
+/// same updates always give the same frames.
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_update(a: *mut Animation, seconds: f64) -> i32 {
+    let Some(a) = a.as_mut() else { return BK_ERR_NULL };
+    a.update(seconds);
+    BK_OK
+}
+
+/// Jump to `seconds` after the start (0 restarts it).
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_set_time(a: *mut Animation, seconds: f64) -> i32 {
+    let Some(a) = a.as_mut() else { return BK_ERR_NULL };
+    a.set_time(seconds);
+    BK_OK
+}
+
+/// Seconds since the start (0 for null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_time(a: *const Animation) -> f64 {
+    a.as_ref().map_or(0.0, |a| a.time())
+}
+
+/// The frame number to show now (0 for null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_frame(a: *const Animation) -> u32 {
+    a.as_ref().map_or(0, |a| a.frame())
+}
+
+/// Which step is showing now, 0 for the first (0 for null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_step(a: *const Animation) -> usize {
+    a.as_ref().map_or(0, |a| a.step())
+}
+
+/// 1 once a `BK_ANIM_ONCE` animation has played to the end, else 0 (also for null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_animation_finished(a: *const Animation) -> i32 {
+    a.as_ref().is_some_and(|a| a.is_finished()) as i32
 }

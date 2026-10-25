@@ -4,7 +4,7 @@
 
 A Rust graphics and game-engine core, exported over a stable C ABI so it can be used from any
 language, with a Python API on top. It provides a software-rendered `Surface`, 2D drawing, sprites
-(sprite-sheet frames, scaled, rotated, flipped and faded) and clip rectangles, image loading/saving, TrueType text, windows with full keyboard, mouse, text and focus input, timers, a callback
+(sprite-sheet frames, scaled, rotated, flipped and faded, with sprite-sheet and frame-animation helpers) and clip rectangles, image loading/saving, TrueType text, windows with full keyboard, mouse, text and focus input, timers, a callback
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
@@ -159,6 +159,8 @@ bk.draw.polygon(screen, (80, 200, 140), [(10, 10), (120, 20), (60, 90)])
 font.draw(screen, "hello", (20, 400), 32)
 sprite = bk.image.load("player.png"); screen.blit(sprite, (100, 100))
 screen.blit(sprite, (300.5, 200), pivot="center", angle=30, scale=2, flip=(True, False), alpha=200)
+sheet = bk.SpriteSheet(sprite, (32, 32)); walk = bk.Animation(sheet, 0.125)   # frames and timing
+screen.blit(sprite, (100, 300), sheet[walk.update(1 / 60)])
 bk.display.flip()
 ```
 
@@ -246,6 +248,9 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
   outside 1/1024 to 1024 (`BK_MIN_SCALE`, `BK_MAX_SCALE`) draw nothing, as do positions and pivots beyond
   `BK_MAX_COORD`. The GPU draws the same pixels as the software renderer exactly when the sprite is opaque, and
   within 2 per channel when it is translucent or faded (`alpha`).
+- Render to texture (`Canvas::to_image`, `bk.gpu.Canvas.to_image`) makes a new GPU image on each call, a snapshot of
+  the canvas; there is no image that follows a canvas live. It is GPU only: on the software side, a `Surface` is
+  already an image.
 - Text (software and GPU) has no kerning, subpixel positioning or complex shaping.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and

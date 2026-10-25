@@ -1,7 +1,8 @@
 //! GPU backend built on wgpu (Vulkan, Metal, DirectX 12).
 //!
 //! A [`Canvas`] is a texture you draw shapes, text and [`GpuImage`] sprites onto, then read back as a
-//! software [`Surface`] or, with the `window` feature, show in a `GpuDisplay`. Blending uses the same
+//! software [`Surface`], turn into a [`GpuImage`] to draw elsewhere ([`Canvas::to_image`]) or, with the
+//! `window` feature, show in a `GpuDisplay`. Blending uses the same
 //! straight-alpha "over" formula as the software renderer, and the output matches it pixel for pixel.
 #![forbid(unsafe_code)]
 
@@ -697,6 +698,32 @@ impl Canvas {
         }
     }
 
+    /// Flush, then copy the canvas, as it is now, into a new [`GpuImage`] on the same context: render to
+    /// texture. The copy stays on the GPU, so it is much cheaper than [`Canvas::read_pixels`] followed by
+    /// [`GpuImage::from_surface`], and draws exactly the same pixels. Later drawing on the canvas does not
+    /// change the image, and the image may be drawn onto this canvas too.
+    pub fn to_image(&mut self) -> Result<GpuImage, GpuError> {
+        self.flush()?;
+        let dev = &self.ctx.device;
+        let scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
+        let size = wgpu::Extent3d { width: self.w, height: self.h, depth_or_array_layers: 1 };
+        let tex = image_texture(dev, size);
+        let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let at = |texture| wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        };
+        enc.copy_texture_to_texture(at(&self.texture), at(&tex), size);
+        self.ctx.queue.submit([enc.finish()]);
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(GpuError::Validation(e.to_string()));
+        }
+        let bind = image_bind_group(dev, &self.ctx.texture_layout, &tex);
+        Ok(GpuImage { ctx: self.ctx.clone(), bind: Some(bind), w: self.w, h: self.h })
+    }
+
     /// Flush, then copy the canvas back into a software [`Surface`].
     pub fn read_pixels(&mut self) -> Result<Surface, GpuError> {
         self.flush()?;
@@ -761,16 +788,7 @@ fn texture_bind_group(
     rgba: &[u8],
 ) -> wgpu::BindGroup {
     let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("brightkiln.image"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+    let tex = image_texture(device, size);
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &tex,
@@ -782,6 +800,24 @@ fn texture_bind_group(
         wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
         size,
     );
+    image_bind_group(device, layout, &tex)
+}
+
+/// A texture an image is drawn from, filled by an upload or a copy.
+fn image_texture(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("brightkiln.image"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+fn image_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, tex: &wgpu::Texture) -> wgpu::BindGroup {
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("brightkiln.image_bg"),

@@ -31,3 +31,5 @@ parse_deps = false
 "GpuDisplay" = "BkGpuWindow"
 "PadEvent" = "BkGamepadEvent"
 "CBlitOptions" = "BkBlitOptions"
+"SpriteSheet" = "BkSpriteSheet"
+"Animation" = "BkAnimation"
