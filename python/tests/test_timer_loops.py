@@ -64,7 +64,7 @@ def test_a_timer_without_a_callback_arrives_as_a_timer_event(win):
 def test_run_keeps_timers_going_every_frame(win):
     window, _ = win
     ticks, frames = [], [0]
-    bk.timer.every(25, lambda: ticks.append(time.perf_counter()))
+    bk.timer.every(25, lambda: ticks.append((time.perf_counter(), frames[0])))
 
     def on_frame(target):
         frames[0] += 1
@@ -72,8 +72,13 @@ def test_run_keeps_timers_going_every_frame(win):
 
     window.run(on_frame, fps=60)
     assert len(ticks) >= 4, f"only {len(ticks)} ticks in {frames[0]} frames"
-    gaps = [b - a for a, b in zip(ticks, ticks[1:])]
-    assert all(g >= 0.015 for g in gaps), f"ticks came too close together: {gaps}"
+    # The timer keeps its 25 ms schedule, so a tick after a late frame may follow the previous one
+    # closely; what must not happen is a burst (two ticks in one frame) or ticks faster than the period.
+    tick_frames = [f for _, f in ticks]
+    assert len(set(tick_frames)) == len(tick_frames), f"two ticks in one frame: {tick_frames}"
+    span = ticks[-1][0] - ticks[0][0]
+    # each tick runs at the first frame on or after it is due, so up to one frame (1/60 s) late
+    assert span >= 0.025 * (len(ticks) - 1) - 0.02, f"ticks faster than every 25 ms: {span:.4f}s for {len(ticks)}"
 
 
 def test_timer_events_reach_on_event_in_a_run_loop(win):
