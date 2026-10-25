@@ -1,5 +1,7 @@
 //! Transformed blits (`Surface::blit_ex`) and the clip rectangle: exact laws checked against
 //! simple per-pixel models, properties on arbitrary input, and golden images.
+// Newer clippy (1.88+) suggests `as_chunks` here, which does not exist on older toolchains (as in lib.rs).
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 use brightkiln::{imageio, BlitOptions, Color, Rect, Surface};
 use proptest::prelude::*;
 
