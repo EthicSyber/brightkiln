@@ -218,7 +218,10 @@ int main(void) {
 - **Deadzones** are per pad: `bk_gamepads_set_deadzone(pads, pad, stick, trigger)`, radial for sticks
   (`BK_PAD_DEFAULT_STICK_DEADZONE`, 0.15; triggers `BK_PAD_DEFAULT_TRIGGER_DEADZONE`, 0.05).
 - **Rumble.** `bk_gamepads_rumble(pads, pad, low, high, ms)` returns `BK_ERR_UNSUPPORTED` for a pad that cannot rumble
-  (on macOS, none yet).
+  (on macOS, none yet; on Linux, one without force feedback or whose device node is not writable). On Windows the
+  motors are stopped by `bk_gamepads_update` when the time is up, so keep calling it.
+- **System backends.** macOS: IOKit HID. Linux: evdev (`/dev/input/event*`, no extra library). Windows: XInput (four
+  slots; no names, USB ids or Guide button from it). See the Python reference for what each knows about pads.
 - **Virtual pads** (`bk_gamepads_add_virtual`) are named by a `uint64_t` handle of their own, and behave exactly like
   real ones: `bk_gamepads_virtual_button`, `bk_gamepads_virtual_axis`, `bk_gamepads_remove_virtual`, and
   `bk_gamepads_virtual_rumble` to see what rumble a program asked for. Their controls are the standard ones.

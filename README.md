@@ -129,9 +129,9 @@ while playing:
         x, y = pads.stick(pad, "left")
 ```
 
-The same from Rust (`brightkiln::gamepad::Gamepads`) and C (`bk_gamepads_*`). On macOS the system's pads are read through
-IOKit HID; the Xbox Wireless Controller over Bluetooth is known, other pads get a guessed layout. Linux and Windows
-backends come next. Try `python3 python/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
+The same from Rust (`brightkiln::gamepad::Gamepads`) and C (`bk_gamepads_*`). The system's pads are read through IOKit HID
+on macOS (the Xbox Wireless Controller over Bluetooth is known), evdev on Linux and XInput on Windows, with no extra
+libraries; pads the library does not know get a guessed layout. Rumble works on Linux and Windows. Try `python3 python/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
 [Python reference](docs/reference.md#gamepad) and the [C API](docs/c-api.md#gamepads).
 
 ## Documentation
@@ -243,6 +243,7 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
   loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).
-- Gamepads are read from the system only on macOS so far (Linux and Windows come next), and rumble works only on virtual
-  pads yet. Sound output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
+- Gamepads have been checked on real hardware only on macOS (an Xbox Wireless Controller over Bluetooth). The Linux
+  (evdev) and Windows (XInput) backends, and their rumble, are tested against fakes only; on Linux no pad is marked
+  known until one is checked. macOS has no rumble yet. XInput gives no pad names, USB ids or Guide button. Sound output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
   plugged in mid-play, and devices at 44.1 or 96 kHz. ALSA and WASAPI have not yet been run on a real sound card or on Windows. Text has no kerning or complex shaping.

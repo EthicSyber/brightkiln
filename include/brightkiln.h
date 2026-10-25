@@ -2603,7 +2603,7 @@ size_t bk_audio_live_handles(void);
 #endif
 
 /**
- * Gamepads from the operating system (where this platform has a backend yet: macOS) plus any virtual pads you add.
+ * Gamepads from the operating system (IOKit on macOS, evdev on Linux, XInput on Windows) plus any virtual pads you add.
  * System pads already connected show up as `BK_PAD_EV_ADDED` events after the first updates. Free with
  * `bk_gamepads_free`.
  */

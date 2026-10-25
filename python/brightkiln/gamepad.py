@@ -224,8 +224,8 @@ class PadInfo:
 
 
 class Gamepads:
-    """The connected pads. ``Gamepads()`` sees the operating system's pads (on macOS so far; elsewhere only virtual
-    ones until those backends land) plus any virtual pads; ``Gamepads(virtual_only=True)`` sees only virtual pads.
+    """The connected pads. ``Gamepads()`` sees the operating system's pads (IOKit on macOS, evdev on Linux, XInput on
+    Windows) plus any virtual pads; ``Gamepads(virtual_only=True)`` sees only virtual pads.
     Free it with ``close()`` or a ``with`` block (or let it be collected). Usable from any thread: each call locks it."""
 
     def __init__(self, virtual_only=False):

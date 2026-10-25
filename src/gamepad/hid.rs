@@ -11,6 +11,7 @@
 //! control are in this module's tests. Other devices get a guess built from the usual meaning of the usages, marked
 //! as not known.
 
+pub(crate) use super::mapping::scale;
 use super::{
     kind_for_vendor, Half, Mapping, RawEvent, Source, Target, BK_PAD_AXIS_LEFTX, BK_PAD_AXIS_LEFTY, BK_PAD_AXIS_RIGHTX,
     BK_PAD_AXIS_RIGHTY, BK_PAD_AXIS_TRIGGERLEFT, BK_PAD_AXIS_TRIGGERRIGHT, BK_PAD_BUTTON_BACK, BK_PAD_BUTTON_DPAD_DOWN,
@@ -141,12 +142,6 @@ impl Layout {
             Ctl::Hat(i) => RawEvent::Hat(key, i, hat_bits(value, min, max)),
         })
     }
-}
-
-/// A value over `min..=max` as -1..1.
-pub(crate) fn scale(v: i64, min: i64, max: i64) -> f32 {
-    let t = (v.clamp(min, max) - min) as f64 / (max - min) as f64;
-    (2.0 * t - 1.0) as f32
 }
 
 /// A hat switch's value as `BK_PAD_HAT_*` bits. Eight positions run clockwise from up, four likewise; anything

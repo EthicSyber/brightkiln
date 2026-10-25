@@ -29,6 +29,26 @@
   Documented in the README, the Python reference and the C API guide; `python/gamepad_demo.py` shows the connected pads
   and their live state (`--virtual` adds a pad that plays by itself). The core's `Backend` is now `Send`, so
   `Gamepads` is too.
+- Gamepads, piece 4: the **Linux and Windows backends**, with **rumble** on both.
+  - **Linux (evdev)**: every `/dev/input/event*` node that has a gamepad or joystick button is a pad (keyboards, mice
+    and motion sensors are closed again at once); an inotify watch on the directory brings pads plugged in later, and
+    nodes udev grants access to only after creating them (without inotify, the directory is looked at every 2 s). No
+    thread: `update` reads what is waiting. Keys and absolute axes become raw controls in code order, each
+    `ABS_HATnX`/`Y` pair one hat; a pad opened mid-press, and one whose events the kernel dropped (`SYN_DROPPED`),
+    reports its whole state. Mappings are in event codes: Xbox pads as `xpad` (USB) and the HID driver (Bluetooth)
+    present them, other gamepads by the kernel's positional layout, joysticks by button order; none is checked on a
+    real pad yet, so all are marked not known. Rumble uploads one `FF_RUMBLE` effect per pad (needs write access to
+    the node, which desktop sessions grant for pads). No new dependency: the kernel's structures and requests are
+    declared in-house, and `scripts/check_evdev_decls.sh` checks them, and every constant, against `linux/input.h`.
+  - **Windows (XInput)**: the four XInput slots, loaded from `xinput1_4.dll` (else `xinput1_3.dll`,
+    `xinput9_1_0.dll`) at start, so nothing new is linked. XInput's fixed layout is the mapping (marked known); pads
+    have no name or USB ids from XInput, so they are named by slot, and the Guide button is not reported. Connected
+    slots are read every update (skipped when the packet number did not move), empty ones once a second. Rumble sets
+    the motors and `update` stops them when the time is up. `scripts/check_xinput_decls.sh` checks the declarations
+    against the MinGW-w64 headers.
+  - Both are tested on any platform against fakes: a fake `/dev/input` (request encodings and sizes, per-reader queues,
+    hang-ups, inotify, permissions, open files) and a fake XInput (four slots, calls per slot, the library let go),
+    with devices described as the kernel's drivers present them. Neither has run on real hardware yet.
 - Fixed a broken rustdoc link in `audio::mixer`.
 
 ## 0.21.0

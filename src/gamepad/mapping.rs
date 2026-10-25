@@ -152,6 +152,12 @@ impl Mapping {
     }
 }
 
+/// A raw value over `min..=max` as -1..1 (values outside are limited to the range).
+pub(crate) fn scale(v: i64, min: i64, max: i64) -> f32 {
+    let t = (v.clamp(min, max) - min) as f64 / (max - min) as f64;
+    (2.0 * t - 1.0) as f32
+}
+
 /// The kind of controller a USB vendor id suggests.
 pub fn kind_for_vendor(vendor: u16) -> u32 {
     match vendor {

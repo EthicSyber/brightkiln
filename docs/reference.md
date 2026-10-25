@@ -977,9 +977,12 @@ pads.close()
   to 0, with events, before its `REMOVED` event.
 - **Deadzones.** Sticks have a radial deadzone (`gamepad.DEFAULT_STICK_DEADZONE`, 0.15) and triggers a deadzone of
   `gamepad.DEFAULT_TRIGGER_DEADZONE` (0.05). What is outside is rescaled, so values still move smoothly from 0 to 1.
-- **The system's pads.** macOS has a backend (IOKit HID) so far; the Xbox Wireless Controller over Bluetooth is known,
-  other pads get a guessed layout (`PadInfo.known` is False). On other systems `Gamepads()` sees only virtual pads until
-  their backends land.
+- **The system's pads.** macOS reads them through IOKit HID (the Xbox Wireless Controller over Bluetooth is known),
+  Linux through evdev (`/dev/input/event*`; Xbox pads as their drivers present them, other gamepads by the kernel's
+  layout, none checked on a real pad yet), Windows through XInput (its fixed layout, so known; pads are named by
+  XInput slot, have no USB ids, and the Guide button is not reported). Pads not known get a guessed layout
+  (`PadInfo.known` is False). Pads plugged in later appear at an update (on Windows within a second); on Linux a pad
+  appears only if the session may read its device node, which desktop sessions normally grant.
 - **Errors** are `BrightkilnError`s with the library's message; buttons, axes and numbers that cannot be right raise
   `ValueError` or `TypeError` first. Asking for a pad that is not connected is not an error: its buttons are up and its
   axes 0, as for a pad at rest.
@@ -1047,7 +1050,10 @@ update.
 ### Gamepads.rumble(pad, low, high, ms)
 
 Run the low- and high-frequency motors at `low` and `high` (0 to 1) for `ms` milliseconds; a new call replaces the old
-one and `rumble(pad, 0, 0, 0)` stops. Returns `False` if the pad cannot rumble (on macOS, not yet).
+one and `rumble(pad, 0, 0, 0)` stops. Returns `False` if the pad cannot rumble: on macOS, not yet; on Linux, a pad
+without force feedback or whose device node is not writable. On Windows the motors are stopped by `update()` once the
+time is up, so keep calling it; on Linux the kernel stops them too (at most 65.5 s at a time; longer rumbles are
+played again by `update()`).
 
 ### Gamepads.dropped_events
 

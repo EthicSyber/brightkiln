@@ -12,7 +12,7 @@ if [ -d "$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/lib" ]; then
 else
   echo "skipped: rustup target add aarch64-apple-darwin"
 fi
-step "Windows build of the audio code (cross-check; skips if the target is not installed)"
+step "Windows build of the audio and gamepad code (cross-check; skips if the target is not installed)"
 if [ -d "$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-gnu/lib" ]; then
   cargo clippy --lib --tests --target x86_64-pc-windows-gnu --no-default-features --features audio -- -D warnings
 else
@@ -22,6 +22,8 @@ step "system API declarations vs the system headers (each skips without its head
 sh scripts/check_alsa_decls.sh
 sh scripts/check_wasapi_decls.sh
 sh scripts/check_iokit_decls.sh
+sh scripts/check_evdev_decls.sh
+sh scripts/check_xinput_decls.sh
 step "rust tests (headless)"; cargo test --no-default-features
 step "rust tests (with window feature)"; cargo test
 step "release build (with GPU support)"; cargo build --release --features gpu
