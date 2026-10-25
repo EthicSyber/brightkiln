@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.24.0
+
+- **Input actions**, piece 1: the core, from Rust (`actions` module). Named **button** and **axis** actions that a game
+  reads instead of raw input, each bound to any number of keys, mouse buttons, pad buttons, pad axes (whole or one
+  half), or pairs of keys or pad buttons acting as an axis. Feed it window events (`handle_event`) and pad events
+  (`handle_pad`), call `update` once a frame, then read `down`, `pressed`, `released` and `value`; this works the same
+  with the polling and callback loops and with both window kinds. Because it follows events, a tap between two frames
+  still reads as pressed and released. Buttons are down while any binding is active (a pad axis counts once pushed to
+  the action's threshold); an axis takes the binding pushed furthest and then its own deadzone; pad bindings apply to
+  every pad. Losing the focus releases keys and mouse buttons, and a pad that goes away releases its controls;
+  auto-repeats are ignored; binding and setting changes take effect at once without making edges. `vector` reads two
+  axes as a direction no longer than 1. Tested against a plain model on random sequences of input, updates and
+  binding changes, and end to end with virtual pads.
+
 ## 0.23.0
 
 - **Sprites and transforms**, piece 1: the software renderer, from Rust. `Surface::blit_ex` draws an image, or part of

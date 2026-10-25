@@ -42,6 +42,26 @@
 #define BK_MAX_POLY_POINTS (1 << 20)
 
 /**
+ * How far an axis must be pushed to count as down, unless set otherwise.
+ */
+#define BK_ACTION_DEFAULT_THRESHOLD 0.5
+
+/**
+ * The longest action name, in bytes.
+ */
+#define BK_ACTION_MAX_NAME 64
+
+/**
+ * The most bindings one action can have.
+ */
+#define BK_ACTION_MAX_BINDINGS 32
+
+/**
+ * The highest mouse button a binding can name (1 left, 2 middle, 3 right, 4 back, 5 forward).
+ */
+#define BK_ACTION_MAX_MOUSE_BUTTON 5
+
+/**
  * The longest time one frame may be shown: a million seconds.
  */
 #define BK_MAX_FRAME_TIME 1000000.0
