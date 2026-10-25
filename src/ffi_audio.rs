@@ -1,7 +1,7 @@
 //! C interface to the audio layer: buffers, decoding, WAV writing, synthesis, the mixer (voices, buses, the limiter,
 //! effects), the soundboard and sound output.
 //!
-//! **Handles.** `BkAudioBuffer`, `BkMixer`, `BkSoundboard` and `BkAudioOutput` are opaque handles. They are not addresses:
+//! **Handles.** `BkAudioBuffer`, `BkMixer`, `BkSoundboard`, `BkAudioOutput` and `BkAudioStream` are opaque handles. They are not addresses:
 //! each is a number the library looks up in its table of live handles, and numbers are never reused. So a handle that was
 //! freed, a handle of the wrong kind, or a made-up value is reported as `BK_ERR_HANDLE` instead of being dereferenced, and
 //! freeing twice is an error, not a crash. A null handle is `BK_ERR_NULL` (freeing null does nothing, like `free`).
@@ -27,6 +27,7 @@ use crate::audio::effects::{
 use crate::audio::mixer::{BusId, EffectTarget, Loop, Mixer, MixerEvent, PlayOptions, SoundId, VoiceId};
 use crate::audio::output::{AudioOutput, Shared};
 use crate::audio::soundboard::{Layout, PadMode, PadSpec, Soundboard};
+use crate::audio::stream::{StreamDecoder, StreamHandle, StreamOptions, StreamReading};
 use crate::audio::synth::{self, Adsr, NoiseKind, SweepCurve, Waveform};
 use crate::audio::wav::{self, WavFormat};
 use crate::audio::AudioBuffer;
@@ -128,6 +129,58 @@ pub struct BkSoundboard {
 #[allow(dead_code)]
 pub struct BkAudioOutput {
     _private: [u8; 0],
+}
+
+/// A stream: a sound file read a piece at a time instead of decoded whole. Until it is played it is a decoder
+/// (`bk_audio_stream_read`, `bk_audio_stream_seek`); `bk_mixer_play_stream` hands the decoder to a mixer voice, and from
+/// then on the handle reports how the reading is going (`bk_audio_stream_status`, `bk_audio_stream_pump`).
+#[allow(dead_code)]
+pub struct BkAudioStream {
+    _private: [u8; 0],
+}
+
+/// How a stream is read once it plays: by a reader thread the library starts, or by the program calling
+/// `bk_audio_stream_pump` (at least a few times per buffer's length).
+pub const BK_STREAM_READ_THREAD: i32 = 0;
+pub const BK_STREAM_READ_MANUAL: i32 = 1;
+
+/// What a `BkAudioStream` handle is now (`BkStreamStatus.state`).
+/// A decoder, not yet played.
+pub const BK_STREAM_DECODER: i32 = 0;
+/// Playing (or paused) in a mixer voice.
+pub const BK_STREAM_PLAYING: i32 = 1;
+/// The voice has ended (or playing it failed after the decoder was handed over); the handle only reports.
+pub const BK_STREAM_CLOSED: i32 = 2;
+
+/// How to stream. Fill it with `bk_stream_options_default` and change what you need.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkStreamOptions {
+    /// How much audio is read ahead, in seconds (0.05 to 30).
+    pub buffer_seconds: f64,
+    /// `BK_STREAM_READ_THREAD` or `BK_STREAM_READ_MANUAL`.
+    pub reading: i32,
+}
+
+/// How a stream is doing (see `bk_audio_stream_status`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BkStreamStatus {
+    /// `BK_STREAM_DECODER`, `BK_STREAM_PLAYING` or `BK_STREAM_CLOSED`.
+    pub state: i32,
+    /// 1 when the reading has reached the end (a decoder: nothing more to read; playing: until a seek or a loop).
+    pub finished: i32,
+    /// 1 when an error ended the stream early (`bk_audio_stream_error` says what).
+    pub has_error: i32,
+    /// Frames read ahead and waiting, and how many the stream's buffer holds (0 for a decoder).
+    pub buffered_frames: u64,
+    pub capacity_frames: u64,
+    /// Frames the voice had to wait for because nothing had been read yet (silence, with its place held).
+    pub underruns: u64,
+    /// The length in frames (a decoder: at the file's rate; playing: at the mixer's rate), or -1 if not known yet.
+    pub frames: i64,
+    /// A decoder: the next frame `bk_audio_stream_read` returns. Otherwise 0.
+    pub position: u64,
 }
 
 /// How to play a sound. Fill it with `bk_play_options_default` and change what you need.
@@ -280,12 +333,29 @@ struct BoardObj {
     problems: Vec<String>,
 }
 
+enum StreamState {
+    Decoder(Box<StreamDecoder>),
+    /// Handed to a mixer; `None` while `bk_mixer_play_stream` is making it ready.
+    Playing(Option<StreamHandle>),
+    /// Playing it failed after the decoder was taken: the message.
+    Failed(String),
+}
+
+struct StreamObj {
+    state: Mutex<StreamState>,
+    /// What the file had (rate, channels, frames, format), kept once the decoder is handed over.
+    info: Mutex<Option<StreamInfo>>,
+}
+
+type StreamInfo = (u32, u16, Option<u64>, &'static str);
+
 #[derive(Clone)]
 enum Obj {
     Buffer(Arc<Mutex<AudioBuffer>>),
     Mixer(Arc<MixerObj>),
     Board(Arc<BoardObj>),
     Output(Arc<Mutex<Option<AudioOutput>>>),
+    Stream(Arc<StreamObj>),
 }
 
 impl Obj {
@@ -295,6 +365,7 @@ impl Obj {
             Obj::Mixer(_) => "a mixer",
             Obj::Board(_) => "a soundboard",
             Obj::Output(_) => "an audio output",
+            Obj::Stream(_) => "an audio stream",
         }
     }
 }
@@ -384,6 +455,13 @@ fn mixer(h: *const BkMixer) -> Result<Arc<MixerObj>, i32> {
 fn board(h: *const BkSoundboard) -> Result<Arc<BoardObj>, i32> {
     match find(h as usize, "a soundboard")? {
         Obj::Board(b) => Ok(b),
+        _ => unreachable!(),
+    }
+}
+
+fn stream_obj(h: *const BkAudioStream) -> Result<Arc<StreamObj>, i32> {
+    match find(h as usize, "an audio stream")? {
+        Obj::Stream(s) => Ok(s),
         _ => unreachable!(),
     }
 }
@@ -2155,6 +2233,329 @@ pub unsafe extern "C" fn bk_soundboard_stop_all(b: *mut BkSoundboard) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn bk_soundboard_is_active(b: *const BkSoundboard, index: usize) -> i32 {
     run(|| bool_result(board(b)?.with(|b, m| b.is_active(m, index))))
+}
+
+// ------------------------------------------------------------------ streams
+
+fn new_stream(d: StreamDecoder, o: &mut *mut BkAudioStream) -> Result<i32, i32> {
+    let obj = StreamObj { state: Mutex::new(StreamState::Decoder(Box::new(d))), info: Mutex::new(None) };
+    *o = register(Obj::Stream(Arc::new(obj))) as *mut BkAudioStream;
+    Ok(BK_OK)
+}
+
+/// Opens a file for streaming (`path` is `len` bytes of UTF-8): WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3. Only the headers
+/// are read now. `BK_ERR_IO` if the file cannot be opened, `BK_ERR_DECODE` if it is not audio this library streams.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_open(
+    path: *const c_char,
+    len: usize,
+    out_stream: *mut *mut BkAudioStream,
+) -> i32 {
+    run(|| {
+        let o = out(out_stream, "the new stream")?;
+        let path = text(path, len, "the path")?;
+        let meta = std::fs::metadata(path).map_err(|e| fail(BK_ERR_IO, format!("could not open {path}: {e}")))?;
+        if !meta.is_file() {
+            return Err(fail(BK_ERR_IO, format!("{path} is not a file")));
+        }
+        new_stream(StreamDecoder::open(path).map_err(|e| fail(BK_ERR_DECODE, e))?, o)
+    })
+}
+
+/// Streams from file bytes in memory (they are copied; memory use is the file's size). `BK_ERR_DECODE` if they are not
+/// audio this library streams.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_open_memory(
+    data: *const u8,
+    len: usize,
+    out_stream: *mut *mut BkAudioStream,
+) -> i32 {
+    run(|| {
+        let o = out(out_stream, "the new stream")?;
+        if data.is_null() && len > 0 {
+            return Err(fail(BK_ERR_NULL, "the data pointer is null"));
+        }
+        let d = crate::bytes(data, len).ok_or_else(|| invalid("that length is too large"))?;
+        new_stream(StreamDecoder::from_bytes(d.to_vec()).map_err(|e| fail(BK_ERR_DECODE, e))?, o)
+    })
+}
+
+/// Frees a stream handle. A voice playing the stream goes on playing (with `BK_STREAM_READ_MANUAL` nothing reads it
+/// any more, so it soon waits in silence until stopped).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_free(s: *mut BkAudioStream) -> i32 {
+    run(|| Ok(release(s as usize, "an audio stream")))
+}
+
+/// The stream's sample rate, channel count and length in frames (-1 if the file does not say) as the file has them. Any
+/// pointer may be null. Works in every state: once played, it reports what the file had.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_info(
+    s: *const BkAudioStream,
+    sample_rate: *mut u32,
+    channels: *mut u16,
+    frames: *mut i64,
+) -> i32 {
+    run(|| {
+        let obj = stream_obj(s)?;
+        let st = lock(&obj.state);
+        let (r, c, f) = match &*st {
+            StreamState::Decoder(d) => (d.sample_rate(), d.channels(), d.frames()),
+            _ => {
+                let i = lock(&obj.info).ok_or_else(|| invalid("that stream has no information"))?;
+                (i.0, i.1, i.2)
+            }
+        };
+        if let Some(p) = sample_rate.as_mut() {
+            *p = r;
+        }
+        if let Some(p) = channels.as_mut() {
+            *p = c;
+        }
+        if let Some(p) = frames.as_mut() {
+            *p = f.map_or(-1, |f| f.min(i64::MAX as u64) as i64);
+        }
+        Ok(BK_OK)
+    })
+}
+
+/// The file's format (`wav`, `aiff`, `caf`, `flac`, `ogg` or `mp3`), copied to `buf` (at most `cap` bytes, not
+/// zero-terminated); its full length goes to `*len`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_format(
+    s: *const BkAudioStream,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    run(|| {
+        let n = out(len, "the length")?;
+        let obj = stream_obj(s)?;
+        let f = match &*lock(&obj.state) {
+            StreamState::Decoder(d) => d.format(),
+            _ => lock(&obj.info).map_or("", |i| i.3),
+        };
+        *n = copy_out(f, buf, cap);
+        Ok(BK_OK)
+    })
+}
+
+fn with_decoder<R>(s: *const BkAudioStream, f: impl FnOnce(&mut StreamDecoder) -> Result<R, i32>) -> Result<R, i32> {
+    let obj = stream_obj(s)?;
+    let mut st = lock(&obj.state);
+    match &mut *st {
+        StreamState::Decoder(d) => f(d),
+        _ => Err(invalid("that stream has been played: it can no longer be read or seeked as a decoder")),
+    }
+}
+
+/// Decodes up to `cap_frames` frames (interleaved, `channels` samples each) into `out_samples` and writes how many to
+/// `*frames_read`; 0 means the end. Only for a stream that has not been played. `BK_ERR_DECODE` if the file could not
+/// be read at all; damage later in the file ends the stream early instead (see `bk_audio_stream_error`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_read(
+    s: *mut BkAudioStream,
+    out_samples: *mut f32,
+    cap_frames: usize,
+    frames_read: *mut usize,
+) -> i32 {
+    run(|| {
+        let w = out(frames_read, "the count")?;
+        if out_samples.is_null() && cap_frames > 0 {
+            return Err(fail(BK_ERR_NULL, "the output array is null"));
+        }
+        with_decoder(s, |d| {
+            let ch = d.channels() as usize;
+            let fits = matches!(cap_frames.checked_mul(ch), Some(n) if n <= isize::MAX as usize / 4);
+            if !fits {
+                return Err(invalid("that many frames cannot be held in memory"));
+            }
+            let mut got = Vec::with_capacity(cap_frames.min(65536) * ch);
+            let n = d.read(&mut got, cap_frames).map_err(|e| fail(BK_ERR_DECODE, e))?;
+            if n > 0 {
+                std::ptr::copy_nonoverlapping(got.as_ptr(), out_samples, n * ch);
+            }
+            *w = n;
+            Ok(BK_OK)
+        })
+    })
+}
+
+/// Goes to frame `frame` (at the file's rate; past the end goes to the end): the next read gives that frame. Only for a
+/// stream that has not been played (a playing stream is moved with `bk_mixer_seek`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_seek(s: *mut BkAudioStream, frame: u64) -> i32 {
+    run(|| with_decoder(s, |d| d.seek(frame).map(|_| BK_OK).map_err(|e| fail(BK_ERR_DECODE, e))))
+}
+
+/// What ended the stream early, if anything (the file is damaged or cut short there, or reading it failed), copied to
+/// `buf` (at most `cap` bytes, not zero-terminated); its full length goes to `*len` (0: no error).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_error(
+    s: *const BkAudioStream,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    run(|| {
+        let n = out(len, "the length")?;
+        let obj = stream_obj(s)?;
+        let msg = match &*lock(&obj.state) {
+            StreamState::Decoder(d) => d.damage().map(str::to_string),
+            StreamState::Playing(Some(h)) => h.status().error,
+            StreamState::Playing(None) => None,
+            StreamState::Failed(e) => Some(e.clone()),
+        };
+        *n = copy_out(msg.as_deref().unwrap_or(""), buf, cap);
+        Ok(BK_OK)
+    })
+}
+
+/// How the stream is doing.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_status(s: *const BkAudioStream, status: *mut BkStreamStatus) -> i32 {
+    run(|| {
+        let st = out(status, "the status")?;
+        let obj = stream_obj(s)?;
+        let frames = |f: Option<u64>| f.map_or(-1, |f| f.min(i64::MAX as u64) as i64);
+        *st = match &*lock(&obj.state) {
+            StreamState::Decoder(d) => BkStreamStatus {
+                state: BK_STREAM_DECODER,
+                finished: d.is_finished() as i32,
+                has_error: d.damage().is_some() as i32,
+                frames: frames(d.frames()),
+                position: d.position(),
+                ..Default::default()
+            },
+            StreamState::Playing(Some(h)) => {
+                let s = h.status();
+                BkStreamStatus {
+                    state: if h.is_closed() { BK_STREAM_CLOSED } else { BK_STREAM_PLAYING },
+                    finished: s.finished as i32,
+                    has_error: s.error.is_some() as i32,
+                    buffered_frames: s.buffered_frames as u64,
+                    capacity_frames: s.capacity_frames as u64,
+                    underruns: s.underruns,
+                    frames: frames(s.frames),
+                    position: 0,
+                }
+            }
+            StreamState::Playing(None) => BkStreamStatus { state: BK_STREAM_PLAYING, frames: -1, ..Default::default() },
+            StreamState::Failed(_) => {
+                BkStreamStatus { state: BK_STREAM_CLOSED, finished: 1, has_error: 1, frames: -1, ..Default::default() }
+            }
+        };
+        Ok(BK_OK)
+    })
+}
+
+/// Reads and decodes until the stream's buffer is full (for `BK_STREAM_READ_MANUAL`; with a reader thread it is
+/// harmless). Returns 1 if there may be more to do later, 0 once everything has been read (until a seek on the voice
+/// asks for more) or the voice has ended. `BK_ERR_INVALID` for a stream that has not been played.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_pump(s: *mut BkAudioStream) -> i32 {
+    run(|| {
+        let obj = stream_obj(s)?;
+        // The handle is cloned so the reading happens without the handle's lock held.
+        let h = match &*lock(&obj.state) {
+            StreamState::Decoder(_) => return Err(invalid("that stream has not been played yet")),
+            StreamState::Playing(Some(h)) => h.clone(),
+            StreamState::Playing(None) | StreamState::Failed(_) => return Ok(0),
+        };
+        Ok((h.pump() && !h.is_closed()) as i32)
+    })
+}
+
+/// Fills `options` with the defaults: half a second read ahead, by a reader thread.
+#[no_mangle]
+pub unsafe extern "C" fn bk_stream_options_default(options: *mut BkStreamOptions) -> i32 {
+    run(|| {
+        let o = out(options, "the options")?;
+        let d = StreamOptions::default();
+        *o = BkStreamOptions { buffer_seconds: d.buffer_seconds, reading: BK_STREAM_READ_THREAD };
+        Ok(BK_OK)
+    })
+}
+
+/// Plays a stream in a mixer voice (`options` and `stream_options` may be null for the defaults) and writes the voice's
+/// id to `*voice`. The voice is like any other: stop, pause, volume, pan, pitch, effects, buses and `bk_mixer_seek`.
+///
+/// The start of the stream is read before this returns, without the mixer locked, so a mixer that is playing through an
+/// output is not interrupted. The stream must not have been played already. If the options are refused, the stream
+/// stays a decoder; once it has been handed over, a failure (every voice busy with something more important, say) leaves
+/// it `BK_STREAM_CLOSED` with the message in `bk_audio_stream_error`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_mixer_play_stream(
+    m: *mut BkMixer,
+    s: *mut BkAudioStream,
+    options: *const BkPlayOptions,
+    stream_options: *const BkStreamOptions,
+    voice: *mut u64,
+) -> i32 {
+    run(|| {
+        let o = out(voice, "the voice id")?;
+        let given = options.as_ref().copied();
+        let so = match stream_options.as_ref() {
+            None => StreamOptions::default(),
+            Some(g) => StreamOptions {
+                buffer_seconds: g.buffer_seconds,
+                reading: match g.reading {
+                    BK_STREAM_READ_THREAD => StreamReading::Thread,
+                    BK_STREAM_READ_MANUAL => StreamReading::Manual,
+                    r => return Err(invalid(format!("{r} is not a way of reading a stream"))),
+                },
+            },
+        };
+        let mx = mixer(m)?;
+        // a short lock: the rate and the options (their bus is looked up in the mixer)
+        let (rate, opts) = mx
+            .with(|m| -> Result<_, String> {
+                let opts = match &given {
+                    Some(g) => play_options_in(m, g)?,
+                    None => PlayOptions::default(),
+                };
+                Ok((m.sample_rate(), opts))
+            })
+            .map_err(invalid)?;
+        let obj = stream_obj(s)?;
+        let dec = {
+            let mut st = lock(&obj.state);
+            match &*st {
+                StreamState::Decoder(d) => Mixer::check_stream(rate, d, &opts, &so).map_err(invalid)?,
+                _ => return Err(invalid("that stream has been played already (open it again to play it again)")),
+            }
+            let info = match &*st {
+                StreamState::Decoder(d) => (d.sample_rate(), d.channels(), d.frames(), d.format()),
+                _ => unreachable!(),
+            };
+            *lock(&obj.info) = Some(info);
+            match std::mem::replace(&mut *st, StreamState::Playing(None)) {
+                StreamState::Decoder(d) => *d,
+                _ => unreachable!(),
+            }
+        };
+        // the slow part, with no lock held
+        let played = Mixer::prepare_stream(rate, dec, &opts, &so).and_then(|p| mx.with(|m| m.add_prepared_stream(p)));
+        let mut st = lock(&obj.state);
+        match played {
+            Ok((v, h)) => {
+                *st = StreamState::Playing(Some(h));
+                *o = v.to_raw();
+                Ok(BK_OK)
+            }
+            Err(e) => {
+                *st = StreamState::Failed(e.clone());
+                Err(invalid(e))
+            }
+        }
+    })
+}
+
+/// Moves a voice to frame `frame` of its sound (a stream reads again from there, and the voice waits until it has).
+/// Returns 1 if the voice was there, 0 if not; `BK_ERR_INVALID` for a frame past the end.
+#[no_mangle]
+pub unsafe extern "C" fn bk_mixer_seek(m: *mut BkMixer, voice: u64, frame: usize) -> i32 {
+    run(|| bool_result(mixer(m)?.with(|m| m.seek(VoiceId::from_raw(voice), frame)).map_err(invalid)?))
 }
 
 // ------------------------------------------------------------------ output

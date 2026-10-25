@@ -14,7 +14,8 @@
 //! were playing without a device.
 
 use super::buffer::AudioBuffer;
-use super::mixer::{Mixer, SoundId};
+use super::mixer::{Mixer, PlayOptions, SoundId, VoiceId};
+use super::stream::{StreamDecoder, StreamHandle, StreamOptions};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -182,6 +183,20 @@ impl AudioOutput {
     pub fn load(&self, sound: &AudioBuffer) -> Result<SoundId, String> {
         let prepared = Mixer::prepare_sound(self.sample_rate, sound)?;
         self.with_mixer(|mixer| mixer.add_prepared(prepared))
+    }
+
+    /// Plays a file as it is read (see [`stream`](super::stream)). The start of the stream is read and decoded
+    /// before the mixer is locked, so the sound already playing is not interrupted; then the voice is added. Returns the
+    /// voice (use it with [`with_mixer`](AudioOutput::with_mixer) to stop, pause, seek, fade and so on) and the stream's
+    /// handle.
+    pub fn play_stream(
+        &self,
+        stream: StreamDecoder,
+        options: &PlayOptions,
+        stream_options: &StreamOptions,
+    ) -> Result<(VoiceId, StreamHandle), String> {
+        let prepared = Mixer::prepare_stream(self.sample_rate, stream, options, stream_options)?;
+        self.with_mixer(|mixer| mixer.add_prepared_stream(prepared))
     }
 
     /// How the audio thread has been doing.

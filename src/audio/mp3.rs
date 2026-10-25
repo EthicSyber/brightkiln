@@ -17,6 +17,7 @@
 use super::buffer::{AudioBuffer, BK_AUDIO_MAX_SAMPLES};
 use super::mp3_tables::{BIG_VALUES, COUNT1_A, COUNT1_B, LINBITS};
 use super::mp3_window::SYNTH_WINDOW;
+use super::source::{Source, Window};
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
@@ -1176,6 +1177,290 @@ pub(crate) fn decode_with_stats(data: &[u8]) -> Result<(AudioBuffer, Stats), Str
     };
     let samples = samples[skip * nch..end * nch].to_vec();
     Ok((AudioBuffer::from_samples(first.sample_rate, nch as u16, samples)?, stats))
+}
+
+/// The farthest a frame header and the next one can reach: the longest frame (1441 bytes) and four more.
+const FRAME_REACH: usize = 2048;
+
+/// Reads an MP3 stream a frame at a time, from a file or from memory, giving exactly what [`decode_mp3`] gives.
+pub(crate) struct Mp3Stream<S: Source> {
+    win: Window<S>,
+    first: Header,
+    info: Option<InfoTag>,
+    /// Where the walk through the frames is, whether it is in step with the frames, and whether the next frame found is
+    /// the stream's first (which may be an information frame rather than audio).
+    pos: u64,
+    in_sync: bool,
+    first_frame: bool,
+    /// Where the walk starts for the first audio frame (after any information frame).
+    audio_start: u64,
+    /// The next audio frame's number, and where each audio frame found so far is (its offset, and the length of its
+    /// main data, which is what goes into the bit reservoir).
+    frame_no: u64,
+    index: Vec<(u64, u32)>,
+    dec: Decoder,
+    stats: Stats,
+    /// Decoded frames not given out yet: `pending` starts at decoded frame `pending_at`.
+    pending: Vec<f32>,
+    pending_at: u64,
+    ended: bool,
+}
+
+impl<S: Source> Mp3Stream<S> {
+    pub fn open(mut win: Window<S>) -> Result<Self, String> {
+        let len = win.len();
+        // ID3v2 tags in front (some files carry more than one, one right after the other)
+        let mut tag_end = 0u64;
+        loop {
+            let n = id3v2_len(win.get(tag_end, 10)?) as u64;
+            if n == 0 {
+                break;
+            }
+            tag_end = (tag_end + n).min(len);
+        }
+        let mut pos = tag_end;
+        let mut stream: Option<Header> = None;
+        let mut saw_other_layer = false;
+        while pos + 4 <= len {
+            let d = win.get(pos, FRAME_REACH)?;
+            if let Some(h) = trusted(d, 0, None, true) {
+                stream = Some(h);
+                break;
+            }
+            if let Some(h) = parse_header(d) {
+                saw_other_layer |= h.layer != 3;
+            }
+            pos += 1;
+        }
+        let first = stream.ok_or_else(|| {
+            if saw_other_layer {
+                "this MPEG audio file is Layer I or II, which is not supported (only Layer III, MP3)".to_string()
+            } else {
+                "no MP3 frames found".to_string()
+            }
+        })?;
+        let mut s = Mp3Stream {
+            win,
+            first,
+            info: None,
+            pos,
+            in_sync: true,
+            first_frame: true,
+            audio_start: pos,
+            frame_no: 0,
+            index: Vec::new(),
+            dec: Decoder::new(),
+            stats: Stats::default(),
+            pending: Vec::new(),
+            pending_at: 0,
+            ended: false,
+        };
+        // the first frame may be an information frame (Xing, Info, VBRI): read it now, so the trimming is known
+        if let Some((h, at)) = s.next_frame()? {
+            let frame = s.win.get(at, h.frame_len)?.to_vec();
+            if let Some(tag) = info_tag(&h, &frame) {
+                s.info = Some(tag);
+            } else {
+                s.pos = at; // it is audio: read it again as such
+            }
+        }
+        s.audio_start = s.pos;
+        Ok(s)
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.first.sample_rate
+    }
+
+    pub fn channels(&self) -> usize {
+        self.first.channels()
+    }
+
+    fn spf(&self) -> u64 {
+        self.first.samples_per_frame() as u64
+    }
+
+    /// Decoded frames cut from the start (the encoder's delay and the decoder's own), when the file says to cut.
+    fn skip(&self) -> u64 {
+        match &self.info {
+            Some(tag) if tag.delay > 0 || tag.padding > 0 => (tag.delay + 529) as u64,
+            _ => 0,
+        }
+    }
+
+    /// How many decoded frames may be given out when `count` audio frames have been decoded (all of them, at the end).
+    fn limit(&self, count: u64, at_end: bool) -> u64 {
+        let total = count * self.spf();
+        match &self.info {
+            Some(tag) if tag.delay > 0 || tag.padding > 0 => {
+                let frames = tag.frames.map_or(count, |f| (f as u64).min(count));
+                let end = (frames * self.spf()).saturating_sub(tag.padding as u64).saturating_add(529).min(total);
+                let start = (self.skip()).min(total);
+                if at_end {
+                    end.max(start)
+                } else {
+                    end
+                }
+            }
+            _ => total,
+        }
+    }
+
+    /// The length when the file says it (an information frame with the frame count and the encoder's padding).
+    pub fn total(&self) -> Option<u64> {
+        let tag = self.info.as_ref()?;
+        let frames = tag.frames? as u64;
+        let all = frames * self.spf();
+        let skip = if tag.delay > 0 || tag.padding > 0 { self.skip() } else { 0 };
+        let end = if tag.delay > 0 || tag.padding > 0 {
+            all.saturating_sub(tag.padding as u64).saturating_add(529).min(all)
+        } else {
+            all
+        };
+        Some(end.saturating_sub(skip.min(all)))
+    }
+
+    /// The next frame the walk finds: its header and where it is. The walk moves past it.
+    fn next_frame(&mut self) -> Result<Option<(Header, u64)>, String> {
+        let len = self.win.len();
+        while self.pos + 4 <= len {
+            let look = !self.in_sync;
+            let d = self.win.get(self.pos, FRAME_REACH)?;
+            match trusted(d, 0, Some(&self.first), look) {
+                Some(h) => {
+                    self.in_sync = true;
+                    let at = self.pos;
+                    self.pos += h.frame_len as u64;
+                    if self.first_frame {
+                        self.first_frame = false;
+                    }
+                    return Ok(Some((h, at)));
+                }
+                None => {
+                    self.in_sync = false;
+                    self.pos += 1;
+                    self.stats.skipped_bytes += 1;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn main_len(h: &Header) -> u32 {
+        let main_at = 4 + if h.crc { 2 } else { 0 } + h.side_info_len();
+        h.frame_len.saturating_sub(main_at) as u32
+    }
+
+    /// Decodes the next audio frame into `pending`. Ok(false) at the end.
+    fn decode_next(&mut self, keep: bool) -> Result<bool, String> {
+        let Some((h, at)) = self.next_frame()? else { return Ok(false) };
+        if self.frame_no == self.index.len() as u64 {
+            self.index.push((at, Self::main_len(&h)));
+        }
+        let frame = self.win.get(at, h.frame_len)?.to_vec();
+        self.stats.frames += 1;
+        self.frame_no += 1;
+        if keep {
+            self.dec.frame(&h, &frame, &mut self.pending, &mut self.stats);
+        } else {
+            let mut scratch = Vec::new();
+            self.dec.frame(&h, &frame, &mut scratch, &mut self.stats);
+        }
+        Ok(true)
+    }
+
+    /// Appends the next frames to `out`. Ok(false) at the end.
+    pub fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+        let nch = self.channels();
+        loop {
+            if self.ended {
+                return Ok(false);
+            }
+            let more = self.decode_next(true)?;
+            if !more {
+                self.ended = true;
+                if self.frame_no == 0 {
+                    return Err("the MP3 file holds no audio".to_string());
+                }
+            }
+            let limit = self.limit(self.frame_no, !more);
+            let skip = self.skip();
+            let held = (self.pending.len() / nch) as u64;
+            // drop what comes before the start, give out what is known to be before the end
+            let from = skip.max(self.pending_at);
+            let to = limit.min(self.pending_at + held);
+            let given = if to > from {
+                let a = (from - self.pending_at) as usize * nch;
+                let b = (to - self.pending_at) as usize * nch;
+                out.extend_from_slice(&self.pending[a..b]);
+                true
+            } else {
+                false
+            };
+            let drop_to = to.max(from.min(self.pending_at + held)).max(self.pending_at);
+            let drop = ((drop_to - self.pending_at) as usize * nch).min(self.pending.len());
+            self.pending.drain(..drop);
+            self.pending_at += (drop / nch) as u64;
+            if given || !more {
+                return Ok(given || !self.ended);
+            }
+        }
+    }
+
+    /// Goes to output frame `target` (or the end). Returns the output frame it really went to (at or before `target`;
+    /// the caller skips the rest).
+    pub fn seek(&mut self, target: u64) -> Result<u64, String> {
+        let spf = self.spf();
+        let skip = self.skip();
+        let decoded = target + skip;
+        let f = decoded / spf;
+        // find the frame, walking on from the last one indexed if need be
+        if (self.index.len() as u64) <= f {
+            self.in_sync = true;
+            match self.index.last() {
+                Some(&(at, _)) => {
+                    self.pos = at;
+                    self.next_frame()?; // the last frame indexed: the walk carries on after it
+                }
+                None => self.pos = self.audio_start,
+            }
+            while (self.index.len() as u64) <= f {
+                let Some((h, at)) = self.next_frame()? else { break };
+                self.index.push((at, Self::main_len(&h)));
+            }
+        }
+        self.dec = Decoder::new();
+        self.pending.clear();
+        self.ended = false;
+        self.first_frame = false;
+        self.in_sync = true;
+        if (self.index.len() as u64) <= f {
+            // past the end: everything has been walked
+            self.pos = self.win.len();
+            self.frame_no = self.index.len() as u64;
+            self.pending_at = self.frame_no * spf;
+            self.ended = true;
+            let end = self.limit(self.frame_no, true);
+            return Ok(end.saturating_sub(skip));
+        }
+        // start a few frames early, so the bit reservoir, the overlap and the filter bank are what they would be
+        let prime_from = f.saturating_sub(3);
+        let mut b = prime_from;
+        let mut bytes = 0u64;
+        while b > 0 && bytes < 600 {
+            b -= 1;
+            bytes += self.index[b as usize].1 as u64;
+        }
+        self.pos = self.index[b as usize].0;
+        self.frame_no = b;
+        while self.frame_no < f {
+            if !self.decode_next(false)? {
+                break;
+            }
+        }
+        self.pending_at = self.frame_no * spf;
+        Ok((self.pending_at.max(skip)) - skip)
+    }
 }
 
 #[cfg(test)]

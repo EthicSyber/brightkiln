@@ -2,30 +2,34 @@
 //! A-law.
 
 use super::buffer::{AudioBuffer, BK_AUDIO_MAX_SAMPLES};
-use super::wav::{alaw_to_i16, mulaw_to_i16};
+use super::pcm::{convert, Codec, Layout, PcmKind};
+use super::source::{SliceSource, Source, Window};
 
 /// Is this a CAF file?
 pub fn is_caf(data: &[u8]) -> bool {
     data.len() >= 8 && &data[0..4] == b"caff"
 }
 
-/// Read a CAF file.
-pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
-    if !is_caf(data) {
+/// Where a CAF file's sound is and how it is coded.
+pub(crate) fn layout<S: Source>(w: &mut Window<S>) -> Result<Layout, String> {
+    let len = w.len();
+    let head = w.get(0, 8)?.to_vec();
+    if !is_caf(&head) {
         return Err("not a CAF file".to_string());
     }
-    let mut desc: Option<(f64, [u8; 4], u32, u32)> = None; // rate, format, flags, channels... (bits kept below)
+    let mut desc: Option<(f64, [u8; 4], u32)> = None; // rate, format, flags
     let (mut bits, mut channels, mut bytes_per_packet) = (0usize, 0usize, 0usize);
-    let mut payload: Option<&[u8]> = None;
-    let mut pos = 8;
-    while pos + 12 <= data.len() {
-        let kind = &data[pos..pos + 4];
-        let size = i64::from_be_bytes(data[pos + 4..pos + 12].try_into().unwrap());
+    let mut payload: Option<(u64, u64)> = None;
+    let mut pos: u64 = 8;
+    while pos + 12 <= len {
+        let h = w.get(pos, 12)?.to_vec();
+        let kind = &h[0..4];
+        let size = i64::from_be_bytes(h[4..12].try_into().unwrap());
         let body = pos + 12;
         // a data chunk may have size -1, meaning "to the end of the file"
-        let end = if size < 0 { data.len() } else { body.saturating_add(size as usize).min(data.len()) };
-        let chunk = &data[body..end];
+        let end = if size < 0 { len } else { body.saturating_add(size as u64).min(len) };
         if kind == b"desc" {
+            let chunk = w.get(body, (end - body).min(32) as usize)?.to_vec();
             if chunk.len() < 32 {
                 return Err("the CAF description chunk is too short".to_string());
             }
@@ -35,17 +39,18 @@ pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
             bytes_per_packet = u32::from_be_bytes(chunk[16..20].try_into().unwrap()) as usize;
             channels = u32::from_be_bytes(chunk[24..28].try_into().unwrap()) as usize;
             bits = u32::from_be_bytes(chunk[28..32].try_into().unwrap()) as usize;
-            desc = Some((rate, format, flags, 0));
+            desc = Some((rate, format, flags));
         } else if kind == b"data" {
-            payload = Some(chunk.get(4..).unwrap_or(&[])); // the first four bytes are an edit count
+            // the first four bytes are an edit count
+            payload = Some(if body + 4 <= end { (body + 4, end - body - 4) } else { (end, 0) });
         }
         if size < 0 {
             break;
         }
-        pos = body.saturating_add(size as usize);
+        pos = body.saturating_add(size as u64);
     }
-    let (rate, format, flags, _) = desc.ok_or("the CAF file has no description chunk")?;
-    let payload = payload.ok_or("the CAF file has no sound data")?;
+    let (rate, format, flags) = desc.ok_or("the CAF file has no description chunk")?;
+    let (offset, data_len) = payload.ok_or("the CAF file has no sound data")?;
     if !rate.is_finite() || rate < 1.0 || rate > u32::MAX as f64 {
         return Err(format!("the CAF file has an impossible sample rate ({rate})"));
     }
@@ -53,8 +58,9 @@ pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
         return Err("the CAF file has no channels".to_string());
     }
     let (is_float, little) = (flags & 1 != 0, flags & 2 != 0);
-    let per = match &format {
-        b"ulaw" | b"alaw" => 1,
+    let kind = match &format {
+        b"ulaw" => PcmKind::Mulaw,
+        b"alaw" => PcmKind::Alaw,
         b"lpcm" => {
             let per = bits.div_ceil(8);
             let valid = if is_float { bits == 32 || bits == 64 } else { (1..=32).contains(&bits) };
@@ -67,7 +73,12 @@ pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
             if bytes_per_packet != 0 && bytes_per_packet != per * channels {
                 return Err(format!("unsupported CAF format (packets of {bytes_per_packet} bytes for {channels} channels of {bits} bits)"));
             }
-            per
+            match (is_float, little) {
+                (true, true) => PcmKind::FloatLittle(per),
+                (true, false) => PcmKind::FloatBig(per),
+                (false, true) => PcmKind::IntLittle(per),
+                (false, false) => PcmKind::IntBig(per),
+            }
         }
         other => {
             return Err(format!(
@@ -76,55 +87,27 @@ pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
             ))
         }
     };
-    let frames = payload.len() / (per * channels);
+    Ok(Layout {
+        sample_rate: rate.round() as u32,
+        channels,
+        codec: Codec::Pcm(kind),
+        offset,
+        len: data_len,
+        frames: None,
+    })
+}
+
+/// Read a CAF file.
+pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
+    let layout = layout(&mut Window::new(SliceSource(data)))?;
+    let Codec::Pcm(kind) = layout.codec else { unreachable!("CAF is read as PCM only") };
+    let payload = &data[layout.offset as usize..(layout.offset + layout.len) as usize];
+    let frames = layout.pcm_frames().unwrap_or(0) as usize;
     let samples =
-        frames.checked_mul(channels).filter(|n| *n <= BK_AUDIO_MAX_SAMPLES).ok_or("that is too much audio")?;
-    let b = &payload[..samples * per];
-    let out: Vec<f32> = match &format {
-        b"ulaw" => b.iter().map(|&v| mulaw_to_i16(v) as f32 / 32768.0).collect(),
-        b"alaw" => b.iter().map(|&v| alaw_to_i16(v) as f32 / 32768.0).collect(),
-        _ if is_float => b
-            .chunks_exact(per)
-            .map(|v| {
-                let mut x = [0u8; 8];
-                x[..per].copy_from_slice(v);
-                if little {
-                    if per == 4 {
-                        f32::from_le_bytes([x[0], x[1], x[2], x[3]])
-                    } else {
-                        f64::from_le_bytes(x) as f32
-                    }
-                } else if per == 4 {
-                    f32::from_be_bytes([x[0], x[1], x[2], x[3]])
-                } else {
-                    f64::from_be_bytes(x) as f32
-                }
-            })
-            .collect(),
-        _ => {
-            let scale = 1.0 / (1u64 << (8 * per - 1)) as f64;
-            let sign_bit = 1i64 << (8 * per - 1);
-            b.chunks_exact(per)
-                .map(|v| {
-                    let mut x: i64 = 0;
-                    if little {
-                        for &byte in v.iter().rev() {
-                            x = (x << 8) | byte as i64;
-                        }
-                    } else {
-                        for &byte in v {
-                            x = (x << 8) | byte as i64;
-                        }
-                    }
-                    if x & sign_bit != 0 {
-                        x -= sign_bit << 1;
-                    }
-                    (x as f64 * scale) as f32
-                })
-                .collect()
-        }
-    };
-    AudioBuffer::from_samples(rate.round() as u32, channels as u16, out)
+        frames.checked_mul(layout.channels).filter(|n| *n <= BK_AUDIO_MAX_SAMPLES).ok_or("that is too much audio")?;
+    let mut out = Vec::with_capacity(samples);
+    convert(kind, &payload[..samples * kind.bytes()], &mut out);
+    AudioBuffer::from_samples(layout.sample_rate, layout.channels as u16, out)
 }
 
 #[cfg(test)]

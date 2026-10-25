@@ -5,6 +5,9 @@
 //! [`read_stream`] reads the first logical stream in a file and returns its packets. Chained files (several streams one
 //! after another) are read up to the end of the first.
 
+use super::source::{SliceSource, Source, Window};
+use std::collections::VecDeque;
+
 /// Does this look like an Ogg file?
 pub fn is_ogg(data: &[u8]) -> bool {
     data.len() >= 4 && &data[0..4] == b"OggS"
@@ -62,92 +65,215 @@ pub fn read_stream(data: &[u8]) -> Result<Stream, String> {
     if !is_ogg(data) {
         return Err("not an Ogg file".to_string());
     }
-    let mut pos = 0;
-    let mut serial: Option<u32> = None;
-    let mut packets: Vec<Packet> = Vec::new();
-    let mut current: Vec<u8> = Vec::new();
-    let mut in_packet = false;
-    let mut discard = false; // skipping the tail of a packet whose start we never saw
-    let (mut complete, mut damaged) = (false, false);
-    while pos + 27 <= data.len() {
-        if &data[pos..pos + 4] != b"OggS" || data[pos + 4] != 0 {
-            damaged = true;
-            break;
+    let mut r = PacketReader::new(Window::new(SliceSource(data)), 0);
+    let mut packets = Vec::new();
+    while let Some(p) = r.next_packet()? {
+        packets.push(p);
+    }
+    let serial = r.serial.ok_or("the Ogg file holds no complete page")?;
+    Ok(Stream { serial, packets, complete: r.complete, damaged: r.damaged })
+}
+
+/// The biggest page: a 27-byte header, 255 lacing values and 255 segments of 255 bytes.
+pub(crate) const MAX_PAGE: usize = 27 + 255 + 255 * 255;
+
+/// A page's header facts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PageInfo {
+    pub offset: u64,
+    pub end: u64,
+    pub granule: i64,
+    pub serial: u32,
+}
+
+/// The page at the start of `d` if there is a whole one there that passes its checksum.
+pub(crate) fn parse_page(d: &[u8], offset: u64) -> Option<PageInfo> {
+    if d.len() < 27 || &d[0..4] != b"OggS" || d[4] != 0 {
+        return None;
+    }
+    let segments = d[26] as usize;
+    let header_end = 27 + segments;
+    let lacing = d.get(27..header_end)?;
+    let end = header_end + lacing.iter().map(|&l| l as usize).sum::<usize>();
+    let page = d.get(..end)?;
+    let stored = u32::from_le_bytes(d[22..26].try_into().unwrap());
+    if page_crc(page) != stored {
+        return None;
+    }
+    Some(PageInfo {
+        offset,
+        end: offset + end as u64,
+        granule: i64::from_le_bytes(d[6..14].try_into().unwrap()),
+        serial: u32::from_le_bytes(d[14..18].try_into().unwrap()),
+    })
+}
+
+/// Reads the packets of the first logical stream a page at a time (what [`read_stream`] does, without holding the
+/// file). It can also start at any page of a stream it has seen the start of (to seek).
+pub(crate) struct PacketReader<S: Source> {
+    pub win: Window<S>,
+    pos: u64,
+    pub serial: Option<u32>,
+    current: Vec<u8>,
+    in_packet: bool,
+    discard: bool,
+    pub complete: bool,
+    pub damaged: bool,
+    stopped: bool,
+    ready: VecDeque<Packet>,
+}
+
+impl<S: Source> PacketReader<S> {
+    pub fn new(win: Window<S>, pos: u64) -> Self {
+        PacketReader {
+            win,
+            pos,
+            serial: None,
+            current: Vec::new(),
+            in_packet: false,
+            discard: false,
+            complete: false,
+            damaged: false,
+            stopped: false,
+            ready: VecDeque::new(),
         }
-        let flags = data[pos + 5];
-        let granule = i64::from_le_bytes(data[pos + 6..pos + 14].try_into().unwrap());
-        let page_serial = u32::from_le_bytes(data[pos + 14..pos + 18].try_into().unwrap());
-        let segments = data[pos + 26] as usize;
-        let header_end = pos + 27 + segments;
-        if header_end > data.len() {
-            damaged = true;
-            break;
+    }
+
+    /// Where the next page is read from.
+    pub fn position(&self) -> u64 {
+        self.pos
+    }
+
+    /// Carries on from the page at `pos` (a page of this stream), as if the pages before it had never been seen.
+    pub fn restart_at(&mut self, pos: u64) {
+        self.pos = pos;
+        self.current.clear();
+        self.in_packet = false;
+        self.discard = false;
+        self.complete = false;
+        self.damaged = false;
+        self.stopped = false;
+        self.ready.clear();
+    }
+
+    /// Reads one more page. False once reading has stopped (the end, the last page, or damage).
+    fn read_page(&mut self) -> Result<bool, String> {
+        if self.stopped {
+            return Ok(false);
         }
-        let lacing = &data[pos + 27..header_end];
+        let len = self.win.len();
+        if self.pos + 27 > len {
+            self.stop();
+            return Ok(false);
+        }
+        let pos = self.pos;
+        let d = self.win.get(pos, MAX_PAGE)?;
+        if &d[0..4] != b"OggS" || d[4] != 0 {
+            self.damaged = true;
+            self.stop();
+            return Ok(false);
+        }
+        let flags = d[5];
+        let granule = i64::from_le_bytes(d[6..14].try_into().unwrap());
+        let page_serial = u32::from_le_bytes(d[14..18].try_into().unwrap());
+        let segments = d[26] as usize;
+        let header_end = 27 + segments;
+        if header_end > d.len() {
+            self.damaged = true;
+            self.stop();
+            return Ok(false);
+        }
+        let lacing = d[27..header_end].to_vec();
         let end = header_end + lacing.iter().map(|&l| l as usize).sum::<usize>();
-        if end > data.len() {
-            damaged = true;
-            break;
+        if end > d.len() {
+            self.damaged = true;
+            self.stop();
+            return Ok(false);
         }
-        let stored = u32::from_le_bytes(data[pos + 22..pos + 26].try_into().unwrap());
-        if page_crc(&data[pos..end]) != stored {
-            damaged = true;
-            break;
+        let stored = u32::from_le_bytes(d[22..26].try_into().unwrap());
+        if page_crc(&d[..end]) != stored {
+            self.damaged = true;
+            self.stop();
+            return Ok(false);
         }
-        match serial {
+        match self.serial {
             None => {
                 if flags & 2 == 0 {
                     return Err("the Ogg file does not start with a stream-start page".to_string());
                 }
-                serial = Some(page_serial);
+                self.serial = Some(page_serial);
             }
             Some(s) if s != page_serial => {
-                pos = end; // another stream, multiplexed or chained: not ours
-                continue;
+                self.pos = pos + end as u64; // another stream, multiplexed or chained: not ours
+                return Ok(true);
             }
             _ => {}
         }
+        let body = d[header_end..end].to_vec();
         if flags & 1 != 0 {
-            if !in_packet {
-                discard = true; // this page continues a packet that began on a page we do not have
+            if !self.in_packet {
+                self.discard = true; // this page continues a packet that began on a page we do not have
             }
-        } else if in_packet {
-            current.clear(); // the previous packet was left unfinished
-            in_packet = false;
+        } else if self.in_packet {
+            self.current.clear(); // the previous packet was left unfinished
+            self.in_packet = false;
         }
-        let mut offset = header_end;
+        let mut offset = 0;
         let mut last_ended = None;
-        for &len in lacing {
-            let len = len as usize;
-            if !discard {
-                current.extend_from_slice(&data[offset..offset + len]);
-                in_packet = true;
+        for &l in &lacing {
+            let l = l as usize;
+            if !self.discard {
+                self.current.extend_from_slice(&body[offset..offset + l]);
+                self.in_packet = true;
             }
-            offset += len;
-            if len < 255 {
-                if discard {
-                    discard = false;
+            offset += l;
+            if l < 255 {
+                if self.discard {
+                    self.discard = false;
                 } else {
-                    packets.push(Packet { data: std::mem::take(&mut current), granule: None });
-                    last_ended = Some(packets.len() - 1);
+                    self.ready.push_back(Packet { data: std::mem::take(&mut self.current), granule: None });
+                    last_ended = Some(self.ready.len() - 1);
                 }
-                in_packet = false;
+                self.in_packet = false;
             }
         }
         if let (Some(i), true) = (last_ended, granule != -1) {
-            packets[i].granule = Some(granule);
+            self.ready[i].granule = Some(granule);
         }
-        pos = end;
+        self.pos = pos + end as u64;
         if flags & 4 != 0 {
-            complete = true;
-            break;
+            self.complete = true;
+            self.stopped = true;
         }
+        Ok(true)
     }
-    if !complete && pos < data.len() {
-        damaged = true; // bytes left over that are not a whole page: the file was cut off
+
+    fn stop(&mut self) {
+        if !self.complete && self.pos < self.win.len() {
+            self.damaged = true; // bytes left over that are not a whole page: the file was cut off
+        }
+        self.stopped = true;
     }
-    let serial = serial.ok_or("the Ogg file holds no complete page")?;
-    Ok(Stream { serial, packets, complete, damaged })
+
+    /// The next packet, or None when there are no more.
+    pub fn next_packet(&mut self) -> Result<Option<Packet>, String> {
+        while self.ready.is_empty() {
+            if !self.read_page()? {
+                return Ok(None);
+            }
+        }
+        Ok(self.ready.pop_front())
+    }
+
+    /// Whether there is another packet after the ones taken so far.
+    pub fn has_more(&mut self) -> Result<bool, String> {
+        while self.ready.is_empty() {
+            if !self.read_page()? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 #[cfg(test)]

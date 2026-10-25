@@ -2,7 +2,8 @@
 //! A-law, and the little-endian PCM variant (`sowt`).
 
 use super::buffer::{AudioBuffer, BK_AUDIO_MAX_SAMPLES};
-use super::wav::{alaw_to_i16, mulaw_to_i16};
+use super::pcm::{convert, Codec, Layout, PcmKind};
+use super::source::{SliceSource, Source, Window};
 
 /// Is this an AIFF or AIFF-C file?
 pub fn is_aiff(data: &[u8]) -> bool {
@@ -41,30 +42,33 @@ enum Kind {
     Alaw,
 }
 
-/// Read an AIFF or AIFF-C file.
-pub fn decode_aiff(data: &[u8]) -> Result<AudioBuffer, String> {
-    if !is_aiff(data) {
+/// Where an AIFF file's sound is and how it is coded.
+pub(crate) fn layout<S: Source>(w: &mut Window<S>) -> Result<Layout, String> {
+    let len = w.len();
+    let head = w.get(0, 12)?.to_vec();
+    if !is_aiff(&head) {
         return Err("not an AIFF file".to_string());
     }
-    let is_c = &data[8..12] == b"AIFC";
+    let is_c = &head[8..12] == b"AIFC";
     let (mut channels, mut frames_declared, mut bits, mut rate) = (0usize, 0usize, 0usize, 0.0f64);
     let mut kind = Kind::PcmBig;
     let mut have_comm = false;
-    let mut sound: Option<&[u8]> = None;
-    let mut pos = 12;
-    while pos + 8 <= data.len() {
-        let id = &data[pos..pos + 4];
-        let size = be32(data, pos + 4).unwrap_or(0) as usize;
+    let mut sound: Option<(u64, u64)> = None;
+    let mut pos: u64 = 12;
+    while pos + 8 <= len {
+        let h = w.get(pos, 8)?.to_vec();
+        let id = &h[0..4];
+        let size = be32(&h, 4).unwrap_or(0) as u64;
         let body = pos + 8;
-        let body_end = body.saturating_add(size).min(data.len());
-        let chunk = &data[body..body_end];
+        let body_end = body.saturating_add(size).min(len);
         if id == b"COMM" {
+            let chunk = w.get(body, (body_end - body).min(64) as usize)?.to_vec();
             if chunk.len() < 18 {
                 return Err("the AIFF format chunk is too short".to_string());
             }
-            channels = be16(chunk, 0).unwrap_or(0) as usize;
-            frames_declared = be32(chunk, 2).unwrap_or(0) as usize;
-            bits = be16(chunk, 6).unwrap_or(0) as usize;
+            channels = be16(&chunk, 0).unwrap_or(0) as usize;
+            frames_declared = be32(&chunk, 2).unwrap_or(0) as usize;
+            bits = be16(&chunk, 6).unwrap_or(0) as usize;
             rate = extended_to_f64(&chunk[8..18]);
             kind = Kind::PcmBig;
             if is_c {
@@ -85,18 +89,19 @@ pub fn decode_aiff(data: &[u8]) -> Result<AudioBuffer, String> {
             }
             have_comm = true;
         } else if id == b"SSND" {
-            if chunk.len() < 8 {
+            if body_end - body < 8 {
                 return Err("the AIFF sound chunk is too short".to_string());
             }
-            let offset = be32(chunk, 0).unwrap_or(0) as usize;
-            sound = Some(chunk.get(8usize.saturating_add(offset)..).unwrap_or(&[]));
+            let offset = be32(w.get(body, 4)?, 0).unwrap_or(0) as u64;
+            let start = body + 8 + offset;
+            sound = Some(if start <= body_end { (start, body_end - start) } else { (body_end, 0) });
         }
         pos = body.saturating_add(size).saturating_add(size & 1);
     }
     if !have_comm {
         return Err("the AIFF file has no format chunk".to_string());
     }
-    let sound = sound.ok_or("the AIFF file has no sound data")?;
+    let (offset, sound_len) = sound.ok_or("the AIFF file has no sound data")?;
     if !rate.is_finite() || rate < 1.0 || rate > u32::MAX as f64 {
         return Err(format!("the AIFF file has an impossible sample rate ({rate})"));
     }
@@ -115,43 +120,34 @@ pub fn decode_aiff(data: &[u8]) -> Result<AudioBuffer, String> {
     if channels == 0 || !valid || per == 0 {
         return Err(format!("unsupported AIFF format ({channels} channels, {bits} bits)"));
     }
-    let frames = frames_declared.min(sound.len() / (per * channels));
-    let samples =
-        frames.checked_mul(channels).filter(|n| *n <= BK_AUDIO_MAX_SAMPLES).ok_or("that is too much audio")?;
-    let b = &sound[..samples * per];
-    let out: Vec<f32> = match kind {
-        Kind::Mulaw => b.iter().map(|&v| mulaw_to_i16(v) as f32 / 32768.0).collect(),
-        Kind::Alaw => b.iter().map(|&v| alaw_to_i16(v) as f32 / 32768.0).collect(),
-        Kind::Float if per == 4 => b.chunks_exact(4).map(|v| f32::from_be_bytes([v[0], v[1], v[2], v[3]])).collect(),
-        Kind::Float => b
-            .chunks_exact(8)
-            .map(|v| f64::from_be_bytes([v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]]) as f32)
-            .collect(),
-        Kind::PcmBig | Kind::PcmLittle => {
-            // an integer of `bits` bits, stored left-aligned in `per` bytes: the top bit of the top byte is the sign
-            let scale = 1.0 / (1u64 << (8 * per - 1)) as f64;
-            b.chunks_exact(per)
-                .map(|v| {
-                    let mut x: i64 = 0;
-                    if kind == Kind::PcmBig {
-                        for &byte in v {
-                            x = (x << 8) | byte as i64;
-                        }
-                    } else {
-                        for &byte in v.iter().rev() {
-                            x = (x << 8) | byte as i64;
-                        }
-                    }
-                    let sign_bit = 1i64 << (8 * per - 1);
-                    if x & sign_bit != 0 {
-                        x -= sign_bit << 1;
-                    }
-                    (x as f64 * scale) as f32
-                })
-                .collect()
-        }
+    let pcm = match kind {
+        Kind::Mulaw => PcmKind::Mulaw,
+        Kind::Alaw => PcmKind::Alaw,
+        Kind::Float => PcmKind::FloatBig(per),
+        Kind::PcmBig => PcmKind::IntBig(per),
+        Kind::PcmLittle => PcmKind::IntLittle(per),
     };
-    AudioBuffer::from_samples(rate, channels as u16, out)
+    Ok(Layout {
+        sample_rate: rate,
+        channels,
+        codec: Codec::Pcm(pcm),
+        offset,
+        len: sound_len,
+        frames: Some(frames_declared as u64),
+    })
+}
+
+/// Read an AIFF or AIFF-C file.
+pub fn decode_aiff(data: &[u8]) -> Result<AudioBuffer, String> {
+    let layout = layout(&mut Window::new(SliceSource(data)))?;
+    let Codec::Pcm(kind) = layout.codec else { unreachable!("AIFF is always PCM") };
+    let sound = &data[layout.offset as usize..(layout.offset + layout.len) as usize];
+    let frames = layout.pcm_frames().unwrap_or(0) as usize;
+    let samples =
+        frames.checked_mul(layout.channels).filter(|n| *n <= BK_AUDIO_MAX_SAMPLES).ok_or("that is too much audio")?;
+    let mut out = Vec::with_capacity(samples);
+    convert(kind, &sound[..samples * kind.bytes()], &mut out);
+    AudioBuffer::from_samples(layout.sample_rate, layout.channels as u16, out)
 }
 
 #[cfg(test)]

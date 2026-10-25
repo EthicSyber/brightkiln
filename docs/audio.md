@@ -584,6 +584,79 @@ output.stop();
 
 The soundboard works the same way: `output.with_mixer(|mixer| board.press(mixer, pad))`.
 
+## Streaming
+
+Decoding a whole file first is right for short sounds, but a five-minute song is about 100 MB of samples. A *stream* reads
+the file a piece at a time instead, so memory use does not grow with the file's length. `brightkiln::audio::stream` has
+two layers.
+
+**`StreamDecoder`** reads a file in pieces of any size and seeks to any frame. It gives exactly the samples a whole decode
+gives. WAV (every kind the decoder reads, ADPCM included), AIFF, AIFF-C, CAF, FLAC, Ogg Vorbis and MP3 all stream and seek;
+the formats that cannot be decoded at all (AAC, ALAC, Opus, Matroska, WMA) cannot be streamed either.
+
+```rust
+use brightkiln::audio::decode::decode_file;
+use brightkiln::audio::stream::StreamDecoder;
+
+let mut stream = StreamDecoder::open("tests/assets/audio/stereo_44k.mp3").unwrap(); // only the headers are read
+assert_eq!((stream.format(), stream.sample_rate(), stream.channels()), ("mp3", 44100, 2));
+let mut samples = Vec::new();
+while stream.read(&mut samples, 1000).unwrap() > 0 {}   // 1000 frames at a time
+assert_eq!(samples, decode_file("tests/assets/audio/stereo_44k.mp3").unwrap().samples());
+stream.seek(4410).unwrap();                             // to the exact frame
+assert_eq!(stream.position(), 4410);
+```
+
+**A stream voice.** `Mixer::play_stream` plays a `StreamDecoder` as a voice that does everything a voice does: stop, pause,
+volume, pan, pitch, loops (with loop points), fades, effects, buses, and `Mixer::seek` (which works on every voice). It
+sounds exactly like loading the whole file and playing that, whatever the block sizes. Reading and decoding happen away
+from the audio thread, which only takes finished blocks from a ring:
+
+- `StreamReading::Thread` (the default): a reader thread the library starts keeps the ring full, and stops when the voice
+  ends.
+- `StreamReading::Manual`: your program calls `handle.pump()` (a few times per ring's length, for example once a frame of
+  your game-style polling loop). Useful where threads are unwelcome, and for tests that must be repeatable.
+
+`StreamOptions::buffer_seconds` (0.05 to 30, default 0.5) is how much is read ahead: more survives longer stalls, less
+starts sooner and wastes less reading on a seek. Before the voice starts, the start of the stream is read, so it has sound
+from its first block.
+
+```rust
+use brightkiln::audio::mixer::{Loop, Mixer, PlayOptions};
+use brightkiln::audio::stream::{StreamDecoder, StreamOptions, StreamReading};
+
+let mut mixer = Mixer::new(48_000, 2).unwrap();
+let stream = StreamDecoder::open("tests/assets/audio/stereo_44k.ogg").unwrap();
+let options = PlayOptions { volume: 0.8, looping: Loop::Times(2), ..PlayOptions::default() };
+let manual = StreamOptions { reading: StreamReading::Manual, ..StreamOptions::default() };
+let (voice, handle) = mixer.play_stream(stream, &options, &manual).unwrap();
+for block in 0..20 {
+    if block == 10 {
+        mixer.seek(voice, 0).unwrap();  // back to the start; the voice waits until that part has been read
+    }
+    handle.pump();                      // with StreamReading::Thread the reader thread does this
+    mixer.render(1024).unwrap();
+}
+let status = handle.status();
+assert_eq!(status.underruns, 0);        // the ring never ran dry
+assert!(status.error.is_none());
+```
+
+**With an output**, use `AudioOutput::play_stream`: it reads the start of the stream before it takes the mixer, so what is
+already playing is not interrupted. (`Mixer::prepare_stream` and `Mixer::add_prepared_stream` are the two halves, for doing
+the same with a mixer of your own on another thread.)
+
+**What can go wrong**, and what happens:
+
+| | |
+|---|---|
+| The ring runs dry (the disk or the reader was too slow) | an *underrun*: the voice holds its place and is silent until there is more; the frames lost are counted in `status().underruns` |
+| The file is damaged or cut short part way | it plays up to the damage, as a whole decode does, then the voice ends and `status().error` says why |
+| A file with no audio at all before the damage | an error when it is first read (`play_stream` refuses it) |
+| The voice ends or is stopped | the reader thread stops; `handle.is_closed()` is true |
+| A seek | reading starts again from there; blocks already read are thrown away and the voice waits for the new ones (with a reader thread, a few hundredths of a second, counted in `underruns` like any wait) |
+| The mixer refuses the voice after the stream was handed over (every voice is busy with something more important) | `play_stream` fails with the reason, and from C or Python the stream reports itself closed with that reason; open the file again to retry |
+
 ## From Python
 
 `brightkiln.audio` wraps the C interface below, so it gives exactly the samples the Rust API gives (the tests compare them
@@ -614,6 +687,11 @@ print(board.press_key(32))
 with audio.AudioOutput.silent() as speakers:
     beep = speakers.mixer.load(audio.tone(880, 0.1))
     speakers.mixer.play(beep, volume=0.5)
+    # A long file plays while it is read; the stream reports how the reading goes.
+    audio.tone(220, 3.0, amplitude=0.3).save_wav("song.wav")   # any WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3 file
+    song = audio.AudioStream("song.wav")
+    voice = speakers.mixer.play_stream(song, volume=0.6, loops=0)
+    print(song.status()["underruns"], song.format)
 ```
 
 In a game, open the output once with `AudioOutput.default()`, load your sounds at the start, and call
@@ -623,7 +701,8 @@ taking the mixer.
 
 ## From C
 
-The same in C: `bk_audio_*` for buffers, files and synthesis, `bk_mixer_*`, `bk_soundboard_*` and `bk_audio_output_*`.
+The same in C: `bk_audio_*` for buffers, files and synthesis, `bk_audio_stream_*` for streams, `bk_mixer_*`,
+`bk_soundboard_*` and `bk_audio_output_*`.
 Define `BK_AUDIO` before including the header to see these declarations. [The C guide](c-api.md#audio) gives the
 conventions; `tests/c/audio_smoke.c` is a complete program.
 
@@ -689,6 +768,7 @@ middle of a stream (frames whose data is missing come out silent until enough ha
 | Effects | 16 per voice or bus; delay time up to 10 s; reverb decay up to 30 s; a voice's tail up to 30 s |
 | Pads in a soundboard | 256; polyphony 1 to 32 per pad |
 | A layout file | 1 MiB |
+| A stream's read-ahead | 0.05 to 30 seconds (and, for short loops, up to 8 times as many blocks as that) |
 
 Going over a limit is an error, never a crash. The constants are `BK_AUDIO_MAX_CHANNELS`, `BK_AUDIO_MIN_SAMPLE_RATE`,
 `BK_AUDIO_MAX_SAMPLE_RATE` and `BK_AUDIO_MAX_SAMPLES` in `brightkiln::audio`, and `BK_AUDIO_MAX_FILE_BYTES` in
@@ -727,6 +807,11 @@ from real files, and a long random sequence of calls must never break either of 
 
 Effects are checked against things they did not come from:
 
+- **Streams against whole decodes.** Every format is read as a stream in pieces of many sizes (1 frame up) and must give
+  exactly the samples of decoding the whole file; seeks forwards and backwards must land on the exact frame. A stream voice
+  must sound exactly like the same file loaded and played, with every option (pan, pitch, loops and loop points, seeks)
+  and in any block size. Underruns, damaged and cut files, many threads pumping at once, and misuse are tested in Rust, C
+  and Python; a WAV stream is also checked against the 16-bit values read by hand in C and by Python's `wave` module.
 - **scipy.** `scripts/gen_filter_reference.py` designs 16 filters with scipy (its own `butter`, `iirpeak` and `iirnotch`
   where scipy has them, the cookbook's analog prototypes through `scipy.signal.bilinear` for peaks and shelves), checks
   that the routes agree where they overlap, and stores each filter's impulse and step responses (`lfilter`) and its

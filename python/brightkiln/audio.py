@@ -1,5 +1,5 @@
-"""Sound: buffers, decoding, WAV writing, synthesis, a mixer with buses, a limiter and effects, a soundboard, and output
-to the sound card. A thin layer over the C audio API (``bk_audio_*``, ``bk_mixer_*``, ``bk_soundboard_*``).
+"""Sound: buffers, decoding, streaming, WAV writing, synthesis, a mixer with buses, a limiter and effects, a soundboard,
+and output to the sound card. A thin layer over the C audio API (``bk_audio_*``, ``bk_mixer_*``, ``bk_soundboard_*``).
 
     from brightkiln import audio
 
@@ -13,6 +13,10 @@ Offline, without a device::
     mixer = audio.Mixer(48000, 2)
     voice = mixer.play(mixer.load(audio.load("hit.wav")))
     mixer.render(48000).save_wav("out.wav")
+
+A long file plays while it is read (it is never decoded whole into memory)::
+
+    music = out.mixer.play_stream(audio.AudioStream.open("music.ogg"), volume=0.6, loops=0)
 
 Objects free their native handles when garbage-collected, or at once with ``close()`` (or a ``with`` block). They can
 be used from any thread: each native call locks the object it works on. Errors are ``BrightkilnError``s carrying the
@@ -47,7 +51,9 @@ SWEEPS = {"linear": 0, "exponential": 1}
 FILTERS = {"low_pass": 0, "high_pass": 1, "band_pass": 2, "notch": 3, "peak": 4, "low_shelf": 5, "high_shelf": 6}
 SHAPES = {"soft_clip": 0, "hard_clip": 1, "foldback": 2}
 PAD_MODES = {"one-shot": 0, "loop": 1, "hold": 2}
+STREAM_READING = {"thread": 0, "manual": 1}
 MASTER = 0
+_STREAM_STATES = {0: "decoder", 1: "playing", 2: "closed"}
 _EFFECT_KINDS = {"filter": 1, "delay": 2, "reverb": 3, "compressor": 4, "distortion": 5, "chorus": 6}
 
 
@@ -87,6 +93,17 @@ class _CPad(Structure):
 
 class _CStatus(Structure):
     _fields_ = [("callbacks", c_uint64), ("frames", c_uint64), ("contended", c_uint64), ("panics", c_uint64)]
+
+
+class _CStreamOptions(Structure):
+    _fields_ = [("buffer_seconds", c_double), ("reading", c_int32)]
+
+
+class _CStreamStatus(Structure):
+    _fields_ = [
+        ("state", c_int32), ("finished", c_int32), ("has_error", c_int32), ("buffered_frames", c_uint64),
+        ("capacity_frames", c_uint64), ("underruns", c_uint64), ("frames", ctypes.c_int64), ("position", c_uint64),
+    ]
 
 
 _B = POINTER(_P)  # where a new handle is written
@@ -191,6 +208,19 @@ _sig = {
     "bk_audio_output_info": [_P, POINTER(c_uint32), POINTER(c_uint16)],
     "bk_audio_output_status": [_P, POINTER(_CStatus)],
     "bk_audio_output_mixer": [_P, _B],
+    "bk_audio_stream_open": [c_char_p, c_size_t, _B],
+    "bk_audio_stream_open_memory": [c_char_p, c_size_t, _B],
+    "bk_audio_stream_free": [_P],
+    "bk_audio_stream_info": [_P, POINTER(c_uint32), POINTER(c_uint16), POINTER(ctypes.c_int64)],
+    "bk_audio_stream_format": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_audio_stream_read": [_P, POINTER(c_float), c_size_t, POINTER(c_size_t)],
+    "bk_audio_stream_seek": [_P, c_uint64],
+    "bk_audio_stream_error": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_audio_stream_status": [_P, POINTER(_CStreamStatus)],
+    "bk_audio_stream_pump": [_P],
+    "bk_stream_options_default": [POINTER(_CStreamOptions)],
+    "bk_mixer_play_stream": [_P, _P, POINTER(_CPlay), POINTER(_CStreamOptions), POINTER(c_uint64)],
+    "bk_mixer_seek": [_P, c_uint64, c_size_t],
 }
 for _n, _a in _sig.items():
     _f = getattr(_L, _n)
@@ -771,10 +801,8 @@ class Mixer(_Handle):
         found = _check(_L.bk_mixer_sound_frames(self._handle, _u64(sound, "sound"), ctypes.byref(n)))
         return n.value if found else None
 
-    def play(self, sound, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0,
-             loop_end=None, delay=0, start=0, fade_in=0):
-        """Start a sound; returns the voice id. `loops`: how many times to play (0 = until stopped). `delay`, `start`,
-        `fade_in`, `loop_start` and `loop_end` are in frames."""
+    @staticmethod
+    def _options(volume, pan, pitch, loops, bus, priority, loop_start, loop_end, delay, start, fade_in):
         o = _CPlay()
         _check(_L.bk_play_options_default(ctypes.byref(o)))
         o.volume, o.pan, o.pitch = _num(volume, "volume"), _num(pan, "pan"), _num(pitch, "pitch")
@@ -783,9 +811,40 @@ class Mixer(_Handle):
         o.loop_end = 0 if loop_end is None else _int(loop_end, "loop_end", 1, 2**63)
         o.delay_frames, o.start_frame = _usize(delay, "delay"), _usize(start, "start")
         o.fade_in_frames = _usize(fade_in, "fade_in")
+        return o
+
+    def play(self, sound, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0,
+             loop_end=None, delay=0, start=0, fade_in=0):
+        """Start a sound; returns the voice id. `loops`: how many times to play (0 = until stopped). `delay`, `start`,
+        `fade_in`, `loop_start` and `loop_end` are in frames."""
+        o = self._options(volume, pan, pitch, loops, bus, priority, loop_start, loop_end, delay, start, fade_in)
         v = c_uint64()
         _check(_L.bk_mixer_play(self._handle, _u64(sound, "sound"), ctypes.byref(o), ctypes.byref(v)))
         return v.value
+
+    def play_stream(self, stream, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0,
+                    loop_end=None, delay=0, start=0, fade_in=0, buffer=0.5, reading="thread"):
+        """Play an `AudioStream` as it is read; returns the voice id (stop, pause, seek it like any voice). The options
+        are those of `play`, in frames of the mixer's rate; `buffer` is how many seconds are read ahead (0.05 to 30);
+        `reading` is ``"thread"`` (a reader thread) or ``"manual"`` (call ``stream.pump()`` often). The start of the stream
+        is read before this returns, without holding the mixer. A stream plays once: open it again to play it again. If
+        the mixer refuses the voice after accepting the options (every voice busy with something more important), this
+        raises and the stream is left ``"closed"`` with the reason in `error`."""
+        if not isinstance(stream, AudioStream):
+            raise TypeError(f"stream must be an AudioStream, not {type(stream).__name__}")
+        o = self._options(volume, pan, pitch, loops, bus, priority, loop_start, loop_end, delay, start, fade_in)
+        so = _CStreamOptions()
+        _check(_L.bk_stream_options_default(ctypes.byref(so)))
+        so.buffer_seconds = _num(buffer, "buffer")
+        so.reading = _choice(STREAM_READING, reading, "reading")
+        v = c_uint64()
+        _check(_L.bk_mixer_play_stream(self._handle, stream._handle, ctypes.byref(o), ctypes.byref(so), ctypes.byref(v)))
+        return v.value
+
+    def seek(self, voice, frame):
+        """Move a voice to frame `frame` of its sound (a stream reads again from there); returns whether it was there.
+        BrightkilnError for a frame past the end."""
+        return bool(_check(_L.bk_mixer_seek(self._handle, _u64(voice, "voice"), _usize(frame, "frame"))))
 
     def is_playing(self, voice):
         """Whether the voice is still there (playing, waiting to start, or paused)."""
@@ -1136,6 +1195,141 @@ class Soundboard(_Handle):
     def is_active(self, index):
         """Whether a pad is sounding."""
         return bool(_check(_L.bk_soundboard_is_active(self._handle, _usize(index, "index"))))
+
+
+# ----------------------------------------------------------------------------- streams
+
+
+class AudioStream(_Handle):
+    """A sound file read a piece at a time instead of decoded whole: WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3.
+
+    Open one with `AudioStream.open(path)` (only the headers are read) or `AudioStream.from_bytes(data)`. Until it is
+    played it is a decoder: `read` and `seek`. `Mixer.play_stream` hands it to a voice; from then on it reports how the
+    reading is going (`status`, `error`) and, with ``reading="manual"``, is read by `pump`."""
+
+    _free = _L.bk_audio_stream_free
+    _what = "audio stream"
+
+    def __init__(self, path=None, *, _handle=None):
+        if _handle is None:
+            if path is None:
+                raise TypeError("AudioStream needs a path (or use AudioStream.from_bytes)")
+            p = _text(path, "path")
+            _handle = _new(_L.bk_audio_stream_open, p, len(p))
+        super().__init__(_handle)
+
+    @classmethod
+    def open(cls, path):
+        """Open a file for streaming (the same as ``AudioStream(path)``). BrightkilnError if it cannot be opened or is
+        not audio this library streams."""
+        return cls(path)
+
+    @classmethod
+    def from_bytes(cls, data):
+        """Stream from file bytes in memory (they are copied)."""
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError(f"data must be bytes, not {type(data).__name__}")
+        d = bytes(data)
+        return cls(_handle=_new(_L.bk_audio_stream_open_memory, d, len(d)))
+
+    def _info(self):
+        r, c, f = c_uint32(), c_uint16(), ctypes.c_int64()
+        _check(_L.bk_audio_stream_info(self._handle, ctypes.byref(r), ctypes.byref(c), ctypes.byref(f)))
+        return r.value, c.value, f.value
+
+    @property
+    def sample_rate(self):
+        """The file's sample rate in Hz."""
+        return self._info()[0]
+
+    @property
+    def channels(self):
+        """The file's channel count."""
+        return self._info()[1]
+
+    @property
+    def frames(self):
+        """The file's length in frames, or None if it does not say."""
+        f = self._info()[2]
+        return None if f < 0 else f
+
+    @property
+    def duration(self):
+        """The length in seconds, or None if not known."""
+        r, _, f = self._info()
+        return None if f < 0 else f / r
+
+    @property
+    def format(self):
+        """``"wav"``, ``"aiff"``, ``"caf"``, ``"flac"``, ``"ogg"`` or ``"mp3"``."""
+        buf, n = ctypes.create_string_buffer(16), c_size_t()
+        _check(_L.bk_audio_stream_format(self._handle, buf, 16, ctypes.byref(n)))
+        return buf.raw[: n.value].decode("utf-8")
+
+    def __repr__(self):
+        if self._h is None:
+            return "<AudioStream closed>"
+        return f"<AudioStream {self.format} {self.sample_rate} Hz, {self.channels} ch, {self.state}>"
+
+    def read(self, frames=4096):
+        """Decode up to `frames` frames (1 to 2**20) into a new `AudioBuffer`; None at the end. Only before the stream is
+        played."""
+        n = _int(frames, "frames", 1, 2**20)
+        ch = self.channels
+        arr = (c_float * (n * ch))()
+        got = c_size_t()
+        _check(_L.bk_audio_stream_read(self._handle, arr, n, ctypes.byref(got)))
+        if got.value == 0:
+            return None
+        return AudioBuffer._adopt(_new(_L.bk_audio_buffer_from_samples, self.sample_rate, ch, arr, got.value * ch))
+
+    def seek(self, frame):
+        """Go to frame `frame` (at the file's rate; past the end goes to the end). Only before the stream is played; a
+        playing stream is moved with `Mixer.seek`."""
+        _check(_L.bk_audio_stream_seek(self._handle, _u64(frame, "frame")))
+
+    def _status(self):
+        st = _CStreamStatus()
+        _check(_L.bk_audio_stream_status(self._handle, ctypes.byref(st)))
+        return st
+
+    @property
+    def state(self):
+        """``"decoder"`` (not played yet), ``"playing"`` or ``"closed"`` (its voice has ended)."""
+        return _STREAM_STATES[self._status().state]
+
+    @property
+    def position(self):
+        """Before it is played: the next frame `read` gives. Otherwise 0."""
+        return self._status().position
+
+    @property
+    def error(self):
+        """What ended the stream early (the file is damaged or cut short there, or reading it failed), or None."""
+        n = c_size_t()
+        _check(_L.bk_audio_stream_error(self._handle, None, 0, ctypes.byref(n)))
+        if n.value == 0:
+            return None
+        buf = ctypes.create_string_buffer(n.value)
+        _check(_L.bk_audio_stream_error(self._handle, buf, n.value, ctypes.byref(n)))
+        return buf.raw[: n.value].decode("utf-8", "replace")
+
+    def status(self):
+        """``{"state", "finished", "error", "buffered_frames", "capacity_frames", "underruns", "frames"}``: how the
+        reading is going. ``frames`` is the length at the mixer's rate once playing (None if not known); ``underruns``
+        counts frames the voice waited for because nothing had been read yet."""
+        st = self._status()
+        return {
+            "state": _STREAM_STATES[st.state], "finished": bool(st.finished), "error": self.error if st.has_error else None,
+            "buffered_frames": st.buffered_frames, "capacity_frames": st.capacity_frames, "underruns": st.underruns,
+            "frames": None if st.frames < 0 else st.frames,
+        }
+
+    def pump(self):
+        """Read until the stream's buffer is full (needed with ``reading="manual"``; harmless with a reader thread).
+        Returns whether there may be more to do later: False once everything has been read (until a seek asks for
+        more) or the voice has ended. Only after the stream is played."""
+        return bool(_check(_L.bk_audio_stream_pump(self._handle)))
 
 
 # ----------------------------------------------------------------------------- output

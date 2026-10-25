@@ -649,3 +649,365 @@ fn all_c_paths_agree_with_buffer_methods() {
         let _ = AudioBuffer::new(8000, 1);
     }
 }
+
+// ------------------------------------------------------------------ streams
+
+mod streams {
+    use super::last_error;
+    use brightkiln::audio::mixer::{Mixer, PlayOptions};
+    use brightkiln::audio::stream::{StreamDecoder, StreamOptions, StreamReading};
+    use brightkiln::*;
+    use std::ptr::{null, null_mut};
+
+    fn asset(name: &str) -> String {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/audio/").to_string() + name
+    }
+
+    unsafe fn open(name: &str) -> *mut BkAudioStream {
+        let p = asset(name);
+        let mut s = null_mut();
+        assert_eq!(bk_audio_stream_open(p.as_ptr() as _, p.len(), &mut s), BK_OK, "{}", last_error());
+        s
+    }
+
+    unsafe fn status(s: *const BkAudioStream) -> BkStreamStatus {
+        let mut st = BkStreamStatus::default();
+        assert_eq!(bk_audio_stream_status(s, &mut st), BK_OK, "{}", last_error());
+        st
+    }
+
+    unsafe fn error_text(s: *const BkAudioStream) -> String {
+        let mut n = 0usize;
+        assert_eq!(bk_audio_stream_error(s, null_mut(), 0, &mut n), BK_OK);
+        let mut b = vec![0u8; n];
+        assert_eq!(bk_audio_stream_error(s, b.as_mut_ptr(), n, &mut n), BK_OK);
+        String::from_utf8(b).unwrap()
+    }
+
+    unsafe fn read_all_c(s: *mut BkAudioStream, ch: usize, piece: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        let mut buf = vec![0f32; piece * ch];
+        loop {
+            let mut n = 0usize;
+            assert_eq!(bk_audio_stream_read(s, buf.as_mut_ptr(), piece, &mut n), BK_OK, "{}", last_error());
+            if n == 0 {
+                return out;
+            }
+            out.extend_from_slice(&buf[..n * ch]);
+        }
+    }
+
+    fn read_all_rust(name: &str) -> Vec<f32> {
+        let mut d = StreamDecoder::open(&asset(name)).unwrap();
+        let mut out = Vec::new();
+        while d.read(&mut out, 4096).unwrap() > 0 {}
+        out
+    }
+
+    #[test]
+    fn a_c_stream_decodes_like_the_rust_stream_bit_for_bit() {
+        for (name, format) in [
+            ("stereo_44k.wav", "wav"),
+            ("tone.aiff", "aiff"),
+            ("tone.caf", "caf"),
+            ("stereo_44k.flac", "flac"),
+            ("stereo_44k.ogg", "ogg"),
+            ("stereo_44k.mp3", "mp3"),
+        ] {
+            unsafe {
+                let s = open(name);
+                let d = StreamDecoder::open(&asset(name)).unwrap();
+                let (mut rate, mut ch, mut frames) = (0u32, 0u16, 0i64);
+                assert_eq!(bk_audio_stream_info(s, &mut rate, &mut ch, &mut frames), BK_OK);
+                assert_eq!((rate, ch), (d.sample_rate(), d.channels()), "{name}");
+                assert_eq!(frames, d.frames().map_or(-1, |f| f as i64), "{name}");
+                let mut b = [0u8; 8];
+                let mut n = 0usize;
+                assert_eq!(bk_audio_stream_format(s, b.as_mut_ptr(), b.len(), &mut n), BK_OK);
+                assert_eq!(&b[..n], format.as_bytes());
+                let want = read_all_rust(name);
+                assert_eq!(read_all_c(s, ch as usize, 777), want, "{name}");
+                let st = status(s);
+                assert_eq!((st.state, st.finished, st.has_error), (BK_STREAM_DECODER, 1, 0), "{name}");
+                assert_eq!(st.position as usize, want.len() / ch as usize);
+                // seeking back lands on the same samples
+                let at = (want.len() / ch as usize / 3) as u64;
+                assert_eq!(bk_audio_stream_seek(s, at), BK_OK, "{}", last_error());
+                assert_eq!(status(s).position, at);
+                assert_eq!(read_all_c(s, ch as usize, 1000), want[at as usize * ch as usize..], "{name} after a seek");
+                assert_eq!(bk_audio_stream_free(s), BK_OK);
+            }
+        }
+    }
+
+    #[test]
+    fn a_c_stream_voice_renders_like_a_rust_stream_voice_and_seeks_alike() {
+        let opts = PlayOptions { volume: 0.8, pan: 0.3, pitch: 1.25, ..Default::default() };
+        let total = 20_000;
+        // Rust
+        let mut rm = Mixer::new(48_000, 2).unwrap();
+        let so = StreamOptions { buffer_seconds: 0.25, reading: StreamReading::Manual };
+        let dec = StreamDecoder::open(&asset("stereo_44k.ogg")).unwrap();
+        let (rv, rh) = rm.play_stream(dec, &opts, &so).unwrap();
+        let mut want = Vec::new();
+        for k in 0..total / 1000 {
+            if k == 12 {
+                assert!(rm.seek(rv, 5_000).unwrap());
+            }
+            rh.pump();
+            want.extend_from_slice(rm.render(1000).unwrap().samples());
+        }
+        // C
+        unsafe {
+            let mut m = null_mut();
+            assert_eq!(bk_mixer_new(48_000, 2, &mut m), BK_OK);
+            let s = open("stereo_44k.ogg");
+            let mut po = std::mem::zeroed::<BkPlayOptions>();
+            bk_play_options_default(&mut po);
+            po.volume = 0.8;
+            po.pan = 0.3;
+            po.pitch = 1.25;
+            let mut so = std::mem::zeroed::<BkStreamOptions>();
+            assert_eq!(bk_stream_options_default(&mut so), BK_OK);
+            assert_eq!((so.buffer_seconds, so.reading), (0.5, BK_STREAM_READ_THREAD));
+            so.buffer_seconds = 0.25;
+            so.reading = BK_STREAM_READ_MANUAL;
+            let mut v = 0u64;
+            assert_eq!(bk_mixer_play_stream(m, s, &po, &so, &mut v), BK_OK, "{}", last_error());
+            assert_eq!(status(s).state, BK_STREAM_PLAYING);
+            let mut got = vec![0f32; total * 2];
+            for k in 0..total / 1000 {
+                if k == 12 {
+                    assert_eq!(bk_mixer_seek(m, v, usize::MAX), BK_ERR_INVALID, "past the end");
+                    assert_eq!(bk_mixer_seek(m, v, 5_000), 1);
+                }
+                assert!(bk_audio_stream_pump(s) >= 0);
+                assert_eq!(bk_mixer_render_into(m, got[k * 2000..].as_mut_ptr(), 2000), BK_OK);
+            }
+            assert_eq!(got, want);
+            assert_eq!(bk_mixer_seek(m, v + 12345, 0), 0, "not a voice");
+            // the status matches the Rust handle's
+            let (st, rst) = (status(s), rh.status());
+            assert_eq!(st.capacity_frames as usize, rst.capacity_frames);
+            assert_eq!(st.frames, rst.frames.map_or(-1, |f| f as i64));
+            // the stream ends with its voice
+            assert_eq!(bk_mixer_stop(m, v, 0), 1);
+            let mut scratch = vec![0f32; 2000];
+            bk_mixer_render_into(m, scratch.as_mut_ptr(), 2000);
+            assert_eq!(status(s).state, BK_STREAM_CLOSED);
+            assert_eq!(bk_audio_stream_pump(s), 0);
+            // what the file had is still reported
+            let mut rate = 0u32;
+            assert_eq!(bk_audio_stream_info(s, &mut rate, null_mut(), null_mut()), BK_OK);
+            assert_eq!(rate, 44_100);
+            bk_audio_stream_free(s);
+            bk_mixer_free(m);
+        }
+    }
+
+    #[test]
+    fn a_cut_short_file_streams_to_the_cut_and_says_why() {
+        let bytes = std::fs::read(asset("stereo_44k.flac")).unwrap();
+        let short = &bytes[..bytes.len() * 2 / 3];
+        unsafe {
+            let mut s = null_mut();
+            assert_eq!(bk_audio_stream_open_memory(short.as_ptr(), short.len(), &mut s), BK_OK);
+            let mut d = StreamDecoder::from_bytes(short.to_vec()).unwrap();
+            let mut want = Vec::new();
+            while d.read(&mut want, 4096).unwrap() > 0 {}
+            assert_eq!(read_all_c(s, 2, 500), want);
+            assert_eq!(status(s).has_error, 1);
+            assert_eq!(error_text(s), d.damage().unwrap());
+            bk_audio_stream_free(s);
+
+            // played: the voice ends at the damage and the stream reports it
+            let mut s = null_mut();
+            assert_eq!(bk_audio_stream_open_memory(short.as_ptr(), short.len(), &mut s), BK_OK);
+            let mut m = null_mut();
+            bk_mixer_new(44_100, 2, &mut m);
+            let so = BkStreamOptions { buffer_seconds: 0.2, reading: BK_STREAM_READ_MANUAL };
+            let mut v = 0;
+            assert_eq!(bk_mixer_play_stream(m, s, null(), &so, &mut v), BK_OK);
+            let mut buf = vec![0f32; 2048];
+            for _ in 0..(want.len() / 2048 + 4) {
+                bk_audio_stream_pump(s);
+                bk_mixer_render_into(m, buf.as_mut_ptr(), buf.len());
+            }
+            assert_eq!(bk_mixer_is_playing(m, v), 0);
+            let st = status(s);
+            assert_eq!((st.state, st.finished, st.has_error), (BK_STREAM_CLOSED, 1, 1));
+            assert!(!error_text(s).is_empty());
+            bk_audio_stream_free(s);
+            bk_mixer_free(m);
+        }
+    }
+
+    #[test]
+    fn stream_misuse_is_reported_not_crashed() {
+        unsafe {
+            let mut s = null_mut();
+            let missing = asset("no-such-file.flac");
+            assert_eq!(bk_audio_stream_open(missing.as_ptr() as _, missing.len(), &mut s), BK_ERR_IO);
+            let junk = [7u8; 300];
+            assert_eq!(bk_audio_stream_open_memory(junk.as_ptr(), junk.len(), &mut s), BK_ERR_DECODE);
+            assert_eq!(bk_audio_stream_open_memory(null(), 0, &mut s), BK_ERR_DECODE, "empty");
+            assert_eq!(bk_audio_stream_open_memory(null(), 5, &mut s), BK_ERR_NULL);
+            assert_eq!(bk_audio_stream_open(null(), 3, &mut s), BK_ERR_NULL);
+            let mut st = BkStreamStatus::default();
+            assert_eq!(bk_audio_stream_status(null(), &mut st), BK_ERR_NULL);
+            assert_eq!(bk_audio_stream_free(null_mut()), BK_OK);
+
+            let mut m = null_mut();
+            bk_mixer_new(48_000, 2, &mut m);
+            // a mixer handle is not a stream
+            assert_eq!(bk_audio_stream_status(m as *const BkAudioStream, &mut st), BK_ERR_HANDLE);
+            assert!(last_error().contains("a mixer, not an audio stream"), "{}", last_error());
+
+            let s = open("stereo_44k.wav");
+            assert_eq!(bk_audio_stream_pump(s), BK_ERR_INVALID, "a decoder is not pumped");
+            assert_eq!(bk_audio_stream_read(s, null_mut(), 5, &mut 0), BK_ERR_NULL);
+            assert_eq!(bk_audio_stream_read(s, null_mut(), usize::MAX, &mut 0), BK_ERR_NULL);
+            let mut x = [0f32; 2];
+            assert_eq!(bk_audio_stream_read(s, x.as_mut_ptr(), usize::MAX / 2, &mut 0), BK_ERR_INVALID);
+            let mut v = 0;
+            // refused options leave the decoder as it was
+            let bad = BkStreamOptions { buffer_seconds: 0.001, reading: BK_STREAM_READ_MANUAL };
+            assert_eq!(bk_mixer_play_stream(m, s, null(), &bad, &mut v), BK_ERR_INVALID);
+            let bad = BkStreamOptions { buffer_seconds: 0.5, reading: 9 };
+            assert_eq!(bk_mixer_play_stream(m, s, null(), &bad, &mut v), BK_ERR_INVALID);
+            let mut po = std::mem::zeroed::<BkPlayOptions>();
+            bk_play_options_default(&mut po);
+            po.bus = 77;
+            assert_eq!(bk_mixer_play_stream(m, s, &po, null(), &mut v), BK_ERR_INVALID);
+            po.bus = BK_BUS_MASTER;
+            po.start_frame = usize::MAX;
+            assert_eq!(bk_mixer_play_stream(m, s, &po, null(), &mut v), BK_ERR_INVALID);
+            assert_eq!(status(s).state, BK_STREAM_DECODER);
+            assert_eq!(bk_mixer_play_stream(m, s, null(), null(), null_mut()), BK_ERR_NULL);
+            assert_eq!(status(s).state, BK_STREAM_DECODER);
+            assert_eq!(bk_mixer_play_stream(m, s, null(), null(), &mut v), BK_OK, "{}", last_error());
+            // played: no longer a decoder, and not played twice
+            assert_eq!(bk_audio_stream_read(s, x.as_mut_ptr(), 1, &mut 0), BK_ERR_INVALID);
+            assert_eq!(bk_audio_stream_seek(s, 0), BK_ERR_INVALID);
+            let mut v2 = 0;
+            assert_eq!(bk_mixer_play_stream(m, s, null(), null(), &mut v2), BK_ERR_INVALID);
+            assert!(last_error().contains("played already"), "{}", last_error());
+            // freeing the stream handle leaves the voice playing (its reader thread goes on)
+            assert_eq!(bk_audio_stream_free(s), BK_OK);
+            assert_eq!(bk_audio_stream_free(s), BK_ERR_HANDLE, "freed twice");
+            // (the file is 0.5 s long and its first 0.5 s were read when it started)
+            let mut buf = vec![0f32; 2 * 12_000];
+            bk_mixer_render_into(m, buf.as_mut_ptr(), buf.len());
+            assert_eq!(bk_mixer_is_playing(m, v), 1);
+            assert!(buf.iter().any(|&x| x != 0.0));
+            bk_mixer_free(m);
+        }
+    }
+
+    #[test]
+    fn a_manual_stream_that_is_not_pumped_runs_dry() {
+        unsafe {
+            let mut m = null_mut();
+            bk_mixer_new(48_000, 2, &mut m);
+            let s = open("stereo_44k.wav");
+            let so = BkStreamOptions { buffer_seconds: 0.05, reading: BK_STREAM_READ_MANUAL };
+            let mut v = 0;
+            assert_eq!(bk_mixer_play_stream(m, s, null(), &so, &mut v), BK_OK, "{}", last_error());
+            let cap = status(s).capacity_frames as usize;
+            assert!(cap > 0 && status(s).buffered_frames > 0, "the start is read before play returns");
+            // render past what was read ahead, giving a reader thread (if there wrongly were one) time to refill
+            let mut buf = vec![0f32; 2 * 1200];
+            for _ in 0..(cap / 1200 + 4) {
+                bk_mixer_render_into(m, buf.as_mut_ptr(), buf.len());
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            let st = status(s);
+            assert_eq!(st.state, BK_STREAM_PLAYING);
+            assert_eq!(st.buffered_frames, 0, "nothing reads a manual stream but bk_audio_stream_pump");
+            assert!(st.underruns > 0);
+            assert!(buf.iter().all(|&x| x == 0.0), "a dry stream renders silence");
+            assert_eq!(bk_mixer_is_playing(m, v), 1, "and its voice waits");
+            // one pump refills it and it sounds again
+            assert_eq!(bk_audio_stream_pump(s), 1);
+            assert!(status(s).buffered_frames > 0);
+            bk_mixer_render_into(m, buf.as_mut_ptr(), buf.len());
+            assert!(buf.iter().any(|&x| x != 0.0));
+            bk_audio_stream_free(s);
+            bk_mixer_free(m);
+        }
+    }
+
+    #[test]
+    fn a_stream_whose_voice_cannot_start_is_closed_with_the_reason() {
+        // every voice busy with something more important: the stream has been handed over (and its reader thread
+        // started) by the time the mixer refuses it
+        unsafe {
+            let mut m = null_mut();
+            bk_mixer_new(48_000, 2, &mut m);
+            assert_eq!(bk_mixer_set_max_voices(m, 1), BK_OK);
+            let mut po = std::mem::zeroed::<BkPlayOptions>();
+            bk_play_options_default(&mut po);
+            po.priority = 200;
+            let busy = open("stereo_44k.ogg");
+            let mut v = 0;
+            assert_eq!(bk_mixer_play_stream(m, busy, &po, null(), &mut v), BK_OK, "{}", last_error());
+            po.priority = 10;
+            let s = open("stereo_44k.wav");
+            let mut v2 = 0;
+            assert_eq!(bk_mixer_play_stream(m, s, &po, null(), &mut v2), BK_ERR_INVALID);
+            assert!(last_error().contains("busy"), "{}", last_error());
+            let st = status(s);
+            assert_eq!((st.state, st.finished, st.has_error, st.frames), (BK_STREAM_CLOSED, 1, 1, -1));
+            assert!(error_text(s).contains("busy"), "{}", error_text(s));
+            assert_eq!(bk_audio_stream_pump(s), 0);
+            assert_eq!(bk_mixer_play_stream(m, s, null(), null(), &mut v2), BK_ERR_INVALID);
+            assert!(last_error().contains("played already"), "{}", last_error());
+            assert_eq!(bk_mixer_is_playing(m, v), 1, "the more important voice plays on");
+            bk_audio_stream_free(s);
+            bk_audio_stream_free(busy);
+            bk_mixer_free(m);
+        }
+    }
+
+    #[test]
+    fn streams_work_from_several_threads_with_an_output_playing() {
+        unsafe {
+            let mut o = null_mut();
+            assert_eq!(bk_audio_output_start_silent(48_000, 2, &mut o), BK_OK);
+            let mut m = null_mut();
+            assert_eq!(bk_audio_output_mixer(o, &mut m), BK_OK);
+            let (mh, before) = (m as usize, bk_audio_live_handles());
+            let threads: Vec<_> = ["stereo_44k.flac", "stereo_44k.mp3", "stereo_44k.ogg", "stereo_44k.wav"]
+                .into_iter()
+                .map(|name| {
+                    std::thread::spawn(move || {
+                        let m = mh as *mut BkMixer;
+                        let s = open(name);
+                        let mut v = 0;
+                        assert_eq!(bk_mixer_play_stream(m, s, null(), null(), &mut v), BK_OK, "{}", last_error());
+                        for k in 0..20 {
+                            let st = status(s);
+                            assert!(st.state == BK_STREAM_PLAYING || st.state == BK_STREAM_CLOSED);
+                            if k == 5 {
+                                assert_eq!(bk_mixer_seek(m, v, 1000), 1);
+                            }
+                            bk_audio_stream_pump(s);
+                            std::thread::sleep(std::time::Duration::from_millis(3));
+                        }
+                        bk_mixer_stop(m, v, 0);
+                        bk_audio_stream_free(s);
+                    })
+                })
+                .collect();
+            for t in threads {
+                t.join().unwrap();
+            }
+            assert_eq!(bk_audio_live_handles(), before);
+            let mut os = BkOutputStatus::default();
+            assert_eq!(bk_audio_output_status(o, &mut os), BK_OK);
+            assert_eq!(os.panics, 0);
+            bk_mixer_free(m);
+            bk_audio_output_free(o);
+        }
+    }
+}

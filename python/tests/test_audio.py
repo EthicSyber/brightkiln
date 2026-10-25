@@ -437,3 +437,195 @@ def test_no_native_objects_leak():
     del m, b, o
     gc.collect()
     assert audio.live_handles() == before
+
+
+# ---------------------------------------------------------------- streaming
+
+ASSETS = os.path.join(ROOT, "tests", "assets", "audio")
+
+
+def asset(name):
+    return os.path.join(ASSETS, name)
+
+
+def read_whole_stream(stream, piece):
+    out = array.array("f")
+    while True:
+        b = stream.read(piece)
+        if b is None:
+            return out
+        out.extend(b.samples())
+
+
+def test_a_stream_reads_and_plays_like_the_rust_api(ref):
+    s = audio.AudioStream.open(asset("stereo_44k.mp3"))
+    assert read_whole_stream(s, 1500).tobytes() == ref.f32("stream_read").tobytes()
+    assert s.status()["finished"] and s.state == "decoder" and s.error is None
+    s.close()
+    m = audio.Mixer(48000, 2)
+    s = audio.AudioStream(asset("stereo_44k.ogg"))
+    v = m.play_stream(s, volume=0.7, pan=-0.3, pitch=0.9, loops=2, buffer=0.1, reading="manual")
+    assert s.state == "playing"
+    out = array.array("f")
+    for k in range(40):
+        if k == 10:
+            assert m.seek(v, 9000)
+        s.pump()
+        out.extend(m.render(1200).samples())
+    assert out.tobytes() == ref.f32("stream_voice").tobytes()
+
+
+def test_a_streamed_wav_gives_the_samples_the_wave_module_reads():
+    with wave.open(asset("stereo_44k.wav")) as w:
+        assert w.getsampwidth() == 2
+        raw = array.array("h", w.readframes(w.getnframes()))
+        if sys.byteorder != "little":
+            raw.byteswap()
+        rate, ch, n = w.getframerate(), w.getnchannels(), w.getnframes()
+    with audio.AudioStream.from_bytes(open(asset("stereo_44k.wav"), "rb").read()) as s:
+        assert (s.format, s.sample_rate, s.channels, s.frames) == ("wav", rate, ch, n)
+        assert s.duration == n / rate
+        got = read_whole_stream(s, 777)
+        assert list(got) == [x / 32768.0 for x in raw]
+        s.seek(1000)
+        assert s.position == 1000
+        assert list(s.read(3).samples()) == [x / 32768.0 for x in raw[2000:2006]]
+
+
+def test_every_format_streams_and_names_itself():
+    for name, fmt in [("stereo_44k.flac", "flac"), ("stereo_44k.ogg", "ogg"), ("stereo_44k.mp3", "mp3"),
+                      ("tone.aiff", "aiff"), ("tone.caf", "caf")]:
+        with audio.AudioStream(asset(name)) as s:
+            assert s.format == fmt
+            whole = audio.load(asset(name))
+            assert (s.sample_rate, s.channels) == (whole.sample_rate, whole.channels)
+            assert read_whole_stream(s, 4096).tobytes() == whole.samples().tobytes(), name
+
+
+def test_a_cut_short_stream_plays_to_the_cut_and_says_why():
+    data = open(asset("stereo_44k.flac"), "rb").read()
+    short = data[: len(data) * 2 // 3]
+    s = audio.AudioStream.from_bytes(short)
+    got = read_whole_stream(s, 1000)
+    assert got.tobytes() == audio.loads(short).samples().tobytes()
+    assert s.error
+    m = audio.Mixer(44100, 2)
+    s = audio.AudioStream.from_bytes(short)
+    v = m.play_stream(s, buffer=0.2, reading="manual")
+    for _ in range(len(got) // 2048 + 4):
+        s.pump()
+        m.render(1024)
+    assert not m.is_playing(v)
+    st = s.status()
+    assert st["state"] == "closed" and st["finished"] and st["error"]
+
+
+def test_stream_misuse_raises():
+    with pytest.raises(bk.BrightkilnError, match="file error"):
+        audio.AudioStream(asset("no-such-file.ogg"))
+    with pytest.raises(bk.BrightkilnError, match="decode error"):
+        audio.AudioStream.from_bytes(b"\x07" * 300)
+    with pytest.raises(TypeError):
+        audio.AudioStream.from_bytes("text")
+    with pytest.raises(TypeError):
+        audio.AudioStream()
+    m = audio.Mixer()
+    s = audio.AudioStream(asset("stereo_44k.wav"))
+    with pytest.raises(bk.BrightkilnError, match="not been played"):
+        s.pump()
+    with pytest.raises(TypeError):
+        m.play_stream(audio.load(asset("stereo_44k.wav")))
+    with pytest.raises(ValueError):
+        m.play_stream(s, reading="sometimes")
+    with pytest.raises(ValueError):
+        s.read(0)
+    for bad in [dict(buffer=0.001), dict(buffer=float("nan")), dict(bus=99), dict(volume=float("nan")), dict(start=10**9)]:
+        with pytest.raises(bk.BrightkilnError):
+            m.play_stream(s, **bad)
+        assert s.state == "decoder", f"{bad} left the stream usable"
+    v = m.play_stream(s)
+    with pytest.raises(bk.BrightkilnError, match="played already"):
+        m.play_stream(s)
+    with pytest.raises(bk.BrightkilnError, match="no longer be read"):
+        s.read()
+    with pytest.raises(bk.BrightkilnError, match="no longer be read"):
+        s.seek(0)
+    with pytest.raises(bk.BrightkilnError, match="invalid argument"):
+        m.seek(v, 10**9)
+    with pytest.raises(ValueError):
+        m.seek(v, -1)
+    assert not m.seek(v + 999, 0)
+    s.close()
+    with pytest.raises(bk.BrightkilnError, match="closed"):
+        s.status()
+    assert m.is_playing(v), "closing the stream leaves its voice playing"
+    m.stop(v)
+
+
+def test_a_manual_stream_that_is_not_pumped_runs_dry():
+    m = audio.Mixer(48000, 2)
+    s = audio.AudioStream(asset("stereo_44k.wav"))
+    v = m.play_stream(s, buffer=0.05, reading="manual")
+    cap = s.status()["capacity_frames"]
+    assert cap > 0 and s.status()["buffered_frames"] > 0
+    for _ in range(cap // 1200 + 4):  # past what was read ahead; time enough for a reader thread, were there one
+        out = m.render(1200)
+        threading.Event().wait(0.015)
+    st = s.status()
+    assert st["state"] == "playing" and st["buffered_frames"] == 0 and st["underruns"] > 0, st
+    assert not any(out.samples()) and m.is_playing(v)
+    assert s.pump() and s.status()["buffered_frames"] > 0
+    assert any(m.render(1200).samples())
+    s.close()
+
+
+def test_a_stream_whose_voice_cannot_start_is_closed_with_the_reason():
+    m = audio.Mixer(48000, 2)
+    m.max_voices = 1
+    busy = audio.AudioStream(asset("stereo_44k.ogg"))
+    v = m.play_stream(busy, priority=200)
+    s = audio.AudioStream(asset("stereo_44k.wav"))
+    with pytest.raises(bk.BrightkilnError, match="busy"):
+        m.play_stream(s, priority=10)
+    st = s.status()
+    assert st["state"] == "closed" and st["finished"] and "busy" in st["error"], st
+    assert s.state == "closed" and not s.pump()
+    with pytest.raises(bk.BrightkilnError, match="played already"):
+        m.play_stream(s)
+    assert m.is_playing(v)
+    s.close()
+    busy.close()
+
+
+def test_streams_play_through_an_output_from_several_threads():
+    gc.collect()
+    before = audio.live_handles()
+    with audio.AudioOutput.silent(48000, 2) as out:
+        errors = []
+
+        def play(name):
+            try:
+                with audio.AudioStream(asset(name)) as s:
+                    v = out.mixer.play_stream(s, volume=0.5)
+                    assert s.status()["capacity_frames"] > 0
+                    out.mixer.seek(v, 100)
+                    for _ in range(50):
+                        if s.state == "closed":
+                            break
+                        threading.Event().wait(0.02)
+                    assert s.state == "closed", s.status()
+                    assert s.status()["frames"] is not None
+            except Exception as e:  # pragma: no cover - reported below
+                errors.append(e)
+
+        threads = [threading.Thread(target=play, args=(n,)) for n in
+                   ["stereo_44k.flac", "stereo_44k.ogg", "stereo_44k.mp3", "stereo_44k.wav"]]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not errors, errors
+        assert out.status()["panics"] == 0
+    out.mixer.close()  # an output's mixer outlives it, for rendering by hand
+    gc.collect()
+    assert audio.live_handles() == before

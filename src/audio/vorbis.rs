@@ -14,6 +14,7 @@ use super::buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
 };
 use super::ogg;
+use super::source::{Source, Window};
 use std::f64::consts::PI;
 
 const LEAF: u32 = 0x8000_0000;
@@ -914,6 +915,14 @@ impl Decoder {
         }
     }
 
+    /// Forgets the previous block (to start again somewhere else).
+    fn reset(&mut self) {
+        self.prev_n = 0;
+        for t in &mut self.tail {
+            t.clear();
+        }
+    }
+
     /// Multiply a block's `n` samples by its window.
     fn apply_window(&self, y: &mut [f32], long: bool, prev_long: bool, next_long: bool) {
         let n = y.len();
@@ -1117,6 +1126,360 @@ pub fn decode_ogg_vorbis(data: &[u8]) -> Result<AudioBuffer, String> {
         interleaved.extend(columns.iter().map(|column| column[i]));
     }
     AudioBuffer::from_samples(rate, channels as u16, interleaved)
+}
+
+/// The error for an Ogg stream whose first packet is not Vorbis.
+fn not_vorbis(first: &[u8]) -> String {
+    if first.starts_with(b"OpusHead") {
+        "Ogg Opus files are not supported yet".to_string()
+    } else if first.starts_with(b"\x7fFLAC") {
+        "Ogg FLAC files are not supported".to_string()
+    } else if first.starts_with(b"Speex") {
+        "Ogg Speex files are not supported".to_string()
+    } else {
+        "this Ogg stream is not Vorbis audio".to_string()
+    }
+}
+
+/// Reads an Ogg Vorbis stream a packet at a time, from a file or from memory, giving exactly what
+/// [`decode_ogg_vorbis`] gives.
+pub(crate) struct VorbisStream<S: Source> {
+    reader: ogg::PacketReader<S>,
+    decoder: Decoder,
+    channels: usize,
+    rate: u32,
+    /// Where the audio pages begin (after the headers).
+    audio_start: u64,
+    /// Frames produced so far (in the decoder's count), and the offset from that to the page positions.
+    produced: u64,
+    offset: u64,
+    have_first: bool,
+    last_granule: Option<u64>,
+    /// Decoded frames not given out yet, one vector per channel (Vorbis order), starting at frame `pending_at`.
+    pending: Vec<Vec<f32>>,
+    pending_at: u64,
+    /// Reading has come to its end; what ended it, if it was damage.
+    ended: bool,
+    error: Option<String>,
+    /// After a seek, frames are decoded before the position they belong at is known (`produced` is unknown until a
+    /// packet carrying a page position has been decoded).
+    placing: bool,
+    /// The stream's last page position, read from the end of the file (for the length).
+    final_granule: Option<u64>,
+    /// A seek has moved away from the start.
+    seeked: bool,
+}
+
+impl<S: Source> VorbisStream<S> {
+    pub fn open(mut win: Window<S>) -> Result<Self, String> {
+        let head = win.get(0, 4)?.to_vec();
+        if !ogg::is_ogg(&head) {
+            return Err("not an Ogg file".to_string());
+        }
+        let mut reader = ogg::PacketReader::new(win, 0);
+        let first = reader.next_packet()?.ok_or("the Ogg stream holds no packets")?;
+        if !first.data.starts_with(b"\x01vorbis") {
+            return Err(not_vorbis(&first.data));
+        }
+        let comment = reader.next_packet()?;
+        let setup = reader.next_packet()?;
+        let (Some(comment), Some(setup)) = (comment, setup) else {
+            return Err("the Vorbis stream ends before its headers do".to_string());
+        };
+        let ident = parse_ident(&first.data)?;
+        if !comment.data.starts_with(b"\x03vorbis") {
+            return Err("the Vorbis comment header is missing".to_string());
+        }
+        let setup = parse_setup(&setup.data, ident.channels)?;
+        let (channels, rate) = (ident.channels, ident.sample_rate);
+        let audio_start = reader.position();
+        let mut s = VorbisStream {
+            reader,
+            decoder: Decoder::new(ident, setup),
+            channels,
+            rate,
+            audio_start,
+            produced: 0,
+            offset: 0,
+            have_first: false,
+            last_granule: None,
+            pending: vec![Vec::new(); channels],
+            pending_at: 0,
+            ended: false,
+            error: None,
+            placing: false,
+            final_granule: None,
+            seeked: false,
+        };
+        s.final_granule = s.last_page_granule()?;
+        // decode up to the first page position, so the offset (and so the length) is known; what is decoded is kept
+        while !s.have_first && !s.ended {
+            s.step()?;
+        }
+        Ok(s)
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// The length, from the last page's position (if the stream gives positions).
+    pub fn total(&self) -> Option<u64> {
+        if !self.have_first {
+            return None;
+        }
+        self.final_granule.map(|g| g.saturating_sub(self.offset))
+    }
+
+    /// The position of the last page of this stream that has one (looking at the end of the file only).
+    fn last_page_granule(&mut self) -> Result<Option<u64>, String> {
+        let Some(serial) = self.reader.serial else { return Ok(None) };
+        let len = self.reader.win.len();
+        let from = len.saturating_sub(2 * ogg::MAX_PAGE as u64).max(self.audio_start);
+        let tail = self.reader.win.get(from, (len - from) as usize)?.to_vec();
+        let mut best = None;
+        let mut i = 0;
+        while i + 27 <= tail.len() {
+            if &tail[i..i + 4] == b"OggS" {
+                if let Some(p) = ogg::parse_page(&tail[i..], from + i as u64) {
+                    if p.serial == serial && p.granule >= 0 {
+                        best = Some(p.granule as u64);
+                    }
+                    i += (p.end - p.offset) as usize;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        Ok(best)
+    }
+
+    /// Decodes one more audio packet (or reaches the end). Errors are kept for after the audio before them.
+    fn step(&mut self) -> Result<(), String> {
+        let packet = match self.reader.next_packet() {
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                self.ended = true;
+                if self.reader.damaged {
+                    self.error = Some("the Ogg data is damaged or cut short".to_string());
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                self.ended = true;
+                self.error = Some(e);
+                return Ok(());
+            }
+        };
+        if packet.data.is_empty() || packet.data[0] & 1 != 0 {
+            return Ok(());
+        }
+        let before = self.pending[0].len();
+        match self.decoder.decode_packet(&packet.data, &mut self.pending) {
+            Ok(frames) => {
+                if !self.placing {
+                    self.produced += frames as u64;
+                }
+            }
+            Err(e) => {
+                for p in &mut self.pending {
+                    p.truncate(before);
+                }
+                self.ended = true;
+                self.error = Some(e);
+                return Ok(());
+            }
+        }
+        if let Some(g) = packet.granule.filter(|&g| g >= 0) {
+            let g = g as u64;
+            if self.placing {
+                // now the frames decoded since the seek can be placed: they end at this page position
+                self.placing = false;
+                self.produced = g.saturating_sub(self.offset);
+                self.pending_at = self.produced.saturating_sub(self.pending[0].len() as u64);
+            } else if !self.have_first {
+                self.have_first = true;
+                if self.reader.has_more()? {
+                    self.offset = g.saturating_sub(self.produced);
+                }
+            }
+            self.last_granule = Some(g);
+        }
+        Ok(())
+    }
+
+    /// Where the audio ends, as far as is known: what the last page position says, and never more than was produced.
+    fn end_limit(&self) -> Option<u64> {
+        match self.last_granule {
+            Some(g) => Some(g.saturating_sub(self.offset).min(self.produced)),
+            None if self.ended => Some(self.produced),
+            None => None,
+        }
+    }
+
+    /// Appends the next frames to `out` (interleaved, in WAV channel order). Ok(false) at the end; an error comes after
+    /// the audio before it.
+    pub fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+        loop {
+            if !self.placing {
+                if let Some(limit) = self.end_limit() {
+                    let held = self.pending[0].len() as u64;
+                    let to = limit.min(self.pending_at + held);
+                    if to > self.pending_at {
+                        let n = (to - self.pending_at) as usize;
+                        let order = wav_order(self.channels);
+                        let cols: Vec<usize> = (0..self.channels)
+                            .map(|slot| order.get(slot).copied().filter(|&c| c < self.channels).unwrap_or(slot))
+                            .collect();
+                        out.reserve(n * self.channels);
+                        for i in 0..n {
+                            for &c in &cols {
+                                out.push(self.pending[c][i]);
+                            }
+                        }
+                        for p in &mut self.pending {
+                            p.drain(..n);
+                        }
+                        self.pending_at = to;
+                        return Ok(true);
+                    }
+                }
+            }
+            if self.ended {
+                if let Some(e) = self.error.take() {
+                    return Err(e);
+                }
+                if !self.placing && self.pending_at == 0 && !self.seeked {
+                    return Err("the Vorbis stream holds no audio".to_string());
+                }
+                return Ok(false);
+            }
+            self.step()?;
+        }
+    }
+
+    /// The last page (of this stream, with a position) whose position is below `granule`, searching by halves.
+    fn page_before(&mut self, granule: u64) -> Result<Option<ogg::PageInfo>, String> {
+        let serial = self.reader.serial.unwrap_or(0);
+        let len = self.reader.win.len();
+        let (mut lo, mut hi) = (self.audio_start, len);
+        let mut best = None;
+        while hi - lo > 1 << 16 {
+            let mid = lo + (hi - lo) / 2;
+            match self.page_with_position(mid, hi, serial)? {
+                Some(p) if (p.granule as u64) < granule => {
+                    best = Some(p);
+                    lo = p.end;
+                }
+                _ => hi = mid,
+            }
+        }
+        let mut at = lo;
+        while let Some(p) = self.page_with_position(at, len, serial)? {
+            if (p.granule as u64) >= granule {
+                break;
+            }
+            best = Some(p);
+            at = p.end;
+        }
+        Ok(best)
+    }
+
+    /// The first page of the stream, with a position, starting at or after `from` (and before `limit`).
+    fn page_with_position(&mut self, from: u64, limit: u64, serial: u32) -> Result<Option<ogg::PageInfo>, String> {
+        let mut at = from;
+        while at + 27 <= limit {
+            let d = self.reader.win.get(at, ogg::MAX_PAGE)?;
+            if d.len() < 27 {
+                return Ok(None);
+            }
+            match d.windows(4).position(|w| w == b"OggS") {
+                Some(i) if i > 0 => at += i as u64,
+                Some(_) => match ogg::parse_page(d, at) {
+                    Some(p) if p.serial == serial && p.granule >= 0 => return Ok(Some(p)),
+                    Some(p) => at = p.end,
+                    None => at += 1,
+                },
+                None => at += (d.len() - 3) as u64,
+            }
+        }
+        Ok(None)
+    }
+
+    /// Starts again from the first audio packet.
+    fn rewind(&mut self) {
+        self.reader.restart_at(self.audio_start);
+        self.decoder.reset();
+        for p in &mut self.pending {
+            p.clear();
+        }
+        self.produced = 0;
+        self.pending_at = 0;
+        self.ended = false;
+        self.error = None;
+        self.placing = false;
+        self.last_granule = None;
+        self.have_first = false;
+        self.offset = 0;
+    }
+
+    /// Goes to frame `target` (or to the end). Returns the frame it really went to, at or before `target` (the caller
+    /// skips the rest).
+    pub fn seek(&mut self, target: u64) -> Result<u64, String> {
+        self.seeked = target > 0;
+        if !self.have_first {
+            self.rewind();
+            self.seeked = target > 0;
+            return Ok(0);
+        }
+        let g = target + self.offset;
+        let p = self.page_before(g)?;
+        let q = match p {
+            Some(p) => self.page_before(p.granule as u64)?,
+            None => None,
+        };
+        let Some(q) = q else {
+            self.rewind();
+            self.seeked = target > 0;
+            return Ok(0);
+        };
+        // read from page `q`: its first whole packet only sets up the overlap, and the first page position after it
+        // says where the frames are
+        let (offset, last) = (self.offset, self.last_granule);
+        self.reader.restart_at(q.offset);
+        self.decoder.reset();
+        for p in &mut self.pending {
+            p.clear();
+        }
+        self.ended = false;
+        self.error = None;
+        self.placing = true;
+        self.offset = offset;
+        self.last_granule = last;
+        while self.placing && !self.ended {
+            self.step()?;
+        }
+        if self.placing {
+            // no page position after the seek point: the stream ends there
+            self.placing = false;
+            for p in &mut self.pending {
+                p.clear();
+            }
+            self.produced = self.pending_at;
+            return Ok(self.pending_at.min(target));
+        }
+        if self.pending_at > target {
+            // the frames could not be placed early enough (an unusual file): read from the start instead
+            self.rewind();
+            self.seeked = target > 0;
+            return Ok(0);
+        }
+        Ok(self.pending_at)
+    }
 }
 
 #[cfg(test)]

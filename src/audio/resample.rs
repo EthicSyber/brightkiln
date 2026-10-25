@@ -27,36 +27,172 @@ pub fn resample(input: &[f32], channels: usize, from: u32, to: u32) -> Vec<f32> 
     if from == to || input.is_empty() || channels == 0 {
         return input.to_vec();
     }
-    let frames_in = input.len() / channels;
-    let frames_out = ((frames_in as u128 * to as u128 + from as u128 / 2) / from as u128) as usize;
-    let ratio = from as f64 / to as f64; // source frames per output frame
-    let cutoff = (to as f64 / from as f64).min(1.0);
-    let half = LOBES / cutoff;
-    let mut out = vec![0.0f32; frames_out * channels];
-    let mut weights: Vec<f64> = Vec::new();
-    for n in 0..frames_out {
-        let pos = n as f64 * ratio;
-        let first = (pos - half).ceil() as i64;
-        let last = (pos + half).floor() as i64;
-        weights.clear();
-        let mut sum = 0.0;
-        for k in first..=last {
-            let w = kernel(k as f64 - pos, cutoff, half);
-            weights.push(w);
-            sum += w;
-        }
-        let inv = if sum.abs() > 1e-12 { 1.0 / sum } else { 0.0 };
-        for c in 0..channels {
-            let mut acc = 0.0;
-            for (i, k) in (first..=last).enumerate() {
-                if k >= 0 && (k as usize) < frames_in {
-                    acc += weights[i] * input[k as usize * channels + c] as f64;
-                }
-            }
-            out[n * channels + c] = (acc * inv) as f32;
+    let mut r = StreamResampler::new(channels, from, to);
+    r.push(input);
+    r.finish();
+    let mut out = Vec::new();
+    r.pull(&mut out, usize::MAX);
+    out
+}
+
+/// The same conversion as [`resample`], done a piece at a time: input is pushed as it arrives and output pulled as soon
+/// as the input it depends on is there. Pushing all of a sound and pulling everything gives exactly the samples
+/// `resample` gives, however the input and output are split up. It can start part way through (see [`seek`]), and
+/// then gives the same samples from there as converting the whole sound would.
+///
+/// [`seek`]: StreamResampler::seek
+pub(crate) struct StreamResampler {
+    channels: usize,
+    from: u32,
+    to: u32,
+    ratio: f64,
+    cutoff: f64,
+    half: f64,
+    /// Input frames held, starting with input frame `base`.
+    input: Vec<f32>,
+    base: u64,
+    /// The next output frame.
+    next: u64,
+    /// The input's length, once its end has been reached.
+    total_in: Option<u64>,
+    weights: Vec<f64>,
+}
+
+impl StreamResampler {
+    pub fn new(channels: usize, from: u32, to: u32) -> Self {
+        let cutoff = (to as f64 / from as f64).min(1.0);
+        StreamResampler {
+            channels,
+            from,
+            to,
+            ratio: from as f64 / to as f64,
+            cutoff,
+            half: LOBES / cutoff,
+            input: Vec::new(),
+            base: 0,
+            next: 0,
+            total_in: None,
+            weights: Vec::new(),
         }
     }
-    out
+
+    fn passthrough(&self) -> bool {
+        self.from == self.to
+    }
+
+    /// The first input frame output frame `n` reads (it may be before the start).
+    fn first_needed(&self, n: u64) -> i64 {
+        if self.passthrough() {
+            return n as i64;
+        }
+        (n as f64 * self.ratio - self.half).ceil() as i64
+    }
+
+    /// Starts again at output frame `n`. Returns the input frame to give next (the caller seeks its decoder there,
+    /// then calls [`set_input_start`] with where the decoder really is).
+    ///
+    /// [`set_input_start`]: StreamResampler::set_input_start
+    pub fn seek(&mut self, n: u64) -> u64 {
+        self.next = n;
+        self.input.clear();
+        self.total_in = None;
+        self.base = self.first_needed(n).max(0) as u64;
+        self.base
+    }
+
+    /// Where the input given next really starts (a decoder asked to seek past its end stops at its end).
+    pub fn set_input_start(&mut self, at: u64) {
+        self.base = at;
+    }
+
+    pub fn push(&mut self, frames: &[f32]) {
+        self.input.extend_from_slice(frames);
+    }
+
+    /// The input has ended (all of it has been pushed).
+    pub fn finish(&mut self) {
+        self.total_in = Some(self.base + (self.input.len() / self.channels) as u64);
+    }
+
+    pub fn finished(&self) -> bool {
+        self.total_in.is_some()
+    }
+
+    /// How many output frames there are in all, once the input's end is known.
+    pub fn total_out(&self) -> Option<u64> {
+        let t = self.total_in?;
+        if self.passthrough() {
+            return Some(t);
+        }
+        Some(((t as u128 * self.to as u128 + self.from as u128 / 2) / self.from as u128) as u64)
+    }
+
+    /// Whether every output frame has been pulled.
+    pub fn done(&self) -> bool {
+        self.total_out().is_some_and(|t| self.next >= t)
+    }
+
+    /// Appends up to `max` output frames whose input is all there. Returns how many.
+    pub fn pull(&mut self, out: &mut Vec<f32>, max: usize) -> usize {
+        let ch = self.channels;
+        let have = self.base + (self.input.len() / ch) as u64; // one past the last input frame held
+        let limit = self.total_out();
+        let mut made = 0;
+        if self.passthrough() {
+            let start = (self.next - self.base) as usize;
+            let mut n = (have - self.next).min(max as u64) as usize;
+            if let Some(t) = limit {
+                n = n.min(t.saturating_sub(self.next) as usize);
+            }
+            out.extend_from_slice(&self.input[start * ch..(start + n) * ch]);
+            self.next += n as u64;
+            made = n;
+        } else {
+            while made < max {
+                let n = self.next;
+                if limit.is_some_and(|t| n >= t) {
+                    break;
+                }
+                let pos = n as f64 * self.ratio;
+                let first = (pos - self.half).ceil() as i64;
+                let last = (pos + self.half).floor() as i64;
+                // every input frame this output reads must be here (or past the end of the input)
+                if self.total_in.is_none() && last >= have as i64 {
+                    break;
+                }
+                let frames_in = self.total_in.unwrap_or(u64::MAX);
+                self.weights.clear();
+                let mut sum = 0.0;
+                for k in first..=last {
+                    let w = kernel(k as f64 - pos, self.cutoff, self.half);
+                    self.weights.push(w);
+                    sum += w;
+                }
+                let inv = if sum.abs() > 1e-12 { 1.0 / sum } else { 0.0 };
+                for c in 0..ch {
+                    let mut acc = 0.0;
+                    for (i, k) in (first..=last).enumerate() {
+                        if k >= 0 && (k as u64) < frames_in && (k as u64) >= self.base && (k as u64) < have {
+                            acc += self.weights[i] * self.input[(k as u64 - self.base) as usize * ch + c] as f64;
+                        }
+                    }
+                    out.push((acc * inv) as f32);
+                }
+                self.next += 1;
+                made += 1;
+            }
+        }
+        // let go of input no later output needs
+        let keep_from = self.first_needed(self.next).max(0) as u64;
+        if keep_from > self.base {
+            let drop = ((keep_from - self.base) as usize).min(self.input.len() / ch);
+            if drop * ch * 2 >= self.input.len() || drop > 4096 {
+                self.input.drain(..drop * ch);
+                self.base += drop as u64;
+            }
+        }
+        made
+    }
 }
 
 #[cfg(test)]
@@ -66,6 +202,40 @@ mod tests {
 
     fn sine(freq: f64, rate: u32, frames: usize) -> Vec<f32> {
         (0..frames).map(|i| (0.5 * (2.0 * PI * freq * i as f64 / rate as f64).sin()) as f32).collect()
+    }
+
+    #[test]
+    fn converting_in_pieces_gives_exactly_what_converting_all_at_once_gives() {
+        let x: Vec<f32> =
+            sine(997.0, 44100, 9000).iter().zip(sine(1500.0, 44100, 9000)).flat_map(|(a, b)| [*a, b]).collect();
+        for (from, to) in [(44100, 48000), (44100, 22050), (44100, 44100), (44100, 8000), (8000, 44100)] {
+            let whole = resample(&x, 2, from, to);
+            for (inc, outc) in [(1usize, 1usize), (7, 300), (1000, 3), (4096, 4096)] {
+                let mut r = StreamResampler::new(2, from, to);
+                let mut got = Vec::new();
+                for piece in x.chunks(inc * 2) {
+                    r.push(piece);
+                    while r.pull(&mut got, outc) > 0 {}
+                }
+                r.finish();
+                while r.pull(&mut got, outc) > 0 {}
+                assert!(r.done());
+                assert_eq!(got, whole, "{from} -> {to} in pieces of {inc} and {outc}");
+            }
+            // starting part way gives what the whole conversion has from there
+            for start in
+                [0u64, 1, 37, 2000, whole.len() as u64 / 2 - 5].into_iter().filter(|&s| s < whole.len() as u64 / 2)
+            {
+                let mut r = StreamResampler::new(2, from, to);
+                let at = r.seek(start) as usize;
+                r.set_input_start(at as u64);
+                r.push(&x[at.min(x.len() / 2) * 2..]);
+                r.finish();
+                let mut got = Vec::new();
+                r.pull(&mut got, usize::MAX);
+                assert_eq!(got, whole[start as usize * 2..], "{from} -> {to} from {start}");
+            }
+        }
     }
 
     #[test]

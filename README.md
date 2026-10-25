@@ -88,7 +88,7 @@ Audio (the `audio` feature, on by default) can be used from Rust, C and Python: 
 with no audio libraries underneath. A mixer (voices with volume, pan, pitch and looping, buses, a limiter, and effects on
 voices and buses: filters, delay, reverb, compressor, distortion, chorus and flanger) and a soundboard (pads, choke groups,
 saved layouts) render to buffers, and `AudioOutput` plays a mixer through the sound card (CoreAudio on macOS, ALSA on Linux,
-WASAPI on Windows).
+WASAPI on Windows). Long files can be streamed: played while they are read, never decoded whole into memory.
 
 ```python
 from brightkiln import audio
@@ -96,6 +96,7 @@ from brightkiln import audio
 speakers = audio.AudioOutput.default()      # audio.AudioOutput.silent() where there is no sound card
 beep = speakers.mixer.load(audio.tone(880, 0.1))
 speakers.mixer.play(beep, volume=0.5, pan=-0.3)
+speakers.mixer.play_stream(audio.AudioStream("music.ogg"), volume=0.6, loops=0)   # read as it plays
 ```
 
 In Rust:
@@ -167,6 +168,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Decoder robustness | mutated PNG/fonts, decompression-bomb headers | `tests/decode_robust.rs` |
 | C ABI | real C program built against the generated header | `tests/c/abi_smoke.c` |
 | Audio from C and Python | the same samples and bytes as the Rust API (bit for bit) for synthesis, editing, WAV, the mixer with effects, and the soundboard; a sine against libm and Python's `math`; WAV files against Python's `wave`; the low-pass against scipy; freed, forged and wrong-kind handles, double frees, stale ids, threads (one mixer from four threads; a free during a render), random call sequences, leaks | `tests/ffi_audio.rs`, `tests/c/audio_smoke.c`, `python/tests/test_audio.py`, `examples/audio_reference.rs` |
+| Streaming | every format read in pieces gives exactly the samples of a whole decode, seeks land on the exact frame; a stream voice sounds exactly like the file loaded and played (options, loops, seeks, any block size); underruns, damaged and cut files, threads, misuse; the same from C and Python (a WAV stream also against values read by hand and by Python's `wave`) | `src/audio/stream_tests.rs`, `tests/ffi_audio.rs`, `tests/c/audio_smoke.c`, `python/tests/test_audio.py` |
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
 | GPU vs software | the headless wgpu renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
 | Audio (Rust API so far) | decoding WAV (PCM, float, A-law, µ-law, IMA and Microsoft ADPCM), AIFF/AIFF-C, CAF, FLAC, Ogg Vorbis and MP3 (MPEG-1, 2 and 2.5 Layer III, all nine sample rates; MP3 matches ffmpeg to float rounding, about 2e-6, on 17 files made by an encoder, with gapless trimming from the Xing/LAME header), each checked against reference data (lossless formats sample-exact; ADPCM identical to ffmpeg's output; Vorbis within 5e-7 of ffmpeg's decode, sample-aligned with it, and checked against the true tones the files were made from; the Ogg container, checksums and multi-page packets tested separately); a test-only FLAC encoder covering every channel mode, bit depth, block size and rate code; damaged and truncated files; resampling (pitch, level, anti-aliasing), synthesis (pitch and harmonics of each wave, noise spectra, envelopes), analysis (FFT, pitch) | `src/audio/`, `tests/assets/audio/`, `scripts/make_audio_fixtures.py`, `fuzz/fuzz_targets/decode_audio.rs` |

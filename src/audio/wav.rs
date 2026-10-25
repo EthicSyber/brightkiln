@@ -8,6 +8,8 @@ use super::adpcm;
 use super::buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
 };
+use super::pcm::{convert, Codec, Layout, PcmKind};
+use super::source::{SliceSource, Source, Window};
 
 /// How to store samples when writing a WAV file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,31 +85,43 @@ pub fn fact_frames(data: &[u8]) -> Option<usize> {
     None
 }
 
-/// Read a WAV file.
-pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, String> {
-    if !is_wav(data) {
+/// Where a WAV file's sound is and how it is coded. Reads only the chunk headers and the format chunk.
+pub(crate) fn layout<S: Source>(w: &mut Window<S>) -> Result<Layout, String> {
+    let len = w.len();
+    let head = w.get(0, 12)?.to_vec();
+    if !is_wav(&head) {
         return Err("not a WAV file".to_string());
     }
     let (mut tag, mut channels, mut rate, mut block, mut bits) = (0u16, 0u16, 0u32, 0u16, 0u16);
     let mut have_fmt = false;
-    let mut fmt_bytes: &[u8] = &[];
-    let mut pos = 12;
-    let mut payload: Option<&[u8]> = None;
-    while pos + 8 <= data.len() {
-        let id = &data[pos..pos + 4];
-        let size = le32(data, pos + 4).unwrap_or(0) as usize;
+    let mut fmt_bytes: Vec<u8> = Vec::new();
+    let mut pos: u64 = 12;
+    let mut payload: Option<(u64, u64)> = None;
+    let mut fact: Option<u64> = None;
+    let mut fact_done = false;
+    while pos + 8 <= len {
+        let h = w.get(pos, 8)?.to_vec();
+        let id = &h[0..4];
+        let size32 = le32(&h, 4).unwrap_or(0);
+        let size = size32 as u64;
         let body = pos + 8;
-        let available = data.len() - body;
+        let available = len - body;
+        if id == b"fact" && size >= 4 && !fact_done {
+            // the first `fact` chunk that holds a count (what `fact_frames` finds)
+            fact_done = true;
+            fact = w.exact(body, 4)?.map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64);
+        }
         if id == b"fmt " {
-            let fmt = &data[body..body + size.min(available)];
+            // only the first 22 + 4 * 65535 bytes can matter (the most predictor pairs there can be)
+            let fmt = w.get(body, size.min(available).min(22 + 4 * 65535) as usize)?.to_vec();
             if fmt.len() < 16 {
                 return Err("the WAV format chunk is too short".to_string());
             }
-            tag = le16(fmt, 0).unwrap_or(0);
-            channels = le16(fmt, 2).unwrap_or(0);
-            rate = le32(fmt, 4).unwrap_or(0);
-            block = le16(fmt, 12).unwrap_or(0);
-            bits = le16(fmt, 14).unwrap_or(0);
+            tag = le16(&fmt, 0).unwrap_or(0);
+            channels = le16(&fmt, 2).unwrap_or(0);
+            rate = le32(&fmt, 4).unwrap_or(0);
+            block = le16(&fmt, 12).unwrap_or(0);
+            bits = le16(&fmt, 14).unwrap_or(0);
             if tag == TAG_EXTENSIBLE {
                 // the real format is the first two bytes of the sub-format GUID
                 tag = fmt
@@ -119,28 +133,43 @@ pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, String> {
             have_fmt = true;
         } else if id == b"data" {
             // a streamed file may say 0 or 0xFFFFFFFF: take what is there
-            let len = if size == 0 || size > available { available } else { size };
-            payload = Some(&data[body..body + len]);
+            let n = if size == 0 || size > available { available } else { size };
+            payload = Some((body, n));
             if have_fmt {
                 break;
             }
         }
         pos = body.saturating_add(size).saturating_add(size & 1); // chunks are padded to an even length
     }
+    if !fact_done {
+        fact = fact_after(w, pos)?;
+    }
     if !have_fmt {
         return Err("the WAV file has no format chunk".to_string());
     }
-    let payload = payload.ok_or("the WAV file has no sound data")?;
+    let (offset, data_len) = payload.ok_or("the WAV file has no sound data")?;
     if channels == 0 || channels > BK_AUDIO_MAX_CHANNELS {
         return Err(format!("{UNSUPPORTED}: {channels} channels (up to {BK_AUDIO_MAX_CHANNELS} are handled)"));
     }
     if !(BK_AUDIO_MIN_SAMPLE_RATE..=BK_AUDIO_MAX_SAMPLE_RATE).contains(&rate) {
         return Err(format!("{UNSUPPORTED}: a sample rate of {rate} Hz"));
     }
+    let mut out = Layout {
+        sample_rate: rate,
+        channels: channels as usize,
+        codec: Codec::Pcm(PcmKind::WavU8),
+        offset,
+        len: data_len,
+        frames: None,
+    };
     if tag == TAG_IMA_ADPCM || tag == TAG_MS_ADPCM {
         let block_align = block as usize;
-        let samples = if tag == TAG_IMA_ADPCM {
-            adpcm::decode_ima(payload, channels as usize, block_align)?
+        let ch = channels as usize;
+        out.codec = if tag == TAG_IMA_ADPCM {
+            if block_align < 8 * ch || (block_align - 4 * ch) % (4 * ch) != 0 {
+                return Err(format!("unsupported IMA ADPCM block size ({block_align} bytes for {channels} channels)"));
+            }
+            Codec::Ima(block_align)
         } else {
             // the format chunk carries the predictor pairs: after the 18-byte header come the samples-per-block, the
             // number of pairs, and the pairs themselves
@@ -154,51 +183,84 @@ pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, String> {
                 .collect();
             let pairs =
                 if pairs.len() == count && count > 0 { pairs } else { adpcm::MS_STANDARD_COEFFICIENTS.to_vec() };
-            adpcm::decode_ms(payload, channels as usize, block_align, &pairs)?
+            if ch > 2 || block_align < 7 * ch {
+                return Err(format!(
+                    "unsupported Microsoft ADPCM block size ({block_align} bytes for {channels} channels)"
+                ));
+            }
+            Codec::Ms(block_align, pairs)
         };
-        let all = AudioBuffer::from_i16(rate, channels, &samples)?;
         // blocks hold more than the sound: the `fact` chunk says how much is real
-        return Ok(match fact_frames(data) {
-            Some(n) if n > 0 && n < all.frames() => all.slice(0, n),
-            _ => all,
-        });
+        out.frames = fact;
+        return Ok(out);
     }
-    let per = match (tag, bits) {
-        (TAG_PCM, 8) | (TAG_ALAW, 8) | (TAG_MULAW, 8) => 1,
-        (TAG_PCM, 16) => 2,
-        (TAG_PCM, 24) => 3,
-        (TAG_PCM, 32) | (TAG_FLOAT, 32) => 4,
-        (TAG_FLOAT, 64) => 8,
+    let kind = match (tag, bits) {
+        (TAG_PCM, 8) => PcmKind::WavU8,
+        (TAG_ALAW, 8) => PcmKind::Alaw,
+        (TAG_MULAW, 8) => PcmKind::Mulaw,
+        (TAG_PCM, 16) => PcmKind::WavS16,
+        (TAG_PCM, 24) => PcmKind::WavS24,
+        (TAG_PCM, 32) => PcmKind::WavS32,
+        (TAG_FLOAT, 32) => PcmKind::WavF32,
+        (TAG_FLOAT, 64) => PcmKind::WavF64,
         _ => return Err(format!("{UNSUPPORTED} (format {tag}, {bits} bits)")),
     };
-    if block as usize != per * channels as usize {
+    if block as usize != kind.bytes() * channels as usize {
         return Err(format!("{UNSUPPORTED}: the block size {block} does not fit {channels} channels of {bits} bits"));
     }
-    let samples = payload.len() / per;
-    let samples = samples - samples % channels as usize; // whole frames only (a truncated file loses its last bit)
-    if samples > BK_AUDIO_MAX_SAMPLES {
-        return Err(format!("that is too much audio ({samples} samples)"));
+    out.codec = Codec::Pcm(kind);
+    Ok(out)
+}
+
+/// The `fact` chunk's frame count, looking on from `pos` (the layout walk stops at the data chunk; the `fact` chunk
+/// may come after it).
+fn fact_after<S: Source>(w: &mut Window<S>, mut pos: u64) -> Result<Option<u64>, String> {
+    let len = w.len();
+    while pos + 8 <= len {
+        let h = w.get(pos, 8)?.to_vec();
+        let size = le32(&h, 4).unwrap_or(0) as u64;
+        if &h[0..4] == b"fact" && size >= 4 {
+            return Ok(w.exact(pos + 8, 4)?.map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64));
+        }
+        pos = match (pos + 8).checked_add(size).and_then(|p| p.checked_add(size & 1)) {
+            Some(p) => p,
+            None => return Ok(None),
+        };
     }
-    let b = &payload[..samples * per];
-    let out: Vec<f32> = match (tag, bits) {
-        (TAG_PCM, 8) => b.iter().map(|&v| (v as f32 - 128.0) / 128.0).collect(),
-        (TAG_PCM, 16) => b.chunks_exact(2).map(|v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.0).collect(),
-        (TAG_PCM, 24) => {
-            b.chunks_exact(3).map(|v| (i32::from_le_bytes([0, v[0], v[1], v[2]]) >> 8) as f32 / 8_388_608.0).collect()
+    Ok(None)
+}
+
+/// Read a WAV file.
+pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, String> {
+    let mut w = Window::new(SliceSource(data));
+    let layout = layout(&mut w)?;
+    let payload = &data[layout.offset as usize..(layout.offset + layout.len) as usize];
+    let channels = layout.channels as u16;
+    match &layout.codec {
+        Codec::Ima(_) | Codec::Ms(_, _) => {
+            let samples = match &layout.codec {
+                Codec::Ima(block) => adpcm::decode_ima(payload, layout.channels, *block)?,
+                Codec::Ms(block, pairs) => adpcm::decode_ms(payload, layout.channels, *block, pairs)?,
+                Codec::Pcm(_) => unreachable!(),
+            };
+            let all = AudioBuffer::from_i16(layout.sample_rate, channels, &samples)?;
+            Ok(match layout.frames {
+                Some(n) if n > 0 && (n as usize) < all.frames() => all.slice(0, n as usize),
+                _ => all,
+            })
         }
-        (TAG_PCM, 32) => {
-            b.chunks_exact(4).map(|v| i32::from_le_bytes([v[0], v[1], v[2], v[3]]) as f32 / 2_147_483_648.0).collect()
+        Codec::Pcm(kind) => {
+            let per = kind.bytes();
+            let samples = payload.len() / per;
+            let samples = samples - samples % channels as usize; // whole frames only (a truncated file loses its last bit)
+            if samples > BK_AUDIO_MAX_SAMPLES {
+                return Err(format!("that is too much audio ({samples} samples)"));
+            }
+            let mut out = Vec::with_capacity(samples);
+            convert(*kind, &payload[..samples * per], &mut out);
+            AudioBuffer::from_samples(layout.sample_rate, channels, out)
         }
-        (TAG_FLOAT, 32) => b.chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).collect(),
-        (TAG_FLOAT, 64) => b
-            .chunks_exact(8)
-            .map(|v| f64::from_le_bytes([v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]]) as f32)
-            .collect(),
-        (TAG_ALAW, _) => b.iter().map(|&v| alaw_to_i16(v) as f32 / 32768.0).collect(),
-        (TAG_MULAW, _) => b.iter().map(|&v| mulaw_to_i16(v) as f32 / 32768.0).collect(),
-        _ => unreachable!("every accepted format is handled above"),
-    };
-    AudioBuffer::from_samples(rate, channels, out)
+    }
 }
 
 /// Write audio as a WAV file.

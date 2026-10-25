@@ -84,9 +84,77 @@ int main(void) {
   CHECK(bk_audio_decode(wav, wav_len, &back) == BK_OK, 15);
   uint8_t name[8];
   CHECK(bk_audio_detect_format(wav, wav_len, name, sizeof name) == 3 && !memcmp(name, "wav", 3), 16);
+  printf("synthesis and WAV ok\n");
+
+  /* streaming the same WAV bytes: every sample checked against the 16-bit values read by hand above */
+  {
+    BkAudioStream *st = NULL;
+    CHECK(bk_audio_stream_open_memory(wav, wav_len, &st) == BK_OK, 200);
+    uint32_t sr = 0; uint16_t sc = 0; int64_t sf = 0;
+    CHECK(bk_audio_stream_info(st, &sr, &sc, &sf) == BK_OK && sr == 48000 && sc == 1 && sf == 4800, 201);
+    uint8_t fname[8]; size_t flen = 0;
+    CHECK(bk_audio_stream_format(st, fname, sizeof fname, &flen) == BK_OK && flen == 3 && !memcmp(fname, "wav", 3), 202);
+    static float piece[333];
+    size_t total = 0, n = 0;
+    int bad = 0;
+    do {
+      CHECK(bk_audio_stream_read(st, piece, 333, &n) == BK_OK, 203);
+      for (size_t i = 0; i < n; i++)
+        if (piece[i] != (int16_t)le16(data + 2 * (total + i)) / 32768.0f) bad++;
+      total += n;
+    } while (n > 0);
+    CHECK(total == 4800 && bad == 0, 204);
+    BkStreamStatus ss;
+    CHECK(bk_audio_stream_status(st, &ss) == BK_OK && ss.state == BK_STREAM_DECODER && ss.finished == 1 &&
+          ss.position == 4800 && ss.has_error == 0, 205);
+    CHECK(bk_audio_stream_seek(st, 1234) == BK_OK, 206);
+    CHECK(bk_audio_stream_read(st, piece, 1, &n) == BK_OK && n == 1 &&
+          piece[0] == (int16_t)le16(data + 2 * 1234) / 32768.0f, 207);
+    CHECK(bk_audio_stream_seek(st, 0) == BK_OK, 208);
+    CHECK(bk_audio_stream_pump(st) == BK_ERR_INVALID, 209);
+    size_t elen = 99;
+    CHECK(bk_audio_stream_error(st, NULL, 0, &elen) == BK_OK && elen == 0, 210);
+
+    /* played by hand-pumping, it sounds exactly like the whole file loaded and played */
+    BkMixer *ms = NULL, *ml = NULL;
+    CHECK(bk_mixer_new(44100, 2, &ms) == BK_OK && bk_mixer_new(44100, 2, &ml) == BK_OK, 211);
+    BkStreamOptions so;
+    CHECK(bk_stream_options_default(&so) == BK_OK && so.reading == BK_STREAM_READ_THREAD && so.buffer_seconds == 0.5,
+          212);
+    so.reading = BK_STREAM_READ_MANUAL;
+    so.buffer_seconds = 0.05;
+    BkPlayOptions po;
+    bk_play_options_default(&po);
+    po.pan = 0.25f;
+    uint64_t sv = 0, lv = 0, lsnd = 0;
+    CHECK(bk_mixer_play_stream(ms, st, &po, &so, &sv) == BK_OK && sv != 0, 213);
+    CHECK(bk_mixer_load(ml, back, &lsnd) == BK_OK && bk_mixer_play(ml, lsnd, &po, &lv) == BK_OK, 214);
+    CHECK(bk_audio_stream_status(st, &ss) == BK_OK && ss.state == BK_STREAM_PLAYING && ss.capacity_frames > 0, 215);
+    CHECK(bk_audio_stream_read(st, piece, 1, &n) == BK_ERR_INVALID, 216);
+    uint64_t again = 0;
+    CHECK(bk_mixer_play_stream(ms, st, NULL, NULL, &again) == BK_ERR_INVALID, 217);
+    static float a[2 * 256], b[2 * 256];
+    int differ = 0;
+    for (int k = 0; k < 16; k++) { /* the voice is still playing after these 16 blocks */
+      if (k == 8) {
+        CHECK(bk_mixer_seek(ms, sv, 1u << 30) == BK_ERR_INVALID, 222);
+        CHECK(bk_mixer_seek(ms, sv, 777) == 1 && bk_mixer_seek(ml, lv, 777) == 1, 218);
+      }
+      CHECK(bk_audio_stream_pump(st) >= 0, 219);
+      CHECK(bk_mixer_render_into(ms, a, 512) == BK_OK && bk_mixer_render_into(ml, b, 512) == BK_OK, 220);
+      if (memcmp(a, b, sizeof a)) differ++;
+    }
+    CHECK(differ == 0, 221);
+    CHECK(bk_mixer_stop(ms, sv, 0) == 1 && bk_mixer_render_into(ms, a, 512) == BK_OK, 223);
+    CHECK(bk_audio_stream_status(st, &ss) == BK_OK && ss.state == BK_STREAM_CLOSED, 224);
+    CHECK(bk_audio_stream_free(st) == BK_OK && bk_audio_stream_free(st) == BK_ERR_HANDLE, 225);
+    CHECK(bk_audio_stream_status((BkAudioStream *)ms, &ss) == BK_ERR_HANDLE, 226);
+    CHECK(bk_audio_stream_open("/no/such/file.flac", 18, &st) == BK_ERR_IO, 227);
+    CHECK(bk_mixer_free(ms) == BK_OK && bk_mixer_free(ml) == BK_OK, 228);
+  }
   bk_buffer_free(wav, wav_len);
   CHECK(bk_audio_buffer_free(back) == BK_OK, 17);
-  printf("synthesis and WAV ok\n");
+  printf("streaming ok\n");
 
   /* a mixer: a voice panned hard left plays only on the left */
   BkMixer *m = NULL;

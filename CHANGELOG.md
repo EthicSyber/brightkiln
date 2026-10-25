@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.21.0
+
+- **Streaming** (`audio::stream`): play a file as it is read, so memory use does not grow with its length.
+  - `StreamDecoder` reads any file the decoder handles (WAV including ADPCM, AIFF, AIFF-C, CAF, FLAC, Ogg Vorbis, MP3) in
+    pieces of any size and seeks to any frame, giving exactly the samples a whole decode gives.
+  - `Mixer::play_stream` plays it as a voice that does everything a voice does (stop, pause, volume, pan, pitch, loops and
+    loop points, fades, effects, buses), and sounds the same as loading the whole file, whatever the block sizes. New
+    `Mixer::seek` works on every voice. Reading happens off the audio thread: a reader thread (`StreamReading::Thread`, the
+    default) or your own `pump()` calls (`StreamReading::Manual`); `StreamOptions::buffer_seconds` (0.05 to 30) sets the
+    read-ahead. `AudioOutput::play_stream` (and `Mixer::prepare_stream` / `add_prepared_stream`) read the start of the
+    stream without holding the mixer. A dry ring is an underrun (the voice holds its place, silent, and it is counted);
+    a damaged or cut-short file plays to the damage and says why.
+  - From C: `BkAudioStream` (`bk_audio_stream_open`, `_open_memory`, `_free`, `_info`, `_format`, `_read`, `_seek`,
+    `_error`, `_status`, `_pump`), `BkStreamOptions`, `BkStreamStatus` (`BK_STREAM_DECODER`, `_PLAYING`, `_CLOSED`),
+    `bk_mixer_play_stream` and `bk_mixer_seek`. Refused options leave the stream a decoder; a failure after it was handed
+    over (every voice busy with something more important) leaves it closed with the reason. From Python:
+    `audio.AudioStream`, `Mixer.play_stream`, `Mixer.seek`. `bk_version` is `0x1500`.
+- **Checked** against the Rust API bit for bit (C streams decode and render like Rust streams, seeks included, in
+  `tests/ffi_audio.rs`; Python against new `examples/audio_reference.rs` scenarios), against code that is not ours (a
+  streamed WAV against values read by hand in C and against Python's `wave`), and for misuse: refused options, playing
+  twice, reading a played stream, unpumped manual streams running dry, a voice the mixer refuses after hand-over, damaged
+  and cut-short files, and four streams played from four threads through an output. Broken on purpose in 30 ways (the C
+  layer, the mixer's checks and the Python layer): all caught, 2 of them only after tests were added for them. Not
+  verified: streaming through a real sound card, running on macOS or Windows (both are linted for those targets), and CI
+  (not run for this release).
+
 ## 0.20.0
 
 - **Audio from C and Python.** Everything in the Rust audio layer now has a C interface (`bk_audio_*`, `bk_mixer_*`,

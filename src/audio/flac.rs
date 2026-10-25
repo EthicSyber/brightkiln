@@ -5,6 +5,7 @@
 use super::buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
 };
+use super::source::{SliceSource, Source, Window};
 
 /// Is this a FLAC file (possibly with an ID3v2 tag in front)?
 pub fn is_flac(data: &[u8]) -> bool {
@@ -117,6 +118,10 @@ struct StreamInfo {
     sample_rate: u32,
     channels: usize,
     bits: u32,
+    /// The largest block (every frame's size, but the last's, in a stream of fixed-size frames).
+    max_block: u32,
+    /// Samples per channel in all, if the encoder knew (0 if not).
+    total: u64,
 }
 
 fn parse_streaminfo(b: &[u8]) -> Result<StreamInfo, String> {
@@ -135,7 +140,9 @@ fn parse_streaminfo(b: &[u8]) -> Result<StreamInfo, String> {
     if !(4..=32).contains(&bits) {
         return Err(format!("the FLAC file has {bits}-bit samples (4 to 32 are handled)"));
     }
-    Ok(StreamInfo { sample_rate, channels, bits })
+    let max_block = u16::from_be_bytes([b[2], b[3]]) as u32;
+    let total = (((b[13] & 15) as u64) << 32) | u32::from_be_bytes([b[14], b[15], b[16], b[17]]) as u64;
+    Ok(StreamInfo { sample_rate, channels, bits, max_block, total })
 }
 
 fn read_utf8_number(bits: &mut Bits) -> Result<u64, String> {
@@ -377,48 +384,230 @@ fn decode_frame(bits: &mut Bits, info: &StreamInfo) -> Result<Frame, String> {
 
 /// Read a FLAC file. If the data is damaged part way, everything before the damage is returned.
 pub fn decode_flac(data: &[u8]) -> Result<AudioBuffer, String> {
-    let mut pos = stream_start(data).ok_or("not a FLAC file")? + 4;
-    let mut info = None;
-    loop {
-        let header = *data.get(pos).ok_or("the FLAC file ends inside its metadata")?;
-        let length = data
-            .get(pos + 1..pos + 4)
-            .map(|b| ((b[0] as usize) << 16) | ((b[1] as usize) << 8) | b[2] as usize)
-            .ok_or("the FLAC file ends inside its metadata")?;
-        pos += 4;
-        let body = data.get(pos..pos + length).ok_or("the FLAC file ends inside its metadata")?;
-        if header & 0x7F == 0 {
-            info = Some(parse_streaminfo(body)?);
-        }
-        pos += length;
-        if header & 0x80 != 0 {
-            break;
-        }
-    }
-    let info = info.ok_or("the FLAC file has no stream info")?;
-    let mut bits = Bits { data: &data[pos..], pos: 0 };
+    let mut stream = FlacStream::open(Window::new(SliceSource(data)))?;
     let mut out: Vec<f32> = Vec::new();
-    while bits.bits_left() >= 48 {
-        let frame = match decode_frame(&mut bits, &info) {
-            Ok(f) => f,
+    loop {
+        let before = out.len();
+        match stream.next(&mut out) {
+            Ok(true) => {}
+            Ok(false) => break,
             Err(e) if out.is_empty() => return Err(e),
             Err(_) => break, // keep what came before the damage
-        };
-        let scale = 1.0 / (1u64 << (frame.bits - 1)) as f64;
-        let block = frame.channels[0].len();
-        if (out.len() + block * info.channels) > BK_AUDIO_MAX_SAMPLES {
-            return Err("that is too much audio".to_string());
         }
-        for i in 0..block {
-            for c in &frame.channels {
-                out.push((c[i] as f64 * scale) as f32);
-            }
+        if out.len() > BK_AUDIO_MAX_SAMPLES {
+            out.truncate(before);
+            return Err("that is too much audio".to_string());
         }
     }
     if out.is_empty() {
         return Err("the FLAC file holds no audio".to_string());
     }
-    AudioBuffer::from_samples(info.sample_rate, info.channels as u16, out)
+    AudioBuffer::from_samples(stream.info.sample_rate, stream.info.channels as u16, out)
+}
+
+/// The first sample of the frame whose header starts `d`, if `d` starts with a whole frame header that passes its
+/// checksum and agrees with the stream.
+fn frame_header_position(d: &[u8], info: &StreamInfo) -> Option<u64> {
+    let mut bits = Bits { data: d, pos: 0 };
+    if bits.read(14).ok()? != 0x3FFE || bits.read(1).ok()? != 0 {
+        return None;
+    }
+    let variable = bits.read(1).ok()? == 1;
+    let block_code = bits.read(4).ok()?;
+    let rate_code = bits.read(4).ok()?;
+    let channel_code = bits.read(4).ok()?;
+    let size_code = bits.read(3).ok()?;
+    if bits.read(1).ok()? != 0 || block_code == 0 || rate_code == 15 || channel_code > 10 || size_code == 3 {
+        return None;
+    }
+    let number = read_utf8_number(&mut bits).ok()?;
+    match block_code {
+        6 => {
+            bits.read(8).ok()?;
+        }
+        7 => {
+            bits.read(16).ok()?;
+        }
+        _ => {}
+    }
+    match rate_code {
+        12 => {
+            bits.read(8).ok()?;
+        }
+        13 | 14 => {
+            bits.read(16).ok()?;
+        }
+        _ => {}
+    }
+    let header_end = bits.byte_pos();
+    if bits.read(8).ok()? as u8 != crc8(&d[..header_end]) {
+        return None;
+    }
+    let channels = if channel_code <= 7 { channel_code as usize + 1 } else { 2 };
+    if channels != info.channels {
+        return None;
+    }
+    Some(if variable { number } else { number * info.max_block.max(1) as u64 })
+}
+
+/// Reads a FLAC stream a frame at a time, from a file or from memory.
+pub(crate) struct FlacStream<S: Source> {
+    win: Window<S>,
+    info: StreamInfo,
+    /// Where the first frame is, and where the next frame to decode is.
+    data_start: u64,
+    pos: u64,
+    /// How many bytes to read in to decode a frame (grows when a frame is bigger).
+    want: usize,
+}
+
+impl<S: Source> FlacStream<S> {
+    /// Reads the metadata (up to the first frame).
+    pub fn open(mut win: Window<S>) -> Result<Self, String> {
+        let head = win.get(0, 10)?.to_vec();
+        let start = if head.starts_with(b"fLaC") {
+            0
+        } else if head.len() >= 10 && &head[0..3] == b"ID3" {
+            let size = ((head[6] as u64) << 21) | ((head[7] as u64) << 14) | ((head[8] as u64) << 7) | head[9] as u64;
+            let at = 10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 };
+            if win.exact(at, 4)?.as_deref() != Some(b"fLaC") {
+                return Err("not a FLAC file".to_string());
+            }
+            at
+        } else {
+            return Err("not a FLAC file".to_string());
+        };
+        let mut pos = start + 4;
+        let mut info = None;
+        loop {
+            let h = win.exact(pos, 4)?.ok_or("the FLAC file ends inside its metadata")?;
+            let length = ((h[1] as u64) << 16) | ((h[2] as u64) << 8) | h[3] as u64;
+            pos += 4;
+            if pos + length > win.len() {
+                return Err("the FLAC file ends inside its metadata".to_string());
+            }
+            if h[0] & 0x7F == 0 {
+                let body = win.get(pos, length as usize)?.to_vec();
+                info = Some(parse_streaminfo(&body)?);
+            }
+            pos += length;
+            if h[0] & 0x80 != 0 {
+                break;
+            }
+        }
+        let info = info.ok_or("the FLAC file has no stream info")?;
+        Ok(FlacStream { win, info, data_start: pos, pos, want: 1 << 16 })
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.info.sample_rate
+    }
+
+    pub fn channels(&self) -> usize {
+        self.info.channels
+    }
+
+    /// The length the stream info gives, if it gives one.
+    pub fn total(&self) -> Option<u64> {
+        (self.info.total > 0).then_some(self.info.total)
+    }
+
+    /// Decodes the frame at `self.pos`; returns it and its length in bytes. None at the end of the data.
+    fn frame_at(&mut self, pos: u64) -> Result<Option<(Frame, u64)>, String> {
+        let remaining = self.win.len().saturating_sub(pos);
+        if remaining * 8 < 48 {
+            return Ok(None);
+        }
+        loop {
+            let slice = self.win.get(pos, self.want)?;
+            let whole = slice.len() as u64 == remaining;
+            let mut bits = Bits { data: slice, pos: 0 };
+            match decode_frame(&mut bits, &self.info) {
+                Ok(frame) => return Ok(Some((frame, bits.byte_pos() as u64))),
+                Err(e) if e == SHORT && !whole => self.want = self.want.saturating_mul(2),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Appends the next frame's samples (interleaved) to `out`. Ok(false) at the end.
+    pub fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+        let Some((frame, len)) = self.frame_at(self.pos)? else { return Ok(false) };
+        self.pos += len;
+        let scale = 1.0 / (1u64 << (frame.bits - 1)) as f64;
+        let block = frame.channels[0].len();
+        out.reserve(block * frame.channels.len());
+        for i in 0..block {
+            for c in &frame.channels {
+                out.push((c[i] as f64 * scale) as f32);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The next good frame at or after `from` (and before `limit`): where it is and its first sample.
+    fn find_frame(&mut self, from: u64, limit: u64) -> Result<Option<(u64, u64)>, String> {
+        let mut at = from;
+        let end = limit.min(self.win.len());
+        while at + 2 <= end {
+            let chunk = self.win.get(at, 1 << 16)?.to_vec();
+            if chunk.len() < 2 {
+                return Ok(None);
+            }
+            for i in 0..chunk.len() - 1 {
+                let p = at + i as u64;
+                if p >= end {
+                    return Ok(None);
+                }
+                if chunk[i] == 0xFF && chunk[i + 1] & 0xFE == 0xF8 {
+                    let head = self.win.get(p, 16)?.to_vec();
+                    if let Some(first) = frame_header_position(&head, &self.info) {
+                        // a header can be faked by the data: the whole frame must decode and pass its checksum
+                        if let Ok(Some(_)) = self.frame_at(p) {
+                            return Ok(Some((p, first)));
+                        }
+                    }
+                }
+            }
+            at += chunk.len() as u64 - 1;
+        }
+        Ok(None)
+    }
+
+    /// Goes to the frame holding sample `target` (or to the end). Returns that frame's first sample; the caller skips
+    /// the samples up to `target`.
+    pub fn seek(&mut self, target: u64) -> Result<u64, String> {
+        self.pos = self.data_start;
+        if target == 0 {
+            return Ok(0);
+        }
+        // narrow down by halves on the frame numbers in the headers, then walk frame by frame
+        let (mut lo, mut hi) = (self.data_start, self.win.len());
+        let (mut best_pos, mut best_first) = (self.data_start, 0u64);
+        while hi - lo > 1 << 16 {
+            let mid = lo + (hi - lo) / 2;
+            match self.find_frame(mid, hi)? {
+                Some((p, first)) if first <= target => {
+                    best_pos = p;
+                    best_first = first;
+                    lo = p + 1;
+                }
+                _ => hi = mid,
+            }
+        }
+        let (mut pos, mut first) = (best_pos, best_first);
+        // at the end, or at damage, stop here (reading on gives the end, or the error)
+        while let Ok(Some((frame, len))) = self.frame_at(pos) {
+            let block = frame.channels[0].len() as u64;
+            if first + block > target {
+                break;
+            }
+            pos += len;
+            first += block;
+        }
+        self.pos = pos;
+        Ok(first)
+    }
 }
 
 #[cfg(test)]

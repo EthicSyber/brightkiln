@@ -130,9 +130,9 @@ Define `BK_AUDIO` before including `brightkiln.h` to see these declarations (the
 `audio` feature, which is on by default). What each part does is explained in [the audio guide](audio.md); the example there
 is compiled and run by the tests.
 
-- **Four handle types:** `BkAudioBuffer`, `BkMixer`, `BkSoundboard` and `BkAudioOutput`. They are made by functions that
-  write the new handle through their last argument and return a status, and freed with `bk_audio_buffer_free`,
-  `bk_mixer_free`, `bk_soundboard_free` and `bk_audio_output_free`.
+- **Five handle types:** `BkAudioBuffer`, `BkMixer`, `BkSoundboard`, `BkAudioOutput` and `BkAudioStream`. They are made
+  by functions that write the new handle through their last argument and return a status, and freed with
+  `bk_audio_buffer_free`, `bk_mixer_free`, `bk_soundboard_free`, `bk_audio_output_free` and `bk_audio_stream_free`.
 - **Handles are checked.** An audio handle is not an address but a number the library looks up, and numbers are never
   reused. Using a freed handle, freeing one twice, or passing a mixer where a buffer belongs gives `BK_ERR_HANDLE` and a
   message saying which; it never touches freed memory. Freeing `NULL` does nothing.
@@ -150,6 +150,15 @@ is compiled and run by the tests.
 - **An output's mixer.** `bk_audio_output_mixer` gives a `BkMixer` for the mixer the output plays; every `bk_mixer_*` call
   on it changes what you hear. Keep those calls short: while one runs, the audio thread's next block is silent.
   `bk_mixer_load` converts the sound before it takes the mixer. The mixer handle stays usable after the output is freed.
+- **Streams.** `bk_audio_stream_open` (a path) or `bk_audio_stream_open_memory` (bytes, copied) reads only a file's
+  headers. Until it is played, a `BkAudioStream` is a decoder: `bk_audio_stream_read` fills your array with the next
+  frames (exactly the samples `bk_audio_decode` gives) and `bk_audio_stream_seek` goes to any frame.
+  `bk_mixer_play_stream(mixer, stream, play_options, stream_options, &voice)` hands it to a voice (fill `BkStreamOptions`
+  with `bk_stream_options_default`: half a second read ahead by a reader thread, or `BK_STREAM_READ_MANUAL` and call
+  `bk_audio_stream_pump` yourself). It reads the start of the stream before it takes the mixer. Options it refuses leave
+  the stream a decoder; a stream plays once. From then on `bk_audio_stream_status` fills a `BkStreamStatus` (state,
+  read-ahead, underruns, whether it reached the end or an error) and `bk_audio_stream_error` gives the message.
+  `bk_mixer_seek` moves any voice, a stream's included. Freeing the stream handle leaves its voice playing.
 - `bk_audio_live_handles` counts the audio handles that are alive, for finding leaks.
 
 ## Complete examples
@@ -159,12 +168,13 @@ These are compiled and run by the test suite on every change:
 - `tests/c/abi_smoke.c`: surfaces, drawing, PNG encode/decode.
 - `tests/c/gpu_smoke.c`: the GPU context, canvas and read-back.
 - `tests/c/run_smoke.c`: callback main loops for both windows, including a resize while running.
-- `tests/c/audio_smoke.c`: synthesis checked against libm, a WAV file read by hand, a mixer with a bus and an effect, a
-  soundboard, a silent output, and misuse (double frees, wrong-kind handles, one mixer from four threads).
+- `tests/c/audio_smoke.c`: synthesis checked against libm, a WAV file read by hand (and streamed: every sample checked),
+  a stream voice against the same file loaded, a mixer with a bus and an effect, a soundboard, a silent output, and misuse
+  (double frees, wrong-kind handles, one mixer from four threads).
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.
 
 ## Not in the C API yet
 
-Streaming sound (playing a long file while it is read) and gamepads.
+Gamepads.

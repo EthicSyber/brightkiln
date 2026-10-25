@@ -25,6 +25,7 @@ use super::buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
 };
 use super::effects::{self, Chain, Effect, EffectId, BK_EFFECT_MAX_PER_TARGET};
+use super::stream::{self, Lookup, PreparedStream, StreamDecoder, StreamHandle, StreamOptions, StreamSource};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -187,8 +188,16 @@ struct SoundSlot {
     data: Option<Arc<SoundData>>,
 }
 
+/// What a voice plays: a loaded sound, or a stream.
+enum VoiceSound {
+    Buffer(Arc<SoundData>),
+    Stream(Box<StreamSource>),
+}
+
 struct Voice {
-    sound: Arc<SoundData>,
+    sound: VoiceSound,
+    /// How many times the voice has gone round its loop (streams keep each pass apart).
+    pass: u64,
     sound_index: u32,
     pos: f64,
     rate: f64,
@@ -247,43 +256,122 @@ impl Voice {
 
     /// A frame of the sound as (left, right); a mono sound gives the same value twice. Outside the sound it is silence,
     /// except inside a loop, where the sound wraps (so interpolation across the loop point is seamless).
-    fn frame(&self, index: isize) -> (f32, f32) {
+    fn frame(&self, data: &SoundData, index: isize) -> (f32, f32) {
         let mut i = index;
         if self.looping_active() && i >= self.loop_end as isize {
             let len = (self.loop_end - self.loop_start) as isize;
             i = self.loop_start as isize + (i - self.loop_start as isize) % len;
         }
-        if i < 0 || i >= self.sound.frames as isize {
+        if i < 0 || i >= data.frames as isize {
             return (0.0, 0.0);
         }
         let i = i as usize;
-        if self.sound.channels == 1 {
-            let s = self.sound.data[i];
+        if data.channels == 1 {
+            let s = data.data[i];
             (s, s)
         } else {
-            (self.sound.data[2 * i], self.sound.data[2 * i + 1])
+            (data.data[2 * i], data.data[2 * i + 1])
         }
     }
 
-    /// The sound at the current position, interpolated with a Catmull-Rom cubic.
-    fn read(&self) -> (f32, f32) {
+    /// The sound at the current position, interpolated with a Catmull-Rom cubic. None if a stream has not been read
+    /// that far yet.
+    fn read(&mut self) -> Option<(f32, f32)> {
+        let data = match &self.sound {
+            VoiceSound::Buffer(d) => d.clone(),
+            VoiceSound::Stream(_) => return self.read_stream(),
+        };
         let i = self.pos.floor();
         let t = (self.pos - i) as f32;
         let i = i as isize;
         if t == 0.0 {
-            return self.frame(i);
+            return Some(self.frame(&data, i));
         }
-        let (a0, b0) = self.frame(i - 1);
-        let (a1, b1) = self.frame(i);
-        let (a2, b2) = self.frame(i + 1);
-        let (a3, b3) = self.frame(i + 2);
-        let cubic = |p0: f32, p1: f32, p2: f32, p3: f32| {
-            0.5 * (2.0 * p1
-                + (p2 - p0) * t
-                + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
-                + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
-        };
-        (cubic(a0, a1, a2, a3), cubic(b0, b1, b2, b3))
+        let taps = [self.frame(&data, i - 1), self.frame(&data, i), self.frame(&data, i + 1), self.frame(&data, i + 2)];
+        Some(interpolate(taps, t))
+    }
+
+    /// Where frame `index` is for a stream: (pass, frame of the sound), wrapping into the next pass inside a loop,
+    /// the way `frame` wraps for a loaded sound.
+    fn stream_tap(&self, index: isize) -> (u64, i64) {
+        if self.looping_active() && index >= self.loop_end as isize {
+            let len = (self.loop_end - self.loop_start) as isize;
+            return (self.pass + 1, (self.loop_start as isize + (index - self.loop_start as isize) % len) as i64);
+        }
+        (self.pass, index as i64)
+    }
+
+    /// Takes in what the stream has found out: where its loop really ends, and whether it ends before its loop starts.
+    /// A position already past a loop end found only now wraps now, exactly as `advance` would have wrapped it.
+    fn sync_stream(&mut self) {
+        let VoiceSound::Stream(src) = &self.sound else { return };
+        let (wrap_at, finish) = (src.wrap_at, src.finish);
+        if let Some(at) = wrap_at {
+            if (at as usize) < self.loop_end && at as usize > self.loop_start {
+                self.loop_end = at as usize;
+            }
+        }
+        if let Some((pass, _)) = finish {
+            if self.pass >= pass && self.looping_active() {
+                self.looping = Loop::Off;
+                self.loops_left = 0;
+            }
+        }
+        if self.loop_end != usize::MAX {
+            while self.looping_active() && self.pos >= self.loop_end as f64 {
+                self.pos -= (self.loop_end - self.loop_start) as f64;
+                self.pass += 1;
+                if let Loop::Times(_) = self.looping {
+                    self.loops_left -= 1;
+                }
+            }
+        }
+    }
+
+    fn read_stream(&mut self) -> Option<(f32, f32)> {
+        loop {
+            self.sync_stream();
+            let known = (self.loop_end, self.looping);
+            let i = self.pos.floor();
+            let t = (self.pos - i) as f32;
+            let i = i as isize;
+            // no allocation here: this runs for every frame on the audio thread
+            let wanted: &[isize] = if t == 0.0 { &[0] } else { &[-1, 0, 1, 2] };
+            let mut lookups = [(0u64, 0i64); 4];
+            for (slot, &d) in lookups.iter_mut().zip(wanted) {
+                *slot = self.stream_tap(i + d);
+            }
+            let lookups = &lookups[..wanted.len()];
+            let VoiceSound::Stream(src) = &mut self.sound else { return None };
+            src.trim(self.pass, i as i64 - 1);
+            let mut taps = [(0.0f32, 0.0f32); 4];
+            for (k, &(pass, frame)) in lookups.iter().enumerate() {
+                match src.frame(pass, frame) {
+                    Lookup::Frame(l, r) => taps[k] = (l, r),
+                    Lookup::Silence => {}
+                    Lookup::Wait => return None,
+                }
+            }
+            self.sync_stream();
+            if (self.loop_end, self.looping) != known {
+                continue; // a loop end found while looking: look again with it
+            }
+            return Some(if t == 0.0 { taps[0] } else { interpolate(taps, t) });
+        }
+    }
+
+    /// The voice could not be given its next frame: it holds its place.
+    fn stall(&mut self) {
+        if let VoiceSound::Stream(src) = &self.sound {
+            src.underrun();
+        }
+    }
+
+    fn sound_channels(&self) -> usize {
+        match &self.sound {
+            VoiceSound::Buffer(d) => d.channels,
+            VoiceSound::Stream(s) => s.channels,
+        }
     }
 
     fn advance(&mut self) {
@@ -293,11 +381,18 @@ impl Voice {
             if let Loop::Times(_) = self.looping {
                 self.loops_left -= 1;
             }
+            self.pass += 1;
         }
     }
 
     fn at_end(&self) -> bool {
-        !self.looping_active() && self.pos >= self.sound.frames as f64
+        if self.looping_active() {
+            return false;
+        }
+        match &self.sound {
+            VoiceSound::Buffer(d) => self.pos >= d.frames as f64,
+            VoiceSound::Stream(s) => s.total.is_some_and(|t| self.pos >= t as f64),
+        }
     }
 
     /// The gains for (left, right) of the sound, for an output with `channels` channels.
@@ -305,7 +400,7 @@ impl Voice {
         let v = self.volume;
         if channels == 1 {
             (v, v)
-        } else if self.sound.channels == 1 {
+        } else if self.sound_channels() == 1 {
             let angle = (self.pan as f64 + 1.0) * PI / 4.0;
             (v * angle.cos() as f32, v * angle.sin() as f32)
         } else {
@@ -329,6 +424,10 @@ impl Voice {
             if self.paused {
                 continue;
             }
+            let Some((l, r)) = self.read() else {
+                self.stall();
+                continue;
+            };
             if self.env != self.env_target {
                 self.env = if self.env < self.env_target {
                     (self.env + self.env_step).min(self.env_target)
@@ -350,7 +449,6 @@ impl Voice {
             let t = if f < ramp { (f + 1) as f32 / ramp as f32 } else { 1.0 };
             let ga = ca + (ta - ca) * t;
             let gb = cb + (tb - cb) * t;
-            let (l, r) = self.read();
             let e = self.env;
             if channels == 1 {
                 out[f] += 0.5 * (l * ga + r * gb) * e;
@@ -387,6 +485,17 @@ impl Voice {
             if self.paused {
                 continue;
             }
+            let (l, r) = if self.tail {
+                (0.0, 0.0)
+            } else {
+                match self.read() {
+                    Some(v) => v,
+                    None => {
+                        self.stall();
+                        continue;
+                    }
+                }
+            };
             if self.env != self.env_target {
                 self.env = if self.env < self.env_target {
                     (self.env + self.env_step).min(self.env_target)
@@ -408,7 +517,6 @@ impl Voice {
             let t = if f < ramp { (f + 1) as f32 / ramp as f32 } else { 1.0 };
             let ga = ca + (ta - ca) * t;
             let gb = cb + (tb - cb) * t;
-            let (l, r) = if self.tail { (0.0, 0.0) } else { self.read() };
             let mut frame = [l, r];
             if channels == 1 {
                 frame[0] = 0.5 * (l + r);
@@ -449,6 +557,18 @@ impl Voice {
         self.gain = Some((ta, tb));
         finished
     }
+}
+
+/// A Catmull-Rom cubic through four frames, at `t` (0 to 1) between the second and third.
+fn interpolate(taps: [(f32, f32); 4], t: f32) -> (f32, f32) {
+    let [(a0, b0), (a1, b1), (a2, b2), (a3, b3)] = taps;
+    let cubic = |p0: f32, p1: f32, p2: f32, p3: f32| {
+        0.5 * (2.0 * p1
+            + (p2 - p0) * t
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+            + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
+    };
+    (cubic(a0, a1, a2, a3), cubic(b0, b1, b2, b3))
 }
 
 /// Adds `src` to `dst`, scaled by a gain that moves from `from` to `to` over the first `ramp` frames.
@@ -795,28 +915,54 @@ impl Mixer {
     /// voice is busy with something of higher priority.
     pub fn play(&mut self, sound: SoundId, options: &PlayOptions) -> Result<VoiceId, String> {
         let data = self.sound(sound).ok_or("that sound is not loaded")?.clone();
+        let frames = data.frames;
+        self.start_voice(VoiceSound::Buffer(data), sound.index, Some(frames), options)
+    }
+
+    /// The checks every voice's options get; `frames` is the sound's length when it is known.
+    fn check_options(options: &PlayOptions, frames: Option<usize>) -> Result<(), String> {
         check_finite("the volume", options.volume as f64)?;
         check_finite("the pan", options.pan as f64)?;
         check_finite("the pitch", options.pitch)?;
-        if options.bus.index() >= self.buses.len() {
-            return Err("that bus does not exist".to_string());
+        if let Some(frames) = frames {
+            if options.start_frame >= frames {
+                return Err(format!(
+                    "the start is at frame {} but the sound has only {} frames",
+                    options.start_frame, frames
+                ));
+            }
         }
-        if options.start_frame >= data.frames {
-            return Err(format!(
-                "the start is at frame {} but the sound has only {} frames",
-                options.start_frame, data.frames
-            ));
-        }
-        let loop_end = options.loop_end.unwrap_or(data.frames);
-        if options.looping != Loop::Off && (options.loop_start >= loop_end || loop_end > data.frames) {
-            return Err(format!(
-                "the loop must be a region inside the sound: {} to {} of {} frames",
-                options.loop_start, loop_end, data.frames
-            ));
+        if options.looping != Loop::Off {
+            let loop_end = options.loop_end.or(frames).unwrap_or(usize::MAX);
+            if options.loop_start >= loop_end || frames.is_some_and(|f| loop_end > f) {
+                return Err(match frames {
+                    Some(f) => format!(
+                        "the loop must be a region inside the sound: {} to {} of {} frames",
+                        options.loop_start, loop_end, f
+                    ),
+                    None => format!("the loop must be a region of the sound: {} to {}", options.loop_start, loop_end),
+                });
+            }
         }
         if options.looping == Loop::Times(0) {
             return Err("a sound cannot play zero times".to_string());
         }
+        Ok(())
+    }
+
+    fn start_voice(
+        &mut self,
+        sound: VoiceSound,
+        sound_index: u32,
+        frames: Option<usize>,
+        options: &PlayOptions,
+    ) -> Result<VoiceId, String> {
+        Self::check_options(options, frames)?;
+        if options.bus.index() >= self.buses.len() {
+            return Err("that bus does not exist".to_string());
+        }
+        // a stream's loop with no end given ends where the sound does, which is found when it is read
+        let loop_end = options.loop_end.or(frames).unwrap_or(usize::MAX);
         // all voices busy: take the least important one, if there is one less important than this
         if self.active >= self.max_voices {
             let victim = (0..self.voices.len())
@@ -833,8 +979,9 @@ impl Mixer {
             if options.fade_in_frames > 0 { (0.0, 1.0 / options.fade_in_frames as f32) } else { (1.0, 0.0) };
         self.serial += 1;
         let voice = Voice {
-            sound: data,
-            sound_index: sound.index,
+            sound,
+            pass: 0,
+            sound_index,
             pos: options.start_frame as f64,
             rate,
             volume: options.volume.clamp(0.0, BK_MIXER_MAX_VOLUME),
@@ -873,6 +1020,111 @@ impl Mixer {
         self.voices[index].voice = Some(voice);
         self.active += 1;
         Ok(VoiceId { index: index as u32, generation: self.voices[index].generation })
+    }
+
+    // ---- streams
+
+    /// Makes a stream ready to play on a mixer that renders at `sample_rate`: checks the options, fills the stream's
+    /// ring and (for [`StreamReading::Thread`]) starts its reader. This is the slow part, and it needs no mixer, so it
+    /// can be done while another thread is playing; hand the result to [`Mixer::add_prepared_stream`].
+    pub fn prepare_stream(
+        sample_rate: u32,
+        stream: StreamDecoder,
+        options: &PlayOptions,
+        stream_options: &StreamOptions,
+    ) -> Result<PreparedStream, String> {
+        Self::check_stream(sample_rate, &stream, options, stream_options)?;
+        stream::prepare(stream, sample_rate, options, stream_options)
+    }
+
+    /// The checks [`Mixer::prepare_stream`] makes before it takes the stream, so a caller can keep the stream when they
+    /// fail.
+    pub(crate) fn check_stream(
+        sample_rate: u32,
+        stream: &StreamDecoder,
+        options: &PlayOptions,
+        stream_options: &StreamOptions,
+    ) -> Result<(), String> {
+        if !(BK_AUDIO_MIN_SAMPLE_RATE..=BK_AUDIO_MAX_SAMPLE_RATE).contains(&sample_rate) {
+            return Err(format!("a mixer cannot run at {sample_rate} Hz"));
+        }
+        let secs = stream_options.buffer_seconds;
+        if !secs.is_finite() || !(0.05..=30.0).contains(&secs) {
+            return Err(format!("the stream buffer must be 0.05 to 30 seconds, not {secs}"));
+        }
+        let frames = stream.frames().map(|f| {
+            if stream.sample_rate() == sample_rate {
+                f
+            } else {
+                ((f as u128 * sample_rate as u128 + stream.sample_rate() as u128 / 2) / stream.sample_rate() as u128)
+                    as u64
+            }
+        });
+        Self::check_options(options, frames.map(|f| f.min(usize::MAX as u64) as usize))
+    }
+
+    /// Plays a stream made by [`Mixer::prepare_stream`] (for this mixer's sample rate). Returns the voice and the
+    /// stream's handle.
+    pub fn add_prepared_stream(&mut self, prepared: PreparedStream) -> Result<(VoiceId, StreamHandle), String> {
+        if prepared.sample_rate != self.sample_rate {
+            return Err(format!(
+                "that stream was prepared for {} Hz, but this mixer runs at {} Hz",
+                prepared.sample_rate, self.sample_rate
+            ));
+        }
+        let frames = prepared.total.map(|f| f.min(usize::MAX as u64) as usize);
+        let handle = prepared.handle.clone();
+        let options = prepared.options;
+        let voice = self.start_voice(VoiceSound::Stream(Box::new(prepared.source)), u32::MAX, frames, &options)?;
+        Ok((voice, handle))
+    }
+
+    /// Plays a file as it is read: see [`stream`]. The voice is like any other (stop, pause, volume, pan, pitch,
+    /// effects, buses, [`Mixer::seek`]); the handle reports how the reading is going.
+    ///
+    /// This reads the start of the stream before it returns. When the mixer is playing on another thread (an
+    /// [`AudioOutput`](super::output::AudioOutput)), use [`AudioOutput::play_stream`](super::output::AudioOutput::play_stream),
+    /// which does that part without holding the mixer.
+    pub fn play_stream(
+        &mut self,
+        stream: StreamDecoder,
+        options: &PlayOptions,
+        stream_options: &StreamOptions,
+    ) -> Result<(VoiceId, StreamHandle), String> {
+        if options.bus.index() >= self.buses.len() {
+            return Err("that bus does not exist".to_string());
+        }
+        let prepared = Mixer::prepare_stream(self.sample_rate, stream, options, stream_options)?;
+        self.add_prepared_stream(prepared)
+    }
+
+    /// Moves a voice to frame `frame` of its sound (a stream starts reading again from there; until it has, the voice
+    /// waits). Returns whether the voice was there.
+    pub fn seek(&mut self, voice: VoiceId, frame: usize) -> Result<bool, String> {
+        let Some(v) = self.voice_mut(voice) else { return Ok(false) };
+        match &v.sound {
+            VoiceSound::Buffer(d) if frame >= d.frames => {
+                return Err(format!("frame {frame} is past the end of the sound ({} frames)", d.frames));
+            }
+            VoiceSound::Stream(s) if s.total.is_some_and(|t| frame as u64 >= t) => {
+                return Err(format!("frame {frame} is past the end of the stream ({} frames)", s.total.unwrap_or(0)));
+            }
+            _ => {}
+        }
+        v.pos = frame as f64;
+        v.pass = 0;
+        v.tail = false;
+        v.quiet = 0;
+        v.tail_frames = 0;
+        let loops_left = match v.looping {
+            Loop::Off => Some(0),
+            Loop::Forever => None,
+            Loop::Times(_) => Some(v.loops_left),
+        };
+        if let VoiceSound::Stream(s) = &mut v.sound {
+            s.seek(frame as u64, loops_left);
+        }
+        Ok(true)
     }
 
     /// Whether this voice is still there (playing, waiting to start, or paused).

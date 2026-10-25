@@ -589,7 +589,7 @@ Sound: buffers, files, synthesis, a mixer with buses, a limiter and effects, a s
 It is a thin layer over the C audio API, so it gives exactly the samples the Rust API gives. The guide, with more
 examples, is [the audio guide](audio.md#from-python).
 
-- **Native objects.** `AudioBuffer`, `Mixer`, `Soundboard` and `AudioOutput` hold a native object. It is freed when the
+- **Native objects.** `AudioBuffer`, `AudioStream`, `Mixer`, `Soundboard` and `AudioOutput` hold a native object. It is freed when the
   Python object is garbage-collected, or at once by `close()` or a `with` block; using it afterwards raises
   `BrightkilnError`. Closing twice is harmless.
 - **Ids.** Sounds, voices and effects are integer ids; buses are numbers (`audio.MASTER` is 0). An id that no longer
@@ -601,8 +601,8 @@ examples, is [the audio guide](audio.md#from-python).
   a `bool` or a string for a number) raise `ValueError` or `TypeError` first.
 - **Choices** are strings: `audio.WAVEFORMS` (`"sine"`, `"square"`, `"triangle"`, `"saw"`, `"pulse"`), `audio.NOISES`
   (`"white"`, `"pink"`, `"brown"`), `audio.SWEEPS` (`"linear"`, `"exponential"`), `audio.WAV_FORMATS` (`"pcm16"`,
-  `"pcm24"`, `"float32"`), `audio.FILTERS`, `audio.SHAPES` and `audio.PAD_MODES` (`"one-shot"`, `"loop"`, `"hold"`). Each is
-  a dict from the name to the C constant.
+  `"pcm24"`, `"float32"`), `audio.FILTERS`, `audio.SHAPES`, `audio.PAD_MODES` (`"one-shot"`, `"loop"`, `"hold"`) and
+  `audio.STREAM_READING` (`"thread"`, `"manual"`). Each is a dict from the name to the C constant.
 
 ### audio.load(path)
 
@@ -719,6 +719,21 @@ stops its voices (False if it was not loaded); `Mixer.sound_frames(sound)` is it
 Start a sound and return the voice id. `loops` is how many times to play (0: until stopped). `delay`, `start`, `fade_in`,
 `loop_start` and `loop_end` are in frames. When every voice is busy, the new voice takes the lowest-priority one, or is
 refused (`BrightkilnError`) if every voice matters more.
+
+### Mixer.play_stream(stream, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0, loop_end=None, delay=0, start=0, fade_in=0, buffer=0.5, reading="thread")
+
+Play an `AudioStream` while it is read, and return the voice id: the voice is like any other (stop, pause, volume, pan,
+pitch, effects, buses, `Mixer.seek`). The options are those of `Mixer.play`, in frames at the mixer's rate. `buffer` is how
+many seconds are read ahead (0.05 to 30): more survives longer stalls, less starts sooner. `reading` is `"thread"` (a
+reader thread the library starts and stops) or `"manual"` (call `stream.pump()` from your loop, a few times per buffer's
+length). The start of the stream is read before this returns, without holding the mixer, so an output's sound is not
+interrupted. Options the library refuses leave the stream as it was; a stream plays once (open it again to play it
+again).
+
+### Mixer.seek(voice, frame)
+
+Move a voice to frame `frame` of its sound; False if the voice has ended, `BrightkilnError` for a frame past the end. A
+stream voice reads again from there and waits (silently, without losing its place) until it has.
 
 ### Mixer.is_playing(voice)
 
@@ -848,6 +863,55 @@ A pad's settings: `name`, `file`, `key` (`None` or an int), `mode` (`"one-shot"`
 `pitch` (semitones, -48 to 48), `polyphony` (1 to 32), `choke_group` (`None` or 0 to 255), `bus` (a bus name) and
 `fade_out_ms`. `Pad(name, **settings)` starts from the usual settings; `Pad.settings()` is them as a dict.
 
+## AudioStream
+
+A sound file read a piece at a time instead of decoded whole: memory use does not grow with the file's length. WAV, AIFF,
+CAF, FLAC, Ogg Vorbis and MP3 all stream (the formats `audio.load` reads, except those it refuses).
+
+### AudioStream(path)
+
+Open a file for streaming; only its headers are read now (`AudioStream.open(path)` is the same).
+`AudioStream.from_bytes(data)` streams file bytes already in memory (they are copied). `BrightkilnError` ("file error" or
+"decode error") if the file cannot be opened or is not audio this library streams. `AudioStream.format` (`"wav"`,
+`"aiff"`, `"caf"`, `"flac"`, `"ogg"`, `"mp3"`), `AudioStream.sample_rate`, `AudioStream.channels`, `AudioStream.frames`
+and `AudioStream.duration` (seconds) are the file's; the last two are `None` if the file does not say.
+
+### AudioStream.read(frames=4096)
+
+Before it is played, a stream is a decoder: the next `frames` frames (1 to 2**20) as a new `AudioBuffer`, or `None` at the
+end. The samples are exactly those `audio.load` gives. `AudioStream.position` is the next frame `read` gives.
+
+### AudioStream.seek(frame)
+
+Before it is played: go to frame `frame` (at the file's rate; past the end goes to the end). A playing stream is moved with
+`Mixer.seek`.
+
+### AudioStream.state
+
+`"decoder"` (not played yet), `"playing"`, or `"closed"` (its voice has ended).
+
+### AudioStream.status()
+
+`{"state", "finished", "error", "buffered_frames", "capacity_frames", "underruns", "frames"}`: whether the reading has
+reached the end (until a seek or a loop starts it again), what ended it early, how much is read ahead and how much fits,
+how many frames the voice had to wait for (silence, with its place held), and the length at the mixer's rate.
+
+### AudioStream.error
+
+What ended the stream early (the file is damaged or cut short there, or reading it failed), or `None`. The sound up to
+that point plays (or is read) as usual.
+
+### AudioStream.pump()
+
+Read until the stream's buffer is full. Needed with `reading="manual"`; harmless with a reader thread. Returns whether
+there may be more to do later (False once everything has been read, until a seek asks for more, or once the voice has
+ended).
+
+### AudioStream.close()
+
+Free the native stream. A voice playing it goes on (with a reader thread, to the end; with `reading="manual"` nothing
+reads it any more, so it soon waits in silence until stopped).
+
 ## AudioOutput
 
 A mixer playing through the sound card.
@@ -877,7 +941,7 @@ Stop the sound (the same as `AudioOutput.close()`). Its mixer stays usable for r
 - Keys the operating system keeps for itself are not delivered: on a Mac that is, by default, the top row (F1 to F12
   arrive only while Fn is held, and F11 not at all on the test Mac) and the media and volume keys; see the note under
   "Key constants".
-- Not supported yet: streaming sound from a file while it plays, gamepads, touch screens, input-method (IME) composition for languages like
+- Not supported yet: gamepads, touch screens, input-method (IME) composition for languages like
   Chinese and Japanese, the state of the lock keys (Caps Lock and the like: you see them being pressed), mouse cursor
   shapes (you can hide or grab the cursor), and drag-and-drop *hovering* (only the final drop is reported).
 - Text input is limited to 511 bytes per event, and file paths to 511 bytes.

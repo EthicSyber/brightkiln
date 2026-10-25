@@ -6,6 +6,7 @@
 use brightkiln::audio::effects::{Chorus, Compressor, Delay, Distortion, Filter, FilterKind, Reverb, Shape};
 use brightkiln::audio::mixer::{BusId, EffectTarget, Loop, Mixer, PlayOptions};
 use brightkiln::audio::soundboard::{PadMode, PadSpec, Soundboard};
+use brightkiln::audio::stream::{StreamDecoder, StreamOptions, StreamReading};
 use brightkiln::audio::synth::{self, Adsr, NoiseKind, SweepCurve, Waveform};
 use brightkiln::audio::wav::{encode_wav, WavFormat};
 use brightkiln::audio::AudioBuffer;
@@ -111,5 +112,26 @@ fn main() {
     out.append(&m.render(5000).unwrap()).unwrap();
     put(dir, "soundboard", &out);
     std::fs::write(dir.join("soundboard.json"), board.layout(&m).to_json()).unwrap();
+
+    // streaming: a whole MP3 read in pieces, then an Ogg Vorbis stream voice looped twice, pumped by hand, with a seek
+    let asset = |n: &str| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/audio/").to_string() + n;
+    let mut d = StreamDecoder::open(&asset("stereo_44k.mp3")).unwrap();
+    let mut all = Vec::new();
+    while d.read(&mut all, 1500).unwrap() > 0 {}
+    put(dir, "stream_read", &AudioBuffer::from_samples(d.sample_rate(), d.channels(), all).unwrap());
+    let mut m = Mixer::new(48_000, 2).unwrap();
+    let dec = StreamDecoder::open(&asset("stereo_44k.ogg")).unwrap();
+    let opts = PlayOptions { volume: 0.7, pan: -0.3, pitch: 0.9, looping: Loop::Times(2), ..Default::default() };
+    let so = StreamOptions { buffer_seconds: 0.1, reading: StreamReading::Manual };
+    let (v, h) = m.play_stream(dec, &opts, &so).unwrap();
+    let mut out = AudioBuffer::new(48_000, 2).unwrap();
+    for k in 0..40 {
+        if k == 10 {
+            m.seek(v, 9000).unwrap();
+        }
+        h.pump();
+        out.append(&m.render(1200).unwrap()).unwrap();
+    }
+    put(dir, "stream_voice", &out);
     println!("wrote reference results to {}", dir.display());
 }

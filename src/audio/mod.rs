@@ -44,8 +44,15 @@ mod mp3_tables;
 mod mp3_window;
 pub mod ogg;
 pub mod output;
+// Shared by the WAV, AIFF and CAF readers and their streaming (cbindgen: ignore)
+/// cbindgen:ignore
+mod pcm;
 pub mod resample;
 pub mod soundboard;
+// Where a stream's bytes come from (cbindgen: ignore)
+/// cbindgen:ignore
+mod source;
+pub mod stream;
 pub mod synth;
 pub mod vorbis;
 // Microsoft's COM interfaces are declared in here; they are not part of this library's C interface (cbindgen: ignore)

@@ -755,6 +755,40 @@
 #define BK_PAD_FILE_MAX 1024
 #endif
 
+#if defined(BK_AUDIO)
+/**
+ * How a stream is read once it plays: by a reader thread the library starts, or by the program calling
+ * `bk_audio_stream_pump` (at least a few times per buffer's length).
+ */
+#define BK_STREAM_READ_THREAD 0
+#endif
+
+#if defined(BK_AUDIO)
+#define BK_STREAM_READ_MANUAL 1
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * What a `BkAudioStream` handle is now (`BkStreamStatus.state`).
+ * A decoder, not yet played.
+ */
+#define BK_STREAM_DECODER 0
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Playing (or paused) in a mixer voice.
+ */
+#define BK_STREAM_PLAYING 1
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The voice has ended (or playing it failed after the decoder was handed over); the handle only reports.
+ */
+#define BK_STREAM_CLOSED 2
+#endif
+
 /**
  * Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
  */
@@ -869,6 +903,15 @@ typedef struct BkAudioBuffer BkAudioBuffer;
  * A mixer playing through a sound device (or through no device, for `bk_audio_output_start_silent`).
  */
 typedef struct BkAudioOutput BkAudioOutput;
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * A stream: a sound file read a piece at a time instead of decoded whole. Until it is played it is a decoder
+ * (`bk_audio_stream_read`, `bk_audio_stream_seek`); `bk_mixer_play_stream` hands the decoder to a mixer voice, and from
+ * then on the handle reports how the reading is going (`bk_audio_stream_status`, `bk_audio_stream_pump`).
+ */
+typedef struct BkAudioStream BkAudioStream;
 #endif
 
 #if defined(BK_AUDIO)
@@ -1098,6 +1141,59 @@ typedef struct {
    */
   float fade_out_ms;
 } BkPad;
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * How a stream is doing (see `bk_audio_stream_status`).
+ */
+typedef struct {
+  /**
+   * `BK_STREAM_DECODER`, `BK_STREAM_PLAYING` or `BK_STREAM_CLOSED`.
+   */
+  int32_t state;
+  /**
+   * 1 when the reading has reached the end (a decoder: nothing more to read; playing: until a seek or a loop).
+   */
+  int32_t finished;
+  /**
+   * 1 when an error ended the stream early (`bk_audio_stream_error` says what).
+   */
+  int32_t has_error;
+  /**
+   * Frames read ahead and waiting, and how many the stream's buffer holds (0 for a decoder).
+   */
+  uint64_t buffered_frames;
+  uint64_t capacity_frames;
+  /**
+   * Frames the voice had to wait for because nothing had been read yet (silence, with its place held).
+   */
+  uint64_t underruns;
+  /**
+   * The length in frames (a decoder: at the file's rate; playing: at the mixer's rate), or -1 if not known yet.
+   */
+  int64_t frames;
+  /**
+   * A decoder: the next frame `bk_audio_stream_read` returns. Otherwise 0.
+   */
+  uint64_t position;
+} BkStreamStatus;
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * How to stream. Fill it with `bk_stream_options_default` and change what you need.
+ */
+typedef struct {
+  /**
+   * How much audio is read ahead, in seconds (0.05 to 30).
+   */
+  double buffer_seconds;
+  /**
+   * `BK_STREAM_READ_THREAD` or `BK_STREAM_READ_MANUAL`.
+   */
+  int32_t reading;
+} BkStreamOptions;
 #endif
 
 #if defined(BK_AUDIO)
@@ -2128,6 +2224,138 @@ int32_t bk_soundboard_stop_all(BkSoundboard *b);
  * 1 if the pad is sounding, 0 if not.
  */
 int32_t bk_soundboard_is_active(const BkSoundboard *b, size_t index);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Opens a file for streaming (`path` is `len` bytes of UTF-8): WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3. Only the headers
+ * are read now. `BK_ERR_IO` if the file cannot be opened, `BK_ERR_DECODE` if it is not audio this library streams.
+ */
+int32_t bk_audio_stream_open(const char *path,
+                             size_t len,
+                             BkAudioStream **out_stream);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Streams from file bytes in memory (they are copied; memory use is the file's size). `BK_ERR_DECODE` if they are not
+ * audio this library streams.
+ */
+int32_t bk_audio_stream_open_memory(const uint8_t *data,
+                                    size_t len,
+                                    BkAudioStream **out_stream);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Frees a stream handle. A voice playing the stream goes on playing (with `BK_STREAM_READ_MANUAL` nothing reads it
+ * any more, so it soon waits in silence until stopped).
+ */
+int32_t bk_audio_stream_free(BkAudioStream *s);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The stream's sample rate, channel count and length in frames (-1 if the file does not say) as the file has them. Any
+ * pointer may be null. Works in every state: once played, it reports what the file had.
+ */
+int32_t bk_audio_stream_info(const BkAudioStream *s,
+                             uint32_t *sample_rate,
+                             uint16_t *channels,
+                             int64_t *frames);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The file's format (`wav`, `aiff`, `caf`, `flac`, `ogg` or `mp3`), copied to `buf` (at most `cap` bytes, not
+ * zero-terminated); its full length goes to `*len`.
+ */
+int32_t bk_audio_stream_format(const BkAudioStream *s,
+                               uint8_t *buf,
+                               size_t cap,
+                               size_t *len);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Decodes up to `cap_frames` frames (interleaved, `channels` samples each) into `out_samples` and writes how many to
+ * `*frames_read`; 0 means the end. Only for a stream that has not been played. `BK_ERR_DECODE` if the file could not
+ * be read at all; damage later in the file ends the stream early instead (see `bk_audio_stream_error`).
+ */
+int32_t bk_audio_stream_read(BkAudioStream *s,
+                             float *out_samples,
+                             size_t cap_frames,
+                             size_t *frames_read);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Goes to frame `frame` (at the file's rate; past the end goes to the end): the next read gives that frame. Only for a
+ * stream that has not been played (a playing stream is moved with `bk_mixer_seek`).
+ */
+int32_t bk_audio_stream_seek(BkAudioStream *s,
+                             uint64_t frame);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * What ended the stream early, if anything (the file is damaged or cut short there, or reading it failed), copied to
+ * `buf` (at most `cap` bytes, not zero-terminated); its full length goes to `*len` (0: no error).
+ */
+int32_t bk_audio_stream_error(const BkAudioStream *s,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * How the stream is doing.
+ */
+int32_t bk_audio_stream_status(const BkAudioStream *s, BkStreamStatus *status);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Reads and decodes until the stream's buffer is full (for `BK_STREAM_READ_MANUAL`; with a reader thread it is
+ * harmless). Returns 1 if there may be more to do later, 0 once everything has been read (until a seek on the voice
+ * asks for more) or the voice has ended. `BK_ERR_INVALID` for a stream that has not been played.
+ */
+int32_t bk_audio_stream_pump(BkAudioStream *s);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Fills `options` with the defaults: half a second read ahead, by a reader thread.
+ */
+int32_t bk_stream_options_default(BkStreamOptions *options);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Plays a stream in a mixer voice (`options` and `stream_options` may be null for the defaults) and writes the voice's
+ * id to `*voice`. The voice is like any other: stop, pause, volume, pan, pitch, effects, buses and `bk_mixer_seek`.
+ *
+ * The start of the stream is read before this returns, without the mixer locked, so a mixer that is playing through an
+ * output is not interrupted. The stream must not have been played already. If the options are refused, the stream
+ * stays a decoder; once it has been handed over, a failure (every voice busy with something more important, say) leaves
+ * it `BK_STREAM_CLOSED` with the message in `bk_audio_stream_error`.
+ */
+int32_t bk_mixer_play_stream(BkMixer *m,
+                             BkAudioStream *s,
+                             const BkPlayOptions *options,
+                             const BkStreamOptions *stream_options,
+                             uint64_t *voice);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Moves a voice to frame `frame` of its sound (a stream reads again from there, and the voice waits until it has).
+ * Returns 1 if the voice was there, 0 if not; `BK_ERR_INVALID` for a frame past the end.
+ */
+int32_t bk_mixer_seek(BkMixer *m,
+                      uint64_t voice,
+                      size_t frame);
 #endif
 
 #if defined(BK_AUDIO)
