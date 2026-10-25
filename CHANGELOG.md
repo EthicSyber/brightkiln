@@ -29,6 +29,14 @@
   (a point or `"center"`) and `alpha` (without them, `blit` behaves exactly as before), and both have `set_clip` and
   `get_clip`. Tested in the C smoke tests (including GPU vs software, pixel for pixel), the C ABI property tests, and
   Python tests (including random opaque transforms matching between `Surface` and `Canvas`).
+- Sprites and transforms, piece 4: **docs and a demo**. `python/sprite_demo.py` animates a 4-frame sprite-sheet
+  walker (frames picked with `area`, turned round with `flip`, feet kept on the ground with `pivot`, resized with the
+  arrow keys), a spinning, pulsing copy, a fading ring of copies and a clipped scrolling panel, in a software window or
+  a GPU window (`--gpu`), with either main loop (`--poll`); the demo tests run all four ways, and check that its scene
+  draws the same on a GPU `Canvas` as on a `Surface`. The tutorial has a new section, "Sprites and transforms"
+  (sprite sheets, the pivot, clipping, an animated walker), the reference has runnable sprite and clip examples, and
+  the README lists the limits (nearest-neighbour sampling only, the scale limits, translucent GPU sprites within 2 per
+  channel).
 
 ## 0.22.0
 

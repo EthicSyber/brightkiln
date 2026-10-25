@@ -62,6 +62,26 @@ whole pixels, as before):
 Sampling is nearest-pixel, and a GPU `Canvas` draws exactly the same pixels (within 2 per channel when the
 image is translucent or faded).
 
+```python
+import brightkiln as bk
+
+sheet = bk.Surface((64, 16))                        # a sprite sheet: four 16x16 frames side by side
+for i in range(4):
+    bk.draw.rect(sheet, (60 * i + 60, 120, 200), (i * 16, 0, 16, 16))
+    bk.draw.rect(sheet, (255, 255, 255), (i * 16 + 10, 2, 4, 4))    # an "eye" near the right edge
+
+screen = bk.Surface((200, 120))
+screen.fill((0, 0, 0))
+screen.blit(sheet, (10, 10), (16, 0, 16, 16))                      # frame 1, as a plain blit
+screen.blit(sheet, (40, 10), (16, 0, 16, 16), flip=(True, False))  # the same frame facing left
+assert screen.get_at((40 + 3, 12)) == (255, 255, 255, 255)        # the eye moved to the other side
+screen.blit(sheet, (100, 60), (32, 0, 16, 16), pivot="center", angle=45, scale=3)  # turned about its middle
+screen.blit(sheet, (150.5, 20.25), (0, 0, 16, 16), scale=(2, 0.5))  # fractional position, stretched
+screen.blit(sheet, (10, 90), (48, 0, 16, 16), alpha=128)            # half faded, over black
+assert screen.get_at((12, 92)) == (120, 60, 100, 255)
+screen.blit(sheet, (0, 0), (0, 0, 16, 16), scale=5000)              # outside 1/1024..1024: draws nothing
+```
+
 ### Surface.set_clip(rect=None)
 
 Limit all drawing on the surface (`fill`, `draw`, `blit`, text) to `rect`, `(x, y, width, height)`, cut to
@@ -70,6 +90,22 @@ the surface; `None` removes the limit. Reading pixels is not limited.
 ### Surface.get_clip()
 
 The clip rectangle as `(x, y, width, height)`: the whole surface when there is none.
+
+```python
+import brightkiln as bk
+
+screen = bk.Surface((100, 60))
+screen.set_clip((10, 10, 40, 20))                     # a panel: nothing is drawn outside it
+screen.fill((30, 30, 60))                             # fills just the panel
+bk.draw.circle(screen, (240, 170, 60), (50, 20), 30)  # cut at the panel's edges
+assert screen.get_at((5, 5)) == (0, 0, 0, 0)          # untouched outside
+assert screen.get_at((49, 15)) == (240, 170, 60, 255)
+assert screen.get_clip() == (10, 10, 40, 20)
+screen.set_clip((90, 50, 100, 100))                   # cut to the surface
+assert screen.get_clip() == (90, 50, 10, 10)
+screen.set_clip(None)                                 # draw anywhere again
+assert screen.get_clip() == (0, 0, 100, 60)
+```
 
 ### Surface.copy()
 
@@ -522,6 +558,23 @@ The same as `clear`.
 
 Draw a `gpu.Image` with its top-left corner at `dest`. Needs an `Image` (`TypeError` for a `Surface`) from the
 same context. The keywords work as for `Surface.blit` and give the same pixels.
+
+```python gpu
+import brightkiln as bk
+
+sheet = bk.Surface((64, 16))
+for i in range(4):
+    bk.draw.rect(sheet, (60 * i + 60, 120, 200), (i * 16, 0, 16, 16))
+
+canvas = bk.gpu.Canvas((120, 80))
+image = bk.gpu.default_context().image(sheet)   # the canvas's context; a window's canvas needs window.image()
+surface = bk.Surface((120, 80))
+for target, picture in ((canvas, image), (surface, sheet)):
+    target.set_clip((0, 0, 100, 80))
+    target.blit(picture, (60, 40), (16, 0, 16, 16), pivot="center", angle=30, scale=4, flip=(True, False))
+    target.set_clip(None)
+assert canvas.read().to_bytes() == surface.to_bytes()   # opaque: the same pixels exactly
+```
 
 ### Canvas.set_clip(rect=None)
 
@@ -1201,11 +1254,12 @@ How many native gamepad objects are alive (for finding leaks).
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.
 - Font sizes are 1 to 512 pixels.
 - Coordinates must fit a signed 32-bit integer.
+- Transformed blits sample the nearest pixel (no smoothing), and scales outside 1/1024 to 1024 draw nothing.
 - One window at a time, on the main thread.
 - Keys the operating system keeps for itself are not delivered: on a Mac that is, by default, the top row (F1 to F12
   arrive only while Fn is held, and F11 not at all on the test Mac) and the media and volume keys; see the note under
   "Key constants".
-- Not supported yet: gamepads, touch screens, input-method (IME) composition for languages like
+- Not supported yet: touch screens, input-method (IME) composition for languages like
   Chinese and Japanese, the state of the lock keys (Caps Lock and the like: you see them being pressed), mouse cursor
   shapes (you can hide or grab the cursor), and drag-and-drop *hovering* (only the final drop is reported).
 - Text input is limited to 511 bytes per event, and file paths to 511 bytes.

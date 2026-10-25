@@ -1,6 +1,7 @@
 # brightkiln tutorial (Python)
 
-This walks you from your first picture to a small game, then shows how to draw on the GPU. Every
+This walks you from your first picture to a small game, then shows how to draw on the GPU and how to animate,
+turn and scale sprites. Every
 example is a complete program: copy it into a file and run it. They are all run by the test suite
 (`python/tests/test_docs.py`), so they work as written.
 
@@ -539,7 +540,141 @@ Two things to remember. Images and canvases belong to one GPU "context": an imag
 only draws on that window's canvas, and mixing them raises `BrightkilnError`. And the canvas keeps the size you
 asked for even if the window is resized: it is scaled to fit.
 
-## 11. When something goes wrong
+## 11. Sprites and transforms
+
+`blit` can do more than copy a picture. Its keywords pick part of the picture, and scale, turn, mirror and fade
+it, on a `Surface` and on a GPU `Canvas` alike:
+
+| Keyword | What it does |
+|---|---|
+| `area=(x, y, w, h)` | draw only that part of the picture, e.g. one frame of a sprite sheet |
+| `pivot=(x, y)` or `"center"` | the point of the drawn part that lands on `dest`; scaling and turning happen about it (default: the top-left corner) |
+| `scale=2` or `scale=(2, 0.5)` | make it bigger or smaller, the same both ways or not |
+| `angle=30` | turn it 30 degrees clockwise |
+| `flip=(True, False)` | mirror it left-right (and/or upside down) in place |
+| `alpha=128` | fade it (0 invisible, 255 as it is) |
+
+With any of them, `dest` may be fractional, so a sprite can move smoothly by less than a pixel a frame. Pixels
+are not smoothed: each one shows the nearest pixel of the picture, which keeps pixel art crisp.
+
+### A sprite sheet
+
+A **sprite sheet** keeps the frames of an animation side by side in one picture. Draw frame `n` by giving its
+rectangle as `area`; to make a character face the other way, flip it instead of drawing a second set of frames:
+
+```python
+import brightkiln as bk
+
+FRAME = 16
+sheet = bk.Surface((FRAME * 4, FRAME))                 # four frames of a little walker
+for i, step in enumerate((-3, 0, 3, 0)):
+    x = i * FRAME
+    bk.draw.rect(sheet, (230, 120, 60), (x + 5, 3, 6, 7))               # body
+    bk.draw.line(sheet, (60, 70, 120), (x + 8, 10), (x + 8 + step, 15))  # legs
+    bk.draw.line(sheet, (60, 70, 120), (x + 8, 10), (x + 8 - step, 15))
+    bk.draw.rect(sheet, (255, 255, 255), (x + 9, 4, 2, 2))              # an eye: it faces right
+
+def frame(n):
+    return (n % 4 * FRAME, 0, FRAME, FRAME)            # where frame n is on the sheet
+
+screen = bk.Surface((160, 40))
+screen.fill((22, 26, 40))
+for n in range(4):
+    screen.blit(sheet, (n * 20, 4), frame(n))                         # the walk cycle, facing right
+    screen.blit(sheet, (80 + n * 20, 4), frame(n), flip=(True, False))  # and facing left
+bk.image.save(screen, "walk.png")
+
+# Flipping mirrors the frame in place: the eye moves from the right side to the left.
+assert screen.get_at((9, 8)) == (255, 255, 255, 255)
+assert screen.get_at((80 + 15 - 9, 8)) == (255, 255, 255, 255)
+```
+
+### Turning, scaling and the pivot
+
+The pivot decides what stays put. Turn about `"center"` and a sprite spins on the spot; scale with the pivot at
+the bottom middle and its feet stay on the ground while it grows. Quarter turns and whole-number scales are
+exact:
+
+```python
+import brightkiln as bk
+
+arrow = bk.Surface((8, 4))
+arrow.fill((80, 200, 140))
+bk.draw.rect(arrow, (255, 255, 255), (6, 0, 2, 4))   # a white tip at the right end
+
+screen = bk.Surface((100, 100))
+screen.blit(arrow, (50, 50), pivot=(0, 2), angle=90)         # turned clockwise about its left middle: points down
+assert screen.get_at((50, 57)) == (255, 255, 255, 255)       # the tip is now at the bottom
+
+screen = bk.Surface((100, 100))
+screen.blit(arrow, (50, 90), pivot=(4, 4), scale=4)          # bottom middle on (50, 90), four times the size
+assert screen.get_at((50 - 16, 90 - 1)) == (80, 200, 140, 255)  # the left edge, standing on the line y = 90
+assert screen.get_at((50, 90)) == (0, 0, 0, 0)                   # and nothing below it
+
+screen.blit(arrow, (20, 20), pivot="center", angle=33.5, scale=(3, 1.5), alpha=200)  # any mix works
+```
+
+### Clipping
+
+A **clip rectangle** limits every drawing call (`fill`, `draw.*`, `blit`, text) to part of the target, which is
+handy for panels, mini-maps and scrolling strips. `set_clip(None)` lifts it:
+
+```python
+import brightkiln as bk
+
+screen = bk.Surface((200, 100))
+screen.set_clip((50, 20, 100, 60))                   # the panel
+screen.fill((30, 34, 56))                            # fills only the panel
+for x in range(0, 200, 30):
+    bk.draw.circle(screen, (240, 170, 60), (x, 50), 14)   # circles near the edges are cut off
+screen.set_clip(None)
+bk.draw.rect(screen, (120, 130, 180), (48, 18, 104, 64), 2)  # a frame round the panel, outside the clip
+
+assert screen.get_at((10, 50)) == (0, 0, 0, 0)       # nothing was drawn outside the panel
+```
+
+### Animating it
+
+Put it together in a window: pick the frame from the time, and the direction from where the walker is going.
+On the GPU the calls are the same; upload the sheet once with `window.image(sheet)` and blit that.
+
+```python window
+import brightkiln as bk
+
+W, H = 480, 200
+screen = bk.display.set_mode((W, H), "Walker")
+FRAME = 16
+sheet = bk.Surface((FRAME * 4, FRAME))
+for i, step in enumerate((-3, 0, 3, 0)):
+    x = i * FRAME
+    bk.draw.rect(sheet, (230, 120, 60), (x + 5, 3, 6, 7))
+    bk.draw.line(sheet, (60, 70, 120), (x + 8, 10), (x + 8 + step, 15))
+    bk.draw.line(sheet, (60, 70, 120), (x + 8, 10), (x + 8 - step, 15))
+    bk.draw.rect(sheet, (255, 255, 255), (x + 9, 4, 2, 2))
+
+walker = {"x": 40.0, "dir": 1, "time": 0.0}
+
+def on_frame(surface):
+    dt = 1 / 60
+    walker["time"] += dt
+    walker["x"] += walker["dir"] * 90 * dt                       # 1.5 pixels a frame: fractional is fine
+    if not 30 <= walker["x"] <= W - 30:
+        walker["dir"] = -walker["dir"]                           # turn round at the edges
+    n = int(walker["time"] * 8) % 4                              # eight frames a second
+    surface.fill((22, 26, 40))
+    bk.draw.rect(surface, (40, 60, 50), (0, 150, W, H - 150))
+    surface.blit(sheet, (walker["x"], 150), (n * FRAME, 0, FRAME, FRAME),
+                 pivot=(FRAME / 2, FRAME), scale=4, flip=(walker["dir"] < 0, False))
+    surface.blit(sheet, (W - 60, 50), (n * FRAME, 0, FRAME, FRAME),
+                 pivot="center", scale=3, angle=walker["time"] * 120)   # one spinning on the spot
+
+bk.display.run(on_frame)
+bk.display.quit()
+```
+
+`python/sprite_demo.py` is a larger version, in a software or GPU window (`--gpu`).
+
+## 12. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -559,4 +694,4 @@ asked for even if the window is resized: it is scaled to fit.
 - `docs/reference.md` lists every function, class and constant; `docs/keys.md` lists every key.
 - `docs/c-api.md` explains using the library from C and other languages.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
-  `--log-stalls` options).
+  `--log-stalls` options), and `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window).

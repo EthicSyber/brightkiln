@@ -3,8 +3,8 @@
 ![brightkiln](assets/icon/tile/brightkiln-128.png)
 
 A Rust graphics and game-engine core, exported over a stable C ABI so it can be used from any
-language, with a Python API on top. It provides a software-rendered `Surface`, 2D drawing, image
-loading/saving, TrueType text, windows with full keyboard, mouse, text and focus input, timers, a callback
+language, with a Python API on top. It provides a software-rendered `Surface`, 2D drawing, sprites
+(sprite-sheet frames, scaled, rotated, flipped and faded) and clip rectangles, image loading/saving, TrueType text, windows with full keyboard, mouse, text and focus input, timers, a callback
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
@@ -14,6 +14,7 @@ test suite built to keep all of that honest. An entity/physics layer, 3D and edi
 cargo build --release                      # X11 window support on Linux by default
 cargo build --release --features wayland   # needs rustc >= 1.79
 python3 python/bounce.py                   # interactive demo (arrows, click, Esc)
+python3 python/sprite_demo.py              # an animated sprite sheet: walking, flipping, spinning, fading
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
@@ -157,6 +158,7 @@ bk.draw.circle(screen, (240, 170, 60), (320, 240), 40, 3)
 bk.draw.polygon(screen, (80, 200, 140), [(10, 10), (120, 20), (60, 90)])
 font.draw(screen, "hello", (20, 400), 32)
 sprite = bk.image.load("player.png"); screen.blit(sprite, (100, 100))
+screen.blit(sprite, (300.5, 200), pivot="center", angle=30, scale=2, flip=(True, False), alpha=200)
 bk.display.flip()
 ```
 
@@ -240,6 +242,10 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
   (`GpuDisplay`, `bk.gpu.Window`, `bk_gpu_window_*`), matching the software renderer pixel for pixel. The software
   window (`Display`, `bk.display`) and the GPU window are separate types. Large software alpha blits cost about
   1 ns/pixel on an M4.
+- Sprites (transformed blits) use nearest-neighbour sampling only: no smoothing when scaled or turned. Scales
+  outside 1/1024 to 1024 (`BK_MIN_SCALE`, `BK_MAX_SCALE`) draw nothing, as do positions and pivots beyond
+  `BK_MAX_COORD`. The GPU draws the same pixels as the software renderer exactly when the sprite is opaque, and
+  within 2 per channel when it is translucent or faded (`alpha`).
 - Text (software and GPU) has no kerning, subpixel positioning or complex shaping.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
