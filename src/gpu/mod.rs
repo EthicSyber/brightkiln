@@ -1,8 +1,8 @@
 //! GPU backend built on wgpu (Vulkan, Metal, DirectX 12).
 //!
-//! This first stage is *headless*: a [`Canvas`] is an offscreen texture you draw rectangles and
-//! [`GpuImage`] sprites onto, then read back as a software [`Surface`]. Blending uses the same
-//! straight-alpha "over" formula as the software renderer, so the two can be compared directly.
+//! A [`Canvas`] is a texture you draw shapes, text and [`GpuImage`] sprites onto, then read back as a
+//! software [`Surface`] or, with the `window` feature, show in a `GpuDisplay`. Blending uses the same
+//! straight-alpha "over" formula as the software renderer, and the output matches it pixel for pixel.
 #![forbid(unsafe_code)]
 
 use crate::surface::{

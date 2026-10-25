@@ -7,7 +7,7 @@ Audio is behind the `audio` feature, which is on by default, and can be used fro
 ([From Python](#from-python), [From C](#from-c)). Sound output is written for **macOS**, **Linux** and **Windows** (see the
 end of the output section for what has been run where). The **mixer**, with its **effects** (filters, delay, reverb, a
 compressor, distortion, chorus and flanger), and the **soundboard** render to buffers you can write to a file, which is also
-how they are tested. **Not here yet:** streaming (playing a long file while it is read).
+how they are tested. Long files can be [streamed](#streaming): played while they are read.
 
 Every example on this page is compiled and run by `cargo test`, from the root of the repository.
 

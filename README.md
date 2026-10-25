@@ -112,7 +112,7 @@ See [the audio guide](docs/audio.md) for the formats, what is and is not support
 
 ## Gamepads
 
-Gamepads (0.22, in progress) use game-style polling: call `update()` once a frame, then ask what is held, or look at
+Gamepads use game-style polling: call `update()` once a frame, then ask what is held, or look at
 the events it returned. No window is needed. Every pad is shown in one standard layout (buttons named by position, sticks
 -1 to 1 with *y* down, triggers 0 to 1), with radial deadzones, player slots and rumble; the raw controls stay
 readable. Virtual pads, played by the program, behave exactly like real ones, for tests, replays and bots.
@@ -195,9 +195,10 @@ Run everything available locally: `sh scripts/test_all.sh`
 | C ABI | real C program built against the generated header | `tests/c/abi_smoke.c` |
 | Audio from C and Python | the same samples and bytes as the Rust API (bit for bit) for synthesis, editing, WAV, the mixer with effects, and the soundboard; a sine against libm and Python's `math`; WAV files against Python's `wave`; the low-pass against scipy; freed, forged and wrong-kind handles, double frees, stale ids, threads (one mixer from four threads; a free during a render), random call sequences, leaks | `tests/ffi_audio.rs`, `tests/c/audio_smoke.c`, `python/tests/test_audio.py`, `examples/audio_reference.rs` |
 | Streaming | every format read in pieces gives exactly the samples of a whole decode, seeks land on the exact frame; a stream voice sounds exactly like the file loaded and played (options, loops, seeks, any block size); underruns, damaged and cut files, threads, misuse; the same from C and Python (a WAV stream also against values read by hand and by Python's `wave`) | `src/audio/stream_tests.rs`, `tests/ffi_audio.rs`, `tests/c/audio_smoke.c`, `python/tests/test_audio.py` |
+| Gamepads | the core against a plain model (events and polling agree, deadzones, slots, ids, overflow, removal, rumble, virtual pads); mappings and mapping text; the macOS (IOKit), Linux (evdev) and Windows (XInput) backends against fakes, including a replay of a recorded Xbox pad, hot-plug and leaks; declarations checked against the SDK, kernel and MinGW-w64 headers; the C and Python APIs with virtual pads | `src/gamepad/`, `tests/c/gamepad_smoke.c`, `python/tests/test_gamepad.py`, `scripts/check_*_decls.sh` |
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
 | GPU vs software | the headless wgpu renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
-| Audio (Rust API so far) | decoding WAV (PCM, float, A-law, µ-law, IMA and Microsoft ADPCM), AIFF/AIFF-C, CAF, FLAC, Ogg Vorbis and MP3 (MPEG-1, 2 and 2.5 Layer III, all nine sample rates; MP3 matches ffmpeg to float rounding, about 2e-6, on 17 files made by an encoder, with gapless trimming from the Xing/LAME header), each checked against reference data (lossless formats sample-exact; ADPCM identical to ffmpeg's output; Vorbis within 5e-7 of ffmpeg's decode, sample-aligned with it, and checked against the true tones the files were made from; the Ogg container, checksums and multi-page packets tested separately); a test-only FLAC encoder covering every channel mode, bit depth, block size and rate code; damaged and truncated files; resampling (pitch, level, anti-aliasing), synthesis (pitch and harmonics of each wave, noise spectra, envelopes), analysis (FFT, pitch) | `src/audio/`, `tests/assets/audio/`, `scripts/make_audio_fixtures.py`, `fuzz/fuzz_targets/decode_audio.rs` |
+| Audio decoding and synthesis | decoding WAV (PCM, float, A-law, µ-law, IMA and Microsoft ADPCM), AIFF/AIFF-C, CAF, FLAC, Ogg Vorbis and MP3 (MPEG-1, 2 and 2.5 Layer III, all nine sample rates; MP3 matches ffmpeg to float rounding, about 2e-6, on 17 files made by an encoder, with gapless trimming from the Xing/LAME header), each checked against reference data (lossless formats sample-exact; ADPCM identical to ffmpeg's output; Vorbis within 5e-7 of ffmpeg's decode, sample-aligned with it, and checked against the true tones the files were made from; the Ogg container, checksums and multi-page packets tested separately); a test-only FLAC encoder covering every channel mode, bit depth, block size and rate code; damaged and truncated files; resampling (pitch, level, anti-aliasing), synthesis (pitch and harmonics of each wave, noise spectra, envelopes), analysis (FFT, pitch) | `src/audio/`, `tests/assets/audio/`, `scripts/make_audio_fixtures.py`, `fuzz/fuzz_targets/decode_audio.rs` |
 | Sound output | the platform-independent core (a lock the audio thread only tries, a silent block when it is busy, panic and poisoning, real-time pacing, start and stop); the macOS CoreAudio and Windows WASAPI glue against fakes that check call order, structure sizes, format and cleanup after every failure; ALSA against the real libasound (`null` and `file` devices: the file holds exactly the mixer's sound) and a fake for its error paths; declarations compiled against ALSA's and MinGW-w64's headers; CoreAudio run by hand on a Mac (built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way) | `src/audio/output.rs`, `coreaudio.rs`, `alsa.rs`, `wasapi.rs`, `scripts/check_*_decls.sh` |
 | Effects | filters against scipy (`butter`, `iirpeak`, `iirnotch`, `bilinear`; impulse, step and magnitude) and against their transfer functions computed separately; exact echoes, chorus delays, compressor curve and time constants, waveshaper values; reverb decay measured by Schroeder integration; extreme settings and random changes stay finite; no clicks on any change; identical sound in any block size; deliberate breakages | `src/audio/effects.rs`, `effects_tests.rs`, `scripts/gen_filter_reference.py` |
 | Mixer and soundboard | exact numbers: a bit-exact copy at unit settings, the pan law, pitch measured and compared with the ideal sine, fades and ramps sample by sample, identical sound however the blocks are sized, voice stealing, buses, the limiter; layouts written, read, refused and loaded from real files; random call sequences; more than 50 deliberate breakages | `src/audio/mixer.rs`, `soundboard.rs`, `json.rs` |
@@ -234,11 +235,12 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
 
 ## Known limits
 
-- The GPU backend is in progress. Today (`--features gpu`, Rust API only) it renders rectangles and outlines, image sprites,
-  lines (plain and thick), circles and rings, and even-odd polygons offscreen and reads them back, matching the software
-  renderer pixel for pixel. GPU text uses the same glyph rasterizer (`swash`) and layout as software, so text lines up pixel for pixel. There is no
-  kerning, subpixel positioning or complex shaping yet.
-  The window path is still software. Large software alpha blits cost about 1 ns/pixel on an M4.
+- The GPU renderer is not a default feature: build with `--features gpu`. It draws rectangles and outlines, image
+  sprites, lines (plain and thick), circles and rings, even-odd polygons and text, offscreen or in a window
+  (`GpuDisplay`, `bk.gpu.Window`, `bk_gpu_window_*`), matching the software renderer pixel for pixel. The software
+  window (`Display`, `bk.display`) and the GPU window are separate types. Large software alpha blits cost about
+  1 ns/pixel on an M4.
+- Text (software and GPU) has no kerning, subpixel positioning or complex shaping.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
@@ -249,5 +251,6 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
   (evdev) and Windows (XInput) backends, and their rumble, are tested against fakes only; on Linux no pad is marked
   known until one is checked. The PlayStation and Switch Pro tables are written from those pads' declared HID usages
   and the kernel's layout, not checked on a pad (a mapping text fixes one that is wrong). On macOS only the Xbox
-  Wireless Controller rumbles. XInput gives no pad names, USB ids or Guide button. Sound output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
-  plugged in mid-play, and devices at 44.1 or 96 kHz. ALSA and WASAPI have not yet been run on a real sound card or on Windows. Text has no kerning or complex shaping.
+  Wireless Controller rumbles. XInput gives no pad names, USB ids or Guide button.
+- Sound output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
+  plugged in mid-play, and devices at 44.1 or 96 kHz. ALSA and WASAPI have not yet been run on a real sound card or on Windows.

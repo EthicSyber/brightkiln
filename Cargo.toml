@@ -15,7 +15,7 @@ default = ["window", "audio"]
 # Audio: decoding, buffers, synthesis, effects and mixing. All written in this crate: no extra dependencies.
 audio = []
 window = ["dep:winit", "dep:softbuffer"]
-# Headless GPU renderer (wgpu): Vulkan, Metal and DirectX. Optional so the core stays light.
+# GPU renderer (wgpu): Vulkan, Metal and DirectX; with `window`, GPU windows too. Optional so the core stays light.
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 # Needs a newer Rust (>=1.79) than some CI images; enable locally for Wayland.
 wayland = ["window", "winit/wayland", "softbuffer/wayland"]

@@ -164,7 +164,7 @@ is compiled and run by the tests.
 
 ## Gamepads
 
-Game-style polling from C, with no window needed. `bk_gamepads_new` sees the system's pads (macOS so far) plus virtual
+Game-style polling from C, with no window needed. `bk_gamepads_new` sees the system's pads (IOKit HID on macOS, evdev on Linux, XInput on Windows) plus virtual
 ones; `bk_gamepads_new_virtual_only` sees only virtual ones. Each frame, call `bk_gamepads_update`, then take the events
 with `bk_gamepads_poll_event` until it returns 0; then ask for the state. The state changes as events are taken, so it
 always agrees with the events seen, and a loop that only polls must still take them.
