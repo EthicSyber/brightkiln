@@ -6,7 +6,7 @@ step() { printf '\n== %s ==\n' "$1"; }
 step "format";  cargo fmt --check
 step "clippy (default features)"; cargo clippy --all-targets -- -D warnings
 step "clippy (no window)"; cargo clippy --all-targets --no-default-features -- -D warnings
-step "macOS build of the audio code (cross-check; skips if the target is not installed)"
+step "macOS build of the audio and gamepad code (cross-check; skips if the target is not installed)"
 if [ -d "$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/lib" ]; then
   cargo clippy --lib --tests --target aarch64-apple-darwin --no-default-features --features audio -- -D warnings
 else
@@ -18,9 +18,10 @@ if [ -d "$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-gnu/lib" ]; then
 else
   echo "skipped: rustup target add x86_64-pc-windows-gnu"
 fi
-step "sound API declarations vs the system headers (each skips without its headers)"
+step "system API declarations vs the system headers (each skips without its headers)"
 sh scripts/check_alsa_decls.sh
 sh scripts/check_wasapi_decls.sh
+sh scripts/check_iokit_decls.sh
 step "rust tests (headless)"; cargo test --no-default-features
 step "rust tests (with window feature)"; cargo test
 step "release build (with GPU support)"; cargo build --release --features gpu

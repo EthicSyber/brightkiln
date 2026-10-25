@@ -20,6 +20,13 @@
 //!   replays and bots use them.
 //! - Not thread-safe: use one `Gamepads` from one thread. A system backend may read devices on its own thread.
 
+// HID usages and Apple's functions are declared in here; they are not part of this library's C interface
+/// cbindgen:ignore
+#[cfg(any(target_os = "macos", test))]
+mod hid;
+/// cbindgen:ignore
+#[cfg(any(target_os = "macos", test))]
+mod iokit;
 mod mapping;
 #[cfg(test)]
 mod tests;
@@ -134,8 +141,8 @@ pub(crate) enum RawEvent {
     /// -1..1 over the range the device declares.
     Axis(u64, u16, f32),
     /// A bit mask of `BK_PAD_HAT_*` (0 when centred).
-    // Only the system backends report hats, and none is built yet.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // Only the system backends report hats; Linux and Windows have none yet.
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
     Hat(u64, u16, u8),
 }
 
@@ -577,6 +584,12 @@ impl Gamepads {
 }
 
 /// This platform's gamepad backend, if it has one yet.
+#[cfg(target_os = "macos")]
+fn system_backend() -> Option<Box<dyn Backend>> {
+    iokit::IoKit::start().map(|b| Box::new(b) as Box<dyn Backend>)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn system_backend() -> Option<Box<dyn Backend>> {
     None
 }

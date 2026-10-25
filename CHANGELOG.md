@@ -9,8 +9,17 @@
   controls stay readable. Radial stick and trigger deadzones (0.15 and 0.05 by default, per pad), ids never reused,
   player slots, a press and release between two updates both reported, axis events coalesced per update, held controls
   released before a pad's removal, a bounded queue that keeps the state right when it overflows, and rumble. Virtual
-  pads (`add_virtual`) are fed by the program, for tests, replays and bots. No operating-system backend yet: macOS
-  (IOKit HID) comes next.
+  pads (`add_virtual`) are fed by the program, for tests, replays and bots.
+- Gamepads, piece 2: the **macOS backend** (IOKit HID), so `Gamepads::new()` sees real pads on a Mac. A thread of its
+  own runs an `IOHIDManager` on its run loop, matching only joysticks, gamepads and multi-axis controllers (so no Input
+  Monitoring permission is asked for); pads present at the start and plugged in later both appear, and unplugging
+  removes them. HID elements become raw buttons, axes and hats in a fixed order by usage, and mappings are written in
+  HID usages. The **Xbox Wireless Controller over Bluetooth** (045e:02fd) is mapped from a recording of a real pad and
+  marked known; other Microsoft pads get the same table as a guess, other devices a guess from the usual meaning of
+  the usages. Triggers rest released until the pad first reports them. Waiting events stay bounded if nobody polls
+  (only the latest value of each axis is kept; every button change is). Apple's functions are declared in-house; a
+  fake IOKit tests the backend on any platform (including a replay of the recorded pad, hot-plug, shutdown and leaks),
+  and `scripts/check_iokit_decls.sh` checks the declarations against the SDK headers on a Mac.
 - Fixed a broken rustdoc link in `audio::mixer`.
 
 ## 0.21.0
