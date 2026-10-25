@@ -4,7 +4,7 @@
 #![cfg(feature = "gpu")]
 
 use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
-use brightkiln::{imageio, Color, Font, Rect, Surface};
+use brightkiln::{imageio, BlitOptions, Color, Font, Rect, Surface};
 use proptest::prelude::*;
 use std::sync::{Arc, OnceLock};
 
@@ -282,6 +282,8 @@ trait Painter {
     fn polygon(&mut self, pts: &[(i32, i32)], c: Color);
     fn blit(&mut self, s: &Sprite, x: i32, y: i32);
     fn text(&mut self, font: &mut Font, s: &str, x: i32, y: i32, px: f32, c: Color);
+    fn blit_ex(&mut self, s: &Sprite, x: f32, y: f32, o: &BlitOptions);
+    fn set_clip(&mut self, r: Option<Rect>);
 }
 
 impl Painter for Surface {
@@ -315,6 +317,12 @@ impl Painter for Surface {
     fn text(&mut self, font: &mut Font, s: &str, x: i32, y: i32, px: f32, c: Color) {
         font.draw(self, s, x, y, px, c)
     }
+    fn blit_ex(&mut self, s: &Sprite, x: f32, y: f32, o: &BlitOptions) {
+        Surface::blit_ex(self, &s.sw, x, y, o)
+    }
+    fn set_clip(&mut self, r: Option<Rect>) {
+        Surface::set_clip(self, r)
+    }
 }
 
 impl Painter for Canvas {
@@ -347,6 +355,12 @@ impl Painter for Canvas {
     }
     fn text(&mut self, font: &mut Font, s: &str, x: i32, y: i32, px: f32, c: Color) {
         self.draw_text(font, s, x, y, px, c)
+    }
+    fn blit_ex(&mut self, s: &Sprite, x: f32, y: f32, o: &BlitOptions) {
+        Canvas::blit_ex(self, &s.gpu, x, y, o)
+    }
+    fn set_clip(&mut self, r: Option<Rect>) {
+        Canvas::set_clip(self, r)
     }
 }
 
@@ -779,4 +793,225 @@ fn two_fonts_and_two_canvases_share_one_atlas_correctly() {
     b.draw(&mut s2, "second", 2, 2, 24.0, c(120, 220, 255, 255));
     assert_close("two_canvases_1", &c1.read_pixels().unwrap(), &s1, 2);
     assert_close("two_canvases_2", &c2.read_pixels().unwrap(), &s2, 2);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Transformed blits and the clip rectangle (0.23.0).
+// ---------------------------------------------------------------------------------------------
+
+/// An opaque sprite whose every texel differs from its neighbours, so a texel off by one shows.
+fn texel_sprite(w: u32, h: u32) -> Surface {
+    let mut s = Surface::new(w, h);
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let v = (x * 37 + y * 101) as u32;
+            s.set(x, y, c((v * 7) as u8, (v * 13 + y as u32) as u8, (x * 29) as u8, 255));
+        }
+    }
+    s
+}
+
+fn sprite_of(ctx: &Arc<GpuContext>, sw: Surface) -> Sprite {
+    let gpu = GpuImage::from_surface(ctx, &sw).unwrap();
+    Sprite { sw, gpu }
+}
+
+/// A spread of transforms: quarter turns, odd angles, flips, pivots, areas, fractional positions.
+fn transforms() -> Vec<(f32, f32, BlitOptions)> {
+    let mut out = Vec::new();
+    let angles = [0.0, 90.0, 180.0, 270.0, -90.0, 33.0, -121.5, 45.0, 7.25, 359.9];
+    let scales = [(1.0, 1.0), (2.0, 2.0), (0.5, 0.75), (3.0, 1.25), (0.3, 0.3), (-1.0, 1.0)];
+    let places = [(30.0, 22.0), (30.4, 21.6), (-4.3, 40.7), (63.5, 0.5)];
+    let mut i = 0usize;
+    for &angle in &angles {
+        for &scale in &scales {
+            for &(x, y) in &places {
+                i += 1;
+                let o = BlitOptions {
+                    angle,
+                    scale,
+                    flip_x: i.is_multiple_of(3),
+                    flip_y: i.is_multiple_of(5),
+                    pivot: if i.is_multiple_of(2) { (6.5, 4.0) } else { (0.0, 0.0) },
+                    area: (i % 4 == 1).then_some(Rect { x: 2, y: 1, w: 9, h: 7 }),
+                    ..Default::default()
+                };
+                out.push((x, y, o));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn blit_ex_matches_software_exactly() {
+    let ctx = gpu!();
+    let sp = sprite_of(&ctx, texel_sprite(13, 9));
+    for (n, (x, y, o)) in transforms().into_iter().enumerate() {
+        compare(&ctx, &format!("blit_ex_{n}"), (64, 48), 0, |p| p.blit_ex(&sp, x, y, &o));
+    }
+}
+
+#[test]
+fn blit_ex_with_default_options_is_a_plain_blit() {
+    let ctx = gpu!();
+    let sp = sprite_of(&ctx, texel_sprite(13, 9));
+    for (x, y) in [(3.0f32, 4.0f32), (3.5, 4.5), (3.49, -2.51), (-20.0, -20.0)] {
+        let mut a = Canvas::new(&ctx, 32, 24).unwrap();
+        let mut b = Canvas::new(&ctx, 32, 24).unwrap();
+        a.blit_ex(&sp.gpu, x, y, &BlitOptions::default());
+        // nearest pixel, halves rounding down
+        b.blit(&sp.gpu, (x - 0.5).ceil() as i32, (y - 0.5).ceil() as i32);
+        assert_eq!(a.read_pixels().unwrap(), b.read_pixels().unwrap(), "{x},{y}");
+    }
+}
+
+#[test]
+fn faded_and_translucent_blit_ex_matches_software_within_rounding() {
+    let ctx = gpu!();
+    let sp = make_sprite(&ctx); // translucent texels
+    for (n, alpha) in [255u8, 200, 128, 37, 1, 0].into_iter().enumerate() {
+        for (m, (x, y, o)) in transforms().into_iter().step_by(17).enumerate() {
+            let o = BlitOptions { alpha, ..o };
+            compare(&ctx, &format!("blit_ex_fade_{n}_{m}"), (64, 48), 2, |p| p.blit_ex(&sp, x, y, &o));
+        }
+    }
+    // over transparent pixels too
+    let mut canvas = Canvas::new(&ctx, 40, 40).unwrap();
+    let mut sw = Surface::new(40, 40);
+    let o = BlitOptions { alpha: 150, angle: 20.0, scale: (1.5, 1.5), ..Default::default() };
+    canvas.blit_ex(&sp.gpu, 5.0, 3.0, &o);
+    sw.blit_ex(&sp.sw, 5.0, 3.0, &o);
+    assert_close("blit_ex_over_transparent", &canvas.read_pixels().unwrap(), &sw, 2);
+}
+
+#[test]
+fn blit_ex_handles_extremes_like_software() {
+    let ctx = gpu!();
+    let sp = sprite_of(&ctx, texel_sprite(13, 9));
+    let wide = sprite_of(&ctx, texel_sprite(3000, 3));
+    let cases: Vec<(f32, f32, BlitOptions)> = vec![
+        (10.0, 10.0, BlitOptions { scale: (1024.0, 1024.0), pivot: (6.5, 4.5), ..Default::default() }),
+        (10.0, 10.0, BlitOptions { scale: (1.0 / 1024.0, 1.0), ..Default::default() }),
+        (1e9, -1e9, BlitOptions { angle: 1e7, ..Default::default() }),
+        (20.0, 20.0, BlitOptions { angle: 12345.678, scale: (200.0, 0.01), pivot: (6.0, 4.0), ..Default::default() }),
+        (
+            20.0,
+            20.0,
+            BlitOptions { area: Some(Rect { x: i32::MIN, y: -5, w: i32::MAX, h: 100 }), ..Default::default() },
+        ),
+        (5.0, 5.0, BlitOptions { scale: (f32::NAN, 1.0), ..Default::default() }),
+    ];
+    for (n, (x, y, o)) in cases.into_iter().enumerate() {
+        compare(&ctx, &format!("blit_ex_extreme_{n}"), (48, 40), 0, |p| p.blit_ex(&sp, x, y, &o));
+    }
+    // A wide image squeezed and turned: texels near 3000 << 16 exercise the shader's fixed point.
+    for (n, angle) in [0.0f32, 3.0, 90.0, 181.0].into_iter().enumerate() {
+        let o =
+            BlitOptions { angle, scale: (0.02, 9.0), pivot: (1500.0, 1.5), flip_x: n % 2 == 1, ..Default::default() };
+        compare(&ctx, &format!("blit_ex_wide_{n}"), (60, 60), 0, |p| p.blit_ex(&wide, 30.0, 30.0, &o));
+        let o = BlitOptions { area: Some(Rect { x: 2950, y: 0, w: 50, h: 3 }), scale: (1.0, 5.0), angle, ..o };
+        compare(&ctx, &format!("blit_ex_wide_area_{n}"), (60, 60), 0, |p| p.blit_ex(&wide, 30.0, 30.0, &o));
+    }
+}
+
+#[test]
+fn the_clip_limits_every_drawing_call_like_software() {
+    let ctx = gpu!();
+    let sp = make_sprite(&ctx);
+    let tex = sprite_of(&ctx, texel_sprite(13, 9));
+    let mut font = dejavu();
+    let clips = [
+        Rect { x: 10, y: 8, w: 30, h: 20 },
+        Rect { x: -5, y: -5, w: 12, h: 70 },
+        Rect { x: 50, y: 30, w: 100, h: 100 },
+        Rect { x: 20, y: 20, w: 0, h: 5 },
+        Rect { x: 200, y: 0, w: 10, h: 10 },
+    ];
+    for (n, r) in clips.into_iter().enumerate() {
+        compare_text(&ctx, &format!("clip_{n}"), (64, 48), 2, &mut font, |p, f| {
+            p.set_clip(Some(r));
+            p.clear(c(90, 20, 20, 255));
+            p.rect(Rect { x: -3, y: 2, w: 70, h: 6 }, FG);
+            p.rect(Rect { x: 0, y: 40, w: 64, h: 8 }, SEE_THROUGH);
+            p.rect_outline(Rect { x: 4, y: 4, w: 56, h: 40 }, 3, c(0, 200, 0, 255));
+            p.line((0, 0), (63, 47), c(255, 255, 255, 255));
+            p.line_thick((0, 47), (63, 0), 4.0, c(0, 0, 255, 255));
+            p.circle(32, 24, 14, SEE_THROUGH);
+            p.circle_outline(20, 20, 18, FG);
+            p.polygon(&[(5, 30), (60, 10), (40, 46)], c(200, 200, 0, 180));
+            p.blit(&sp, 15, 12);
+            p.blit_ex(&tex, 30.5, 20.0, &BlitOptions { angle: 30.0, scale: (2.0, 2.0), ..Default::default() });
+            p.text(f, "Clip", 2, 10, 20.0, FG);
+        });
+    }
+    // Lifting the clip draws everywhere again; clip() reports what was kept.
+    let mut canvas = Canvas::new(&ctx, 16, 16).unwrap();
+    canvas.set_clip(Some(Rect { x: 4, y: -2, w: 30, h: 6 }));
+    assert_eq!(canvas.clip(), Rect { x: 4, y: 0, w: 12, h: 4 });
+    canvas.clear(c(255, 0, 0, 255));
+    canvas.set_clip(None);
+    assert_eq!(canvas.clip(), Rect { x: 0, y: 0, w: 16, h: 16 });
+    canvas.fill_rect(Rect { x: 0, y: 8, w: 16, h: 8 }, c(0, 255, 0, 255));
+    let mut sw = Surface::new(16, 16);
+    sw.set_clip(Some(Rect { x: 4, y: -2, w: 30, h: 6 }));
+    sw.fill(c(255, 0, 0, 255));
+    sw.set_clip(None);
+    sw.rect(Rect { x: 0, y: 8, w: 16, h: 8 }, c(0, 255, 0, 255));
+    assert_close("clip_lifted", &canvas.read_pixels().unwrap(), &sw, 0);
+}
+
+#[derive(Debug, Clone)]
+enum ExOp {
+    Clear(u32),
+    Rect(i32, i32, i32, i32, u32),
+    Blit(f32, f32, f32, f32, f32, bool, bool, u8),
+    Clip(Option<(i32, i32, i32, i32)>),
+}
+
+fn ex_op() -> impl Strategy<Value = ExOp> {
+    prop_oneof![
+        1 => any::<u32>().prop_map(ExOp::Clear),
+        3 => (-30i32..80, -30i32..70, -5i32..60, -5i32..60, any::<u32>()).prop_map(|(x, y, w, h, c)| ExOp::Rect(x, y, w, h, c)),
+        6 => (-30f32..80.0, -30f32..70.0, -720f32..720.0, 0.1f32..4.0, 0.1f32..4.0, any::<bool>(), any::<bool>(), 0u8..3)
+            .prop_map(|(x, y, a, sx, sy, fx, fy, k)| ExOp::Blit(x, y, a, sx, sy, fx, fy, k)),
+        2 => proptest::option::of((-10i32..60, -10i32..50, -5i32..60, -5i32..50)).prop_map(ExOp::Clip),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn random_transformed_opaque_scenes_match_software_exactly(ops in proptest::collection::vec(ex_op(), 1..25)) {
+        let Some(ctx) = ctx() else { return Ok(()) };
+        let s = texel_sprite(11, 7);
+        let img = GpuImage::from_surface(&ctx, &s).unwrap();
+        let mut canvas = Canvas::new(&ctx, 61, 47).unwrap();
+        let mut sw = Surface::new(61, 47);
+        let opaque = |v: u32| Color::from_u32(v | 0xff);
+        for o in &ops {
+            match *o {
+                ExOp::Clear(v) => { canvas.clear(opaque(v)); sw.fill(opaque(v)); }
+                ExOp::Rect(x, y, w, h, v) => {
+                    let r = Rect { x, y, w, h };
+                    canvas.fill_rect(r, opaque(v)); sw.rect(r, opaque(v));
+                }
+                ExOp::Blit(x, y, angle, sx, sy, flip_x, flip_y, k) => {
+                    let o = BlitOptions {
+                        angle, scale: (sx, sy), flip_x, flip_y,
+                        pivot: [(0.0, 0.0), (5.5, 3.5), (11.0, 7.0)][k as usize],
+                        area: (k == 2).then_some(Rect { x: 1, y: 2, w: 8, h: 4 }),
+                        ..Default::default()
+                    };
+                    canvas.blit_ex(&img, x, y, &o); sw.blit_ex(&s, x, y, &o);
+                }
+                ExOp::Clip(r) => {
+                    let r = r.map(|(x, y, w, h)| Rect { x, y, w, h });
+                    canvas.set_clip(r); sw.set_clip(r);
+                }
+            }
+        }
+        let got = canvas.read_pixels().unwrap();
+        prop_assert_eq!(got.diff(&sw), Some((0, 0)));
+    }
 }

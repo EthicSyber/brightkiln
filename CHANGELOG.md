@@ -11,6 +11,15 @@
   **clip rectangle** (`set_clip`, `clip`) that limits every drawing call, including `fill`, blits and text. Tested
   against per-pixel models (quarter turns, flips, whole-number scales, areas and opacity are exact; whole-pixel moves
   shift the result exactly; the clip never moves a pixel), with property tests on any input and a golden image.
+- Sprites and transforms, piece 2: the **GPU renderer**. `Canvas::blit_ex` takes the same options and draws the same
+  pixels as `Surface::blit_ex`: the CPU works out the covered row spans with the shared integer rule, and a second
+  pipeline's fragment shader recomputes each pixel's texel from integers (fixed point modulo 2^32, exact), so no
+  texture coordinate is interpolated; opacity uses the same 8-bit rounding. `Canvas` has the same **clip rectangle**
+  (`set_clip`, `clip`), applied to every quad on the CPU; `clear` under a clip fills only the clip, without blending,
+  like `Surface::fill`. Tested in `gpu_golden`: opaque transforms (quarter turns, odd angles, flips, pivots, areas,
+  fractional positions, extreme scales, a 3000-texel-wide image) match software exactly, translucent and faded ones
+  within the usual rounding, default options equal a plain blit, every drawing call honours the clip, and random
+  scenes mixing transforms, clips, fills and clears match exactly.
 
 ## 0.22.0
 

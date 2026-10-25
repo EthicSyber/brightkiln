@@ -5,6 +5,7 @@
 //! straight-alpha "over" formula as the software renderer, and the output matches it pixel for pixel.
 #![forbid(unsafe_code)]
 
+use crate::sprite::{BlitOptions, Plan};
 use crate::surface::{
     circle_outline_spans, circle_spans, outline_rects, polygon_spans, thick_line, Color, LinePixels, Rect, Surface,
     ThickLine,
@@ -73,13 +74,39 @@ struct Vertex {
     shape: [f32; 4],
 }
 
-/// The GPU device, queue and the one render pipeline everything shares.
+/// A vertex of a transformed sprite (see [`Canvas::blit_ex`]). The fragment shader recomputes each
+/// pixel's texel from these integers exactly as the software renderer does, so no texture coordinate
+/// is ever interpolated.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ExVertex {
+    pos: [f32; 2],
+    /// Fixed-point texel at the span's first pixel and the step per pixel right: (u, v, du, dv),
+    /// as two's-complement u32 (the shader works modulo 2^32, which is exact here).
+    uv: [u32; 4],
+    /// (first pixel x of the span, area x, area y, flags: 1 = flip x, 2 = flip y).
+    span: [u32; 4],
+    /// (area w, area h, opacity 0..=255, unused).
+    area: [u32; 4],
+}
+
+/// Which pipeline a batch draws with.
+#[derive(Clone, Copy, PartialEq)]
+enum Pipe {
+    Blend,   // the shared "over" pipeline, vertices in `verts`
+    Replace, // no blending: `clear` limited by a clip; vertices in `verts`
+    Ex,      // transformed sprites, vertices in `xverts`
+}
+
+/// The GPU device, queue and the render pipelines everything shares.
 pub struct GpuContext {
     _instance: wgpu::Instance, // keeps the instance alive for as long as surfaces made from it exist
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
     pipeline: wgpu::RenderPipeline,
+    replace: wgpu::RenderPipeline,
+    pipeline_ex: wgpu::RenderPipeline,
     globals_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     white: wgpu::BindGroup,
@@ -155,35 +182,44 @@ impl GpuContext {
                 operation: wgpu::BlendOperation::Add,
             },
         };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("brightkiln.pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
-                    blend: Some(blend),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make = |label: &str, entry: (&str, &str), attrs: &[wgpu::VertexAttribute], stride: usize, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(entry.0),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: stride as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: attrs,
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry.1),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
+        let ex_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32x4, 2 => Uint32x4, 3 => Uint32x4];
+        let stride = std::mem::size_of::<Vertex>();
+        let pipeline = make("brightkiln.pipeline", ("vs_main", "fs_main"), &attrs, stride, Some(blend));
+        let replace = make("brightkiln.replace", ("vs_main", "fs_main"), &attrs, stride, None);
+        let ex_stride = std::mem::size_of::<ExVertex>();
+        let pipeline_ex = make("brightkiln.pipeline_ex", ("vs_ex", "fs_ex"), &ex_attrs, ex_stride, Some(blend));
 
         let white = texture_bind_group(&device, &queue, &texture_layout, 1, 1, &[255, 255, 255, 255]);
         Ok(Arc::new(Self {
@@ -192,6 +228,8 @@ impl GpuContext {
             queue,
             info,
             pipeline,
+            replace,
+            pipeline_ex,
             globals_layout,
             texture_layout,
             white,
@@ -255,6 +293,7 @@ enum BatchKey {
 
 struct Batch {
     key: BatchKey,
+    pipe: Pipe,
     bind: Option<wgpu::BindGroup>, // None = the shared white texture (flat colour)
     start: u32,
     end: u32,
@@ -270,8 +309,11 @@ pub struct Canvas {
     w: u32,
     h: u32,
     verts: Vec<Vertex>,
+    xverts: Vec<ExVertex>,
     batches: Vec<Batch>,
     clear: Option<Color>,
+    /// Drawing is limited to `clip.0..clip.2` x `clip.1..clip.3`, always inside the canvas.
+    clip: (i64, i64, i64, i64),
 }
 
 impl Canvas {
@@ -312,9 +354,11 @@ impl Canvas {
             w,
             h,
             verts: Vec::new(),
+            xverts: Vec::new(),
             batches: Vec::new(),
             // A new surface is transparent black, like `Surface::new`.
             clear: Some(Color::new(0, 0, 0, 0)),
+            clip: (0, 0, w as i64, h as i64),
         })
     }
 
@@ -328,11 +372,39 @@ impl Canvas {
         &self.ctx
     }
 
-    /// Fill the whole canvas, discarding anything queued before it.
+    /// Limit all drawing (including `clear` and blits) to `r`, cut to the canvas; `None` lifts the
+    /// limit. The same rule as [`Surface::set_clip`]. Reading pixels is not limited.
+    pub fn set_clip(&mut self, r: Option<Rect>) {
+        let (w, h) = (self.w as i64, self.h as i64);
+        self.clip = match r {
+            None => (0, 0, w, h),
+            Some(r) => {
+                let x0 = (r.x as i64).clamp(0, w);
+                let y0 = (r.y as i64).clamp(0, h);
+                let x1 = (r.x as i64 + r.w.max(0) as i64).clamp(x0, w);
+                let y1 = (r.y as i64 + r.h.max(0) as i64).clamp(y0, h);
+                (x0, y0, x1, y1)
+            }
+        };
+    }
+
+    /// The clip rectangle (the whole canvas when there is none).
+    pub fn clip(&self) -> Rect {
+        let (x0, y0, x1, y1) = self.clip;
+        Rect { x: x0 as i32, y: y0 as i32, w: (x1 - x0) as i32, h: (y1 - y0) as i32 }
+    }
+
+    /// Set every pixel inside the clip to `c` (no blending), like [`Surface::fill`]. Without a clip
+    /// this discards anything queued before it.
     pub fn clear(&mut self, c: Color) {
-        self.verts.clear();
-        self.batches.clear();
-        self.clear = Some(c);
+        if self.clip == (0, 0, self.w as i64, self.h as i64) {
+            self.verts.clear();
+            self.xverts.clear();
+            self.batches.clear();
+            self.clear = Some(c);
+        } else if self.clip.0 < self.clip.2 && self.clip.1 < self.clip.3 {
+            self.push_quad_in(Pipe::Replace, BatchKey::Unique, None, self.clip, None, to_f32(c), NO_SHAPE);
+        }
     }
 
     /// Alpha-blended filled rectangle, clipped to the canvas.
@@ -474,6 +546,42 @@ impl Canvas {
         self.push_quad(BatchKey::Unique, Some(bind), dst, Some((sx0 as f32, sy0 as f32)), [1.0; 4], NO_SHAPE);
     }
 
+    /// Draw `img` (or part of it) at `(x, y)`, scaled, rotated, flipped and faded as `opts` says,
+    /// alpha-blended and clipped: the same pixels as [`Surface::blit_ex`] (see [`crate::sprite`]).
+    ///
+    /// # Panics
+    /// If `img` was created on a different [`GpuContext`] than this canvas.
+    pub fn blit_ex(&mut self, img: &GpuImage, x: f32, y: f32, opts: &BlitOptions) {
+        assert!(Arc::ptr_eq(&img.ctx, &self.ctx), "image and canvas belong to different GPU contexts");
+        let Some(bind) = &img.bind else { return };
+        let Some(plan) = Plan::new(img.w, img.h, x, y, opts, self.clip) else { return };
+        let (ax, ay, aw, ah) = plan.area;
+        let flags = (plan.flip_x as u32) | ((plan.flip_y as u32) << 1);
+        // Areas are at most the texture limit wide (well under 2^16 texels), so every texel inside one
+        // fits in u32 fixed point; the steps are below 2^26 in size, so i64 -> i32 -> u32 is exact.
+        let (du, dv) = (plan.a as i32 as u32, plan.c as i32 as u32);
+        let span_info = |x0: i64| [x0 as u32, ax as u32, ay as u32, flags];
+        let area = [aw as u32, ah as u32, plan.alpha as u32, 0];
+        let start = self.xverts.len() as u32;
+        for sp in plan.spans() {
+            let (fx0, fx1, fy0, fy1) = (sp.x0 as f32, sp.x1 as f32, sp.y as f32, (sp.y + 1) as f32);
+            let uv = [sp.u as u32, sp.v as u32, du, dv];
+            let v = |px: f32, py: f32| ExVertex { pos: [px, py], uv, span: span_info(sp.x0), area };
+            self.xverts.extend_from_slice(&[
+                v(fx0, fy0),
+                v(fx1, fy0),
+                v(fx0, fy1),
+                v(fx1, fy0),
+                v(fx1, fy1),
+                v(fx0, fy1),
+            ]);
+        }
+        let end = self.xverts.len() as u32;
+        if end > start {
+            self.batches.push(Batch { key: BatchKey::Unique, pipe: Pipe::Ex, bind: Some(bind.clone()), start, end });
+        }
+    }
+
     fn push_quad(
         &mut self,
         key: BatchKey,
@@ -483,7 +591,28 @@ impl Canvas {
         color: [f32; 4],
         shape: [f32; 4],
     ) {
-        let (x0, y0, x1, y1) = (dst.0 as f32, dst.1 as f32, dst.2 as f32, dst.3 as f32);
+        self.push_quad_in(Pipe::Blend, key, bind, dst, texel0, color, shape);
+    }
+
+    /// Queue one quad, cut to the clip rectangle (texels follow the cut, so sprites stay 1:1).
+    #[allow(clippy::too_many_arguments)]
+    fn push_quad_in(
+        &mut self,
+        pipe: Pipe,
+        key: BatchKey,
+        bind: Option<&wgpu::BindGroup>,
+        dst: (i64, i64, i64, i64),
+        texel0: Option<(f32, f32)>,
+        color: [f32; 4],
+        shape: [f32; 4],
+    ) {
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let cut = (dst.0.max(cx0), dst.1.max(cy0), dst.2.min(cx1), dst.3.min(cy1));
+        if cut.0 >= cut.2 || cut.1 >= cut.3 {
+            return;
+        }
+        let texel0 = texel0.map(|(tx, ty)| (tx + (cut.0 - dst.0) as f32, ty + (cut.1 - dst.1) as f32));
+        let (x0, y0, x1, y1) = (cut.0 as f32, cut.1 as f32, cut.2 as f32, cut.3 as f32);
         // Flat quads read texel (0.5, 0.5) of the 1x1 white texture; sprites map pixels 1:1.
         let t = |px: f32, py: f32| match texel0 {
             Some((tx, ty)) => [tx + (px - x0), ty + (py - y0)],
@@ -494,8 +623,8 @@ impl Canvas {
         self.verts.extend_from_slice(&[v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y0), v(x1, y1), v(x0, y1)]);
         let end = self.verts.len() as u32;
         match self.batches.last_mut() {
-            Some(last) if key != BatchKey::Unique && last.key == key => last.end = end, // merge consecutive quads
-            _ => self.batches.push(Batch { key, bind: bind.cloned(), start, end }),
+            Some(last) if key != BatchKey::Unique && last.key == key && last.pipe == pipe => last.end = end, // merge consecutive quads
+            _ => self.batches.push(Batch { key, pipe, bind: bind.cloned(), start, end }),
         }
     }
 
@@ -506,13 +635,17 @@ impl Canvas {
         }
         let dev = &self.ctx.device;
         let scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
-        let vbuf = (!self.verts.is_empty()).then(|| {
-            dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("brightkiln.vertices"),
-                contents: bytemuck::cast_slice(&self.verts),
-                usage: wgpu::BufferUsages::VERTEX,
+        let buffer = |label, bytes: &[u8]| {
+            (!bytes.is_empty()).then(|| {
+                dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytes,
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
             })
-        });
+        };
+        let vbuf = buffer("brightkiln.vertices", bytemuck::cast_slice(&self.verts));
+        let xbuf = buffer("brightkiln.sprite_vertices", bytemuck::cast_slice(&self.xverts));
         let load = match self.clear.take() {
             Some(c) => {
                 let [r, g, b, a] = to_f32(c);
@@ -535,19 +668,28 @@ impl Canvas {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if let Some(vb) = &vbuf {
-                pass.set_pipeline(&self.ctx.pipeline);
-                pass.set_bind_group(0, &self.globals_bg, &[]);
-                pass.set_vertex_buffer(0, vb.slice(..));
-                for b in &self.batches {
-                    pass.set_bind_group(1, b.bind.as_ref().unwrap_or(&self.ctx.white), &[]);
-                    pass.draw(b.start..b.end, 0..1);
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+            let mut current = None;
+            for b in &self.batches {
+                if current != Some(b.pipe) {
+                    let (pipeline, buf) = match b.pipe {
+                        Pipe::Blend => (&self.ctx.pipeline, &vbuf),
+                        Pipe::Replace => (&self.ctx.replace, &vbuf),
+                        Pipe::Ex => (&self.ctx.pipeline_ex, &xbuf),
+                    };
+                    let Some(buf) = buf else { continue }; // a batch always has vertices; never happens
+                    pass.set_pipeline(pipeline);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    current = Some(b.pipe);
                 }
+                pass.set_bind_group(1, b.bind.as_ref().unwrap_or(&self.ctx.white), &[]);
+                pass.draw(b.start..b.end, 0..1);
             }
         }
         self.ctx.queue.submit([enc.finish()]);
         let err = pollster::block_on(scope.pop());
         self.verts.clear();
+        self.xverts.clear();
         self.batches.clear();
         match err {
             Some(e) => Err(GpuError::Validation(e.to_string())),
