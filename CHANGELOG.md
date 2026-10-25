@@ -20,6 +20,15 @@
   (only the latest value of each axis is kept; every button change is). Apple's functions are declared in-house; a
   fake IOKit tests the backend on any platform (including a replay of the recorded pad, hot-plug, shutdown and leaks),
   and `scripts/check_iokit_decls.sh` checks the declarations against the SDK headers on a Mac.
+- Gamepads, piece 3: from **C and Python**. The C API (`bk_gamepads_*`, following the audio API's conventions: checked
+  handles never reused, any thread, 1/0 for "is it there") covers creating, updating, taking events, the pads and their
+  info, standard and raw controls, deadzones, rumble and virtual pads; `BK_ERR_HANDLE` moved out of the audio feature,
+  handle numbers are shared by every kind, and `BK_ERR_UNSUPPORTED` is new (a pad that cannot rumble).
+  `tests/c/gamepad_smoke.c` exercises it with virtual pads. The Python module `brightkiln.gamepad` (`Gamepads`, whose
+  `update()` returns the frame's events, and `VirtualPad`) is tested with virtual pads, so it runs without hardware.
+  Documented in the README, the Python reference and the C API guide; `python/gamepad_demo.py` shows the connected pads
+  and their live state (`--virtual` adds a pad that plays by itself). The core's `Backend` is now `Send`, so
+  `Gamepads` is too.
 - Fixed a broken rustdoc link in `audio::mixer`.
 
 ## 0.21.0

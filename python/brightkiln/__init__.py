@@ -82,6 +82,7 @@ _ERRORS = {
     -7: "not a live handle",
     -8: "sound device error",
     -9: "file error",
+    -10: "not supported",
 }
 _I32_MIN, _I32_MAX = -(2**31), 2**31 - 1
 
@@ -975,9 +976,10 @@ from . import gpu  # noqa: E402  (needs the helpers above)
 
 if hasattr(_L, "bk_mixer_new"):  # a library built without the "audio" feature has no sound
     from . import audio  # noqa: E402
+from . import gamepad  # noqa: E402
 
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "audio", "display", "event", "Event", "Clock", "key", "mouse",
+    "Surface", "Font", "BrightkilnError", "draw", "image", "gpu", "audio", "gamepad", "display", "event", "Event", "Clock", "key", "mouse",
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",

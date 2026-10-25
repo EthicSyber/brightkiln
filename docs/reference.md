@@ -932,6 +932,186 @@ thread held the mixer, and blocks lost to a panic (always 0, we hope).
 
 Stop the sound (the same as `AudioOutput.close()`). Its mixer stays usable for rendering by hand.
 
+## gamepad
+
+```python no-run
+from brightkiln import gamepad
+```
+
+Gamepads with game-style polling: call `update()` once a frame, then ask what is held, or look at the events it returned.
+It works without a window. It is a thin layer over the C gamepad API (`bk_gamepads_*`).
+
+```python
+from brightkiln import gamepad
+
+pads = gamepad.Gamepads(virtual_only=True)      # Gamepads() also sees the system's pads
+bot = pads.add_virtual("bot", "xbox")           # a pad the program plays: for tests, replays and bots
+for e in pads.update():
+    if e.type == gamepad.ADDED:
+        player = e.pad
+        print("player", e.slot + 1, "is", pads.info(e.pad).name)
+
+bot.press("south")
+bot.set_stick("left", 0.0, -1.0)                # full up: y is positive down
+pads.update()
+assert pads.button_down(player, gamepad.BUTTON_SOUTH)
+assert pads.stick(player, "left") == (0.0, -1.0)
+pads.close()
+```
+
+- **The standard layout.** Every pad is shown the same way. Buttons are named by position (`"south"` is the bottom face
+  button, whatever its label): `gamepad.BUTTON_SOUTH`, `BUTTON_EAST`, `BUTTON_WEST`, `BUTTON_NORTH`, `BUTTON_BACK`
+  (View / Select / Share / Minus), `BUTTON_GUIDE` (the Xbox, PS or Home button), `BUTTON_START` (Menu / Start / Options /
+  Plus), `BUTTON_LEFTSTICK`, `BUTTON_RIGHTSTICK`, `BUTTON_LEFTSHOULDER`, `BUTTON_RIGHTSHOULDER`, `BUTTON_DPAD_UP`,
+  `BUTTON_DPAD_DOWN`, `BUTTON_DPAD_LEFT`, `BUTTON_DPAD_RIGHT`, `BUTTON_MISC1` (Xbox Share, PlayStation microphone,
+  Switch Capture), `BUTTON_PADDLE1`, `BUTTON_PADDLE2`, `BUTTON_PADDLE3`, `BUTTON_PADDLE4` and `BUTTON_TOUCHPAD`; `BUTTON_COUNT` is 21. Axes are
+  `AXIS_LEFTX`, `AXIS_LEFTY`, `AXIS_RIGHTX`, `AXIS_RIGHTY` (-1 to 1, *y* positive down), `AXIS_TRIGGERLEFT` and
+  `AXIS_TRIGGERRIGHT` (0 to 1); `AXIS_COUNT` is 6. Wherever a button or axis is taken, its number or its name from
+  `gamepad.BUTTON_NAMES` (`"south"`, ..., `"left_shoulder"`, `"dpad_up"`, ...) or `gamepad.AXIS_NAMES` (`"left_x"`,
+  `"left_y"`, `"right_x"`, `"right_y"`, `"trigger_left"`, `"trigger_right"`) will do.
+- **Pads** are named by an id from 1 that is never reused. Each also has a *slot*: the lowest number from 0 not taken by
+  another connected pad, which suits "player 1, player 2". At most `gamepad.MAX_PADS` (16) are connected at once.
+- **State and events agree.** Between two updates nothing changes; after one, the state is the state after the events it
+  returned. A press and release between two updates both appear as events. Axis events are coalesced (at most one per
+  axis per update, with the latest value). When a pad goes away its held buttons are released and its moved axes return
+  to 0, with events, before its `REMOVED` event.
+- **Deadzones.** Sticks have a radial deadzone (`gamepad.DEFAULT_STICK_DEADZONE`, 0.15) and triggers a deadzone of
+  `gamepad.DEFAULT_TRIGGER_DEADZONE` (0.05). What is outside is rescaled, so values still move smoothly from 0 to 1.
+- **The system's pads.** macOS has a backend (IOKit HID) so far; the Xbox Wireless Controller over Bluetooth is known,
+  other pads get a guessed layout (`PadInfo.known` is False). On other systems `Gamepads()` sees only virtual pads until
+  their backends land.
+- **Errors** are `BrightkilnError`s with the library's message; buttons, axes and numbers that cannot be right raise
+  `ValueError` or `TypeError` first. Asking for a pad that is not connected is not an error: its buttons are up and its
+  axes 0, as for a pad at rest.
+
+### gamepad.Gamepads(virtual_only=False)
+
+The connected pads: the operating system's (where it has a backend) plus virtual ones; with `virtual_only=True`, only
+virtual ones. It holds a native object, freed when collected or at once by `close()` or a `with` block. Usable from any
+thread: each call locks it.
+
+### Gamepads.update()
+
+Read what the pads did since the last call; call it once a frame. Returns what happened, oldest first, as a list of
+`gamepad.PadEvent`s: use it or ignore it.
+
+### Gamepads.pads()
+
+The ids of the connected pads, in id order.
+
+### Gamepads.info(pad)
+
+A `gamepad.PadInfo` for a connected pad, or `None`: `id`, `slot`, `name`, `vendor` and `product` (USB ids, 0 if
+unknown), `kind` (`"xbox"`, `"playstation"`, `"nintendo"` or `"unknown"`; `gamepad.KINDS` maps them to the C numbers),
+`known` (False when the layout is a guess) and `raw_buttons`, `raw_axes`, `raw_hats` (how many of each the device has).
+
+### Gamepads.button_down(pad, button)
+
+True while the standard button is held.
+
+### Gamepads.buttons(pad)
+
+The standard buttons held, as a sorted list of numbers.
+
+### Gamepads.axis(pad, axis)
+
+A standard axis after the deadzone.
+
+### Gamepads.stick(pad, which)
+
+A stick as `(x, y)`; `which` is `"left"` or `"right"`.
+
+### Gamepads.raw_button(pad, index)
+
+The device's own button `index` as of the last update (`True`/`False`), or `None` if there is no such button. The raw
+controls are what the mapping to the standard layout is built from; they are handy for pads the library does not know.
+
+### Gamepads.raw_axis(pad, index)
+
+The device's own axis `index`, -1 to 1 over the range the device declares, or `None`.
+
+### Gamepads.raw_hat(pad, index)
+
+The device's own hat `index` as a mask of `gamepad.HAT_UP`, `HAT_RIGHT`, `HAT_DOWN` and `HAT_LEFT` (0 when centred), or
+`None`.
+
+### Gamepads.deadzone(pad)
+
+`(stick, trigger)`, or `None` for a pad that is not connected.
+
+### Gamepads.set_deadzone(pad, stick=None, trigger=None)
+
+Set a pad's deadzones (each at least 0 and less than 1; `None` keeps the current value). Takes effect at the next
+update.
+
+### Gamepads.rumble(pad, low, high, ms)
+
+Run the low- and high-frequency motors at `low` and `high` (0 to 1) for `ms` milliseconds; a new call replaces the old
+one and `rumble(pad, 0, 0, 0)` stops. Returns `False` if the pad cannot rumble (on macOS, not yet).
+
+### Gamepads.dropped_events
+
+How many events were skipped because more than `gamepad.QUEUE_CAP` (1024) happened between two updates. Skipped events
+still count toward the state.
+
+### Gamepads.add_virtual(name="virtual pad", kind="xbox")
+
+Add a `gamepad.VirtualPad`. It appears at the next update, whose `ADDED` event gives its pad id.
+
+### Gamepads.close()
+
+Free the native object now. Closing twice is harmless.
+
+### gamepad.PadEvent
+
+What `update()` returns. `type` is `gamepad.ADDED` (with `slot`), `REMOVED`, `BUTTONDOWN` or `BUTTONUP` (with `button`)
+or `AXIS` (with `axis` and `value`, after the deadzone); `pad` is the pad's id. Fields that do not apply are `None`.
+`gamepad.EVENT_NAMES` maps the types to their names.
+
+### gamepad.VirtualPad
+
+A pad the program plays. Its changes take effect at the next update, in the order they were made.
+
+### VirtualPad.press(button)
+
+Press a standard button.
+
+### VirtualPad.release(button)
+
+Release a standard button.
+
+### VirtualPad.set_button(button, down)
+
+Press or release a standard button.
+
+### VirtualPad.set_axis(axis, value)
+
+Move a standard axis (sticks -1 to 1, triggers 0 to 1; values outside are limited to the range).
+
+### VirtualPad.set_stick(which, x, y)
+
+Move the `"left"` or `"right"` stick.
+
+### VirtualPad.rumble
+
+The last rumble asked of this pad, `(low, high, ms)`, or `None`: a test can check what a game asked for.
+
+### VirtualPad.remove()
+
+Unplug the pad; it goes away (releasing what it held) at the next update.
+
+### gamepad.button_name(button)
+
+The name of a standard button, such as `"south"`.
+
+### gamepad.axis_name(axis)
+
+The name of a standard axis, such as `"left_x"`.
+
+### gamepad.live_handles()
+
+How many native gamepad objects are alive (for finding leaks).
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.

@@ -22,16 +22,17 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
 - **Colours** are packed as `0xRRGGBBAA` in a `uint32_t`.
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
   handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` and
-  `BK_ERR_GPU`, and for audio `BK_ERR_HANDLE` (a freed or wrong-kind handle), `BK_ERR_DEVICE` (the sound card) and
-  `BK_ERR_IO` (a file). After a failure, `bk_last_error_message` copies a human-readable explanation into your buffer.
+  `BK_ERR_GPU`, and for audio and gamepads `BK_ERR_HANDLE` (a freed or wrong-kind handle), `BK_ERR_DEVICE` (the sound
+  card), `BK_ERR_IO` (a file) and `BK_ERR_UNSUPPORTED` (a device that cannot do that, such as a pad that cannot
+  rumble). After a failure, `bk_last_error_message` copies a human-readable explanation into your buffer.
 - **Constructors return a handle or `NULL`** (for example `bk_surface_new`); check for `NULL`.
 - **Ownership.** You own what a constructor returns and release it with the matching `*_free` or `*_close`.
   Buffers the library allocates (such as encoded PNG data) are released with `bk_buffer_free`, never with
   `free`. A window's canvas belongs to the window: do not free it.
 - **Safety.** Every function checks for null handles and bad sizes, never crashes on out-of-range coordinates,
   and never lets a panic cross into your code.
-- **Threads.** Windows must be used from the main thread, and only one window can exist at a time. Audio handles can be
-  used from any thread (see [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread.
+- **Threads.** Windows must be used from the main thread, and only one window can exist at a time. Audio and gamepad handles
+  can be used from any thread (see [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread.
 
 ## A first program
 
@@ -161,6 +162,69 @@ is compiled and run by the tests.
   `bk_mixer_seek` moves any voice, a stream's included. Freeing the stream handle leaves its voice playing.
 - `bk_audio_live_handles` counts the audio handles that are alive, for finding leaks.
 
+## Gamepads
+
+Game-style polling from C, with no window needed. `bk_gamepads_new` sees the system's pads (macOS so far) plus virtual
+ones; `bk_gamepads_new_virtual_only` sees only virtual ones. Each frame, call `bk_gamepads_update`, then take the events
+with `bk_gamepads_poll_event` until it returns 0; then ask for the state. The state changes as events are taken, so it
+always agrees with the events seen, and a loop that only polls must still take them.
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkGamepads *pads = NULL;
+  if (bk_gamepads_new_virtual_only(&pads) != BK_OK) return 1;
+  uint64_t bot = 0;                                   /* a pad the program plays */
+  bk_gamepads_add_virtual(pads, "bot", 3, BK_PAD_KIND_XBOX, &bot);
+  bk_gamepads_virtual_button(pads, bot, BK_PAD_BUTTON_SOUTH, 1);
+  bk_gamepads_virtual_axis(pads, bot, BK_PAD_AXIS_LEFTY, -1.0f);  /* full up: y is positive down */
+
+  uint32_t player = 0;
+  bk_gamepads_update(pads);                           /* once a frame */
+  BkGamepadEvent e;
+  while (bk_gamepads_poll_event(pads, &e) == 1) {
+    if (e.kind == BK_PAD_EV_ADDED) {
+      BkGamepadInfo info;
+      bk_gamepads_info(pads, e.pad, &info);
+      printf("player %d: %s\n", e.control + 1, (const char *)info.name);  /* control = slot */
+      player = e.pad;
+    }
+  }
+  float y = 0;
+  bk_gamepads_axis(pads, player, BK_PAD_AXIS_LEFTY, &y);
+  int jump = bk_gamepads_button_down(pads, player, BK_PAD_BUTTON_SOUTH);
+  printf("jump %d, left stick y %.1f\n", jump, y);
+  bk_gamepads_free(pads);
+  return jump == 1 && y == -1.0f ? 0 : 2;
+}
+```
+
+- **The standard layout.** Buttons are `BK_PAD_BUTTON_*`, named by position (`BK_PAD_BUTTON_SOUTH` is the bottom face
+  button, whatever its label); axes are `BK_PAD_AXIS_*`: sticks -1 to 1 with *y* positive down, triggers 0 to 1. Each
+  device's raw controls stay readable with `bk_gamepads_raw_button`, `bk_gamepads_raw_axis` and `bk_gamepads_raw_hat`
+  (`BK_PAD_HAT_*` bits); `BkGamepadInfo` says how many it has.
+- **Events** (`BkGamepadEvent`): `kind` is `BK_PAD_EV_ADDED` (`control` = the slot), `BK_PAD_EV_REMOVED`,
+  `BK_PAD_EV_BUTTONDOWN`/`UP` (`control` = the button) or `BK_PAD_EV_AXIS` (`control` = the axis, `value` after the
+  deadzone). A press and release between two updates both show; axis events are coalesced to one per axis per update.
+  Before a pad's `BK_PAD_EV_REMOVED`, its held buttons are released and its moved axes return to 0, with events. At most
+  `BK_PAD_QUEUE_CAP` events wait; `bk_gamepads_queue` says how many wait and how many were skipped (they still count
+  toward the state).
+- **Pads** are named by a `uint32_t` id from 1, never reused; `bk_gamepads_pads` lists them. A pad's slot is the lowest
+  number from 0 not taken by another connected pad ("player 1" is slot 0). The state of a pad that is not connected is
+  at rest (buttons up, axes 0), not an error, so a game loop needs no checks; the "is it there" functions
+  (`bk_gamepads_info`, `bk_gamepads_raw_*`, `bk_gamepads_deadzone`) return 1 or 0.
+- **Deadzones** are per pad: `bk_gamepads_set_deadzone(pads, pad, stick, trigger)`, radial for sticks
+  (`BK_PAD_DEFAULT_STICK_DEADZONE`, 0.15; triggers `BK_PAD_DEFAULT_TRIGGER_DEADZONE`, 0.05).
+- **Rumble.** `bk_gamepads_rumble(pads, pad, low, high, ms)` returns `BK_ERR_UNSUPPORTED` for a pad that cannot rumble
+  (on macOS, none yet).
+- **Virtual pads** (`bk_gamepads_add_virtual`) are named by a `uint64_t` handle of their own, and behave exactly like
+  real ones: `bk_gamepads_virtual_button`, `bk_gamepads_virtual_axis`, `bk_gamepads_remove_virtual`, and
+  `bk_gamepads_virtual_rumble` to see what rumble a program asked for. Their controls are the standard ones.
+- **Handles** follow the audio rules: checked numbers, never reused (a freed or wrong-kind handle is `BK_ERR_HANDLE`),
+  usable from any thread (each call locks the handle). `bk_gamepads_live_handles` counts the live ones.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -171,10 +235,12 @@ These are compiled and run by the test suite on every change:
 - `tests/c/audio_smoke.c`: synthesis checked against libm, a WAV file read by hand (and streamed: every sample checked),
   a stream voice against the same file loaded, a mixer with a bus and an effect, a soundboard, a silent output, and misuse
   (double frees, wrong-kind handles, one mixer from four threads).
+- `tests/c/gamepad_smoke.c`: gamepads with virtual pads: events and polling agreeing, deadzones, raw controls, rumble,
+  removal, slots, a full queue, misuse, and one handle from four threads.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.
 
 ## Not in the C API yet
 
-Gamepads.
+Nothing that the Rust API has.

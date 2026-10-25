@@ -18,7 +18,8 @@
 //!   still takes them into account; [`Gamepads::dropped_events`] counts them.
 //! - **Virtual pads** are fed by the program ([`Gamepads::add_virtual`]) and behave exactly like real ones; tests,
 //!   replays and bots use them.
-//! - Not thread-safe: use one `Gamepads` from one thread. A system backend may read devices on its own thread.
+//! - `Gamepads` is `Send` but not `Sync`: use it from one thread at a time. A system backend may read devices on its own
+//!   thread.
 
 // HID usages and Apple's functions are declared in here; they are not part of this library's C interface
 /// cbindgen:ignore
@@ -147,7 +148,7 @@ pub(crate) enum RawEvent {
 }
 
 /// A source of devices: the operating system's, or the virtual pads.
-pub(crate) trait Backend {
+pub(crate) trait Backend: Send {
     /// Append what happened since the last call.
     fn poll(&mut self, out: &mut Vec<RawEvent>);
     /// `low` and `high` are the strengths (0..1) of the low- and high-frequency motors.
@@ -392,8 +393,13 @@ impl Gamepads {
         key
     }
 
+    /// Is this the handle of a virtual pad that has not been removed?
+    pub fn is_virtual(&self, handle: u64) -> bool {
+        self.virt.alive.contains_key(&handle)
+    }
+
     fn check_virtual(&self, handle: u64) -> Result<(), String> {
-        if self.virt.alive.contains_key(&handle) {
+        if self.is_virtual(handle) {
             Ok(())
         } else {
             Err("no such virtual pad".to_string())

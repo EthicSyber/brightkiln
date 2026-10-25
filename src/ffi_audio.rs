@@ -31,16 +31,16 @@ use crate::audio::stream::{StreamDecoder, StreamHandle, StreamOptions, StreamRea
 use crate::audio::synth::{self, Adsr, NoiseKind, SweepCurve, Waveform};
 use crate::audio::wav::{self, WavFormat};
 use crate::audio::AudioBuffer;
-use crate::{copy_out, set_last_error, text_arg, BK_ERR_DECODE, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
+use crate::{
+    copy_out, next_handle, set_last_error, text_arg, BK_ERR_DECODE, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL,
+    BK_ERR_PANIC, BK_OK,
+};
 use std::collections::{HashMap, VecDeque};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// The handle is not a live handle of the kind the function takes: it was freed, was never made, or is another kind.
-pub const BK_ERR_HANDLE: i32 = -7;
 /// The sound device could not be opened or failed; `bk_last_error_message` says why.
 pub const BK_ERR_DEVICE: i32 = -8;
 /// A file could not be read or written.
@@ -371,8 +371,6 @@ impl Obj {
 }
 
 static HANDLES: Mutex<Option<HashMap<usize, Obj>>> = Mutex::new(None);
-/// Handle numbers count up and are never reused, so a freed handle can never come to mean a new object.
-static NEXT_HANDLE: AtomicUsize = AtomicUsize::new(1);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -384,11 +382,7 @@ fn table<R>(f: impl FnOnce(&mut HashMap<usize, Obj>) -> R) -> R {
 }
 
 fn register(obj: Obj) -> usize {
-    // Skips 0 (null) if the counter ever wraps around.
-    let mut id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-    if id == 0 {
-        id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-    }
+    let id = next_handle();
     table(|t| t.insert(id, obj));
     id
 }

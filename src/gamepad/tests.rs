@@ -260,16 +260,16 @@ fn raw_controls_are_readable() {
 // ---- mappings, through a fake system backend ----
 
 /// A backend fed by hand, standing in for an operating system's.
-struct Fake(std::rc::Rc<std::cell::RefCell<Vec<RawEvent>>>);
+struct Fake(std::sync::Arc<std::sync::Mutex<Vec<RawEvent>>>);
 
 impl Backend for Fake {
     fn poll(&mut self, out: &mut Vec<RawEvent>) {
-        out.append(&mut self.0.borrow_mut());
+        out.append(&mut self.0.lock().unwrap());
     }
 }
 
-fn fake(desc: DeviceDesc) -> (Gamepads, std::rc::Rc<std::cell::RefCell<Vec<RawEvent>>>) {
-    let q = std::rc::Rc::new(std::cell::RefCell::new(vec![RawEvent::Added(7, desc)]));
+fn fake(desc: DeviceDesc) -> (Gamepads, std::sync::Arc<std::sync::Mutex<Vec<RawEvent>>>) {
+    let q = std::sync::Arc::new(std::sync::Mutex::new(vec![RawEvent::Added(7, desc)]));
     let mut g = Gamepads::with_backend(Some(Box::new(Fake(q.clone()))));
     g.update();
     drain(&mut g);
@@ -297,8 +297,8 @@ fn a_hat_drives_the_dpad_including_diagonals() {
         (Source::Hat { index: 0, mask: BK_PAD_HAT_RIGHT }, Target::Button(BK_PAD_BUTTON_DPAD_RIGHT)),
     ];
     let (mut g, q) = fake(desc(0, 0, 1, binds));
-    q.borrow_mut().push(RawEvent::Hat(7, 0, BK_PAD_HAT_UP | BK_PAD_HAT_RIGHT));
-    q.borrow_mut().push(RawEvent::Hat(7, 0, 0));
+    q.lock().unwrap().push(RawEvent::Hat(7, 0, BK_PAD_HAT_UP | BK_PAD_HAT_RIGHT));
+    q.lock().unwrap().push(RawEvent::Hat(7, 0, 0));
     g.update();
     let e = drain(&mut g);
     assert_eq!(
@@ -318,11 +318,11 @@ fn a_whole_range_trigger_reads_zero_released_and_one_pulled() {
     let binds =
         vec![(Source::Axis { index: 0, half: Half::Whole, invert: false }, Target::Axis(BK_PAD_AXIS_TRIGGERLEFT))];
     let (mut g, q) = fake(desc(0, 1, 0, binds));
-    q.borrow_mut().push(RawEvent::Axis(7, 0, -1.0));
+    q.lock().unwrap().push(RawEvent::Axis(7, 0, -1.0));
     g.update();
     drain(&mut g);
     assert_eq!(g.axis(1, BK_PAD_AXIS_TRIGGERLEFT), 0.0);
-    q.borrow_mut().push(RawEvent::Axis(7, 0, 1.0));
+    q.lock().unwrap().push(RawEvent::Axis(7, 0, 1.0));
     g.update();
     drain(&mut g);
     assert_eq!(g.axis(1, BK_PAD_AXIS_TRIGGERLEFT), 1.0);
@@ -335,7 +335,7 @@ fn one_axis_can_carry_both_triggers() {
         (Source::Axis { index: 2, half: Half::Negative, invert: false }, Target::Axis(BK_PAD_AXIS_TRIGGERRIGHT)),
     ];
     let (mut g, q) = fake(desc(0, 3, 0, binds));
-    q.borrow_mut().push(RawEvent::Axis(7, 2, -0.5));
+    q.lock().unwrap().push(RawEvent::Axis(7, 2, -0.5));
     g.update();
     drain(&mut g);
     assert_eq!((g.axis(1, BK_PAD_AXIS_TRIGGERLEFT), g.axis(1, BK_PAD_AXIS_TRIGGERRIGHT)), (0.0, 0.5));
@@ -348,8 +348,8 @@ fn an_inverted_axis_and_a_trigger_as_a_button() {
         (Source::Axis { index: 3, half: Half::Positive, invert: false }, Target::Button(BK_PAD_BUTTON_RIGHTSHOULDER)),
     ];
     let (mut g, q) = fake(desc(0, 4, 0, binds));
-    q.borrow_mut().push(RawEvent::Axis(7, 1, 0.75));
-    q.borrow_mut().push(RawEvent::Axis(7, 3, 0.6));
+    q.lock().unwrap().push(RawEvent::Axis(7, 1, 0.75));
+    q.lock().unwrap().push(RawEvent::Axis(7, 3, 0.6));
     g.update();
     let e = drain(&mut g);
     assert_eq!(
@@ -365,7 +365,7 @@ fn an_inverted_axis_and_a_trigger_as_a_button() {
 fn raw_events_out_of_range_or_for_unknown_devices_are_ignored() {
     let binds = vec![(Source::Button(0), Target::Button(BK_PAD_BUTTON_SOUTH))];
     let (mut g, q) = fake(desc(1, 1, 0, binds));
-    q.borrow_mut().extend([
+    q.lock().unwrap().extend([
         RawEvent::Button(7, 5, true),
         RawEvent::Axis(7, 9, 1.0),
         RawEvent::Axis(7, 0, f32::NAN),
@@ -411,4 +411,10 @@ fn vendors_suggest_kinds() {
     assert_eq!(kind_for_vendor(0x054c), BK_PAD_KIND_PLAYSTATION);
     assert_eq!(kind_for_vendor(0x057e), BK_PAD_KIND_NINTENDO);
     assert_eq!(kind_for_vendor(0x1234), BK_PAD_KIND_UNKNOWN);
+}
+
+#[test]
+fn gamepads_can_move_between_threads() {
+    fn send<T: Send>() {}
+    send::<Gamepads>(); // the C API keeps them in a table shared by every thread
 }

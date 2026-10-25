@@ -110,6 +110,30 @@ println!("{} Hz, {} channel(s), {:.2} s", sound.sample_rate(), sound.channels(),
 
 See [the audio guide](docs/audio.md) for the formats, what is and is not supported, and how it is checked.
 
+## Gamepads
+
+Gamepads (0.22, in progress) use game-style polling: call `update()` once a frame, then ask what is held, or look at
+the events it returned. No window is needed. Every pad is shown in one standard layout (buttons named by position, sticks
+-1 to 1 with *y* down, triggers 0 to 1), with radial deadzones, player slots and rumble; the raw controls stay
+readable. Virtual pads, played by the program, behave exactly like real ones, for tests, replays and bots.
+
+```python
+from brightkiln import gamepad
+
+pads = gamepad.Gamepads()
+while playing:
+    pads.update()
+    for pad in pads.pads():
+        if pads.button_down(pad, "south"):
+            jump(pad)
+        x, y = pads.stick(pad, "left")
+```
+
+The same from Rust (`brightkiln::gamepad::Gamepads`) and C (`bk_gamepads_*`). On macOS the system's pads are read through
+IOKit HID; the Xbox Wireless Controller over Bluetooth is known, other pads get a guessed layout. Linux and Windows
+backends come next. Try `python3 python/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
+[Python reference](docs/reference.md#gamepad) and the [C API](docs/c-api.md#gamepads).
+
 ## Documentation
 
 - [Tutorial](docs/tutorial.md): from a first picture to a small game, with the GPU at the end. Every example is
@@ -219,6 +243,6 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
   loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).
-- No gamepads yet, and no streaming of long sound files yet ([audio guide](docs/audio.md)). Sound
-  output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
+- Gamepads are read from the system only on macOS so far (Linux and Windows come next), and rumble works only on virtual
+  pads yet. Sound output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
   plugged in mid-play, and devices at 44.1 or 96 kHz. ALSA and WASAPI have not yet been run on a real sound card or on Windows. Text has no kerning or complex shaping.

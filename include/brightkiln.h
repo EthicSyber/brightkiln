@@ -27,6 +27,16 @@
 #define BK_ERR_GPU -6
 
 /**
+ * The handle is not a live handle of the kind the function takes: it was freed, was never made, or is another kind.
+ */
+#define BK_ERR_HANDLE -7
+
+/**
+ * The device cannot do that (for example, a gamepad that cannot rumble).
+ */
+#define BK_ERR_UNSUPPORTED -10
+
+/**
  * Maximum polygon vertex count accepted over the C ABI.
  */
 #define BK_MAX_POLY_POINTS (1 << 20)
@@ -549,13 +559,6 @@
 
 #if defined(BK_AUDIO)
 /**
- * The handle is not a live handle of the kind the function takes: it was freed, was never made, or is another kind.
- */
-#define BK_ERR_HANDLE -7
-#endif
-
-#if defined(BK_AUDIO)
-/**
  * The sound device could not be opened or failed; `bk_last_error_message` says why.
  */
 #define BK_ERR_DEVICE -8
@@ -788,6 +791,11 @@
  */
 #define BK_STREAM_CLOSED 2
 #endif
+
+/**
+ * The longest pad name `BkGamepadInfo` holds, in bytes (longer names are cut at a character boundary).
+ */
+#define BK_GAMEPAD_NAME_MAX 128
 
 #define BK_PAD_BUTTON_SOUTH 0
 
@@ -1046,6 +1054,11 @@ typedef struct BkAudioOutput BkAudioOutput;
  */
 typedef struct BkAudioStream BkAudioStream;
 #endif
+
+/**
+ * A set of gamepads: the system's (where the platform has a backend) and the program's virtual pads.
+ */
+typedef struct BkGamepads BkGamepads;
 
 #if defined(BK_AUDIO)
 /**
@@ -1346,6 +1359,50 @@ typedef struct {
   uint64_t panics;
 } BkOutputStatus;
 #endif
+
+/**
+ * A gamepad event (fixed layout, for the C ABI).
+ */
+typedef struct {
+  /**
+   * `BK_PAD_EV_*`.
+   */
+  uint32_t kind;
+  uint32_t pad;
+  int32_t control;
+  float value;
+} BkGamepadEvent;
+
+/**
+ * What is known about a pad. `name` is UTF-8 and zero-terminated.
+ */
+typedef struct {
+  uint32_t id;
+  /**
+   * The lowest number (from 0) not taken by another connected pad: "player 1" is slot 0.
+   */
+  uint32_t slot;
+  uint8_t name[129];
+  /**
+   * USB vendor and product ids (0 if unknown).
+   */
+  uint16_t vendor;
+  uint16_t product;
+  /**
+   * `BK_PAD_KIND_*`.
+   */
+  uint32_t kind;
+  /**
+   * 1 if the library knows this device; 0 if its mapping is a guess.
+   */
+  int32_t known;
+  /**
+   * How many raw buttons, axes and hats the device has (see `bk_gamepads_raw_*`).
+   */
+  uint32_t raw_buttons;
+  uint32_t raw_axes;
+  uint32_t raw_hats;
+} BkGamepadInfo;
 
 #if defined(BK_WINDOW)
 /**
@@ -2544,6 +2601,180 @@ int32_t bk_audio_output_mixer(BkAudioOutput *o,
  */
 size_t bk_audio_live_handles(void);
 #endif
+
+/**
+ * Gamepads from the operating system (where this platform has a backend yet: macOS) plus any virtual pads you add.
+ * System pads already connected show up as `BK_PAD_EV_ADDED` events after the first updates. Free with
+ * `bk_gamepads_free`.
+ */
+int32_t bk_gamepads_new(BkGamepads **out_pads);
+
+/**
+ * Only virtual pads: nothing from the operating system (for tests, replays, bots and headless runs).
+ */
+int32_t bk_gamepads_new_virtual_only(BkGamepads **out_pads);
+
+/**
+ * Frees the handle (and stops the system backend's thread, if it has one).
+ */
+int32_t bk_gamepads_free(BkGamepads *g);
+
+/**
+ * Reads what the devices did since the last call and queues the events for it. Call it once a frame.
+ */
+int32_t bk_gamepads_update(BkGamepads *g);
+
+/**
+ * Takes the next event into `*event`: 1 if there was one, 0 if the queue is empty (then `*event` is untouched).
+ * This is when the polling state takes the event into account.
+ */
+int32_t bk_gamepads_poll_event(BkGamepads *g,
+                               BkGamepadEvent *event);
+
+/**
+ * How many events are waiting, and how many were skipped because the queue was full (their effect on the state is
+ * kept). Either pointer may be null.
+ */
+int32_t bk_gamepads_queue(const BkGamepads *g,
+                          size_t *pending,
+                          uint64_t *dropped);
+
+/**
+ * Writes the ids of the connected pads (in id order, at most `cap`) to `ids` and how many are connected to `*count`
+ * (which can be more than `cap`). `ids` may be null when `cap` is 0, to ask for the count.
+ */
+int32_t bk_gamepads_pads(const BkGamepads *g,
+                         uint32_t *ids,
+                         size_t cap,
+                         size_t *count);
+
+/**
+ * Describes a connected pad: 1 and `*info` filled, or 0 if no pad has that id.
+ */
+int32_t bk_gamepads_info(const BkGamepads *g, uint32_t pad, BkGamepadInfo *info);
+
+/**
+ * 1 if the standard button (`BK_PAD_BUTTON_*`) is held, 0 if not (or the pad is not connected).
+ */
+int32_t bk_gamepads_button_down(const BkGamepads *g, uint32_t pad, int32_t button);
+
+/**
+ * The standard buttons held, as a bit mask (bit `n` for `BK_PAD_BUTTON_*` number `n`); 0 for a pad not connected.
+ */
+int32_t bk_gamepads_buttons(const BkGamepads *g,
+                            uint32_t pad,
+                            uint32_t *mask);
+
+/**
+ * A standard axis (`BK_PAD_AXIS_*`) after the deadzone: sticks -1..1 (y positive down), triggers 0..1; 0 for a pad
+ * not connected.
+ */
+int32_t bk_gamepads_axis(const BkGamepads *g,
+                         uint32_t pad,
+                         int32_t axis,
+                         float *value);
+
+/**
+ * Raw button `index` of the device as of the last update (not tied to taking events): 1 and `*down` written (1 or
+ * 0), or 0 if there is no such pad or button (`BkGamepadInfo.raw_buttons` says how many).
+ */
+int32_t bk_gamepads_raw_button(const BkGamepads *g,
+                               uint32_t pad,
+                               uint32_t index,
+                               int32_t *down);
+
+/**
+ * Raw axis `index`, -1..1 over the range the device declares: 1 and `*value` written, or 0 if there is none.
+ */
+int32_t bk_gamepads_raw_axis(const BkGamepads *g,
+                             uint32_t pad,
+                             uint32_t index,
+                             float *value);
+
+/**
+ * Raw hat `index` as a bit mask of `BK_PAD_HAT_*` (0 when centred): 1 and `*hat` written, or 0 if there is none.
+ */
+int32_t bk_gamepads_raw_hat(const BkGamepads *g,
+                            uint32_t pad,
+                            uint32_t index,
+                            uint8_t *hat);
+
+/**
+ * Sets a pad's stick and trigger deadzones (each at least 0 and less than 1; the defaults are
+ * `BK_PAD_DEFAULT_STICK_DEADZONE` and `BK_PAD_DEFAULT_TRIGGER_DEADZONE`). Takes effect at the next update.
+ */
+int32_t bk_gamepads_set_deadzone(BkGamepads *g,
+                                 uint32_t pad,
+                                 float stick,
+                                 float trigger);
+
+/**
+ * A pad's deadzones: 1 and the values written (either pointer may be null), or 0 if no pad has that id.
+ */
+int32_t bk_gamepads_deadzone(const BkGamepads *g,
+                             uint32_t pad,
+                             float *stick,
+                             float *trigger);
+
+/**
+ * Runs the low- and high-frequency motors at `low` and `high` (0..1) for `ms` milliseconds; a new call replaces the
+ * old one, and 0, 0 stops. `BK_ERR_UNSUPPORTED` if the pad cannot rumble (yet), `BK_ERR_INVALID` for no such pad or
+ * a strength out of range.
+ */
+int32_t bk_gamepads_rumble(BkGamepads *g,
+                           uint32_t pad,
+                           float low,
+                           float high,
+                           uint32_t ms);
+
+/**
+ * Adds a virtual pad called `name` (`len` bytes of UTF-8) of kind `BK_PAD_KIND_*` and writes its handle to
+ * `*virtual_pad`. It appears (with `BK_PAD_EV_ADDED`, which gives its pad id) at the next update. Its controls are
+ * the standard ones: raw button `n` is `BK_PAD_BUTTON_*` `n`, raw axis `n` is `BK_PAD_AXIS_*` `n`.
+ */
+int32_t bk_gamepads_add_virtual(BkGamepads *g,
+                                const char *name,
+                                size_t len,
+                                uint32_t kind,
+                                uint64_t *virtual_pad);
+
+/**
+ * Presses (`down` nonzero) or releases a virtual pad's button; it takes effect at the next update.
+ */
+int32_t bk_gamepads_virtual_button(BkGamepads *g,
+                                   uint64_t virtual_pad,
+                                   int32_t button,
+                                   int32_t down);
+
+/**
+ * Moves a virtual pad's axis (sticks -1..1, triggers 0..1; values outside are limited to the range); it takes
+ * effect at the next update.
+ */
+int32_t bk_gamepads_virtual_axis(BkGamepads *g,
+                                 uint64_t virtual_pad,
+                                 int32_t axis,
+                                 float value);
+
+/**
+ * The last rumble asked of a virtual pad: 1 and the values written (any pointer may be null), or 0 if none was asked
+ * yet. `BK_ERR_INVALID` if there is no such virtual pad.
+ */
+int32_t bk_gamepads_virtual_rumble(const BkGamepads *g,
+                                   uint64_t virtual_pad,
+                                   float *low,
+                                   float *high,
+                                   uint32_t *ms);
+
+/**
+ * Unplugs a virtual pad: at the next update its held controls are released and `BK_PAD_EV_REMOVED` follows.
+ */
+int32_t bk_gamepads_remove_virtual(BkGamepads *g,
+                                   uint64_t virtual_pad);
+
+/**
+ * How many gamepads handles are live (for finding leaks).
+ */
+size_t bk_gamepads_live_handles(void);
 
 /**
  * Make a timer scheduler. With `manual` nonzero its clock only moves when you call `bk_timers_advance` (for

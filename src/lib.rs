@@ -23,6 +23,8 @@ struct AudioGuide;
 mod ffi_audio;
 #[cfg(feature = "audio")]
 pub use ffi_audio::*;
+mod ffi_gamepad;
+pub use ffi_gamepad::*;
 mod ffi_timers;
 pub mod gamepad;
 pub mod present;
@@ -63,6 +65,10 @@ pub const BK_ERR_INVALID: i32 = -4;
 pub const BK_ERR_DECODE: i32 = -5;
 /// The GPU reported a failure; `bk_last_error_message` says what.
 pub const BK_ERR_GPU: i32 = -6;
+/// The handle is not a live handle of the kind the function takes: it was freed, was never made, or is another kind.
+pub const BK_ERR_HANDLE: i32 = -7;
+/// The device cannot do that (for example, a gamepad that cannot rumble).
+pub const BK_ERR_UNSUPPORTED: i32 = -10;
 
 /// Maximum polygon vertex count accepted over the C ABI.
 pub const BK_MAX_POLY_POINTS: usize = 1 << 20;
@@ -96,6 +102,21 @@ pub unsafe extern "C" fn bk_key_info(
     copy_out_z(k.constant, constant, constant_cap);
     copy_out_z(k.name, name, name_cap);
     BK_OK
+}
+
+/// Handle numbers (for the audio and gamepad handles) count up and are never reused, across every kind, so a freed
+/// handle can never come to mean a new object, and a handle of one kind is never a live handle of another.
+static NEXT_HANDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+#[allow(dead_code)] // unused when built without audio, until a gamepad handle is made
+pub(crate) fn next_handle() -> usize {
+    use std::sync::atomic::Ordering;
+    // Skips 0 (null) if the counter ever wraps around.
+    let mut id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    if id == 0 {
+        id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    }
+    id
 }
 
 /// Remember a human-readable message for the most recent failure on this thread.

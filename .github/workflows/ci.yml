@@ -58,6 +58,7 @@ jobs:
       - run: cargo build --release --no-default-features --features audio
       - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/abi_smoke.c -Ltarget/release -lbrightkiln -o abi_smoke && LD_LIBRARY_PATH=target/release ./abi_smoke
       - run: gcc -Wall -Wextra -Werror -DBK_AUDIO -Iinclude tests/c/audio_smoke.c -Ltarget/release -lbrightkiln -lpthread -lm -o audio_smoke && LD_LIBRARY_PATH=target/release ./audio_smoke
+      - run: gcc -Wall -Wextra -Werror -DBK_AUDIO -Iinclude tests/c/gamepad_smoke.c -Ltarget/release -lbrightkiln -lpthread -lm -o gamepad_smoke && LD_LIBRARY_PATH=target/release ./gamepad_smoke
 
   python:
     name: python ${{ matrix.py }} (${{ matrix.os }})

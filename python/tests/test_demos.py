@@ -44,3 +44,18 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
     assert "20 frames in" in r.stdout, r.stdout
     assert "main loop finished" in r.stdout and "window closed" in r.stdout, r.stdout
     assert ("polling" in r.stdout) == ("--poll" in extra), r.stdout
+
+
+def test_gamepad_demo_shows_a_virtual_pad():
+    r = subprocess.run(
+        [sys.executable, os.path.join(PYTHON_DIR, "gamepad_demo.py"), "--virtual", "--frames", "20", "--log-stalls"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if r.returncode != 0 and "could not open" in r.stderr and not REQUIRE:
+        pytest.skip(f"no window available here: {r.stderr.strip().splitlines()[-1]}")
+    assert r.returncode == 0, r.stderr
+    assert "Traceback" not in r.stderr, r.stderr
+    assert "game-style polling" in r.stdout and "PadEvent(ADDED" in r.stdout and "virtual demo pad" in r.stdout, r.stdout
+    assert "20 frames in" in r.stdout and "window closed" in r.stdout, r.stdout
