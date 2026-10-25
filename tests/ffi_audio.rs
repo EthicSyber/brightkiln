@@ -976,7 +976,9 @@ mod streams {
             assert_eq!(bk_audio_output_start_silent(48_000, 2, &mut o), BK_OK);
             let mut m = null_mut();
             assert_eq!(bk_audio_output_mixer(o, &mut m), BK_OK);
-            let (mh, before) = (m as usize, bk_audio_live_handles());
+            // each thread checks its own stream is gone: the process-wide handle count moves with tests running
+            // in parallel, so it cannot be compared here
+            let mh = m as usize;
             let threads: Vec<_> = ["stereo_44k.flac", "stereo_44k.mp3", "stereo_44k.ogg", "stereo_44k.wav"]
                 .into_iter()
                 .map(|name| {
@@ -995,14 +997,14 @@ mod streams {
                             std::thread::sleep(std::time::Duration::from_millis(3));
                         }
                         bk_mixer_stop(m, v, 0);
-                        bk_audio_stream_free(s);
+                        assert_eq!(bk_audio_stream_free(s), BK_OK);
+                        assert_eq!(bk_audio_stream_free(s), BK_ERR_HANDLE, "the stream outlived its free");
                     })
                 })
                 .collect();
             for t in threads {
                 t.join().unwrap();
             }
-            assert_eq!(bk_audio_live_handles(), before);
             let mut os = BkOutputStatus::default();
             assert_eq!(bk_audio_output_status(o, &mut os), BK_OK);
             assert_eq!(os.panics, 0);
