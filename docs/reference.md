@@ -977,12 +977,16 @@ pads.close()
   to 0, with events, before its `REMOVED` event.
 - **Deadzones.** Sticks have a radial deadzone (`gamepad.DEFAULT_STICK_DEADZONE`, 0.15) and triggers a deadzone of
   `gamepad.DEFAULT_TRIGGER_DEADZONE` (0.05). What is outside is rescaled, so values still move smoothly from 0 to 1.
-- **The system's pads.** macOS reads them through IOKit HID (the Xbox Wireless Controller over Bluetooth is known),
-  Linux through evdev (`/dev/input/event*`; Xbox pads as their drivers present them, other gamepads by the kernel's
-  layout, none checked on a real pad yet), Windows through XInput (its fixed layout, so known; pads are named by
+- **The system's pads.** macOS reads them through IOKit HID (the Xbox Wireless Controller over Bluetooth is known;
+  the DualShock 4, DualSense and Switch Pro Controller have tables of their own, not yet checked on a pad), Linux
+  through evdev (`/dev/input/event*`; Xbox pads as their drivers present them, other gamepads, PlayStation and Switch
+  Pro ones included, by the kernel's layout; none checked on a real pad yet), Windows through XInput (its fixed layout, so known; pads are named by
   XInput slot, have no USB ids, and the Guide button is not reported). Pads not known get a guessed layout
   (`PadInfo.known` is False). Pads plugged in later appear at an update (on Windows within a second); on Linux a pad
   appears only if the session may read its device node, which desktop sessions normally grant.
+- **Mappings.** A pad mapped wrongly, or not known, can be given a mapping of your own as text
+  (`Gamepads.add_mappings`, format below); `Gamepads.mapping(pad)` writes a pad's current one in the same form, to
+  start from.
 - **Errors** are `BrightkilnError`s with the library's message; buttons, axes and numbers that cannot be right raise
   `ValueError` or `TypeError` first. Asking for a pad that is not connected is not an error: its buttons are up and its
   axes 0, as for a pad at rest.
@@ -1050,15 +1054,57 @@ update.
 ### Gamepads.rumble(pad, low, high, ms)
 
 Run the low- and high-frequency motors at `low` and `high` (0 to 1) for `ms` milliseconds; a new call replaces the old
-one and `rumble(pad, 0, 0, 0)` stops. Returns `False` if the pad cannot rumble: on macOS, not yet; on Linux, a pad
-without force feedback or whose device node is not writable. On Windows the motors are stopped by `update()` once the
-time is up, so keep calling it; on Linux the kernel stops them too (at most 65.5 s at a time; longer rumbles are
-played again by `update()`).
+one and `rumble(pad, 0, 0, 0)` stops. Returns `False` if the pad cannot rumble: on macOS, any pad but the Xbox
+Wireless Controller; on Linux, a pad without force feedback or whose device node is not writable. On Windows the motors
+are stopped by `update()` once the time is up, so keep calling it; on Linux the kernel stops them too (at most 65.5 s at
+a time; longer rumbles are played again by `update()`); on macOS the pad stops by itself (at most 2.55 s at a time;
+`update()` sends longer rumbles again every 2 s, so they stop within 2.55 s if updates stop).
 
 ### Gamepads.dropped_events
 
 How many events were skipped because more than `gamepad.QUEUE_CAP` (1024) happened between two updates. Skipped events
 still count toward the state.
+
+### Gamepads.add_mappings(text)
+
+Read a mapping text (below) and use its entries from now on: pads already connected change at once (with events for
+any button or axis that changes), and pads that come later get them too. An entry replaces an earlier one for the same
+pad. A pad mapped this way has `known` True. Virtual pads keep the standard mapping. Returns how many entries there
+were; raises `ValueError`, naming the line, if the text is wrong, and then nothing changes.
+
+### Gamepads.mapping(pad)
+
+A connected pad's mapping as mapping text (a whole entry: edit it and give it to `add_mappings`), or `None`.
+
+### Mapping text
+
+brightkiln's own format for a pad's mapping, one entry per pad:
+
+```text
+# A pad by its USB vendor:product ids (four hex digits each), with an optional kind and "keep".
+pad 054c:09cc playstation
+south = b1               # raw button 1
+west = b0
+left_x = a0              # raw axis 0, whole
+left_y = a1
+right_y = ~a5            # ~ flips the axis
+trigger_left = a3        # a whole axis reads 0 at one end and 1 at the other
+left_shoulder = a4-      # the negative half of axis 4 (+ for the positive half)
+dpad_up = h0.up, b11     # hat 0 pointing up, or raw button 11
+```
+
+- `pad VVVV:PPPP [kind] [keep]` starts an entry. The kind is `xbox`, `playstation`, `nintendo` or `unknown` (by
+  default the one the vendor suggests). Without `keep` the entry is the whole mapping; with `keep` it starts from the
+  built-in mapping and each control it lists gets only the sources given (`none` for no source at all).
+- Each line is `control = source, source, ...`, the control named as in `BUTTON_NAMES` and `AXIS_NAMES`. Sources are the
+  raw controls, numbered as `raw_button`, `raw_axis` and `raw_hat` number them: `bN` a button, `aN` an axis (`aN+`,
+  `aN-` its positive or negative half, `~aN` flipped first), `hN.up` a hat direction (`up`, `down`, `left`, `right`, or
+  several joined by `+`). A button is down when any of its sources is at least half on; a trigger takes the largest
+  of its sources; a stick axis adds its sources up.
+- Lines may also be separated by `;`, so an entry fits on one line. `#` starts a comment, to the end of the line or
+  the next `;`.
+- Raw numbers come from the system's backend, so an entry written on one system may not suit the same pad on another.
+  Pads without USB ids (XInput pads, ids 0000:0000) cannot be matched.
 
 ### Gamepads.add_virtual(name="virtual pad", kind="xbox")
 

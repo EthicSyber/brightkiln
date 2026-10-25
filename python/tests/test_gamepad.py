@@ -212,3 +212,20 @@ def test_one_object_from_several_threads(pads):
     for t in threads:
         t.join()
     assert not errors
+
+
+def test_mapping_text(pads):
+    v = pads.add_virtual("Pad", "playstation")
+    pad = pads.update()[0].pad
+    text = pads.mapping(pad)
+    assert text.startswith("pad 0000:0000 playstation\nsouth = b0\n")
+    assert "trigger_right = a5+\n" in text
+    assert pads.mapping(pad + 50) is None
+    assert pads.add_mappings("# two pads\npad 054c:09cc playstation\nsouth = b1; pad 057e:2009 keep") == 2
+    assert pads.add_mappings("") == 0
+    with pytest.raises(ValueError, match=r'line 2: "jump" is not a standard button'):
+        pads.add_mappings("pad 054c:09cc\njump = b1")
+    with pytest.raises(TypeError):
+        pads.add_mappings(b"pad 054c:09cc")
+    assert pads.mapping(pad) == text, "virtual pads keep the standard mapping"
+    v.remove()

@@ -93,6 +93,8 @@ _sig = {
     "bk_gamepads_virtual_axis": [_P, c_uint64, c_int32, c_float],
     "bk_gamepads_virtual_rumble": [_P, c_uint64, POINTER(c_float), POINTER(c_float), POINTER(c_uint32)],
     "bk_gamepads_remove_virtual": [_P, c_uint64],
+    "bk_gamepads_add_mappings": [_P, c_char_p, c_size_t, POINTER(c_uint32)],
+    "bk_gamepads_mapping": [_P, c_uint32, c_char_p, c_size_t, POINTER(c_size_t)],
 }
 for _n, _a in _sig.items():
     _f = getattr(_L, _n)
@@ -368,6 +370,30 @@ class Gamepads:
             return False
         _check(code)
         return True
+
+    def add_mappings(self, text):
+        """Read a mapping text (brightkiln's own format, in the reference: ``pad 054c:09cc playstation`` and lines
+        such as ``south = b1``) and use its entries from now on, for pads already connected and those that come later.
+        Returns how many entries there were. A ValueError names the line if the text is wrong; then nothing changes."""
+        if not isinstance(text, str):
+            raise TypeError(f"text must be a string, not {type(text).__name__}")
+        data, n = text.encode("utf-8"), c_uint32()
+        code = _L.bk_gamepads_add_mappings(self._handle, data, len(data), ctypes.byref(n))
+        if code == -4:
+            raise ValueError(_message())
+        _check(code)
+        return n.value
+
+    def mapping(self, pad):
+        """A connected pad's mapping as mapping text (a whole entry, ready to edit and give to `add_mappings`), or
+        None if no pad has that id."""
+        n = c_size_t()
+        if not _check(_L.bk_gamepads_mapping(self._handle, _pad(pad), None, 0, ctypes.byref(n))):
+            return None
+        buf = ctypes.create_string_buffer(max(n.value, 1))
+        if not _check(_L.bk_gamepads_mapping(self._handle, pad, buf, n.value, ctypes.byref(n))):
+            return None
+        return buf.raw[: n.value].decode("utf-8")
 
     def add_virtual(self, name="virtual pad", kind="xbox"):
         """Add a virtual pad (a `VirtualPad`); it appears, with an ``ADDED`` event giving its pad id, at the next

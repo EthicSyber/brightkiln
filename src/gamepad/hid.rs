@@ -8,8 +8,9 @@
 //!
 //! **Mappings** are tables of (usage page, usage) → standard control. The Xbox one comes from an Xbox Wireless
 //! Controller (045e:02fd, firmware 0x0903) over Bluetooth on macOS: its element dump and a recorded press of every
-//! control are in this module's tests. Other devices get a guess built from the usual meaning of the usages, marked
-//! as not known.
+//! control are in this module's tests. The PlayStation (DualShock 4, DualSense) and Switch Pro ones are written from
+//! the usages those pads' HID descriptors declare and are marked not known until checked on a pad. Other devices get
+//! a guess built from the usual meaning of the usages, also marked not known.
 
 pub(crate) use super::mapping::scale;
 use super::{
@@ -18,7 +19,8 @@ use super::{
     BK_PAD_BUTTON_DPAD_LEFT, BK_PAD_BUTTON_DPAD_RIGHT, BK_PAD_BUTTON_DPAD_UP, BK_PAD_BUTTON_EAST, BK_PAD_BUTTON_GUIDE,
     BK_PAD_BUTTON_LEFTSHOULDER, BK_PAD_BUTTON_LEFTSTICK, BK_PAD_BUTTON_MISC1, BK_PAD_BUTTON_NORTH,
     BK_PAD_BUTTON_RIGHTSHOULDER, BK_PAD_BUTTON_RIGHTSTICK, BK_PAD_BUTTON_SOUTH, BK_PAD_BUTTON_START,
-    BK_PAD_BUTTON_WEST, BK_PAD_HAT_DOWN, BK_PAD_HAT_LEFT, BK_PAD_HAT_RIGHT, BK_PAD_HAT_UP, BK_PAD_MAX_RAW,
+    BK_PAD_BUTTON_TOUCHPAD, BK_PAD_BUTTON_WEST, BK_PAD_HAT_DOWN, BK_PAD_HAT_LEFT, BK_PAD_HAT_RIGHT, BK_PAD_HAT_UP,
+    BK_PAD_MAX_RAW,
 };
 use std::collections::HashMap;
 
@@ -226,8 +228,62 @@ const XBOX_BLUETOOTH: [Bind; 18] = [
     axis(PAGE_SIMULATION, SIM_ACCELERATOR, BK_PAD_AXIS_TRIGGERRIGHT),
 ];
 
-/// Xbox pads whose mapping has been checked on the device.
-const XBOX_KNOWN: [u16; 1] = [0x02fd];
+/// A trigger driven by a button (for pads whose triggers are only on or off).
+const fn trigger_button(usage: u32, a: i32) -> Bind {
+    Bind { page: PAGE_BUTTON, usage, mask: 0, invert: false, target: Target::Axis(a) }
+}
+
+/// Sony's DualShock 4 and DualSense, from the usages their HID descriptors declare (the same for both): buttons 1-4
+/// are square, cross, circle and triangle, then L1, R1, L2, R2 (digital), Share/Create, Options, L3, R3, PS, touchpad
+/// click and the DualSense's mute; X/Y and Z/Rz are the sticks, Rx/Ry the analog triggers. Not yet checked on a pad.
+const PLAYSTATION: [Bind; 19] = [
+    button(PAGE_BUTTON, 1, BK_PAD_BUTTON_WEST),
+    button(PAGE_BUTTON, 2, BK_PAD_BUTTON_SOUTH),
+    button(PAGE_BUTTON, 3, BK_PAD_BUTTON_EAST),
+    button(PAGE_BUTTON, 4, BK_PAD_BUTTON_NORTH),
+    button(PAGE_BUTTON, 5, BK_PAD_BUTTON_LEFTSHOULDER),
+    button(PAGE_BUTTON, 6, BK_PAD_BUTTON_RIGHTSHOULDER),
+    button(PAGE_BUTTON, 9, BK_PAD_BUTTON_BACK),
+    button(PAGE_BUTTON, 10, BK_PAD_BUTTON_START),
+    button(PAGE_BUTTON, 11, BK_PAD_BUTTON_LEFTSTICK),
+    button(PAGE_BUTTON, 12, BK_PAD_BUTTON_RIGHTSTICK),
+    button(PAGE_BUTTON, 13, BK_PAD_BUTTON_GUIDE),
+    button(PAGE_BUTTON, 14, BK_PAD_BUTTON_TOUCHPAD),
+    button(PAGE_BUTTON, 15, BK_PAD_BUTTON_MISC1),
+    axis(PAGE_GENERIC_DESKTOP, GD_X, BK_PAD_AXIS_LEFTX),
+    axis(PAGE_GENERIC_DESKTOP, GD_Y, BK_PAD_AXIS_LEFTY),
+    axis(PAGE_GENERIC_DESKTOP, GD_Z, BK_PAD_AXIS_RIGHTX),
+    axis(PAGE_GENERIC_DESKTOP, GD_RZ, BK_PAD_AXIS_RIGHTY),
+    axis(PAGE_GENERIC_DESKTOP, GD_RX, BK_PAD_AXIS_TRIGGERLEFT),
+    axis(PAGE_GENERIC_DESKTOP, GD_RY, BK_PAD_AXIS_TRIGGERRIGHT),
+];
+
+/// Nintendo's Switch Pro Controller in its plain HID mode (Bluetooth): buttons 1-4 are B, A, Y and X (by position:
+/// south, east, west, north), then L, R, ZL, ZR (digital, so the triggers read 0 or 1), Minus, Plus, the stick
+/// clicks, Home and Capture; the sticks are guessed from the axes. Not yet checked on a pad.
+const SWITCH_PRO: [Bind; 14] = [
+    button(PAGE_BUTTON, 1, BK_PAD_BUTTON_SOUTH),
+    button(PAGE_BUTTON, 2, BK_PAD_BUTTON_EAST),
+    button(PAGE_BUTTON, 3, BK_PAD_BUTTON_WEST),
+    button(PAGE_BUTTON, 4, BK_PAD_BUTTON_NORTH),
+    button(PAGE_BUTTON, 5, BK_PAD_BUTTON_LEFTSHOULDER),
+    button(PAGE_BUTTON, 6, BK_PAD_BUTTON_RIGHTSHOULDER),
+    trigger_button(7, BK_PAD_AXIS_TRIGGERLEFT),
+    trigger_button(8, BK_PAD_AXIS_TRIGGERRIGHT),
+    button(PAGE_BUTTON, 9, BK_PAD_BUTTON_BACK),
+    button(PAGE_BUTTON, 10, BK_PAD_BUTTON_START),
+    button(PAGE_BUTTON, 11, BK_PAD_BUTTON_LEFTSTICK),
+    button(PAGE_BUTTON, 12, BK_PAD_BUTTON_RIGHTSTICK),
+    button(PAGE_BUTTON, 13, BK_PAD_BUTTON_GUIDE),
+    button(PAGE_BUTTON, 14, BK_PAD_BUTTON_MISC1),
+];
+
+/// Sony's DualShock 4 (two models and the USB wireless adaptor), DualSense and DualSense Edge.
+const PLAYSTATION_PRODUCTS: [u16; 5] = [0x05c4, 0x09cc, 0x0ba0, 0x0ce6, 0x0df2];
+const SWITCH_PRO_PRODUCT: u16 = 0x2009;
+
+/// Pads whose mapping has been checked on the device, as (vendor, product).
+const CHECKED: [(u16, u16); 1] = [(0x045e, 0x02fd)];
 
 /// Stick and trigger usages for a device not in a table: X/Y left; Z/Rz right with Rx/Ry as triggers, or Rx/Ry right
 /// when there is no Rz; the Simulation brake and accelerator as triggers.
@@ -282,14 +338,20 @@ fn resolve(kind: u32, l: &Layout, binds: &[Bind]) -> Mapping {
 pub(crate) fn mapping_for(vendor: u16, product: u16, l: &Layout) -> (Mapping, bool) {
     let kind = kind_for_vendor(vendor);
     let mut binds: Vec<Bind> = Vec::new();
-    let known = if vendor == 0x045e {
+    if vendor == 0x045e {
         binds.extend(XBOX_BLUETOOTH);
-        XBOX_KNOWN.contains(&product)
+    } else if vendor == 0x054c && PLAYSTATION_PRODUCTS.contains(&product) {
+        binds.extend(PLAYSTATION);
+    } else if (vendor, product) == (0x057e, SWITCH_PRO_PRODUCT) {
+        binds.extend(SWITCH_PRO);
+        binds.extend(guessed_axes(l).into_iter().filter(|b| {
+            b.target != Target::Axis(BK_PAD_AXIS_TRIGGERLEFT) && b.target != Target::Axis(BK_PAD_AXIS_TRIGGERRIGHT)
+        }));
     } else {
         binds.extend(GUESSED_BUTTONS.iter().enumerate().map(|(i, &b)| button(PAGE_BUTTON, i as u32 + 1, b)));
         binds.extend(guessed_axes(l));
-        false
-    };
+    }
+    let known = CHECKED.contains(&(vendor, product));
     binds.extend(DPAD_HAT);
     binds.extend(DPAD_USAGES);
     (resolve(kind, l, &binds), known)
@@ -435,5 +497,58 @@ pub(crate) mod tests {
             .binds
             .contains(&(Source::Hat { index: 0, mask: BK_PAD_HAT_LEFT }, Target::Button(BK_PAD_BUTTON_DPAD_LEFT))));
         assert!(resting_axes(&m).is_empty(), "no trigger axes, so nothing rests at -1");
+    }
+
+    /// A pad with Button-page usages 1..=`buttons`, these Generic Desktop axes (0..255) and an eight-way hat.
+    fn pad(buttons: u32, axes: &[u32]) -> Layout {
+        let e = |cookie, page, usage, min, max| Element { cookie, page, usage, min, max };
+        let mut els: Vec<Element> = (1..=buttons).map(|u| e(u, PAGE_BUTTON, u, 0, 1)).collect();
+        els.extend(axes.iter().map(|&u| e(100 + u, PAGE_GENERIC_DESKTOP, u, 0, 255)));
+        els.push(e(200, PAGE_GENERIC_DESKTOP, GD_HAT, 0, 7));
+        Layout::new(&els)
+    }
+
+    #[test]
+    fn playstation_pads_get_their_own_table() {
+        let l = pad(15, &[GD_X, GD_Y, GD_Z, GD_RX, GD_RY, GD_RZ]);
+        for product in [0x05c4, 0x09cc, 0x0ba0, 0x0ce6, 0x0df2] {
+            let (m, known) = mapping_for(0x054c, product, &l);
+            assert!(!known, "not yet checked on a pad");
+            assert_eq!(m.kind, crate::gamepad::BK_PAD_KIND_PLAYSTATION);
+            // Cross (button 2, raw 1) is south; square (raw 0) west; the touchpad and mute have their buttons.
+            assert!(m.binds.contains(&(Source::Button(1), Target::Button(BK_PAD_BUTTON_SOUTH))));
+            assert!(m.binds.contains(&(Source::Button(0), Target::Button(BK_PAD_BUTTON_WEST))));
+            assert!(m.binds.contains(&(Source::Button(13), Target::Button(crate::gamepad::BK_PAD_BUTTON_TOUCHPAD))));
+            assert!(m.binds.contains(&(Source::Button(14), Target::Button(BK_PAD_BUTTON_MISC1))));
+            // Rx/Ry (raw 3, 4) are the analog triggers, resting released; L2/R2's digital buttons are not used.
+            let rx = Source::Axis { index: 3, half: Half::Whole, invert: false };
+            assert!(m.binds.contains(&(rx, Target::Axis(BK_PAD_AXIS_TRIGGERLEFT))));
+            assert!(!m.binds.iter().any(|b| b.0 == Source::Button(6)));
+            assert_eq!(resting_axes(&m), vec![(3, -1.0), (4, -1.0)]);
+            // 13 buttons + 6 axes + 4 hat directions.
+            assert_eq!(m.binds.len(), 23);
+        }
+        // Another Sony device gets the guess.
+        assert!(mapping_for(0x054c, 0x0268, &l)
+            .0
+            .binds
+            .contains(&(Source::Button(0), Target::Button(BK_PAD_BUTTON_SOUTH))));
+    }
+
+    #[test]
+    fn the_switch_pro_controller_has_digital_triggers() {
+        let l = pad(14, &[GD_X, GD_Y, GD_RX, GD_RY]);
+        let (m, known) = mapping_for(0x057e, 0x2009, &l);
+        assert!(!known);
+        assert_eq!(m.kind, crate::gamepad::BK_PAD_KIND_NINTENDO);
+        assert!(m.binds.contains(&(Source::Button(0), Target::Button(BK_PAD_BUTTON_SOUTH))));
+        assert!(m.binds.contains(&(Source::Button(3), Target::Button(BK_PAD_BUTTON_NORTH))));
+        assert!(m.binds.contains(&(Source::Button(6), Target::Axis(BK_PAD_AXIS_TRIGGERLEFT))));
+        assert!(m.binds.contains(&(Source::Button(7), Target::Axis(BK_PAD_AXIS_TRIGGERRIGHT))));
+        let ry = Source::Axis { index: 3, half: Half::Whole, invert: false };
+        assert!(m.binds.contains(&(ry, Target::Axis(BK_PAD_AXIS_RIGHTY))));
+        assert!(resting_axes(&m).is_empty(), "no axis feeds a trigger");
+        // 12 buttons + 2 triggers + 4 stick axes + 4 hat directions.
+        assert_eq!(m.binds.len(), 22);
     }
 }

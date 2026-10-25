@@ -19,7 +19,7 @@ use crate::gamepad::{
     Gamepads, PadEvent, PadInfo, BK_PAD_AXIS_COUNT, BK_PAD_BUTTON_COUNT, BK_PAD_KIND_NINTENDO, BK_PAD_KIND_UNKNOWN,
 };
 use crate::{
-    next_handle, set_last_error, text_arg, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
+    copy_out, next_handle, set_last_error, text_arg, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
     BK_ERR_UNSUPPORTED, BK_OK,
 };
 use std::collections::HashMap;
@@ -371,6 +371,48 @@ pub unsafe extern "C" fn bk_gamepads_rumble(g: *mut BkGamepads, pad: u32, low: f
         }
         g.rumble(pad, low, high, ms).map_err(|e| fail(BK_ERR_UNSUPPORTED, e))?;
         Ok(BK_OK)
+    })
+}
+
+// ------------------------------------------------------------------ mappings
+
+/// Reads a mapping text (`len` bytes of UTF-8; the format is in the reference) and uses its entries from now on: for
+/// pads that appear later and, at once, for pads already connected (with events for whatever changes). `*count` (may
+/// be null) gets the number of entries. `BK_ERR_INVALID` with the line and the problem in the message if the text is
+/// wrong; then nothing changes.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gamepads_add_mappings(
+    g: *mut BkGamepads,
+    text: *const c_char,
+    len: usize,
+    count: *mut u32,
+) -> i32 {
+    with(g, |g| {
+        if text.is_null() && len > 0 {
+            return Err(fail(BK_ERR_NULL, "the mapping text is null"));
+        }
+        let text = text_arg(text, len).ok_or_else(|| invalid("the mapping text is not UTF-8"))?;
+        let n = g.add_mappings(text).map_err(invalid)?;
+        put(count, n as u32);
+        Ok(BK_OK)
+    })
+}
+
+/// A connected pad's mapping as mapping text, a whole entry ready to edit and give back to `bk_gamepads_add_mappings`
+/// (written like `bk_last_error_message`: not zero-terminated, cut to `cap` bytes; its full length goes to `*len`,
+/// which may be null). 1, or 0 if no pad has that id.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gamepads_mapping(
+    g: *const BkGamepads,
+    pad: u32,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    with(g, |g| {
+        let Some(t) = g.mapping_text(pad) else { return Ok(0) };
+        put(len, copy_out(&t, buf, cap));
+        Ok(1)
     })
 }
 

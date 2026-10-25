@@ -418,3 +418,61 @@ fn gamepads_can_move_between_threads() {
     fn send<T: Send>() {}
     send::<Gamepads>(); // the C API keeps them in a table shared by every thread
 }
+
+#[test]
+fn a_user_mapping_remaps_a_connected_pad_at_once_with_events() {
+    let binds = vec![(Source::Button(0), Target::Button(BK_PAD_BUTTON_SOUTH))];
+    let (mut g, q) = fake(desc(4, 2, 0, binds));
+    q.lock().unwrap().push(RawEvent::Button(7, 0, true));
+    g.update();
+    drain(&mut g);
+    assert!(g.button_down(1, BK_PAD_BUTTON_SOUTH));
+    assert!(!g.info(1).unwrap().known);
+    // Raw button 0 becomes east, and axis 1 flipped is left_y.
+    q.lock().unwrap().push(RawEvent::Axis(7, 1, 0.5));
+    g.update();
+    drain(&mut g);
+    let n = g.add_mappings("pad 045e:0b13 playstation\neast = b0\nleft_y = ~a1").unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(
+        drain(&mut g),
+        vec![
+            ev(BK_PAD_EV_BUTTONUP, 1, BK_PAD_BUTTON_SOUTH, 0.0),
+            ev(BK_PAD_EV_BUTTONDOWN, 1, BK_PAD_BUTTON_EAST, 0.0),
+            ev(BK_PAD_EV_AXIS, 1, BK_PAD_AXIS_LEFTY, -0.5),
+        ]
+    );
+    let info = g.info(1).unwrap();
+    assert_eq!((info.kind, info.known), (BK_PAD_KIND_PLAYSTATION, true));
+    assert_eq!(g.mapping_text(1).unwrap(), "pad 045e:0b13 playstation\neast = b0\nleft_y = ~a1\n");
+    // keep starts again from the built-in mapping, not the last user one.
+    g.add_mappings("pad 045e:0b13 keep; west = b1").unwrap();
+    assert_eq!(g.mapping_text(1).unwrap(), "pad 045e:0b13 xbox\nsouth = b0\nwest = b1\n");
+}
+
+#[test]
+fn a_user_mapping_applies_to_pads_that_come_later_and_errors_change_nothing() {
+    let mut g = Gamepads::with_backend(Some(Box::new(Fake(Default::default()))));
+    assert!(g.add_mappings("pad 045e:0b13\nsouth = b0\nbogus = b1").unwrap_err().contains("line 3"));
+    assert!(g.user.is_empty(), "an error adds no entry");
+    g.add_mappings("pad 1234:0001 nintendo; south = b2").unwrap();
+    let mut d = desc(4, 0, 0, vec![]);
+    (d.vendor, d.product) = (0x1234, 1);
+    let (mut g2, q) = fake(d.clone());
+    assert_eq!(g2.mapping_text(1).unwrap(), "pad 1234:0001 xbox\n", "another set's mappings do not apply");
+    g2.add_mappings("pad 045e:0b13 keep").unwrap();
+    q.lock().unwrap().push(RawEvent::Added(8, desc(4, 0, 0, vec![(Source::Button(3), Target::Button(1))])));
+    g2.add_mappings("pad 045e:0b13 nintendo\nsouth = b1").unwrap();
+    g2.update();
+    drain(&mut g2);
+    assert_eq!(g2.mapping_text(2).unwrap(), "pad 045e:0b13 nintendo\nsouth = b1\n");
+    assert!(g2.info(2).unwrap().known);
+    // Virtual pads keep the standard mapping.
+    let h = g2.add_virtual("v", BK_PAD_KIND_XBOX);
+    g2.add_mappings("pad 0000:0001; south = b5").unwrap();
+    g2.update();
+    drain(&mut g2);
+    assert!(g2.mapping_text(3).unwrap().contains("south = b0\n"));
+    assert!(g2.is_virtual(h));
+    assert_eq!(g.mapping_text(1), None);
+}

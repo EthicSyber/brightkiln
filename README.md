@@ -130,8 +130,10 @@ while playing:
 ```
 
 The same from Rust (`brightkiln::gamepad::Gamepads`) and C (`bk_gamepads_*`). The system's pads are read through IOKit HID
-on macOS (the Xbox Wireless Controller over Bluetooth is known), evdev on Linux and XInput on Windows, with no extra
-libraries; pads the library does not know get a guessed layout. Rumble works on Linux and Windows. Try `python3 python/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
+on macOS (the Xbox Wireless Controller over Bluetooth is known; DualShock 4, DualSense and Switch Pro have tables of
+their own), evdev on Linux and XInput on Windows, with no extra libraries; pads the library does not know get a guessed
+layout, and any pad's mapping can be fixed with a mapping text of your own. Rumble works on all three (on macOS, the
+Xbox Wireless Controller). Try `python3 python/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
 [Python reference](docs/reference.md#gamepad) and the [C API](docs/c-api.md#gamepads).
 
 ## Documentation
@@ -245,5 +247,7 @@ The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its 
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).
 - Gamepads have been checked on real hardware only on macOS (an Xbox Wireless Controller over Bluetooth). The Linux
   (evdev) and Windows (XInput) backends, and their rumble, are tested against fakes only; on Linux no pad is marked
-  known until one is checked. macOS has no rumble yet. XInput gives no pad names, USB ids or Guide button. Sound output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
+  known until one is checked. The PlayStation and Switch Pro tables are written from those pads' declared HID usages
+  and the kernel's layout, not checked on a pad (a mapping text fixes one that is wrong). On macOS only the Xbox
+  Wireless Controller rumbles. XInput gives no pad names, USB ids or Guide button. Sound output has been run on real hardware only on macOS (a Mac's built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way); still unchecked there: headphones
   plugged in mid-play, and devices at 44.1 or 96 kHz. ALSA and WASAPI have not yet been run on a real sound card or on Windows. Text has no kerning or complex shaping.

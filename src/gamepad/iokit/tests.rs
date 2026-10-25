@@ -35,11 +35,19 @@ fn xbox() -> FakeDevice {
         product: Some(0x02fd),
         name: Some("Xbox Wireless Controller".into()),
         elements,
+        report_ids: vec![(41, 3), (42, 3)],
     }
 }
 
 fn mouse() -> FakeDevice {
-    FakeDevice { usage: (1, 2), vendor: Some(0x046d), product: Some(1), name: Some("Mouse".into()), elements: vec![] }
+    FakeDevice {
+        usage: (1, 2),
+        vendor: Some(0x046d),
+        product: Some(1),
+        name: Some("Mouse".into()),
+        elements: vec![],
+        report_ids: vec![],
+    }
 }
 
 fn start(hardware: Vec<FakeDevice>, present: &[usize]) -> Gamepads {
@@ -268,6 +276,7 @@ fn a_pad_it_does_not_know_gets_a_guess_and_a_default_name() {
         product: None,
         name: None,
         elements: (1..=10).map(|u| (u, 2, 0x09, u, 0, 1)).chain([(20, 1, 0x01, 0x30, -127, 127)]).collect(),
+        report_ids: vec![],
     };
     let mut g = start(vec![pad], &[0]);
     step(&mut g);
@@ -359,4 +368,83 @@ fn coalescing_keeps_the_last_of_each_axis_in_place() {
         s,
         ["Button(1, 0, true)", "Axis(1, 1, 0.5)", "Axis(1, 0, 0.2)", "Axis(2, 0, 0.3)", "Button(1, 0, false)"]
     );
+}
+
+#[test]
+fn the_xbox_pad_rumbles_through_its_output_report() {
+    let _s = serial();
+    let mut g = start(vec![xbox(), xbox()], &[0]);
+    step(&mut g);
+    g.rumble(1, 0.5, 1.0, 1000).unwrap();
+    g.rumble(1, 0.25, 0.0, 15).unwrap();
+    g.rumble(1, 0.0, 0.0, 500).unwrap();
+    g.rumble(1, 1.0, 1.0, 0).unwrap();
+    let sent = sys::with(|f| std::mem::take(&mut f.reports));
+    let want: Vec<(usize, u32, isize, Vec<u8>)> = vec![
+        (0, 1, 3, vec![3, 3, 0, 0, 50, 100, 100, 0, 0]),
+        (0, 1, 3, vec![3, 3, 0, 0, 25, 0, 2, 0, 0]),
+        (0, 1, 3, vec![3, 3, 0, 0, 0, 0, 255, 0, 0]),
+        (0, 1, 3, vec![3, 3, 0, 0, 0, 0, 255, 0, 0]),
+    ];
+    assert_eq!(sent, want);
+    // A refusal is an error; a pad gone is "no such pad", and nothing is sent to it.
+    sys::with(|f| f.report_result = 0xe000_02c0_u32 as i32);
+    assert!(g.rumble(1, 1.0, 1.0, 100).unwrap_err().contains("0xe00002c0"));
+    sys::with(|f| f.report_result = 0);
+    sys::post(Cmd::Attach(1));
+    sys::post(Cmd::Detach(0));
+    step(&mut g);
+    assert_eq!(g.rumble(1, 1.0, 1.0, 100).unwrap_err(), "no such pad");
+    g.rumble(2, 1.0, 0.0, 100).unwrap();
+    assert_eq!(sys::with(|f| f.reports.last().unwrap().0), 1);
+    drop(g);
+    assert_clean();
+}
+
+#[test]
+fn a_long_rumble_is_sent_again_for_what_is_left_and_ends_on_time() {
+    let _s = serial();
+    let mut g = start(vec![xbox()], &[0]);
+    step(&mut g);
+    let t0 = Instant::now();
+    g.rumble(1, 1.0, 0.5, 4500).unwrap();
+    let sent = |f: &mut sys::Fake| f.reports.iter().map(|r| r.3[6]).collect::<Vec<u8>>();
+    assert_eq!(sys::with(sent), vec![255], "the first report asks for the longest it can");
+    std::thread::sleep(Duration::from_millis(2100));
+    g.update();
+    let steps = sys::with(sent);
+    assert_eq!(steps.len(), 2);
+    let left = 4500 - t0.elapsed().as_millis() as i64;
+    assert!((steps[1] as i64 * 10 - left).abs() <= 120, "the second asks for what is left: {steps:?}, {left} ms");
+    assert_eq!(sys::with(|f| f.reports[1].3[4..6].to_vec()), vec![100, 50]);
+    // Nothing more is sent: the pad stops by itself.
+    std::thread::sleep(Duration::from_millis(2100));
+    g.update();
+    assert_eq!(sys::with(sent).len(), 2);
+    // A new rumble replaces a long one.
+    g.rumble(1, 1.0, 1.0, 10_000).unwrap();
+    g.rumble(1, 0.2, 0.2, 100).unwrap();
+    std::thread::sleep(Duration::from_millis(2100));
+    g.update();
+    assert_eq!(sys::with(sent).len(), 4);
+    drop(g);
+    assert_clean();
+}
+
+#[test]
+fn other_pads_cannot_rumble() {
+    let _s = serial();
+    // The Xbox pad without its rumble output, and a pad from another vendor with one.
+    let mut bare = xbox();
+    bare.elements.retain(|e| e.0 != 41);
+    let mut other = xbox();
+    other.vendor = Some(0x1234);
+    let mut g = start(vec![bare, other], &[0, 1]);
+    step(&mut g);
+    for pad in [1, 2] {
+        assert_eq!(g.rumble(pad, 1.0, 1.0, 100).unwrap_err(), "this pad cannot rumble");
+    }
+    assert!(sys::with(|f| f.reports.is_empty()));
+    drop(g);
+    assert_clean();
 }

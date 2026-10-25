@@ -172,6 +172,21 @@ int main(void) {
   for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
   CHECK(s.failures == 0, 78);
 
+  /* mapping text: entries are read (virtual pads keep the standard mapping), errors name the line */
+  uint32_t entries = 0;
+  const char *text = "pad 054c:09cc playstation\nsouth = b1\n; pad 057e:2009 keep; trigger_left = b6";
+  CHECK(bk_gamepads_add_mappings(g, text, strlen(text), &entries) == BK_OK && entries == 2, 96);
+  CHECK(bk_gamepads_add_mappings(g, "pad 054c:09cc\njump = b1", 23, NULL) == BK_ERR_INVALID, 97);
+  CHECK(last_error_contains("line 2") && last_error_contains("\"jump\""), 98);
+  CHECK(bk_gamepads_add_mappings(g, NULL, 0, &entries) == BK_OK && entries == 0, 99);
+  CHECK(bk_gamepads_add_mappings(g, NULL, 3, NULL) == BK_ERR_NULL, 100);
+  size_t mlen = 0;
+  char mtext[16];
+  CHECK(bk_gamepads_mapping(g, p2, NULL, 0, &mlen) == 1 && mlen > 100, 101);
+  CHECK(bk_gamepads_mapping(g, p2, (uint8_t *)mtext, sizeof mtext, NULL) == 1, 102);
+  CHECK(memcmp(mtext, "pad 0000:0000 pl", 16) == 0, 103);
+  CHECK(bk_gamepads_mapping(g, 999, NULL, 0, &mlen) == 0, 104);
+
   /* misuse: null, made-up and freed handles, null out-pointers */
   BkGamepadEvent e;
   CHECK(bk_gamepads_update(NULL) == BK_ERR_NULL, 79);

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.22.0 (in progress)
+## 0.22.0
 
 - **Gamepads** (`gamepad`), piece 1: the core, from Rust. `Gamepads` gives game-style polling (`button_down`, `axis`,
   `pads`, `info`) plus events (`update` then `poll_event`: added, removed, button down/up, axis), independent of any
@@ -49,6 +49,21 @@
   - Both are tested on any platform against fakes: a fake `/dev/input` (request encodings and sizes, per-reader queues,
     hang-ups, inotify, permissions, open files) and a fake XInput (four slots, calls per slot, the library let go),
     with devices described as the kernel's drivers present them. Neither has run on real hardware yet.
+- Gamepads, piece 5:
+  - **macOS rumble** for the Xbox Wireless Controller over Bluetooth: its HID output report (the report id read from
+    the device's DC Enable Actuators output), sent with `IOHIDDeviceSetReport`. A report lasts at most 2.55 s, so
+    `update` sends longer rumbles again every 2 s for what is left. Tested against the fake IOKit, which now records
+    reports and catches a device used after it is let go; `check_iokit_decls.sh` checks the two new functions.
+  - **More mappings**: on macOS, tables for the DualShock 4 (054c:05c4, 09cc, 0ba0), DualSense (0ce6) and DualSense
+    Edge (0df2), written from their HID usages (cross is south, analog L2/R2 the triggers, touchpad click and mute
+    mapped), and the Switch Pro Controller (057e:2009; digital ZL/ZR as triggers). On Linux, these pads follow the
+    kernel's layout already; a trigger now uses its digital button only when it has no axis (a DualSense's L2 button
+    made the trigger jump to 1 early in the pull). All marked not known until checked on a pad.
+  - **Mapping text**: a pad's mapping written in brightkiln's own format (`pad 054c:09cc playstation`, then lines such
+    as `south = b1`, `left_y = ~a1`, `dpad_up = h0.up, b11`; `keep` to change only some controls of the built-in
+    mapping), read by `Gamepads::add_mappings` (Rust), `bk_gamepads_add_mappings` (C) and `Gamepads.add_mappings`
+    (Python). It applies at once to connected pads (with events) and to later ones; errors name the line. A pad's
+    current mapping comes out in the same form (`mapping_text`, `bk_gamepads_mapping`, `Gamepads.mapping`).
 - Fixed a broken rustdoc link in `audio::mixer`.
 
 ## 0.21.0

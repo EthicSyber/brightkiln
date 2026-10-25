@@ -184,7 +184,29 @@ fn mappings_follow_each_drivers_layout() {
     assert_eq!(m.kind, BK_PAD_KIND_PLAYSTATION);
     // BTN_NORTH (0x133, raw 2) is north here, where an Xbox pad's 0x133 is its X (west) button
     assert!(m.binds.contains(&(Source::Button(2), Target::Button(BK_PAD_BUTTON_NORTH))));
-    assert!(m.binds.contains(&(Source::Button(6), Target::Axis(BK_PAD_AXIS_TRIGGERLEFT))), "L2's button");
+    // L2's analog axis is the trigger; its button (set early in the pull) is not used.
+    assert!(!m.binds.iter().any(|b| b.0 == Source::Button(6)), "L2's button");
+    let z = Source::Axis { index: 2, half: Half::Whole, invert: false };
+    assert!(m.binds.contains(&(z, Target::Axis(BK_PAD_AXIS_TRIGGERLEFT))));
+    // A Switch Pro Controller through hid-nintendo: digital ZL/ZR are the triggers.
+    let pro = Caps {
+        name: "Nintendo Switch Pro Controller".into(),
+        id: id(0x057e, 0x2009),
+        keys: vec![0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e],
+        abs: vec![
+            (ABS_X, absinfo(-32767, 32767)),
+            (ABS_Y, absinfo(-32767, 32767)),
+            (ABS_RX, absinfo(-32767, 32767)),
+            (ABS_RY, absinfo(-32767, 32767)),
+        ],
+        rumble: true,
+    };
+    let (m, known) = mapping_for(0x057e, 0x2009, &Layout::new(&pro));
+    assert!(!known);
+    assert_eq!(m.kind, BK_PAD_KIND_NINTENDO);
+    assert!(m.binds.contains(&(Source::Button(6), Target::Axis(BK_PAD_AXIS_TRIGGERLEFT))));
+    assert!(m.binds.contains(&(Source::Button(7), Target::Axis(BK_PAD_AXIS_TRIGGERRIGHT))));
+    assert!(m.binds.contains(&(Source::Button(0), Target::Button(BK_PAD_BUTTON_SOUTH))));
     // A joystick: buttons by order.
     let stick = Caps {
         name: "Arcade stick".into(),

@@ -218,8 +218,14 @@ int main(void) {
 - **Deadzones** are per pad: `bk_gamepads_set_deadzone(pads, pad, stick, trigger)`, radial for sticks
   (`BK_PAD_DEFAULT_STICK_DEADZONE`, 0.15; triggers `BK_PAD_DEFAULT_TRIGGER_DEADZONE`, 0.05).
 - **Rumble.** `bk_gamepads_rumble(pads, pad, low, high, ms)` returns `BK_ERR_UNSUPPORTED` for a pad that cannot rumble
-  (on macOS, none yet; on Linux, one without force feedback or whose device node is not writable). On Windows the
-  motors are stopped by `bk_gamepads_update` when the time is up, so keep calling it.
+  (on macOS, any but the Xbox Wireless Controller; on Linux, one without force feedback or whose device node is not
+  writable). On Windows the motors are stopped by `bk_gamepads_update` when the time is up, so keep calling it; on
+  macOS rumbles longer than 2.55 s are sent again by it.
+- **Mappings.** `bk_gamepads_add_mappings(pads, text, len, &count)` reads a mapping text (brightkiln's own format, in
+  the [Python reference](reference.md#mapping-text)) to fix or add pads' mappings, at once for connected pads and later
+  for new ones; a wrong text is `BK_ERR_INVALID`, its line named in the message, and changes nothing.
+  `bk_gamepads_mapping(pads, pad, buf, cap, &len)` writes a pad's current mapping in that form (like
+  `bk_last_error_message`: not zero-terminated, full length in `len`).
 - **System backends.** macOS: IOKit HID. Linux: evdev (`/dev/input/event*`, no extra library). Windows: XInput (four
   slots; no names, USB ids or Guide button from it). See the Python reference for what each knows about pads.
 - **Virtual pads** (`bk_gamepads_add_virtual`) are named by a `uint64_t` handle of their own, and behave exactly like

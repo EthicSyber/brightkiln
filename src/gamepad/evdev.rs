@@ -19,9 +19,11 @@
 //! **Mappings** are written in event codes. The Xbox one follows how the kernel presents those pads: `xpad` over USB
 //! (right stick `ABS_RX`/`ABS_RY`, triggers `ABS_Z`/`ABS_RZ`, the X button as `BTN_X`) and the HID driver over
 //! Bluetooth (right stick `ABS_Z`/`ABS_RZ`, triggers `ABS_BRAKE`/`ABS_GAS`, View and Xbox as `KEY_BACK` and
-//! `KEY_HOMEPAGE`, the same buttons as the macOS recording). It has not been checked on a real pad yet, so pads are
-//! marked not known. Other devices get the kernel's own layout for gamepads (`BTN_SOUTH`, `BTN_NORTH`...), or a guess by
-//! button order for joysticks.
+//! `KEY_HOMEPAGE`, the same buttons as the macOS recording). Other gamepads get the kernel's own layout for gamepads
+//! (`BTN_SOUTH`, `BTN_NORTH`... by position), which the DualShock 4 and DualSense (`hid-playstation`, `hid-sony`) and
+//! the Switch Pro Controller (`hid-nintendo`) follow, with `ABS_Z`/`ABS_RZ` as analog triggers where there are some;
+//! joysticks get a guess by button order. None of these has been checked on a real pad yet, so all are marked not
+//! known.
 //!
 //! **Rumble** uploads one `FF_RUMBLE` effect per pad and plays it; the kernel stops it after its length (at most 65.5
 //! seconds; a longer rumble is played again), and `poll` stops it at the deadline too. It needs write access to the
@@ -442,42 +444,46 @@ const JOYSTICK_ORDER: [i32; 11] = [
 ];
 
 /// Sticks and triggers: X/Y left; with `ABS_RX` (xpad and most drivers) RX/RY right and Z/RZ triggers, otherwise
-/// Z/RZ right (HID devices); `ABS_BRAKE`/`ABS_GAS` triggers; digital `BTN_TL2`/`BTN_TR2` triggers.
+/// Z/RZ right (HID devices); `ABS_BRAKE`/`ABS_GAS` triggers. A trigger with no axis is its digital `BTN_TL2`/`BTN_TR2`
+/// (a pad with both, such as a DualSense, sets the button early in the pull, which would make the trigger jump to 1).
 fn axes(l: &Layout) -> Vec<(Code, Target)> {
     let mut v = vec![abs(ABS_X, BK_PAD_AXIS_LEFTX), abs(ABS_Y, BK_PAD_AXIS_LEFTY)];
+    let (mut left, mut right) = (vec![ABS_BRAKE], vec![ABS_GAS]);
     if l.axis(ABS_RX).is_some() {
         v.extend([abs(ABS_RX, BK_PAD_AXIS_RIGHTX), abs(ABS_RY, BK_PAD_AXIS_RIGHTY)]);
-        v.extend([abs(ABS_Z, BK_PAD_AXIS_TRIGGERLEFT), abs(ABS_RZ, BK_PAD_AXIS_TRIGGERRIGHT)]);
+        left.push(ABS_Z);
+        right.push(ABS_RZ);
     } else {
         v.extend([abs(ABS_Z, BK_PAD_AXIS_RIGHTX), abs(ABS_RZ, BK_PAD_AXIS_RIGHTY)]);
     }
-    v.extend([abs(ABS_BRAKE, BK_PAD_AXIS_TRIGGERLEFT), abs(ABS_GAS, BK_PAD_AXIS_TRIGGERRIGHT)]);
-    v.extend([
-        (Code::Key(BTN_TL2), Target::Axis(BK_PAD_AXIS_TRIGGERLEFT)),
-        (Code::Key(BTN_TR2), Target::Axis(BK_PAD_AXIS_TRIGGERRIGHT)),
-    ]);
+    for (codes, button, target) in
+        [(left, BTN_TL2, BK_PAD_AXIS_TRIGGERLEFT), (right, BTN_TR2, BK_PAD_AXIS_TRIGGERRIGHT)]
+    {
+        v.extend(codes.iter().map(|&c| abs(c, target)));
+        if codes.iter().all(|&c| l.axis(c).is_none()) {
+            v.push((Code::Key(button), Target::Axis(target)));
+        }
+    }
     v
 }
 
-/// Xbox products whose Linux mapping has been checked on the device (none yet).
-const XBOX_CHECKED: &[u16] = &[];
+/// Pads whose Linux mapping has been checked on the device, as (vendor, product) (none yet).
+const CHECKED: &[(u16, u16)] = &[];
 
 /// The mapping for a device, and whether it has been checked on that device.
 pub(crate) fn mapping_for(vendor: u16, product: u16, l: &Layout) -> (Mapping, bool) {
     let mut table: Vec<(Code, Target)> = Vec::new();
-    let known = if vendor == 0x045e {
+    if vendor == 0x045e {
         table.extend(XBOX_BUTTONS);
-        XBOX_CHECKED.contains(&product)
     } else if l.button(BTN_SOUTH).is_some() {
         table.extend(GAMEPAD_BUTTONS);
-        false
     } else {
         // A joystick: its buttons by raw order (the raw index is the code's rank, so look the codes up by index).
         let mut codes: Vec<(u16, u16)> = l.keys.iter().map(|(&c, &i)| (i, c)).collect();
         codes.sort();
         table.extend(codes.iter().zip(JOYSTICK_ORDER).map(|(&(_, c), b)| key(c, b)));
-        false
-    };
+    }
+    let known = CHECKED.contains(&(vendor, product));
     table.extend(axes(l));
     table.extend(DPAD);
     let mut binds = Vec::new();

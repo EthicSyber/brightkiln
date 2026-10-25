@@ -34,11 +34,13 @@ mod iokit;
 mod mapping;
 #[cfg(test)]
 mod tests;
+mod usermap;
 /// cbindgen:ignore
 #[cfg(any(windows, test))]
 mod xinput;
 
 pub use mapping::*;
+pub use usermap::{UserMapping, AXIS_NAMES, BUTTON_NAMES};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -173,6 +175,8 @@ struct Live {
     key: u64,
     info: PadInfo,
     mapping: Mapping,
+    /// The backend's mapping and whether it is known, before any user mapping.
+    base: (Mapping, bool),
     raw: Raw,
     stick_dz: f32,
     trigger_dz: f32,
@@ -232,6 +236,8 @@ pub struct Gamepads {
     next_id: u32,
     dropped: u64,
     scratch: Vec<RawEvent>,
+    /// Mappings the program gave, by (vendor, product).
+    user: HashMap<(u16, u16), UserMapping>,
 }
 
 impl Default for Gamepads {
@@ -263,6 +269,7 @@ impl Gamepads {
             next_id: 1,
             dropped: 0,
             scratch: Vec::new(),
+            user: HashMap::new(),
         }
     }
 
@@ -358,6 +365,46 @@ impl Gamepads {
         l.stick_dz = stick;
         l.trigger_dz = trigger;
         Ok(())
+    }
+
+    /// Read a mapping text (see `usermap.rs` and the reference) and use its entries from now on: for pads that appear
+    /// later and, at once, for pads already connected (with events for any button or axis that changes). An entry
+    /// replaces an earlier one for the same ids. A pad mapped this way is marked known. Returns how many entries
+    /// there were; on an error nothing changes.
+    pub fn add_mappings(&mut self, text: &str) -> Result<usize, String> {
+        let entries = usermap::parse(text)?;
+        let n = entries.len();
+        for e in entries {
+            self.user.insert((e.vendor, e.product), e);
+        }
+        for i in 0..self.live.len() {
+            let l = &self.live[i];
+            let Some(u) = self.user.get(&(l.info.vendor, l.info.product)) else { continue };
+            if l.src != SRC_SYSTEM {
+                continue;
+            }
+            let mapping = u.apply(&l.base.0);
+            let (id, src, key, kind) = (l.id, l.src, l.key, mapping.kind);
+            self.live[i].mapping = mapping;
+            for info in
+                [Some(&mut self.live[i].info), self.infos.get_mut(&id), self.shown.get_mut(&id).map(|s| &mut s.info)]
+                    .into_iter()
+                    .flatten()
+            {
+                info.kind = kind;
+                info.known = true;
+            }
+            self.change(src, key, |_| {});
+            self.queue_axes(i);
+        }
+        Ok(n)
+    }
+
+    /// A pad's mapping as mapping text (a whole entry, ready to edit and give back to `add_mappings`).
+    pub fn mapping_text(&self, pad: u32) -> Option<String> {
+        self.shown.get(&pad)?;
+        let l = self.live_of(pad)?;
+        Some(usermap::format(&l.mapping, l.info.vendor, l.info.product))
     }
 
     /// The (stick, trigger) deadzones.
@@ -476,14 +523,19 @@ impl Gamepads {
         let id = self.next_id;
         self.next_id += 1;
         let (nb, na, nh) = (d.buttons.min(BK_PAD_MAX_RAW), d.axes.min(BK_PAD_MAX_RAW), d.hats.min(BK_PAD_MAX_RAW));
+        let base = (d.mapping.clone(), d.known);
+        let (mapping, known) = match self.user.get(&(d.vendor, d.product)) {
+            Some(u) if src == SRC_SYSTEM => (u.apply(&d.mapping), true),
+            _ => (d.mapping, d.known),
+        };
         let info = PadInfo {
             id,
             slot,
             name: d.name,
             vendor: d.vendor,
             product: d.product,
-            kind: d.mapping.kind,
-            known: d.known,
+            kind: mapping.kind,
+            known,
             raw_buttons: nb as u32,
             raw_axes: na as u32,
             raw_hats: nh as u32,
@@ -494,7 +546,8 @@ impl Gamepads {
             src,
             key,
             info,
-            mapping: d.mapping,
+            mapping,
+            base,
             raw: Raw::new(nb, na, nh),
             stick_dz: BK_PAD_DEFAULT_STICK_DEADZONE,
             trigger_dz: BK_PAD_DEFAULT_TRIGGER_DEADZONE,

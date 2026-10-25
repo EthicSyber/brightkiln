@@ -14,8 +14,8 @@
 #define SIZE(t, n) _Static_assert(sizeof(t) == (n), #t " is not " #n " bytes")
 #define SIGNED(t) _Static_assert((t)-1 < 0, #t " is not signed")
 
-/* The Rust side: CFIndex = isize, CFTypeID = usize, Boolean = u8, IOReturn = i32, options/cookie/type/usage = u32,
- * CFNumberType = CFIndex, CFStringEncoding = u32, run loop result = i32, seconds = f64. */
+/* The Rust side: CFIndex = isize, CFTypeID = usize, Boolean = u8, IOReturn = i32, options/cookie/type/usage/report
+ * type/report id = u32, CFNumberType = CFIndex, CFStringEncoding = u32, run loop result = i32, seconds = f64. */
 SIZE(CFIndex, sizeof(void *));
 SIGNED(CFIndex);
 SIZE(CFTypeID, sizeof(void *));
@@ -25,6 +25,7 @@ SIGNED(IOReturn);
 SIZE(IOOptionBits, 4);
 SIZE(IOHIDElementCookie, 4);
 SIZE(IOHIDElementType, 4);
+SIZE(IOHIDReportType, 4);
 SIZE(CFNumberType, sizeof(CFIndex));
 SIZE(CFStringEncoding, 4);
 SIZE(CFRunLoopRunResult, 4);
@@ -73,6 +74,8 @@ SIG(IOHIDElementGetUsage, uint32_t (*)(IOHIDElementRef));
 SIG(IOHIDElementGetLogicalMin, CFIndex (*)(IOHIDElementRef));
 SIG(IOHIDElementGetLogicalMax, CFIndex (*)(IOHIDElementRef));
 SIG(IOHIDElementGetDevice, IOHIDDeviceRef (*)(IOHIDElementRef));
+SIG(IOHIDElementGetReportID, uint32_t (*)(IOHIDElementRef));
+SIG(IOHIDDeviceSetReport, IOReturn (*)(IOHIDDeviceRef, IOHIDReportType, CFIndex, const uint8_t *, CFIndex));
 SIG(IOHIDValueGetElement, IOHIDElementRef (*)(IOHIDValueRef));
 SIG(IOHIDValueGetIntegerValue, CFIndex (*)(IOHIDValueRef));
 SIG(IOHIDValueGetLength, CFIndex (*)(IOHIDValueRef));
@@ -92,6 +95,8 @@ _Static_assert(kHIDUsage_GD_DPadUp == 0x90 && kHIDUsage_GD_DPadLeft == 0x93, "GD
 _Static_assert(kHIDUsage_Sim_Accelerator == 0xc4 && kHIDUsage_Sim_Brake == 0xc5, "Simulation usages");
 _Static_assert(kHIDUsage_Csmr_ACHome == 0x223 && kHIDUsage_Csmr_ACBack == 0x224, "Consumer usages");
 _Static_assert(kHIDUsage_Csmr_Record == 0xb2, "Consumer Record");
+_Static_assert(kIOHIDElementTypeOutput == 129 && kIOHIDReportTypeOutput == 1 && kIOReturnSuccess == 0, "rumble");
+_Static_assert(kHIDPage_PID == 0x0f && kHIDUsage_PID_DC_EnableActuators == 0x97, "PID usages");
 
 int main(void) {
     const char *keys[][2] = {

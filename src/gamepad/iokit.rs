@@ -13,6 +13,16 @@
 //! the waiting events are kept bounded by keeping only the latest value of each axis; button and hat changes are all
 //! kept, in order.
 //!
+//! **Rumble** is for the Xbox Wireless Controller over Bluetooth (the only way such pads reach IOKit's HID manager):
+//! a pad from Microsoft whose HID descriptor has an output on the Physical Interface page with the DC Enable
+//! Actuators usage gets that output report, which is nine bytes: the report id, which actuators to set (bit 0 the
+//! right, light motor; bit 1 the left, heavy one; the trigger motors are left alone), four strengths from 0 to 100
+//! (left trigger, right trigger, left motor, right motor), then how long in 10 ms steps (at most 2.55 s), a start
+//! delay and a repeat count (both 0). The report id is read from the device. `IOHIDDeviceSetReport` is called on the
+//! caller's thread, while the device is held by the backend's (a lock keeps it from being let go in between). A
+//! rumble longer than 2.55 s is sent again by `poll` every 2 s, each time for what is left, so it stops on time and
+//! stops by itself within 2.55 s if the program stops updating.
+//!
 //! **Testing without a Mac.** On other platforms this file is compiled for the tests only, against a *fake* IOKit (the
 //! `sys` module at the bottom) that plays the system's part: devices that come and go, values that change, callbacks
 //! made only while the run loop runs, and a count of every object created, retained and released, so leaks and
@@ -27,7 +37,7 @@ use std::ptr::null;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type CFTypeRef = *const c_void;
 type CFAllocatorRef = *const c_void;
@@ -44,6 +54,7 @@ type IOHIDManagerRef = *const c_void;
 type IOHIDDeviceRef = *const c_void;
 type IOHIDElementRef = *const c_void;
 type IOHIDValueRef = *const c_void;
+type IOHIDReportType = u32;
 
 type IOHIDDeviceCallback = unsafe extern "C" fn(*mut c_void, IOReturn, *mut c_void, IOHIDDeviceRef);
 type IOHIDValueCallback = unsafe extern "C" fn(*mut c_void, IOReturn, *mut c_void, IOHIDValueRef);
@@ -53,6 +64,16 @@ const K_CF_NUMBER_SINT32_TYPE: CFIndex = 3;
 const K_IOHID_OPTIONS_TYPE_NONE: u32 = 0;
 const K_IOHID_ELEMENT_TYPE_INPUT_MISC: u32 = 1;
 const K_IOHID_ELEMENT_TYPE_INPUT_AXIS: u32 = 3;
+const K_IOHID_ELEMENT_TYPE_OUTPUT: u32 = 129;
+const K_IOHID_REPORT_TYPE_OUTPUT: IOHIDReportType = 1;
+const K_IO_RETURN_SUCCESS: IOReturn = 0;
+
+/// The Physical Interface Device page and its DC Enable Actuators usage (the start of the Xbox pad's rumble report).
+const PAGE_PID: u32 = 0x0f;
+const PID_DC_ENABLE_ACTUATORS: u32 = 0x97;
+/// The longest rumble one report asks for, and how often a longer one is sent again.
+const REPORT_LONGEST_MS: u32 = 2550;
+const RESEND: Duration = Duration::from_millis(2000);
 const K_CF_RUN_LOOP_RUN_FINISHED: i32 = 1;
 
 /// The most raw events kept waiting before the axes are coalesced.
@@ -68,6 +89,23 @@ struct Queue {
 struct Shared {
     queue: Mutex<Queue>,
     stop: AtomicBool,
+    /// Pads that can rumble, by key: the device (retained by the thread while here) and its rumble report's id.
+    outputs: Mutex<HashMap<u64, (usize, u8)>>,
+}
+
+/// The rumble report for these strengths (0..1) and length.
+fn rumble_report(id: u8, low: f32, high: f32, ms: u32) -> [u8; 9] {
+    let strength = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+    let steps = ms.min(REPORT_LONGEST_MS).div_ceil(10) as u8;
+    [id, 0x03, 0, 0, strength(low), strength(high), steps, 0, 0]
+}
+
+/// A rumble longer than one report: what to send, until when, and when next.
+struct Long {
+    low: f32,
+    high: f32,
+    until: Instant,
+    next: Instant,
 }
 
 impl Shared {
@@ -102,6 +140,8 @@ pub(crate) struct IoKit {
     thread: Option<JoinHandle<()>>,
     /// The thread's run loop (retained), to wake it when stopping.
     run_loop: usize,
+    /// Rumbles still to be sent again, by key.
+    long: HashMap<u64, Long>,
 }
 
 impl IoKit {
@@ -112,7 +152,7 @@ impl IoKit {
         let s = shared.clone();
         let thread = std::thread::Builder::new().name("bk-gamepads".into()).spawn(move || run(s, tx)).ok()?;
         match rx.recv() {
-            Ok(Some(run_loop)) => Some(Self { shared, thread: Some(thread), run_loop }),
+            Ok(Some(run_loop)) => Some(Self { shared, thread: Some(thread), run_loop, long: HashMap::new() }),
             _ => {
                 let _ = thread.join();
                 None
@@ -121,11 +161,66 @@ impl IoKit {
     }
 }
 
+impl IoKit {
+    /// Send a rumble report to a pad: Ok, or why not.
+    fn send(&self, key: u64, low: f32, high: f32, ms: u32) -> Result<(), String> {
+        let outputs = self.shared.outputs.lock().unwrap_or_else(|p| p.into_inner());
+        let &(dev, id) = outputs.get(&key).ok_or("this pad cannot rumble")?;
+        let report = rumble_report(id, low, high, ms);
+        // SAFETY: the device is retained while it is in `outputs`, and the lock keeps it there for this call.
+        let r = unsafe {
+            sys::IOHIDDeviceSetReport(
+                dev as IOHIDDeviceRef,
+                K_IOHID_REPORT_TYPE_OUTPUT,
+                id as CFIndex,
+                report.as_ptr(),
+                report.len() as CFIndex,
+            )
+        };
+        if r != K_IO_RETURN_SUCCESS {
+            return Err(format!("the pad refused the rumble (IOReturn {r:#x})"));
+        }
+        Ok(())
+    }
+}
+
 impl Backend for IoKit {
     fn poll(&mut self, out: &mut Vec<RawEvent>) {
-        let mut q = self.shared.queue.lock().unwrap_or_else(|p| p.into_inner());
-        out.append(&mut q.events);
-        q.limit = 0;
+        {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|p| p.into_inner());
+            out.append(&mut q.events);
+            q.limit = 0;
+        }
+        let now = Instant::now();
+        let due: Vec<u64> = self.long.iter().filter(|(_, l)| now >= l.next).map(|(&k, _)| k).collect();
+        for key in due {
+            let Some(l) = self.long.get_mut(&key) else { continue };
+            let left = l.until.saturating_duration_since(now).as_millis().min(u32::MAX as u128) as u32;
+            l.next = now + RESEND;
+            let (low, high, last) = (l.low, l.high, left <= REPORT_LONGEST_MS);
+            if last {
+                self.long.remove(&key);
+            }
+            if left > 0 && self.send(key, low, high, left).is_err() {
+                self.long.remove(&key);
+            }
+        }
+    }
+
+    fn rumble(&mut self, key: u64, low: f32, high: f32, ms: u32) -> Result<(), String> {
+        self.long.remove(&key);
+        let stop = ms == 0 || (low == 0.0 && high == 0.0);
+        if stop {
+            // Strengths of 0 for the longest time a report can ask, so a pad that skips zero-length effects stops too.
+            return self.send(key, 0.0, 0.0, REPORT_LONGEST_MS);
+        }
+        self.send(key, low, high, ms)?;
+        if ms > REPORT_LONGEST_MS {
+            let now = Instant::now();
+            let until = now + Duration::from_millis(ms as u64);
+            self.long.insert(key, Long { low, high, until, next: now + RESEND });
+        }
+        Ok(())
     }
 }
 
@@ -227,29 +322,36 @@ unsafe fn string_property(dev: IOHIDDeviceRef, key: CFStringRef) -> Option<Strin
     (!s.is_empty()).then_some(s)
 }
 
-/// The device's input elements.
-unsafe fn input_elements(dev: IOHIDDeviceRef) -> Vec<Element> {
+/// The device's input elements, and the id of its rumble report if it has the Xbox pad's (see the module notes).
+unsafe fn elements(dev: IOHIDDeviceRef) -> (Vec<Element>, Option<u8>) {
     let array = sys::IOHIDDeviceCopyMatchingElements(dev, null(), K_IOHID_OPTIONS_TYPE_NONE);
     if array.is_null() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
-    let mut out = Vec::new();
+    let (mut out, mut rumble) = (Vec::new(), None);
     for i in 0..sys::CFArrayGetCount(array) {
         let e = sys::CFArrayGetValueAtIndex(array, i);
+        if e.is_null() {
+            continue;
+        }
         let t = sys::IOHIDElementGetType(e);
-        if e.is_null() || !(K_IOHID_ELEMENT_TYPE_INPUT_MISC..=K_IOHID_ELEMENT_TYPE_INPUT_AXIS).contains(&t) {
+        let (page, usage) = (sys::IOHIDElementGetUsagePage(e), sys::IOHIDElementGetUsage(e));
+        if t == K_IOHID_ELEMENT_TYPE_OUTPUT && (page, usage) == (PAGE_PID, PID_DC_ENABLE_ACTUATORS) {
+            rumble = u8::try_from(sys::IOHIDElementGetReportID(e)).ok().filter(|&id| id != 0).or(rumble);
+        }
+        if !(K_IOHID_ELEMENT_TYPE_INPUT_MISC..=K_IOHID_ELEMENT_TYPE_INPUT_AXIS).contains(&t) {
             continue;
         }
         out.push(Element {
             cookie: sys::IOHIDElementGetCookie(e),
-            page: sys::IOHIDElementGetUsagePage(e),
-            usage: sys::IOHIDElementGetUsage(e),
+            page,
+            usage,
             min: sys::IOHIDElementGetLogicalMin(e) as i64,
             max: sys::IOHIDElementGetLogicalMax(e) as i64,
         });
     }
     sys::CFRelease(array);
-    out
+    (out, rumble)
 }
 
 impl State {
@@ -260,7 +362,8 @@ impl State {
         let vendor = number_property(dev, self.vendor_key).unwrap_or(0) as u16;
         let product = number_property(dev, self.product_key).unwrap_or(0) as u16;
         let name = string_property(dev, self.name_key).unwrap_or_else(|| "Gamepad".to_string());
-        let layout = Layout::new(&input_elements(dev));
+        let (inputs, rumble) = elements(dev);
+        let layout = Layout::new(&inputs);
         let (mapping, known) = hid::mapping_for(vendor, product, &layout);
         let rest = hid::resting_axes(&mapping);
         let key = self.next_key;
@@ -273,10 +376,14 @@ impl State {
             self.shared.push(RawEvent::Axis(key, i, v));
         }
         self.devices.insert(dev as usize, Dev { key, layout });
+        if let (0x045e, Some(id)) = (vendor, rumble) {
+            self.shared.outputs.lock().unwrap_or_else(|p| p.into_inner()).insert(key, (dev as usize, id));
+        }
     }
 
     unsafe fn remove(&mut self, dev: IOHIDDeviceRef) {
         if let Some(d) = self.devices.remove(&(dev as usize)) {
+            self.shared.outputs.lock().unwrap_or_else(|p| p.into_inner()).remove(&d.key);
             self.shared.push(RawEvent::Removed(d.key));
             sys::CFRelease(dev);
         }
@@ -352,6 +459,7 @@ fn run(shared: Arc<Shared>, ready: mpsc::Sender<Option<usize>>) {
         sys::IOHIDManagerUnscheduleFromRunLoop(manager, run_loop, mode);
         sys::IOHIDManagerClose(manager, K_IOHID_OPTIONS_TYPE_NONE);
         let state = Box::from_raw(state);
+        state.shared.outputs.lock().unwrap_or_else(|p| p.into_inner()).clear();
         for &dev in state.devices.keys() {
             sys::CFRelease(dev as CFTypeRef);
         }
@@ -445,6 +553,14 @@ mod sys {
         pub fn IOHIDElementGetLogicalMin(element: IOHIDElementRef) -> CFIndex;
         pub fn IOHIDElementGetLogicalMax(element: IOHIDElementRef) -> CFIndex;
         pub fn IOHIDElementGetDevice(element: IOHIDElementRef) -> IOHIDDeviceRef;
+        pub fn IOHIDElementGetReportID(element: IOHIDElementRef) -> u32;
+        pub fn IOHIDDeviceSetReport(
+            device: IOHIDDeviceRef,
+            report_type: IOHIDReportType,
+            report_id: CFIndex,
+            report: *const u8,
+            report_length: CFIndex,
+        ) -> IOReturn;
         pub fn IOHIDValueGetElement(value: IOHIDValueRef) -> IOHIDElementRef;
         pub fn IOHIDValueGetIntegerValue(value: IOHIDValueRef) -> CFIndex;
         pub fn IOHIDValueGetLength(value: IOHIDValueRef) -> CFIndex;
@@ -512,6 +628,8 @@ mod sys {
         pub name: Option<String>,
         /// (cookie, element type, usage page, usage, logical min, logical max).
         pub elements: Vec<(u32, u32, u32, u32, i64, i64)>,
+        /// (cookie, report id) for elements in a report with an id (0 for the others).
+        pub report_ids: Vec<(u32, u32)>,
     }
 
     pub enum Cmd {
@@ -531,6 +649,10 @@ mod sys {
         objs: HashMap<usize, Entry>,
         next: usize,
         pub fail_create: bool,
+        /// Reports sent: (hardware index, report type, report id, bytes).
+        pub reports: Vec<(usize, u32, CFIndex, Vec<u8>)>,
+        /// What `IOHIDDeviceSetReport` answers.
+        pub report_result: IOReturn,
         hardware: Vec<FakeDevice>,
         present: Vec<usize>,
         /// Hardware index → device object, once the manager has announced it.
@@ -570,6 +692,8 @@ mod sys {
             objs: HashMap::new(),
             next: 0x1000,
             fail_create: false,
+            reports: Vec::new(),
+            report_result: 0,
             hardware,
             present: present.to_vec(),
             announced: HashMap::new(),
@@ -1069,6 +1193,28 @@ mod sys {
     }
     pub unsafe fn IOHIDElementGetDevice(element: IOHIDElementRef) -> IOHIDDeviceRef {
         with(|f| f.element(element).0) as IOHIDDeviceRef
+    }
+    pub unsafe fn IOHIDElementGetReportID(element: IOHIDElementRef) -> u32 {
+        with(|f| {
+            let Obj::Element(_, d, i) = *f.obj(element) else { panic!("not an element") };
+            let cookie = f.hardware[d].elements[i].0;
+            f.hardware[d].report_ids.iter().find(|r| r.0 == cookie).map_or(0, |r| r.1)
+        })
+    }
+    pub unsafe fn IOHIDDeviceSetReport(
+        device: IOHIDDeviceRef,
+        report_type: IOHIDReportType,
+        report_id: CFIndex,
+        report: *const u8,
+        report_length: CFIndex,
+    ) -> IOReturn {
+        let bytes = std::slice::from_raw_parts(report, report_length as usize).to_vec();
+        with(|f| {
+            // A device the code let go of is no longer an object: this panics on use after release.
+            let Obj::Device(d) = *f.obj(device) else { panic!("not a device") };
+            f.reports.push((d, report_type, report_id, bytes));
+            f.report_result
+        })
     }
     fn value(v: IOHIDValueRef) -> (usize, i64) {
         with(|f| match *f.obj(v) {

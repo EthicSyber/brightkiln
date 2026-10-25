@@ -2728,6 +2728,28 @@ int32_t bk_gamepads_rumble(BkGamepads *g,
                            uint32_t ms);
 
 /**
+ * Reads a mapping text (`len` bytes of UTF-8; the format is in the reference) and uses its entries from now on: for
+ * pads that appear later and, at once, for pads already connected (with events for whatever changes). `*count` (may
+ * be null) gets the number of entries. `BK_ERR_INVALID` with the line and the problem in the message if the text is
+ * wrong; then nothing changes.
+ */
+int32_t bk_gamepads_add_mappings(BkGamepads *g,
+                                 const char *text,
+                                 size_t len,
+                                 uint32_t *count);
+
+/**
+ * A connected pad's mapping as mapping text, a whole entry ready to edit and give back to `bk_gamepads_add_mappings`
+ * (written like `bk_last_error_message`: not zero-terminated, cut to `cap` bytes; its full length goes to `*len`,
+ * which may be null). 1, or 0 if no pad has that id.
+ */
+int32_t bk_gamepads_mapping(const BkGamepads *g,
+                            uint32_t pad,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *len);
+
+/**
  * Adds a virtual pad called `name` (`len` bytes of UTF-8) of kind `BK_PAD_KIND_*` and writes its handle to
  * `*virtual_pad`. It appears (with `BK_PAD_EV_ADDED`, which gives its pad id) at the next update. Its controls are
  * the standard ones: raw button `n` is `BK_PAD_BUTTON_*` `n`, raw axis `n` is `BK_PAD_AXIS_*` `n`.
