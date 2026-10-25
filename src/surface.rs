@@ -40,6 +40,8 @@ pub struct Surface {
     w: u32,
     h: u32,
     px: Vec<u8>,
+    /// Drawing is limited to `clip.0..clip.2` x `clip.1..clip.3`, always inside the surface.
+    clip: (u32, u32, u32, u32),
 }
 
 impl Surface {
@@ -49,7 +51,7 @@ impl Surface {
         if n > BK_MAX_PIXELS {
             return None;
         }
-        Some(Self { w, h, px: vec![0; n as usize * 4] })
+        Some(Self { w, h, px: vec![0; n as usize * 4], clip: (0, 0, w, h) })
     }
 
     /// Panicking convenience for tests/examples; prefer `try_new` at API boundaries.
@@ -62,7 +64,7 @@ impl Surface {
         if n > BK_MAX_PIXELS || data.len() as u64 != n * 4 {
             return None;
         }
-        Some(Self { w, h, px: data })
+        Some(Self { w, h, px: data, clip: (0, 0, w, h) })
     }
 
     pub fn width(&self) -> u32 {
@@ -73,6 +75,43 @@ impl Surface {
     }
     pub fn as_bytes(&self) -> &[u8] {
         &self.px
+    }
+
+    /// Limit all drawing (including `fill` and blits) to `r`, cut to the surface; `None` lifts the
+    /// limit. Reading pixels is not limited.
+    pub fn set_clip(&mut self, r: Option<Rect>) {
+        self.clip = match r {
+            None => (0, 0, self.w, self.h),
+            Some(r) => {
+                let (w, h) = (self.w as i64, self.h as i64);
+                let x0 = (r.x as i64).clamp(0, w);
+                let y0 = (r.y as i64).clamp(0, h);
+                let x1 = (r.x as i64 + r.w.max(0) as i64).clamp(x0, w);
+                let y1 = (r.y as i64 + r.h.max(0) as i64).clamp(y0, h);
+                (x0 as u32, y0 as u32, x1 as u32, y1 as u32)
+            }
+        };
+    }
+
+    /// The clip rectangle (the whole surface when there is none).
+    pub fn clip(&self) -> Rect {
+        let (x0, y0, x1, y1) = self.clip;
+        Rect { x: x0 as i32, y: y0 as i32, w: (x1 - x0) as i32, h: (y1 - y0) as i32 }
+    }
+
+    pub(crate) fn clip_i64(&self) -> (i64, i64, i64, i64) {
+        let (x0, y0, x1, y1) = self.clip;
+        (x0 as i64, y0 as i64, x1 as i64, y1 as i64)
+    }
+
+    /// Index of a pixel that may be drawn on (inside the clip).
+    fn idx_draw(&self, x: i64, y: i64) -> Option<usize> {
+        let (x0, y0, x1, y1) = self.clip_i64();
+        if x < x0 || y < y0 || x >= x1 || y >= y1 {
+            None
+        } else {
+            Some((y as usize * self.w as usize + x as usize) * 4)
+        }
     }
 
     fn idx(&self, x: i64, y: i64) -> Option<usize> {
@@ -87,9 +126,14 @@ impl Surface {
         self.idx(x as i64, y as i64).map(|i| Color::new(self.px[i], self.px[i + 1], self.px[i + 2], self.px[i + 3]))
     }
 
+    /// Set every pixel inside the clip to `c` (no blending).
     pub fn fill(&mut self, c: Color) {
-        for p in self.px.chunks_exact_mut(4) {
-            p.copy_from_slice(&[c.r, c.g, c.b, c.a]);
+        let (x0, y0, x1, y1) = self.clip;
+        let w = self.w as usize;
+        for y in y0 as usize..y1 as usize {
+            for p in self.px[(y * w + x0 as usize) * 4..(y * w + x1 as usize) * 4].chunks_exact_mut(4) {
+                p.copy_from_slice(&[c.r, c.g, c.b, c.a]);
+            }
         }
     }
 
@@ -99,7 +143,7 @@ impl Surface {
     }
 
     fn set_i64(&mut self, x: i64, y: i64, c: Color) {
-        if let Some(i) = self.idx(x, y) {
+        if let Some(i) = self.idx_draw(x, y) {
             let out = if c.a == 255 {
                 c
             } else if c.a == 0 {
@@ -113,10 +157,11 @@ impl Surface {
 
     /// Fill the span [x0, x1) on row y, clipped.
     fn hspan(&mut self, y: i64, x0: i64, x1: i64, c: Color) {
-        if y < 0 || y >= self.h as i64 {
+        let (cx0, cy0, cx1, cy1) = self.clip_i64();
+        if y < cy0 || y >= cy1 {
             return;
         }
-        let (x0, x1) = (x0.max(0), x1.min(self.w as i64));
+        let (x0, x1) = (x0.max(cx0), x1.min(cx1));
         if x0 >= x1 {
             return;
         }
@@ -197,10 +242,11 @@ impl Surface {
     /// opaque source pixels are copied, fully transparent ones skipped, the rest blended.
     pub fn blit(&mut self, src: &Surface, dx: i32, dy: i32) {
         let (dx, dy) = (dx as i64, dy as i64);
-        let sx0 = (-dx).max(0);
-        let sx1 = (self.w as i64 - dx).min(src.w as i64);
-        let sy0 = (-dy).max(0);
-        let sy1 = (self.h as i64 - dy).min(src.h as i64);
+        let (cx0, cy0, cx1, cy1) = self.clip_i64();
+        let sx0 = (cx0 - dx).max(0);
+        let sx1 = (cx1 - dx).min(src.w as i64);
+        let sy0 = (cy0 - dy).max(0);
+        let sy1 = (cy1 - dy).min(src.h as i64);
         if sx0 >= sx1 || sy0 >= sy1 {
             return;
         }
@@ -217,6 +263,38 @@ impl Surface {
                     _ => {
                         let out = blend(Color::new(sp[0], sp[1], sp[2], sp[3]), Color::new(dp[0], dp[1], dp[2], dp[3]));
                         dp.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draw `src` (or part of it) at `(x, y)`, scaled, rotated, flipped and faded as `opts` says,
+    /// alpha-blended and clipped. See [`crate::sprite`] for exactly which pixels are drawn; with the
+    /// default options this is the same as `blit` at the nearest whole pixel (halves round down). Options that cannot be
+    /// drawn (a scale outside 1/1024..1024, anything not finite, an empty area) draw nothing.
+    pub fn blit_ex(&mut self, src: &Surface, x: f32, y: f32, opts: &crate::sprite::BlitOptions) {
+        let Some(plan) = crate::sprite::Plan::new(src.w, src.h, x, y, opts, self.clip_i64()) else { return };
+        let (sw, dw) = (src.w as usize, self.w as usize);
+        let fade = plan.alpha as u32;
+        for s in plan.spans() {
+            let (mut u, mut v) = (s.u, s.v);
+            let row = s.y as usize * dw;
+            for x in s.x0..s.x1 {
+                let (tx, ty) = plan.texel(u, v);
+                u += plan.a;
+                v += plan.c;
+                let si = (ty as usize * sw + tx as usize) * 4;
+                let sp = &src.px[si..si + 4];
+                let sa = if fade == 255 { sp[3] } else { div255(sp[3] as u32 * fade) as u8 };
+                let di = (row + x as usize) * 4;
+                match sa {
+                    0 => {}
+                    255 => self.px[di..di + 4].copy_from_slice(sp),
+                    _ => {
+                        let dp = &self.px[di..di + 4];
+                        let out = blend(Color::new(sp[0], sp[1], sp[2], sa), Color::new(dp[0], dp[1], dp[2], dp[3]));
+                        self.px[di..di + 4].copy_from_slice(&[out.r, out.g, out.b, out.a]);
                     }
                 }
             }

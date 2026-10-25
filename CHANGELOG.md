@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.23.0 (in progress)
+
+- **Sprites and transforms**, piece 1: the software renderer, from Rust. `Surface::blit_ex` draws an image, or part of
+  it (`area`), scaled, rotated (degrees, clockwise on screen) and flipped about a pivot, with an opacity, using
+  nearest-neighbour sampling. Which pixels are drawn is defined once in integers (`sprite` module: a pixel is drawn
+  when its centre maps inside the image; the mapping back is 48.16 fixed point, rounded once; sines and cosines from
+  an in-house series, exact at quarter turns), so the GPU renderer can match it pixel for pixel and the results are the
+  same on every platform. The default options give exactly a plain blit at the nearest whole pixel. `Surface` has a
+  **clip rectangle** (`set_clip`, `clip`) that limits every drawing call, including `fill`, blits and text. Tested
+  against per-pixel models (quarter turns, flips, whole-number scales, areas and opacity are exact; whole-pixel moves
+  shift the result exactly; the clip never moves a pixel), with property tests on any input and a golden image.
+
 ## 0.22.0
 
 - **Gamepads** (`gamepad`), piece 1: the core, from Rust. `Gamepads` gives game-style polling (`button_down`, `axis`,

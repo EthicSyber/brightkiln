@@ -28,6 +28,7 @@ pub use ffi_gamepad::*;
 mod ffi_timers;
 pub mod gamepad;
 pub mod present;
+pub mod sprite;
 mod surface;
 mod text;
 pub mod timers;
@@ -46,6 +47,7 @@ mod display;
 pub use display::*;
 
 pub use keys::{KeyInfo, KEYS};
+pub use sprite::BlitOptions;
 pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
 pub use text::Font;
 pub use timers::{Timers, BK_MAX_TIMERS};
