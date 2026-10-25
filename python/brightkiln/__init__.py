@@ -52,6 +52,10 @@ _sig = {
     "bk_draw_circle_outline": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_draw_polygon": (c_int32, [_P, POINTER(c_int32), c_size_t, c_uint32]),
     "bk_blit": (c_int32, [_P, _P, c_int32, c_int32]),
+    "bk_surface_blit_ex": (c_int32, [_P, _P, c_float, c_float, c_void_p]),
+    "bk_surface_set_clip": (c_int32, [_P, c_int32, c_int32, c_int32, c_int32]),
+    "bk_surface_reset_clip": (c_int32, [_P]),
+    "bk_surface_clip": (c_int32, [_P] + [POINTER(c_int32)] * 4),
     "bk_font_load": (_P, [c_char_p, c_size_t]),
     "bk_font_free": (None, [_P]),
     "bk_font_draw": (c_int32, [_P, _P, c_char_p, c_size_t, c_int32, c_int32, c_float, c_uint32]),
@@ -155,6 +159,95 @@ def _pt(p, name="point"):
     return _i(x, name), _i(y, name)
 
 
+class _CBlitOptions(ctypes.Structure):
+    """Mirrors BkBlitOptions in brightkiln.h."""
+
+    _fields_ = [
+        ("area_x", c_int32),
+        ("area_y", c_int32),
+        ("area_w", c_int32),
+        ("area_h", c_int32),
+        ("pivot_x", c_float),
+        ("pivot_y", c_float),
+        ("scale_x", c_float),
+        ("scale_y", c_float),
+        ("angle", c_float),
+        ("flags", c_uint32),
+        ("alpha", c_uint8),
+    ]
+
+
+_BLIT_FLIP_X, _BLIT_FLIP_Y, _BLIT_AREA = 1, 2, 4
+
+
+def _f(v, name):
+    """A finite number, as a float."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise TypeError(f"{name} must be a number, got {type(v).__name__}")
+    v = float(v)
+    if v != v or v in (float("inf"), float("-inf")):
+        raise ValueError(f"{name} must be finite")
+    return v
+
+
+def _pair(v, name, conv):
+    try:
+        a, b = v
+    except (TypeError, ValueError):
+        raise TypeError(f"{name} must be a pair") from None
+    return conv(a, name), conv(b, name)
+
+
+def _rect4(r, name="rect"):
+    try:
+        x, y, w, h = r
+    except (TypeError, ValueError):
+        raise TypeError(f"{name} must be an (x, y, width, height) sequence") from None
+    return _i(x, name), _i(y, name), _i(w, name), _i(h, name)
+
+
+def _blit_args(src_size, dest, area, scale, angle, flip, pivot, alpha):
+    """Validate blit's keywords; returns (x, y, options) for bk_*_blit_ex."""
+    x, y = _pair(dest, "dest", _f)
+    o = _CBlitOptions(scale_x=1.0, scale_y=1.0, alpha=255)
+    if area is not None:
+        o.area_x, o.area_y, o.area_w, o.area_h = _rect4(area, "area")
+        o.flags |= _BLIT_AREA
+    if scale is not None:
+        sx, sy = (_f(scale, "scale"),) * 2 if isinstance(scale, (int, float)) else _pair(scale, "scale", _f)
+        if sx <= 0 or sy <= 0:
+            raise ValueError("scale must be positive (use flip= to mirror)")
+        o.scale_x, o.scale_y = sx, sy
+    if angle is not None:
+        o.angle = _f(angle, "angle")
+    if flip is not None:
+        fx, fy = _pair(flip, "flip", lambda v, n: v)
+        if not (isinstance(fx, bool) and isinstance(fy, bool)):
+            raise TypeError("flip must be a (flip_x, flip_y) pair of bools")
+        o.flags |= (_BLIT_FLIP_X if fx else 0) | (_BLIT_FLIP_Y if fy else 0)
+    if alpha is not None:
+        if isinstance(alpha, bool) or not isinstance(alpha, int) or not 0 <= alpha <= 255:
+            raise ValueError(f"alpha must be an int in 0..255, got {alpha!r}")
+        o.alpha = alpha
+    if isinstance(pivot, str):
+        if pivot != "center":
+            raise ValueError("pivot must be an (x, y) pair or 'center'")
+        w, h = src_size
+        if area is not None:  # the shown part is the area cut to the image
+            w = max(0, min(o.area_x + max(o.area_w, 0), w) - max(o.area_x, 0))
+            h = max(0, min(o.area_y + max(o.area_h, 0), h) - max(o.area_y, 0))
+        o.pivot_x, o.pivot_y = w / 2, h / 2
+    elif pivot is not None:
+        o.pivot_x, o.pivot_y = _pair(pivot, "pivot", _f)
+    return x, y, o
+
+
+def _clip_out(fn, handle):
+    x, y, w, h = c_int32(), c_int32(), c_int32(), c_int32()
+    _check(fn(handle, ctypes.byref(x), ctypes.byref(y), ctypes.byref(w), ctypes.byref(h)))
+    return (x.value, y.value, w.value, h.value)
+
+
 class Surface:
     """A block of RGBA8 pixels. `Surface((w, h))` allocates; use `image.load` for files."""
 
@@ -227,17 +320,39 @@ class Surface:
         return self.get_size()[1]
 
     def fill(self, color):
-        """Set every pixel to `color`, replacing what was there (alpha included)."""
+        """Set every pixel (inside the clip, if any) to `color`, replacing what was there (alpha included)."""
         _check(_L.bk_surface_fill(self._handle, _rgba(color)))
 
-    def blit(self, src, dest=(0, 0)):
-        """Draw `src` (a Surface) onto this one with its top-left corner at `dest`, blending its alpha over what is there. Anything outside is clipped. A surface cannot be blitted onto itself; use `copy()` first."""
+    def blit(self, src, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None):
+        """Draw `src` (a Surface) onto this one with its top-left corner at `dest`, blending its alpha over what is there. Anything outside the surface or its clip is left out. A surface cannot be blitted onto itself; use `copy()` first.
+
+        With any of the keywords, `dest` may be fractional and the image is transformed (nearest-pixel
+        sampling, the same pixels on a GPU `Canvas`): `area` (x, y, width, height) draws only that part of it;
+        `pivot` is the point of the drawn part, in its pixels, placed at `dest` and turned about (default its top-left
+        corner; `'center'` for the middle); `scale` is a number or an (x, y) pair (scales outside 1/1024..1024 draw
+        nothing); `angle` turns it that many degrees clockwise; `flip` is a (flip_x, flip_y) pair of bools; `alpha`
+        (0..255) fades it."""
         if not isinstance(src, Surface):
             raise TypeError("src must be a Surface")
         if src._handle == self._handle:
             raise ValueError("cannot blit a surface onto itself; use copy() first")
-        x, y = _pt(dest, "dest")
-        _check(_L.bk_blit(self._handle, src._handle, x, y))
+        if area is None and scale is None and angle is None and flip is None and pivot is None and alpha is None:
+            x, y = _pt(dest, "dest")
+            _check(_L.bk_blit(self._handle, src._handle, x, y))
+            return
+        x, y, o = _blit_args(src.get_size(), dest, area, scale, angle, flip, pivot, alpha)
+        _check(_L.bk_surface_blit_ex(self._handle, src._handle, x, y, ctypes.byref(o)))
+
+    def set_clip(self, rect=None):
+        """Limit all drawing on this surface (fill, draw.*, blits, text) to `rect` (x, y, width, height), cut to the surface; `None` removes the limit. Reading pixels is not limited."""
+        if rect is None:
+            _check(_L.bk_surface_reset_clip(self._handle))
+        else:
+            _check(_L.bk_surface_set_clip(self._handle, *_rect4(rect)))
+
+    def get_clip(self):
+        """The clip rectangle as (x, y, width, height): the whole surface when there is none."""
+        return _clip_out(_L.bk_surface_clip, self._handle)
 
     def copy(self):
         """A new Surface with the same size and pixels."""

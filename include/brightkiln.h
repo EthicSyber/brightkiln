@@ -797,6 +797,21 @@
  */
 #define BK_GAMEPAD_NAME_MAX 128
 
+/**
+ * `BkBlitOptions.flags`: mirror the image left to right.
+ */
+#define BK_BLIT_FLIP_X 1
+
+/**
+ * `BkBlitOptions.flags`: mirror the image top to bottom.
+ */
+#define BK_BLIT_FLIP_Y 2
+
+/**
+ * `BkBlitOptions.flags`: draw only the `area_*` rectangle of the image (cut to the image) instead of all of it.
+ */
+#define BK_BLIT_AREA 4
+
 #define BK_PAD_BUTTON_SOUTH 0
 
 #define BK_PAD_BUTTON_EAST 1
@@ -929,6 +944,21 @@
 #define BK_PAD_KIND_PLAYSTATION 2
 
 #define BK_PAD_KIND_NINTENDO 3
+
+/**
+ * The smallest scale that draws (1/1024, exactly); smaller scales, or ones that are not finite, draw nothing.
+ */
+#define BK_MIN_SCALE 0.0009765625
+
+/**
+ * The largest scale that draws (1024); larger scales draw nothing.
+ */
+#define BK_MAX_SCALE 1024.0
+
+/**
+ * Positions and pivots must lie closer to the origin than this (2^31); anything further draws nothing.
+ */
+#define BK_MAX_COORD 2147483648.0
 
 /**
  * Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
@@ -1403,6 +1433,43 @@ typedef struct {
   uint32_t raw_axes;
   uint32_t raw_hats;
 } BkGamepadInfo;
+
+/**
+ * How `bk_surface_blit_ex` and `bk_gpu_canvas_blit_ex` draw an image. Start from `bk_blit_options_init`
+ * (or pass `NULL` for the defaults: the whole image, unchanged, top-left corner at the position).
+ */
+typedef struct {
+  /**
+   * The part of the image to draw, used when `flags` has `BK_BLIT_AREA`.
+   */
+  int32_t area_x;
+  int32_t area_y;
+  int32_t area_w;
+  int32_t area_h;
+  /**
+   * The point of the drawn part, in its pixels, that lands on the position and that scaling and
+   * rotation turn about (0, 0 is its top-left corner).
+   */
+  float pivot_x;
+  float pivot_y;
+  /**
+   * Scale (1 is the image's own size). Outside `BK_MIN_SCALE..BK_MAX_SCALE`, or not finite, nothing is drawn.
+   */
+  float scale_x;
+  float scale_y;
+  /**
+   * Rotation in degrees, clockwise on screen.
+   */
+  float angle;
+  /**
+   * `BK_BLIT_FLIP_X`, `BK_BLIT_FLIP_Y`, `BK_BLIT_AREA`; any other bit is `BK_ERR_INVALID`.
+   */
+  uint32_t flags;
+  /**
+   * Opacity multiplied into the image's own alpha (255 leaves it unchanged, 0 draws nothing).
+   */
+  uint8_t alpha;
+} BkBlitOptions;
 
 #if defined(BK_WINDOW)
 /**
@@ -2799,6 +2866,43 @@ int32_t bk_gamepads_remove_virtual(BkGamepads *g,
 size_t bk_gamepads_live_handles(void);
 
 /**
+ * Fill `*out` with the default options: the whole image, scale 1, no rotation or flip, alpha 255.
+ */
+int32_t bk_blit_options_init(BkBlitOptions *out);
+
+/**
+ * Draw `src` (or part of it) onto `dst` with its pivot at (`x`, `y`), scaled, rotated, flipped and faded as
+ * `opts` says (`NULL` for none), alpha-blended and clipped. With default options and whole-number positions
+ * this is exactly `bk_blit`. Options that cannot be drawn (see `BkBlitOptions`, `BK_MAX_COORD`) draw nothing
+ * and still return `BK_OK`. `BK_ERR_INVALID` if `dst` and `src` are the same surface.
+ */
+int32_t bk_surface_blit_ex(BkSurface *dst,
+                           const BkSurface *src,
+                           float x,
+                           float y,
+                           const BkBlitOptions *opts);
+
+/**
+ * Limit all drawing on `s` (including `bk_surface_fill` and blits) to the rectangle, cut to the surface. Reading
+ * pixels is not limited. A rectangle with no width or height stops all drawing.
+ */
+int32_t bk_surface_set_clip(BkSurface *s,
+                            int32_t x,
+                            int32_t y,
+                            int32_t w,
+                            int32_t h);
+
+/**
+ * Remove the clip rectangle of `s`, so the whole surface can be drawn on again.
+ */
+int32_t bk_surface_reset_clip(BkSurface *s);
+
+/**
+ * Write the clip rectangle of `s` (the whole surface when there is none) to the non-null outputs.
+ */
+int32_t bk_surface_clip(const BkSurface *s, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
+
+/**
  * Make a timer scheduler. With `manual` nonzero its clock only moves when you call `bk_timers_advance` (for
  * tests and simulations); with 0 it follows real time. Free it with `bk_timers_free`.
  */
@@ -2997,6 +3101,45 @@ uint32_t bk_gpu_image_height(const BkGpuImage *i);
  * Draw an image onto a canvas. They must belong to the same context (`BK_ERR_INVALID` otherwise).
  */
 int32_t bk_gpu_blit(BkGpuCanvas *c, const BkGpuImage *img, int32_t x, int32_t y);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Draw `img` (or part of it) onto the canvas with its pivot at (`x`, `y`), scaled, rotated, flipped and faded as
+ * `opts` says (`NULL` for none): the same pixels as `bk_surface_blit_ex`. They must belong to the same context
+ * (`BK_ERR_INVALID` otherwise).
+ */
+int32_t bk_gpu_canvas_blit_ex(BkGpuCanvas *c,
+                              const BkGpuImage *img,
+                              float x,
+                              float y,
+                              const BkBlitOptions *opts);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Limit all drawing on the canvas (including `bk_gpu_canvas_clear` and blits) to the rectangle, cut to the
+ * canvas, like `bk_surface_set_clip`.
+ */
+int32_t bk_gpu_canvas_set_clip(BkGpuCanvas *c,
+                               int32_t x,
+                               int32_t y,
+                               int32_t w,
+                               int32_t h);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Remove the canvas's clip rectangle.
+ */
+int32_t bk_gpu_canvas_reset_clip(BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Write the canvas's clip rectangle (the whole canvas when there is none) to the non-null outputs.
+ */
+int32_t bk_gpu_canvas_clip(const BkGpuCanvas *c, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))

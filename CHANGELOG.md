@@ -20,6 +20,15 @@
   fractional positions, extreme scales, a 3000-texel-wide image) match software exactly, translucent and faded ones
   within the usual rounding, default options equal a plain blit, every drawing call honours the clip, and random
   scenes mixing transforms, clips, fills and clears match exactly.
+- Sprites and transforms, piece 3: **C and Python**. C: `BkBlitOptions` (area, pivot, scale, angle, flags
+  `BK_BLIT_FLIP_X` / `BK_BLIT_FLIP_Y` / `BK_BLIT_AREA`, alpha; `bk_blit_options_init` fills the defaults, `NULL` means
+  them), `bk_surface_blit_ex`, `bk_gpu_canvas_blit_ex`, and clip functions for both (`bk_surface_set_clip`,
+  `bk_surface_reset_clip`, `bk_surface_clip`, and the `bk_gpu_canvas_` versions); the scale and position limits are
+  public as `BK_MIN_SCALE`, `BK_MAX_SCALE`, `BK_MAX_COORD`. Unknown flag bits are `BK_ERR_INVALID`; options that cannot
+  be drawn draw nothing. Python: `Surface.blit` and `gpu.Canvas.blit` take `area`, `scale`, `angle`, `flip`, `pivot`
+  (a point or `"center"`) and `alpha` (without them, `blit` behaves exactly as before), and both have `set_clip` and
+  `get_clip`. Tested in the C smoke tests (including GPU vs software, pixel for pixel), the C ABI property tests, and
+  Python tests (including random opaque transforms matching between `Surface` and `Canvas`).
 
 ## 0.22.0
 

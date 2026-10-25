@@ -40,12 +40,36 @@ pixels; asking for more raises `MemoryError`. Negative or non-integer sizes rais
 
 ### Surface.fill(color)
 
-Set every pixel to `color`, replacing what was there (alpha included).
+Set every pixel (inside the clip, if there is one) to `color`, replacing what was there (alpha included).
 
-### Surface.blit(src, dest=(0, 0))
+### Surface.blit(src, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None)
 
-Draw the surface `src` with its top-left corner at `dest`, blending its alpha. Clipped at the edges. `src`
-must be a `Surface` (`TypeError` otherwise) and cannot be the surface itself (`ValueError`; use `copy()`).
+Draw the surface `src` with its top-left corner at `dest`, blending its alpha. Clipped at the edges and to the
+clip rectangle. `src` must be a `Surface` (`TypeError` otherwise) and cannot be the surface itself
+(`ValueError`; use `copy()`).
+
+With any of the keywords the image is transformed, and `dest` may be fractional (without them it is cut to
+whole pixels, as before):
+
+- `area`: `(x, y, width, height)`, draw only that part of `src` (cut to it).
+- `pivot`: the point of the drawn part, in its pixels, that is placed at `dest` and that scaling and rotation
+  turn about. Default `(0, 0)`, the top-left corner; `"center"` for the middle.
+- `scale`: a number or an `(x, y)` pair; must be positive (`ValueError`). Scales outside 1/1024 to 1024 draw nothing.
+- `angle`: degrees, clockwise on screen.
+- `flip`: `(flip_x, flip_y)`, a pair of bools: mirror the image in place.
+- `alpha`: 0 to 255, multiplied into the image's own alpha.
+
+Sampling is nearest-pixel, and a GPU `Canvas` draws exactly the same pixels (within 2 per channel when the
+image is translucent or faded).
+
+### Surface.set_clip(rect=None)
+
+Limit all drawing on the surface (`fill`, `draw`, `blit`, text) to `rect`, `(x, y, width, height)`, cut to
+the surface; `None` removes the limit. Reading pixels is not limited.
+
+### Surface.get_clip()
+
+The clip rectangle as `(x, y, width, height)`: the whole surface when there is none.
 
 ### Surface.copy()
 
@@ -488,16 +512,24 @@ function, `Font.draw`, `clear`, `blit`, and can be read back with `read()`.
 
 ### Canvas.clear(color)
 
-Fill the whole canvas, discarding anything drawn before.
+Fill the whole canvas, discarding anything drawn before. With a clip rectangle, only the clip is filled.
 
 ### Canvas.fill(color)
 
 The same as `clear`.
 
-### Canvas.blit(image, dest=(0, 0))
+### Canvas.blit(image, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None)
 
 Draw a `gpu.Image` with its top-left corner at `dest`. Needs an `Image` (`TypeError` for a `Surface`) from the
-same context.
+same context. The keywords work as for `Surface.blit` and give the same pixels.
+
+### Canvas.set_clip(rect=None)
+
+Limit all drawing on the canvas to `rect`, as `Surface.set_clip` does.
+
+### Canvas.get_clip()
+
+The clip rectangle as `(x, y, width, height)`: the whole canvas when there is none.
 
 ### Canvas.flush()
 

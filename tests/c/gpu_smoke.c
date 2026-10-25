@@ -20,6 +20,50 @@ int main(void) {
   /* A null handle and a self-evidently bad size must fail cleanly, never crash. */
   if (bk_gpu_fill_rect(NULL, 0, 0, 1, 1, 0) != BK_ERR_NULL) return 5;
   if (bk_gpu_canvas_new(ctx, 0, 5) != NULL) return 6;
+  /* A transformed blit under a clip draws the same pixels as on a software surface. */
+  {
+    BkGpuCanvas *cv2 = bk_gpu_canvas_new(ctx, 32, 32);
+    BkSurface *spr = bk_surface_new(5, 3), *soft = bk_surface_new(32, 32);
+    if (!cv2 || !spr || !soft) return 20;
+    for (uint32_t i = 0; i < 15; i++) bk_surface_set_pixel(spr, (int32_t)(i % 5), (int32_t)(i / 5), 0x00a050ffu + i * 0x11100000u);
+    BkGpuImage *img = bk_gpu_image_new(ctx, spr);
+    if (!img) return 21;
+    BkBlitOptions o;
+    bk_blit_options_init(&o);
+    o.angle = 33.0f; o.scale_x = 3.0f; o.scale_y = 2.5f; o.pivot_x = 2.5f; o.pivot_y = 1.5f; o.flags = BK_BLIT_FLIP_Y;
+    if (bk_gpu_canvas_clear(cv2, 0x102030ffu) || bk_surface_fill(soft, 0x102030ffu)) return 22;
+    int32_t cx = 0, cy = 0, cw = 0, ch = 0;
+    if (bk_gpu_canvas_set_clip(cv2, 4, 6, 20, 30) || bk_gpu_canvas_clip(cv2, &cx, &cy, &cw, &ch)) return 23;
+    if (cx != 4 || cy != 6 || cw != 20 || ch != 26) return 24;
+    bk_surface_set_clip(soft, 4, 6, 20, 30);
+    if (bk_gpu_canvas_clear(cv2, 0x000000ffu) || bk_surface_fill(soft, 0x000000ffu)) return 25;
+    if (bk_gpu_canvas_blit_ex(cv2, img, 15.25f, 16.5f, &o) || bk_surface_blit_ex(soft, spr, 15.25f, 16.5f, &o)) return 26;
+    if (bk_gpu_canvas_reset_clip(cv2) || bk_gpu_canvas_clip(cv2, NULL, NULL, &cw, &ch) || cw != 32 || ch != 32) return 27;
+    o.flags = 0x100;
+    if (bk_gpu_canvas_blit_ex(cv2, img, 0.0f, 0.0f, &o) != BK_ERR_INVALID) return 28;
+    if (bk_gpu_canvas_blit_ex(NULL, img, 0.0f, 0.0f, NULL) != BK_ERR_NULL || bk_gpu_canvas_set_clip(NULL, 0, 0, 1, 1) != BK_ERR_NULL) return 29;
+    if (bk_gpu_canvas_reset_clip(NULL) != BK_ERR_NULL || bk_gpu_canvas_clip(NULL, &cx, 0, 0, 0) != BK_ERR_NULL) return 30;
+    BkSurface *got = bk_gpu_canvas_read(cv2);
+    if (!got) return 31;
+    int differ = 0, sprite = 0;
+    for (int32_t y = 0; y < 32; y++)
+      for (int32_t x = 0; x < 32; x++) {
+        uint32_t g = 0, w = 0;
+        bk_surface_get_pixel(got, x, y, &g);
+        bk_surface_get_pixel(soft, x, y, &w);
+        differ += g != w;
+        sprite += w != 0x000000ffu && w != 0x102030ffu;
+      }
+    bk_surface_free(got);
+    bk_gpu_image_free(img);
+    bk_gpu_canvas_free(cv2);
+    bk_surface_free(spr);
+    bk_surface_free(soft);
+    if (differ || sprite < 40) {
+      printf("transformed blit: %d pixels differ from software (%d sprite pixels)\n", differ, sprite);
+      return 32;
+    }
+  }
   BkSurface *s = bk_gpu_canvas_read(cv);
   if (!s) return 7;
   uint32_t center = 0, corner = 0;

@@ -8,6 +8,7 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+use crate::ffi_sprite::{blit_options, write_rect, CBlitOptions};
 use crate::gpu::{Canvas, GpuContext, GpuError, GpuImage};
 use crate::{
     copy_out, guard, set_last_error, Color, Rect, Surface, BK_ERR_GPU, BK_ERR_INVALID, BK_ERR_NULL, BK_MAX_POLY_POINTS,
@@ -270,6 +271,64 @@ pub unsafe extern "C" fn bk_gpu_blit(c: *mut Canvas, img: *const GpuImage, x: i3
         c.blit(img, x, y);
         BK_OK
     })
+}
+
+/// Draw `img` (or part of it) onto the canvas with its pivot at (`x`, `y`), scaled, rotated, flipped and faded as
+/// `opts` says (`NULL` for none): the same pixels as `bk_surface_blit_ex`. They must belong to the same context
+/// (`BK_ERR_INVALID` otherwise).
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_blit_ex(
+    c: *mut Canvas,
+    img: *const GpuImage,
+    x: f32,
+    y: f32,
+    opts: *const CBlitOptions,
+) -> i32 {
+    let c = canvas!(c);
+    let Some(img) = img.as_ref() else { return BK_ERR_NULL };
+    if !Arc::ptr_eq(img.context(), c.context()) {
+        set_last_error("the image and the canvas belong to different GPU contexts");
+        return BK_ERR_INVALID;
+    }
+    let o = match blit_options(opts) {
+        Ok(o) => o,
+        Err(e) => return e,
+    };
+    guard(|| {
+        c.blit_ex(img, x, y, &o);
+        BK_OK
+    })
+}
+
+/// Limit all drawing on the canvas (including `bk_gpu_canvas_clear` and blits) to the rectangle, cut to the
+/// canvas, like `bk_surface_set_clip`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_set_clip(c: *mut Canvas, x: i32, y: i32, w: i32, h: i32) -> i32 {
+    let c = canvas!(c);
+    c.set_clip(Some(Rect { x, y, w, h }));
+    BK_OK
+}
+
+/// Remove the canvas's clip rectangle.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_reset_clip(c: *mut Canvas) -> i32 {
+    let c = canvas!(c);
+    c.set_clip(None);
+    BK_OK
+}
+
+/// Write the canvas's clip rectangle (the whole canvas when there is none) to the non-null outputs.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_clip(
+    c: *const Canvas,
+    x: *mut i32,
+    y: *mut i32,
+    w: *mut i32,
+    h: *mut i32,
+) -> i32 {
+    let Some(c) = c.as_ref() else { return BK_ERR_NULL };
+    write_rect(c.clip(), x, y, w, h);
+    BK_OK
 }
 
 // ------------------------------------------------------------------- windows

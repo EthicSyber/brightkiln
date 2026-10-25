@@ -45,6 +45,57 @@ int main(void){
   if (nk < 190 || !found_space || !found_a) return 9;
   if (bk_key_info(nk, 0, 0, 0, 0, 0) != BK_ERR_INVALID) return 10;
   printf("key table ok: %zu keys\n", nk);
+  /* transformed blits and the clip rectangle */
+  {
+    BkSurface *spr = bk_surface_new(4, 2), *dst = bk_surface_new(8, 8);
+    if (!spr || !dst) return 30;
+    bk_draw_rect(spr, 0, 0, 2, 2, 0xff0000ffu); /* left half red, right half green */
+    bk_draw_rect(spr, 2, 0, 2, 2, 0x00ff00ffu);
+    BkBlitOptions o;
+    if (bk_blit_options_init(&o) || o.scale_x != 1.0f || o.scale_y != 1.0f || o.alpha != 255 || o.flags) return 31;
+    if (BK_MAX_SCALE != 1024.0f || BK_MIN_SCALE * 1024.0f != 1.0f || BK_MAX_COORD != 2147483648.0f) return 32;
+    uint32_t a = 0, b = 0, c = 0;
+    o.flags = BK_BLIT_FLIP_X; /* mirrored: green on the left */
+    if (bk_surface_blit_ex(dst, spr, 0.0f, 0.0f, &o)) return 33;
+    bk_surface_get_pixel(dst, 0, 0, &a); bk_surface_get_pixel(dst, 3, 1, &b);
+    if (a != 0x00ff00ffu || b != 0xff0000ffu) return 34;
+    bk_surface_fill(dst, 0);
+    bk_blit_options_init(&o);
+    o.angle = 90.0f; /* a quarter turn clockwise about the top-left corner, placed at (4, 0): x 2..3, y 0..3 */
+    if (bk_surface_blit_ex(dst, spr, 4.0f, 0.0f, &o)) return 35;
+    bk_surface_get_pixel(dst, 3, 0, &a); bk_surface_get_pixel(dst, 2, 3, &b); bk_surface_get_pixel(dst, 1, 0, &c);
+    if (a != 0xff0000ffu || b != 0x00ff00ffu || c != 0) return 36;
+    bk_surface_fill(dst, 0);
+    bk_blit_options_init(&o);
+    o.flags = BK_BLIT_AREA; o.area_x = 2; o.area_y = 0; o.area_w = 2; o.area_h = 2; o.scale_x = 2.0f; o.alpha = 128;
+    if (bk_surface_blit_ex(dst, spr, 0.0f, 0.0f, &o)) return 37; /* the green half, twice as wide, half faded */
+    bk_surface_get_pixel(dst, 3, 1, &a); bk_surface_get_pixel(dst, 4, 0, &b);
+    if (a != 0x00800080u || b != 0) return 38;
+    /* the clip rectangle limits fills and blits, not reads */
+    int32_t cx = -1, cy = -1, cw = -1, ch = -1;
+    if (bk_surface_set_clip(dst, 1, 1, 2, 100) || bk_surface_clip(dst, &cx, &cy, &cw, &ch)) return 39;
+    if (cx != 1 || cy != 1 || cw != 2 || ch != 7 || bk_surface_clip(dst, NULL, NULL, &cw, NULL) || cw != 2) return 40;
+    bk_surface_fill(dst, 0x0000ffffu);
+    if (bk_surface_blit_ex(dst, spr, 0.0f, 0.0f, NULL)) return 41;
+    bk_surface_get_pixel(dst, 0, 0, &a); bk_surface_get_pixel(dst, 1, 1, &b); bk_surface_get_pixel(dst, 2, 2, &c);
+    if (a != 0x00800080u || b != 0xff0000ffu || c != 0x0000ffffu) return 42;
+    if (bk_surface_reset_clip(dst) || bk_surface_clip(dst, &cx, &cy, &cw, &ch) || cx || cy || cw != 8 || ch != 8) return 43;
+    /* bad calls fail cleanly; options that cannot be drawn draw nothing */
+    o.flags = 0x80;
+    if (bk_surface_blit_ex(dst, spr, 0.0f, 0.0f, &o) != BK_ERR_INVALID) return 44;
+    if (bk_surface_blit_ex(dst, dst, 0.0f, 0.0f, NULL) != BK_ERR_INVALID) return 45;
+    if (bk_surface_blit_ex(NULL, spr, 0.0f, 0.0f, NULL) != BK_ERR_NULL || bk_surface_set_clip(NULL, 0, 0, 1, 1) != BK_ERR_NULL) return 46;
+    if (bk_surface_reset_clip(NULL) != BK_ERR_NULL || bk_surface_clip(NULL, &cx, 0, 0, 0) != BK_ERR_NULL || bk_blit_options_init(NULL) != BK_ERR_NULL) return 47;
+    bk_blit_options_init(&o);
+    o.scale_y = 0.0f;
+    bk_surface_fill(dst, 0);
+    if (bk_surface_blit_ex(dst, spr, 0.0f, 0.0f, &o)) return 48;
+    bk_surface_get_pixel(dst, 0, 0, &a);
+    if (a != 0) return 49;
+    bk_surface_free(spr);
+    bk_surface_free(dst);
+    printf("transformed blits and clip ok\n");
+  }
   printf("C ABI ok: center=%08x roundtrip=%08x png=%zu bytes\n", px, px2, n);
   return px == 0xff0000ffu && px2 == px ? 0 : 6;
 }

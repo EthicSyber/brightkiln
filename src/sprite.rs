@@ -28,11 +28,12 @@ use crate::surface::Rect;
 /// Fraction bits of the fixed-point texel coordinates.
 pub(crate) const FRAC: u32 = 16;
 const ONE: f64 = (1u64 << FRAC) as f64;
-/// Scales outside `MIN_SCALE..=MAX_SCALE` (1/1024 to 1024, or not finite) draw nothing.
-pub(crate) const MIN_SCALE: f32 = 1.0 / 1024.0;
-pub(crate) const MAX_SCALE: f32 = 1024.0;
-/// Positions and pivots must lie within this distance of the origin (2^31; anything further draws nothing).
-pub(crate) const MAX_COORD: f32 = 2_147_483_648.0; // 2^31
+/// The smallest scale that draws (1/1024, exactly); smaller scales, or ones that are not finite, draw nothing.
+pub const BK_MIN_SCALE: f32 = 0.000_976_562_5;
+/// The largest scale that draws (1024); larger scales draw nothing.
+pub const BK_MAX_SCALE: f32 = 1024.0;
+/// Positions and pivots must lie closer to the origin than this (2^31); anything further draws nothing.
+pub const BK_MAX_COORD: f32 = 2_147_483_648.0;
 
 /// How [`crate::Surface::blit_ex`] draws an image. `Default` draws the whole image unchanged with its
 /// top-left corner at the position, exactly like a plain blit.
@@ -158,8 +159,8 @@ impl Plan {
         if area.2 <= 0 || area.3 <= 0 {
             return None;
         }
-        let ok_coord = |v: f32| v.is_finite() && v.abs() < MAX_COORD;
-        let ok_scale = |v: f32| v.is_finite() && (MIN_SCALE..=MAX_SCALE).contains(&v);
+        let ok_coord = |v: f32| v.is_finite() && v.abs() < BK_MAX_COORD;
+        let ok_scale = |v: f32| v.is_finite() && (BK_MIN_SCALE..=BK_MAX_SCALE).contains(&v);
         if !(ok_coord(x) && ok_coord(y) && ok_coord(o.pivot.0) && ok_coord(o.pivot.1)) {
             return None;
         }

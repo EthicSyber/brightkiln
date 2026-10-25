@@ -38,11 +38,14 @@ from . import (
     _EVENT_CB,
     _FRAME_CB,
     _L,
+    _blit_args,
     _check,
+    _clip_out,
     _convert,
     _i,
     _last_error,
     _pt,
+    _rect4,
     _rgba,
     _run_loop,
     _size,
@@ -73,6 +76,10 @@ _sig = {
     "bk_gpu_image_width": (c_uint32, [_P]),
     "bk_gpu_image_height": (c_uint32, [_P]),
     "bk_gpu_blit": (c_int32, [_P, _P, c_int32, c_int32]),
+    "bk_gpu_canvas_blit_ex": (c_int32, [_P, _P, ctypes.c_float, ctypes.c_float, c_void_p]),
+    "bk_gpu_canvas_set_clip": (c_int32, [_P, c_int32, c_int32, c_int32, c_int32]),
+    "bk_gpu_canvas_reset_clip": (c_int32, [_P]),
+    "bk_gpu_canvas_clip": (c_int32, [_P] + [POINTER(c_int32)] * 4),
     "bk_gpu_window_open": (_P, [c_uint32, c_uint32, c_char_p]),
     "bk_gpu_window_close": (None, [_P]),
     "bk_gpu_window_canvas": (_P, [_P]),
@@ -238,17 +245,39 @@ class Canvas:
         return self.get_size()[1]
 
     def clear(self, color):
-        """Fill the whole canvas, discarding anything drawn before."""
+        """Fill the whole canvas (or only its clip, if it has one) with `color`, replacing what was there."""
         _check(_L.bk_gpu_canvas_clear(self._handle, _rgba(color)))
 
     fill = clear
 
-    def blit(self, image, dest=(0, 0)):
-        """Draw a gpu.Image with its top-left corner at `dest`, blending its alpha. The image must come from the same context as the canvas (BrightkilnError otherwise)."""
+    def blit(self, image, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None):
+        """Draw a gpu.Image with its top-left corner at `dest`, blending its alpha. The image must come from the same context as the canvas (BrightkilnError otherwise).
+
+        With any of the keywords, `dest` may be fractional and the image is transformed (nearest-pixel
+        sampling, the same pixels on a GPU `Canvas`): `area` (x, y, width, height) draws only that part of it;
+        `pivot` is the point of the drawn part, in its pixels, placed at `dest` and turned about (default its top-left
+        corner; `'center'` for the middle); `scale` is a number or an (x, y) pair (scales outside 1/1024..1024 draw
+        nothing); `angle` turns it that many degrees clockwise; `flip` is a (flip_x, flip_y) pair of bools; `alpha`
+        (0..255) fades it."""
         if not isinstance(image, Image):
             raise TypeError("blit needs a gpu.Image; make one with context.image(surface) or window.image(surface)")
-        x, y = _pt(dest, "dest")
-        _check(_L.bk_gpu_blit(self._handle, image._handle, x, y))
+        if area is None and scale is None and angle is None and flip is None and pivot is None and alpha is None:
+            x, y = _pt(dest, "dest")
+            _check(_L.bk_gpu_blit(self._handle, image._handle, x, y))
+            return
+        x, y, o = _blit_args(image.get_size(), dest, area, scale, angle, flip, pivot, alpha)
+        _check(_L.bk_gpu_canvas_blit_ex(self._handle, image._handle, x, y, ctypes.byref(o)))
+
+    def set_clip(self, rect=None):
+        """Limit all drawing on this canvas (clear, draw.*, blits, text) to `rect` (x, y, width, height), cut to the canvas; `None` removes the limit. Reading back is not limited."""
+        if rect is None:
+            _check(_L.bk_gpu_canvas_reset_clip(self._handle))
+        else:
+            _check(_L.bk_gpu_canvas_set_clip(self._handle, *_rect4(rect)))
+
+    def get_clip(self):
+        """The clip rectangle as (x, y, width, height): the whole canvas when there is none."""
+        return _clip_out(_L.bk_gpu_canvas_clip, self._handle)
 
     def flush(self):
         """Send queued drawing to the GPU (read() and Window.flip() do this for you)."""

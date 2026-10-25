@@ -234,6 +234,51 @@ int main(void) {
 - **Handles** follow the audio rules: checked numbers, never reused (a freed or wrong-kind handle is `BK_ERR_HANDLE`),
   usable from any thread (each call locks the handle). `bk_gamepads_live_handles` counts the live ones.
 
+## Sprites and clipping
+
+`bk_surface_blit_ex` draws an image, or part of it, scaled, rotated (degrees, clockwise on screen), flipped and
+faded about a pivot; `bk_gpu_canvas_blit_ex` takes the same `BkBlitOptions` and draws the same pixels on a GPU
+canvas. Start from `bk_blit_options_init` (or pass `NULL` for the defaults, which give a plain blit), then set what
+you need: `area_*` with the `BK_BLIT_AREA` flag, `pivot_x`/`pivot_y` (in the drawn part's pixels; the point placed
+at the position), `scale_x`/`scale_y`, `angle`, `BK_BLIT_FLIP_X`/`BK_BLIT_FLIP_Y`, `alpha`. Scales outside
+`BK_MIN_SCALE`..`BK_MAX_SCALE` and positions or pivots beyond `BK_MAX_COORD` draw nothing; unknown flag bits are
+`BK_ERR_INVALID`.
+
+A clip rectangle limits all drawing, fills and clears included: `bk_surface_set_clip`, `bk_surface_reset_clip`,
+`bk_surface_clip`, and `bk_gpu_canvas_set_clip`, `bk_gpu_canvas_reset_clip`, `bk_gpu_canvas_clip`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkSurface *sprite = bk_surface_new(8, 4), *screen = bk_surface_new(64, 64);
+  if (!sprite || !screen) return 1;
+  bk_surface_fill(sprite, 0xf0aa3cffu);
+
+  BkBlitOptions o;
+  bk_blit_options_init(&o);
+  o.pivot_x = 4.0f;                                     /* turn about the centre */
+  o.pivot_y = 2.0f;
+  o.scale_x = o.scale_y = 3.0f;
+  o.angle = 90.0f;                                      /* a quarter turn clockwise */
+  o.flags = BK_BLIT_FLIP_X;
+
+  bk_surface_set_clip(screen, 0, 0, 64, 32);            /* only the top half can be drawn on */
+  if (bk_surface_blit_ex(screen, sprite, 32.0f, 32.0f, &o) != BK_OK) return 2;
+  bk_surface_reset_clip(screen);
+
+  uint32_t above = 0, below = 0;
+  bk_surface_get_pixel(screen, 32, 25, &above);        /* inside the turned sprite, inside the clip */
+  bk_surface_get_pixel(screen, 32, 40, &below);        /* inside the turned sprite, outside the clip */
+  printf("%08x %08x\n", above, below);                  /* f0aa3cff 00000000 */
+  bk_surface_free(sprite);
+  bk_surface_free(screen);
+  return above == 0xf0aa3cffu && below == 0 ? 0 : 3;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:

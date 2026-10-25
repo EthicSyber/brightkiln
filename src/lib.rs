@@ -25,6 +25,8 @@ mod ffi_audio;
 pub use ffi_audio::*;
 mod ffi_gamepad;
 pub use ffi_gamepad::*;
+mod ffi_sprite;
+pub use ffi_sprite::*;
 mod ffi_timers;
 pub mod gamepad;
 pub mod present;
@@ -47,7 +49,7 @@ mod display;
 pub use display::*;
 
 pub use keys::{KeyInfo, KEYS};
-pub use sprite::BlitOptions;
+pub use sprite::{BlitOptions, BK_MAX_COORD, BK_MAX_SCALE, BK_MIN_SCALE};
 pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
 pub use text::Font;
 pub use timers::{Timers, BK_MAX_TIMERS};

@@ -1,4 +1,6 @@
 //! Abuse the C ABI directly: null handles, bad lengths, absurd sizes, random call sequences.
+// Newer clippy suggests `as_chunks`, which older toolchains lack (see lib.rs).
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 use brightkiln::*;
 use proptest::prelude::*;
 use std::ptr::{null, null_mut};
@@ -108,6 +110,8 @@ enum Op {
     Poly(Vec<(i32, i32)>, u32),
     Pixel(i32, i32, u32),
     BlitOther(i32, i32),
+    BlitEx(f32, f32, CBlitOptions),
+    Clip(Option<(i32, i32, i32, i32)>),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -125,7 +129,36 @@ fn op() -> impl Strategy<Value = Op> {
         (proptest::collection::vec((any::<i32>(), any::<i32>()), 0..10), c).prop_map(|(p, c)| Op::Poly(p, c)),
         (any::<i32>(), any::<i32>(), c).prop_map(|(x, y, c)| Op::Pixel(x, y, c)),
         (any::<i32>(), any::<i32>()).prop_map(|(x, y)| Op::BlitOther(x, y)),
+        (coord(), coord(), blit_options()).prop_map(|(x, y, o)| Op::BlitEx(x, y, o)),
+        proptest::option::of((any::<i32>(), any::<i32>(), any::<i32>(), any::<i32>())).prop_map(Op::Clip),
     ]
+}
+
+/// Mostly sensible numbers, sometimes anything at all (huge, infinite, NaN).
+fn coord() -> impl Strategy<Value = f32> {
+    prop_oneof![3 => -40.0f32..40.0, 1 => any::<f32>()]
+}
+
+fn blit_options() -> impl Strategy<Value = CBlitOptions> {
+    let scale = prop_oneof![3 => 0.05f32..6.0, 1 => any::<f32>()];
+    (
+        (any::<i32>(), any::<i32>(), -2i32..12, -2i32..12),
+        (coord(), coord(), scale.clone(), scale),
+        (coord(), 0u32..8, any::<u8>()),
+    )
+        .prop_map(|((ax, ay, aw, ah), (px, py, sx, sy), (angle, flags, alpha))| CBlitOptions {
+            area_x: ax % 10,
+            area_y: ay % 10,
+            area_w: aw,
+            area_h: ah,
+            pivot_x: px,
+            pivot_y: py,
+            scale_x: sx,
+            scale_y: sy,
+            angle: angle * 10.0,
+            flags,
+            alpha,
+        })
 }
 
 proptest! {
@@ -148,9 +181,15 @@ proptest! {
                     }
                     Op::Pixel(x, y, c) => bk_surface_set_pixel(s, *x, *y, *c),
                     Op::BlitOther(x, y) => bk_blit(s, other, *x, *y),
+                    Op::BlitEx(x, y, o) => bk_surface_blit_ex(s, other, *x, *y, o),
+                    Op::Clip(Some((x, y, w, h))) => bk_surface_set_clip(s, *x, *y, *w, *h),
+                    Op::Clip(None) => bk_surface_reset_clip(s),
                 };
                 prop_assert_eq!(code, BK_OK);
                 prop_assert_eq!((bk_surface_width(s), bk_surface_height(s)), (33, 21));
+                let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+                prop_assert_eq!(bk_surface_clip(s, &mut x, &mut y, &mut w, &mut h), BK_OK);
+                prop_assert!(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x + w <= 33 && y + h <= 21);
             }
             bk_surface_free(s);
             bk_surface_free(other);
@@ -163,4 +202,58 @@ fn native_version_matches_cargo_version() {
     let v = bk_version();
     let native = format!("{}.{}.{}", v >> 16, (v >> 8) & 0xff, v & 0xff);
     assert_eq!(native, env!("CARGO_PKG_VERSION"), "bk_version() is out of sync with Cargo.toml");
+}
+
+#[test]
+fn blit_ex_options_reach_the_core_field_by_field() {
+    // Every field set to something distinctive: a swapped or dropped field changes the picture.
+    let mut src = Surface::new(7, 5);
+    for i in 0..35u32 {
+        src.set((i % 7) as i32, (i / 7) as i32, Color::from_u32(0x1020_30ff ^ i.wrapping_mul(0x0915_2a00)));
+    }
+    let c = CBlitOptions {
+        area_x: 1,
+        area_y: 1,
+        area_w: 5,
+        area_h: 3,
+        pivot_x: 1.5,
+        pivot_y: 0.5,
+        scale_x: 2.5,
+        scale_y: 1.75,
+        angle: -20.0,
+        flags: BK_BLIT_AREA | BK_BLIT_FLIP_X,
+        alpha: 200,
+    };
+    let rust = BlitOptions {
+        area: Some(Rect { x: 1, y: 1, w: 5, h: 3 }),
+        pivot: (1.5, 0.5),
+        scale: (2.5, 1.75),
+        angle: -20.0,
+        flip_x: true,
+        flip_y: false,
+        alpha: 200,
+    };
+    let mut want = Surface::new(24, 24);
+    want.blit_ex(&src, 11.3, 9.8, &rust);
+    unsafe {
+        let mut def = CBlitOptions { flags: 9, ..c };
+        assert_eq!(bk_blit_options_init(&mut def), BK_OK);
+        assert_eq!(def, CBlitOptions::default());
+        let (d, s) = (bk_surface_new(24, 24), Box::into_raw(Box::new(src)));
+        assert_eq!(bk_surface_blit_ex(d, s, 11.3, 9.8, &c), BK_OK);
+        assert_eq!(&*d, &want);
+        assert!(want.as_bytes().chunks_exact(4).filter(|p| p[3] != 0).count() > 30);
+        assert_eq!(bk_surface_blit_ex(d, s, 0.0, 0.0, &CBlitOptions { flags: 8, ..c }), BK_ERR_INVALID);
+        assert_eq!(bk_surface_blit_ex(d, d, 0.0, 0.0, null()), BK_ERR_INVALID);
+        assert_eq!(bk_surface_blit_ex(null_mut(), s, 0.0, 0.0, null()), BK_ERR_NULL);
+        assert_eq!(bk_surface_blit_ex(d, null(), 0.0, 0.0, null()), BK_ERR_NULL);
+        // A null options pointer is the defaults: a plain blit.
+        let (e, f) = (bk_surface_new(24, 24), bk_surface_new(24, 24));
+        assert_eq!(bk_surface_blit_ex(e, s, 3.0, 4.0, null()), BK_OK);
+        assert_eq!(bk_blit(f, s, 3, 4), BK_OK);
+        assert_eq!(&*e, &*f);
+        for p in [d, e, f, s] {
+            bk_surface_free(p);
+        }
+    }
 }
