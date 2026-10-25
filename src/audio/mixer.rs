@@ -1025,7 +1025,7 @@ impl Mixer {
     // ---- streams
 
     /// Makes a stream ready to play on a mixer that renders at `sample_rate`: checks the options, fills the stream's
-    /// ring and (for [`StreamReading::Thread`]) starts its reader. This is the slow part, and it needs no mixer, so it
+    /// ring and (for [`StreamReading::Thread`](super::stream::StreamReading::Thread)) starts its reader. This is the slow part, and it needs no mixer, so it
     /// can be done while another thread is playing; hand the result to [`Mixer::add_prepared_stream`].
     pub fn prepare_stream(
         sample_rate: u32,

@@ -24,6 +24,7 @@ mod ffi_audio;
 #[cfg(feature = "audio")]
 pub use ffi_audio::*;
 mod ffi_timers;
+pub mod gamepad;
 pub mod present;
 mod surface;
 mod text;

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.22.0 (in progress)
+
+- **Gamepads** (`gamepad`), piece 1: the core, from Rust. `Gamepads` gives game-style polling (`button_down`, `axis`,
+  `pads`, `info`) plus events (`update` then `poll_event`: added, removed, button down/up, axis), independent of any
+  window; the polling answers change as events are delivered. Pads use a standard layout (buttons named by position,
+  sticks -1..1 with y down, triggers 0..1) built from each device's raw buttons, axes and hats by a `Mapping`; the raw
+  controls stay readable. Radial stick and trigger deadzones (0.15 and 0.05 by default, per pad), ids never reused,
+  player slots, a press and release between two updates both reported, axis events coalesced per update, held controls
+  released before a pad's removal, a bounded queue that keeps the state right when it overflows, and rumble. Virtual
+  pads (`add_virtual`) are fed by the program, for tests, replays and bots. No operating-system backend yet: macOS
+  (IOKit HID) comes next.
+- Fixed a broken rustdoc link in `audio::mixer`.
+
 ## 0.21.0
 
 - **Streaming** (`audio::stream`): play a file as it is read, so memory use does not grow with its length.

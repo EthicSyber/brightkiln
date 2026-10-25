@@ -789,6 +789,139 @@
 #define BK_STREAM_CLOSED 2
 #endif
 
+#define BK_PAD_BUTTON_SOUTH 0
+
+#define BK_PAD_BUTTON_EAST 1
+
+#define BK_PAD_BUTTON_WEST 2
+
+#define BK_PAD_BUTTON_NORTH 3
+
+/**
+ * View / Select / Share / Minus.
+ */
+#define BK_PAD_BUTTON_BACK 4
+
+/**
+ * The Xbox, PS or Home button.
+ */
+#define BK_PAD_BUTTON_GUIDE 5
+
+/**
+ * Menu / Start / Options / Plus.
+ */
+#define BK_PAD_BUTTON_START 6
+
+#define BK_PAD_BUTTON_LEFTSTICK 7
+
+#define BK_PAD_BUTTON_RIGHTSTICK 8
+
+#define BK_PAD_BUTTON_LEFTSHOULDER 9
+
+#define BK_PAD_BUTTON_RIGHTSHOULDER 10
+
+#define BK_PAD_BUTTON_DPAD_UP 11
+
+#define BK_PAD_BUTTON_DPAD_DOWN 12
+
+#define BK_PAD_BUTTON_DPAD_LEFT 13
+
+#define BK_PAD_BUTTON_DPAD_RIGHT 14
+
+/**
+ * The Xbox Series Share button, the PlayStation microphone button, the Switch Capture button.
+ */
+#define BK_PAD_BUTTON_MISC1 15
+
+#define BK_PAD_BUTTON_PADDLE1 16
+
+#define BK_PAD_BUTTON_PADDLE2 17
+
+#define BK_PAD_BUTTON_PADDLE3 18
+
+#define BK_PAD_BUTTON_PADDLE4 19
+
+#define BK_PAD_BUTTON_TOUCHPAD 20
+
+#define BK_PAD_BUTTON_COUNT 21
+
+#define BK_PAD_AXIS_LEFTX 0
+
+#define BK_PAD_AXIS_LEFTY 1
+
+#define BK_PAD_AXIS_RIGHTX 2
+
+#define BK_PAD_AXIS_RIGHTY 3
+
+#define BK_PAD_AXIS_TRIGGERLEFT 4
+
+#define BK_PAD_AXIS_TRIGGERRIGHT 5
+
+#define BK_PAD_AXIS_COUNT 6
+
+/**
+ * `pad` = the new pad's id, `control` = its slot.
+ */
+#define BK_PAD_EV_ADDED 1
+
+/**
+ * `pad` = the id of the pad that went away.
+ */
+#define BK_PAD_EV_REMOVED 2
+
+/**
+ * `control` = the button (`BK_PAD_BUTTON_*`).
+ */
+#define BK_PAD_EV_BUTTONDOWN 3
+
+#define BK_PAD_EV_BUTTONUP 4
+
+/**
+ * `control` = the axis (`BK_PAD_AXIS_*`), `value` = its new value (after the deadzone).
+ */
+#define BK_PAD_EV_AXIS 5
+
+/**
+ * The most pads connected at once; further devices are ignored until one goes away.
+ */
+#define BK_MAX_PADS 16
+
+/**
+ * The most events waiting at once.
+ */
+#define BK_PAD_QUEUE_CAP 1024
+
+/**
+ * The most raw buttons, axes and hats a device can have (each); more are ignored.
+ */
+#define BK_PAD_MAX_RAW 64
+
+#define BK_PAD_DEFAULT_STICK_DEADZONE 0.15
+
+#define BK_PAD_DEFAULT_TRIGGER_DEADZONE 0.05
+
+/**
+ * Hat directions, as bits.
+ */
+#define BK_PAD_HAT_UP 1
+
+#define BK_PAD_HAT_RIGHT 2
+
+#define BK_PAD_HAT_DOWN 4
+
+#define BK_PAD_HAT_LEFT 8
+
+/**
+ * The kind of controller, for showing the right button labels.
+ */
+#define BK_PAD_KIND_UNKNOWN 0
+
+#define BK_PAD_KIND_XBOX 1
+
+#define BK_PAD_KIND_PLAYSTATION 2
+
+#define BK_PAD_KIND_NINTENDO 3
+
 /**
  * Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
  */
