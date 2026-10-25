@@ -578,6 +578,8 @@ fn is_event_node(name: &str) -> bool {
 
 impl Evdev {
     /// Watch `/dev/input`. Always succeeds: pads may appear later.
+    // Only the Linux build calls it; elsewhere this file is compiled for its tests, which use `watching`
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn start() -> Option<Self> {
         Some(Self::watching("/dev/input"))
     }
