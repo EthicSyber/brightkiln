@@ -13,6 +13,17 @@
   auto-repeats are ignored; binding and setting changes take effect at once without making edges. `vector` reads two
   axes as a direction no longer than 1. Tested against a plain model on random sequences of input, updates and
   binding changes, and end to end with virtual pads.
+- Input actions, piece 2: **rebinding**, from Rust. Bindings text (`actions::text`): one line per action, such as
+  `axis move_x (deadzone 0.2) = keys a d, pad left_x, pads dpad_left dpad_right`, with `#` comments and `;`
+  separators as in the pad mapping text; keys go by their constant names (`space`, `lshift`, `kp0`), pad controls by
+  the gamepad module's names (`left_y-` for half an axis), mouse buttons as `left`...`forward`. `Actions::save` writes
+  every action in id order (settings only where not default) and `Actions::load` gives each listed action exactly the
+  kind, settings and bindings listed, adding the ones that are missing and leaving unlisted ones alone; a text with an
+  error (named by line) changes nothing, and saving what was loaded gives the same text. `Binding` displays and parses
+  in the same form. `Actions::conflicts` lists the actions already reading an input (a key of a pair, an overlapping
+  half of an axis). `Actions::listen` hears the next fresh key, mouse button, pad button or axis push past
+  `BK_ACTION_LISTEN_PUSH` (inputs already held do not count), returned once by `take_listened` (or `cancel_listen`);
+  the input heard fires nothing and is held back until let go, so binding it at once makes no edge either.
 
 ## 0.23.0
 

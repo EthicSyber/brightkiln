@@ -321,3 +321,78 @@ fn window_and_pad_events_together() {
     pump(&mut g, &mut a);
     assert_eq!(a.value(mv), -1.0);
 }
+
+// ---- rebinding ----
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// Any text either loads or changes nothing, and what loads saves back to text that loads the same.
+    #[test]
+    fn any_text_loads_or_changes_nothing(text in "(button|axis|key|keys|pad|pads|mouse|space|a|d|south|left_x[+-]?|none|left|\\(deadzone 0\\.[0-9]\\)|\\(threshold 1\\)|[ =,;#\\n]|x){0,40}") {
+        let mut a = Actions::new();
+        a.load("button x = key a\naxis y = pad left_x").unwrap();
+        let before = a.save();
+        match a.load(&text) {
+            Ok(()) => {
+                let saved = a.save();
+                let mut b = Actions::new();
+                b.load(&saved).unwrap();
+                prop_assert_eq!(b.save(), saved);
+            }
+            Err(e) => {
+                prop_assert!(e.starts_with("bindings text, line "), "{}", e);
+                prop_assert_eq!(a.save(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rebinding_screen_with_virtual_pads() {
+    let mut g = Gamepads::virtual_only();
+    let mut a = Actions::new();
+    a.load("button jump = key space, pad south\naxis steer = pad left_x").unwrap();
+    let (jump, steer) = (a.id("jump").unwrap(), a.id("steer").unwrap());
+    let p = g.add_virtual("pad", gamepad::BK_PAD_KIND_XBOX);
+    pump(&mut g, &mut a);
+
+    // rebind jump to the east button, moving it off any action that had it
+    a.listen();
+    g.virtual_button(p, gamepad::BK_PAD_BUTTON_EAST, true).unwrap();
+    pump(&mut g, &mut a);
+    let heard = a.take_listened().unwrap();
+    assert_eq!(heard, Binding::PadButton(gamepad::BK_PAD_BUTTON_EAST));
+    assert!(a.conflicts(heard).is_empty());
+    a.unbind(jump, Binding::PadButton(gamepad::BK_PAD_BUTTON_SOUTH));
+    a.bind(jump, heard).unwrap();
+    assert!(!a.pressed(jump), "the press that was heard does not jump");
+    g.virtual_button(p, gamepad::BK_PAD_BUTTON_EAST, false).unwrap();
+    pump(&mut g, &mut a);
+    assert!(!a.released(jump));
+    g.virtual_button(p, gamepad::BK_PAD_BUTTON_EAST, true).unwrap();
+    pump(&mut g, &mut a);
+    assert!(a.pressed(jump));
+
+    // rebind steer to the right stick, pushed left: widened to the whole axis
+    a.listen();
+    g.virtual_axis(p, gamepad::BK_PAD_AXIS_RIGHTX, -1.0).unwrap();
+    pump(&mut g, &mut a);
+    let heard = a.take_listened().unwrap();
+    assert_eq!(heard, Binding::PadAxis(gamepad::BK_PAD_AXIS_RIGHTX, Half::Negative));
+    a.clear_bindings(steer);
+    a.bind(steer, heard.whole()).unwrap();
+    assert_eq!(a.value(steer), 0.0);
+    g.virtual_axis(p, gamepad::BK_PAD_AXIS_RIGHTX, 0.0).unwrap();
+    pump(&mut g, &mut a);
+    g.virtual_axis(p, gamepad::BK_PAD_AXIS_RIGHTX, -1.0).unwrap();
+    pump(&mut g, &mut a);
+    assert_eq!(a.value(steer), -1.0);
+
+    // saved and loaded into a fresh set
+    let text = a.save();
+    assert_eq!(text, "button jump = key space, pad east\naxis steer = pad right_x\n");
+    let mut b = Actions::new();
+    b.load(&text).unwrap();
+    assert_eq!(b.save(), text);
+}

@@ -279,3 +279,318 @@ fn window_events() {
     a.update();
     assert_eq!(edges(&a, j), (false, false, true));
 }
+
+// ---- bindings text ----
+
+#[test]
+fn bindings_text_reads_the_proposed_shape() {
+    let mut a = Actions::new();
+    let text = "# controls\nbutton jump = key space, pad south, mouse left  # trailing\n\
+                axis move_x (deadzone 0.2) = keys a d, pad left_x, pads dpad_left dpad_right\n\n\
+                axis throttle = pad trigger_right; button menu (threshold 0.7, deadzone 0.1) = pad left_y-, key kp_enter\n\
+                button idle = none";
+    a.load(text).unwrap();
+    let id = |n| a.id(n).unwrap();
+    assert_eq!(
+        a.bindings(id("jump")),
+        &[Binding::Key(BK_K_SPACE), Binding::PadButton(BK_PAD_BUTTON_SOUTH), Binding::Mouse(1)]
+    );
+    assert_eq!(
+        a.bindings(id("move_x")),
+        &[
+            Binding::Keys(BK_K_A, BK_K_D),
+            Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Whole),
+            Binding::PadButtons(BK_PAD_BUTTON_DPAD_LEFT, BK_PAD_BUTTON_DPAD_RIGHT)
+        ]
+    );
+    assert_eq!((a.kind(id("move_x")), a.deadzone(id("move_x"))), (Some(ActionKind::Axis), Some(0.2)));
+    assert_eq!(a.bindings(id("throttle")), &[Binding::PadAxis(BK_PAD_AXIS_TRIGGERRIGHT, Half::Whole)]);
+    let m = id("menu");
+    assert_eq!((a.threshold(m), a.deadzone(m)), (Some(0.7), Some(0.1)));
+    assert_eq!(a.bindings(m), &[Binding::PadAxis(1, Half::Negative), Binding::Key(crate::keys::BK_K_KP_ENTER)]);
+    assert!(a.bindings(id("idle")).is_empty());
+    assert_eq!(
+        a.save(),
+        "button jump = key space, pad south, mouse left\n\
+         axis move_x (deadzone 0.2) = keys a d, pad left_x, pads dpad_left dpad_right\n\
+         axis throttle = pad trigger_right\n\
+         button menu (deadzone 0.1, threshold 0.7) = pad left_y-, key kp_enter\n\
+         button idle = none\n"
+    );
+}
+
+#[test]
+fn loading_replaces_listed_actions_and_keeps_the_rest() {
+    let mut a = Actions::new();
+    let j = a.add_button("jump").unwrap();
+    let f = a.add_button("fire").unwrap();
+    a.bind(j, Binding::Key(BK_K_A)).unwrap();
+    a.bind(f, Binding::Key(BK_K_D)).unwrap();
+    a.set_deadzone(j, 0.3).unwrap();
+    key(&mut a, BK_K_SPACE, true);
+    a.update();
+    a.load("button jump = key space\naxis new = keys left right").unwrap();
+    assert_eq!(a.bindings(j), &[Binding::Key(BK_K_SPACE)]);
+    assert_eq!(a.deadzone(j), Some(0.0), "unlisted settings go back to the defaults");
+    assert_eq!(a.bindings(f), &[Binding::Key(BK_K_D)], "fire is not listed");
+    assert_eq!(a.id("new"), Some(ActionId(2)));
+    a.update();
+    assert_eq!(edges(&a, j), (true, false, false), "loading makes no edge");
+    // a kind clash, or any error, changes nothing
+    let before = a.save();
+    assert!(a.load("button other = key a\naxis fire = keys a d").unwrap_err().contains("line 2: \"fire\" is a button"));
+    assert_eq!(a.save(), before);
+    assert_eq!(a.id("other"), None);
+}
+
+#[test]
+fn bindings_text_errors_name_the_line() {
+    let cases = [
+        ("jump = key a", "line 1: \"jump\" does not start"),
+        ("buttons jump = key a", "line 1: \"buttons jump\" does not start"),
+        ("button jump key a", "line 1: \"button jump key a\" is not"),
+        ("button = key a", "line 1: an action name must be"),
+        ("button ju mp = key a", "line 1: action name \"ju mp\""),
+        ("\nbutton jump = key spacebar", "line 2: \"spacebar\" is not a key name"),
+        ("button jump = key SPACE", "line 1: \"SPACE\" is not a key name"),
+        ("button jump = key", "line 1: \"key\" is not \"key NAME\""),
+        ("button jump = key a,", "line 1: \"\" is not a binding"),
+        ("button jump = mouse wheel", "line 1: \"wheel\" is not a mouse button"),
+        ("button jump = pad left_z", "line 1: \"left_z\" is not a standard pad button or axis"),
+        ("button jump = pad south+", "line 1: \"south+\" is not"),
+        ("button jump = joy 1", "line 1: \"joy 1\" is not a binding"),
+        ("button jump = keys a d", "line 1: \"jump\" is a button action"),
+        ("axis x = keys a a", "line 1: the two keys of a pair must differ"),
+        ("axis x = pads south left_x", "line 1: \"left_x\" is not a standard pad button"),
+        ("axis x (deadzone 1) = none", "line 1: \"1\" is not a deadzone"),
+        ("axis x (threshold 0) = none", "line 1: \"0\" is not a threshold"),
+        ("axis x (threshold nan) = none", "line 1: \"nan\" is not a threshold"),
+        ("axis x (deadzone 0.1, deadzone 0.2) = none", "line 1: \"deadzone 0.2\" is not a setting"),
+        ("axis x (speed 2) = none", "line 1: \"speed 2\" is not a setting"),
+        ("axis x (deadzone 0.1 = none", "has no closing"),
+        ("axis x = none; button x = none", "line 2: \"x\" is listed twice"),
+    ];
+    for (text, want) in cases {
+        let e = Actions::new().load(text).unwrap_err();
+        assert!(e.contains(want) && e.starts_with("bindings text, line"), "{text:?} gave {e:?}");
+    }
+    let many: Vec<String> = crate::keys::KEYS[..BK_ACTION_MAX_BINDINGS + 1]
+        .iter()
+        .map(|k| format!("key {}", key_name(k.code).unwrap()))
+        .collect();
+    let e = Actions::new().load(&format!("button b = {}", many.join(", "))).unwrap_err();
+    assert!(e.contains("at most"), "{e}");
+    // repeats count once
+    Actions::new().load("button b = key a, key a").unwrap();
+}
+
+#[test]
+fn every_input_has_a_name_that_reads_back() {
+    let mut all: Vec<Binding> = crate::keys::KEYS.iter().map(|k| Binding::Key(k.code)).collect();
+    all.extend((1..=BK_ACTION_MAX_MOUSE_BUTTON).map(Binding::Mouse));
+    all.extend((0..BK_PAD_BUTTON_COUNT).map(Binding::PadButton));
+    for ax in 0..BK_PAD_AXIS_COUNT {
+        all.extend([Half::Whole, Half::Positive, Half::Negative].map(|h| Binding::PadAxis(ax, h)));
+    }
+    all.push(Binding::Keys(BK_K_LEFT, BK_K_RIGHT));
+    all.push(Binding::PadButtons(BK_PAD_BUTTON_EAST, BK_PAD_BUTTON_SOUTH));
+    for b in all {
+        let text = b.to_string();
+        assert_eq!(text.parse::<Binding>(), Ok(b), "{text}");
+        assert!(!text.contains([',', ';', '#', '=']), "{text}");
+    }
+    assert_eq!(Binding::Key(9999).to_string(), "key #9999");
+    assert!("key #9999".parse::<Binding>().is_err());
+}
+
+#[test]
+fn saved_text_round_trips() {
+    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    let keys = crate::keys::KEYS;
+    for _ in 0..300 {
+        let mut a = Actions::new();
+        for i in 0..next(6) {
+            let axis = next(2) == 1;
+            let id = if axis { a.add_axis(&format!("a.{i}-x")) } else { a.add_button(&format!("b_{i}")) }.unwrap();
+            if next(2) == 1 {
+                a.set_deadzone(id, next(1000) as f32 / 1000.0 * 0.999).unwrap();
+            }
+            if next(2) == 1 {
+                a.set_threshold(id, (1 + next(1000)) as f32 / 1000.0).unwrap();
+            }
+            for _ in 0..next(8) {
+                let b = match next(6) {
+                    0 => Binding::Key(keys[next(keys.len() as u64) as usize].code),
+                    1 => Binding::Mouse(1 + next(5) as i32),
+                    2 => Binding::PadButton(next(BK_PAD_BUTTON_COUNT as u64) as i32),
+                    3 => Binding::PadAxis(
+                        next(BK_PAD_AXIS_COUNT as u64) as i32,
+                        [Half::Whole, Half::Positive, Half::Negative][next(3) as usize],
+                    ),
+                    4 => Binding::Keys(keys[next(10) as usize].code, keys[10 + next(10) as usize].code),
+                    _ => Binding::PadButtons(next(10) as i32, 10 + next(10) as i32),
+                };
+                let _ = a.bind(id, b);
+            }
+        }
+        let text = a.save();
+        let mut b = Actions::new();
+        b.load(&text).unwrap();
+        assert_eq!(b.save(), text);
+        for id in a.ids() {
+            assert_eq!(a.bindings(id), b.bindings(id));
+            assert_eq!((a.kind(id), a.deadzone(id), a.threshold(id)), (b.kind(id), b.deadzone(id), b.threshold(id)));
+        }
+        // loading into the actions it came from changes nothing
+        a.load(&text).unwrap();
+        assert_eq!(a.save(), text);
+    }
+}
+
+// ---- conflicts ----
+
+#[test]
+fn conflicts_find_shared_inputs() {
+    let mut a = Actions::new();
+    a.load("button jump = key space, pad south\naxis move = keys a d, pad left_x\nbutton up = pad left_y-\nbutton right = pad left_x+")
+        .unwrap();
+    let id = |n| a.id(n).unwrap();
+    assert_eq!(a.conflicts(Binding::Key(BK_K_SPACE)), vec![id("jump")]);
+    assert_eq!(a.conflicts(Binding::Key(BK_K_D)), vec![id("move")], "half of a pair");
+    assert_eq!(a.conflicts(Binding::Keys(BK_K_SPACE, BK_K_A)), vec![id("jump"), id("move")]);
+    assert_eq!(a.conflicts(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Negative)), vec![id("move")]);
+    assert_eq!(a.conflicts(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Positive)), vec![id("move"), id("right")]);
+    assert_eq!(a.conflicts(Binding::PadAxis(1, Half::Positive)), vec![], "the other half");
+    assert_eq!(a.conflicts(Binding::PadAxis(1, Half::Whole)), vec![id("up")]);
+    assert_eq!(a.conflicts(Binding::Mouse(1)), vec![]);
+}
+
+// ---- listen ----
+
+#[test]
+fn listen_hears_a_fresh_key_and_swallows_it() {
+    let mut a = Actions::new();
+    let j = a.add_button("jump").unwrap();
+    a.bind(j, Binding::Key(BK_K_A)).unwrap();
+    key(&mut a, BK_K_D, true); // held before listening
+    a.listen();
+    assert!(a.listening());
+    key(&mut a, BK_K_D, true); // a repeat of a held key is not fresh
+    assert!(a.listening());
+    key(&mut a, BK_K_A, true);
+    assert!(!a.listening());
+    a.update();
+    assert_eq!(edges(&a, j), (false, false, false), "the key heard fires nothing");
+    assert_eq!(a.take_listened(), Some(Binding::Key(BK_K_A)));
+    assert_eq!(a.take_listened(), None);
+    key(&mut a, BK_K_SPACE, true); // not listening any more: nothing heard
+    assert_eq!(a.take_listened(), None);
+    // bind what was heard while it is still held: still no edge, and none when let go
+    a.bind(j, Binding::Key(BK_K_SPACE)).unwrap();
+    key(&mut a, BK_K_A, false);
+    a.update();
+    assert_eq!(edges(&a, j), (true, false, false), "space is held; a is let go without a release");
+    key(&mut a, BK_K_SPACE, false);
+    a.update();
+    assert_eq!(edges(&a, j), (false, false, true));
+    // the key held from before can be heard once pressed again
+    key(&mut a, BK_K_D, false);
+    a.listen();
+    key(&mut a, BK_K_D, true);
+    assert_eq!(a.take_listened(), Some(Binding::Key(BK_K_D)));
+    // after that, the key works normally
+    key(&mut a, BK_K_D, false);
+    a.bind(j, Binding::Key(BK_K_D)).unwrap();
+    key(&mut a, BK_K_D, true);
+    a.update();
+    assert_eq!(edges(&a, j), (true, true, false));
+}
+
+#[test]
+fn listen_hears_mouse_and_pad_buttons_and_can_be_cancelled() {
+    let mut a = Actions::new();
+    a.listen();
+    a.handle(RawInput::Mouse { button: 6, down: true }); // not bindable: goes through
+    assert!(a.listening());
+    a.handle(RawInput::Mouse { button: 3, down: true });
+    assert_eq!(a.take_listened(), Some(Binding::Mouse(3)));
+
+    a.handle(RawInput::PadButton { pad: 1, button: BK_PAD_BUTTON_SOUTH, down: true });
+    a.listen();
+    a.handle(RawInput::PadButton { pad: 1, button: BK_PAD_BUTTON_SOUTH, down: true }); // held on that pad
+    assert!(a.listening());
+    a.handle(RawInput::PadButton { pad: 2, button: BK_PAD_BUTTON_SOUTH, down: true }); // fresh on another
+    assert_eq!(a.take_listened(), Some(Binding::PadButton(BK_PAD_BUTTON_SOUTH)));
+
+    a.listen();
+    a.cancel_listen();
+    assert!(!a.listening());
+    key(&mut a, BK_K_A, true);
+    assert_eq!(a.take_listened(), None);
+    // listening again forgets an untaken result
+    a.listen();
+    key(&mut a, BK_K_D, true);
+    a.listen();
+    assert_eq!(a.take_listened(), None);
+}
+
+#[test]
+fn listen_hears_axis_pushes() {
+    let mut a = Actions::new();
+    let s = a.add_axis("steer").unwrap();
+    a.bind(s, Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Whole)).unwrap();
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, 0.4);
+    a.update();
+    a.listen();
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, 0.45); // not far enough
+    assert!(a.listening());
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, -0.8);
+    assert_eq!(a.take_listened(), Some(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Negative)));
+    assert_eq!(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Negative).whole(), Binding::PadAxis(0, Half::Whole));
+    a.update();
+    assert_eq!(a.value(s), 0.0, "the axis heard reads as at rest");
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, -1.0);
+    a.update();
+    assert_eq!(a.value(s), 0.0, "until let go");
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, -0.2);
+    a.update();
+    assert_eq!(a.value(s), -0.2);
+
+    // pushed past the mark one way already: only a push the other way is fresh
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, 0.9);
+    a.listen();
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, 1.0);
+    assert!(a.listening());
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, -0.9);
+    assert_eq!(a.take_listened(), Some(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Negative)));
+
+    // a trigger is heard whole; removing the pad lets go of it
+    a.listen();
+    axis(&mut a, 3, BK_PAD_AXIS_TRIGGERRIGHT, 0.7);
+    assert_eq!(a.take_listened(), Some(Binding::PadAxis(BK_PAD_AXIS_TRIGGERRIGHT, Half::Whole)));
+    a.handle(RawInput::PadRemoved { pad: 3 });
+    let t = a.add_axis("gas").unwrap();
+    a.bind(t, Binding::PadAxis(BK_PAD_AXIS_TRIGGERRIGHT, Half::Whole)).unwrap();
+    axis(&mut a, 3, BK_PAD_AXIS_TRIGGERRIGHT, 0.7);
+    a.update();
+    assert_eq!(a.value(t), 0.7);
+}
+
+#[test]
+fn focus_loss_lets_go_of_a_held_back_key() {
+    let mut a = Actions::new();
+    let j = a.add_button("jump").unwrap();
+    a.bind(j, Binding::Key(BK_K_A)).unwrap();
+    a.listen();
+    key(&mut a, BK_K_A, true);
+    a.handle(RawInput::FocusLost); // the release will not arrive
+    key(&mut a, BK_K_A, true);
+    a.update();
+    assert_eq!(edges(&a, j), (true, true, false));
+}

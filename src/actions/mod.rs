@@ -24,13 +24,20 @@
 //! pushing it furthest. Losing the window focus releases the keys and mouse buttons (their release events will not
 //! arrive); a pad that goes away releases its controls. Auto-repeated key presses are ignored. Changing bindings,
 //! the deadzone or the threshold takes effect at once but makes no pressed or released edge.
+//!
+//! For a controls screen: [`Actions::save`] and [`Actions::load`] write and read the bindings as text (the format is
+//! in [`text`]), [`Actions::conflicts`] finds the actions already using an input, and [`Actions::listen`] waits for
+//! the player to press whatever they want to bind.
 
 #[cfg(test)]
 mod tests;
+pub mod text;
+
+pub use text::{key_name, MOUSE_NAMES};
 
 use crate::gamepad::{
-    Half, PadEvent, BK_PAD_AXIS_COUNT, BK_PAD_BUTTON_COUNT, BK_PAD_EV_ADDED, BK_PAD_EV_AXIS, BK_PAD_EV_BUTTONDOWN,
-    BK_PAD_EV_BUTTONUP, BK_PAD_EV_REMOVED,
+    Half, PadEvent, BK_PAD_AXIS_COUNT, BK_PAD_AXIS_TRIGGERLEFT, BK_PAD_AXIS_TRIGGERRIGHT, BK_PAD_BUTTON_COUNT,
+    BK_PAD_EV_ADDED, BK_PAD_EV_AXIS, BK_PAD_EV_BUTTONDOWN, BK_PAD_EV_BUTTONUP, BK_PAD_EV_REMOVED,
 };
 use crate::keys::KEYS;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -43,6 +50,8 @@ pub const BK_ACTION_MAX_NAME: usize = 64;
 pub const BK_ACTION_MAX_BINDINGS: usize = 32;
 /// The highest mouse button a binding can name (1 left, 2 middle, 3 right, 4 back, 5 forward).
 pub const BK_ACTION_MAX_MOUSE_BUTTON: i32 = 5;
+/// How far a pad axis must be pushed for [`Actions::listen`] to hear it.
+pub const BK_ACTION_LISTEN_PUSH: f32 = 0.5;
 
 /// Names an action. Ids are handed out in order (0, 1, 2...) and stay valid for the life of the [`Actions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -127,6 +136,35 @@ impl Binding {
     pub fn is_pair(&self) -> bool {
         matches!(self, Binding::Keys(..) | Binding::PadButtons(..))
     }
+
+    /// The same binding with a half of a pad axis widened to the whole axis (anything else is unchanged). What
+    /// [`Actions::listen`] hears from a stick is the half it was pushed along; an axis action usually wants the whole.
+    pub fn whole(self) -> Binding {
+        match self {
+            Binding::PadAxis(a, _) => Binding::PadAxis(a, Half::Whole),
+            b => b,
+        }
+    }
+
+    /// The single inputs the binding reads (one, or two for a pair).
+    fn inputs(&self) -> [Option<Binding>; 2] {
+        match *self {
+            Binding::Keys(n, p) => [Some(Binding::Key(n)), Some(Binding::Key(p))],
+            Binding::PadButtons(n, p) => [Some(Binding::PadButton(n)), Some(Binding::PadButton(p))],
+            b => [Some(b), None],
+        }
+    }
+
+    /// Do the two bindings read any input in common (a key, a mouse or pad button, or the same part of a pad axis)?
+    pub fn overlaps(&self, other: &Binding) -> bool {
+        let same = |x: &Binding, y: &Binding| match (*x, *y) {
+            (Binding::PadAxis(a, h), Binding::PadAxis(b, g)) => {
+                a == b && (h == g || h == Half::Whole || g == Half::Whole)
+            }
+            _ => x == y,
+        };
+        self.inputs().iter().flatten().any(|x| other.inputs().iter().flatten().any(|y| same(x, y)))
+    }
 }
 
 /// One change of input, in a form that does not depend on where it came from.
@@ -186,6 +224,17 @@ struct Action {
     value: f32,
 }
 
+/// Listening for the next input, and the inputs heard that are held back until let go.
+#[derive(Default)]
+struct Listen {
+    on: bool,
+    heard: Option<Binding>,
+    keys: HashSet<i32>,
+    mouse: u32,
+    pad_buttons: HashSet<(u32, i32)>,
+    pad_axes: HashSet<(u32, i32)>,
+}
+
 /// A set of named actions and the input state behind them.
 #[derive(Default)]
 pub struct Actions {
@@ -194,6 +243,7 @@ pub struct Actions {
     keys: HashSet<i32>,
     mouse: u32,
     pads: BTreeMap<u32, PadState>,
+    listen: Listen,
 }
 
 fn name_ok(name: &str) -> Result<(), String> {
@@ -366,6 +416,7 @@ impl Actions {
 
     /// Take one change of input into account.
     pub fn handle(&mut self, input: RawInput) {
+        let Some(input) = self.screen(input) else { return };
         if self.apply(input) {
             for i in 0..self.actions.len() {
                 let (value, down) = self.evaluate(&self.actions[i]);
@@ -473,6 +524,89 @@ impl Actions {
         }
     }
 
+    /// Listening and held-back inputs: what of `input` goes on to the actions.
+    fn screen(&mut self, input: RawInput) -> Option<RawInput> {
+        let l = &mut self.listen;
+        match input {
+            RawInput::Key { key, down } => {
+                if l.keys.contains(&key) {
+                    if !down {
+                        l.keys.remove(&key);
+                    }
+                    return None;
+                }
+                if down && l.on && !self.keys.contains(&key) && key_ok(key).is_ok() {
+                    l.keys.insert(key);
+                    l.hear(Binding::Key(key));
+                    return None;
+                }
+            }
+            RawInput::Mouse { button, down } if (1..=32).contains(&button) => {
+                let bit = 1u32 << (button - 1);
+                if l.mouse & bit != 0 {
+                    if !down {
+                        l.mouse &= !bit;
+                    }
+                    return None;
+                }
+                if down && l.on && self.mouse & bit == 0 && button <= BK_ACTION_MAX_MOUSE_BUTTON {
+                    l.mouse |= bit;
+                    l.hear(Binding::Mouse(button));
+                    return None;
+                }
+            }
+            RawInput::PadButton { pad, button, down } if (0..BK_PAD_BUTTON_COUNT).contains(&button) => {
+                if l.pad_buttons.contains(&(pad, button)) {
+                    if !down {
+                        l.pad_buttons.remove(&(pad, button));
+                    }
+                    return None;
+                }
+                let held = self.pads.get(&pad).is_some_and(|p| p.buttons & (1 << button) != 0);
+                if down && l.on && !held {
+                    l.pad_buttons.insert((pad, button));
+                    l.hear(Binding::PadButton(button));
+                    return None;
+                }
+            }
+            RawInput::PadAxis { pad, axis, value } if (0..BK_PAD_AXIS_COUNT).contains(&axis) => {
+                let v = if value.is_nan() { 0.0 } else { value.clamp(-1.0, 1.0) };
+                if l.pad_axes.contains(&(pad, axis)) {
+                    if v.abs() < BK_ACTION_LISTEN_PUSH {
+                        l.pad_axes.remove(&(pad, axis));
+                        return Some(input);
+                    }
+                    return None;
+                }
+                let old = self.pads.get(&pad).map_or(0.0, |p| p.axes[axis as usize]);
+                // A fresh push: past the mark now, and not past it the same way before.
+                if l.on && v.abs() >= BK_ACTION_LISTEN_PUSH && old * v.signum() < BK_ACTION_LISTEN_PUSH {
+                    let half = if axis == BK_PAD_AXIS_TRIGGERLEFT || axis == BK_PAD_AXIS_TRIGGERRIGHT {
+                        Half::Whole
+                    } else if v > 0.0 {
+                        Half::Positive
+                    } else {
+                        Half::Negative
+                    };
+                    l.pad_axes.insert((pad, axis));
+                    l.hear(Binding::PadAxis(axis, half));
+                    // The axis counts as at rest until it is let go.
+                    return Some(RawInput::PadAxis { pad, axis, value: 0.0 });
+                }
+            }
+            RawInput::PadRemoved { pad } => {
+                l.pad_buttons.retain(|&(p, _)| p != pad);
+                l.pad_axes.retain(|&(p, _)| p != pad);
+            }
+            RawInput::FocusLost => {
+                l.keys.clear();
+                l.mouse = 0;
+            }
+            _ => {}
+        }
+        Some(input)
+    }
+
     fn key(&self, k: i32) -> f32 {
         if self.keys.contains(&k) {
             1.0
@@ -560,6 +694,48 @@ impl Actions {
         }
     }
 
+    // ---- rebinding ----
+
+    /// The actions with a binding that reads any input `b` reads (a key, a mouse or pad button, or the same part of a
+    /// pad axis; see [`Binding::overlaps`]), in id order. A controls screen can use this to warn about, or undo, a
+    /// clash before binding `b` somewhere else.
+    pub fn conflicts(&self, b: Binding) -> Vec<ActionId> {
+        self.ids().filter(|&id| self.bindings(id).iter().any(|x| x.overlaps(&b))).collect()
+    }
+
+    /// Start listening for the next fresh input, for a controls screen: a key or mouse button (1 to
+    /// [`BK_ACTION_MAX_MOUSE_BUTTON`]) going down, a pad button going down, or a pad axis pushed at least
+    /// [`BK_ACTION_LISTEN_PUSH`] either way from below that mark (on any pad). Anything already held when listening
+    /// starts does not count until it is let go and pressed again. The first such input is heard as soon as it is
+    /// handled (no need to wait for [`update`](Self::update)): [`take_listened`](Self::take_listened) then returns it
+    /// as a binding and listening stops. A stick is heard as the half it was pushed along (`PadAxis(axis, Positive)`
+    /// or `Negative`; [`Binding::whole`] widens it) and a trigger as the whole axis.
+    ///
+    /// The input heard does not reach the actions: it fires nothing, and counts as not held (a pad axis as at rest)
+    /// until it is let go (a key or button released, an axis back under the mark), so binding it at once makes no
+    /// edge either. Every other input goes on to the actions as usual. Calling `listen` again starts over and
+    /// forgets anything heard and not yet taken.
+    pub fn listen(&mut self) {
+        self.listen.on = true;
+        self.listen.heard = None;
+    }
+
+    /// Is [`listen`](Self::listen) still waiting for an input?
+    pub fn listening(&self) -> bool {
+        self.listen.on
+    }
+
+    /// Stop listening without hearing anything (an input heard and not yet taken is dropped too).
+    pub fn cancel_listen(&mut self) {
+        self.listen.on = false;
+        self.listen.heard = None;
+    }
+
+    /// The input [`listen`](Self::listen) heard, once (later calls return `None` until it hears another).
+    pub fn take_listened(&mut self) -> Option<Binding> {
+        self.listen.heard.take()
+    }
+
     // ---- reads (as of the last update; false / 0 for an unknown id) ----
 
     /// Is the action held?
@@ -591,5 +767,12 @@ impl Actions {
         } else {
             (vx, vy)
         }
+    }
+}
+
+impl Listen {
+    fn hear(&mut self, b: Binding) {
+        self.on = false;
+        self.heard = Some(b);
     }
 }

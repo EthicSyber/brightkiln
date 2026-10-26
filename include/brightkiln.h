@@ -62,6 +62,11 @@
 #define BK_ACTION_MAX_MOUSE_BUTTON 5
 
 /**
+ * How far a pad axis must be pushed for [`Actions::listen`] to hear it.
+ */
+#define BK_ACTION_LISTEN_PUSH 0.5
+
+/**
  * The longest time one frame may be shown: a million seconds.
  */
 #define BK_MAX_FRAME_TIME 1000000.0
