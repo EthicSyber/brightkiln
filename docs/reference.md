@@ -1393,21 +1393,112 @@ assert controls.value("move_x") == 1.0 and not controls.pressed("jump")
 print(controls.labels("jump", "xbox"))                # ['Space', 'A']
 ```
 
-- **Actions** are named by their name or by the id (0, 1, ...) `add_button` / `add_axis` gave. An unknown name or id
-  raises `KeyError`.
-- **Bindings** are bindings text, one at a time: `key K` (the key's constant name in lower case without `K_`:
-  `space`, `a`, `lshift`, `kp0`), `mouse M` (`left`, `middle`, `right`, `back`, `forward`), `pad C` (a gamepad button
-  or axis name; `left_y+` / `left_y-` for half an axis), and for axis actions `keys NEG POS` and `pads NEG POS`. A
-  whole text is one line per action: `button NAME = ...` or `axis NAME (deadzone D, threshold T) = ...` (settings
-  optional), `none` for no bindings, `#` comments, `;` between lines. Text that is wrong raises `ValueError` with the
-  reason (and the line).
-- **Behaviour.** A button is down while any binding is (a pad axis once pushed to the threshold); an axis takes the
-  binding pushed furthest, then its deadzone, and is down at the threshold either way. Pad bindings apply to every pad.
-  Reads answer as of the last `update`, and a tap between two updates still reads as pressed and released. Losing the
-  focus releases keys and mouse buttons; a pad going away releases its controls; auto-repeats are ignored; binding
-  changes make no edges.
-- Constants: `actions.DEFAULT_THRESHOLD` (0.5), `actions.MAX_NAME` (64 bytes), `actions.MAX_BINDINGS` (32 per action),
-  `actions.MAX_MOUSE_BUTTON` (5), `actions.LISTEN_PUSH` (0.5: how far an axis must move for `listen` to hear it).
+Actions are named by their name or by the id (0, 1, ...) that `add_button` / `add_axis` gave, in the order they were
+added; an unknown name or id raises `KeyError`. Names are 1 to `actions.MAX_NAME` (64) bytes of letters, digits, `_`,
+`-` and `.`, unique within a set. Bindings are always given and returned as bindings text, one binding at a time
+(`"key space"`), the same spelling a saved text uses, so a binding can go straight from `take_listened` to `bind`, a
+file, or `label`. `tutorial.md` section 12 builds a game and a controls screen with them, and `python/actions_demo.py`
+is a complete one.
+
+Constants: `actions.DEFAULT_THRESHOLD` (0.5), `actions.MAX_NAME` (64 bytes), `actions.MAX_BINDINGS` (32 per action),
+`actions.MAX_MOUSE_BUTTON` (5), `actions.LISTEN_PUSH` (0.5: how far an axis must move for `listen` to hear it).
+
+### Bindings text
+
+How a set of actions and their bindings is written down, to keep a player's controls in a file and to set up
+actions in one go. It is brightkiln's own format, in the style of the gamepad mapping text:
+
+```text
+# One action per line: its kind, its name, optional settings, then its bindings.
+button jump = key space, pad south, mouse left
+axis move_x (deadzone 0.2) = keys a d, pad left_x, pads dpad_left dpad_right
+axis throttle = pad trigger_right
+button menu_down (threshold 0.7) = pad left_y+, key down
+button unused = none
+```
+
+- **Lines.** Each line is `button NAME` or `axis NAME`, optional settings in brackets, `=`, then the bindings
+  separated by commas, or `none` for no bindings. Lines may also be separated by `;`. `#` starts a comment that runs
+  to the end of the line (or the next `;`); blank lines are skipped; spaces around words do not matter.
+- **Settings.** `(deadzone D, threshold T)`: either or both, in any order, each at most once. A deadzone is at least
+  0 and less than 1 (0 if left out); a threshold is above 0 and at most 1 (0.5 if left out).
+- **Bindings.** One binding names one input, or two for a pair:
+
+| Binding | Means | Reads |
+|---|---|---|
+| `key K` | a key: its constant's name in lower case without `K_` (`space`, `a`, `5`, `lshift`, `return`, `kp0`, `semicolon`; every one is in `keys.md`) | 1 while held |
+| `mouse M` | a mouse button: `left`, `middle`, `right`, `back`, `forward` | 1 while held |
+| `pad B` | a standard pad button: `south`, `east`, `west`, `north`, `back`, `guide`, `start`, `left_stick`, `right_stick`, `left_shoulder`, `right_shoulder`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `misc1`, `paddle1` to `paddle4`, `touchpad` | 1 while held |
+| `pad A` | a whole standard pad axis: `left_x`, `left_y`, `right_x`, `right_y`, `trigger_left`, `trigger_right` | the axis, -1 to 1 (triggers 0 to 1); *y* is positive down |
+| `pad A+`, `pad A-` | one half of an axis: `left_y-` is the left stick pushed up | 0 to 1, how far it is pushed that way |
+| `keys NEG POS` | two keys as an axis (axis actions only) | -1 for the first, +1 for the second, 0 for both or neither |
+| `pads NEG POS` | two pad buttons as an axis (axis actions only) | as `keys` |
+
+- **Rules.** A binding listed twice in a line counts once; a pair's two inputs must differ; at most
+  `actions.MAX_BINDINGS` bindings per action; a name may be listed once per text; an action that already exists must
+  keep its kind.
+- **Loading** (`Actions(text)`, `load`) gives each action listed exactly the kind, settings and bindings written,
+  replacing its old bindings, and adds the actions that are not there yet. Actions the text does not list are left as
+  they are, so a saved file from an older version of a game loads into a newer one with more actions. Loading is all
+  or nothing: a text with any mistake raises `ValueError` naming the line (counted from 1, a `;` starting a new one)
+  and what is wrong, such as `bindings text, line 2: "spcae" is not a key name (space, a, lshift, kp0, semicolon...)`,
+  and changes nothing.
+- **Saving** (`save`) writes every action in id order, one line each, with settings only where they differ from the
+  defaults and bindings in the order they were added. Loading that text gives the same settings and bindings, and
+  saving again gives the same text.
+
+### How actions behave
+
+- **Frames.** The reads (`down`, `pressed`, `released`, `value`, `vector`) answer as of the last `update`, so they do
+  not change during a frame, however the events and the reads are interleaved. The actions follow events rather than
+  sampling the input once a frame, so a key tapped and released between two updates reads as both pressed and
+  released in the next frame (and not as down).
+- **Buttons.** A button action is down while any of its bindings is active: a key, mouse button or pad button held,
+  or a pad axis (or half of one) pushed at least as far as the action's threshold. Its value is 0.0 or 1.0.
+- **Axes.** An axis action's value is the binding pushed furthest (bindings are not added up), then the action's
+  deadzone: a value inside it reads 0 and the rest is stretched back to the full range, so 0.6 with a deadzone of 0.2
+  reads 0.5. A single key or button reads 1. An axis action is also down while its value is at least the threshold
+  either way, with pressed and released edges, which is handy for menus driven by a stick. `vector(x, y)` reads two
+  axis actions as a direction, shortened to length 1 if longer, so diagonals are no faster.
+- **Pads.** Pad bindings apply to every connected pad: a button is held if it is held on any pad, an axis reads the
+  pad pushing it furthest. A pad that goes away releases its controls. Pads have their own deadzone already (see
+  `Gamepads.set_deadzone`), which is why an action's deadzone is 0 unless set.
+- **Window events.** Key and mouse button events count, from either kind of window and either loop; auto-repeated key
+  presses are ignored. Losing the focus releases every key and mouse button (their release events would never come).
+- **Changes.** Binding, unbinding, loading and changing a deadzone or threshold take effect at once (an action bound
+  to a key that is already held reads as down) but make no pressed or released edge.
+- **Listening.** `listen` hears the next *fresh* input on any device: a key or mouse button (1 to 5) or pad button
+  going down, or a pad axis pushed at least `actions.LISTEN_PUSH` either way from below that mark. Inputs already held
+  when listening starts do not count until they are let go and pressed again, so the key or button that chose a row
+  on a controls screen is not heard. A trigger is heard as the whole axis; a stick as the half it was pushed along
+  (`pad left_x-`), or as the whole axis when listening for an axis action (`listen(action)`). Listening stops at the
+  first input heard; `take_listened` then gives it once. The input heard reaches no action: it fires nothing and
+  counts as not held (an axis as at rest) until it is let go, so binding it at once makes no edge either. Every other
+  input goes on to the actions as usual. Calling `listen` again starts over and forgets anything not yet taken.
+- **Conflicts.** `conflicts(binding)` names the actions with a binding reading any input that `binding` reads: the
+  same key or button, one key or button of a pair, or an overlapping part of an axis (`pad left_x` overlaps
+  `pad left_x+` and `pad left_x-`, which do not overlap each other). It lists the action being rebound too, if it
+  has the input, and does not change anything: whether to move the input, keep both or cancel is the game's choice.
+
+### Labels
+
+Bindings text is for saving; `actions.label` and `Actions.labels` give what to show a player. A pad is shown as the
+kind of pad it is (`PadInfo.kind`; for a game with one player, the first connected pad's kind is the usual choice),
+because the bottom face button is "A" on an Xbox pad, "Cross" on a PlayStation pad and "B" on a Nintendo one:
+
+| Bindings text | `"unknown"` | `"xbox"` | `"playstation"` | `"nintendo"` |
+|---|---|---|---|---|
+| `key space`, `key pageup`, `key f2` | Space, Page Up, F2 | same | same | same |
+| `mouse left` | Mouse Left | same | same | same |
+| `pad south`, `pad east` | South Button, East Button | A, B | Cross, Circle | B, A |
+| `pad left_shoulder`, `pad start` | Left Shoulder, Start | LB, Menu | L1, Options | L, + |
+| `pad dpad_up` | D-pad Up | same | same | same |
+| `pad left_x`, `pad left_x-`, `pad left_y-` | Left Stick X, Left Stick ←, Left Stick ↑ | same | same | same |
+| `pad trigger_right` | Right Trigger | RT | R2 | ZR |
+| `keys a d`, `pads dpad_left dpad_right` | A / D, D-pad Left / D-pad Right | same | same | same |
+
+Labels are UTF-8 (arrows and the Nintendo "−"), so draw them with a font that has those characters, such as the
+DejaVu Sans the examples use. Labels do not read back as bindings.
 
 ### actions.Actions(text=None)
 

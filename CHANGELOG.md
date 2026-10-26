@@ -34,6 +34,18 @@
   listen/listen_for/cancel/take, `bk_actions_label`), with a C smoke test. Python: `actions.Actions` (actions by
   name or id, `handle` takes window `Event`s and `gamepad.PadEvent`s, bindings as text, `labels`) and
   `actions.label`, with tests.
+- Input actions, piece 4: **docs and a demo**. The reference's actions section now has the bindings text in full
+  (every key, mouse and pad name, settings, the rules, how loading and saving behave), how actions behave (frames,
+  buttons, axes and deadzones, pads, focus, listening, conflicts) and a table of labels for each kind of pad. The
+  tutorial has a new section 12, input actions: the star catcher steered by an axis with the callback loop, the same
+  pattern with the polling loop, and a controls screen using `listen`, `conflicts`, `labels` and save/load to a file.
+  The C API guide has an input actions section with a C example that the docs tests compile and run. New demo,
+  `python/actions_demo.py`: a small game read only through actions (software or GPU window, either loop,
+  `--virtual` for a pad that plays by itself) with a controls screen that shows each action's bindings as the
+  connected pad prints them, rebinds by listening (an axis from a stick, a trigger or two keys or pad buttons), warns
+  about a clash and moves the input or keeps both, saves to and loads from a file, and resets to the defaults, driven
+  by the keyboard, the mouse or a pad. `test_demos.py` runs it in every window and loop and drives its game and
+  controls screen with made-up events and virtual pads.
 
 ## 0.23.0
 

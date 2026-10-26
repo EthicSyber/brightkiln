@@ -731,7 +731,201 @@ window.close()
 
 `python/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
 
-## 12. When something goes wrong
+## 12. Input actions
+
+So far the games have asked about keys: "is the right arrow held?". That works until a player wants to use WASD, a
+gamepad, or a key of their own choosing. **Actions** put a name between the game and the input: the game asks "how
+far is `move` pushed?" and "was `jump` pressed?", and which keys, mouse buttons and pad controls count is a list of
+bindings that can change while the game runs.
+
+There are two kinds. A **button** action is down, pressed or released, like a key. An **axis** action has a value from
+-1 to 1: from a stick, from a trigger, or from two keys (the first gives -1, the second +1). Here is the star catcher
+from section 8 again, steered by an axis that listens to the arrows, A and D, the left stick and the d-pad:
+
+```python window
+import random
+import brightkiln as bk
+from brightkiln import actions, gamepad
+
+W, H = 640, 400
+random.seed(1)
+bk.display.set_mode((W, H), "Catch the stars (with actions)")
+font = bk.Font("DejaVuSans.ttf")
+pads = gamepad.Gamepads()
+controls = actions.Actions("""
+    axis move (deadzone 0.1) = keys left right, keys a d, pad left_x, pads dpad_left dpad_right
+    button quit = key escape, pad back
+""")
+
+paddle_x, paddle_w = W / 2, 90
+stars, score = [], 0
+
+def on_event(event):
+    controls.handle(event)                  # every event: the actions keep what they use
+
+def on_frame(surface):
+    global paddle_x, score
+    for e in pads.update():                 # and every gamepad event
+        controls.handle(e)
+    controls.update()                       # once a frame, after the events; the reads answer for this frame
+    if controls.pressed("quit"):
+        return False
+
+    paddle_x += 9 * controls.value("move")  # keys give -1 or 1; a stick half-way gives about 0.5
+    paddle_x = max(paddle_w / 2, min(W - paddle_w / 2, paddle_x))
+    if random.random() < 0.04:
+        stars.append([random.randrange(20, W - 20), -10, random.uniform(2, 5)])
+    for star in stars[:]:
+        star[1] += star[2]
+        if H - 42 < star[1] < H - 16 and abs(star[0] - paddle_x) < paddle_w / 2 + 8:
+            stars.remove(star)
+            score += 1
+        elif star[1] > H + 10:
+            stars.remove(star)
+
+    surface.fill((16, 18, 28))
+    for sx, sy, _ in stars:
+        bk.draw.circle(surface, (255, 220, 90), (sx, int(sy)), 7)
+    bk.draw.rect(surface, (80, 200, 140), (int(paddle_x - paddle_w / 2), H - 30, paddle_w, 14))
+    font.draw(surface, f"score {score}", (12, 10), 22)
+
+bk.display.run(on_frame, on_event)
+bk.display.quit()
+pads.close()
+```
+
+The pattern is the same in every loop and both kinds of window: give the actions every event, call `update()` once a
+frame, then read. With the polling loop it looks like this (with a GPU window, the events come from
+`window.events()` and the frame is `window.canvas`; nothing else changes):
+
+```python window
+import brightkiln as bk
+from brightkiln import actions, gamepad
+
+screen = bk.display.set_mode((480, 320), "Actions in a polling loop")
+clock = bk.Clock()
+pads = gamepad.Gamepads()
+controls = actions.Actions("""
+    axis move_x = keys left right, keys a d, pad left_x
+    axis move_y = keys up down, keys w s, pad left_y
+    button grow = key space, mouse left, pad south
+""")
+
+x, y = 240.0, 160.0
+running = True
+while running:
+    for e in bk.event.get():
+        if e.type == bk.QUIT:
+            running = False
+        controls.handle(e)
+    for e in pads.update():
+        controls.handle(e)
+    controls.update()
+
+    dx, dy = controls.vector("move_x", "move_y")    # a direction, never longer than 1: diagonals are not faster
+    x, y = x + 4 * dx, y + 4 * dy
+    if controls.pressed("grow"):
+        print("grow pressed")                       # once per press, however long it is held
+    radius = 30 if controls.down("grow") else 18
+
+    screen.fill((16, 18, 28))
+    bk.draw.circle(screen, (240, 170, 60), (int(x), int(y)), radius)
+    bk.display.flip()
+    clock.tick(60)
+bk.display.quit()
+pads.close()
+```
+
+`pressed` and `released` are true for exactly one frame per press and release, even for a tap shorter than a frame.
+Losing the window focus releases every key, and a pad that is unplugged releases its controls, so nothing gets stuck.
+
+### A controls screen
+
+Players like to choose their own controls. The pieces a controls screen needs are all on `Actions`:
+
+- `labels(action, kind)` shows an action's bindings the way the player's pad prints them: "A" on an Xbox pad,
+  "Cross" on a PlayStation pad. The kind is the connected pad's `PadInfo.kind`.
+- `listen(action)` waits for the player to press something, on any device; `take_listened()` gives it as a binding.
+  Whatever was used to pick the row is already held, so it is not heard; and the input heard fires nothing in the
+  game, so binding Space to "jump" does not make the player jump.
+- `conflicts(binding)` says which actions already use an input, so the screen can warn and move it.
+- `save()` and `load(text)` keep the bindings in a file, as text a player could even edit.
+
+This example plays the player's part with made-up events and a virtual pad, so it runs without a window; in a game
+the events come from the loop as above.
+
+```python
+import brightkiln as bk
+from brightkiln import actions, gamepad
+
+DEFAULTS = """
+    axis move_x = keys left right, pad left_x
+    button jump = key space, pad south
+    button fire = key f, mouse left, pad right_shoulder
+"""
+controls = actions.Actions(DEFAULTS)
+pads = gamepad.Gamepads(virtual_only=True)
+player_pad = pads.add_virtual("the player's pad", "xbox")
+
+def frame():
+    for e in pads.update():
+        controls.handle(e)
+    controls.update()
+
+def tap(key):                                       # the player presses and lets go of a key
+    controls.handle(bk.Event(bk.KEYDOWN, key=key))
+    controls.handle(bk.Event(bk.KEYUP, key=key))
+    frame()
+
+frame()
+kind = pads.info(pads.pads()[0]).kind               # "xbox"
+for name in controls.names():
+    print(f"{name:7} {', '.join(controls.labels(name, kind))}")
+
+# The player picks "jump" and presses F.
+controls.listen("jump")
+tap(bk.K_f)
+heard = controls.take_listened()
+assert heard == "key f" and not controls.pressed("fire")    # heard, and it fired nothing
+
+clash = [name for name in controls.conflicts(heard) if name != "jump"]
+print(f"{actions.label(heard)} is used by {clash}")        # F is used by ['fire']
+for name in clash:                                          # a real screen would ask; this one moves it
+    controls.unbind(name, heard)
+controls.bind("jump", heard)
+print("jump:", controls.labels("jump", kind))               # ['Space', 'A', 'F']
+
+# Listening for an axis action hears a stick as the whole axis.
+controls.listen("move_x")
+player_pad.set_stick("right", 0.8, 0.0)
+frame()
+controls.clear_bindings("move_x")
+controls.bind("move_x", controls.take_listened())          # "pad right_x"
+print("move_x:", controls.labels("move_x", kind))           # ['Right Stick X']
+
+# Keep the player's choice, and load it next time.
+with open("controls.txt", "w", encoding="utf-8") as f:
+    f.write(controls.save())
+next_time = actions.Actions(DEFAULTS)
+with open("controls.txt", encoding="utf-8") as f:
+    next_time.load(f.read())
+assert next_time.bindings("jump") == ["key space", "pad south", "key f"]
+
+try:
+    next_time.load("button jump = key spcae")              # a typo in a hand-edited file
+except ValueError as e:
+    print(e)                                                # names the line; nothing changed
+assert next_time.bindings("jump") == ["key space", "pad south", "key f"]
+pads.close()
+```
+
+`unbind` removes one binding exactly as written. When the clash is part of a binding (one key of a pair such as
+`keys a d`, or half of a stick), find the overlapping binding among `bindings(name)` and remove that.
+`python/actions_demo.py` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an axis
+as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
+[reference](reference.md#bindings-text) has the bindings text in full.
+
+## 13. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -751,4 +945,5 @@ window.close()
 - `docs/reference.md` lists every function, class and constant; `docs/keys.md` lists every key.
 - `docs/c-api.md` explains using the library from C and other languages.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
-  `--log-stalls` options), and `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window).
+  `--log-stalls` options); `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window), and
+  `python/actions_demo.py` is a game with a controls screen.

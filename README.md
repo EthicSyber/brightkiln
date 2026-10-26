@@ -15,6 +15,7 @@ cargo build --release                      # X11 window support on Linux by defa
 cargo build --release --features wayland   # needs rustc >= 1.79
 python3 python/bounce.py                   # interactive demo (arrows, click, Esc)
 python3 python/sprite_demo.py              # an animated sprite sheet: walking, flipping, spinning, fading
+python3 python/actions_demo.py             # a game read through input actions, with a controls screen
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
@@ -136,6 +137,29 @@ their own), evdev on Linux and XInput on Windows, with no extra libraries; pads 
 layout, and any pad's mapping can be fixed with a mapping text of your own. Rumble works on all three (on macOS, the
 Xbox Wireless Controller). Try `python3 python/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
 [Python reference](docs/reference.md#gamepad) and the [C API](docs/c-api.md#gamepads).
+
+## Input actions
+
+Games can read named actions instead of raw input: buttons (down, pressed, released) and axes (-1 to 1), each bound to
+any keys, mouse buttons and pad controls, rebindable while the game runs and saved as text.
+
+```python no-run
+from brightkiln import actions
+
+controls = actions.Actions("""
+    button jump = key space, pad south
+    axis move_x = keys a d, pad left_x
+""")
+# each frame: controls.handle(event) for every event, controls.update(), then
+if controls.pressed("jump"):
+    jump()
+x = controls.value("move_x")
+```
+
+The same from Rust (`brightkiln::actions::Actions`) and C (`bk_actions_*`). Controls screens get `listen` (the next
+input the player presses), `conflicts`, labels as the player's pad prints them ("A", "Cross") and `save` / `load`. Try
+`python3 python/actions_demo.py`, a game with a controls screen. See the [tutorial](docs/tutorial.md#12-input-actions),
+the [Python reference](docs/reference.md#actions) and the [C API](docs/c-api.md#input-actions).
 
 ## Documentation
 
