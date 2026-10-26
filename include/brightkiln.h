@@ -904,6 +904,21 @@
 #define BK_COLLIDE_DEFAULT_LAYER 1
 
 /**
+ * Never moves on its own and is never pushed (level geometry).
+ */
+#define BK_BODY_STATIC 0
+
+/**
+ * Moves by its velocity, pushes dynamic bodies and is not pushed back (moving platforms, a character you move).
+ */
+#define BK_BODY_KINEMATIC 1
+
+/**
+ * Falls, bounces and is pushed.
+ */
+#define BK_BODY_DYNAMIC 2
+
+/**
  * The longest pad name `BkGamepadInfo` holds, in bytes (longer names are cut at a character boundary).
  */
 #define BK_GAMEPAD_NAME_MAX 128
@@ -1241,6 +1256,11 @@ typedef struct BkGamepads BkGamepads;
  */
 typedef struct BkMixer BkMixer;
 #endif
+
+/**
+ * A world of rigid bodies.
+ */
+typedef struct BkPhysicsWorld BkPhysicsWorld;
 
 #if defined(BK_AUDIO)
 /**
@@ -1768,6 +1788,113 @@ typedef struct {
    */
   BkVec2 point;
 } BkSlideHit;
+
+/**
+ * What `bk_physics_world_add` makes; `bk_body_def_defaults` fills in the defaults.
+ */
+typedef struct {
+  /**
+   * A `BK_BODY_*`.
+   */
+  uint32_t kind;
+  BkCollideShape shape;
+  /**
+   * Starting velocity, in units per second. Default zero.
+   */
+  BkVec2 velocity;
+  /**
+   * Mass of a dynamic body; 0 (the default) means `density` times the shape's area (a dynamic segment needs one).
+   */
+  float mass;
+  /**
+   * Mass per square unit, used when `mass` is 0. Default 1.
+   */
+  float density;
+  /**
+   * Bounciness, 0 (none, the default) to 1.
+   */
+  float restitution;
+  /**
+   * Friction, 0 for ice. Default 0.5.
+   */
+  float friction;
+  /**
+   * How much of the world's gravity the body feels. Default 1.
+   */
+  float gravity_scale;
+  /**
+   * Layers the body is on. Default `BK_COLLIDE_DEFAULT_LAYER`.
+   */
+  uint32_t layer;
+  /**
+   * Layers it collides with. Default `BK_COLLIDE_ALL_LAYERS`.
+   */
+  uint32_t mask;
+  /**
+   * Nonzero: overlaps are reported but nothing is pushed. Default 0.
+   */
+  uint32_t sensor;
+  /**
+   * A number of yours. Default 0.
+   */
+  uint64_t user_data;
+} BkBodyDef;
+
+/**
+ * A world's settings (`bk_physics_world_settings`).
+ */
+typedef struct {
+  /**
+   * Units per second squared. Default (0, 980); finite.
+   */
+  BkVec2 gravity;
+  /**
+   * Seconds per fixed step. Default 1/60; finite, above 0.
+   */
+  float fixed_step;
+  /**
+   * The most fixed steps one `bk_physics_world_step` runs (time beyond that is dropped). Default 8; 0 counts as 1.
+   */
+  uint32_t max_substeps;
+  /**
+   * Solver passes per fixed step. Default 8; 0 counts as 1.
+   */
+  uint32_t iterations;
+  /**
+   * The closing speed below which bodies do not bounce. Default 20; finite, not negative.
+   */
+  float bounce_threshold;
+} BkPhysicsSettings;
+
+/**
+ * Two bodies touching in the last fixed step, `a < b`, normal from `a` to `b`.
+ */
+typedef struct {
+  uint32_t a;
+  uint32_t b;
+  BkCollideContact contact;
+  /**
+   * 1 if one of them is a sensor (then nothing was pushed).
+   */
+  uint32_t sensor;
+  /**
+   * The impulse pushing them apart along the normal in that step (0 for sensors).
+   */
+  float normal_impulse;
+  /**
+   * The friction impulse along the normal turned a quarter turn clockwise (0 for sensors).
+   */
+  float tangent_impulse;
+} BkBodyContact;
+
+/**
+ * Two bodies starting (`begin` 1) or stopping (`begin` 0) touching, `a < b`.
+ */
+typedef struct {
+  uint32_t a;
+  uint32_t b;
+  uint32_t begin;
+} BkContactEvent;
 
 /**
  * What is known about a pad. `name` is UTF-8 and zero-terminated.
@@ -3603,6 +3730,329 @@ int32_t bk_collide_clip(const BkSlideHit *hits,
  * How many grid handles are live (for finding leaks).
  */
 size_t bk_collide_grid_live_handles(void);
+
+/**
+ * Fills `*def` with a body of kind `kind` (a `BK_BODY_*`) and shape `*shape` (checked), with the other defaults:
+ * zero velocity, mass 0 (from density 1), restitution 0, friction 0.5, gravity scale 1, the default layer, every layer
+ * in the mask, not a sensor, user data 0.
+ */
+int32_t bk_body_def_defaults(BkBodyDef *def,
+                             uint32_t kind,
+                             const BkCollideShape *shape);
+
+/**
+ * Makes an empty world whose grid has cells `cell_size` wide (finite, above 0), with the default settings. Free with
+ * `bk_physics_world_free`.
+ */
+int32_t bk_physics_world_new(float cell_size,
+                             BkPhysicsWorld **out_world);
+
+/**
+ * Frees the handle.
+ */
+int32_t bk_physics_world_free(BkPhysicsWorld *w);
+
+/**
+ * Writes the world's settings to `*settings`.
+ */
+int32_t bk_physics_world_settings(const BkPhysicsWorld *w, BkPhysicsSettings *settings);
+
+/**
+ * Changes all the world's settings at once (none of them if any is invalid). Changing the fixed step keeps the time
+ * saved up.
+ */
+int32_t bk_physics_world_set_settings(BkPhysicsWorld *w,
+                                      const BkPhysicsSettings *settings);
+
+/**
+ * Sets the gravity (finite), in units per second squared.
+ */
+int32_t bk_physics_world_set_gravity(BkPhysicsWorld *w, BkVec2 gravity);
+
+/**
+ * Adds a body as `*def` describes, and writes its new id to `*id` (may be null).
+ */
+int32_t bk_physics_world_add(BkPhysicsWorld *w, const BkBodyDef *def, uint32_t *id);
+
+/**
+ * Takes the body with id `id` out of the world, writing its shape to `*shape` (may be null): 1, or 0 if there is no
+ * such body. No end event is reported for its contacts.
+ */
+int32_t bk_physics_world_remove(BkPhysicsWorld *w,
+                                uint32_t id,
+                                BkCollideShape *shape);
+
+/**
+ * Removes every body (ids keep counting up).
+ */
+int32_t bk_physics_world_clear(BkPhysicsWorld *w);
+
+/**
+ * 1 if the world holds a body with id `id`, else 0.
+ */
+int32_t bk_physics_world_contains(const BkPhysicsWorld *w, uint32_t id);
+
+/**
+ * Writes how many bodies the world holds to `*len`.
+ */
+int32_t bk_physics_world_len(const BkPhysicsWorld *w, size_t *len);
+
+/**
+ * The ids of every body, in order (a list).
+ */
+int32_t bk_physics_world_ids(const BkPhysicsWorld *w, uint32_t *ids, size_t cap, size_t *count);
+
+/**
+ * Writes the body's kind (a `BK_BODY_*`) to `*kind` (may be null): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_kind(const BkPhysicsWorld *w,
+                              uint32_t id,
+                              uint32_t *kind);
+
+/**
+ * Writes the body's shape, where it is now, to `*shape` (may be null): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_shape(const BkPhysicsWorld *w,
+                               uint32_t id,
+                               BkCollideShape *shape);
+
+/**
+ * Gives the body a new shape (to turn or resize it; the mass is kept): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_set_shape(BkPhysicsWorld *w,
+                                   uint32_t id,
+                                   const BkCollideShape *shape);
+
+/**
+ * Writes the body's position (its shape's center) to `*position` (may be null): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_position(const BkPhysicsWorld *w,
+                                  uint32_t id,
+                                  BkVec2 *position);
+
+/**
+ * Moves the body so its center is at `position` (a teleport: the velocity is kept): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_set_position(BkPhysicsWorld *w,
+                                      uint32_t id,
+                                      BkVec2 position);
+
+/**
+ * Writes the body's velocity to `*velocity` (may be null): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_velocity(const BkPhysicsWorld *w, uint32_t id, BkVec2 *velocity);
+
+/**
+ * Sets a kinematic or dynamic body's velocity: 1, or 0 if there is no such body or it is static.
+ */
+int32_t bk_physics_world_set_velocity(BkPhysicsWorld *w, uint32_t id, BkVec2 velocity);
+
+/**
+ * Changes a dynamic body's velocity by `impulse / mass` at once: 1, or 0 if there is no such body or it is not
+ * dynamic.
+ */
+int32_t bk_physics_world_apply_impulse(BkPhysicsWorld *w,
+                                       uint32_t id,
+                                       BkVec2 impulse);
+
+/**
+ * Adds a force to a dynamic body for the next `bk_physics_world_step` that runs a fixed step (through each of its
+ * fixed steps; then it is cleared): 1, or 0 if there is no such body or it is not dynamic.
+ */
+int32_t bk_physics_world_apply_force(BkPhysicsWorld *w,
+                                     uint32_t id,
+                                     BkVec2 force);
+
+/**
+ * Writes the body's mass to `*mass` (may be null; 0 for static and kinematic bodies): 1, or 0 if there is no such
+ * body.
+ */
+int32_t bk_physics_world_mass(const BkPhysicsWorld *w,
+                              uint32_t id,
+                              float *mass);
+
+/**
+ * Sets a dynamic body's mass (finite, above 0): 1, or 0 if there is no such body or it is not dynamic.
+ */
+int32_t bk_physics_world_set_mass(BkPhysicsWorld *w,
+                                  uint32_t id,
+                                  float mass);
+
+/**
+ * Writes the body's restitution and friction (either pointer may be null): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_material(const BkPhysicsWorld *w,
+                                  uint32_t id,
+                                  float *restitution,
+                                  float *friction);
+
+/**
+ * Sets the body's restitution and friction (finite, not negative): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_set_material(BkPhysicsWorld *w,
+                                      uint32_t id,
+                                      float restitution,
+                                      float friction);
+
+/**
+ * Writes how much of the gravity the body feels to `*scale` (may be null): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_gravity_scale(const BkPhysicsWorld *w,
+                                       uint32_t id,
+                                       float *scale);
+
+/**
+ * Sets how much of the gravity the body feels (finite, not negative): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_set_gravity_scale(BkPhysicsWorld *w,
+                                           uint32_t id,
+                                           float scale);
+
+/**
+ * Writes 1 to `*sensor` (may be null) if the body is a sensor, else 0: 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_sensor(const BkPhysicsWorld *w,
+                                uint32_t id,
+                                uint32_t *sensor);
+
+/**
+ * Makes the body a sensor (`sensor` nonzero) or solid: 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_set_sensor(BkPhysicsWorld *w, uint32_t id, uint32_t sensor);
+
+/**
+ * Puts the body on the layers `layer` and makes it collide only with bodies on a layer in `mask`: 1, or 0 if there is
+ * no such body.
+ */
+int32_t bk_physics_world_set_layers(BkPhysicsWorld *w,
+                                    uint32_t id,
+                                    uint32_t layer,
+                                    uint32_t mask);
+
+/**
+ * Writes the body's layers to `*layer` and its mask to `*mask` (either may be null): 1, or 0 if there is no such
+ * body.
+ */
+int32_t bk_physics_world_layers(const BkPhysicsWorld *w,
+                                uint32_t id,
+                                uint32_t *layer,
+                                uint32_t *mask);
+
+/**
+ * Writes the body's number of yours to `*user_data` (may be null): 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_user_data(const BkPhysicsWorld *w,
+                                   uint32_t id,
+                                   uint64_t *user_data);
+
+/**
+ * Changes the body's number of yours: 1, or 0 if there is no such body.
+ */
+int32_t bk_physics_world_set_user_data(BkPhysicsWorld *w, uint32_t id, uint64_t user_data);
+
+/**
+ * Advances the world by `dt` seconds of frame time: as many fixed steps as the saved-up time allows, at most
+ * `max_substeps` (time beyond that is dropped). A negative or non-finite `dt` adds nothing. Writes how many fixed steps
+ * ran to `*substeps` (may be null).
+ */
+int32_t bk_physics_world_step(BkPhysicsWorld *w,
+                              float dt,
+                              uint32_t *substeps);
+
+/**
+ * Runs exactly one fixed step, leaving the saved-up time alone.
+ */
+int32_t bk_physics_world_step_once(BkPhysicsWorld *w);
+
+/**
+ * Writes how far the saved-up time is into the next fixed step (0 to 1, for drawing between steps) to `*alpha`.
+ */
+int32_t bk_physics_world_alpha(const BkPhysicsWorld *w,
+                               float *alpha);
+
+/**
+ * What was touching in the last fixed step, sorted by `a` then `b` (a list).
+ */
+int32_t bk_physics_world_contacts(const BkPhysicsWorld *w,
+                                  BkBodyContact *contacts,
+                                  size_t cap,
+                                  size_t *count);
+
+/**
+ * The pairs that started or stopped touching during the last step call, in the order they happened, each fixed
+ * step's sorted by `a` then `b` (a list).
+ */
+int32_t bk_physics_world_events(const BkPhysicsWorld *w,
+                                BkContactEvent *events,
+                                size_t cap,
+                                size_t *count);
+
+/**
+ * As `bk_collide_grid_raycast`, over the world's bodies.
+ */
+int32_t bk_physics_world_raycast(const BkPhysicsWorld *w,
+                                 BkVec2 from,
+                                 BkVec2 to,
+                                 uint32_t ignore,
+                                 uint32_t mask,
+                                 uint32_t *id,
+                                 BkCollideRayHit *hit);
+
+/**
+ * As `bk_collide_grid_cast`, over the world's bodies.
+ */
+int32_t bk_physics_world_cast(const BkPhysicsWorld *w,
+                              const BkCollideShape *shape,
+                              BkVec2 motion,
+                              uint32_t ignore,
+                              uint32_t mask,
+                              uint32_t *id,
+                              BkCollideCastHit *hit);
+
+/**
+ * As `bk_collide_grid_query_shape`, over the world's bodies (a list).
+ */
+int32_t bk_physics_world_query_shape(const BkPhysicsWorld *w,
+                                     const BkCollideShape *shape,
+                                     uint32_t ignore,
+                                     uint32_t mask,
+                                     uint32_t *ids,
+                                     size_t cap,
+                                     size_t *count);
+
+/**
+ * As `bk_collide_grid_query_point`, over the world's bodies (a list).
+ */
+int32_t bk_physics_world_query_point(const BkPhysicsWorld *w,
+                                     BkVec2 p,
+                                     uint32_t ignore,
+                                     uint32_t mask,
+                                     uint32_t *ids,
+                                     size_t cap,
+                                     size_t *count);
+
+/**
+ * Works out how the body with id `id` (usually a kinematic character) would move by `motion` through the world, as
+ * `bk_collide_grid_move_and_slide` does for its shape, passing through the body itself and looking only at bodies on a
+ * layer in `mask` and in the body's own mask. `options` may be null for the defaults. Writes what happened to
+ * `*result` and the hits to `(hits, cap, *count)`, and returns 1; or returns 0, writing nothing, if there is no such
+ * body. The body is not moved: use `bk_physics_world_set_position` (and give a kinematic body the matching velocity
+ * so what it runs into is pushed).
+ */
+int32_t bk_physics_world_move_and_slide(const BkPhysicsWorld *w,
+                                        uint32_t id,
+                                        BkVec2 motion,
+                                        const BkSlideOptions *options,
+                                        uint32_t mask,
+                                        BkSlideResult *result,
+                                        BkSlideHit *hits,
+                                        size_t cap,
+                                        size_t *count);
+
+/**
+ * How many world handles are live (for finding leaks).
+ */
+size_t bk_physics_world_live_handles(void);
 
 /**
  * Gamepads from the operating system (IOKit on macOS, evdev on Linux, XInput on Windows) plus any virtual pads you add.

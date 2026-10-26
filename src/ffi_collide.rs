@@ -29,7 +29,7 @@
 
 use crate::collide::{
     collide, overlaps, CastHit, Contact, GridError, PolygonError, QueryFilter, RayHit, Shape, ShapeId, SlideHit,
-    SlideOptions, SpatialGrid, Vec2, ALL_LAYERS, DEFAULT_LAYER, MAX_POLYGON_POINTS,
+    SlideOptions, SlideResult, SpatialGrid, Vec2, ALL_LAYERS, DEFAULT_LAYER, MAX_POLYGON_POINTS,
 };
 use crate::{next_handle, set_last_error, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
 use std::collections::HashMap;
@@ -188,7 +188,7 @@ pub struct BkCollideGrid {
 type Table = HashMap<usize, Arc<Mutex<SpatialGrid>>>;
 static TABLE: Mutex<Option<Table>> = Mutex::new(None);
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -196,12 +196,12 @@ fn table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
     f(lock(&TABLE).get_or_insert_with(HashMap::new))
 }
 
-fn fail(code: i32, msg: impl Into<String>) -> i32 {
+pub(crate) fn fail(code: i32, msg: impl Into<String>) -> i32 {
     set_last_error(msg);
     code
 }
 
-fn invalid(msg: impl Into<String>) -> i32 {
+pub(crate) fn invalid(msg: impl Into<String>) -> i32 {
     fail(BK_ERR_INVALID, msg)
 }
 
@@ -214,7 +214,7 @@ fn find(h: *const BkCollideGrid) -> Result<Arc<Mutex<SpatialGrid>>, i32> {
     })
 }
 
-fn run(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
+pub(crate) fn run(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) | Ok(Err(v)) => v,
         Err(_) => {
@@ -232,27 +232,27 @@ fn with(h: *const BkCollideGrid, f: impl FnOnce(&mut SpatialGrid) -> Result<i32,
     })
 }
 
-fn out<'a, T>(p: *mut T, what: &str) -> Result<&'a mut T, i32> {
+pub(crate) fn out<'a, T>(p: *mut T, what: &str) -> Result<&'a mut T, i32> {
     // SAFETY: the caller promises a non-null pointer is valid for writes.
     unsafe { p.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, format!("the pointer for {what} is null")))
 }
 
-fn put<T>(p: *mut T, v: T) {
+pub(crate) fn put<T>(p: *mut T, v: T) {
     // SAFETY: as for `out`; null means "not wanted".
     if let Some(p) = unsafe { p.as_mut() } {
         *p = v;
     }
 }
 
-fn v(p: BkVec2) -> Vec2 {
+pub(crate) fn v(p: BkVec2) -> Vec2 {
     Vec2::new(p.x, p.y)
 }
 
-fn c(p: Vec2) -> BkVec2 {
+pub(crate) fn c(p: Vec2) -> BkVec2 {
     BkVec2 { x: p.x, y: p.y }
 }
 
-fn finite(p: BkVec2, what: &str) -> Result<Vec2, i32> {
+pub(crate) fn finite(p: BkVec2, what: &str) -> Result<Vec2, i32> {
     if p.x.is_finite() && p.y.is_finite() {
         Ok(v(p))
     } else {
@@ -265,7 +265,7 @@ fn polygon_error(e: PolygonError) -> i32 {
 }
 
 /// The Rust shape for a C one, checked.
-fn to_shape(s: &BkCollideShape) -> Result<Shape, i32> {
+pub(crate) fn to_shape(s: &BkCollideShape) -> Result<Shape, i32> {
     let want = |n: u32, kind: &str| {
         if s.count == n {
             Ok(())
@@ -304,7 +304,7 @@ fn to_shape(s: &BkCollideShape) -> Result<Shape, i32> {
 }
 
 /// The C shape for a Rust one.
-fn from_shape(s: &Shape) -> BkCollideShape {
+pub(crate) fn from_shape(s: &Shape) -> BkCollideShape {
     let mut o = BkCollideShape::default();
     let mut set = |pts: &[Vec2]| {
         for (k, &p) in pts.iter().enumerate() {
@@ -326,7 +326,7 @@ fn from_shape(s: &Shape) -> BkCollideShape {
     o
 }
 
-fn shape_arg(p: *const BkCollideShape, what: &str) -> Result<Shape, i32> {
+pub(crate) fn shape_arg(p: *const BkCollideShape, what: &str) -> Result<Shape, i32> {
     if p.is_null() {
         return Err(fail(BK_ERR_NULL, format!("the {what} is null")));
     }
@@ -340,7 +340,7 @@ fn write_shape(p: *mut BkCollideShape, s: &Shape) -> Result<i32, i32> {
     Ok(BK_OK)
 }
 
-fn contact(k: &Contact) -> BkCollideContact {
+pub(crate) fn contact(k: &Contact) -> BkCollideContact {
     BkCollideContact {
         normal: c(k.normal),
         depth: k.depth,
@@ -349,24 +349,58 @@ fn contact(k: &Contact) -> BkCollideContact {
     }
 }
 
-fn ray_hit(h: &RayHit) -> BkCollideRayHit {
+pub(crate) fn ray_hit(h: &RayHit) -> BkCollideRayHit {
     BkCollideRayHit { t: h.t, point: c(h.point), normal: c(h.normal), inside: u32::from(h.inside) }
 }
 
-fn cast_hit(h: &CastHit) -> BkCollideCastHit {
+pub(crate) fn cast_hit(h: &CastHit) -> BkCollideCastHit {
     BkCollideCastHit { t: h.t, point: c(h.point), normal: c(h.normal), start_overlap: u32::from(h.start_overlap) }
 }
 
-fn slide_hit(h: &SlideHit) -> BkSlideHit {
+pub(crate) fn slide_hit(h: &SlideHit) -> BkSlideHit {
     BkSlideHit { id: h.id.get(), normal: c(h.normal), point: c(h.point) }
 }
 
-fn yes(b: bool) -> i32 {
+/// The Rust slide options for C ones (null for the defaults), checked.
+pub(crate) fn slide_options(options: *const BkSlideOptions) -> Result<SlideOptions, i32> {
+    // SAFETY: the caller promises a non-null pointer to readable options.
+    Ok(match unsafe { options.as_ref() } {
+        None => SlideOptions::default(),
+        Some(o) => {
+            if !o.skin.is_finite() || o.skin < 0.0 {
+                return Err(invalid("the skin must be a finite number, not negative"));
+            }
+            if !o.floor_max_angle.is_finite() {
+                return Err(invalid("the floor angle is not finite"));
+            }
+            SlideOptions {
+                up: v(o.up),
+                max_iterations: o.max_iterations,
+                skin: o.skin,
+                floor_max_angle: o.floor_max_angle,
+            }
+        }
+    })
+}
+
+pub(crate) fn slide_result(done: &SlideResult) -> BkSlideResult {
+    BkSlideResult {
+        position: c(done.position),
+        delta: c(done.delta),
+        on_floor: u32::from(done.on_floor),
+        on_wall: u32::from(done.on_wall),
+        on_ceiling: u32::from(done.on_ceiling),
+        has_floor_normal: u32::from(done.floor_normal.is_some()),
+        floor_normal: c(done.floor_normal.unwrap_or(Vec2::ZERO)),
+    }
+}
+
+pub(crate) fn yes(b: bool) -> i32 {
     i32::from(b)
 }
 
 /// Writes `items` to `(arr, cap)` and their number to `*count`.
-fn list<T: Copy>(items: &[T], arr: *mut T, cap: usize, count: *mut usize) -> Result<i32, i32> {
+pub(crate) fn list<T: Copy>(items: &[T], arr: *mut T, cap: usize, count: *mut usize) -> Result<i32, i32> {
     let n = out(count, "the count")?;
     if arr.is_null() && cap > 0 {
         return Err(fail(BK_ERR_NULL, "the array is null"));
@@ -379,11 +413,11 @@ fn list<T: Copy>(items: &[T], arr: *mut T, cap: usize, count: *mut usize) -> Res
     Ok(BK_OK)
 }
 
-fn ids(found: impl IntoIterator<Item = ShapeId>) -> Vec<u32> {
+pub(crate) fn ids(found: impl IntoIterator<Item = ShapeId>) -> Vec<u32> {
     found.into_iter().map(ShapeId::get).collect()
 }
 
-fn filter(ignore: u32, mask: u32) -> QueryFilter {
+pub(crate) fn filter(ignore: u32, mask: u32) -> QueryFilter {
     QueryFilter { ignore: (ignore != 0).then_some(ShapeId(ignore)), mask }
 }
 
@@ -959,44 +993,16 @@ pub unsafe extern "C" fn bk_collide_grid_move_and_slide(
     with(g, |g| {
         let s = shape_arg(shape, "moving shape")?;
         let motion = finite(motion, "motion")?;
-        let o = match options.as_ref() {
-            None => SlideOptions::default(),
-            Some(o) => {
-                if !o.skin.is_finite() || o.skin < 0.0 {
-                    return Err(invalid("the skin must be a finite number, not negative"));
-                }
-                if !o.floor_max_angle.is_finite() {
-                    return Err(invalid("the floor angle is not finite"));
-                }
-                SlideOptions {
-                    up: v(o.up),
-                    max_iterations: o.max_iterations,
-                    skin: o.skin,
-                    floor_max_angle: o.floor_max_angle,
-                }
-            }
-        };
+        let o = slide_options(options)?;
         let r = out(result, "the result")?;
-        let n = out(count, "the count")?;
         if hits.is_null() && cap > 0 {
             return Err(fail(BK_ERR_NULL, "the hits array is null"));
         }
+        out(count, "the count")?;
         let done = g.move_and_slide_with(&s, motion, &o, &filter(ignore, mask));
+        *r = slide_result(&done);
         let found: Vec<BkSlideHit> = done.hits.iter().map(slide_hit).collect();
-        for (k, h) in found.iter().take(cap).enumerate() {
-            *hits.add(k) = *h;
-        }
-        *n = found.len();
-        *r = BkSlideResult {
-            position: c(done.position),
-            delta: c(done.delta),
-            on_floor: u32::from(done.on_floor),
-            on_wall: u32::from(done.on_wall),
-            on_ceiling: u32::from(done.on_ceiling),
-            has_floor_normal: u32::from(done.floor_normal.is_some()),
-            floor_normal: c(done.floor_normal.unwrap_or(Vec2::ZERO)),
-        };
-        Ok(BK_OK)
+        list(&found, hits, cap, count)
     })
 }
 
@@ -1037,7 +1043,6 @@ pub extern "C" fn bk_collide_grid_live_handles() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collide::SlideResult;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> BkCollideShape {
         let mut s = BkCollideShape::default();

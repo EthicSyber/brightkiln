@@ -30,6 +30,8 @@ mod ffi_actions;
 pub use ffi_actions::*;
 mod ffi_collide;
 pub use ffi_collide::*;
+mod ffi_world;
+pub use ffi_world::*;
 mod ffi_gamepad;
 pub use ffi_gamepad::*;
 mod ffi_sprite;

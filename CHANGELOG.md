@@ -71,6 +71,21 @@
   Unit-tested (resting, stacking, bouncing, friction, an elastic collision, kinematic pushing, sensors, masks,
   determinism) and property-tested (momentum conserved, piles stay in a closed box and settle, same bits for the same
   steps, layer filters against a reference).
+- **2D collision**, piece 5b: rigid bodies from C and Python. C: a `BkPhysicsWorld` handle under the grid's handle
+  rules, `BK_BODY_STATIC`/`KINEMATIC`/`DYNAMIC`, `BkBodyDef` filled by `bk_body_def_defaults`, and
+  `bk_physics_world_*`: `new`/`free`, `settings`/`set_settings` (`BkPhysicsSettings`: gravity, fixed step, substeps,
+  iterations, bounce threshold; all or nothing) and `set_gravity`, `add`/`remove`/`clear`/`contains`/`len`/`ids`, per
+  body `kind`, `shape`, `position`, `velocity`, `mass`, `material`, `gravity_scale`, `sensor`, `layers` and
+  `user_data` (with setters), `apply_impulse`/`apply_force`, `step`/`step_once`/`alpha`, `contacts`
+  (`BkBodyContact`) and `events` (`BkContactEvent`) as lists, `raycast`/`cast`/`query_shape`/`query_point` over the
+  bodies, and `move_and_slide` for a body (it passes through itself and does not move it). An unknown id, or a call
+  that does not apply to a body's kind, answers 0; values that are not finite are `BK_ERR_INVALID`. Python:
+  `collide.World(cell_size, gravity=, step=, ...)` with settings properties, `add(shape, kind, ...)` returning a
+  `Body` (`position`, `velocity`, `shape`, `mass`, `restitution`, `friction`, `gravity_scale`, `sensor`, `data`,
+  `set_layers`, `apply_impulse`, `apply_force`, `remove`; equal by world and id; a removed one raises `ValueError`),
+  `step`, `contacts` (`BodyContact`) and `events` (`ContactEvent`) holding bodies, the queries answering bodies,
+  `move_and_slide`, `close` and context manager, `World.live_handles`. Tested from Rust, C
+  (`tests/c/physics_smoke.c`) and pytest (`python/tests/test_physics.py`).
 
 ## 0.24.0
 

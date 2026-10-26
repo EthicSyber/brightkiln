@@ -704,28 +704,581 @@ class SpatialGrid:
         hit counts as floor when its normal is within `floor_max_angle` degrees of `up`, as ceiling within that of
         the opposite, as wall otherwise. Returns a `SlideResult`; the grid is not changed (move the character's own
         shape yourself)."""
-        if isinstance(max_iterations, bool) or not isinstance(max_iterations, int):
-            raise TypeError(f"max_iterations must be an int, not {type(max_iterations).__name__}")
-        if not 0 <= max_iterations < _U32:
-            raise ValueError(f"max_iterations must be 0 to {_U32 - 1}, not {max_iterations}")
-        opts = _SlideOptions(_vec(up, "up"), max_iterations, _num(skin, "skin"), _num(floor_max_angle,
-                                                                                      "floor_max_angle"))
+        opts = _slide_options(up, max_iterations, skin, floor_max_angle)
         args = (self._handle, _shape_arg(shape), _vec(motion, "motion"), ctypes.byref(opts), _id(ignore, "ignore"),
                 _id(mask, "mask"))
-        r, n = _SlideResult(), c_size_t()
-        cap = max_iterations + 2
-        while True:
-            hits = (_SlideHit * cap)()
-            _check(_L.bk_collide_grid_move_and_slide(*args, ctypes.byref(r), hits, cap, ctypes.byref(n)))
-            if n.value <= cap:
-                break
-            cap = n.value
-        found = tuple(SlideHit(h.id, _tup(h.normal), _tup(h.point)) for h in hits[: n.value])
-        floor = _tup(r.floor_normal) if r.has_floor_normal else None
-        return SlideResult(_tup(r.position), _tup(r.delta), found, bool(r.on_floor), bool(r.on_wall),
-                           bool(r.on_ceiling), floor)
+        return _slide(_L.bk_collide_grid_move_and_slide, args, max_iterations)[1]
 
     def __repr__(self):
         if self._h is None:
             return "SpatialGrid(closed)"
         return f"SpatialGrid(cell_size={self.cell_size}, shapes={len(self)})"
+
+
+# ------------------------------------------------------------------ the physics world
+
+
+class _BodyDef(Structure):
+    _fields_ = [("kind", c_uint32), ("shape", _Shape), ("velocity", _V), ("mass", c_float), ("density", c_float),
+                ("restitution", c_float), ("friction", c_float), ("gravity_scale", c_float), ("layer", c_uint32),
+                ("mask", c_uint32), ("sensor", c_uint32), ("user_data", c_uint64)]
+
+
+class _Settings(Structure):
+    _fields_ = [("gravity", _V), ("fixed_step", c_float), ("max_substeps", c_uint32), ("iterations", c_uint32),
+                ("bounce_threshold", c_float)]
+
+
+class _BodyContact(Structure):
+    _fields_ = [("a", c_uint32), ("b", c_uint32), ("contact", _Contact), ("sensor", c_uint32),
+                ("normal_impulse", c_float), ("tangent_impulse", c_float)]
+
+
+class _Event(Structure):
+    _fields_ = [("a", c_uint32), ("b", c_uint32), ("begin", c_uint32)]
+
+
+_U = c_uint32
+_PU, _PF, _PV = POINTER(c_uint32), POINTER(c_float), POINTER(_V)
+_wsig = {
+    "bk_body_def_defaults": [POINTER(_BodyDef), _U, _S],
+    "bk_physics_world_new": [c_float, POINTER(_P)],
+    "bk_physics_world_free": [_P],
+    "bk_physics_world_settings": [_P, POINTER(_Settings)],
+    "bk_physics_world_set_settings": [_P, POINTER(_Settings)],
+    "bk_physics_world_set_gravity": [_P, _V],
+    "bk_physics_world_add": [_P, POINTER(_BodyDef), _PU],
+    "bk_physics_world_remove": [_P, _U, _S],
+    "bk_physics_world_clear": [_P],
+    "bk_physics_world_contains": [_P, _U],
+    "bk_physics_world_len": [_P, POINTER(c_size_t)],
+    "bk_physics_world_ids": [_P, _PU] + _LIST,
+    "bk_physics_world_kind": [_P, _U, _PU],
+    "bk_physics_world_shape": [_P, _U, _S],
+    "bk_physics_world_set_shape": [_P, _U, _S],
+    "bk_physics_world_position": [_P, _U, _PV],
+    "bk_physics_world_set_position": [_P, _U, _V],
+    "bk_physics_world_velocity": [_P, _U, _PV],
+    "bk_physics_world_set_velocity": [_P, _U, _V],
+    "bk_physics_world_apply_impulse": [_P, _U, _V],
+    "bk_physics_world_apply_force": [_P, _U, _V],
+    "bk_physics_world_mass": [_P, _U, _PF],
+    "bk_physics_world_set_mass": [_P, _U, c_float],
+    "bk_physics_world_material": [_P, _U, _PF, _PF],
+    "bk_physics_world_set_material": [_P, _U, c_float, c_float],
+    "bk_physics_world_gravity_scale": [_P, _U, _PF],
+    "bk_physics_world_set_gravity_scale": [_P, _U, c_float],
+    "bk_physics_world_sensor": [_P, _U, _PU],
+    "bk_physics_world_set_sensor": [_P, _U, _U],
+    "bk_physics_world_set_layers": [_P, _U, _U, _U],
+    "bk_physics_world_layers": [_P, _U, _PU, _PU],
+    "bk_physics_world_user_data": [_P, _U, POINTER(c_uint64)],
+    "bk_physics_world_set_user_data": [_P, _U, c_uint64],
+    "bk_physics_world_step": [_P, c_float, _PU],
+    "bk_physics_world_step_once": [_P],
+    "bk_physics_world_alpha": [_P, _PF],
+    "bk_physics_world_contacts": [_P, POINTER(_BodyContact)] + _LIST,
+    "bk_physics_world_events": [_P, POINTER(_Event)] + _LIST,
+    "bk_physics_world_raycast": [_P, _V, _V, _U, _U, _PU, POINTER(_RayHit)],
+    "bk_physics_world_cast": [_P, _S, _V, _U, _U, _PU, POINTER(_CastHit)],
+    "bk_physics_world_query_shape": [_P, _S, _U, _U, _PU] + _LIST,
+    "bk_physics_world_query_point": [_P, _V, _U, _U, _PU] + _LIST,
+    "bk_physics_world_move_and_slide": [_P, _U, _V, POINTER(_SlideOptions), _U, POINTER(_SlideResult),
+                                        POINTER(_SlideHit)] + _LIST,
+}
+for _n, _a in _wsig.items():
+    _f = getattr(_L, _n)
+    _f.restype, _f.argtypes = c_int32, _a
+_L.bk_physics_world_live_handles.restype, _L.bk_physics_world_live_handles.argtypes = c_size_t, []
+
+_KINDS = ("static", "kinematic", "dynamic")
+
+
+def _kind(kind):
+    if kind not in _KINDS:
+        raise ValueError(f"kind must be 'static', 'kinematic' or 'dynamic', not {kind!r}")
+    return _KINDS.index(kind)
+
+
+def _slide_options(up, max_iterations, skin, floor_max_angle):
+    if isinstance(max_iterations, bool) or not isinstance(max_iterations, int):
+        raise TypeError(f"max_iterations must be an int, not {type(max_iterations).__name__}")
+    if not 0 <= max_iterations < _U32:
+        raise ValueError(f"max_iterations must be 0 to {_U32 - 1}, not {max_iterations}")
+    return _SlideOptions(_vec(up, "up"), max_iterations, _num(skin, "skin"), _num(floor_max_angle, "floor_max_angle"))
+
+
+def _slide(fn, args, max_iterations):
+    """Runs a move-and-slide call (its last arguments are result, hits, cap, count): (code, SlideResult)."""
+    r, n = _SlideResult(), c_size_t()
+    cap = max_iterations + 2
+    while True:
+        hits = (_SlideHit * cap)()
+        code = _check(fn(*args, ctypes.byref(r), hits, cap, ctypes.byref(n)))
+        if n.value <= cap:
+            break
+        cap = n.value
+    found = tuple(SlideHit(h.id, _tup(h.normal), _tup(h.point)) for h in hits[: n.value])
+    floor = _tup(r.floor_normal) if r.has_floor_normal else None
+    return code, SlideResult(_tup(r.position), _tup(r.delta), found, bool(r.on_floor), bool(r.on_wall),
+                             bool(r.on_ceiling), floor)
+
+
+class BodyContact:
+    """Two bodies touching in the last fixed step (`World.contacts`): bodies `a` and `b` (``a.id < b.id``), the
+    `Contact` (normal from `a` to `b`), whether one is a `sensor` (then nothing was pushed), and the
+    `normal_impulse` and `tangent_impulse` the solver used in that step."""
+
+    __slots__ = ("a", "b", "contact", "sensor", "normal_impulse", "tangent_impulse")
+
+    def __init__(self, a, b, contact, sensor, normal_impulse, tangent_impulse):
+        self.a, self.b, self.contact, self.sensor = a, b, contact, sensor
+        self.normal_impulse, self.tangent_impulse = normal_impulse, tangent_impulse
+
+    def __repr__(self):
+        return (f"BodyContact({self.a.id}, {self.b.id}, {self.contact!r}, sensor={self.sensor}, "
+                f"normal_impulse={self.normal_impulse}, tangent_impulse={self.tangent_impulse})")
+
+
+class ContactEvent:
+    """Bodies `a` and `b` (``a.id < b.id``) started (`begin` True) or stopped touching (`World.events`)."""
+
+    __slots__ = ("a", "b", "begin")
+
+    def __init__(self, a, b, begin):
+        self.a, self.b, self.begin = a, b, begin
+
+    def __eq__(self, o):
+        return isinstance(o, ContactEvent) and (self.a, self.b, self.begin) == (o.a, o.b, o.begin)
+
+    __hash__ = None
+
+    def __repr__(self):
+        return f"ContactEvent({self.a.id}, {self.b.id}, begin={self.begin})"
+
+
+def _ignore(v):
+    if v is None:
+        return 0
+    if isinstance(v, Body):
+        return v.id
+    return _id(v, "ignore")
+
+
+class World:
+    """Rigid bodies (no rotation) that fall, bounce and push each other, stepped at a fixed rate. The bodies live in a
+    grid of cells `cell_size` wide. `gravity` is in units per second squared (y down), `step` is the fixed step in
+    seconds, and each `step` call runs at most `max_substeps` of them. Use it as a context manager, or `close` it, to
+    free it at once."""
+
+    def __init__(self, cell_size, gravity=(0.0, 980.0), step=1 / 60, max_substeps=8, iterations=8,
+                 bounce_threshold=20.0):
+        h = c_void_p()
+        _check(_L.bk_physics_world_new(_num(cell_size, "cell_size"), ctypes.byref(h)))
+        self._h = h.value
+        try:
+            s = self._settings()
+            s.gravity = _vec(gravity, "gravity")
+            s.fixed_step = _num(step, "step")
+            s.max_substeps = _id(max_substeps, "max_substeps")
+            s.iterations = _id(iterations, "iterations")
+            s.bounce_threshold = _num(bounce_threshold, "bounce_threshold")
+            _check(_L.bk_physics_world_set_settings(self._h, ctypes.byref(s)))
+        except BaseException:
+            self.close()
+            raise
+
+    @property
+    def _handle(self):
+        if self._h is None:
+            raise BrightkilnError("the world is closed")
+        return self._h
+
+    def close(self):
+        """Free the native object now (later uses raise BrightkilnError). Closing twice is harmless."""
+        h, self._h = self._h, None
+        if h is not None:
+            _check(_L.bk_physics_world_free(h))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 (nothing to do about it at exit)
+            pass
+
+    @staticmethod
+    def live_handles():
+        """How many native world handles are open (for finding leaks)."""
+        return _L.bk_physics_world_live_handles()
+
+    # settings
+
+    def _settings(self):
+        s = _Settings()
+        _check(_L.bk_physics_world_settings(self._handle, ctypes.byref(s)))
+        return s
+
+    def _set(self, field, value):
+        s = self._settings()
+        setattr(s, field, value)
+        _check(_L.bk_physics_world_set_settings(self._handle, ctypes.byref(s)))
+
+    @property
+    def gravity(self):
+        """Gravity as ``(x, y)``, in units per second squared (y down)."""
+        return _tup(self._settings().gravity)
+
+    @gravity.setter
+    def gravity(self, v):
+        _check(_L.bk_physics_world_set_gravity(self._handle, _vec(v, "gravity")))
+
+    @property
+    def fixed_step(self):
+        """Seconds per fixed step (above 0)."""
+        return self._settings().fixed_step
+
+    @fixed_step.setter
+    def fixed_step(self, v):
+        self._set("fixed_step", _num(v, "fixed_step"))
+
+    @property
+    def max_substeps(self):
+        """The most fixed steps one `step` call runs; time beyond that is dropped (0 counts as 1)."""
+        return self._settings().max_substeps
+
+    @max_substeps.setter
+    def max_substeps(self, v):
+        self._set("max_substeps", _id(v, "max_substeps"))
+
+    @property
+    def iterations(self):
+        """Solver passes per fixed step (0 counts as 1)."""
+        return self._settings().iterations
+
+    @iterations.setter
+    def iterations(self, v):
+        self._set("iterations", _id(v, "iterations"))
+
+    @property
+    def bounce_threshold(self):
+        """The closing speed below which bodies do not bounce, so resting bodies stay at rest."""
+        return self._settings().bounce_threshold
+
+    @bounce_threshold.setter
+    def bounce_threshold(self, v):
+        self._set("bounce_threshold", _num(v, "bounce_threshold"))
+
+    @property
+    def alpha(self):
+        """How far the saved-up time is into the next fixed step, 0 to 1: for drawing bodies between steps."""
+        out = c_float()
+        _check(_L.bk_physics_world_alpha(self._handle, ctypes.byref(out)))
+        return out.value
+
+    # bodies
+
+    def add(self, shape, kind="dynamic", *, velocity=(0.0, 0.0), mass=0.0, density=1.0, restitution=0.0,
+            friction=0.5, gravity_scale=1.0, layer=DEFAULT_LAYER, mask=ALL_LAYERS, sensor=False, data=0):
+        """Adds a body of `shape` and returns its `Body`. `kind` is ``"static"`` (never moves: level geometry),
+        ``"kinematic"`` (moves by its velocity, pushes dynamic bodies and is not pushed back) or ``"dynamic"`` (falls,
+        bounces and is pushed). A dynamic body's `mass` of 0 means `density` times the shape's area (a dynamic
+        `Segment` needs a mass). `restitution` is bounciness (0 to 1), `friction` 0 for ice; `layer` and `mask` work as
+        in `SpatialGrid.set_layers`; a `sensor` reports overlaps but pushes nothing; `data` is a number of yours."""
+        d = _BodyDef()
+        _check(_L.bk_body_def_defaults(ctypes.byref(d), _kind(kind), _shape_arg(shape)))
+        d.velocity = _vec(velocity, "velocity")
+        d.mass, d.density = _num(mass, "mass"), _num(density, "density")
+        d.restitution, d.friction = _num(restitution, "restitution"), _num(friction, "friction")
+        d.gravity_scale = _num(gravity_scale, "gravity_scale")
+        d.layer, d.mask = _id(layer, "layer"), _id(mask, "mask")
+        d.sensor = 1 if sensor else 0
+        d.user_data = _data(data)
+        out = c_uint32()
+        _check(_L.bk_physics_world_add(self._handle, ctypes.byref(d), ctypes.byref(out)))
+        return Body(self, out.value)
+
+    def body(self, id):  # noqa: A002
+        """The `Body` with id `id`, or None if there is no such body."""
+        return Body(self, id) if _id(id) in self else None
+
+    def bodies(self):
+        """Every `Body`, in id order."""
+        return [Body(self, i) for i in _ids(_L.bk_physics_world_ids, self._handle)]
+
+    def remove(self, body):
+        """Takes `body` (a `Body` or an id) out of the world and returns its shape, or None if there is no such body.
+        No end event is reported for its contacts."""
+        out = _Shape()
+        if _check(_L.bk_physics_world_remove(self._handle, _ignore(body), ctypes.byref(out))):
+            return Shape._wrap(out)
+        return None
+
+    def clear(self):
+        """Removes every body (ids keep counting up)."""
+        _check(_L.bk_physics_world_clear(self._handle))
+
+    def __len__(self):
+        n = c_size_t()
+        _check(_L.bk_physics_world_len(self._handle, ctypes.byref(n)))
+        return n.value
+
+    def __contains__(self, body):
+        if isinstance(body, Body):
+            if body.world is not self:
+                return False
+            body = body.id
+        if isinstance(body, bool) or not isinstance(body, int) or not 0 <= body < _U32:
+            return False
+        return bool(_check(_L.bk_physics_world_contains(self._handle, body)))
+
+    def __iter__(self):
+        return iter(self.bodies())
+
+    # stepping
+
+    def step(self, dt):
+        """Advances the world by `dt` seconds of frame time: as many fixed steps as the saved-up time allows (at most
+        `max_substeps`; a negative `dt` adds nothing). Returns how many ran."""
+        n = c_uint32()
+        _check(_L.bk_physics_world_step(self._handle, _num(dt, "dt"), ctypes.byref(n)))
+        return n.value
+
+    def step_once(self):
+        """Runs exactly one fixed step, leaving the saved-up time alone."""
+        _check(_L.bk_physics_world_step_once(self._handle))
+
+    def contacts(self):
+        """What was touching in the last fixed step, as `BodyContact`s sorted by id."""
+        return [BodyContact(Body(self, k.a), Body(self, k.b), Contact._from(k.contact), bool(k.sensor),
+                            k.normal_impulse, k.tangent_impulse)
+                for k in _items(_L.bk_physics_world_contacts, _BodyContact, self._handle)]
+
+    def events(self):
+        """The pairs that started or stopped touching during the last `step` or `step_once`, as `ContactEvent`s in
+        the order they happened (each fixed step's sorted by id)."""
+        return [ContactEvent(Body(self, e.a), Body(self, e.b), bool(e.begin))
+                for e in _items(_L.bk_physics_world_events, _Event, self._handle)]
+
+    # queries
+
+    def raycast(self, from_, to, ignore=None, mask=ALL_LAYERS):
+        """The first body other than `ignore` (a `Body` or id), on a layer in `mask` (and in `ignore`'s mask), that the
+        segment from `from_` to `to` meets, as ``(Body, RayHit)``, or None."""
+        i, h = c_uint32(), _RayHit()
+        if _check(_L.bk_physics_world_raycast(self._handle, _vec(from_, "from_"), _vec(to, "to"), _ignore(ignore),
+                                              _id(mask, "mask"), ctypes.byref(i), ctypes.byref(h))):
+            return Body(self, i.value), RayHit._from(h)
+        return None
+
+    def cast(self, shape, motion, ignore=None, mask=ALL_LAYERS):
+        """The first body other than `ignore`, on a layer in `mask` (and in `ignore`'s mask), that `shape` moved by
+        `motion` meets, as ``(Body, CastHit)``, or None."""
+        i, h = c_uint32(), _CastHit()
+        if _check(_L.bk_physics_world_cast(self._handle, _shape_arg(shape), _vec(motion, "motion"), _ignore(ignore),
+                                           _id(mask, "mask"), ctypes.byref(i), ctypes.byref(h))):
+            return Body(self, i.value), CastHit._from(h)
+        return None
+
+    def query_shape(self, shape, ignore=None, mask=ALL_LAYERS):
+        """The bodies overlapping `shape` (touching counts), except `ignore`, on a layer in `mask` (and in `ignore`'s
+        mask), in id order."""
+        found = _ids(_L.bk_physics_world_query_shape, self._handle, _shape_arg(shape), _ignore(ignore),
+                     _id(mask, "mask"))
+        return [Body(self, i) for i in found]
+
+    def query_point(self, p, ignore=None, mask=ALL_LAYERS):
+        """The bodies holding the point `p` (edges count), except `ignore`, on a layer in `mask` (and in `ignore`'s
+        mask), in id order."""
+        found = _ids(_L.bk_physics_world_query_point, self._handle, _vec(p), _ignore(ignore), _id(mask, "mask"))
+        return [Body(self, i) for i in found]
+
+    def move_and_slide(self, body, motion, *, up=(0.0, -1.0), max_iterations=4, skin=0.01, floor_max_angle=45.0,
+                       mask=ALL_LAYERS):
+        """Works out how `body` (usually a kinematic character) would move by `motion`, as
+        `SpatialGrid.move_and_slide` does for its shape: it passes through itself, and only bodies on a layer in
+        `mask` and in its own mask count. Returns a `SlideResult` (its hits' ids are body ids). The body is not moved:
+        set its `position` (and give a kinematic body the matching velocity, so what it runs into is pushed)."""
+        if not isinstance(body, Body):
+            raise TypeError(f"body must be a Body, not {type(body).__name__}")
+        opts = _slide_options(up, max_iterations, skin, floor_max_angle)
+        args = (self._handle, body.id, _vec(motion, "motion"), ctypes.byref(opts), _id(mask, "mask"))
+        code, result = _slide(_L.bk_physics_world_move_and_slide, args, max_iterations)
+        if not code:
+            raise ValueError(f"body {body.id} is not in the world")
+        return result
+
+    def __repr__(self):
+        if self._h is None:
+            return "World(closed)"
+        return f"World(bodies={len(self)}, gravity={self.gravity})"
+
+
+class Body:
+    """A body in a `World` (from `World.add`). Two `Body` objects for the same id in the same world are equal. Once
+    the body is removed, using it raises ``ValueError``."""
+
+    __slots__ = ("_world", "_id")
+
+    def __init__(self, world, id):  # noqa: A002
+        self._world, self._id = world, id
+
+    @property
+    def id(self):
+        """The body's id in its world (also its shape id in the world's grid)."""
+        return self._id
+
+    @property
+    def world(self):
+        """The `World` the body is in."""
+        return self._world
+
+    @property
+    def alive(self):
+        """False once the body has been removed (or its world closed)."""
+        return self._world._h is not None and self in self._world
+
+    def _ask(self, fn, *args):
+        """Calls fn(world, id, *args); a 0 answer means the body is gone, unless it is still there (then False)."""
+        if _check(fn(self._world._handle, self._id, *args)):
+            return True
+        if not _check(_L.bk_physics_world_contains(self._world._handle, self._id)):
+            raise ValueError(f"body {self._id} was removed")
+        return False
+
+    def _get(self, fn, typ):
+        out = typ()
+        self._ask(fn, ctypes.byref(out))
+        return out
+
+    @property
+    def kind(self):
+        """``"static"``, ``"kinematic"`` or ``"dynamic"``."""
+        return _KINDS[self._get(_L.bk_physics_world_kind, c_uint32).value]
+
+    @property
+    def shape(self):
+        """The body's shape where it is now. Setting it turns or resizes the body; its mass is kept."""
+        return Shape._wrap(self._get(_L.bk_physics_world_shape, _Shape))
+
+    @shape.setter
+    def shape(self, s):
+        self._ask(_L.bk_physics_world_set_shape, _shape_arg(s))
+
+    @property
+    def position(self):
+        """The center of the body's shape as ``(x, y)``. Setting it teleports the body (its velocity is kept)."""
+        return _tup(self._get(_L.bk_physics_world_position, _V))
+
+    @position.setter
+    def position(self, p):
+        self._ask(_L.bk_physics_world_set_position, _vec(p, "position"))
+
+    @property
+    def velocity(self):
+        """The velocity as ``(x, y)``, in units per second. A static body's cannot be set (``ValueError``)."""
+        return _tup(self._get(_L.bk_physics_world_velocity, _V))
+
+    @velocity.setter
+    def velocity(self, v):
+        if not self._ask(_L.bk_physics_world_set_velocity, _vec(v, "velocity")):
+            raise ValueError("a static body has no velocity")
+
+    def apply_impulse(self, impulse):
+        """Changes a dynamic body's velocity by ``impulse / mass`` at once; False if the body is not dynamic."""
+        return self._ask(_L.bk_physics_world_apply_impulse, _vec(impulse, "impulse"))
+
+    def apply_force(self, force):
+        """Pushes a dynamic body with `force` through the fixed steps of the next `World.step` that runs any (then the
+        force is cleared); False if the body is not dynamic."""
+        return self._ask(_L.bk_physics_world_apply_force, _vec(force, "force"))
+
+    @property
+    def mass(self):
+        """A dynamic body's mass (0 for static and kinematic bodies). Only a dynamic body's can be set, to a number
+        above 0."""
+        return self._get(_L.bk_physics_world_mass, c_float).value
+
+    @mass.setter
+    def mass(self, m):
+        if not self._ask(_L.bk_physics_world_set_mass, _num(m, "mass")):
+            raise ValueError("only a dynamic body has a mass to set")
+
+    def _material(self):
+        r, f = c_float(), c_float()
+        self._ask(_L.bk_physics_world_material, ctypes.byref(r), ctypes.byref(f))
+        return r.value, f.value
+
+    @property
+    def restitution(self):
+        """Bounciness, 0 (none) to 1 (keeps its speed). Of two bodies meeting, the larger counts."""
+        return self._material()[0]
+
+    @restitution.setter
+    def restitution(self, v):
+        self._ask(_L.bk_physics_world_set_material, _num(v, "restitution"), self._material()[1])
+
+    @property
+    def friction(self):
+        """Friction, 0 for ice. Two bodies meeting use the square root of the product of theirs."""
+        return self._material()[1]
+
+    @friction.setter
+    def friction(self, v):
+        self._ask(_L.bk_physics_world_set_material, self._material()[0], _num(v, "friction"))
+
+    @property
+    def gravity_scale(self):
+        """How much of the world's gravity the body feels (0 for none)."""
+        return self._get(_L.bk_physics_world_gravity_scale, c_float).value
+
+    @gravity_scale.setter
+    def gravity_scale(self, v):
+        self._ask(_L.bk_physics_world_set_gravity_scale, _num(v, "gravity_scale"))
+
+    @property
+    def sensor(self):
+        """True if the body only reports overlaps (in `World.contacts` and `World.events`) and pushes nothing."""
+        return bool(self._get(_L.bk_physics_world_sensor, c_uint32).value)
+
+    @sensor.setter
+    def sensor(self, v):
+        self._ask(_L.bk_physics_world_set_sensor, 1 if v else 0)
+
+    @property
+    def data(self):
+        """A number of yours, 0 to 2**64 - 1."""
+        return self._get(_L.bk_physics_world_user_data, c_uint64).value
+
+    @data.setter
+    def data(self, v):
+        self._ask(_L.bk_physics_world_set_user_data, _data(v))
+
+    def set_layers(self, layer, mask):
+        """Puts the body on the layers `layer` and makes it collide only with bodies on a layer in `mask` (see
+        `SpatialGrid.set_layers`)."""
+        self._ask(_L.bk_physics_world_set_layers, _id(layer, "layer"), _id(mask, "mask"))
+
+    def layers(self):
+        """The body's ``(layer, mask)``."""
+        layer, mask = c_uint32(), c_uint32()
+        self._ask(_L.bk_physics_world_layers, ctypes.byref(layer), ctypes.byref(mask))
+        return layer.value, mask.value
+
+    def remove(self):
+        """Takes the body out of its world and returns its shape (None if it was gone already)."""
+        return self._world.remove(self._id)
+
+    def __eq__(self, o):
+        return isinstance(o, Body) and o._world is self._world and o._id == self._id
+
+    def __hash__(self):
+        return hash((id(self._world), self._id))
+
+    def __repr__(self):
+        return f"Body({self._id})"
