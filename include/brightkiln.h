@@ -823,6 +823,52 @@
 #endif
 
 /**
+ * A button action (`bk_actions_kind`).
+ */
+#define BK_ACTION_KIND_BUTTON 0
+
+/**
+ * An axis action (`bk_actions_kind`).
+ */
+#define BK_ACTION_KIND_AXIS 1
+
+/**
+ * Kinds of input for `bk_actions_handle_input`.
+ * A key (`code` is a `BK_K_*`), down if `value` is not 0.
+ */
+#define BK_ACTION_INPUT_KEY 1
+
+/**
+ * A mouse button (`code` 1 left, 2 middle, 3 right, 4 back, 5 forward), down if `value` is not 0.
+ */
+#define BK_ACTION_INPUT_MOUSE 2
+
+/**
+ * A standard button (`code` is a `BK_PAD_BUTTON_*`) of pad `pad`, down if `value` is not 0.
+ */
+#define BK_ACTION_INPUT_PAD_BUTTON 3
+
+/**
+ * A standard axis (`code` is a `BK_PAD_AXIS_*`) of pad `pad` moved to `value` (-1..1, triggers 0..1).
+ */
+#define BK_ACTION_INPUT_PAD_AXIS 4
+
+/**
+ * Pad `pad` was connected.
+ */
+#define BK_ACTION_INPUT_PAD_ADDED 5
+
+/**
+ * Pad `pad` went away: what it held is released.
+ */
+#define BK_ACTION_INPUT_PAD_REMOVED 6
+
+/**
+ * The window lost the focus: every key and mouse button is released.
+ */
+#define BK_ACTION_INPUT_FOCUS_LOST 7
+
+/**
  * The longest pad name `BkGamepadInfo` holds, in bytes (longer names are cut at a character boundary).
  */
 #define BK_GAMEPAD_NAME_MAX 128
@@ -1114,6 +1160,11 @@
  * the same frames, however long it runs. Each update's time is rounded to the nearest microsecond.
  */
 typedef struct BkAnimation BkAnimation;
+
+/**
+ * A set of named actions and the input state behind them.
+ */
+typedef struct BkActions BkActions;
 
 #if defined(BK_AUDIO)
 /**
@@ -1443,6 +1494,38 @@ typedef struct {
 } BkOutputStatus;
 #endif
 
+#if defined(BK_WINDOW)
+/**
+ * Fixed-layout event for the C ABI. Field meaning depends on `kind`:
+ *
+ * - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (-1 if
+ *   there is none; 0 is a real code), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
+ * - `BK_EV_TEXTINPUT`: `text` = the characters typed.
+ * - `BK_EV_MOUSEMOTION`: `a`, `b` = x, y; `c`, `d` = movement since the previous motion event.
+ * - `BK_EV_MOUSEDOWN`, `BK_EV_MOUSEUP`: `a` = button (1 left, 2 middle, 3 right, 4 back, 5 forward),
+ *   `b`, `c` = x, y.
+ * - `BK_EV_MOUSEWHEEL`: `fx`, `fy` = scroll in lines (positive: right / up), `c` = 1 if the device reports
+ *   pixels (a touchpad), `a`, `b` = pointer x, y.
+ * - `BK_EV_MOUSEENTER`, `BK_EV_MOUSELEAVE`: `a`, `b` = last pointer x, y.
+ * - `BK_EV_RESIZED`: `a`, `b` = new window size in pixels.
+ * - `BK_EV_DROPFILE`: `text` = the dropped file's path.
+ * - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
+ *
+ * `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened.
+ */
+typedef struct {
+  uint32_t kind;
+  int32_t a;
+  int32_t b;
+  int32_t c;
+  int32_t d;
+  uint32_t mods;
+  float fx;
+  float fy;
+  uint8_t text[BK_TEXT_CAP];
+} BkInputEvent;
+#endif
+
 /**
  * A gamepad event (fixed layout, for the C ABI).
  */
@@ -1537,38 +1620,6 @@ typedef struct {
   uint32_t columns;
   uint32_t rows;
 } BkSpriteSheet;
-
-#if defined(BK_WINDOW)
-/**
- * Fixed-layout event for the C ABI. Field meaning depends on `kind`:
- *
- * - `BK_EV_KEYDOWN`, `BK_EV_KEYUP`: `a` = key code (`BK_K_*`; 0 if unknown), `b` = platform scancode (-1 if
- *   there is none; 0 is a real code), `c` = 1 for an auto-repeat, `text` = the text the key produces (may be empty).
- * - `BK_EV_TEXTINPUT`: `text` = the characters typed.
- * - `BK_EV_MOUSEMOTION`: `a`, `b` = x, y; `c`, `d` = movement since the previous motion event.
- * - `BK_EV_MOUSEDOWN`, `BK_EV_MOUSEUP`: `a` = button (1 left, 2 middle, 3 right, 4 back, 5 forward),
- *   `b`, `c` = x, y.
- * - `BK_EV_MOUSEWHEEL`: `fx`, `fy` = scroll in lines (positive: right / up), `c` = 1 if the device reports
- *   pixels (a touchpad), `a`, `b` = pointer x, y.
- * - `BK_EV_MOUSEENTER`, `BK_EV_MOUSELEAVE`: `a`, `b` = last pointer x, y.
- * - `BK_EV_RESIZED`: `a`, `b` = new window size in pixels.
- * - `BK_EV_DROPFILE`: `text` = the dropped file's path.
- * - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
- *
- * `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened.
- */
-typedef struct {
-  uint32_t kind;
-  int32_t a;
-  int32_t b;
-  int32_t c;
-  int32_t d;
-  uint32_t mods;
-  float fx;
-  float fy;
-  uint8_t text[BK_TEXT_CAP];
-} BkInputEvent;
-#endif
 
 #if defined(BK_WINDOW)
 /**
@@ -2735,6 +2786,249 @@ int32_t bk_audio_output_mixer(BkAudioOutput *o,
  */
 size_t bk_audio_live_handles(void);
 #endif
+
+/**
+ * Makes an empty set of actions. Free with `bk_actions_free`.
+ */
+int32_t bk_actions_new(BkActions **out_actions);
+
+/**
+ * Frees the handle.
+ */
+int32_t bk_actions_free(BkActions *a);
+
+/**
+ * Adds a button action called `name` (`len` bytes: letters, digits, `_`, `-` and `.`, at most `BK_ACTION_MAX_NAME`,
+ * not already taken) with no bindings, and writes its id to `*id` (may be null).
+ */
+int32_t bk_actions_add_button(BkActions *a,
+                              const char *name,
+                              size_t len,
+                              uint32_t *id);
+
+/**
+ * Adds an axis action, as `bk_actions_add_button` adds a button.
+ */
+int32_t bk_actions_add_axis(BkActions *a, const char *name, size_t len, uint32_t *id);
+
+/**
+ * The id of the action called `name`: 1 and `*id` written, or 0 if there is none.
+ */
+int32_t bk_actions_id(const BkActions *a, const char *name, size_t len, uint32_t *id);
+
+/**
+ * How many actions there are (their ids are 0 to `*count` - 1).
+ */
+int32_t bk_actions_count(const BkActions *a, uint32_t *count);
+
+/**
+ * An action's name, written as described at the top.
+ */
+int32_t bk_actions_name(const BkActions *a, uint32_t id, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * An action's kind (`BK_ACTION_KIND_*`) to `*kind`.
+ */
+int32_t bk_actions_kind(const BkActions *a, uint32_t id, uint32_t *kind);
+
+#if defined(BK_WINDOW)
+/**
+ * Takes a window event into account (keys, mouse buttons and focus loss; other events, and auto-repeated key
+ * presses, are ignored). Works with events from either kind of window.
+ */
+int32_t bk_actions_handle_event(BkActions *a,
+                                const BkInputEvent *event);
+#endif
+
+/**
+ * Takes a gamepad event (from `bk_gamepads_poll_event`) into account.
+ */
+int32_t bk_actions_handle_pad(BkActions *a, const BkGamepadEvent *event);
+
+/**
+ * Takes one change of input from elsewhere into account (another windowing library, a replay, a test): `kind` is a
+ * `BK_ACTION_INPUT_*`, which says what `pad`, `code` and `value` mean. Codes that name nothing are ignored, as by
+ * the other two; an unknown `kind` is `BK_ERR_INVALID`.
+ */
+int32_t bk_actions_handle_input(BkActions *a,
+                                uint32_t kind,
+                                uint32_t pad,
+                                int32_t code,
+                                float value);
+
+/**
+ * Starts a new frame: until the next call, the reads answer for the input handled so far. Call it once a frame.
+ */
+int32_t bk_actions_update(BkActions *a);
+
+/**
+ * 1 if the action is held, else 0.
+ */
+int32_t bk_actions_down(const BkActions *a, uint32_t id);
+
+/**
+ * 1 if the action went down since the update before (even if it has been released again), else 0.
+ */
+int32_t bk_actions_pressed(const BkActions *a, uint32_t id);
+
+/**
+ * 1 if the action went up since the update before (even if it has been pressed again), else 0.
+ */
+int32_t bk_actions_released(const BkActions *a, uint32_t id);
+
+/**
+ * The action's value to `*value`: -1..1 for an axis, 0 or 1 for a button.
+ */
+int32_t bk_actions_value(const BkActions *a, uint32_t id, float *value);
+
+/**
+ * Two axis actions read as a direction, shortened to length 1 if longer (so diagonals are not faster).
+ */
+int32_t bk_actions_vector(const BkActions *a,
+                          uint32_t x,
+                          uint32_t y,
+                          float *vx,
+                          float *vy);
+
+/**
+ * Adds a binding, given as bindings text (`len` bytes, such as `"key space"`). Adding one the action already has
+ * does nothing; a pair (`keys`, `pads`) only suits an axis action. `BK_ERR_INVALID` with the reason otherwise.
+ */
+int32_t bk_actions_bind(BkActions *a,
+                        uint32_t id,
+                        const char *binding,
+                        size_t len);
+
+/**
+ * Removes a binding (given as for `bk_actions_bind`): 1 if the action had it, 0 if not.
+ */
+int32_t bk_actions_unbind(BkActions *a, uint32_t id, const char *binding, size_t len);
+
+/**
+ * Removes all of an action's bindings.
+ */
+int32_t bk_actions_clear_bindings(BkActions *a, uint32_t id);
+
+/**
+ * How many bindings the action has (at most `BK_ACTION_MAX_BINDINGS`).
+ */
+int32_t bk_actions_binding_count(const BkActions *a, uint32_t id, uint32_t *count);
+
+/**
+ * The action's binding number `index` (in the order they were added) as bindings text: 1 and the text written as
+ * described at the top, or 0 if it has no such binding.
+ */
+int32_t bk_actions_binding(const BkActions *a,
+                           uint32_t id,
+                           uint32_t index,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * Sets an action's deadzone: at least 0 and less than 1 (0 by default). Used by axis actions.
+ */
+int32_t bk_actions_set_deadzone(BkActions *a, uint32_t id, float deadzone);
+
+/**
+ * An action's deadzone to `*deadzone`.
+ */
+int32_t bk_actions_deadzone(const BkActions *a, uint32_t id, float *deadzone);
+
+/**
+ * Sets how far an axis must be pushed to count as down: above 0 and at most 1 (`BK_ACTION_DEFAULT_THRESHOLD` by
+ * default).
+ */
+int32_t bk_actions_set_threshold(BkActions *a,
+                                 uint32_t id,
+                                 float threshold);
+
+/**
+ * An action's threshold to `*threshold`.
+ */
+int32_t bk_actions_threshold(const BkActions *a, uint32_t id, float *threshold);
+
+/**
+ * Every action and its bindings as bindings text, one line each in id order, written as described at the top.
+ */
+int32_t bk_actions_save(const BkActions *a,
+                        uint8_t *buf,
+                        size_t cap,
+                        size_t *len);
+
+/**
+ * Reads bindings text (`len` bytes): each action listed gets exactly the kind, settings and bindings given (added if
+ * missing), and unlisted actions are left alone. `BK_ERR_INVALID` with the line and the problem in the message if
+ * the text is wrong; then nothing changes.
+ */
+int32_t bk_actions_load(BkActions *a,
+                        const char *text,
+                        size_t len);
+
+/**
+ * The actions with a binding that reads any input `binding` reads (a key of a pair, an overlapping half of an
+ * axis...): their ids in id order to `ids` (at most `cap`; may be null when `cap` is 0), and how many there are to
+ * `*count` (which can be more than `cap`).
+ */
+int32_t bk_actions_conflicts(const BkActions *a,
+                             const char *binding,
+                             size_t len,
+                             uint32_t *ids,
+                             size_t cap,
+                             size_t *count);
+
+/**
+ * Starts listening for the next fresh input, for a controls screen (see `Actions::listen`): a key, mouse button or
+ * pad button going down, or a pad axis pushed past `BK_ACTION_LISTEN_PUSH`. Inputs already held do not count. A
+ * stick is heard as the half pushed along, a trigger whole. The input heard fires nothing and is held back until
+ * let go. Take it with `bk_actions_take_listened`.
+ */
+int32_t bk_actions_listen(BkActions *a);
+
+/**
+ * Like `bk_actions_listen`, but what is heard suits action `id`: a stick is heard as the whole axis for an axis
+ * action, and as the half pushed along for a button action.
+ */
+int32_t bk_actions_listen_for(BkActions *a,
+                              uint32_t id);
+
+/**
+ * 1 while listening is still waiting for an input, else 0.
+ */
+int32_t bk_actions_listening(const BkActions *a);
+
+/**
+ * Stops listening without hearing anything (an input heard and not yet taken is dropped too).
+ */
+int32_t bk_actions_cancel_listen(BkActions *a);
+
+/**
+ * The input listening heard, as bindings text: 1 and the text written as described at the top (once: later calls
+ * give 0 until it hears another), or 0 if nothing was heard. With `cap` too small the binding is still taken, so ask
+ * with a buffer big enough (64 bytes always is).
+ */
+int32_t bk_actions_take_listened(BkActions *a,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+
+/**
+ * How to show a binding (given as bindings text) to a player, written as described at the top: "Space", "Page Up",
+ * "Mouse Left", "Left Stick ←", "A / D". Pad buttons and triggers are named as a pad of kind `pad_kind`
+ * (`BK_PAD_KIND_*`) prints them ("A", "Cross", "RT", "L2"...), or by position for `BK_PAD_KIND_UNKNOWN`. Labels are
+ * UTF-8 and only for showing; save the bindings text. Needs no handle.
+ */
+int32_t bk_actions_label(const char *binding,
+                         size_t len,
+                         uint32_t pad_kind,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *out_len);
+
+/**
+ * How many actions handles are live (for finding leaks).
+ */
+size_t bk_actions_live_handles(void);
 
 /**
  * Gamepads from the operating system (IOKit on macOS, evdev on Linux, XInput on Windows) plus any virtual pads you add.

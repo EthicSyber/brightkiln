@@ -25,6 +25,8 @@ struct AudioGuide;
 mod ffi_audio;
 #[cfg(feature = "audio")]
 pub use ffi_audio::*;
+mod ffi_actions;
+pub use ffi_actions::*;
 mod ffi_gamepad;
 pub use ffi_gamepad::*;
 mod ffi_sprite;

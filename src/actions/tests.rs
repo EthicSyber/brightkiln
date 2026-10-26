@@ -594,3 +594,88 @@ fn focus_loss_lets_go_of_a_held_back_key() {
     a.update();
     assert_eq!(edges(&a, j), (true, true, false));
 }
+
+#[test]
+fn listen_for_suits_the_action() {
+    let mut a = Actions::new();
+    let steer = a.add_axis("steer").unwrap();
+    let left = a.add_button("left").unwrap();
+    assert!(a.listen_for(ActionId(9)).is_err());
+    assert!(!a.listening(), "an unknown id starts nothing");
+
+    // an axis action hears the whole stick axis
+    a.listen_for(steer).unwrap();
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, -0.9);
+    assert_eq!(a.take_listened(), Some(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Whole)));
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, 0.0);
+
+    // a button action hears the half pushed along
+    a.listen_for(left).unwrap();
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, -0.9);
+    assert_eq!(a.take_listened(), Some(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Negative)));
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, 0.0);
+
+    // plain listen afterwards forgets the action: halves again; keys and triggers are heard the same either way
+    a.listen_for(steer).unwrap();
+    a.listen();
+    axis(&mut a, 0, BK_PAD_AXIS_LEFTX, 0.9);
+    assert_eq!(a.take_listened(), Some(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Positive)));
+    a.listen_for(steer).unwrap();
+    axis(&mut a, 0, BK_PAD_AXIS_TRIGGERRIGHT, 0.9);
+    assert_eq!(a.take_listened(), Some(Binding::PadAxis(BK_PAD_AXIS_TRIGGERRIGHT, Half::Whole)));
+    a.listen_for(left).unwrap();
+    key(&mut a, BK_K_SPACE, true);
+    assert_eq!(a.take_listened(), Some(Binding::Key(BK_K_SPACE)));
+
+    // what was heard binds at once without an edge
+    a.bind(steer, Binding::PadAxis(BK_PAD_AXIS_TRIGGERRIGHT, Half::Whole)).unwrap();
+    a.update();
+    assert_eq!((a.value(steer), a.pressed(steer)), (0.0, false));
+}
+
+#[test]
+fn labels_for_players() {
+    use crate::gamepad::{BK_PAD_KIND_NINTENDO, BK_PAD_KIND_PLAYSTATION, BK_PAD_KIND_XBOX};
+    use crate::keys::{BK_K_F2, BK_K_LSHIFT, BK_K_PAGEUP};
+    let l = |b: Binding| b.label();
+    assert_eq!(l(Binding::Key(BK_K_SPACE)), "Space");
+    assert_eq!(l(Binding::Key(BK_K_PAGEUP)), "Page Up");
+    assert_eq!(l(Binding::Key(BK_K_LSHIFT)), "Left Shift");
+    assert_eq!(l(Binding::Key(BK_K_F2)), "F2");
+    assert_eq!(l(Binding::Keys(BK_K_A, BK_K_D)), "A / D");
+    assert_eq!(l(Binding::Mouse(1)), "Mouse Left");
+    assert_eq!(l(Binding::Mouse(5)), "Mouse Forward");
+    assert_eq!(l(Binding::PadAxis(BK_PAD_AXIS_LEFTX, Half::Negative)), "Left Stick ←");
+    assert_eq!(l(Binding::PadAxis(1, Half::Negative)), "Left Stick ↑");
+    assert_eq!(l(Binding::PadAxis(3, Half::Whole)), "Right Stick Y");
+    assert_eq!(l(Binding::PadAxis(BK_PAD_AXIS_TRIGGERRIGHT, Half::Whole)), "Right Trigger");
+    assert_eq!(l(Binding::PadButton(BK_PAD_BUTTON_SOUTH)), "South Button");
+    assert_eq!(l(Binding::PadButtons(BK_PAD_BUTTON_DPAD_LEFT, BK_PAD_BUTTON_DPAD_RIGHT)), "D-pad Left / D-pad Right");
+    let south = Binding::PadButton(BK_PAD_BUTTON_SOUTH);
+    assert_eq!(south.label_for(BK_PAD_KIND_XBOX), "A");
+    assert_eq!(south.label_for(BK_PAD_KIND_PLAYSTATION), "Cross");
+    assert_eq!(south.label_for(BK_PAD_KIND_NINTENDO), "B");
+    assert_eq!(Binding::PadAxis(BK_PAD_AXIS_TRIGGERRIGHT, Half::Whole).label_for(BK_PAD_KIND_PLAYSTATION), "R2");
+    assert_eq!(Binding::PadButton(BK_PAD_BUTTON_DPAD_LEFT).label_for(BK_PAD_KIND_XBOX), "D-pad Left");
+    // every input has a non-empty label, and different inputs of one kind get different labels
+    let mut seen = std::collections::HashSet::new();
+    for k in crate::keys::KEYS {
+        let s = l(Binding::Key(k.code));
+        assert!(!s.is_empty() && !s.starts_with("Key #"), "{s}");
+    }
+    for kind in 0..4 {
+        seen.clear();
+        for b in 0..BK_PAD_BUTTON_COUNT {
+            assert!(seen.insert(Binding::PadButton(b).label_for(kind)), "kind {kind} button {b}");
+        }
+        for ax in 0..BK_PAD_AXIS_COUNT {
+            for h in [Half::Whole, Half::Positive, Half::Negative] {
+                let s = Binding::PadAxis(ax, h).label_for(kind);
+                if ax < 4 || h != Half::Positive {
+                    assert!(seen.insert(s), "kind {kind} axis {ax} {h:?}");
+                }
+            }
+        }
+    }
+    assert_eq!(l(Binding::Key(-5)), "Key #-5");
+}

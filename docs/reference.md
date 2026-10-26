@@ -1368,6 +1368,188 @@ The name of a standard axis, such as `"left_x"`.
 
 How many native gamepad objects are alive (for finding leaks).
 
+## actions
+
+```python no-run
+from brightkiln import actions
+```
+
+Named **actions** that a game reads instead of raw input: buttons (down, pressed, released) and axes (-1 to 1), each
+bound to any number of keys, mouse buttons and gamepad controls, rebindable while the game runs and saved as text. It
+is a thin layer over the C actions API (`bk_actions_*`). Each frame: give `handle` every event, call `update` once,
+then read.
+
+```python
+import brightkiln as bk
+from brightkiln import actions
+
+controls = actions.Actions("""
+    button jump = key space, pad south
+    axis move_x = keys a d, pad left_x
+""")
+controls.handle(bk.Event(bk.KEYDOWN, key=bk.K_d))     # in a game: every event from event.get() and Gamepads.update()
+controls.update()                                     # once a frame, after the events
+assert controls.value("move_x") == 1.0 and not controls.pressed("jump")
+print(controls.labels("jump", "xbox"))                # ['Space', 'A']
+```
+
+- **Actions** are named by their name or by the id (0, 1, ...) `add_button` / `add_axis` gave. An unknown name or id
+  raises `KeyError`.
+- **Bindings** are bindings text, one at a time: `key K` (the key's constant name in lower case without `K_`:
+  `space`, `a`, `lshift`, `kp0`), `mouse M` (`left`, `middle`, `right`, `back`, `forward`), `pad C` (a gamepad button
+  or axis name; `left_y+` / `left_y-` for half an axis), and for axis actions `keys NEG POS` and `pads NEG POS`. A
+  whole text is one line per action: `button NAME = ...` or `axis NAME (deadzone D, threshold T) = ...` (settings
+  optional), `none` for no bindings, `#` comments, `;` between lines. Text that is wrong raises `ValueError` with the
+  reason (and the line).
+- **Behaviour.** A button is down while any binding is (a pad axis once pushed to the threshold); an axis takes the
+  binding pushed furthest, then its deadzone, and is down at the threshold either way. Pad bindings apply to every pad.
+  Reads answer as of the last `update`, and a tap between two updates still reads as pressed and released. Losing the
+  focus releases keys and mouse buttons; a pad going away releases its controls; auto-repeats are ignored; binding
+  changes make no edges.
+- Constants: `actions.DEFAULT_THRESHOLD` (0.5), `actions.MAX_NAME` (64 bytes), `actions.MAX_BINDINGS` (32 per action),
+  `actions.MAX_MOUSE_BUTTON` (5), `actions.LISTEN_PUSH` (0.5: how far an axis must move for `listen` to hear it).
+
+### actions.Actions(text=None)
+
+An empty set of actions, or the actions `text` describes (as `load`). It holds a native object, freed when collected or
+at once by `close()` or a `with` block. Usable from any thread: each call locks it.
+
+### Actions.add_button(name)
+
+Add a button action with no bindings; returns its id. Names are letters, digits, `_`, `-` and `.`, and unique.
+
+### Actions.add_axis(name)
+
+Add an axis action with no bindings; returns its id.
+
+### Actions.id(name)
+
+The id of the action called `name`, or `None`.
+
+### Actions.names()
+
+Every action's name, in id order. `len(actions)` is how many there are.
+
+### Actions.name(action)
+
+An action's name.
+
+### Actions.kind(action)
+
+`"button"` or `"axis"`.
+
+### Actions.handle(event)
+
+Take an event into account: an `Event` (keys, mouse buttons and focus loss count) or a `gamepad.PadEvent`.
+
+### Actions.update()
+
+Start a new frame: the reads answer for the events handled so far until the next call.
+
+### Actions.down(action)
+
+Is the action held?
+
+### Actions.pressed(action)
+
+Did it go down since the update before (even if released again since)?
+
+### Actions.released(action)
+
+Did it go up since the update before (even if pressed again since)?
+
+### Actions.value(action)
+
+-1 to 1 for an axis, 0.0 or 1.0 for a button.
+
+### Actions.vector(x, y)
+
+Two axis actions as a direction `(x, y)`, shortened to length 1 if longer.
+
+### Actions.bind(action, binding)
+
+Add a binding (bindings text). Adding one the action has does nothing; pairs only suit axis actions.
+
+### Actions.unbind(action, binding)
+
+Remove a binding; returns whether the action had it.
+
+### Actions.clear_bindings(action)
+
+Remove all of an action's bindings.
+
+### Actions.bindings(action)
+
+The action's bindings as bindings text, in the order they were added.
+
+### Actions.labels(action, kind="unknown")
+
+The action's bindings as `actions.label` shows them.
+
+### Actions.deadzone(action)
+
+The action's deadzone (0 unless set).
+
+### Actions.set_deadzone(action, deadzone)
+
+At least 0 and less than 1: axis values inside it read 0, the rest is stretched back to the full range.
+
+### Actions.threshold(action)
+
+How far an axis must be pushed to count as down (0.5 unless set).
+
+### Actions.set_threshold(action, threshold)
+
+Above 0 and at most 1.
+
+### Actions.save()
+
+Every action and its bindings as bindings text, in id order (settings only where not default).
+
+### Actions.load(text)
+
+Read bindings text: each action listed gets exactly the kind, settings and bindings given (added if missing); unlisted
+actions are left alone. If the text is wrong, `ValueError` names the line and nothing changes.
+
+### Actions.conflicts(binding)
+
+The names of the actions with a binding reading any input `binding` reads (one key of a pair, an overlapping half of
+an axis), for a controls screen to warn about or undo a clash.
+
+### Actions.listen(action=None)
+
+Listen for the next fresh input (a key, mouse button or pad button going down, or a pad axis pushed past
+`actions.LISTEN_PUSH`; anything already held does not count). A stick is heard as the half pushed along, or as the
+whole axis when `action` is an axis action; a trigger whole. The input heard fires nothing and is held back until let
+go, so binding it at once makes no edge.
+
+### Actions.listening
+
+Is `listen` still waiting?
+
+### Actions.cancel_listen()
+
+Stop listening (an input heard and not taken is dropped).
+
+### Actions.take_listened()
+
+What `listen` heard, as bindings text (once), or `None`.
+
+### Actions.close()
+
+Free the native object now; later uses raise `BrightkilnError`.
+
+### actions.label(binding, kind="unknown")
+
+How to show a binding to a player: `"Space"`, `"Page Up"`, `"Mouse Left"`, `"Left Stick ←"`, `"Right Trigger"`,
+`"A / D"`. With `kind` (`"xbox"`, `"playstation"`, `"nintendo"`: a `PadInfo.kind`), pad buttons and triggers as that
+pad prints them (`"A"`, `"Cross"`, `"RT"`, `"L2"`); `"unknown"` names them by position (`"South Button"`). Labels are
+for showing only: save the bindings text.
+
+### actions.live_handles()
+
+How many native actions objects are alive (for finding leaks).
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.

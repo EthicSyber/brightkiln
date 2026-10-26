@@ -24,6 +24,16 @@
   half of an axis). `Actions::listen` hears the next fresh key, mouse button, pad button or axis push past
   `BK_ACTION_LISTEN_PUSH` (inputs already held do not count), returned once by `take_listened` (or `cancel_listen`);
   the input heard fires nothing and is held back until let go, so binding it at once makes no edge either.
+- Input actions, piece 3: **from C and Python**. `Actions::listen_for(id)` listens for one action, so a stick is heard
+  as the whole axis for an axis action and as the pushed half for a button action. `Binding::label` /
+  `label_for(pad_kind)` give what to show a player ("Space", "Page Up", "Mouse Left", "Left Stick ←", "Right
+  Trigger", "A / D"; "A", "Cross", "RT", "L2" for a known kind of pad), built once in Rust for C and Python; the text
+  form stays the one to save. C: `bk_actions_*` with the gamepad API's handle rules (new/free, add, id/count/name/kind,
+  handle a window event, a pad event or raw input via `BK_ACTION_INPUT_*`, update, the reads and `vector`, bindings
+  as text one at a time, deadzone/threshold, save/load with the error line in the message, conflicts,
+  listen/listen_for/cancel/take, `bk_actions_label`), with a C smoke test. Python: `actions.Actions` (actions by
+  name or id, `handle` takes window `Event`s and `gamepad.PadEvent`s, bindings as text, `labels`) and
+  `actions.label`, with tests.
 
 ## 0.23.0
 

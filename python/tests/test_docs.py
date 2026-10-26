@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import audio, gamepad, gpu
+from brightkiln import actions, audio, gamepad, gpu
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -123,7 +123,7 @@ PUBLIC = [
     ("AudioBuffer", audio.AudioBuffer), ("Mixer", audio.Mixer), ("Soundboard", audio.Soundboard), ("Pad", audio.Pad),
     ("AudioOutput", audio.AudioOutput), ("AudioStream", audio.AudioStream), ("Effect", audio.Effect), ("Filter", audio.Filter), ("Delay", audio.Delay),
     ("Reverb", audio.Reverb), ("Compressor", audio.Compressor), ("Distortion", audio.Distortion), ("Chorus", audio.Chorus),
-    ("Gamepads", gamepad.Gamepads), ("VirtualPad", gamepad.VirtualPad),
+    ("Gamepads", gamepad.Gamepads), ("VirtualPad", gamepad.VirtualPad), ("Actions", actions.Actions),
 ]
 AUDIO_FUNCTIONS = [n for n, f in vars(audio).items() if inspect.isfunction(f) and not n.startswith("_")
                    and f.__module__ == audio.__name__]
@@ -147,6 +147,11 @@ def test_the_reference_describes_every_public_name():
     missing += [f"gamepad.{n}" for n in pad_functions if f"gamepad.{n}" not in reference]
     missing += [f"gamepad.{n}" for n in ("PadEvent", "PadInfo", "VirtualPad", "Gamepads") if f"gamepad.{n}" not in reference]
     missing += [n for n in dir(gamepad) if n.isupper() and not n.startswith("_") and n != "POINTER" and n not in reference]
+    action_functions = [n for n, f in vars(actions).items() if inspect.isfunction(f) and not n.startswith("_")
+                        and f.__module__ == actions.__name__]
+    missing += [f"actions.{n}" for n in action_functions + ["Actions"] if f"actions.{n}" not in reference]
+    missing += [f"actions.{n}" for n in dir(actions) if n.isupper() and not n.startswith("_") and n != "POINTER"
+                and f"actions.{n}" not in reference]
     for name in dir(bk):
         constant = name.isupper() and name != "POINTER" and not name.startswith(("_", "K_"))
         named_key = name.startswith("K_") and len(name) > 3

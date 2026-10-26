@@ -1228,9 +1228,10 @@ from . import gpu  # noqa: E402  (needs the helpers above)
 if hasattr(_L, "bk_mixer_new"):  # a library built without the "audio" feature has no sound
     from . import audio  # noqa: E402
 from . import gamepad  # noqa: E402
+from . import actions  # noqa: E402
 
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "SpriteSheet", "Animation", "draw", "image", "gpu", "audio", "gamepad", "display", "event", "Event", "Clock", "key", "mouse",
+    "Surface", "Font", "BrightkilnError", "SpriteSheet", "Animation", "draw", "image", "gpu", "audio", "gamepad", "actions", "display", "event", "Event", "Clock", "key", "mouse",
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",

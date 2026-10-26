@@ -29,6 +29,7 @@
 //! in [`text`]), [`Actions::conflicts`] finds the actions already using an input, and [`Actions::listen`] waits for
 //! the player to press whatever they want to bind.
 
+mod label;
 #[cfg(test)]
 mod tests;
 pub mod text;
@@ -138,7 +139,8 @@ impl Binding {
     }
 
     /// The same binding with a half of a pad axis widened to the whole axis (anything else is unchanged). What
-    /// [`Actions::listen`] hears from a stick is the half it was pushed along; an axis action usually wants the whole.
+    /// [`Actions::listen`] hears from a stick is the half it was pushed along; an axis action usually wants the whole
+    /// (which [`Actions::listen_for`] gives it).
     pub fn whole(self) -> Binding {
         match self {
             Binding::PadAxis(a, _) => Binding::PadAxis(a, Half::Whole),
@@ -228,6 +230,8 @@ struct Action {
 #[derive(Default)]
 struct Listen {
     on: bool,
+    /// The kind of action the input is for ([`Actions::listen_for`]), if any.
+    want: Option<ActionKind>,
     heard: Option<Binding>,
     keys: HashSet<i32>,
     mouse: u32,
@@ -581,7 +585,8 @@ impl Actions {
                 let old = self.pads.get(&pad).map_or(0.0, |p| p.axes[axis as usize]);
                 // A fresh push: past the mark now, and not past it the same way before.
                 if l.on && v.abs() >= BK_ACTION_LISTEN_PUSH && old * v.signum() < BK_ACTION_LISTEN_PUSH {
-                    let half = if axis == BK_PAD_AXIS_TRIGGERLEFT || axis == BK_PAD_AXIS_TRIGGERRIGHT {
+                    let trigger = axis == BK_PAD_AXIS_TRIGGERLEFT || axis == BK_PAD_AXIS_TRIGGERRIGHT;
+                    let half = if trigger || l.want == Some(ActionKind::Axis) {
                         Half::Whole
                     } else if v > 0.0 {
                         Half::Positive
@@ -717,7 +722,18 @@ impl Actions {
     /// forgets anything heard and not yet taken.
     pub fn listen(&mut self) {
         self.listen.on = true;
+        self.listen.want = None;
         self.listen.heard = None;
+    }
+
+    /// Like [`listen`](Self::listen), but what is heard suits the action `id`: for an axis action a stick is heard
+    /// as the whole axis (`PadAxis(axis, Whole)`), for a button action as the half it was pushed along. Everything
+    /// else is heard as by `listen`. An error (and no listening) for an unknown id.
+    pub fn listen_for(&mut self, id: ActionId) -> Result<(), String> {
+        let kind = self.need(id)?.kind;
+        self.listen();
+        self.listen.want = Some(kind);
+        Ok(())
     }
 
     /// Is [`listen`](Self::listen) still waiting for an input?
