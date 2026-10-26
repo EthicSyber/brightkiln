@@ -1,4 +1,19 @@
 # Changelog
+## 0.26.0
+
+- **2D camera and tilemaps**, piece 1: the camera, from Rust (`camera` module, `Camera2D`). It shows world point
+  `center` at the middle of a screen `viewport` (also the clip to draw with), magnified by `zoom` (held between
+  `BK_MIN_SCALE` and `BK_MAX_SCALE`); `zoom_about` zooms keeping a screen point fixed, and `scroll` moves the view.
+  Optional world `bounds` keep the view inside (centring it along an axis where the bounds are smaller). Pixel
+  snapping (on by default) rounds the view's offset to whole pixels without letting anything outside the bounds show.
+  `world_to_screen`, `screen_to_world`, `visible_world`, `world_rect_to_screen` (edges rounded one by one, so
+  neighbouring tiles share edges at any zoom) and `place`, which turns a world sprite into `blit_ex` arguments for
+  either renderer and culls it when off view. `follow` a target with a dead zone and a `follow_speed` (0 catches up
+  at once; otherwise each update moves `speed * dt` of the way, never overshooting). `shake(amplitude, duration,
+  frequency)` from seeded value noise, fading with the square of the time left; a weaker shake does not cut a stronger
+  one short. No rotation. Same-machine bit-identical results (only `+ - * /`, `floor` and `sqrt`). Property-tested:
+  round trips, bounds covering the view, shared edges, following never overshooting, determinism.
+
 ## 0.25.0
 
 - **2D collision**, piece 1: the core, from Rust (`collide` module). Shapes: an axis-aligned rectangle (`Aabb`), a
