@@ -260,3 +260,207 @@ fn same_inputs_same_bits() {
         assert_eq!(again.points, first.points);
     }
 }
+
+// ---- swept casts ----
+
+#[test]
+fn cast_box_onto_floor() {
+    let floor = Shape::rect(-100.0, 10.0, 200.0, 10.0);
+    let b = Shape::rect(0.0, 0.0, 4.0, 4.0);
+    let h = b.cast(v(0.0, 20.0), &floor).unwrap();
+    assert!(close(h.t, 0.3) || (h.t - 0.3).abs() < 1e-4, "{h:?}");
+    assert_eq!(h.normal, v(0.0, -1.0));
+    assert!(!h.start_overlap);
+    assert!(
+        !overlaps(&b.translated(v(0.0, 20.0 * h.t)), &floor)
+            || collide(&b.translated(v(0.0, 20.0 * h.t)), &floor).unwrap().depth < 1e-3
+    );
+    // Falling short, moving away, sliding along: no hit.
+    assert!(b.cast(v(0.0, 5.0), &floor).is_none());
+    assert!(b.cast(v(0.0, -50.0), &floor).is_none());
+    assert!(b.cast(v(0.0, 0.0), &floor).is_none());
+    let resting = Shape::rect(0.0, 6.0, 4.0, 4.0);
+    assert!(resting.cast(v(30.0, 0.0), &floor).is_none());
+    assert!(resting.cast(v(3.0, -3.0), &floor).is_none());
+    let h = resting.cast(v(1.0, 1.0), &floor).unwrap();
+    assert!(h.start_overlap && h.t == 0.0 && h.normal == v(0.0, -1.0));
+}
+
+#[test]
+fn cast_circle_and_corner() {
+    let wall = Shape::rect(10.0, 0.0, 10.0, 10.0);
+    let c = Shape::circle(v(0.0, 5.0), 2.0);
+    let h = c.cast(v(20.0, 0.0), &wall).unwrap();
+    assert!((h.t - 0.4).abs() < 1e-4, "{h:?}");
+    assert!(close_v(h.normal, v(-1.0, 0.0)));
+    assert!(close_v(h.point, v(10.0, 5.0)));
+    // Toward the corner at (10, 0) along the diagonal: meets it head on.
+    let c = Shape::circle(v(0.0, -10.0), 1.0);
+    let h = c.cast(v(20.0, 20.0), &wall).unwrap();
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    assert!(close_v(h.normal, v(-s, -s)) || (h.normal - v(-s, -s)).length() < 1e-3, "{h:?}");
+    assert!(((v(0.0, -10.0) + v(20.0, 20.0) * h.t) - v(10.0, 0.0)).length() - 1.0 < 1e-3);
+    // Just passing the corner.
+    assert!(Shape::circle(v(0.0, -2.0), 1.0).cast(v(30.0, 0.0), &wall).is_none());
+}
+
+#[test]
+fn cast_polygon_and_segment() {
+    let ramp = Shape::segment(v(0.0, 10.0), v(10.0, 0.0));
+    let tri = Shape::polygon(&[v(0.0, 0.0), v(2.0, 0.0), v(0.0, 2.0)]).unwrap().translated(v(-1.0, -1.0));
+    let h = tri.cast(v(10.0, 10.0), &ramp).unwrap();
+    assert!(h.t > 0.0 && h.t < 1.0);
+    let moved = tri.translated(v(10.0, 10.0) * h.t);
+    assert!(collide(&moved, &ramp).is_none_or(|c| c.depth < 1e-3));
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    assert!((h.normal - v(-s, -s)).length() < 1e-3, "{h:?}");
+}
+
+// ---- grid ----
+
+#[test]
+fn grid_basics() {
+    assert_eq!(SpatialGrid::new(0.0).unwrap_err(), GridError::BadCellSize);
+    assert_eq!(SpatialGrid::new(f32::NAN).unwrap_err(), GridError::BadCellSize);
+    let mut g = SpatialGrid::new(10.0).unwrap();
+    assert!(g.is_empty());
+    assert_eq!(g.insert(Shape::circle(v(f32::INFINITY, 0.0), 1.0), 0), Err(GridError::NonFinite));
+    let a = g.insert(Shape::rect(0.0, 0.0, 5.0, 5.0), 7).unwrap();
+    let b = g.insert(Shape::circle(v(6.0, 2.0), 2.0), 8).unwrap();
+    let c = g.insert(Shape::rect(-1000.0, 50.0, 2000.0, 5.0), 9).unwrap();
+    assert_eq!((a, b, c), (ShapeId(1), ShapeId(2), ShapeId(3)));
+    assert_eq!(g.len(), 3);
+    assert_eq!(g.user_data(b), Some(8));
+    assert!(g.set_user_data(b, 80));
+    assert_eq!(g.user_data(b), Some(80));
+    assert_eq!(g.pairs(), vec![(a, b)]);
+    assert_eq!(g.contacts().len(), 1);
+    assert_eq!(g.query_point(v(1.0, 1.0)), vec![a]);
+    assert_eq!(g.query_point(v(0.0, 52.0)), vec![c]);
+    assert_eq!(g.query_aabb(&Aabb::new(-5.0, -5.0, 100.0, 100.0)), vec![a, b, c]);
+    assert_eq!(g.query_shape(&Shape::circle(v(5.0, 2.0), 0.1)), vec![a, b]);
+    assert_eq!(g.query_shape_filtered(&Shape::circle(v(5.0, 2.0), 0.1), |id| id != a), vec![b]);
+    // Moving and removing.
+    assert!(g.translate(b, v(0.0, 47.0)));
+    assert_eq!(g.pairs(), vec![(b, c)]);
+    assert!(g.set_shape(a, Shape::rect(500.0, 48.0, 5.0, 5.0)));
+    assert_eq!(g.pairs(), vec![(a, c), (b, c)]);
+    assert!(!g.set_shape(a, Shape::circle(v(f32::NAN, 0.0), 1.0)));
+    assert_eq!(g.remove(c).map(|s| s.center()), Some(v(0.0, 52.5)));
+    assert_eq!(g.remove(c), None);
+    assert!(g.pairs().is_empty());
+    assert!(!g.translate(c, v(1.0, 1.0)));
+    // Ids are not reused, even after clear.
+    assert_eq!(g.insert(Shape::circle(v(0.0, 0.0), 1.0), 0), Ok(ShapeId(4)));
+    g.clear();
+    assert_eq!(g.insert(Shape::circle(v(0.0, 0.0), 1.0), 0), Ok(ShapeId(5)));
+    assert_eq!(g.iter().map(|(id, _)| id).collect::<Vec<_>>(), vec![ShapeId(5)]);
+}
+
+#[test]
+fn grid_raycast_and_cast() {
+    let mut g = SpatialGrid::new(4.0).unwrap();
+    let far = g.insert(Shape::rect(40.0, -5.0, 2.0, 10.0), 0).unwrap();
+    let near = g.insert(Shape::rect(20.0, -5.0, 2.0, 10.0), 0).unwrap();
+    let twin = g.insert(Shape::rect(20.0, -5.0, 2.0, 10.0), 0).unwrap();
+    let (id, h) = g.raycast(v(0.0, 0.0), v(100.0, 0.0)).unwrap();
+    assert_eq!(id, near, "the tie goes to the smaller id");
+    assert!(close(h.t, 0.2));
+    let (id, _) = g.raycast_filtered(v(0.0, 0.0), v(100.0, 0.0), |i| i != near && i != twin).unwrap();
+    assert_eq!(id, far);
+    assert!(g.raycast(v(0.0, 0.0), v(10.0, 0.0)).is_none());
+    assert!(g.raycast(v(0.0, 0.0), v(0.0, 100.0)).is_none());
+    // Backwards, and from inside.
+    assert_eq!(g.raycast(v(100.0, 0.0), v(0.0, 0.0)).unwrap().0, far);
+    assert!(g.raycast(v(21.0, 0.0), v(0.0, 0.0)).unwrap().1.inside);
+    let (id, h) = g.cast(&Shape::circle(v(0.0, 0.0), 1.0), v(100.0, 0.0)).unwrap();
+    assert_eq!(id, near);
+    assert!((h.t - 0.19).abs() < 1e-4);
+}
+
+// ---- move and slide ----
+
+fn room() -> SpatialGrid {
+    let mut g = SpatialGrid::new(16.0).unwrap();
+    g.insert(Shape::rect(-100.0, 0.0, 200.0, 10.0), 1).unwrap(); // floor, top at y = 0
+    g.insert(Shape::rect(50.0, -100.0, 10.0, 100.0), 2).unwrap(); // wall, left side at x = 50
+    g.insert(Shape::rect(-100.0, -60.0, 200.0, 10.0), 3).unwrap(); // ceiling, bottom at y = -50
+    g
+}
+
+#[test]
+fn slide_lands_on_floor() {
+    let g = room();
+    let body = Shape::rect(0.0, -20.0, 10.0, 10.0);
+    let o = SlideOptions::default();
+    let r = g.move_and_slide(&body, v(5.0, 30.0), &o, |_| true);
+    assert!(r.on_floor && !r.on_wall && !r.on_ceiling, "{r:?}");
+    assert_eq!(r.floor_normal, Some(v(0.0, -1.0)));
+    assert!((r.delta.y - 9.99).abs() < 1e-3, "{r:?}");
+    assert!((r.delta.x - 5.0).abs() < 1e-3, "slides on along the floor: {r:?}");
+    assert_eq!(r.position, body.center() + r.delta);
+    assert_eq!(r.clip(v(3.0, 50.0)), v(3.0, 0.0));
+    // Standing still on it, falling a little: stays, still on the floor.
+    let standing = body.translated(r.delta);
+    let r2 = g.move_and_slide(&standing, v(0.0, 1.0), &o, |_| true);
+    assert!(r2.on_floor && r2.delta.y.abs() < 1e-3, "{r2:?}");
+    // Walking along it without falling: no hit.
+    let r3 = g.move_and_slide(&standing, v(8.0, 0.0), &o, |_| true);
+    assert!(r3.hits.is_empty() && r3.delta == v(8.0, 0.0), "{r3:?}");
+    // Deterministic.
+    assert_eq!(g.move_and_slide(&body, v(5.0, 30.0), &o, |_| true), r);
+}
+
+#[test]
+fn slide_along_wall_and_ceiling() {
+    let g = room();
+    let o = SlideOptions::default();
+    let body = Shape::rect(30.0, -30.0, 10.0, 10.0);
+    let r = g.move_and_slide(&body, v(20.0, -5.0), &o, |_| true);
+    assert!(r.on_wall && !r.on_floor, "{r:?}");
+    assert!((r.delta.x - 9.99).abs() < 1e-3 && (r.delta.y + 5.0).abs() < 1e-3, "{r:?}");
+    let r = g.move_and_slide(&body, v(0.0, -40.0), &o, |_| true);
+    assert!(r.on_ceiling && (r.delta.y + 19.99).abs() < 1e-3, "{r:?}");
+    assert_eq!(r.clip(v(1.0, -7.0)), v(1.0, 0.0));
+    // Into the corner of floor and wall: stops in it.
+    let low = Shape::rect(30.0, -12.0, 10.0, 10.0);
+    let r = g.move_and_slide(&low, v(30.0, 30.0), &o, |_| true);
+    assert!(r.on_wall && r.on_floor, "{r:?}");
+    assert!((r.delta.x - 9.99).abs() < 1e-3 && (r.delta.y - 1.9929).abs() < 1e-3, "{r:?}");
+}
+
+#[test]
+fn slide_slopes_and_options() {
+    let mut g = SpatialGrid::new(16.0).unwrap();
+    // A 30 degree slope and a 60 degree one, rising to the right (y down).
+    let gentle = g.insert(Shape::segment(v(0.0, 0.0), v(100.0, -57.735)), 0).unwrap();
+    let body = Shape::circle(v(50.0, -60.0), 2.0);
+    let r = g.move_and_slide(&body, v(0.0, 40.0), &SlideOptions::default(), |_| true);
+    assert!(r.on_floor && r.hits[0].id == gentle, "{r:?}");
+    assert!(r.delta.x < 0.0, "slides down the slope: {r:?}");
+    let steep = SlideOptions { floor_max_angle: 20.0, ..SlideOptions::default() };
+    let r = g.move_and_slide(&body, v(0.0, 40.0), &steep, |_| true);
+    assert!(r.on_wall && !r.on_floor, "{r:?}");
+    // Sideways gravity: "up" is to the left.
+    let side = SlideOptions { up: v(-1.0, 0.0), ..SlideOptions::default() };
+    let wall = g.insert(Shape::rect(200.0, -100.0, 10.0, 200.0), 0).unwrap();
+    let r = g.move_and_slide(&Shape::circle(v(150.0, 50.0), 2.0), v(100.0, 0.0), &side, |_| true);
+    assert!(r.on_floor && r.hits[0].id == wall, "{r:?}");
+    // Filtered out: passes through.
+    let r = g.move_and_slide(&Shape::circle(v(150.0, 50.0), 2.0), v(100.0, 0.0), &side, |id| id != wall);
+    assert!(r.hits.is_empty() && r.delta == v(100.0, 0.0));
+    // One iteration: stops at the first hit without sliding.
+    let one = SlideOptions { max_iterations: 1, ..SlideOptions::default() };
+    let r = g.move_and_slide(&body, v(0.0, 40.0), &one, |_| true);
+    assert_eq!(r.delta.x, 0.0);
+}
+
+#[test]
+fn slide_pushes_out_first() {
+    let g = room();
+    let sunk = Shape::rect(0.0, -7.0, 10.0, 10.0);
+    let r = g.move_and_slide(&sunk, v(0.0, 0.0), &SlideOptions::default(), |_| true);
+    assert!(r.on_floor && r.hits.len() == 1, "{r:?}");
+    assert!((r.delta.y + 3.01).abs() < 1e-4, "{r:?}");
+    assert!(!overlaps(&sunk.translated(r.delta), &g.get(ShapeId(1)).copied().unwrap()));
+}

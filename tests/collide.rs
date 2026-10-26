@@ -3,7 +3,7 @@
 //! segment casts against signed distances computed separately.
 #![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
-use brightkiln::collide::{collide, overlaps, Aabb, Polygon, Shape, Vec2};
+use brightkiln::collide::{collide, overlaps, Aabb, Polygon, Shape, ShapeId, SlideOptions, SpatialGrid, Vec2};
 use proptest::prelude::*;
 
 const TOL: f32 = 2e-3;
@@ -246,6 +246,165 @@ proptest! {
                 }
             }
         }
+    }
+}
+
+/// The first time (by fine sampling, then halving) at which `a` moved by `motion * t` overlaps `b`.
+fn reference_toi(a: &Shape, motion: Vec2, b: &Shape) -> Option<f32> {
+    const N: usize = 2000;
+    let at = |t: f32| overlaps(&a.translated(motion * t), b);
+    let k = (1..=N).find(|&k| at(k as f32 / N as f32))?;
+    let (mut lo, mut hi) = ((k - 1) as f32 / N as f32, k as f32 / N as f32);
+    for _ in 0..30 {
+        let mid = (lo + hi) * 0.5;
+        if at(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(hi)
+}
+
+fn depth_at(a: &Shape, b: &Shape) -> f32 {
+    collide(a, b).map_or(0.0, |c| c.depth)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 1500, ..ProptestConfig::default() })]
+
+    #[test]
+    fn sweeps_match_reference(a in shape(), b in shape(), m in point()) {
+        prop_assume!(!overlaps(&a, &b));
+        let tol = TOL * (scale(&a, &b) + m.length());
+        let hit = a.cast(m, &b);
+        let reference = reference_toi(&a, m, &b);
+        match hit {
+            Some(h) => {
+                prop_assert!(!h.start_overlap);
+                prop_assert!((0.0..=1.0).contains(&h.t));
+                prop_assert!((h.normal.length() - 1.0).abs() < 1e-3);
+                let moved = a.translated(m * h.t);
+                prop_assert!(depth_at(&moved, &b) <= tol, "overlaps at the hit: {:?}", collide(&moved, &b));
+                // Really touching there: a small nudge toward the other shape overlaps it (small, as a thin
+                // shape could pass right through).
+                let touching = [1e-3, 1e-2, 0.1, 1.0].iter().any(|k| overlaps(&moved.translated(-h.normal * (tol * k)), &b));
+                prop_assert!(touching, "not touching at the hit {:?}", h);
+                if let Some(r) = reference {
+                    prop_assert!(h.t <= r + tol / (1.0 + m.length()), "hit late: {} vs {}", h.t, r);
+                }
+            }
+            None => {
+                if let Some(r) = reference {
+                    // Only a graze shallower than the tolerance may be missed.
+                    let mut deepest = 0.0f32;
+                    for k in 0..=200 {
+                        let t = r + (1.0 - r) * k as f32 / 200.0;
+                        deepest = deepest.max(depth_at(&a.translated(m * t), &b));
+                    }
+                    prop_assert!(deepest <= tol, "missed a hit at {} (depth {})", r, deepest);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grid_matches_brute_force(
+        shapes in proptest::collection::vec(shape(), 1..30),
+        cell in 2.0f32..40.0,
+        removes in proptest::collection::vec(any::<prop::sample::Index>(), 0..5),
+        moves in proptest::collection::vec((any::<prop::sample::Index>(), point()), 0..5),
+        probe in shape(),
+        p in point(),
+        from in point(),
+        to in point(),
+        m in point(),
+    ) {
+        let mut g = SpatialGrid::new(cell).unwrap();
+        let mut live: Vec<(ShapeId, Shape)> = Vec::new();
+        for s in &shapes {
+            let id = g.insert(*s, 0).unwrap();
+            live.push((id, *s));
+        }
+        for (i, d) in &moves {
+            let k = i.index(live.len());
+            let moved = live[k].1.translated(*d * 0.5);
+            prop_assert!(g.set_shape(live[k].0, moved));
+            live[k].1 = moved;
+        }
+        for i in &removes {
+            if !live.is_empty() {
+                let k = i.index(live.len());
+                let (id, _) = live.remove(k);
+                prop_assert!(g.remove(id).is_some());
+            }
+        }
+        prop_assert_eq!(g.len(), live.len());
+        let area = probe.aabb();
+        let want: Vec<ShapeId> = live.iter().filter(|(_, s)| s.aabb().overlaps(&area)).map(|(i, _)| *i).collect();
+        prop_assert_eq!(g.query_aabb(&area), want);
+        let want: Vec<ShapeId> = live.iter().filter(|(_, s)| overlaps(&probe, s)).map(|(i, _)| *i).collect();
+        prop_assert_eq!(g.query_shape(&probe), want);
+        let want: Vec<ShapeId> = live.iter().filter(|(_, s)| s.contains_point(p)).map(|(i, _)| *i).collect();
+        prop_assert_eq!(g.query_point(p), want);
+        let mut want = Vec::new();
+        for (i, (a, sa)) in live.iter().enumerate() {
+            for (b, sb) in &live[i + 1..] {
+                if overlaps(sa, sb) {
+                    want.push((*a, *b));
+                }
+            }
+        }
+        prop_assert_eq!(g.pairs(), want.clone());
+        prop_assert_eq!(g.contacts().into_iter().map(|(a, b, _)| (a, b)).collect::<Vec<_>>(), want);
+        // Nearest first; ties to the smaller id.
+        let mut want_ray: Option<(ShapeId, f32)> = None;
+        for (id, s) in &live {
+            if let Some(h) = s.raycast(from, to) {
+                if want_ray.is_none_or(|(_, t)| h.t < t) {
+                    want_ray = Some((*id, h.t));
+                }
+            }
+        }
+        prop_assert_eq!(g.raycast(from, to).map(|(i, h)| (i, h.t)), want_ray);
+        let mut want_cast: Option<(ShapeId, f32)> = None;
+        for (id, s) in &live {
+            if let Some(h) = probe.cast(m, s) {
+                if want_cast.is_none_or(|(_, t)| h.t < t) {
+                    want_cast = Some((*id, h.t));
+                }
+            }
+        }
+        prop_assert_eq!(g.cast(&probe, m).map(|(i, h)| (i, h.t)), want_cast);
+    }
+
+    #[test]
+    fn slides_stay_clear(
+        shapes in proptest::collection::vec(shape(), 1..15),
+        body in shape(),
+        m in point(),
+        up in point(),
+        iterations in 1u32..6,
+    ) {
+        let mut g = SpatialGrid::new(16.0).unwrap();
+        for s in &shapes {
+            g.insert(*s, 0).unwrap();
+        }
+        if !g.query_shape(&body).is_empty() {
+            return Ok(());
+        }
+        let m = m * 2.0;
+        let o = SlideOptions { up, max_iterations: iterations, ..SlideOptions::default() };
+        let r = g.move_and_slide(&body, m, &o, |_| true);
+        let moved = body.translated(r.delta);
+        let tol = TOL * (scale(&body, &body) + m.length());
+        for (id, s) in g.iter() {
+            prop_assert!(depth_at(&moved, s) <= tol, "ended inside {:?}: {:?}", id, collide(&moved, s));
+        }
+        prop_assert!(r.delta.length() <= m.length() * 1.0001 + 1e-3);
+        prop_assert!(r.hits.len() <= iterations as usize);
+        prop_assert_eq!(r.on_floor, r.floor_normal.is_some());
+        prop_assert_eq!(&g.move_and_slide(&body, m, &o, |_| true), &r);
     }
 }
 

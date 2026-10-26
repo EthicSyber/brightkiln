@@ -65,7 +65,7 @@ fn min_along(c: &Core, u: Vec2) -> f32 {
 }
 
 /// The closest pair of points (on `a`, on `b`) of two cores that do not overlap.
-fn closest_pair(a: &Core, b: &Core) -> (Vec2, Vec2) {
+pub(crate) fn closest_pair(a: &Core, b: &Core) -> (Vec2, Vec2) {
     let mut best = (f32::INFINITY, a.v[0], b.v[0]);
     for &p in a.points() {
         let q = b.closest_on_boundary(p);

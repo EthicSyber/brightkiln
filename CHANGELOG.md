@@ -14,6 +14,19 @@
   series). Property-tested against plain reference versions: the overlap depth is checked against the least overlap
   over a set of directions that holds the answer, and casts and point tests against separately computed signed
   distances.
+- **2D collision**, piece 2: the broad phase and character movement, from Rust. `Shape::cast(motion, other)` sweeps a
+  shape along a straight motion and returns the first `CastHit` (time of impact `t` from 0 to 1, point, normal facing
+  the mover; shapes already overlapping hit at once with `start_overlap` only when the motion goes deeper, so a shape
+  resting on a floor can slide along or step off it). `SpatialGrid`: a sparse grid of square cells with
+  `insert`/`set_shape`/`translate`/`remove`, a `user_data` number per shape, ids (`ShapeId`) that count up and are
+  never reused, `query_aabb`, `query_shape`, `query_point`, every overlapping pair (`pairs`, `contacts`), `raycast`
+  (walking the cells in order) and `cast`, with `_filtered` versions to skip shapes; shapes covering more than 64
+  cells go on a list every query checks. Every list comes back sorted by id. `move_and_slide(shape, motion, options,
+  filter)` sweeps a character, stops a small skin short of what it meets and slides along it (at most 4 sweeps by
+  default), pushes out of anything it starts in, and returns the position, the hits, `on_floor`/`on_wall`/
+  `on_ceiling` (by a configurable up direction and a 45 degree floor slope by default) and `clip` for velocities.
+  Property-tested: casts against a finely sampled time of first overlap, every grid query, pair, raycast and cast
+  against testing every shape, and slides never ending inside anything.
 - A [roadmap](ROADMAP.md) for the versions after this one, linked from the README.
 
 ## 0.24.0

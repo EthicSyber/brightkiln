@@ -16,20 +16,33 @@
 //!   [`RayHit`]: `t` from 0 (the start) to 1 (the end), the point, and the surface normal there. A cast that starts
 //!   inside the shape hits at once (`t = 0`, `inside = true`, zero normal).
 //! - [`Shape::contains_point`] tests a point (the boundary counts as inside).
+//! - [`Shape::cast`] sweeps a shape along a straight motion against another and returns the first contact as a
+//!   [`CastHit`] (the time of impact).
+//!
+//! For many shapes, a [`SpatialGrid`] files them in square cells so queries only look at nearby ones: shapes in an
+//! area, at a point or overlapping a shape, every overlapping pair, raycasts and swept casts, each returning ids
+//! sorted. [`SpatialGrid::move_and_slide`] moves a character's shape through it, stopping at walls and sliding
+//! along them, and reports floor, wall and ceiling hits (see [`SlideOptions`]).
 //!
 //! **Determinism.** The same inputs give bit-identical results on the same build and machine: there are no hash
 //! orders or threads, the only math beyond `+ - * /` is `sqrt` (which IEEE 754 rounds exactly), and rotations take
 //! their sine and cosine from the crate's own series once, when a shape is built. Results across platforms should
 //! agree too but are not promised bit for bit. Non-finite inputs never panic, but their results are unspecified.
 
+mod cast;
+mod grid;
 mod narrow;
 mod ray;
 mod shape;
+mod slide;
 #[cfg(test)]
 mod tests;
 
+pub use cast::CastHit;
+pub use grid::{GridError, ShapeId, SpatialGrid};
 pub use ray::RayHit;
 pub use shape::{Aabb, Circle, Polygon, PolygonError, Segment, Shape, MAX_POLYGON_POINTS};
+pub use slide::{SlideHit, SlideOptions, SlideResult};
 
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 

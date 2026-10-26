@@ -1,0 +1,486 @@
+//! The broad phase: a sparse uniform grid of shapes, with area, point and shape queries, overlapping pairs,
+//! raycasts and swept casts.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+
+use super::cast::CastHit;
+use super::ray::RayHit;
+use super::shape::{Aabb, Shape};
+use super::{collide, overlaps, Contact, Vec2};
+
+/// Names a shape in a [`SpatialGrid`]. Ids count up from 1 in the order shapes are inserted and are never reused
+/// by the same grid, so sorting by id is insertion order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ShapeId(pub u32);
+
+impl ShapeId {
+    /// The number inside.
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// Why a grid could not be made or a shape could not be inserted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridError {
+    /// The cell size is not a finite number above 0.
+    BadCellSize,
+    /// The shape has a coordinate (or radius) that is infinite or NaN.
+    NonFinite,
+    /// Every id has been handed out (after about four billion inserts).
+    OutOfIds,
+}
+
+impl fmt::Display for GridError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            GridError::BadCellSize => "the cell size must be a finite number above 0",
+            GridError::NonFinite => "the shape is not finite",
+            GridError::OutOfIds => "the grid has run out of shape ids",
+        })
+    }
+}
+
+impl std::error::Error for GridError {}
+
+/// Shapes covering more cells than this are kept on a list every query checks instead.
+const MAX_CELLS: i64 = 64;
+
+/// Cell coordinates further out than this are treated as oversized too (keeps the arithmetic in range).
+const MAX_CELL_COORD: f32 = 1.0e9;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CellRange {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    shape: Shape,
+    aabb: Aabb,
+    user_data: u64,
+    /// The cells it is filed in, or `None` when oversized.
+    cells: Option<CellRange>,
+}
+
+/// A broad phase for many shapes: a sparse grid of square cells, each listing the shapes whose bounding boxes
+/// touch it. Pick a cell size around twice a typical shape's size; shapes far bigger than a cell still work (a
+/// shape covering more than 64 cells goes on a short list that every query checks).
+///
+/// Every list it returns is sorted by id, and the same calls give the same results bit for bit (see the
+/// [module docs](super)).
+#[derive(Clone, Debug)]
+pub struct SpatialGrid {
+    cell: f32,
+    next_id: u32,
+    entries: BTreeMap<ShapeId, Entry>,
+    cells: HashMap<(i32, i32), Vec<ShapeId>>,
+    oversized: Vec<ShapeId>,
+}
+
+fn finite_shape(s: &Shape) -> bool {
+    let core = s.core();
+    core.r.is_finite() && core.points().iter().all(|p| p.is_finite())
+}
+
+impl SpatialGrid {
+    /// An empty grid with square cells `cell_size` wide.
+    pub fn new(cell_size: f32) -> Result<SpatialGrid, GridError> {
+        if !(cell_size.is_finite() && cell_size > 0.0) {
+            return Err(GridError::BadCellSize);
+        }
+        Ok(SpatialGrid {
+            cell: cell_size,
+            next_id: 1,
+            entries: BTreeMap::new(),
+            cells: HashMap::new(),
+            oversized: Vec::new(),
+        })
+    }
+
+    /// The cell size.
+    pub fn cell_size(&self) -> f32 {
+        self.cell
+    }
+
+    /// How many shapes are in the grid.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the grid holds no shapes.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Removes every shape. Ids are still not reused.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.cells.clear();
+        self.oversized.clear();
+    }
+
+    /// Adds a shape with a number of the caller's choosing (an entity index, say) and returns its id.
+    pub fn insert(&mut self, shape: Shape, user_data: u64) -> Result<ShapeId, GridError> {
+        if !finite_shape(&shape) {
+            return Err(GridError::NonFinite);
+        }
+        if self.next_id == u32::MAX {
+            return Err(GridError::OutOfIds);
+        }
+        let id = ShapeId(self.next_id);
+        self.next_id += 1;
+        let aabb = shape.aabb();
+        let cells = self.range(&aabb);
+        self.file(id, cells);
+        self.entries.insert(id, Entry { shape, aabb, user_data, cells });
+        Ok(id)
+    }
+
+    /// Replaces the shape with id `id` (to move, turn or resize it). False, changing nothing, if there is no such
+    /// shape or the new one is not finite.
+    pub fn set_shape(&mut self, id: ShapeId, shape: Shape) -> bool {
+        if !finite_shape(&shape) || !self.entries.contains_key(&id) {
+            return false;
+        }
+        let aabb = shape.aabb();
+        let cells = self.range(&aabb);
+        let old = self.entries[&id].cells;
+        if old != cells {
+            self.unfile(id, old);
+            self.file(id, cells);
+        }
+        let e = self.entries.get_mut(&id).expect("checked above");
+        e.shape = shape;
+        e.aabb = aabb;
+        e.cells = cells;
+        true
+    }
+
+    /// Moves the shape with id `id` by `d`. False if there is no such shape or the result is not finite.
+    pub fn translate(&mut self, id: ShapeId, d: Vec2) -> bool {
+        match self.entries.get(&id) {
+            Some(e) => {
+                let s = e.shape.translated(d);
+                self.set_shape(id, s)
+            }
+            None => false,
+        }
+    }
+
+    /// Takes the shape with id `id` out of the grid and returns it.
+    pub fn remove(&mut self, id: ShapeId) -> Option<Shape> {
+        let e = self.entries.remove(&id)?;
+        self.unfile(id, e.cells);
+        Some(e.shape)
+    }
+
+    /// The shape with id `id`.
+    pub fn get(&self, id: ShapeId) -> Option<&Shape> {
+        self.entries.get(&id).map(|e| &e.shape)
+    }
+
+    /// The number given with the shape when it was inserted (or set since).
+    pub fn user_data(&self, id: ShapeId) -> Option<u64> {
+        self.entries.get(&id).map(|e| e.user_data)
+    }
+
+    /// Changes a shape's number; false if there is no such shape.
+    pub fn set_user_data(&mut self, id: ShapeId, user_data: u64) -> bool {
+        match self.entries.get_mut(&id) {
+            Some(e) => {
+                e.user_data = user_data;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Every shape with its id, in id order.
+    pub fn iter(&self) -> impl Iterator<Item = (ShapeId, &Shape)> + '_ {
+        self.entries.iter().map(|(id, e)| (*id, &e.shape))
+    }
+
+    /// The shapes whose bounding boxes touch `area` (a quick, rough test).
+    pub fn query_aabb(&self, area: &Aabb) -> Vec<ShapeId> {
+        let mut out = self.candidates(area);
+        out.retain(|id| self.entries[id].aabb.overlaps(area));
+        out
+    }
+
+    /// The shapes that overlap `shape` (touching counts).
+    pub fn query_shape(&self, shape: &Shape) -> Vec<ShapeId> {
+        self.query_shape_filtered(shape, |_| true)
+    }
+
+    /// As [`query_shape`](Self::query_shape), leaving out shapes for which `filter` returns false.
+    pub fn query_shape_filtered(&self, shape: &Shape, mut filter: impl FnMut(ShapeId) -> bool) -> Vec<ShapeId> {
+        let mut out = self.query_aabb(&shape.aabb());
+        out.retain(|&id| filter(id) && overlaps(shape, &self.entries[&id].shape));
+        out
+    }
+
+    /// The shapes holding the point `p` (the boundary counts).
+    pub fn query_point(&self, p: Vec2) -> Vec<ShapeId> {
+        let mut out = self.query_aabb(&Aabb { min: p, max: p });
+        out.retain(|&id| self.entries[&id].shape.contains_point(p));
+        out
+    }
+
+    /// Every pair of shapes that overlap (touching counts), each as (smaller id, larger id), sorted.
+    pub fn pairs(&self) -> Vec<(ShapeId, ShapeId)> {
+        let mut out = self.candidate_pairs();
+        out.retain(|(a, b)| overlaps(&self.entries[a].shape, &self.entries[b].shape));
+        out
+    }
+
+    /// As [`pairs`](Self::pairs), with how each pair meets; the normal points from the first shape to the second.
+    pub fn contacts(&self) -> Vec<(ShapeId, ShapeId, Contact)> {
+        self.candidate_pairs()
+            .into_iter()
+            .filter_map(|(a, b)| collide(&self.entries[&a].shape, &self.entries[&b].shape).map(|c| (a, b, c)))
+            .collect()
+    }
+
+    /// The first shape the segment from `from` to `to` meets (see [`Shape::raycast`]); on a tie, the smaller id.
+    pub fn raycast(&self, from: Vec2, to: Vec2) -> Option<(ShapeId, RayHit)> {
+        self.raycast_filtered(from, to, |_| true)
+    }
+
+    /// As [`raycast`](Self::raycast), skipping shapes for which `filter` returns false.
+    pub fn raycast_filtered(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        mut filter: impl FnMut(ShapeId) -> bool,
+    ) -> Option<(ShapeId, RayHit)> {
+        if !from.is_finite() || !to.is_finite() {
+            return None;
+        }
+        let mut best: Option<(ShapeId, RayHit)> = None;
+        let mut tested: HashSet<ShapeId> = HashSet::new();
+        let mut consider = |id: ShapeId, best: &mut Option<(ShapeId, RayHit)>| {
+            if !tested.insert(id) || !filter(id) {
+                return;
+            }
+            if let Some(h) = self.entries[&id].shape.raycast(from, to) {
+                if best.is_none_or(|(bid, bh)| h.t < bh.t || (h.t == bh.t && id < bid)) {
+                    *best = Some((id, h));
+                }
+            }
+        };
+        for &id in &self.oversized {
+            consider(id, &mut best);
+        }
+        let c = self.cell;
+        let d = to - from;
+        let steps = (d.x.abs() / c) as f64 + (d.y.abs() / c) as f64 + 2.0;
+        let cell_of = |x: f32| (x / c).floor();
+        let (fx, fy) = (cell_of(from.x), cell_of(from.y));
+        let far = fx.abs().max(fy.abs()).max(cell_of(to.x).abs()).max(cell_of(to.y).abs()) > MAX_CELL_COORD;
+        if far || steps > 1024.0 + 4.0 * self.entries.len() as f64 {
+            // A long walk through mostly empty cells: testing every shape is cheaper.
+            let ids: Vec<ShapeId> = self.entries.keys().copied().collect();
+            for id in ids {
+                consider(id, &mut best);
+            }
+            return best;
+        }
+        let (mut cx, mut cy) = (fx as i32, fy as i32);
+        let (sx, sy) = (if d.x > 0.0 { 1 } else { -1 }, if d.y > 0.0 { 1 } else { -1 });
+        // Distance along the cast (as t) to the next vertical and horizontal cell borders, and per cell.
+        let next_border = |p: f32, cell: i32, dir: f32, step: i32| {
+            if dir == 0.0 {
+                return f32::INFINITY;
+            }
+            let edge = (cell + i32::from(step > 0)) as f32 * c;
+            ((edge - p) / dir).max(0.0)
+        };
+        let mut tx = next_border(from.x, cx, d.x, sx);
+        let mut ty = next_border(from.y, cy, d.y, sy);
+        let dtx = if d.x == 0.0 { f32::INFINITY } else { c / d.x.abs() };
+        let dty = if d.y == 0.0 { f32::INFINITY } else { c / d.y.abs() };
+        let mut visit = |x: i32, y: i32, best: &mut Option<(ShapeId, RayHit)>| {
+            if let Some(list) = self.cells.get(&(x, y)) {
+                for &id in list {
+                    consider(id, best);
+                }
+            }
+        };
+        let mut t_enter = 0.0f32;
+        loop {
+            visit(cx, cy, &mut best);
+            // Near a corner, the cells on both sides of it too (rounding may pick either way round it).
+            let near = 1e-5;
+            if (tx - ty).abs() <= near {
+                visit(cx + sx, cy, &mut best);
+                visit(cx, cy + sy, &mut best);
+            }
+            if best.is_some_and(|(_, h)| h.t < t_enter) {
+                break;
+            }
+            let t_next = tx.min(ty);
+            if t_next > 1.0 {
+                break;
+            }
+            if tx < ty {
+                cx += sx;
+                tx += dtx;
+            } else {
+                cy += sy;
+                ty += dty;
+            }
+            t_enter = t_next;
+        }
+        best
+    }
+
+    /// Sweeps `shape` by `motion` through the grid (see [`Shape::cast`]) and returns the first shape it meets; on a
+    /// tie, the smaller id.
+    pub fn cast(&self, shape: &Shape, motion: Vec2) -> Option<(ShapeId, CastHit)> {
+        self.cast_filtered(shape, motion, |_| true)
+    }
+
+    /// As [`cast`](Self::cast), skipping shapes for which `filter` returns false (the moving shape itself, if it
+    /// is in the grid).
+    pub fn cast_filtered(
+        &self,
+        shape: &Shape,
+        motion: Vec2,
+        mut filter: impl FnMut(ShapeId) -> bool,
+    ) -> Option<(ShapeId, CastHit)> {
+        self.cast_dyn(shape, motion, &mut filter)
+    }
+
+    pub(crate) fn cast_dyn(
+        &self,
+        shape: &Shape,
+        motion: Vec2,
+        filter: &mut dyn FnMut(ShapeId) -> bool,
+    ) -> Option<(ShapeId, CastHit)> {
+        if !motion.is_finite() || !finite_shape(shape) {
+            return None;
+        }
+        let start = shape.aabb();
+        let swept = start.union(&Aabb { min: start.min + motion, max: start.max + motion });
+        let mut best: Option<(ShapeId, CastHit)> = None;
+        for id in self.query_aabb(&swept) {
+            if !filter(id) {
+                continue;
+            }
+            if let Some(h) = shape.cast(motion, &self.entries[&id].shape) {
+                // Ids come in order, so a later equal t keeps the smaller id.
+                if best.is_none_or(|(_, b)| h.t < b.t) {
+                    best = Some((id, h));
+                }
+            }
+        }
+        best
+    }
+
+    pub(crate) fn contact_dyn(
+        &self,
+        shape: &Shape,
+        filter: &mut dyn FnMut(ShapeId) -> bool,
+    ) -> Vec<(ShapeId, Contact)> {
+        self.query_aabb(&shape.aabb())
+            .into_iter()
+            .filter(|&id| filter(id))
+            .filter_map(|id| collide(shape, &self.entries[&id].shape).map(|c| (id, c)))
+            .collect()
+    }
+
+    /// The cells a box covers, or `None` if it covers too many (or is too far out) to file cell by cell.
+    fn range(&self, b: &Aabb) -> Option<CellRange> {
+        let c = self.cell;
+        let (x0, y0, x1, y1) =
+            ((b.min.x / c).floor(), (b.min.y / c).floor(), (b.max.x / c).floor(), (b.max.y / c).floor());
+        if [x0, y0, x1, y1].iter().any(|v| !v.is_finite() || v.abs() > MAX_CELL_COORD) {
+            return None;
+        }
+        let r = CellRange { x0: x0 as i32, y0: y0 as i32, x1: x1 as i32, y1: y1 as i32 };
+        let count = (i64::from(r.x1) - i64::from(r.x0) + 1) * (i64::from(r.y1) - i64::from(r.y0) + 1);
+        (count <= MAX_CELLS).then_some(r)
+    }
+
+    fn file(&mut self, id: ShapeId, cells: Option<CellRange>) {
+        match cells {
+            None => {
+                let at = self.oversized.binary_search(&id).unwrap_or_else(|i| i);
+                self.oversized.insert(at, id);
+            }
+            Some(r) => {
+                for y in r.y0..=r.y1 {
+                    for x in r.x0..=r.x1 {
+                        self.cells.entry((x, y)).or_default().push(id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn unfile(&mut self, id: ShapeId, cells: Option<CellRange>) {
+        match cells {
+            None => self.oversized.retain(|&o| o != id),
+            Some(r) => {
+                for y in r.y0..=r.y1 {
+                    for x in r.x0..=r.x1 {
+                        if let Some(list) = self.cells.get_mut(&(x, y)) {
+                            list.retain(|&o| o != id);
+                            if list.is_empty() {
+                                self.cells.remove(&(x, y));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ids whose cells (or the oversized list) touch `area`, sorted and without repeats; boxes not yet checked.
+    fn candidates(&self, area: &Aabb) -> Vec<ShapeId> {
+        let mut out = self.oversized.clone();
+        match self.range(area) {
+            Some(r) => {
+                for y in r.y0..=r.y1 {
+                    for x in r.x0..=r.x1 {
+                        if let Some(list) = self.cells.get(&(x, y)) {
+                            out.extend_from_slice(list);
+                        }
+                    }
+                }
+            }
+            None => out.extend(self.entries.keys().copied()),
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Pairs (smaller, larger) sharing a cell, or involving an oversized shape, whose boxes touch; sorted.
+    fn candidate_pairs(&self) -> Vec<(ShapeId, ShapeId)> {
+        let mut out = Vec::new();
+        for list in self.cells.values() {
+            for (i, &a) in list.iter().enumerate() {
+                for &b in &list[i + 1..] {
+                    out.push(if a < b { (a, b) } else { (b, a) });
+                }
+            }
+        }
+        for &a in &self.oversized {
+            for &b in self.entries.keys() {
+                if a != b {
+                    out.push(if a < b { (a, b) } else { (b, a) });
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out.retain(|(a, b)| self.entries[a].aabb.overlaps(&self.entries[b].aabb));
+        out
+    }
+}
