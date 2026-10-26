@@ -8,7 +8,8 @@ language, with a Python API on top. It provides a software-rendered `Surface`, 2
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
-test suite built to keep all of that honest. An entity/physics layer, 3D and editor tools are planned. Sound output is written for macOS, Linux and Windows.
+test suite built to keep all of that honest. Collision and physics, cameras and tilemaps, particles, UI widgets, an ECS, 3D and an editor are planned: see the
+[roadmap](ROADMAP.md). Sound output is written for macOS, Linux and Windows.
 
 ```
 cargo build --release                      # X11 window support on Linux by default
@@ -165,6 +166,7 @@ the [Python reference](docs/reference.md#actions) and the [C API](docs/c-api.md#
 
 ## Documentation
 
+- [Roadmap](ROADMAP.md): what comes next, version by version.
 - [Tutorial](docs/tutorial.md): from a first picture to a small game, with the GPU at the end. Every example is
   run by the test suite.
 - [Reference](docs/reference.md): every function, class and constant of the Python package.

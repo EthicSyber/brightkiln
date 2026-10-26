@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.25.0
+
+- **2D collision**, piece 1: the core, from Rust (`collide` module). Shapes: an axis-aligned rectangle (`Aabb`), a
+  circle, a convex polygon of 3 to 8 points (checked convex; either winding; `rotated_rect` and `regular` helpers;
+  turned in degrees clockwise on screen, as sprites are) and a segment, in `f32` screen coordinates with y down, all
+  closed (touching counts, with depth 0). `collide(a, b)` returns a `Contact`: the unit normal from `a` to `b`, the
+  least depth that separates them, and one or two contact points halfway through the overlap (two when edges lie
+  against each other); `overlaps` gives the same answer as a yes or no. `Shape::raycast(from, to)` casts a segment
+  and returns the first `RayHit` (`t` from 0 to 1, point, normal facing the cast; a cast starting inside hits at
+  once with `inside` set). `Shape::contains_point`, `aabb`, `translated` and `center`, and a small `Vec2`. Results are
+  bit-identical for the same inputs on the same machine (no hash order, only `sqrt`, sines from the crate's own
+  series). Property-tested against plain reference versions: the overlap depth is checked against the least overlap
+  over a set of directions that holds the answer, and casts and point tests against separately computed signed
+  distances.
+- A [roadmap](ROADMAP.md) for the versions after this one, linked from the README.
+
 ## 0.24.0
 
 - **Input actions**, piece 1: the core, from Rust (`actions` module). Named **button** and **axis** actions that a game
