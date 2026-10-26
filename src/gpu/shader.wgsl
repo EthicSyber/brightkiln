@@ -60,14 +60,16 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
 
 // Transformed sprites. Each quad is one row span of covered pixels, worked out on the CPU by the
 // same integer rule the software renderer uses (src/sprite.rs). The shader only recomputes the
-// texel: u = u0 + k * du for the k-th pixel of the span, in 16.16 fixed point modulo 2^32 (exact,
+// texel: u = u0 + k * du for the k-th pixel of the span (plus r * du_row for the r-th row of a
+// whole-tile quad from Canvas::draw_tiles), in 16.16 fixed point modulo 2^32 (exact,
 // because every texel of a span lies inside the image). Nothing is interpolated.
 
 struct ExIn {
     @location(0) pos: vec2<f32>,
     @location(1) uv: vec4<u32>,    // (u0, v0, du, dv)
     @location(2) span: vec4<u32>,  // (x0, area x, area y, flags: 1 flip x, 2 flip y)
-    @location(3) area: vec4<u32>,  // (area w, area h, opacity, -)
+    @location(3) area: vec4<u32>,  // (area w, area h, opacity, y0)
+    @location(4) steps: vec4<u32>, // (du, dv) per row down from y0; 0 for one-row spans
 };
 
 struct ExOut {
@@ -75,6 +77,7 @@ struct ExOut {
     @location(0) @interpolate(flat) uv: vec4<u32>,
     @location(1) @interpolate(flat) span: vec4<u32>,
     @location(2) @interpolate(flat) area: vec4<u32>,
+    @location(3) @interpolate(flat) steps: vec4<u32>,
 };
 
 @vertex
@@ -85,14 +88,16 @@ fn vs_ex(v: ExIn) -> ExOut {
     o.uv = v.uv;
     o.span = v.span;
     o.area = v.area;
+    o.steps = v.steps;
     return o;
 }
 
 @fragment
 fn fs_ex(i: ExOut) -> @location(0) vec4<f32> {
     let k = u32(i32(floor(i.clip.x)) - i32(i.span.x)); // pixel index within the span
-    var tu = (i.uv.x + k * i.uv.z) >> 16u;
-    var tv = (i.uv.y + k * i.uv.w) >> 16u;
+    let r = u32(i32(floor(i.clip.y)) - i32(i.area.w)); // row index from y0 (whole-tile quads)
+    var tu = (i.uv.x + k * i.uv.z + r * i.steps.x) >> 16u;
+    var tv = (i.uv.y + k * i.uv.w + r * i.steps.y) >> 16u;
     if ((i.span.w & 1u) != 0u) {
         tu = i.area.x - 1u - tu;
     }

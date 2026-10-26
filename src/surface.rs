@@ -275,6 +275,11 @@ impl Surface {
     /// drawn (a scale outside 1/1024..1024, anything not finite, an empty area) draw nothing.
     pub fn blit_ex(&mut self, src: &Surface, x: f32, y: f32, opts: &crate::sprite::BlitOptions) {
         let Some(plan) = crate::sprite::Plan::new(src.w, src.h, x, y, opts, self.clip_i64()) else { return };
+        self.draw_plan(src, &plan);
+    }
+
+    /// Draw the pixels of a plan from `src` (shared by `blit_ex` and tile drawing).
+    pub(crate) fn draw_plan(&mut self, src: &Surface, plan: &crate::sprite::Plan) {
         let (sw, dw) = (src.w as usize, self.w as usize);
         let fade = plan.alpha as u32;
         for s in plan.spans() {

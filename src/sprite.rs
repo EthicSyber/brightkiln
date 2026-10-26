@@ -219,6 +219,77 @@ impl Plan {
         })
     }
 
+    /// Reduce drawing the `area` of a `src_w` x `src_h` image stretched over the whole destination rectangle `dst`
+    /// to integers (how tiles draw), or `None` when nothing would be drawn. The steps are exact integers
+    /// (`(size << FRAC) / dst size`, sampling at pixel centres), and every pixel drawn lies inside `dst`, so
+    /// rectangles that share an edge never overlap or leave a gap. With `diag` the image is mirrored about its
+    /// main diagonal first (its x runs down the rectangle), then `flip_x` / `flip_y` mirror the result.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn to_rect(
+        src_w: u32,
+        src_h: u32,
+        area: Rect,
+        dst: Rect,
+        flip_x: bool,
+        flip_y: bool,
+        diag: bool,
+        alpha: u8,
+        clip: (i64, i64, i64, i64),
+    ) -> Option<Self> {
+        let (x0, y0) = ((area.x as i64).max(0), (area.y as i64).max(0));
+        let x1 = (area.x as i64 + area.w.max(0) as i64).min(src_w as i64);
+        let y1 = (area.y as i64 + area.h.max(0) as i64).min(src_h as i64);
+        let area = (x0, y0, x1 - x0, y1 - y0);
+        if area.2 <= 0 || area.3 <= 0 || dst.w <= 0 || dst.h <= 0 || alpha == 0 {
+            return None;
+        }
+        let (dx, dy, dw, dh) = (dst.x as i64, dst.y as i64, dst.w as i64, dst.h as i64);
+        let (cx0, cx1) = (clip.0.max(dx), clip.2.min(dx + dw));
+        let (ry0, ry1) = (clip.1.max(dy), clip.3.min(dy + dh));
+        if cx0 >= cx1 || ry0 >= ry1 {
+            return None;
+        }
+        let (wl, hl) = (area.2 << FRAC, area.3 << FRAC);
+        // Source x follows screen x (or screen y with `diag`), source y the other one.
+        let (along_x, along_y) = if diag { (dh, dw) } else { (dw, dh) };
+        let (su, sv) = (wl / along_x, hl / along_y);
+        let (ou, ov) = (wl / (2 * along_x), hl / (2 * along_y));
+        let (a, b, c, d) = if diag { (0, su, sv, 0) } else { (su, 0, 0, sv) };
+        // After the swap a screen-axis flip mirrors the other source axis.
+        let (fx, fy) = if diag { (flip_y, flip_x) } else { (flip_x, flip_y) };
+        Some(Self {
+            area,
+            flip_x: fx,
+            flip_y: fy,
+            alpha,
+            ou,
+            ov,
+            ox: dx,
+            oy: dy,
+            a,
+            b,
+            c,
+            d,
+            y0: ry0,
+            y1: ry1,
+            cx0,
+            cx1,
+        })
+    }
+
+    /// The reference pixel and its fixed-point texel: `(ox, oy, ou, ov)`. Texel at pixel `(x, y)` is
+    /// `(ou + (x - ox) * a + (y - oy) * b, ov + (x - ox) * c + (y - oy) * d)`.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))] // used by the GPU renderer
+    pub(crate) fn origin(&self) -> (i64, i64, i64, i64) {
+        (self.ox, self.oy, self.ou, self.ov)
+    }
+
+    /// The destination clip of this plan, `(x0, y0, x1, y1)` (rows already limited).
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))] // used by the GPU renderer
+    pub(crate) fn bounds(&self) -> (i64, i64, i64, i64) {
+        (self.cx0, self.y0, self.cx1, self.y1)
+    }
+
     /// The covered pixels of row `y`, or `None` if there are none.
     pub(crate) fn span(&self, y: i64) -> Option<Span> {
         let ry = (y - self.oy) as i128;

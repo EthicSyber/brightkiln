@@ -13,6 +13,21 @@
   frequency)` from seeded value noise, fading with the square of the time left; a weaker shake does not cut a stronger
   one short. No rotation. Same-machine bit-identical results (only `+ - * /`, `floor` and `sqrt`). Property-tested:
   round trips, bounds covering the view, shared edges, following never overshooting, determinism.
+- Piece 2: tile layers on both renderers, from Rust (`tiles` module). A `TileLayer` is a grid of `u32` tile ids
+  (0 empty, `n` frame `n - 1`; the top bits `BK_TILE_FLIP_X`, `BK_TILE_FLIP_Y` and `BK_TILE_DIAG` mirror and, combined,
+  turn tiles by quarter turns; `tile_id` / `tile_frame` helpers) with a cell size, offset, opacity and visibility, plus
+  `cell_at`, `cell_rect`, `cells_in` and `world_bounds`. A `TileSet` is an image and the `SpriteSheet` cutting it.
+  `Surface::draw_tiles` and `Canvas::draw_tiles` draw only the cells the camera sees, inside its viewport and the clip;
+  each tile fills its cell's `world_rect_to_screen` rectangle (stretched if the frame differs), with exact integer
+  steps shared by both renderers, so there are no seams or overlaps at any zoom and the GPU draws the same pixels. On
+  the GPU each tile is one quad and a layer is one batch. Layers save and load as a small text format (`to_text`,
+  `from_text`, `save`, `load`). Property-tested: text round trips, and a full layer covering exactly its rectangle,
+  every pixel once, at random zooms, offsets and turns.
+- Fix (0.25 physics): a fast dynamic body could sink deep into a static body, or into the seam between two (a
+  floor and a wall), and be pushed along it out of the room; found by the physics property test. A dynamic body that
+  moves more than a quarter of its smaller side in a step is now swept against the static bodies it is not already
+  touching: at the first hit it loses its speed into it (bouncing as a contact would) and slides along it for the rest
+  of the move, so it cannot tunnel through thin walls either.
 
 ## 0.25.0
 

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1ad0792e5a7097e5dd3d66c772f5fc5c5340edee82bf3d85fea3e8a9ce9d9256 # a fast box squeezed into the floor/wall seam escaped the room
+cc 9d26018b2834813d3ee6939fc2790b6cb5ecbd6256dd009f1e2b6108c0377010 # a fast circle hovering on the floor froze (its swept move stopped at once)

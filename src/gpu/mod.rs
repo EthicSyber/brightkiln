@@ -6,11 +6,13 @@
 //! straight-alpha "over" formula as the software renderer, and the output matches it pixel for pixel.
 #![forbid(unsafe_code)]
 
+use crate::camera::Camera2D;
 use crate::sprite::{BlitOptions, Plan};
 use crate::surface::{
     circle_outline_spans, circle_spans, outline_rects, polygon_spans, thick_line, Color, LinePixels, Rect, Surface,
     ThickLine,
 };
+use crate::tiles::{TileLayer, TileSet};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -87,8 +89,27 @@ struct ExVertex {
     uv: [u32; 4],
     /// (first pixel x of the span, area x, area y, flags: 1 = flip x, 2 = flip y).
     span: [u32; 4],
-    /// (area w, area h, opacity 0..=255, unused).
+    /// (area w, area h, opacity 0..=255, first pixel y for `steps`).
     area: [u32; 4],
+    /// (du, dv) per pixel down, then unused: (0, 0) for a one-row span; a whole-tile quad
+    /// (see [`Canvas::draw_tiles`]) steps down its rows with these from `area[3]`.
+    steps: [u32; 4],
+}
+
+/// Queue a whole plan as one quad: right for plans whose every pixel in [`Plan::bounds`] is covered
+/// (those of [`Plan::to_rect`]). The shader steps the texel across and down from the plan's origin.
+fn push_plan_quad(xverts: &mut Vec<ExVertex>, p: &Plan) {
+    let (x0, y0, x1, y1) = p.bounds();
+    let (ox, oy, ou, ov) = p.origin();
+    let (ax, ay, aw, ah) = p.area;
+    let flags = (p.flip_x as u32) | ((p.flip_y as u32) << 1);
+    // As in blit_ex: texels fit u32 fixed point and the steps fit i32, so these casts are exact modulo 2^32.
+    let uv = [ou as u32, ov as u32, p.a as i32 as u32, p.c as i32 as u32];
+    let span = [ox as i32 as u32, ax as u32, ay as u32, flags];
+    let area = [aw as u32, ah as u32, p.alpha as u32, oy as i32 as u32];
+    let steps = [p.b as i32 as u32, p.d as i32 as u32, 0, 0];
+    let v = |px: i64, py: i64| ExVertex { pos: [px as f32, py as f32], uv, span, area, steps };
+    xverts.extend_from_slice(&[v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y0), v(x1, y1), v(x0, y1)]);
 }
 
 /// Which pipeline a batch draws with.
@@ -215,7 +236,8 @@ impl GpuContext {
             })
         };
         let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
-        let ex_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32x4, 2 => Uint32x4, 3 => Uint32x4];
+        let ex_attrs =
+            wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32x4, 2 => Uint32x4, 3 => Uint32x4, 4 => Uint32x4];
         let stride = std::mem::size_of::<Vertex>();
         let pipeline = make("brightkiln.pipeline", ("vs_main", "fs_main"), &attrs, stride, Some(blend));
         let replace = make("brightkiln.replace", ("vs_main", "fs_main"), &attrs, stride, None);
@@ -567,7 +589,7 @@ impl Canvas {
         for sp in plan.spans() {
             let (fx0, fx1, fy0, fy1) = (sp.x0 as f32, sp.x1 as f32, sp.y as f32, (sp.y + 1) as f32);
             let uv = [sp.u as u32, sp.v as u32, du, dv];
-            let v = |px: f32, py: f32| ExVertex { pos: [px, py], uv, span: span_info(sp.x0), area };
+            let v = |px: f32, py: f32| ExVertex { pos: [px, py], uv, span: span_info(sp.x0), area, steps: [0; 4] };
             self.xverts.extend_from_slice(&[
                 v(fx0, fy0),
                 v(fx1, fy0),
@@ -577,6 +599,25 @@ impl Canvas {
                 v(fx0, fy1),
             ]);
         }
+        let end = self.xverts.len() as u32;
+        if end > start {
+            self.batches.push(Batch { key: BatchKey::Unique, pipe: Pipe::Ex, bind: Some(bind.clone()), start, end });
+        }
+    }
+
+    /// Draw the cells of `layer` that `camera` can see, from `tiles`, inside the camera's viewport and this
+    /// canvas's clip: the same pixels as [`Surface::draw_tiles`] (see [`crate::tiles`]). Each tile is one quad,
+    /// and a whole layer is one batch.
+    ///
+    /// # Panics
+    /// If the tile set's image was created on a different [`GpuContext`] than this canvas.
+    pub fn draw_tiles(&mut self, layer: &TileLayer, tiles: &TileSet<GpuImage>, camera: &Camera2D) {
+        let img = &tiles.image;
+        assert!(Arc::ptr_eq(&img.ctx, &self.ctx), "image and canvas belong to different GPU contexts");
+        let Some(bind) = &img.bind else { return };
+        let start = self.xverts.len() as u32;
+        let xverts = &mut self.xverts;
+        layer.for_each_plan(&tiles.sheet, (img.w, img.h), camera, self.clip, |p| push_plan_quad(xverts, &p));
         let end = self.xverts.len() as u32;
         if end > start {
             self.batches.push(Batch { key: BatchKey::Unique, pipe: Pipe::Ex, bind: Some(bind.clone()), start, end });

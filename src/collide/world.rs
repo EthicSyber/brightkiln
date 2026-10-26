@@ -148,6 +148,11 @@ const PERCENT: f32 = 0.2;
 const MAX_CORRECTION: f32 = 8.0;
 /// Position fix passes per fixed step.
 const POSITION_PASSES: u32 = 3;
+/// A dynamic body moving further in one step than this fraction of its smaller side is swept against static bodies,
+/// so it stops at the first one it would hit instead of sinking deep into it (or through a corner between two).
+const SWEEP_FRACTION: f32 = 0.25;
+/// How many static bodies one swept move may hit (sliding along each) before it stops.
+const SWEEP_PASSES: u32 = 3;
 
 /// The area of a shape (0 for a segment).
 pub fn shape_area(shape: &Shape) -> f32 {
@@ -188,7 +193,11 @@ fn ok_value(v: f32) -> bool {
 ///    bodies stop pushing into each other, bounce by the larger restitution of the two (above
 ///    [`World::bounce_threshold`]), and rub with Coulomb friction using the square root of the product of the two
 ///    friction values;
-/// 4. moves dynamic and kinematic bodies by their velocities;
+/// 4. moves dynamic and kinematic bodies by their velocities; a dynamic body (not a sensor) moving more than a
+///    quarter of its smaller side in the step is swept against static bodies it is not touching yet: at the first
+///    it would hit it loses its speed into that body (or bounces, as a contact would) and slides along it for the
+///    rest of the move (up to three hits), so it cannot pass through thin walls or be driven deep into the seam
+///    between two;
 /// 5. pushes overlapping pairs apart a little (a fraction of the depth past a small slop), without adding velocity.
 ///
 /// Static bodies never move on their own. Kinematic bodies move by their velocity (or where you put them), push
@@ -652,6 +661,42 @@ impl World {
         }
     }
 
+    /// For a dynamic body about to move by `motion`: if the move is long for its size and it would hit a static
+    /// body it does not already touch, the fraction of the move to the first such hit, that body's surface normal
+    /// (facing the mover) and the restitution of the pair. Ties go to the lower id.
+    fn sweep(&self, id: BodyId, motion: Vec2) -> Option<(f32, Vec2, f32)> {
+        let shape = self.grid.get(id)?;
+        let bb = shape.aabb();
+        let size = bb.width().min(bb.height());
+        let len = motion.length();
+        if len.is_nan() || len <= SWEEP_FRACTION * size {
+            return None;
+        }
+        let mover = &self.bodies[&id];
+        let mut near = self.grid.query_aabb(&bb.union(&shape.translated(motion).aabb()));
+        near.sort();
+        let mut best: Option<(f32, Vec2, f32)> = None;
+        for other in near {
+            let Some(o) = self.bodies.get(&other) else { continue };
+            if other == id || o.kind != BodyKind::Static || o.sensor || !self.grid.layers_match(id, other) {
+                continue;
+            }
+            let Some(os) = self.grid.get(other) else { continue };
+            if collide(shape, os).is_some() {
+                continue; // already touching: the contact solver deals with it
+            }
+            let Some(hit) = shape.cast(motion, os) else { continue };
+            if hit.start_overlap || hit.t.is_nan() || hit.t < 0.0 {
+                continue;
+            }
+            match best {
+                Some((t, _, _)) if t <= hit.t => {}
+                _ => best = Some((hit.t, hit.normal, mover.restitution.max(o.restitution))),
+            }
+        }
+        best
+    }
+
     fn substep(&mut self) {
         let h = self.fixed_step;
         let ids: Vec<BodyId> = self.bodies.keys().copied().collect();
@@ -760,10 +805,34 @@ impl World {
             }
         }
 
-        // 4. Positions.
-        for (&id, b) in &self.bodies {
-            if b.kind != BodyKind::Static && b.velocity != Vec2::ZERO {
-                self.grid.translate(id, b.velocity * h);
+        // 4. Positions. A fast dynamic body is swept against static bodies it is not touching yet: at a hit it
+        // loses its speed into that body (bouncing as a contact would) and slides along it for the rest of the move.
+        for &id in &ids {
+            let b = &self.bodies[&id];
+            if b.kind == BodyKind::Static || b.velocity == Vec2::ZERO {
+                continue;
+            }
+            let mut rest = b.velocity * h;
+            if b.kind != BodyKind::Dynamic || b.sensor {
+                self.grid.translate(id, rest);
+                continue;
+            }
+            // Up to SWEEP_PASSES hits; after each the rest of the move slides along the surface hit.
+            for _ in 0..SWEEP_PASSES {
+                let Some((t, n, e)) = self.sweep(id, rest) else {
+                    self.grid.translate(id, rest);
+                    break;
+                };
+                self.grid.translate(id, rest * t);
+                let b = self.bodies.get_mut(&id).expect("listed body");
+                let vn = b.velocity.dot(n);
+                if vn < 0.0 {
+                    let e = if -vn > self.bounce_threshold { e } else { 0.0 };
+                    b.velocity -= n * ((1.0 + e) * vn);
+                }
+                let left = rest * (1.0 - t);
+                let into = left.dot(n);
+                rest = if into < 0.0 { left - n * into } else { left };
             }
         }
 

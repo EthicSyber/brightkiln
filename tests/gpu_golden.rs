@@ -1076,3 +1076,52 @@ fn to_image_onto_its_own_canvas() {
     }
     assert_eq!(canvas.read_pixels().unwrap().diff(&sw), Some((0, 0)));
 }
+
+/// Tile layers draw the same pixels on both renderers: every flip and turn, stretched at awkward zooms, faded,
+/// clipped by the viewport and by the canvas clip, with and without pixel snapping.
+#[test]
+fn tile_layers_match_software() {
+    use brightkiln::camera::Camera2D;
+    use brightkiln::collide::Vec2;
+    use brightkiln::tiles::{TileLayer, TileSet};
+    use brightkiln::SpriteSheet;
+    let ctx = gpu!();
+    // Opaque pixels must match exactly; blended ones within the usual rounding tolerance.
+    let mut opaque = Surface::new(24, 20);
+    opaque.fill(c(30, 60, 120, 255));
+    opaque.blit(&sprite(), 0, 0);
+    let sheet = SpriteSheet::grid(24, 20, 6, 5).unwrap();
+    let mut layer = TileLayer::new(30, 20, 6.0, 5.0).unwrap();
+    layer.set_offset(Vec2::new(-7.25, 3.5)).unwrap();
+    let mut seed = 12345u32;
+    for t in layer.tiles_mut() {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let frame = (seed >> 8) % 18; // 16 frames, plus some empty cells and frames past the sheet
+        *t = if frame == 0 { 0 } else { frame | ((seed >> 29) << 29) };
+    }
+    let cams = [(1.0, true, 60.0, 40.0), (2.5, true, 77.3, 51.9), (0.7, false, 90.1, 40.4), (3.3, false, 13.37, 20.2)];
+    for (image, opaque) in [(opaque, true), (sprite(), false)] {
+        let sw_set = TileSet::new(image.clone(), sheet);
+        let gpu_set = TileSet::new(GpuImage::from_surface(&ctx, &image).unwrap(), sheet);
+        for (n, &(zoom, snap, cx, cy)) in cams.iter().enumerate() {
+            for opacity in [255u8, 170] {
+                let mut cam = Camera2D::new(Rect { x: 7, y: 5, w: 150, h: 100 }).unwrap();
+                cam.set_zoom(zoom).unwrap();
+                cam.set_pixel_snap(snap);
+                cam.set_center(Vec2::new(cx, cy)).unwrap();
+                layer.set_opacity(opacity);
+                let clip = Some(Rect { x: 0, y: 12, w: 140, h: 120 });
+                let mut canvas = Canvas::new(&ctx, 170, 130).unwrap();
+                let mut sw = Surface::new(170, 130);
+                canvas.fill_rect(Rect { x: 0, y: 0, w: 170, h: 130 }, BG);
+                sw.fill(BG);
+                canvas.set_clip(clip);
+                sw.set_clip(clip);
+                canvas.draw_tiles(&layer, &gpu_set, &cam);
+                sw.draw_tiles(&layer, &sw_set, &cam);
+                let tol = if opaque && opacity == 255 { 0 } else { 2 };
+                assert_close(&format!("tiles-{n}-{opacity}-{opaque}"), &canvas.read_pixels().unwrap(), &sw, tol);
+            }
+        }
+    }
+}

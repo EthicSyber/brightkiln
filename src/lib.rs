@@ -43,6 +43,7 @@ pub mod present;
 pub mod sprite;
 mod surface;
 mod text;
+pub mod tiles;
 pub mod timers;
 
 #[cfg(feature = "gpu")]
@@ -64,6 +65,7 @@ pub use keys::{KeyInfo, KEYS};
 pub use sprite::{BlitOptions, BK_MAX_COORD, BK_MAX_SCALE, BK_MIN_SCALE};
 pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
 pub use text::Font;
+pub use tiles::{TileError, TileLayer, TileSet};
 pub use timers::{Timers, BK_MAX_TIMERS};
 
 pub mod imageio {

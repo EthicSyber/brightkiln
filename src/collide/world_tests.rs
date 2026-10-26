@@ -350,3 +350,70 @@ fn area_of_shapes() {
     assert!((shape_area(&tri) - 6.0).abs() < 1e-6);
     assert_eq!(shape_area(&Shape::segment(v(0.0, 0.0), v(1.0, 1.0))), 0.0);
 }
+
+#[test]
+fn fast_bodies_do_not_tunnel_through_static_bodies() {
+    let mut w = World::new(48.0).unwrap();
+    w.set_gravity(Vec2::ZERO);
+    w.add(&BodyDef::new(BodyKind::Static, Shape::rect(100.0, -50.0, 4.0, 100.0))).unwrap();
+    // 2700 px/s is 45 px a step: far more than the wall is thick.
+    let mut d = BodyDef::new(BodyKind::Dynamic, Shape::circle(v(0.0, 0.0), 3.0));
+    d.velocity = v(2700.0, 0.0);
+    let id = w.add(&d).unwrap();
+    run(&mut w, 0.5);
+    assert!(w.position(id).unwrap().x < 100.0, "went through: {:?}", w.position(id));
+    assert!(w.velocity(id).unwrap().x <= 0.0);
+}
+
+#[test]
+fn a_body_squeezed_fast_into_a_corner_stays_in_the_room() {
+    // Found by tests/physics.rs: a heavy fast body landing on a small one shot it sideways into the seam between
+    // the floor and a wall, deep enough that it was pushed along the seam and out of the room.
+    let mut w = World::new(48.0).unwrap();
+    let walls = [
+        (-240.0, 200.0, 480.0, 40.0),
+        (-240.0, -240.0, 480.0, 40.0),
+        (-240.0, -200.0, 40.0, 400.0),
+        (200.0, -200.0, 40.0, 400.0),
+    ];
+    for (x, y, ww, hh) in walls {
+        w.add(&BodyDef::new(BodyKind::Static, Shape::rect(x, y, ww, hh))).unwrap();
+    }
+    let size = 5.4932146f32;
+    let mut small = BodyDef::new(
+        BodyKind::Dynamic,
+        Shape::Rect(Aabb::from_center(v(-140.74037, 142.32993), v(size * 2.0, size * 1.5))),
+    );
+    small.velocity = v(-270.88995, 114.238846) * 0.3;
+    small.restitution = 0.7945351 * 0.5;
+    small.friction = 0.029319296;
+    let small = w.add(&small).unwrap();
+    let mut big = BodyDef::new(
+        BodyKind::Dynamic,
+        Shape::Polygon(Polygon::regular(v(-100.96927, -107.90752), 19.371769, 5, 0.0).unwrap()),
+    );
+    big.velocity = v(-254.37495, 148.52045) * 0.3;
+    big.friction = 0.0;
+    w.add(&big).unwrap();
+    for _ in 0..600 {
+        w.step_once();
+        let p = w.position(small).unwrap();
+        assert!(p.x > -200.0 && p.x < 200.0 && p.y > -200.0 && p.y < 200.0, "escaped to {p:?}");
+    }
+}
+
+#[test]
+fn fast_bodies_still_slide_along_a_floor_they_hover_on() {
+    // A body resting on a floor ends each step a hair above it, and gravity aims each move slightly down: the sweep
+    // hits the floor at once, and the move must slide on along it rather than stop.
+    let mut w = World::new(48.0).unwrap();
+    floor(&mut w);
+    let mut d = BodyDef::new(BodyKind::Dynamic, Shape::circle(v(0.0, 396.0), 4.0));
+    d.friction = 0.0;
+    let id = w.add(&d).unwrap();
+    run(&mut w, 0.5);
+    w.set_velocity(id, v(450.0, 0.0));
+    run(&mut w, 1.0);
+    let p = w.position(id).unwrap();
+    assert!((p.x - 450.0).abs() < 10.0 && (p.y - 396.0).abs() < 1.0, "{p:?}");
+}

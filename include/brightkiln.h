@@ -1107,6 +1107,31 @@
 #define BK_MAX_PIXELS (1 << 28)
 
 /**
+ * Tile id bit: mirror the tile left to right.
+ */
+#define BK_TILE_FLIP_X 2147483648
+
+/**
+ * Tile id bit: mirror the tile top to bottom.
+ */
+#define BK_TILE_FLIP_Y 1073741824
+
+/**
+ * Tile id bit: mirror the tile about its main diagonal (before the other flips), for quarter turns.
+ */
+#define BK_TILE_DIAG 536870912
+
+/**
+ * The bits of a tile id that number the frame (the id without its flag bits; frame `n` is `n + 1`).
+ */
+#define BK_TILE_FRAME_MASK 536870911
+
+/**
+ * The most cells a layer can have (`width * height`), 2^24.
+ */
+#define BK_MAX_TILE_CELLS (1 << 24)
+
+/**
  * The most timers that can exist at once.
  */
 #define BK_MAX_TIMERS 100000
