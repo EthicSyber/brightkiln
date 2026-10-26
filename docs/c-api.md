@@ -438,7 +438,8 @@ Coordinates are `float` screen coordinates with y down, angles degrees clockwise
 edge, so shapes that only touch overlap with depth 0.
 
 Calls that answer yes or no (`bk_collide_contact`, `_overlaps`, `_raycast`, `_cast`, `_contains_point`, and the grid's
-`_raycast`, `_cast`, `_set_shape`, `_translate`, `_remove`, `_get`, `_user_data`, `_set_user_data`) return 1 or 0, and
+`_raycast`, `_cast`, `_set_shape`, `_translate`, `_remove`, `_get`, `_user_data`, `_set_user_data`, `_layers`,
+`_set_layers`) return 1 or 0, and
 fill their out-parameters only on 1; any other failure is a negative `BK_ERR_*`:
 
 | Return | Means |
@@ -452,6 +453,12 @@ Lists follow one pattern: `(array, cap, *count)`. At most `cap` items are writte
 there are, which may be more than `cap`; call again with a bigger array, or first with `cap` 0 (and a null array) to
 size it. Every list comes back sorted by id. Ids are `uint32_t` counting up from 1, never reused (even after
 `bk_collide_grid_clear`); 0 is never an id, so `ignore = 0` passes nothing through.
+
+Each shape is on layers (a bit set, `BK_COLLIDE_DEFAULT_LAYER` at first) and collides with the layers in its mask
+(`BK_COLLIDE_ALL_LAYERS` at first); `bk_collide_grid_set_layers(grid, id, layer, mask)` changes both. Pairs and
+contacts list two shapes only when each one's mask holds a layer of the other. Queries, casts and slides take `ignore`
+and then `mask`: only shapes on a layer in `mask` are looked at, and when `ignore` names a shape, its own mask applies
+too. Pass `BK_COLLIDE_ALL_LAYERS` to look at every layer.
 
 A character moves with `bk_collide_grid_move_and_slide`: the grid is not changed, so move the character's own shape
 with `bk_collide_grid_translate` by the result's `delta`, and pass its id as `ignore`. `NULL` options mean the
@@ -485,7 +492,7 @@ int main(void) {
     v.y += 1500.0f / 60.0f;                                  /* gravity */
     bk_collide_grid_get(world, box_id, &box);
     BkVec2 motion = {v.x / 60.0f, v.y / 60.0f};
-    if (bk_collide_grid_move_and_slide(world, &box, motion, NULL, box_id, &r, hits, 8, &n) != BK_OK) return 2;
+    if (bk_collide_grid_move_and_slide(world, &box, motion, NULL, box_id, BK_COLLIDE_ALL_LAYERS, &r, hits, 8, &n) != BK_OK) return 2;
     bk_collide_grid_translate(world, box_id, r.delta);
     bk_collide_clip(hits, n < 8 ? n : 8, v, &v);              /* standing stops the fall, the wall stops the walk, so
                                                                the last steps go nowhere and hit only the floor */
@@ -498,14 +505,14 @@ int main(void) {
   /* What does a ray from above the floor, going right, meet first? The wall, at x = 300. */
   uint32_t id = 0;
   BkCollideRayHit hit;
-  int found = bk_collide_grid_raycast(world, (BkVec2){0.0f, 350.0f}, (BkVec2){800.0f, 350.0f}, box_id, &id, &hit);
+  int found = bk_collide_grid_raycast(world, (BkVec2){0.0f, 350.0f}, (BkVec2){800.0f, 350.0f}, box_id, BK_COLLIDE_ALL_LAYERS, &id, &hit);
   printf("ray: %d, shape %u at x = %.1f\n", found, id, hit.point.x);
 
   /* Which shapes touch the box? Ask for the count first, then the ids. */
   size_t count = 0;
-  bk_collide_grid_query_shape(world, &box, box_id, NULL, 0, &count);
+  bk_collide_grid_query_shape(world, &box, box_id, BK_COLLIDE_ALL_LAYERS, NULL, 0, &count);
   uint32_t ids[4] = {0};
-  bk_collide_grid_query_shape(world, &box, box_id, ids, 4, &count);
+  bk_collide_grid_query_shape(world, &box, box_id, BK_COLLIDE_ALL_LAYERS, ids, 4, &count);
   printf("%zu shapes overlap the box\n", count);              /* 0: the slide keeps a skin's width away */
 
   int ok = r.on_floor && at.y > 381.9f && at.y < 382.0f && at.x > 287.9f && at.x < 288.0f && found == 1 &&

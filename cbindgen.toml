@@ -8,7 +8,7 @@ usize_is_size_t = true
 
 [export]
 include = ["InputEvent"]
-exclude = ["Color", "Rect", "Vec2", "MAX_POLYGON_POINTS"]
+exclude = ["Color", "Rect", "Vec2", "MAX_POLYGON_POINTS", "ALL_LAYERS", "DEFAULT_LAYER"]
 
 [parse]
 parse_deps = false

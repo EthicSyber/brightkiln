@@ -22,7 +22,12 @@
 //! For many shapes, a [`SpatialGrid`] files them in square cells so queries only look at nearby ones: shapes in an
 //! area, at a point or overlapping a shape, every overlapping pair, raycasts and swept casts, each returning ids
 //! sorted. [`SpatialGrid::move_and_slide`] moves a character's shape through it, stopping at walls and sliding
-//! along them, and reports floor, wall and ceiling hits (see [`SlideOptions`]).
+//! along them, and reports floor, wall and ceiling hits (see [`SlideOptions`]). Each shape in a grid is on
+//! [layers](SpatialGrid::set_layers) and has a mask of the layers it collides with; a [`QueryFilter`] applies them
+//! to queries, casts and slides.
+//!
+//! A [`World`] holds simple rigid bodies (no rotation) in a grid and steps them at a fixed rate with gravity,
+//! impulses, restitution and friction.
 //!
 //! **Determinism.** The same inputs give bit-identical results on the same build and machine: there are no hash
 //! orders or threads, the only math beyond `+ - * /` is `sqrt` (which IEEE 754 rounds exactly), and rotations take
@@ -37,12 +42,16 @@ mod shape;
 mod slide;
 #[cfg(test)]
 mod tests;
+mod world;
+#[cfg(test)]
+mod world_tests;
 
 pub use cast::CastHit;
-pub use grid::{GridError, ShapeId, SpatialGrid};
+pub use grid::{GridError, QueryFilter, ShapeId, SpatialGrid, ALL_LAYERS, DEFAULT_LAYER};
 pub use ray::RayHit;
 pub use shape::{Aabb, Circle, Polygon, PolygonError, Segment, Shape, MAX_POLYGON_POINTS};
 pub use slide::{SlideHit, SlideOptions, SlideResult};
+pub use world::{shape_area, BodyContact, BodyDef, BodyId, BodyKind, ContactEvent, World, WorldError};
 
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 

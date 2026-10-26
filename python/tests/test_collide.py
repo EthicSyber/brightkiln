@@ -142,6 +142,28 @@ def test_handles_are_freed():
     assert co.live_handles() == before and repr(g) == "SpatialGrid(closed)"
 
 
+def test_layers_and_masks():
+    with co.SpatialGrid(32) as g:
+        a = g.insert(co.Rect(0, 0, 10, 10))
+        b = g.insert(co.Rect(5, 5, 10, 10))
+        assert g.layers(a) == (co.DEFAULT_LAYER, co.ALL_LAYERS) and g.layers(999) is None
+        assert g.pairs() == [(a, b)]
+        assert g.set_layers(b, 2, 4) and not g.set_layers(999, 1, 1)
+        assert g.layers(b) == (2, 4)
+        assert g.pairs() == [] and g.contacts() == []
+        assert g.query_point((7, 7)) == [a, b]
+        assert g.query_point((7, 7), mask=2) == [b]
+        assert g.query_point((7, 7), ignore=b) == []          # b's own mask (4) leaves out a
+        assert g.query_shape(co.Rect(0, 0, 20, 20), mask=1) == [a]
+        assert g.raycast((-5, 7), (30, 7), mask=2)[0] == b
+        assert g.cast(co.Circle((-20, 12), 2), (40, 0), mask=4) is None
+        assert g.move_and_slide(co.Rect(-30, 0, 10, 10), (60, 0), mask=2).hits[0].id == b
+        with pytest.raises(ValueError):
+            g.set_layers(a, -1, 0)
+        with pytest.raises(ValueError):
+            g.query_point((0, 0), mask=2**32)
+
+
 def test_move_and_slide_onto_a_floor():
     with co.SpatialGrid(32) as g:
         floor = g.insert(co.Rect(-100, 50, 200, 10))

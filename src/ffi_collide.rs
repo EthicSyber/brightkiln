@@ -15,8 +15,12 @@
 //! id, so it means "none" where an id is optional. An id that names no shape (removed, or never handed out) is not an
 //! error: the calls about one shape answer 0 for it.
 //!
-//! **Filters.** Queries, casts and slides take `ignore`, an id to pass through (the moving shape itself, if it is in
-//! the grid); 0 ignores nothing.
+//! **Layers and filters.** Each shape is on layers (`layer`, a bit set, `BK_COLLIDE_DEFAULT_LAYER` at first) and
+//! collides with the layers in its `mask` (`BK_COLLIDE_ALL_LAYERS` at first); see `bk_collide_grid_set_layers`.
+//! Pairs and contacts list two shapes only when each one's mask holds a layer of the other. Queries, casts and slides
+//! take `ignore`, an id to pass through (the moving shape itself, if it is in the grid; 0 ignores nothing), and
+//! `mask`: only shapes on a layer in `mask` are looked at, and when `ignore` names a shape, only those on a layer in
+//! its mask too, so asking as a shape follows its layers. Pass `BK_COLLIDE_ALL_LAYERS` to look at every layer.
 //!
 //! **Results.** Functions return 0 or a negative `BK_ERR_*` code with a message for `bk_last_error_message`; the yes/no
 //! functions return 1 or 0 (and fill their out-structs, which may be null, only on 1). Lists come back as
@@ -24,8 +28,8 @@
 //! with how many there are in all to `*count` (which can be more than `cap`).
 
 use crate::collide::{
-    collide, overlaps, CastHit, Contact, GridError, PolygonError, RayHit, Shape, ShapeId, SlideHit, SlideOptions,
-    SpatialGrid, Vec2, MAX_POLYGON_POINTS,
+    collide, overlaps, CastHit, Contact, GridError, PolygonError, QueryFilter, RayHit, Shape, ShapeId, SlideHit,
+    SlideOptions, SpatialGrid, Vec2, ALL_LAYERS, DEFAULT_LAYER, MAX_POLYGON_POINTS,
 };
 use crate::{next_handle, set_last_error, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
 use std::collections::HashMap;
@@ -42,6 +46,10 @@ pub const BK_COLLIDE_POLYGON: u32 = 2;
 pub const BK_COLLIDE_SEGMENT: u32 = 3;
 /// The most points a polygon can have.
 pub const BK_COLLIDE_MAX_POLYGON_POINTS: u32 = 8;
+/// Every layer: a mask that looks at everything, and every shape's mask at first.
+pub const BK_COLLIDE_ALL_LAYERS: u32 = u32::MAX;
+/// The layer every shape is on at first.
+pub const BK_COLLIDE_DEFAULT_LAYER: u32 = 1;
 
 /// A point or a vector, in screen coordinates (y down).
 #[repr(C)]
@@ -371,13 +379,15 @@ fn list<T: Copy>(items: &[T], arr: *mut T, cap: usize, count: *mut usize) -> Res
     Ok(BK_OK)
 }
 
-fn ids(found: impl IntoIterator<Item = ShapeId>, ignore: u32) -> Vec<u32> {
-    found.into_iter().map(ShapeId::get).filter(|&id| id != ignore || ignore == 0).collect()
+fn ids(found: impl IntoIterator<Item = ShapeId>) -> Vec<u32> {
+    found.into_iter().map(ShapeId::get).collect()
 }
 
-fn not_ignored(ignore: u32) -> impl FnMut(ShapeId) -> bool {
-    move |id| ignore == 0 || id.get() != ignore
+fn filter(ignore: u32, mask: u32) -> QueryFilter {
+    QueryFilter { ignore: (ignore != 0).then_some(ShapeId(ignore)), mask }
 }
+
+const _: () = assert!(BK_COLLIDE_ALL_LAYERS == ALL_LAYERS && BK_COLLIDE_DEFAULT_LAYER == DEFAULT_LAYER);
 
 fn grid_error(e: GridError) -> i32 {
     invalid(e.to_string())
@@ -702,6 +712,34 @@ pub unsafe extern "C" fn bk_collide_grid_set_user_data(g: *mut BkCollideGrid, id
     with(g, |g| Ok(yes(g.set_user_data(ShapeId(id), user_data))))
 }
 
+/// Puts the shape with id `id` on the layers `layer` (a bit set, usually one bit) and makes it collide only with
+/// shapes on a layer in `mask`: 1, or 0 if there is no such shape.
+#[no_mangle]
+pub unsafe extern "C" fn bk_collide_grid_set_layers(g: *mut BkCollideGrid, id: u32, layer: u32, mask: u32) -> i32 {
+    with(g, |g| Ok(yes(g.set_layers(ShapeId(id), layer, mask))))
+}
+
+/// Writes the shape's layers to `*layer` and its mask to `*mask` (either may be null): 1, or 0 if there is no such
+/// shape.
+#[no_mangle]
+pub unsafe extern "C" fn bk_collide_grid_layers(
+    g: *const BkCollideGrid,
+    id: u32,
+    layer: *mut u32,
+    mask: *mut u32,
+) -> i32 {
+    with(g, |g| {
+        Ok(match g.layers(ShapeId(id)) {
+            Some((l, m)) => {
+                put(layer, l);
+                put(mask, m);
+                1
+            }
+            None => 0,
+        })
+    })
+}
+
 /// Writes how many shapes the grid holds to `*len`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_collide_grid_len(g: *const BkCollideGrid, len: *mut usize) -> i32 {
@@ -737,7 +775,7 @@ pub unsafe extern "C" fn bk_collide_grid_ids(
     cap: usize,
     count: *mut usize,
 ) -> i32 {
-    with(g, |g| list(&self::ids(g.iter().map(|(id, _)| id), 0), ids, cap, count))
+    with(g, |g| list(&self::ids(g.iter().map(|(id, _)| id)), ids, cap, count))
 }
 
 /// The ids of the shapes whose bounding rectangles overlap the rectangle at `(x, y)` of size `w` by `h` (a list).
@@ -762,43 +800,46 @@ pub unsafe extern "C" fn bk_collide_grid_query_aabb(
             Shape::Rect(r) => r,
             _ => unreachable!(),
         };
-        list(&self::ids(g.query_aabb(&area), 0), ids, cap, count)
+        list(&self::ids(g.query_aabb(&area)), ids, cap, count)
     })
 }
 
-/// The ids of the shapes that overlap `shape` (touching counts), except `ignore` (a list).
+/// The ids of the shapes that overlap `shape` (touching counts) that the filter `ignore`, `mask` lets through (a
+/// list).
 #[no_mangle]
 pub unsafe extern "C" fn bk_collide_grid_query_shape(
     g: *const BkCollideGrid,
     shape: *const BkCollideShape,
     ignore: u32,
+    mask: u32,
     ids: *mut u32,
     cap: usize,
     count: *mut usize,
 ) -> i32 {
     with(g, |g| {
         let s = shape_arg(shape, "shape")?;
-        list(&self::ids(g.query_shape_filtered(&s, not_ignored(ignore)), 0), ids, cap, count)
+        list(&self::ids(g.query_shape_with(&s, &filter(ignore, mask))), ids, cap, count)
     })
 }
 
-/// The ids of the shapes holding the point `p` (edges count), except `ignore` (a list).
+/// The ids of the shapes holding the point `p` (edges count) that the filter `ignore`, `mask` lets through (a list).
 #[no_mangle]
 pub unsafe extern "C" fn bk_collide_grid_query_point(
     g: *const BkCollideGrid,
     p: BkVec2,
     ignore: u32,
+    mask: u32,
     ids: *mut u32,
     cap: usize,
     count: *mut usize,
 ) -> i32 {
     with(g, |g| {
-        let found = g.query_point(finite(p, "point")?);
-        list(&self::ids(found, ignore), ids, cap, count)
+        let found = g.query_point_with(finite(p, "point")?, &filter(ignore, mask));
+        list(&self::ids(found), ids, cap, count)
     })
 }
 
-/// Every pair of overlapping shapes, `a < b`, sorted by `a` then `b` (a list).
+/// Every pair of overlapping shapes whose layers match, `a < b`, sorted by `a` then `b` (a list).
 #[no_mangle]
 pub unsafe extern "C" fn bk_collide_grid_pairs(
     g: *const BkCollideGrid,
@@ -831,7 +872,7 @@ pub unsafe extern "C" fn bk_collide_grid_contacts(
     })
 }
 
-/// 1 if the segment from `from` to `to` meets a shape other than `ignore`, with the first one's id to `*id` and the
+/// 1 if the segment from `from` to `to` meets a shape the filter `ignore`, `mask` lets through, with the first one's id to `*id` and the
 /// hit to `*hit` (both may be null; a tie goes to the smaller id), else 0.
 #[no_mangle]
 pub unsafe extern "C" fn bk_collide_grid_raycast(
@@ -839,12 +880,13 @@ pub unsafe extern "C" fn bk_collide_grid_raycast(
     from: BkVec2,
     to: BkVec2,
     ignore: u32,
+    mask: u32,
     id: *mut u32,
     hit: *mut BkCollideRayHit,
 ) -> i32 {
     with(g, |g| {
         let (from, to) = (finite(from, "start")?, finite(to, "end")?);
-        Ok(match g.raycast_filtered(from, to, not_ignored(ignore)) {
+        Ok(match g.raycast_with(from, to, &filter(ignore, mask)) {
             Some((found, h)) => {
                 put(id, found.get());
                 put(hit, ray_hit(&h));
@@ -855,7 +897,7 @@ pub unsafe extern "C" fn bk_collide_grid_raycast(
     })
 }
 
-/// 1 if `shape` moved by `motion` meets a shape of the grid other than `ignore`, with the first one's id to `*id` and
+/// 1 if `shape` moved by `motion` meets a shape of the grid the filter `ignore`, `mask` lets through, with the first one's id to `*id` and
 /// the contact to `*hit` (both may be null), else 0.
 #[no_mangle]
 pub unsafe extern "C" fn bk_collide_grid_cast(
@@ -863,12 +905,13 @@ pub unsafe extern "C" fn bk_collide_grid_cast(
     shape: *const BkCollideShape,
     motion: BkVec2,
     ignore: u32,
+    mask: u32,
     id: *mut u32,
     hit: *mut BkCollideCastHit,
 ) -> i32 {
     with(g, |g| {
         let s = shape_arg(shape, "moving shape")?;
-        Ok(match g.cast_filtered(&s, finite(motion, "motion")?, not_ignored(ignore)) {
+        Ok(match g.cast_with(&s, finite(motion, "motion")?, &filter(ignore, mask)) {
             Some((found, h)) => {
                 put(id, found.get());
                 put(hit, cast_hit(&h));
@@ -895,7 +938,8 @@ pub unsafe extern "C" fn bk_collide_slide_defaults(options: *mut BkSlideOptions)
 }
 
 /// Moves `shape` (a character) by `motion` through the grid, stopping a skin short of what it meets and sliding along
-/// it, after first pushing it out of anything it starts in; shape `ignore` is passed through. `options` may be null
+/// it, after first pushing it out of anything it starts in; only shapes the filter `ignore`, `mask` lets through
+/// count. `options` may be null
 /// for the defaults. Writes what happened to `*result` and the hits, in order, as a list to `(hits, cap, *count)`.
 /// The grid is not changed: move the character's own shape yourself.
 #[no_mangle]
@@ -906,6 +950,7 @@ pub unsafe extern "C" fn bk_collide_grid_move_and_slide(
     motion: BkVec2,
     options: *const BkSlideOptions,
     ignore: u32,
+    mask: u32,
     result: *mut BkSlideResult,
     hits: *mut BkSlideHit,
     cap: usize,
@@ -936,7 +981,7 @@ pub unsafe extern "C" fn bk_collide_grid_move_and_slide(
         if hits.is_null() && cap > 0 {
             return Err(fail(BK_ERR_NULL, "the hits array is null"));
         }
-        let done = g.move_and_slide(&s, motion, &o, not_ignored(ignore));
+        let done = g.move_and_slide_with(&s, motion, &o, &filter(ignore, mask));
         let found: Vec<BkSlideHit> = done.hits.iter().map(slide_hit).collect();
         for (k, h) in found.iter().take(cap).enumerate() {
             *hits.add(k) = *h;
@@ -1046,9 +1091,9 @@ mod tests {
         assert_eq!(n, 1);
         let mut found = [0u32; 1];
         let p = BkVec2 { x: 6.0, y: 6.0 };
-        assert_eq!(unsafe { bk_collide_grid_query_point(g, p, 0, found.as_mut_ptr(), 1, &mut n) }, BK_OK);
+        assert_eq!(unsafe { bk_collide_grid_query_point(g, p, 0, ALL_LAYERS, found.as_mut_ptr(), 1, &mut n) }, BK_OK);
         assert_eq!((n, found[0]), (2, 1));
-        assert_eq!(unsafe { bk_collide_grid_query_point(g, p, 1, found.as_mut_ptr(), 1, &mut n) }, BK_OK);
+        assert_eq!(unsafe { bk_collide_grid_query_point(g, p, 1, ALL_LAYERS, found.as_mut_ptr(), 1, &mut n) }, BK_OK);
         assert_eq!((n, found[0]), (1, 2));
         assert_eq!(unsafe { bk_collide_grid_remove(g, 1, std::ptr::null_mut()) }, 1);
         assert_eq!(unsafe { bk_collide_grid_remove(g, 1, std::ptr::null_mut()) }, 0);
@@ -1070,7 +1115,18 @@ mod tests {
         let motion = BkVec2 { x: 20.0, y: 100.0 };
         let (mut r, mut hits, mut n) = (BkSlideResult::default(), [BkSlideHit::default(); 4], 0usize);
         let code = unsafe {
-            bk_collide_grid_move_and_slide(g, &body, motion, std::ptr::null(), 0, &mut r, hits.as_mut_ptr(), 4, &mut n)
+            bk_collide_grid_move_and_slide(
+                g,
+                &body,
+                motion,
+                std::ptr::null(),
+                0,
+                ALL_LAYERS,
+                &mut r,
+                hits.as_mut_ptr(),
+                4,
+                &mut n,
+            )
         };
         assert_eq!(code, BK_OK);
         let mut rg = SpatialGrid::new(32.0).unwrap();

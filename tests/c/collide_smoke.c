@@ -119,24 +119,37 @@ static int grid(void) {
   uint32_t ids[3] = {0, 0, 0};
   CHECK(bk_collide_grid_ids(g, ids, 2, &n) == BK_OK && n == 3 && ids[0] == 1 && ids[1] == 2 && ids[2] == 0, 61);
   CHECK(bk_collide_grid_ids(g, NULL, 1, &n) == BK_ERR_NULL, 62);
-  CHECK(bk_collide_grid_query_point(g, v2(7, 7), 0, ids, 3, &n) == BK_OK && n == 2, 63);
-  CHECK(bk_collide_grid_query_point(g, v2(7, 7), ida, ids, 3, &n) == BK_OK && n == 1 && ids[0] == idb, 64);
-  CHECK(bk_collide_grid_query_shape(g, &a, ida, ids, 3, &n) == BK_OK && n == 1 && ids[0] == idb, 65);
+  CHECK(bk_collide_grid_query_point(g, v2(7, 7), 0, BK_COLLIDE_ALL_LAYERS, ids, 3, &n) == BK_OK && n == 2, 63);
+  CHECK(bk_collide_grid_query_point(g, v2(7, 7), ida, BK_COLLIDE_ALL_LAYERS, ids, 3, &n) == BK_OK && n == 1 && ids[0] == idb, 64);
+  CHECK(bk_collide_grid_query_shape(g, &a, ida, BK_COLLIDE_ALL_LAYERS, ids, 3, &n) == BK_OK && n == 1 && ids[0] == idb, 65);
   CHECK(bk_collide_grid_query_aabb(g, 90, 90, 20, 20, ids, 3, &n) == BK_OK && n == 1 && ids[0] == idc, 66);
   BkCollidePair pairs[2];
   CHECK(bk_collide_grid_pairs(g, pairs, 2, &n) == BK_OK && n == 1 && pairs[0].a == 1 && pairs[0].b == 2, 67);
   BkCollidePairContact pc[1];
   CHECK(bk_collide_grid_contacts(g, pc, 1, &n) == BK_OK && n == 1 && near(pc[0].contact.depth, 5), 68);
 
+  /* layers: b on layer 2 colliding only with layer 4 makes no pair with a; filters follow masks */
+  uint32_t lay = 0, msk = 0;
+  CHECK(bk_collide_grid_layers(g, idb, &lay, &msk) == 1 && lay == BK_COLLIDE_DEFAULT_LAYER &&
+            msk == BK_COLLIDE_ALL_LAYERS,
+        110);
+  CHECK(bk_collide_grid_set_layers(g, idb, 2, 4) == 1 && bk_collide_grid_layers(g, idb, NULL, &msk) == 1 && msk == 4,
+        111);
+  CHECK(bk_collide_grid_pairs(g, pairs, 2, &n) == BK_OK && n == 0, 112);
+  CHECK(bk_collide_grid_query_point(g, v2(7, 7), 0, 2, ids, 3, &n) == BK_OK && n == 1 && ids[0] == idb, 113);
+  CHECK(bk_collide_grid_query_point(g, v2(7, 7), idb, BK_COLLIDE_ALL_LAYERS, ids, 3, &n) == BK_OK && n == 0, 114);
+  CHECK(bk_collide_grid_set_layers(g, 999, 1, 1) == 0 && bk_collide_grid_layers(g, 999, NULL, NULL) == 0, 115);
+  CHECK(bk_collide_grid_set_layers(g, idb, BK_COLLIDE_DEFAULT_LAYER, BK_COLLIDE_ALL_LAYERS) == 1, 116);
+
   uint32_t hid = 0;
   BkCollideRayHit rh;
-  CHECK(bk_collide_grid_raycast(g, v2(-20, 7), v2(200, 7), 0, &hid, &rh) == 1 && hid == ida, 69);
-  CHECK(bk_collide_grid_raycast(g, v2(-20, 7), v2(200, 7), ida, &hid, &rh) == 1 && hid == idb, 70);
+  CHECK(bk_collide_grid_raycast(g, v2(-20, 7), v2(200, 7), 0, BK_COLLIDE_ALL_LAYERS, &hid, &rh) == 1 && hid == ida, 69);
+  CHECK(bk_collide_grid_raycast(g, v2(-20, 7), v2(200, 7), ida, BK_COLLIDE_ALL_LAYERS, &hid, &rh) == 1 && hid == idb, 70);
   BkCollideShape probe;
   bk_collide_circle(v2(100, 50), 5, &probe);
   BkCollideCastHit ch;
-  CHECK(bk_collide_grid_cast(g, &probe, v2(0, 100), 0, &hid, &ch) == 1 && hid == idc && near(ch.normal.y, -1), 71);
-  CHECK(bk_collide_grid_cast(g, &probe, v2(0, 100), idc, NULL, NULL) == 0, 72);
+  CHECK(bk_collide_grid_cast(g, &probe, v2(0, 100), 0, BK_COLLIDE_ALL_LAYERS, &hid, &ch) == 1 && hid == idc && near(ch.normal.y, -1), 71);
+  CHECK(bk_collide_grid_cast(g, &probe, v2(0, 100), idc, BK_COLLIDE_ALL_LAYERS, NULL, NULL) == 0, 72);
 
   /* stale and unknown ids answer 0, not an error; ids are never reused */
   CHECK(bk_collide_grid_remove(g, ida, &got) == 1 && memcmp(&got, &a, sizeof got) == 0, 73);
@@ -159,14 +172,14 @@ static int grid(void) {
   CHECK(bk_collide_slide_defaults(&o) == BK_OK && o.max_iterations == 4 && o.up.y == -1 && o.floor_max_angle == 45, 82);
   BkSlideResult r;
   BkSlideHit hits[8];
-  CHECK(bk_collide_grid_move_and_slide(g, &body, v2(20, 100), &o, ida, &r, hits, 8, &n) == BK_OK, 83);
+  CHECK(bk_collide_grid_move_and_slide(g, &body, v2(20, 100), &o, ida, BK_COLLIDE_ALL_LAYERS, &r, hits, 8, &n) == BK_OK, 83);
   CHECK(r.on_floor == 1 && r.has_floor_normal == 1 && near(r.floor_normal.y, -1) && n >= 1 && hits[0].id == idb, 84);
   CHECK(r.position.y < 40.0f && r.position.y > 39.9f && fabsf(r.position.x - 20) < 0.05f, 85);
-  CHECK(bk_collide_grid_move_and_slide(g, &body, v2(20, 100), NULL, ida, &r, NULL, 0, &n) == BK_OK && n >= 1, 86);
+  CHECK(bk_collide_grid_move_and_slide(g, &body, v2(20, 100), NULL, ida, BK_COLLIDE_ALL_LAYERS, &r, NULL, 0, &n) == BK_OK && n >= 1, 86);
   BkVec2 vel;
   CHECK(bk_collide_clip(hits, n, v2(3, 9), &vel) == BK_OK && near(vel.x, 3) && near(vel.y, 0), 87);
   o.skin = -1;
-  CHECK(bk_collide_grid_move_and_slide(g, &body, v2(0, 1), &o, 0, &r, hits, 8, &n) == BK_ERR_INVALID, 88);
+  CHECK(bk_collide_grid_move_and_slide(g, &body, v2(0, 1), &o, 0, BK_COLLIDE_ALL_LAYERS, &r, hits, 8, &n) == BK_ERR_INVALID, 88);
 
   /* handles */
   CHECK(bk_collide_grid_free(g) == BK_OK && bk_collide_grid_live_handles() == live - 1, 90);

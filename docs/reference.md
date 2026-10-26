@@ -1716,6 +1716,14 @@ assert moved.on_floor and moved.hits[0].id == floor
 vx, vy = moved.clip((30, 200))        # (30, 0): no falling speed builds up while standing
 ```
 
+### collide.ALL_LAYERS
+
+`0xFFFFFFFF`: every layer; the mask every shape starts with, and the default `mask=` of queries.
+
+### collide.DEFAULT_LAYER
+
+`1`: the layer every shape starts on.
+
 ### collide.MAX_POLYGON_POINTS
 
 The most points a polygon can have: 8.
@@ -1915,39 +1923,67 @@ The cell width.
 The ids of the shapes whose bounding rectangles overlap `rect` (a `Rect` or `(x, y, w, h)`), touching included; the
 shapes themselves may not reach the rectangle. A quick first pass, for example for what to draw on screen.
 
-### SpatialGrid.query_shape(shape, ignore=0)
+### SpatialGrid.set_layers(id, layer, mask)
 
-The ids of the shapes overlapping `shape` (touching counts), other than `ignore`. `shape` need not be in the grid:
+Puts the shape on the layers `layer` (a bit set, usually one bit) and makes it collide only with shapes on a layer in
+`mask`; False if there is no such shape. New shapes are on `DEFAULT_LAYER` with mask `ALL_LAYERS`. `pairs` and
+`contacts` list two shapes only when each one's mask holds a layer of the other; queries, casts and slides take a
+`mask=` and apply `ignore`'s own mask too.
+
+```python
+from brightkiln import collide
+
+PLAYER, BULLET, PICKUP = 1, 2, 4
+with collide.SpatialGrid(64) as world:
+    me = world.insert(collide.Circle((0, 0), 8))
+    coin = world.insert(collide.Circle((4, 0), 4))
+    world.set_layers(coin, PICKUP, PLAYER)
+    world.set_layers(me, PLAYER, collide.ALL_LAYERS & ~BULLET)
+    assert world.layers(coin) == (PICKUP, PLAYER) and world.pairs() == [(me, coin)]
+    assert world.query_point((4, 0), mask=BULLET) == []
+    assert world.query_point((4, 0), ignore=me) == [coin]
+```
+
+### SpatialGrid.layers(id)
+
+The shape's `(layer, mask)`, or None if there is no such shape.
+
+### SpatialGrid.query_shape(shape, ignore=0, mask=ALL_LAYERS)
+
+The ids of the shapes overlapping `shape` (touching counts), other than `ignore`, on a layer in `mask` (and in
+`ignore`'s own mask, so asking as a shape follows its layers). `shape` need not be in the grid:
 use it for triggers and pick-ups.
 
-### SpatialGrid.query_point(p, ignore=0)
+### SpatialGrid.query_point(p, ignore=0, mask=ALL_LAYERS)
 
-The ids of the shapes holding `p`.
+The ids of the shapes holding `p`, filtered as for `query_shape`.
 
 ### SpatialGrid.pairs()
 
-Every overlapping pair as `(a, b)`, `a < b`, sorted.
+Every overlapping pair as `(a, b)`, `a < b`, sorted; only pairs whose layers match (each one's mask holds a layer
+of the other).
 
 ### SpatialGrid.contacts()
 
 Every overlapping pair as `(a, b, Contact)`, the normal from `a` to `b`.
 
-### SpatialGrid.raycast(from_, to, ignore=0)
+### SpatialGrid.raycast(from_, to, ignore=0, mask=ALL_LAYERS)
 
-The first shape other than `ignore` the segment meets, as `(id, RayHit)` (a tie goes to the smaller id), or None.
+The first shape the segment meets, filtered as for `query_shape`, as `(id, RayHit)` (a tie goes to the smaller id), or None.
 A ray starting inside a shape hits it at once.
 
-### SpatialGrid.cast(shape, motion, ignore=0)
+### SpatialGrid.cast(shape, motion, ignore=0, mask=ALL_LAYERS)
 
-The first shape other than `ignore` that `shape` meets when moved by `motion`, as `(id, CastHit)` (a tie goes to the
+The first shape (filtered as for `query_shape`) that `shape` meets when moved by `motion`, as `(id, CastHit)` (a tie goes to the
 smaller id), or None; the rules of `Shape.cast` apply to each. `shape` need not be in the grid.
 
-### SpatialGrid.move_and_slide(shape, motion, *, up=(0.0, -1.0), max_iterations=4, skin=0.01, floor_max_angle=45.0, ignore=0)
+### SpatialGrid.move_and_slide(shape, motion, *, up=(0.0, -1.0), max_iterations=4, skin=0.01, floor_max_angle=45.0, ignore=0, mask=ALL_LAYERS)
 
 Moves `shape` (a character) by `motion`: it stops `skin` short of what it meets and slides along it, at most
 `max_iterations` sweeps, after first being pushed out of anything it starts in. A hit is floor when its normal is
 within `floor_max_angle` degrees of `up`, ceiling within that of the opposite, and wall otherwise. Returns a
-`SlideResult`. The grid is not changed: move the character's own shape yourself (and pass its id as `ignore`).
+`SlideResult`. The grid is not changed: move the character's own shape yourself (and pass its id as `ignore`;
+only shapes `mask` and its own mask let through count).
 Call it every frame, even with a zero motion, so that something moving into the character pushes it out. `up` sets
 which way is up (a zero `up` means `(0, -1)`); for a game seen from above, ignore the floor flags and treat every hit
 as a wall. Raises `ValueError` for a bad motion or option.

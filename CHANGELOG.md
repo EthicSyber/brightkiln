@@ -1,5 +1,4 @@
 # Changelog
-
 ## 0.25.0
 
 - **2D collision**, piece 1: the core, from Rust (`collide` module). Shapes: an axis-aligned rectangle (`Aabb`), a
@@ -55,6 +54,23 @@
   and floor/wall/ceiling flags (F1). Tested in `test_demos.py`: both modes in both loops and both windows, and
   without a window: landing, walls, slopes, ceilings, riding the platform, bullets, sliding seen from above while
   never ending inside anything, and the debug view drawing the same on the GPU as in software.
+- **2D collision**, piece 5a: layers and masks, and rigid bodies from Rust. Every grid shape is on layers (a bit set,
+  `DEFAULT_LAYER` 1 at first) with a mask of the layers it collides with (`ALL_LAYERS` at first): `set_layers`,
+  `layers`, `layers_match`. `pairs` and `contacts` list two shapes only when each one's mask holds a layer of the
+  other. A `QueryFilter { ignore, mask }` (`accepts`) drives new `query_shape_with`, `query_point_with`,
+  `raycast_with`, `cast_with` and `move_and_slide_with`; the ignored shape's own mask applies too, so asking as a shape
+  follows its layers. C and Python: the grid's queries, casts and slides take a `mask` after `ignore` (`mask=` in
+  Python, default `ALL_LAYERS`), plus `bk_collide_grid_set_layers`/`_layers`, `BK_COLLIDE_ALL_LAYERS` and
+  `BK_COLLIDE_DEFAULT_LAYER` (`SpatialGrid.set_layers`/`layers`, `collide.ALL_LAYERS`/`DEFAULT_LAYER`). `World`: static,
+  kinematic and dynamic bodies (no rotation) in a `SpatialGrid`, body ids being shape ids; `BodyDef` (velocity, mass
+  or density times area, restitution, friction, gravity scale, layers, sensor, user data); gravity (0, 980) by
+  default; `step(dt)` runs fixed 1/60 s steps from an accumulator (at most 8, `alpha` for drawing between) and
+  `step_once`; sequential-impulse contacts warm-started from the last step, with restitution (the larger of the two,
+  above a bounce threshold) and Coulomb friction (the square root of the product), then a small position fix that
+  adds no velocity; `apply_impulse`, `apply_force`, `set_velocity`, `set_position`, `contacts` and begin/end `events`.
+  Unit-tested (resting, stacking, bouncing, friction, an elastic collision, kinematic pushing, sensors, masks,
+  determinism) and property-tested (momentum conserved, piles stay in a closed box and settle, same bits for the same
+  steps, layer filters against a reference).
 
 ## 0.24.0
 

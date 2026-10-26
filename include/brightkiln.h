@@ -894,6 +894,16 @@
 #define BK_COLLIDE_MAX_POLYGON_POINTS 8
 
 /**
+ * Every layer: a mask that looks at everything, and every shape's mask at first.
+ */
+#define BK_COLLIDE_ALL_LAYERS UINT32_MAX
+
+/**
+ * The layer every shape is on at first.
+ */
+#define BK_COLLIDE_DEFAULT_LAYER 1
+
+/**
  * The longest pad name `BkGamepadInfo` holds, in bytes (longer names are cut at a character boundary).
  */
 #define BK_GAMEPAD_NAME_MAX 128
@@ -3445,6 +3455,24 @@ int32_t bk_collide_grid_user_data(const BkCollideGrid *g, uint32_t id, uint64_t 
 int32_t bk_collide_grid_set_user_data(BkCollideGrid *g, uint32_t id, uint64_t user_data);
 
 /**
+ * Puts the shape with id `id` on the layers `layer` (a bit set, usually one bit) and makes it collide only with
+ * shapes on a layer in `mask`: 1, or 0 if there is no such shape.
+ */
+int32_t bk_collide_grid_set_layers(BkCollideGrid *g,
+                                   uint32_t id,
+                                   uint32_t layer,
+                                   uint32_t mask);
+
+/**
+ * Writes the shape's layers to `*layer` and its mask to `*mask` (either may be null): 1, or 0 if there is no such
+ * shape.
+ */
+int32_t bk_collide_grid_layers(const BkCollideGrid *g,
+                               uint32_t id,
+                               uint32_t *layer,
+                               uint32_t *mask);
+
+/**
  * Writes how many shapes the grid holds to `*len`.
  */
 int32_t bk_collide_grid_len(const BkCollideGrid *g, size_t *len);
@@ -3477,27 +3505,30 @@ int32_t bk_collide_grid_query_aabb(const BkCollideGrid *g,
                                    size_t *count);
 
 /**
- * The ids of the shapes that overlap `shape` (touching counts), except `ignore` (a list).
+ * The ids of the shapes that overlap `shape` (touching counts) that the filter `ignore`, `mask` lets through (a
+ * list).
  */
 int32_t bk_collide_grid_query_shape(const BkCollideGrid *g,
                                     const BkCollideShape *shape,
                                     uint32_t ignore,
+                                    uint32_t mask,
                                     uint32_t *ids,
                                     size_t cap,
                                     size_t *count);
 
 /**
- * The ids of the shapes holding the point `p` (edges count), except `ignore` (a list).
+ * The ids of the shapes holding the point `p` (edges count) that the filter `ignore`, `mask` lets through (a list).
  */
 int32_t bk_collide_grid_query_point(const BkCollideGrid *g,
                                     BkVec2 p,
                                     uint32_t ignore,
+                                    uint32_t mask,
                                     uint32_t *ids,
                                     size_t cap,
                                     size_t *count);
 
 /**
- * Every pair of overlapping shapes, `a < b`, sorted by `a` then `b` (a list).
+ * Every pair of overlapping shapes whose layers match, `a < b`, sorted by `a` then `b` (a list).
  */
 int32_t bk_collide_grid_pairs(const BkCollideGrid *g,
                               BkCollidePair *pairs,
@@ -3513,24 +3544,26 @@ int32_t bk_collide_grid_contacts(const BkCollideGrid *g,
                                  size_t *count);
 
 /**
- * 1 if the segment from `from` to `to` meets a shape other than `ignore`, with the first one's id to `*id` and the
+ * 1 if the segment from `from` to `to` meets a shape the filter `ignore`, `mask` lets through, with the first one's id to `*id` and the
  * hit to `*hit` (both may be null; a tie goes to the smaller id), else 0.
  */
 int32_t bk_collide_grid_raycast(const BkCollideGrid *g,
                                 BkVec2 from,
                                 BkVec2 to,
                                 uint32_t ignore,
+                                uint32_t mask,
                                 uint32_t *id,
                                 BkCollideRayHit *hit);
 
 /**
- * 1 if `shape` moved by `motion` meets a shape of the grid other than `ignore`, with the first one's id to `*id` and
+ * 1 if `shape` moved by `motion` meets a shape of the grid the filter `ignore`, `mask` lets through, with the first one's id to `*id` and
  * the contact to `*hit` (both may be null), else 0.
  */
 int32_t bk_collide_grid_cast(const BkCollideGrid *g,
                              const BkCollideShape *shape,
                              BkVec2 motion,
                              uint32_t ignore,
+                             uint32_t mask,
                              uint32_t *id,
                              BkCollideCastHit *hit);
 
@@ -3541,7 +3574,8 @@ int32_t bk_collide_slide_defaults(BkSlideOptions *options);
 
 /**
  * Moves `shape` (a character) by `motion` through the grid, stopping a skin short of what it meets and sliding along
- * it, after first pushing it out of anything it starts in; shape `ignore` is passed through. `options` may be null
+ * it, after first pushing it out of anything it starts in; only shapes the filter `ignore`, `mask` lets through
+ * count. `options` may be null
  * for the defaults. Writes what happened to `*result` and the hits, in order, as a list to `(hits, cap, *count)`.
  * The grid is not changed: move the character's own shape yourself.
  */
@@ -3550,6 +3584,7 @@ int32_t bk_collide_grid_move_and_slide(const BkCollideGrid *g,
                                        BkVec2 motion,
                                        const BkSlideOptions *options,
                                        uint32_t ignore,
+                                       uint32_t mask,
                                        BkSlideResult *result,
                                        BkSlideHit *hits,
                                        size_t cap,

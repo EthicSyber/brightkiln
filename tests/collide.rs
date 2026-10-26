@@ -266,6 +266,16 @@ fn reference_toi(a: &Shape, motion: Vec2, b: &Shape) -> Option<f32> {
     Some(hi)
 }
 
+/// Two shapes with no thickness facing each other (a point on a segment, say) touch only exactly on a line, which a
+/// nudge seldom lands on: they count as touching when they are within `tol` along `normal` (from `b` toward `a`)
+/// and their boxes, grown by `tol`, overlap.
+fn flush(a: &Shape, b: &Shape, normal: Vec2, tol: f32) -> bool {
+    let sep = -support(a, -normal) - support(b, normal);
+    let (ba, bb) = (a.aabb(), b.aabb());
+    let pad = v(tol, tol);
+    sep.abs() <= tol && Aabb { min: ba.min - pad, max: ba.max + pad }.overlaps(&bb)
+}
+
 fn depth_at(a: &Shape, b: &Shape) -> f32 {
     collide(a, b).map_or(0.0, |c| c.depth)
 }
@@ -288,7 +298,8 @@ proptest! {
                 prop_assert!(depth_at(&moved, &b) <= tol, "overlaps at the hit: {:?}", collide(&moved, &b));
                 // Really touching there: a small nudge toward the other shape overlaps it (small, as a thin
                 // shape could pass right through).
-                let touching = [1e-3, 1e-2, 0.1, 1.0].iter().any(|k| overlaps(&moved.translated(-h.normal * (tol * k)), &b));
+                let touching = [1e-3, 1e-2, 0.1, 1.0].iter().any(|k| overlaps(&moved.translated(-h.normal * (tol * k)), &b))
+                    || flush(&moved, &b, h.normal, tol);
                 prop_assert!(touching, "not touching at the hit {:?}", h);
                 if let Some(r) = reference {
                     prop_assert!(h.t <= r + tol / (1.0 + m.length()), "hit late: {} vs {}", h.t, r);

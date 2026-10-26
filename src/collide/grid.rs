@@ -44,6 +44,47 @@ impl fmt::Display for GridError {
 
 impl std::error::Error for GridError {}
 
+/// Every layer: the default mask, and a mask that matches everything.
+pub const ALL_LAYERS: u32 = u32::MAX;
+
+/// The layer a shape is on until [`SpatialGrid::set_layers`] changes it.
+pub const DEFAULT_LAYER: u32 = 1;
+
+/// Which shapes a filtered query, cast or slide looks at (see [`SpatialGrid::accepts`]).
+///
+/// The default ignores nothing and matches every layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryFilter {
+    /// A shape to pass through: the moving or asking shape itself. Its own mask is applied as well, so querying
+    /// "as" a shape follows that shape's layers.
+    pub ignore: Option<ShapeId>,
+    /// Only shapes on a layer in this mask (`shape.layer & mask != 0`) are looked at.
+    pub mask: u32,
+}
+
+impl Default for QueryFilter {
+    fn default() -> QueryFilter {
+        QueryFilter { ignore: None, mask: ALL_LAYERS }
+    }
+}
+
+impl QueryFilter {
+    /// Ignores nothing, matches every layer.
+    pub fn new() -> QueryFilter {
+        QueryFilter::default()
+    }
+
+    /// The same filter, passing through `id` (and applying its mask).
+    pub fn ignoring(self, id: ShapeId) -> QueryFilter {
+        QueryFilter { ignore: Some(id), ..self }
+    }
+
+    /// The same filter with `mask` as its mask.
+    pub fn with_mask(self, mask: u32) -> QueryFilter {
+        QueryFilter { mask, ..self }
+    }
+}
+
 /// Shapes covering more cells than this are kept on a list every query checks instead.
 const MAX_CELLS: i64 = 64;
 
@@ -79,6 +120,9 @@ struct Entry {
     /// `aabb` padded by [`broad`]: what the shape is filed under and what candidates are picked by.
     broad: Aabb,
     user_data: u64,
+    /// The layers the shape is on, and the layers it collides with.
+    layer: u32,
+    mask: u32,
     /// The cells it is filed in, or `None` when oversized.
     cells: Option<CellRange>,
 }
@@ -154,7 +198,7 @@ impl SpatialGrid {
         let broad = broad(&aabb);
         let cells = self.range(&broad);
         self.file(id, cells);
-        self.entries.insert(id, Entry { shape, aabb, broad, user_data, cells });
+        self.entries.insert(id, Entry { shape, aabb, broad, user_data, layer: DEFAULT_LAYER, mask: ALL_LAYERS, cells });
         Ok(id)
     }
 
@@ -219,6 +263,77 @@ impl SpatialGrid {
         }
     }
 
+    /// Puts a shape on the layers `layer` (a bit set; usually one bit) and makes it collide only with shapes on a
+    /// layer in `mask`. New shapes are on [`DEFAULT_LAYER`] with mask [`ALL_LAYERS`]. False if there is no such
+    /// shape.
+    ///
+    /// [`pairs`](Self::pairs) and [`contacts`](Self::contacts) report two shapes only when each one's mask holds a
+    /// layer of the other; filtered queries use a [`QueryFilter`].
+    pub fn set_layers(&mut self, id: ShapeId, layer: u32, mask: u32) -> bool {
+        match self.entries.get_mut(&id) {
+            Some(e) => {
+                e.layer = layer;
+                e.mask = mask;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A shape's `(layer, mask)`.
+    pub fn layers(&self, id: ShapeId) -> Option<(u32, u32)> {
+        self.entries.get(&id).map(|e| (e.layer, e.mask))
+    }
+
+    /// Whether `filter` lets a query look at shape `id`: it is not the ignored shape, and it is on a layer in the
+    /// filter's mask and in the ignored shape's mask (when that shape is in the grid). False for an unknown id.
+    pub fn accepts(&self, filter: &QueryFilter, id: ShapeId) -> bool {
+        let Some(e) = self.entries.get(&id) else {
+            return false;
+        };
+        let mut mask = filter.mask;
+        if let Some(own) = filter.ignore {
+            if own == id {
+                return false;
+            }
+            if let Some(o) = self.entries.get(&own) {
+                mask &= o.mask;
+            }
+        }
+        e.layer & mask != 0
+    }
+
+    /// Whether two shapes may collide by their layers: each one's mask holds a layer of the other. False if
+    /// either is unknown.
+    pub fn layers_match(&self, a: ShapeId, b: ShapeId) -> bool {
+        match (self.entries.get(&a), self.entries.get(&b)) {
+            (Some(x), Some(y)) => x.mask & y.layer != 0 && y.mask & x.layer != 0,
+            _ => false,
+        }
+    }
+
+    /// As [`query_shape`](Self::query_shape), looking only at shapes `filter` [accepts](Self::accepts).
+    pub fn query_shape_with(&self, shape: &Shape, filter: &QueryFilter) -> Vec<ShapeId> {
+        self.query_shape_filtered(shape, |id| self.accepts(filter, id))
+    }
+
+    /// As [`query_point`](Self::query_point), looking only at shapes `filter` accepts.
+    pub fn query_point_with(&self, p: Vec2, filter: &QueryFilter) -> Vec<ShapeId> {
+        let mut out = self.query_point(p);
+        out.retain(|&id| self.accepts(filter, id));
+        out
+    }
+
+    /// As [`raycast`](Self::raycast), looking only at shapes `filter` accepts.
+    pub fn raycast_with(&self, from: Vec2, to: Vec2, filter: &QueryFilter) -> Option<(ShapeId, RayHit)> {
+        self.raycast_filtered(from, to, |id| self.accepts(filter, id))
+    }
+
+    /// As [`cast`](Self::cast), looking only at shapes `filter` accepts.
+    pub fn cast_with(&self, shape: &Shape, motion: Vec2, filter: &QueryFilter) -> Option<(ShapeId, CastHit)> {
+        self.cast_filtered(shape, motion, |id| self.accepts(filter, id))
+    }
+
     /// Every shape with its id, in id order.
     pub fn iter(&self) -> impl Iterator<Item = (ShapeId, &Shape)> + '_ {
         self.entries.iter().map(|(id, e)| (*id, &e.shape))
@@ -250,14 +365,15 @@ impl SpatialGrid {
         out
     }
 
-    /// Every pair of shapes that overlap (touching counts), each as (smaller id, larger id), sorted.
+    /// Every pair of shapes that overlap (touching counts) and whose [layers](Self::set_layers) match, each as
+    /// (smaller id, larger id), sorted.
     pub fn pairs(&self) -> Vec<(ShapeId, ShapeId)> {
         let mut out = self.candidate_pairs();
         out.retain(|(a, b)| overlaps(&self.entries[a].shape, &self.entries[b].shape));
         out
     }
 
-    /// As [`pairs`](Self::pairs), with how each pair meets; the normal points from the first shape to the second.
+    /// As [`pairs`](Self::pairs) (layers apply too), with how each pair meets; the normal points from the first shape to the second.
     pub fn contacts(&self) -> Vec<(ShapeId, ShapeId, Contact)> {
         self.candidate_pairs()
             .into_iter()
@@ -490,7 +606,7 @@ impl SpatialGrid {
     }
 
     /// Pairs (smaller, larger) sharing a cell, or involving an oversized shape, whose boxes touch; sorted.
-    fn candidate_pairs(&self) -> Vec<(ShapeId, ShapeId)> {
+    pub(super) fn candidate_pairs(&self) -> Vec<(ShapeId, ShapeId)> {
         let mut out = Vec::new();
         for list in self.cells.values() {
             for (i, &a) in list.iter().enumerate() {
@@ -508,7 +624,10 @@ impl SpatialGrid {
         }
         out.sort_unstable();
         out.dedup();
-        out.retain(|(a, b)| self.entries[a].broad.overlaps(&self.entries[b].broad));
+        out.retain(|(a, b)| {
+            let (x, y) = (&self.entries[a], &self.entries[b]);
+            x.mask & y.layer != 0 && y.mask & x.layer != 0 && x.broad.overlaps(&y.broad)
+        });
         out
     }
 }

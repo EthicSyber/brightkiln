@@ -85,6 +85,28 @@ impl SpatialGrid {
         options: &SlideOptions,
         mut filter: impl FnMut(ShapeId) -> bool,
     ) -> SlideResult {
+        self.slide_dyn(shape, motion, options, &mut filter)
+    }
+
+    /// As [`move_and_slide`](Self::move_and_slide), looking only at shapes `filter`
+    /// [accepts](Self::accepts).
+    pub fn move_and_slide_with(
+        &self,
+        shape: &Shape,
+        motion: Vec2,
+        options: &SlideOptions,
+        filter: &super::QueryFilter,
+    ) -> SlideResult {
+        self.slide_dyn(shape, motion, options, &mut |id| self.accepts(filter, id))
+    }
+
+    fn slide_dyn(
+        &self,
+        shape: &Shape,
+        motion: Vec2,
+        options: &SlideOptions,
+        filter: &mut dyn FnMut(ShapeId) -> bool,
+    ) -> SlideResult {
         let up = options.up.normalized().unwrap_or(Vec2::new(0.0, -1.0));
         let iterations = options.max_iterations.max(1);
         let skin = if options.skin.is_finite() { options.skin.max(0.0) } else { 0.0 };
@@ -121,7 +143,7 @@ impl SpatialGrid {
         let mut delta = Vec2::ZERO;
         // Push out of anything the shape starts in, deepest first.
         for _ in 0..iterations {
-            let contacts = self.contact_dyn(&cur, &mut filter);
+            let contacts = self.contact_dyn(&cur, filter);
             let Some((id, c)) = contacts.into_iter().reduce(|a, b| if b.1.depth > a.1.depth { b } else { a }) else {
                 break;
             };
@@ -137,7 +159,7 @@ impl SpatialGrid {
             if dist <= 0.0 || !dist.is_finite() {
                 break;
             }
-            let Some((id, h)) = self.cast_dyn(&cur, remaining, &mut filter) else {
+            let Some((id, h)) = self.cast_dyn(&cur, remaining, filter) else {
                 delta += remaining;
                 break;
             };

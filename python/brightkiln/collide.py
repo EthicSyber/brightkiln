@@ -18,8 +18,10 @@ so shapes that only touch overlap (with depth 0). Angles are degrees, clockwise 
 negative radius, a polygon that is not strictly convex) raises ``ValueError``.
 
 A `SpatialGrid` holds shapes under ids (ints counting up from 1, never reused); calls about an id it does not hold
-answer ``None`` or ``False``. Queries, casts and slides take ``ignore=``, one id to pass through (the moving shape
-itself, if it is in the grid); 0 ignores nothing.
+answer ``None`` or ``False``. Each shape is on layers (a bit set, `DEFAULT_LAYER` at first) and collides with the
+layers in its mask (`ALL_LAYERS` at first); see `SpatialGrid.set_layers`. Queries, casts and slides take ``ignore=``,
+one id to pass through (the moving shape itself, if it is in the grid; 0 ignores nothing), and ``mask=``: only shapes
+on a layer in it are looked at, and the ignored shape's own mask applies too.
 """
 import ctypes
 from ctypes import POINTER, Structure, c_float, c_int32, c_size_t, c_uint32, c_uint64, c_void_p
@@ -27,6 +29,8 @@ from ctypes import POINTER, Structure, c_float, c_int32, c_size_t, c_uint32, c_u
 from . import BrightkilnError, _L, _last_error
 
 MAX_POLYGON_POINTS = 8
+ALL_LAYERS = 0xFFFFFFFF
+DEFAULT_LAYER = 1
 
 _INVALID = -4
 _ERR_NAMES = {-1: "null handle", -2: "internal panic", -4: "invalid argument", -7: "not a live handle"}
@@ -109,14 +113,17 @@ _sig = {
     "bk_collide_grid_cell_size": [_P, POINTER(c_float)],
     "bk_collide_grid_ids": [_P, POINTER(c_uint32)] + _LIST,
     "bk_collide_grid_query_aabb": [_P, c_float, c_float, c_float, c_float, POINTER(c_uint32)] + _LIST,
-    "bk_collide_grid_query_shape": [_P, _S, c_uint32, POINTER(c_uint32)] + _LIST,
-    "bk_collide_grid_query_point": [_P, _V, c_uint32, POINTER(c_uint32)] + _LIST,
+    "bk_collide_grid_set_layers": [_P, c_uint32, c_uint32, c_uint32],
+    "bk_collide_grid_layers": [_P, c_uint32, POINTER(c_uint32), POINTER(c_uint32)],
+    "bk_collide_grid_query_shape": [_P, _S, c_uint32, c_uint32, POINTER(c_uint32)] + _LIST,
+    "bk_collide_grid_query_point": [_P, _V, c_uint32, c_uint32, POINTER(c_uint32)] + _LIST,
     "bk_collide_grid_pairs": [_P, POINTER(_Pair)] + _LIST,
     "bk_collide_grid_contacts": [_P, POINTER(_PairContact)] + _LIST,
-    "bk_collide_grid_raycast": [_P, _V, _V, c_uint32, POINTER(c_uint32), POINTER(_RayHit)],
-    "bk_collide_grid_cast": [_P, _S, _V, c_uint32, POINTER(c_uint32), POINTER(_CastHit)],
+    "bk_collide_grid_raycast": [_P, _V, _V, c_uint32, c_uint32, POINTER(c_uint32), POINTER(_RayHit)],
+    "bk_collide_grid_cast": [_P, _S, _V, c_uint32, c_uint32, POINTER(c_uint32), POINTER(_CastHit)],
     "bk_collide_slide_defaults": [POINTER(_SlideOptions)],
-    "bk_collide_grid_move_and_slide": [_P, _S, _V, POINTER(_SlideOptions), c_uint32, POINTER(_SlideResult),
+    "bk_collide_grid_move_and_slide": [_P, _S, _V, POINTER(_SlideOptions), c_uint32, c_uint32,
+                                       POINTER(_SlideResult),
                                        POINTER(_SlideHit)] + _LIST,
     "bk_collide_clip": [POINTER(_SlideHit), c_size_t, _V, POINTER(_V)],
 }
@@ -593,6 +600,20 @@ class SpatialGrid:
         """Changes the number given with the shape; False if there is no such shape."""
         return bool(_check(_L.bk_collide_grid_set_user_data(self._handle, _id(id), _data(data))))
 
+    def set_layers(self, id, layer, mask):  # noqa: A002
+        """Puts the shape with id `id` on the layers `layer` (a bit set, usually one bit) and makes it collide only
+        with shapes on a layer in `mask`; False if there is no such shape. `pairs` and `contacts` list two shapes only
+        when each one's mask holds a layer of the other."""
+        return bool(_check(_L.bk_collide_grid_set_layers(self._handle, _id(id), _id(layer, "layer"),
+                                                         _id(mask, "mask"))))
+
+    def layers(self, id):  # noqa: A002
+        """The shape's ``(layer, mask)``, or None if there is no such shape."""
+        layer, mask = c_uint32(), c_uint32()
+        if _check(_L.bk_collide_grid_layers(self._handle, _id(id), ctypes.byref(layer), ctypes.byref(mask))):
+            return layer.value, mask.value
+        return None
+
     def __len__(self):
         n = c_size_t()
         _check(_L.bk_collide_grid_len(self._handle, ctypes.byref(n)))
@@ -634,16 +655,19 @@ class SpatialGrid:
         return _ids(_L.bk_collide_grid_query_aabb, self._handle, _num(x, "x"), _num(y, "y"), _num(w, "w"),
                     _num(h, "h"))
 
-    def query_shape(self, shape, ignore=0):
-        """The ids of the shapes overlapping `shape` (touching counts), except `ignore`, in order."""
-        return _ids(_L.bk_collide_grid_query_shape, self._handle, _shape_arg(shape), _id(ignore, "ignore"))
+    def query_shape(self, shape, ignore=0, mask=ALL_LAYERS):
+        """The ids of the shapes overlapping `shape` (touching counts), except `ignore`, on a layer in `mask` (and
+        in `ignore`'s mask), in order."""
+        return _ids(_L.bk_collide_grid_query_shape, self._handle, _shape_arg(shape), _id(ignore, "ignore"),
+                    _id(mask, "mask"))
 
-    def query_point(self, p, ignore=0):
-        """The ids of the shapes holding the point `p` (edges count), except `ignore`, in order."""
-        return _ids(_L.bk_collide_grid_query_point, self._handle, _vec(p), _id(ignore, "ignore"))
+    def query_point(self, p, ignore=0, mask=ALL_LAYERS):
+        """The ids of the shapes holding the point `p` (edges count), except `ignore`, on a layer in `mask` (and
+        in `ignore`'s mask), in order."""
+        return _ids(_L.bk_collide_grid_query_point, self._handle, _vec(p), _id(ignore, "ignore"), _id(mask, "mask"))
 
     def pairs(self):
-        """Every pair of overlapping shapes as ``(a, b)`` with ``a < b``, sorted."""
+        """Every pair of overlapping shapes whose layers match as ``(a, b)`` with ``a < b``, sorted."""
         return [(p.a, p.b) for p in _items(_L.bk_collide_grid_pairs, _Pair, self._handle)]
 
     def contacts(self):
@@ -652,38 +676,42 @@ class SpatialGrid:
         return [(p.a, p.b, Contact._from(p.contact)) for p in _items(_L.bk_collide_grid_contacts, _PairContact,
                                                                      self._handle)]
 
-    def raycast(self, from_, to, ignore=0):
-        """The first shape other than `ignore` that the segment from `from_` to `to` meets, as ``(id, RayHit)``
-        (a tie goes to the smaller id), or None."""
+    def raycast(self, from_, to, ignore=0, mask=ALL_LAYERS):
+        """The first shape other than `ignore`, on a layer in `mask` (and in `ignore`'s mask), that the segment
+        from `from_` to `to` meets, as ``(id, RayHit)`` (a tie goes to the smaller id), or None."""
         i, h = c_uint32(), _RayHit()
         if _check(_L.bk_collide_grid_raycast(self._handle, _vec(from_, "from_"), _vec(to, "to"),
-                                             _id(ignore, "ignore"), ctypes.byref(i), ctypes.byref(h))):
+                                             _id(ignore, "ignore"), _id(mask, "mask"), ctypes.byref(i),
+                                             ctypes.byref(h))):
             return i.value, RayHit._from(h)
         return None
 
-    def cast(self, shape, motion, ignore=0):
-        """The first shape other than `ignore` that `shape` moved by `motion` meets, as ``(id, CastHit)``, or
-        None."""
+    def cast(self, shape, motion, ignore=0, mask=ALL_LAYERS):
+        """The first shape other than `ignore`, on a layer in `mask` (and in `ignore`'s mask), that `shape` moved
+        by `motion` meets, as ``(id, CastHit)``, or None."""
         i, h = c_uint32(), _CastHit()
         if _check(_L.bk_collide_grid_cast(self._handle, _shape_arg(shape), _vec(motion, "motion"),
-                                          _id(ignore, "ignore"), ctypes.byref(i), ctypes.byref(h))):
+                                          _id(ignore, "ignore"), _id(mask, "mask"), ctypes.byref(i),
+                                          ctypes.byref(h))):
             return i.value, CastHit._from(h)
         return None
 
     def move_and_slide(self, shape, motion, *, up=(0.0, -1.0), max_iterations=4, skin=0.01, floor_max_angle=45.0,
-                       ignore=0):
+                       ignore=0, mask=ALL_LAYERS):
         """Moves `shape` (a character) by `motion` through the grid: it stops `skin` short of what it meets and
         slides along it, at most `max_iterations` sweeps, after first being pushed out of anything it starts in.
-        Shape `ignore` is passed through. A hit counts as floor when its normal is within `floor_max_angle`
-        degrees of `up`, as ceiling within that of the opposite, as wall otherwise. Returns a `SlideResult`; the
-        grid is not changed (move the character's own shape yourself)."""
+        Shape `ignore` is passed through, and only shapes on a layer in `mask` (and in `ignore`'s mask) count. A
+        hit counts as floor when its normal is within `floor_max_angle` degrees of `up`, as ceiling within that of
+        the opposite, as wall otherwise. Returns a `SlideResult`; the grid is not changed (move the character's own
+        shape yourself)."""
         if isinstance(max_iterations, bool) or not isinstance(max_iterations, int):
             raise TypeError(f"max_iterations must be an int, not {type(max_iterations).__name__}")
         if not 0 <= max_iterations < _U32:
             raise ValueError(f"max_iterations must be 0 to {_U32 - 1}, not {max_iterations}")
         opts = _SlideOptions(_vec(up, "up"), max_iterations, _num(skin, "skin"), _num(floor_max_angle,
                                                                                       "floor_max_angle"))
-        args = (self._handle, _shape_arg(shape), _vec(motion, "motion"), ctypes.byref(opts), _id(ignore, "ignore"))
+        args = (self._handle, _shape_arg(shape), _vec(motion, "motion"), ctypes.byref(opts), _id(ignore, "ignore"),
+                _id(mask, "mask"))
         r, n = _SlideResult(), c_size_t()
         cap = max_iterations + 2
         while True:
