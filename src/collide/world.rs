@@ -197,6 +197,65 @@ fn ok_value(v: f32) -> bool {
 /// things (cast bullets with [`SpatialGrid::cast`] instead).
 ///
 /// The same calls give bit-identical results on the same machine (see the [collide module docs](super)).
+///
+/// A ball dropped on a floor bounces, then comes to rest:
+///
+/// ```
+/// use brightkiln::collide::{BodyDef, BodyKind, Shape, Vec2, World};
+///
+/// let mut world = World::new(64.0).unwrap(); // gravity (0, 980): down the screen
+/// world.add(&BodyDef::new(BodyKind::Static, Shape::rect(0.0, 400.0, 640.0, 40.0))).unwrap();
+/// let mut def = BodyDef::new(BodyKind::Dynamic, Shape::circle(Vec2::new(300.0, 100.0), 15.0));
+/// def.restitution = 0.5;
+/// let ball = world.add(&def).unwrap();
+/// let mut bounced = false;
+/// for _ in 0..300 {
+///     world.step(1.0 / 60.0); // five seconds of frames
+///     bounced |= world.velocity(ball).unwrap().y < 0.0;
+/// }
+/// assert!(bounced);
+/// assert!((world.position(ball).unwrap().y - 385.0).abs() < 0.5); // resting on the floor's top at y = 400
+/// ```
+///
+/// # Characters
+///
+/// A character is best a kinematic body moved by a slide rather than a dynamic body shoved about by the solver.
+/// Slide its shape through [`World::grid`] with a [`QueryFilter`](super::QueryFilter) that ignores the body itself
+/// and masks out what it should push, then, for one fixed step, put the body back where it started with the velocity
+/// of that move (so the solver sees it coming and pushes dynamic bodies out of its way) and afterwards exactly where
+/// the slide said:
+///
+/// ```
+/// use brightkiln::collide::{BodyDef, BodyKind, QueryFilter, Shape, SlideOptions, Vec2, World};
+///
+/// const LEVEL: u32 = 1;
+/// const HERO: u32 = 2;
+/// const CRATES: u32 = 4;
+/// let mut world = World::new(64.0).unwrap();
+/// let mut def = BodyDef::new(BodyKind::Static, Shape::rect(0.0, 400.0, 640.0, 40.0));
+/// def.layer = LEVEL;
+/// world.add(&def).unwrap();
+/// let mut def = BodyDef::new(BodyKind::Kinematic, Shape::rect(100.0, 364.0, 24.0, 36.0));
+/// def.layer = HERO;
+/// let hero = world.add(&def).unwrap();
+/// let mut def = BodyDef::new(BodyKind::Dynamic, Shape::rect(160.0, 370.0, 30.0, 30.0));
+/// def.layer = CRATES;
+/// let crate_id = world.add(&def).unwrap();
+///
+/// let step = world.fixed_step();
+/// let filter = QueryFilter::new().ignoring(hero).with_mask(LEVEL); // the floor stops the hero, crates do not
+/// for _ in 0..60 {
+///     let shape = *world.shape(hero).unwrap();
+///     let motion = Vec2::new(200.0 * step, 0.0);
+///     let r = world.grid().move_and_slide_with(&shape, motion, &SlideOptions::default(), &filter);
+///     let start = world.position(hero).unwrap();
+///     world.set_velocity(hero, r.delta * (1.0 / step));
+///     world.step_once();
+///     world.set_position(hero, start + r.delta);
+/// }
+/// let (h, c) = (world.position(hero).unwrap(), world.position(crate_id).unwrap());
+/// assert!(h.x > 300.0 && c.x > h.x + 20.0); // walked on, shoving the crate in front
+/// ```
 #[derive(Clone, Debug)]
 pub struct World {
     grid: SpatialGrid,
@@ -598,7 +657,9 @@ impl World {
         let ids: Vec<BodyId> = self.bodies.keys().copied().collect();
         let slot = |id: BodyId| ids.binary_search(&id).expect("every grid shape is a body");
 
-        // 1. Gravity and forces.
+        // 1. Gravity and forces. A bounce is judged on the velocities from before them: judged after, this step's
+        // gravity would be bounced back too and a resting bouncy body would never settle.
+        let before: Vec<Vec2> = self.bodies.values().map(|b| b.velocity).collect();
         for b in self.bodies.values_mut() {
             if b.kind == BodyKind::Dynamic {
                 b.velocity += (self.gravity * b.gravity_scale + b.force * b.inv_mass) * h;
@@ -625,7 +686,7 @@ impl World {
                 let (ia, ib) = (ba.inv_mass, bb.inv_mass);
                 let (sa, sb) = (slot(a), slot(b));
                 let n = c.normal;
-                let vn = (vel[sb] - vel[sa]).dot(n);
+                let vn = (before[sb] - before[sa]).dot(n);
                 let e = ba.restitution.max(bb.restitution);
                 let bias = if -vn > self.bounce_threshold { -e * vn } else { 0.0 };
                 constraints.push(Constraint {

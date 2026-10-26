@@ -125,6 +125,7 @@ PUBLIC = [
     ("Reverb", audio.Reverb), ("Compressor", audio.Compressor), ("Distortion", audio.Distortion), ("Chorus", audio.Chorus),
     ("Gamepads", gamepad.Gamepads), ("VirtualPad", gamepad.VirtualPad), ("Actions", actions.Actions),
     ("Shape", collide.Shape), ("SpatialGrid", collide.SpatialGrid), ("SlideResult", collide.SlideResult),
+    ("World", collide.World), ("Body", collide.Body),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -162,7 +163,8 @@ def test_the_reference_describes_every_public_name():
                 and f"actions.{n}" not in reference]
     missing += [f"{label}.{n}" for label, cls in COLLIDE_SHAPES for n in own_members(cls) if f"{label}.{n}" not in reference]
     missing += [f"collide.{n}" for n in ("Shape", "Rect", "Circle", "Segment", "Polygon", "Contact", "RayHit", "CastHit",
-                                          "SpatialGrid", "SlideResult", "SlideHit", "MAX_POLYGON_POINTS", "live_handles")
+                                          "SpatialGrid", "SlideResult", "SlideHit", "MAX_POLYGON_POINTS", "live_handles",
+                                          "World", "Body", "BodyContact", "ContactEvent")
                 if f"collide.{n}" not in reference]
     for name in dir(bk):
         constant = name.isupper() and name != "POINTER" and not name.startswith(("_", "K_"))

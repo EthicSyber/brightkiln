@@ -100,6 +100,25 @@ fn stack_settles() {
 }
 
 #[test]
+fn bouncy_bodies_come_to_rest() {
+    // Judging a bounce after this step's gravity would bounce that gravity back too: with the default gravity and
+    // bounce threshold, anything bouncier than about 0.18 then hopped on the floor for ever.
+    for e in [0.3, 0.6, 0.9] {
+        let mut w = World::new(64.0).unwrap();
+        floor(&mut w);
+        let mut def = BodyDef::new(BodyKind::Dynamic, Shape::circle(v(0.0, 300.0), 10.0));
+        def.restitution = e;
+        let ball = w.add(&def).unwrap();
+        run(&mut w, 20.0);
+        for _ in 0..60 {
+            w.step_once();
+            assert!(w.velocity(ball).unwrap().y.abs() < 1.0, "restitution {e}: {:?}", w.velocity(ball));
+        }
+        assert!((w.position(ball).unwrap().y - 390.0).abs() < 0.5);
+    }
+}
+
+#[test]
 fn restitution_bounces() {
     let mut w = World::new(64.0).unwrap();
     floor(&mut w);

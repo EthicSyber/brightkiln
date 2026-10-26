@@ -1,4 +1,4 @@
-"""Collision demo: a platformer and a top-down room, moved with `brightkiln.collide`, with a debug view.
+"""Collision and physics demo: a platformer and a top-down room in a `brightkiln.collide.World`, with a debug view.
 
     python3 python/collide_demo.py                 # software window, callback loop, platformer
     python3 python/collide_demo.py --poll          # game-style polling loop instead
@@ -11,11 +11,20 @@ Top-down: move in eight directions and slide along walls, round pillars and angl
 In both: fire a bullet (a swept cast) with X or the left face button; the mouse casts a ray from the player; F1 or
 the pad's View/Back button turns the debug view on and off; Tab or Menu/Start switches between the two; R resets;
 Esc quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames.
+Physics: B or the right face button drops a crate or a ball (in turn) that falls, bounces and stacks; walk into
+them to push them, shoot them to knock them about. Collect the coins: they are sensors, which report the player
+touching them but push nothing.
+
+How it is built: the level is static bodies (the moving platform a kinematic one) in a World, and crates and balls
+are dynamic bodies. The player is a kinematic body moved with move-and-slide, as a character should be, then given
+the velocity of that move so the World's solver pushes the crates it walks into. Layers keep things apart: the
+player's slide only sees the level layer, so it walks through crates and coins; coins only notice the player; bullets
+see the level and crates, not coins or the player.
 
 The debug view shows the grid cells in use, every shape's outline (gold while the player touches it), contacts
-between overlapping level shapes (normal arrow and depth), what the player's last move hit (point and normal), the
-ray and the bullets' hits, and the player's floor, wall and ceiling flags. The game runs on a fixed 1/60 s step, so
-the same inputs give the same game.
+between overlapping level shapes (normal arrow and depth), the World's contacts between bodies (blue arrows), what
+the player's last move hit (point and normal), the ray and the bullets' hits, and the player's floor, wall and
+ceiling flags. The game runs on a fixed 1/60 s step, so the same inputs give the same game.
 """
 import math
 import os
@@ -32,21 +41,27 @@ W, H = 960, 600
 STEP = 1 / 60
 CELL = 64
 BG, CELLS, TEXT, DIM, GOLD, HOT = (14, 16, 26), (34, 40, 60), (235, 235, 245), (140, 150, 180), (255, 220, 90), (250, 120, 70)
-# What each shape is, kept as its grid number (user data).
-SOLID, PLATFORM, ROCK, PLAYER = 1, 2, 3, 4
-FILL = {SOLID: (56, 66, 96), PLATFORM: (60, 130, 120), ROCK: (110, 90, 120), PLAYER: (240, 170, 60)}
+# What each body is, kept as its number of yours (`Body.data`).
+SOLID, PLATFORM, ROCK, PLAYER, CRATE, BALL, COIN = 1, 2, 3, 4, 5, 6, 7
+FILL = {SOLID: (56, 66, 96), PLATFORM: (60, 130, 120), ROCK: (110, 90, 120), PLAYER: (240, 170, 60),
+        CRATE: (170, 110, 60), BALL: (90, 170, 220), COIN: GOLD}
+# Collision layers (one bit each): who meets whom is decided by each body's layer and mask.
+LEVEL, HERO, CRATES, PICKUPS = 1, 2, 4, 8
 
 # Platformer tuning, in pixels and seconds.
 RUN, GRAVITY, FALL_MAX, JUMP, JUMP_CUT, COYOTE, SNAP = 260.0, 1500.0, 900.0, 640.0, 260.0, 0.08, 8.0
 WALK = 240.0  # top-down speed
 BULLET_SPEED, BULLET_R, BULLET_LIFE = 900.0, 4.0, 1.5
 FLOOR_COS = math.cos(math.radians(45.0))  # the slide's default floor_max_angle
+BULLET_PUSH = 260.0  # the speed a bullet knocks into a crate or ball
+MAX_DROPPED, DROP_SIZE, TOP_DOWN_DRAG = 24, 14.0, 0.94
 
 DEFAULTS = """\
 axis move_x (deadzone 0.2) = keys left right, keys a d, pad left_x, pads dpad_left dpad_right
 axis move_y (deadzone 0.2) = keys up down, keys w s, pad left_y, pads dpad_up dpad_down
 button jump = key space, key z, pad south
 button fire = key x, mouse left, pad west
+button drop = key b, pad east
 button debug = key f1, pad back
 button mode = key tab, pad start
 button reset = key r, pad north
@@ -94,19 +109,26 @@ def topdown_level():
     ]
 
 
+def coins(mode):
+    """Where the coins are: in the open, each reachable."""
+    if mode == "platformer":
+        return [(130, 400), (250, 290), (690, 410), (924, 410), (680, 190)]
+    return [(150, 300), (450, 150), (830, 322), (450, 500), (820, 500)]
+
+
 class Game:
-    """Everything but the window: the grid, the player, bullets and the debug view. Tests drive it with made-up
+    """Everything but the window: the World, the player, bullets and the debug view. Tests drive it with made-up
     events and `step`."""
 
     def __init__(self, mode="platformer"):
         self.ctl = actions.Actions(DEFAULTS)
-        self.grid = co.SpatialGrid(CELL)
+        self.world = co.World(CELL)
         self.running, self.debug, self.log, self.mouse = True, True, [], None
         self.acc, self.ticks = 0.0, 0
         self.load(mode)
 
     def close(self):
-        self.grid.close()
+        self.world.close()
         self.ctl.close()
 
     def say(self, line):
@@ -118,10 +140,23 @@ class Game:
 
     def load(self, mode):
         self.mode = mode
-        self.grid.clear()  # ids keep counting up: an old id never names a new shape
-        self.level = [self.grid.insert(s, kind) for s, kind in (platformer_level() if mode == "platformer" else topdown_level())]
+        w = self.world
+        w.clear()  # ids keep counting up: an old id never names a new body
+        w.gravity = (0.0, 980.0) if mode == "platformer" else (0.0, 0.0)  # seen from above nothing falls
+        level = platformer_level() if mode == "platformer" else topdown_level()
+        # The level is static bodies; the moving platform is kinematic: it moves by the velocity we give it and
+        # carries (and shoves) crates, but nothing pushes it back.
+        self.level = [w.add(s, "kinematic" if i == 0 else "static", layer=LEVEL, data=kind)
+                      for i, (s, kind) in enumerate(level)]
         self.platform, self.plat_t, self.plat_delta = self.level[0], 0.0, (0.0, 0.0)
-        self.player = self.grid.insert(co.Rect(288, 480, 24, 36) if mode == "platformer" else co.Circle((90, 300), 14), PLAYER)
+        # The player is kinematic too: moved by move-and-slide, never by the solver. It is on its own layer and meets
+        # everything (crates and coins see it), but its slide asks only for LEVEL, so it walks through crates.
+        shape = co.Rect(288, 480, 24, 36) if mode == "platformer" else co.Circle((90, 300), 14)
+        self.player = w.add(shape, "kinematic", layer=HERO, data=PLAYER)
+        # Coins are sensors on their own layer that only notice the player: they report it touching and push nothing.
+        self.coins = [w.add(co.Circle(c, 10), "static", sensor=True, layer=PICKUPS, mask=HERO, data=COIN)
+                      for c in coins(mode)]
+        self.score, self.dropped, self.drops = 0, [], 0
         self.vel, self.facing = (0.0, 0.0), (1.0, 0.0)
         self.grounded, self.ground_id, self.coyote = False, 0, 0.0
         self.on_floor = self.on_wall = self.on_ceiling = False
@@ -131,15 +166,15 @@ class Game:
 
     def place(self, x, y):
         """Puts the player's center at (x, y), standing still (tests use it)."""
-        s = self.shape()
-        self.grid.set_shape(self.player, s.translated((x - s.center[0], y - s.center[1])))
+        self.player.position = (x, y)
         self.vel, self.grounded, self.coyote = (0.0, 0.0), False, 0.0
 
     def shape(self):
-        return self.grid.get(self.player)
+        return self.player.shape
 
     def move_player(self, d):
-        self.grid.translate(self.player, d)
+        x, y = self.player.position
+        self.player.position = (x + d[0], y + d[1])
 
     # ---- input and the fixed step
 
@@ -166,41 +201,102 @@ class Game:
             self.load("topdown" if self.mode == "platformer" else "platformer")
         if c.pressed("reset"):
             self.load(self.mode)
-        jump, cut, fire = c.pressed("jump"), c.released("jump"), c.pressed("fire")
+        jump, cut, fire, drop = c.pressed("jump"), c.released("jump"), c.pressed("fire"), c.pressed("drop")
         self.acc = min(self.acc + dt, 0.25)
         while self.acc >= STEP - 1e-9:
             self.acc -= STEP
-            self.tick(jump, cut, fire)
-            jump = cut = fire = False  # an edge counts once, in the first tick
+            self.tick(jump, cut, fire, drop)
+            jump = cut = fire = drop = False  # an edge counts once, in the first tick
 
-    def tick(self, jump, cut, fire):
+    def tick(self, jump, cut, fire, drop):
         self.ticks += 1
+        plat0, player0 = self.platform.position, self.player.position
         self.move_platform()
         self.hits, self.touching = [], set()
         if self.mode == "platformer":
             self.tick_platformer(jump, cut)
         else:
             self.tick_topdown()
+        if drop:
+            self.drop()
+        self.step_world(((self.platform, plat0), (self.player, player0)))
         if fire:
             self.fire()
         self.tick_bullets()
         self.sparks = [(p, n, life - STEP) for p, n, life in self.sparks if life > STEP]
+
+    # ---- the World: crates, balls and coins
+
+    def step_world(self, moved):
+        """One fixed step of the World. The kinematic bodies were already moved to where the game wants them; for the
+        step they go back to where they started and get the velocity of that move, so the solver sees them coming and
+        pushes crates out of their way. Afterwards they are put exactly where the game moved them."""
+        ends = []
+        for body, start in moved:
+            end = body.position
+            body.position = start
+            body.velocity = ((end[0] - start[0]) / STEP, (end[1] - start[1]) / STEP)
+            ends.append((body, end))
+        self.world.step_once()
+        for body, end in ends:
+            body.position = end
+        for e in self.world.events():
+            other = e.b if e.a == self.player else e.a if e.b == self.player else None
+            if e.begin and other is not None and other.data == COIN:
+                other.remove()
+                self.coins.remove(other)
+                self.score += 1
+                self.say(f"coin! {self.score} of {self.score + len(self.coins)}")
+        kept = []
+        for b in self.dropped:
+            if b.position[1] > H + 200:  # pushed out of the level somehow: let it go
+                b.remove()
+                continue
+            if self.mode != "platformer":  # nothing slows things seen from above, so the demo adds some drag
+                vx, vy = b.velocity
+                b.velocity = (vx * TOP_DOWN_DRAG, vy * TOP_DOWN_DRAG) if vx * vx + vy * vy > 1.0 else (0.0, 0.0)
+            kept.append(b)
+        self.dropped = kept
+
+    def drop(self):
+        """Drops a crate or a ball (in turn): from the top above the player, or thrown ahead of it seen from above."""
+        x, y = self.player.position
+        ball = self.drops % 2 == 1
+        if self.mode == "platformer":
+            at, velocity = (min(max(x, 40.0), W - 40.0), 40.0), (0.0, 0.0)
+        else:
+            fx, fy = self.facing
+            at, velocity = (x + fx * 36, y + fy * 36), (fx * 320, fy * 320)
+        s = DROP_SIZE
+        shape = co.Circle(at, s) if ball else co.Rect(at[0] - s, at[1] - s, 2 * s, 2 * s)
+        if self.world.query_shape(shape, mask=LEVEL | CRATES):
+            self.say("no room to drop anything there")
+            return
+        if len(self.dropped) >= MAX_DROPPED:
+            self.dropped.pop(0).remove()  # the oldest goes
+        self.dropped.append(self.world.add(
+            shape, velocity=velocity, restitution=0.6 if ball else 0.2, friction=0.2 if ball else 0.6,
+            layer=CRATES, mask=LEVEL | HERO | CRATES, data=BALL if ball else CRATE))
+        self.drops += 1
+        self.say(f"dropped a {'ball' if ball else 'crate'} ({len(self.dropped)} about)")
 
     def move_platform(self):
         """The moving platform (or block) goes to and fro on a sine; whoever stands on it is carried below."""
         self.plat_t += STEP
         if self.mode == "platformer":
             x = 180 + 145 * (1 - math.cos(self.plat_t * 0.9))
-            d = (x - self.grid.get(self.platform).x, 0.0)
+            d = (x - self.platform.shape.x, 0.0)
         else:
             y = 150 + 100 * (1 - math.cos(self.plat_t * 1.1))
-            d = (0.0, y - self.grid.get(self.platform).y)
-        self.grid.translate(self.platform, d)
+            d = (0.0, y - self.platform.shape.y)
+        px, py = self.platform.position
+        self.platform.position = (px + d[0], py + d[1])
         self.plat_delta = d
 
     def slide(self, motion):
-        """One move_and_slide of the player, remembering what it hit; the grid is moved here, not by the slide."""
-        r = self.grid.move_and_slide(self.shape(), motion, ignore=self.player)
+        """One move_and_slide of the player against the level only, remembering what it hit; the body is moved here,
+        not by the slide."""
+        r = self.world.move_and_slide(self.player, motion, mask=LEVEL)
         self.move_player(r.delta)
         self.hits += r.hits
         self.touching.update(h.id for h in r.hits)
@@ -211,7 +307,7 @@ class Game:
         if vx:
             self.facing = (1.0 if vx > 0 else -1.0, 0.0)
         vy = self.vel[1]
-        if self.grounded and self.ground_id == self.platform and self.plat_delta != (0.0, 0.0):
+        if self.grounded and self.ground_id == self.platform.id and self.plat_delta != (0.0, 0.0):
             self.slide(self.plat_delta)  # ride the platform (a wall in the way stops the ride)
         self.coyote = COYOTE if self.grounded else max(0.0, self.coyote - STEP)
         if jump and self.coyote > 0:
@@ -239,17 +335,17 @@ class Game:
         before = self.shape()
         r = self.slide((vx * STEP, 0.0))
         if r.delta[1] < 0 and not r.on_floor:
-            self.grid.set_shape(self.player, before)
+            self.player.shape = before
             self.stop_at((vx * STEP, 0.0))
         wall = wall or r.on_wall
         if self.grounded:
             # Keep to the ground: a cast straight down, so standing on a slope never creeps down it, and walking down
             # one follows it.
-            hit = self.grid.cast(self.shape(), (0.0, SNAP), ignore=self.player)
+            hit = self.world.cast(self.shape(), (0.0, SNAP), ignore=self.player, mask=LEVEL)
             if hit and hit[1].normal[1] <= -FLOOR_COS and not hit[1].start_overlap:
                 self.move_player((0.0, max(0.0, SNAP * hit[1].t - 0.01)))
-                floor, normal, self.ground_id = True, hit[1].normal, hit[0]
-                self.touching.add(hit[0])
+                floor, normal, self.ground_id = True, hit[1].normal, hit[0].id
+                self.touching.add(hit[0].id)
                 vy = 0.0
             else:
                 self.grounded, floor, normal = False, False, None  # walked off an edge: fall from the next step
@@ -258,14 +354,14 @@ class Game:
 
     def stop_at(self, motion):
         """Moves the player along `motion` until it would touch something, without sliding."""
-        hit = self.grid.cast(self.shape(), motion, ignore=self.player)
+        hit = self.world.cast(self.shape(), motion, ignore=self.player, mask=LEVEL)
         if hit is None:
             self.move_player(motion)
             return
         n = math.hypot(*motion)
         t = max(0.0, hit[1].t - 0.01 / n) if n else 0.0
         self.move_player((motion[0] * t, motion[1] * t))
-        self.touching.add(hit[0])
+        self.touching.add(hit[0].id)
 
     def tick_topdown(self):
         mx, my = self.ctl.vector("move_x", "move_y")
@@ -280,7 +376,8 @@ class Game:
         self.on_floor = self.on_ceiling = False
         self.on_wall, self.floor_normal = bool(r.hits), None
 
-    # ---- bullets: swept casts, so a fast bullet never skips through a thin wall
+    # ---- bullets: swept casts, so a fast bullet never skips through a thin wall; their mask leaves out coins and
+    # the player, so they fly through both
 
     def fire(self):
         if len(self.bullets) >= 8:
@@ -293,11 +390,15 @@ class Game:
         kept = []
         for pos, v, life in self.bullets:
             motion = (v[0] * STEP, v[1] * STEP)
-            hit = self.grid.cast(co.Circle(pos, BULLET_R), motion, ignore=self.player)
+            hit = self.world.cast(co.Circle(pos, BULLET_R), motion, mask=LEVEL | CRATES)
             if hit is not None:
-                self.last_bullet_hit = hit[0]
-                self.sparks.append((hit[1].point, hit[1].normal, 0.5))
-                self.say(f"bullet hit shape {hit[0]} at t={hit[1].t:.2f}")
+                body, h = hit
+                self.last_bullet_hit = body
+                self.sparks.append((h.point, h.normal, 0.5))
+                if body.kind == "dynamic":  # knock it along the bullet's path, the same for light or heavy
+                    s = BULLET_PUSH * body.mass / BULLET_SPEED
+                    body.apply_impulse((v[0] * s, v[1] * s))
+                self.say(f"bullet hit body {body.id} at t={h.t:.2f}")
             elif life > STEP:
                 kept.append([(pos[0] + motion[0], pos[1] + motion[1]), v, life - STEP])
         self.bullets = kept
@@ -307,7 +408,7 @@ class Game:
         if self.mouse is None:
             return None
         start = self.shape().center
-        found = self.grid.raycast(start, self.mouse, ignore=self.player)
+        found = self.world.raycast(start, self.mouse, mask=LEVEL | CRATES)
         return start, self.mouse, found
 
     # ---- drawing (the same calls on a Surface or a gpu.Canvas)
@@ -316,8 +417,8 @@ class Game:
         target.fill(BG)
         if self.debug:
             self.draw_cells(target)
-        for i in self.grid.ids():
-            self.draw_shape(target, self.grid.get(i), FILL[self.grid.user_data(i)], 0)
+        for b in self.world:
+            self.draw_shape(target, b.shape, FILL[b.data], 0)
         for pos, _, _ in self.bullets:
             bk.draw.circle(target, (255, 250, 220), ip(pos), int(BULLET_R))
         for p, nrm, life in self.sparks:
@@ -327,7 +428,9 @@ class Game:
         if self.debug:
             self.draw_debug(target, font)
         keys = "platformer   move   jump: Space/Z/A" if self.mode == "platformer" else "top-down   move"
-        font.draw(target, f"{keys}   fire: X/click   ray: mouse   debug: F1   switch: Tab   reset: R", (28, 26), 14, GOLD)
+        font.draw(target, f"{keys}   fire: X/click   drop: B   ray: mouse   debug: F1   switch: Tab   reset: R",
+                  (28, 26), 14, GOLD)
+        font.draw(target, f"coins {self.score}/{self.score + len(self.coins)}", (W - 120, 26), 14, GOLD)
         for i, line in enumerate(self.log):
             font.draw(target, line[:60], (W - 330, 64 + i * 16), 13, (190, 200, 230))
 
@@ -344,10 +447,10 @@ class Game:
             bk.draw.line(target, color, ip(s.a), ip(s.b), max(width, 3))
 
     def draw_cells(self, target):
-        """Each grid cell a shape's box reaches."""
+        """Each grid cell a body's box reaches."""
         cells = set()
-        for i in self.grid.ids():
-            box = self.grid.get(i).aabb()
+        for b in self.world:
+            box = b.shape.aabb()
             for cx in range(math.floor(box.x / CELL), math.floor(box.max[0] / CELL) + 1):
                 for cy in range(math.floor(box.y / CELL), math.floor(box.max[1] / CELL) + 1):
                     cells.add((cx, cy))
@@ -355,10 +458,14 @@ class Game:
             bk.draw.rect(target, CELLS, (cx * CELL, cy * CELL, CELL, CELL), 1)
 
     def draw_debug(self, target, font):
-        for i in self.grid.ids():
-            hot = i in self.touching
-            self.draw_shape(target, self.grid.get(i), GOLD if hot else (150, 160, 200), 2 if hot else 1)
-        for a, b, k in self.grid.contacts():  # level shapes overlapping each other (the player never does)
+        for b in self.world:
+            hot = b.id in self.touching
+            self.draw_shape(target, b.shape, GOLD if hot else (150, 160, 200), 2 if hot else 1)
+        for k in self.world.contacts():  # what the World's last step found touching (crates, balls, the player)
+            if not k.sensor:
+                for p in k.contact.points:
+                    arrow(target, (110, 190, 255), p, k.contact.normal, 16)
+        for a, b, k in self.level_contacts():  # level shapes overlapping each other (the player never does)
             for p in k.points:
                 bk.draw.circle(target, HOT, ip(p), 3)
                 arrow(target, HOT, p, k.normal, 20)
@@ -382,8 +489,20 @@ class Game:
         if self.mode != "platformer":
             flags = f"wall {int(self.on_wall)}  (seen from above every hit is a wall)"
         x, y = self.shape().center
-        font.draw(target, f"player ({x:.1f}, {y:.1f})   {flags}   shapes {len(self.grid)}   hits {len(self.hits)}",
+        font.draw(target, f"player ({x:.1f}, {y:.1f})   {flags}   bodies {len(self.world)}   hits {len(self.hits)}",
                   (28, 46), 13, DIM)
+
+    def level_contacts(self):
+        """Level shapes overlapping each other, as (id, id, Contact). The World skips pairs of static bodies, so the
+        debug view asks the shapes directly."""
+        shapes = [(b.id, b.shape) for b in self.level]
+        found = []
+        for i, (a, sa) in enumerate(shapes):
+            for b, sb in shapes[i + 1:]:
+                k = sa.collide(sb)
+                if k is not None:
+                    found.append((a, b, k))
+        return found
 
 
 def arrow(target, color, p, n, length):

@@ -2016,9 +2016,237 @@ One thing a slide ran into: `id`, `normal` (facing the moving shape) and `point`
 `velocity` with the parts pushing into what was hit taken out: no falling speed builds up while standing, and a jump
 stops at a ceiling.
 
+### collide.World(cell_size, gravity=(0, 980), step=1/60, max_substeps=8, iterations=8, bounce_threshold=20)
+
+Rigid bodies (no rotation) in a `SpatialGrid` of `cell_size`, stepped at a fixed rate. A body is `"static"` (level
+geometry: never moves), `"kinematic"` (moves only by the velocity you give it; pushes dynamic bodies and is not
+pushed back: moving platforms, characters) or `"dynamic"` (falls, bounces and is pushed). Bodies are `Body` objects;
+each has an id (an int from 1 up, never reused, even after `clear`), which is also its shape's id in the world's grid,
+and its `position` is its shape's center. Coordinates are the screen's, y down, so the default gravity pulls down.
+
+Each fixed step: gravity and forces change dynamic velocities; overlapping pairs become contacts (skipped when both
+bodies are static, or neither is dynamic and neither is a sensor, or their layers and masks keep them apart, as in
+`SpatialGrid.set_layers`); a solver of `iterations` passes stops them pushing into each other, bounces them by the
+larger restitution of the two (when they close faster than `bounce_threshold`), and rubs them with friction (the
+square root of the product of the two); then every body moves by its velocity and what still overlaps is pushed
+apart. A sensor's contacts are reported and push nothing. The same calls in the same order give bit-identical results
+on the same machine.
+
+It holds a native object, freed when collected or at once by `close()` or a `with` block; usable from any thread.
+`len(world)`, `body in world` (a `Body` or an id) and `for body in world` (in id order) work. A bad argument raises
+`ValueError`.
+
+```python
+from brightkiln import collide
+
+with collide.World(64) as world:
+    world.add(collide.Rect(0, 400, 640, 40), "static")
+    ball = world.add(collide.Circle((320, 100), 10), restitution=0.5)
+    for _ in range(240):                       # four seconds of fixed steps
+        world.step(1 / 60)
+    x, y = ball.position
+    assert abs(y - 390) < 0.5 and abs(ball.velocity[1]) < 1   # bounced, then came to rest on the floor
+```
+
+### World.add(shape, kind="dynamic", *, velocity=(0, 0), mass=0, density=1, restitution=0, friction=0.5, gravity_scale=1, layer=DEFAULT_LAYER, mask=ALL_LAYERS, sensor=False, data=0)
+
+Adds a body of `shape` and returns its `Body`. `kind` is `"static"`, `"kinematic"` or `"dynamic"`. A dynamic body's
+`mass` of 0 means `density` times the shape's area (a dynamic `Segment` has no area, so it needs a mass); static and
+kinematic bodies have no mass. `restitution` is bounciness from 0 to 1, `friction` 0 for ice; `layer` and `mask`
+work as in `SpatialGrid.set_layers`; a `sensor` reports overlaps and pushes nothing; `data` is a number of yours (0
+to 2**64 - 1). A negative or non-finite number raises `ValueError`.
+
+### World.body(id)
+
+The `Body` with id `id`, or None if the world holds no such body.
+
+### World.bodies()
+
+Every `Body`, in id order.
+
+### World.remove(body)
+
+Takes `body` (a `Body` or an id) out of the world and returns its shape, or None if there was no such body. No end
+event is reported for the contacts it had.
+
+### World.clear()
+
+Removes every body. Ids keep counting up, so an old id never names a new body.
+
+### World.step(dt)
+
+Adds `dt` seconds of frame time and runs as many fixed steps as the saved-up time allows, at most `max_substeps` (the
+time beyond that is dropped, so a long stall does not freeze the game catching up). Returns how many ran. Forces from
+`Body.apply_force` act through those steps and are then cleared. A negative `dt` adds nothing.
+
+### World.step_once()
+
+Runs exactly one fixed step, leaving the saved-up time alone: for a game that runs its own fixed-step loop.
+
+### World.alpha
+
+How far the saved-up time is into the next fixed step, 0 to 1. Draw a body at `previous + (current - previous) *
+alpha` for smooth motion when the frame rate and the step rate differ.
+
+### World.contacts()
+
+What was touching in the last fixed step, as `BodyContact`s sorted by id (sensor overlaps included).
+
+### World.events()
+
+The pairs that started or stopped touching during the last `step` (all its fixed steps) or `step_once`, as
+`ContactEvent`s in the order they happened, each fixed step's sorted by id.
+
+### World.gravity
+
+Gravity as `(x, y)`, in units per second squared (default `(0, 980)`: down). Settable.
+
+### World.fixed_step
+
+Seconds per fixed step (default 1/60, above 0). Settable.
+
+### World.max_substeps
+
+The most fixed steps one `step` call runs (default 8; 0 counts as 1). Settable.
+
+### World.iterations
+
+Solver passes per fixed step (default 8; 0 counts as 1): more makes stacks stiffer. Settable.
+
+### World.bounce_threshold
+
+The closing speed below which bodies do not bounce (default 20 units per second), so resting bodies stay at rest.
+Settable.
+
+### World.raycast(from_, to, ignore=None, mask=ALL_LAYERS)
+
+The first body that the segment from `from_` to `to` meets, as `(Body, RayHit)`, or None. `ignore` (a `Body` or an
+id) is passed through; only bodies on a layer in `mask` (and in `ignore`'s own mask) are looked at.
+
+### World.cast(shape, motion, ignore=None, mask=ALL_LAYERS)
+
+The first body that `shape` moved by `motion` meets, as `(Body, CastHit)`, or None; `ignore` and `mask` as for
+`raycast`. A fast bullet cast this way never skips through a thin wall.
+
+### World.query_shape(shape, ignore=None, mask=ALL_LAYERS)
+
+The bodies overlapping `shape` (touching counts), in id order; `ignore` and `mask` as for `raycast`.
+
+### World.query_point(p, ignore=None, mask=ALL_LAYERS)
+
+The bodies holding the point `p` (edges count), in id order; `ignore` and `mask` as for `raycast`.
+
+### World.move_and_slide(body, motion, *, up=(0, -1), max_iterations=4, skin=0.01, floor_max_angle=45, mask=ALL_LAYERS)
+
+Works out how `body` would move by `motion`, as `SpatialGrid.move_and_slide` does: it passes through itself, and only
+bodies on a layer in `mask` and in its own mask stop it. Returns a `SlideResult` whose hits' ids are body ids. The
+body is not moved: set its `position`, and give a kinematic character the velocity of that move for the step, so the
+dynamic bodies it walks into are pushed (the collision demo shows the whole pattern).
+
+### World.close()
+
+Frees the native world now; its bodies are gone and later uses raise `BrightkilnError`. Closing twice is harmless.
+
+### World.live_handles()
+
+How many native worlds are open (for finding leaks). A static method.
+
+### collide.Body
+
+A body in a `World`, made by `World.add` (or `World.body`). Two `Body` objects for the same id in the same world are
+equal. Once the body is removed, reading or setting anything raises `ValueError` (`alive` says which).
+
+### Body.id
+
+The body's id in its world (also its shape's id in the world's grid).
+
+### Body.world
+
+The `World` the body is in.
+
+### Body.alive
+
+False once the body has been removed, or its world cleared or closed.
+
+### Body.kind
+
+`"static"`, `"kinematic"` or `"dynamic"`.
+
+### Body.position
+
+The center of the body's shape as `(x, y)`. Setting it teleports the body; its velocity is kept.
+
+### Body.velocity
+
+The velocity as `(x, y)`, in units per second. A kinematic body moves by it each fixed step; a static body's is
+always `(0, 0)` and setting it raises `ValueError`.
+
+### Body.shape
+
+The body's shape where it is now. Setting it changes the body's size or outline (a dynamic body's mass is kept).
+
+### Body.mass
+
+A dynamic body's mass; 0 for static and kinematic bodies. Only a dynamic body's can be set, to a number above 0
+(otherwise `ValueError`).
+
+### Body.restitution
+
+Bounciness, 0 (none) to 1 (keeps its speed). Of two bodies meeting, the larger counts. Settable.
+
+### Body.friction
+
+Friction, 0 for ice. Two bodies meeting use the square root of the product of theirs. Settable.
+
+### Body.gravity_scale
+
+How much of the world's gravity the body feels (1 at first, 0 for none; not negative). Settable.
+
+### Body.sensor
+
+True if the body only reports overlaps (in `World.contacts` and `World.events`) and pushes nothing: pickups,
+triggers, damage zones. Settable.
+
+### Body.data
+
+A number of yours, 0 to 2**64 - 1: what kind of thing the body is, or an index into your own list. Settable.
+
+### Body.set_layers(layer, mask)
+
+Puts the body on the layers `layer` and lets it meet only bodies on a layer in `mask` (see `SpatialGrid.set_layers`).
+
+### Body.layers()
+
+The body's `(layer, mask)`.
+
+### Body.apply_impulse(impulse)
+
+Changes a dynamic body's velocity by `impulse / mass` at once (a hit, a jump); False if the body is not dynamic.
+
+### Body.apply_force(force)
+
+Pushes a dynamic body with `force` through the fixed steps of the next `World.step` that runs any, then the force is
+cleared (a thruster, wind: call it every frame); False if the body is not dynamic.
+
+### Body.remove()
+
+Takes the body out of its world and returns its shape (None if it was gone already).
+
+### collide.BodyContact
+
+Two bodies touching in the last fixed step (`World.contacts`): `a` and `b` (`Body`s, `a.id < b.id`), the `contact`
+(a `Contact` whose normal points from `a` to `b`: a floor `a` under a crate `b` gives `(0, -1)`), `sensor` (True when
+one of them is a sensor, so nothing was pushed), and the `normal_impulse` and `tangent_impulse` the solver used in that
+step (how hard they pressed and rubbed: a landing's impulse is large, resting weight's small).
+
+### collide.ContactEvent
+
+Bodies `a` and `b` (`a.id < b.id`) started touching (`begin` True) or stopped (`begin` False), from `World.events`.
+Events compare equal by their bodies and `begin`.
+
 ### collide.live_handles()
 
-How many native grids are alive (for finding leaks).
+How many native grids are alive (for finding leaks); `World.live_handles()` counts worlds.
 
 ## Limits
 

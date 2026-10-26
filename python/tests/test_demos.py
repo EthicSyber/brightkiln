@@ -64,7 +64,7 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert "actions: move_x, move_y, dash, slow, quit, controls" in r.stdout, r.stdout
         # A real pad may be connected too, so only the virtual pad's own name says --virtual worked.
     if script == "collide_demo.py":
-        assert "actions: move_x, move_y, jump, fire, debug, mode, reset, quit" in r.stdout, r.stdout
+        assert "actions: move_x, move_y, jump, fire, drop, debug, mode, reset, quit" in r.stdout, r.stdout
         mode = "topdown" if "--top-down" in extra else "platformer"
         assert f"mode: {mode}" in r.stdout and f"mode at the end: {mode}, ticks: " in r.stdout, r.stdout
         assert ("virtual demo pad" in r.stdout) == ("--virtual" in extra), r.stdout
@@ -326,7 +326,7 @@ def _run(game, ticks, keys=(), each=None):
 
 def test_collide_demo_player_lands_and_stops_at_a_wall():
     demo, game = _collide_game()
-    with game.grid, game.ctl:
+    with game.world, game.ctl:
         _run(game, 60)
         p = game.shape()
         assert game.grounded and game.on_floor and game.floor_normal == (0.0, -1.0)
@@ -339,7 +339,7 @@ def test_collide_demo_player_lands_and_stops_at_a_wall():
 
 def test_collide_demo_climbs_the_gentle_slope_but_not_the_steep_one():
     demo, game = _collide_game()
-    with game.grid, game.ctl:
+    with game.world, game.ctl:
         game.place(500, 521)
         _run(game, 10)
         normals, tops = [], []
@@ -354,7 +354,7 @@ def test_collide_demo_climbs_the_gentle_slope_but_not_the_steep_one():
 
 def test_collide_demo_ceiling_stops_a_jump():
     demo, game = _collide_game()
-    with game.grid, game.ctl:
+    with game.world, game.ctl:
         game.place(380, 521)  # under the low block, whose bottom is at y 450
         _run(game, 10)
         ceilings, tops = [], []
@@ -366,22 +366,22 @@ def test_collide_demo_ceiling_stops_a_jump():
 
 def test_collide_demo_rides_the_moving_platform():
     demo, game = _collide_game()
-    with game.grid, game.ctl:
-        plat = game.grid.get(game.platform)
+    with game.world, game.ctl:
+        plat = game.platform.shape
         game.place(plat.center[0], plat.y - 18.5)
         _run(game, 2)
-        assert game.grounded and game.ground_id == game.platform
-        offset = game.shape().x - game.grid.get(game.platform).x
-        x0 = game.grid.get(game.platform).x
+        assert game.grounded and game.ground_id == game.platform.id
+        offset = game.shape().x - game.platform.shape.x
+        x0 = game.platform.shape.x
         _run(game, 90)
-        assert abs(game.grid.get(game.platform).x - x0) > 40
-        assert abs(game.shape().x - game.grid.get(game.platform).x - offset) < 0.01
-        assert game.grounded and game.ground_id == game.platform
+        assert abs(game.platform.shape.x - x0) > 40
+        assert abs(game.shape().x - game.platform.shape.x - offset) < 0.01
+        assert game.grounded and game.ground_id == game.platform.id
 
 
 def test_collide_demo_bullet_hits_the_first_shape_in_its_path():
     demo, game = _collide_game()
-    with game.grid, game.ctl:
+    with game.world, game.ctl:
         _run(game, 60)
         _run(game, 1, [bk.K_x])
         _run(game, 60)
@@ -391,7 +391,7 @@ def test_collide_demo_bullet_hits_the_first_shape_in_its_path():
 
 def test_collide_demo_top_down_slides_and_never_ends_inside_anything():
     demo, game = _collide_game("topdown")
-    with game.grid, game.ctl:
+    with game.world, game.ctl:
         game.place(40, 300)
         xs = []
         _run(game, 60, [bk.K_LEFT, bk.K_DOWN], lambda g: xs.append(g.shape().center[0]))
@@ -400,7 +400,7 @@ def test_collide_demo_top_down_slides_and_never_ends_inside_anything():
 
         def check(g):
             assert not g.on_floor and not g.on_ceiling and g.floor_normal is None
-            assert g.grid.query_shape(g.shape(), ignore=g.player) == []
+            assert g.world.query_shape(g.shape(), ignore=g.player, mask=demo.LEVEL) == []
 
         route = [([bk.K_RIGHT], 150), ([bk.K_UP], 80), ([bk.K_RIGHT, bk.K_DOWN], 120), ([bk.K_RIGHT], 200),
                  ([bk.K_DOWN, bk.K_LEFT], 160), ([bk.K_LEFT], 200), ([bk.K_UP], 200), ([bk.K_RIGHT, bk.K_UP], 200)]
@@ -413,16 +413,116 @@ def test_collide_demo_top_down_slides_and_never_ends_inside_anything():
 
 def test_collide_demo_switches_modes_and_debug_view():
     demo, game = _collide_game()
-    with game.grid, game.ctl:
+    with game.world, game.ctl:
         old = game.player
         _run(game, 1, [bk.K_F1])
         assert not game.debug
         _run(game, 1, [bk.K_TAB])
-        assert game.mode == "topdown" and game.player > old and old not in game.grid
+        assert game.mode == "topdown" and game.player.id > old.id and old not in game.world and not old.alive
         _run(game, 1, [bk.K_r])
         assert game.mode == "topdown"
         _run(game, 1, [bk.K_TAB])
         assert game.mode == "platformer"
+
+
+def _overlap(shape, others):
+    """The deepest overlap between `shape` and any of `others` (0 when apart or only touching)."""
+    return max([k.depth for k in (shape.collide(o) for o in others) if k is not None], default=0.0)
+
+
+def test_collide_demo_drops_crates_and_balls_that_settle_on_the_level():
+    demo, game = _collide_game()
+    with game.world, game.ctl:
+        for x in (100, 240, 420, 680, 760, 900):
+            game.place(x, 100)  # a crate or ball drops from the top above the player
+            _run(game, 1, [bk.K_b])
+        game.place(40, 521)  # then out of the way
+        kinds = [b.data for b in game.dropped]
+        assert kinds == [demo.CRATE, demo.BALL] * 3
+        assert all(b.kind == "dynamic" and b.restitution > 0 for b in game.dropped)
+        _run(game, 420)
+        level = [b.shape for b in game.level]
+        riders = {k.b for k in game.world.contacts() if k.a == game.platform}
+        assert riders, "one landed on the moving platform"
+        for b in game.dropped:
+            vx, vy = b.velocity
+            if b in riders:  # carried along by the platform's friction
+                vx -= game.platform.velocity[0]
+            assert abs(vx) < 5 and abs(vy) < 5, (b, b.velocity)  # at rest
+            assert _overlap(b.shape, level) < 1.0, b  # on the level, not sunk into it
+            assert 0 < b.position[0] < demo.W and b.position[1] < 540
+
+
+def test_collide_demo_player_walks_through_and_pushes_a_crate():
+    demo, game = _collide_game()
+    with game.world, game.ctl:
+        game.place(100, 521)
+        _run(game, 10)
+        _run(game, 1, [bk.K_b])
+        crate = game.dropped[-1]
+        crate.position, crate.velocity = (160, 526), (0, 0)
+        _run(game, 20)
+        x0 = crate.position[0]
+        _run(game, 60, [bk.K_RIGHT])
+        px = game.shape().center[0]
+        assert px > 330, "the crate must not stop the player: its slide only sees the level"
+        assert crate.position[0] > x0 + 150 and crate.position[0] > px + 15, (crate.position, px)
+        assert crate.position[1] > 500  # pushed along the ground, not launched
+
+
+def test_collide_demo_collects_a_coin_once_and_it_pushes_nothing():
+    demo, game = _collide_game()
+    with game.world, game.ctl:
+        coin = game.coins[0]
+        assert coin.sensor and coin.layers() == (demo.PICKUPS, demo.HERO)
+        game.place(130, 411.9)  # standing on the ledge, its head in the coin
+        _run(game, 5)
+        assert game.score == 1 and not coin.alive and len(game.coins) == 4
+        assert abs(game.shape().center[0] - 130) < 1e-3
+        _run(game, 30)
+        assert game.score == 1
+
+
+def test_collide_demo_bullets_pass_coins_and_knock_crates():
+    demo, game = _collide_game("topdown")
+    with game.world, game.ctl:
+        game.place(60, 300)
+        _run(game, 1, [bk.K_b])
+        crate = game.dropped[-1]
+        crate.position, crate.velocity = (300, 300), (0, 0)
+        coin = game.coins[0]  # at (150, 300): in the bullet's path
+        _run(game, 1, [bk.K_x])
+        _run(game, 30)
+        assert game.last_bullet_hit == crate and coin.alive
+        assert crate.position[0] > 320
+
+
+def test_collide_demo_keeps_at_most_24_dropped_bodies():
+    demo, game = _collide_game()
+    with game.world, game.ctl:
+        before = len(game.world)
+        first = []
+        for i in range(30):
+            _run(game, 1, [bk.K_b])
+            b = game.dropped[-1]
+            first.append(b)
+            b.position = (50 + (i % 10) * 45, 100 + (i // 10) * 40)
+        assert len(game.dropped) == demo.MAX_DROPPED and len(game.world) == before + demo.MAX_DROPPED
+        assert not any(b.alive for b in first[:6]) and all(b.alive for b in first[6:])
+        _run(game, 1, [bk.K_r])
+        assert len(game.world) == before and game.dropped == [] and game.score == 0
+
+
+def test_collide_demo_same_inputs_same_game():
+    def play():
+        demo, game = _collide_game()
+        with game.world, game.ctl:
+            for keys, ticks in [([bk.K_b], 1), ([bk.K_RIGHT], 30), ([bk.K_b], 1), ([], 40), ([bk.K_x], 1),
+                                ([bk.K_LEFT, bk.K_SPACE], 50), ([bk.K_b], 1), ([], 90)]:
+                _run(game, ticks, keys)
+            return [(b.id, b.position, b.velocity) for b in game.world], game.score
+
+    assert play() == play()
 
 
 def test_collide_demo_draws_the_same_on_the_gpu():
@@ -432,10 +532,11 @@ def test_collide_demo_draws_the_same_on_the_gpu():
         pytest.skip("no GPU is available here")
     demo, game = _collide_game()
     font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
-    with game.grid, game.ctl:
+    with game.world, game.ctl:
         game.mouse = (700, 230)
         _run(game, 40, [bk.K_RIGHT])
         _run(game, 1, [bk.K_x])
+        _run(game, 1, [bk.K_b])
         _run(game, 12)
         for mode in ("platformer", "topdown"):
             if mode == "topdown":

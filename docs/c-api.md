@@ -524,6 +524,116 @@ int main(void) {
 
 `tests/c/collide_smoke.c` goes through every call, misuse included.
 
+### Rigid bodies: the physics world
+
+A `BkPhysicsWorld` is a grid of bodies with physics on top, stepped at a fixed rate; bodies do not rotate. It follows
+the grid's handle rules (`bk_physics_world_new(cell_size, &w)`, `bk_physics_world_free`, `BK_ERR_HANDLE` once
+freed, every call locks, so one world may be used from several threads). A body is `BK_BODY_STATIC` (level geometry,
+never moves), `BK_BODY_KINEMATIC` (moves only by its velocity; pushes dynamic bodies, is never pushed back) or
+`BK_BODY_DYNAMIC` (falls, bounces, is pushed). Its id is a `uint32_t` from 1, never reused, and is also its shape's id
+in the world's grid; its position is its shape's center.
+
+Describe a body in a `BkBodyDef`: `bk_body_def_defaults(&def, kind, &shape)` fills in velocity 0, mass 0 (for a
+dynamic body: density times the shape's area), density 1, restitution 0, friction 0.5, gravity scale 1, layer
+`BK_COLLIDE_DEFAULT_LAYER`, mask `BK_COLLIDE_ALL_LAYERS`, not a sensor and user data 0; change what you need and pass
+it to `bk_physics_world_add(w, &def, &id)`. A sensor (`def.sensor = 1`) reports overlaps and pushes nothing.
+
+The world's settings are a `BkPhysicsSettings` (`gravity` (0, 980), `fixed_step` 1/60, `max_substeps` 8,
+`iterations` 8, `bounce_threshold` 20): `bk_physics_world_settings` reads them, `bk_physics_world_set_settings`
+changes all of them or, on a bad value, none (0 substeps or iterations count as 1), and `bk_physics_world_set_gravity`
+changes just gravity. `bk_physics_world_step(w, dt, &substeps)` runs as many fixed steps as `dt` plus the saved-up
+time allows (at most `max_substeps`, dropping the rest), `bk_physics_world_step_once` runs exactly one, and
+`bk_physics_world_alpha` says how far the saved-up time is into the next step, for drawing between steps.
+
+Each body has a getter and setter pair: `_position`, `_velocity`, `_shape`, `_mass`, `_material` (restitution and
+friction), `_gravity_scale`, `_sensor`, `_layers`, `_user_data`; plus `_kind`, `_apply_impulse` and `_apply_force`
+(which lasts one `bk_physics_world_step` call). They return 1, or 0 for an id the world does not hold or a call that
+does not apply to the body's kind (a static body's velocity, a kinematic body's mass, an impulse on anything but a
+dynamic body); a non-finite or out-of-range value is `BK_ERR_INVALID`. `bk_physics_world_contacts` (`BkBodyContact`:
+`a < b`, the `BkCollideContact` with its normal from `a` to `b`, `sensor`, and the impulses used) and
+`bk_physics_world_events` (`BkContactEvent`: `a`, `b`, `begin` 1 or 0) are lists in the usual `(array, cap, *count)`
+form. Removing a body reports no end event for it. `bk_physics_world_raycast`, `_cast`, `_query_shape` and
+`_query_point` take the same arguments as the grid's.
+
+`bk_physics_world_move_and_slide(w, id, motion, opts, mask, &result, hits, cap, &count)` slides body `id`'s shape as
+the grid's slide does, passing through the body itself; it returns 0 for an unknown id, and does not move the body.
+For a character, make the body kinematic, slide it with a mask that leaves out what it should push, give it the
+velocity of the move for one fixed step, then put it exactly where the slide said:
+
+```c
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+enum { LEVEL = 1, HERO = 2, CRATES = 4, COINS = 8 };
+
+static uint32_t add(BkPhysicsWorld *w, uint32_t kind, BkCollideShape shape, uint32_t layer, uint32_t mask) {
+  BkBodyDef def;
+  bk_body_def_defaults(&def, kind, &shape);
+  def.layer = layer;
+  def.mask = mask;
+  uint32_t id = 0;
+  bk_physics_world_add(w, &def, &id);
+  return id;
+}
+
+int main(void) {
+  BkPhysicsWorld *w = NULL;
+  if (bk_physics_world_new(64.0f, &w) != BK_OK) return 1;
+  BkCollideShape s;
+  bk_collide_rect(0.0f, 400.0f, 640.0f, 40.0f, &s);
+  add(w, BK_BODY_STATIC, s, LEVEL, BK_COLLIDE_ALL_LAYERS);                 /* the floor, its top at y = 400 */
+  bk_collide_rect(100.0f, 364.0f, 24.0f, 36.0f, &s);
+  uint32_t hero = add(w, BK_BODY_KINEMATIC, s, HERO, BK_COLLIDE_ALL_LAYERS);
+  bk_collide_rect(160.0f, 300.0f, 30.0f, 30.0f, &s);
+  uint32_t crate = add(w, BK_BODY_DYNAMIC, s, CRATES, BK_COLLIDE_ALL_LAYERS);   /* falls onto the floor */
+  bk_collide_circle((BkVec2){250.0f, 380.0f}, 8.0f, &s);
+  BkBodyDef def;
+  bk_body_def_defaults(&def, BK_BODY_STATIC, &s);
+  def.sensor = 1;                                                          /* a coin: reports, pushes nothing */
+  def.layer = COINS;
+  def.mask = HERO;                                                         /* and notices only the hero */
+  uint32_t coin = 0;
+  bk_physics_world_add(w, &def, &coin);
+
+  BkPhysicsSettings set;
+  bk_physics_world_settings(w, &set);
+  float step = set.fixed_step;
+  int coins = 0;
+  BkSlideResult r;
+  BkSlideHit hits[4];
+  size_t n = 0;
+  for (int frame = 0; frame < 90; frame++) {                               /* walk right for a second and a half */
+    BkVec2 at, motion = {frame < 30 ? 0.0f : 200.0f * step, 0.0f};         /* wait for the crate to land first */
+    bk_physics_world_move_and_slide(w, hero, motion, NULL, LEVEL, &r, hits, 4, &n);   /* crates don't stop it */
+    bk_physics_world_position(w, hero, &at);
+    bk_physics_world_set_velocity(w, hero, (BkVec2){r.delta.x / step, r.delta.y / step});
+    bk_physics_world_step_once(w);
+    bk_physics_world_set_position(w, hero, (BkVec2){at.x + r.delta.x, at.y + r.delta.y});
+    BkContactEvent events[8];
+    size_t count = 0;
+    bk_physics_world_events(w, events, 8, &count);
+    for (size_t i = 0; i < count && i < 8; i++) {
+      if (events[i].begin && (events[i].a == coin || events[i].b == coin)) {
+        coins++;
+        bk_physics_world_remove(w, coin, NULL);                            /* collected */
+      }
+    }
+  }
+  BkVec2 h, c;
+  bk_physics_world_position(w, hero, &h);
+  bk_physics_world_position(w, crate, &c);
+  printf("hero at x %.1f, crate at (%.1f, %.1f), %d coin\n", h.x, c.x, c.y, coins);   /* shoved along the floor */
+  int ok = h.x > 300.0f && c.x > h.x + 20.0f && fabsf(c.y - 385.0f) < 0.5f && coins == 1 &&
+           bk_physics_world_contains(w, coin) == 0;
+  bk_physics_world_free(w);
+  return ok ? 0 : 3;
+}
+```
+
+`tests/c/physics_smoke.c` goes through every world call, misuse included.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -540,6 +650,8 @@ These are compiled and run by the test suite on every change:
   input and virtual-pad events, save and load (a wrong text changing nothing), conflicts, listening, labels, and misuse.
 - `tests/c/collide_smoke.c`: collision: every shape builder and check, contacts, raycasts and casts, a grid with
   queries, pairs, contacts and move-and-slide, lists longer than their arrays, and misuse.
+- `tests/c/physics_smoke.c`: the physics world: every body kind and accessor, settings, stepping, contacts and events,
+  sensors, layers, queries and move-and-slide on bodies, and misuse.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.

@@ -1168,6 +1168,144 @@ assert found and found[0] == thin and found[1].normal == (-1.0, 0.0)
 world.close()
 ```
 
+### Layers and masks: who meets whom
+
+Bullets should fly through coins, and ghosts through walls. Every shape is on one or more layers (a bit set, at first
+`collide.DEFAULT_LAYER`, which is 1) and has a mask of the layers it meets (at first `collide.ALL_LAYERS`). Two shapes
+meet only if each one's mask holds a layer of the other: `a.mask & b.layer` and `b.mask & a.layer` are both nonzero.
+That decides `pairs()` and `contacts()`. Queries, casts and slides take a `mask=` too: only shapes on a layer in it
+are looked at, and the `ignore`d shape's own mask applies as well, so a moving shape passed as `ignore` sees only
+what it meets.
+
+```python
+from brightkiln import collide
+
+WALLS, PLAYER, COINS, BULLETS = 1, 2, 4, 8             # one bit each
+world = collide.SpatialGrid(64)
+wall = world.insert(collide.Rect(300, 0, 20, 400))
+coin = world.insert(collide.Circle((200, 100), 8))
+world.set_layers(wall, WALLS, collide.ALL_LAYERS)
+world.set_layers(coin, COINS, PLAYER)                  # coins only notice the player
+
+bullet = collide.Circle((50, 100), 3)
+hit = world.cast(bullet, (400, 0), mask=WALLS)         # bullets see walls, not coins
+assert hit[0] == wall
+assert world.cast(bullet, (400, 0))[0] == coin          # without the mask, the coin is first
+world.close()
+```
+
+### Rigid bodies: the World
+
+So far, nothing moved unless you moved it. A `World` adds bodies that move themselves: crates that fall and stack,
+balls that bounce, things that get knocked about. It is a grid with physics on top, stepped at a fixed rate, and
+each body is one of three kinds:
+
+- `"static"`: level geometry. It never moves.
+- `"kinematic"`: moves only by the velocity you give it, pushes dynamic bodies and is never pushed back. Moving
+  platforms and characters are kinematic.
+- `"dynamic"`: falls with gravity, bounces, rubs, and is pushed by everything else.
+
+`world.add(shape, kind, ...)` returns a `Body`, which you read and change through its properties: `position` (the
+shape's center), `velocity`, `shape`, `mass`, `restitution` (bounciness, 0 to 1), `friction` (0 for ice),
+`gravity_scale`, `sensor` and `data` (a number of yours). Bodies do not rotate: a crate stays upright.
+
+```python
+from brightkiln import collide
+
+world = collide.World(64)                              # gravity (0, 980) by default: down the screen
+world.add(collide.Rect(0, 400, 640, 40), "static")     # the floor, its top at y = 400
+crate = world.add(collide.Rect(100, 300, 40, 40), friction=0.6)
+ball = world.add(collide.Circle((300, 100), 15), restitution=0.7)
+print(crate.mass, ball.mass)                           # 1600.0 706.85...: area times density (1)
+
+bounced = False
+for frame in range(300):                               # five seconds at 60 frames a second
+    world.step(1 / 60)
+    bounced = bounced or ball.velocity[1] < 0
+assert bounced
+assert abs(crate.position[1] - 380) < 0.5              # resting on the floor
+assert abs(ball.position[1] - 385) < 0.5 and abs(ball.velocity[1]) < 1   # bounced, then settled
+crate.apply_impulse((crate.mass * 300, 0))             # a kick: 300 pixels a second to the right
+world.step(1 / 60)
+assert crate.velocity[0] > 250                         # friction already slowing it
+world.close()
+```
+
+#### Stepping
+
+`world.step(dt)` takes the frame's time and runs as many fixed steps (1/60 s by default) as that adds up to, saving
+the rest for the next frame, so the physics behaves the same at any frame rate. It runs at most `max_substeps` (8) in
+one call and drops the time beyond that, so a long stall does not freeze the game while it catches up. `world.alpha`
+says how far the saved-up time is into the next step; to draw smoothly when the frame rate and step rate differ, draw
+each body at `previous + (current - previous) * alpha`. A game that already runs its own fixed step, as the collision
+demo does, calls `world.step_once()` once per tick instead.
+
+`apply_impulse` changes a dynamic body's velocity at once (a hit, a jump); `apply_force` pushes through the steps of the
+next `step` (wind, a thruster: call it every frame). The same calls in the same order give the same world, bit for
+bit, on the same machine.
+
+#### Contacts, sensors and events
+
+`world.contacts()` lists what touched in the last fixed step: `BodyContact`s with the two bodies, the `Contact` (its
+normal points from `a` to `b`, so a floor `a` under a crate `b` gives `(0, -1)`), and the impulses the solver used,
+large for a landing. `world.events()` lists what started and stopped touching: `ContactEvent(a, b, begin)`. A
+sensor body is reported like any other and pushes nothing, which makes pickups, triggers and damage zones.
+
+```python
+from brightkiln import collide
+
+PLAYER, COINS = 2, 4
+world = collide.World(64, gravity=(0, 0))             # seen from above: nothing falls
+coin = world.add(collide.Circle((200, 100), 8), "static", sensor=True, layer=COINS, mask=PLAYER)
+hero = world.add(collide.Circle((100, 100), 12), "kinematic", velocity=(240, 0), layer=PLAYER)
+got = []
+for frame in range(60):
+    world.step(1 / 60)
+    for e in world.events():
+        if e.begin and coin in (e.a, e.b):
+            got.append(frame)
+            coin.remove()                              # collected
+assert len(got) == 1 and not coin.alive
+assert hero.position[0] > 330                          # the sensor never slowed the hero down
+world.close()
+```
+
+`world.remove(body)` (or `body.remove()`) reports no end event for the contacts the body had: you removed it, so you
+already know.
+
+#### A character in a world
+
+A character should not be a dynamic body: it would be shoved by every crate and bounce off slopes. Make it kinematic
+and move it with `world.move_and_slide(body, motion, mask=...)`, exactly like the grid's slide in the section above:
+the body passes through itself and only bodies on a layer in `mask` stop it. The slide does not move the body. Set
+its `position` yourself and, for the step, give it the velocity of that move so the solver sees it coming and pushes
+the crates it walks into. Leave the crates out of the slide's mask and the character walks through them, shoving
+them along.
+
+```python
+from brightkiln import collide
+
+LEVEL, HERO, CRATES = 1, 2, 4
+STEP = 1 / 60
+world = collide.World(64)
+world.add(collide.Rect(0, 400, 640, 40), "static", layer=LEVEL)
+hero = world.add(collide.Rect(100, 364, 24, 36), "kinematic", layer=HERO)
+crate = world.add(collide.Rect(160, 370, 30, 30), layer=CRATES)
+
+for frame in range(60):                                # walk right for a second
+    r = world.move_and_slide(hero, (200 * STEP, 0), mask=LEVEL)   # the floor and walls stop it; crates do not
+    start = hero.position
+    hero.velocity = (r.delta[0] / STEP, r.delta[1] / STEP)        # the step moves it by exactly that much
+    world.step_once()
+    hero.position = (start[0] + r.delta[0], start[1] + r.delta[1])   # and put it exactly where the slide said
+assert hero.position[0] > 300                          # walked on through
+assert crate.position[0] > hero.position[0] + 20       # with the crate shoved along in front
+world.close()
+```
+
+The collision demo does this for its platformer and its top-down room, and adds a moving platform (kinematic too),
+coins (sensors) and bullets whose cast mask leaves out the coins and the player.
+
 ### Pitfalls
 
 - y grows downwards, so up is `(0, -1)` and a floor's normal points up the screen: `(0, -1)`.
@@ -1177,9 +1315,20 @@ world.close()
 - Ids are never reused, even after `clear()`: an old id never names a new shape, so a stale id just answers None.
 - Shapes that only touch overlap with depth 0; the slide keeps a 0.01 pixel skin, so a player standing on the floor
   does not overlap it.
+- Layers are bits: give each kind of thing its own (1, 2, 4, 8, ...) and combine them with `|`. Both masks must agree
+  for two shapes to meet.
+- A World's bodies do not rotate, and a dynamic body needs an area (or a mass): a dynamic `Segment` without a mass is
+  refused.
+- `World.step` drops the time beyond `max_substeps` steps, so after a stall things do not jump far ahead.
+- A static body never moves by itself, even if you set a velocity (that raises `ValueError`); use a kinematic body
+  for anything that moves on a path.
+- Teleporting a body by setting `position` keeps its velocity; set `velocity` to `(0, 0)` too if it should arrive
+  still.
+- Pairs of static bodies are never reported in `World.contacts()`: level pieces that overlap are fine.
 
 `python3 python/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1 shows
-the grid cells, outlines, contacts and normals).
+the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and the
+player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
 
 ## 14. When something goes wrong
 

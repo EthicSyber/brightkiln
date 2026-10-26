@@ -86,6 +86,20 @@
   `step`, `contacts` (`BodyContact`) and `events` (`ContactEvent`) holding bodies, the queries answering bodies,
   `move_and_slide`, `close` and context manager, `World.live_handles`. Tested from Rust, C
   (`tests/c/physics_smoke.c`) and pytest (`python/tests/test_physics.py`).
+- **2D collision**, piece 5c: rigid-body docs, the demo, and a bounce fix. Fixed: a bounce was judged on velocities
+  that already held the step's gravity, so that gravity was bounced back too, and with the default gravity and bounce
+  threshold anything bouncier than about 0.18 hopped on the floor for ever; bounces are now judged on the velocities
+  from before gravity and forces (`bouncy_bodies_come_to_rest`). Docs: tutorial section 13 gains layers and masks and
+  rigid bodies (the three kinds, stepping and `alpha`, impulses and forces, contacts, sensors and events, a kinematic
+  character moved by a slide that pushes crates) and more pitfalls; the C guide a physics world section with a
+  complete example (a character shoving a crate, a sensor coin); the reference `collide.World`, `collide.Body`,
+  `BodyContact` and `ContactEvent` in full; the `World` rustdoc two runnable examples. `python/collide_demo.py` now
+  runs on a `World`: the level is static bodies, the moving platform kinematic, and the player a kinematic body moved
+  by move-and-slide that walks through crates and shoves them; B (or the right face button) drops crates and balls
+  (at most 24), coins are sensors on their own layer, bullets mask out coins and the player and knock crates about,
+  and the debug view shows the World's contacts. Tested in `test_demos.py`: crates and balls settling (one riding the
+  platform), pushing a crate, a coin collected once, a bullet passing a coin to hit a crate, the 24-body cap and reset,
+  and the same inputs giving the same game.
 
 ## 0.24.0
 

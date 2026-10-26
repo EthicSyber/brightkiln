@@ -27,7 +27,10 @@
 //! to queries, casts and slides.
 //!
 //! A [`World`] holds simple rigid bodies (no rotation) in a grid and steps them at a fixed rate with gravity,
-//! impulses, restitution and friction.
+//! impulses, restitution and friction. A body ([`BodyDef`]) is static (level geometry), kinematic (moves only by
+//! the velocity it is given: moving platforms and characters) or dynamic (falls, bounces and is pushed); sensors
+//! report overlaps ([`World::contacts`], [`World::events`]) and push nothing. The [`World`] docs show a character
+//! moved by a slide pushing crates.
 //!
 //! **Determinism.** The same inputs give bit-identical results on the same build and machine: there are no hash
 //! orders or threads, the only math beyond `+ - * /` is `sqrt` (which IEEE 754 rounds exactly), and rotations take
