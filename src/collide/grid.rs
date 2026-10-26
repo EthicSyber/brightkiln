@@ -47,6 +47,20 @@ impl std::error::Error for GridError {}
 /// Shapes covering more cells than this are kept on a list every query checks instead.
 const MAX_CELLS: i64 = 64;
 
+/// How much [`broad`] pads a box, relative to the size of its coordinates (plus that much absolutely).
+const BROAD_PAD: f32 = 1.0e-5;
+
+/// `b` grown by a hair: the exact tests compare squared distances and products in `f32`, which can round to
+/// "touching" for shapes a few ulps apart (or a gap below about 1e-19, whose square is 0), just outside their exact
+/// bounding boxes. Filing and picking candidates by padded boxes keeps the grid giving the same answers as testing
+/// every shape; the exact tests still decide.
+fn broad(b: &Aabb) -> Aabb {
+    let scale = b.min.x.abs().max(b.min.y.abs()).max(b.max.x.abs()).max(b.max.y.abs());
+    let m = BROAD_PAD * (1.0 + scale);
+    let pad = Vec2::new(m, m);
+    Aabb { min: b.min - pad, max: b.max + pad }
+}
+
 /// Cell coordinates further out than this are treated as oversized too (keeps the arithmetic in range).
 const MAX_CELL_COORD: f32 = 1.0e9;
 
@@ -62,6 +76,8 @@ struct CellRange {
 struct Entry {
     shape: Shape,
     aabb: Aabb,
+    /// `aabb` padded by [`broad`]: what the shape is filed under and what candidates are picked by.
+    broad: Aabb,
     user_data: u64,
     /// The cells it is filed in, or `None` when oversized.
     cells: Option<CellRange>,
@@ -135,9 +151,10 @@ impl SpatialGrid {
         let id = ShapeId(self.next_id);
         self.next_id += 1;
         let aabb = shape.aabb();
-        let cells = self.range(&aabb);
+        let broad = broad(&aabb);
+        let cells = self.range(&broad);
         self.file(id, cells);
-        self.entries.insert(id, Entry { shape, aabb, user_data, cells });
+        self.entries.insert(id, Entry { shape, aabb, broad, user_data, cells });
         Ok(id)
     }
 
@@ -148,7 +165,8 @@ impl SpatialGrid {
             return false;
         }
         let aabb = shape.aabb();
-        let cells = self.range(&aabb);
+        let broad = broad(&aabb);
+        let cells = self.range(&broad);
         let old = self.entries[&id].cells;
         if old != cells {
             self.unfile(id, old);
@@ -157,6 +175,7 @@ impl SpatialGrid {
         let e = self.entries.get_mut(&id).expect("checked above");
         e.shape = shape;
         e.aabb = aabb;
+        e.broad = broad;
         e.cells = cells;
         true
     }
@@ -219,14 +238,14 @@ impl SpatialGrid {
 
     /// As [`query_shape`](Self::query_shape), leaving out shapes for which `filter` returns false.
     pub fn query_shape_filtered(&self, shape: &Shape, mut filter: impl FnMut(ShapeId) -> bool) -> Vec<ShapeId> {
-        let mut out = self.query_aabb(&shape.aabb());
+        let mut out = self.near(&shape.aabb());
         out.retain(|&id| filter(id) && overlaps(shape, &self.entries[&id].shape));
         out
     }
 
     /// The shapes holding the point `p` (the boundary counts).
     pub fn query_point(&self, p: Vec2) -> Vec<ShapeId> {
-        let mut out = self.query_aabb(&Aabb { min: p, max: p });
+        let mut out = self.near(&Aabb { min: p, max: p });
         out.retain(|&id| self.entries[&id].shape.contains_point(p));
         out
     }
@@ -368,7 +387,7 @@ impl SpatialGrid {
         let start = shape.aabb();
         let swept = start.union(&Aabb { min: start.min + motion, max: start.max + motion });
         let mut best: Option<(ShapeId, CastHit)> = None;
-        for id in self.query_aabb(&swept) {
+        for id in self.near(&swept) {
             if !filter(id) {
                 continue;
             }
@@ -387,7 +406,7 @@ impl SpatialGrid {
         shape: &Shape,
         filter: &mut dyn FnMut(ShapeId) -> bool,
     ) -> Vec<(ShapeId, Contact)> {
-        self.query_aabb(&shape.aabb())
+        self.near(&shape.aabb())
             .into_iter()
             .filter(|&id| filter(id))
             .filter_map(|id| collide(shape, &self.entries[&id].shape).map(|c| (id, c)))
@@ -441,6 +460,15 @@ impl SpatialGrid {
         }
     }
 
+    /// Ids whose padded boxes touch `area` padded the same way: every shape an exact test against something inside
+    /// `area` could accept, and a few more; sorted.
+    fn near(&self, area: &Aabb) -> Vec<ShapeId> {
+        let area = broad(area);
+        let mut out = self.candidates(&area);
+        out.retain(|id| self.entries[id].broad.overlaps(&area));
+        out
+    }
+
     /// Ids whose cells (or the oversized list) touch `area`, sorted and without repeats; boxes not yet checked.
     fn candidates(&self, area: &Aabb) -> Vec<ShapeId> {
         let mut out = self.oversized.clone();
@@ -480,7 +508,7 @@ impl SpatialGrid {
         }
         out.sort_unstable();
         out.dedup();
-        out.retain(|(a, b)| self.entries[a].aabb.overlaps(&self.entries[b].aabb));
+        out.retain(|(a, b)| self.entries[a].broad.overlaps(&self.entries[b].broad));
         out
     }
 }

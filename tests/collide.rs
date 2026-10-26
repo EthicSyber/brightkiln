@@ -416,3 +416,100 @@ fn reference_sanity() {
     assert!((signed_dist(&a, v(5.0, 5.0)) + 5.0).abs() < 1e-6);
     assert!((signed_dist(&Shape::circle(v(0.0, 0.0), 2.0), v(3.0, 4.0)) - 3.0).abs() < 1e-6);
 }
+
+// ------------------------------------------------------------------ the grid at the edges of f32
+
+/// `x` moved `ulps` representable values up (or down).
+fn nudge(mut x: f32, ulps: i32) -> f32 {
+    for _ in 0..ulps.unsigned_abs() {
+        x = if ulps > 0 { x.next_up() } else { x.next_down() };
+    }
+    x
+}
+
+/// Coordinates where rounding decides: around 0, cell borders, and tiny values whose squares vanish.
+fn edge_coord() -> impl Strategy<Value = f32> {
+    (prop::sample::select(vec![0.0f32, 1.0, 2.0, 4.0, 8.0, 100.0, 6.0e-8, 1.0e-20, 1.0e-38]), any::<bool>(), -3i32..=3)
+        .prop_map(|(b, neg, ulps)| nudge(if neg { -b } else { b }, ulps))
+}
+
+fn edge_size() -> impl Strategy<Value = f32> {
+    (prop::sample::select(vec![0.0f32, 1.0e-38, 1.0e-20, 1.0, 2.0, 4.0]), -2i32..=2)
+        .prop_map(|(b, ulps)| nudge(b, ulps).max(0.0))
+}
+
+fn edge_point() -> impl Strategy<Value = Vec2> {
+    (edge_coord(), edge_coord()).prop_map(|(x, y)| v(x, y))
+}
+
+fn edge_shape() -> impl Strategy<Value = Shape> {
+    prop_oneof![
+        (edge_point(), edge_size(), edge_size()).prop_map(|(p, w, h)| Shape::Rect(Aabb::new(p.x, p.y, w, h))),
+        (edge_point(), edge_size()).prop_map(|(c, r)| Shape::circle(c, r)),
+        (edge_point(), edge_point()).prop_map(|(a, b)| Shape::segment(a, b)),
+        (edge_point(), prop::sample::select(vec![0.0f32, 45.0, 90.0]))
+            .prop_filter_map("rotated", |(c, a)| Polygon::rotated_rect(c, v(2.0, 1.0), a).ok().map(Shape::Polygon)),
+    ]
+}
+
+/// The grid's answers against testing every shape, for shapes a few ulps apart.
+fn check_grid_against_every_shape(shapes: &[Shape], cell: f32, probe: &Shape, p: Vec2, from: Vec2, to: Vec2) {
+    let mut g = SpatialGrid::new(cell).unwrap();
+    let live: Vec<(ShapeId, Shape)> = shapes.iter().map(|s| (g.insert(*s, 0).unwrap(), *s)).collect();
+    let want: Vec<ShapeId> = live.iter().filter(|(_, s)| overlaps(probe, s)).map(|(i, _)| *i).collect();
+    assert_eq!(g.query_shape(probe), want, "query_shape");
+    let want: Vec<ShapeId> = live.iter().filter(|(_, s)| s.contains_point(p)).map(|(i, _)| *i).collect();
+    assert_eq!(g.query_point(p), want, "query_point");
+    let mut want = Vec::new();
+    for (i, (a, sa)) in live.iter().enumerate() {
+        for (b, sb) in &live[i + 1..] {
+            if overlaps(sa, sb) {
+                want.push((*a, *b));
+            }
+        }
+    }
+    assert_eq!(g.pairs(), want, "pairs");
+    assert_eq!(g.contacts().into_iter().map(|(a, b, _)| (a, b)).collect::<Vec<_>>(), want, "contacts");
+    let mut want_ray: Option<(ShapeId, f32)> = None;
+    for (id, s) in &live {
+        if let Some(h) = s.raycast(from, to) {
+            if want_ray.is_none_or(|(_, t)| h.t < t) {
+                want_ray = Some((*id, h.t));
+            }
+        }
+    }
+    assert_eq!(g.raycast(from, to).map(|(i, h)| (i, h.t)), want_ray, "raycast");
+}
+
+#[test]
+fn grid_agrees_for_shapes_a_hair_apart() {
+    // Found by the Python tests: exact tests that round to touching just outside the exact bounding boxes.
+    let point = |x: f32| Shape::Rect(Aabb::new(x, 0.0, 0.0, 0.0));
+    let ring = Shape::circle(v(1.0, 0.0), 1.0);
+    let o = v(0.0, 0.0);
+    check_grid_against_every_shape(&[point(0.0), point(-5.960_464_5e-8), ring], 4.0, &ring, o, o, o);
+    let probe = Shape::rect(0.0, 0.0, 0.0, 1.175_494_4e-38);
+    check_grid_against_every_shape(&[point(0.0)], 4.0, &probe, probe.center(), o, o);
+    // A rect only a subnormal high: its short edges still give normals, so a point 4 away does not overlap it.
+    let thin = Shape::Rect(Aabb { min: v(-1.0, 1e-38), max: v(0.0, 1.000_000_1e-38) });
+    let dot = Shape::circle(v(4.0, 1e-38), 0.0);
+    assert!(!overlaps(&thin, &dot) && !overlaps(&dot, &thin) && !thin.contains_point(v(4.0, 1e-38)));
+    check_grid_against_every_shape(&[dot, thin], 1.0, &dot, o, o, o);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 3000, ..ProptestConfig::default() })]
+
+    #[test]
+    fn grid_matches_brute_force_at_the_edges(
+        shapes in proptest::collection::vec(edge_shape(), 1..12),
+        cell in prop::sample::select(vec![1.0f32, 2.0, 4.0, 3.5]),
+        probe in edge_shape(),
+        p in edge_point(),
+        from in edge_point(),
+        to in edge_point(),
+    ) {
+        let p = if p.x == 0.0 { probe.center() } else { p };
+        check_grid_against_every_shape(&shapes, cell, &probe, p, from, to);
+    }
+}

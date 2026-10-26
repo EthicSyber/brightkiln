@@ -28,6 +28,8 @@ mod ffi_audio;
 pub use ffi_audio::*;
 mod ffi_actions;
 pub use ffi_actions::*;
+mod ffi_collide;
+pub use ffi_collide::*;
 mod ffi_gamepad;
 pub use ffi_gamepad::*;
 mod ffi_sprite;

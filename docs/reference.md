@@ -1691,6 +1691,257 @@ for showing only: save the bindings text.
 
 How many native actions objects are alive (for finding leaks).
 
+## collide
+
+```python no-run
+from brightkiln import collide
+```
+
+2D collision: shapes, contacts, raycasts, swept casts, a spatial grid and move-and-slide, a thin layer over the C
+collision API (`bk_collide_*`). Coordinates are screen coordinates with y down (32-bit floats); points and vectors
+are `(x, y)` tuples; angles are degrees, clockwise on screen. Every shape includes its edge, so shapes that only touch
+overlap with depth 0. Shapes never change (`translated` returns a new one) and compare with `==`. Bad input (a NaN, a
+negative radius, a polygon that is not strictly convex) raises `ValueError`. Results are bit-identical for the same
+inputs on the same machine.
+
+```python
+from brightkiln import collide
+
+world = collide.SpatialGrid(64)
+floor = world.insert(collide.Rect(0, 400, 800, 40))
+player = collide.Circle((100, 300), 16)
+moved = world.move_and_slide(player, (30, 200))
+player = player.translated(moved.delta)
+assert moved.on_floor and moved.hits[0].id == floor
+vx, vy = moved.clip((30, 200))        # (30, 0): no falling speed builds up while standing
+```
+
+### collide.MAX_POLYGON_POINTS
+
+The most points a polygon can have: 8.
+
+### collide.Shape
+
+The shapes below share these methods. `Shape` itself cannot be made.
+
+### Shape.collide(other)
+
+How this shape and `other` overlap, as a `Contact` with the normal from this shape toward `other`, or None.
+
+### Shape.overlaps(other)
+
+Whether the two overlap (touching counts): the same answer as `collide(other) is not None`.
+
+### Shape.raycast(from_, to)
+
+The first `RayHit` where the segment from `from_` to `to` meets the shape, or None. A cast starting inside hits at
+once with `inside` set.
+
+### Shape.cast(motion, other)
+
+Sweeps this shape by `motion` against `other` (which stays put): the first `CastHit`, or None. Shapes already
+overlapping hit at once only when the motion goes deeper, so a shape resting on a floor can slide along or leave it; a
+zero motion never hits.
+
+### Shape.contains_point(p)
+
+Whether `p` is inside the shape or on its edge.
+
+### Shape.aabb()
+
+The smallest `Rect` holding the shape.
+
+### Shape.translated(d)
+
+The shape moved by `d`, as a new shape of the same kind.
+
+### Shape.center
+
+A rect's or circle's center, a segment's midpoint, a polygon's centroid.
+
+### collide.Rect(x, y, w, h)
+
+An axis-aligned rectangle with its top left at `(x, y)`; a negative size goes the other way.
+
+### Rect.x
+
+The left edge.
+
+### Rect.y
+
+The top edge.
+
+### Rect.w
+
+The width (right edge minus left edge, in 32-bit floats).
+
+### Rect.h
+
+The height.
+
+### Rect.min
+
+The top left corner.
+
+### Rect.max
+
+The bottom right corner.
+
+### collide.Circle(center, radius)
+
+A circle; the radius must not be negative.
+
+### Circle.radius
+
+The radius (the center is `Shape.center`).
+
+### collide.Segment(a, b)
+
+A line segment from `a` to `b`, with no thickness.
+
+### Segment.a
+
+The start.
+
+### Segment.b
+
+The end.
+
+### collide.Polygon(points)
+
+A strictly convex polygon through 3 to 8 points, given either way round and kept clockwise on screen.
+
+### Polygon.points
+
+The corners, clockwise on screen.
+
+### Polygon.rotated_rect(center, size, degrees)
+
+A `size` (`(w, h)`) rectangle around `center`, turned `degrees` clockwise.
+
+### Polygon.regular(center, radius, sides, degrees=0.0)
+
+A regular polygon of 3 to 8 `sides` on a circle of `radius`, the first corner straight up, turned `degrees` clockwise.
+
+### collide.Contact
+
+How two shapes meet: `normal` (unit), `depth` (0 when touching) and `points` (one or two contact points).
+
+### collide.RayHit
+
+A raycast hit: `t` (0 to 1 along the cast), `point`, `normal` (facing back toward the cast; `(0, 0)` when inside) and
+`inside`.
+
+### collide.CastHit
+
+A swept cast hit: `t` (0 to 1 along the motion), `point`, `normal` (the other shape's surface, facing the mover) and
+`start_overlap`.
+
+### collide.SpatialGrid(cell_size)
+
+Shapes in a sparse grid of square cells (about the size of a typical shape works well). Each shape gets an id, an
+int counting up from 1 and never reused, even after `clear`, and holds a number of yours (`data`, 0 to 2**64 - 1).
+Calls about an id the grid does not hold answer None or False. Queries, casts and slides take `ignore`, one id to pass
+through (0 ignores nothing). Every list comes back sorted by id. It holds a native object, freed when collected or at
+once by `close()` or a `with` block; usable from any thread. `len(grid)`, `id in grid` and `for id in grid` work.
+
+### SpatialGrid.insert(shape, data=0)
+
+Adds `shape`; returns its new id.
+
+### SpatialGrid.set_shape(id, shape)
+
+Replaces a shape; False if there is no such shape.
+
+### SpatialGrid.translate(id, d)
+
+Moves a shape by `d`; False if there is no such shape.
+
+### SpatialGrid.remove(id)
+
+Takes a shape out and returns it, or None.
+
+### SpatialGrid.get(id)
+
+The shape with that id, or None.
+
+### SpatialGrid.user_data(id)
+
+The shape's number, or None.
+
+### SpatialGrid.set_user_data(id, data)
+
+Changes the shape's number; False if there is no such shape.
+
+### SpatialGrid.ids()
+
+Every id, in order.
+
+### SpatialGrid.clear()
+
+Removes every shape.
+
+### SpatialGrid.cell_size
+
+The cell width.
+
+### SpatialGrid.query_aabb(rect)
+
+The ids of the shapes whose bounding rectangles overlap `rect` (a `Rect` or `(x, y, w, h)`).
+
+### SpatialGrid.query_shape(shape, ignore=0)
+
+The ids of the shapes overlapping `shape`.
+
+### SpatialGrid.query_point(p, ignore=0)
+
+The ids of the shapes holding `p`.
+
+### SpatialGrid.pairs()
+
+Every overlapping pair as `(a, b)`, `a < b`, sorted.
+
+### SpatialGrid.contacts()
+
+Every overlapping pair as `(a, b, Contact)`, the normal from `a` to `b`.
+
+### SpatialGrid.raycast(from_, to, ignore=0)
+
+The first shape the segment meets as `(id, RayHit)` (a tie goes to the smaller id), or None.
+
+### SpatialGrid.cast(shape, motion, ignore=0)
+
+The first shape `shape` meets when moved by `motion`, as `(id, CastHit)`, or None.
+
+### SpatialGrid.move_and_slide(shape, motion, *, up=(0.0, -1.0), max_iterations=4, skin=0.01, floor_max_angle=45.0, ignore=0)
+
+Moves `shape` (a character) by `motion`: it stops `skin` short of what it meets and slides along it, at most
+`max_iterations` sweeps, after first being pushed out of anything it starts in. A hit is floor when its normal is
+within `floor_max_angle` degrees of `up`, ceiling within that of the opposite, and wall otherwise. Returns a
+`SlideResult`. The grid is not changed: move the character's own shape yourself (and pass its id as `ignore`).
+
+### SpatialGrid.close()
+
+Frees the native object now; closing twice is harmless.
+
+### collide.SlideResult
+
+What a slide did: `position` (the moved shape's center), `delta`, `hits` (`SlideHit`s with `id`, `normal` and
+`point`, in order), `on_floor`, `on_wall`, `on_ceiling` and `floor_normal` (or None).
+
+### collide.SlideHit
+
+One thing a slide ran into: `id`, `normal` (facing the moving shape) and `point`.
+
+### SlideResult.clip(velocity)
+
+`velocity` with the parts pushing into what was hit taken out: no falling speed builds up while standing, and a jump
+stops at a ceiling.
+
+### collide.live_handles()
+
+How many native grids are alive (for finding leaks).
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.

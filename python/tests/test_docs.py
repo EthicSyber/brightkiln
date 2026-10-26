@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, gamepad, gpu
+from brightkiln import actions, audio, collide, gamepad, gpu
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -124,7 +124,15 @@ PUBLIC = [
     ("AudioOutput", audio.AudioOutput), ("AudioStream", audio.AudioStream), ("Effect", audio.Effect), ("Filter", audio.Filter), ("Delay", audio.Delay),
     ("Reverb", audio.Reverb), ("Compressor", audio.Compressor), ("Distortion", audio.Distortion), ("Chorus", audio.Chorus),
     ("Gamepads", gamepad.Gamepads), ("VirtualPad", gamepad.VirtualPad), ("Actions", actions.Actions),
+    ("Shape", collide.Shape), ("SpatialGrid", collide.SpatialGrid), ("SlideResult", collide.SlideResult),
 ]
+# The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
+COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
+                  ("Polygon", collide.Polygon)]
+
+
+def own_members(cls):
+    return [n for n, m in vars(cls).items() if not n.startswith("_") and (callable(m) or isinstance(m, (property, classmethod)))]
 AUDIO_FUNCTIONS = [n for n, f in vars(audio).items() if inspect.isfunction(f) and not n.startswith("_")
                    and f.__module__ == audio.__name__]
 
@@ -152,6 +160,10 @@ def test_the_reference_describes_every_public_name():
     missing += [f"actions.{n}" for n in action_functions + ["Actions"] if f"actions.{n}" not in reference]
     missing += [f"actions.{n}" for n in dir(actions) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"actions.{n}" not in reference]
+    missing += [f"{label}.{n}" for label, cls in COLLIDE_SHAPES for n in own_members(cls) if f"{label}.{n}" not in reference]
+    missing += [f"collide.{n}" for n in ("Shape", "Rect", "Circle", "Segment", "Polygon", "Contact", "RayHit", "CastHit",
+                                          "SpatialGrid", "SlideResult", "SlideHit", "MAX_POLYGON_POINTS", "live_handles")
+                if f"collide.{n}" not in reference]
     for name in dir(bk):
         constant = name.isupper() and name != "POINTER" and not name.startswith(("_", "K_"))
         named_key = name.startswith("K_") and len(name) > 3
@@ -168,4 +180,6 @@ def test_the_reference_describes_every_public_name():
 
 def test_every_public_api_member_has_a_docstring():
     undocumented = [f"{label}.{n}" for label, obj in PUBLIC for n in public_members(obj) if not inspect.getdoc(getattr(obj, n))]
+    undocumented += [f"{label}.{n}" for label, cls in COLLIDE_SHAPES for n in own_members(cls)
+                     if not inspect.getdoc(getattr(cls, n))]
     assert not undocumented, f"missing docstrings: {undocumented}"

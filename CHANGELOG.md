@@ -27,6 +27,23 @@
   `on_ceiling` (by a configurable up direction and a 45 degree floor slope by default) and `clip` for velocities.
   Property-tested: casts against a finely sampled time of first overlap, every grid query, pair, raycast and cast
   against testing every shape, and slides never ending inside anything.
+- **2D collision**, piece 3: from C and Python. C (`bk_collide_*`): shapes are plain `BkCollideShape` values (kind
+  `BK_COLLIDE_RECT`/`CIRCLE`/`POLYGON`/`SEGMENT`, up to 8 `BkVec2` points, a radius), built with `bk_collide_rect`,
+  `_circle`, `_segment`, `_polygon`, `_rotated_rect` and `_regular` and checked on every call (`bk_collide_check`);
+  `bk_collide_contact`, `_overlaps`, `_raycast`, `_cast`, `_contains_point`, `_aabb`, `_translate` and `_center`. A
+  `BkCollideGrid` handle follows the gamepad and actions handle rules (never reused; stale handles are
+  `BK_ERR_HANDLE`); shape ids are `uint32_t` from 1 (0 is never an id), and an id the grid does not hold answers 0
+  rather than an error. Lists (`_ids`, `_query_aabb`, `_query_shape`, `_query_point`, `_pairs`, `_contacts`, slide
+  hits) come back as `(array, cap, *count)`, sorted by id. Queries, casts and `bk_collide_grid_move_and_slide` take
+  `ignore`, one id to pass through. `bk_collide_slide_defaults` and `bk_collide_clip`. Python (`brightkiln.collide`):
+  immutable `Rect`, `Circle`, `Segment` and `Polygon` shapes (with `Polygon.rotated_rect` and `regular`), `Contact`,
+  `RayHit`, `CastHit`, `SpatialGrid` and `SlideResult` with `clip`; points are `(x, y)` tuples and bad input raises
+  `ValueError`. Tested from C (`tests/c/collide_smoke.c`) and with pytest, Hypothesis checking every grid query,
+  pair, contact and raycast against testing each shape, and slides never ending inside anything.
+  Fixes found by those tests: the grid now files and picks candidates by bounding boxes padded by a hair (relative
+  1e-5), so shapes the exact tests round to touching just outside their boxes (a few ulps apart, or a gap whose
+  square underflows) are found as testing every shape finds them; and a shape with edges so short their squared
+  length underflows (a rect a subnormal high) keeps normals for them, where before it could overlap things far away.
 - A [roadmap](ROADMAP.md) for the versions after this one, linked from the README.
 
 ## 0.24.0

@@ -869,6 +869,31 @@
 #define BK_ACTION_INPUT_FOCUS_LOST 7
 
 /**
+ * A rectangle: `points[0]` and `points[1]` are opposite corners (`count` 2).
+ */
+#define BK_COLLIDE_RECT 0
+
+/**
+ * A circle: `points[0]` is the center and `radius` (not negative) the radius (`count` 1).
+ */
+#define BK_COLLIDE_CIRCLE 1
+
+/**
+ * A strictly convex polygon of `count` points (3 to `BK_COLLIDE_MAX_POLYGON_POINTS`), going either way round.
+ */
+#define BK_COLLIDE_POLYGON 2
+
+/**
+ * A segment from `points[0]` to `points[1]` (`count` 2), with no thickness.
+ */
+#define BK_COLLIDE_SEGMENT 3
+
+/**
+ * The most points a polygon can have.
+ */
+#define BK_COLLIDE_MAX_POLYGON_POINTS 8
+
+/**
  * The longest pad name `BkGamepadInfo` holds, in bytes (longer names are cut at a character boundary).
  */
 #define BK_GAMEPAD_NAME_MAX 128
@@ -1188,6 +1213,11 @@ typedef struct BkAudioOutput BkAudioOutput;
  */
 typedef struct BkAudioStream BkAudioStream;
 #endif
+
+/**
+ * A spatial grid of shapes.
+ */
+typedef struct BkCollideGrid BkCollideGrid;
 
 /**
  * A set of gamepads: the system's (where the platform has a backend) and the program's virtual pads.
@@ -1544,6 +1574,190 @@ typedef struct {
   int32_t control;
   float value;
 } BkGamepadEvent;
+
+/**
+ * A point or a vector, in screen coordinates (y down).
+ */
+typedef struct {
+  float x;
+  float y;
+} BkVec2;
+
+/**
+ * A shape to test for collision (see `BK_COLLIDE_*` for what each kind uses; the rest is ignored).
+ */
+typedef struct {
+  /**
+   * A `BK_COLLIDE_*`.
+   */
+  uint32_t kind;
+  /**
+   * How many of `points` the shape uses.
+   */
+  uint32_t count;
+  /**
+   * A circle's radius; 0 for the other kinds.
+   */
+  float radius;
+  BkVec2 points[8];
+} BkCollideShape;
+
+/**
+ * How two overlapping shapes meet (`bk_collide_contact`).
+ */
+typedef struct {
+  /**
+   * Unit vector from the first shape toward the second.
+   */
+  BkVec2 normal;
+  /**
+   * How far the shapes overlap along `normal` (0 when they only touch).
+   */
+  float depth;
+  /**
+   * 1 or 2.
+   */
+  uint32_t point_count;
+  /**
+   * Contact points; the ones past `point_count` are zero.
+   */
+  BkVec2 points[2];
+} BkCollideContact;
+
+/**
+ * Where a cast segment first meets a shape (`bk_collide_raycast`).
+ */
+typedef struct {
+  /**
+   * How far along the cast, 0 (its start) to 1 (its end).
+   */
+  float t;
+  /**
+   * The point hit.
+   */
+  BkVec2 point;
+  /**
+   * Unit surface normal there, facing back toward the cast; zero when `inside`.
+   */
+  BkVec2 normal;
+  /**
+   * 1 if the cast started inside the shape (then `t` is 0 and `point` the start).
+   */
+  uint32_t inside;
+} BkCollideRayHit;
+
+/**
+ * Where a moving shape first meets another (`bk_collide_cast`).
+ */
+typedef struct {
+  /**
+   * How far along the motion, 0 to 1.
+   */
+  float t;
+  /**
+   * The contact point on the other shape's surface.
+   */
+  BkVec2 point;
+  /**
+   * Unit normal of the other shape's surface there, facing the moving shape.
+   */
+  BkVec2 normal;
+  /**
+   * 1 if the shapes already overlapped and the motion goes further in (then `t` is 0 and `normal` the way out).
+   */
+  uint32_t start_overlap;
+} BkCollideCastHit;
+
+/**
+ * Two overlapping shapes of a grid, `a < b` (`bk_collide_grid_pairs`).
+ */
+typedef struct {
+  uint32_t a;
+  uint32_t b;
+} BkCollidePair;
+
+/**
+ * Two overlapping shapes of a grid, `a < b`, and how they meet, normal from `a` to `b` (`bk_collide_grid_contacts`).
+ */
+typedef struct {
+  uint32_t a;
+  uint32_t b;
+  BkCollideContact contact;
+} BkCollidePairContact;
+
+/**
+ * Settings for `bk_collide_grid_move_and_slide`; `bk_collide_slide_defaults` fills in the defaults.
+ */
+typedef struct {
+  /**
+   * Which way is up, for telling floors from walls and ceilings. Default (0, -1); zero or not finite counts as that.
+   */
+  BkVec2 up;
+  /**
+   * The most sweeps in one move. Default 4; 0 counts as 1.
+   */
+  uint32_t max_iterations;
+  /**
+   * How far the shape stops short of what it hits. Default 0.01; finite and not negative.
+   */
+  float skin;
+  /**
+   * The steepest slope, in degrees from flat, that counts as floor. Default 45; finite.
+   */
+  float floor_max_angle;
+} BkSlideOptions;
+
+/**
+ * What `bk_collide_grid_move_and_slide` did (the hits are returned beside it).
+ */
+typedef struct {
+  /**
+   * The moved shape's center: where it started plus `delta`.
+   */
+  BkVec2 position;
+  /**
+   * How far the shape moved in all.
+   */
+  BkVec2 delta;
+  /**
+   * 1 if it hit something flat enough to stand on.
+   */
+  uint32_t on_floor;
+  /**
+   * 1 if it hit something too steep for floor or ceiling.
+   */
+  uint32_t on_wall;
+  /**
+   * 1 if it hit something above it.
+   */
+  uint32_t on_ceiling;
+  /**
+   * 1 if `floor_normal` is set.
+   */
+  uint32_t has_floor_normal;
+  /**
+   * The normal of the floor hit that faces most nearly up (zero if none).
+   */
+  BkVec2 floor_normal;
+} BkSlideResult;
+
+/**
+ * One thing a slide ran into.
+ */
+typedef struct {
+  /**
+   * The shape's id.
+   */
+  uint32_t id;
+  /**
+   * Unit surface normal there, facing the moving shape.
+   */
+  BkVec2 normal;
+  /**
+   * The contact point.
+   */
+  BkVec2 point;
+} BkSlideHit;
 
 /**
  * What is known about a pad. `name` is UTF-8 and zero-terminated.
@@ -3068,6 +3282,292 @@ int32_t bk_actions_label(const char *binding,
  * How many actions handles are live (for finding leaks).
  */
 size_t bk_actions_live_handles(void);
+
+/**
+ * Fills `*out` with the rectangle at `(x, y)` (top left) of size `w` by `h` (a negative size goes the other way).
+ */
+int32_t bk_collide_rect(float x,
+                        float y,
+                        float w,
+                        float h,
+                        BkCollideShape *out);
+
+/**
+ * Fills `*out` with a circle; the radius must be finite and not negative.
+ */
+int32_t bk_collide_circle(BkVec2 center, float radius, BkCollideShape *out);
+
+/**
+ * Fills `*out` with the segment from `a` to `b`.
+ */
+int32_t bk_collide_segment(BkVec2 a, BkVec2 b, BkCollideShape *out);
+
+/**
+ * Fills `*out` with the polygon through `n` points (3 to `BK_COLLIDE_MAX_POLYGON_POINTS`, strictly convex, either
+ * way round; kept clockwise on screen).
+ */
+int32_t bk_collide_polygon(const BkVec2 *points,
+                           size_t n,
+                           BkCollideShape *out);
+
+/**
+ * Fills `*out` with a `size.x` by `size.y` rectangle around `center`, turned `degrees` clockwise on screen, as a
+ * polygon.
+ */
+int32_t bk_collide_rotated_rect(BkVec2 center,
+                                BkVec2 size,
+                                float degrees,
+                                BkCollideShape *out);
+
+/**
+ * Fills `*out` with a regular polygon of `sides` corners (3 to 8) on a circle of `radius` around `center`, the first
+ * corner straight up turned `degrees` clockwise on screen.
+ */
+int32_t bk_collide_regular(BkVec2 center,
+                           float radius,
+                           uint32_t sides,
+                           float degrees,
+                           BkCollideShape *out);
+
+/**
+ * Checks a shape: 0 if it is valid, else `BK_ERR_INVALID` with the reason.
+ */
+int32_t bk_collide_check(const BkCollideShape *shape);
+
+/**
+ * Writes `shape` moved by `d` to `*out` (which may be `shape` itself).
+ */
+int32_t bk_collide_translate(const BkCollideShape *shape, BkVec2 d, BkCollideShape *out);
+
+/**
+ * Writes the smallest axis-aligned rectangle holding `shape` to `*out` (which may be `shape` itself).
+ */
+int32_t bk_collide_aabb(const BkCollideShape *shape,
+                        BkCollideShape *out);
+
+/**
+ * Writes the shape's center to `*center`: a rect's or circle's center, a segment's midpoint, a polygon's centroid.
+ */
+int32_t bk_collide_center(const BkCollideShape *shape,
+                          BkVec2 *center);
+
+/**
+ * 1 if `p` is inside or on the edge of `shape`, else 0.
+ */
+int32_t bk_collide_contains_point(const BkCollideShape *shape, BkVec2 p);
+
+/**
+ * 1 if `a` and `b` overlap (touching counts), with how to `*contact` (may be null; the normal points from `a` to
+ * `b`), else 0.
+ */
+int32_t bk_collide_contact(const BkCollideShape *a,
+                           const BkCollideShape *b,
+                           BkCollideContact *contact);
+
+/**
+ * 1 if `a` and `b` overlap (touching counts), else 0: the same answer as `bk_collide_contact`.
+ */
+int32_t bk_collide_overlaps(const BkCollideShape *a, const BkCollideShape *b);
+
+/**
+ * 1 if the segment from `from` to `to` meets `shape`, with the first hit to `*hit` (may be null), else 0.
+ */
+int32_t bk_collide_raycast(const BkCollideShape *shape,
+                           BkVec2 from,
+                           BkVec2 to,
+                           BkCollideRayHit *hit);
+
+/**
+ * 1 if `shape` moved by `motion` meets `other` (which stays put), with the first contact to `*hit` (may be null),
+ * else 0. Shapes already overlapping hit at once only when the motion goes deeper; a zero motion never hits.
+ */
+int32_t bk_collide_cast(const BkCollideShape *shape,
+                        BkVec2 motion,
+                        const BkCollideShape *other,
+                        BkCollideCastHit *hit);
+
+/**
+ * Makes an empty grid of square cells `cell_size` wide (finite, above 0; about the size of a typical shape works
+ * well). Free with `bk_collide_grid_free`.
+ */
+int32_t bk_collide_grid_new(float cell_size,
+                            BkCollideGrid **out_grid);
+
+/**
+ * Frees the handle.
+ */
+int32_t bk_collide_grid_free(BkCollideGrid *g);
+
+/**
+ * Adds a shape with a number of yours (`user_data`), and writes its new id to `*id` (may be null).
+ */
+int32_t bk_collide_grid_insert(BkCollideGrid *g,
+                               const BkCollideShape *shape,
+                               uint64_t user_data,
+                               uint32_t *id);
+
+/**
+ * Replaces the shape with id `id`: 1, or 0 if there is no such shape.
+ */
+int32_t bk_collide_grid_set_shape(BkCollideGrid *g, uint32_t id, const BkCollideShape *shape);
+
+/**
+ * Moves the shape with id `id` by `d`: 1, or 0 if there is no such shape or the moved shape would not be finite.
+ */
+int32_t bk_collide_grid_translate(BkCollideGrid *g,
+                                  uint32_t id,
+                                  BkVec2 d);
+
+/**
+ * Takes the shape with id `id` out of the grid, writing it to `*shape` (may be null): 1, or 0 if there is no such
+ * shape. Its id is never handed out again.
+ */
+int32_t bk_collide_grid_remove(BkCollideGrid *g,
+                               uint32_t id,
+                               BkCollideShape *shape);
+
+/**
+ * Writes the shape with id `id` to `*shape` (may be null, to ask whether there is one): 1, or 0 if there is no such
+ * shape.
+ */
+int32_t bk_collide_grid_get(const BkCollideGrid *g,
+                            uint32_t id,
+                            BkCollideShape *shape);
+
+/**
+ * Writes the number given with the shape to `*user_data`: 1, or 0 if there is no such shape.
+ */
+int32_t bk_collide_grid_user_data(const BkCollideGrid *g, uint32_t id, uint64_t *user_data);
+
+/**
+ * Changes the number given with the shape: 1, or 0 if there is no such shape.
+ */
+int32_t bk_collide_grid_set_user_data(BkCollideGrid *g, uint32_t id, uint64_t user_data);
+
+/**
+ * Writes how many shapes the grid holds to `*len`.
+ */
+int32_t bk_collide_grid_len(const BkCollideGrid *g, size_t *len);
+
+/**
+ * Removes every shape (ids keep counting up).
+ */
+int32_t bk_collide_grid_clear(BkCollideGrid *g);
+
+/**
+ * Writes the cell size to `*cell_size`.
+ */
+int32_t bk_collide_grid_cell_size(const BkCollideGrid *g, float *cell_size);
+
+/**
+ * The ids of every shape, in order (a list: see the module notes).
+ */
+int32_t bk_collide_grid_ids(const BkCollideGrid *g, uint32_t *ids, size_t cap, size_t *count);
+
+/**
+ * The ids of the shapes whose bounding rectangles overlap the rectangle at `(x, y)` of size `w` by `h` (a list).
+ */
+int32_t bk_collide_grid_query_aabb(const BkCollideGrid *g,
+                                   float x,
+                                   float y,
+                                   float w,
+                                   float h,
+                                   uint32_t *ids,
+                                   size_t cap,
+                                   size_t *count);
+
+/**
+ * The ids of the shapes that overlap `shape` (touching counts), except `ignore` (a list).
+ */
+int32_t bk_collide_grid_query_shape(const BkCollideGrid *g,
+                                    const BkCollideShape *shape,
+                                    uint32_t ignore,
+                                    uint32_t *ids,
+                                    size_t cap,
+                                    size_t *count);
+
+/**
+ * The ids of the shapes holding the point `p` (edges count), except `ignore` (a list).
+ */
+int32_t bk_collide_grid_query_point(const BkCollideGrid *g,
+                                    BkVec2 p,
+                                    uint32_t ignore,
+                                    uint32_t *ids,
+                                    size_t cap,
+                                    size_t *count);
+
+/**
+ * Every pair of overlapping shapes, `a < b`, sorted by `a` then `b` (a list).
+ */
+int32_t bk_collide_grid_pairs(const BkCollideGrid *g,
+                              BkCollidePair *pairs,
+                              size_t cap,
+                              size_t *count);
+
+/**
+ * Every pair of overlapping shapes with how they meet, in the order of `bk_collide_grid_pairs` (a list).
+ */
+int32_t bk_collide_grid_contacts(const BkCollideGrid *g,
+                                 BkCollidePairContact *contacts,
+                                 size_t cap,
+                                 size_t *count);
+
+/**
+ * 1 if the segment from `from` to `to` meets a shape other than `ignore`, with the first one's id to `*id` and the
+ * hit to `*hit` (both may be null; a tie goes to the smaller id), else 0.
+ */
+int32_t bk_collide_grid_raycast(const BkCollideGrid *g,
+                                BkVec2 from,
+                                BkVec2 to,
+                                uint32_t ignore,
+                                uint32_t *id,
+                                BkCollideRayHit *hit);
+
+/**
+ * 1 if `shape` moved by `motion` meets a shape of the grid other than `ignore`, with the first one's id to `*id` and
+ * the contact to `*hit` (both may be null), else 0.
+ */
+int32_t bk_collide_grid_cast(const BkCollideGrid *g,
+                             const BkCollideShape *shape,
+                             BkVec2 motion,
+                             uint32_t ignore,
+                             uint32_t *id,
+                             BkCollideCastHit *hit);
+
+/**
+ * Fills `*options` with the defaults: up (0, -1), 4 iterations, a skin of 0.01, floors up to 45 degrees.
+ */
+int32_t bk_collide_slide_defaults(BkSlideOptions *options);
+
+/**
+ * Moves `shape` (a character) by `motion` through the grid, stopping a skin short of what it meets and sliding along
+ * it, after first pushing it out of anything it starts in; shape `ignore` is passed through. `options` may be null
+ * for the defaults. Writes what happened to `*result` and the hits, in order, as a list to `(hits, cap, *count)`.
+ * The grid is not changed: move the character's own shape yourself.
+ */
+int32_t bk_collide_grid_move_and_slide(const BkCollideGrid *g,
+                                       const BkCollideShape *shape,
+                                       BkVec2 motion,
+                                       const BkSlideOptions *options,
+                                       uint32_t ignore,
+                                       BkSlideResult *result,
+                                       BkSlideHit *hits,
+                                       size_t cap,
+                                       size_t *count);
+
+/**
+ * Writes `velocity` with the parts pushing into the `count` slide hits taken out to `*out`: keeps a falling speed
+ * from building up while standing, and stops a jump at a ceiling.
+ */
+int32_t bk_collide_clip(const BkSlideHit *hits,
+                        size_t count,
+                        BkVec2 velocity,
+                        BkVec2 *out_velocity);
+
+/**
+ * How many grid handles are live (for finding leaks).
+ */
+size_t bk_collide_grid_live_handles(void);
 
 /**
  * Gamepads from the operating system (IOKit on macOS, evdev on Linux, XInput on Windows) plus any virtual pads you add.

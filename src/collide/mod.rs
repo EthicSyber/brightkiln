@@ -79,13 +79,20 @@ impl Vec2 {
     }
 
     /// The unit vector in the same direction, or `None` for a zero or non-finite vector.
+    ///
+    /// A vector so short (or long) that its squared length leaves the normal `f32` range is scaled by its largest
+    /// component first, so a very thin shape still has normals for its short edges.
     pub fn normalized(self) -> Option<Vec2> {
-        let len = self.length();
-        if len > 0.0 && len.is_finite() {
-            Some(self / len)
-        } else {
-            None
+        let sq = self.length_squared();
+        if sq >= f32::MIN_POSITIVE && sq.is_finite() {
+            return Some(self / sq.sqrt());
         }
+        let m = self.x.abs().max(self.y.abs());
+        if !(m > 0.0 && m.is_finite()) {
+            return None;
+        }
+        let s = self / m;
+        Some(s / s.length())
     }
 
     /// The vector turned a quarter turn clockwise on screen: (x, y) becomes (-y, x).
