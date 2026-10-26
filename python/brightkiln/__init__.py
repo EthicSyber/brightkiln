@@ -353,6 +353,14 @@ class Surface:
         x, y, o = _blit_args(src.get_size(), dest, area, scale, angle, flip, pivot, alpha)
         _check(_L.bk_surface_blit_ex(self._handle, src._handle, x, y, ctypes.byref(o)))
 
+    def draw_tiles(self, layer, tileset, camera):
+        """Draw the cells of `layer` (a `tiles.TileLayer`) that `camera` (a `camera.Camera`) can see, from `tileset`
+        (a `tiles.TileSet` made from a Surface), inside the camera's viewport and this surface's clip. Each frame is
+        stretched to fill its cell, with no seams; a hidden layer draws nothing."""
+        from . import tiles
+
+        tiles._draw(self, layer, tileset, camera)
+
     def set_clip(self, rect=None):
         """Limit all drawing on this surface (fill, draw.*, blits, text) to `rect` (x, y, width, height), cut to the surface; `None` removes the limit. Reading pixels is not limited."""
         if rect is None:
@@ -1239,3 +1247,6 @@ __all__ = [
     "BUTTON_LEFT", "BUTTON_MIDDLE", "BUTTON_RIGHT", "BUTTON_BACK", "BUTTON_FORWARD",
     "GRAB_NONE", "GRAB_CONFINED", "GRAB_LOCKED", "WHEEL_PIXELS_PER_LINE", "KEY_NAMES",
 ]
+from . import collide  # noqa: E402
+from . import camera  # noqa: E402
+from . import tiles  # noqa: E402

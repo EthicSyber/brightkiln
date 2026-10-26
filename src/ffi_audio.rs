@@ -32,8 +32,8 @@ use crate::audio::synth::{self, Adsr, NoiseKind, SweepCurve, Waveform};
 use crate::audio::wav::{self, WavFormat};
 use crate::audio::AudioBuffer;
 use crate::{
-    copy_out, next_handle, set_last_error, text_arg, BK_ERR_DECODE, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL,
-    BK_ERR_PANIC, BK_OK,
+    copy_out, next_handle, set_last_error, text_arg, BK_ERR_DECODE, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_IO,
+    BK_ERR_NULL, BK_ERR_PANIC, BK_OK,
 };
 use std::collections::{HashMap, VecDeque};
 use std::os::raw::c_char;
@@ -43,8 +43,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The sound device could not be opened or failed; `bk_last_error_message` says why.
 pub const BK_ERR_DEVICE: i32 = -8;
-/// A file could not be read or written.
-pub const BK_ERR_IO: i32 = -9;
 
 /// WAV sample formats for `bk_audio_encode_wav` and `bk_audio_save_wav`.
 pub const BK_WAV_PCM16: i32 = 0;

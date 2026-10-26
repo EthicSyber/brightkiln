@@ -281,6 +281,14 @@ class Canvas:
         x, y, o = _blit_args(image.get_size(), dest, area, scale, angle, flip, pivot, alpha)
         _check(_L.bk_gpu_canvas_blit_ex(self._handle, image._handle, x, y, ctypes.byref(o)))
 
+    def draw_tiles(self, layer, tileset, camera):
+        """Draw the cells of `layer` (a `tiles.TileLayer`) that `camera` (a `camera.Camera`) can see, from `tileset`
+        (a `tiles.TileSet` made from a gpu.Image of this canvas's context; BrightkilnError otherwise), inside the
+        camera's viewport and this canvas's clip: the same pixels as `Surface.draw_tiles`, in one batch per layer."""
+        from . import tiles
+
+        tiles._draw(self, layer, tileset, camera)
+
     def set_clip(self, rect=None):
         """Limit all drawing on this canvas (clear, draw.*, blits, text) to `rect` (x, y, width, height), cut to the canvas; `None` removes the limit. Reading back is not limited."""
         if rect is None:

@@ -6,6 +6,7 @@
 //! straight-alpha "over" formula as the software renderer, and the output matches it pixel for pixel.
 #![forbid(unsafe_code)]
 
+use crate::anim::SpriteSheet;
 use crate::camera::Camera2D;
 use crate::sprite::{BlitOptions, Plan};
 use crate::surface::{
@@ -612,12 +613,22 @@ impl Canvas {
     /// # Panics
     /// If the tile set's image was created on a different [`GpuContext`] than this canvas.
     pub fn draw_tiles(&mut self, layer: &TileLayer, tiles: &TileSet<GpuImage>, camera: &Camera2D) {
-        let img = &tiles.image;
+        self.draw_tiles_from(layer, &tiles.image, &tiles.sheet, camera);
+    }
+
+    /// [`draw_tiles`](Self::draw_tiles) from a borrowed image and sheet (the C API's tile set).
+    pub(crate) fn draw_tiles_from(
+        &mut self,
+        layer: &TileLayer,
+        img: &GpuImage,
+        sheet: &SpriteSheet,
+        camera: &Camera2D,
+    ) {
         assert!(Arc::ptr_eq(&img.ctx, &self.ctx), "image and canvas belong to different GPU contexts");
         let Some(bind) = &img.bind else { return };
         let start = self.xverts.len() as u32;
         let xverts = &mut self.xverts;
-        layer.for_each_plan(&tiles.sheet, (img.w, img.h), camera, self.clip, |p| push_plan_quad(xverts, &p));
+        layer.for_each_plan(sheet, (img.w, img.h), camera, self.clip, |p| push_plan_quad(xverts, &p));
         let end = self.xverts.len() as u32;
         if end > start {
             self.batches.push(Batch { key: BatchKey::Unique, pipe: Pipe::Ex, bind: Some(bind.clone()), start, end });

@@ -23,6 +23,17 @@
   the GPU each tile is one quad and a layer is one batch. Layers save and load as a small text format (`to_text`,
   `from_text`, `save`, `load`). Property-tested: text round trips, and a full layer covering exactly its rectangle,
   every pixel once, at random zooms, offsets and turns.
+- Piece 3: the camera and tile layers from C and Python. C: `BkCamera` handles (`bk_camera_*`: every setting, the
+  conversions, `place` into `BkBlitOptions`, follow, shake, update) and `BkTileLayer` handles (`bk_tilelayer_*`:
+  settings, cells, the whole grid out and in as an array, geometry, text to and from a buffer, `load` with the bad
+  line, `save`), `bk_tile_id` / `bk_tile_frame`, new `BkRect` and `BkAabb` value types, and live-handle counts. A tile
+  set is not a handle: `bk_surface_draw_tiles` and `bk_gpu_canvas_draw_tiles` borrow your image and take a
+  `BkSpriteSheet`. `BK_ERR_IO` is now defined without the audio feature (tile files use it). Python:
+  `brightkiln.camera.Camera` (properties and methods mirroring Rust; world rectangles as `collide.Rect`; `place`
+  returns `(dest, options)` for `blit(image, dest, **options)`) and `brightkiln.tiles` (`TileLayer`, `TileSet`,
+  `FLIP_X`/`FLIP_Y`/`DIAG`/`FRAME_MASK`/`MAX_CELLS`, `tile_id`, `tile_frame`, `TileParseError` with `.line`), with
+  `Surface.draw_tiles` and `Canvas.draw_tiles`. C smoke tests (`camera_smoke.c`, `tiles_smoke.c`) and Python tests,
+  including software and GPU tile drawing agreeing (exact where opaque, within 2 where faded).
 - Fix (0.25 physics): a fast dynamic body could sink deep into a static body, or into the seam between two (a
   floor and a wall), and be pushed along it out of the room; found by the physics property test. A dynamic body that
   moves more than a quarter of its smaller side in a step is now swept against the static bodies it is not already

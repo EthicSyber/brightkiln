@@ -572,9 +572,20 @@ impl Surface {
     /// Draw the cells of `layer` that `camera` can see, from `tiles`, inside the camera's viewport and this
     /// surface's clip. See the [`tiles` module](crate::tiles).
     pub fn draw_tiles(&mut self, layer: &TileLayer, tiles: &TileSet<Surface>, camera: &Camera2D) {
-        let image = (tiles.image.width(), tiles.image.height());
+        self.draw_tiles_from(layer, &tiles.image, &tiles.sheet, camera);
+    }
+
+    /// [`draw_tiles`](Self::draw_tiles) from a borrowed image and sheet (the C API's tile set).
+    pub(crate) fn draw_tiles_from(
+        &mut self,
+        layer: &TileLayer,
+        image: &Surface,
+        sheet: &SpriteSheet,
+        camera: &Camera2D,
+    ) {
+        let size = (image.width(), image.height());
         let clip = self.clip_i64();
-        layer.for_each_plan(&tiles.sheet, image, camera, clip, |p| self.draw_plan(&tiles.image, &p));
+        layer.for_each_plan(sheet, size, camera, clip, |p| self.draw_plan(image, &p));
     }
 }
 

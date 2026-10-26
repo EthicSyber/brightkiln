@@ -33,6 +33,10 @@ mod ffi_collide;
 pub use ffi_collide::*;
 mod ffi_world;
 pub use ffi_world::*;
+mod ffi_camera;
+pub use ffi_camera::*;
+mod ffi_tiles;
+pub use ffi_tiles::*;
 mod ffi_gamepad;
 pub use ffi_gamepad::*;
 mod ffi_sprite;
@@ -85,6 +89,8 @@ pub const BK_ERR_DECODE: i32 = -5;
 pub const BK_ERR_GPU: i32 = -6;
 /// The handle is not a live handle of the kind the function takes: it was freed, was never made, or is another kind.
 pub const BK_ERR_HANDLE: i32 = -7;
+/// A file could not be read or written.
+pub const BK_ERR_IO: i32 = -9;
 /// The device cannot do that (for example, a gamepad that cannot rumble).
 pub const BK_ERR_UNSUPPORTED: i32 = -10;
 

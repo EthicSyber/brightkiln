@@ -32,6 +32,11 @@
 #define BK_ERR_HANDLE -7
 
 /**
+ * A file could not be read or written.
+ */
+#define BK_ERR_IO -9
+
+/**
  * The device cannot do that (for example, a gamepad that cannot rumble).
  */
 #define BK_ERR_UNSUPPORTED -10
@@ -592,13 +597,6 @@
  * The sound device could not be opened or failed; `bk_last_error_message` says why.
  */
 #define BK_ERR_DEVICE -8
-#endif
-
-#if defined(BK_AUDIO)
-/**
- * A file could not be read or written.
- */
-#define BK_ERR_IO -9
 #endif
 
 #if defined(BK_AUDIO)
@@ -1265,6 +1263,11 @@ typedef struct BkAudioStream BkAudioStream;
 #endif
 
 /**
+ * A 2D camera.
+ */
+typedef struct BkCamera BkCamera;
+
+/**
  * A spatial grid of shapes.
  */
 typedef struct BkCollideGrid BkCollideGrid;
@@ -1293,6 +1296,11 @@ typedef struct BkPhysicsWorld BkPhysicsWorld;
  */
 typedef struct BkSoundboard BkSoundboard;
 #endif
+
+/**
+ * A grid of tile ids.
+ */
+typedef struct BkTileLayer BkTileLayer;
 
 #if defined(BK_AUDIO)
 /**
@@ -1922,35 +1930,22 @@ typedef struct {
 } BkContactEvent;
 
 /**
- * What is known about a pad. `name` is UTF-8 and zero-terminated.
+ * A rectangle of whole pixels: top-left corner (`x`, `y`), width `w` and height `h`.
  */
 typedef struct {
-  uint32_t id;
-  /**
-   * The lowest number (from 0) not taken by another connected pad: "player 1" is slot 0.
-   */
-  uint32_t slot;
-  uint8_t name[129];
-  /**
-   * USB vendor and product ids (0 if unknown).
-   */
-  uint16_t vendor;
-  uint16_t product;
-  /**
-   * `BK_PAD_KIND_*`.
-   */
-  uint32_t kind;
-  /**
-   * 1 if the library knows this device; 0 if its mapping is a guess.
-   */
-  int32_t known;
-  /**
-   * How many raw buttons, axes and hats the device has (see `bk_gamepads_raw_*`).
-   */
-  uint32_t raw_buttons;
-  uint32_t raw_axes;
-  uint32_t raw_hats;
-} BkGamepadInfo;
+  int32_t x;
+  int32_t y;
+  int32_t w;
+  int32_t h;
+} BkRect;
+
+/**
+ * A world rectangle from its smallest corner `min` to its largest corner `max`.
+ */
+typedef struct {
+  BkVec2 min;
+  BkVec2 max;
+} BkAabb;
 
 /**
  * How `bk_surface_blit_ex` and `bk_gpu_canvas_blit_ex` draw an image. Start from `bk_blit_options_init`
@@ -2002,6 +1997,37 @@ typedef struct {
   uint32_t columns;
   uint32_t rows;
 } BkSpriteSheet;
+
+/**
+ * What is known about a pad. `name` is UTF-8 and zero-terminated.
+ */
+typedef struct {
+  uint32_t id;
+  /**
+   * The lowest number (from 0) not taken by another connected pad: "player 1" is slot 0.
+   */
+  uint32_t slot;
+  uint8_t name[129];
+  /**
+   * USB vendor and product ids (0 if unknown).
+   */
+  uint16_t vendor;
+  uint16_t product;
+  /**
+   * `BK_PAD_KIND_*`.
+   */
+  uint32_t kind;
+  /**
+   * 1 if the library knows this device; 0 if its mapping is a guess.
+   */
+  int32_t known;
+  /**
+   * How many raw buttons, axes and hats the device has (see `bk_gamepads_raw_*`).
+   */
+  uint32_t raw_buttons;
+  uint32_t raw_axes;
+  uint32_t raw_hats;
+} BkGamepadInfo;
 
 #if defined(BK_WINDOW)
 /**
@@ -4078,6 +4104,427 @@ int32_t bk_physics_world_move_and_slide(const BkPhysicsWorld *w,
  * How many world handles are live (for finding leaks).
  */
 size_t bk_physics_world_live_handles(void);
+
+/**
+ * Makes a camera showing `viewport` (a screen rectangle, also its clip) with its centre on the viewport's middle
+ * (world point (w/2, h/2), so world and screen agree before anything moves), zoom 1, no bounds, pixel snap on.
+ * Free with `bk_camera_free`.
+ */
+int32_t bk_camera_new(BkRect viewport,
+                      BkCamera **out_camera);
+
+/**
+ * Frees the handle.
+ */
+int32_t bk_camera_free(BkCamera *cam);
+
+/**
+ * Writes the screen rectangle the camera draws into (and clips to) to `*viewport`.
+ */
+int32_t bk_camera_viewport(const BkCamera *cam, BkRect *viewport);
+
+/**
+ * Changes the viewport (width and height above 0); the centre stays on its world point.
+ */
+int32_t bk_camera_set_viewport(BkCamera *cam, BkRect viewport);
+
+/**
+ * Writes the world point shown at the viewport's middle (before shake) to `*center`.
+ */
+int32_t bk_camera_center(const BkCamera *cam, BkVec2 *center);
+
+/**
+ * Moves the camera so `center` shows at the viewport's middle (kept inside the bounds, if any).
+ */
+int32_t bk_camera_set_center(BkCamera *cam, BkVec2 center);
+
+/**
+ * Moves the camera by `delta` world units (kept inside the bounds, if any).
+ */
+int32_t bk_camera_scroll(BkCamera *cam, BkVec2 delta);
+
+/**
+ * Writes the zoom (screen pixels per world unit) to `*zoom`.
+ */
+int32_t bk_camera_zoom(const BkCamera *cam, float *zoom);
+
+/**
+ * Sets the zoom (finite, above 0), clamped to `BK_MIN_SCALE..BK_MAX_SCALE`; the centre stays put.
+ */
+int32_t bk_camera_set_zoom(BkCamera *cam, float zoom);
+
+/**
+ * Sets the zoom (as `bk_camera_set_zoom`) keeping the world point under screen point `screen` where it is: zoom
+ * toward the mouse.
+ */
+int32_t bk_camera_zoom_about(BkCamera *cam,
+                             BkVec2 screen,
+                             float zoom);
+
+/**
+ * Writes the world rectangle the view is kept inside to `*bounds` (may be null): 1, or 0 if there are none.
+ */
+int32_t bk_camera_bounds(const BkCamera *cam,
+                         BkAabb *bounds);
+
+/**
+ * Keeps the view inside `*bounds` from now on (centred on an axis where the bounds are smaller than the view), or
+ * lets it go anywhere if `bounds` is null.
+ */
+int32_t bk_camera_set_bounds(BkCamera *cam,
+                             const BkAabb *bounds);
+
+/**
+ * 1 if the drawing origin is rounded to whole pixels (the default), else 0.
+ */
+int32_t bk_camera_pixel_snap(const BkCamera *cam);
+
+/**
+ * Turns pixel snapping on (nonzero) or off.
+ */
+int32_t bk_camera_set_pixel_snap(BkCamera *cam, int32_t on);
+
+/**
+ * Writes the screen point world (0, 0) lands on now (shake included, rounded when snapping) to `*origin`.
+ */
+int32_t bk_camera_origin(const BkCamera *cam,
+                         BkVec2 *origin);
+
+/**
+ * Writes the screen point where world point `p` shows to `*screen`.
+ */
+int32_t bk_camera_world_to_screen(const BkCamera *cam, BkVec2 p, BkVec2 *screen);
+
+/**
+ * Writes the world point shown at screen point `s` (for example, under the mouse) to `*world`.
+ */
+int32_t bk_camera_screen_to_world(const BkCamera *cam, BkVec2 s, BkVec2 *world);
+
+/**
+ * Writes the world rectangle the viewport shows now (shake included) to `*area`: draw only what overlaps it.
+ */
+int32_t bk_camera_visible_world(const BkCamera *cam,
+                                BkAabb *area);
+
+/**
+ * Writes the screen rectangle covering world rectangle `a` to `*screen`, each edge rounded to the nearest pixel on
+ * its own, so world rectangles sharing an edge get screen rectangles sharing an edge at any zoom.
+ */
+int32_t bk_camera_world_rect_to_screen(const BkCamera *cam,
+                                       BkAabb a,
+                                       BkRect *screen);
+
+/**
+ * Works out how to draw an image of `image_w` by `image_h` pixels placed at world point `pos` with `*opts` (null for
+ * the defaults): writes the position for `bk_surface_blit_ex` / `bk_gpu_canvas_blit_ex` to `*x`, `*y` and the options
+ * (scale multiplied by the zoom) to `*out_opts`, and returns 1; or returns 0, writing nothing, when none of it can
+ * show in the viewport (or the area misses the image). `out_opts` may be the same pointer as `opts`.
+ */
+int32_t bk_camera_place(const BkCamera *cam,
+                        uint32_t image_w,
+                        uint32_t image_h,
+                        BkVec2 pos,
+                        const BkBlitOptions *opts,
+                        float *x,
+                        float *y,
+                        BkBlitOptions *out_opts);
+
+/**
+ * Writes the point the camera follows to `*target` (may be null): 1, or 0 if it follows nothing.
+ */
+int32_t bk_camera_target(const BkCamera *cam, BkVec2 *target);
+
+/**
+ * Follows `target` from the next `bk_camera_update` on. Call it again whenever the target moves.
+ */
+int32_t bk_camera_follow(BkCamera *cam, BkVec2 target);
+
+/**
+ * Stops following (the camera stays where it is).
+ */
+int32_t bk_camera_unfollow(BkCamera *cam);
+
+/**
+ * Writes the dead zone's size (world units) to `*size`: a rectangle around the centre the target can move in
+ * without the camera moving.
+ */
+int32_t bk_camera_dead_zone(const BkCamera *cam,
+                            BkVec2 *size);
+
+/**
+ * Sets the dead zone's size (finite, not negative). Default (0, 0).
+ */
+int32_t bk_camera_set_dead_zone(BkCamera *cam, BkVec2 size);
+
+/**
+ * Writes the follow speed to `*speed`.
+ */
+int32_t bk_camera_follow_speed(const BkCamera *cam, float *speed);
+
+/**
+ * Sets how fast the camera catches up (finite, not negative): each update moves it `speed * dt` of the way (at most
+ * all of it) toward keeping the target inside the dead zone. 0 (the default) catches up at once.
+ */
+int32_t bk_camera_set_follow_speed(BkCamera *cam,
+                                   float speed);
+
+/**
+ * Starts a shake of `amplitude` pixels (finite, not negative) lasting `duration` seconds (finite, not negative) at
+ * `frequency` wobbles per second (finite, not negative). It fades with the square of the time left; a shake weaker
+ * than the one running now is ignored.
+ */
+int32_t bk_camera_shake(BkCamera *cam,
+                        float amplitude,
+                        float duration,
+                        float frequency);
+
+/**
+ * Stops shaking at once.
+ */
+int32_t bk_camera_stop_shake(BkCamera *cam);
+
+/**
+ * 1 while a shake is running, else 0.
+ */
+int32_t bk_camera_is_shaking(const BkCamera *cam);
+
+/**
+ * Writes the shake's seed to `*seed`: the same seed and the same calls give the same shake.
+ */
+int32_t bk_camera_shake_seed(const BkCamera *cam, uint32_t *seed);
+
+/**
+ * Sets the shake's seed (default 0).
+ */
+int32_t bk_camera_set_shake_seed(BkCamera *cam, uint32_t seed);
+
+/**
+ * Writes the shake's screen offset now, in pixels (not rounded), to `*offset`.
+ */
+int32_t bk_camera_shake_offset(const BkCamera *cam, BkVec2 *offset);
+
+/**
+ * Moves time on by `dt` seconds: follows the target and runs the shake. A negative or non-finite `dt` does nothing.
+ */
+int32_t bk_camera_update(BkCamera *cam,
+                         float dt);
+
+/**
+ * How many camera handles are live (for finding leaks).
+ */
+size_t bk_camera_live_handles(void);
+
+/**
+ * Writes the id that shows frame `frame` (from 0) mirrored left to right if `flip_x` is nonzero, top to bottom if
+ * `flip_y` is, and across its main diagonal (before the flips) if `diag` is, to `*id`: 1, or 0 (writing nothing) if
+ * `frame` is too big for an id (`frame + 1` must fit in `BK_TILE_FRAME_MASK`).
+ */
+int32_t bk_tile_id(uint32_t frame,
+                   int32_t flip_x,
+                   int32_t flip_y,
+                   int32_t diag,
+                   uint32_t *id);
+
+/**
+ * Writes the frame tile id `id` shows to `*frame`: 1, or 0 (writing nothing) for an empty cell (an id whose frame
+ * bits are 0).
+ */
+int32_t bk_tile_frame(uint32_t id,
+                      uint32_t *frame);
+
+/**
+ * Makes an empty layer of `width` by `height` cells (1 to `BK_MAX_TILE_CELLS` cells), each `tile_w` by `tile_h`
+ * world units (finite, above 0), with its top-left corner at the world origin. Free with `bk_tilelayer_free`.
+ */
+int32_t bk_tilelayer_new(uint32_t width,
+                         uint32_t height,
+                         float tile_w,
+                         float tile_h,
+                         BkTileLayer **out_layer);
+
+/**
+ * Frees the handle.
+ */
+int32_t bk_tilelayer_free(BkTileLayer *layer);
+
+/**
+ * Writes the layer's width and height, in cells, to `*width` and `*height` (either may be null).
+ */
+int32_t bk_tilelayer_size(const BkTileLayer *layer, uint32_t *width, uint32_t *height);
+
+/**
+ * Writes the size of one cell, in world units, to `*tile_w` and `*tile_h` (either may be null).
+ */
+int32_t bk_tilelayer_tile_size(const BkTileLayer *layer, float *tile_w, float *tile_h);
+
+/**
+ * Sets the size of one cell (finite, above 0; the whole layer must stay within ±`BK_MAX_COORD`).
+ */
+int32_t bk_tilelayer_set_tile_size(BkTileLayer *layer, float tile_w, float tile_h);
+
+/**
+ * Writes the world position of the layer's top-left corner to `*offset`.
+ */
+int32_t bk_tilelayer_offset(const BkTileLayer *layer, BkVec2 *offset);
+
+/**
+ * Moves the layer's top-left corner to world point `offset` (finite; the layer must stay within ±`BK_MAX_COORD`).
+ */
+int32_t bk_tilelayer_set_offset(BkTileLayer *layer,
+                                BkVec2 offset);
+
+/**
+ * Writes the opacity the layer is drawn with (255 opaque, the default) to `*opacity`.
+ */
+int32_t bk_tilelayer_opacity(const BkTileLayer *layer, uint8_t *opacity);
+
+/**
+ * Sets the opacity the layer is drawn with (0 draws nothing).
+ */
+int32_t bk_tilelayer_set_opacity(BkTileLayer *layer, uint8_t opacity);
+
+/**
+ * 1 if the layer is drawn (the default), else 0.
+ */
+int32_t bk_tilelayer_visible(const BkTileLayer *layer);
+
+/**
+ * Shows (nonzero) or hides the layer.
+ */
+int32_t bk_tilelayer_set_visible(BkTileLayer *layer, int32_t visible);
+
+/**
+ * Writes the tile id at cell (`x`, `y`) to `*id` (may be null): 1, or 0 outside the layer.
+ */
+int32_t bk_tilelayer_get(const BkTileLayer *layer, uint32_t x, uint32_t y, uint32_t *id);
+
+/**
+ * Puts tile id `id` at cell (`x`, `y`) (0 empties it). `BK_ERR_INVALID` outside the layer.
+ */
+int32_t bk_tilelayer_set(BkTileLayer *layer, uint32_t x, uint32_t y, uint32_t id);
+
+/**
+ * Puts tile id `id` in every cell of the `w` by `h` block at (`x`, `y`); the part outside the layer is ignored.
+ */
+int32_t bk_tilelayer_fill_rect(BkTileLayer *layer,
+                               uint32_t x,
+                               uint32_t y,
+                               uint32_t w,
+                               uint32_t h,
+                               uint32_t id);
+
+/**
+ * Empties every cell.
+ */
+int32_t bk_tilelayer_clear(BkTileLayer *layer);
+
+/**
+ * Every cell's id, row by row from the top (`width * height` of them), as a list.
+ */
+int32_t bk_tilelayer_tiles(const BkTileLayer *layer, uint32_t *ids, size_t cap, size_t *count);
+
+/**
+ * Replaces every cell's id with `ids`, row by row from the top. `len` must be `width * height`
+ * (`BK_ERR_INVALID` otherwise, changing nothing).
+ */
+int32_t bk_tilelayer_set_tiles(BkTileLayer *layer, const uint32_t *ids, size_t len);
+
+/**
+ * Writes the world rectangle of cell (`x`, `y`) to `*rect` (may be null): 1, or 0 outside the layer.
+ */
+int32_t bk_tilelayer_cell_rect(const BkTileLayer *layer,
+                               uint32_t x,
+                               uint32_t y,
+                               BkAabb *rect);
+
+/**
+ * Writes the world rectangle the whole layer covers to `*rect`.
+ */
+int32_t bk_tilelayer_world_bounds(const BkTileLayer *layer, BkAabb *rect);
+
+/**
+ * Writes the cell world point `p` lies in to `*x`, `*y` (either may be null): 1, or 0 outside the layer. A point
+ * on an edge belongs to the cell right of or below it.
+ */
+int32_t bk_tilelayer_cell_at(const BkTileLayer *layer,
+                             BkVec2 p,
+                             uint32_t *x,
+                             uint32_t *y);
+
+/**
+ * Writes the block of cells touching world rectangle `r` to `*x0`, `*y0`, `*x1`, `*y1`: columns `x0..x1` and rows
+ * `y0..y1`, half-open and inside the layer (empty when `r` misses it). It may hold one extra cell on each side.
+ */
+int32_t bk_tilelayer_cells_in(const BkTileLayer *layer,
+                              BkAabb r,
+                              uint32_t *x0,
+                              uint32_t *y0,
+                              uint32_t *x1,
+                              uint32_t *y1);
+
+/**
+ * The layer as tile layer text (UTF-8, not zero-terminated): writes at most `cap` bytes to `buf` (may be null when
+ * `cap` is 0) and the full length to `*len`. Call with a null buffer first to learn the length.
+ */
+int32_t bk_tilelayer_to_text(const BkTileLayer *layer,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * Makes a layer from tile layer text (`len` bytes of UTF-8). `BK_ERR_INVALID` if the text is wrong, with the line
+ * (from 1) written to `*line` (may be null) and the problem in the message. Free with `bk_tilelayer_free`.
+ */
+int32_t bk_tilelayer_from_text(const char *text,
+                               size_t len,
+                               uint32_t *line,
+                               BkTileLayer **out_layer);
+
+/**
+ * Reads a layer from the file at `path` (`len` bytes of UTF-8). `BK_ERR_IO` if it cannot be read, or
+ * `BK_ERR_INVALID` as for `bk_tilelayer_from_text`. Free with `bk_tilelayer_free`.
+ */
+int32_t bk_tilelayer_load(const char *path,
+                          size_t len,
+                          uint32_t *line,
+                          BkTileLayer **out_layer);
+
+/**
+ * Writes the layer as tile layer text to the file at `path` (`len` bytes of UTF-8). `BK_ERR_IO` if it cannot be
+ * written.
+ */
+int32_t bk_tilelayer_save(const BkTileLayer *layer,
+                          const char *path,
+                          size_t len);
+
+/**
+ * Draws the cells of `layer` that `camera` can see onto `dst`, each frame cut from `image` by `*sheet` (filled by
+ * `bk_sprite_sheet_init`) and stretched to fill its cell, inside the camera's viewport and `dst`'s clip. A hidden
+ * layer draws nothing. `BK_ERR_INVALID` if `dst` and `image` are the same surface.
+ */
+int32_t bk_surface_draw_tiles(BkSurface *dst,
+                              const BkTileLayer *layer,
+                              const BkSurface *image,
+                              const BkSpriteSheet *sheet,
+                              const BkCamera *camera);
+
+#if defined(BK_GPU)
+/**
+ * Draws the cells of `layer` that `camera` can see onto the canvas, as `bk_surface_draw_tiles` does (the same
+ * pixels), each layer in one batch. The image and the canvas must belong to the same context (`BK_ERR_INVALID`
+ * otherwise).
+ */
+int32_t bk_gpu_canvas_draw_tiles(BkGpuCanvas *canvas,
+                                 const BkTileLayer *layer,
+                                 const BkGpuImage *image,
+                                 const BkSpriteSheet *sheet,
+                                 const BkCamera *camera);
+#endif
+
+/**
+ * How many tile layer handles are live (for finding leaks).
+ */
+size_t bk_tilelayer_live_handles(void);
 
 /**
  * Gamepads from the operating system (IOKit on macOS, evdev on Linux, XInput on Windows) plus any virtual pads you add.

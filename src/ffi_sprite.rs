@@ -76,6 +76,27 @@ pub(crate) unsafe fn blit_options(o: *const CBlitOptions) -> Result<BlitOptions,
     })
 }
 
+/// The C options for `o` (the inverse of `blit_options`).
+pub(crate) fn c_blit_options(o: &BlitOptions) -> CBlitOptions {
+    let a = o.area.unwrap_or(Rect { x: 0, y: 0, w: 0, h: 0 });
+    let flags = if o.area.is_some() { BK_BLIT_AREA } else { 0 }
+        | if o.flip_x { BK_BLIT_FLIP_X } else { 0 }
+        | if o.flip_y { BK_BLIT_FLIP_Y } else { 0 };
+    CBlitOptions {
+        area_x: a.x,
+        area_y: a.y,
+        area_w: a.w,
+        area_h: a.h,
+        pivot_x: o.pivot.0,
+        pivot_y: o.pivot.1,
+        scale_x: o.scale.0,
+        scale_y: o.scale.1,
+        angle: o.angle,
+        flags,
+        alpha: o.alpha,
+    }
+}
+
 /// Fill `*out` with the default options: the whole image, scale 1, no rotation or flip, alpha 255.
 #[no_mangle]
 pub unsafe extern "C" fn bk_blit_options_init(out: *mut CBlitOptions) -> i32 {
