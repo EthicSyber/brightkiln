@@ -45,6 +45,16 @@
   square underflows) are found as testing every shape finds them; and a shape with edges so short their squared
   length underflows (a rect a subnormal high) keeps normals for them, where before it could overlap things far away.
 - A [roadmap](ROADMAP.md) for the versions after this one, linked from the README.
+- **2D collision**, piece 4: docs and a demo. Tutorial section 13 (shapes and contacts, rays, the grid,
+  move-and-slide for a platformer and seen from above, swept casts for fast bullets, pitfalls); a collision section in
+  the C guide with a complete example (a box falling, landing and walking into a wall, a raycast, a sized list); the
+  reference's collide entries filled out with edge cases and examples. `python/collide_demo.py`: a platformer (a 30
+  degree slope to climb, a 60 degree one that stops you, a ceiling, a moving platform to ride) and a top-down room
+  (pillars, angled blocks, a narrow corridor, a moving block), switched with Tab, read through input actions (keys,
+  mouse and pads), with swept-cast bullets, a mouse ray and a debug view of grid cells, outlines, contacts, normals
+  and floor/wall/ceiling flags (F1). Tested in `test_demos.py`: both modes in both loops and both windows, and
+  without a window: landing, walls, slopes, ceilings, riding the platform, bullets, sliding seen from above while
+  never ending inside anything, and the debug view drawing the same on the GPU as in software.
 
 ## 0.24.0
 

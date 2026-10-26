@@ -428,6 +428,95 @@ On the GPU, `bk_gpu_canvas_to_image` copies a canvas, as it is now, into a new `
 canvas. For a window, make the offscreen canvas on `bk_gpu_window_context(window)` (a new context handle; free it
 with `bk_gpu_context_free`) so its images can be drawn on the window's canvas.
 
+## Collision
+
+Shapes are plain values: a `BkCollideShape` holds a kind (`BK_COLLIDE_RECT`, `BK_COLLIDE_CIRCLE`,
+`BK_COLLIDE_POLYGON` or `BK_COLLIDE_SEGMENT`), a point count, a radius and up to `BK_COLLIDE_MAX_POLYGON_POINTS`
+points. Fill one with a builder (`bk_collide_rect`, `_circle`, `_segment`, `_polygon`, `_rotated_rect`, `_regular`),
+which checks it; a shape you fill by hand is checked on every call that takes it (`bk_collide_check` asks first).
+Coordinates are `float` screen coordinates with y down, angles degrees clockwise on screen. Every shape includes its
+edge, so shapes that only touch overlap with depth 0.
+
+Calls that answer yes or no (`bk_collide_contact`, `_overlaps`, `_raycast`, `_cast`, `_contains_point`, and the grid's
+`_raycast`, `_cast`, `_set_shape`, `_translate`, `_remove`, `_get`, `_user_data`, `_set_user_data`) return 1 or 0, and
+fill their out-parameters only on 1; any other failure is a negative `BK_ERR_*`:
+
+| Return | Means |
+| --- | --- |
+| `1` / `0` | yes / no (an id the grid does not hold is a no, not an error) |
+| `BK_ERR_NULL` | a pointer that must not be null was |
+| `BK_ERR_INVALID` | a bad shape (NaN, negative radius, a polygon that is not strictly convex, a bad count or kind) or argument |
+| `BK_ERR_HANDLE` | a `BkCollideGrid` that was freed (handles are never reused) |
+
+Lists follow one pattern: `(array, cap, *count)`. At most `cap` items are written and `*count` is set to how many
+there are, which may be more than `cap`; call again with a bigger array, or first with `cap` 0 (and a null array) to
+size it. Every list comes back sorted by id. Ids are `uint32_t` counting up from 1, never reused (even after
+`bk_collide_grid_clear`); 0 is never an id, so `ignore = 0` passes nothing through.
+
+A character moves with `bk_collide_grid_move_and_slide`: the grid is not changed, so move the character's own shape
+with `bk_collide_grid_translate` by the result's `delta`, and pass its id as `ignore`. `NULL` options mean the
+defaults (`bk_collide_slide_defaults`: up `(0, -1)`, 4 sweeps, a 0.01 skin, floors up to 45 degrees).
+`bk_collide_clip` takes the hits and a velocity and removes what pushes into them, so standing builds up no falling
+speed.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCollideGrid *world = NULL;
+  if (bk_collide_grid_new(64.0f, &world) != BK_OK) return 1;
+  BkCollideShape floor_shape, wall, box;
+  bk_collide_rect(0.0f, 400.0f, 800.0f, 40.0f, &floor_shape);
+  bk_collide_rect(300.0f, 300.0f, 20.0f, 100.0f, &wall);
+  bk_collide_rect(100.0f, 300.0f, 24.0f, 36.0f, &box);
+  uint32_t floor_id = 0, wall_id = 0, box_id = 0;
+  bk_collide_grid_insert(world, &floor_shape, 0, &floor_id);
+  bk_collide_grid_insert(world, &wall, 0, &wall_id);
+  bk_collide_grid_insert(world, &box, 0, &box_id);
+
+  /* Two seconds at 60 steps a second: fall, land, walk right into the wall. */
+  BkVec2 v = {150.0f, 0.0f};
+  BkSlideResult r;
+  BkSlideHit hits[8];
+  size_t n = 0;
+  for (int step = 0; step < 120; step++) {
+    v.y += 1500.0f / 60.0f;                                  /* gravity */
+    bk_collide_grid_get(world, box_id, &box);
+    BkVec2 motion = {v.x / 60.0f, v.y / 60.0f};
+    if (bk_collide_grid_move_and_slide(world, &box, motion, NULL, box_id, &r, hits, 8, &n) != BK_OK) return 2;
+    bk_collide_grid_translate(world, box_id, r.delta);
+    bk_collide_clip(hits, n < 8 ? n : 8, v, &v);              /* standing stops the fall, the wall stops the walk, so
+                                                               the last steps go nowhere and hit only the floor */
+  }
+  BkVec2 at;
+  bk_collide_grid_get(world, box_id, &box);
+  bk_collide_center(&box, &at);
+  printf("box at (%.2f, %.2f), floor %u, wall %u\n", at.x, at.y, r.on_floor, r.on_wall);   /* (287.99, 382.00), floor 1, wall 0 */
+
+  /* What does a ray from above the floor, going right, meet first? The wall, at x = 300. */
+  uint32_t id = 0;
+  BkCollideRayHit hit;
+  int found = bk_collide_grid_raycast(world, (BkVec2){0.0f, 350.0f}, (BkVec2){800.0f, 350.0f}, box_id, &id, &hit);
+  printf("ray: %d, shape %u at x = %.1f\n", found, id, hit.point.x);
+
+  /* Which shapes touch the box? Ask for the count first, then the ids. */
+  size_t count = 0;
+  bk_collide_grid_query_shape(world, &box, box_id, NULL, 0, &count);
+  uint32_t ids[4] = {0};
+  bk_collide_grid_query_shape(world, &box, box_id, ids, 4, &count);
+  printf("%zu shapes overlap the box\n", count);              /* 0: the slide keeps a skin's width away */
+
+  int ok = r.on_floor && at.y > 381.9f && at.y < 382.0f && at.x > 287.9f && at.x < 288.0f && found == 1 &&
+           id == wall_id && hit.point.x == 300.0f && count == 0 && floor_id == 1;
+  bk_collide_grid_free(world);
+  return ok ? 0 : 3;
+}
+```
+
+`tests/c/collide_smoke.c` goes through every call, misuse included.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -442,6 +531,8 @@ These are compiled and run by the test suite on every change:
   removal, slots, a full queue, misuse, and one handle from four threads.
 - `tests/c/actions_smoke.c`: input actions: names and ids, bindings as text, edges and values from window events, raw
   input and virtual-pad events, save and load (a wrong text changing nothing), conflicts, listening, labels, and misuse.
+- `tests/c/collide_smoke.c`: collision: every shape builder and check, contacts, raycasts and casts, a grid with
+  queries, pairs, contacts and move-and-slide, lists longer than their arrays, and misuse.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.

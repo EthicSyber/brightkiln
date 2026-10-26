@@ -17,6 +17,7 @@ cargo build --release --features wayland   # needs rustc >= 1.79
 python3 python/bounce.py                   # interactive demo (arrows, click, Esc)
 python3 python/sprite_demo.py              # an animated sprite sheet: walking, flipping, spinning, fading
 python3 python/actions_demo.py             # a game read through input actions, with a controls screen
+python3 python/collide_demo.py             # collision: a platformer and a top-down room, with a debug view
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`

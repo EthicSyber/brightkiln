@@ -2,6 +2,7 @@
 
 Needs a display (e.g. xvfb-run). The GPU demo also needs a GPU window. BRIGHTKILN_REQUIRE_DISPLAY turns a
 window that cannot open into a failure."""
+import math
 import os
 import subprocess
 import sys
@@ -33,6 +34,10 @@ CASES = [
     ("actions_demo.py", ["--poll"]),
     ("actions_demo.py", ["--gpu"]),
     ("actions_demo.py", ["--gpu", "--poll", "--virtual"]),
+    ("collide_demo.py", []),
+    ("collide_demo.py", ["--poll", "--top-down"]),
+    ("collide_demo.py", ["--gpu"]),
+    ("collide_demo.py", ["--gpu", "--poll", "--top-down"]),
 ]
 
 
@@ -58,6 +63,10 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
     if script == "actions_demo.py":
         assert "actions: move_x, move_y, dash, slow, quit, controls" in r.stdout, r.stdout
         # A real pad may be connected too, so only the virtual pad's own name says --virtual worked.
+    if script == "collide_demo.py":
+        assert "actions: move_x, move_y, jump, fire, debug, mode, reset, quit" in r.stdout, r.stdout
+        mode = "topdown" if "--top-down" in extra else "platformer"
+        assert f"mode: {mode}" in r.stdout and f"mode at the end: {mode}, ticks: " in r.stdout, r.stdout
         assert ("virtual demo pad" in r.stdout) == ("--virtual" in extra), r.stdout
 
 
@@ -285,3 +294,157 @@ def test_actions_demo_chords_save_and_load(tmp_path):
         assert demo.MENU[menu.sel] == "slow" and c.listening
         _tap(game, bk.K_RSHIFT)
         assert c.bindings("slow")[-1] == "key rshift"
+
+
+# ---- the collision demo's game, without a window: made-up key events and whole 1/60 s steps
+
+
+def _collide_game(mode="platformer"):
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import collide_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    return collide_demo, collide_demo.Game(mode)
+
+
+def _press(game, *keys, down=True):
+    for k in keys:
+        game.handle(bk.Event(bk.KEYDOWN if down else bk.KEYUP, key=k, repeat=False))
+
+
+def _run(game, ticks, keys=(), each=None):
+    """Holds `keys` for `ticks` steps, calling `each(game)` after every step."""
+    _press(game, *keys)
+    for _ in range(ticks):
+        game.step(1 / 60)
+        if each:
+            each(game)
+    _press(game, *keys, down=False)
+    game.step(0.0)  # takes the key-up edges without a tick
+
+
+def test_collide_demo_player_lands_and_stops_at_a_wall():
+    demo, game = _collide_game()
+    with game.grid, game.ctl:
+        _run(game, 60)
+        p = game.shape()
+        assert game.grounded and game.on_floor and game.floor_normal == (0.0, -1.0)
+        assert 539.9 < p.max[1] < 540.0
+        walls = []
+        _run(game, 150, [bk.K_LEFT], lambda g: walls.append(g.on_wall))
+        p = game.shape()
+        assert 20.0 < p.x < 20.05 and any(walls) and game.grounded
+
+
+def test_collide_demo_climbs_the_gentle_slope_but_not_the_steep_one():
+    demo, game = _collide_game()
+    with game.grid, game.ctl:
+        game.place(500, 521)
+        _run(game, 10)
+        normals, tops = [], []
+        _run(game, 300, [bk.K_RIGHT], lambda g: (normals.append(g.floor_normal), tops.append(g.shape().max[1])))
+        slope = [n for n in normals if n and abs(n[1] + math.cos(math.radians(30))) < 1e-3]
+        assert slope, "never stood on the 30 degree slope"
+        assert min(tops) < 440.05, "never reached the plateau"
+        p = game.shape()  # then off the plateau and into the 60 degree slope, which stops it
+        assert p.max[1] > 539.9 and 849.9 < p.max[0] < 851, p
+        assert game.on_floor and game.floor_normal == (0.0, -1.0)
+
+
+def test_collide_demo_ceiling_stops_a_jump():
+    demo, game = _collide_game()
+    with game.grid, game.ctl:
+        game.place(380, 521)  # under the low block, whose bottom is at y 450
+        _run(game, 10)
+        ceilings, tops = [], []
+        _run(game, 30, [bk.K_SPACE], lambda g: (ceilings.append(g.on_ceiling), tops.append(g.shape().y)))
+        assert any(ceilings) and min(tops) > 449.98
+        _run(game, 60)
+        assert game.grounded
+
+
+def test_collide_demo_rides_the_moving_platform():
+    demo, game = _collide_game()
+    with game.grid, game.ctl:
+        plat = game.grid.get(game.platform)
+        game.place(plat.center[0], plat.y - 18.5)
+        _run(game, 2)
+        assert game.grounded and game.ground_id == game.platform
+        offset = game.shape().x - game.grid.get(game.platform).x
+        x0 = game.grid.get(game.platform).x
+        _run(game, 90)
+        assert abs(game.grid.get(game.platform).x - x0) > 40
+        assert abs(game.shape().x - game.grid.get(game.platform).x - offset) < 0.01
+        assert game.grounded and game.ground_id == game.platform
+
+
+def test_collide_demo_bullet_hits_the_first_shape_in_its_path():
+    demo, game = _collide_game()
+    with game.grid, game.ctl:
+        _run(game, 60)
+        _run(game, 1, [bk.K_x])
+        _run(game, 60)
+        assert game.last_bullet_hit == game.level[6]  # the slope, not anything behind it
+        assert not game.bullets
+
+
+def test_collide_demo_top_down_slides_and_never_ends_inside_anything():
+    demo, game = _collide_game("topdown")
+    with game.grid, game.ctl:
+        game.place(40, 300)
+        xs = []
+        _run(game, 60, [bk.K_LEFT, bk.K_DOWN], lambda g: xs.append(g.shape().center[0]))
+        x, y = game.shape().center
+        assert all(abs(v - 34) < 0.05 for v in xs[5:]) and y > 330 and game.on_wall  # slid down the left wall
+
+        def check(g):
+            assert not g.on_floor and not g.on_ceiling and g.floor_normal is None
+            assert g.grid.query_shape(g.shape(), ignore=g.player) == []
+
+        route = [([bk.K_RIGHT], 150), ([bk.K_UP], 80), ([bk.K_RIGHT, bk.K_DOWN], 120), ([bk.K_RIGHT], 200),
+                 ([bk.K_DOWN, bk.K_LEFT], 160), ([bk.K_LEFT], 200), ([bk.K_UP], 200), ([bk.K_RIGHT, bk.K_UP], 200)]
+        for keys, ticks in route:
+            _run(game, ticks, keys, check)
+        game.place(700, 322)  # the corridor: 44 pixels for a 28 pixel player
+        _run(game, 100, [bk.K_RIGHT], check)
+        assert game.shape().center[0] > 900
+
+
+def test_collide_demo_switches_modes_and_debug_view():
+    demo, game = _collide_game()
+    with game.grid, game.ctl:
+        old = game.player
+        _run(game, 1, [bk.K_F1])
+        assert not game.debug
+        _run(game, 1, [bk.K_TAB])
+        assert game.mode == "topdown" and game.player > old and old not in game.grid
+        _run(game, 1, [bk.K_r])
+        assert game.mode == "topdown"
+        _run(game, 1, [bk.K_TAB])
+        assert game.mode == "platformer"
+
+
+def test_collide_demo_draws_the_same_on_the_gpu():
+    """The debug view (cells, outlines, contacts, hits, a ray, a spark and text) draws the same on a Canvas as on a
+    Surface, within 2 per channel."""
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _collide_game()
+    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    with game.grid, game.ctl:
+        game.mouse = (700, 230)
+        _run(game, 40, [bk.K_RIGHT])
+        _run(game, 1, [bk.K_x])
+        _run(game, 12)
+        for mode in ("platformer", "topdown"):
+            if mode == "topdown":
+                _run(game, 1, [bk.K_TAB])
+                _run(game, 20, [bk.K_RIGHT, bk.K_DOWN])
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface, font)
+            canvas = gpu.Canvas((demo.W, demo.H))
+            game.draw(canvas, font)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"{mode}: a channel differs by {worst}"

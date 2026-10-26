@@ -1726,7 +1726,17 @@ The shapes below share these methods. `Shape` itself cannot be made.
 
 ### Shape.collide(other)
 
-How this shape and `other` overlap, as a `Contact` with the normal from this shape toward `other`, or None.
+How this shape and `other` overlap, as a `Contact` with the normal from this shape toward `other`, or None. The depth
+is the least distance that separates them: move `other` by `normal * depth` (or this shape by the opposite) and they
+only touch. Shapes that touch give depth 0. When the centers coincide and no direction is better, the normal is
+`(0, 1)`. A segment has no inside, so another shape crossing it is pushed out to the nearer side.
+
+```python
+from brightkiln import collide
+
+k = collide.Rect(0, 0, 10, 10).collide(collide.Rect(8, 2, 10, 4))
+assert k.normal == (1.0, 0.0) and k.depth == 2.0 and len(k.points) == 2   # two edges lying against each other
+```
 
 ### Shape.overlaps(other)
 
@@ -1735,13 +1745,24 @@ Whether the two overlap (touching counts): the same answer as `collide(other) is
 ### Shape.raycast(from_, to)
 
 The first `RayHit` where the segment from `from_` to `to` meets the shape, or None. A cast starting inside hits at
-once with `inside` set.
+once (`t` 0, the point `from_`) with `inside` set and a zero normal. A cast of zero length is a point test. Rays
+graze: a ray along a shape's edge hits it.
 
 ### Shape.cast(motion, other)
 
-Sweeps this shape by `motion` against `other` (which stays put): the first `CastHit`, or None. Shapes already
-overlapping hit at once only when the motion goes deeper, so a shape resting on a floor can slide along or leave it; a
-zero motion never hits.
+Sweeps this shape by `motion` against `other` (which stays put): the first `CastHit`, or None. `t` is the fraction of
+`motion` it can travel before touching, so `translated((mx * t, my * t))` puts it against `other`; keep a small gap
+back if you go on to move it again. Shapes already overlapping hit at once (`t` 0, `start_overlap` set) only when the
+motion goes deeper, so a shape resting on a floor can slide along or leave it; a zero motion never hits. To move
+something fast without passing through thin things, cast first and move by the part before the hit.
+
+```python
+from brightkiln import collide
+
+bullet, wall = collide.Circle((0, 0), 2), collide.Rect(50, -10, 1, 20)
+h = bullet.cast((100, 0), wall)
+assert abs(h.t - 0.48) < 1e-6 and h.normal == (-1.0, 0.0) and not h.start_overlap
+```
 
 ### Shape.contains_point(p)
 
@@ -1825,17 +1846,21 @@ A regular polygon of 3 to 8 `sides` on a circle of `radius`, the first corner st
 
 ### collide.Contact
 
-How two shapes meet: `normal` (unit), `depth` (0 when touching) and `points` (one or two contact points).
+How two shapes meet: `normal` (unit, from the first shape toward the second), `depth` (0 when touching) and `points`
+(one contact point, or two when edges lie against each other; each halfway through the overlap). Read-only;
+contacts compare with `==`.
 
 ### collide.RayHit
 
-A raycast hit: `t` (0 to 1 along the cast), `point`, `normal` (facing back toward the cast; `(0, 0)` when inside) and
-`inside`.
+A raycast hit: `t` (0 to 1 along the cast), `point` (`from_` moved `t` of the way to `to`), `normal` (unit, the
+surface's, facing back toward the cast; `(0, 0)` when inside) and `inside` (the cast started inside the shape).
+Read-only; compares with `==`.
 
 ### collide.CastHit
 
-A swept cast hit: `t` (0 to 1 along the motion), `point`, `normal` (the other shape's surface, facing the mover) and
-`start_overlap`.
+A swept cast hit: `t` (0 to 1 along the motion), `point` (where they first touch), `normal` (unit, the other
+shape's surface there, facing the mover: a floor's is `(0, -1)`) and `start_overlap` (they already overlapped and
+the motion went deeper; `t` is then 0). Read-only; compares with `==`.
 
 ### collide.SpatialGrid(cell_size)
 
@@ -1887,11 +1912,13 @@ The cell width.
 
 ### SpatialGrid.query_aabb(rect)
 
-The ids of the shapes whose bounding rectangles overlap `rect` (a `Rect` or `(x, y, w, h)`).
+The ids of the shapes whose bounding rectangles overlap `rect` (a `Rect` or `(x, y, w, h)`), touching included; the
+shapes themselves may not reach the rectangle. A quick first pass, for example for what to draw on screen.
 
 ### SpatialGrid.query_shape(shape, ignore=0)
 
-The ids of the shapes overlapping `shape`.
+The ids of the shapes overlapping `shape` (touching counts), other than `ignore`. `shape` need not be in the grid:
+use it for triggers and pick-ups.
 
 ### SpatialGrid.query_point(p, ignore=0)
 
@@ -1907,11 +1934,13 @@ Every overlapping pair as `(a, b, Contact)`, the normal from `a` to `b`.
 
 ### SpatialGrid.raycast(from_, to, ignore=0)
 
-The first shape the segment meets as `(id, RayHit)` (a tie goes to the smaller id), or None.
+The first shape other than `ignore` the segment meets, as `(id, RayHit)` (a tie goes to the smaller id), or None.
+A ray starting inside a shape hits it at once.
 
 ### SpatialGrid.cast(shape, motion, ignore=0)
 
-The first shape `shape` meets when moved by `motion`, as `(id, CastHit)`, or None.
+The first shape other than `ignore` that `shape` meets when moved by `motion`, as `(id, CastHit)` (a tie goes to the
+smaller id), or None; the rules of `Shape.cast` apply to each. `shape` need not be in the grid.
 
 ### SpatialGrid.move_and_slide(shape, motion, *, up=(0.0, -1.0), max_iterations=4, skin=0.01, floor_max_angle=45.0, ignore=0)
 
@@ -1919,6 +1948,19 @@ Moves `shape` (a character) by `motion`: it stops `skin` short of what it meets 
 `max_iterations` sweeps, after first being pushed out of anything it starts in. A hit is floor when its normal is
 within `floor_max_angle` degrees of `up`, ceiling within that of the opposite, and wall otherwise. Returns a
 `SlideResult`. The grid is not changed: move the character's own shape yourself (and pass its id as `ignore`).
+Call it every frame, even with a zero motion, so that something moving into the character pushes it out. `up` sets
+which way is up (a zero `up` means `(0, -1)`); for a game seen from above, ignore the floor flags and treat every hit
+as a wall. Raises `ValueError` for a bad motion or option.
+
+```python
+from brightkiln import collide
+
+with collide.SpatialGrid(64) as world:
+    world.insert(collide.Rect(0, 100, 200, 10))
+    r = world.move_and_slide(collide.Rect(10, 50, 10, 10), (30, 60))
+    assert r.on_floor and r.floor_normal == (0.0, -1.0) and 94.98 < r.position[1] < 95  # a skin above the floor
+    assert r.position[0] == 45.0                 # slid the rest of the way along the floor
+```
 
 ### SpatialGrid.close()
 

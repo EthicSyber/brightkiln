@@ -1,7 +1,7 @@
 # brightkiln tutorial (Python)
 
-This walks you from your first picture to a small game, then shows how to draw on the GPU and how to animate,
-turn and scale sprites. Every
+This walks you from your first picture to a small game, then shows how to draw on the GPU, how to animate,
+turn and scale sprites, how to read input through actions and how to make things collide. Every
 example is a complete program: copy it into a file and run it. They are all run by the test suite
 (`python/tests/test_docs.py`), so they work as written.
 
@@ -984,7 +984,204 @@ assert editor.pressed("save") and not editor.down("back")
 print(actions.label("key ctrl+s"))   # Ctrl+S
 ```
 
-## 13. When something goes wrong
+## 13. Collision
+
+The games so far have kept things apart with a few comparisons: "is the star below the paddle and within its width?".
+That stops working once there are slopes, round things and walls everywhere. `brightkiln.collide` answers the
+questions a game asks of its shapes: do these two overlap, and how; what does this ray meet first; where does this
+moving shape first touch something; and, for a character, how far can it move, and does it end up on the floor?
+
+### Shapes and contacts
+
+There are four kinds of shape: `Rect(x, y, w, h)`, `Circle(center, radius)`, `Polygon(points)` (convex, 3 to 8
+points) and `Segment(a, b)` (a line with no thickness). Coordinates are the screen's, with y down, and points are
+`(x, y)` tuples. Shapes never change: `translated` gives a moved copy.
+
+`a.collide(b)` returns None when the shapes are apart, or a `Contact`: the `normal`, a unit vector pointing from `a`
+toward `b`; the `depth`, how far to move `b` along the normal (or `a` against it) to separate them; and the `points`
+where they meet. Every shape includes its edge, so shapes that only touch overlap with depth 0.
+
+```python
+from brightkiln import collide
+
+box = collide.Rect(100, 100, 50, 50)
+ball = collide.Circle((160, 125), 15)          # its left edge at x = 145, inside the box's right edge at 150
+hit = box.collide(ball)
+print(hit.normal, hit.depth)                   # (1.0, 0.0) 5.0: push the ball 5 pixels right to separate them
+assert hit.normal == (1.0, 0.0) and abs(hit.depth - 5) < 1e-4
+
+ball = ball.translated((5, 0))                 # now they only touch
+assert box.overlaps(ball) and box.collide(ball).depth == 0.0
+assert not box.overlaps(ball.translated((0.5, 0)))
+
+roof = collide.Polygon.rotated_rect((300, 100), (120, 20), 30)   # turned 30 degrees clockwise
+gem = collide.Polygon.regular((300, 300), 20, 6)                 # a hexagon
+print(roof.points, gem.aabb())
+```
+
+### Rays
+
+`shape.raycast(from_, to)` follows the segment from `from_` to `to` and returns the first `RayHit`: `t` (0 at
+`from_`, 1 at `to`), the `point` and the surface's `normal`, facing back toward the start. Line of sight, a laser, or
+"what is under the mouse" are rays.
+
+```python
+from brightkiln import collide
+
+wall = collide.Rect(200, 0, 20, 400)
+hit = wall.raycast((0, 100), (400, 100))
+assert hit.point == (200.0, 100.0) and hit.normal == (-1.0, 0.0) and hit.t == 0.5
+assert wall.raycast((0, 100), (150, 100)) is None   # stops short
+```
+
+### A world of shapes: the grid
+
+A game has many shapes, and testing every one against every other gets slow. A `SpatialGrid` files each shape
+under the square cells it covers, so a question only looks at the shapes nearby. `insert` returns an id (an int from
+1 up, never reused) and keeps a number of yours with the shape, here what kind of thing it is. Every list comes back
+sorted by id, so the same world always gives the same answers.
+
+```python
+from brightkiln import collide
+
+WALL, COIN = 1, 2
+world = collide.SpatialGrid(64)                # cells about the size of a typical shape work well
+floor = world.insert(collide.Rect(0, 400, 640, 40), WALL)
+coins = [world.insert(collide.Circle((x, 380), 8), COIN) for x in (100, 200, 300)]
+
+print(world.query_point((200, 380)))           # [3]: the shapes holding a point
+print(world.query_aabb((90, 370, 120, 20)))    # [2, 3]: those whose boxes overlap a rectangle
+print(world.pairs())                           # [] : no two shapes overlap
+hand = collide.Circle((205, 385), 10)
+for i in world.query_shape(hand):
+    if world.user_data(i) == COIN:
+        world.remove(i)                        # picked up
+assert world.ids() == [floor, coins[0], coins[2]]
+found = world.raycast((0, 380), (640, 380))
+assert found[0] == coins[0]                    # (id, RayHit): the first shape along the ray
+world.close()
+```
+
+### Moving a character: move-and-slide
+
+To move a player, don't just add the velocity to its position and then fix overlaps: a fast player would go through
+a thin wall. `world.move_and_slide(shape, motion)` sweeps the shape along `motion`, stops it a hair (the `skin`, 0.01
+pixel) short of whatever it meets, and slides it along that surface for the rest of the way, the way a player slides
+along a wall or walks up a gentle slope. It returns a `SlideResult`: `delta`, how far the shape went (move your shape
+by it), the `hits`, and whether one of them was floor, wall or ceiling. A hit is floor when its normal is within 45
+degrees (`floor_max_angle`) of up, ceiling when it is within that of down, and wall otherwise.
+
+The grid is not changed: the player's own shape is in the grid too (so bullets and rays can hit it), so move it
+yourself, and pass its id as `ignore` so the player does not collide with itself. Last, `result.clip(velocity)`
+takes out the part of the velocity pushing into what was hit: standing builds up no falling speed, and a ceiling
+stops a jump.
+
+```python window
+import brightkiln as bk
+from brightkiln import collide
+
+W, H = 640, 400
+bk.display.set_mode((W, H), "Move and slide")
+world = collide.SpatialGrid(64)
+for shape in (collide.Rect(0, 360, W, 40), collide.Rect(0, 0, 20, 360), collide.Rect(W - 20, 0, 20, 360),
+              collide.Rect(380, 300, 120, 20),                                  # a ledge
+              collide.Polygon([(150, 360), (290, 280), (330, 280), (330, 360)])):  # a 30 degree slope
+    world.insert(shape)
+player = world.insert(collide.Rect(60, 200, 24, 36))
+vx, vy, on_floor = 0.0, 0.0, False
+dt = 1 / 60
+
+def on_frame(surface):
+    global vx, vy, on_floor
+    keys = bk.key.get_pressed()
+    vx = 220 * ((bk.K_RIGHT in keys or bk.K_d in keys) - (bk.K_LEFT in keys or bk.K_a in keys))
+    if on_floor and bk.K_SPACE in keys:
+        vy = -520                                  # jump
+    vy = min(vy + 1400 * dt, 800)                  # gravity, with a top speed
+    r = world.move_and_slide(world.get(player), (vx * dt, vy * dt), ignore=player)
+    world.translate(player, r.delta)
+    vx, vy = r.clip((vx, vy))
+    on_floor = r.on_floor
+
+    surface.fill((16, 18, 28))
+    for i in world.ids():
+        s = world.get(i)
+        if isinstance(s, collide.Polygon):
+            bk.draw.polygon(surface, (60, 70, 100), [(int(x), int(y)) for x, y in s.points])
+        else:
+            colour = (240, 170, 60) if i == player else (60, 70, 100)
+            bk.draw.rect(surface, colour, (int(s.x), int(s.y), int(s.w), int(s.h)))
+    for h in r.hits:                               # where the player touched, and the surface normal there
+        x, y = h.point
+        bk.draw.line(surface, (120, 230, 140), (int(x), int(y)), (int(x + h.normal[0] * 20), int(y + h.normal[1] * 20)))
+
+bk.display.run(on_frame)
+bk.display.quit()
+world.close()
+```
+
+Two things this small version leaves out, which `python/collide_demo.py` shows. Standing on a slope, gravity pulls
+the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
+standing player on the ground with a short cast straight down instead of gravity. And a slide turns walking into a
+too-steep slope into climbing it slowly; the demo walks with a plain cast there, which just stops.
+
+Seen from above, there is no gravity, no floor and no ceiling: move in any direction and slide along whatever is in
+the way, and treat every hit as a wall (the floor flags then mean nothing). This is all a top-down game needs:
+
+```python
+from brightkiln import collide
+
+room = collide.SpatialGrid(64)
+room.insert(collide.Rect(100, 0, 20, 300))             # a wall
+room.insert(collide.Circle((60, 200), 20))             # a pillar
+player = collide.Circle((80, 50), 10)
+for _ in range(60):                                    # one second, pushing right and down at 200 pixels a second
+    r = room.move_and_slide(player, (200 / 60, 200 / 60))
+    player = player.translated(r.delta)
+x, y = player.center
+assert 89.9 < x < 90 and y > 100                       # stopped by the wall, slid down along it
+assert not room.query_shape(player)                    # and never ends up inside anything
+room.close()
+```
+
+### Fast things: swept casts
+
+A bullet that moves 15 pixels a frame jumps over a 10 pixel wall if you only test where it is each frame. Ask where
+it first touches something along the way instead: `world.cast(shape, motion)` returns `(id, CastHit)` for the first
+shape it meets, with `t` the fraction of the motion it got through (or None).
+
+```python
+from brightkiln import collide
+
+world = collide.SpatialGrid(64)
+thin = world.insert(collide.Rect(100, 0, 4, 200))
+bullet = collide.Circle((50, 100), 3)
+step = (900 / 60, 0)                                   # 15 pixels a frame
+for frame in range(10):
+    found = world.cast(bullet, step)
+    if found:
+        hit_id, hit = found
+        print(f"frame {frame}: hit {hit_id} at {hit.point}")   # frame 3: hit 1 at (100.0, 100.0)
+        break
+    bullet = bullet.translated(step)
+assert found and found[0] == thin and found[1].normal == (-1.0, 0.0)
+world.close()
+```
+
+### Pitfalls
+
+- y grows downwards, so up is `(0, -1)` and a floor's normal points up the screen: `(0, -1)`.
+- A contact's normal points from the first shape to the second: `a.collide(b).normal` is the way to push `b` out.
+- Pass the moving shape's own id as `ignore`, or it hits itself and goes nowhere.
+- `move_and_slide` does not move anything in the grid: translate the shape by `delta` yourself.
+- Ids are never reused, even after `clear()`: an old id never names a new shape, so a stale id just answers None.
+- Shapes that only touch overlap with depth 0; the slide keeps a 0.01 pixel skin, so a player standing on the floor
+  does not overlap it.
+
+`python3 python/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1 shows
+the grid cells, outlines, contacts and normals).
+
+## 14. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -1005,4 +1202,5 @@ print(actions.label("key ctrl+s"))   # Ctrl+S
 - `docs/c-api.md` explains using the library from C and other languages.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
   `--log-stalls` options); `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window), and
-  `python/actions_demo.py` is a game with a controls screen.
+  `python/actions_demo.py` is a game with a controls screen; `python/collide_demo.py` is a platformer and a top-down
+  room with a debug view of the collisions.
