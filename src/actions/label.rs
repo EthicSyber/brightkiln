@@ -2,7 +2,7 @@
 //! form (`key space`, `pad left_x-`) stays what save files use; labels are for showing only and do not read back.
 
 use super::text::MOUSE_NAMES;
-use super::Binding;
+use super::{Binding, Mods};
 use crate::gamepad::{
     Half, BK_PAD_AXIS_TRIGGERLEFT, BK_PAD_AXIS_TRIGGERRIGHT, BK_PAD_BUTTON_COUNT, BK_PAD_KIND_NINTENDO,
     BK_PAD_KIND_PLAYSTATION, BK_PAD_KIND_XBOX,
@@ -113,9 +113,32 @@ fn key_label(code: i32) -> String {
         .join(" ")
 }
 
+/// The modifiers as a label's prefix: "Ctrl+", "Ctrl+Shift+", with the super key as "Cmd" on macOS and "Super"
+/// elsewhere.
+fn mods_label(m: Mods) -> String {
+    let sup = if cfg!(target_os = "macos") { "Cmd" } else { "Super" };
+    [(Mods::CTRL, "Ctrl"), (Mods::SHIFT, "Shift"), (Mods::ALT, "Alt"), (Mods::SUPER, sup)]
+        .iter()
+        .filter(|(x, _)| m.contains(*x))
+        .map(|(_, n)| format!("{n}+"))
+        .collect()
+}
+
+fn mouse_label(m: i32) -> String {
+    match usize::try_from(m - 1).ok().and_then(|i| MOUSE_NAMES.get(i)) {
+        Some(n) => {
+            let mut c = n.chars();
+            let first = c.next().map(|f| f.to_ascii_uppercase()).unwrap_or(' ');
+            format!("Mouse {first}{}", c.as_str())
+        }
+        None => format!("Mouse #{m}"),
+    }
+}
+
 impl Binding {
     /// How to show the binding to a player, for a pad of unknown kind: "Space", "Page Up", "Mouse Left",
-    /// "South Button", "Left Stick ←", "Right Trigger", "A / D" for a pair. Not for saving: use the bindings text
+    /// "South Button", "Left Stick ←", "Right Trigger", "A / D" for a pair, "Ctrl+S" for a chord (the super key is
+    /// "Cmd" on macOS and "Super" elsewhere). Not for saving: use the bindings text
     /// form ([`Display`](std::fmt::Display)) for that.
     pub fn label(&self) -> String {
         self.label_for(crate::gamepad::BK_PAD_KIND_UNKNOWN)
@@ -127,14 +150,9 @@ impl Binding {
     pub fn label_for(&self, pad_kind: u32) -> String {
         match *self {
             Binding::Key(k) => key_label(k),
-            Binding::Mouse(m) => match usize::try_from(m - 1).ok().and_then(|i| MOUSE_NAMES.get(i)) {
-                Some(n) => {
-                    let mut c = n.chars();
-                    let first = c.next().map(|f| f.to_ascii_uppercase()).unwrap_or(' ');
-                    format!("Mouse {first}{}", c.as_str())
-                }
-                None => format!("Mouse #{m}"),
-            },
+            Binding::KeyChord(m, k) => format!("{}{}", mods_label(m), key_label(k)),
+            Binding::Mouse(m) => mouse_label(m),
+            Binding::MouseChord(mods, m) => format!("{}{}", mods_label(mods), mouse_label(m)),
             Binding::PadButton(b) => pad_button_label(b, pad_kind),
             Binding::PadAxis(a, half) => pad_axis_label(a, half, pad_kind),
             Binding::Keys(n, p) => format!("{} / {}", key_label(n), key_label(p)),

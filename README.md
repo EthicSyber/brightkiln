@@ -157,7 +157,9 @@ x = controls.value("move_x")
 ```
 
 The same from Rust (`brightkiln::actions::Actions`) and C (`bk_actions_*`). Controls screens get `listen` (the next
-input the player presses), `conflicts`, labels as the player's pad prints them ("A", "Cross") and `save` / `load`. Try
+input the player presses), `conflicts`, labels as the player's pad prints them ("A", "Cross") and `save` / `load`.
+Shortcuts are chords (`key ctrl+s`, which a plain `key s` does not also fire on), and for local multiplayer each
+player's set can be limited to their own pad (`controls.pad = pad_id`). Try
 `python3 python/actions_demo.py`, a game with a controls screen. See the [tutorial](docs/tutorial.md#12-input-actions),
 the [Python reference](docs/reference.md#actions) and the [C API](docs/c-api.md#input-actions).
 

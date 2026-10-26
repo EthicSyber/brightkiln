@@ -1,7 +1,7 @@
 /* The input actions C API from C, with no window or gamepad needed: adding and naming actions, bindings as text,
  * edges and values from window events, raw input and virtual-pad events, save/load (and a bad text changing
  * nothing), conflicts, listening (plain and for an action), labels, and misuse (null, freed and wrong-kind handles,
- * unknown ids).
+ * unknown ids), chords and a set limited to one pad.
  * Build (-DBK_WINDOW if the library has windows): cc -Wall -Wextra -Werror -DBK_WINDOW -Iinclude tests/c/actions_smoke.c -Ltarget/release -lbrightkiln */
 #include <math.h>
 #include <stdint.h>
@@ -171,6 +171,31 @@ int main(void) {
   CHECK(strcmp(label("pad trigger_right", BK_PAD_KIND_PLAYSTATION), "R2") == 0, 80);
   CHECK(bk_actions_label("pad south", 9, 9, NULL, 0, &n) == BK_ERR_INVALID, 81);
   CHECK(bk_actions_label("pad nope", 8, 0, NULL, 0, &n) == BK_ERR_INVALID, 82);
+
+  /* chords, and a set limited to one pad */
+  {
+    BkActions *b = NULL;
+    uint32_t down = 0, save = 0, jump = 0, pad = 9;
+    const char *t = "button down = key s; button save = key ctrl+s; button jump = pad south";
+    CHECK(bk_actions_new(&b) == BK_OK && bk_actions_load(b, t, strlen(t)) == BK_OK, 89);
+    CHECK(bk_actions_id(b, "down", 4, &down) == 1 && bk_actions_id(b, "save", 4, &save) == 1, 90);
+    CHECK(bk_actions_id(b, "jump", 4, &jump) == 1, 91);
+    CHECK(bk_actions_handle_input(b, BK_ACTION_INPUT_KEY, 0, BK_K_LCTRL, 1) == BK_OK, 92);
+    CHECK(bk_actions_handle_input(b, BK_ACTION_INPUT_KEY, 0, BK_K_S, 1) == BK_OK && bk_actions_update(b) == BK_OK, 93);
+    CHECK(bk_actions_down(b, save) == 1 && bk_actions_down(b, down) == 0, 94);
+    CHECK(strcmp(label("key ctrl+s", BK_PAD_KIND_UNKNOWN), "Ctrl+S") == 0, 95);
+    CHECK(bind(b, down, "key ctrl+lshift") == BK_ERR_INVALID, 96);
+    CHECK(bk_actions_pad(b, &pad) == BK_OK && pad == 0, 97);
+    CHECK(bk_actions_set_pad(b, 2) == BK_OK && bk_actions_pad(b, &pad) == BK_OK && pad == 2, 98);
+    CHECK(bk_actions_handle_input(b, BK_ACTION_INPUT_PAD_BUTTON, 1, BK_PAD_BUTTON_SOUTH, 1) == BK_OK, 99);
+    CHECK(bk_actions_update(b) == BK_OK && bk_actions_down(b, jump) == 0, 100); /* not its pad */
+    CHECK(bk_actions_handle_input(b, BK_ACTION_INPUT_PAD_BUTTON, 2, BK_PAD_BUTTON_SOUTH, 1) == BK_OK, 101);
+    CHECK(bk_actions_update(b) == BK_OK && bk_actions_down(b, jump) == 1 && bk_actions_pad_lost(b) == 0, 102);
+    CHECK(bk_actions_handle_input(b, BK_ACTION_INPUT_PAD_REMOVED, 2, 0, 0) == BK_OK && bk_actions_update(b) == BK_OK, 103);
+    CHECK(bk_actions_down(b, jump) == 0 && bk_actions_pad_lost(b) == 1, 104);
+    CHECK(bk_actions_set_pad(b, 0) == BK_OK && bk_actions_update(b) == BK_OK && bk_actions_down(b, jump) == 1, 105);
+    CHECK(bk_actions_pad(b, NULL) == BK_ERR_NULL && bk_actions_free(b) == BK_OK, 106);
+  }
 
   /* misuse */
   CHECK(bk_actions_update(NULL) == BK_ERR_NULL, 83);

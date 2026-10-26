@@ -11,7 +11,8 @@
 //!
 //! **Actions** are named by their id (`uint32_t`, from 0 in the order they were added). An id that names no action is
 //! `BK_ERR_INVALID`. **Bindings** are passed and returned as bindings text, one binding at a time (`"key space"`,
-//! `"pad left_y-"`, `"keys a d"`; the format is in the reference), so C and Python share one spelling with save files.
+//! `"pad left_y-"`, `"keys a d"`, `"key ctrl+s"`; the format is in the reference), so C and Python share one spelling
+//! with save files.
 //!
 //! **Results.** Functions return 0 or a negative `BK_ERR_*` code with a message for `bk_last_error_message`; the yes/no
 //! functions return 1 or 0. Text comes back as `bk_gamepads_mapping` gives it: written to `buf` without a terminating
@@ -298,6 +299,35 @@ pub unsafe extern "C" fn bk_actions_update(a: *mut BkActions) -> i32 {
         a.update();
         Ok(BK_OK)
     })
+}
+
+// ------------------------------------------------------------------ players
+
+/// Reads only pad `pad` (an id from the gamepads), or every pad with 0 (the default; pad ids start at 1). For local
+/// multiplayer: one set per player, each fed every event. Keys and mouse are read as usual, and listening hears only
+/// this pad. If the pad goes away its controls read as released and `bk_actions_pad_lost` turns 1; no other pad
+/// takes its place, and a pad that comes back has a new id, so assign it again. Makes no pressed or released edge.
+#[no_mangle]
+pub unsafe extern "C" fn bk_actions_set_pad(a: *mut BkActions, pad: u32) -> i32 {
+    with(a, |a| {
+        a.set_pad((pad != 0).then_some(pad));
+        Ok(BK_OK)
+    })
+}
+
+/// The one pad the set reads to `*pad`, or 0 for every pad.
+#[no_mangle]
+pub unsafe extern "C" fn bk_actions_pad(a: *const BkActions, pad: *mut u32) -> i32 {
+    with(a, |a| {
+        *out(pad, "the pad")? = a.pad().unwrap_or(0);
+        Ok(BK_OK)
+    })
+}
+
+/// 1 if the pad given to `bk_actions_set_pad` has gone away (its removal handled) since it was set, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_actions_pad_lost(a: *const BkActions) -> i32 {
+    with(a, |a| Ok(a.pad_lost() as i32))
 }
 
 // ------------------------------------------------------------------ reads

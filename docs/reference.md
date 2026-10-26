@@ -1415,6 +1415,8 @@ axis move_x (deadzone 0.2) = keys a d, pad left_x, pads dpad_left dpad_right
 axis throttle = pad trigger_right
 button menu_down (threshold 0.7) = pad left_y+, key down
 button unused = none
+button save = key ctrl+s, key super+s
+button add_to_selection = mouse shift+left
 ```
 
 - **Lines.** Each line is `button NAME` or `axis NAME`, optional settings in brackets, `=`, then the bindings
@@ -1433,7 +1435,12 @@ button unused = none
 | `pad A+`, `pad A-` | one half of an axis: `left_y-` is the left stick pushed up | 0 to 1, how far it is pushed that way |
 | `keys NEG POS` | two keys as an axis (axis actions only) | -1 for the first, +1 for the second, 0 for both or neither |
 | `pads NEG POS` | two pad buttons as an axis (axis actions only) | as `keys` |
+| `key MODS+K`, `mouse MODS+M` | a chord: the key or mouse button pressed while the modifiers are held, such as `key ctrl+s`, `key ctrl+shift+z`, `mouse alt+left` (see Chords below) | 1 while held |
 
+- **Modifiers** are `ctrl`, `shift`, `alt` and `super` (Command on a Mac, the Windows key on a PC), joined with `+` in
+  any order, each at most once; either side's key counts. A chord's key cannot be a modifier key itself (bind
+  `key lshift` on its own for that), and pairs and pad bindings take no modifiers. Saved text writes them in the
+  order ctrl, shift, alt, super.
 - **Rules.** A binding listed twice in a line counts once; a pair's two inputs must differ; at most
   `actions.MAX_BINDINGS` bindings per action; a name may be listed once per text; an action that already exists must
   keep its kind.
@@ -1461,8 +1468,22 @@ button unused = none
   either way, with pressed and released edges, which is handy for menus driven by a stick. `vector(x, y)` reads two
   axis actions as a direction, shortened to length 1 if longer, so diagonals are no faster.
 - **Pads.** Pad bindings apply to every connected pad: a button is held if it is held on any pad, an axis reads the
-  pad pushing it furthest. A pad that goes away releases its controls. Pads have their own deadzone already (see
+  pad pushing it furthest, unless the set is limited to one pad (see Players). A pad that goes away releases its
+  controls. Pads have their own deadzone already (see
   `Gamepads.set_deadzone`), which is why an action's deadzone is 0 unless set.
+- **Players.** For local multiplayer, give each player their own `Actions` and set its `pad` to that player's pad id;
+  feed every set every event. A set with a pad reads only that pad (the keyboard and mouse as usual, so a keyboard
+  player can share a set with a pad player), and `listen` hears only that pad. If the pad goes away its controls are
+  released and `pad_lost` turns `True`; the set keeps waiting for that pad, and no other pad takes its place. Pad ids
+  are never reused, so a pad that comes back is a new id: assign it again (a "press a button to join" screen does
+  that). The pad is not part of the bindings text, which is the player's controls, not who is holding which pad.
+- **Chords.** Which bindings a key or mouse press fires is decided when it goes down, from the modifiers held then.
+  Of the set's bindings on that key whose modifiers are all held, the ones needing the most modifiers win. So with
+  `key ctrl+s` bound, a plain `key s` does not fire on Ctrl+S (and `key ctrl+shift+s` outranks both); but with nothing
+  bound to Shift+W, a plain `key w` still fires while Shift is held, so running on Shift and walking on W work
+  together. Pairs (`keys a d`) count as plain bindings of each key. A press stays as it was decided until it is let
+  go: letting go of Ctrl first does not release Ctrl+S, and pressing Ctrl while S is held does not turn it into
+  Ctrl+S. Modifier keys can still be bound on their own.
 - **Window events.** Key and mouse button events count, from either kind of window and either loop; auto-repeated key
   presses are ignored. Losing the focus releases every key and mouse button (their release events would never come).
 - **Changes.** Binding, unbinding, loading and changing a deadzone or threshold take effect at once (an action bound
@@ -1474,10 +1495,14 @@ button unused = none
   (`pad left_x-`), or as the whole axis when listening for an axis action (`listen(action)`). Listening stops at the
   first input heard; `take_listened` then gives it once. The input heard reaches no action: it fires nothing and
   counts as not held (an axis as at rest) until it is let go, so binding it at once makes no edge either. Every other
-  input goes on to the actions as usual. Calling `listen` again starts over and forgets anything not yet taken.
+  input goes on to the actions as usual. Calling `listen` again starts over and forgets anything not yet taken. A key
+  or mouse button pressed while modifiers are held is heard as a chord (`key ctrl+s`). A modifier key is held back
+  and heard as a plain key (`key lshift`) when it is let go with nothing else heard since, so it can start a chord
+  instead.
 - **Conflicts.** `conflicts(binding)` names the actions with a binding reading any input that `binding` reads: the
   same key or button, one key or button of a pair, or an overlapping part of an axis (`pad left_x` overlaps
-  `pad left_x+` and `pad left_x-`, which do not overlap each other). It lists the action being rebound too, if it
+  `pad left_x+` and `pad left_x-`, which do not overlap each other). A chord only clashes with the same chord: `key s`
+  and `key ctrl+s` never fire on the same press. It lists the action being rebound too, if it
   has the input, and does not change anything: whether to move the input, keep both or cancel is the game's choice.
 
 ### Labels
@@ -1496,6 +1521,7 @@ because the bottom face button is "A" on an Xbox pad, "Cross" on a PlayStation p
 | `pad left_x`, `pad left_x-`, `pad left_y-` | Left Stick X, Left Stick ←, Left Stick ↑ | same | same | same |
 | `pad trigger_right` | Right Trigger | RT | R2 | ZR |
 | `keys a d`, `pads dpad_left dpad_right` | A / D, D-pad Left / D-pad Right | same | same | same |
+| `key ctrl+s`, `mouse shift+left`, `key super+w` | Ctrl+S, Shift+Mouse Left, Cmd+W on macOS and Super+W elsewhere | same | same | same |
 
 Labels are UTF-8 (arrows and the Nintendo "−"), so draw them with a font that has those characters, such as the
 DejaVu Sans the examples use. Labels do not read back as bindings.
@@ -1556,6 +1582,30 @@ Did it go up since the update before (even if pressed again since)?
 ### Actions.vector(x, y)
 
 Two axis actions as a direction `(x, y)`, shortened to length 1 if longer.
+
+### Actions.pad
+
+The one pad this set reads (a pad id from `Gamepads`), or `None` for every pad (the default). Settable, for local
+multiplayer (see Players above); setting it makes no pressed or released edge. Raises `ValueError` for anything but
+a pad id or `None`.
+
+```python
+from brightkiln import actions, gamepad
+
+with gamepad.Gamepads(virtual_only=True) as pads:
+    players = [actions.Actions("button jump = pad south, key space") for _ in range(2)]
+    pads.add_virtual()
+    pads.add_virtual()
+    joined = [e.pad for e in pads.update()]   # the pads' added events, in order
+    for p, pad in zip(players, joined):
+        p.pad = pad
+    assert [p.pad for p in players] == joined
+```
+
+### Actions.pad_lost
+
+Has the pad given to `pad` gone away (its removal handled) since it was set? A game can show "reconnect your
+controller" and assign the pad again once one joins.
 
 ### Actions.bind(action, binding)
 

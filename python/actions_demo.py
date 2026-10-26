@@ -10,12 +10,15 @@ Fly the ship to the gems with the arrows, WASD, the left stick or the d-pad; das
 the bottom face button; hold Left Shift or the left trigger to go slowly. Tab or the pad's Menu/Start button opens the
 controls screen: pick a row and press what you want to bind (an axis takes a stick, a trigger or two keys/buttons, one
 for each way); Backspace or the left face button clears a row. A clash with another action asks whether to move the
-input, keep both or cancel. The screen also saves the bindings to a file, loads them back and resets the defaults.
+input, keep both or cancel. The screen also saves the bindings to a file, loads them back and resets the defaults;
+Ctrl+S and Ctrl+O (Cmd on a Mac) save and load too, chords that do not also move the ship down with S.
 Keyboard, mouse (click a row) and pads all work. Esc quits from the game. `--frames N` quits after N frames;
 `--log-stalls` prints any long pause between frames.
 
 The game never looks at a key code or a pad button: everything goes through `brightkiln.actions`, so a rebinding is
-seen everywhere at once. Only the controls screen's mouse clicks use the pointer position.
+seen everywhere at once. Only the controls screen's mouse clicks use the pointer position. This is a one-player game,
+so its actions read every pad; for two players, give each their own `Actions` limited to their pad (`Actions.pad`),
+as tutorial section 12 shows.
 """
 import math
 import os
@@ -45,6 +48,8 @@ button ui_down = key down, key s, pad dpad_down, pad left_y+
 button ui_select = key return, key space, pad south
 button ui_back = key escape, pad east
 button ui_clear = key backspace, key delete, pad west
+button ui_save = key ctrl+s, key super+s
+button ui_load = key ctrl+o, key super+o
 """
 REBINDABLE = ("move_x", "move_y", "dash", "slow")
 MENU = REBINDABLE + ("save", "load", "reset", "back")
@@ -119,9 +124,13 @@ class Controls:
             self.game.say(f"{MENU[self.sel]}: cleared")
         elif c.pressed("ui_select"):
             self.activate()
+        elif c.pressed("ui_save"):
+            self.activate("save")
+        elif c.pressed("ui_load"):
+            self.activate("load")
 
-    def activate(self):
-        item, g = MENU[self.sel], self.game
+    def activate(self, item=None):
+        item, g = item or MENU[self.sel], self.game
         if item in REBINDABLE:
             self.parts = []
             self.listen(item)
@@ -161,6 +170,10 @@ class Controls:
             if binding.startswith("mouse"):
                 self.mode, self.prompt = "browse", ""
                 self.game.say(f"{action}: a mouse button cannot steer; use keys, pad buttons, a stick or a trigger")
+                return
+            if binding.startswith("key ") and "+" in binding:
+                self.mode, self.prompt = "browse", ""
+                self.game.say(f"{action}: a chord ({actions.label(binding)}) cannot be one way of an axis")
                 return
             self.parts.append(binding)
             if len(self.parts) == 1:

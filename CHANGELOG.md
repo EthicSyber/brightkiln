@@ -46,6 +46,20 @@
   about a clash and moves the input or keeps both, saves to and loads from a file, and resets to the defaults, driven
   by the keyboard, the mouse or a pad. `test_demos.py` runs it in every window and loop and drives its game and
   controls screen with made-up events and virtual pads.
+- Input actions, piece 5: **one pad per player, and chords**. `Actions::set_pad(Some(id))` limits a set to one pad
+  (`None`, the default, reads every pad), so each local player gets their own set fed every event; the keyboard and
+  mouse are read as usual and listening hears only that pad. If the pad goes away its controls are released,
+  `pad_lost` turns true and no other pad takes its place (ids are never reused, so a returning pad is assigned
+  again). Chords: `Binding::KeyChord(Mods, key)` and `MouseChord(Mods, button)`, written `key ctrl+s`,
+  `key ctrl+shift+z`, `mouse alt+left` (modifiers ctrl, shift, alt, super; either side's key counts). The most specific
+  binding wins, decided when the key goes down: with Ctrl+S bound a plain S does not fire on Ctrl+S, but a plain key
+  with no chord on it still fires with modifiers held (Shift to run, W to walk), and a press stays as decided until
+  let go. A chord conflicts only with the same chord; `listen` hears chords, and a lone modifier when it is let go;
+  labels read "Ctrl+S" (super is "Cmd" on macOS). C: `bk_actions_set_pad` (0 for every pad), `bk_actions_pad`,
+  `bk_actions_pad_lost`; chords are bindings text. Python: `Actions.pad` (settable) and `Actions.pad_lost`. The
+  reference covers Players and Chords, the tutorial's section 12 has two players and shortcuts, and the demo's controls
+  screen saves and loads with Ctrl+S / Ctrl+O (Cmd on a Mac) and notes how to give two players a pad each.
+- Version 0.24.0 (`bk_version` 0x1800).
 
 ## 0.23.0
 

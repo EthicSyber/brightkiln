@@ -8,6 +8,8 @@
 //! axis throttle = pad trigger_right
 //! button menu_down (threshold 0.7) = pad left_y+, key down
 //! button unused = none
+//! button save = key ctrl+s, key super+s
+//! button select_all = mouse shift+left
 //! ```
 //!
 //! - Lines may also be separated by `;`. `#` starts a comment, which runs to the end of the line (or the next `;`).
@@ -19,6 +21,10 @@
 //!   axis named as the Python module names it: `south`, `dpad_up`, `left_x`, `trigger_right`...; `left_y+` / `left_y-`
 //!   for one half of an axis), and for axis actions `keys NEG POS` and `pads NEG POS` (the first reads -1, the second
 //!   +1).
+//! - Chords: modifiers joined to a key or mouse button with `+`, in any order: `key ctrl+s`, `key ctrl+shift+z`,
+//!   `mouse alt+left`. The modifiers are `ctrl`, `shift`, `alt` and `super` (Command on a Mac); either side's key
+//!   counts. A chord's key cannot be a modifier key, and pairs and pad bindings take no modifiers. Saved text writes
+//!   them in the order ctrl, shift, alt, super.
 //!
 //! [`Actions::load`](super::Actions::load) reads a text: each action it lists gets exactly the kind, settings and
 //! bindings given (its old bindings are replaced; an action not there yet is added), and actions it does not list are
@@ -26,7 +32,7 @@
 //! id order, settings only where they differ from the defaults; loading that text into any set of actions gives each
 //! listed action the same settings and bindings, and saving again gives the same text.
 
-use super::{name_ok, ActionKind, Actions, Binding, BK_ACTION_DEFAULT_THRESHOLD, BK_ACTION_MAX_BINDINGS};
+use super::{name_ok, ActionKind, Actions, Binding, Mods, BK_ACTION_DEFAULT_THRESHOLD, BK_ACTION_MAX_BINDINGS};
 use crate::gamepad::{Half, AXIS_NAMES, BUTTON_NAMES};
 use crate::keys::KEYS;
 use std::collections::HashSet;
@@ -46,6 +52,41 @@ fn key_of(name: &str) -> Result<i32, String> {
         .find(|k| k.constant.strip_prefix("K_").is_some_and(|c| c.to_ascii_lowercase() == name))
         .map(|k| k.code)
         .ok_or_else(|| format!("\"{name}\" is not a key name (space, a, lshift, kp0, semicolon...)"))
+}
+
+/// The modifiers' names in bindings text, in the order saved text writes them.
+pub const MOD_NAMES: [(&str, Mods); 4] =
+    [("ctrl", Mods::CTRL), ("shift", Mods::SHIFT), ("alt", Mods::ALT), ("super", Mods::SUPER)];
+
+/// Split `ctrl+shift+s` into the modifiers and the rest (`s`).
+fn chord_of(word: &str) -> Result<(Mods, &str), String> {
+    let mut parts: Vec<&str> = word.split('+').collect();
+    let last = parts.pop().unwrap_or("");
+    let mut mods = Mods::NONE;
+    for p in parts {
+        let m = MOD_NAMES
+            .iter()
+            .find(|(n, _)| *n == p)
+            .map(|&(_, m)| m)
+            .ok_or_else(|| format!("\"{p}\" in \"{word}\" is not a modifier (ctrl, shift, alt, super)"))?;
+        if mods.contains(m) {
+            return Err(format!("\"{word}\" names {p} twice"));
+        }
+        mods = mods | m;
+    }
+    if last.is_empty() {
+        return Err(format!("\"{word}\" has nothing after the last \"+\""));
+    }
+    Ok((mods, last))
+}
+
+fn mods_text(m: Mods) -> String {
+    MOD_NAMES.iter().filter(|(_, x)| m.contains(*x)).map(|(n, _)| format!("{n}+")).collect()
+}
+
+fn mouse_name(m: i32) -> String {
+    let name = usize::try_from(m - 1).ok().and_then(|i| MOUSE_NAMES.get(i)).map(|s| s.to_string());
+    name.unwrap_or_else(|| format!("#{m}"))
 }
 
 fn pad_button_of(name: &str) -> Result<i32, String> {
@@ -88,10 +129,9 @@ impl fmt::Display for Binding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Binding::Key(k) => write!(f, "key {}", num_name(k, key_name)),
-            Binding::Mouse(m) => {
-                let name = usize::try_from(m - 1).ok().and_then(|i| MOUSE_NAMES.get(i)).map(|s| s.to_string());
-                write!(f, "mouse {}", name.unwrap_or_else(|| format!("#{m}")))
-            }
+            Binding::KeyChord(m, k) => write!(f, "key {}{}", mods_text(m), num_name(k, key_name)),
+            Binding::Mouse(m) => write!(f, "mouse {}", mouse_name(m)),
+            Binding::MouseChord(mods, m) => write!(f, "mouse {}{}", mods_text(mods), mouse_name(m)),
             Binding::PadButton(b) => write!(f, "pad {}", num_name(b, pad_button_name)),
             Binding::PadAxis(a, half) => {
                 let name = num_name(a, |a| AXIS_NAMES.get(usize::try_from(a).ok()?).map(|s| s.to_string()));
@@ -114,7 +154,7 @@ impl FromStr for Binding {
     type Err = String;
 
     /// Read one binding as bindings text writes it (`key space`, `mouse left`, `pad south`, `pad left_y-`,
-    /// `keys a d`, `pads dpad_left dpad_right`).
+    /// `keys a d`, `pads dpad_left dpad_right`, `key ctrl+s`, `mouse shift+left`).
     fn from_str(s: &str) -> Result<Self, String> {
         let words: Vec<&str> = s.split_whitespace().collect();
         let want = |n: usize, form: &str| {
@@ -127,14 +167,27 @@ impl FromStr for Binding {
         let b = match words.first().copied() {
             Some("key") => {
                 want(2, "key NAME")?;
-                Binding::Key(key_of(words[1])?)
+                let (mods, k) = chord_of(words[1])?;
+                let k = key_of(k)?;
+                if mods.is_empty() {
+                    Binding::Key(k)
+                } else {
+                    Binding::KeyChord(mods, k)
+                }
             }
             Some("mouse") => {
                 want(2, "mouse BUTTON")?;
-                let m = MOUSE_NAMES.iter().position(|&n| n == words[1]).ok_or_else(|| {
-                    format!("\"{}\" is not a mouse button (left, middle, right, back, forward)", words[1])
-                })?;
-                Binding::Mouse(m as i32 + 1)
+                let (mods, name) = chord_of(words[1])?;
+                let m =
+                    MOUSE_NAMES.iter().position(|&n| n == name).ok_or_else(|| {
+                        format!("\"{name}\" is not a mouse button (left, middle, right, back, forward)")
+                    })? as i32
+                        + 1;
+                if mods.is_empty() {
+                    Binding::Mouse(m)
+                } else {
+                    Binding::MouseChord(mods, m)
+                }
             }
             Some("pad") => {
                 want(2, "pad CONTROL")?;
@@ -313,8 +366,8 @@ impl Actions {
             a.deadzone = e.deadzone;
             a.threshold = e.threshold;
             a.bindings = e.bindings;
-            self.refresh_one(id.index());
         }
+        self.refresh();
         Ok(())
     }
 }

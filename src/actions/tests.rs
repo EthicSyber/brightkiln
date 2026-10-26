@@ -679,3 +679,213 @@ fn labels_for_players() {
     }
     assert_eq!(l(Binding::Key(-5)), "Key #-5");
 }
+
+// ---- chords
+
+use crate::keys::{BK_K_LCTRL, BK_K_LSHIFT, BK_K_LSUPER, BK_K_RCTRL, BK_K_S, BK_K_W};
+
+fn chords() -> (Actions, ActionId, ActionId, ActionId) {
+    let mut a = Actions::new();
+    a.load("button down = key s; button save = key ctrl+s; button save_as = key ctrl+shift+s").unwrap();
+    let ids = (a.id("down").unwrap(), a.id("save").unwrap(), a.id("save_as").unwrap());
+    (a, ids.0, ids.1, ids.2)
+}
+
+fn held(a: &Actions, ids: &[ActionId]) -> Vec<bool> {
+    ids.iter().map(|&i| a.down(i)).collect()
+}
+
+#[test]
+fn chords_in_bindings_text() {
+    let b: Binding = "key ctrl+s".parse().unwrap();
+    assert_eq!(b, Binding::KeyChord(Mods::CTRL, BK_K_S));
+    let b: Binding = "key super+shift+ctrl+s".parse().unwrap();
+    assert_eq!(b.to_string(), "key ctrl+shift+super+s", "saved in one order");
+    let b: Binding = "mouse alt+left".parse().unwrap();
+    assert_eq!(b, Binding::MouseChord(Mods::ALT, 1));
+    assert_eq!(b.to_string(), "mouse alt+left");
+    for bad in ["key ctrl+ctrl+s", "key ctrl+", "key hyper+s", "key ctrl+lshift", "keys ctrl+a d", "pad ctrl+south"] {
+        assert!(bad.parse::<Binding>().is_err(), "{bad}");
+    }
+    assert!(Binding::KeyChord(Mods::NONE, BK_K_S).validate().is_err());
+    assert!(Binding::MouseChord(Mods::SHIFT, 6).validate().is_err());
+    assert_eq!(Mods::from_bits(16), None);
+    assert_eq!(Mods::from_bits(3), Some(Mods::CTRL | Mods::SHIFT));
+    let (a, ..) = chords();
+    let text = a.save();
+    assert!(text.contains("button save_as = key ctrl+shift+s"), "{text}");
+    let mut again = Actions::new();
+    again.load(&text).unwrap();
+    assert_eq!(again.save(), text);
+}
+
+#[test]
+fn the_most_specific_chord_wins() {
+    let (mut a, d, s, sa) = chords();
+    let all = [d, s, sa];
+    key(&mut a, BK_K_S, true);
+    a.update();
+    assert_eq!(held(&a, &all), [true, false, false], "plain S");
+    key(&mut a, BK_K_S, false);
+    key(&mut a, BK_K_RCTRL, true);
+    key(&mut a, BK_K_S, true);
+    a.update();
+    assert_eq!(held(&a, &all), [false, true, false], "Ctrl+S, from either Ctrl, outranks S");
+    key(&mut a, BK_K_S, false);
+    key(&mut a, BK_K_LSHIFT, true);
+    key(&mut a, BK_K_S, true);
+    a.update();
+    assert_eq!(held(&a, &all), [false, false, true], "Ctrl+Shift+S outranks both");
+    key(&mut a, BK_K_S, false);
+    key(&mut a, BK_K_RCTRL, false);
+    key(&mut a, BK_K_S, true);
+    a.update();
+    assert_eq!(held(&a, &all), [true, false, false], "nothing bound to Shift+S: plain S still fires");
+}
+
+#[test]
+fn a_press_stays_as_decided() {
+    let (mut a, d, s, _) = chords();
+    key(&mut a, BK_K_S, true);
+    key(&mut a, BK_K_LCTRL, true);
+    a.update();
+    assert_eq!(held(&a, &[d, s]), [true, false], "Ctrl after S does not make Ctrl+S");
+    key(&mut a, BK_K_S, false);
+    key(&mut a, BK_K_S, true);
+    a.update();
+    assert_eq!(held(&a, &[d, s]), [false, true]);
+    key(&mut a, BK_K_LCTRL, false);
+    a.update();
+    assert_eq!(edges(&a, s), (true, false, false), "letting go of Ctrl first keeps it");
+    key(&mut a, BK_K_S, false);
+    a.update();
+    assert_eq!(edges(&a, s), (false, false, true));
+}
+
+#[test]
+fn chords_outrank_pairs_and_mouse_chords_work() {
+    let mut a = Actions::new();
+    a.load("axis move = keys a d; button dash = key ctrl+d; button pick = mouse left; button add = mouse shift+left")
+        .unwrap();
+    let (m, dash, pick, add) =
+        (a.id("move").unwrap(), a.id("dash").unwrap(), a.id("pick").unwrap(), a.id("add").unwrap());
+    key(&mut a, BK_K_LCTRL, true);
+    key(&mut a, BK_K_D, true);
+    a.update();
+    assert_eq!((a.value(m), a.down(dash)), (0.0, true));
+    key(&mut a, BK_K_LCTRL, false);
+    key(&mut a, BK_K_LSHIFT, true);
+    a.handle(RawInput::Mouse { button: 1, down: true });
+    a.update();
+    assert_eq!(held(&a, &[pick, add]), [false, true]);
+    a.handle(RawInput::FocusLost);
+    a.update();
+    assert_eq!(held(&a, &[m, dash, pick, add]), [false; 4]);
+}
+
+#[test]
+fn binding_a_chord_rereads_other_actions_without_edges() {
+    let mut a = Actions::new();
+    let d = a.add_button("down").unwrap();
+    let s = a.add_button("save").unwrap();
+    a.bind(d, Binding::Key(BK_K_S)).unwrap();
+    key(&mut a, BK_K_LCTRL, true);
+    key(&mut a, BK_K_S, true);
+    a.update();
+    assert!(a.down(d), "nothing outranks S yet");
+    a.bind(s, Binding::KeyChord(Mods::CTRL, BK_K_S)).unwrap();
+    a.update();
+    assert_eq!((edges(&a, d), edges(&a, s)), ((false, false, false), (true, false, false)));
+}
+
+#[test]
+fn chord_conflicts_and_labels() {
+    let (a, d, s, _) = chords();
+    assert_eq!(a.conflicts(Binding::KeyChord(Mods::CTRL, BK_K_S)), [s]);
+    assert_eq!(a.conflicts(Binding::Key(BK_K_S)), [d]);
+    assert_eq!(Binding::KeyChord(Mods::CTRL | Mods::SHIFT, BK_K_S).label(), "Ctrl+Shift+S");
+    assert_eq!(Binding::MouseChord(Mods::ALT, 3).label(), "Alt+Mouse Right");
+    let sup = if cfg!(target_os = "macos") { "Cmd+W" } else { "Super+W" };
+    assert_eq!(Binding::KeyChord(Mods::SUPER, BK_K_W).label(), sup);
+}
+
+#[test]
+fn listen_hears_chords_and_lone_modifiers() {
+    let mut a = Actions::new();
+    a.load("button run = key lshift").unwrap();
+    let run = a.id("run").unwrap();
+    // A modifier pressed while listening is held back, and heard as part of a chord.
+    a.listen();
+    key(&mut a, BK_K_LCTRL, true);
+    assert!(a.listening());
+    key(&mut a, BK_K_S, true);
+    assert_eq!(a.take_listened(), Some(Binding::KeyChord(Mods::CTRL, BK_K_S)));
+    key(&mut a, BK_K_S, false);
+    key(&mut a, BK_K_LCTRL, false);
+    // A modifier on its own is heard when let go, and fires nothing.
+    a.listen();
+    key(&mut a, BK_K_LSHIFT, true);
+    a.update();
+    assert!(!a.down(run) && a.take_listened().is_none());
+    key(&mut a, BK_K_LSHIFT, false);
+    a.update();
+    assert_eq!(a.take_listened(), Some(Binding::Key(BK_K_LSHIFT)));
+    assert_eq!(edges(&a, run), (false, false, false));
+    // A modifier held before listening counts too, and the mouse makes chords.
+    key(&mut a, BK_K_LSUPER, true);
+    a.listen();
+    a.handle(RawInput::Mouse { button: 1, down: true });
+    assert_eq!(a.take_listened(), Some(Binding::MouseChord(Mods::SUPER, 1)));
+}
+
+// ---- one pad per player
+
+#[test]
+fn a_set_can_read_one_pad() {
+    let mut p1 = Actions::new();
+    let mut p2 = Actions::new();
+    for p in [&mut p1, &mut p2] {
+        p.load("button jump = pad south, key space; axis x = pad left_x").unwrap();
+    }
+    let (j, x) = (p1.id("jump").unwrap(), p1.id("x").unwrap());
+    p1.set_pad(Some(1));
+    p2.set_pad(Some(2));
+    assert_eq!((p1.pad(), p2.pad()), (Some(1), Some(2)));
+    let feed = |sets: &mut [&mut Actions], i: RawInput| {
+        for s in sets.iter_mut() {
+            s.handle(i);
+            s.update();
+        }
+    };
+    let mut both = [&mut p1, &mut p2];
+    feed(&mut both, RawInput::PadButton { pad: 2, button: BK_PAD_BUTTON_SOUTH, down: true });
+    feed(&mut both, RawInput::PadAxis { pad: 1, axis: BK_PAD_AXIS_LEFTX, value: -0.8 });
+    assert_eq!((both[0].down(j), both[1].down(j)), (false, true));
+    assert_eq!((both[0].value(x), both[1].value(x)), (-0.8, 0.0));
+    feed(&mut both, RawInput::Key { key: BK_K_SPACE, down: true });
+    assert!(both[0].down(j), "the keyboard is read as usual");
+    feed(&mut both, RawInput::Key { key: BK_K_SPACE, down: false });
+    // Listening hears only the set's own pad.
+    both[0].listen();
+    feed(&mut both, RawInput::PadButton { pad: 2, button: BK_PAD_BUTTON_EAST, down: true });
+    assert!(both[0].listening());
+    feed(&mut both, RawInput::PadButton { pad: 1, button: BK_PAD_BUTTON_EAST, down: true });
+    assert_eq!(both[0].take_listened(), Some(Binding::PadButton(BK_PAD_BUTTON_EAST)));
+    // The pad goes away: released, lost, and no other pad takes its place.
+    feed(&mut both, RawInput::PadRemoved { pad: 2 });
+    assert_eq!(
+        (both[1].down(j), both[1].released(j), both[1].pad_lost(), both[0].pad_lost()),
+        (false, true, true, false)
+    );
+    feed(&mut both, RawInput::PadAdded { pad: 3 });
+    feed(&mut both, RawInput::PadButton { pad: 3, button: BK_PAD_BUTTON_SOUTH, down: true });
+    assert!(!both[1].down(j));
+    // Assigning again (or every pad) reads it at once, without an edge.
+    both[1].set_pad(Some(3));
+    both[1].update();
+    assert_eq!((edges(both[1], j), both[1].pad_lost()), ((true, false, false), false));
+    both[0].set_pad(None);
+    both[0].update();
+    assert!(both[0].down(j), "every pad again");
+    assert_eq!(both[0].pad(), None);
+}

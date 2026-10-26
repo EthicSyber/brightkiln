@@ -260,3 +260,28 @@ def test_actions_demo_controls_screen_works_with_the_mouse(tmp_path):
         game.draw(surface, bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf")))
         click(demo.MENU.index("back"))
         assert game.menu is None
+
+
+def test_actions_demo_chords_save_and_load(tmp_path):
+    demo, game, pads = _actions_game(tmp_path)
+    c = game.ctl
+    with pads, c:
+        _tap(game, bk.K_TAB)
+        menu = game.menu
+        _key(game, bk.K_LCTRL)
+        _tap(game, bk.K_s)                                    # Ctrl+S saves, and does not also move down (S)
+        assert menu.sel == 0 and (tmp_path / "controls.txt").exists()
+        c.clear_bindings("dash")
+        _tap(game, bk.K_o)                                    # Ctrl+O loads
+        _key(game, bk.K_LCTRL, down=False)
+        assert c.bindings("dash") == ["key space", "mouse left", "pad south"]
+        # A chord cannot be one way of an axis; a lone modifier is heard when let go.
+        _tap(game, bk.K_RETURN)
+        _key(game, bk.K_LCTRL)
+        _tap(game, bk.K_j)
+        _key(game, bk.K_LCTRL, down=False)
+        assert menu.mode == "browse" and "cannot be one way of an axis" in game.log[-1]
+        _tap(game, bk.K_DOWN, bk.K_DOWN, bk.K_DOWN, bk.K_RETURN)
+        assert demo.MENU[menu.sel] == "slow" and c.listening
+        _tap(game, bk.K_RSHIFT)
+        assert c.bindings("slow")[-1] == "key rshift"

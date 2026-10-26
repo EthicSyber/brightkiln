@@ -1,13 +1,14 @@
-//! Input actions against a plain model (any sequence of input, updates and binding changes), and fed from
-//! virtual gamepads end to end.
+//! Input actions against a plain model (any sequence of input, updates, binding changes and pad assignments, with
+//! Ctrl chords), and fed from virtual gamepads end to end.
 #![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
-use brightkiln::actions::{ActionId, ActionKind, Actions, Binding, RawInput};
+use brightkiln::actions::{ActionId, ActionKind, Actions, Binding, Mods, RawInput};
 use brightkiln::gamepad::{self, Gamepads, Half};
-use brightkiln::keys::{BK_K_A, BK_K_D, BK_K_LEFT, BK_K_RIGHT, BK_K_SPACE};
+use brightkiln::keys::{BK_K_A, BK_K_D, BK_K_LCTRL, BK_K_LEFT, BK_K_RCTRL, BK_K_RIGHT, BK_K_SPACE};
 use proptest::prelude::*;
 
 const KEYS: [i32; 5] = [BK_K_A, BK_K_D, BK_K_SPACE, BK_K_LEFT, BK_K_RIGHT];
+const CTRLS: [i32; 2] = [BK_K_LCTRL, BK_K_RCTRL];
 const PADS: u32 = 3;
 
 // ---- the model: plain state, everything recomputed from scratch ----
@@ -25,27 +26,53 @@ struct MAction {
 
 #[derive(Default)]
 struct Model {
-    keys: Vec<i32>,
-    mouse: [bool; 32],
+    keys: Vec<(i32, bool)>, // each held key, and whether a Ctrl was held when it went down
+    mouse: [Option<bool>; 32],
     pads: Vec<(u32, [bool; 21], [f32; 6])>, // kept sorted by id
+    only: Option<u32>,
+    lost: bool,
     actions: Vec<MAction>,
 }
 
 impl Model {
-    fn held(&self, k: i32) -> f32 {
-        self.keys.contains(&k) as i32 as f32
+    /// Is there a Ctrl chord on this key (or mouse button) in any action?
+    fn chord_on(&self, chord: Binding) -> bool {
+        self.actions.iter().any(|a| a.bindings.contains(&chord))
+    }
+    /// A key read by a plain binding (`ctrl` false) or its Ctrl chord: only Ctrl chords exist here, so a press made
+    /// with Ctrl held goes to the chord if there is one, and otherwise to the plain bindings.
+    fn held(&self, k: i32, ctrl: bool) -> f32 {
+        let fired = match self.keys.iter().find(|x| x.0 == k) {
+            Some(&(_, c)) if ctrl => c,
+            Some(&(_, c)) => !(c && self.chord_on(Binding::KeyChord(Mods::CTRL, k))),
+            None => false,
+        };
+        fired as i32 as f32
+    }
+    fn clicked(&self, m: i32, ctrl: bool) -> f32 {
+        let fired = match self.mouse[m as usize] {
+            Some(c) if ctrl => c,
+            Some(c) => !(c && self.chord_on(Binding::MouseChord(Mods::CTRL, m))),
+            None => false,
+        };
+        fired as i32 as f32
+    }
+    fn my_pads(&self) -> impl Iterator<Item = &(u32, [bool; 21], [f32; 6])> {
+        self.pads.iter().filter(|p| self.only.is_none() || self.only == Some(p.0))
     }
     fn pad_held(&self, b: i32) -> f32 {
-        self.pads.iter().any(|p| p.1[b as usize]) as i32 as f32
+        self.my_pads().any(|p| p.1[b as usize]) as i32 as f32
     }
     fn reading(&self, b: &Binding) -> f32 {
         match *b {
-            Binding::Key(k) => self.held(k),
-            Binding::Mouse(m) => self.mouse[m as usize] as i32 as f32,
+            Binding::Key(k) => self.held(k, false),
+            Binding::KeyChord(_, k) => self.held(k, true),
+            Binding::Mouse(m) => self.clicked(m, false),
+            Binding::MouseChord(_, m) => self.clicked(m, true),
             Binding::PadButton(x) => self.pad_held(x),
             Binding::PadAxis(ax, half) => {
                 let mut best = 0.0f32;
-                for p in &self.pads {
+                for p in self.my_pads() {
                     let v = p.2[ax as usize];
                     let v = match half {
                         Half::Whole => v,
@@ -58,7 +85,7 @@ impl Model {
                 }
                 best
             }
-            Binding::Keys(n, p) => self.held(p) - self.held(n),
+            Binding::Keys(n, p) => self.held(p, false) - self.held(n, false),
             Binding::PadButtons(n, p) => self.pad_held(p) - self.pad_held(n),
         }
     }
@@ -95,21 +122,30 @@ impl Model {
     fn input(&mut self, r: RawInput) {
         match r {
             RawInput::Key { key, down } => {
-                self.keys.retain(|k| *k != key);
-                if down {
-                    self.keys.push(key);
+                let ctrl = self.keys.iter().any(|k| CTRLS.contains(&k.0));
+                if !down {
+                    self.keys.retain(|k| k.0 != key);
+                } else if !self.keys.iter().any(|k| k.0 == key) {
+                    self.keys.push((key, ctrl));
                 }
             }
-            RawInput::Mouse { button, down } => self.mouse[button as usize] = down,
+            RawInput::Mouse { button, down } => {
+                let ctrl = self.keys.iter().any(|k| CTRLS.contains(&k.0));
+                let m = &mut self.mouse[button as usize];
+                *m = if !down { None } else { Some(m.unwrap_or(ctrl)) };
+            }
             RawInput::PadButton { pad, button, down } => self.pad(pad).1[button as usize] = down,
             RawInput::PadAxis { pad, axis, value } => self.pad(pad).2[axis as usize] = value.clamp(-1.0, 1.0),
             RawInput::PadAdded { pad } => {
                 self.pad(pad);
             }
-            RawInput::PadRemoved { pad } => self.pads.retain(|p| p.0 != pad),
+            RawInput::PadRemoved { pad } => {
+                self.lost |= self.only == Some(pad);
+                self.pads.retain(|p| p.0 != pad)
+            }
             RawInput::FocusLost => {
                 self.keys.clear();
-                self.mouse = [false; 32];
+                self.mouse = [None; 32];
             }
         }
         for i in 0..self.actions.len() {
@@ -120,8 +156,11 @@ impl Model {
             a.live = d;
         }
     }
-    fn settle(&mut self, i: usize) {
-        self.actions[i].live = self.eval(i).0;
+    /// After a change of bindings or settings: every action, as a chord changes what other actions' keys read.
+    fn settle(&mut self) {
+        for i in 0..self.actions.len() {
+            self.actions[i].live = self.eval(i).0;
+        }
     }
     fn update(&mut self) {
         for i in 0..self.actions.len() {
@@ -141,6 +180,7 @@ enum Step {
     Bind(usize, Binding),
     Unbind(usize, usize),
     Deadzone(usize, f32),
+    SetPad(Option<u32>),
 }
 
 fn key() -> impl Strategy<Value = i32> {
@@ -154,6 +194,7 @@ fn axis_value() -> impl Strategy<Value = f32> {
 fn input() -> impl Strategy<Value = RawInput> {
     prop_oneof![
         4 => (key(), any::<bool>()).prop_map(|(key, down)| RawInput::Key { key, down }),
+        2 => (prop::sample::select(CTRLS.to_vec()), any::<bool>()).prop_map(|(key, down)| RawInput::Key { key, down }),
         2 => (1..=3i32, any::<bool>()).prop_map(|(button, down)| RawInput::Mouse { button, down }),
         3 => (1..=PADS, 0..4i32, any::<bool>()).prop_map(|(pad, button, down)| RawInput::PadButton { pad, button, down }),
         3 => (1..=PADS, 0..3i32, axis_value()).prop_map(|(pad, axis, value)| RawInput::PadAxis { pad, axis, value }),
@@ -167,7 +208,10 @@ fn binding() -> impl Strategy<Value = Binding> {
     let half = prop::sample::select(vec![Half::Whole, Half::Positive, Half::Negative]);
     prop_oneof![
         key().prop_map(Binding::Key),
+        prop::sample::select(CTRLS.to_vec()).prop_map(Binding::Key),
+        key().prop_map(|k| Binding::KeyChord(Mods::CTRL, k)),
         (1..=3i32).prop_map(Binding::Mouse),
+        (1..=3i32).prop_map(|m| Binding::MouseChord(Mods::CTRL, m)),
         (0..4i32).prop_map(Binding::PadButton),
         (0..3i32, half).prop_map(|(a, h)| Binding::PadAxis(a, h)),
         (key(), key()).prop_filter("distinct", |(a, b)| a != b).prop_map(|(a, b)| Binding::Keys(a, b)),
@@ -182,6 +226,7 @@ fn step(n: usize) -> impl Strategy<Value = Step> {
         1 => (0..n, binding()).prop_map(|(i, b)| Step::Bind(i, b)),
         1 => (0..n, 0..4usize).prop_map(|(i, j)| Step::Unbind(i, j)),
         1 => (0..n, prop::sample::select(vec![0.0f32, 0.2, 0.5])).prop_map(|(i, d)| Step::Deadzone(i, d)),
+        1 => prop::option::of(1..=PADS).prop_map(Step::SetPad),
     ]
 }
 
@@ -225,6 +270,7 @@ proptest! {
                 Step::Input(r) => {
                     real.handle(r);
                     model.input(r);
+                    prop_assert_eq!(real.pad_lost(), model.lost);
                 }
                 Step::Update => {
                     real.update();
@@ -238,20 +284,26 @@ proptest! {
                 Step::Bind(i, b) if i < ids.len() => {
                     if real.bind(ids[i], b).is_ok() && !model.actions[i].bindings.contains(&b) {
                         model.actions[i].bindings.push(b);
-                        model.settle(i);
+                        model.settle();
                     }
                 }
                 Step::Unbind(i, j) if i < ids.len() => {
                     if let Some(&b) = model.actions[i].bindings.get(j) {
                         prop_assert!(real.unbind(ids[i], b));
                         model.actions[i].bindings.remove(j);
-                        model.settle(i);
+                        model.settle();
                     }
                 }
                 Step::Deadzone(i, d) if i < ids.len() => {
                     real.set_deadzone(ids[i], d).unwrap();
                     model.actions[i].deadzone = d;
-                    model.settle(i);
+                    model.settle();
+                }
+                Step::SetPad(p) => {
+                    real.set_pad(p);
+                    model.only = p;
+                    model.lost = false;
+                    model.settle();
                 }
                 _ => {}
             }

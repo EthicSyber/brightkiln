@@ -325,6 +325,12 @@ int main(void) {
   `BK_ACTION_INPUT_PAD_ADDED`, `BK_ACTION_INPUT_PAD_REMOVED` (releases what that pad held) and
   `BK_ACTION_INPUT_FOCUS_LOST` (releases every key and mouse button). This is the way in from another windowing
   library or a replay. `bk_actions_handle_event` is behind `BK_WINDOW`, like the windows.
+- **Players.** `bk_actions_set_pad(a, pad)` limits a set to one pad id (0, the default, means every pad; pad ids
+  start at 1), so each player can have their own set: feed every set every event. `bk_actions_pad` gives it back and
+  `bk_actions_pad_lost` is 1 once that pad has gone away; no other pad takes its place, and a pad that comes back has
+  a new id to assign. **Chords** need nothing new: they are bindings text (`"key ctrl+s"`, `"mouse shift+left"`),
+  and the modifiers come from the key events you already feed. See Players and Chords in
+  [How actions behave](reference.md#how-actions-behave).
 - **Controls screens.** `bk_actions_listen` / `bk_actions_listen_for(a, id)` wait for the next fresh input,
   `bk_actions_listening` says whether they still are, `bk_actions_take_listened` gives what was heard (once) and
   `bk_actions_cancel_listen` gives up. `bk_actions_conflicts` lists the ids already using an input (call it with

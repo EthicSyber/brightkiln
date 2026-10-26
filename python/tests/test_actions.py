@@ -261,3 +261,66 @@ def test_handles_are_freed():
     del a
     gc.collect()
     assert actions.live_handles() == before
+
+
+def test_chords():
+    a = actions.Actions("button down = key s; button save = key ctrl+s; button add = mouse shift+left")
+    assert a.bindings("save") == ["key ctrl+s"]
+    a.bind("save", "key super+ctrl+s")
+    assert a.bindings("save") == ["key ctrl+s", "key ctrl+super+s"]
+    with pytest.raises(ValueError, match="modifier"):
+        a.bind("save", "key ctrl+lshift")
+    assert actions.label("key ctrl+shift+s") == "Ctrl+Shift+S"
+    assert a.conflicts("key ctrl+s") == ["save"] and a.conflicts("key s") == ["down"]
+
+
+@needs_events
+def test_the_most_specific_chord_wins():
+    a = actions.Actions("button down = key s; button save = key ctrl+s; button walk = key w")
+    key(a, bk.K_LCTRL)
+    key(a, bk.K_s)
+    key(a, bk.K_w)
+    a.update()
+    assert (a.down("down"), a.down("save"), a.down("walk")) == (False, True, True)
+    key(a, bk.K_LCTRL, False)
+    a.update()
+    assert a.down("save"), "kept until S is let go"
+    a.listen()
+    key(a, bk.K_RSHIFT)
+    key(a, bk.K_x)
+    assert a.take_listened() == "key shift+x"
+
+
+def test_one_pad_per_player(pads):
+    p1, p2 = actions.Actions("button jump = pad south"), actions.Actions("button jump = pad south")
+    assert p1.pad is None
+    v1, v2 = pads.add_virtual(), pads.add_virtual()
+    ids = []
+    for e in pads.update():
+        ids.append(e.pad)
+        p1.handle(e)
+        p2.handle(e)
+    p1.pad, p2.pad = ids
+    assert (p1.pad, p2.pad) == tuple(ids)
+    with pytest.raises(ValueError):
+        p1.pad = 0
+
+    def step():
+        for e in pads.update():
+            p1.handle(e)
+            p2.handle(e)
+        p1.update()
+        p2.update()
+
+    v2.press("south")
+    step()
+    assert (p1.down("jump"), p2.down("jump")) == (False, True)
+    v2.remove()
+    step()
+    assert (p2.down("jump"), p2.released("jump"), p2.pad_lost, p1.pad_lost) == (False, True, True, False)
+    v1.press("south")
+    step()
+    assert (p1.down("jump"), p2.down("jump")) == (True, False), "no other pad takes the lost one's place"
+    p2.pad = None
+    p2.update()
+    assert p2.down("jump") and not p2.pad_lost

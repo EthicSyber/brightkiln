@@ -20,6 +20,8 @@ A thin layer over the C actions API (``bk_actions_*``).
 Actions are named by their name (or by the id `add_button` / `add_axis` returned). Bindings are bindings text, one
 at a time (``"key space"``, ``"mouse left"``, ``"pad left_y-"``, ``"keys a d"``), the same spelling as in the text
 `save` writes and `load` reads; `label` turns one into what to show a player (``"Space"``, ``"Left Stick ↑"``).
+Chords need modifiers held: ``"key ctrl+s"``, ``"mouse shift+left"``. For local multiplayer, give each player an
+`Actions` limited to their pad with `pad`, and feed every set every event.
 """
 import ctypes
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_void_p
@@ -74,6 +76,9 @@ _sig = {
     "bk_actions_cancel_listen": [_P],
     "bk_actions_take_listened": [_P] + _TEXT_OUT,
     "bk_actions_label": [c_char_p, c_size_t, c_uint32] + _TEXT_OUT,
+    "bk_actions_set_pad": [_P, c_uint32],
+    "bk_actions_pad": [_P, POINTER(c_uint32)],
+    "bk_actions_pad_lost": [_P],
 }
 for _n, _a in _sig.items():
     _f = getattr(_L, _n)
@@ -288,6 +293,30 @@ class Actions:
         vx, vy = c_float(), c_float()
         _check(_L.bk_actions_vector(self._handle, self._id(x), self._id(y), ctypes.byref(vx), ctypes.byref(vy)))
         return vx.value, vy.value
+
+    # ---- players
+
+    @property
+    def pad(self):
+        """The one pad this set reads (an id from the gamepads), or None for every pad (the default). Set it for
+        local multiplayer: one set per player, each fed every event; keys and mouse are read as usual and `listen`
+        hears only this pad. If the pad goes away its controls read as released, `pad_lost` turns True, and no other
+        pad takes its place: a pad that comes back has a new id, so set it again. Makes no pressed or released
+        edge."""
+        p = c_uint32()
+        _check(_L.bk_actions_pad(self._handle, ctypes.byref(p)))
+        return p.value or None
+
+    @pad.setter
+    def pad(self, pad):
+        if pad is not None and (not isinstance(pad, int) or isinstance(pad, bool) or not 0 < pad < 2**32):
+            raise ValueError(f"pad must be a pad id (from 1) or None, not {pad!r}")
+        _check(_L.bk_actions_set_pad(self._handle, pad or 0))
+
+    @property
+    def pad_lost(self):
+        """Has the pad given to `pad` gone away (its removal handled) since it was set?"""
+        return bool(_check(_L.bk_actions_pad_lost(self._handle)))
 
     # ---- bindings
 

@@ -925,6 +925,65 @@ pads.close()
 as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
 [reference](reference.md#bindings-text) has the bindings text in full.
 
+### Two players, and shortcuts
+
+For two players on one screen, give each their own set of actions and limit it to their pad. Feed both sets every
+event: each reads only its own pad (and the keyboard and mouse, so you can also give one player the keyboard and not
+the other).
+
+```python
+import brightkiln as bk
+from brightkiln import actions, gamepad
+
+CONTROLS = "button jump = pad south; axis move_x = pad left_x, pads dpad_left dpad_right"
+pads = gamepad.Gamepads(virtual_only=True)   # a real game: gamepad.Gamepads()
+players = [actions.Actions(CONTROLS), actions.Actions(CONTROLS)]
+first, second = pads.add_virtual(), pads.add_virtual()   # stand-ins for two real pads
+
+def frame():
+    for e in pads.update():
+        if e.type == gamepad.ADDED:
+            # "Press a button to join" is friendlier; here each new pad goes to the first player without one.
+            for p in players:
+                if p.pad is None or p.pad_lost:
+                    p.pad = e.pad
+                    break
+        for p in players:
+            p.handle(e)
+    for p in players:
+        p.update()
+
+frame()
+second.press("south")
+frame()
+assert [p.pressed("jump") for p in players] == [False, True]
+
+second.remove()                 # player 2's pad goes away
+frame()
+assert players[1].pad_lost      # show "reconnect", and assign the next pad that joins
+pads.close()
+```
+
+A set with no pad (the default) reads every pad, as before. A pad that comes back has a new id, which is why the
+code above hands it out again.
+
+**Shortcuts** such as Ctrl+S are chords: `key ctrl+s`. When the player presses Ctrl+S, the chord wins over a plain
+`key s` bound in the same set, so "save" does not also walk backwards; a plain key with no chord on it still fires with
+modifiers held, so Shift to run and W to walk work together. `listen` hears chords too, and `label` shows them as
+"Ctrl+S".
+
+```python
+import brightkiln as bk
+from brightkiln import actions
+
+editor = actions.Actions("button back = key s; button save = key ctrl+s; button run = key lshift")
+editor.handle(bk.Event(bk.KEYDOWN, key=bk.K_LCTRL))
+editor.handle(bk.Event(bk.KEYDOWN, key=bk.K_s))
+editor.update()
+assert editor.pressed("save") and not editor.down("back")
+print(actions.label("key ctrl+s"))   # Ctrl+S
+```
+
 ## 13. When something goes wrong
 
 | You see | Why, and what to do |

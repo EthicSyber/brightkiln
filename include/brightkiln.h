@@ -1248,6 +1248,12 @@ typedef struct BkGpuWindow BkGpuWindow;
 typedef struct BkGpuImage BkGpuImage;
 #endif
 
+/**
+ * Modifier keys a chord needs held ([`Binding::KeyChord`], [`Binding::MouseChord`]). Either side's key counts: left
+ * or right Ctrl is `CTRL`, and so on. Combine them with `|`.
+ */
+typedef struct Mods Mods;
+
 typedef struct BkSurface BkSurface;
 
 typedef struct BkTimers BkTimers;
@@ -1664,6 +1670,18 @@ typedef struct {
  */
 typedef int32_t (*BkDisplayFrameCallback)(void *user, BkDisplay *display);
 #endif
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -2860,6 +2878,25 @@ int32_t bk_actions_handle_input(BkActions *a,
  * Starts a new frame: until the next call, the reads answer for the input handled so far. Call it once a frame.
  */
 int32_t bk_actions_update(BkActions *a);
+
+/**
+ * Reads only pad `pad` (an id from the gamepads), or every pad with 0 (the default; pad ids start at 1). For local
+ * multiplayer: one set per player, each fed every event. Keys and mouse are read as usual, and listening hears only
+ * this pad. If the pad goes away its controls read as released and `bk_actions_pad_lost` turns 1; no other pad
+ * takes its place, and a pad that comes back has a new id, so assign it again. Makes no pressed or released edge.
+ */
+int32_t bk_actions_set_pad(BkActions *a,
+                           uint32_t pad);
+
+/**
+ * The one pad the set reads to `*pad`, or 0 for every pad.
+ */
+int32_t bk_actions_pad(const BkActions *a, uint32_t *pad);
+
+/**
+ * 1 if the pad given to `bk_actions_set_pad` has gone away (its removal handled) since it was set, else 0.
+ */
+int32_t bk_actions_pad_lost(const BkActions *a);
 
 /**
  * 1 if the action is held, else 0.

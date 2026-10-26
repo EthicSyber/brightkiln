@@ -21,7 +21,15 @@
 //!   either way, so it has pressed and released edges too (handy for menus driven by a stick).
 //!
 //! Gamepad bindings apply to every connected pad: a button is held if it is held on any pad, an axis reads the pad
-//! pushing it furthest. Losing the window focus releases the keys and mouse buttons (their release events will not
+//! pushing it furthest. For local multiplayer, give each player their own `Actions` and limit it to one pad with
+//! [`Actions::set_pad`] (feed every set every event; each reads only its own pad, and the keyboard and mouse as usual).
+//!
+//! A **chord** is a key or mouse button that needs modifiers held (Ctrl+S: [`Binding::KeyChord`]). Which bindings a
+//! press fires is decided when the key or button goes down, from the modifiers held then (either side's key counts):
+//! of the set's bindings on that key whose modifiers are all held, the ones needing the most win. So with Ctrl+S bound,
+//! a plain S does not fire on Ctrl+S, but with nothing bound to Shift+W a plain W still fires while Shift is held (run
+//! on Shift, walk on W). The press stays as it was decided until the key is let go: letting go of Ctrl first does not
+//! release Ctrl+S, and pressing Ctrl while S is held does not make it Ctrl+S. Losing the window focus releases the keys and mouse buttons (their release events will not
 //! arrive); a pad that goes away releases its controls. Auto-repeated key presses are ignored. Changing bindings,
 //! the deadzone or the threshold takes effect at once but makes no pressed or released edge.
 //!
@@ -41,7 +49,9 @@ use crate::gamepad::{
     BK_PAD_EV_ADDED, BK_PAD_EV_AXIS, BK_PAD_EV_BUTTONDOWN, BK_PAD_EV_BUTTONUP, BK_PAD_EV_REMOVED,
 };
 use crate::keys::KEYS;
+use crate::keys::{BK_K_LALT, BK_K_LCTRL, BK_K_LSHIFT, BK_K_LSUPER, BK_K_RALT, BK_K_RCTRL, BK_K_RSHIFT, BK_K_RSUPER};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::BitOr;
 
 /// How far an axis must be pushed to count as down, unless set otherwise.
 pub const BK_ACTION_DEFAULT_THRESHOLD: f32 = 0.5;
@@ -53,6 +63,68 @@ pub const BK_ACTION_MAX_BINDINGS: usize = 32;
 pub const BK_ACTION_MAX_MOUSE_BUTTON: i32 = 5;
 /// How far a pad axis must be pushed for [`Actions::listen`] to hear it.
 pub const BK_ACTION_LISTEN_PUSH: f32 = 0.5;
+
+/// Modifier keys a chord needs held ([`Binding::KeyChord`], [`Binding::MouseChord`]). Either side's key counts: left
+/// or right Ctrl is `CTRL`, and so on. Combine them with `|`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Mods(u8);
+
+impl Mods {
+    pub const NONE: Mods = Mods(0);
+    pub const CTRL: Mods = Mods(1);
+    pub const SHIFT: Mods = Mods(2);
+    pub const ALT: Mods = Mods(4);
+    /// The Command key on a Mac, the Windows key on a PC.
+    pub const SUPER: Mods = Mods(8);
+    /// Every modifier.
+    pub const ALL: Mods = Mods(15);
+
+    /// The modifiers from their bits (`CTRL` 1, `SHIFT` 2, `ALT` 4, `SUPER` 8), or `None` if other bits are set.
+    pub fn from_bits(bits: u8) -> Option<Mods> {
+        (bits & !Mods::ALL.0 == 0).then_some(Mods(bits))
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Are all of `other`'s modifiers in these?
+    pub fn contains(self, other: Mods) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// How many modifiers.
+    pub fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+
+    /// The modifier the key is (`BK_K_LCTRL` and `BK_K_RCTRL` are `CTRL`...), or `NONE` for any other key.
+    pub fn of_key(key: i32) -> Mods {
+        match key {
+            BK_K_LCTRL | BK_K_RCTRL => Mods::CTRL,
+            BK_K_LSHIFT | BK_K_RSHIFT => Mods::SHIFT,
+            BK_K_LALT | BK_K_RALT => Mods::ALT,
+            BK_K_LSUPER | BK_K_RSUPER => Mods::SUPER,
+            _ => Mods::NONE,
+        }
+    }
+}
+
+impl BitOr for Mods {
+    type Output = Mods;
+    fn bitor(self, o: Mods) -> Mods {
+        Mods(self.0 | o.0)
+    }
+}
+
+/// The modifiers the held keys make.
+fn mods_of<'a>(keys: impl Iterator<Item = &'a i32>) -> Mods {
+    keys.fold(Mods::NONE, |m, &k| m | Mods::of_key(k))
+}
 
 /// Names an action. Ids are handed out in order (0, 1, 2...) and stay valid for the life of the [`Actions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -86,6 +158,26 @@ pub enum Binding {
     Keys(i32, i32),
     /// Two pad buttons acting as an axis: the first reads -1, the second +1. Axis actions only.
     PadButtons(i32, i32),
+    /// A key pressed while the modifiers are held (Ctrl+S is `KeyChord(Mods::CTRL, BK_K_S)`). The modifiers must not
+    /// be `NONE` (that is [`Key`](Self::Key)), and the key must not be a modifier itself.
+    KeyChord(Mods, i32),
+    /// A mouse button pressed while the modifiers are held (Shift+left click is `MouseChord(Mods::SHIFT, 1)`).
+    MouseChord(Mods, i32),
+}
+
+fn mods_ok(m: Mods) -> Result<(), String> {
+    if m.is_empty() || !Mods::ALL.contains(m) {
+        return Err("a chord needs one or more modifiers (ctrl, shift, alt, super)".into());
+    }
+    Ok(())
+}
+
+fn mouse_ok(m: i32) -> Result<(), String> {
+    if (1..=BK_ACTION_MAX_MOUSE_BUTTON).contains(&m) {
+        Ok(())
+    } else {
+        Err(format!("{m} is not a mouse button (1 to {BK_ACTION_MAX_MOUSE_BUTTON})"))
+    }
 }
 
 fn key_ok(k: i32) -> Result<(), String> {
@@ -109,8 +201,19 @@ impl Binding {
     pub fn validate(&self) -> Result<(), String> {
         match *self {
             Binding::Key(k) => key_ok(k),
-            Binding::Mouse(m) if (1..=BK_ACTION_MAX_MOUSE_BUTTON).contains(&m) => Ok(()),
-            Binding::Mouse(m) => Err(format!("{m} is not a mouse button (1 to {BK_ACTION_MAX_MOUSE_BUTTON})")),
+            Binding::Mouse(m) => mouse_ok(m),
+            Binding::KeyChord(mods, k) => {
+                mods_ok(mods)?;
+                key_ok(k)?;
+                if !Mods::of_key(k).is_empty() {
+                    return Err("a modifier key cannot be the key of a chord (bind it on its own)".into());
+                }
+                Ok(())
+            }
+            Binding::MouseChord(mods, m) => {
+                mods_ok(mods)?;
+                mouse_ok(m)
+            }
             Binding::PadButton(b) => pad_button_ok(b),
             Binding::PadAxis(a, _) if (0..BK_PAD_AXIS_COUNT).contains(&a) => Ok(()),
             Binding::PadAxis(a, _) => Err(format!("{a} is not a pad axis")),
@@ -158,6 +261,7 @@ impl Binding {
     }
 
     /// Do the two bindings read any input in common (a key, a mouse or pad button, or the same part of a pad axis)?
+    /// A chord only overlaps the same chord: Ctrl+S and a plain S never fire on the same press.
     pub fn overlaps(&self, other: &Binding) -> bool {
         let same = |x: &Binding, y: &Binding| match (*x, *y) {
             (Binding::PadAxis(a, h), Binding::PadAxis(b, g)) => {
@@ -233,6 +337,8 @@ struct Listen {
     /// The kind of action the input is for ([`Actions::listen_for`]), if any.
     want: Option<ActionKind>,
     heard: Option<Binding>,
+    /// A modifier key pressed while listening: heard when let go, unless something else is heard first.
+    alone: Option<i32>,
     keys: HashSet<i32>,
     mouse: u32,
     pad_buttons: HashSet<(u32, i32)>,
@@ -244,9 +350,15 @@ struct Listen {
 pub struct Actions {
     actions: Vec<Action>,
     by_name: HashMap<String, ActionId>,
-    keys: HashSet<i32>,
+    /// The keys held, each with the modifiers held when it went down.
+    keys: HashMap<i32, Mods>,
     mouse: u32,
+    /// The modifiers held when each mouse button went down.
+    mouse_mods: [Mods; 32],
     pads: BTreeMap<u32, PadState>,
+    /// The one pad read ([`Actions::set_pad`]), or `None` for every pad.
+    pad: Option<u32>,
+    pad_lost: bool,
     listen: Listen,
 }
 
@@ -362,7 +474,7 @@ impl Actions {
             return Err(format!("an action can have at most {BK_ACTION_MAX_BINDINGS} bindings"));
         }
         a.bindings.push(b);
-        self.refresh_one(id.index());
+        self.refresh();
         Ok(())
     }
 
@@ -373,7 +485,7 @@ impl Actions {
         a.bindings.retain(|x| *x != b);
         let had = a.bindings.len() != before;
         if had {
-            self.refresh_one(id.index());
+            self.refresh();
         }
         had
     }
@@ -382,7 +494,7 @@ impl Actions {
     pub fn clear_bindings(&mut self, id: ActionId) {
         if let Some(a) = self.actions.get_mut(id.index()) {
             a.bindings.clear();
-            self.refresh_one(id.index());
+            self.refresh();
         }
     }
 
@@ -393,7 +505,7 @@ impl Actions {
             return Err("a deadzone must be at least 0 and less than 1".into());
         }
         self.need(id)?.deadzone = dz;
-        self.refresh_one(id.index());
+        self.refresh();
         Ok(())
     }
 
@@ -408,12 +520,35 @@ impl Actions {
             return Err("a threshold must be above 0 and at most 1".into());
         }
         self.need(id)?.threshold = t;
-        self.refresh_one(id.index());
+        self.refresh();
         Ok(())
     }
 
     pub fn threshold(&self, id: ActionId) -> Option<f32> {
         self.get(id).map(|a| a.threshold)
+    }
+
+    /// Read only pad `pad` (an id from the gamepads), or every pad with `None` (the default). For local multiplayer:
+    /// one `Actions` per player, each fed every event. The keyboard and mouse are read as usual, and
+    /// [`listen`](Self::listen) hears only this pad. Takes effect at once but makes no pressed or released edge.
+    ///
+    /// If the pad goes away its controls read as released or at rest, [`pad_lost`](Self::pad_lost) turns true, and
+    /// the set keeps waiting for that pad: no other pad takes its place. A pad that comes back has a new id (ids are
+    /// never reused), so the game assigns it again, e.g. with a "press a button to join" screen.
+    pub fn set_pad(&mut self, pad: Option<u32>) {
+        self.pad = pad;
+        self.pad_lost = false;
+        self.refresh();
+    }
+
+    /// The one pad this set reads, or `None` for every pad.
+    pub fn pad(&self) -> Option<u32> {
+        self.pad
+    }
+
+    /// Has the pad given to [`set_pad`](Self::set_pad) gone away (its removal handled) since it was set?
+    pub fn pad_lost(&self) -> bool {
+        self.pad_lost
     }
 
     // ---- input ----
@@ -473,9 +608,14 @@ impl Actions {
                 if key == 0 {
                     false
                 } else if down {
-                    self.keys.insert(key)
+                    if self.keys.contains_key(&key) {
+                        return false;
+                    }
+                    let mods = mods_of(self.keys.keys());
+                    self.keys.insert(key, mods);
+                    true
                 } else {
-                    self.keys.remove(&key)
+                    self.keys.remove(&key).is_some()
                 }
             }
             RawInput::Mouse { button, down } => {
@@ -485,6 +625,9 @@ impl Actions {
                 let before = self.mouse;
                 let bit = 1u32 << (button - 1);
                 if down {
+                    if self.mouse & bit == 0 {
+                        self.mouse_mods[(button - 1) as usize] = mods_of(self.keys.keys());
+                    }
                     self.mouse |= bit;
                 } else {
                     self.mouse &= !bit;
@@ -518,7 +661,12 @@ impl Actions {
                 self.pads.entry(pad).or_default();
                 false
             }
-            RawInput::PadRemoved { pad } => self.pads.remove(&pad).is_some(),
+            RawInput::PadRemoved { pad } => {
+                if self.pad == Some(pad) {
+                    self.pad_lost = true;
+                }
+                self.pads.remove(&pad).is_some()
+            }
             RawInput::FocusLost => {
                 let had = !self.keys.is_empty() || self.mouse != 0;
                 self.keys.clear();
@@ -530,18 +678,32 @@ impl Actions {
 
     /// Listening and held-back inputs: what of `input` goes on to the actions.
     fn screen(&mut self, input: RawInput) -> Option<RawInput> {
+        let only = self.pad;
+        let mine = |pad: u32| only.is_none_or(|p| p == pad);
         let l = &mut self.listen;
+        // The modifiers held now, counting those held back.
+        let mods = mods_of(self.keys.keys().chain(l.keys.iter()));
         match input {
             RawInput::Key { key, down } => {
                 if l.keys.contains(&key) {
                     if !down {
                         l.keys.remove(&key);
+                        if l.on && l.alone == Some(key) {
+                            l.hear(Binding::Key(key));
+                        }
                     }
                     return None;
                 }
-                if down && l.on && !self.keys.contains(&key) && key_ok(key).is_ok() {
+                if down && l.on && !self.keys.contains_key(&key) && key_ok(key).is_ok() {
                     l.keys.insert(key);
-                    l.hear(Binding::Key(key));
+                    if !Mods::of_key(key).is_empty() {
+                        // Perhaps the start of a chord: heard when let go, if nothing else is heard first.
+                        l.alone = Some(key);
+                    } else if mods.is_empty() {
+                        l.hear(Binding::Key(key));
+                    } else {
+                        l.hear(Binding::KeyChord(mods, key));
+                    }
                     return None;
                 }
             }
@@ -555,7 +717,7 @@ impl Actions {
                 }
                 if down && l.on && self.mouse & bit == 0 && button <= BK_ACTION_MAX_MOUSE_BUTTON {
                     l.mouse |= bit;
-                    l.hear(Binding::Mouse(button));
+                    l.hear(if mods.is_empty() { Binding::Mouse(button) } else { Binding::MouseChord(mods, button) });
                     return None;
                 }
             }
@@ -567,7 +729,7 @@ impl Actions {
                     return None;
                 }
                 let held = self.pads.get(&pad).is_some_and(|p| p.buttons & (1 << button) != 0);
-                if down && l.on && !held {
+                if down && l.on && !held && mine(pad) {
                     l.pad_buttons.insert((pad, button));
                     l.hear(Binding::PadButton(button));
                     return None;
@@ -584,7 +746,7 @@ impl Actions {
                 }
                 let old = self.pads.get(&pad).map_or(0.0, |p| p.axes[axis as usize]);
                 // A fresh push: past the mark now, and not past it the same way before.
-                if l.on && v.abs() >= BK_ACTION_LISTEN_PUSH && old * v.signum() < BK_ACTION_LISTEN_PUSH {
+                if l.on && mine(pad) && v.abs() >= BK_ACTION_LISTEN_PUSH && old * v.signum() < BK_ACTION_LISTEN_PUSH {
                     let trigger = axis == BK_PAD_AXIS_TRIGGERLEFT || axis == BK_PAD_AXIS_TRIGGERRIGHT;
                     let half = if trigger || l.want == Some(ActionKind::Axis) {
                         Half::Whole
@@ -612,16 +774,40 @@ impl Actions {
         Some(input)
     }
 
-    fn key(&self, k: i32) -> f32 {
-        if self.keys.contains(&k) {
+    /// Does a binding on this key (or mouse button) needing more modifiers than `m`, all of which are in `held`,
+    /// outrank `m`?
+    fn outranked(&self, mouse: bool, code: i32, m: Mods, held: Mods) -> bool {
+        self.actions.iter().flat_map(|a| &a.bindings).any(|b| match *b {
+            Binding::KeyChord(m2, k) if !mouse && k == code => held.contains(m2) && m2.count() > m.count(),
+            Binding::MouseChord(m2, b) if mouse && b == code => held.contains(m2) && m2.count() > m.count(),
+            _ => false,
+        })
+    }
+
+    /// Is the key held, and was its press decided for a binding needing modifiers `m`?
+    fn key(&self, k: i32, m: Mods) -> f32 {
+        match self.keys.get(&k) {
+            Some(&held) if held.contains(m) && !self.outranked(false, k, m, held) => 1.0,
+            _ => 0.0,
+        }
+    }
+
+    fn mouse(&self, b: i32, m: Mods) -> f32 {
+        let held = self.mouse_mods[(b - 1) as usize];
+        if self.mouse & (1 << (b - 1)) != 0 && held.contains(m) && !self.outranked(true, b, m, held) {
             1.0
         } else {
             0.0
         }
     }
 
+    /// The pads this set reads.
+    fn my_pads(&self) -> impl Iterator<Item = &PadState> {
+        self.pads.iter().filter(|(&id, _)| self.pad.is_none_or(|p| p == id)).map(|(_, p)| p)
+    }
+
     fn pad_button(&self, b: i32) -> f32 {
-        if self.pads.values().any(|p| p.buttons & (1 << b) != 0) {
+        if self.my_pads().any(|p| p.buttons & (1 << b) != 0) {
             1.0
         } else {
             0.0
@@ -631,18 +817,14 @@ impl Actions {
     /// One binding's reading, before the action's deadzone.
     fn binding_value(&self, b: &Binding) -> f32 {
         match *b {
-            Binding::Key(k) => self.key(k),
-            Binding::Mouse(m) => {
-                if self.mouse & (1 << (m - 1)) != 0 {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
+            Binding::Key(k) => self.key(k, Mods::NONE),
+            Binding::KeyChord(m, k) => self.key(k, m),
+            Binding::Mouse(b) => self.mouse(b, Mods::NONE),
+            Binding::MouseChord(m, b) => self.mouse(b, m),
             Binding::PadButton(btn) => self.pad_button(btn),
             Binding::PadAxis(ax, half) => {
                 let mut best = 0.0f32;
-                for p in self.pads.values() {
+                for p in self.my_pads() {
                     let v = p.axes[ax as usize];
                     let v = match half {
                         Half::Whole => v,
@@ -655,7 +837,7 @@ impl Actions {
                 }
                 best
             }
-            Binding::Keys(n, p) => self.key(p) - self.key(n),
+            Binding::Keys(n, p) => self.key(p, Mods::NONE) - self.key(n, Mods::NONE),
             Binding::PadButtons(n, p) => self.pad_button(p) - self.pad_button(n),
         }
     }
@@ -681,12 +863,15 @@ impl Actions {
         }
     }
 
-    /// Re-read one action after its settings changed, without making an edge.
-    fn refresh_one(&mut self, i: usize) {
-        let (value, down) = self.evaluate(&self.actions[i]);
-        let a = &mut self.actions[i];
-        a.live_value = value;
-        a.live_down = down;
+    /// Re-read the actions after their settings changed, without making an edge. All of them, as a new chord can
+    /// outrank another action's binding on the same key.
+    fn refresh(&mut self) {
+        for i in 0..self.actions.len() {
+            let (value, down) = self.evaluate(&self.actions[i]);
+            let a = &mut self.actions[i];
+            a.live_value = value;
+            a.live_down = down;
+        }
     }
 
     /// Start a new frame: from now until the next call, the reads answer for the input handled so far.
@@ -714,7 +899,10 @@ impl Actions {
     /// starts does not count until it is let go and pressed again. The first such input is heard as soon as it is
     /// handled (no need to wait for [`update`](Self::update)): [`take_listened`](Self::take_listened) then returns it
     /// as a binding and listening stops. A stick is heard as the half it was pushed along (`PadAxis(axis, Positive)`
-    /// or `Negative`; [`Binding::whole`] widens it) and a trigger as the whole axis.
+    /// or `Negative`; [`Binding::whole`] widens it) and a trigger as the whole axis. A key or mouse button pressed
+    /// while modifier keys are held is heard as a chord (`KeyChord`, `MouseChord`); a modifier key is heard (as a
+    /// plain key) when it is let go with nothing heard since it went down, so it can start a chord instead. With
+    /// [`set_pad`](Self::set_pad) only that pad is heard.
     ///
     /// The input heard does not reach the actions: it fires nothing, and counts as not held (a pad axis as at rest)
     /// until it is let go (a key or button released, an axis back under the mark), so binding it at once makes no
@@ -724,6 +912,7 @@ impl Actions {
         self.listen.on = true;
         self.listen.want = None;
         self.listen.heard = None;
+        self.listen.alone = None;
     }
 
     /// Like [`listen`](Self::listen), but what is heard suits the action `id`: for an axis action a stick is heard
@@ -789,6 +978,7 @@ impl Actions {
 impl Listen {
     fn hear(&mut self, b: Binding) {
         self.on = false;
+        self.alone = None;
         self.heard = Some(b);
     }
 }
