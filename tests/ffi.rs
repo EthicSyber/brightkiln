@@ -232,6 +232,7 @@ fn blit_ex_options_reach_the_core_field_by_field() {
         flip_x: true,
         flip_y: false,
         alpha: 200,
+        ..Default::default()
     };
     let mut want = Surface::new(24, 24);
     want.blit_ex(&src, 11.3, 9.8, &rust);

@@ -37,6 +37,9 @@ use crate::Color;
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub use crate::particle_draw::{ParticleShape, ParticleSprite, ParticleStyle};
+pub use crate::sprite::BlendMode;
+
 /// The most particles one emitter may hold (`max_particles`).
 pub const BK_MAX_PARTICLES: u32 = 262_144;
 /// The most colour stops in [`EmitterConfig::colors`].
@@ -726,6 +729,11 @@ impl ParticleSet {
     /// The emitters with their ids, lowest id first (the order to draw them in).
     pub fn iter(&self) -> impl Iterator<Item = (u32, &Emitter)> + '_ {
         self.emitters.iter().map(|(&id, e)| (id, &e.emitter))
+    }
+
+    /// Every live particle: emitters lowest id first, each emitter's oldest first (the order to draw them in).
+    pub fn particles(&self) -> impl Iterator<Item = &Particle> + '_ {
+        self.emitters.values().flat_map(|e| e.emitter.particles())
     }
 
     /// Live particles over all emitters.

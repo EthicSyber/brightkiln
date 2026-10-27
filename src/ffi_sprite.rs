@@ -73,6 +73,8 @@ pub(crate) unsafe fn blit_options(o: *const CBlitOptions) -> Result<BlitOptions,
         flip_x: o.flags & BK_BLIT_FLIP_X != 0,
         flip_y: o.flags & BK_BLIT_FLIP_Y != 0,
         alpha: o.alpha,
+        // Tint and blend mode join BkBlitOptions with the particles C API (0.27.0 piece 3).
+        ..BlitOptions::default()
     })
 }
 

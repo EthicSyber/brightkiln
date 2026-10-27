@@ -16,6 +16,17 @@
   `ParticleSet` holds many emitters by `u32` id (from 1, never reused), updates them in id order, and `spawn`s
   fire-and-forget emitters that remove themselves when done. Same-machine bit-identical results. Property-tested:
   replays, pool and life limits, birth order, exact rates, set replays.
+- **Particles**, piece 2: drawing, from Rust, on both renderers. `BlitOptions` gains `tint` (a colour multiplied into
+  every texel, alpha included; white by default) and `blend` (`BlendMode::Alpha`, the default, or `BlendMode::Add`,
+  which adds colour times alpha, saturating, for glows); the defaults draw exactly as before. `Surface::draw_particles`
+  and `gpu::Canvas::draw_particles` draw any particles in order (`Emitter::particles`, or the new
+  `ParticleSet::particles`, oldest first) in a `ParticleStyle`: solid squares or discs sized by the particle and
+  coloured by it, or a `ParticleSprite` (an image or sprite-sheet frames, optionally animated once over each
+  particle's life) scaled to the particle's size, turned by its angle and tinted by its colour; alpha or additive. An
+  optional `Camera2D` maps world to screen, scales by the zoom, keeps drawing inside its viewport and skips particles
+  outside it. The GPU draws a whole call as one batch; additive sums are exact. Tested: exact pixels for tint, additive,
+  squares, discs, frames and the camera; the GPU within 2 per channel of software for every style; determinism.
+  (Tint and blend reach `BkBlitOptions` with the C API in piece 3.)
 
 ## 0.26.0
 

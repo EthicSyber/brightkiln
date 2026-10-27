@@ -275,6 +275,7 @@ fn opts() -> impl Strategy<Value = BlitOptions> {
             flip_x,
             flip_y,
             alpha,
+            ..Default::default()
         })
 }
 

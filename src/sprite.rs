@@ -20,10 +20,26 @@
 //! - Sines and cosines come from an in-house series, so the result is the same on every platform,
 //!   and multiples of 90 degrees are exact.
 //!
+//! - A tint multiplies each texel's channels (`floor(c * t / 255)`, alpha too), then the opacity
+//!   multiplies the alpha the same way. [`BlendMode::Alpha`] mixes the result over the destination
+//!   (straight-alpha "over"); [`BlendMode::Add`] adds `floor(c * a / 255)` to each colour channel,
+//!   saturating at 255, and combines alpha like "over" (so glows brighten what is under them).
+//!
 //! With the default options the result is identical to a plain blit at the pixel nearest `(x, y)`
 //! (halves round down), so whole-number positions behave exactly like `blit`.
 
-use crate::surface::Rect;
+use crate::surface::{Color, Rect};
+
+/// How drawn pixels combine with the pixels already there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BlendMode {
+    /// Straight-alpha "over": the usual see-through mix.
+    #[default]
+    Alpha,
+    /// Additive: colour times alpha is added to the destination, saturating at 255. Good for fire,
+    /// sparks and glows.
+    Add,
+}
 
 /// Fraction bits of the fixed-point texel coordinates.
 pub(crate) const FRAC: u32 = 16;
@@ -53,13 +69,30 @@ pub struct BlitOptions {
     pub flip_y: bool,
     /// Opacity multiplied into the image's own alpha (255 leaves it unchanged).
     pub alpha: u8,
+    /// Colour multiplied into every texel, alpha included (white, the default, leaves it unchanged).
+    pub tint: Color,
+    /// How the pixels combine with the destination ([`BlendMode::Alpha`] by default).
+    pub blend: BlendMode,
 }
 
 impl Default for BlitOptions {
     fn default() -> Self {
-        Self { area: None, pivot: (0.0, 0.0), scale: (1.0, 1.0), angle: 0.0, flip_x: false, flip_y: false, alpha: 255 }
+        Self {
+            area: None,
+            pivot: (0.0, 0.0),
+            scale: (1.0, 1.0),
+            angle: 0.0,
+            flip_x: false,
+            flip_y: false,
+            alpha: 255,
+            tint: WHITE,
+            blend: BlendMode::Alpha,
+        }
     }
 }
+
+/// The tint that changes nothing.
+pub(crate) const WHITE: Color = Color::new(255, 255, 255, 255);
 
 /// One row of covered pixels: destination `x0..x1` on row `y`; at `x0` the fixed-point texel is
 /// `(u, v)`, and each step right adds `(du, dv)` (the plan's `a`, `c`).
@@ -80,6 +113,8 @@ pub(crate) struct Plan {
     pub flip_x: bool,
     pub flip_y: bool,
     pub alpha: u8,
+    pub tint: Color,
+    pub blend: BlendMode,
     /// Fixed-point texel at the centre of the reference pixel `(ox, oy)`.
     ou: i64,
     ov: i64,
@@ -144,7 +179,7 @@ impl Plan {
         clip: (i64, i64, i64, i64),
     ) -> Option<Self> {
         let (cx0, cy0, cx1, cy1) = clip;
-        if cx0 >= cx1 || cy0 >= cy1 || o.alpha == 0 {
+        if cx0 >= cx1 || cy0 >= cy1 || o.alpha == 0 || o.tint.a == 0 {
             return None;
         }
         let area = match o.area {
@@ -204,6 +239,8 @@ impl Plan {
             flip_x: o.flip_x,
             flip_y: o.flip_y,
             alpha: o.alpha,
+            tint: o.tint,
+            blend: o.blend,
             ou,
             ov,
             ox,
@@ -262,6 +299,8 @@ impl Plan {
             flip_x: fx,
             flip_y: fy,
             alpha,
+            tint: WHITE,
+            blend: BlendMode::Alpha,
             ou,
             ov,
             ox: dx,

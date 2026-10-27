@@ -67,9 +67,9 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
 struct ExIn {
     @location(0) pos: vec2<f32>,
     @location(1) uv: vec4<u32>,    // (u0, v0, du, dv)
-    @location(2) span: vec4<u32>,  // (x0, area x, area y, flags: 1 flip x, 2 flip y)
+    @location(2) span: vec4<u32>,  // (x0, area x, area y, flags: 1 flip x, 2 flip y, 4 additive)
     @location(3) area: vec4<u32>,  // (area w, area h, opacity, y0)
-    @location(4) steps: vec4<u32>, // (du, dv) per row down from y0; 0 for one-row spans
+    @location(4) steps: vec4<u32>, // (du, dv) per row down from y0 (0 for one-row spans), tint, 0
 };
 
 struct ExOut {
@@ -106,10 +106,21 @@ fn fs_ex(i: ExOut) -> @location(0) vec4<f32> {
     }
     var c = textureLoad(tex, vec2<i32>(i32(i.span.y + tu), i32(i.span.z + tv)), 0);
     let fade = i.area.z;
-    if (fade < 255u) {
-        // floor(a * fade / 255) on the 8-bit alpha, as the software renderer does.
-        let a = u32(round(c.a * 255.0));
-        c.a = f32(a * fade / 255u) / 255.0;
+    let tint = i.steps.z;
+    let add = (i.span.w & 4u) != 0u;
+    if (tint != 0xffffffffu || fade < 255u || add) {
+        // floor(c * t / 255) on each 8-bit channel, then the opacity on alpha, as the software
+        // renderer does (src/sprite.rs). Additive sprites hand the blender floor(c * a / 255), so
+        // the sum is exact (the additive pipeline adds the colour as it is).
+        let q = vec4<u32>(round(c * 255.0));
+        let t = vec4<u32>(tint & 0xffu, (tint >> 8u) & 0xffu, (tint >> 16u) & 0xffu, tint >> 24u);
+        let m = q * t / vec4<u32>(255u);
+        let a = m.w * fade / 255u;
+        var rgb = m.xyz;
+        if (add) {
+            rgb = rgb * a / vec3<u32>(255u);
+        }
+        c = vec4<f32>(vec3<f32>(rgb) / 255.0, f32(a) / 255.0);
     }
     return c;
 }

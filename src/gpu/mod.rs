@@ -8,7 +8,9 @@
 
 use crate::anim::SpriteSheet;
 use crate::camera::Camera2D;
-use crate::sprite::{BlitOptions, Plan};
+use crate::particle_draw::{self, Dab};
+use crate::particles::{Particle, ParticleStyle};
+use crate::sprite::{BlendMode, BlitOptions, Plan};
 use crate::surface::{
     circle_outline_spans, circle_spans, outline_rects, polygon_spans, thick_line, Color, LinePixels, Rect, Surface,
     ThickLine,
@@ -88,12 +90,13 @@ struct ExVertex {
     /// Fixed-point texel at the span's first pixel and the step per pixel right: (u, v, du, dv),
     /// as two's-complement u32 (the shader works modulo 2^32, which is exact here).
     uv: [u32; 4],
-    /// (first pixel x of the span, area x, area y, flags: 1 = flip x, 2 = flip y).
+    /// (first pixel x of the span, area x, area y, flags: 1 = flip x, 2 = flip y, 4 = additive).
     span: [u32; 4],
     /// (area w, area h, opacity 0..=255, first pixel y for `steps`).
     area: [u32; 4],
-    /// (du, dv) per pixel down, then unused: (0, 0) for a one-row span; a whole-tile quad
-    /// (see [`Canvas::draw_tiles`]) steps down its rows with these from `area[3]`.
+    /// (du, dv) per pixel down, then the tint (`r | g << 8 | b << 16 | a << 24`) and an unused 0:
+    /// (0, 0) steps for a one-row span; a whole-tile quad (see [`Canvas::draw_tiles`]) steps down its
+    /// rows with these from `area[3]`.
     steps: [u32; 4],
 }
 
@@ -108,17 +111,61 @@ fn push_plan_quad(xverts: &mut Vec<ExVertex>, p: &Plan) {
     let uv = [ou as u32, ov as u32, p.a as i32 as u32, p.c as i32 as u32];
     let span = [ox as i32 as u32, ax as u32, ay as u32, flags];
     let area = [aw as u32, ah as u32, p.alpha as u32, oy as i32 as u32];
-    let steps = [p.b as i32 as u32, p.d as i32 as u32, 0, 0];
+    let steps = [p.b as i32 as u32, p.d as i32 as u32, pack_tint(p.tint), 0];
     let v = |px: i64, py: i64| ExVertex { pos: [px as f32, py as f32], uv, span, area, steps };
     xverts.extend_from_slice(&[v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y0), v(x1, y1), v(x0, y1)]);
+}
+
+/// `c` with each colour channel times its alpha (`floor(c * a / 255)`), for the additive pipeline.
+fn premultiplied(c: Color) -> Color {
+    let m = |v: u8| (v as u32 * c.a as u32 / 255) as u8;
+    Color::new(m(c.r), m(c.g), m(c.b), c.a)
+}
+
+/// A tint packed for the shader: `r | g << 8 | b << 16 | a << 24`.
+fn pack_tint(c: Color) -> u32 {
+    c.r as u32 | (c.g as u32) << 8 | (c.b as u32) << 16 | (c.a as u32) << 24
+}
+
+/// Queue the covered rows of a plan, one quad per row span (see [`Canvas::blit_ex`]).
+fn push_plan_spans(xverts: &mut Vec<ExVertex>, plan: &Plan) {
+    let (ax, ay, aw, ah) = plan.area;
+    let add = plan.blend == BlendMode::Add;
+    let flags = (plan.flip_x as u32) | ((plan.flip_y as u32) << 1) | ((add as u32) << 2);
+    // Areas are at most the texture limit wide (well under 2^16 texels), so every texel inside one
+    // fits in u32 fixed point; the steps are below 2^26 in size, so i64 -> i32 -> u32 is exact.
+    let (du, dv) = (plan.a as i32 as u32, plan.c as i32 as u32);
+    let area = [aw as u32, ah as u32, plan.alpha as u32, 0];
+    let steps = [0, 0, pack_tint(plan.tint), 0];
+    for sp in plan.spans() {
+        let (fx0, fx1, fy0, fy1) = (sp.x0 as f32, sp.x1 as f32, sp.y as f32, (sp.y + 1) as f32);
+        let uv = [sp.u as u32, sp.v as u32, du, dv];
+        let span = [sp.x0 as u32, ax as u32, ay as u32, flags];
+        let v = |px: f32, py: f32| ExVertex { pos: [px, py], uv, span, area, steps };
+        xverts.extend_from_slice(&[v(fx0, fy0), v(fx1, fy0), v(fx0, fy1), v(fx1, fy0), v(fx1, fy1), v(fx0, fy1)]);
+    }
 }
 
 /// Which pipeline a batch draws with.
 #[derive(Clone, Copy, PartialEq)]
 enum Pipe {
-    Blend,   // the shared "over" pipeline, vertices in `verts`
-    Replace, // no blending: `clear` limited by a clip; vertices in `verts`
-    Ex,      // transformed sprites, vertices in `xverts`
+    Blend,    // the shared "over" pipeline, vertices in `verts`
+    Replace,  // no blending: `clear` limited by a clip; vertices in `verts`
+    Ex,       // transformed sprites, vertices in `xverts`
+    BlendAdd, // as `Blend`, but additive
+    ExAdd,    // as `Ex`, but additive
+}
+
+impl Pipe {
+    /// The pipe for flat quads or transformed sprites drawn with `mode`.
+    fn of(ex: bool, mode: BlendMode) -> Pipe {
+        match (ex, mode) {
+            (false, BlendMode::Alpha) => Pipe::Blend,
+            (false, BlendMode::Add) => Pipe::BlendAdd,
+            (true, BlendMode::Alpha) => Pipe::Ex,
+            (true, BlendMode::Add) => Pipe::ExAdd,
+        }
+    }
 }
 
 /// The GPU device, queue and the render pipelines everything shares.
@@ -130,6 +177,8 @@ pub struct GpuContext {
     pipeline: wgpu::RenderPipeline,
     replace: wgpu::RenderPipeline,
     pipeline_ex: wgpu::RenderPipeline,
+    pipeline_add: wgpu::RenderPipeline,
+    pipeline_ex_add: wgpu::RenderPipeline,
     globals_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     white: wgpu::BindGroup,
@@ -205,6 +254,16 @@ impl GpuContext {
                 operation: wgpu::BlendOperation::Add,
             },
         };
+        // Additive: colour times alpha added (saturating), alpha combined as in "over". The shaders hand it
+        // floor(c * a / 255) already (as the software renderer adds), so the colour is added as it is.
+        let add = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: blend.alpha,
+        };
         let make = |label: &str, entry: (&str, &str), attrs: &[wgpu::VertexAttribute], stride: usize, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -244,6 +303,8 @@ impl GpuContext {
         let replace = make("brightkiln.replace", ("vs_main", "fs_main"), &attrs, stride, None);
         let ex_stride = std::mem::size_of::<ExVertex>();
         let pipeline_ex = make("brightkiln.pipeline_ex", ("vs_ex", "fs_ex"), &ex_attrs, ex_stride, Some(blend));
+        let pipeline_add = make("brightkiln.pipeline_add", ("vs_main", "fs_main"), &attrs, stride, Some(add));
+        let pipeline_ex_add = make("brightkiln.pipeline_ex_add", ("vs_ex", "fs_ex"), &ex_attrs, ex_stride, Some(add));
 
         let white = texture_bind_group(&device, &queue, &texture_layout, 1, 1, &[255, 255, 255, 255]);
         Ok(Arc::new(Self {
@@ -254,6 +315,8 @@ impl GpuContext {
             pipeline,
             replace,
             pipeline_ex,
+            pipeline_add,
+            pipeline_ex_add,
             globals_layout,
             texture_layout,
             white,
@@ -500,15 +563,25 @@ impl Canvas {
 
     /// Filled circle whose centre pixel is (cx, cy).
     pub fn fill_circle(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
-        if !self.circle_in_shader(cx, cy, r, 1.0, c) {
+        if !self.circle_in_shader(Pipe::Blend, cx, cy, r, 1.0, c) {
             let spans = circle_spans(cx, cy, r, self.h);
             self.spans(spans, c);
         }
     }
 
+    /// [`fill_circle`](Self::fill_circle) drawn with `pipe`.
+    fn fill_circle_in(&mut self, pipe: Pipe, cx: i32, cy: i32, r: i32, c: Color) {
+        if !self.circle_in_shader(pipe, cx, cy, r, 1.0, c) {
+            for (row, x0, x1) in circle_spans(cx, cy, r, self.h) {
+                let dst = (x0, row, x1, row + 1);
+                self.push_quad_in(pipe, BatchKey::White, None, dst, None, to_f32(c), NO_SHAPE);
+            }
+        }
+    }
+
     /// One-pixel circle outline.
     pub fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, c: Color) {
-        if !self.circle_in_shader(cx, cy, r, 2.0, c) {
+        if !self.circle_in_shader(Pipe::Blend, cx, cy, r, 2.0, c) {
             let spans = circle_outline_spans(cx, cy, r, self.h);
             self.spans(spans, c);
         }
@@ -516,7 +589,7 @@ impl Canvas {
 
     /// Draw a circle as one quad tested per pixel in the shader. Returns false if the numbers are
     /// too large for exact f32 maths, in which case the caller uses the CPU span path.
-    fn circle_in_shader(&mut self, cx: i32, cy: i32, r: i32, kind: f32, c: Color) -> bool {
+    fn circle_in_shader(&mut self, pipe: Pipe, cx: i32, cy: i32, r: i32, kind: f32, c: Color) -> bool {
         if r < 0 {
             return true; // nothing to draw, same as the software renderer
         }
@@ -528,7 +601,7 @@ impl Canvas {
         let (x1, y1) = ((cx64 + r64 + 1).min(self.w as i64), (cy64 + r64 + 1).min(self.h as i64));
         if x0 < x1 && y0 < y1 {
             let shape = [kind, cx as f32 + 0.5, cy as f32 + 0.5, r as f32];
-            self.push_quad(BatchKey::White, None, (x0, y0, x1, y1), None, to_f32(c), shape);
+            self.push_quad_in(pipe, BatchKey::White, None, (x0, y0, x1, y1), None, to_f32(c), shape);
         }
         true
     }
@@ -579,31 +652,105 @@ impl Canvas {
         assert!(Arc::ptr_eq(&img.ctx, &self.ctx), "image and canvas belong to different GPU contexts");
         let Some(bind) = &img.bind else { return };
         let Some(plan) = Plan::new(img.w, img.h, x, y, opts, self.clip) else { return };
-        let (ax, ay, aw, ah) = plan.area;
-        let flags = (plan.flip_x as u32) | ((plan.flip_y as u32) << 1);
-        // Areas are at most the texture limit wide (well under 2^16 texels), so every texel inside one
-        // fits in u32 fixed point; the steps are below 2^26 in size, so i64 -> i32 -> u32 is exact.
-        let (du, dv) = (plan.a as i32 as u32, plan.c as i32 as u32);
-        let span_info = |x0: i64| [x0 as u32, ax as u32, ay as u32, flags];
-        let area = [aw as u32, ah as u32, plan.alpha as u32, 0];
         let start = self.xverts.len() as u32;
-        for sp in plan.spans() {
-            let (fx0, fx1, fy0, fy1) = (sp.x0 as f32, sp.x1 as f32, sp.y as f32, (sp.y + 1) as f32);
-            let uv = [sp.u as u32, sp.v as u32, du, dv];
-            let v = |px: f32, py: f32| ExVertex { pos: [px, py], uv, span: span_info(sp.x0), area, steps: [0; 4] };
-            self.xverts.extend_from_slice(&[
-                v(fx0, fy0),
-                v(fx1, fy0),
-                v(fx0, fy1),
-                v(fx1, fy0),
-                v(fx1, fy1),
-                v(fx0, fy1),
-            ]);
-        }
+        push_plan_spans(&mut self.xverts, &plan);
         let end = self.xverts.len() as u32;
         if end > start {
-            self.batches.push(Batch { key: BatchKey::Unique, pipe: Pipe::Ex, bind: Some(bind.clone()), start, end });
+            let pipe = Pipe::of(true, plan.blend);
+            self.batches.push(Batch { key: BatchKey::Unique, pipe, bind: Some(bind.clone()), start, end });
         }
+    }
+
+    /// Draw `particles` in order in `style`, seen through `camera` if there is one: the same pixels as
+    /// [`Surface::draw_particles`] (see [`crate::particles`]). All particles go into one batch.
+    ///
+    /// ```
+    /// use brightkiln::collide::Vec2;
+    /// use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
+    /// use brightkiln::particles::{BlendMode, Emitter, EmitterConfig, ParticleShape, ParticleStyle};
+    /// use brightkiln::Color;
+    ///
+    /// let Ok(ctx) = GpuContext::new_headless() else { return }; // no GPU here
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.burst = 1;
+    /// cfg.speed = (0.0, 0.0);
+    /// cfg.size_start = (5.0, 5.0);
+    /// cfg.size_end = (5.0, 5.0);
+    /// cfg.colors[0] = Color::new(0, 255, 0, 255);
+    /// cfg.color_count = 1;
+    /// let mut puff = Emitter::new(cfg, 3).unwrap();
+    /// puff.set_position(Vec2::new(8.0, 8.0)).unwrap();
+    /// puff.start();
+    /// let mut canvas = Canvas::new(&ctx, 16, 16).unwrap();
+    /// canvas.clear(Color::new(0, 0, 0, 255));
+    /// let style = ParticleStyle::<GpuImage>::solid(ParticleShape::Disc).with_blend(BlendMode::Add);
+    /// canvas.draw_particles(puff.particles(), &style, None);
+    /// let pixels = canvas.read_pixels().unwrap();
+    /// assert_eq!(pixels.get(8, 6), Some(Color::new(0, 255, 0, 255))); // radius 2 about pixel (8, 8)
+    /// assert_eq!(pixels.get(6, 6), Some(Color::new(0, 0, 0, 255)));
+    /// ```
+    ///
+    /// # Panics
+    /// If the sprite's image was created on a different [`GpuContext`] than this canvas.
+    pub fn draw_particles<'p>(
+        &mut self,
+        particles: impl IntoIterator<Item = &'p Particle>,
+        style: &ParticleStyle<'_, GpuImage>,
+        camera: Option<&Camera2D>,
+    ) {
+        let saved = self.clip;
+        self.clip = particle_draw::clip_box(particle_draw::clip_for(self.clip(), camera));
+        let cb = self.clip;
+        if cb.0 < cb.2 && cb.1 < cb.3 {
+            match &style.sprite {
+                None => {
+                    let pipe = Pipe::of(false, style.blend);
+                    for p in particles {
+                        let c = match style.blend {
+                            BlendMode::Alpha => p.color,
+                            BlendMode::Add => premultiplied(p.color),
+                        };
+                        match particle_draw::solid_dab(p, style.shape, camera, cb) {
+                            Some(Dab::Square(x, y, s)) => {
+                                let dst = (x, y, x + s, y + s);
+                                self.push_quad_in(pipe, BatchKey::White, None, dst, None, to_f32(c), NO_SHAPE);
+                            }
+                            Some(Dab::Disc(x, y, r)) => self.fill_circle_in(pipe, x, y, r, c),
+                            None => {}
+                        }
+                    }
+                }
+                Some(sprite) => {
+                    let img = sprite.image;
+                    assert!(Arc::ptr_eq(&img.ctx, &self.ctx), "image and canvas belong to different GPU contexts");
+                    if let Some(bind) = &img.bind {
+                        let start = self.xverts.len() as u32;
+                        for p in particles {
+                            let Some((x, y, o)) =
+                                particle_draw::sprite_blit(p, sprite, (img.w, img.h), style.blend, camera)
+                            else {
+                                continue;
+                            };
+                            if let Some(plan) = Plan::new(img.w, img.h, x, y, &o, self.clip) {
+                                push_plan_spans(&mut self.xverts, &plan);
+                            }
+                        }
+                        let end = self.xverts.len() as u32;
+                        if end > start {
+                            let pipe = Pipe::of(true, style.blend);
+                            self.batches.push(Batch {
+                                key: BatchKey::Unique,
+                                pipe,
+                                bind: Some(bind.clone()),
+                                start,
+                                end,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        self.clip = saved;
     }
 
     /// Draw the cells of `layer` that `camera` can see, from `tiles`, inside the camera's viewport and this
@@ -749,6 +896,8 @@ impl Canvas {
                         Pipe::Blend => (&self.ctx.pipeline, &vbuf),
                         Pipe::Replace => (&self.ctx.replace, &vbuf),
                         Pipe::Ex => (&self.ctx.pipeline_ex, &xbuf),
+                        Pipe::BlendAdd => (&self.ctx.pipeline_add, &vbuf),
+                        Pipe::ExAdd => (&self.ctx.pipeline_ex_add, &xbuf),
                     };
                     let Some(buf) = buf else { continue }; // a batch always has vertices; never happens
                     pass.set_pipeline(pipeline);

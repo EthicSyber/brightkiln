@@ -280,6 +280,9 @@ impl Surface {
 
     /// Draw the pixels of a plan from `src` (shared by `blit_ex` and tile drawing).
     pub(crate) fn draw_plan(&mut self, src: &Surface, plan: &crate::sprite::Plan) {
+        if plan.tint != crate::sprite::WHITE || plan.blend != crate::sprite::BlendMode::Alpha {
+            return self.draw_plan_tinted(src, plan);
+        }
         let (sw, dw) = (src.w as usize, self.w as usize);
         let fade = plan.alpha as u32;
         for s in plan.spans() {
@@ -303,6 +306,69 @@ impl Surface {
                     }
                 }
             }
+        }
+    }
+
+    /// `draw_plan` with a tint or another blend mode (see [`crate::sprite`] for the rule).
+    fn draw_plan_tinted(&mut self, src: &Surface, plan: &crate::sprite::Plan) {
+        let (sw, dw) = (src.w as usize, self.w as usize);
+        let (t, fade, mode) = (plan.tint, plan.alpha as u32, plan.blend);
+        let mul = |c: u8, k: u8| div255(c as u32 * k as u32) as u8;
+        for s in plan.spans() {
+            let (mut u, mut v) = (s.u, s.v);
+            let row = s.y as usize * dw;
+            for x in s.x0..s.x1 {
+                let (tx, ty) = plan.texel(u, v);
+                u += plan.a;
+                v += plan.c;
+                let si = (ty as usize * sw + tx as usize) * 4;
+                let sp = &src.px[si..si + 4];
+                let a = div255(mul(sp[3], t.a) as u32 * fade) as u8;
+                let c = Color::new(mul(sp[0], t.r), mul(sp[1], t.g), mul(sp[2], t.b), a);
+                self.put_mode((row + x as usize) * 4, c, mode);
+            }
+        }
+    }
+
+    /// Combine `c` into the pixel at byte index `di` by `mode`.
+    #[inline]
+    fn put_mode(&mut self, di: usize, c: Color, mode: crate::sprite::BlendMode) {
+        let dp = &mut self.px[di..di + 4];
+        match (mode, c.a) {
+            (_, 0) => {}
+            (crate::sprite::BlendMode::Alpha, 255) => dp.copy_from_slice(&[c.r, c.g, c.b, 255]),
+            (crate::sprite::BlendMode::Alpha, _) => {
+                let out = blend(c, Color::new(dp[0], dp[1], dp[2], dp[3]));
+                dp.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+            }
+            (crate::sprite::BlendMode::Add, sa) => {
+                let sa = sa as u32;
+                let add = |s: u8, d: u8| (d as u32 + div255(s as u32 * sa)).min(255) as u8;
+                let oa = (sa + div255(dp[3] as u32 * (255 - sa))).min(255) as u8;
+                let out = [add(c.r, dp[0]), add(c.g, dp[1]), add(c.b, dp[2]), oa];
+                dp.copy_from_slice(&out);
+            }
+        }
+    }
+
+    /// A filled `w` x `h` rectangle at `(x, y)` combined by `mode`, clipped.
+    pub(crate) fn rect_mode(&mut self, x: i64, y: i64, w: i64, h: i64, c: Color, mode: crate::sprite::BlendMode) {
+        if mode == crate::sprite::BlendMode::Alpha {
+            return self.rect64(x, y, w, h, c);
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip_i64();
+        let (x0, x1) = (x.max(cx0), x.saturating_add(w).min(cx1));
+        for row in y.max(cy0)..y.saturating_add(h).min(cy1) {
+            for px in x0..x1 {
+                self.put_mode((row as usize * self.w as usize + px as usize) * 4, c, mode);
+            }
+        }
+    }
+
+    /// A filled circle (as [`Surface::circle`]) combined by `mode`.
+    pub(crate) fn circle_mode(&mut self, cx: i32, cy: i32, r: i32, c: Color, mode: crate::sprite::BlendMode) {
+        for (y, x0, x1) in circle_spans(cx, cy, r, self.h) {
+            self.rect_mode(x0, y, x1 - x0, 1, c, mode);
         }
     }
 
