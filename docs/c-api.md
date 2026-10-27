@@ -678,6 +678,14 @@ yes or no return 1 or 0: `bk_camera_bounds`, `bk_camera_target`, `bk_camera_pixe
   `_shake_offset` (pixels, not rounded) and `_shake_seed`/`_set_shake_seed` complete the set; the same seed and calls
   give the same shake. `bk_camera_update` runs the shake and ignores a negative or non-finite `dt`.
 
+- **Parallax.** `bk_camera_parallax(dst, src, fx, fy)` makes `dst` the camera for a layer that scrolls `fx` times as
+  fast as `src` across and `fy` times as fast down: 0 stays put (a sky), below 1 is behind (hills), 1 is `src`
+  itself, above 1 in front. `dst` gets `src`'s viewport, zoom, pixel snapping and current shake, no bounds and no
+  target, and looks at `src`'s centre (after its bounds) times the factors, so all layers line up at world (0, 0);
+  move a layer with its offset to line it up elsewhere. Draw that layer and place its sprites through `dst`, and call
+  this again each frame after `bk_camera_update(src, ...)`: one spare handle serves every backdrop. `dst` may be
+  `src`. Factors must be finite and not negative. With both factors 1 and pixel snapping on, `dst` draws exactly like
+  `src`.
 `bk_camera_live_handles` counts the cameras not yet freed.
 
 ```c
@@ -727,6 +735,21 @@ int main(void) {
   ok = ok && bk_camera_is_shaking(cam) == 1 && fabsf(wobble.x) <= 6.0f && fabsf(wobble.y) <= 6.0f;
   bk_camera_update(cam, 0.5f);
   ok = ok && bk_camera_is_shaking(cam) == 0;
+
+  BkCamera *far = NULL;                                       /* a backdrop scrolling half as fast */
+  bk_camera_new((BkRect){0, 0, 1, 1}, &far);
+  bk_camera_stop_shake(cam);
+  bk_camera_parallax(far, cam, 0.5f, 0.5f);
+  BkVec2 a, b, near0, near1;
+  bk_camera_origin(far, &a);
+  bk_camera_origin(cam, &near0);
+  bk_camera_scroll(cam, (BkVec2){40.0f, 0.0f});
+  bk_camera_parallax(far, cam, 0.5f, 0.5f);                   /* again after every update */
+  bk_camera_origin(far, &b);
+  bk_camera_origin(cam, &near1);
+  ok = ok && 2.0f * (b.x - a.x) == near1.x - near0.x && b.y == a.y;   /* it moves half as far on screen */
+  ok = ok && bk_camera_parallax(far, cam, -1.0f, 0.5f) == BK_ERR_INVALID;
+  bk_camera_free(far);
 
   ok = ok && bk_camera_set_zoom(cam, NAN) == BK_ERR_INVALID;   /* refused, nothing changed */
   bk_camera_free(cam);
@@ -856,6 +879,125 @@ int main(void) {
 
 `tests/c/tiles_smoke.c` goes through every tile call, the GPU one included, and misuse.
 
+## Tile collision
+
+A `BkTileCollider` handle merges a tile layer's solid cells into rectangles and keeps them in a collision grid (as
+plain shapes) or a physics world (as static bodies), so characters can move and slide over a level. Make one with
+`bk_tilecollider_new(layer, mode, items, count, chunk, &out)`, where `mode` says which cells are solid:
+`BK_TILE_SOLID_ANY` (every non-empty cell; `items` may be `NULL`), `BK_TILE_SOLID_FRAMES` (cells showing one of the
+`count` frame numbers in `items`, flipped or turned any way) or `BK_TILE_SOLID_IDS` (exactly one of the `count` ids,
+flag bits included). `bk_tilecollider_new_fn(layer, solid, user, chunk, &out)` asks a function of yours instead: a
+`BkTileSolidFn`, `int32_t solid(uint32_t id, void *user)`, answering 1 for solid. It is asked at most once per
+distinct id each rebuild, never for id 0, and must not call brightkiln. Free the collider with `bk_tilecollider_free`.
+Its shapes stay in the grid or world; detach first to remove them.
+
+- **The merge.** The layer is cut into chunks of `chunk` x `chunk` cells (`bk_tilecollider_chunk`; 0 makes the whole
+  layer one chunk, and 16 suits most levels). Within a chunk the cells are scanned row by row from the top, left to
+  right. Each solid cell no rectangle has claimed yet starts one, which takes the longest run of unclaimed solid cells
+  to its right, then grows down one row at a time while every cell under that run is solid and unclaimed. Rectangles
+  never cross a chunk's edge, and their edges are the cells' edges. They are listed chunk by chunk, each chunk's in the
+  order they were made, so the same cells always give the same rectangles, whatever the history of edits. Bodies slide
+  across the seams without catching. `bk_tilecollider_rects` lists them as `BkAabb`s (the usual list pattern).
+- **Syncing.** `bk_tilecollider_sync_grid(c, layer, grid, &options)` or `_sync_world(c, layer, world, &options)`
+  rebuilds what is out of date and brings the grid or world in line. `options` is a `BkTileBodyOptions`
+  `{layer, mask, friction, restitution, user_data}`, filled with the defaults (layer 1, all layers, 0.5, 0, 0) by
+  `bk_tile_body_options_default`; `NULL` means the defaults. Changed options re-add every shape.
+  `bk_tilecollider_ids` lists the shapes' (or bodies') ids in the order of the rectangles, and
+  `bk_tilecollider_owns(c, id)` (1/0) tells whether an id is one of them: whether a slide hit or contact was the level.
+- **Edits.** After changing cells, call `bk_tilecollider_invalidate(c, x, y, w, h)` with them (clipped to the layer),
+  or `_invalidate_all`, then sync again. Only the chunks marked are merged again. A chunk whose rectangles come out the
+  same keeps its shapes and their ids; the others' old shapes are removed and their new ones added. A change to the
+  layer's size, tile size or offset is noticed by itself. `bk_tilecollider_rebuild(c, layer, &changed)` merges without
+  touching a grid or world and says how many chunks changed. `_set_solid(c, mode, items, count)` and
+  `_set_solid_fn(c, solid, user)` change the solid cells, and everything is rebuilt on the next sync.
+- **One target.** A collider remembers the grid or world it fed. Syncing it with a different one that is still live is
+  `BK_ERR_INVALID` until you `bk_tilecollider_detach_grid` or `_detach_world` it, which removes its shapes; a freed
+  grid or world is simply forgotten.
+
+`bk_tilecollider_live_handles` counts the colliders not yet freed.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+/* Frame 2 (id 3, in any flip or turn) is solid; also counts how often it is asked. */
+static int32_t is_brick(uint32_t id, void *user) {
+  uint32_t frame = 0;
+  (*(int *)user)++;
+  return bk_tile_frame(id, &frame) == 1 && frame == 2;
+}
+
+int main(void) {
+  const char *text =
+      "brightkiln tiles 1\n"
+      "size 8 4\n"
+      "tile 16 16\n"
+      "rows\n"
+      "1 . . . . . . 1\n"
+      "1 . . . 3 . . 1     # 3 is a brick\n"
+      "1 . . . . . . 1\n"
+      "1 1 1 2 2 1 1 1     # 2 is a crumbling block\n";
+  BkTileLayer *level = NULL;
+  if (bk_tilelayer_from_text(text, strlen(text), NULL, &level) != BK_OK) return 1;
+
+  uint32_t solid[] = {0, 1};                                 /* grass and crumbling blocks, by frame */
+  BkTileCollider *walls = NULL;
+  BkCollideGrid *grid = NULL;
+  if (bk_tilecollider_new(level, BK_TILE_SOLID_FRAMES, solid, 2, 16, &walls) != BK_OK) return 2;
+  if (bk_collide_grid_new(32.0f, &grid) != BK_OK) return 3;
+  BkTileBodyOptions opts;
+  bk_tile_body_options_default(&opts);
+  opts.user_data = 7;                                         /* to know the level's shapes by */
+  if (bk_tilecollider_sync_grid(walls, level, grid, &opts) != BK_OK) return 4;
+  size_t n = 0, shapes = 0;
+  bk_tilecollider_rects(walls, NULL, 0, &n);                  /* two walls and one floor */
+  bk_collide_grid_len(grid, &shapes);
+  int ok = n == 3 && shapes == 3;
+
+  BkCollideShape hero;                                        /* standing on the crumbling blocks */
+  bk_collide_rect(58.0f, 34.0f, 10.0f, 12.0f, &hero);
+  BkSlideResult r;
+  BkSlideHit hits[4];
+  size_t nh = 0;
+  bk_collide_grid_move_and_slide(grid, &hero, (BkVec2){0.0f, 2.0f}, NULL, 0, BK_COLLIDE_ALL_LAYERS, &r, hits, 4, &nh);
+  ok = ok && r.on_floor == 1 && nh >= 1 && bk_tilecollider_owns(walls, hits[0].id) == 1;
+
+  bk_tilelayer_fill_rect(level, 3, 3, 2, 1, 0);               /* they crumble: change the cells, then say which */
+  bk_tilecollider_invalidate(walls, 3, 3, 2, 1);
+  bk_tilecollider_sync_grid(walls, level, grid, &opts);
+  bk_tilecollider_rects(walls, NULL, 0, &n);
+  bk_collide_grid_len(grid, &shapes);
+  bk_collide_grid_move_and_slide(grid, &hero, (BkVec2){0.0f, 2.0f}, NULL, 0, BK_COLLIDE_ALL_LAYERS, &r, hits, 4, &nh);
+  printf("%zu rectangles, %zu shapes, on the floor: %u\n", n, shapes, r.on_floor);   /* 4 rectangles, 4 shapes, 0 */
+  ok = ok && n == 4 && shapes == 4 && r.on_floor == 0;
+
+  int asked = 0;                                              /* the bricks only, by a function of yours */
+  BkTileCollider *bricks = NULL;
+  if (bk_tilecollider_new_fn(level, is_brick, &asked, 0, &bricks) != BK_OK) return 5;
+  BkAabb brick;
+  bk_tilecollider_rects(bricks, &brick, 1, &n);
+  ok = ok && n == 1 && brick.min.x == 64.0f && brick.min.y == 16.0f && asked == 2;   /* asked about ids 1 and 3 */
+
+  ok = ok && bk_tilecollider_sync_grid(bricks, level, grid, NULL) == BK_OK;
+  bk_collide_grid_len(grid, &shapes);
+  ok = ok && shapes == 5;
+  bk_tilecollider_detach_grid(walls, grid);                   /* take the level's shapes out again */
+  bk_collide_grid_len(grid, &shapes);
+  ok = ok && shapes == 1 && bk_tilecollider_owns(walls, hits[0].id) == 0;
+
+  bk_tilecollider_free(bricks);
+  bk_tilecollider_free(walls);
+  bk_collide_grid_free(grid);
+  bk_tilelayer_free(level);
+  return ok && bk_tilecollider_live_handles() == 0 ? 0 : 6;
+}
+```
+
+`tests/c/tilecollide_smoke.c` goes through every tile collider call, both kinds of target, the camera's parallax and
+misuse.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -878,6 +1020,8 @@ These are compiled and run by the test suite on every change:
   conversions, placing sprites, following with a dead zone and speed, shake, and misuse.
 - `tests/c/tiles_smoke.c`: tile layers: ids and frames, settings, cells, geometry, the text format with its errors,
   save and load, drawing through a camera on a surface and (with `-DBK_GPU`) a GPU canvas, and misuse.
+- `tests/c/tilecollide_smoke.c`: tile colliders: every way of saying which cells are solid, the merge, edits and
+  syncs into a grid and a world, ids kept by unchanged chunks, one target at a time, parallax cameras, and misuse.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.

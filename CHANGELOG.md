@@ -49,6 +49,27 @@
   zooms about the mouse, toggles pixel snapping and shakes on hard landings with a fixed seed; coins are sprites
   placed and culled with `Camera.place`, and a click names the tile under the mouse. Tested in `test_demos.py` on
   both loops and windows, with software and GPU drawing agreeing within 2.
+- Piece 5: tile collision and parallax, from Rust, C and Python. `TileCollider` (Rust `tile_collide` module,
+  re-exported from `tiles` and the crate root) merges a layer's solid cells (`SolidTiles::any`, `frames`, `ids` or a
+  function) into rectangles, chunk by chunk: in each chunk, row by row, a free solid cell takes the longest run of
+  free solid cells to its right and grows down while the span below is free and solid. Rectangles never cross a
+  chunk's edge and come out the same for the same cells, whatever the edit history. `sync_grid` / `sync_world` keep
+  them in a `SpatialGrid` or as static bodies in a `World` (with `TileBodyOptions`); after `invalidate`, a sync
+  rebuilds only the marked chunks and an unchanged chunk keeps its shape ids; `owns`, `ids`, `rects`, `detach_*`; one
+  target per collider (`TileError::WrongTarget`). `Camera2D::parallax(fx, fy)` derives a camera for a backdrop
+  scrolling at those factors, lined up at world (0, 0), keeping viewport, zoom, snapping and shake. C:
+  `BkTileCollider` handles (`bk_tilecollider_*`, with `BK_TILE_SOLID_*` modes and a `BkTileSolidFn` predicate),
+  `BkTileBodyOptions`, `bk_camera_parallax`, and `tests/c/tilecollide_smoke.c`. Python: `tiles.TileCollider`
+  (frames, ids or a callable; syncs a `collide.SpatialGrid` or `collide.World`) and `Camera.parallax(fx, fy,
+  into=)`. Property-tested: exact cover, determinism, incremental rebuilds equal to fresh ones, and move-and-slide
+  crossing chunk seams without snagging. Docs: rustdoc examples, a "Tile collision" section and parallax in
+  `docs/c-api.md` (runnable C, with a C predicate), tutorial sections on tile collision and parallax, reference
+  entries and the README. `tilemap_demo.py` now keeps its level in its `World` with a `TileCollider`; crumbling blocks
+  shiver and fall a moment after being stood on and grow back once the player is out of the way (a bridge over a
+  bottomless chasm, stepping stones over spikes, an attic roof that drops into a hidden room), with a checkpoint
+  flag, deaths and respawns; a floating ledge opens the route over the platforms and rooftops; and far hills
+  and distant clouds scroll behind through one parallax camera. New demo tests cover crumbling, regrowing, the hazards,
+  the attic and parallax speeds.
 
 ## 0.25.0
 

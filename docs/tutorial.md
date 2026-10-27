@@ -1586,6 +1586,110 @@ with camera.Camera((0, 0, 64, 64)) as cam:
     assert canvas.get_at((10, 10))[:3] == (70, 170, 70)
 ```
 
+### Tile collision
+
+A `tiles.TileCollider` turns a layer's solid cells into rectangles for the `collide` module and keeps them in a
+`collide.SpatialGrid` (as shapes) or a `collide.World` (as static bodies), so a character can move and slide over the
+level. `TileCollider(layer, solid, chunk)` says which cells are solid: a list of frame numbers (each in any flip or
+turn), exact ids with `ids=True`, a function of the id, or None for every non-empty cell. `sync(layer, target)` adds
+the rectangles, with the same `layer_bits`, `mask`, `friction`, `restitution` and `data` for all of them.
+
+The rectangles are merged, so a long floor is one shape rather than a hundred. The layer is cut into **chunks** of
+`chunk` x `chunk` cells (16 by default) and each chunk is merged on its own: no rectangle crosses a chunk's edge, and a
+character slides over those seams without catching. Within a chunk each free solid cell, row by row, takes the
+longest run of free solid cells to its right and then grows down while the whole span below is free and solid. The
+same cells always give the same rectangles, whatever order they were edited in.
+
+When cells change, say which with `invalidate(x, y, w, h)` and call `sync` again: only the chunks the change touched
+are merged again, and only their shapes are replaced. A chunk that comes out the same keeps its shapes and their ids.
+This is how a block crumbles away or a door opens.
+
+The level's shapes are mixed in with everything else in the grid or world, so `owns(id)` tells them apart: whether a
+slide hit, a contact or a query found the level or something else.
+
+```python
+import brightkiln as bk
+from brightkiln import collide, tiles
+
+level = tiles.TileLayer.from_text("""brightkiln tiles 1
+size 10 4
+tile 16 16
+rows
+1 . . . . . . . . 1
+1 . . . . . . . . 1
+1 . . . . . . . . 1
+1 1 1 1 2 2 1 1 1 1     # 2 is a crumbling block
+""")
+CRUMBLE = 1                                       # its frame
+with tiles.TileCollider(level, solid=[0, CRUMBLE]) as walls, collide.World(32) as world:
+    walls.sync(level, world)
+    assert len(walls.rects()) == 3                # two walls, and one floor across the crumbling blocks
+    player = world.add(collide.Rect(70, 34, 10, 12), "kinematic")   # standing on the crumbling blocks
+    hit = world.move_and_slide(player, (0, 2))
+    assert hit.on_floor and all(walls.owns(h.id) for h in hit.hits)   # the floor it stands on is the level
+
+    level.fill_rect(4, 3, 2, 1, 0)                # they crumble...
+    walls.invalidate(4, 3, 2, 1)
+    walls.sync(level, world)                      # ...and only that chunk is redone
+    assert len(walls.rects()) == 4 and len(world) == 5
+    assert not world.move_and_slide(player, (0, 2)).on_floor          # nothing under the player now
+
+    level.fill_rect(4, 3, 2, 1, tiles.tile_id(CRUMBLE))               # they grow back
+    walls.invalidate(4, 3, 2, 1)
+    walls.sync(level, world)
+    assert len(walls.rects()) == 3
+```
+
+A function is asked at most once per distinct id each time the collider rebuilds, so it can be as clever as you
+like. With a `SpatialGrid` the shapes are plain shapes: `walls.sync(level, grid, layer_bits=WALLS)` puts them on a
+layer of your own, so other things can ignore the level by their mask. A collider feeds one grid or world; `detach` it
+first to move it to another.
+
+### Parallax
+
+Distant things move less than near ones as the view scrolls. `cam.parallax(fx, fy)` makes a camera for a layer that
+scrolls `fx` times as fast as `cam` across and `fy` times as fast down: 0 stays put (a sky), 0.5 is far behind (hills),
+1 is `cam` itself, and above 1 is in front of the level (foliage close to the screen). It looks at `cam`'s centre
+times the factors, so every layer lines up at world (0, 0); move a layer with its `offset` to line it up elsewhere.
+It keeps `cam`'s viewport, zoom, pixel snapping and shake, and leaves out its bounds and target.
+
+Draw a parallax layer, and place its sprites, through that camera, and make it again each frame after
+`cam.update`, since it is a snapshot. `into=` fills in a camera you already have, so one spare camera serves every
+backdrop. A parallax view covers less of its layer than the main view covers of the level, so a far layer can be
+smaller, but make it wide enough to fill the view at the smallest zoom you allow.
+
+```python
+import brightkiln as bk
+from brightkiln import camera, tiles
+
+sheet = bk.Surface((16, 16))
+sheet.fill((90, 130, 170))
+tileset = tiles.TileSet(sheet, (16, 16))
+hills = tiles.TileLayer(40, 3, (16, 16))
+hills.offset = (-160, 120)                        # starts left of world x 0, as the view can look there
+hills.fill_rect(0, 1, 40, 2, tiles.tile_id(0))
+cloud = bk.Surface((24, 8))
+cloud.fill((240, 245, 255))
+
+screen = bk.Surface((320, 180))
+with camera.Camera((0, 0, 320, 180)) as cam, camera.Camera((0, 0, 1, 1)) as back:
+    cam.center = (600, 90)
+    cam.update(1 / 60)
+    screen.set_clip(cam.viewport)
+    screen.fill((110, 170, 230))
+    cam.parallax(0.25, 0.25, into=back)           # the clouds: barely moving
+    placed = back.place(cloud, (160, 20), pivot="center")
+    if placed:
+        screen.blit(cloud, placed[0], **placed[1])
+    screen.draw_tiles(hills, tileset, cam.parallax(0.5, 0.5, into=back))   # the same camera, again
+    # ...then the level, through cam
+
+    before = back.world_to_screen((0, 0))
+    cam.scroll((40, 0))
+    cam.parallax(0.5, 0.5, into=back)
+    assert back.world_to_screen((0, 0))[0] == before[0] - 20             # half as far
+```
+
 ### Pitfalls
 
 - World and screen both have y down. The camera has no rotation in this version.
@@ -1597,10 +1701,18 @@ with camera.Camera((0, 0, 64, 64)) as cam:
   context. Mixing them raises an error.
 - Id 0 is empty, so frame 0 is id 1: use `tile_id` rather than writing frame numbers into cells.
 - `cells_in` may return one more cell on each side than you expect; treat it as "these might touch", not "these do".
+- After changing cells, `invalidate` them before the next `sync`, or the collision keeps the old shapes. Changing a
+  tile to another solid tile (a flip, say) changes nothing the collider sees, so it needs no `invalidate`.
+- `World.clear()` removes the collider's bodies too; make a new collider afterwards rather than syncing the old one.
+- A parallax camera is a copy: make it again after every `update`, or the backdrop lags a frame behind.
 
 `python3 python/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
-and turned tiles, a faded background layer and a cover over a secret room that fades and hides. The camera follows
-with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard landings.
+and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide. The
+camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard
+landings. A `TileCollider` keeps the level in a `collide.World`; crumbling blocks (a bridge over a chasm, stepping
+stones over spikes, and a roof that drops you into the attic) fall when stood on and grow back through `invalidate`
+and `sync`, and `owns` checks that the floor underfoot is the level. Hills and distant clouds scroll behind it
+through `parallax`.
 
 ## 15. When something goes wrong
 

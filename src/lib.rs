@@ -208,7 +208,7 @@ macro_rules! surf {
 
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_1900
+    0x0000_1A00
 }
 
 // ------------------------------------------------------------------ surfaces

@@ -75,6 +75,7 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
     if script == "tilemap_demo.py":
         assert "actions: move_x, jump, zoom_in, zoom_out, snap, background, debug, reset, quit" in r.stdout, r.stdout
         assert "level: 60x22 cells of 32" in r.stdout and "ticks: " in r.stdout, r.stdout
+        assert "solid rectangles from the level's tiles" in r.stdout, r.stdout
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -593,10 +594,17 @@ def test_tilemap_demo_level_is_tile_text_with_turned_tiles():
         again.close()
         with open(demo.LEVEL_PATH, encoding="utf-8") as f:
             assert tiles.TileLayer.from_text(f.read()).tiles() == ids
-        # the collision rectangles cover exactly the solid cells
-        area = sum(b.shape.w * b.shape.h for b in game.solids)
+        # the collider's rectangles cover exactly the solid cells, and are static bodies it owns in the world
+        rects = game.walls.rects()
         solid = sum(1 for i in ids if tiles.tile_frame(i) in demo.SOLID)
-        assert area == solid * 32 * 32
+        assert sum(r.w * r.h for r in rects) == solid * 32 * 32
+        assert len(rects) < solid  # merged
+        assert len(game.world) == len(rects) + 1  # and the player
+        for i, r in zip(game.walls.ids(), rects):
+            b = game.world.body(i)
+            assert b.kind == "static" and game.walls.owns(i) and b.shape.aabb() == r
+        assert not game.walls.owns(game.player.id)
+        assert all(r.x // 512 == (r.x + r.w - 1) // 512 for r in rects)  # never across a chunk's edge
         assert game.bg.opacity == 150 and game.bg.get(5, 3) == tiles.tile_id(demo.CLOUD, flip_x=True)
     finally:
         game.close()
@@ -619,7 +627,7 @@ def test_tilemap_demo_camera_follows_with_a_dead_zone_inside_the_bounds():
             assert seen.y >= b.y - 1e-3 and seen.max[1] <= b.max[1] + 1e-3
             lags.append(g.player.position[0] - g.cam.center[0])
 
-        _run(game, 150, [bk.K_RIGHT], each=check)
+        _run(game, 140, [bk.K_RIGHT], each=check)  # up to the edge of the crumbling bridge, not onto it
         assert cam.center[0] > start[0] + 100  # it followed
         assert max(lags) > demo.DEAD_ZONE[0] / 2 + 5  # behind the dead zone's edge while catching up
         _run(game, 120)  # standing still: it settles on the dead zone's edge
@@ -693,6 +701,136 @@ def test_tilemap_demo_secret_room_cover_fades_out_and_hides():
         game.close()
 
 
+def _crumbled(game, cells):
+    return all(game.level.get(*c) == 0 for c in cells)
+
+
+def test_tilemap_demo_crumble_bridge_falls_and_the_chasm_sends_you_back():
+    from brightkiln import tiles
+
+    demo, game = _tilemap_game()
+    try:
+        bridge = [(22, 19), (23, 19), (24, 19)]
+        assert all(tiles.tile_frame(game.level.get(*c)) == demo.CRUMBLE for c in bridge)
+        before = game.walls.rects()
+        ids = game.walls.ids()
+        game.place(23 * 32 + 16, 590)  # standing on the middle of the bridge
+        _run(game, 8)  # lands; the block starts to crumble
+        assert (23, 19) in game.crumbling and game.grounded
+        frames = set()
+        _run(game, demo.CRUMBLE_TICKS - 8, each=lambda g: frames.add(g.level.get(23, 19)))
+        assert frames == {tiles.tile_id(demo.CRUMBLE), tiles.tile_id(demo.CRUMBLE, flip_x=True)}  # it shivers
+        assert game.walls.rects() == before  # a shiver changes no rectangle
+        _run(game, 6)
+        assert _crumbled(game, [(23, 19)]) and (23, 19) in game.gone
+        after = game.walls.rects()
+        assert after != before
+        assert sum(r.w * r.h for r in before) - sum(r.w * r.h for r in after) == 32 * 32
+        kept = set(game.walls.ids()) & set(ids)  # only the bridge's chunk was replaced: the others kept their ids
+        assert len(kept) >= len(ids) - 8
+        _run(game, 60)  # down the chasm and out of the level
+        assert game.deaths == 1 and "fell into the chasm! back to the checkpoint" in game.log
+        assert abs(game.player.position[0] - demo.START[0]) < 1e-3
+        assert all(game.level.get(*c) == tiles.tile_id(demo.CRUMBLE) for c in bridge)  # grown back at once
+        assert game.walls.rects() == before and not game.crumbling and not game.gone
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_running_over_the_bridge_is_safe():
+    demo, game = _tilemap_game()
+    try:
+        game.place(20 * 32, 590)
+        _settle(game, 10)
+        _run(game, 50, [bk.K_RIGHT])  # across, faster than it crumbles
+        assert game.deaths == 0 and game.player.position[0] > 25 * 32 and game.grounded
+        _run(game, demo.CRUMBLE_TICKS + 2)
+        assert _crumbled(game, [(23, 19), (24, 19)])  # behind the player
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_crumbled_block_regrows_only_when_the_player_is_out_of_the_way():
+    from brightkiln import tiles
+
+    demo, game = _tilemap_game()
+    try:
+        cell, spot = (53, 8), (53 * 32 + 16, 8 * 32 - 14)  # on the attic's roof
+        game.place(*spot)
+        _run(game, demo.CRUMBLE_TICKS + 3)
+        assert _crumbled(game, [cell])
+        inside = game.level.cell_rect(*cell).center
+        _run(game, demo.REGROW_TICKS + 30, each=lambda g: g.place(*inside))  # held where the block was
+        assert _crumbled(game, [cell]) and game.gone[cell] == 0
+        game.place(53 * 32 + 16, 10 * 32 + 16)  # down in the attic, out of the way
+        _run(game, 1)
+        assert game.level.get(*cell) == tiles.tile_id(demo.CRUMBLE) and cell not in game.gone
+        assert game.walls.rects() == tiles.TileCollider(game.level, demo.SOLID, demo.CHUNK).rects()  # as if fresh
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_crumbling_roof_drops_into_the_hidden_attic():
+    demo, game = _tilemap_game()
+    try:
+        game.place(53 * 32 + 16, 8 * 32 - 14)
+        _settle(game, demo.CRUMBLE_TICKS + 40)
+        x, y = game.player.position
+        assert 9 * 32 < y < 11 * 32 and game.grounded and game.deaths == 0  # in the attic
+        assert game.attic_cover.opacity == 0 and "found the hidden attic" in " ".join(game.log)
+        assert game.score == 0
+        _run(game, 40, [bk.K_RIGHT])  # the coin, then the hole down into the secret room
+        _settle(game, 60)
+        assert game.score == 1 and game.player.position[1] > 17 * 32 and not game.cover.visible
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_spikes_send_you_back_to_the_checkpoint():
+    demo, game = _tilemap_game()
+    try:
+        game.place(26 * 32 + 16, 590)  # at the flag
+        _run(game, 2)
+        assert game.checkpoint == (26 * 32 + 16, demo.START[1]) and "checkpoint at cell (26, 18)" in game.log
+        game.place(29 * 32 + 16, 560)  # over the gap between two stepping stones
+        _settle(game, 30)
+        assert game.deaths == 1 and "ouch, spikes! back to the checkpoint" in game.log
+        assert abs(game.player.position[0] - game.checkpoint[0]) < 1e-3
+        game.place(30 * 32 + 16, 590)  # on a stepping stone: it holds, then drops you onto the spikes
+        _settle(game, 10)
+        assert game.deaths == 1 and game.grounded
+        _settle(game, demo.CRUMBLE_TICKS + 20)
+        assert game.deaths == 2
+        _run(game, 1, [bk.K_r])
+        assert game.deaths == 0 and game.checkpoint == demo.START
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_parallax_backdrops_scroll_slower():
+    demo, game = _tilemap_game()
+    try:
+        cam = game.cam
+        game.place(900, 590)
+        _settle(game, 120)
+        level_point, far_point, cloud_point = (900.0, 400.0), (300.0, 300.0), demo.DISTANT_CLOUDS[3]
+
+        def screen():
+            return (cam.world_to_screen(level_point)[0], game.backdrop(demo.FAR).world_to_screen(far_point)[0],
+                    game.backdrop(demo.DISTANT).world_to_screen(cloud_point)[0])
+
+        a = screen()
+        cam.scroll((200.0, 0.0))
+        b = screen()
+        moved = [x - y for x, y in zip(a, b)]
+        assert moved == [200.0, 100.0, 50.0], moved
+        assert game.far.visible
+        _run(game, 1, [bk.K_b])
+        assert not game.far.visible and not game.bg.visible
+    finally:
+        game.close()
+
+
 def test_tilemap_demo_coins_are_culled_and_collected():
     demo, game = _tilemap_game()
     try:
@@ -745,8 +883,9 @@ def test_tilemap_demo_same_inputs_same_game():
 
 
 def test_tilemap_demo_draws_the_same_on_the_gpu():
-    """Tile layers (one faded, one fading), sprites, the player, the debug view and text draw the same on a Canvas
-    as on a Surface, within 2 per channel, snapped and not, at a fractional zoom and while shaking."""
+    """Tile layers (one faded, one fading), parallax backdrops, a shivering block, sprites, the player, the debug view
+    and text draw the same on a Canvas as on a Surface, within 2 per channel, snapped and not, at fractional zooms and
+    while shaking."""
     if not (gpu.HAS_GPU and gpu.is_available()):
         pytest.skip("no GPU is available here")
     demo, game = _tilemap_game()
@@ -755,7 +894,9 @@ def test_tilemap_demo_draws_the_same_on_the_gpu():
         game.debug = True
         scenes = [lambda g: _settle(g), lambda g: (g.place(1400, 590), _settle(g, 4)),
                   lambda g: (_run(g, 1, [bk.K_EQUALS]), _run(g, 1, [bk.K_p])),
-                  lambda g: (g.place(500, 100), _run(g, 50))]
+                  lambda g: (g.place(500, 100), _run(g, 50)),
+                  lambda g: (g.place(23 * 32 + 16, 590), _run(g, 8)),
+                  lambda g: (_run(g, 2, [bk.K_MINUS]), g.place(1650, 590), _settle(g, 20))]
         for i, scene in enumerate(scenes):
             scene(game)
             surface = bk.Surface((demo.W, demo.H))

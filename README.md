@@ -171,7 +171,9 @@ the [Python reference](docs/reference.md#actions) and the [C API](docs/c-api.md#
 A `Camera` decides which part of the world shows in which part of the screen: it scrolls, zooms (about the mouse if
 you like), stays inside the level, follows the player with a dead zone and a follow speed, and shakes. A `TileLayer`
 is a grid of tile ids, mirrored and turned by flag bits, saved as text and drawn through a camera on either renderer
-with no seams.
+with no seams. A `TileCollider` keeps a layer's solid cells as merged rectangles in a collision grid or world,
+redoing only the chunks you change (crumbling blocks, doors), and `Camera.parallax` gives backdrops that scroll slower
+than the level.
 
 ```python no-run
 import brightkiln as bk
@@ -186,7 +188,8 @@ cam.dead_zone = (96, 64)
 screen.draw_tiles(level, tileset, cam)
 ```
 
-The same from Rust (`Camera2D`, `brightkiln::tiles`) and C (`bk_camera_*`, `bk_tilelayer_*`). Try
+The same from Rust (`Camera2D`, `brightkiln::tiles`, `TileCollider`) and C (`bk_camera_*`, `bk_tilelayer_*`,
+`bk_tilecollider_*`). Try
 `python3 python/tilemap_demo.py`. See the [tutorial](docs/tutorial.md#14-camera-and-tilemaps), the
 [Python reference](docs/reference.md#camera) and the [C API](docs/c-api.md#camera).
 

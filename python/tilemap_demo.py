@@ -6,21 +6,35 @@
 
 Walk with the arrows, A/D, the left stick or the d-pad; jump with Space, Z or the bottom face button. Zoom with = and
 - (or the shoulder buttons, or the mouse wheel): the zoom keeps the point under the mouse where it is. P turns pixel
-snapping on and off, B shows or hides the background layer, F1 (or the pad's View/Back button) the debug view, and
-a left click names the tile under the mouse. R resets; Esc quits. `--frames N` quits after N frames; `--log-stalls`
-prints any long pause between frames.
+snapping on and off, B shows or hides the backgrounds, F1 (or the pad's View/Back button) the debug view (collision
+rectangles and chunk edges), and a left click names the tile under the mouse. R resets; Esc quits. `--frames N` quits
+after N frames; `--log-stalls` prints any long pause between frames.
+
+Cracked blocks crumble a moment after you stand on them and grow back a few seconds later (once you are out of the
+way). Three sets of them: a bridge over a bottomless chasm, stepping stones over spikes, and part of a roof that drops
+you into a hidden attic. Falling out of the level or touching spikes sends you back to the last checkpoint flag, and
+every crumbled block grows back. A floating ledge near the start leads up to the platforms and over the rooftops.
 
 How it is built: the level is a tile layer loaded from tile text (`tilemap_level.txt`, beside this file), with
 flipped and turned tiles: grass underneath platforms (flipped top to bottom), grass on walls (quarter turns), corner
 tiles mirrored four ways and one sign pointing four ways. A background layer (clouds and bushes) is built in code and
-drawn faded, and a cover layer hides the secret room until the player walks in, when it fades out and is hidden. The
-tile set's sheet is drawn by the demo, so no image files are needed; its 16 x 16 frames stretch to fill 32 x 32 cells.
+drawn faded, and cover layers hide the secret room and the attic until the player is inside, when they fade out and
+are hidden. The tile set's sheet is drawn by the demo, so no image files are needed; its 16 x 16 frames stretch to
+fill 32 x 32 cells.
 
 The camera follows the player with a dead zone and a follow speed, is kept inside the level's `world_bounds`, zooms
-about the mouse with `zoom_about`, and shakes when the player lands hard (with a fixed seed, so the same inputs give
-the same shake). Coins are sprites placed with `Camera.place`, which also says which ones are off screen and can be
-skipped. Solid tiles become static rectangles in a `collide.World` (each run of solid cells in a row, one rectangle),
-and the player is a kinematic body moved with move-and-slide. The game runs on a fixed 1/60 s step.
+about the mouse with `zoom_about`, and shakes when the player lands hard or dies (with a fixed seed, so the same
+inputs give the same shake). Coins are sprites placed with `Camera.place`, which also says which ones are off screen
+and can be skipped. Behind the level, a far layer of hills is drawn through `Camera.parallax(0.5, 0.5)` and distant
+clouds are placed through `Camera.parallax(0.25, 0.25)`, so they scroll slower than the level; one parallax camera is
+filled in again (`into=`) for each, every frame.
+
+The level's solid tiles (crumbling blocks included) are kept in a `collide.World` as static rectangles by a
+`tiles.TileCollider`, which merges them chunk by chunk. When a block crumbles or grows back the demo changes the cell,
+calls `invalidate` and `sync`, and only that chunk's rectangles are replaced. While a block is about to fall it shivers
+by flipping its tile, which leaves the cell just as solid, so the collider needs no rebuild for that. `owns` tells
+whether the floor under the player is the level. The player is a kinematic body moved with move-and-slide, and the game
+runs on a fixed 1/60 s step.
 """
 import math
 import os
@@ -40,8 +54,9 @@ VIEWPORT = (0, HUD, W, H - HUD)
 STEP = 1 / 60
 FRAME = 16  # tile frames in the sheet are 16 x 16 pixels...
 LEVEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tilemap_level.txt")
-GRASS, DIRT, BRICK, CORNER, SIGN, BUSH, CLOUD, COVER = range(8)  # frame numbers (tile id = frame + 1)
-SOLID = {GRASS, DIRT, BRICK, CORNER}
+(GRASS, DIRT, BRICK, CORNER, SIGN, BUSH, CLOUD, COVER,
+ CRUMBLE, SPIKES, FLAG, HILL_TOP, HILL) = range(13)  # frame numbers (tile id = frame + 1)
+SOLID = {GRASS, DIRT, BRICK, CORNER, CRUMBLE}
 SKY, BG, TEXT, DIM, GOLD, HOT = (110, 170, 230), (14, 16, 26), (235, 235, 245), (150, 160, 190), (255, 220, 90), (250, 120, 70)
 
 RUN, GRAVITY, FALL_MAX, JUMP, JUMP_CUT, COYOTE = 230.0, 1500.0, 900.0, 600.0, 240.0, 0.08
@@ -51,7 +66,14 @@ START = (80.0, 590.0)
 ZOOM_STEP, ZOOM_MIN, ZOOM_MAX = 1.25, 0.5, 4.0
 DEAD_ZONE, FOLLOW_SPEED, SHAKE_SEED = (120.0, 80.0), 6.0, 2026
 SECRET = (46, 12, 13, 7)  # the secret room's cells: x, y, width, height
+ATTIC = (50, 9, 8, 2)  # the hidden attic's cells, under the crumbling part of its roof
 FADE = 15  # opacity per tick
+CHUNK = 16  # the collider's chunk size in cells
+CRUMBLE_TICKS = 21  # a block stood on falls this many ticks later (0.35 s)...
+REGROW_TICKS = 180  # ...and grows back this many ticks after that (3 s), once nothing is in the way
+SHIVER = 3  # a crumbling block flips its tile every SHIVER ticks
+FAR, DISTANT = (0.5, 0.5), (0.25, 0.25)  # parallax factors: the hills, the distant clouds
+DISTANT_CLOUDS = [(-260, -60), (-40, 10), (180, -90), (420, -20), (640, -70), (860, 0), (1080, -50)]
 
 DEFAULTS = """\
 axis move_x (deadzone 0.2) = keys left right, keys a d, pad left_x, pads dpad_left dpad_right
@@ -67,9 +89,9 @@ button quit = key escape
 
 
 def make_sheet():
-    """The tile set's image: eight 16 x 16 frames in a 4 x 2 grid, drawn here. Each tile is lopsided on purpose, so
+    """The tile set's image: thirteen 16 x 16 frames in a 4 x 4 grid, drawn here. Each tile is lopsided on purpose, so
     flipped and turned copies look different."""
-    s = bk.Surface((4 * FRAME, 2 * FRAME))
+    s = bk.Surface((4 * FRAME, 4 * FRAME))
 
     def at(frame, x, y, w, h, color):
         fx, fy = frame % 4 * FRAME, frame // 4 * FRAME
@@ -104,6 +126,23 @@ def make_sheet():
     at(COVER, 0, 0, 16, 16, (70, 66, 80))
     at(COVER, 0, 0, 16, 1, (52, 48, 60))
     at(COVER, 0, 8, 16, 1, (52, 48, 60))
+    at(CRUMBLE, 0, 0, 16, 16, (150, 112, 78))  # a cracked block, lopsided so its flips show as a shiver
+    at(CRUMBLE, 0, 0, 16, 2, (180, 140, 100))
+    for x, y, w, h in ((3, 2, 1, 6), (4, 7, 4, 1), (8, 7, 1, 5), (12, 3, 1, 4), (2, 11, 3, 1)):
+        at(CRUMBLE, x, y, w, h, (92, 64, 44))
+    for x in range(0, 16, 4):  # spikes along the bottom half
+        at(SPIKES, x + 1, 12, 2, 4, (200, 200, 214))
+        at(SPIKES, x + 1, 9, 1, 3, (230, 230, 240))
+        at(SPIKES, x + 2, 9, 1, 3, (150, 150, 166))
+    at(FLAG, 2, 1, 2, 15, (90, 70, 50))  # a pole and a pennant
+    at(FLAG, 4, 2, 9, 5, (230, 70, 80))
+    at(FLAG, 4, 7, 5, 2, (230, 70, 80))
+    far, top = (88, 132, 168), (104, 150, 182)
+    at(HILL_TOP, 0, 8, 16, 8, far)  # a rounded hill top, then plain hill below it
+    at(HILL_TOP, 3, 4, 10, 4, far)
+    at(HILL_TOP, 6, 2, 4, 2, far)
+    at(HILL_TOP, 6, 2, 4, 1, top)
+    at(HILL, 0, 0, 16, 16, far)
     return s
 
 
@@ -114,21 +153,12 @@ def make_coin():
     return s
 
 
-def solid_rects(layer):
-    """The solid cells as rectangles: each run of solid cells in a row is one. Reads the whole grid at once."""
-    w, (tw, th) = layer.width, layer.tile_size
-    ids, rects = layer.tiles(), []
-    for y in range(layer.height):
-        x = 0
-        while x < w:
-            if tiles.tile_frame(ids[y * w + x]) in SOLID:
-                x0 = x
-                while x < w and tiles.tile_frame(ids[y * w + x]) in SOLID:
-                    x += 1
-                rects.append(co.Rect(x0 * tw, y * th, (x - x0) * tw, th))
-            else:
-                x += 1
-    return rects
+def make_distant_cloud():
+    s = bk.Surface((64, 22))
+    for x, y, r in ((14, 14, 8), (28, 10, 10), (44, 12, 9), (54, 15, 7)):
+        bk.draw.circle(s, (214, 230, 246), (x, y), r)
+    bk.draw.rect(s, (214, 230, 246), (8, 14, 50, 8))
+    return s
 
 
 def background(level):
@@ -144,11 +174,22 @@ def background(level):
     return bg
 
 
-def cover(level):
-    """A layer that hides the secret room until the player is inside."""
+def hills(level):
+    """The far layer: a row of hills, drawn through a parallax camera at `FAR`. It starts left of world x 0 and runs
+    past the level's width, so the hills fill the view at every zoom (a parallax view covers less of the world)."""
+    layer = tiles.TileLayer(64, 10, level.tile_size)
+    layer.offset = (-512.0, 192.0)
+    for x in range(layer.width):
+        h = 4 + (abs(x % 12 - 6) + abs((x * 5 + 3) % 8 - 4)) // 3  # 4 to 7 cells tall, bumpy
+        layer.fill_rect(x, layer.height - h + 1, 1, h - 1, tiles.tile_id(HILL))
+        layer.set(x, layer.height - h, tiles.tile_id(HILL_TOP))
+    return layer
+
+
+def cover(level, cells):
+    """A layer that hides the room at `cells` (x, y, width, height) until the player is inside."""
     layer = tiles.TileLayer(level.width, level.height, level.tile_size)
-    x, y, w, h = SECRET
-    layer.fill_rect(x, y, w, h, tiles.tile_id(COVER))
+    layer.fill_rect(*cells, tiles.tile_id(COVER))
     return layer
 
 
@@ -158,27 +199,32 @@ def flags(id):  # noqa: A002
 
 
 class Game:
-    """Everything but the window: the layers, the camera, the World and the player. Tests drive it with made-up
-    events and `step`."""
+    """Everything but the window: the layers, the cameras, the World, the collider and the player. Tests drive it with
+    made-up events and `step`."""
 
     def __init__(self):
         self.ctl = actions.Actions(DEFAULTS)
         self.world = co.World(128)
         self.cam = cm.Camera(VIEWPORT)
-        self.sheet, self.coin_image = make_sheet(), make_coin()
+        self.pcam = cm.Camera(VIEWPORT)  # the parallax camera, filled in again for each backdrop every frame
+        self.sheet, self.coin_image, self.cloud_image = make_sheet(), make_coin(), make_distant_cloud()
         self.tilesets = {}  # one TileSet per kind of target: "software", or each GPU context
         self.running, self.debug, self.log, self.mouse = True, False, [], None
         self.acc, self.ticks, self.wheel = 0.0, 0, 0.0
         self.level = tiles.TileLayer.load(LEVEL_PATH)
         self.say(f"level: {self.level.width}x{self.level.height} cells of {self.level.tile_size[0]:.0f}")
-        self.bg, self.cover = background(self.level), cover(self.level)
-        x, y, w, h = SECRET
-        tw, th = self.level.tile_size
-        self.secret = co.Rect(x * tw, y * th, w * tw, h * th)
+        ids, w = self.level.tiles(), self.level.width
+        self.crumbles = {(i % w, i // w): v for i, v in enumerate(ids) if tiles.tile_frame(v) == CRUMBLE}
+        self.bg, self.far = background(self.level), hills(self.level)
+        self.cover, self.attic_cover = cover(self.level, SECRET), cover(self.level, ATTIC)
+        self.rooms = [(self.cell_block(SECRET), self.cover, "found the secret room"),
+                      (self.cell_block(ATTIC), self.attic_cover, "found the hidden attic")]
+        self.walls = None
         self.reset()
 
     def close(self):
-        for o in (self.world, self.ctl, self.cam, self.level, self.bg, self.cover):
+        for o in (self.walls, self.world, self.ctl, self.cam, self.pcam, self.level, self.bg, self.far, self.cover,
+                  self.attic_cover):
             o.close()
 
     def say(self, line):
@@ -186,15 +232,28 @@ class Game:
         self.log.append(line)
         del self.log[:-3]
 
+    def cell_block(self, cells):
+        """The world rectangle of a block of cells (x, y, width, height)."""
+        x, y, w, h = cells
+        tw, th = self.level.tile_size
+        return co.Rect(x * tw, y * th, w * tw, h * th)
+
     def reset(self):
+        for (x, y), id in self.crumbles.items():  # noqa: A001
+            self.level.set(x, y, id)
+        self.crumbling, self.gone = {}, {}  # cell -> ticks left: until it falls, until it grows back
         w = self.world
-        w.clear()
-        self.solids = [w.add(r, "static") for r in solid_rects(self.level)]
+        w.clear()  # this also removes the old collider's bodies, so a new collider starts afresh
+        if self.walls:
+            self.walls.close()
+        self.walls = tiles.TileCollider(self.level, SOLID, CHUNK)
+        self.walls.sync(self.level, w)
         px, py = START
         self.player = w.add(co.Rect(px - PLAYER_SIZE[0] / 2, py - PLAYER_SIZE[1] / 2, *PLAYER_SIZE), "kinematic")
         self.vel, self.grounded, self.coyote, self.landings = (0.0, 0.0), False, 0.0, 0
+        self.checkpoint, self.deaths = START, 0
         self.coins = [(160, 365), (380, 460), (620, 365), (900, 270), (1120, 365), (1280, 430), (736, 655),
-                      (1500, 590), (1600, 590), (1700, 590), (1800, 590)]
+                      (976, 560), (1500, 590), (1600, 590), (1700, 590), (1800, 590), (1776, 336)]
         self.score, self.shown = 0, 0
         cam = self.cam
         cam.bounds = self.level.world_bounds  # the view never leaves the level
@@ -205,14 +264,22 @@ class Game:
         cam.zoom = 1.0
         cam.pixel_snap = True
         cam.center = self.player.position  # start on the player, at once
-        self.cover.opacity, self.cover.visible = 255, True
-        self.bg.visible = True
-        self.say(f"start: {len(self.solids)} solid rectangles from the level's tiles")
+        for _, layer, _ in self.rooms:
+            layer.opacity, layer.visible = 255, True
+        self.show_backgrounds(True)
+        self.say(f"start: {len(self.walls.rects())} solid rectangles from the level's tiles")
 
     def place(self, x, y):
         """Puts the player's centre at (x, y), standing still (tests use it)."""
         self.player.position = (x, y)
         self.vel, self.grounded, self.coyote = (0.0, 0.0), False, 0.0
+
+    def show_backgrounds(self, shown):
+        self.bg.visible = self.far.visible = shown
+
+    def backdrop(self, factors):
+        """The parallax camera for a backdrop that scrolls `factors` times as fast as the level."""
+        return self.cam.parallax(*factors, into=self.pcam)
 
     # ---- input and the fixed step
 
@@ -259,8 +326,8 @@ class Game:
             self.cam.pixel_snap = not self.cam.pixel_snap
             self.say(f"pixel snap {'on' if self.cam.pixel_snap else 'off'}")
         if c.pressed("background"):
-            self.bg.visible = not self.bg.visible
-            self.say(f"background {'shown' if self.bg.visible else 'hidden'}")
+            self.show_backgrounds(not self.bg.visible)
+            self.say(f"backgrounds {'shown' if self.bg.visible else 'hidden'}")
         if c.pressed("reset"):
             self.reset()
         notches = self.wheel + c.pressed("zoom_in") - c.pressed("zoom_out")
@@ -298,6 +365,8 @@ class Game:
             if not self.grounded and vy > HARD_LANDING:
                 self.land(vy)
             self.grounded, vy = True, 0.0
+            if any(self.walls.owns(h.id) for h in r.hits):  # standing on the level, not on something else
+                self.stand()
         else:
             self.grounded = False
         if r.on_ceiling and vy < 0:
@@ -305,7 +374,9 @@ class Game:
         self.slide((vx * STEP, 0.0))
         self.vel = (vx, vy)
         self.collect()
-        self.fade_cover()
+        self.crumble()
+        self.hazards()
+        self.fade_covers()
         self.cam.follow(self.player.position)
         self.cam.update(STEP)
 
@@ -314,6 +385,79 @@ class Game:
         x, y = self.player.position
         self.player.position = (x + r.delta[0], y + r.delta[1])
         return r
+
+    def cells_touching(self, rect):
+        """The cells (x, y) that world rectangle `rect` overlaps, inside the level."""
+        tw, th = self.level.tile_size
+        x0, x1 = max(0, math.floor(rect.x / tw)), min(self.level.width, math.ceil((rect.x + rect.w) / tw))
+        y0, y1 = max(0, math.floor(rect.y / th)), min(self.level.height, math.ceil((rect.y + rect.h) / th))
+        return [(x, y) for y in range(y0, y1) for x in range(x0, x1)]
+
+    def stand(self):
+        """Starts the crumbling blocks under the player's feet."""
+        b = self.player.shape.aabb()
+        for cell in self.cells_touching(co.Rect(b.x + 0.5, b.y + b.h, b.w - 1.0, 1.0)):
+            if cell in self.crumbles and cell not in self.crumbling and cell not in self.gone:
+                self.crumbling[cell] = CRUMBLE_TICKS
+
+    def crumble(self):
+        """Counts down the crumbling and fallen blocks; changed cells are invalidated and synced, once per tick."""
+        changed = False
+        for cell in sorted(self.crumbling):  # sorted: the same order every run
+            left = self.crumbling[cell] - 1
+            if left > 0:
+                self.crumbling[cell] = left
+                # a shiver: the tile flips, which changes how it looks but not that it is solid, so no invalidate
+                self.level.set(*cell, tiles.tile_id(CRUMBLE, flip_x=left // SHIVER % 2 == 1))
+                continue
+            del self.crumbling[cell]
+            self.level.set(*cell, 0)
+            self.walls.invalidate(*cell)
+            self.gone[cell] = REGROW_TICKS
+            changed = True
+        body = self.player.shape.aabb()
+        for cell in sorted(self.gone):
+            left = self.gone[cell] - 1
+            if left > 0 or self.level.cell_rect(*cell).overlaps(body):  # it waits for the player to move away
+                self.gone[cell] = max(left, 0)
+                continue
+            del self.gone[cell]
+            self.level.set(*cell, self.crumbles[cell])
+            self.walls.invalidate(*cell)
+            changed = True
+        if changed:
+            self.walls.sync(self.level, self.world)
+
+    def hazards(self):
+        """Falling out of the level or touching spikes means a respawn; a flag is a checkpoint."""
+        body = self.player.shape.aabb()
+        if body.y > self.level.world_bounds.max[1]:
+            self.die("fell into the chasm")
+            return
+        tw, th = self.level.tile_size
+        for x, y in self.cells_touching(body):
+            frame = tiles.tile_frame(self.level.get(x, y))
+            if frame == SPIKES and co.Rect(x * tw, y * th + th / 2, tw, th / 2).overlaps(body):  # the points
+                self.die("ouch, spikes")
+                return
+            if frame == FLAG:
+                spot = ((x + 0.5) * tw, START[1])
+                if spot != self.checkpoint:
+                    self.checkpoint = spot
+                    self.say(f"checkpoint at cell ({x}, {y})")
+
+    def die(self, why):
+        """Back to the last checkpoint, with every crumbled block grown back."""
+        self.deaths += 1
+        self.say(f"{why}! back to the checkpoint")
+        for cell in sorted(set(self.crumbling) | set(self.gone)):
+            self.level.set(*cell, self.crumbles[cell])
+            self.walls.invalidate(*cell)
+        self.crumbling, self.gone = {}, {}
+        self.walls.sync(self.level, self.world)
+        self.place(*self.checkpoint)
+        self.cam.center = self.checkpoint
+        self.cam.shake(6.0, 0.3, 24)
 
     def land(self, speed):
         """A hard landing: the harder, the bigger the shake."""
@@ -330,38 +474,46 @@ class Game:
             self.coins = kept
             self.say(f"coin! {self.score} of {self.score + len(kept)}")
 
-    def fade_cover(self):
-        """The cover fades out while the player is in the secret room, then is hidden; it comes back outside."""
-        inside = self.secret.contains_point(self.player.position)
-        a = self.cover.opacity
-        a = max(0, a - FADE) if inside else min(255, a + FADE)
-        self.cover.opacity = a
-        if self.cover.visible != (a > 0):
-            self.cover.visible = a > 0
-            if not self.cover.visible:
-                self.say("found the secret room")
+    def fade_covers(self):
+        """A cover fades out while the player is in its room, then is hidden; it comes back outside."""
+        for room, layer, found in self.rooms:
+            inside = room.contains_point(self.player.position)
+            a = layer.opacity
+            a = max(0, a - FADE) if inside else min(255, a + FADE)
+            layer.opacity = a
+            if layer.visible != (a > 0):
+                layer.visible = a > 0
+                if not layer.visible:
+                    self.say(found)
 
     # ---- drawing (the same calls on a Surface or a gpu.Canvas)
 
     def tileset(self, target):
-        """The tile set and coin image for `target`: Surfaces for a Surface, gpu.Images of its context for a canvas."""
+        """The tile set and sprites for `target`: Surfaces for a Surface, gpu.Images of its context for a canvas."""
         key = "software" if isinstance(target, bk.Surface) else id(target.context)
         if key not in self.tilesets:
-            if key == "software":
-                image, coin = self.sheet, self.coin_image
-            else:
-                image, coin = target.context.image(self.sheet), target.context.image(self.coin_image)
-            self.tilesets[key] = (tiles.TileSet(image, (FRAME, FRAME)), coin)
+            images = (self.sheet, self.coin_image, self.cloud_image)
+            if key != "software":
+                images = tuple(target.context.image(i) for i in images)
+            self.tilesets[key] = (tiles.TileSet(images[0], (FRAME, FRAME)), *images[1:])
         return self.tilesets[key]
 
     def draw(self, target, font, t=None):
         t = self.ticks * STEP if t is None else t
-        tileset, coin = self.tileset(target)
+        tileset, coin, cloud = self.tileset(target)
         cam = self.cam
         target.set_clip(None)
         target.fill(BG)
         target.set_clip(cam.viewport)  # everything seen through the camera stays in its viewport
         target.fill(SKY)
+        if self.far.visible:
+            distant = self.backdrop(DISTANT)  # sprites placed through a parallax camera
+            for c in DISTANT_CLOUDS:
+                placed = distant.place(cloud, c, pivot="center")
+                if placed:
+                    dest, options = placed
+                    target.blit(cloud, dest, **options)
+            target.draw_tiles(self.far, tileset, self.backdrop(FAR))  # the same camera, filled in again
         target.draw_tiles(self.bg, tileset, cam)
         target.draw_tiles(self.level, tileset, cam)
         self.shown = 0
@@ -375,7 +527,8 @@ class Game:
         x, y, w, h = cam.world_rect_to_screen(self.player.shape.aabb())
         bk.draw.rect(target, (240, 120, 60), (x, y, w, h))
         bk.draw.rect(target, (60, 30, 20), (x, y, w, h), 2)
-        target.draw_tiles(self.cover, tileset, cam)
+        for _, layer, _ in self.rooms:
+            target.draw_tiles(layer, tileset, cam)
         if self.debug:
             self.draw_debug(target)
         target.set_clip(None)
@@ -384,9 +537,15 @@ class Game:
     def draw_debug(self, target):
         cam = self.cam
         seen = cam.visible_world
-        for b in self.solids:
-            if b.shape.aabb().overlaps(seen):
-                bk.draw.rect(target, HOT, cam.world_rect_to_screen(b.shape.aabb()), 1)
+        size = CHUNK * self.level.tile_size[0]
+        b = self.level.world_bounds
+        for i in range(1, math.ceil(b.w / size)):  # the collider's chunk edges: rectangles never cross them
+            x0, y0 = cam.world_to_screen((i * size, b.y))
+            x1, y1 = cam.world_to_screen((i * size, b.max[1]))
+            bk.draw.line(target, DIM, (round(x0), round(y0)), (round(x1), round(y1)))
+        for r in self.walls.rects():
+            if r.overlaps(seen):
+                bk.draw.rect(target, HOT, cam.world_rect_to_screen(r), 1)
         cx, cy = cam.center
         dw, dh = cam.dead_zone
         bk.draw.rect(target, GOLD, cam.world_rect_to_screen((cx - dw / 2, cy - dh / 2, dw, dh)), 1)
@@ -394,17 +553,17 @@ class Game:
         bk.draw.circle(target, GOLD, (int(tx), int(ty)), 3)
 
     def draw_hud(self, target, font):
-        font.draw(target, "move: arrows/A/D   jump: Space/Z   zoom: = - wheel   snap: P   background: B   "
+        font.draw(target, "move: arrows/A/D   jump: Space/Z   zoom: = - wheel   snap: P   backgrounds: B   "
                           "debug: F1   inspect: click   reset: R", (12, 6), 13, GOLD)
         cam = self.cam
         x0, y0, x1, y1 = self.level.cells_in(cam.visible_world)
         cx, cy = cam.center
         status = (f"zoom {cam.zoom:.2f}  snap {'on' if cam.pixel_snap else 'off'}  centre ({cx:.0f}, {cy:.0f})  "
                   f"cells {x1 - x0}x{y1 - y0}  coins {self.score}/{self.score + len(self.coins)} "
-                  f"({self.shown} on screen)  {'shaking' if cam.is_shaking else ''}")
+                  f"({self.shown} on screen)  deaths {self.deaths}  {'shaking' if cam.is_shaking else ''}")
         font.draw(target, status, (12, 25), 13, DIM)
         if self.log:
-            font.draw(target, self.log[-1][:56], (W - 400, 25), 13, TEXT)
+            font.draw(target, self.log[-1][:48], (W - 330, 25), 13, TEXT)
 
 
 def main():

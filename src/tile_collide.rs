@@ -441,7 +441,8 @@ impl TileCollider {
         self.ids.iter().flatten().copied().collect()
     }
 
-    /// Whether `id` is one of the collider's shapes in its grid or world.
+    /// Whether `id` is one of the collider's shapes in its grid or world: for example, whether a slide hit or a
+    /// contact was with the level.
     pub fn owns(&self, id: ShapeId) -> bool {
         self.ids.iter().any(|v| v.contains(&id))
     }
