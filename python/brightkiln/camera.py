@@ -43,6 +43,7 @@ class _CAabb(Structure):
 _P = c_void_p
 _sig = {
     "bk_camera_new": [_CRect, POINTER(_P)],
+    "bk_camera_parallax": [_P, _P, c_float, c_float],
     "bk_camera_free": [_P],
     "bk_camera_viewport": [_P, POINTER(_CRect)],
     "bk_camera_set_viewport": [_P, _CRect],
@@ -380,6 +381,24 @@ class Camera:
         """Move time on by `dt` seconds: follow the target and run the shake. A negative or non-finite `dt` does
         nothing."""
         _check(_L.bk_camera_update(self._handle, _num(dt, "dt")))
+
+    def parallax(self, fx, fy, into=None):
+        """A camera for a parallax layer that scrolls `fx` times as fast as this one across and `fy` times as fast
+        down: 0 stays put (a sky), between 0 and 1 is behind (distant hills), 1 is this camera, above 1 is in front.
+        It looks at this camera's centre (after its bounds) times the factors, so the layers line up at world (0, 0)
+        (move a layer with its offset to line it up elsewhere), and keeps the viewport, zoom, pixel snapping and the
+        current shake, with no bounds and no target. Draw and place that layer's things through it, and make it again
+        each frame after `update`. With both factors 1 and pixel snapping on it draws exactly like this camera.
+
+        Pass a Camera as `into` to fill that one in and get it back instead of making a new camera each frame.
+        ``ValueError`` for a factor that is negative or not finite."""
+        fx, fy = _num(fx, "fx"), _num(fy, "fy")
+        if into is None:
+            into = Camera(self.viewport)
+        elif not isinstance(into, Camera):
+            raise TypeError("into must be a Camera or None")
+        _check(_L.bk_camera_parallax(into._handle, self._handle, fx, fy))
+        return into
 
     def __repr__(self):
         if self._h is None:

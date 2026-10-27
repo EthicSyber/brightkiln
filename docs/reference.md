@@ -2439,6 +2439,31 @@ The shake's screen offset now, in pixels (not rounded; `origin` rounds it when s
 Moves time on by `dt` seconds: follows the target and runs the shake. A negative or non-finite `dt` does nothing.
 Call it once per fixed step, after `follow`.
 
+### Camera.parallax(fx, fy, into=None)
+
+A camera for a parallax layer that scrolls `fx` times as fast as this one across and `fy` times as fast down: 0
+stays put (a sky), between 0 and 1 is behind (distant hills), 1 is this camera, above 1 is in front. It looks at
+this camera's centre (after its bounds) times the factors, so the layers line up at world (0, 0); move a layer with
+its `offset` to line it up elsewhere. It keeps the viewport, zoom, pixel snapping and the current shake, and has no
+bounds or target. Draw that layer (`draw_tiles`) and place its sprites (`place`) through it, and make it again each
+frame after `update`. With both factors 1 and pixel snapping on it draws exactly like this camera.
+
+Pass a `Camera` as `into` to fill that one in (and get it back) instead of making a new camera each frame.
+`ValueError` for a factor that is negative or not finite.
+
+```python
+from brightkiln import camera
+
+with camera.Camera((0, 0, 320, 180)) as cam, camera.Camera((0, 0, 1, 1)) as far:
+    cam.center = (400, 90)
+    cam.parallax(0.5, 1.0, into=far)
+    assert far.center == (200, 90)
+    cam.scroll((20, 0))
+    cam.parallax(0.5, 1.0, into=far)
+    assert far.center == (210, 90)          # half as far
+    assert cam.parallax(0, 0).center == (0, 0)
+```
+
 ### Camera.close()
 
 Frees the native object now (later uses raise `BrightkilnError`); closing twice is harmless.
@@ -2706,6 +2731,113 @@ Frees the native object now (later uses raise `BrightkilnError`); closing twice 
 ### tiles.live_handles()
 
 How many native tile layers are alive (for finding leaks).
+
+### tiles.TileCollider(layer, solid=None, chunk=16, *, ids=False)
+
+A tile layer's solid cells merged into rectangles for the `collide` module, kept up to date in a
+`collide.SpatialGrid` (as plain shapes) or a `collide.World` (as static bodies).
+
+`solid` says which cells are solid: None (every non-empty cell), an iterable of frame numbers (from 0; those frames
+turned or flipped any way), an iterable of exact ids (flag bits included) with `ids=True`, or a function taking a
+tile id and answering true or false. The function is asked at most once per distinct id each rebuild and never
+about id 0; an exception it raises comes out of the call that rebuilt.
+
+**The merge rule.** The layer is cut into chunks of `chunk` x `chunk` cells (0: the whole layer is one chunk).
+Within a chunk the cells are scanned row by row from the top, left to right. Each solid cell no rectangle has
+claimed yet starts one, which takes the longest run of unclaimed solid cells to its right, then grows down one row at
+a time while every cell under that run is solid and unclaimed. Rectangles never cross a chunk's edge, and their edges
+are the cells' edges, so neighbours share edges exactly. They are listed chunk by chunk, each chunk's in the order
+they were made, so the same cells always give the same rectangles. Smaller chunks make an edit cheaper to rebuild;
+bigger ones give fewer rectangles. 16 suits most levels. Bodies slide across the seams between rectangles without
+catching.
+
+**Edits.** After changing cells, call `invalidate` with them: the next `sync` (or `rebuild`) re-merges only the
+chunks they touch, removes those chunks' old shapes and adds the new ones. A chunk whose rectangles come out the same
+keeps its shapes and their ids. A change to the layer's size, tile size or offset is noticed by itself.
+
+Use it as a context manager, or `close` it, to free it at once. Its shapes stay in the grid or world: `detach`
+first to remove them.
+
+```python
+from brightkiln import collide, tiles
+
+level = tiles.TileLayer.from_text("""brightkiln tiles 1
+size 6 3
+tile 16 16
+rows
+1 . . . . 1
+1 . . 2 . 1
+1 1 1 1 1 1
+""")
+with tiles.TileCollider(level, solid=[0]) as walls, collide.World(32) as world:   # frame 0 (id 1) is solid
+    walls.sync(level, world, friction=0.8)
+    assert len(walls.rects()) == 3                  # two walls grown down, and the floor between them
+    assert all(world.body(i).kind == "static" for i in walls.ids())
+    level.set(3, 1, 1)                              # the crate (frame 1) becomes a wall block
+    walls.invalidate(3, 1)
+    walls.sync(level, world)
+    assert len(walls.rects()) == 5 and len(world) == 5   # the block grows down; the floor splits around it
+```
+
+### TileCollider.chunk
+
+The chunk size in cells (0: the whole layer is one chunk).
+
+### TileCollider.set_solid(solid=None, *, ids=False)
+
+Changes which cells are solid (as for the constructor); everything is rebuilt on the next `sync` or `rebuild`.
+
+### TileCollider.invalidate(x, y, w=1, h=1)
+
+Marks the chunks touching cells `x .. x + w`, `y .. y + h` (clipped to the layer) to be rebuilt. Call it after
+changing those cells.
+
+### TileCollider.invalidate_all()
+
+Marks every chunk to be rebuilt.
+
+### TileCollider.rebuild(layer)
+
+Re-merges the marked chunks of `layer` (all of them if its size, tile size or offset changed) without touching the
+grid or world, and returns how many chunks' rectangles changed. `sync` does this itself.
+
+### TileCollider.rects()
+
+Every rectangle (a list of `collide.Rect`) as of the last `rebuild` or `sync`, chunk by chunk.
+
+### TileCollider.ids()
+
+The ids of the collider's shapes (or bodies) in its grid or world, in the order of `rects` as of the last `sync`;
+empty before the first sync and after `detach`.
+
+### TileCollider.owns(id)
+
+Whether shape or body `id` is one of the collider's: for example, whether a contact or a slide hit was with the
+level.
+
+### TileCollider.sync(layer, target, *, layer_bits=collide.DEFAULT_LAYER, mask=collide.ALL_LAYERS, friction=0.5, restitution=0.0, data=0)
+
+Rebuilds what is out of date and brings `target` (a `collide.SpatialGrid` or `collide.World`) in line: changed
+chunks' old shapes are removed and their new rectangles added, on layers `layer_bits` colliding with `mask`, with user
+data `data` (0 to 2**64 - 1). In a `World` they are static bodies with this `friction` and `restitution`. Changed
+options re-add every shape. Call it after each batch of edits (once a frame is fine: with nothing invalidated it does
+nothing).
+
+A collider feeds one grid or world: syncing with another one while it is open raises `ValueError` until you
+`detach` (one that was closed is simply forgotten).
+
+### TileCollider.detach(target)
+
+Removes every shape the collider added to `target` (its grid or world), so it can sync with another one.
+
+### TileCollider.close()
+
+Frees the native object now (later uses raise `BrightkilnError`); closing twice is harmless. Its shapes stay in the
+grid or world.
+
+### tiles.live_colliders()
+
+How many native tile colliders are alive (for finding leaks).
 
 ## Limits
 

@@ -174,3 +174,27 @@ def test_close_and_live_handles():
     with pytest.raises(bk.BrightkilnError):
         c.zoom
     assert repr(c) == "Camera(closed)"
+
+
+def test_parallax():
+    cam = camera.Camera((0, 0, 200, 100))
+    cam.center = (400, 50)
+    far = cam.parallax(0.5, 1.0)
+    assert far.center == (200, 50) and far.bounds is None and far.viewport == cam.viewport
+    cam.scroll((10, 0))
+    assert cam.parallax(0.5, 1.0, into=far) is far
+    assert far.center == (205, 50)
+    cam.bounds = (0, 0, 1000, 100)
+    cam.zoom = 1.3
+    cam.shake_seed = 4
+    cam.shake(5, 1)
+    cam.update(0.05)
+    same = cam.parallax(1, 1)
+    assert same.origin == cam.origin and same.shake_offset == cam.shake_offset
+    for p in ((0, 0), (12.5, 7), (300, 80)):
+        assert same.place((4, 4), p) == cam.place((4, 4), p)
+    for bad in (-1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            cam.parallax(bad, 1)
+    with pytest.raises(TypeError):
+        cam.parallax(1, 1, into="cam")

@@ -917,6 +917,21 @@
 #define BK_BODY_DYNAMIC 2
 
 /**
+ * Every non-empty cell is solid.
+ */
+#define BK_TILE_SOLID_ANY 0
+
+/**
+ * Cells showing one of the listed frames (from 0), turned or flipped any way, are solid.
+ */
+#define BK_TILE_SOLID_FRAMES 1
+
+/**
+ * Cells holding exactly one of the listed ids (flag bits included) are solid.
+ */
+#define BK_TILE_SOLID_IDS 2
+
+/**
  * The longest pad name `BkGamepadInfo` holds, in bytes (longer names are cut at a character boundary).
  */
 #define BK_GAMEPAD_NAME_MAX 128
@@ -1296,6 +1311,11 @@ typedef struct BkPhysicsWorld BkPhysicsWorld;
  */
 typedef struct BkSoundboard BkSoundboard;
 #endif
+
+/**
+ * A tile layer's solid cells as rectangles, kept in a grid or world.
+ */
+typedef struct BkTileCollider BkTileCollider;
 
 /**
  * A grid of tile ids.
@@ -1997,6 +2017,39 @@ typedef struct {
   uint32_t columns;
   uint32_t rows;
 } BkSpriteSheet;
+
+/**
+ * How a collider adds its rectangles to a grid or world; `bk_tile_body_options_default` fills in the defaults.
+ */
+typedef struct {
+  /**
+   * Layers the shapes are on (default 1).
+   */
+  uint32_t layer;
+  /**
+   * Layers they collide with (default all).
+   */
+  uint32_t mask;
+  /**
+   * Friction of world bodies, 0 for ice (default 0.5; unused for a grid).
+   */
+  float friction;
+  /**
+   * Bounciness of world bodies, 0 to 1 (default 0; unused for a grid).
+   */
+  float restitution;
+  /**
+   * The user data given to every shape (default 0).
+   */
+  uint64_t user_data;
+} BkTileBodyOptions;
+
+/**
+ * Answers 1 if a cell holding tile id `id` is solid, 0 if not. Called with the `user` pointer given with it, at most
+ * once per distinct id each rebuild (inside `bk_tilecollider_new_fn`, `_set_solid_fn`, `_rebuild` and the syncs),
+ * never for id 0. It must not call brightkiln.
+ */
+typedef int32_t (*BkTileSolidFn)(uint32_t id, void *user);
 
 /**
  * What is known about a pad. `name` is UTF-8 and zero-terminated.
@@ -4310,6 +4363,19 @@ int32_t bk_camera_update(BkCamera *cam,
                          float dt);
 
 /**
+ * Makes `dst` the camera for a parallax layer of `src`: one scrolling `fx` times as fast as `src` across and `fy`
+ * times as fast down (0 stays put, below 1 is behind, 1 is `src` itself, above 1 in front). `dst` gets `src`'s
+ * viewport, zoom, pixel snapping and current shake, no bounds and no target, and looks at `src`'s centre (after its
+ * bounds) times the factors, so the layers line up at world (0, 0). Draw and place that layer's things through
+ * `dst`, and call this again each frame after `bk_camera_update(src, ...)`. `dst` may be `src`. A factor that is
+ * negative or not finite is `BK_ERR_INVALID`, changing nothing.
+ */
+int32_t bk_camera_parallax(BkCamera *dst,
+                           const BkCamera *src,
+                           float fx,
+                           float fy);
+
+/**
  * How many camera handles are live (for finding leaks).
  */
 size_t bk_camera_live_handles(void);
@@ -4525,6 +4591,141 @@ int32_t bk_gpu_canvas_draw_tiles(BkGpuCanvas *canvas,
  * How many tile layer handles are live (for finding leaks).
  */
 size_t bk_tilelayer_live_handles(void);
+
+/**
+ * Writes the default body options (layer 1, every mask bit, friction 0.5, restitution 0, user data 0) to `*options`.
+ */
+int32_t bk_tile_body_options_default(BkTileBodyOptions *options);
+
+/**
+ * Makes a collider for `layer`'s solid cells merged into rectangles within chunks of `chunk` x `chunk` cells (0: the
+ * whole layer is one chunk; 16 suits most levels). `mode` says which cells are solid: `BK_TILE_SOLID_ANY` (every
+ * non-empty cell; `items` may be null), `BK_TILE_SOLID_FRAMES` (cells showing one of the `count` frames in `items`)
+ * or `BK_TILE_SOLID_IDS` (cells holding exactly one of the ids). The rectangles are built at once; nothing is in a
+ * grid or world until a sync. Free with `bk_tilecollider_free`.
+ */
+int32_t bk_tilecollider_new(const BkTileLayer *layer,
+                            uint32_t mode,
+                            const uint32_t *items,
+                            size_t count,
+                            uint32_t chunk,
+                            BkTileCollider **out_collider);
+
+/**
+ * As `bk_tilecollider_new`, with `solid(id, user)` saying which ids are solid (see `BkTileSolidFn`).
+ */
+int32_t bk_tilecollider_new_fn(const BkTileLayer *layer,
+                               BkTileSolidFn solid,
+                               void *user,
+                               uint32_t chunk,
+                               BkTileCollider **out_collider);
+
+/**
+ * Frees the handle. Its shapes stay in the grid or world: detach first to remove them.
+ */
+int32_t bk_tilecollider_free(BkTileCollider *collider);
+
+/**
+ * Writes the chunk size in cells (0: the whole layer is one chunk) to `*chunk`.
+ */
+int32_t bk_tilecollider_chunk(const BkTileCollider *collider, uint32_t *chunk);
+
+/**
+ * Changes which cells are solid, as for `bk_tilecollider_new`; everything is rebuilt on the next rebuild or sync.
+ */
+int32_t bk_tilecollider_set_solid(BkTileCollider *collider,
+                                  uint32_t mode,
+                                  const uint32_t *items,
+                                  size_t count);
+
+/**
+ * Changes which cells are solid to those `solid(id, user)` answers 1 for; everything is rebuilt on the next rebuild
+ * or sync.
+ */
+int32_t bk_tilecollider_set_solid_fn(BkTileCollider *collider,
+                                     BkTileSolidFn solid,
+                                     void *user);
+
+/**
+ * Marks the chunks touching cells `x..x+w`, `y..y+h` (clipped to the layer) to be rebuilt: call it after changing
+ * those cells.
+ */
+int32_t bk_tilecollider_invalidate(BkTileCollider *collider,
+                                   uint32_t x,
+                                   uint32_t y,
+                                   uint32_t w,
+                                   uint32_t h);
+
+/**
+ * Marks every chunk to be rebuilt.
+ */
+int32_t bk_tilecollider_invalidate_all(BkTileCollider *collider);
+
+/**
+ * Re-merges the marked chunks of `layer` (all of them if its size, tile size or offset changed) without touching
+ * the grid or world, and writes how many chunks' rectangles changed to `*changed` (may be null). The syncs do
+ * this themselves.
+ */
+int32_t bk_tilecollider_rebuild(BkTileCollider *collider,
+                                const BkTileLayer *layer,
+                                size_t *changed);
+
+/**
+ * Every rectangle (world units) as of the last rebuild or sync, chunk by chunk, as a list.
+ */
+int32_t bk_tilecollider_rects(const BkTileCollider *collider,
+                              BkAabb *rects,
+                              size_t cap,
+                              size_t *count);
+
+/**
+ * The ids of the collider's shapes (or bodies) in its grid or world, in the order of `bk_tilecollider_rects` as of
+ * the last sync, as a list; empty before the first sync and after a detach.
+ */
+int32_t bk_tilecollider_ids(const BkTileCollider *collider,
+                            uint32_t *ids,
+                            size_t cap,
+                            size_t *count);
+
+/**
+ * 1 if shape or body `id` is one of the collider's, 0 if not.
+ */
+int32_t bk_tilecollider_owns(const BkTileCollider *collider, uint32_t id);
+
+/**
+ * Rebuilds what is out of date and brings `grid`'s shapes in line: changed chunks' old shapes are removed and their
+ * new rectangles inserted with the options' layer, mask and user data (`options` null: the defaults). Changed
+ * options re-add every shape. A collider feeds one grid or world: another live one is `BK_ERR_INVALID` until you
+ * detach (one that was freed is simply forgotten).
+ */
+int32_t bk_tilecollider_sync_grid(BkTileCollider *collider,
+                                  const BkTileLayer *layer,
+                                  BkCollideGrid *grid,
+                                  const BkTileBodyOptions *options);
+
+/**
+ * As `bk_tilecollider_sync_grid`, with the rectangles as static bodies in `world`, given the options' friction and
+ * restitution too.
+ */
+int32_t bk_tilecollider_sync_world(BkTileCollider *collider,
+                                   const BkTileLayer *layer,
+                                   BkPhysicsWorld *world,
+                                   const BkTileBodyOptions *options);
+
+/**
+ * Removes every shape the collider added to `grid`, so it can sync with another grid or a world.
+ */
+int32_t bk_tilecollider_detach_grid(BkTileCollider *collider, BkCollideGrid *grid);
+
+/**
+ * Removes every body the collider added to `world`, so it can sync with another world or a grid.
+ */
+int32_t bk_tilecollider_detach_world(BkTileCollider *collider, BkPhysicsWorld *world);
+
+/**
+ * How many tile collider handles are live (for finding leaks).
+ */
+size_t bk_tilecollider_live_handles(void);
 
 /**
  * Gamepads from the operating system (IOKit on macOS, evdev on Linux, XInput on Windows) plus any virtual pads you add.

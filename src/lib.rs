@@ -37,6 +37,8 @@ mod ffi_camera;
 pub use ffi_camera::*;
 mod ffi_tiles;
 pub use ffi_tiles::*;
+mod ffi_tile_collide;
+pub use ffi_tile_collide::*;
 mod ffi_gamepad;
 pub use ffi_gamepad::*;
 mod ffi_sprite;
@@ -47,6 +49,7 @@ pub mod present;
 pub mod sprite;
 mod surface;
 mod text;
+pub mod tile_collide;
 pub mod tiles;
 pub mod timers;
 
@@ -69,7 +72,7 @@ pub use keys::{KeyInfo, KEYS};
 pub use sprite::{BlitOptions, BK_MAX_COORD, BK_MAX_SCALE, BK_MIN_SCALE};
 pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
 pub use text::Font;
-pub use tiles::{TileError, TileLayer, TileSet};
+pub use tiles::{SolidTiles, TileBodyOptions, TileCollider, TileError, TileLayer, TileSet};
 pub use timers::{Timers, BK_MAX_TIMERS};
 
 pub mod imageio {

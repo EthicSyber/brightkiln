@@ -73,6 +73,8 @@ use crate::{Rect, Surface};
 use std::fmt;
 use std::path::Path;
 
+pub use crate::tile_collide::{SolidTiles, TileBodyOptions, TileCollider};
+
 /// Tile id bit: mirror the tile left to right.
 pub const BK_TILE_FLIP_X: u32 = 0x8000_0000;
 /// Tile id bit: mirror the tile top to bottom.
@@ -163,6 +165,10 @@ pub enum TileError {
     Parse { line: usize, message: String },
     /// A file could not be read or written.
     Io(String),
+    /// A [`TileCollider`] was synced with (or detached from) a grid while it feeds a world, or the other way round.
+    WrongTarget,
+    /// The grid or world a [`TileCollider`] syncs with has no shape ids left.
+    OutOfIds,
 }
 
 impl fmt::Display for TileError {
@@ -173,6 +179,10 @@ impl fmt::Display for TileError {
             TileError::OutOfRange => f.write_str("the cell is outside the tile layer"),
             TileError::Parse { line, message } => write!(f, "tile layer line {line}: {message}"),
             TileError::Io(e) => write!(f, "tile layer file: {e}"),
+            TileError::WrongTarget => {
+                f.write_str("the tile collider feeds the other kind of target (a grid or a world); detach it first")
+            }
+            TileError::OutOfIds => f.write_str("the grid or world has no shape ids left"),
         }
     }
 }
@@ -414,11 +424,11 @@ impl TileLayer {
     }
 
     /// World x of the left edge of column `k` (`k == width` is the right edge of the layer).
-    fn edge_x(&self, k: u32) -> f32 {
+    pub(crate) fn edge_x(&self, k: u32) -> f32 {
         self.offset.x + k as f32 * self.tile_w
     }
 
-    fn edge_y(&self, k: u32) -> f32 {
+    pub(crate) fn edge_y(&self, k: u32) -> f32 {
         self.offset.y + k as f32 * self.tile_h
     }
 

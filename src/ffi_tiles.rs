@@ -35,7 +35,7 @@ fn table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
     f(lock(&TABLE).get_or_insert_with(HashMap::new))
 }
 
-fn find(h: *const BkTileLayer) -> Result<Arc<Mutex<TileLayer>>, i32> {
+pub(crate) fn find(h: *const BkTileLayer) -> Result<Arc<Mutex<TileLayer>>, i32> {
     if h.is_null() {
         return Err(fail(BK_ERR_NULL, "the tile layer handle is null"));
     }
@@ -65,7 +65,7 @@ fn tile_error(e: TileError, line: *mut u32) -> i32 {
     invalid(e.to_string())
 }
 
-fn err(e: TileError) -> i32 {
+pub(crate) fn err(e: TileError) -> i32 {
     tile_error(e, std::ptr::null_mut())
 }
 

@@ -386,11 +386,19 @@ impl Camera2D {
     /// With snapping and bounds wider than the view, the rounded offset still keeps the bounds' edges at or
     /// beyond the viewport's edges (before shake), so nothing outside the bounds shows.
     pub fn origin(&self) -> Vec2 {
-        let vc = self.viewport_center();
-        let base = vc - self.center * self.zoom;
         let shake = self.shake_offset();
         if !self.pixel_snap {
-            return base + shake;
+            return self.base_origin() + shake;
+        }
+        self.base_origin() + Vec2::new(round(shake.x), round(shake.y))
+    }
+
+    /// [`origin`](Self::origin) without the shake.
+    fn base_origin(&self) -> Vec2 {
+        let vc = self.viewport_center();
+        let base = vc - self.center * self.zoom;
+        if !self.pixel_snap {
+            return base;
         }
         let mut o = Vec2::new(round(base.x), round(base.y));
         if let Some(b) = self.bounds {
@@ -412,7 +420,51 @@ impl Camera2D {
             o.x = fit(o.x, b.min.x, b.max.x, r.x as f32, r.w as f32);
             o.y = fit(o.y, b.min.y, b.max.y, r.y as f32, r.h as f32);
         }
-        o + Vec2::new(round(shake.x), round(shake.y))
+        o
+    }
+
+    /// A camera for a parallax layer that scrolls `fx` times as fast as this one across and `fy` times as fast
+    /// down: 0 stays put (a sky), between 0 and 1 is behind (distant hills), 1 is this camera, above 1 is in front.
+    ///
+    /// The new camera looks at this one's centre (after its bounds) times the factors, so the layers line up at
+    /// world `(0, 0)`; move a layer with its offset to line it up elsewhere. It keeps the viewport, zoom, pixel
+    /// snapping and the current shake, and has no bounds or target. Use it for that layer's
+    /// [`Surface::draw_tiles`](crate::Surface::draw_tiles) (or `Canvas::draw_tiles`) and [`place`](Self::place)
+    /// calls, and make it again each frame after [`update`](Self::update). With both factors 1 and pixel snapping on it
+    /// draws exactly like this camera.
+    ///
+    /// `fx` and `fy` must be finite and 0 or more: [`CameraError::BadValue`] otherwise, or if the centre would be
+    /// too far out.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::Vec2, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    /// cam.set_center(Vec2::new(400.0, 50.0)).unwrap();
+    /// let far = cam.parallax(0.5, 1.0).unwrap();
+    /// assert_eq!(far.center(), Vec2::new(200.0, 50.0));
+    /// cam.scroll(Vec2::new(10.0, 0.0)).unwrap();
+    /// assert_eq!(cam.parallax(0.5, 1.0).unwrap().center(), Vec2::new(205.0, 50.0)); // half as fast
+    /// assert_eq!(cam.parallax(1.0, 1.0).unwrap().origin(), cam.origin());
+    /// assert!(cam.parallax(-1.0, 1.0).is_err());
+    /// ```
+    pub fn parallax(&self, fx: f32, fy: f32) -> Result<Camera2D, CameraError> {
+        if !(fx.is_finite() && fy.is_finite()) || fx < 0.0 || fy < 0.0 {
+            return Err(CameraError::BadValue);
+        }
+        let vc = self.viewport_center();
+        let base = self.base_origin();
+        // The base origin this camera really uses, scaled about the viewport's centre; factor 1 keeps it exactly.
+        let axis = |f: f32, vc: f32, b: f32| if f == 1.0 { b } else { vc - f * (vc - b) };
+        let o = Vec2::new(axis(fx, vc.x, base.x), axis(fy, vc.y, base.y));
+        let center = (vc - o) / self.zoom;
+        if !vec_ok(center) {
+            return Err(CameraError::BadValue);
+        }
+        let mut cam = self.clone();
+        cam.bounds = None;
+        cam.target = None;
+        cam.center = center;
+        Ok(cam)
     }
 
     /// Where world point `p` shows on the screen.
@@ -888,5 +940,49 @@ mod tests {
         let spin = BlitOptions { pivot: (0.0, 0.0), angle: 45.0, ..o };
         assert!(c.place((8, 8), Vec2::new(-43.0, 0.0), &spin).is_some());
         assert!(c.place((8, 8), Vec2::new(-45.0, 0.0), &spin).is_none());
+    }
+
+    #[test]
+    fn parallax_layers() {
+        let mut c = cam(320, 180);
+        c.set_bounds(Some(Aabb::new(0.0, 0.0, 1000.0, 400.0))).unwrap();
+        c.set_zoom(1.7).unwrap();
+        c.set_shake_seed(3);
+        c.shake(6.0, 1.0, 20.0).unwrap();
+        c.update(0.1);
+        for x in [0.0, 13.3, 500.25, 999.0] {
+            c.set_center(Vec2::new(x, 220.5)).unwrap();
+            let same = c.parallax(1.0, 1.0).unwrap();
+            assert_eq!(same.origin(), c.origin());
+            assert_eq!(same.shake_offset(), c.shake_offset());
+            assert_eq!(same.bounds(), None);
+            let a = Aabb::new(10.0, 20.0, 33.0, 17.0);
+            assert_eq!(same.world_rect_to_screen(a), c.world_rect_to_screen(a));
+            // A still layer shows world (0, 0) at the viewport's centre, plus the shake.
+            let sky = c.parallax(0.0, 0.0).unwrap();
+            let shake = c.shake_offset();
+            assert_eq!(sky.origin(), Vec2::new(160.0 + (shake.x + 0.5).floor(), 90.0 + (shake.y + 0.5).floor()));
+        }
+        // Half speed: scrolling the main camera by 20 world units moves the far layer by 10.
+        let mut c = cam(320, 180);
+        c.set_pixel_snap(false);
+        c.set_center(Vec2::new(300.0, 90.0)).unwrap();
+        let a = c.parallax(0.5, 0.25).unwrap().center();
+        c.scroll(Vec2::new(20.0, 40.0)).unwrap();
+        let b = c.parallax(0.5, 0.25).unwrap().center();
+        assert_eq!(b - a, Vec2::new(10.0, 10.0));
+        let opts = BlitOptions::default();
+        let far = c.parallax(0.5, 0.5).unwrap();
+        let mut plain = cam(320, 180);
+        plain.set_pixel_snap(false);
+        plain.set_center(far.center()).unwrap();
+        let p = Vec2::new(155.0, 65.0);
+        assert_eq!(far.place((8, 8), p, &opts), plain.place((8, 8), p, &opts));
+        for bad in [f32::NAN, -0.5, f32::INFINITY] {
+            assert_eq!(c.parallax(bad, 1.0), Err(CameraError::BadValue));
+            assert_eq!(c.parallax(1.0, bad), Err(CameraError::BadValue));
+        }
+        c.set_center(Vec2::new(BK_MAX_COORD, 0.0)).unwrap();
+        assert_eq!(c.parallax(3.0, 1.0), Err(CameraError::BadValue));
     }
 }

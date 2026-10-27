@@ -434,6 +434,23 @@ pub unsafe extern "C" fn bk_camera_update(cam: *mut BkCamera, dt: f32) -> i32 {
     })
 }
 
+/// Makes `dst` the camera for a parallax layer of `src`: one scrolling `fx` times as fast as `src` across and `fy`
+/// times as fast down (0 stays put, below 1 is behind, 1 is `src` itself, above 1 in front). `dst` gets `src`'s
+/// viewport, zoom, pixel snapping and current shake, no bounds and no target, and looks at `src`'s centre (after its
+/// bounds) times the factors, so the layers line up at world (0, 0). Draw and place that layer's things through
+/// `dst`, and call this again each frame after `bk_camera_update(src, ...)`. `dst` may be `src`. A factor that is
+/// negative or not finite is `BK_ERR_INVALID`, changing nothing.
+#[no_mangle]
+pub unsafe extern "C" fn bk_camera_parallax(dst: *mut BkCamera, src: *const BkCamera, fx: f32, fy: f32) -> i32 {
+    run(|| {
+        let src = find(src)?;
+        let dst = find(dst)?;
+        let made = lock(&src).parallax(fx, fy).map_err(cam_error)?;
+        *lock(&dst) = made;
+        Ok(BK_OK)
+    })
+}
+
 /// How many camera handles are live (for finding leaks).
 #[no_mangle]
 pub extern "C" fn bk_camera_live_handles() -> usize {

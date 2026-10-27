@@ -205,7 +205,12 @@ pub(crate) fn invalid(msg: impl Into<String>) -> i32 {
     fail(BK_ERR_INVALID, msg)
 }
 
-fn find(h: *const BkCollideGrid) -> Result<Arc<Mutex<SpatialGrid>>, i32> {
+/// Whether `h` is a live grid handle, without setting an error.
+pub(crate) fn live(h: usize) -> bool {
+    table(|t| t.contains_key(&h))
+}
+
+pub(crate) fn find(h: *const BkCollideGrid) -> Result<Arc<Mutex<SpatialGrid>>, i32> {
     if h.is_null() {
         return Err(fail(BK_ERR_NULL, "the grid handle is null"));
     }
