@@ -1,4 +1,22 @@
 # Changelog
+## 0.27.0
+
+- **Particles**, piece 1: emitters, from Rust (`particles` module, plus a `rng` module). `Rng` is a small seeded
+  generator (a counter scrambled by an integer hash; any seed, `state`/`set_state` to replay; `next_u32`, `next_f32`,
+  `range`, `below`, `chance`). An `Emitter` has an `EmitterConfig` (spawn shape: point, rect, circle, ring or line,
+  turned with the emitter; `rate` per second, a `burst` on `start`, an optional `duration`, `max_particles`; per-particle
+  `(min, max)` ranges for life, speed, sizes at birth and death, spin and starting rotation; a `direction` and `spread`
+  cone added to the emitter's angle; `gravity`; `drag`; up to 4 colour stops over a life; world or local `space`), a
+  position, an angle and its own `Rng`. `update(dt)` moves, ages and removes particles, then spawns new ones, each
+  moved on by the part of the step after its birth so fast streams do not clump; births are counted from when the rate
+  last changed, so the rate stays exact over any number of steps. A full pool drops new particles and counts them;
+  more due in one step than `max_particles` tries only the newest, so a step's work is bounded. Particles stay in
+  birth order (oldest first, for drawing) and carry their position, velocity, age, life, size, angle and colour, ready
+  to draw. `start`, `stop`, `burst`, `is_done`, `clear`, `set_config` (checked; values in `BK_MAX_*` limits).
+  `ParticleSet` holds many emitters by `u32` id (from 1, never reused), updates them in id order, and `spawn`s
+  fire-and-forget emitters that remove themselves when done. Same-machine bit-identical results. Property-tested:
+  replays, pool and life limits, birth order, exact rates, set replays.
+
 ## 0.26.0
 
 - **2D camera and tilemaps**, piece 1: the camera, from Rust (`camera` module, `Camera2D`). It shows world point
