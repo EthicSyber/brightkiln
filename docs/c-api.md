@@ -349,7 +349,9 @@ int main(void) {
 faded about a pivot; `bk_gpu_canvas_blit_ex` takes the same `BkBlitOptions` and draws the same pixels on a GPU
 canvas. Start from `bk_blit_options_init` (or pass `NULL` for the defaults, which give a plain blit), then set what
 you need: `area_*` with the `BK_BLIT_AREA` flag, `pivot_x`/`pivot_y` (in the drawn part's pixels; the point placed
-at the position), `scale_x`/`scale_y`, `angle`, `BK_BLIT_FLIP_X`/`BK_BLIT_FLIP_Y`, `alpha`. Scales outside
+at the position), `scale_x`/`scale_y`, `angle`, `BK_BLIT_FLIP_X`/`BK_BLIT_FLIP_Y`, `alpha`, a `tint` colour with
+the `BK_BLIT_TINT` flag (multiplied into every texel, alpha included; ignored without the flag, so a zeroed struct
+draws untinted), and `blend` (`BK_BLEND_ALPHA` or `BK_BLEND_ADD`, additive for glows). Scales outside
 `BK_MIN_SCALE`..`BK_MAX_SCALE` and positions or pivots beyond `BK_MAX_COORD` draw nothing; unknown flag bits are
 `BK_ERR_INVALID`.
 
@@ -997,6 +999,76 @@ int main(void) {
 
 `tests/c/tilecollide_smoke.c` goes through every tile collider call, both kinds of target, the camera's parallax and
 misuse.
+
+## Particles
+
+An emitter (`BkEmitter`) makes particles from a `BkEmitterConfig` (a plain struct: fill it with
+`bk_emitter_config_init`, change what you need; every call checks it and refuses bad values with `BK_ERR_INVALID`).
+The spawn shape is `shape` (`BK_SPAWN_POINT`, `_RECT`, `_CIRCLE`, `_RING`, `_LINE`) with its size in `shape_a`
+(and a rectangle's height in `shape_b`); `(min, max)` pairs are `BkParticleRange`s; colours are `0xRRGGBBAA`, up to
+`BK_MAX_COLOR_STOPS`; `space` is `BK_SPACE_WORLD` or `BK_SPACE_LOCAL`. `bk_emitter_start`, `_stop`, `_burst`,
+`_update`, `_set_position`, `_set_angle`, `_rng_state`/`_set_rng_state` and the rest follow the Rust `Emitter`;
+`bk_emitter_particles` reads the live particles out as `BkParticle`s, oldest first.
+
+A `BkParticleSet` holds emitters with ids from 1: `bk_particleset_add` adds a copy of an emitter,
+`bk_particleset_spawn` makes a one-shot that removes itself when done, and `bk_particleset_emitter` gives a
+`BkEmitter` handle that refers to an emitter inside the set, so every `bk_emitter_*` call works on it (free that handle
+with `bk_emitter_free`; once the emitter leaves the set, calls on it are `BK_ERR_INVALID`).
+
+`bk_surface_draw_emitter`, `bk_surface_draw_particleset` and `bk_surface_draw_particles` (a `BkParticle` array) draw
+in a `BkParticleStyle` (`bk_particle_style_init`, or `NULL` for solid squares): `shape` is `BK_PARTICLE_SQUARE` or
+`BK_PARTICLE_DISC`, `blend` `BK_BLEND_ALPHA` or `BK_BLEND_ADD`; pass an image to draw it (or frames `first` to
+`first + frames` of `sheet`) scaled to each particle's size, turned and tinted by its colour, and a camera (or `NULL`)
+for world coordinates. `bk_gpu_canvas_draw_*` take a `BkGpuImage` and draw the same pixels in one batch. `BkRng` is
+the same seeded generator as plain value calls (`bk_rng_init`, `bk_rng_next_u32`, `_next_f32`, `_range`, `_below`,
+`_chance`): the same seed gives the same numbers in Rust, C and Python.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkEmitterConfig sparks;
+  bk_emitter_config_init(&sparks);
+  sparks.rate = 0.0f;
+  sparks.burst = 40;
+  sparks.duration = 0.05f;
+  sparks.spread = 360.0f;
+  sparks.speed.min = 30.0f;
+  sparks.speed.max = 80.0f;
+  sparks.life.min = 0.3f;
+  sparks.life.max = 0.6f;
+  sparks.colors[0] = 0xffdc50ffu;                       /* yellow, fading to clear red */
+  sparks.colors[1] = 0xff3c0000u;
+  sparks.color_count = 2;
+
+  BkParticleSet *effects = NULL;
+  uint32_t id = 0;
+  BkVec2 at = {64.0f, 48.0f};
+  if (bk_particleset_new(1, &effects) != BK_OK) return 1;
+  if (bk_particleset_spawn(effects, &sparks, at, &id) != BK_OK) return 2;
+
+  BkSurface *screen = bk_surface_new(128, 96);
+  BkParticleStyle style;
+  bk_particle_style_init(&style);
+  style.shape = BK_PARTICLE_DISC;
+  style.blend = BK_BLEND_ADD;
+  for (int frame = 0; frame < 10; frame++) {
+    bk_particleset_update(effects, 1.0f / 60.0f);
+    bk_surface_fill(screen, 0x00001eff);
+    bk_surface_draw_particleset(screen, effects, &style, NULL, NULL);
+  }
+  size_t live = 0;
+  bk_particleset_particle_count(effects, &live);
+  printf("%zu sparks\n", live);                         /* 40 sparks */
+  for (int frame = 0; frame < 60; frame++) bk_particleset_update(effects, 1.0f / 60.0f);
+  int gone = bk_particleset_contains(effects, id) == 0;  /* the one-shot removed itself */
+  bk_surface_free(screen);
+  bk_particleset_free(effects);
+  return live == 40 && gone ? 0 : 3;
+}
+```
 
 ## Complete examples
 

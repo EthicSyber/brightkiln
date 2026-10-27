@@ -43,6 +43,8 @@ mod ffi_gamepad;
 pub use ffi_gamepad::*;
 mod ffi_sprite;
 pub use ffi_sprite::*;
+mod ffi_particles;
+pub use ffi_particles::*;
 mod ffi_timers;
 pub mod gamepad;
 mod particle_draw;

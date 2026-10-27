@@ -42,7 +42,7 @@ pixels; asking for more raises `MemoryError`. Negative or non-integer sizes rais
 
 Set every pixel (inside the clip, if there is one) to `color`, replacing what was there (alpha included).
 
-### Surface.blit(src, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None)
+### Surface.blit(src, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None, tint=None, blend=None)
 
 Draw the surface `src` with its top-left corner at `dest`, blending its alpha. Clipped at the edges and to the
 clip rectangle. `src` must be a `Surface` (`TypeError` otherwise) and cannot be the surface itself
@@ -58,6 +58,10 @@ whole pixels, as before):
 - `angle`: degrees, clockwise on screen.
 - `flip`: `(flip_x, flip_y)`, a pair of bools: mirror the image in place.
 - `alpha`: 0 to 255, multiplied into the image's own alpha.
+- `tint`: `(r, g, b[, a])`, multiplied into every pixel, alpha included (`floor(c * t / 255)` per channel); white
+  leaves the image unchanged.
+- `blend`: `"alpha"` (the default, see-through "over") or `"add"` (colour times alpha added to what is there,
+  saturating: glows, fire, sparks). Anything else is `ValueError`.
 
 Sampling is nearest-pixel, and a GPU `Canvas` draws exactly the same pixels (within 2 per channel when the
 image is translucent or faded).
@@ -81,6 +85,13 @@ screen.blit(sheet, (10, 90), (48, 0, 16, 16), alpha=128)            # half faded
 assert screen.get_at((12, 92)) == (120, 60, 100, 255)
 screen.blit(sheet, (0, 0), (0, 0, 16, 16), scale=5000)              # outside 1/1024..1024: draws nothing
 ```
+
+### Surface.draw_particles(particles, style=None, camera=None)
+
+Draws particles (a `particles.Emitter`, a `particles.ParticleSet` or a list of `particles.Particle`) in order, oldest
+first, in a `particles.Style` (solid squares by default), through a `camera.Camera` if given (world coordinates,
+drawing kept inside its viewport) or else at their positions as pixels, inside the surface's clip. See
+[particles](#particles).
 
 ### Surface.draw_tiles(layer, tileset, camera)
 
@@ -644,7 +655,7 @@ Fill the whole canvas, discarding anything drawn before. With a clip rectangle, 
 
 The same as `clear`.
 
-### Canvas.blit(image, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None)
+### Canvas.blit(image, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None, tint=None, blend=None)
 
 Draw a `gpu.Image` with its top-left corner at `dest`. Needs an `Image` (`TypeError` for a `Surface`) from the
 same context. The keywords work as for `Surface.blit` and give the same pixels.
@@ -665,6 +676,11 @@ for target, picture in ((canvas, image), (surface, sheet)):
     target.set_clip(None)
 assert canvas.read().to_bytes() == surface.to_bytes()   # opaque: the same pixels exactly
 ```
+
+### Canvas.draw_particles(particles, style=None, camera=None)
+
+As `Surface.draw_particles`, in one batch, with the same pixels (within 2 per channel). A style with an image needs a
+gpu.Image of the canvas's context (`TypeError` for a Surface, `BrightkilnError` for another context's image).
 
 ### Canvas.draw_tiles(layer, tileset, camera)
 
@@ -2370,11 +2386,11 @@ The screen rectangle (x, y, width, height ints) covering world rectangle `rect`,
 rectangles sharing an edge in the world share it on screen at any zoom. Use it to draw boxes, outlines and debug
 rectangles through the camera.
 
-### Camera.place(image, pos, *, area=None, scale=None, angle=None, flip=None, pivot=None, alpha=None)
+### Camera.place(image, pos, *, area=None, scale=None, angle=None, flip=None, pivot=None, alpha=None, tint=None, blend=None)
 
 How to draw `image` (a Surface, a gpu.Image, or a (width, height) pair) at world point `pos` with `blit`'s keywords:
 `(dest, options)` for `target.blit(image, dest, **options)`. The pivot lands on `pos`, and the zoom is multiplied
-into the scale. Returns None when no part of it can show in the viewport (or `area` misses the image), so the blit can
+into the scale; `tint` and `blend` come back in the options when set. Returns None when no part of it can show in the viewport (or `area` misses the image), so the blit can
 be skipped. The test is conservative: a sprite just off screen may still be placed, but nothing visible is ever
 culled.
 
@@ -2838,6 +2854,378 @@ grid or world.
 ### tiles.live_colliders()
 
 How many native tile colliders are alive (for finding leaks).
+
+## particles
+
+`brightkiln.particles` makes, moves and fades many small dots or sprites. An `Emitter` makes particles from an
+`EmitterConfig` while it emits; a `ParticleSet` holds emitters that update and draw together, and makes fire-and-forget
+effects with `spawn`. Randomness comes from a seeded generator, so the same seed and the same steps give the same
+particles, bit for bit, in Rust, C and Python. Particles are drawn oldest first, so newer ones land on top. Bad values
+raise `ValueError`, wrong types `TypeError`.
+
+```python
+import brightkiln as bk
+from brightkiln import particles
+
+sparks = particles.EmitterConfig(rate=0, burst=30, duration=0.05, spread=360, speed=(40, 90), life=(0.3, 0.6),
+                                 colors=[(255, 220, 80), (255, 60, 0, 0)])
+effects = particles.ParticleSet(seed=1)
+effects.spawn(sparks, (60, 40))                 # removed by itself once its particles die
+screen = bk.Surface((120, 80))
+for _ in range(10):
+    effects.update(1 / 60)
+    screen.fill((0, 0, 30))
+    screen.draw_particles(effects, particles.Style(shape="disc", blend="add"))
+assert effects.particle_count() == 30
+for _ in range(60):
+    effects.update(1 / 60)
+assert len(effects) == 0
+```
+
+### particles.MAX_PARTICLES
+
+The most particles one emitter may hold (262144): the top of `EmitterConfig.max_particles` and `EmitterConfig.burst`.
+
+### particles.MAX_COLOR_STOPS
+
+How many colour stops a config may have (4).
+
+### particles.MAX_VALUE
+
+The largest size, speed, rate, drag, spin, rotation or gravity part (1000000).
+
+### particles.MAX_LIFE
+
+The longest particle life or emission `duration`, in seconds (3600).
+
+### particles.live_handles()
+
+How many native emitters and particle sets are alive, as `(emitters, sets)` (for finding leaks).
+
+### particles.Rng(seed=0)
+
+A seeded random number generator, the same numbers as Rust's `brightkiln::rng::Rng` and C's `BkRng`.
+
+### Rng.state
+
+Where the generator is now; set it back to replay the numbers from there.
+
+### Rng.copy()
+
+A separate generator at the same state.
+
+### Rng.next_u32()
+
+The next number, any 32-bit unsigned int.
+
+### Rng.next_f32()
+
+The next number from 0 up to but not including 1, in steps of 2**-24.
+
+### Rng.range(a, b)
+
+`a + (b - a) * next_f32()`, in float32: a number from `a` towards `b`. `ValueError` unless both are finite.
+
+### Rng.below(n)
+
+A whole number from 0 up to but not including `n` (0 when `n` is 0).
+
+### Rng.chance(p)
+
+True with probability `p` (0 never, 1 always).
+
+### particles.EmitterConfig(**settings)
+
+How an emitter makes particles; keywords set any of the properties below. The defaults: 10 white 4-unit particles a
+second from a point, going up at 50 units a second for 1 second, at most 256. Pairs are `(min, max)` (a single
+number means min = max): each particle draws its own value between them. Setting a property checks its type;
+`validate` and every use check the limits.
+
+### EmitterConfig.shape
+
+Where particles appear, around the emitter and turned by its angle: `("point",)`, `("rect", width, height)`,
+`("circle", radius)` (anywhere inside), `("ring", radius)` (on the edge) or `("line", length)` (along the emitter's
+angle). `"point"` is accepted too.
+
+### EmitterConfig.rate
+
+Particles per second while emitting (fractions carry over: 2.5 gives 5 every 2 seconds).
+
+### EmitterConfig.burst
+
+Particles made at once by `Emitter.start`.
+
+### EmitterConfig.duration
+
+Seconds of emission after `start`, then the emitter stops by itself; 0 emits until `Emitter.stop`.
+
+### EmitterConfig.max_particles
+
+The most live particles, at least 1; new ones beyond it are dropped and counted by `Emitter.dropped`.
+
+### EmitterConfig.life
+
+Seconds each particle lives, a pair above 0.
+
+### EmitterConfig.speed
+
+Starting speed in units per second, a pair.
+
+### EmitterConfig.direction
+
+The middle of the directions particles leave in, degrees clockwise from right (270 is up), added to the emitter's
+angle.
+
+### EmitterConfig.spread
+
+How wide the cone of directions is, 0 to 360 degrees.
+
+### EmitterConfig.gravity
+
+Acceleration `(x, y)` in units per second per second (y positive pulls down).
+
+### EmitterConfig.drag
+
+How fast particles slow down: each step multiplies their speed by `1 - drag * dt` (never below 0).
+
+### EmitterConfig.size_start
+
+Size at birth, a pair: a square's side, a disc's diameter, or a sprite's width, in pixels at zoom 1.
+
+### EmitterConfig.size_end
+
+Size at the end of life, a pair; the size changes in a straight line.
+
+### EmitterConfig.spin
+
+Turning speed in degrees per second, clockwise, a pair.
+
+### EmitterConfig.rotation
+
+Starting rotation in degrees, a pair.
+
+### EmitterConfig.colors
+
+Colour stops, 1 to 4 `(r, g, b, a)` tuples spread evenly over a life (first at birth, last at death) and blended
+between, alpha included. Set it to a list of colours or to one colour.
+
+### EmitterConfig.space
+
+`"world"` (live particles stay put when the emitter moves: a trail) or `"local"` (they move with it: a carried
+torch).
+
+### EmitterConfig.validate()
+
+Checks every limit; `ValueError` if one fails.
+
+### EmitterConfig.color_at(t)
+
+The colour `(r, g, b, a)` at `t` of the way through a life (clamped to 0..1).
+
+### EmitterConfig.copy()
+
+A separate config with the same settings.
+
+### particles.Emitter(config=None, seed=0)
+
+A stopped emitter at (0, 0) with angle 0, made from `config` (the default config if None), its randomness drawn from
+`seed`. `ParticleSet.get` also gives Emitter objects that refer to an emitter inside a set.
+
+### Emitter.close()
+
+Frees the native object now (later uses raise `BrightkilnError`); for an emitter from `ParticleSet.get`, only this
+reference. Emitters also work as context managers.
+
+### Emitter.copy()
+
+A new, separate emitter that is a copy of this one, particles, state and randomness included.
+
+### Emitter.config
+
+A copy of the config; setting it changes the config. Live particles keep the values they were born with but take
+the new gravity, drag and colours; if `max_particles` shrinks, the oldest particles go.
+
+### Emitter.position
+
+Where new particles appear, `(x, y)`. Setting it moves the emitter (and its live particles with `space="local"`).
+
+### Emitter.angle
+
+Degrees clockwise: it turns the spawn shape and the direction of new particles (live ones keep going their way).
+
+### Emitter.rng_state
+
+The generator's state; set it back to replay the same randomness (or to any number to reseed).
+
+### Emitter.start()
+
+Begins emitting (again): `burst` particles now, then `rate` a second for `duration` seconds (or until `stop`).
+
+### Emitter.stop()
+
+Stops making new particles; live ones play out.
+
+### Emitter.is_emitting()
+
+Whether it is making particles.
+
+### Emitter.is_done()
+
+Whether it is stopped with no particles left: a one-shot effect has finished.
+
+### Emitter.burst(n)
+
+Makes `n` particles now, emitting or not; those that do not fit are dropped.
+
+### Emitter.update(dt)
+
+Lets `dt` seconds pass: moves, ages and removes particles, then makes new ones. Times of 0 or less are ignored.
+
+### Emitter.particles()
+
+The live particles, a list of `Particle`, oldest first.
+
+### Emitter.count()
+
+How many particles are live (also `len(emitter)`).
+
+### Emitter.dropped()
+
+How many particles were not made because `max_particles` were live.
+
+### Emitter.clear()
+
+Removes every live particle (emission carries on if it was on).
+
+### particles.ParticleSet(seed=0)
+
+A set of emitters with ids from 1, never reused. Emitters made with `spawn` take seeds drawn from `seed`.
+
+### ParticleSet.close()
+
+Frees the native object now, emitters and all. Particle sets also work as context managers.
+
+### ParticleSet.add(emitter)
+
+Adds a copy of `emitter` (yours stays separate and unchanged) until `remove`; returns its id.
+
+### ParticleSet.spawn(config, pos)
+
+Makes an emitter from `config` at `pos`, starts it, and removes it by itself once it is done (give it a `duration` or
+it never finishes). Returns its id.
+
+### ParticleSet.get(id)
+
+The emitter with this id as an `Emitter` that refers to it inside the set, or None. Once it leaves the set (removed,
+or a finished one-shot), using it raises `ValueError`. `id in set` tests for an id.
+
+### ParticleSet.is_one_shot(id)
+
+Whether the emitter came from `spawn` and so removes itself when done.
+
+### ParticleSet.remove(id)
+
+Takes the emitter out and returns it as a separate `Emitter`, or None for no such id.
+
+### ParticleSet.ids()
+
+The ids, lowest first (`len(set)` is how many).
+
+### ParticleSet.particles()
+
+Every live particle, emitters lowest id first, each oldest first.
+
+### ParticleSet.particle_count()
+
+Live particles over all emitters.
+
+### ParticleSet.clear()
+
+Removes every emitter; ids are still never reused.
+
+### ParticleSet.update(dt)
+
+Updates every emitter (lowest id first), then removes finished one-shots.
+
+### particles.Particle(pos=(0, 0), vel=(0, 0), age=0.0, life=1.0, size=1.0, angle=0.0, color=(255, 255, 255), size_start=None, size_end=None, spin=0.0)
+
+One particle: a snapshot read out by `Emitter.particles`, or one you make to draw particles you move yourself.
+
+### Particle.pos
+
+Where it is, `(x, y)` in world coordinates.
+
+### Particle.vel
+
+Its velocity in units per second.
+
+### Particle.age
+
+Seconds since birth.
+
+### Particle.life
+
+Seconds it lives in all.
+
+### Particle.size
+
+Its size now.
+
+### Particle.angle
+
+Its rotation now, degrees clockwise, 0 up to 360.
+
+### Particle.color
+
+Its colour now, `(r, g, b, a)`.
+
+### Particle.size_start
+
+Its size at birth.
+
+### Particle.size_end
+
+Its size at death.
+
+### Particle.spin
+
+Its turning speed in degrees per second.
+
+### Particle.progress
+
+How far through its life it is: `age / life`, from 0 up to 1.
+
+### particles.Style(shape="square", blend="alpha", image=None, sheet=None, first=0, frames=1)
+
+How `draw_particles` draws. Without an image, each particle is a solid square or disc `size` pixels across in its
+colour: a square's top-left pixel is `(round(x - s/2), round(y - s/2))` with side `s = round(size)`, a disc is
+centred on pixel `(floor(x), floor(y))` with radius `round((size - 1) / 2)`. With an image (a Surface for surfaces, a
+gpu.Image for canvases), each is the image, or frames `first .. first + frames` of `sheet` played once over its life,
+scaled to `size` wide, turned by its angle about its centre and tinted by its colour.
+
+### Style.shape
+
+`"square"` or `"disc"`.
+
+### Style.blend
+
+`"alpha"` or `"add"`.
+
+### Style.image
+
+The image, or None for solid shapes.
+
+### Style.sheet
+
+The `SpriteSheet` cutting the image into frames, or None for the whole image.
+
+### Style.first
+
+The first frame shown.
+
+### Style.frames
+
+How many frames play over each life (0 counts as 1).
 
 ## Limits
 

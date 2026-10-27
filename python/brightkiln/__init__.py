@@ -184,10 +184,21 @@ class _CBlitOptions(ctypes.Structure):
         ("angle", c_float),
         ("flags", c_uint32),
         ("alpha", c_uint8),
+        ("tint", c_uint32),
+        ("blend", c_uint32),
     ]
 
 
-_BLIT_FLIP_X, _BLIT_FLIP_Y, _BLIT_AREA = 1, 2, 4
+_BLIT_FLIP_X, _BLIT_FLIP_Y, _BLIT_AREA, _BLIT_TINT = 1, 2, 4, 8
+_BLENDS = {"alpha": 0, "add": 1}
+
+
+def _blend(v):
+    """'alpha' or 'add' as the C BK_BLEND_* value."""
+    try:
+        return _BLENDS[v]
+    except (KeyError, TypeError):
+        raise ValueError(f"blend must be 'alpha' or 'add', got {v!r}") from None
 
 
 def _f(v, name):
@@ -216,10 +227,15 @@ def _rect4(r, name="rect"):
     return _i(x, name), _i(y, name), _i(w, name), _i(h, name)
 
 
-def _blit_args(src_size, dest, area, scale, angle, flip, pivot, alpha):
+def _blit_args(src_size, dest, area, scale, angle, flip, pivot, alpha, tint=None, blend=None):
     """Validate blit's keywords; returns (x, y, options) for bk_*_blit_ex."""
     x, y = _pair(dest, "dest", _f)
-    o = _CBlitOptions(scale_x=1.0, scale_y=1.0, alpha=255)
+    o = _CBlitOptions(scale_x=1.0, scale_y=1.0, alpha=255, tint=0xFFFFFFFF)
+    if tint is not None:
+        o.tint = _rgba(tint)
+        o.flags |= _BLIT_TINT
+    if blend is not None:
+        o.blend = _blend(blend)
     if area is not None:
         o.area_x, o.area_y, o.area_w, o.area_h = _rect4(area, "area")
         o.flags |= _BLIT_AREA
@@ -333,7 +349,8 @@ class Surface:
         """Set every pixel (inside the clip, if any) to `color`, replacing what was there (alpha included)."""
         _check(_L.bk_surface_fill(self._handle, _rgba(color)))
 
-    def blit(self, src, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None):
+    def blit(self, src, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None, tint=None,
+             blend=None):
         """Draw `src` (a Surface) onto this one with its top-left corner at `dest`, blending its alpha over what is there. Anything outside the surface or its clip is left out. A surface cannot be blitted onto itself; use `copy()` first.
 
         With any of the keywords, `dest` may be fractional and the image is transformed (nearest-pixel
@@ -341,16 +358,17 @@ class Surface:
         `pivot` is the point of the drawn part, in its pixels, placed at `dest` and turned about (default its top-left
         corner; `'center'` for the middle); `scale` is a number or an (x, y) pair (scales outside 1/1024..1024 draw
         nothing); `angle` turns it that many degrees clockwise; `flip` is a (flip_x, flip_y) pair of bools; `alpha`
-        (0..255) fades it."""
+        (0..255) fades it; `tint` (r, g, b[, a]) multiplies every pixel, alpha included (white leaves it unchanged);
+        `blend` is 'alpha' (the default) or 'add' (colour times alpha added to what is there, for glows)."""
         if not isinstance(src, Surface):
             raise TypeError("src must be a Surface")
         if src._handle == self._handle:
             raise ValueError("cannot blit a surface onto itself; use copy() first")
-        if area is None and scale is None and angle is None and flip is None and pivot is None and alpha is None:
+        if all(v is None for v in (area, scale, angle, flip, pivot, alpha, tint, blend)):
             x, y = _pt(dest, "dest")
             _check(_L.bk_blit(self._handle, src._handle, x, y))
             return
-        x, y, o = _blit_args(src.get_size(), dest, area, scale, angle, flip, pivot, alpha)
+        x, y, o = _blit_args(src.get_size(), dest, area, scale, angle, flip, pivot, alpha, tint, blend)
         _check(_L.bk_surface_blit_ex(self._handle, src._handle, x, y, ctypes.byref(o)))
 
     def draw_tiles(self, layer, tileset, camera):
@@ -360,6 +378,15 @@ class Surface:
         from . import tiles
 
         tiles._draw(self, layer, tileset, camera)
+
+    def draw_particles(self, particles, style=None, camera=None):
+        """Draw `particles` (a `particles.Emitter`, a `particles.ParticleSet` or a list of `particles.Particle`) in
+        order, oldest first, in `style` (a `particles.Style`; solid squares by default), seen through `camera` (a
+        `camera.Camera`: world coordinates, drawing kept inside its viewport) or, without one, at their positions as
+        pixels. Clipped to this surface's clip."""
+        from . import particles as _particles
+
+        _particles._draw(self, particles, style, camera)
 
     def set_clip(self, rect=None):
         """Limit all drawing on this surface (fill, draw.*, blits, text) to `rect` (x, y, width, height), cut to the surface; `None` removes the limit. Reading pixels is not limited."""

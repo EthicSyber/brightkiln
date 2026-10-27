@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, camera, collide, gamepad, gpu, tiles
+from brightkiln import actions, audio, camera, collide, gamepad, gpu, particles, tiles
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -128,6 +128,8 @@ PUBLIC = [
     ("World", collide.World), ("Body", collide.Body),
     ("Camera", camera.Camera), ("TileLayer", tiles.TileLayer), ("TileSet", tiles.TileSet),
     ("TileCollider", tiles.TileCollider),
+    ("Rng", particles.Rng), ("EmitterConfig", particles.EmitterConfig), ("Emitter", particles.Emitter),
+    ("ParticleSet", particles.ParticleSet), ("Particle", particles.Particle), ("Style", particles.Style),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -172,6 +174,10 @@ def test_the_reference_describes_every_public_name():
                             "tiles.TileParseError", "tiles.tile_id", "tiles.tile_frame", "tiles.live_handles",
                             "tiles.TileCollider", "tiles.live_colliders")
                 if n not in reference]
+    missing += [n for n in ("particles.Rng", "particles.EmitterConfig", "particles.Emitter", "particles.ParticleSet",
+                            "particles.Particle", "particles.Style", "particles.live_handles") if n not in reference]
+    missing += [f"particles.{n}" for n in dir(particles) if n.isupper() and not n.startswith("_") and n != "POINTER"
+                and f"particles.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"tiles.{n}" not in reference]
     for name in dir(bk):

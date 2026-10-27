@@ -144,9 +144,9 @@ fn blit_options() -> impl Strategy<Value = CBlitOptions> {
     (
         (any::<i32>(), any::<i32>(), -2i32..12, -2i32..12),
         (coord(), coord(), scale.clone(), scale),
-        (coord(), 0u32..8, any::<u8>()),
+        (coord(), 0u32..16, any::<u8>(), any::<u32>(), 0u32..2),
     )
-        .prop_map(|((ax, ay, aw, ah), (px, py, sx, sy), (angle, flags, alpha))| CBlitOptions {
+        .prop_map(|((ax, ay, aw, ah), (px, py, sx, sy), (angle, flags, alpha, tint, blend))| CBlitOptions {
             area_x: ax % 10,
             area_y: ay % 10,
             area_w: aw,
@@ -158,6 +158,8 @@ fn blit_options() -> impl Strategy<Value = CBlitOptions> {
             angle: angle * 10.0,
             flags,
             alpha,
+            tint,
+            blend,
         })
 }
 
@@ -221,8 +223,10 @@ fn blit_ex_options_reach_the_core_field_by_field() {
         scale_x: 2.5,
         scale_y: 1.75,
         angle: -20.0,
-        flags: BK_BLIT_AREA | BK_BLIT_FLIP_X,
+        flags: BK_BLIT_AREA | BK_BLIT_FLIP_X | BK_BLIT_TINT,
         alpha: 200,
+        tint: 0xC0A0_80F0,
+        blend: BK_BLEND_ADD,
     };
     let rust = BlitOptions {
         area: Some(Rect { x: 1, y: 1, w: 5, h: 3 }),
@@ -232,7 +236,8 @@ fn blit_ex_options_reach_the_core_field_by_field() {
         flip_x: true,
         flip_y: false,
         alpha: 200,
-        ..Default::default()
+        tint: Color::from_u32(0xC0A0_80F0),
+        blend: BlendMode::Add,
     };
     let mut want = Surface::new(24, 24);
     want.blit_ex(&src, 11.3, 9.8, &rust);
@@ -244,7 +249,8 @@ fn blit_ex_options_reach_the_core_field_by_field() {
         assert_eq!(bk_surface_blit_ex(d, s, 11.3, 9.8, &c), BK_OK);
         assert_eq!(&*d, &want);
         assert!(want.as_bytes().chunks_exact(4).filter(|p| p[3] != 0).count() > 30);
-        assert_eq!(bk_surface_blit_ex(d, s, 0.0, 0.0, &CBlitOptions { flags: 8, ..c }), BK_ERR_INVALID);
+        assert_eq!(bk_surface_blit_ex(d, s, 0.0, 0.0, &CBlitOptions { flags: 16, ..c }), BK_ERR_INVALID);
+        assert_eq!(bk_surface_blit_ex(d, s, 0.0, 0.0, &CBlitOptions { blend: 2, ..c }), BK_ERR_INVALID);
         assert_eq!(bk_surface_blit_ex(d, d, 0.0, 0.0, null()), BK_ERR_INVALID);
         assert_eq!(bk_surface_blit_ex(null_mut(), s, 0.0, 0.0, null()), BK_ERR_NULL);
         assert_eq!(bk_surface_blit_ex(d, null(), 0.0, 0.0, null()), BK_ERR_NULL);

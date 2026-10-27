@@ -263,7 +263,8 @@ class Canvas:
 
     fill = clear
 
-    def blit(self, image, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None):
+    def blit(self, image, dest=(0, 0), area=None, *, scale=None, angle=None, flip=None, pivot=None, alpha=None, tint=None,
+             blend=None):
         """Draw a gpu.Image with its top-left corner at `dest`, blending its alpha. The image must come from the same context as the canvas (BrightkilnError otherwise).
 
         With any of the keywords, `dest` may be fractional and the image is transformed (nearest-pixel
@@ -271,14 +272,15 @@ class Canvas:
         `pivot` is the point of the drawn part, in its pixels, placed at `dest` and turned about (default its top-left
         corner; `'center'` for the middle); `scale` is a number or an (x, y) pair (scales outside 1/1024..1024 draw
         nothing); `angle` turns it that many degrees clockwise; `flip` is a (flip_x, flip_y) pair of bools; `alpha`
-        (0..255) fades it."""
+        (0..255) fades it; `tint` (r, g, b[, a]) multiplies every pixel, alpha included (white leaves it unchanged);
+        `blend` is 'alpha' (the default) or 'add' (colour times alpha added to what is there, for glows)."""
         if not isinstance(image, Image):
             raise TypeError("blit needs a gpu.Image; make one with context.image(surface) or window.image(surface)")
-        if area is None and scale is None and angle is None and flip is None and pivot is None and alpha is None:
+        if all(v is None for v in (area, scale, angle, flip, pivot, alpha, tint, blend)):
             x, y = _pt(dest, "dest")
             _check(_L.bk_gpu_blit(self._handle, image._handle, x, y))
             return
-        x, y, o = _blit_args(image.get_size(), dest, area, scale, angle, flip, pivot, alpha)
+        x, y, o = _blit_args(image.get_size(), dest, area, scale, angle, flip, pivot, alpha, tint, blend)
         _check(_L.bk_gpu_canvas_blit_ex(self._handle, image._handle, x, y, ctypes.byref(o)))
 
     def draw_tiles(self, layer, tileset, camera):
@@ -288,6 +290,13 @@ class Canvas:
         from . import tiles
 
         tiles._draw(self, layer, tileset, camera)
+
+    def draw_particles(self, particles, style=None, camera=None):
+        """Draw particles as `Surface.draw_particles` does (the same pixels, within 2 per channel), in one batch; the
+        style's image must be a gpu.Image of this canvas's context (BrightkilnError otherwise)."""
+        from . import particles as _particles
+
+        _particles._draw(self, particles, style, camera)
 
     def set_clip(self, rect=None):
         """Limit all drawing on this canvas (clear, draw.*, blits, text) to `rect` (x, y, width, height), cut to the canvas; `None` removes the limit. Reading back is not limited."""

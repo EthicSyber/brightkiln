@@ -2,8 +2,8 @@
 //! animations. The GPU blits are in `ffi_gpu.rs` and take the same `BkBlitOptions`.
 
 use crate::anim::{Animation, Playback, SpriteSheet};
-use crate::sprite::BlitOptions;
-use crate::{bytes, guard, set_last_error, Rect, Surface, BK_ERR_INVALID, BK_ERR_NULL, BK_OK};
+use crate::sprite::{BlendMode, BlitOptions};
+use crate::{bytes, guard, set_last_error, Color, Rect, Surface, BK_ERR_INVALID, BK_ERR_NULL, BK_OK};
 use std::panic::catch_unwind;
 
 /// `BkBlitOptions.flags`: mirror the image left to right.
@@ -12,7 +12,38 @@ pub const BK_BLIT_FLIP_X: u32 = 1;
 pub const BK_BLIT_FLIP_Y: u32 = 2;
 /// `BkBlitOptions.flags`: draw only the `area_*` rectangle of the image (cut to the image) instead of all of it.
 pub const BK_BLIT_AREA: u32 = 4;
-const KNOWN_FLAGS: u32 = BK_BLIT_FLIP_X | BK_BLIT_FLIP_Y | BK_BLIT_AREA;
+/// `BkBlitOptions.flags`: multiply every texel by the `tint` colour (without it, `tint` is ignored, so a zeroed
+/// struct draws untinted).
+pub const BK_BLIT_TINT: u32 = 8;
+const KNOWN_FLAGS: u32 = BK_BLIT_FLIP_X | BK_BLIT_FLIP_Y | BK_BLIT_AREA | BK_BLIT_TINT;
+
+/// `BkBlitOptions.blend` and `BkParticleStyle.blend`: straight-alpha "over", the usual see-through mix (the default).
+pub const BK_BLEND_ALPHA: u32 = 0;
+/// `BkBlitOptions.blend` and `BkParticleStyle.blend`: additive: colour times alpha is added to what is there,
+/// saturating at 255 (fire, sparks, glows).
+pub const BK_BLEND_ADD: u32 = 1;
+
+/// The blend mode for a C `BK_BLEND_*` value, or `BK_ERR_INVALID`.
+pub(crate) fn blend_mode(b: u32) -> Result<BlendMode, i32> {
+    match b {
+        BK_BLEND_ALPHA => Ok(BlendMode::Alpha),
+        BK_BLEND_ADD => Ok(BlendMode::Add),
+        _ => {
+            set_last_error(format!("unknown blend mode {b} (use BK_BLEND_ALPHA or BK_BLEND_ADD)"));
+            Err(BK_ERR_INVALID)
+        }
+    }
+}
+
+/// The C `BK_BLEND_*` value for a blend mode.
+pub(crate) fn c_blend(b: BlendMode) -> u32 {
+    match b {
+        BlendMode::Alpha => BK_BLEND_ALPHA,
+        BlendMode::Add => BK_BLEND_ADD,
+    }
+}
+
+const WHITE: Color = Color { r: 255, g: 255, b: 255, a: 255 };
 
 /// How `bk_surface_blit_ex` and `bk_gpu_canvas_blit_ex` draw an image. Start from `bk_blit_options_init`
 /// (or pass `NULL` for the defaults: the whole image, unchanged, top-left corner at the position).
@@ -33,10 +64,15 @@ pub struct CBlitOptions {
     pub scale_y: f32,
     /// Rotation in degrees, clockwise on screen.
     pub angle: f32,
-    /// `BK_BLIT_FLIP_X`, `BK_BLIT_FLIP_Y`, `BK_BLIT_AREA`; any other bit is `BK_ERR_INVALID`.
+    /// `BK_BLIT_FLIP_X`, `BK_BLIT_FLIP_Y`, `BK_BLIT_AREA`, `BK_BLIT_TINT`; any other bit is `BK_ERR_INVALID`.
     pub flags: u32,
     /// Opacity multiplied into the image's own alpha (255 leaves it unchanged, 0 draws nothing).
     pub alpha: u8,
+    /// Colour `0xRRGGBBAA` multiplied into every texel, alpha included (`floor(c * t / 255)` per channel), used when
+    /// `flags` has `BK_BLIT_TINT`. White (`0xFFFFFFFF`, the default) leaves the image unchanged.
+    pub tint: u32,
+    /// `BK_BLEND_ALPHA` (0, the default) or `BK_BLEND_ADD`; anything else is `BK_ERR_INVALID`.
+    pub blend: u32,
 }
 
 impl Default for CBlitOptions {
@@ -53,6 +89,8 @@ impl Default for CBlitOptions {
             angle: 0.0,
             flags: 0,
             alpha: 255,
+            tint: 0xFFFF_FFFF,
+            blend: BK_BLEND_ALPHA,
         }
     }
 }
@@ -73,8 +111,8 @@ pub(crate) unsafe fn blit_options(o: *const CBlitOptions) -> Result<BlitOptions,
         flip_x: o.flags & BK_BLIT_FLIP_X != 0,
         flip_y: o.flags & BK_BLIT_FLIP_Y != 0,
         alpha: o.alpha,
-        // Tint and blend mode join BkBlitOptions with the particles C API (0.27.0 piece 3).
-        ..BlitOptions::default()
+        tint: if o.flags & BK_BLIT_TINT != 0 { Color::from_u32(o.tint) } else { WHITE },
+        blend: blend_mode(o.blend)?,
     })
 }
 
@@ -83,7 +121,8 @@ pub(crate) fn c_blit_options(o: &BlitOptions) -> CBlitOptions {
     let a = o.area.unwrap_or(Rect { x: 0, y: 0, w: 0, h: 0 });
     let flags = if o.area.is_some() { BK_BLIT_AREA } else { 0 }
         | if o.flip_x { BK_BLIT_FLIP_X } else { 0 }
-        | if o.flip_y { BK_BLIT_FLIP_Y } else { 0 };
+        | if o.flip_y { BK_BLIT_FLIP_Y } else { 0 }
+        | if o.tint != WHITE { BK_BLIT_TINT } else { 0 };
     CBlitOptions {
         area_x: a.x,
         area_y: a.y,
@@ -96,10 +135,13 @@ pub(crate) fn c_blit_options(o: &BlitOptions) -> CBlitOptions {
         angle: o.angle,
         flags,
         alpha: o.alpha,
+        tint: o.tint.to_u32(),
+        blend: c_blend(o.blend),
     }
 }
 
-/// Fill `*out` with the default options: the whole image, scale 1, no rotation or flip, alpha 255.
+/// Fill `*out` with the default options: the whole image, scale 1, no rotation or flip, alpha 255, no tint (white),
+/// alpha blending.
 #[no_mangle]
 pub unsafe extern "C" fn bk_blit_options_init(out: *mut CBlitOptions) -> i32 {
     let Some(out) = out.as_mut() else { return BK_ERR_NULL };

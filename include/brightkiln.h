@@ -952,6 +952,23 @@
 #define BK_BLIT_AREA 4
 
 /**
+ * `BkBlitOptions.flags`: multiply every texel by the `tint` colour (without it, `tint` is ignored, so a zeroed
+ * struct draws untinted).
+ */
+#define BK_BLIT_TINT 8
+
+/**
+ * `BkBlitOptions.blend` and `BkParticleStyle.blend`: straight-alpha "over", the usual see-through mix (the default).
+ */
+#define BK_BLEND_ALPHA 0
+
+/**
+ * `BkBlitOptions.blend` and `BkParticleStyle.blend`: additive: colour times alpha is added to what is there,
+ * saturating at 255 (fire, sparks, glows).
+ */
+#define BK_BLEND_ADD 1
+
+/**
  * `bk_animation_new` playback: start again from the first frame after the last.
  */
 #define BK_ANIM_LOOP 0
@@ -965,6 +982,51 @@
  * `bk_animation_new` playback: back and forth, without showing the end frames twice.
  */
 #define BK_ANIM_PINGPONG 2
+
+/**
+ * `BkEmitterConfig.shape`: particles appear at the emitter's position.
+ */
+#define BK_SPAWN_POINT 0
+
+/**
+ * `BkEmitterConfig.shape`: anywhere in a `shape_a` by `shape_b` rectangle centred on the emitter.
+ */
+#define BK_SPAWN_RECT 1
+
+/**
+ * `BkEmitterConfig.shape`: anywhere in a disc of radius `shape_a`.
+ */
+#define BK_SPAWN_CIRCLE 2
+
+/**
+ * `BkEmitterConfig.shape`: on the edge of a circle of radius `shape_a`.
+ */
+#define BK_SPAWN_RING 3
+
+/**
+ * `BkEmitterConfig.shape`: on a line `shape_a` long through the emitter, along its angle.
+ */
+#define BK_SPAWN_LINE 4
+
+/**
+ * `BkEmitterConfig.space`: live particles stay put in the world when the emitter moves (the default).
+ */
+#define BK_SPACE_WORLD 0
+
+/**
+ * `BkEmitterConfig.space`: live particles move along with the emitter.
+ */
+#define BK_SPACE_LOCAL 1
+
+/**
+ * `BkParticleStyle.shape`: solid particles are squares `size` pixels across (the default).
+ */
+#define BK_PARTICLE_SQUARE 0
+
+/**
+ * `BkParticleStyle.shape`: solid particles are discs `size` pixels across.
+ */
+#define BK_PARTICLE_DISC 1
 
 #define BK_PAD_BUTTON_SOUTH 0
 
@@ -1098,6 +1160,26 @@
 #define BK_PAD_KIND_PLAYSTATION 2
 
 #define BK_PAD_KIND_NINTENDO 3
+
+/**
+ * The most particles one emitter may hold (`max_particles`).
+ */
+#define BK_MAX_PARTICLES 262144
+
+/**
+ * The most colour stops in [`EmitterConfig::colors`].
+ */
+#define BK_MAX_COLOR_STOPS 4
+
+/**
+ * Speeds, sizes, rates, gravity, drag, spin and shape sizes must be no bigger than this (a million).
+ */
+#define BK_MAX_PARTICLE_VALUE 1000000.0
+
+/**
+ * The longest a particle may live, and the longest emission `duration`: an hour, in seconds.
+ */
+#define BK_MAX_PARTICLE_LIFE 3600.0
 
 /**
  * The smallest scale that draws (1/1024, exactly); smaller scales, or ones that are not finite, draw nothing.
@@ -1288,6 +1370,11 @@ typedef struct BkCamera BkCamera;
 typedef struct BkCollideGrid BkCollideGrid;
 
 /**
+ * An emitter of particles (or a view of one inside a particle set).
+ */
+typedef struct BkEmitter BkEmitter;
+
+/**
  * A set of gamepads: the system's (where the platform has a backend) and the program's virtual pads.
  */
 typedef struct BkGamepads BkGamepads;
@@ -1299,6 +1386,11 @@ typedef struct BkGamepads BkGamepads;
  */
 typedef struct BkMixer BkMixer;
 #endif
+
+/**
+ * A set of emitters, updated and drawn together.
+ */
+typedef struct BkParticleSet BkParticleSet;
 
 /**
  * A world of rigid bodies.
@@ -1995,13 +2087,22 @@ typedef struct {
    */
   float angle;
   /**
-   * `BK_BLIT_FLIP_X`, `BK_BLIT_FLIP_Y`, `BK_BLIT_AREA`; any other bit is `BK_ERR_INVALID`.
+   * `BK_BLIT_FLIP_X`, `BK_BLIT_FLIP_Y`, `BK_BLIT_AREA`, `BK_BLIT_TINT`; any other bit is `BK_ERR_INVALID`.
    */
   uint32_t flags;
   /**
    * Opacity multiplied into the image's own alpha (255 leaves it unchanged, 0 draws nothing).
    */
   uint8_t alpha;
+  /**
+   * Colour `0xRRGGBBAA` multiplied into every texel, alpha included (`floor(c * t / 255)` per channel), used when
+   * `flags` has `BK_BLIT_TINT`. White (`0xFFFFFFFF`, the default) leaves the image unchanged.
+   */
+  uint32_t tint;
+  /**
+   * `BK_BLEND_ALPHA` (0, the default) or `BK_BLEND_ADD`; anything else is `BK_ERR_INVALID`.
+   */
+  uint32_t blend;
 } BkBlitOptions;
 
 /**
@@ -2081,6 +2182,169 @@ typedef struct {
   uint32_t raw_axes;
   uint32_t raw_hats;
 } BkGamepadInfo;
+
+/**
+ * A seeded random number generator: a plain value (copy it to replay the same numbers). Fill it with
+ * `bk_rng_init`; the same seed gives the same numbers in Rust, C and Python.
+ */
+typedef struct {
+  uint32_t state;
+} BkRng;
+
+/**
+ * A `(min, max)` pair: each particle draws its own value between them. `min` must not be above `max`.
+ */
+typedef struct {
+  float min;
+  float max;
+} BkParticleRange;
+
+/**
+ * How an emitter makes particles. Fill it with `bk_emitter_config_init`, then change what you need; every call that
+ * takes one checks it (see `bk_emitter_config_validate`) and refuses it with `BK_ERR_INVALID`. The limits are those
+ * of the Rust `EmitterConfig`: `BK_MAX_PARTICLE_VALUE` for sizes, speeds and rates, `BK_MAX_PARTICLE_LIFE` seconds
+ * for times, `BK_MAX_PARTICLES` for counts.
+ */
+typedef struct {
+  /**
+   * `BK_SPAWN_*`: where particles appear, turned by the emitter's angle.
+   */
+  uint32_t shape;
+  /**
+   * The shape's size: a rectangle's width (`shape_b` its height), a circle's or ring's radius, a line's length.
+   * Unused values read back as 0.
+   */
+  float shape_a;
+  float shape_b;
+  /**
+   * Particles per second while emitting (fractions carry over).
+   */
+  float rate;
+  /**
+   * Particles made at once by `bk_emitter_start`.
+   */
+  uint32_t burst;
+  /**
+   * Seconds of emission after start, then it stops by itself; 0 emits until `bk_emitter_stop`.
+   */
+  float duration;
+  /**
+   * The most live particles, at least 1; new ones beyond it are dropped and counted.
+   */
+  uint32_t max_particles;
+  /**
+   * Seconds each particle lives (above 0).
+   */
+  BkParticleRange life;
+  /**
+   * Starting speed in units per second.
+   */
+  BkParticleRange speed;
+  /**
+   * The middle of the directions particles leave in, degrees clockwise from right, added to the emitter's angle.
+   */
+  float direction;
+  /**
+   * How wide the cone of directions is, 0 to 360 degrees.
+   */
+  float spread;
+  /**
+   * Acceleration in units per second per second (`y` positive pulls down).
+   */
+  BkVec2 gravity;
+  /**
+   * Each step multiplies speed by `1 - drag * dt` (never below 0).
+   */
+  float drag;
+  /**
+   * Size at birth and at the end of life (the side of a square, the diameter of a disc, a sprite's width).
+   */
+  BkParticleRange size_start;
+  BkParticleRange size_end;
+  /**
+   * Turning speed in degrees per second, clockwise.
+   */
+  BkParticleRange spin;
+  /**
+   * Starting rotation in degrees.
+   */
+  BkParticleRange rotation;
+  /**
+   * Colour stops `0xRRGGBBAA`, spread evenly over a particle's life; only the first `color_count` are used.
+   */
+  uint32_t colors[BK_MAX_COLOR_STOPS];
+  /**
+   * How many colour stops are used, 1 to `BK_MAX_COLOR_STOPS`.
+   */
+  uint32_t color_count;
+  /**
+   * `BK_SPACE_WORLD` or `BK_SPACE_LOCAL`.
+   */
+  uint32_t space;
+} BkEmitterConfig;
+
+/**
+ * One live particle, as `bk_emitter_particles` reads it out (or as you pass it to `bk_surface_draw_particles`).
+ */
+typedef struct {
+  /**
+   * Where it is (world coordinates) and its velocity in units per second.
+   */
+  BkVec2 pos;
+  BkVec2 vel;
+  /**
+   * Seconds since birth, and seconds it lives in all.
+   */
+  float age;
+  float life;
+  /**
+   * Its size now.
+   */
+  float size;
+  /**
+   * Its rotation now, degrees clockwise, from 0 up to 360.
+   */
+  float angle;
+  /**
+   * Its colour now, `0xRRGGBBAA`.
+   */
+  uint32_t color;
+  /**
+   * Its size at birth and at death.
+   */
+  float size_start;
+  float size_end;
+  /**
+   * Its turning speed, degrees per second.
+   */
+  float spin;
+} BkParticle;
+
+/**
+ * How the particle drawing calls draw. Fill it with `bk_particle_style_init` (or pass `NULL` for solid squares,
+ * alpha-blended). Without an image, particles are solid `shape`s in their colour; with one (an argument of the
+ * drawing call), each is the image scaled to its size, turned by its angle and tinted by its colour.
+ */
+typedef struct {
+  /**
+   * `BK_PARTICLE_SQUARE` or `BK_PARTICLE_DISC` (ignored with an image).
+   */
+  uint32_t shape;
+  /**
+   * `BK_BLEND_ALPHA` or `BK_BLEND_ADD`.
+   */
+  uint32_t blend;
+  /**
+   * Where the frames are in the image (filled by `bk_sprite_sheet_init`); `NULL` draws the whole image.
+   */
+  const BkSpriteSheet *sheet;
+  /**
+   * With a sheet: the first frame, and how many frames from it play once over each particle's life (0 counts as
+   * 1).
+   */
+  uint32_t first;
+  uint32_t frames;
+} BkParticleStyle;
 
 #if defined(BK_WINDOW)
 /**
@@ -4924,7 +5188,8 @@ int32_t bk_gamepads_remove_virtual(BkGamepads *g,
 size_t bk_gamepads_live_handles(void);
 
 /**
- * Fill `*out` with the default options: the whole image, scale 1, no rotation or flip, alpha 255.
+ * Fill `*out` with the default options: the whole image, scale 1, no rotation or flip, alpha 255, no tint (white),
+ * alpha blending.
  */
 int32_t bk_blit_options_init(BkBlitOptions *out);
 
@@ -5027,6 +5292,357 @@ size_t bk_animation_step(const BkAnimation *a);
  * 1 once a `BK_ANIM_ONCE` animation has played to the end, else 0 (also for null).
  */
 int32_t bk_animation_finished(const BkAnimation *a);
+
+/**
+ * Fills `*rng` to start from `seed` (every seed works, 0 included).
+ */
+int32_t bk_rng_init(BkRng *rng, uint32_t seed);
+
+/**
+ * Writes the next number, any `uint32_t`, to `*value`.
+ */
+int32_t bk_rng_next_u32(BkRng *rng, uint32_t *value);
+
+/**
+ * Writes the next number from 0 up to but not including 1, in steps of 2^-24, to `*value`.
+ */
+int32_t bk_rng_next_f32(BkRng *rng, float *value);
+
+/**
+ * Writes `a + (b - a) * next` (a number from `a` towards `b`, never reaching `b` unless rounding does) to `*value`.
+ * `BK_ERR_INVALID` unless both are finite (the generator is not moved then).
+ */
+int32_t bk_rng_range(BkRng *rng,
+                     float a,
+                     float b,
+                     float *value);
+
+/**
+ * Writes a whole number from 0 up to but not including `n` (0 when `n` is 0) to `*value`.
+ */
+int32_t bk_rng_below(BkRng *rng, uint32_t n, uint32_t *value);
+
+/**
+ * 1 with probability `p` (0 never, 1 always), else 0. `BK_ERR_INVALID` if `p` is NaN (the generator is not
+ * moved then).
+ */
+int32_t bk_rng_chance(BkRng *rng,
+                      float p);
+
+/**
+ * Fills `*config` with the defaults: 10 white 4-unit particles a second from a point, going up at 50 units a second
+ * for 1 second, at most 256.
+ */
+int32_t bk_emitter_config_init(BkEmitterConfig *config);
+
+/**
+ * `BK_OK` if `*config` is a config every call accepts, else `BK_ERR_INVALID` with a message.
+ */
+int32_t bk_emitter_config_validate(const BkEmitterConfig *config);
+
+/**
+ * Writes the colour at `t` of the way through a life (0 at birth, 1 at death; clamped) to `*color`.
+ */
+int32_t bk_emitter_config_color_at(const BkEmitterConfig *config, float t, uint32_t *color);
+
+/**
+ * Writes how far through its life the particle is (`age / life`, from 0 up to 1) to `*progress`.
+ */
+int32_t bk_particle_progress(const BkParticle *particle, float *progress);
+
+/**
+ * Fills `*style` with the defaults: solid squares, alpha-blended, no sheet, frame 0, 1 frame.
+ */
+int32_t bk_particle_style_init(BkParticleStyle *style);
+
+/**
+ * Makes a stopped emitter from `*config` at (0, 0) with angle 0, drawing its randomness from `seed`. Start it with
+ * `bk_emitter_start`; free it with `bk_emitter_free`.
+ */
+int32_t bk_emitter_new(const BkEmitterConfig *config,
+                       uint32_t seed,
+                       BkEmitter **out_emitter);
+
+/**
+ * Frees the handle (for an emitter in a set, only the handle: the emitter stays in its set).
+ */
+int32_t bk_emitter_free(BkEmitter *emitter);
+
+/**
+ * Makes a new, separate emitter that is a copy of this one (particles, state and randomness included).
+ */
+int32_t bk_emitter_clone(const BkEmitter *emitter,
+                         BkEmitter **out_emitter);
+
+/**
+ * Writes the emitter's config to `*config`.
+ */
+int32_t bk_emitter_config(const BkEmitter *emitter, BkEmitterConfig *config);
+
+/**
+ * Changes the config; live particles keep the values they were born with but take the new gravity, drag and
+ * colours. If `max_particles` shrinks below the live count, the oldest particles go.
+ */
+int32_t bk_emitter_set_config(BkEmitter *emitter,
+                              const BkEmitterConfig *config);
+
+/**
+ * Writes where new particles appear to `*position`.
+ */
+int32_t bk_emitter_position(const BkEmitter *emitter, BkVec2 *position);
+
+/**
+ * Moves the emitter; with `BK_SPACE_LOCAL`, live particles move by the same amount.
+ */
+int32_t bk_emitter_set_position(BkEmitter *emitter, BkVec2 position);
+
+/**
+ * Writes the emitter's angle (degrees, clockwise) to `*degrees`.
+ */
+int32_t bk_emitter_angle(const BkEmitter *emitter, float *degrees);
+
+/**
+ * Turns the emitter: it turns the spawn shape and the direction of new particles (live ones keep going their way).
+ */
+int32_t bk_emitter_set_angle(BkEmitter *emitter,
+                             float degrees);
+
+/**
+ * Writes the generator's state to `*state`; `bk_emitter_set_rng_state` with it replays the same randomness.
+ */
+int32_t bk_emitter_rng_state(const BkEmitter *emitter,
+                             uint32_t *state);
+
+/**
+ * Puts the generator back to a state from `bk_emitter_rng_state` (or reseeds it with any number).
+ */
+int32_t bk_emitter_set_rng_state(BkEmitter *emitter, uint32_t state);
+
+/**
+ * Begins emitting (again): makes `burst` particles now, then `rate` a second for `duration` seconds (or until
+ * `bk_emitter_stop` when it is 0). Live particles stay.
+ */
+int32_t bk_emitter_start(BkEmitter *emitter);
+
+/**
+ * Stops making new particles; live ones play out.
+ */
+int32_t bk_emitter_stop(BkEmitter *emitter);
+
+/**
+ * 1 if it is making particles (between start and stop or the end of `duration`), else 0.
+ */
+int32_t bk_emitter_is_emitting(const BkEmitter *emitter);
+
+/**
+ * 1 if it is stopped and has no particles left (a one-shot effect has finished), else 0.
+ */
+int32_t bk_emitter_is_done(const BkEmitter *emitter);
+
+/**
+ * Makes `n` particles now (whether or not it is emitting); those that do not fit are dropped.
+ */
+int32_t bk_emitter_burst(BkEmitter *emitter, uint32_t n);
+
+/**
+ * Lets `dt` seconds pass: moves, ages and removes particles, then makes new ones. Negative, zero and non-finite
+ * times are ignored.
+ */
+int32_t bk_emitter_update(BkEmitter *emitter,
+                          float dt);
+
+/**
+ * Writes the live particles, oldest first (the order to draw them in), to `(particles, cap, *count)`.
+ */
+int32_t bk_emitter_particles(const BkEmitter *emitter,
+                             BkParticle *particles,
+                             size_t cap,
+                             size_t *count);
+
+/**
+ * Writes how many particles are live to `*count`.
+ */
+int32_t bk_emitter_count(const BkEmitter *emitter, size_t *count);
+
+/**
+ * Writes how many particles were not made because `max_particles` were live, since the emitter was made.
+ */
+int32_t bk_emitter_dropped(const BkEmitter *emitter,
+                           uint64_t *dropped);
+
+/**
+ * Removes every live particle (emission carries on if it was on).
+ */
+int32_t bk_emitter_clear(BkEmitter *emitter);
+
+/**
+ * How many emitter handles are live, views of emitters in sets included (for finding leaks).
+ */
+size_t bk_emitter_live_handles(void);
+
+/**
+ * Makes an empty particle set; the emitters it makes with `bk_particleset_spawn` take seeds drawn from `seed`.
+ * Free it with `bk_particleset_free`.
+ */
+int32_t bk_particleset_new(uint32_t seed,
+                           BkParticleSet **out_set);
+
+/**
+ * Frees the handle and every emitter in the set. Emitter handles from `bk_particleset_emitter` stay live (free
+ * them too) but their calls are `BK_ERR_INVALID` from now on.
+ */
+int32_t bk_particleset_free(BkParticleSet *set);
+
+/**
+ * Adds a copy of `emitter` (particles, state and randomness included; your handle stays yours and unchanged). It
+ * stays until `bk_particleset_remove`. Writes its id (from 1) to `*id`.
+ */
+int32_t bk_particleset_add(BkParticleSet *set,
+                           const BkEmitter *emitter,
+                           uint32_t *id);
+
+/**
+ * Makes an emitter from `*config` at `position` (seeded from the set), starts it, and removes it by itself once it
+ * is done. Give it a `duration` (or stop it) or it never finishes. Writes its id to `*id`.
+ */
+int32_t bk_particleset_spawn(BkParticleSet *set,
+                             const BkEmitterConfig *config,
+                             BkVec2 position,
+                             uint32_t *id);
+
+/**
+ * 1 and a new handle for the emitter with this id in `*out_emitter` (use it with every `bk_emitter_*` call; free it
+ * with `bk_emitter_free`), or 0 and null if there is no such emitter.
+ */
+int32_t bk_particleset_emitter(const BkParticleSet *set,
+                               uint32_t id,
+                               BkEmitter **out_emitter);
+
+/**
+ * 1 if the set has an emitter with this id, else 0.
+ */
+int32_t bk_particleset_contains(const BkParticleSet *set, uint32_t id);
+
+/**
+ * 1 if the emitter was made by `bk_particleset_spawn` and so removes itself when done, else 0 (also for no such id).
+ */
+int32_t bk_particleset_is_one_shot(const BkParticleSet *set,
+                                   uint32_t id);
+
+/**
+ * Takes the emitter with this id out, particles and all: 1, with a new handle owning it in `*out_emitter` (which
+ * may be null if you do not want it), or 0 if there is no such id.
+ */
+int32_t bk_particleset_remove(BkParticleSet *set,
+                              uint32_t id,
+                              BkEmitter **out_emitter);
+
+/**
+ * Writes how many emitters are in the set to `*len`.
+ */
+int32_t bk_particleset_len(const BkParticleSet *set, size_t *len);
+
+/**
+ * Writes the emitters' ids, lowest first, to `(ids, cap, *count)`.
+ */
+int32_t bk_particleset_ids(const BkParticleSet *set, uint32_t *ids, size_t cap, size_t *count);
+
+/**
+ * Writes every live particle (emitters lowest id first, each emitter's oldest first: the order to draw them in) to
+ * `(particles, cap, *count)`.
+ */
+int32_t bk_particleset_particles(const BkParticleSet *set,
+                                 BkParticle *particles,
+                                 size_t cap,
+                                 size_t *count);
+
+/**
+ * Writes how many particles are live over all emitters to `*count`.
+ */
+int32_t bk_particleset_particle_count(const BkParticleSet *set, size_t *count);
+
+/**
+ * Removes every emitter. Ids are still never reused.
+ */
+int32_t bk_particleset_clear(BkParticleSet *set);
+
+/**
+ * Updates every emitter (lowest id first), then removes one-shot emitters that are done. Negative, zero and
+ * non-finite times are ignored.
+ */
+int32_t bk_particleset_update(BkParticleSet *set,
+                              float dt);
+
+/**
+ * How many particle set handles are live (for finding leaks).
+ */
+size_t bk_particleset_live_handles(void);
+
+/**
+ * Draws `count` particles from `particles` in order onto `dst` in `*style` (`NULL` for solid squares), as solid
+ * shapes or, if `image` is not null, as that image (or frames of `style->sheet`) scaled, turned and tinted. Seen
+ * through `camera` if it is not null (world coordinates, drawing kept inside its viewport), else at the particles'
+ * positions as pixels. `BK_ERR_INVALID` if `dst` and `image` are the same surface.
+ */
+int32_t bk_surface_draw_particles(BkSurface *dst,
+                                  const BkParticle *particles,
+                                  size_t count,
+                                  const BkParticleStyle *style,
+                                  const BkSurface *image,
+                                  const BkCamera *camera);
+
+/**
+ * Draws the emitter's particles, oldest first, as `bk_surface_draw_particles` does (without copying them out).
+ */
+int32_t bk_surface_draw_emitter(BkSurface *dst,
+                                const BkEmitter *emitter,
+                                const BkParticleStyle *style,
+                                const BkSurface *image,
+                                const BkCamera *camera);
+
+/**
+ * Draws every particle of the set in draw order, as `bk_surface_draw_particles` does.
+ */
+int32_t bk_surface_draw_particleset(BkSurface *dst,
+                                    const BkParticleSet *set,
+                                    const BkParticleStyle *style,
+                                    const BkSurface *image,
+                                    const BkCamera *camera);
+
+#if defined(BK_GPU)
+/**
+ * Draws particles from a list onto the canvas as `bk_surface_draw_particles` does (the same pixels, within 2 per
+ * channel), in one batch. The image and the canvas must belong to the same context (`BK_ERR_INVALID` otherwise).
+ */
+int32_t bk_gpu_canvas_draw_particles(BkGpuCanvas *canvas,
+                                     const BkParticle *particles,
+                                     size_t count,
+                                     const BkParticleStyle *style,
+                                     const BkGpuImage *image,
+                                     const BkCamera *camera);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Draws the emitter's particles onto the canvas, as `bk_gpu_canvas_draw_particles` does.
+ */
+int32_t bk_gpu_canvas_draw_emitter(BkGpuCanvas *canvas,
+                                   const BkEmitter *emitter,
+                                   const BkParticleStyle *style,
+                                   const BkGpuImage *image,
+                                   const BkCamera *camera);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Draws every particle of the set onto the canvas, as `bk_gpu_canvas_draw_particles` does.
+ */
+int32_t bk_gpu_canvas_draw_particleset(BkGpuCanvas *canvas,
+                                       const BkParticleSet *set,
+                                       const BkParticleStyle *style,
+                                       const BkGpuImage *image,
+                                       const BkCamera *camera);
+#endif
 
 /**
  * Make a timer scheduler. With `manual` nonzero its clock only moves when you call `bk_timers_advance` (for

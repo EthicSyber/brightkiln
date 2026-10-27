@@ -1,0 +1,333 @@
+"""Particles (brightkiln.particles) from Python: the seeded Rng, configs, emitters, particle sets and their emitter
+views, replay determinism, tint and additive blits, and drawing on a surface and (when there is a GPU) a canvas,
+which must agree within 2 per channel.
+
+The GPU half needs a libbrightkiln built with `--features gpu` and a GPU (a software Vulkan driver works); it is
+skipped otherwise, unless BRIGHTKILN_REQUIRE_GPU is set."""
+import os
+
+import pytest
+
+import brightkiln as bk
+from brightkiln import camera, gpu, particles
+
+REQUIRE = bool(os.environ.get("BRIGHTKILN_REQUIRE_GPU"))
+BG = (0, 0, 50, 255)
+
+
+def still(burst=1, color=(200, 0, 0), size=4):
+    return particles.EmitterConfig(rate=0, burst=burst, speed=0, life=10, size_start=size, size_end=size,
+                                   colors=color)
+
+
+def fountain():
+    return particles.EmitterConfig(rate=120, spread=70, speed=(30, 90), gravity=(0, 150), life=(0.4, 1.2),
+                                   size_start=(2, 6), size_end=0, spin=(-90, 90), rotation=(0, 360),
+                                   colors=[(255, 230, 120), (255, 80, 0, 200), (80, 0, 0, 0)],
+                                   shape=("circle", 6))
+
+
+# ------------------------------------------------------------------ Rng and configs
+
+def test_rng_replays_and_checks_input():
+    a, b = particles.Rng(7), particles.Rng(7)
+    assert [a.next_u32() for _ in range(5)] == [b.next_u32() for _ in range(5)]
+    c = a.copy()
+    assert a.next_f32() == c.next_f32()
+    saved = a.state
+    x = a.range(-1, 1)
+    a.state = saved
+    assert a.range(-1, 1) == x and -1 <= x < 1
+    assert 0 <= a.below(6) < 6 and a.below(0) == 0
+    assert a.chance(1) is True and a.chance(0) is False
+    for bad in (lambda: a.range(0, float("inf")), lambda: a.chance(float("nan")), lambda: a.below(-1)):
+        with pytest.raises(ValueError):
+            bad()
+    with pytest.raises(ValueError):
+        particles.Rng(-1)
+
+
+def test_config_defaults_settings_and_validation():
+    cfg = particles.EmitterConfig()
+    assert cfg.rate == 10 and cfg.max_particles == 256 and cfg.direction == 270
+    assert cfg.shape == ("point",) and cfg.space == "world" and cfg.colors == ((255, 255, 255, 255),)
+    cfg.shape = ("rect", 10, 4)
+    assert cfg.shape == ("rect", 10, 4)
+    cfg.shape = ("ring", 3)
+    assert cfg.shape == ("ring", 3)
+    cfg.life = 2
+    assert cfg.life == (2, 2)
+    cfg.colors = [(255, 200, 0), (255, 0, 0, 0)]
+    assert cfg.color_at(0.5) == (255, 100, 0, 128)
+    cfg.validate()
+    assert cfg.copy() == cfg and cfg.copy() is not cfg
+    for name, value in (("spread", 400), ("life", (2, 1)), ("max_particles", 0), ("drag", -1)):
+        bad = cfg.copy()
+        setattr(bad, name, value)
+        with pytest.raises(ValueError):
+            bad.validate()
+        with pytest.raises(ValueError):
+            particles.Emitter(bad)
+    with pytest.raises(ValueError):
+        cfg.rate = float("nan")
+    with pytest.raises(ValueError):
+        cfg.shape = ("triangle", 1)
+    with pytest.raises(ValueError):
+        cfg.shape = ("rect", 1)
+    with pytest.raises(ValueError):
+        cfg.space = "galaxy"
+    with pytest.raises(ValueError):
+        cfg.colors = [(1, 2, 3)] * 5
+    with pytest.raises(TypeError):
+        particles.EmitterConfig(speeed=3)
+    with pytest.raises(TypeError):
+        cfg.rate = "fast"
+
+
+# ------------------------------------------------------------------ emitters and sets
+
+def test_emitter_lifecycle():
+    e = particles.Emitter(still(burst=5), seed=3)
+    assert not e.is_emitting() and e.is_done()
+    e.position = (10, 20)
+    e.start()
+    assert e.is_emitting() and e.count() == 5 and len(e) == 5
+    p = e.particles()[0]
+    assert p.pos == (10, 20) and p.color == (200, 0, 0, 255) and p.size == 4 and p.progress == 0
+    cfg = e.config
+    cfg.space, cfg.max_particles = "local", 6
+    e.config = cfg
+    e.position = (15, 20)
+    assert e.particles()[-1].pos == (15, 20)
+    e.angle = 45
+    assert e.angle == 45
+    e.burst(3)
+    assert e.dropped() == 2
+    e.clear()
+    e.stop()
+    assert e.is_done()
+    with pytest.raises(ValueError):
+        e.position = (float("nan"), 0)
+    with pytest.raises(ValueError):
+        e.burst(-1)
+    e.close()
+    e.close()
+    with pytest.raises(bk.BrightkilnError):
+        e.start()
+
+
+def run(seed, steps=50):
+    e = particles.Emitter(fountain(), seed)
+    e.position = (40, 60)
+    e.start()
+    for i in range(steps):
+        e.angle = i * 3
+        e.update(1 / 60)
+    return e
+
+
+def test_replay_is_bit_identical():
+    a, b = run(99), run(99)
+    assert a.particles() == b.particles() and a.count() > 40
+    assert run(98).particles() != a.particles()
+    saved, copy = a.rng_state, a.copy()
+    a.update(0.1)
+    copy.update(0.1)
+    assert a.particles() == copy.particles()
+    copy.rng_state = saved
+    assert copy.rng_state == saved
+
+
+def test_particle_set_spawn_add_views_remove():
+    import gc
+
+    gc.collect()
+    before = particles.live_handles()
+    s = particles.ParticleSet(seed=1)
+    puff = still(burst=12)
+    puff.duration, puff.life = 0.01, 0.25
+    one = s.spawn(puff, (40, 60))
+    assert one == 1 and one in s and s.is_one_shot(one)
+    torch = particles.Emitter(particles.EmitterConfig(rate=30, speed=0), seed=5)
+    two = s.add(torch)
+    assert two == 2 and not s.is_one_shot(two) and len(s) == 2 and s.ids() == [1, 2]
+    view = s.get(two)
+    view.position = (5, 5)
+    view.start()
+    assert view.is_emitting() and not torch.is_emitting()
+    assert s.get(77) is None
+    assert s.particle_count() == 12
+    for _ in range(30):
+        s.update(1 / 60)
+    assert one not in s
+    assert s.particles()[0].pos == (5, 5)
+    taken = s.remove(two)
+    assert taken.count() > 0 and s.remove(two) is None
+    with pytest.raises(ValueError):
+        view.count()
+    s.clear()
+    assert len(s) == 0 and s.spawn(puff, (0, 0)) == 3
+    s.close()
+    with pytest.raises(bk.BrightkilnError):
+        s.update(0.1)
+    del view, taken, torch, s
+    gc.collect()
+    assert particles.live_handles() == before
+
+
+def test_set_replays():
+    def go():
+        s = particles.ParticleSet(seed=4)
+        for i in range(5):
+            cfg = fountain()
+            cfg.duration = 0.3
+            s.spawn(cfg, (10 * i, 50))
+            for _ in range(7):
+                s.update(1 / 60)
+        return s.particles()
+
+    assert go() == go()
+
+
+# ------------------------------------------------------------------ drawing
+
+def test_draw_solid_squares_discs_and_add():
+    dst = bk.Surface((16, 16))
+    dst.fill(BG)
+    e = particles.Emitter(still(), 0)
+    e.position = (8, 8)
+    e.start()
+    dst.draw_particles(e)
+    green = particles.Particle(pos=(2, 2), size=2, color=(0, 255, 0))
+    dst.draw_particles([green], particles.Style(blend="add"))
+    assert dst.get_at((6, 6)) == (200, 0, 0, 255) and dst.get_at((10, 10)) == BG
+    assert dst.get_at((1, 1)) == (0, 255, 50, 255) and dst.get_at((3, 3)) == BG
+    cam = camera.Camera((0, 0, 16, 16))
+    cam.zoom = 2
+    s = particles.ParticleSet()
+    s.add(e)
+    dst.fill((0, 0, 0))
+    dst.draw_particles(s, particles.Style(shape="disc"), cam)
+    assert dst.get_at((8, 8)) == (200, 0, 0, 255) and dst.get_at((0, 0)) == (0, 0, 0, 255)
+
+
+def test_draw_sprites_and_bad_styles():
+    img = bk.Surface((2, 2))
+    img.fill((255, 255, 255))
+    e = particles.Emitter(still(), 0)
+    e.position = (8, 8)
+    e.start()
+    dst = bk.Surface((16, 16))
+    dst.draw_particles(e, particles.Style(image=img))
+    assert dst.get_at((6, 6)) == (200, 0, 0, 255) and dst.get_at((5, 5)) == (0, 0, 0, 0)
+    dst.draw_particles(e, particles.Style(image=img, sheet=bk.SpriteSheet(img, (1, 1)), frames=4))
+    with pytest.raises(ValueError):
+        particles.Style(shape="star")
+    with pytest.raises(ValueError):
+        particles.Style(blend="multiply")
+    with pytest.raises(ValueError):
+        particles.Style(sheet=bk.SpriteSheet(img, (1, 1)))
+    with pytest.raises(TypeError):
+        particles.Style(image="pic.png")
+    with pytest.raises(ValueError):
+        dst.draw_particles(e, particles.Style(image=dst))
+    with pytest.raises(TypeError):
+        dst.draw_particles([1, 2])
+    with pytest.raises(TypeError):
+        dst.draw_particles(e, "add")
+
+
+def test_blit_tint_and_add():
+    img = bk.Surface((2, 2))
+    img.fill((255, 255, 255))
+    dst = bk.Surface((8, 2))
+    dst.fill(BG)
+    dst.blit(img, (0, 0), tint=(128, 255, 0))
+    dst.blit(img, (4, 0), tint=(128, 255, 0), blend="add")
+    assert dst.get_at((0, 0)) == (128, 255, 0, 255) and dst.get_at((4, 0)) == (128, 255, 50, 255)
+    with pytest.raises(ValueError):
+        dst.blit(img, (0, 0), blend="screen")
+    with pytest.raises(ValueError):
+        dst.blit(img, (0, 0), tint=(300, 0, 0))
+    cam = camera.Camera((0, 0, 8, 8))
+    _, opts = cam.place(img, (3, 3), tint=(1, 2, 3, 4), blend="add")
+    assert opts["tint"] == (1, 2, 3, 4) and opts["blend"] == "add"
+    _, opts = cam.place(img, (3, 3))
+    assert "tint" not in opts and "blend" not in opts
+
+
+# ------------------------------------------------------------------ GPU
+
+@pytest.fixture(scope="module")
+def ctx():
+    reason = None
+    if not gpu.HAS_GPU:
+        reason = "libbrightkiln was built without GPU support"
+    else:
+        try:
+            return gpu.default_context()
+        except (bk.BrightkilnError, RuntimeError) as e:
+            reason = str(e)
+    if REQUIRE:
+        pytest.fail(f"{reason} (and BRIGHTKILN_REQUIRE_GPU is set)")
+    pytest.skip(reason)
+
+
+def close(a, b):
+    return max(abs(x - y) for x, y in zip(a.to_bytes(), b.to_bytes())) <= 2
+
+
+@pytest.mark.parametrize("style", ["square", "disc", "sprite", "frames"])
+@pytest.mark.parametrize("blend", ["alpha", "add"])
+@pytest.mark.parametrize("zoom", [None, 1.6])
+def test_canvas_matches_surface(ctx, style, blend, zoom):
+    img = bk.Surface((4, 2))
+    for i in range(8):
+        img.set_at((i % 4, i // 4), (i * 37 % 256, 255 - i * 20, i * 61 % 256, 120 + i * 15))
+    gimg = ctx.image(img)
+    sheet = bk.SpriteSheet(img, (2, 2))
+    kw = {"square": {}, "disc": {"shape": "disc"}, "sprite": {}, "frames": {"sheet": sheet, "frames": 2}}[style]
+    soft_style = particles.Style(blend=blend, image=img if style in ("sprite", "frames") else None, **kw)
+    gpu_style = particles.Style(blend=blend, image=gimg if style in ("sprite", "frames") else None, **kw)
+    cam = None
+    if zoom:
+        cam = camera.Camera((3, 2, 50, 40))
+        cam.zoom = zoom
+        cam.center = (40, 50)
+    e = run(5, steps=40)
+    soft, cv = bk.Surface((64, 56)), ctx.canvas((64, 56))
+    soft.fill((10, 20, 30))
+    cv.clear((10, 20, 30))
+    soft.draw_particles(e, soft_style, cam)
+    cv.draw_particles(e, gpu_style, cam)
+    assert close(soft, cv.read())
+    assert soft.to_bytes() != bk.Surface((64, 56)).to_bytes()
+
+
+def test_canvas_draws_sets_and_lists_and_checks_images(ctx):
+    s = particles.ParticleSet(3)
+    s.add(run(1, steps=20))
+    soft, cv = bk.Surface((64, 64)), ctx.canvas((64, 64))
+    soft.draw_particles(s.particles(), particles.Style(blend="add"))
+    cv.draw_particles(s, particles.Style(blend="add"))
+    assert close(soft, cv.read())
+    img = bk.Surface((2, 2))
+    with pytest.raises(TypeError):
+        cv.draw_particles(s, particles.Style(image=img))
+    with pytest.raises(TypeError):
+        soft.draw_particles(s, particles.Style(image=ctx.image(img)))
+    with pytest.raises(bk.BrightkilnError):
+        cv.draw_particles(s, particles.Style(image=gpu.Context().image(img)))
+
+
+def test_canvas_blit_tint_and_add(ctx):
+    img = bk.Surface((3, 3))
+    for i in range(9):
+        img.set_at((i % 3, i // 3), (i * 29 % 256, 200, i * 50 % 256, 90 + i * 18))
+    soft, cv = bk.Surface((12, 12)), ctx.canvas((12, 12))
+    soft.fill((40, 50, 60))
+    cv.clear((40, 50, 60))
+    for o in ({"tint": (200, 100, 50, 180)}, {"blend": "add"}, {"tint": (90, 255, 255), "blend": "add", "angle": 30}):
+        soft.blit(img, (4.3, 3.7), **o)
+        cv.blit(ctx.image(img), (4.3, 3.7), **o)
+    assert close(soft, cv.read())

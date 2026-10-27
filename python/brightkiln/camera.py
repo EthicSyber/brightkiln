@@ -29,7 +29,7 @@ from .collide import Rect, _V, _num, _vec
 
 _INVALID = -4
 _ERR_NAMES = {-1: "null handle", -2: "internal panic", -4: "invalid argument", -7: "not a live handle"}
-_BLIT_FLIP_X, _BLIT_FLIP_Y, _BLIT_AREA = 1, 2, 4
+_BLIT_FLIP_X, _BLIT_FLIP_Y, _BLIT_AREA, _BLIT_TINT = 1, 2, 4, 8
 
 
 class _CRect(Structure):
@@ -285,13 +285,14 @@ class Camera:
         _check(_L.bk_camera_world_rect_to_screen(self._handle, _aabb(rect), ctypes.byref(out)))
         return (out.x, out.y, out.w, out.h)
 
-    def place(self, image, pos, *, area=None, scale=None, angle=None, flip=None, pivot=None, alpha=None):
+    def place(self, image, pos, *, area=None, scale=None, angle=None, flip=None, pivot=None, alpha=None, tint=None,
+              blend=None):
         """How to draw `image` (a Surface, a gpu.Image or a (width, height) pair) placed at world point `pos`, with
         the same keywords as `Surface.blit`: returns ``(dest, options)`` for ``target.blit(image, dest, **options)``
         (the pivot lands on `pos`; the scale is multiplied by the zoom), or None when none of it can show in the
         viewport (or `area` misses the image), so it can be skipped. Clip the target to `viewport` too."""
         size = _image_size(image)
-        _, _, o = _blit_args(size, (0, 0), area, scale, angle, flip, pivot, alpha)
+        _, _, o = _blit_args(size, (0, 0), area, scale, angle, flip, pivot, alpha, tint, blend)
         x, y, po = c_float(), c_float(), _CBlitOptions()
         shown = _check(_L.bk_camera_place(self._handle, size[0], size[1], _vec(pos, "pos"), ctypes.byref(o),
                                           ctypes.byref(x), ctypes.byref(y), ctypes.byref(po)))
@@ -304,6 +305,10 @@ class Camera:
             "pivot": (po.pivot_x, po.pivot_y),
             "alpha": po.alpha,
         }
+        if po.flags & _BLIT_TINT:
+            opts["tint"] = ((po.tint >> 24) & 255, (po.tint >> 16) & 255, (po.tint >> 8) & 255, po.tint & 255)
+        if po.blend:
+            opts["blend"] = "add"
         if po.flags & _BLIT_AREA:
             opts["area"] = (po.area_x, po.area_y, po.area_w, po.area_h)
         return (x.value, y.value), opts

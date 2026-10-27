@@ -27,6 +27,22 @@
   outside it. The GPU draws a whole call as one batch; additive sums are exact. Tested: exact pixels for tint, additive,
   squares, discs, frames and the camera; the GPU within 2 per channel of software for every style; determinism.
   (Tint and blend reach `BkBlitOptions` with the C API in piece 3.)
+- **Particles**, piece 3: the C API and Python. C: `BkRng` (a plain value with `bk_rng_init`, `_next_u32`,
+  `_next_f32`, `_range`, `_below`, `_chance`, the same numbers as Rust); `BkEmitterConfig` (plain struct, `BK_SPAWN_*`
+  shapes, `BkParticleRange` pairs, `0xRRGGBBAA` colour stops, `BK_SPACE_*`; `bk_emitter_config_init`, `_validate`,
+  `_color_at`); `BkEmitter` and `BkParticleSet` handles with every Rust call (particles read out as `BkParticle`
+  lists, `bk_particle_progress`, `bk_emitter_clone`), and `bk_particleset_emitter`, a `BkEmitter` handle that refers
+  to an emitter inside a set; drawing with `bk_surface_draw_particles` / `_emitter` / `_particleset` and the
+  `bk_gpu_canvas_draw_*` twins in a `BkParticleStyle` (`BK_PARTICLE_SQUARE`/`_DISC`, `BK_BLEND_ALPHA`/`_ADD`,
+  optional sheet and frames), with an optional image and camera. `BkBlitOptions` gains `tint` (used with the new
+  `BK_BLIT_TINT` flag, so zeroed structs still draw untinted) and `blend`; `bk_camera_place` hands both back. The
+  `BK_MAX_PARTICLES`, `BK_MAX_COLOR_STOPS`, `BK_MAX_PARTICLE_VALUE` and `BK_MAX_PARTICLE_LIFE` limits are in the
+  header. Python: `brightkiln.particles` (`Rng`, `EmitterConfig`, `Emitter`, `ParticleSet` whose `get` gives emitter
+  views, `Particle`, `Style`, `live_handles`), `Surface.draw_particles` and `gpu.Canvas.draw_particles`, and `tint=`
+  and `blend=` on `Surface.blit`, `Canvas.blit` and `Camera.place`; bad input raises `ValueError`. Tested: a C smoke
+  test (software and GPU), Rust FFI proptests (config round trips; C emitters, sets and views replaying Rust under
+  random calls; C drawing equal to Rust's; tint and blend through blits and `place`; Rng parity; misuse), Python tests
+  (replays, views, software against GPU within 2 per channel for every style, blend and a camera).
 
 ## 0.26.0
 
