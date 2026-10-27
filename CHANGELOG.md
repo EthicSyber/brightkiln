@@ -39,6 +39,16 @@
   moves more than a quarter of its smaller side in a step is now swept against the static bodies it is not already
   touching: at the first hit it loses its speed into it (bouncing as a contact would) and slides along it for the rest
   of the move, so it cannot tunnel through thin walls either.
+- Piece 4: documentation and a demo. Rustdoc: a runnable example for almost every item of `camera` and `tiles`
+  (including `Canvas::draw_tiles`). `docs/c-api.md`: "Camera" and "Tile layers" sections with runnable C examples.
+  `docs/reference.md`: the camera and tiles sections expanded (a frame loop, the tile text format in full, more
+  examples). `docs/tutorial.md`: a new chapter 14, "Camera and tilemaps" (the old 14 is now 15). README: a camera
+  and tile maps section. `python/tilemap_demo.py`: a scrolling platformer whose level is tile text
+  (`python/tilemap_level.txt`) with flipped and turned tiles, a faded background layer and a cover over a secret
+  room that fades out and hides; the camera follows with a dead zone and follow speed inside the level's bounds,
+  zooms about the mouse, toggles pixel snapping and shakes on hard landings with a fixed seed; coins are sprites
+  placed and culled with `Camera.place`, and a click names the tile under the mouse. Tested in `test_demos.py` on
+  both loops and windows, with software and GPU drawing agreeing within 2.
 
 ## 0.25.0
 

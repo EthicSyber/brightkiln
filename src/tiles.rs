@@ -110,11 +110,46 @@ pub fn tile_id(frame: u32, flip_x: bool, flip_y: bool, diag: bool) -> Option<u32
 }
 
 /// The frame a tile id shows, or `None` for an empty cell (an id whose frame bits are 0).
+///
+/// ```
+/// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+/// assert_eq!(tile_frame(5 | BK_TILE_FLIP_Y), Some(4));
+/// assert_eq!(tile_frame(0), None);
+/// assert_eq!(tile_frame(BK_TILE_FLIP_X), None); // flags alone: still empty
+/// let id = tile_id(6, true, true, false).unwrap();
+/// assert_eq!(id & BK_TILE_FRAME_MASK, 7); // frame 6 is id 7, whatever the flips
+/// assert_eq!(id & !BK_TILE_FRAME_MASK, BK_TILE_FLIP_X | BK_TILE_FLIP_Y);
+/// // Turned and mirrored versions of frame 2 (id 3):
+/// let quarter_cw = 3 | BK_TILE_DIAG | BK_TILE_FLIP_X;
+/// let half = 3 | BK_TILE_FLIP_X | BK_TILE_FLIP_Y;
+/// let quarter_ccw = 3 | BK_TILE_DIAG | BK_TILE_FLIP_Y;
+/// let across_the_diagonal = 3 | BK_TILE_DIAG;
+/// let across_the_other_diagonal = 3 | BK_TILE_DIAG | BK_TILE_FLIP_X | BK_TILE_FLIP_Y;
+/// for id in [quarter_cw, half, quarter_ccw, across_the_diagonal, across_the_other_diagonal] {
+///     assert_eq!(tile_frame(id), Some(2));
+/// }
+/// ```
 pub fn tile_frame(id: u32) -> Option<u32> {
     (id & BK_TILE_FRAME_MASK).checked_sub(1)
 }
 
 /// Why a tile layer operation was refused. The layer is left unchanged.
+///
+/// ```
+/// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+/// let text = "brightkiln tiles 1\nsize 2 1\ntile 8 8\nrows\n1 2q\n";
+/// match TileLayer::from_text(text) {
+///     Err(TileError::Parse { line, message }) => {
+///         assert_eq!(line, 5);
+///         println!("line {line}: {message}");
+///     }
+///     other => panic!("{other:?}"),
+/// }
+/// let mut layer = TileLayer::new(2, 2, 8.0, 8.0).unwrap();
+/// assert_eq!(layer.set(2, 0, 1), Err(TileError::OutOfRange));
+/// assert_eq!(layer.set_tile_size(0.0, 8.0), Err(TileError::BadValue));
+/// assert!(matches!(TileLayer::load("/no/such/dir/level.txt"), Err(TileError::Io(_))));
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TileError {
     /// A width or height of 0, or more than [`BK_MAX_TILE_CELLS`] cells.
@@ -154,6 +189,13 @@ pub struct TileSet<I> {
 
 impl<I> TileSet<I> {
     /// A tile set of `image` cut up by `sheet`.
+    ///
+    /// ```
+    /// # use brightkiln::{tiles::TileSet, SpriteSheet, Surface};
+    /// // A 64 x 32 image of 16 x 16 tiles: frames 0 to 7, ids 1 to 8.
+    /// let tiles = TileSet::new(Surface::new(64, 32), SpriteSheet::grid(64, 32, 16, 16).unwrap());
+    /// assert_eq!(tiles.sheet.len(), 8);
+    /// ```
     pub fn new(image: I, sheet: SpriteSheet) -> Self {
         Self { image, sheet }
     }
@@ -178,6 +220,20 @@ fn extent_ok(n: u32, tile: f32, offset: f32) -> bool {
 
 impl TileLayer {
     /// An empty layer of `width` x `height` cells, each `tile_w` x `tile_h` world units, at offset `(0, 0)`.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// assert_eq!((layer.width(), layer.height(), layer.tile_size()), (4, 3, (16.0, 16.0)));
+    /// assert!(layer.tiles().iter().all(|&id| id == 0));
+    /// layer.set(1, 2, 5).unwrap();
+    /// assert_eq!(layer.get(1, 2), Some(5));
+    /// assert_eq!(TileLayer::new(0, 3, 16.0, 16.0), Err(TileError::BadSize));
+    /// assert!(TileLayer::new(4096, 4096, 1.0, 1.0).is_ok()); // 2^24 cells exactly
+    /// assert_eq!(TileLayer::new(4097, 4096, 1.0, 1.0), Err(TileError::BadSize));
+    /// assert_eq!(TileLayer::new(4, 3, -16.0, 16.0), Err(TileError::BadValue));
+    /// ```
     pub fn new(width: u32, height: u32, tile_w: f32, tile_h: f32) -> Result<TileLayer, TileError> {
         if width == 0 || height == 0 || width as u64 * height as u64 > BK_MAX_TILE_CELLS as u64 {
             return Err(TileError::BadSize);
@@ -214,6 +270,14 @@ impl TileLayer {
     }
 
     /// Change the cell size.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// layer.set_tile_size(8.0, 32.0).unwrap();
+    /// assert_eq!(layer.world_bounds(), Aabb::new(0.0, 0.0, 32.0, 96.0));
+    /// ```
     pub fn set_tile_size(&mut self, tile_w: f32, tile_h: f32) -> Result<(), TileError> {
         if !(extent_ok(self.w, tile_w, self.offset.x) && extent_ok(self.h, tile_h, self.offset.y)) {
             return Err(TileError::BadValue);
@@ -228,6 +292,15 @@ impl TileLayer {
     }
 
     /// Move the layer's top-left corner to `offset`.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// layer.set_offset(Vec2::new(-32.0, 100.0)).unwrap();
+    /// assert_eq!(layer.cell_rect(0, 0), Some(Aabb::new(-32.0, 100.0, 16.0, 16.0)));
+    /// assert!(layer.set_offset(Vec2::new(f32::NAN, 0.0)).is_err());
+    /// ```
     pub fn set_offset(&mut self, offset: Vec2) -> Result<(), TileError> {
         if !(extent_ok(self.w, self.tile_w, offset.x) && extent_ok(self.h, self.tile_h, offset.y)) {
             return Err(TileError::BadValue);
@@ -242,6 +315,15 @@ impl TileLayer {
     }
 
     /// Set the opacity multiplied into every tile.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// layer.set_opacity(128); // drawn half see-through
+    /// layer.set_visible(false); // not drawn at all (the cells are kept)
+    /// assert_eq!((layer.opacity(), layer.visible()), (128, false));
+    /// ```
     pub fn set_opacity(&mut self, opacity: u8) {
         self.opacity = opacity;
     }
@@ -266,6 +348,16 @@ impl TileLayer {
     }
 
     /// Put tile id `id` at cell `(x, y)` (0 empties it).
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// layer.set(3, 2, tile_id(0, true, false, false).unwrap()).unwrap();
+    /// assert_eq!(layer.get(3, 2), Some(1 | BK_TILE_FLIP_X));
+    /// assert_eq!(layer.set(4, 0, 1), Err(TileError::OutOfRange));
+    /// assert_eq!(layer.get(4, 0), None);
+    /// ```
     pub fn set(&mut self, x: u32, y: u32, id: u32) -> Result<(), TileError> {
         let i = self.index(x, y).ok_or(TileError::OutOfRange)?;
         self.cells[i] = id;
@@ -273,6 +365,16 @@ impl TileLayer {
     }
 
     /// Put tile id `id` in every cell of the `w` x `h` block at `(x, y)`; the part outside the layer is ignored.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// layer.fill_rect(2, 1, 10, 10, 3); // clipped to columns 2..4, rows 1..3
+    /// assert_eq!(layer.tiles(), &[0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 3, 3]);
+    /// layer.clear();
+    /// assert_eq!(layer.tiles().iter().sum::<u32>(), 0);
+    /// ```
     pub fn fill_rect(&mut self, x: u32, y: u32, w: u32, h: u32, id: u32) {
         let x1 = x.saturating_add(w).min(self.w);
         let y1 = y.saturating_add(h).min(self.h);
@@ -295,6 +397,18 @@ impl TileLayer {
     }
 
     /// Every cell's id, row by row from the top, to change in place.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// let w = layer.width() as usize;
+    /// for (i, id) in layer.tiles_mut().iter_mut().enumerate() {
+    ///     *id = if i / w == 2 { 1 } else { 0 }; // the bottom row solid
+    /// }
+    /// assert_eq!(layer.get(0, 2), Some(1));
+    /// assert_eq!(layer.get(0, 1), Some(0));
+    /// ```
     pub fn tiles_mut(&mut self) -> &mut [u32] {
         &mut self.cells
     }
@@ -309,6 +423,14 @@ impl TileLayer {
     }
 
     /// The world rectangle of cell `(x, y)`, or `None` outside the layer.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// assert_eq!(layer.cell_rect(1, 2), Some(Aabb::new(16.0, 32.0, 16.0, 16.0)));
+    /// assert_eq!(layer.cell_rect(4, 0), None);
+    /// ```
     pub fn cell_rect(&self, x: u32, y: u32) -> Option<Aabb> {
         self.index(x, y)?;
         Some(Aabb {
@@ -318,6 +440,15 @@ impl TileLayer {
     }
 
     /// The world rectangle the whole layer covers.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// # use brightkiln::{camera::Camera2D, Rect};
+    /// let layer = TileLayer::new(40, 12, 16.0, 16.0).unwrap();
+    /// assert_eq!(layer.world_bounds(), Aabb::new(0.0, 0.0, 640.0, 192.0));
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 }).unwrap();
+    /// cam.set_bounds(Some(layer.world_bounds())).unwrap(); // never show past the level's edges
+    /// ```
     pub fn world_bounds(&self) -> Aabb {
         Aabb {
             min: Vec2::new(self.edge_x(0), self.edge_y(0)),
@@ -327,6 +458,15 @@ impl TileLayer {
 
     /// The cell that world point `p` lies in (a point on an edge belongs to the cell right of or below it), or
     /// `None` outside the layer.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// assert_eq!(layer.cell_at(Vec2::new(20.0, 40.0)), Some((1, 2)));
+    /// assert_eq!(layer.cell_at(Vec2::new(16.0, 0.0)), Some((1, 0))); // on an edge: the cell to the right
+    /// assert_eq!(layer.cell_at(Vec2::new(-1.0, 0.0)), None);
+    /// ```
     pub fn cell_at(&self, p: Vec2) -> Option<(u32, u32)> {
         let fx = ((p.x - self.offset.x) / self.tile_w).floor();
         let fy = ((p.y - self.offset.y) / self.tile_h).floor();
@@ -338,6 +478,17 @@ impl TileLayer {
 
     /// The block of cells that touch world rectangle `r`, as `(x0, y0, x1, y1)` with `x0..x1` and `y0..y1`
     /// half-open and inside the layer (empty when `r` misses it). It may hold one extra cell on each side.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(4, 3, 16.0, 16.0).unwrap();
+    ///
+    /// let (x0, y0, x1, y1) = layer.cells_in(Aabb::new(20.0, 20.0, 10.0, 10.0));
+    /// assert!(x0 <= 1 && x1 >= 2 && y0 <= 1 && y1 >= 2); // cell (1, 1), perhaps a neighbour more
+    /// assert!(x1 <= 4 && y1 <= 3);
+    /// let (x0, _, x1, _) = layer.cells_in(Aabb::new(500.0, 0.0, 10.0, 10.0));
+    /// assert_eq!(x0, x1); // misses the layer: empty
+    /// ```
     pub fn cells_in(&self, r: Aabb) -> (u32, u32, u32, u32) {
         let range = |lo: f32, hi: f32, off: f32, size: f32, n: u32| -> (u32, u32) {
             let a = ((lo - off) / size).floor() - 1.0;
@@ -412,6 +563,15 @@ impl TileLayer {
     }
 
     /// The layer in the text format (see the [module documentation](self)). Loading it back gives an equal layer.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let mut layer = TileLayer::new(3, 1, 8.0, 8.0).unwrap();
+    /// layer.set(1, 0, 2 | BK_TILE_FLIP_X | BK_TILE_DIAG).unwrap();
+    /// let text = layer.to_text();
+    /// assert!(text.starts_with("brightkiln tiles 1\n"));
+    /// assert!(text.ends_with("rows\n. 2xd .\n"));
+    /// ```
     pub fn to_text(&self) -> String {
         let mut s = String::from("brightkiln tiles 1\n");
         s += &format!("size {} {}\n", self.w, self.h);
@@ -442,6 +602,26 @@ impl TileLayer {
     }
 
     /// A layer from the text format (see the [module documentation](self)).
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let layer = TileLayer::from_text(
+    ///     "brightkiln tiles 1
+    /// ## a ledge with a turned corner tile
+    /// size 3 2
+    /// tile 16 16
+    /// offset 0 -32
+    /// opacity 200
+    /// rows
+    /// 1 1 2xd
+    /// . . 3y
+    /// ",
+    /// )
+    /// .unwrap();
+    /// assert_eq!(layer.get(2, 0), Some(2 | BK_TILE_FLIP_X | BK_TILE_DIAG));
+    /// assert_eq!(layer.get(2, 1), Some(3 | BK_TILE_FLIP_Y));
+    /// assert_eq!((layer.offset(), layer.opacity(), layer.visible()), (Vec2::new(0.0, -32.0), 200, true));
+    /// ```
     pub fn from_text(text: &str) -> Result<TileLayer, TileError> {
         let err = |line: usize, m: &str| TileError::Parse { line, message: m.to_string() };
         let mut lines = text
@@ -539,6 +719,16 @@ impl TileLayer {
     }
 
     /// Save the layer to a text file.
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// let path = std::env::temp_dir().join(format!("brightkiln_doc_tiles_{}.txt", std::process::id()));
+    /// let mut layer = TileLayer::new(2, 2, 8.0, 8.0).unwrap();
+    /// layer.set(0, 1, 4).unwrap();
+    /// layer.save(&path).unwrap();
+    /// assert_eq!(TileLayer::load(&path).unwrap(), layer);
+    /// std::fs::remove_file(&path).unwrap();
+    /// ```
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), TileError> {
         std::fs::write(path, self.to_text()).map_err(|e| TileError::Io(e.to_string()))
     }
@@ -571,6 +761,25 @@ fn parse_cell(tok: &str) -> Option<u32> {
 impl Surface {
     /// Draw the cells of `layer` that `camera` can see, from `tiles`, inside the camera's viewport and this
     /// surface's clip. See the [`tiles` module](crate::tiles).
+    ///
+    /// ```
+    /// # use brightkiln::{collide::{Aabb, Vec2}, tiles::*, TileError};
+    /// # use brightkiln::{camera::Camera2D, tiles::*, Color, Rect, SpriteSheet, Surface};
+    /// let mut image = Surface::new(8, 8);
+    /// image.fill(Color::new(0, 200, 0, 255));
+    /// let tiles = TileSet::new(image, SpriteSheet::grid(8, 8, 8, 8).unwrap());
+    /// let mut layer = TileLayer::new(8, 8, 8.0, 8.0).unwrap();
+    /// layer.fill_rect(0, 0, 8, 8, 1);
+    /// layer.set_opacity(255);
+    /// // A camera drawing into the right half of a 64 x 64 screen, which is also clipped to its top half.
+    /// let cam = Camera2D::new(Rect { x: 32, y: 0, w: 32, h: 64 }).unwrap();
+    /// let mut screen = Surface::new(64, 64);
+    /// screen.set_clip(Some(Rect { x: 0, y: 0, w: 64, h: 32 }));
+    /// screen.draw_tiles(&layer, &tiles, &cam);
+    /// assert_eq!(screen.get(40, 10), Some(Color::new(0, 200, 0, 255))); // in the viewport and the clip
+    /// assert_eq!(screen.get(10, 10), Some(Color::new(0, 0, 0, 0))); // outside the viewport
+    /// assert_eq!(screen.get(40, 50), Some(Color::new(0, 0, 0, 0))); // outside the clip
+    /// ```
     pub fn draw_tiles(&mut self, layer: &TileLayer, tiles: &TileSet<Surface>, camera: &Camera2D) {
         self.draw_tiles_from(layer, &tiles.image, &tiles.sheet, camera);
     }

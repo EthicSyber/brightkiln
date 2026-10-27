@@ -32,6 +32,13 @@ use crate::Rect;
 use std::fmt;
 
 /// Why a camera setting was refused. The camera is left unchanged.
+///
+/// ```
+/// use brightkiln::{camera::Camera2D, collide::Vec2, CameraError, Rect};
+/// assert_eq!(Camera2D::new(Rect { x: 0, y: 0, w: 0, h: 10 }), Err(CameraError::BadViewport));
+/// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 10, h: 10 }).unwrap();
+/// assert_eq!(cam.set_center(Vec2::new(f32::INFINITY, 0.0)), Err(CameraError::BadValue));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraError {
     /// A viewport with a width or height of 0 or less, or one that reaches past the `i32` range.
@@ -172,11 +179,30 @@ impl Camera2D {
     }
 
     /// The part of the screen the camera draws into. Pass it to `set_clip` before drawing through the camera.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// # use brightkiln::Surface;
+    /// let cam = Camera2D::new(Rect { x: 8, y: 8, w: 100, h: 60 }).unwrap();
+    /// let mut screen = Surface::new(116, 76);
+    /// screen.set_clip(Some(cam.viewport())); // nothing drawn through the camera lands outside it
+    /// assert_eq!(screen.clip(), Rect { x: 8, y: 8, w: 100, h: 60 });
+    /// ```
     pub fn viewport(&self) -> Rect {
         self.viewport
     }
 
     /// Move or resize the viewport, keeping the centre and zoom (the bounds are applied again).
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_viewport(Rect { x: 100, y: 50, w: 400, h: 200 }).unwrap();
+    /// assert_eq!(cam.center(), Vec2::new(100.0, 50.0)); // the same world point...
+    /// assert_eq!(cam.world_to_screen(cam.center()), Vec2::new(300.0, 150.0)); // ...at the new viewport's middle
+    /// assert!(cam.set_viewport(Rect { x: 0, y: 0, w: 0, h: 10 }).is_err());
+    /// ```
     pub fn set_viewport(&mut self, viewport: Rect) -> Result<(), CameraError> {
         Self::check_viewport(viewport)?;
         self.viewport = viewport;
@@ -190,6 +216,16 @@ impl Camera2D {
     }
 
     /// Look at `center` (kept inside the bounds, if there are any).
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_center(Vec2::new(500.0, 300.0)).unwrap();
+    /// assert_eq!(cam.world_to_screen(Vec2::new(500.0, 300.0)), Vec2::new(100.0, 50.0));
+    /// assert!(cam.set_center(Vec2::new(f32::NAN, 0.0)).is_err());
+    /// assert_eq!(cam.center(), Vec2::new(500.0, 300.0)); // a refused value changes nothing
+    /// ```
     pub fn set_center(&mut self, center: Vec2) -> Result<(), CameraError> {
         if !vec_ok(center) {
             return Err(CameraError::BadValue);
@@ -200,6 +236,14 @@ impl Camera2D {
     }
 
     /// Move the centre by `delta` world units.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.scroll(Vec2::new(-20.0, 10.0)).unwrap();
+    /// assert_eq!(cam.center(), Vec2::new(80.0, 60.0));
+    /// ```
     pub fn scroll(&mut self, delta: Vec2) -> Result<(), CameraError> {
         self.set_center(self.center + delta)
     }
@@ -211,6 +255,18 @@ impl Camera2D {
 
     /// Set the zoom, keeping the centre. It must be finite and above 0, and is held between
     /// [`BK_MIN_SCALE`] and [`BK_MAX_SCALE`].
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_zoom(4.0).unwrap(); // the 200 x 100 viewport now shows 50 x 25 world units
+    /// let seen = cam.visible_world();
+    /// assert_eq!((seen.width(), seen.height()), (50.0, 25.0));
+    /// cam.set_zoom(1e9).unwrap();
+    /// assert_eq!(cam.zoom(), brightkiln::BK_MAX_SCALE);
+    /// assert!(cam.set_zoom(0.0).is_err());
+    /// ```
     pub fn set_zoom(&mut self, zoom: f32) -> Result<(), CameraError> {
         if zoom.is_nan() || zoom <= 0.0 || zoom.is_infinite() {
             return Err(CameraError::BadValue);
@@ -256,6 +312,19 @@ impl Camera2D {
 
     /// Keep the view inside `bounds` (`None` for no limit). Along an axis where the bounds are smaller than the
     /// view, the view is centred on them.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// // A level 1000 wide but only 50 high: shorter than the view.
+    /// cam.set_bounds(Some(Aabb::new(0.0, 0.0, 1000.0, 50.0))).unwrap();
+    /// cam.set_center(Vec2::new(-500.0, 0.0)).unwrap();
+    /// assert_eq!(cam.center(), Vec2::new(100.0, 25.0)); // left edge on the bounds, centred up and down
+    /// cam.set_bounds(None).unwrap();
+    /// cam.set_center(Vec2::new(-500.0, 0.0)).unwrap();
+    /// assert_eq!(cam.center(), Vec2::new(-500.0, 0.0));
+    /// ```
     pub fn set_bounds(&mut self, bounds: Option<Aabb>) -> Result<(), CameraError> {
         if let Some(b) = bounds {
             if !vec_ok(b.min) || !vec_ok(b.max) || b.min.x > b.max.x || b.min.y > b.max.y {
@@ -273,6 +342,17 @@ impl Camera2D {
         self.pixel_snap
     }
 
+    /// Turn pixel snapping on or off (see [`pixel_snap`](Self::pixel_snap)).
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_center(Vec2::new(100.25, 50.0)).unwrap();
+    /// assert_eq!(cam.origin(), Vec2::new(0.0, 0.0)); // -0.25 rounded to a whole pixel
+    /// cam.set_pixel_snap(false);
+    /// assert_eq!(cam.origin(), Vec2::new(-0.25, 0.0));
+    /// ```
     pub fn set_pixel_snap(&mut self, on: bool) {
         self.pixel_snap = on;
     }
@@ -336,6 +416,16 @@ impl Camera2D {
     }
 
     /// Where world point `p` shows on the screen.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_zoom(2.0).unwrap();
+    /// let p = Vec2::new(120.0, 40.0);
+    /// assert_eq!(cam.world_to_screen(p), Vec2::new(140.0, 30.0));
+    /// assert_eq!(cam.screen_to_world(cam.world_to_screen(p)), p);
+    /// ```
     pub fn world_to_screen(&self, p: Vec2) -> Vec2 {
         self.origin() + p * self.zoom
     }
@@ -346,6 +436,15 @@ impl Camera2D {
     }
 
     /// The world rectangle the viewport shows now (shake included): draw only what overlaps it.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_zoom(2.0).unwrap();
+    /// cam.set_center(Vec2::ZERO).unwrap();
+    /// assert_eq!(cam.visible_world(), Aabb::new(-50.0, -25.0, 100.0, 50.0));
+    /// ```
     pub fn visible_world(&self) -> Aabb {
         let r = self.viewport;
         let a = self.screen_to_world(Vec2::new(r.x as f32, r.y as f32));
@@ -436,6 +535,18 @@ impl Camera2D {
     }
 
     /// Follow `target` from the next [`update`](Self::update) on. Call it again whenever the target moves.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.follow(Vec2::new(300.0, 80.0)).unwrap();
+    /// assert_eq!(cam.target(), Some(Vec2::new(300.0, 80.0)));
+    /// cam.update(1.0 / 60.0); // follow speed 0: there at once
+    /// assert_eq!(cam.center(), Vec2::new(300.0, 80.0));
+    /// cam.unfollow();
+    /// assert_eq!(cam.target(), None);
+    /// ```
     pub fn follow(&mut self, target: Vec2) -> Result<(), CameraError> {
         if !vec_ok(target) {
             return Err(CameraError::BadValue);
@@ -455,6 +566,22 @@ impl Camera2D {
         self.dead_zone
     }
 
+    /// Set the dead zone's size (not negative; `(0, 0)`, the default, keeps the target at the centre).
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_center(Vec2::ZERO).unwrap();
+    /// cam.set_dead_zone(Vec2::new(40.0, 20.0)).unwrap(); // 20 either side, 10 above and below
+    /// cam.follow(Vec2::new(15.0, -5.0)).unwrap();
+    /// cam.update(0.1);
+    /// assert_eq!(cam.center(), Vec2::ZERO); // inside the dead zone: no move
+    /// cam.follow(Vec2::new(30.0, 0.0)).unwrap();
+    /// cam.update(0.1);
+    /// assert_eq!(cam.center(), Vec2::new(10.0, 0.0)); // just enough to put it back on the edge
+    /// assert!(cam.set_dead_zone(Vec2::new(-1.0, 0.0)).is_err());
+    /// ```
     pub fn set_dead_zone(&mut self, size: Vec2) -> Result<(), CameraError> {
         if !vec_ok(size) || size.x < 0.0 || size.y < 0.0 {
             return Err(CameraError::BadValue);
@@ -469,6 +596,20 @@ impl Camera2D {
         self.follow_speed
     }
 
+    /// Set the follow speed (not negative; 0 follows at once).
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.set_center(Vec2::ZERO).unwrap();
+    /// cam.set_follow_speed(2.0).unwrap();
+    /// cam.follow(Vec2::new(100.0, 0.0)).unwrap();
+    /// cam.update(0.25); // half the way
+    /// assert_eq!(cam.center(), Vec2::new(50.0, 0.0));
+    /// cam.update(10.0); // never past the target
+    /// assert_eq!(cam.center(), Vec2::new(100.0, 0.0));
+    /// ```
     pub fn set_follow_speed(&mut self, speed: f32) -> Result<(), CameraError> {
         if !coord_ok(speed) || speed < 0.0 {
             return Err(CameraError::BadValue);
@@ -505,10 +646,33 @@ impl Camera2D {
     }
 
     /// Stop shaking at once.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// cam.shake(8.0, 1.0, 20.0).unwrap();
+    /// cam.update(0.1);
+    /// cam.stop_shake();
+    /// assert!(!cam.is_shaking());
+    /// assert_eq!(cam.shake_offset(), Vec2::ZERO);
+    /// ```
     pub fn stop_shake(&mut self) {
         self.shake = Shake::default();
     }
 
+    /// Whether a shake is running.
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///
+    /// assert!(!cam.is_shaking());
+    /// cam.shake(4.0, 0.2, 20.0).unwrap();
+    /// assert!(cam.is_shaking());
+    /// cam.update(0.2);
+    /// assert!(!cam.is_shaking());
+    /// ```
     pub fn is_shaking(&self) -> bool {
         self.shake.left > 0.0
     }
@@ -518,6 +682,20 @@ impl Camera2D {
         self.seed
     }
 
+    /// Set the shake's seed (0 by default).
+    ///
+    /// ```
+    /// # use brightkiln::{camera::Camera2D, collide::{Aabb, Vec2}, Rect};
+    /// let shaken = |seed| {
+    ///     let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 200, h: 100 }).unwrap();
+    ///     cam.set_shake_seed(seed);
+    ///     cam.shake(8.0, 1.0, 20.0).unwrap();
+    ///     cam.update(0.25);
+    ///     cam.shake_offset()
+    /// };
+    /// assert_eq!(shaken(7), shaken(7)); // the same seed, the same shake
+    /// assert_ne!(shaken(7), shaken(8));
+    /// ```
     pub fn set_shake_seed(&mut self, seed: u32) {
         self.seed = seed;
     }

@@ -38,6 +38,10 @@ CASES = [
     ("collide_demo.py", ["--poll", "--top-down"]),
     ("collide_demo.py", ["--gpu"]),
     ("collide_demo.py", ["--gpu", "--poll", "--top-down"]),
+    ("tilemap_demo.py", []),
+    ("tilemap_demo.py", ["--poll"]),
+    ("tilemap_demo.py", ["--gpu"]),
+    ("tilemap_demo.py", ["--gpu", "--poll"]),
 ]
 
 
@@ -68,6 +72,9 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         mode = "topdown" if "--top-down" in extra else "platformer"
         assert f"mode: {mode}" in r.stdout and f"mode at the end: {mode}, ticks: " in r.stdout, r.stdout
         assert ("virtual demo pad" in r.stdout) == ("--virtual" in extra), r.stdout
+    if script == "tilemap_demo.py":
+        assert "actions: move_x, jump, zoom_in, zoom_out, snap, background, debug, reset, quit" in r.stdout, r.stdout
+        assert "level: 60x22 cells of 32" in r.stdout and "ticks: " in r.stdout, r.stdout
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -549,3 +556,214 @@ def test_collide_demo_draws_the_same_on_the_gpu():
             a, b = surface.to_bytes(), canvas.to_bytes()
             worst = max(abs(x - y) for x, y in zip(a, b))
             assert len(a) == len(b) and worst <= 2, f"{mode}: a channel differs by {worst}"
+
+
+# ---- the tilemap demo's game, without a window
+
+
+def _tilemap_game():
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import tilemap_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    return tilemap_demo, tilemap_demo.Game()
+
+
+def _settle(game, ticks=30):
+    _run(game, ticks)
+
+
+def test_tilemap_demo_level_is_tile_text_with_turned_tiles():
+    from brightkiln import tiles
+
+    demo, game = _tilemap_game()
+    try:
+        level = game.level
+        assert (level.width, level.height, level.tile_size) == (60, 22, (32.0, 32.0))
+        ids = level.tiles()
+        flagged = {i & ~tiles.FRAME_MASK for i in ids if tiles.tile_frame(i) is not None}
+        # plain, mirrored both ways, turned both ways and the corner's four mirrors are all used
+        for f in (0, tiles.FLIP_X, tiles.FLIP_Y, tiles.FLIP_X | tiles.FLIP_Y, tiles.FLIP_X | tiles.DIAG,
+                  tiles.FLIP_Y | tiles.DIAG):
+            assert f in flagged, hex(f)
+        assert level.get(21, 20) == 1 | tiles.FLIP_X | tiles.DIAG  # grass on a wall facing right
+        again = tiles.TileLayer.from_text(level.to_text())
+        assert again.tiles() == ids and again.tile_size == level.tile_size
+        again.close()
+        with open(demo.LEVEL_PATH, encoding="utf-8") as f:
+            assert tiles.TileLayer.from_text(f.read()).tiles() == ids
+        # the collision rectangles cover exactly the solid cells
+        area = sum(b.shape.w * b.shape.h for b in game.solids)
+        solid = sum(1 for i in ids if tiles.tile_frame(i) in demo.SOLID)
+        assert area == solid * 32 * 32
+        assert game.bg.opacity == 150 and game.bg.get(5, 3) == tiles.tile_id(demo.CLOUD, flip_x=True)
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_camera_follows_with_a_dead_zone_inside_the_bounds():
+    demo, game = _tilemap_game()
+    try:
+        cam = game.cam
+        _settle(game)
+        start = cam.center
+        b = game.level.world_bounds
+        _run(game, 20, [bk.K_RIGHT])  # a short walk stays inside the dead zone: the camera does not move
+        assert cam.center == start
+        lags = []
+
+        def check(g):
+            seen = g.cam.visible_world
+            assert seen.x >= b.x - 1e-3 and seen.max[0] <= b.max[0] + 1e-3  # never past the level
+            assert seen.y >= b.y - 1e-3 and seen.max[1] <= b.max[1] + 1e-3
+            lags.append(g.player.position[0] - g.cam.center[0])
+
+        _run(game, 150, [bk.K_RIGHT], each=check)
+        assert cam.center[0] > start[0] + 100  # it followed
+        assert max(lags) > demo.DEAD_ZONE[0] / 2 + 5  # behind the dead zone's edge while catching up
+        _run(game, 120)  # standing still: it settles on the dead zone's edge
+        lag = game.player.position[0] - cam.center[0]
+        assert abs(lag - demo.DEAD_ZONE[0] / 2) < 0.5
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_zooms_about_the_mouse_and_clamps():
+    demo, game = _tilemap_game()
+    try:
+        cam = game.cam
+        game.place(900, 300)
+        _settle(game, 60)
+        mouse = (500, 300)
+        game.handle(bk.Event(bk.MOUSEMOTION, pos=mouse, rel=(0, 0)))
+        under = cam.screen_to_world(mouse)
+        _run(game, 1, [bk.K_EQUALS])
+        assert abs(cam.zoom - demo.ZOOM_STEP) < 1e-4
+        after = cam.screen_to_world(mouse)
+        assert abs(after[0] - under[0]) < 1 and abs(after[1] - under[1]) < 1  # within pixel snapping
+        game.handle(bk.Event(bk.MOUSEWHEEL, wheel=(0.0, 20.0), precise=False, pos=mouse))
+        game.step(0.0)
+        assert cam.zoom == demo.ZOOM_MAX
+        for _ in range(20):
+            _run(game, 1, [bk.K_MINUS])
+        assert cam.zoom == demo.ZOOM_MIN
+        seen, b = cam.visible_world, game.level.world_bounds
+        assert abs(seen.x - b.x) < 1e-3 or seen.w < b.w  # zoomed out, the view is inside or centred on the level
+        assert abs(seen.center[1] - b.center[1]) < 1e-3  # the level is shorter than the view: centred
+        _run(game, 1, [bk.K_p])
+        assert not cam.pixel_snap
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_hard_landing_shakes_the_camera_the_same_each_time():
+    def drop():
+        demo, game = _tilemap_game()
+        try:
+            game.place(400, 100)  # high above the ground
+            offsets = []
+            _run(game, 90, each=lambda g: offsets.append(g.cam.shake_offset))
+            assert game.landings == 1 and game.grounded
+            assert any(o != (0.0, 0.0) for o in offsets)
+            assert not game.cam.is_shaking  # it died away
+            _run(game, 1, [bk.K_SPACE])  # a hop lands softly: no shake
+            _run(game, 60)
+            assert game.landings == 1
+            return offsets
+        finally:
+            game.close()
+
+    assert drop() == drop()
+
+
+def test_tilemap_demo_secret_room_cover_fades_out_and_hides():
+    demo, game = _tilemap_game()
+    try:
+        game.place(1600, 590)
+        _settle(game, 30)
+        assert game.cover.opacity == 0 and not game.cover.visible
+        assert "found the secret room" in " ".join(game.log)
+        game.place(1300, 300)
+        _run(game, 1)
+        assert game.cover.visible and 0 < game.cover.opacity < 255  # fading back in
+        _settle(game, 30)
+        assert game.cover.opacity == 255
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_coins_are_culled_and_collected():
+    demo, game = _tilemap_game()
+    try:
+        surface = bk.Surface((demo.W, demo.H))
+        font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+        game.draw(surface, font)
+        assert 0 < game.shown < len(game.coins)  # the far coins were skipped
+        game.place(1500, 590)
+        _settle(game, 10)
+        assert game.score == 1
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_click_names_the_tile_and_keys_toggle_layers():
+    from brightkiln import tiles
+
+    demo, game = _tilemap_game()
+    try:
+        _settle(game)
+        cell = (21, 20)
+        center = game.level.cell_rect(*cell).center
+        pos = tuple(int(v) for v in game.cam.world_to_screen(center))
+        game.handle(bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=pos))
+        assert game.log[-1] == f"cell {cell}: id {1 | tiles.FLIP_X | tiles.DIAG:#x}, frame 0, flags xd", game.log
+        game.handle(bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=(100, 60)))
+        assert game.log[-1].endswith(": empty"), game.log
+        _run(game, 1, [bk.K_b])
+        assert not game.bg.visible
+        _run(game, 1, [bk.K_F1])
+        assert game.debug
+        _run(game, 1, [bk.K_r])
+        assert game.bg.visible and game.cam.zoom == 1.0
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_same_inputs_same_game():
+    def play():
+        demo, game = _tilemap_game()
+        try:
+            for keys, ticks in [([bk.K_RIGHT], 90), ([bk.K_RIGHT, bk.K_SPACE], 30), ([bk.K_EQUALS], 1), ([], 40),
+                                ([bk.K_LEFT], 50)]:
+                _run(game, ticks, keys)
+            return game.player.position, game.cam.center, game.cam.zoom, game.cam.origin, game.score
+        finally:
+            game.close()
+
+    assert play() == play()
+
+
+def test_tilemap_demo_draws_the_same_on_the_gpu():
+    """Tile layers (one faded, one fading), sprites, the player, the debug view and text draw the same on a Canvas
+    as on a Surface, within 2 per channel, snapped and not, at a fractional zoom and while shaking."""
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _tilemap_game()
+    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    try:
+        game.debug = True
+        scenes = [lambda g: _settle(g), lambda g: (g.place(1400, 590), _settle(g, 4)),
+                  lambda g: (_run(g, 1, [bk.K_EQUALS]), _run(g, 1, [bk.K_p])),
+                  lambda g: (g.place(500, 100), _run(g, 50))]
+        for i, scene in enumerate(scenes):
+            scene(game)
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface, font)
+            canvas = gpu.Canvas((demo.W, demo.H))
+            game.draw(canvas, font)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
+    finally:
+        game.close()

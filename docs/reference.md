@@ -2261,65 +2261,95 @@ How many native grids are alive (for finding leaks); `World.live_handles()` coun
 ## camera
 
 `brightkiln.camera` is a centre-based 2D camera: world point `center` shows at the middle of a screen `viewport`,
-with `zoom` screen pixels per world unit (no rotation). World points are `(x, y)` float tuples, screen coordinates
-have y down, and world rectangles come back as `collide.Rect` (pass a `collide.Rect` or an `(x, y, width, height)`
-sequence). Bad values raise `ValueError` and change nothing.
+with `zoom` screen pixels per world unit (no rotation). It keeps the view inside optional world `bounds`, follows a
+target with a dead zone and a follow speed, zooms about a screen point, and shakes with seeded noise. World points are
+`(x, y)` float tuples (stored as 32-bit floats), screen coordinates have y down like the world, and world rectangles
+come back as `collide.Rect` (pass a `collide.Rect` or an `(x, y, width, height)` sequence). Bad values (a NaN or
+infinity, a value beyond the library's coordinate range, a negative dead zone, speed or shake value, a zoom of 0 or
+less) raise `ValueError` and change nothing.
+
+A frame through a camera goes like this: tell it where the target is and let time pass (once per fixed step), clip to
+its viewport, then draw tile layers with `draw_tiles` and sprites with `place`.
 
 ```python
 import brightkiln as bk
 from brightkiln import camera
 
 with camera.Camera((0, 0, 320, 180)) as cam:
-    cam.bounds = (0, 0, 1000, 400)
-    cam.follow((500, 200))
-    cam.update(1 / 60)
+    cam.bounds = (0, 0, 1000, 400)               # the level: the view never leaves it
+    cam.dead_zone = (48, 32)
+    cam.follow_speed = 8
+    player = (500, 200)
+    cam.center = player                          # start on the player at once
+    for _ in range(10):                          # each fixed step
+        cam.follow(player)
+        cam.update(1 / 60)
     assert cam.center == (500.0, 200.0)
     assert cam.world_to_screen((500, 200)) == (160.0, 90.0)
-    sprite = bk.Surface((16, 16))
-    place = cam.place(sprite, (500, 200), pivot="center")
+
     screen = bk.Surface((320, 180))
-    screen.set_clip(cam.viewport)
-    screen.blit(sprite, place[0], **place[1])
+    screen.set_clip(cam.viewport)                # nothing drawn through the camera spills outside it
+    sprite = bk.Surface((16, 16))
+    placed = cam.place(sprite, player, pivot="center")
+    if placed:                                   # None when it is off screen
+        dest, options = placed
+        screen.blit(sprite, dest, **options)
 ```
 
 ### camera.Camera(viewport)
 
 A camera drawing into the screen rectangle `viewport` (x, y, width, height ints, width and height above 0; also the
 clip to use). It starts at zoom 1 showing world point (width / 2, height / 2) at the viewport's middle, so world and
-viewport agree, with no bounds and pixel snapping on. Use it as a context manager or `close` it to free it at once.
+viewport agree, with no bounds, pixel snapping on, no target, a dead zone of (0, 0), a follow speed of 0 and shake
+seed 0. Use it as a context manager or `close` it to free it at once; `ValueError` for a bad viewport.
 
 ### Camera.viewport
 
-The screen rectangle it draws into; settable (the centre stays on its world point).
+The screen rectangle it draws into, as (x, y, width, height) ints; settable. Changing it keeps the centre on its world
+point (and the bounds apply again). Pass it to `set_clip` before drawing through the camera.
 
 ### Camera.center
 
-The world point at the viewport's middle (before shake); setting it keeps the view inside the bounds.
+The world point at the viewport's middle (before shake). Setting it keeps the view inside the bounds, so the centre
+read back may differ from the one set.
 
 ### Camera.scroll(delta)
 
-Moves the camera by `delta` world units, kept inside the bounds.
+Moves the camera by `delta` (dx, dy) world units, kept inside the bounds.
 
 ### Camera.zoom
 
-Screen pixels per world unit, above 0, clamped to 1/1024..1024; the centre stays put.
+Screen pixels per world unit, above 0; values outside 1/1024..1024 are clamped. Setting it keeps the centre.
 
 ### Camera.zoom_about(screen, zoom)
 
-Sets the zoom keeping the world point under screen point `screen` where it is (zoom toward the mouse).
+Sets the zoom keeping the world point under screen point `screen` where it is, as far as the bounds allow: pass the
+mouse position to zoom toward the mouse.
+
+```python
+from brightkiln import camera
+
+with camera.Camera((0, 0, 400, 300)) as cam:
+    under = cam.screen_to_world((50, 40))
+    cam.zoom_about((50, 40), 2.5)
+    assert cam.screen_to_world((50, 40)) == under
+```
 
 ### Camera.bounds
 
-A `collide.Rect` the view is kept inside, or None. Where the bounds are smaller than the view on an axis, the view is
-centred on them.
+A `collide.Rect` the view is kept inside, or None (the default). Where the bounds are smaller than the view on an
+axis, the view is centred on them. Set a `collide.Rect`, an (x, y, width, height) sequence or None;
+`TileLayer.world_bounds` is a ready-made value.
 
 ### Camera.pixel_snap
 
-Whether the drawing origin is rounded to whole pixels (default True), without showing outside the bounds.
+Whether the drawing origin is rounded to whole pixels (default True). Snapping never reveals anything outside the
+bounds; it keeps scrolled pixel art crisp. Turn it off for smooth sub-pixel motion of smooth-shaded art.
 
 ### Camera.origin
 
-The screen point world (0, 0) lands on now (shake included, rounded when snapping).
+The screen point world (0, 0) lands on now, shake included and rounded when snapping:
+`world_to_screen(p)` is `origin + p * zoom`.
 
 ### Camera.world_to_screen(p)
 
@@ -2327,22 +2357,26 @@ The screen point where world point `p` shows.
 
 ### Camera.screen_to_world(s)
 
-The world point shown at screen point `s`, for example under the mouse.
+The world point shown at screen point `s`, for example under the mouse. The reverse of `world_to_screen`.
 
 ### Camera.visible_world
 
-The world rectangle the viewport shows now (shake included): draw only what overlaps it.
+The world rectangle (a `collide.Rect`) the viewport shows now, shake included: draw only what overlaps it.
+`TileLayer.cells_in(cam.visible_world)` gives the cells on screen.
 
 ### Camera.world_rect_to_screen(rect)
 
-The screen rectangle (ints) covering world rectangle `rect`, each edge rounded on its own, so rectangles sharing an
-edge in the world share it on screen at any zoom.
+The screen rectangle (x, y, width, height ints) covering world rectangle `rect`, each edge rounded on its own, so
+rectangles sharing an edge in the world share it on screen at any zoom. Use it to draw boxes, outlines and debug
+rectangles through the camera.
 
 ### Camera.place(image, pos, *, area=None, scale=None, angle=None, flip=None, pivot=None, alpha=None)
 
-How to draw `image` (a Surface, gpu.Image or size pair) at world point `pos` with `blit`'s keywords: `(dest,
-options)` for `target.blit(image, dest, **options)` (pivot on `pos`, scale times the zoom), or None when it cannot
-show in the viewport.
+How to draw `image` (a Surface, a gpu.Image, or a (width, height) pair) at world point `pos` with `blit`'s keywords:
+`(dest, options)` for `target.blit(image, dest, **options)`. The pivot lands on `pos`, and the zoom is multiplied
+into the scale. Returns None when no part of it can show in the viewport (or `area` misses the image), so the blit can
+be skipped. The test is conservative: a sprite just off screen may still be placed, but nothing visible is ever
+culled.
 
 ### Camera.target
 
@@ -2350,7 +2384,7 @@ The world point being followed, or None.
 
 ### Camera.follow(target)
 
-Follow world point `target` from the next `update` on; call it again whenever the target moves.
+Follow world point `target` from the next `update` on. Call it again whenever the target moves, normally every step.
 
 ### Camera.unfollow()
 
@@ -2358,17 +2392,30 @@ Stop following; the camera stays where it is.
 
 ### Camera.dead_zone
 
-The (width, height) of a rectangle around the centre the target can move in without the camera moving. Default (0, 0).
+The (width, height), in world units, of a rectangle around the centre the target can move in without the camera
+moving; not negative. Default (0, 0): the camera keeps the target at the centre.
 
 ### Camera.follow_speed
 
-Each `update` moves the camera `follow_speed * dt` of the way (at most all of it) toward keeping the target in the
-dead zone, never overshooting; 0 (the default) catches up at once.
+How fast the camera catches up, not negative. Each `update` moves it `follow_speed * dt` of the way (at most all of
+it) toward keeping the target inside the dead zone, never overshooting; 0 (the default) catches up at once.
+
+```python
+from brightkiln import camera
+
+with camera.Camera((0, 0, 200, 100)) as cam:
+    cam.center = (0, 0)
+    cam.follow_speed = 2
+    cam.follow((100, 0))
+    cam.update(0.25)                             # 2 * 0.25: half the way
+    assert cam.center == (50.0, 0.0)
+```
 
 ### Camera.shake(amplitude, duration, frequency=20.0)
 
-Shakes by up to `amplitude` pixels for `duration` seconds at `frequency` wobbles per second, fading with the square of
-the time left; a weaker shake than the running one is ignored.
+Shakes the view by up to `amplitude` pixels for `duration` seconds at `frequency` wobbles per second (all not
+negative), fading with the square of the time left. A shake weaker than the one running now is ignored; a stronger one
+replaces it. An amplitude or duration of 0 does nothing.
 
 ### Camera.stop_shake()
 
@@ -2380,19 +2427,21 @@ True while a shake runs.
 
 ### Camera.shake_seed
 
-The shake's seed (0 to 2**32 - 1, default 0): the same seed and calls give the same shake.
+The shake's seed (an int 0 to 2**32 - 1, default 0). The shake is noise from the seed, not the clock: the same seed
+and the same calls give the same shake.
 
 ### Camera.shake_offset
 
-The shake's screen offset now, in pixels (not rounded).
+The shake's screen offset now, in pixels (not rounded; `origin` rounds it when snapping). (0, 0) when not shaking.
 
 ### Camera.update(dt)
 
 Moves time on by `dt` seconds: follows the target and runs the shake. A negative or non-finite `dt` does nothing.
+Call it once per fixed step, after `follow`.
 
 ### Camera.close()
 
-Frees the native object now; closing twice is harmless.
+Frees the native object now (later uses raise `BrightkilnError`); closing twice is harmless.
 
 ### camera.live_handles()
 
@@ -2401,10 +2450,21 @@ How many native cameras are alive (for finding leaks).
 ## tiles
 
 `brightkiln.tiles` holds grids of tile ids drawn through a `camera.Camera` with `Surface.draw_tiles` or
-`Canvas.draw_tiles`. Id 0 is an empty cell and id n shows frame n - 1 of a `TileSet`'s sheet; the top bits flip or
-turn the tile (`tiles.FLIP_X`, `tiles.FLIP_Y`, and `tiles.DIAG`, a mirror across the main diagonal applied before the
-flips; a quarter turn clockwise is `DIAG | FLIP_X`). `tiles.FRAME_MASK` keeps an id's frame bits and
-`tiles.MAX_CELLS` is the most cells a layer can have. Frames stretch to fill their cells, with no seams at any zoom.
+`Canvas.draw_tiles`. Only the cells the camera can see are drawn, inside its viewport and the target's clip. Each
+frame is stretched to fill its cell, and neighbouring cells share their screen edges, so there are no seams at any
+zoom. Both renderers draw the same pixels (exactly for opaque tiles, within 2 per channel where they blend).
+
+Id 0 is an empty cell and id n shows frame n - 1 of a `TileSet`'s sheet. The top three bits flip or turn the tile:
+
+| Constant | Bit | Meaning |
+|---|---|---|
+| `tiles.FLIP_X` | 31 | mirror left to right |
+| `tiles.FLIP_Y` | 30 | mirror top to bottom |
+| `tiles.DIAG` | 29 | mirror across the main diagonal, applied before the two flips |
+
+A quarter turn clockwise is `DIAG | FLIP_X`, a half turn `FLIP_X | FLIP_Y` and a quarter turn anticlockwise
+`DIAG | FLIP_Y`. `tiles.FRAME_MASK` keeps an id's frame bits (`id & FRAME_MASK` is the frame plus 1), and
+`tiles.MAX_CELLS` (2**24) is the most cells a layer can have.
 
 ```python
 import brightkiln as bk
@@ -2426,41 +2486,114 @@ assert layer.get(2, 0) == tiles.tile_id(1, flip_x=True)
 assert tiles.tile_frame(layer.get(2, 1)) == 0
 ```
 
+### Tile layer text
+
+`TileLayer.to_text`, `from_text`, `save` and `load` use a small line-based text format:
+
+```text
+brightkiln tiles 1     # the format and its version: always the first line
+size 4 2               # cells across and down
+tile 16 16             # a cell's width and height in world units
+offset 0 -32           # optional: the layer's top-left corner (default 0 0)
+opacity 200            # optional: 0 to 255 (default 255)
+visible 1              # optional: 0 or 1 (default 1)
+rows                   # then exactly H lines of W cells
+. 1  2  2x
+3 3 3d 3xyd
+```
+
+A cell is `.` (empty) or an id without its flag bits (frame + 1), followed by any of the letters `x` (`FLIP_X`), `y`
+(`FLIP_Y`) and `d` (`DIAG`) in that order. Cells are separated by spaces or tabs. `#` starts a comment, and blank
+lines are skipped. The reader is strict: an unknown line, a missing `size` or `tile`, a row with the wrong number of
+cells, too few rows, an unknown or repeated letter, or an id too big raises `TileParseError` with the line number.
+`to_text` writes a canonical form that reads back to an equal layer.
+
+```python
+from brightkiln import tiles
+
+layer = tiles.TileLayer.from_text("""brightkiln tiles 1
+size 4 2
+tile 16 16
+offset 0 -32
+opacity 200
+rows
+. 1  2  2x
+3 3 3d 3xyd
+""")
+assert layer.offset == (0.0, -32.0) and layer.opacity == 200
+assert layer.get(3, 1) == 3 | tiles.FLIP_X | tiles.FLIP_Y | tiles.DIAG
+again = tiles.TileLayer.from_text(layer.to_text())
+assert again.tiles() == layer.tiles() and again.offset == layer.offset
+```
+
+### tiles.FLIP_X
+
+The id bit that mirrors a tile left to right.
+
+### tiles.FLIP_Y
+
+The id bit that mirrors a tile top to bottom.
+
+### tiles.DIAG
+
+The id bit that mirrors a tile across its main diagonal, before the flips; with them it makes quarter turns.
+
+### tiles.FRAME_MASK
+
+The bits of an id that number the frame: `id & FRAME_MASK` is 0 for an empty cell, else the frame plus 1.
+
+### tiles.MAX_CELLS
+
+The most cells a layer can have, 2**24.
+
 ### tiles.tile_id(frame, flip_x=False, flip_y=False, diag=False)
 
-The id that shows frame `frame` (from 0) flipped as asked; `ValueError` if the frame is too big for an id.
+The id that shows frame `frame` (from 0) flipped and turned as asked (the flags are bools); `ValueError` if the frame
+is too big for an id.
+
+```python
+from brightkiln import tiles
+
+assert tiles.tile_id(0) == 1
+quarter_turn_clockwise = tiles.tile_id(4, flip_x=True, diag=True)
+assert quarter_turn_clockwise == 5 | tiles.FLIP_X | tiles.DIAG
+assert tiles.tile_frame(quarter_turn_clockwise) == 4
+```
 
 ### tiles.tile_frame(id)
 
-The frame an id shows, or None for an empty cell.
+The frame an id shows (from 0), or None for an empty cell (an id whose frame bits are 0, whatever its flags).
 
 ### tiles.TileParseError
 
-The `ValueError` for tile layer text that cannot be read; `line` is the line number (from 1).
+The `ValueError` for tile layer text that cannot be read; `line` is the line number (from 1), and the message says
+what is wrong.
 
 ### tiles.TileSet(image, sheet)
 
-An image (a Surface to draw on surfaces, a gpu.Image to draw on canvases) and the `SpriteSheet` that cuts it into
-frames; `sheet` may be a frame (width, height) pair for a plain grid. `len()` is the number of frames.
+An image and the `SpriteSheet` that cuts it into frames: tile id n draws frame n - 1. `image` is a Surface (to draw
+on surfaces) or a gpu.Image (to draw on canvases of the same context); `sheet` is a `SpriteSheet`, or a frame (width,
+height) pair for a plain grid over the whole image. `len()` is the number of frames. The tile set keeps both alive,
+and later changes to the image's pixels show in what it draws. Frames may be any size: each is stretched to fill its
+cell.
 
 ### TileSet.image
 
-The image the tiles are cut from.
+The image the tiles are cut from (a Surface or a gpu.Image).
 
 ### TileSet.sheet
 
-The `SpriteSheet` that cuts it up.
+The `SpriteSheet` that cuts the image into frames.
 
 ### tiles.TileLayer(width, height, tile_size)
 
-A `width` x `height` grid of tile ids (1 to `MAX_CELLS` cells), each cell `tile_size` (width, height) world units,
-all empty, with its top-left corner at `offset`. Use it as a context manager or `close` it to free it at once.
+A `width` x `height` grid of tile ids (1 to `MAX_CELLS` cells), each cell `tile_size` (width, height) world units
+(above 0), all empty, with its top-left corner at `offset` (default (0, 0)), drawn at full opacity. `ValueError` for a
+bad size. Use it as a context manager or `close` it to free it at once.
 
 ### TileLayer.from_text(text)
 
-A layer read from tile layer text: a `brightkiln tiles 1` line, `size W H`, `tile TW TH`, optional `offset X Y`,
-`opacity A` and `visible 0|1` lines, `rows`, then H lines of W cells, each `.` or an id followed by any of the flag
-letters `x`, `y`, `d` in that order. `#` starts a comment. `TileParseError` if it is wrong.
+A layer read from tile layer text (see [Tile layer text](#tile-layer-text)); `TileParseError` if it is wrong.
 
 ### TileLayer.load(path)
 
@@ -2468,7 +2601,7 @@ A layer read from a tile layer text file; `OSError` if it cannot be read, `TileP
 
 ### TileLayer.to_text()
 
-The layer as tile layer text.
+The layer as tile layer text, which `from_text` reads back to an equal layer.
 
 ### TileLayer.save(path)
 
@@ -2484,19 +2617,21 @@ Rows of cells.
 
 ### TileLayer.tile_size
 
-The (width, height) of a cell in world units, above 0.
+The (width, height) of a cell in world units, above 0; settable, as long as the layer stays inside the coordinate
+range.
 
 ### TileLayer.offset
 
-The world point of the layer's top-left corner.
+The world point of the layer's top-left corner; settable. Move a layer to put several maps side by side.
 
 ### TileLayer.opacity
 
-The opacity the layer is drawn with, 0 to 255 (default 255).
+The opacity the layer is drawn with, an int 0 to 255 (default 255), multiplied into every tile. Change it a little
+each step to fade a layer in or out.
 
 ### TileLayer.visible
 
-Whether the layer is drawn (default True).
+Whether the layer is drawn (default True). A hidden layer keeps its cells, and nothing else about it changes.
 
 ### TileLayer.get(x, y)
 
@@ -2508,7 +2643,7 @@ Puts `id` at cell (x, y) (0 empties it); `ValueError` outside the layer.
 
 ### TileLayer.fill_rect(x, y, w, h, id)
 
-Puts `id` in every cell of a block; the part outside the layer is ignored.
+Puts `id` in every cell of the `w` x `h` block at (x, y); the part outside the layer is ignored.
 
 ### TileLayer.clear()
 
@@ -2516,11 +2651,22 @@ Empties every cell.
 
 ### TileLayer.tiles()
 
-Every cell's id as a list, row by row from the top (cell (x, y) at `y * width + x`).
+Every cell's id as a list, row by row from the top (cell (x, y) at `y * width + x`). One call is much faster than a
+`get` per cell.
 
 ### TileLayer.set_tiles(ids)
 
-Replaces every cell's id with `width * height` ids, row by row; `ValueError` for the wrong count.
+Replaces every cell's id with `width * height` ids, row by row; `ValueError` for the wrong count, changing nothing.
+
+```python
+from brightkiln import tiles
+
+with tiles.TileLayer(3, 2, (8, 8)) as layer:
+    layer.set_tiles([0, 0, 1,
+                     1, 1, 1])
+    layer.fill_rect(1, 0, 5, 1, 2)               # clipped to the layer
+    assert layer.tiles() == [0, 2, 2, 1, 1, 1]
+```
 
 ### TileLayer.cell_rect(x, y)
 
@@ -2528,20 +2674,34 @@ The world rectangle of a cell (a `collide.Rect`), or None outside the layer.
 
 ### TileLayer.world_bounds
 
-The world rectangle the whole layer covers: a good `Camera.bounds`.
+The world rectangle (a `collide.Rect`) the whole layer covers: a good `Camera.bounds`.
 
 ### TileLayer.cell_at(p)
 
-The cell (x, y) world point `p` is in, or None; a point on an edge belongs to the cell right of or below it.
+The cell (x, y) world point `p` is in, or None outside the layer. A point on an edge belongs to the cell right of or
+below it. With `Camera.screen_to_world` it finds the tile under the mouse.
 
 ### TileLayer.cells_in(rect)
 
-The block of cells touching world rectangle `rect` as `(x0, y0, x1, y1)`, half-open and inside the layer; it may hold
-one extra cell on each side.
+The block of cells touching world rectangle `rect` (a `collide.Rect` or (x, y, width, height)) as `(x0, y0, x1, y1)`:
+columns `range(x0, x1)` and rows `range(y0, y1)`, inside the layer and empty when `rect` misses it. It may hold one
+extra cell on each side.
+
+```python
+from brightkiln import camera, tiles
+
+with tiles.TileLayer(100, 50, (16, 16)) as layer, camera.Camera((0, 0, 320, 180)) as cam:
+    cam.center = (800, 400)
+    layer.set(50, 25, 7)
+    under_mouse = layer.cell_at(cam.screen_to_world((160, 90)))
+    assert under_mouse == (50, 25) and layer.get(*under_mouse) == 7
+    x0, y0, x1, y1 = layer.cells_in(cam.visible_world)
+    assert x0 <= 40 and x1 >= 60 and y0 <= 20 and y1 >= 31   # every cell on screen
+```
 
 ### TileLayer.close()
 
-Frees the native object now; closing twice is harmless.
+Frees the native object now (later uses raise `BrightkilnError`); closing twice is harmless.
 
 ### tiles.live_handles()
 

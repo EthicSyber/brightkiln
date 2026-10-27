@@ -22,7 +22,7 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
 - **Colours** are packed as `0xRRGGBBAA` in a `uint32_t`.
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
   handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` and
-  `BK_ERR_GPU`, and for audio, gamepads and actions `BK_ERR_HANDLE` (a freed or wrong-kind handle), `BK_ERR_DEVICE` (the sound
+  `BK_ERR_GPU`, and for audio, gamepads, actions, collision, cameras and tile layers `BK_ERR_HANDLE` (a freed or wrong-kind handle), `BK_ERR_DEVICE` (the sound
   card), `BK_ERR_IO` (a file) and `BK_ERR_UNSUPPORTED` (a device that cannot do that, such as a pad that cannot
   rumble). After a failure, `bk_last_error_message` copies a human-readable explanation into your buffer.
 - **Constructors return a handle or `NULL`** (for example `bk_surface_new`); check for `NULL`.
@@ -634,6 +634,228 @@ int main(void) {
 
 `tests/c/physics_smoke.c` goes through every world call, misuse included.
 
+## Camera
+
+A `BkCamera` is a handle (`bk_camera_new(viewport, &cam)`, freed with `bk_camera_free`) for a centre-based 2D camera:
+world point `center` shows at the middle of the screen rectangle `viewport`, magnified by `zoom` screen pixels per
+world unit, with no rotation. Two plain value types go with it: `BkRect {x, y, w, h}` (`int32_t`, a screen rectangle)
+and `BkAabb {min, max}` (two `BkVec2`, a world rectangle). World and screen both have y down. A new camera shows world
+point (w/2, h/2) at the viewport's middle, so world and screen agree until it moves, at zoom 1, with no bounds and pixel
+snapping on.
+
+Every setter checks its values: a NaN or infinity, a value beyond ±`BK_MAX_COORD`, a negative dead zone, follow
+speed, amplitude, duration or frequency, a zoom of 0 or less, a viewport of width or height 0, or bounds whose `min`
+is past their `max` is `BK_ERR_INVALID` and changes nothing. Zooms are held between `BK_MIN_SCALE` and `BK_MAX_SCALE`.
+A freed handle is `BK_ERR_HANDLE` (handles are never reused) and a null pointer `BK_ERR_NULL`. The calls that answer
+yes or no return 1 or 0: `bk_camera_bounds`, `bk_camera_target`, `bk_camera_pixel_snap`, `bk_camera_is_shaking` and
+`bk_camera_place`.
+
+- **Where it looks.** `bk_camera_viewport`/`_set_viewport` (the centre stays on its world point),
+  `_center`/`_set_center`, `_scroll(delta)`, `_zoom`/`_set_zoom`, and `_zoom_about(screen, zoom)`, which keeps the world
+  point under screen point `screen` where it is, for zooming toward the mouse.
+- **Bounds.** `bk_camera_set_bounds(cam, &rect)` keeps the view inside a world rectangle (`NULL` lets it go anywhere).
+  On an axis where the bounds are smaller than the view, the view is centred on them. A tile layer's
+  `bk_tilelayer_world_bounds` is a ready-made value. `bk_camera_bounds` returns 1 and writes them, or 0 if there are
+  none.
+- **Pixel snap.** `bk_camera_set_pixel_snap(cam, 1)` (the default) rounds `bk_camera_origin`, the screen point that
+  world (0, 0) lands on, to whole pixels without revealing anything outside the bounds. Scrolled pixel art stays
+  crisp.
+- **Converting.** `bk_camera_world_to_screen`, `_screen_to_world` (what is under the mouse) and `_visible_world` (the
+  world rectangle on screen now, shake included: draw only what overlaps it). `_world_rect_to_screen` rounds each edge
+  of a world rectangle on its own, so neighbours share edges on screen at any zoom.
+- **Drawing a sprite.** `bk_camera_place(cam, img_w, img_h, pos, &opts, &x, &y, &out)` turns blit options for an image
+  at world point `pos` into a position and options for `bk_surface_blit_ex` or `bk_gpu_canvas_blit_ex`. The pivot
+  lands on `pos` and the zoom is multiplied into the scale. It returns 0 when nothing of it can show, so you can skip
+  the blit. `opts` may be `NULL` for the defaults, and `out` may be the same pointer as `opts`. Clip the target to the
+  viewport.
+- **Following.** `bk_camera_follow(cam, point)` every frame, then `bk_camera_update(cam, dt)`.
+  `bk_camera_set_dead_zone(cam, size)` is a world-sized rectangle around the centre the target can move in without
+  the camera moving. `bk_camera_set_follow_speed(cam, s)` moves the camera `s * dt` of the way (at most all of it) on
+  each update, never overshooting; 0, the default, follows at once. `bk_camera_target` (1/0) and
+  `bk_camera_unfollow` complete the set.
+- **Shake.** `bk_camera_shake(cam, amplitude_px, duration_s, frequency_hz)` wobbles the view with seeded noise that
+  fades with the square of the time left. A shake weaker than the running one is ignored. `_stop_shake`, `_is_shaking`,
+  `_shake_offset` (pixels, not rounded) and `_shake_seed`/`_set_shake_seed` complete the set; the same seed and calls
+  give the same shake. `bk_camera_update` runs the shake and ignores a negative or non-finite `dt`.
+
+`bk_camera_live_handles` counts the cameras not yet freed.
+
+```c
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCamera *cam = NULL;
+  if (bk_camera_new((BkRect){0, 0, 320, 180}, &cam) != BK_OK) return 1;
+  BkAabb level = {{0.0f, 0.0f}, {1000.0f, 400.0f}};
+  bk_camera_set_bounds(cam, &level);                         /* never show past the level's edges */
+  bk_camera_set_dead_zone(cam, (BkVec2){64.0f, 48.0f});
+  bk_camera_set_follow_speed(cam, 8.0f);
+
+  BkVec2 hero = {100.0f, 300.0f};
+  for (int frame = 0; frame < 180; frame++) {                 /* run right for two seconds, then stand */
+    if (frame < 120) hero.x += 4.0f;
+    bk_camera_follow(cam, hero);
+    bk_camera_update(cam, 1.0f / 60.0f);
+  }
+  BkVec2 c, seen;
+  bk_camera_center(cam, &c);
+  bk_camera_world_to_screen(cam, hero, &seen);                /* settled on the dead zone's corner */
+  printf("hero %.0f, camera (%.1f, %.1f), hero on screen (%.1f, %.1f)\n", hero.x, c.x, c.y, seen.x, seen.y);
+  int ok = fabsf(seen.x - 192.0f) < 0.5f && fabsf(seen.y - 114.0f) < 0.5f;
+
+  BkVec2 mouse = {200.0f, 110.0f}, before, after;             /* zoom in 2x toward the mouse */
+  bk_camera_screen_to_world(cam, mouse, &before);
+  bk_camera_zoom_about(cam, mouse, 2.0f);
+  bk_camera_screen_to_world(cam, mouse, &after);
+  ok = ok && fabsf(after.x - before.x) < 0.5f && fabsf(after.y - before.y) < 0.5f;   /* within snapping */
+
+  BkBlitOptions o;                                            /* a 16 x 16 sprite centred on the hero */
+  bk_blit_options_init(&o);
+  o.pivot_x = o.pivot_y = 8.0f;
+  float x = 0.0f, y = 0.0f;
+  ok = ok && bk_camera_place(cam, 16, 16, hero, &o, &x, &y, &o) == 1 && o.scale_x == 2.0f;
+  ok = ok && bk_camera_place(cam, 16, 16, (BkVec2){0.0f, 0.0f}, NULL, &x, &y, &o) == 0;   /* off screen: skip */
+
+  bk_camera_set_shake_seed(cam, 7);
+  bk_camera_shake(cam, 6.0f, 0.5f, 20.0f);                    /* a landing thump */
+  bk_camera_update(cam, 0.1f);
+  BkVec2 wobble;
+  bk_camera_shake_offset(cam, &wobble);
+  ok = ok && bk_camera_is_shaking(cam) == 1 && fabsf(wobble.x) <= 6.0f && fabsf(wobble.y) <= 6.0f;
+  bk_camera_update(cam, 0.5f);
+  ok = ok && bk_camera_is_shaking(cam) == 0;
+
+  ok = ok && bk_camera_set_zoom(cam, NAN) == BK_ERR_INVALID;   /* refused, nothing changed */
+  bk_camera_free(cam);
+  ok = ok && bk_camera_update(cam, 0.1f) == BK_ERR_HANDLE && bk_camera_live_handles() == 0;
+  return ok ? 0 : 2;
+}
+```
+
+`tests/c/camera_smoke.c` goes through every camera call, misuse included.
+
+## Tile layers
+
+A `BkTileLayer` handle (`bk_tilelayer_new(width, height, tile_w, tile_h, &layer)`, freed with `bk_tilelayer_free`) is
+a grid of `uint32_t` tile ids with 1 to `BK_MAX_TILE_CELLS` cells, each `tile_w` by `tile_h` world units, with its
+top-left corner at the layer's offset. Id 0 is an empty cell, and id n shows frame n - 1 of the tile set's sheet. The
+top bits turn the tile: `BK_TILE_FLIP_X` (mirror left to right), `BK_TILE_FLIP_Y` (top to bottom) and `BK_TILE_DIAG`
+(across the main diagonal, done before the flips). So a quarter turn clockwise is `BK_TILE_DIAG | BK_TILE_FLIP_X`, a
+half turn `BK_TILE_FLIP_X | BK_TILE_FLIP_Y` and a quarter turn anticlockwise `BK_TILE_DIAG | BK_TILE_FLIP_Y`.
+`BK_TILE_FRAME_MASK` keeps the frame bits. `bk_tile_id(frame, flip_x, flip_y, diag, &id)` and
+`bk_tile_frame(id, &frame)` convert, returning 1, or 0 for a frame too big for an id or an empty cell.
+
+- **Settings.** `bk_tilelayer_size`, `_tile_size`/`_set_tile_size`, `_offset`/`_set_offset`, `_opacity`/`_set_opacity`
+  (0 to 255, multiplied into every tile) and `_visible`/`_set_visible` (1/0; a hidden layer draws nothing).
+- **Cells.** `bk_tilelayer_get(layer, x, y, &id)` returns 1, or 0 outside the layer. `_set` outside the layer is
+  `BK_ERR_INVALID`. `_fill_rect(x, y, w, h, id)` ignores the part outside, and `_clear` empties every cell.
+  `_tiles(ids, cap, &count)` copies the whole grid row by row (cell (x, y) at `y * width + x`), the usual list pattern.
+  `_set_tiles(ids, len)` replaces it, and needs exactly `width * height` ids.
+- **Geometry.** `_cell_rect(x, y, &aabb)` (1/0), `_world_bounds`, and `_cell_at(point, &x, &y)` (1/0; a point on an
+  edge belongs to the cell right of or below it). `_cells_in(rect, &x0, &y0, &x1, &y1)` gives the block of cells
+  touching a world rectangle, half-open; it may hold one extra cell on each side.
+- **Text.** `_to_text(buf, cap, &len)` writes the layer in the tile layer text format (UTF-8, not zero-terminated;
+  ask with a null buffer and `cap` 0 for the length first). `bk_tilelayer_from_text(text, len, &line, &layer)` reads
+  it back. Wrong text is `BK_ERR_INVALID`, with the line (from 1) in `*line` and the problem in
+  `bk_last_error_message`. `bk_tilelayer_load(path, len, &line, &layer)` and `bk_tilelayer_save(layer, path, len)`
+  use files, with `BK_ERR_IO` when a file cannot be read or written. The format is a `brightkiln tiles 1` line,
+  `size W H`, `tile TW TH`, optional `offset X Y`, `opacity A` and `visible 0|1` lines, `rows`, then H lines of W
+  cells. Each cell is `.` or an id followed by any of the letters `x`, `y`, `d` in that order; `#` starts a comment.
+- **Drawing.** A tile set is not a handle. `bk_surface_draw_tiles(dst, layer, image, &sheet, camera)` borrows a
+  `BkSurface` image and a `BkSpriteSheet` filled by `bk_sprite_sheet_init`. `bk_gpu_canvas_draw_tiles(canvas, layer,
+  gpu_image, &sheet, camera)` does the same on a canvas, with the same pixels (exact for opaque tiles, within 2 per
+  channel where they blend) and each layer in one batch. Only cells the camera can see are drawn, inside its viewport
+  and the target's clip. Each frame is stretched to fill its cell's screen rectangle, and neighbours share edges, so
+  there are no seams at any zoom.
+
+`bk_tilelayer_live_handles` counts the layers not yet freed.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define RED 0xff0000ffu
+#define BLUE 0x0000ffffu
+
+int main(void) {
+  const char *text =
+      "brightkiln tiles 1\n"
+      "size 4 2\n"
+      "tile 8 8\n"
+      "rows\n"
+      ". 1 2 2x     # an empty cell, red, blue, blue mirrored\n"
+      "1 1 1 2d\n";
+  BkTileLayer *layer = NULL;
+  uint32_t line = 0;
+  if (bk_tilelayer_from_text(text, strlen(text), &line, &layer) != BK_OK) return 1;
+
+  uint32_t id = 0, frame = 0, turned = 0;
+  bk_tilelayer_get(layer, 3, 0, &id);
+  int ok = id == (2u | BK_TILE_FLIP_X) && bk_tile_frame(id, &frame) == 1 && frame == 1;
+  bk_tile_id(1, 0, 0, 1, &turned);
+  bk_tilelayer_get(layer, 3, 1, &id);
+  ok = ok && id == turned;
+
+  BkSurface *image = bk_surface_new(16, 8), *screen = bk_surface_new(64, 32);   /* frame 0 red, frame 1 blue */
+  if (!image || !screen) return 2;
+  bk_draw_rect(image, 0, 0, 8, 8, RED);
+  bk_draw_rect(image, 8, 0, 8, 8, BLUE);
+  BkSpriteSheet sheet;
+  bk_sprite_sheet_init(&sheet, 16, 8, 8, 8, 0, 0);
+
+  BkCamera *cam = NULL;                                      /* the whole 32 x 16 layer, zoomed in 2x */
+  bk_camera_new((BkRect){0, 0, 64, 32}, &cam);
+  bk_camera_set_zoom(cam, 2.0f);
+  bk_camera_set_center(cam, (BkVec2){16.0f, 8.0f});
+  if (bk_surface_draw_tiles(screen, layer, image, &sheet, cam) != BK_OK) return 3;
+  uint32_t empty = 1, red = 0, blue = 0;
+  bk_surface_get_pixel(screen, 4, 4, &empty);                /* cell (0, 0) */
+  bk_surface_get_pixel(screen, 20, 4, &red);                 /* cell (1, 0) */
+  bk_surface_get_pixel(screen, 60, 28, &blue);               /* cell (3, 1) */
+  printf("%08x %08x %08x\n", empty, red, blue);              /* 00000000 ff0000ff 0000ffff */
+  ok = ok && empty == 0 && red == RED && blue == BLUE;
+
+  BkVec2 hit = {20.0f, 12.0f};                               /* which cell is this world point in? */
+  uint32_t cx = 0, cy = 0;
+  ok = ok && bk_tilelayer_cell_at(layer, hit, &cx, &cy) == 1 && cx == 2 && cy == 1;
+
+  size_t len = 0;                                            /* save to text and read it back */
+  bk_tilelayer_to_text(layer, NULL, 0, &len);
+  char *buf = malloc(len);
+  bk_tilelayer_to_text(layer, (uint8_t *)buf, len, &len);
+  BkTileLayer *copy = NULL;
+  ok = ok && bk_tilelayer_from_text(buf, len, NULL, &copy) == BK_OK;
+  uint32_t a[8], b[8];
+  size_t na = 0, nb = 0;
+  bk_tilelayer_tiles(layer, a, 8, &na);
+  bk_tilelayer_tiles(copy, b, 8, &nb);
+  ok = ok && na == 8 && nb == 8 && memcmp(a, b, sizeof a) == 0;
+  free(buf);
+
+  const char *bad = "brightkiln tiles 1\nsize 2 1\ntile 8 8\nrows\n1 2q\n";
+  BkTileLayer *none = NULL;
+  ok = ok && bk_tilelayer_from_text(bad, strlen(bad), &line, &none) == BK_ERR_INVALID && line == 5;
+  char msg[128] = {0};
+  bk_last_error_message((uint8_t *)msg, sizeof msg - 1);
+  printf("line %u: %s\n", line, msg);
+
+  bk_tilelayer_free(copy);
+  bk_tilelayer_free(layer);
+  bk_camera_free(cam);
+  bk_surface_free(image);
+  bk_surface_free(screen);
+  return ok && bk_tilelayer_live_handles() == 0 ? 0 : 4;
+}
+```
+
+`tests/c/tiles_smoke.c` goes through every tile call, the GPU one included, and misuse.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -652,6 +874,10 @@ These are compiled and run by the test suite on every change:
   queries, pairs, contacts and move-and-slide, lists longer than their arrays, and misuse.
 - `tests/c/physics_smoke.c`: the physics world: every body kind and accessor, settings, stepping, contacts and events,
   sensors, layers, queries and move-and-slide on bodies, and misuse.
+- `tests/c/camera_smoke.c`: the camera: viewport, centre, zoom and zoom about a point, bounds and pixel snap,
+  conversions, placing sprites, following with a dead zone and speed, shake, and misuse.
+- `tests/c/tiles_smoke.c`: tile layers: ids and frames, settings, cells, geometry, the text format with its errors,
+  save and load, drawing through a camera on a surface and (with `-DBK_GPU`) a GPU canvas, and misuse.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.

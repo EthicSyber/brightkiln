@@ -8,7 +8,7 @@ language, with a Python API on top. It provides a software-rendered `Surface`, 2
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
-test suite built to keep all of that honest. Collision and physics, cameras and tilemaps, particles, UI widgets, an ECS, 3D and an editor are planned: see the
+test suite built to keep all of that honest. 2D collision and physics, a 2D camera and tile maps are in; particles, UI widgets, an ECS, 3D and an editor are planned: see the
 [roadmap](ROADMAP.md). Sound output is written for macOS, Linux and Windows.
 
 ```
@@ -18,6 +18,7 @@ python3 python/bounce.py                   # interactive demo (arrows, click, Es
 python3 python/sprite_demo.py              # an animated sprite sheet: walking, flipping, spinning, fading
 python3 python/actions_demo.py             # a game read through input actions, with a controls screen
 python3 python/collide_demo.py             # collision: a platformer and a top-down room, with a debug view
+python3 python/tilemap_demo.py             # a scrolling tile-map platformer through a following, zooming camera
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
@@ -164,6 +165,30 @@ Shortcuts are chords (`key ctrl+s`, which a plain `key s` does not also fire on)
 player's set can be limited to their own pad (`controls.pad = pad_id`). Try
 `python3 python/actions_demo.py`, a game with a controls screen. See the [tutorial](docs/tutorial.md#12-input-actions),
 the [Python reference](docs/reference.md#actions) and the [C API](docs/c-api.md#input-actions).
+
+## Camera and tile maps
+
+A `Camera` decides which part of the world shows in which part of the screen: it scrolls, zooms (about the mouse if
+you like), stays inside the level, follows the player with a dead zone and a follow speed, and shakes. A `TileLayer`
+is a grid of tile ids, mirrored and turned by flag bits, saved as text and drawn through a camera on either renderer
+with no seams.
+
+```python no-run
+import brightkiln as bk
+from brightkiln import camera, tiles
+
+level = tiles.TileLayer.load("level.txt")
+tileset = tiles.TileSet(bk.image.load("tiles.png"), (16, 16))
+cam = camera.Camera((0, 0, 640, 360))
+cam.bounds = level.world_bounds
+cam.dead_zone = (96, 64)
+# each step: cam.follow(player_pos), cam.update(dt); each frame:
+screen.draw_tiles(level, tileset, cam)
+```
+
+The same from Rust (`Camera2D`, `brightkiln::tiles`) and C (`bk_camera_*`, `bk_tilelayer_*`). Try
+`python3 python/tilemap_demo.py`. See the [tutorial](docs/tutorial.md#14-camera-and-tilemaps), the
+[Python reference](docs/reference.md#camera) and the [C API](docs/c-api.md#camera).
 
 ## Documentation
 

@@ -1330,7 +1330,279 @@ coins (sensors) and bullets whose cast mask leaves out the coins and the player.
 the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and the
 player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
 
-## 14. When something goes wrong
+## 14. Camera and tilemaps
+
+So far the screen has been the world: a point at (100, 50) was drawn at pixel (100, 50). A level bigger than the
+window needs a camera to decide which part of the world shows, and a grid of tiles to build the level from.
+
+### The camera
+
+A `camera.Camera` draws into a screen rectangle, its `viewport`. It shows world point `center` at the viewport's
+middle, `zoom` screen pixels per world unit. `world_to_screen` and `screen_to_world` convert, and `visible_world` is the
+part of the world on screen now. A new camera shows world point (width / 2, height / 2) at the middle, so the world
+and the viewport agree until it moves.
+
+```python
+from brightkiln import camera
+
+cam = camera.Camera((0, 40, 320, 180))           # a 320 x 180 view, 40 pixels down the screen
+cam.center = (1000, 300)                          # look at this world point
+assert cam.world_to_screen((1000, 300)) == (160.0, 130.0)   # the viewport's middle
+cam.zoom = 2                                      # twice as big: the view shows half as much
+assert cam.visible_world.w == 160 and cam.visible_world.h == 90
+cam.scroll((10, 0))                               # ten world units to the right
+assert cam.screen_to_world((160, 130)) == (1010.0, 300.0)
+cam.close()
+```
+
+Set the target's clip to `cam.viewport` before drawing through the camera, so nothing spills outside it.
+
+### Bounds and pixel snapping
+
+`bounds` keeps the view inside a world rectangle, usually the level's. On an axis where the level is smaller than the
+view, the view is centred on it instead. `pixel_snap` (on by default) rounds the drawing `origin`, the screen point
+that world (0, 0) lands on, to whole pixels, so scrolling pixel art moves by whole pixels and does not shimmer.
+Snapping never shows anything outside the bounds.
+
+```python
+from brightkiln import camera
+
+with camera.Camera((0, 0, 320, 180)) as cam:
+    cam.bounds = (0, 0, 2000, 120)                # a long, low level
+    cam.center = (-500, 0)                        # asks for too far left and up
+    assert cam.center == (160.0, 60.0)            # left edge on the level; centred up and down (it is shorter)
+    cam.center = (400.3, 60)
+    assert cam.origin == (-240.0, 30.0)           # snapped: 160 - 400.3 is -240.3, rounded
+    cam.pixel_snap = False
+    assert abs(cam.origin[0] + 240.3) < 1e-3
+```
+
+### Following
+
+`follow(point)` tells the camera where the player is, and `update(dt)` moves it. Call both every step. With a
+`dead_zone`, the player can move around the middle of the view without the camera moving at all; the camera moves only
+when the player pushes past the zone's edge. With a `follow_speed`, it catches up smoothly instead of at once: each
+update moves it `follow_speed * dt` of the way, never past the target. A dead zone a little narrower than the jump
+height keeps the view still while the player hops on the spot.
+
+```python
+from brightkiln import camera
+
+with camera.Camera((0, 0, 320, 180)) as cam:
+    cam.center = (0, 0)
+    cam.dead_zone = (64, 32)                      # 32 either side, 16 above and below
+    cam.follow_speed = 10
+    player = [0.0, 0.0]
+    for _ in range(60):                           # run right at 2 units a step for a second
+        player[0] += 2
+        cam.follow(player)
+        cam.update(1 / 60)
+    lag = player[0] - cam.center[0]
+    assert 32 < lag < 45                          # past the dead zone's edge, catching up
+    for _ in range(120):                          # stand still: it settles on the edge
+        cam.follow(player)
+        cam.update(1 / 60)
+    assert abs(player[0] - cam.center[0] - 32) < 0.01
+```
+
+### Zoom
+
+`zoom_about(screen_point, zoom)` changes the zoom while keeping the world point under `screen_point` where it is:
+pass the mouse position for wheel zoom, the way maps do. Plain `zoom` keeps the centre instead. Zooms are held
+between 1/1024 and 1024. With bounds, the view can't zoom out past the level, so the bounds win over the point when
+they disagree.
+
+```python
+from brightkiln import camera
+
+with camera.Camera((0, 0, 400, 300)) as cam:
+    mouse = (50, 40)
+    under = cam.screen_to_world(mouse)
+    cam.zoom_about(mouse, 3)
+    assert cam.screen_to_world(mouse) == under and cam.zoom == 3
+```
+
+### Shake
+
+`shake(amplitude, duration, frequency=20)` wobbles the view by up to `amplitude` pixels for `duration` seconds. It
+fades with the square of the time left, so it starts with a jolt and dies away. It comes from seeded noise, not the
+clock: set `shake_seed`, and the same calls give the same shake every run, which keeps replays and tests honest. A
+weaker shake than the one running is ignored, so a small bump can't cut short a big one. `shake_offset` is the wobble
+now; `origin` and everything drawn through the camera include it.
+
+```python
+from brightkiln import camera
+
+def shaken(seed):
+    with camera.Camera((0, 0, 320, 180)) as cam:
+        cam.shake_seed = seed
+        cam.shake(8, 0.4)                         # a hard landing
+        cam.update(0.1)
+        return cam.shake_offset, cam.is_shaking
+
+offset, shaking = shaken(42)
+assert shaking and max(abs(offset[0]), abs(offset[1])) <= 8
+assert shaken(42) == (offset, shaking)            # the same seed, the same shake
+```
+
+### Sprites through the camera
+
+`place(image, pos, **blit keywords)` works out how to draw an image at a world point: it returns `(dest, options)` for
+`target.blit(image, dest, **options)`, with the pivot on `pos` and the zoom multiplied into the scale. It returns None
+when no part of the image can show, so off-screen sprites cost nothing.
+
+```python
+import brightkiln as bk
+from brightkiln import camera
+
+coin = bk.Surface((12, 12))
+bk.draw.circle(coin, (255, 210, 60), (6, 6), 6)
+screen = bk.Surface((320, 180))
+with camera.Camera((0, 0, 320, 180)) as cam:
+    cam.zoom = 2
+    screen.set_clip(cam.viewport)
+    drawn = 0
+    for pos in [(150, 80), (170, 95), (5000, 80)]:
+        placed = cam.place(coin, pos, pivot="center")
+        if placed:
+            dest, options = placed
+            screen.blit(coin, dest, **options)
+            drawn += 1
+    assert drawn == 2                             # the far coin was skipped
+```
+
+### Tiles and tile ids
+
+A `tiles.TileLayer` is a grid of tile ids: `TileLayer(width, height, tile_size)` makes an empty one, and
+`get`/`set`/`fill_rect`/`clear` change the cells. Id 0 is an empty cell, and id n shows frame n - 1 of the tile set.
+Three high bits turn the tile without needing more frames: `FLIP_X` mirrors it left to right, `FLIP_Y` top to bottom,
+and `DIAG` mirrors it across its main diagonal (before the flips). `tile_id(frame, flip_x=, flip_y=, diag=)` builds
+an id and `tile_frame(id)` reads the frame back. The quarter turns combine `DIAG` with a flip:
+
+| Tile | Flags |
+|---|---|
+| a quarter turn clockwise | `DIAG \| FLIP_X` |
+| a half turn | `FLIP_X \| FLIP_Y` |
+| a quarter turn anticlockwise | `DIAG \| FLIP_Y` |
+
+So one grass tile with grass on top makes floors (as it is), ceilings (`FLIP_Y`) and walls facing either way (the
+quarter turns).
+
+```python
+from brightkiln import tiles
+
+grass = tiles.tile_id(0)                          # frame 0 is id 1
+ceiling = tiles.tile_id(0, flip_y=True)
+wall_facing_right = tiles.tile_id(0, flip_x=True, diag=True)
+assert ceiling == grass | tiles.FLIP_Y and tiles.tile_frame(wall_facing_right) == 0
+
+with tiles.TileLayer(10, 4, (16, 16)) as layer:   # 10 x 4 cells of 16 x 16 world units
+    layer.fill_rect(0, 3, 10, 1, grass)           # a floor
+    layer.set(4, 0, ceiling)
+    assert layer.get(4, 0) == ceiling and layer.get(0, 0) == 0 and layer.get(10, 0) is None
+    assert layer.world_bounds.w == 160            # a good camera.bounds
+    assert layer.cell_at((70, 50)) == (4, 3)      # which cell is under this world point
+```
+
+### Tile text
+
+A layer saves to a small text format and loads back from it, so levels can be written by hand or by an editor of
+your own. The first line is `brightkiln tiles 1`, then `size W H` and `tile TW TH`, then optional `offset X Y`,
+`opacity A` and `visible 0|1` lines, then `rows` and one line per row. A cell is `.` (empty) or an id followed by the
+flag letters `x`, `y` and `d`, in that order, and `#` starts a comment. `to_text`/`from_text` and `save`/`load` use it.
+Mistakes raise `tiles.TileParseError`, a `ValueError` whose `line` says where.
+
+```python
+from brightkiln import tiles
+
+layer = tiles.TileLayer.from_text("""brightkiln tiles 1
+size 5 3
+tile 32 32
+rows
+.  .   .  .   .
+1  1   .  .   1xd    # grass; grass on a wall facing right (a quarter turn)
+2  2   1  1   2      # 2 is dirt
+""")
+assert layer.get(4, 1) == 1 | tiles.FLIP_X | tiles.DIAG
+assert tiles.TileLayer.from_text(layer.to_text()).tiles() == layer.tiles()
+try:
+    tiles.TileLayer.from_text("brightkiln tiles 1\nsize 2 1\ntile 8 8\nrows\n1 2q\n")
+except tiles.TileParseError as e:
+    assert e.line == 5
+```
+
+### Drawing tiles
+
+A `tiles.TileSet` pairs an image with the `SpriteSheet` that cuts it into frames; give it a frame size for a plain
+grid. `target.draw_tiles(layer, tileset, cam)` draws the cells the camera can see, and nothing else, inside the
+viewport and the target's clip. Each frame is stretched to fill its cell, and neighbouring cells share their edges
+exactly, so there are no seams at any zoom. A layer's `opacity` fades every tile, and `visible = False` skips it.
+Draw several layers in order for a background, the level and things in front.
+
+On the GPU, make the tile set from a `gpu.Image` of the canvas's context; it draws the same pixels, each layer in
+one batch.
+
+```python
+import brightkiln as bk
+from brightkiln import camera, tiles
+
+sheet = bk.Surface((32, 16))                      # two 16 x 16 frames: grass and dirt
+bk.draw.rect(sheet, (130, 84, 50), (0, 0, 32, 16))
+bk.draw.rect(sheet, (70, 170, 70), (0, 0, 16, 5))
+tileset = tiles.TileSet(sheet, (16, 16))
+
+level = tiles.TileLayer(40, 12, (16, 16))
+level.fill_rect(0, 10, 40, 1, tiles.tile_id(0))
+level.fill_rect(0, 11, 40, 1, tiles.tile_id(1))
+fog = tiles.TileLayer(40, 12, (16, 16))
+fog.fill_rect(10, 8, 5, 2, tiles.tile_id(1))
+fog.opacity = 100                                 # a faded layer in front
+
+screen = bk.Surface((320, 180))
+with camera.Camera((0, 0, 320, 180)) as cam:
+    cam.bounds = level.world_bounds
+    cam.follow((300, 160))
+    cam.update(1 / 60)
+    screen.set_clip(cam.viewport)
+    screen.fill((110, 170, 230))
+    screen.draw_tiles(level, tileset, cam)
+    screen.draw_tiles(fog, tileset, cam)
+    x, y = cam.world_to_screen((300, 162))        # in the grass at the top of a floor cell
+    assert screen.get_at((int(x), int(y)))[:3] == (70, 170, 70)
+```
+
+```python gpu
+import brightkiln as bk
+from brightkiln import camera, gpu, tiles
+
+sheet = bk.Surface((16, 16))
+sheet.fill((70, 170, 70))
+layer = tiles.TileLayer(8, 8, (16, 16))
+layer.fill_rect(0, 0, 8, 8, 1)
+canvas = gpu.Canvas((64, 64))
+tileset = tiles.TileSet(canvas.context.image(sheet), (16, 16))   # the image lives on the canvas's GPU context
+with camera.Camera((0, 0, 64, 64)) as cam:
+    canvas.draw_tiles(layer, tileset, cam)
+    assert canvas.get_at((10, 10))[:3] == (70, 170, 70)
+```
+
+### Pitfalls
+
+- World and screen both have y down. The camera has no rotation in this version.
+- Set the clip to `cam.viewport` before drawing sprites or shapes through the camera. `draw_tiles` keeps inside the
+  viewport by itself, but a `blit` does not.
+- Call `follow` and `update` once per fixed step, not once per frame, so a fast or slow machine follows the same way.
+- `bounds` win: with bounds set, `center` and `zoom_about` may not land exactly where you asked.
+- A tile set made from a Surface draws on surfaces, and one made from a `gpu.Image` draws on canvases of that image's
+  context. Mixing them raises an error.
+- Id 0 is empty, so frame 0 is id 1: use `tile_id` rather than writing frame numbers into cells.
+- `cells_in` may return one more cell on each side than you expect; treat it as "these might touch", not "these do".
+
+`python3 python/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
+and turned tiles, a faded background layer and a cover over a secret room that fades and hides. The camera follows
+with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard landings.
+
+## 15. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -1344,6 +1616,9 @@ player is a kinematic body moved with move-and-slide that pushes the crates it w
 | `ValueError: surface is closed` | You kept using the surface of a window after closing it (or after opening a new window). |
 | The window freezes on macOS while held | Use the callback loop, `run()` (section 7). |
 | Nothing is drawn | You forgot `bk.display.flip()` in a polling loop, or you are drawing on a different surface than the window's. |
+| `TypeError: drawing on a gpu.Canvas needs a tile set made from a gpu.Image` | Make a second `TileSet` from `canvas.context.image(sheet)` for the GPU (section 14). |
+| `TileParseError: ... line N` | The tile text is wrong at line N: check the `size`, the number of cells in each row, and that flag letters come in the order `x`, `y`, `d`. |
+| Sprites drawn through the camera spill outside it | Set the clip to `cam.viewport` first (section 14). |
 
 ## Where next
 
@@ -1352,4 +1627,5 @@ player is a kinematic body moved with move-and-slide that pushes the crates it w
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
   `--log-stalls` options); `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window), and
   `python/actions_demo.py` is a game with a controls screen; `python/collide_demo.py` is a platformer and a top-down
-  room with a debug view of the collisions.
+  room with a debug view of the collisions; `python/tilemap_demo.py` is a scrolling platformer built from tile layers
+  and drawn through a camera.

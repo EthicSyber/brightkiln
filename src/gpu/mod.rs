@@ -610,6 +610,26 @@ impl Canvas {
     /// canvas's clip: the same pixels as [`Surface::draw_tiles`] (see [`crate::tiles`]). Each tile is one quad,
     /// and a whole layer is one batch.
     ///
+    /// ```
+    /// use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
+    /// use brightkiln::tiles::{TileLayer, TileSet};
+    /// use brightkiln::{Camera2D, Color, Rect, SpriteSheet, Surface};
+    ///
+    /// let Ok(ctx) = GpuContext::new_headless() else { return }; // no GPU here
+    /// let mut tile = Surface::new(8, 8);
+    /// tile.fill(Color::new(0, 200, 0, 255));
+    /// let tiles = TileSet::new(GpuImage::from_surface(&ctx, &tile).unwrap(), SpriteSheet::grid(8, 8, 8, 8).unwrap());
+    /// let mut layer = TileLayer::new(4, 4, 8.0, 8.0).unwrap();
+    /// layer.fill_rect(0, 0, 4, 2, 1); // the top half
+    /// let cam = Camera2D::new(Rect { x: 0, y: 0, w: 32, h: 32 }).unwrap();
+    /// let mut canvas = Canvas::new(&ctx, 32, 32).unwrap();
+    /// canvas.clear(Color::new(0, 0, 0, 0));
+    /// canvas.draw_tiles(&layer, &tiles, &cam);
+    /// let pixels = canvas.read_pixels().unwrap();
+    /// assert_eq!(pixels.get(4, 4), Some(Color::new(0, 200, 0, 255)));
+    /// assert_eq!(pixels.get(4, 28), Some(Color::new(0, 0, 0, 0)));
+    /// ```
+    ///
     /// # Panics
     /// If the tile set's image was created on a different [`GpuContext`] than this canvas.
     pub fn draw_tiles(&mut self, layer: &TileLayer, tiles: &TileSet<GpuImage>, camera: &Camera2D) {
