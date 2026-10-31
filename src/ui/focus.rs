@@ -1,0 +1,334 @@
+//! Focus, keys and navigation: Tab order, directional moves, the keyboard and the actions layer.
+
+use super::{Ui, UiError, UiEvent, UiEventKind, WidgetId, WidgetKind, ROOT};
+use crate::actions::{ActionId, Actions, Mods};
+use crate::keys::{
+    BK_K_DOWN, BK_K_ESCAPE, BK_K_KP_ENTER, BK_K_LEFT, BK_K_RETURN, BK_K_RIGHT, BK_K_SPACE, BK_K_TAB, BK_K_UP,
+};
+
+/// The app's own actions [`Ui::handle_actions`] navigates with: bind them to pad buttons, sticks, keys or anything
+/// else the actions layer reads. Each is read as pressed this frame ([`Actions::pressed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiNav {
+    pub up: ActionId,
+    pub down: ActionId,
+    pub left: ActionId,
+    pub right: ActionId,
+    /// Clicks the focused button, toggles a checkbox or submits a text input.
+    pub accept: ActionId,
+    /// Queues [`UiEventKind::Back`].
+    pub back: ActionId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Ui {
+    /// Whether a widget can take focus: a shown, enabled button, checkbox, slider, text input or viewport.
+    pub(super) fn focusable(&self, id: WidgetId) -> bool {
+        self.node(id).is_ok_and(|n| {
+            n.shown
+                && n.enabled
+                && matches!(
+                    n.content.kind(),
+                    WidgetKind::Button
+                        | WidgetKind::Checkbox
+                        | WidgetKind::Slider
+                        | WidgetKind::TextInput
+                        | WidgetKind::Viewport
+                )
+        })
+    }
+
+    /// Give `id` the keyboard and gamepad focus. Only shown, enabled buttons, checkboxes, sliders, text inputs and
+    /// viewports take it ([`UiError::WrongKind`] otherwise, or [`UiError::InvalidValue`] for a hidden or disabled one).
+    ///
+    /// ```
+    /// use brightkiln::actions::Mods;
+    /// use brightkiln::keys::{BK_K_DOWN, BK_K_RETURN, BK_K_TAB};
+    /// use brightkiln::ui::Ui;
+    /// let mut ui = Ui::new(300, 200);
+    /// let menu = ui.add_column(ui.root()).unwrap();
+    /// let play = ui.add_button(menu, "Play").unwrap();
+    /// let sound = ui.add_checkbox(menu, "Sound", true).unwrap();
+    /// let quit = ui.add_button(menu, "Quit").unwrap();
+    /// ui.focus(play).unwrap();
+    /// assert!(ui.key(BK_K_DOWN, true, Mods::NONE)); // consumed: the game should skip it
+    /// assert_eq!(ui.focused(), Some(sound));
+    /// ui.key(BK_K_TAB, true, Mods::NONE);
+    /// ui.key(BK_K_RETURN, true, Mods::NONE);
+    /// assert!(ui.clicked(quit));
+    /// ui.key(BK_K_TAB, true, Mods::SHIFT);
+    /// assert_eq!(ui.focused(), Some(sound));
+    /// ```
+    pub fn focus(&mut self, id: WidgetId) -> Result<(), UiError> {
+        self.layout();
+        let n = self.node(id)?;
+        if !matches!(
+            n.content.kind(),
+            WidgetKind::Button
+                | WidgetKind::Checkbox
+                | WidgetKind::Slider
+                | WidgetKind::TextInput
+                | WidgetKind::Viewport
+        ) {
+            return Err(UiError::WrongKind);
+        }
+        if !self.focusable(id) {
+            return Err(UiError::InvalidValue("hidden and disabled widgets cannot take focus"));
+        }
+        self.set_focus(Some(id));
+        Ok(())
+    }
+
+    /// The widget with focus, if any.
+    pub fn focused(&self) -> Option<WidgetId> {
+        self.focus
+    }
+
+    /// Take the focus away (nothing has it).
+    pub fn clear_focus(&mut self) {
+        self.set_focus(None);
+    }
+
+    fn set_focus(&mut self, f: Option<WidgetId>) {
+        if self.focus != f {
+            self.focus = f;
+            self.draw_dirty = true;
+        }
+    }
+
+    /// Whether keys move the focus and press widgets (on by default). Turn it off when the app's [`UiNav`] actions
+    /// are bound to the same keys it passes to [`Ui::key`], so each press moves once; text inputs still take their
+    /// editing keys (and Escape still queues `Back`).
+    pub fn set_key_nav(&mut self, on: bool) {
+        self.key_nav = on;
+    }
+
+    /// Whether keys move the focus.
+    pub fn key_nav(&self) -> bool {
+        self.key_nav
+    }
+
+    /// The focusable widgets, in tree order.
+    fn focus_order(&self) -> Vec<WidgetId> {
+        self.order.iter().copied().filter(|&id| self.focusable(id)).collect()
+    }
+
+    /// Move the focus to the next (or previous) focusable widget in tree order, wrapping around; from nothing, to
+    /// the first (or last). Whether there is one.
+    fn focus_step(&mut self, back: bool) -> bool {
+        let list = self.focus_order();
+        let len = list.len();
+        if len == 0 {
+            return false;
+        }
+        let next = match (self.focus.and_then(|f| list.iter().position(|&x| x == f)), back) {
+            (None, false) => 0,
+            (None, true) => len - 1,
+            (Some(i), false) => (i + 1) % len,
+            (Some(i), true) => (i + len - 1) % len,
+        };
+        self.set_focus(Some(list[next]));
+        true
+    }
+
+    /// Move the focus to the nearest focusable widget in a direction, by rectangle centres: only widgets whose centre
+    /// lies that way count, sideways distance counts double, and ties go to the lower id. Whether it moved.
+    fn focus_dir(&mut self, dir: Dir) -> bool {
+        let Some(from) = self.focus.and_then(|f| self.rect(f)) else { return false };
+        // Doubled centres, so they are whole numbers.
+        let centre = |r: crate::Rect| (2 * r.x as i128 + r.w as i128, 2 * r.y as i128 + r.h as i128);
+        let (fx, fy) = centre(from);
+        let best = self
+            .focus_order()
+            .into_iter()
+            .filter(|&id| Some(id) != self.focus)
+            .filter_map(|id| {
+                let (x, y) = centre(self.rect(id)?);
+                let (ahead, side) = match dir {
+                    Dir::Right => (x - fx, y - fy),
+                    Dir::Left => (fx - x, y - fy),
+                    Dir::Down => (y - fy, x - fx),
+                    Dir::Up => (fy - y, x - fx),
+                };
+                (ahead > 0).then_some((ahead * ahead + 4 * side * side, id))
+            })
+            .min();
+        match best {
+            Some((_, id)) => {
+                self.set_focus(Some(id));
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn focused_kind(&self) -> Option<WidgetKind> {
+        self.focus.and_then(|f| self.kind(f))
+    }
+
+    fn back(&mut self) {
+        let widget = self.focus.unwrap_or(ROOT);
+        self.push_event(UiEvent { widget, kind: UiEventKind::Back });
+    }
+
+    /// A key went down or up (`BK_K_*` codes from [`crate::keys`]; `mods` are the modifiers held). Returns whether the
+    /// UI consumed it, so the game should skip it; a release is consumed when its press was.
+    ///
+    /// Tab and Shift+Tab move the focus through the focusable widgets in tree order (wrapping). When a widget other
+    /// than a viewport has focus: the arrow keys move it to the nearest focusable widget that way (Left and Right step
+    /// a slider instead), Enter or Space clicks a button or toggles a checkbox, and Escape queues
+    /// [`UiEventKind::Back`]. A focused text input takes every key: its editing keys, Enter (`Submitted`), Up, Down,
+    /// Tab and Escape as above, and the rest so that typing does not reach the game. With nothing focused, or a
+    /// viewport, only Tab is used.
+    pub fn key(&mut self, code: i32, down: bool, mods: Mods) -> bool {
+        if !down {
+            let held = self.keys_held.iter().position(|&k| k == code);
+            return held.map(|i| self.keys_held.swap_remove(i)).is_some();
+        }
+        self.layout();
+        let used = self.key_down(code, mods);
+        if used && !self.keys_held.contains(&code) {
+            self.keys_held.push(code);
+        }
+        used
+    }
+
+    fn key_down(&mut self, code: i32, mods: Mods) -> bool {
+        let kind = self.focused_kind();
+        let nav = self.key_nav;
+        if kind == Some(WidgetKind::TextInput) {
+            let f = self.focus.expect("focused");
+            match code {
+                BK_K_RETURN | BK_K_KP_ENTER => self.activate(f),
+                BK_K_ESCAPE => self.back(),
+                BK_K_TAB if nav => {
+                    self.focus_step(mods.contains(Mods::SHIFT));
+                }
+                BK_K_UP if nav => {
+                    self.focus_dir(Dir::Up);
+                }
+                BK_K_DOWN if nav => {
+                    self.focus_dir(Dir::Down);
+                }
+                _ => {
+                    self.edit_key(f, code);
+                }
+            }
+            return true;
+        }
+        if code == BK_K_ESCAPE && kind.is_some_and(|k| k != WidgetKind::Viewport) {
+            self.back();
+            return true;
+        }
+        if !nav {
+            return false;
+        }
+        if code == BK_K_TAB {
+            return self.focus_step(mods.contains(Mods::SHIFT));
+        }
+        let Some(f) = self.focus.filter(|_| kind != Some(WidgetKind::Viewport)) else { return false };
+        let slider = kind == Some(WidgetKind::Slider);
+        match code {
+            BK_K_UP => self.focus_dir(Dir::Up),
+            BK_K_DOWN => self.focus_dir(Dir::Down),
+            BK_K_LEFT if slider => {
+                self.nudge_slider(f, -1.0);
+                true
+            }
+            BK_K_RIGHT if slider => {
+                self.nudge_slider(f, 1.0);
+                true
+            }
+            BK_K_LEFT => self.focus_dir(Dir::Left),
+            BK_K_RIGHT => self.focus_dir(Dir::Right),
+            BK_K_RETURN | BK_K_KP_ENTER | BK_K_SPACE => {
+                self.activate(f);
+                true
+            }
+            _ => return false,
+        };
+        true
+    }
+
+    /// Navigate with the app's own actions (call after [`Actions::update`], each frame): up, down, left and right move
+    /// the focus to the nearest focusable widget that way (from nothing, to the first one in tree order; left and
+    /// right step a focused slider), accept clicks a button, toggles a checkbox or submits a text input, and back
+    /// queues [`UiEventKind::Back`]. Returns whether any of them was pressed this frame.
+    ///
+    /// ```
+    /// use brightkiln::actions::{Actions, Binding, RawInput};
+    /// use brightkiln::keys::{BK_K_DOWN, BK_K_ESCAPE, BK_K_LEFT, BK_K_RETURN, BK_K_RIGHT, BK_K_UP};
+    /// use brightkiln::ui::{Ui, UiNav};
+    ///
+    /// let mut actions = Actions::new();
+    /// let mut action = |name: &str, key: i32| {
+    ///     let id = actions.add_button(name).unwrap();
+    ///     actions.bind(id, Binding::Key(key)).unwrap(); // a pad button would do the same
+    ///     id
+    /// };
+    /// let nav = UiNav {
+    ///     up: action("ui_up", BK_K_UP),
+    ///     down: action("ui_down", BK_K_DOWN),
+    ///     left: action("ui_left", BK_K_LEFT),
+    ///     right: action("ui_right", BK_K_RIGHT),
+    ///     accept: action("ui_accept", BK_K_RETURN),
+    ///     back: action("ui_back", BK_K_ESCAPE),
+    /// };
+    /// let mut ui = Ui::new(300, 200);
+    /// let menu = ui.add_column(ui.root()).unwrap();
+    /// let play = ui.add_button(menu, "Play").unwrap();
+    ///
+    /// actions.handle(RawInput::Key { key: BK_K_DOWN, down: true });
+    /// actions.update();
+    /// assert!(ui.handle_actions(&actions, &nav));
+    /// assert_eq!(ui.focused(), Some(play)); // from nothing to the first widget
+    /// actions.handle(RawInput::Key { key: BK_K_DOWN, down: false });
+    /// actions.handle(RawInput::Key { key: BK_K_RETURN, down: true });
+    /// actions.update();
+    /// ui.handle_actions(&actions, &nav);
+    /// assert!(ui.clicked(play));
+    /// ```
+    pub fn handle_actions(&mut self, actions: &Actions, nav: &UiNav) -> bool {
+        self.layout();
+        let mut used = false;
+        for (id, dir) in [(nav.up, Dir::Up), (nav.down, Dir::Down), (nav.left, Dir::Left), (nav.right, Dir::Right)] {
+            if actions.pressed(id) {
+                used = true;
+                self.nav_dir(dir);
+            }
+        }
+        if actions.pressed(nav.accept) {
+            used = true;
+            if let Some(f) = self.focus {
+                self.activate(f);
+            }
+        }
+        if actions.pressed(nav.back) {
+            used = true;
+            self.back();
+        }
+        used
+    }
+
+    fn nav_dir(&mut self, dir: Dir) {
+        match self.focus {
+            None => {
+                let first = self.focus_order().first().copied();
+                self.set_focus(first);
+            }
+            Some(f) if self.kind(f) == Some(WidgetKind::Slider) && matches!(dir, Dir::Left | Dir::Right) => {
+                self.nudge_slider(f, if dir == Dir::Left { -1.0 } else { 1.0 });
+            }
+            Some(_) => {
+                self.focus_dir(dir);
+            }
+        }
+    }
+}

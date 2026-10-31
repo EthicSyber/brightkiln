@@ -1,6 +1,6 @@
 //! How widgets look: a [`Theme`] holds one [`WidgetStyle`] per kind of widget, and any widget can have its own.
 
-use super::{check, Edges, UiError, WidgetKind};
+use super::{check, len_ok, Edges, UiError, WidgetKind};
 use crate::surface::Color;
 
 /// The colours of a widget in one state. Fully transparent parts are not drawn.
@@ -28,9 +28,9 @@ pub struct StateColors {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WidgetStyle {
     pub normal: StateColors,
-    /// Under the pointer (buttons).
+    /// Under the pointer (buttons, checkboxes, sliders and text inputs).
     pub hovered: StateColors,
-    /// Held down (buttons).
+    /// Held down (buttons and checkboxes) or dragged (sliders).
     pub pressed: StateColors,
     pub disabled: StateColors,
     /// Used when the widget has no padding of its own.
@@ -62,8 +62,14 @@ impl WidgetStyle {
     }
 }
 
-/// One style per kind of widget. `Default` is a dark theme. Containers use `panel`, which has no background by
-/// default, so rows and columns are invisible and let the pointer through until given one.
+/// One style per kind of widget, plus the focus colour and the default control lengths. `Default` is a dark theme.
+/// Containers use `panel`, which has no background by default, so rows and columns are invisible and let the pointer
+/// through until given one.
+///
+/// Most widgets fill their rectangle with the background colour and outline it with the border. A checkbox draws them
+/// on its box (its check mark and label in the text colour); a slider draws its track in the background colour and its
+/// filled part and thumb in the text colour, the thumb outlined in the border colour; a text input draws its caret
+/// in the text colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// Rows, columns, grids and anchor boxes.
@@ -71,6 +77,16 @@ pub struct Theme {
     pub label: WidgetStyle,
     pub button: WidgetStyle,
     pub image: WidgetStyle,
+    pub checkbox: WidgetStyle,
+    pub slider: WidgetStyle,
+    pub text_input: WidgetStyle,
+    pub viewport: WidgetStyle,
+    /// The outline drawn on the focused widget (transparent: none).
+    pub focus: Color,
+    /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
+    pub slider_length: f32,
+    /// A text input's `Fit` width in logical pixels, padding not included (0 to 1e6).
+    pub text_input_length: f32,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -107,11 +123,53 @@ impl Default for Theme {
             text_px: 16.0,
             border_width: 1.0,
         };
+        let checkbox = WidgetStyle {
+            normal: StateColors { background: rgba(30, 34, 50, 255), border: rgba(96, 106, 146, 255), text },
+            hovered: StateColors { background: rgba(40, 46, 68, 255), border: rgba(140, 152, 204, 255), text },
+            pressed: StateColors { background: rgba(24, 26, 40, 255), border: rgba(140, 152, 204, 255), text },
+            padding: Edges::xy(2.0, 2.0),
+            ..button
+        };
+        let accent = rgba(110, 160, 255, 255);
+        let slider = WidgetStyle {
+            normal: StateColors { background: rgba(64, 72, 104, 255), border: rgba(200, 210, 240, 255), text: accent },
+            hovered: StateColors {
+                background: rgba(76, 86, 124, 255),
+                border: rgba(240, 244, 255, 255),
+                text: rgba(140, 184, 255, 255),
+            },
+            pressed: StateColors {
+                background: rgba(76, 86, 124, 255),
+                border: rgba(240, 244, 255, 255),
+                text: rgba(170, 204, 255, 255),
+            },
+            disabled: StateColors {
+                background: rgba(40, 42, 52, 255),
+                border: rgba(84, 88, 104, 255),
+                text: rgba(84, 92, 116, 255),
+            },
+            padding: Edges::xy(0.0, 2.0),
+            ..button
+        };
+        let text_input = WidgetStyle {
+            normal: StateColors { background: rgba(18, 20, 30, 255), border: rgba(96, 106, 146, 255), text },
+            hovered: StateColors { background: rgba(22, 25, 38, 255), border: rgba(140, 152, 204, 255), text },
+            pressed: StateColors { background: rgba(22, 25, 38, 255), border: rgba(140, 152, 204, 255), text },
+            padding: Edges::xy(6.0, 4.0),
+            ..button
+        };
         Self {
             panel: plain(text, Edges::ZERO),
             label: plain(text, Edges::xy(2.0, 2.0)),
             button,
             image: plain(text, Edges::ZERO),
+            checkbox,
+            slider,
+            text_input,
+            viewport: plain(text, Edges::ZERO),
+            focus: rgba(255, 196, 64, 255),
+            slider_length: 120.0,
+            text_input_length: 160.0,
         }
     }
 }
@@ -123,7 +181,19 @@ impl Theme {
             WidgetKind::Label => &self.label,
             WidgetKind::Button => &self.button,
             WidgetKind::Image => &self.image,
+            WidgetKind::Checkbox => &self.checkbox,
+            WidgetKind::Slider => &self.slider,
+            WidgetKind::TextInput => &self.text_input,
+            WidgetKind::Viewport => &self.viewport,
             WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox => &self.panel,
         }
+    }
+
+    pub(super) fn check(&self) -> Result<(), UiError> {
+        let styles = [&self.panel, &self.label, &self.button, &self.image];
+        for s in styles.into_iter().chain([&self.checkbox, &self.slider, &self.text_input, &self.viewport]) {
+            s.check()?;
+        }
+        check(len_ok(self.slider_length) && len_ok(self.text_input_length), "control lengths from 0 to 1e6")
     }
 }

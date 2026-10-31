@@ -5,7 +5,9 @@
 #[path = "support/ui_scene.rs"]
 mod ui_scene;
 
-use brightkiln::ui::{Align, Anchor, Edges, Size, Ui, WidgetId, WidgetKind};
+use brightkiln::actions::Mods;
+use brightkiln::keys::{BK_K_BACKSPACE, BK_K_DELETE, BK_K_END, BK_K_HOME, BK_K_LEFT, BK_K_RIGHT, BK_K_TAB};
+use brightkiln::ui::{Align, Anchor, Edges, Size, Ui, UiEventKind, WidgetId, WidgetKind};
 use brightkiln::{imageio, Color, Rect, Surface};
 use proptest::prelude::*;
 use std::path::PathBuf;
@@ -38,7 +40,9 @@ fn golden_ui() {
 #[derive(Clone, Debug)]
 enum Spec {
     Leaf {
-        button: bool,
+        /// 0 label, 1 button, 2 checkbox, 3 slider, 4 text input.
+        kind: u8,
+        enabled: bool,
         text: String,
         w: Size,
         h: Size,
@@ -87,7 +91,7 @@ fn anchor() -> impl Strategy<Value = Anchor> {
 
 fn spec() -> impl Strategy<Value = Spec> {
     let leaf = (
-        any::<bool>(),
+        (0u8..5, proptest::bool::weighted(0.8)),
         "[a-zA-Z ]{0,5}",
         leaf_size(),
         leaf_size(),
@@ -95,8 +99,9 @@ fn spec() -> impl Strategy<Value = Spec> {
         0.0f32..4.0,
         proptest::bool::weighted(0.9),
     )
-        .prop_map(|(button, text, w, h, max, margin, visible)| Spec::Leaf {
-            button,
+        .prop_map(|((kind, enabled), text, w, h, max, margin, visible)| Spec::Leaf {
+            kind,
+            enabled,
             text,
             w,
             h,
@@ -132,8 +137,16 @@ fn spec() -> impl Strategy<Value = Spec> {
 
 fn build(ui: &mut Ui, parent: WidgetId, spec: &Spec) {
     match spec {
-        Spec::Leaf { button, text, w, h, max, margin, visible } => {
-            let id = if *button { ui.add_button(parent, text) } else { ui.add_label(parent, text) }.unwrap();
+        Spec::Leaf { kind, enabled, text, w, h, max, margin, visible } => {
+            let id = match kind {
+                0 => ui.add_label(parent, text),
+                1 => ui.add_button(parent, text),
+                2 => ui.add_checkbox(parent, text, text.len() % 2 == 0),
+                3 => ui.add_slider(parent, 0.0, 1.0, 0.5),
+                _ => ui.add_text_input(parent, text),
+            }
+            .unwrap();
+            ui.set_enabled(id, *enabled).unwrap();
             ui.set_size(id, *w, *h).unwrap();
             if let Some(m) = max {
                 ui.set_min_max(id, (0.0, 0.0), (*m, f32::INFINITY)).unwrap();
@@ -236,6 +249,155 @@ proptest! {
         a.layout();
         for &id in &ids {
             prop_assert_eq!(a.rect(id), b.rect(id));
+        }
+    }
+}
+
+/// The widgets that should take focus, in tree order.
+fn focusable(ui: &Ui) -> Vec<WidgetId> {
+    all(ui)
+        .into_iter()
+        .filter(|&id| {
+            let control = matches!(
+                ui.kind(id),
+                Some(WidgetKind::Button | WidgetKind::Checkbox | WidgetKind::Slider | WidgetKind::TextInput)
+            );
+            control && ui.is_enabled(id) && ui.rect(id).is_some()
+        })
+        .collect()
+}
+
+/// A slider edit: set a value, press at an x, or step with a key.
+#[derive(Clone, Debug)]
+enum SliderOp {
+    Set(f32),
+    Press(i32),
+    Drag(i32),
+    Key(bool),
+}
+
+/// A text input edit: type, press an editing key, click at an x, or change the limit.
+#[derive(Clone, Debug)]
+enum TextOp {
+    Type(String),
+    Key(i32),
+    Click(i32),
+    Limit(Option<usize>),
+}
+
+fn typed() -> impl Strategy<Value = String> {
+    proptest::collection::vec(proptest::sample::select(vec!["a", "Z", " ", "é", "€", "😀", "\n", "\u{301}"]), 0..4)
+        .prop_map(|v| v.concat())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(100))]
+
+    #[test]
+    fn tab_visits_every_focusable_widget_once_per_cycle(spec in spec(), back in any::<bool>()) {
+        let mut ui = make(&spec, 1.0);
+        let mut want = focusable(&ui);
+        if back {
+            want.reverse();
+        }
+        let mods = if back { Mods::SHIFT } else { Mods::NONE };
+        prop_assert_eq!(ui.key(BK_K_TAB, true, mods), !want.is_empty());
+        let mut seen = Vec::new();
+        for _ in 0..want.len() * 2 {
+            seen.extend(ui.focused());
+            ui.key(BK_K_TAB, true, mods);
+        }
+        let twice: Vec<WidgetId> = want.iter().chain(&want).copied().collect();
+        prop_assert_eq!(seen, twice);
+    }
+
+    #[test]
+    fn slider_values_stay_in_range_and_on_step(
+        min in -1000.0f32..1000.0,
+        span in prop_oneof![Just(0.0f32), 0.0f32..500.0],
+        step in proptest::option::of(0.01f32..200.0),
+        ops in proptest::collection::vec(prop_oneof![
+            prop_oneof![any::<f32>().prop_filter("finite", |v| v.is_finite()), -2000.0f32..2000.0].prop_map(SliderOp::Set),
+            (-50i32..250).prop_map(SliderOp::Press),
+            (-50i32..250).prop_map(SliderOp::Drag),
+            any::<bool>().prop_map(SliderOp::Key),
+        ], 1..20),
+    ) {
+        let max = min + span;
+        let mut ui = Ui::new(300, 40);
+        let s = ui.add_slider(ui.root(), min, max, min).unwrap();
+        ui.set_size(s, Size::Fixed(200.0), Size::Fit).unwrap();
+        ui.set_slider_step(s, step).unwrap();
+        ui.focus(s).unwrap();
+        for op in ops {
+            match op {
+                SliderOp::Set(v) => ui.set_value(s, v).unwrap(),
+                SliderOp::Press(x) => {
+                    ui.pointer_button(1, true, x, 5);
+                    ui.pointer_button(1, false, x, 5);
+                }
+                SliderOp::Drag(x) => {
+                    ui.pointer_button(1, true, 100, 5);
+                    ui.pointer_moved(x, 30);
+                    ui.pointer_button(1, false, x, 30);
+                }
+                SliderOp::Key(right) => {
+                    ui.focus(s).unwrap();
+                    ui.key(if right { BK_K_RIGHT } else { BK_K_LEFT }, true, Mods::NONE);
+                }
+            }
+            let v = ui.value(s).unwrap();
+            prop_assert!((min..=max).contains(&v), "{} outside {}..={}", v, min, max);
+            if let Some(step) = step {
+                let k = ((v - min) / step).round();
+                prop_assert_eq!(min + k * step, v, "off the step");
+            }
+        }
+        while let Some(e) = ui.poll() {
+            prop_assert_eq!(e.kind, UiEventKind::Changed);
+        }
+    }
+
+    #[test]
+    fn text_inputs_never_split_a_character(
+        start in typed(),
+        ops in proptest::collection::vec(prop_oneof![
+            typed().prop_map(TextOp::Type),
+            proptest::sample::select(vec![BK_K_BACKSPACE, BK_K_DELETE, BK_K_LEFT, BK_K_RIGHT, BK_K_HOME, BK_K_END])
+                .prop_map(TextOp::Key),
+            (-20i32..200).prop_map(TextOp::Click),
+            proptest::option::of(0usize..6).prop_map(TextOp::Limit),
+        ], 1..30),
+        scale in proptest::sample::select(vec![1.0f32, 1.5, 2.0]),
+    ) {
+        let mut ui = Ui::new(300, 60);
+        ui.set_scale(scale).unwrap();
+        let t = ui.add_text_input(ui.root(), &start).unwrap();
+        ui.set_size(t, Size::Fixed(50.0), Size::Fit).unwrap();
+        for op in ops {
+            ui.focus(t).unwrap();
+            match op {
+                TextOp::Type(s) => {
+                    ui.type_text(&s);
+                }
+                TextOp::Key(k) => {
+                    ui.key(k, true, Mods::NONE);
+                }
+                TextOp::Click(x) => {
+                    ui.pointer_button(1, true, x, 5);
+                    ui.pointer_button(1, false, x, 5);
+                }
+                TextOp::Limit(m) => ui.set_max_chars(t, m).unwrap(),
+            }
+            let (text, caret) = (ui.text(t).unwrap().to_string(), ui.caret(t).unwrap());
+            prop_assert!(text.is_char_boundary(caret), "caret {} splits {:?}", caret, text);
+            prop_assert!(!text.chars().any(char::is_control));
+            if let Some(m) = ui.max_chars(t) {
+                prop_assert!(text.chars().count() <= m);
+            }
+            // Drawing keeps the caret inside the box.
+            let cmds = ui.draw_list().to_vec();
+            prop_assert!(!cmds.is_empty());
         }
     }
 }

@@ -1151,3 +1151,36 @@ fn ui_matches_the_software_golden() {
     let golden = imageio::decode(&std::fs::read(path).unwrap()).unwrap();
     assert_close("ui-golden", &gpu, &golden, 4);
 }
+
+/// A viewport on the GPU shows the render target given with `set_gpu_image` (redrawn each frame), and `update_image`
+/// changes what `draw` shows; both renderers agree when they show the same pixels.
+#[test]
+fn ui_viewports_show_gpu_render_targets() {
+    use brightkiln::ui::{Size, Ui};
+    let ctx = gpu!();
+    let mut ui = Ui::new(64, 48);
+    let img = ui.register_image(&Surface::new(16, 12)).unwrap();
+    let view = ui.add_viewport(ui.root(), img).unwrap();
+    ui.set_size(view, Size::Fixed(32.0), Size::Fixed(24.0)).unwrap();
+    let mut target = Canvas::new(&ctx, 16, 12).unwrap();
+    let mut screen = Canvas::new(&ctx, 64, 48).unwrap();
+    let mut sw = Surface::new(64, 48);
+    for (frame, color) in [c(200, 40, 40, 255), c(40, 200, 90, 255)].into_iter().enumerate() {
+        target.clear(color);
+        let snap = target.to_image().unwrap();
+        ui.set_gpu_image(img, snap).unwrap();
+        screen.clear(c(0, 0, 0, 255));
+        ui.draw_canvas(&mut screen);
+        let px = screen.read_pixels().unwrap();
+        assert_eq!(px.get(10, 10), Some(color), "frame {frame}");
+        assert_eq!(px.get(40, 10), Some(c(0, 0, 0, 255)));
+        // The software path shows the registered pixels.
+        let mut s = Surface::new(16, 12);
+        s.fill(color);
+        ui.update_image(img, &s).unwrap();
+        sw.fill(c(0, 0, 0, 255));
+        ui.draw(&mut sw);
+        assert_close("ui-viewport", &px, &sw, 0);
+    }
+    assert!(ui.set_gpu_image(img, Canvas::new(&ctx, 8, 8).unwrap().to_image().unwrap()).is_err(), "sizes must match");
+}

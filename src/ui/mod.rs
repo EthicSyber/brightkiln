@@ -20,6 +20,19 @@
 //! captures the pointer, and the button is clicked when the press is released inside it. Results are polled:
 //! [`Ui::poll`] returns [`UiEvent`]s in order, and [`Ui::clicked`] says whether a widget was clicked this frame.
 //!
+//! **Controls**: checkboxes ([`Ui::add_checkbox`]), sliders ([`Ui::add_slider`]), single-line text inputs
+//! ([`Ui::add_text_input`]) and viewports ([`Ui::add_viewport`], a render target shown inside the UI, with input
+//! passing through to the game) report what the user changed as [`UiEventKind::Changed`] and
+//! [`UiEventKind::Submitted`] events; changes made by your own calls queue nothing.
+//!
+//! **Focus and navigation**: enabled, shown buttons, checkboxes, sliders, text inputs and viewports take focus (a click
+//! focuses; [`Ui::focus`]). Keys come in through `Ui::handle_event` or plain [`Ui::key`] and [`Ui::type_text`] calls:
+//! Tab and Shift+Tab go through the focusable widgets in tree order, the arrow keys move to the nearest one in that
+//! direction (or step a slider, or move a text input's caret), Enter or Space presses the focused widget and Escape
+//! queues [`UiEventKind::Back`]. Gamepads (and any other input) work through the actions layer:
+//! [`Ui::handle_actions`] reads the app's own [`UiNav`] actions. The focused widget is outlined in the theme's focus
+//! colour.
+//!
 //! ```
 //! use brightkiln::ui::{Align, Anchor, Size, Ui};
 //! use brightkiln::{Color, Surface};
@@ -50,12 +63,15 @@
 //! ```
 
 mod draw;
+mod focus;
 mod layout;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod widgets;
 
 pub use draw::DrawCmd;
+pub use focus::UiNav;
 pub use theme::{StateColors, Theme, WidgetStyle};
 
 use crate::surface::{Color, Rect, Surface};
@@ -200,6 +216,14 @@ pub enum WidgetKind {
     Label,
     Button,
     Image,
+    /// A box that is checked or not, with a label.
+    Checkbox,
+    /// A value from a range, picked along a horizontal track.
+    Slider,
+    /// One line of editable text.
+    TextInput,
+    /// A render target (an image redrawn by the app) shown inside the UI; input passes through it to the game.
+    Viewport,
 }
 
 impl WidgetKind {
@@ -220,8 +244,14 @@ pub struct UiEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UiEventKind {
-    /// A button was pressed and released inside it.
+    /// A button was pressed and released inside it, or pressed through the keyboard or the accept action.
     Clicked,
+    /// The user changed a checkbox, a slider's value or a text input's text (read the new value from the widget).
+    Changed,
+    /// Enter (or the accept action) in a text input.
+    Submitted,
+    /// Escape or the back action; the widget is the focused one, or the root when nothing has focus.
+    Back,
 }
 
 /// Why a [`Ui`] call failed.
@@ -270,6 +300,10 @@ enum Content {
     Label(String),
     Button(String),
     Image(ImageId, Color),
+    Checkbox(String, bool),
+    Slider(widgets::SliderState),
+    TextInput(widgets::TextState),
+    Viewport(ImageId),
 }
 
 impl Content {
@@ -282,6 +316,10 @@ impl Content {
             Content::Label(_) => WidgetKind::Label,
             Content::Button(_) => WidgetKind::Button,
             Content::Image(..) => WidgetKind::Image,
+            Content::Checkbox(..) => WidgetKind::Checkbox,
+            Content::Slider(_) => WidgetKind::Slider,
+            Content::TextInput(_) => WidgetKind::TextInput,
+            Content::Viewport(_) => WidgetKind::Viewport,
         }
     }
 }
@@ -386,9 +424,16 @@ fn contains(r: Rect, x: i32, y: i32) -> bool {
     x >= r.x as i64 && y >= r.y as i64 && x < r.x as i64 + r.w as i64 && y < r.y as i64 + r.h as i64
 }
 
-/// A GPU copy of a registered image, made on first use by `draw_canvas`.
+/// A GPU copy of a registered image: made on first use by `draw_canvas`, or given by `set_gpu_image` (pinned: never
+/// replaced by an upload).
 #[cfg(feature = "gpu")]
-type GpuImages = Vec<Option<crate::gpu::GpuImage>>;
+struct GpuSlot {
+    image: crate::gpu::GpuImage,
+    pinned: bool,
+}
+
+#[cfg(feature = "gpu")]
+type GpuImages = Vec<Option<GpuSlot>>;
 
 /// A tree of widgets, its layout, its look and its input state. See the [module docs](self).
 pub struct Ui {
@@ -411,6 +456,9 @@ pub struct Ui {
     capture: Option<WidgetId>,
     queue: VecDeque<UiEvent>,
     clicks: Vec<WidgetId>,
+    focus: Option<WidgetId>,
+    keys_held: Vec<i32>, // key presses the UI consumed, so their releases are consumed too
+    key_nav: bool,
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -438,6 +486,9 @@ impl Ui {
             capture: None,
             queue: VecDeque::new(),
             clicks: Vec::new(),
+            focus: None,
+            keys_held: Vec::new(),
+            key_nav: true,
         }
     }
 
@@ -586,7 +637,7 @@ impl Ui {
             if let Some(n) = self.nodes[w.0 as usize - 1].take() {
                 stack.extend(n.children);
             }
-            for slot in [&mut self.hovered, &mut self.capture] {
+            for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
                 }
@@ -611,22 +662,29 @@ impl Ui {
         self.node(id).ok().map(|n| n.content.kind())
     }
 
-    /// The text of a label or button.
+    /// The text of a label, button, checkbox or text input.
     pub fn text(&self, id: WidgetId) -> Option<&str> {
         match &self.node(id).ok()?.content {
-            Content::Label(t) | Content::Button(t) => Some(t),
+            Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) => Some(t),
+            Content::TextInput(t) => Some(&t.text),
             _ => None,
         }
     }
 
-    /// Change the text of a label or button.
+    /// Change the text of a label, button, checkbox or text input. A text input drops control characters (such as
+    /// line breaks), keeps at most its maximum number of characters and puts the caret at the end; no event is queued.
     pub fn set_text(&mut self, id: WidgetId, text: &str) -> Result<(), UiError> {
         match &mut self.node_mut(id)?.content {
-            Content::Label(t) | Content::Button(t) => {
+            Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) => {
                 if t != text {
                     *t = text.to_string();
                     self.layout_dirty = true;
                 }
+                Ok(())
+            }
+            Content::TextInput(t) => {
+                t.set(text);
+                self.draw_dirty = true;
                 Ok(())
             }
             _ => Err(UiError::WrongKind),
@@ -730,14 +788,17 @@ impl Ui {
         self.node(id).is_ok_and(|n| n.visible)
     }
 
-    /// Enable or disable a widget. Disabled buttons are drawn in the disabled style and cannot be clicked (a press
-    /// already held is dropped without a click).
+    /// Enable or disable a widget. Disabled widgets are drawn in the disabled style, cannot be used and do not take
+    /// focus (a press already held is dropped without a click, and a focused widget loses focus).
     pub fn set_enabled(&mut self, id: WidgetId, enabled: bool) -> Result<(), UiError> {
         let n = self.node_mut(id)?;
         if n.enabled != enabled {
             n.enabled = enabled;
             if !enabled && self.capture == Some(id) {
                 self.capture = None;
+            }
+            if !enabled && self.focus == Some(id) {
+                self.focus = None;
             }
             self.draw_dirty = true;
         }
@@ -749,14 +810,16 @@ impl Ui {
         self.node(id).is_ok_and(|n| n.enabled)
     }
 
-    /// Whether the pointer is over this button (topmost), or over the button it pressed.
+    /// Whether the pointer is over this button, checkbox, slider or text input (topmost), or over the widget it
+    /// pressed.
     pub fn is_hovered(&self, id: WidgetId) -> bool {
         self.hovered == Some(id)
     }
 
-    /// Whether this button is held down by the pointer, with the pointer inside it.
+    /// Whether this button or checkbox is held down by the pointer with the pointer inside it, or this slider is being
+    /// dragged.
     pub fn is_pressed(&self, id: WidgetId) -> bool {
-        self.capture == Some(id) && self.hovered == Some(id)
+        self.capture == Some(id) && (self.hovered == Some(id) || self.kind(id) == Some(WidgetKind::Slider))
     }
 
     /// Replace the theme's style for this one widget (`None` goes back to the theme).
@@ -775,11 +838,9 @@ impl Ui {
         Some(n.style.unwrap_or(*self.theme.for_kind(n.content.kind())))
     }
 
-    /// Replace the theme (checked: text sizes 1 to 512, border widths 0 to 64, padding 0 to 1e6).
+    /// Replace the theme (checked: text sizes 1 to 512, border widths 0 to 64, padding and lengths 0 to 1e6).
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), UiError> {
-        for s in [&theme.panel, &theme.label, &theme.button, &theme.image] {
-            s.check()?;
-        }
+        theme.check()?;
         self.theme = theme;
         self.layout_dirty = true;
         Ok(())
@@ -820,11 +881,11 @@ impl Ui {
         self.images.get((image.0 as usize).wrapping_sub(1)).ok_or(UiError::NoSuchImage)
     }
 
-    /// Change the image an image widget shows.
+    /// Change the image an image widget or viewport shows.
     pub fn set_image(&mut self, id: WidgetId, image: ImageId) -> Result<(), UiError> {
         self.image(image)?;
         match &mut self.node_mut(id)?.content {
-            Content::Image(i, _) => *i = image,
+            Content::Image(i, _) | Content::Viewport(i) => *i = image,
             _ => return Err(UiError::WrongKind),
         }
         self.layout_dirty = true;
@@ -847,6 +908,10 @@ impl Ui {
             layout::run(self);
             self.layout_dirty = false;
             self.draw_dirty = true;
+            // A focused widget that is now hidden loses focus.
+            if self.focus.is_some_and(|f| !self.focusable(f)) {
+                self.focus = None;
+            }
             // Widgets may have moved under a still pointer.
             if let Some((x, y)) = self.pointer {
                 self.update_hover(x, y);
@@ -862,23 +927,41 @@ impl Ui {
 
     // ---- input ----
 
-    /// The topmost widget at (x, y) that takes the pointer: a button, or any widget with a visible background.
+    /// The topmost widget at (x, y) that takes the pointer: a button, checkbox, slider, text input or viewport, or any
+    /// widget with a visible background. Viewports are found but do not consume the pointer.
     fn hit(&self, x: i32, y: i32) -> Option<WidgetId> {
         self.order.iter().rev().copied().find(|&id| {
             let n = self.node(id).expect("the order holds live widgets");
             let blocks = match n.content {
-                Content::Button(_) => true,
+                Content::Button(_)
+                | Content::Checkbox(..)
+                | Content::Slider(_)
+                | Content::TextInput(_)
+                | Content::Viewport(_) => true,
                 _ => id != ROOT && n.style.unwrap_or(*self.theme.for_kind(n.content.kind())).normal.background.a > 0,
             };
             blocks && contains(intersect(n.rect, n.clip), x, y)
         })
     }
 
+    /// Whether the pointer at a widget is the UI's (everything the pointer hits but a viewport).
+    fn consumes(&self, hit: Option<WidgetId>) -> bool {
+        hit.is_some_and(|h| self.kind(h) != Some(WidgetKind::Viewport))
+    }
+
+    /// Buttons, checkboxes, sliders and text inputs: widgets that hover and press.
+    fn interactive(&self, id: WidgetId) -> bool {
+        matches!(
+            self.kind(id),
+            Some(WidgetKind::Button | WidgetKind::Checkbox | WidgetKind::Slider | WidgetKind::TextInput)
+        )
+    }
+
     fn update_hover(&mut self, x: i32, y: i32) -> Option<WidgetId> {
         let hit = self.hit(x, y);
         let hovered = match self.capture {
             Some(c) => (hit == Some(c)).then_some(c),
-            None => hit.filter(|&h| self.kind(h) == Some(WidgetKind::Button)),
+            None => hit.filter(|&h| self.interactive(h)),
         };
         if hovered != self.hovered {
             self.hovered = hovered;
@@ -888,38 +971,54 @@ impl Ui {
     }
 
     /// The pointer moved to (x, y), in physical pixels. Returns whether the UI consumed it (it is over a widget that
-    /// takes the pointer, or a button holds the pointer).
+    /// takes the pointer, other than a viewport, or a widget holds the pointer). A dragged slider follows it.
     pub fn pointer_moved(&mut self, x: i32, y: i32) -> bool {
         self.layout();
         self.pointer = Some((x, y));
         let hit = self.update_hover(x, y);
-        hit.is_some() || self.capture.is_some()
+        if let Some(c) = self.capture.filter(|&c| self.kind(c) == Some(WidgetKind::Slider)) {
+            self.slider_to_pointer(c, x);
+        }
+        self.consumes(hit) || self.capture.is_some()
     }
 
     /// A pointer button (1 left, 2 middle, 3 right, ...) went down or up at (x, y). Returns whether the UI consumed
-    /// it. A left press on an enabled button captures the pointer; releasing it inside that button clicks it.
+    /// it (a press over a viewport is not consumed). A left press focuses the focusable widget under it (or clears the
+    /// focus); on an enabled button or checkbox it captures the pointer, and releasing it inside clicks the button or
+    /// toggles the checkbox. A press on a slider jumps there and drags; a press on a text input places the caret.
     pub fn pointer_button(&mut self, button: i32, down: bool, x: i32, y: i32) -> bool {
         self.layout();
         self.pointer = Some((x, y));
         let hit = self.update_hover(x, y);
         if button == 1 && down && self.capture.is_none() {
-            if let Some(h) = hit.filter(|&h| self.kind(h) == Some(WidgetKind::Button) && self.is_enabled(h)) {
-                self.capture = Some(h);
+            let target = hit.filter(|&h| self.focusable(h));
+            if target != self.focus {
+                self.focus = target;
+                self.draw_dirty = true;
+            }
+            if let Some(h) = hit.filter(|&h| self.interactive(h) && self.is_enabled(h)) {
+                match self.kind(h) {
+                    Some(WidgetKind::TextInput) => self.caret_to_pointer(h, x),
+                    Some(WidgetKind::Slider) => {
+                        self.capture = Some(h);
+                        self.slider_to_pointer(h, x);
+                    }
+                    _ => self.capture = Some(h),
+                }
                 self.update_hover(x, y);
                 self.draw_dirty = true;
             }
         } else if button == 1 && !down {
             if let Some(c) = self.capture.take() {
                 if hit == Some(c) && self.is_enabled(c) {
-                    self.push_event(UiEvent { widget: c, kind: UiEventKind::Clicked });
-                    self.clicks.push(c);
+                    self.activate(c);
                 }
                 self.update_hover(x, y);
                 self.draw_dirty = true;
                 return true;
             }
         }
-        hit.is_some() || self.capture.is_some()
+        self.consumes(hit) || self.capture.is_some()
     }
 
     /// The pointer left the viewport (or the window lost focus): nothing is hovered, and a held press is dropped
@@ -932,21 +1031,41 @@ impl Ui {
         }
     }
 
-    /// Take a window event into account (pointer motion, buttons, the wheel, leaving and focus; keys come with
-    /// focus in a later version). Returns whether the UI consumed it, so the game should skip it.
+    /// Take a window event into account: pointer motion, buttons, the wheel, leaving, focus, keys
+    /// ([`Ui::key`]) and typed text ([`Ui::type_text`]). Returns whether the UI consumed it, so the game should skip
+    /// it.
     #[cfg(feature = "window")]
     pub fn handle_event(&mut self, e: &crate::InputEvent) -> bool {
+        use crate::actions::Mods;
         use crate::{BK_EV_FOCUSLOST, BK_EV_MOUSEDOWN, BK_EV_MOUSELEAVE, BK_EV_MOUSEMOTION, BK_EV_MOUSEUP};
+        let mods = [
+            (crate::BK_MOD_SHIFT, Mods::SHIFT),
+            (crate::BK_MOD_CTRL, Mods::CTRL),
+            (crate::BK_MOD_ALT, Mods::ALT),
+            (crate::BK_MOD_SUPER, Mods::SUPER),
+        ]
+        .iter()
+        .filter(|(bit, _)| e.mods & bit != 0)
+        .fold(Mods::NONE, |m, &(_, k)| m | k);
         match e.kind {
             BK_EV_MOUSEMOTION => self.pointer_moved(e.a, e.b),
             BK_EV_MOUSEDOWN => self.pointer_button(e.a, true, e.b, e.c),
             BK_EV_MOUSEUP => self.pointer_button(e.a, false, e.b, e.c),
             crate::BK_EV_MOUSEWHEEL => {
                 self.layout();
-                self.hit(e.a, e.b).is_some()
+                let hit = self.hit(e.a, e.b);
+                self.consumes(hit)
             }
-            BK_EV_MOUSELEAVE | BK_EV_FOCUSLOST => {
+            crate::BK_EV_KEYDOWN => self.key(e.a, true, mods),
+            crate::BK_EV_KEYUP => self.key(e.a, false, mods),
+            crate::BK_EV_TEXTINPUT => self.type_text(e.text_str()),
+            BK_EV_MOUSELEAVE => {
                 self.pointer_left();
+                false
+            }
+            BK_EV_FOCUSLOST => {
+                self.pointer_left();
+                self.keys_held.clear();
                 false
             }
             _ => false,

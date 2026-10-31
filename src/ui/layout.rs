@@ -108,7 +108,21 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             let (w, h) = ui.fonts[n.font.0 as usize - 1].measure(t, style.text_px * ui.scale);
             [w as f32 / ui.scale, h as f32 / ui.scale]
         }
-        Content::Image(img, _) => ui.image(*img).map_or([0.0; 2], |s| [s.width() as f32, s.height() as f32]),
+        Content::Image(img, _) | Content::Viewport(img) => {
+            ui.image(*img).map_or([0.0; 2], |s| [s.width() as f32, s.height() as f32])
+        }
+        Content::Checkbox(t, _) => {
+            let px = n.style.unwrap_or(ui.theme.checkbox).text_px;
+            let (w, h) = ui.fonts[n.font.0 as usize - 1].measure(t, px * ui.scale);
+            let label = if t.is_empty() { 0.0 } else { px * 0.5 + w as f32 / ui.scale };
+            [px + label, px.max(h as f32 / ui.scale)]
+        }
+        Content::Slider(_) => [ui.theme.slider_length, n.style.unwrap_or(ui.theme.slider).text_px],
+        Content::TextInput(_) => {
+            let px = n.style.unwrap_or(ui.theme.text_input).text_px;
+            let (_, h) = ui.fonts[n.font.0 as usize - 1].measure("", px * ui.scale);
+            [ui.theme.text_input_length, h as f32 / ui.scale]
+        }
         Content::Row | Content::Column => {
             let a = if matches!(n.content, Content::Row) { 0 } else { 1 };
             let mut c = [0.0f32; 2];

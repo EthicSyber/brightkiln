@@ -36,6 +36,27 @@
   can have its own style. Tested: unit tests, properties (children stay inside their parents, row and column children
   never overlap, layout and draw lists are deterministic) and one golden image (`tests/golden/ui.png`) that both the
   software and GPU renderers match.
+- **UI core**, piece 2: controls, focus and navigation, from Rust. Checkboxes (`add_checkbox`, `checked`/`set_checked`;
+  a click toggles), horizontal sliders (`add_slider(min, max, value)`, `value`/`set_value` clamped and checked finite,
+  optional `set_slider_step`; a press jumps there and dragging follows; `Fit` width from the theme), single-line text
+  inputs (`add_text_input`; typing through `type_text` or `BK_EV_TEXTINPUT`, Backspace, Delete, Left/Right, Home/End,
+  a click places the caret, the text scrolls to keep the caret drawn in view, `set_max_chars`, never splitting a
+  UTF-8 character) and viewports (`add_viewport`: a render target shown in the UI, from `update_image` on the software
+  path or `set_gpu_image` with `Canvas::to_image` on the GPU; pointer input over it passes through to the game and
+  `viewport_point` maps window pixels to the image's). Events gain `Changed` (user edits only), `Submitted` (Enter)
+  and `Back` (Escape or the back action). Focus: shown, enabled buttons, checkboxes, sliders, text inputs and viewports
+  take it (`focus`, `focused`, `clear_focus`; a click focuses, a press elsewhere clears it, hiding, disabling or
+  removing drops it), drawn as an outline in the theme's focus colour. Keys come through `handle_event` or plain
+  `key(code, down, mods)` calls, which say whether the UI consumed them (releases too): Tab/Shift+Tab go in tree order,
+  wrapping; arrows move to the nearest focusable widget that way by rectangle centres (sideways distance counting
+  double, ties to the lower id) or step a slider; Enter/Space click or toggle; a focused text input takes every key;
+  `set_key_nav(false)` leaves navigation keys to the game. Gamepads work through the actions layer:
+  `handle_actions(&Actions, &UiNav)` reads the app's own up/down/left/right/accept/back actions as pressed this
+  frame. `Theme` gains `checkbox`, `slider`, `text_input` and `viewport` styles, `focus`, `slider_length` and
+  `text_input_length`. Tested: unit tests for every control and focus move, properties (Tab visits every focusable
+  widget once per cycle, slider values stay in range and on their step, text inputs never split a character) and the
+  golden image, extended with the new widgets in normal, focused and disabled looks on both renderers, plus a GPU
+  viewport test.
 
 ## 0.27.0
 
