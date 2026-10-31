@@ -69,6 +69,28 @@ impl Font {
         })
     }
 
+    /// brightkiln's built-in font, **bk_sans**: a monoline geometric sans covering printable ASCII, made in-house with
+    /// [`fontgen`](crate::fontgen) from `assets/fonts/bk_sans.glyphs` and licensed like brightkiln (MIT OR
+    /// Apache-2.0). Each call loads a fresh copy with its own glyph cache.
+    ///
+    /// ```
+    /// let mut font = brightkiln::Font::builtin();
+    /// let (w, h) = font.measure("Hello", 32.0);
+    /// assert!(w > 0 && h > 0);
+    /// ```
+    pub fn builtin() -> Self {
+        Self::from_bytes(Self::builtin_bytes()).expect("the built-in font is valid (checked by the tests)")
+    }
+
+    /// The built-in font's TrueType file, as [`builtin`](Self::builtin) loads it.
+    ///
+    /// ```
+    /// assert_eq!(&brightkiln::Font::builtin_bytes()[..4], &[0, 1, 0, 0]);
+    /// ```
+    pub fn builtin_bytes() -> &'static [u8] {
+        include_bytes!("../assets/fonts/bk_sans.ttf")
+    }
+
     /// Parse the font header and refuse fonts the rest of the code cannot safely use.
     fn check(data: &[u8]) -> Result<(u32, CacheKey), String> {
         let font = FontRef::from_index(data, 0).ok_or("not a valid font file")?;

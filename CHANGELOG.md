@@ -1,4 +1,21 @@
 # Changelog
+## 0.28.0
+
+- **UI core**, piece 1a: an in-house font maker and brightkiln's own font, from Rust. `fontgen` writes TrueType files
+  (`build_ttf`: head, hhea, maxp, OS/2, name, cmap format 4, hmtx, loca, glyf, post; quadratic contours; `.notdef` box
+  added; glyphs in character order, no timestamps, so the same input gives the same bytes) from `FontInfo` and `Glyph`s.
+  `FontSource` reads a glyph text format (`brightkiln font 1`; header lines for family, units, ascent, descent, line gap,
+  cap and x heights, default stroke, copyright and license; then `glyph C ADVANCE` with `line`, `loop`, `arc`, `ring`,
+  `dot`, `fill` and `width`) and turns centre-line strokes into outlines: butt caps at the end points, mitred corners
+  (bevelled when sharp), arcs as quadratic pieces of at most 45 degrees, angles clockwise as seen like `blit_ex`,
+  filled parts clockwise and holes anticlockwise, overlaps joined by the nonzero rule. Errors name their line.
+  **bk_sans**, a monoline geometric sans covering printable ASCII (tabular digits), is drawn in that format in
+  `assets/fonts/bk_sans.glyphs`, built into `assets/fonts/bk_sans.ttf` and licensed like brightkiln (MIT OR
+  Apache-2.0); `Font::builtin()` loads it and `Font::builtin_bytes()` gives the file. Tested: valid table and file
+  checksums, character mapping, outline orientation, joins and caps, a test that the committed font matches its source
+  (rebuild with `BRIGHTKILN_UPDATE_GOLDEN=1`), every printable ASCII character drawing, and properties (random sources
+  always build valid, reproducible fonts; random text never panics the parser).
+
 ## 0.27.0
 
 - **Particles**, piece 1: emitters, from Rust (`particles` module, plus a `rng` module). `Rng` is a small seeded

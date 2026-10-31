@@ -14,7 +14,8 @@ new licensed dependencies.
 - **0.28.0, UI core**: brightkiln's own GUI toolkit, drawn by brightkiln on every target (game HUDs and menus, over
   2D or 3D scenes, tool and editor panels). A retained widget tree as the core; widgets emit a renderer-independent
   draw list (shapes, text, images) that a Surface, a GPU Canvas or later a 3D scene draws. 1 core: widget tree, draw
-  list, layout (rows, columns, grids, anchors) with DPI scaling, button and label; 2 slider, checkbox, text input,
+  list, layout (rows, columns, grids, anchors) with DPI scaling, button and label, preceded by 1a: an in-house
+  TrueType font maker (`fontgen`) and brightkiln's own font, bk_sans, built in; 2 slider, checkbox, text input,
   focus and keyboard/mouse/gamepad navigation through the actions layer, a viewport widget that shows a
   render-to-texture target and passes input through; 3 C + Python; 4 docs + demo, and rework the actions demo's
   controls screen with the widgets; 5 stretch: themes as text (like presets and bindings), an immediate-style helper
