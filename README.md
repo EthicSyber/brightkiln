@@ -8,7 +8,7 @@ language, with a Python API on top. It provides a software-rendered `Surface`, 2
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
-test suite built to keep all of that honest. 2D collision and physics, a 2D camera and tile maps are in; particles, UI widgets, an ECS, 3D and an editor are planned: see the
+test suite built to keep all of that honest. 2D collision and physics, a 2D camera, tile maps and particles are in; UI widgets, an ECS, 3D and an editor are planned: see the
 [roadmap](ROADMAP.md). Sound output is written for macOS, Linux and Windows.
 
 ```
@@ -19,6 +19,7 @@ python3 python/sprite_demo.py              # an animated sprite sheet: walking, 
 python3 python/actions_demo.py             # a game read through input actions, with a controls screen
 python3 python/collide_demo.py             # collision: a platformer and a top-down room, with a debug view
 python3 python/tilemap_demo.py             # a scrolling tile-map platformer through a following, zooming camera
+python3 python/particles_demo.py           # particles: a fountain, a carried torch, explosions and snow, with replays
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
@@ -192,6 +193,28 @@ The same from Rust (`Camera2D`, `brightkiln::tiles`, `TileCollider`) and C (`bk_
 `bk_tilecollider_*`). Try
 `python3 python/tilemap_demo.py`. See the [tutorial](docs/tutorial.md#14-camera-and-tilemaps), the
 [Python reference](docs/reference.md#camera) and the [C API](docs/c-api.md#camera).
+
+### Particles
+
+Emitters make sparks, smoke, dust, rain and snow: a spawn shape, a rate or a burst, ranges for speed, life, size and
+spin, gravity and drag, and colours over a life; a particle set holds many and plays one-shot effects that clean up
+after themselves. Particles draw as squares, discs or animated sprite-sheet frames, see-through or additive, through
+a camera, on both renderers, and the same seed replays them bit for bit.
+
+```python no-run
+from brightkiln import particles
+
+sparks = particles.EmitterConfig(rate=0, burst=40, duration=0.05, spread=360, speed=(40, 120), life=(0.3, 0.7),
+                                 colors=[(255, 230, 120), (255, 60, 0, 0)])
+effects = particles.ParticleSet(seed=1)
+effects.spawn(sparks, (320, 200))         # removed by itself when done
+# each step: effects.update(1 / 60); each frame:
+screen.draw_particles(effects, particles.Style(shape="disc", blend="add"), cam)
+```
+
+The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitter_*`, `bk_particleset_*`,
+`bk_rng_*`). Try `python3 python/particles_demo.py`. See the [tutorial](docs/tutorial.md#15-particles), the
+[Python reference](docs/reference.md#particles) and the [C API](docs/c-api.md#particles).
 
 ## Documentation
 

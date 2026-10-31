@@ -35,6 +35,12 @@ calls `invalidate` and `sync`, and only that chunk's rectangles are replaced. Wh
 by flipping its tile, which leaves the cell just as solid, so the collider needs no rebuild for that. `owns` tells
 whether the floor under the player is the level. The player is a kinematic body moved with move-and-slide, and the game
 runs on a fixed 1/60 s step.
+
+Particles (`brightkiln.particles`) add three one-shot effects, each made with `ParticleSet.spawn` and gone by itself
+once its particles have died: dust puffs up from the player's feet on a landing (more the faster the fall), debris
+tumbles out of a block as it crumbles, and a collected coin sparkles. Dust and debris are see-through squares; the
+sparkle is drawn additive, so it glows. The sets are seeded from the demo's seed and made afresh on a reset, so the
+same inputs give the same particles.
 """
 import math
 import os
@@ -47,6 +53,7 @@ from brightkiln import actions
 from brightkiln import camera as cm
 from brightkiln import collide as co
 from brightkiln import gamepad as gp
+from brightkiln import particles as px
 from brightkiln import tiles
 
 W, H, HUD = 960, 600, 44
@@ -73,6 +80,7 @@ CRUMBLE_TICKS = 21  # a block stood on falls this many ticks later (0.35 s)...
 REGROW_TICKS = 180  # ...and grows back this many ticks after that (3 s), once nothing is in the way
 SHIVER = 3  # a crumbling block flips its tile every SHIVER ticks
 FAR, DISTANT = (0.5, 0.5), (0.25, 0.25)  # parallax factors: the hills, the distant clouds
+DUST_SPEED = 300.0  # landing faster than this puffs up dust
 DISTANT_CLOUDS = [(-260, -60), (-40, 10), (180, -90), (420, -20), (640, -70), (860, 0), (1080, -50)]
 
 DEFAULTS = """\
@@ -161,6 +169,29 @@ def make_distant_cloud():
     return s
 
 
+def dust_config(speed):
+    """A puff of dust at the feet: more, and faster, the harder the landing."""
+    return px.EmitterConfig(
+        shape=("rect", PLAYER_SIZE[0], 2), rate=0, burst=min(30, 6 + int((speed - DUST_SPEED) / 25)), duration=0.02,
+        direction=270, spread=150, speed=(30, 40 + speed / 8), gravity=(0, 260), drag=3.0, life=(0.3, 0.6),
+        size_start=(3, 5), size_end=(1, 2), colors=[(214, 200, 176, 210), (170, 156, 136, 0)])
+
+
+def debris_config(size):
+    """Bits of a crumbling block, from anywhere in its cell, falling away."""
+    return px.EmitterConfig(
+        shape=("rect", size, size), rate=0, burst=14, duration=0.02, direction=270, spread=120, speed=(40, 140),
+        gravity=(0, 900), life=(0.6, 1.0), size_start=(4, 7), size_end=(3, 5),
+        colors=[(180, 140, 100), (150, 112, 78), (92, 64, 44, 0)])
+
+
+def sparkle_config():
+    """A ring of gold glints where a coin was."""
+    return px.EmitterConfig(
+        shape=("ring", 8), rate=0, burst=16, duration=0.02, spread=360, speed=(20, 60), drag=2.0, life=(0.3, 0.6),
+        size_start=(3, 4), size_end=(1, 1), colors=[(255, 245, 170, 255), (255, 200, 60, 0)])
+
+
 def background(level):
     """A layer of clouds and bushes the size of the level, drawn behind it at reduced opacity."""
     bg = tiles.TileLayer(level.width, level.height, level.tile_size)
@@ -219,12 +250,12 @@ class Game:
         self.cover, self.attic_cover = cover(self.level, SECRET), cover(self.level, ATTIC)
         self.rooms = [(self.cell_block(SECRET), self.cover, "found the secret room"),
                       (self.cell_block(ATTIC), self.attic_cover, "found the hidden attic")]
-        self.walls = None
+        self.walls = self.dust = self.sparkle = None
         self.reset()
 
     def close(self):
         for o in (self.walls, self.world, self.ctl, self.cam, self.pcam, self.level, self.bg, self.far, self.cover,
-                  self.attic_cover):
+                  self.attic_cover, self.dust, self.sparkle):
             o.close()
 
     def say(self, line):
@@ -248,8 +279,13 @@ class Game:
             self.walls.close()
         self.walls = tiles.TileCollider(self.level, SOLID, CHUNK)
         self.walls.sync(self.level, w)
-        px, py = START
-        self.player = w.add(co.Rect(px - PLAYER_SIZE[0] / 2, py - PLAYER_SIZE[1] / 2, *PLAYER_SIZE), "kinematic")
+        for fx in (self.dust, self.sparkle):
+            if fx is not None:
+                fx.close()
+        self.dust = px.ParticleSet(seed=SHAKE_SEED)  # dust and debris: see-through squares
+        self.sparkle = px.ParticleSet(seed=SHAKE_SEED + 1)  # coin glints: additive discs
+        sx, sy = START
+        self.player = w.add(co.Rect(sx - PLAYER_SIZE[0] / 2, sy - PLAYER_SIZE[1] / 2, *PLAYER_SIZE), "kinematic")
         self.vel, self.grounded, self.coyote, self.landings = (0.0, 0.0), False, 0.0, 0
         self.checkpoint, self.deaths = START, 0
         self.coins = [(160, 365), (380, 460), (620, 365), (900, 270), (1120, 365), (1280, 430), (736, 655),
@@ -364,6 +400,8 @@ class Game:
         if r.on_floor and vy > 0:
             if not self.grounded and vy > HARD_LANDING:
                 self.land(vy)
+            if not self.grounded and vy > DUST_SPEED:
+                self.puff(vy)
             self.grounded, vy = True, 0.0
             if any(self.walls.owns(h.id) for h in r.hits):  # standing on the level, not on something else
                 self.stand()
@@ -379,6 +417,16 @@ class Game:
         self.fade_covers()
         self.cam.follow(self.player.position)
         self.cam.update(STEP)
+        self.dust.update(STEP)
+        self.sparkle.update(STEP)
+
+    def puff(self, speed):
+        """Dust from the player's feet on a landing."""
+        b = self.player.shape.aabb()
+        self.dust.spawn(dust_config(speed), (b.x + b.w / 2, b.y + b.h))
+
+    def particle_count(self):
+        return self.dust.particle_count() + self.sparkle.particle_count()
 
     def slide(self, motion):
         r = self.world.move_and_slide(self.player, motion)
@@ -414,6 +462,7 @@ class Game:
             self.level.set(*cell, 0)
             self.walls.invalidate(*cell)
             self.gone[cell] = REGROW_TICKS
+            self.dust.spawn(debris_config(self.level.tile_size[0]), self.level.cell_rect(*cell).center)
             changed = True
         body = self.player.shape.aabb()
         for cell in sorted(self.gone):
@@ -469,6 +518,9 @@ class Game:
     def collect(self):
         p = self.player.shape
         kept = [c for c in self.coins if not p.overlaps(co.Circle(c, 6))]
+        for c in self.coins:
+            if c not in kept:
+                self.sparkle.spawn(sparkle_config(), c)
         if len(kept) < len(self.coins):
             self.score += len(self.coins) - len(kept)
             self.coins = kept
@@ -516,6 +568,7 @@ class Game:
             target.draw_tiles(self.far, tileset, self.backdrop(FAR))  # the same camera, filled in again
         target.draw_tiles(self.bg, tileset, cam)
         target.draw_tiles(self.level, tileset, cam)
+        target.draw_particles(self.dust, px.Style(shape="square"), cam)
         self.shown = 0
         for c in self.coins:  # sprites: skipped when off screen
             spin = max(0.15, abs(math.cos(t * 3 + c[0] * 0.01)))
@@ -527,6 +580,7 @@ class Game:
         x, y, w, h = cam.world_rect_to_screen(self.player.shape.aabb())
         bk.draw.rect(target, (240, 120, 60), (x, y, w, h))
         bk.draw.rect(target, (60, 30, 20), (x, y, w, h), 2)
+        target.draw_particles(self.sparkle, px.Style(shape="disc", blend="add"), cam)
         for _, layer, _ in self.rooms:
             target.draw_tiles(layer, tileset, cam)
         if self.debug:
@@ -560,7 +614,7 @@ class Game:
         cx, cy = cam.center
         status = (f"zoom {cam.zoom:.2f}  snap {'on' if cam.pixel_snap else 'off'}  centre ({cx:.0f}, {cy:.0f})  "
                   f"cells {x1 - x0}x{y1 - y0}  coins {self.score}/{self.score + len(self.coins)} "
-                  f"({self.shown} on screen)  deaths {self.deaths}  {'shaking' if cam.is_shaking else ''}")
+                  f"({self.shown} on screen)  deaths {self.deaths}  particles {self.particle_count()}  {'shaking' if cam.is_shaking else ''}")
         font.draw(target, status, (12, 25), 13, DIM)
         if self.log:
             font.draw(target, self.log[-1][:48], (W - 330, 25), 13, TEXT)

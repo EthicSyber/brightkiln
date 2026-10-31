@@ -43,6 +43,18 @@
   test (software and GPU), Rust FFI proptests (config round trips; C emitters, sets and views replaying Rust under
   random calls; C drawing equal to Rust's; tint and blend through blits and `place`; Rng parity; misuse), Python tests
   (replays, views, software against GPU within 2 per channel for every style, blend and a camera).
+- **Particles**, piece 4: docs and demos. Tutorial chapter 15, "Particles" (one-shot effects with `spawn`, a looping
+  emitter carried through a set view, local and world space, sprites and sheet frames, additive glow, drawing through
+  the camera, replays with seeds, `Rng` and `rng_state`, pitfalls), and `tint` and `blend` in the sprites chapter.
+  Runnable rustdoc examples on every public item of `particles`, `rng` and `particle_draw`. New
+  `python/particles_demo.py`: a fountain of sprite-sheet droplets, a carried torch whose flame switches between local
+  and world space, explosions on demand (additive sparks and smoke as one-shots, colours from a seeded `Rng`), snow
+  made above a following, zooming camera over a parallax backdrop, live particle counts, and a replay key that plays
+  every input since the last reset again from the same seeds and checks the frame comes out the same; software or GPU
+  window, callback or polling loop. `python/tilemap_demo.py` gains landing dust (bigger for harder landings), debris
+  from crumbling blocks and coin sparkles, seeded from the demo's seed. Tested: both demos in both loops and both
+  windows, software against GPU within 2 per channel, replays and same-inputs determinism, local/world space, one-shot
+  clean-up, the effects in the tilemap demo.
 
 ## 0.26.0
 

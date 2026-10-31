@@ -79,6 +79,23 @@ impl fmt::Display for ParticleError {
 impl std::error::Error for ParticleError {}
 
 /// Where new particles appear, around the emitter's position and turned by its angle.
+///
+/// ```
+/// use brightkiln::collide::Vec2;
+/// use brightkiln::particles::{Emitter, EmitterConfig, SpawnShape};
+///
+/// let mut cfg = EmitterConfig::default();
+/// cfg.shape = SpawnShape::Ring { r: 10.0 };
+/// cfg.burst = 8;
+/// cfg.speed = (0.0, 0.0);
+/// let mut e = Emitter::new(cfg, 3).unwrap();
+/// e.set_position(Vec2::new(50.0, 50.0)).unwrap();
+/// e.start();
+/// for p in e.particles() {
+///     let (dx, dy) = (p.pos.x - 50.0, p.pos.y - 50.0);
+///     assert!(((dx * dx + dy * dy).sqrt() - 10.0).abs() < 1e-3); // all on the ring
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SpawnShape {
     /// At the emitter's position.
@@ -94,6 +111,25 @@ pub enum SpawnShape {
 }
 
 /// Whether live particles move when the emitter moves.
+///
+/// ```
+/// use brightkiln::collide::Vec2;
+/// use brightkiln::particles::{Emitter, EmitterConfig, Space};
+///
+/// let mut cfg = EmitterConfig::default();
+/// cfg.rate = 0.0;
+/// cfg.burst = 1;
+/// cfg.speed = (0.0, 0.0);
+/// let mut trail = Emitter::new(cfg, 0).unwrap();
+/// cfg.space = Space::Local;
+/// let mut torch = Emitter::new(cfg, 0).unwrap();
+/// for e in [&mut trail, &mut torch] {
+///     e.start();
+///     e.set_position(Vec2::new(30.0, 0.0)).unwrap();
+/// }
+/// assert_eq!(trail.particles()[0].pos, Vec2::ZERO); // left behind
+/// assert_eq!(torch.particles()[0].pos, Vec2::new(30.0, 0.0)); // carried along
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Space {
     /// Particles stay where they are in the world when the emitter moves (a trail behind a rocket).
@@ -107,6 +143,29 @@ pub enum Space {
 ///
 /// Every number must be finite. [`Emitter::new`] and [`Emitter::set_config`] check the limits given here and refuse
 /// the config with [`ParticleError::BadValue`] otherwise.
+///
+/// ```
+/// use brightkiln::particles::{EmitterConfig, SpawnShape};
+/// use brightkiln::{collide::Vec2, Color};
+///
+/// let clear = Color::new(0, 0, 0, 0);
+/// let smoke = EmitterConfig {
+///     shape: SpawnShape::Circle { r: 6.0 },
+///     rate: 30.0,
+///     life: (1.0, 2.0),
+///     speed: (10.0, 30.0),
+///     spread: 40.0,
+///     gravity: Vec2::new(0.0, -20.0), // drifts up
+///     drag: 0.5,
+///     size_start: (4.0, 6.0),
+///     size_end: (12.0, 16.0),
+///     colors: [Color::new(90, 90, 90, 200), Color::new(60, 60, 60, 0), clear, clear],
+///     color_count: 2,
+///     ..EmitterConfig::default()
+/// };
+/// assert!(smoke.validate().is_ok());
+/// assert_eq!(smoke.color_at(0.5), Color::new(75, 75, 75, 100)); // halfway between the two stops
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EmitterConfig {
     /// Where particles appear. Sizes 0 to [`BK_MAX_PARTICLE_VALUE`].
@@ -263,6 +322,26 @@ impl EmitterConfig {
 }
 
 /// One live particle, as [`Emitter::particles`] shows it after an update: ready to draw.
+///
+/// ```
+/// # use brightkiln::collide::Vec2;
+/// # use brightkiln::particles::{Emitter, EmitterConfig};
+/// let mut cfg = EmitterConfig::default();
+/// cfg.rate = 0.0;
+/// cfg.burst = 1;
+/// cfg.life = (2.0, 2.0);
+/// cfg.size_start = (2.0, 2.0);
+/// cfg.size_end = (10.0, 10.0);
+/// let mut e = Emitter::new(cfg, 0).unwrap();
+/// e.start();
+/// for _ in 0..60 {
+///     e.update(1.0 / 60.0);
+/// }
+/// let p = e.particles()[0];
+/// assert!((p.age - 1.0).abs() < 1e-3 && p.life == 2.0);
+/// assert!((p.size - 6.0).abs() < 1e-2); // halfway from 2 to 10
+/// assert!(p.pos.y < 0.0); // the default config goes up
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle {
     /// Where it is, in world coordinates.
@@ -288,6 +367,17 @@ pub struct Particle {
 
 impl Particle {
     /// How far through its life it is: `age / life`, from 0 up to 1.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.life = (4.0, 4.0);
+    /// let mut e = Emitter::new(cfg, 0).unwrap();
+    /// e.burst(1);
+    /// e.update(1.0);
+    /// assert!((e.particles()[0].progress() - 0.25).abs() < 1e-3);
+    /// ```
     pub fn progress(&self) -> f32 {
         self.age / self.life
     }
@@ -304,6 +394,15 @@ fn wrap_deg(a: f32) -> f32 {
 }
 
 /// An emitter of particles. See the [module docs](self) for an example.
+///
+/// ```
+/// use brightkiln::particles::{Emitter, EmitterConfig};
+///
+/// let mut e = Emitter::new(EmitterConfig::default(), 1).unwrap(); // 10 a second
+/// e.start();
+/// e.update(0.5);
+/// assert_eq!(e.count(), 5);
+/// ```
 #[derive(Clone, Debug)]
 pub struct Emitter {
     config: EmitterConfig,
@@ -322,6 +421,16 @@ pub struct Emitter {
 impl Emitter {
     /// A stopped emitter at (0, 0) with angle 0, drawing its randomness from `seed`. Call [`Emitter::start`] to
     /// begin. `Err(BadValue)` if the config fails [`EmitterConfig::validate`].
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let e = Emitter::new(EmitterConfig::default(), 9).unwrap();
+    /// assert!(!e.is_emitting() && e.count() == 0);
+    /// let mut bad = EmitterConfig::default();
+    /// bad.max_particles = 0;
+    /// assert!(Emitter::new(bad, 9).is_err());
+    /// ```
     pub fn new(config: EmitterConfig, seed: u32) -> Result<Emitter, ParticleError> {
         config.validate()?;
         Ok(Emitter {
@@ -339,6 +448,13 @@ impl Emitter {
     }
 
     /// The config.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// assert_eq!(e.config().rate, 10.0);
+    /// ```
     pub fn config(&self) -> &EmitterConfig {
         &self.config
     }
@@ -372,6 +488,15 @@ impl Emitter {
     }
 
     /// Where new particles appear.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// assert_eq!(e.position(), Vec2::ZERO);
+    /// e.set_position(Vec2::new(3.0, 4.0)).unwrap();
+    /// assert_eq!(e.position(), Vec2::new(3.0, 4.0));
+    /// ```
     pub fn position(&self) -> Vec2 {
         self.pos
     }
@@ -405,12 +530,30 @@ impl Emitter {
     }
 
     /// The emitter's angle in degrees, clockwise.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.set_angle(90.0).unwrap();
+    /// assert_eq!(e.angle(), 90.0);
+    /// ```
     pub fn angle(&self) -> f32 {
         self.angle
     }
 
     /// Turn the emitter: it turns the spawn shape and the direction of new particles (live ones keep going their
     /// way). `Err(BadValue)` unless finite.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap(); // direction 270: up
+    /// e.set_angle(90.0).unwrap(); // a quarter turn clockwise: right
+    /// e.burst(1);
+    /// assert!(e.particles()[0].vel.x > 49.9); // 50 units a second to the right
+    /// assert!(e.set_angle(f32::NAN).is_err());
+    /// ```
     pub fn set_angle(&mut self, degrees: f32) -> Result<(), ParticleError> {
         if !degrees.is_finite() {
             return Err(ParticleError::BadValue);
@@ -420,17 +563,60 @@ impl Emitter {
     }
 
     /// The generator's state; with [`Emitter::set_rng_state`] it replays the same randomness.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.spread = 360.0;
+    /// let mut e = Emitter::new(cfg, 5).unwrap();
+    /// let saved = e.rng_state();
+    /// e.burst(3);
+    /// let first = e.particles().to_vec();
+    /// e.clear();
+    /// e.set_rng_state(saved);
+    /// e.burst(3);
+    /// assert_eq!(e.particles(), &first[..]); // the same three again
+    /// ```
     pub fn rng_state(&self) -> u32 {
         self.rng.state()
     }
 
     /// Put the generator back to a state from [`Emitter::rng_state`] (or reseed it with any number).
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.spread = 360.0;
+    /// let mut a = Emitter::new(cfg, 1).unwrap();
+    /// let mut b = Emitter::new(cfg, 2).unwrap();
+    /// b.set_rng_state(a.rng_state()); // now b draws what a draws
+    /// a.burst(4);
+    /// b.burst(4);
+    /// assert_eq!(a.particles(), b.particles());
+    /// ```
     pub fn set_rng_state(&mut self, state: u32) {
         self.rng.set_state(state);
     }
 
     /// Begin emitting (again): make `burst` particles now, then `rate` a second for `duration` seconds (or until
     /// [`Emitter::stop`] when it is 0). Live particles stay.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.burst = 6;
+    /// cfg.duration = 1.0;
+    /// let mut e = Emitter::new(cfg, 0).unwrap();
+    /// e.start();
+    /// assert_eq!(e.count(), 6); // the burst, at once
+    /// for _ in 0..120 {
+    ///     e.update(1.0 / 60.0);
+    /// }
+    /// assert!(!e.is_emitting()); // the duration is over
+    /// ```
     pub fn start(&mut self) {
         self.emitting = true;
         self.emit_time = 0.0;
@@ -441,11 +627,31 @@ impl Emitter {
     }
 
     /// Stop making new particles; live ones play out.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.start();
+    /// e.update(0.5);
+    /// e.stop();
+    /// e.update(0.25);
+    /// assert_eq!(e.count(), 5); // no new ones; the old ones play out
+    /// ```
     pub fn stop(&mut self) {
         self.emitting = false;
     }
 
     /// Whether it is making particles (between `start` and `stop` or the end of `duration`).
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// assert!(!e.is_emitting());
+    /// e.start();
+    /// assert!(e.is_emitting());
+    /// ```
     pub fn is_emitting(&self) -> bool {
         self.emitting
     }
@@ -471,6 +677,19 @@ impl Emitter {
     }
 
     /// Make `n` particles now (whether or not it is emitting). Those that do not fit are dropped.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.max_particles = 8;
+    /// let mut e = Emitter::new(cfg, 0).unwrap();
+    /// e.burst(5);
+    /// assert_eq!(e.count(), 5);
+    /// assert!(!e.is_emitting()); // a burst does not start it
+    /// e.burst(5);
+    /// assert_eq!((e.count(), e.dropped()), (8, 2));
+    /// ```
     pub fn burst(&mut self, n: u32) {
         for i in 0..n {
             if !self.spawn(0.0) {
@@ -481,21 +700,60 @@ impl Emitter {
     }
 
     /// The live particles, oldest first (draw in this order so newer ones go on top).
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.start();
+    /// for _ in 0..30 {
+    ///     e.update(1.0 / 60.0);
+    /// }
+    /// assert!(e.particles().windows(2).all(|w| w[0].age >= w[1].age)); // oldest first
+    /// ```
     pub fn particles(&self) -> &[Particle] {
         &self.particles
     }
 
     /// How many particles are live.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.burst(3);
+    /// assert_eq!(e.count(), e.particles().len());
+    /// ```
     pub fn count(&self) -> usize {
         self.particles.len()
     }
 
     /// How many particles were not made because `max_particles` were live, since the emitter was made.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.max_particles = 2;
+    /// let mut e = Emitter::new(cfg, 0).unwrap();
+    /// e.burst(5);
+    /// assert_eq!(e.dropped(), 3);
+    /// ```
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
 
     /// Remove every live particle (emission carries on if it was on).
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.start();
+    /// e.clear();
+    /// assert_eq!(e.count(), 0);
+    /// assert!(e.is_emitting()); // still on
+    /// ```
     pub fn clear(&mut self) {
         self.particles.clear();
     }
@@ -504,6 +762,18 @@ impl Emitter {
     /// moved on by the part of the step after their birth, so a fast emitter makes an even stream rather than
     /// clumps. If more particles are due in one step than `max_particles`, only the newest `max_particles` are tried
     /// and the rest count as dropped, so a step's work stays bounded. Negative, zero and non-finite times are ignored.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.start();
+    /// e.update(0.3);
+    /// assert_eq!(e.count(), 3);
+    /// e.update(-1.0); // ignored, like 0 and NaN
+    /// e.update(f32::NAN);
+    /// assert_eq!(e.count(), 3);
+    /// ```
     pub fn update(&mut self, dt: f32) {
         if !dt.is_finite() || dt <= 0.0 {
             return;
@@ -658,6 +928,13 @@ pub struct ParticleSet {
 
 impl ParticleSet {
     /// An empty set; the emitters it makes with [`ParticleSet::spawn`] take seeds drawn from `seed`.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let set = ParticleSet::new(1);
+    /// assert!(set.is_empty() && set.particle_count() == 0);
+    /// ```
     pub fn new(seed: u32) -> ParticleSet {
         ParticleSet { emitters: BTreeMap::new(), next_id: 1, rng: Rng::new(seed) }
     }
@@ -673,6 +950,17 @@ impl ParticleSet {
     }
 
     /// Add an emitter you made; it stays until [`ParticleSet::remove`]. Returns its id.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let mut e = Emitter::new(EmitterConfig::default(), 2).unwrap();
+    /// e.start();
+    /// let id = set.add(e).unwrap();
+    /// assert_eq!(id, 1);
+    /// assert!(!set.is_one_shot(id)); // it stays until removed
+    /// ```
     pub fn add(&mut self, emitter: Emitter) -> Result<u32, ParticleError> {
         self.insert(emitter, false)
     }
@@ -680,6 +968,19 @@ impl ParticleSet {
     /// Make an emitter from `config` at `pos` (seeded from the set), start it, and remove it by itself once it
     /// [`is_done`](Emitter::is_done). Give it a `duration` (or call `stop` on it) or it never finishes.
     /// `Err(BadValue)` for a bad config or position.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let mut pop = EmitterConfig::default();
+    /// pop.rate = 0.0;
+    /// pop.burst = 5;
+    /// pop.duration = 0.01;
+    /// let id = set.spawn(pop, Vec2::new(10.0, 10.0)).unwrap();
+    /// assert!(set.is_one_shot(id) && set.particle_count() == 5);
+    /// assert!(set.spawn(pop, Vec2::new(f32::NAN, 0.0)).is_err());
+    /// ```
     pub fn spawn(&mut self, config: EmitterConfig, pos: Vec2) -> Result<u32, ParticleError> {
         let mut e = Emitter::new(config, 0)?;
         e.set_position(pos)?;
@@ -692,62 +993,185 @@ impl ParticleSet {
     }
 
     /// The emitter with this id, if it is still in the set.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let id = set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// assert_eq!(set.get(id).unwrap().count(), 0);
+    /// assert!(set.get(0).is_none() && set.get(id + 1).is_none());
+    /// ```
     pub fn get(&self, id: u32) -> Option<&Emitter> {
         self.emitters.get(&id).map(|e| &e.emitter)
     }
 
     /// The emitter with this id, to move, turn, stop or change.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let id = set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// set.get_mut(id).unwrap().set_position(Vec2::new(5.0, 5.0)).unwrap(); // follow a player, say
+    /// assert_eq!(set.get(id).unwrap().position(), Vec2::new(5.0, 5.0));
+    /// ```
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Emitter> {
         self.emitters.get_mut(&id).map(|e| &mut e.emitter)
     }
 
     /// Whether the emitter was made by [`ParticleSet::spawn`] and so removes itself when done.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let kept = set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// let mut once = EmitterConfig::default();
+    /// once.duration = 0.1;
+    /// let shot = set.spawn(once, Vec2::ZERO).unwrap();
+    /// assert!(!set.is_one_shot(kept) && set.is_one_shot(shot));
+    /// ```
     pub fn is_one_shot(&self, id: u32) -> bool {
         self.emitters.get(&id).is_some_and(|e| e.one_shot)
     }
 
     /// Take an emitter out, particles and all; `None` if there is no such id.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let id = set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// let e = set.remove(id).unwrap(); // yours again
+    /// assert!(set.get(id).is_none() && set.remove(id).is_none());
+    /// assert_ne!(set.add(e).unwrap(), id); // ids are never reused
+    /// ```
     pub fn remove(&mut self, id: u32) -> Option<Emitter> {
         self.emitters.remove(&id).map(|e| e.emitter)
     }
 
     /// How many emitters are in the set.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// assert_eq!(set.len(), 1);
+    /// ```
     pub fn len(&self) -> usize {
         self.emitters.len()
     }
 
     /// Whether the set has no emitters.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// assert!(set.is_empty());
+    /// set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// assert!(!set.is_empty());
+    /// ```
     pub fn is_empty(&self) -> bool {
         self.emitters.is_empty()
     }
 
     /// The emitters' ids, lowest first.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// for _ in 0..3 {
+    ///     set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// }
+    /// set.remove(2);
+    /// assert_eq!(set.ids().collect::<Vec<_>>(), [1, 3]);
+    /// ```
     pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.emitters.keys().copied()
     }
 
     /// The emitters with their ids, lowest id first (the order to draw them in).
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// for n in 1..=3 {
+    ///     let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    ///     e.burst(n);
+    ///     set.add(e).unwrap();
+    /// }
+    /// let counts: Vec<(u32, usize)> = set.iter().map(|(id, e)| (id, e.count())).collect();
+    /// assert_eq!(counts, [(1, 1), (2, 2), (3, 3)]);
+    /// ```
     pub fn iter(&self) -> impl Iterator<Item = (u32, &Emitter)> + '_ {
         self.emitters.iter().map(|(&id, e)| (id, &e.emitter))
     }
 
     /// Every live particle: emitters lowest id first, each emitter's oldest first (the order to draw them in).
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// for n in [2, 3] {
+    ///     let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    ///     e.burst(n);
+    ///     set.add(e).unwrap();
+    /// }
+    /// assert_eq!(set.particles().count(), 5); // pass this to draw_particles
+    /// ```
     pub fn particles(&self) -> impl Iterator<Item = &Particle> + '_ {
         self.emitters.values().flat_map(|e| e.emitter.particles())
     }
 
     /// Live particles over all emitters.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.burst(4);
+    /// set.add(e).unwrap();
+    /// assert_eq!(set.particle_count(), 4);
+    /// ```
     pub fn particle_count(&self) -> usize {
         self.emitters.values().map(|e| e.emitter.count()).sum()
     }
 
     /// Remove every emitter. Ids are still never reused.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let id = set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap();
+    /// set.clear();
+    /// assert!(set.is_empty());
+    /// assert!(set.add(Emitter::new(EmitterConfig::default(), 0).unwrap()).unwrap() > id);
+    /// ```
     pub fn clear(&mut self) {
         self.emitters.clear();
     }
 
     /// Update every emitter (lowest id first), then remove one-shot emitters that are done. Negative, zero and
     /// non-finite times are ignored.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet};
+    /// let mut set = ParticleSet::new(1);
+    /// let mut e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// e.start();
+    /// set.add(e).unwrap();
+    /// set.update(0.5);
+    /// assert_eq!(set.particle_count(), 5); // 10 a second
+    /// ```
     pub fn update(&mut self, dt: f32) {
         if !dt.is_finite() || dt <= 0.0 {
             return;

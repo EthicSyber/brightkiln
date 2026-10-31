@@ -1,9 +1,9 @@
 # brightkiln tutorial (Python)
 
 This walks you from your first picture to a small game, then shows how to draw on the GPU, how to animate,
-turn and scale sprites, how to read input through actions and how to make things collide. Every
-example is a complete program: copy it into a file and run it. They are all run by the test suite
-(`python/tests/test_docs.py`), so they work as written.
+turn and scale sprites, how to read input through actions, how to make things collide, how to scroll a camera over
+a tile map and how to make particle effects. Every example is a complete program: copy it into a file and run it.
+They are all run by the test suite (`python/tests/test_docs.py`), so they work as written.
 
 ## Before you start
 
@@ -553,6 +553,8 @@ it, on a `Surface` and on a GPU `Canvas` alike:
 | `angle=30` | turn it 30 degrees clockwise |
 | `flip=(True, False)` | mirror it left-right (and/or upside down) in place |
 | `alpha=128` | fade it (0 invisible, 255 as it is) |
+| `tint=(255, 120, 120)` | multiply its colours (and alpha, with a fourth number) by these: white leaves it as it is, red makes it redder |
+| `blend="add"` | add it to what is there instead of covering it, so it glows (`"alpha"`, the usual see-through mix, is the default) |
 
 With any of them, `dest` may be fractional, so a sprite can move smoothly by less than a pixel a frame. Pixels
 are not smoothed: each one shows the nearest pixel of the picture, which keeps pixel art crisp.
@@ -1714,7 +1716,253 @@ stones over spikes, and a roof that drops you into the attic) fall when stood on
 and `sync`, and `owns` checks that the floor underfoot is the level. Hills and distant clouds scroll behind it
 through `parallax`.
 
-## 15. When something goes wrong
+## 15. Particles
+
+Sparks, smoke, dust, rain, snow: effects made of many small things that live for a moment. `brightkiln.particles`
+makes them. An **emitter** makes particles from an `EmitterConfig` (where they appear, how many a second, which way and
+how fast they go, how long they live, and how their size and colour change); you `update` it once per step and draw
+it with `draw_particles`. A **particle set** holds many emitters, updates and draws them together, and plays
+fire-and-forget effects that remove themselves when they are done.
+
+Positions are world coordinates with y down, and angles are degrees clockwise on screen, as everywhere else: 0 points
+right, 90 down and 270 up.
+
+### One-shot effects
+
+Most effects happen once: a puff of dust, a burst of sparks. Give the config a `burst` (made at once), `rate=0` (no
+stream after it) and a short `duration` (so the emitter knows it has stopped), and `spawn` it into a set. The set
+starts it and takes it out by itself once its last particle has died.
+
+```python
+import brightkiln as bk
+from brightkiln import particles
+
+sparks = particles.EmitterConfig(
+    rate=0, burst=40, duration=0.05,      # 40 at once, then nothing more
+    spread=360, speed=(40, 120),          # every direction, each its own speed
+    gravity=(0, 200), drag=1.0,           # falling, and slowing down
+    life=(0.3, 0.7), size_start=(4, 5), size_end=(1, 1),
+    colors=[(255, 240, 160), (255, 120, 20), (200, 30, 0, 0)])   # hot, then orange, then gone
+
+effects = particles.ParticleSet(seed=1)
+screen = bk.Surface((160, 120))
+effects.spawn(sparks, (80, 60))
+assert effects.particle_count() == 40
+for step in range(60):                    # one second at 60 steps a second
+    effects.update(1 / 60)
+    screen.fill((10, 10, 30))
+    screen.draw_particles(effects, particles.Style(shape="disc"))
+assert len(effects) == 0                  # it removed itself
+```
+
+Pairs like `speed=(40, 120)` are a range: each particle picks its own value in it, which is what makes an effect look
+natural. A single number means the same for every particle. Up to four `colors` are spread over a life, first at
+birth and last at death, and blended in between, alpha included, so fading out is just a last colour with alpha 0.
+
+### A looping emitter that moves
+
+A torch, an engine, a fountain: an emitter that keeps going. Leave `duration` at 0 so it emits until you `stop` it,
+`add` it to a set (the set keeps its own copy), and keep the view that `get` gives back: moving the view moves the
+emitter inside the set. Move it every step, before `update`.
+
+```python
+from brightkiln import particles
+
+flame = particles.Emitter(particles.EmitterConfig(
+    rate=60, direction=270, spread=30, speed=(20, 50), life=(0.3, 0.6),
+    colors=[(255, 220, 120), (255, 80, 0, 0)]), seed=7)
+flame.start()
+
+effects = particles.ParticleSet(seed=1)
+torch_id = effects.add(flame)             # the set keeps a copy and gives it an id
+torch = effects.get(torch_id)             # a view of the emitter inside the set
+player = [40.0, 100.0]
+for step in range(60):
+    player[0] += 2                        # the player walks right...
+    torch.position = (player[0], player[1] - 16)   # ...carrying the torch
+    effects.update(1 / 60)
+assert torch.position == (160.0, 84.0)
+assert 15 <= torch.count() <= 40          # about half a second's worth of flame is alive
+torch.stop()                              # the flame dies down
+for step in range(60):
+    effects.update(1 / 60)
+assert torch.count() == 0 and torch.is_done()
+assert len(effects) == 1                  # an added emitter stays until you remove it
+effects.remove(torch_id)
+assert torch_id not in effects
+```
+
+An `Emitter` can also be used on its own, without a set: `update` it and draw it the same way.
+
+### Local and world space
+
+When an emitter moves, what happens to the particles it has already made? With `space="world"` (the default) they stay
+where they are in the world, so a moving emitter leaves a trail: smoke behind a rocket. With `space="local"` they move
+along with the emitter: a flame on a torch that a player is carrying.
+
+```python
+from brightkiln import particles
+
+config = particles.EmitterConfig(rate=0, burst=1, speed=0)
+trail = particles.Emitter(config)
+config.space = "local"
+carried = particles.Emitter(config)
+for e in (trail, carried):
+    e.start()                             # one particle, at (0, 0)
+    e.position = (50, 0)                  # then the emitter moves
+assert trail.particles()[0].pos == (0, 0)       # left behind
+assert carried.particles()[0].pos == (50, 0)    # came along
+```
+
+Changing an emitter's `config` (to switch space, say) keeps its live particles; new ones follow the new settings.
+
+### Sprites and sheet frames
+
+Solid squares and discs are cheap and look fine small. For anything else, give the `Style` an image: each particle is
+drawn as the image scaled to the particle's `size` (its width in pixels), turned by its `angle` and tinted by its
+colour. Draw the image in white and let the colours tint it. With a `SpriteSheet`, frames `first .. first + frames`
+play once over each particle's life: a raindrop that splashes, a spark that fades through four pictures.
+
+```python
+import brightkiln as bk
+from brightkiln import particles
+
+drops = bk.Surface((32, 8))               # four 8 x 8 frames, from a drop to a splash
+for i, (w, h) in enumerate([(4, 6), (6, 5), (7, 3), (8, 2)]):
+    bk.draw.rect(drops, (255, 255, 255), (i * 8 + (8 - w) // 2, (8 - h) // 2, w, h))
+sheet = bk.SpriteSheet(drops, (8, 8))
+
+fountain = particles.Emitter(particles.EmitterConfig(
+    rate=80, spread=20, speed=(150, 190), gravity=(0, 400), life=1.0,
+    size_start=8, size_end=12,            # 8 is the frame's own size; 12 draws it half as big again
+    rotation=(-20, 20),                   # each turned a little
+    colors=[(255, 255, 255), (120, 180, 255, 0)]), seed=3)
+fountain.position = (80, 110)
+fountain.start()
+style = particles.Style(image=drops, sheet=sheet, first=0, frames=4)
+
+screen = bk.Surface((160, 120))
+for step in range(45):
+    fountain.update(1 / 60)
+    screen.fill((20, 20, 40))
+    screen.draw_particles(fountain, style)
+```
+
+On a GPU canvas the image must be a `gpu.Image` of that canvas's context (`canvas.context.image(drops)`); the sheet
+can be the same one.
+
+### Glow: additive blending
+
+`blend="add"` adds each particle's colour (times its alpha) to what is already there instead of covering it. Where
+particles overlap they get brighter, up to white, so fire, sparks, magic and light look like they glow. It looks best
+on a dark background; on white it shows nothing. Smoke and dust, which should darken and hide what is behind them,
+keep the usual `blend="alpha"`.
+
+```python
+import brightkiln as bk
+from brightkiln import particles
+
+screen = bk.Surface((40, 40))
+screen.fill((0, 0, 60))
+glow = particles.Style(shape="square", blend="add")
+dot = [particles.Particle(pos=(20, 20), size=10, color=(200, 80, 0))]
+screen.draw_particles(dot, glow)
+assert screen.get_at((20, 20)) == (200, 80, 60, 255)      # added to the blue
+screen.draw_particles(dot, glow)
+assert screen.get_at((20, 20)) == (255, 160, 60, 255)     # twice as bright, and red stops at 255
+```
+
+`draw_particles` also takes a plain list of `Particle`s, as here, if you make particles yourself.
+
+The same `tint` and `blend` work on any sprite: `blit(..., tint=(255, 120, 120), blend="add")` (section 11).
+
+### Through the camera
+
+Pass a camera, and particles are drawn as the camera sees them: world positions go to the screen, sizes grow with the
+zoom, nothing is drawn outside the camera's viewport, and particles outside it are skipped quickly. Keep the
+particles in world coordinates, like everything else in the level.
+
+```python
+import brightkiln as bk
+from brightkiln import camera, particles
+
+dust = particles.EmitterConfig(rate=0, burst=10, duration=0.02, spread=180, speed=(20, 40), life=0.5,
+                               colors=[(200, 190, 170, 200), (160, 150, 130, 0)])
+effects = particles.ParticleSet(seed=2)
+effects.spawn(dust, (1000, 300))          # world coordinates: far right of the start of the level
+
+screen = bk.Surface((320, 180))
+with camera.Camera((0, 0, 320, 180)) as cam:
+    cam.center = (1000, 280)
+    cam.zoom = 2                          # each particle is drawn twice as big
+    cam.update(1 / 60)
+    effects.update(1 / 60)
+    screen.fill((0, 0, 0))
+    screen.draw_particles(effects, particles.Style(), cam)
+    x, y = cam.world_to_screen((1000, 300))
+    assert (x, y) == (160, 130)           # where the puff is on screen
+```
+
+### Replays: the same seed, the same particles
+
+Every random choice an emitter makes comes from its own seeded generator: give the same seed and the same steps, and
+you get the same particles, bit for bit, every run on the same machine. That makes replays, recorded demos, tests
+and networked games that only send inputs possible. A set seeds the emitters it `spawn`s from its own seed, in order,
+so a set too replays exactly. Keep to whole fixed steps (`update(1 / 60)`) rather than the frame time, which varies.
+
+For your own random choices (which colour this explosion is, where the next spark flies) use `particles.Rng`, which
+gives the same numbers as the emitters do in Rust, C and Python. An emitter's `rng_state` can be saved and put back to
+replay its randomness from a point.
+
+```python
+from brightkiln import particles
+
+def play(seed):
+    effects = particles.ParticleSet(seed=seed)
+    rng = particles.Rng(seed)
+    for step in range(120):
+        if step % 30 == 0:                # every half a second, a burst somewhere
+            pos = (rng.range(0, 320), rng.range(0, 180))
+            effects.spawn(particles.EmitterConfig(rate=0, burst=20, duration=0.02, spread=360,
+                                                  speed=(10, 60), life=(0.2, 0.8)), pos)
+        effects.update(1 / 60)
+    return effects.particles()
+
+assert play(5) == play(5)                 # the same seed: the very same particles
+assert play(5) != play(6)
+
+fountain = particles.Emitter(particles.EmitterConfig(spread=90), seed=1)
+saved = fountain.rng_state
+fountain.burst(5)
+first = fountain.particles()
+fountain.clear()
+fountain.rng_state = saved                # back to where it was...
+fountain.burst(5)
+assert fountain.particles() == first      # ...the same five again
+```
+
+### Pitfalls
+
+- A `spawn`ed effect is removed only when it has stopped and its particles have died. With `duration` 0 it never stops
+  by itself: give one-shots a short `duration`, or `stop` them.
+- `size` is the size in pixels at zoom 1: a square's side, a disc's diameter, or a sprite's width.
+- `max_particles` caps each emitter (256 by default); beyond it new particles are dropped, and `dropped()` counts
+  them. Raise it for long-lived or fast streams: rate times the longest life is how many are alive at once.
+- Particles are drawn oldest first, so new ones land on top. To draw smoke under a flame, use two sets (or emitters)
+  and draw the smoke first, as each set is drawn with one `Style`.
+- `ParticleSet.get` gives a view of an emitter in the set; `add` copies the emitter you pass, so changing your
+  original afterwards changes nothing in the set.
+- Update particles in your fixed step, not once per frame, or a fast machine plays effects at a different pace and
+  replays drift.
+- `blend="add"` brightens, so it vanishes on a white background. Use `"alpha"` for dark things like smoke.
+
+`python3 python/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry whose
+flame you can switch between local and world space, explosions on demand (sparks that glow and smoke that drifts up),
+and snow drifting over a parallax backdrop, all through a following, zooming camera, with live particle counts. Press
+T to replay everything since the last reset from the same seed and see the same frame come out. The tilemap demo
+uses particles too: dust when you land, debris from crumbling blocks and sparkles from coins.
+
+## 16. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -1740,4 +1988,4 @@ through `parallax`.
   `--log-stalls` options); `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window), and
   `python/actions_demo.py` is a game with a controls screen; `python/collide_demo.py` is a platformer and a top-down
   room with a debug view of the collisions; `python/tilemap_demo.py` is a scrolling platformer built from tile layers
-  and drawn through a camera.
+  and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays.

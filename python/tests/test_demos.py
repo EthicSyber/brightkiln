@@ -42,6 +42,10 @@ CASES = [
     ("tilemap_demo.py", ["--poll"]),
     ("tilemap_demo.py", ["--gpu"]),
     ("tilemap_demo.py", ["--gpu", "--poll"]),
+    ("particles_demo.py", []),
+    ("particles_demo.py", ["--poll"]),
+    ("particles_demo.py", ["--gpu"]),
+    ("particles_demo.py", ["--gpu", "--poll"]),
 ]
 
 
@@ -76,6 +80,10 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert "actions: move_x, jump, zoom_in, zoom_out, snap, background, debug, reset, quit" in r.stdout, r.stdout
         assert "level: 60x22 cells of 32" in r.stdout and "ticks: " in r.stdout, r.stdout
         assert "solid rectangles from the level's tiles" in r.stdout, r.stdout
+    if script == "particles_demo.py":
+        assert ("actions: move_x, move_y, explode, local, fountain, snow, zoom_in, zoom_out, replay, reset, quit"
+                in r.stdout), r.stdout
+        assert "particles: seed 2027" in r.stdout and "explosions: 0, particles: " in r.stdout, r.stdout
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -897,6 +905,194 @@ def test_tilemap_demo_draws_the_same_on_the_gpu():
                   lambda g: (g.place(500, 100), _run(g, 50)),
                   lambda g: (g.place(23 * 32 + 16, 590), _run(g, 8)),
                   lambda g: (_run(g, 2, [bk.K_MINUS]), g.place(1650, 590), _settle(g, 20))]
+        for i, scene in enumerate(scenes):
+            scene(game)
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface, font)
+            canvas = gpu.Canvas((demo.W, demo.H))
+            game.draw(canvas, font)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
+    finally:
+        game.close()
+
+
+def test_tilemap_demo_landing_puffs_dust_the_same_each_time():
+    def drop():
+        demo, game = _tilemap_game()
+        try:
+            game.place(400, 300)
+            counts = []
+            _run(game, 100, each=lambda g: counts.append(g.dust.particle_count()))
+            assert game.grounded and max(counts) >= 20  # a big puff on a hard landing...
+            assert counts[-1] == 0 and len(game.dust) == 0  # ...gone by itself
+            hop = []
+            _run(game, 1, [bk.K_SPACE])  # a hop lands slower: a smaller puff
+            _run(game, 100, each=lambda g: hop.append(g.dust.particle_count()))
+            assert 0 < max(hop) < max(counts) and hop[-1] == 0
+            return counts + hop
+        finally:
+            game.close()
+
+    assert drop() == drop()
+
+
+def test_tilemap_demo_crumbling_block_throws_debris_and_coins_sparkle():
+    demo, game = _tilemap_game()
+    try:
+        game.place(23 * 32 + 16, 590)  # on the bridge
+        _run(game, 8)  # lands softly: no dust
+        assert game.dust.particle_count() == 0
+        _run(game, demo.CRUMBLE_TICKS - 2)
+        assert (23, 19) in game.gone and game.dust.particle_count() == 14
+        assert any(p.pos[1] > 19 * 32 for p in game.dust.particles())  # debris falling out of the cell
+        game.place(1500, 590)
+        before = len(game.coins)
+        _run(game, 1)
+        assert len(game.coins) == before - 1 and game.sparkle.particle_count() == 16
+        _run(game, 60)
+        assert len(game.sparkle) == 0
+        _run(game, 1, [bk.K_r])  # a reset starts the effects afresh
+        assert game.particle_count() == 0
+    finally:
+        game.close()
+
+
+# ---- the particles demo's game, without a window
+
+
+def _particles_game():
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import particles_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    return particles_demo, particles_demo.Game()
+
+
+def _click(game, pos):
+    game.handle(bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=pos))
+
+
+def test_particles_demo_flame_is_carried_in_local_space_and_trails_in_world_space():
+    demo, game = _particles_game()
+    try:
+        _run(game, 30)
+        _run(game, 40, [bk.K_RIGHT])
+        fx, fy = game.flame_spot()
+        assert game.fire.count() > 20 and game.space == "local"
+        assert all(abs(p.pos[0] - fx) < 40 for p in game.fire.particles())  # carried along
+        _run(game, 1, [bk.K_l])
+        assert game.space == "world" and "flame in world space" in game.log
+        _run(game, 40, [bk.K_RIGHT])
+        fx, _ = game.flame_spot()
+        assert any(p.pos[0] < fx - 60 for p in game.fire.particles())  # left behind: a trail
+        assert game.fire.config.space == "world"
+    finally:
+        game.close()
+
+
+def test_particles_demo_explosions_are_one_shots_that_remove_themselves():
+    demo, game = _particles_game()
+    try:
+        _run(game, 2)
+        assert game.counts()["one-shots"] == 0
+        _run(game, 1, [bk.K_SPACE])
+        _click(game, (700, 300))
+        _run(game, 1)
+        n = game.counts()
+        assert game.explosions == 2 and n["one-shots"] == 4 and n["sparks"] > 100 and n["smoke"] == 16
+        _run(game, 120)
+        n = game.counts()
+        assert n["one-shots"] == 0 and n["sparks"] == 0 and n["smoke"] == 0 and n["fire"] > 0
+        _click(game, (5, 10))  # on the HUD, outside the view: nothing
+        _run(game, 1)
+        assert game.explosions == 2
+    finally:
+        game.close()
+
+
+def test_particles_demo_fountain_plays_frames_and_toggles():
+    demo, game = _particles_game()
+    try:
+        style, _ = game.look(bk.Surface((1, 1)))
+        assert style.frames == 4 and style.image is game.drops and len(style.sheet) == 4
+        _run(game, 60)
+        assert game.fountain.count() > 50
+        _run(game, 1, [bk.K_f])
+        assert not game.fountain.is_emitting()
+        _run(game, 90)
+        assert game.fountain.count() == 0
+        _run(game, 1, [bk.K_f])
+        assert game.fountain.is_emitting()
+    finally:
+        game.close()
+
+
+def test_particles_demo_snow_is_made_above_the_view_and_stays_in_the_world():
+    def above_view(g):
+        v, (x, y) = g.cam.visible_world, g.snow.position
+        return abs(x - v.center[0]) < 1e-3 and abs(y - (v.y - 20)) < 1e-3
+
+    demo, game = _particles_game()
+    still = demo.Game()
+    try:
+        assert game.snow.count() > 100 and above_view(game)  # it starts already snowing
+        _run(game, 90, [bk.K_RIGHT])  # the camera scrolls, and the emitter with it...
+        _run(still, 90)
+        assert game.cam.center[0] > still.cam.center[0] + 50 and above_view(game)
+        # ...but flakes already made stay where they are in the world: the oldest are where they are in a game whose
+        # camera stood still.
+        assert game.snow.particles()[:50] == still.snow.particles()[:50]
+        assert game.snow.particles()[-1] != still.snow.particles()[-1]  # new ones come from the moved emitter
+        _run(game, 1, [bk.K_n])
+        assert not game.snow.is_emitting() and "snow off" in game.log
+    finally:
+        game.close()
+        still.close()
+
+
+def test_particles_demo_replay_gives_the_same_frame():
+    def play(game):
+        _run(game, 20, [bk.K_RIGHT, bk.K_UP])
+        _run(game, 1, [bk.K_SPACE])
+        _click(game, (600, 250))
+        _run(game, 10, [bk.K_l])
+        _run(game, 1, [bk.K_EQUALS])
+        _run(game, 30, [bk.K_LEFT])
+
+    demo, game = _particles_game()
+    other = demo.Game()
+    try:
+        play(game)
+        play(other)
+        assert game.frame_print() == other.frame_print()  # two games, the same inputs: the same particles
+        ticks = len(game.inputs)
+        expected = game.frame_print()
+        _run(game, 1, [bk.K_t])
+        assert game.playback is not None and "replaying" in game.log[-1]
+        _run(game, 5, [bk.K_SPACE, bk.K_DOWN])  # live input is ignored during a replay
+        _run(game, ticks)
+        assert game.playback is None and len(game.inputs) >= ticks
+        assert f"replay of {ticks} ticks: the same frame ({expected})" in game.log
+        assert game.explosions == 2
+    finally:
+        game.close()
+        other.close()
+
+
+def test_particles_demo_draws_the_same_on_the_gpu():
+    """Sprite frames, additive discs, see-through squares and discs, parallax tiles and text draw the same on a
+    Canvas as on a Surface, within 2 per channel, at zoom 1 and zoomed in."""
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _particles_game()
+    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    try:
+        scenes = [lambda g: _run(g, 40, [bk.K_RIGHT]),
+                  lambda g: (_run(g, 1, [bk.K_SPACE]), _click(g, (820, 200)), _run(g, 8)),
+                  lambda g: (_run(g, 2, [bk.K_EQUALS]), _run(g, 1, [bk.K_l]), _run(g, 30, [bk.K_LEFT]))]
         for i, scene in enumerate(scenes):
             scene(game)
             surface = bk.Surface((demo.W, demo.H))

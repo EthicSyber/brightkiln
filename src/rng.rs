@@ -16,6 +16,14 @@
 //! ```
 
 /// A seeded random number generator. Copy it to replay the same numbers from that point.
+///
+/// ```
+/// use brightkiln::rng::Rng;
+///
+/// let mut r = Rng::new(3);
+/// let mut replay = r; // a copy carries on from here with the same numbers
+/// assert_eq!(r.next_u32(), replay.next_u32());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rng {
     state: u32,
@@ -32,6 +40,12 @@ fn mix(mut x: u32) -> u32 {
 
 impl Rng {
     /// A generator starting from `seed`. Every seed works, 0 included.
+    ///
+    /// ```
+    /// # use brightkiln::rng::Rng;
+    /// assert_eq!(Rng::new(0).next_u32(), Rng::new(0).next_u32());
+    /// assert_ne!(Rng::new(0).next_u32(), Rng::new(1).next_u32());
+    /// ```
     pub const fn new(seed: u32) -> Rng {
         Rng { state: seed }
     }
@@ -51,17 +65,40 @@ impl Rng {
     }
 
     /// Put the generator back to a state from [`Rng::state`].
+    ///
+    /// ```
+    /// # use brightkiln::rng::Rng;
+    /// let mut r = Rng::new(9);
+    /// r.next_u32();
+    /// let at = r.state();
+    /// let a = r.next_f32();
+    /// r.set_state(at);
+    /// assert_eq!(r.next_f32(), a);
+    /// ```
     pub fn set_state(&mut self, state: u32) {
         self.state = state;
     }
 
     /// The next number, any `u32`.
+    ///
+    /// ```
+    /// # use brightkiln::rng::Rng;
+    /// let mut r = Rng::new(4);
+    /// let (a, b) = (r.next_u32(), r.next_u32());
+    /// assert_ne!(a, b);
+    /// ```
     pub fn next_u32(&mut self) -> u32 {
         self.state = self.state.wrapping_add(0x9E37_79B9);
         mix(self.state)
     }
 
     /// The next number from 0 up to but not including 1, in steps of 2^-24 (every step equally likely).
+    ///
+    /// ```
+    /// # use brightkiln::rng::Rng;
+    /// let mut r = Rng::new(4);
+    /// assert!((0..1000).all(|_| (0.0..1.0).contains(&r.next_f32())));
+    /// ```
     pub fn next_f32(&mut self) -> f32 {
         (self.next_u32() >> 8) as f32 * (1.0 / 16_777_216.0)
     }
@@ -81,11 +118,26 @@ impl Rng {
     }
 
     /// A whole number from 0 up to but not including `n` (0 when `n` is 0), without modulo bias worth noticing.
+    ///
+    /// ```
+    /// # use brightkiln::rng::Rng;
+    /// let mut r = Rng::new(4);
+    /// assert!((0..1000).all(|_| r.below(6) < 6)); // a die from 0 to 5
+    /// assert_eq!(r.below(0), 0);
+    /// ```
     pub fn below(&mut self, n: u32) -> u32 {
         ((self.next_u32() as u64 * n as u64) >> 32) as u32
     }
 
     /// `true` with probability `p` (0 never, 1 always).
+    ///
+    /// ```
+    /// # use brightkiln::rng::Rng;
+    /// let mut r = Rng::new(4);
+    /// assert!(!r.chance(0.0) && r.chance(1.0));
+    /// let heads = (0..1000).filter(|_| r.chance(0.5)).count();
+    /// assert!((400..600).contains(&heads));
+    /// ```
     pub fn chance(&mut self, p: f32) -> bool {
         self.next_f32() < p
     }

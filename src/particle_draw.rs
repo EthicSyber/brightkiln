@@ -24,6 +24,24 @@ use crate::sprite::{BlendMode, BlitOptions, BK_MAX_COORD};
 use crate::surface::{Color, Rect, Surface};
 
 /// The shape of a solid particle.
+///
+/// ```
+/// # use brightkiln::collide::Vec2;
+/// # use brightkiln::particles::*;
+/// # use brightkiln::{Color, Surface};
+/// let mut cfg = EmitterConfig::default();
+/// cfg.size_start = (5.0, 5.0);
+/// cfg.size_end = (5.0, 5.0);
+/// let mut e = Emitter::new(cfg, 0).unwrap();
+/// e.set_position(Vec2::new(8.0, 8.0)).unwrap();
+/// e.burst(1);
+/// let mut screen = Surface::new(16, 16);
+/// screen.draw_particles(e.particles(), &ParticleStyle::solid(ParticleShape::Disc), None);
+/// assert_eq!(screen.get(8, 8), Some(Color::new(255, 255, 255, 255))); // the centre
+/// assert_eq!(screen.get(6, 6).unwrap().a, 0); // a disc leaves the corners out
+/// screen.draw_particles(e.particles(), &ParticleStyle::solid(ParticleShape::Square), None);
+/// assert_eq!(screen.get(6, 6), Some(Color::new(255, 255, 255, 255))); // a square fills them
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ParticleShape {
     /// A square `size` pixels across.
@@ -35,6 +53,34 @@ pub enum ParticleShape {
 
 /// An image (or frames of a sprite sheet) to draw each particle with. `I` is the image type: [`Surface`] for the
 /// software renderer, `GpuImage` for the GPU one.
+///
+/// ```
+/// # use brightkiln::collide::Vec2;
+/// # use brightkiln::particles::*;
+/// # use brightkiln::{Color, Surface};
+/// # use brightkiln::SpriteSheet;
+/// // A sheet of two 4x4 frames: red, then green.
+/// let mut sheet_image = Surface::new(8, 4);
+/// for y in 0..4 {
+///     for x in 0..8 {
+///         let c = if x < 4 { Color::new(255, 0, 0, 255) } else { Color::new(0, 255, 0, 255) };
+///         sheet_image.set(x, y, c);
+///     }
+/// }
+/// let sheet = SpriteSheet::grid(8, 4, 4, 4).unwrap();
+/// let mut cfg = EmitterConfig::default();
+/// cfg.speed = (0.0, 0.0);
+/// let mut e = Emitter::new(cfg, 0).unwrap(); // 4 across: frames are drawn at their own size
+/// e.set_position(Vec2::new(8.0, 8.0)).unwrap();
+/// e.burst(1);
+/// let style = ParticleStyle::sprite(ParticleSprite::frames(&sheet_image, &sheet, 0, 2));
+/// let mut screen = Surface::new(16, 16);
+/// screen.draw_particles(e.particles(), &style, None);
+/// assert_eq!(screen.get(8, 8), Some(Color::new(255, 0, 0, 255))); // first half of its life: frame 0
+/// e.update(0.75);
+/// screen.draw_particles(e.particles(), &style, None);
+/// assert_eq!(screen.get(8, 8), Some(Color::new(0, 255, 0, 255))); // second half: frame 1
+/// ```
 pub struct ParticleSprite<'a, I> {
     /// The image.
     pub image: &'a I,
@@ -48,11 +94,48 @@ pub struct ParticleSprite<'a, I> {
 
 impl<'a, I> ParticleSprite<'a, I> {
     /// The whole image, no animation.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::*;
+    /// # use brightkiln::{Color, Surface};
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.size_start = (5.0, 5.0);
+    /// cfg.size_end = (5.0, 5.0);
+    /// let mut e = Emitter::new(cfg, 0).unwrap();
+    /// e.set_position(Vec2::new(8.0, 8.0)).unwrap();
+    /// e.burst(1);
+    /// let mut dot = Surface::new(1, 1);
+    /// dot.set(0, 0, Color::new(255, 255, 255, 255));
+    /// let style = ParticleStyle::sprite(ParticleSprite::new(&dot)); // a 1x1 image scaled to 5 across
+    /// let mut screen = Surface::new(16, 16);
+    /// screen.draw_particles(e.particles(), &style, None);
+    /// assert_eq!(screen.get(8, 8), Some(Color::new(255, 255, 255, 255)));
+    /// ```
     pub fn new(image: &'a I) -> Self {
         Self { image, sheet: None, first: 0, frames: 1 }
     }
 
     /// Frames `first .. first + frames` of `sheet`, played once over each particle's life.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::*;
+    /// # use brightkiln::{Color, Surface};
+    /// # use brightkiln::SpriteSheet;
+    /// // A sheet of two 4x4 frames: red, then green.
+    /// let mut sheet_image = Surface::new(8, 4);
+    /// for y in 0..4 {
+    ///     for x in 0..8 {
+    ///         let c = if x < 4 { Color::new(255, 0, 0, 255) } else { Color::new(0, 255, 0, 255) };
+    ///         sheet_image.set(x, y, c);
+    ///     }
+    /// }
+    /// let sheet = SpriteSheet::grid(8, 4, 4, 4).unwrap();
+    /// let sprite = ParticleSprite::frames(&sheet_image, &sheet, 1, 1); // only the green frame
+    /// assert_eq!((sprite.first, sprite.frames), (1, 1));
+    /// assert!(sprite.sheet.is_some());
+    /// ```
     pub fn frames(image: &'a I, sheet: &'a SpriteSheet, first: u32, frames: u32) -> Self {
         Self { image, sheet: Some(sheet), first, frames }
     }
@@ -77,6 +160,23 @@ impl<I> std::fmt::Debug for ParticleSprite<'_, I> {
 }
 
 /// How to draw particles: solid shapes or a sprite, mixed in by a blend mode.
+///
+/// ```
+/// # use brightkiln::collide::Vec2;
+/// # use brightkiln::particles::*;
+/// # use brightkiln::{Color, Surface};
+/// let mut cfg = EmitterConfig::default();
+/// cfg.size_start = (5.0, 5.0);
+/// cfg.size_end = (5.0, 5.0);
+/// let mut e = Emitter::new(cfg, 0).unwrap();
+/// e.set_position(Vec2::new(8.0, 8.0)).unwrap();
+/// e.burst(1);
+/// let mut screen = Surface::new(16, 16);
+/// screen.fill(Color::new(0, 0, 100, 255));
+/// let glow = ParticleStyle::<Surface>::solid(ParticleShape::Square).with_blend(BlendMode::Add);
+/// screen.draw_particles(e.particles(), &glow, None);
+/// assert_eq!(screen.get(8, 8), Some(Color::new(255, 255, 255, 255))); // added, saturating
+/// ```
 pub struct ParticleStyle<'a, I> {
     /// `None` draws solid shapes; `Some` draws the sprite.
     pub sprite: Option<ParticleSprite<'a, I>>,
@@ -88,16 +188,41 @@ pub struct ParticleStyle<'a, I> {
 
 impl<'a, I> ParticleStyle<'a, I> {
     /// Solid particles of `shape`, alpha-blended.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::*;
+    /// # use brightkiln::{Color, Surface};
+    /// let style = ParticleStyle::<Surface>::solid(ParticleShape::Disc);
+    /// assert!(style.sprite.is_none() && style.blend == BlendMode::Alpha);
+    /// ```
     pub fn solid(shape: ParticleShape) -> Self {
         Self { sprite: None, shape, blend: BlendMode::Alpha }
     }
 
     /// Particles drawn with `sprite`, alpha-blended.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::*;
+    /// # use brightkiln::{Color, Surface};
+    /// let image = Surface::new(4, 4);
+    /// let style = ParticleStyle::sprite(ParticleSprite::new(&image));
+    /// assert!(style.sprite.is_some() && style.blend == BlendMode::Alpha);
+    /// ```
     pub fn sprite(sprite: ParticleSprite<'a, I>) -> Self {
         Self { sprite: Some(sprite), shape: ParticleShape::Square, blend: BlendMode::Alpha }
     }
 
     /// The same style with blend mode `blend`.
+    ///
+    /// ```
+    /// # use brightkiln::collide::Vec2;
+    /// # use brightkiln::particles::*;
+    /// # use brightkiln::{Color, Surface};
+    /// let style = ParticleStyle::<Surface>::solid(ParticleShape::Square).with_blend(BlendMode::Add);
+    /// assert_eq!(style.blend, BlendMode::Add);
+    /// ```
     pub fn with_blend(self, blend: BlendMode) -> Self {
         Self { blend, ..self }
     }
