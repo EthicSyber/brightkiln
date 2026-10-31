@@ -15,6 +15,27 @@
   checksums, character mapping, outline orientation, joins and caps, a test that the committed font matches its source
   (rebuild with `BRIGHTKILN_UPDATE_GOLDEN=1`), every printable ASCII character drawing, and properties (random sources
   always build valid, reproducible fonts; random text never panics the parser).
+- **UI core**, piece 1b: brightkiln's own GUI toolkit, from Rust (`ui` module). A `Ui` owns a retained widget tree:
+  `WidgetId`s count from 1 and are never reused, the root (id 1, an anchor box) always fills the viewport, removing a
+  widget removes its subtree, and stale ids fail every call (`None` or `UiError::NoSuchWidget`). Widgets: rows,
+  columns (gap, cross-axis `Align` Start/Center/End/Stretch), grids (`Fixed`/`Fit`/`Fill` column tracks, rows as tall
+  as their tallest cell), anchor boxes (nine `Anchor` points plus an offset, overlapping, later on top), labels,
+  buttons and image widgets (registered `ImageId`s, stretched, with a tint). Layout is in logical pixels with `Size`
+  `Fixed`/`Fit`/`Fill(weight)` per axis, min/max, padding and margin; `set_scale` maps to physical pixels, rounding
+  edges so neighbours share them exactly; `Fill` shares never go below a widget's content or above its maximum while
+  there is room. Two passes (measure bottom-up, arrange top-down, no recursion), rerun only after a change. Drawing
+  goes through a renderer-independent draw list (`DrawCmd`: `Rect`, `RectOutline`, `Text`, `Image`,
+  `PushClip`/`PopClip`, in physical pixels; `Ui::draw_list`) that `Ui::draw` renders on a `Surface` and
+  `Ui::draw_canvas` on a GPU `Canvas` (images uploaded on first use), both through `Font`'s shared layout; containers
+  clip their children, and text too big for its widget is clipped. Fonts are registered as `FontId`s (`FontId(1)` is
+  `Font::builtin()`). Input: `handle_event` (or `pointer_moved`/`pointer_button`/`pointer_left`, which need no
+  window) returns whether the UI consumed the event; the topmost button or widget with a background takes the
+  pointer (clipped by its containers), a left press captures it and a release inside clicks; `poll` returns
+  `UiEvent`s in order and `clicked(id)` reports clicks since the last draw. Disabled buttons block but do not click.
+  `Theme` holds a `WidgetStyle` per kind (per-state `StateColors`, padding, text size, border width), and any widget
+  can have its own style. Tested: unit tests, properties (children stay inside their parents, row and column children
+  never overlap, layout and draw lists are deterministic) and one golden image (`tests/golden/ui.png`) that both the
+  software and GPU renderers match.
 
 ## 0.27.0
 

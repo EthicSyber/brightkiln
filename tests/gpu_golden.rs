@@ -3,6 +3,9 @@
 //! skip, when no adapter exists.
 #![cfg(feature = "gpu")]
 
+#[path = "support/ui_scene.rs"]
+mod ui_scene;
+
 use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
 use brightkiln::{imageio, BlitOptions, Color, Font, Rect, Surface};
 use proptest::prelude::*;
@@ -1124,4 +1127,27 @@ fn tile_layers_match_software() {
             }
         }
     }
+}
+
+/// The UI drawn on the GPU matches the software golden image (tests/golden/ui.png, made by tests/ui.rs) and the
+/// software renderer within 2 per channel.
+#[test]
+fn ui_matches_the_software_golden() {
+    let ctx = gpu!();
+    let bg = c(40, 70, 60, 255);
+    let mut ui = ui_scene::scene();
+    let mut canvas = Canvas::new(&ctx, ui_scene::W, ui_scene::H).unwrap();
+    canvas.clear(bg);
+    ui.draw_canvas(&mut canvas);
+    // Twice: the second frame reuses the uploaded image.
+    canvas.clear(bg);
+    ui.draw_canvas(&mut canvas);
+    let gpu = canvas.read_pixels().unwrap();
+    let mut sw = Surface::new(ui_scene::W, ui_scene::H);
+    sw.fill(bg);
+    ui.draw(&mut sw);
+    assert_close("ui", &gpu, &sw, 2);
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/ui.png");
+    let golden = imageio::decode(&std::fs::read(path).unwrap()).unwrap();
+    assert_close("ui-golden", &gpu, &golden, 4);
 }

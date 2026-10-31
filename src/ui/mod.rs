@@ -1,0 +1,1027 @@
+#![forbid(unsafe_code)]
+//! brightkiln's own GUI toolkit: a retained widget tree, laid out in logical pixels and drawn by brightkiln itself
+//! through a renderer-independent draw list (on a [`Surface`], on a GPU `Canvas`, or by your own code).
+//!
+//! A [`Ui`] owns every widget. Widgets are named by [`WidgetId`]s, numbered from 1 and never reused; the root (id 1)
+//! is made by [`Ui::new`] and always fills the viewport. Removing a widget removes its whole subtree, and a removed
+//! id fails every check afterwards (`None` or [`UiError::NoSuchWidget`]).
+//!
+//! **Layout** works in logical pixels (`f32`); [`Ui::set_scale`] maps them to physical pixels (the viewport, the draw
+//! list and pointer positions are physical), rounding every edge (not every size) so that neighbours share edges
+//! exactly. Each axis of a widget has a [`Size`]: `Fixed(px)`, `Fit` (its content) or `Fill(weight)` (a share of the
+//! space left), limited by a minimum and maximum, with padding inside and a margin outside. Containers place their
+//! children: a row or column (with a gap and a cross-axis [`Align`]), a grid (columns of `Fixed`, `Fit` or `Fill`
+//! tracks) or an anchor box (each child pinned to one of nine [`Anchor`] points plus an offset, overlapping, later
+//! children on top; the root is one). Layout runs in two passes, measure (bottom-up) and arrange (top-down), and only
+//! when something changed.
+//!
+//! **Input**: `Ui::handle_event` (with the `window` feature; or the plain [`Ui::pointer_moved`] / [`Ui::pointer_button`]) returns whether the
+//! UI consumed the event, so the game can skip it. The topmost widget under the pointer gets it; a press on a button
+//! captures the pointer, and the button is clicked when the press is released inside it. Results are polled:
+//! [`Ui::poll`] returns [`UiEvent`]s in order, and [`Ui::clicked`] says whether a widget was clicked this frame.
+//!
+//! ```
+//! use brightkiln::ui::{Align, Anchor, Size, Ui};
+//! use brightkiln::{Color, Surface};
+//!
+//! let mut ui = Ui::new(320, 240);
+//! let menu = ui.add_column(ui.root()).unwrap();
+//! ui.set_anchor(menu, Anchor::Center, (0.0, 0.0)).unwrap();
+//! ui.set_gap(menu, 8.0).unwrap();
+//! ui.set_align(menu, Align::Stretch).unwrap();
+//! ui.add_label(menu, "Main menu").unwrap();
+//! let play = ui.add_button(menu, "Play").unwrap();
+//! let quit = ui.add_button(menu, "Quit").unwrap();
+//! ui.set_size(quit, Size::Fixed(120.0), Size::Fit).unwrap();
+//!
+//! // A click: press and release inside the button.
+//! ui.layout();
+//! let r = ui.rect(play).unwrap();
+//! let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+//! assert!(ui.pointer_button(1, true, x, y)); // consumed: the game should not see it
+//! assert!(ui.pointer_button(1, false, x, y));
+//! assert!(ui.clicked(play) && !ui.clicked(quit));
+//! assert_eq!(ui.poll().map(|e| e.widget), Some(play));
+//!
+//! let mut screen = Surface::new(320, 240);
+//! screen.fill(Color::new(10, 10, 20, 255));
+//! ui.draw(&mut screen); // also ends the frame: clicked() is false again until the next click
+//! assert!(!ui.clicked(play));
+//! ```
+
+mod draw;
+mod layout;
+#[cfg(test)]
+mod tests;
+mod theme;
+
+pub use draw::DrawCmd;
+pub use theme::{StateColors, Theme, WidgetStyle};
+
+use crate::surface::{Color, Rect, Surface};
+use crate::text::Font;
+use std::collections::VecDeque;
+
+/// Largest length (logical pixels) any size, padding, margin, gap or offset may have.
+const MAX_LEN: f32 = 1_000_000.0;
+/// Most events [`Ui::poll`] keeps waiting; older ones are dropped first.
+const MAX_QUEUED: usize = 4096;
+
+/// A widget of a [`Ui`]: a number from 1, never reused. The root is `WidgetId(1)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WidgetId(pub u32);
+
+/// A font registered with [`Ui::register_font`]; `FontId(1)` is the built-in font, [`Font::builtin`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FontId(pub u32);
+
+/// An image registered with [`Ui::register_image`], numbered from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ImageId(pub u32);
+
+/// How long a widget is along one axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Size {
+    /// Exactly this many logical pixels (padding included).
+    Fixed(f32),
+    /// Just big enough for its content (the default).
+    Fit,
+    /// A share of the space its row or column has left, by weight (in grids and anchor boxes, all of the cell or box);
+    /// never less than its content while there is room.
+    Fill(f32),
+}
+
+/// Where a child goes across a row or column (or inside a grid cell).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    /// Top (in a row) or left (in a column).
+    Start,
+    Center,
+    /// Bottom or right.
+    End,
+    /// The whole cross size (the default). Children with a `Fixed` size keep it, at the start.
+    Stretch,
+}
+
+/// One of the nine points of an anchor box a child is pinned to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl Anchor {
+    /// Horizontal and vertical placement.
+    fn aligns(self) -> [Align; 2] {
+        use Align::{Center as C, End as E, Start as S};
+        match self {
+            Anchor::TopLeft => [S, S],
+            Anchor::Top => [C, S],
+            Anchor::TopRight => [E, S],
+            Anchor::Left => [S, C],
+            Anchor::Center => [C, C],
+            Anchor::Right => [E, C],
+            Anchor::BottomLeft => [S, E],
+            Anchor::Bottom => [C, E],
+            Anchor::BottomRight => [E, E],
+        }
+    }
+}
+
+/// Space on each side, in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edges {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Edges {
+    pub const ZERO: Edges = Edges { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+
+    pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+        Self { left, top, right, bottom }
+    }
+
+    /// The same on every side.
+    pub const fn all(v: f32) -> Self {
+        Self::new(v, v, v, v)
+    }
+
+    /// `x` left and right, `y` top and bottom.
+    pub const fn xy(x: f32, y: f32) -> Self {
+        Self::new(x, y, x, y)
+    }
+
+    fn lo(&self, axis: usize) -> f32 {
+        if axis == 0 {
+            self.left
+        } else {
+            self.top
+        }
+    }
+
+    fn hi(&self, axis: usize) -> f32 {
+        if axis == 0 {
+            self.right
+        } else {
+            self.bottom
+        }
+    }
+
+    fn sum(&self, axis: usize) -> f32 {
+        self.lo(axis) + self.hi(axis)
+    }
+
+    fn valid(&self) -> bool {
+        [self.left, self.top, self.right, self.bottom].iter().all(|&v| len_ok(v))
+    }
+}
+
+/// What a widget is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetKind {
+    /// Children side by side, left to right.
+    Row,
+    /// Children one under another.
+    Column,
+    /// Children in cells, row by row.
+    Grid,
+    /// Children pinned to anchor points, overlapping (the root is one).
+    AnchorBox,
+    Label,
+    Button,
+    Image,
+}
+
+impl WidgetKind {
+    /// Whether widgets of this kind hold children.
+    pub fn is_container(self) -> bool {
+        matches!(self, WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox)
+    }
+}
+
+/// Something that happened to a widget, from [`Ui::poll`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiEvent {
+    pub widget: WidgetId,
+    pub kind: UiEventKind,
+}
+
+/// The kinds of [`UiEvent`] (more come with more widgets).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UiEventKind {
+    /// A button was pressed and released inside it.
+    Clicked,
+}
+
+/// Why a [`Ui`] call failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UiError {
+    /// The id is not a live widget (removed, or never made).
+    NoSuchWidget,
+    /// Children can only be added to rows, columns, grids and anchor boxes.
+    NotAContainer,
+    /// The call does not apply to this kind of widget (such as setting the text of a row).
+    WrongKind,
+    /// The root cannot be removed, resized or moved: it always fills the viewport.
+    Root,
+    /// A value is out of range (named in the message).
+    InvalidValue(&'static str),
+    NoSuchFont,
+    NoSuchImage,
+    /// No widget ids are left (about four billion were made).
+    TooManyWidgets,
+}
+
+impl std::fmt::Display for UiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UiError::NoSuchWidget => write!(f, "no such widget (it was removed, or never made)"),
+            UiError::NotAContainer => write!(f, "only rows, columns, grids and anchor boxes hold children"),
+            UiError::WrongKind => write!(f, "that does not apply to this kind of widget"),
+            UiError::Root => write!(f, "the root widget always fills the viewport"),
+            UiError::InvalidValue(what) => write!(f, "invalid value: {what}"),
+            UiError::NoSuchFont => write!(f, "no such font"),
+            UiError::NoSuchImage => write!(f, "no such image"),
+            UiError::TooManyWidgets => write!(f, "no widget ids left"),
+        }
+    }
+}
+
+impl std::error::Error for UiError {}
+
+/// What a widget holds, by kind.
+#[derive(Clone, Debug)]
+enum Content {
+    Row,
+    Column,
+    Grid(Vec<Size>),
+    AnchorBox,
+    Label(String),
+    Button(String),
+    Image(ImageId, Color),
+}
+
+impl Content {
+    fn kind(&self) -> WidgetKind {
+        match self {
+            Content::Row => WidgetKind::Row,
+            Content::Column => WidgetKind::Column,
+            Content::Grid(_) => WidgetKind::Grid,
+            Content::AnchorBox => WidgetKind::AnchorBox,
+            Content::Label(_) => WidgetKind::Label,
+            Content::Button(_) => WidgetKind::Button,
+            Content::Image(..) => WidgetKind::Image,
+        }
+    }
+}
+
+/// Layout settings of one widget. Axis 0 is x, axis 1 is y.
+#[derive(Clone, Debug)]
+struct Props {
+    size: [Size; 2],
+    min: [f32; 2],
+    max: [f32; 2],
+    padding: Option<Edges>,
+    margin: Edges,
+    gap: f32,
+    align: Align,
+    anchor: Anchor,
+    offset: [f32; 2],
+}
+
+impl Default for Props {
+    fn default() -> Self {
+        Self {
+            size: [Size::Fit; 2],
+            min: [0.0; 2],
+            max: [f32::INFINITY; 2],
+            padding: None,
+            margin: Edges::ZERO,
+            gap: 0.0,
+            align: Align::Stretch,
+            anchor: Anchor::TopLeft,
+            offset: [0.0; 2],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    parent: Option<WidgetId>,
+    children: Vec<WidgetId>,
+    content: Content,
+    props: Props,
+    style: Option<WidgetStyle>,
+    font: FontId,
+    visible: bool,
+    enabled: bool,
+    // Layout results.
+    shown: bool,
+    fit: [f32; 2],
+    lrect: [f32; 4], // logical x0, y0, x1, y1
+    rect: Rect,      // physical
+    clip: Rect,      // physical: what the ancestors let it show in
+}
+
+impl Node {
+    fn new(parent: Option<WidgetId>, content: Content) -> Self {
+        Self {
+            parent,
+            children: Vec::new(),
+            content,
+            props: Props::default(),
+            style: None,
+            font: FontId(1),
+            visible: true,
+            enabled: true,
+            shown: false,
+            fit: [0.0; 2],
+            lrect: [0.0; 4],
+            rect: Rect { x: 0, y: 0, w: 0, h: 0 },
+            clip: Rect { x: 0, y: 0, w: 0, h: 0 },
+        }
+    }
+}
+
+fn len_ok(v: f32) -> bool {
+    (0.0..=MAX_LEN).contains(&v)
+}
+
+fn size_ok(s: Size) -> bool {
+    match s {
+        Size::Fixed(v) => len_ok(v),
+        Size::Fit => true,
+        Size::Fill(w) => w.is_finite() && w > 0.0 && w <= MAX_LEN,
+    }
+}
+
+fn check(ok: bool, what: &'static str) -> Result<(), UiError> {
+    if ok {
+        Ok(())
+    } else {
+        Err(UiError::InvalidValue(what))
+    }
+}
+
+pub(crate) fn intersect(a: Rect, b: Rect) -> Rect {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let x1 = (a.x as i64 + a.w as i64).min(b.x as i64 + b.w as i64);
+    let y1 = (a.y as i64 + a.h as i64).min(b.y as i64 + b.h as i64);
+    Rect { x: x0, y: y0, w: (x1 - x0 as i64).max(0) as i32, h: (y1 - y0 as i64).max(0) as i32 }
+}
+
+fn contains(r: Rect, x: i32, y: i32) -> bool {
+    let (x, y) = (x as i64, y as i64);
+    x >= r.x as i64 && y >= r.y as i64 && x < r.x as i64 + r.w as i64 && y < r.y as i64 + r.h as i64
+}
+
+/// A GPU copy of a registered image, made on first use by `draw_canvas`.
+#[cfg(feature = "gpu")]
+type GpuImages = Vec<Option<crate::gpu::GpuImage>>;
+
+/// A tree of widgets, its layout, its look and its input state. See the [module docs](self).
+pub struct Ui {
+    nodes: Vec<Option<Node>>, // index = id - 1
+    next_id: u32,
+    viewport: (u32, u32),
+    scale: f32,
+    theme: Theme,
+    fonts: Vec<Font>,
+    images: Vec<Surface>,
+    #[cfg(feature = "gpu")]
+    gpu_images: GpuImages,
+    layout_dirty: bool,
+    draw_dirty: bool,
+    order: Vec<WidgetId>, // shown widgets, in drawing order
+    cmds: Vec<DrawCmd>,
+    // Input.
+    pointer: Option<(i32, i32)>,
+    hovered: Option<WidgetId>,
+    capture: Option<WidgetId>,
+    queue: VecDeque<UiEvent>,
+    clicks: Vec<WidgetId>,
+}
+
+const ROOT: WidgetId = WidgetId(1);
+
+impl Ui {
+    /// A UI for a `width` x `height` viewport in physical pixels, at scale 1, with the default [`Theme`]. It has just
+    /// the root (an anchor box filling the viewport) and the built-in font as `FontId(1)`.
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            nodes: vec![Some(Node::new(None, Content::AnchorBox))],
+            next_id: 2,
+            viewport: (width, height),
+            scale: 1.0,
+            theme: Theme::default(),
+            fonts: vec![Font::builtin()],
+            images: Vec::new(),
+            #[cfg(feature = "gpu")]
+            gpu_images: Vec::new(),
+            layout_dirty: true,
+            draw_dirty: true,
+            order: Vec::new(),
+            cmds: Vec::new(),
+            pointer: None,
+            hovered: None,
+            capture: None,
+            queue: VecDeque::new(),
+            clicks: Vec::new(),
+        }
+    }
+
+    /// The root widget, `WidgetId(1)`.
+    pub fn root(&self) -> WidgetId {
+        ROOT
+    }
+
+    /// Change the viewport size (physical pixels), for example when the window is resized.
+    pub fn set_viewport(&mut self, width: u32, height: u32) {
+        if self.viewport != (width, height) {
+            self.viewport = (width, height);
+            self.layout_dirty = true;
+        }
+    }
+
+    /// The viewport size in physical pixels.
+    pub fn viewport(&self) -> (u32, u32) {
+        self.viewport
+    }
+
+    /// Physical pixels per logical pixel (2.0 on most high-DPI screens), from 0.25 to 16.
+    ///
+    /// ```
+    /// let mut ui = brightkiln::ui::Ui::new(400, 300);
+    /// ui.set_scale(2.0).unwrap(); // the root is now 200 x 150 logical pixels
+    /// assert!(ui.set_scale(0.0).is_err());
+    /// ```
+    pub fn set_scale(&mut self, scale: f32) -> Result<(), UiError> {
+        check((0.25..=16.0).contains(&scale), "scale must be from 0.25 to 16")?;
+        if scale != self.scale {
+            self.scale = scale;
+            self.layout_dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Physical pixels per logical pixel.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// Whether `id` is a live widget.
+    pub fn contains(&self, id: WidgetId) -> bool {
+        self.node(id).is_ok()
+    }
+
+    fn node(&self, id: WidgetId) -> Result<&Node, UiError> {
+        let i = (id.0 as usize).wrapping_sub(1);
+        self.nodes.get(i).and_then(|n| n.as_ref()).ok_or(UiError::NoSuchWidget)
+    }
+
+    fn node_mut(&mut self, id: WidgetId) -> Result<&mut Node, UiError> {
+        let i = (id.0 as usize).wrapping_sub(1);
+        self.nodes.get_mut(i).and_then(|n| n.as_mut()).ok_or(UiError::NoSuchWidget)
+    }
+
+    /// Change a layout setting (anything but the root) and mark the layout for a rerun.
+    fn edit_props(&mut self, id: WidgetId, f: impl FnOnce(&mut Props)) -> Result<(), UiError> {
+        if id == ROOT {
+            self.node(id)?;
+            return Err(UiError::Root);
+        }
+        f(&mut self.node_mut(id)?.props);
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    fn add(&mut self, parent: WidgetId, content: Content) -> Result<WidgetId, UiError> {
+        if !self.node(parent)?.content.kind().is_container() {
+            return Err(UiError::NotAContainer);
+        }
+        if self.next_id == u32::MAX {
+            return Err(UiError::TooManyWidgets);
+        }
+        let id = WidgetId(self.next_id);
+        self.next_id += 1;
+        self.nodes.push(Some(Node::new(Some(parent), content)));
+        self.node_mut(parent)?.children.push(id);
+        self.layout_dirty = true;
+        Ok(id)
+    }
+
+    /// Add a row (children side by side, left to right) as the last child of `parent`.
+    pub fn add_row(&mut self, parent: WidgetId) -> Result<WidgetId, UiError> {
+        self.add(parent, Content::Row)
+    }
+
+    /// Add a column (children one under another).
+    pub fn add_column(&mut self, parent: WidgetId) -> Result<WidgetId, UiError> {
+        self.add(parent, Content::Column)
+    }
+
+    /// Add a grid with one column per track (at least one): children fill its cells row by row. Rows are as tall as
+    /// their tallest cell.
+    ///
+    /// ```
+    /// use brightkiln::ui::{Size, Ui};
+    /// let mut ui = Ui::new(300, 100);
+    /// let form = ui.add_grid(ui.root(), &[Size::Fit, Size::Fill(1.0)]).unwrap();
+    /// ui.set_size(form, Size::Fill(1.0), Size::Fit).unwrap();
+    /// ui.add_label(form, "Name").unwrap();
+    /// let value = ui.add_button(form, "Ada").unwrap();
+    /// ui.layout();
+    /// assert_eq!(ui.rect(value).unwrap().x + ui.rect(value).unwrap().w, 300); // the Fill column takes the rest
+    /// ```
+    pub fn add_grid(&mut self, parent: WidgetId, columns: &[Size]) -> Result<WidgetId, UiError> {
+        Self::check_columns(columns)?;
+        self.add(parent, Content::Grid(columns.to_vec()))
+    }
+
+    fn check_columns(columns: &[Size]) -> Result<(), UiError> {
+        check(!columns.is_empty() && columns.len() <= 1024, "a grid has 1 to 1024 columns")?;
+        check(columns.iter().all(|&s| size_ok(s)), "column size")
+    }
+
+    /// Add an anchor box: each child pinned to an [`Anchor`] point plus an offset ([`Ui::set_anchor`]),
+    /// overlapping, later children on top. Good for HUDs.
+    pub fn add_anchor_box(&mut self, parent: WidgetId) -> Result<WidgetId, UiError> {
+        self.add(parent, Content::AnchorBox)
+    }
+
+    /// Add a text label.
+    pub fn add_label(&mut self, parent: WidgetId, text: &str) -> Result<WidgetId, UiError> {
+        self.add(parent, Content::Label(text.to_string()))
+    }
+
+    /// Add a button showing `text` (centred). It is clicked by a left press released inside it.
+    pub fn add_button(&mut self, parent: WidgetId, text: &str) -> Result<WidgetId, UiError> {
+        self.add(parent, Content::Button(text.to_string()))
+    }
+
+    /// Add an image widget showing a registered image, stretched to fill its content box. Its natural size is the
+    /// image's size in pixels, taken as logical pixels.
+    pub fn add_image(&mut self, parent: WidgetId, image: ImageId) -> Result<WidgetId, UiError> {
+        self.image(image)?;
+        self.add(parent, Content::Image(image, crate::sprite::WHITE))
+    }
+
+    /// Remove `id` and everything under it. Their ids are never used again. The root cannot be removed.
+    pub fn remove(&mut self, id: WidgetId) -> Result<(), UiError> {
+        let parent = self.node(id)?.parent.ok_or(UiError::Root)?;
+        self.node_mut(parent)?.children.retain(|&c| c != id);
+        let mut stack = vec![id];
+        while let Some(w) = stack.pop() {
+            if let Some(n) = self.nodes[w.0 as usize - 1].take() {
+                stack.extend(n.children);
+            }
+            for slot in [&mut self.hovered, &mut self.capture] {
+                if *slot == Some(w) {
+                    *slot = None;
+                }
+            }
+        }
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// The widget's parent (`None` for the root or a removed widget).
+    pub fn parent(&self, id: WidgetId) -> Option<WidgetId> {
+        self.node(id).ok()?.parent
+    }
+
+    /// The widget's children, in order (first drawn first).
+    pub fn children(&self, id: WidgetId) -> Option<&[WidgetId]> {
+        self.node(id).ok().map(|n| n.children.as_slice())
+    }
+
+    /// What kind of widget `id` is.
+    pub fn kind(&self, id: WidgetId) -> Option<WidgetKind> {
+        self.node(id).ok().map(|n| n.content.kind())
+    }
+
+    /// The text of a label or button.
+    pub fn text(&self, id: WidgetId) -> Option<&str> {
+        match &self.node(id).ok()?.content {
+            Content::Label(t) | Content::Button(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Change the text of a label or button.
+    pub fn set_text(&mut self, id: WidgetId, text: &str) -> Result<(), UiError> {
+        match &mut self.node_mut(id)?.content {
+            Content::Label(t) | Content::Button(t) => {
+                if t != text {
+                    *t = text.to_string();
+                    self.layout_dirty = true;
+                }
+                Ok(())
+            }
+            _ => Err(UiError::WrongKind),
+        }
+    }
+
+    /// Width and height rules (see [`Size`]); both `Fit` at first.
+    pub fn set_size(&mut self, id: WidgetId, width: Size, height: Size) -> Result<(), UiError> {
+        check(size_ok(width) && size_ok(height), "Fixed sizes from 0 to 1e6, Fill weights above 0")?;
+        self.edit_props(id, |p| p.size = [width, height])
+    }
+
+    /// The width and height rules.
+    pub fn size(&self, id: WidgetId) -> Option<(Size, Size)> {
+        self.node(id).ok().map(|n| (n.props.size[0], n.props.size[1]))
+    }
+
+    /// Smallest and largest size, in logical pixels (padding included; the minimum wins if they cross). By default
+    /// 0 and infinity: pass `f32::INFINITY` for no maximum.
+    pub fn set_min_max(&mut self, id: WidgetId, min: (f32, f32), max: (f32, f32)) -> Result<(), UiError> {
+        let max_ok = |v: f32| v == f32::INFINITY || len_ok(v);
+        check(len_ok(min.0) && len_ok(min.1) && max_ok(max.0) && max_ok(max.1), "min and max sizes")?;
+        self.edit_props(id, |p| {
+            p.min = [min.0, min.1];
+            p.max = [max.0, max.1];
+        })
+    }
+
+    /// Space inside the widget, around its content or children. `None` uses the theme's padding for its kind.
+    pub fn set_padding(&mut self, id: WidgetId, padding: Option<Edges>) -> Result<(), UiError> {
+        check(padding.is_none_or(|e| e.valid()), "padding from 0 to 1e6")?;
+        self.node_mut(id)?.props.padding = padding;
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// Space outside the widget, kept free by its container.
+    pub fn set_margin(&mut self, id: WidgetId, margin: Edges) -> Result<(), UiError> {
+        check(margin.valid(), "margin from 0 to 1e6")?;
+        self.edit_props(id, |p| p.margin = margin)
+    }
+
+    /// Space between the children of a row, column or grid.
+    pub fn set_gap(&mut self, id: WidgetId, gap: f32) -> Result<(), UiError> {
+        check(len_ok(gap), "gap from 0 to 1e6")?;
+        self.container(id)?;
+        self.node_mut(id)?.props.gap = gap;
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// Where the children of a row or column go across it (and inside their cells, in a grid). `Stretch` by default.
+    pub fn set_align(&mut self, id: WidgetId, align: Align) -> Result<(), UiError> {
+        self.container(id)?;
+        self.node_mut(id)?.props.align = align;
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// Change a grid's column tracks.
+    pub fn set_columns(&mut self, id: WidgetId, columns: &[Size]) -> Result<(), UiError> {
+        Self::check_columns(columns)?;
+        match &mut self.node_mut(id)?.content {
+            Content::Grid(c) => *c = columns.to_vec(),
+            _ => return Err(UiError::WrongKind),
+        }
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// Pin a child of an anchor box (the root is one) to `anchor`, moved by `offset` logical pixels (right and down;
+    /// either may be negative). `TopLeft` and `(0, 0)` by default. Has no effect in other containers.
+    pub fn set_anchor(&mut self, id: WidgetId, anchor: Anchor, offset: (f32, f32)) -> Result<(), UiError> {
+        check(offset.0.abs() <= MAX_LEN && offset.1.abs() <= MAX_LEN, "offset within 1e6")?;
+        self.edit_props(id, |p| {
+            p.anchor = anchor;
+            p.offset = [offset.0, offset.1];
+        })
+    }
+
+    fn container(&self, id: WidgetId) -> Result<(), UiError> {
+        if self.node(id)?.content.kind().is_container() {
+            Ok(())
+        } else {
+            Err(UiError::NotAContainer)
+        }
+    }
+
+    /// Show or hide a widget and everything under it. Hidden widgets take no space and get no input.
+    pub fn set_visible(&mut self, id: WidgetId, visible: bool) -> Result<(), UiError> {
+        let n = self.node_mut(id)?;
+        if n.visible != visible {
+            n.visible = visible;
+            self.layout_dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Whether the widget is set visible (it may still be inside a hidden container).
+    pub fn is_visible(&self, id: WidgetId) -> bool {
+        self.node(id).is_ok_and(|n| n.visible)
+    }
+
+    /// Enable or disable a widget. Disabled buttons are drawn in the disabled style and cannot be clicked (a press
+    /// already held is dropped without a click).
+    pub fn set_enabled(&mut self, id: WidgetId, enabled: bool) -> Result<(), UiError> {
+        let n = self.node_mut(id)?;
+        if n.enabled != enabled {
+            n.enabled = enabled;
+            if !enabled && self.capture == Some(id) {
+                self.capture = None;
+            }
+            self.draw_dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Whether the widget is enabled.
+    pub fn is_enabled(&self, id: WidgetId) -> bool {
+        self.node(id).is_ok_and(|n| n.enabled)
+    }
+
+    /// Whether the pointer is over this button (topmost), or over the button it pressed.
+    pub fn is_hovered(&self, id: WidgetId) -> bool {
+        self.hovered == Some(id)
+    }
+
+    /// Whether this button is held down by the pointer, with the pointer inside it.
+    pub fn is_pressed(&self, id: WidgetId) -> bool {
+        self.capture == Some(id) && self.hovered == Some(id)
+    }
+
+    /// Replace the theme's style for this one widget (`None` goes back to the theme).
+    pub fn set_style(&mut self, id: WidgetId, style: Option<WidgetStyle>) -> Result<(), UiError> {
+        if let Some(s) = &style {
+            s.check()?;
+        }
+        self.node_mut(id)?.style = style;
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// The style this widget is drawn with: its own, or the theme's for its kind.
+    pub fn style(&self, id: WidgetId) -> Option<WidgetStyle> {
+        let n = self.node(id).ok()?;
+        Some(n.style.unwrap_or(*self.theme.for_kind(n.content.kind())))
+    }
+
+    /// Replace the theme (checked: text sizes 1 to 512, border widths 0 to 64, padding 0 to 1e6).
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), UiError> {
+        for s in [&theme.panel, &theme.label, &theme.button, &theme.image] {
+            s.check()?;
+        }
+        self.theme = theme;
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// The current theme.
+    pub fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    /// Register a font for [`Ui::set_font`].
+    pub fn register_font(&mut self, font: Font) -> Result<FontId, UiError> {
+        check(self.fonts.len() < u32::MAX as usize - 1, "too many fonts")?;
+        self.fonts.push(font);
+        Ok(FontId(self.fonts.len() as u32))
+    }
+
+    /// The font a label or button is drawn with (`FontId(1)`, the built-in font, by default).
+    pub fn set_font(&mut self, id: WidgetId, font: FontId) -> Result<(), UiError> {
+        if font.0 == 0 || font.0 as usize > self.fonts.len() {
+            return Err(UiError::NoSuchFont);
+        }
+        self.node_mut(id)?.font = font;
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// Register an image (copied) for image widgets.
+    pub fn register_image(&mut self, image: &Surface) -> Result<ImageId, UiError> {
+        check(self.images.len() < u32::MAX as usize - 1, "too many images")?;
+        self.images.push(image.clone());
+        #[cfg(feature = "gpu")]
+        self.gpu_images.push(None);
+        Ok(ImageId(self.images.len() as u32))
+    }
+
+    fn image(&self, image: ImageId) -> Result<&Surface, UiError> {
+        self.images.get((image.0 as usize).wrapping_sub(1)).ok_or(UiError::NoSuchImage)
+    }
+
+    /// Change the image an image widget shows.
+    pub fn set_image(&mut self, id: WidgetId, image: ImageId) -> Result<(), UiError> {
+        self.image(image)?;
+        match &mut self.node_mut(id)?.content {
+            Content::Image(i, _) => *i = image,
+            _ => return Err(UiError::WrongKind),
+        }
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// A colour multiplied into an image widget's pixels (white, the default, changes nothing).
+    pub fn set_tint(&mut self, id: WidgetId, tint: Color) -> Result<(), UiError> {
+        match &mut self.node_mut(id)?.content {
+            Content::Image(_, t) => *t = tint,
+            _ => return Err(UiError::WrongKind),
+        }
+        self.draw_dirty = true;
+        Ok(())
+    }
+
+    /// Bring the layout up to date (it only reruns after a change). Drawing and input do this themselves.
+    pub fn layout(&mut self) {
+        if self.layout_dirty {
+            layout::run(self);
+            self.layout_dirty = false;
+            self.draw_dirty = true;
+            // Widgets may have moved under a still pointer.
+            if let Some((x, y)) = self.pointer {
+                self.update_hover(x, y);
+            }
+        }
+    }
+
+    /// Where the widget is, in physical pixels, as of the last layout ([`Ui::layout`]); `None` if it is hidden (or
+    /// inside something hidden) or not a widget.
+    pub fn rect(&self, id: WidgetId) -> Option<Rect> {
+        self.node(id).ok().filter(|n| n.shown).map(|n| n.rect)
+    }
+
+    // ---- input ----
+
+    /// The topmost widget at (x, y) that takes the pointer: a button, or any widget with a visible background.
+    fn hit(&self, x: i32, y: i32) -> Option<WidgetId> {
+        self.order.iter().rev().copied().find(|&id| {
+            let n = self.node(id).expect("the order holds live widgets");
+            let blocks = match n.content {
+                Content::Button(_) => true,
+                _ => id != ROOT && n.style.unwrap_or(*self.theme.for_kind(n.content.kind())).normal.background.a > 0,
+            };
+            blocks && contains(intersect(n.rect, n.clip), x, y)
+        })
+    }
+
+    fn update_hover(&mut self, x: i32, y: i32) -> Option<WidgetId> {
+        let hit = self.hit(x, y);
+        let hovered = match self.capture {
+            Some(c) => (hit == Some(c)).then_some(c),
+            None => hit.filter(|&h| self.kind(h) == Some(WidgetKind::Button)),
+        };
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            self.draw_dirty = true;
+        }
+        hit
+    }
+
+    /// The pointer moved to (x, y), in physical pixels. Returns whether the UI consumed it (it is over a widget that
+    /// takes the pointer, or a button holds the pointer).
+    pub fn pointer_moved(&mut self, x: i32, y: i32) -> bool {
+        self.layout();
+        self.pointer = Some((x, y));
+        let hit = self.update_hover(x, y);
+        hit.is_some() || self.capture.is_some()
+    }
+
+    /// A pointer button (1 left, 2 middle, 3 right, ...) went down or up at (x, y). Returns whether the UI consumed
+    /// it. A left press on an enabled button captures the pointer; releasing it inside that button clicks it.
+    pub fn pointer_button(&mut self, button: i32, down: bool, x: i32, y: i32) -> bool {
+        self.layout();
+        self.pointer = Some((x, y));
+        let hit = self.update_hover(x, y);
+        if button == 1 && down && self.capture.is_none() {
+            if let Some(h) = hit.filter(|&h| self.kind(h) == Some(WidgetKind::Button) && self.is_enabled(h)) {
+                self.capture = Some(h);
+                self.update_hover(x, y);
+                self.draw_dirty = true;
+            }
+        } else if button == 1 && !down {
+            if let Some(c) = self.capture.take() {
+                if hit == Some(c) && self.is_enabled(c) {
+                    self.push_event(UiEvent { widget: c, kind: UiEventKind::Clicked });
+                    self.clicks.push(c);
+                }
+                self.update_hover(x, y);
+                self.draw_dirty = true;
+                return true;
+            }
+        }
+        hit.is_some() || self.capture.is_some()
+    }
+
+    /// The pointer left the viewport (or the window lost focus): nothing is hovered, and a held press is dropped
+    /// without a click.
+    pub fn pointer_left(&mut self) {
+        self.pointer = None;
+        let (hovered, capture) = (self.hovered.take(), self.capture.take());
+        if hovered.is_some() || capture.is_some() {
+            self.draw_dirty = true;
+        }
+    }
+
+    /// Take a window event into account (pointer motion, buttons, the wheel, leaving and focus; keys come with
+    /// focus in a later version). Returns whether the UI consumed it, so the game should skip it.
+    #[cfg(feature = "window")]
+    pub fn handle_event(&mut self, e: &crate::InputEvent) -> bool {
+        use crate::{BK_EV_FOCUSLOST, BK_EV_MOUSEDOWN, BK_EV_MOUSELEAVE, BK_EV_MOUSEMOTION, BK_EV_MOUSEUP};
+        match e.kind {
+            BK_EV_MOUSEMOTION => self.pointer_moved(e.a, e.b),
+            BK_EV_MOUSEDOWN => self.pointer_button(e.a, true, e.b, e.c),
+            BK_EV_MOUSEUP => self.pointer_button(e.a, false, e.b, e.c),
+            crate::BK_EV_MOUSEWHEEL => {
+                self.layout();
+                self.hit(e.a, e.b).is_some()
+            }
+            BK_EV_MOUSELEAVE | BK_EV_FOCUSLOST => {
+                self.pointer_left();
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn push_event(&mut self, e: UiEvent) {
+        if self.queue.len() >= MAX_QUEUED {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(e);
+    }
+
+    /// The next event, oldest first (at most 4096 wait; older ones are dropped).
+    pub fn poll(&mut self) -> Option<UiEvent> {
+        self.queue.pop_front()
+    }
+
+    /// Whether `id` was clicked this frame: since the last [`Ui::draw`], [`Ui::draw_list`] or `draw_canvas`.
+    pub fn clicked(&self, id: WidgetId) -> bool {
+        self.clicks.contains(&id)
+    }
+
+    // ---- drawing ----
+
+    fn prepare(&mut self) {
+        self.layout();
+        if self.draw_dirty {
+            draw::build(self);
+            self.draw_dirty = false;
+        }
+        self.clicks.clear();
+    }
+
+    /// The commands that draw the UI, in order, in physical pixels (for your own renderer). Ends the frame.
+    ///
+    /// ```
+    /// use brightkiln::ui::{DrawCmd, Ui};
+    /// let mut ui = Ui::new(200, 100);
+    /// ui.add_button(ui.root(), "OK").unwrap();
+    /// let cmds = ui.draw_list();
+    /// assert!(cmds.iter().any(|c| matches!(c, DrawCmd::Text { text, .. } if text == "OK")));
+    /// ```
+    pub fn draw_list(&mut self) -> &[DrawCmd] {
+        self.prepare();
+        &self.cmds
+    }
+
+    /// Draw the UI onto `dst` (within its clip rectangle, which is left as it was). Ends the frame.
+    pub fn draw(&mut self, dst: &mut Surface) {
+        self.prepare();
+        draw::render_surface(&self.cmds, &mut self.fonts, &self.images, dst);
+    }
+
+    /// Draw the UI onto a GPU canvas: the same pixels as [`Ui::draw`], within 2 per channel. Images are uploaded to
+    /// the canvas's GPU on first use. Ends the frame.
+    ///
+    /// ```
+    /// use brightkiln::gpu::{Canvas, GpuContext};
+    /// use brightkiln::ui::Ui;
+    /// use brightkiln::Color;
+    ///
+    /// let Ok(ctx) = GpuContext::new_headless() else { return }; // no GPU here
+    /// let mut ui = Ui::new(160, 90);
+    /// ui.add_button(ui.root(), "Start").unwrap();
+    /// let mut canvas = Canvas::new(&ctx, 160, 90).unwrap();
+    /// canvas.clear(Color::new(0, 0, 0, 255));
+    /// ui.draw_canvas(&mut canvas);
+    /// let r = ui.rect(ui.children(ui.root()).unwrap()[0]).unwrap();
+    /// let pixels = canvas.read_pixels().unwrap();
+    /// assert_eq!(pixels.get(r.x + 2, r.y + 2), Some(ui.theme().button.normal.background));
+    /// ```
+    #[cfg(feature = "gpu")]
+    pub fn draw_canvas(&mut self, dst: &mut crate::gpu::Canvas) {
+        self.prepare();
+        draw::render_canvas(&self.cmds, &mut self.fonts, &self.images, &mut self.gpu_images, dst);
+    }
+}

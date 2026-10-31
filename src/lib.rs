@@ -59,6 +59,7 @@ mod text;
 pub mod tile_collide;
 pub mod tiles;
 pub mod timers;
+pub mod ui;
 
 #[cfg(feature = "gpu")]
 pub mod gpu;
