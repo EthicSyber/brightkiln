@@ -47,6 +47,8 @@ pub use ffi_sprite::*;
 mod ffi_particles;
 pub use ffi_particles::*;
 mod ffi_timers;
+mod ffi_ui;
+pub use ffi_ui::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

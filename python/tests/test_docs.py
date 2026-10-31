@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, camera, collide, gamepad, gpu, particles, tiles
+from brightkiln import actions, audio, camera, collide, gamepad, gpu, particles, tiles, ui
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -130,6 +130,9 @@ PUBLIC = [
     ("TileCollider", tiles.TileCollider),
     ("Rng", particles.Rng), ("EmitterConfig", particles.EmitterConfig), ("Emitter", particles.Emitter),
     ("ParticleSet", particles.ParticleSet), ("Particle", particles.Particle), ("Style", particles.Style),
+    ("Ui", ui.Ui), ("Size", ui.Size), ("Edges", ui.Edges), ("StateColors", ui.StateColors),
+    ("WidgetStyle", ui.WidgetStyle), ("Theme", ui.Theme), ("UiNav", ui.UiNav), ("UiEvent", ui.UiEvent),
+    ("DrawCmd", ui.DrawCmd),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -179,6 +182,10 @@ def test_the_reference_describes_every_public_name():
                             "particles.PresetParseError") if n not in reference]
     missing += [f"particles.{n}" for n in dir(particles) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"particles.{n}" not in reference]
+    missing += [f"ui.{n}" for n in ("Ui", "Size", "Edges", "StateColors", "WidgetStyle", "Theme", "UiNav",
+                                     "UiEvent", "DrawCmd", "NoSuchWidget", "live_handles") if f"ui.{n}" not in reference]
+    missing += [f"ui.{n}" for n in dir(ui) if n.isupper() and not n.startswith("_") and n != "POINTER"
+                and f"ui.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"tiles.{n}" not in reference]
     for name in dir(bk):

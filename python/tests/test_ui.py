@@ -1,0 +1,630 @@
+"""brightkiln.ui: the widget tree, layout, looks, controls, focus, input and drawing through Python, plus Hypothesis
+properties (random trees lay out inside their parents and the same way twice, Tab cycles, slider values, text input
+edits) and the golden scene drawn from Python matching the Rust golden image."""
+import os
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import brightkiln as bk
+from brightkiln import actions, gpu, ui
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+FONT = os.path.join(ROOT_DIR, "tests", "assets", "DejaVuSans.ttf")
+GOLDEN = os.path.join(ROOT_DIR, "tests", "golden", "ui.png")
+W, H = 560, 520
+
+
+def max_diff(a, b):
+    """The largest difference in any channel of two same-size surfaces."""
+    assert a.get_size() == b.get_size()
+    return max(abs(x - y) for x, y in zip(a.to_bytes(), b.to_bytes()))
+
+
+# ---------------------------------------------------------------- the golden scene, as tests/support/ui_scene.rs
+
+
+def scene():
+    u = ui.Ui(W, H)
+    u.scale = 1.5
+    u.set_padding(u.root, 4)
+    score = u.add_label(u.root, "Score 1200")
+    u.set_anchor(score, "top_right")
+    version = u.add_label(u.root, "v0.28 {ok}")
+    u.set_anchor(version, "bottom_left", (0, 0))
+    panel = u.add_column(u.root)
+    u.set_anchor(panel, "center")
+    u.set_padding(panel, ui.Edges.all(6))
+    u.set_gap(panel, 4)
+    style = u.style(panel)
+    style.normal.background = (24, 28, 44, 230)
+    style.normal.border = (120, 130, 180, 255)
+    style.border_width = 1.0
+    u.set_style(panel, style)
+    title = u.add_label(panel, "brightkiln UI")
+    big = u.style(title)
+    big.text_px = 20
+    u.set_style(title, big)
+    buttons = u.add_row(panel)
+    u.set_gap(buttons, 4)
+    u.add_button(buttons, "Play")
+    options = u.add_button(buttons, "Options")
+    quit_ = u.add_button(buttons, "Quit")
+    u.set_enabled(quit_, False)
+    form = u.add_grid(panel, [ui.FIT, ui.Size.fill(1)])
+    u.set_gap(form, 4)
+    u.set_align(form, "center")
+    u.add_label(form, "Volume")
+    checker = bk.Surface((8, 4))
+    for y in range(4):
+        for x in range(8):
+            checker.set_at((x, y), (240, 180, 60) if (x + y) % 2 == 0 else (60, 140, 220))
+    img = u.register_image(checker)
+    bar = u.add_image(form, img)
+    u.set_size(bar, 48, 12)
+    u.add_label(form, "Cut")
+    cut = u.add_button(form, "Overflowing text")
+    u.set_size(cut, ui.Size.fixed(60), ui.FIT)
+    u.add_label(form, "Music")
+    music = u.add_slider(form, 0, 10, 6)
+    u.set_slider_step(music, 1)
+    u.add_label(form, "Speed")
+    speed = u.add_slider(form, 0, 1, 0.25)
+    u.set_enabled(speed, False)
+    u.add_label(form, "Sound")
+    checks = u.add_row(form)
+    u.set_gap(checks, 8)
+    u.add_checkbox(checks, "On", True)
+    u.add_checkbox(checks, "Mono", False)
+    locked = u.add_checkbox(checks, "Lock", True)
+    u.set_enabled(locked, False)
+    u.add_label(form, "Name")
+    name = u.add_text_input(form, "Ada Lovelace, Countess")
+    u.add_label(form, "Seed")
+    seed = u.add_text_input(form, "1234")
+    u.set_enabled(seed, False)
+    target = bk.Surface((16, 12))
+    for y in range(12):
+        for x in range(16):
+            target.set_at((x, y), (20 + x * 14, 40 + y * 16, 120))
+    target_id = u.register_image(target)
+    view = u.add_viewport(u.root, target_id)
+    u.set_size(view, 64, 48)
+    u.set_anchor(view, "bottom_right")
+    u.layout()
+    x, y, _, _ = u.rect(options)
+    assert u.pointer_button(1, True, (x + 3, y + 3))
+    u.focus(name)
+    return u
+
+
+def test_the_golden_scene_from_python_matches_the_rust_golden_image():
+    u = scene()
+    screen = bk.Surface((W, H))
+    screen.fill((40, 70, 60))
+    u.draw(screen)
+    assert max_diff(screen, bk.image.load(GOLDEN)) <= 4
+
+
+@pytest.mark.skipif(not (gpu.HAS_GPU and gpu.is_available()), reason="no GPU")
+def test_the_gpu_draws_the_scene_like_the_software_renderer():
+    u = scene()
+    soft = bk.Surface((W, H))
+    soft.fill((40, 70, 60))
+    u.draw(soft)
+    canvas = gpu.Canvas((W, H))
+    canvas.clear((40, 70, 60))
+    u.draw_canvas(canvas)
+    assert max_diff(canvas.read(), soft) <= 2
+    # A pinned GPU image replaces the viewport's pixels on the GPU.
+    red = bk.Surface((16, 12))
+    red.fill((255, 0, 0))
+    u.set_gpu_image(2, gpu.Image(red))
+    canvas.clear((0, 0, 0))
+    u.draw_canvas(canvas)
+    assert canvas.read().get_at((W - 6 - 48, H - 6 - 36))[:3] == (255, 0, 0)
+    with pytest.raises(ValueError):
+        u.set_gpu_image(2, gpu.Image(bk.Surface((3, 3))))
+    with pytest.raises(TypeError):
+        u.draw_canvas(soft)
+
+
+# ---------------------------------------------------------------- the tree
+
+
+def test_widgets_tree_and_text():
+    before = ui.live_handles()
+    u = ui.Ui(320, 240)
+    assert ui.live_handles() == before + 1
+    assert u.root == ui.ROOT == 1 and u.viewport == (320, 240)
+    col = u.add_column(u.root)
+    label = u.add_label(col, "Hi")
+    row = u.add_row(col)
+    grid = u.add_grid(col, [40, "fit", ui.Size.fill(2)])
+    box = u.add_anchor_box(col)
+    b = u.add_button(row, "OK")
+    assert u.children(col) == [label, row, grid, box]
+    assert u.children(label) == []
+    assert u.parent(b) == row and u.parent(u.root) is None
+    assert [u.kind(w) for w in (u.root, col, row, grid, box, label, b)] == [
+        "anchor_box", "column", "row", "grid", "anchor_box", "label", "button"]
+    assert u.text(label) == "Hi"
+    u.set_text(label, "héllo")
+    assert u.text(label) == "héllo"
+    with pytest.raises(ValueError):
+        u.text(col)  # a column has no text
+    with pytest.raises(ValueError):
+        u.add_row(label)  # not a container
+    with pytest.raises(ValueError):
+        u.add_grid(col, [])
+    with pytest.raises(TypeError):
+        u.add_label(col, 5)
+    with pytest.raises(TypeError):
+        u.add_row("root")
+    with pytest.raises(TypeError):
+        u.add_row(True)
+    u.remove(row)
+    assert not u.contains(row) and not u.contains(b)
+    with pytest.raises(ui.NoSuchWidget):
+        u.text(b)
+    with pytest.raises(ui.NoSuchWidget):
+        u.remove(row)
+    with pytest.raises(ui.NoSuchWidget):
+        u.add_row(2**40)
+    assert isinstance(ui.NoSuchWidget("x"), ValueError)
+    with pytest.raises(ValueError):
+        u.remove(u.root)
+    assert not u.contains(0) and not u.contains(-1)
+    assert u.add_row(u.root) > b  # ids are never reused
+    u.close()
+    assert ui.live_handles() == before
+    with pytest.raises(bk.BrightkilnError):
+        u.layout()
+
+
+def test_layout_settings_and_rects():
+    u = ui.Ui(200, 100)
+    row = u.add_row(u.root)
+    a = u.add_button(row, "A")
+    u.set_size(a, ui.Size.fixed(50), ui.Size.fill(2))
+    assert u.size(a) == (ui.Size.fixed(50), ui.Size.fill(2))
+    assert u.size(row) == (ui.FIT, ui.FIT)
+    u.set_size(a, "fit", 20)
+    assert u.size(a) == (ui.FIT, ui.Size.fixed(20))
+    for bad in (-1, float("nan"), ui.Size.fill(0)):
+        with pytest.raises(ValueError):
+            u.set_size(a, bad, 1)
+    with pytest.raises(TypeError):
+        u.set_size(a, None, 1)
+    with pytest.raises(ValueError):
+        ui.Size("huge", 1)
+    with pytest.raises(ValueError):
+        u.set_size(u.root, 1, 1)
+    u.set_min_max(a, (10, 10), (float("inf"), 40))
+    with pytest.raises(ValueError):
+        u.set_min_max(a, (-1, 0))
+    u.set_padding(a, 2)
+    u.set_padding(a, (1, 2))
+    u.set_padding(a, ui.Edges(1, 2, 3, 4))
+    u.set_padding(a, None)
+    with pytest.raises(ValueError):
+        u.set_padding(a, (1, 2, 3))
+    u.set_margin(a, ui.Edges.xy(1, 0))
+    with pytest.raises(ValueError):
+        u.set_margin(a, -1)
+    u.set_gap(row, 3)
+    with pytest.raises(ValueError):
+        u.set_gap(a, 3)
+    for al in ui.ALIGNS:
+        u.set_align(row, al)
+    with pytest.raises(ValueError):
+        u.set_align(row, "middle")
+    for an in ui.ANCHORS:
+        u.set_anchor(row, an, (-5, 5))
+    with pytest.raises(ValueError):
+        u.set_anchor(row, "north")
+    u.set_anchor(row, "bottom_right")
+    assert u.rect(a) is None or isinstance(u.rect(a), tuple)
+    u.layout()
+    x, y, w, h = u.rect(row)
+    assert (x + w, y + h) == (200, 100)
+    u.set_visible(a, False)
+    assert not u.is_visible(a)
+    u.layout()
+    assert u.rect(a) is None
+    u.set_visible(a, True)
+    u.set_enabled(a, False)
+    assert not u.is_enabled(a)
+    u.set_enabled(a, True)
+    grid = u.add_grid(u.root, [ui.FIT])
+    u.set_columns(grid, [10, ui.FIT])
+    with pytest.raises(ValueError):
+        u.set_columns(row, [10])
+    u.scale = 2
+    assert u.scale == 2.0
+    with pytest.raises(ValueError):
+        u.scale = 0.1
+    u.viewport = (300, 120)
+    assert u.viewport == (300, 120)
+    with pytest.raises(TypeError):
+        u.viewport = 5
+
+
+def test_styles_themes_fonts_and_images():
+    u = ui.Ui(200, 100)
+    t = u.theme
+    assert t == ui.Theme()
+    assert isinstance(t.button, ui.WidgetStyle) and len(t.focus) == 4
+    t.button.normal.background = (200, 10, 10, 255)
+    t.focus = (1, 2, 3)
+    t.text_input_length = 99
+    u.theme = t
+    assert u.theme == t and u.theme.focus == (1, 2, 3, 255)
+    bad = u.theme
+    bad.slider_length = -1
+    with pytest.raises(ValueError):
+        u.theme = bad
+    bad = u.theme
+    bad.label.text_px = 0
+    with pytest.raises(ValueError):
+        u.theme = bad
+    with pytest.raises(TypeError):
+        u.theme = "dark"
+    assert u.theme == t
+    b = u.add_button(u.root, "Go")
+    s = u.style(b)
+    assert s == t.button
+    s.hovered.text = (9, 9, 9)
+    s.text_px = 30
+    u.set_style(b, s)
+    assert u.style(b) == s
+    s.border_width = 65
+    with pytest.raises(ValueError):
+        u.set_style(b, s)
+    u.set_style(b, None)
+    assert u.style(b) == t.button
+    with pytest.raises(TypeError):
+        u.set_style(b, t)
+    f = u.register_font(bk.Font(FONT))
+    assert f == 2
+    u.set_font(b, f)
+    assert any(c.kind == "text" and c.font == 2 and c.text == "Go" for c in u.draw_list())
+    u.set_font(b, ui.BUILTIN_FONT)
+    with pytest.raises(ValueError):
+        u.set_font(b, 3)
+    with pytest.raises(TypeError):
+        u.register_font("font.ttf")
+    img = u.register_image(bk.Surface((4, 2)))
+    iw = u.add_image(u.root, img)
+    u.set_tint(iw, (255, 0, 0, 128))
+    with pytest.raises(ValueError):
+        u.set_tint(b, (0, 0, 0))
+    u.update_image(img, bk.Surface((10, 6)))
+    with pytest.raises(ValueError):
+        u.set_image(iw, 9)
+    with pytest.raises(TypeError):
+        u.register_image(None)
+    cmds = u.draw_list()
+    assert any(c.kind == "image" and c.tint == (255, 0, 0, 128) and c.src == (0, 0, 10, 6) for c in cmds)
+    assert repr(ui.FIT) == "ui.FIT" and "Edges" in repr(ui.Edges.all(1))
+
+
+def test_controls():
+    u = ui.Ui(300, 200)
+    col = u.add_column(u.root)
+    cb = u.add_checkbox(col, "Sound", True)
+    assert u.checked(cb)
+    u.set_checked(cb, False)
+    assert not u.checked(cb)
+    with pytest.raises(ValueError):
+        u.checked(col)
+    sl = u.add_slider(col, 0, 10, 4.4)
+    assert abs(u.value(sl) - 4.4) < 1e-6 and u.slider_range(sl) == (0, 10)
+    assert u.slider_step(sl) is None
+    u.set_slider_step(sl, 2)
+    assert u.slider_step(sl) == 2 and u.value(sl) == 4
+    u.set_value(sl, 99)
+    assert u.value(sl) == 10
+    for bad in (0, -1, float("nan")):
+        with pytest.raises(ValueError):
+            u.set_slider_step(sl, bad)
+    u.set_slider_step(sl, None)
+    with pytest.raises(ValueError):
+        u.add_slider(col, 1, 0, 0)
+    with pytest.raises(ValueError):
+        u.set_value(cb, 1)
+    ti = u.add_text_input(col, "héllo\n")
+    assert u.text(ti) == "héllo" and u.caret(ti) == 6
+    assert u.max_chars(ti) is None
+    u.set_max_chars(ti, 3)
+    assert u.max_chars(ti) == 3 and u.text(ti) == "hél"
+    u.set_max_chars(ti, None)
+    with pytest.raises(ValueError):
+        u.set_max_chars(ti, -1)
+    with pytest.raises(ValueError):
+        u.caret(sl)
+    assert not u.type_text("xy")
+    u.focus(ti)
+    assert u.type_text("xy") and u.text(ti) == "hélxy"
+    assert u.poll() == ui.UiEvent(ti, "changed")
+    assert u.key(bk.K_RETURN, True)
+    assert u.poll() == ui.UiEvent(ti, "submitted") and u.poll() is None
+    target = u.register_image(bk.Surface((16, 8)))
+    vp = u.add_viewport(u.root, target)
+    u.set_size(vp, 32, 16)
+    u.set_padding(vp, 0)
+    u.set_anchor(vp, "bottom_right")
+    u.layout()
+    x, y, w, h = u.rect(vp)
+    assert u.viewport_point(vp, (x + 2, y + 4)) == (1, 2)
+    assert u.viewport_point(vp, (0, 0)) is None
+    with pytest.raises(ValueError):
+        u.viewport_point(ti, (0, 0))
+    assert not u.pointer_button(1, True, (x + 2, y + 2))  # passes through, but focuses
+    assert u.focused == vp
+
+
+def test_focus_keys_pointer_and_events():
+    u = ui.Ui(300, 200)
+    col = u.add_column(u.root)
+    a, b = u.add_button(col, "A"), u.add_button(col, "B")
+    label = u.add_label(col, "L")
+    assert u.focused is None
+    with pytest.raises(ValueError):
+        u.focus(label)
+    assert u.key(bk.K_TAB, True) and u.key(bk.K_TAB, False)
+    assert u.focused == a
+    assert u.key(bk.K_TAB, True, bk.KMOD_SHIFT)
+    assert u.focused == b
+    with pytest.raises(ValueError):
+        u.key(bk.K_TAB, True, 16)
+    assert u.key(bk.K_SPACE, True, bk.KMOD_CTRL | bk.KMOD_ALT)
+    assert u.clicked(b) and not u.clicked(a)
+    assert u.key(bk.K_ESCAPE, True)
+    assert [u.poll(), u.poll(), u.poll()] == [ui.UiEvent(b, "clicked"), ui.UiEvent(b, "back"), None]
+    u.clear_focus()
+    assert u.focused is None and u.key_nav
+    u.key_nav = False
+    assert not u.key(bk.K_TAB, True)
+    u.key_nav = True
+    u.layout()
+    x, y, w, h = u.rect(a)
+    assert u.pointer_moved((x + 2, y + 2)) and u.is_hovered(a)
+    assert u.pointer_button(1, True, (x + 2, y + 2)) and u.is_pressed(a)
+    assert u.pointer_button(1, False, (x + 2, y + 2)) and u.clicked(a)
+    u.draw(bk.Surface((300, 200)))
+    assert not u.clicked(a)
+    u.pointer_left()
+    assert not u.is_hovered(a)
+    with pytest.raises(TypeError):
+        u.pointer_moved((1.5, 2))
+    with pytest.raises(TypeError):
+        u.draw(None)
+
+
+def test_window_events():
+    u = ui.Ui(300, 200)
+    ti = u.add_text_input(u.root, "")
+    u.focus(ti)
+    assert u.handle_event(bk.Event(bk.TEXTINPUT, text="hi"))
+    assert u.handle_event(bk.Event(bk.KEYDOWN, key=bk.K_BACKSPACE, mods=0))
+    assert u.text(ti) == "h"
+    u.layout()
+    x, y, w, h = u.rect(ti)
+    assert u.handle_event(bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=(x + 1, y + 1)))
+    assert u.handle_event(bk.Event(bk.MOUSEMOTION, pos=(x + 1, y + 1), rel=(0, 0)))
+    assert not u.handle_event(bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=(299, 199)))
+    assert not u.handle_event(bk.Event(bk.MOUSELEAVE, pos=(0, 0)))
+    assert u.handle_event(bk.Event(bk.MOUSEWHEEL, pos=(x + 1, y + 1), wheel=(0.0, 1.0)))
+    assert not u.handle_event(bk.Event(bk.QUIT))
+    with pytest.raises(TypeError):
+        u.handle_event("keydown")
+
+
+def test_actions_navigate():
+    u = ui.Ui(300, 200)
+    col = u.add_column(u.root)
+    a = u.add_button(col, "A")
+    u.add_button(col, "B")
+    acts = actions.Actions()
+    for name, key in (("up", "key up"), ("down", "key down"), ("left", "key left"), ("right", "key right"),
+                      ("ok", "key return"), ("back", "key escape")):
+        acts.add_button(name)
+        acts.bind(name, key)
+    nav = ui.UiNav("up", "down", "left", "right", "ok", "back")
+    acts.update()
+    assert not u.handle_actions(acts, nav)
+    acts.handle(bk.Event(bk.KEYDOWN, key=bk.K_DOWN))
+    acts.update()
+    assert u.handle_actions(acts, nav) and u.focused == a
+    acts.handle(bk.Event(bk.KEYUP, key=bk.K_DOWN))
+    acts.handle(bk.Event(bk.KEYDOWN, key=bk.K_RETURN))
+    acts.update()
+    assert u.handle_actions(acts, ui.UiNav(0, 1, 2, 3, 4, 5)) and u.clicked(a)
+    with pytest.raises(KeyError):
+        u.handle_actions(acts, ui.UiNav("up", "down", "left", "right", "ok", "nope"))
+    with pytest.raises(TypeError):
+        u.handle_actions(acts, ("up",))
+    with pytest.raises(TypeError):
+        u.handle_actions(nav, nav)
+
+
+def test_draw_list():
+    u = ui.Ui(100, 40)
+    b = u.add_button(u.root, "OK")
+    cmds = u.draw_list()
+    assert [c.kind for c in cmds if c.kind == "text"] == ["text"]
+    text = next(c for c in cmds if c.kind == "text")
+    assert text.text == "OK" and text.font == ui.BUILTIN_FONT and text.px > 0
+    rect = next(c for c in cmds if c.kind == "rect")
+    assert rect.rect == u.rect(b) and rect.color == u.style(b).normal.background
+    assert set(ui.DRAW_KINDS) >= {c.kind for c in cmds}
+    assert cmds == u.draw_list()
+
+
+# ---------------------------------------------------------------- random trees
+
+
+def leaf_size():
+    return st.one_of(st.floats(0, 30, width=32).map(ui.Size.fixed), st.just(ui.FIT),
+                     st.floats(0.5, 3, width=32).map(ui.Size.fill))
+
+
+box_size = st.one_of(st.just(ui.FIT), st.floats(0.5, 3, width=32).map(ui.Size.fill))
+leaf = st.tuples(st.integers(0, 4), st.booleans(), st.text(alphabet="abc XY", max_size=5), leaf_size(),
+                 leaf_size(), st.floats(0, 4, width=32), st.booleans())
+tree = st.recursive(
+    leaf,
+    lambda kids: st.tuples(st.integers(0, 3), st.lists(box_size, min_size=1, max_size=3), box_size, box_size,
+                           st.floats(0, 8, width=32), st.sampled_from(ui.ALIGNS), st.sampled_from(ui.ANCHORS),
+                           st.lists(kids, max_size=4)),
+    max_leaves=20,
+)
+
+
+def build(u, parent, spec):
+    if len(spec) == 7:
+        kind, enabled, text, w, h, margin, visible = spec
+        add = [u.add_label, u.add_button, lambda p, t: u.add_checkbox(p, t, len(t) % 2 == 0),
+               lambda p, t: u.add_slider(p, 0, 1, 0.5), u.add_text_input][kind]
+        w_id = add(parent, text)
+        u.set_enabled(w_id, enabled)
+        u.set_size(w_id, w, h)
+        u.set_margin(w_id, margin)
+        u.set_visible(w_id, visible or kind == 1)
+        return
+    kind, cols, w, h, gap, align, anchor, kids = spec
+    w_id = [u.add_row, u.add_column, lambda p: u.add_grid(p, cols), u.add_anchor_box][kind](parent)
+    u.set_size(w_id, w, h)
+    u.set_gap(w_id, gap)
+    u.set_padding(w_id, gap / 2)
+    u.set_align(w_id, align)
+    for k in kids:
+        build(u, w_id, k)
+    for k in u.children(w_id):
+        u.set_anchor(k, anchor)
+
+
+def all_ids(u):
+    out, stack = [], [u.root]
+    while stack:
+        w = stack.pop()
+        out.append(w)
+        stack.extend(reversed(u.children(w)))
+    return out
+
+
+def inside(c, p):
+    return c[0] >= p[0] and c[1] >= p[1] and c[0] + c[2] <= p[0] + p[2] and c[1] + c[3] <= p[1] + p[3]
+
+
+@settings(max_examples=60, deadline=None)
+@given(tree, st.floats(0.5, 3, width=32))
+def test_random_trees_lay_out_inside_their_parents_and_the_same_way_twice(spec, scale):
+    uis = []
+    for _ in range(2):
+        u = ui.Ui(12000, 12000)
+        u.scale = scale
+        build(u, u.root, spec)
+        u.layout()
+        uis.append(u)
+    a, b = uis
+    for w in all_ids(a):
+        r = a.rect(w)
+        assert r == b.rect(w)
+        p = a.parent(w)
+        if r is not None and p is not None:
+            assert inside(r, a.rect(p)), (w, r, a.rect(p))
+        if r is not None and a.kind(w) in ("row", "column"):
+            axis = 0 if a.kind(w) == "row" else 1
+            shown = [a.rect(k) for k in a.children(w) if a.rect(k) is not None]
+            for c, d in zip(shown, shown[1:]):
+                assert c[axis] + c[axis + 2] <= d[axis]
+    assert a.draw_list() == b.draw_list()
+
+
+def focusable(u):
+    return [w for w in all_ids(u) if u.kind(w) in ("button", "checkbox", "slider", "text_input")
+            and u.rect(w) is not None and all(u.is_enabled(x) for x in chain(u, w))]
+
+
+def chain(u, w):
+    while w is not None:
+        yield w
+        w = u.parent(w)
+
+
+@settings(max_examples=60, deadline=None)
+@given(tree, st.booleans())
+def test_tab_visits_every_focusable_widget_once_per_cycle(spec, back):
+    u = ui.Ui(12000, 12000)
+    build(u, u.root, spec)
+    u.layout()
+    order = focusable(u)
+    seen = []
+    for _ in range(2 * len(order)):
+        u.key(bk.K_TAB, True, bk.KMOD_SHIFT if back else 0)
+        u.key(bk.K_TAB, False)
+        seen.append(u.focused)
+    want = list(reversed(order)) if back else order
+    assert seen == want * 2
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.floats(-100, 100, width=32), st.floats(0, 100, width=32), st.one_of(st.none(), st.floats(2.0 ** -7, 50, width=32)),
+       st.lists(st.one_of(st.floats(-1000, 1000, width=32), st.sampled_from(["left", "right"])), max_size=20))
+def test_slider_values_stay_in_range_and_on_step(lo, span, step, moves):
+    u = ui.Ui(400, 100)
+    hi = lo + span
+    s = u.add_slider(u.root, lo, hi, lo)
+    lo, hi = u.slider_range(s)  # as f32
+    u.set_slider_step(s, step)
+    u.focus(s)
+    for m in moves:
+        if isinstance(m, str):
+            u.key(bk.K_LEFT if m == "left" else bk.K_RIGHT, True)
+        else:
+            u.set_value(s, m)
+        v = u.value(s)
+        assert lo <= v <= hi
+        if step is not None:
+            k = (v - lo) / step
+            assert abs(k - round(k)) < 1e-3 or v == hi
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.lists(st.one_of(st.text(alphabet="aé漢\n\t ", max_size=4),
+                          st.sampled_from([bk.K_BACKSPACE, bk.K_DELETE, bk.K_LEFT, bk.K_RIGHT, bk.K_HOME, bk.K_END])),
+                max_size=30), st.one_of(st.none(), st.integers(0, 6)))
+def test_text_input_edits(edits, limit):
+    u = ui.Ui(400, 100)
+    t = u.add_text_input(u.root, "")
+    u.set_max_chars(t, limit)
+    u.focus(t)
+    model, caret = "", 0  # in characters
+    for e in edits:
+        if isinstance(e, str):
+            assert u.type_text(e)
+            add = "".join(c for c in e if c.isprintable())
+            if limit is not None:
+                add = add[: max(0, limit - len(model))]
+            model = model[:caret] + add + model[caret:]
+            caret += len(add)
+        else:
+            assert u.key(e, True)
+            u.key(e, False)
+            if e == bk.K_BACKSPACE and caret > 0:
+                model, caret = model[: caret - 1] + model[caret:], caret - 1
+            elif e == bk.K_DELETE:
+                model = model[:caret] + model[caret + 1:]
+            elif e == bk.K_LEFT:
+                caret = max(0, caret - 1)
+            elif e == bk.K_RIGHT:
+                caret = min(len(model), caret + 1)
+            elif e == bk.K_HOME:
+                caret = 0
+            elif e == bk.K_END:
+                caret = len(model)
+        assert u.text(t) == model
+        assert u.caret(t) == len(model[:caret].encode("utf-8"))

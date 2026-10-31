@@ -1,0 +1,1312 @@
+//! C interface to the UI toolkit (see `ui/mod.rs` for how it behaves).
+//!
+//! **Ui handles** follow the collision grid's rules: a `BkUi` is a number looked up in a table, never reused, so a
+//! freed or made-up handle is `BK_ERR_HANDLE` instead of a crash, and freeing twice is an error. A null handle is
+//! `BK_ERR_NULL` (freeing null does nothing). Any handle can be used from any thread; each call locks it.
+//!
+//! **Widgets, fonts and images** are `uint32_t` ids from 1 (0 is never an id; `BK_UI_ROOT` is the root and
+//! `BK_UI_BUILTIN_FONT` the built-in font). A removed or never-made widget id is `BK_ERR_INVALID`, as is a call that
+//! does not apply to a widget's kind; `bk_last_error_message` says which.
+//!
+//! **Plain values**: `BkUiSize`, `BkUiEdges`, `BkUiRect`, `BkUiStateColors`, `BkUiStyle`, `BkUiTheme`, `BkUiNav`,
+//! `BkUiEvent` and `BkUiDrawCmd` are plain structs, checked on every call. Colours are `0xRRGGBBAA`; enums are the
+//! `BK_UI_*` constants. An optional value is passed by pointer, null meaning "none" (the theme's padding or style, no
+//! slider step, no character limit).
+//!
+//! **Results** are 0 (`BK_OK`) or a negative `BK_ERR_*` code, 1 or 0 for the yes/no calls, and lists as
+//! `(array, cap, *count)`. A refused setting is `BK_ERR_INVALID` and leaves everything unchanged.
+
+use crate::actions::Mods;
+use crate::ffi_collide::{fail, invalid, list, lock, out, put, run, yes};
+use crate::ffi_tiles::text;
+use crate::text::Font;
+use crate::ui::{
+    Align, Anchor, DrawCmd, Edges, FontId, ImageId, Size, StateColors, Theme, Ui, UiError, UiEventKind, UiNav,
+    WidgetId, WidgetKind, WidgetStyle,
+};
+use crate::{copy_out, next_handle, Color, Rect, Surface, BK_ERR_HANDLE, BK_ERR_NULL, BK_OK};
+use std::collections::HashMap;
+use std::os::raw::c_char;
+use std::sync::{Arc, Mutex};
+
+/// A tree of widgets with its layout, look and input state.
+#[allow(dead_code)]
+pub struct BkUi {
+    _private: [u8; 0],
+}
+
+/// The root widget's id: an anchor box that always fills the viewport.
+pub const BK_UI_ROOT: u32 = 1;
+/// The built-in font's id (`bk_sans`), registered in every Ui.
+pub const BK_UI_BUILTIN_FONT: u32 = 1;
+
+/// `BkUiSize.kind`: just big enough for the content (the default; `value` is unused and reads back as 0).
+pub const BK_UI_SIZE_FIT: u32 = 0;
+/// `BkUiSize.kind`: exactly `value` logical pixels (padding included), 0 to 1e6.
+pub const BK_UI_SIZE_FIXED: u32 = 1;
+/// `BkUiSize.kind`: a share of the space left, by the weight `value` (above 0, at most 1e6).
+pub const BK_UI_SIZE_FILL: u32 = 2;
+
+/// `bk_ui_set_align`: top (in a row) or left (in a column).
+pub const BK_UI_ALIGN_START: u32 = 0;
+pub const BK_UI_ALIGN_CENTER: u32 = 1;
+/// Bottom or right.
+pub const BK_UI_ALIGN_END: u32 = 2;
+/// The whole cross size (the default).
+pub const BK_UI_ALIGN_STRETCH: u32 = 3;
+
+/// `bk_ui_set_anchor`: the nine points of an anchor box.
+pub const BK_UI_ANCHOR_TOP_LEFT: u32 = 0;
+pub const BK_UI_ANCHOR_TOP: u32 = 1;
+pub const BK_UI_ANCHOR_TOP_RIGHT: u32 = 2;
+pub const BK_UI_ANCHOR_LEFT: u32 = 3;
+pub const BK_UI_ANCHOR_CENTER: u32 = 4;
+pub const BK_UI_ANCHOR_RIGHT: u32 = 5;
+pub const BK_UI_ANCHOR_BOTTOM_LEFT: u32 = 6;
+pub const BK_UI_ANCHOR_BOTTOM: u32 = 7;
+pub const BK_UI_ANCHOR_BOTTOM_RIGHT: u32 = 8;
+
+/// `bk_ui_kind`: what a widget is.
+pub const BK_UI_KIND_ROW: u32 = 0;
+pub const BK_UI_KIND_COLUMN: u32 = 1;
+pub const BK_UI_KIND_GRID: u32 = 2;
+pub const BK_UI_KIND_ANCHOR_BOX: u32 = 3;
+pub const BK_UI_KIND_LABEL: u32 = 4;
+pub const BK_UI_KIND_BUTTON: u32 = 5;
+pub const BK_UI_KIND_IMAGE: u32 = 6;
+pub const BK_UI_KIND_CHECKBOX: u32 = 7;
+pub const BK_UI_KIND_SLIDER: u32 = 8;
+pub const BK_UI_KIND_TEXT_INPUT: u32 = 9;
+pub const BK_UI_KIND_VIEWPORT: u32 = 10;
+
+/// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
+pub const BK_UI_EVENT_CLICKED: u32 = 0;
+/// The user changed a checkbox, a slider's value or a text input's text.
+pub const BK_UI_EVENT_CHANGED: u32 = 1;
+/// Enter (or the accept action) in a text input.
+pub const BK_UI_EVENT_SUBMITTED: u32 = 2;
+/// Escape or the back action; the widget is the focused one, or the root when nothing has focus.
+pub const BK_UI_EVENT_BACK: u32 = 3;
+
+/// `BkUiDrawCmd.kind`: fill `rect` with `color`.
+pub const BK_UI_DRAW_RECT: u32 = 0;
+/// Outline `rect` inward, `thickness` pixels wide, in `color`.
+pub const BK_UI_DRAW_RECT_OUTLINE: u32 = 1;
+/// Text (fetch it with `bk_ui_draw_text`) with its top-left corner at (`x`, `y`), `px` pixels high, in `color`,
+/// with the font `font`.
+pub const BK_UI_DRAW_TEXT: u32 = 2;
+/// The `src` part of registered image `image` stretched over `rect`, its colours multiplied by `color`.
+pub const BK_UI_DRAW_IMAGE: u32 = 3;
+/// Limit what follows (until the matching `BK_UI_DRAW_POP_CLIP`) to `rect`, within any limit already in effect.
+pub const BK_UI_DRAW_PUSH_CLIP: u32 = 4;
+pub const BK_UI_DRAW_POP_CLIP: u32 = 5;
+
+/// `bk_ui_key` modifier bits (the bits the actions layer uses for chords; not the window's `BK_MOD_*` bits).
+pub const BK_UI_MOD_CTRL: u32 = 1;
+pub const BK_UI_MOD_SHIFT: u32 = 2;
+pub const BK_UI_MOD_ALT: u32 = 4;
+pub const BK_UI_MOD_SUPER: u32 = 8;
+
+/// A size rule for one axis: `BK_UI_SIZE_*` and its value.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BkUiSize {
+    pub kind: u32,
+    pub value: f32,
+}
+
+/// Space on each side, in logical pixels (0 to 1e6).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BkUiEdges {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// A rectangle in physical pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BkUiRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// The colours of a widget in one state (`0xRRGGBBAA`; fully transparent parts are not drawn).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BkUiStateColors {
+    pub background: u32,
+    pub border: u32,
+    pub text: u32,
+}
+
+/// How one kind of widget (or one widget) looks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BkUiStyle {
+    pub normal: BkUiStateColors,
+    /// Under the pointer.
+    pub hovered: BkUiStateColors,
+    /// Held down, or dragged (sliders).
+    pub pressed: BkUiStateColors,
+    pub disabled: BkUiStateColors,
+    /// Used when the widget has no padding of its own.
+    pub padding: BkUiEdges,
+    /// Text size in logical pixels, 1 to 512.
+    pub text_px: f32,
+    /// Border thickness in logical pixels, 0 to 64.
+    pub border_width: f32,
+}
+
+/// One style per kind of widget, plus the focus colour and the default control lengths. Fill it with
+/// `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BkUiTheme {
+    /// Rows, columns, grids and anchor boxes.
+    pub panel: BkUiStyle,
+    pub label: BkUiStyle,
+    pub button: BkUiStyle,
+    pub image: BkUiStyle,
+    pub checkbox: BkUiStyle,
+    pub slider: BkUiStyle,
+    pub text_input: BkUiStyle,
+    pub viewport: BkUiStyle,
+    /// The outline drawn on the focused widget (transparent: none).
+    pub focus: u32,
+    /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
+    pub slider_length: f32,
+    /// A text input's `Fit` width in logical pixels, padding not included (0 to 1e6).
+    pub text_input_length: f32,
+}
+
+/// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BkUiNav {
+    pub up: u32,
+    pub down: u32,
+    pub left: u32,
+    pub right: u32,
+    /// Presses the focused widget (as Enter does).
+    pub accept: u32,
+    /// Queues `BK_UI_EVENT_BACK` (as Escape does).
+    pub back: u32,
+}
+
+/// Something that happened to a widget, from `bk_ui_poll`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BkUiEvent {
+    pub widget: u32,
+    /// `BK_UI_EVENT_*`.
+    pub kind: u32,
+}
+
+/// One drawing step, in physical pixels; `kind` (`BK_UI_DRAW_*`) says which fields are used, the rest are 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BkUiDrawCmd {
+    pub kind: u32,
+    /// The rectangle (rects, outlines, images and clips).
+    pub rect: BkUiRect,
+    /// The colour (rects, outlines and text) or the tint (images), `0xRRGGBBAA`.
+    pub color: u32,
+    /// An outline's thickness in pixels.
+    pub thickness: i32,
+    /// Text: its top-left corner, its size in pixels, its font id and its length in bytes.
+    pub x: i32,
+    pub y: i32,
+    pub px: f32,
+    pub font: u32,
+    pub text_len: usize,
+    /// Image: the registered image id and the part of it shown.
+    pub image: u32,
+    pub src: BkUiRect,
+}
+
+// ------------------------------------------------------------------ plumbing
+
+type Table = HashMap<usize, Arc<Mutex<Ui>>>;
+static TABLE: Mutex<Option<Table>> = Mutex::new(None);
+
+fn table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
+    f(lock(&TABLE).get_or_insert_with(HashMap::new))
+}
+
+fn find(h: *const BkUi) -> Result<Arc<Mutex<Ui>>, i32> {
+    if h.is_null() {
+        return Err(fail(BK_ERR_NULL, "the ui handle is null"));
+    }
+    table(|t| t.get(&(h as usize)).cloned()).ok_or_else(|| {
+        fail(BK_ERR_HANDLE, "that is not a live ui handle: it was freed already, never made, or is another kind")
+    })
+}
+
+fn with(h: *const BkUi, f: impl FnOnce(&mut Ui) -> Result<i32, i32>) -> i32 {
+    run(|| {
+        let u = find(h)?;
+        let mut u = lock(&u);
+        f(&mut u)
+    })
+}
+
+fn err(e: UiError) -> i32 {
+    invalid(e.to_string())
+}
+
+fn ok(r: Result<(), UiError>) -> Result<i32, i32> {
+    r.map(|_| BK_OK).map_err(err)
+}
+
+/// Why a getter found nothing: the id is not a widget, or the call does not apply to its kind.
+fn missing(u: &Ui, id: u32) -> i32 {
+    err(if u.contains(WidgetId(id)) { UiError::WrongKind } else { UiError::NoSuchWidget })
+}
+
+fn live(u: &Ui, id: u32) -> Result<WidgetId, i32> {
+    let w = WidgetId(id);
+    if u.contains(w) {
+        Ok(w)
+    } else {
+        Err(err(UiError::NoSuchWidget))
+    }
+}
+
+fn new_id(r: Result<WidgetId, UiError>, o: *mut u32) -> Result<i32, i32> {
+    let o = out(o, "the new widget id")?;
+    *o = r.map_err(err)?.0;
+    Ok(BK_OK)
+}
+
+fn rgba(c: u32) -> Color {
+    Color::from_u32(c)
+}
+
+fn size(s: BkUiSize) -> Result<Size, i32> {
+    match s.kind {
+        BK_UI_SIZE_FIT => Ok(Size::Fit),
+        BK_UI_SIZE_FIXED => Ok(Size::Fixed(s.value)),
+        BK_UI_SIZE_FILL => Ok(Size::Fill(s.value)),
+        k => Err(invalid(format!("{k} is not a BK_UI_SIZE_* kind"))),
+    }
+}
+
+fn c_size(s: Size) -> BkUiSize {
+    match s {
+        Size::Fit => BkUiSize { kind: BK_UI_SIZE_FIT, value: 0.0 },
+        Size::Fixed(v) => BkUiSize { kind: BK_UI_SIZE_FIXED, value: v },
+        Size::Fill(v) => BkUiSize { kind: BK_UI_SIZE_FILL, value: v },
+    }
+}
+
+fn sizes(p: *const BkUiSize, count: usize) -> Result<Vec<Size>, i32> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if p.is_null() {
+        return Err(fail(BK_ERR_NULL, "the column array is null"));
+    }
+    if count > 65536 {
+        return Err(invalid("at most 65536 grid columns"));
+    }
+    // SAFETY: the caller promises `count` readable items at a non-null `p`.
+    unsafe { std::slice::from_raw_parts(p, count) }.iter().map(|&s| size(s)).collect()
+}
+
+fn edges(e: BkUiEdges) -> Edges {
+    Edges::new(e.left, e.top, e.right, e.bottom)
+}
+
+fn c_edges(e: Edges) -> BkUiEdges {
+    BkUiEdges { left: e.left, top: e.top, right: e.right, bottom: e.bottom }
+}
+
+fn c_rect(r: Rect) -> BkUiRect {
+    BkUiRect { x: r.x, y: r.y, w: r.w, h: r.h }
+}
+
+fn colors(c: BkUiStateColors) -> StateColors {
+    StateColors { background: rgba(c.background), border: rgba(c.border), text: rgba(c.text) }
+}
+
+fn c_colors(c: StateColors) -> BkUiStateColors {
+    BkUiStateColors { background: c.background.to_u32(), border: c.border.to_u32(), text: c.text.to_u32() }
+}
+
+fn style(s: &BkUiStyle) -> WidgetStyle {
+    WidgetStyle {
+        normal: colors(s.normal),
+        hovered: colors(s.hovered),
+        pressed: colors(s.pressed),
+        disabled: colors(s.disabled),
+        padding: edges(s.padding),
+        text_px: s.text_px,
+        border_width: s.border_width,
+    }
+}
+
+fn c_style(s: &WidgetStyle) -> BkUiStyle {
+    BkUiStyle {
+        normal: c_colors(s.normal),
+        hovered: c_colors(s.hovered),
+        pressed: c_colors(s.pressed),
+        disabled: c_colors(s.disabled),
+        padding: c_edges(s.padding),
+        text_px: s.text_px,
+        border_width: s.border_width,
+    }
+}
+
+fn theme(t: &BkUiTheme) -> Theme {
+    Theme {
+        panel: style(&t.panel),
+        label: style(&t.label),
+        button: style(&t.button),
+        image: style(&t.image),
+        checkbox: style(&t.checkbox),
+        slider: style(&t.slider),
+        text_input: style(&t.text_input),
+        viewport: style(&t.viewport),
+        focus: rgba(t.focus),
+        slider_length: t.slider_length,
+        text_input_length: t.text_input_length,
+    }
+}
+
+fn c_theme(t: &Theme) -> BkUiTheme {
+    BkUiTheme {
+        panel: c_style(&t.panel),
+        label: c_style(&t.label),
+        button: c_style(&t.button),
+        image: c_style(&t.image),
+        checkbox: c_style(&t.checkbox),
+        slider: c_style(&t.slider),
+        text_input: c_style(&t.text_input),
+        viewport: c_style(&t.viewport),
+        focus: t.focus.to_u32(),
+        slider_length: t.slider_length,
+        text_input_length: t.text_input_length,
+    }
+}
+
+fn align(a: u32) -> Result<Align, i32> {
+    Ok(match a {
+        BK_UI_ALIGN_START => Align::Start,
+        BK_UI_ALIGN_CENTER => Align::Center,
+        BK_UI_ALIGN_END => Align::End,
+        BK_UI_ALIGN_STRETCH => Align::Stretch,
+        _ => return Err(invalid(format!("{a} is not a BK_UI_ALIGN_* value"))),
+    })
+}
+
+fn anchor(a: u32) -> Result<Anchor, i32> {
+    use Anchor::*;
+    const ALL: [Anchor; 9] = [TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight];
+    ALL.get(a as usize).copied().ok_or_else(|| invalid(format!("{a} is not a BK_UI_ANCHOR_* value")))
+}
+
+pub(crate) fn c_kind(k: WidgetKind) -> u32 {
+    match k {
+        WidgetKind::Row => BK_UI_KIND_ROW,
+        WidgetKind::Column => BK_UI_KIND_COLUMN,
+        WidgetKind::Grid => BK_UI_KIND_GRID,
+        WidgetKind::AnchorBox => BK_UI_KIND_ANCHOR_BOX,
+        WidgetKind::Label => BK_UI_KIND_LABEL,
+        WidgetKind::Button => BK_UI_KIND_BUTTON,
+        WidgetKind::Image => BK_UI_KIND_IMAGE,
+        WidgetKind::Checkbox => BK_UI_KIND_CHECKBOX,
+        WidgetKind::Slider => BK_UI_KIND_SLIDER,
+        WidgetKind::TextInput => BK_UI_KIND_TEXT_INPUT,
+        WidgetKind::Viewport => BK_UI_KIND_VIEWPORT,
+    }
+}
+
+fn c_event_kind(k: UiEventKind) -> u32 {
+    match k {
+        UiEventKind::Clicked => BK_UI_EVENT_CLICKED,
+        UiEventKind::Changed => BK_UI_EVENT_CHANGED,
+        UiEventKind::Submitted => BK_UI_EVENT_SUBMITTED,
+        UiEventKind::Back => BK_UI_EVENT_BACK,
+        #[allow(unreachable_patterns)] // UiEventKind is #[non_exhaustive]
+        _ => u32::MAX,
+    }
+}
+
+/// A draw command as a C struct (text fetched separately).
+pub(crate) fn c_cmd(c: &DrawCmd) -> BkUiDrawCmd {
+    let z = BkUiDrawCmd::default();
+    match c {
+        DrawCmd::Rect { rect, color } => {
+            BkUiDrawCmd { kind: BK_UI_DRAW_RECT, rect: c_rect(*rect), color: color.to_u32(), ..z }
+        }
+        DrawCmd::RectOutline { rect, thickness, color } => BkUiDrawCmd {
+            kind: BK_UI_DRAW_RECT_OUTLINE,
+            rect: c_rect(*rect),
+            thickness: *thickness,
+            color: color.to_u32(),
+            ..z
+        },
+        DrawCmd::Text { x, y, text, px, color, font } => BkUiDrawCmd {
+            kind: BK_UI_DRAW_TEXT,
+            x: *x,
+            y: *y,
+            px: *px,
+            color: color.to_u32(),
+            font: font.0,
+            text_len: text.len(),
+            ..z
+        },
+        DrawCmd::Image { rect, image, src, tint } => BkUiDrawCmd {
+            kind: BK_UI_DRAW_IMAGE,
+            rect: c_rect(*rect),
+            image: image.0,
+            src: c_rect(*src),
+            color: tint.to_u32(),
+            ..z
+        },
+        DrawCmd::PushClip(r) => BkUiDrawCmd { kind: BK_UI_DRAW_PUSH_CLIP, rect: c_rect(*r), ..z },
+        DrawCmd::PopClip => BkUiDrawCmd { kind: BK_UI_DRAW_POP_CLIP, ..z },
+    }
+}
+
+fn read<'a, T>(p: *const T, what: &str) -> Result<&'a T, i32> {
+    // SAFETY: the caller promises a null or readable pointer.
+    unsafe { p.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, format!("the {what} is null")))
+}
+
+/// An optional value: null is `None`.
+fn maybe<T: Copy>(p: *const T) -> Option<T> {
+    // SAFETY: as for `read`.
+    unsafe { p.as_ref() }.copied()
+}
+
+fn text_out(s: &str, buf: *mut u8, cap: usize, len: *mut usize) {
+    // SAFETY: the caller promises `cap` writable bytes at a non-null `buf`.
+    put(len, unsafe { copy_out(s, buf, cap) });
+}
+
+fn image_arg(p: *const Surface) -> Result<&'static Surface, i32> {
+    read(p, "surface")
+}
+
+// ------------------------------------------------------------------ the Ui
+
+/// Makes a Ui for a `width` x `height` viewport in physical pixels, at scale 1 with the default theme: just the root
+/// (`BK_UI_ROOT`) and the built-in font. Free with `bk_ui_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_new(width: u32, height: u32, out_ui: *mut *mut BkUi) -> i32 {
+    run(|| {
+        let o = out(out_ui, "the new ui")?;
+        let h = next_handle();
+        table(|t| t.insert(h, Arc::new(Mutex::new(Ui::new(width, height)))));
+        *o = h as *mut BkUi;
+        Ok(BK_OK)
+    })
+}
+
+/// Frees a Ui and everything in it. Null does nothing; a freed handle is `BK_ERR_HANDLE`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_free(ui: *mut BkUi) -> i32 {
+    if ui.is_null() {
+        return BK_OK;
+    }
+    run(|| match table(|t| t.remove(&(ui as usize))) {
+        Some(_) => Ok(BK_OK),
+        None => Err(fail(BK_ERR_HANDLE, "that is not a live ui handle (freed twice?)")),
+    })
+}
+
+/// How many Ui handles are live (for finding leaks).
+#[no_mangle]
+pub extern "C" fn bk_ui_live_handles() -> usize {
+    table(|t| t.len())
+}
+
+/// Changes the viewport size in physical pixels (when the window is resized).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_viewport(ui: *mut BkUi, width: u32, height: u32) -> i32 {
+    with(ui, |u| {
+        u.set_viewport(width, height);
+        Ok(BK_OK)
+    })
+}
+
+/// The viewport size in physical pixels (either pointer may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_viewport(ui: *const BkUi, width: *mut u32, height: *mut u32) -> i32 {
+    with(ui, |u| {
+        let (w, h) = u.viewport();
+        put(width, w);
+        put(height, h);
+        Ok(BK_OK)
+    })
+}
+
+/// Sets the physical pixels per logical pixel, 0.25 to 16.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_scale(ui: *mut BkUi, scale: f32) -> i32 {
+    with(ui, |u| ok(u.set_scale(scale)))
+}
+
+/// The physical pixels per logical pixel.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_scale(ui: *const BkUi, scale: *mut f32) -> i32 {
+    with(ui, |u| {
+        *out(scale, "the scale")? = u.scale();
+        Ok(BK_OK)
+    })
+}
+
+/// 1 if `id` is a live widget, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_contains(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(yes(u.contains(WidgetId(id)))))
+}
+
+// ------------------------------------------------------------------ widgets
+
+/// Adds a row (children side by side) at the end of `parent`'s children.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_row(ui: *mut BkUi, parent: u32, id: *mut u32) -> i32 {
+    with(ui, |u| new_id(u.add_row(WidgetId(parent)), id))
+}
+
+/// Adds a column (children one under another).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_column(ui: *mut BkUi, parent: u32, id: *mut u32) -> i32 {
+    with(ui, |u| new_id(u.add_column(WidgetId(parent)), id))
+}
+
+/// Adds a grid with `count` column tracks (at least 1; `Fixed`, `Fit` or `Fill`); children fill it row by row.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_grid(
+    ui: *mut BkUi,
+    parent: u32,
+    columns: *const BkUiSize,
+    count: usize,
+    id: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        let c = sizes(columns, count)?;
+        new_id(u.add_grid(WidgetId(parent), &c), id)
+    })
+}
+
+/// Adds an anchor box (children pinned to anchor points, overlapping).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_anchor_box(ui: *mut BkUi, parent: u32, id: *mut u32) -> i32 {
+    with(ui, |u| new_id(u.add_anchor_box(WidgetId(parent)), id))
+}
+
+/// Adds a label showing `len` bytes of UTF-8 text.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_label(
+    ui: *mut BkUi,
+    parent: u32,
+    s: *const c_char,
+    len: usize,
+    id: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        new_id(u.add_label(WidgetId(parent), t), id)
+    })
+}
+
+/// Adds a button with `len` bytes of UTF-8 text.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_button(
+    ui: *mut BkUi,
+    parent: u32,
+    s: *const c_char,
+    len: usize,
+    id: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        new_id(u.add_button(WidgetId(parent), t), id)
+    })
+}
+
+/// Adds an image widget showing registered image `image`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_image(ui: *mut BkUi, parent: u32, image: u32, id: *mut u32) -> i32 {
+    with(ui, |u| new_id(u.add_image(WidgetId(parent), ImageId(image)), id))
+}
+
+/// Adds a checkbox with a label, checked if `checked` is not 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_checkbox(
+    ui: *mut BkUi,
+    parent: u32,
+    s: *const c_char,
+    len: usize,
+    checked: i32,
+    id: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        new_id(u.add_checkbox(WidgetId(parent), t, checked != 0), id)
+    })
+}
+
+/// Adds a slider over `min..=max` (finite, `min` not above `max`) at `value` (finite; limited to the range).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_slider(
+    ui: *mut BkUi,
+    parent: u32,
+    min: f32,
+    max: f32,
+    value: f32,
+    id: *mut u32,
+) -> i32 {
+    with(ui, |u| new_id(u.add_slider(WidgetId(parent), min, max, value), id))
+}
+
+/// Adds a one-line text input holding `len` bytes of UTF-8 text (control characters dropped).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_text_input(
+    ui: *mut BkUi,
+    parent: u32,
+    s: *const c_char,
+    len: usize,
+    id: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        new_id(u.add_text_input(WidgetId(parent), t), id)
+    })
+}
+
+/// Adds a viewport showing registered image `image` (a render target the app redraws); pointer input over it goes on
+/// to the game.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_viewport(ui: *mut BkUi, parent: u32, image: u32, id: *mut u32) -> i32 {
+    with(ui, |u| new_id(u.add_viewport(WidgetId(parent), ImageId(image)), id))
+}
+
+/// Removes a widget and everything under it (not the root). Its ids are never used again.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_remove(ui: *mut BkUi, id: u32) -> i32 {
+    with(ui, |u| ok(u.remove(WidgetId(id))))
+}
+
+/// A widget's parent to `*parent` (0 for the root).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_parent(ui: *const BkUi, id: u32, parent: *mut u32) -> i32 {
+    with(ui, |u| {
+        let w = live(u, id)?;
+        *out(parent, "the parent")? = u.parent(w).map_or(0, |p| p.0);
+        Ok(BK_OK)
+    })
+}
+
+/// A widget's children, in order (empty for widgets that hold none).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_children(ui: *const BkUi, id: u32, arr: *mut u32, cap: usize, count: *mut usize) -> i32 {
+    with(ui, |u| {
+        let w = live(u, id)?;
+        let ids: Vec<u32> = u.children(w).unwrap_or(&[]).iter().map(|c| c.0).collect();
+        list(&ids, arr, cap, count)
+    })
+}
+
+/// What kind of widget `id` is (`BK_UI_KIND_*`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_kind(ui: *const BkUi, id: u32, kind: *mut u32) -> i32 {
+    with(ui, |u| {
+        let k = u.kind(WidgetId(id)).ok_or_else(|| err(UiError::NoSuchWidget))?;
+        *out(kind, "the kind")? = c_kind(k);
+        Ok(BK_OK)
+    })
+}
+
+/// The text of a label, button, checkbox or text input: at most `cap` bytes to `buf` (not terminated), the full
+/// length to `*len` (pass a null `buf` to ask for the length first).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_text(ui: *const BkUi, id: u32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    with(ui, |u| {
+        out(len, "the length")?;
+        let t = u.text(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        text_out(t, buf, cap, len);
+        Ok(BK_OK)
+    })
+}
+
+/// Changes the text of a label, button, checkbox or text input (`len` bytes of UTF-8).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_text(ui: *mut BkUi, id: u32, s: *const c_char, len: usize) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        ok(u.set_text(WidgetId(id), t))
+    })
+}
+
+// ------------------------------------------------------------------ layout
+
+/// Sets a widget's width and height rules (not the root's).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_size(ui: *mut BkUi, id: u32, width: BkUiSize, height: BkUiSize) -> i32 {
+    with(ui, |u| ok(u.set_size(WidgetId(id), size(width)?, size(height)?)))
+}
+
+/// A widget's width and height rules (either pointer may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_size(ui: *const BkUi, id: u32, width: *mut BkUiSize, height: *mut BkUiSize) -> i32 {
+    with(ui, |u| {
+        let (w, h) = u.size(WidgetId(id)).ok_or_else(|| err(UiError::NoSuchWidget))?;
+        put(width, c_size(w));
+        put(height, c_size(h));
+        Ok(BK_OK)
+    })
+}
+
+/// Sets a widget's smallest and largest size in logical pixels (0 to 1e6; a maximum may also be `INFINITY`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_min_max(
+    ui: *mut BkUi,
+    id: u32,
+    min_w: f32,
+    min_h: f32,
+    max_w: f32,
+    max_h: f32,
+) -> i32 {
+    with(ui, |u| ok(u.set_min_max(WidgetId(id), (min_w, min_h), (max_w, max_h))))
+}
+
+/// Sets the space inside a widget; null uses the theme's padding for its kind.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_padding(ui: *mut BkUi, id: u32, padding: *const BkUiEdges) -> i32 {
+    with(ui, |u| ok(u.set_padding(WidgetId(id), maybe(padding).map(edges))))
+}
+
+/// Sets the space outside a widget, kept free by its container (not the root's).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_margin(ui: *mut BkUi, id: u32, margin: BkUiEdges) -> i32 {
+    with(ui, |u| ok(u.set_margin(WidgetId(id), edges(margin))))
+}
+
+/// Sets the space between the children of a row, column or grid.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_gap(ui: *mut BkUi, id: u32, gap: f32) -> i32 {
+    with(ui, |u| ok(u.set_gap(WidgetId(id), gap)))
+}
+
+/// Sets where a container's children go across it (`BK_UI_ALIGN_*`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_align(ui: *mut BkUi, id: u32, align_: u32) -> i32 {
+    with(ui, |u| ok(u.set_align(WidgetId(id), align(align_)?)))
+}
+
+/// Changes a grid's column tracks (`count` of them, at least 1).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_columns(ui: *mut BkUi, id: u32, columns: *const BkUiSize, count: usize) -> i32 {
+    with(ui, |u| {
+        let c = sizes(columns, count)?;
+        ok(u.set_columns(WidgetId(id), &c))
+    })
+}
+
+/// Pins a child of an anchor box to `anchor` (`BK_UI_ANCHOR_*`), moved by (`dx`, `dy`) logical pixels.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_anchor(ui: *mut BkUi, id: u32, anchor_: u32, dx: f32, dy: f32) -> i32 {
+    with(ui, |u| ok(u.set_anchor(WidgetId(id), anchor(anchor_)?, (dx, dy))))
+}
+
+/// Shows (`visible` not 0) or hides a widget and everything under it.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_visible(ui: *mut BkUi, id: u32, visible: i32) -> i32 {
+    with(ui, |u| ok(u.set_visible(WidgetId(id), visible != 0)))
+}
+
+/// 1 if the widget is set visible, else 0 (also for a removed id).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_is_visible(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(yes(u.is_visible(WidgetId(id)))))
+}
+
+/// Enables (`enabled` not 0) or disables a widget and everything under it.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_enabled(ui: *mut BkUi, id: u32, enabled: i32) -> i32 {
+    with(ui, |u| ok(u.set_enabled(WidgetId(id), enabled != 0)))
+}
+
+/// 1 if the widget is set enabled, else 0 (also for a removed id).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_is_enabled(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(yes(u.is_enabled(WidgetId(id)))))
+}
+
+/// 1 if the widget is under the pointer, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_is_hovered(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(yes(u.is_hovered(WidgetId(id)))))
+}
+
+/// 1 if the widget is held down (or a slider dragged), else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_is_pressed(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(yes(u.is_pressed(WidgetId(id)))))
+}
+
+/// Runs the layout if anything changed since the last run.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_layout(ui: *mut BkUi) -> i32 {
+    with(ui, |u| {
+        u.layout();
+        Ok(BK_OK)
+    })
+}
+
+/// A widget's rectangle in physical pixels as of the last layout to `*rect`: returns 1, or 0 if it is not shown.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_rect(ui: *const BkUi, id: u32, rect: *mut BkUiRect) -> i32 {
+    with(ui, |u| {
+        let w = live(u, id)?;
+        let o = out(rect, "the rectangle")?;
+        match u.rect(w) {
+            Some(r) => {
+                *o = c_rect(r);
+                Ok(1)
+            }
+            None => {
+                *o = BkUiRect::default();
+                Ok(0)
+            }
+        }
+    })
+}
+
+// ------------------------------------------------------------------ look
+
+/// Gives one widget its own style; null goes back to the theme's style for its kind.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_style(ui: *mut BkUi, id: u32, s: *const BkUiStyle) -> i32 {
+    with(ui, |u| {
+        // SAFETY: as for `read`.
+        let s = unsafe { s.as_ref() }.map(style);
+        ok(u.set_style(WidgetId(id), s))
+    })
+}
+
+/// A widget's style: its own, or the theme's for its kind.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_style(ui: *const BkUi, id: u32, s: *mut BkUiStyle) -> i32 {
+    with(ui, |u| {
+        let st = u.style(WidgetId(id)).ok_or_else(|| err(UiError::NoSuchWidget))?;
+        *out(s, "the style")? = c_style(&st);
+        Ok(BK_OK)
+    })
+}
+
+/// Fills `*theme` with the default (dark) theme.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_theme_default(t: *mut BkUiTheme) -> i32 {
+    run(|| {
+        *out(t, "the theme")? = c_theme(&Theme::default());
+        Ok(BK_OK)
+    })
+}
+
+/// Sets the theme (every style and length checked).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_theme(ui: *mut BkUi, t: *const BkUiTheme) -> i32 {
+    with(ui, |u| ok(u.set_theme(theme(read(t, "theme")?))))
+}
+
+/// The theme to `*theme`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_theme(ui: *const BkUi, t: *mut BkUiTheme) -> i32 {
+    with(ui, |u| {
+        *out(t, "the theme")? = c_theme(u.theme());
+        Ok(BK_OK)
+    })
+}
+
+/// Registers a copy of a font (from `bk_font_load`; the handle stays yours) and gives its id.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_register_font(ui: *mut BkUi, font: *const Font, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        let f = read(font, "font")?.duplicate();
+        let o = out(id, "the font id")?;
+        *o = u.register_font(f).map_err(err)?.0;
+        Ok(BK_OK)
+    })
+}
+
+/// Sets the font of a widget's text.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_font(ui: *mut BkUi, id: u32, font: u32) -> i32 {
+    with(ui, |u| ok(u.set_font(WidgetId(id), FontId(font))))
+}
+
+/// Registers a copy of a surface's pixels as an image (for image widgets and viewports) and gives its id.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_register_image(ui: *mut BkUi, s: *const Surface, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        let s = image_arg(s)?;
+        let o = out(id, "the image id")?;
+        *o = u.register_image(s).map_err(err)?.0;
+        Ok(BK_OK)
+    })
+}
+
+/// Replaces a registered image's pixels with a copy of a surface's (any size).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_update_image(ui: *mut BkUi, image: u32, s: *const Surface) -> i32 {
+    with(ui, |u| ok(u.update_image(ImageId(image), image_arg(s)?)))
+}
+
+/// Shows another registered image in an image widget or viewport.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_image(ui: *mut BkUi, id: u32, image: u32) -> i32 {
+    with(ui, |u| ok(u.set_image(WidgetId(id), ImageId(image))))
+}
+
+/// Multiplies an image widget's colours by `tint` (`0xRRGGBBAA`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_tint(ui: *mut BkUi, id: u32, tint: u32) -> i32 {
+    with(ui, |u| ok(u.set_tint(WidgetId(id), rgba(tint))))
+}
+
+/// Draws registered image `image` from a GPU image on canvases of the image's own GPU context (the same size as the
+/// registered image); the GPU image handle stays yours.
+#[cfg(feature = "gpu")]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_gpu_image(ui: *mut BkUi, image: u32, gpu: *const crate::gpu::GpuImage) -> i32 {
+    with(ui, |u| {
+        let g = read(gpu, "gpu image")?.share();
+        ok(u.set_gpu_image(ImageId(image), g))
+    })
+}
+
+// ------------------------------------------------------------------ controls
+
+/// 1 if a checkbox is checked, 0 if not.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_checked(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| u.checked(WidgetId(id)).map(yes).ok_or_else(|| missing(u, id)))
+}
+
+/// Checks (`checked` not 0) or unchecks a checkbox (no event is queued).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_checked(ui: *mut BkUi, id: u32, checked: i32) -> i32 {
+    with(ui, |u| ok(u.set_checked(WidgetId(id), checked != 0)))
+}
+
+/// A slider's value.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_value(ui: *const BkUi, id: u32, value: *mut f32) -> i32 {
+    with(ui, |u| {
+        let v = u.value(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        *out(value, "the value")? = v;
+        Ok(BK_OK)
+    })
+}
+
+/// Sets a slider's value (finite; limited to the range and moved onto the step; no event is queued).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_value(ui: *mut BkUi, id: u32, value: f32) -> i32 {
+    with(ui, |u| ok(u.set_value(WidgetId(id), value)))
+}
+
+/// A slider's range (either pointer may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_slider_range(ui: *const BkUi, id: u32, min: *mut f32, max: *mut f32) -> i32 {
+    with(ui, |u| {
+        let (lo, hi) = u.slider_range(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        put(min, lo);
+        put(max, hi);
+        Ok(BK_OK)
+    })
+}
+
+/// Makes a slider's values `min + k * step` (`*step` above 0, finite), or any value in its range with null.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_slider_step(ui: *mut BkUi, id: u32, step: *const f32) -> i32 {
+    with(ui, |u| ok(u.set_slider_step(WidgetId(id), maybe(step))))
+}
+
+/// A slider's step to `*step`: returns 1, or 0 (and writes 0) if it has none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_slider_step(ui: *const BkUi, id: u32, step: *mut f32) -> i32 {
+    with(ui, |u| {
+        u.slider_range(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        let o = out(step, "the step")?;
+        let s = u.slider_step(WidgetId(id));
+        *o = s.unwrap_or(0.0);
+        Ok(yes(s.is_some()))
+    })
+}
+
+/// Where a text input's caret is: a byte offset into its text, always on a character boundary.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_caret(ui: *const BkUi, id: u32, caret: *mut usize) -> i32 {
+    with(ui, |u| {
+        let c = u.caret(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        *out(caret, "the caret")? = c;
+        Ok(BK_OK)
+    })
+}
+
+/// Limits a text input to `*max` characters (longer text is cut at once), or lifts the limit with null.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_max_chars(ui: *mut BkUi, id: u32, max: *const usize) -> i32 {
+    with(ui, |u| ok(u.set_max_chars(WidgetId(id), maybe(max))))
+}
+
+/// A text input's character limit to `*max`: returns 1, or 0 (and writes 0) if it has none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_max_chars(ui: *const BkUi, id: u32, max: *mut usize) -> i32 {
+    with(ui, |u| {
+        u.caret(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        let o = out(max, "the limit")?;
+        let m = u.max_chars(WidgetId(id));
+        *o = m.unwrap_or(0);
+        Ok(yes(m.is_some()))
+    })
+}
+
+/// Types `len` bytes of UTF-8 text into the focused text input (control characters dropped): 1 if a text input has
+/// focus (so the game should not take the text), else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_type_text(ui: *mut BkUi, s: *const c_char, len: usize) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        Ok(yes(u.type_text(t)))
+    })
+}
+
+/// Where physical pixel (`x`, `y`) falls in a viewport's image, in image pixels: returns 1, or 0 if it is outside
+/// the viewport's visible content (or the viewport is hidden).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_viewport_point(
+    ui: *const BkUi,
+    id: u32,
+    x: i32,
+    y: i32,
+    image_x: *mut f32,
+    image_y: *mut f32,
+) -> i32 {
+    with(ui, |u| {
+        let w = live(u, id)?;
+        if u.kind(w) != Some(WidgetKind::Viewport) {
+            return Err(err(UiError::WrongKind));
+        }
+        let p = u.viewport_point(w, x, y);
+        put(image_x, p.map_or(0.0, |p| p.0));
+        put(image_y, p.map_or(0.0, |p| p.1));
+        Ok(yes(p.is_some()))
+    })
+}
+
+// ------------------------------------------------------------------ focus and keys
+
+/// Focuses a shown, enabled button, checkbox, slider, text input or viewport.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_focus(ui: *mut BkUi, id: u32) -> i32 {
+    with(ui, |u| ok(u.focus(WidgetId(id))))
+}
+
+/// The focused widget to `*id`: returns 1, or 0 (and writes 0) if nothing has focus.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_focused(ui: *const BkUi, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        let o = out(id, "the focused id")?;
+        let f = u.focused();
+        *o = f.map_or(0, |f| f.0);
+        Ok(yes(f.is_some()))
+    })
+}
+
+/// Takes focus away from any widget.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_clear_focus(ui: *mut BkUi) -> i32 {
+    with(ui, |u| {
+        u.clear_focus();
+        Ok(BK_OK)
+    })
+}
+
+/// Turns keyboard navigation (Tab, the arrows, Enter and Space) on (`on` not 0, the default) or off.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_key_nav(ui: *mut BkUi, on: i32) -> i32 {
+    with(ui, |u| {
+        u.set_key_nav(on != 0);
+        Ok(BK_OK)
+    })
+}
+
+/// 1 if keyboard navigation is on, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_key_nav(ui: *const BkUi) -> i32 {
+    with(ui, |u| Ok(yes(u.key_nav())))
+}
+
+/// A key (`BK_K_*`) went down (`down` not 0) or up, with modifiers `mods` (`BK_UI_MOD_*` bits): 1 if the UI
+/// consumed it (the game should skip it), else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_key(ui: *mut BkUi, code: i32, down: i32, mods: u32) -> i32 {
+    with(ui, |u| {
+        let m = u8::try_from(mods)
+            .ok()
+            .and_then(Mods::from_bits)
+            .ok_or_else(|| invalid(format!("{mods:#x} is not a set of BK_UI_MOD_* bits")))?;
+        Ok(yes(u.key(code, down != 0, m)))
+    })
+}
+
+/// Moves focus and presses widgets from the app's actions (read as of their last update): 1 if any of `nav`'s
+/// actions was pressed, else 0. Every id in `nav` must be an action of `actions`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_handle_actions(
+    ui: *mut BkUi,
+    actions: *const crate::BkActions,
+    nav: *const BkUiNav,
+) -> i32 {
+    with(ui, |u| {
+        let n = *read(nav, "nav")?;
+        let a = crate::ffi_actions::find(actions)?;
+        let a = lock(&a);
+        let id = |i| crate::ffi_actions::action(&a, i);
+        let nav = UiNav {
+            up: id(n.up)?,
+            down: id(n.down)?,
+            left: id(n.left)?,
+            right: id(n.right)?,
+            accept: id(n.accept)?,
+            back: id(n.back)?,
+        };
+        Ok(yes(u.handle_actions(&a, &nav)))
+    })
+}
+
+// ------------------------------------------------------------------ pointer and events
+
+/// The pointer moved to physical pixel (`x`, `y`): 1 if the UI consumed it, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_pointer_moved(ui: *mut BkUi, x: i32, y: i32) -> i32 {
+    with(ui, |u| Ok(yes(u.pointer_moved(x, y))))
+}
+
+/// Mouse button `button` (1 left, 2 middle, 3 right) went down (`down` not 0) or up at (`x`, `y`): 1 if the UI
+/// consumed it, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_pointer_button(ui: *mut BkUi, button: i32, down: i32, x: i32, y: i32) -> i32 {
+    with(ui, |u| Ok(yes(u.pointer_button(button, down != 0, x, y))))
+}
+
+/// The pointer left the window (nothing is hovered or held any more).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_pointer_left(ui: *mut BkUi) -> i32 {
+    with(ui, |u| {
+        u.pointer_left();
+        Ok(BK_OK)
+    })
+}
+
+/// Takes a window event into account (pointer, wheel, leaving, focus, keys and typed text): 1 if the UI consumed it
+/// (the game should skip it), else 0.
+#[cfg(feature = "window")]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_handle_event(ui: *mut BkUi, event: *const crate::InputEvent) -> i32 {
+    with(ui, |u| Ok(yes(u.handle_event(read(event, "event")?))))
+}
+
+/// The next event, oldest first, to `*event`: returns 1, or 0 if there is none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_poll(ui: *mut BkUi, event: *mut BkUiEvent) -> i32 {
+    with(ui, |u| {
+        let o = out(event, "the event")?;
+        match u.poll() {
+            Some(e) => {
+                *o = BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind) };
+                Ok(1)
+            }
+            None => Ok(0),
+        }
+    })
+}
+
+/// 1 if the widget was clicked this frame (since the last draw), else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_clicked(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(yes(u.clicked(WidgetId(id)))))
+}
+
+// ------------------------------------------------------------------ drawing
+
+/// Draws the UI onto a surface (within its clip rectangle). Ends the frame.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_draw(ui: *mut BkUi, dst: *mut Surface) -> i32 {
+    with(ui, |u| {
+        // SAFETY: the caller promises a null or valid surface.
+        let s = unsafe { dst.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the surface is null"))?;
+        u.draw(s);
+        Ok(BK_OK)
+    })
+}
+
+/// Draws the UI onto a GPU canvas (the same pixels as `bk_ui_draw`, within 2 per channel). Ends the frame.
+#[cfg(feature = "gpu")]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_draw_canvas(ui: *mut BkUi, dst: *mut crate::gpu::Canvas) -> i32 {
+    with(ui, |u| {
+        // SAFETY: the caller promises a null or valid canvas.
+        let c = unsafe { dst.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the canvas is null"))?;
+        u.draw_canvas(c);
+        Ok(BK_OK)
+    })
+}
+
+/// Builds the draw list (for your own renderer) and copies it as `(arr, cap, *count)`. Ends the frame. If `cap` was
+/// too small, `bk_ui_last_draw_list` copies the same list again without ending another frame.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_draw_list(ui: *mut BkUi, arr: *mut BkUiDrawCmd, cap: usize, count: *mut usize) -> i32 {
+    with(ui, |u| {
+        let cmds: Vec<BkUiDrawCmd> = u.draw_list().iter().map(c_cmd).collect();
+        list(&cmds, arr, cap, count)
+    })
+}
+
+/// The draw list as last built (by `bk_ui_draw_list`, `bk_ui_draw` or `bk_ui_draw_canvas`), without ending the frame.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_last_draw_list(
+    ui: *const BkUi,
+    arr: *mut BkUiDrawCmd,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    with(ui, |u| {
+        let cmds: Vec<BkUiDrawCmd> = u.last_draw_list().iter().map(c_cmd).collect();
+        list(&cmds, arr, cap, count)
+    })
+}
+
+/// The text of command `index` of the last built draw list (a `BK_UI_DRAW_TEXT`): at most `cap` bytes to `buf`, the
+/// full length to `*len`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_draw_text(
+    ui: *const BkUi,
+    index: usize,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    with(ui, |u| {
+        out(len, "the length")?;
+        match u.last_draw_list().get(index) {
+            Some(DrawCmd::Text { text, .. }) => {
+                text_out(text, buf, cap, len);
+                Ok(BK_OK)
+            }
+            Some(_) => Err(invalid(format!("draw command {index} is not text"))),
+            None => Err(invalid(format!("the draw list has no command {index}"))),
+        }
+    })
+}

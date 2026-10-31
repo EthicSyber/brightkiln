@@ -1198,6 +1198,96 @@ int main(void) {
 }
 ```
 
+## UI
+
+A `BkUi` (`bk_ui_new`, `bk_ui_free`) is brightkiln's own GUI toolkit: a retained widget tree laid out in logical
+pixels and drawn by brightkiln itself, with the same rules as the Rust `brightkiln::ui` module (its docs are the
+guide). Widgets are `uint32_t` ids from 1, never reused; `BK_UI_ROOT` (1) is an anchor box that always fills the
+viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that does not apply to a widget's kind:
+`bk_last_error_message` says which). The calls mirror the Rust ones:
+
+- **Tree**: `bk_ui_add_row`, `_column`, `_grid` (an array of `BkUiSize` column tracks), `_anchor_box`, `_label`,
+  `_button`, `_image`, `_checkbox`, `_slider`, `_text_input` and `_viewport` give the new id through their last
+  argument; `bk_ui_remove`, `_parent` (0 for the root), `_children` (`(array, cap, *count)`), `_kind`
+  (`BK_UI_KIND_*`), `_text` (buffer, cap, `*len`; a null buffer asks for the length) and `_set_text`.
+- **Layout**: `BkUiSize` is `{kind, value}` with `BK_UI_SIZE_FIT`, `_FIXED` (logical pixels) or `_FILL` (a weight).
+  `bk_ui_set_size`/`_size`, `_set_min_max` (`INFINITY` for no maximum), `_set_padding` (a `BkUiEdges`, or null for
+  the theme's), `_set_margin`, `_set_gap`, `_set_align` (`BK_UI_ALIGN_*`), `_set_columns`, `_set_anchor`
+  (`BK_UI_ANCHOR_*` and an offset), `_set_visible`/`_is_visible`, `_set_enabled`/`_is_enabled`, `_is_hovered`,
+  `_is_pressed`, `_layout`, and `_rect` (1 with the physical rectangle, 0 if the widget is not shown).
+  `bk_ui_set_viewport`/`_viewport` and `_set_scale`/`_scale` set the physical size and pixels per logical pixel.
+- **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
+  padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind, the focus colour and the control
+  lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme`/`_theme`, `_set_style` (null goes back to the theme)
+  and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours; the built-in font is
+  `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a surface's pixels,
+  `_update_image` replaces them (any size), `_set_image` and `_set_tint` change image widgets and viewports, and
+  `_set_gpu_image` (`BK_GPU`) draws an image from a `BkGpuImage` of the same size on canvases of its context.
+- **Controls**: `bk_ui_checked` (1 or 0)/`_set_checked`; `bk_ui_value`/`_set_value`, `_slider_range`,
+  `_set_slider_step` (null for none)/`_slider_step` (1 with the step, 0 for none); `bk_ui_caret` (a byte offset),
+  `_set_max_chars` (null for no limit)/`_max_chars`, `_type_text`; `bk_ui_viewport_point` maps a physical pixel to
+  image pixels (1 inside, 0 outside). Your own `set` calls queue no events.
+- **Focus and input**: `bk_ui_focus`, `_focused` (1 with the id, 0 for none), `_clear_focus`, `_set_key_nav`/`_key_nav`;
+  `bk_ui_key(code, down, mods)` with `BK_K_*` codes and `BK_UI_MOD_*` bits (the actions layer's bits:
+  Ctrl 1, Shift 2, Alt 4, Super 8, not the window's `BK_MOD_*`); `bk_ui_pointer_moved`, `_pointer_button`,
+  `_pointer_left`; `bk_ui_handle_event` (`BK_WINDOW`) takes a `BkInputEvent` and converts its modifiers itself;
+  `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call returns 1 if the UI
+  consumed it (the game should skip it). `bk_ui_poll` gives `BkUiEvent`s (`BK_UI_EVENT_CLICKED`, `_CHANGED`,
+  `_SUBMITTED`, `_BACK`) oldest first; `bk_ui_clicked` says whether a widget was clicked this frame.
+- **Drawing**: `bk_ui_draw` (a `BkSurface`), `bk_ui_draw_canvas` (`BK_GPU`, a `BkGpuCanvas`: the same pixels within 2
+  per channel) and `bk_ui_draw_list` (an array of `BkUiDrawCmd`, `kind` one of `BK_UI_DRAW_*`) each end the frame.
+  `bk_ui_last_draw_list` copies the last built list again without ending another frame, and `bk_ui_draw_text` gives
+  a text command's text by index.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  if (bk_ui_new(320, 240, &ui) != BK_OK) return 1;
+  uint32_t menu, play, volume;
+  bk_ui_add_column(ui, BK_UI_ROOT, &menu);
+  bk_ui_set_anchor(ui, menu, BK_UI_ANCHOR_CENTER, 0, 0);
+  bk_ui_set_gap(ui, menu, 8);
+  bk_ui_add_label(ui, menu, S("Main menu"), &(uint32_t){0});
+  bk_ui_add_button(ui, menu, S("Play"), &play);
+  bk_ui_add_slider(ui, menu, 0, 10, 5, &volume);
+  float step = 1;
+  bk_ui_set_slider_step(ui, volume, &step);
+
+  /* A click: press and release inside the button. */
+  BkUiRect r;
+  bk_ui_layout(ui);
+  if (bk_ui_rect(ui, play, &r) != 1) return 2;
+  if (bk_ui_pointer_button(ui, 1, 1, r.x + 2, r.y + 2) != 1) return 3; /* consumed: the game skips it */
+  bk_ui_pointer_button(ui, 1, 0, r.x + 2, r.y + 2);
+  BkUiEvent e;
+  if (bk_ui_poll(ui, &e) != 1 || e.widget != play || e.kind != BK_UI_EVENT_CLICKED) return 4;
+
+  /* Keys: the click focused Play; Tab moves on to the slider and Right steps it. */
+  bk_ui_key(ui, BK_K_TAB, 1, 0);
+  bk_ui_key(ui, BK_K_RIGHT, 1, 0);
+  float v;
+  bk_ui_value(ui, volume, &v);
+  printf("volume %.0f\n", v); /* 6 */
+
+  BkSurface *screen = bk_surface_new(320, 240);
+  bk_surface_fill(screen, 0x0a0a14ffu);
+  bk_ui_draw(ui, screen); /* also ends the frame */
+  size_t n;
+  bk_ui_last_draw_list(ui, NULL, 0, &n);
+  printf("%zu draw commands\n", n);
+  bk_surface_free(screen);
+  bk_ui_free(ui);
+  return v == 6 ? 0 : 5;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -1222,6 +1312,9 @@ These are compiled and run by the test suite on every change:
   save and load, drawing through a camera on a surface and (with `-DBK_GPU`) a GPU canvas, and misuse.
 - `tests/c/tilecollide_smoke.c`: tile colliders: every way of saying which cells are solid, the merge, edits and
   syncs into a grid and a world, ids kept by unchanged chunks, one target at a time, parallax cameras, and misuse.
+- `tests/c/ui_smoke.c`: the UI: every kind of widget, layout and rectangles, styles and themes, fonts and images, the
+  controls, focus and keys, the pointer, actions navigation, events, the draw list, drawing on a surface, window events
+  (with `-DBK_WINDOW`) and a GPU canvas (with `-DBK_GPU`), and misuse.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.

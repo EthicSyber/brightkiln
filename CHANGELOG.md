@@ -57,6 +57,20 @@
   widget once per cycle, slider values stay in range and on their step, text inputs never split a character) and the
   golden image, extended with the new widgets in normal, focused and disabled looks on both renderers, plus a GPU
   viewport test.
+- **UI core**, piece 3: the UI from C and Python. C: a `BkUi` handle (`bk_ui_*`, a table number never reused, each
+  call locked) with every Rust call one to one: the tree, layout settings and rectangles, styles and themes as plain
+  structs (`BkUiStyle`, `BkUiStateColors`, `BkUiTheme`, `bk_ui_theme_default`), fonts from a `BkFont` and images from
+  a `BkSurface` (`bk_ui_update_image`, and `bk_ui_set_gpu_image` from a `BkGpuImage`), checkboxes, sliders, text
+  inputs and viewports, focus, `bk_ui_key` with `BK_UI_MOD_*` bits, `bk_ui_type_text`, the pointer,
+  `bk_ui_handle_event` (window builds), `bk_ui_handle_actions` with a `BkUiNav` of action ids, `bk_ui_poll` into a
+  `BkUiEvent`, and drawing onto a surface, a GPU canvas or into a `BkUiDrawCmd` array (`bk_ui_draw_list`,
+  `bk_ui_last_draw_list`, `bk_ui_draw_text`). Optional values (padding, style, slider step, character limit) are
+  pointers, null for none; enums are `BK_UI_*` constants; bad ids and wrong kinds are `BK_ERR_INVALID`. Python:
+  `brightkiln.ui` with `Ui`, `Size` (`ui.FIT`, `Size.fixed`, `Size.fill`; a number means fixed), `Edges`,
+  `StateColors`, `WidgetStyle`, `Theme`, `UiNav`, `UiEvent` and `DrawCmd`; alignments, anchors, kinds and event kinds
+  as strings; `Ui.handle_event` takes window `Event`s and `Ui.key` takes `KMOD_*` bits; stale ids raise
+  `ui.NoSuchWidget`. Tests: C trees and input against Rust (proptest), the golden scene through C and from Python,
+  a C smoke test, and Python Hypothesis properties (layouts, Tab cycles, slider values, text edits).
 
 ## 0.27.0
 

@@ -1277,3 +1277,4 @@ __all__ = [
 from . import collide  # noqa: E402
 from . import camera  # noqa: E402
 from . import tiles  # noqa: E402
+from . import ui  # noqa: E402

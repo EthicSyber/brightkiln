@@ -55,6 +55,19 @@ fn clamp_px(px: f32) -> f32 {
 }
 
 impl Font {
+    /// Another `Font` over the same face (same id, so it shares GPU glyph atlases), with empty caches: for handing a
+    /// copy of a C font handle's font to something that keeps it.
+    pub(crate) fn duplicate(&self) -> Font {
+        Font {
+            id: self.id,
+            data: self.data.clone(),
+            offset: self.offset,
+            key: self.key,
+            scaler_cache: ScaleContext::new(),
+            cache: HashMap::new(),
+        }
+    }
+
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         // The font libraries parse untrusted bytes. A bug in them must never take the caller down, so a panic
         // while reading the file means "not a valid font".

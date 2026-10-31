@@ -1,0 +1,312 @@
+/* The UI C API from C: a menu built from every kind of widget, layout settings and rectangles, styles and themes,
+ * fonts and images, the controls (checkbox, slider, text input, viewport), focus and keys, the pointer, actions
+ * navigation, events, the draw list, drawing onto a software surface, window events with -DBK_WINDOW, a GPU canvas
+ * with -DBK_GPU (skipped if there is no GPU), and misuse.
+ * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/ui_smoke.c -Ltarget/release -lbrightkiln -lm
+ * (add -DBK_GPU -DBK_WINDOW for those parts, with a library built with --features gpu). */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define CHECK(cond, code)                                                     \
+  do {                                                                        \
+    if (!(cond)) {                                                            \
+      char msg[256];                                                          \
+      size_t n = bk_last_error_message((uint8_t *)msg, sizeof msg - 1);       \
+      msg[n < sizeof msg - 1 ? n : sizeof msg - 1] = 0;                       \
+      fprintf(stderr, "check %d failed at line %d (%s)\n", code, __LINE__, msg); \
+      return code;                                                            \
+    }                                                                         \
+  } while (0)
+
+#define S(t) (t), strlen(t)
+#define BG 0x283C46FFu
+
+static BkUiSize fixed(float v) {
+  BkUiSize s = {BK_UI_SIZE_FIXED, v};
+  return s;
+}
+
+static BkUiSize fit(void) {
+  BkUiSize s = {BK_UI_SIZE_FIT, 0};
+  return s;
+}
+
+static BkUiSize fill(float w) {
+  BkUiSize s = {BK_UI_SIZE_FILL, w};
+  return s;
+}
+
+static BkUiEdges all(float v) {
+  BkUiEdges e = {v, v, v, v};
+  return e;
+}
+
+static uint32_t px(const BkSurface *s, int x, int y) {
+  uint32_t c = 0;
+  bk_surface_get_pixel((BkSurface *)s, x, y, &c);
+  return c;
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  CHECK(bk_ui_new(320, 240, &ui) == BK_OK, 1);
+  CHECK(bk_ui_live_handles() == 1, 2);
+  CHECK(bk_ui_contains(ui, BK_UI_ROOT) == 1, 3);
+
+  /* A centred menu: a title, a row of buttons, a form grid. */
+  uint32_t menu, title, buttons, play, quit, form, check, slider, name, img_id, image, view, abox;
+  CHECK(bk_ui_add_column(ui, BK_UI_ROOT, &menu) == BK_OK, 10);
+  CHECK(bk_ui_set_anchor(ui, menu, BK_UI_ANCHOR_CENTER, 0, 0) == BK_OK, 11);
+  CHECK(bk_ui_set_gap(ui, menu, 4) == BK_OK, 12);
+  BkUiEdges pad = all(6);
+  CHECK(bk_ui_set_padding(ui, menu, &pad) == BK_OK, 13);
+  CHECK(bk_ui_set_align(ui, menu, BK_UI_ALIGN_STRETCH) == BK_OK, 14);
+  CHECK(bk_ui_add_label(ui, menu, S("Main menu"), &title) == BK_OK, 15);
+  CHECK(bk_ui_add_row(ui, menu, &buttons) == BK_OK, 16);
+  CHECK(bk_ui_set_gap(ui, buttons, 4) == BK_OK, 17);
+  CHECK(bk_ui_add_button(ui, buttons, S("Play"), &play) == BK_OK, 18);
+  CHECK(bk_ui_add_button(ui, buttons, S("Quit"), &quit) == BK_OK, 19);
+  CHECK(bk_ui_set_size(ui, quit, fixed(60), fit()) == BK_OK, 20);
+  BkUiSize cols[2] = {fit(), fill(1)};
+  CHECK(bk_ui_add_grid(ui, menu, cols, 2, &form) == BK_OK, 21);
+  CHECK(bk_ui_set_columns(ui, form, cols, 2) == BK_OK, 22);
+  uint32_t lbl;
+  CHECK(bk_ui_add_label(ui, form, S("Sound"), &lbl) == BK_OK, 23);
+  CHECK(bk_ui_add_checkbox(ui, form, S("On"), 1, &check) == BK_OK, 24);
+  CHECK(bk_ui_add_label(ui, form, S("Volume"), &lbl) == BK_OK, 25);
+  CHECK(bk_ui_add_slider(ui, form, 0, 10, 5, &slider) == BK_OK, 26);
+  CHECK(bk_ui_add_label(ui, form, S("Name"), &lbl) == BK_OK, 27);
+  CHECK(bk_ui_add_text_input(ui, form, S("Ada"), &name) == BK_OK, 28);
+  CHECK(bk_ui_set_margin(ui, name, all(1)) == BK_OK, 29);
+  CHECK(bk_ui_set_min_max(ui, name, 10, 0, INFINITY, 100) == BK_OK, 30);
+  CHECK(bk_ui_add_anchor_box(ui, BK_UI_ROOT, &abox) == BK_OK, 31);
+
+  /* Images: a 4 x 2 picture and a 16 x 8 render target. */
+  BkSurface *pic = bk_surface_new(4, 2);
+  CHECK(bk_surface_fill(pic, 0xFF8000FFu) == BK_OK, 40);
+  CHECK(bk_ui_register_image(ui, pic, &img_id) == BK_OK && img_id == 1, 41);
+  CHECK(bk_ui_add_image(ui, menu, img_id, &image) == BK_OK, 42);
+  CHECK(bk_ui_set_size(ui, image, fixed(20), fixed(10)) == BK_OK, 43);
+  CHECK(bk_ui_set_tint(ui, image, 0xFFFFFFFFu) == BK_OK, 44);
+  BkSurface *target = bk_surface_new(16, 8);
+  CHECK(bk_surface_fill(target, 0x0000FFFFu) == BK_OK, 45);
+  uint32_t target_id;
+  CHECK(bk_ui_register_image(ui, target, &target_id) == BK_OK && target_id == 2, 46);
+  CHECK(bk_ui_add_viewport(ui, BK_UI_ROOT, target_id, &view) == BK_OK, 47);
+  CHECK(bk_ui_set_size(ui, view, fixed(32), fixed(16)) == BK_OK, 48);
+  BkUiEdges none = all(0);
+  CHECK(bk_ui_set_padding(ui, view, &none) == BK_OK, 49);
+  CHECK(bk_ui_set_anchor(ui, view, BK_UI_ANCHOR_BOTTOM_RIGHT, 0, 0) == BK_OK, 50);
+  CHECK(bk_surface_fill(target, 0x00FF00FFu) == BK_OK, 51);
+  CHECK(bk_ui_update_image(ui, target_id, target) == BK_OK, 52);
+  CHECK(bk_ui_set_image(ui, view, target_id) == BK_OK, 53);
+
+  /* The tree. */
+  uint32_t kids[8], parent, kind;
+  size_t count;
+  CHECK(bk_ui_children(ui, menu, kids, 8, &count) == BK_OK && count == 4 && kids[0] == title && kids[3] == image, 60);
+  CHECK(bk_ui_parent(ui, play, &parent) == BK_OK && parent == buttons, 61);
+  CHECK(bk_ui_parent(ui, BK_UI_ROOT, &parent) == BK_OK && parent == 0, 62);
+  CHECK(bk_ui_kind(ui, slider, &kind) == BK_OK && kind == BK_UI_KIND_SLIDER, 63);
+  CHECK(bk_ui_kind(ui, view, &kind) == BK_OK && kind == BK_UI_KIND_VIEWPORT, 64);
+  char buf[64];
+  size_t len;
+  CHECK(bk_ui_text(ui, title, (uint8_t *)buf, sizeof buf, &len) == BK_OK && len == 9 && !memcmp(buf, "Main menu", 9), 65);
+  CHECK(bk_ui_set_text(ui, title, S("Menu")) == BK_OK, 66);
+  CHECK(bk_ui_text(ui, title, NULL, 0, &len) == BK_OK && len == 4, 67);
+  BkUiSize w, h;
+  CHECK(bk_ui_size(ui, quit, &w, &h) == BK_OK && w.kind == BK_UI_SIZE_FIXED && w.value == 60 && h.kind == BK_UI_SIZE_FIT, 68);
+
+  /* Scale and viewport. */
+  float scale;
+  uint32_t vw, vh;
+  CHECK(bk_ui_set_scale(ui, 2) == BK_OK && bk_ui_scale(ui, &scale) == BK_OK && scale == 2, 70);
+  CHECK(bk_ui_set_scale(ui, 1) == BK_OK, 71);
+  CHECK(bk_ui_set_viewport(ui, 320, 240) == BK_OK && bk_ui_viewport(ui, &vw, &vh) == BK_OK && vw == 320, 72);
+
+  /* Layout and rectangles. */
+  BkUiRect r, vr;
+  CHECK(bk_ui_layout(ui) == BK_OK, 80);
+  CHECK(bk_ui_rect(ui, menu, &r) == 1 && r.x + r.w / 2 >= 158 && r.x + r.w / 2 <= 162, 81);
+  CHECK(bk_ui_rect(ui, view, &vr) == 1 && vr.w == 32 && vr.h == 16 && vr.x + vr.w <= 320 && vr.x > 200, 82);
+  CHECK(bk_ui_set_visible(ui, abox, 0) == BK_OK && bk_ui_is_visible(ui, abox) == 0, 83);
+  CHECK(bk_ui_layout(ui) == BK_OK && bk_ui_rect(ui, abox, &r) == 0, 84);
+
+  /* Styles and themes. */
+  BkUiTheme theme;
+  CHECK(bk_ui_theme_default(&theme) == BK_OK, 90);
+  theme.focus = 0xFFFF00FFu;
+  CHECK(bk_ui_set_theme(ui, &theme) == BK_OK, 91);
+  BkUiTheme back;
+  CHECK(bk_ui_theme(ui, &back) == BK_OK && back.focus == 0xFFFF00FFu, 92);
+  BkUiStyle style;
+  CHECK(bk_ui_style(ui, quit, &style) == BK_OK && style.text_px == back.button.text_px, 93);
+  style.normal.background = 0xA02828FFu;
+  CHECK(bk_ui_set_style(ui, quit, &style) == BK_OK, 94);
+  style.text_px = 0;
+  CHECK(bk_ui_set_style(ui, quit, &style) == BK_ERR_INVALID, 95);
+
+  /* Fonts: the built-in font is 1; a loaded font becomes 2 (the handle stays ours). */
+  FILE *f = fopen("tests/assets/DejaVuSans.ttf", "rb");
+  if (f) {
+    static uint8_t data[1 << 20];
+    size_t n = fread(data, 1, sizeof data, f);
+    fclose(f);
+    BkFont *font = bk_font_load(data, n);
+    uint32_t font_id;
+    CHECK(font && bk_ui_register_font(ui, font, &font_id) == BK_OK && font_id == 2, 100);
+    bk_font_free(font);
+    CHECK(bk_ui_set_font(ui, title, font_id) == BK_OK, 101);
+  }
+  CHECK(bk_ui_set_font(ui, title, BK_UI_BUILTIN_FONT) == BK_OK, 102);
+
+  /* Controls. */
+  CHECK(bk_ui_checked(ui, check) == 1 && bk_ui_set_checked(ui, check, 0) == BK_OK && bk_ui_checked(ui, check) == 0, 110);
+  float v, lo, hi, step = 2;
+  CHECK(bk_ui_set_slider_step(ui, slider, &step) == BK_OK && bk_ui_slider_step(ui, slider, &step) == 1, 111);
+  CHECK(bk_ui_value(ui, slider, &v) == BK_OK && (v == 4 || v == 6), 112);
+  CHECK(bk_ui_set_value(ui, slider, 7.2f) == BK_OK && bk_ui_value(ui, slider, &v) == BK_OK && v == 8, 113);
+  CHECK(bk_ui_slider_range(ui, slider, &lo, &hi) == BK_OK && lo == 0 && hi == 10, 114);
+  CHECK(bk_ui_set_slider_step(ui, slider, NULL) == BK_OK && bk_ui_slider_step(ui, slider, &step) == 0, 115);
+  size_t caret, max = 5;
+  CHECK(bk_ui_caret(ui, name, &caret) == BK_OK && caret == 3, 116);
+  CHECK(bk_ui_set_max_chars(ui, name, &max) == BK_OK && bk_ui_max_chars(ui, name, &max) == 1 && max == 5, 117);
+
+  /* Focus and keys: typing goes to the focused text input. */
+  uint32_t focused;
+  BkUiEvent e;
+  CHECK(bk_ui_type_text(ui, S("xyz")) == 0, 120);
+  CHECK(bk_ui_focus(ui, name) == BK_OK && bk_ui_focused(ui, &focused) == 1 && focused == name, 121);
+  CHECK(bk_ui_type_text(ui, S("xyz")) == 1, 122);
+  CHECK(bk_ui_text(ui, name, (uint8_t *)buf, sizeof buf, &len) == BK_OK && len == 5 && !memcmp(buf, "Adaxy", 5), 123);
+  CHECK(bk_ui_poll(ui, &e) == 1 && e.widget == name && e.kind == BK_UI_EVENT_CHANGED, 124);
+  CHECK(bk_ui_key(ui, BK_K_RETURN, 1, 0) == 1, 125);
+  CHECK(bk_ui_poll(ui, &e) == 1 && e.kind == BK_UI_EVENT_SUBMITTED, 126);
+  CHECK(bk_ui_key(ui, BK_K_RETURN, 0, 0) == 1, 127);
+  CHECK(bk_ui_clear_focus(ui) == BK_OK && bk_ui_focused(ui, &focused) == 0, 128);
+  CHECK(bk_ui_key(ui, BK_K_TAB, 1, BK_UI_MOD_SHIFT) == 1, 129); /* from nothing, Shift+Tab: the last one */
+  CHECK(bk_ui_focused(ui, &focused) == 1 && focused == view, 130);
+  CHECK(bk_ui_key(ui, BK_K_ESCAPE, 1, 0) == 0, 131); /* a focused viewport leaves keys to the game, but Tab */
+  CHECK(bk_ui_key(ui, BK_K_TAB, 1, 0) == 1 && bk_ui_focused(ui, &focused) == 1 && focused == play, 134);
+  CHECK(bk_ui_key(ui, BK_K_ESCAPE, 1, 0) == 1 && bk_ui_poll(ui, &e) == 1 && e.widget == play && e.kind == BK_UI_EVENT_BACK, 135);
+  CHECK(bk_ui_set_key_nav(ui, 0) == BK_OK && bk_ui_key_nav(ui) == 0, 132);
+  CHECK(bk_ui_set_key_nav(ui, 1) == BK_OK && bk_ui_key_nav(ui) == 1, 133);
+
+  /* The pointer: click Play. */
+  CHECK(bk_ui_layout(ui) == BK_OK && bk_ui_rect(ui, play, &r) == 1, 140);
+  CHECK(bk_ui_pointer_moved(ui, r.x + 2, r.y + 2) == 1 && bk_ui_is_hovered(ui, play) == 1, 141);
+  CHECK(bk_ui_pointer_button(ui, 1, 1, r.x + 2, r.y + 2) == 1 && bk_ui_is_pressed(ui, play) == 1, 142);
+  CHECK(bk_ui_pointer_button(ui, 1, 0, r.x + 2, r.y + 2) == 1 && bk_ui_clicked(ui, play) == 1, 143);
+  CHECK(bk_ui_poll(ui, &e) == 1 && e.widget == play && e.kind == BK_UI_EVENT_CLICKED, 144);
+  CHECK(bk_ui_pointer_left(ui) == BK_OK && bk_ui_is_hovered(ui, play) == 0, 145);
+  float ix, iy;
+  CHECK(bk_ui_viewport_point(ui, view, vr.x + 4, vr.y + 2, &ix, &iy) == 1 && ix == 2 && iy == 1, 146);
+  CHECK(bk_ui_pointer_button(ui, 1, 1, vr.x + 4, vr.y + 2) == 0, 147); /* passes through to the game */
+  CHECK(bk_ui_pointer_button(ui, 1, 0, vr.x + 4, vr.y + 2) == 0, 148);
+
+  /* Actions navigation: down focuses the first focusable widget, accept presses it. */
+  BkActions *acts = NULL;
+  BkUiNav nav;
+  uint32_t *ids[6] = {&nav.up, &nav.down, &nav.left, &nav.right, &nav.accept, &nav.back};
+  const char *names[6] = {"up", "down", "left", "right", "accept", "back"};
+  const char *keys[6] = {"key up", "key down", "key left", "key right", "key return", "key escape"};
+  CHECK(bk_actions_new(&acts) == BK_OK, 150);
+  for (int i = 0; i < 6; i++) {
+    CHECK(bk_actions_add_button(acts, S(names[i]), ids[i]) == BK_OK, 151);
+    CHECK(bk_actions_bind(acts, *ids[i], S(keys[i])) == BK_OK, 152);
+  }
+  CHECK(bk_ui_clear_focus(ui) == BK_OK, 153);
+  CHECK(bk_actions_handle_input(acts, BK_ACTION_INPUT_KEY, 0, BK_K_DOWN, 1) == BK_OK && bk_actions_update(acts) == BK_OK, 154);
+  CHECK(bk_ui_handle_actions(ui, acts, &nav) == 1 && bk_ui_focused(ui, &focused) == 1 && focused == play, 155);
+  CHECK(bk_actions_handle_input(acts, BK_ACTION_INPUT_KEY, 0, BK_K_RETURN, 1) == BK_OK && bk_actions_update(acts) == BK_OK, 156);
+  CHECK(bk_ui_handle_actions(ui, acts, &nav) == 1 && bk_ui_clicked(ui, play) == 1, 157);
+  nav.back = 99;
+  CHECK(bk_ui_handle_actions(ui, acts, &nav) == BK_ERR_INVALID, 158);
+  bk_actions_free(acts);
+
+  /* The draw list, then a software draw. */
+  CHECK(bk_ui_draw_list(ui, NULL, 0, &count) == BK_OK && count > 10, 160);
+  BkUiDrawCmd *cmds = calloc(count, sizeof *cmds);
+  size_t got;
+  CHECK(bk_ui_last_draw_list(ui, cmds, count, &got) == BK_OK && got == count, 161);
+  int texts = 0, images = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (cmds[i].kind == BK_UI_DRAW_TEXT) {
+      CHECK(bk_ui_draw_text(ui, i, (uint8_t *)buf, sizeof buf, &len) == BK_OK && len == cmds[i].text_len, 162);
+      texts++;
+    }
+    if (cmds[i].kind == BK_UI_DRAW_IMAGE) images++;
+  }
+  CHECK(texts >= 6 && images == 2, 163);
+  free(cmds);
+  CHECK(bk_ui_clicked(ui, play) == 0, 164); /* the draw list ended the frame */
+  BkSurface *screen = bk_surface_new(320, 240);
+  CHECK(bk_surface_fill(screen, BG) == BK_OK && bk_ui_draw(ui, screen) == BK_OK, 165);
+  CHECK(px(screen, vr.x + 4, vr.y + 4) == 0x00FF00FFu, 166); /* the viewport shows the target */
+  CHECK(px(screen, 2, 2) == BG, 167);
+
+#ifdef BK_WINDOW
+  {
+    BkInputEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = BK_EV_KEYDOWN;
+    ev.a = BK_K_TAB;
+    CHECK(bk_ui_handle_event(ui, &ev) == 1, 170);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = BK_EV_MOUSEMOTION;
+    ev.a = 1;
+    ev.b = 1;
+    CHECK(bk_ui_handle_event(ui, &ev) == 0, 171);
+    CHECK(bk_ui_handle_event(ui, NULL) == BK_ERR_NULL, 172);
+  }
+#endif
+
+#ifdef BK_GPU
+  {
+    BkGpuContext *ctx = bk_gpu_context_new();
+    if (ctx) {
+      BkGpuCanvas *cv = bk_gpu_canvas_new(ctx, 320, 240);
+      CHECK(cv && bk_gpu_canvas_clear(cv, BG) == BK_OK, 180);
+      BkGpuImage *gimg = bk_gpu_image_new(ctx, target);
+      CHECK(gimg && bk_ui_set_gpu_image(ui, target_id, gimg) == BK_OK, 181);
+      bk_gpu_image_free(gimg); /* the Ui keeps its own reference */
+      CHECK(bk_ui_draw_canvas(ui, cv) == BK_OK, 182);
+      BkSurface *read = bk_gpu_canvas_read(cv);
+      CHECK(read && px(read, vr.x + 4, vr.y + 4) == 0x00FF00FFu && px(read, 2, 2) == BG, 183);
+      bk_surface_free(read);
+      CHECK(bk_ui_draw_canvas(ui, NULL) == BK_ERR_NULL, 184);
+      bk_gpu_canvas_free(cv);
+      bk_gpu_context_free(ctx);
+    } else {
+      printf("ui smoke: no GPU, GPU part skipped\n");
+    }
+  }
+#endif
+
+  /* Misuse. */
+  uint32_t x;
+  CHECK(bk_ui_add_row(ui, play, &x) == BK_ERR_INVALID, 190); /* a button holds no children */
+  CHECK(bk_ui_add_row(ui, 999, &x) == BK_ERR_INVALID, 191);
+  CHECK(bk_ui_set_text(ui, menu, S("x")) == BK_ERR_INVALID, 192);
+  CHECK(bk_ui_set_align(ui, menu, 9) == BK_ERR_INVALID, 193);
+  CHECK(bk_ui_set_anchor(ui, menu, 9, 0, 0) == BK_ERR_INVALID, 194);
+  CHECK(bk_ui_key(ui, BK_K_TAB, 1, 99) == BK_ERR_INVALID, 195);
+  CHECK(bk_ui_value(ui, check, &v) == BK_ERR_INVALID, 196);
+  CHECK(bk_ui_remove(ui, BK_UI_ROOT) == BK_ERR_INVALID, 197);
+  CHECK(bk_ui_remove(ui, menu) == BK_OK && bk_ui_contains(ui, play) == 0, 198);
+  CHECK(bk_ui_focus(ui, play) == BK_ERR_INVALID, 199);
+  CHECK(bk_ui_layout(NULL) == BK_ERR_NULL, 200);
+
+  bk_surface_free(screen);
+  bk_surface_free(pic);
+  bk_surface_free(target);
+  CHECK(bk_ui_free(ui) == BK_OK, 210);
+  CHECK(bk_ui_free(ui) == BK_ERR_HANDLE, 211);
+  CHECK(bk_ui_live_handles() == 0, 212);
+  printf("ui smoke: ok\n");
+  return 0;
+}

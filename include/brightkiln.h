@@ -1044,6 +1044,153 @@
  */
 #define BK_PARTICLE_DISC 1
 
+/**
+ * The root widget's id: an anchor box that always fills the viewport.
+ */
+#define BK_UI_ROOT 1
+
+/**
+ * The built-in font's id (`bk_sans`), registered in every Ui.
+ */
+#define BK_UI_BUILTIN_FONT 1
+
+/**
+ * `BkUiSize.kind`: just big enough for the content (the default; `value` is unused and reads back as 0).
+ */
+#define BK_UI_SIZE_FIT 0
+
+/**
+ * `BkUiSize.kind`: exactly `value` logical pixels (padding included), 0 to 1e6.
+ */
+#define BK_UI_SIZE_FIXED 1
+
+/**
+ * `BkUiSize.kind`: a share of the space left, by the weight `value` (above 0, at most 1e6).
+ */
+#define BK_UI_SIZE_FILL 2
+
+/**
+ * `bk_ui_set_align`: top (in a row) or left (in a column).
+ */
+#define BK_UI_ALIGN_START 0
+
+#define BK_UI_ALIGN_CENTER 1
+
+/**
+ * Bottom or right.
+ */
+#define BK_UI_ALIGN_END 2
+
+/**
+ * The whole cross size (the default).
+ */
+#define BK_UI_ALIGN_STRETCH 3
+
+/**
+ * `bk_ui_set_anchor`: the nine points of an anchor box.
+ */
+#define BK_UI_ANCHOR_TOP_LEFT 0
+
+#define BK_UI_ANCHOR_TOP 1
+
+#define BK_UI_ANCHOR_TOP_RIGHT 2
+
+#define BK_UI_ANCHOR_LEFT 3
+
+#define BK_UI_ANCHOR_CENTER 4
+
+#define BK_UI_ANCHOR_RIGHT 5
+
+#define BK_UI_ANCHOR_BOTTOM_LEFT 6
+
+#define BK_UI_ANCHOR_BOTTOM 7
+
+#define BK_UI_ANCHOR_BOTTOM_RIGHT 8
+
+/**
+ * `bk_ui_kind`: what a widget is.
+ */
+#define BK_UI_KIND_ROW 0
+
+#define BK_UI_KIND_COLUMN 1
+
+#define BK_UI_KIND_GRID 2
+
+#define BK_UI_KIND_ANCHOR_BOX 3
+
+#define BK_UI_KIND_LABEL 4
+
+#define BK_UI_KIND_BUTTON 5
+
+#define BK_UI_KIND_IMAGE 6
+
+#define BK_UI_KIND_CHECKBOX 7
+
+#define BK_UI_KIND_SLIDER 8
+
+#define BK_UI_KIND_TEXT_INPUT 9
+
+#define BK_UI_KIND_VIEWPORT 10
+
+/**
+ * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
+ */
+#define BK_UI_EVENT_CLICKED 0
+
+/**
+ * The user changed a checkbox, a slider's value or a text input's text.
+ */
+#define BK_UI_EVENT_CHANGED 1
+
+/**
+ * Enter (or the accept action) in a text input.
+ */
+#define BK_UI_EVENT_SUBMITTED 2
+
+/**
+ * Escape or the back action; the widget is the focused one, or the root when nothing has focus.
+ */
+#define BK_UI_EVENT_BACK 3
+
+/**
+ * `BkUiDrawCmd.kind`: fill `rect` with `color`.
+ */
+#define BK_UI_DRAW_RECT 0
+
+/**
+ * Outline `rect` inward, `thickness` pixels wide, in `color`.
+ */
+#define BK_UI_DRAW_RECT_OUTLINE 1
+
+/**
+ * Text (fetch it with `bk_ui_draw_text`) with its top-left corner at (`x`, `y`), `px` pixels high, in `color`,
+ * with the font `font`.
+ */
+#define BK_UI_DRAW_TEXT 2
+
+/**
+ * The `src` part of registered image `image` stretched over `rect`, its colours multiplied by `color`.
+ */
+#define BK_UI_DRAW_IMAGE 3
+
+/**
+ * Limit what follows (until the matching `BK_UI_DRAW_POP_CLIP`) to `rect`, within any limit already in effect.
+ */
+#define BK_UI_DRAW_PUSH_CLIP 4
+
+#define BK_UI_DRAW_POP_CLIP 5
+
+/**
+ * `bk_ui_key` modifier bits (the bits the actions layer uses for chords; not the window's `BK_MOD_*` bits).
+ */
+#define BK_UI_MOD_CTRL 1
+
+#define BK_UI_MOD_SHIFT 2
+
+#define BK_UI_MOD_ALT 4
+
+#define BK_UI_MOD_SUPER 8
+
 #define BK_PAD_BUTTON_SOUTH 0
 
 #define BK_PAD_BUTTON_EAST 1
@@ -1429,6 +1576,11 @@ typedef struct BkTileCollider BkTileCollider;
  * A grid of tile ids.
  */
 typedef struct BkTileLayer BkTileLayer;
+
+/**
+ * A tree of widgets with its layout, look and input state.
+ */
+typedef struct BkUi BkUi;
 
 #if defined(BK_AUDIO)
 /**
@@ -2380,6 +2532,162 @@ typedef struct {
   uint32_t first;
   uint32_t frames;
 } BkParticleStyle;
+
+/**
+ * A size rule for one axis: `BK_UI_SIZE_*` and its value.
+ */
+typedef struct {
+  uint32_t kind;
+  float value;
+} BkUiSize;
+
+/**
+ * Space on each side, in logical pixels (0 to 1e6).
+ */
+typedef struct {
+  float left;
+  float top;
+  float right;
+  float bottom;
+} BkUiEdges;
+
+/**
+ * A rectangle in physical pixels.
+ */
+typedef struct {
+  int32_t x;
+  int32_t y;
+  int32_t w;
+  int32_t h;
+} BkUiRect;
+
+/**
+ * The colours of a widget in one state (`0xRRGGBBAA`; fully transparent parts are not drawn).
+ */
+typedef struct {
+  uint32_t background;
+  uint32_t border;
+  uint32_t text;
+} BkUiStateColors;
+
+/**
+ * How one kind of widget (or one widget) looks.
+ */
+typedef struct {
+  BkUiStateColors normal;
+  /**
+   * Under the pointer.
+   */
+  BkUiStateColors hovered;
+  /**
+   * Held down, or dragged (sliders).
+   */
+  BkUiStateColors pressed;
+  BkUiStateColors disabled;
+  /**
+   * Used when the widget has no padding of its own.
+   */
+  BkUiEdges padding;
+  /**
+   * Text size in logical pixels, 1 to 512.
+   */
+  float text_px;
+  /**
+   * Border thickness in logical pixels, 0 to 64.
+   */
+  float border_width;
+} BkUiStyle;
+
+/**
+ * One style per kind of widget, plus the focus colour and the default control lengths. Fill it with
+ * `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`.
+ */
+typedef struct {
+  /**
+   * Rows, columns, grids and anchor boxes.
+   */
+  BkUiStyle panel;
+  BkUiStyle label;
+  BkUiStyle button;
+  BkUiStyle image;
+  BkUiStyle checkbox;
+  BkUiStyle slider;
+  BkUiStyle text_input;
+  BkUiStyle viewport;
+  /**
+   * The outline drawn on the focused widget (transparent: none).
+   */
+  uint32_t focus;
+  /**
+   * A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
+   */
+  float slider_length;
+  /**
+   * A text input's `Fit` width in logical pixels, padding not included (0 to 1e6).
+   */
+  float text_input_length;
+} BkUiTheme;
+
+/**
+ * The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
+ */
+typedef struct {
+  uint32_t up;
+  uint32_t down;
+  uint32_t left;
+  uint32_t right;
+  /**
+   * Presses the focused widget (as Enter does).
+   */
+  uint32_t accept;
+  /**
+   * Queues `BK_UI_EVENT_BACK` (as Escape does).
+   */
+  uint32_t back;
+} BkUiNav;
+
+/**
+ * Something that happened to a widget, from `bk_ui_poll`.
+ */
+typedef struct {
+  uint32_t widget;
+  /**
+   * `BK_UI_EVENT_*`.
+   */
+  uint32_t kind;
+} BkUiEvent;
+
+/**
+ * One drawing step, in physical pixels; `kind` (`BK_UI_DRAW_*`) says which fields are used, the rest are 0.
+ */
+typedef struct {
+  uint32_t kind;
+  /**
+   * The rectangle (rects, outlines, images and clips).
+   */
+  BkUiRect rect;
+  /**
+   * The colour (rects, outlines and text) or the tint (images), `0xRRGGBBAA`.
+   */
+  uint32_t color;
+  /**
+   * An outline's thickness in pixels.
+   */
+  int32_t thickness;
+  /**
+   * Text: its top-left corner, its size in pixels, its font id and its length in bytes.
+   */
+  int32_t x;
+  int32_t y;
+  float px;
+  uint32_t font;
+  size_t text_len;
+  /**
+   * Image: the registered image id and the part of it shown.
+   */
+  uint32_t image;
+  BkUiRect src;
+} BkUiDrawCmd;
 
 #if defined(BK_WINDOW)
 /**
@@ -5813,6 +6121,514 @@ size_t bk_timers_count(const BkTimers *t);
  * Cancel every timer.
  */
 int32_t bk_timers_clear(BkTimers *t);
+
+/**
+ * Makes a Ui for a `width` x `height` viewport in physical pixels, at scale 1 with the default theme: just the root
+ * (`BK_UI_ROOT`) and the built-in font. Free with `bk_ui_free`.
+ */
+int32_t bk_ui_new(uint32_t width,
+                  uint32_t height,
+                  BkUi **out_ui);
+
+/**
+ * Frees a Ui and everything in it. Null does nothing; a freed handle is `BK_ERR_HANDLE`.
+ */
+int32_t bk_ui_free(BkUi *ui);
+
+/**
+ * How many Ui handles are live (for finding leaks).
+ */
+size_t bk_ui_live_handles(void);
+
+/**
+ * Changes the viewport size in physical pixels (when the window is resized).
+ */
+int32_t bk_ui_set_viewport(BkUi *ui, uint32_t width, uint32_t height);
+
+/**
+ * The viewport size in physical pixels (either pointer may be null).
+ */
+int32_t bk_ui_viewport(const BkUi *ui, uint32_t *width, uint32_t *height);
+
+/**
+ * Sets the physical pixels per logical pixel, 0.25 to 16.
+ */
+int32_t bk_ui_set_scale(BkUi *ui, float scale);
+
+/**
+ * The physical pixels per logical pixel.
+ */
+int32_t bk_ui_scale(const BkUi *ui, float *scale);
+
+/**
+ * 1 if `id` is a live widget, else 0.
+ */
+int32_t bk_ui_contains(const BkUi *ui, uint32_t id);
+
+/**
+ * Adds a row (children side by side) at the end of `parent`'s children.
+ */
+int32_t bk_ui_add_row(BkUi *ui, uint32_t parent, uint32_t *id);
+
+/**
+ * Adds a column (children one under another).
+ */
+int32_t bk_ui_add_column(BkUi *ui, uint32_t parent, uint32_t *id);
+
+/**
+ * Adds a grid with `count` column tracks (at least 1; `Fixed`, `Fit` or `Fill`); children fill it row by row.
+ */
+int32_t bk_ui_add_grid(BkUi *ui,
+                       uint32_t parent,
+                       const BkUiSize *columns,
+                       size_t count,
+                       uint32_t *id);
+
+/**
+ * Adds an anchor box (children pinned to anchor points, overlapping).
+ */
+int32_t bk_ui_add_anchor_box(BkUi *ui, uint32_t parent, uint32_t *id);
+
+/**
+ * Adds a label showing `len` bytes of UTF-8 text.
+ */
+int32_t bk_ui_add_label(BkUi *ui, uint32_t parent, const char *s, size_t len, uint32_t *id);
+
+/**
+ * Adds a button with `len` bytes of UTF-8 text.
+ */
+int32_t bk_ui_add_button(BkUi *ui, uint32_t parent, const char *s, size_t len, uint32_t *id);
+
+/**
+ * Adds an image widget showing registered image `image`.
+ */
+int32_t bk_ui_add_image(BkUi *ui, uint32_t parent, uint32_t image, uint32_t *id);
+
+/**
+ * Adds a checkbox with a label, checked if `checked` is not 0.
+ */
+int32_t bk_ui_add_checkbox(BkUi *ui,
+                           uint32_t parent,
+                           const char *s,
+                           size_t len,
+                           int32_t checked,
+                           uint32_t *id);
+
+/**
+ * Adds a slider over `min..=max` (finite, `min` not above `max`) at `value` (finite; limited to the range).
+ */
+int32_t bk_ui_add_slider(BkUi *ui,
+                         uint32_t parent,
+                         float min,
+                         float max,
+                         float value,
+                         uint32_t *id);
+
+/**
+ * Adds a one-line text input holding `len` bytes of UTF-8 text (control characters dropped).
+ */
+int32_t bk_ui_add_text_input(BkUi *ui, uint32_t parent, const char *s, size_t len, uint32_t *id);
+
+/**
+ * Adds a viewport showing registered image `image` (a render target the app redraws); pointer input over it goes on
+ * to the game.
+ */
+int32_t bk_ui_add_viewport(BkUi *ui,
+                           uint32_t parent,
+                           uint32_t image,
+                           uint32_t *id);
+
+/**
+ * Removes a widget and everything under it (not the root). Its ids are never used again.
+ */
+int32_t bk_ui_remove(BkUi *ui, uint32_t id);
+
+/**
+ * A widget's parent to `*parent` (0 for the root).
+ */
+int32_t bk_ui_parent(const BkUi *ui, uint32_t id, uint32_t *parent);
+
+/**
+ * A widget's children, in order (empty for widgets that hold none).
+ */
+int32_t bk_ui_children(const BkUi *ui, uint32_t id, uint32_t *arr, size_t cap, size_t *count);
+
+/**
+ * What kind of widget `id` is (`BK_UI_KIND_*`).
+ */
+int32_t bk_ui_kind(const BkUi *ui, uint32_t id, uint32_t *kind);
+
+/**
+ * The text of a label, button, checkbox or text input: at most `cap` bytes to `buf` (not terminated), the full
+ * length to `*len` (pass a null `buf` to ask for the length first).
+ */
+int32_t bk_ui_text(const BkUi *ui,
+                   uint32_t id,
+                   uint8_t *buf,
+                   size_t cap,
+                   size_t *len);
+
+/**
+ * Changes the text of a label, button, checkbox or text input (`len` bytes of UTF-8).
+ */
+int32_t bk_ui_set_text(BkUi *ui, uint32_t id, const char *s, size_t len);
+
+/**
+ * Sets a widget's width and height rules (not the root's).
+ */
+int32_t bk_ui_set_size(BkUi *ui, uint32_t id, BkUiSize width, BkUiSize height);
+
+/**
+ * A widget's width and height rules (either pointer may be null).
+ */
+int32_t bk_ui_size(const BkUi *ui, uint32_t id, BkUiSize *width, BkUiSize *height);
+
+/**
+ * Sets a widget's smallest and largest size in logical pixels (0 to 1e6; a maximum may also be `INFINITY`).
+ */
+int32_t bk_ui_set_min_max(BkUi *ui,
+                          uint32_t id,
+                          float min_w,
+                          float min_h,
+                          float max_w,
+                          float max_h);
+
+/**
+ * Sets the space inside a widget; null uses the theme's padding for its kind.
+ */
+int32_t bk_ui_set_padding(BkUi *ui, uint32_t id, const BkUiEdges *padding);
+
+/**
+ * Sets the space outside a widget, kept free by its container (not the root's).
+ */
+int32_t bk_ui_set_margin(BkUi *ui, uint32_t id, BkUiEdges margin);
+
+/**
+ * Sets the space between the children of a row, column or grid.
+ */
+int32_t bk_ui_set_gap(BkUi *ui, uint32_t id, float gap);
+
+/**
+ * Sets where a container's children go across it (`BK_UI_ALIGN_*`).
+ */
+int32_t bk_ui_set_align(BkUi *ui, uint32_t id, uint32_t align_);
+
+/**
+ * Changes a grid's column tracks (`count` of them, at least 1).
+ */
+int32_t bk_ui_set_columns(BkUi *ui, uint32_t id, const BkUiSize *columns, size_t count);
+
+/**
+ * Pins a child of an anchor box to `anchor` (`BK_UI_ANCHOR_*`), moved by (`dx`, `dy`) logical pixels.
+ */
+int32_t bk_ui_set_anchor(BkUi *ui,
+                         uint32_t id,
+                         uint32_t anchor_,
+                         float dx,
+                         float dy);
+
+/**
+ * Shows (`visible` not 0) or hides a widget and everything under it.
+ */
+int32_t bk_ui_set_visible(BkUi *ui, uint32_t id, int32_t visible);
+
+/**
+ * 1 if the widget is set visible, else 0 (also for a removed id).
+ */
+int32_t bk_ui_is_visible(const BkUi *ui, uint32_t id);
+
+/**
+ * Enables (`enabled` not 0) or disables a widget and everything under it.
+ */
+int32_t bk_ui_set_enabled(BkUi *ui, uint32_t id, int32_t enabled);
+
+/**
+ * 1 if the widget is set enabled, else 0 (also for a removed id).
+ */
+int32_t bk_ui_is_enabled(const BkUi *ui, uint32_t id);
+
+/**
+ * 1 if the widget is under the pointer, else 0.
+ */
+int32_t bk_ui_is_hovered(const BkUi *ui, uint32_t id);
+
+/**
+ * 1 if the widget is held down (or a slider dragged), else 0.
+ */
+int32_t bk_ui_is_pressed(const BkUi *ui, uint32_t id);
+
+/**
+ * Runs the layout if anything changed since the last run.
+ */
+int32_t bk_ui_layout(BkUi *ui);
+
+/**
+ * A widget's rectangle in physical pixels as of the last layout to `*rect`: returns 1, or 0 if it is not shown.
+ */
+int32_t bk_ui_rect(const BkUi *ui,
+                   uint32_t id,
+                   BkUiRect *rect);
+
+/**
+ * Gives one widget its own style; null goes back to the theme's style for its kind.
+ */
+int32_t bk_ui_set_style(BkUi *ui, uint32_t id, const BkUiStyle *s);
+
+/**
+ * A widget's style: its own, or the theme's for its kind.
+ */
+int32_t bk_ui_style(const BkUi *ui, uint32_t id, BkUiStyle *s);
+
+/**
+ * Fills `*theme` with the default (dark) theme.
+ */
+int32_t bk_ui_theme_default(BkUiTheme *t);
+
+/**
+ * Sets the theme (every style and length checked).
+ */
+int32_t bk_ui_set_theme(BkUi *ui, const BkUiTheme *t);
+
+/**
+ * The theme to `*theme`.
+ */
+int32_t bk_ui_theme(const BkUi *ui, BkUiTheme *t);
+
+/**
+ * Registers a copy of a font (from `bk_font_load`; the handle stays yours) and gives its id.
+ */
+int32_t bk_ui_register_font(BkUi *ui, const BkFont *font, uint32_t *id);
+
+/**
+ * Sets the font of a widget's text.
+ */
+int32_t bk_ui_set_font(BkUi *ui, uint32_t id, uint32_t font);
+
+/**
+ * Registers a copy of a surface's pixels as an image (for image widgets and viewports) and gives its id.
+ */
+int32_t bk_ui_register_image(BkUi *ui,
+                             const BkSurface *s,
+                             uint32_t *id);
+
+/**
+ * Replaces a registered image's pixels with a copy of a surface's (any size).
+ */
+int32_t bk_ui_update_image(BkUi *ui, uint32_t image, const BkSurface *s);
+
+/**
+ * Shows another registered image in an image widget or viewport.
+ */
+int32_t bk_ui_set_image(BkUi *ui, uint32_t id, uint32_t image);
+
+/**
+ * Multiplies an image widget's colours by `tint` (`0xRRGGBBAA`).
+ */
+int32_t bk_ui_set_tint(BkUi *ui, uint32_t id, uint32_t tint);
+
+#if defined(BK_GPU)
+/**
+ * Draws registered image `image` from a GPU image on canvases of the image's own GPU context (the same size as the
+ * registered image); the GPU image handle stays yours.
+ */
+int32_t bk_ui_set_gpu_image(BkUi *ui,
+                            uint32_t image,
+                            const BkGpuImage *gpu);
+#endif
+
+/**
+ * 1 if a checkbox is checked, 0 if not.
+ */
+int32_t bk_ui_checked(const BkUi *ui, uint32_t id);
+
+/**
+ * Checks (`checked` not 0) or unchecks a checkbox (no event is queued).
+ */
+int32_t bk_ui_set_checked(BkUi *ui, uint32_t id, int32_t checked);
+
+/**
+ * A slider's value.
+ */
+int32_t bk_ui_value(const BkUi *ui, uint32_t id, float *value);
+
+/**
+ * Sets a slider's value (finite; limited to the range and moved onto the step; no event is queued).
+ */
+int32_t bk_ui_set_value(BkUi *ui, uint32_t id, float value);
+
+/**
+ * A slider's range (either pointer may be null).
+ */
+int32_t bk_ui_slider_range(const BkUi *ui, uint32_t id, float *min, float *max);
+
+/**
+ * Makes a slider's values `min + k * step` (`*step` above 0, finite), or any value in its range with null.
+ */
+int32_t bk_ui_set_slider_step(BkUi *ui,
+                              uint32_t id,
+                              const float *step);
+
+/**
+ * A slider's step to `*step`: returns 1, or 0 (and writes 0) if it has none.
+ */
+int32_t bk_ui_slider_step(const BkUi *ui, uint32_t id, float *step);
+
+/**
+ * Where a text input's caret is: a byte offset into its text, always on a character boundary.
+ */
+int32_t bk_ui_caret(const BkUi *ui, uint32_t id, size_t *caret);
+
+/**
+ * Limits a text input to `*max` characters (longer text is cut at once), or lifts the limit with null.
+ */
+int32_t bk_ui_set_max_chars(BkUi *ui,
+                            uint32_t id,
+                            const size_t *max);
+
+/**
+ * A text input's character limit to `*max`: returns 1, or 0 (and writes 0) if it has none.
+ */
+int32_t bk_ui_max_chars(const BkUi *ui, uint32_t id, size_t *max);
+
+/**
+ * Types `len` bytes of UTF-8 text into the focused text input (control characters dropped): 1 if a text input has
+ * focus (so the game should not take the text), else 0.
+ */
+int32_t bk_ui_type_text(BkUi *ui,
+                        const char *s,
+                        size_t len);
+
+/**
+ * Where physical pixel (`x`, `y`) falls in a viewport's image, in image pixels: returns 1, or 0 if it is outside
+ * the viewport's visible content (or the viewport is hidden).
+ */
+int32_t bk_ui_viewport_point(const BkUi *ui,
+                             uint32_t id,
+                             int32_t x,
+                             int32_t y,
+                             float *image_x,
+                             float *image_y);
+
+/**
+ * Focuses a shown, enabled button, checkbox, slider, text input or viewport.
+ */
+int32_t bk_ui_focus(BkUi *ui, uint32_t id);
+
+/**
+ * The focused widget to `*id`: returns 1, or 0 (and writes 0) if nothing has focus.
+ */
+int32_t bk_ui_focused(const BkUi *ui, uint32_t *id);
+
+/**
+ * Takes focus away from any widget.
+ */
+int32_t bk_ui_clear_focus(BkUi *ui);
+
+/**
+ * Turns keyboard navigation (Tab, the arrows, Enter and Space) on (`on` not 0, the default) or off.
+ */
+int32_t bk_ui_set_key_nav(BkUi *ui, int32_t on);
+
+/**
+ * 1 if keyboard navigation is on, else 0.
+ */
+int32_t bk_ui_key_nav(const BkUi *ui);
+
+/**
+ * A key (`BK_K_*`) went down (`down` not 0) or up, with modifiers `mods` (`BK_UI_MOD_*` bits): 1 if the UI
+ * consumed it (the game should skip it), else 0.
+ */
+int32_t bk_ui_key(BkUi *ui,
+                  int32_t code,
+                  int32_t down,
+                  uint32_t mods);
+
+/**
+ * Moves focus and presses widgets from the app's actions (read as of their last update): 1 if any of `nav`'s
+ * actions was pressed, else 0. Every id in `nav` must be an action of `actions`.
+ */
+int32_t bk_ui_handle_actions(BkUi *ui,
+                             const BkActions *actions,
+                             const BkUiNav *nav);
+
+/**
+ * The pointer moved to physical pixel (`x`, `y`): 1 if the UI consumed it, else 0.
+ */
+int32_t bk_ui_pointer_moved(BkUi *ui, int32_t x, int32_t y);
+
+/**
+ * Mouse button `button` (1 left, 2 middle, 3 right) went down (`down` not 0) or up at (`x`, `y`): 1 if the UI
+ * consumed it, else 0.
+ */
+int32_t bk_ui_pointer_button(BkUi *ui,
+                             int32_t button,
+                             int32_t down,
+                             int32_t x,
+                             int32_t y);
+
+/**
+ * The pointer left the window (nothing is hovered or held any more).
+ */
+int32_t bk_ui_pointer_left(BkUi *ui);
+
+#if defined(BK_WINDOW)
+/**
+ * Takes a window event into account (pointer, wheel, leaving, focus, keys and typed text): 1 if the UI consumed it
+ * (the game should skip it), else 0.
+ */
+int32_t bk_ui_handle_event(BkUi *ui,
+                           const BkInputEvent *event);
+#endif
+
+/**
+ * The next event, oldest first, to `*event`: returns 1, or 0 if there is none.
+ */
+int32_t bk_ui_poll(BkUi *ui, BkUiEvent *event);
+
+/**
+ * 1 if the widget was clicked this frame (since the last draw), else 0.
+ */
+int32_t bk_ui_clicked(const BkUi *ui, uint32_t id);
+
+/**
+ * Draws the UI onto a surface (within its clip rectangle). Ends the frame.
+ */
+int32_t bk_ui_draw(BkUi *ui, BkSurface *dst);
+
+#if defined(BK_GPU)
+/**
+ * Draws the UI onto a GPU canvas (the same pixels as `bk_ui_draw`, within 2 per channel). Ends the frame.
+ */
+int32_t bk_ui_draw_canvas(BkUi *ui,
+                          BkGpuCanvas *dst);
+#endif
+
+/**
+ * Builds the draw list (for your own renderer) and copies it as `(arr, cap, *count)`. Ends the frame. If `cap` was
+ * too small, `bk_ui_last_draw_list` copies the same list again without ending another frame.
+ */
+int32_t bk_ui_draw_list(BkUi *ui,
+                        BkUiDrawCmd *arr,
+                        size_t cap,
+                        size_t *count);
+
+/**
+ * The draw list as last built (by `bk_ui_draw_list`, `bk_ui_draw` or `bk_ui_draw_canvas`), without ending the frame.
+ */
+int32_t bk_ui_last_draw_list(const BkUi *ui,
+                             BkUiDrawCmd *arr,
+                             size_t cap,
+                             size_t *count);
+
+/**
+ * The text of command `index` of the last built draw list (a `BK_UI_DRAW_TEXT`): at most `cap` bytes to `buf`, the
+ * full length to `*len`.
+ */
+int32_t bk_ui_draw_text(const BkUi *ui,
+                        size_t index,
+                        uint8_t *buf,
+                        size_t cap,
+                        size_t *len);
 
 #if defined(BK_GPU)
 /**

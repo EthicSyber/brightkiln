@@ -1114,6 +1114,11 @@ impl Ui {
         &self.cmds
     }
 
+    /// The draw list as last built (by [`Ui::draw_list`], [`Ui::draw`] or `draw_canvas`), without ending the frame.
+    pub(crate) fn last_draw_list(&self) -> &[DrawCmd] {
+        &self.cmds
+    }
+
     /// Draw the UI onto `dst` (within its clip rectangle, which is left as it was). Ends the frame.
     pub fn draw(&mut self, dst: &mut Surface) {
         self.prepare();

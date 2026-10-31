@@ -347,6 +347,12 @@ pub struct GpuImage {
 }
 
 impl GpuImage {
+    /// Another handle to the same texture (for the C API, which keeps its own image handle).
+    #[allow(dead_code)]
+    pub(crate) fn share(&self) -> GpuImage {
+        GpuImage { ctx: self.ctx.clone(), bind: self.bind.clone(), w: self.w, h: self.h }
+    }
+
     pub fn from_surface(ctx: &Arc<GpuContext>, s: &Surface) -> Result<Self, GpuError> {
         let (w, h) = (s.width(), s.height());
         let max = ctx.max_dimension();

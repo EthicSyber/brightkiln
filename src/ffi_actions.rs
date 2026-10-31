@@ -74,7 +74,7 @@ fn invalid(msg: impl Into<String>) -> i32 {
     fail(BK_ERR_INVALID, msg)
 }
 
-fn find(h: *const BkActions) -> Result<Arc<Mutex<Actions>>, i32> {
+pub(crate) fn find(h: *const BkActions) -> Result<Arc<Mutex<Actions>>, i32> {
     if h.is_null() {
         return Err(fail(BK_ERR_NULL, "the actions handle is null"));
     }
@@ -127,7 +127,7 @@ fn binding(p: *const c_char, len: usize) -> Result<Binding, i32> {
 }
 
 /// The action `id` names, or `BK_ERR_INVALID`.
-fn action(a: &Actions, id: u32) -> Result<ActionId, i32> {
+pub(crate) fn action(a: &Actions, id: u32) -> Result<ActionId, i32> {
     a.ids().nth(id as usize).ok_or_else(|| invalid(format!("no action has the id {id} (there are {})", a.len())))
 }
 

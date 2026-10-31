@@ -3374,6 +3374,479 @@ The first frame shown.
 
 How many frames play over each life (0 counts as 1).
 
+## ui
+
+`brightkiln.ui` is brightkiln's own GUI toolkit (``from brightkiln import ui``): a retained widget tree laid out in
+logical pixels and drawn by brightkiln itself onto a `Surface`, a `Canvas`, or by your own code from its draw list.
+The Rust guide is the `brightkiln::ui` module docs; the C API is in [c-api.md](c-api.md#ui).
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+menu_ui = ui.Ui(320, 240)
+menu = menu_ui.add_column(menu_ui.root)
+menu_ui.set_anchor(menu, "center")
+menu_ui.set_gap(menu, 8)
+title = menu_ui.add_label(menu, "Main menu")
+play = menu_ui.add_button(menu, "Play")
+volume = menu_ui.add_slider(menu, 0, 10, 5)
+menu_ui.set_slider_step(volume, 1)
+
+menu_ui.layout()
+x, y, w, h = menu_ui.rect(play)
+assert menu_ui.pointer_button(1, True, (x + 2, y + 2))  # consumed: the game should skip it
+assert menu_ui.pointer_button(1, False, (x + 2, y + 2))
+assert menu_ui.poll() == ui.UiEvent(play, "clicked")
+
+screen = bk.Surface((320, 240))
+screen.fill((10, 10, 20))
+menu_ui.draw(screen)  # also ends the frame
+assert not menu_ui.clicked(play)
+```
+
+Widget ids are ints from 1, never reused; a removed or never-made id raises `ui.NoSuchWidget`. Bad values (and calls
+that do not apply to a widget's kind) raise ``ValueError``; wrong types raise ``TypeError``.
+
+### ui.ROOT
+
+The root widget's id, 1: an anchor box that always fills the viewport.
+
+### ui.BUILTIN_FONT
+
+The built-in font's id, 1 (`bk_sans`).
+
+### ui.FIT
+
+`Size.fit()`: just big enough for the content (the default for both axes).
+
+### ui.ALIGNS
+
+The alignment names: ``("start", "center", "end", "stretch")``.
+
+### ui.ANCHORS
+
+The anchor names: ``("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom",
+"bottom_right")``.
+
+### ui.KINDS
+
+The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
+``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``.
+
+### ui.EVENT_KINDS
+
+The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back")``. ``"changed"`` comes only from the user
+(a checkbox toggled, a slider moved, text typed), never from your own `set_*` calls; ``"submitted"`` is Enter in a
+text input; ``"back"`` is Escape or the back action (on the focused widget, or the root when nothing has focus).
+
+### ui.DRAW_KINDS
+
+The `DrawCmd.kind` names: ``("rect", "rect_outline", "text", "image", "push_clip", "pop_clip")``.
+
+### ui.NoSuchWidget
+
+Raised (a ``ValueError``) for a widget id that is not live.
+
+### ui.live_handles()
+
+How many native Ui handles are open (for finding leaks).
+
+### ui.Ui(width, height)
+
+A tree of widgets, its layout, its look and its input state, for a `width` x `height` viewport in physical
+pixels. It starts at scale 1 with the default `Theme`, holding just the root (`ROOT`) and the built-in font
+(`BUILTIN_FONT`).
+
+### Ui.close()
+
+Free the native Ui now (it is also freed when the object is collected). Later calls raise.
+
+### Ui.root
+
+The root widget, `ROOT` (1): an anchor box that always fills the viewport.
+
+### Ui.viewport
+
+The viewport size ``(width, height)`` in physical pixels; set it when the window is resized.
+
+### Ui.scale
+
+Physical pixels per logical pixel, 0.25 to 16 (2.0 on most high-DPI screens).
+
+### Ui.contains(widget)
+
+Whether `widget` is a live widget id.
+
+### Ui.add_row(parent)
+
+Add a row (children side by side, left to right) at the end of `parent`'s children; returns its id.
+
+### Ui.add_column(parent)
+
+Add a column (children one under another); returns its id.
+
+### Ui.add_grid(parent, columns)
+
+Add a grid whose column tracks are `columns` (1 to 1024 sizes, each fixed, fit or fill); children fill it
+row by row. Returns its id.
+
+### Ui.add_anchor_box(parent)
+
+Add an anchor box (children pinned to anchor points, overlapping, later ones on top); returns its id.
+
+### Ui.add_label(parent, text)
+
+Add a label showing `text`; returns its id.
+
+### Ui.add_button(parent, text)
+
+Add a button showing `text`; returns its id.
+
+### Ui.add_image(parent, image)
+
+Add an image widget showing registered image `image` (from `register_image`); returns its id.
+
+### Ui.add_checkbox(parent, text, checked=False)
+
+Add a checkbox with the label `text`; returns its id.
+
+### Ui.add_slider(parent, min, max, value)
+
+Add a slider over ``min..max`` (finite, `min` not above `max`) at `value` (limited to the range); returns
+its id.
+
+### Ui.add_text_input(parent, text='')
+
+Add a one-line text input holding `text` (control characters dropped); returns its id.
+
+### Ui.add_viewport(parent, image)
+
+Add a viewport showing registered image `image` (a render target you redraw, then `update_image`);
+pointer input over it passes through to the game. Returns its id.
+
+### Ui.remove(widget)
+
+Remove a widget and everything under it (not the root); its ids are never used again.
+
+### Ui.parent(widget)
+
+A widget's parent id (None for the root).
+
+### Ui.children(widget)
+
+A widget's children ids, in order (empty for widgets that hold none).
+
+### Ui.kind(widget)
+
+What a widget is: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``, ``"button"``,
+``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"`` or ``"viewport"``.
+
+### Ui.text(widget)
+
+The text of a label, button, checkbox or text input.
+
+### Ui.set_text(widget, text)
+
+Change the text of a label, button, checkbox or text input (a text input drops control characters, keeps
+its character limit and puts the caret at the end). No event is queued.
+
+### Ui.set_size(widget, width, height)
+
+Set a widget's width and height rules (`Size`, ``ui.FIT`` or a number for fixed); not the root's.
+
+### Ui.size(widget)
+
+A widget's ``(width, height)`` rules as `Size` values.
+
+### Ui.set_min_max(widget, min=(0, 0), max=(_INF, _INF))
+
+Set a widget's smallest and largest ``(width, height)`` in logical pixels (padding included; the minimum
+wins if they cross; ``float("inf")`` for no maximum).
+
+### Ui.set_padding(widget, padding)
+
+Set the space inside a widget (`Edges`, a number, ``(x, y)`` or four numbers); None uses the theme's.
+
+### Ui.set_margin(widget, margin)
+
+Set the space outside a widget, kept free by its container (not the root's).
+
+### Ui.set_gap(widget, gap)
+
+Set the space between the children of a row, column or grid.
+
+### Ui.set_align(widget, align)
+
+Set where a row's or column's children go across it (and inside their cells in a grid): ``"start"``,
+``"center"``, ``"end"`` or ``"stretch"`` (the default).
+
+### Ui.set_columns(widget, columns)
+
+Change a grid's column tracks.
+
+### Ui.set_anchor(widget, anchor, offset=(0, 0))
+
+Pin a child of an anchor box (the root is one) to `anchor` (``"top_left"``, ``"top"``, ``"top_right"``,
+``"left"``, ``"center"``, ``"right"``, ``"bottom_left"``, ``"bottom"``, ``"bottom_right"``), moved by
+`offset` logical pixels (right and down).
+
+### Ui.set_visible(widget, visible)
+
+Show or hide a widget and everything under it (hidden widgets take no space and get no input).
+
+### Ui.is_visible(widget)
+
+Whether a widget is set visible (False for a removed id).
+
+### Ui.set_enabled(widget, enabled)
+
+Enable or disable a widget and everything under it (disabled widgets look greyed and take no input).
+
+### Ui.is_enabled(widget)
+
+Whether a widget is set enabled (False for a removed id).
+
+### Ui.is_hovered(widget)
+
+Whether a widget is under the pointer.
+
+### Ui.is_pressed(widget)
+
+Whether a widget is held down (or a slider dragged).
+
+### Ui.layout()
+
+Run the layout now if anything changed (drawing and input do it themselves).
+
+### Ui.rect(widget)
+
+A widget's ``(x, y, width, height)`` in physical pixels as of the last layout, or None if it is not
+shown.
+
+### Ui.set_style(widget, style)
+
+Give one widget its own `WidgetStyle`, or go back to the theme's for its kind with None.
+
+### Ui.style(widget)
+
+A widget's `WidgetStyle`: its own, or the theme's for its kind (a copy; change it and `set_style`).
+
+### Ui.theme
+
+The `Theme` (a copy: change it and assign it back; every style and length is checked).
+
+### Ui.register_font(font)
+
+Register a copy of a `Font` for widget text; returns its id (the built-in font is `BUILTIN_FONT`).
+
+### Ui.set_font(widget, font)
+
+Draw a widget's text with registered font `font`.
+
+### Ui.register_image(surface)
+
+Register a copy of a `Surface`'s pixels as an image (for image widgets and viewports); returns its id.
+
+### Ui.update_image(image, surface)
+
+Replace registered image `image`'s pixels with a copy of `surface`'s (any size).
+
+### Ui.set_image(widget, image)
+
+Show registered image `image` in an image widget or viewport.
+
+### Ui.set_tint(widget, tint)
+
+Multiply an image widget's colours by `tint`.
+
+### Ui.set_gpu_image(image, gpu_image)
+
+Draw registered image `image` from a `gpu.Image` (the same size) on canvases of that image's context,
+instead of uploading the registered pixels. Needs a library built with the "gpu" feature.
+
+### Ui.checked(widget)
+
+Whether a checkbox is checked.
+
+### Ui.set_checked(widget, checked)
+
+Check or uncheck a checkbox (no event is queued).
+
+### Ui.value(widget)
+
+A slider's value.
+
+### Ui.set_value(widget, value)
+
+Set a slider's value (finite; limited to its range and moved onto its step). No event is queued.
+
+### Ui.slider_range(widget)
+
+A slider's ``(min, max)``.
+
+### Ui.set_slider_step(widget, step)
+
+Make a slider's values ``min + k * step`` (`step` above 0), or any value in range with None.
+
+### Ui.slider_step(widget)
+
+A slider's step, or None if it has none.
+
+### Ui.caret(widget)
+
+Where a text input's caret is, as a byte offset into its UTF-8 text (use ``len(text.encode()[:caret]
+.decode())`` for characters).
+
+### Ui.set_max_chars(widget, max_chars)
+
+Limit a text input to `max_chars` characters (longer text is cut at once), or lift the limit with None.
+
+### Ui.max_chars(widget)
+
+A text input's character limit, or None.
+
+### Ui.type_text(text)
+
+Type `text` into the focused text input (control characters dropped). Returns whether a text input has
+focus, so the game should not take the text.
+
+### Ui.viewport_point(widget, pos)
+
+Where physical pixel `pos` falls in a viewport's image, as ``(x, y)`` in image pixels, or None outside
+its visible content.
+
+### Ui.focus(widget)
+
+Focus a shown, enabled button, checkbox, slider, text input or viewport.
+
+### Ui.focused
+
+The focused widget's id, or None.
+
+### Ui.clear_focus()
+
+Take focus away from any widget.
+
+### Ui.key_nav
+
+Whether keyboard navigation (Tab, the arrows, Enter and Space) is on (the default). Off leaves those keys
+to the game; text editing and Escape still work.
+
+### Ui.key(key, down, mods=0)
+
+Key `key` (a ``K_*`` code) went down or up with modifiers `mods` (``KMOD_*`` bits, as in `Event.mods`).
+Returns whether the UI consumed it (the game should skip it).
+
+### Ui.handle_actions(actions, nav)
+
+Move focus and press widgets from `actions` (an `actions.Actions`, read as of its last update) through
+the actions named in `nav` (a `UiNav`). Returns whether any of them was pressed.
+
+### Ui.pointer_moved(pos)
+
+The pointer moved to physical pixel `pos`. Returns whether the UI consumed it.
+
+### Ui.pointer_button(button, down, pos)
+
+Mouse `button` (1 left, 2 middle, 3 right) went down or up at `pos`. Returns whether the UI consumed it.
+
+### Ui.pointer_left()
+
+The pointer left the window: nothing is hovered or held any more.
+
+### Ui.handle_event(event)
+
+Take a window `Event` into account (pointer motion, buttons, the wheel, leaving, focus, keys and typed
+text). Returns whether the UI consumed it, so the game should skip it. Needs a library built with the
+"window" feature.
+
+### Ui.poll()
+
+The next `UiEvent`, oldest first, or None (at most 4096 wait; older ones are dropped).
+
+### Ui.clicked(widget)
+
+Whether `widget` was clicked this frame (since the last draw).
+
+### Ui.draw(surface)
+
+Draw the UI onto `surface` (within its clip rectangle). Ends the frame.
+
+### Ui.draw_canvas(canvas)
+
+Draw the UI onto a `gpu.Canvas`: the same pixels as `draw`, within 2 per channel. Ends the frame.
+
+### Ui.draw_list()
+
+The commands that draw the UI, as a list of `DrawCmd`, in physical pixels (for your own renderer). Ends
+the frame.
+
+### ui.Size(kind='fit', value=0.0)
+
+A widget's length rule along one axis: `Size.fixed` (exact logical pixels, padding included), `Size.fit`
+(just big enough for its content, the default; also ``ui.FIT``) or `Size.fill` (a share of the space left, by
+weight). Wherever a size is taken, a plain number means `Size.fixed`.
+
+### Size.fixed(px)
+
+Exactly `px` logical pixels (0 to 1e6).
+
+### Size.fit()
+
+Just big enough for the content.
+
+### Size.fill(weight=1.0)
+
+A share of the space left, by `weight` (above 0).
+
+### ui.Edges(left=0.0, top=0.0, right=0.0, bottom=0.0)
+
+Space on each side in logical pixels. Wherever edges are taken, a number means all four sides, a pair
+``(x, y)`` means left and right, top and bottom, and four numbers are ``(left, top, right, bottom)``.
+
+### Edges.all(v)
+
+The same on every side.
+
+### Edges.xy(x, y)
+
+`x` left and right, `y` top and bottom.
+
+### ui.StateColors(background=(0, 0, 0, 0), border=(0, 0, 0, 0), text=(255, 255, 255, 255))
+
+The colours of a widget in one state (``(r, g, b, a)`` tuples; fully transparent parts are not drawn).
+
+### ui.WidgetStyle(normal=None, hovered=None, pressed=None, disabled=None, padding=None, text_px=16.0, border_width=0.0)
+
+How one kind of widget (or one widget) looks: colours for the `normal`, `hovered`, `pressed` and `disabled`
+states, the default `padding` (`Edges`), `text_px` (1 to 512) and `border_width` (0 to 64), in logical pixels.
+Get one with `Ui.style` or from a `Theme`, change it, and set it with `Ui.set_style`.
+
+### ui.Theme()
+
+One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and anchor boxes; `label`, `button`,
+`image`, `checkbox`, `slider`, `text_input`, `viewport`), the `focus` outline colour (transparent for none) and
+the `Fit` widths of sliders and text inputs (`slider_length`, `text_input_length`, logical pixels without
+padding). `Theme()` is the default dark theme.
+
+### ui.UiNav(up, down, left, right, accept, back)
+
+The actions (names or ids in an `actions.Actions`) that move focus and press widgets, for
+`Ui.handle_actions`: `up`, `down`, `left`, `right`, `accept` (as Enter) and `back` (as Escape).
+
+### ui.UiEvent(widget, kind)
+
+Something that happened to a widget, from `Ui.poll`: `widget` (an id) and `kind` (``"clicked"``,
+``"changed"``, ``"submitted"`` or ``"back"``).
+
+### ui.DrawCmd(kind)
+
+One drawing step from `Ui.draw_list`, in physical pixels. `kind` says which attributes are used (the rest
+are None): ``"rect"`` (`rect`, `color`), ``"rect_outline"`` (`rect`, `thickness`, `color`, drawn inward),
+``"text"`` (`pos` of the top-left corner, `text`, `px`, `color`, `font`), ``"image"`` (`rect`, `image`, `src`,
+`tint`), ``"push_clip"`` (`rect`) and ``"pop_clip"``.
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.
