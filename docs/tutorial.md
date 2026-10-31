@@ -1941,6 +1941,61 @@ fountain.burst(5)
 assert fountain.particles() == first      # ...the same five again
 ```
 
+### Presets: effects in files
+
+Tuning an effect is easier in a text file than in code. A config saves to a **particle preset**, one setting per line,
+named as the `EmitterConfig` properties are, and loads back exactly:
+
+```text
+brightkiln particles 1
+# Dust kicked up on landing.
+shape rect 24 2          # point, rect W H, circle R, ring R, line LEN
+rate 0
+burst 12
+duration 0.02
+life 0.3 0.6             # MIN MAX, or one number for both
+speed 20 60
+direction 270
+spread 120
+gravity 0 120            # X Y
+colors c8b496c8 a0826400 # 1 to 4 colour stops, RRGGBBAA
+```
+
+The first line says what the file is. Settings come in any order, and any you leave out keep their defaults; `#`
+starts a comment. `EmitterConfig.load(path)` and `EmitterConfig.from_text(text)` read one; `save(path)` and
+`to_text()` write every setting, with numbers that read back to the very same value. A mistake raises
+`particles.PresetParseError`, whose `line` says where, and nothing is half-loaded.
+
+```python
+from brightkiln import particles
+
+dust = particles.EmitterConfig.from_text("""brightkiln particles 1
+shape rect 24 2
+rate 0
+burst 12
+duration 0.02
+life 0.3 0.6
+speed 20 60
+spread 120
+gravity 0 120
+colors c8b496c8 a0826400
+""")
+assert dust.burst == 12 and dust.colors[1] == (160, 130, 100, 0)
+
+heavy = dust.copy()                       # a variant: tweak a preset in code
+heavy.burst = 30
+assert particles.EmitterConfig.from_text(heavy.to_text()) == heavy
+
+try:
+    particles.EmitterConfig.from_text("brightkiln particles 1\nburst 12\nspread 400\n")
+except particles.PresetParseError as e:
+    print(f"line {e.line}: {e}")          # line 3: ... spread must be 0 to 360, not 400
+```
+
+The demo keeps all its effects this way, in `python/presets/`, and P reads the files again, so you can tune an effect
+while it runs. Rust has the same calls (`EmitterConfig::load`, `from_text`, `save`, `to_text`) and C has
+`bk_emitter_config_load`, `_from_text`, `_save` and `_to_text`; the files are the same in all three.
+
 ### Pitfalls
 
 - A `spawn`ed effect is removed only when it has stopped and its particles have died. With `duration` 0 it never stops
@@ -1958,8 +2013,8 @@ assert fountain.particles() == first      # ...the same five again
 
 `python3 python/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry whose
 flame you can switch between local and world space, explosions on demand (sparks that glow and smoke that drifts up),
-and snow drifting over a parallax backdrop, all through a following, zooming camera, with live particle counts. Press
-T to replay everything since the last reset from the same seed and see the same frame come out. The tilemap demo
+and snow drifting over a parallax backdrop, all through a following, zooming camera, with live particle counts. Every
+effect is a preset file in `python/presets/`; edit one and press P to see it. Press T to replay everything since the last reset from the same seed and see the same frame come out. The tilemap demo
 uses particles too: dust when you land, debris from crumbling blocks and sparkles from coins.
 
 ## 16. When something goes wrong

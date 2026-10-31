@@ -1,0 +1,14 @@
+brightkiln particles 1
+# The fountain: droplets thrown up in a narrow cone that fall back down. The demo draws them with a four-frame
+# sprite (a drop that flattens into a splash), so size is the sprite's width and the colours tint it.
+rate 90
+max_particles 400
+life 1 1.25
+speed 220 280
+direction 270            # up
+spread 18
+gravity 0 520
+size_start 6 8
+size_end 10 14
+rotation -20 20
+colors ffffffe6 aadcffdc 5096ff00   # white, pale blue, clear blue

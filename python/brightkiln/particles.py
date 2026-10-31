@@ -16,11 +16,25 @@ each particle draws its own values between the config's ``(min, max)`` pairs fro
 the same seed and the same steps give the same particles, bit for bit, in Rust, C and Python. Particles are drawn
 oldest first, so newer ones land on top.
 
+Configs save to and load from particle preset text (`EmitterConfig.to_text`, `EmitterConfig.from_text`,
+`EmitterConfig.save`, `EmitterConfig.load`): a ``brightkiln particles 1`` line, then one setting per line, named as
+the `EmitterConfig` properties are, in any order (settings left out keep their defaults); ``#`` starts a comment::
+
+    brightkiln particles 1
+    shape circle 6          # point, rect W H, circle R, ring R, line LEN
+    rate 30
+    life 1 2                # MIN MAX, or one number for both
+    gravity 0 -20           # X Y
+    colors 5a5a5ac8 3c3c3c00  # 1 to 4 stops, RRGGBBAA
+    space world             # or local
+
+Bad text raises `PresetParseError` (a ``ValueError``) with the line number.
+
 Bad input (a NaN, a ``(min, max)`` pair with min above max, a spread over 360, an unknown shape) raises
 ``ValueError``; a wrong type raises ``TypeError``.
 """
 import ctypes
-from ctypes import POINTER, Structure, c_float, c_int32, c_size_t, c_uint32, c_uint64, c_void_p
+from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_uint64, c_void_p
 
 from . import BrightkilnError, Surface, SpriteSheet, _CSpriteSheet, _L, _blend, _last_error, _rgba
 from .camera import Camera
@@ -31,7 +45,7 @@ MAX_COLOR_STOPS = 4
 MAX_VALUE = 1_000_000.0
 MAX_LIFE = 3600.0
 
-_INVALID = -4
+_INVALID, _IO = -4, -9
 _ERR_NAMES = {-1: "null handle", -2: "internal panic", -4: "invalid argument", -7: "not a live handle"}
 _P = c_void_p
 _LIST = [c_size_t, POINTER(c_size_t)]
@@ -87,6 +101,10 @@ _sig = {
     "bk_emitter_config_init": [POINTER(_CConfig)],
     "bk_emitter_config_validate": [POINTER(_CConfig)],
     "bk_emitter_config_color_at": [POINTER(_CConfig), c_float, POINTER(c_uint32)],
+    "bk_emitter_config_to_text": [POINTER(_CConfig), c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_emitter_config_from_text": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_CConfig)],
+    "bk_emitter_config_load": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_CConfig)],
+    "bk_emitter_config_save": [POINTER(_CConfig), c_char_p, c_size_t],
     "bk_particle_progress": [POINTER(_CParticle), POINTER(c_float)],
     "bk_particle_style_init": [POINTER(_CStyle)],
     "bk_emitter_new": [POINTER(_CConfig), c_uint32, POINTER(_P)],
@@ -142,11 +160,21 @@ for _n in ("bk_emitter_live_handles", "bk_particleset_live_handles"):
 _emitter_free, _set_free = _L.bk_emitter_free, _L.bk_particleset_free
 
 
+class PresetParseError(ValueError):
+    """Particle preset text that could not be read; `line` is its line number (from 1)."""
+
+    def __init__(self, message, line):
+        super().__init__(message)
+        self.line = line
+
+
 def _check(code):
-    """A negative code becomes an exception with the library's message (ValueError for an invalid argument); 0 and
-    1 (no / yes) pass."""
+    """A negative code becomes an exception with the library's message (ValueError for an invalid argument, OSError
+    for a file that cannot be read or written); 0 and 1 (no / yes) pass."""
     if code == _INVALID:
         raise ValueError(_last_error())
+    if code == _IO:
+        raise OSError(_last_error())
     if code < 0:
         raise BrightkilnError(f"brightkiln: {_ERR_NAMES.get(code, 'error')} (code {code}): {_last_error()}")
     return code
@@ -401,12 +429,62 @@ class EmitterConfig:
         """A separate config with the same settings."""
         return EmitterConfig._from_c(_CConfig.from_buffer_copy(self._c))
 
+    @classmethod
+    def from_text(cls, text):
+        """A config read from particle preset text (see the module notes). `PresetParseError` if the text is
+        wrong."""
+        if not isinstance(text, str):
+            raise TypeError("text must be a str")
+        b = text.encode("utf-8")
+        return cls._read(_L.bk_emitter_config_from_text, b, len(b))
+
+    @classmethod
+    def load(cls, path):
+        """A config read from the particle preset file at `path`. ``OSError`` if it cannot be read,
+        `PresetParseError` if the text is wrong."""
+        b = _path_arg(path)
+        return cls._read(_L.bk_emitter_config_load, b, len(b))
+
+    @classmethod
+    def _read(cls, fn, *args):
+        c, at = _CConfig(), c_uint32()
+        code = fn(*args, ctypes.byref(at), ctypes.byref(c))
+        if code == _INVALID and at.value:
+            raise PresetParseError(_last_error(), at.value)
+        _check(code)
+        return cls._from_c(c)
+
+    def to_text(self):
+        """The config as particle preset text (see the module notes): every setting, one per line, with numbers
+        that read back exactly. ``ValueError`` if the config is not valid."""
+        n = c_size_t()
+        _check(_L.bk_emitter_config_to_text(ctypes.byref(self._c), None, 0, ctypes.byref(n)))
+        buf = ctypes.create_string_buffer(n.value)
+        _check(_L.bk_emitter_config_to_text(ctypes.byref(self._c), buf, n.value, ctypes.byref(n)))
+        return buf.raw[: n.value].decode("utf-8")
+
+    def save(self, path):
+        """Write the config as particle preset text to the file at `path`. ``ValueError`` if the config is not valid,
+        ``OSError`` if the file cannot be written."""
+        b = _path_arg(path)
+        _check(_L.bk_emitter_config_save(ctypes.byref(self._c), b, len(b)))
+
     def __eq__(self, other):
         return isinstance(other, EmitterConfig) and bytes(self._c) == bytes(other._c)
 
     def __repr__(self):
         return (f"EmitterConfig(shape={self.shape}, rate={self.rate}, burst={self.burst}, life={self.life}, "
                 f"speed={self.speed}, colors={self.colors})")
+
+
+def _path_arg(path):
+    if hasattr(path, "__fspath__"):
+        path = path.__fspath__()
+    if isinstance(path, bytes):
+        return path
+    if not isinstance(path, str):
+        raise TypeError("path must be a str, bytes or path-like object")
+    return path.encode("utf-8")
 
 
 def _config_arg(config):

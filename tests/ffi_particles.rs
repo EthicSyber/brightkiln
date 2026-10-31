@@ -189,6 +189,34 @@ proptest! {
     }
 
     #[test]
+    fn c_presets_match_the_rust_text(cfg in config(), nudge in 0u8..4) {
+        let mut cfg = cfg;
+        if nudge == 1 {
+            cfg.spread = 361.0;
+        }
+        let c = to_c(&cfg);
+        unsafe {
+            let mut len = 0usize;
+            let r = bk_emitter_config_to_text(&c, null_mut(), 0, &mut len);
+            if nudge == 1 {
+                prop_assert_eq!(r, BK_ERR_INVALID);
+                return Ok(());
+            }
+            prop_assert_eq!(r, BK_OK);
+            let want = cfg.to_text();
+            prop_assert_eq!(len, want.len());
+            let mut buf = vec![0u8; len];
+            prop_assert_eq!(bk_emitter_config_to_text(&c, buf.as_mut_ptr(), len, &mut len), BK_OK);
+            prop_assert_eq!(std::str::from_utf8(&buf).unwrap(), want.as_str());
+            let mut back = std::mem::zeroed::<BkEmitterConfig>();
+            let mut line = 0u32;
+            prop_assert_eq!(bk_emitter_config_from_text(buf.as_ptr().cast(), len, &mut line, &mut back), BK_OK);
+            prop_assert_eq!(back, to_c(&EmitterConfig::from_text(&want).unwrap()));
+            prop_assert_eq!(line, 0);
+        }
+    }
+
+    #[test]
     fn c_emitters_and_sets_replay_the_rust_ones(
         cfg in config(), seed in any::<u32>(), ops in proptest::collection::vec(op(), 1..30),
     ) {
@@ -523,4 +551,61 @@ fn misuse_is_refused_not_crashed() {
         bk_surface_free(dst);
         bk_surface_free(img);
     }
+}
+
+#[test]
+fn c_preset_errors_files_and_misuse() {
+    let dir = std::env::temp_dir().join(format!("bk_ffi_presets_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("smoke.txt");
+    let p = path.to_str().unwrap();
+    unsafe {
+        let mut c = std::mem::zeroed::<BkEmitterConfig>();
+        assert_eq!(bk_emitter_config_init(&mut c), BK_OK);
+        c.rate = 0.25;
+        c.colors = [0x11223344; 4]; // unused stops copy the last used one when read back
+        assert_eq!(bk_emitter_config_save(&c, p.as_ptr().cast(), p.len()), BK_OK);
+        let mut back = std::mem::zeroed::<BkEmitterConfig>();
+        let mut line = 0u32;
+        assert_eq!(bk_emitter_config_load(p.as_ptr().cast(), p.len(), &mut line, &mut back), BK_OK);
+        assert_eq!(back, c);
+
+        // A wrong line: BK_ERR_INVALID, the line number, and the config left alone.
+        let bad = "brightkiln particles 1\n# note\ncolors 12\n";
+        let before = back;
+        assert_eq!(bk_emitter_config_from_text(bad.as_ptr().cast(), bad.len(), &mut line, &mut back), BK_ERR_INVALID);
+        assert_eq!(line, 3);
+        assert_eq!(back, before);
+        assert_eq!(bk_emitter_config_from_text(bad.as_ptr().cast(), bad.len(), null_mut(), &mut back), BK_ERR_INVALID);
+        std::fs::write(&path, bad).unwrap();
+        assert_eq!(bk_emitter_config_load(p.as_ptr().cast(), p.len(), &mut line, &mut back), BK_ERR_INVALID);
+
+        // Files that cannot be read or written, invalid configs, nulls and bad UTF-8.
+        let missing = dir.join("missing.txt");
+        let m = missing.to_str().unwrap();
+        line = 0;
+        assert_eq!(bk_emitter_config_load(m.as_ptr().cast(), m.len(), &mut line, &mut back), BK_ERR_IO);
+        assert_eq!(line, 0);
+        let nowhere = dir.join("no/dir.txt");
+        let n = nowhere.to_str().unwrap();
+        assert_eq!(bk_emitter_config_save(&c, n.as_ptr().cast(), n.len()), BK_ERR_IO);
+        let mut wrong = c;
+        wrong.color_count = 0;
+        assert_eq!(bk_emitter_config_save(&wrong, p.as_ptr().cast(), p.len()), BK_ERR_INVALID);
+        let mut len = 0usize;
+        assert_eq!(bk_emitter_config_to_text(&wrong, null_mut(), 0, &mut len), BK_ERR_INVALID);
+        assert_eq!(bk_emitter_config_to_text(null(), null_mut(), 0, &mut len), BK_ERR_NULL);
+        assert_eq!(bk_emitter_config_to_text(&c, null_mut(), 4, &mut len), BK_ERR_NULL);
+        assert_eq!(bk_emitter_config_to_text(&c, null_mut(), 0, null_mut()), BK_ERR_NULL);
+        let mut small = [0u8; 8];
+        assert_eq!(bk_emitter_config_to_text(&c, small.as_mut_ptr(), 8, &mut len), BK_OK);
+        assert_eq!(&small, b"brightki");
+        assert!(len > 8);
+        assert_eq!(bk_emitter_config_from_text(null(), 3, &mut line, &mut back), BK_ERR_NULL);
+        assert_eq!(bk_emitter_config_from_text(bad.as_ptr().cast(), bad.len(), &mut line, null_mut()), BK_ERR_NULL);
+        let not_utf8 = [0xffu8, 0xfe];
+        assert_eq!(bk_emitter_config_from_text(not_utf8.as_ptr().cast(), 2, &mut line, &mut back), BK_ERR_INVALID);
+        assert_eq!(bk_emitter_config_save(null(), p.as_ptr().cast(), p.len()), BK_ERR_NULL);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

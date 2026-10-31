@@ -7,21 +7,24 @@
 Carry the torch with the arrows, WASD, the left stick or the d-pad. Space (or the bottom face button) sets off an
 explosion at the torch and a left click sets one off under the mouse. L switches the torch's flame between local space
 (the flame moves with the torch) and world space (it leaves a trail), F turns the fountain on and off and N the snow.
-Zoom with = and - (or the shoulder buttons). T replays everything since the last reset from the same seed and checks
+Zoom with = and - (or the shoulder buttons). P reads the preset files again and starts over with them (edit one
+while the demo runs to tune an effect; a broken file is reported with its line and the old presets stay). T replays everything since the last reset from the same seed and checks
 that the last frame comes out the same; R resets; Esc quits. `--frames N` quits after N frames; `--log-stalls` prints
 any long pause between frames.
 
-How it is built: every effect is a `brightkiln.particles.EmitterConfig`.
+How it is built: every effect is a `brightkiln.particles.EmitterConfig`, read from a particle preset file in
+python/presets/ (fountain.txt, flame.txt, sparks.txt, smoke.txt, snow.txt) with `EmitterConfig.load`.
 
 - The fountain is an `Emitter` of its own, drawn with a `particles.Style` that has an image and a `SpriteSheet`: each
   droplet plays four frames (a drop that flattens into a splash) once over its life, scaled by its size, turned by its
   angle and tinted by its colour, which fades from white to clear blue.
 - The torch's flame is an emitter added to a `ParticleSet` (`add`); `get` gives back a view of it inside the set, which
-  the demo moves with the torch every tick and whose `config` it changes to switch spaces. The flame and the
+  the demo moves with the torch every tick and whose `config` it changes to switch spaces (the preset's `space` is
+  only the starting one). The flame and the
   explosions' sparks are drawn with `blend="add"`, so they glow where they overlap.
 - An explosion is two one-shot effects made with `ParticleSet.spawn`: sparks (additive discs) and smoke (see-through
-  squares that grow and drift up). They remove themselves once their particles have died. Each explosion's colours
-  come from a seeded `particles.Rng`.
+  squares that grow and drift up). They remove themselves once their particles have died. Each explosion's spark
+  colours replace the preset's, picked with a seeded `particles.Rng`.
 - The snow is a world-space emitter with a wide `("rect", w, h)` spawn shape, kept just above the camera's view, so the
   flakes stay where they are in the world as the view scrolls. Behind it, a row of hills is a tile layer drawn through
   `Camera.parallax`.
@@ -68,6 +71,7 @@ button snow = key n, pad east
 button zoom_in = key equals, key kp_plus, pad right_shoulder
 button zoom_out = key minus, key kp_minus, pad left_shoulder
 button replay = key t
+button presets = key p
 button reset = key r, pad start
 button quit = key escape
 """
@@ -81,40 +85,23 @@ PALETTES = [
 ]
 
 
-def fountain_config():
-    return px.EmitterConfig(
-        rate=90, direction=270, spread=18, speed=(220, 280), gravity=(0, 520), life=(1.0, 1.25),
-        size_start=(6, 8), size_end=(10, 14), rotation=(-20, 20), max_particles=400,
-        colors=[(255, 255, 255, 230), (170, 220, 255, 220), (80, 150, 255, 0)])
+PRESETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
+PRESET_NAMES = ("fountain", "flame", "sparks", "smoke", "snow")
 
 
-def fire_config(space):
-    return px.EmitterConfig(
-        shape=("circle", 4), rate=120, direction=270, spread=24, speed=(30, 70), gravity=(0, -60), drag=1.5,
-        life=(0.35, 0.7), size_start=(7, 10), size_end=(1, 2), max_particles=200, space=space,
-        colors=[(255, 230, 140, 220), (255, 120, 30, 160), (160, 20, 0, 0)])
-
-
-def sparks_config(colors):
-    return px.EmitterConfig(
-        rate=0, burst=70, duration=0.05, spread=360, speed=(60, 280), gravity=(0, 300), drag=2.0,
-        life=(0.4, 0.9), size_start=(3, 5), size_end=(1, 1), colors=colors)
-
-
-def smoke_config():
-    """A few big, soft puffs. Few, because every see-through layer can round differently on the GPU (by up to 1 per
-    channel), so a pile of them adds up."""
-    return px.EmitterConfig(
-        shape=("circle", 14), rate=0, burst=8, duration=0.05, spread=360, speed=(30, 70), gravity=(0, -30),
-        drag=1.2, life=(0.8, 1.4), size_start=(8, 12), size_end=(16, 22),
-        colors=[(120, 110, 110, 150), (70, 70, 80, 0)])
-
-
-def snow_config(width):
-    return px.EmitterConfig(
-        shape=("rect", width, 10), rate=70, direction=90, spread=30, speed=(30, 55), gravity=(6, 4),
-        life=(13, 15), size_start=(2, 4), size_end=(2, 4), max_particles=1500,
-        colors=[(255, 255, 255, 230), (220, 230, 255, 160)])
+def load_presets(folder=PRESETS):
+    """Every effect's `EmitterConfig`, read from its particle preset file (``<name>.txt``) in `folder`. Raises
+    ``OSError`` or `particles.PresetParseError` (with the line) naming the file."""
+    out = {}
+    for name in PRESET_NAMES:
+        path = os.path.join(folder, name + ".txt")
+        try:
+            out[name] = px.EmitterConfig.load(path)
+        except px.PresetParseError as e:
+            raise px.PresetParseError(f"{name}.txt: {e}", e.line) from None
+        except OSError as e:
+            raise OSError(f"{name}.txt: {e}") from None
+    return out
 
 
 def make_drops():
@@ -162,7 +149,8 @@ class Game:
     """Everything but the window: the effects, the camera and the torch. Tests drive it with made-up events and
     `step`."""
 
-    def __init__(self):
+    def __init__(self, presets=PRESETS):
+        self.preset_dir, self.presets = presets, load_presets(presets)
         self.ctl = actions.Actions(DEFAULTS)
         self.cam = cm.Camera(VIEWPORT)
         self.pcam = cm.Camera(VIEWPORT)  # the parallax camera for the hills, filled in again every frame
@@ -198,14 +186,16 @@ class Game:
         cam.follow_speed = 5.0
         cam.zoom = 1.0
         cam.center = (W / 2, WORLD_H / 2)
-        self.fountain = px.Emitter(fountain_config(), seed=SEED + 1)
+        self.fountain = px.Emitter(self.presets["fountain"], seed=SEED + 1)
         self.fountain.position = FOUNTAIN_AT
         self.fountain.start()
-        self.snow = px.Emitter(snow_config(W * 1.6), seed=SEED + 2)
+        self.snow = px.Emitter(self.presets["snow"], seed=SEED + 2)
         self.snow.start()
         self.glow = px.ParticleSet(seed=SEED + 3)  # the flame and the sparks: drawn additive
         self.smoke = px.ParticleSet(seed=SEED + 4)  # the explosions' smoke: drawn see-through
-        flame = px.Emitter(fire_config(self.space), seed=SEED + 5)
+        fire = self.presets["flame"].copy()
+        fire.space = self.space
+        flame = px.Emitter(fire, seed=SEED + 5)
         flame.position = self.flame_spot()
         flame.start()
         self.fire_id = self.glow.add(flame)  # the set keeps its own copy...
@@ -255,6 +245,8 @@ class Game:
             self.running = False
         if c.pressed("reset"):
             self.reset()
+        if c.pressed("presets"):
+            self.reload_presets()
         if c.pressed("replay"):
             self.start_replay()
         edges = frozenset(n for n in EDGES if c.pressed(n))
@@ -270,6 +262,18 @@ class Game:
             edges, clicks = frozenset(), ()  # an edge or a click counts once, in the first tick
             if self.playback is not None and len(self.inputs) == len(self.playback):
                 self.finish_replay()
+
+    def reload_presets(self):
+        """Read the preset files again and start over with them; a broken file is reported and the old presets
+        stay."""
+        try:
+            self.presets = load_presets(self.preset_dir)
+        except (OSError, ValueError) as e:
+            self.say(f"presets not reloaded: {e}")
+            return False
+        self.reset()
+        self.say(f"presets reloaded from {os.path.basename(self.preset_dir)}/")
+        return True
 
     def start_replay(self):
         if self.playback is not None or not self.inputs:
@@ -333,8 +337,10 @@ class Game:
     def explode(self, pos):
         """Two one-shot effects; the palette comes from the seeded Rng, so a replay picks the same ones."""
         colors = PALETTES[self.rng.below(len(PALETTES))]
-        self.smoke.spawn(smoke_config(), pos)
-        self.glow.spawn(sparks_config(colors), pos)
+        sparks = self.presets["sparks"].copy()
+        sparks.colors = colors
+        self.smoke.spawn(self.presets["smoke"], pos)
+        self.glow.spawn(sparks, pos)
         self.explosions += 1
 
     def counts(self):
@@ -381,7 +387,7 @@ class Game:
 
     def draw_hud(self, target, font):
         font.draw(target, "move: arrows/WASD   explode: Space/click   flame space: L   fountain: F   snow: N   "
-                          "zoom: = -   replay: T   reset: R", (12, 6), 13, GOLD)
+                          "zoom: = -   replay: T   reset: R   presets: P", (12, 6), 13, GOLD)
         n = self.counts()
         status = "  ".join(f"{k} {v}" for k, v in n.items())
         status += f"  total {sum(v for k, v in n.items() if k != 'one-shots')}  flame {self.space}  zoom {self.cam.zoom:.2f}"

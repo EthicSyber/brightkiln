@@ -81,7 +81,7 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert "level: 60x22 cells of 32" in r.stdout and "ticks: " in r.stdout, r.stdout
         assert "solid rectangles from the level's tiles" in r.stdout, r.stdout
     if script == "particles_demo.py":
-        assert ("actions: move_x, move_y, explode, local, fountain, snow, zoom_in, zoom_out, replay, reset, quit"
+        assert ("actions: move_x, move_y, explode, local, fountain, snow, zoom_in, zoom_out, replay, presets, reset, quit"
                 in r.stdout), r.stdout
         assert "particles: seed 2027" in r.stdout and "explosions: 0, particles: " in r.stdout, r.stdout
 
@@ -1080,6 +1080,44 @@ def test_particles_demo_replay_gives_the_same_frame():
     finally:
         game.close()
         other.close()
+
+
+def test_particles_demo_effects_come_from_preset_files_and_reload(tmp_path):
+    import shutil
+    from brightkiln import particles as px
+
+    demo, game = _particles_game()
+    try:
+        for name in demo.PRESET_NAMES:  # every effect is its file, read back exactly
+            cfg = px.EmitterConfig.load(os.path.join(demo.PRESETS, name + ".txt"))
+            assert px.EmitterConfig.from_text(cfg.to_text()) == cfg
+        assert game.fountain.config == game.presets["fountain"]
+        assert game.snow.config == game.presets["snow"]
+        _run(game, 1, [bk.K_SPACE])
+        assert game.explosions == 1
+    finally:
+        game.close()
+    folder = tmp_path / "presets"
+    shutil.copytree(demo.PRESETS, folder)
+    game = demo.Game(str(folder))
+    try:
+        (folder / "fountain.txt").write_text("brightkiln particles 1\nrate 5\nspread 90\n")
+        _run(game, 10)
+        _run(game, 1, [bk.K_p])  # reload: starts over with the new fountain
+        assert game.fountain.config.rate == 5 and game.fountain.config.spread == 90
+        assert game.ticks <= 1 and "presets reloaded from presets/" in game.log
+        (folder / "snow.txt").write_text("brightkiln particles 1\nrate 70\nlife 3 2\n")
+        _run(game, 5)
+        _run(game, 1, [bk.K_p])  # a broken file: reported with its line, nothing changes
+        assert game.ticks > 5 and game.fountain.config.rate == 5
+        assert "snow.txt" in game.log[-1] and "line 3" in game.log[-1] and "min above max" in game.log[-1]
+        os.remove(folder / "smoke.txt")
+        _run(game, 1, [bk.K_p])
+        assert "presets not reloaded: smoke.txt" in game.log[-1]
+        with pytest.raises(OSError, match="smoke.txt"):
+            demo.Game(str(folder))
+    finally:
+        game.close()
 
 
 def test_particles_demo_draws_the_same_on_the_gpu():

@@ -55,6 +55,21 @@
   from crumbling blocks and coin sparkles, seeded from the demo's seed. Tested: both demos in both loops and both
   windows, software against GPU within 2 per channel, replays and same-inputs determinism, local/world space, one-shot
   clean-up, the effects in the tilemap demo.
+- **Particles**, piece 5a: presets as text, from Rust, C and Python. An `EmitterConfig` saves to and loads from a
+  small text format of brightkiln's own: a `brightkiln particles 1` line, then one setting per line named as the config
+  fields are (`shape ring 12`, `life 1 2` or one number for both ends, `gravity 0 -20`, `colors ffd040ff ff400000`,
+  `space local`...), in any order, each at most once, settings left out keeping their defaults, `#` comments. Every
+  value is checked against the config's limits with an error naming the line (from 1) and the problem; saved text
+  writes every setting with numbers that read back bit for bit (`-0` included). Rust: `EmitterConfig::to_text`,
+  `from_text`, `save`, `load` and `PresetError` (`Parse { line, message }` or `Io`). C: `bk_emitter_config_to_text`,
+  `_from_text`, `_load`, `_save` (`BK_ERR_INVALID` with the line, `BK_ERR_IO`; the config is unchanged on error).
+  Python: `EmitterConfig.to_text`, `from_text`, `save`, `load` and `particles.PresetParseError` (a `ValueError` with
+  `line`). `particles_demo.py` now reads every effect from preset files in `python/presets/`, and P reloads them (a
+  broken file is reported with its line and the old presets stay). Tested: exact text, every error and its line,
+  files, property tests (random valid configs over their whole ranges round-trip bit for bit; reordered settings with
+  comments read the same; random and nearly-right text never panics and whatever loads is valid and stable; a mangled
+  line is reported where it is), C against Rust, the C smoke test, Python round trips with Hypothesis, the demo's
+  reload.
 
 ## 0.26.0
 

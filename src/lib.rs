@@ -48,6 +48,7 @@ pub use ffi_particles::*;
 mod ffi_timers;
 pub mod gamepad;
 mod particle_draw;
+mod particle_text;
 pub mod particles;
 pub mod present;
 pub mod rng;
@@ -76,7 +77,7 @@ pub use camera::{Camera2D, CameraError};
 pub use keys::{KeyInfo, KEYS};
 pub use particles::{
     Emitter, EmitterConfig, Particle, ParticleError, ParticleSet, ParticleShape, ParticleSprite, ParticleStyle,
-    SpawnShape,
+    PresetError, SpawnShape,
 };
 pub use sprite::{BlendMode, BlitOptions, BK_MAX_COORD, BK_MAX_SCALE, BK_MIN_SCALE};
 pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};

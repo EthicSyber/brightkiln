@@ -19,15 +19,17 @@
 use crate::camera::Camera2D;
 use crate::collide::Vec2;
 use crate::ffi_camera::BkCamera;
-use crate::ffi_collide::{c, fail, invalid, list, lock, out, run, yes, BkVec2};
+use crate::ffi_collide::{c, fail, invalid, list, lock, out, put, run, yes, BkVec2};
 use crate::ffi_sprite::blend_mode;
+use crate::ffi_tiles::text;
 use crate::particles::{
-    Emitter, EmitterConfig, Particle, ParticleError, ParticleSet, ParticleShape, ParticleSprite, ParticleStyle, Space,
-    SpawnShape, BK_MAX_COLOR_STOPS,
+    Emitter, EmitterConfig, Particle, ParticleError, ParticleSet, ParticleShape, ParticleSprite, ParticleStyle,
+    PresetError, Space, SpawnShape, BK_MAX_COLOR_STOPS,
 };
 use crate::rng::Rng;
-use crate::{next_handle, Color, SpriteSheet, Surface, BK_ERR_HANDLE, BK_ERR_NULL, BK_OK};
+use crate::{copy_out, next_handle, Color, SpriteSheet, Surface, BK_ERR_HANDLE, BK_ERR_IO, BK_ERR_NULL, BK_OK};
 use std::collections::HashMap;
+use std::ffi::c_char;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// `BkEmitterConfig.shape`: particles appear at the emitter's position.
@@ -473,6 +475,90 @@ pub unsafe extern "C" fn bk_emitter_config_color_at(config: *const BkEmitterConf
     run(|| {
         let cfg = config_arg(config)?;
         *out(color, "the colour")? = cfg.color_at(t).to_u32();
+        Ok(BK_OK)
+    })
+}
+
+// ------------------------------------------------------------------ presets
+
+/// The code for a preset error, with its message set; a parse error's line goes to `*line` (may be null).
+fn preset_error(e: PresetError, line: *mut u32) -> i32 {
+    match &e {
+        PresetError::Parse { line: n, .. } => put(line, u32::try_from(*n).unwrap_or(u32::MAX)),
+        PresetError::Io(_) => return fail(BK_ERR_IO, e.to_string()),
+    }
+    invalid(e.to_string())
+}
+
+/// The config as particle preset text (UTF-8, not zero-terminated; the format is in the C API guide): writes at most
+/// `cap` bytes to `buf` (may be null when `cap` is 0) and the full length to `*len`. Call with a null buffer first
+/// to learn the length. `BK_ERR_INVALID` if the config is not valid.
+#[no_mangle]
+pub unsafe extern "C" fn bk_emitter_config_to_text(
+    config: *const BkEmitterConfig,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    run(|| {
+        let cfg = config_arg(config)?;
+        let n = out(len, "the length")?;
+        if buf.is_null() && cap > 0 {
+            return Err(fail(BK_ERR_NULL, "the buffer is null"));
+        }
+        // SAFETY: the caller promises `cap` writable bytes at a non-null `buf`.
+        *n = unsafe { copy_out(&cfg.to_text(), buf, cap) };
+        Ok(BK_OK)
+    })
+}
+
+/// Reads a config from particle preset text (`len` bytes of UTF-8) into `*config`. `BK_ERR_INVALID` if the text is
+/// wrong, with the line (from 1) written to `*line` (may be null) and the problem in the message; `*config` is then
+/// unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn bk_emitter_config_from_text(
+    text: *const c_char,
+    len: usize,
+    line: *mut u32,
+    config: *mut BkEmitterConfig,
+) -> i32 {
+    run(|| {
+        let o = out(config, "the config")?;
+        let t = self::text(text, len, "preset text")?;
+        *o = c_config(&EmitterConfig::from_text(t).map_err(|e| preset_error(e, line))?);
+        Ok(BK_OK)
+    })
+}
+
+/// Reads a config from the particle preset file at `path` (`len` bytes of UTF-8) into `*config`. `BK_ERR_IO` if it
+/// cannot be read, or `BK_ERR_INVALID` as for `bk_emitter_config_from_text`; `*config` is then unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn bk_emitter_config_load(
+    path: *const c_char,
+    len: usize,
+    line: *mut u32,
+    config: *mut BkEmitterConfig,
+) -> i32 {
+    run(|| {
+        let o = out(config, "the config")?;
+        let p = text(path, len, "path")?;
+        *o = c_config(&EmitterConfig::load(p).map_err(|e| preset_error(e, line))?);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes the config as particle preset text to the file at `path` (`len` bytes of UTF-8). `BK_ERR_INVALID` if the
+/// config is not valid, `BK_ERR_IO` if the file cannot be written.
+#[no_mangle]
+pub unsafe extern "C" fn bk_emitter_config_save(
+    config: *const BkEmitterConfig,
+    path: *const c_char,
+    len: usize,
+) -> i32 {
+    run(|| {
+        let cfg = config_arg(config)?;
+        let p = text(path, len, "path")?;
+        cfg.save(p).map_err(|e| preset_error(e, std::ptr::null_mut()))?;
         Ok(BK_OK)
     })
 }

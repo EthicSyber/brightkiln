@@ -2,7 +2,7 @@
  * duration, position and angle, local space, replay from a saved generator state, reading particles out, dropping),
  * particle sets (spawn, add, views of emitters in a set, one-shots removing themselves, remove), tint and additive
  * blend in BkBlitOptions, drawing solid and sprite particles onto a software surface with and without a camera, the
- * same on a GPU canvas when built with -DBK_GPU (skipped if there is no GPU), and misuse.
+ * same on a GPU canvas when built with -DBK_GPU (skipped if there is no GPU), preset text, and misuse.
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/particles_smoke.c -Ltarget/release -lbrightkiln -lm
  * (add -DBK_GPU for the GPU part, with a library built with --features gpu). */
 #include <math.h>
@@ -376,12 +376,48 @@ static int drawing(void) {
   return 0;
 }
 
+static int presets(void) {
+  const char *text =
+      "brightkiln particles 1\n"
+      "# sparks\n"
+      "shape ring 5\n"
+      "speed 40 90   # min max\n"
+      "spread 360\n"
+      "colors ffdc50ff ff3c0000\n"
+      "space local\n";
+  BkEmitterConfig c, back;
+  uint32_t line = 0;
+  CHECK(bk_emitter_config_from_text(text, strlen(text), &line, &c) == BK_OK, 300);
+  CHECK(c.shape == BK_SPAWN_RING && c.shape_a == 5.0f && c.speed.min == 40.0f && c.speed.max == 90.0f, 301);
+  CHECK(c.color_count == 2 && c.colors[0] == 0xffdc50ffu && c.colors[3] == 0xff3c0000u, 302);
+  CHECK(c.space == BK_SPACE_LOCAL && c.rate == 10.0f, 303); /* left out: the default */
+  size_t len = 0;
+  CHECK(bk_emitter_config_to_text(&c, NULL, 0, &len) == BK_OK && len > 0, 304);
+  char *buf = malloc(len);
+  CHECK(buf != NULL, 305);
+  CHECK(bk_emitter_config_to_text(&c, (uint8_t *)buf, len, &len) == BK_OK, 306);
+  CHECK(bk_emitter_config_from_text(buf, len, NULL, &back) == BK_OK, 307);
+  CHECK(memcmp(&back, &c, sizeof c) == 0, 308);
+  free(buf);
+  const char *bad = "brightkiln particles 1\nrate 1\nrate 2\n";
+  back.rate = 7.0f;
+  CHECK(bk_emitter_config_from_text(bad, strlen(bad), &line, &back) == BK_ERR_INVALID && line == 3, 309);
+  CHECK(back.rate == 7.0f, 310); /* unchanged */
+  const char *path = "/no/such/dir/preset.txt";
+  CHECK(bk_emitter_config_load(path, strlen(path), &line, &back) == BK_ERR_IO, 311);
+  CHECK(bk_emitter_config_save(&c, path, strlen(path)) == BK_ERR_IO, 312);
+  CHECK(bk_emitter_config_from_text(NULL, 1, &line, &back) == BK_ERR_NULL, 313);
+  CHECK(bk_emitter_config_to_text(&c, NULL, 0, NULL) == BK_ERR_NULL, 314);
+  return 0;
+}
+
 int main(void) {
   int r;
   if ((r = rng_and_config())) return r;
   if ((r = emitters())) return r;
   if ((r = sets())) return r;
   if ((r = drawing())) return r;
+  if ((r = presets())) return r;
   puts("particles C smoke test passed");
   return 0;
 }

@@ -1070,6 +1070,65 @@ int main(void) {
 }
 ```
 
+### Particle presets
+
+A config saves to and loads from particle preset text (the same format in Rust, C and Python): a
+`brightkiln particles 1` line, then one setting per line named as the `BkEmitterConfig` fields are, with `shape`
+written as `point`, `rect W H`, `circle R`, `ring R` or `line LEN`, `(min, max)` pairs as `MIN MAX` (or one number for
+both), `gravity` as `X Y`, `colors` as 1 to 4 stops of 8 hex digits `RRGGBBAA` (setting `color_count`), and `space` as
+`world` or `local`. Settings may come in any order, each at most once; ones left out keep the
+`bk_emitter_config_init` defaults. `#` starts a comment.
+
+`bk_emitter_config_to_text(&config, buf, cap, &len)` writes every setting with numbers that read back exactly (ask with
+a null buffer and `cap` 0 for the length first; the text is not zero-terminated). `bk_emitter_config_from_text(text,
+len, &line, &config)` reads text; `bk_emitter_config_load(path, len, &line, &config)` and
+`bk_emitter_config_save(&config, path, len)` use files (`BK_ERR_IO` if one cannot be read or written). Wrong text is
+`BK_ERR_INVALID` with the line (from 1) in `*line` (which may be `NULL`) and the problem in `bk_last_error_message`; `*config`
+is then unchanged. Colour stops past the last one given copy it. Saving or writing an invalid config is
+`BK_ERR_INVALID`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const char *text =
+      "brightkiln particles 1\n"
+      "shape circle 6            # a puff of smoke\n"
+      "rate 30\n"
+      "life 1 2\n"
+      "gravity 0 -20\n"
+      "colors 5a5a5ac8 3c3c3c00\n";
+  BkEmitterConfig smoke;
+  uint32_t line = 0;
+  if (bk_emitter_config_from_text(text, strlen(text), &line, &smoke) != BK_OK) return 1;
+  int ok = smoke.shape == BK_SPAWN_CIRCLE && smoke.shape_a == 6.0f && smoke.life.max == 2.0f;
+  ok = ok && smoke.color_count == 2 && smoke.colors[1] == 0x3c3c3c00u;
+
+  /* Write it back out: ask for the length, then fill a buffer. */
+  size_t len = 0;
+  if (bk_emitter_config_to_text(&smoke, NULL, 0, &len) != BK_OK) return 2;
+  char *buf = malloc(len);
+  if (!buf || bk_emitter_config_to_text(&smoke, (uint8_t *)buf, len, &len) != BK_OK) return 3;
+  BkEmitterConfig copy;
+  ok = ok && bk_emitter_config_from_text(buf, len, NULL, &copy) == BK_OK;
+  ok = ok && memcmp(&copy, &smoke, sizeof copy) == 0;
+  printf("%.*s", (int)len, buf);
+  free(buf);
+
+  /* A wrong line is reported by number, and the config is left alone. */
+  const char *bad = "brightkiln particles 1\nrate 30\nspread 400\n";
+  ok = ok && bk_emitter_config_from_text(bad, strlen(bad), &line, &copy) == BK_ERR_INVALID && line == 3;
+  char msg[256] = {0};
+  bk_last_error_message((uint8_t *)msg, sizeof msg - 1);
+  printf("line %u: %s\n", (unsigned)line, msg);
+  return ok ? 0 : 4;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:

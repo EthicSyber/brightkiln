@@ -5346,6 +5346,43 @@ int32_t bk_emitter_config_validate(const BkEmitterConfig *config);
 int32_t bk_emitter_config_color_at(const BkEmitterConfig *config, float t, uint32_t *color);
 
 /**
+ * The config as particle preset text (UTF-8, not zero-terminated; the format is in the C API guide): writes at most
+ * `cap` bytes to `buf` (may be null when `cap` is 0) and the full length to `*len`. Call with a null buffer first
+ * to learn the length. `BK_ERR_INVALID` if the config is not valid.
+ */
+int32_t bk_emitter_config_to_text(const BkEmitterConfig *config,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
+
+/**
+ * Reads a config from particle preset text (`len` bytes of UTF-8) into `*config`. `BK_ERR_INVALID` if the text is
+ * wrong, with the line (from 1) written to `*line` (may be null) and the problem in the message; `*config` is then
+ * unchanged.
+ */
+int32_t bk_emitter_config_from_text(const char *text,
+                                    size_t len,
+                                    uint32_t *line,
+                                    BkEmitterConfig *config);
+
+/**
+ * Reads a config from the particle preset file at `path` (`len` bytes of UTF-8) into `*config`. `BK_ERR_IO` if it
+ * cannot be read, or `BK_ERR_INVALID` as for `bk_emitter_config_from_text`; `*config` is then unchanged.
+ */
+int32_t bk_emitter_config_load(const char *path,
+                               size_t len,
+                               uint32_t *line,
+                               BkEmitterConfig *config);
+
+/**
+ * Writes the config as particle preset text to the file at `path` (`len` bytes of UTF-8). `BK_ERR_INVALID` if the
+ * config is not valid, `BK_ERR_IO` if the file cannot be written.
+ */
+int32_t bk_emitter_config_save(const BkEmitterConfig *config,
+                               const char *path,
+                               size_t len);
+
+/**
  * Writes how far through its life the particle is (`age / life`, from 0 up to 1) to `*progress`.
  */
 int32_t bk_particle_progress(const BkParticle *particle, float *progress);

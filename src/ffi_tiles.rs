@@ -76,7 +76,7 @@ fn new_handle(layer: TileLayer, o: &mut *mut BkTileLayer) -> Result<i32, i32> {
     Ok(BK_OK)
 }
 
-fn text<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a str, i32> {
+pub(crate) fn text<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a str, i32> {
     if p.is_null() && len > 0 {
         return Err(fail(BK_ERR_NULL, format!("the {what} is null")));
     }

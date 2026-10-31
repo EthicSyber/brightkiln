@@ -1,0 +1,15 @@
+brightkiln particles 1
+# An explosion's smoke: a few big, soft, see-through puffs that grow and drift up. Few, because every see-through
+# layer can round differently on the GPU (by up to 1 per channel), and stacked layers add up.
+shape circle 14
+rate 0
+burst 8
+duration 0.05
+life 0.8 1.4
+speed 30 70
+spread 360
+gravity 0 -30
+drag 1.2
+size_start 8 12
+size_end 16 22
+colors 786e6e96 46465000

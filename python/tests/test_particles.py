@@ -86,6 +86,98 @@ def test_config_defaults_settings_and_validation():
 
 # ------------------------------------------------------------------ emitters and sets
 
+def test_presets_read_write_and_report_lines(tmp_path):
+    text = ("# a preset\nbrightkiln particles 1\nshape rect 40 4   # wide\nrate 120\nlife 0.5 1.5\n"
+            "gravity 0 300\ncolors ffd040ff ff400000\nspace local\n")
+    cfg = particles.EmitterConfig.from_text(text)
+    assert cfg.shape == ("rect", 40.0, 4.0) and cfg.rate == 120 and cfg.life == (0.5, 1.5)
+    assert cfg.gravity == (0, 300) and cfg.space == "local"
+    assert cfg.colors == ((255, 208, 64, 255), (255, 64, 0, 0))
+    assert cfg.speed == particles.EmitterConfig().speed  # left out: the default
+    out = cfg.to_text()
+    assert out.startswith("brightkiln particles 1\nshape rect 40 4\nrate 120\n") and "\nspeed 50\n" in out
+    assert particles.EmitterConfig.from_text(out) == cfg
+    assert particles.EmitterConfig().to_text().endswith("\ncolors ffffffff\nspace world\n")
+
+    for bad, line, words in [
+        ("", 1, "empty text"),
+        ("brightkiln particles 2\n", 1, "version 2"),
+        ("brightkiln particles 1\n\nrate 1\nrate 2\n", 4, "set twice (first on line 3)"),
+        ("brightkiln particles 1\nwind 3\n", 2, "is not a setting"),
+        ("brightkiln particles 1\nspread 400\n", 2, "spread must be 0 to 360, not 400"),
+        ("brightkiln particles 1\ncolors red\n", 2, "is not a colour"),
+    ]:
+        with pytest.raises(particles.PresetParseError) as e:
+            particles.EmitterConfig.from_text(bad)
+        assert e.value.line == line and words in str(e.value)
+        assert isinstance(e.value, ValueError)
+    with pytest.raises(TypeError):
+        particles.EmitterConfig.from_text(b"brightkiln particles 1\n")
+
+    path = tmp_path / "sparks.txt"
+    cfg.save(path)
+    assert particles.EmitterConfig.load(path) == cfg
+    assert particles.EmitterConfig.load(str(path)) == cfg
+    path.write_text("brightkiln particles 1\nlife 2 1\n")
+    with pytest.raises(particles.PresetParseError, match="min above max") as e:
+        particles.EmitterConfig.load(path)
+    assert e.value.line == 2
+    with pytest.raises(OSError):
+        particles.EmitterConfig.load(tmp_path / "missing.txt")
+    with pytest.raises(OSError):
+        cfg.save(tmp_path / "no" / "dir.txt")
+    with pytest.raises(TypeError):
+        cfg.save(3)
+    wrong = particles.EmitterConfig(spread=500)  # setters check types; limits are checked on use
+    with pytest.raises(ValueError):
+        wrong.to_text()
+    with pytest.raises(ValueError):
+        wrong.save(tmp_path / "wrong.txt")
+
+
+from hypothesis import given, settings, strategies as st  # noqa: E402
+
+_num = st.floats(-1e6, 1e6, allow_nan=False, width=32)
+_pos = st.floats(0, 1e6, allow_nan=False, width=32)
+
+
+def _pair(values):
+    return st.tuples(values, values).map(sorted).map(tuple)
+
+
+@settings(max_examples=150, deadline=None)
+@given(st.sampled_from(["point", "rect", "circle", "ring", "line"]), _pos, _pos, _pos,
+       st.integers(0, particles.MAX_PARTICLES), st.integers(1, particles.MAX_PARTICLES),
+       _pair(st.floats(2.0 ** -20, 3600, width=32)), _pair(_pos), _num, st.floats(0, 360, width=32), st.tuples(_num, _num),
+       _pair(_num), st.lists(st.tuples(*[st.integers(0, 255)] * 4), min_size=1, max_size=4),
+       st.sampled_from(["world", "local"]))
+def test_presets_round_trip_any_valid_config(kind, a, b, rate, burst, most, life, size, direction, spread, gravity,
+                                             spin, colors, space):
+    shape = {"point": ("point",), "rect": ("rect", a, b)}.get(kind, (kind, a))
+    cfg = particles.EmitterConfig(shape=shape, rate=rate, burst=burst, max_particles=most, life=life, speed=size,
+                                  direction=direction, spread=spread, gravity=gravity, size_start=size, spin=spin,
+                                  rotation=spin, colors=colors, space=space)
+    cfg.validate()
+    text = cfg.to_text()
+    back = particles.EmitterConfig.from_text(text)
+    assert back == cfg and back.to_text() == text
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(st.lists(st.sampled_from(list("abcdeflopr0123456789 .-+e#\t") + [
+    "shape ", "rate ", "life ", "colors ", "space ", "gravity ", "ring ", "world", "ff8000ff", "\u00e9"]),
+    max_size=8).map("".join), max_size=10))
+def test_random_preset_text_raises_only_parse_errors(lines):
+    text = "brightkiln particles 1\n" + "\n".join(lines)
+    try:
+        cfg = particles.EmitterConfig.from_text(text)
+    except particles.PresetParseError as e:
+        assert 2 <= e.line <= len(lines) + 1
+    else:
+        cfg.validate()
+        assert particles.EmitterConfig.from_text(cfg.to_text()) == cfg
+
+
 def test_emitter_lifecycle():
     e = particles.Emitter(still(burst=5), seed=3)
     assert not e.is_emitting() and e.is_done()

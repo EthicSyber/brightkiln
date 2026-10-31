@@ -9,6 +9,9 @@
 //! Everything is `f32` math with only `+ - * /`, `floor` and `sqrt` and seeded randomness, so the same inputs give
 //! bit-identical particles on the same machine.
 //!
+//! Configs save to and load from a small text format, one setting per line, so effects can live in files as
+//! presets ([`EmitterConfig::to_text`], [`EmitterConfig::from_text`], [`EmitterConfig::save`], [`EmitterConfig::load`]).
+//!
 //! ```
 //! use brightkiln::collide::Vec2;
 //! use brightkiln::particles::{Emitter, EmitterConfig};
@@ -38,6 +41,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 pub use crate::particle_draw::{ParticleShape, ParticleSprite, ParticleStyle};
+pub use crate::particle_text::PresetError;
 pub use crate::sprite::BlendMode;
 
 /// The most particles one emitter may hold (`max_particles`).

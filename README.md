@@ -199,7 +199,8 @@ The same from Rust (`Camera2D`, `brightkiln::tiles`, `TileCollider`) and C (`bk_
 Emitters make sparks, smoke, dust, rain and snow: a spawn shape, a rate or a burst, ranges for speed, life, size and
 spin, gravity and drag, and colours over a life; a particle set holds many and plays one-shot effects that clean up
 after themselves. Particles draw as squares, discs or animated sprite-sheet frames, see-through or additive, through
-a camera, on both renderers, and the same seed replays them bit for bit.
+a camera, on both renderers, and the same seed replays them bit for bit. Effects save to and load from small preset
+text files (`EmitterConfig.save`, `EmitterConfig.load`).
 
 ```python no-run
 from brightkiln import particles

@@ -3026,6 +3026,84 @@ The colour `(r, g, b, a)` at `t` of the way through a life (clamped to 0..1).
 
 A separate config with the same settings.
 
+### Particle preset text
+
+A config saves to and loads from a small text format of brightkiln's own, so effects can live in files as presets.
+The first line that is not blank or a comment is `brightkiln particles 1`; then each line is a setting, named as the
+`EmitterConfig` properties are, followed by its value(s). Settings may come in any order, each at most once, and a
+setting left out keeps its default. `#` starts a comment, which runs to the end of the line.
+
+```text
+brightkiln particles 1
+# A puff of smoke that drifts up and fades.
+shape circle 6            # point, rect W H, circle R, ring R or line LEN
+rate 30                   # one number: rate, burst, duration, max_particles, direction, spread, drag
+life 1 2                  # MIN MAX, or one number for both: life, speed, size_start, size_end, spin, rotation
+gravity 0 -20             # X Y
+colors 5a5a5ac8 3c3c3c00  # 1 to 4 colour stops, 8 hex digits RRGGBBAA each
+space world               # world or local
+```
+
+`burst` and `max_particles` take whole numbers; other numbers are decimal (`2`, `0.5`, `-20`, `1e3`). Every value is
+checked against the limits above, so a config read back is always valid. `to_text` writes every setting in a fixed
+order, with numbers that read back exactly, so `EmitterConfig.from_text(cfg.to_text()) == cfg` for any valid config
+made in Python. An unknown or repeated setting, a wrong number of values, a word that is not a number or colour, or a
+value out of range raises `PresetParseError` with the line number.
+
+```python
+from brightkiln import particles
+
+text = """brightkiln particles 1
+shape circle 6   # a puff
+rate 30
+life 1 2
+colors 5a5a5ac8 3c3c3c00
+"""
+smoke = particles.EmitterConfig.from_text(text)
+assert smoke.shape == ("circle", 6.0) and smoke.life == (1.0, 2.0)
+assert smoke.colors == ((90, 90, 90, 200), (60, 60, 60, 0))
+assert particles.EmitterConfig.from_text(smoke.to_text()) == smoke
+try:
+    particles.EmitterConfig.from_text("brightkiln particles 1\nrate 30\nlife 2 1\n")
+except particles.PresetParseError as e:
+    assert e.line == 3 and "min above max" in str(e)
+```
+
+### EmitterConfig.from_text(text)
+
+A config read from particle preset text (class method); `PresetParseError` if the text is wrong.
+
+### EmitterConfig.load(path)
+
+A config read from the particle preset file at `path` (class method); `OSError` if it cannot be read,
+`PresetParseError` if the text is wrong.
+
+### EmitterConfig.to_text()
+
+The config as particle preset text: every setting, one per line, in a fixed order, with numbers that read back
+exactly. Pairs whose min and max are the same are written as one number, and only the colour stops in use are
+written. `ValueError` if the config is not valid.
+
+### EmitterConfig.save(path)
+
+Writes the config as particle preset text to the file at `path`; `ValueError` if the config is not valid, `OSError`
+if the file cannot be written.
+
+```python
+import os, tempfile
+from brightkiln import particles
+
+path = os.path.join(tempfile.mkdtemp(), "sparks.txt")
+sparks = particles.EmitterConfig(rate=0, burst=30, spread=360, speed=(40, 90), colors=[(255, 220, 80), (255, 60, 0, 0)])
+sparks.save(path)
+assert particles.EmitterConfig.load(path) == sparks
+```
+
+### particles.PresetParseError
+
+The `ValueError` for particle preset text that cannot be read; `line` is the line number (from 1), and the message
+says what is wrong.
+
 ### particles.Emitter(config=None, seed=0)
 
 A stopped emitter at (0, 0) with angle 0, made from `config` (the default config if None), its randomness drawn from

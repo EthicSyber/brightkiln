@@ -1,0 +1,13 @@
+brightkiln particles 1
+# Snow, made along a wide strip that the demo keeps just above the camera's view (world space, so flakes stay put).
+shape rect 1536 10
+rate 70
+max_particles 1500
+life 13 15
+speed 30 55
+direction 90             # down
+spread 30
+gravity 6 4              # a little wind
+size_start 2 4
+size_end 2 4
+colors ffffffe6 dce6ffa0

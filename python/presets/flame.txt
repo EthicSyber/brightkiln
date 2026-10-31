@@ -1,0 +1,15 @@
+brightkiln particles 1
+# The torch's flame, drawn additive. The demo switches `space` with L; local carries the live flame with the torch.
+shape circle 4
+rate 120
+max_particles 200
+life 0.35 0.7
+speed 30 70
+direction 270
+spread 24
+gravity 0 -60            # rises
+drag 1.5
+size_start 7 10
+size_end 1 2
+colors ffe68cdc ff781ea0 a0140000
+space local

@@ -1,0 +1,13 @@
+brightkiln particles 1
+# An explosion's sparks: one burst in every direction, drawn additive. The demo swaps in a palette per explosion.
+rate 0
+burst 70
+duration 0.05
+life 0.4 0.9
+speed 60 280
+spread 360
+gravity 0 300
+drag 2
+size_start 3 5
+size_end 1
+colors fffac8ff ffc83cff ff501400
