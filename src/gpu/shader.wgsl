@@ -109,16 +109,16 @@ fn fs_ex(i: ExOut) -> @location(0) vec4<f32> {
     let tint = i.steps.z;
     let add = (i.span.w & 4u) != 0u;
     if (tint != 0xffffffffu || fade < 255u || add) {
-        // floor(c * t / 255) on each 8-bit channel, then the opacity on alpha, as the software
-        // renderer does (src/sprite.rs). Additive sprites hand the blender floor(c * a / 255), so
+        // round(c * t / 255) on each 8-bit channel, then the opacity on alpha, as the software
+        // renderer does (src/sprite.rs). Additive sprites hand the blender round(c * a / 255), so
         // the sum is exact (the additive pipeline adds the colour as it is).
         let q = vec4<u32>(round(c * 255.0));
         let t = vec4<u32>(tint & 0xffu, (tint >> 8u) & 0xffu, (tint >> 16u) & 0xffu, tint >> 24u);
-        let m = q * t / vec4<u32>(255u);
-        let a = m.w * fade / 255u;
+        let m = (q * t + vec4<u32>(127u)) / vec4<u32>(255u);
+        let a = (m.w * fade + 127u) / 255u;
         var rgb = m.xyz;
         if (add) {
-            rgb = rgb * a / vec3<u32>(255u);
+            rgb = (rgb * a + vec3<u32>(127u)) / vec3<u32>(255u);
         }
         c = vec4<f32>(vec3<f32>(rgb) / 255.0, f32(a) / 255.0);
     }

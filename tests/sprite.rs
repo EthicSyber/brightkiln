@@ -150,7 +150,7 @@ fn fade_scales_alpha_exactly() {
         let mut faded = src.clone();
         let mut bytes = faded.as_bytes().to_vec();
         for p in bytes.chunks_exact_mut(4) {
-            p[3] = ((p[3] as u32 * fade as u32) / 255) as u8; // div255 is exact division
+            p[3] = ((p[3] as u32 * fade as u32 + 127) / 255) as u8; // blends round to nearest
         }
         faded = Surface::from_rgba(5, 4, bytes).unwrap();
         let mut b = base();

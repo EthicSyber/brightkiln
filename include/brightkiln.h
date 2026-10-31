@@ -2111,7 +2111,7 @@ typedef struct {
    */
   uint8_t alpha;
   /**
-   * Colour `0xRRGGBBAA` multiplied into every texel, alpha included (`floor(c * t / 255)` per channel), used when
+   * Colour `0xRRGGBBAA` multiplied into every texel, alpha included (`round(c * t / 255)` per channel), used when
    * `flags` has `BK_BLIT_TINT`. White (`0xFFFFFFFF`, the default) leaves the image unchanged.
    */
   uint32_t tint;

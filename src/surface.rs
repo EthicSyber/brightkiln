@@ -3,6 +3,8 @@
 //! Every drawing call accepts arbitrary i32 coordinates; clipping is done in i64/f64
 //! so extreme values can neither overflow nor cause long loops.
 
+use crate::sprite::div255;
+
 /// Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
 pub const BK_MAX_PIXELS: u64 = 1 << 28;
 
@@ -577,12 +579,6 @@ pub(crate) fn thick_line(x0: i32, y0: i32, x1: i32, y1: i32, width: f32) -> Thic
     ThickLine::Quad([(fx0 + nx, fy0 + ny), (fx1 + nx, fy1 + ny), (fx1 - nx, fy1 - ny), (fx0 - nx, fy0 - ny)])
 }
 
-/// Exact v / 255 for 0 <= v <= 65025 without a division.
-#[inline(always)]
-fn div255(v: u32) -> u32 {
-    (v + 1 + (v >> 8)) >> 8
-}
-
 #[inline]
 fn blend(s: Color, d: Color) -> Color {
     let sa = s.a as u32;
@@ -691,13 +687,6 @@ mod tests {
         let mut s = Surface::new(10, 10);
         s.line(-100, -100, 100, 100, RED);
         assert_eq!(s.get(5, 5), Some(RED));
-    }
-
-    #[test]
-    fn div255_is_exact() {
-        for v in 0..=65025u32 {
-            assert_eq!(div255(v), v / 255, "v={v}");
-        }
     }
 
     #[test]

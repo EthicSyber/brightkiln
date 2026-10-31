@@ -31,7 +31,8 @@ python/presets/ (fountain.txt, flame.txt, sparks.txt, smoke.txt, snow.txt) with 
   `Camera.parallax`.
 - The ground, the fountain's basin, a ledge, a block and a ramp (a zero-thickness `collide.Segment`) are shapes in a
   `collide.SpatialGrid`. The sparks, fountain and snow presets set ``collision``: sparks bounce off them (keeping some
-  speed, losing some to friction), the fountain's drops vanish where they land, and snowflakes settle where they land. The
+  speed, losing some to friction), the fountain's drops splash down and settle in the basin (a low restitution and
+  high friction), and snowflakes settle where they land. The
   demo passes the grid to `update` while collision is on (C), and nothing else: without it they all fall through.
   Every particle's move is cast through the grid, so even the fastest sparks never pass through the thin ramp. The HUD
   counts the hits (`Emitter.hits`).

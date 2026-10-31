@@ -206,7 +206,7 @@ impl Font {
                 for col in 0..g.width {
                     let cov = bitmap[row * g.width + col] as u32;
                     if cov > 0 {
-                        let a = (cov * color.a as u32 / 255) as u8;
+                        let a = crate::sprite::mul255(cov, color.a as u32) as u8;
                         let c = Color::new(color.r, color.g, color.b, a);
                         dst.set(g.x.saturating_add(col as i32), g.y.saturating_add(row as i32), c);
                     }

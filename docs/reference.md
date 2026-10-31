@@ -58,7 +58,7 @@ whole pixels, as before):
 - `angle`: degrees, clockwise on screen.
 - `flip`: `(flip_x, flip_y)`, a pair of bools: mirror the image in place.
 - `alpha`: 0 to 255, multiplied into the image's own alpha.
-- `tint`: `(r, g, b[, a])`, multiplied into every pixel, alpha included (`floor(c * t / 255)` per channel); white
+- `tint`: `(r, g, b[, a])`, multiplied into every pixel, alpha included (`round(c * t / 255)` per channel); white
   leaves the image unchanged.
 - `blend`: `"alpha"` (the default, see-through "over") or `"add"` (colour times alpha added to what is there,
   saturating: glows, fire, sparks). Anything else is `ValueError`.

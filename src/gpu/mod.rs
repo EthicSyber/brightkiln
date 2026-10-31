@@ -116,9 +116,9 @@ fn push_plan_quad(xverts: &mut Vec<ExVertex>, p: &Plan) {
     xverts.extend_from_slice(&[v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y0), v(x1, y1), v(x0, y1)]);
 }
 
-/// `c` with each colour channel times its alpha (`floor(c * a / 255)`), for the additive pipeline.
+/// `c` with each colour channel times its alpha (`round(c * a / 255)`), for the additive pipeline.
 fn premultiplied(c: Color) -> Color {
-    let m = |v: u8| (v as u32 * c.a as u32 / 255) as u8;
+    let m = |v: u8| crate::sprite::mul255(v as u32, c.a as u32) as u8;
     Color::new(m(c.r), m(c.g), m(c.b), c.a)
 }
 
@@ -255,7 +255,7 @@ impl GpuContext {
             },
         };
         // Additive: colour times alpha added (saturating), alpha combined as in "over". The shaders hand it
-        // floor(c * a / 255) already (as the software renderer adds), so the colour is added as it is.
+        // round(c * a / 255) already (as the software renderer adds), so the colour is added as it is.
         let add = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::One,

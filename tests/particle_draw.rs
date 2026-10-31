@@ -60,7 +60,7 @@ fn tint_multiplies_each_channel_then_blends_over() {
     d.fill(c(0, 0, 0, 255));
     let o = BlitOptions { tint: c(128, 255, 0, 255), ..Default::default() };
     d.blit_ex(&one_pixel(c(200, 100, 50, 200)), 0.0, 0.0, &o);
-    // floor(200 * 128 / 255) = 100, then 100 * 200 / 255 over black = 78; alpha 200 over 255 = 255.
+    // round(200 * 128 / 255) = 100, then round(100 * 200 / 255) over black = 78; alpha 200 over 255 = 255.
     assert_eq!(d.get(0, 0), Some(c(78, 78, 0, 255)));
     // The tint's alpha and the opacity multiply too: 255 * 128 / 255 = 128, then * 255 / 255.
     let mut d = Surface::new(1, 1);
@@ -80,7 +80,7 @@ fn additive_blend_adds_and_saturates() {
     let add = BlitOptions { blend: BlendMode::Add, ..Default::default() };
     d.blit_ex(&one_pixel(c(100, 50, 250, 255)), 0.0, 0.0, &add);
     assert_eq!(d.get(0, 0), Some(c(255, 60, 255, 255)));
-    // Half opacity adds floor(c * 128 / 255); alpha combines like "over".
+    // Half opacity adds round(c * 128 / 255); alpha combines like "over".
     let mut d = Surface::new(1, 1);
     d.fill(c(0, 10, 10, 0));
     d.blit_ex(&one_pixel(c(100, 50, 250, 255)), 0.0, 0.0, &BlitOptions { alpha: 128, ..add });

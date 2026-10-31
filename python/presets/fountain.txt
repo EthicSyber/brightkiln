@@ -12,4 +12,6 @@ size_start 6 8
 size_end 10 14
 rotation -20 20
 colors ffffffe6 aadcffdc 5096ff00   # white, pale blue, clear blue
-collision die            # drops vanish into the basin (or the ground) where they land
+collision bounce         # drops splash and settle in the basin
+restitution 0.15
+friction 0.6

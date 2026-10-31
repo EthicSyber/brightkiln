@@ -20,10 +20,13 @@
 //! - Sines and cosines come from an in-house series, so the result is the same on every platform,
 //!   and multiples of 90 degrees are exact.
 //!
-//! - A tint multiplies each texel's channels (`floor(c * t / 255)`, alpha too), then the opacity
+//! - Every 8-bit product rounds to nearest: `round(c * k / 255)` (255 is odd, so there are no
+//!   ties), the same rounding the GPU blender does.
+//! - A tint multiplies each texel's channels (`round(c * t / 255)`, alpha too), then the opacity
 //!   multiplies the alpha the same way. [`BlendMode::Alpha`] mixes the result over the destination
-//!   (straight-alpha "over"); [`BlendMode::Add`] adds `floor(c * a / 255)` to each colour channel,
-//!   saturating at 255, and combines alpha like "over" (so glows brighten what is under them).
+//!   (straight-alpha "over": `round((s * a + d * (255 - a)) / 255)` per colour channel, alpha
+//!   `a + round(da * (255 - a) / 255)`); [`BlendMode::Add`] adds `round(c * a / 255)` to each colour
+//!   channel, saturating at 255, and combines alpha like "over" (so glows brighten what is under them).
 //!
 //! With the default options the result is identical to a plain blit at the pixel nearest `(x, y)`
 //! (halves round down), so whole-number positions behave exactly like `blit`.
@@ -92,6 +95,20 @@ impl Default for BlitOptions {
 }
 
 /// The tint that changes nothing.
+/// `round(v / 255)` for `0 <= v <= 65025` without a division (never a tie, since 255 is odd): the
+/// one rounding rule every software blend uses, matching the GPU blender.
+#[inline(always)]
+pub(crate) fn div255(v: u32) -> u32 {
+    let t = v + 128;
+    (t + (t >> 8)) >> 8
+}
+
+/// `round(a * b / 255)` for 8-bit `a` and `b`.
+#[inline(always)]
+pub(crate) fn mul255(a: u32, b: u32) -> u32 {
+    div255(a * b)
+}
+
 pub(crate) const WHITE: Color = Color::new(255, 255, 255, 255);
 
 /// One row of covered pixels: destination `x0..x1` on row `y`; at `x0` the fixed-point texel is
@@ -401,6 +418,17 @@ fn ceil_div(a: i128, b: i128) -> i128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn div255_rounds_to_nearest() {
+        for v in 0..=65025u32 {
+            assert_eq!(div255(v), (v + 127) / 255, "v={v}");
+            assert_eq!(div255(v), (v as f64 / 255.0).round() as u32, "v={v}");
+        }
+        assert_eq!(mul255(255, 255), 255);
+        assert_eq!(mul255(128, 128), 64);
+        assert_eq!(mul255(1, 128), 1);
+    }
 
     #[test]
     fn sin_cos_matches_std_and_is_exact_on_quarters() {

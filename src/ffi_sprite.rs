@@ -68,7 +68,7 @@ pub struct CBlitOptions {
     pub flags: u32,
     /// Opacity multiplied into the image's own alpha (255 leaves it unchanged, 0 draws nothing).
     pub alpha: u8,
-    /// Colour `0xRRGGBBAA` multiplied into every texel, alpha included (`floor(c * t / 255)` per channel), used when
+    /// Colour `0xRRGGBBAA` multiplied into every texel, alpha included (`round(c * t / 255)` per channel), used when
     /// `flags` has `BK_BLIT_TINT`. White (`0xFFFFFFFF`, the default) leaves the image unchanged.
     pub tint: u32,
     /// `BK_BLEND_ALPHA` (0, the default) or `BK_BLEND_ADD`; anything else is `BK_ERR_INVALID`.

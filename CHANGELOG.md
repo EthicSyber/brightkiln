@@ -95,6 +95,15 @@
   determinism), C against Rust (grid and world), the C smoke test, Python tests, preset round trips and errors, and
   the demos.
 
+- **Particles**, piece 5c: software blending rounds to nearest, like the GPU blender. Every 8-bit product in a
+  software blend is `round(c * k / 255)` (one shared rule, `sprite::div255`/`mul255`; 255 is odd, so there are no
+  ties): straight-alpha "over" (`set`, fills, lines, circles, text, `blit`, `blit_ex`), opacity, tint and additive. The
+  GPU's integer tint/opacity/additive step in the sprite shader and its premultiplied additive colours round the same
+  way. Results move by at most 1 per channel; the golden images `shapes`, `blit_alpha_sprite` and `blit_ex` were
+  regenerated and the tint docs (Rust, C, Python) say `round`. Software and GPU still agree within 2 per channel
+  in every demo test. `particles_demo.py`'s fountain drops now bounce (`restitution 0.15`, `friction 0.6`) and settle
+  in the basin instead of dying. `bk_version` reports 0.27.0. Version 0.27.0.
+
 ## 0.26.0
 
 - **2D camera and tilemaps**, piece 1: the camera, from Rust (`camera` module, `Camera2D`). It shows world point
