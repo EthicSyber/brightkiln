@@ -28,6 +28,8 @@
 //! - `gravity X Y`.
 //! - `colors` takes 1 to 4 colour stops, each 8 hex digits `RRGGBBAA` (any case).
 //! - `space world` or `space local`.
+//! - `collision off`, `collision die` or `collision bounce`; `restitution` and `friction` take one number, 0 to 1;
+//!   `collision_mask` takes 8 hex digits (`ffffffff` is every layer).
 //!
 //! Each value must be within the limits [`EmitterConfig`] lists; a wrong line is reported with its number (from 1).
 //! Colour stops past the last one given copy the last one (as [`EmitterConfig::default`] and the Python
@@ -35,7 +37,8 @@
 
 use crate::collide::Vec2;
 use crate::particles::{
-    EmitterConfig, Space, SpawnShape, BK_MAX_COLOR_STOPS, BK_MAX_PARTICLES, BK_MAX_PARTICLE_LIFE, BK_MAX_PARTICLE_VALUE,
+    Collision, EmitterConfig, Space, SpawnShape, BK_MAX_COLOR_STOPS, BK_MAX_PARTICLES, BK_MAX_PARTICLE_LIFE,
+    BK_MAX_PARTICLE_VALUE,
 };
 use crate::Color;
 use std::fmt;
@@ -44,7 +47,7 @@ use std::path::Path;
 const HEADER: &str = "brightkiln particles 1";
 
 /// The settings' names, in the order [`EmitterConfig::to_text`] writes them.
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 21] = [
     "shape",
     "rate",
     "burst",
@@ -62,6 +65,10 @@ const NAMES: [&str; 17] = [
     "rotation",
     "colors",
     "space",
+    "collision",
+    "restitution",
+    "friction",
+    "collision_mask",
 ];
 
 /// Why particle preset text could not be read or written.
@@ -275,6 +282,28 @@ fn apply(cfg: &mut EmitterConfig, name: &str, args: &[&str]) -> Result<(), Strin
                 w => return Err(format!("\"{w}\" is not a space (world, local)")),
             };
         }
+        "collision" => {
+            count(name, args, "off, die or bounce", |n| n == 1)?;
+            cfg.collision = match args[0] {
+                "off" => Collision::Off,
+                "die" => Collision::Die,
+                "bounce" => Collision::Bounce,
+                w => return Err(format!("\"{w}\" is not a collision (off, die, bounce)")),
+            };
+        }
+        "restitution" | "friction" => {
+            let v = one(name, args)?;
+            within(name, v, 0.0, 1.0)?;
+            *(if name == "restitution" { &mut cfg.restitution } else { &mut cfg.friction }) = v;
+        }
+        "collision_mask" => {
+            count(name, args, "8 hex digits", |n| n == 1)?;
+            let w = args[0];
+            if w.len() != 8 || !w.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!("\"{w}\" is not a mask (8 hex digits, such as ffffffff)"));
+            }
+            cfg.collision_mask = u32::from_str_radix(w, 16).map_err(|e| e.to_string())?;
+        }
         _ => return Err(format!("\"{name}\" is not a setting ({})", NAMES.join(", "))),
     }
     Ok(())
@@ -296,7 +325,8 @@ impl EmitterConfig {
     /// assert!(text.starts_with("brightkiln particles 1\nshape ring 12.5\n"));
     /// assert!(text.contains("\nspeed 40 80\n"));
     /// assert!(text.contains("\nlife 1\n")); // min = max
-    /// assert!(text.ends_with("\ncolors ffffffff\nspace world\n"));
+    /// assert!(text.contains("\ncolors ffffffff\nspace world\n"));
+    /// assert!(text.ends_with("\ncollision off\nrestitution 0.5\nfriction 0\ncollision_mask ffffffff\n"));
     /// assert_eq!(EmitterConfig::from_text(&text).unwrap(), cfg);
     /// ```
     pub fn to_text(&self) -> String {
@@ -312,6 +342,11 @@ impl EmitterConfig {
         let space = match self.space {
             Space::World => "world",
             Space::Local => "local",
+        };
+        let collision = match self.collision {
+            Collision::Off => "off",
+            Collision::Die => "die",
+            Collision::Bounce => "bounce",
         };
         let values = [
             shape,
@@ -331,6 +366,10 @@ impl EmitterConfig {
             pair_text(self.rotation),
             colors.join(" "),
             space.to_string(),
+            collision.to_string(),
+            num(self.restitution),
+            num(self.friction),
+            format!("{:08x}", self.collision_mask),
         ];
         let mut s = format!("{HEADER}\n");
         for (name, value) in NAMES.iter().zip(values) {
@@ -351,6 +390,9 @@ impl EmitterConfig {
     /// gravity 0 300            # X Y
     /// colors ffd040ff ff400000 # 1 to 4 stops, RRGGBBAA
     /// space local              # world or local
+    /// collision bounce         # off, die or bounce
+    /// restitution 0.4          # 0 to 1, as is friction
+    /// collision_mask 00000003  # 8 hex digits
     /// ```
     ///
     /// Every value is checked against the limits [`EmitterConfig`] lists, so a config read back always passes

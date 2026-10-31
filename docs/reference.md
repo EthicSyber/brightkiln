@@ -3014,6 +3014,64 @@ between, alpha included. Set it to a list of colours or to one colour.
 `"world"` (live particles stay put when the emitter moves: a trail) or `"local"` (they move with it: a carried
 torch).
 
+### EmitterConfig.collision
+
+What particles do when they meet a shape in `Emitter.update` or `ParticleSet.update` given a grid or world: `"off"`
+(they pass through; the default), `"die"` (removed where they hit) or `"bounce"`. See [Particle collision](#particle-collision).
+
+### EmitterConfig.restitution
+
+With `collision="bounce"`: how much of the speed into a surface comes back out of it, 0 (none: the particle slides
+along) to 1 (all). 0.5 by default.
+
+### EmitterConfig.friction
+
+With `collision="bounce"`: how much of the speed along a surface each bounce takes away, 0 (none; the default) to 1
+(all).
+
+### EmitterConfig.collision_mask
+
+Which layers particles collide with: a shape is hit only when its layer shares a bit with this mask (as
+`collide.SpatialGrid.set_layers` and `collide.World` bodies set them). `0xFFFFFFFF`, every layer, by default; 0
+collides with nothing.
+
+### Particle collision
+
+Particles collide with the shapes of a `collide.SpatialGrid` (feed a tile layer in with `tiles.TileCollider.sync`) or
+the bodies of a `collide.World` (static, kinematic and dynamic alike) when the config's `collision` is `"die"` or
+`"bounce"` and you pass the grid or world to `update`. Plain `update(dt)` never collides.
+
+Each particle is a point, and each step its move from where it was to where it would end up is cast as a segment
+through the grid, so however fast it goes it cannot pass through a wall, even a zero-thickness segment; the first shape
+on the way (the smaller id on a tie) is the one it hits. With `"die"` it is removed there. With `"bounce"` its velocity
+is split along the surface normal: the part into the surface is reversed and scaled by `restitution`, the part along it
+scaled by `1 - friction`; it is put back a hair off the surface (1/64 unit, plus about a millionth of its distance from
+the origin) and carries on for the rest of the step. At most 4 hits are followed per particle per step (after the 4th
+it waits at the last one until the next step), so the cost is one grid raycast per moving particle per step, plus one
+per bounce.
+
+A particle whose move starts inside a shape (born inside one, or carried into one by a `"local"` emitter's move, which
+is not swept) dies with `"die"`, and moves freely for that step with `"bounce"`, so it can get out. `Emitter.hits`
+counts bounces and deaths. Collision follows the same determinism rules as the rest: the same seed, steps and shapes
+give bit-identical particles.
+
+```python
+from brightkiln import collide, particles, tiles
+
+layer = tiles.TileLayer(16, 2, (16, 16))
+layer.fill_rect(0, 1, 16, 1, 1)  # a floor along the bottom row: y 16 to 32
+ground = collide.SpatialGrid(32)
+tiles.TileCollider(layer).sync(layer, ground)
+
+sparks = particles.EmitterConfig(rate=0, burst=30, duration=0.01, spread=50, speed=(100, 200), gravity=(0, 500),
+                                 life=2, collision="bounce", restitution=0.4, friction=0.5)
+effects = particles.ParticleSet(seed=1)
+effects.spawn(sparks, (128, 4))
+for _ in range(60):
+    effects.update(1 / 60, ground)
+assert all(p.pos[1] < 16 for p in effects.particles())  # on the ground, none through it
+```
+
 ### EmitterConfig.validate()
 
 Checks every limit; `ValueError` if one fails.
@@ -3042,6 +3100,9 @@ life 1 2                  # MIN MAX, or one number for both: life, speed, size_s
 gravity 0 -20             # X Y
 colors 5a5a5ac8 3c3c3c00  # 1 to 4 colour stops, 8 hex digits RRGGBBAA each
 space world               # world or local
+collision bounce          # off, die or bounce
+restitution 0.4           # 0 to 1, as is friction
+collision_mask ffffffff   # 8 hex digits
 ```
 
 `burst` and `max_particles` take whole numbers; other numbers are decimal (`2`, `0.5`, `-20`, `1e3`). Every value is
@@ -3155,9 +3216,16 @@ Whether it is stopped with no particles left: a one-shot effect has finished.
 
 Makes `n` particles now, emitting or not; those that do not fit are dropped.
 
-### Emitter.update(dt)
+### Emitter.update(dt, collide=None)
 
-Lets `dt` seconds pass: moves, ages and removes particles, then makes new ones. Times of 0 or less are ignored.
+Lets `dt` seconds pass: moves, ages and removes particles, then makes new ones. Times of 0 or less are ignored. With
+`collide` (a `collide.SpatialGrid` or a `collide.World`), particles die on or bounce off its shapes as
+`EmitterConfig.collision` says (see [Particle collision](#particle-collision)); particles made during the step collide
+for the part of the step after their birth too. Anything else raises `TypeError`.
+
+### Emitter.hits()
+
+How many times the emitter's particles have hit a shape (bounces and deaths) since it was made.
 
 ### Emitter.particles()
 
@@ -3221,9 +3289,10 @@ Live particles over all emitters.
 
 Removes every emitter; ids are still never reused.
 
-### ParticleSet.update(dt)
+### ParticleSet.update(dt, collide=None)
 
-Updates every emitter (lowest id first), then removes finished one-shots.
+Updates every emitter (lowest id first), then removes finished one-shots. With `collide` (a `collide.SpatialGrid` or
+a `collide.World`), every emitter's particles collide with it as their configs say (see `Emitter.update`).
 
 ### particles.Particle(pos=(0, 0), vel=(0, 0), age=0.0, life=1.0, size=1.0, angle=0.0, color=(255, 255, 255), size_start=None, size_end=None, spin=0.0)
 

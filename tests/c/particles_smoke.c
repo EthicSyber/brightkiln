@@ -2,7 +2,8 @@
  * duration, position and angle, local space, replay from a saved generator state, reading particles out, dropping),
  * particle sets (spawn, add, views of emitters in a set, one-shots removing themselves, remove), tint and additive
  * blend in BkBlitOptions, drawing solid and sprite particles onto a software surface with and without a camera, the
- * same on a GPU canvas when built with -DBK_GPU (skipped if there is no GPU), preset text, and misuse.
+ * same on a GPU canvas when built with -DBK_GPU (skipped if there is no GPU), preset text, collision with a grid, a
+ * tile collider and a physics world, and misuse.
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/particles_smoke.c -Ltarget/release -lbrightkiln -lm
  * (add -DBK_GPU for the GPU part, with a library built with --features gpu). */
 #include <math.h>
@@ -411,6 +412,88 @@ static int presets(void) {
   return 0;
 }
 
+/* Particle collision: dying and bouncing on a grid fed by a tile collider, a physics world, masks and misuse. */
+static int collisions(void) {
+  const char *tiles = "brightkiln tiles 1\nsize 8 4\ntile 16 16\nrows\n. . . . . . . .\n. . . . . . . .\n"
+                      ". . . . . . . .\n1 1 1 1 1 1 1 1\n";
+  BkTileLayer *layer = NULL;
+  BkTileCollider *solid = NULL;
+  BkCollideGrid *grid = NULL;
+  CHECK(bk_tilelayer_from_text(tiles, strlen(tiles), NULL, &layer) == BK_OK, 400);
+  CHECK(bk_tilecollider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid) == BK_OK, 401);
+  CHECK(bk_collide_grid_new(32.0f, &grid) == BK_OK, 402);
+  CHECK(bk_tilecollider_sync_grid(solid, layer, grid, NULL) == BK_OK, 403);
+
+  BkEmitterConfig c;
+  CHECK(bk_emitter_config_init(&c) == BK_OK, 404);
+  CHECK(c.collision == BK_COLLISION_OFF && c.restitution == 0.5f && c.friction == 0.0f, 405);
+  CHECK(c.collision_mask == 0xFFFFFFFFu, 406);
+  c.rate = 120.0f;
+  c.direction = 90.0f; /* down, onto the floor at y = 48 */
+  c.spread = 4.0f;
+  c.speed.min = 100.0f;
+  c.speed.max = 3000.0f; /* up to 50 units a step: faster than the floor is thick */
+  c.gravity = v2(0.0f, 600.0f);
+  c.life.min = c.life.max = 3.0f;
+  c.collision = BK_COLLISION_BOUNCE;
+  c.friction = 0.5f;
+  BkEmitter *e = NULL;
+  CHECK(bk_emitter_new(&c, 5, &e) == BK_OK, 407);
+  CHECK(bk_emitter_set_position(e, v2(64.0f, 8.0f)) == BK_OK, 408);
+  CHECK(bk_emitter_start(e) == BK_OK, 409);
+  for (int i = 0; i < 90; i++) CHECK(bk_emitter_update_grid(e, 1.0f / 60.0f, grid) == BK_OK, 410);
+  BkParticle ps[512];
+  size_t n = 0;
+  uint64_t hits = 0;
+  CHECK(bk_emitter_particles(e, ps, 512, &n) == BK_OK && n > 100, 411);
+  for (size_t i = 0; i < n; i++) CHECK(ps[i].pos.y < 48.0f, 412); /* none got through */
+  CHECK(bk_emitter_hits(e, &hits) == BK_OK && hits > 0, 413);
+
+  /* Dying, through a set and a physics world with the same tiles as static bodies. */
+  BkPhysicsWorld *world = NULL;
+  BkTileCollider *solid2 = NULL;
+  CHECK(bk_physics_world_new(32.0f, &world) == BK_OK, 414);
+  CHECK(bk_tilecollider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid2) == BK_OK, 415);
+  CHECK(bk_tilecollider_sync_world(solid2, layer, world, NULL) == BK_OK, 416);
+  c.collision = BK_COLLISION_DIE;
+  c.rate = 0.0f;
+  c.burst = 40;
+  c.duration = 0.01f;
+  c.life.min = c.life.max = 100.0f;
+  BkParticleSet *set = NULL;
+  uint32_t id = 0;
+  CHECK(bk_particleset_new(3, &set) == BK_OK, 417);
+  CHECK(bk_particleset_spawn(set, &c, v2(64.0f, 8.0f), &id) == BK_OK, 418);
+  for (int i = 0; i < 120; i++) CHECK(bk_particleset_update_world(set, 1.0f / 60.0f, world) == BK_OK, 419);
+  CHECK(bk_particleset_contains(set, id) == 0, 420); /* all died on the floor: the one-shot ended */
+
+  /* A mask with no layer of the tiles' collides with nothing. */
+  c.collision_mask = 0;
+  CHECK(bk_particleset_spawn(set, &c, v2(64.0f, 8.0f), &id) == BK_OK, 421);
+  for (int i = 0; i < 120; i++) CHECK(bk_particleset_update_grid(set, 1.0f / 60.0f, grid) == BK_OK, 422);
+  CHECK(bk_particleset_contains(set, id) == 1, 423);
+
+  /* Misuse. */
+  c.collision = 7;
+  CHECK(bk_emitter_config_validate(&c) == BK_ERR_INVALID, 424);
+  c.collision = BK_COLLISION_BOUNCE;
+  c.restitution = 1.5f;
+  CHECK(bk_emitter_config_validate(&c) == BK_ERR_INVALID, 425);
+  c.restitution = 0.5f;
+  c.friction = NAN;
+  CHECK(bk_emitter_config_validate(&c) == BK_ERR_INVALID, 426);
+  CHECK(bk_emitter_update_grid(e, 0.1f, NULL) == BK_ERR_NULL, 427);
+  CHECK(bk_emitter_update_world(e, 0.1f, (BkPhysicsWorld *)grid) == BK_ERR_HANDLE, 428);
+  CHECK(bk_emitter_hits(e, NULL) == BK_ERR_NULL, 429);
+  CHECK(bk_particleset_update_grid(NULL, 0.1f, grid) == BK_ERR_NULL, 430);
+
+  CHECK(bk_particleset_free(set) == BK_OK && bk_emitter_free(e) == BK_OK, 431);
+  CHECK(bk_tilecollider_free(solid2) == BK_OK && bk_physics_world_free(world) == BK_OK, 432);
+  CHECK(bk_tilecollider_free(solid) == BK_OK && bk_collide_grid_free(grid) == BK_OK, 433);
+  CHECK(bk_tilelayer_free(layer) == BK_OK, 434);
+  return 0;
+}
+
 int main(void) {
   int r;
   if ((r = rng_and_config())) return r;
@@ -418,6 +501,7 @@ int main(void) {
   if ((r = sets())) return r;
   if ((r = drawing())) return r;
   if ((r = presets())) return r;
+  if ((r = collisions())) return r;
   puts("particles C smoke test passed");
   return 0;
 }

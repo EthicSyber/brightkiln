@@ -70,6 +70,30 @@
   comments read the same; random and nearly-right text never panics and whatever loads is valid and stable; a mangled
   line is reported where it is), C against Rust, the C smoke test, Python round trips with Hypothesis, the demo's
   reload.
+- **Particles**, piece 5b: collision, from Rust, C and Python. `EmitterConfig` gains `collision` (`Off`, the
+  default; `Die`; `Bounce`), `restitution` (0 to 1, default 0.5: how much speed into a surface comes back), `friction`
+  (0 to 1, default 0: how much speed along it each bounce takes) and `collision_mask` (the grid layers it hits, every
+  one by default). The collider is passed at update time: `Emitter::update_colliding(dt, &SpatialGrid)` and
+  `ParticleSet::update_colliding` (a `TileCollider` feeds tiles into a grid; `World::grid()` gives a physics world's
+  bodies); plain `update` never collides. Each step a particle's move is cast as a segment through the grid, so fast
+  particles never pass through walls, zero-thickness segments included; a bounce reflects the normal part of the
+  velocity (scaled by restitution) and scales the tangent part by `1 - friction`, puts the particle a hair off the
+  surface and goes on for the rest of the step, at most 4 hits per particle per step. A move that starts inside a
+  shape dies with `Die` and moves freely with `Bounce`; local-space carrying is not swept. `Emitter::hits` counts
+  bounces and deaths. Particles born during a step collide for the rest of it. Preset text gains `collision
+  off|die|bounce`, `restitution`, `friction` and `collision_mask` as 8 hex digits; 5a files load unchanged
+  (defaults). C: `BkEmitterConfig.collision` (`BK_COLLISION_OFF`, `_DIE`, `_BOUNCE`), `restitution`, `friction`,
+  `collision_mask`; `bk_emitter_update_grid`, `bk_emitter_update_world`, `bk_particleset_update_grid`,
+  `bk_particleset_update_world`, `bk_emitter_hits`. Python: `EmitterConfig.collision` (`"off"`, `"die"`,
+  `"bounce"`), `restitution`, `friction`, `collision_mask`; `Emitter.update(dt, collide)` and
+  `ParticleSet.update(dt, collide)` with a `collide.SpatialGrid` or `collide.World`; `Emitter.hits()`.
+  `particles_demo.py`: the ground, the fountain's basin, a ledge, a block and a thin ramp are in a grid; sparks
+  bounce, fountain drops die where they land, snow settles (all from their presets), C turns collision off and on, and
+  the HUD counts hits. `tilemap_demo.py`: crumbling blocks' debris bounces on the tiles below. Tested: dying, exact
+  bounces, sliding, the per-step hit bound, masks, starting inside, local space, tile colliders and worlds, sets and
+  one-shots, property tests (no tunnelling through a closed box at any speed and angle, rects or a segment; bit-for-bit
+  determinism), C against Rust (grid and world), the C smoke test, Python tests, preset round trips and errors, and
+  the demos.
 
 ## 0.26.0
 

@@ -9,6 +9,12 @@
 //! Everything is `f32` math with only `+ - * /`, `floor` and `sqrt` and seeded randomness, so the same inputs give
 //! bit-identical particles on the same machine.
 //!
+//! Particles can collide with the shapes of a [`SpatialGrid`] (so with a [`TileCollider`](crate::tiles::TileCollider)
+//! synced into one, or a [`World`](crate::collide::World) through [`World::grid`](crate::collide::World::grid)):
+//! set [`EmitterConfig::collision`] and call [`Emitter::update_colliding`] or [`ParticleSet::update_colliding`]
+//! instead of `update`. See [`Collision`] for how a particle's move is swept so fast ones never pass through thin
+//! walls.
+//!
 //! Configs save to and load from a small text format, one setting per line, so effects can live in files as
 //! presets ([`EmitterConfig::to_text`], [`EmitterConfig::from_text`], [`EmitterConfig::save`], [`EmitterConfig::load`]).
 //!
@@ -33,7 +39,7 @@
 //! assert!(fountain.particles().iter().all(|p| p.pos.y <= 200.0)); // none below the emitter yet
 //! ```
 
-use crate::collide::Vec2;
+use crate::collide::{QueryFilter, SpatialGrid, Vec2, ALL_LAYERS};
 use crate::rng::Rng;
 use crate::sprite::sin_cos_deg;
 use crate::Color;
@@ -143,6 +149,55 @@ pub enum Space {
     Local,
 }
 
+/// What a particle does when it meets a shape of the grid passed to [`Emitter::update_colliding`] (plain
+/// [`Emitter::update`] never collides).
+///
+/// Each step, a colliding particle's move from where it was to where it would end up is cast as a segment through the
+/// grid ([`SpatialGrid::raycast_with`], with [`EmitterConfig::collision_mask`] as the mask), so however fast it goes it
+/// cannot pass through a wall, and the first shape on the way (the smaller id on a tie) is the one it hits. The
+/// particle is a point: its drawn size plays no part.
+///
+/// - `Die`: the particle is removed where it hit.
+/// - `Bounce`: the particle's velocity is split along the surface normal; the part into the surface is reversed and
+///   scaled by [`EmitterConfig::restitution`], the part along it is scaled by `1 - friction`. It is put back a hair
+///   off the surface (1/64 unit plus about a millionth of its distance from the origin, so it starts the next cast
+///   outside), and goes on for the rest of the step with its new velocity. At most 4 hits are followed in one step;
+///   after the 4th the particle stays where it last hit until the next step.
+///
+/// A particle whose cast starts inside a shape (born inside, or carried into one by a [`Space::Local`] emitter's move,
+/// which is not swept) dies with `Die`, and with `Bounce` moves freely for that step, so it can get out. Hits are
+/// counted in [`Emitter::hits`].
+///
+/// ```
+/// use brightkiln::collide::{Shape, SpatialGrid, Vec2};
+/// use brightkiln::particles::{Collision, Emitter, EmitterConfig};
+///
+/// let mut floor = SpatialGrid::new(32.0).unwrap();
+/// floor.insert(Shape::rect(0.0, 100.0, 200.0, 10.0), 0).unwrap();
+/// let mut cfg = EmitterConfig::default();
+/// cfg.direction = 90.0; // straight down
+/// cfg.speed = (6000.0, 6000.0); // 100 units a step at 60 steps a second: one step crosses the floor
+/// cfg.collision = Collision::Bounce;
+/// cfg.restitution = 0.5;
+/// let mut e = Emitter::new(cfg, 1).unwrap();
+/// e.set_position(Vec2::new(50.0, 50.0)).unwrap();
+/// e.burst(1);
+/// e.update_colliding(1.0 / 60.0, &floor);
+/// let p = e.particles()[0];
+/// assert!(p.pos.y < 100.0 && p.vel.y == -3000.0); // bounced off the top, at half the speed
+/// assert_eq!(e.hits(), 1);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Collision {
+    /// Particles pass through everything (the default).
+    #[default]
+    Off,
+    /// Particles are removed when they hit a shape.
+    Die,
+    /// Particles bounce off shapes.
+    Bounce,
+}
+
 /// How an emitter makes particles. Pairs are `(min, max)`: each particle draws its own value between them.
 ///
 /// Every number must be finite. [`Emitter::new`] and [`Emitter::set_config`] check the limits given here and refuse
@@ -216,6 +271,17 @@ pub struct EmitterConfig {
     pub color_count: u8,
     /// Whether particles move with the emitter.
     pub space: Space,
+    /// What particles do when they meet a shape in [`Emitter::update_colliding`]; [`Collision::Off`] by default.
+    pub collision: Collision,
+    /// With [`Collision::Bounce`], how much of the speed into a surface comes back out of it, 0 (none: the particle
+    /// slides along) to 1 (all). 0.5 by default.
+    pub restitution: f32,
+    /// With [`Collision::Bounce`], how much of the speed along a surface each bounce takes away, 0 (none, the
+    /// default) to 1 (all).
+    pub friction: f32,
+    /// Which grid layers particles collide with: a shape is hit only when its layer shares a bit with this mask (see
+    /// [`QueryFilter`]). Every layer ([`ALL_LAYERS`]) by default; 0 collides with nothing.
+    pub collision_mask: u32,
 }
 
 const WHITE: Color = Color { r: 255, g: 255, b: 255, a: 255 };
@@ -242,6 +308,10 @@ impl Default for EmitterConfig {
             colors: [WHITE; BK_MAX_COLOR_STOPS],
             color_count: 1,
             space: Space::World,
+            collision: Collision::Off,
+            restitution: 0.5,
+            friction: 0.0,
+            collision_mask: ALL_LAYERS,
         }
     }
 }
@@ -289,7 +359,9 @@ impl EmitterConfig {
             && pair_ok(self.size_end, 0.0, m)
             && pair_ok(self.spin, -m, m)
             && pair_ok(self.rotation, -m, m)
-            && (1..=BK_MAX_COLOR_STOPS as u8).contains(&self.color_count);
+            && (1..=BK_MAX_COLOR_STOPS as u8).contains(&self.color_count)
+            && in_range(self.restitution, 0.0, 1.0)
+            && in_range(self.friction, 0.0, 1.0);
         if ok {
             Ok(())
         } else {
@@ -420,6 +492,7 @@ pub struct Emitter {
     phase_start: f64,
     phase_count: u64,
     dropped: u64,
+    hits: u64,
 }
 
 impl Emitter {
@@ -448,6 +521,7 @@ impl Emitter {
             phase_start: 0.0,
             phase_count: 0,
             dropped: 0,
+            hits: 0,
         })
     }
 
@@ -696,7 +770,7 @@ impl Emitter {
     /// ```
     pub fn burst(&mut self, n: u32) {
         for i in 0..n {
-            if !self.spawn(0.0) {
+            if !self.spawn(0.0, None) {
                 self.dropped += (n - i - 1) as u64;
                 break;
             }
@@ -779,14 +853,59 @@ impl Emitter {
     /// assert_eq!(e.count(), 3);
     /// ```
     pub fn update(&mut self, dt: f32) {
+        self.advance(dt, None);
+    }
+
+    /// As [`update`](Self::update), with particles colliding with the shapes in `grid` as
+    /// [`EmitterConfig::collision`] says (see [`Collision`]). Particles made during the step collide for the part of
+    /// the step after their birth too. With [`Collision::Off`] it is the same as `update`.
+    ///
+    /// To collide with tiles, sync a [`TileCollider`](crate::tiles::TileCollider) into the grid; to collide with a
+    /// physics [`World`](crate::collide::World)'s bodies, pass [`World::grid`](crate::collide::World::grid).
+    ///
+    /// ```
+    /// use brightkiln::collide::{Shape, SpatialGrid, Vec2};
+    /// use brightkiln::particles::{Collision, Emitter, EmitterConfig};
+    ///
+    /// let mut walls = SpatialGrid::new(32.0).unwrap();
+    /// walls.insert(Shape::rect(0.0, 0.0, 10.0, 200.0), 0).unwrap();
+    /// let mut cfg = EmitterConfig::default();
+    /// cfg.direction = 180.0; // left, into the wall
+    /// cfg.speed = (100.0, 100.0);
+    /// cfg.rate = 60.0;
+    /// cfg.collision = Collision::Die;
+    /// let mut e = Emitter::new(cfg, 2).unwrap();
+    /// e.set_position(Vec2::new(30.0, 100.0)).unwrap();
+    /// e.start();
+    /// for _ in 0..60 {
+    ///     e.update_colliding(1.0 / 60.0, &walls);
+    /// }
+    /// assert!(e.particles().iter().all(|p| p.pos.x > 10.0)); // none got into the wall
+    /// assert!(e.hits() > 40); // most of the 60 died on it
+    /// ```
+    pub fn update_colliding(&mut self, dt: f32, grid: &SpatialGrid) {
+        self.advance(dt, Some(grid));
+    }
+
+    /// How many times this emitter's particles have hit a shape (bounces and deaths) since it was made.
+    ///
+    /// ```
+    /// # use brightkiln::particles::{Emitter, EmitterConfig};
+    /// let e = Emitter::new(EmitterConfig::default(), 0).unwrap();
+    /// assert_eq!(e.hits(), 0);
+    /// ```
+    pub fn hits(&self) -> u64 {
+        self.hits
+    }
+
+    fn advance(&mut self, dt: f32, grid: Option<&SpatialGrid>) {
         if !dt.is_finite() || dt <= 0.0 {
             return;
         }
         let cfg = self.config;
-        self.particles.retain_mut(|p| {
-            step(p, &cfg, dt);
-            p.age < p.life
-        });
+        let grid = grid.filter(|_| cfg.collision != Collision::Off && cfg.collision_mask != 0);
+        let hits = &mut self.hits;
+        self.particles.retain_mut(|p| step(p, &cfg, dt, grid, hits) && p.age < p.life);
         if !self.emitting {
             return;
         }
@@ -814,7 +933,7 @@ impl Emitter {
                     for k in first..=target {
                         let born = self.phase_start + k as f64 / rate;
                         let age = ((t_end - born) as f32).max(0.0);
-                        if !self.spawn(age) {
+                        if !self.spawn(age, grid) {
                             self.dropped += target - k;
                             break;
                         }
@@ -830,7 +949,7 @@ impl Emitter {
     }
 
     /// Make one particle and move it on by `age` seconds. `false` (counting it as dropped) if the pool is full.
-    fn spawn(&mut self, age: f32) -> bool {
+    fn spawn(&mut self, age: f32, grid: Option<&SpatialGrid>) -> bool {
         let cfg = &self.config;
         if self.particles.len() >= cfg.max_particles as usize {
             self.dropped += 1;
@@ -874,29 +993,73 @@ impl Emitter {
             size_end,
             spin,
         };
-        if age > 0.0 {
-            step(&mut p, cfg, age);
-            if p.age >= p.life {
-                return true; // born and gone within the step
-            }
+        if age > 0.0 && !(step(&mut p, cfg, age, grid, &mut self.hits) && p.age < p.life) {
+            return true; // born and gone within the step
         }
         self.particles.push(p);
         true
     }
 }
 
-/// Move a particle on by `h` seconds and refresh its size, angle and colour.
-fn step(p: &mut Particle, cfg: &EmitterConfig, h: f32) {
+/// The most hits followed in one step (see [`Collision`]).
+const MAX_HITS: u32 = 4;
+/// How far off a surface a bounced particle is put back: this, plus `SKIN_SCALE` times `|x| + |y|`.
+const SKIN: f32 = 1.0 / 64.0;
+const SKIN_SCALE: f32 = 1.0 / 1_048_576.0;
+
+/// Move a particle on by `h` seconds and refresh its size, angle and colour. With a grid, the move is swept through
+/// it (see [`Collision`]); `false` if the particle hit something and dies.
+fn step(p: &mut Particle, cfg: &EmitterConfig, h: f32, grid: Option<&SpatialGrid>, hits: &mut u64) -> bool {
     let damp = (1.0 - cfg.drag * h).max(0.0);
     p.vel.x = (p.vel.x + cfg.gravity.x * h) * damp;
     p.vel.y = (p.vel.y + cfg.gravity.y * h) * damp;
-    p.pos.x += p.vel.x * h;
-    p.pos.y += p.vel.y * h;
+    let alive = match grid {
+        Some(g) => sweep(p, cfg, h, g, hits),
+        None => {
+            p.pos.x += p.vel.x * h;
+            p.pos.y += p.vel.y * h;
+            true
+        }
+    };
     p.angle = wrap_deg(p.angle + p.spin * h);
     p.age += h;
     let t = (p.age / p.life).min(1.0);
     p.size = p.size_start + (p.size_end - p.size_start) * t;
     p.color = cfg.color_at(t);
+    alive
+}
+
+/// Move a particle by its velocity for `h` seconds through `grid`, dying or bouncing as `cfg.collision` says.
+fn sweep(p: &mut Particle, cfg: &EmitterConfig, h: f32, grid: &SpatialGrid, hits: &mut u64) -> bool {
+    let filter = QueryFilter::new().with_mask(cfg.collision_mask);
+    let die = cfg.collision == Collision::Die;
+    let mut left = h;
+    for _ in 0..MAX_HITS {
+        let to = Vec2::new(p.pos.x + p.vel.x * left, p.pos.y + p.vel.y * left);
+        let Some((_, hit)) = grid.raycast_with(p.pos, to, &filter) else {
+            p.pos = to;
+            return true;
+        };
+        if hit.inside && !die {
+            p.pos = to; // started inside: move freely this step so it can get out
+            return true;
+        }
+        *hits += 1;
+        if die {
+            p.pos = hit.point;
+            return false;
+        }
+        let n = hit.normal;
+        let vn = p.vel.x * n.x + p.vel.y * n.y;
+        let (tx, ty) = (p.vel.x - vn * n.x, p.vel.y - vn * n.y);
+        let keep = 1.0 - cfg.friction;
+        let back = vn * cfg.restitution;
+        p.vel = Vec2::new(tx * keep - back * n.x, ty * keep - back * n.y);
+        let skin = SKIN + (hit.point.x.abs() + hit.point.y.abs()) * SKIN_SCALE;
+        p.pos = Vec2::new(hit.point.x + n.x * skin, hit.point.y + n.y * skin);
+        left *= 1.0 - hit.t;
+    }
+    true
 }
 
 struct Entry {
@@ -1182,6 +1345,42 @@ impl ParticleSet {
         }
         for e in self.emitters.values_mut() {
             e.emitter.update(dt);
+        }
+        self.emitters.retain(|_, e| !(e.one_shot && e.emitter.is_done()));
+    }
+
+    /// As [`update`](Self::update), with every emitter's particles colliding with `grid` as its config says (see
+    /// [`Emitter::update_colliding`]).
+    ///
+    /// ```
+    /// use brightkiln::collide::{Shape, SpatialGrid, Vec2};
+    /// use brightkiln::particles::{Collision, EmitterConfig, ParticleSet};
+    ///
+    /// let mut ground = SpatialGrid::new(64.0).unwrap();
+    /// ground.insert(Shape::rect(-100.0, 20.0, 200.0, 20.0), 0).unwrap();
+    /// let mut debris = EmitterConfig::default();
+    /// debris.rate = 0.0;
+    /// debris.burst = 16;
+    /// debris.duration = 0.01;
+    /// debris.spread = 120.0;
+    /// debris.gravity = Vec2::new(0.0, 400.0);
+    /// debris.life = (3.0, 3.0);
+    /// debris.collision = Collision::Bounce;
+    /// debris.friction = 0.3;
+    /// let mut set = ParticleSet::new(4);
+    /// set.spawn(debris, Vec2::ZERO).unwrap();
+    /// for _ in 0..120 {
+    ///     set.update_colliding(1.0 / 60.0, &ground);
+    /// }
+    /// assert_eq!(set.particle_count(), 16);
+    /// assert!(set.particles().all(|p| p.pos.y < 20.0)); // all resting on (or bouncing above) the ground
+    /// ```
+    pub fn update_colliding(&mut self, dt: f32, grid: &SpatialGrid) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        for e in self.emitters.values_mut() {
+            e.emitter.update_colliding(dt, grid);
         }
         self.emitters.retain(|_, e| !(e.one_shot && e.emitter.is_done()));
     }

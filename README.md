@@ -200,7 +200,8 @@ Emitters make sparks, smoke, dust, rain and snow: a spawn shape, a rate or a bur
 spin, gravity and drag, and colours over a life; a particle set holds many and plays one-shot effects that clean up
 after themselves. Particles draw as squares, discs or animated sprite-sheet frames, see-through or additive, through
 a camera, on both renderers, and the same seed replays them bit for bit. Effects save to and load from small preset
-text files (`EmitterConfig.save`, `EmitterConfig.load`).
+text files (`EmitterConfig.save`, `EmitterConfig.load`), and particles can die on or bounce off a collision grid, tile
+colliders and physics worlds included, with swept moves so fast sparks never pass through walls.
 
 ```python no-run
 from brightkiln import particles

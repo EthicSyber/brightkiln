@@ -19,12 +19,14 @@
 use crate::camera::Camera2D;
 use crate::collide::Vec2;
 use crate::ffi_camera::BkCamera;
+use crate::ffi_collide::BkCollideGrid;
 use crate::ffi_collide::{c, fail, invalid, list, lock, out, put, run, yes, BkVec2};
 use crate::ffi_sprite::blend_mode;
 use crate::ffi_tiles::text;
+use crate::ffi_world::BkPhysicsWorld;
 use crate::particles::{
-    Emitter, EmitterConfig, Particle, ParticleError, ParticleSet, ParticleShape, ParticleSprite, ParticleStyle,
-    PresetError, Space, SpawnShape, BK_MAX_COLOR_STOPS,
+    Collision, Emitter, EmitterConfig, Particle, ParticleError, ParticleSet, ParticleShape, ParticleSprite,
+    ParticleStyle, PresetError, Space, SpawnShape, BK_MAX_COLOR_STOPS,
 };
 use crate::rng::Rng;
 use crate::{copy_out, next_handle, Color, SpriteSheet, Surface, BK_ERR_HANDLE, BK_ERR_IO, BK_ERR_NULL, BK_OK};
@@ -47,6 +49,14 @@ pub const BK_SPAWN_LINE: u32 = 4;
 pub const BK_SPACE_WORLD: u32 = 0;
 /// `BkEmitterConfig.space`: live particles move along with the emitter.
 pub const BK_SPACE_LOCAL: u32 = 1;
+
+/// `BkEmitterConfig.collision`: particles pass through everything (the default).
+pub const BK_COLLISION_OFF: u32 = 0;
+/// `BkEmitterConfig.collision`: particles are removed when they hit a shape in `bk_emitter_update_grid` and friends.
+pub const BK_COLLISION_DIE: u32 = 1;
+/// `BkEmitterConfig.collision`: particles bounce off shapes, keeping `restitution` of the speed into the surface and
+/// losing `friction` of the speed along it.
+pub const BK_COLLISION_BOUNCE: u32 = 2;
 
 /// `BkParticleStyle.shape`: solid particles are squares `size` pixels across (the default).
 pub const BK_PARTICLE_SQUARE: u32 = 0;
@@ -107,6 +117,17 @@ pub struct BkEmitterConfig {
     pub color_count: u32,
     /// `BK_SPACE_WORLD` or `BK_SPACE_LOCAL`.
     pub space: u32,
+    /// `BK_COLLISION_OFF`, `BK_COLLISION_DIE` or `BK_COLLISION_BOUNCE`: what particles do when they meet a shape in
+    /// `bk_emitter_update_grid` / `_world` (plain `bk_emitter_update` never collides).
+    pub collision: u32,
+    /// With `BK_COLLISION_BOUNCE`: how much of the speed into a surface comes back, 0 to 1 (0.5 by default).
+    pub restitution: f32,
+    /// With `BK_COLLISION_BOUNCE`: how much of the speed along a surface each bounce takes away, 0 to 1 (0 by
+    /// default).
+    pub friction: f32,
+    /// Which layers particles collide with: a shape is hit only when its layer shares a bit with this mask
+    /// (`0xFFFFFFFF`, every layer, by default; 0 collides with nothing).
+    pub collision_mask: u32,
 }
 
 /// One live particle, as `bk_emitter_particles` reads it out (or as you pass it to `bk_surface_draw_particles`).
@@ -271,6 +292,12 @@ pub(crate) fn config(c: &BkEmitterConfig) -> Result<EmitterConfig, i32> {
         BK_SPACE_LOCAL => Space::Local,
         s => return Err(invalid(format!("unknown space {s} (use BK_SPACE_WORLD or BK_SPACE_LOCAL)"))),
     };
+    let collision = match c.collision {
+        BK_COLLISION_OFF => Collision::Off,
+        BK_COLLISION_DIE => Collision::Die,
+        BK_COLLISION_BOUNCE => Collision::Bounce,
+        v => return Err(invalid(format!("unknown collision {v} (use a BK_COLLISION_* value)"))),
+    };
     if !(1..=BK_MAX_COLOR_STOPS as u32).contains(&c.color_count) {
         return Err(invalid(format!("color_count must be 1 to {BK_MAX_COLOR_STOPS}, not {}", c.color_count)));
     }
@@ -293,6 +320,10 @@ pub(crate) fn config(c: &BkEmitterConfig) -> Result<EmitterConfig, i32> {
         colors: c.colors.map(Color::from_u32),
         color_count: c.color_count as u8,
         space,
+        collision,
+        restitution: c.restitution,
+        friction: c.friction,
+        collision_mask: c.collision_mask,
     };
     cfg.validate().map_err(|_| {
         invalid("an emitter config value is not finite, out of range, or has min above max (see BkEmitterConfig)")
@@ -333,6 +364,14 @@ pub(crate) fn c_config(cfg: &EmitterConfig) -> BkEmitterConfig {
             Space::World => BK_SPACE_WORLD,
             Space::Local => BK_SPACE_LOCAL,
         },
+        collision: match cfg.collision {
+            Collision::Off => BK_COLLISION_OFF,
+            Collision::Die => BK_COLLISION_DIE,
+            Collision::Bounce => BK_COLLISION_BOUNCE,
+        },
+        restitution: cfg.restitution,
+        friction: cfg.friction,
+        collision_mask: cfg.collision_mask,
     }
 }
 
@@ -749,6 +788,42 @@ pub unsafe extern "C" fn bk_emitter_update(emitter: *mut BkEmitter, dt: f32) -> 
     })
 }
 
+/// As `bk_emitter_update`, with particles colliding with the shapes in `grid` as the config's `collision` says:
+/// each particle's move is cast as a segment through the grid (with `collision_mask`), so fast particles never pass
+/// through thin walls; it dies or bounces at the first shape it meets. Feed tiles in with
+/// `bk_tilecollider_sync_grid`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_emitter_update_grid(emitter: *mut BkEmitter, dt: f32, grid: *const BkCollideGrid) -> i32 {
+    with(emitter, |e| {
+        let g = crate::ffi_collide::find(grid)?;
+        e.update_colliding(dt, &lock(&g));
+        Ok(BK_OK)
+    })
+}
+
+/// As `bk_emitter_update_grid`, colliding with the bodies of a physics world (static, kinematic and dynamic alike).
+#[no_mangle]
+pub unsafe extern "C" fn bk_emitter_update_world(
+    emitter: *mut BkEmitter,
+    dt: f32,
+    world: *const BkPhysicsWorld,
+) -> i32 {
+    with(emitter, |e| {
+        let w = crate::ffi_world::find(world)?;
+        e.update_colliding(dt, lock(&w).grid());
+        Ok(BK_OK)
+    })
+}
+
+/// Writes how many times the emitter's particles have hit a shape (bounces and deaths) since it was made to `*hits`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_emitter_hits(emitter: *const BkEmitter, hits: *mut u64) -> i32 {
+    with(emitter, |e| {
+        *out(hits, "the hit count")? = e.hits();
+        Ok(BK_OK)
+    })
+}
+
 /// Writes the live particles, oldest first (the order to draw them in), to `(particles, cap, *count)`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_emitter_particles(
@@ -974,6 +1049,34 @@ pub unsafe extern "C" fn bk_particleset_clear(set: *mut BkParticleSet) -> i32 {
 pub unsafe extern "C" fn bk_particleset_update(set: *mut BkParticleSet, dt: f32) -> i32 {
     with_set(set, |s| {
         s.update(dt);
+        Ok(BK_OK)
+    })
+}
+
+/// As `bk_particleset_update`, with every emitter's particles colliding with `grid` (see `bk_emitter_update_grid`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_particleset_update_grid(
+    set: *mut BkParticleSet,
+    dt: f32,
+    grid: *const BkCollideGrid,
+) -> i32 {
+    with_set(set, |s| {
+        let g = crate::ffi_collide::find(grid)?;
+        s.update_colliding(dt, &lock(&g));
+        Ok(BK_OK)
+    })
+}
+
+/// As `bk_particleset_update_grid`, colliding with the bodies of a physics world.
+#[no_mangle]
+pub unsafe extern "C" fn bk_particleset_update_world(
+    set: *mut BkParticleSet,
+    dt: f32,
+    world: *const BkPhysicsWorld,
+) -> i32 {
+    with_set(set, |s| {
+        let w = crate::ffi_world::find(world)?;
+        s.update_colliding(dt, lock(&w).grid());
         Ok(BK_OK)
     })
 }

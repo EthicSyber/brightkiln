@@ -7,10 +7,11 @@
 Carry the torch with the arrows, WASD, the left stick or the d-pad. Space (or the bottom face button) sets off an
 explosion at the torch and a left click sets one off under the mouse. L switches the torch's flame between local space
 (the flame moves with the torch) and world space (it leaves a trail), F turns the fountain on and off and N the snow.
-Zoom with = and - (or the shoulder buttons). P reads the preset files again and starts over with them (edit one
-while the demo runs to tune an effect; a broken file is reported with its line and the old presets stay). T replays everything since the last reset from the same seed and checks
-that the last frame comes out the same; R resets; Esc quits. `--frames N` quits after N frames; `--log-stalls` prints
-any long pause between frames.
+C turns particle collision on and off. Zoom with = and - (or the shoulder buttons). P reads the preset files again and
+starts over with them (edit one while the demo runs to tune an effect; a broken file is reported with its line and the
+old presets stay). T replays everything since the last reset from the same seed and checks that the last frame comes
+out the same; R resets; Esc quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between
+frames.
 
 How it is built: every effect is a `brightkiln.particles.EmitterConfig`, read from a particle preset file in
 python/presets/ (fountain.txt, flame.txt, sparks.txt, smoke.txt, snow.txt) with `EmitterConfig.load`.
@@ -28,6 +29,12 @@ python/presets/ (fountain.txt, flame.txt, sparks.txt, smoke.txt, snow.txt) with 
 - The snow is a world-space emitter with a wide `("rect", w, h)` spawn shape, kept just above the camera's view, so the
   flakes stay where they are in the world as the view scrolls. Behind it, a row of hills is a tile layer drawn through
   `Camera.parallax`.
+- The ground, the fountain's basin, a ledge, a block and a ramp (a zero-thickness `collide.Segment`) are shapes in a
+  `collide.SpatialGrid`. The sparks, fountain and snow presets set ``collision``: sparks bounce off them (keeping some
+  speed, losing some to friction), the fountain's drops vanish where they land, and snowflakes settle where they land. The
+  demo passes the grid to `update` while collision is on (C), and nothing else: without it they all fall through.
+  Every particle's move is cast through the grid, so even the fastest sparks never pass through the thin ramp. The HUD
+  counts the hits (`Emitter.hits`).
 - Everything is drawn with `draw_particles(..., camera)`, which maps world to screen, scales with the zoom and keeps
   inside the camera's viewport. The same calls draw on a `Surface` and on a `gpu.Canvas`.
 
@@ -44,6 +51,7 @@ import brightkiln as bk
 import demo_common as demo
 from brightkiln import actions
 from brightkiln import camera as cm
+from brightkiln import collide as co
 from brightkiln import gamepad as gp
 from brightkiln import particles as px
 from brightkiln import tiles
@@ -54,7 +62,10 @@ STEP = 1 / 60
 SEED = 2027
 WORLD_W, WORLD_H, GROUND = 2400.0, float(H - HUD), 470.0  # the world's size; the ground's top
 TORCH_SIZE, TORCH_SPEED, START = (10.0, 30.0), 260.0, (300.0, 400.0)
-FOUNTAIN_AT = (760.0, GROUND)
+FOUNTAIN_AT = (760.0, GROUND)  # the middle of the basin's foot; the drops start just above the basin
+BASIN = (720.0, GROUND - 14, 80.0, 14.0)
+ROCKS = [(1000.0, 380.0, 160.0, 16.0), (1300.0, 410.0, 60.0, 60.0)]  # a ledge and a block: x, y, w, h
+RAMP = ((1500.0, GROUND), (1700.0, 390.0))  # a slope, as a zero-thickness segment
 ZOOM_STEP, ZOOM_MIN, ZOOM_MAX = 1.25, 0.75, 3.0
 HILLS = (0.4, 0.4)  # parallax factors of the hills
 FRAME = 16  # the hill tiles are 16 x 16, stretched to 32 x 32 cells
@@ -72,10 +83,12 @@ button zoom_in = key equals, key kp_plus, pad right_shoulder
 button zoom_out = key minus, key kp_minus, pad left_shoulder
 button replay = key t
 button presets = key p
+button collide = key c
 button reset = key r, pad start
 button quit = key escape
 """
-EDGES = ("explode", "local", "fountain", "snow", "zoom_in", "zoom_out")  # the buttons a tick reads (and a replay)
+# The buttons a tick reads (and a replay).
+EDGES = ("explode", "local", "fountain", "snow", "collide", "zoom_in", "zoom_out")
 
 # The explosions' colours, picked with the game's Rng: sparks from hot to clear.
 PALETTES = [
@@ -136,6 +149,18 @@ def hills():
     return layer
 
 
+def level_shapes():
+    """The solid things particles meet: the ground, the fountain's basin, the rocks and the ramp, in a grid."""
+    grid = co.SpatialGrid(64)
+    # The ground is wider than the world, as snow falls past its edges too.
+    grid.insert(co.Rect(-1000, GROUND, WORLD_W + 2000, WORLD_H - GROUND))
+    grid.insert(co.Rect(*BASIN))
+    for r in ROCKS:
+        grid.insert(co.Rect(*r))
+    grid.insert(co.Segment(*RAMP))
+    return grid
+
+
 def fingerprint(*sources):
     """A short hash of every particle's position, size, angle and colour: the same frame gives the same text."""
     h = hashlib.sha256()
@@ -155,6 +180,7 @@ class Game:
         self.cam = cm.Camera(VIEWPORT)
         self.pcam = cm.Camera(VIEWPORT)  # the parallax camera for the hills, filled in again every frame
         self.drops, self.hill_sheet, self.far = make_drops(), make_hill_sheet(), hills()
+        self.level = level_shapes()
         self.sheet = bk.SpriteSheet(self.drops, (DROP, DROP))
         self.looks = {}  # per kind of target: the fountain's style and the hills' tile set
         self.running, self.log, self.mouse, self.clicks = True, [], None, []
@@ -163,7 +189,7 @@ class Game:
         self.reset()
 
     def close(self):
-        for o in (self.fountain, self.snow, self.glow, self.smoke, self.ctl, self.cam, self.pcam, self.far):
+        for o in (self.fountain, self.snow, self.glow, self.smoke, self.ctl, self.cam, self.pcam, self.far, self.level):
             o.close()
 
     def say(self, line):
@@ -176,10 +202,10 @@ class Game:
         for o in (self.fountain, self.snow, self.glow, self.smoke):
             if o is not None:
                 o.close()
-        self.ticks, self.explosions, self.inputs = 0, 0, []
+        self.ticks, self.explosions, self.inputs, self.hits = 0, 0, [], 0
         self.rng = px.Rng(SEED)
         self.torch = START
-        self.space, self.fountain_on, self.snow_on = "local", True, True
+        self.space, self.fountain_on, self.snow_on, self.collide_on = "local", True, True, True
         cam = self.cam
         cam.bounds = (0, 0, WORLD_W, WORLD_H)
         cam.dead_zone = (160, 100)
@@ -187,7 +213,7 @@ class Game:
         cam.zoom = 1.0
         cam.center = (W / 2, WORLD_H / 2)
         self.fountain = px.Emitter(self.presets["fountain"], seed=SEED + 1)
-        self.fountain.position = FOUNTAIN_AT
+        self.fountain.position = (FOUNTAIN_AT[0], BASIN[1] - 1)
         self.fountain.start()
         self.snow = px.Emitter(self.presets["snow"], seed=SEED + 2)
         self.snow.start()
@@ -202,7 +228,7 @@ class Game:
         self.fire = self.glow.get(self.fire_id)  # ...and this is a view of it, to move every tick
         self.move_snow()
         for _ in range(240):  # four seconds of snow, so the sky is not empty at the start
-            self.snow.update(STEP)
+            self.snow.update(STEP, self.level)
         if not replaying:
             self.playback = self.goal = None
             self.say(f"particles: seed {SEED}")
@@ -312,6 +338,9 @@ class Game:
             self.snow_on = not self.snow_on
             (self.snow.start if self.snow_on else self.snow.stop)()
             self.say(f"snow {'on' if self.snow_on else 'off'}")
+        if "collide" in edges:
+            self.collide_on = not self.collide_on
+            self.say(f"collision {'on' if self.collide_on else 'off'}")
         notches = ("zoom_in" in edges) - ("zoom_out" in edges)
         if notches:
             z = min(max(self.cam.zoom * ZOOM_STEP ** notches, ZOOM_MIN), ZOOM_MAX)
@@ -329,10 +358,13 @@ class Game:
         self.cam.follow(self.torch)
         self.cam.update(STEP)
         self.move_snow()
-        self.fountain.update(STEP)
-        self.snow.update(STEP)
-        self.glow.update(STEP)
+        shapes = self.level if self.collide_on else None  # with None, nothing collides
+        self.fountain.update(STEP, shapes)
+        self.snow.update(STEP, shapes)
+        self.glow.update(STEP, shapes)  # the sparks bounce; the flame's preset has no collision
         self.smoke.update(STEP)
+        if shapes is not None:
+            self.hits = self.fountain.hits() + self.snow.hits()
 
     def explode(self, pos):
         """Two one-shot effects; the palette comes from the seeded Rng, so a replay picks the same ones."""
@@ -373,8 +405,11 @@ class Game:
         target.fill(SKY)
         target.draw_tiles(self.far, hill_tiles, cam.parallax(*HILLS, into=self.pcam))
         bk.draw.rect(target, GROUND_COLOR, cam.world_rect_to_screen((0, GROUND, WORLD_W, WORLD_H - GROUND)))
-        fx, fy = FOUNTAIN_AT
-        bk.draw.rect(target, (90, 90, 110), cam.world_rect_to_screen((fx - 40, fy - 14, 80, 14)))
+        bk.draw.rect(target, (90, 90, 110), cam.world_rect_to_screen(BASIN))
+        for r in ROCKS:
+            bk.draw.rect(target, GROUND_COLOR, cam.world_rect_to_screen(r))
+        a, b = (cam.world_to_screen(p) for p in RAMP)
+        bk.draw.line(target, (150, 140, 170), a, b, max(2, round(3 * cam.zoom)))
         target.draw_particles(self.fountain, drops, cam)
         target.draw_particles(self.smoke, px.Style(shape="square"), cam)
         tx, ty = self.torch
@@ -387,10 +422,11 @@ class Game:
 
     def draw_hud(self, target, font):
         font.draw(target, "move: arrows/WASD   explode: Space/click   flame space: L   fountain: F   snow: N   "
-                          "zoom: = -   replay: T   reset: R   presets: P", (12, 6), 13, GOLD)
+                          "collide: C   zoom: = -   replay: T   reset: R   presets: P", (12, 6), 13, GOLD)
         n = self.counts()
         status = "  ".join(f"{k} {v}" for k, v in n.items())
         status += f"  total {sum(v for k, v in n.items() if k != 'one-shots')}  flame {self.space}  zoom {self.cam.zoom:.2f}"
+        status += f"  collision {'on' if self.collide_on else 'off'} ({self.hits} fountain/snow hits)"
         if self.playback is not None:
             status += f"  REPLAY {len(self.inputs)}/{len(self.playback)}"
         font.draw(target, status, (12, 25), 13, DIM)

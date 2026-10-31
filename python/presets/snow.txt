@@ -11,3 +11,6 @@ gravity 6 4              # a little wind
 size_start 2 4
 size_end 2 4
 colors ffffffe6 dce6ffa0
+collision bounce         # no bounce and full friction: flakes settle where they land
+restitution 0
+friction 1

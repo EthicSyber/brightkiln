@@ -27,6 +27,15 @@ the `EmitterConfig` properties are, in any order (settings left out keep their d
     gravity 0 -20           # X Y
     colors 5a5a5ac8 3c3c3c00  # 1 to 4 stops, RRGGBBAA
     space world             # or local
+    collision bounce        # off, die or bounce; then restitution, friction (0 to 1), collision_mask (8 hex digits)
+
+Particles can collide with the shapes of a `collide.SpatialGrid` (feed tiles in with `tiles.TileCollider.sync`)
+or the bodies of a `collide.World`: set `EmitterConfig.collision` to ``"die"`` or ``"bounce"`` and pass the grid or
+world to `Emitter.update` / `ParticleSet.update`. Each particle's move is cast as a segment, so fast particles never
+pass through thin walls::
+
+    sparks.collision, sparks.restitution, sparks.friction = "bounce", 0.4, 0.2
+    effects.update(1 / 60, level_grid)
 
 Bad text raises `PresetParseError` (a ``ValueError``) with the line number.
 
@@ -39,6 +48,8 @@ from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_u
 from . import BrightkilnError, Surface, SpriteSheet, _CSpriteSheet, _L, _blend, _last_error, _rgba
 from .camera import Camera
 from .collide import _V
+from .collide import SpatialGrid as _SpatialGrid
+from .collide import World as _World
 
 MAX_PARTICLES = 262144
 MAX_COLOR_STOPS = 4
@@ -52,6 +63,8 @@ _LIST = [c_size_t, POINTER(c_size_t)]
 _SHAPES = {"point": 0, "rect": 1, "circle": 2, "ring": 3, "line": 4}
 _SHAPE_NAMES = {v: k for k, v in _SHAPES.items()}
 _SPACES = {"world": 0, "local": 1}
+_COLLISIONS = {"off": 0, "die": 1, "bounce": 2}
+_COLLISION_NAMES = {v: k for k, v in _COLLISIONS.items()}
 _STYLE_SHAPES = {"square": 0, "disc": 1}
 
 
@@ -67,7 +80,8 @@ class _CConfig(Structure):
         ("duration", c_float), ("max_particles", c_uint32), ("life", _Range), ("speed", _Range),
         ("direction", c_float), ("spread", c_float), ("gravity", _V), ("drag", c_float), ("size_start", _Range),
         ("size_end", _Range), ("spin", _Range), ("rotation", _Range), ("colors", c_uint32 * 4),
-        ("color_count", c_uint32), ("space", c_uint32),
+        ("color_count", c_uint32), ("space", c_uint32), ("collision", c_uint32), ("restitution", c_float),
+        ("friction", c_float), ("collision_mask", c_uint32),
     ]
 
 
@@ -124,6 +138,9 @@ _sig = {
     "bk_emitter_is_done": [_P],
     "bk_emitter_burst": [_P, c_uint32],
     "bk_emitter_update": [_P, c_float],
+    "bk_emitter_update_grid": [_P, c_float, _P],
+    "bk_emitter_update_world": [_P, c_float, _P],
+    "bk_emitter_hits": [_P, POINTER(c_uint64)],
     "bk_emitter_particles": [_P, POINTER(_CParticle)] + _LIST,
     "bk_emitter_count": [_P, POINTER(c_size_t)],
     "bk_emitter_dropped": [_P, POINTER(c_uint64)],
@@ -142,6 +159,8 @@ _sig = {
     "bk_particleset_particle_count": [_P, POINTER(c_size_t)],
     "bk_particleset_clear": [_P],
     "bk_particleset_update": [_P, c_float],
+    "bk_particleset_update_grid": [_P, c_float, _P],
+    "bk_particleset_update_world": [_P, c_float, _P],
     "bk_surface_draw_particles": [_P, POINTER(_CParticle), c_size_t, POINTER(_CStyle), _P, _P],
     "bk_surface_draw_emitter": [_P, _P, POINTER(_CStyle), _P, _P],
     "bk_surface_draw_particleset": [_P, _P, POINTER(_CStyle), _P, _P],
@@ -415,6 +434,28 @@ class EmitterConfig:
             raise ValueError(f"space must be 'world' or 'local', got {v!r}")
         self._c.space = _SPACES[v]
 
+    @property
+    def collision(self):
+        """What particles do when they meet a shape in `Emitter.update` with a grid or world: ``"off"`` (pass through,
+        the default), ``"die"`` (removed where they hit) or ``"bounce"``. A particle is a point, and its move each
+        step is cast as a segment, so it never passes through a wall however fast it goes. One whose move starts
+        inside a shape dies with ``"die"`` and moves freely for that step with ``"bounce"`` (so it can get out)."""
+        return _COLLISION_NAMES.get(self._c.collision, "off")
+
+    @collision.setter
+    def collision(self, v):
+        if v not in _COLLISIONS:
+            raise ValueError(f"collision must be 'off', 'die' or 'bounce', got {v!r}")
+        self._c.collision = _COLLISIONS[v]
+
+    restitution = _num_prop("restitution", "With ``collision=\"bounce\"``: how much of the speed into a surface comes "
+                                           "back out of it, 0 (none: it slides along) to 1 (all). 0.5 by default.")
+    friction = _num_prop("friction", "With ``collision=\"bounce\"``: how much of the speed along a surface each "
+                                     "bounce takes away, 0 (none, the default) to 1 (all).")
+    collision_mask = _uint_prop("collision_mask", "Which layers particles collide with: a shape is hit only when its "
+                                                  "layer shares a bit with this mask. 0xFFFFFFFF (every layer) by "
+                                                  "default; 0 collides with nothing.")
+
     def validate(self):
         """Check every limit; ``ValueError`` naming the problem if one fails."""
         _check(_L.bk_emitter_config_validate(ctypes.byref(self._c)))
@@ -475,6 +516,18 @@ class EmitterConfig:
     def __repr__(self):
         return (f"EmitterConfig(shape={self.shape}, rate={self.rate}, burst={self.burst}, life={self.life}, "
                 f"speed={self.speed}, colors={self.colors})")
+
+
+def _update(plain, grid_fn, world_fn, handle, dt, collide):
+    dt = _num(dt, "dt")
+    if collide is None:
+        _check(plain(handle, dt))
+    elif isinstance(collide, _SpatialGrid):
+        _check(grid_fn(handle, dt, collide._handle))
+    elif isinstance(collide, _World):
+        _check(world_fn(handle, dt, collide._handle))
+    else:
+        raise TypeError("collide must be a collide.SpatialGrid, a collide.World or None")
 
 
 def _path_arg(path):
@@ -708,10 +761,17 @@ class Emitter:
         """Make `n` particles now (whether or not it is emitting); those that do not fit are dropped."""
         _check(_L.bk_emitter_burst(self._handle, _uint(n, "n")))
 
-    def update(self, dt):
+    def update(self, dt, collide=None):
         """Let `dt` seconds pass: move, age and remove particles, then make new ones. Times of 0 or less are
-        ignored."""
-        _check(_L.bk_emitter_update(self._handle, _num(dt, "dt")))
+        ignored. With `collide` (a `collide.SpatialGrid` or a `collide.World`), particles die on or bounce off its
+        shapes as `EmitterConfig.collision` says."""
+        _update(_L.bk_emitter_update, _L.bk_emitter_update_grid, _L.bk_emitter_update_world, self._handle, dt, collide)
+
+    def hits(self):
+        """How many times the emitter's particles have hit a shape (bounces and deaths) since it was made."""
+        out = c_uint64()
+        _check(_L.bk_emitter_hits(self._handle, ctypes.byref(out)))
+        return out.value
 
     def particles(self):
         """The live particles (a list of `Particle`), oldest first: the order to draw them in."""
@@ -847,9 +907,12 @@ class ParticleSet:
         """Remove every emitter. Ids are still never reused."""
         _check(_L.bk_particleset_clear(self._handle))
 
-    def update(self, dt):
-        """Update every emitter (lowest id first), then remove one-shot emitters that are done."""
-        _check(_L.bk_particleset_update(self._handle, _num(dt, "dt")))
+    def update(self, dt, collide=None):
+        """Update every emitter (lowest id first), then remove one-shot emitters that are done. With `collide` (a
+        `collide.SpatialGrid` or a `collide.World`), particles collide with it as their configs say (see
+        `Emitter.update`)."""
+        _update(_L.bk_particleset_update, _L.bk_particleset_update_grid, _L.bk_particleset_update_world, self._handle,
+                dt, collide)
 
     def __repr__(self):
         if self._h is None:

@@ -1006,7 +1006,8 @@ An emitter (`BkEmitter`) makes particles from a `BkEmitterConfig` (a plain struc
 `bk_emitter_config_init`, change what you need; every call checks it and refuses bad values with `BK_ERR_INVALID`).
 The spawn shape is `shape` (`BK_SPAWN_POINT`, `_RECT`, `_CIRCLE`, `_RING`, `_LINE`) with its size in `shape_a`
 (and a rectangle's height in `shape_b`); `(min, max)` pairs are `BkParticleRange`s; colours are `0xRRGGBBAA`, up to
-`BK_MAX_COLOR_STOPS`; `space` is `BK_SPACE_WORLD` or `BK_SPACE_LOCAL`. `bk_emitter_start`, `_stop`, `_burst`,
+`BK_MAX_COLOR_STOPS`; `space` is `BK_SPACE_WORLD` or `BK_SPACE_LOCAL`; `collision`, `restitution`, `friction` and
+`collision_mask` set how particles meet shapes (see [Particle collision](#particle-collision)). `bk_emitter_start`, `_stop`, `_burst`,
 `_update`, `_set_position`, `_set_angle`, `_rng_state`/`_set_rng_state` and the rest follow the Rust `Emitter`;
 `bk_emitter_particles` reads the live particles out as `BkParticle`s, oldest first.
 
@@ -1075,8 +1076,8 @@ int main(void) {
 A config saves to and loads from particle preset text (the same format in Rust, C and Python): a
 `brightkiln particles 1` line, then one setting per line named as the `BkEmitterConfig` fields are, with `shape`
 written as `point`, `rect W H`, `circle R`, `ring R` or `line LEN`, `(min, max)` pairs as `MIN MAX` (or one number for
-both), `gravity` as `X Y`, `colors` as 1 to 4 stops of 8 hex digits `RRGGBBAA` (setting `color_count`), and `space` as
-`world` or `local`. Settings may come in any order, each at most once; ones left out keep the
+both), `gravity` as `X Y`, `colors` as 1 to 4 stops of 8 hex digits `RRGGBBAA` (setting `color_count`), `space` as
+`world` or `local`, `collision` as `off`, `die` or `bounce`, and `collision_mask` as 8 hex digits. Settings may come in any order, each at most once; ones left out keep the
 `bk_emitter_config_init` defaults. `#` starts a comment.
 
 `bk_emitter_config_to_text(&config, buf, cap, &len)` writes every setting with numbers that read back exactly (ask with
@@ -1126,6 +1127,74 @@ int main(void) {
   bk_last_error_message((uint8_t *)msg, sizeof msg - 1);
   printf("line %u: %s\n", (unsigned)line, msg);
   return ok ? 0 : 4;
+}
+```
+
+
+### Particle collision
+
+Set `collision` in the config to `BK_COLLISION_DIE` (particles are removed where they hit) or `BK_COLLISION_BOUNCE`
+(they keep `restitution`, 0 to 1, of the speed into a surface and lose `friction`, 0 to 1, of the speed along it), and
+update with `bk_emitter_update_grid(emitter, dt, grid)` or `bk_emitter_update_world(emitter, dt, world)` (and
+`bk_particleset_update_grid` / `_world` for a set). Plain `bk_emitter_update` never collides. Each particle is a
+point whose move each step is cast as a segment through the grid, so it cannot pass through a wall however fast it
+goes; at most 4 hits are followed per particle per step. `collision_mask` picks the layers it collides with (every
+layer by default, 0 for none). A particle whose move starts inside a shape dies with `BK_COLLISION_DIE` and moves
+freely for that step with `BK_COLLISION_BOUNCE`. `bk_emitter_hits` counts bounces and deaths. Feed a tile layer in with
+`bk_tilecollider_sync_grid`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  /* A 16-cell floor along the bottom row of a tile layer, kept in a grid. */
+  const char *text = "brightkiln tiles 1\nsize 16 2\ntile 16 16\nrows\n"
+                     ". . . . . . . . . . . . . . . .\n1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1\n";
+  BkTileLayer *layer = NULL;
+  BkTileCollider *solid = NULL;
+  BkCollideGrid *grid = NULL;
+  if (bk_tilelayer_from_text(text, strlen(text), NULL, &layer) != BK_OK) return 1;
+  if (bk_tilecollider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid) != BK_OK) return 2;
+  if (bk_collide_grid_new(32.0f, &grid) != BK_OK) return 3;
+  if (bk_tilecollider_sync_grid(solid, layer, grid, NULL) != BK_OK) return 4;
+
+  BkEmitterConfig sparks;
+  bk_emitter_config_init(&sparks);
+  sparks.rate = 0.0f;
+  sparks.burst = 30;
+  sparks.duration = 0.01f;
+  sparks.spread = 50.0f;
+  sparks.speed.min = 100.0f;
+  sparks.speed.max = 200.0f;
+  sparks.gravity.y = 500.0f;
+  sparks.life.min = sparks.life.max = 2.0f;
+  sparks.collision = BK_COLLISION_BOUNCE;
+  sparks.restitution = 0.4f;
+  sparks.friction = 0.5f;
+
+  BkEmitter *e = NULL;
+  BkVec2 at = {128.0f, 4.0f};
+  if (bk_emitter_new(&sparks, 1, &e) != BK_OK) return 5;
+  bk_emitter_set_position(e, at);
+  bk_emitter_start(e);
+  for (int step = 0; step < 60; step++) bk_emitter_update_grid(e, 1.0f / 60.0f, grid);
+
+  BkParticle ps[64];
+  size_t n = 0;
+  uint64_t hits = 0;
+  bk_emitter_particles(e, ps, 64, &n);
+  bk_emitter_hits(e, &hits);
+  int ok = n == 30 && hits > 0;
+  for (size_t i = 0; i < n; i++) ok = ok && ps[i].pos.y < 16.0f; /* resting on the floor, none through it */
+  printf("%zu sparks, %llu hits\n", n, (unsigned long long)hits);
+  bk_emitter_free(e);
+  bk_tilecollider_free(solid);
+  bk_collide_grid_free(grid);
+  bk_tilelayer_free(layer);
+  return ok ? 0 : 6;
 }
 ```
 

@@ -10,7 +10,7 @@ licensed dependencies.
   3 C + Python, 4 docs + demo, 5 stretch: tile collision with 0.25, parallax.
 - **0.27.0, particles**: 1 emitters core, 2 GPU/software drawing, 3 C + Python, 4 docs + demo, 5 stretch in three parts:
   5a presets as text, like bindings text (done); 5b particles colliding with a spatial grid or tile collider (dying or
-  bouncing); 5c round-to-nearest software blending, then the version bump.
+  bouncing; done); 5c round-to-nearest software blending, then the version bump.
 - **0.28.0, UI widgets**: 1 layout + button/label, 2 slider, checkbox, text input, focus and keyboard/pad navigation,
   3 C + Python, 4 docs + rework the actions demo's controls screen with them, 5 stretch: themes.
 - **0.29.0, ECS**: design first, informed by the game code of 0.25–0.28; then store, queries, systems.

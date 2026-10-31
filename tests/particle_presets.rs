@@ -3,7 +3,7 @@
 #![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
 use brightkiln::collide::Vec2;
-use brightkiln::particles::{EmitterConfig, PresetError, Space, SpawnShape, BK_MAX_COLOR_STOPS};
+use brightkiln::particles::{Collision, EmitterConfig, PresetError, Space, SpawnShape, BK_MAX_COLOR_STOPS};
 use brightkiln::Color;
 use proptest::prelude::*;
 
@@ -35,7 +35,7 @@ fn default_text_is_exact() {
     let text = EmitterConfig::default().to_text();
     let want = "brightkiln particles 1\nshape point\nrate 10\nburst 0\nduration 0\nmax_particles 256\nlife 1\n\
                 speed 50\ndirection 270\nspread 0\ngravity 0 0\ndrag 0\nsize_start 4\nsize_end 4\nspin 0\nrotation 0\n\
-                colors ffffffff\nspace world\n";
+                colors ffffffff\nspace world\ncollision off\nrestitution 0.5\nfriction 0\ncollision_mask ffffffff\n";
     assert_eq!(text, want);
     assert_eq!(EmitterConfig::from_text(HEAD).unwrap(), EmitterConfig::default());
 }
@@ -45,7 +45,8 @@ fn every_setting_reads() {
     let text = "  # leading comment\n\nbrightkiln   particles 1   # header\n\
                 shape rect 40 4\nrate 120.5\nburst 7\nduration 2\nmax_particles 1000\nlife 0.5 1.5\nspeed 0 1e3\n\
                 direction -90\nspread 360\ngravity -3 300\ndrag 0.25\nsize_start 2 3\nsize_end 0\n\
-                spin -45 45\nrotation 10\n\tcolors FFD040ff ff400000 00000000\nspace local\n";
+                spin -45 45\nrotation 10\n\tcolors FFD040ff ff400000 00000000\nspace local\n\
+                collision bounce\nrestitution 0.25\nfriction 1\ncollision_mask 0000000A\n";
     let cfg = EmitterConfig::from_text(text).unwrap();
     let want = EmitterConfig {
         shape: SpawnShape::Rect { w: 40.0, h: 4.0 },
@@ -71,6 +72,10 @@ fn every_setting_reads() {
         ],
         color_count: 3,
         space: Space::Local,
+        collision: Collision::Bounce,
+        restitution: 0.25,
+        friction: 1.0,
+        collision_mask: 10,
     };
     assert_eq!(cfg, want);
     for (shape, line) in [
@@ -128,6 +133,15 @@ fn errors_name_the_line() {
         ("brightkiln particles 1\ncolors +f0000ff\n", 2, "is not a colour"),
         ("brightkiln particles 1\nspace up\n", 2, "\"up\" is not a space (world, local)"),
         ("brightkiln particles 1\nspace\n", 2, "space takes world or local"),
+        ("brightkiln particles 1\ncollision stick\n", 2, "\"stick\" is not a collision (off, die, bounce)"),
+        ("brightkiln particles 1\ncollision\n", 2, "collision takes off, die or bounce"),
+        ("brightkiln particles 1\nrestitution 1.5\n", 2, "restitution must be 0 to 1, not 1.5"),
+        ("brightkiln particles 1\nfriction -1\n", 2, "friction must be 0 to 1, not -1"),
+        ("brightkiln particles 1\nfriction 0 1\n", 2, "friction takes one number"),
+        ("brightkiln particles 1\ncollision_mask 3\n", 2, "\"3\" is not a mask (8 hex digits"),
+        ("brightkiln particles 1\ncollision_mask fffffff\n", 2, "is not a mask"),
+        ("brightkiln particles 1\ncollision_mask\n", 2, "collision_mask takes 8 hex digits"),
+        ("brightkiln particles 1\ncollision die\ncollision die\n", 3, "collision is set twice"),
     ];
     for &(text, line, msg) in cases {
         let (l, m) = parse_err(text);
@@ -204,8 +218,14 @@ fn config() -> impl Strategy<Value = EmitterConfig> {
         (pair(1e-6, 3600.0), pair(0.0, m), any::<f32>().prop_filter("finite", |v| v.is_finite()), 0f32..=360.0),
         (-m..m, -m..m, 0f32..m, pair(0.0, m), pair(0.0, m)),
         (pair(-m, m), pair(-m, m), any::<[u8; 16]>(), 1u8..=4, any::<bool>()),
+        (
+            prop_oneof![Just(Collision::Off), Just(Collision::Die), Just(Collision::Bounce)],
+            prop_oneof![Just(0.0f32), Just(1.0f32), 0f32..=1.0],
+            prop_oneof![Just(0.0f32), Just(1.0f32), 0f32..=1.0],
+            any::<u32>(),
+        ),
     )
-        .prop_map(|(a, b, c, d)| {
+        .prop_map(|(a, b, c, d, e)| {
             let mut cfg = EmitterConfig::default();
             (cfg.shape, cfg.rate, cfg.burst, cfg.duration, cfg.max_particles) = a;
             (cfg.life, cfg.speed, cfg.direction, cfg.spread) = b;
@@ -218,6 +238,7 @@ fn config() -> impl Strategy<Value = EmitterConfig> {
             }
             cfg.color_count = d.3;
             cfg.space = if d.4 { Space::Local } else { Space::World };
+            (cfg.collision, cfg.restitution, cfg.friction, cfg.collision_mask) = e;
             cfg
         })
 }
@@ -243,6 +264,13 @@ fn word() -> impl Strategy<Value = String> {
             "rotation",
             "colors",
             "space",
+            "collision",
+            "restitution",
+            "friction",
+            "collision_mask",
+            "off",
+            "die",
+            "bounce",
             "point",
             "rect",
             "circle",
@@ -288,7 +316,7 @@ proptest! {
     }
 
     #[test]
-    fn settings_in_any_order_with_comments_read_the_same(cfg in config(), order in Just((0..17).collect::<Vec<usize>>()).prop_shuffle(), keep in prop::collection::vec(any::<bool>(), 17)) {
+    fn settings_in_any_order_with_comments_read_the_same(cfg in config(), order in Just((0..21).collect::<Vec<usize>>()).prop_shuffle(), keep in prop::collection::vec(any::<bool>(), 21)) {
         let text = cfg.to_text();
         let lines: Vec<&str> = text.lines().skip(1).collect();
         let mut out = String::from("# a preset\n\n brightkiln particles 1 # header\n");
@@ -329,7 +357,7 @@ proptest! {
     }
 
     #[test]
-    fn a_mangled_line_is_reported_where_it_is(cfg in config(), at in 0usize..17, junk in "[g-z]{1,8}") {
+    fn a_mangled_line_is_reported_where_it_is(cfg in config(), at in 0usize..21, junk in "[g-z]{1,8}") {
         let text = cfg.to_text();
         let mut lines: Vec<String> = text.lines().map(String::from).collect();
         lines[at + 1] = format!("{} {junk}", lines[at + 1]);
@@ -361,6 +389,10 @@ fn apply_one(dst: &mut EmitterConfig, src: &EmitterConfig, i: usize) {
         13 => dst.spin = src.spin,
         14 => dst.rotation = src.rotation,
         15 => (dst.colors, dst.color_count) = (src.colors, src.color_count),
-        _ => dst.space = src.space,
+        16 => dst.space = src.space,
+        17 => dst.collision = src.collision,
+        18 => dst.restitution = src.restitution,
+        19 => dst.friction = src.friction,
+        _ => dst.collision_mask = src.collision_mask,
     }
 }

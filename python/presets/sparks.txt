@@ -11,3 +11,6 @@ drag 2
 size_start 3 5
 size_end 1
 colors fffac8ff ffc83cff ff501400
+collision bounce         # off the ground, rocks and ramp (when the demo passes its shapes to update)
+restitution 0.45
+friction 0.3

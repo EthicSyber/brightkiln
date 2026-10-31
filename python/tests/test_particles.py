@@ -97,7 +97,8 @@ def test_presets_read_write_and_report_lines(tmp_path):
     out = cfg.to_text()
     assert out.startswith("brightkiln particles 1\nshape rect 40 4\nrate 120\n") and "\nspeed 50\n" in out
     assert particles.EmitterConfig.from_text(out) == cfg
-    assert particles.EmitterConfig().to_text().endswith("\ncolors ffffffff\nspace world\n")
+    assert particles.EmitterConfig().to_text().endswith(
+        "\ncolors ffffffff\nspace world\ncollision off\nrestitution 0.5\nfriction 0\ncollision_mask ffffffff\n")
 
     for bad, line, words in [
         ("", 1, "empty text"),
@@ -106,6 +107,9 @@ def test_presets_read_write_and_report_lines(tmp_path):
         ("brightkiln particles 1\nwind 3\n", 2, "is not a setting"),
         ("brightkiln particles 1\nspread 400\n", 2, "spread must be 0 to 360, not 400"),
         ("brightkiln particles 1\ncolors red\n", 2, "is not a colour"),
+        ("brightkiln particles 1\ncollision stick\n", 2, "is not a collision (off, die, bounce)"),
+        ("brightkiln particles 1\nrestitution 2\n", 2, "restitution must be 0 to 1, not 2"),
+        ("brightkiln particles 1\ncollision_mask 12\n", 2, "is not a mask"),
     ]:
         with pytest.raises(particles.PresetParseError) as e:
             particles.EmitterConfig.from_text(bad)
@@ -150,13 +154,15 @@ def _pair(values):
        st.integers(0, particles.MAX_PARTICLES), st.integers(1, particles.MAX_PARTICLES),
        _pair(st.floats(2.0 ** -20, 3600, width=32)), _pair(_pos), _num, st.floats(0, 360, width=32), st.tuples(_num, _num),
        _pair(_num), st.lists(st.tuples(*[st.integers(0, 255)] * 4), min_size=1, max_size=4),
-       st.sampled_from(["world", "local"]))
+       st.sampled_from(["world", "local"]), st.sampled_from(["off", "die", "bounce"]),
+       st.floats(0, 1, width=32), st.floats(0, 1, width=32), st.integers(0, 2**32 - 1))
 def test_presets_round_trip_any_valid_config(kind, a, b, rate, burst, most, life, size, direction, spread, gravity,
-                                             spin, colors, space):
+                                             spin, colors, space, collision, restitution, friction, mask):
     shape = {"point": ("point",), "rect": ("rect", a, b)}.get(kind, (kind, a))
     cfg = particles.EmitterConfig(shape=shape, rate=rate, burst=burst, max_particles=most, life=life, speed=size,
                                   direction=direction, spread=spread, gravity=gravity, size_start=size, spin=spin,
-                                  rotation=spin, colors=colors, space=space)
+                                  rotation=spin, colors=colors, space=space, collision=collision,
+                                  restitution=restitution, friction=friction, collision_mask=mask)
     cfg.validate()
     text = cfg.to_text()
     back = particles.EmitterConfig.from_text(text)
@@ -423,3 +429,94 @@ def test_canvas_blit_tint_and_add(ctx):
         soft.blit(img, (4.3, 3.7), **o)
         cv.blit(ctx.image(img), (4.3, 3.7), **o)
     assert close(soft, cv.read())
+
+
+# ------------------------------------------------------------------ collision
+
+from brightkiln import collide, tiles  # noqa: E402
+
+
+def _rain(collision, **kw):
+    settings = dict(rate=120, direction=90, spread=4, speed=(100, 3000), gravity=(0, 600), life=3,
+                    max_particles=2000, collision=collision)
+    settings.update(kw)
+    return particles.EmitterConfig(**settings)
+
+
+def _floor_grid():
+    layer = tiles.TileLayer.from_text("brightkiln tiles 1\nsize 8 4\ntile 16 16\nrows\n. . . . . . . .\n"
+                                      ". . . . . . . .\n. . . . . . . .\n1 1 1 1 1 1 1 1\n")
+    solid = tiles.TileCollider(layer)
+    grid = collide.SpatialGrid(32)
+    solid.sync(layer, grid)
+    return layer, solid, grid
+
+
+def test_collision_settings():
+    cfg = particles.EmitterConfig()
+    assert (cfg.collision, cfg.restitution, cfg.friction, cfg.collision_mask) == ("off", 0.5, 0.0, 0xFFFFFFFF)
+    cfg = particles.EmitterConfig(collision="bounce", restitution=0.25, friction=1, collision_mask=6)
+    assert (cfg.collision, cfg.restitution, cfg.friction, cfg.collision_mask) == ("bounce", 0.25, 1.0, 6)
+    with pytest.raises(ValueError):
+        cfg.collision = "stick"
+    with pytest.raises(ValueError):
+        cfg.collision_mask = 2**32
+    with pytest.raises(TypeError):
+        cfg.restitution = "high"
+    for bad in [dict(restitution=1.5), dict(friction=-0.1), dict(friction=float("nan"))]:
+        with pytest.raises(ValueError):
+            particles.EmitterConfig(**bad).validate()
+
+
+def test_bounce_and_die_on_tiles():
+    layer, solid, grid = _floor_grid()
+    e = particles.Emitter(_rain("bounce", friction=0.5), seed=5)
+    e.position = (64, 8)
+    e.start()
+    for _ in range(90):
+        e.update(1 / 60, grid)
+    ps = e.particles()
+    assert len(ps) > 100 and e.hits() > 0
+    assert all(p.pos[1] < 48 for p in ps)  # none got through the floor, however fast
+
+    plain = particles.Emitter(_rain("bounce", friction=0.5), seed=5)
+    plain.position = (64, 8)
+    plain.start()
+    for _ in range(90):
+        plain.update(1 / 60)  # no grid: no collision
+    assert plain.hits() == 0 and any(p.pos[1] > 64 for p in plain.particles())
+
+    effects = particles.ParticleSet(seed=2)
+    one = effects.spawn(_rain("die", rate=0, burst=40, duration=0.01, life=100), (64, 8))
+    masked = effects.spawn(_rain("die", rate=0, burst=40, duration=0.01, life=100, collision_mask=0), (64, 8))
+    for _ in range(120):
+        effects.update(1 / 60, grid)
+    assert one not in effects and masked in effects  # all of `one` died on the floor; the mask let the rest through
+    with pytest.raises(TypeError):
+        effects.update(1 / 60, layer)
+
+
+def test_collision_with_a_world_and_determinism():
+    layer = tiles.TileLayer.from_text("brightkiln tiles 1\nsize 8 4\ntile 16 16\nrows\n1 1 1 1 1 1 1 1\n"
+                                      "1 . . . . . . 1\n1 . . . . . . 1\n1 1 1 1 1 1 1 1\n")  # a closed box
+    world = collide.World(32)
+    tiles.TileCollider(layer).sync(layer, world)
+
+    def run(seed, target):
+        e = particles.Emitter(_rain("bounce", spread=360, restitution=0.7), seed=seed)
+        e.position = (64, 32)
+        e.start()
+        for _ in range(60):
+            e.update(1 / 60, target)
+        return e
+
+    a, b = run(9, world), run(9, world)
+    assert a.particles() == b.particles() and a.hits() == b.hits() > 0
+    assert all(16 < p.pos[0] < 112 and 16 < p.pos[1] < 48 for p in a.particles())  # all still inside the box
+    view = particles.ParticleSet(seed=1)
+    vid = view.add(particles.Emitter(_rain("die"), seed=1))
+    em = view.get(vid)
+    em.start()
+    for _ in range(60):
+        em.update(1 / 60, world)  # a view of an emitter in a set collides too
+    assert em.hits() > 0

@@ -81,8 +81,8 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert "level: 60x22 cells of 32" in r.stdout and "ticks: " in r.stdout, r.stdout
         assert "solid rectangles from the level's tiles" in r.stdout, r.stdout
     if script == "particles_demo.py":
-        assert ("actions: move_x, move_y, explode, local, fountain, snow, zoom_in, zoom_out, replay, presets, reset, quit"
-                in r.stdout), r.stdout
+        assert ("actions: move_x, move_y, explode, local, fountain, snow, zoom_in, zoom_out, replay, presets, collide, "
+                "reset, quit" in r.stdout), r.stdout
         assert "particles: seed 2027" in r.stdout and "explosions: 0, particles: " in r.stdout, r.stdout
 
 
@@ -1051,6 +1051,29 @@ def test_particles_demo_snow_is_made_above_the_view_and_stays_in_the_world():
     finally:
         game.close()
         still.close()
+
+
+def test_particles_demo_particles_collide_with_the_level_and_c_toggles_it():
+    demo, game = _particles_game()
+    try:
+        assert game.collide_on
+        _run(game, 120)
+        assert game.hits > 0
+        top = demo.BASIN[1]
+        fx = demo.FOUNTAIN_AT[0]
+        # Drops stay above the basin and the ground; snow rests on top of the ground, never below it.
+        assert all(p.pos[1] < demo.GROUND for p in game.snow.particles())
+        assert all(p.pos[1] < top or abs(p.pos[0] - fx) > 40 for p in game.fountain.particles())
+        game.clicks.append((1080.0, 360.0))  # an explosion just above the ledge (off screen, so not a real click)
+        _run(game, 40)
+        sparks = [p for p in game.glow.particles() if p.pos[0] > 900]  # not the flame, which is at the torch
+        assert sparks and not any(1000 < p.pos[0] < 1160 and 380 < p.pos[1] < 396 for p in sparks)  # none inside it
+        _run(game, 1, [bk.K_c])
+        assert not game.collide_on and "collision off" in game.log
+        _run(game, 240)
+        assert any(p.pos[1] > demo.GROUND for p in game.snow.particles())  # now flakes fall through the ground
+    finally:
+        game.close()
 
 
 def test_particles_demo_replay_gives_the_same_frame():

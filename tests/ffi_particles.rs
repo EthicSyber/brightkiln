@@ -4,7 +4,8 @@
 #![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
 use brightkiln::collide::Vec2;
-use brightkiln::particles::{Emitter, EmitterConfig, ParticleSet, Space, SpawnShape};
+use brightkiln::collide::{BodyDef, BodyKind, Shape, SpatialGrid, World};
+use brightkiln::particles::{Collision, Emitter, EmitterConfig, ParticleSet, Space, SpawnShape};
 use brightkiln::*;
 use proptest::prelude::*;
 use std::ptr::{null, null_mut};
@@ -29,8 +30,9 @@ fn config() -> impl Strategy<Value = EmitterConfig> {
         (pair(0.01, 2.0), pair(0.0, 200.0), -720f32..720.0, 0f32..360.0),
         (-500f32..500.0, -500f32..500.0, 0f32..20.0, pair(0.0, 30.0), pair(0.0, 30.0)),
         (pair(-720.0, 720.0), pair(-360.0, 360.0), any::<[u8; 16]>(), 1u8..5, any::<bool>()),
+        (0u8..3, 0f32..=1.0, 0f32..=1.0, prop_oneof![Just(u32::MAX), any::<u32>()]),
     )
-        .prop_map(|(a, b, c, d)| {
+        .prop_map(|(a, b, c, d, e)| {
             let mut cfg = EmitterConfig::default();
             (cfg.shape, cfg.rate, cfg.burst, cfg.duration, cfg.max_particles) = a;
             (cfg.life, cfg.speed, cfg.direction, cfg.spread) = b;
@@ -43,6 +45,8 @@ fn config() -> impl Strategy<Value = EmitterConfig> {
             }
             cfg.color_count = d.3;
             cfg.space = if d.4 { Space::Local } else { Space::World };
+            cfg.collision = [Collision::Off, Collision::Die, Collision::Bounce][e.0 as usize];
+            (cfg.restitution, cfg.friction, cfg.collision_mask) = (e.1, e.2, e.3);
             cfg
         })
 }
@@ -81,6 +85,14 @@ fn to_c(cfg: &EmitterConfig) -> BkEmitterConfig {
         colors: cfg.colors.map(Color::to_u32),
         color_count: cfg.color_count as u32,
         space: if cfg.space == Space::Local { BK_SPACE_LOCAL } else { BK_SPACE_WORLD },
+        collision: match cfg.collision {
+            Collision::Off => BK_COLLISION_OFF,
+            Collision::Die => BK_COLLISION_DIE,
+            Collision::Bounce => BK_COLLISION_BOUNCE,
+        },
+        restitution: cfg.restitution,
+        friction: cfg.friction,
+        collision_mask: cfg.collision_mask,
     }
 }
 
@@ -167,6 +179,7 @@ proptest! {
             2 => cfg.life = (cfg.life.1 + 1.0, cfg.life.1),
             3 => cfg.drag = f32::NAN,
             4 => cfg.max_particles = 0,
+            5 => cfg.restitution = 1.5,
             _ => {}
         }
         let c = to_c(&cfg);
@@ -184,6 +197,60 @@ proptest! {
                 prop_assert_eq!(bk_emitter_config_color_at(&c, 0.3, &mut col), BK_OK);
                 prop_assert_eq!(col, cfg.color_at(0.3).to_u32());
                 prop_assert_eq!(bk_emitter_free(e), BK_OK);
+            }
+        }
+    }
+
+    #[test]
+    fn c_collision_matches_rust(cfg in config(), seed in any::<u32>(), steps in 1usize..40, shift in 0u32..4) {
+        // A box of walls, the same in a Rust grid, a C grid and a C physics world; the floor on layer 1 << shift.
+        let mut grid = SpatialGrid::new(32.0).unwrap();
+        let mut cfg = cfg;
+        cfg.collision = if cfg.collision == Collision::Off { Collision::Bounce } else { cfg.collision };
+        unsafe {
+            let (mut cg, mut cw, mut ce, mut cs) = (null_mut(), null_mut(), null_mut(), null_mut());
+            prop_assert_eq!(bk_collide_grid_new(32.0, &mut cg), BK_OK);
+            prop_assert_eq!(bk_physics_world_new(32.0, &mut cw), BK_OK);
+            let mut world = World::new(32.0).unwrap();
+            for (i, (s, cshape)) in walls().into_iter().enumerate() {
+                let id = grid.insert(s, 0).unwrap();
+                let layer = if i == 1 { 1u32 << shift } else { 1 };
+                grid.set_layers(id, layer, u32::MAX);
+                let mut cid = 0u32;
+                prop_assert_eq!(bk_collide_grid_insert(cg, &cshape, 0, &mut cid), BK_OK);
+                prop_assert_eq!(bk_collide_grid_set_layers(cg, cid, layer, u32::MAX), 1);
+                let mut def = BodyDef::new(BodyKind::Static, s);
+                def.layer = layer;
+                world.add(&def).unwrap();
+                let mut cdef = std::mem::zeroed::<BkBodyDef>();
+                prop_assert_eq!(bk_body_def_defaults(&mut cdef, BK_BODY_STATIC, &cshape), BK_OK);
+                cdef.layer = layer;
+                prop_assert_eq!(bk_physics_world_add(cw, &cdef, &mut cid), BK_OK);
+            }
+            let mut rust = Emitter::new(cfg, seed).unwrap();
+            let mut rust_set = ParticleSet::new(seed);
+            rust.start();
+            prop_assert_eq!(bk_emitter_new(&to_c(&cfg), seed, &mut ce), BK_OK);
+            prop_assert_eq!(bk_emitter_start(ce), BK_OK);
+            prop_assert_eq!(bk_particleset_new(seed, &mut cs), BK_OK);
+            let mut id = 0u32;
+            rust_set.spawn(cfg, Vec2::ZERO).unwrap();
+            prop_assert_eq!(bk_particleset_spawn(cs, &to_c(&cfg), BkVec2 { x: 0.0, y: 0.0 }, &mut id), BK_OK);
+            for _ in 0..steps {
+                rust.update_colliding(1.0 / 30.0, &grid);
+                prop_assert_eq!(bk_emitter_update_grid(ce, 1.0 / 30.0, cg), BK_OK);
+                rust_set.update_colliding(1.0 / 30.0, world.grid());
+                prop_assert_eq!(bk_particleset_update_world(cs, 1.0 / 30.0, cw), BK_OK);
+            }
+            let want: Vec<BkParticle> = rust.particles().iter().map(c_particle).collect();
+            prop_assert!(same(&emitter_particles(ce), &want));
+            let want: Vec<BkParticle> = rust_set.particles().map(c_particle).collect();
+            prop_assert!(same(&set_particles(cs), &want));
+            let mut hits = 0u64;
+            prop_assert_eq!(bk_emitter_hits(ce, &mut hits), BK_OK);
+            prop_assert_eq!(hits, rust.hits());
+            for h in [bk_emitter_free(ce), bk_particleset_free(cs), bk_collide_grid_free(cg), bk_physics_world_free(cw)] {
+                prop_assert_eq!(h, BK_OK);
             }
         }
     }
@@ -608,4 +675,22 @@ fn c_preset_errors_files_and_misuse() {
         assert_eq!(bk_emitter_config_save(null(), p.as_ptr().cast(), p.len()), BK_ERR_NULL);
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The walls of the collision test, as Rust and C shapes: three rectangles and a segment.
+fn walls() -> Vec<(Shape, BkCollideShape)> {
+    let rects = [(-120.0, -120.0, 240.0, 8.0), (-120.0, 112.0, 240.0, 8.0), (-120.0, -112.0, 8.0, 224.0)];
+    let mut out = Vec::new();
+    unsafe {
+        for (x, y, w, h) in rects {
+            let mut c = std::mem::zeroed::<BkCollideShape>();
+            assert_eq!(bk_collide_rect(x, y, w, h, &mut c), BK_OK);
+            out.push((Shape::rect(x, y, w, h), c));
+        }
+        let (a, b) = (Vec2::new(110.0, -110.0), Vec2::new(110.0, 110.0));
+        let mut c = std::mem::zeroed::<BkCollideShape>();
+        assert_eq!(bk_collide_segment(BkVec2 { x: a.x, y: a.y }, BkVec2 { x: b.x, y: b.y }, &mut c), BK_OK);
+        out.push((Shape::segment(a, b), c));
+    }
+    out
 }

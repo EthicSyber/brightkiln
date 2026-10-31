@@ -1019,6 +1019,22 @@
 #define BK_SPACE_LOCAL 1
 
 /**
+ * `BkEmitterConfig.collision`: particles pass through everything (the default).
+ */
+#define BK_COLLISION_OFF 0
+
+/**
+ * `BkEmitterConfig.collision`: particles are removed when they hit a shape in `bk_emitter_update_grid` and friends.
+ */
+#define BK_COLLISION_DIE 1
+
+/**
+ * `BkEmitterConfig.collision`: particles bounce off shapes, keeping `restitution` of the speed into the surface and
+ * losing `friction` of the speed along it.
+ */
+#define BK_COLLISION_BOUNCE 2
+
+/**
  * `BkParticleStyle.shape`: solid particles are squares `size` pixels across (the default).
  */
 #define BK_PARTICLE_SQUARE 0
@@ -2281,6 +2297,25 @@ typedef struct {
    * `BK_SPACE_WORLD` or `BK_SPACE_LOCAL`.
    */
   uint32_t space;
+  /**
+   * `BK_COLLISION_OFF`, `BK_COLLISION_DIE` or `BK_COLLISION_BOUNCE`: what particles do when they meet a shape in
+   * `bk_emitter_update_grid` / `_world` (plain `bk_emitter_update` never collides).
+   */
+  uint32_t collision;
+  /**
+   * With `BK_COLLISION_BOUNCE`: how much of the speed into a surface comes back, 0 to 1 (0.5 by default).
+   */
+  float restitution;
+  /**
+   * With `BK_COLLISION_BOUNCE`: how much of the speed along a surface each bounce takes away, 0 to 1 (0 by
+   * default).
+   */
+  float friction;
+  /**
+   * Which layers particles collide with: a shape is hit only when its layer shares a bit with this mask
+   * (`0xFFFFFFFF`, every layer, by default; 0 collides with nothing).
+   */
+  uint32_t collision_mask;
 } BkEmitterConfig;
 
 /**
@@ -5489,6 +5524,29 @@ int32_t bk_emitter_update(BkEmitter *emitter,
                           float dt);
 
 /**
+ * As `bk_emitter_update`, with particles colliding with the shapes in `grid` as the config's `collision` says:
+ * each particle's move is cast as a segment through the grid (with `collision_mask`), so fast particles never pass
+ * through thin walls; it dies or bounces at the first shape it meets. Feed tiles in with
+ * `bk_tilecollider_sync_grid`.
+ */
+int32_t bk_emitter_update_grid(BkEmitter *emitter,
+                               float dt,
+                               const BkCollideGrid *grid);
+
+/**
+ * As `bk_emitter_update_grid`, colliding with the bodies of a physics world (static, kinematic and dynamic alike).
+ */
+int32_t bk_emitter_update_world(BkEmitter *emitter,
+                                float dt,
+                                const BkPhysicsWorld *world);
+
+/**
+ * Writes how many times the emitter's particles have hit a shape (bounces and deaths) since it was made to `*hits`.
+ */
+int32_t bk_emitter_hits(const BkEmitter *emitter,
+                        uint64_t *hits);
+
+/**
  * Writes the live particles, oldest first (the order to draw them in), to `(particles, cap, *count)`.
  */
 int32_t bk_emitter_particles(const BkEmitter *emitter,
@@ -5609,6 +5667,18 @@ int32_t bk_particleset_clear(BkParticleSet *set);
  */
 int32_t bk_particleset_update(BkParticleSet *set,
                               float dt);
+
+/**
+ * As `bk_particleset_update`, with every emitter's particles colliding with `grid` (see `bk_emitter_update_grid`).
+ */
+int32_t bk_particleset_update_grid(BkParticleSet *set,
+                                   float dt,
+                                   const BkCollideGrid *grid);
+
+/**
+ * As `bk_particleset_update_grid`, colliding with the bodies of a physics world.
+ */
+int32_t bk_particleset_update_world(BkParticleSet *set, float dt, const BkPhysicsWorld *world);
 
 /**
  * How many particle set handles are live (for finding leaks).

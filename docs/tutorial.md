@@ -1996,6 +1996,48 @@ The demo keeps all its effects this way, in `python/presets/`, and P reads the f
 while it runs. Rust has the same calls (`EmitterConfig::load`, `from_text`, `save`, `to_text`) and C has
 `bk_emitter_config_load`, `_from_text`, `_save` and `_to_text`; the files are the same in all three.
 
+### Collision: sparks that bounce
+
+Particles can hit things. Set `collision` to `"die"` (removed where they hit) or `"bounce"`, and pass the level's
+collision shapes to `update`: a `collide.SpatialGrid` (a `tiles.TileCollider` keeps one in step with a tile layer) or a
+`collide.World`. Bouncing keeps `restitution` of the speed into the surface (0 to 1) and takes `friction` of the speed
+along it (0 to 1) each bounce.
+
+```python
+from brightkiln import collide, particles, tiles
+
+level = tiles.TileLayer(20, 6, (16, 16))
+level.fill_rect(0, 5, 20, 1, 1)                 # the ground: y 80 to 96
+level.fill_rect(12, 3, 3, 2, 1)                 # a block on it
+level.fill_rect(0, 0, 1, 5, 1)                  # walls at both ends
+level.fill_rect(19, 0, 1, 5, 1)
+ground = collide.SpatialGrid(32)
+solid = tiles.TileCollider(level)
+solid.sync(level, ground)
+
+sparks = particles.EmitterConfig(rate=0, burst=40, duration=0.01, spread=140, speed=(80, 260), gravity=(0, 600),
+                                 life=(1.5, 2.5), collision="bounce", restitution=0.45, friction=0.25)
+effects = particles.ParticleSet(seed=3)
+effects.spawn(sparks, (120, 60))
+for _ in range(60):                             # a second of the fixed step
+    effects.update(1 / 60, ground)
+assert all(p.pos[1] < 80 for p in effects.particles())  # none fell through the ground
+print(effects.particle_count(), "sparks still bouncing")
+```
+
+Each particle is a point, and every step its move is cast as a line through the grid, so even a spark crossing several
+tiles in one step stops at the first wall, and a zero-thickness `collide.Segment` stops it too. That costs one grid
+ray per particle per step (plus one per bounce, at most four a step), so collision is cheap for hundreds of particles,
+less so for tens of thousands. `collision_mask` picks which layers count, so particles can ignore, say, one-way
+platforms or the player's body. A particle born inside a wall dies with `"die"` and moves freely with `"bounce"`, so
+it can fly out; a `"local"` emitter carrying its particles into a wall is not swept, so its particles may end up
+inside. `Emitter.hits()` counts every bounce and death, handy for a sound on impact. Everything stays deterministic:
+the same seed, steps and shapes give the same particles, bit for bit.
+
+The settings live in presets too (`collision bounce`, `restitution 0.45`, `friction 0.25`, `collision_mask ffffffff`).
+Rust uses `Emitter::update_colliding(dt, &grid)` and `ParticleSet::update_colliding` (pass `world.grid()` for a
+physics world); C has `bk_emitter_update_grid`, `bk_emitter_update_world` and the `bk_particleset_*` twins.
+
 ### Pitfalls
 
 - A `spawn`ed effect is removed only when it has stopped and its particles have died. With `duration` 0 it never stops
@@ -2012,10 +2054,11 @@ while it runs. Rust has the same calls (`EmitterConfig::load`, `from_text`, `sav
 - `blend="add"` brightens, so it vanishes on a white background. Use `"alpha"` for dark things like smoke.
 
 `python3 python/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry whose
-flame you can switch between local and world space, explosions on demand (sparks that glow and smoke that drifts up),
+flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the hills, smoke that drifts up),
 and snow drifting over a parallax backdrop, all through a following, zooming camera, with live particle counts. Every
 effect is a preset file in `python/presets/`; edit one and press P to see it. Press T to replay everything since the last reset from the same seed and see the same frame come out. The tilemap demo
-uses particles too: dust when you land, debris from crumbling blocks and sparkles from coins.
+uses particles too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from
+coins.
 
 ## 16. When something goes wrong
 

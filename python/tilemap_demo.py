@@ -38,9 +38,10 @@ runs on a fixed 1/60 s step.
 
 Particles (`brightkiln.particles`) add three one-shot effects, each made with `ParticleSet.spawn` and gone by itself
 once its particles have died: dust puffs up from the player's feet on a landing (more the faster the fall), debris
-tumbles out of a block as it crumbles, and a collected coin sparkles. Dust and debris are see-through squares; the
-sparkle is drawn additive, so it glows. The sets are seeded from the demo's seed and made afresh on a reset, so the
-same inputs give the same particles.
+tumbles out of a block as it crumbles and bounces on the tiles below (its config has ``collision="bounce"``, and the
+dust set is updated with the level's `collide.World`), and a collected coin sparkles. Dust and debris are see-through
+squares; the sparkle is drawn additive, so it glows. The sets are seeded from the demo's seed and made afresh on a
+reset, so the same inputs give the same particles.
 """
 import math
 import os
@@ -178,11 +179,12 @@ def dust_config(speed):
 
 
 def debris_config(size):
-    """Bits of a crumbling block, from anywhere in its cell, falling away."""
+    """Bits of a crumbling block, from anywhere in its cell, falling away and bouncing on whatever is below."""
     return px.EmitterConfig(
         shape=("rect", size, size), rate=0, burst=14, duration=0.02, direction=270, spread=120, speed=(40, 140),
         gravity=(0, 900), life=(0.6, 1.0), size_start=(4, 7), size_end=(3, 5),
-        colors=[(180, 140, 100), (150, 112, 78), (92, 64, 44, 0)])
+        colors=[(180, 140, 100), (150, 112, 78), (92, 64, 44, 0)], collision="bounce", restitution=0.35,
+        friction=0.4)
 
 
 def sparkle_config():
@@ -417,7 +419,7 @@ class Game:
         self.fade_covers()
         self.cam.follow(self.player.position)
         self.cam.update(STEP)
-        self.dust.update(STEP)
+        self.dust.update(STEP, self.world)  # debris bounces on the level's tiles (and the player); dust passes through
         self.sparkle.update(STEP)
 
     def puff(self, speed):
