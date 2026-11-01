@@ -1149,6 +1149,21 @@
 #define BK_UI_KIND_FLOAT 15
 
 /**
+ * A list of rows from a row source (only those that show are made).
+ */
+#define BK_UI_KIND_LIST 16
+
+/**
+ * A list whose rows have children, shown indented while expanded.
+ */
+#define BK_UI_KIND_TREE 17
+
+/**
+ * A tree whose rows show cells in columns under a header.
+ */
+#define BK_UI_KIND_TABLE 18
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0

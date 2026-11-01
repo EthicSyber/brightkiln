@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 
 const HEADER: &str = "brightkiln theme 1";
-const STYLES: [&str; 16] = [
+const STYLES: [&str; 19] = [
     "panel",
     "label",
     "button",
@@ -24,6 +24,9 @@ const STYLES: [&str; 16] = [
     "dock",
     "float",
     "dock_preview",
+    "view",
+    "row",
+    "column_header",
 ];
 const STATES: [&str; 4] = ["normal", "hovered", "pressed", "disabled"];
 const PARTS: [&str; 3] = ["background", "border", "text"];
@@ -144,6 +147,9 @@ fn style_mut<'a>(t: &'a mut Theme, name: &str) -> Option<&'a mut WidgetStyle> {
         "dock" => &mut t.dock,
         "float" => &mut t.float,
         "dock_preview" => &mut t.dock_preview,
+        "view" => &mut t.view,
+        "row" => &mut t.row,
+        "column_header" => &mut t.column_header,
         _ => return None,
     })
 }
@@ -165,6 +171,9 @@ fn style_of<'a>(t: &'a Theme, name: &str) -> &'a WidgetStyle {
         "dock" => &t.dock,
         "float" => &t.float,
         "dock_preview" => &t.dock_preview,
+        "view" => &t.view,
+        "row" => &t.row,
+        "column_header" => &t.column_header,
         _ => &t.viewport,
     }
 }
@@ -184,6 +193,7 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "dock_tear" => t.dock_tear = one(name, args)?,
         "float_border" => t.float_border = one(name, args)?,
         "dock_target" => t.dock_target = one(name, args)?,
+        "tree_indent" => t.tree_indent = one(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -252,6 +262,7 @@ impl Theme {
         out += &format!("dock_tear = {}\n", num(self.dock_tear));
         out += &format!("float_border = {}\n", num(self.float_border));
         out += &format!("dock_target = {}\n", num(self.dock_target));
+        out += &format!("tree_indent = {}\n", num(self.tree_indent));
         out
     }
 

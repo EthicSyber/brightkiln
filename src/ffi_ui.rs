@@ -85,6 +85,12 @@ pub const BK_UI_KIND_SCROLL: u32 = 13;
 pub const BK_UI_KIND_DOCK: u32 = 14;
 /// A dock's floating window.
 pub const BK_UI_KIND_FLOAT: u32 = 15;
+/// A list of rows from a row source (only those that show are made).
+pub const BK_UI_KIND_LIST: u32 = 16;
+/// A list whose rows have children, shown indented while expanded.
+pub const BK_UI_KIND_TREE: u32 = 17;
+/// A tree whose rows show cells in columns under a header.
+pub const BK_UI_KIND_TABLE: u32 = 18;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -443,6 +449,9 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Scroll => BK_UI_KIND_SCROLL,
         WidgetKind::Dock => BK_UI_KIND_DOCK,
         WidgetKind::Float => BK_UI_KIND_FLOAT,
+        WidgetKind::List => BK_UI_KIND_LIST,
+        WidgetKind::Tree => BK_UI_KIND_TREE,
+        WidgetKind::Table => BK_UI_KIND_TABLE,
     }
 }
 

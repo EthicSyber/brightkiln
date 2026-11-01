@@ -389,6 +389,10 @@ impl Ui {
                 self.next_bar(id);
                 return;
             }
+            Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table) if self.view_submit(id) => {
+                self.submits.push(id);
+                UiEventKind::Submitted
+            }
             _ => return,
         };
         self.push_event(UiEvent { widget: id, kind });

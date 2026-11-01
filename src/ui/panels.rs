@@ -116,6 +116,13 @@ pub(super) enum PartKind {
     Title,
     /// A floating window's resize edge or corner (which edges it moves: left 1, top 2, right 4, bottom 8).
     Edge(u8),
+    /// A view's row, by shown position, and the expander and check box on it.
+    Row(usize),
+    Expander(usize),
+    RowCheck(usize),
+    /// A table's column header, and the band around its right edge that resizes it.
+    Header(usize),
+    ColumnEdge(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -168,6 +175,12 @@ pub(super) enum Drag {
         shown: [f32; 4],
         from: (f32, f32),
     },
+    /// Resizing a table's column: `grab` is how far (logical) the pointer was from its right edge.
+    Column {
+        table: WidgetId,
+        column: usize,
+        grab: f32,
+    },
 }
 
 impl Drag {
@@ -178,6 +191,7 @@ impl Drag {
             Drag::Thumb { scroll, .. } | Drag::Pan { scroll, .. } => scroll,
             Drag::Dock { dock, .. } => dock,
             Drag::FloatSize { float, .. } => float,
+            Drag::Column { table, .. } => table,
         }
     }
 
@@ -548,6 +562,7 @@ impl Ui {
     fn scroll_state(&self, id: WidgetId) -> Result<&ScrollState, UiError> {
         match &self.node(id)?.content {
             Content::Scroll(s) => Ok(s),
+            Content::View(v) => Ok(&v.scroll),
             _ => Err(UiError::WrongKind),
         }
     }
@@ -555,6 +570,7 @@ impl Ui {
     fn scroll_state_mut(&mut self, id: WidgetId) -> Result<&mut ScrollState, UiError> {
         match &mut self.node_mut(id)?.content {
             Content::Scroll(s) => Ok(s),
+            Content::View(v) => Ok(&mut v.scroll),
             _ => Err(UiError::WrongKind),
         }
     }
@@ -562,6 +578,10 @@ impl Ui {
     /// Which axes a scroll box scrolls along (vertical only by default). Along an axis it does not scroll, its
     /// children get its width (or height) as in a column.
     pub fn set_scroll_axes(&mut self, id: WidgetId, x: bool, y: bool) -> Result<(), UiError> {
+        if self.kind(id) != Some(WidgetKind::Scroll) {
+            self.node(id)?;
+            return Err(UiError::WrongKind);
+        }
         self.scroll_state_mut(id)?.axes = [x, y];
         self.layout_dirty = true;
         Ok(())
@@ -649,7 +669,7 @@ impl Ui {
     }
 
     /// Set a scroll offset for the user (limited to the content); queue `Scrolled` if it changed.
-    fn user_scroll(&mut self, id: WidgetId, a: usize, value: f32) -> bool {
+    pub(super) fn user_scroll(&mut self, id: WidgetId, a: usize, value: f32) -> bool {
         let Ok(s) = self.scroll_state_mut(id) else { return false };
         let v = value.min(s.max_offset(a)).max(0.0);
         if v.to_bits() == s.offset[a].to_bits() || !s.axes[a] {
@@ -672,10 +692,8 @@ impl Ui {
         if !(self.consumes(hit) && dx.is_finite() && dy.is_finite()) {
             return false;
         }
-        let scrolls: Vec<WidgetId> = self
-            .up_from(hit.expect("consumed"))
-            .filter(|&w| self.kind(w) == Some(WidgetKind::Scroll) && self.is_enabled(w))
-            .collect();
+        let scrolls: Vec<WidgetId> =
+            self.up_from(hit.expect("consumed")).filter(|&w| self.scrolls(w) && self.is_enabled(w)).collect();
         let delta = [dx * WHEEL_LINE, -dy * WHEEL_LINE];
         for (a, &d) in delta.iter().enumerate() {
             if d == 0.0 {
@@ -705,6 +723,11 @@ impl Ui {
 
     // ---- the pointer on parts
 
+    /// Whether a widget scrolls its content: a scroll box, list, tree or table.
+    pub(super) fn scrolls(&self, id: WidgetId) -> bool {
+        self.kind(id).is_some_and(|k| k.scrolls())
+    }
+
     /// The part of a split, tabs or scroll box at (x, y), if any.
     pub(super) fn part_at(&self, id: WidgetId, x: i32, y: i32) -> Option<PartKind> {
         let n = self.node(id).ok()?;
@@ -732,12 +755,20 @@ impl Ui {
             (1, Some(WidgetKind::Float), Some(part @ (PartKind::Title | PartKind::Edge(_)))) if self.is_enabled(h) => {
                 self.float_press(h, part, lx, ly)
             }
-            (1, Some(WidgetKind::Scroll), Some(PartKind::Thumb(a))) if self.is_enabled(h) => {
+            (1, Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table), part)
+                if !matches!(part, Some(PartKind::Thumb(_) | PartKind::Track(_))) =>
+            {
+                if !self.is_enabled(h) {
+                    return true;
+                }
+                self.view_press(h, part, lx)
+            }
+            (1, Some(k), Some(PartKind::Thumb(a))) if k.scrolls() && self.is_enabled(h) => {
                 let st = self.scroll_state(h).expect("a scroll box");
                 let (t, _) = st.thumb(a, self.theme.scrollbar_width);
                 Some(Drag::Thumb { scroll: h, axis: a, grab: [lx, ly][a] - t })
             }
-            (1, Some(WidgetKind::Scroll), Some(PartKind::Track(a))) if self.is_enabled(h) => {
+            (1, Some(k), Some(PartKind::Track(a))) if k.scrolls() && self.is_enabled(h) => {
                 let st = self.scroll_state(h).expect("a scroll box");
                 let (t, _) = st.thumb(a, self.theme.scrollbar_width);
                 let dir = if [lx, ly][a] < t { -1.0 } else { 1.0 };
@@ -750,7 +781,7 @@ impl Ui {
                 let pan = (button == 1 && !self.interactive(h) && self.part_at(h, x, y).is_none()) || button == 2;
                 let sc = self
                     .up_from(h)
-                    .find(|&w| self.kind(w) == Some(WidgetKind::Scroll) && self.is_enabled(w))
+                    .find(|&w| self.scrolls(w) && self.is_enabled(w))
                     .filter(|&w| self.scroll_state(w).is_ok_and(|st| st.bars[0] || st.bars[1]));
                 match sc {
                     Some(sc) if pan => Some(Drag::Pan { scroll: sc, button, last: (x, y) }),
@@ -778,6 +809,7 @@ impl Ui {
                 }
             }
             Drag::Tab { tabs, page } => self.tab_drag_to(tabs, page, p),
+            Drag::Column { table, column, grab } => self.column_drag_to(table, column, grab, p[0]),
             Drag::Dock { .. } | Drag::FloatSize { .. } => self.dock_drag_to(d, p),
             Drag::Thumb { scroll, axis: a, grab } => {
                 let Ok(st) = self.scroll_state(scroll) else { return };

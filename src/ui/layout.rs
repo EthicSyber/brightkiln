@@ -124,6 +124,13 @@ fn gaps(gap: f32, n: usize) -> f32 {
 fn measure(ui: &mut Ui, id: WidgetId) {
     let tabs = matches!(get(&ui.nodes, id).content, Content::Tabs(_)).then(|| tab_headers(ui, id));
     let title = matches!(get(&ui.nodes, id).content, Content::Float(_)).then(|| ui.float_title_h(id));
+    let view = match &get(&ui.nodes, id).content {
+        Content::View(_) => {
+            let size = get(&ui.nodes, id).props.size;
+            Some(ui.view_measure(id, [0, 1].map(|a| matches!(size[a], Size::Fill(_)))))
+        }
+        _ => None,
+    };
     let n = get(&ui.nodes, id);
     let pad = padding(ui, n);
     let ks = kids(&ui.nodes, id);
@@ -193,6 +200,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             let t = title.expect("measured above") - pad.top;
             ks.first().map_or([0.0, t], |&k| [want(k, 0), t + want(k, 1)])
         }
+        Content::View(_) => view.expect("measured above"),
         Content::Scroll(_) => [
             ks.iter().map(|&k| want(k, 0)).fold(0.0, f32::max),
             ks.iter().map(|&k| want(k, 1)).sum::<f32>() + if fill[1] { 0.0 } else { gaps(gap, ks.len()) },
@@ -276,6 +284,10 @@ fn set_span(nodes: &mut Nodes, id: WidgetId, a: usize, span: (f32, f32)) {
 }
 
 fn arrange(ui: &mut Ui, id: WidgetId) {
+    if matches!(get(&ui.nodes, id).content, Content::View(_)) {
+        ui.view_arrange(id);
+        return;
+    }
     let n = get(&ui.nodes, id);
     if !n.content.kind().is_container() {
         return;

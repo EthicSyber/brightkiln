@@ -92,6 +92,19 @@
 //! assert_eq!(ui.rect(outliner).unwrap().w, 159); // (640 - 6) / 4 = 158.5, edges rounded
 //! ```
 //!
+//! **Views** for large data: a list ([`Ui::add_list`]), tree ([`Ui::add_tree`]) or table ([`Ui::add_table`]) gets
+//! its rows from the app's [`RowSource`] ([`Ui::set_view_source`]), which it asks only for the rows that show (and
+//! the counts of expanded rows' children), keeping them in a cache that recycles their buffers as it scrolls; call
+//! [`Ui::view_invalidate`] when the data changes. Rows are named by keys the source gives, so the selection
+//! ([`Ui::selection`], by [`SelectionMode`]), the cursor ([`Ui::view_cursor`]) and expanded rows
+//! ([`Ui::set_expanded`]) survive sorting and reloading. Views scroll themselves and take focus: clicks (with Ctrl or
+//! Shift), the arrow keys, Home, End, Page Up and Page Down, Space and Enter work as in a file manager, Left and Right
+//! collapse and expand tree rows, and the gamepad's directions move through them. Tables have columns
+//! ([`Ui::add_table_column`]) that the user resizes by dragging their headers' edges and sorts by clicking a header.
+//! What the user did comes back as [`UiEventKind::Changed`] (the selection), [`UiEventKind::Submitted`] (Enter or a
+//! double click, timed by [`Ui::step`]), [`UiEventKind::Expanded`], [`UiEventKind::Collapsed`],
+//! [`UiEventKind::Toggled`] (a row's check box), [`UiEventKind::Sorted`] and [`UiEventKind::ColumnResized`] events.
+//!
 //! **Immediate style**: for panels rebuilt from game state each frame (debug overlays, quick tools), the
 //! `imm_*` calls describe the panel as code instead: between [`Ui::imm_begin`] and [`Ui::imm_end`], `if
 //! ui.imm_button("Play")? { .. }`, `ui.imm_checkbox("Sound", &mut sound)?`, `ui.imm_slider(0.0, 1.0, &mut volume)?`,
@@ -118,10 +131,12 @@
 //!
 //! The first line that is not blank or a comment is `brightkiln theme 1`; `#` starts a comment that runs to the end
 //! of the line. Each setting may come at most once, in any order. Styles are `panel`, `label`, `button`, `image`,
-//! `checkbox`, `slider`, `text_input`, `viewport`, `split`, `tabs`, `tab`, `scroll` and `scrollbar`, each with
+//! `checkbox`, `slider`, `text_input`, `viewport`, `split`, `tabs`, `tab`, `scroll`, `scrollbar`, `dock`, `float`,
+//! `dock_preview`, `view`, `row` and `column_header`, each with
 //! `STYLE.STATE.PART` colours (states `normal`, `hovered`, `pressed`, `disabled`; parts `background`, `border`,
 //! `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`; theme-wide are `focus`, `slider_length`,
-//! `text_input_length`, `split_width` and `scrollbar_width`. A colour is 3 or 4 whole
+//! `text_input_length`, `split_width`, `scrollbar_width`, `dock_tear`, `float_border`, `dock_target` and
+//! `tree_indent`. A colour is 3 or 4 whole
 //! numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be within the
 //! limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
 //! [`ThemeError::Parse`] with its line number (from 1). [`Theme::to_text`] writes every setting in a fixed order with
@@ -169,6 +184,7 @@ mod panels;
 mod tests;
 mod theme;
 mod theme_text;
+mod views;
 mod widgets;
 
 pub use dock::{DockLayoutError, DockSide, DockTarget};
@@ -177,6 +193,7 @@ pub use focus::UiNav;
 pub use panels::Orientation;
 pub use theme::{StateColors, Theme, WidgetStyle};
 pub use theme_text::ThemeError;
+pub use views::{RowSource, SelectionMode, ViewRow};
 
 use crate::surface::{Color, Rect, Surface};
 use crate::text::Font;
@@ -338,6 +355,12 @@ pub enum WidgetKind {
     Dock,
     /// A dock's floating window: a title bar over its own tree of splits and stacks ([`Ui::add_dock`]).
     Float,
+    /// Rows from a [`RowSource`], only those that show made ([`Ui::add_list`]).
+    List,
+    /// Rows with children shown indented under them while expanded ([`Ui::add_tree`]).
+    Tree,
+    /// A tree whose rows show cells in resizable columns under a header ([`Ui::add_table`]).
+    Table,
 }
 
 impl WidgetKind {
@@ -356,6 +379,11 @@ impl WidgetKind {
                 | WidgetKind::Float
         )
     }
+
+    /// Whether widgets of this kind scroll their content: scroll boxes, lists, trees and tables.
+    fn scrolls(self) -> bool {
+        matches!(self, WidgetKind::Scroll | WidgetKind::List | WidgetKind::Tree | WidgetKind::Table)
+    }
 }
 
 /// Something that happened to a widget, from [`Ui::poll`].
@@ -371,10 +399,11 @@ pub struct UiEvent {
 pub enum UiEventKind {
     /// A button was pressed and released inside it, or pressed through the keyboard or the accept action.
     Clicked,
-    /// The user changed a checkbox, a slider's value or a text input's text, moved a split's bar or picked a tab
-    /// (read the new value from the widget).
+    /// The user changed a checkbox, a slider's value or a text input's text, moved a split's bar, picked a tab or
+    /// changed a view's selection (read the new value from the widget).
     Changed,
-    /// Enter (or the accept action) in a text input.
+    /// Enter (or the accept action) in a text input, or Enter, the accept action or a double click on a view's row
+    /// (read [`Ui::view_cursor`]).
     Submitted,
     /// Escape or the back action; the widget is the focused one, or the root when nothing has focus.
     Back,
@@ -385,6 +414,18 @@ pub enum UiEventKind {
     /// The user changed a dock's arrangement: moved a panel, or moved, resized or raised a floating window (read it
     /// with [`Ui::dock_layout_text`]). The widget is the dock.
     Docked,
+    /// The user expanded a tree's (or table's) row with this key: load its children now if they are not yet.
+    Expanded { key: u64 },
+    /// The user collapsed the row with this key.
+    Collapsed { key: u64 },
+    /// The user clicked the check box of the row with this key (or pressed Space on it): change your data and call
+    /// [`Ui::view_invalidate`].
+    Toggled { key: u64 },
+    /// The user clicked a table's column header: sort your data by it and call [`Ui::view_invalidate`]. The header
+    /// shows the arrow already ([`Ui::sort_indicator`]).
+    Sorted { column: u32, ascending: bool },
+    /// The user resized a table's column by dragging its edge (read [`Ui::column_width`]).
+    ColumnResized { column: u32 },
 }
 
 /// Why a [`Ui`] call failed.
@@ -450,6 +491,7 @@ enum Content {
     Scroll(panels::ScrollState),
     Dock(dock::DockState),
     Float(dock::FloatState),
+    View(Box<views::ViewState>),
 }
 
 impl Content {
@@ -471,6 +513,7 @@ impl Content {
             Content::Scroll(_) => WidgetKind::Scroll,
             Content::Dock(_) => WidgetKind::Dock,
             Content::Float(_) => WidgetKind::Float,
+            Content::View(v) => v.kind,
         }
     }
 }
@@ -623,6 +666,10 @@ pub struct Ui {
     drag: Option<panels::Drag>,
     hover_part: Option<(WidgetId, panels::PartKind)>,
     reveal: bool, // scroll the focused widget into view at the next layout
+    view_sources: std::collections::BTreeMap<WidgetId, Box<dyn RowSource>>,
+    mods: crate::actions::Mods, // modifier keys held, as of the last key
+    time: f64,                  // seconds stepped
+    stepped: bool,
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -658,6 +705,10 @@ impl Ui {
             drag: None,
             hover_part: None,
             reveal: false,
+            view_sources: std::collections::BTreeMap::new(),
+            mods: crate::actions::Mods::NONE,
+            time: 0.0,
+            stepped: false,
         }
     }
 
@@ -833,6 +884,7 @@ impl Ui {
             if let Some(n) = self.nodes[w.0 as usize - 1].take() {
                 stack.extend(n.children);
             }
+            self.view_sources.remove(&w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
@@ -1148,6 +1200,7 @@ impl Ui {
                 | Content::TextInput(_)
                 | Content::Viewport(_)
                 | Content::Scroll(_)
+                | Content::View(_)
                 | Content::Float(_) => true,
                 Content::Split(_) | Content::Tabs(_) if self.part_at(id, x, y).is_some() => true,
                 Content::Split(_) => false,

@@ -51,7 +51,10 @@ impl Ui {
                     | WidgetKind::Checkbox
                     | WidgetKind::Slider
                     | WidgetKind::TextInput
-                    | WidgetKind::Viewport => true,
+                    | WidgetKind::Viewport
+                    | WidgetKind::List
+                    | WidgetKind::Tree
+                    | WidgetKind::Table => true,
                     WidgetKind::Split => n.parts.iter().any(|p| matches!(p.kind, PartKind::Bar(_))),
                     WidgetKind::Tabs => n.parts.iter().any(|p| matches!(p.kind, PartKind::Tab(_))),
                     _ => false,
@@ -94,6 +97,9 @@ impl Ui {
                 | WidgetKind::Viewport
                 | WidgetKind::Split
                 | WidgetKind::Tabs
+                | WidgetKind::List
+                | WidgetKind::Tree
+                | WidgetKind::Table
         ) {
             return Err(UiError::WrongKind);
         }
@@ -217,6 +223,7 @@ impl Ui {
     /// have focus or hold the focused widget; Page Up and Page Down scroll the scroll box around the focused widget
     /// by its height.
     pub fn key(&mut self, code: i32, down: bool, mods: Mods) -> bool {
+        self.mods = mods;
         if !down {
             let held = self.keys_held.iter().position(|&k| k == code);
             return held.map(|i| self.keys_held.swap_remove(i)).is_some();
@@ -245,6 +252,13 @@ impl Ui {
                 self.step_tab(t, if back { -1 } else { 1 });
                 // The focused widget may be on the page that just went away: the tabs take the focus.
                 self.set_focus(Some(t));
+                return true;
+            }
+        }
+        if let Some(f) =
+            self.focus.filter(|_| matches!(kind, Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table)))
+        {
+            if self.view_key(f, code, mods) {
                 return true;
             }
         }
@@ -395,6 +409,20 @@ impl Ui {
     }
 
     fn nav_dir(&mut self, dir: Dir) {
+        let view = self
+            .focus
+            .filter(|&f| matches!(self.kind(f), Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table)));
+        if let Some(f) = view {
+            let (dy, dx) = match dir {
+                Dir::Up => (-1, 0),
+                Dir::Down => (1, 0),
+                Dir::Left => (0, -1),
+                Dir::Right => (0, 1),
+            };
+            if self.view_nav(f, dy, dx) {
+                return;
+            }
+        }
         match self.focus {
             None => {
                 let first = self.focus_order().first().copied();

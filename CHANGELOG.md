@@ -28,6 +28,14 @@
   `load_dock_layout`, `DockLayoutError`); theme styles `dock`, `float`, `dock_preview` and values `dock_tear`,
   `float_border`, `dock_target` (older theme files still load); C constants `BK_UI_KIND_DOCK`, `BK_UI_KIND_FLOAT`,
   `BK_UI_EVENT_DOCKED`.
+- UI views (0.29 piece 3a): virtualized lists, trees and tables (`Ui::add_list`, `add_tree`, `add_table`) fed by a
+  `RowSource` (`set_view_source`, `view_invalidate`) that is asked only for the rows that show, cached and recycled as
+  they scroll; selection, cursor and expanded rows kept by key (`SelectionMode` None/Single/Multi, `selection`,
+  `set_selection`, `view_cursor`, `set_expanded`); clicks with Ctrl/Cmd and Shift, arrows, Home/End, Page Up/Down,
+  Space, Enter, Ctrl+A and gamepad directions; tree expanders and Left/Right; row check boxes and icons; table columns
+  (`add_table_column`, Fixed/Fit/Fill, resized by dragging header edges) with sort events and indicator; new events
+  Expanded, Collapsed, Toggled, Sorted and ColumnResized; `Ui::step` clock (double clicks) and `Ui::set_modifiers`;
+  theme styles `view`, `row`, `column_header` and `tree_indent`; `BK_UI_KIND_LIST`/`TREE`/`TABLE`.
 
 ## 0.28.0
 

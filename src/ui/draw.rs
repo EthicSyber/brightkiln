@@ -87,7 +87,9 @@ pub(super) fn build(ui: &mut Ui) {
         let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
         // The topmost floating window of a dock is drawn in its pressed colours.
         let colors = *style.colors(n.enabled, ui.is_pressed(id) || ui.is_top_float(id), ui.is_hovered(id));
-        let (rect, font, content) = (n.rect, n.font, n.content.clone());
+        let is_view = matches!(n.content, Content::View(_));
+        // A view's rows are drawn from its state (not copied here).
+        let (rect, font, content) = (n.rect, n.font, if is_view { Content::Row } else { n.content.clone() });
         let thickness = ((style.border_width * ui.scale).round() as i32).max(1);
         let border = style.border_width > 0.0 && colors.border.a > 0;
         // Checkboxes and sliders draw the background and border on their parts, not over the whole widget; splits
@@ -204,6 +206,7 @@ pub(super) fn build(ui: &mut Ui) {
             Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
             Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
             Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),
+            _ if is_view => super::views::draw(ui, &mut cmds, id),
             _ => {}
         }
         let focus_rect = ui.focus_rect(id);
@@ -212,7 +215,7 @@ pub(super) fn build(ui: &mut Ui) {
             cmds.push(DrawCmd::RectOutline { rect, thickness, color: ui.theme.focus });
         }
         let n = ui.node(id).expect("the tree holds live widgets");
-        if matches!(n.content, Content::Scroll(_) | Content::Dock(_)) {
+        if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_)) {
             stack.push(Visit::Over(id));
         }
         let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);

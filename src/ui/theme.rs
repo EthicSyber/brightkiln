@@ -104,6 +104,15 @@ pub struct Theme {
     /// While a dock drag is on: drop targets in the `normal` colours (the one under the pointer `hovered`), with a
     /// mark in the text colour showing where they put the panel; the preview of where it lands in `pressed`.
     pub dock_preview: WidgetStyle,
+    /// Lists, trees and tables (behind their rows).
+    pub view: WidgetStyle,
+    /// A view's rows: selected rows in the `pressed` colours, the row under the pointer `hovered`; the padding is
+    /// around each row's content (its top and bottom set the row height with the text), and the cursor's row is
+    /// outlined `border_width` thick in its state's border colour while the view has focus.
+    pub row: WidgetStyle,
+    /// A table's column headers (the sorted column `pressed`), outlined in the border colour; padding is around
+    /// each title.
+    pub column_header: WidgetStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: Color,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -120,6 +129,8 @@ pub struct Theme {
     pub float_border: f32,
     /// The side of a dock drop target square (logical pixels).
     pub dock_target: f32,
+    /// How far (logical pixels) each level of a tree is indented.
+    pub tree_indent: f32,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -261,6 +272,45 @@ impl Default for Theme {
             text_px: 16.0,
             border_width: 2.0,
         };
+        let view = WidgetStyle {
+            normal: StateColors { background: rgba(24, 27, 40, 255), border: rgba(52, 58, 82, 255), text },
+            hovered: StateColors { background: rgba(24, 27, 40, 255), border: rgba(52, 58, 82, 255), text },
+            pressed: StateColors { background: rgba(24, 27, 40, 255), border: rgba(52, 58, 82, 255), text },
+            disabled: StateColors {
+                background: rgba(26, 28, 36, 255),
+                border: rgba(44, 46, 56, 255),
+                text: rgba(100, 104, 120, 255),
+            },
+            padding: Edges::all(1.0),
+            text_px: 16.0,
+            border_width: 1.0,
+        };
+        let row = WidgetStyle {
+            normal: StateColors { background: CLEAR, border: rgba(110, 124, 170, 255), text },
+            hovered: StateColors { background: rgba(40, 45, 66, 255), border: rgba(110, 124, 170, 255), text },
+            pressed: StateColors { background: rgba(58, 72, 120, 255), border: rgba(170, 184, 230, 255), text },
+            disabled: StateColors { background: CLEAR, border: CLEAR, text: rgba(100, 104, 120, 255) },
+            padding: Edges::xy(6.0, 2.0),
+            text_px: 16.0,
+            border_width: 1.0,
+        };
+        let column_header = WidgetStyle {
+            normal: StateColors {
+                background: rgba(36, 40, 58, 255),
+                border: rgba(56, 62, 88, 255),
+                text: rgba(170, 176, 196, 255),
+            },
+            hovered: StateColors { background: rgba(52, 58, 82, 255), border: rgba(56, 62, 88, 255), text },
+            pressed: StateColors { background: rgba(46, 52, 76, 255), border: rgba(56, 62, 88, 255), text },
+            disabled: StateColors {
+                background: rgba(32, 34, 44, 255),
+                border: rgba(44, 46, 56, 255),
+                text: rgba(100, 104, 120, 255),
+            },
+            padding: Edges::xy(6.0, 3.0),
+            text_px: 16.0,
+            border_width: 1.0,
+        };
         Self {
             panel: plain(text, Edges::ZERO),
             label: plain(text, Edges::xy(2.0, 2.0)),
@@ -278,6 +328,9 @@ impl Default for Theme {
             dock: plain(text, Edges::ZERO),
             float,
             dock_preview,
+            view,
+            row,
+            column_header,
             focus: rgba(255, 196, 64, 255),
             slider_length: 120.0,
             text_input_length: 160.0,
@@ -286,6 +339,7 @@ impl Default for Theme {
             dock_tear: 16.0,
             float_border: 4.0,
             dock_target: 32.0,
+            tree_indent: 16.0,
         }
     }
 }
@@ -306,6 +360,7 @@ impl Theme {
             WidgetKind::Scroll => &self.scroll,
             WidgetKind::Dock => &self.dock,
             WidgetKind::Float => &self.float,
+            WidgetKind::List | WidgetKind::Tree | WidgetKind::Table => &self.view,
             WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox => &self.panel,
         }
     }
@@ -315,7 +370,8 @@ impl Theme {
         let more = [&self.checkbox, &self.slider, &self.text_input, &self.viewport];
         let panels = [&self.split, &self.tabs, &self.tab, &self.scroll, &self.scrollbar];
         let docks = [&self.dock, &self.float, &self.dock_preview];
-        for s in styles.into_iter().chain(more).chain(panels).chain(docks) {
+        let views = [&self.view, &self.row, &self.column_header];
+        for s in styles.into_iter().chain(more).chain(panels).chain(docks).chain(views) {
             s.check()?;
         }
         let lengths = [
@@ -326,6 +382,7 @@ impl Theme {
             self.dock_tear,
             self.float_border,
             self.dock_target,
+            self.tree_indent,
         ];
         check(lengths.iter().all(|&v| len_ok(v)), "control lengths and widths from 0 to 1e6")
     }
