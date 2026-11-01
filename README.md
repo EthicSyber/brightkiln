@@ -8,7 +8,7 @@ language, with a Python API on top. It provides a software-rendered `Surface`, 2
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
-test suite built to keep all of that honest. 2D collision and physics, a 2D camera, tile maps and particles are in; UI widgets, an ECS, 3D and an editor are planned: see the
+test suite built to keep all of that honest. 2D collision and physics, a 2D camera, tile maps, particles and the core of brightkiln's own GUI toolkit are in; advanced UI, an ECS, 3D and an editor are planned: see the
 [roadmap](ROADMAP.md). Sound output is written for macOS, Linux and Windows.
 
 ```
@@ -20,6 +20,7 @@ python3 python/actions_demo.py             # a game read through input actions, 
 python3 python/collide_demo.py             # collision: a platformer and a top-down room, with a debug view
 python3 python/tilemap_demo.py             # a scrolling tile-map platformer through a following, zooming camera
 python3 python/particles_demo.py           # particles: a fountain, a carried torch, explosions and snow, with replays
+python3 python/ui_demo.py                  # the UI toolkit: a settings panel beside a game in a viewport, with a HUD
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
@@ -217,6 +218,40 @@ screen.draw_particles(effects, particles.Style(shape="disc", blend="add"), cam)
 The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitter_*`, `bk_particleset_*`,
 `bk_rng_*`). Try `python3 python/particles_demo.py`. See the [tutorial](docs/tutorial.md#15-particles), the
 [Python reference](docs/reference.md#particles) and the [C API](docs/c-api.md#particles).
+
+### UI
+
+brightkiln has its own GUI toolkit, drawn by brightkiln itself: a retained tree of widgets (labels, buttons, images,
+checkboxes, sliders, text inputs and viewports that show a render target) in rows, columns, grids and anchor boxes,
+with fixed, fit and fill sizes, padding, margins and gaps; focus with keyboard and gamepad navigation (through input
+actions); themes and per-widget styles; any font; and a scale for high-DPI screens. It draws on a `Surface`, a GPU
+`Canvas`, or through your own renderer from its draw list.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+menu_ui = ui.Ui(320, 200)
+menu = menu_ui.add_column(menu_ui.root)
+menu_ui.set_anchor(menu, "center")
+menu_ui.set_gap(menu, 8)
+play = menu_ui.add_button(menu, "Play")
+sound = menu_ui.add_checkbox(menu, "Sound", checked=True)
+# each frame: skip the events the UI used, then read what happened
+#   for event in bk.event.get():
+#       if not menu_ui.handle_event(event): game.handle(event)
+menu_ui.layout()
+x, y, w, h = menu_ui.rect(play)
+menu_ui.pointer_button(1, True, (x + 5, y + 5))
+menu_ui.pointer_button(1, False, (x + 5, y + 5))
+assert menu_ui.poll() == ui.UiEvent(play, "clicked")
+screen = bk.Surface((320, 200))
+menu_ui.draw(screen)
+```
+
+The same from Rust (`brightkiln::ui`) and C (`bk_ui_*`). Try `python3 python/ui_demo.py`. See the
+[tutorial](docs/tutorial.md#16-user-interface), the [Python reference](docs/reference.md#ui) and the
+[C API](docs/c-api.md#ui).
 
 ## Documentation
 

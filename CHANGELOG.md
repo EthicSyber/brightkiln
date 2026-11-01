@@ -71,6 +71,23 @@
   as strings; `Ui.handle_event` takes window `Event`s and `Ui.key` takes `KMOD_*` bits; stale ids raise
   `ui.NoSuchWidget`. Tests: C trees and input against Rust (proptest), the golden scene through C and from Python,
   a C smoke test, and Python Hypothesis properties (layouts, Tab cycles, slider values, text edits).
+- **UI core**, piece 4: docs and demos. The tutorial has a new section 16, "User interface" (runnable Python: a menu
+  over a game, layout with rows, columns, grids and anchors, sizes, padding, margins, gaps and alignment, the controls
+  and their events, focus with keyboard and gamepad navigation through actions, themes and per-widget styles, fonts
+  and images, a viewport showing a render target with clicks passing through to the game, scale for high-DPI screens,
+  the GPU path with `set_gpu_image`, drawing from the draw list, and pitfalls); "When something goes wrong" is now
+  section 17. The reference's `ui` section has clearer wording and short examples (themes, typed text, key handling,
+  `handle_actions`, `handle_event`, the draw list), and the README a UI section with a runnable example.
+  `python/ui_demo.py` (new): a settings panel with every kind of widget and container (a grid form with a text input,
+  sliders and checkboxes, rows of buttons, disabled widgets) beside a small game shown in a viewport whose render
+  target follows the viewport's size, with a HUD (image, labels, translucent per-widget style) pinned over it; dark and
+  light themes, a second font, a 1x/1.25x scale toggle, keyboard navigation through the UI and gamepad navigation
+  through actions (`handle_actions`), clicks in the viewport steering the ship, a fixed 1/60 s step, and the GPU path
+  (offscreen canvas, `to_image`, `set_gpu_image`); tested without a window and software against GPU within 2.
+  `python/actions_demo.py`'s controls screen is now built from UI widgets: a button per action with a label of its
+  bindings, focus moved by the menu actions through `handle_actions` (keys and pads, wrapping at the ends), buttons that
+  click on release, and while listening or asking about a clash the picked row shown hot, the others disabled and the
+  feedback in a label; new `ui_left`/`ui_right` actions.
 
 ## 0.27.0
 

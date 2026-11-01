@@ -16,7 +16,9 @@ Keyboard, mouse (click a row) and pads all work. Esc quits from the game. `--fra
 `--log-stalls` prints any long pause between frames.
 
 The game never looks at a key code or a pad button: everything goes through `brightkiln.actions`, so a rebinding is
-seen everywhere at once. Only the controls screen's mouse clicks use the pointer position. This is a one-player game,
+seen everywhere at once. The controls screen is built from `brightkiln.ui` widgets: its focus is the selection,
+moved by the menu actions through `Ui.handle_actions` (so keys and pads work alike), and only its mouse clicks use the
+pointer position. This is a one-player game,
 so its actions read every pad; for two players, give each their own `Actions` limited to their pad (`Actions.pad`),
 as tutorial section 12 shows.
 """
@@ -30,6 +32,7 @@ import brightkiln as bk
 import demo_common as demo
 from brightkiln import actions
 from brightkiln import gamepad as gp
+from brightkiln import ui
 
 W, H = 900, 600
 BG, PANEL, EDGE, TEXT, DIM, HOT, GOLD = (14, 16, 26), (28, 32, 48), (70, 80, 110), (235, 235, 245), (140, 150, 180), (250, 190, 70), (255, 220, 90)
@@ -45,6 +48,8 @@ button quit = key escape
 button controls = key tab, pad start
 button ui_up = key up, key w, pad dpad_up, pad left_y-
 button ui_down = key down, key s, pad dpad_down, pad left_y+
+button ui_left = key left, pad dpad_left, pad left_x-
+button ui_right = key right, pad dpad_right, pad left_x+
 button ui_select = key return, key space, pad south
 button ui_back = key escape, pad east
 button ui_clear = key backspace, key delete, pad west
@@ -55,6 +60,8 @@ REBINDABLE = ("move_x", "move_y", "dash", "slow")
 MENU = REBINDABLE + ("save", "load", "reset", "back")
 LISTEN_SECONDS = 6.0
 ROW0, ROWH, PX = 120, 34, 60
+ITEM_TEXT = {"save": "Save to file", "load": "Load from file", "reset": "Reset to defaults", "back": "Back to the game"}
+NAV = ui.UiNav("ui_up", "ui_down", "ui_left", "ui_right", "ui_select", "ui_back")
 
 
 def default_path():
@@ -74,19 +81,74 @@ def is_pad_axis(binding):
 
 
 class Controls:
-    """The controls screen: a row per rebindable action, then save, load, reset and back."""
+    """The controls screen, built from `brightkiln.ui` widgets: a button per rebindable action with a label showing its
+    bindings, then save, load, reset and back. The focus is the selection: the menu actions move it through
+    `Ui.handle_actions` (keys and pads alike), and a click on a button picks it too."""
 
     def __init__(self, game):
         self.game, self.ctl = game, game.ctl
-        self.sel, self.mode, self.prompt = 0, "browse", ""
+        self.mode, self.prompt = "browse", ""
         self.wait, self.parts, self.pending = 0.0, [], None
+        self.ui = u = ui.Ui(W, H)
+        panel = u.add_anchor_box(u.root)
+        u.set_size(panel, W - 2 * PX + 40, H - 100)
+        u.set_anchor(panel, "top_left", (PX - 20, 50))
+        look = u.style(panel)
+        look.normal = ui.StateColors(PANEL, EDGE)
+        look.border_width = 1
+        u.set_style(panel, look)
+        self.title = self.text(u.root, (PX, 60), 22, GOLD)
+        self.nav = self.text(u.root, (PX, 92), 14, DIM)
+        rows = u.add_column(u.root)
+        u.set_anchor(rows, "top_left", (PX - 8, ROW0))
+        u.set_gap(rows, 4)
+        self.buttons, self.shown = [], []
+        for item in MENU:
+            row = u.add_row(rows)
+            u.set_size(row, ui.FIT, ROWH - 4)  # a row every ROWH pixels, as the mouse test expects
+            u.set_gap(row, 16)
+            u.set_align(row, "center")
+            name = f"{item} ({self.ctl.kind(item)})" if item in REBINDABLE else ITEM_TEXT[item]
+            b = u.add_button(row, name)
+            u.set_size(b, 200, ui.Size.fill())
+            self.buttons.append(b)
+            self.shown.append(self.text(row, None, 15, DIM) if item in REBINDABLE else None)
+        self.prompt_label = self.text(u.root, (PX, ROW0 + len(MENU) * ROWH + 10), 14, GOLD)
+        self.normal_button = u.style(self.buttons[0])
+        self.hot_button = u.style(self.buttons[0])
+        self.hot_button.normal = ui.StateColors((90, 60, 20), HOT, TEXT)
+        u.focus(self.buttons[0])
+        self.sel, self.modal = 0, None
+        self.refresh()
+
+    def text(self, parent, pos, px, colour):
+        """A label with its own text size and colour, pinned at `pos` in an anchor box (None inside a row)."""
+        label = self.ui.add_label(parent, "")
+        if pos is not None:
+            self.ui.set_anchor(label, "top_left", pos)
+        look = self.ui.style(label)
+        look.text_px, look.normal.text = px, colour + (255,)
+        self.ui.set_style(label, look)
+        return label
+
+    def set_text(self, label, text):
+        if self.ui.text(label) != text:
+            self.ui.set_text(label, text)
 
     def close(self):
         self.ctl.cancel_listen()
+        self.ui.close()
         self.game.menu = None
         self.game.say("controls screen closed")
 
-    def step(self, dt, clicks):
+    def pointer(self, e):
+        """A mouse event from the window. Picking needs the screen in its browse mode; releases always go through, so
+        a press is never left held."""
+        if e.type in (bk.MOUSEBUTTONUP, bk.MOUSELEAVE, bk.FOCUSLOST) or (self.mode == "browse" and e.type in (
+                bk.MOUSEMOTION, bk.MOUSEBUTTONDOWN)):
+            self.ui.handle_event(e)
+
+    def step(self, dt):
         c = self.ctl
         if self.mode == "listen":
             heard = c.take_listened()
@@ -97,8 +159,7 @@ class Controls:
                 self.game.say("not rebound" if heard else "not rebound: nothing was pressed")
             elif heard is not None:
                 self.heard(heard)
-            return
-        if self.mode == "confirm":
+        elif self.mode == "confirm":
             if c.pressed("ui_select"):
                 self.resolve(True)
             elif c.pressed("ui_clear"):
@@ -106,28 +167,65 @@ class Controls:
             elif c.pressed("ui_back"):
                 self.mode, self.prompt, self.pending = "browse", "", None
                 self.game.say("not rebound")
-            return
-        for x, y in clicks:
-            row = (y - ROW0) // ROWH
-            if PX <= x < W - PX and 0 <= row < len(MENU) and y >= ROW0:
-                self.sel = row
+        else:
+            self.browse()
+        if self.game.menu is self:
+            self.refresh()
+
+    def browse(self):
+        c, u = self.ctl, self.ui
+        before = u.focused
+        u.handle_actions(c, NAV)  # up and down move the focus, ui_select clicks, ui_back queues "back"
+        first, last = self.buttons[0], self.buttons[-1]
+        if c.pressed("ui_up") and before == first == u.focused:
+            u.focus(last)  # wrap around, as the list used to
+        elif c.pressed("ui_down") and before == last == u.focused:
+            u.focus(first)
+        if u.focused in self.buttons:
+            self.sel = self.buttons.index(u.focused)
+        while (ev := u.poll()) is not None:
+            if ev.kind == "clicked" and ev.widget in self.buttons:
+                self.sel = self.buttons.index(ev.widget)
                 self.activate()
                 return
-        if c.pressed("ui_back") or c.pressed("controls"):
+            if ev.kind == "back":
+                self.close()
+                return
+        if c.pressed("controls"):
             self.close()
-        elif c.pressed("ui_up"):
-            self.sel = (self.sel - 1) % len(MENU)
-        elif c.pressed("ui_down"):
-            self.sel = (self.sel + 1) % len(MENU)
         elif c.pressed("ui_clear") and MENU[self.sel] in REBINDABLE:
             c.clear_bindings(MENU[self.sel])
             self.game.say(f"{MENU[self.sel]}: cleared")
-        elif c.pressed("ui_select"):
-            self.activate()
         elif c.pressed("ui_save"):
             self.activate("save")
         elif c.pressed("ui_load"):
             self.activate("load")
+
+    def refresh(self):
+        """Bring the widgets up to date: binding labels, the prompt, and while listening or asking, the picked row
+        shown hot and the others disabled."""
+        u, kind = self.ui, self.game.pad_kind
+        if u.focused is None:
+            u.focus(self.buttons[self.sel])  # a click on empty space keeps the selection
+        self.set_text(self.title, f"controls   (pad labels: {kind})")
+        nav = f"{self.label_of('ui_select')} choose   {self.label_of('ui_clear')} clear   {self.label_of('ui_back')} back"
+        self.set_text(self.nav, nav)
+        for i, item in enumerate(MENU):
+            if self.shown[i] is not None:
+                self.set_text(self.shown[i], (",  ".join(self.ctl.labels(item, kind)) or "(nothing)")[:70])
+                look = u.style(self.shown[i])
+                colour = HOT + (255,) if i == self.sel else DIM + (255,)
+                if look.normal.text != colour:
+                    look.normal.text = colour
+                    u.set_style(self.shown[i], look)
+        modal = self.sel if self.mode != "browse" else None
+        if modal != self.modal:
+            for i, b in enumerate(self.buttons):
+                u.set_enabled(b, modal is None or i == modal)
+                u.set_style(b, self.hot_button if i == modal else self.normal_button)
+            self.modal = modal
+        left = f"   ({math.ceil(self.wait)} s, Esc cancels)" if self.mode == "listen" else ""
+        self.set_text(self.prompt_label, (self.prompt + left)[:120] if self.prompt else "")
 
     def activate(self, item=None):
         item, g = item or MENU[self.sel], self.game
@@ -222,26 +320,11 @@ class Controls:
         self.bind(action, binding)
 
     def draw(self, target, font):
-        bk.draw.rect(target, PANEL, (PX - 20, 50, W - 2 * PX + 40, H - 100))
-        bk.draw.rect(target, EDGE, (PX - 20, 50, W - 2 * PX + 40, H - 100), 1)
-        kind = self.game.pad_kind
-        font.draw(target, f"controls   (pad labels: {kind})", (PX, 64), 22, GOLD)
-        nav = f"{self.label_of('ui_select')} choose   {self.label_of('ui_clear')} clear   {self.label_of('ui_back')} back"
-        font.draw(target, nav, (PX, 92), 14, DIM)
-        for i, item in enumerate(MENU):
-            y = ROW0 + i * ROWH
-            if i == self.sel:
-                bk.draw.rect(target, (60, 52, 30) if self.mode == "browse" else (90, 60, 20), (PX - 8, y, W - 2 * PX + 16, ROWH - 4))
-            if item in REBINDABLE:
-                font.draw(target, f"{item} ({self.ctl.kind(item)})", (PX, y + 6), 17, TEXT)
-                shown = ",  ".join(self.ctl.labels(item, kind)) or "(nothing)"
-                font.draw(target, shown[:80], (PX + 190, y + 7), 15, HOT if i == self.sel else DIM)
-            else:
-                font.draw(target, {"save": "Save to file", "load": "Load from file", "reset": "Reset to defaults",
-                                   "back": "Back to the game"}[item], (PX, y + 6), 17, TEXT)
-        if self.prompt:
-            left = f"   ({math.ceil(self.wait)} s, Esc cancels)" if self.mode == "listen" else ""
-            font.draw(target, (self.prompt + left)[:120], (PX, ROW0 + len(MENU) * ROWH + 14), 14, GOLD)
+        """The UI draws itself on a Surface or a gpu.Canvas."""
+        if isinstance(target, bk.Surface):
+            self.ui.draw(target)
+        else:
+            self.ui.draw_canvas(target)
 
 
 class Game:
@@ -251,7 +334,7 @@ class Game:
     def __init__(self, pads, path=None, seed=1):
         self.pads, self.path = pads, path or default_path()
         self.ctl = actions.Actions(DEFAULTS)
-        self.menu, self.running, self.log, self.clicks = None, True, [], []
+        self.menu, self.running, self.log = None, True, []
         self.pad_kind = "unknown"
         self.rng = random.Random(seed)
         self.x, self.y, self.face, self.dash, self.cool, self.score = W / 2, H / 2, (1.0, 0.0), 0.0, 0.0, 0
@@ -271,8 +354,8 @@ class Game:
             self.say("close requested (the window's close button)")
             self.running = False
         self.ctl.handle(e)
-        if e.type == bk.MOUSEBUTTONDOWN and e.button == 1 and self.menu:
-            self.clicks.append(e.pos)  # after the actions saw it, so a click that starts listening is not heard
+        if self.menu:
+            self.menu.pointer(e)  # its buttons click on release, after the actions saw the press: not heard
         return self.running
 
     def step(self, dt):
@@ -283,9 +366,8 @@ class Game:
         connected = self.pads.pads()
         self.pad_kind = self.pads.info(connected[0]).kind if connected else "unknown"
         self.ctl.update()  # once a frame, after the frame's events
-        clicks, self.clicks = self.clicks, []
         if self.menu:
-            self.menu.step(dt, clicks)
+            self.menu.step(dt)
             return
         c = self.ctl
         if c.pressed("quit"):

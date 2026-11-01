@@ -33,6 +33,9 @@
 //! [`Ui::handle_actions`] reads the app's own [`UiNav`] actions. The focused widget is outlined in the theme's focus
 //! colour.
 //!
+//! The same toolkit is in C (`bk_ui_*`, docs/c-api.md, section "UI") and Python (`brightkiln.ui`, docs/reference.md
+//! and the tutorial's section 16, "User interface"); `python/ui_demo.py` shows every part of it.
+//!
 //! ```
 //! use brightkiln::ui::{Align, Anchor, Size, Ui};
 //! use brightkiln::{Color, Surface};

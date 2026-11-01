@@ -388,7 +388,8 @@ impl Ui {
     }
 
     /// Add a viewport showing a registered image as a render target, stretched over its content box (its `Fit` size
-    /// is the image's size). Redraw it each frame: [`Ui::update_image`] for `Ui::draw`, or `Ui::set_gpu_image` with
+    /// is the image's size; along a `Fill` axis it asks for nothing, so a render target kept the size of the
+    /// viewport's rectangle never holds the layout at an old size). Redraw it each frame: [`Ui::update_image`] for `Ui::draw`, or `Ui::set_gpu_image` with
     /// `Canvas::to_image` for `Ui::draw_canvas`. Pointer input over it is not consumed (it goes on to the game), and
     /// [`Ui::viewport_point`] says where the pointer is in the image. It takes focus like a control, but keys other
     /// than Tab pass through while it has it.

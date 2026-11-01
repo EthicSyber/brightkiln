@@ -46,6 +46,10 @@ CASES = [
     ("particles_demo.py", ["--poll"]),
     ("particles_demo.py", ["--gpu"]),
     ("particles_demo.py", ["--gpu", "--poll"]),
+    ("ui_demo.py", []),
+    ("ui_demo.py", ["--poll"]),
+    ("ui_demo.py", ["--gpu"]),
+    ("ui_demo.py", ["--gpu", "--poll"]),
 ]
 
 
@@ -84,6 +88,10 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert ("actions: move_x, move_y, explode, local, fountain, snow, zoom_in, zoom_out, replay, presets, collide, "
                 "reset, quit" in r.stdout), r.stdout
         assert "particles: seed 2027" in r.stdout and "explosions: 0, particles: " in r.stdout, r.stdout
+    if script == "ui_demo.py":
+        assert ("actions: move_x, move_y, boost, menu, theme, scale, quit, ui_up, ui_down, ui_left, ui_right, "
+                "ui_accept, ui_back" in r.stdout), r.stdout
+        assert "theme: dark, scale: 1" in r.stdout, r.stdout
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -261,22 +269,21 @@ def test_actions_demo_controls_screen_works_with_the_mouse(tmp_path):
     with pads, c:
         _tap(game, bk.K_TAB)
 
-        def click(row, button=1, down=True):
+        def click(row, button=1):
+            """A whole click (press and release) on a row's button: UI buttons click on release."""
             pos = (demo.PX + 10, demo.ROW0 + row * demo.ROWH + 5)
-            game.handle(bk.Event(bk.MOUSEBUTTONDOWN if down else bk.MOUSEBUTTONUP, button=button, pos=pos))
-            game.step(1 / 60)
+            for down in (True, False):
+                game.handle(bk.Event(bk.MOUSEBUTTONDOWN if down else bk.MOUSEBUTTONUP, button=button, pos=pos))
+                game.step(1 / 60)
 
         click(demo.MENU.index("dash"))
         assert c.listening                                   # the click that started listening is not heard
-        click(demo.MENU.index("dash"), down=False)
-        assert c.listening
-        click(0, button=3)
-        click(0, button=3, down=False)
+        assert game.menu.sel == demo.MENU.index("dash")
+        click(0, button=3)                                   # heard; a click elsewhere does not pick that row
         assert c.bindings("dash")[-1] == "mouse right" and game.menu.sel == demo.MENU.index("dash")
+        assert not c.listening and game.menu.mode == "browse"
         click(demo.MENU.index("move_y"))
-        click(demo.MENU.index("move_y"), down=False)
         click(0, button=2)
-        click(0, button=2, down=False)
         assert not c.listening and "mouse" not in " ".join(c.bindings("move_y"))
         assert any("cannot steer" in line for line in game.log)
         click(demo.MENU.index("load"))                       # no file yet: a message, nothing changes
@@ -1160,6 +1167,189 @@ def test_particles_demo_draws_the_same_on_the_gpu():
             game.draw(surface, font)
             canvas = gpu.Canvas((demo.W, demo.H))
             game.draw(canvas, font)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
+    finally:
+        game.close()
+
+
+# ---- the UI demo, without a window: made-up events, virtual pads and whole 1/60 s steps
+
+
+def _ui_game():
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import ui_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    return ui_demo, ui_demo.Game()
+
+
+def _ui_key(game, key, mods=0):
+    for t in (bk.KEYDOWN, bk.KEYUP):
+        game.handle(bk.Event(t, key=key, repeat=False, mods=mods))
+    game.step(1 / 60)
+
+
+def _ui_click(game, pos):
+    for t in (bk.MOUSEBUTTONDOWN, bk.MOUSEBUTTONUP):
+        game.handle(bk.Event(t, button=1, pos=pos))
+    game.step(1 / 60)
+
+
+def _centre(game, widget):
+    game.ui.layout()                                          # rect is as of the last layout (a scale change needs one)
+    x, y, w, h = game.ui.rect(widget)
+    return (x + w // 2, y + h // 2)
+
+
+def test_ui_demo_keyboard_focus_text_and_sliders():
+    demo, game = _ui_game()
+    u = game.ui
+    try:
+        assert u.focused is None
+        _ui_key(game, bk.K_TAB)
+        assert u.focused == game.view                         # the viewport comes first in tree order
+        x0 = game.x
+        game.handle(bk.Event(bk.KEYDOWN, key=bk.K_RIGHT, repeat=False, mods=0))
+        for _ in range(10):
+            game.step(1 / 60)                                 # the viewport lets the arrows through to the game
+        game.handle(bk.Event(bk.KEYUP, key=bk.K_RIGHT, repeat=False, mods=0))
+        game.step(1 / 60)
+        assert game.x > x0
+        _ui_key(game, bk.K_TAB)
+        assert u.focused == game.name_input
+        game.handle(bk.Event(bk.TEXTINPUT, text="Ada"))
+        _ui_key(game, bk.K_d)                                 # a text input takes the keys: the ship stays put
+        assert game.ctl.value("move_x") == 0
+        _ui_key(game, bk.K_RETURN)
+        assert game.name == "Ada" and u.text(game.hello) == "Hello, Ada!" and u.focused == game.view
+        for _ in range(2):
+            _ui_key(game, bk.K_TAB)
+        assert u.focused == game.speed_slider
+        _ui_key(game, bk.K_RIGHT)
+        assert game.speed == 160 and u.value(game.speed_slider) == 160
+        _ui_key(game, bk.K_DOWN)                              # to the nearest widget below
+        assert u.focused == game.volume_slider
+        _ui_key(game, bk.K_DOWN)
+        _ui_key(game, bk.K_SPACE)                             # toggles the trail checkbox
+        assert u.focused == game.trail_box and not game.trail_on and not u.checked(game.trail_box)
+        seen = set()
+        for _ in range(16):
+            _ui_key(game, bk.K_TAB)
+            seen.add(u.focused)
+        assert game.hard_box not in seen and game.online_btn not in seen   # disabled widgets take no focus
+        assert {game.theme_btn, game.quit_btn, game.reset_btn} <= seen
+        _ui_key(game, bk.K_TAB)
+        while u.focused == game.view:
+            _ui_key(game, bk.K_TAB)
+        _ui_key(game, bk.K_ESCAPE)                            # from the panel: back to the game
+        assert u.focused == game.view and game.running
+        _ui_key(game, bk.K_ESCAPE)                            # from the game: quit
+        assert not game.running
+    finally:
+        game.close()
+
+
+def test_ui_demo_mouse_buttons_theme_scale_and_viewport_clicks():
+    demo, game = _ui_game()
+    u = game.ui
+    try:
+        surface = bk.Surface((demo.W, demo.H))
+        game.draw(surface)
+        assert game.scene_size == u.rect(game.view)[2:]
+        _ui_click(game, _centre(game, game.theme_btn))
+        assert game.theme_name == "light" and u.theme == demo.THEMES["light"] and u.text(game.theme_btn) == "Theme: light"
+        _ui_key(game, bk.K_F2)
+        assert game.theme_name == "dark" and u.theme == demo.THEMES["dark"]
+        assert u.style(game.quit_btn).normal.background == (150, 40, 40, 255)  # per-widget styles survive the switch
+        _ui_click(game, _centre(game, game.online_btn))      # disabled: nothing happens
+        assert u.poll() is None and game.running
+        _ui_click(game, _centre(game, game.scale_btn))
+        assert u.scale == 1.25 and u.text(game.scale_btn) == "Scale: 1.25x"
+        game.draw(surface)
+        vx, vy, vw, vh = u.rect(game.view)
+        assert game.scene_size == (vw, vh)                    # the render target follows the viewport
+        k, ox, oy = demo.Game.fit(vw, vh)
+        target = (300.0, 60.0)
+        pos = (vx + int(ox + target[0] * k), vy + int(oy + target[1] * k))
+        _ui_click(game, pos)                                  # passes through to the game, and focuses the viewport
+        assert u.focused == game.view and game.goal is not None
+        assert abs(game.goal[0] - target[0]) < 2 and abs(game.goal[1] - target[1]) < 2
+        for _ in range(240):
+            game.step(1 / 60)
+        assert abs(game.x - target[0]) < 6 and abs(game.y - target[1]) < 6 and game.goal is None
+        _ui_key(game, bk.K_F3)
+        assert u.scale == 1.0
+        _ui_click(game, _centre(game, game.quit_btn))
+        assert not game.running
+    finally:
+        game.close()
+
+
+def test_ui_demo_gamepad_navigates_the_panel_through_actions():
+    demo, game = _ui_game()
+    u = game.ui
+    pads = gamepad.Gamepads(virtual_only=True)
+    try:
+        with pads:
+            vpad = pads.add_virtual("test pad", "xbox")
+            game.step(1 / 60, pads)
+            y0 = game.y
+            vpad.set_stick("left", 0.0, 1.0)
+            for _ in range(10):
+                game.step(1 / 60, pads)
+            assert game.y > y0                                 # nothing focused: the pad drives the ship
+            vpad.set_stick("left", 0.0, 0.0)
+            game.step(1 / 60, pads)
+
+            def tap(button):
+                for down in (True, False):
+                    vpad.set_button(button, down)
+                    game.step(1 / 60, pads)
+
+            tap(gamepad.BUTTON_START)
+            assert u.focused == game.speed_slider and game.in_panel()
+            tap(gamepad.BUTTON_DPAD_RIGHT)                     # steps the slider
+            assert game.speed == 160
+            y1 = game.y
+            tap(gamepad.BUTTON_DPAD_DOWN)                      # moves the focus, not the ship
+            assert u.focused == game.volume_slider and game.y == y1
+            tap(gamepad.BUTTON_DPAD_DOWN)
+            tap(gamepad.BUTTON_SOUTH)                          # presses: toggles the checkbox
+            assert u.focused == game.trail_box and not game.trail_on
+            tap(gamepad.BUTTON_NORTH)                          # the theme shortcut works anywhere
+            assert game.theme_name == "light"
+            tap(gamepad.BUTTON_EAST)                           # back to the game
+            assert u.focused == game.view and not game.in_panel()
+            tap(gamepad.BUTTON_WEST)
+            assert u.scale == 1.25
+            _ui_click(game, _centre(game, game.reset_btn))
+            assert game.speed == 140 and game.trail_on and u.checked(game.trail_box)
+    finally:
+        game.close()
+
+
+def test_ui_demo_draws_the_same_on_the_gpu():
+    """The UI (both themes, both scales, a hovered and a focused widget) and the game in its viewport draw the same on a
+    Canvas as on a Surface, within 2 per channel."""
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _ui_game()
+    try:
+        scenes = [lambda g: None,
+                  lambda g: (_ui_key(g, bk.K_F2), _ui_key(g, bk.K_TAB), _ui_key(g, bk.K_TAB)),
+                  lambda g: (_ui_key(g, bk.K_F3), g.handle(bk.Event(bk.MOUSEMOTION, pos=_centre(g, g.quit_btn),
+                                                                   rel=(0, 0), mods=0)))]
+        for i, scene in enumerate(scenes):
+            scene(game)
+            for _ in range(30):
+                game.step(1 / 60)
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface)
+            canvas = gpu.Canvas((demo.W, demo.H))
+            game.draw(canvas)
             a, b = surface.to_bytes(), canvas.to_bytes()
             worst = max(abs(x - y) for x, y in zip(a, b))
             assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"

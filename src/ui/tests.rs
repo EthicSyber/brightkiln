@@ -759,3 +759,39 @@ fn the_focused_widget_is_outlined() {
     theme.slider_length = -1.0;
     assert!(ui.set_theme(theme).is_err());
 }
+
+#[test]
+fn a_fill_viewport_follows_its_rectangle_when_its_target_does() {
+    // The usual set-up: a render target kept the size of the viewport's rectangle. Along Fill axes the image must not
+    // hold the layout at an old size, at any scale, growing or shrinking.
+    let mut ui = Ui::new(400, 200);
+    let row = ui.add_row(ROOT).unwrap();
+    ui.set_size(row, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    let target = ui.register_image(&Surface::new(1, 1)).unwrap();
+    let view = ui.add_viewport(row, target).unwrap();
+    ui.set_size(view, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    let side = ui.add_column(row).unwrap();
+    ui.set_size(side, Size::Fixed(100.0), Size::Fill(1.0)).unwrap();
+    let follow = |ui: &mut Ui| {
+        for _ in 0..3 {
+            ui.layout();
+            let r = ui.rect(view).unwrap();
+            ui.update_image(target, &Surface::new(r.w as u32, r.h as u32)).unwrap();
+        }
+        ui.layout();
+        (ui.rect(view).unwrap(), ui.rect(side).unwrap())
+    };
+    let (v, s) = follow(&mut ui);
+    assert_eq!((v.w, v.h, s.x), (300, 200, 300));
+    ui.set_scale(1.25).unwrap();
+    let (v, s) = follow(&mut ui);
+    assert_eq!((v.w, v.h, s.x, s.w), (275, 200, 275, 125));
+    ui.set_scale(1.0).unwrap();
+    let (v, _) = follow(&mut ui);
+    assert_eq!((v.w, v.h), (300, 200));
+    // A Fit viewport is its image's size.
+    ui.set_size(view, Size::Fit, Size::Fit).unwrap();
+    ui.update_image(target, &Surface::new(40, 30)).unwrap();
+    ui.layout();
+    assert_eq!(ui.rect(view).unwrap().w, 40);
+}

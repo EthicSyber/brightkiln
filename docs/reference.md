@@ -3406,7 +3406,12 @@ assert not menu_ui.clicked(play)
 ```
 
 Widget ids are ints from 1, never reused; a removed or never-made id raises `ui.NoSuchWidget`. Bad values (and calls
-that do not apply to a widget's kind) raise ``ValueError``; wrong types raise ``TypeError``.
+that do not apply to a widget's kind) raise ``ValueError``; wrong types raise ``TypeError``. Lengths you give (sizes,
+padding, margins, gaps, offsets) are logical pixels; rectangles, positions and the draw list are physical pixels (the
+same at scale 1). The [tutorial](tutorial.md#16-user-interface) walks through all of it.
+
+A frame of a game with a UI, in short: give each window event to `Ui.handle_event` and skip the ones it used, call
+`Ui.handle_actions` after `Actions.update` if pads should navigate, read `Ui.poll` until None, then draw.
 
 ### ui.ROOT
 
@@ -3522,8 +3527,10 @@ Add a one-line text input holding `text` (control characters dropped); returns i
 
 ### Ui.add_viewport(parent, image)
 
-Add a viewport showing registered image `image` (a render target you redraw, then `update_image`);
-pointer input over it passes through to the game. Returns its id.
+Add a viewport showing registered image `image` (a render target you redraw, then `update_image`),
+stretched over it; pointer input over it passes through to the game. Its `Fit` size is the image's; along a
+`Fill` axis the image asks for no room, so a target kept the size of the viewport's `rect` is safe. Returns
+its id.
 
 ### Ui.remove(widget)
 
@@ -3559,14 +3566,14 @@ Set a widget's width and height rules (`Size`, ``ui.FIT`` or a number for fixed)
 
 A widget's ``(width, height)`` rules as `Size` values.
 
-### Ui.set_min_max(widget, min=(0, 0), max=(_INF, _INF))
+### Ui.set_min_max(widget, min=(0, 0), max=(inf, inf))
 
 Set a widget's smallest and largest ``(width, height)`` in logical pixels (padding included; the minimum
 wins if they cross; ``float("inf")`` for no maximum).
 
 ### Ui.set_padding(widget, padding)
 
-Set the space inside a widget (`Edges`, a number, ``(x, y)`` or four numbers); None uses the theme's.
+Set the space inside a widget (`Edges`, a number, ``(x, y)`` or four numbers); None goes back to its style's padding.
 
 ### Ui.set_margin(widget, margin)
 
@@ -3634,7 +3641,21 @@ A widget's `WidgetStyle`: its own, or the theme's for its kind (a copy; change i
 
 ### Ui.theme
 
-The `Theme` (a copy: change it and assign it back; every style and length is checked).
+The `Theme` (a copy: change it and assign it back; every style and length is checked). Widgets with a style of their
+own (`set_style`) keep it when the theme changes.
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(200, 100)
+ok = u.add_button(u.root, "OK")
+theme = u.theme
+theme.button.text_px = 20
+theme.button.normal.background = (40, 120, 70, 255)
+theme.focus = (0, 0, 0, 0)                 # no focus outline
+u.theme = theme
+assert u.style(ok).text_px == 20
+```
 
 ### Ui.register_font(font)
 
@@ -3708,13 +3729,26 @@ A text input's character limit, or None.
 
 ### Ui.type_text(text)
 
-Type `text` into the focused text input (control characters dropped). Returns whether a text input has
-focus, so the game should not take the text.
+Type `text` into the focused text input (control characters dropped) at the caret, queuing ``"changed"``. Returns
+whether a text input has focus, so the game should not take the text. (`handle_event` does this for ``TEXTINPUT``
+events.)
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(200, 60)
+name = u.add_text_input(u.root, "Ad")
+assert not u.type_text("a")                # nothing focused: not taken
+u.focus(name)
+assert u.type_text("a")
+assert u.text(name) == "Ada" and u.caret(name) == 3
+assert u.poll() == ui.UiEvent(name, "changed")
+```
 
 ### Ui.viewport_point(widget, pos)
 
 Where physical pixel `pos` falls in a viewport's image, as ``(x, y)`` in image pixels, or None outside
-its visible content.
+its visible content. Use it on clicks the UI did not consume: they are the game's.
 
 ### Ui.focus(widget)
 
@@ -3736,12 +3770,32 @@ to the game; text editing and Escape still work.
 ### Ui.key(key, down, mods=0)
 
 Key `key` (a ``K_*`` code) went down or up with modifiers `mods` (``KMOD_*`` bits, as in `Event.mods`).
-Returns whether the UI consumed it (the game should skip it).
+Returns whether the UI consumed it (the game should skip it). With nothing focused, or a viewport focused, only Tab
+(and Shift+Tab) is taken. A focused button or checkbox takes the arrows (moving the focus), Enter and Space (pressing
+it) and Escape (``"back"``); a slider takes Left and Right as steps; a text input takes every key (Enter queues
+``"submitted"``). With `key_nav` off, Tab, the arrows, Enter and Space are left to the game.
 
 ### Ui.handle_actions(actions, nav)
 
 Move focus and press widgets from `actions` (an `actions.Actions`, read as of its last update) through
-the actions named in `nav` (a `UiNav`). Returns whether any of them was pressed.
+the actions named in `nav` (a `UiNav`): up, down, left and right move the focus to the nearest widget that way (from
+nothing, to the first; left and right step a focused slider), accept presses the focused widget and back queues
+``"back"``. Returns whether any of them was pressed. Call it once a frame, after `Actions.update`.
+
+```python
+import brightkiln as bk
+from brightkiln import actions, ui
+
+nav_actions = actions.Actions("button up = key up\nbutton down = key down\nbutton left = key left\n"
+                              "button right = key right\nbutton ok = key return, pad south\nbutton back = key escape")
+nav = ui.UiNav("up", "down", "left", "right", "ok", "back")
+u = ui.Ui(200, 100)
+play = u.add_button(u.root, "Play")
+nav_actions.handle(bk.Event(bk.KEYDOWN, key=bk.K_DOWN, repeat=False))
+nav_actions.update()
+assert u.handle_actions(nav_actions, nav) and u.focused == play
+nav_actions.close()
+```
 
 ### Ui.pointer_moved(pos)
 
@@ -3759,7 +3813,14 @@ The pointer left the window: nothing is hovered or held any more.
 
 Take a window `Event` into account (pointer motion, buttons, the wheel, leaving, focus, keys and typed
 text). Returns whether the UI consumed it, so the game should skip it. Needs a library built with the
-"window" feature.
+"window" feature. A press over a viewport is not consumed (it passes through to the game), and a left press focuses
+the widget under it (or clears the focus).
+
+```python no-run
+for event in bk.event.get():
+    if not menu_ui.handle_event(event):    # the UI did not use it: the game's
+        game.handle(event)
+```
 
 ### Ui.poll()
 
@@ -3779,8 +3840,18 @@ Draw the UI onto a `gpu.Canvas`: the same pixels as `draw`, within 2 per channel
 
 ### Ui.draw_list()
 
-The commands that draw the UI, as a list of `DrawCmd`, in physical pixels (for your own renderer). Ends
-the frame.
+The commands that draw the UI, as a list of `DrawCmd`, in physical pixels, back to front (for your own renderer).
+Ends the frame.
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(120, 40)
+u.add_label(u.root, "Hi")
+cmds = u.draw_list()
+assert [c.kind for c in cmds] == ["push_clip", "text", "pop_clip"]   # the root clips; a plain label is its text
+assert cmds[1].text == "Hi" and cmds[1].font == ui.BUILTIN_FONT
+```
 
 ### ui.Size(kind='fit', value=0.0)
 
@@ -3833,7 +3904,8 @@ padding). `Theme()` is the default dark theme.
 ### ui.UiNav(up, down, left, right, accept, back)
 
 The actions (names or ids in an `actions.Actions`) that move focus and press widgets, for
-`Ui.handle_actions`: `up`, `down`, `left`, `right`, `accept` (as Enter) and `back` (as Escape).
+`Ui.handle_actions`: `up`, `down`, `left`, `right`, `accept` (as Enter) and `back` (as Escape). Button actions bound
+to a pad's d-pad and face buttons (and its stick, as ``pad left_y-`` and so on) give gamepad navigation.
 
 ### ui.UiEvent(widget, kind)
 

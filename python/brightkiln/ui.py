@@ -661,8 +661,10 @@ class Ui:
         return self._add(_L.bk_ui_add_text_input, parent, t, len(t))
 
     def add_viewport(self, parent, image):
-        """Add a viewport showing registered image `image` (a render target you redraw, then `update_image`);
-        pointer input over it passes through to the game. Returns its id."""
+        """Add a viewport showing registered image `image` (a render target you redraw, then `update_image`),
+        stretched over it; pointer input over it passes through to the game. Its `Fit` size is the image's; along a
+        `Fill` axis the image asks for no room, so a target kept the size of the viewport's `rect` is safe. Returns
+        its id."""
         return self._add(_L.bk_ui_add_viewport, parent, _id(image, "image"))
 
     def remove(self, widget):

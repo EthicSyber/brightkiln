@@ -108,8 +108,13 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             let (w, h) = ui.fonts[n.font.0 as usize - 1].measure(t, style.text_px * ui.scale);
             [w as f32 / ui.scale, h as f32 / ui.scale]
         }
-        Content::Image(img, _) | Content::Viewport(img) => {
-            ui.image(*img).map_or([0.0; 2], |s| [s.width() as f32, s.height() as f32])
+        Content::Image(img, _) => ui.image(*img).map_or([0.0; 2], |s| [s.width() as f32, s.height() as f32]),
+        // A viewport's image is a render target that usually follows the viewport's own size, so along a Fill axis
+        // it asks for nothing (it takes what it is given and stretches its image); otherwise a target made the size
+        // of its rectangle would hold the layout at that size (and grow it at a scale above 1).
+        Content::Viewport(img) => {
+            let s = ui.image(*img).map_or([0.0; 2], |s| [s.width() as f32, s.height() as f32]);
+            [0, 1].map(|a| if matches!(n.props.size[a], Size::Fill(_)) { 0.0 } else { s[a] })
         }
         Content::Checkbox(t, _) => {
             let px = n.style.unwrap_or(ui.theme.checkbox).text_px;

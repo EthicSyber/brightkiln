@@ -2060,7 +2060,456 @@ effect is a preset file in `python/presets/`; edit one and press P to see it. Pr
 uses particles too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from
 coins.
 
-## 16. When something goes wrong
+## 16. User interface
+
+Games need menus, settings screens and a HUD; tools need panels full of controls. `brightkiln.ui` is brightkiln's own
+GUI toolkit: you build a tree of **widgets** once (a retained UI), change it when your game's state changes, and it lays
+itself out and draws itself, on a `Surface`, on a GPU `Canvas`, or through your own renderer. Text comes from the
+built-in font, `bk_sans`, so nothing has to be loaded first.
+
+A `ui.Ui` owns every widget. Widgets are named by ints from 1 that are never reused; the root (`ui.Ui.root`, always 1)
+fills the window. Every `add_*` call takes the parent and returns the new widget's id. Input goes in with
+`handle_event`, which says whether the UI used the event (so the game should skip it), and what happened comes back
+from `poll` as `UiEvent`s: which widget, and whether it was `"clicked"`, `"changed"`, `"submitted"` or `"back"`.
+
+The same toolkit is in Rust (the `brightkiln::ui` module docs are its guide) and in C ([c-api.md](c-api.md#ui)).
+
+### A menu over a game
+
+The game keeps running underneath; Escape pauses it and shows the menu on top. While the menu is up, every event goes
+to it first, and only what it does not use reaches the game.
+
+```python window
+import brightkiln as bk
+from brightkiln import ui
+
+screen = bk.display.set_mode((640, 400), "A menu over a game")
+menu_ui = ui.Ui(640, 400)
+menu = menu_ui.add_column(menu_ui.root)
+menu_ui.set_anchor(menu, "center")      # pinned to the middle of the root
+menu_ui.set_gap(menu, 8)
+menu_ui.add_label(menu, "Paused")
+resume = menu_ui.add_button(menu, "Resume")
+quit_button = menu_ui.add_button(menu, "Quit")
+
+x, running, paused = 0.0, True, True
+while running:
+    for event in bk.event.get():
+        if event.type == bk.QUIT:
+            running = False
+        elif paused and menu_ui.handle_event(event):
+            continue                        # the menu used it: the game does not see it
+        elif event.type == bk.KEYDOWN and event.key == bk.K_ESCAPE:
+            paused = not paused
+    while (e := menu_ui.poll()) is not None:
+        if e.kind == "clicked" and e.widget == resume:
+            paused = False
+        elif e.kind == "clicked" and e.widget == quit_button:
+            running = False
+        elif e.kind == "back":              # Escape while a button has the focus
+            paused = False
+    if not paused:
+        x = (x + 3) % 640
+    screen.fill((20, 24, 40))
+    bk.draw.circle(screen, (240, 170, 60), (int(x), 300), 20)
+    if paused:
+        menu_ui.draw(screen)                # on top of the game
+    bk.display.flip()
+bk.display.quit()
+```
+
+`draw` also ends the UI's frame: `clicked(widget)` answers "was it clicked since the last draw?", for code that would
+rather ask than poll. With nothing focused, the UI takes only Tab from the keyboard, so Escape and the arrows still
+reach the game; once Tab (or a click) gives a button the focus, the arrows move between the buttons and Enter or Space
+presses one.
+
+### Layout
+
+Containers place their children:
+
+- a **row** puts them side by side, a **column** one under another, with a `gap` between them and an `align` across
+  (`"start"`, `"center"`, `"end"` or `"stretch"`, the default);
+- a **grid** has column tracks and fills them row by row, which is what a form needs: labels in one column, controls
+  in the next;
+- an **anchor box** pins each child to one of nine points (`"top_left"`, `"top"`, ... `"bottom_right"`) plus an offset,
+  overlapping, later children on top. The root is one, which is how HUD pieces stay in the corners.
+
+Each axis of each widget has a size: `ui.FIT` (just big enough for its content, the default), `ui.Size.fixed(px)` (a
+plain number means the same) or `ui.Size.fill(weight)` (a share of what is left in the container). `padding` is space
+inside a widget, `margin` space outside it, and `set_min_max` limits a size. Lengths are logical pixels; `rect` gives a
+widget's place in physical pixels after `layout()` (drawing and input lay out by themselves).
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(400, 300)
+panel = u.add_column(u.root)
+u.set_size(panel, 280, ui.Size.fill())   # 280 wide, the full height
+u.set_anchor(panel, "top_right")
+u.set_padding(panel, 10)                 # a number: all four sides
+u.set_gap(panel, 6)
+
+form = u.add_grid(panel, [ui.FIT, ui.Size.fill()])   # labels as wide as the widest, controls take the rest
+u.set_gap(form, 6)
+u.add_label(form, "Name")
+name = u.add_text_input(form, "Ada")
+u.set_size(name, ui.Size.fill(), ui.FIT)
+u.add_label(form, "Volume")
+volume = u.add_slider(form, 0, 100, 50)
+u.set_size(volume, ui.Size.fill(), ui.FIT)
+
+buttons = u.add_row(panel)
+u.set_gap(buttons, 6)
+ok = u.add_button(buttons, "OK")
+cancel = u.add_button(buttons, "Cancel")
+u.set_margin(cancel, (4, 0))             # (x, y): 4 on the left and right
+
+u.layout()
+px, py, pw, ph = u.rect(panel)
+assert (px, py, pw, ph) == (120, 0, 280, 300)
+nx, ny, nw, nh = u.rect(name)
+vx, vy, vw, vh = u.rect(volume)
+assert nx == vx and nx + nw == vx + vw == 400 - 10   # the Fill column ends at the padding
+ox, oy, ow, oh = u.rect(ok)
+cx, cy, cw, ch = u.rect(cancel)
+assert cx == ox + ow + 6 + 4                         # the gap, then the margin
+assert u.children(buttons) == [ok, cancel] and u.parent(ok) == buttons and u.kind(form) == "grid"
+```
+
+`set_visible(widget, False)` hides a widget and everything under it (it takes no space and no input);
+`set_enabled(widget, False)` greys it out and makes it ignore input. `remove(widget)` deletes a whole subtree, and its
+ids are never used again: an old id raises `ui.NoSuchWidget`.
+
+### Controls and their events
+
+Besides labels, buttons and images there are **checkboxes**, **sliders** (with an optional step) and one-line **text
+inputs** (with an optional character limit). What the *user* changes comes back as events; what *your code* sets with
+`set_checked`, `set_value` or `set_text` queues nothing, so you never react to your own changes.
+
+This example plays the user's part with the plain input calls, `pointer_button`, `key` and `type_text`, which is also
+how you would feed the UI from your own event source:
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(320, 200)
+col = u.add_column(u.root)
+music = u.add_checkbox(col, "Music", checked=True)
+speed = u.add_slider(col, 0, 10, 5)
+u.set_slider_step(speed, 1)                # whole numbers only
+name = u.add_text_input(col)
+u.set_max_chars(name, 12)
+
+def click(widget):
+    x, y, w, h = u.rect(widget)
+    u.pointer_button(1, True, (x + 3, y + h // 2))    # a click is a press and a release inside the widget
+    u.pointer_button(1, False, (x + 3, y + h // 2))
+
+u.layout()
+click(music)
+assert not u.checked(music)
+click(speed)                               # a press on a slider jumps there (and dragging would follow)
+assert u.value(speed) == 0
+u.key(bk.K_RIGHT, True)                    # the click gave it the focus: the arrows step it
+u.key(bk.K_RIGHT, False)
+assert u.value(speed) == 1
+click(name)
+assert u.type_text("Ada Lovelace!")        # True: a text input took the text, so the game should not
+assert u.text(name) == "Ada Lovelace"      # cut at 12 characters
+u.key(bk.K_RETURN, True)
+
+events = []
+while (e := u.poll()) is not None:
+    events.append((u.kind(e.widget), e.kind))
+assert events == [("checkbox", "changed"), ("slider", "changed"), ("slider", "changed"),
+                  ("text_input", "changed"), ("text_input", "submitted")]
+
+u.set_value(speed, 7.6)                    # your own change: snapped to the step, no event
+assert u.value(speed) == 8 and u.poll() is None
+```
+
+A text input edits with the usual keys (Left, Right, Home, End, Backspace, Delete); `caret` is where the caret is.
+`handle_event` does all of this from window events, including `TEXTINPUT` for typed text.
+
+### Focus, keyboard and gamepad navigation
+
+Buttons, checkboxes, sliders, text inputs and viewports take the **focus**, which is outlined in the theme's focus
+colour. From the keyboard: Tab and Shift+Tab go through them in tree order, the arrows move to the nearest one in that
+direction (or step a slider, or move a text input's caret), Enter or Space presses the focused one and Escape queues a
+`"back"` event. `focus(widget)` and `clear_focus()` move it from code. Set `key_nav = False` to keep Tab, the arrows,
+Enter and Space for the game.
+
+Gamepads (and any other input) go through **actions** (section 12): `handle_actions` reads the actions you name in a
+`ui.UiNav` (up, down, left, right, accept and back), so the player's own bindings and pads work in menus too. Call it
+once a frame, after `Actions.update`.
+
+```python
+from brightkiln import actions, gamepad, ui
+
+controls = actions.Actions("""
+    button ui_up = key up, pad dpad_up, pad left_y-
+    button ui_down = key down, pad dpad_down, pad left_y+
+    button ui_left = key left, pad dpad_left, pad left_x-
+    button ui_right = key right, pad dpad_right, pad left_x+
+    button ui_accept = key return, pad south
+    button ui_back = key escape, pad east
+""")
+nav = ui.UiNav("ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_back")
+pads = gamepad.Gamepads(virtual_only=True)
+pad = pads.add_virtual("the player's pad", "xbox")
+
+u = ui.Ui(320, 240)
+menu = u.add_column(u.root)
+play = u.add_button(menu, "Play")
+volume = u.add_slider(menu, 0, 10, 5)
+quit_button = u.add_button(menu, "Quit")
+u.key_nav = False                          # the keyboard goes through the actions too
+
+def frame():
+    for e in pads.update():
+        controls.handle(e)
+    controls.update()
+    u.handle_actions(controls, nav)
+
+def tap(button):
+    pad.set_button(button, True)
+    frame()
+    pad.set_button(button, False)
+    frame()
+
+tap(gamepad.BUTTON_DPAD_DOWN)
+assert u.focused == play                   # from nothing to the first widget
+tap(gamepad.BUTTON_DPAD_DOWN)
+tap(gamepad.BUTTON_DPAD_RIGHT)             # left and right step a focused slider
+assert u.focused == volume and u.value(volume) > 5
+tap(gamepad.BUTTON_DPAD_DOWN)
+tap(gamepad.BUTTON_SOUTH)
+assert u.clicked(quit_button) and u.poll() == ui.UiEvent(volume, "changed")
+pads.close()
+controls.close()
+```
+
+### Themes and per-widget styles
+
+How widgets look comes from the **theme**: one `ui.WidgetStyle` per kind (`panel` for the containers, then `label`,
+`button`, `image`, `checkbox`, `slider`, `text_input` and `viewport`), the focus colour, and the `Fit` widths of
+sliders and text inputs. A style has colours for each state (`normal`, `hovered`, `pressed`, `disabled`: background,
+border and text), a default padding, a text size and a border width. `ui.Theme()` is the default dark theme. Themes and
+styles are plain values: take a copy, change it, set it back.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(300, 160)
+row = u.add_row(u.root)
+u.set_anchor(row, "center")
+u.set_gap(row, 10)
+save = u.add_button(row, "Save")
+delete = u.add_button(row, "Delete")
+
+light = ui.Theme()
+light.button.normal = ui.StateColors((230, 232, 240), (150, 156, 180), (30, 34, 48))
+light.button.text_px = 20
+light.focus = (230, 120, 20, 255)
+u.theme = light                            # every button follows
+assert u.style(save).normal.background == (230, 232, 240, 255)
+
+danger = u.style(delete)                   # a copy of what it uses now
+danger.normal = ui.StateColors((170, 40, 40), (220, 100, 100), (255, 255, 255))
+danger.border_width = 2
+u.set_style(delete, danger)                # its own style, kept when the theme changes
+u.theme = ui.Theme()
+assert u.style(delete).border_width == 2 and u.style(save).text_px == 16
+u.set_style(delete, None)                  # back to the theme's
+
+panel = u.add_column(u.root)               # containers draw nothing until their style has colours
+look = u.style(panel)
+look.normal.background = (20, 24, 36, 220)
+u.set_style(panel, look)
+
+screen = bk.Surface((300, 160))
+screen.fill((40, 40, 60))
+u.draw(screen)
+bk.image.save(screen, "themed.png")
+```
+
+### Fonts and images
+
+The built-in font is `ui.BUILTIN_FONT`. `register_font` adds another (the UI keeps its own copy) and `set_font` uses it
+for one widget. Images work the same way: `register_image` copies a `Surface`, an image widget shows it, `set_tint`
+colours it, and `update_image` replaces its pixels later (any size).
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(320, 120)
+hud = u.add_row(u.root)
+u.set_anchor(hud, "top_left", (8, 8))
+u.set_gap(hud, 8)
+u.set_align(hud, "center")
+
+heart = bk.Surface((16, 16))
+bk.draw.circle(heart, (230, 60, 80), (8, 8), 7)
+heart_id = u.register_image(heart)
+for _ in range(3):
+    u.add_image(hud, heart_id)
+score = u.add_label(hud, "score 120")
+dejavu = u.register_font(bk.Font("DejaVuSans.ttf"))
+u.set_font(score, dejavu)
+faded = u.add_image(hud, heart_id)
+u.set_tint(faded, (255, 255, 255, 80))     # an empty heart
+u.layout()
+assert u.rect(faded)[2:] == (16, 16)       # an image widget fits its image
+
+screen = bk.Surface((320, 120))
+u.draw(screen)
+assert [c.kind for c in u.draw_list()].count("image") == 4
+```
+
+### A viewport: the game inside the UI
+
+Editors and tools show the scene in a panel. A **viewport** widget shows a registered image as a render target: draw the
+scene into a `Surface`, hand it over with `update_image`, and the viewport shows it stretched over its rectangle. Make
+the target the size of the viewport's rectangle to draw it pixel for pixel. Pointer input over a viewport passes
+through: the UI does not consume a click there (it only gives the viewport the focus), and `viewport_point` turns a
+window position into a position in the image.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(480, 300)
+main = u.add_row(u.root)
+u.set_size(main, ui.Size.fill(), ui.Size.fill())
+scene_id = u.register_image(bk.Surface((1, 1)))
+view = u.add_viewport(main, scene_id)
+u.set_size(view, ui.Size.fill(), ui.Size.fill())
+side = u.add_column(main)
+u.set_size(side, 160, ui.Size.fill())
+u.add_button(side, "Add box")
+
+u.layout()
+vx, vy, vw, vh = u.rect(view)
+scene = bk.Surface((vw, vh))               # the render target, as big as the viewport
+scene.fill((30, 60, 40))
+bk.draw.rect(scene, (240, 200, 80), (20, 20, 40, 40))
+u.update_image(scene_id, scene)
+
+press = bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=(vx + 30, vy + 25))
+assert not u.handle_event(press)           # not consumed: the game handles the click
+assert u.viewport_point(view, press.pos) == (30.0, 25.0)
+assert u.focused == view
+assert u.viewport_point(view, (vx + vw + 10, vy)) is None   # outside the viewport
+
+screen = bk.Surface((480, 300))
+u.draw(screen)
+assert screen.get_at((vx + 30, vy + 30))[:3] == (240, 200, 80)
+```
+
+With a viewport focused, as with nothing focused, the UI takes only Tab from the keyboard: the arrows and Escape go to
+the game.
+
+### High-DPI screens: scale
+
+Layout is in logical pixels; the viewport, the draw list and pointer positions are physical. `scale` is physical
+pixels per logical pixel (0.25 to 16): on a Retina screen with a window twice as many pixels across, set it to 2 and
+the UI keeps its size on screen while text and edges get sharper. Edges are rounded to whole pixels, so neighbours
+always meet exactly.
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(800, 600)
+b = u.add_button(u.root, "Start")
+u.set_size(b, 100, 30)
+u.layout()
+assert u.rect(b)[2:] == (100, 30)
+u.scale = 2.0                              # the root is now 400 x 300 logical pixels
+u.layout()
+assert u.rect(b)[2:] == (200, 60)
+u.viewport = (1600, 1200)                  # the window grew: tell the UI
+assert u.viewport == (1600, 1200)
+```
+
+### Drawing on the GPU
+
+`draw_canvas` draws the same UI on a GPU `Canvas`, within 2 per channel of `draw`. A viewport's render target can stay
+on the GPU too: draw the scene on an offscreen canvas of the same context, make an image of it with `to_image`, and give
+it to the viewport with `set_gpu_image` (the registered image must be the same size). Nothing is read back.
+
+```python gpu
+import brightkiln as bk
+from brightkiln import gpu, ui
+
+screen = gpu.Canvas((320, 200))
+u = ui.Ui(320, 200)
+scene_id = u.register_image(bk.Surface((200, 120)))   # the size the GPU image will have
+view = u.add_viewport(u.root, scene_id)
+u.set_size(view, 200, 120)
+u.set_anchor(view, "center")
+
+scene = screen.context.canvas((200, 120))  # offscreen, on the same context as the screen
+for frame in range(3):
+    scene.clear((20, 40, 70))
+    bk.draw.circle(scene, (240, 170, 60), (40 + frame * 40, 60), 18)
+    u.set_gpu_image(scene_id, scene.to_image())
+    screen.clear((10, 10, 20))
+    u.draw_canvas(screen)
+x, y, w, h = u.rect(view)
+assert screen.get_at((x + 120, y + 60))[:3] == (240, 170, 60)
+```
+
+In a GPU window, draw on `window.canvas` and make the offscreen canvas with `window.context.canvas(size)`.
+
+### Your own renderer: the draw list
+
+`draw_list()` gives the commands that draw the UI (and ends the frame, like `draw`), in physical pixels and back to
+front: filled rectangles, outlines drawn inward, text (top-left corner, size, colour, font id), images (with a source
+rectangle and a tint) and clip rectangles to push and pop. Anything that can draw those can draw the UI, so the toolkit
+is not tied to brightkiln's renderers.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(200, 80)
+u.add_button(u.root, "Hi")
+kinds = {}
+for cmd in u.draw_list():
+    kinds[cmd.kind] = kinds.get(cmd.kind, 0) + 1
+    if cmd.kind == "text":
+        assert cmd.text == "Hi" and cmd.font == ui.BUILTIN_FONT
+assert kinds == {"push_clip": 1, "rect": 1, "rect_outline": 1, "text": 1, "pop_clip": 1}   # the root clips
+
+# A tiny renderer: rectangles and outlines only, with brightkiln's drawing calls (a full one also honours the clips).
+screen = bk.Surface((200, 80))
+for cmd in u.draw_list():
+    if cmd.kind == "rect":
+        bk.draw.rect(screen, cmd.color, cmd.rect)
+    elif cmd.kind == "rect_outline":
+        bk.draw.rect(screen, cmd.color, cmd.rect, cmd.thickness)
+```
+
+`python/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
+viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation. `python/actions_demo.py`
+builds its controls screen from these widgets.
+
+### Pitfalls
+
+- **The game reacts to clicks on the menu.** Skip every event `handle_event` returns True for.
+- **Nothing happens on click.** A click is a press *and* a release inside the widget; events come from `poll` (or
+  `clicked`, until the next `draw`).
+- **The arrows stop moving the player.** A widget other than a viewport has the focus and takes them: `clear_focus()`
+  or focus the viewport when the player goes back to the game (the `"back"` event is the moment).
+- **My own `set_value` did not fire `"changed"`.** On purpose: only the user's changes queue events.
+- **`NoSuchWidget`.** The id was removed (with its parent, perhaps); ids are never reused.
+- **`set_gpu_image` fails.** The registered image and the GPU image must be the same size, and the GPU image must come
+  from the context of the canvas you draw on.
+
+## 17. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -2077,6 +2526,7 @@ coins.
 | `TypeError: drawing on a gpu.Canvas needs a tile set made from a gpu.Image` | Make a second `TileSet` from `canvas.context.image(sheet)` for the GPU (section 14). |
 | `TileParseError: ... line N` | The tile text is wrong at line N: check the `size`, the number of cells in each row, and that flag letters come in the order `x`, `y`, `d`. |
 | Sprites drawn through the camera spill outside it | Set the clip to `cam.viewport` first (section 14). |
+| `NoSuchWidget` | A UI widget id that was removed (with its parent, perhaps); ids are never reused (section 16). |
 
 ## Where next
 
@@ -2086,4 +2536,5 @@ coins.
   `--log-stalls` options); `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window), and
   `python/actions_demo.py` is a game with a controls screen; `python/collide_demo.py` is a platformer and a top-down
   room with a debug view of the collisions; `python/tilemap_demo.py` is a scrolling platformer built from tile layers
-  and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays.
+  and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays;
+  `python/ui_demo.py` is a settings panel next to a game in a viewport, built from `brightkiln.ui` widgets.
