@@ -89,8 +89,8 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
                 "reset, quit" in r.stdout), r.stdout
         assert "particles: seed 2027" in r.stdout and "explosions: 0, particles: " in r.stdout, r.stdout
     if script == "ui_demo.py":
-        assert ("actions: move_x, move_y, boost, menu, theme, scale, quit, reload, ui_up, ui_down, ui_left, ui_right, "
-                "ui_accept, ui_back" in r.stdout), r.stdout
+        assert ("actions: move_x, move_y, boost, menu, theme, scale, quit, reload, debug, ui_up, ui_down, ui_left, "
+                "ui_right, ui_accept, ui_back" in r.stdout), r.stdout
         assert "theme: dark, scale: 1" in r.stdout, r.stdout
 
 
@@ -1309,6 +1309,65 @@ def test_ui_demo_light_theme_file_reloads(tmp_path):
             demo.THEMES["light"] = light
         _ui_key(game, bk.K_F5)                                 # F5 reloads the shipped file
         assert game.ui.text(game.status) == "light theme reloaded" and game.ui.theme == light
+    finally:
+        game.close()
+
+
+def test_ui_demo_debug_overlay_is_immediate_style():
+    demo, game = _ui_game()
+    u = game.ui
+    surface = bk.Surface((demo.W, demo.H))
+    try:
+        assert not u.is_visible(game.debug) and u.children(game.debug) == []
+        _ui_key(game, bk.K_F4)
+        assert game.debug_on and u.is_visible(game.debug)
+        kids = u.children(game.debug)
+        assert len(kids) == 1 + 1 + 1 + 5 + 1                 # label, checkbox, orbit row, a row per gem, cheat row
+        game.draw(surface)
+        game.step(1 / 60)
+        assert u.children(game.debug) == kids                 # the same widgets every frame
+        assert u.text(kids[0]).startswith(f"tick {game.ticks}")
+        # The checkbox freezes the gems (the user's click comes back from the next frame's call).
+        _ui_click(game, _centre(game, kids[1]))
+        assert game.frozen and u.checked(kids[1])
+        g = game.gems()
+        game.draw(surface)
+        for _ in range(5):
+            game.step(1 / 60)
+        assert game.gems() == g
+        # The game changes the value itself: the widget follows.
+        game.frozen = False
+        game.step(1 / 60)
+        assert not u.checked(kids[1])
+        # A gem's Go button sets the goal.
+        go = u.children(kids[4])[1]
+        game.draw(surface)
+        _ui_click(game, _centre(game, go))
+        assert game.goal is not None and u.text(game.status) == "going to gem 2"
+        game.draw(surface)
+        # The orbit slider: the keyboard steps it, the game reads it.
+        slider = u.children(kids[2])[1]
+        u.focus(slider)
+        _ui_key(game, bk.K_RIGHT)
+        assert abs(game.orbit - 0.5) < 1e-6
+        # A cheat code typed and submitted.
+        cheat = u.children(kids[8])[0]
+        u.focus(cheat)
+        score = game.score
+        game.handle(bk.Event(bk.TEXTINPUT, text="gems"))
+        _ui_key(game, bk.K_RETURN)
+        assert game.score == score + 10 and game.cheats == 1 and game.cheat == ""
+        game.draw(surface)
+        game.step(1 / 60)
+        assert u.text(cheat) == ""                             # it follows the game's emptied value
+        teleport = u.children(kids[8])[1]
+        game.x = 30.0
+        game.draw(surface)
+        _ui_click(game, _centre(game, teleport))
+        assert game.x == demo.WORLD_W / 2 and u.children(game.debug) == kids
+        u.focus(teleport)
+        _ui_key(game, bk.K_F4)                                 # hidden: the focus goes back to the game
+        assert not game.debug_on and not u.is_visible(game.debug) and u.focused == game.view
     finally:
         game.close()
 

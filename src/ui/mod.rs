@@ -18,7 +18,8 @@
 //! **Input**: `Ui::handle_event` (with the `window` feature; or the plain [`Ui::pointer_moved`] / [`Ui::pointer_button`]) returns whether the
 //! UI consumed the event, so the game can skip it. The topmost widget under the pointer gets it; a press on a button
 //! captures the pointer, and the button is clicked when the press is released inside it. Results are polled:
-//! [`Ui::poll`] returns [`UiEvent`]s in order, and [`Ui::clicked`] says whether a widget was clicked this frame.
+//! [`Ui::poll`] returns [`UiEvent`]s in order, [`Ui::clicked`] says whether a widget was clicked this frame and
+//! [`Ui::submitted`] whether a text input was.
 //!
 //! **Controls**: checkboxes ([`Ui::add_checkbox`]), sliders ([`Ui::add_slider`]), single-line text inputs
 //! ([`Ui::add_text_input`]) and viewports ([`Ui::add_viewport`], a render target shown inside the UI, with input
@@ -32,6 +33,16 @@
 //! queues [`UiEventKind::Back`]. Gamepads (and any other input) work through the actions layer:
 //! [`Ui::handle_actions`] reads the app's own [`UiNav`] actions. The focused widget is outlined in the theme's focus
 //! colour.
+//!
+//! **Immediate style**: for panels rebuilt from game state each frame (debug overlays, quick tools), the
+//! `imm_*` calls describe the panel as code instead: between [`Ui::imm_begin`] and [`Ui::imm_end`], `if
+//! ui.imm_button("Play")? { .. }`, `ui.imm_checkbox("Sound", &mut sound)?`, `ui.imm_slider(0.0, 1.0, &mut volume)?`,
+//! labels, text inputs and images, with rows, columns and grids as nested scopes ([`Ui::imm_begin_row`] ..
+//! [`Ui::imm_end_scope`]). They reconcile into ordinary retained widgets: a call reuses last frame's widget with
+//! the same kind and place in its scope (or the same [`Ui::imm_id`]), so ids, focus and hover carry over, and widgets
+//! not called are removed. What the user did comes back from the next frame's call (a click, or a new value written
+//! into your variable). Everything else in this module still applies to those widgets ([`Ui::imm_last`] names
+//! the last one), and retained and immediate panels mix freely in one `Ui`.
 //!
 //! **Themes as text**: [`Theme::to_text`] / [`Theme::from_text`] (and [`Theme::save`] / [`Theme::load`] for files)
 //! keep a look in a small text format of brightkiln's own, one `name = value` per line:
@@ -91,6 +102,7 @@
 
 mod draw;
 mod focus;
+mod imm;
 mod layout;
 #[cfg(test)]
 mod tests;
@@ -300,6 +312,8 @@ pub enum UiError {
     NoSuchImage,
     /// No widget ids are left (about four billion were made).
     TooManyWidgets,
+    /// An immediate-style call out of place (named in the message), such as one outside `imm_begin` / `imm_end`.
+    Immediate(&'static str),
 }
 
 impl std::fmt::Display for UiError {
@@ -313,6 +327,7 @@ impl std::fmt::Display for UiError {
             UiError::NoSuchFont => write!(f, "no such font"),
             UiError::NoSuchImage => write!(f, "no such image"),
             UiError::TooManyWidgets => write!(f, "no widget ids left"),
+            UiError::Immediate(what) => write!(f, "{what}"),
         }
     }
 }
@@ -488,6 +503,8 @@ pub struct Ui {
     focus: Option<WidgetId>,
     keys_held: Vec<i32>, // key presses the UI consumed, so their releases are consumed too
     key_nav: bool,
+    submits: Vec<WidgetId>,
+    imm: imm::ImmState,
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -518,6 +535,8 @@ impl Ui {
             focus: None,
             keys_held: Vec::new(),
             key_nav: true,
+            submits: Vec::new(),
+            imm: imm::ImmState::default(),
         }
     }
 
@@ -1118,6 +1137,11 @@ impl Ui {
         self.clicks.contains(&id)
     }
 
+    /// Whether the text input `id` was submitted (Enter, or the accept action) this frame: since the last draw.
+    pub fn submitted(&self, id: WidgetId) -> bool {
+        self.submits.contains(&id)
+    }
+
     // ---- drawing ----
 
     fn prepare(&mut self) {
@@ -1127,6 +1151,7 @@ impl Ui {
             self.draw_dirty = false;
         }
         self.clicks.clear();
+        self.submits.clear();
     }
 
     /// The commands that draw the UI, in order, in physical pixels (for your own renderer). Ends the frame.

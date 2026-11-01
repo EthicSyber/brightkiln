@@ -3830,6 +3830,18 @@ The next `UiEvent`, oldest first, or None (at most 4096 wait; older ones are dro
 
 Whether `widget` was clicked this frame (since the last draw).
 
+### Ui.submitted(widget)
+
+Whether the text input `widget` was submitted (Enter, or the accept action) this frame (since the last draw).
+
+### Ui.imm(panel)
+
+An `ui.Imm` for immediate-style frames building into the container `panel` (see below).
+
+### Ui.imm_active
+
+Whether an immediate-style frame is open on this Ui.
+
 ### Ui.draw(surface)
 
 Draw the UI onto `surface` (within its clip rectangle). Ends the frame.
@@ -3852,6 +3864,128 @@ cmds = u.draw_list()
 assert [c.kind for c in cmds] == ["push_clip", "text", "pop_clip"]   # the root clips; a plain label is its text
 assert cmds[1].text == "Hi" and cmds[1].font == ui.BUILTIN_FONT
 ```
+
+### ui.Imm(ui, panel)
+
+The immediate-style helper (usually made by `Ui.imm`): for panels rebuilt from your own state each frame, such as
+debug overlays and quick tools, describe the panel as calls inside ``with im:`` once per frame, after input and
+before drawing. The calls make ordinary widgets in the container `panel` the first time and reuse them later: a call
+takes last frame's widget with the same kind and place among the same-kind calls in its scope, or the same ``id=``
+(give one to list items that come and go). Widgets not called in a frame are removed, and the panel's children follow
+the call order (children made otherwise are kept after them). What the user did comes back from the next frame's
+call; when your value changes instead, the widget follows it. All the `Ui` calls work on the widgets too.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+hud = ui.Ui(320, 240)
+panel = hud.add_column(hud.root)
+im = hud.imm(panel)
+settings = {"sound": True, "volume": 0.5, "name": "Ada", "plays": 0}
+
+
+def frame():
+    with im:
+        im.label("Settings")
+        if im.created:
+            hud.set_margin(im.last, ui.Edges(0, 0, 0, 8))  # style once, when it is made
+        settings["sound"] = im.checkbox("Sound", settings["sound"])
+        with im.row():
+            im.label("Volume")
+            settings["volume"] = im.slider(0, 1, settings["volume"])
+        settings["name"] = im.text_input(settings["name"])
+        if im.button("Play"):
+            settings["plays"] += 1
+        return im.last
+
+
+play = frame()
+hud.layout()
+x, y, w, h = hud.rect(play)
+hud.pointer_button(1, True, (x + 2, y + 2))
+hud.pointer_button(1, False, (x + 2, y + 2))
+assert frame() == play  # the same widget, and the click was answered
+assert settings["plays"] == 1
+hud.draw(bk.Surface((320, 240)))
+```
+
+A call outside a frame, a second frame opened on the same Ui, or an ``id=`` used twice by same-kind calls in one
+scope raises ``ValueError``.
+
+### Imm.panel
+
+The container the frames build into.
+
+### Imm.begin()
+
+Start a frame (``with im:`` does this): the calls until `Imm.end` describe the panel.
+
+### Imm.end()
+
+Finish the frame (``with`` does this): close open scopes, remove the widgets not called this frame and put the rest
+in call order.
+
+### Imm.label(text, id=None)
+
+A label showing `text`; returns its widget id.
+
+### Imm.button(text, id=None)
+
+A button showing `text`; True when it was clicked this frame (since the last draw).
+
+### Imm.image(image, id=None)
+
+An image widget showing registered image `image`; returns its widget id.
+
+### Imm.checkbox(text, checked, id=None)
+
+A checkbox showing `checked`; returns the state to keep: the user's toggle if there was one since the last call (then
+`Imm.changed` is True), else `checked` (which the checkbox then shows).
+
+### Imm.slider(min, max, value, id=None)
+
+A slider over `min`..`max` showing `value` (limited to the range); returns the user's value if they moved it since
+the last call (`Imm.changed`), else `value`. A changed range applies at once; set a step with `Ui.set_slider_step`
+on `Imm.last`.
+
+### Imm.text_input(text, id=None)
+
+A single-line text input showing `text`; returns the user's text if they edited it since the last call
+(`Imm.changed`), else `text`. `Imm.submitted` says whether Enter was pressed this frame.
+
+### Imm.row(id=None)
+
+Open a row scope, ``with im.row() as row:`` (`row` is its widget id); the calls inside go into it.
+
+### Imm.column(id=None)
+
+Open a column scope, ``with im.column() as col:``.
+
+### Imm.grid(columns, id=None)
+
+Open a grid scope with these column tracks (`Size` values or `ui.FIT`), ``with im.grid([ui.FIT, ui.Size.fill()]):``.
+Changed tracks apply at once.
+
+### Imm.end_scope()
+
+Close the scope opened last (``with`` does this).
+
+### Imm.last
+
+The widget of the last call this frame (None before the first), for any `Ui` call: sizes, styles, focus.
+
+### Imm.created
+
+Whether the last call made its widget (its first frame): the time to style it once.
+
+### Imm.changed
+
+Whether the user changed the last checkbox, slider or text input since its previous call.
+
+### Imm.submitted
+
+Whether the last widget is a text input submitted this frame.
 
 ### ui.Size(kind='fit', value=0.0)
 

@@ -381,7 +381,10 @@ impl Ui {
                 self.draw_dirty = true;
                 UiEventKind::Changed
             }
-            Some(WidgetKind::TextInput) => UiEventKind::Submitted,
+            Some(WidgetKind::TextInput) => {
+                self.submits.push(id);
+                UiEventKind::Submitted
+            }
             _ => return,
         };
         self.push_event(UiEvent { widget: id, kind });

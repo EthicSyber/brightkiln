@@ -1344,3 +1344,107 @@ fn theme_text_matches_rust() {
         assert_eq!(bk_ui_theme_save(&got, pp, pl), BK_ERR_IO);
     }
 }
+
+/// The same immediate-style frames through C and Rust: the same ids, answers and values.
+#[test]
+fn imm_matches_rust() {
+    unsafe {
+        let c = new_ui(320, 240);
+        let mut r = Ui::new(320, 240);
+        let mut cp = 0u32;
+        assert_eq!(bk_ui_add_column(c, BK_UI_ROOT, &mut cp), BK_OK);
+        let rp = r.add_column(r.root()).unwrap();
+        assert_eq!(cp, rp.0);
+        let (mut con, mut ron) = (0i32, false);
+        let (mut cv, mut rv) = (0.5f32, 0.5f32);
+        let (mut rname, mut cname) = (String::from("n"), String::from("n"));
+        for frame in 0..6u32 {
+            // C frame
+            assert_eq!(bk_ui_imm_begin(c, cp), BK_OK);
+            let (p, l) = s("hello");
+            let mut lbl = 0;
+            assert_eq!(bk_ui_imm_label(c, p, l, &mut lbl), BK_OK);
+            let mut row = 0;
+            assert_eq!(
+                bk_ui_imm_begin_grid(c, [csize(Size::Fit), csize(Size::Fill(1.0))].as_ptr(), 2, &mut row),
+                BK_OK
+            );
+            let (p, l) = s("on");
+            let cch = bk_ui_imm_checkbox(c, p, l, &mut con);
+            let csl = bk_ui_imm_slider(c, 0.0, 1.0, &mut cv);
+            assert_eq!(bk_ui_imm_end_scope(c), BK_OK);
+            let (p, l) = s(&cname);
+            let ctx = bk_ui_imm_text_input(c, p, l);
+            let mut ct = 0;
+            assert_eq!(bk_ui_imm_last(c, &mut ct), BK_OK);
+            if ctx == 1 {
+                let mut n = 0usize;
+                let mut buf = [0u8; 64];
+                assert_eq!(bk_ui_text(c, ct, buf.as_mut_ptr(), 64, &mut n), BK_OK);
+                cname = String::from_utf8(buf[..n].to_vec()).unwrap();
+            }
+            let mut cbtn = 0;
+            if frame % 2 == 0 {
+                let (p, l) = s("odd");
+                assert_eq!(bk_ui_imm_id(c, p, l), BK_OK);
+                let (p, l) = s("Go");
+                assert_eq!(bk_ui_imm_button(c, p, l), 0);
+                assert_eq!(bk_ui_imm_last(c, &mut cbtn), BK_OK);
+            }
+            assert_eq!(bk_ui_imm_end(c), BK_OK);
+
+            // Rust frame
+            r.imm_begin(rp).unwrap();
+            assert_eq!(r.imm_label("hello").unwrap().0, lbl);
+            assert_eq!(r.imm_begin_grid(&[Size::Fit, Size::Fill(1.0)]).unwrap().0, row);
+            assert_eq!(i32::from(r.imm_checkbox("on", &mut ron).unwrap()), cch);
+            assert_eq!(i32::from(r.imm_slider(0.0, 1.0, &mut rv).unwrap()), csl);
+            r.imm_end_scope().unwrap();
+            assert_eq!(i32::from(r.imm_text_input(&mut rname).unwrap()), ctx);
+            assert_eq!(r.imm_last().unwrap().0, ct);
+            if frame % 2 == 0 {
+                r.imm_id("odd").unwrap();
+                assert!(!r.imm_button("Go").unwrap());
+                assert_eq!(r.imm_last().unwrap().0, cbtn);
+            }
+            r.imm_end().unwrap();
+            assert_eq!((con != 0, cv.to_bits(), &cname), (ron, rv.to_bits(), &rname));
+
+            // The user acts on both between frames.
+            let kids = r.children(WidgetId(row)).unwrap().to_vec();
+            match frame {
+                1 => {
+                    r.set_checked(kids[0], true).unwrap();
+                    assert_eq!(bk_ui_set_checked(c, kids[0].0, 1), BK_OK);
+                }
+                2 => {
+                    r.set_value(kids[1], 0.75).unwrap();
+                    assert_eq!(bk_ui_set_value(c, kids[1].0, 0.75), BK_OK);
+                }
+                3 => {
+                    r.focus(WidgetId(ct)).unwrap();
+                    r.type_text("x");
+                    assert_eq!(bk_ui_focus(c, ct), BK_OK);
+                    let (p, l) = s("x");
+                    assert!(bk_ui_type_text(c, p, l) >= 0);
+                }
+                _ => {}
+            }
+        }
+        assert!(ron && rv == 0.75 && rname == "nx");
+        // Misuse.
+        let mut x = 0;
+        assert_eq!(bk_ui_imm_end(c), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_end_scope(c), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_begin(c, 999), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_begin(c, cp), BK_OK);
+        assert_eq!(bk_ui_imm_slider(c, 0.0, 1.0, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_ui_imm_begin_row(c, null_mut()), BK_OK); // the id is optional
+        assert_eq!(bk_ui_imm_end_scope(c), BK_OK);
+        assert_eq!(bk_ui_imm_last(c, &mut x), BK_OK);
+        assert_ne!(x, 0);
+        assert_eq!(bk_ui_imm_end(c), BK_OK);
+        assert_eq!(bk_ui_imm_active(null()), BK_ERR_NULL);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}

@@ -197,6 +197,23 @@ _sig = {
     "bk_ui_pointer_left": [_P],
     "bk_ui_poll": [_P, POINTER(_CUiEvent)],
     "bk_ui_clicked": [_P, _W],
+    "bk_ui_submitted": [_P, _W],
+    "bk_ui_imm_begin": [_P, _W],
+    "bk_ui_imm_end": [_P],
+    "bk_ui_imm_active": [_P],
+    "bk_ui_imm_id": [_P, c_char_p, c_size_t],
+    "bk_ui_imm_last": [_P, POINTER(_W)],
+    "bk_ui_imm_created": [_P],
+    "bk_ui_imm_label": [_P, c_char_p, c_size_t, POINTER(_W)],
+    "bk_ui_imm_button": [_P, c_char_p, c_size_t],
+    "bk_ui_imm_image": [_P, _W, POINTER(_W)],
+    "bk_ui_imm_checkbox": [_P, c_char_p, c_size_t, POINTER(c_int32)],
+    "bk_ui_imm_slider": [_P, c_float, c_float, POINTER(c_float)],
+    "bk_ui_imm_text_input": [_P, c_char_p, c_size_t],
+    "bk_ui_imm_begin_row": [_P, POINTER(_W)],
+    "bk_ui_imm_begin_column": [_P, POINTER(_W)],
+    "bk_ui_imm_begin_grid": [_P, POINTER(_CSize), c_size_t, POINTER(_W)],
+    "bk_ui_imm_end_scope": [_P],
     "bk_ui_draw": [_P, _P],
     "bk_ui_draw_list": [_P, POINTER(_CDrawCmd)] + _LIST,
     "bk_ui_last_draw_list": [_P, POINTER(_CDrawCmd)] + _LIST,
@@ -1129,6 +1146,23 @@ class Ui:
         """Whether `widget` was clicked this frame (since the last draw)."""
         return _check(_L.bk_ui_clicked(self._handle, _id(widget))) == 1
 
+    def submitted(self, widget):
+        """Whether the text input `widget` was submitted (Enter, or the accept action) this frame (since the last
+        draw)."""
+        return _check(_L.bk_ui_submitted(self._handle, _id(widget))) == 1
+
+    # ---- immediate style
+
+    def imm(self, panel):
+        """An `Imm` for immediate-style frames building into the container `panel`: use it as
+        ``with ui.imm(panel) as im:`` once per frame, after input and before drawing."""
+        return Imm(self, panel)
+
+    @property
+    def imm_active(self):
+        """Whether an immediate-style frame is open on this Ui."""
+        return _check(_L.bk_ui_imm_active(self._handle)) == 1
+
     # ---- drawing
 
     def draw(self, surface):
@@ -1170,3 +1204,142 @@ class Ui:
             else:
                 out.append(DrawCmd(kind))
         return out
+
+
+class _ImmScope:
+    """A row, column or grid opened by an `Imm`; leaving the ``with`` block closes it."""
+
+    def __init__(self, imm, widget):
+        self._imm, self.widget = imm, widget
+
+    def __enter__(self):
+        return self.widget
+
+    def __exit__(self, *exc):
+        if self._imm._ui.imm_active:
+            self._imm.end_scope()
+        return False
+
+
+class Imm:
+    """Immediate-style frames on a `Ui`: per-frame calls such as ``if im.button("Play"):`` or
+    ``volume = im.slider(0, 1, volume)`` that make retained widgets in the container `panel` the first time and
+    reuse them later (by kind and place among same-kind calls in their scope, or by an ``id=``), removing those not
+    called in a frame. What the user did comes back from the next frame's call. Make one with `Ui.imm`."""
+
+    def __init__(self, ui, panel):
+        if not isinstance(ui, Ui):
+            raise TypeError("ui must be a brightkiln.ui.Ui")
+        self._ui, self.panel = ui, _id(panel)
+        self._changed = False
+
+    def begin(self):
+        """Start a frame (``with`` does this): the calls until `Imm.end` describe the panel."""
+        _check(_L.bk_ui_imm_begin(self._ui._handle, self.panel))
+        self._changed = False
+
+    def end(self):
+        """Finish the frame (``with`` does this): close open scopes, remove widgets not called this frame and put
+        the rest in call order."""
+        _check(_L.bk_ui_imm_end(self._ui._handle))
+
+    def __enter__(self):
+        self.begin()
+        return self
+
+    def __exit__(self, *exc):
+        if self._ui.imm_active:
+            self.end()
+        return False
+
+    def _key(self, id):
+        if id is not None:
+            t = _text(id, "id")
+            _check(_L.bk_ui_imm_id(self._ui._handle, t, len(t)))
+
+    def _out_id(self, fn, *args, id=None):
+        self._key(id)
+        out = c_uint32()
+        _check(fn(self._ui._handle, *args, ctypes.byref(out)))
+        return out.value
+
+    def label(self, text, id=None):
+        """A label showing `text`; returns its widget id."""
+        t = _text(text)
+        return self._out_id(_L.bk_ui_imm_label, t, len(t), id=id)
+
+    def button(self, text, id=None):
+        """A button showing `text`; True when it was clicked this frame (since the last draw)."""
+        t = _text(text)
+        self._key(id)
+        return _check(_L.bk_ui_imm_button(self._ui._handle, t, len(t))) == 1
+
+    def image(self, image, id=None):
+        """An image widget showing registered image `image`; returns its widget id."""
+        return self._out_id(_L.bk_ui_imm_image, _id(image, "image"), id=id)
+
+    def checkbox(self, text, checked, id=None):
+        """A checkbox labelled `text` showing `checked`; returns the state to keep: the user's toggle if there was
+        one since the last call (then `Imm.changed` is True), else `checked`."""
+        t = _text(text)
+        v = c_int32(_bool(checked, "checked"))
+        self._key(id)
+        self._changed = _check(_L.bk_ui_imm_checkbox(self._ui._handle, t, len(t), ctypes.byref(v))) == 1
+        return bool(v.value) if self._changed else bool(checked)
+
+    def slider(self, min, max, value, id=None):
+        """A slider over `min`..`max` showing `value`; returns the value to keep: the user's if they moved it since
+        the last call (then `Imm.changed` is True), else `value`. A changed range applies at once."""
+        v = c_float(_num(value, "value"))
+        self._key(id)
+        self._changed = _check(_L.bk_ui_imm_slider(self._ui._handle, _num(min, "min"), _num(max, "max"),
+                                                   ctypes.byref(v))) == 1
+        return v.value if self._changed else value
+
+    def text_input(self, text, id=None):
+        """A single-line text input showing `text`; returns the text to keep: the user's if they edited it since the
+        last call (then `Imm.changed` is True), else `text`. `Imm.submitted` says whether Enter was pressed."""
+        t = _text(text)
+        self._key(id)
+        self._changed = _check(_L.bk_ui_imm_text_input(self._ui._handle, t, len(t))) == 1
+        return self._ui.text(self.last) if self._changed else text
+
+    def row(self, id=None):
+        """Open a row scope: ``with im.row() as row:`` (the widget id); calls inside go into it."""
+        return _ImmScope(self, self._out_id(_L.bk_ui_imm_begin_row, id=id))
+
+    def column(self, id=None):
+        """Open a column scope: ``with im.column() as col:``."""
+        return _ImmScope(self, self._out_id(_L.bk_ui_imm_begin_column, id=id))
+
+    def grid(self, columns, id=None):
+        """Open a grid scope with these column `Size` tracks: ``with im.grid([ui.FIT, Size.fill()]) as g:``."""
+        c = Ui._columns(columns)
+        return _ImmScope(self, self._out_id(_L.bk_ui_imm_begin_grid, c, len(c), id=id))
+
+    def end_scope(self):
+        """Close the scope opened last (``with`` does this)."""
+        _check(_L.bk_ui_imm_end_scope(self._ui._handle))
+
+    @property
+    def last(self):
+        """The widget of the last call this frame (None before the first): style or place it with the `Ui` calls."""
+        out = c_uint32()
+        _check(_L.bk_ui_imm_last(self._ui._handle, ctypes.byref(out)))
+        return out.value or None
+
+    @property
+    def created(self):
+        """Whether the last call made its widget (its first frame): the time to style it once."""
+        return _check(_L.bk_ui_imm_created(self._ui._handle)) == 1
+
+    @property
+    def changed(self):
+        """Whether the user changed the last checkbox, slider or text input since its previous call."""
+        return self._changed
+
+    @property
+    def submitted(self):
+        """Whether the last widget is a text input submitted this frame (Enter, or the accept action)."""
+        last = self.last
+        return last is not None and self._ui.submitted(last)

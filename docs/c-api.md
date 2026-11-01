@@ -1233,7 +1233,8 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   `_pointer_left`; `bk_ui_handle_event` (`BK_WINDOW`) takes a `BkInputEvent` and converts its modifiers itself;
   `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call returns 1 if the UI
   consumed it (the game should skip it). `bk_ui_poll` gives `BkUiEvent`s (`BK_UI_EVENT_CLICKED`, `_CHANGED`,
-  `_SUBMITTED`, `_BACK`) oldest first; `bk_ui_clicked` says whether a widget was clicked this frame.
+  `_SUBMITTED`, `_BACK`) oldest first; `bk_ui_clicked` says whether a widget was clicked this frame and
+  `bk_ui_submitted` whether a text input was submitted.
 - **Drawing**: `bk_ui_draw` (a `BkSurface`), `bk_ui_draw_canvas` (`BK_GPU`, a `BkGpuCanvas`: the same pixels within 2
   per channel) and `bk_ui_draw_list` (an array of `BkUiDrawCmd`, `kind` one of `BK_UI_DRAW_*`) each end the frame.
   `bk_ui_last_draw_list` copies the last built list again without ending another frame, and `bk_ui_draw_text` gives
@@ -1343,6 +1344,94 @@ int main(void) {
   printf("line %u: %s\n", (unsigned)line, msg);
   bk_ui_free(ui);
   return ok ? 0 : 5;
+}
+```
+
+### Immediate style
+
+For panels rebuilt from your own state each frame (debug overlays, quick tools), describe the panel as calls
+between `bk_ui_imm_begin(ui, panel)` (a row, column, grid or anchor box) and `bk_ui_imm_end(ui)`, once per frame
+after input and before drawing. They make ordinary widgets the first time and reuse them afterwards: a call takes
+last frame's widget with the same kind and place among the same-kind calls in its scope, or the same id given just
+before it with `bk_ui_imm_id(ui, s, len)` (use one for list items that come and go). Widgets not called in a frame are
+removed, and the panel's children follow the call order.
+
+- `bk_ui_imm_label(ui, s, len, &id)` and `bk_ui_imm_image(ui, image, &id)` (the id pointer may be null).
+- `bk_ui_imm_button(ui, s, len)` returns 1 when the button was clicked this frame (since the last draw).
+- `bk_ui_imm_checkbox(ui, s, len, &checked)` and `bk_ui_imm_slider(ui, min, max, &value)` show your value and return 1
+  when the user changed it since the last call, writing the new value back; when your value changed instead, the
+  widget follows it. `bk_ui_imm_text_input(ui, s, len)` works the same way but leaves the text with the widget:
+  after a 1, read it with `bk_ui_text` on `bk_ui_imm_last`.
+- `bk_ui_imm_begin_row`, `_begin_column` and `_begin_grid(ui, columns, count, &id)` open nested scopes, closed by
+  `bk_ui_imm_end_scope` (`bk_ui_imm_end` closes any left open).
+- `bk_ui_imm_last(ui, &id)` gives the last call's widget (0 before the first) for any other `bk_ui_*` call, and
+  `bk_ui_imm_created` is 1 when that call made it (style it then); `bk_ui_imm_active` is 1 inside a frame.
+
+A call outside a frame, a second `bk_ui_imm_begin`, or an id used twice by same-kind calls in one scope is
+`BK_ERR_INVALID`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef struct {
+  int sound;
+  float volume;
+  int plays;
+} Settings;
+
+/* One frame of the panel: the same calls every frame. */
+static int frame(BkUi *ui, uint32_t panel, Settings *st) {
+  if (bk_ui_imm_begin(ui, panel) != BK_OK) return -1;
+  bk_ui_imm_label(ui, S("Settings"), NULL);
+  if (bk_ui_imm_created(ui)) {
+    uint32_t title;
+    bk_ui_imm_last(ui, &title);
+    bk_ui_set_margin(ui, title, (BkUiEdges){0, 0, 0, 8});
+  }
+  bk_ui_imm_checkbox(ui, S("Sound"), &st->sound);
+  bk_ui_imm_begin_row(ui, NULL);
+  bk_ui_imm_label(ui, S("Volume"), NULL);
+  bk_ui_imm_slider(ui, 0, 1, &st->volume);
+  bk_ui_imm_end_scope(ui);
+  if (bk_ui_imm_button(ui, S("Play")) == 1) st->plays++;
+  uint32_t play;
+  bk_ui_imm_last(ui, &play);
+  bk_ui_imm_end(ui);
+  return (int)play;
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t panel;
+  if (bk_ui_new(320, 240, &ui) != BK_OK || bk_ui_add_column(ui, BK_UI_ROOT, &panel) != BK_OK) return 1;
+  Settings st = {1, 0.5f, 0};
+  int play = frame(ui, panel, &st);
+
+  /* The player clicks Play; the next frame's call answers it, with the same widget. */
+  BkUiRect r;
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, (uint32_t)play, &r);
+  bk_ui_pointer_button(ui, 1, 1, r.x + 2, r.y + 2);
+  bk_ui_pointer_button(ui, 1, 0, r.x + 2, r.y + 2);
+  int again = frame(ui, panel, &st);
+  size_t ncmd = 0;
+  bk_ui_draw_list(ui, NULL, 0, &ncmd); /* drawing ends the frame: the click is answered once */
+
+  /* The game turns the sound off itself: the checkbox follows. */
+  st.sound = 0;
+  frame(ui, panel, &st);
+  uint32_t kids[8];
+  size_t n = 0;
+  bk_ui_children(ui, panel, kids, 8, &n);
+  int ok = again == play && st.plays == 1 && n == 4 && bk_ui_checked(ui, kids[1]) == 0;
+  printf("plays: %d\n", st.plays);
+  bk_ui_free(ui);
+  return ok ? 0 : 2;
 }
 ```
 

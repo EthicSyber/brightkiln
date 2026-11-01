@@ -1315,6 +1315,159 @@ pub unsafe extern "C" fn bk_ui_clicked(ui: *const BkUi, id: u32) -> i32 {
     with(ui, |u| Ok(yes(u.clicked(WidgetId(id)))))
 }
 
+/// 1 if the text input was submitted (Enter, or the accept action) this frame (since the last draw), else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_submitted(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(yes(u.submitted(WidgetId(id)))))
+}
+
+// ------------------------------------------------------------------ immediate style
+
+/// Starts an immediate-style frame building into the container `panel`; see docs/c-api.md, "Immediate style".
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin(ui: *mut BkUi, panel: u32) -> i32 {
+    with(ui, |u| ok(u.imm_begin(WidgetId(panel))))
+}
+
+/// Finishes the immediate-style frame: closes open scopes, removes widgets not called this frame, orders the rest.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_end(ui: *mut BkUi) -> i32 {
+    with(ui, |u| ok(u.imm_end()))
+}
+
+/// 1 if an immediate-style frame is open, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_active(ui: *const BkUi) -> i32 {
+    with(ui, |u| Ok(yes(u.imm_active())))
+}
+
+/// Gives the next immediate call the id `len` bytes of UTF-8 at `s` instead of its place in the call order.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_id(ui: *mut BkUi, s: *const c_char, len: usize) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "id")?;
+        ok(u.imm_id(t))
+    })
+}
+
+/// The widget of the last immediate call this frame to `*id` (0 before the first).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_last(ui: *const BkUi, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        *out(id, "the widget id")? = u.imm_last().map_or(0, |w| w.0);
+        Ok(BK_OK)
+    })
+}
+
+/// 1 if the last immediate call made its widget (its first frame), else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_created(ui: *const BkUi) -> i32 {
+    with(ui, |u| Ok(yes(u.imm_created())))
+}
+
+/// An immediate label showing `len` bytes of UTF-8; its widget id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_label(ui: *mut BkUi, s: *const c_char, len: usize, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        put(id, u.imm_label(t).map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// An immediate button: 1 if it was clicked this frame, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_button(ui: *mut BkUi, s: *const c_char, len: usize) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        Ok(yes(u.imm_button(t).map_err(err)?))
+    })
+}
+
+/// An immediate image widget showing registered image `image`; its widget id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_image(ui: *mut BkUi, image: u32, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        put(id, u.imm_image(ImageId(image)).map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// An immediate checkbox showing `*checked` (0 or not 0). 1 if the user toggled it since the last call (the new
+/// state, 0 or 1, is written to `*checked`), else 0 (a changed `*checked` is shown instead).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_checkbox(ui: *mut BkUi, s: *const c_char, len: usize, checked: *mut i32) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        let c = out(checked, "the checked state")?;
+        let mut v = *c != 0;
+        let changed = u.imm_checkbox(t, &mut v).map_err(err)?;
+        if changed {
+            *c = yes(v);
+        }
+        Ok(yes(changed))
+    })
+}
+
+/// An immediate slider over `min..=max` showing `*value`. 1 if the user moved it since the last call (the new value
+/// is written to `*value`), else 0 (a changed `*value` is shown instead).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_slider(ui: *mut BkUi, min: f32, max: f32, value: *mut f32) -> i32 {
+    with(ui, |u| {
+        let v = out(value, "the value")?;
+        Ok(yes(u.imm_slider(min, max, v).map_err(err)?))
+    })
+}
+
+/// An immediate text input showing `len` bytes of UTF-8. 1 if the user edited it since the last call (read the new
+/// text with `bk_ui_text` on `bk_ui_imm_last`), else 0 (a changed text is shown instead).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_text_input(ui: *mut BkUi, s: *const c_char, len: usize) -> i32 {
+    with(ui, |u| {
+        let mut t = text(s, len, "text")?.to_string();
+        Ok(yes(u.imm_text_input(&mut t).map_err(err)?))
+    })
+}
+
+/// Opens an immediate row scope (closed by `bk_ui_imm_end_scope`); its widget id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin_row(ui: *mut BkUi, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        put(id, u.imm_begin_row().map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// Opens an immediate column scope; its widget id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin_column(ui: *mut BkUi, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        put(id, u.imm_begin_column().map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// Opens an immediate grid scope with `count` column tracks; its widget id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin_grid(
+    ui: *mut BkUi,
+    columns: *const BkUiSize,
+    count: usize,
+    id: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        let c = sizes(columns, count)?;
+        put(id, u.imm_begin_grid(&c).map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// Closes the immediate scope opened last (not the panel: that is `bk_ui_imm_end`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_end_scope(ui: *mut BkUi) -> i32 {
+    with(ui, |u| ok(u.imm_end_scope()))
+}
+
 // ------------------------------------------------------------------ drawing
 
 /// Draws the UI onto a surface (within its clip rectangle). Ends the frame.

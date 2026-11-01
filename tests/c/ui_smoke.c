@@ -305,6 +305,45 @@ int main(void) {
     CHECK(bk_ui_theme_to_text(NULL, NULL, 0, &tlen) == BK_ERR_NULL, 227);
   }
 
+  /* Immediate style: the same widgets each frame, answers on the next call. */
+  {
+    uint32_t ipanel, ilbl = 0, ilbl2 = 0, irow = 0, ilast = 0, kids[8];
+    size_t nk = 0;
+    int on = 0, clicked = 0;
+    float vol = 0.25f;
+    CHECK(bk_ui_add_column(ui, BK_UI_ROOT, &ipanel) == BK_OK, 230);
+    CHECK(bk_ui_imm_label(ui, S("x"), &ilbl) == BK_ERR_INVALID, 231); /* no frame open */
+    for (int frame = 0; frame < 3; frame++) {
+      CHECK(bk_ui_imm_begin(ui, ipanel) == BK_OK && bk_ui_imm_active(ui) == 1, 232);
+      CHECK(bk_ui_imm_label(ui, S("Settings"), frame ? &ilbl2 : &ilbl) == BK_OK, 233);
+      CHECK(bk_ui_imm_created(ui) == (frame == 0), 234);
+      CHECK(bk_ui_imm_begin_row(ui, &irow) == BK_OK, 235);
+      CHECK(bk_ui_imm_checkbox(ui, S("Sound"), &on) == (frame == 2), 236);
+      CHECK(bk_ui_imm_slider(ui, 0, 1, &vol) == 0, 237);
+      CHECK(bk_ui_imm_end_scope(ui) == BK_OK, 238);
+      CHECK(bk_ui_imm_text_input(ui, S("name")) == 0, 239);
+      CHECK(bk_ui_imm_id(ui, S("go")) == BK_OK, 240);
+      clicked = bk_ui_imm_button(ui, S("Go"));
+      CHECK(clicked == 0, 241);
+      CHECK(bk_ui_imm_last(ui, &ilast) == BK_OK && ilast != 0, 242);
+      CHECK(bk_ui_imm_end(ui) == BK_OK && bk_ui_imm_active(ui) == 0, 243);
+      CHECK(bk_ui_children(ui, ipanel, kids, 8, &nk) == BK_OK && nk == 4 && kids[0] == ilbl, 244);
+      if (frame == 1) {
+        /* Click the checkbox (the row's first child) between frames. */
+        uint32_t cb;
+        size_t one;
+        BkUiRect r;
+        CHECK(bk_ui_children(ui, irow, &cb, 1, &one) == BK_OK && one == 2, 245);
+        CHECK(bk_ui_layout(ui) == BK_OK && bk_ui_rect(ui, cb, &r) == 1, 246);
+        bk_ui_pointer_button(ui, 1, 1, r.x + 2, r.y + 2);
+        bk_ui_pointer_button(ui, 1, 0, r.x + 2, r.y + 2);
+      }
+    }
+    CHECK(ilbl2 == ilbl && on == 1, 247);
+    CHECK(bk_ui_submitted(ui, ilast) == 0, 248);
+    CHECK(bk_ui_remove(ui, ipanel) == BK_OK, 249);
+  }
+
   /* Misuse. */
   uint32_t x;
   CHECK(bk_ui_add_row(ui, play, &x) == BK_ERR_INVALID, 190); /* a button holds no children */

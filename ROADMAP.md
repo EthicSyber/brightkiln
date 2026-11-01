@@ -11,15 +11,15 @@ new licensed dependencies.
 - **0.27.0, particles** (done): 1 emitters core, 2 GPU/software drawing, 3 C + Python, 4 docs + demo, 5 stretch in
   three parts: 5a presets as text, like bindings text (done); 5b particles colliding with a spatial grid or tile
   collider (dying or bouncing; done); 5c round-to-nearest software blending, then the version bump (done).
-- **0.28.0, UI core**: brightkiln's own GUI toolkit, drawn by brightkiln on every target (game HUDs and menus, over
+- **0.28.0, UI core** (done): brightkiln's own GUI toolkit, drawn by brightkiln on every target (game HUDs and menus, over
   2D or 3D scenes, tool and editor panels). A retained widget tree as the core; widgets emit a renderer-independent
   draw list (shapes, text, images) that a Surface, a GPU Canvas or later a 3D scene draws. 1 core: widget tree, draw
   list, layout (rows, columns, grids, anchors) with DPI scaling, button and label, preceded by 1a: an in-house
   TrueType font maker (`fontgen`) and brightkiln's own font, bk_sans, built in; 2 slider, checkbox, text input,
   focus and keyboard/mouse/gamepad navigation through the actions layer, a viewport widget that shows a
   render-to-texture target and passes input through; 3 C + Python; 4 docs + demo, and rework the actions demo's
-  controls screen with the widgets; 5 stretch: themes as text (like presets and bindings), an immediate-style helper
-  (`if ui.button(...)`) over the retained core.
+  controls screen with the widgets; 5 stretch: themes as text (like presets and bindings; done), an immediate-style helper
+  (`if ui.button(...)`) over the retained core, then the version bump (done).
 - **0.29.0, UI advanced**: docking and splittable panels, tabs, floating windows; virtualized trees, lists and tables
   (outliners, asset browsers); full text editing (selection, clipboard, undo, IME); property inspectors bound to data;
   widget animation and transitions for game menus.

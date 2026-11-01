@@ -6629,6 +6629,107 @@ int32_t bk_ui_poll(BkUi *ui, BkUiEvent *event);
 int32_t bk_ui_clicked(const BkUi *ui, uint32_t id);
 
 /**
+ * 1 if the text input was submitted (Enter, or the accept action) this frame (since the last draw), else 0.
+ */
+int32_t bk_ui_submitted(const BkUi *ui,
+                        uint32_t id);
+
+/**
+ * Starts an immediate-style frame building into the container `panel`; see docs/c-api.md, "Immediate style".
+ */
+int32_t bk_ui_imm_begin(BkUi *ui,
+                        uint32_t panel);
+
+/**
+ * Finishes the immediate-style frame: closes open scopes, removes widgets not called this frame, orders the rest.
+ */
+int32_t bk_ui_imm_end(BkUi *ui);
+
+/**
+ * 1 if an immediate-style frame is open, else 0.
+ */
+int32_t bk_ui_imm_active(const BkUi *ui);
+
+/**
+ * Gives the next immediate call the id `len` bytes of UTF-8 at `s` instead of its place in the call order.
+ */
+int32_t bk_ui_imm_id(BkUi *ui,
+                     const char *s,
+                     size_t len);
+
+/**
+ * The widget of the last immediate call this frame to `*id` (0 before the first).
+ */
+int32_t bk_ui_imm_last(const BkUi *ui, uint32_t *id);
+
+/**
+ * 1 if the last immediate call made its widget (its first frame), else 0.
+ */
+int32_t bk_ui_imm_created(const BkUi *ui);
+
+/**
+ * An immediate label showing `len` bytes of UTF-8; its widget id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_label(BkUi *ui, const char *s, size_t len, uint32_t *id);
+
+/**
+ * An immediate button: 1 if it was clicked this frame, else 0.
+ */
+int32_t bk_ui_imm_button(BkUi *ui, const char *s, size_t len);
+
+/**
+ * An immediate image widget showing registered image `image`; its widget id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_image(BkUi *ui, uint32_t image, uint32_t *id);
+
+/**
+ * An immediate checkbox showing `*checked` (0 or not 0). 1 if the user toggled it since the last call (the new
+ * state, 0 or 1, is written to `*checked`), else 0 (a changed `*checked` is shown instead).
+ */
+int32_t bk_ui_imm_checkbox(BkUi *ui,
+                           const char *s,
+                           size_t len,
+                           int32_t *checked);
+
+/**
+ * An immediate slider over `min..=max` showing `*value`. 1 if the user moved it since the last call (the new value
+ * is written to `*value`), else 0 (a changed `*value` is shown instead).
+ */
+int32_t bk_ui_imm_slider(BkUi *ui,
+                         float min,
+                         float max,
+                         float *value);
+
+/**
+ * An immediate text input showing `len` bytes of UTF-8. 1 if the user edited it since the last call (read the new
+ * text with `bk_ui_text` on `bk_ui_imm_last`), else 0 (a changed text is shown instead).
+ */
+int32_t bk_ui_imm_text_input(BkUi *ui,
+                             const char *s,
+                             size_t len);
+
+/**
+ * Opens an immediate row scope (closed by `bk_ui_imm_end_scope`); its widget id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_begin_row(BkUi *ui,
+                            uint32_t *id);
+
+/**
+ * Opens an immediate column scope; its widget id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_begin_column(BkUi *ui, uint32_t *id);
+
+/**
+ * Opens an immediate grid scope with `count` column tracks; its widget id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_begin_grid(BkUi *ui, const BkUiSize *columns, size_t count, uint32_t *id);
+
+/**
+ * Closes the immediate scope opened last (not the panel: that is `bk_ui_imm_end`).
+ */
+int32_t bk_ui_imm_end_scope(BkUi *ui);
+
+/**
  * Draws the UI onto a surface (within its clip rectangle). Ends the frame.
  */
 int32_t bk_ui_draw(BkUi *ui, BkSurface *dst);

@@ -100,6 +100,23 @@
   with `line`). `ui_demo.py` reads its light theme from `python/themes/light.txt` and reloads it with F5 (a new
   `reload` action). Tested: round trips (random valid themes, in Rust and Python), stable text, every error naming its
   line, random text never panicking, C against Rust, files, and the demo's reload.
+- **UI core**, piece 5b: an immediate-style helper over the retained core, from Rust, C and Python, and the version
+  bump. Between `Ui::imm_begin(panel)` and `Ui::imm_end`, per-frame calls `imm_label`, `imm_button` (true when
+  clicked this frame), `imm_checkbox(text, &mut bool)`, `imm_slider(min, max, &mut f32)`, `imm_text_input(&mut
+  String)` (true when the user changed the value, which is written back; a value the app changed is shown instead),
+  `imm_image`, and nested `imm_begin_row`/`_column`/`_grid` scopes closed by `imm_end_scope` reconcile into ordinary
+  retained widgets: a call reuses last frame's widget with the same kind and place among same-kind calls in its scope,
+  or the same `imm_id`; widgets not called are removed when their scope closes and the children follow the call order
+  (other children are kept after them). `imm_last`, `imm_created`, `imm_active`; `UiError::Immediate` for calls out
+  of place and ids used twice. New in the retained core: `Ui::submitted(id)` (a text input submitted this frame). C:
+  `bk_ui_imm_*` (in/out value pointers; text inputs read back with `bk_ui_text`) and `bk_ui_submitted`. Python:
+  `Ui.imm(panel)` gives a `ui.Imm` used as `with im:` with `label`, `button`, `checkbox`, `slider`, `text_input`
+  (returning the value to keep), `image`, `row`/`column`/`grid` context managers, `id=` on every call, `last`,
+  `created`, `changed`, `submitted`; `Ui.submitted`, `Ui.imm_active`. `ui_demo.py` adds an immediate-style debug
+  overlay (F3, a new `debug` action) over the game view. Tested: reuse across frames, removal, ids through changing
+  lists, events answered on the next call, values both ways, misuse, C against Rust, the Python wrapper, the demo
+  overlay, and random frame sequences (deterministic; a call kept between frames keeps its id, anything else gets a
+  new one; children follow the calls). `bk_version` reports 0.28.0. Version 0.28.0.
 
 ## 0.27.0
 

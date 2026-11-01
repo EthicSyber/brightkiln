@@ -703,3 +703,80 @@ def test_theme_text_random_round_trip(rgba, px, length, border):
     t.button.border_width = border
     t.panel.padding = ui.Edges(length, px, border, 0)
     assert ui.Theme.from_text(t.to_text()) == t
+
+
+def _click(u, w):
+    u.layout()
+    x, y, rw, rh = u.rect(w)
+    u.pointer_button(1, True, (x + rw // 2, y + rh // 2))
+    u.pointer_button(1, False, (x + rw // 2, y + rh // 2))
+
+
+def test_immediate_style():
+    u = ui.Ui(320, 240)
+    panel = u.add_column(u.root)
+    state = {"on": False, "vol": 0.5, "name": "ab", "items": ["x", "y"]}
+
+    def frame():
+        out = {}
+        with u.imm(panel) as im:
+            assert u.imm_active
+            out["title"] = im.label("Settings")
+            out["created"] = im.created
+            with im.row() as row:
+                out["row"] = row
+                state["on"] = im.checkbox("Sound", state["on"])
+                out["on_changed"] = im.changed
+                state["vol"] = im.slider(0, 1, state["vol"])
+            state["name"] = im.text_input(state["name"])
+            out["name_changed"], out["submitted"] = im.changed, im.submitted
+            out["text"] = im.last
+            for it in state["items"]:
+                out[it] = im.button(it, id=it)
+                out["id_" + it] = im.last
+            with im.grid([ui.FIT, ui.Size.fill()]):
+                im.label("k")
+        assert not u.imm_active
+        return out
+
+    a = frame()
+    assert a["created"] and not a["x"] and u.children(panel)[0] == a["title"]
+    b = frame()
+    assert not b["created"] and (b["title"], b["row"], b["id_x"]) == (a["title"], a["row"], a["id_x"])
+    _click(u, b["id_y"])
+    cb = u.children(b["row"])[0]
+    _click(u, cb)
+    c = frame()
+    assert c["y"] and not c["x"] and c["on_changed"] and state["on"] is True
+    u.draw(bk.Surface((320, 240)))
+    assert not frame()["y"]
+    # The app changes its values; the user types and submits.
+    state["vol"] = 0.25
+    state["items"] = ["y"]
+    d = frame()
+    assert u.value(u.children(d["row"])[1]) == 0.25 and not u.contains(a["id_x"]) and d["id_y"] == a["id_y"]
+    u.focus(d["text"])
+    u.type_text("!")
+    u.key(bk.K_RETURN, True)
+    e = frame()
+    assert e["name_changed"] and e["submitted"] and state["name"] == "ab!" and u.submitted(e["text"])
+    # Misuse.
+    im = u.imm(panel)
+    with pytest.raises(ValueError):
+        im.label("outside a frame")
+    with pytest.raises(ValueError):
+        im.end()
+    with pytest.raises(TypeError):
+        im.begin() or im.label(3)
+    with pytest.raises(ValueError):
+        im.button("a", id="d") or im.button("b", id="d")
+    with pytest.raises(ValueError):
+        im.slider(0, 1, float("nan"))
+    im.end()
+    with pytest.raises(ValueError):
+        u.imm(u.add_label(u.root, "no")).begin()
+    with pytest.raises(ui.NoSuchWidget):
+        u.imm(9999).begin()
+    with pytest.raises(TypeError):
+        ui.Imm("not a ui", panel)
+    u.close()

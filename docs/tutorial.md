@@ -2545,6 +2545,76 @@ for cmd in u.draw_list():
 viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation. `python/actions_demo.py`
 builds its controls screen from these widgets.
 
+### Immediate style: a panel as code
+
+Some panels mirror your game's state so closely that keeping widgets in step with it is most of the work: a debug
+overlay listing live enemies, a quick tuning panel, an editor's list of objects. For those, `ui.imm(panel)` lets you
+describe the panel as code that runs every frame, in the order things appear, and keeps no widget ids at all:
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(320, 240)
+panel = u.add_column(u.root)
+u.set_gap(panel, 4)
+im = u.imm(panel)
+tuning = {"gravity": 9.8, "god_mode": False, "spawned": 0}
+enemies = ["bat", "slime"]
+
+
+def debug_panel():
+    with im:
+        im.label(f"{len(enemies)} enemies")
+        tuning["god_mode"] = im.checkbox("God mode", tuning["god_mode"])
+        with im.row():
+            im.label("Gravity")
+            tuning["gravity"] = im.slider(0, 20, tuning["gravity"])
+        for name in list(enemies):         # a copy: a click may remove one
+            with im.row(id=name):          # one row per enemy, followed by its name
+                im.label(name)
+                if im.button("Kill"):
+                    enemies.remove(name)
+        if im.button("Spawn"):
+            tuning["spawned"] += 1
+            enemies.append(f"enemy{tuning['spawned']}")
+
+
+screen = bk.Surface((320, 240))
+debug_panel()
+first = u.children(panel)
+debug_panel()
+assert u.children(panel) == first          # the same widgets, frame after frame
+
+# Click the first enemy's Kill button; the next frame's call answers it.
+kill = u.children(first[3])[1]
+u.layout()
+x, y, w, h = u.rect(kill)
+u.pointer_button(1, True, (x + 2, y + 2))
+u.pointer_button(1, False, (x + 2, y + 2))
+debug_panel()
+debug_panel()                              # this frame's calls no longer make the "bat" row: it is removed
+assert enemies == ["slime"] and not u.contains(first[3])
+u.draw(screen)
+```
+
+How it works: the first frame's calls make ordinary widgets; later frames reuse them, matching each call to last
+frame's call of the same kind at the same place among same-kind calls in its scope (a row, column or grid opened with
+``with``), or with the same ``id=``. Widgets whose call did not come in a frame are removed when the frame ends, and
+the panel's children follow the order of the calls. Give list items an ``id=`` (above, each enemy's row), so that
+removing one item keeps the widgets of the others with them: their focus and hover stay where they were.
+
+Values go both ways. `checkbox`, `slider` and `text_input` take your value and return the value to keep: the user's
+if they changed the widget since the last frame (`im.changed` is then True), otherwise yours, which the widget then
+shows. A button returns True in the frame after its click, until `draw` ends that frame, so call the panel between
+handling input and drawing, once per frame.
+
+The widgets are ordinary ones, so everything else in this section applies to them: `im.last` is the widget of the
+last call, and `im.created` says whether that call just made it, which is the moment to style it once
+(``if im.created: u.set_size(im.last, ui.Size.fixed(120), ui.FIT)``). Themes, focus, keyboard and gamepad navigation
+work as before, and a retained menu and an immediate panel can share one `Ui`. The same helper is in Rust
+(`Ui::imm_begin` and the other `imm_*` calls) and C (`bk_ui_imm_*`).
+
 ### Pitfalls
 
 - **The game reacts to clicks on the menu.** Skip every event `handle_event` returns True for.
@@ -2554,6 +2624,8 @@ builds its controls screen from these widgets.
   or focus the viewport when the player goes back to the game (the `"back"` event is the moment).
 - **My own `set_value` did not fire `"changed"`.** On purpose: only the user's changes queue events.
 - **`NoSuchWidget`.** The id was removed (with its parent, perhaps); ids are never reused.
+- **An immediate panel's widgets swap their focus or values when a list changes.** Give the list items an ``id=``.
+- **`im.button` never returns True.** Run the panel once per frame between input and `draw`: `draw` ends the frame.
 - **`set_gpu_image` fails.** The registered image and the GPU image must be the same size, and the GPU image must come
   from the context of the canvas you draw on.
 

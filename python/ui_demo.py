@@ -9,7 +9,8 @@ click in the game's viewport sends the ship there (the click passes through the 
 the keyboard focus through the panel (and the viewport); the arrows then move it to the nearest widget, step a slider
 or move a text input's caret, Enter or Space presses, and Esc goes back to the game. On a pad, Start (Menu) jumps into
 the panel, the d-pad or left stick moves the focus, the bottom face button presses and the right one goes back. Type a
-name and press Enter to be greeted. F2 (or the top face button) switches between the dark and light themes, F3 (or the
+name and press Enter to be greeted. F4 (or the pad's Back/View button) shows a debug overlay over the game, built in
+the immediate style. F2 (or the top face button) switches between the dark and light themes, F3 (or the
 left face button) the scale between 1x and 1.25x, as for a high-DPI screen. The light theme is the text file
 python/themes/light.txt: edit it while the demo runs and press F5 to reload it. Esc quits from the game. `--frames N` quits
 after N frames; `--log-stalls` prints any long pause between frames.
@@ -30,6 +31,10 @@ How it is built (see the tutorial's UI chapter):
 - Keys and the mouse go to the UI first (`handle_event`); what it does not consume goes on to the actions, which drive
   the game. Gamepads go through the actions too: while a panel widget has the focus, `handle_actions` with a `UiNav`
   moves it and presses widgets; otherwise the same pad drives the ship.
+- The debug overlay (F4) is an immediate-style panel (`ui.imm`): `debug_overlay` describes it as code every frame,
+  in call order, from the game's state (a label of live numbers, a checkbox and a slider bound to plain attributes,
+  one row per gem with an ``id=``, a button and a cheat-code text input); the helper keeps the same widgets from frame
+  to frame and removes the ones not called. Its style is set once, when `im.created` says a widget was just made.
 - Results come back as `UiEvent`s from `poll`, read once per frame. Everything is on a fixed 1/60 s step, so the demo
   can be driven without a window (the tests do).
 """
@@ -60,6 +65,7 @@ button theme = key f2, pad north
 button scale = key f3, pad west
 button quit = key escape
 button reload = key f5
+button debug = key f4, pad back
 # The panel's navigation for pads (the keyboard navigates through the UI's own keys).
 button ui_up = pad dpad_up, pad left_y-
 button ui_down = pad dpad_down, pad left_y+
@@ -98,6 +104,7 @@ class Game:
         self.speed, self.volume, self.trail_on, self.stars_on, self.name = 140.0, 60.0, True, True, ""
         self.trail, self.theme_name, self.spin = [], "dark", 0.0
         self.scene = self.gpu_scene = self.scene_size = None
+        self.debug_on, self.frozen, self.orbit, self.phase, self.cheat, self.cheats = False, False, 0.4, 0.0, "", 0
 
         # Fonts and images are registered once and named by ids.
         self.second_font = u.register_font(bk.Font(font_path))
@@ -123,8 +130,15 @@ class Game:
         self.score_label = u.add_label(self.hud, "")
         self.hello = u.add_label(stage, "")
         u.set_anchor(self.hello, "bottom", (0, -10))
-        self.hint = u.add_label(stage, "Tab: panel   F2: theme   F3: scale   F5: reload   Esc: quit")
+        self.hint = u.add_label(stage, "Tab: panel   F2: theme   F3: scale   F4: debug   F5: reload   Esc: quit")
         u.set_anchor(self.hint, "bottom_right", (-8, -8))
+        # The debug overlay: an empty column the immediate-style helper fills while it is shown (F4).
+        self.debug = u.add_column(stage)
+        u.set_anchor(self.debug, "top_right", (-8, 8))
+        u.set_padding(self.debug, 8)
+        u.set_gap(self.debug, 4)
+        u.set_visible(self.debug, False)
+        self.imm = u.imm(self.debug)
 
         # Right: the settings.
         self.side = side = u.add_column(main)
@@ -217,6 +231,7 @@ class Game:
         hud.normal = ui.StateColors((0, 0, 0, 110), (255, 255, 255, 60), (255, 255, 255, 255))
         hud.border_width = 1
         u.set_style(self.hud, hud)
+        u.set_style(self.debug, hud)
         for label in (self.score_label, self.hello, self.hint):
             s = u.style(label)
             s.normal.text = (240, 240, 250, 255)
@@ -312,6 +327,8 @@ class Game:
             self.toggle_scale()
         if c.pressed("reload"):
             self.reload_theme()
+        if c.pressed("debug"):
+            self.toggle_debug()
         if c.pressed("quit") and not panel:
             self.say("quit pressed")
             self.running = False
@@ -324,6 +341,8 @@ class Game:
             self.acc -= STEP
             self.tick(held, clicks)
             clicks = []
+        if self.debug_on:
+            self.debug_overlay()  # after input and the ticks, before drawing: it shows this frame's state
         self.show_hud()
 
     def on_ui(self, ev):
@@ -359,11 +378,68 @@ class Game:
             u.focus(self.view)  # Esc or the pad's back button: from the panel back to the game
             self.say("back to the game")
 
+    # ---- the debug overlay, in the immediate style
+
+    def toggle_debug(self):
+        u = self.ui
+        self.debug_on = not self.debug_on
+        u.set_visible(self.debug, self.debug_on)
+        f = u.focused
+        while f is not None and f != self.debug:
+            f = u.parent(f)
+        if f is not None:
+            u.focus(self.view)  # the focus was in the overlay
+        self.say(f"debug overlay {'on' if self.debug_on else 'off'}")
+
+    def debug_overlay(self):
+        """Describe the overlay from the game's state; runs every frame while it is shown (after input, before drawing).
+        Each call answers what the user did since the last frame."""
+        im, u = self.imm, self.ui
+        with im:
+            im.label(f"tick {self.ticks}   ship {self.x:.0f}, {self.y:.0f}")
+            if im.created:
+                self.debug_style(im.last)
+            self.frozen = im.checkbox("Freeze the gems", self.frozen)
+            with im.row():
+                im.label("Orbit")
+                self.orbit = im.slider(0, 2, self.orbit)
+                if im.created:
+                    u.set_slider_step(im.last, 0.1)
+            for i, (gx, gy) in enumerate(self.gems()):
+                with im.row(id=f"gem{i}"):  # one row per gem, kept with its gem
+                    im.label(f"gem {i + 1}: {math.hypot(gx - self.x, gy - self.y):3.0f} px")
+                    if im.created:
+                        self.debug_style(im.last)
+                    if im.button("Go"):
+                        self.goal = (gx, gy)
+                        self.say(f"going to gem {i + 1}")
+            with im.row():
+                self.cheat = im.text_input(self.cheat)
+                if im.created:
+                    u.set_max_chars(im.last, 12)
+                if im.submitted:
+                    if self.cheat.strip().lower() == "gems":
+                        self.score += 10
+                        self.cheats += 1
+                        self.say("cheat: +10 gems")
+                    self.cheat = ""  # the input follows: it empties on the next frame's call
+                if im.button("Teleport home"):
+                    self.x, self.y, self.goal = WORLD_W / 2, WORLD_H / 2, None
+                    self.say("teleported home")
+
+    def debug_style(self, label):
+        s = self.ui.style(label)
+        s.normal.text = (240, 240, 250, 255)
+        s.text_px = 15
+        self.ui.set_style(label, s)
+
     # ---- the game
 
     def tick(self, held, clicks):
         """One fixed step, reading only `held` (move x, move y, boost) and `clicks` (render target pixels)."""
         self.ticks += 1
+        if not self.frozen:
+            self.phase += STEP * self.orbit  # the gems' orbit angle (the overlay's slider sets the speed)
         mx, my, boost = held
         if clicks:
             k, ox, oy = self.fit(*self.scene_size)
@@ -393,9 +469,9 @@ class Game:
                 break
 
     def gems(self):
-        t = self.ticks * STEP + self.spin
-        return [(WORLD_W / 2 + math.cos(t * 0.4 + i * 1.2566) * (60 + 22 * i),
-                 WORLD_H / 2 + math.sin(t * 0.4 + i * 1.2566) * (40 + 16 * i)) for i in range(5)]
+        t = self.phase + self.spin * 0.4
+        return [(WORLD_W / 2 + math.cos(t + i * 1.2566) * (60 + 22 * i),
+                 WORLD_H / 2 + math.sin(t + i * 1.2566) * (40 + 16 * i)) for i in range(5)]
 
     @staticmethod
     def fit(w, h):

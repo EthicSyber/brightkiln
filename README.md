@@ -224,8 +224,9 @@ The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitt
 brightkiln has its own GUI toolkit, drawn by brightkiln itself: a retained tree of widgets (labels, buttons, images,
 checkboxes, sliders, text inputs and viewports that show a render target) in rows, columns, grids and anchor boxes,
 with fixed, fit and fill sizes, padding, margins and gaps; focus with keyboard and gamepad navigation (through input
-actions); themes and per-widget styles; any font; and a scale for high-DPI screens. It draws on a `Surface`, a GPU
-`Canvas`, or through your own renderer from its draw list.
+actions); themes and per-widget styles (also as text files); any font; a scale for high-DPI screens; and an
+immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame. It draws on a
+`Surface`, a GPU `Canvas`, or through your own renderer from its draw list.
 
 ```python
 import brightkiln as bk
