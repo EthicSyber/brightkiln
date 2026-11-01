@@ -95,6 +95,15 @@ pub struct Theme {
     pub scroll: WidgetStyle,
     /// Scrollbars: the track and the thumb.
     pub scrollbar: WidgetStyle,
+    /// Docks (behind their tree, where it shows).
+    pub dock: WidgetStyle,
+    /// A dock's floating windows: the frame in the background colour, the outline and title bar in the border
+    /// colour, the title in the text colour, the frame as thick as the padding (the title bar uses the top and
+    /// bottom padding around its text). The topmost floating window uses the `pressed` colours.
+    pub float: WidgetStyle,
+    /// While a dock drag is on: drop targets in the `normal` colours (the one under the pointer `hovered`), with a
+    /// mark in the text colour showing where they put the panel; the preview of where it lands in `pressed`.
+    pub dock_preview: WidgetStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: Color,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -105,6 +114,12 @@ pub struct Theme {
     pub split_width: f32,
     /// How thick scrollbars are, in logical pixels (0 to 1e6).
     pub scrollbar_width: f32,
+    /// How far (logical pixels) a dock's tab header is dragged out of its strip before it tears off.
+    pub dock_tear: f32,
+    /// How thick (logical pixels) the edges are that resize a floating window.
+    pub float_border: f32,
+    /// The side of a dock drop target square (logical pixels).
+    pub dock_target: f32,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -211,6 +226,41 @@ impl Default for Theme {
             text_px: 16.0,
             border_width: 0.0,
         };
+        let float = WidgetStyle {
+            normal: StateColors {
+                background: rgba(28, 31, 46, 255),
+                border: rgba(52, 58, 82, 255),
+                text: rgba(170, 176, 196, 255),
+            },
+            hovered: StateColors {
+                background: rgba(28, 31, 46, 255),
+                border: rgba(52, 58, 82, 255),
+                text: rgba(170, 176, 196, 255),
+            },
+            pressed: StateColors { background: rgba(28, 31, 46, 255), border: rgba(70, 80, 116, 255), text },
+            disabled: StateColors {
+                background: rgba(28, 30, 40, 255),
+                border: rgba(44, 46, 56, 255),
+                text: rgba(100, 104, 120, 255),
+            },
+            padding: Edges::all(4.0),
+            text_px: 16.0,
+            border_width: 1.0,
+        };
+        let target = StateColors { background: rgba(36, 40, 58, 230), border: accent, text: accent };
+        let dock_preview = WidgetStyle {
+            normal: target,
+            hovered: StateColors {
+                background: rgba(70, 80, 116, 240),
+                border: rgba(240, 244, 255, 255),
+                text: rgba(240, 244, 255, 255),
+            },
+            pressed: StateColors { background: rgba(110, 160, 255, 72), border: accent, text: CLEAR },
+            disabled: target,
+            padding: Edges::ZERO,
+            text_px: 16.0,
+            border_width: 2.0,
+        };
         Self {
             panel: plain(text, Edges::ZERO),
             label: plain(text, Edges::xy(2.0, 2.0)),
@@ -225,11 +275,17 @@ impl Default for Theme {
             tab,
             scroll: plain(text, Edges::ZERO),
             scrollbar,
+            dock: plain(text, Edges::ZERO),
+            float,
+            dock_preview,
             focus: rgba(255, 196, 64, 255),
             slider_length: 120.0,
             text_input_length: 160.0,
             split_width: 6.0,
             scrollbar_width: 10.0,
+            dock_tear: 16.0,
+            float_border: 4.0,
+            dock_target: 32.0,
         }
     }
 }
@@ -248,6 +304,8 @@ impl Theme {
             WidgetKind::Split => &self.split,
             WidgetKind::Tabs => &self.tabs,
             WidgetKind::Scroll => &self.scroll,
+            WidgetKind::Dock => &self.dock,
+            WidgetKind::Float => &self.float,
             WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox => &self.panel,
         }
     }
@@ -256,10 +314,19 @@ impl Theme {
         let styles = [&self.panel, &self.label, &self.button, &self.image];
         let more = [&self.checkbox, &self.slider, &self.text_input, &self.viewport];
         let panels = [&self.split, &self.tabs, &self.tab, &self.scroll, &self.scrollbar];
-        for s in styles.into_iter().chain(more).chain(panels) {
+        let docks = [&self.dock, &self.float, &self.dock_preview];
+        for s in styles.into_iter().chain(more).chain(panels).chain(docks) {
             s.check()?;
         }
-        let lengths = [self.slider_length, self.text_input_length, self.split_width, self.scrollbar_width];
+        let lengths = [
+            self.slider_length,
+            self.text_input_length,
+            self.split_width,
+            self.scrollbar_width,
+            self.dock_tear,
+            self.float_border,
+            self.dock_target,
+        ];
         check(lengths.iter().all(|&v| len_ok(v)), "control lengths and widths from 0 to 1e6")
     }
 }

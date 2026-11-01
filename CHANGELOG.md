@@ -19,6 +19,15 @@
   the `split`, `tabs`, `tab`, `scroll` and `scrollbar` styles and `split_width` / `scrollbar_width`, in theme text
   too (older theme files still load). C gets only the new kind and event constants (`BK_UI_KIND_SPLIT`, `_TABS`,
   `_SCROLL`, `BK_UI_EVENT_SCROLLED`, `_REORDERED`) for now; the rest comes to C and Python in piece 4.
+- UI docking (piece 2, Rust core + tests): `Ui::add_dock` with named panels (`add_dock_panel`) in a tree of splits and
+  stacks the dock manages, normalized after every change; floating windows (`WidgetKind::Float`) that move by their
+  title bar, resize by their edges, raise on press and keep inside the dock; dragging a tab out of its strip shows
+  drop targets (join or split the stack under the pointer, or take a quarter along a dock edge) with a preview, and
+  dropping elsewhere floats the panel; Escape cancels; `dock_move` with `DockTarget`; `UiEventKind::Docked`; layout
+  saved and loaded as text by panel name (`dock_layout_text`, `set_dock_layout_text`, `save_dock_layout`,
+  `load_dock_layout`, `DockLayoutError`); theme styles `dock`, `float`, `dock_preview` and values `dock_tear`,
+  `float_border`, `dock_target` (older theme files still load); C constants `BK_UI_KIND_DOCK`, `BK_UI_KIND_FLOAT`,
+  `BK_UI_EVENT_DOCKED`.
 
 ## 0.28.0
 

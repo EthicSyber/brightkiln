@@ -1139,6 +1139,16 @@
 #define BK_UI_KIND_SCROLL 13
 
 /**
+ * A dock (named panels in a tree of splits and stacks, plus floating windows).
+ */
+#define BK_UI_KIND_DOCK 14
+
+/**
+ * A dock's floating window.
+ */
+#define BK_UI_KIND_FLOAT 15
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -1167,6 +1177,11 @@
  * The user moved a tab to another place.
  */
 #define BK_UI_EVENT_REORDERED 5
+
+/**
+ * The user changed a dock's arrangement (the widget is the dock).
+ */
+#define BK_UI_EVENT_DOCKED 6
 
 /**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.

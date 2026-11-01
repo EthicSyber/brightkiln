@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 
 const HEADER: &str = "brightkiln theme 1";
-const STYLES: [&str; 13] = [
+const STYLES: [&str; 16] = [
     "panel",
     "label",
     "button",
@@ -21,6 +21,9 @@ const STYLES: [&str; 13] = [
     "tab",
     "scroll",
     "scrollbar",
+    "dock",
+    "float",
+    "dock_preview",
 ];
 const STATES: [&str; 4] = ["normal", "hovered", "pressed", "disabled"];
 const PARTS: [&str; 3] = ["background", "border", "text"];
@@ -59,7 +62,7 @@ impl fmt::Display for ThemeError {
 impl std::error::Error for ThemeError {}
 
 /// The shortest decimal that reads back to the same `f32`.
-fn num(v: f32) -> String {
+pub(super) fn num(v: f32) -> String {
     format!("{v}")
 }
 
@@ -84,7 +87,7 @@ fn edges_text(e: Edges) -> String {
     }
 }
 
-fn parse_num(w: &str) -> Result<f32, String> {
+pub(super) fn parse_num(w: &str) -> Result<f32, String> {
     let ok = !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
     match w.parse::<f32>() {
         Ok(v) if ok && v.is_finite() => Ok(v),
@@ -138,6 +141,9 @@ fn style_mut<'a>(t: &'a mut Theme, name: &str) -> Option<&'a mut WidgetStyle> {
         "tab" => &mut t.tab,
         "scroll" => &mut t.scroll,
         "scrollbar" => &mut t.scrollbar,
+        "dock" => &mut t.dock,
+        "float" => &mut t.float,
+        "dock_preview" => &mut t.dock_preview,
         _ => return None,
     })
 }
@@ -156,6 +162,9 @@ fn style_of<'a>(t: &'a Theme, name: &str) -> &'a WidgetStyle {
         "tab" => &t.tab,
         "scroll" => &t.scroll,
         "scrollbar" => &t.scrollbar,
+        "dock" => &t.dock,
+        "float" => &t.float,
+        "dock_preview" => &t.dock_preview,
         _ => &t.viewport,
     }
 }
@@ -172,6 +181,9 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "text_input_length" => t.text_input_length = one(name, args)?,
         "split_width" => t.split_width = one(name, args)?,
         "scrollbar_width" => t.scrollbar_width = one(name, args)?,
+        "dock_tear" => t.dock_tear = one(name, args)?,
+        "float_border" => t.float_border = one(name, args)?,
+        "dock_target" => t.dock_target = one(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -237,6 +249,9 @@ impl Theme {
         out += &format!("text_input_length = {}\n", num(self.text_input_length));
         out += &format!("split_width = {}\n", num(self.split_width));
         out += &format!("scrollbar_width = {}\n", num(self.scrollbar_width));
+        out += &format!("dock_tear = {}\n", num(self.dock_tear));
+        out += &format!("float_border = {}\n", num(self.float_border));
+        out += &format!("dock_target = {}\n", num(self.dock_target));
         out
     }
 

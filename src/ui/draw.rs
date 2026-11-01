@@ -1,7 +1,7 @@
 //! The draw list: what the UI looks like as renderer-independent commands in physical pixels, and the two renderers
 //! (software and GPU) that draw it the same way.
 
-use super::panels::PartKind;
+use super::panels::{Drag, PartKind};
 use super::{intersect, Content, FontId, ImageId, Ui, WidgetId, WidgetStyle, ROOT};
 use crate::sprite::BlitOptions;
 use crate::surface::{Color, Rect, Surface};
@@ -72,7 +72,11 @@ pub(super) fn build(ui: &mut Ui) {
                 continue;
             }
             Visit::Over(id) => {
-                scrollbars(ui, &mut cmds, id);
+                if matches!(ui.node(id).map(|n| &n.content), Ok(Content::Dock(_))) {
+                    dock_drag(ui, &mut cmds, id);
+                } else {
+                    scrollbars(ui, &mut cmds, id);
+                }
                 continue;
             }
         };
@@ -81,7 +85,8 @@ pub(super) fn build(ui: &mut Ui) {
             continue;
         }
         let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
-        let colors = *style.colors(n.enabled, ui.is_pressed(id), ui.is_hovered(id));
+        // The topmost floating window of a dock is drawn in its pressed colours.
+        let colors = *style.colors(n.enabled, ui.is_pressed(id) || ui.is_top_float(id), ui.is_hovered(id));
         let (rect, font, content) = (n.rect, n.font, n.content.clone());
         let thickness = ((style.border_width * ui.scale).round() as i32).max(1);
         let border = style.border_width > 0.0 && colors.border.a > 0;
@@ -198,6 +203,7 @@ pub(super) fn build(ui: &mut Ui) {
             }
             Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
             Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
+            Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),
             _ => {}
         }
         let focus_rect = ui.focus_rect(id);
@@ -206,7 +212,7 @@ pub(super) fn build(ui: &mut Ui) {
             cmds.push(DrawCmd::RectOutline { rect, thickness, color: ui.theme.focus });
         }
         let n = ui.node(id).expect("the tree holds live widgets");
-        if matches!(n.content, Content::Scroll(_)) {
+        if matches!(n.content, Content::Scroll(_) | Content::Dock(_)) {
             stack.push(Visit::Over(id));
         }
         let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);
@@ -396,6 +402,69 @@ fn tab_headers(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// A floating window's title bar: filled in the border colour, with its first stack's selected panel's title.
+fn float_title(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, colors: &super::StateColors, style: &WidgetStyle) {
+    let n = ui.node(id).expect("drawn widgets are live");
+    let Some(bar) = n.parts.iter().find(|p| p.kind == PartKind::Title).map(|p| p.rect) else { return };
+    let (font, s) = (n.font, ui.scale);
+    if colors.border.a > 0 && bar.w > 0 && bar.h > 0 {
+        cmds.push(DrawCmd::Rect { rect: bar, color: colors.border });
+    }
+    let title = ui.float_title_text(id);
+    if title.is_empty() || colors.text.a == 0 {
+        return;
+    }
+    let px = style.text_px * s;
+    let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&title, px);
+    let x = bar.x + (style.padding.left * s).round() as i32;
+    let y = bar.y + (style.padding.top * s).round() as i32;
+    let overflow =
+        x as i64 + tw as i64 > bar.x as i64 + bar.w as i64 || y as i64 + th as i64 > bar.y as i64 + bar.h as i64;
+    push_text(cmds, overflow.then_some(bar), DrawCmd::Text { x, y, text: title, px, color: colors.text, font });
+}
+
+/// During a dock drag: the preview of where the panel lands (or the floating window it would make), then the drop
+/// targets, each with a mark showing where it puts the panel.
+fn dock_drag(ui: &Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
+    let Some(Drag::Dock { dock, piece, at, grab, start }) = ui.drag else { return };
+    if dock != id || !ui.contains(piece) {
+        return;
+    }
+    let (style, s) = (ui.theme.dock_preview, ui.scale);
+    let p = [at.0, at.1];
+    let drop = ui.drop_target(dock, piece, p);
+    let float_piece = ui.kind(piece) == Some(super::WidgetKind::Float);
+    let ghost = [p[0] - grab.0, p[1] - grab.1, p[0] - grab.0 + start[2], p[1] - grab.1 + start[3]];
+    let preview = match drop {
+        Some((_, r)) => Some(r),
+        None => (!float_piece).then_some(ghost),
+    };
+    if let Some(r) = preview {
+        boxed(cmds, super::layout::prect(s, r), &style.pressed, &style, s);
+    }
+    let squares = ui.compass(dock, piece, p);
+    let hot = squares.iter().rposition(|(_, sq)| super::dock::inside(*sq, p));
+    for (i, (t, sq)) in squares.iter().enumerate() {
+        let c = style.colors(true, false, Some(i) == hot);
+        let r = super::layout::prect(s, *sq);
+        boxed(cmds, r, c, &style, s);
+        let q = r.w / 4;
+        let (w, h) = (r.w - 2 * q, r.h - 2 * q);
+        let mark = match t {
+            super::DockTarget::Split { side, .. } => match side {
+                super::DockSide::Left => Rect { x: r.x + q, y: r.y + q, w: w / 2, h },
+                super::DockSide::Right => Rect { x: r.x + q + w - w / 2, y: r.y + q, w: w / 2, h },
+                super::DockSide::Top => Rect { x: r.x + q, y: r.y + q, w, h: h / 2 },
+                super::DockSide::Bottom => Rect { x: r.x + q, y: r.y + q + h - h / 2, w, h: h / 2 },
+            },
+            _ => Rect { x: r.x + q, y: r.y + q, w, h },
+        };
+        if c.text.a > 0 && mark.w > 0 && mark.h > 0 {
+            cmds.push(DrawCmd::Rect { rect: mark, color: c.text });
         }
     }
 }

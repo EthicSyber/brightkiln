@@ -18,12 +18,13 @@ fn default_round_trips_and_text_is_stable() {
     let text = t.to_text();
     assert_eq!(Theme::from_text(&text), Ok(t));
     assert_eq!(Theme::from_text(&text).unwrap().to_text(), text);
-    // 13 styles x (12 colours + padding + text_px + border_width) + 5 theme-wide + header
-    assert_eq!(text.lines().count(), 13 * 15 + 5 + 1);
+    // 16 styles x (12 colours + padding + text_px + border_width) + 8 theme-wide + header
+    assert_eq!(text.lines().count(), 16 * 15 + 8 + 1);
     assert!(text.starts_with("brightkiln theme 1\npanel.normal.background = 0 0 0 0\n"));
     assert!(text.contains("\nbutton.padding = 12 6\n"));
     assert!(text.ends_with(
-        "focus = 255 196 64\nslider_length = 120\ntext_input_length = 160\nsplit_width = 6\nscrollbar_width = 10\n"
+        "focus = 255 196 64\nslider_length = 120\ntext_input_length = 160\nsplit_width = 6\nscrollbar_width = 10\n\
+         dock_tear = 16\nfloat_border = 4\ndock_target = 32\n"
     ));
     // just the header: the default theme
     assert_eq!(Theme::from_text("  # hi\n\nbrightkiln   theme 1  # ok\n"), Ok(t));
@@ -112,17 +113,17 @@ fn length() -> impl Strategy<Value = f32> {
     prop_oneof![Just(0.0f32), Just(-0.0f32), Just(1e6f32), 0.0f32..=1e6, 0.0f32..=40.0]
 }
 
-/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 157 colours, 56 lengths, 13 text
-/// sizes, 13 border widths and 13 "symmetric padding" flags.
+/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 193 colours, 71 lengths, 16 text
+/// sizes, 16 border widths and 16 "symmetric padding" flags.
 type Flat = (Vec<[u8; 4]>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<bool>);
 
 fn flat() -> impl Strategy<Value = Flat> {
     (
-        prop::collection::vec(any::<[u8; 4]>(), 157),
-        prop::collection::vec(length(), 56),
-        prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 13),
-        prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 13),
-        prop::collection::vec(any::<bool>(), 13),
+        prop::collection::vec(any::<[u8; 4]>(), 193),
+        prop::collection::vec(length(), 71),
+        prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 16),
+        prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 16),
+        prop::collection::vec(any::<bool>(), 16),
     )
 }
 
@@ -158,11 +159,17 @@ fn build(f: &Flat) -> Theme {
         tab: style(10),
         scroll: style(11),
         scrollbar: style(12),
-        focus: c(156),
-        slider_length: ls[52],
-        text_input_length: ls[53],
-        split_width: ls[54],
-        scrollbar_width: ls[55],
+        dock: style(13),
+        float: style(14),
+        dock_preview: style(15),
+        focus: c(192),
+        slider_length: ls[64],
+        text_input_length: ls[65],
+        split_width: ls[66],
+        scrollbar_width: ls[67],
+        dock_tear: ls[68],
+        float_border: ls[69],
+        dock_target: ls[70],
     }
 }
 

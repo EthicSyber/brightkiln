@@ -81,6 +81,10 @@ pub const BK_UI_KIND_VIEWPORT: u32 = 10;
 pub const BK_UI_KIND_SPLIT: u32 = 11;
 pub const BK_UI_KIND_TABS: u32 = 12;
 pub const BK_UI_KIND_SCROLL: u32 = 13;
+/// A dock (named panels in a tree of splits and stacks, plus floating windows).
+pub const BK_UI_KIND_DOCK: u32 = 14;
+/// A dock's floating window.
+pub const BK_UI_KIND_FLOAT: u32 = 15;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -94,6 +98,8 @@ pub const BK_UI_EVENT_BACK: u32 = 3;
 pub const BK_UI_EVENT_SCROLLED: u32 = 4;
 /// The user moved a tab to another place.
 pub const BK_UI_EVENT_REORDERED: u32 = 5;
+/// The user changed a dock's arrangement (the widget is the dock).
+pub const BK_UI_EVENT_DOCKED: u32 = 6;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -435,6 +441,8 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Split => BK_UI_KIND_SPLIT,
         WidgetKind::Tabs => BK_UI_KIND_TABS,
         WidgetKind::Scroll => BK_UI_KIND_SCROLL,
+        WidgetKind::Dock => BK_UI_KIND_DOCK,
+        WidgetKind::Float => BK_UI_KIND_FLOAT,
     }
 }
 
@@ -446,6 +454,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Back => BK_UI_EVENT_BACK,
         UiEventKind::Scrolled => BK_UI_EVENT_SCROLLED,
         UiEventKind::Reordered => BK_UI_EVENT_REORDERED,
+        UiEventKind::Docked => BK_UI_EVENT_DOCKED,
         #[allow(unreachable_patterns)] // UiEventKind is #[non_exhaustive]
         _ => u32::MAX,
     }

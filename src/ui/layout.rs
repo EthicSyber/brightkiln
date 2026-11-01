@@ -123,6 +123,7 @@ fn gaps(gap: f32, n: usize) -> f32 {
 
 fn measure(ui: &mut Ui, id: WidgetId) {
     let tabs = matches!(get(&ui.nodes, id).content, Content::Tabs(_)).then(|| tab_headers(ui, id));
+    let title = matches!(get(&ui.nodes, id).content, Content::Float(_)).then(|| ui.float_title_h(id));
     let n = get(&ui.nodes, id);
     let pad = padding(ui, n);
     let ks = kids(&ui.nodes, id);
@@ -184,6 +185,13 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             let bar_w = headers.iter().map(|h| h.1 + TAB_GAP).sum::<f32>() - TAB_GAP;
             let page = |a: usize| ks.first().map_or(0.0, |&k| want(k, a));
             [if fill[0] { page(0) } else { bar_w.max(0.0).max(page(0)) }, bar_h + page(1)]
+        }
+        // A dock asks for its main tree; floating windows for their tree under the title bar (which sits in the top
+        // padding).
+        Content::Dock(_) => ks.first().map_or([0.0; 2], |&k| [want(k, 0), want(k, 1)]),
+        Content::Float(_) => {
+            let t = title.expect("measured above") - pad.top;
+            ks.first().map_or([0.0, t], |&k| [want(k, 0), t + want(k, 1)])
         }
         Content::Scroll(_) => [
             ks.iter().map(|&k| want(k, 0)).fold(0.0, f32::max),
@@ -312,6 +320,42 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
             }
         }
         Content::Scroll(_) => arrange_scroll(ui, id, &ks, lo, hi, gap, align),
+        Content::Dock(_) => {
+            // The main tree fills the dock; floating windows go where they were put, kept inside it.
+            for (i, &k) in ks.iter().enumerate() {
+                let c = get(&ui.nodes, k);
+                let spans = match &c.content {
+                    Content::Float(f) if i > 0 => [0, 1].map(|a| {
+                        let room = hi[a] - lo[a];
+                        let size = f.rect[a + 2].max(c.fit[a]).min(room).max(0.0);
+                        let start = (lo[a] + f.rect[a]).min(hi[a] - size).max(lo[a]);
+                        (start, start + size)
+                    }),
+                    _ => [0, 1].map(|a| place(c, a, lo[a], hi[a], Align::Stretch, 0.0)),
+                };
+                set_span(&mut ui.nodes, k, 0, spans[0]);
+                set_span(&mut ui.nodes, k, 1, spans[1]);
+            }
+        }
+        Content::Float(_) => {
+            // The title bar across the top (in the top padding), the tree under it, edges to resize by.
+            let th = ui.float_title_h(id);
+            let s = ui.scale;
+            let title_bottom = (r[1] + th).min(hi[1].max(r[1]));
+            let mut parts = vec![Part { kind: PartKind::Title, rect: prect(s, [r[0], r[1], r[2], title_bottom]) }];
+            for (e, edges) in super::dock::float_edges(r, ui.theme.float_border) {
+                parts.push(Part { kind: PartKind::Edge(edges), rect: prect(s, e) });
+            }
+            get_mut(&mut ui.nodes, id).parts = parts;
+            let top = (r[1] + th).max(lo[1]).min(hi[1]);
+            if let Some(&k) = ks.first() {
+                let c = get(&ui.nodes, k);
+                let sx = place(c, 0, lo[0], hi[0], Align::Stretch, 0.0);
+                let sy = place(c, 1, top, hi[1], Align::Stretch, 0.0);
+                set_span(&mut ui.nodes, k, 0, sx);
+                set_span(&mut ui.nodes, k, 1, sy);
+            }
+        }
         Content::AnchorBox => {
             for &k in &ks {
                 let c = get(&ui.nodes, k);

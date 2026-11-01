@@ -221,6 +221,12 @@ impl Ui {
             let held = self.keys_held.iter().position(|&k| k == code);
             return held.map(|i| self.keys_held.swap_remove(i)).is_some();
         }
+        if code == BK_K_ESCAPE && self.cancel_dock_drag() {
+            if !self.keys_held.contains(&code) {
+                self.keys_held.push(code);
+            }
+            return true;
+        }
         self.layout();
         let used = self.key_down(code, mods);
         if used && !self.keys_held.contains(&code) {

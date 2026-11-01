@@ -112,6 +112,10 @@ pub(super) enum PartKind {
     /// A scrollbar's track and thumb, by axis (0: the bar along the bottom, 1: the bar along the right).
     Track(usize),
     Thumb(usize),
+    /// A floating window's title bar.
+    Title,
+    /// A floating window's resize edge or corner (which edges it moves: left 1, top 2, right 4, bottom 8).
+    Edge(u8),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -144,6 +148,26 @@ pub(super) enum Drag {
         button: i32,
         last: (i32, i32),
     },
+    /// Dragging a dock's panel (torn out of its stack) or a floating window (by its title bar): `piece` is the
+    /// panel or floating window, `at` the pointer (logical), `grab` where the pointer is in the floating window
+    /// (moved or to be made), `start` the floating window's rectangle as set when the drag began (for a panel,
+    /// just the size a new floating window would get).
+    Dock {
+        dock: WidgetId,
+        piece: WidgetId,
+        at: (f32, f32),
+        grab: (f32, f32),
+        start: [f32; 4],
+    },
+    /// Resizing a floating window by `edges`: its rectangle as set and as shown (relative to the dock) when the
+    /// drag began, and where the pointer was (logical).
+    FloatSize {
+        float: WidgetId,
+        edges: u8,
+        start: [f32; 4],
+        shown: [f32; 4],
+        from: (f32, f32),
+    },
 }
 
 impl Drag {
@@ -152,6 +176,8 @@ impl Drag {
             Drag::Bar { split, .. } => split,
             Drag::Tab { tabs, .. } => tabs,
             Drag::Thumb { scroll, .. } | Drag::Pan { scroll, .. } => scroll,
+            Drag::Dock { dock, .. } => dock,
+            Drag::FloatSize { float, .. } => float,
         }
     }
 
@@ -472,6 +498,13 @@ impl Ui {
         }
     }
 
+    /// A held header moved to logical `p`: in a dock it may tear off; otherwise it reorders along the bar.
+    fn tab_drag_to(&mut self, tabs: WidgetId, page: WidgetId, p: [f32; 2]) {
+        if !self.tear_tab(tabs, page, p) {
+            self.drag_tab(tabs, page, p[0]);
+        }
+    }
+
     /// The tabs to switch with Ctrl+Tab: the focused tabs, or the nearest tabs around the focused widget.
     pub(super) fn tabs_for_focus(&self) -> Option<WidgetId> {
         let f = self.focus?;
@@ -696,6 +729,9 @@ impl Ui {
                 self.user_select(h, page);
                 self.is_enabled(page).then_some(Drag::Tab { tabs: h, page })
             }
+            (1, Some(WidgetKind::Float), Some(part @ (PartKind::Title | PartKind::Edge(_)))) if self.is_enabled(h) => {
+                self.float_press(h, part, lx, ly)
+            }
             (1, Some(WidgetKind::Scroll), Some(PartKind::Thumb(a))) if self.is_enabled(h) => {
                 let st = self.scroll_state(h).expect("a scroll box");
                 let (t, _) = st.thumb(a, self.theme.scrollbar_width);
@@ -741,7 +777,8 @@ impl Ui {
                     self.move_bar(split, bar, p[a] - grab);
                 }
             }
-            Drag::Tab { tabs, page } => self.drag_tab(tabs, page, p[0]),
+            Drag::Tab { tabs, page } => self.tab_drag_to(tabs, page, p),
+            Drag::Dock { .. } | Drag::FloatSize { .. } => self.dock_drag_to(d, p),
             Drag::Thumb { scroll, axis: a, grab } => {
                 let Ok(st) = self.scroll_state(scroll) else { return };
                 let (t0, t1) = st.track[a];

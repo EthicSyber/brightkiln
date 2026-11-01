@@ -45,6 +45,34 @@
 //! smaller than their content (which is clipped). What the user did comes back as [`UiEventKind::Changed`] (a bar
 //! moved, a page picked), [`UiEventKind::Reordered`] and [`UiEventKind::Scrolled`] events.
 //!
+//! **Docking** for editor layouts: a dock ([`Ui::add_dock`]) holds named panels ([`Ui::add_dock_panel`]) in a tree
+//! of splits and stacks of tabs that it manages, plus floating windows over it. The user drags a panel's tab out of
+//! its strip and drops it on a target (join a stack, split one on a side, or take an edge of the dock), or anywhere
+//! else to float it; floating windows move by their title bar, resize by their edges and come to the top when
+//! pressed. Code moves panels with [`Ui::dock_move`]. The arrangement is saved and restored as text, by panel name
+//! ([`Ui::dock_layout_text`], [`Ui::set_dock_layout_text`], [`Ui::save_dock_layout`], [`Ui::load_dock_layout`]),
+//! and each change the user makes queues [`UiEventKind::Docked`].
+//!
+//! ```
+//! use brightkiln::ui::{DockSide, DockTarget, Size, Ui};
+//! let mut ui = Ui::new(800, 500);
+//! let dock = ui.add_dock(ui.root()).unwrap();
+//! ui.set_size(dock, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+//! let viewport = ui.add_dock_panel(dock, "viewport", "Viewport").unwrap();
+//! let outliner = ui.add_dock_panel(dock, "outliner", "Outliner").unwrap();
+//! ui.add_label(outliner, "Cube").unwrap();
+//! // The outliner along the dock's left edge, a quarter of its width.
+//! ui.dock_move(outliner, DockTarget::Split { node: dock, side: DockSide::Left }).unwrap();
+//! let saved = ui.dock_layout_text(dock).unwrap();
+//! assert_eq!(saved, "brightkiln dock 1\nsplit horizontal\n  1 tabs *outliner\n  3 tabs *viewport\n");
+//!
+//! // Later: put it back the way it was saved.
+//! ui.dock_move(outliner, DockTarget::Float { rect: (100.0, 100.0, 200.0, 150.0) }).unwrap();
+//! ui.set_dock_layout_text(dock, &saved).unwrap();
+//! ui.layout();
+//! assert!(ui.rect(outliner).unwrap().x < ui.rect(viewport).unwrap().x);
+//! ```
+//!
 //! ```
 //! use brightkiln::ui::{Orientation, Size, Ui};
 //! let mut ui = Ui::new(640, 360);
@@ -131,6 +159,7 @@
 //! assert!(!ui.clicked(play));
 //! ```
 
+mod dock;
 mod draw;
 mod focus;
 mod imm;
@@ -142,6 +171,7 @@ mod theme;
 mod theme_text;
 mod widgets;
 
+pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
 pub use panels::Orientation;
@@ -304,6 +334,10 @@ pub enum WidgetKind {
     Tabs,
     /// Children in a column that may be larger than the box, which scrolls ([`Ui::add_scroll`]).
     Scroll,
+    /// Named panels in a tree of splits and stacks of tabs it manages, plus floating windows ([`Ui::add_dock`]).
+    Dock,
+    /// A dock's floating window: a title bar over its own tree of splits and stacks ([`Ui::add_dock`]).
+    Float,
 }
 
 impl WidgetKind {
@@ -318,6 +352,8 @@ impl WidgetKind {
                 | WidgetKind::Split
                 | WidgetKind::Tabs
                 | WidgetKind::Scroll
+                | WidgetKind::Dock
+                | WidgetKind::Float
         )
     }
 }
@@ -346,6 +382,9 @@ pub enum UiEventKind {
     Scrolled,
     /// The user moved a tab to another place (read the order from [`Ui::children`]).
     Reordered,
+    /// The user changed a dock's arrangement: moved a panel, or moved, resized or raised a floating window (read it
+    /// with [`Ui::dock_layout_text`]). The widget is the dock.
+    Docked,
 }
 
 /// Why a [`Ui`] call failed.
@@ -367,6 +406,8 @@ pub enum UiError {
     TooManyWidgets,
     /// An immediate-style call out of place (named in the message), such as one outside `imm_begin` / `imm_end`.
     Immediate(&'static str),
+    /// A change a dock does not allow (named in the message), such as adding children to its splits or stacks.
+    Dock(&'static str),
 }
 
 impl std::fmt::Display for UiError {
@@ -383,7 +424,7 @@ impl std::fmt::Display for UiError {
             UiError::NoSuchFont => write!(f, "no such font"),
             UiError::NoSuchImage => write!(f, "no such image"),
             UiError::TooManyWidgets => write!(f, "no widget ids left"),
-            UiError::Immediate(what) => write!(f, "{what}"),
+            UiError::Immediate(what) | UiError::Dock(what) => write!(f, "{what}"),
         }
     }
 }
@@ -407,6 +448,8 @@ enum Content {
     Split(panels::SplitState),
     Tabs(panels::TabsState),
     Scroll(panels::ScrollState),
+    Dock(dock::DockState),
+    Float(dock::FloatState),
 }
 
 impl Content {
@@ -426,6 +469,8 @@ impl Content {
             Content::Split(_) => WidgetKind::Split,
             Content::Tabs(_) => WidgetKind::Tabs,
             Content::Scroll(_) => WidgetKind::Scroll,
+            Content::Dock(_) => WidgetKind::Dock,
+            Content::Float(_) => WidgetKind::Float,
         }
     }
 }
@@ -685,17 +730,29 @@ impl Ui {
         if !self.node(parent)?.content.kind().is_container() {
             return Err(UiError::NotAContainer);
         }
+        if self.arranged_by_dock(parent) {
+            return Err(UiError::Dock(
+                "a dock arranges its splits, stacks and floating windows: add panels with add_dock_panel",
+            ));
+        }
+        let id = self.new_node(parent, content)?;
+        let p = self.node_mut(parent)?;
+        p.children.push(id);
+        if let Content::Tabs(t) = &mut p.content {
+            t.selected.get_or_insert(id);
+        }
+        self.layout_dirty = true;
+        Ok(id)
+    }
+
+    /// A new widget whose parent is `parent` (not yet among its children).
+    fn new_node(&mut self, parent: WidgetId, content: Content) -> Result<WidgetId, UiError> {
         if self.next_id == u32::MAX {
             return Err(UiError::TooManyWidgets);
         }
         let id = WidgetId(self.next_id);
         self.next_id += 1;
         self.nodes.push(Some(Node::new(Some(parent), content)));
-        let p = self.node_mut(parent)?;
-        p.children.push(id);
-        if let Content::Tabs(t) = &mut p.content {
-            t.selected.get_or_insert(id);
-        }
         self.layout_dirty = true;
         Ok(id)
     }
@@ -756,8 +813,19 @@ impl Ui {
         self.add(parent, Content::Image(image, crate::sprite::WHITE))
     }
 
-    /// Remove `id` and everything under it. Their ids are never used again. The root cannot be removed.
+    /// Remove `id` and everything under it. Their ids are never used again. The root cannot be removed. Inside a
+    /// dock (a panel, or a stack, split or floating window with its panels) the dock's tree is then normalized.
     pub fn remove(&mut self, id: WidgetId) -> Result<(), UiError> {
+        let parent = self.node(id)?.parent.ok_or(UiError::Root)?;
+        let dock = self.up_from(parent).find(|&w| self.kind(w) == Some(WidgetKind::Dock));
+        self.remove_raw(id)?;
+        if let Some(d) = dock {
+            self.dock_normalize(d);
+        }
+        Ok(())
+    }
+
+    fn remove_raw(&mut self, id: WidgetId) -> Result<(), UiError> {
         let parent = self.node(id)?.parent.ok_or(UiError::Root)?;
         self.node_mut(parent)?.children.retain(|&c| c != id);
         let mut stack = vec![id];
@@ -1079,7 +1147,8 @@ impl Ui {
                 | Content::Slider(_)
                 | Content::TextInput(_)
                 | Content::Viewport(_)
-                | Content::Scroll(_) => true,
+                | Content::Scroll(_)
+                | Content::Float(_) => true,
                 Content::Split(_) | Content::Tabs(_) if self.part_at(id, x, y).is_some() => true,
                 Content::Split(_) => false,
                 _ => id != ROOT && n.style.unwrap_or(*self.theme.for_kind(n.content.kind())).normal.background.a > 0,
@@ -1150,6 +1219,8 @@ impl Ui {
             if self.capture == Some(d.widget()) {
                 self.capture = None;
             }
+            self.finish_dock_drag(d, x, y);
+            self.layout();
             self.update_hover(x, y);
             self.draw_dirty = true;
             return true;
@@ -1158,6 +1229,7 @@ impl Ui {
             return true;
         }
         if button == 1 && down && self.capture.is_none() {
+            self.raise_around(hit);
             let target = hit.filter(|&h| self.focusable(h));
             if target != self.focus {
                 self.focus = target;
