@@ -34,6 +34,36 @@
 //! [`Ui::handle_actions`] reads the app's own [`UiNav`] actions. The focused widget is outlined in the theme's focus
 //! colour.
 //!
+//! **Panels** for tools and editors: a split ([`Ui::add_split`]) lays its children out as panes side by side or one
+//! under another, with bars between them that the user drags (or moves with the arrow keys) to share the space
+//! differently, by weight ([`Ui::set_pane_weight`]) and never below a pane's minimum size. Tabs ([`Ui::add_tabs`])
+//! show one of their children (pages) under a bar of headers ([`Ui::set_tab_title`]); a click picks a page, dragging a
+//! header reorders them, and Ctrl+Tab switches pages from inside. A scroll box ([`Ui::add_scroll`]) shows part of a
+//! column of children that may be larger than it: the mouse wheel ([`Ui::pointer_wheel`]), dragging the content,
+//! scrollbars and Page Up / Page Down scroll it, and moving the focus with keys or the gamepad scrolls the focused
+//! widget into view. Along a `Fill` axis these three ask only for their children's minimum sizes, so they can be
+//! smaller than their content (which is clipped). What the user did comes back as [`UiEventKind::Changed`] (a bar
+//! moved, a page picked), [`UiEventKind::Reordered`] and [`UiEventKind::Scrolled`] events.
+//!
+//! ```
+//! use brightkiln::ui::{Orientation, Size, Ui};
+//! let mut ui = Ui::new(640, 360);
+//! let split = ui.add_split(ui.root(), Orientation::Horizontal).unwrap();
+//! ui.set_size(split, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+//! let outliner = ui.add_scroll(split).unwrap(); // pane 1: a long list
+//! for i in 0..50 {
+//!     ui.add_button(outliner, &format!("Object {i}")).unwrap();
+//! }
+//! let tabs = ui.add_tabs(split).unwrap(); // pane 2: pages under tab headers
+//! ui.set_pane_weight(tabs, 3.0).unwrap();
+//! for title in ["Scene", "Settings"] {
+//!     let page = ui.add_column(tabs).unwrap();
+//!     ui.set_tab_title(page, title).unwrap();
+//! }
+//! ui.layout();
+//! assert_eq!(ui.rect(outliner).unwrap().w, 159); // (640 - 6) / 4 = 158.5, edges rounded
+//! ```
+//!
 //! **Immediate style**: for panels rebuilt from game state each frame (debug overlays, quick tools), the
 //! `imm_*` calls describe the panel as code instead: between [`Ui::imm_begin`] and [`Ui::imm_end`], `if
 //! ui.imm_button("Play")? { .. }`, `ui.imm_checkbox("Sound", &mut sound)?`, `ui.imm_slider(0.0, 1.0, &mut volume)?`,
@@ -60,9 +90,10 @@
 //!
 //! The first line that is not blank or a comment is `brightkiln theme 1`; `#` starts a comment that runs to the end
 //! of the line. Each setting may come at most once, in any order. Styles are `panel`, `label`, `button`, `image`,
-//! `checkbox`, `slider`, `text_input` and `viewport`, each with `STYLE.STATE.PART` colours (states `normal`,
-//! `hovered`, `pressed`, `disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and
-//! `STYLE.border_width`; theme-wide are `focus`, `slider_length` and `text_input_length`. A colour is 3 or 4 whole
+//! `checkbox`, `slider`, `text_input`, `viewport`, `split`, `tabs`, `tab`, `scroll` and `scrollbar`, each with
+//! `STYLE.STATE.PART` colours (states `normal`, `hovered`, `pressed`, `disabled`; parts `background`, `border`,
+//! `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`; theme-wide are `focus`, `slider_length`,
+//! `text_input_length`, `split_width` and `scrollbar_width`. A colour is 3 or 4 whole
 //! numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be within the
 //! limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
 //! [`ThemeError::Parse`] with its line number (from 1). [`Theme::to_text`] writes every setting in a fixed order with
@@ -104,6 +135,7 @@ mod draw;
 mod focus;
 mod imm;
 mod layout;
+mod panels;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -112,6 +144,7 @@ mod widgets;
 
 pub use draw::DrawCmd;
 pub use focus::UiNav;
+pub use panels::Orientation;
 pub use theme::{StateColors, Theme, WidgetStyle};
 pub use theme_text::ThemeError;
 
@@ -265,12 +298,27 @@ pub enum WidgetKind {
     TextInput,
     /// A render target (an image redrawn by the app) shown inside the UI; input passes through it to the game.
     Viewport,
+    /// Panes with draggable bars between them ([`Ui::add_split`]).
+    Split,
+    /// Pages with a bar of headers that picks the one shown ([`Ui::add_tabs`]).
+    Tabs,
+    /// Children in a column that may be larger than the box, which scrolls ([`Ui::add_scroll`]).
+    Scroll,
 }
 
 impl WidgetKind {
     /// Whether widgets of this kind hold children.
     pub fn is_container(self) -> bool {
-        matches!(self, WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox)
+        matches!(
+            self,
+            WidgetKind::Row
+                | WidgetKind::Column
+                | WidgetKind::Grid
+                | WidgetKind::AnchorBox
+                | WidgetKind::Split
+                | WidgetKind::Tabs
+                | WidgetKind::Scroll
+        )
     }
 }
 
@@ -287,12 +335,17 @@ pub struct UiEvent {
 pub enum UiEventKind {
     /// A button was pressed and released inside it, or pressed through the keyboard or the accept action.
     Clicked,
-    /// The user changed a checkbox, a slider's value or a text input's text (read the new value from the widget).
+    /// The user changed a checkbox, a slider's value or a text input's text, moved a split's bar or picked a tab
+    /// (read the new value from the widget).
     Changed,
     /// Enter (or the accept action) in a text input.
     Submitted,
     /// Escape or the back action; the widget is the focused one, or the root when nothing has focus.
     Back,
+    /// The user scrolled a scroll box (read [`Ui::scroll_offset`]).
+    Scrolled,
+    /// The user moved a tab to another place (read the order from [`Ui::children`]).
+    Reordered,
 }
 
 /// Why a [`Ui`] call failed.
@@ -300,7 +353,7 @@ pub enum UiEventKind {
 pub enum UiError {
     /// The id is not a live widget (removed, or never made).
     NoSuchWidget,
-    /// Children can only be added to rows, columns, grids and anchor boxes.
+    /// Children can only be added to rows, columns, grids, anchor boxes, splits, tabs and scroll boxes.
     NotAContainer,
     /// The call does not apply to this kind of widget (such as setting the text of a row).
     WrongKind,
@@ -320,7 +373,10 @@ impl std::fmt::Display for UiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UiError::NoSuchWidget => write!(f, "no such widget (it was removed, or never made)"),
-            UiError::NotAContainer => write!(f, "only rows, columns, grids and anchor boxes hold children"),
+            UiError::NotAContainer => write!(
+                f,
+                "only containers (rows, columns, grids, anchor boxes, splits, tabs, scroll boxes) hold children"
+            ),
             UiError::WrongKind => write!(f, "that does not apply to this kind of widget"),
             UiError::Root => write!(f, "the root widget always fills the viewport"),
             UiError::InvalidValue(what) => write!(f, "invalid value: {what}"),
@@ -348,6 +404,9 @@ enum Content {
     Slider(widgets::SliderState),
     TextInput(widgets::TextState),
     Viewport(ImageId),
+    Split(panels::SplitState),
+    Tabs(panels::TabsState),
+    Scroll(panels::ScrollState),
 }
 
 impl Content {
@@ -364,6 +423,9 @@ impl Content {
             Content::Slider(_) => WidgetKind::Slider,
             Content::TextInput(_) => WidgetKind::TextInput,
             Content::Viewport(_) => WidgetKind::Viewport,
+            Content::Split(_) => WidgetKind::Split,
+            Content::Tabs(_) => WidgetKind::Tabs,
+            Content::Scroll(_) => WidgetKind::Scroll,
         }
     }
 }
@@ -408,12 +470,16 @@ struct Node {
     font: FontId,
     visible: bool,
     enabled: bool,
+    weight: f32,   // share of its split, as a pane
+    title: String, // tab title, as a page
     // Layout results.
     shown: bool,
     fit: [f32; 2],
-    lrect: [f32; 4], // logical x0, y0, x1, y1
-    rect: Rect,      // physical
-    clip: Rect,      // physical: what the ancestors let it show in
+    lrect: [f32; 4],  // logical x0, y0, x1, y1
+    rect: Rect,       // physical
+    clip: Rect,       // physical: what the ancestors let it show in
+    child_clip: Rect, // physical: what it lets its children show in
+    parts: Vec<panels::Part>,
 }
 
 impl Node {
@@ -427,11 +493,15 @@ impl Node {
             font: FontId(1),
             visible: true,
             enabled: true,
+            weight: 1.0,
+            title: String::new(),
             shown: false,
             fit: [0.0; 2],
             lrect: [0.0; 4],
             rect: Rect { x: 0, y: 0, w: 0, h: 0 },
             clip: Rect { x: 0, y: 0, w: 0, h: 0 },
+            child_clip: Rect { x: 0, y: 0, w: 0, h: 0 },
+            parts: Vec::new(),
         }
     }
 }
@@ -463,7 +533,7 @@ pub(crate) fn intersect(a: Rect, b: Rect) -> Rect {
     Rect { x: x0, y: y0, w: (x1 - x0 as i64).max(0) as i32, h: (y1 - y0 as i64).max(0) as i32 }
 }
 
-fn contains(r: Rect, x: i32, y: i32) -> bool {
+pub(crate) fn contains(r: Rect, x: i32, y: i32) -> bool {
     let (x, y) = (x as i64, y as i64);
     x >= r.x as i64 && y >= r.y as i64 && x < r.x as i64 + r.w as i64 && y < r.y as i64 + r.h as i64
 }
@@ -505,6 +575,9 @@ pub struct Ui {
     key_nav: bool,
     submits: Vec<WidgetId>,
     imm: imm::ImmState,
+    drag: Option<panels::Drag>,
+    hover_part: Option<(WidgetId, panels::PartKind)>,
+    reveal: bool, // scroll the focused widget into view at the next layout
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -537,6 +610,9 @@ impl Ui {
             key_nav: true,
             submits: Vec::new(),
             imm: imm::ImmState::default(),
+            drag: None,
+            hover_part: None,
+            reveal: false,
         }
     }
 
@@ -615,7 +691,11 @@ impl Ui {
         let id = WidgetId(self.next_id);
         self.next_id += 1;
         self.nodes.push(Some(Node::new(Some(parent), content)));
-        self.node_mut(parent)?.children.push(id);
+        let p = self.node_mut(parent)?;
+        p.children.push(id);
+        if let Content::Tabs(t) = &mut p.content {
+            t.selected.get_or_insert(id);
+        }
         self.layout_dirty = true;
         Ok(id)
     }
@@ -689,6 +769,12 @@ impl Ui {
                 if *slot == Some(w) {
                     *slot = None;
                 }
+            }
+            if self.drag.is_some_and(|d| d.widget() == w) {
+                self.drag = None;
+            }
+            if self.hover_part.is_some_and(|(h, _)| h == w) {
+                self.hover_part = None;
             }
         }
         self.layout_dirty = true;
@@ -844,6 +930,7 @@ impl Ui {
             n.enabled = enabled;
             if !enabled && self.capture == Some(id) {
                 self.capture = None;
+                self.drag = None;
             }
             if !enabled && self.focus == Some(id) {
                 self.focus = None;
@@ -867,7 +954,9 @@ impl Ui {
     /// Whether this button or checkbox is held down by the pointer with the pointer inside it, or this slider is being
     /// dragged.
     pub fn is_pressed(&self, id: WidgetId) -> bool {
-        self.capture == Some(id) && (self.hovered == Some(id) || self.kind(id) == Some(WidgetKind::Slider))
+        self.capture == Some(id)
+            && self.interactive(id)
+            && (self.hovered == Some(id) || self.kind(id) == Some(WidgetKind::Slider))
     }
 
     /// Replace the theme's style for this one widget (`None` goes back to the theme).
@@ -960,6 +1049,10 @@ impl Ui {
             if self.focus.is_some_and(|f| !self.focusable(f)) {
                 self.focus = None;
             }
+            // Scroll a focused widget that keys moved to into view.
+            if std::mem::take(&mut self.reveal) && self.focus.is_some_and(|f| self.reveal_widget(f)) {
+                layout::run(self);
+            }
             // Widgets may have moved under a still pointer.
             if let Some((x, y)) = self.pointer {
                 self.update_hover(x, y);
@@ -985,7 +1078,10 @@ impl Ui {
                 | Content::Checkbox(..)
                 | Content::Slider(_)
                 | Content::TextInput(_)
-                | Content::Viewport(_) => true,
+                | Content::Viewport(_)
+                | Content::Scroll(_) => true,
+                Content::Split(_) | Content::Tabs(_) if self.part_at(id, x, y).is_some() => true,
+                Content::Split(_) => false,
                 _ => id != ROOT && n.style.unwrap_or(*self.theme.for_kind(n.content.kind())).normal.background.a > 0,
             };
             blocks && contains(intersect(n.rect, n.clip), x, y)
@@ -1008,11 +1104,19 @@ impl Ui {
     fn update_hover(&mut self, x: i32, y: i32) -> Option<WidgetId> {
         let hit = self.hit(x, y);
         let hovered = match self.capture {
-            Some(c) => (hit == Some(c)).then_some(c),
+            Some(c) => (hit == Some(c) && self.interactive(c)).then_some(c),
             None => hit.filter(|&h| self.interactive(h)),
         };
         if hovered != self.hovered {
             self.hovered = hovered;
+            self.draw_dirty = true;
+        }
+        let part = match self.capture {
+            Some(_) => None,
+            None => hit.and_then(|h| self.part_at(h, x, y).map(|p| (h, p))),
+        };
+        if part != self.hover_part {
+            self.hover_part = part;
             self.draw_dirty = true;
         }
         hit
@@ -1027,6 +1131,9 @@ impl Ui {
         if let Some(c) = self.capture.filter(|&c| self.kind(c) == Some(WidgetKind::Slider)) {
             self.slider_to_pointer(c, x);
         }
+        if self.drag.is_some() {
+            self.drag_to(x, y);
+        }
         self.consumes(hit) || self.capture.is_some()
     }
 
@@ -1038,6 +1145,18 @@ impl Ui {
         self.layout();
         self.pointer = Some((x, y));
         let hit = self.update_hover(x, y);
+        if let Some(d) = self.drag.filter(|d| !down && d.button() == button) {
+            self.drag = None;
+            if self.capture == Some(d.widget()) {
+                self.capture = None;
+            }
+            self.update_hover(x, y);
+            self.draw_dirty = true;
+            return true;
+        }
+        if button == 2 && down && self.capture.is_none() && self.press_panel(2, hit, x, y) {
+            return true;
+        }
         if button == 1 && down && self.capture.is_none() {
             let target = hit.filter(|&h| self.focusable(h));
             if target != self.focus {
@@ -1055,6 +1174,9 @@ impl Ui {
                 }
                 self.update_hover(x, y);
                 self.draw_dirty = true;
+            } else if self.press_panel(1, hit, x, y) {
+                self.update_hover(x, y);
+                return true;
             }
         } else if button == 1 && !down {
             if let Some(c) = self.capture.take() {
@@ -1074,7 +1196,8 @@ impl Ui {
     pub fn pointer_left(&mut self) {
         self.pointer = None;
         let (hovered, capture) = (self.hovered.take(), self.capture.take());
-        if hovered.is_some() || capture.is_some() {
+        self.drag = None;
+        if hovered.is_some() || capture.is_some() || self.hover_part.take().is_some() {
             self.draw_dirty = true;
         }
     }
@@ -1100,9 +1223,8 @@ impl Ui {
             BK_EV_MOUSEDOWN => self.pointer_button(e.a, true, e.b, e.c),
             BK_EV_MOUSEUP => self.pointer_button(e.a, false, e.b, e.c),
             crate::BK_EV_MOUSEWHEEL => {
-                self.layout();
-                let hit = self.hit(e.a, e.b);
-                self.consumes(hit)
+                let (dx, dy) = if mods.contains(Mods::SHIFT) && e.fx == 0.0 { (-e.fy, 0.0) } else { (e.fx, e.fy) };
+                self.pointer_wheel(dx, dy, e.a, e.b)
             }
             crate::BK_EV_KEYDOWN => self.key(e.a, true, mods),
             crate::BK_EV_KEYUP => self.key(e.a, false, mods),

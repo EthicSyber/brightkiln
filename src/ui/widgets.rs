@@ -367,7 +367,7 @@ impl Ui {
         self.draw_dirty = true;
     }
 
-    /// Click a button, toggle a checkbox or submit a text input.
+    /// Click a button, toggle a checkbox, submit a text input or make a split's next bar the active one.
     pub(super) fn activate(&mut self, id: WidgetId) {
         let kind = match self.kind(id) {
             Some(WidgetKind::Button) => {
@@ -384,6 +384,10 @@ impl Ui {
             Some(WidgetKind::TextInput) => {
                 self.submits.push(id);
                 UiEventKind::Submitted
+            }
+            Some(WidgetKind::Split) => {
+                self.next_bar(id);
+                return;
             }
             _ => return,
         };

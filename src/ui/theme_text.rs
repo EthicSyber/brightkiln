@@ -7,7 +7,21 @@ use std::fmt;
 use std::path::Path;
 
 const HEADER: &str = "brightkiln theme 1";
-const STYLES: [&str; 8] = ["panel", "label", "button", "image", "checkbox", "slider", "text_input", "viewport"];
+const STYLES: [&str; 13] = [
+    "panel",
+    "label",
+    "button",
+    "image",
+    "checkbox",
+    "slider",
+    "text_input",
+    "viewport",
+    "split",
+    "tabs",
+    "tab",
+    "scroll",
+    "scrollbar",
+];
 const STATES: [&str; 4] = ["normal", "hovered", "pressed", "disabled"];
 const PARTS: [&str; 3] = ["background", "border", "text"];
 
@@ -119,6 +133,11 @@ fn style_mut<'a>(t: &'a mut Theme, name: &str) -> Option<&'a mut WidgetStyle> {
         "slider" => &mut t.slider,
         "text_input" => &mut t.text_input,
         "viewport" => &mut t.viewport,
+        "split" => &mut t.split,
+        "tabs" => &mut t.tabs,
+        "tab" => &mut t.tab,
+        "scroll" => &mut t.scroll,
+        "scrollbar" => &mut t.scrollbar,
         _ => return None,
     })
 }
@@ -132,6 +151,11 @@ fn style_of<'a>(t: &'a Theme, name: &str) -> &'a WidgetStyle {
         "checkbox" => &t.checkbox,
         "slider" => &t.slider,
         "text_input" => &t.text_input,
+        "split" => &t.split,
+        "tabs" => &t.tabs,
+        "tab" => &t.tab,
+        "scroll" => &t.scroll,
+        "scrollbar" => &t.scrollbar,
         _ => &t.viewport,
     }
 }
@@ -146,6 +170,8 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "focus" => t.focus = color_of(name, args)?,
         "slider_length" => t.slider_length = one(name, args)?,
         "text_input_length" => t.text_input_length = one(name, args)?,
+        "split_width" => t.split_width = one(name, args)?,
+        "scrollbar_width" => t.scrollbar_width = one(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -209,6 +235,8 @@ impl Theme {
         out += &format!("focus = {}\n", color_text(self.focus));
         out += &format!("slider_length = {}\n", num(self.slider_length));
         out += &format!("text_input_length = {}\n", num(self.text_input_length));
+        out += &format!("split_width = {}\n", num(self.split_width));
+        out += &format!("scrollbar_width = {}\n", num(self.scrollbar_width));
         out
     }
 

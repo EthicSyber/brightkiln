@@ -1,4 +1,25 @@
 # Changelog
+## 0.29.0
+
+- **UI advanced**, piece 1: panels, from Rust. Splits (`Ui::add_split`, `Orientation`): panes side by side or one
+  under another with bars between them, shared by weight (`set_pane_weight` / `pane_weight`) and kept within each
+  pane's minimum and maximum size; bars drag with the pointer, and a focused split moves its active bar with the arrow
+  keys along its axis (8 logical pixels), Home and End, with Enter or Space picking the next bar. Tabs (`add_tabs`,
+  `set_tab_title` / `tab_title`, `select_tab`, `selected_tab`, `tab_rect`): one page shown under a bar of headers; a
+  click picks a page, dragging a header reorders the pages, focused tabs take Left / Right (Shift moves the page),
+  and Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Down and Ctrl+Page Up switch pages from inside (the tabs take the focus).
+  Scroll boxes (`add_scroll`, `set_scroll_axes` / `scroll_axes`, `set_scroll_offset` / `scroll_offset`,
+  `scroll_content_size`, `scroll_into_view`): children in a column that may be larger than the box, scrolled by the
+  mouse wheel (`Ui::pointer_wheel`, also from `handle_event`, Shift for sideways, passing to an outer box at the end),
+  by dragging an empty part of the content or anywhere with the middle button, by the scrollbars that show when
+  needed (drag the thumb, press the track for a page) and by Page Up / Page Down; moving the focus with keys, the
+  gamepad or `focus` scrolls the focused widget into view, and children scrolled out of view take no pointer input.
+  Along a `Fill` axis the three ask only for their children's minimum sizes. New event kinds `Scrolled` and
+  `Reordered` (`Changed` also covers bars and tab picks); new widget kinds `Split`, `Tabs` and `Scroll`. Themes gain
+  the `split`, `tabs`, `tab`, `scroll` and `scrollbar` styles and `split_width` / `scrollbar_width`, in theme text
+  too (older theme files still load). C gets only the new kind and event constants (`BK_UI_KIND_SPLIT`, `_TABS`,
+  `_SCROLL`, `BK_UI_EVENT_SCROLLED`, `_REORDERED`) for now; the rest comes to C and Python in piece 4.
+
 ## 0.28.0
 
 - **UI core**, piece 1a: an in-house font maker and brightkiln's own font, from Rust. `fontgen` writes TrueType files

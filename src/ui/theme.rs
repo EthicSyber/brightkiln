@@ -69,7 +69,11 @@ impl WidgetStyle {
 /// Most widgets fill their rectangle with the background colour and outline it with the border. A checkbox draws them
 /// on its box (its check mark and label in the text colour); a slider draws its track in the background colour and its
 /// filled part and thumb in the text colour, the thumb outlined in the border colour; a text input draws its caret
-/// in the text colour.
+/// in the text colour. A split draws only its bars, each in the `split` style's background and border (hovered and
+/// pressed while the pointer is over or drags it). Tab headers fill and outline themselves in the `tab` style, the
+/// selected one in its `pressed` colours, with a line of that background under the header bar. A scrollbar draws its
+/// track in the `scrollbar` background and its thumb in the `scrollbar` text colour (hovered and pressed colours
+/// while the pointer is over or drags it), inset by the style's padding.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// Rows, columns, grids and anchor boxes.
@@ -81,12 +85,26 @@ pub struct Theme {
     pub slider: WidgetStyle,
     pub text_input: WidgetStyle,
     pub viewport: WidgetStyle,
+    /// A split's bars (the split itself draws no background).
+    pub split: WidgetStyle,
+    /// Tabs (the widget around the header bar and the page).
+    pub tabs: WidgetStyle,
+    /// Tab headers; padding is around each title.
+    pub tab: WidgetStyle,
+    /// Scroll boxes.
+    pub scroll: WidgetStyle,
+    /// Scrollbars: the track and the thumb.
+    pub scrollbar: WidgetStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: Color,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
     pub slider_length: f32,
     /// A text input's `Fit` width in logical pixels, padding not included (0 to 1e6).
     pub text_input_length: f32,
+    /// How thick a split's bars are, in logical pixels (0 to 1e6).
+    pub split_width: f32,
+    /// How thick scrollbars are, in logical pixels (0 to 1e6).
+    pub scrollbar_width: f32,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -158,6 +176,41 @@ impl Default for Theme {
             padding: Edges::xy(6.0, 4.0),
             ..button
         };
+        let split = WidgetStyle {
+            normal: StateColors { background: rgba(40, 44, 62, 255), border: CLEAR, text },
+            hovered: StateColors { background: rgba(80, 92, 132, 255), border: CLEAR, text },
+            pressed: StateColors { background: accent, border: CLEAR, text },
+            disabled: StateColors { background: rgba(36, 38, 48, 255), border: CLEAR, text },
+            padding: Edges::ZERO,
+            text_px: 16.0,
+            border_width: 0.0,
+        };
+        let tab = WidgetStyle {
+            normal: StateColors {
+                background: rgba(36, 40, 58, 255),
+                border: rgba(64, 70, 100, 255),
+                text: rgba(170, 176, 196, 255),
+            },
+            hovered: StateColors { background: rgba(52, 58, 82, 255), border: rgba(96, 106, 146, 255), text },
+            pressed: StateColors { background: rgba(70, 80, 116, 255), border: rgba(140, 152, 204, 255), text },
+            disabled: StateColors {
+                background: rgba(32, 34, 44, 255),
+                border: rgba(52, 56, 70, 255),
+                text: rgba(100, 104, 120, 255),
+            },
+            padding: Edges::xy(12.0, 5.0),
+            text_px: 16.0,
+            border_width: 1.0,
+        };
+        let scrollbar = WidgetStyle {
+            normal: StateColors { background: rgba(30, 34, 50, 255), border: CLEAR, text: rgba(84, 94, 130, 255) },
+            hovered: StateColors { background: rgba(30, 34, 50, 255), border: CLEAR, text: rgba(120, 132, 178, 255) },
+            pressed: StateColors { background: rgba(30, 34, 50, 255), border: CLEAR, text: accent },
+            disabled: StateColors { background: rgba(30, 32, 40, 255), border: CLEAR, text: rgba(56, 60, 74, 255) },
+            padding: Edges::all(2.0),
+            text_px: 16.0,
+            border_width: 0.0,
+        };
         Self {
             panel: plain(text, Edges::ZERO),
             label: plain(text, Edges::xy(2.0, 2.0)),
@@ -167,9 +220,16 @@ impl Default for Theme {
             slider,
             text_input,
             viewport: plain(text, Edges::ZERO),
+            split,
+            tabs: plain(text, Edges::ZERO),
+            tab,
+            scroll: plain(text, Edges::ZERO),
+            scrollbar,
             focus: rgba(255, 196, 64, 255),
             slider_length: 120.0,
             text_input_length: 160.0,
+            split_width: 6.0,
+            scrollbar_width: 10.0,
         }
     }
 }
@@ -185,15 +245,21 @@ impl Theme {
             WidgetKind::Slider => &self.slider,
             WidgetKind::TextInput => &self.text_input,
             WidgetKind::Viewport => &self.viewport,
+            WidgetKind::Split => &self.split,
+            WidgetKind::Tabs => &self.tabs,
+            WidgetKind::Scroll => &self.scroll,
             WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox => &self.panel,
         }
     }
 
     pub(crate) fn check(&self) -> Result<(), UiError> {
         let styles = [&self.panel, &self.label, &self.button, &self.image];
-        for s in styles.into_iter().chain([&self.checkbox, &self.slider, &self.text_input, &self.viewport]) {
+        let more = [&self.checkbox, &self.slider, &self.text_input, &self.viewport];
+        let panels = [&self.split, &self.tabs, &self.tab, &self.scroll, &self.scrollbar];
+        for s in styles.into_iter().chain(more).chain(panels) {
             s.check()?;
         }
-        check(len_ok(self.slider_length) && len_ok(self.text_input_length), "control lengths from 0 to 1e6")
+        let lengths = [self.slider_length, self.text_input_length, self.split_width, self.scrollbar_width];
+        check(lengths.iter().all(|&v| len_ok(v)), "control lengths and widths from 0 to 1e6")
     }
 }

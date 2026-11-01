@@ -1132,13 +1132,19 @@
 
 #define BK_UI_KIND_VIEWPORT 10
 
+#define BK_UI_KIND_SPLIT 11
+
+#define BK_UI_KIND_TABS 12
+
+#define BK_UI_KIND_SCROLL 13
+
 /**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
 
 /**
- * The user changed a checkbox, a slider's value or a text input's text.
+ * The user changed a checkbox, a slider's value or a text input's text, moved a split's bar or picked a tab.
  */
 #define BK_UI_EVENT_CHANGED 1
 
@@ -1151,6 +1157,16 @@
  * Escape or the back action; the widget is the focused one, or the root when nothing has focus.
  */
 #define BK_UI_EVENT_BACK 3
+
+/**
+ * The user scrolled a scroll box.
+ */
+#define BK_UI_EVENT_SCROLLED 4
+
+/**
+ * The user moved a tab to another place.
+ */
+#define BK_UI_EVENT_REORDERED 5
 
 /**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.

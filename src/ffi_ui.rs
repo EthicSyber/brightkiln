@@ -78,15 +78,22 @@ pub const BK_UI_KIND_CHECKBOX: u32 = 7;
 pub const BK_UI_KIND_SLIDER: u32 = 8;
 pub const BK_UI_KIND_TEXT_INPUT: u32 = 9;
 pub const BK_UI_KIND_VIEWPORT: u32 = 10;
+pub const BK_UI_KIND_SPLIT: u32 = 11;
+pub const BK_UI_KIND_TABS: u32 = 12;
+pub const BK_UI_KIND_SCROLL: u32 = 13;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
-/// The user changed a checkbox, a slider's value or a text input's text.
+/// The user changed a checkbox, a slider's value or a text input's text, moved a split's bar or picked a tab.
 pub const BK_UI_EVENT_CHANGED: u32 = 1;
 /// Enter (or the accept action) in a text input.
 pub const BK_UI_EVENT_SUBMITTED: u32 = 2;
 /// Escape or the back action; the widget is the focused one, or the root when nothing has focus.
 pub const BK_UI_EVENT_BACK: u32 = 3;
+/// The user scrolled a scroll box.
+pub const BK_UI_EVENT_SCROLLED: u32 = 4;
+/// The user moved a tab to another place.
+pub const BK_UI_EVENT_REORDERED: u32 = 5;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -375,6 +382,8 @@ fn theme(t: &BkUiTheme) -> Theme {
         focus: rgba(t.focus),
         slider_length: t.slider_length,
         text_input_length: t.text_input_length,
+        // Panel styles come to C with the panels' C API; until then C themes keep the default ones.
+        ..Theme::default()
     }
 }
 
@@ -423,6 +432,9 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Slider => BK_UI_KIND_SLIDER,
         WidgetKind::TextInput => BK_UI_KIND_TEXT_INPUT,
         WidgetKind::Viewport => BK_UI_KIND_VIEWPORT,
+        WidgetKind::Split => BK_UI_KIND_SPLIT,
+        WidgetKind::Tabs => BK_UI_KIND_TABS,
+        WidgetKind::Scroll => BK_UI_KIND_SCROLL,
     }
 }
 
@@ -432,6 +444,8 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Changed => BK_UI_EVENT_CHANGED,
         UiEventKind::Submitted => BK_UI_EVENT_SUBMITTED,
         UiEventKind::Back => BK_UI_EVENT_BACK,
+        UiEventKind::Scrolled => BK_UI_EVENT_SCROLLED,
+        UiEventKind::Reordered => BK_UI_EVENT_REORDERED,
         #[allow(unreachable_patterns)] // UiEventKind is #[non_exhaustive]
         _ => u32::MAX,
     }

@@ -1,9 +1,11 @@
 //! Focus, keys and navigation: Tab order, directional moves, the keyboard and the actions layer.
 
+use super::panels::PartKind;
 use super::{Ui, UiError, UiEvent, UiEventKind, WidgetId, WidgetKind, ROOT};
 use crate::actions::{ActionId, Actions, Mods};
 use crate::keys::{
-    BK_K_DOWN, BK_K_ESCAPE, BK_K_KP_ENTER, BK_K_LEFT, BK_K_RETURN, BK_K_RIGHT, BK_K_SPACE, BK_K_TAB, BK_K_UP,
+    BK_K_DOWN, BK_K_END, BK_K_ESCAPE, BK_K_HOME, BK_K_KP_ENTER, BK_K_LEFT, BK_K_PAGEDOWN, BK_K_PAGEUP, BK_K_RETURN,
+    BK_K_RIGHT, BK_K_SPACE, BK_K_TAB, BK_K_UP,
 };
 
 /// The app's own actions [`Ui::handle_actions`] navigates with: bind them to pad buttons, sticks, keys or anything
@@ -28,25 +30,39 @@ enum Dir {
     Right,
 }
 
+impl Dir {
+    fn axis(self) -> usize {
+        match self {
+            Dir::Left | Dir::Right => 0,
+            Dir::Up | Dir::Down => 1,
+        }
+    }
+}
+
 impl Ui {
-    /// Whether a widget can take focus: a shown, enabled button, checkbox, slider, text input or viewport.
+    /// Whether a widget can take focus: a shown, enabled button, checkbox, slider, text input or viewport, a split
+    /// with a bar showing, or tabs with a header showing.
     pub(super) fn focusable(&self, id: WidgetId) -> bool {
         self.node(id).is_ok_and(|n| {
             n.shown
                 && n.enabled
-                && matches!(
-                    n.content.kind(),
+                && match n.content.kind() {
                     WidgetKind::Button
-                        | WidgetKind::Checkbox
-                        | WidgetKind::Slider
-                        | WidgetKind::TextInput
-                        | WidgetKind::Viewport
-                )
+                    | WidgetKind::Checkbox
+                    | WidgetKind::Slider
+                    | WidgetKind::TextInput
+                    | WidgetKind::Viewport => true,
+                    WidgetKind::Split => n.parts.iter().any(|p| matches!(p.kind, PartKind::Bar(_))),
+                    WidgetKind::Tabs => n.parts.iter().any(|p| matches!(p.kind, PartKind::Tab(_))),
+                    _ => false,
+                }
         })
     }
 
-    /// Give `id` the keyboard and gamepad focus. Only shown, enabled buttons, checkboxes, sliders, text inputs and
-    /// viewports take it ([`UiError::WrongKind`] otherwise, or [`UiError::InvalidValue`] for a hidden or disabled one).
+    /// Give `id` the keyboard and gamepad focus. Only shown, enabled buttons, checkboxes, sliders, text inputs,
+    /// viewports, splits (with a bar showing) and tabs (with a page showing) take it ([`UiError::WrongKind`]
+    /// otherwise, or [`UiError::InvalidValue`] for a hidden or disabled one). Scroll boxes around it scroll to show
+    /// it.
     ///
     /// ```
     /// use brightkiln::actions::Mods;
@@ -76,6 +92,8 @@ impl Ui {
                 | WidgetKind::Slider
                 | WidgetKind::TextInput
                 | WidgetKind::Viewport
+                | WidgetKind::Split
+                | WidgetKind::Tabs
         ) {
             return Err(UiError::WrongKind);
         }
@@ -100,6 +118,10 @@ impl Ui {
         if self.focus != f {
             self.focus = f;
             self.draw_dirty = true;
+            if f.is_some() {
+                self.reveal = true;
+                self.layout_dirty = true;
+            }
         }
     }
 
@@ -141,7 +163,7 @@ impl Ui {
     /// Move the focus to the nearest focusable widget in a direction, by rectangle centres: only widgets whose centre
     /// lies that way count, sideways distance counts double, and ties go to the lower id. Whether it moved.
     fn focus_dir(&mut self, dir: Dir) -> bool {
-        let Some(from) = self.focus.and_then(|f| self.rect(f)) else { return false };
+        let Some(from) = self.focus.and_then(|f| self.focus_rect(f)) else { return false };
         // Doubled centres, so they are whole numbers.
         let centre = |r: crate::Rect| (2 * r.x as i128 + r.w as i128, 2 * r.y as i128 + r.h as i128);
         let (fx, fy) = centre(from);
@@ -187,6 +209,13 @@ impl Ui {
     /// [`UiEventKind::Back`]. A focused text input takes every key: its editing keys, Enter (`Submitted`), Up, Down,
     /// Tab and Escape as above, and the rest so that typing does not reach the game. With nothing focused, or a
     /// viewport, only Tab is used.
+    ///
+    /// Panels: a focused split's arrow keys along its axis move its active bar (the last one pressed) by 8 logical
+    /// pixels, Home and End move it as far as it goes, and Enter or Space makes the next bar the active one. Focused
+    /// tabs take Left and Right to select the previous or next page, and Shift+Left / Shift+Right to move the
+    /// selected page. Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Page Down and Ctrl+Page Up switch the pages of the tabs that
+    /// have focus or hold the focused widget; Page Up and Page Down scroll the scroll box around the focused widget
+    /// by its height.
     pub fn key(&mut self, code: i32, down: bool, mods: Mods) -> bool {
         if !down {
             let held = self.keys_held.iter().position(|&k| k == code);
@@ -203,6 +232,22 @@ impl Ui {
     fn key_down(&mut self, code: i32, mods: Mods) -> bool {
         let kind = self.focused_kind();
         let nav = self.key_nav;
+        let ctrl = mods.contains(Mods::CTRL);
+        if ctrl && matches!(code, BK_K_TAB | BK_K_PAGEUP | BK_K_PAGEDOWN) {
+            if let Some(t) = self.tabs_for_focus() {
+                let back = (code == BK_K_TAB && mods.contains(Mods::SHIFT)) || code == BK_K_PAGEUP;
+                self.step_tab(t, if back { -1 } else { 1 });
+                // The focused widget may be on the page that just went away: the tabs take the focus.
+                self.set_focus(Some(t));
+                return true;
+            }
+        }
+        if !ctrl
+            && matches!(code, BK_K_PAGEUP | BK_K_PAGEDOWN)
+            && self.page_scroll(if code == BK_K_PAGEUP { -1.0 } else { 1.0 })
+        {
+            return true;
+        }
         if kind == Some(WidgetKind::TextInput) {
             let f = self.focus.expect("focused");
             match code {
@@ -235,6 +280,30 @@ impl Ui {
         }
         let Some(f) = self.focus.filter(|_| kind != Some(WidgetKind::Viewport)) else { return false };
         let slider = kind == Some(WidgetKind::Slider);
+        let shift = mods.contains(Mods::SHIFT);
+        if kind == Some(WidgetKind::Split) {
+            let along = self.split_orientation(f).map(|o| o.axis());
+            let by = match (code, along) {
+                (BK_K_LEFT, Some(0)) | (BK_K_UP, Some(1)) => Some(-1.0),
+                (BK_K_RIGHT, Some(0)) | (BK_K_DOWN, Some(1)) => Some(1.0),
+                (BK_K_HOME, _) => Some(f32::NEG_INFINITY),
+                (BK_K_END, _) => Some(f32::INFINITY),
+                _ => None,
+            };
+            if let Some(by) = by {
+                self.nudge_bar(f, by);
+                return true;
+            }
+        }
+        if kind == Some(WidgetKind::Tabs) && matches!(code, BK_K_LEFT | BK_K_RIGHT) {
+            let by = if code == BK_K_LEFT { -1 } else { 1 };
+            if shift {
+                self.shift_tab(f, by);
+            } else {
+                self.step_tab(f, by);
+            }
+            return true;
+        }
         match code {
             BK_K_UP => self.focus_dir(Dir::Up),
             BK_K_DOWN => self.focus_dir(Dir::Down),
@@ -259,7 +328,9 @@ impl Ui {
 
     /// Navigate with the app's own actions (call after [`Actions::update`], each frame): up, down, left and right move
     /// the focus to the nearest focusable widget that way (from nothing, to the first one in tree order; left and
-    /// right step a focused slider), accept clicks a button, toggles a checkbox or submits a text input, and back
+    /// right step a focused slider or select the previous or next page of focused tabs, and the two along a focused
+    /// split's axis move its bar), accept clicks a button, toggles a checkbox, submits a text input or picks a
+    /// split's next bar, and back
     /// queues [`UiEventKind::Back`]. Returns whether any of them was pressed this frame.
     ///
     /// ```
@@ -325,6 +396,12 @@ impl Ui {
             }
             Some(f) if self.kind(f) == Some(WidgetKind::Slider) && matches!(dir, Dir::Left | Dir::Right) => {
                 self.nudge_slider(f, if dir == Dir::Left { -1.0 } else { 1.0 });
+            }
+            Some(f) if self.kind(f) == Some(WidgetKind::Tabs) && matches!(dir, Dir::Left | Dir::Right) => {
+                self.step_tab(f, if dir == Dir::Left { -1 } else { 1 });
+            }
+            Some(f) if self.split_orientation(f).is_some_and(|o| o.axis() == dir.axis()) => {
+                self.nudge_bar(f, if matches!(dir, Dir::Left | Dir::Up) { -1.0 } else { 1.0 });
             }
             Some(_) => {
                 self.focus_dir(dir);

@@ -1,7 +1,8 @@
 //! The draw list: what the UI looks like as renderer-independent commands in physical pixels, and the two renderers
 //! (software and GPU) that draw it the same way.
 
-use super::{intersect, Content, FontId, ImageId, Ui, WidgetId, ROOT};
+use super::panels::PartKind;
+use super::{intersect, Content, FontId, ImageId, Ui, WidgetId, WidgetStyle, ROOT};
 use crate::sprite::BlitOptions;
 use crate::surface::{Color, Rect, Surface};
 use crate::text::Font;
@@ -55,10 +56,12 @@ pub(super) fn content_box(ui: &Ui, id: WidgetId) -> Rect {
 
 pub(super) fn build(ui: &mut Ui) {
     let mut cmds = Vec::new();
-    // Enter(id) draws a widget and queues its children; Exit closes a container's clip.
+    // Enter(id) draws a widget and queues its children; Exit closes a container's clip; Over(id) draws what goes
+    // over a container's children (a scroll box's scrollbars).
     enum Visit {
         Enter(WidgetId),
         Exit,
+        Over(WidgetId),
     }
     let mut stack = vec![Visit::Enter(ROOT)];
     while let Some(v) = stack.pop() {
@@ -68,9 +71,13 @@ pub(super) fn build(ui: &mut Ui) {
                 cmds.push(DrawCmd::PopClip);
                 continue;
             }
+            Visit::Over(id) => {
+                scrollbars(ui, &mut cmds, id);
+                continue;
+            }
         };
         let n = ui.node(id).expect("the tree holds live widgets");
-        if !n.visible {
+        if !n.shown {
             continue;
         }
         let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
@@ -78,8 +85,9 @@ pub(super) fn build(ui: &mut Ui) {
         let (rect, font, content) = (n.rect, n.font, n.content.clone());
         let thickness = ((style.border_width * ui.scale).round() as i32).max(1);
         let border = style.border_width > 0.0 && colors.border.a > 0;
-        // Checkboxes and sliders draw the background and border on their parts, not over the whole widget.
-        if !matches!(content, Content::Checkbox(..) | Content::Slider(_)) {
+        // Checkboxes and sliders draw the background and border on their parts, not over the whole widget; splits
+        // draw only their bars.
+        if !matches!(content, Content::Checkbox(..) | Content::Slider(_) | Content::Split(_)) {
             if colors.background.a > 0 && rect.w > 0 && rect.h > 0 {
                 cmds.push(DrawCmd::Rect { rect, color: colors.background });
             }
@@ -188,15 +196,22 @@ pub(super) fn build(ui: &mut Ui) {
                 }
                 cmds.push(DrawCmd::PopClip);
             }
+            Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
+            Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
             _ => {}
         }
-        if ui.focus == Some(id) && ui.theme.focus.a > 0 && rect.w > 0 && rect.h > 0 {
+        let focus_rect = ui.focus_rect(id);
+        if let Some(rect) = focus_rect.filter(|r| ui.focus == Some(id) && ui.theme.focus.a > 0 && r.w > 0 && r.h > 0) {
             let thickness = ((2.0 * ui.scale).round() as i32).max(1);
             cmds.push(DrawCmd::RectOutline { rect, thickness, color: ui.theme.focus });
         }
         let n = ui.node(id).expect("the tree holds live widgets");
-        if n.content.kind().is_container() && n.children.iter().any(|&c| ui.is_visible(c)) {
-            cmds.push(DrawCmd::PushClip(rect));
+        if matches!(n.content, Content::Scroll(_)) {
+            stack.push(Visit::Over(id));
+        }
+        let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);
+        if n.content.kind().is_container() && n.children.iter().any(shown) {
+            cmds.push(DrawCmd::PushClip(n.child_clip));
             stack.push(Visit::Exit);
             stack.extend(n.children.iter().rev().map(|&c| Visit::Enter(c)));
         }
@@ -322,4 +337,101 @@ pub(super) fn render_canvas(
         }
         Op::Draw(_) => {}
     });
+}
+
+/// A fill and outline in one state's colours.
+fn boxed(cmds: &mut Vec<DrawCmd>, rect: Rect, colors: &super::StateColors, style: &WidgetStyle, scale: f32) {
+    if rect.w <= 0 || rect.h <= 0 {
+        return;
+    }
+    if colors.background.a > 0 {
+        cmds.push(DrawCmd::Rect { rect, color: colors.background });
+    }
+    if style.border_width > 0.0 && colors.border.a > 0 {
+        let thickness = ((style.border_width * scale).round() as i32).max(1);
+        cmds.push(DrawCmd::RectOutline { rect, thickness, color: colors.border });
+    }
+}
+
+/// A split's bars.
+fn split_bars(ui: &Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, style: &WidgetStyle) {
+    let n = ui.node(id).expect("drawn widgets are live");
+    for p in &n.parts {
+        let (hovered, held) = ui.part_state(id, p.kind);
+        boxed(cmds, p.rect, style.colors(n.enabled, held, hovered), style, ui.scale);
+    }
+}
+
+/// A tabs' header bar: each header (the selected one pressed) and a line under them in the selected colour.
+fn tab_headers(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
+    let n = ui.node(id).expect("drawn widgets are live");
+    let (style, s, font, enabled) = (ui.theme.tab, ui.scale, n.font, n.enabled);
+    let selected = ui.selected_tab(id);
+    let parts = n.parts.clone();
+    let px = style.text_px * s;
+    for p in &parts {
+        match p.kind {
+            PartKind::TabStrip => {
+                let line = ((style.border_width * s).round() as i32).max(1);
+                let color = style.colors(enabled, true, false).background;
+                let r = p.rect;
+                if color.a > 0 && r.w > 0 && r.h > line {
+                    cmds.push(DrawCmd::Rect { rect: Rect { x: r.x, y: r.y + r.h - line, w: r.w, h: line }, color });
+                }
+            }
+            PartKind::Tab(page) => {
+                let (hovered, held) = ui.part_state(id, p.kind);
+                let on = enabled && ui.is_enabled(page);
+                let colors = *style.colors(on, held || selected == Some(page), hovered);
+                boxed(cmds, p.rect, &colors, &style, s);
+                let title = ui.node(page).map(|n| n.title.clone()).unwrap_or_default();
+                if !title.is_empty() && colors.text.a > 0 {
+                    let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&title, px);
+                    let x = p.rect.x + (style.padding.left * s).round() as i32;
+                    let y = p.rect.y + (style.padding.top * s).round() as i32;
+                    let overflow = x as i64 + tw as i64 > p.rect.x as i64 + p.rect.w as i64
+                        || y as i64 + th as i64 > p.rect.y as i64 + p.rect.h as i64;
+                    let cmd = DrawCmd::Text { x, y, text: title, px, color: colors.text, font };
+                    push_text(cmds, overflow.then_some(p.rect), cmd);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A scroll box's scrollbars: tracks, then thumbs inset by the style's padding.
+fn scrollbars(ui: &Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
+    let n = ui.node(id).expect("drawn widgets are live");
+    let (style, s) = (ui.theme.scrollbar, ui.scale);
+    let track = |a: usize| n.parts.iter().find(|p| p.kind == PartKind::Track(a));
+    for p in &n.parts {
+        match p.kind {
+            PartKind::Track(_) => {
+                let c = style.colors(n.enabled, false, false);
+                if c.background.a > 0 && p.rect.w > 0 && p.rect.h > 0 {
+                    cmds.push(DrawCmd::Rect { rect: p.rect, color: c.background });
+                }
+            }
+            PartKind::Thumb(a) => {
+                let (hovered, held) = ui.part_state(id, p.kind);
+                let c = style.colors(n.enabled, held, hovered);
+                // Inset across the bar by the padding, and along it within the track.
+                let pad = style.padding;
+                let r = p.rect;
+                let (l, t, rr, b) = (
+                    (pad.left * s).round() as i32,
+                    (pad.top * s).round() as i32,
+                    (pad.right * s).round() as i32,
+                    (pad.bottom * s).round() as i32,
+                );
+                let inner = Rect { x: r.x + l, y: r.y + t, w: r.w - l - rr, h: r.h - t - b };
+                let inner = track(a).map_or(inner, |tr| intersect(inner, tr.rect));
+                if c.text.a > 0 && inner.w > 0 && inner.h > 0 {
+                    cmds.push(DrawCmd::Rect { rect: inner, color: c.text });
+                }
+            }
+            _ => {}
+        }
+    }
 }

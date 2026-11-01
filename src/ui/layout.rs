@@ -1,6 +1,7 @@
 //! The two layout passes: measure (each shown widget's fit size, children before parents) and arrange (each
 //! container places its children, parents before children), then the physical rectangles and the drawing order.
 
+use super::panels::{Part, PartKind, TAB_GAP};
 use super::{intersect, Align, Content, Node, Size, Ui, WidgetId, ROOT};
 use crate::surface::Rect;
 
@@ -19,9 +20,34 @@ fn clamp_mm(v: f32, min: f32, max: f32) -> f32 {
     v.min(max).max(min)
 }
 
-/// The shown children of a node.
+/// The shown children of a node (of tabs, just the selected page).
 fn kids(nodes: &Nodes, id: WidgetId) -> Vec<WidgetId> {
-    get(nodes, id).children.iter().copied().filter(|&c| get(nodes, c).visible).collect()
+    let n = get(nodes, id);
+    let visible = n.children.iter().copied().filter(|&c| get(nodes, c).visible);
+    match &n.content {
+        Content::Tabs(t) => visible.filter(|&c| Some(c) == t.selected).collect(),
+        _ => visible.collect(),
+    }
+}
+
+/// The logical rectangle (x0, y0, x1, y1) in physical pixels, every edge rounded.
+pub(super) fn prect(scale: f32, r: [f32; 4]) -> Rect {
+    let px = |v: f32| (v * scale).round().clamp(-1e9, 1e9) as i32;
+    let (x0, y0, x1, y1) = (px(r[0]), px(r[1]), px(r[2]), px(r[3]));
+    Rect { x: x0, y: y0, w: (x1 as i64 - x0 as i64).max(0) as i32, h: (y1 as i64 - y0 as i64).max(0) as i32 }
+}
+
+/// Point every tabs' selection at a shown page (the first one, if the selected page went away or is hidden).
+fn fix_tabs(nodes: &mut Nodes) {
+    for i in 0..nodes.len() {
+        let Some(Node { content: Content::Tabs(t), children, .. }) = &nodes[i] else { continue };
+        let shown = |c: &WidgetId| get(nodes, *c).visible;
+        let sel =
+            t.selected.filter(|s| children.contains(s) && shown(s)).or_else(|| children.iter().copied().find(shown));
+        if let Some(Node { content: Content::Tabs(t), .. }) = &mut nodes[i] {
+            t.selected = sel;
+        }
+    }
 }
 
 /// Shown widgets, parents before children, in drawing order (no recursion, so deep trees are fine).
@@ -38,7 +64,9 @@ fn preorder(nodes: &Nodes) -> Vec<WidgetId> {
 pub(super) fn run(ui: &mut Ui) {
     for n in ui.nodes.iter_mut().flatten() {
         n.shown = false;
+        n.parts.clear();
     }
+    fix_tabs(&mut ui.nodes);
     let order = preorder(&ui.nodes);
     for &id in order.iter().rev() {
         measure(ui, id);
@@ -50,21 +78,21 @@ pub(super) fn run(ui: &mut Ui) {
         arrange(ui, id);
     }
     // Physical rectangles: every edge rounded, so widgets that share a logical edge share a physical one.
-    let px = |v: f32| (v * s).round().clamp(-1e9, 1e9) as i32;
     let view =
         Rect { x: 0, y: 0, w: ui.viewport.0.min(i32::MAX as u32) as i32, h: ui.viewport.1.min(i32::MAX as u32) as i32 };
     for &id in &order {
         let n = get_mut(&mut ui.nodes, id);
-        let [x0, y0, x1, y1] = n.lrect;
-        let (x0, y0, x1, y1) = (px(x0), px(y0), px(x1), px(y1));
-        n.rect =
-            Rect { x: x0, y: y0, w: (x1 as i64 - x0 as i64).max(0) as i32, h: (y1 as i64 - y0 as i64).max(0) as i32 };
+        n.rect = prect(s, n.lrect);
         n.shown = true;
+        n.child_clip = match &n.content {
+            Content::Scroll(sc) => prect(s, sc.view),
+            _ => n.rect,
+        };
         let clip = match n.parent {
             None => view,
             Some(p) => {
                 let p = get(&ui.nodes, p);
-                intersect(p.clip, p.rect)
+                intersect(p.clip, p.child_clip)
             }
         };
         get_mut(&mut ui.nodes, id).clip = clip;
@@ -94,6 +122,7 @@ fn gaps(gap: f32, n: usize) -> f32 {
 }
 
 fn measure(ui: &mut Ui, id: WidgetId) {
+    let tabs = matches!(get(&ui.nodes, id).content, Content::Tabs(_)).then(|| tab_headers(ui, id));
     let n = get(&ui.nodes, id);
     let pad = padding(ui, n);
     let ks = kids(&ui.nodes, id);
@@ -101,6 +130,12 @@ fn measure(ui: &mut Ui, id: WidgetId) {
     let outer = |k: WidgetId, a: usize| {
         let c = get(&ui.nodes, k);
         c.fit[a] + c.props.margin.sum(a)
+    };
+    let fill = [0, 1].map(|a| matches!(n.props.size[a], Size::Fill(_)));
+    // Along a Fill axis, splits, tabs and scroll boxes ask only for their children's minimum sizes.
+    let want = |k: WidgetId, a: usize| {
+        let c = get(&ui.nodes, k);
+        (if fill[a] { c.props.min[a] } else { c.fit[a] }) + c.props.margin.sum(a)
     };
     let content: [f32; 2] = match &n.content {
         Content::Label(t) | Content::Button(t) => {
@@ -136,6 +171,24 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             c
         }
         Content::AnchorBox => [0, 1].map(|a| ks.iter().map(|&k| outer(k, a)).fold(0.0, f32::max)),
+        Content::Split(sp) => {
+            let a = sp.dir.axis();
+            let mut c = [0.0f32; 2];
+            c[a] =
+                ks.iter().map(|&k| want(k, a)).sum::<f32>() + ui.theme.split_width * ks.len().saturating_sub(1) as f32;
+            c[1 - a] = ks.iter().map(|&k| want(k, 1 - a)).fold(0.0, f32::max);
+            c
+        }
+        Content::Tabs(_) => {
+            let (bar_h, headers) = tabs.expect("measured above");
+            let bar_w = headers.iter().map(|h| h.1 + TAB_GAP).sum::<f32>() - TAB_GAP;
+            let page = |a: usize| ks.first().map_or(0.0, |&k| want(k, a));
+            [if fill[0] { page(0) } else { bar_w.max(0.0).max(page(0)) }, bar_h + page(1)]
+        }
+        Content::Scroll(_) => [
+            ks.iter().map(|&k| want(k, 0)).fold(0.0, f32::max),
+            ks.iter().map(|&k| want(k, 1)).sum::<f32>() + if fill[1] { 0.0 } else { gaps(gap, ks.len()) },
+        ],
         Content::Grid(tracks) => {
             let (col_fit, row_fit) = grid_fits(&ui.nodes, tracks.len(), &ks);
             let w: f32 = tracks
@@ -230,35 +283,35 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
     match content {
         Content::Row | Content::Column => {
             let a = if matches!(content, Content::Row) { 0 } else { 1 };
-            let nodes = &ui.nodes;
-            let mut sizes = vec![0.0f32; ks.len()];
-            let mut fills = Vec::new();
-            let mut free = hi[a] - lo[a] - gaps(gap, ks.len());
-            for (i, &k) in ks.iter().enumerate() {
-                let c = get(nodes, k);
-                free -= c.props.margin.sum(a);
-                match c.props.size[a] {
-                    Size::Fill(w) => fills.push((i, w)),
-                    _ => {
-                        sizes[i] = c.fit[a];
-                        free -= sizes[i];
-                    }
-                }
+            arrange_line(ui, &ks, a, lo, hi, gap, align);
+        }
+        Content::Split(sp) => arrange_split(ui, id, &ks, sp.dir.axis(), lo, hi, align),
+        Content::Tabs(_) => {
+            let (bar_h, headers) = tab_headers(ui, id);
+            let s = ui.scale;
+            let bar_bottom = (lo[1] + bar_h).min(hi[1]);
+            let mut parts = vec![Part { kind: PartKind::TabStrip, rect: prect(s, [lo[0], lo[1], hi[0], bar_bottom]) }];
+            let mut spans = Vec::with_capacity(headers.len());
+            let mut x = lo[0];
+            for &(page, w) in &headers {
+                parts.push(Part { kind: PartKind::Tab(page), rect: prect(s, [x, lo[1], x + w, bar_bottom]) });
+                spans.push((page, x, x + w));
+                x += w + TAB_GAP;
             }
-            let fit = |i: usize| get(nodes, ks[i]).fit[a];
-            let max = |i: usize| get(nodes, ks[i]).props.max[a];
-            distribute(&mut sizes, fills, free, fit, max);
-            let mut cursor = lo[a];
-            for (i, &k) in ks.iter().enumerate() {
+            let n = get_mut(&mut ui.nodes, id);
+            n.parts = parts;
+            if let Content::Tabs(t) = &mut n.content {
+                t.headers = spans;
+            }
+            if let Some(&k) = ks.first() {
                 let c = get(&ui.nodes, k);
-                let start = cursor + c.props.margin.lo(a);
-                let end = start + sizes[i].max(0.0);
-                cursor = end + c.props.margin.hi(a) + gap;
-                let cross = place(c, 1 - a, lo[1 - a], hi[1 - a], align, 0.0);
-                set_span(&mut ui.nodes, k, a, (start, end));
-                set_span(&mut ui.nodes, k, 1 - a, cross);
+                let sx = place(c, 0, lo[0], hi[0], Align::Stretch, 0.0);
+                let sy = place(c, 1, bar_bottom, hi[1], Align::Stretch, 0.0);
+                set_span(&mut ui.nodes, k, 0, sx);
+                set_span(&mut ui.nodes, k, 1, sy);
             }
         }
+        Content::Scroll(_) => arrange_scroll(ui, id, &ks, lo, hi, gap, align),
         Content::AnchorBox => {
             for &k in &ks {
                 let c = get(&ui.nodes, k);
@@ -311,4 +364,154 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
         }
         _ => {}
     }
+}
+
+/// Lay children out along axis `a` (as a row or column does) in the box `lo`..`hi`.
+fn arrange_line(ui: &mut Ui, ks: &[WidgetId], a: usize, lo: [f32; 2], hi: [f32; 2], gap: f32, align: Align) {
+    let nodes = &ui.nodes;
+    let mut sizes = vec![0.0f32; ks.len()];
+    let mut fills = Vec::new();
+    let mut free = hi[a] - lo[a] - gaps(gap, ks.len());
+    for (i, &k) in ks.iter().enumerate() {
+        let c = get(nodes, k);
+        free -= c.props.margin.sum(a);
+        match c.props.size[a] {
+            Size::Fill(w) => fills.push((i, w)),
+            _ => {
+                sizes[i] = c.fit[a];
+                free -= sizes[i];
+            }
+        }
+    }
+    let fit = |i: usize| get(nodes, ks[i]).fit[a];
+    let max = |i: usize| get(nodes, ks[i]).props.max[a];
+    distribute(&mut sizes, fills, free, fit, max);
+    let mut cursor = lo[a];
+    for (i, &k) in ks.iter().enumerate() {
+        let c = get(&ui.nodes, k);
+        let start = cursor + c.props.margin.lo(a);
+        let end = start + sizes[i].max(0.0);
+        cursor = end + c.props.margin.hi(a) + gap;
+        let cross = place(c, 1 - a, lo[1 - a], hi[1 - a], align, 0.0);
+        set_span(&mut ui.nodes, k, a, (start, end));
+        set_span(&mut ui.nodes, k, 1 - a, cross);
+    }
+}
+
+/// The height of a tabs' header bar and each shown page's header width (logical).
+fn tab_headers(ui: &mut Ui, id: WidgetId) -> (f32, Vec<(WidgetId, f32)>) {
+    let n = get(&ui.nodes, id);
+    let style = ui.theme.tab;
+    let (s, font) = (ui.scale, n.font.0 as usize - 1);
+    let pages: Vec<WidgetId> = n.children.iter().copied().filter(|&c| get(&ui.nodes, c).visible).collect();
+    let px = style.text_px * s;
+    let (_, th) = ui.fonts[font].measure("", px);
+    let bar_h = th as f32 / s + style.padding.top + style.padding.bottom;
+    let headers = pages
+        .into_iter()
+        .map(|p| {
+            let (tw, _) = ui.fonts[font].measure(&get(&ui.nodes, p).title, px);
+            (p, tw as f32 / s + style.padding.left + style.padding.right)
+        })
+        .collect();
+    (bar_h, headers)
+}
+
+/// Panes by weight along axis `a`, with a bar after each but the last.
+fn arrange_split(ui: &mut Ui, id: WidgetId, ks: &[WidgetId], a: usize, lo: [f32; 2], hi: [f32; 2], align: Align) {
+    let bw = ui.theme.split_width;
+    let count = ks.len();
+    let nodes = &ui.nodes;
+    let avail = (hi[a] - lo[a] - bw * count.saturating_sub(1) as f32).max(0.0);
+    let mut sizes = vec![0.0f32; count];
+    let fills = ks.iter().enumerate().map(|(i, &k)| (i, get(nodes, k).weight)).collect();
+    let lim = |i: usize, max: bool| {
+        let c = get(nodes, ks[i]);
+        (if max { c.props.max[a] } else { c.props.min[a] }) + c.props.margin.sum(a)
+    };
+    distribute(&mut sizes, fills, avail, |i| lim(i, false), |i| lim(i, true));
+    let s = ui.scale;
+    let (mut slots, mut parts) = (Vec::with_capacity(count), Vec::new());
+    let mut cursor = lo[a];
+    for (i, &k) in ks.iter().enumerate() {
+        let (start, end) = (cursor, cursor + sizes[i].max(0.0));
+        let c = get(&ui.nodes, k);
+        let s0 = start + c.props.margin.lo(a);
+        let span = (s0, (end - c.props.margin.hi(a)).max(s0));
+        let cross = place(c, 1 - a, lo[1 - a], hi[1 - a], align, 0.0);
+        set_span(&mut ui.nodes, k, a, span);
+        set_span(&mut ui.nodes, k, 1 - a, cross);
+        slots.push((start, end));
+        cursor = end;
+        if i + 1 < count {
+            let mut r = [0.0f32; 4];
+            (r[a], r[a + 2], r[1 - a], r[3 - a]) = (cursor, cursor + bw, lo[1 - a], hi[1 - a]);
+            parts.push(Part { kind: PartKind::Bar(i), rect: prect(s, r) });
+            cursor += bw;
+        }
+    }
+    let n = get_mut(&mut ui.nodes, id);
+    n.parts = parts;
+    if let Content::Split(sp) = &mut n.content {
+        sp.panes = ks.to_vec();
+        sp.slots = slots;
+    }
+}
+
+/// A scroll box: its children in a column, moved by the offset, with scrollbars where the content does not fit.
+fn arrange_scroll(ui: &mut Ui, id: WidgetId, ks: &[WidgetId], lo: [f32; 2], hi: [f32; 2], gap: f32, align: Align) {
+    let Content::Scroll(mut st) = get(&ui.nodes, id).content.clone() else { return };
+    let outer = |k: WidgetId, a: usize| {
+        let c = get(&ui.nodes, k);
+        c.fit[a] + c.props.margin.sum(a)
+    };
+    let fit = [
+        ks.iter().map(|&k| outer(k, 0)).fold(0.0, f32::max),
+        ks.iter().map(|&k| outer(k, 1)).sum::<f32>() + gaps(gap, ks.len()),
+    ];
+    let avail = [hi[0] - lo[0], hi[1] - lo[1]];
+    let bw = ui.theme.scrollbar_width;
+    let mut need = [false; 2];
+    need[1] = st.axes[1] && fit[1] > avail[1];
+    need[0] = st.axes[0] && fit[0] > avail[0] - if need[1] { bw } else { 0.0 };
+    if st.axes[1] && !need[1] && need[0] {
+        need[1] = fit[1] > avail[1] - bw;
+    }
+    let view = [
+        lo[0],
+        lo[1],
+        (hi[0] - if need[1] { bw } else { 0.0 }).max(lo[0]),
+        (hi[1] - if need[0] { bw } else { 0.0 }).max(lo[1]),
+    ];
+    let vlen = [view[2] - view[0], view[3] - view[1]];
+    let content = [0, 1].map(|a| if st.axes[a] { fit[a].max(vlen[a]) } else { vlen[a] });
+    for a in 0..2 {
+        let max = if st.axes[a] { (content[a] - vlen[a]).max(0.0) } else { 0.0 };
+        st.offset[a] = st.offset[a].min(max).max(0.0);
+    }
+    let origin = [view[0] - st.offset[0], view[1] - st.offset[1]];
+    arrange_line(ui, ks, 1, origin, [origin[0] + content[0], origin[1] + content[1]], gap, align);
+    st.content = content;
+    st.view = view;
+    st.bars = need;
+    st.track = [(view[0], view[2]), (view[1], view[3])];
+    let s = ui.scale;
+    let mut parts = Vec::new();
+    for a in 0..2 {
+        if !need[a] {
+            continue;
+        }
+        // Axis 0's bar runs along the bottom, axis 1's along the right.
+        let mut track = [0.0f32; 4];
+        (track[a], track[a + 2]) = st.track[a];
+        (track[1 - a], track[3 - a]) = (view[3 - a], view[3 - a] + bw);
+        let (t, len) = st.thumb(a, bw);
+        let mut thumb = track;
+        (thumb[a], thumb[a + 2]) = (t, t + len);
+        parts.push(Part { kind: PartKind::Track(a), rect: prect(s, track) });
+        parts.push(Part { kind: PartKind::Thumb(a), rect: prect(s, thumb) });
+    }
+    let n = get_mut(&mut ui.nodes, id);
+    n.parts = parts;
+    n.content = Content::Scroll(st);
 }
