@@ -1,0 +1,76 @@
+brightkiln theme 1
+# ui_demo.py's light theme: dark text on pale widgets. Everything not set here keeps the
+# default (dark) theme's value. Edit it while the demo runs and press F5 to reload it.
+
+# Text on plain widgets
+panel.normal.text = 30 34 48
+panel.hovered.text = 30 34 48
+panel.pressed.text = 30 34 48
+panel.disabled.text = 30 34 48 128
+label.normal.text = 30 34 48
+label.hovered.text = 30 34 48
+label.pressed.text = 30 34 48
+label.disabled.text = 30 34 48 128
+image.normal.text = 30 34 48
+image.hovered.text = 30 34 48
+image.pressed.text = 30 34 48
+image.disabled.text = 30 34 48 128
+viewport.normal.text = 30 34 48
+viewport.hovered.text = 30 34 48
+viewport.pressed.text = 30 34 48
+viewport.disabled.text = 30 34 48 128
+
+# Buttons
+button.normal.background = 226 230 240
+button.normal.border = 150 160 190
+button.normal.text = 30 34 48
+button.hovered.background = 236 240 250
+button.hovered.border = 90 110 170
+button.hovered.text = 30 34 48
+button.pressed.background = 200 206 222
+button.pressed.border = 90 110 170
+button.pressed.text = 30 34 48
+button.disabled.background = 236 236 240
+button.disabled.border = 210 212 220
+button.disabled.text = 150 154 168
+
+# Checkboxs
+checkbox.normal.background = 250 250 252
+checkbox.normal.border = 150 160 190
+checkbox.normal.text = 30 34 48
+checkbox.hovered.background = 236 240 250
+checkbox.hovered.border = 90 110 170
+checkbox.hovered.text = 30 34 48
+checkbox.pressed.background = 200 206 222
+checkbox.pressed.border = 90 110 170
+checkbox.pressed.text = 30 34 48
+checkbox.disabled.background = 236 236 240
+checkbox.disabled.border = 210 212 220
+checkbox.disabled.text = 150 154 168
+
+# Text inputs
+text_input.normal.background = 255 255 255
+text_input.normal.border = 150 160 190
+text_input.normal.text = 30 34 48
+text_input.hovered.background = 236 240 250
+text_input.hovered.border = 90 110 170
+text_input.hovered.text = 30 34 48
+text_input.pressed.background = 200 206 222
+text_input.pressed.border = 90 110 170
+text_input.pressed.text = 30 34 48
+text_input.disabled.background = 236 236 240
+text_input.disabled.border = 210 212 220
+text_input.disabled.text = 150 154 168
+
+# Sliders: the track in the background colour, the filled part and thumb in the text colour
+slider.normal.background = 200 206 222
+slider.normal.border = 60 70 110
+slider.normal.text = 40 100 220
+slider.hovered.background = 190 198 218
+slider.hovered.border = 30 40 80
+slider.hovered.text = 30 80 200
+slider.pressed.background = 190 198 218
+slider.pressed.border = 30 40 80
+slider.pressed.text = 30 80 200
+
+focus = 230 120 20   # the keyboard focus outline

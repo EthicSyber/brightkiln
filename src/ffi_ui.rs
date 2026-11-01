@@ -21,10 +21,10 @@ use crate::ffi_collide::{fail, invalid, list, lock, out, put, run, yes};
 use crate::ffi_tiles::text;
 use crate::text::Font;
 use crate::ui::{
-    Align, Anchor, DrawCmd, Edges, FontId, ImageId, Size, StateColors, Theme, Ui, UiError, UiEventKind, UiNav,
-    WidgetId, WidgetKind, WidgetStyle,
+    Align, Anchor, DrawCmd, Edges, FontId, ImageId, Size, StateColors, Theme, ThemeError, Ui, UiError, UiEventKind,
+    UiNav, WidgetId, WidgetKind, WidgetStyle,
 };
-use crate::{copy_out, next_handle, Color, Rect, Surface, BK_ERR_HANDLE, BK_ERR_NULL, BK_OK};
+use crate::{copy_out, next_handle, Color, Rect, Surface, BK_ERR_HANDLE, BK_ERR_IO, BK_ERR_NULL, BK_OK};
 use std::collections::HashMap;
 use std::os::raw::c_char;
 use std::sync::{Arc, Mutex};
@@ -924,6 +924,82 @@ pub unsafe extern "C" fn bk_ui_set_theme(ui: *mut BkUi, t: *const BkUiTheme) -> 
 pub unsafe extern "C" fn bk_ui_theme(ui: *const BkUi, t: *mut BkUiTheme) -> i32 {
     with(ui, |u| {
         *out(t, "the theme")? = c_theme(u.theme());
+        Ok(BK_OK)
+    })
+}
+
+/// The code for a theme text error, with its message set; a parse error's line goes to `*line` (may be null).
+fn theme_error(e: ThemeError, line: *mut u32) -> i32 {
+    match &e {
+        ThemeError::Parse { line: n, .. } => put(line, u32::try_from(*n).unwrap_or(u32::MAX)),
+        ThemeError::Io(_) => return fail(BK_ERR_IO, e.to_string()),
+    }
+    invalid(e.to_string())
+}
+
+/// A theme argument, checked as `bk_ui_set_theme` checks it.
+fn valid_theme(t: *const BkUiTheme) -> Result<Theme, i32> {
+    let t = theme(read(t, "theme")?);
+    t.check().map_err(err)?;
+    Ok(t)
+}
+
+/// The theme as theme text (UTF-8, not zero-terminated; the format is in the C API guide): every setting in a fixed
+/// order, with numbers that read back exactly. Writes at most `cap` bytes to `buf` (may be null when `cap` is 0) and
+/// the full length to `*len`; call with a null buffer first to learn the length. `BK_ERR_INVALID` if the theme is
+/// not valid.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_theme_to_text(t: *const BkUiTheme, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    run(|| {
+        let th = valid_theme(t)?;
+        let n = out(len, "the length")?;
+        if buf.is_null() && cap > 0 {
+            return Err(fail(BK_ERR_NULL, "the buffer is null"));
+        }
+        // SAFETY: the caller promises `cap` writable bytes at a non-null `buf`.
+        *n = unsafe { copy_out(&th.to_text(), buf, cap) };
+        Ok(BK_OK)
+    })
+}
+
+/// Reads a theme from theme text (`len` bytes of UTF-8) into `*theme`; settings left out keep the default theme's
+/// values. `BK_ERR_INVALID` if the text is wrong, with the line (from 1) written to `*line` (may be null) and the
+/// problem in the message; `*theme` is then unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_theme_from_text(
+    text: *const c_char,
+    len: usize,
+    line: *mut u32,
+    t: *mut BkUiTheme,
+) -> i32 {
+    run(|| {
+        let o = out(t, "the theme")?;
+        let s = self::text(text, len, "theme text")?;
+        *o = c_theme(&Theme::from_text(s).map_err(|e| theme_error(e, line))?);
+        Ok(BK_OK)
+    })
+}
+
+/// Reads a theme from the theme text file at `path` (`len` bytes of UTF-8) into `*theme`. `BK_ERR_IO` if it cannot
+/// be read, or `BK_ERR_INVALID` as for `bk_ui_theme_from_text`; `*theme` is then unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_theme_load(path: *const c_char, len: usize, line: *mut u32, t: *mut BkUiTheme) -> i32 {
+    run(|| {
+        let o = out(t, "the theme")?;
+        let p = text(path, len, "path")?;
+        *o = c_theme(&Theme::load(p).map_err(|e| theme_error(e, line))?);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes the theme as theme text to the file at `path` (`len` bytes of UTF-8). `BK_ERR_INVALID` if the theme is
+/// not valid, `BK_ERR_IO` if the file cannot be written.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_theme_save(t: *const BkUiTheme, path: *const c_char, len: usize) -> i32 {
+    run(|| {
+        let th = valid_theme(t)?;
+        let p = text(path, len, "path")?;
+        th.save(p).map_err(|e| theme_error(e, std::ptr::null_mut()))?;
         Ok(BK_OK)
     })
 }

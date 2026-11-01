@@ -3901,6 +3901,43 @@ One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and ancho
 the `Fit` widths of sliders and text inputs (`slider_length`, `text_input_length`, logical pixels without
 padding). `Theme()` is the default dark theme.
 
+### Theme.to_text()
+
+The theme as theme text: every setting, one per line in a fixed order, with numbers that read back exactly
+(`Theme.from_text(t.to_text()) == t`). ``ValueError`` if the theme is not valid. The format is in the tutorial's
+section 16.
+
+### Theme.from_text(text)
+
+A theme read from theme text (a class method); settings left out keep the default theme's values. Wrong text raises
+`ui.ThemeParseError` naming the line, and nothing is read.
+
+```python
+from brightkiln import ui
+
+t = ui.Theme.from_text("brightkiln theme 1\nbutton.text_px = 20   # bigger buttons\n")
+assert t.button.text_px == 20 and t.slider == ui.Theme().slider
+try:
+    ui.Theme.from_text("brightkiln theme 1\nfocus = 300 0 0\n")
+except ui.ThemeParseError as e:
+    assert e.line == 2
+```
+
+### Theme.load(path)
+
+A theme read from the theme text file at `path` (a class method). ``OSError`` if it cannot be read,
+`ui.ThemeParseError` if the text is wrong.
+
+### Theme.save(path)
+
+Write the theme as theme text to the file at `path`. ``ValueError`` if the theme is not valid, ``OSError`` if the file
+cannot be written.
+
+### ui.ThemeParseError
+
+Theme text that could not be read (a ``ValueError``); its `line` attribute is the line number (from 1) and the
+message says what is wrong.
+
 ### ui.UiNav(up, down, left, right, accept, back)
 
 The actions (names or ids in an `actions.Actions`) that move focus and press widgets, for

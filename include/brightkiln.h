@@ -6395,6 +6395,44 @@ int32_t bk_ui_set_theme(BkUi *ui, const BkUiTheme *t);
 int32_t bk_ui_theme(const BkUi *ui, BkUiTheme *t);
 
 /**
+ * The theme as theme text (UTF-8, not zero-terminated; the format is in the C API guide): every setting in a fixed
+ * order, with numbers that read back exactly. Writes at most `cap` bytes to `buf` (may be null when `cap` is 0) and
+ * the full length to `*len`; call with a null buffer first to learn the length. `BK_ERR_INVALID` if the theme is
+ * not valid.
+ */
+int32_t bk_ui_theme_to_text(const BkUiTheme *t,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *len);
+
+/**
+ * Reads a theme from theme text (`len` bytes of UTF-8) into `*theme`; settings left out keep the default theme's
+ * values. `BK_ERR_INVALID` if the text is wrong, with the line (from 1) written to `*line` (may be null) and the
+ * problem in the message; `*theme` is then unchanged.
+ */
+int32_t bk_ui_theme_from_text(const char *text,
+                              size_t len,
+                              uint32_t *line,
+                              BkUiTheme *t);
+
+/**
+ * Reads a theme from the theme text file at `path` (`len` bytes of UTF-8) into `*theme`. `BK_ERR_IO` if it cannot
+ * be read, or `BK_ERR_INVALID` as for `bk_ui_theme_from_text`; `*theme` is then unchanged.
+ */
+int32_t bk_ui_theme_load(const char *path,
+                         size_t len,
+                         uint32_t *line,
+                         BkUiTheme *t);
+
+/**
+ * Writes the theme as theme text to the file at `path` (`len` bytes of UTF-8). `BK_ERR_INVALID` if the theme is
+ * not valid, `BK_ERR_IO` if the file cannot be written.
+ */
+int32_t bk_ui_theme_save(const BkUiTheme *t,
+                         const char *path,
+                         size_t len);
+
+/**
  * Registers a copy of a font (from `bk_font_load`; the handle stays yours) and gives its id.
  */
 int32_t bk_ui_register_font(BkUi *ui, const BkFont *font, uint32_t *id);

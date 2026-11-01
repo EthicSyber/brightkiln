@@ -89,7 +89,7 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
                 "reset, quit" in r.stdout), r.stdout
         assert "particles: seed 2027" in r.stdout and "explosions: 0, particles: " in r.stdout, r.stdout
     if script == "ui_demo.py":
-        assert ("actions: move_x, move_y, boost, menu, theme, scale, quit, ui_up, ui_down, ui_left, ui_right, "
+        assert ("actions: move_x, move_y, boost, menu, theme, scale, quit, reload, ui_up, ui_down, ui_left, ui_right, "
                 "ui_accept, ui_back" in r.stdout), r.stdout
         assert "theme: dark, scale: 1" in r.stdout, r.stdout
 
@@ -1284,6 +1284,31 @@ def test_ui_demo_mouse_buttons_theme_scale_and_viewport_clicks():
         assert u.scale == 1.0
         _ui_click(game, _centre(game, game.quit_btn))
         assert not game.running
+    finally:
+        game.close()
+
+
+def test_ui_demo_light_theme_file_reloads(tmp_path):
+    demo, game = _ui_game()
+    try:
+        light = demo.THEMES["light"]
+        assert light == demo.ui.Theme.load(demo.LIGHT_THEME_PATH) and light != demo.ui.Theme()
+        assert light.button.normal.background == (226, 230, 240, 255) and light.focus == (230, 120, 20, 255)
+        game.toggle_theme()
+        assert game.ui.theme == light
+        bad = tmp_path / "bad.txt"
+        bad.write_text("brightkiln theme 1\nbutton.text_px = 0\n")
+        assert not game.reload_theme(bad) and demo.THEMES["light"] == light
+        assert game.ui.text(game.status).startswith("light.txt: theme line 2")
+        assert not game.reload_theme(tmp_path / "missing.txt")
+        good = tmp_path / "good.txt"
+        good.write_text(light.to_text().replace("focus = 230 120 20", "focus = 0 200 255"))
+        try:
+            assert game.reload_theme(good) and game.ui.theme.focus == (0, 200, 255, 255)
+        finally:
+            demo.THEMES["light"] = light
+        _ui_key(game, bk.K_F5)                                 # F5 reloads the shipped file
+        assert game.ui.text(game.status) == "light theme reloaded" and game.ui.theme == light
     finally:
         game.close()
 

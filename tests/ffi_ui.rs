@@ -1273,3 +1273,74 @@ fn gpu_drawing_matches_software() {
     let (x, y) = (ui_scene::W as i32 - 6 - 48, ui_scene::H as i32 - 6 - 36);
     assert_eq!(px.get(x, y), Some(Color::new(255, 0, 0, 255)));
 }
+
+fn c_theme_text(t: &BkUiTheme) -> Result<String, i32> {
+    let mut n = 0usize;
+    let code = unsafe { bk_ui_theme_to_text(t, null_mut(), 0, &mut n) };
+    if code != BK_OK {
+        return Err(code);
+    }
+    let mut buf = vec![0u8; n];
+    assert_eq!(unsafe { bk_ui_theme_to_text(t, buf.as_mut_ptr(), n, &mut n) }, BK_OK);
+    assert_eq!(n, buf.len());
+    Ok(String::from_utf8(buf).unwrap())
+}
+
+#[test]
+fn theme_text_matches_rust() {
+    unsafe {
+        let mut t: BkUiTheme = std::mem::zeroed();
+        assert_eq!(bk_ui_theme_default(&mut t), BK_OK);
+        assert_eq!(c_theme_text(&t).unwrap(), ui::Theme::default().to_text());
+        // a short buffer gets a prefix and the full length
+        let mut small = [0u8; 10];
+        let mut n = 0usize;
+        assert_eq!(bk_ui_theme_to_text(&t, small.as_mut_ptr(), 10, &mut n), BK_OK);
+        assert_eq!(&small, b"brightkiln");
+        assert_eq!(n, ui::Theme::default().to_text().len());
+        assert_eq!(bk_ui_theme_to_text(&t, null_mut(), 5, &mut n), BK_ERR_NULL);
+        assert_eq!(bk_ui_theme_to_text(null(), null_mut(), 0, &mut n), BK_ERR_NULL);
+        assert_eq!(bk_ui_theme_to_text(&t, null_mut(), 0, null_mut()), BK_ERR_NULL);
+        let mut bad = t;
+        bad.button.text_px = 0.0;
+        assert_eq!(c_theme_text(&bad), Err(BK_ERR_INVALID));
+
+        let text = "brightkiln theme 1\nbutton.text_px = 20\nfocus = 1 2 3 4\n";
+        let (p, l) = s(text);
+        let mut line = 99u32;
+        let mut got: BkUiTheme = std::mem::zeroed();
+        assert_eq!(bk_ui_theme_from_text(p, l, &mut line, &mut got), BK_OK);
+        assert_eq!(line, 99); // untouched on success
+        let rust = ui::Theme::from_text(text).unwrap();
+        assert_eq!(c_theme_text(&got).unwrap(), rust.to_text());
+        assert_eq!(got.focus, 0x01020304);
+
+        let before = got;
+        let (p, l) = s("brightkiln theme 1\n\nbutton.text_px = 900\n");
+        assert_eq!(bk_ui_theme_from_text(p, l, &mut line, &mut got), BK_ERR_INVALID);
+        assert_eq!(line, 3);
+        assert_eq!(c_theme_text(&got), c_theme_text(&before)); // unchanged
+        assert_eq!(bk_ui_theme_from_text(p, l, null_mut(), &mut got), BK_ERR_INVALID);
+        assert_eq!(bk_ui_theme_from_text(p, l, null_mut(), null_mut()), BK_ERR_NULL);
+        let raw = [0xffu8, 0xfe];
+        assert_eq!(bk_ui_theme_from_text(raw.as_ptr() as *const c_char, 2, &mut line, &mut got), BK_ERR_INVALID);
+
+        let dir = std::env::temp_dir().join(format!("bk_ffi_theme_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.txt");
+        let ps = path.to_str().unwrap();
+        let (pp, pl) = s(ps);
+        assert_eq!(bk_ui_theme_save(&got, pp, pl), BK_OK);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), rust.to_text());
+        let mut back: BkUiTheme = std::mem::zeroed();
+        assert_eq!(bk_ui_theme_load(pp, pl, &mut line, &mut back), BK_OK);
+        assert_eq!(c_theme_text(&back), c_theme_text(&got));
+        assert_eq!(bk_ui_theme_save(&bad, pp, pl), BK_ERR_INVALID);
+        std::fs::write(&path, "brightkiln theme 1\nfocus = x\n").unwrap();
+        assert_eq!(bk_ui_theme_load(pp, pl, &mut line, &mut back), BK_ERR_INVALID);
+        assert_eq!(line, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(bk_ui_theme_load(pp, pl, &mut line, &mut back), BK_ERR_IO);
+        assert_eq!(bk_ui_theme_save(&got, pp, pl), BK_ERR_IO);
+    }
+}

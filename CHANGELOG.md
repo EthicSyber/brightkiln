@@ -88,6 +88,18 @@
   bindings, focus moved by the menu actions through `handle_actions` (keys and pads, wrapping at the ends), buttons that
   click on release, and while listening or asking about a clash the picked row shown hot, the others disabled and the
   feedback in a label; new `ui_left`/`ui_right` actions.
+- **UI core**, piece 5a: themes as text, from Rust, C and Python. A small format of brightkiln's own (header
+  `brightkiln theme 1`, then `name = value` lines such as `button.hovered.background = 70 80 116`,
+  `button.padding = 12 6`, `button.text_px = 16`, `focus = 255 196 64`, `slider_length = 120`; `#` comments; colours
+  `R G B` or `R G B A`; padding 1, 2 or 4 numbers; anything left out keeps the default theme's value).
+  `Theme::to_text` writes every setting in a fixed order with numbers that read back exactly; `Theme::from_text` reads
+  all or nothing, with `ThemeError::Parse` naming the line (unknown names, settings given twice, bad numbers, values
+  out of a style's limits); `Theme::load`/`save` use files (`ThemeError::Io`). C: `bk_ui_theme_to_text`,
+  `bk_ui_theme_from_text`, `bk_ui_theme_load`, `bk_ui_theme_save` (the line in `*line`, `BK_ERR_IO` for files).
+  Python: `Theme.to_text`, `Theme.from_text`, `Theme.load`, `Theme.save` and `ui.ThemeParseError` (a `ValueError`
+  with `line`). `ui_demo.py` reads its light theme from `python/themes/light.txt` and reloads it with F5 (a new
+  `reload` action). Tested: round trips (random valid themes, in Rust and Python), stable text, every error naming its
+  line, random text never panicking, C against Rust, files, and the demo's reload.
 
 ## 0.27.0
 

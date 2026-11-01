@@ -287,6 +287,24 @@ int main(void) {
   }
 #endif
 
+  /* Themes as text. */
+  {
+    BkUiTheme dt, tt;
+    CHECK(bk_ui_theme_default(&dt) == BK_OK, 220);
+    size_t tlen = 0;
+    CHECK(bk_ui_theme_to_text(&dt, NULL, 0, &tlen) == BK_OK && tlen > 100, 221);
+    char *tb = malloc(tlen);
+    CHECK(tb && bk_ui_theme_to_text(&dt, (uint8_t *)tb, tlen, &tlen) == BK_OK, 222);
+    CHECK(strncmp(tb, "brightkiln theme 1\n", 19) == 0, 223);
+    uint32_t tline = 0;
+    CHECK(bk_ui_theme_from_text(tb, tlen, &tline, &tt) == BK_OK && memcmp(&tt, &dt, sizeof tt) == 0, 224);
+    free(tb);
+    const char *tbad = "brightkiln theme 1\nfocus = 1 2\n";
+    CHECK(bk_ui_theme_from_text(S(tbad), &tline, &tt) == BK_ERR_INVALID && tline == 2, 225);
+    CHECK(bk_ui_theme_load(S("/no/such/dir/theme.txt"), &tline, &tt) == BK_ERR_IO, 226);
+    CHECK(bk_ui_theme_to_text(NULL, NULL, 0, &tlen) == BK_ERR_NULL, 227);
+  }
+
   /* Misuse. */
   uint32_t x;
   CHECK(bk_ui_add_row(ui, play, &x) == BK_ERR_INVALID, 190); /* a button holds no children */

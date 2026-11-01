@@ -628,3 +628,78 @@ def test_text_input_edits(edits, limit):
                 caret = len(model)
         assert u.text(t) == model
         assert u.caret(t) == len(model[:caret].encode("utf-8"))
+
+
+def test_theme_text_round_trip_and_files(tmp_path):
+    t = ui.Theme()
+    text = t.to_text()
+    assert text.startswith("brightkiln theme 1\n") and "\nbutton.padding = 12 6\n" in text
+    assert ui.Theme.from_text(text) == t
+    t.button.text_px = 18.5
+    t.focus = (1, 2, 3, 4)
+    t.label.padding = ui.Edges(1, 2, 3, 4)
+    back = ui.Theme.from_text(t.to_text())
+    assert back == t and back.to_text() == t.to_text()
+    assert "\nfocus = 1 2 3 4\n" in t.to_text() and "\nlabel.padding = 1 2 3 4\n" in t.to_text()
+    p = tmp_path / "t.txt"
+    t.save(p)
+    assert ui.Theme.load(p) == t and ui.Theme.load(str(p)) == t
+    assert p.read_text() == t.to_text()
+    u = ui.Ui(100, 100)
+    u.theme = ui.Theme.load(p)
+    assert u.theme == t
+    with pytest.raises(OSError):
+        ui.Theme.load(tmp_path / "missing.txt")
+    with pytest.raises(OSError):
+        t.save(tmp_path / "no" / "dir.txt")
+
+
+def test_theme_text_errors():
+    with pytest.raises(ui.ThemeParseError) as e:
+        ui.Theme.from_text("brightkiln theme 1\n# c\nbutton.text_px = 900\n")
+    assert e.value.line == 3 and "text_px" in str(e.value) and isinstance(e.value, ValueError)
+    with pytest.raises(ui.ThemeParseError) as e:
+        ui.Theme.from_text("")
+    assert e.value.line == 1
+    with pytest.raises(ui.ThemeParseError) as e:
+        ui.Theme.from_text("brightkiln theme 1\nfocus = 1 2 3\nfocus = 1 2 3\n")
+    assert e.value.line == 3 and "twice" in str(e.value)
+    bad = ui.Theme()
+    bad.slider_length = -1
+    with pytest.raises(ValueError):
+        bad.to_text()
+    with pytest.raises(ValueError):
+        bad.save("never_written.txt")
+    with pytest.raises(TypeError):
+        ui.Theme.from_text(b"brightkiln theme 1\n")
+    with pytest.raises(TypeError):
+        ui.Theme.load(3)
+
+
+_TOKENS = ("brightkiln theme 1\n", "\n", "#", " = ", "=", " ", "button", ".", "normal", "hovered", "background",
+           "text_px", "padding", "focus", "slider_length", "1", "255", "300", "-1", "0.5", "nan", "\t")
+
+
+@settings(max_examples=150, deadline=None)
+@given(st.lists(st.sampled_from(_TOKENS), max_size=60), st.text(max_size=100))
+def test_theme_text_random_never_crashes(tokens, junk):
+    for text in ("".join(tokens), junk):
+        try:
+            t = ui.Theme.from_text(text)
+        except ui.ThemeParseError as e:
+            assert e.line >= 1
+        else:
+            assert ui.Theme.from_text(t.to_text()) == t
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.lists(st.integers(0, 255), min_size=4, max_size=4),
+       st.floats(1, 512, width=32), st.floats(0, 1e6, width=32), st.floats(0, 64, width=32))
+def test_theme_text_random_round_trip(rgba, px, length, border):
+    t = ui.Theme()
+    t.checkbox.hovered.border = tuple(rgba)
+    t.slider.text_px = px
+    t.text_input_length = length
+    t.button.border_width = border
+    t.panel.padding = ui.Edges(length, px, border, 0)
+    assert ui.Theme.from_text(t.to_text()) == t

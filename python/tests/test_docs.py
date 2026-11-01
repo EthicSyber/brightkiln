@@ -183,7 +183,8 @@ def test_the_reference_describes_every_public_name():
     missing += [f"particles.{n}" for n in dir(particles) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"particles.{n}" not in reference]
     missing += [f"ui.{n}" for n in ("Ui", "Size", "Edges", "StateColors", "WidgetStyle", "Theme", "UiNav",
-                                     "UiEvent", "DrawCmd", "NoSuchWidget", "live_handles") if f"ui.{n}" not in reference]
+                                     "UiEvent", "DrawCmd", "NoSuchWidget", "ThemeParseError",
+                                     "live_handles") if f"ui.{n}" not in reference]
     missing += [f"ui.{n}" for n in dir(ui) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"ui.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"

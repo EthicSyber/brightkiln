@@ -10,7 +10,8 @@ the keyboard focus through the panel (and the viewport); the arrows then move it
 or move a text input's caret, Enter or Space presses, and Esc goes back to the game. On a pad, Start (Menu) jumps into
 the panel, the d-pad or left stick moves the focus, the bottom face button presses and the right one goes back. Type a
 name and press Enter to be greeted. F2 (or the top face button) switches between the dark and light themes, F3 (or the
-left face button) the scale between 1x and 1.25x, as for a high-DPI screen. Esc quits from the game. `--frames N` quits
+left face button) the scale between 1x and 1.25x, as for a high-DPI screen. The light theme is the text file
+python/themes/light.txt: edit it while the demo runs and press F5 to reload it. Esc quits from the game. `--frames N` quits
 after N frames; `--log-stalls` prints any long pause between frames.
 
 How it is built (see the tutorial's UI chapter):
@@ -19,6 +20,8 @@ How it is built (see the tutorial's UI chapter):
   holding the viewport and the HUD over it, on the right the settings column. The settings are a grid (labels in a
   `Fit` column, controls in a `Fill` column) with a text input, two sliders and three checkboxes (one disabled), then
   rows of buttons (one disabled) and a status label.
+- The dark theme is `ui.Theme()`; the light one is read from a theme file with `ui.Theme.load` (a wrong line is
+  reported as a `ui.ThemeParseError` with its number, and the old theme kept).
 - The game is drawn every frame into a render target exactly the size of the viewport's rectangle (it follows the
   scale and the window): a `Surface` handed over with `update_image` when drawing in software, a GPU `Canvas` turned
   into an image with `to_image` and handed over with `set_gpu_image` when drawing on the GPU, so nothing is read back.
@@ -56,6 +59,7 @@ button menu = key f1, pad start
 button theme = key f2, pad north
 button scale = key f3, pad west
 button quit = key escape
+button reload = key f5
 # The panel's navigation for pads (the keyboard navigates through the UI's own keys).
 button ui_up = pad dpad_up, pad left_y-
 button ui_down = pad dpad_down, pad left_y+
@@ -75,29 +79,9 @@ def ship_icon():
     return s
 
 
-def light_theme():
-    """The default theme recoloured: dark text on pale widgets. Every style is a copy to change and set back."""
-    t = ui.Theme()
-    ink = (30, 34, 48, 255)
-    for name in ("panel", "label", "image", "viewport"):
-        st = getattr(t, name)
-        for state in (st.normal, st.hovered, st.pressed):
-            state.text = ink
-        st.disabled.text = (30, 34, 48, 128)
-    for name, back in (("button", (226, 230, 240)), ("checkbox", (250, 250, 252)), ("text_input", (255, 255, 255))):
-        st = getattr(t, name)
-        st.normal = ui.StateColors(back, (150, 160, 190), ink)
-        st.hovered = ui.StateColors((236, 240, 250), (90, 110, 170), ink)
-        st.pressed = ui.StateColors((200, 206, 222), (90, 110, 170), ink)
-        st.disabled = ui.StateColors((236, 236, 240), (210, 212, 220), (150, 154, 168))
-    t.slider.normal = ui.StateColors((200, 206, 222), (60, 70, 110), (40, 100, 220))
-    t.slider.hovered = ui.StateColors((190, 198, 218), (30, 40, 80), (30, 80, 200))
-    t.slider.pressed = t.slider.hovered
-    t.focus = (230, 120, 20, 255)
-    return t
-
-
-THEMES = {"dark": ui.Theme(), "light": light_theme()}
+LIGHT_THEME_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "themes", "light.txt")
+# The dark theme is the default; the light one is a theme file (F5 reloads it, so it can be edited while the demo runs).
+THEMES = {"dark": ui.Theme(), "light": ui.Theme.load(LIGHT_THEME_PATH)}
 PANEL_LOOK = {"dark": ((30, 34, 50), (70, 80, 110)), "light": ((240, 242, 248), (170, 176, 196))}
 
 
@@ -139,7 +123,7 @@ class Game:
         self.score_label = u.add_label(self.hud, "")
         self.hello = u.add_label(stage, "")
         u.set_anchor(self.hello, "bottom", (0, -10))
-        self.hint = u.add_label(stage, "Tab: panel   F2: theme   F3: scale   Esc: quit")
+        self.hint = u.add_label(stage, "Tab: panel   F2: theme   F3: scale   F5: reload   Esc: quit")
         u.set_anchor(self.hint, "bottom_right", (-8, -8))
 
         # Right: the settings.
@@ -251,6 +235,17 @@ class Game:
         self.apply_theme()
         self.say(f"theme: {self.theme_name}")
 
+    def reload_theme(self, path=None):
+        """Read the light theme's file again (F5); a wrong file is reported and the old theme kept."""
+        try:
+            THEMES["light"] = ui.Theme.load(path or LIGHT_THEME_PATH)
+        except (ui.ThemeParseError, OSError) as e:
+            self.say(f"light.txt: {e}")
+            return False
+        self.apply_theme()
+        self.say("light theme reloaded")
+        return True
+
     def toggle_scale(self):
         s = SCALES[(SCALES.index(self.ui.scale) + 1) % len(SCALES)] if self.ui.scale in SCALES else SCALES[0]
         self.ui.scale = s
@@ -315,6 +310,8 @@ class Game:
             self.toggle_theme()
         if c.pressed("scale"):
             self.toggle_scale()
+        if c.pressed("reload"):
+            self.reload_theme()
         if c.pressed("quit") and not panel:
             self.say("quit pressed")
             self.running = False

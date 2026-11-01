@@ -33,6 +33,30 @@
 //! [`Ui::handle_actions`] reads the app's own [`UiNav`] actions. The focused widget is outlined in the theme's focus
 //! colour.
 //!
+//! **Themes as text**: [`Theme::to_text`] / [`Theme::from_text`] (and [`Theme::save`] / [`Theme::load`] for files)
+//! keep a look in a small text format of brightkiln's own, one `name = value` per line:
+//!
+//! ```text
+//! brightkiln theme 1
+//! # Everything left out keeps the default (dark) theme's value.
+//! button.normal.background = 120 60 40
+//! button.hovered.background = 150 80 50 255   # R G B, or R G B A
+//! button.padding = 12 6                       # all sides, X Y, or left top right bottom
+//! button.text_px = 18
+//! focus = 255 196 64
+//! slider_length = 140
+//! ```
+//!
+//! The first line that is not blank or a comment is `brightkiln theme 1`; `#` starts a comment that runs to the end
+//! of the line. Each setting may come at most once, in any order. Styles are `panel`, `label`, `button`, `image`,
+//! `checkbox`, `slider`, `text_input` and `viewport`, each with `STYLE.STATE.PART` colours (states `normal`,
+//! `hovered`, `pressed`, `disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and
+//! `STYLE.border_width`; theme-wide are `focus`, `slider_length` and `text_input_length`. A colour is 3 or 4 whole
+//! numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be within the
+//! limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
+//! [`ThemeError::Parse`] with its line number (from 1). [`Theme::to_text`] writes every setting in a fixed order with
+//! numbers that read back exactly.
+//!
 //! The same toolkit is in C (`bk_ui_*`, docs/c-api.md, section "UI") and Python (`brightkiln.ui`, docs/reference.md
 //! and the tutorial's section 16, "User interface"); `python/ui_demo.py` shows every part of it.
 //!
@@ -71,11 +95,13 @@ mod layout;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod theme_text;
 mod widgets;
 
 pub use draw::DrawCmd;
 pub use focus::UiNav;
 pub use theme::{StateColors, Theme, WidgetStyle};
+pub use theme_text::ThemeError;
 
 use crate::surface::{Color, Rect, Surface};
 use crate::text::Font;

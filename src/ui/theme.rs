@@ -189,7 +189,7 @@ impl Theme {
         }
     }
 
-    pub(super) fn check(&self) -> Result<(), UiError> {
+    pub(crate) fn check(&self) -> Result<(), UiError> {
         let styles = [&self.panel, &self.label, &self.button, &self.image];
         for s in styles.into_iter().chain([&self.checkbox, &self.slider, &self.text_input, &self.viewport]) {
             s.check()?;

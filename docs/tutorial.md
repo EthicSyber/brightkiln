@@ -2335,6 +2335,54 @@ u.draw(screen)
 bk.image.save(screen, "themed.png")
 ```
 
+#### Themes in files
+
+A theme can live in a text file, so a game's look can be changed without touching its code (and reloaded while it
+runs). The format is brightkiln's own: a header line, then one `name = value` per line. Anything left out keeps the
+default theme's value, so a file only lists what it changes; `#` starts a comment.
+
+```text
+brightkiln theme 1
+# A warm look for the menu buttons.
+button.normal.background = 120 60 40
+button.hovered.background = 150 80 50 255   # R G B is opaque; R G B A
+button.padding = 14 8                       # all sides, X Y, or left top right bottom
+button.text_px = 18
+focus = 255 196 64
+slider_length = 140
+```
+
+The names are `STYLE.STATE.PART` for colours (styles `panel`, `label`, `button`, `image`, `checkbox`, `slider`,
+`text_input`, `viewport`; states `normal`, `hovered`, `pressed`, `disabled`; parts `background`, `border`, `text`),
+`STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`, and the theme-wide `focus`, `slider_length` and
+`text_input_length`. Each may appear once. Colours are whole numbers from 0 to 255; the other values are decimal
+numbers within a style's limits (`text_px` 1 to 512, `border_width` 0 to 64, lengths and padding 0 to 1e6).
+
+`ui.Theme.load(path)` and `ui.Theme.from_text(text)` read one; `theme.save(path)` and `theme.to_text()` write every
+setting in a fixed order, with numbers that read back exactly. Reading is all or nothing: a wrong line raises
+`ui.ThemeParseError` (a `ValueError`) whose `line` says where, and nothing changes.
+
+```python
+from brightkiln import ui
+
+warm = ui.Theme.from_text("""\
+brightkiln theme 1
+button.normal.background = 120 60 40   # the rest stays dark
+button.text_px = 18
+""")
+assert warm.button.normal.background == (120, 60, 40, 255) and warm.slider == ui.Theme().slider
+warm.save("warm.txt")
+assert ui.Theme.load("warm.txt") == warm
+
+u = ui.Ui(300, 160)
+try:
+    u.theme = ui.Theme.load("warm.txt")
+except (ui.ThemeParseError, OSError) as e:   # keep the old look, say what is wrong
+    print("theme not loaded:", e)
+```
+
+`python/ui_demo.py` keeps its light theme in `python/themes/light.txt` and reloads it with F5.
+
 ### Fonts and images
 
 The built-in font is `ui.BUILTIN_FONT`. `register_font` adds another (the UI keeps its own copy) and `set_font` uses it

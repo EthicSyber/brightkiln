@@ -1288,6 +1288,64 @@ int main(void) {
 }
 ```
 
+### Themes as text
+
+A `BkUiTheme` can be kept in a text file, one `name = value` per line after the header `brightkiln theme 1`
+(`button.hovered.background = 70 80 116`, `button.padding = 12 6`, `button.text_px = 16`, `focus = 255 196 64`,
+`slider_length = 120`; `#` starts a comment). Settings left out keep the `bk_ui_theme_default` values; the full list
+of names is in the tutorial's section 16 and the Rust UI guide. A colour is `R G B` (opaque) or `R G B A`, 0 to 255;
+padding is 1, 2 or 4 numbers (all sides; X Y; left top right bottom).
+
+`bk_ui_theme_to_text(&theme, buf, cap, &len)` writes every setting in a fixed order with numbers that read back
+exactly (ask with a null buffer and `cap` 0 for the length; the text is not zero-terminated).
+`bk_ui_theme_from_text(text, len, &line, &theme)` reads text; `bk_ui_theme_load(path, len, &line, &theme)` and
+`bk_ui_theme_save(&theme, path, len)` use files (`BK_ERR_IO` if one cannot be read or written). Wrong text is
+`BK_ERR_INVALID` with the line (from 1) in `*line` (may be `NULL`) and the problem in `bk_last_error_message`;
+`*theme` is then unchanged. Writing or saving an invalid theme is `BK_ERR_INVALID`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const char *text =
+      "brightkiln theme 1\n"
+      "# A warmer button; the rest stays dark.\n"
+      "button.normal.background = 120 60 40\n"
+      "button.hovered.background = 150 80 50\n"
+      "button.text_px = 18\n";
+  BkUiTheme warm;
+  uint32_t line = 0;
+  if (bk_ui_theme_from_text(text, strlen(text), &line, &warm) != BK_OK) return 1;
+  int ok = warm.button.normal.background == 0x783c28ffu && warm.button.text_px == 18.0f;
+
+  BkUi *ui = NULL;
+  if (bk_ui_new(320, 240, &ui) != BK_OK || bk_ui_set_theme(ui, &warm) != BK_OK) return 2;
+
+  /* Write it back out: ask for the length, then fill a buffer. */
+  size_t len = 0;
+  if (bk_ui_theme_to_text(&warm, NULL, 0, &len) != BK_OK) return 3;
+  char *buf = malloc(len);
+  if (!buf || bk_ui_theme_to_text(&warm, (uint8_t *)buf, len, &len) != BK_OK) return 4;
+  BkUiTheme copy;
+  ok = ok && bk_ui_theme_from_text(buf, len, NULL, &copy) == BK_OK;
+  ok = ok && memcmp(&copy, &warm, sizeof copy) == 0;
+  free(buf);
+
+  /* A wrong line is reported by number, and the theme is left alone. */
+  const char *bad = "brightkiln theme 1\nbutton.text_px = 900\n";
+  ok = ok && bk_ui_theme_from_text(bad, strlen(bad), &line, &copy) == BK_ERR_INVALID && line == 2;
+  char msg[256] = {0};
+  bk_last_error_message((uint8_t *)msg, sizeof msg - 1);
+  printf("line %u: %s\n", (unsigned)line, msg);
+  bk_ui_free(ui);
+  return ok ? 0 : 5;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:

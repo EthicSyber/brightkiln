@@ -24,6 +24,8 @@ widget's kind, or a bad value, raises ``ValueError``; a wrong type raises ``Type
 Sizes are `Size` values (``ui.FIT``, ``ui.Size.fixed(px)``, ``ui.Size.fill(weight)``; a plain number means fixed);
 alignments, anchors, widget kinds and event kinds are strings (``"center"``, ``"bottom_right"``, ``"slider"``,
 ``"clicked"``); colours are ``(r, g, b[, a])`` tuples; looks are `StateColors`, `WidgetStyle` and `Theme` values.
+A theme can be kept in a text file (`Theme.load`, `Theme.save`, `Theme.from_text`, `Theme.to_text`; the format is in
+the tutorial's section 16); wrong text raises `ThemeParseError` (a ``ValueError``) with the line number.
 """
 import ctypes
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_void_p
@@ -55,6 +57,17 @@ _MODS = ((1, 2), (2, 1), (4, 4), (8, 8))
 
 class NoSuchWidget(ValueError):
     """Raised for a widget id that is not live (removed, or never made)."""
+
+
+class ThemeParseError(ValueError):
+    """Theme text that could not be read; `line` is its line number (from 1)."""
+
+    def __init__(self, message, line):
+        super().__init__(message)
+        self.line = line
+
+
+_IO = -9
 
 
 class _CSize(Structure):
@@ -150,6 +163,10 @@ _sig = {
     "bk_ui_theme_default": [POINTER(_CTheme)],
     "bk_ui_set_theme": [_P, POINTER(_CTheme)],
     "bk_ui_theme": [_P, POINTER(_CTheme)],
+    "bk_ui_theme_to_text": [POINTER(_CTheme), c_char_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_theme_from_text": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_CTheme)],
+    "bk_ui_theme_load": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_CTheme)],
+    "bk_ui_theme_save": [POINTER(_CTheme), c_char_p, c_size_t],
     "bk_ui_register_font": [_P, _P, POINTER(c_uint32)],
     "bk_ui_set_font": [_P, _W, c_uint32],
     "bk_ui_register_image": [_P, _P, POINTER(c_uint32)],
@@ -204,6 +221,22 @@ def _check(code):
     if code < 0:
         raise BrightkilnError(f"brightkiln: {_ERR_NAMES.get(code, 'error')} (code {code}): {_last_error()}")
     return code
+
+
+def _check_io(code):
+    if code == _IO:
+        raise OSError(_last_error())
+    return _check(code)
+
+
+def _path_arg(path):
+    if hasattr(path, "__fspath__"):
+        path = path.__fspath__()
+    if isinstance(path, bytes):
+        return path
+    if not isinstance(path, str):
+        raise TypeError("path must be a str, bytes or path-like object")
+    return path.encode("utf-8")
 
 
 def live_handles():
@@ -461,6 +494,45 @@ class Theme:
                 raise TypeError(f"Theme.{n} must be a WidgetStyle")
         return _CTheme(*[getattr(self, n)._to_c() for n in _STYLE_NAMES], _rgba(self.focus),
                        _num(self.slider_length, "slider_length"), _num(self.text_input_length, "text_input_length"))
+
+    def to_text(self):
+        """The theme as theme text (see the tutorial's section 16): every setting, one per line in a fixed order,
+        with numbers that read back exactly. ``ValueError`` if the theme is not valid."""
+        n = c_size_t()
+        c = self._to_c()
+        _check(_L.bk_ui_theme_to_text(ctypes.byref(c), None, 0, ctypes.byref(n)))
+        buf = ctypes.create_string_buffer(max(n.value, 1))
+        _check(_L.bk_ui_theme_to_text(ctypes.byref(c), buf, n.value, ctypes.byref(n)))
+        return buf.raw[: n.value].decode("utf-8")
+
+    @classmethod
+    def from_text(cls, text):
+        """A theme read from theme text; settings left out keep the default theme's values. `ThemeParseError`
+        (a ``ValueError``) names the wrong line; nothing is read then."""
+        b = _text(text)
+        return cls._read(_L.bk_ui_theme_from_text, b, len(b))
+
+    @classmethod
+    def load(cls, path):
+        """A theme read from the theme text file at `path`. ``OSError`` if it cannot be read, `ThemeParseError` if
+        the text is wrong."""
+        b = _path_arg(path)
+        return cls._read(_L.bk_ui_theme_load, b, len(b))
+
+    def save(self, path):
+        """Write the theme as theme text to the file at `path`. ``ValueError`` if the theme is not valid,
+        ``OSError`` if the file cannot be written."""
+        b = _path_arg(path)
+        _check_io(_L.bk_ui_theme_save(ctypes.byref(self._to_c()), b, len(b)))
+
+    @classmethod
+    def _read(cls, fn, *args):
+        c, at = _CTheme(), c_uint32()
+        code = fn(*args, ctypes.byref(at), ctypes.byref(c))
+        if code == _INVALID and at.value:
+            raise ThemeParseError(_last_error(), at.value)
+        _check_io(code)
+        return cls._from_c(c)
 
     def __eq__(self, other):
         return isinstance(other, Theme) and bytes(self._to_c()) == bytes(other._to_c())
