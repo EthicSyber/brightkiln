@@ -88,8 +88,9 @@ pub(super) fn build(ui: &mut Ui) {
         // The topmost floating window of a dock is drawn in its pressed colours.
         let colors = *style.colors(n.enabled, ui.is_pressed(id) || ui.is_top_float(id), ui.is_hovered(id));
         let is_view = matches!(n.content, Content::View(_));
-        // A view's rows are drawn from its state (not copied here).
-        let (rect, font, content) = (n.rect, n.font, if is_view { Content::Row } else { n.content.clone() });
+        let is_text = matches!(n.content, Content::Text(_));
+        // A view's rows and an editor's text are drawn from their state (not copied here).
+        let (rect, font, content) = (n.rect, n.font, if is_view || is_text { Content::Row } else { n.content.clone() });
         let thickness = ((style.border_width * ui.scale).round() as i32).max(1);
         let border = style.border_width > 0.0 && colors.border.a > 0;
         // Checkboxes and sliders draw the background and border on their parts, not over the whole widget; splits
@@ -174,35 +175,7 @@ pub(super) fn build(ui: &mut Ui) {
                     }
                 }
             }
-            Content::TextInput(t) => {
-                let cb = content_box(ui, id);
-                let f = &mut ui.fonts[font.0 as usize - 1];
-                let (tw, th) = f.measure(&t.text, px);
-                let caret_x = f.measure(&t.text[..t.caret], px).0;
-                let caret_w = (ui.scale.round() as i32).max(1);
-                // Scroll so the caret shows, and no further than the text needs.
-                let mut scroll = t.scroll;
-                if caret_x - scroll > cb.w - caret_w {
-                    scroll = caret_x - (cb.w - caret_w);
-                }
-                if caret_x < scroll {
-                    scroll = caret_x;
-                }
-                scroll = scroll.min((tw + caret_w - cb.w).max(0)).max(0);
-                if let Some(Content::TextInput(st)) = ui.nodes[id.0 as usize - 1].as_mut().map(|n| &mut n.content) {
-                    st.scroll = scroll;
-                }
-                let y = cb.y + (cb.h - th).div_euclid(2);
-                cmds.push(DrawCmd::PushClip(cb));
-                if !t.text.is_empty() && colors.text.a > 0 {
-                    cmds.push(DrawCmd::Text { x: cb.x - scroll, y, text: t.text, px, color: colors.text, font });
-                }
-                if ui.focus == Some(id) && colors.text.a > 0 {
-                    let caret = Rect { x: cb.x - scroll + caret_x, y, w: caret_w, h: th };
-                    cmds.push(DrawCmd::Rect { rect: caret, color: colors.text });
-                }
-                cmds.push(DrawCmd::PopClip);
-            }
+            _ if is_text => super::text_edit::draw(ui, &mut cmds, id, colors.text, px, font),
             Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
             Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
             Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),
@@ -215,7 +188,9 @@ pub(super) fn build(ui: &mut Ui) {
             cmds.push(DrawCmd::RectOutline { rect, thickness, color: ui.theme.focus });
         }
         let n = ui.node(id).expect("the tree holds live widgets");
-        if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_)) {
+        if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_))
+            || matches!(&n.content, Content::Text(e) if e.multi)
+        {
             stack.push(Visit::Over(id));
         }
         let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);

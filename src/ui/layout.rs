@@ -166,10 +166,16 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             [px + label, px.max(h as f32 / ui.scale)]
         }
         Content::Slider(_) => [ui.theme.slider_length, n.style.unwrap_or(ui.theme.slider).text_px],
-        Content::TextInput(_) => {
+        Content::Text(e) => {
             let px = n.style.unwrap_or(ui.theme.text_input).text_px;
             let (_, h) = ui.fonts[n.font.0 as usize - 1].measure("", px * ui.scale);
-            [ui.theme.text_input_length, h as f32 / ui.scale]
+            let h = h as f32 / ui.scale;
+            if e.multi {
+                let w = if fill[0] { 0.0 } else { ui.theme.text_input_length };
+                [w, if fill[1] { 0.0 } else { h * super::text_edit::AREA_FIT_LINES }]
+            } else {
+                [ui.theme.text_input_length, h]
+            }
         }
         Content::Row | Content::Column => {
             let a = if matches!(n.content, Content::Row) { 0 } else { 1 };
@@ -286,6 +292,10 @@ fn set_span(nodes: &mut Nodes, id: WidgetId, a: usize, span: (f32, f32)) {
 fn arrange(ui: &mut Ui, id: WidgetId) {
     if matches!(get(&ui.nodes, id).content, Content::View(_)) {
         ui.view_arrange(id);
+        return;
+    }
+    if matches!(&get(&ui.nodes, id).content, Content::Text(e) if e.multi) {
+        ui.text_arrange(id);
         return;
     }
     let n = get(&ui.nodes, id);

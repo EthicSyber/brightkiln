@@ -390,7 +390,7 @@ proptest! {
                 TextOp::Limit(m) => ui.set_max_chars(t, m).unwrap(),
             }
             let (text, caret) = (ui.text(t).unwrap().to_string(), ui.caret(t).unwrap());
-            prop_assert!(text.is_char_boundary(caret), "caret {} splits {:?}", caret, text);
+            prop_assert!(caret <= text.chars().count(), "caret {} past {:?}", caret, text);
             prop_assert!(!text.chars().any(char::is_control));
             if let Some(m) = ui.max_chars(t) {
                 prop_assert!(text.chars().count() <= m);

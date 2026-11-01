@@ -181,6 +181,10 @@ pub(super) enum Drag {
         column: usize,
         grab: f32,
     },
+    /// Selecting text in a text input or text area.
+    Text {
+        widget: WidgetId,
+    },
 }
 
 impl Drag {
@@ -192,6 +196,7 @@ impl Drag {
             Drag::Dock { dock, .. } => dock,
             Drag::FloatSize { float, .. } => float,
             Drag::Column { table, .. } => table,
+            Drag::Text { widget } => widget,
         }
     }
 
@@ -563,6 +568,7 @@ impl Ui {
         match &self.node(id)?.content {
             Content::Scroll(s) => Ok(s),
             Content::View(v) => Ok(&v.scroll),
+            Content::Text(e) if e.multi => Ok(&e.scroll),
             _ => Err(UiError::WrongKind),
         }
     }
@@ -571,6 +577,7 @@ impl Ui {
         match &mut self.node_mut(id)?.content {
             Content::Scroll(s) => Ok(s),
             Content::View(v) => Ok(&mut v.scroll),
+            Content::Text(e) if e.multi => Ok(&mut e.scroll),
             _ => Err(UiError::WrongKind),
         }
     }
@@ -810,6 +817,7 @@ impl Ui {
             }
             Drag::Tab { tabs, page } => self.tab_drag_to(tabs, page, p),
             Drag::Column { table, column, grab } => self.column_drag_to(table, column, grab, p[0]),
+            Drag::Text { widget } => self.text_drag(widget, x, y),
             Drag::Dock { .. } | Drag::FloatSize { .. } => self.dock_drag_to(d, p),
             Drag::Thumb { scroll, axis: a, grab } => {
                 let Ok(st) = self.scroll_state(scroll) else { return };

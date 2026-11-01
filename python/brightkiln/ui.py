@@ -989,8 +989,8 @@ class Ui:
         return s.value if _check(_L.bk_ui_slider_step(self._handle, _id(widget), ctypes.byref(s))) else None
 
     def caret(self, widget):
-        """Where a text input's caret is, as a byte offset into its UTF-8 text (use ``len(text.encode()[:caret]
-        .decode())`` for characters)."""
+        """Where a text input's caret is, as a character offset into its text (``text[:caret]`` is the text
+        before it)."""
         c = c_size_t()
         _check(_L.bk_ui_caret(self._handle, _id(widget), ctypes.byref(c)))
         return c.value

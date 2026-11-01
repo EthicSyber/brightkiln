@@ -194,6 +194,7 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "float_border" => t.float_border = one(name, args)?,
         "dock_target" => t.dock_target = one(name, args)?,
         "tree_indent" => t.tree_indent = one(name, args)?,
+        "selection" => t.selection = color_of(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -263,6 +264,7 @@ impl Theme {
         out += &format!("float_border = {}\n", num(self.float_border));
         out += &format!("dock_target = {}\n", num(self.dock_target));
         out += &format!("tree_indent = {}\n", num(self.tree_indent));
+        out += &format!("selection = {}\n", color_text(self.selection));
         out
     }
 

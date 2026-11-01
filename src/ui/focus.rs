@@ -51,6 +51,7 @@ impl Ui {
                     | WidgetKind::Checkbox
                     | WidgetKind::Slider
                     | WidgetKind::TextInput
+                    | WidgetKind::TextArea
                     | WidgetKind::Viewport
                     | WidgetKind::List
                     | WidgetKind::Tree
@@ -94,6 +95,7 @@ impl Ui {
                 | WidgetKind::Checkbox
                 | WidgetKind::Slider
                 | WidgetKind::TextInput
+                | WidgetKind::TextArea
                 | WidgetKind::Viewport
                 | WidgetKind::Split
                 | WidgetKind::Tabs
@@ -262,6 +264,19 @@ impl Ui {
                 return true;
             }
         }
+        if let Some(f) = self.focus.filter(|_| kind == Some(WidgetKind::TextArea)) {
+            match code {
+                BK_K_RETURN | BK_K_KP_ENTER if ctrl || mods.contains(Mods::SUPER) => self.activate(f),
+                BK_K_ESCAPE => self.back(),
+                BK_K_TAB if nav => {
+                    self.focus_step(mods.contains(Mods::SHIFT));
+                }
+                _ => {
+                    self.text_key(f, code, mods);
+                }
+            }
+            return true;
+        }
         if !ctrl
             && matches!(code, BK_K_PAGEUP | BK_K_PAGEDOWN)
             && self.page_scroll(if code == BK_K_PAGEUP { -1.0 } else { 1.0 })
@@ -283,7 +298,7 @@ impl Ui {
                     self.focus_dir(Dir::Down);
                 }
                 _ => {
-                    self.edit_key(f, code);
+                    self.text_key(f, code, mods);
                 }
             }
             return true;

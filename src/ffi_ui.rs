@@ -91,6 +91,8 @@ pub const BK_UI_KIND_LIST: u32 = 16;
 pub const BK_UI_KIND_TREE: u32 = 17;
 /// A tree whose rows show cells in columns under a header.
 pub const BK_UI_KIND_TABLE: u32 = 18;
+/// Many lines of editable text.
+pub const BK_UI_KIND_TEXT_AREA: u32 = 19;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -452,6 +454,7 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::List => BK_UI_KIND_LIST,
         WidgetKind::Tree => BK_UI_KIND_TREE,
         WidgetKind::Table => BK_UI_KIND_TABLE,
+        WidgetKind::TextArea => BK_UI_KIND_TEXT_AREA,
     }
 }
 
@@ -1152,7 +1155,7 @@ pub unsafe extern "C" fn bk_ui_slider_step(ui: *const BkUi, id: u32, step: *mut 
     })
 }
 
-/// Where a text input's caret is: a byte offset into its text, always on a character boundary.
+/// Where a text input's or text area's caret is: a character offset into its text.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_caret(ui: *const BkUi, id: u32, caret: *mut usize) -> i32 {
     with(ui, |u| {

@@ -983,7 +983,7 @@ fn controls() {
         assert_eq!(c_text(ui, ti).as_deref(), Some("héllo"));
         let mut caret = 0;
         assert_eq!(bk_ui_caret(ui, ti, &mut caret), BK_OK);
-        assert_eq!(caret, 6);
+        assert_eq!(caret, 5, "characters, not bytes");
         assert_eq!(bk_ui_caret(ui, sl, &mut caret), BK_ERR_INVALID);
         let mut max = 9;
         assert_eq!(bk_ui_max_chars(ui, ti, &mut max), 0);

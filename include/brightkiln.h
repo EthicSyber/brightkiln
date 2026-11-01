@@ -1164,6 +1164,11 @@
 #define BK_UI_KIND_TABLE 18
 
 /**
+ * Many lines of editable text.
+ */
+#define BK_UI_KIND_TEXT_AREA 19
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -6558,7 +6563,7 @@ int32_t bk_ui_set_slider_step(BkUi *ui,
 int32_t bk_ui_slider_step(const BkUi *ui, uint32_t id, float *step);
 
 /**
- * Where a text input's caret is: a byte offset into its text, always on a character boundary.
+ * Where a text input's or text area's caret is: a character offset into its text.
  */
 int32_t bk_ui_caret(const BkUi *ui, uint32_t id, size_t *caret);
 

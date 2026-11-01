@@ -105,6 +105,15 @@
 //! double click, timed by [`Ui::step`]), [`UiEventKind::Expanded`], [`UiEventKind::Collapsed`],
 //! [`UiEventKind::Toggled`] (a row's check box), [`UiEventKind::Sorted`] and [`UiEventKind::ColumnResized`] events.
 //!
+//! **Text editing**: a text input ([`Ui::add_text_input`], one line) and a text area ([`Ui::add_text_area`], many
+//! lines, optionally wrapped with [`Ui::set_wrap`]) share one editor: a selection ([`Ui::text_selection`], positions
+//! in characters), word and line moves, mouse selection with double and triple clicks, undo and redo in steps
+//! ([`Ui::undo`], [`Ui::set_undo_limit`]), copy, cut and paste through a [`Clipboard`] ([`Ui::set_clipboard`]), and
+//! IME composition ([`Ui::ime_preedit`], [`Ui::ime_commit`], [`Ui::ime_rect`] for the candidate window). A text area
+//! measures and draws only the lines that show, so it holds long texts. Edits queue [`UiEventKind::Changed`]; Enter
+//! in a text input or Ctrl+Enter in a text area queues [`UiEventKind::Submitted`]. Selected text is underlaid with
+//! the theme's `selection` colour.
+//!
 //! **Immediate style**: for panels rebuilt from game state each frame (debug overlays, quick tools), the
 //! `imm_*` calls describe the panel as code instead: between [`Ui::imm_begin`] and [`Ui::imm_end`], `if
 //! ui.imm_button("Play")? { .. }`, `ui.imm_checkbox("Sound", &mut sound)?`, `ui.imm_slider(0.0, 1.0, &mut volume)?`,
@@ -182,6 +191,7 @@ mod layout;
 mod panels;
 #[cfg(test)]
 mod tests;
+mod text_edit;
 mod theme;
 mod theme_text;
 mod views;
@@ -191,6 +201,7 @@ pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
 pub use panels::Orientation;
+pub use text_edit::Clipboard;
 pub use theme::{StateColors, Theme, WidgetStyle};
 pub use theme_text::ThemeError;
 pub use views::{RowSource, SelectionMode, ViewRow};
@@ -361,6 +372,8 @@ pub enum WidgetKind {
     Tree,
     /// A tree whose rows show cells in resizable columns under a header ([`Ui::add_table`]).
     Table,
+    /// Many lines of editable text, scrolled or wrapped ([`Ui::add_text_area`]).
+    TextArea,
 }
 
 impl WidgetKind {
@@ -382,7 +395,10 @@ impl WidgetKind {
 
     /// Whether widgets of this kind scroll their content: scroll boxes, lists, trees and tables.
     fn scrolls(self) -> bool {
-        matches!(self, WidgetKind::Scroll | WidgetKind::List | WidgetKind::Tree | WidgetKind::Table)
+        matches!(
+            self,
+            WidgetKind::Scroll | WidgetKind::List | WidgetKind::Tree | WidgetKind::Table | WidgetKind::TextArea
+        )
     }
 }
 
@@ -484,7 +500,7 @@ enum Content {
     Image(ImageId, Color),
     Checkbox(String, bool),
     Slider(widgets::SliderState),
-    TextInput(widgets::TextState),
+    Text(Box<text_edit::TextEditor>),
     Viewport(ImageId),
     Split(panels::SplitState),
     Tabs(panels::TabsState),
@@ -506,7 +522,8 @@ impl Content {
             Content::Image(..) => WidgetKind::Image,
             Content::Checkbox(..) => WidgetKind::Checkbox,
             Content::Slider(_) => WidgetKind::Slider,
-            Content::TextInput(_) => WidgetKind::TextInput,
+            Content::Text(e) if e.multi => WidgetKind::TextArea,
+            Content::Text(_) => WidgetKind::TextInput,
             Content::Viewport(_) => WidgetKind::Viewport,
             Content::Split(_) => WidgetKind::Split,
             Content::Tabs(_) => WidgetKind::Tabs,
@@ -670,6 +687,8 @@ pub struct Ui {
     mods: crate::actions::Mods, // modifier keys held, as of the last key
     time: f64,                  // seconds stepped
     stepped: bool,
+    clipboard: Box<dyn Clipboard>,
+    text_click: Option<(WidgetId, f64, u8, (i32, i32))>, // the last press on text: when, which click, where
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -709,6 +728,8 @@ impl Ui {
             mods: crate::actions::Mods::NONE,
             time: 0.0,
             stepped: false,
+            clipboard: Box::new(text_edit::LocalClipboard::default()),
+            text_click: None,
         }
     }
 
@@ -916,17 +937,18 @@ impl Ui {
         self.node(id).ok().map(|n| n.content.kind())
     }
 
-    /// The text of a label, button, checkbox or text input.
+    /// The text of a label, button, checkbox, text input or text area (whose lines are joined with "\n").
     pub fn text(&self, id: WidgetId) -> Option<&str> {
         match &self.node(id).ok()?.content {
             Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) => Some(t),
-            Content::TextInput(t) => Some(&t.text),
+            Content::Text(e) => Some(e.text()),
             _ => None,
         }
     }
 
-    /// Change the text of a label, button, checkbox or text input. A text input drops control characters (such as
-    /// line breaks), keeps at most its maximum number of characters and puts the caret at the end; no event is queued.
+    /// Change the text of a label, button, checkbox, text input or text area. A text input drops control characters
+    /// (such as line breaks; a text area keeps line breaks), keeps at most its maximum number of characters, puts the
+    /// caret at the end and clears its undo history; no event is queued.
     pub fn set_text(&mut self, id: WidgetId, text: &str) -> Result<(), UiError> {
         match &mut self.node_mut(id)?.content {
             Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) => {
@@ -936,8 +958,9 @@ impl Ui {
                 }
                 Ok(())
             }
-            Content::TextInput(t) => {
-                t.set(text);
+            Content::Text(e) => {
+                e.set(text);
+                self.layout_dirty |= e.multi;
                 self.draw_dirty = true;
                 Ok(())
             }
@@ -1197,7 +1220,7 @@ impl Ui {
                 Content::Button(_)
                 | Content::Checkbox(..)
                 | Content::Slider(_)
-                | Content::TextInput(_)
+                | Content::Text(_)
                 | Content::Viewport(_)
                 | Content::Scroll(_)
                 | Content::View(_)
@@ -1219,7 +1242,13 @@ impl Ui {
     fn interactive(&self, id: WidgetId) -> bool {
         matches!(
             self.kind(id),
-            Some(WidgetKind::Button | WidgetKind::Checkbox | WidgetKind::Slider | WidgetKind::TextInput)
+            Some(
+                WidgetKind::Button
+                    | WidgetKind::Checkbox
+                    | WidgetKind::Slider
+                    | WidgetKind::TextInput
+                    | WidgetKind::TextArea
+            )
         )
     }
 
@@ -1281,6 +1310,9 @@ impl Ui {
         if button == 2 && down && self.capture.is_none() && self.press_panel(2, hit, x, y) {
             return true;
         }
+        if down && matches!(self.drag, Some(panels::Drag::Text { .. })) {
+            self.drag = None;
+        }
         if button == 1 && down && self.capture.is_none() {
             self.raise_around(hit);
             let target = hit.filter(|&h| self.focusable(h));
@@ -1290,7 +1322,16 @@ impl Ui {
             }
             if let Some(h) = hit.filter(|&h| self.interactive(h) && self.is_enabled(h)) {
                 match self.kind(h) {
-                    Some(WidgetKind::TextInput) => self.caret_to_pointer(h, x),
+                    Some(WidgetKind::TextInput | WidgetKind::TextArea) => {
+                        if matches!(
+                            self.part_at(h, x, y),
+                            Some(panels::PartKind::Thumb(_) | panels::PartKind::Track(_))
+                        ) {
+                            self.press_panel(1, hit, x, y);
+                        } else {
+                            self.text_press(h, x, y);
+                        }
+                    }
                     Some(WidgetKind::Slider) => {
                         self.capture = Some(h);
                         self.slider_to_pointer(h, x);

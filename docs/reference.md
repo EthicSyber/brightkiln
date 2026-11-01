@@ -3716,8 +3716,7 @@ A slider's step, or None if it has none.
 
 ### Ui.caret(widget)
 
-Where a text input's caret is, as a byte offset into its UTF-8 text (use ``len(text.encode()[:caret]
-.decode())`` for characters).
+Where a text input's caret is, as a character offset into its text (``text[:caret]`` is the text before it).
 
 ### Ui.set_max_chars(widget, max_chars)
 

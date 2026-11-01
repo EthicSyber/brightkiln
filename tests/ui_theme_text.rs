@@ -18,13 +18,13 @@ fn default_round_trips_and_text_is_stable() {
     let text = t.to_text();
     assert_eq!(Theme::from_text(&text), Ok(t));
     assert_eq!(Theme::from_text(&text).unwrap().to_text(), text);
-    // 19 styles x (12 colours + padding + text_px + border_width) + 9 theme-wide + header
-    assert_eq!(text.lines().count(), 19 * 15 + 9 + 1);
+    // 19 styles x (12 colours + padding + text_px + border_width) + 10 theme-wide + header
+    assert_eq!(text.lines().count(), 19 * 15 + 10 + 1);
     assert!(text.starts_with("brightkiln theme 1\npanel.normal.background = 0 0 0 0\n"));
     assert!(text.contains("\nbutton.padding = 12 6\n"));
     assert!(text.ends_with(
         "focus = 255 196 64\nslider_length = 120\ntext_input_length = 160\nsplit_width = 6\nscrollbar_width = 10\n\
-         dock_tear = 16\nfloat_border = 4\ndock_target = 32\ntree_indent = 16\n"
+         dock_tear = 16\nfloat_border = 4\ndock_target = 32\ntree_indent = 16\nselection = 66 120 220 128\n"
     ));
     // just the header: the default theme
     assert_eq!(Theme::from_text("  # hi\n\nbrightkiln   theme 1  # ok\n"), Ok(t));
@@ -113,13 +113,13 @@ fn length() -> impl Strategy<Value = f32> {
     prop_oneof![Just(0.0f32), Just(-0.0f32), Just(1e6f32), 0.0f32..=1e6, 0.0f32..=40.0]
 }
 
-/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 229 colours, 84 lengths, 19 text
+/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 230 colours, 84 lengths, 19 text
 /// sizes, 19 border widths and 19 "symmetric padding" flags.
 type Flat = (Vec<[u8; 4]>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<bool>);
 
 fn flat() -> impl Strategy<Value = Flat> {
     (
-        prop::collection::vec(any::<[u8; 4]>(), 229),
+        prop::collection::vec(any::<[u8; 4]>(), 230),
         prop::collection::vec(length(), 84),
         prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 19),
         prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 19),
@@ -174,6 +174,7 @@ fn build(f: &Flat) -> Theme {
         float_border: ls[81],
         dock_target: ls[82],
         tree_indent: ls[83],
+        selection: c(229),
     }
 }
 

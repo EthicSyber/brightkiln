@@ -335,7 +335,7 @@ def test_controls():
     with pytest.raises(ValueError):
         u.set_value(cb, 1)
     ti = u.add_text_input(col, "héllo\n")
-    assert u.text(ti) == "héllo" and u.caret(ti) == 6
+    assert u.text(ti) == "héllo" and u.caret(ti) == 5
     assert u.max_chars(ti) is None
     u.set_max_chars(ti, 3)
     assert u.max_chars(ti) == 3 and u.text(ti) == "hél"
@@ -627,7 +627,7 @@ def test_text_input_edits(edits, limit):
             elif e == bk.K_END:
                 caret = len(model)
         assert u.text(t) == model
-        assert u.caret(t) == len(model[:caret].encode("utf-8"))
+        assert u.caret(t) == caret
 
 
 def test_theme_text_round_trip_and_files(tmp_path):

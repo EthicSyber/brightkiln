@@ -1264,6 +1264,7 @@ impl Ui {
         check(dt.is_finite() && dt >= 0.0, "a step is 0 or more seconds")?;
         self.time += dt as f64;
         self.stepped = true;
+        self.text_step();
         Ok(())
     }
 

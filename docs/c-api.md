@@ -1224,7 +1224,7 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   `_update_image` replaces them (any size), `_set_image` and `_set_tint` change image widgets and viewports, and
   `_set_gpu_image` (`BK_GPU`) draws an image from a `BkGpuImage` of the same size on canvases of its context.
 - **Controls**: `bk_ui_checked` (1 or 0)/`_set_checked`; `bk_ui_value`/`_set_value`, `_slider_range`,
-  `_set_slider_step` (null for none)/`_slider_step` (1 with the step, 0 for none); `bk_ui_caret` (a byte offset),
+  `_set_slider_step` (null for none)/`_slider_step` (1 with the step, 0 for none); `bk_ui_caret` (a character offset),
   `_set_max_chars` (null for no limit)/`_max_chars`, `_type_text`; `bk_ui_viewport_point` maps a physical pixel to
   image pixels (1 inside, 0 outside). Your own `set` calls queue no events.
 - **Focus and input**: `bk_ui_focus`, `_focused` (1 with the id, 0 for none), `_clear_focus`, `_set_key_nav`/`_key_nav`;

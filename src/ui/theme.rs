@@ -131,6 +131,8 @@ pub struct Theme {
     pub dock_target: f32,
     /// How far (logical pixels) each level of a tree is indented.
     pub tree_indent: f32,
+    /// What selected text in text inputs and text areas is underlaid with.
+    pub selection: Color,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -340,6 +342,7 @@ impl Default for Theme {
             float_border: 4.0,
             dock_target: 32.0,
             tree_indent: 16.0,
+            selection: rgba(66, 120, 220, 128),
         }
     }
 }
@@ -353,7 +356,7 @@ impl Theme {
             WidgetKind::Image => &self.image,
             WidgetKind::Checkbox => &self.checkbox,
             WidgetKind::Slider => &self.slider,
-            WidgetKind::TextInput => &self.text_input,
+            WidgetKind::TextInput | WidgetKind::TextArea => &self.text_input,
             WidgetKind::Viewport => &self.viewport,
             WidgetKind::Split => &self.split,
             WidgetKind::Tabs => &self.tabs,

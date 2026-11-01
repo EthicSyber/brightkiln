@@ -36,6 +36,13 @@
   (`add_table_column`, Fixed/Fit/Fill, resized by dragging header edges) with sort events and indicator; new events
   Expanded, Collapsed, Toggled, Sorted and ColumnResized; `Ui::step` clock (double clicks) and `Ui::set_modifiers`;
   theme styles `view`, `row`, `column_header` and `tree_indent`; `BK_UI_KIND_LIST`/`TREE`/`TABLE`.
+- Text editing (piece 3b): text inputs and the new multi-line text area (`add_text_area`, `WidgetKind::TextArea`,
+  `BK_UI_KIND_TEXT_AREA`) share one editor with per-line storage (only visible lines measured and drawn), optional
+  wrapping (`set_wrap`), selection (`text_selection`, `set_text_selection`, `selected_text`), word/line/document
+  moves, mouse drag selection with edge auto-scroll and double/triple clicks, grouped undo/redo (`undo`, `redo`,
+  `set_undo_limit`, undoable `replace_range`), a clipboard hook (`Clipboard`, `set_clipboard`) and IME composition
+  (`ime_preedit`, `ime_commit`, `ime_cancel`, `ime_rect`, `ime_wanted`); theme-wide `selection` colour. `caret` is
+  now a character offset (it was a byte offset).
 
 ## 0.28.0
 

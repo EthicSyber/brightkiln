@@ -31,91 +31,6 @@ impl SliderState {
     }
 }
 
-/// A text input's text, caret (a byte offset on a character boundary), horizontal scroll (physical pixels, kept by
-/// drawing so the caret shows) and length limit (in characters).
-#[derive(Clone, Debug, Default)]
-pub(super) struct TextState {
-    pub text: String,
-    pub caret: usize,
-    pub scroll: i32,
-    pub max_chars: Option<usize>,
-}
-
-fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
-}
-
-impl TextState {
-    pub fn set(&mut self, s: &str) {
-        self.text = clean(s);
-        self.caret = self.text.len();
-        self.limit();
-    }
-
-    /// Cut the text to `max_chars` characters (the caret stays on a character boundary).
-    fn limit(&mut self) {
-        if let Some((i, _)) = self.max_chars.and_then(|m| self.text.char_indices().nth(m)) {
-            self.text.truncate(i);
-        }
-        self.caret = self.caret.min(self.text.len());
-    }
-
-    /// Insert typed text at the caret (control characters dropped, as much as the limit allows).
-    fn insert(&mut self, s: &str) -> bool {
-        let room = match self.max_chars {
-            Some(m) => m.saturating_sub(self.text.chars().count()),
-            None => usize::MAX,
-        };
-        let add: String = clean(s).chars().take(room).collect();
-        self.text.insert_str(self.caret, &add);
-        self.caret += add.len();
-        !add.is_empty()
-    }
-
-    fn before(&self) -> Option<char> {
-        self.text[..self.caret].chars().next_back()
-    }
-
-    fn after(&self) -> Option<char> {
-        self.text[self.caret..].chars().next()
-    }
-
-    /// Apply an editing key: (the text changed, the caret moved), or `None` for a key that does not edit.
-    fn key(&mut self, code: i32) -> Option<(bool, bool)> {
-        use crate::keys::{BK_K_BACKSPACE, BK_K_DELETE, BK_K_END, BK_K_HOME, BK_K_LEFT, BK_K_RIGHT};
-        let old = self.caret;
-        let changed = match code {
-            BK_K_BACKSPACE => match self.before() {
-                Some(c) => {
-                    self.caret -= c.len_utf8();
-                    self.text.remove(self.caret);
-                    true
-                }
-                None => false,
-            },
-            BK_K_DELETE => self.after().map(|_| self.text.remove(self.caret)).is_some(),
-            BK_K_LEFT => {
-                self.caret -= self.before().map_or(0, char::len_utf8);
-                false
-            }
-            BK_K_RIGHT => {
-                self.caret += self.after().map_or(0, char::len_utf8);
-                false
-            }
-            BK_K_HOME => {
-                self.caret = 0;
-                false
-            }
-            BK_K_END => {
-                self.caret = self.text.len();
-                false
-            }
-            _ => return None,
-        };
-        Some((changed, changed || self.caret != old))
-    }
-}
-
 /// A slider's thumb width and how far the thumb travels, in physical pixels, for its content box.
 pub(super) fn slider_geometry(cb: Rect) -> (i32, i32) {
     let thumb = (cb.h / 2).max(1);
@@ -258,115 +173,6 @@ impl Ui {
         self.user_value(id, s.min + t * (s.max - s.min));
     }
 
-    /// Add a single-line text input showing `text`. When it has focus, typed text ([`Ui::type_text`], or text input
-    /// events) goes in at the caret, and Backspace, Delete, Left, Right, Home and End edit and move; each change queues
-    /// [`UiEventKind::Changed`] and Enter queues [`UiEventKind::Submitted`]. A click places the caret. The text
-    /// scrolls to keep the caret in view. Its `Fit` width is the theme's `text_input_length`.
-    ///
-    /// ```
-    /// use brightkiln::keys::BK_K_BACKSPACE;
-    /// use brightkiln::actions::Mods;
-    /// use brightkiln::ui::Ui;
-    /// let mut ui = Ui::new(300, 100);
-    /// let name = ui.add_text_input(ui.root(), "Ad").unwrap();
-    /// ui.focus(name).unwrap();
-    /// assert!(ui.type_text("ax"));
-    /// ui.key(BK_K_BACKSPACE, true, Mods::NONE);
-    /// assert_eq!(ui.text(name), Some("Ada"));
-    /// ```
-    pub fn add_text_input(&mut self, parent: WidgetId, text: &str) -> Result<WidgetId, UiError> {
-        let mut t = TextState::default();
-        t.set(text);
-        self.add(parent, Content::TextInput(t))
-    }
-
-    fn text_state(&mut self, id: WidgetId) -> Option<&mut TextState> {
-        match &mut self.node_mut(id).ok()?.content {
-            Content::TextInput(t) => Some(t),
-            _ => None,
-        }
-    }
-
-    /// Where a text input's caret is: a byte offset into its text, always on a character boundary.
-    pub fn caret(&self, id: WidgetId) -> Option<usize> {
-        match &self.node(id).ok()?.content {
-            Content::TextInput(t) => Some(t.caret),
-            _ => None,
-        }
-    }
-
-    /// The most characters a text input holds (`None`, the default, for no limit). Longer text is cut at once.
-    pub fn set_max_chars(&mut self, id: WidgetId, max: Option<usize>) -> Result<(), UiError> {
-        self.node(id)?;
-        let t = self.text_state(id).ok_or(UiError::WrongKind)?;
-        t.max_chars = max;
-        t.limit();
-        self.draw_dirty = true;
-        Ok(())
-    }
-
-    /// The most characters a text input holds (`None` for no limit, or for other widgets).
-    pub fn max_chars(&self, id: WidgetId) -> Option<usize> {
-        match &self.node(id).ok()?.content {
-            Content::TextInput(t) => t.max_chars,
-            _ => None,
-        }
-    }
-
-    /// Type `text` into the focused text input (control characters are dropped). Returns whether a text input has
-    /// focus (so the game should not take the text as input).
-    pub fn type_text(&mut self, text: &str) -> bool {
-        let Some(f) = self.focus.filter(|&f| self.kind(f) == Some(WidgetKind::TextInput)) else { return false };
-        let t = self.text_state(f).expect("a text input");
-        if t.insert(text) {
-            self.draw_dirty = true;
-            self.push_event(UiEvent { widget: f, kind: UiEventKind::Changed });
-        }
-        true
-    }
-
-    /// Apply an editing key to a text input; whether the key is one.
-    pub(super) fn edit_key(&mut self, id: WidgetId, code: i32) -> bool {
-        let Some(t) = self.text_state(id) else { return false };
-        let Some((changed, moved)) = t.key(code) else { return false };
-        if moved {
-            self.draw_dirty = true;
-        }
-        if changed {
-            self.push_event(UiEvent { widget: id, kind: UiEventKind::Changed });
-        }
-        true
-    }
-
-    /// Put a text input's caret at the character boundary nearest to x.
-    pub(super) fn caret_to_pointer(&mut self, id: WidgetId, x: i32) {
-        let cb = super::draw::content_box(self, id);
-        let n = self.node(id).expect("a live widget");
-        let px = n.style.unwrap_or(self.theme.text_input).text_px * self.scale;
-        let font = n.font;
-        let Content::TextInput(t) = &n.content else { return };
-        let (text, rel) = (t.text.clone(), x - cb.x + t.scroll);
-        let bounds: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
-        let f = &mut self.fonts[font.0 as usize - 1];
-        let mut width = |i: usize| f.measure(&text[..bounds[i]], px).0;
-        // The first boundary at or right of x (widths only grow), then the nearer of it and the one before.
-        let (mut lo, mut hi) = (0, bounds.len() - 1);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if width(mid) >= rel {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
-        }
-        if lo > 0 && rel - width(lo - 1) <= width(lo) - rel {
-            lo -= 1;
-        }
-        let caret = bounds[lo];
-        self.text_state(id).expect("a text input").caret = caret;
-        self.draw_dirty = true;
-    }
-
     /// Click a button, toggle a checkbox, submit a text input or make a split's next bar the active one.
     pub(super) fn activate(&mut self, id: WidgetId) {
         let kind = match self.kind(id) {
@@ -381,7 +187,7 @@ impl Ui {
                 self.draw_dirty = true;
                 UiEventKind::Changed
             }
-            Some(WidgetKind::TextInput) => {
+            Some(WidgetKind::TextInput | WidgetKind::TextArea) => {
                 self.submits.push(id);
                 UiEventKind::Submitted
             }
