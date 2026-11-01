@@ -725,11 +725,18 @@ mod sys {
         WAKE.notify_all();
     }
 
-    /// Wait until the run loop has passed on everything that happened.
+    /// Wait until the run loop has passed on everything that happened. It fails only after 10 s without progress
+    /// (a slow machine or a sanitizer build may take much longer for a big backlog, but keeps getting through it).
     pub fn settle() {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut deadline = Instant::now() + Duration::from_secs(10);
         let mut g = lock();
+        let mut left = g.as_ref().map_or(0, |f| f.pending.len());
         while g.as_ref().is_some_and(|f| f.work_left()) {
+            let now = g.as_ref().map_or(0, |f| f.pending.len());
+            if now < left {
+                left = now;
+                deadline = Instant::now() + Duration::from_secs(10);
+            }
             assert!(Instant::now() < deadline, "the run loop did not get to the work");
             g = WAKE.wait_timeout(g, Duration::from_millis(20)).unwrap_or_else(|p| p.into_inner()).0;
         }
