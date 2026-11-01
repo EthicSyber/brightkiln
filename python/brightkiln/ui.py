@@ -28,7 +28,9 @@ A theme can be kept in a text file (`Theme.load`, `Theme.save`, `Theme.from_text
 the tutorial's section 16); wrong text raises `ThemeParseError` (a ``ValueError``) with the line number.
 """
 import ctypes
-from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_void_p
+from ctypes import CFUNCTYPE as _CFUNCTYPE
+from ctypes import POINTER, Structure, c_char_p, c_double, c_float, c_int32, c_size_t, c_uint32, c_uint64
+from ctypes import c_void_p
 
 from . import BrightkilnError, Event, Surface, _CEvent, _L, _last_error, _rgba
 from . import Font as _Font
@@ -47,8 +49,12 @@ _INF = float("inf")
 ALIGNS = ("start", "center", "end", "stretch")
 ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right")
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
-         "viewport")
-EVENT_KINDS = ("clicked", "changed", "submitted", "back")
+         "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area")
+EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
+               "toggled", "sorted", "column_resized")
+ORIENTATIONS = ("horizontal", "vertical")
+SIDES = ("left", "right", "top", "bottom")
+SELECTION_MODES = ("none", "single", "multi")
 DRAW_KINDS = ("rect", "rect_outline", "text", "image", "push_clip", "pop_clip")
 _SIZE_KINDS = ("fit", "fixed", "fill")
 # Window modifier bits (KMOD_SHIFT 1, KMOD_CTRL 2, ALT 4, SUPER 8) to the C API's BK_UI_MOD_* bits.
@@ -57,6 +63,14 @@ _MODS = ((1, 2), (2, 1), (4, 4), (8, 8))
 
 class NoSuchWidget(ValueError):
     """Raised for a widget id that is not live (removed, or never made)."""
+
+
+class DockLayoutError(ValueError):
+    """Dock layout text that could not be read; `line` is its line number (from 1)."""
+
+    def __init__(self, message, line):
+        super().__init__(message)
+        self.line = line
 
 
 class ThemeParseError(ValueError):
@@ -91,12 +105,15 @@ class _CStyle(Structure):
                 ("padding", _CEdges), ("text_px", c_float), ("border_width", c_float)]
 
 
-_STYLE_NAMES = ("panel", "label", "button", "image", "checkbox", "slider", "text_input", "viewport")
+_STYLE_NAMES = ("panel", "label", "button", "image", "checkbox", "slider", "text_input", "viewport", "split", "tabs",
+                "tab", "scroll", "scrollbar", "dock", "float", "dock_preview", "view", "row", "column_header")
+_LENGTHS = ("slider_length", "text_input_length", "split_width", "scrollbar_width", "dock_tear", "float_border",
+            "dock_target", "tree_indent")
 
 
 class _CTheme(Structure):
-    _fields_ = [(n, _CStyle) for n in _STYLE_NAMES] + [
-        ("focus", c_uint32), ("slider_length", c_float), ("text_input_length", c_float)]
+    _fields_ = [(n, _CStyle) for n in _STYLE_NAMES] + [("focus", c_uint32)] + [(n, c_float) for n in _LENGTHS] + [
+        ("selection", c_uint32)]
 
 
 class _CNav(Structure):
@@ -104,7 +121,35 @@ class _CNav(Structure):
 
 
 class _CUiEvent(Structure):
-    _fields_ = [("widget", c_uint32), ("kind", c_uint32)]
+    _fields_ = [("widget", c_uint32), ("kind", c_uint32), ("data", c_uint64), ("ascending", c_uint32)]
+
+
+class _CDockTarget(Structure):
+    _fields_ = [("kind", c_uint32), ("node", c_uint32), ("index", c_size_t), ("side", c_uint32),
+                ("rect", c_float * 4)]
+
+
+class _CRange(Structure):
+    _fields_ = [("start", c_size_t), ("end", c_size_t)]
+
+
+_COUNT = _CFUNCTYPE(c_size_t, c_void_p, c_int32, c_uint64)
+_ROW = _CFUNCTYPE(None, c_void_p, c_int32, c_uint64, c_size_t, c_void_p)
+_KEY = _CFUNCTYPE(c_uint64, c_void_p, c_int32, c_uint64, c_size_t)
+_PARENT = _CFUNCTYPE(c_int32, c_void_p, c_uint64, POINTER(c_uint64))
+_FIND = _CFUNCTYPE(c_int32, c_void_p, c_int32, c_uint64, c_uint64, POINTER(c_size_t))
+_RELEASE = _CFUNCTYPE(None, c_void_p)
+_CGET = _CFUNCTYPE(c_int32, c_void_p, c_void_p, c_size_t, POINTER(c_size_t))
+_CSET = _CFUNCTYPE(None, c_void_p, c_void_p, c_size_t)
+
+
+class _CRowSource(Structure):
+    _fields_ = [("user", c_void_p), ("count", _COUNT), ("row", _ROW), ("key", _KEY), ("parent", _PARENT),
+                ("find", _FIND), ("release", _RELEASE)]
+
+
+class _CClipboard(Structure):
+    _fields_ = [("user", c_void_p), ("get", _CGET), ("set", _CSET), ("release", _RELEASE)]
 
 
 class _CDrawCmd(Structure):
@@ -218,6 +263,98 @@ _sig = {
     "bk_ui_draw_list": [_P, POINTER(_CDrawCmd)] + _LIST,
     "bk_ui_last_draw_list": [_P, POINTER(_CDrawCmd)] + _LIST,
     "bk_ui_draw_text": [_P, c_size_t, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_add_split": [_P, _W, c_uint32, POINTER(_W)],
+    "bk_ui_split_orientation": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_set_pane_weight": [_P, _W, c_float],
+    "bk_ui_pane_weight": [_P, _W, POINTER(c_float)],
+    "bk_ui_add_tabs": [_P, _W, POINTER(_W)],
+    "bk_ui_set_tab_title": [_P, _W] + _TEXT,
+    "bk_ui_tab_title": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_select_tab": [_P, _W],
+    "bk_ui_selected_tab": [_P, _W, POINTER(_W)],
+    "bk_ui_tab_rect": [_P, _W, POINTER(_CRect)],
+    "bk_ui_add_scroll": [_P, _W, POINTER(_W)],
+    "bk_ui_set_scroll_axes": [_P, _W, c_int32, c_int32],
+    "bk_ui_scroll_axes": [_P, _W, POINTER(c_int32), POINTER(c_int32)],
+    "bk_ui_set_scroll_offset": [_P, _W, c_float, c_float],
+    "bk_ui_scroll_offset": [_P, _W, POINTER(c_float), POINTER(c_float)],
+    "bk_ui_scroll_content_size": [_P, _W, POINTER(c_float), POINTER(c_float)],
+    "bk_ui_scroll_into_view": [_P, _W],
+    "bk_ui_pointer_wheel": [_P, c_float, c_float, c_int32, c_int32],
+    "bk_ui_add_dock": [_P, _W, POINTER(_W)],
+    "bk_ui_add_dock_panel": [_P, _W] + _TEXT + _TEXT + [POINTER(_W)],
+    "bk_ui_dock_move": [_P, _W, POINTER(_CDockTarget)],
+    "bk_ui_dock_panel": [_P, _W] + _TEXT + [POINTER(_W)],
+    "bk_ui_dock_panel_name": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_dock_panels": [_P, _W, POINTER(_W)] + _LIST,
+    "bk_ui_dock_root": [_P, _W, POINTER(_W)],
+    "bk_ui_dock_floats": [_P, _W, POINTER(_W)] + _LIST,
+    "bk_ui_dock_of": [_P, _W, POINTER(_W)],
+    "bk_ui_raise_float": [_P, _W],
+    "bk_ui_set_float_rect": [_P, _W, c_float, c_float, c_float, c_float],
+    "bk_ui_float_rect": [_P, _W] + [POINTER(c_float)] * 4,
+    "bk_ui_dock_layout_text": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_set_dock_layout_text": [_P, _W] + _TEXT + [POINTER(c_uint32)],
+    "bk_ui_save_dock_layout": [_P, _W] + _TEXT,
+    "bk_ui_load_dock_layout": [_P, _W] + _TEXT + [POINTER(c_uint32)],
+    "bk_ui_add_list": [_P, _W, POINTER(_W)],
+    "bk_ui_add_tree": [_P, _W, POINTER(_W)],
+    "bk_ui_add_table": [_P, _W, POINTER(_W)],
+    "bk_ui_set_view_source": [_P, _W, POINTER(_CRowSource)],
+    "bk_ui_row_set_key": [_P, c_uint64],
+    "bk_ui_row_add_cell": [_P] + _TEXT,
+    "bk_ui_row_set_icon": [_P, c_uint32],
+    "bk_ui_row_set_check": [_P, POINTER(c_int32)],
+    "bk_ui_row_set_has_children": [_P, c_int32],
+    "bk_ui_view_invalidate": [_P, _W],
+    "bk_ui_view_row_count": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_view_row_at": [_P, _W, c_size_t, POINTER(c_uint64)],
+    "bk_ui_view_row_index": [_P, _W, c_uint64, POINTER(c_size_t)],
+    "bk_ui_view_row_at_point": [_P, _W, c_int32, c_int32, POINTER(c_uint64)],
+    "bk_ui_set_selection_mode": [_P, _W, c_uint32],
+    "bk_ui_selection_mode": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_selection": [_P, _W, POINTER(c_uint64)] + _LIST,
+    "bk_ui_is_selected": [_P, _W, c_uint64],
+    "bk_ui_set_selection": [_P, _W, POINTER(c_uint64), c_size_t],
+    "bk_ui_view_cursor": [_P, _W, POINTER(c_uint64)],
+    "bk_ui_set_view_cursor": [_P, _W, c_uint64],
+    "bk_ui_scroll_to_row": [_P, _W, c_uint64],
+    "bk_ui_set_expanded": [_P, _W, c_uint64, c_int32],
+    "bk_ui_is_expanded": [_P, _W, c_uint64],
+    "bk_ui_add_table_column": [_P, _W] + _TEXT + [_CSize, POINTER(c_size_t)],
+    "bk_ui_remove_table_column": [_P, _W, c_size_t],
+    "bk_ui_table_column_count": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_set_column_width": [_P, _W, c_size_t, _CSize],
+    "bk_ui_column_size": [_P, _W, c_size_t, POINTER(_CSize)],
+    "bk_ui_column_width": [_P, _W, c_size_t, POINTER(c_float)],
+    "bk_ui_set_column_title": [_P, _W, c_size_t] + _TEXT,
+    "bk_ui_column_title": [_P, _W, c_size_t, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_set_sort_indicator": [_P, _W, POINTER(c_size_t), c_int32],
+    "bk_ui_sort_indicator": [_P, _W, POINTER(c_size_t), POINTER(c_int32)],
+    "bk_ui_set_modifiers": [_P, c_uint32],
+    "bk_ui_step": [_P, c_float],
+    "bk_ui_time": [_P, POINTER(c_double)],
+    "bk_ui_add_text_area": [_P, _W] + _TEXT + [POINTER(_W)],
+    "bk_ui_text_selection": [_P, _W, POINTER(c_size_t), POINTER(c_size_t)],
+    "bk_ui_set_text_selection": [_P, _W, c_size_t, c_size_t],
+    "bk_ui_selected_text": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_text_len": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_text_line_count": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_replace_range": [_P, _W, c_size_t, c_size_t] + _TEXT,
+    "bk_ui_set_wrap": [_P, _W, c_int32],
+    "bk_ui_wrap": [_P, _W],
+    "bk_ui_set_undo_limit": [_P, _W, c_size_t],
+    "bk_ui_undo_limit": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_undo": [_P, _W],
+    "bk_ui_redo": [_P, _W],
+    "bk_ui_can_undo": [_P, _W],
+    "bk_ui_can_redo": [_P, _W],
+    "bk_ui_set_clipboard": [_P, POINTER(_CClipboard)],
+    "bk_ui_ime_wanted": [_P],
+    "bk_ui_ime_preedit": [_P] + _TEXT + [POINTER(_CRange)],
+    "bk_ui_ime_commit": [_P] + _TEXT,
+    "bk_ui_ime_cancel": [_P],
+    "bk_ui_ime_rect": [_P, POINTER(_CRect)],
 }
 for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
@@ -231,7 +368,12 @@ for _n, _a in {"bk_ui_draw_canvas": [_P, _P], "bk_ui_set_gpu_image": [_P, c_uint
 
 
 def _check(code):
-    """A negative code becomes an exception (NoSuchWidget or ValueError for an invalid argument); 0 and 1 pass."""
+    """A negative code becomes an exception (NoSuchWidget or ValueError for an invalid argument); 0 and 1 pass. An
+    exception a callback (a `RowSource`, a clipboard) raised during the call is raised now."""
+    if _pending:
+        e = _pending.pop(0)
+        _pending.clear()
+        raise e
     if code == _INVALID:
         msg = _last_error()
         raise (NoSuchWidget if msg.startswith("no such widget") else ValueError)(msg)
@@ -307,6 +449,260 @@ def _read_text(fn, *args):
     buf = ctypes.create_string_buffer(max(n.value, 1))
     _check(fn(*args, buf, n.value, ctypes.byref(n)))
     return buf.raw[: n.value].decode("utf-8")
+
+
+def _u64(v, name):
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise TypeError(f"{name} must be an int, not {type(v).__name__}")
+    if not 0 <= v < 2**64:
+        raise ValueError(f"{name} must be in 0..2^64-1")
+    return v
+
+
+def _usize(v, name):
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise TypeError(f"{name} must be an int, not {type(v).__name__}")
+    if not 0 <= v < 2**63:
+        raise ValueError(f"{name} must be 0 or more")
+    return v
+
+
+# Exceptions raised in callbacks, re-raised by `_check` after the call that ran them (they must not cross C).
+_pending = []
+# What callbacks stand for, by the token passed to C as their user data; dropped when the Ui releases it.
+_keep = {}
+_next_token = [0]
+
+
+def _new_token(obj):
+    _next_token[0] += 1
+    _keep[_next_token[0]] = obj
+    return _next_token[0]
+
+
+def _fail(e):
+    if not _pending:
+        _pending.append(e)
+
+
+class ViewRow:
+    """One row of a view, as `RowSource.row` fills it: `key` (an int naming the row, unique in the view and stable
+    while the data does not change; it comes set to the row's index), `cells` (a list of str, one per column; a list
+    or tree shows the first), `icon` (a registered image id, or None), `check` (None for no check box, else whether
+    it is checked) and `has_children` (whether a tree's or table's row can be expanded)."""
+
+    __slots__ = ("key", "cells", "icon", "check", "has_children")
+
+    def __init__(self, key=0):
+        self.key, self.cells, self.icon, self.check, self.has_children = key, [], None, None, False
+
+    def cell(self, text):
+        """Add a cell's text (the next column); returns the row."""
+        self.cells.append(text)
+        return self
+
+    def __repr__(self):
+        return (f"ui.ViewRow(key={self.key}, cells={self.cells!r}, icon={self.icon!r}, check={self.check!r}, "
+                f"has_children={self.has_children!r})")
+
+
+class RowSource:
+    """Where a view's rows come from (`Ui.set_view_source`): subclass it and override `count` and `row`. `parent` is
+    None for the top level and a row's key for its children. The view asks only for rows it shows and asks again
+    after `Ui.view_invalidate`; between those calls the answers must not change. The methods run inside Ui calls,
+    so they must not call that Ui; an exception in one is raised after the Ui call returns.
+
+    `key`, `parent` and `find` are optional: override `key` when making a row is slow, and `parent` in trees and
+    tables whose rows have children."""
+
+    def count(self, parent):
+        """How many rows `parent` has."""
+        raise NotImplementedError
+
+    def row(self, parent, index, row):
+        """Fill `row` (a `ViewRow`, its key preset to `index`) for row `index` of `parent`."""
+        raise NotImplementedError
+
+    def key(self, parent, index):
+        """The key of row `index` of `parent` (by default: fill the row and read its key)."""
+        r = ViewRow(index)
+        self.row(parent, index, r)
+        return r.key
+
+    def parent(self, key):
+        """The key of the parent of the row with `key`, or None at the top level (the default)."""
+        return None
+
+    def find(self, parent, key):
+        """The index of the row with `key` among `parent`'s rows, or None (by default: index `key`, then a scan)."""
+        n = self.count(parent)
+        if key < n and self.key(parent, key) == key:
+            return key
+        return next((i for i in range(n) if self.key(parent, i) == key), None)
+
+    def _c(self):
+        token = _new_token(self)
+        c = _CRowSource()
+        c.user, c.count, c.row, c.release = token, _count_c, _row_c, _release_c
+        cls = type(self)
+        if cls.key is not RowSource.key:
+            c.key = _key_c
+        if cls.parent is not RowSource.parent:
+            c.parent = _parent_c
+        if cls.find is not RowSource.find:
+            c.find = _find_c
+        return c, token
+
+
+def _par(has, parent):
+    return parent if has else None
+
+
+def _count_cb(user, has, parent):
+    try:
+        n = _keep[user].count(_par(has, parent))
+        return _usize(n, "RowSource.count's result")
+    except BaseException as e:  # noqa: BLE001 - must not cross C
+        _fail(e)
+        return 0
+
+
+def _row_cb(user, has, parent, index, row):
+    try:
+        r = ViewRow(index)
+        _keep[user].row(_par(has, parent), index, r)
+        _check(_L.bk_ui_row_set_key(row, _u64(r.key, "ViewRow.key")))
+        for c in r.cells:
+            t = _text(c, "a ViewRow cell")
+            _check(_L.bk_ui_row_add_cell(row, t, len(t)))
+        if r.icon is not None:
+            _check(_L.bk_ui_row_set_icon(row, _id(r.icon, "image")))
+        if r.check is not None:
+            _check(_L.bk_ui_row_set_check(row, ctypes.byref(c_int32(_bool(r.check, "ViewRow.check")))))
+        _check(_L.bk_ui_row_set_has_children(row, _bool(r.has_children, "ViewRow.has_children")))
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+
+
+def _key_cb(user, has, parent, index):
+    try:
+        return _u64(_keep[user].key(_par(has, parent), index), "RowSource.key's result")
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+        return index
+
+
+def _parent_cb(user, key, out):
+    try:
+        p = _keep[user].parent(key)
+        if p is None:
+            return 0
+        out[0] = _u64(p, "RowSource.parent's result")
+        return 1
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+        return 0
+
+
+def _find_cb(user, has, parent, key, out):
+    try:
+        i = _keep[user].find(_par(has, parent), key)
+        if i is None:
+            return 0
+        out[0] = _usize(i, "RowSource.find's result")
+        return 1
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+        return 0
+
+
+def _release_cb(user):
+    _keep.pop(user, None)
+
+
+class _Board:
+    __slots__ = ("get", "set", "held")
+
+    def __init__(self, get, set):
+        self.get, self.set, self.held = get, set, None
+
+
+def _clip_get(user, buf, cap, length):
+    try:
+        b = _keep[user]
+        data = b.held
+        if data is None:
+            t = b.get()
+            if t is None:
+                return 0
+            data = _text(t, "the clipboard's text")
+        length[0] = len(data)
+        if len(data) > cap:
+            b.held = data  # asked again with a larger buffer
+        else:
+            b.held = None
+            ctypes.memmove(buf, data, len(data))
+        return 1
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+        return 0
+
+
+def _clip_set(user, text, length):
+    try:
+        _keep[user].set(ctypes.string_at(text, length).decode("utf-8"))
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+
+
+_count_c, _row_c, _key_c = _COUNT(_count_cb), _ROW(_row_cb), _KEY(_key_cb)
+_parent_c, _find_c, _release_c = _PARENT(_parent_cb), _FIND(_find_cb), _RELEASE(_release_cb)
+_clip_get_c, _clip_set_c = _CGET(_clip_get), _CSET(_clip_set)
+
+
+class DockTarget:
+    """Where `Ui.dock_move` puts a panel; make one with `DockTarget.tab`, `DockTarget.split` or
+    `DockTarget.float`."""
+
+    __slots__ = ("kind", "node", "index", "side", "rect")
+
+    def __init__(self, kind, node=0, index=0, side="left", rect=(0.0, 0.0, 0.0, 0.0)):
+        self.kind, self.node, self.index, self.side, self.rect = kind, node, index, side, rect
+
+    @classmethod
+    def tab(cls, stack, index=2**63 - 1):
+        """Into `stack` (a dock's tabs) as a page at `index` among its pages (by default, or past the end: last).
+        The panel becomes the selected page."""
+        return cls("tab", node=stack, index=index)
+
+    @classmethod
+    def split(cls, node, side):
+        """Into a new stack on `side` (``"left"``, ``"right"``, ``"top"`` or ``"bottom"``) of `node`: a stack or
+        split of the dock (taking half its room), a floating window, or the dock itself (a quarter of it)."""
+        return cls("split", node=node, side=side)
+
+    @classmethod
+    def float(cls, rect):
+        """Into a new floating window at `rect` ``(x, y, w, h)``, logical pixels relative to the dock's content
+        box; it goes on top."""
+        return cls("float", rect=rect)
+
+    def _to_c(self):
+        c = _CDockTarget()
+        c.kind = ("tab", "split", "float").index(self.kind)
+        c.node = _id(self.node)
+        c.index = _usize(self.index, "index")
+        c.side = _choice(self.side, SIDES, "side")
+        for i, v in enumerate(Ui._frect(self.rect)):
+            c.rect[i] = v
+        return c
+
+    def __eq__(self, other):
+        return isinstance(other, DockTarget) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
+
+    def __repr__(self):
+        return (f"ui.DockTarget({self.kind!r}, node={self.node}, index={self.index}, side={self.side!r}, "
+                f"rect={self.rect!r})")
 
 
 class Size:
@@ -482,11 +878,15 @@ class WidgetStyle:
 
 class Theme:
     """One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and anchor boxes; `label`, `button`,
-    `image`, `checkbox`, `slider`, `text_input`, `viewport`), the `focus` outline colour (transparent for none) and
-    the `Fit` widths of sliders and text inputs (`slider_length`, `text_input_length`, logical pixels without
-    padding). `Theme()` is the default dark theme."""
+    `image`, `checkbox`, `slider`, `text_input` (text areas too), `viewport`) and part: `split` (bars), `tabs`, `tab`
+    (headers), `scroll`, `scrollbar`, `dock`, `float` (floating windows), `dock_preview` (drop targets), `view`,
+    `row` (view rows) and `column_header`. Then the `focus` outline and text `selection` colours (transparent for
+    none) and the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding
+    (`slider_length`, `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged
+    out before it tears off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`.
+    `Theme()` is the default dark theme."""
 
-    __slots__ = _STYLE_NAMES + ("focus", "slider_length", "text_input_length")
+    __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS
 
     def __init__(self):
         c = _CTheme()
@@ -496,8 +896,9 @@ class Theme:
     def _set_from_c(self, c):
         for n in _STYLE_NAMES:
             setattr(self, n, WidgetStyle._from_c(getattr(c, n)))
-        self.focus = _color_out(c.focus)
-        self.slider_length, self.text_input_length = c.slider_length, c.text_input_length
+        self.focus, self.selection = _color_out(c.focus), _color_out(c.selection)
+        for n in _LENGTHS:
+            setattr(self, n, getattr(c, n))
 
     @staticmethod
     def _from_c(c):
@@ -506,11 +907,15 @@ class Theme:
         return t
 
     def _to_c(self):
+        c = _CTheme()
         for n in _STYLE_NAMES:
             if not isinstance(getattr(self, n), WidgetStyle):
                 raise TypeError(f"Theme.{n} must be a WidgetStyle")
-        return _CTheme(*[getattr(self, n)._to_c() for n in _STYLE_NAMES], _rgba(self.focus),
-                       _num(self.slider_length, "slider_length"), _num(self.text_input_length, "text_input_length"))
+            setattr(c, n, getattr(self, n)._to_c())
+        c.focus, c.selection = _rgba(self.focus), _rgba(self.selection)
+        for n in _LENGTHS:
+            setattr(c, n, _num(getattr(self, n), n))
+        return c
 
     def to_text(self):
         """The theme as theme text (see the tutorial's section 16): every setting, one per line in a fixed order,
@@ -572,19 +977,23 @@ class UiNav:
 
 
 class UiEvent:
-    """Something that happened to a widget, from `Ui.poll`: `widget` (an id) and `kind` (``"clicked"``,
-    ``"changed"``, ``"submitted"`` or ``"back"``)."""
+    """Something that happened to a widget, from `Ui.poll`: `widget` (an id), `kind` (one of `EVENT_KINDS`:
+    ``"clicked"``, ``"changed"``, ``"submitted"``, ``"back"``, ``"scrolled"``, ``"reordered"``, ``"docked"``,
+    ``"expanded"``, ``"collapsed"``, ``"toggled"``, ``"sorted"`` or ``"column_resized"``) and its data: `key` (the
+    row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``), `column` (for ``"sorted"`` and
+    ``"column_resized"``) and `ascending` (for ``"sorted"``); None where they do not apply."""
 
-    __slots__ = ("widget", "kind")
+    __slots__ = ("widget", "kind", "key", "column", "ascending")
 
-    def __init__(self, widget, kind):
-        self.widget, self.kind = widget, kind
+    def __init__(self, widget, kind, key=None, column=None, ascending=None):
+        self.widget, self.kind, self.key, self.column, self.ascending = widget, kind, key, column, ascending
 
     def __eq__(self, other):
-        return isinstance(other, UiEvent) and (self.widget, self.kind) == (other.widget, other.kind)
+        return isinstance(other, UiEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
 
     def __repr__(self):
-        return f"ui.UiEvent({self.widget}, {self.kind!r})"
+        extra = "".join(f", {n}={getattr(self, n)!r}" for n in self.__slots__[2:] if getattr(self, n) is not None)
+        return f"ui.UiEvent({self.widget}, {self.kind!r}{extra})"
 
 
 class DrawCmd:
@@ -775,19 +1184,20 @@ class Ui:
         return list(arr[: n.value])
 
     def kind(self, widget):
-        """What a widget is: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``, ``"button"``,
-        ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"`` or ``"viewport"``."""
+        """What a widget is, one of `KINDS`: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
+        ``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``,
+        ``"tabs"``, ``"scroll"``, ``"dock"``, ``"float"``, ``"list"``, ``"tree"``, ``"table"`` or ``"text_area"``."""
         k = c_uint32()
         _check(_L.bk_ui_kind(self._handle, _id(widget), ctypes.byref(k)))
         return KINDS[k.value]
 
     def text(self, widget):
-        """The text of a label, button, checkbox or text input."""
+        """The text of a label, button, checkbox, text input or text area."""
         return _read_text(_L.bk_ui_text, self._handle, _id(widget))
 
     def set_text(self, widget, text):
-        """Change the text of a label, button, checkbox or text input (a text input drops control characters, keeps
-        its character limit and puts the caret at the end). No event is queued."""
+        """Change the text of a label, button, checkbox, text input or text area (a text input drops control
+        characters; both keep their character limit and put the caret at the end). No event is queued."""
         t = _text(text)
         _check(_L.bk_ui_set_text(self._handle, _id(widget), t, len(t)))
 
@@ -989,14 +1399,14 @@ class Ui:
         return s.value if _check(_L.bk_ui_slider_step(self._handle, _id(widget), ctypes.byref(s))) else None
 
     def caret(self, widget):
-        """Where a text input's caret is, as a character offset into its text (``text[:caret]`` is the text
+        """Where a text input's or text area's caret is, as a character offset into its text (``text[:caret]`` is the text
         before it)."""
         c = c_size_t()
         _check(_L.bk_ui_caret(self._handle, _id(widget), ctypes.byref(c)))
         return c.value
 
     def set_max_chars(self, widget, max_chars):
-        """Limit a text input to `max_chars` characters (longer text is cut at once), or lift the limit with None."""
+        """Limit a text input or text area to `max_chars` characters (longer text is cut at once), or lift the limit with None."""
         if max_chars is not None:
             if isinstance(max_chars, bool) or not isinstance(max_chars, int):
                 raise TypeError("max_chars must be an int or None")
@@ -1006,13 +1416,14 @@ class Ui:
         _check(_L.bk_ui_set_max_chars(self._handle, _id(widget), m))
 
     def max_chars(self, widget):
-        """A text input's character limit, or None."""
+        """A text input's or text area's character limit, or None."""
         m = c_size_t()
         return m.value if _check(_L.bk_ui_max_chars(self._handle, _id(widget), ctypes.byref(m))) else None
 
     def type_text(self, text):
-        """Type `text` into the focused text input (control characters dropped). Returns whether a text input has
-        focus, so the game should not take the text."""
+        """Type `text` into the focused text input or text area, replacing its selection (a text area keeps line
+        breaks; other control characters are dropped). Returns whether one has focus, so the game should not take
+        the text."""
         t = _text(text)
         return _check(_L.bk_ui_type_text(self._handle, t, len(t))) == 1
 
@@ -1140,7 +1551,14 @@ class Ui:
         e = _CUiEvent()
         if not _check(_L.bk_ui_poll(self._handle, ctypes.byref(e))):
             return None
-        return UiEvent(e.widget, EVENT_KINDS[e.kind] if e.kind < len(EVENT_KINDS) else "unknown")
+        kind = EVENT_KINDS[e.kind] if e.kind < len(EVENT_KINDS) else "unknown"
+        if kind in ("expanded", "collapsed", "toggled"):
+            return UiEvent(e.widget, kind, key=e.data)
+        if kind == "sorted":
+            return UiEvent(e.widget, kind, column=e.data, ascending=bool(e.ascending))
+        if kind == "column_resized":
+            return UiEvent(e.widget, kind, column=e.data)
+        return UiEvent(e.widget, kind)
 
     def clicked(self, widget):
         """Whether `widget` was clicked this frame (since the last draw)."""
@@ -1150,6 +1568,537 @@ class Ui:
         """Whether the text input `widget` was submitted (Enter, or the accept action) this frame (since the last
         draw)."""
         return _check(_L.bk_ui_submitted(self._handle, _id(widget))) == 1
+
+    # ---- splits, tabs and scroll boxes
+
+    def add_split(self, parent, orientation="horizontal"):
+        """Add a split: its children are panes side by side (``"horizontal"``) or one under another
+        (``"vertical"``), with a bar between each pair that the user drags (or moves with the keys) to share the
+        room. Returns its id."""
+        return self._add(_L.bk_ui_add_split, parent, _choice(orientation, ORIENTATIONS, "orientation"))
+
+    def split_orientation(self, widget):
+        """A split's orientation, ``"horizontal"`` or ``"vertical"``."""
+        o = c_uint32()
+        _check(_L.bk_ui_split_orientation(self._handle, _id(widget), ctypes.byref(o)))
+        return ORIENTATIONS[o.value]
+
+    def set_pane_weight(self, pane, weight):
+        """Set a split pane's weight (above 0, finite; 1 by default): panes share the split's length by weight, and
+        the user's drags change the weights."""
+        _check(_L.bk_ui_set_pane_weight(self._handle, _id(pane), _num(weight, "weight")))
+
+    def pane_weight(self, pane):
+        """A split pane's weight."""
+        w = c_float()
+        _check(_L.bk_ui_pane_weight(self._handle, _id(pane), ctypes.byref(w)))
+        return w.value
+
+    def add_tabs(self, parent):
+        """Add tabs: one page (child) shows at a time under a strip of headers; a click on a header picks its page
+        (``"changed"``), a drag along the strip reorders the pages (``"reordered"``). Returns its id."""
+        return self._add(_L.bk_ui_add_tabs, parent)
+
+    def set_tab_title(self, page, title):
+        """Set the header title of a page of tabs (its own text by default: none)."""
+        t = _text(title, "title")
+        _check(_L.bk_ui_set_tab_title(self._handle, _id(page), t, len(t)))
+
+    def tab_title(self, page):
+        """The header title of a page of tabs."""
+        return _read_text(_L.bk_ui_tab_title, self._handle, _id(page))
+
+    def select_tab(self, page):
+        """Show a page of its tabs (no event is queued)."""
+        _check(_L.bk_ui_select_tab(self._handle, _id(page)))
+
+    def selected_tab(self, tabs):
+        """The page tabs show, or None if they have no pages."""
+        p = c_uint32()
+        return p.value if _check(_L.bk_ui_selected_tab(self._handle, _id(tabs), ctypes.byref(p))) else None
+
+    def tab_rect(self, page):
+        """Where a page's header is, ``(x, y, w, h)`` in physical pixels as of the last layout, or None if it is not
+        shown."""
+        r = _CRect()
+        return _rect_out(r) if _check(_L.bk_ui_tab_rect(self._handle, _id(page), ctypes.byref(r))) else None
+
+    def add_scroll(self, parent):
+        """Add a scroll box: its children (laid out as a column) scroll inside it, with scrollbars, the wheel, Page
+        Up/Down and dragging (``"scrolled"``). Returns its id."""
+        return self._add(_L.bk_ui_add_scroll, parent)
+
+    def set_scroll_axes(self, widget, x, y):
+        """Which axes a scroll box scrolls along (both by default); along the others its content is as wide (or
+        tall) as the box."""
+        _check(_L.bk_ui_set_scroll_axes(self._handle, _id(widget), _bool(x, "x"), _bool(y, "y")))
+
+    def scroll_axes(self, widget):
+        """Which axes a scroll box scrolls along, ``(x, y)`` bools."""
+        x, y = c_int32(), c_int32()
+        _check(_L.bk_ui_scroll_axes(self._handle, _id(widget), ctypes.byref(x), ctypes.byref(y)))
+        return (bool(x.value), bool(y.value))
+
+    def set_scroll_offset(self, widget, offset):
+        """Scroll a scroll box, view or text area to `offset` ``(x, y)`` in logical pixels (kept within its content
+        at the next layout). No event is queued."""
+        x, y = self._pair(offset, "offset")
+        _check(_L.bk_ui_set_scroll_offset(self._handle, _id(widget), x, y))
+
+    def scroll_offset(self, widget):
+        """How far a scroll box, view or text area is scrolled, ``(x, y)`` in logical pixels."""
+        x, y = c_float(), c_float()
+        _check(_L.bk_ui_scroll_offset(self._handle, _id(widget), ctypes.byref(x), ctypes.byref(y)))
+        return (x.value, y.value)
+
+    def scroll_content_size(self, widget):
+        """The size of what a scroll box, view or text area scrolls over, ``(w, h)`` in logical pixels as of the
+        last layout."""
+        w, h = c_float(), c_float()
+        _check(_L.bk_ui_scroll_content_size(self._handle, _id(widget), ctypes.byref(w), ctypes.byref(h)))
+        return (w.value, h.value)
+
+    def scroll_into_view(self, widget):
+        """Scroll every scroll box around `widget` just enough to show it (as of the last layout)."""
+        _check(_L.bk_ui_scroll_into_view(self._handle, _id(widget)))
+
+    def pointer_wheel(self, dx, dy, pos):
+        """The mouse wheel turned by `dx`, `dy` lines (40 logical pixels each; positive: right / up, as window events
+        report it) with the pointer at `pos`: the innermost scroller there that can move that way takes it. Returns
+        whether the UI consumed it (the pointer is over a widget other than a viewport)."""
+        x, y = self._ipos(pos)
+        return _check(_L.bk_ui_pointer_wheel(self._handle, _num(dx, "dx"), _num(dy, "dy"), x, y)) == 1
+
+    # ---- docking
+
+    def add_dock(self, parent):
+        """Add a dock: panels in a tree of splits and stacks of tabs, plus floating windows, that the user
+        rearranges by dragging tabs (``"docked"``). Returns its id."""
+        return self._add(_L.bk_ui_add_dock, parent)
+
+    def add_dock_panel(self, dock, name, title):
+        """Add a panel to a dock's first stack: `name` (1 to 64 of ``A-Z a-z 0-9 _ - .``, unique in the dock) names
+        it in layouts, `title` is its tab's. Put its content in it as in a column. Returns its id."""
+        n, t = _text(name, "name"), _text(title, "title")
+        out = c_uint32()
+        _check(_L.bk_ui_add_dock_panel(self._handle, _id(dock), n, len(n), t, len(t), ctypes.byref(out)))
+        return out.value
+
+    def dock_move(self, panel, target):
+        """Move a dock's panel to `target` (a `DockTarget`). No event is queued."""
+        if not isinstance(target, DockTarget):
+            raise TypeError("target must be a DockTarget")
+        _check(_L.bk_ui_dock_move(self._handle, _id(panel), ctypes.byref(target._to_c())))
+
+    def dock_panel(self, dock, name):
+        """A dock's panel named `name`, or None."""
+        n, p = _text(name, "name"), c_uint32()
+        return p.value if _check(_L.bk_ui_dock_panel(self._handle, _id(dock), n, len(n), ctypes.byref(p))) else None
+
+    def dock_panel_name(self, panel):
+        """A dock panel's name."""
+        return _read_text(_L.bk_ui_dock_panel_name, self._handle, _id(panel))
+
+    def dock_panels(self, dock):
+        """A dock's panels, in the order they were added."""
+        return self._ids(_L.bk_ui_dock_panels, dock)
+
+    def dock_root(self, dock):
+        """The root of a dock's main tree (a split or a stack), or None."""
+        r = c_uint32()
+        return r.value if _check(_L.bk_ui_dock_root(self._handle, _id(dock), ctypes.byref(r))) else None
+
+    def dock_floats(self, dock):
+        """A dock's floating windows, bottom to top."""
+        return self._ids(_L.bk_ui_dock_floats, dock)
+
+    def dock_of(self, widget):
+        """The dock that manages `widget` (a panel, stack, split or floating window), or None."""
+        d = c_uint32()
+        return d.value if _check(_L.bk_ui_dock_of(self._handle, _id(widget), ctypes.byref(d))) else None
+
+    def raise_float(self, float_window):
+        """Put a floating window on top of its dock's others."""
+        _check(_L.bk_ui_raise_float(self._handle, _id(float_window)))
+
+    def set_float_rect(self, float_window, rect):
+        """Move and size a floating window: `rect` is ``(x, y, w, h)`` in logical pixels, relative to its dock's
+        content box."""
+        r = self._frect(rect)
+        _check(_L.bk_ui_set_float_rect(self._handle, _id(float_window), *r))
+
+    def float_rect(self, float_window):
+        """A floating window's ``(x, y, w, h)``, as set."""
+        v = [c_float() for _ in range(4)]
+        _check(_L.bk_ui_float_rect(self._handle, _id(float_window), *[ctypes.byref(c) for c in v]))
+        return tuple(c.value for c in v)
+
+    @staticmethod
+    def _frect(rect):
+        try:
+            vals = tuple(rect)
+        except TypeError:
+            raise TypeError("rect must be an (x, y, w, h) tuple") from None
+        if len(vals) != 4:
+            raise TypeError("rect must be an (x, y, w, h) tuple")
+        return tuple(_num(v, "rect") for v in vals)
+
+    def dock_layout_text(self, dock):
+        """A dock's arrangement as layout text (``brightkiln dock 1``; see the tutorial's section 16)."""
+        return _read_text(_L.bk_ui_dock_layout_text, self._handle, _id(dock))
+
+    def set_dock_layout_text(self, dock, text):
+        """Rearrange a dock from layout text. Wrong text raises `DockLayoutError` (a ``ValueError``) with its line;
+        nothing changes then."""
+        t = _text(text)
+        self._dock_read(_L.bk_ui_set_dock_layout_text, _id(dock), t, len(t))
+
+    def save_dock_layout(self, dock, path):
+        """Write a dock's layout text to the file at `path` (``OSError`` if it cannot be written)."""
+        b = _path_arg(path)
+        _check_io(_L.bk_ui_save_dock_layout(self._handle, _id(dock), b, len(b)))
+
+    def load_dock_layout(self, dock, path):
+        """Rearrange a dock from the layout text file at `path` (``OSError`` if it cannot be read,
+        `DockLayoutError` if the text is wrong)."""
+        b = _path_arg(path)
+        self._dock_read(_L.bk_ui_load_dock_layout, _id(dock), b, len(b))
+
+    def _dock_read(self, fn, *args):
+        at = c_uint32()
+        code = fn(self._handle, *args, ctypes.byref(at))
+        if code == _INVALID and at.value:
+            raise DockLayoutError(_last_error(), at.value)
+        _check_io(code)
+
+    def _ids(self, fn, widget):
+        n = c_size_t()
+        _check(fn(self._handle, _id(widget), None, 0, ctypes.byref(n)))
+        arr = (c_uint32 * max(n.value, 1))()
+        _check(fn(self._handle, widget, arr, n.value, ctypes.byref(n)))
+        return list(arr[: n.value])
+
+    # ---- views
+
+    def add_list(self, parent):
+        """Add a list: rows from a `RowSource` (`set_view_source`), only the visible ones made, so it can show
+        millions. Returns its id."""
+        return self._add(_L.bk_ui_add_list, parent)
+
+    def add_tree(self, parent):
+        """Add a tree: a list whose rows can have children, shown when expanded. Returns its id."""
+        return self._add(_L.bk_ui_add_tree, parent)
+
+    def add_table(self, parent):
+        """Add a table: a tree with columns (`add_table_column`) under a header. Returns its id."""
+        return self._add(_L.bk_ui_add_table, parent)
+
+    def set_view_source(self, view, source):
+        """Give a view its rows: a `RowSource` (or None for none). Its methods run during layout and input calls;
+        an exception in one is raised after that call returns."""
+        if source is None:
+            _check(_L.bk_ui_set_view_source(self._handle, _id(view), None))
+            return
+        if not isinstance(source, RowSource):
+            raise TypeError("source must be a RowSource")
+        c, token = source._c()
+        code = _L.bk_ui_set_view_source(self._handle, _id(view), ctypes.byref(c))
+        if code < 0:
+            _keep.pop(token, None)
+        _check(code)
+
+    def view_invalidate(self, view):
+        """Tell a view its data changed: it asks its source again at the next layout."""
+        _check(_L.bk_ui_view_invalidate(self._handle, _id(view)))
+
+    def view_row_count(self, view):
+        """How many rows a view shows (expanded children included)."""
+        n = c_size_t()
+        _check(_L.bk_ui_view_row_count(self._handle, _id(view), ctypes.byref(n)))
+        return n.value
+
+    def view_row_at(self, view, index):
+        """The key of the view's shown row `index`, or None."""
+        k = c_uint64()
+        return k.value if _check(_L.bk_ui_view_row_at(self._handle, _id(view), _usize(index, "index"),
+                                                      ctypes.byref(k))) else None
+
+    def view_row_index(self, view, key):
+        """Where the row with `key` shows (its index among shown rows), or None if it does not show."""
+        i = c_size_t()
+        return i.value if _check(_L.bk_ui_view_row_index(self._handle, _id(view), _u64(key, "key"),
+                                                         ctypes.byref(i))) else None
+
+    def view_row_at_point(self, view, pos):
+        """The key of the row at physical pixel `pos` (as of the last layout), or None."""
+        x, y = self._ipos(pos)
+        k = c_uint64()
+        return k.value if _check(_L.bk_ui_view_row_at_point(self._handle, _id(view), x, y, ctypes.byref(k))) else None
+
+    def set_selection_mode(self, view, mode):
+        """How a view's rows are selected: ``"none"``, ``"single"`` (the default) or ``"multi"`` (Ctrl+click,
+        Shift+click, Space, Ctrl+A). A narrower mode trims the selection."""
+        _check(_L.bk_ui_set_selection_mode(self._handle, _id(view), _choice(mode, SELECTION_MODES, "mode")))
+
+    def selection_mode(self, view):
+        """A view's selection mode."""
+        m = c_uint32()
+        _check(_L.bk_ui_selection_mode(self._handle, _id(view), ctypes.byref(m)))
+        return SELECTION_MODES[m.value]
+
+    def selection(self, view):
+        """The keys of a view's selected rows, smallest first."""
+        n = c_size_t()
+        _check(_L.bk_ui_selection(self._handle, _id(view), None, 0, ctypes.byref(n)))
+        arr = (c_uint64 * max(n.value, 1))()
+        _check(_L.bk_ui_selection(self._handle, view, arr, n.value, ctypes.byref(n)))
+        return list(arr[: n.value])
+
+    def is_selected(self, view, key):
+        """Whether the row with `key` is selected."""
+        return _check(_L.bk_ui_is_selected(self._handle, _id(view), _u64(key, "key"))) == 1
+
+    def set_selection(self, view, keys):
+        """Select exactly the rows with these keys (no event is queued); more than one only in ``"multi"``."""
+        ks = [_u64(k, "key") for k in keys]
+        arr = (c_uint64 * max(len(ks), 1))(*ks)
+        _check(_L.bk_ui_set_selection(self._handle, _id(view), arr, len(ks)))
+
+    def view_cursor(self, view):
+        """The key of a view's cursor row (where the keys act; read it on ``"submitted"``), or None."""
+        k = c_uint64()
+        return k.value if _check(_L.bk_ui_view_cursor(self._handle, _id(view), ctypes.byref(k))) else None
+
+    def set_view_cursor(self, view, key):
+        """Move a view's cursor to the row with `key` (it must show), without selecting it."""
+        _check(_L.bk_ui_set_view_cursor(self._handle, _id(view), _u64(key, "key")))
+
+    def scroll_to_row(self, view, key):
+        """Scroll a view to show the row with `key`. Returns whether it shows (its parents expanded)."""
+        return _check(_L.bk_ui_scroll_to_row(self._handle, _id(view), _u64(key, "key"))) == 1
+
+    def set_expanded(self, view, key, expanded):
+        """Expand or collapse a tree's or table's row (no event is queued)."""
+        _check(_L.bk_ui_set_expanded(self._handle, _id(view), _u64(key, "key"), _bool(expanded, "expanded")))
+
+    def is_expanded(self, view, key):
+        """Whether the row with `key` is expanded."""
+        return _check(_L.bk_ui_is_expanded(self._handle, _id(view), _u64(key, "key"))) == 1
+
+    def add_table_column(self, table, title, width=None):
+        """Add a column to a table with header `title` and width rule `width` (`Size`; ``ui.FIT`` by default).
+        Returns its index."""
+        t = _text(title, "title")
+        w = _size_arg(FIT if width is None else width, "width")
+        i = c_size_t()
+        _check(_L.bk_ui_add_table_column(self._handle, _id(table), t, len(t), w, ctypes.byref(i)))
+        return i.value
+
+    def remove_table_column(self, table, column):
+        """Remove a table's column (later ones move down by one)."""
+        _check(_L.bk_ui_remove_table_column(self._handle, _id(table), _usize(column, "column")))
+
+    def table_column_count(self, table):
+        """How many columns a table has."""
+        n = c_size_t()
+        _check(_L.bk_ui_table_column_count(self._handle, _id(table), ctypes.byref(n)))
+        return n.value
+
+    def set_column_width(self, table, column, width):
+        """Set a table column's width rule (`Size`); the user can resize it by dragging its edge."""
+        _check(_L.bk_ui_set_column_width(self._handle, _id(table), _usize(column, "column"),
+                                         _size_arg(width, "width")))
+
+    def column_size(self, table, column):
+        """A table column's width rule (`Size`)."""
+        s = _CSize()
+        _check(_L.bk_ui_column_size(self._handle, _id(table), _usize(column, "column"), ctypes.byref(s)))
+        return Size._from_c(s)
+
+    def column_width(self, table, column):
+        """A table column's width in logical pixels, as of the last layout."""
+        w = c_float()
+        _check(_L.bk_ui_column_width(self._handle, _id(table), _usize(column, "column"), ctypes.byref(w)))
+        return w.value
+
+    def set_column_title(self, table, column, title):
+        """Set a table column's header title."""
+        t = _text(title, "title")
+        _check(_L.bk_ui_set_column_title(self._handle, _id(table), _usize(column, "column"), t, len(t)))
+
+    def column_title(self, table, column):
+        """A table column's header title."""
+        return _read_text(_L.bk_ui_column_title, self._handle, _id(table), _usize(column, "column"))
+
+    def set_sort_indicator(self, table, column, ascending=True):
+        """Show the sort arrow on `column` (up when `ascending`), or on none with None."""
+        c = None if column is None else ctypes.byref(c_size_t(_usize(column, "column")))
+        _check(_L.bk_ui_set_sort_indicator(self._handle, _id(table), c, _bool(ascending, "ascending")))
+
+    def sort_indicator(self, table):
+        """The column with the sort arrow and its direction, ``(column, ascending)``, or None."""
+        c, a = c_size_t(), c_int32()
+        hit = _check(_L.bk_ui_sort_indicator(self._handle, _id(table), ctypes.byref(c), ctypes.byref(a)))
+        return (c.value, bool(a.value)) if hit else None
+
+    def set_modifiers(self, mods):
+        """The modifier keys held (``KMOD_*`` bits), for clicks (Ctrl+click, Shift+click). `key` and `handle_event`
+        keep them up to date; call this when clicks come through `pointer_button` and keys do not."""
+        if isinstance(mods, bool) or not isinstance(mods, int):
+            raise TypeError("mods must be an int of KMOD_* bits")
+        if not 0 <= mods <= 15:
+            raise ValueError("mods must be KMOD_* bits (0 to 15)")
+        _check(_L.bk_ui_set_modifiers(self._handle, sum(c for w, c in _MODS if mods & w)))
+
+    def step(self, dt):
+        """Advance the UI's clock by `dt` seconds (0 or more): call it on the fixed step. It times double clicks and
+        text undo groups and scrolls a text drag-selection; without it no press counts as a double click."""
+        _check(_L.bk_ui_step(self._handle, _num(dt, "dt")))
+
+    @property
+    def time(self):
+        """Seconds stepped so far (`step`)."""
+        t = c_double()
+        _check(_L.bk_ui_time(self._handle, ctypes.byref(t)))
+        return t.value
+
+    # ---- text editing
+
+    def add_text_area(self, parent, text=""):
+        """Add a text area holding `text`: multi-line editing with selection, undo, the clipboard, wrapping and
+        scrolling. Returns its id."""
+        t = _text(text)
+        return self._add(_L.bk_ui_add_text_area, parent, t, len(t))
+
+    def text_selection(self, widget):
+        """A text input's or text area's selection, ``(anchor, caret)`` as character offsets (equal when nothing is
+        selected)."""
+        a, c = c_size_t(), c_size_t()
+        _check(_L.bk_ui_text_selection(self._handle, _id(widget), ctypes.byref(a), ctypes.byref(c)))
+        return (a.value, c.value)
+
+    def set_text_selection(self, widget, anchor, caret):
+        """Select from character `anchor` to `caret` (equal: just place the caret)."""
+        _check(_L.bk_ui_set_text_selection(self._handle, _id(widget), _usize(anchor, "anchor"),
+                                           _usize(caret, "caret")))
+
+    def selected_text(self, widget):
+        """The selected text (empty when nothing is selected)."""
+        return _read_text(_L.bk_ui_selected_text, self._handle, _id(widget))
+
+    def text_len(self, widget):
+        """The length of a text input's or text area's text in characters (a line break counts 1)."""
+        n = c_size_t()
+        _check(_L.bk_ui_text_len(self._handle, _id(widget), ctypes.byref(n)))
+        return n.value
+
+    def text_line_count(self, widget):
+        """How many lines a text input's or text area's text has (line breaks plus 1)."""
+        n = c_size_t()
+        _check(_L.bk_ui_text_line_count(self._handle, _id(widget), ctypes.byref(n)))
+        return n.value
+
+    def replace_range(self, widget, start, end, text):
+        """Replace characters `start` to `end` with `text` (undoable on its own; no event is queued)."""
+        t = _text(text)
+        _check(_L.bk_ui_replace_range(self._handle, _id(widget), _usize(start, "start"), _usize(end, "end"), t,
+                                      len(t)))
+
+    def set_wrap(self, widget, wrap):
+        """Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default)."""
+        _check(_L.bk_ui_set_wrap(self._handle, _id(widget), _bool(wrap, "wrap")))
+
+    def wrap(self, widget):
+        """Whether a text area wraps its lines."""
+        return _check(_L.bk_ui_wrap(self._handle, _id(widget))) == 1
+
+    def set_undo_limit(self, widget, limit):
+        """How many undo steps a text input or text area keeps (1000 by default; 0 keeps none)."""
+        _check(_L.bk_ui_set_undo_limit(self._handle, _id(widget), _usize(limit, "limit")))
+
+    def undo_limit(self, widget):
+        """How many undo steps a text input or text area keeps."""
+        n = c_size_t()
+        _check(_L.bk_ui_undo_limit(self._handle, _id(widget), ctypes.byref(n)))
+        return n.value
+
+    def undo(self, widget):
+        """Undo the last edit (no event is queued). Returns whether there was one."""
+        return _check(_L.bk_ui_undo(self._handle, _id(widget))) == 1
+
+    def redo(self, widget):
+        """Redo the last undone edit (no event is queued). Returns whether there was one."""
+        return _check(_L.bk_ui_redo(self._handle, _id(widget))) == 1
+
+    def can_undo(self, widget):
+        """Whether there is an edit to undo."""
+        return _check(_L.bk_ui_can_undo(self._handle, _id(widget))) == 1
+
+    def can_redo(self, widget):
+        """Whether there is an undone edit to redo."""
+        return _check(_L.bk_ui_can_redo(self._handle, _id(widget))) == 1
+
+    def set_clipboard(self, get=None, set=None):
+        """Set the clipboard copy, cut and paste use: `get()` returns its text (or None) and `set(text)` puts text
+        on it. With neither, the Ui goes back to its own (a string kept in it, the default). An exception in one is
+        raised after the call that ran it."""
+        for n, f in (("get", get), ("set", set)):
+            if f is not None and not callable(f):
+                raise TypeError(f"{n} must be callable or None")
+        if get is None and set is None:
+            _check(_L.bk_ui_set_clipboard(self._handle, None))
+            return
+        token = _new_token(_Board(get, set))
+        c = _CClipboard()
+        c.user, c.release = token, _release_c
+        if get is not None:
+            c.get = _clip_get_c
+        if set is not None:
+            c.set = _clip_set_c
+        code = _L.bk_ui_set_clipboard(self._handle, ctypes.byref(c))
+        if code < 0:
+            _keep.pop(token, None)
+        _check(code)
+
+    def ime_wanted(self):
+        """Whether the focused widget takes text (a text input or text area): turn the platform's text input (IME)
+        on while it does."""
+        return _check(_L.bk_ui_ime_wanted(self._handle)) == 1
+
+    def ime_preedit(self, text, cursor=None):
+        """Show `text` being composed by an IME at the caret of the focused text widget, with its `cursor` range
+        ``(start, end)`` in characters (None: at its end); empty text ends the composition. Returns whether a text
+        widget has focus."""
+        t = _text(text)
+        r = None
+        if cursor is not None:
+            s, e = self._pair_int(cursor, "cursor")
+            r = ctypes.byref(_CRange(s, e))
+        return _check(_L.bk_ui_ime_preedit(self._handle, t, len(t), r)) == 1
+
+    def ime_commit(self, text):
+        """Commit `text` from an IME into the focused text widget (replacing the composition and the selection; its
+        own undo step; ``"changed"``). Returns whether a text widget has focus."""
+        t = _text(text)
+        return _check(_L.bk_ui_ime_commit(self._handle, t, len(t))) == 1
+
+    def ime_cancel(self):
+        """Drop the IME composition. Returns whether a text widget has focus."""
+        return _check(_L.bk_ui_ime_cancel(self._handle)) == 1
+
+    def ime_rect(self):
+        """The focused text widget's caret rectangle ``(x, y, w, h)`` in physical pixels (as of the last draw), for
+        placing the IME's window, or None."""
+        r = _CRect()
+        return _rect_out(r) if _check(_L.bk_ui_ime_rect(self._handle, ctypes.byref(r))) else None
+
+    @staticmethod
+    def _pair_int(v, name):
+        try:
+            a, b = v
+        except (TypeError, ValueError):
+            raise TypeError(f"{name} must be a pair of ints") from None
+        return _usize(a, name), _usize(b, name)
 
     # ---- immediate style
 

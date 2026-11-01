@@ -43,6 +43,19 @@
   `set_undo_limit`, undoable `replace_range`), a clipboard hook (`Clipboard`, `set_clipboard`) and IME composition
   (`ime_preedit`, `ime_commit`, `ime_cancel`, `ime_rect`, `ime_wanted`); theme-wide `selection` colour. `caret` is
   now a character offset (it was a byte offset).
+- **UI advanced**, piece 4a: panels, docking, views and text editing from C and Python. C: `BkUiTheme` gains the
+  panel, dock and view styles and the theme-wide lengths and selection colour (a layout change); `BkUiEvent` gains
+  `data` and `ascending`, with `BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`, `_SORTED` and `_COLUMN_RESIZED`;
+  splits, tabs and scroll boxes (`bk_ui_add_split`, `_set_pane_weight`, `_add_tabs`, `_select_tab`, `_tab_rect`,
+  `_add_scroll`, `_set_scroll_offset`, `_scroll_into_view`, `_pointer_wheel`, ...); docking (`bk_ui_add_dock`,
+  `_add_dock_panel`, `_dock_move` with a `BkUiDockTarget`, the queries, floating windows and layout text get, set,
+  save and load); lists, trees and tables fed by a `BkUiRowSource` of callbacks filling rows through `bk_ui_row_*`,
+  with selection, cursor, expansion, table columns and sorting; text areas, selection, `bk_ui_replace_range`, wrap,
+  undo and redo, a `BkUiClipboard` of callbacks, and the IME calls; `bk_ui_step`, `_time`, `_set_modifiers`. A
+  callback that calls back into its own Ui gets `BK_ERR_INVALID` instead of a deadlock. Python: the same as `Ui`
+  methods, `RowSource` and `ViewRow` (exceptions in callbacks raised after the call), `DockTarget`,
+  `DockLayoutError`, a clipboard as two callables, and the new kinds, event kinds and data, and theme settings. Docs:
+  C API sections and examples, reference entries, a tutorial part with the dock layout format.
 
 ## 0.28.0
 

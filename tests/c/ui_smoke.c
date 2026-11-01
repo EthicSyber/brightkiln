@@ -1,7 +1,7 @@
 /* The UI C API from C: a menu built from every kind of widget, layout settings and rectangles, styles and themes,
  * fonts and images, the controls (checkbox, slider, text input, viewport), focus and keys, the pointer, actions
  * navigation, events, the draw list, drawing onto a software surface, window events with -DBK_WINDOW, a GPU canvas
- * with -DBK_GPU (skipped if there is no GPU), and misuse.
+ * with -DBK_GPU (skipped if there is no GPU), misuse, and the panels, docking, views and text editing (codes 250+).
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/ui_smoke.c -Ltarget/release -lbrightkiln -lm
  * (add -DBK_GPU -DBK_WINDOW for those parts, with a library built with --features gpu). */
 #include <math.h>
@@ -49,6 +49,210 @@ static uint32_t px(const BkSurface *s, int x, int y) {
   uint32_t c = 0;
   bk_surface_get_pixel((BkSurface *)s, x, y, &c);
   return c;
+}
+
+/* 0.29: panels, docking, views and text editing. */
+
+typedef struct {
+  size_t n;
+} Rows;
+
+static size_t rows_count(void *user, int32_t has_parent, uint64_t parent) {
+  const Rows *r = (const Rows *)user;
+  if (!has_parent) return r->n;
+  return parent < 10000 && parent % 2 == 0 ? 3 : 0; /* even top-level rows have three children */
+}
+
+static void rows_row(void *user, int32_t has_parent, uint64_t parent, size_t index, BkUiRow *row) {
+  (void)user;
+  uint64_t key = has_parent ? parent * 10 + index : 1000 + index;
+  char cell[32];
+  snprintf(cell, sizeof cell, "row %llu", (unsigned long long)key);
+  bk_ui_row_set_key(row, key);
+  bk_ui_row_add_cell(row, S(cell));
+  bk_ui_row_add_cell(row, S(key % 2 ? "odd" : "even"));
+  bk_ui_row_set_has_children(row, !has_parent && key % 2 == 0);
+}
+
+static int32_t rows_parent(void *user, uint64_t key, uint64_t *parent) {
+  (void)user;
+  if (key < 10000) return 0;
+  *parent = key / 10;
+  return 1;
+}
+
+static int released;
+static void rows_release(void *user) {
+  (void)user;
+  released++;
+}
+
+static BkUi *outer_ui;
+static int32_t inner_code;
+static size_t sneaky_count(void *user, int32_t has_parent, uint64_t parent) {
+  (void)user, (void)has_parent, (void)parent;
+  size_t n;
+  inner_code = bk_ui_view_row_count(outer_ui, 2, &n);
+  return 1;
+}
+
+typedef struct {
+  char text[256];
+  size_t len;
+  int has;
+} Board;
+
+static int32_t board_get(void *user, uint8_t *buf, size_t cap, size_t *len) {
+  Board *b = (Board *)user;
+  if (!b->has) return 0;
+  *len = b->len;
+  if (b->len <= cap) memcpy(buf, b->text, b->len);
+  return 1;
+}
+
+static void board_set(void *user, const char *text, size_t len) {
+  Board *b = (Board *)user;
+  b->len = len < sizeof b->text ? len : sizeof b->text;
+  memcpy(b->text, text, b->len);
+  b->has = 1;
+}
+
+static int advanced(void) {
+  BkUi *ui;
+  CHECK(bk_ui_new(640, 480, &ui) == BK_OK, 250);
+  uint32_t split, tabs, scroll, page1, page2, x;
+  CHECK(bk_ui_add_split(ui, BK_UI_ROOT, BK_UI_HORIZONTAL, &split) == BK_OK, 251);
+  CHECK(bk_ui_set_size(ui, split, fill(1), fill(1)) == BK_OK, 252);
+  CHECK(bk_ui_add_tabs(ui, split, &tabs) == BK_OK && bk_ui_add_scroll(ui, split, &scroll) == BK_OK, 253);
+  CHECK(bk_ui_set_pane_weight(ui, scroll, 2) == BK_OK, 254);
+  CHECK(bk_ui_add_column(ui, tabs, &page1) == BK_OK && bk_ui_add_column(ui, tabs, &page2) == BK_OK, 255);
+  CHECK(bk_ui_set_tab_title(ui, page1, S("Scene")) == BK_OK, 256);
+  CHECK(bk_ui_set_tab_title(ui, page2, S("Log")) == BK_OK, 257);
+  CHECK(bk_ui_select_tab(ui, page2) == BK_OK && bk_ui_selected_tab(ui, tabs, &x) == 1 && x == page2, 258);
+  for (int i = 0; i < 40; i++) CHECK(bk_ui_add_label(ui, scroll, S("a line of text"), &x) == BK_OK, 259);
+  CHECK(bk_ui_layout(ui) == BK_OK, 260);
+  BkUiRect r;
+  CHECK(bk_ui_rect(ui, scroll, &r) == 1, 261);
+  CHECK(bk_ui_pointer_wheel(ui, 0, -3, r.x + 4, r.y + 4) == 1, 262);
+  BkUiEvent e;
+  CHECK(bk_ui_poll(ui, &e) == 1 && e.kind == BK_UI_EVENT_SCROLLED && e.widget == scroll, 263);
+  float ox, oy, cw, ch;
+  CHECK(bk_ui_scroll_offset(ui, scroll, &ox, &oy) == BK_OK && oy == 120.0f, 264);
+  CHECK(bk_ui_scroll_content_size(ui, scroll, &cw, &ch) == BK_OK && ch > 400, 265);
+  CHECK(bk_ui_tab_rect(ui, page1, &r) == 1 && r.w > 0, 266);
+  CHECK(bk_ui_set_scroll_axes(ui, tabs, 1, 1) == BK_ERR_INVALID, 267);
+  CHECK(bk_ui_remove(ui, split) == BK_OK, 268);
+
+  /* Docking. */
+  uint32_t dock, scene, props, root, floats[4];
+  size_t n;
+  CHECK(bk_ui_add_dock(ui, BK_UI_ROOT, &dock) == BK_OK, 270);
+  CHECK(bk_ui_set_size(ui, dock, fill(1), fill(1)) == BK_OK, 271);
+  CHECK(bk_ui_add_dock_panel(ui, dock, S("scene"), S("Scene"), &scene) == BK_OK, 272);
+  CHECK(bk_ui_add_dock_panel(ui, dock, S("props"), S("Properties"), &props) == BK_OK, 273);
+  CHECK(bk_ui_dock_root(ui, dock, &root) == 1, 274);
+  BkUiDockTarget to = {0};
+  to.kind = BK_UI_DOCK_SPLIT;
+  to.node = root;
+  to.side = BK_UI_SIDE_RIGHT;
+  CHECK(bk_ui_dock_move(ui, props, &to) == BK_OK, 275);
+  to.kind = BK_UI_DOCK_FLOAT;
+  to.rect[0] = 40, to.rect[1] = 40, to.rect[2] = 200, to.rect[3] = 150;
+  CHECK(bk_ui_dock_move(ui, props, &to) == BK_OK, 276);
+  CHECK(bk_ui_dock_floats(ui, dock, floats, 4, &n) == BK_OK && n == 1, 277);
+  CHECK(bk_ui_dock_of(ui, floats[0], &x) == 1 && x == dock, 278);
+  CHECK(bk_ui_dock_panel(ui, dock, S("props"), &x) == 1 && x == props, 279);
+  char layout[1024];
+  size_t len;
+  CHECK(bk_ui_dock_layout_text(ui, dock, (uint8_t *)layout, sizeof layout, &len) == BK_OK, 280);
+  CHECK(len < sizeof layout && strncmp(layout, "brightkiln dock 1\n", 18) == 0, 281);
+  uint32_t line = 0;
+  const char *wrong = "brightkiln dock 1\nwhat\n";
+  CHECK(bk_ui_set_dock_layout_text(ui, dock, S(wrong), &line) == BK_ERR_INVALID && line == 2, 282);
+  CHECK(bk_ui_set_dock_layout_text(ui, dock, layout, len, NULL) == BK_OK, 283);
+  CHECK(bk_ui_remove(ui, dock) == BK_OK, 284);
+
+  /* Views: a tree from C callbacks. */
+  uint32_t tree;
+  Rows rows = {20};
+  BkUiRowSource src = {0};
+  src.user = &rows;
+  src.count = rows_count;
+  src.row = rows_row;
+  src.parent = rows_parent;
+  src.release = rows_release;
+  CHECK(bk_ui_add_tree(ui, BK_UI_ROOT, &tree) == BK_OK, 290);
+  CHECK(bk_ui_set_size(ui, tree, fill(1), fill(1)) == BK_OK, 291);
+  CHECK(bk_ui_set_view_source(ui, tree, &src) == BK_OK, 292);
+  CHECK(bk_ui_view_row_count(ui, tree, &n) == BK_OK && n == 20, 293);
+  CHECK(bk_ui_set_expanded(ui, tree, 1000, 1) == BK_OK, 294);
+  CHECK(bk_ui_view_row_count(ui, tree, &n) == BK_OK && n == 23, 295);
+  uint64_t key;
+  CHECK(bk_ui_view_row_at(ui, tree, 2, &key) == 1 && key == 10001, 296);
+  CHECK(bk_ui_focus(ui, tree) == BK_OK && bk_ui_set_view_cursor(ui, tree, 1002) == BK_OK, 297);
+  CHECK(bk_ui_key(ui, BK_K_RIGHT, 1, 0) == 1, 298);
+  CHECK(bk_ui_poll(ui, &e) == 1 && e.kind == BK_UI_EVENT_EXPANDED && e.data == 1002, 299);
+  CHECK(bk_ui_key(ui, BK_K_DOWN, 1, 0) == 1, 300);
+  CHECK(bk_ui_poll(ui, &e) == 1 && e.kind == BK_UI_EVENT_CHANGED, 301);
+  uint64_t sel[4];
+  CHECK(bk_ui_selection(ui, tree, sel, 4, &n) == BK_OK && n == 1 && sel[0] == 10020, 302);
+  CHECK(bk_ui_set_view_source(ui, tree, NULL) == BK_OK && released == 1, 303);
+  outer_ui = ui;
+  src.count = sneaky_count;
+  src.release = NULL;
+  CHECK(bk_ui_set_view_source(ui, tree, &src) == BK_OK && bk_ui_layout(ui) == BK_OK, 304);
+  CHECK(inner_code == BK_ERR_INVALID, 305); /* a callback can't call back into its Ui */
+  CHECK(bk_ui_remove(ui, tree) == BK_OK, 306);
+
+  /* A table. */
+  uint32_t table;
+  size_t col;
+  CHECK(bk_ui_add_table(ui, BK_UI_ROOT, &table) == BK_OK, 310);
+  CHECK(bk_ui_add_table_column(ui, table, S("Name"), fill(1), &col) == BK_OK && col == 0, 311);
+  CHECK(bk_ui_add_table_column(ui, table, S("Parity"), fixed(80), &col) == BK_OK && col == 1, 312);
+  src.count = rows_count;
+  CHECK(bk_ui_set_view_source(ui, table, &src) == BK_OK, 313);
+  CHECK(bk_ui_set_sort_indicator(ui, table, &col, 1) == BK_OK, 314);
+  int32_t asc;
+  CHECK(bk_ui_sort_indicator(ui, table, &col, &asc) == 1 && col == 1 && asc == 1, 315);
+  CHECK(bk_ui_set_selection_mode(ui, table, BK_UI_SELECT_MULTI) == BK_OK, 316);
+  uint64_t keys[2] = {1001, 1003};
+  CHECK(bk_ui_set_selection(ui, table, keys, 2) == BK_OK && bk_ui_is_selected(ui, table, 1003) == 1, 317);
+  CHECK(bk_ui_remove(ui, table) == BK_OK, 318);
+
+  /* Text editing with a C clipboard. */
+  uint32_t area;
+  Board board = {{0}, 0, 0};
+  BkUiClipboard clip = {0};
+  clip.user = &board;
+  clip.get = board_get;
+  clip.set = board_set;
+  CHECK(bk_ui_set_clipboard(ui, &clip) == BK_OK, 320);
+  CHECK(bk_ui_add_text_area(ui, BK_UI_ROOT, S("hello\nworld"), &area) == BK_OK, 321);
+  CHECK(bk_ui_text_line_count(ui, area, &n) == BK_OK && n == 2, 322);
+  CHECK(bk_ui_set_text_selection(ui, area, 6, 11) == BK_OK, 323);
+  char buf[64];
+  CHECK(bk_ui_selected_text(ui, area, (uint8_t *)buf, sizeof buf, &len) == BK_OK && len == 5, 324);
+  CHECK(memcmp(buf, "world", 5) == 0, 325);
+  CHECK(bk_ui_focus(ui, area) == BK_OK && bk_ui_key(ui, BK_K_C, 1, BK_UI_MOD_CTRL) == 1, 326);
+  CHECK(board.has && board.len == 5, 327);
+  CHECK(bk_ui_set_text_selection(ui, area, 0, 5) == BK_OK, 328);
+  CHECK(bk_ui_key(ui, BK_K_V, 1, BK_UI_MOD_CTRL) == 1, 329);
+  CHECK(bk_ui_text(ui, area, (uint8_t *)buf, sizeof buf, &len) == BK_OK && len == 11, 330);
+  CHECK(memcmp(buf, "world\nworld", 11) == 0, 331);
+  CHECK(bk_ui_undo(ui, area) == 1 && bk_ui_can_redo(ui, area) == 1, 332);
+  CHECK(bk_ui_replace_range(ui, area, 0, 5, S("HELLO")) == BK_OK, 333);
+  CHECK(bk_ui_text_len(ui, area, &n) == BK_OK && n == 11, 334);
+  BkUiRange cur = {0, 2};
+  CHECK(bk_ui_ime_preedit(ui, S("ab"), &cur) == 1 && bk_ui_ime_commit(ui, S("ab")) == 1, 335);
+  CHECK(bk_ui_set_wrap(ui, area, 1) == BK_OK && bk_ui_wrap(ui, area) == 1, 336);
+  CHECK(bk_ui_set_undo_limit(ui, area, 10) == BK_OK, 337);
+  CHECK(bk_ui_step(ui, 0.5f) == BK_OK, 338);
+  double t;
+  CHECK(bk_ui_time(ui, &t) == BK_OK && t == 0.5, 339);
+  CHECK(bk_ui_replace_range(ui, area, 9, 2, S("x")) == BK_ERR_INVALID, 340);
+  CHECK(bk_ui_free(ui) == BK_OK, 349);
+  return 0;
 }
 
 int main(void) {
@@ -364,6 +568,9 @@ int main(void) {
   CHECK(bk_ui_free(ui) == BK_OK, 210);
   CHECK(bk_ui_free(ui) == BK_ERR_HANDLE, 211);
   CHECK(bk_ui_live_handles() == 0, 212);
+  int adv = advanced();
+  if (adv) return adv;
+  CHECK(bk_ui_live_handles() == 0, 213);
   printf("ui smoke: ok\n");
   return 0;
 }

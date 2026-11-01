@@ -2615,6 +2615,96 @@ last call, and `im.created` says whether that call just made it, which is the mo
 work as before, and a retained menu and an immediate panel can share one `Ui`. The same helper is in Rust
 (`Ui::imm_begin` and the other `imm_*` calls) and C (`bk_ui_imm_*`).
 
+### Tool panels: splits, tabs, docking, views and text editing
+
+The same toolkit builds editor-style tools. **Splits** (`add_split`) share their room between panes with bars the
+user drags; **tabs** (`add_tabs`) show one page at a time (`set_tab_title`, `select_tab`; drag a header to reorder);
+**scroll boxes** (`add_scroll`) scroll whatever is in them with the wheel (`pointer_wheel`, or `handle_event`),
+scrollbars, Page Up/Down and dragging.
+
+A **dock** (`add_dock`) arranges named panels the user can rearrange by dragging their tabs: onto another stack, to a
+side of one (the drop targets show while dragging), or out into a floating window. `dock_move` does the same from
+code, with a `DockTarget` (`tab`, `split`, `float`). Each change queues ``"docked"``; save the arrangement with
+`dock_layout_text` or `save_dock_layout` and put it back next run with `set_dock_layout_text` or `load_dock_layout`.
+
+**Views** show your data without copying it: `add_list`, `add_tree` and `add_table` ask a `RowSource` for the rows
+they show, so a list of a million items costs only the visible rows. Rows are named by keys you choose, which the
+selection (`selection`, ``"single"`` or ``"multi"``), the cursor (`view_cursor`) and expanded rows keep across
+changes; call `view_invalidate` when your data changes. A **text area** (`add_text_area`) edits many lines with
+selection, undo (`undo`, Ctrl+Z), the clipboard (`set_clipboard` connects the system's), wrapping (`set_wrap`) and
+IME composition (`ime_preedit`, `ime_commit`). Call `step(dt)` on your fixed step: it times double clicks and undo
+groups.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+
+class Scene(ui.RowSource):
+    """An outline of the game's objects: kinds at the top (keys 1, 2), objects under them (key kind * 100 + i)."""
+
+    def __init__(self, objects):
+        self.objects = objects          # {"Enemies": [...], "Pickups": [...]}
+        self.kinds = list(objects)
+
+    def count(self, parent):
+        return len(self.kinds) if parent is None else len(self.objects[self.kinds[parent - 1]])
+
+    def row(self, parent, index, row):
+        if parent is None:
+            row.key, row.has_children = index + 1, True
+            row.cell(self.kinds[index])
+        else:
+            row.key = parent * 100 + index
+            row.cell(self.objects[self.kinds[parent - 1]][index])
+
+    def parent(self, key):
+        return None if key < 100 else key // 100
+
+
+editor = ui.Ui(960, 600)
+dock = editor.add_dock(editor.root)
+editor.set_size(dock, ui.Size.fill(), ui.Size.fill())
+outline = editor.add_dock_panel(dock, "outline", "Outline")
+script = editor.add_dock_panel(dock, "script", "Script")
+editor.dock_move(outline, ui.DockTarget.split(dock, "left"))   # along the dock's left edge
+
+tree = editor.add_tree(outline)
+editor.set_size(tree, ui.Size.fill(), ui.Size.fill())
+editor.set_view_source(tree, Scene({"Enemies": ["bat", "slime"], "Pickups": ["coin"]}))
+editor.set_expanded(tree, 1, True)
+code = editor.add_text_area(script, "on_hit():\n    lives -= 1\n")
+editor.set_size(code, ui.Size.fill(), ui.Size.fill())
+
+editor.focus(tree)
+editor.set_view_cursor(tree, 100)
+editor.key(bk.K_DOWN, True)                         # the user picks "slime"
+while (e := editor.poll()) is not None:
+    if e.widget == tree and e.kind == "changed":
+        print("selected", editor.selection(tree))  # [101]
+layout = editor.dock_layout_text(dock)             # keep it with the project
+assert layout.startswith("brightkiln dock 1\nsplit horizontal\n")
+```
+
+#### Dock layouts in files
+
+Layout text starts with the line `brightkiln dock 1`. Then comes the main tree, one line per node: `split horizontal`
+or `split vertical` for a split, and `tabs` followed by its panels' names in order for a stack, the selected one marked
+with `*`. A split's children are indented two spaces under it, each starting with its weight. Each floating window
+follows, bottom to top, as `float x y w h` (logical pixels) with its tree indented under it:
+
+```text
+brightkiln dock 1
+split horizontal
+  1 tabs *outline
+  3 tabs *scene script
+float 480 40 260 300
+  tabs *props
+```
+
+Panels are stored by name, so the text restores an arrangement in a later run that adds the same panels; wrong text
+raises `ui.DockLayoutError` with its line, and nothing changes.
+
 ### Pitfalls
 
 - **The game reacts to clicks on the menu.** Skip every event `handle_event` returns True for.
@@ -2628,6 +2718,9 @@ work as before, and a retained menu and an immediate panel can share one `Ui`. T
 - **`im.button` never returns True.** Run the panel once per frame between input and `draw`: `draw` ends the frame.
 - **`set_gpu_image` fails.** The registered image and the GPU image must be the same size, and the GPU image must come
   from the context of the canvas you draw on.
+- **A view shows stale rows.** Call `view_invalidate` after your data changes; until then the view keeps what it was
+  told. Keys must stay the same for the same item, or the selection jumps.
+- **Double clicks never happen.** They are timed on the UI's clock: call `step(dt)` on your fixed step.
 
 ## 17. When something goes wrong
 

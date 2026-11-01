@@ -25,6 +25,7 @@ use crate::ui::{
     UiNav, WidgetId, WidgetKind, WidgetStyle,
 };
 use crate::{copy_out, next_handle, Color, Rect, Surface, BK_ERR_HANDLE, BK_ERR_IO, BK_ERR_NULL, BK_OK};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::raw::c_char;
 use std::sync::{Arc, Mutex};
@@ -108,6 +109,18 @@ pub const BK_UI_EVENT_SCROLLED: u32 = 4;
 pub const BK_UI_EVENT_REORDERED: u32 = 5;
 /// The user changed a dock's arrangement (the widget is the dock).
 pub const BK_UI_EVENT_DOCKED: u32 = 6;
+/// The user expanded a tree's (or table's) row; `data` is its key: load its children now if they are not yet.
+pub const BK_UI_EVENT_EXPANDED: u32 = 7;
+/// The user collapsed a row; `data` is its key.
+pub const BK_UI_EVENT_COLLAPSED: u32 = 8;
+/// The user clicked a row's check box (or pressed Space on it); `data` is its key: change your data and call
+/// `bk_ui_view_invalidate`.
+pub const BK_UI_EVENT_TOGGLED: u32 = 9;
+/// The user clicked a table's column header; `data` is the column and `ascending` the direction: sort your data and
+/// call `bk_ui_view_invalidate`.
+pub const BK_UI_EVENT_SORTED: u32 = 10;
+/// The user resized a table's column by dragging its edge; `data` is the column (read `bk_ui_column_width`).
+pub const BK_UI_EVENT_COLUMN_RESIZED: u32 = 11;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -183,7 +196,7 @@ pub struct BkUiStyle {
     pub border_width: f32,
 }
 
-/// One style per kind of widget, plus the focus colour and the default control lengths. Fill it with
+/// One style per kind of widget (and part), plus the focus and selection colours and the theme-wide lengths. Fill it with
 /// `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -197,12 +210,48 @@ pub struct BkUiTheme {
     pub slider: BkUiStyle,
     pub text_input: BkUiStyle,
     pub viewport: BkUiStyle,
+    /// A split's bars (the split itself draws no background).
+    pub split: BkUiStyle,
+    /// Tabs (the widget around the header bar and the page).
+    pub tabs: BkUiStyle,
+    /// Tab headers; padding is around each title.
+    pub tab: BkUiStyle,
+    /// Scroll boxes.
+    pub scroll: BkUiStyle,
+    /// Scrollbars: the track and the thumb.
+    pub scrollbar: BkUiStyle,
+    /// Docks (behind their tree, where it shows).
+    pub dock: BkUiStyle,
+    /// A dock's floating windows (the topmost uses the `pressed` colours).
+    pub float: BkUiStyle,
+    /// Dock drop targets (`normal`, `hovered` under the pointer) and the landing preview (`pressed`).
+    pub dock_preview: BkUiStyle,
+    /// Lists, trees and tables (behind their rows).
+    pub view: BkUiStyle,
+    /// A view's rows: selected `pressed`, under the pointer `hovered`; the cursor's row outlined while focused.
+    pub row: BkUiStyle,
+    /// A table's column headers (the sorted one `pressed`).
+    pub column_header: BkUiStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: u32,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
     pub slider_length: f32,
     /// A text input's `Fit` width in logical pixels, padding not included (0 to 1e6).
     pub text_input_length: f32,
+    /// How thick a split's bars are, in logical pixels (0 to 1e6).
+    pub split_width: f32,
+    /// How thick scrollbars are, in logical pixels (0 to 1e6).
+    pub scrollbar_width: f32,
+    /// How far (logical pixels) a dock's tab header is dragged out of its strip before it tears off.
+    pub dock_tear: f32,
+    /// How thick (logical pixels) the edges are that resize a floating window.
+    pub float_border: f32,
+    /// The side of a dock drop target square (logical pixels).
+    pub dock_target: f32,
+    /// How far (logical pixels) each level of a tree is indented.
+    pub tree_indent: f32,
+    /// What selected text in text inputs and text areas is underlaid with (`0xRRGGBBAA`).
+    pub selection: u32,
 }
 
 /// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
@@ -226,6 +275,11 @@ pub struct BkUiEvent {
     pub widget: u32,
     /// `BK_UI_EVENT_*`.
     pub kind: u32,
+    /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`) or the column (`BK_UI_EVENT_SORTED`,
+    /// `_COLUMN_RESIZED`); 0 for the other kinds.
+    pub data: u64,
+    /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0.
+    pub ascending: u32,
 }
 
 /// One drawing step, in physical pixels; `kind` (`BK_UI_DRAW_*`) says which fields are used, the rest are 0.
@@ -259,7 +313,7 @@ fn table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
     f(lock(&TABLE).get_or_insert_with(HashMap::new))
 }
 
-fn find(h: *const BkUi) -> Result<Arc<Mutex<Ui>>, i32> {
+pub(crate) fn find(h: *const BkUi) -> Result<Arc<Mutex<Ui>>, i32> {
     if h.is_null() {
         return Err(fail(BK_ERR_NULL, "the ui handle is null"));
     }
@@ -268,28 +322,75 @@ fn find(h: *const BkUi) -> Result<Arc<Mutex<Ui>>, i32> {
     })
 }
 
-fn with(h: *const BkUi, f: impl FnOnce(&mut Ui) -> Result<i32, i32>) -> i32 {
+pub(crate) fn with(h: *const BkUi, f: impl FnOnce(&mut Ui) -> Result<i32, i32>) -> i32 {
     run(|| {
         let u = find(h)?;
+        let _busy = Busy::enter(h as usize)?;
         let mut u = lock(&u);
         f(&mut u)
     })
 }
 
-fn err(e: UiError) -> i32 {
+thread_local! {
+    /// The Ui handles this thread has locked (a callback calling back into one of them would deadlock).
+    static BUSY: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// What kind of callback this thread is running for a Ui ("row", "clipboard"), if any.
+    static CALLBACK: Cell<&'static str> = const { Cell::new("") };
+}
+
+/// A Ui handle marked busy on this thread while a call holds its lock.
+struct Busy(usize);
+
+impl Busy {
+    fn enter(h: usize) -> Result<Busy, i32> {
+        BUSY.with(|b| {
+            let mut b = b.borrow_mut();
+            if b.contains(&h) {
+                let what = match CALLBACK.with(Cell::get) {
+                    "" => "ui",
+                    w => w,
+                };
+                return Err(invalid(format!("this ui is busy: the call came from inside a {what} callback")));
+            }
+            b.push(h);
+            Ok(Busy(h))
+        })
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.with(|b| {
+            let mut b = b.borrow_mut();
+            if let Some(i) = b.iter().rposition(|&x| x == self.0) {
+                b.remove(i);
+            }
+        })
+    }
+}
+
+/// Runs a C callback of kind `what` (for the busy message).
+pub(crate) fn callback<R>(what: &'static str, f: impl FnOnce() -> R) -> R {
+    let old = CALLBACK.with(|c| c.replace(what));
+    let r = f();
+    CALLBACK.with(|c| c.set(old));
+    r
+}
+
+pub(crate) fn err(e: UiError) -> i32 {
     invalid(e.to_string())
 }
 
-fn ok(r: Result<(), UiError>) -> Result<i32, i32> {
+pub(crate) fn ok(r: Result<(), UiError>) -> Result<i32, i32> {
     r.map(|_| BK_OK).map_err(err)
 }
 
 /// Why a getter found nothing: the id is not a widget, or the call does not apply to its kind.
-fn missing(u: &Ui, id: u32) -> i32 {
+pub(crate) fn missing(u: &Ui, id: u32) -> i32 {
     err(if u.contains(WidgetId(id)) { UiError::WrongKind } else { UiError::NoSuchWidget })
 }
 
-fn live(u: &Ui, id: u32) -> Result<WidgetId, i32> {
+pub(crate) fn live(u: &Ui, id: u32) -> Result<WidgetId, i32> {
     let w = WidgetId(id);
     if u.contains(w) {
         Ok(w)
@@ -298,7 +399,7 @@ fn live(u: &Ui, id: u32) -> Result<WidgetId, i32> {
     }
 }
 
-fn new_id(r: Result<WidgetId, UiError>, o: *mut u32) -> Result<i32, i32> {
+pub(crate) fn new_id(r: Result<WidgetId, UiError>, o: *mut u32) -> Result<i32, i32> {
     let o = out(o, "the new widget id")?;
     *o = r.map_err(err)?.0;
     Ok(BK_OK)
@@ -308,7 +409,7 @@ fn rgba(c: u32) -> Color {
     Color::from_u32(c)
 }
 
-fn size(s: BkUiSize) -> Result<Size, i32> {
+pub(crate) fn size(s: BkUiSize) -> Result<Size, i32> {
     match s.kind {
         BK_UI_SIZE_FIT => Ok(Size::Fit),
         BK_UI_SIZE_FIXED => Ok(Size::Fixed(s.value)),
@@ -317,7 +418,7 @@ fn size(s: BkUiSize) -> Result<Size, i32> {
     }
 }
 
-fn c_size(s: Size) -> BkUiSize {
+pub(crate) fn c_size(s: Size) -> BkUiSize {
     match s {
         Size::Fit => BkUiSize { kind: BK_UI_SIZE_FIT, value: 0.0 },
         Size::Fixed(v) => BkUiSize { kind: BK_UI_SIZE_FIXED, value: v },
@@ -347,7 +448,7 @@ fn c_edges(e: Edges) -> BkUiEdges {
     BkUiEdges { left: e.left, top: e.top, right: e.right, bottom: e.bottom }
 }
 
-fn c_rect(r: Rect) -> BkUiRect {
+pub(crate) fn c_rect(r: Rect) -> BkUiRect {
     BkUiRect { x: r.x, y: r.y, w: r.w, h: r.h }
 }
 
@@ -396,8 +497,24 @@ fn theme(t: &BkUiTheme) -> Theme {
         focus: rgba(t.focus),
         slider_length: t.slider_length,
         text_input_length: t.text_input_length,
-        // Panel styles come to C with the panels' C API; until then C themes keep the default ones.
-        ..Theme::default()
+        split: style(&t.split),
+        tabs: style(&t.tabs),
+        tab: style(&t.tab),
+        scroll: style(&t.scroll),
+        scrollbar: style(&t.scrollbar),
+        dock: style(&t.dock),
+        float: style(&t.float),
+        dock_preview: style(&t.dock_preview),
+        view: style(&t.view),
+        row: style(&t.row),
+        column_header: style(&t.column_header),
+        split_width: t.split_width,
+        scrollbar_width: t.scrollbar_width,
+        dock_tear: t.dock_tear,
+        float_border: t.float_border,
+        dock_target: t.dock_target,
+        tree_indent: t.tree_indent,
+        selection: rgba(t.selection),
     }
 }
 
@@ -414,6 +531,24 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         focus: t.focus.to_u32(),
         slider_length: t.slider_length,
         text_input_length: t.text_input_length,
+        split: c_style(&t.split),
+        tabs: c_style(&t.tabs),
+        tab: c_style(&t.tab),
+        scroll: c_style(&t.scroll),
+        scrollbar: c_style(&t.scrollbar),
+        dock: c_style(&t.dock),
+        float: c_style(&t.float),
+        dock_preview: c_style(&t.dock_preview),
+        view: c_style(&t.view),
+        row: c_style(&t.row),
+        column_header: c_style(&t.column_header),
+        split_width: t.split_width,
+        scrollbar_width: t.scrollbar_width,
+        dock_tear: t.dock_tear,
+        float_border: t.float_border,
+        dock_target: t.dock_target,
+        tree_indent: t.tree_indent,
+        selection: t.selection.to_u32(),
     }
 }
 
@@ -467,9 +602,23 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Scrolled => BK_UI_EVENT_SCROLLED,
         UiEventKind::Reordered => BK_UI_EVENT_REORDERED,
         UiEventKind::Docked => BK_UI_EVENT_DOCKED,
-        #[allow(unreachable_patterns)] // UiEventKind is #[non_exhaustive]
-        _ => u32::MAX,
+        UiEventKind::Expanded { .. } => BK_UI_EVENT_EXPANDED,
+        UiEventKind::Collapsed { .. } => BK_UI_EVENT_COLLAPSED,
+        UiEventKind::Toggled { .. } => BK_UI_EVENT_TOGGLED,
+        UiEventKind::Sorted { .. } => BK_UI_EVENT_SORTED,
+        UiEventKind::ColumnResized { .. } => BK_UI_EVENT_COLUMN_RESIZED,
     }
+}
+
+/// An event as a C struct, with its data.
+pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
+    let (data, ascending) = match e.kind {
+        UiEventKind::Expanded { key } | UiEventKind::Collapsed { key } | UiEventKind::Toggled { key } => (key, 0),
+        UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
+        UiEventKind::ColumnResized { column } => (column as u64, 0),
+        _ => (0, 0),
+    };
+    BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind), data, ascending }
 }
 
 /// A draw command as a C struct (text fetched separately).
@@ -509,18 +658,18 @@ pub(crate) fn c_cmd(c: &DrawCmd) -> BkUiDrawCmd {
     }
 }
 
-fn read<'a, T>(p: *const T, what: &str) -> Result<&'a T, i32> {
+pub(crate) fn read<'a, T>(p: *const T, what: &str) -> Result<&'a T, i32> {
     // SAFETY: the caller promises a null or readable pointer.
     unsafe { p.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, format!("the {what} is null")))
 }
 
 /// An optional value: null is `None`.
-fn maybe<T: Copy>(p: *const T) -> Option<T> {
+pub(crate) fn maybe<T: Copy>(p: *const T) -> Option<T> {
     // SAFETY: as for `read`.
     unsafe { p.as_ref() }.copied()
 }
 
-fn text_out(s: &str, buf: *mut u8, cap: usize, len: *mut usize) {
+pub(crate) fn text_out(s: &str, buf: *mut u8, cap: usize, len: *mut usize) {
     // SAFETY: the caller promises `cap` writable bytes at a non-null `buf`.
     put(len, unsafe { copy_out(s, buf, cap) });
 }
@@ -550,7 +699,7 @@ pub unsafe extern "C" fn bk_ui_free(ui: *mut BkUi) -> i32 {
     if ui.is_null() {
         return BK_OK;
     }
-    run(|| match table(|t| t.remove(&(ui as usize))) {
+    run(|| match Busy::enter(ui as usize).map(|_| table(|t| t.remove(&(ui as usize))))? {
         Some(_) => Ok(BK_OK),
         None => Err(fail(BK_ERR_HANDLE, "that is not a live ui handle (freed twice?)")),
     })
@@ -1165,13 +1314,13 @@ pub unsafe extern "C" fn bk_ui_caret(ui: *const BkUi, id: u32, caret: *mut usize
     })
 }
 
-/// Limits a text input to `*max` characters (longer text is cut at once), or lifts the limit with null.
+/// Limits a text input or text area to `*max` characters (longer text is cut at once), or lifts the limit with null.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_max_chars(ui: *mut BkUi, id: u32, max: *const usize) -> i32 {
     with(ui, |u| ok(u.set_max_chars(WidgetId(id), maybe(max))))
 }
 
-/// A text input's character limit to `*max`: returns 1, or 0 (and writes 0) if it has none.
+/// A text input's or text area's character limit to `*max`: returns 1, or 0 (and writes 0) if it has none.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_max_chars(ui: *const BkUi, id: u32, max: *mut usize) -> i32 {
     with(ui, |u| {
@@ -1183,8 +1332,9 @@ pub unsafe extern "C" fn bk_ui_max_chars(ui: *const BkUi, id: u32, max: *mut usi
     })
 }
 
-/// Types `len` bytes of UTF-8 text into the focused text input (control characters dropped): 1 if a text input has
-/// focus (so the game should not take the text), else 0.
+/// Types `len` bytes of UTF-8 text into the focused text input or text area, replacing its selection (a text area
+/// keeps line breaks, other control characters are dropped): 1 if one has focus (so the game should not take the
+/// text), else 0.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_type_text(ui: *mut BkUi, s: *const c_char, len: usize) -> i32 {
     with(ui, |u| {
@@ -1336,7 +1486,7 @@ pub unsafe extern "C" fn bk_ui_poll(ui: *mut BkUi, event: *mut BkUiEvent) -> i32
         let o = out(event, "the event")?;
         match u.poll() {
             Some(e) => {
-                *o = BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind) };
+                *o = c_event(e);
                 Ok(1)
             }
             None => Ok(0),

@@ -780,3 +780,301 @@ def test_immediate_style():
     with pytest.raises(TypeError):
         ui.Imm("not a ui", panel)
     u.close()
+
+
+# ---------------------------------------------------------------- 0.29: panels, docking, views, text editing
+
+
+def test_panels():
+    u = ui.Ui(400, 300)
+    split = u.add_split(u.root, "vertical")
+    u.set_size(split, ui.Size.fill(), ui.Size.fill())
+    assert u.kind(split) == "split" and u.split_orientation(split) == "vertical"
+    tabs, scroll = u.add_tabs(split), u.add_scroll(split)
+    u.set_pane_weight(tabs, 2)
+    assert u.pane_weight(tabs) == 2
+    with pytest.raises(ValueError):
+        u.set_pane_weight(tabs, -1)
+    with pytest.raises(ValueError):
+        u.add_split(u.root, "diagonal")
+    pages = [u.add_column(tabs) for _ in range(3)]
+    for p, t in zip(pages, "abc"):
+        u.set_tab_title(p, t)
+    assert [u.tab_title(p) for p in pages] == ["a", "b", "c"]
+    u.select_tab(pages[2])
+    assert u.selected_tab(tabs) == pages[2]
+    assert u.selected_tab(u.add_tabs(u.root)) is None
+    for i in range(40):
+        u.add_label(scroll, f"line {i}")
+    u.set_scroll_axes(scroll, False, True)
+    assert u.scroll_axes(scroll) == (False, True)
+    with pytest.raises(ValueError):
+        u.set_scroll_axes(tabs, True, True)
+    u.layout()
+    assert u.tab_rect(pages[0])[2] > 0
+    x, y, _, _ = u.rect(scroll)
+    assert u.pointer_wheel(0, -2, (x + 3, y + 3))
+    assert u.poll() == ui.UiEvent(scroll, "scrolled")
+    assert u.scroll_offset(scroll) == (0, 80)
+    assert u.scroll_content_size(scroll)[1] > 300
+    u.set_scroll_offset(scroll, (0, 0))
+    u.scroll_into_view(u.children(scroll)[-1])
+    u.layout()
+    assert u.scroll_offset(scroll)[1] > 0
+
+
+def test_docking(tmp_path):
+    u = ui.Ui(600, 400)
+    dock = u.add_dock(u.root)
+    u.set_size(dock, ui.Size.fill(), ui.Size.fill())
+    a, b, c = (u.add_dock_panel(dock, n, n.upper()) for n in ("a", "b", "c"))
+    assert u.dock_panels(dock) == [a, b, c] and u.dock_panel(dock, "b") == b and u.dock_panel(dock, "z") is None
+    assert u.dock_panel_name(c) == "c"
+    with pytest.raises(ValueError):
+        u.add_dock_panel(dock, "bad name", "x")
+    u.dock_move(b, ui.DockTarget.split(u.dock_root(dock), "right"))
+    u.dock_move(c, ui.DockTarget.float((10, 20, 150, 100)))
+    floats = u.dock_floats(dock)
+    assert len(floats) == 1 and u.kind(floats[0]) == "float" and u.dock_of(floats[0]) == dock
+    assert u.dock_of(u.root) is None
+    u.set_float_rect(floats[0], (5, 6, 120, 90))
+    assert u.float_rect(floats[0]) == (5, 6, 120, 90)
+    u.raise_float(floats[0])
+    with pytest.raises(TypeError):
+        u.dock_move(c, "left")
+    with pytest.raises(ValueError):
+        u.dock_move(c, ui.DockTarget.split(dock, "up"))
+    text = u.dock_layout_text(dock)
+    path = tmp_path / "layout.txt"
+    u.save_dock_layout(dock, path)
+    assert path.read_text() == text
+    u.dock_move(c, ui.DockTarget.tab(u.parent(a), 0))
+    assert u.dock_layout_text(dock) != text
+    u.load_dock_layout(dock, str(path))
+    assert u.dock_layout_text(dock) == text
+    with pytest.raises(ui.DockLayoutError) as e:
+        u.set_dock_layout_text(dock, "brightkiln dock 1\nnonsense\n")
+    assert e.value.line == 2 and u.dock_layout_text(dock) == text
+    with pytest.raises(OSError):
+        u.load_dock_layout(dock, tmp_path / "missing.txt")
+
+
+class Numbers(ui.RowSource):
+    """`n` top-level rows (keys 1000 + i); every third has 4 children (key * 10 + j)."""
+
+    def __init__(self, n):
+        self.n, self.calls = n, 0
+
+    def count(self, parent):
+        self.calls += 1
+        if parent is None:
+            return self.n
+        return 4 if parent < 10000 and (parent - 1000) % 3 == 0 else 0
+
+    def row(self, parent, index, row):
+        key = 1000 + index if parent is None else parent * 10 + index
+        row.key = key
+        row.cell(f"row {key}").cell(str(key % 7))
+        row.check = key % 2 == 0 if key < 10000 else None
+        row.has_children = self.count(key) > 0
+
+    def parent(self, key):
+        return key // 10 if key >= 10000 else None
+
+
+def test_views():
+    u = ui.Ui(360, 300)
+    table = u.add_table(u.root)
+    assert u.kind(table) == "table"
+    u.set_size(table, ui.Size.fill(), ui.Size.fill())
+    assert u.add_table_column(table, "Name") == 0
+    assert u.add_table_column(table, "Mod", 60) == 1
+    assert u.table_column_count(table) == 2 and u.column_title(table, 1) == "Mod"
+    u.set_column_title(table, 1, "Mod 7")
+    u.set_column_width(table, 1, ui.Size.fixed(70))
+    assert u.column_size(table, 1) == ui.Size.fixed(70)
+    with pytest.raises(ValueError):
+        u.column_title(table, 9)
+    src = Numbers(30)
+    u.set_view_source(table, src)
+    assert u.view_row_count(table) == 30 and u.view_row_at(table, 2) == 1002 and u.view_row_at(table, 99) is None
+    u.set_expanded(table, 1003, True)
+    assert u.is_expanded(table, 1003) and u.view_row_count(table) == 34 and u.view_row_index(table, 10031) == 5
+    u.set_selection_mode(table, "multi")
+    assert u.selection_mode(table) == "multi"
+    u.set_selection(table, [1005, 1001])
+    assert u.selection(table) == [1001, 1005] and u.is_selected(table, 1005)
+    with pytest.raises(ValueError):
+        u.set_selection_mode(table, "some")
+    u.set_view_cursor(table, 1006)
+    assert u.view_cursor(table) == 1006
+    assert u.scroll_to_row(table, 1029)
+    u.set_sort_indicator(table, 1, ascending=False)
+    assert u.sort_indicator(table) == (1, False)
+    u.set_sort_indicator(table, None)
+    assert u.sort_indicator(table) is None
+    u.layout()
+    assert u.column_width(table, 1) == 70
+    # events with data: Right expands, Left collapses
+    u.focus(table)
+    u.key(bk.K_RIGHT, True)
+    u.key(bk.K_LEFT, True)
+    got = []
+    while (e := u.poll()) is not None:
+        got.append(e)
+    assert ui.UiEvent(table, "expanded", key=1006) in got and ui.UiEvent(table, "collapsed", key=1006) in got
+    # a header click sorts
+    x, y, _, _ = u.rect(table)
+    u.pointer_button(1, True, (x + 20, y + 8))
+    u.pointer_button(1, False, (x + 20, y + 8))
+    assert u.poll() == ui.UiEvent(table, "sorted", column=0, ascending=True)
+    assert u.view_row_at_point(table, (x + 30, y + 40)) is not None
+    u.step(0.5)
+    assert u.time == 0.5
+    u.set_modifiers(bk.KMOD_CTRL)
+    u.view_invalidate(table)
+    u.set_view_source(table, None)
+    assert u.view_row_count(table) == 0
+
+
+def test_row_source_errors_are_raised_after_the_call():
+    class Broken(ui.RowSource):
+        def count(self, parent):
+            return 3
+
+        def row(self, parent, index, row):
+            if index == 1:
+                raise KeyError("no such row")
+            row.cell("ok")
+
+    class BadKey(Broken):
+        def row(self, parent, index, row):
+            row.key = -1
+
+    u = ui.Ui(200, 200)
+    lst = u.add_list(u.root)
+    assert u.kind(lst) == "list"
+    u.set_view_source(lst, Broken())
+    with pytest.raises(KeyError):
+        u.layout()
+    u.layout()  # nothing left pending once raised... until the row is asked for again
+    u.set_view_source(lst, BadKey())
+    with pytest.raises(ValueError):
+        u.view_row_at(lst, 0)
+    with pytest.raises(TypeError):
+        u.set_view_source(lst, object())
+    tree = u.add_tree(u.root)
+    assert u.kind(tree) == "tree"
+    with pytest.raises(ValueError):
+        u.set_view_source(u.root, Broken())
+
+
+def test_row_sources_are_released():
+    from brightkiln import ui as m
+
+    def kept(obj):
+        return any(v is obj for v in m._keep.values())
+
+    u = ui.Ui(200, 200)
+    lst = u.add_list(u.root)
+    first, second = Numbers(3), Numbers(4)
+    u.set_view_source(lst, first)
+    assert kept(first)
+    u.set_view_source(lst, second)
+    assert not kept(first) and kept(second)
+    u.remove(lst)
+    assert not kept(second)
+    getter = lambda: None  # noqa: E731
+    u.set_clipboard(get=getter)
+    assert any(getattr(v, "get", None) is getter for v in m._keep.values())
+    u.close()
+    assert not any(getattr(v, "get", None) is getter for v in m._keep.values())
+
+
+def test_text_area_and_clipboard():
+    u = ui.Ui(300, 200)
+    board = []
+    u.set_clipboard(get=lambda: board[-1] if board else None, set=board.append)
+    area = u.add_text_area(u.root, "one two\nthree")
+    assert u.kind(area) == "text_area" and u.text_len(area) == 13 and u.text_line_count(area) == 2
+    u.set_text_selection(area, 4, 7)
+    assert u.selected_text(area) == "two" and u.text_selection(area) == (4, 7)
+    with pytest.raises(ValueError):
+        u.set_text_selection(area, 99, 0)
+    u.focus(area)
+    assert u.ime_wanted()
+    u.key(bk.K_x, True, bk.KMOD_CTRL)
+    assert board == ["two"] and u.text(area) == "one \nthree"
+    u.set_text_selection(area, 0, 0)
+    u.key(bk.K_v, True, bk.KMOD_CTRL)
+    assert u.text(area) == "twoone \nthree"
+    assert u.undo(area) and u.can_redo(area) and u.redo(area)
+    u.replace_range(area, 0, 3, "ONE")
+    assert u.text(area).startswith("ONEone")
+    with pytest.raises(ValueError):
+        u.replace_range(area, 5, 2, "x")
+    u.set_wrap(area, True)
+    assert u.wrap(area)
+    u.set_undo_limit(area, 3)
+    assert u.undo_limit(area) == 3
+    assert u.ime_preedit("かな", (0, 2))
+    u.draw(bk.Surface((300, 200)))
+    assert u.ime_rect() is not None
+    assert u.ime_commit("かな") and "かな" in u.text(area)
+    assert u.ime_cancel()
+    inp = u.add_text_input(u.root, "x")
+    with pytest.raises(ValueError):
+        u.set_wrap(inp, True)
+    # an exception in the clipboard is raised after the call
+    u.set_clipboard(get=lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        u.key(bk.K_v, True, bk.KMOD_CTRL)
+    u.set_clipboard()
+    u.set_text_selection(area, 0, 3)
+    u.key(bk.K_c, True, bk.KMOD_CTRL)
+    u.set_text_selection(area, 0, 0)
+    u.key(bk.K_v, True, bk.KMOD_CTRL)
+    assert u.text(area).startswith("ONEONE")
+    with pytest.raises(TypeError):
+        u.set_clipboard(get=5)
+
+
+def test_theme_has_the_panel_styles():
+    t = ui.Theme()
+    assert t.split_width == 6 and t.scrollbar_width == 10 and t.tree_indent == 16
+    assert t.selection == (66, 120, 220, 128)
+    t.row = ui.WidgetStyle(text_px=13)
+    t.split_width = 9
+    back = ui.Theme.from_text(t.to_text())
+    assert back == t and back.row.text_px == 13
+    assert "split_width = 9" in t.to_text()
+
+
+@settings(max_examples=40, deadline=None)
+@given(st.lists(st.tuples(st.sampled_from(["type", "replace", "undo", "redo", "select"]), st.integers(0, 30),
+                          st.integers(0, 30), st.text(alphabet="ab \n", max_size=4)), max_size=30))
+def test_text_area_edits_keep_counts(ops):
+    u = ui.Ui(300, 200)
+    area = u.add_text_area(u.root, "start")
+    u.focus(area)
+    for op, a, b, t in ops:
+        n = u.text_len(area)
+        if op == "type":
+            u.type_text(t)
+        elif op == "replace":
+            lo, hi = sorted((min(a, n), min(b, n)))
+            u.replace_range(area, lo, hi, t)
+        elif op == "undo":
+            u.undo(area)
+        elif op == "redo":
+            u.redo(area)
+        else:
+            u.set_text_selection(area, min(a, n), min(b, n))
+        text = u.text(area)
+        assert u.text_len(area) == len(text)
+        assert u.text_line_count(area) == text.count("\n") + 1
+        anchor, caret = u.text_selection(area)
+        assert max(anchor, caret) <= len(text)
+    while u.undo(area):
+        pass
+    assert u.text(area) == "start"

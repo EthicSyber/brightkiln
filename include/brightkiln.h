@@ -1204,6 +1204,33 @@
 #define BK_UI_EVENT_DOCKED 6
 
 /**
+ * The user expanded a tree's (or table's) row; `data` is its key: load its children now if they are not yet.
+ */
+#define BK_UI_EVENT_EXPANDED 7
+
+/**
+ * The user collapsed a row; `data` is its key.
+ */
+#define BK_UI_EVENT_COLLAPSED 8
+
+/**
+ * The user clicked a row's check box (or pressed Space on it); `data` is its key: change your data and call
+ * `bk_ui_view_invalidate`.
+ */
+#define BK_UI_EVENT_TOGGLED 9
+
+/**
+ * The user clicked a table's column header; `data` is the column and `ascending` the direction: sort your data and
+ * call `bk_ui_view_invalidate`.
+ */
+#define BK_UI_EVENT_SORTED 10
+
+/**
+ * The user resized a table's column by dragging its edge; `data` is the column (read `bk_ui_column_width`).
+ */
+#define BK_UI_EVENT_COLUMN_RESIZED 11
+
+/**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
  */
 #define BK_UI_DRAW_RECT 0
@@ -1241,6 +1268,57 @@
 #define BK_UI_MOD_ALT 4
 
 #define BK_UI_MOD_SUPER 8
+
+/**
+ * A split lays its panes out side by side.
+ */
+#define BK_UI_HORIZONTAL 0
+
+/**
+ * A split lays its panes out one under another.
+ */
+#define BK_UI_VERTICAL 1
+
+/**
+ * `BkUiDockTarget.kind`: into a stack as a page.
+ */
+#define BK_UI_DOCK_TAB 0
+
+/**
+ * `BkUiDockTarget.kind`: into a new stack beside a node.
+ */
+#define BK_UI_DOCK_SPLIT 1
+
+/**
+ * `BkUiDockTarget.kind`: into a new floating window.
+ */
+#define BK_UI_DOCK_FLOAT 2
+
+/**
+ * Sides, for `BK_UI_DOCK_SPLIT`.
+ */
+#define BK_UI_SIDE_LEFT 0
+
+#define BK_UI_SIDE_RIGHT 1
+
+#define BK_UI_SIDE_TOP 2
+
+#define BK_UI_SIDE_BOTTOM 3
+
+/**
+ * Selection modes: nothing is selected (the cursor still moves).
+ */
+#define BK_UI_SELECT_NONE 0
+
+/**
+ * One row at most (the default).
+ */
+#define BK_UI_SELECT_SINGLE 1
+
+/**
+ * Any rows (Ctrl+click, Shift+click, Space, Ctrl+A).
+ */
+#define BK_UI_SELECT_MULTI 2
 
 #define BK_PAD_BUTTON_SOUTH 0
 
@@ -1632,6 +1710,11 @@ typedef struct BkTileLayer BkTileLayer;
  * A tree of widgets with its layout, look and input state.
  */
 typedef struct BkUi BkUi;
+
+/**
+ * One row of a view while a `BkUiRowSource` fills it (only valid inside that call): set it with `bk_ui_row_*`.
+ */
+typedef struct BkUiRow BkUiRow;
 
 #if defined(BK_AUDIO)
 /**
@@ -2650,7 +2733,7 @@ typedef struct {
 } BkUiStyle;
 
 /**
- * One style per kind of widget, plus the focus colour and the default control lengths. Fill it with
+ * One style per kind of widget (and part), plus the focus and selection colours and the theme-wide lengths. Fill it with
  * `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`.
  */
 typedef struct {
@@ -2666,6 +2749,50 @@ typedef struct {
   BkUiStyle text_input;
   BkUiStyle viewport;
   /**
+   * A split's bars (the split itself draws no background).
+   */
+  BkUiStyle split;
+  /**
+   * Tabs (the widget around the header bar and the page).
+   */
+  BkUiStyle tabs;
+  /**
+   * Tab headers; padding is around each title.
+   */
+  BkUiStyle tab;
+  /**
+   * Scroll boxes.
+   */
+  BkUiStyle scroll;
+  /**
+   * Scrollbars: the track and the thumb.
+   */
+  BkUiStyle scrollbar;
+  /**
+   * Docks (behind their tree, where it shows).
+   */
+  BkUiStyle dock;
+  /**
+   * A dock's floating windows (the topmost uses the `pressed` colours).
+   */
+  BkUiStyle float_;
+  /**
+   * Dock drop targets (`normal`, `hovered` under the pointer) and the landing preview (`pressed`).
+   */
+  BkUiStyle dock_preview;
+  /**
+   * Lists, trees and tables (behind their rows).
+   */
+  BkUiStyle view;
+  /**
+   * A view's rows: selected `pressed`, under the pointer `hovered`; the cursor's row outlined while focused.
+   */
+  BkUiStyle row;
+  /**
+   * A table's column headers (the sorted one `pressed`).
+   */
+  BkUiStyle column_header;
+  /**
    * The outline drawn on the focused widget (transparent: none).
    */
   uint32_t focus;
@@ -2677,6 +2804,34 @@ typedef struct {
    * A text input's `Fit` width in logical pixels, padding not included (0 to 1e6).
    */
   float text_input_length;
+  /**
+   * How thick a split's bars are, in logical pixels (0 to 1e6).
+   */
+  float split_width;
+  /**
+   * How thick scrollbars are, in logical pixels (0 to 1e6).
+   */
+  float scrollbar_width;
+  /**
+   * How far (logical pixels) a dock's tab header is dragged out of its strip before it tears off.
+   */
+  float dock_tear;
+  /**
+   * How thick (logical pixels) the edges are that resize a floating window.
+   */
+  float float_border;
+  /**
+   * The side of a dock drop target square (logical pixels).
+   */
+  float dock_target;
+  /**
+   * How far (logical pixels) each level of a tree is indented.
+   */
+  float tree_indent;
+  /**
+   * What selected text in text inputs and text areas is underlaid with (`0xRRGGBBAA`).
+   */
+  uint32_t selection;
 } BkUiTheme;
 
 /**
@@ -2706,6 +2861,15 @@ typedef struct {
    * `BK_UI_EVENT_*`.
    */
   uint32_t kind;
+  /**
+   * The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`) or the column (`BK_UI_EVENT_SORTED`,
+   * `_COLUMN_RESIZED`); 0 for the other kinds.
+   */
+  uint64_t data;
+  /**
+   * 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0.
+   */
+  uint32_t ascending;
 } BkUiEvent;
 
 /**
@@ -2739,6 +2903,88 @@ typedef struct {
   uint32_t image;
   BkUiRect src;
 } BkUiDrawCmd;
+
+/**
+ * Where `bk_ui_dock_move` puts a panel. `BK_UI_DOCK_TAB`: into stack `node` at page `index` (past the end
+ * appends). `BK_UI_DOCK_SPLIT`: into a new stack on `side` (`BK_UI_SIDE_*`) of `node`, a stack, split, floating
+ * window or the dock itself. `BK_UI_DOCK_FLOAT`: into a new floating window at `rect` (x, y, width, height in
+ * logical pixels, relative to the dock's content box). Fields a kind does not use are ignored.
+ */
+typedef struct {
+  /**
+   * `BK_UI_DOCK_*`.
+   */
+  uint32_t kind;
+  uint32_t node;
+  size_t index;
+  uint32_t side;
+  float rect[4];
+} BkUiDockTarget;
+
+/**
+ * Where a view's rows come from: the app's data, asked for only as far as it shows. `has_parent` is 0 for the
+ * top level, else `parent` is a row's key. `count` and `row` are required; `key`, `parent`, `find` and `release`
+ * may be null. The answers must not change until `bk_ui_view_invalidate`.
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  /**
+   * How many rows the parent has.
+   */
+  size_t (*count)(void *user, int32_t has_parent, uint64_t parent);
+  /**
+   * Fill row `index` of the parent with `bk_ui_row_*` calls (it comes empty, its key set to `index`).
+   */
+  void (*row)(void *user, int32_t has_parent, uint64_t parent, size_t index, BkUiRow *row);
+  /**
+   * The key of row `index` (null: fill the row and read its key).
+   */
+  uint64_t (*key)(void *user, int32_t has_parent, uint64_t parent, size_t index);
+  /**
+   * The parent of the row with key `key`: 1 with `*parent` set, or 0 at the top level (null: always 0). Trees
+   * and tables with children must give it.
+   */
+  int32_t (*parent)(void *user, uint64_t key, uint64_t *parent);
+  /**
+   * The index of the row with key `key` among the parent's rows: 1 with `*index` set, or 0 if there is none
+   * (null: look at index `key`, then at every row).
+   */
+  int32_t (*find)(void *user, int32_t has_parent, uint64_t parent, uint64_t key, size_t *index);
+  /**
+   * Called once when the Ui lets go of the source (replaced, the view removed, or the Ui freed).
+   */
+  void (*release)(void *user);
+} BkUiRowSource;
+
+/**
+ * A clipboard for copy, cut and paste in text inputs and text areas. `get` puts the clipboard's text (UTF-8) in
+ * `buf`: it writes at most `cap` bytes and the full length to `*len` and returns 1, or returns 0 if the clipboard
+ * is empty (it is called again with a larger buffer if the text did not fit). `set` puts `len` bytes of UTF-8 on
+ * the clipboard. Either may be null (nothing to paste; copies dropped).
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  int32_t (*get)(void *user, uint8_t *buf, size_t cap, size_t *len);
+  void (*set)(void *user, const char *text, size_t len);
+  /**
+   * Called once when the Ui lets go of the clipboard.
+   */
+  void (*release)(void *user);
+} BkUiClipboard;
+
+/**
+ * A range of characters, `start` to `end`.
+ */
+typedef struct {
+  size_t start;
+  size_t end;
+} BkUiRange;
 
 #if defined(BK_WINDOW)
 /**
@@ -6568,20 +6814,23 @@ int32_t bk_ui_slider_step(const BkUi *ui, uint32_t id, float *step);
 int32_t bk_ui_caret(const BkUi *ui, uint32_t id, size_t *caret);
 
 /**
- * Limits a text input to `*max` characters (longer text is cut at once), or lifts the limit with null.
+ * Limits a text input or text area to `*max` characters (longer text is cut at once), or lifts the limit with null.
  */
 int32_t bk_ui_set_max_chars(BkUi *ui,
                             uint32_t id,
                             const size_t *max);
 
 /**
- * A text input's character limit to `*max`: returns 1, or 0 (and writes 0) if it has none.
+ * A text input's or text area's character limit to `*max`: returns 1, or 0 (and writes 0) if it has none.
  */
-int32_t bk_ui_max_chars(const BkUi *ui, uint32_t id, size_t *max);
+int32_t bk_ui_max_chars(const BkUi *ui,
+                        uint32_t id,
+                        size_t *max);
 
 /**
- * Types `len` bytes of UTF-8 text into the focused text input (control characters dropped): 1 if a text input has
- * focus (so the game should not take the text), else 0.
+ * Types `len` bytes of UTF-8 text into the focused text input or text area, replacing its selection (a text area
+ * keeps line breaks, other control characters are dropped): 1 if one has focus (so the game should not take the
+ * text), else 0.
  */
 int32_t bk_ui_type_text(BkUi *ui,
                         const char *s,
@@ -6819,6 +7068,600 @@ int32_t bk_ui_draw_text(const BkUi *ui,
                         uint8_t *buf,
                         size_t cap,
                         size_t *len);
+
+/**
+ * Adds a split (`BK_UI_HORIZONTAL`: panes side by side; `BK_UI_VERTICAL`: one under another) with a draggable bar
+ * between each pair of panes (its children).
+ */
+int32_t bk_ui_add_split(BkUi *ui,
+                        uint32_t parent,
+                        uint32_t orientation_,
+                        uint32_t *id);
+
+/**
+ * A split's orientation (`BK_UI_HORIZONTAL` or `BK_UI_VERTICAL`) to `*orientation`.
+ */
+int32_t bk_ui_split_orientation(const BkUi *ui, uint32_t id, uint32_t *orientation_);
+
+/**
+ * Sets a split pane's weight (more than 0, finite): panes share the split's length by weight (the user's drags
+ * change the weights).
+ */
+int32_t bk_ui_set_pane_weight(BkUi *ui,
+                              uint32_t pane,
+                              float weight);
+
+/**
+ * A split pane's weight to `*weight`.
+ */
+int32_t bk_ui_pane_weight(const BkUi *ui, uint32_t pane, float *weight);
+
+/**
+ * Adds tabs: one page (child) shows at a time under a strip of headers; click a header to pick its page, drag it
+ * to reorder.
+ */
+int32_t bk_ui_add_tabs(BkUi *ui,
+                       uint32_t parent,
+                       uint32_t *id);
+
+/**
+ * Sets the header title of a page of tabs (`len` bytes of UTF-8).
+ */
+int32_t bk_ui_set_tab_title(BkUi *ui, uint32_t page, const char *s, size_t len);
+
+/**
+ * The header title of a page of tabs, as `bk_ui_text` gives text.
+ */
+int32_t bk_ui_tab_title(const BkUi *ui, uint32_t page, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Shows a page of its tabs (no event).
+ */
+int32_t bk_ui_select_tab(BkUi *ui, uint32_t page);
+
+/**
+ * The page tabs show to `*page`: returns 1, or 0 (and writes 0) if they have no pages.
+ */
+int32_t bk_ui_selected_tab(const BkUi *ui, uint32_t tabs, uint32_t *page);
+
+/**
+ * Where a page's header is (physical pixels, as of the last layout): returns 1, or 0 if it is not shown.
+ */
+int32_t bk_ui_tab_rect(const BkUi *ui,
+                       uint32_t page,
+                       BkUiRect *rect);
+
+/**
+ * Adds a scroll box: its content (children, laid out as a column) scrolls inside it, with scrollbars.
+ */
+int32_t bk_ui_add_scroll(BkUi *ui,
+                         uint32_t parent,
+                         uint32_t *id);
+
+/**
+ * Which axes a scroll box scrolls along (both by default); content is as wide (or tall) as the box along the
+ * others.
+ */
+int32_t bk_ui_set_scroll_axes(BkUi *ui,
+                              uint32_t id,
+                              int32_t x,
+                              int32_t y);
+
+/**
+ * Which axes a scroll box scrolls along (1 or 0 each; either pointer may be null).
+ */
+int32_t bk_ui_scroll_axes(const BkUi *ui, uint32_t id, int32_t *x, int32_t *y);
+
+/**
+ * Scrolls a scroll box, view or text area to (`x`, `y`) logical pixels (kept within its content at layout).
+ */
+int32_t bk_ui_set_scroll_offset(BkUi *ui,
+                                uint32_t id,
+                                float x,
+                                float y);
+
+/**
+ * How far a scroll box, view or text area is scrolled, in logical pixels (either pointer may be null).
+ */
+int32_t bk_ui_scroll_offset(const BkUi *ui,
+                            uint32_t id,
+                            float *x,
+                            float *y);
+
+/**
+ * The size of what a scroll box, view or text area scrolls over, in logical pixels, as of the last layout.
+ */
+int32_t bk_ui_scroll_content_size(const BkUi *ui,
+                                  uint32_t id,
+                                  float *w,
+                                  float *h);
+
+/**
+ * Scrolls every scroll box around a widget just enough to show it (as of the last layout).
+ */
+int32_t bk_ui_scroll_into_view(BkUi *ui, uint32_t id);
+
+/**
+ * A mouse wheel turned by (`dx`, `dy`) lines (40 logical pixels each; positive: right / up, as window events report
+ * it) with the pointer at physical (`x`, `y`): the innermost scroller there that can move that way takes it. 1 if
+ * the UI consumed it (the pointer is over a widget that takes the pointer, other than a viewport), else 0.
+ */
+int32_t bk_ui_pointer_wheel(BkUi *ui,
+                            float dx,
+                            float dy,
+                            int32_t x,
+                            int32_t y);
+
+/**
+ * Adds a dock: panels in a tree of splits and stacks of tabs, plus floating windows, that the user rearranges by
+ * dragging tabs.
+ */
+int32_t bk_ui_add_dock(BkUi *ui,
+                       uint32_t parent,
+                       uint32_t *id);
+
+/**
+ * Adds a panel named `name` (1 to 64 of `A-Z a-z 0-9 _ - .`, unique in the dock) with tab title `title` to a
+ * dock's first stack. Put the panel's content in it like in a column.
+ */
+int32_t bk_ui_add_dock_panel(BkUi *ui,
+                             uint32_t dock,
+                             const char *name,
+                             size_t name_len,
+                             const char *title,
+                             size_t title_len,
+                             uint32_t *id);
+
+/**
+ * Moves a dock's panel to `*target` (no event).
+ */
+int32_t bk_ui_dock_move(BkUi *ui, uint32_t panel, const BkUiDockTarget *target);
+
+/**
+ * A dock's panel named `name` to `*panel`: returns 1, or 0 (and writes 0) if there is none.
+ */
+int32_t bk_ui_dock_panel(const BkUi *ui,
+                         uint32_t dock,
+                         const char *name,
+                         size_t len,
+                         uint32_t *panel);
+
+/**
+ * A dock panel's name, as `bk_ui_text` gives text.
+ */
+int32_t bk_ui_dock_panel_name(const BkUi *ui,
+                              uint32_t panel,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
+
+/**
+ * A dock's panels, in the order they were added.
+ */
+int32_t bk_ui_dock_panels(const BkUi *ui, uint32_t dock, uint32_t *arr, size_t cap, size_t *count);
+
+/**
+ * The root of a dock's main tree (a split or a stack) to `*root`: returns 1, or 0 (and writes 0) if it has none.
+ */
+int32_t bk_ui_dock_root(const BkUi *ui,
+                        uint32_t dock,
+                        uint32_t *root);
+
+/**
+ * A dock's floating windows, bottom to top.
+ */
+int32_t bk_ui_dock_floats(const BkUi *ui, uint32_t dock, uint32_t *arr, size_t cap, size_t *count);
+
+/**
+ * The dock that manages a widget (a panel, stack, split or floating window) to `*dock`: returns 1, or 0 (and
+ * writes 0) if none does.
+ */
+int32_t bk_ui_dock_of(const BkUi *ui,
+                      uint32_t id,
+                      uint32_t *dock);
+
+/**
+ * Puts a floating window on top of its dock's others.
+ */
+int32_t bk_ui_raise_float(BkUi *ui, uint32_t float_);
+
+/**
+ * Moves and sizes a floating window: (`x`, `y`), `w` x `h` logical pixels, relative to its dock's content box.
+ */
+int32_t bk_ui_set_float_rect(BkUi *ui,
+                             uint32_t float_,
+                             float x,
+                             float y,
+                             float w,
+                             float h);
+
+/**
+ * A floating window's rectangle, as set (any pointer may be null).
+ */
+int32_t bk_ui_float_rect(const BkUi *ui, uint32_t float_, float *x, float *y, float *w, float *h);
+
+/**
+ * A dock's arrangement as layout text (`brightkiln dock 1`; UTF-8, not terminated), as `bk_ui_text` gives text.
+ */
+int32_t bk_ui_dock_layout_text(const BkUi *ui,
+                               uint32_t dock,
+                               uint8_t *buf,
+                               size_t cap,
+                               size_t *len);
+
+/**
+ * Rearranges a dock from layout text (`len` bytes of UTF-8). Wrong text is `BK_ERR_INVALID` with its line (from 1)
+ * to `*line` (may be null); nothing changes then.
+ */
+int32_t bk_ui_set_dock_layout_text(BkUi *ui,
+                                   uint32_t dock,
+                                   const char *s,
+                                   size_t len,
+                                   uint32_t *line);
+
+/**
+ * Writes a dock's layout text to the file at `path` (`len` bytes of UTF-8); `BK_ERR_IO` if it cannot be written.
+ */
+int32_t bk_ui_save_dock_layout(const BkUi *ui,
+                               uint32_t dock,
+                               const char *path,
+                               size_t len);
+
+/**
+ * Rearranges a dock from the layout text file at `path`: `BK_ERR_IO` if it cannot be read, else as
+ * `bk_ui_set_dock_layout_text`.
+ */
+int32_t bk_ui_load_dock_layout(BkUi *ui,
+                               uint32_t dock,
+                               const char *path,
+                               size_t len,
+                               uint32_t *line);
+
+/**
+ * Adds a list: rows from a row source (`bk_ui_set_view_source`), only the visible ones made.
+ */
+int32_t bk_ui_add_list(BkUi *ui, uint32_t parent, uint32_t *id);
+
+/**
+ * Adds a tree: a list whose rows can have children, shown when expanded.
+ */
+int32_t bk_ui_add_tree(BkUi *ui, uint32_t parent, uint32_t *id);
+
+/**
+ * Adds a table: a tree with columns (`bk_ui_add_table_column`) under a header.
+ */
+int32_t bk_ui_add_table(BkUi *ui, uint32_t parent, uint32_t *id);
+
+/**
+ * Gives a view its rows (null: none). The Ui keeps a copy of `*source`; the one it had is released.
+ */
+int32_t bk_ui_set_view_source(BkUi *ui, uint32_t id, const BkUiRowSource *source);
+
+/**
+ * Sets a row's key (unique in the view, stable while the data does not change).
+ */
+int32_t bk_ui_row_set_key(BkUiRow *row, uint64_t key);
+
+/**
+ * Adds a row's next cell (`len` bytes of UTF-8; a list or tree shows the first).
+ */
+int32_t bk_ui_row_add_cell(BkUiRow *row, const char *s, size_t len);
+
+/**
+ * Sets a row's icon (a registered image id, drawn before the first cell), or none with 0.
+ */
+int32_t bk_ui_row_set_icon(BkUiRow *row, uint32_t image);
+
+/**
+ * Gives a row a check box, checked if `*checked` is not 0, or none with null.
+ */
+int32_t bk_ui_row_set_check(BkUiRow *row, const int32_t *checked);
+
+/**
+ * Says whether a row has children it can be expanded to show (trees and tables).
+ */
+int32_t bk_ui_row_set_has_children(BkUiRow *row, int32_t has);
+
+/**
+ * Tells a view its data changed: it asks its source again at the next layout.
+ */
+int32_t bk_ui_view_invalidate(BkUi *ui, uint32_t id);
+
+/**
+ * How many rows a view shows (expanded children included) to `*count`.
+ */
+int32_t bk_ui_view_row_count(BkUi *ui, uint32_t id, size_t *count);
+
+/**
+ * The key of the view's shown row `index` to `*key`: returns 1, or 0 (and writes 0) if there is no such row.
+ */
+int32_t bk_ui_view_row_at(BkUi *ui,
+                          uint32_t id,
+                          size_t index,
+                          uint64_t *key);
+
+/**
+ * Where the row with this key shows (its index among shown rows) to `*index`: returns 1, or 0 (and writes 0) if
+ * it does not show.
+ */
+int32_t bk_ui_view_row_index(BkUi *ui,
+                             uint32_t id,
+                             uint64_t key,
+                             size_t *index);
+
+/**
+ * The key of the row at physical pixel (`x`, `y`), as of the last layout: returns 1, or 0 (and writes 0) if no row
+ * is there.
+ */
+int32_t bk_ui_view_row_at_point(const BkUi *ui,
+                                uint32_t id,
+                                int32_t x,
+                                int32_t y,
+                                uint64_t *key);
+
+/**
+ * Sets how a view's rows are selected (`BK_UI_SELECT_*`); a narrower mode trims the selection.
+ */
+int32_t bk_ui_set_selection_mode(BkUi *ui, uint32_t id, uint32_t mode_);
+
+/**
+ * A view's selection mode (`BK_UI_SELECT_*`) to `*mode`.
+ */
+int32_t bk_ui_selection_mode(const BkUi *ui, uint32_t id, uint32_t *mode_);
+
+/**
+ * The keys of a view's selected rows, smallest first.
+ */
+int32_t bk_ui_selection(const BkUi *ui, uint32_t id, uint64_t *arr, size_t cap, size_t *count);
+
+/**
+ * 1 if the row with this key is selected, else 0.
+ */
+int32_t bk_ui_is_selected(const BkUi *ui, uint32_t id, uint64_t key);
+
+/**
+ * Selects exactly the rows with these `count` keys (no event); more than one only in `BK_UI_SELECT_MULTI`.
+ */
+int32_t bk_ui_set_selection(BkUi *ui,
+                            uint32_t id,
+                            const uint64_t *keys,
+                            size_t count);
+
+/**
+ * The key of a view's cursor row (where the keys act) to `*key`: returns 1, or 0 (and writes 0) if it has none.
+ */
+int32_t bk_ui_view_cursor(BkUi *ui,
+                          uint32_t id,
+                          uint64_t *key);
+
+/**
+ * Moves a view's cursor to the row with this key (it must show), without selecting it.
+ */
+int32_t bk_ui_set_view_cursor(BkUi *ui, uint32_t id, uint64_t key);
+
+/**
+ * Scrolls a view to show the row with this key: 1 if it shows (expanded), else 0.
+ */
+int32_t bk_ui_scroll_to_row(BkUi *ui, uint32_t id, uint64_t key);
+
+/**
+ * Expands (`expanded` not 0) or collapses a tree's or table's row (no event).
+ */
+int32_t bk_ui_set_expanded(BkUi *ui, uint32_t id, uint64_t key, int32_t expanded);
+
+/**
+ * 1 if the row with this key is expanded, else 0.
+ */
+int32_t bk_ui_is_expanded(const BkUi *ui, uint32_t id, uint64_t key);
+
+/**
+ * Adds a column to a table with header `title` and width rule `width`; its index to `*column`.
+ */
+int32_t bk_ui_add_table_column(BkUi *ui,
+                               uint32_t table,
+                               const char *title,
+                               size_t len,
+                               BkUiSize width,
+                               size_t *column);
+
+/**
+ * Removes a table's column (later ones move down by one).
+ */
+int32_t bk_ui_remove_table_column(BkUi *ui, uint32_t table, size_t column);
+
+/**
+ * How many columns a table has to `*count`.
+ */
+int32_t bk_ui_table_column_count(const BkUi *ui, uint32_t table, size_t *count);
+
+/**
+ * Sets a table column's width rule.
+ */
+int32_t bk_ui_set_column_width(BkUi *ui, uint32_t table, size_t column, BkUiSize width);
+
+/**
+ * A table column's width rule to `*width`.
+ */
+int32_t bk_ui_column_size(const BkUi *ui, uint32_t table, size_t column, BkUiSize *width);
+
+/**
+ * A table column's width in logical pixels as of the last layout to `*width`.
+ */
+int32_t bk_ui_column_width(const BkUi *ui, uint32_t table, size_t column, float *width);
+
+/**
+ * Sets a table column's header title (`len` bytes of UTF-8).
+ */
+int32_t bk_ui_set_column_title(BkUi *ui, uint32_t table, size_t column, const char *s, size_t len);
+
+/**
+ * A table column's header title, as `bk_ui_text` gives text.
+ */
+int32_t bk_ui_column_title(const BkUi *ui,
+                           uint32_t table,
+                           size_t column,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * Shows the sort arrow on column `*column` (ascending if `ascending` is not 0), or on none with null.
+ */
+int32_t bk_ui_set_sort_indicator(BkUi *ui,
+                                 uint32_t table,
+                                 const size_t *column,
+                                 int32_t ascending);
+
+/**
+ * The column with the sort arrow to `*column` and its direction to `*ascending` (1 or 0; may be null): returns 1,
+ * or 0 (writing 0s) if none has it.
+ */
+int32_t bk_ui_sort_indicator(const BkUi *ui,
+                             uint32_t table,
+                             size_t *column,
+                             int32_t *ascending);
+
+/**
+ * The modifier keys held (`BK_UI_MOD_*` bits), for clicks; `bk_ui_key` keeps them up to date too.
+ */
+int32_t bk_ui_set_modifiers(BkUi *ui, uint32_t mods);
+
+/**
+ * Advances the UI's clock by `dt` seconds (0 or more): call it on the fixed step. It times double clicks and
+ * text undo groups, and scrolls a text drag-selection; without it no press counts as a double click.
+ */
+int32_t bk_ui_step(BkUi *ui,
+                   float dt);
+
+/**
+ * Seconds stepped so far to `*time`.
+ */
+int32_t bk_ui_time(const BkUi *ui, double *time);
+
+/**
+ * Adds a text area: multi-line text editing with selection, undo, the clipboard and scrolling.
+ */
+int32_t bk_ui_add_text_area(BkUi *ui, uint32_t parent, const char *s, size_t len, uint32_t *id);
+
+/**
+ * A text input's or text area's selection as character offsets: where it started to `*anchor` and the caret to
+ * `*caret` (equal when nothing is selected; either pointer may be null).
+ */
+int32_t bk_ui_text_selection(const BkUi *ui,
+                             uint32_t id,
+                             size_t *anchor,
+                             size_t *caret);
+
+/**
+ * Selects from character `anchor` to `caret` (equal: just places the caret).
+ */
+int32_t bk_ui_set_text_selection(BkUi *ui, uint32_t id, size_t anchor, size_t caret);
+
+/**
+ * The selected text, as `bk_ui_text` gives text (empty when nothing is selected).
+ */
+int32_t bk_ui_selected_text(const BkUi *ui, uint32_t id, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The text's length in characters (a line break counts 1) to `*chars`.
+ */
+int32_t bk_ui_text_len(const BkUi *ui, uint32_t id, size_t *chars);
+
+/**
+ * How many lines the text has (line breaks plus 1) to `*count`.
+ */
+int32_t bk_ui_text_line_count(const BkUi *ui, uint32_t id, size_t *count);
+
+/**
+ * Replaces characters `start` to `end` with `len` bytes of UTF-8 (undoable on its own, no event).
+ */
+int32_t bk_ui_replace_range(BkUi *ui,
+                            uint32_t id,
+                            size_t start,
+                            size_t end,
+                            const char *s,
+                            size_t len);
+
+/**
+ * Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways).
+ */
+int32_t bk_ui_set_wrap(BkUi *ui, uint32_t id, int32_t wrap);
+
+/**
+ * 1 if a text area wraps its lines, else 0.
+ */
+int32_t bk_ui_wrap(const BkUi *ui, uint32_t id);
+
+/**
+ * How many undo steps a text input or text area keeps (1000 by default; 0 keeps none).
+ */
+int32_t bk_ui_set_undo_limit(BkUi *ui, uint32_t id, size_t limit);
+
+/**
+ * The undo limit to `*limit`.
+ */
+int32_t bk_ui_undo_limit(const BkUi *ui, uint32_t id, size_t *limit);
+
+/**
+ * Undoes the last edit (no event): 1 if there was one, else 0.
+ */
+int32_t bk_ui_undo(BkUi *ui, uint32_t id);
+
+/**
+ * Redoes the last undone edit (no event): 1 if there was one, else 0.
+ */
+int32_t bk_ui_redo(BkUi *ui, uint32_t id);
+
+/**
+ * 1 if there is an edit to undo, else 0.
+ */
+int32_t bk_ui_can_undo(const BkUi *ui, uint32_t id);
+
+/**
+ * 1 if there is an undone edit to redo, else 0.
+ */
+int32_t bk_ui_can_redo(const BkUi *ui, uint32_t id);
+
+/**
+ * Sets the clipboard copy, cut and paste use (null: a string kept in the Ui, the default). The Ui keeps a copy of
+ * `*clipboard`; the one it had is released.
+ */
+int32_t bk_ui_set_clipboard(BkUi *ui,
+                            const BkUiClipboard *clipboard);
+
+/**
+ * 1 if the focused widget takes text (a text input or text area): turn the platform's text input (IME) on.
+ */
+int32_t bk_ui_ime_wanted(const BkUi *ui);
+
+/**
+ * Shows text being composed by an IME (`len` bytes of UTF-8) at the caret of the focused text widget, with its
+ * cursor range in characters (null: at its end); empty text ends the composition. 1 if a text widget has focus.
+ */
+int32_t bk_ui_ime_preedit(BkUi *ui,
+                          const char *s,
+                          size_t len,
+                          const BkUiRange *cursor);
+
+/**
+ * Commits text from an IME into the focused text widget (replacing the composition and the selection; its own undo
+ * step; `BK_UI_EVENT_CHANGED`). 1 if a text widget has focus.
+ */
+int32_t bk_ui_ime_commit(BkUi *ui,
+                         const char *s,
+                         size_t len);
+
+/**
+ * Drops the IME composition: 1 if a text widget has focus, else 0.
+ */
+int32_t bk_ui_ime_cancel(BkUi *ui);
+
+/**
+ * The focused text widget's caret rectangle (physical pixels, as of the last draw), for placing the IME's window:
+ * returns 1, or 0 (and writes zeros) if there is none.
+ */
+int32_t bk_ui_ime_rect(const BkUi *ui,
+                       BkUiRect *rect);
 
 #if defined(BK_GPU)
 /**

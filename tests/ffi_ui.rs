@@ -8,7 +8,7 @@ mod ui_scene;
 
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
-use brightkiln::ui::{Align, Anchor, DrawCmd, Edges, Size, Ui, UiEventKind, WidgetId, WidgetKind};
+use brightkiln::ui::{Align, Anchor, DrawCmd, Edges, Size, Ui, UiEvent, UiEventKind, WidgetId, WidgetKind};
 use brightkiln::*;
 use proptest::prelude::*;
 use std::os::raw::c_char;
@@ -75,8 +75,27 @@ fn cevent(k: UiEventKind) -> u32 {
         UiEventKind::Changed => BK_UI_EVENT_CHANGED,
         UiEventKind::Submitted => BK_UI_EVENT_SUBMITTED,
         UiEventKind::Back => BK_UI_EVENT_BACK,
+        UiEventKind::Scrolled => BK_UI_EVENT_SCROLLED,
+        UiEventKind::Reordered => BK_UI_EVENT_REORDERED,
+        UiEventKind::Docked => BK_UI_EVENT_DOCKED,
+        UiEventKind::Expanded { .. } => BK_UI_EVENT_EXPANDED,
+        UiEventKind::Collapsed { .. } => BK_UI_EVENT_COLLAPSED,
+        UiEventKind::Toggled { .. } => BK_UI_EVENT_TOGGLED,
+        UiEventKind::Sorted { .. } => BK_UI_EVENT_SORTED,
+        UiEventKind::ColumnResized { .. } => BK_UI_EVENT_COLUMN_RESIZED,
         _ => unreachable!(),
     }
+}
+
+/// A Rust event as the C struct the API should give.
+fn cev(e: UiEvent) -> BkUiEvent {
+    let (data, ascending) = match e.kind {
+        UiEventKind::Expanded { key } | UiEventKind::Collapsed { key } | UiEventKind::Toggled { key } => (key, 0),
+        UiEventKind::Sorted { column, ascending } => (u64::from(column), u32::from(ascending)),
+        UiEventKind::ColumnResized { column } => (u64::from(column), 0),
+        _ => (0, 0),
+    };
+    BkUiEvent { widget: e.widget.0, kind: cevent(e.kind), data, ascending }
 }
 
 /// A Rust draw command as the C struct the API should give, plus its text.
@@ -376,7 +395,7 @@ fn same(ui: &mut Ui, c: *mut BkUi) -> Result<(), TestCaseError> {
         let want = ui.poll();
         prop_assert_eq!(got, i32::from(want.is_some()));
         match want {
-            Some(w) => prop_assert_eq!(e, BkUiEvent { widget: w.widget.0, kind: cevent(w.kind) }),
+            Some(w) => prop_assert_eq!(e, cev(w)),
             None => break,
         }
     }
@@ -1007,10 +1026,10 @@ fn controls() {
         assert_eq!(bk_ui_type_text(ui, null(), 1), BK_ERR_NULL);
         let mut e = BkUiEvent::default();
         assert_eq!(bk_ui_poll(ui, &mut e), 1);
-        assert_eq!(e, BkUiEvent { widget: ti, kind: BK_UI_EVENT_CHANGED });
+        assert_eq!(e, BkUiEvent { widget: ti, kind: BK_UI_EVENT_CHANGED, ..Default::default() });
         assert_eq!(bk_ui_key(ui, BK_K_RETURN, 1, 0), 1);
         assert_eq!(bk_ui_poll(ui, &mut e), 1);
-        assert_eq!(e, BkUiEvent { widget: ti, kind: BK_UI_EVENT_SUBMITTED });
+        assert_eq!(e, BkUiEvent { widget: ti, kind: BK_UI_EVENT_SUBMITTED, ..Default::default() });
         assert_eq!(bk_ui_poll(ui, &mut e), 0);
         assert_eq!(bk_ui_poll(ui, null_mut()), BK_ERR_NULL);
 
@@ -1086,9 +1105,9 @@ fn focus_keys_and_pointer() {
         assert_eq!(bk_ui_key(ui, BK_K_ESCAPE, 1, 0), 1);
         let mut e = BkUiEvent::default();
         assert_eq!(bk_ui_poll(ui, &mut e), 1);
-        assert_eq!(e, BkUiEvent { widget: b, kind: BK_UI_EVENT_CLICKED });
+        assert_eq!(e, BkUiEvent { widget: b, kind: BK_UI_EVENT_CLICKED, ..Default::default() });
         assert_eq!(bk_ui_poll(ui, &mut e), 1);
-        assert_eq!(e, BkUiEvent { widget: b, kind: BK_UI_EVENT_BACK });
+        assert_eq!(e, BkUiEvent { widget: b, kind: BK_UI_EVENT_BACK, ..Default::default() });
         assert_eq!(bk_ui_clear_focus(ui), BK_OK);
         assert_eq!(bk_ui_focused(ui, &mut f), 0);
         assert_eq!(bk_ui_key_nav(ui), 1);
@@ -1445,6 +1464,950 @@ fn imm_matches_rust() {
         assert_ne!(x, 0);
         assert_eq!(bk_ui_imm_end(c), BK_OK);
         assert_eq!(bk_ui_imm_active(null()), BK_ERR_NULL);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}
+
+// ------------------------------------------------------------------ 0.29: panels, docking, views, text editing
+
+fn c_read(f: impl Fn(*mut u8, usize, *mut usize) -> i32) -> Result<String, i32> {
+    let mut len = 0usize;
+    let r = f(null_mut(), 0, &mut len);
+    if r != BK_OK {
+        return Err(r);
+    }
+    let mut buf = vec![0u8; len];
+    assert_eq!(f(buf.as_mut_ptr(), len, &mut len), BK_OK);
+    Ok(String::from_utf8(buf).unwrap())
+}
+
+fn last_error() -> String {
+    let mut buf = [0u8; 512];
+    let n = unsafe { bk_last_error_message(buf.as_mut_ptr(), buf.len()) };
+    String::from_utf8_lossy(&buf[..n.min(buf.len())]).trim_end_matches('\0').to_string()
+}
+
+fn c_poll_all(c: *mut BkUi) -> Vec<BkUiEvent> {
+    let mut v = Vec::new();
+    let mut e = BkUiEvent::default();
+    while unsafe { bk_ui_poll(c, &mut e) } == 1 {
+        v.push(e);
+    }
+    v
+}
+
+fn rust_poll_all(ui: &mut Ui) -> Vec<BkUiEvent> {
+    std::iter::from_fn(|| ui.poll()).map(cev).collect()
+}
+
+#[test]
+fn panels_match_rust() {
+    let mut ui = Ui::new(400, 300);
+    let c = new_ui(400, 300);
+    unsafe {
+        let mut split = 0;
+        assert_eq!(bk_ui_add_split(c, BK_UI_ROOT, BK_UI_VERTICAL, &mut split), BK_OK);
+        let r_split = ui.add_split(ui.root(), brightkiln::ui::Orientation::Vertical).unwrap();
+        let fill = BkUiSize { kind: BK_UI_SIZE_FILL, value: 1.0 };
+        assert_eq!(bk_ui_set_size(c, split, fill, fill), BK_OK);
+        ui.set_size(r_split, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+        assert_eq!(split, r_split.0);
+        assert_eq!(bk_ui_add_split(c, BK_UI_ROOT, 7, &mut 0), BK_ERR_INVALID);
+        let mut o = 9;
+        assert_eq!(bk_ui_split_orientation(c, split, &mut o), BK_OK);
+        assert_eq!(o, BK_UI_VERTICAL);
+        assert_eq!(bk_ui_split_orientation(c, BK_UI_ROOT, &mut o), BK_ERR_INVALID);
+        assert!(last_error().contains("wrong kind") || !last_error().is_empty());
+
+        let (mut tabs, mut scroll) = (0, 0);
+        assert_eq!(bk_ui_add_tabs(c, split, &mut tabs), BK_OK);
+        assert_eq!(bk_ui_add_scroll(c, split, &mut scroll), BK_OK);
+        let r_tabs = ui.add_tabs(r_split).unwrap();
+        let r_scroll = ui.add_scroll(r_split).unwrap();
+        assert_eq!(bk_ui_set_pane_weight(c, tabs, 3.0), BK_OK);
+        ui.set_pane_weight(r_tabs, 3.0).unwrap();
+        assert_eq!(bk_ui_set_pane_weight(c, tabs, -1.0), BK_ERR_INVALID);
+        let mut w = 0.0;
+        assert_eq!(bk_ui_pane_weight(c, tabs, &mut w), BK_OK);
+        assert_eq!(w, 3.0);
+
+        let mut pages = Vec::new();
+        for t in ["One", "Two", "Three"] {
+            let mut p = 0;
+            assert_eq!(bk_ui_add_column(c, tabs, &mut p), BK_OK);
+            let (q, n) = s(t);
+            assert_eq!(bk_ui_set_tab_title(c, p, q, n), BK_OK);
+            let rp = ui.add_column(r_tabs).unwrap();
+            ui.set_tab_title(rp, t).unwrap();
+            assert_eq!(c_read(|b, cap, l| bk_ui_tab_title(c, p, b, cap, l)).unwrap(), t);
+            pages.push(p);
+        }
+        assert_eq!(bk_ui_select_tab(c, pages[1]), BK_OK);
+        ui.select_tab(WidgetId(pages[1])).unwrap();
+        let mut sel = 0;
+        assert_eq!(bk_ui_selected_tab(c, tabs, &mut sel), 1);
+        assert_eq!(sel, pages[1]);
+        assert_eq!(bk_ui_selected_tab(c, split, &mut sel), BK_ERR_INVALID);
+
+        for i in 0..30 {
+            let mut l = 0;
+            let t = format!("line {i}");
+            let (q, n) = s(&t);
+            assert_eq!(bk_ui_add_label(c, scroll, q, n, &mut l), BK_OK);
+            ui.add_label(r_scroll, &t).unwrap();
+        }
+        assert_eq!(bk_ui_set_scroll_axes(c, scroll, 0, 1), BK_OK);
+        ui.set_scroll_axes(r_scroll, false, true).unwrap();
+        assert_eq!(bk_ui_set_scroll_axes(c, tabs, 0, 1), BK_ERR_INVALID);
+        let (mut ax, mut ay) = (5, 5);
+        assert_eq!(bk_ui_scroll_axes(c, scroll, &mut ax, &mut ay), BK_OK);
+        assert_eq!((ax, ay), (0, 1));
+        assert_eq!(bk_ui_layout(c), BK_OK);
+        ui.layout();
+        let mut r = BkUiRect::default();
+        assert_eq!(bk_ui_tab_rect(c, pages[2], &mut r), 1);
+        assert_eq!(r, cr(ui.tab_rect(WidgetId(pages[2])).unwrap()));
+        let (mut cw, mut ch) = (0.0, 0.0);
+        assert_eq!(bk_ui_scroll_content_size(c, scroll, &mut cw, &mut ch), BK_OK);
+        assert_eq!((cw, ch), ui.scroll_content_size(r_scroll).unwrap());
+        let sr = ui.rect(r_scroll).unwrap();
+        let (x, y) = (sr.x + 5, sr.y + 5);
+        assert_eq!(bk_ui_pointer_wheel(c, 0.0, -2.0, x, y), i32::from(ui.pointer_wheel(0.0, -2.0, x, y)));
+        assert_eq!(c_poll_all(c), rust_poll_all(&mut ui));
+        let (mut ox, mut oy) = (0.0, 0.0);
+        assert_eq!(bk_ui_layout(c), BK_OK);
+        ui.layout();
+        assert_eq!(bk_ui_scroll_offset(c, scroll, &mut ox, &mut oy), BK_OK);
+        assert_eq!((ox, oy), ui.scroll_offset(r_scroll).unwrap());
+        assert!(oy > 0.0);
+        assert_eq!(bk_ui_set_scroll_offset(c, scroll, 0.0, 10.0), BK_OK);
+        ui.set_scroll_offset(r_scroll, (0.0, 10.0)).unwrap();
+        let last = *c_children(c, scroll).last().unwrap();
+        assert_eq!(bk_ui_scroll_into_view(c, last), BK_OK);
+        ui.scroll_into_view(WidgetId(last)).unwrap();
+        assert_eq!(bk_ui_layout(c), BK_OK);
+        ui.layout();
+        assert_eq!(bk_ui_scroll_offset(c, scroll, &mut ox, null_mut()), BK_OK);
+        assert_eq!(ox, ui.scroll_offset(r_scroll).unwrap().0);
+        assert_eq!(bk_ui_scroll_offset(c, split, &mut ox, &mut oy), BK_ERR_INVALID);
+        // a tab click through C gives the same events and draw list
+        let tr = ui.tab_rect(WidgetId(pages[0])).unwrap();
+        for d in [true, false] {
+            assert_eq!(
+                bk_ui_pointer_button(c, 1, i32::from(d), tr.x + 2, tr.y + 2),
+                i32::from(ui.pointer_button(1, d, tr.x + 2, tr.y + 2))
+            );
+        }
+        assert_eq!(c_poll_all(c), rust_poll_all(&mut ui));
+        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+        assert_eq!(c_draw_list(c), want);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}
+
+fn cr(r: Rect) -> BkUiRect {
+    BkUiRect { x: r.x, y: r.y, w: r.w, h: r.h }
+}
+
+#[test]
+fn docking_matches_rust() {
+    use brightkiln::ui::{DockSide, DockTarget};
+    let mut ui = Ui::new(500, 400);
+    let c = new_ui(500, 400);
+    unsafe {
+        let mut dock = 0;
+        assert_eq!(bk_ui_add_dock(c, BK_UI_ROOT, &mut dock), BK_OK);
+        let rd = ui.add_dock(ui.root()).unwrap();
+        let mut ids = Vec::new();
+        for (n, t) in [("scene", "Scene"), ("tree", "Tree"), ("props", "Properties")] {
+            let mut p = 0;
+            let ((np, nl), (tp, tl)) = (s(n), s(t));
+            assert_eq!(bk_ui_add_dock_panel(c, dock, np, nl, tp, tl, &mut p), BK_OK);
+            assert_eq!(p, ui.add_dock_panel(rd, n, t).unwrap().0);
+            ids.push(p);
+        }
+        let (np, nl) = s("bad name!");
+        assert_eq!(bk_ui_add_dock_panel(c, dock, np, nl, np, nl, &mut 0), BK_ERR_INVALID);
+        let mut p = 0;
+        let (np, nl) = s("tree");
+        assert_eq!(bk_ui_dock_panel(c, dock, np, nl, &mut p), 1);
+        assert_eq!(p, ids[1]);
+        let (np, nl) = s("nope");
+        assert_eq!(bk_ui_dock_panel(c, dock, np, nl, &mut p), 0);
+        assert_eq!(p, 0);
+        assert_eq!(c_read(|b, cap, l| bk_ui_dock_panel_name(c, ids[2], b, cap, l)).unwrap(), "props");
+        let mut root = 0;
+        assert_eq!(bk_ui_dock_root(c, dock, &mut root), 1);
+        let targets = [
+            (
+                BkUiDockTarget { kind: BK_UI_DOCK_SPLIT, node: root, side: BK_UI_SIDE_RIGHT, ..Default::default() },
+                DockTarget::Split { node: WidgetId(root), side: DockSide::Right },
+            ),
+            (
+                BkUiDockTarget { kind: BK_UI_DOCK_FLOAT, rect: [20.0, 30.0, 150.0, 100.0], ..Default::default() },
+                DockTarget::Float { rect: (20.0, 30.0, 150.0, 100.0) },
+            ),
+        ];
+        assert_eq!(bk_ui_dock_move(c, ids[1], &targets[0].0), BK_OK);
+        ui.dock_move(WidgetId(ids[1]), targets[0].1).unwrap();
+        assert_eq!(bk_ui_dock_move(c, ids[2], &targets[1].0), BK_OK);
+        ui.dock_move(WidgetId(ids[2]), targets[1].1).unwrap();
+        let bad = BkUiDockTarget { kind: 9, ..Default::default() };
+        assert_eq!(bk_ui_dock_move(c, ids[0], &bad), BK_ERR_INVALID);
+        assert_eq!(bk_ui_dock_move(c, ids[0], null()), BK_ERR_NULL);
+        let stack = ui.parent(WidgetId(ids[1])).unwrap();
+        let tab = BkUiDockTarget { kind: BK_UI_DOCK_TAB, node: stack.0, index: 0, ..Default::default() };
+        assert_eq!(bk_ui_dock_move(c, ids[0], &tab), BK_OK);
+        ui.dock_move(WidgetId(ids[0]), DockTarget::Tab { stack, index: 0 }).unwrap();
+
+        let list = |f: unsafe extern "C" fn(*const BkUi, u32, *mut u32, usize, *mut usize) -> i32| {
+            let mut n = 0usize;
+            assert_eq!(f(c, dock, null_mut(), 0, &mut n), BK_OK);
+            let mut v = vec![0u32; n];
+            assert_eq!(f(c, dock, v.as_mut_ptr(), n, &mut n), BK_OK);
+            v
+        };
+        let ws = |v: Vec<WidgetId>| v.into_iter().map(|w| w.0).collect::<Vec<_>>();
+        assert_eq!(list(bk_ui_dock_panels), ws(ui.dock_panels(rd)));
+        let floats = list(bk_ui_dock_floats);
+        assert_eq!(floats, ws(ui.dock_floats(rd)));
+        assert_eq!(floats.len(), 1);
+        let mut d = 0;
+        assert_eq!(bk_ui_dock_of(c, floats[0], &mut d), 1);
+        assert_eq!(d, dock);
+        assert_eq!(bk_ui_dock_of(c, BK_UI_ROOT, &mut d), 0);
+        assert_eq!(bk_ui_set_float_rect(c, floats[0], 5.0, 6.0, 120.0, 90.0), BK_OK);
+        ui.set_float_rect(WidgetId(floats[0]), (5.0, 6.0, 120.0, 90.0)).unwrap();
+        let mut f = [0f32; 4];
+        assert_eq!(bk_ui_float_rect(c, floats[0], &mut f[0], &mut f[1], &mut f[2], &mut f[3]), BK_OK);
+        assert_eq!(f, [5.0, 6.0, 120.0, 90.0]);
+        assert_eq!(bk_ui_raise_float(c, floats[0]), BK_OK);
+        assert_eq!(bk_ui_raise_float(c, dock), BK_ERR_INVALID);
+
+        let text = c_read(|b, cap, l| bk_ui_dock_layout_text(c, dock, b, cap, l)).unwrap();
+        assert_eq!(text, ui.dock_layout_text(rd).unwrap());
+        assert!(text.starts_with("brightkiln dock 1\n"));
+        // errors: the line comes back
+        let wrong = "brightkiln dock 1\nsplit horizontal\n  1 tabs scene\n  0 tabs tree\n";
+        let mut line = 0;
+        let (tp, tl) = s(wrong);
+        assert_eq!(bk_ui_set_dock_layout_text(c, dock, tp, tl, &mut line), BK_ERR_INVALID);
+        assert_eq!(line, 4);
+        assert!(last_error().contains("dock layout line 4"));
+        assert_eq!(c_read(|b, cap, l| bk_ui_dock_layout_text(c, dock, b, cap, l)).unwrap(), text);
+        // save, rearrange, load back
+        let path = std::env::temp_dir().join(format!("bk_ffi_dock_{}.txt", std::process::id()));
+        let ps = path.to_str().unwrap().to_string();
+        let (pp, pl) = s(&ps);
+        assert_eq!(bk_ui_save_dock_layout(c, dock, pp, pl), BK_OK);
+        let home = BkUiDockTarget { kind: BK_UI_DOCK_SPLIT, node: dock, side: BK_UI_SIDE_LEFT, ..Default::default() };
+        assert_eq!(bk_ui_dock_move(c, ids[2], &home), BK_OK);
+        assert_ne!(c_read(|b, cap, l| bk_ui_dock_layout_text(c, dock, b, cap, l)).unwrap(), text);
+        assert_eq!(bk_ui_load_dock_layout(c, dock, pp, pl, null_mut()), BK_OK);
+        assert_eq!(c_read(|b, cap, l| bk_ui_dock_layout_text(c, dock, b, cap, l)).unwrap(), text);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(bk_ui_load_dock_layout(c, dock, pp, pl, null_mut()), BK_ERR_IO);
+        let (tp, tl) = s(&text);
+        assert_eq!(bk_ui_set_dock_layout_text(c, dock, tp, tl, null_mut()), BK_OK);
+        assert_eq!(bk_ui_dock_layout_text(c, BK_UI_ROOT, null_mut(), 0, &mut 0), BK_ERR_INVALID);
+        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+        assert_eq!(c_draw_list(c), want);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}
+
+// ---- views: the same data through a Rust RowSource and a C BkUiRowSource
+
+/// Test data: `n` top-level rows (keys 1000 + i); every third has 4 children (keys parent * 10 + j).
+#[derive(Clone)]
+struct Data {
+    n: usize,
+    sorted_desc: bool,
+}
+
+impl Data {
+    fn count(&self, parent: Option<u64>) -> usize {
+        match parent {
+            None => self.n,
+            Some(k) if k < 10_000 && (k - 1000).is_multiple_of(3) => 4,
+            Some(_) => 0,
+        }
+    }
+    fn key(&self, parent: Option<u64>, i: usize) -> u64 {
+        match parent {
+            None if self.sorted_desc => 1000 + (self.n - 1 - i) as u64,
+            None => 1000 + i as u64,
+            Some(k) => k * 10 + i as u64,
+        }
+    }
+    fn parent(&self, key: u64) -> Option<u64> {
+        (key >= 10_000).then_some(key / 10)
+    }
+}
+
+impl brightkiln::ui::RowSource for Data {
+    fn count(&mut self, parent: Option<u64>) -> usize {
+        Data::count(self, parent)
+    }
+    fn row(&mut self, parent: Option<u64>, index: usize, row: &mut brightkiln::ui::ViewRow) {
+        let k = Data::key(self, parent, index);
+        row.key = k;
+        row.cell(&format!("row {k}")).cell(&format!("{}", k % 7));
+        row.check = (k < 10_000).then_some(k.is_multiple_of(2));
+        row.has_children = self.count(Some(k)) > 0;
+    }
+    fn parent(&mut self, key: u64) -> Option<u64> {
+        Data::parent(self, key)
+    }
+}
+
+unsafe extern "C" fn d_count(user: *mut std::ffi::c_void, has: i32, parent: u64) -> usize {
+    let d = &*(user as *const Data);
+    d.count((has != 0).then_some(parent))
+}
+
+unsafe extern "C" fn d_row(user: *mut std::ffi::c_void, has: i32, parent: u64, index: usize, row: *mut BkUiRow) {
+    let d = &*(user as *const Data);
+    let k = d.key((has != 0).then_some(parent), index);
+    assert_eq!(bk_ui_row_set_key(row, k), BK_OK);
+    for t in [format!("row {k}"), format!("{}", k % 7)] {
+        let (p, n) = s(&t);
+        assert_eq!(bk_ui_row_add_cell(row, p, n), BK_OK);
+    }
+    if k < 10_000 {
+        let checked = i32::from(k.is_multiple_of(2));
+        assert_eq!(bk_ui_row_set_check(row, &checked), BK_OK);
+    }
+    assert_eq!(bk_ui_row_set_has_children(row, i32::from(d.count(Some(k)) > 0)), BK_OK);
+}
+
+unsafe extern "C" fn d_parent(user: *mut std::ffi::c_void, key: u64, out: *mut u64) -> i32 {
+    let d = &*(user as *const Data);
+    match d.parent(key) {
+        Some(p) => {
+            *out = p;
+            1
+        }
+        None => 0,
+    }
+}
+
+static RELEASED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe extern "C" fn d_release(user: *mut std::ffi::c_void) {
+    drop(Box::from_raw(user as *mut Data));
+    RELEASED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn c_source(d: &Data) -> BkUiRowSource {
+    BkUiRowSource {
+        user: Box::into_raw(Box::new(d.clone())) as *mut std::ffi::c_void,
+        count: Some(d_count),
+        row: Some(d_row),
+        key: None,
+        parent: Some(d_parent),
+        find: None,
+        release: Some(d_release),
+    }
+}
+
+/// A view of `kind` (0 list, 1 tree, 2 table) in both, with the same data.
+fn view_pair(kind: u8, n: usize) -> (Ui, *mut BkUi, u32) {
+    let mut ui = Ui::new(360, 300);
+    let c = new_ui(360, 300);
+    let mut v = 0;
+    let rv = unsafe {
+        match kind {
+            0 => {
+                assert_eq!(bk_ui_add_list(c, BK_UI_ROOT, &mut v), BK_OK);
+                ui.add_list(ui.root()).unwrap()
+            }
+            1 => {
+                assert_eq!(bk_ui_add_tree(c, BK_UI_ROOT, &mut v), BK_OK);
+                ui.add_tree(ui.root()).unwrap()
+            }
+            _ => {
+                assert_eq!(bk_ui_add_table(c, BK_UI_ROOT, &mut v), BK_OK);
+                let rv = ui.add_table(ui.root()).unwrap();
+                for (t, w) in [("Name", Size::Fill(1.0)), ("Mod", Size::Fixed(60.0))] {
+                    let (p, l) = s(t);
+                    let mut col = 9;
+                    assert_eq!(bk_ui_add_table_column(c, v, p, l, csize(w), &mut col), BK_OK);
+                    assert_eq!(col, ui.add_table_column(rv, t, w).unwrap());
+                }
+                rv
+            }
+        }
+    };
+    assert_eq!(v, rv.0);
+    unsafe {
+        let fill = BkUiSize { kind: BK_UI_SIZE_FILL, value: 1.0 };
+        assert_eq!(bk_ui_set_size(c, v, fill, fill), BK_OK);
+        ui.set_size(rv, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+        let d = Data { n, sorted_desc: false };
+        assert_eq!(bk_ui_set_view_source(c, v, &c_source(&d)), BK_OK);
+        ui.set_view_source(rv, Box::new(d)).unwrap();
+        assert_eq!(bk_ui_set_selection_mode(c, v, BK_UI_SELECT_MULTI), BK_OK);
+        ui.set_selection_mode(rv, brightkiln::ui::SelectionMode::Multi).unwrap();
+        assert_eq!(bk_ui_layout(c), BK_OK);
+        ui.layout();
+    }
+    (ui, c, v)
+}
+
+fn c_selection(c: *mut BkUi, v: u32) -> Vec<u64> {
+    let mut n = 0usize;
+    assert_eq!(unsafe { bk_ui_selection(c, v, null_mut(), 0, &mut n) }, BK_OK);
+    let mut out = vec![0u64; n];
+    assert_eq!(unsafe { bk_ui_selection(c, v, out.as_mut_ptr(), n, &mut n) }, BK_OK);
+    out
+}
+
+fn same_view(ui: &mut Ui, c: *mut BkUi, v: u32) -> Result<(), TestCaseError> {
+    let rv = WidgetId(v);
+    prop_assert_eq!(c_poll_all(c), rust_poll_all(ui));
+    let mut n = 0usize;
+    prop_assert_eq!(unsafe { bk_ui_view_row_count(c, v, &mut n) }, BK_OK);
+    prop_assert_eq!(n, ui.view_row_count(rv).unwrap());
+    prop_assert_eq!(c_selection(c, v), ui.selection(rv).unwrap());
+    let mut k = 7u64;
+    let has = unsafe { bk_ui_view_cursor(c, v, &mut k) };
+    let want = ui.view_cursor(rv);
+    prop_assert_eq!((has, k), (i32::from(want.is_some()), want.unwrap_or(0)));
+    let (mut ox, mut oy) = (0.0, 0.0);
+    prop_assert_eq!(unsafe { bk_ui_scroll_offset(c, v, &mut ox, &mut oy) }, BK_OK);
+    prop_assert_eq!((ox, oy), ui.scroll_offset(rv).unwrap());
+    let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+    prop_assert_eq!(c_draw_list(c), want);
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+enum ViewInput {
+    Key(i32, u8),
+    Click(i32, i32, u8),
+    Wheel(i8),
+    Step,
+    Invalidate,
+}
+
+fn view_input() -> impl Strategy<Value = ViewInput> {
+    let key = proptest::sample::select(vec![
+        BK_K_UP,
+        BK_K_DOWN,
+        BK_K_LEFT,
+        BK_K_RIGHT,
+        BK_K_HOME,
+        BK_K_END,
+        BK_K_PAGEUP,
+        BK_K_PAGEDOWN,
+        BK_K_SPACE,
+        BK_K_RETURN,
+        BK_K_A,
+    ]);
+    prop_oneof![
+        (key, 0u8..4).prop_map(|(k, m)| ViewInput::Key(k, m)),
+        (0i32..360, 0i32..300, 0u8..4).prop_map(|(x, y, m)| ViewInput::Click(x, y, m)),
+        (-3i8..4).prop_map(ViewInput::Wheel),
+        Just(ViewInput::Step),
+        Just(ViewInput::Invalidate),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn c_views_match_rust(kind in 0u8..3, n in 0usize..60, inputs in proptest::collection::vec(view_input(), 0..30)) {
+        let (mut ui, c, v) = view_pair(kind, n);
+        let rv = WidgetId(v);
+        ui.focus(rv).unwrap();
+        prop_assert_eq!(unsafe { bk_ui_focus(c, v) }, BK_OK);
+        for (k, i) in inputs.iter().enumerate() {
+            let (want, got) = match *i {
+                ViewInput::Key(code, m) => {
+                    let mods = Mods::from_bits(m).unwrap();
+                    let r = i32::from(ui.key(code, true, mods));
+                    ui.key(code, false, mods);
+                    let g = unsafe { bk_ui_key(c, code, 1, u32::from(m)) };
+                    unsafe { bk_ui_key(c, code, 0, u32::from(m)) };
+                    (r, g)
+                }
+                ViewInput::Click(x, y, m) => {
+                    ui.set_modifiers(Mods::from_bits(m).unwrap());
+                    prop_assert_eq!(unsafe { bk_ui_set_modifiers(c, u32::from(m)) }, BK_OK);
+                    let r = i32::from(ui.pointer_button(1, true, x, y)) + i32::from(ui.pointer_button(1, false, x, y));
+                    let g = unsafe { bk_ui_pointer_button(c, 1, 1, x, y) + bk_ui_pointer_button(c, 1, 0, x, y) };
+                    (r, g)
+                }
+                ViewInput::Wheel(d) => {
+                    let r = i32::from(ui.pointer_wheel(0.0, f32::from(d), 50, 50));
+                    (r, unsafe { bk_ui_pointer_wheel(c, 0.0, f32::from(d), 50, 50) })
+                }
+                ViewInput::Step => {
+                    ui.step(0.25).unwrap();
+                    (BK_OK, unsafe { bk_ui_step(c, 0.25) })
+                }
+                ViewInput::Invalidate => {
+                    ui.view_invalidate(rv).unwrap();
+                    (BK_OK, unsafe { bk_ui_view_invalidate(c, v) })
+                }
+            };
+            prop_assert_eq!(got, want, "{:?}", i);
+            if k % 5 == 4 {
+                same_view(&mut ui, c, v)?;
+            }
+        }
+        same_view(&mut ui, c, v)?;
+        let mut t = 0.0f64;
+        prop_assert_eq!(unsafe { bk_ui_time(c, &mut t) }, BK_OK);
+        prop_assert_eq!(t, ui.time());
+        prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
+    }
+}
+
+#[test]
+fn view_calls_and_event_data() {
+    let (mut ui, c, v) = view_pair(2, 20);
+    let rv = WidgetId(v);
+    unsafe {
+        let mut key = 0u64;
+        assert_eq!(bk_ui_view_row_at(c, v, 3, &mut key), 1);
+        assert_eq!(key, 1003);
+        assert_eq!(bk_ui_view_row_at(c, v, 999, &mut key), 0);
+        assert_eq!(key, 0);
+        let mut idx = 0usize;
+        assert_eq!(bk_ui_view_row_index(c, v, 1005, &mut idx), 1);
+        assert_eq!(idx, 5);
+        assert_eq!(bk_ui_view_row_index(c, v, 10030, &mut idx), 0);
+        assert_eq!(bk_ui_set_expanded(c, v, 1003, 1), BK_OK);
+        ui.set_expanded(rv, 1003, true).unwrap();
+        assert_eq!(bk_ui_is_expanded(c, v, 1003), 1);
+        assert_eq!(bk_ui_view_row_index(c, v, 10030, &mut idx), 1);
+        assert_eq!(idx, 4);
+        assert_eq!(bk_ui_is_expanded(c, BK_UI_ROOT, 1003), BK_ERR_INVALID);
+        let keys = [1001u64, 1002];
+        assert_eq!(bk_ui_set_selection(c, v, keys.as_ptr(), 2), BK_OK);
+        ui.set_selection(rv, &keys).unwrap();
+        assert_eq!(bk_ui_is_selected(c, v, 1002), 1);
+        assert_eq!(bk_ui_set_selection(c, v, null(), 2), BK_ERR_NULL);
+        let mut m = 9;
+        assert_eq!(bk_ui_selection_mode(c, v, &mut m), BK_OK);
+        assert_eq!(m, BK_UI_SELECT_MULTI);
+        assert_eq!(bk_ui_set_selection_mode(c, v, 5), BK_ERR_INVALID);
+        assert_eq!(bk_ui_set_view_cursor(c, v, 1003), BK_OK);
+        ui.set_view_cursor(rv, 1003).unwrap();
+        assert_eq!(bk_ui_scroll_to_row(c, v, 1019), 1);
+        ui.scroll_to_row(rv, 1019).unwrap();
+        // table columns
+        let mut n = 0usize;
+        assert_eq!(bk_ui_table_column_count(c, v, &mut n), BK_OK);
+        assert_eq!(n, 2);
+        assert_eq!(c_read(|b, cap, l| bk_ui_column_title(c, v, 1, b, cap, l)).unwrap(), "Mod");
+        let (p, l) = s("Mod 7");
+        assert_eq!(bk_ui_set_column_title(c, v, 1, p, l), BK_OK);
+        ui.set_column_title(rv, 1, "Mod 7").unwrap();
+        assert_eq!(bk_ui_column_title(c, v, 5, null_mut(), 0, &mut n), BK_ERR_INVALID);
+        assert!(last_error().contains("no column 5"));
+        let w = BkUiSize { kind: BK_UI_SIZE_FIXED, value: 80.0 };
+        assert_eq!(bk_ui_set_column_width(c, v, 1, w), BK_OK);
+        ui.set_column_width(rv, 1, Size::Fixed(80.0)).unwrap();
+        let mut sz = BkUiSize::default();
+        assert_eq!(bk_ui_column_size(c, v, 1, &mut sz), BK_OK);
+        assert_eq!(sz, w);
+        assert_eq!(bk_ui_layout(c), BK_OK);
+        ui.layout();
+        let mut cw = 0.0;
+        assert_eq!(bk_ui_column_width(c, v, 0, &mut cw), BK_OK);
+        assert_eq!(cw, ui.column_width(rv, 0).unwrap());
+        let (mut col, mut asc) = (9usize, 9);
+        assert_eq!(bk_ui_sort_indicator(c, v, &mut col, &mut asc), 0);
+        assert_eq!((col, asc), (0, 0));
+        assert_eq!(bk_ui_set_sort_indicator(c, v, &1usize, 0), BK_OK);
+        ui.set_sort_indicator(rv, Some((1, false))).unwrap();
+        assert_eq!(bk_ui_sort_indicator(c, v, &mut col, &mut asc), 1);
+        assert_eq!((col, asc), (1, 0));
+        assert_eq!(bk_ui_set_sort_indicator(c, v, null(), 0), BK_OK);
+        ui.set_sort_indicator(rv, None).unwrap();
+
+        // events with data: a header click sorts, a check click toggles, Right expands, Left collapses
+        let r = ui.rect(rv).unwrap();
+        let (hx, hy) = (r.x + 20, r.y + 8);
+        for d in [true, false] {
+            assert_eq!(bk_ui_pointer_button(c, 1, i32::from(d), hx, hy), i32::from(ui.pointer_button(1, d, hx, hy)));
+        }
+        let got = c_poll_all(c);
+        assert_eq!(got, rust_poll_all(&mut ui));
+        assert!(got.iter().any(|e| e.kind == BK_UI_EVENT_SORTED && e.data == 0 && e.ascending == 1), "{got:?}");
+        assert_eq!(bk_ui_focus(c, v), BK_OK);
+        ui.focus(rv).unwrap();
+        assert_eq!(bk_ui_set_view_cursor(c, v, 1006), BK_OK);
+        ui.set_view_cursor(rv, 1006).unwrap();
+        for code in [BK_K_RIGHT, BK_K_SPACE, BK_K_LEFT] {
+            assert_eq!(bk_ui_key(c, code, 1, 0), i32::from(ui.key(code, true, Mods::from_bits(0).unwrap())));
+        }
+        let got = c_poll_all(c);
+        assert_eq!(got, rust_poll_all(&mut ui));
+        let kinds: Vec<(u32, u64)> = got.iter().map(|e| (e.kind, e.data)).collect();
+        assert!(kinds.contains(&(BK_UI_EVENT_EXPANDED, 1006)), "{kinds:?}");
+        assert!(kinds.contains(&(BK_UI_EVENT_COLLAPSED, 1006)), "{kinds:?}");
+        // a column edge drag resizes
+        assert_eq!(bk_ui_layout(c), BK_OK);
+        ui.layout();
+        let edge = r.x + ui.column_width(rv, 0).unwrap().round() as i32;
+        for (x, d) in [(edge, Some(true)), (edge - 30, None), (edge - 30, Some(false))] {
+            match d {
+                Some(d) => {
+                    assert_eq!(
+                        bk_ui_pointer_button(c, 1, i32::from(d), x, hy),
+                        i32::from(ui.pointer_button(1, d, x, hy))
+                    )
+                }
+                None => assert_eq!(bk_ui_pointer_moved(c, x, hy), i32::from(ui.pointer_moved(x, hy))),
+            }
+        }
+        assert_eq!(c_poll_all(c), rust_poll_all(&mut ui));
+        let mut hit = 0u64;
+        let (px, py) = (r.x + 40, r.y + 60);
+        let want = ui.view_row_at_point(rv, px, py);
+        assert_eq!(bk_ui_view_row_at_point(c, v, px, py, &mut hit), i32::from(want.is_some()));
+        assert_eq!(hit, want.unwrap_or(0));
+
+        // replacing the source releases the old one; null clears; removing the view and freeing release too
+        let before = RELEASED.load(std::sync::atomic::Ordering::SeqCst);
+        let d = Data { n: 3, sorted_desc: true };
+        assert_eq!(bk_ui_set_view_source(c, v, &c_source(&d)), BK_OK);
+        assert!(RELEASED.load(std::sync::atomic::Ordering::SeqCst) > before);
+        assert_eq!(bk_ui_view_row_at(c, v, 0, &mut key), 1);
+        assert_eq!(key, 1002);
+        let no_row = BkUiRowSource { row: None, ..c_source(&d) };
+        assert_eq!(bk_ui_set_view_source(c, v, &no_row), BK_ERR_NULL);
+        d_release(no_row.user);
+        assert_eq!(bk_ui_set_view_source(c, v, null()), BK_OK);
+        assert_eq!(bk_ui_view_row_count(c, v, &mut n), BK_OK);
+        assert_eq!(n, 0);
+        assert_eq!(bk_ui_set_view_source(c, BK_UI_ROOT, null()), BK_ERR_INVALID);
+        assert_eq!(bk_ui_row_set_key(null_mut(), 1), BK_ERR_NULL);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}
+
+// ---- the reentrancy guard
+
+static INNER: std::sync::Mutex<Vec<(i32, String)>> = std::sync::Mutex::new(Vec::new());
+
+unsafe extern "C" fn sneaky_count(user: *mut std::ffi::c_void, _: i32, _: u64) -> usize {
+    let mut n = 0usize;
+    let r = bk_ui_view_row_count(user as *mut BkUi, 2, &mut n);
+    INNER.lock().unwrap().push((r, last_error()));
+    1
+}
+
+unsafe extern "C" fn plain_row(_: *mut std::ffi::c_void, _: i32, _: u64, _: usize, row: *mut BkUiRow) {
+    let (p, n) = s("x");
+    bk_ui_row_add_cell(row, p, n);
+}
+
+unsafe extern "C" fn sneaky_set(user: *mut std::ffi::c_void, _: *const c_char, _: usize) {
+    let r = bk_ui_layout(user as *mut BkUi);
+    INNER.lock().unwrap().push((r, last_error()));
+}
+
+unsafe extern "C" fn sneaky_free(user: *mut std::ffi::c_void) {
+    let r = bk_ui_free(user as *mut BkUi);
+    INNER.lock().unwrap().push((r, last_error()));
+}
+
+#[test]
+fn callbacks_cannot_call_back_into_their_ui() {
+    let c = new_ui(200, 200);
+    unsafe {
+        let mut v = 0;
+        assert_eq!(bk_ui_add_list(c, BK_UI_ROOT, &mut v), BK_OK);
+        assert_eq!(v, 2);
+        let src = BkUiRowSource {
+            user: c as *mut std::ffi::c_void,
+            count: Some(sneaky_count),
+            row: Some(plain_row),
+            key: None,
+            parent: None,
+            find: None,
+            release: Some(sneaky_free),
+        };
+        assert_eq!(bk_ui_set_view_source(c, v, &src), BK_OK);
+        assert_eq!(bk_ui_layout(c), BK_OK);
+        {
+            let inner = INNER.lock().unwrap();
+            assert!(!inner.is_empty());
+            for (r, m) in inner.iter() {
+                assert_eq!(*r, BK_ERR_INVALID);
+                assert!(m.contains("inside a row callback"), "{m}");
+            }
+        }
+        INNER.lock().unwrap().clear();
+        // other Uis are fine from inside a callback; this one still works after it
+        let mut n = 0usize;
+        assert_eq!(bk_ui_view_row_count(c, v, &mut n), BK_OK);
+        assert_eq!(n, 1);
+        // the clipboard's callbacks
+        let board = BkUiClipboard { user: c as *mut std::ffi::c_void, get: None, set: Some(sneaky_set), release: None };
+        assert_eq!(bk_ui_set_clipboard(c, &board), BK_OK);
+        let mut t = 0;
+        let (p, l) = s("copy me");
+        assert_eq!(bk_ui_add_text_input(c, BK_UI_ROOT, p, l, &mut t), BK_OK);
+        assert_eq!(bk_ui_focus(c, t), BK_OK);
+        assert_eq!(bk_ui_key(c, BK_K_A, 1, BK_UI_MOD_CTRL), 1);
+        assert_eq!(bk_ui_key(c, BK_K_C, 1, BK_UI_MOD_CTRL), 1);
+        {
+            let inner = INNER.lock().unwrap();
+            assert_eq!(inner.len(), 1);
+            assert_eq!(inner[0].0, BK_ERR_INVALID);
+            assert!(inner[0].1.contains("inside a clipboard callback"), "{}", inner[0].1);
+        }
+        INNER.lock().unwrap().clear();
+        // releasing the row source while replacing it can't free the Ui either
+        assert_eq!(bk_ui_set_view_source(c, v, null()), BK_OK);
+        assert_eq!(INNER.lock().unwrap()[0].0, BK_ERR_INVALID);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}
+
+// ---- text editing
+
+unsafe extern "C" fn board_get(user: *mut std::ffi::c_void, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    let b = &*(user as *const std::sync::Mutex<Option<String>>);
+    match &*b.lock().unwrap() {
+        None => 0,
+        Some(t) => {
+            *len = t.len();
+            if t.len() <= cap {
+                std::ptr::copy_nonoverlapping(t.as_ptr(), buf, t.len());
+            }
+            1
+        }
+    }
+}
+
+unsafe extern "C" fn board_set(user: *mut std::ffi::c_void, text: *const c_char, len: usize) {
+    let b = &*(user as *const std::sync::Mutex<Option<String>>);
+    let bytes = std::slice::from_raw_parts(text as *const u8, len);
+    *b.lock().unwrap() = Some(String::from_utf8(bytes.to_vec()).unwrap());
+}
+
+#[derive(Clone, Debug)]
+enum Edit {
+    Type(String),
+    Key(i32, u8),
+    Replace(usize, usize, String),
+    Select(usize, usize),
+    Undo,
+    Redo,
+    Step,
+    Preedit(String),
+    Commit(String),
+    Cancel,
+}
+
+fn edit() -> impl Strategy<Value = Edit> {
+    let key = proptest::sample::select(vec![
+        BK_K_LEFT,
+        BK_K_RIGHT,
+        BK_K_UP,
+        BK_K_DOWN,
+        BK_K_HOME,
+        BK_K_END,
+        BK_K_BACKSPACE,
+        BK_K_DELETE,
+        BK_K_RETURN,
+        BK_K_A,
+        BK_K_C,
+        BK_K_X,
+        BK_K_V,
+        BK_K_Z,
+        BK_K_Y,
+    ]);
+    prop_oneof![
+        "[a-c é\n]{0,6}".prop_map(Edit::Type),
+        (key, 0u8..4).prop_map(|(k, m)| Edit::Key(k, m)),
+        (0usize..40, 0usize..40, "[xy\n]{0,3}").prop_map(|(a, b, t)| Edit::Replace(a, b, t)),
+        (0usize..40, 0usize..40).prop_map(|(a, b)| Edit::Select(a, b)),
+        Just(Edit::Undo),
+        Just(Edit::Redo),
+        Just(Edit::Step),
+        "[pq]{0,3}".prop_map(Edit::Preedit),
+        "[kl]{0,2}".prop_map(Edit::Commit),
+        Just(Edit::Cancel),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn c_text_editing_matches_rust(area in any::<bool>(), edits in proptest::collection::vec(edit(), 0..40)) {
+        let mut ui = Ui::new(300, 200);
+        let c = new_ui(300, 200);
+        let board: &'static std::sync::Mutex<Option<String>> = Box::leak(Box::new(std::sync::Mutex::new(None)));
+        let cb = BkUiClipboard {
+            user: board as *const _ as *mut std::ffi::c_void,
+            get: Some(board_get),
+            set: Some(board_set),
+            release: None,
+        };
+        prop_assert_eq!(unsafe { bk_ui_set_clipboard(c, &cb) }, BK_OK);
+        let mut t = 0;
+        let (p, l) = s("start");
+        let rt = if area {
+            prop_assert_eq!(unsafe { bk_ui_add_text_area(c, BK_UI_ROOT, p, l, &mut t) }, BK_OK);
+            ui.add_text_area(ui.root(), "start").unwrap()
+        } else {
+            prop_assert_eq!(unsafe { bk_ui_add_text_input(c, BK_UI_ROOT, p, l, &mut t) }, BK_OK);
+            ui.add_text_input(ui.root(), "start").unwrap()
+        };
+        prop_assert_eq!(rt.0, t);
+        ui.focus(rt).unwrap();
+        prop_assert_eq!(unsafe { bk_ui_focus(c, t) }, BK_OK);
+        for e in &edits {
+            let code = |r: Result<(), brightkiln::ui::UiError>| if r.is_ok() { BK_OK } else { BK_ERR_INVALID };
+            let (want, got) = unsafe {
+                match e {
+                    Edit::Type(x) => { let (p, l) = s(x); (i32::from(ui.type_text(x)), bk_ui_type_text(c, p, l)) }
+                    Edit::Key(k, m) => {
+                        let mods = Mods::from_bits(*m).unwrap();
+                        (i32::from(ui.key(*k, true, mods)), bk_ui_key(c, *k, 1, u32::from(*m)))
+                    }
+                    Edit::Replace(a, b, x) => {
+                        let (p, l) = s(x);
+                        (code(ui.replace_range(rt, *a, *b, x)), bk_ui_replace_range(c, t, *a, *b, p, l))
+                    }
+                    Edit::Select(a, b) => (code(ui.set_text_selection(rt, *a, *b)), bk_ui_set_text_selection(c, t, *a, *b)),
+                    Edit::Undo => (i32::from(ui.undo(rt).unwrap()), bk_ui_undo(c, t)),
+                    Edit::Redo => (i32::from(ui.redo(rt).unwrap()), bk_ui_redo(c, t)),
+                    Edit::Step => (code(ui.step(0.6)), bk_ui_step(c, 0.6)),
+                    Edit::Preedit(x) => {
+                        let (p, l) = s(x);
+                        let r = BkUiRange { start: 0, end: x.chars().count() };
+                        (i32::from(ui.ime_preedit(x, Some((0, r.end)))), bk_ui_ime_preedit(c, p, l, &r))
+                    }
+                    Edit::Commit(x) => { let (p, l) = s(x); (i32::from(ui.ime_commit(x)), bk_ui_ime_commit(c, p, l)) }
+                    Edit::Cancel => (i32::from(ui.ime_cancel()), bk_ui_ime_cancel(c)),
+                }
+            };
+            prop_assert_eq!(got, want, "{:?}", e);
+            prop_assert_eq!(c_text(c, t).unwrap(), ui.text(rt).unwrap());
+            let (mut a, mut k) = (0usize, 0usize);
+            prop_assert_eq!(unsafe { bk_ui_text_selection(c, t, &mut a, &mut k) }, BK_OK);
+            prop_assert_eq!((a, k), ui.text_selection(rt).unwrap());
+            prop_assert_eq!(unsafe { bk_ui_can_undo(c, t) }, i32::from(ui.can_undo(rt)));
+            prop_assert_eq!(unsafe { bk_ui_can_redo(c, t) }, i32::from(ui.can_redo(rt)));
+        }
+        prop_assert_eq!(c_poll_all(c), rust_poll_all(&mut ui));
+        let (mut n, mut lines) = (0usize, 0usize);
+        prop_assert_eq!(unsafe { bk_ui_text_len(c, t, &mut n) }, BK_OK);
+        prop_assert_eq!(n, ui.text_len(rt).unwrap());
+        prop_assert_eq!(unsafe { bk_ui_text_line_count(c, t, &mut lines) }, BK_OK);
+        prop_assert_eq!(lines, ui.text_line_count(rt).unwrap());
+        let sel = c_read(|b, cap, l| unsafe { bk_ui_selected_text(c, t, b, cap, l) }).unwrap();
+        prop_assert_eq!(sel, ui.selected_text(rt).unwrap());
+        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+        prop_assert_eq!(c_draw_list(c), want);
+        prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
+    }
+}
+
+#[test]
+fn text_area_calls() {
+    let mut ui = Ui::new(300, 200);
+    let c = new_ui(300, 200);
+    unsafe {
+        let mut t = 0;
+        let (p, l) = s("one two\nthree");
+        assert_eq!(bk_ui_add_text_area(c, BK_UI_ROOT, p, l, &mut t), BK_OK);
+        let rt = ui.add_text_area(ui.root(), "one two\nthree").unwrap();
+        let mut k = 0;
+        assert_eq!(bk_ui_kind(c, t, &mut k), BK_OK);
+        assert_eq!(k, BK_UI_KIND_TEXT_AREA);
+        assert_eq!(bk_ui_wrap(c, t), 0);
+        assert_eq!(bk_ui_set_wrap(c, t, 1), BK_OK);
+        assert_eq!(bk_ui_wrap(c, t), 1);
+        let mut input = 0;
+        assert_eq!(bk_ui_add_text_input(c, BK_UI_ROOT, p, 3, &mut input), BK_OK);
+        assert_eq!(bk_ui_set_wrap(c, input, 1), BK_ERR_INVALID);
+        assert_eq!(bk_ui_wrap(c, BK_UI_ROOT), BK_ERR_INVALID);
+        let mut lim = 0usize;
+        assert_eq!(bk_ui_undo_limit(c, t, &mut lim), BK_OK);
+        assert_eq!(lim, 1000);
+        assert_eq!(bk_ui_set_undo_limit(c, t, 2), BK_OK);
+        assert_eq!(bk_ui_undo_limit(c, t, &mut lim), BK_OK);
+        assert_eq!(lim, 2);
+        assert_eq!(bk_ui_set_text_selection(c, t, 99, 0), BK_ERR_INVALID);
+        assert!(last_error().contains("text positions are at most the text's length in characters"));
+        let (x, xl) = s("X");
+        assert_eq!(bk_ui_replace_range(c, t, 5, 2, x, xl), BK_ERR_INVALID);
+        assert!(last_error().contains("a text range is start <= end <= the text's length"));
+        assert_eq!(bk_ui_replace_range(c, t, 0, 3, x, xl), BK_OK);
+        ui.replace_range(rt, 0, 3, "X").unwrap();
+        assert_eq!(c_text(c, t).unwrap(), "X two\nthree");
+        assert_eq!(bk_ui_can_undo(c, t), 1);
+        assert_eq!(bk_ui_can_undo(c, BK_UI_ROOT), BK_ERR_INVALID);
+        assert_eq!(bk_ui_undo(c, t), 1);
+        assert_eq!(bk_ui_undo(c, t), 0);
+        assert_eq!(bk_ui_redo(c, t), 1);
+        let max = 4usize;
+        assert_eq!(bk_ui_set_max_chars(c, t, &max), BK_OK);
+        assert_eq!(c_text(c, t).unwrap(), "X tw");
+        assert_eq!(bk_ui_set_max_chars(c, t, null()), BK_OK);
+        // IME on the focused area
+        assert_eq!(bk_ui_ime_wanted(c), 0);
+        assert_eq!(bk_ui_focus(c, t), BK_OK);
+        assert_eq!(bk_ui_ime_wanted(c), 1);
+        assert_eq!(bk_ui_set_text_selection(c, t, 4, 4), BK_OK);
+        let (q, ql) = s("かな");
+        assert_eq!(bk_ui_ime_preedit(c, q, ql, null()), 1);
+        let mut dst = Surface::new(300, 200);
+        assert_eq!(bk_ui_draw(c, &mut dst), BK_OK);
+        let mut r = BkUiRect::default();
+        assert_eq!(bk_ui_ime_rect(c, &mut r), 1);
+        assert!(r.h > 0);
+        assert_eq!(bk_ui_ime_commit(c, q, ql), 1);
+        assert_eq!(c_text(c, t).unwrap(), "X twかな");
+        assert_eq!(bk_ui_ime_cancel(c), 1);
+        assert_eq!(bk_ui_clear_focus(c), BK_OK);
+        assert_eq!(bk_ui_ime_rect(c, &mut r), 0);
+        assert_eq!(r, BkUiRect::default());
+        let mut e = c_poll_all(c);
+        e.retain(|e| e.kind == BK_UI_EVENT_CHANGED);
+        assert_eq!(e.len(), 1);
+        // the default clipboard comes back with null
+        assert_eq!(bk_ui_set_clipboard(c, null()), BK_OK);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}
+
+#[test]
+fn full_theme_through_c() {
+    unsafe {
+        let mut t = BkUiTheme::default();
+        assert_eq!(bk_ui_theme_default(&mut t), BK_OK);
+        let d = brightkiln::ui::Theme::default();
+        assert_eq!(t.split_width, d.split_width);
+        assert_eq!(t.tree_indent, d.tree_indent);
+        assert_eq!(t.selection, d.selection.to_u32());
+        assert_eq!(c_theme_text(&t).unwrap(), d.to_text());
+        t.split_width = 9.0;
+        t.row.pressed.background = 0x11223344;
+        t.column_header.text_px = 13.0;
+        t.selection = 0x0000ff80;
+        let c = new_ui(100, 100);
+        assert_eq!(bk_ui_set_theme(c, &t), BK_OK);
+        let mut back = BkUiTheme::default();
+        assert_eq!(bk_ui_theme(c, &mut back), BK_OK);
+        assert_eq!(back, t);
+        let text = c_theme_text(&t).unwrap();
+        assert!(text.contains("split_width = 9"));
+        assert!(text.contains("selection = "));
+        let bad = BkUiTheme { scrollbar_width: f32::NAN, ..t };
+        assert_eq!(bk_ui_set_theme(c, &bad), BK_ERR_INVALID);
         assert_eq!(bk_ui_free(c), BK_OK);
     }
 }

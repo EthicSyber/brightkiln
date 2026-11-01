@@ -1217,8 +1217,9 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   `_is_pressed`, `_layout`, and `_rect` (1 with the physical rectangle, 0 if the widget is not shown).
   `bk_ui_set_viewport`/`_viewport` and `_set_scale`/`_scale` set the physical size and pixels per logical pixel.
 - **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
-  padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind, the focus colour and the control
-  lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme`/`_theme`, `_set_style` (null goes back to the theme)
+  padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind and part (panels, splits, tabs, scroll
+  boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers), the focus and
+  selection colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme`/`_theme`, `_set_style` (null goes back to the theme)
   and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours; the built-in font is
   `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a surface's pixels,
   `_update_image` replaces them (any size), `_set_image` and `_set_tint` change image widgets and viewports, and
@@ -1233,7 +1234,7 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   `_pointer_left`; `bk_ui_handle_event` (`BK_WINDOW`) takes a `BkInputEvent` and converts its modifiers itself;
   `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call returns 1 if the UI
   consumed it (the game should skip it). `bk_ui_poll` gives `BkUiEvent`s (`BK_UI_EVENT_CLICKED`, `_CHANGED`,
-  `_SUBMITTED`, `_BACK`) oldest first; `bk_ui_clicked` says whether a widget was clicked this frame and
+  `_SUBMITTED`, `_BACK`, and the panel, dock and view events below, some with `data`) oldest first; `bk_ui_clicked` says whether a widget was clicked this frame and
   `bk_ui_submitted` whether a text input was submitted.
 - **Drawing**: `bk_ui_draw` (a `BkSurface`), `bk_ui_draw_canvas` (`BK_GPU`, a `BkGpuCanvas`: the same pixels within 2
   per channel) and `bk_ui_draw_list` (an array of `BkUiDrawCmd`, `kind` one of `BK_UI_DRAW_*`) each end the frame.
@@ -1435,6 +1436,298 @@ int main(void) {
 }
 ```
 
+### Panels
+
+Splits, tabs and scroll boxes are containers like rows and columns, so widgets go in them with the usual `bk_ui_add_*`
+calls.
+
+- **Splits**: `bk_ui_add_split(ui, parent, BK_UI_HORIZONTAL or BK_UI_VERTICAL, &id)`; its children are panes with a
+  draggable bar between each pair (`BkUiTheme.split_width` thick). `bk_ui_set_pane_weight`/`_pane_weight` share the
+  room (the user's drags change the weights; `BK_UI_EVENT_CHANGED`), `bk_ui_split_orientation` reads it back.
+- **Tabs**: `bk_ui_add_tabs`; each child is a page with a header (`bk_ui_set_tab_title`/`_tab_title`).
+  `bk_ui_select_tab(ui, page)` shows one, `bk_ui_selected_tab(ui, tabs, &page)` (1, or 0 with no pages) reads it,
+  `bk_ui_tab_rect` gives a header's rectangle. A click picks a page (`BK_UI_EVENT_CHANGED`) and a drag along the strip
+  reorders them (`BK_UI_EVENT_REORDERED`; read the order with `bk_ui_children`).
+- **Scroll boxes**: `bk_ui_add_scroll` (children laid out as a column), `bk_ui_set_scroll_axes`/`_scroll_axes`. These
+  also work on views and text areas: `bk_ui_set_scroll_offset`/`_scroll_offset` (logical pixels),
+  `_scroll_content_size`, and `bk_ui_scroll_into_view(ui, widget)`. `bk_ui_pointer_wheel(ui, dx, dy, x, y)` scrolls
+  the innermost scroller under the pointer by lines of 40 logical pixels (positive: right / up, as window events
+  report it; 1 if the UI consumed it); user scrolling queues
+  `BK_UI_EVENT_SCROLLED`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t split, tabs, scroll, scene, log, id;
+  BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  if (bk_ui_new(640, 360, &ui) != BK_OK) return 1;
+  bk_ui_add_split(ui, BK_UI_ROOT, BK_UI_HORIZONTAL, &split);
+  bk_ui_set_size(ui, split, fill, fill);
+  bk_ui_add_tabs(ui, split, &tabs);
+  bk_ui_add_scroll(ui, split, &scroll);
+  bk_ui_set_pane_weight(ui, tabs, 2); /* two thirds of the width */
+  bk_ui_add_column(ui, tabs, &scene);
+  bk_ui_set_tab_title(ui, scene, S("Scene"));
+  bk_ui_add_column(ui, tabs, &log);
+  bk_ui_set_tab_title(ui, log, S("Log"));
+  bk_ui_select_tab(ui, log);
+  for (int i = 0; i < 50; i++) bk_ui_add_label(ui, scroll, S("a long list of labels"), &id);
+  bk_ui_layout(ui);
+
+  BkUiRect r;
+  bk_ui_rect(ui, scroll, &r);
+  int moved = bk_ui_pointer_wheel(ui, 0, -2, r.x + 10, r.y + 10); /* two lines down */
+  float x, y;
+  bk_ui_scroll_offset(ui, scroll, &x, &y);
+  BkUiEvent e;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_SCROLLED) printf("scrolled to %.0f\n", y);
+  uint32_t shown;
+  bk_ui_selected_tab(ui, tabs, &shown);
+  bk_ui_free(ui);
+  return moved == 1 && y == 80 && shown == log ? 0 : 1;
+}
+```
+
+### Docking
+
+A dock (`bk_ui_add_dock`) holds named panels in a tree of splits and stacks of tabs, plus floating windows; the user
+rearranges them by dragging tabs (a tab dragged `dock_tear` pixels out of its strip tears off and shows drop targets),
+and each change queues `BK_UI_EVENT_DOCKED` on the dock.
+
+- `bk_ui_add_dock_panel(ui, dock, name, name_len, title, title_len, &panel)` adds a panel (put its content in it as in
+  a column) to the first stack. Names are 1 to 64 of `A-Z a-z 0-9 _ - .`, unique in the dock.
+- `bk_ui_dock_move(ui, panel, &target)` moves one: a `BkUiDockTarget` with `kind` `BK_UI_DOCK_TAB` (into stack
+  `node` at page `index`), `BK_UI_DOCK_SPLIT` (a new stack on `side`, `BK_UI_SIDE_*`, of `node`: a stack, split,
+  floating window or the dock itself) or `BK_UI_DOCK_FLOAT` (a new floating window at `rect`, x, y, width, height).
+- Queries: `bk_ui_dock_panel` (by name: 1, or 0), `_dock_panel_name`, `_dock_panels` and `_dock_floats` (lists),
+  `_dock_root` and `_dock_of` (1, or 0 for none); floating windows: `bk_ui_raise_float`, `_set_float_rect`,
+  `_float_rect`.
+- Layouts as text (`brightkiln dock 1`, the format in the tutorial's section 16): `bk_ui_dock_layout_text` (buffer,
+  cap, `*len`), `bk_ui_set_dock_layout_text(ui, dock, s, len, &line)`, `bk_ui_save_dock_layout` and
+  `_load_dock_layout(ui, dock, path, len, &line)`. Wrong text is `BK_ERR_INVALID` with its line (the pointer may be
+  null) and changes nothing; a file that cannot be read or written is `BK_ERR_IO`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t dock, scene, tree, props, root, floats[4];
+  size_t n, len;
+  BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  if (bk_ui_new(800, 600, &ui) != BK_OK) return 1;
+  bk_ui_add_dock(ui, BK_UI_ROOT, &dock);
+  bk_ui_set_size(ui, dock, fill, fill);
+  bk_ui_add_dock_panel(ui, dock, S("scene"), S("Scene"), &scene);
+  bk_ui_add_dock_panel(ui, dock, S("tree"), S("Outline"), &tree);
+  bk_ui_add_dock_panel(ui, dock, S("props"), S("Properties"), &props);
+
+  BkUiDockTarget to = {0};
+  bk_ui_dock_root(ui, dock, &root);
+  to.kind = BK_UI_DOCK_SPLIT; /* the outline beside the scene */
+  to.node = root;
+  to.side = BK_UI_SIDE_LEFT;
+  bk_ui_dock_move(ui, tree, &to);
+  to.kind = BK_UI_DOCK_FLOAT; /* the properties in a window of their own */
+  to.rect[0] = 500, to.rect[1] = 60, to.rect[2] = 240, to.rect[3] = 300;
+  bk_ui_dock_move(ui, props, &to);
+  bk_ui_dock_floats(ui, dock, floats, 4, &n);
+
+  char text[1024];
+  bk_ui_dock_layout_text(ui, dock, (uint8_t *)text, sizeof text, &len);
+  printf("%.*s", (int)len, text);
+  /* ... later (or after the user moved things): put it all back */
+  uint32_t line = 0;
+  int back = bk_ui_set_dock_layout_text(ui, dock, text, len, &line);
+  int bad = bk_ui_set_dock_layout_text(ui, dock, S("brightkiln dock 1\nnonsense\n"), &line);
+  bk_ui_free(ui);
+  return n == 1 && back == BK_OK && bad == BK_ERR_INVALID && line == 2 ? 0 : 1;
+}
+```
+
+### Views
+
+Lists, trees and tables (`bk_ui_add_list`, `_tree`, `_table`) show rows from your data, making only the visible ones,
+so they handle millions. Rows come from a `BkUiRowSource`: a `user` pointer plus callbacks. `count(user, has_parent,
+parent)` says how many rows a parent has (`has_parent` 0: the top level, else `parent` is a row's key), and `row(user,
+has_parent, parent, index, row)` fills one with `bk_ui_row_set_key` (unique and stable; it comes set to the index),
+`bk_ui_row_add_cell` (one per column), `bk_ui_row_set_icon`, `bk_ui_row_set_check` (null: no check box) and
+`bk_ui_row_set_has_children`. Trees and tables with children also give `parent(user, key, &parent)` (1 with the
+parent, 0 at the top level); `key` and `find` are optional shortcuts, and `release(user)` (optional) is called once
+when the Ui lets go of the source. `bk_ui_set_view_source(ui, view, &source)` copies the struct (null: no rows);
+`bk_ui_view_invalidate` makes the view ask again after your data changed.
+
+The callbacks run inside Ui calls (layout, drawing, input and the row queries), on the calling thread, while the Ui
+is locked: a callback that calls into the same Ui gets `BK_ERR_INVALID` ("inside a row callback"). Other Uis are fine.
+
+- Rows: `bk_ui_view_row_count` (rows shown, expanded children included), `_view_row_at` (key of a shown row: 1, or 0),
+  `_view_row_index`, `_view_row_at_point`, `bk_ui_scroll_to_row`.
+- Selection by key: `bk_ui_set_selection_mode` (`BK_UI_SELECT_NONE`, `_SINGLE` the default, `_MULTI`),
+  `_selection_mode`, `_selection` (`uint64_t` keys, smallest first), `_is_selected`, `_set_selection` (no event);
+  the cursor: `bk_ui_view_cursor` (1 with its key, 0 for none), `_set_view_cursor`.
+- Trees and tables: `bk_ui_set_expanded`/`_is_expanded`. Tables: `bk_ui_add_table_column(ui, table, title, len,
+  width, &column)`, `_remove_table_column`, `_table_column_count`, `_set_column_width`/`_column_size` (a `BkUiSize`),
+  `_column_width` (logical pixels as laid out), `_set_column_title`/`_column_title`, `_set_sort_indicator` (a column
+  pointer, null for none, and an ascending flag)/`_sort_indicator`.
+- Input: clicks (with `bk_ui_set_modifiers` when keys do not come through `bk_ui_key`), the arrows, Home/End, Page
+  Up/Down, Space, Enter, Ctrl+A, Left/Right to collapse and expand; double clicks need `bk_ui_step(ui, dt)` on your
+  fixed step (`bk_ui_time` reads the clock). Events: `BK_UI_EVENT_CHANGED` (selection), `_SUBMITTED` (read the
+  cursor), and these with `BkUiEvent.data`: `_EXPANDED`, `_COLLAPSED` and `_TOGGLED` (the row's key), `_SORTED` (the
+  column, with `ascending`) and `_COLUMN_RESIZED` (the column).
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* A scene outline: 3 groups (keys 1 to 3), each with 1000 objects (key group * 10000 + index). */
+static size_t count(void *user, int32_t has_parent, uint64_t parent) {
+  (void)user;
+  if (!has_parent) return 3;
+  return parent <= 3 ? 1000 : 0;
+}
+
+static void row(void *user, int32_t has_parent, uint64_t parent, size_t index, BkUiRow *r) {
+  (void)user;
+  char name[32];
+  if (has_parent) {
+    bk_ui_row_set_key(r, parent * 10000 + index);
+    snprintf(name, sizeof name, "object %zu", index);
+  } else {
+    bk_ui_row_set_key(r, index + 1);
+    bk_ui_row_set_has_children(r, 1);
+    snprintf(name, sizeof name, "group %zu", index + 1);
+  }
+  bk_ui_row_add_cell(r, S(name));
+}
+
+static int32_t parent_of(void *user, uint64_t key, uint64_t *parent) {
+  (void)user;
+  if (key <= 3) return 0;
+  *parent = key / 10000;
+  return 1;
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t tree;
+  BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  if (bk_ui_new(400, 300, &ui) != BK_OK) return 1;
+  bk_ui_add_tree(ui, BK_UI_ROOT, &tree);
+  bk_ui_set_size(ui, tree, fill, fill);
+  BkUiRowSource src = {0};
+  src.count = count;
+  src.row = row;
+  src.parent = parent_of;
+  bk_ui_set_view_source(ui, tree, &src);
+
+  bk_ui_focus(ui, tree);
+  bk_ui_set_view_cursor(ui, tree, 2);
+  bk_ui_key(ui, BK_K_RIGHT, 1, 0); /* expand group 2 */
+  bk_ui_key(ui, BK_K_DOWN, 1, 0);  /* select its first object */
+  BkUiEvent e;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_EXPANDED) printf("expanded %llu\n", (unsigned long long)e.data);
+  size_t shown, n;
+  uint64_t picked[1];
+  bk_ui_view_row_count(ui, tree, &shown);
+  bk_ui_selection(ui, tree, picked, 1, &n);
+  printf("%zu rows shown, picked %llu\n", shown, (unsigned long long)picked[0]);
+  bk_ui_free(ui);
+  return shown == 1003 && n == 1 && picked[0] == 20000 ? 0 : 1;
+}
+```
+
+### Text editing
+
+Text inputs (one line) and text areas (`bk_ui_add_text_area`, many lines) share one editor: selection, undo,
+the clipboard, word and line keys, double and triple clicks, and IME composition. Positions are character offsets
+into the whole text (a line break counts 1).
+
+- `bk_ui_text`/`_set_text` read and replace the whole text; `bk_ui_caret`, `bk_ui_text_selection(ui, id, &anchor,
+  &caret)`, `_set_text_selection`, `_selected_text`, `_text_len`, `_text_line_count`.
+- `bk_ui_replace_range(ui, id, start, end, s, len)` edits (undoable on its own, no event); `bk_ui_type_text` types into
+  the focused one, replacing its selection. `bk_ui_set_max_chars`/`_max_chars`, `bk_ui_set_wrap`/`_wrap` (text areas),
+  `bk_ui_set_undo_limit`/`_undo_limit` (1000 by default), `bk_ui_undo`/`_redo` (1 if there was a step, no event),
+  `_can_undo`/`_can_redo`. Typing groups into one undo step until a pause of a second on `bk_ui_step`'s clock.
+- The clipboard: by default a string kept in the Ui. `bk_ui_set_clipboard(ui, &clipboard)` gives your own as a
+  `BkUiClipboard`: `get(user, buf, cap, &len)` writes at most `cap` bytes and the full length and returns 1 (or 0 if
+  empty; it is called again with a larger buffer when the text did not fit), and `set(user, s, len)`. Null goes back to
+  the Ui's own. The same callback rules as for row sources apply ("inside a clipboard callback").
+- IME: `bk_ui_ime_wanted` (1 while a text widget has focus: turn the platform's text input on),
+  `bk_ui_ime_preedit(ui, s, len, &range)` (the composition and its cursor range, a `BkUiRange`, or null),
+  `_ime_commit`, `_ime_cancel`, and `bk_ui_ime_rect` (the caret's rectangle as of the last draw, for the IME window).
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef struct {
+  char text[256];
+  size_t len;
+} Board;
+
+static int32_t get(void *user, uint8_t *buf, size_t cap, size_t *len) {
+  Board *b = user;
+  if (b->len == 0) return 0;
+  *len = b->len;
+  if (b->len <= cap) memcpy(buf, b->text, b->len);
+  return 1;
+}
+
+static void set(void *user, const char *s, size_t len) {
+  Board *b = user;
+  b->len = len < sizeof b->text ? len : sizeof b->text;
+  memcpy(b->text, s, b->len);
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t area;
+  Board board = {"", 0};
+  BkUiClipboard clip = {&board, get, set, NULL};
+  if (bk_ui_new(400, 300, &ui) != BK_OK) return 1;
+  bk_ui_set_clipboard(ui, &clip);
+  bk_ui_add_text_area(ui, BK_UI_ROOT, S("first line\nsecond line"), &area);
+  bk_ui_set_wrap(ui, area, 1);
+  bk_ui_focus(ui, area);
+
+  bk_ui_set_text_selection(ui, area, 0, 5);  /* "first" */
+  bk_ui_key(ui, BK_K_X, 1, BK_UI_MOD_CTRL);   /* cut it to the board */
+  bk_ui_set_text_selection(ui, area, 12, 12); /* after "second" */
+  bk_ui_type_text(ui, S(" and "));
+  bk_ui_key(ui, BK_K_V, 1, BK_UI_MOD_CTRL);
+  char text[64];
+  size_t len, lines;
+  bk_ui_text(ui, area, (uint8_t *)text, sizeof text, &len);
+  bk_ui_text_line_count(ui, area, &lines);
+  printf("%.*s (%zu lines)\n", (int)len, text, lines);
+  int undone = bk_ui_undo(ui, area); /* takes the paste back */
+  bk_ui_free(ui);
+  return len == 27 && memcmp(text, " line\nsecond and first line", 27) == 0 && undone == 1 ? 0 : 1;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -1461,7 +1754,8 @@ These are compiled and run by the test suite on every change:
   syncs into a grid and a world, ids kept by unchanged chunks, one target at a time, parallax cameras, and misuse.
 - `tests/c/ui_smoke.c`: the UI: every kind of widget, layout and rectangles, styles and themes, fonts and images, the
   controls, focus and keys, the pointer, actions navigation, events, the draw list, drawing on a surface, window events
-  (with `-DBK_WINDOW`) and a GPU canvas (with `-DBK_GPU`), and misuse.
+  (with `-DBK_WINDOW`) and a GPU canvas (with `-DBK_GPU`), misuse, then splits, tabs, scrolling, docking and its
+  layout text, a tree and a table from C callbacks (with the reentrancy guard), and a text area with a C clipboard.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.

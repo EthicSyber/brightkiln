@@ -3437,13 +3437,33 @@ The anchor names: ``("top_left", "top", "top_right", "left", "center", "right", 
 ### ui.KINDS
 
 The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
-``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``.
+``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``, ``"tabs"``,
+``"scroll"``, ``"dock"``, ``"float"`` (a dock's floating window), ``"list"``, ``"tree"``, ``"table"``,
+``"text_area"``.
 
 ### ui.EVENT_KINDS
 
-The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back")``. ``"changed"`` comes only from the user
-(a checkbox toggled, a slider moved, text typed), never from your own `set_*` calls; ``"submitted"`` is Enter in a
-text input; ``"back"`` is Escape or the back action (on the focused widget, or the root when nothing has focus).
+The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
+"expanded", "collapsed", "toggled", "sorted", "column_resized")``. ``"changed"`` comes only from the user (a checkbox
+toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
+own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
+a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
+when nothing has focus). ``"scrolled"`` (a scroll box), ``"reordered"`` (tabs dragged) and ``"docked"`` (a dock
+rearranged; the widget is the dock) come from panels; ``"expanded"``, ``"collapsed"`` and ``"toggled"`` (a row's
+check box) carry the row's `UiEvent.key`, ``"sorted"`` (a header clicked) its `column` and `ascending`, and
+``"column_resized"`` its `column`.
+
+### ui.ORIENTATIONS
+
+A split's orientations: ``("horizontal", "vertical")``.
+
+### ui.SIDES
+
+The sides for `DockTarget.split`: ``("left", "right", "top", "bottom")``.
+
+### ui.SELECTION_MODES
+
+A view's selection modes for `Ui.set_selection_mode`: ``("none", "single", "multi")``.
 
 ### ui.DRAW_KINDS
 
@@ -3546,17 +3566,16 @@ A widget's children ids, in order (empty for widgets that hold none).
 
 ### Ui.kind(widget)
 
-What a widget is: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``, ``"button"``,
-``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"`` or ``"viewport"``.
+What a widget is, one of `KINDS` (``"row"``, ``"button"``, ``"split"``, ``"tree"``, ``"text_area"`` and so on).
 
 ### Ui.text(widget)
 
-The text of a label, button, checkbox or text input.
+The text of a label, button, checkbox, text input or text area.
 
 ### Ui.set_text(widget, text)
 
-Change the text of a label, button, checkbox or text input (a text input drops control characters, keeps
-its character limit and puts the caret at the end). No event is queued.
+Change the text of a label, button, checkbox, text input or text area (a text input drops control
+characters; both keep their character limit and put the caret at the end). No event is queued.
 
 ### Ui.set_size(widget, width, height)
 
@@ -3716,20 +3735,21 @@ A slider's step, or None if it has none.
 
 ### Ui.caret(widget)
 
-Where a text input's caret is, as a character offset into its text (``text[:caret]`` is the text before it).
+Where a text input's or text area's caret is, as a character offset into its text (``text[:caret]`` is the text before it).
 
 ### Ui.set_max_chars(widget, max_chars)
 
-Limit a text input to `max_chars` characters (longer text is cut at once), or lift the limit with None.
+Limit a text input or text area to `max_chars` characters (longer text is cut at once), or lift the limit with None.
 
 ### Ui.max_chars(widget)
 
-A text input's character limit, or None.
+A text input's or text area's character limit, or None.
 
 ### Ui.type_text(text)
 
-Type `text` into the focused text input (control characters dropped) at the caret, queuing ``"changed"``. Returns
-whether a text input has focus, so the game should not take the text. (`handle_event` does this for ``TEXTINPUT``
+Type `text` into the focused text input or text area at the caret, replacing its selection (a text area keeps line
+breaks; other control characters are dropped), queuing ``"changed"``. Returns whether one has focus, so the game
+should not take the text. (`handle_event` does this for ``TEXTINPUT``
 events.)
 
 ```python
@@ -3863,6 +3883,460 @@ cmds = u.draw_list()
 assert [c.kind for c in cmds] == ["push_clip", "text", "pop_clip"]   # the root clips; a plain label is its text
 assert cmds[1].text == "Hi" and cmds[1].font == ui.BUILTIN_FONT
 ```
+
+### Ui.add_split(parent, orientation='horizontal')
+
+Add a split: its children are panes side by side (``"horizontal"``) or one under another
+(``"vertical"``), with a bar between each pair that the user drags (or moves with the keys) to share the
+room. Returns its id.
+
+### Ui.split_orientation(widget)
+
+A split's orientation, ``"horizontal"`` or ``"vertical"``.
+
+### Ui.set_pane_weight(pane, weight)
+
+Set a split pane's weight (above 0, finite; 1 by default): panes share the split's length by weight, and
+the user's drags change the weights.
+
+### Ui.pane_weight(pane)
+
+A split pane's weight.
+
+### Ui.add_tabs(parent)
+
+Add tabs: one page (child) shows at a time under a strip of headers; a click on a header picks its page
+(``"changed"``), a drag along the strip reorders the pages (``"reordered"``). Returns its id.
+
+### Ui.set_tab_title(page, title)
+
+Set the header title of a page of tabs (its own text by default: none).
+
+### Ui.tab_title(page)
+
+The header title of a page of tabs.
+
+### Ui.select_tab(page)
+
+Show a page of its tabs (no event is queued).
+
+### Ui.selected_tab(tabs)
+
+The page tabs show, or None if they have no pages.
+
+### Ui.tab_rect(page)
+
+Where a page's header is, ``(x, y, w, h)`` in physical pixels as of the last layout, or None if it is not
+shown.
+
+### Ui.add_scroll(parent)
+
+Add a scroll box: its children (laid out as a column) scroll inside it, with scrollbars, the wheel, Page
+Up/Down and dragging (``"scrolled"``). Returns its id.
+
+### Ui.set_scroll_axes(widget, x, y)
+
+Which axes a scroll box scrolls along (both by default); along the others its content is as wide (or
+tall) as the box.
+
+### Ui.scroll_axes(widget)
+
+Which axes a scroll box scrolls along, ``(x, y)`` bools.
+
+### Ui.set_scroll_offset(widget, offset)
+
+Scroll a scroll box, view or text area to `offset` ``(x, y)`` in logical pixels (kept within its content
+at the next layout). No event is queued.
+
+### Ui.scroll_offset(widget)
+
+How far a scroll box, view or text area is scrolled, ``(x, y)`` in logical pixels.
+
+### Ui.scroll_content_size(widget)
+
+The size of what a scroll box, view or text area scrolls over, ``(w, h)`` in logical pixels as of the
+last layout.
+
+### Ui.scroll_into_view(widget)
+
+Scroll every scroll box around `widget` just enough to show it (as of the last layout).
+
+### Ui.pointer_wheel(dx, dy, pos)
+
+The mouse wheel turned by `dx`, `dy` lines (40 logical pixels each; positive: right / up, as window events
+report it) with the pointer at `pos`: the innermost scroller there that can move that way takes it. Returns
+whether the UI consumed it (the pointer is over a widget other than a viewport).
+
+### Ui.add_dock(parent)
+
+Add a dock: panels in a tree of splits and stacks of tabs, plus floating windows, that the user
+rearranges by dragging tabs (``"docked"``). Returns its id.
+
+### Ui.add_dock_panel(dock, name, title)
+
+Add a panel to a dock's first stack: `name` (1 to 64 of ``A-Z a-z 0-9 _ - .``, unique in the dock) names
+it in layouts, `title` is its tab's. Put its content in it as in a column. Returns its id.
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(800, 600)
+dock = u.add_dock(u.root)
+u.set_size(dock, ui.Size.fill(), ui.Size.fill())
+scene = u.add_dock_panel(dock, "scene", "Scene")
+outline = u.add_dock_panel(dock, "outline", "Outline")
+props = u.add_dock_panel(dock, "props", "Properties")
+u.dock_move(outline, ui.DockTarget.split(u.dock_root(dock), "left"))
+u.dock_move(props, ui.DockTarget.float((480, 40, 260, 300)))
+saved = u.dock_layout_text(dock)
+u.dock_move(props, ui.DockTarget.tab(u.parent(scene)))   # the user moves things around...
+u.set_dock_layout_text(dock, saved)                      # ...and a saved layout puts them back
+assert len(u.dock_floats(dock)) == 1
+try:
+    u.set_dock_layout_text(dock, "brightkiln dock 1\nnonsense\n")
+except ui.DockLayoutError as e:
+    assert e.line == 2
+```
+
+### Ui.dock_move(panel, target)
+
+Move a dock's panel to `target` (a `DockTarget`). No event is queued.
+
+### Ui.dock_panel(dock, name)
+
+A dock's panel named `name`, or None.
+
+### Ui.dock_panel_name(panel)
+
+A dock panel's name.
+
+### Ui.dock_panels(dock)
+
+A dock's panels, in the order they were added.
+
+### Ui.dock_root(dock)
+
+The root of a dock's main tree (a split or a stack), or None.
+
+### Ui.dock_floats(dock)
+
+A dock's floating windows, bottom to top.
+
+### Ui.dock_of(widget)
+
+The dock that manages `widget` (a panel, stack, split or floating window), or None.
+
+### Ui.raise_float(float_window)
+
+Put a floating window on top of its dock's others.
+
+### Ui.set_float_rect(float_window, rect)
+
+Move and size a floating window: `rect` is ``(x, y, w, h)`` in logical pixels, relative to its dock's
+content box.
+
+### Ui.float_rect(float_window)
+
+A floating window's ``(x, y, w, h)``, as set.
+
+### Ui.dock_layout_text(dock)
+
+A dock's arrangement as layout text (``brightkiln dock 1``; see the tutorial's section 16).
+
+### Ui.set_dock_layout_text(dock, text)
+
+Rearrange a dock from layout text. Wrong text raises `DockLayoutError` (a ``ValueError``) with its line;
+nothing changes then.
+
+### Ui.save_dock_layout(dock, path)
+
+Write a dock's layout text to the file at `path` (``OSError`` if it cannot be written).
+
+### Ui.load_dock_layout(dock, path)
+
+Rearrange a dock from the layout text file at `path` (``OSError`` if it cannot be read,
+`DockLayoutError` if the text is wrong).
+
+### Ui.add_list(parent)
+
+Add a list: rows from a `RowSource` (`set_view_source`), only the visible ones made, so it can show
+millions. Returns its id.
+
+### Ui.add_tree(parent)
+
+Add a tree: a list whose rows can have children, shown when expanded. Returns its id.
+
+### Ui.add_table(parent)
+
+Add a table: a tree with columns (`add_table_column`) under a header. Returns its id.
+
+### Ui.set_view_source(view, source)
+
+Give a view its rows: a `RowSource` (or None for none). Its methods run during layout and input calls;
+an exception in one is raised after that call returns.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+
+class Files(ui.RowSource):
+    """Two folders (keys 1 and 2) with 500 files each (key folder * 1000 + index)."""
+
+    def count(self, parent):
+        return 2 if parent is None else (500 if parent < 1000 else 0)
+
+    def row(self, parent, index, row):
+        if parent is None:
+            row.key, row.has_children = index + 1, True
+            row.cell(f"folder {index + 1}")
+        else:
+            row.key = parent * 1000 + index
+            row.cell(f"file {index}.png").cell(f"{index * 3} KB")
+
+    def parent(self, key):
+        return None if key < 1000 else key // 1000
+
+
+u = ui.Ui(400, 300)
+table = u.add_table(u.root)
+u.set_size(table, ui.Size.fill(), ui.Size.fill())
+u.add_table_column(table, "Name", ui.Size.fill())
+u.add_table_column(table, "Size", 80)
+u.set_view_source(table, Files())
+u.set_expanded(table, 2, True)
+assert u.view_row_count(table) == 502 and u.view_row_at(table, 2) == 2000
+u.focus(table)
+u.set_view_cursor(table, 1)
+u.key(bk.K_RIGHT, True)
+assert u.poll() == ui.UiEvent(table, "expanded", key=1)
+```
+
+### Ui.view_invalidate(view)
+
+Tell a view its data changed: it asks its source again at the next layout.
+
+### Ui.view_row_count(view)
+
+How many rows a view shows (expanded children included).
+
+### Ui.view_row_at(view, index)
+
+The key of the view's shown row `index`, or None.
+
+### Ui.view_row_index(view, key)
+
+Where the row with `key` shows (its index among shown rows), or None if it does not show.
+
+### Ui.view_row_at_point(view, pos)
+
+The key of the row at physical pixel `pos` (as of the last layout), or None.
+
+### Ui.set_selection_mode(view, mode)
+
+How a view's rows are selected: ``"none"``, ``"single"`` (the default) or ``"multi"`` (Ctrl+click,
+Shift+click, Space, Ctrl+A). A narrower mode trims the selection.
+
+### Ui.selection_mode(view)
+
+A view's selection mode.
+
+### Ui.selection(view)
+
+The keys of a view's selected rows, smallest first.
+
+### Ui.is_selected(view, key)
+
+Whether the row with `key` is selected.
+
+### Ui.set_selection(view, keys)
+
+Select exactly the rows with these keys (no event is queued); more than one only in ``"multi"``.
+
+### Ui.view_cursor(view)
+
+The key of a view's cursor row (where the keys act; read it on ``"submitted"``), or None.
+
+### Ui.set_view_cursor(view, key)
+
+Move a view's cursor to the row with `key` (it must show), without selecting it.
+
+### Ui.scroll_to_row(view, key)
+
+Scroll a view to show the row with `key`. Returns whether it shows (its parents expanded).
+
+### Ui.set_expanded(view, key, expanded)
+
+Expand or collapse a tree's or table's row (no event is queued).
+
+### Ui.is_expanded(view, key)
+
+Whether the row with `key` is expanded.
+
+### Ui.add_table_column(table, title, width=None)
+
+Add a column to a table with header `title` and width rule `width` (`Size`; ``ui.FIT`` by default).
+Returns its index.
+
+### Ui.remove_table_column(table, column)
+
+Remove a table's column (later ones move down by one).
+
+### Ui.table_column_count(table)
+
+How many columns a table has.
+
+### Ui.set_column_width(table, column, width)
+
+Set a table column's width rule (`Size`); the user can resize it by dragging its edge.
+
+### Ui.column_size(table, column)
+
+A table column's width rule (`Size`).
+
+### Ui.column_width(table, column)
+
+A table column's width in logical pixels, as of the last layout.
+
+### Ui.set_column_title(table, column, title)
+
+Set a table column's header title.
+
+### Ui.column_title(table, column)
+
+A table column's header title.
+
+### Ui.set_sort_indicator(table, column, ascending=True)
+
+Show the sort arrow on `column` (up when `ascending`), or on none with None.
+
+### Ui.sort_indicator(table)
+
+The column with the sort arrow and its direction, ``(column, ascending)``, or None.
+
+### Ui.set_modifiers(mods)
+
+The modifier keys held (``KMOD_*`` bits), for clicks (Ctrl+click, Shift+click). `key` and `handle_event`
+keep them up to date; call this when clicks come through `pointer_button` and keys do not.
+
+### Ui.step(dt)
+
+Advance the UI's clock by `dt` seconds (0 or more): call it on the fixed step. It times double clicks and
+text undo groups and scrolls a text drag-selection; without it no press counts as a double click.
+
+### Ui.time
+
+Seconds stepped so far (`step`).
+
+### Ui.add_text_area(parent, text='')
+
+Add a text area holding `text`: multi-line editing with selection, undo, the clipboard, wrapping and
+scrolling. Returns its id.
+
+### Ui.text_selection(widget)
+
+A text input's or text area's selection, ``(anchor, caret)`` as character offsets (equal when nothing is
+selected).
+
+### Ui.set_text_selection(widget, anchor, caret)
+
+Select from character `anchor` to `caret` (equal: just place the caret).
+
+### Ui.selected_text(widget)
+
+The selected text (empty when nothing is selected).
+
+### Ui.text_len(widget)
+
+The length of a text input's or text area's text in characters (a line break counts 1).
+
+### Ui.text_line_count(widget)
+
+How many lines a text input's or text area's text has (line breaks plus 1).
+
+### Ui.replace_range(widget, start, end, text)
+
+Replace characters `start` to `end` with `text` (undoable on its own; no event is queued).
+
+### Ui.set_wrap(widget, wrap)
+
+Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default).
+
+### Ui.wrap(widget)
+
+Whether a text area wraps its lines.
+
+### Ui.set_undo_limit(widget, limit)
+
+How many undo steps a text input or text area keeps (1000 by default; 0 keeps none).
+
+### Ui.undo_limit(widget)
+
+How many undo steps a text input or text area keeps.
+
+### Ui.undo(widget)
+
+Undo the last edit (no event is queued). Returns whether there was one.
+
+### Ui.redo(widget)
+
+Redo the last undone edit (no event is queued). Returns whether there was one.
+
+### Ui.can_undo(widget)
+
+Whether there is an edit to undo.
+
+### Ui.can_redo(widget)
+
+Whether there is an undone edit to redo.
+
+### Ui.set_clipboard(get=None, set=None)
+
+Set the clipboard copy, cut and paste use: `get()` returns its text (or None) and `set(text)` puts text
+on it. With neither, the Ui goes back to its own (a string kept in it, the default). An exception in one is
+raised after the call that ran it.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+board = []
+u = ui.Ui(300, 200)
+u.set_clipboard(get=lambda: board[-1] if board else None, set=board.append)
+area = u.add_text_area(u.root, "copy me\nand me")
+u.focus(area)
+u.set_text_selection(area, 0, 7)
+u.key(bk.K_c, True, bk.KMOD_CTRL)
+u.set_text_selection(area, 14, 14)
+u.key(bk.K_v, True, bk.KMOD_CTRL)
+assert board == ["copy me"] and u.text(area) == "copy me\nand mecopy me"
+assert u.undo(area) and u.text(area) == "copy me\nand me"
+```
+
+### Ui.ime_wanted()
+
+Whether the focused widget takes text (a text input or text area): turn the platform's text input (IME)
+on while it does.
+
+### Ui.ime_preedit(text, cursor=None)
+
+Show `text` being composed by an IME at the caret of the focused text widget, with its `cursor` range
+``(start, end)`` in characters (None: at its end); empty text ends the composition. Returns whether a text
+widget has focus.
+
+### Ui.ime_commit(text)
+
+Commit `text` from an IME into the focused text widget (replacing the composition and the selection; its
+own undo step; ``"changed"``). Returns whether a text widget has focus.
+
+### Ui.ime_cancel()
+
+Drop the IME composition. Returns whether a text widget has focus.
+
+### Ui.ime_rect()
+
+The focused text widget's caret rectangle ``(x, y, w, h)`` in physical pixels (as of the last draw), for
+placing the IME's window, or None.
 
 ### ui.Imm(ui, panel)
 
@@ -4030,9 +4504,13 @@ Get one with `Ui.style` or from a `Theme`, change it, and set it with `Ui.set_st
 ### ui.Theme()
 
 One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and anchor boxes; `label`, `button`,
-`image`, `checkbox`, `slider`, `text_input`, `viewport`), the `focus` outline colour (transparent for none) and
-the `Fit` widths of sliders and text inputs (`slider_length`, `text_input_length`, logical pixels without
-padding). `Theme()` is the default dark theme.
+`image`, `checkbox`, `slider`, `text_input` (text areas too), `viewport`) and part: `split` (bars), `tabs`, `tab`
+(headers), `scroll`, `scrollbar`, `dock`, `float` (floating windows), `dock_preview` (drop targets), `view`, `row`
+(view rows) and `column_header`. Then the `focus` outline and text `selection` colours (transparent for none) and
+the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding (`slider_length`,
+`text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged out before it tears
+off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`. `Theme()` is the default
+dark theme.
 
 ### Theme.to_text()
 
@@ -4077,10 +4555,11 @@ The actions (names or ids in an `actions.Actions`) that move focus and press wid
 `Ui.handle_actions`: `up`, `down`, `left`, `right`, `accept` (as Enter) and `back` (as Escape). Button actions bound
 to a pad's d-pad and face buttons (and its stick, as ``pad left_y-`` and so on) give gamepad navigation.
 
-### ui.UiEvent(widget, kind)
+### ui.UiEvent(widget, kind, key=None, column=None, ascending=None)
 
-Something that happened to a widget, from `Ui.poll`: `widget` (an id) and `kind` (``"clicked"``,
-``"changed"``, ``"submitted"`` or ``"back"``).
+Something that happened to a widget, from `Ui.poll`: `widget` (an id), `kind` (one of `EVENT_KINDS`) and its data:
+`key` (the row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``), `column` (for ``"sorted"`` and
+``"column_resized"``) and `ascending` (for ``"sorted"``); None where they do not apply.
 
 ### ui.DrawCmd(kind)
 
@@ -4088,6 +4567,71 @@ One drawing step from `Ui.draw_list`, in physical pixels. `kind` says which attr
 are None): ``"rect"`` (`rect`, `color`), ``"rect_outline"`` (`rect`, `thickness`, `color`, drawn inward),
 ``"text"`` (`pos` of the top-left corner, `text`, `px`, `color`, `font`), ``"image"`` (`rect`, `image`, `src`,
 `tint`), ``"push_clip"`` (`rect`) and ``"pop_clip"``.
+
+### ui.RowSource()
+
+Where a view's rows come from (`Ui.set_view_source`): subclass it and override `count` and `row`. `parent` is
+None for the top level and a row's key for its children. The view asks only for rows it shows and asks again
+after `Ui.view_invalidate`; between those calls the answers must not change. The methods run inside Ui calls,
+so they must not call that Ui; an exception in one is raised after the Ui call returns.
+
+`key`, `parent` and `find` are optional: override `key` when making a row is slow, and `parent` in trees and
+tables whose rows have children.
+
+### RowSource.count(parent)
+
+How many rows `parent` has.
+
+### RowSource.row(parent, index, row)
+
+Fill `row` (a `ViewRow`, its key preset to `index`) for row `index` of `parent`.
+
+### RowSource.key(parent, index)
+
+The key of row `index` of `parent` (by default: fill the row and read its key).
+
+### RowSource.parent(key)
+
+The key of the parent of the row with `key`, or None at the top level (the default).
+
+### RowSource.find(parent, key)
+
+The index of the row with `key` among `parent`'s rows, or None (by default: index `key`, then a scan).
+
+### ui.ViewRow(key=0)
+
+One row of a view, as `RowSource.row` fills it: `key` (an int naming the row, unique in the view and stable
+while the data does not change; it comes set to the row's index), `cells` (a list of str, one per column; a list
+or tree shows the first), `icon` (a registered image id, or None), `check` (None for no check box, else whether
+it is checked) and `has_children` (whether a tree's or table's row can be expanded).
+
+### ViewRow.cell(text)
+
+Add a cell's text (the next column); returns the row.
+
+### ui.DockTarget(kind, node=0, index=0, side='left', rect=(0.0, 0.0, 0.0, 0.0))
+
+Where `Ui.dock_move` puts a panel; make one with `DockTarget.tab`, `DockTarget.split` or
+`DockTarget.float`.
+
+### DockTarget.tab(stack, index)
+
+Into `stack` (a dock's tabs) as a page at `index` among its pages (by default, or past the end: last).
+The panel becomes the selected page.
+
+### DockTarget.split(node, side)
+
+Into a new stack on `side` (``"left"``, ``"right"``, ``"top"`` or ``"bottom"``) of `node`: a stack or
+split of the dock (taking half its room), a floating window, or the dock itself (a quarter of it).
+
+### DockTarget.float(rect)
+
+Into a new floating window at `rect` ``(x, y, w, h)``, logical pixels relative to the dock's content
+box; it goes on top.
+
+### ui.DockLayoutError
+
+Dock layout text that could not be read; `line` is its line number (from 1).
 
 ## Limits
 

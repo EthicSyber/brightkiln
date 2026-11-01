@@ -132,7 +132,7 @@ PUBLIC = [
     ("ParticleSet", particles.ParticleSet), ("Particle", particles.Particle), ("Style", particles.Style),
     ("Ui", ui.Ui), ("Size", ui.Size), ("Edges", ui.Edges), ("StateColors", ui.StateColors),
     ("WidgetStyle", ui.WidgetStyle), ("Theme", ui.Theme), ("UiNav", ui.UiNav), ("UiEvent", ui.UiEvent),
-    ("DrawCmd", ui.DrawCmd),
+    ("DrawCmd", ui.DrawCmd), ("RowSource", ui.RowSource), ("ViewRow", ui.ViewRow), ("DockTarget", ui.DockTarget),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -184,7 +184,7 @@ def test_the_reference_describes_every_public_name():
                 and f"particles.{n}" not in reference]
     missing += [f"ui.{n}" for n in ("Ui", "Size", "Edges", "StateColors", "WidgetStyle", "Theme", "UiNav",
                                      "UiEvent", "DrawCmd", "NoSuchWidget", "ThemeParseError",
-                                     "live_handles") if f"ui.{n}" not in reference]
+                                     "live_handles", "RowSource", "ViewRow", "DockTarget", "DockLayoutError") if f"ui.{n}" not in reference]
     missing += [f"ui.{n}" for n in dir(ui) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"ui.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"

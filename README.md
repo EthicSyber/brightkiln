@@ -225,8 +225,10 @@ brightkiln has its own GUI toolkit, drawn by brightkiln itself: a retained tree 
 checkboxes, sliders, text inputs and viewports that show a render target) in rows, columns, grids and anchor boxes,
 with fixed, fit and fill sizes, padding, margins and gaps; focus with keyboard and gamepad navigation (through input
 actions); themes and per-widget styles (also as text files); any font; a scale for high-DPI screens; and an
-immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame. It draws on a
-`Surface`, a GPU `Canvas`, or through your own renderer from its draw list.
+immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame. For tools and
+editors it has splits, tabs and scroll boxes, docking with floating windows and saved layouts, virtualized lists,
+trees and tables fed from your own data, and text areas with selection, undo, the clipboard and IME input. It draws
+on a `Surface`, a GPU `Canvas`, or through your own renderer from its draw list.
 
 ```python
 import brightkiln as bk
