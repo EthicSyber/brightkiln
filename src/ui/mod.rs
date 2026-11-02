@@ -114,6 +114,17 @@
 //! in a text input or Ctrl+Enter in a text area queues [`UiEventKind::Submitted`]. Selected text is underlaid with
 //! the theme's `selection` colour.
 //!
+//! **Property inspectors** for editors: an inspector ([`Ui::add_inspector`]) shows the properties of a
+//! [`PropertySource`] (your data: a key, name, [`PropValue`], depth and read-only flag per row) in a name column and
+//! an editor column: a checkbox for a bool, a slider for a number with finite bounds (a text input for an unbounded
+//! one), a text input for text, a button cycling the options of a choice (Left and Right too), a swatch and a
+//! `#rrggbbaa` input for a colour, 2 to 4 number inputs for a vector, and a foldable header for a group (deeper rows
+//! after it belong to it; folded rows are not built). Text commits on Enter or when the input loses focus; text
+//! that does not parse goes back to the value. Each edit calls [`PropertySource::set`], which may refuse it; the
+//! row is read again either way, and an accepted edit queues [`UiEventKind::Edited`] with the key. The source is
+//! read only on [`Ui::inspector_refresh`] (call it after your data changes); rows are matched by key, so widgets,
+//! focus and hover carry over, and [`Ui::inspector_widget`] gives a row's editor for styling or focus.
+//!
 //! **Immediate style**: for panels rebuilt from game state each frame (debug overlays, quick tools), the
 //! `imm_*` calls describe the panel as code instead: between [`Ui::imm_begin`] and [`Ui::imm_end`], `if
 //! ui.imm_button("Play")? { .. }`, `ui.imm_checkbox("Sound", &mut sound)?`, `ui.imm_slider(0.0, 1.0, &mut volume)?`,
@@ -190,6 +201,7 @@ mod dock;
 mod draw;
 mod focus;
 mod imm;
+mod inspector;
 mod layout;
 mod panels;
 #[cfg(test)]
@@ -203,6 +215,7 @@ mod widgets;
 pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
+pub use inspector::{PropValue, Property, PropertySource};
 pub use panels::Orientation;
 pub use text_edit::Clipboard;
 pub use theme::{StateColors, Theme, WidgetStyle};
@@ -377,6 +390,8 @@ pub enum WidgetKind {
     Table,
     /// Many lines of editable text, scrolled or wrapped ([`Ui::add_text_area`]).
     TextArea,
+    /// Named values from a [`PropertySource`], each with an editor for its type ([`Ui::add_inspector`]).
+    Inspector,
 }
 
 impl WidgetKind {
@@ -393,6 +408,7 @@ impl WidgetKind {
                 | WidgetKind::Scroll
                 | WidgetKind::Dock
                 | WidgetKind::Float
+                | WidgetKind::Inspector
         )
     }
 
@@ -445,6 +461,9 @@ pub enum UiEventKind {
     Sorted { column: u32, ascending: bool },
     /// The user resized a table's column by dragging its edge (read [`Ui::column_width`]).
     ColumnResized { column: u32 },
+    /// The user edited the inspector's property with this key and its [`PropertySource`] took the new value (an
+    /// inspector queues this instead of its editors' own events).
+    Edited { key: u64 },
 }
 
 /// Why a [`Ui`] call failed.
@@ -511,6 +530,7 @@ enum Content {
     Dock(dock::DockState),
     Float(dock::FloatState),
     View(Box<views::ViewState>),
+    Inspector(Vec<Size>),
 }
 
 impl Content {
@@ -534,6 +554,7 @@ impl Content {
             Content::Dock(_) => WidgetKind::Dock,
             Content::Float(_) => WidgetKind::Float,
             Content::View(v) => v.kind,
+            Content::Inspector(_) => WidgetKind::Inspector,
         }
     }
 }
@@ -578,8 +599,9 @@ struct Node {
     font: FontId,
     visible: bool,
     enabled: bool,
-    weight: f32,   // share of its split, as a pane
-    title: String, // tab title, as a page
+    weight: f32,    // share of its split, as a pane
+    title: String,  // tab title, as a page
+    fit_scale: f32, // share of the theme's length a slider or text input asks for (inspector editors)
     // Layout results.
     shown: bool,
     fit: [f32; 2],
@@ -603,6 +625,7 @@ impl Node {
             enabled: true,
             weight: 1.0,
             title: String::new(),
+            fit_scale: 1.0,
             shown: false,
             fit: [0.0; 2],
             lrect: [0.0; 4],
@@ -692,6 +715,8 @@ pub struct Ui {
     stepped: bool,
     clipboard: Box<dyn Clipboard>,
     text_click: Option<(WidgetId, f64, u8, (i32, i32))>, // the last press on text: when, which click, where
+    inspectors: std::collections::BTreeMap<WidgetId, inspector::Inspector>,
+    insp_focus: Option<WidgetId>, // the inspector text input that had focus when last checked
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -733,6 +758,8 @@ impl Ui {
             stepped: false,
             clipboard: Box::new(text_edit::LocalClipboard::default()),
             text_click: None,
+            inspectors: std::collections::BTreeMap::new(),
+            insp_focus: None,
         }
     }
 
@@ -802,7 +829,7 @@ impl Ui {
     }
 
     fn add(&mut self, parent: WidgetId, content: Content) -> Result<WidgetId, UiError> {
-        if !self.node(parent)?.content.kind().is_container() {
+        if !self.node(parent)?.content.kind().is_container() || self.in_inspector(parent) {
             return Err(UiError::NotAContainer);
         }
         if self.arranged_by_dock(parent) {
@@ -818,6 +845,13 @@ impl Ui {
         }
         self.layout_dirty = true;
         Ok(id)
+    }
+
+    /// Whether `id` is an inspector or a widget an inspector made (which users cannot add children to or remove).
+    fn in_inspector(&self, id: WidgetId) -> bool {
+        let inspector = |w: Option<WidgetId>| w.is_some_and(|w| self.inspectors.contains_key(&w));
+        let p = self.parent(id);
+        inspector(Some(id)) || inspector(p) || inspector(p.and_then(|p| self.parent(p)))
     }
 
     /// A new widget whose parent is `parent` (not yet among its children).
@@ -892,6 +926,9 @@ impl Ui {
     /// dock (a panel, or a stack, split or floating window with its panels) the dock's tree is then normalized.
     pub fn remove(&mut self, id: WidgetId) -> Result<(), UiError> {
         let parent = self.node(id)?.parent.ok_or(UiError::Root)?;
+        if !self.inspectors.contains_key(&id) && self.in_inspector(id) {
+            return Err(UiError::WrongKind);
+        }
         let dock = self.up_from(parent).find(|&w| self.kind(w) == Some(WidgetKind::Dock));
         self.remove_raw(id)?;
         if let Some(d) = dock {
@@ -909,6 +946,7 @@ impl Ui {
                 stack.extend(n.children);
             }
             self.view_sources.remove(&w);
+            self.inspectors.remove(&w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
@@ -1080,6 +1118,7 @@ impl Ui {
             }
             if !enabled && self.focus == Some(id) {
                 self.focus = None;
+                self.focus_changing();
             }
             self.draw_dirty = true;
         }
@@ -1187,6 +1226,9 @@ impl Ui {
 
     /// Bring the layout up to date (it only reruns after a change). Drawing and input do this themselves.
     pub fn layout(&mut self) {
+        if !self.inspectors.is_empty() {
+            self.insp_focus_check();
+        }
         if self.layout_dirty {
             layout::run(self);
             self.layout_dirty = false;
@@ -1320,7 +1362,9 @@ impl Ui {
             self.raise_around(hit);
             let target = hit.filter(|&h| self.focusable(h));
             if target != self.focus {
+                self.focus_changing();
                 self.focus = target;
+                self.focus_changing();
                 self.draw_dirty = true;
             }
             if let Some(h) = hit.filter(|&h| self.interactive(h) && self.is_enabled(h)) {
@@ -1411,7 +1455,20 @@ impl Ui {
         }
     }
 
+    /// Around a change of focus: an inspector's text input commits when it loses focus.
+    fn focus_changing(&mut self) {
+        if !self.inspectors.is_empty() {
+            self.insp_focus_check();
+        }
+    }
+
     fn push_event(&mut self, e: UiEvent) {
+        if !self.inspectors.is_empty() {
+            self.insp_focus_check();
+            if self.insp_event(e) {
+                return;
+            }
+        }
         if self.queue.len() >= MAX_QUEUED {
             self.queue.pop_front();
         }
@@ -1420,6 +1477,9 @@ impl Ui {
 
     /// The next event, oldest first (at most 4096 wait; older ones are dropped).
     pub fn poll(&mut self) -> Option<UiEvent> {
+        if !self.inspectors.is_empty() {
+            self.insp_focus_check();
+        }
         self.queue.pop_front()
     }
 

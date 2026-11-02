@@ -364,7 +364,9 @@ impl Theme {
             WidgetKind::Dock => &self.dock,
             WidgetKind::Float => &self.float,
             WidgetKind::List | WidgetKind::Tree | WidgetKind::Table => &self.view,
-            WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox => &self.panel,
+            WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox | WidgetKind::Inspector => {
+                &self.panel
+            }
         }
     }
 

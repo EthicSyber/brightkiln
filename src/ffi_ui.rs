@@ -590,6 +590,7 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Tree => BK_UI_KIND_TREE,
         WidgetKind::Table => BK_UI_KIND_TABLE,
         WidgetKind::TextArea => BK_UI_KIND_TEXT_AREA,
+        WidgetKind::Inspector => 20, // BK_UI_KIND_INSPECTOR comes with the inspector's C API
     }
 }
 
@@ -607,13 +608,17 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Toggled { .. } => BK_UI_EVENT_TOGGLED,
         UiEventKind::Sorted { .. } => BK_UI_EVENT_SORTED,
         UiEventKind::ColumnResized { .. } => BK_UI_EVENT_COLUMN_RESIZED,
+        UiEventKind::Edited { .. } => 12, // BK_UI_EVENT_EDITED comes with the inspector's C API
     }
 }
 
 /// An event as a C struct, with its data.
 pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
     let (data, ascending) = match e.kind {
-        UiEventKind::Expanded { key } | UiEventKind::Collapsed { key } | UiEventKind::Toggled { key } => (key, 0),
+        UiEventKind::Expanded { key }
+        | UiEventKind::Collapsed { key }
+        | UiEventKind::Toggled { key }
+        | UiEventKind::Edited { key } => (key, 0),
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
         UiEventKind::ColumnResized { column } => (column as u64, 0),
         _ => (0, 0),

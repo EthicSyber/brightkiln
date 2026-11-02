@@ -165,7 +165,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             let label = if t.is_empty() { 0.0 } else { px * 0.5 + w as f32 / ui.scale };
             [px + label, px.max(h as f32 / ui.scale)]
         }
-        Content::Slider(_) => [ui.theme.slider_length, n.style.unwrap_or(ui.theme.slider).text_px],
+        Content::Slider(_) => [ui.theme.slider_length * n.fit_scale, n.style.unwrap_or(ui.theme.slider).text_px],
         Content::Text(e) => {
             let px = n.style.unwrap_or(ui.theme.text_input).text_px;
             let (_, h) = ui.fonts[n.font.0 as usize - 1].measure("", px * ui.scale);
@@ -174,7 +174,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
                 let w = if fill[0] { 0.0 } else { ui.theme.text_input_length };
                 [w, if fill[1] { 0.0 } else { h * super::text_edit::AREA_FIT_LINES }]
             } else {
-                [ui.theme.text_input_length, h]
+                [ui.theme.text_input_length * n.fit_scale, h]
             }
         }
         Content::Row | Content::Column => {
@@ -211,7 +211,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             ks.iter().map(|&k| want(k, 0)).fold(0.0, f32::max),
             ks.iter().map(|&k| want(k, 1)).sum::<f32>() + if fill[1] { 0.0 } else { gaps(gap, ks.len()) },
         ],
-        Content::Grid(tracks) => {
+        Content::Grid(tracks) | Content::Inspector(tracks) => {
             let (col_fit, row_fit) = grid_fits(&ui.nodes, tracks.len(), &ks);
             let w: f32 = tracks
                 .iter()
@@ -391,7 +391,7 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
                 set_span(&mut ui.nodes, k, 1, spans[1]);
             }
         }
-        Content::Grid(tracks) => {
+        Content::Grid(tracks) | Content::Inspector(tracks) => {
             let cols = tracks.len();
             let (col_fit, row_fit) = grid_fits(&ui.nodes, cols, &ks);
             let mut widths = vec![0.0f32; cols];

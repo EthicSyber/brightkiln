@@ -54,6 +54,20 @@ pub(super) fn content_box(ui: &Ui, id: WidgetId) -> Rect {
     Rect { x: cx0, y: cy0, w: (cx1 as i64 - cx0 as i64) as i32, h: (cy1 as i64 - cy0 as i64) as i32 }
 }
 
+/// An inspector group's expander mark in its box: a minus, and a plus while collapsed (as a tree's expanders).
+fn expander_mark(cmds: &mut Vec<DrawCmd>, b: Rect, open: bool, line: i32, color: crate::Color) {
+    let inset = (b.w / 4).max(line);
+    if color.a == 0 || b.w <= 2 * inset {
+        return;
+    }
+    let mid_y = b.y + (b.h - line).div_euclid(2);
+    cmds.push(DrawCmd::Rect { rect: Rect { x: b.x + inset, y: mid_y, w: b.w - 2 * inset, h: line }, color });
+    if !open {
+        let mid_x = b.x + (b.w - line).div_euclid(2);
+        cmds.push(DrawCmd::Rect { rect: Rect { x: mid_x, y: b.y + inset, w: line, h: b.h - 2 * inset }, color });
+    }
+}
+
 pub(super) fn build(ui: &mut Ui) {
     let mut cmds = Vec::new();
     // Enter(id) draws a widget and queues its children; Exit closes a container's clip; Over(id) draws what goes
@@ -132,7 +146,9 @@ pub(super) fn build(ui: &mut Ui) {
                     cmds.push(DrawCmd::RectOutline { rect: bx, thickness, color: colors.border });
                 }
                 let inset = (side / 4).max(1);
-                if checked && colors.text.a > 0 && side > 2 * inset {
+                if ui.insp_is_header(id) {
+                    expander_mark(&mut cmds, bx, checked, (ui.scale.round() as i32).max(1), colors.text);
+                } else if checked && colors.text.a > 0 && side > 2 * inset {
                     let mark = Rect { x: bx.x + inset, y: bx.y + inset, w: side - 2 * inset, h: side - 2 * inset };
                     cmds.push(DrawCmd::Rect { rect: mark, color: colors.text });
                 }

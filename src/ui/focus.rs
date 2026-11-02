@@ -124,7 +124,9 @@ impl Ui {
 
     fn set_focus(&mut self, f: Option<WidgetId>) {
         if self.focus != f {
+            self.focus_changing();
             self.focus = f;
+            self.focus_changing();
             self.draw_dirty = true;
             if f.is_some() {
                 self.reveal = true;
@@ -339,6 +341,9 @@ impl Ui {
             }
             return true;
         }
+        if matches!(code, BK_K_LEFT | BK_K_RIGHT) && self.insp_arrow(f, code == BK_K_RIGHT) {
+            return true;
+        }
         match code {
             BK_K_UP => self.focus_dir(Dir::Up),
             BK_K_DOWN => self.focus_dir(Dir::Down),
@@ -435,6 +440,11 @@ impl Ui {
                 Dir::Right => (0, 1),
             };
             if self.view_nav(f, dy, dx) {
+                return;
+            }
+        }
+        if let Some(f) = self.focus.filter(|_| matches!(dir, Dir::Left | Dir::Right)) {
+            if self.insp_arrow(f, dir == Dir::Right) {
                 return;
             }
         }

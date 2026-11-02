@@ -193,7 +193,7 @@ impl Ui {
         if !self.imm.stack.is_empty() {
             return Err(UiError::Immediate("an immediate frame is already open (call imm_end first)"));
         }
-        if !self.node(panel)?.content.kind().is_container() {
+        if !self.node(panel)?.content.kind().is_container() || self.in_inspector(panel) {
             return Err(UiError::NotAContainer);
         }
         if self.arranged_by_dock(panel) {
