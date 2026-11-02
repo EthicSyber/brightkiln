@@ -279,6 +279,125 @@ static int advanced(void) {
   return 0;
 }
 
+/* An inspector's data (keys 1 to 4): a group, a number, a read-only bool and a choice. */
+static float speed = 2.5f;
+static int insp_released;
+static uint32_t last_kind;
+static size_t last_index;
+
+static size_t props_count(void *user) {
+  (void)user;
+  return 4;
+}
+
+static void props_property(void *user, size_t index, BkUiProperty *p) {
+  (void)user;
+  bk_ui_property_set_key(p, index + 1);
+  switch (index) {
+  case 0:
+    bk_ui_property_set_name(p, S("Motion")); /* a group: the default */
+    break;
+  case 1:
+    bk_ui_property_set_name(p, S("Speed"));
+    bk_ui_property_set_depth(p, 1);
+    bk_ui_property_number(p, speed, 0, 10, 0.5f);
+    break;
+  case 2:
+    bk_ui_property_set_name(p, S("Locked"));
+    bk_ui_property_bool(p, 1);
+    bk_ui_property_set_read_only(p, 1);
+    break;
+  default:
+    bk_ui_property_set_name(p, S("Mode"));
+    bk_ui_property_choice(p, 0);
+    bk_ui_property_add_option(p, S("walk"));
+    bk_ui_property_add_option(p, S("run"));
+    break;
+  }
+}
+
+static int32_t props_set(void *user, uint64_t key, const BkUiPropValue *v) {
+  (void)user;
+  last_kind = v->kind;
+  last_index = v->index;
+  if (key == 2 && v->kind == BK_UI_PROP_NUMBER) speed = v->number;
+  return key == 2 || key == 4;
+}
+
+static void props_release(void *user) {
+  (void)user;
+  insp_released++;
+}
+
+static int insp_anim(void) {
+  BkUi *ui;
+  uint32_t insp, ed, x, btn, a1, a2;
+  int32_t open;
+  float w, v4[4];
+  BkUiEvent e;
+  BkUiRect r;
+  CHECK(bk_ui_new(400, 300, &ui) == BK_OK, 370);
+  CHECK(bk_ui_add_inspector(ui, BK_UI_ROOT, &insp) == BK_OK, 371);
+  CHECK(bk_ui_set_size(ui, insp, fill(1), fill(1)) == BK_OK, 408);
+  BkUiPropertySource src = {NULL, props_count, props_property, props_set, props_release};
+  CHECK(bk_ui_set_inspector_source(ui, insp, &src) == BK_OK, 372);
+  CHECK(bk_ui_layout(ui) == BK_OK && bk_ui_inspector_widget(ui, insp, 4, &ed) == 1, 373);
+  CHECK(bk_ui_rect(ui, ed, &r) == 1, 374);
+  bk_ui_pointer_button(ui, 1, 1, r.x + 3, r.y + 3);
+  bk_ui_pointer_button(ui, 1, 0, r.x + 3, r.y + 3);
+  int edited = 0;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_EDITED && e.data == 4) edited++;
+  CHECK(last_kind == BK_UI_PROP_CHOICE && last_index == 1, 409);
+  CHECK(edited == 1, 375);
+  CHECK(bk_ui_inspector_widget(ui, insp, 99, &x) == 0 && x == 0, 376);
+  CHECK(bk_ui_set_inspector_name_width(ui, insp, 90) == BK_OK, 377);
+  CHECK(bk_ui_inspector_name_width(ui, insp, &w) == BK_OK && w == 90, 378);
+  CHECK(bk_ui_set_inspector_expanded(ui, insp, 1, 0) == BK_OK, 379);
+  CHECK(bk_ui_inspector_expanded(ui, insp, 1, &open) == 1 && open == 0, 380);
+  CHECK(bk_ui_inspector_widget(ui, insp, 2, &x) == 0, 381); /* under the collapsed group */
+  CHECK(bk_ui_inspector_expanded(ui, insp, 2, &open) == 0, 382); /* not a group */
+  CHECK(bk_ui_inspector_refresh(ui, insp) == BK_OK, 383);
+  CHECK(bk_ui_set_inspector_source(ui, insp, NULL) == BK_OK && insp_released == 1, 384);
+  CHECK(bk_ui_set_inspector_source(ui, BK_UI_ROOT, &src) == BK_ERR_INVALID, 385);
+  BkUiPropertySource bad = {NULL, NULL, props_property, NULL, NULL};
+  CHECK(bk_ui_set_inspector_source(ui, insp, &bad) == BK_ERR_NULL, 386);
+  CHECK(bk_ui_property_bool(NULL, 1) == BK_ERR_NULL, 387);
+  CHECK(bk_ui_set_inspector_source(ui, insp, &src) == BK_OK, 388);
+
+  /* Animation. */
+  const float to[4] = {12, -4, 0, 0};
+  const float half[4] = {0.5f, 0, 0, 0};
+  CHECK(bk_ui_add_button(ui, BK_UI_ROOT, S("Go"), &btn) == BK_OK, 389);
+  CHECK(bk_ui_animate(ui, btn, BK_UI_ANIM_OFFSET, to, 0.5f, 0, BK_UI_EASE_LINEAR, &a1) == BK_OK && a1 >= 1, 390);
+  CHECK(bk_ui_animate(ui, btn, BK_UI_ANIM_OPACITY, half, 0.2f, 0.1f, BK_UI_EASE_OUT_BACK, &a2) == BK_OK, 391);
+  CHECK(a2 == a1 + 1 && bk_ui_animating(ui, btn) == 1, 392);
+  CHECK(bk_ui_step(ui, 0.25f) == BK_OK, 393);
+  CHECK(bk_ui_anim_value(ui, btn, BK_UI_ANIM_OFFSET, v4) == 1 && v4[0] == 6 && v4[1] == -2, 394);
+  CHECK(bk_ui_anim_value(ui, btn, BK_UI_ANIM_SCROLL, v4) == 0 && v4[0] == 0, 395);
+  CHECK(bk_ui_finish_anims(ui, btn) == BK_OK && bk_ui_animating(ui, btn) == 0, 396);
+  int done = 0;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_ANIM_DONE && e.widget == btn && (e.data == a1 || e.data == a2)) done++;
+  CHECK(done == 2, 397);
+  CHECK(bk_ui_anim_value(ui, btn, BK_UI_ANIM_OFFSET, v4) == 1 && v4[0] == 12, 398);
+  CHECK(bk_ui_animate(ui, btn, BK_UI_ANIM_VALUE, to, 1, 0, 0, NULL) == BK_ERR_INVALID, 399); /* not a slider */
+  CHECK(bk_ui_animate(ui, btn, 9, to, 1, 0, 0, NULL) == BK_ERR_INVALID, 400);
+  CHECK(bk_ui_animate(ui, btn, BK_UI_ANIM_OFFSET, NULL, 1, 0, 0, NULL) == BK_ERR_NULL, 401);
+  CHECK(bk_ui_cancel_anim(ui, btn, BK_UI_ANIM_TINT) == BK_OK, 402);
+  CHECK(bk_ui_imm_animate(ui, BK_UI_ANIM_OFFSET, to, 1, 0, 0) == BK_ERR_INVALID, 403); /* no frame open */
+
+  /* Theme transitions. */
+  BkUiTheme t;
+  CHECK(bk_ui_theme_default(&t) == BK_OK && t.hover_fade == 0, 404);
+  t.hover_fade = 0.15f;
+  CHECK(bk_ui_set_theme(ui, &t) == BK_OK, 405);
+  t.float_fade = -1;
+  CHECK(bk_ui_set_theme(ui, &t) == BK_ERR_INVALID, 406);
+  CHECK(bk_ui_free(ui) == BK_OK && insp_released == 2, 407);
+  return 0;
+}
+
 int main(void) {
   BkUi *ui = NULL;
   CHECK(bk_ui_new(320, 240, &ui) == BK_OK, 1);
@@ -594,6 +713,8 @@ int main(void) {
   CHECK(bk_ui_live_handles() == 0, 212);
   int adv = advanced();
   if (adv) return adv;
+  int ia = insp_anim();
+  if (ia) return ia;
   CHECK(bk_ui_live_handles() == 0, 213);
   printf("ui smoke: ok\n");
   return 0;

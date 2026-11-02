@@ -11,9 +11,11 @@ use brightkiln::keys::*;
 use brightkiln::ui::{
     Align, Anchor, DrawCmd, Edges, Orientation, Size, Ui, UiEvent, UiEventKind, WidgetId, WidgetKind,
 };
+use brightkiln::ui::{Anim, AnimProp, Ease, PropValue, Property, PropertySource};
 use brightkiln::*;
 use proptest::prelude::*;
 use std::os::raw::c_char;
+use std::os::raw::c_void;
 use std::ptr::{null, null_mut};
 
 fn s(t: &str) -> (*const c_char, usize) {
@@ -85,6 +87,8 @@ fn cevent(k: UiEventKind) -> u32 {
         UiEventKind::Toggled { .. } => BK_UI_EVENT_TOGGLED,
         UiEventKind::Sorted { .. } => BK_UI_EVENT_SORTED,
         UiEventKind::ColumnResized { .. } => BK_UI_EVENT_COLUMN_RESIZED,
+        UiEventKind::Edited { .. } => BK_UI_EVENT_EDITED,
+        UiEventKind::AnimDone { .. } => BK_UI_EVENT_ANIM_DONE,
         _ => unreachable!(),
     }
 }
@@ -92,7 +96,11 @@ fn cevent(k: UiEventKind) -> u32 {
 /// A Rust event as the C struct the API should give.
 fn cev(e: UiEvent) -> BkUiEvent {
     let (data, ascending) = match e.kind {
-        UiEventKind::Expanded { key } | UiEventKind::Collapsed { key } | UiEventKind::Toggled { key } => (key, 0),
+        UiEventKind::Expanded { key }
+        | UiEventKind::Collapsed { key }
+        | UiEventKind::Toggled { key }
+        | UiEventKind::Edited { key } => (key, 0),
+        UiEventKind::AnimDone { anim } => (u64::from(anim.0), 0),
         UiEventKind::Sorted { column, ascending } => (u64::from(column), u32::from(ascending)),
         UiEventKind::ColumnResized { column } => (u64::from(column), 0),
         _ => (0, 0),
@@ -2478,6 +2486,9 @@ fn full_theme_through_c() {
         t.row.pressed.background = 0x11223344;
         t.column_header.text_px = 13.0;
         t.selection = 0x0000ff80;
+        assert_eq!((t.hover_fade, t.tab_slide, t.float_fade), (0.0, 0.0, 0.0));
+        t.hover_fade = 0.25;
+        t.float_fade = 0.5;
         let c = new_ui(100, 100);
         assert_eq!(bk_ui_set_theme(c, &t), BK_OK);
         let mut back = BkUiTheme::default();
@@ -2486,8 +2497,493 @@ fn full_theme_through_c() {
         let text = c_theme_text(&t).unwrap();
         assert!(text.contains("split_width = 9"));
         assert!(text.contains("selection = "));
+        assert!(text.contains("hover_fade = 0.25") && text.contains("float_fade = 0.5"));
+        let bad = BkUiTheme { tab_slide: -1.0, ..t };
+        assert_eq!(bk_ui_set_theme(c, &bad), BK_ERR_INVALID);
         let bad = BkUiTheme { scrollbar_width: f32::NAN, ..t };
         assert_eq!(bk_ui_set_theme(c, &bad), BK_ERR_INVALID);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+}
+
+// ---------------------------------------------------------------- inspectors through C against Rust
+
+fn sample_props() -> Vec<Property> {
+    let d1 = |p: Property| Property { depth: 1, ..p };
+    let unbounded = PropValue::number(70.0, f32::NEG_INFINITY, f32::INFINITY, 0.0);
+    vec![
+        Property::new(1, "Transform", PropValue::Group),
+        d1(Property::new(2, "Position", PropValue::vector(&[1.0, 2.0]))),
+        d1(Property::new(3, "Speed", PropValue::number(2.5, 0.0, 10.0, 0.5))),
+        Property::new(4, "Visible", PropValue::Bool(true)),
+        Property::new(5, "Name", PropValue::Text("hero".into())),
+        Property::new(6, "Mode", PropValue::choice(1, &["walk", "run", "fly"])),
+        Property::new(7, "Tint", PropValue::Color(Color::from_u32(0x336699ff))),
+        Property { read_only: true, ..Property::new(8, "Mass", unbounded) },
+        Property::new(9, "Locked", PropValue::Bool(false)),
+    ]
+}
+
+/// The data behind a C property source; edits of key 9 are refused.
+struct CObj {
+    props: Vec<Property>,
+    sets: Vec<(u64, BkUiPropValue, String)>,
+    released: u32,
+    /// When not null, `count` tries to call back into this Ui and records the code and error.
+    ui: *mut BkUi,
+    inner: Vec<(i32, String)>,
+}
+
+fn c_obj() -> CObj {
+    CObj { props: sample_props(), sets: Vec::new(), released: 0, ui: null_mut(), inner: Vec::new() }
+}
+
+fn prop_source(o: &mut CObj) -> BkUiPropertySource {
+    BkUiPropertySource {
+        user: o as *mut CObj as *mut c_void,
+        count: Some(obj_count),
+        property: Some(obj_property),
+        set: Some(obj_set),
+        release: Some(obj_release),
+    }
+}
+
+fn fill(p: *mut BkUiProperty, prop: &Property) {
+    unsafe {
+        let (n, l) = s(&prop.name);
+        assert_eq!(bk_ui_property_set_key(p, prop.key), BK_OK);
+        assert_eq!(bk_ui_property_set_name(p, n, l), BK_OK);
+        assert_eq!(bk_ui_property_set_depth(p, u32::from(prop.depth)), BK_OK);
+        assert_eq!(bk_ui_property_set_read_only(p, i32::from(prop.read_only)), BK_OK);
+        let r = match &prop.value {
+            PropValue::Group => bk_ui_property_group(p),
+            PropValue::Bool(b) => bk_ui_property_bool(p, i32::from(*b)),
+            PropValue::Number { value, min, max, step } => bk_ui_property_number(p, *value, *min, *max, *step),
+            PropValue::Text(t) => {
+                let (t, l) = s(t);
+                bk_ui_property_text(p, t, l)
+            }
+            PropValue::Choice { index, options } => {
+                assert_eq!(bk_ui_property_choice(p, *index), BK_OK);
+                for o in options {
+                    let (t, l) = s(o);
+                    assert_eq!(bk_ui_property_add_option(p, t, l), BK_OK);
+                }
+                BK_OK
+            }
+            PropValue::Color(c) => bk_ui_property_color(p, c.to_u32()),
+            PropValue::Vector { values, len, min, max, step } => {
+                bk_ui_property_vector(p, values.as_ptr(), usize::from(*len), *min, *max, *step)
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(r, BK_OK);
+    }
+}
+
+fn text_of(v: &BkUiPropValue) -> String {
+    if v.text.is_null() {
+        return String::new();
+    }
+    String::from_utf8(unsafe { std::slice::from_raw_parts(v.text as *const u8, v.text_len) }.to_vec()).unwrap()
+}
+
+/// A C value back as a Rust one (a choice keeps `old`'s options).
+fn from_c(v: &BkUiPropValue, old: &PropValue) -> PropValue {
+    match (v.kind, old) {
+        (BK_UI_PROP_BOOL, _) => PropValue::Bool(v.index != 0),
+        (BK_UI_PROP_NUMBER, _) => PropValue::number(v.number, v.min, v.max, v.step),
+        (BK_UI_PROP_TEXT, _) => PropValue::Text(text_of(v)),
+        (BK_UI_PROP_CHOICE, PropValue::Choice { options, .. }) => {
+            PropValue::Choice { index: v.index, options: options.clone() }
+        }
+        (BK_UI_PROP_COLOR, _) => PropValue::Color(Color::from_u32(v.color)),
+        (BK_UI_PROP_VECTOR, _) => {
+            PropValue::Vector { values: v.values, len: v.len as u8, min: v.min, max: v.max, step: v.step }
+        }
+        _ => panic!("unexpected value {v:?}"),
+    }
+}
+
+unsafe extern "C" fn obj_count(user: *mut c_void) -> usize {
+    let o = &mut *(user as *mut CObj);
+    if !o.ui.is_null() {
+        let r = bk_ui_inspector_refresh(o.ui, 2);
+        o.inner.push((r, last_error()));
+    }
+    o.props.len()
+}
+
+unsafe extern "C" fn obj_property(user: *mut c_void, index: usize, p: *mut BkUiProperty) {
+    let o = &*(user as *const CObj);
+    fill(p, &o.props[index]);
+}
+
+unsafe extern "C" fn obj_set(user: *mut c_void, key: u64, v: *const BkUiPropValue) -> i32 {
+    let o = &mut *(user as *mut CObj);
+    let v = &*v;
+    o.sets.push((key, *v, text_of(v)));
+    if key == 9 {
+        return 0;
+    }
+    let p = o.props.iter_mut().find(|p| p.key == key).unwrap();
+    p.value = from_c(v, &p.value);
+    1
+}
+
+unsafe extern "C" fn obj_release(user: *mut c_void) {
+    (*(user as *mut CObj)).released += 1;
+}
+
+/// The same data as a Rust source.
+struct RObj(Vec<Property>);
+
+impl PropertySource for RObj {
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+    fn property(&self, index: usize, out: &mut Property) {
+        *out = self.0[index].clone();
+    }
+    fn set(&mut self, key: u64, value: &PropValue) -> bool {
+        if key == 9 {
+            return false;
+        }
+        self.0.iter_mut().find(|p| p.key == key).unwrap().value = value.clone();
+        true
+    }
+}
+
+/// An inspector filling a 320 x 420 Ui, in Rust and through C (over `o`).
+fn two_inspectors(o: &mut CObj) -> (Ui, *mut BkUi, WidgetId) {
+    let mut ui = Ui::new(320, 420);
+    let w = ui.add_inspector(ui.root()).unwrap();
+    ui.set_size(w, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    ui.set_inspector_source(w, Some(Box::new(RObj(sample_props())))).unwrap();
+    let c = new_ui(320, 420);
+    let mut id = 0;
+    unsafe {
+        assert_eq!(bk_ui_add_inspector(c, BK_UI_ROOT, &mut id), BK_OK);
+        assert_eq!(bk_ui_set_size(c, id, csize(Size::Fill(1.0)), csize(Size::Fill(1.0))), BK_OK);
+        assert_eq!(bk_ui_set_inspector_source(c, id, &prop_source(o)), BK_OK);
+    }
+    assert_eq!(id, w.0);
+    (ui, c, w)
+}
+
+/// The same draw list and events (the C ones returned).
+fn same_insp(ui: &mut Ui, c: *mut BkUi) -> Vec<BkUiEvent> {
+    let want: Vec<_> = ui.draw_list().iter().map(ccmd).collect();
+    assert_eq!(c_draw_list(c), want);
+    let ev = c_poll_all(c);
+    assert_eq!(ev, rust_poll_all(ui));
+    ev
+}
+
+/// Clicks property `key`'s editor in both.
+fn click_both(ui: &mut Ui, c: *mut BkUi, w: WidgetId, key: u64) {
+    let e = ui.inspector_widget(w, key).unwrap();
+    let mut ce = 0;
+    let mut r = BkUiRect::default();
+    unsafe {
+        assert_eq!(bk_ui_inspector_widget(c, w.0, key, &mut ce), 1);
+        assert_eq!(ce, e.0);
+        assert_eq!(bk_ui_rect(c, ce, &mut r), 1);
+        for down in [true, false] {
+            let want = i32::from(ui.pointer_button(1, down, r.x + 3, r.y + 3));
+            assert_eq!(bk_ui_pointer_button(c, 1, i32::from(down), r.x + 3, r.y + 3), want);
+        }
+    }
+}
+
+#[test]
+fn inspector_through_c_matches_rust() {
+    let mut o = c_obj();
+    let (mut ui, c, w) = two_inspectors(&mut o);
+    same_insp(&mut ui, c);
+    click_both(&mut ui, c, w, 4); // Visible: off
+    click_both(&mut ui, c, w, 6); // Mode: fly
+    click_both(&mut ui, c, w, 9); // Locked: refused
+    click_both(&mut ui, c, w, 5); // Name: focus, then type and Enter
+    unsafe {
+        let (t, l) = s("!");
+        assert_eq!(bk_ui_type_text(c, t, l), i32::from(ui.type_text("!")));
+        let want = i32::from(ui.key(BK_K_RETURN, true, Mods::NONE));
+        assert_eq!(bk_ui_key(c, BK_K_RETURN, 1, 0), want);
+    }
+    let ev = same_insp(&mut ui, c);
+    let edited: Vec<u64> = ev.iter().filter(|e| e.kind == BK_UI_EVENT_EDITED).map(|e| e.data).collect();
+    assert_eq!(edited, [4, 6, 5]);
+    let sets: Vec<(u64, u32, usize)> = o.sets.iter().map(|s| (s.0, s.1.kind, s.1.index)).collect();
+    assert_eq!(
+        sets,
+        [(4, BK_UI_PROP_BOOL, 0), (6, BK_UI_PROP_CHOICE, 2), (9, BK_UI_PROP_BOOL, 1), (5, BK_UI_PROP_TEXT, 0)]
+    );
+    assert!(o.sets[3].2.contains("hero") && o.sets[3].2.contains('!'));
+    assert_eq!(o.props[4].value, PropValue::Text(o.sets[3].2.clone()));
+    unsafe {
+        // Folding, name width, refresh.
+        let (mut open, mut x, mut width) = (9, 9, 0.0);
+        assert_eq!(bk_ui_inspector_expanded(c, w.0, 1, &mut open), 1);
+        assert_eq!(open, 1);
+        assert_eq!(bk_ui_set_inspector_expanded(c, w.0, 1, 0), BK_OK);
+        ui.set_inspector_expanded(w, 1, false).unwrap();
+        assert_eq!(bk_ui_inspector_expanded(c, w.0, 1, &mut open), 1);
+        assert_eq!(open, 0);
+        assert_eq!(bk_ui_inspector_expanded(c, w.0, 4, &mut open), 0);
+        assert_eq!(bk_ui_inspector_widget(c, w.0, 3, &mut x), 0);
+        assert_eq!(x, 0);
+        assert_eq!(bk_ui_set_inspector_expanded(c, w.0, 4, 1), BK_ERR_INVALID);
+        assert_eq!(bk_ui_set_inspector_name_width(c, w.0, 90.0), BK_OK);
+        ui.set_inspector_name_width(w, 90.0).unwrap();
+        assert_eq!(bk_ui_inspector_name_width(c, w.0, &mut width), BK_OK);
+        assert_eq!(width, 90.0);
+        assert_eq!(bk_ui_set_inspector_name_width(c, w.0, f32::NAN), BK_ERR_INVALID);
+        assert_eq!(bk_ui_inspector_refresh(c, w.0), BK_OK);
+        ui.inspector_refresh(w).unwrap();
+        same_insp(&mut ui, c);
+        // Wrong kinds and ids, null pointers.
+        let mut id = 0;
+        assert_eq!(bk_ui_inspector_refresh(c, BK_UI_ROOT), BK_ERR_INVALID);
+        assert_eq!(bk_ui_inspector_name_width(c, BK_UI_ROOT, &mut width), BK_ERR_INVALID);
+        assert_eq!(bk_ui_inspector_widget(c, 999, 1, &mut x), BK_ERR_INVALID);
+        assert_eq!(bk_ui_inspector_widget(c, w.0, 1, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_ui_add_inspector(c, 999, &mut id), BK_ERR_INVALID);
+        assert_eq!(bk_ui_add_inspector(c, BK_UI_ROOT, null_mut()), BK_ERR_NULL);
+        let bad = BkUiPropertySource { count: None, ..prop_source(&mut o) };
+        assert_eq!(bk_ui_set_inspector_source(c, w.0, &bad), BK_ERR_NULL);
+        assert_eq!(bk_ui_set_inspector_source(c, BK_UI_ROOT, &prop_source(&mut o)), BK_ERR_INVALID);
+        assert_eq!(o.released, 0);
+        // Replacing and clearing release the old source once; freeing releases the last.
+        let mut o2 = c_obj();
+        assert_eq!(bk_ui_set_inspector_source(c, w.0, &prop_source(&mut o2)), BK_OK);
+        assert_eq!(o.released, 1);
+        assert_eq!(bk_ui_set_inspector_source(c, w.0, null()), BK_OK);
+        assert_eq!(o2.released, 1);
+        assert_eq!(bk_ui_set_inspector_source(c, w.0, &prop_source(&mut o)), BK_OK);
+        assert_eq!(bk_ui_free(c), BK_OK);
+        assert_eq!((o.released, o2.released), (2, 1));
+    }
+}
+
+#[test]
+fn property_setters_check_their_arguments() {
+    let mut p = Property::default();
+    let pp = &mut p as *mut Property as *mut BkUiProperty;
+    let v = [1.0f32, 2.0, 3.0, 4.0, 5.0];
+    unsafe {
+        assert_eq!(bk_ui_property_group(null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_ui_property_set_key(null_mut(), 1), BK_ERR_NULL);
+        assert_eq!(bk_ui_property_set_depth(pp, 256), BK_ERR_INVALID);
+        assert_eq!(bk_ui_property_set_depth(pp, 255), BK_OK);
+        let (t, l) = s("x");
+        assert_eq!(bk_ui_property_add_option(pp, t, l), BK_ERR_INVALID);
+        assert!(last_error().contains("bk_ui_property_choice"));
+        assert_eq!(bk_ui_property_text(pp, b"\xff".as_ptr() as *const c_char, 1), BK_ERR_INVALID);
+        assert_eq!(bk_ui_property_text(pp, null(), 1), BK_ERR_NULL);
+        assert_eq!(bk_ui_property_vector(pp, v.as_ptr(), 5, 0.0, 1.0, 0.0), BK_ERR_INVALID);
+        assert_eq!(bk_ui_property_vector(pp, v.as_ptr(), 1, 0.0, 1.0, 0.0), BK_ERR_INVALID);
+        assert_eq!(bk_ui_property_vector(pp, null(), 3, 0.0, 1.0, 0.0), BK_ERR_NULL);
+        assert_eq!(bk_ui_property_vector(pp, v.as_ptr(), 3, 0.0, 9.0, 0.5), BK_OK);
+        assert_eq!(p.value, PropValue::Vector { values: [1.0, 2.0, 3.0, 0.0], len: 3, min: 0.0, max: 9.0, step: 0.5 });
+        assert_eq!(p.depth, 255);
+    }
+}
+
+#[test]
+fn property_callbacks_cannot_call_back_into_their_ui() {
+    let mut o = c_obj();
+    let c = new_ui(200, 200);
+    o.ui = c;
+    let mut id = 0;
+    unsafe {
+        assert_eq!(bk_ui_add_inspector(c, BK_UI_ROOT, &mut id), BK_OK);
+        assert_eq!(bk_ui_set_inspector_source(c, id, &prop_source(&mut o)), BK_OK);
+        assert_eq!(bk_ui_free(c), BK_OK);
+    }
+    assert!(!o.inner.is_empty());
+    for (code, msg) in &o.inner {
+        assert_eq!(*code, BK_ERR_INVALID);
+        assert!(msg.contains("inside a property callback"), "{msg}");
+    }
+}
+
+// ---------------------------------------------------------------- animation through C against Rust
+
+fn t_prop(p: u32) -> Option<AnimProp> {
+    use AnimProp::*;
+    [Offset, Opacity, Tint, Size, Scroll, Value].get(p as usize).copied()
+}
+
+fn t_ease(e: u32) -> Option<Ease> {
+    use Ease::*;
+    [Linear, InQuad, OutQuad, InOutQuad, OutBack, Step].get(e as usize).copied()
+}
+
+/// A column with a button, a slider and a scroll box of labels, in Rust and through C; the ids tried (the root, those
+/// three and 999, which is not a widget).
+fn anim_scene() -> (Ui, *mut BkUi, Vec<u32>) {
+    let mut ui = Ui::new(300, 200);
+    let col = ui.add_column(ui.root()).unwrap();
+    let b = ui.add_button(col, "Go").unwrap();
+    let sl = ui.add_slider(col, 0.0, 10.0, 2.0).unwrap();
+    let sc = ui.add_scroll(col).unwrap();
+    ui.set_size(sc, Size::Fixed(120.0), Size::Fixed(60.0)).unwrap();
+    for _ in 0..10 {
+        ui.add_label(sc, "a line").unwrap();
+    }
+    let c = new_ui(300, 200);
+    let (mut ccol, mut cb, mut csl, mut csc, mut x) = (0, 0, 0, 0, 0);
+    unsafe {
+        let (t, l) = s("Go");
+        assert_eq!(bk_ui_add_column(c, BK_UI_ROOT, &mut ccol), BK_OK);
+        assert_eq!(bk_ui_add_button(c, ccol, t, l, &mut cb), BK_OK);
+        assert_eq!(bk_ui_add_slider(c, ccol, 0.0, 10.0, 2.0, &mut csl), BK_OK);
+        assert_eq!(bk_ui_add_scroll(c, ccol, &mut csc), BK_OK);
+        assert_eq!(bk_ui_set_size(c, csc, csize(Size::Fixed(120.0)), csize(Size::Fixed(60.0))), BK_OK);
+        for _ in 0..10 {
+            let (t, l) = s("a line");
+            assert_eq!(bk_ui_add_label(c, csc, t, l, &mut x), BK_OK);
+        }
+    }
+    assert_eq!((cb, csl, csc), (b.0, sl.0, sc.0));
+    (ui, c, vec![1, b.0, sl.0, sc.0, 999])
+}
+
+#[derive(Clone, Debug)]
+enum AnimOp {
+    Animate { w: usize, prop: u32, to: [f32; 4], duration: f32, delay: f32, ease: u32 },
+    Cancel(usize, u32),
+    Finish(usize),
+    Step(f32),
+}
+
+fn anim_op() -> impl Strategy<Value = AnimOp> {
+    let v = prop_oneof![-0.5f32..1.5, -20.0f32..300.0];
+    prop_oneof![
+        4 => (0usize..5, 0u32..7, prop::array::uniform4(v), 0.0f32..1.0, 0.0f32..0.3, 0u32..7).prop_map(
+            |(w, prop, to, duration, delay, ease)| AnimOp::Animate { w, prop, to, duration, delay, ease }
+        ),
+        1 => (0usize..5, 0u32..7).prop_map(|(w, p)| AnimOp::Cancel(w, p)),
+        1 => (0usize..5).prop_map(AnimOp::Finish),
+        4 => (0.0f32..0.4).prop_map(AnimOp::Step),
+    ]
+}
+
+/// One operation on both, then the same events, values and (after a step) draw list.
+fn anim_apply(ui: &mut Ui, c: *mut BkUi, ids: &[u32], op: &AnimOp) -> Result<(), TestCaseError> {
+    match *op {
+        AnimOp::Animate { w, prop, to, duration, delay, ease } => {
+            let id = ids[w];
+            let mut got = 0u32;
+            let code = unsafe { bk_ui_animate(c, id, prop, to.as_ptr(), duration, delay, ease, &mut got) };
+            let want = match (t_prop(prop), t_ease(ease)) {
+                (Some(p), Some(e)) => ui.animate(WidgetId(id), Anim::new(p, to, duration).ease(e).delay(delay)).ok(),
+                _ => None,
+            };
+            match want {
+                Some(a) => prop_assert_eq!((code, got), (BK_OK, a.0)),
+                None => prop_assert_eq!(code, BK_ERR_INVALID),
+            }
+        }
+        AnimOp::Cancel(w, prop) => {
+            let code = unsafe { bk_ui_cancel_anim(c, ids[w], prop) };
+            let want = t_prop(prop).is_some_and(|p| ui.cancel_anim(WidgetId(ids[w]), p).is_ok());
+            prop_assert_eq!(code, if want { BK_OK } else { BK_ERR_INVALID });
+        }
+        AnimOp::Finish(w) => {
+            let want = ui.finish_anims(WidgetId(ids[w])).is_ok();
+            prop_assert_eq!(unsafe { bk_ui_finish_anims(c, ids[w]) }, if want { BK_OK } else { BK_ERR_INVALID });
+        }
+        AnimOp::Step(dt) => {
+            prop_assert_eq!(unsafe { bk_ui_step(c, dt) }, if ui.step(dt).is_ok() { BK_OK } else { BK_ERR_INVALID });
+            let want: Vec<_> = ui.draw_list().iter().map(ccmd).collect();
+            prop_assert_eq!(c_draw_list(c), want);
+        }
+    }
+    prop_assert_eq!(c_poll_all(c), rust_poll_all(ui));
+    for &id in ids {
+        let animating = unsafe { bk_ui_animating(c, id) };
+        prop_assert_eq!(animating, if id == 999 { BK_ERR_INVALID } else { i32::from(ui.animating(WidgetId(id))) });
+        for p in 0..6 {
+            let mut v = [9.0f32; 4];
+            let r = unsafe { bk_ui_anim_value(c, id, p, v.as_mut_ptr()) };
+            if id == 999 {
+                prop_assert_eq!(r, BK_ERR_INVALID);
+                continue;
+            }
+            let want = ui.anim_value(WidgetId(id), t_prop(p).unwrap());
+            prop_assert_eq!((r, v), (i32::from(want.is_some()), want.unwrap_or([0.0; 4])));
+        }
+    }
+    Ok(())
+}
+
+fn anim_case(ops: &[AnimOp]) -> Result<(), TestCaseError> {
+    let (mut ui, c, ids) = anim_scene();
+    for op in ops {
+        anim_apply(&mut ui, c, &ids, op)?;
+    }
+    prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+    #[test]
+    fn animation_through_c_matches_rust(ops in prop::collection::vec(anim_op(), 1..40)) {
+        anim_case(&ops)?;
+    }
+}
+
+#[test]
+fn animation_calls() {
+    let (mut ui, c, ids) = anim_scene();
+    let to = [0.0f32, 8.0, 0.0, 0.0];
+    let mut v = [0.0f32; 4];
+    unsafe {
+        assert_eq!(bk_ui_animate(c, ids[1], BK_UI_ANIM_OFFSET, null(), 1.0, 0.0, 0, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_ui_animate(c, ids[1], 6, to.as_ptr(), 1.0, 0.0, 0, null_mut()), BK_ERR_INVALID);
+        assert!(last_error().contains("BK_UI_ANIM_"));
+        assert_eq!(bk_ui_animate(c, ids[1], 0, to.as_ptr(), 1.0, 0.0, 9, null_mut()), BK_ERR_INVALID);
+        assert!(last_error().contains("BK_UI_EASE_"));
+        assert_eq!(bk_ui_animate(c, ids[1], 0, to.as_ptr(), -1.0, 0.0, 0, null_mut()), BK_ERR_INVALID);
+        assert!(last_error().contains("duration and delay"));
+        assert_eq!(bk_ui_animate(c, ids[1], BK_UI_ANIM_OFFSET, to.as_ptr(), 1.0, 0.0, 0, null_mut()), BK_OK);
+        ui.animate(WidgetId(ids[1]), Anim::new(AnimProp::Offset, to, 1.0).ease(Ease::Linear)).unwrap();
+        assert_eq!(bk_ui_anim_value(c, ids[1], 0, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_ui_anim_value(c, ids[1], 7, v.as_mut_ptr()), BK_ERR_INVALID);
+        assert_eq!(bk_ui_cancel_anim(c, ids[1], 7), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_animate(c, 0, to.as_ptr(), 0.2, 0.0, BK_UI_EASE_OUT_QUAD), BK_ERR_INVALID);
+        assert!(last_error().contains("no immediate frame"));
+        // Immediate style: one animation however many frames ask for it.
+        let mut panel = 0;
+        assert_eq!(bk_ui_add_column(c, BK_UI_ROOT, &mut panel), BK_OK);
+        let rpanel = ui.add_column(ui.root()).unwrap();
+        for frame in 0..3 {
+            let (t, l) = s("Play");
+            assert_eq!(bk_ui_imm_begin(c, panel), BK_OK);
+            ui.imm_begin(rpanel).unwrap();
+            assert_eq!(bk_ui_imm_animate(c, 0, to.as_ptr(), 0.2, 0.0, BK_UI_EASE_OUT_QUAD), BK_ERR_INVALID);
+            assert!(last_error().contains("needs a widget call before it"));
+            assert_eq!(bk_ui_imm_button(c, t, l), 0);
+            ui.imm_button("Play").unwrap();
+            assert_eq!(bk_ui_imm_animate(c, BK_UI_ANIM_OFFSET, to.as_ptr(), 0.2, 0.0, BK_UI_EASE_OUT_QUAD), BK_OK);
+            ui.imm_animate(Anim::offset(0.0, 8.0, 0.2)).unwrap();
+            assert_eq!(bk_ui_imm_end(c), BK_OK);
+            ui.imm_end().unwrap();
+            let want: Vec<_> = ui.draw_list().iter().map(ccmd).collect();
+            assert_eq!(c_draw_list(c), want, "frame {frame}");
+            assert_eq!(bk_ui_step(c, 0.1), BK_OK);
+            ui.step(0.1).unwrap();
+        }
+        let events = c_poll_all(c);
+        assert_eq!(events, rust_poll_all(&mut ui));
+        let play = c_children(c, panel)[0];
+        let done: Vec<_> = events.iter().filter(|e| e.kind == BK_UI_EVENT_ANIM_DONE && e.widget == play).collect();
+        assert_eq!(done.len(), 1);
+        assert_eq!(bk_ui_anim_value(c, play, BK_UI_ANIM_OFFSET, v.as_mut_ptr()), 1);
+        assert_eq!(v, to);
         assert_eq!(bk_ui_free(c), BK_OK);
     }
 }

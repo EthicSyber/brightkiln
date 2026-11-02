@@ -3439,19 +3439,36 @@ The anchor names: ``("top_left", "top", "top_right", "left", "center", "right", 
 The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
 ``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``, ``"tabs"``,
 ``"scroll"``, ``"dock"``, ``"float"`` (a dock's floating window), ``"list"``, ``"tree"``, ``"table"``,
-``"text_area"``.
+``"text_area"``, ``"inspector"``.
 
 ### ui.EVENT_KINDS
 
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
-"expanded", "collapsed", "toggled", "sorted", "column_resized")``. ``"changed"`` comes only from the user (a checkbox
+"expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
 when nothing has focus). ``"scrolled"`` (a scroll box), ``"reordered"`` (tabs dragged) and ``"docked"`` (a dock
 rearranged; the widget is the dock) come from panels; ``"expanded"``, ``"collapsed"`` and ``"toggled"`` (a row's
 check box) carry the row's `UiEvent.key`, ``"sorted"`` (a header clicked) its `column` and `ascending`, and
-``"column_resized"`` its `column`.
+``"column_resized"`` its `column`. ``"edited"`` (an inspector's property edited and accepted by its source) carries
+the property's `key`, and ``"anim_done"`` (an animation ended, not cancelled or replaced) its `UiEvent.anim` id.
+
+### ui.PROP_KINDS
+
+The `PropValue.kind` names: ``("group", "bool", "number", "text", "choice", "color", "vector")``.
+
+### ui.ANIM_PROPS
+
+What an `Anim` moves (its `to` values): ``"offset"`` (``(dx, dy)`` logical pixels where the widget is drawn; hit
+tests and clips stay), ``"opacity"`` (``(a,)``, 0 to 1, for the widget and its children), ``"tint"``
+(``(r, g, b, a)``: the background mixed toward r g b by a/255), ``"size"`` (``(w, h)`` logical pixels; its sizes
+become fixed), ``"scroll"`` (a scroll box's ``(x, y)``) and ``"value"`` (a slider's ``(v,)``).
+
+### ui.EASES
+
+Easing curves: ``("linear", "in_quad", "out_quad", "in_out_quad", "out_back", "step")``. ``"out_quad"`` (the
+default) ends slowly, ``"out_back"`` overshoots a little and settles, ``"step"`` jumps to the end at the end.
 
 ### ui.ORIENTATIONS
 
@@ -4553,8 +4570,10 @@ One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and ancho
 (view rows) and `column_header`. Then the `focus` outline and text `selection` colours (transparent for none) and
 the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding (`slider_length`,
 `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged out before it tears
-off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`. `Theme()` is the default
-dark theme.
+off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`. Last the transition
+times in seconds (0, the default, for none; they run on `Ui.step`): `hover_fade` (state colours blend), `tab_slide`
+(a newly shown tab page slides in) and `float_fade` (a new floating window fades in). `Theme()` is the default dark
+theme.
 
 ### Theme.to_text()
 
@@ -4676,6 +4695,162 @@ box; it goes on top.
 ### ui.DockLayoutError
 
 Dock layout text that could not be read; `line` is its line number (from 1).
+
+
+### ui.PropValue(kind, value=None, min=-inf, max=inf, step=0.0, options=())
+
+A property's value, which picks its editor in an inspector; make one with the constructors below. `kind` is one of
+`PROP_KINDS`; `value` is None (a group), a bool, a float, a str, the index of the option picked (a choice), a colour
+tuple or a tuple of 2 to 4 floats (a vector); `min`, `max` and `step` bound numbers and vectors (infinite for no
+bound, step 0 for any value); `options` is a choice's tuple of str. The inspector limits values to their range.
+
+### PropValue.group()
+
+A header that folds the deeper properties after it (``"expanded"`` / ``"collapsed"`` events with its key).
+
+### PropValue.bool(value)
+
+A checkbox.
+
+### PropValue.number(value, min=-inf, max=inf, step=0.0)
+
+A slider when both bounds are finite, else a text input that takes a number (Enter or leaving it commits).
+
+### PropValue.text(value)
+
+A text input (Enter or leaving it commits).
+
+### PropValue.choice(index, options)
+
+A button showing the option picked; a click, Enter or Right picks the next one, Left the one before.
+
+### PropValue.color(color)
+
+A swatch and a text input taking ``#rrggbbaa`` or ``#rrggbb``.
+
+### PropValue.vector(values, min=-inf, max=inf, step=0.0)
+
+2 to 4 number inputs side by side, each from `min` to `max` on `step`.
+
+### ui.Property(key, name, value, depth=0, read_only=False)
+
+One row of an inspector: `key` (unique in the inspector, stable while the property exists; edits and events name
+it), `name`, `value` (a `PropValue`), `depth` (0 to 255: rows deeper than a group just before them belong to it)
+and `read_only`.
+
+### ui.PropertySource()
+
+Where an inspector's properties come from (`Ui.set_inspector_source`): subclass it and override `count`, `property`
+and, for editable properties, `set`. The methods run inside Ui calls, so they must not call that Ui; an exception
+in one is raised after the Ui call returns.
+
+### PropertySource.count()
+
+How many properties there are.
+
+### PropertySource.property(index)
+
+The `Property` at `index`.
+
+### PropertySource.set(key, value)
+
+The user edited property `key` to `value` (a `PropValue`; a choice's `value` is the index picked). Return True to
+accept it (an ``"edited"`` event follows) or False to refuse it (the default).
+
+### ui.Anim(prop, to, duration)
+
+An animation: `prop` (one of `ANIM_PROPS`) moves to `to` (up to 4 floats) over `duration` seconds after
+`start_delay` seconds, eased `easing` (``"out_quad"`` by default). Animations move only with `Ui.step`, so they are
+deterministic.
+
+### Anim.offset(dx, dy, duration)
+
+Move where the widget is drawn.
+
+### Anim.opacity(opacity, duration)
+
+Fade the widget and its children.
+
+### Anim.tint(color, duration)
+
+Tint the background toward a colour (alpha 0: none).
+
+### Anim.size(width, height, duration)
+
+Resize (its sizes become fixed).
+
+### Anim.scroll(x, y, duration)
+
+Scroll a scroll box.
+
+### Anim.value(value, duration)
+
+Move a slider (no ``"changed"`` event).
+
+### Anim.ease(ease)
+
+A copy eased `ease` (one of `EASES`).
+
+### Anim.delay(seconds)
+
+A copy that waits `seconds` before it starts.
+
+### Ui.add_inspector(parent)
+
+Add a property inspector: name and editor rows for a `PropertySource`'s properties, with groups that fold.
+
+### Ui.set_inspector_source(inspector, source)
+
+Give an inspector its properties (a `PropertySource`, or None) and read them.
+
+### Ui.inspector_refresh(inspector)
+
+Read the properties again after the data changed.
+
+### Ui.inspector_widget(inspector, key)
+
+The editor widget of property `key`, or None (no such property, or hidden under a collapsed group).
+
+### Ui.set_inspector_name_width(inspector, width)
+
+The name column's width in logical pixels (120 by default).
+
+### Ui.inspector_name_width(inspector)
+
+The name column's width.
+
+### Ui.set_inspector_expanded(inspector, key, expanded)
+
+Expand or collapse group `key` with no event.
+
+### Ui.inspector_expanded(inspector, key)
+
+Whether group `key` is expanded, or None if there is no such group.
+
+### Ui.animate(widget, anim)
+
+Start an `Anim` on `widget` from its current value (replacing one of the same property); returns its id. An
+``"anim_done"`` event comes when it ends.
+
+### Ui.cancel_anim(widget, prop)
+
+Stop an animation where it is, with no event.
+
+### Ui.finish_anims(widget)
+
+Jump every animation of `widget` to its end (``"anim_done"`` events).
+
+### Ui.animating(widget)
+
+Whether any animation of `widget` runs or waits (theme transitions included).
+
+### Ui.anim_value(widget, prop)
+
+The current value of `prop` as 4 floats, or None if the widget does not have it.
+
+### Imm.animate(anim)
+
+Animate the last call's widget, starting only when the target changes (so it can be called every frame).
 
 ## Limits
 

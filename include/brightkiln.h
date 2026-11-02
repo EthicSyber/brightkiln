@@ -1169,6 +1169,11 @@
 #define BK_UI_KIND_TEXT_AREA 19
 
 /**
+ * A property inspector.
+ */
+#define BK_UI_KIND_INSPECTOR 20
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -1229,6 +1234,16 @@
  * The user resized a table's column by dragging its edge; `data` is the column (read `bk_ui_column_width`).
  */
 #define BK_UI_EVENT_COLUMN_RESIZED 11
+
+/**
+ * An inspector's property was edited and the source accepted it (`data` is its key).
+ */
+#define BK_UI_EVENT_EDITED 12
+
+/**
+ * An animation of the widget ended (`data` is its id; not when cancelled, replaced or removed).
+ */
+#define BK_UI_EVENT_ANIM_DONE 13
 
 /**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
@@ -1319,6 +1334,101 @@
  * Any rows (Ctrl+click, Shift+click, Space, Ctrl+A).
  */
 #define BK_UI_SELECT_MULTI 2
+
+/**
+ * A header that folds the deeper properties after it.
+ */
+#define BK_UI_PROP_GROUP 0
+
+/**
+ * A checkbox.
+ */
+#define BK_UI_PROP_BOOL 1
+
+/**
+ * A number: a slider when both bounds are finite, else a text input.
+ */
+#define BK_UI_PROP_NUMBER 2
+
+/**
+ * A text input.
+ */
+#define BK_UI_PROP_TEXT 3
+
+/**
+ * One of a list of options.
+ */
+#define BK_UI_PROP_CHOICE 4
+
+/**
+ * A colour: a swatch and a `#rrggbbaa` text input.
+ */
+#define BK_UI_PROP_COLOR 5
+
+/**
+ * 2 to 4 numbers side by side.
+ */
+#define BK_UI_PROP_VECTOR 6
+
+/**
+ * Animates the drawn position: `to` is `[dx, dy]` in logical pixels (hit tests and clips unchanged).
+ */
+#define BK_UI_ANIM_OFFSET 0
+
+/**
+ * Animates the opacity of the widget and its children: `to` is `[a]`, 0 to 1.
+ */
+#define BK_UI_ANIM_OPACITY 1
+
+/**
+ * Animates a tint of the background: `to` is `[r, g, b, a]` (0 to 255; alpha 0 is none).
+ */
+#define BK_UI_ANIM_TINT 2
+
+/**
+ * Animates the size: `to` is `[w, h]` in logical pixels (the widget's sizes become fixed).
+ */
+#define BK_UI_ANIM_SIZE 3
+
+/**
+ * Animates a scroll box's offset: `to` is `[x, y]` (scrolling by the user cancels it).
+ */
+#define BK_UI_ANIM_SCROLL 4
+
+/**
+ * Animates a slider's value: `to` is `[v]` (no `BK_UI_EVENT_CHANGED`; dragging by the user cancels it).
+ */
+#define BK_UI_ANIM_VALUE 5
+
+/**
+ * Easing: constant speed.
+ */
+#define BK_UI_EASE_LINEAR 0
+
+/**
+ * Easing: starts slowly.
+ */
+#define BK_UI_EASE_IN_QUAD 1
+
+/**
+ * Easing: ends slowly (what most UI motion uses).
+ */
+#define BK_UI_EASE_OUT_QUAD 2
+
+/**
+ * Easing: starts and ends slowly.
+ */
+#define BK_UI_EASE_IN_OUT_QUAD 3
+
+/**
+ * Easing: overshoots a little, then settles.
+ */
+#define BK_UI_EASE_OUT_BACK 4
+
+/**
+ * Easing: stays at the start, then jumps to the end.
+ */
+#define BK_UI_EASE_STEP 5
 
 #define BK_PAD_BUTTON_SOUTH 0
 
@@ -1710,6 +1820,12 @@ typedef struct BkTileLayer BkTileLayer;
  * A tree of widgets with its layout, look and input state.
  */
 typedef struct BkUi BkUi;
+
+/**
+ * One property of an inspector while a `BkUiPropertySource` fills it (only valid inside that call): set it with
+ * `bk_ui_property_*`.
+ */
+typedef struct BkUiProperty BkUiProperty;
 
 /**
  * One row of a view while a `BkUiRowSource` fills it (only valid inside that call): set it with `bk_ui_row_*`.
@@ -2832,6 +2948,18 @@ typedef struct {
    * What selected text in text inputs and text areas is underlaid with (`0xRRGGBBAA`).
    */
   uint32_t selection;
+  /**
+   * Seconds a widget's colours take to blend into its new state's (normal, hovered, pressed, disabled); 0: at once.
+   */
+  float hover_fade;
+  /**
+   * Seconds a newly shown tab page (tabs and dock stacks) takes to slide in from the side; 0: none.
+   */
+  float tab_slide;
+  /**
+   * Seconds a new floating window takes to fade in; 0: none.
+   */
+  float float_fade;
 } BkUiTheme;
 
 /**
@@ -2862,6 +2990,7 @@ typedef struct {
    */
   uint32_t kind;
   /**
+   * The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
    * The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`) or the column (`BK_UI_EVENT_SORTED`,
    * `_COLUMN_RESIZED`); 0 for the other kinds.
    */
@@ -2985,6 +3114,74 @@ typedef struct {
   size_t start;
   size_t end;
 } BkUiRange;
+
+/**
+ * A value the user edited, handed to `BkUiPropertySource.set` (only valid inside that call). Fields its kind does not
+ * use are 0 (`text` null).
+ */
+typedef struct {
+  /**
+   * `BK_UI_PROP_*`.
+   */
+  uint32_t kind;
+  /**
+   * `BK_UI_PROP_NUMBER`: the value.
+   */
+  float number;
+  /**
+   * `BK_UI_PROP_NUMBER` and `_VECTOR`: the bounds (infinite for none) and step (0 for any value).
+   */
+  float min;
+  float max;
+  float step;
+  /**
+   * `BK_UI_PROP_TEXT`: `text_len` bytes of UTF-8 (not NUL-terminated).
+   */
+  const char *text;
+  size_t text_len;
+  /**
+   * `BK_UI_PROP_CHOICE`: the option picked. `BK_UI_PROP_BOOL`: 1 or 0.
+   */
+  size_t index;
+  /**
+   * `BK_UI_PROP_COLOR`: `0xRRGGBBAA`.
+   */
+  uint32_t color;
+  /**
+   * `BK_UI_PROP_VECTOR`: the first `len` (2 to 4) values.
+   */
+  float values[4];
+  uint32_t len;
+} BkUiPropValue;
+
+/**
+ * Where an inspector's properties come from: the app's data. `count` and `property` are required; `set` and
+ * `release` may be null (null `set`: every edit is refused). The answers must not change until
+ * `bk_ui_inspector_refresh`, except for a property `set` just accepted.
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  /**
+   * How many properties there are.
+   */
+  size_t (*count)(void *user);
+  /**
+   * Fill property `index` with `bk_ui_property_*` calls (it comes as a group at depth 0 with key 0 and no name).
+   */
+  void (*property)(void *user, size_t index, BkUiProperty *property);
+  /**
+   * The user edited property `key` to `*value`: 1 to accept it (`BK_UI_EVENT_EDITED` follows and the property is
+   * read again), 0 to refuse it (the editor goes back to the property's value).
+   */
+  int32_t (*set)(void *user, uint64_t key, const BkUiPropValue *value);
+  /**
+   * Called once when the Ui lets go of the source.
+   */
+  void (*release)(void *user);
+} BkUiPropertySource;
 
 #if defined(BK_WINDOW)
 /**
@@ -7697,6 +7894,184 @@ int32_t bk_ui_imm_begin_scroll(BkUi *ui, uint32_t *id);
  */
 int32_t bk_ui_imm_pane_weight(BkUi *ui,
                               float weight);
+
+/**
+ * Sets a property's key (unique in the inspector, stable while the property exists).
+ */
+int32_t bk_ui_property_set_key(BkUiProperty *property, uint64_t key);
+
+/**
+ * Sets a property's name (`len` bytes of UTF-8), shown in the name column.
+ */
+int32_t bk_ui_property_set_name(BkUiProperty *property, const char *name, size_t len);
+
+/**
+ * Sets how far a property is indented (0 to 255): properties deeper than a group just before them belong to it.
+ */
+int32_t bk_ui_property_set_depth(BkUiProperty *property,
+                                 uint32_t depth);
+
+/**
+ * Makes a property shown but not editable (not 0) or editable (0).
+ */
+int32_t bk_ui_property_set_read_only(BkUiProperty *property, int32_t read_only);
+
+/**
+ * Makes a property a group header (the default).
+ */
+int32_t bk_ui_property_group(BkUiProperty *property);
+
+/**
+ * Makes a property a checkbox, checked if `value` is not 0.
+ */
+int32_t bk_ui_property_bool(BkUiProperty *property, int32_t value);
+
+/**
+ * Makes a property a number from `min` to `max` (infinite for no bound) on `step` (0 for any value).
+ */
+int32_t bk_ui_property_number(BkUiProperty *property,
+                              float value,
+                              float min,
+                              float max,
+                              float step);
+
+/**
+ * Makes a property a text (`len` bytes of UTF-8).
+ */
+int32_t bk_ui_property_text(BkUiProperty *property, const char *value, size_t len);
+
+/**
+ * Makes a property a choice with option `index` picked; add the options with `bk_ui_property_add_option`.
+ */
+int32_t bk_ui_property_choice(BkUiProperty *property,
+                              size_t index);
+
+/**
+ * Adds a choice's next option (`len` bytes of UTF-8), after `bk_ui_property_choice`.
+ */
+int32_t bk_ui_property_add_option(BkUiProperty *property, const char *option, size_t len);
+
+/**
+ * Makes a property a colour (`0xRRGGBBAA`).
+ */
+int32_t bk_ui_property_color(BkUiProperty *property, uint32_t rgba);
+
+/**
+ * Makes a property a vector of the `len` (2 to 4) floats at `values`, each from `min` to `max` (infinite for no
+ * bound) on `step` (0 for any value).
+ */
+int32_t bk_ui_property_vector(BkUiProperty *property,
+                              const float *values,
+                              size_t len,
+                              float min,
+                              float max,
+                              float step);
+
+/**
+ * Adds a property inspector (a column of name and editor rows, empty until it has a source); its id to `*id`.
+ */
+int32_t bk_ui_add_inspector(BkUi *ui,
+                            uint32_t parent,
+                            uint32_t *id);
+
+/**
+ * Gives an inspector its properties (null: none) and reads them. The Ui keeps a copy of `*source`; the one it had is
+ * released.
+ */
+int32_t bk_ui_set_inspector_source(BkUi *ui,
+                                   uint32_t id,
+                                   const BkUiPropertySource *source);
+
+/**
+ * Reads an inspector's properties again (after the data changed), keeping focus and folding where it can.
+ */
+int32_t bk_ui_inspector_refresh(BkUi *ui,
+                                uint32_t id);
+
+/**
+ * The editor widget of property `key` to `*widget` (its first one for a vector): returns 1, or writes 0 and returns
+ * 0 if no property has that key or its row is not built (under a collapsed group).
+ */
+int32_t bk_ui_inspector_widget(const BkUi *ui,
+                               uint32_t id,
+                               uint64_t key,
+                               uint32_t *widget);
+
+/**
+ * Sets the width of an inspector's name column in logical pixels (the default is 120).
+ */
+int32_t bk_ui_set_inspector_name_width(BkUi *ui, uint32_t id, float width);
+
+/**
+ * The width of an inspector's name column to `*width`.
+ */
+int32_t bk_ui_inspector_name_width(const BkUi *ui, uint32_t id, float *width);
+
+/**
+ * Expands (not 0) or collapses (0) the group `key` without queuing an event.
+ */
+int32_t bk_ui_set_inspector_expanded(BkUi *ui, uint32_t id, uint64_t key, int32_t expanded);
+
+/**
+ * Whether the group `key` is expanded, to `*expanded` (1 or 0): returns 1, or writes 0 and returns 0 if there is no
+ * such group.
+ */
+int32_t bk_ui_inspector_expanded(const BkUi *ui,
+                                 uint32_t id,
+                                 uint64_t key,
+                                 int32_t *expanded);
+
+/**
+ * Animates property `prop` (`BK_UI_ANIM_*`) of a widget from its current value to the 4 floats at `to` (unused ones
+ * ignored) over `duration` seconds after `delay` seconds, eased `ease` (`BK_UI_EASE_*`), replacing any animation of
+ * the same property. It moves only with `bk_ui_step`; `BK_UI_EVENT_ANIM_DONE` comes when it ends. Its id (from 1)
+ * to `*anim` (may be null).
+ */
+int32_t bk_ui_animate(BkUi *ui,
+                      uint32_t id,
+                      uint32_t prop,
+                      const float *to,
+                      float duration,
+                      float delay,
+                      uint32_t ease_,
+                      uint32_t *anim_out);
+
+/**
+ * Stops a widget's animation of `prop` where it is (no event; nothing to stop is fine).
+ */
+int32_t bk_ui_cancel_anim(BkUi *ui, uint32_t id, uint32_t prop);
+
+/**
+ * Jumps every animation of a widget to its end (`BK_UI_EVENT_ANIM_DONE` for each, in the order they started).
+ */
+int32_t bk_ui_finish_anims(BkUi *ui,
+                           uint32_t id);
+
+/**
+ * 1 if any animation of a widget is running or waiting (theme transitions included), else 0.
+ */
+int32_t bk_ui_animating(const BkUi *ui, uint32_t id);
+
+/**
+ * A widget's current value of `prop` to the 4 floats at `value` (unused ones 0): returns 1, or writes zeros and
+ * returns 0 if the widget does not have that property (`BK_UI_ANIM_SCROLL` on a widget that does not scroll,
+ * `BK_UI_ANIM_VALUE` on one that is not a slider).
+ */
+int32_t bk_ui_anim_value(const BkUi *ui,
+                         uint32_t id,
+                         uint32_t prop,
+                         float *value);
+
+/**
+ * Animates the last immediate call's widget as `bk_ui_animate` does, but only when `to` differs from where its
+ * `prop` is going (the running animation's target, else its current value), so calling it every frame starts it once.
+ */
+int32_t bk_ui_imm_animate(BkUi *ui,
+                          uint32_t prop,
+                          const float *to,
+                          float duration,
+                          float delay,
+                          uint32_t ease_);
 
 #if defined(BK_GPU)
 /**

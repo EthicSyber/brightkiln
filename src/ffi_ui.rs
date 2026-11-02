@@ -94,6 +94,8 @@ pub const BK_UI_KIND_TREE: u32 = 17;
 pub const BK_UI_KIND_TABLE: u32 = 18;
 /// Many lines of editable text.
 pub const BK_UI_KIND_TEXT_AREA: u32 = 19;
+/// A property inspector.
+pub const BK_UI_KIND_INSPECTOR: u32 = 20;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -121,6 +123,10 @@ pub const BK_UI_EVENT_TOGGLED: u32 = 9;
 pub const BK_UI_EVENT_SORTED: u32 = 10;
 /// The user resized a table's column by dragging its edge; `data` is the column (read `bk_ui_column_width`).
 pub const BK_UI_EVENT_COLUMN_RESIZED: u32 = 11;
+/// An inspector's property was edited and the source accepted it (`data` is its key).
+pub const BK_UI_EVENT_EDITED: u32 = 12;
+/// An animation of the widget ended (`data` is its id; not when cancelled, replaced or removed).
+pub const BK_UI_EVENT_ANIM_DONE: u32 = 13;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -252,6 +258,12 @@ pub struct BkUiTheme {
     pub tree_indent: f32,
     /// What selected text in text inputs and text areas is underlaid with (`0xRRGGBBAA`).
     pub selection: u32,
+    /// Seconds a widget's colours take to blend into its new state's (normal, hovered, pressed, disabled); 0: at once.
+    pub hover_fade: f32,
+    /// Seconds a newly shown tab page (tabs and dock stacks) takes to slide in from the side; 0: none.
+    pub tab_slide: f32,
+    /// Seconds a new floating window takes to fade in; 0: none.
+    pub float_fade: f32,
 }
 
 /// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
@@ -275,6 +287,7 @@ pub struct BkUiEvent {
     pub widget: u32,
     /// `BK_UI_EVENT_*`.
     pub kind: u32,
+    /// The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
     /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`) or the column (`BK_UI_EVENT_SORTED`,
     /// `_COLUMN_RESIZED`); 0 for the other kinds.
     pub data: u64,
@@ -515,10 +528,9 @@ fn theme(t: &BkUiTheme) -> Theme {
         dock_target: t.dock_target,
         tree_indent: t.tree_indent,
         selection: rgba(t.selection),
-        // The transitions join BkUiTheme with the animation C API.
-        hover_fade: 0.0,
-        tab_slide: 0.0,
-        float_fade: 0.0,
+        hover_fade: t.hover_fade,
+        tab_slide: t.tab_slide,
+        float_fade: t.float_fade,
     }
 }
 
@@ -553,6 +565,9 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         dock_target: t.dock_target,
         tree_indent: t.tree_indent,
         selection: t.selection.to_u32(),
+        hover_fade: t.hover_fade,
+        tab_slide: t.tab_slide,
+        float_fade: t.float_fade,
     }
 }
 
@@ -594,7 +609,7 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Tree => BK_UI_KIND_TREE,
         WidgetKind::Table => BK_UI_KIND_TABLE,
         WidgetKind::TextArea => BK_UI_KIND_TEXT_AREA,
-        WidgetKind::Inspector => 20, // BK_UI_KIND_INSPECTOR comes with the inspector's C API
+        WidgetKind::Inspector => BK_UI_KIND_INSPECTOR,
     }
 }
 
@@ -612,8 +627,8 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Toggled { .. } => BK_UI_EVENT_TOGGLED,
         UiEventKind::Sorted { .. } => BK_UI_EVENT_SORTED,
         UiEventKind::ColumnResized { .. } => BK_UI_EVENT_COLUMN_RESIZED,
-        UiEventKind::Edited { .. } => 12, // BK_UI_EVENT_EDITED comes with the inspector's C API
-        UiEventKind::AnimDone { .. } => 13, // BK_UI_EVENT_ANIM_DONE comes with the animation C API
+        UiEventKind::Edited { .. } => BK_UI_EVENT_EDITED,
+        UiEventKind::AnimDone { .. } => BK_UI_EVENT_ANIM_DONE,
     }
 }
 

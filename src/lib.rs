@@ -51,6 +51,8 @@ mod ffi_ui;
 pub use ffi_ui::*;
 mod ffi_ui_adv;
 pub use ffi_ui_adv::*;
+mod ffi_ui_insp;
+pub use ffi_ui_insp::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

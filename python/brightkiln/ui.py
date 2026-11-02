@@ -49,9 +49,12 @@ _INF = float("inf")
 ALIGNS = ("start", "center", "end", "stretch")
 ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right")
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
-         "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area")
+         "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
-               "toggled", "sorted", "column_resized")
+               "toggled", "sorted", "column_resized", "edited", "anim_done")
+PROP_KINDS = ("group", "bool", "number", "text", "choice", "color", "vector")
+ANIM_PROPS = ("offset", "opacity", "tint", "size", "scroll", "value")
+EASES = ("linear", "in_quad", "out_quad", "in_out_quad", "out_back", "step")
 ORIENTATIONS = ("horizontal", "vertical")
 SIDES = ("left", "right", "top", "bottom")
 SELECTION_MODES = ("none", "single", "multi")
@@ -109,11 +112,12 @@ _STYLE_NAMES = ("panel", "label", "button", "image", "checkbox", "slider", "text
                 "tab", "scroll", "scrollbar", "dock", "float", "dock_preview", "view", "row", "column_header")
 _LENGTHS = ("slider_length", "text_input_length", "split_width", "scrollbar_width", "dock_tear", "float_border",
             "dock_target", "tree_indent")
+_TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
 
 
 class _CTheme(Structure):
     _fields_ = [(n, _CStyle) for n in _STYLE_NAMES] + [("focus", c_uint32)] + [(n, c_float) for n in _LENGTHS] + [
-        ("selection", c_uint32)]
+        ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS]
 
 
 class _CNav(Structure):
@@ -372,6 +376,42 @@ for _n, _a in {"bk_ui_draw_canvas": [_P, _P], "bk_ui_set_gpu_image": [_P, c_uint
         _fn.restype, _fn.argtypes = c_int32, _a
 
 
+class _CPropValue(Structure):
+    _fields_ = [("kind", c_uint32), ("number", c_float), ("min", c_float), ("max", c_float), ("step", c_float),
+                ("text", c_void_p), ("text_len", c_size_t), ("index", c_size_t), ("color", c_uint32),
+                ("values", c_float * 4), ("len", c_uint32)]
+
+
+_PCOUNT = _CFUNCTYPE(c_size_t, c_void_p)
+_PPROP = _CFUNCTYPE(None, c_void_p, c_size_t, c_void_p)
+_PSET = _CFUNCTYPE(c_int32, c_void_p, c_uint64, POINTER(_CPropValue))
+
+
+class _CPropSource(Structure):
+    _fields_ = [("user", c_void_p), ("count", _PCOUNT), ("property", _PPROP), ("set", _PSET), ("release", _RELEASE)]
+
+
+_F4 = POINTER(c_float)
+for _n, _a in {
+    "bk_ui_property_set_key": [_P, c_uint64], "bk_ui_property_set_name": [_P] + _TEXT,
+    "bk_ui_property_set_depth": [_P, c_uint32], "bk_ui_property_set_read_only": [_P, c_int32],
+    "bk_ui_property_group": [_P], "bk_ui_property_bool": [_P, c_int32],
+    "bk_ui_property_number": [_P, c_float, c_float, c_float, c_float], "bk_ui_property_text": [_P] + _TEXT,
+    "bk_ui_property_choice": [_P, c_size_t], "bk_ui_property_add_option": [_P] + _TEXT,
+    "bk_ui_property_color": [_P, c_uint32], "bk_ui_property_vector": [_P, _F4, c_size_t, c_float, c_float, c_float],
+    "bk_ui_add_inspector": [_P, _W, POINTER(_W)], "bk_ui_set_inspector_source": [_P, _W, POINTER(_CPropSource)],
+    "bk_ui_inspector_refresh": [_P, _W], "bk_ui_inspector_widget": [_P, _W, c_uint64, POINTER(_W)],
+    "bk_ui_set_inspector_name_width": [_P, _W, c_float], "bk_ui_inspector_name_width": [_P, _W, POINTER(c_float)],
+    "bk_ui_set_inspector_expanded": [_P, _W, c_uint64, c_int32],
+    "bk_ui_inspector_expanded": [_P, _W, c_uint64, POINTER(c_int32)],
+    "bk_ui_animate": [_P, _W, c_uint32, _F4, c_float, c_float, c_uint32, POINTER(c_uint32)],
+    "bk_ui_cancel_anim": [_P, _W, c_uint32], "bk_ui_finish_anims": [_P, _W], "bk_ui_animating": [_P, _W],
+    "bk_ui_anim_value": [_P, _W, c_uint32, _F4], "bk_ui_imm_animate": [_P, c_uint32, _F4, c_float, c_float, c_uint32],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+
+
 def _check(code):
     """A negative code becomes an exception (NoSuchWidget or ValueError for an invalid argument); 0 and 1 pass. An
     exception a callback (a `RowSource`, a clipboard) raised during the call is raised now."""
@@ -623,6 +663,275 @@ def _find_cb(user, has, parent, key, out):
 
 def _release_cb(user):
     _keep.pop(user, None)
+
+
+class PropValue:
+    """A property's value, which picks its editor in an inspector; make one with `PropValue.group`,
+    `PropValue.bool`, `PropValue.number`, `PropValue.text`, `PropValue.choice`, `PropValue.color` or
+    `PropValue.vector`. `kind` is one of `PROP_KINDS`; `value` is None (a group), a bool, a float, a str, the index
+    of the option picked (a choice), a colour tuple or a tuple of 2 to 4 floats (a vector); `min`, `max` and `step`
+    bound numbers and vectors (infinite for no bound, step 0 for any value); `options` is a choice's tuple of str.
+    The inspector limits values to their range when it reads them."""
+
+    __slots__ = ("kind", "value", "min", "max", "step", "options")
+
+    def __init__(self, kind, value=None, min=-_INF, max=_INF, step=0.0, options=()):
+        _choice(kind, PROP_KINDS, "kind")
+        self.kind, self.value, self.min, self.max, self.step = kind, value, min, max, step
+        self.options = tuple(options)
+
+    @staticmethod
+    def group():
+        """A header that folds the deeper properties after it (a click or Enter on it: ``"expanded"`` /
+        ``"collapsed"`` events with its key)."""
+        return PropValue("group")
+
+    @staticmethod
+    def bool(value):
+        """A checkbox, checked if `value`."""
+        return PropValue("bool", _bool(value, "value") == 1)
+
+    @staticmethod
+    def number(value, min=-_INF, max=_INF, step=0.0):
+        """A number from `min` to `max` on `step`: a slider when both bounds are finite, else a text input taking a
+        number (Enter or leaving it commits)."""
+        return PropValue("number", _num(value, "value"), _num(min, "min"), _num(max, "max"), _num(step, "step"))
+
+    @staticmethod
+    def text(value):
+        """A text input (Enter or leaving it commits)."""
+        _text(value, "value")
+        return PropValue("text", value)
+
+    @staticmethod
+    def choice(index, options):
+        """One of `options` (str), `index` picked: a button showing it; a click, Enter or Right picks the next one,
+        Left the one before."""
+        opts = tuple(options)
+        for o in opts:
+            _text(o, "an option")
+        return PropValue("choice", _usize(index, "index"), options=opts)
+
+    @staticmethod
+    def color(color):
+        """A colour ``(r, g, b[, a])``: a swatch and a text input taking ``#rrggbbaa`` or ``#rrggbb``."""
+        return PropValue("color", _color_out(_rgba(color)))
+
+    @staticmethod
+    def vector(values, min=-_INF, max=_INF, step=0.0):
+        """2 to 4 numbers side by side, each from `min` to `max` on `step`."""
+        vals = tuple(_num(v, "a vector value") for v in values)
+        if not 2 <= len(vals) <= 4:
+            raise ValueError("a vector has 2 to 4 values")
+        return PropValue("vector", vals, _num(min, "min"), _num(max, "max"), _num(step, "step"))
+
+    def __eq__(self, other):
+        return isinstance(other, PropValue) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
+
+    def __repr__(self):
+        return "ui.PropValue(" + ", ".join(f"{n}={getattr(self, n)!r}" for n in self.__slots__) + ")"
+
+
+class Property:
+    """One row of an inspector, as `PropertySource.property` returns it: `key` (an int naming it in edits and
+    events, unique in the inspector and stable while it exists), `name` (shown in the name column), `value` (a
+    `PropValue`), `depth` (0 to 255: rows deeper than a group just before them belong to it and hide while it is
+    collapsed) and `read_only` (shown but not editable)."""
+
+    __slots__ = ("key", "name", "value", "depth", "read_only")
+
+    def __init__(self, key, name, value, depth=0, read_only=False):
+        self.key, self.name, self.value, self.depth, self.read_only = key, name, value, depth, read_only
+
+    def __repr__(self):
+        return "ui.Property(" + ", ".join(f"{n}={getattr(self, n)!r}" for n in self.__slots__) + ")"
+
+
+class PropertySource:
+    """Where an inspector's properties come from (`Ui.set_inspector_source`): subclass it and override `count`,
+    `property` and, for properties that can be edited, `set`. The inspector reads every property when it gets the
+    source and after `Ui.inspector_refresh`, and one property after an edit; between those the answers must not
+    change. The methods run inside Ui calls, so they must not call that Ui; an exception in one is raised after the
+    Ui call returns."""
+
+    def count(self):
+        """How many properties there are."""
+        raise NotImplementedError
+
+    def property(self, index):
+        """The `Property` at `index`."""
+        raise NotImplementedError
+
+    def set(self, key, value):
+        """The user edited property `key` to `value` (a `PropValue`; a choice's `value` is the index picked and its
+        `options` are empty). Return True to accept it (an ``"edited"`` event follows and the property is read
+        again) or False to refuse it (the default; the editor goes back to the property's value)."""
+        return False
+
+    def _c(self):
+        token = _new_token(self)
+        c = _CPropSource()
+        c.user, c.count, c.property, c.set, c.release = token, _pcount_c, _pprop_c, _pset_c, _release_c
+        return c, token
+
+
+def _pcount_cb(user):
+    try:
+        return _usize(_keep[user].count(), "PropertySource.count's result")
+    except BaseException as e:  # noqa: BLE001 - must not cross C
+        _fail(e)
+        return 0
+
+
+def _put_value(p, v):
+    if not isinstance(v, PropValue):
+        raise TypeError("Property.value must be a PropValue")
+    k = v.kind
+    if k == "group":
+        _check(_L.bk_ui_property_group(p))
+    elif k == "bool":
+        _check(_L.bk_ui_property_bool(p, _bool(v.value, "a bool value")))
+    elif k == "number":
+        _check(_L.bk_ui_property_number(p, _num(v.value, "a number value"), _num(v.min, "min"), _num(v.max, "max"),
+                                        _num(v.step, "step")))
+    elif k == "text":
+        t = _text(v.value, "a text value")
+        _check(_L.bk_ui_property_text(p, t, len(t)))
+    elif k == "choice":
+        _check(_L.bk_ui_property_choice(p, _usize(v.value, "a choice's index")))
+        for o in v.options:
+            t = _text(o, "an option")
+            _check(_L.bk_ui_property_add_option(p, t, len(t)))
+    elif k == "color":
+        _check(_L.bk_ui_property_color(p, _rgba(v.value)))
+    else:
+        vals = [_num(x, "a vector value") for x in v.value]
+        arr = (c_float * max(len(vals), 1))(*vals)
+        _check(_L.bk_ui_property_vector(p, arr, len(vals), _num(v.min, "min"), _num(v.max, "max"),
+                                        _num(v.step, "step")))
+
+
+def _pprop_cb(user, index, p):
+    try:
+        prop = _keep[user].property(index)
+        if not isinstance(prop, Property):
+            raise TypeError("PropertySource.property must return a Property")
+        n = _text(prop.name, "Property.name")
+        if isinstance(prop.depth, bool) or not isinstance(prop.depth, int):
+            raise TypeError("Property.depth must be an int")
+        if not 0 <= prop.depth <= 255:
+            raise ValueError("Property.depth must be 0 to 255")
+        _check(_L.bk_ui_property_set_key(p, _u64(prop.key, "Property.key")))
+        _check(_L.bk_ui_property_set_name(p, n, len(n)))
+        _check(_L.bk_ui_property_set_depth(p, prop.depth))
+        _check(_L.bk_ui_property_set_read_only(p, _bool(prop.read_only, "Property.read_only")))
+        _put_value(p, prop.value)
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+
+
+def _pset_cb(user, key, v):
+    try:
+        c = v.contents
+        k = PROP_KINDS[c.kind] if c.kind < len(PROP_KINDS) else "group"
+        if k == "bool":
+            val = PropValue("bool", c.index != 0)
+        elif k == "number":
+            val = PropValue("number", c.number, c.min, c.max, c.step)
+        elif k == "text":
+            val = PropValue("text", ctypes.string_at(c.text, c.text_len).decode("utf-8") if c.text_len else "")
+        elif k == "choice":
+            val = PropValue("choice", c.index)
+        elif k == "color":
+            val = PropValue("color", _color_out(c.color))
+        elif k == "vector":
+            val = PropValue("vector", tuple(c.values[: c.len]), c.min, c.max, c.step)
+        else:
+            val = PropValue("group")
+        return 1 if _keep[user].set(key, val) else 0
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+        return 0
+
+
+class Anim:
+    """An animation for `Ui.animate` and `Imm.animate`: property `prop` (one of `ANIM_PROPS`) moves to `to` (4
+    floats; unused ones 0) over `duration` seconds after `start_delay` seconds, eased `easing` (one of `EASES`,
+    ``"out_quad"`` by default). Make one with `Anim.offset`, `Anim.opacity`, `Anim.tint`, `Anim.size`, `Anim.scroll`
+    or `Anim.value` (or ``Anim(prop, to, duration)``), then chain `Anim.ease` and `Anim.delay`."""
+
+    __slots__ = ("prop", "to", "duration", "easing", "start_delay")
+
+    def __init__(self, prop, to, duration):
+        _choice(prop, ANIM_PROPS, "prop")
+        vals = tuple(_num(v, "to") for v in to)
+        if len(vals) > 4:
+            raise ValueError("to has at most 4 values")
+        self.prop, self.to, self.duration = prop, vals + (0.0,) * (4 - len(vals)), _num(duration, "duration")
+        self.easing, self.start_delay = "out_quad", 0.0
+
+    @staticmethod
+    def offset(dx, dy, duration):
+        """Move where the widget is drawn by ``(dx, dy)`` logical pixels (hit tests and clips stay)."""
+        return Anim("offset", (dx, dy), duration)
+
+    @staticmethod
+    def opacity(opacity, duration):
+        """Fade the widget and its children to `opacity` (0 to 1)."""
+        return Anim("opacity", (opacity,), duration)
+
+    @staticmethod
+    def tint(color, duration):
+        """Tint the background toward ``(r, g, b[, a])`` by a/255 (alpha 0: no tint)."""
+        return Anim("tint", _color_out(_rgba(color)), duration)
+
+    @staticmethod
+    def size(width, height, duration):
+        """Resize to `width` x `height` logical pixels (the widget's sizes become fixed)."""
+        return Anim("size", (width, height), duration)
+
+    @staticmethod
+    def scroll(x, y, duration):
+        """Scroll a scroll box to offset ``(x, y)`` (scrolling by the user cancels it)."""
+        return Anim("scroll", (x, y), duration)
+
+    @staticmethod
+    def value(value, duration):
+        """Move a slider to `value` (no ``"changed"`` event; dragging by the user cancels it)."""
+        return Anim("value", (value,), duration)
+
+    def ease(self, ease):
+        """A copy eased `ease` (one of `EASES`)."""
+        _choice(ease, EASES, "ease")
+        a = self._copy()
+        a.easing = ease
+        return a
+
+    def delay(self, seconds):
+        """A copy that waits `seconds` before it starts."""
+        a = self._copy()
+        a.start_delay = _num(seconds, "seconds")
+        return a
+
+    def _copy(self):
+        a = Anim.__new__(Anim)
+        for n in self.__slots__:
+            setattr(a, n, getattr(self, n))
+        return a
+
+    def _args(self):
+        return (ANIM_PROPS.index(self.prop), (c_float * 4)(*self.to), _num(self.duration, "duration"),
+                _num(self.start_delay, "delay"), _choice(self.easing, EASES, "easing"))
+
+    def __eq__(self, other):
+        return isinstance(other, Anim) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
+
+    def __repr__(self):
+        return (f"ui.Anim({self.prop!r}, {self.to!r}, {self.duration!r}).ease({self.easing!r})"
+                f".delay({self.start_delay!r})")
+
+
+_pcount_c, _pprop_c, _pset_c = _PCOUNT(_pcount_cb), _PPROP(_pprop_cb), _PSET(_pset_cb)
 
 
 class _Board:
@@ -889,9 +1198,11 @@ class Theme:
     none) and the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding
     (`slider_length`, `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged
     out before it tears off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`.
+    Last the transition times in seconds (0, the default, for none; they run on `Ui.step`): `hover_fade` (state
+    colours blend), `tab_slide` (a newly shown tab page slides in) and `float_fade` (a new floating window fades in).
     `Theme()` is the default dark theme."""
 
-    __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS
+    __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS + _TRANSITIONS
 
     def __init__(self):
         c = _CTheme()
@@ -902,7 +1213,7 @@ class Theme:
         for n in _STYLE_NAMES:
             setattr(self, n, WidgetStyle._from_c(getattr(c, n)))
         self.focus, self.selection = _color_out(c.focus), _color_out(c.selection)
-        for n in _LENGTHS:
+        for n in _LENGTHS + _TRANSITIONS:
             setattr(self, n, getattr(c, n))
 
     @staticmethod
@@ -918,7 +1229,7 @@ class Theme:
                 raise TypeError(f"Theme.{n} must be a WidgetStyle")
             setattr(c, n, getattr(self, n)._to_c())
         c.focus, c.selection = _rgba(self.focus), _rgba(self.selection)
-        for n in _LENGTHS:
+        for n in _LENGTHS + _TRANSITIONS:
             setattr(c, n, _num(getattr(self, n), n))
         return c
 
@@ -984,14 +1295,17 @@ class UiNav:
 class UiEvent:
     """Something that happened to a widget, from `Ui.poll`: `widget` (an id), `kind` (one of `EVENT_KINDS`:
     ``"clicked"``, ``"changed"``, ``"submitted"``, ``"back"``, ``"scrolled"``, ``"reordered"``, ``"docked"``,
-    ``"expanded"``, ``"collapsed"``, ``"toggled"``, ``"sorted"`` or ``"column_resized"``) and its data: `key` (the
-    row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``), `column` (for ``"sorted"`` and
-    ``"column_resized"``) and `ascending` (for ``"sorted"``); None where they do not apply."""
+    ``"expanded"``, ``"collapsed"``, ``"toggled"``, ``"sorted"``, ``"column_resized"``, ``"edited"`` or
+    ``"anim_done"``) and its data: `key` (the row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``; the
+    property's, for ``"edited"`` and an inspector's groups), `column` (for ``"sorted"`` and ``"column_resized"``),
+    `ascending` (for ``"sorted"``) and `anim` (the animation's id, for ``"anim_done"``); None where they do not
+    apply."""
 
-    __slots__ = ("widget", "kind", "key", "column", "ascending")
+    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim")
 
-    def __init__(self, widget, kind, key=None, column=None, ascending=None):
+    def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None):
         self.widget, self.kind, self.key, self.column, self.ascending = widget, kind, key, column, ascending
+        self.anim = anim
 
     def __eq__(self, other):
         return isinstance(other, UiEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
@@ -1557,8 +1871,10 @@ class Ui:
         if not _check(_L.bk_ui_poll(self._handle, ctypes.byref(e))):
             return None
         kind = EVENT_KINDS[e.kind] if e.kind < len(EVENT_KINDS) else "unknown"
-        if kind in ("expanded", "collapsed", "toggled"):
+        if kind in ("expanded", "collapsed", "toggled", "edited"):
             return UiEvent(e.widget, kind, key=e.data)
+        if kind == "anim_done":
+            return UiEvent(e.widget, kind, anim=e.data)
         if kind == "sorted":
             return UiEvent(e.widget, kind, column=e.data, ascending=bool(e.ascending))
         if kind == "column_resized":
@@ -1797,6 +2113,90 @@ class Ui:
     def add_table(self, parent):
         """Add a table: a tree with columns (`add_table_column`) under a header. Returns its id."""
         return self._add(_L.bk_ui_add_table, parent)
+
+    # ---- property inspectors
+
+    def add_inspector(self, parent):
+        """Add a property inspector: a column of name and editor rows for the properties of a `PropertySource`
+        (`set_inspector_source`), with groups that fold. Returns its id."""
+        return self._add(_L.bk_ui_add_inspector, parent)
+
+    def set_inspector_source(self, inspector, source):
+        """Give an inspector its properties: a `PropertySource` (or None for none), read at once. Its methods run
+        during this and later Ui calls; an exception in one is raised after that call returns."""
+        if source is None:
+            _check(_L.bk_ui_set_inspector_source(self._handle, _id(inspector), None))
+            return
+        if not isinstance(source, PropertySource):
+            raise TypeError("source must be a PropertySource")
+        c, token = source._c()
+        code = _L.bk_ui_set_inspector_source(self._handle, _id(inspector), ctypes.byref(c))
+        if code < 0:
+            _keep.pop(token, None)
+        _check(code)
+
+    def inspector_refresh(self, inspector):
+        """Read an inspector's properties again (after the data changed), keeping focus and folding where it can."""
+        _check(_L.bk_ui_inspector_refresh(self._handle, _id(inspector)))
+
+    def inspector_widget(self, inspector, key):
+        """The editor widget of property `key` (a vector's first), or None if there is no such property or its row
+        is hidden under a collapsed group."""
+        w = c_uint32()
+        k = _u64(key, "key")
+        return w.value if _check(_L.bk_ui_inspector_widget(self._handle, _id(inspector), k, ctypes.byref(w))) else None
+
+    def set_inspector_name_width(self, inspector, width):
+        """Set the width of an inspector's name column in logical pixels (120 by default)."""
+        _check(_L.bk_ui_set_inspector_name_width(self._handle, _id(inspector), _num(width, "width")))
+
+    def inspector_name_width(self, inspector):
+        """The width of an inspector's name column in logical pixels."""
+        w = c_float()
+        _check(_L.bk_ui_inspector_name_width(self._handle, _id(inspector), ctypes.byref(w)))
+        return w.value
+
+    def set_inspector_expanded(self, inspector, key, expanded):
+        """Expand or collapse the group `key` (groups start expanded); no event is queued."""
+        _check(_L.bk_ui_set_inspector_expanded(self._handle, _id(inspector), _u64(key, "key"),
+                                               _bool(expanded, "expanded")))
+
+    def inspector_expanded(self, inspector, key):
+        """Whether the group `key` is expanded, or None if there is no such group."""
+        e = c_int32()
+        found = _check(_L.bk_ui_inspector_expanded(self._handle, _id(inspector), _u64(key, "key"), ctypes.byref(e)))
+        return e.value == 1 if found else None
+
+    # ---- animation
+
+    def animate(self, widget, anim):
+        """Start `anim` (an `Anim`) on `widget` from its current value, replacing any animation of the same property.
+        It moves only with `Ui.step`; an ``"anim_done"`` event comes when it ends. Returns its id (an int from 1)."""
+        if not isinstance(anim, Anim):
+            raise TypeError("anim must be a ui.Anim")
+        out = c_uint32()
+        _check(_L.bk_ui_animate(self._handle, _id(widget), *anim._args(), ctypes.byref(out)))
+        return out.value
+
+    def cancel_anim(self, widget, prop):
+        """Stop `widget`'s animation of `prop` (one of `ANIM_PROPS`) where it is, with no event."""
+        _check(_L.bk_ui_cancel_anim(self._handle, _id(widget), _choice(prop, ANIM_PROPS, "prop")))
+
+    def finish_anims(self, widget):
+        """Jump every animation of `widget` to its end (an ``"anim_done"`` event for each, in start order)."""
+        _check(_L.bk_ui_finish_anims(self._handle, _id(widget)))
+
+    def animating(self, widget):
+        """Whether any animation of `widget` is running or waiting (theme transitions included)."""
+        return _check(_L.bk_ui_animating(self._handle, _id(widget))) == 1
+
+    def anim_value(self, widget, prop):
+        """`widget`'s current value of `prop` (one of `ANIM_PROPS`) as 4 floats (unused ones 0), or None if it does
+        not have that property (``"scroll"`` on a widget that does not scroll, ``"value"`` on one that is not a
+        slider)."""
+        v = (c_float * 4)()
+        found = _check(_L.bk_ui_anim_value(self._handle, _id(widget), _choice(prop, ANIM_PROPS, "prop"), v))
+        return tuple(v) if found else None
 
     def set_view_source(self, view, source):
         """Give a view its rows: a `RowSource` (or None for none). Its methods run during layout and input calls;
@@ -2259,6 +2659,14 @@ class Imm:
         self._key(id)
         self._changed = _check(_L.bk_ui_imm_text_input(self._ui._handle, t, len(t))) == 1
         return self._ui.text(self.last) if self._changed else text
+
+    def animate(self, anim):
+        """Animate the last call's widget with `anim` (an `Anim`), but only when its target differs from where that
+        property is going (the running animation's target, else its current value): calling it every frame starts it
+        once."""
+        if not isinstance(anim, Anim):
+            raise TypeError("anim must be a ui.Anim")
+        _check(_L.bk_ui_imm_animate(self._ui._handle, *anim._args()))
 
     def row(self, id=None):
         """Open a row scope: ``with im.row() as row:`` (the widget id); calls inside go into it."""
