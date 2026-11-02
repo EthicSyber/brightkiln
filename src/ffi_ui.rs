@@ -515,6 +515,10 @@ fn theme(t: &BkUiTheme) -> Theme {
         dock_target: t.dock_target,
         tree_indent: t.tree_indent,
         selection: rgba(t.selection),
+        // The transitions join BkUiTheme with the animation C API.
+        hover_fade: 0.0,
+        tab_slide: 0.0,
+        float_fade: 0.0,
     }
 }
 
@@ -609,6 +613,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Sorted { .. } => BK_UI_EVENT_SORTED,
         UiEventKind::ColumnResized { .. } => BK_UI_EVENT_COLUMN_RESIZED,
         UiEventKind::Edited { .. } => 12, // BK_UI_EVENT_EDITED comes with the inspector's C API
+        UiEventKind::AnimDone { .. } => 13, // BK_UI_EVENT_ANIM_DONE comes with the animation C API
     }
 }
 
@@ -620,6 +625,7 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         | UiEventKind::Toggled { key }
         | UiEventKind::Edited { key } => (key, 0),
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
+        UiEventKind::AnimDone { anim } => (anim.0 as u64, 0),
         UiEventKind::ColumnResized { column } => (column as u64, 0),
         _ => (0, 0),
     };

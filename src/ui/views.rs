@@ -1259,12 +1259,15 @@ impl Ui {
     // ---- time
 
     /// Advance the UI's clock by `dt` seconds (0 or more, finite): call it on the fixed step. It times double
-    /// clicks (two presses on one row within half a second); without it no press counts as a double click.
+    /// clicks (two presses on one row within half a second; without it no press counts as a double click) and
+    /// advances animations ([`Ui::animate`]) and the theme's transitions.
     pub fn step(&mut self, dt: f32) -> Result<(), UiError> {
         check(dt.is_finite() && dt >= 0.0, "a step is 0 or more seconds")?;
+        let before = self.time;
         self.time += dt as f64;
         self.stepped = true;
         self.text_step();
+        self.anim_step(before);
         Ok(())
     }
 

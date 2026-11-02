@@ -125,6 +125,18 @@
 //! read only on [`Ui::inspector_refresh`] (call it after your data changes); rows are matched by key, so widgets,
 //! focus and hover carry over, and [`Ui::inspector_widget`] gives a row's editor for styling or focus.
 //!
+//! **Animation**: [`Ui::animate`] moves a property of a widget ([`AnimProp`]: a draw-time offset, opacity or
+//! background tint, a fixed size, a scroll offset or a slider's value) from where it is to [`Anim::to`] over a
+//! duration, after an optional delay, along an [`Ease`]. Animations advance only with [`Ui::step`] (no wall time):
+//! each value is a closed form of the time stepped since it started, so the same steps give bit-identical results.
+//! A new animation of the same property replaces the old one from the current value; [`Ui::cancel_anim`] stops
+//! one where it is, [`Ui::finish_anims`] jumps to the ends, [`Ui::animating`] asks, and [`Ui::anim_value`] reads a
+//! property. Each that reaches its end queues [`UiEventKind::AnimDone`] with its [`AnimId`]. Offset and opacity
+//! apply to the widget and everything inside it when drawn (hit tests stay with the layout). The theme's opt-in
+//! transitions (durations in seconds, 0 by default): `hover_fade` blends state colours when a widget's state
+//! changes, `tab_slide` slides a newly shown tab page in from the side, `float_fade` fades a new floating window
+//! in. In immediate style, [`Ui::imm_animate`] animates the last call's widget once per new target.
+//!
 //! **Immediate style**: for panels rebuilt from game state each frame (debug overlays, quick tools), the
 //! `imm_*` calls describe the panel as code instead: between [`Ui::imm_begin`] and [`Ui::imm_end`], `if
 //! ui.imm_button("Play")? { .. }`, `ui.imm_checkbox("Sound", &mut sound)?`, `ui.imm_slider(0.0, 1.0, &mut volume)?`,
@@ -197,6 +209,7 @@
 //! assert!(!ui.clicked(play));
 //! ```
 
+mod anim;
 mod dock;
 mod draw;
 mod focus;
@@ -212,6 +225,7 @@ mod theme_text;
 mod views;
 mod widgets;
 
+pub use anim::{Anim, AnimId, AnimProp, Ease};
 pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
@@ -464,6 +478,8 @@ pub enum UiEventKind {
     /// The user edited the inspector's property with this key and its [`PropertySource`] took the new value (an
     /// inspector queues this instead of its editors' own events).
     Edited { key: u64 },
+    /// An animation of this widget reached its end ([`Ui::animate`]; not when it was cancelled or replaced).
+    AnimDone { anim: AnimId },
 }
 
 /// Why a [`Ui`] call failed.
@@ -717,6 +733,7 @@ pub struct Ui {
     text_click: Option<(WidgetId, f64, u8, (i32, i32))>, // the last press on text: when, which click, where
     inspectors: std::collections::BTreeMap<WidgetId, inspector::Inspector>,
     insp_focus: Option<WidgetId>, // the inspector text input that had focus when last checked
+    anim: anim::AnimState,
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -760,6 +777,7 @@ impl Ui {
             text_click: None,
             inspectors: std::collections::BTreeMap::new(),
             insp_focus: None,
+            anim: anim::AnimState::default(),
         }
     }
 
@@ -947,6 +965,7 @@ impl Ui {
             }
             self.view_sources.remove(&w);
             self.inspectors.remove(&w);
+            self.anim.forget(w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
@@ -1463,6 +1482,7 @@ impl Ui {
     }
 
     fn push_event(&mut self, e: UiEvent) {
+        self.anim_user(&e);
         if !self.inspectors.is_empty() {
             self.insp_focus_check();
             if self.insp_event(e) {
@@ -1497,6 +1517,7 @@ impl Ui {
 
     fn prepare(&mut self) {
         self.layout();
+        self.anim_watch();
         if self.draw_dirty {
             draw::build(self);
             self.draw_dirty = false;

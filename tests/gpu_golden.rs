@@ -6,6 +6,9 @@
 #[path = "support/ui_scene.rs"]
 mod ui_scene;
 
+#[path = "support/ui_anim_scene.rs"]
+mod ui_anim_scene;
+
 use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
 use brightkiln::{imageio, BlitOptions, Color, Font, Rect, Surface};
 use proptest::prelude::*;
@@ -1183,4 +1186,23 @@ fn ui_viewports_show_gpu_render_targets() {
         assert_close("ui-viewport", &px, &sw, 0);
     }
     assert!(ui.set_gpu_image(img, Canvas::new(&ctx, 8, 8).unwrap().to_image().unwrap()).is_err(), "sizes must match");
+}
+
+/// Mid-animation offsets, opacity and tint draw the same on the GPU as in software, and match the golden image.
+#[test]
+fn ui_animation_matches_software_and_golden() {
+    let Some(ctx) = ctx() else { return };
+    let bg = Color::new(40, 60, 70, 255);
+    let mut ui = ui_anim_scene::scene();
+    let mut canvas = Canvas::new(&ctx, ui_anim_scene::W, ui_anim_scene::H).unwrap();
+    canvas.clear(bg);
+    ui.draw_canvas(&mut canvas);
+    let gpu = canvas.read_pixels().unwrap();
+    let mut sw = Surface::new(ui_anim_scene::W, ui_anim_scene::H);
+    sw.fill(bg);
+    ui.draw(&mut sw);
+    assert_close("ui_anim", &gpu, &sw, 2);
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/ui_anim.png");
+    let golden = imageio::decode(&std::fs::read(path).unwrap()).unwrap();
+    assert_close("ui_anim-golden", &gpu, &golden, 4);
 }

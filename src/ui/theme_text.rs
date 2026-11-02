@@ -195,6 +195,9 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "dock_target" => t.dock_target = one(name, args)?,
         "tree_indent" => t.tree_indent = one(name, args)?,
         "selection" => t.selection = color_of(name, args)?,
+        "hover_fade" => t.hover_fade = one(name, args)?,
+        "tab_slide" => t.tab_slide = one(name, args)?,
+        "float_fade" => t.float_fade = one(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -265,6 +268,9 @@ impl Theme {
         out += &format!("dock_target = {}\n", num(self.dock_target));
         out += &format!("tree_indent = {}\n", num(self.tree_indent));
         out += &format!("selection = {}\n", color_text(self.selection));
+        out += &format!("hover_fade = {}\n", num(self.hover_fade));
+        out += &format!("tab_slide = {}\n", num(self.tab_slide));
+        out += &format!("float_fade = {}\n", num(self.float_fade));
         out
     }
 

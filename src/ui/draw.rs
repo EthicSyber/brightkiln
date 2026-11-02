@@ -72,10 +72,12 @@ pub(super) fn build(ui: &mut Ui) {
     let mut cmds = Vec::new();
     // Enter(id) draws a widget and queues its children; Exit closes a container's clip; Over(id) draws what goes
     // over a container's children (a scroll box's scrollbars).
+    // Effect(id, start) applies an animation's offset and opacity to everything drawn since `start`.
     enum Visit {
         Enter(WidgetId),
         Exit,
         Over(WidgetId),
+        Effect(WidgetId, usize),
     }
     let mut stack = vec![Visit::Enter(ROOT)];
     while let Some(v) = stack.pop() {
@@ -93,18 +95,42 @@ pub(super) fn build(ui: &mut Ui) {
                 }
                 continue;
             }
+            Visit::Effect(id, start) => {
+                if let Some(fx) = ui.anim.fx(id) {
+                    let px = |v: f32| (v * ui.scale).round().clamp(-1e9, 1e9) as i32;
+                    let alpha = (fx.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+                    super::anim::apply_fx(&mut cmds[start..], (px(fx.offset[0]), px(fx.offset[1])), alpha);
+                }
+                continue;
+            }
         };
+        let start = cmds.len();
         let n = ui.node(id).expect("the tree holds live widgets");
         if !n.shown {
             continue;
         }
         let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
         // The topmost floating window of a dock is drawn in its pressed colours.
-        let colors = *style.colors(n.enabled, ui.is_pressed(id) || ui.is_top_float(id), ui.is_hovered(id));
+        let (enabled, pressed, hovered) = (n.enabled, ui.is_pressed(id) || ui.is_top_float(id), ui.is_hovered(id));
+        let mut colors = *style.colors(enabled, pressed, hovered);
         let is_view = matches!(n.content, Content::View(_));
         let is_text = matches!(n.content, Content::Text(_));
         // A view's rows and an editor's text are drawn from their state (not copied here).
         let (rect, font, content) = (n.rect, n.font, if is_view || is_text { Content::Row } else { n.content.clone() });
+        if ui.theme.hover_fade > 0.0 {
+            let state = if !enabled {
+                3
+            } else if pressed {
+                2
+            } else {
+                hovered as u8
+            };
+            colors = ui.anim_fade(id, state, colors);
+        }
+        let fx = ui.anim.fx(id);
+        if let Some(fx) = fx {
+            colors.background = super::anim::tinted(colors.background, fx.tint);
+        }
         let thickness = ((style.border_width * ui.scale).round() as i32).max(1);
         let border = style.border_width > 0.0 && colors.border.a > 0;
         // Checkboxes and sliders draw the background and border on their parts, not over the whole widget; splits
@@ -202,6 +228,9 @@ pub(super) fn build(ui: &mut Ui) {
         if let Some(rect) = focus_rect.filter(|r| ui.focus == Some(id) && ui.theme.focus.a > 0 && r.w > 0 && r.h > 0) {
             let thickness = ((2.0 * ui.scale).round() as i32).max(1);
             cmds.push(DrawCmd::RectOutline { rect, thickness, color: ui.theme.focus });
+        }
+        if fx.is_some() {
+            stack.push(Visit::Effect(id, start));
         }
         let n = ui.node(id).expect("the tree holds live widgets");
         if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_))

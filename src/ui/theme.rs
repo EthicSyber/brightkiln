@@ -133,6 +133,13 @@ pub struct Theme {
     pub tree_indent: f32,
     /// What selected text in text inputs and text areas is underlaid with.
     pub selection: Color,
+    /// Seconds a widget's colours take to blend into its new state's (normal, hovered, pressed, disabled); 0 (the
+    /// default) switches at once. Runs on [`Ui::step`](super::Ui::step).
+    pub hover_fade: f32,
+    /// Seconds a newly shown tab page (tabs and dock stacks) takes to slide in from the side; 0: none.
+    pub tab_slide: f32,
+    /// Seconds a new floating window takes to fade in; 0: none.
+    pub float_fade: f32,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -343,6 +350,9 @@ impl Default for Theme {
             dock_target: 32.0,
             tree_indent: 16.0,
             selection: rgba(66, 120, 220, 128),
+            hover_fade: 0.0,
+            tab_slide: 0.0,
+            float_fade: 0.0,
         }
     }
 }
@@ -389,6 +399,8 @@ impl Theme {
             self.dock_target,
             self.tree_indent,
         ];
-        check(lengths.iter().all(|&v| len_ok(v)), "control lengths and widths from 0 to 1e6")
+        check(lengths.iter().all(|&v| len_ok(v)), "control lengths and widths from 0 to 1e6")?;
+        let times = [self.hover_fade, self.tab_slide, self.float_fade];
+        check(times.iter().all(|&v| len_ok(v)), "transition durations from 0 to 1e6 seconds")
     }
 }
