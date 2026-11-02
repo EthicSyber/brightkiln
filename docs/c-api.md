@@ -1796,6 +1796,208 @@ int main(void) {
 }
 ```
 
+### Property inspectors
+
+An inspector (`bk_ui_add_inspector`) shows your data as name and editor rows: a checkbox, a slider (bounded numbers)
+or number input, a text input, a choice button, a colour swatch and input, 2 to 4 vector inputs, and foldable group
+headers. The data comes from a `BkUiPropertySource` of callbacks, given with `bk_ui_set_inspector_source` (the Ui keeps
+a copy; `release(user)` runs when the source is replaced, cleared with null, or its inspector or Ui goes):
+
+- `count(user)` says how many properties there are, and `property(user, index, p)` fills one. `p` arrives as a group
+  at depth 0 with key 0 and no name; set its key (unique and stable), name and depth with `bk_ui_property_set_key`,
+  `_set_name`, `_set_depth` (rows deeper than a group just before them belong to it) and `_set_read_only`, and its
+  value with one of `bk_ui_property_group`, `_bool`, `_number(value, min, max, step)` (`INFINITY` for no bound, step 0
+  for any value), `_text`, `_choice(index)` then `_add_option` per option, `_color` (`0xRRGGBBAA`) or `_vector(values,
+  len, min, max, step)`.
+- `set(user, key, value)` gets each edit as a `BkUiPropValue` (`kind` says which fields hold it: `number`, `text` and
+  `text_len`, `index` for a choice or 1/0 for a bool, `color`, or `values` and `len`); return 1 to accept it
+  (`BK_UI_EVENT_EDITED` follows, `data` the key) or 0 to refuse it. A null `set` refuses every edit. The property is
+  read again either way.
+- The source is read only when it is given and on `bk_ui_inspector_refresh` (call it after your data changes): rows
+  are matched by key, so focus, hover and folding carry over. `bk_ui_inspector_widget` gives a row's editor (to focus
+  or style it; 0 when the row is folded away), `bk_ui_set_inspector_name_width` the name column's width, and
+  `bk_ui_set_inspector_expanded`/`_inspector_expanded` fold groups (the user's folding queues
+  `BK_UI_EVENT_EXPANDED`/`_COLLAPSED` with the key).
+- The callbacks run inside Ui calls: calling back into the same Ui from one gives `BK_ERR_INVALID` ("inside a property
+  callback").
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef struct {
+  char name[32];
+  float speed;
+  int32_t visible;
+} Player;
+
+static size_t count(void *user) {
+  (void)user;
+  return 4;
+}
+
+static void property(void *user, size_t index, BkUiProperty *p) {
+  Player *pl = user;
+  bk_ui_property_set_key(p, index + 1);
+  bk_ui_property_set_depth(p, index == 0 ? 0 : 1);
+  switch (index) {
+  case 0:
+    bk_ui_property_set_name(p, S("Player")); /* a group header (the default value) */
+    break;
+  case 1:
+    bk_ui_property_set_name(p, S("Name"));
+    bk_ui_property_text(p, pl->name, strlen(pl->name));
+    break;
+  case 2:
+    bk_ui_property_set_name(p, S("Speed"));
+    bk_ui_property_number(p, pl->speed, 0, 10, 0.5f); /* bounded: a slider */
+    break;
+  default:
+    bk_ui_property_set_name(p, S("Visible"));
+    bk_ui_property_bool(p, pl->visible);
+  }
+}
+
+static int32_t set(void *user, uint64_t key, const BkUiPropValue *v) {
+  Player *pl = user;
+  if (key == 2 && v->kind == BK_UI_PROP_TEXT && v->text_len > 0 && v->text_len < sizeof pl->name) {
+    memcpy(pl->name, v->text, v->text_len);
+    pl->name[v->text_len] = 0;
+    return 1;
+  }
+  if (key == 3 && v->kind == BK_UI_PROP_NUMBER) {
+    pl->speed = v->number;
+    return 1;
+  }
+  if (key == 4 && v->kind == BK_UI_PROP_BOOL) {
+    pl->visible = v->index == 1;
+    return 1;
+  }
+  return 0; /* empty names and anything else: refused */
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t insp, name, box, slider;
+  Player player = {"Ada", 4, 1};
+  BkUiPropertySource src = {&player, count, property, set, NULL};
+  BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  BkUiRect r;
+  BkUiEvent e;
+  if (bk_ui_new(400, 300, &ui) != BK_OK) return 1;
+  bk_ui_add_inspector(ui, BK_UI_ROOT, &insp);
+  bk_ui_set_size(ui, insp, fill, fill);
+  bk_ui_set_inspector_source(ui, insp, &src);
+  bk_ui_layout(ui);
+
+  /* Rename: select the text, type, and commit with Enter. */
+  bk_ui_inspector_widget(ui, insp, 2, &name);
+  bk_ui_focus(ui, name);
+  bk_ui_set_text_selection(ui, name, 0, 3);
+  bk_ui_type_text(ui, S("Grace"));
+  bk_ui_key(ui, BK_K_RETURN, 1, 0);
+  bk_ui_key(ui, BK_K_RETURN, 0, 0);
+  /* Hide: click the checkbox. */
+  bk_ui_inspector_widget(ui, insp, 4, &box);
+  bk_ui_rect(ui, box, &r);
+  bk_ui_pointer_button(ui, 1, 1, r.x + 3, r.y + 3);
+  bk_ui_pointer_button(ui, 1, 0, r.x + 3, r.y + 3);
+  int edits = 0;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_EDITED) edits++;
+
+  /* The game changes the data: read it again. */
+  player.speed = 7;
+  bk_ui_inspector_refresh(ui, insp);
+  float speed = 0;
+  bk_ui_inspector_widget(ui, insp, 3, &slider);
+  bk_ui_value(ui, slider, &speed);
+  printf("%s visible=%d speed=%g edits=%d\n", player.name, (int)player.visible, speed, edits);
+  bk_ui_free(ui);
+  return strcmp(player.name, "Grace") == 0 && player.visible == 0 && speed == 7 && edits == 2 ? 0 : 1;
+}
+```
+
+### Animation
+
+`bk_ui_animate(ui, widget, prop, to, duration, delay, ease, &anim)` moves one property of a widget from where it is
+to the 4 floats at `to` (unused ones ignored) over `duration` seconds after `delay`, eased `ease` (`BK_UI_EASE_LINEAR`,
+`_IN_QUAD`, `_OUT_QUAD`, `_IN_OUT_QUAD`, `_OUT_BACK`, `_STEP`). The properties (`BK_UI_ANIM_*`): `OFFSET` (dx, dy:
+where the widget and its children are drawn; hit tests keep the layout), `OPACITY` (0 to 1, children included),
+`TINT` (a background tint, 0 to 255 per channel; alpha 0 is none), `SIZE` (width, height: the sizes become fixed),
+`SCROLL` (a scroll box's offset) and `VALUE` (a slider's value, with no `BK_UI_EVENT_CHANGED`).
+
+- Animations move only with `bk_ui_step` (no wall time): the same steps give the same values on the same machine.
+  A new animation of a property replaces the running one from its current value; a zero duration lands on the next
+  step. `BK_UI_EVENT_ANIM_DONE` (`data` the animation's id) comes when one ends, so animations chain from events.
+- `bk_ui_cancel_anim` stops one where it is (no event), `bk_ui_finish_anims` jumps all of a widget's to their ends,
+  `bk_ui_animating` asks, and `bk_ui_anim_value` reads a property now (0 if the widget does not have it).
+- In immediate style, `bk_ui_imm_animate` animates the last call's widget, starting only when `to` is new, so it can
+  run every frame.
+- The theme's transitions are durations in seconds, 0 (off) by default: `hover_fade` blends state colours,
+  `tab_slide` slides a newly shown tab page in, `float_fade` fades a new floating window in.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t play, fade, panel;
+  BkUiEvent e;
+  BkUiTheme theme;
+  float v[4];
+  const float gone[4] = {0, 0, 0, 0};
+  const float right[4] = {40, 0, 0, 0};
+  const float down[4] = {0, 8, 0, 0};
+  if (bk_ui_new(320, 200, &ui) != BK_OK) return 1;
+  bk_ui_theme_default(&theme);
+  theme.hover_fade = 0.12f; /* hovered buttons blend their colours */
+  bk_ui_set_theme(ui, &theme);
+  bk_ui_add_button(ui, BK_UI_ROOT, S("Play"), &play);
+
+  bk_ui_animate(ui, play, BK_UI_ANIM_OPACITY, gone, 0.5f, 0, BK_UI_EASE_LINEAR, &fade);
+  bk_ui_animate(ui, play, BK_UI_ANIM_OFFSET, right, 0.4f, 0.1f, BK_UI_EASE_OUT_QUAD, NULL);
+  bk_ui_step(ui, 0.25f);
+  bk_ui_anim_value(ui, play, BK_UI_ANIM_OPACITY, v);
+  float half = v[0];
+  bk_ui_step(ui, 0.3f); /* both are over */
+  int done = 0, faded = 0;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_ANIM_DONE) {
+      done++;
+      faded |= e.data == fade;
+    }
+  bk_ui_anim_value(ui, play, BK_UI_ANIM_OFFSET, v);
+  float x = v[0];
+
+  /* Immediate style: called every frame, the animation starts once. */
+  bk_ui_add_column(ui, BK_UI_ROOT, &panel);
+  for (int frame = 0; frame < 3; frame++) {
+    bk_ui_imm_begin(ui, panel);
+    bk_ui_imm_button(ui, S("Quit"));
+    bk_ui_imm_animate(ui, BK_UI_ANIM_OFFSET, down, 0.2f, 0, BK_UI_EASE_OUT_QUAD);
+    bk_ui_imm_end(ui);
+    bk_ui_step(ui, 0.1f);
+  }
+  uint32_t quit;
+  size_t n;
+  bk_ui_children(ui, panel, &quit, 1, &n);
+  bk_ui_anim_value(ui, quit, BK_UI_ANIM_OFFSET, v);
+  printf("opacity at 0.25 s: %g, offset %g, %d done, quit at %g\n", half, x, done, v[1]);
+  bk_ui_free(ui);
+  return half == 0.5f && x == 40 && done == 2 && faded && v[1] == 8 ? 0 : 1;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -1823,7 +2025,8 @@ These are compiled and run by the test suite on every change:
 - `tests/c/ui_smoke.c`: the UI: every kind of widget, layout and rectangles, styles and themes, fonts and images, the
   controls, focus and keys, the pointer, actions navigation, events, the draw list, drawing on a surface, window events
   (with `-DBK_WINDOW`) and a GPU canvas (with `-DBK_GPU`), misuse, then splits, tabs, scrolling, docking and its
-  layout text, a tree and a table from C callbacks (with the reentrancy guard), and a text area with a C clipboard.
+  layout text, a tree and a table from C callbacks (with the reentrancy guard), a text area with a C clipboard, an
+  inspector over C callbacks, animations and theme transitions.
 
 The Python package (`python/brightkiln/`) is itself a small, complete example of wrapping this interface with
 `ctypes`.

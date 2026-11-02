@@ -20,7 +20,7 @@ new licensed dependencies.
   render-to-texture target and passes input through; 3 C + Python; 4 docs + demo, and rework the actions demo's
   controls screen with the widgets; 5 stretch: themes as text (like presets and bindings; done), an immediate-style helper
   (`if ui.button(...)`) over the retained core, then the version bump (done).
-- **0.29.0, UI advanced**: docking and splittable panels, tabs, floating windows; virtualized trees, lists and tables
+- **0.29.0, UI advanced** (done): docking and splittable panels, tabs, floating windows; virtualized trees, lists and tables
   (outliners, asset browsers); full text editing (selection, clipboard, undo, IME); property inspectors bound to data;
   widget animation and transitions for game menus.
 - **0.30.0, ECS**: design first, informed by the game code of 0.25–0.27 and by what editors built on the UI need to

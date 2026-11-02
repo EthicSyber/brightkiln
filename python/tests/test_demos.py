@@ -1527,14 +1527,17 @@ def test_editor_demo_sorts_edits_and_rearranges():
         assert [u.view_row_at(game.table, i) for i in range(8)] == [
             next(o.key for o in game.objects if o.name == n) for n in names]
         assert u.selection(game.table) == [1000]
-        # Typing a new name in the properties renames it in the views.
+        # Typing a new name in the inspector (committed by Enter) renames it in the views.
         props = _all_widgets(u, game.p_props)
         name_input = next(w for w in props if u.kind(w) == "text_input")
+        assert name_input == u.inspector_widget(game.insp, 2)
         u.focus(name_input)
         game.handle(bk.Event(bk.TEXTINPUT, text="2"))
         game.step(1 / 60)
+        assert game.objects[0].name == "sun"  # not yet committed
+        _ui_key(game, bk.K_RETURN)
         game.step(1 / 60)
-        assert game.objects[0].name == "sun2"
+        assert game.objects[0].name == "sun2" and u.view_row_at(game.table, 7) == 1000
         # The World page: pausing stops the bobbing; the page's widgets stay while hidden.
         tabs = u.children(game.p_props)[0]
         world = u.children(tabs)[1]

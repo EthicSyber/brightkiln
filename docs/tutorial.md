@@ -2747,6 +2747,152 @@ frame()
 print(len(u.children(outliner)), u.tab_title(props))  # 1 Properties
 ```
 
+### Property inspectors
+
+An editor shows the thing you picked as rows of names and editors: a **property inspector**. You do not build its
+widgets; you describe your data with a `ui.PropertySource` and the inspector builds and updates them. `count` says how
+many properties there are and `property(index)` returns each as a `ui.Property`: a `key` (an int naming it, unique
+and stable), a name, a `ui.PropValue` (which picks the editor: `bool` a checkbox, `number` a slider when both bounds
+are finite and a number input otherwise, `text` a text input, `choice` a button cycling its options, `color` a swatch
+and a ``#rrggbbaa`` input, `vector` 2 to 4 number inputs, `group` a header that folds), a `depth` (rows deeper than a
+group just before them belong to it) and `read_only`. When the user edits one, `set(key, value)` gets the new
+`PropValue`: change your data and return True (an ``"edited"`` event with the key follows), or return False to refuse
+it and the editor goes back. Text commits on Enter or when it loses the focus.
+
+```python
+from brightkiln import ui
+import brightkiln as bk
+
+
+class Player:
+    def __init__(self):
+        self.name, self.speed, self.team, self.visible = "Ada", 4.0, 0, True
+
+
+class PlayerProps(ui.PropertySource):
+    TEAMS = ("Red", "Blue")
+
+    def __init__(self, player):
+        self.p = player
+
+    def count(self):
+        return 6
+
+    def property(self, index):
+        p = self.p
+        return (
+            ui.Property(1, "Player", ui.PropValue.group()),
+            ui.Property(2, "Name", ui.PropValue.text(p.name), depth=1),
+            ui.Property(3, "Speed", ui.PropValue.number(p.speed, 0, 10, 0.5), depth=1),
+            ui.Property(4, "Team", ui.PropValue.choice(p.team, self.TEAMS), depth=1),
+            ui.Property(5, "Visible", ui.PropValue.bool(p.visible), depth=1),
+            ui.Property(6, "Kind", ui.PropValue.text("hero"), depth=1, read_only=True),
+        )[index]
+
+    def set(self, key, value):
+        p = self.p
+        if key == 2 and value.value.strip():
+            p.name = value.value.strip()
+        elif key == 3:
+            p.speed = value.value
+        elif key == 4:
+            p.team = value.value  # a choice's value is the index picked
+        elif key == 5:
+            p.visible = value.value
+        else:
+            return False  # an empty name: refused, the input goes back to the name
+        return True
+
+
+u = ui.Ui(400, 300)
+player = Player()
+insp = u.add_inspector(u.root)
+u.set_size(insp, ui.Size.fill(), ui.Size.fill())
+u.set_inspector_source(insp, PlayerProps(player))
+
+# The user renames the player: select the text, type, press Enter.
+name = u.inspector_widget(insp, 2)
+u.focus(name)
+u.set_text_selection(name, 0, 3)
+u.type_text("Grace")
+u.key(bk.K_RETURN, True)
+u.key(bk.K_RETURN, False)
+# ...and clicks the team button, which picks the next team.
+u.layout()
+x, y, w, h = u.rect(u.inspector_widget(insp, 4))
+u.pointer_button(1, True, (x + 3, y + 3))
+u.pointer_button(1, False, (x + 3, y + 3))
+edits = [e.key for e in iter(u.poll, None) if e.kind == "edited"]
+print(edits)  # [2, 4]
+
+# The game changed the data: the inspector reads it again, keeping the focus and folding.
+player.speed = 7.5
+u.inspector_refresh(insp)
+print(player.name, player.team, u.value(u.inspector_widget(insp, 3)))  # Grace 1 7.5
+assert edits == [2, 4] and player.name == "Grace" and player.team == 1
+```
+
+The inspector reads its source only when it gets it and on `inspector_refresh`, so call that when your data changes
+from elsewhere (the game moved the object, an undo); between those calls, `property` must give the same answers. The
+rows are matched by key, so a refresh keeps what the user is doing. `inspector_widget(insp, key)` gives a row's editor
+to focus or style (None when it is folded away), `set_inspector_name_width` sets the name column (120 by default), and
+`set_inspector_expanded` folds groups from code (the user's folding queues ``"expanded"`` and ``"collapsed"``). The
+source's methods run inside Ui calls, so they must not call that Ui; an exception in one is raised after the call.
+
+### Animation
+
+Menus feel alive when things slide and fade. `Ui.animate(widget, anim)` moves one property of a widget from where it
+is to a target over some seconds; make the `ui.Anim` with `Anim.offset(dx, dy, seconds)` (where the widget and its
+children are drawn), `opacity` (0 to 1), `tint` (a background colour), `size` (the sizes become fixed), `scroll` (a
+scroll box) or `value` (a slider), and add `.ease(name)` (one of `ui.EASES`: ``"linear"``, ``"in_quad"``,
+``"out_quad"``, the default, ``"in_out_quad"``, ``"out_back"`` with a little overshoot, ``"step"``) or `.delay(seconds)`.
+Animations move only with `Ui.step`, the clock you already advance on your fixed step, so they are deterministic and a
+test can drive them. Each one that ends queues an ``"anim_done"`` event with its id in `anim`, which is how you chain
+them; a new animation of the same property replaces the running one from where it is, and a zero duration lands on the
+next step.
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(320, 200)
+menu = u.add_column(u.root)
+play = u.add_button(menu, "Play")
+
+# Fade the button out over half a second, and slide the menu off to the right after a short wait.
+fade = u.animate(play, ui.Anim.opacity(0.0, 0.5).ease("linear"))
+u.animate(menu, ui.Anim.offset(40, 0, 0.4).delay(0.1))
+u.step(0.25)
+print(u.anim_value(play, "opacity")[0], u.animating(menu))  # 0.5 True
+u.step(0.3)  # both are over
+done = [e.anim for e in iter(u.poll, None) if e.kind == "anim_done"]
+print(fade in done, len(done))  # True 2
+
+# A slide in from the left: jump there (zero duration lands on the next step), then slide back.
+u.animate(menu, ui.Anim.offset(-200, 0, 0))
+u.step(1 / 60)
+print(u.anim_value(menu, "offset")[:2])  # (-200.0, 0.0)
+u.animate(menu, ui.Anim.offset(0, 0, 0.3).ease("out_back"))
+u.finish_anims(menu)  # skip to the end (a "Skip" button, a test)
+print(u.anim_value(menu, "offset")[:2])  # (0.0, 0.0)
+```
+
+Offset and opacity change only how a widget is drawn; it is still clicked where the layout put it. `cancel_anim`
+stops one where it is (no event) and `animating` says whether any is running or waiting. In immediate style,
+`im.animate(anim)` right after a call animates that call's widget and starts only when the target changes, so it can
+run every frame: ``im.button("Play")`` then ``im.animate(ui.Anim.offset(0, 8 if shown else 0, 0.15))``. For whole
+themes, three transition times (seconds, 0 for off) make the toolkit animate itself: `hover_fade` blends a widget's
+colours when it is hovered or pressed, `tab_slide` slides a newly shown tab page in, `float_fade` fades a new floating
+window in:
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(320, 200)
+theme = u.theme
+theme.hover_fade, theme.tab_slide = 0.12, 0.2
+u.theme = theme
+print(round(u.theme.tab_slide, 3))  # 0.2 (stored as a 32-bit float)
+```
 
 ### Pitfalls
 
@@ -2763,7 +2909,13 @@ print(len(u.children(outliner)), u.tab_title(props))  # 1 Properties
   from the context of the canvas you draw on.
 - **A view shows stale rows.** Call `view_invalidate` after your data changes; until then the view keeps what it was
   told. Keys must stay the same for the same item, or the selection jumps.
-- **Double clicks never happen.** They are timed on the UI's clock: call `step(dt)` on your fixed step.
+- **Double clicks never happen.** They are timed on the UI's clock: call `step(dt)` on your fixed step. Animations
+  and theme transitions move only with it too.
+- **An inspector shows old values.** Call `inspector_refresh` after your data changes outside the inspector.
+- **An inspector's text edit did nothing.** Text commits on Enter or when the input loses the focus, and `set` may
+  have refused it (return True to accept).
+- **An animated widget is clicked where it was.** Offsets and opacity change drawing only; animate `size` or change the
+  layout to move what is hit.
 
 ## 17. When something goes wrong
 

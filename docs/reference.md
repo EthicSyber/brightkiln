@@ -4761,7 +4761,15 @@ accept it (an ``"edited"`` event follows) or False to refuse it (the default).
 
 An animation: `prop` (one of `ANIM_PROPS`) moves to `to` (up to 4 floats) over `duration` seconds after
 `start_delay` seconds, eased `easing` (``"out_quad"`` by default). Animations move only with `Ui.step`, so they are
-deterministic.
+deterministic. An `Anim` is a plain value: make it with the constructors below (`.ease` and `.delay` return changed
+copies) and start it with `Ui.animate` or `Imm.animate`, as often as you like.
+
+```python
+from brightkiln import ui
+
+slide = ui.Anim.offset(0, 24, 0.3).ease("out_back").delay(0.1)
+print(slide.prop, slide.to[:2], slide.easing, slide.start_delay)  # offset (0.0, 24.0) out_back 0.1
+```
 
 ### Anim.offset(dx, dy, duration)
 
@@ -4801,11 +4809,13 @@ Add a property inspector: name and editor rows for a `PropertySource`'s properti
 
 ### Ui.set_inspector_source(inspector, source)
 
-Give an inspector its properties (a `PropertySource`, or None) and read them.
+Give an inspector its properties (a `PropertySource`, or None) and read them. The Ui keeps the source until it is
+replaced, cleared or its inspector is removed.
 
 ### Ui.inspector_refresh(inspector)
 
-Read the properties again after the data changed.
+Read the properties again after the data changed. Rows are matched by key, so editors, focus, hover and folding carry
+over. Edits made in the inspector need no refresh (the edited property is read again).
 
 ### Ui.inspector_widget(inspector, key)
 
@@ -4830,7 +4840,8 @@ Whether group `key` is expanded, or None if there is no such group.
 ### Ui.animate(widget, anim)
 
 Start an `Anim` on `widget` from its current value (replacing one of the same property); returns its id. An
-``"anim_done"`` event comes when it ends.
+``"anim_done"`` event comes when it ends. A zero duration lands on the next `step`. ``"value"`` works only on sliders
+and ``"scroll"`` only on scroll boxes; ``"size"`` makes both sizes fixed.
 
 ### Ui.cancel_anim(widget, prop)
 
@@ -4846,11 +4857,14 @@ Whether any animation of `widget` runs or waits (theme transitions included).
 
 ### Ui.anim_value(widget, prop)
 
-The current value of `prop` as 4 floats, or None if the widget does not have it.
+The current value of `prop` as 4 floats, or None if the widget does not have it: ``(dx, dy, 0, 0)`` for
+``"offset"``, ``(opacity, 0, 0, 0)``, ``(r, g, b, a)`` for ``"tint"``, ``(width, height, 0, 0)`` for ``"size"`` (the
+laid-out size of an axis that is not fixed), ``(x, y, 0, 0)`` for ``"scroll"`` and ``(value, 0, 0, 0)``.
 
 ### Imm.animate(anim)
 
-Animate the last call's widget, starting only when the target changes (so it can be called every frame).
+Animate the last call's widget, starting only when the target changes (so it can be called every frame): the target
+is compared with where the property is going (the running animation's target, else its value).
 
 ## Limits
 

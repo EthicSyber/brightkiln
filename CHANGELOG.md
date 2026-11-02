@@ -65,6 +65,36 @@
   with an example, reference entries, a tutorial part on tool panels as code. Demo: `python/editor_demo.py`, a docked
   level editor with an outliner tree, a sortable objects table, a notes text area, an immediate-style properties panel
   and the level in a viewport, with layouts switched as layout text.
+- **UI advanced**, piece 5a: property inspectors bound to data, from Rust. `Ui::add_inspector` shows the properties
+  of a `PropertySource` (your data: `count`, `property` filling a reused `Property` with a key, name, `PropValue`,
+  depth and read-only flag, and `set`, which may refuse an edit) as name and editor rows: a checkbox for a bool, a
+  slider for a bounded number (a text input otherwise), a text input, a button cycling a choice's options (Left and
+  Right too), a swatch and `#rrggbbaa` input for a colour, 2 to 4 number inputs for a vector, and foldable group
+  headers (rows deeper than a group belong to it; folded rows are not built). Text commits on Enter or when it loses
+  focus; text that does not parse goes back. `set_inspector_source`, `take_inspector_source`, `inspector_refresh`
+  (rows matched by key, so focus, hover and folding carry over), `inspector_widget`, `set_inspector_name_width` /
+  `inspector_name_width` (120 by default), `set_inspector_expanded` / `inspector_expanded`; new event `Edited { key }`
+  (folding queues `Expanded` / `Collapsed`), new widget kind `Inspector` (`BK_UI_KIND_INSPECTOR`).
+- **UI advanced**, piece 5b: widget animation and transitions, from Rust. `Ui::animate` with an `Anim` (`offset`,
+  `opacity`, `tint`, `size`, `scroll`, `value`, with `.ease()` and `.delay()`) moves an `AnimProp` of a widget from
+  where it is along an `Ease` (`Linear`, `InQuad`, `OutQuad`, `InOutQuad`, `OutBack`, `Step`), advanced only by
+  `Ui::step` as a closed form of the time stepped, so the same steps give bit-identical results; a new animation of
+  the same property replaces the old one from its current value. `cancel_anim`, `finish_anims`, `animating`,
+  `anim_value`, `imm_animate` (starts only for a new target, so it can run every frame); new event `AnimDone { anim }`
+  with an `AnimId`. Offset and opacity apply to a widget and everything in it when drawn (hit tests keep the
+  layout). Theme transitions, opt-in durations (0 by default, in theme text too): `hover_fade`, `tab_slide`,
+  `float_fade`.
+- **UI advanced**, piece 5c: inspectors and animation from C and Python, docs, demo and the version bump. C: a
+  `BkUiPropertySource` of callbacks filling properties through `bk_ui_property_*` and taking edits as a
+  `BkUiPropValue`, `bk_ui_add_inspector`, `_set_inspector_source`, `_inspector_refresh`, `_inspector_widget`,
+  `_set_inspector_name_width`, `_set_inspector_expanded` and their getters; `bk_ui_animate`, `_cancel_anim`,
+  `_finish_anims`, `_animating`, `_anim_value`, `_imm_animate`; `BK_UI_PROP_*`, `BK_UI_ANIM_*`, `BK_UI_EASE_*`,
+  `BK_UI_EVENT_EDITED` and `_ANIM_DONE` (with `data`); `BkUiTheme` ends with the three transition times. Python:
+  `PropertySource`, `Property`, `PropValue`, `Anim`, the `Ui` methods, `Imm.animate`, `PROP_KINDS`, `ANIM_PROPS`,
+  `EASES`, `UiEvent.anim` and the theme settings. Docs: C API sections with examples, reference entries, tutorial
+  parts on inspectors and animation. Demo: the editor's properties panel shows the selected object in an inspector
+  (renaming, regrouping, recolouring, moving and hiding it) and slides and fades it in when the selection changes.
+  `bk_version()` is 0x0000_1D00.
 
 ## 0.28.0
 

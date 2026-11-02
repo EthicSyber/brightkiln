@@ -6,7 +6,7 @@
 
 A dock holds five panels: an outliner (a tree of the level's objects by group), the game (a viewport showing the
 level), an objects table (sortable by a click on a header), notes (a text area with undo and the clipboard) and the
-properties of the selected object (built in the immediate style). Pick an object in the tree, the table or the game (a
+properties of the selected object (an inspector, inside an immediate-style panel). Pick an object in the tree, the table or the game (a
 click on it); the selection follows everywhere. The arrows, WASD or the left stick move the selected object while the
 game has the focus (or nothing does); N or the bottom face button picks the next one. Drag tab headers to rearrange the
 panels (onto a stack, beside one, or out into a floating window); F2 (or the top face button) switches between the two
@@ -22,8 +22,12 @@ How it is built (see the tutorial's UI chapter):
   the rows shown, and `view_invalidate` refreshes them after an edit. Object rows are keyed by the object's id, so the
   selection survives sorting and renaming; a ``"sorted"`` event re-sorts the table's rows.
 - The properties panel is immediate style: `properties` describes it as code every frame (``with im.tabs():`` and
-  ``with im.tab("Object") as shown:`` pages, a ``with im.split(...)`` and a ``with im.scroll()`` log), with the
-  values bound to the selected object; the dock stays retained around it.
+  ``with im.tab("Object") as shown:`` pages, a ``with im.split(...)`` and a ``with im.scroll()`` log); the dock stays
+  retained around it. The "Object" page holds a property inspector (`add_inspector`, a retained widget added inside
+  the immediate column, so it stays) over `ObjectProps`, a `PropertySource` reading the selected object: edits change
+  the object, and `inspector_refresh` reads it again when it changes elsewhere (moved, selected, reset).
+- When the selection changes, the inspector jumps out of sight (opacity 0 and an offset, zero-duration animations
+  that land on the next `Ui.step`) and its ``"anim_done"`` event starts the slide and fade back in.
 - The game is drawn into a render target the size of the viewport, as in ui_demo.py: a `Surface` with `update_image`
   in software, a GPU `Canvas` with `to_image` and `set_gpu_image` on the GPU.
 - Input goes to the UI first (`handle_event`); what it does not consume goes to the actions. Everything runs on a fixed
@@ -83,6 +87,7 @@ class Obj:
     def __init__(self, oid, name, group, x, y, size):
         self.oid, self.name, self.group, self.x, self.y, self.size = oid, name, group, x, y, size
         self.visible, self.bob = True, group == "Enemies"
+        self.color = GROUP_COLORS[group] + (255,)
 
     @property
     def key(self):
@@ -94,6 +99,57 @@ def level():
             ("barrel", "Props", 200, 250, 11), ("rock", "Props", 330, 240, 18), ("bat", "Enemies", 260, 110, 9),
             ("slime", "Enemies", 100, 150, 12), ("ghost", "Enemies", 410, 180, 13)]
     return [Obj(i, *r) for i, r in enumerate(rows)]
+
+
+class ObjectProps(ui.PropertySource):
+    """The inspector's rows: the selected object's properties, in two groups. Edits change the object."""
+
+    def __init__(self, game):
+        self.game = game
+
+    def count(self):
+        return 0 if self.game.current() is None else 10
+
+    def property(self, index):
+        o, P = self.game.current(), ui.PropValue
+        return (
+            ui.Property(1, "Object", P.group()),
+            ui.Property(2, "Name", P.text(o.name), depth=1),
+            ui.Property(3, "Id", P.text(str(o.oid)), depth=1, read_only=True),
+            ui.Property(4, "Group", P.choice(GROUPS.index(o.group), GROUPS), depth=1),
+            ui.Property(5, "Colour", P.color(o.color), depth=1),
+            ui.Property(6, "Visible", P.bool(o.visible), depth=1),
+            ui.Property(7, "Place", P.group()),
+            ui.Property(8, "X", P.number(o.x, 0, WORLD_W), depth=1),
+            ui.Property(9, "Y", P.number(o.y, 0, WORLD_H), depth=1),
+            ui.Property(10, "Size", P.number(o.size, 4, 40, 1), depth=1),
+        )[index]
+
+    def set(self, key, value):
+        o, v = self.game.current(), value.value
+        if o is None:
+            return False
+        if key == 2:
+            if not v.strip():
+                return False  # refused: the input goes back to the name
+            o.name = v.strip()
+        elif key == 4:
+            if o.color == GROUP_COLORS[o.group] + (255,):  # an unchanged colour follows the group
+                o.color = GROUP_COLORS[GROUPS[v]] + (255,)
+            o.group = GROUPS[v]
+        elif key == 5:
+            o.color = tuple(v)
+        elif key == 6:
+            o.visible = v
+        elif key == 8:
+            o.x = v
+        elif key == 9:
+            o.y = v
+        elif key == 10:
+            o.size = v
+        else:
+            return False
+        return True
 
 
 class Outline(ui.RowSource):
@@ -152,6 +208,7 @@ class Game:
         self.layout_index = 0
         self.paused, self.grid_on, self.bob_speed, self.counts = False, True, 1.0, None
         self.scene = self.gpu_scene = self.scene_size = None
+        self.insp = self.hiding = None  # the inspector (made by `properties`) and the jump before its slide-in
 
         main = u.add_column(u.root)
         u.set_size(main, ui.Size.fill(), ui.Size.fill())
@@ -188,8 +245,8 @@ class Game:
         u.set_wrap(self.notes, True)
 
         self.imm = u.imm(self.p_props)
-        self.select(0)
         self.properties()
+        self.select(0)
         self.fit_target()
 
     # ---- the level
@@ -218,12 +275,19 @@ class Game:
         u.set_view_cursor(self.table, key)
         u.scroll_to_row(self.tree, key)
         u.scroll_to_row(self.table, key)
+        if self.insp is not None:
+            u.inspector_refresh(self.insp)
+            # Jump out of sight (zero durations land on the next step); "anim_done" starts the slide back in.
+            self.hiding = u.animate(self.insp, ui.Anim.opacity(0.0, 0.0))
+            u.animate(self.insp, ui.Anim.offset(-24, 0, 0.0))
         self.say(f"selected {self.objects[oid].name}")
 
     def edited(self):
-        """The objects changed: the views ask for their rows again."""
+        """The objects changed: the views and the inspector read them again."""
         self.ui.view_invalidate(self.tree)
         self.ui.view_invalidate(self.table)
+        if self.insp is not None:
+            self.ui.inspector_refresh(self.insp)
 
     def position(self, o, t=None):
         """Where an object shows: enemies bob up and down."""
@@ -305,6 +369,7 @@ class Game:
             o.x = min(max(o.x + held[0] * 2.0, 0.0), WORLD_W)
             o.y = min(max(o.y + held[1] * 2.0, 0.0), WORLD_H)
             self.ui.view_invalidate(self.table)
+            self.ui.inspector_refresh(self.insp)
 
     def on_ui(self, ev):
         u, w, kind = self.ui, ev.widget, ev.kind
@@ -322,6 +387,13 @@ class Game:
             u.set_sort_indicator(self.table, ev.column, ascending=ev.ascending)
             u.view_invalidate(self.table)
             self.say(f"sorted by {COLUMNS[ev.column]} ({'up' if ev.ascending else 'down'})")
+        elif kind == "edited" and w == self.insp:
+            self.edited()
+            self.say(f"{self.current().name} edited")
+        elif kind == "anim_done" and ev.anim == self.hiding:
+            self.hiding = None
+            u.animate(w, ui.Anim.opacity(1.0, 0.25).ease("linear"))
+            u.animate(w, ui.Anim.offset(0, 0, 0.25))  # out_quad: fast, then settling
         elif kind == "docked":
             self.say("panels rearranged")
         elif kind == "back" and w != self.view:
@@ -358,32 +430,17 @@ class Game:
                 if im.created:
                     u.set_size(tabs, ui.Size.fill(), ui.Size.fill())
                 with im.tab("Object"):
-                    if o is None:
-                        im.label("Nothing selected")
-                    else:
-                        with im.grid([ui.FIT, ui.Size.fill()]) as g:
-                            if im.created:
-                                u.set_gap(g, 6)
-                                u.set_padding(g, 8)
-                            im.label("Name")
-                            name = im.text_input(o.name)
-                            if im.changed and name.strip():
-                                o.name, changed = name.strip(), True
-                            im.label("Group")
-                            im.label(o.group)
-                            im.label("X")
-                            o.x = im.slider(0, WORLD_W, o.x)
-                            changed |= im.changed
-                            im.label("Y")
-                            o.y = im.slider(0, WORLD_H, o.y)
-                            changed |= im.changed
-                            im.label("Size")
-                            o.size = im.slider(4, 40, o.size)
-                            im.label("")
-                            o.visible = im.checkbox("Visible", o.visible)
-                            changed |= im.changed
-                            im.label("")
-                            o.bob = im.checkbox("Bobs", o.bob)
+                    with im.column() as col:
+                        if im.created:
+                            u.set_size(col, ui.Size.fill(), ui.Size.fill())
+                            u.set_padding(col, 6)
+                            # A retained widget inside an immediate scope: the scope keeps what it did not make.
+                            self.insp = u.add_inspector(col)
+                            u.set_size(self.insp, ui.Size.fill(), ui.Size.fill())
+                            u.set_inspector_name_width(self.insp, 84)
+                            u.set_inspector_source(self.insp, ObjectProps(self))
+                        if o is None:
+                            im.label("Nothing selected")
                 with im.tab("World") as shown:
                     with im.split("vertical") as split:
                         if im.created:
@@ -456,9 +513,9 @@ class Game:
             c = at(*self.position(o))
             r = max(2, int(o.size * k))
             if o.group == "Props":
-                bk.draw.rect(target, GROUP_COLORS[o.group], (c[0] - r, c[1] - r, 2 * r, 2 * r))
+                bk.draw.rect(target, o.color, (c[0] - r, c[1] - r, 2 * r, 2 * r))
             else:
-                bk.draw.circle(target, GROUP_COLORS[o.group], c, r)
+                bk.draw.circle(target, o.color, c, r)
             if o.oid == self.selected:
                 bk.draw.circle(target, (255, 255, 255, 200), c, r + max(3, int(4 * k)), 2)
 
