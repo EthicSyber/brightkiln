@@ -45,13 +45,19 @@ type Op = Box<dyn FnOnce(&mut World) + Send>;
 pub struct Commands {
     pub(crate) entities: Arc<Mutex<Entities>>,
     pub(crate) ops: Vec<Op>,
+    // how many of the ops only send Spawned
+    pub(crate) spawns: usize,
 }
 
 impl Commands {
-    /// Make an entity now (alive, without components) and return it. If the commands are dropped unapplied the
+    /// Make an entity now (alive, without components, last among the roots) and return it. Its
+    /// [`super::Spawned`] event is sent when the commands are applied. If the commands are dropped unapplied the
     /// entity stays, empty.
     pub fn spawn(&mut self) -> Entity {
-        self.entities.lock().unwrap_or_else(|p| p.into_inner()).spawn()
+        let e = self.entities.lock().unwrap_or_else(|p| p.into_inner()).spawn();
+        self.spawns += 1;
+        self.ops.push(Box::new(move |w: &mut World| w.send_spawned(e)));
+        e
     }
 
     /// Insert (or replace) a component.
@@ -68,7 +74,7 @@ impl Commands {
         }));
     }
 
-    /// Destroy an entity.
+    /// Destroy an entity and its descendants.
     pub fn destroy(&mut self, e: Entity) {
         self.ops.push(Box::new(move |w: &mut World| {
             w.destroy(e);
@@ -96,6 +102,27 @@ impl Commands {
         }));
     }
 
+    /// Destroy an entity, keeping its children (see [`World::destroy_keep_children`]).
+    pub fn destroy_keep_children(&mut self, e: Entity) {
+        self.ops.push(Box::new(move |w: &mut World| {
+            w.destroy_keep_children(e);
+        }));
+    }
+
+    /// Move an entity in the hierarchy (see [`World::set_parent`]).
+    pub fn set_parent(&mut self, child: Entity, parent: Option<Entity>, index: usize) {
+        self.ops.push(Box::new(move |w: &mut World| {
+            let _ = w.set_parent(child, parent, index);
+        }));
+    }
+
+    /// Send an event.
+    pub fn send_event<E: Component>(&mut self, event: E) {
+        self.ops.push(Box::new(move |w: &mut World| {
+            w.send_event(event);
+        }));
+    }
+
     /// Run any change on the world when the commands are applied.
     pub fn push(&mut self, f: impl FnOnce(&mut World) + Send + 'static) {
         self.ops.push(Box::new(f));
@@ -103,11 +130,11 @@ impl Commands {
 
     /// How many changes wait (spawns are not counted: they happened already).
     pub fn len(&self) -> usize {
-        self.ops.len()
+        self.ops.len() - self.spawns
     }
 
     /// True when no change waits.
     pub fn is_empty(&self) -> bool {
-        self.ops.is_empty()
+        self.len() == 0
     }
 }

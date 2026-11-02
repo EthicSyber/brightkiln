@@ -14,6 +14,25 @@
   required component. Change detection by ticks (`tick`, `advance_tick`, `added_tick`, `changed_tick`; `Mut` marks a
   change only when written through). `Commands` record changes during a query (`spawn` makes the entity at once) and
   `World::apply` runs them in order. `EcsError` for failures.
+- **ECS**, piece 2: systems, events, the hierarchy and world text, from Rust. A `Schedule` of named systems
+  (`add`, `add_before`, `add_after`, `remove`, `names`, `last_run`; any `FnMut(&mut World, &mut SystemCtx)` or
+  `System` impl) runs in order once per fixed step (`run(world, dt)`): the world's tick advances before each system,
+  `SystemCtx` gives `dt`, the system's `last_run` and `this_run` ticks (for `changed` / `added` filters) and
+  `commands`, applied after the system returns. Events: Rust event types (`send_event`, made like components) and
+  runtime kinds by name and fields (`register_event_dynamic`, `send_event_values`, `read_event_seqs`,
+  `event_field`), each with a sequence number, held for the step they were sent in and the next (`update_events`,
+  called by `Schedule::run`), read once per `EventCursor` (`read_events`; `SystemCtx::read` keeps a cursor per
+  system). The world sends `Spawned` (for `Commands::spawn` when applied), `Destroyed`, `ComponentAdded` and
+  `ComponentRemoved`. Hierarchy: parents, ordered children and an ordered root list (`set_parent` with a sibling
+  index, refusing cycles with `EcsError::Cycle`; `parent`, `children`, `child_count`, `roots`, `sibling_index`,
+  `descendants`, `clear`); `destroy` now takes the descendants, `destroy_keep_children` moves them to the
+  grandparent keeping their world transforms (as `set_parent_keep_global` does), and `Commands` gained
+  `set_parent`, `destroy_keep_children` and `send_event`. Built-in components `Name`, `Transform2D` (position,
+  clockwise degrees, scale, relative to the parent) and `GlobalTransform2D`, kept by `propagate_transforms`
+  (rotation and scale compose without skew; `compose`, `local_of`, `apply`). World text (`to_text` / `load_text`,
+  `save` / `load`): indented `entity` lines with names and `#n` ids for referenced entities, component lines of
+  `field=value`, floats that read back to the same bits; loading adds new roots and reports errors with their line
+  (`WorldTextError`), changing nothing.
 
 ## 0.29.0
 

@@ -141,3 +141,109 @@ proptest! {
         check(&ops);
     }
 }
+
+/// The hierarchy against a model: parents, ordered children and roots after spawns, moves and both destroys; then
+/// world text written, read back and written again gives the same text.
+#[derive(Default)]
+struct Tree {
+    live: Vec<Entity>,
+    parent: std::collections::BTreeMap<Entity, Option<Entity>>,
+    kids: std::collections::BTreeMap<Option<Entity>, Vec<Entity>>,
+}
+
+impl Tree {
+    fn take(&mut self, e: Entity) -> usize {
+        let list = self.kids.entry(self.parent[&e]).or_default();
+        let i = list.iter().position(|&x| x == e).unwrap();
+        list.remove(i);
+        i
+    }
+
+    fn subtree(&self, e: Entity, out: &mut Vec<Entity>) {
+        out.push(e);
+        for &c in self.kids.get(&Some(e)).map(|v| v.as_slice()).unwrap_or(&[]) {
+            self.subtree(c, out);
+        }
+    }
+
+    fn forget(&mut self, e: Entity) {
+        self.live.retain(|&x| x != e);
+        self.parent.remove(&e);
+        self.kids.remove(&Some(e));
+    }
+}
+
+fn run_tree(ops: &[(u8, u8, u8, u8)]) {
+    use brightkiln::ecs::{EcsError, Name};
+    let mut w = World::new();
+    let mut m = Tree::default();
+    for &(op, a, b, c) in ops {
+        let pick = |m: &Tree, x: u8| m.live[x as usize % m.live.len()];
+        if op % 4 == 0 || m.live.is_empty() {
+            let e = w.spawn();
+            if a % 2 == 0 {
+                w.insert(e, Name::new(&format!("n{}", m.live.len())));
+            }
+            m.live.push(e);
+            m.parent.insert(e, None);
+            m.kids.entry(None).or_default().push(e);
+        } else if op % 4 == 1 {
+            let child = pick(&m, a);
+            let parent = if b % 4 == 0 { None } else { Some(pick(&m, b)) };
+            let index = if c > 200 { usize::MAX } else { c as usize % 5 };
+            let mut up = parent;
+            let mut cycle = false;
+            while let Some(p) = up {
+                cycle |= p == child;
+                up = m.parent[&p];
+            }
+            let got = w.set_parent(child, parent, index);
+            if cycle {
+                assert_eq!(got, Err(EcsError::Cycle));
+            } else {
+                assert_eq!(got, Ok(()));
+                m.take(child);
+                let list = m.kids.entry(parent).or_default();
+                list.insert(index.min(list.len()), child);
+                m.parent.insert(child, parent);
+            }
+        } else if op % 4 == 2 {
+            let e = pick(&m, a);
+            let mut all = Vec::new();
+            m.subtree(e, &mut all);
+            m.take(e);
+            for x in all {
+                m.forget(x);
+            }
+            assert!(w.destroy(e));
+        } else {
+            let e = pick(&m, a);
+            let p = m.parent[&e];
+            let i = m.take(e);
+            let kids = m.kids.remove(&Some(e)).unwrap_or_default();
+            for (k, &x) in kids.iter().enumerate() {
+                m.kids.entry(p).or_default().insert(i + k, x);
+                m.parent.insert(x, p);
+            }
+            m.forget(e);
+            assert!(w.destroy_keep_children(e));
+        }
+        assert_eq!(w.len(), m.live.len());
+        assert_eq!(w.roots(), m.kids.get(&None).cloned().unwrap_or_default());
+        for &e in &m.live {
+            assert_eq!(w.parent(e), m.parent[&e]);
+            assert_eq!(w.children(e), m.kids.get(&Some(e)).cloned().unwrap_or_default());
+        }
+    }
+    let text = w.to_text();
+    let mut v = World::new();
+    v.load_text(&text).unwrap();
+    assert_eq!(v.to_text(), text);
+}
+
+proptest! {
+    #[test]
+    fn hierarchy_matches_model(ops in prop::collection::vec((0u8..8, any::<u8>(), any::<u8>(), any::<u8>()), 0..80)) {
+        run_tree(&ops);
+    }
+}

@@ -296,6 +296,14 @@ pub enum EcsError {
     BadBytes,
     /// The commands were made by another world.
     OtherWorld,
+    /// The new parent is the entity itself or one of its descendants.
+    Cycle,
+    /// No event kind with that id (or name).
+    UnknownEvent,
+    /// A schedule already has a system with this name.
+    SystemNameTaken(String),
+    /// A schedule has no system with this name.
+    UnknownSystem(String),
 }
 
 impl fmt::Display for EcsError {
@@ -315,6 +323,10 @@ impl fmt::Display for EcsError {
             EcsError::RustComponent => f.write_str("raw bytes are only for runtime-registered components"),
             EcsError::BadBytes => f.write_str("the bytes have the wrong length or an invalid bool or enum"),
             EcsError::OtherWorld => f.write_str("the commands belong to another world"),
+            EcsError::Cycle => f.write_str("an entity cannot become a child of itself or of its descendants"),
+            EcsError::UnknownEvent => f.write_str("no such event kind"),
+            EcsError::SystemNameTaken(n) => write!(f, "system name {n:?} is already used"),
+            EcsError::UnknownSystem(n) => write!(f, "no system named {n:?}"),
         }
     }
 }

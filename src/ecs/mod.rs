@@ -16,6 +16,17 @@
 //!
 //! Structural changes during a query go through [`Commands`], applied with [`World::apply`].
 //!
+//! Entities form a hierarchy: each has an optional parent and ordered children, and the parentless ones form an
+//! ordered root list ([`World::set_parent`], [`World::children`], [`World::roots`]). Destroying an entity destroys
+//! its descendants ([`World::destroy_keep_children`] keeps them). The built-in [`Transform2D`] is relative to the
+//! parent; [`propagate_transforms`] computes each [`GlobalTransform2D`].
+//!
+//! A [`Schedule`] runs named systems in order once per fixed step, applying each system's commands after it.
+//! Events ([`World::send_event`], [`World::read_events`] with an [`EventCursor`]) are kept for the step they were
+//! sent in and the next; the world sends [`Spawned`], [`Destroyed`], [`ComponentAdded`] and [`ComponentRemoved`].
+//!
+//! A world saves as indented text ([`World::to_text`], [`World::load_text`]).
+//!
 //! ```
 //! use brightkiln::bk_component;
 //! use brightkiln::collide::Vec2;
@@ -55,16 +66,27 @@
 
 mod commands;
 mod entity;
+mod events;
+mod hierarchy;
 mod layout;
 mod query;
+mod schedule;
 mod storage;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_p2;
+mod text;
+mod transform;
 
 pub use commands::Commands;
 pub use entity::Entity;
+pub use events::{ComponentAdded, ComponentRemoved, Destroyed, EventCursor, EventKind, Spawned};
 pub use layout::{Component, ComponentId, ComponentInfo, EcsError, FieldDef, FieldKind, FieldType, Value};
 pub use query::{Mut, Query, QueryIter, QueryMut, QueryRef, QueryTerm, ReadOnly};
+pub use schedule::{Schedule, System, SystemCtx};
+pub use text::WorldTextError;
+pub use transform::{propagate_transforms, GlobalTransform2D, Name, Transform2D};
 
 use entity::Entities;
 use std::any::TypeId;
@@ -81,6 +103,7 @@ pub struct World {
     by_name: BTreeMap<String, ComponentId>,
     by_type: BTreeMap<TypeId, ComponentId>,
     tick: u64,
+    events: events::Events,
 }
 
 impl Default for World {
@@ -100,16 +123,22 @@ impl fmt::Debug for World {
 }
 
 impl World {
-    /// An empty world at tick 1.
+    /// An empty world at tick 1, with the built-in components registered first: [`Name`] (id 1),
+    /// [`Transform2D`] (2) and [`GlobalTransform2D`] (3).
     pub fn new() -> World {
-        World {
+        let mut w = World {
             entities: Arc::default(),
             infos: Vec::new(),
             columns: Vec::new(),
             by_name: BTreeMap::new(),
             by_type: BTreeMap::new(),
             tick: 1,
-        }
+            events: events::Events::new(),
+        };
+        w.register::<Name>().expect("built-in component");
+        w.register::<Transform2D>().expect("built-in component");
+        w.register::<GlobalTransform2D>().expect("built-in component");
+        w
     }
 
     fn ents(&self) -> MutexGuard<'_, Entities> {
@@ -118,9 +147,16 @@ impl World {
 
     // ---- entities ----
 
-    /// Make an entity without components. Freed slots are reused first-in first-out with a new generation.
+    /// Make an entity without components, last among the roots. Freed slots are reused first-in first-out with a
+    /// new generation. Sends [`Spawned`].
     pub fn spawn(&mut self) -> Entity {
-        self.ents().spawn()
+        let e = self.ents().spawn();
+        self.events.spawned(e);
+        e
+    }
+
+    pub(crate) fn send_spawned(&mut self, e: Entity) {
+        self.events.spawned(e);
     }
 
     /// True when `e` is alive (its slot has not been freed since it was made).
@@ -128,13 +164,21 @@ impl World {
         self.ents().is_alive(e)
     }
 
-    /// Destroy `e` and its components; false when it was not alive.
+    /// Destroy `e` with its descendants and their components (children before parents, siblings in order); false
+    /// when it was not alive. Each entity sends a [`ComponentRemoved`] per component, then [`Destroyed`].
     pub fn destroy(&mut self, e: Entity) -> bool {
-        if !self.ents().destroy(e) {
+        let order = self.ents().subtree_children_first(e);
+        if order.is_empty() {
             return false;
         }
-        for c in &mut self.columns {
-            c.remove_entity(e);
+        for x in order {
+            for (i, c) in self.columns.iter_mut().enumerate() {
+                if c.remove_entity(x) {
+                    self.events.removed(x, i as u32 + 1);
+                }
+            }
+            self.events.destroyed(x);
+            self.ents().destroy(x);
         }
         true
     }
@@ -283,24 +327,33 @@ impl World {
     }
 
     /// Give `e` a component, replacing any it had of that type (the added tick stays, the changed tick moves).
-    /// False when `e` is dead. Registers `T` first, panicking if its name is invalid or taken.
+    /// False when `e` is dead. Registers `T` first, panicking if its name is invalid or taken. Sends
+    /// [`ComponentAdded`] when `e` did not have one.
     pub fn insert<T: Component>(&mut self, e: Entity, component: T) -> bool {
-        if let Err(err) = self.register::<T>() {
-            panic!("cannot register component {}: {err}", T::name());
-        }
+        let id = match self.register::<T>() {
+            Ok(id) => id,
+            Err(err) => panic!("cannot register component {}: {err}", T::name()),
+        };
         if !self.alive(e) {
             return false;
         }
         let tick = self.tick;
         if let Some(s) = self.typed_mut::<T>() {
-            s.insert(e, component, tick);
+            if s.insert(e, component, tick).is_none() {
+                self.events.added(e, id.0);
+            }
         }
         true
     }
 
-    /// Take a component away from `e`.
+    /// Take a component away from `e` (sends [`ComponentRemoved`]).
     pub fn remove<T: Component>(&mut self, e: Entity) -> Option<T> {
-        self.typed_mut::<T>()?.remove(e)
+        let id = self.component_id::<T>()?;
+        let old = self.typed_mut::<T>()?.remove(e);
+        if old.is_some() {
+            self.events.removed(e, id.0);
+        }
+        old
     }
 
     /// `e`'s component of type `T`.
@@ -340,7 +393,11 @@ impl World {
         if !self.alive(e) {
             return Err(EcsError::DeadEntity);
         }
-        Ok(self.columns[i].add_default(e, self.tick))
+        let added = self.columns[i].add_default(e, self.tick);
+        if added {
+            self.events.added(e, id.0);
+        }
+        Ok(added)
     }
 
     /// Take component `id` from `e`. Ok(false) when it did not have it.
@@ -349,7 +406,11 @@ impl World {
         if !self.alive(e) {
             return Err(EcsError::DeadEntity);
         }
-        Ok(self.columns[i].remove_entity(e))
+        let removed = self.columns[i].remove_entity(e);
+        if removed {
+            self.events.removed(e, id.0);
+        }
+        Ok(removed)
     }
 
     /// True when `e` has component `id`.
@@ -450,7 +511,7 @@ impl World {
 
     /// An empty command buffer for this world.
     pub fn commands(&self) -> Commands {
-        Commands { entities: Arc::clone(&self.entities), ops: Vec::new() }
+        Commands { entities: Arc::clone(&self.entities), ops: Vec::new(), spawns: 0 }
     }
 
     /// Apply and clear `commands`, in the order recorded. Fails, applying nothing, when they belong to another world.
@@ -458,6 +519,7 @@ impl World {
         if !Arc::ptr_eq(&self.entities, &commands.entities) {
             return Err(EcsError::OtherWorld);
         }
+        commands.spawns = 0;
         for op in std::mem::take(&mut commands.ops) {
             op(self);
         }
