@@ -21,6 +21,7 @@ python3 python/collide_demo.py             # collision: a platformer and a top-d
 python3 python/tilemap_demo.py             # a scrolling tile-map platformer through a following, zooming camera
 python3 python/particles_demo.py           # particles: a fountain, a carried torch, explosions and snow, with replays
 python3 python/ui_demo.py                  # the UI toolkit: a settings panel beside a game in a viewport, with a HUD
+python3 python/editor_demo.py              # tool panels: a docked level editor with a tree, a table, notes and a viewport
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
@@ -252,7 +253,8 @@ screen = bk.Surface((320, 200))
 menu_ui.draw(screen)
 ```
 
-The same from Rust (`brightkiln::ui`) and C (`bk_ui_*`). Try `python3 python/ui_demo.py`. See the
+The same from Rust (`brightkiln::ui`) and C (`bk_ui_*`). Try `python3 python/ui_demo.py` and
+`python3 python/editor_demo.py`. See the
 [tutorial](docs/tutorial.md#16-user-interface), the [Python reference](docs/reference.md#ui) and the
 [C API](docs/c-api.md#ui).
 

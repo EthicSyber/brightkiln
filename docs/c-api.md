@@ -1351,7 +1351,7 @@ int main(void) {
 ### Immediate style
 
 For panels rebuilt from your own state each frame (debug overlays, quick tools), describe the panel as calls
-between `bk_ui_imm_begin(ui, panel)` (a row, column, grid or anchor box) and `bk_ui_imm_end(ui)`, once per frame
+between `bk_ui_imm_begin(ui, panel)` (a row, column, grid or anchor box, or a dock panel) and `bk_ui_imm_end(ui)`, once per frame
 after input and before drawing. They make ordinary widgets the first time and reuse them afterwards: a call takes
 last frame's widget with the same kind and place among the same-kind calls in its scope, or the same id given just
 before it with `bk_ui_imm_id(ui, s, len)` (use one for list items that come and go). Widgets not called in a frame are
@@ -1433,6 +1433,74 @@ int main(void) {
   printf("plays: %d\n", st.plays);
   bk_ui_free(ui);
   return ok ? 0 : 2;
+}
+```
+
+#### Immediate panels: splits, scroll boxes and tabs
+
+Panel scopes work like rows, closed by `bk_ui_imm_end_scope`, and keep what the user changes in their widgets:
+
+- `bk_ui_imm_begin_split(ui, BK_UI_HORIZONTAL or BK_UI_VERTICAL, &id)`: each call inside is a pane, in call order.
+  `bk_ui_imm_pane_weight(ui, weight)` gives the current pane (the last call's widget when it is a pane, else the
+  innermost open scope that is one) its weight only in the frame that made it, so the user's bar drags persist.
+- `bk_ui_imm_begin_scroll(ui, &id)`: a scroll box; its offset persists.
+- `bk_ui_imm_begin_tabs(ui, &id)` and, inside, `bk_ui_imm_begin_tab(ui, title, len)` for each page (a column; the
+  page is `bk_ui_imm_last`). The tab call returns 1 when its page is the one shown (as of the call), else 0: call the
+  page's content either way, since a page whose calls are skipped loses its widgets, and use the result to skip
+  expensive updates. Closing a tabs scope keeps the pages in the order they have, so tab drags persist: a new page
+  goes at the end, a page not called is removed, and the selected page stays selected.
+
+For docked tools, keep the dock retained and run one immediate frame per dock panel (from `bk_ui_add_dock_panel`),
+one after another; `bk_ui_imm_begin` on the dock itself or its stacks is `BK_ERR_INVALID`. A tab page outside a tabs
+scope, or a pane weight with no pane, is `BK_ERR_INVALID` too.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* One frame: an outliner beside tabs; returns which tab shows (0 or 1). */
+static int frame(BkUi *ui, uint32_t panel, uint32_t *tabs) {
+  int shown = -1;
+  bk_ui_imm_begin(ui, panel);
+  uint32_t split;
+  bk_ui_imm_begin_split(ui, BK_UI_HORIZONTAL, &split);
+  if (bk_ui_imm_created(ui)) bk_ui_set_size(ui, split, (BkUiSize){BK_UI_SIZE_FILL, 1}, (BkUiSize){BK_UI_SIZE_FILL, 1});
+  bk_ui_imm_begin_scroll(ui, NULL);
+  bk_ui_imm_pane_weight(ui, 1.0f);
+  for (int i = 0; i < 20; i++) bk_ui_imm_label(ui, S("object"), NULL);
+  bk_ui_imm_end_scope(ui);
+  bk_ui_imm_begin_tabs(ui, tabs);
+  bk_ui_imm_pane_weight(ui, 3.0f);
+  const char *titles[2] = {"Scene", "Assets"};
+  for (int i = 0; i < 2; i++) {
+    if (bk_ui_imm_begin_tab(ui, S(titles[i])) == 1) shown = i;
+    bk_ui_imm_label(ui, S(titles[i]), NULL); /* always called */
+    bk_ui_imm_end_scope(ui);
+  }
+  bk_ui_imm_end(ui);
+  return shown;
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t panel, tabs;
+  if (bk_ui_new(480, 240, &ui) != BK_OK || bk_ui_add_column(ui, BK_UI_ROOT, &panel) != BK_OK) return 1;
+  bk_ui_set_size(ui, panel, (BkUiSize){BK_UI_SIZE_FILL, 1}, (BkUiSize){BK_UI_SIZE_FILL, 1});
+  int first = frame(ui, panel, &tabs);
+  uint32_t pages[2];
+  size_t n = 0;
+  bk_ui_children(ui, tabs, pages, 2, &n);
+  bk_ui_select_tab(ui, pages[1]); /* as a click on its header would */
+  int second = frame(ui, panel, &tabs);
+  float w = 0;
+  bk_ui_pane_weight(ui, tabs, &w);
+  printf("shown: %d then %d, weight %.0f\n", first, second, w);
+  bk_ui_free(ui);
+  return first == 0 && second == 1 && w == 3.0f ? 0 : 2;
 }
 ```
 

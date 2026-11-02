@@ -7663,6 +7663,41 @@ int32_t bk_ui_ime_cancel(BkUi *ui);
 int32_t bk_ui_ime_rect(const BkUi *ui,
                        BkUiRect *rect);
 
+/**
+ * Opens an immediate split scope (`BK_UI_HORIZONTAL` or `BK_UI_VERTICAL`; a changed orientation applies at once):
+ * each call inside is a pane. Its widget id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_begin_split(BkUi *ui,
+                              uint32_t orientation_,
+                              uint32_t *id);
+
+/**
+ * Opens an immediate tabs scope for `bk_ui_imm_begin_tab` pages; closing it keeps the user's page order. Its widget
+ * id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_begin_tabs(BkUi *ui,
+                             uint32_t *id);
+
+/**
+ * Opens an immediate tab page scope titled `len` bytes of UTF-8 at `title`, in a tabs scope: 1 if it is the page
+ * the tabs show (as of this call), else 0. Call its content either way. The page is `bk_ui_imm_last`.
+ */
+int32_t bk_ui_imm_begin_tab(BkUi *ui,
+                            const char *title,
+                            size_t len);
+
+/**
+ * Opens an immediate scroll box scope; its widget id to `*id` (may be null).
+ */
+int32_t bk_ui_imm_begin_scroll(BkUi *ui, uint32_t *id);
+
+/**
+ * Gives the current split pane (the last call's widget if it is one, else the innermost open scope that is one)
+ * its weight, if this frame made it.
+ */
+int32_t bk_ui_imm_pane_weight(BkUi *ui,
+                              float weight);
+
 #if defined(BK_GPU)
 /**
  * Create a headless GPU context (software fallback if no GPU). Null on failure.

@@ -56,6 +56,15 @@
   methods, `RowSource` and `ViewRow` (exceptions in callbacks raised after the call), `DockTarget`,
   `DockLayoutError`, a clipboard as two callables, and the new kinds, event kinds and data, and theme settings. Docs:
   C API sections and examples, reference entries, a tutorial part with the dock layout format.
+- **UI advanced**, piece 4b: immediate-style panels and the editor demo. Rust: `Ui::imm_begin_split` (with
+  `imm_pane_weight`, applied only when the pane is made), `imm_begin_scroll`, `imm_begin_tabs` and `imm_begin_tab` (true
+  when its page shows); a tabs scope keeps the user's page order (new pages go at the end), and weights, offsets and the
+  shown page stay in the widgets. `imm_begin` takes a dock panel (one frame per panel) and refuses the dock and its
+  stacks. C: `bk_ui_imm_begin_split`, `_begin_scroll`, `_begin_tabs`, `_begin_tab`, `_pane_weight`. Python: `Imm.split`,
+  `scroll`, `tabs`, `tab` (``with im.tab("Scene") as shown:``) and `pane_weight`. Docs: guide, C API "Immediate panels"
+  with an example, reference entries, a tutorial part on tool panels as code. Demo: `python/editor_demo.py`, a docked
+  level editor with an outliner tree, a sortable objects table, a notes text area, an immediate-style properties panel
+  and the level in a viewport, with layouts switched as layout text.
 
 ## 0.28.0
 

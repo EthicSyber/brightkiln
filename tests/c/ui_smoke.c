@@ -251,6 +251,30 @@ static int advanced(void) {
   double t;
   CHECK(bk_ui_time(ui, &t) == BK_OK && t == 0.5, 339);
   CHECK(bk_ui_replace_range(ui, area, 9, 2, S("x")) == BK_ERR_INVALID, 340);
+
+  /* Immediate-style panels: a split of a scroll box and tabs; the user's tab choice persists. */
+  uint32_t ipanel = 0, isplit = 0, ibox = 0, itabs = 0, ipage = 0, isplit2 = 0, itabs2 = 0;
+  CHECK(bk_ui_add_column(ui, BK_UI_ROOT, &ipanel) == BK_OK, 350);
+  int shown[2][2] = {{0, 0}, {0, 0}};
+  for (int f = 0; f < 2; f++) {
+    CHECK(bk_ui_imm_begin(ui, ipanel) == BK_OK, 351);
+    CHECK(bk_ui_imm_begin_split(ui, BK_UI_HORIZONTAL, f ? &isplit2 : &isplit) == BK_OK, 352);
+    CHECK(bk_ui_imm_begin_scroll(ui, &ibox) == BK_OK && bk_ui_imm_pane_weight(ui, 2.0f) == BK_OK, 353);
+    CHECK(bk_ui_imm_label(ui, S("line"), NULL) == BK_OK && bk_ui_imm_end_scope(ui) == BK_OK, 354);
+    CHECK(bk_ui_imm_begin_tabs(ui, f ? &itabs2 : &itabs) == BK_OK, 355);
+    shown[f][0] = bk_ui_imm_begin_tab(ui, S("Scene"));
+    CHECK(bk_ui_imm_end_scope(ui) == BK_OK, 356);
+    shown[f][1] = bk_ui_imm_begin_tab(ui, S("Assets"));
+    CHECK(bk_ui_imm_last(ui, &ipage) == BK_OK && ipage != 0, 357);
+    CHECK(bk_ui_imm_end(ui) == BK_OK, 358);
+    if (f == 0) CHECK(bk_ui_select_tab(ui, ipage) == BK_OK, 359);
+  }
+  CHECK(shown[0][0] == 1 && shown[0][1] == 0 && shown[1][0] == 0 && shown[1][1] == 1, 360);
+  CHECK(isplit == isplit2 && itabs == itabs2, 361);
+  float iw = 0.0f;
+  CHECK(bk_ui_pane_weight(ui, ibox, &iw) == BK_OK && iw == 2.0f, 362);
+  CHECK(bk_ui_imm_begin(ui, ipanel) == BK_OK && bk_ui_imm_begin_tab(ui, S("x")) == BK_ERR_INVALID, 363);
+  CHECK(bk_ui_imm_pane_weight(ui, 1.0f) == BK_ERR_INVALID && bk_ui_imm_end(ui) == BK_OK, 364);
   CHECK(bk_ui_free(ui) == BK_OK, 349);
   return 0;
 }

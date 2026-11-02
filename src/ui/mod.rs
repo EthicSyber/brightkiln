@@ -122,7 +122,10 @@
 //! the same kind and place in its scope (or the same [`Ui::imm_id`]), so ids, focus and hover carry over, and widgets
 //! not called are removed. What the user did comes back from the next frame's call (a click, or a new value written
 //! into your variable). Everything else in this module still applies to those widgets ([`Ui::imm_last`] names
-//! the last one), and retained and immediate panels mix freely in one `Ui`.
+//! the last one), and retained and immediate panels mix freely in one `Ui`. Panels work the same way:
+//! [`Ui::imm_begin_split`] (with [`Ui::imm_pane_weight`] for first weights), [`Ui::imm_begin_scroll`] and
+//! [`Ui::imm_begin_tabs`] with [`Ui::imm_begin_tab`] pages, whose state (bar positions, scroll offsets, the shown
+//! page and the user's tab order) stays in the widgets; for docked tools, run one immediate frame per dock panel.
 //!
 //! **Themes as text**: [`Theme::to_text`] / [`Theme::from_text`] (and [`Theme::save`] / [`Theme::load`] for files)
 //! keep a look in a small text format of brightkiln's own, one `name = value` per line:

@@ -1078,3 +1078,100 @@ def test_text_area_edits_keep_counts(ops):
     while u.undo(area):
         pass
     assert u.text(area) == "start"
+
+
+def test_immediate_panels():
+    u = ui.Ui(480, 240)
+    panel = u.add_column(u.root)
+    u.set_size(panel, ui.Size.fill(), ui.Size.fill())
+    names = ["a", "b", "c"]
+
+    def frame(orientation="horizontal"):
+        out = {"shown": []}
+        with u.imm(panel) as im:
+            with im.split(orientation) as split:
+                out["split"] = split
+                if im.created:
+                    u.set_size(split, ui.Size.fill(), ui.Size.fill())
+                with im.scroll() as box:
+                    im.pane_weight(1)
+                    out["box"] = box
+                    for i in range(30):
+                        im.label("line %d" % i)
+                with im.tabs() as tabs:
+                    im.pane_weight(3)
+                    out["tabs"] = tabs
+                    for n in names:
+                        with im.tab("Page " + n, id=n) as shown:
+                            out["shown"].append(shown)
+                            im.label(n)
+        return out
+
+    a = frame()
+    assert a["shown"] == [True, False, False]
+    assert u.pane_weight(a["box"]) == 1 and u.pane_weight(a["tabs"]) == 3
+    pages = u.children(a["tabs"])
+    assert [u.tab_title(p) for p in pages] == ["Page a", "Page b", "Page c"]
+    # Drag the first tab past the last; the order persists, as do the user's weights and scrolling.
+    u.layout()
+    h0, h2 = u.tab_rect(pages[0]), u.tab_rect(pages[2])
+    y = h0[1] + 4
+    u.pointer_button(1, True, (h0[0] + 4, y))
+    u.pointer_moved((h2[0], y))
+    u.pointer_moved((h2[0] + h2[2] - 2, y))
+    u.pointer_button(1, False, (h2[0] + h2[2] - 2, y))
+    moved = [pages[1], pages[2], pages[0]]
+    assert u.children(a["tabs"]) == moved
+    u.set_pane_weight(a["tabs"], 1)
+    r = u.rect(a["box"])
+    u.pointer_moved((r[0] + 10, r[1] + 10))
+    assert u.pointer_wheel(0, -2, (r[0] + 10, r[1] + 10))
+    off = u.scroll_offset(a["box"])
+    assert off[1] > 0
+    u.select_tab(pages[1])
+    b = frame()
+    assert (b["split"], b["box"], b["tabs"]) == (a["split"], a["box"], a["tabs"])
+    assert u.children(a["tabs"]) == moved and b["shown"] == [False, True, False]
+    assert u.pane_weight(a["tabs"]) == 1
+    u.layout()
+    assert u.scroll_offset(a["box"]) == off
+    frame("vertical")
+    assert u.split_orientation(a["split"]) == "vertical"
+    # A new page goes at the end; one not called goes.
+    names[:] = ["d", "a"]
+    frame()
+    kids = u.children(a["tabs"])
+    assert kids[0] == pages[0] and len(kids) == 2 and not u.contains(pages[1])
+    with u.imm(panel) as im:
+        with pytest.raises(ValueError):
+            im.tab("x")
+        with pytest.raises(ValueError):
+            im.split("diagonal")
+        with pytest.raises(ValueError):
+            im.pane_weight(1)
+        with im.split("horizontal"):
+            im.label("pane")
+            with pytest.raises(ValueError):
+                im.pane_weight(0)
+            im.pane_weight(2)
+            assert u.pane_weight(im.last) == 2
+
+
+def test_immediate_dock_panels():
+    u = ui.Ui(480, 320)
+    dock = u.add_dock(u.root)
+    u.set_size(dock, ui.Size.fill(), ui.Size.fill())
+    a, b = u.add_dock_panel(dock, "a", "A"), u.add_dock_panel(dock, "b", "B")
+    with pytest.raises(ValueError):
+        u.imm(dock).begin()
+
+    def frame():
+        with u.imm(a) as im:
+            im.label("in a")
+        with u.imm(b) as im:
+            im.button("in b")
+        return u.children(a), u.children(b)
+
+    first = frame()
+    u.dock_move(b, ui.DockTarget.float((40, 40, 200, 120)))
+    assert frame() == first

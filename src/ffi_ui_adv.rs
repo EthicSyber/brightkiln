@@ -1296,3 +1296,52 @@ pub unsafe extern "C" fn bk_ui_ime_cancel(ui: *mut BkUi) -> i32 {
 pub unsafe extern "C" fn bk_ui_ime_rect(ui: *const BkUi, rect: *mut BkUiRect) -> i32 {
     with(ui, |u| found(rect, "the rect", u.ime_rect().map(c_rect), BkUiRect::default()))
 }
+
+// ------------------------------------------------------------------ immediate style: panels
+
+/// Opens an immediate split scope (`BK_UI_HORIZONTAL` or `BK_UI_VERTICAL`; a changed orientation applies at once):
+/// each call inside is a pane. Its widget id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin_split(ui: *mut BkUi, orientation_: u32, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        let o = orientation(orientation_)?;
+        put(id, u.imm_begin_split(o).map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// Opens an immediate tabs scope for `bk_ui_imm_begin_tab` pages; closing it keeps the user's page order. Its widget
+/// id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin_tabs(ui: *mut BkUi, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        put(id, u.imm_begin_tabs().map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// Opens an immediate tab page scope titled `len` bytes of UTF-8 at `title`, in a tabs scope: 1 if it is the page
+/// the tabs show (as of this call), else 0. Call its content either way. The page is `bk_ui_imm_last`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin_tab(ui: *mut BkUi, title: *const c_char, len: usize) -> i32 {
+    with(ui, |u| {
+        let t = text(title, len, "title")?;
+        Ok(yes(u.imm_begin_tab(t).map_err(err)?))
+    })
+}
+
+/// Opens an immediate scroll box scope; its widget id to `*id` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_begin_scroll(ui: *mut BkUi, id: *mut u32) -> i32 {
+    with(ui, |u| {
+        put(id, u.imm_begin_scroll().map_err(err)?.0);
+        Ok(BK_OK)
+    })
+}
+
+/// Gives the current split pane (the last call's widget if it is one, else the innermost open scope that is one)
+/// its weight, if this frame made it.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_imm_pane_weight(ui: *mut BkUi, weight: f32) -> i32 {
+    with(ui, |u| ok(u.imm_pane_weight(weight)))
+}

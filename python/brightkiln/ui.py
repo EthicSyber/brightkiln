@@ -259,6 +259,11 @@ _sig = {
     "bk_ui_imm_begin_column": [_P, POINTER(_W)],
     "bk_ui_imm_begin_grid": [_P, POINTER(_CSize), c_size_t, POINTER(_W)],
     "bk_ui_imm_end_scope": [_P],
+    "bk_ui_imm_begin_split": [_P, c_uint32, POINTER(_W)],
+    "bk_ui_imm_begin_tabs": [_P, POINTER(_W)],
+    "bk_ui_imm_begin_tab": [_P, c_char_p, c_size_t],
+    "bk_ui_imm_begin_scroll": [_P, POINTER(_W)],
+    "bk_ui_imm_pane_weight": [_P, c_float],
     "bk_ui_draw": [_P, _P],
     "bk_ui_draw_list": [_P, POINTER(_CDrawCmd)] + _LIST,
     "bk_ui_last_draw_list": [_P, POINTER(_CDrawCmd)] + _LIST,
@@ -2156,13 +2161,15 @@ class Ui:
 
 
 class _ImmScope:
-    """A row, column or grid opened by an `Imm`; leaving the ``with`` block closes it."""
+    """A scope opened by an `Imm` (row, column, grid, split, scroll box, tabs or tab page); leaving the ``with``
+    block closes it."""
 
-    def __init__(self, imm, widget):
+    def __init__(self, imm, widget, value=None):
         self._imm, self.widget = imm, widget
+        self._value = widget if value is None else value
 
     def __enter__(self):
-        return self.widget
+        return self._value
 
     def __exit__(self, *exc):
         if self._imm._ui.imm_active:
@@ -2265,6 +2272,37 @@ class Imm:
         """Open a grid scope with these column `Size` tracks: ``with im.grid([ui.FIT, Size.fill()]) as g:``."""
         c = Ui._columns(columns)
         return _ImmScope(self, self._out_id(_L.bk_ui_imm_begin_grid, c, len(c), id=id))
+
+    def split(self, orientation, id=None):
+        """Open a split scope (``"horizontal"``: panes side by side, ``"vertical"``: one under another; a changed
+        orientation applies at once): ``with im.split("horizontal") as split:``. Each call inside is a pane; the
+        weights live in the split, so the user's bar drags persist (give first weights with `Imm.pane_weight`)."""
+        o = _choice(orientation, ORIENTATIONS, "orientation")
+        return _ImmScope(self, self._out_id(_L.bk_ui_imm_begin_split, o, id=id))
+
+    def scroll(self, id=None):
+        """Open a scroll box scope: ``with im.scroll() as box:``; the user's scrolling persists."""
+        return _ImmScope(self, self._out_id(_L.bk_ui_imm_begin_scroll, id=id))
+
+    def tabs(self, id=None):
+        """Open a tabs scope for `Imm.tab` pages: ``with im.tabs() as tabs:``. Closing it keeps the pages in their
+        order, so the user's tab drags persist: a new page goes at the end, a page not called this frame is removed
+        and the selected page stays selected."""
+        return _ImmScope(self, self._out_id(_L.bk_ui_imm_begin_tabs, id=id))
+
+    def tab(self, title, id=None):
+        """Open a tab page (a column titled `title`) in a tabs scope: ``with im.tab("Scene") as shown:``, where
+        `shown` says whether the tabs show this page (as of this call). Call the page's content either way (a page
+        whose calls are skipped loses its widgets); use `shown` to skip expensive updates. `Imm.last` is the page."""
+        t = _text(title, "title")
+        self._key(id)
+        shown = _check(_L.bk_ui_imm_begin_tab(self._ui._handle, t, len(t))) == 1
+        return _ImmScope(self, self.last, shown)
+
+    def pane_weight(self, weight):
+        """Give the current split pane (the last call's widget if it is one, else the innermost open scope that is
+        one) its share of the split, if this frame made it: later frames keep the user's bar drags."""
+        _check(_L.bk_ui_imm_pane_weight(self._ui._handle, _num(weight, "weight")))
 
     def end_scope(self):
         """Close the scope opened last (``with`` does this)."""

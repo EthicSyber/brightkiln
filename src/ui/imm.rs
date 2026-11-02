@@ -3,9 +3,10 @@
 //! Each scope (the panel, or a row, column or grid opened by the helper) remembers last frame's calls as entries keyed
 //! by kind plus either the call's position among same-kind calls without an id in that scope, or its explicit id.
 //! A call this frame takes the entry with the same key (reusing its widget), or makes a new widget; closing a scope
-//! removes the widgets whose entries were not taken and puts the container's children in call order.
+//! removes the widgets whose entries were not taken and puts the container's children in call order (except in tabs,
+//! whose page order is the user's: tab drags persist).
 
-use super::{Content, ImageId, Size, Ui, UiError, WidgetId, WidgetKind};
+use super::{Content, ImageId, Orientation, Size, Ui, UiError, WidgetId, WidgetKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -19,9 +20,13 @@ enum Kind {
     Row,
     Column,
     Grid,
+    Split,
+    Tabs,
+    Scroll,
+    Page,
 }
 
-const KINDS: usize = 9;
+const KINDS: usize = 13;
 
 impl Kind {
     fn widget_kind(self) -> WidgetKind {
@@ -35,6 +40,10 @@ impl Kind {
             Kind::Row => WidgetKind::Row,
             Kind::Column => WidgetKind::Column,
             Kind::Grid => WidgetKind::Grid,
+            Kind::Split => WidgetKind::Split,
+            Kind::Tabs => WidgetKind::Tabs,
+            Kind::Scroll => WidgetKind::Scroll,
+            Kind::Page => WidgetKind::Column,
         }
     }
 }
@@ -72,10 +81,36 @@ struct Scope {
     new: Vec<Entry>,
     auto: [u32; KINDS],
     entry: Option<Entry>, // the container's own entry; None for the panel
+    created: bool,        // whether the scope's call made its container this frame
+}
+
+/// What a scope call opens.
+enum Open<'a> {
+    Row,
+    Column,
+    Grid(&'a [Size]),
+    Split(Orientation),
+    Tabs,
+    Scroll,
+    Page(&'a str),
+}
+
+impl Open<'_> {
+    fn kind(&self) -> Kind {
+        match self {
+            Open::Row => Kind::Row,
+            Open::Column => Kind::Column,
+            Open::Grid(_) => Kind::Grid,
+            Open::Split(_) => Kind::Split,
+            Open::Tabs => Kind::Tabs,
+            Open::Scroll => Kind::Scroll,
+            Open::Page(_) => Kind::Page,
+        }
+    }
 }
 
 impl Scope {
-    fn new(container: WidgetId, old: Vec<Entry>, entry: Option<Entry>) -> Self {
+    fn new(container: WidgetId, old: Vec<Entry>, entry: Option<Entry>, created: bool) -> Self {
         let index = old.iter().enumerate().map(|(i, e)| ((e.kind, e.key.clone()), i)).collect();
         Self {
             container,
@@ -85,6 +120,7 @@ impl Scope {
             new: Vec::new(),
             auto: [0; KINDS],
             entry,
+            created,
         }
     }
 }
@@ -103,9 +139,12 @@ const NOT_OPEN: UiError = UiError::Immediate("no immediate frame is open (call i
 
 impl Ui {
     /// Start an immediate-style frame that builds into the container `panel` (a row, column, grid or anchor box,
-    /// usually one made for it). Then call [`Ui::imm_label`], [`Ui::imm_button`], [`Ui::imm_checkbox`],
+    /// usually one made for it, or a dock panel from [`Ui::add_dock_panel`]: one frame per panel, one after another,
+    /// keeps the dock retained and each panel's content immediate). Then call [`Ui::imm_label`], [`Ui::imm_button`], [`Ui::imm_checkbox`],
     /// [`Ui::imm_slider`], [`Ui::imm_text_input`], [`Ui::imm_image`] and the nested [`Ui::imm_begin_row`] /
-    /// [`Ui::imm_begin_column`] / [`Ui::imm_begin_grid`] scopes (each closed by [`Ui::imm_end_scope`]), and finish
+    /// [`Ui::imm_begin_column`] / [`Ui::imm_begin_grid`] scopes and the panel scopes [`Ui::imm_begin_split`],
+    /// [`Ui::imm_begin_tabs`] / [`Ui::imm_begin_tab`] and [`Ui::imm_begin_scroll`] (each closed by
+    /// [`Ui::imm_end_scope`]), and finish
     /// with [`Ui::imm_end`]. Do this once per frame for each panel, after feeding input and before drawing.
     ///
     /// The calls make retained widgets the first time and reuse them on later frames, so ids, focus, hover and a
@@ -157,6 +196,11 @@ impl Ui {
         if !self.node(panel)?.content.kind().is_container() {
             return Err(UiError::NotAContainer);
         }
+        if self.arranged_by_dock(panel) {
+            return Err(UiError::Dock(
+                "a dock arranges its splits, stacks and floating windows: build into a dock panel",
+            ));
+        }
         // Forget panels whose container was removed.
         let mut panels = std::mem::take(&mut self.imm.panels);
         panels.retain(|(p, _)| self.contains(*p));
@@ -165,7 +209,7 @@ impl Ui {
             None => Vec::new(),
         };
         self.imm.panels = panels;
-        self.imm.stack.push(Scope::new(panel, old, None));
+        self.imm.stack.push(Scope::new(panel, old, None, false));
         self.imm.next_key = None;
         self.imm.last = None;
         self.imm.created = false;
@@ -350,18 +394,128 @@ impl Ui {
 
     /// Open a row scope: the following calls go into it until [`Ui::imm_end_scope`]. Returns the row.
     pub fn imm_begin_row(&mut self) -> Result<WidgetId, UiError> {
-        self.imm_open(Kind::Row, None)
+        self.imm_open(Open::Row)
     }
 
     /// Open a column scope.
     pub fn imm_begin_column(&mut self) -> Result<WidgetId, UiError> {
-        self.imm_open(Kind::Column, None)
+        self.imm_open(Open::Column)
     }
 
     /// Open a grid scope with these column tracks (1 to 1024 of them; changed tracks apply at once).
     pub fn imm_begin_grid(&mut self, columns: &[Size]) -> Result<WidgetId, UiError> {
         Self::check_columns(columns)?;
-        self.imm_open(Kind::Grid, Some(columns))
+        self.imm_open(Open::Grid(columns))
+    }
+
+    /// Open a split scope ([`Ui::add_split`]): each call inside is a pane, in call order (a changed orientation
+    /// applies at once). The pane weights live in the split, so the user's bar drags persist; give a pane its first
+    /// weight with [`Ui::imm_pane_weight`].
+    ///
+    /// ```
+    /// use brightkiln::ui::{Orientation, Size, Ui};
+    ///
+    /// let mut ui = Ui::new(400, 200);
+    /// let panel = ui.add_column(ui.root()).unwrap();
+    /// ui.set_size(panel, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    /// let mut frame = |ui: &mut Ui| {
+    ///     ui.imm_begin(panel).unwrap();
+    ///     let split = ui.imm_begin_split(Orientation::Horizontal).unwrap();
+    ///     ui.set_size(split, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    ///     ui.imm_begin_column().unwrap();
+    ///     ui.imm_pane_weight(1.0).unwrap();
+    ///     ui.imm_label("Outliner").unwrap();
+    ///     ui.imm_end_scope().unwrap();
+    ///     ui.imm_begin_scroll().unwrap();
+    ///     ui.imm_pane_weight(3.0).unwrap(); // only when the pane is made: the user's drags win later
+    ///     ui.imm_label("Properties").unwrap();
+    ///     ui.imm_end_scope().unwrap();
+    ///     ui.imm_end_scope().unwrap();
+    ///     ui.imm_end().unwrap();
+    ///     split
+    /// };
+    /// let split = frame(&mut ui);
+    /// let panes = ui.children(split).unwrap().to_vec();
+    /// assert_eq!(ui.pane_weight(panes[1]), Some(3.0));
+    /// ui.set_pane_weight(panes[1], 1.0).unwrap(); // as a bar drag would
+    /// frame(&mut ui);
+    /// assert_eq!(ui.pane_weight(panes[1]), Some(1.0));
+    /// ```
+    pub fn imm_begin_split(&mut self, orientation: Orientation) -> Result<WidgetId, UiError> {
+        self.imm_open(Open::Split(orientation))
+    }
+
+    /// Open a tabs scope ([`Ui::add_tabs`]) for [`Ui::imm_begin_tab`] pages. Unlike other scopes, closing it keeps
+    /// the pages in the order they have, so the user's tab drags persist: pages are matched as other calls are, a
+    /// new page is added at the end, a page not called this frame is removed, and the selected page stays selected.
+    ///
+    /// ```
+    /// use brightkiln::ui::Ui;
+    ///
+    /// let mut ui = Ui::new(400, 200);
+    /// let panel = ui.add_column(ui.root()).unwrap();
+    /// let mut frame = |ui: &mut Ui| -> Vec<bool> {
+    ///     ui.imm_begin(panel).unwrap();
+    ///     ui.imm_begin_tabs().unwrap();
+    ///     let mut shown = Vec::new();
+    ///     for title in ["Scene", "Assets"] {
+    ///         shown.push(ui.imm_begin_tab(title).unwrap());
+    ///         ui.imm_label(title).unwrap(); // always called: a hidden page keeps its widgets
+    ///         ui.imm_end_scope().unwrap();
+    ///     }
+    ///     ui.imm_end_scope().unwrap();
+    ///     ui.imm_end().unwrap();
+    ///     shown
+    /// };
+    /// assert_eq!(frame(&mut ui), [true, false]);
+    /// let tabs = ui.children(panel).unwrap()[0];
+    /// let assets = ui.children(tabs).unwrap()[1];
+    /// ui.select_tab(assets).unwrap(); // as a click on its header would
+    /// assert_eq!(frame(&mut ui), [false, true]);
+    /// ```
+    pub fn imm_begin_tabs(&mut self) -> Result<WidgetId, UiError> {
+        self.imm_open(Open::Tabs)
+    }
+
+    /// Open a tab page scope (a column titled `title`) in a tabs scope (or a tabs panel); true when it is the page
+    /// the tabs show as of this call (a selected page not called this frame still counts until the scope closes, so
+    /// in that frame no page may be shown). Call the page's content either way (a page whose calls are skipped loses its widgets); the
+    /// result is for skipping expensive updates of hidden pages. [`Ui::imm_last`] is the page.
+    pub fn imm_begin_tab(&mut self, title: &str) -> Result<bool, UiError> {
+        let tabs = self.imm.stack.last().ok_or(NOT_OPEN)?.container;
+        if self.kind(tabs) != Some(WidgetKind::Tabs) {
+            return Err(UiError::Immediate("imm_begin_tab needs a tabs scope (imm_begin_tabs)"));
+        }
+        let page = self.imm_open(Open::Page(title))?;
+        Ok(self.selected_tab(tabs) == Some(page))
+    }
+
+    /// Open a scroll box scope ([`Ui::add_scroll`]); its offset lives in the widget, so the user's scrolling
+    /// persists.
+    pub fn imm_begin_scroll(&mut self) -> Result<WidgetId, UiError> {
+        self.imm_open(Open::Scroll)
+    }
+
+    /// Give the current split pane its weight ([`Ui::set_pane_weight`]) if this frame made it, so later frames
+    /// keep the user's bar drags. The current pane is the last call's widget when it is a split's child (call this
+    /// right after the pane's call or scope), else the innermost open scope that is one ([`UiError::Immediate`]
+    /// with neither).
+    pub fn imm_pane_weight(&mut self, weight: f32) -> Result<(), UiError> {
+        if self.imm.stack.is_empty() {
+            return Err(NOT_OPEN);
+        }
+        super::check(weight.is_finite() && weight > 0.0 && weight <= 1e6, "a pane weight is above 0, up to 1e6")?;
+        let in_split = |ui: &Ui, id: WidgetId| ui.parent(id).and_then(|p| ui.kind(p)) == Some(WidgetKind::Split);
+        let pane = match self.imm.last {
+            Some(last) if in_split(self, last) => Some((last, self.imm.created)),
+            _ => self.imm.stack.iter().rev().find(|s| in_split(self, s.container)).map(|s| (s.container, s.created)),
+        };
+        let (pane, created) =
+            pane.ok_or(UiError::Immediate("imm_pane_weight needs a pane: a call or open scope directly in a split"))?;
+        if created {
+            self.set_pane_weight(pane, weight)?;
+        }
+        Ok(())
     }
 
     /// Close the scope opened last (not the panel: that is [`Ui::imm_end`]).
@@ -408,25 +562,27 @@ impl Ui {
         }
     }
 
-    fn imm_open(&mut self, kind: Kind, columns: Option<&[Size]>) -> Result<WidgetId, UiError> {
+    fn imm_open(&mut self, open: Open) -> Result<WidgetId, UiError> {
+        let kind = open.kind();
         let (old, key, parent) = self.imm_take(kind)?;
         let (id, created, sub) = match old {
             Some(e) => {
-                if let Some(c) = columns {
-                    if let Ok(n) = self.node_mut(e.id) {
-                        if matches!(&n.content, Content::Grid(g) if g != c) {
-                            n.content = Content::Grid(c.to_vec());
-                            self.layout_dirty = true;
-                        }
-                    }
-                }
+                self.imm_update(e.id, &open);
                 (e.id, false, e.sub)
             }
             None => {
-                let id = match (kind, columns) {
-                    (Kind::Grid, Some(c)) => self.add_grid(parent, c)?,
-                    (Kind::Row, _) => self.add_row(parent)?,
-                    _ => self.add_column(parent)?,
+                let id = match open {
+                    Open::Row => self.add_row(parent)?,
+                    Open::Column => self.add_column(parent)?,
+                    Open::Grid(c) => self.add_grid(parent, c)?,
+                    Open::Split(o) => self.add_split(parent, o)?,
+                    Open::Tabs => self.add_tabs(parent)?,
+                    Open::Scroll => self.add_scroll(parent)?,
+                    Open::Page(title) => {
+                        let id = self.add_column(parent)?;
+                        self.set_tab_title(id, title)?;
+                        id
+                    }
                 };
                 (id, true, Vec::new())
             }
@@ -434,8 +590,42 @@ impl Ui {
         self.imm.last = Some(id);
         self.imm.created = created;
         let entry = Entry { kind, key, id, synced: Synced::None, sub: Vec::new() };
-        self.imm.stack.push(Scope::new(id, sub, Some(entry)));
+        self.imm.stack.push(Scope::new(id, sub, Some(entry), created));
         Ok(id)
+    }
+
+    /// Apply a reused scope call's arguments (grid tracks, split orientation, page title) to its widget.
+    fn imm_update(&mut self, id: WidgetId, open: &Open) {
+        match *open {
+            Open::Grid(c) => self.imm_set_tracks(id, c),
+            Open::Split(o) => self.imm_set_orientation(id, o),
+            Open::Page(title) => self.imm_set_title(id, title),
+            _ => {}
+        }
+    }
+
+    fn imm_set_tracks(&mut self, id: WidgetId, columns: &[Size]) {
+        if let Ok(n) = self.node_mut(id) {
+            if matches!(&n.content, Content::Grid(g) if g != columns) {
+                n.content = Content::Grid(columns.to_vec());
+                self.layout_dirty = true;
+            }
+        }
+    }
+
+    fn imm_set_orientation(&mut self, id: WidgetId, o: Orientation) {
+        if let Ok(Content::Split(s)) = self.node_mut(id).map(|n| &mut n.content) {
+            if s.dir != o {
+                s.dir = o;
+                self.layout_dirty = true;
+            }
+        }
+    }
+
+    fn imm_set_title(&mut self, id: WidgetId, title: &str) {
+        if self.tab_title(id) != Some(title) {
+            let _ = self.set_tab_title(id, title);
+        }
     }
 
     /// Close the innermost scope: remove what was not called, order the container's children by the calls and hand
@@ -447,7 +637,8 @@ impl Ui {
         }
         let ids: Vec<WidgetId> = scope.new.iter().map(|e| e.id).collect();
         let set: BTreeSet<WidgetId> = ids.iter().copied().collect();
-        if let Ok(n) = self.node_mut(scope.container) {
+        let ordered = self.kind(scope.container) != Some(WidgetKind::Tabs); // tabs keep the user's page order
+        if let Some(n) = self.node_mut(scope.container).ok().filter(|_| ordered) {
             let mut order = ids;
             order.extend(n.children.iter().copied().filter(|c| !set.contains(c)));
             if n.children != order {

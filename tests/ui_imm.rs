@@ -333,3 +333,274 @@ proptest! {
         }
     }
 }
+
+// ---- panels: splits, tabs, scroll boxes and dock panels
+
+use brightkiln::ui::{DockTarget, Orientation, UiEventKind};
+
+/// One frame of a tabs panel with these pages (by id), each holding a label; returns the tabs and which pages show.
+fn tabs_frame(ui: &mut Ui, panel: WidgetId, pages: &[&str]) -> (WidgetId, Vec<bool>) {
+    ui.imm_begin(panel).unwrap();
+    let tabs = ui.imm_begin_tabs().unwrap();
+    if ui.imm_created() {
+        ui.set_size(tabs, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    }
+    let mut shown = Vec::new();
+    for name in pages {
+        ui.imm_id(name).unwrap();
+        shown.push(ui.imm_begin_tab(&format!("Page {name}")).unwrap());
+        ui.imm_label(name).unwrap();
+        ui.imm_end_scope().unwrap();
+    }
+    ui.imm_end_scope().unwrap();
+    ui.imm_end().unwrap();
+    (tabs, shown)
+}
+
+fn panel_ui() -> (Ui, WidgetId) {
+    let mut ui = Ui::new(480, 240);
+    let panel = ui.add_column(ui.root()).unwrap();
+    ui.set_size(panel, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    (ui, panel)
+}
+
+fn page_names(ui: &Ui, tabs: WidgetId) -> Vec<String> {
+    let pages = ui.children(tabs).unwrap();
+    pages.iter().map(|&p| ui.text(ui.children(p).unwrap()[0]).unwrap().to_string()).collect()
+}
+
+#[test]
+fn a_tab_drag_survives_later_frames() {
+    let (mut ui, panel) = panel_ui();
+    let (tabs, shown) = tabs_frame(&mut ui, panel, &["a", "b", "c"]);
+    assert_eq!(shown, [true, false, false]);
+    let pages = ui.children(tabs).unwrap().to_vec();
+    assert_eq!(ui.tab_title(pages[2]), Some("Page c"));
+    // Drag the first tab past the last.
+    ui.layout();
+    let h0 = ui.tab_rect(pages[0]).unwrap();
+    let h2 = ui.tab_rect(pages[2]).unwrap();
+    ui.pointer_button(1, true, h0.x + 4, h0.y + 4);
+    ui.pointer_moved(h2.x, h0.y + 4);
+    ui.pointer_moved(h2.x + h2.w - 2, h0.y + 4);
+    ui.pointer_button(1, false, h2.x + h2.w - 2, h0.y + 4);
+    assert_eq!(ui.children(tabs).unwrap(), [pages[1], pages[2], pages[0]]);
+    assert_eq!(ui.poll().map(|e| e.kind), Some(UiEventKind::Reordered));
+    for _ in 0..3 {
+        let (t, shown) = tabs_frame(&mut ui, panel, &["a", "b", "c"]);
+        assert_eq!(t, tabs);
+        assert_eq!(ui.children(tabs).unwrap(), [pages[1], pages[2], pages[0]], "the user's order persists");
+        assert_eq!(shown, [true, false, false], "results follow the call order; the selection stays with a");
+        end_frame(&mut ui);
+    }
+    // A new page goes at the end, a page not called goes, and the selection stays with its widget.
+    ui.select_tab(pages[2]).unwrap();
+    let (_, shown) = tabs_frame(&mut ui, panel, &["c", "d", "a"]);
+    assert_eq!(shown, [true, false, false]);
+    let now = ui.children(tabs).unwrap().to_vec();
+    assert_eq!(&now[..2], [pages[2], pages[0]]);
+    assert!(!ui.contains(pages[1]));
+    assert_eq!(page_names(&ui, tabs), ["c", "a", "d"]);
+    assert_eq!(ui.selected_tab(tabs), Some(pages[2]));
+    // A changed title applies; removing the selected page shows the first one left.
+    ui.imm_begin(panel).unwrap();
+    ui.imm_begin_tabs().unwrap();
+    ui.imm_id("a").unwrap();
+    // The result is as of the call: c is still there (and shown) until the scope closes.
+    assert!(!ui.imm_begin_tab("Renamed").unwrap());
+    assert_eq!(ui.imm_last(), Some(pages[0]));
+    ui.imm_end().unwrap();
+    assert_eq!(ui.tab_title(pages[0]), Some("Renamed"));
+    assert_eq!(ui.children(tabs).unwrap(), [pages[0]]);
+    assert_eq!(tabs_frame(&mut ui, panel, &["a"]).1, [true]);
+}
+
+#[test]
+fn tab_pages_need_tabs() {
+    let (mut ui, panel) = panel_ui();
+    ui.imm_begin(panel).unwrap();
+    assert!(matches!(ui.imm_begin_tab("x"), Err(UiError::Immediate(_))));
+    ui.imm_begin_row().unwrap();
+    assert!(matches!(ui.imm_begin_tab("x"), Err(UiError::Immediate(_))));
+    ui.imm_end().unwrap();
+    assert!(matches!(ui.imm_begin_tab("x"), Err(UiError::Immediate(_))));
+    // A retained tabs widget can be the panel: its pages keep the user's order too.
+    let tabs = ui.add_tabs(panel).unwrap();
+    let frame = |ui: &mut Ui, names: &[&str]| {
+        ui.imm_begin(tabs).unwrap();
+        let shown: Vec<bool> = names
+            .iter()
+            .map(|n| {
+                let s = ui.imm_begin_tab(n).unwrap();
+                ui.imm_end_scope().unwrap();
+                s
+            })
+            .collect();
+        ui.imm_end().unwrap();
+        shown
+    };
+    assert_eq!(frame(&mut ui, &["x", "y"]), [true, false]);
+    let pages = ui.children(tabs).unwrap().to_vec();
+    ui.select_tab(pages[1]).unwrap();
+    assert_eq!(frame(&mut ui, &["x", "y"]), [false, true]);
+}
+
+#[test]
+fn splits_and_scroll_boxes_keep_their_state() {
+    let (mut ui, panel) = panel_ui();
+    let frame = |ui: &mut Ui, o: Orientation, lines: usize| {
+        ui.imm_begin(panel).unwrap();
+        let split = ui.imm_begin_split(o).unwrap();
+        if ui.imm_created() {
+            ui.set_size(split, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+        }
+        ui.imm_begin_column().unwrap();
+        ui.imm_pane_weight(1.0).unwrap();
+        ui.imm_label("left").unwrap();
+        ui.imm_end_scope().unwrap();
+        let scroll = ui.imm_begin_scroll().unwrap();
+        ui.imm_label("first").unwrap();
+        ui.imm_pane_weight(2.0).unwrap(); // from inside the pane: the innermost open scope that is one
+        for i in 0..lines {
+            ui.imm_label(&format!("line {i}")).unwrap();
+        }
+        ui.imm_end_scope().unwrap();
+        ui.imm_end().unwrap();
+        (split, scroll)
+    };
+    let (split, scroll) = frame(&mut ui, Orientation::Horizontal, 40);
+    let left = ui.children(split).unwrap()[0];
+    assert_eq!(ui.pane_weight(left), Some(1.0));
+    assert_eq!(ui.pane_weight(scroll), Some(2.0));
+    ui.layout();
+    assert!(ui.rect(scroll).unwrap().w > ui.rect(left).unwrap().w * 3 / 2);
+    // The user's changes (a bar drag gives new weights, a wheel scrolls) persist.
+    let h = ui.rect(split).unwrap().h;
+    ui.pointer_moved(400, h / 2);
+    assert!(ui.pointer_wheel(0.0, -2.0, 400, h / 2));
+    let off = ui.scroll_offset(scroll).unwrap();
+    assert!(off.1 > 0.0);
+    ui.set_pane_weight(scroll, 0.5).unwrap();
+    assert_eq!(frame(&mut ui, Orientation::Horizontal, 40), (split, scroll));
+    assert_eq!(ui.pane_weight(scroll), Some(0.5));
+    ui.layout();
+    assert_eq!(ui.scroll_offset(scroll), Some(off));
+    // A changed orientation applies at once.
+    frame(&mut ui, Orientation::Vertical, 40);
+    assert_eq!(ui.split_orientation(split), Some(Orientation::Vertical));
+    // Errors: no pane, a bad weight, no frame.
+    ui.imm_begin(panel).unwrap();
+    ui.imm_label("x").unwrap();
+    assert!(matches!(ui.imm_pane_weight(1.0), Err(UiError::Immediate(_))));
+    ui.imm_begin_split(Orientation::Horizontal).unwrap();
+    ui.imm_label("pane").unwrap();
+    assert!(matches!(ui.imm_pane_weight(0.0), Err(UiError::InvalidValue(_))));
+    assert!(matches!(ui.imm_pane_weight(f32::NAN), Err(UiError::InvalidValue(_))));
+    ui.imm_pane_weight(4.0).unwrap();
+    let pane = ui.imm_last().unwrap();
+    assert_eq!(ui.pane_weight(pane), Some(4.0));
+    ui.imm_end().unwrap();
+    assert!(matches!(ui.imm_pane_weight(1.0), Err(UiError::Immediate(_))));
+    assert!(matches!(ui.imm_begin_split(Orientation::Vertical), Err(UiError::Immediate(_))));
+    assert!(matches!(ui.imm_begin_scroll(), Err(UiError::Immediate(_))));
+    assert!(matches!(ui.imm_begin_tabs(), Err(UiError::Immediate(_))));
+}
+
+#[test]
+fn dock_panels_take_immediate_frames() {
+    let mut ui = Ui::new(480, 320);
+    let dock = ui.add_dock(ui.root()).unwrap();
+    ui.set_size(dock, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    let a = ui.add_dock_panel(dock, "a", "A").unwrap();
+    let b = ui.add_dock_panel(dock, "b", "B").unwrap();
+    // The dock and its stacks are arranged by the dock.
+    assert!(matches!(ui.imm_begin(dock), Err(UiError::Dock(_))));
+    let stack = ui.parent(a).unwrap();
+    assert!(matches!(ui.imm_begin(stack), Err(UiError::Dock(_))));
+    assert!(!ui.imm_active());
+    let mut count = 0;
+    let mut frame = |ui: &mut Ui| {
+        ui.imm_begin(a).unwrap();
+        ui.imm_label("in a").unwrap();
+        ui.imm_end().unwrap();
+        ui.imm_begin(b).unwrap();
+        if ui.imm_button("in b").unwrap() {
+            count += 1;
+        }
+        ui.imm_end().unwrap();
+        (ui.children(a).unwrap().to_vec(), ui.children(b).unwrap().to_vec(), count)
+    };
+    let (ca, cb, _) = frame(&mut ui);
+    assert_eq!((ca.len(), cb.len()), (1, 1));
+    // Moving b into a floating window keeps its widgets, and its button still answers.
+    ui.dock_move(b, DockTarget::Float { rect: (40.0, 40.0, 200.0, 120.0) }).unwrap();
+    assert_eq!(frame(&mut ui), (ca.clone(), cb.clone(), 0));
+    click(&mut ui, cb[0]);
+    assert_eq!(frame(&mut ui), (ca, cb, 1));
+}
+
+#[derive(Clone, Debug)]
+enum TabOp {
+    Frame(Vec<u8>),
+    Select(usize),
+}
+
+fn tab_op() -> impl Strategy<Value = TabOp> {
+    prop_oneof![
+        3 => proptest::sample::subsequence((0u8..6).collect::<Vec<_>>(), 0..=6)
+            .prop_shuffle()
+            .prop_map(TabOp::Frame),
+        1 => (0usize..6).prop_map(TabOp::Select),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn tabs_keep_their_order_and_selection(ops in proptest::collection::vec(tab_op(), 1..24)) {
+        let (mut ui, panel) = panel_ui();
+        // The model: page names in widget order, and the page the tabs hold as selected (None when none or
+        // removed: then the first page shows).
+        let mut order: Vec<String> = Vec::new();
+        let mut explicit: Option<String> = None;
+        let mut tabs = None;
+        for op in ops {
+            match op {
+                TabOp::Frame(names) => {
+                    let names: Vec<String> = names.iter().map(|n| format!("p{n}")).collect();
+                    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let (t, shown) = tabs_frame(&mut ui, panel, &refs);
+                    tabs = Some(t);
+                    // At each call the pages are last frame's plus the new ones so far.
+                    let mut now = order.clone();
+                    let mut want = Vec::new();
+                    for n in &names {
+                        if !now.contains(n) {
+                            now.push(n.clone());
+                        }
+                        let sel = match &explicit {
+                            Some(e) if now.contains(e) => e.clone(),
+                            _ => now[0].clone(),
+                        };
+                        want.push(*n == sel);
+                    }
+                    order.retain(|n| names.contains(n));
+                    order.extend(names.iter().filter(|n| !order.contains(n)).cloned().collect::<Vec<_>>());
+                    if explicit.as_ref().is_some_and(|e| !order.contains(e)) {
+                        explicit = None;
+                    }
+                    prop_assert_eq!(page_names(&ui, t), order.clone());
+                    prop_assert_eq!(shown, want);
+                    let shows = ui.selected_tab(t).map(|p| ui.text(ui.children(p).unwrap()[0]).unwrap().to_string());
+                    prop_assert_eq!(shows, explicit.clone().or_else(|| order.first().cloned()));
+                }
+                TabOp::Select(i) => {
+                    if let (Some(t), Some(name)) = (tabs, order.get(i)) {
+                        let page = ui.children(t).unwrap()[i];
+                        ui.select_tab(page).unwrap();
+                        explicit = Some(name.clone());
+                    }
+                }
+            }
+        }
+    }
+}

@@ -50,6 +50,10 @@ CASES = [
     ("ui_demo.py", ["--poll"]),
     ("ui_demo.py", ["--gpu"]),
     ("ui_demo.py", ["--gpu", "--poll"]),
+    ("editor_demo.py", []),
+    ("editor_demo.py", ["--poll"]),
+    ("editor_demo.py", ["--gpu"]),
+    ("editor_demo.py", ["--gpu", "--poll"]),
 ]
 
 
@@ -92,6 +96,10 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert ("actions: move_x, move_y, boost, menu, theme, scale, quit, reload, debug, ui_up, ui_down, ui_left, "
                 "ui_right, ui_accept, ui_back" in r.stdout), r.stdout
         assert "theme: dark, scale: 1" in r.stdout, r.stdout
+    if script == "editor_demo.py":
+        assert "actions: move_x, move_y, next, layout, float, quit" in r.stdout, r.stdout
+        assert "panels: outliner, game, objects, notes, props" in r.stdout, r.stdout
+        assert "objects: 8, selected: sun, layout: 1" in r.stdout, r.stdout
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -1429,6 +1437,144 @@ def test_ui_demo_draws_the_same_on_the_gpu():
         for i, scene in enumerate(scenes):
             scene(game)
             for _ in range(30):
+                game.step(1 / 60)
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface)
+            canvas = gpu.Canvas((demo.W, demo.H))
+            game.draw(canvas)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
+    finally:
+        game.close()
+
+
+# ---- the editor demo, without a window
+
+
+def _editor_game():
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import editor_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    return editor_demo, editor_demo.Game()
+
+
+def _row_point(game, view, key):
+    """The middle of a view's row, from its index and the row height (rows start under a table's header)."""
+    u = game.ui
+    u.layout()
+    for y in range(u.rect(view)[1], u.rect(view)[1] + u.rect(view)[3]):
+        x = u.rect(view)[0] + 40
+        if u.view_row_at_point(view, (x, y)) == key:
+            return (x, y + 4)
+    raise AssertionError(f"row {key} is not shown")
+
+
+def test_editor_demo_selection_follows_everywhere():
+    demo, game = _editor_game()
+    u = game.ui
+    try:
+        assert game.selected == 0 and u.selection(game.tree) == [1000] and u.selection(game.table) == [1000]
+        # A click on a table row selects it in the tree too, and the properties show it.
+        _ui_click(game, _row_point(game, game.table, 1004))
+        assert game.selected == 4 and u.selection(game.tree) == [1004]
+        game.step(1 / 60)
+        texts = [u.text(w) for w in _all_widgets(u, game.p_props) if u.kind(w) in ("label", "text_input")]
+        assert "rock" in texts
+        # A click on the tree's row.
+        _ui_click(game, _row_point(game, game.tree, 1006))
+        assert game.selected == 6 and u.selection(game.table) == [1006]
+        # A click on an object in the game's viewport (where it shows, not bobbing: the props are still).
+        u.focus(game.view)
+        o = game.objects[2]
+        k, ox, oy = game.fit(*game.scene_size)
+        vx, vy, _, _ = u.rect(game.view)
+        _ui_click(game, (vx + int(ox + o.x * k), vy + int(oy + o.y * k)))
+        assert game.selected == 2
+        # The arrows move it while the game has the focus; the table shows the new place.
+        x0 = o.x
+        game.handle(bk.Event(bk.KEYDOWN, key=bk.K_RIGHT, repeat=False, mods=0))
+        for _ in range(10):
+            game.step(1 / 60)
+        game.handle(bk.Event(bk.KEYUP, key=bk.K_RIGHT, repeat=False, mods=0))
+        game.step(1 / 60)
+        assert o.x > x0
+        _ui_key(game, bk.K_n)
+        assert game.selected == 3
+    finally:
+        game.close()
+
+
+def _all_widgets(u, w):
+    out = [w]
+    for c in u.children(w):
+        out += _all_widgets(u, c)
+    return out
+
+
+def test_editor_demo_sorts_edits_and_rearranges():
+    demo, game = _editor_game()
+    u = game.ui
+    try:
+        # A header click sorts the table by name; the selection stays with its object.
+        u.layout()
+        x, y, _, _ = u.rect(game.table)
+        _ui_click(game, (x + 20, y + 8))
+        assert game.sort == (0, True) and u.sort_indicator(game.table) == (0, True)
+        names = sorted(o.name for o in game.objects)
+        assert [u.view_row_at(game.table, i) for i in range(8)] == [
+            next(o.key for o in game.objects if o.name == n) for n in names]
+        assert u.selection(game.table) == [1000]
+        # Typing a new name in the properties renames it in the views.
+        props = _all_widgets(u, game.p_props)
+        name_input = next(w for w in props if u.kind(w) == "text_input")
+        u.focus(name_input)
+        game.handle(bk.Event(bk.TEXTINPUT, text="2"))
+        game.step(1 / 60)
+        game.step(1 / 60)
+        assert game.objects[0].name == "sun2"
+        # The World page: pausing stops the bobbing; the page's widgets stay while hidden.
+        tabs = u.children(game.p_props)[0]
+        world = u.children(tabs)[1]
+        u.select_tab(world)
+        game.step(1 / 60)
+        kept = _all_widgets(u, world)
+        box = next(w for w in kept if u.kind(w) == "checkbox")
+        _ui_click(game, _centre(game, box))
+        assert game.paused
+        t = game.ticks
+        game.step(0.1)
+        assert game.ticks == t
+        u.select_tab(u.children(tabs)[0])
+        game.step(1 / 60)
+        assert all(u.contains(w) for w in kept)
+        # F2 switches layouts (the properties float), F3 floats the notes; the panels keep their widgets.
+        notes = game.notes
+        _ui_key(game, bk.K_F2)
+        assert game.layout_index == 1 and len(u.dock_floats(game.dock)) == 1
+        _ui_key(game, bk.K_F3)
+        assert len(u.dock_floats(game.dock)) == 2 and u.contains(notes)
+        _ui_key(game, bk.K_F2)
+        assert game.layout_index == 0 and u.dock_floats(game.dock) == []
+        assert u.text(notes).startswith("Level 1 notes")
+        _ui_key(game, bk.K_ESCAPE)
+        assert not game.running
+    finally:
+        game.close()
+
+
+def test_editor_demo_draws_the_same_on_the_gpu():
+    """The editor (both layouts, a hovered header) and the level in its viewport draw the same on a Canvas as on a
+    Surface, within 2 per channel."""
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _editor_game()
+    try:
+        for i, scene in enumerate([lambda g: None, lambda g: _ui_key(g, bk.K_F2)]):
+            scene(game)
+            for _ in range(20):
                 game.step(1 / 60)
             surface = bk.Surface((demo.W, demo.H))
             game.draw(surface)

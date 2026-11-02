@@ -2705,6 +2705,49 @@ float 480 40 260 300
 Panels are stored by name, so the text restores an arrangement in a later run that adds the same panels; wrong text
 raises `ui.DockLayoutError` with its line, and nothing changes.
 
+#### Tool panels as code
+
+The immediate helper builds panels too: ``with im.split("horizontal"):`` makes each call inside a pane,
+``with im.scroll():`` a scroll box, and ``with im.tabs():`` holds ``with im.tab("Scene") as shown:`` pages. What the
+user changes stays in the widgets: bar drags (give a pane its first share with `im.pane_weight`, which only applies in
+the frame that makes the pane), scrolling, the shown page and the order of dragged tabs, since a tabs scope keeps its
+pages where the user put them (a new page goes at the end). Call a hidden page's content anyway, or its widgets go;
+`shown` is there to skip expensive work. For a docked editor, keep the dock retained and give each dock panel its own
+immediate frame, one after another:
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(640, 360)
+dock = u.add_dock(u.root)
+u.set_size(dock, ui.Size.fill(), ui.Size.fill())
+outliner = u.add_dock_panel(dock, "outliner", "Outliner")
+props = u.add_dock_panel(dock, "props", "Properties")
+u.dock_move(props, ui.DockTarget.split(u.parent(outliner), "right"))  # beside its stack
+objects = ["camera", "light", "cube"]
+picked = {"name": "cube"}
+
+
+def frame():
+    with u.imm(outliner) as im:
+        with im.scroll():
+            for name in objects:
+                if im.button(name, id=name):
+                    picked["name"] = name
+    with u.imm(props) as im:
+        with im.tabs():
+            with im.tab("Object") as shown:
+                im.label("Selected: " + picked["name"])
+            with im.tab("World"):
+                im.label("Gravity 9.8")
+
+
+frame()
+frame()
+print(len(u.children(outliner)), u.tab_title(props))  # 1 Properties
+```
+
+
 ### Pitfalls
 
 - **The game reacts to clicks on the menu.** Skip every event `handle_event` returns True for.
@@ -2750,4 +2793,5 @@ raises `ui.DockLayoutError` with its line, and nothing changes.
   `python/actions_demo.py` is a game with a controls screen; `python/collide_demo.py` is a platformer and a top-down
   room with a debug view of the collisions; `python/tilemap_demo.py` is a scrolling platformer built from tile layers
   and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays;
-  `python/ui_demo.py` is a settings panel next to a game in a viewport, built from `brightkiln.ui` widgets.
+  `python/ui_demo.py` is a settings panel next to a game in a viewport, built from `brightkiln.ui` widgets;
+  `python/editor_demo.py` is a docked level editor with a tree, a table, a text area and the game in a viewport.

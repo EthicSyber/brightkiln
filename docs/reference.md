@@ -4440,6 +4440,50 @@ Open a column scope, ``with im.column() as col:``.
 Open a grid scope with these column tracks (`Size` values or `ui.FIT`), ``with im.grid([ui.FIT, ui.Size.fill()]):``.
 Changed tracks apply at once.
 
+### Imm.split(orientation, id=None)
+
+Open a split scope (``"horizontal"``: panes side by side, ``"vertical"``: one under another; a changed orientation
+applies at once): ``with im.split("horizontal") as split:``. Each call inside is a pane; the weights live in the split,
+so the user's bar drags persist (give first weights with `Imm.pane_weight`).
+
+### Imm.scroll(id=None)
+
+Open a scroll box scope: ``with im.scroll() as box:``; the user's scrolling persists.
+
+### Imm.tabs(id=None)
+
+Open a tabs scope for `Imm.tab` pages: ``with im.tabs() as tabs:``. Closing it keeps the pages in their order, so the
+user's tab drags persist: a new page goes at the end, a page not called this frame is removed and the selected page
+stays selected.
+
+### Imm.tab(title, id=None)
+
+Open a tab page (a column titled `title`) in a tabs scope: ``with im.tab("Scene") as shown:``, where `shown` says
+whether the tabs show this page (as of this call). Call the page's content either way (a page whose calls are skipped
+loses its widgets); use `shown` to skip expensive updates. `Imm.last` is the page.
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(480, 240)
+panel = u.add_column(u.root)
+im = u.imm(panel)
+for frame in range(2):
+    with im:
+        with im.tabs() as tabs:
+            for title in ("Scene", "Assets"):
+                with im.tab(title) as shown:
+                    im.label(title + (" (shown)" if shown else ""))
+    if frame == 0:
+        u.select_tab(u.children(tabs)[1])  # as a click on its header would
+print([u.text(u.children(p)[0]) for p in u.children(tabs)])  # ['Scene', 'Assets (shown)']
+```
+
+### Imm.pane_weight(weight)
+
+Give the current split pane (the last call's widget if it is one, else the innermost open scope that is one) its share
+of the split, if this frame made it: later frames keep the user's bar drags.
+
 ### Imm.end_scope()
 
 Close the scope opened last (``with`` does this).

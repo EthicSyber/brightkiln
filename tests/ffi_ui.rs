@@ -8,7 +8,9 @@ mod ui_scene;
 
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
-use brightkiln::ui::{Align, Anchor, DrawCmd, Edges, Size, Ui, UiEvent, UiEventKind, WidgetId, WidgetKind};
+use brightkiln::ui::{
+    Align, Anchor, DrawCmd, Edges, Orientation, Size, Ui, UiEvent, UiEventKind, WidgetId, WidgetKind,
+};
 use brightkiln::*;
 use proptest::prelude::*;
 use std::os::raw::c_char;
@@ -1451,6 +1453,84 @@ fn imm_matches_rust() {
             }
         }
         assert!(ron && rv == 0.75 && rname == "nx");
+        // Panels: a split of a list pane and tabs (one page holding a scroll box), with the user's tab choice,
+        // tab order and pane weights kept by the widgets.
+        let mut cq = 0u32;
+        assert_eq!(bk_ui_add_column(c, BK_UI_ROOT, &mut cq), BK_OK);
+        let rq = r.add_column(r.root()).unwrap();
+        assert_eq!(cq, rq.0);
+        let mut pages: Vec<&str> = vec!["Scene", "Assets", "Log"];
+        for frame in 0..6u32 {
+            if frame == 3 {
+                pages = vec!["Log", "Scene", "Shader"];
+            }
+            assert_eq!(bk_ui_imm_begin(c, cq), BK_OK);
+            r.imm_begin(rq).unwrap();
+            let mut id = 0u32;
+            let o = if frame < 4 { BK_UI_HORIZONTAL } else { BK_UI_VERTICAL };
+            assert_eq!(bk_ui_imm_begin_split(c, o, &mut id), BK_OK);
+            let ro = if frame < 4 { Orientation::Horizontal } else { Orientation::Vertical };
+            assert_eq!(r.imm_begin_split(ro).unwrap().0, id);
+            assert_eq!(bk_ui_imm_begin_scroll(c, &mut id), BK_OK);
+            assert_eq!(r.imm_begin_scroll().unwrap().0, id);
+            assert_eq!(bk_ui_imm_pane_weight(c, 2.0), BK_OK);
+            r.imm_pane_weight(2.0).unwrap();
+            let (p, l) = s("item");
+            assert_eq!(bk_ui_imm_label(c, p, l, null_mut()), BK_OK);
+            r.imm_label("item").unwrap();
+            assert_eq!(bk_ui_imm_end_scope(c), BK_OK);
+            r.imm_end_scope().unwrap();
+            assert_eq!(bk_ui_imm_begin_tabs(c, &mut id), BK_OK);
+            let tabs = r.imm_begin_tabs().unwrap();
+            assert_eq!(tabs.0, id);
+            for t in &pages {
+                let (p, l) = s(t);
+                let shown = bk_ui_imm_begin_tab(c, p, l);
+                assert_eq!(i32::from(r.imm_begin_tab(t).unwrap()), shown);
+                assert_eq!(bk_ui_imm_last(c, &mut id), BK_OK);
+                assert_eq!(r.imm_last().unwrap().0, id);
+                assert_eq!(bk_ui_imm_end_scope(c), BK_OK);
+                r.imm_end_scope().unwrap();
+            }
+            assert_eq!(bk_ui_imm_end(c), BK_OK);
+            r.imm_end().unwrap();
+            let kids = r.children(tabs).unwrap().to_vec();
+            let mut ck = [0u32; 8];
+            let mut n = 0usize;
+            assert_eq!(bk_ui_children(c, tabs.0, ck.as_mut_ptr(), 8, &mut n), BK_OK);
+            assert_eq!(&ck[..n], kids.iter().map(|k| k.0).collect::<Vec<_>>());
+            let split = r.children(rq).unwrap()[0];
+            let pane = r.children(split).unwrap()[0];
+            let mut w = 0.0f32;
+            assert_eq!(bk_ui_pane_weight(c, pane.0, &mut w), BK_OK);
+            assert_eq!(Some(w), r.pane_weight(pane));
+            match frame {
+                1 => {
+                    r.select_tab(kids[2]).unwrap();
+                    assert_eq!(bk_ui_select_tab(c, kids[2].0), BK_OK);
+                }
+                2 => {
+                    r.set_pane_weight(pane, 0.5).unwrap();
+                    assert_eq!(bk_ui_set_pane_weight(c, pane.0, 0.5), BK_OK);
+                }
+                _ => {}
+            }
+        }
+        // Misuse of the panel calls.
+        assert_eq!(bk_ui_imm_begin(c, cq), BK_OK);
+        let (p, l) = s("t");
+        assert_eq!(bk_ui_imm_begin_tab(c, p, l), BK_ERR_INVALID);
+        assert!(last_error().contains("tabs scope"));
+        assert_eq!(bk_ui_imm_begin_split(c, 7, null_mut()), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_pane_weight(c, 1.0), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_begin_split(c, BK_UI_VERTICAL, null_mut()), BK_OK);
+        assert_eq!(bk_ui_imm_begin_tabs(c, null_mut()), BK_OK);
+        assert_eq!(bk_ui_imm_pane_weight(c, -1.0), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_pane_weight(c, 1.0), BK_OK);
+        assert_eq!(bk_ui_imm_begin_tab(c, null(), 1), BK_ERR_NULL);
+        assert_eq!(bk_ui_imm_end(c), BK_OK);
+        assert_eq!(bk_ui_imm_begin_scroll(c, null_mut()), BK_ERR_INVALID);
+        assert_eq!(bk_ui_imm_pane_weight(c, 1.0), BK_ERR_INVALID);
         // Misuse.
         let mut x = 0;
         assert_eq!(bk_ui_imm_end(c), BK_ERR_INVALID);
