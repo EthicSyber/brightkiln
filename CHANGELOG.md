@@ -1,4 +1,20 @@
 # Changelog
+## 0.30.0 (in progress)
+
+- **ECS**, piece 1: the store, from Rust (`brightkiln::ecs`). A `World` of entities (`Entity`: a slot index and a
+  generation in 64 bits, 0 meaning none; freed slots are reused first-in first-out with a new generation, so stale ids
+  are caught, and a slot whose generation would wrap is retired) and their components, each component type a sparse
+  set. Components are Rust types, made with `bk_component!` (which lists their fields) or a hand-written `Component`
+  impl, or registered at run time by name and fields (`register_dynamic`; `FieldKind`: bool, i32, u32, f32, vec2,
+  color, entity, enum, text) and stored as bytes laid out like a C struct (`ComponentInfo::offset` / `size`,
+  `bytes` / `set_bytes`). Both kinds are reachable by component id and field index (`add_id`, `remove_id`, `has_id`,
+  `get_field` / `set_field` with `Value`, `components_of`). Typed queries (`query`, `query_mut` over `&T`, `&mut T`
+  given as `Mut`, `Option<..>` and tuples of up to 8, with `with` / `without` / `changed` / `added` filters) and
+  queries by id (`Query`, `query_entities`) list entities in a deterministic order: the dense order of the smallest
+  required component. Change detection by ticks (`tick`, `advance_tick`, `added_tick`, `changed_tick`; `Mut` marks a
+  change only when written through). `Commands` record changes during a query (`spawn` makes the entity at once) and
+  `World::apply` runs them in order. `EcsError` for failures.
+
 ## 0.29.0
 
 - **UI advanced**, piece 1: panels, from Rust. Splits (`Ui::add_split`, `Orientation`): panes side by side or one
