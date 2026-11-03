@@ -318,6 +318,16 @@ pub unsafe extern "C" fn bk_gpu_canvas_set_clip(c: *mut Canvas, x: i32, y: i32, 
     BK_OK
 }
 
+/// Change the canvas's size, like `bk_surface_resize`: pixels in both sizes keep their place at the top left, new
+/// pixels are transparent, the clip is lifted, and queued drawing is done first. `BK_ERR_INVALID` (canvas unchanged)
+/// for a size the device cannot make. A window's canvas can be resized too, but a following one takes the window's
+/// size again at the next `BK_EV_RESIZED`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gpu_canvas_resize(c: *mut Canvas, w: u32, h: u32) -> i32 {
+    let c = canvas!(c);
+    guard(|| c.resize(w, h).map_or_else(|e| failed(&e), |()| BK_OK))
+}
+
 /// Remove the canvas's clip rectangle.
 #[no_mangle]
 pub unsafe extern "C" fn bk_gpu_canvas_reset_clip(c: *mut Canvas) -> i32 {
@@ -347,8 +357,9 @@ mod window {
     use super::*;
     use crate::ffi_window::BkEventCallback;
     use crate::gpu::GpuDisplay;
+    use crate::window_size::{MonitorInfo, VideoMode, WindowOptions};
     use crate::InputEvent;
-    use crate::{RunEvent, BK_EV_QUIT};
+    use crate::{RunEvent, BK_ERR_PANIC, BK_EV_QUIT, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW};
     use std::ffi::{c_char, c_void, CStr};
 
     /// Called when a frame is due. Draw on the window's canvas, then return nonzero to present it and keep
@@ -461,6 +472,260 @@ mod window {
                 crate::BK_ERR_DISPLAY
             }
         }
+    }
+
+    /// Open a GPU window as `opts` says (see `bk_window_options`; with `BK_SURFACE_FOLLOW` the canvas follows the
+    /// window's size, and `opts->vsync` picks how frames are presented), titled with `title_len` bytes of UTF-8 at
+    /// `title` (null with 0 for no title). Main thread only. Null on failure, with the reason in `bk_last_error`.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_open_ex(
+        opts: *const WindowOptions,
+        title: *const c_char,
+        title_len: usize,
+    ) -> *mut GpuDisplay {
+        let fail = |e: String| {
+            set_last_error(format!("GPU window open failed: {e}"));
+            std::ptr::null_mut()
+        };
+        let Some(o) = opts.as_ref() else { return fail("the options are null".to_string()) };
+        if let Err(e) = o.validate() {
+            return fail(e);
+        }
+        let t = if title.is_null() {
+            if title_len != 0 {
+                return fail("the title is null".to_string());
+            }
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(title as *const u8, title_len)
+        };
+        let title = String::from_utf8_lossy(t).into_owned();
+        match catch_unwind(AssertUnwindSafe(|| GpuDisplay::open_with(o, &title))) {
+            Ok(Ok(d)) => Box::into_raw(Box::new(d)),
+            Ok(Err(e)) => fail(e.to_string()),
+            Err(_) => fail("internal panic".to_string()),
+        }
+    }
+
+    /// `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW` (or an error).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_surface_mode(d: *const GpuDisplay) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.surface_mode() as i32)
+    }
+
+    /// 1 if a following canvas has one pixel per screen pixel, 0 if one per logical pixel.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_high_dpi(d: *const GpuDisplay) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.high_dpi() as i32)
+    }
+
+    /// Switch the canvas between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes it
+    /// at once (keeping the top-left pixels; the canvas pointer stays valid) and queues a `BK_EV_RESIZED` event;
+    /// switching to `BK_SURFACE_FIXED` keeps its current size.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_surface_mode(d: *mut GpuDisplay, mode: u32, high_dpi: i32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        if !matches!(high_dpi, 0 | 1) {
+            set_last_error("high_dpi must be 0 or 1");
+            return BK_ERR_INVALID;
+        }
+        if mode != BK_SURFACE_FIXED && mode != BK_SURFACE_FOLLOW {
+            set_last_error("the surface mode must be BK_SURFACE_FIXED (0) or BK_SURFACE_FOLLOW (1)");
+            return BK_ERR_INVALID;
+        }
+        guard(|| d.set_surface_mode(mode, high_dpi == 1).map_or_else(|e| failed(&e), |()| BK_OK))
+    }
+
+    /// The window's scale factor: screen pixels per logical pixel (2 on most high-DPI screens).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_scale_factor(d: *const GpuDisplay, out: *mut f64) -> i32 {
+        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        *out = d.scale_factor();
+        BK_OK
+    }
+
+    /// The window's inner size in screen (physical) pixels.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_window_size(d: *const GpuDisplay, w: *mut u32, h: *mut u32) -> i32 {
+        let (Some(d), Some(w), Some(h)) = (d.as_ref(), w.as_mut(), h.as_mut()) else { return BK_ERR_NULL };
+        (*w, *h) = d.window_size();
+        BK_OK
+    }
+
+    /// Let the user resize the window (1) or not (0).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_resizable(d: *mut GpuDisplay, resizable: i32) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        d.set_resizable(resizable != 0);
+        BK_OK
+    }
+
+    /// The smallest size the user can make the window, in logical pixels (0 on a side: no limit there).
+    /// `BK_ERR_INVALID` if it is larger than the maximum.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_min_size(d: *mut GpuDisplay, w: u32, h: u32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        match d.set_min_size(w, h) {
+            Ok(()) => BK_OK,
+            Err(e) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// The largest size the user can make the window, in logical pixels (0 on a side: no limit there).
+    /// `BK_ERR_INVALID` if it is smaller than the minimum.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_max_size(d: *mut GpuDisplay, w: u32, h: u32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        match d.set_max_size(w, h) {
+            Ok(()) => BK_OK,
+            Err(e) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// How frames are presented now: `BK_VSYNC_FIFO`, `BK_VSYNC_MAILBOX` or `BK_VSYNC_IMMEDIATE`; negative on error.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_vsync(d: *const GpuDisplay) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.vsync() as i32)
+    }
+
+    /// Choose how frames are presented (see `BK_VSYNC_FIFO`). A mode the system lacks falls back to
+    /// `BK_VSYNC_FIFO`. Returns the mode now in use, or `BK_ERR_INVALID` for an unknown mode.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_vsync(d: *mut GpuDisplay, mode: u32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        match catch_unwind(AssertUnwindSafe(|| d.set_vsync(mode))) {
+            Ok(Ok(m)) => m as i32,
+            Ok(Err(e)) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+            Err(_) => BK_ERR_PANIC,
+        }
+    }
+
+    /// Write up to `cap` of the vsync modes this window's system offers to `out`, in number order (always including
+    /// `BK_VSYNC_FIFO`). Returns how many there are in all. `out` may be null to count.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_vsync_modes(d: *const GpuDisplay, out: *mut u32, cap: usize) -> usize {
+        let Some(d) = d.as_ref() else { return 0 };
+        let modes = d.vsync_modes();
+        if !out.is_null() {
+            for (k, m) in modes.iter().take(cap).enumerate() {
+                *out.add(k) = *m;
+            }
+        }
+        modes.len()
+    }
+
+    /// The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
+    /// `BK_WINDOW_EXCLUSIVE`, as the system reports it (the user may have changed it); negative on error.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_window_mode(d: *const GpuDisplay) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.window_mode() as i32)
+    }
+
+    /// Change the window's mode. `monitor` (borderless and exclusive fullscreen) is a monitor number from 0, or -1
+    /// for the window's own monitor. Exclusive fullscreen needs `video`, one of that monitor's modes from
+    /// `bk_gpu_window_video_modes`; the other modes ignore it (it may be null). `BK_ERR_INVALID` for an unknown mode,
+    /// monitor or video mode. The window system answers with a `BK_EV_RESIZED` event once the size has changed.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_window_mode(
+        d: *const GpuDisplay,
+        mode: u32,
+        monitor: i32,
+        video: *const VideoMode,
+    ) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        let mon = match monitor {
+            -1 => None,
+            m if m >= 0 => Some(m as u32),
+            _ => {
+                set_last_error("the monitor must be a number from 0, or -1 for the window's own");
+                return BK_ERR_INVALID;
+            }
+        };
+        match catch_unwind(AssertUnwindSafe(|| d.set_window_mode(mode, mon, video.as_ref()))) {
+            Ok(Ok(())) => BK_OK,
+            Ok(Err(e)) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+            Err(_) => BK_ERR_PANIC,
+        }
+    }
+
+    /// How many monitors there are (numbered from 0, in the order the system lists them); negative on error.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_monitor_count(d: *const GpuDisplay) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.monitor_count() as i32)
+    }
+
+    /// Write the number of the monitor the window is on to `out`. `BK_ERR_INVALID` if the system does not say.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_current_monitor(d: *const GpuDisplay, out: *mut u32) -> i32 {
+        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        match d.current_monitor() {
+            Some(i) => {
+                *out = i;
+                BK_OK
+            }
+            None => {
+                set_last_error("the system does not say which monitor the window is on");
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// Where monitor `i` is on the desktop and how large (screen pixels). `BK_ERR_INVALID` if there is no such monitor.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_monitor_info(d: *const GpuDisplay, i: u32, out: *mut MonitorInfo) -> i32 {
+        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        match d.monitor_info(i) {
+            Ok(m) => {
+                *out = m;
+                BK_OK
+            }
+            Err(e) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator). Returns the name's
+    /// full length; 0 if it has none, or there is no such monitor.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_monitor_name(
+        d: *const GpuDisplay,
+        i: u32,
+        buf: *mut u8,
+        cap: usize,
+    ) -> usize {
+        d.as_ref().and_then(|d| d.monitor_name(i).ok()).map_or(0, |n| copy_out(&n, buf, cap))
+    }
+
+    /// Write up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
+    /// exclusive fullscreen. Returns how many it has in all (0 for no such monitor). `out` may be null to count.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_video_modes(
+        d: *const GpuDisplay,
+        i: u32,
+        out: *mut VideoMode,
+        cap: usize,
+    ) -> usize {
+        let Some(modes) = d.as_ref().and_then(|d| d.video_modes(i).ok()) else { return 0 };
+        if !out.is_null() {
+            for (k, m) in modes.iter().take(cap).enumerate() {
+                *out.add(k) = *m;
+            }
+        }
+        modes.len()
     }
 
     /// Open a window showing a GPU canvas. Must run on the main thread. Null on failure.

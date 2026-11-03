@@ -304,6 +304,7 @@ fn window_options_are_checked_and_surfaces_resize() {
         let o = bk_window_options(320, 200);
         assert_eq!((o.width, o.height, o.surface, o.high_dpi, o.resizable), (320, 200, BK_SURFACE_FIXED, 1, 1));
         assert_eq!((o.min_width, o.min_height, o.max_width, o.max_height), (0, 0, 0, 0));
+        assert_eq!((o.window_mode, o.vsync), (BK_WINDOW_WINDOWED, BK_VSYNC_FIFO));
         assert_eq!(bk_window_options_check(&o), BK_OK);
         assert_eq!(bk_window_options_check(null()), BK_ERR_NULL);
         for bad in [
@@ -311,9 +312,14 @@ fn window_options_are_checked_and_surfaces_resize() {
             WindowOptions { width: 0, ..o },
             WindowOptions { high_dpi: 3, ..o },
             WindowOptions { min_width: 400, max_width: 300, ..o },
+            WindowOptions { window_mode: 9, ..o },
+            WindowOptions { window_mode: BK_WINDOW_EXCLUSIVE, ..o },
+            WindowOptions { vsync: 3, ..o },
         ] {
             assert_eq!(bk_window_options_check(&bad), BK_ERR_INVALID, "{bad:?}");
         }
+        let modes = WindowOptions { window_mode: BK_WINDOW_MAXIMIZED, vsync: BK_VSYNC_IMMEDIATE, ..o };
+        assert_eq!(bk_window_options_check(&modes), BK_OK);
         let s = bk_surface_new(4, 4);
         assert_eq!(bk_surface_resize(s, 8, 2), BK_OK);
         assert_eq!((bk_surface_width(s), bk_surface_height(s)), (8, 2));

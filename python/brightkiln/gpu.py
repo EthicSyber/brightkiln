@@ -49,6 +49,10 @@ from . import (
     _rgba,
     _run_loop,
     _size,
+    _window_options,
+    _WindowControls,
+    _choice,
+    WINDOWED as _WINDOWED,
 )
 
 _P = c_void_p
@@ -91,7 +95,13 @@ _sig = {
     "bk_gpu_window_adapter_name": (c_size_t, [_P, c_void_p, c_size_t]),
     "bk_gpu_window_set_size": (c_int32, [_P, c_uint32, c_uint32]),
     "bk_gpu_window_context": (_P, [_P]),
+    "bk_gpu_window_vsync": (c_int32, [_P]),
+    "bk_gpu_window_set_vsync": (c_int32, [_P, c_uint32]),
+    "bk_gpu_window_vsync_modes": (c_size_t, [_P, POINTER(c_uint32), c_size_t]),
+    "bk_gpu_canvas_resize": (c_int32, [_P, c_uint32, c_uint32]),
 }
+
+VSYNC_FIFO, VSYNC_MAILBOX, VSYNC_IMMEDIATE = 0, 1, 2
 for _n, (_r, _a) in _sig.items():
     try:
         _f = getattr(_L, _n)
@@ -298,6 +308,17 @@ class Canvas:
 
         _particles._draw(self, particles, style, camera)
 
+    def resize(self, size):
+        """Change the canvas's size, like `Surface.resize`: pixels in both sizes keep their place at the top left,
+        new pixels are transparent and the clip is lifted. Raises ValueError for a size the GPU cannot make (the
+        canvas is unchanged). A following window canvas takes the window's size again at the next
+        `VIDEORESIZE`."""
+        w, h = _size(size)
+        r = _L.bk_gpu_canvas_resize(self._handle, w, h)
+        if r == -4:
+            raise ValueError(_last_error())
+        _check(r)
+
     def set_clip(self, rect=None):
         """Limit all drawing on this canvas (clear, draw.*, blits, text) to `rect` (x, y, width, height), cut to the canvas; `None` removes the limit. Reading back is not limited."""
         if rect is None:
@@ -398,18 +419,26 @@ class Image:
         return (_L.bk_gpu_image_width(self._handle), _L.bk_gpu_image_height(self._handle))
 
 
-class Window:
+class Window(_WindowControls):
     """A window showing a GPU canvas. Open it on the main thread; only one window can exist at a time.
 
-    The canvas keeps the size you gave here; the window can be resized and the canvas is scaled to fit.
-    Close it with `close()` or a ``with`` block."""
+    The keywords are those of `display.set_mode`, plus `vsync` (`VSYNC_FIFO`, `VSYNC_MAILBOX` or
+    `VSYNC_IMMEDIATE`; see `set_vsync`). By default the canvas keeps the size you gave here and is scaled to fit
+    the window; with `follow=True` it takes the window's size whenever the window is resized (a `VIDEORESIZE`
+    event says so), in screen pixels with `high_dpi=True`. The `canvas` object stays the same throughout. Raises
+    ValueError for a bad size, limits or mode. Close it with `close()` or a ``with`` block."""
 
-    def __init__(self, size, caption="brightkiln"):
+    _pfx = "bk_gpu_window_"
+
+    def __init__(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
+                 max_size=None, window_mode=_WINDOWED, vsync=VSYNC_FIFO):
         _require()
         if not HAS_WINDOW:
             raise RuntimeError(_NO_WINDOW)
-        w, h = _size(size)
-        self._h = _L.bk_gpu_window_open(w, h, str(caption).encode())
+        opts, self._min, self._max = _window_options(size, follow, high_dpi, resizable, min_size, max_size,
+                                                     window_mode, vsync)
+        title = str(caption).encode()
+        self._h = _L.bk_gpu_window_open_ex(ctypes.byref(opts), title, len(title))
         if not self._h:
             raise _fail("could not open a GPU window (is a display available?)")
         self.canvas = Canvas._borrow(_L.bk_gpu_window_canvas(self._h), self)
@@ -439,6 +468,34 @@ class Window:
         if not self._h:
             raise ValueError("window is closed")
         return self._h
+
+    def _need(self):
+        return self._handle
+
+    def get_vsync(self):
+        """How frames are presented now: `VSYNC_FIFO`, `VSYNC_MAILBOX` or `VSYNC_IMMEDIATE`."""
+        m = _L.bk_gpu_window_vsync(self._handle)
+        if m < 0:
+            _check(m)
+        return m
+
+    def set_vsync(self, mode):
+        """Choose how frames are presented: `VSYNC_FIFO` waits for the display's refresh (never tears; always
+        available), `VSYNC_MAILBOX` waits too but replaces a waiting frame with a newer one, `VSYNC_IMMEDIATE`
+        presents at once (least delay; may tear). A mode the system lacks falls back to `VSYNC_FIFO`. Returns the
+        mode now in use."""
+        m = _L.bk_gpu_window_set_vsync(self._handle, _choice(mode, "vsync", VSYNC_IMMEDIATE))
+        if m < 0:
+            _check(m)
+        return m
+
+    def get_vsync_modes(self):
+        """The vsync modes this window's system offers, in number order (always including `VSYNC_FIFO`)."""
+        h = self._handle
+        n = _L.bk_gpu_window_vsync_modes(h, None, 0)
+        buf = (c_uint32 * max(n, 1))()
+        n = min(n, _L.bk_gpu_window_vsync_modes(h, buf, n))
+        return list(buf[:n])
 
     @property
     def adapter(self):
@@ -470,7 +527,7 @@ class Window:
         return bool(_pointer().focused)
 
     def flip(self):
-        """Present the canvas (waits for the display's vertical sync)."""
+        """Present the canvas (with `VSYNC_FIFO`, the default, it waits for the display's refresh)."""
         _check(_L.bk_gpu_window_flip(self._handle))
 
     def events(self):
@@ -487,8 +544,8 @@ class Window:
         _check(_L.bk_gpu_window_set_title(self._handle, str(title).encode()))
 
     def set_size(self, size):
-        """Ask for the window to be resized (logical pixels). The window system may decline; the canvas
-        keeps its size and is scaled to fit."""
+        """Ask for the window to be resized (logical pixels). The window system may decline. A fixed canvas
+        keeps its size and is scaled to fit; a following one takes the new size (see `set_follow`)."""
         w, h = _size(size)
         _check(_L.bk_gpu_window_set_size(self._handle, w, h))
 
@@ -509,4 +566,5 @@ class Window:
         _run_loop(_L.bk_gpu_window_run, self._handle, self.canvas, on_frame, on_event, fps)
 
 
-__all__ = ["Context", "Canvas", "Image", "Window", "default_context", "is_available", "HAS_GPU", "HAS_WINDOW"]
+__all__ = ["Context", "Canvas", "Image", "Window", "default_context", "is_available", "HAS_GPU", "HAS_WINDOW",
+           "VSYNC_FIFO", "VSYNC_MAILBOX", "VSYNC_IMMEDIATE"]

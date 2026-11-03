@@ -424,6 +424,7 @@ impl Canvas {
             format: FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -463,6 +464,49 @@ impl Canvas {
     }
     pub fn context(&self) -> &Arc<GpuContext> {
         &self.ctx
+    }
+
+    /// Change the canvas's size, like [`Surface::resize`]: the pixels that fit in both sizes keep their place at
+    /// the top left, new pixels are transparent black, and the clip is lifted. Queued drawing is done first. On
+    /// error (a size the device cannot make) the canvas is unchanged.
+    ///
+    /// ```
+    /// use brightkiln::gpu::{Canvas, GpuContext};
+    /// use brightkiln::{Color, Rect};
+    ///
+    /// let Ok(ctx) = GpuContext::new_headless() else { return }; // no GPU here
+    /// let mut cv = Canvas::new(&ctx, 4, 4).unwrap();
+    /// cv.fill_rect(Rect { x: 0, y: 0, w: 4, h: 4 }, Color::new(255, 0, 0, 255));
+    /// cv.resize(6, 2).unwrap();
+    /// let px = cv.read_pixels().unwrap();
+    /// assert_eq!((px.width(), px.height()), (6, 2));
+    /// assert_eq!(px.get(3, 1), Some(Color::new(255, 0, 0, 255))); // kept
+    /// assert_eq!(px.get(5, 1), Some(Color::new(0, 0, 0, 0))); // new
+    /// assert!(cv.resize(0, 5).is_err());
+    /// ```
+    pub fn resize(&mut self, w: u32, h: u32) -> Result<(), GpuError> {
+        if (w, h) == (self.w, self.h) {
+            self.set_clip(None);
+            return Ok(());
+        }
+        let mut next = Canvas::new(&self.ctx, w, h)?;
+        self.flush()?;
+        next.flush()?; // clears the new texture to transparent black
+        let (cw, ch) = (w.min(self.w), h.min(self.h));
+        let dev = &self.ctx.device;
+        let scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("brightkiln.resize") });
+        enc.copy_texture_to_texture(
+            self.texture.as_image_copy(),
+            next.texture.as_image_copy(),
+            wgpu::Extent3d { width: cw, height: ch, depth_or_array_layers: 1 },
+        );
+        self.ctx.queue.submit([enc.finish()]);
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(GpuError::Validation(e.to_string()));
+        }
+        *self = next;
+        Ok(())
     }
 
     /// Limit all drawing (including `clear` and blits) to `r`, cut to the canvas; `None` lifts the

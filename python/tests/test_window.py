@@ -102,3 +102,45 @@ def test_follow_without_high_dpi_uses_logical_pixels():
     s = bk.display.set_mode((120, 80), "kilnlogical", follow=True, high_dpi=False)
     assert s.get_size() == (120, 80)  # the scale factor is 1 under xvfb, so the same as screen pixels
     bk.display.quit()
+
+
+def test_window_modes_and_monitors():
+    s = bk.display.set_mode((160, 90), "kilnmodes")
+    assert bk.display.get_window_mode() == bk.WINDOWED
+    mons = bk.display.get_monitors()
+    assert all(isinstance(m, bk.Monitor) and m.size[0] > 0 and m.scale > 0 for m in mons)
+    cur = bk.display.get_current_monitor()
+    assert cur is None or 0 <= cur < len(mons)
+    modes = bk.display.list_modes()
+    assert all(isinstance(m, bk.VideoMode) for m in modes)
+    areas = [m.size[0] * m.size[1] for m in modes]
+    assert areas == sorted(areas, reverse=True)
+    assert bk.display.list_modes(len(mons)) == []  # no such monitor
+    with pytest.raises(ValueError):
+        bk.display.set_window_mode(4)
+    with pytest.raises(TypeError):
+        bk.display.set_window_mode(True)
+    with pytest.raises(ValueError):
+        bk.display.set_window_mode(bk.EXCLUSIVE)  # needs a video mode
+    with pytest.raises(ValueError):
+        bk.display.set_window_mode(bk.EXCLUSIVE, video_mode=bk.VideoMode((12345, 3), 32, 1000))
+    with pytest.raises(TypeError):
+        bk.display.set_window_mode(bk.EXCLUSIVE, video_mode=(640, 480))
+    with pytest.raises(ValueError):
+        bk.display.set_window_mode(bk.BORDERLESS, monitor=len(mons))
+    if mons:
+        bk.display.set_window_mode(bk.BORDERLESS, monitor=0)
+        for _ in range(5):
+            bk.event.get(); bk.display.flip(); time.sleep(0.02)
+        bk.display.set_window_mode(bk.MAXIMIZED)
+        bk.display.set_window_mode(bk.WINDOWED)
+    s.fill((1, 2, 3))
+    bk.display.flip()
+    bk.display.quit()
+    with pytest.raises(ValueError):
+        bk.display.set_mode((10, 10), window_mode=bk.EXCLUSIVE)
+    with pytest.raises(ValueError):
+        bk.display.set_mode((10, 10), window_mode=7)
+    s = bk.display.set_mode((100, 60), "kilnborderless", window_mode=bk.BORDERLESS)
+    bk.display.flip()
+    bk.display.quit()

@@ -20,8 +20,12 @@ use winit::platform::scancode::PhysicalKeyExtScancode;
 use winit::window::{Window, WindowBuilder, WindowId};
 
 use crate::window_size::{
-    check_limits, follow_size, logical_size, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, SURFACE_MODE_ERROR,
+    check_limits, check_window_mode, follow_size, logical_size, sort_video_modes, MonitorInfo, VideoMode,
+    WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED,
+    BK_WINDOW_WINDOWED, NEED_VIDEO_MODE_ERROR, NO_MONITOR_ERROR, SURFACE_MODE_ERROR, UNKNOWN_VIDEO_MODE_ERROR,
 };
+use winit::monitor::MonitorHandle;
+use winit::window::Fullscreen;
 
 pub const BK_EV_QUIT: u32 = 1;
 pub const BK_EV_KEYDOWN: u32 = 2;
@@ -136,12 +140,12 @@ pub(crate) fn park_event_loop(el: EventLoop<()>) {
 const NO_MAX: u32 = 1 << 16;
 
 /// The minimum size to give the window system, if any (0 on a side means no limit there).
-fn min_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
+pub(crate) fn min_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
     (m != (0, 0)).then(|| winit::dpi::LogicalSize::new(m.0.max(1), m.1.max(1)))
 }
 
 /// The maximum size to give the window system, if any (0 on a side means no limit there).
-fn max_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
+pub(crate) fn max_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
     let side = |v: u32| if v == 0 { NO_MAX } else { v };
     (m != (0, 0)).then(|| winit::dpi::LogicalSize::new(side(m.0), side(m.1)))
 }
@@ -157,7 +161,107 @@ pub(crate) fn create_window(el: &EventLoop<()>, o: &WindowOptions, title: &str) 
     if let Some(s) = max_limit((o.max_width, o.max_height)) {
         b = b.with_max_inner_size(s);
     }
+    match o.window_mode {
+        BK_WINDOW_BORDERLESS => b = b.with_fullscreen(Some(Fullscreen::Borderless(None))),
+        BK_WINDOW_MAXIMIZED => b = b.with_maximized(true),
+        _ => {}
+    }
     Ok(Arc::new(b.build(el).map_err(|e| e.to_string())?))
+}
+
+// ------------------------------------------------------------------ window modes and monitors (both windows)
+
+/// The monitors, in the order the system lists them (numbered from 0).
+fn monitors(w: &Window) -> Vec<MonitorHandle> {
+    w.available_monitors().collect()
+}
+
+fn monitor(w: &Window, i: u32) -> Result<MonitorHandle, String> {
+    monitors(w).into_iter().nth(i as usize).ok_or_else(|| NO_MONITOR_ERROR.to_string())
+}
+
+/// How many monitors there are.
+pub(crate) fn monitor_count(w: &Window) -> u32 {
+    monitors(w).len() as u32
+}
+
+/// The number of the monitor the window is on (mostly), if the system says.
+pub(crate) fn current_monitor(w: &Window) -> Option<u32> {
+    let cur = w.current_monitor()?;
+    monitors(w).iter().position(|m| *m == cur).map(|i| i as u32)
+}
+
+pub(crate) fn monitor_info(w: &Window, i: u32) -> Result<MonitorInfo, String> {
+    let m = monitor(w, i)?;
+    let (p, s) = (m.position(), m.size());
+    Ok(MonitorInfo {
+        x: p.x,
+        y: p.y,
+        width: s.width,
+        height: s.height,
+        refresh_millihertz: m.refresh_rate_millihertz().unwrap_or(0),
+        scale: m.scale_factor(),
+    })
+}
+
+pub(crate) fn monitor_name(w: &Window, i: u32) -> Result<String, String> {
+    Ok(monitor(w, i)?.name().unwrap_or_default())
+}
+
+fn to_mode(v: &winit::monitor::VideoMode) -> VideoMode {
+    let s = v.size();
+    VideoMode {
+        width: s.width,
+        height: s.height,
+        bit_depth: v.bit_depth() as u32,
+        refresh_millihertz: v.refresh_rate_millihertz(),
+    }
+}
+
+/// A monitor's video modes, largest first (see [`sort_video_modes`]).
+pub(crate) fn video_modes(w: &Window, i: u32) -> Result<Vec<VideoMode>, String> {
+    let mut v: Vec<VideoMode> = monitor(w, i)?.video_modes().map(|m| to_mode(&m)).collect();
+    sort_video_modes(&mut v);
+    Ok(v)
+}
+
+/// The window's mode as the system reports it now (the user may have changed it).
+pub(crate) fn window_mode(w: &Window) -> u32 {
+    match w.fullscreen() {
+        Some(Fullscreen::Exclusive(_)) => BK_WINDOW_EXCLUSIVE,
+        Some(Fullscreen::Borderless(_)) => BK_WINDOW_BORDERLESS,
+        None if w.is_maximized() => BK_WINDOW_MAXIMIZED,
+        None => BK_WINDOW_WINDOWED,
+    }
+}
+
+/// Put the window in `mode`. `monitor` (borderless and exclusive) is a monitor number, `None` for the window's own
+/// monitor; exclusive fullscreen needs one of that monitor's video modes.
+pub(crate) fn set_window_mode(
+    w: &Window,
+    mode: u32,
+    monitor_no: Option<u32>,
+    video: Option<&VideoMode>,
+) -> Result<(), String> {
+    check_window_mode(mode)?;
+    let mon = match monitor_no {
+        Some(i) => Some(monitor(w, i)?),
+        None => None,
+    };
+    match mode {
+        BK_WINDOW_WINDOWED | BK_WINDOW_MAXIMIZED => {
+            w.set_fullscreen(None);
+            w.set_maximized(mode == BK_WINDOW_MAXIMIZED);
+        }
+        BK_WINDOW_BORDERLESS => w.set_fullscreen(Some(Fullscreen::Borderless(mon))),
+        _ => {
+            let want = video.ok_or(NEED_VIDEO_MODE_ERROR)?;
+            let mon = mon.or_else(|| w.current_monitor()).ok_or(NO_MONITOR_ERROR)?;
+            let found = mon.video_modes().find(|m| to_mode(m) == *want).ok_or(UNKNOWN_VIDEO_MODE_ERROR)?;
+            w.set_fullscreen(Some(Fullscreen::Exclusive(found)));
+        }
+    }
+    Ok(())
 }
 
 /// What the program has been shown so far: the answers to "is this key down?" and "where is the pointer?".
@@ -240,6 +344,8 @@ pub(crate) struct Input {
     follow: Option<bool>,
     // The window's scale factor, as last seen.
     scale: f64,
+    // The largest side a following surface may have (a GPU canvas is limited by the device).
+    max_side: u32,
     // What the program has been shown (the answers to state queries).
     state: InputState,
 }
@@ -255,6 +361,7 @@ impl Input {
             repeat_keys: false,
             follow: None,
             scale: 1.0,
+            max_side: u32::MAX,
             state: InputState::default(),
         }
     }
@@ -267,6 +374,18 @@ impl Input {
     /// Make `BK_EV_RESIZED` events and mouse positions follow the window's size (`Some(high_dpi)`) or not (`None`).
     pub(crate) fn set_follow(&mut self, follow: Option<bool>) {
         self.follow = follow;
+    }
+
+    /// The largest side a following surface may have: beyond it, the surface keeps its size.
+    #[cfg(any(feature = "gpu", test))]
+    pub(crate) fn set_max_side(&mut self, side: u32) {
+        self.max_side = side;
+    }
+
+    /// The size a following surface takes for a window `phys` pixels large, if it follows and can take one.
+    pub(crate) fn follow_of(&self, phys: (u32, u32)) -> Option<(u32, u32)> {
+        let hd = self.follow?;
+        follow_size(phys, self.scale, hd).filter(|&(w, h)| w <= self.max_side && h <= self.max_side)
     }
 
     /// The window's scale factor (screen pixels per logical pixel).
@@ -282,14 +401,14 @@ impl Input {
     /// The size mouse positions are reported in: a following surface's size for a window `phys` pixels large, else
     /// `logical` (the size of what is shown, scaled to the window).
     fn target(&self, phys: (u32, u32), logical: (u32, u32)) -> (u32, u32) {
-        self.follow.and_then(|hd| follow_size(phys, self.scale, hd)).unwrap_or(logical)
+        self.follow_of(phys).unwrap_or(logical)
     }
 
     /// The `BK_EV_RESIZED` event for a window `phys` pixels large (none for a following surface while the window
     /// has no area: the surface keeps its size).
     pub(crate) fn resized(&self, phys: (u32, u32)) -> Option<InputEvent> {
         let (a, b) = match self.follow {
-            Some(hd) => follow_size(phys, self.scale, hd)?,
+            Some(_) => self.follow_of(phys)?,
             None => phys,
         };
         let (lw, lh) = logical_size(phys, self.scale);
@@ -823,6 +942,44 @@ impl Display {
         Ok(())
     }
 
+    /// The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
+    /// `BK_WINDOW_EXCLUSIVE` (as the system reports it: the user may have changed it).
+    pub fn window_mode(&self) -> u32 {
+        window_mode(&self.st.window)
+    }
+
+    /// Change the window's mode. `monitor` picks the monitor for borderless and exclusive fullscreen (`None`: the
+    /// window's own); exclusive fullscreen needs one of that monitor's [`video_modes`](Self::video_modes). The
+    /// window system answers with a `BK_EV_RESIZED` event once the size has changed.
+    pub fn set_window_mode(&self, mode: u32, monitor: Option<u32>, video: Option<&VideoMode>) -> Result<(), String> {
+        set_window_mode(&self.st.window, mode, monitor, video)
+    }
+
+    /// How many monitors there are (numbered from 0, in the order the system lists them).
+    pub fn monitor_count(&self) -> u32 {
+        monitor_count(&self.st.window)
+    }
+
+    /// The number of the monitor the window is on, if the system says.
+    pub fn current_monitor(&self) -> Option<u32> {
+        current_monitor(&self.st.window)
+    }
+
+    /// Where monitor `i` is and how large.
+    pub fn monitor_info(&self, i: u32) -> Result<MonitorInfo, String> {
+        monitor_info(&self.st.window, i)
+    }
+
+    /// Monitor `i`'s name ("" if the system gives none).
+    pub fn monitor_name(&self, i: u32) -> Result<String, String> {
+        monitor_name(&self.st.window, i)
+    }
+
+    /// Monitor `i`'s video modes for exclusive fullscreen, largest first.
+    pub fn video_modes(&self, i: u32) -> Result<Vec<VideoMode>, String> {
+        video_modes(&self.st.window, i)
+    }
+
     /// A following surface takes its new size when the program is given the `BK_EV_RESIZED` event, so the two
     /// always agree.
     fn after_delivery(&mut self, e: &InputEvent) {
@@ -953,6 +1110,19 @@ mod tests {
         assert_eq!((m.a, m.b), (75, 45));
         // a window with no area is still reported, as before
         assert_eq!(resize_to(&mut inp, 0, 0).len(), 1);
+    }
+
+    #[test]
+    fn a_following_surface_keeps_its_size_beyond_the_largest_side() {
+        let mut inp = Input::new();
+        inp.set_follow(Some(true));
+        inp.set_max_side(150);
+        assert!(resize_to(&mut inp, 200, 100).is_empty()); // too wide for the device: no event, the size stays
+        assert_eq!(inp.target((200, 100), FB), FB);
+        let e = resize_to(&mut inp, 150, 100).remove(0);
+        assert_eq!((e.a, e.b), (150, 100));
+        inp.set_follow(None);
+        assert_eq!(resize_to(&mut inp, 200, 100).len(), 1); // a fixed surface is not limited
     }
 
     #[test]

@@ -183,7 +183,45 @@ bk.display.quit()
 ```
 
 `display.set_follow()` switches at any time, `set_resizable`, `set_min_size` and `set_max_size` change the window's
-limits, and `get_window_size()` gives its size in screen pixels.
+limits, and `get_window_size()` gives its size in screen pixels. A GPU window takes the same keywords
+(`bk.gpu.Window((640, 360), "Resize me", follow=True)`), and its `canvas` follows the window the same way.
+
+### Fullscreen and monitors
+
+A window is `WINDOWED`, `BORDERLESS` (covering its monitor at the monitor's own video mode: quick to switch and kind
+to other windows), `MAXIMIZED`, or `EXCLUSIVE` (the monitor switched to a video mode you pick from
+`list_modes()`). Open it in a mode with `window_mode=`, or change it at any time; the window answers with a
+`VIDEORESIZE` event, so a following surface takes the new size like after any resize. F11 is the usual toggle:
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "Press F11", follow=True)
+for i, m in enumerate(bk.display.get_monitors()):
+    print(i, m.name or "(no name)", m.size, m.refresh_millihertz / 1000, "Hz")
+modes = bk.display.list_modes()            # largest first
+if modes:
+    print("largest mode:", modes[0].size, "at", modes[0].refresh_millihertz / 1000, "Hz")
+
+frames, running = 0, True
+while running and frames < 60:
+    for event in bk.event.get():
+        if event.type == bk.QUIT:
+            running = False
+        elif event.type == bk.KEYDOWN and event.key == bk.K_F11:
+            full = bk.display.get_window_mode() != bk.WINDOWED
+            bk.display.set_window_mode(bk.WINDOWED if full else bk.BORDERLESS)
+    screen.fill((16, 18, 28))
+    bk.display.flip()
+    frames += 1
+bk.display.quit()
+```
+
+For exclusive fullscreen pass one of the listed modes: `bk.display.set_window_mode(bk.EXCLUSIVE, video_mode=modes[0])`.
+A GPU window has the same calls, and also chooses how frames reach the screen: `vsync=bk.gpu.VSYNC_FIFO` (the
+default) waits for the display's refresh, `VSYNC_MAILBOX` waits too but always shows the newest frame, and
+`VSYNC_IMMEDIATE` shows frames at once (the least delay, but it can tear). `window.set_vsync(mode)` switches at any
+time and returns the mode it got: a system without the one you asked for gives `VSYNC_FIFO`.
 
 ## 6. Keyboard, mouse and focus
 

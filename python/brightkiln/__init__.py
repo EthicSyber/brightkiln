@@ -8,6 +8,7 @@ import ctypes
 import os
 import sys
 import time as _time
+from collections import namedtuple as _namedtuple
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
 __version__ = "0.30.0"
@@ -769,7 +770,27 @@ class _CWindowOptions(ctypes.Structure):
     _fields_ = [
         ("width", c_uint32), ("height", c_uint32), ("surface", c_uint32), ("high_dpi", c_int32), ("resizable", c_int32),
         ("min_width", c_uint32), ("min_height", c_uint32), ("max_width", c_uint32), ("max_height", c_uint32),
+        ("window_mode", c_uint32), ("vsync", c_uint32),
     ]
+
+
+class _CVideoMode(ctypes.Structure):
+    _fields_ = [("width", c_uint32), ("height", c_uint32), ("bit_depth", c_uint32), ("refresh_millihertz", c_uint32)]
+
+
+class _CMonitorInfo(ctypes.Structure):
+    _fields_ = [("x", c_int32), ("y", c_int32), ("width", c_uint32), ("height", c_uint32),
+                ("refresh_millihertz", c_uint32), ("scale", ctypes.c_double)]
+
+
+WINDOWED, BORDERLESS, MAXIMIZED, EXCLUSIVE = 0, 1, 2, 3
+
+VideoMode = _namedtuple("VideoMode", "size bit_depth refresh_millihertz")
+VideoMode.__doc__ = """One of a monitor's video modes, for exclusive fullscreen: `size` (width, height) in screen pixels,
+`bit_depth` in bits per pixel and `refresh_millihertz` in thousandths of a hertz (59940 is 59.94 Hz)."""
+Monitor = _namedtuple("Monitor", "name position size refresh_millihertz scale")
+Monitor.__doc__ = """A monitor: its `name` ("" if the system gives none), `position` (x, y) on the desktop and `size`
+(width, height) in screen pixels, its current `refresh_millihertz` (0 if unknown) and its `scale` factor."""
 
 
 _DISPLAY_SIGS = {
@@ -783,6 +804,20 @@ _DISPLAY_SIGS = {
     "bk_display_set_min_size": (c_int32, [_P, c_uint32, c_uint32]),
     "bk_display_set_max_size": (c_int32, [_P, c_uint32, c_uint32]),
 }
+for _dp in ("bk_display_", "bk_gpu_window_"):
+    _DISPLAY_SIGS.update({
+        _dp + "window_mode": (c_int32, [_P]),
+        _dp + "set_window_mode": (c_int32, [_P, c_uint32, c_int32, POINTER(_CVideoMode)]),
+        _dp + "monitor_count": (c_int32, [_P]),
+        _dp + "current_monitor": (c_int32, [_P, POINTER(c_uint32)]),
+        _dp + "monitor_info": (c_int32, [_P, c_uint32, POINTER(_CMonitorInfo)]),
+        _dp + "monitor_name": (ctypes.c_size_t, [_P, c_uint32, ctypes.c_void_p, ctypes.c_size_t]),
+        _dp + "video_modes": (ctypes.c_size_t, [_P, c_uint32, POINTER(_CVideoMode), ctypes.c_size_t]),
+    })
+for _dn in ("surface_mode", "high_dpi", "set_surface_mode", "scale_factor", "window_size", "set_resizable",
+            "set_min_size", "set_max_size"):
+    _DISPLAY_SIGS["bk_gpu_window_" + _dn] = _DISPLAY_SIGS["bk_display_" + _dn]
+_DISPLAY_SIGS["bk_gpu_window_open_ex"] = _DISPLAY_SIGS["bk_display_open_ex"]
 for _dn, (_dr, _da) in _DISPLAY_SIGS.items():
     _dfn = getattr(_L, _dn, None)
     if _dfn is not None:
@@ -805,14 +840,179 @@ def _check_limits(lo, hi):
         raise ValueError("the minimum size is larger than the maximum size")
 
 
-class _Display:
+_ERR_INVALID = -4
+
+
+def _read_text(call):
+    """Text from a C call `call(buf, cap) -> full length` (no terminator)."""
+    n = call(None, 0)
+    if not n:
+        return ""
+    buf = ctypes.create_string_buffer(n)
+    n = min(n, call(buf, n))
+    return buf.raw[:n].decode("utf-8", "replace")
+
+
+def _choice(v, name, top):
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise TypeError(f"{name} must be an int")
+    if not 0 <= v <= top:
+        raise ValueError(f"{name} must be in 0..{top}")
+    return v
+
+
+def _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync=0):
+    """The C window options for `display.set_mode` / `gpu.Window`, checked (ValueError / TypeError)."""
+    w, h = _size(size)
+    if w < 1 or h < 1:
+        raise ValueError("the window size must be at least 1 x 1")
+    opts = _CWindowOptions(w, h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi")),
+                           int(_flag(resizable, "resizable")))
+    lo, hi = _limit(min_size), _limit(max_size)
+    _check_limits(lo, hi)
+    (opts.min_width, opts.min_height), (opts.max_width, opts.max_height) = lo, hi
+    if _choice(window_mode, "window_mode", EXCLUSIVE) == EXCLUSIVE:
+        raise ValueError("a window cannot open in exclusive fullscreen: open it, then call set_window_mode with "
+                         "one of list_modes()")
+    opts.window_mode, opts.vsync = window_mode, _choice(vsync, "vsync", 2)
+    return opts, lo, hi
+
+
+class _WindowControls:
+    """Size, high-DPI, mode and monitor calls shared by `display` and `gpu.Window` (`_pfx` names the C calls)."""
+
+    _pfx = "bk_display_"
+
+    def _c(self, name):
+        return getattr(_L, self._pfx + name)
+
+    def get_follow(self):
+        """True if the drawing surface (a GPU window's canvas) follows the window's size (see `set_follow`)."""
+        m = self._c("surface_mode")(self._need())
+        if m < 0:
+            _check(m)
+        return m == 1
+
+    def set_follow(self, follow, high_dpi=True):
+        """Make the drawing surface (a GPU window's canvas) follow the window's size (True) or keep its size and
+        be scaled to fit (False). Following resizes it at once (in screen pixels with `high_dpi`, else logical
+        pixels; the top-left pixels are kept) and queues a `VIDEORESIZE` event with its size; turning it off keeps
+        the current size. The Surface or Canvas object stays the same."""
+        h = self._need()
+        _check(self._c("set_surface_mode")(h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi"))))
+
+    def get_scale(self):
+        """The window's scale factor: screen pixels per logical pixel (2.0 on most high-DPI screens). A UI drawn
+        on a following high-DPI surface looks right at this scale (`Ui.scale`)."""
+        v = ctypes.c_double()
+        _check(self._c("scale_factor")(self._need(), ctypes.byref(v)))
+        return v.value
+
+    def get_window_size(self):
+        """The window's size in screen pixels, (width, height)."""
+        w, h = c_uint32(), c_uint32()
+        _check(self._c("window_size")(self._need(), ctypes.byref(w), ctypes.byref(h)))
+        return (w.value, h.value)
+
+    def set_resizable(self, resizable):
+        """Let the user resize the window (True) or not."""
+        h = self._need()
+        _check(self._c("set_resizable")(h, int(_flag(resizable, "resizable"))))
+
+    def set_min_size(self, size):
+        """The smallest size the user can make the window, in logical pixels (None, or 0 on a side, for no limit).
+        Raises ValueError if it is larger than the maximum."""
+        h = self._need()
+        lo = _limit(size)
+        _check_limits(lo, self._max)
+        _check(self._c("set_min_size")(h, *lo))
+        self._min = lo
+
+    def set_max_size(self, size):
+        """The largest size the user can make the window, in logical pixels (None, or 0 on a side, for no limit).
+        Raises ValueError if it is smaller than the minimum."""
+        h = self._need()
+        hi = _limit(size)
+        _check_limits(self._min, hi)
+        _check(self._c("set_max_size")(h, *hi))
+        self._max = hi
+
+    def get_window_mode(self):
+        """The window's mode now: `WINDOWED`, `BORDERLESS`, `MAXIMIZED` or `EXCLUSIVE`, as the system reports it
+        (the user may have changed it)."""
+        m = self._c("window_mode")(self._need())
+        if m < 0:
+            _check(m)
+        return m
+
+    def set_window_mode(self, mode, monitor=None, video_mode=None):
+        """Change the window's mode: `WINDOWED`, `BORDERLESS` (fullscreen at the monitor's own video mode),
+        `MAXIMIZED` or `EXCLUSIVE` (fullscreen at `video_mode`, one of `list_modes(monitor)`). `monitor` is a
+        monitor number from `get_monitors()` (None: the window's own). Raises ValueError for an unknown mode,
+        monitor or video mode. A `VIDEORESIZE` event follows once the window's size has changed."""
+        h = self._need()
+        _choice(mode, "mode", EXCLUSIVE)
+        mon = -1 if monitor is None else _choice(monitor, "monitor", 2**31 - 1)
+        vm = None
+        if video_mode is not None:
+            if not isinstance(video_mode, VideoMode):
+                raise TypeError("video_mode must be a VideoMode from list_modes()")
+            (w, ht), depth, rate = video_mode
+            vm = ctypes.byref(_CVideoMode(*_size((w, ht)), int(depth), int(rate)))
+        elif mode == EXCLUSIVE:
+            raise ValueError("exclusive fullscreen needs a video mode")
+        r = self._c("set_window_mode")(h, mode, mon, vm)
+        if r == _ERR_INVALID:
+            raise ValueError(_last_error())
+        _check(r)
+
+    def get_monitors(self):
+        """The monitors as a list of `Monitor`, numbered by their place in it (the order the system lists them)."""
+        h, out = self._need(), []
+        n = self._c("monitor_count")(h)
+        if n < 0:
+            _check(n)
+        for i in range(n):
+            info = _CMonitorInfo()
+            if self._c("monitor_info")(h, i, ctypes.byref(info)) != 0:
+                continue  # unplugged since counting
+            name = _read_text(lambda buf, cap, i=i: self._c("monitor_name")(h, i, buf, cap))
+            out.append(Monitor(name, (info.x, info.y), (info.width, info.height), info.refresh_millihertz,
+                               info.scale))
+        return out
+
+    def get_current_monitor(self):
+        """The number of the monitor the window is on (its place in `get_monitors()`), or None if the system does
+        not say."""
+        v = c_uint32()
+        r = self._c("current_monitor")(self._need(), ctypes.byref(v))
+        if r == _ERR_INVALID:
+            return None
+        _check(r)
+        return v.value
+
+    def list_modes(self, monitor=None):
+        """Monitor `monitor`'s video modes for exclusive fullscreen, as a list of `VideoMode`, largest first (then
+        highest refresh rate). `monitor` None means the window's own monitor (or the first); [] if there are none
+        or no such monitor."""
+        h = self._need()
+        if monitor is None:
+            monitor = self.get_current_monitor() or 0
+        i = _choice(monitor, "monitor", 2**31 - 1)
+        n = self._c("video_modes")(h, i, None, 0)
+        buf = (_CVideoMode * max(n, 1))()
+        n = min(n, self._c("video_modes")(h, i, buf, n))
+        return [VideoMode((m.width, m.height), m.bit_depth, m.refresh_millihertz) for m in buf[:n]]
+
+
+class _Display(_WindowControls):
     def __init__(self):
         self._h = None
         self._surf = None
         self._min = self._max = (0, 0)
 
     def set_mode(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
-                 max_size=None):
+                 max_size=None, window_mode=WINDOWED):
         """Open a window of `size` (logical pixels) and return its drawing Surface. There is one window at a time:
         calling it again replaces the first.
 
@@ -820,16 +1020,10 @@ class _Display:
         it takes the window's size instead, whenever the window is resized (a `VIDEORESIZE` event says so):
         in screen pixels with `high_dpi=True` (sharp on high-DPI screens), else in logical pixels. `resizable`
         says whether the user may resize the window; `min_size` / `max_size` limit how far (logical pixels, None
-        or 0 on a side for no limit). Raises ValueError for a bad size or limits, RuntimeError if no window can be
-        opened."""
-        w, h = _size(size)
-        if w < 1 or h < 1:
-            raise ValueError("the window size must be at least 1 x 1")
-        opts = _CWindowOptions(w, h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi")),
-                               int(_flag(resizable, "resizable")))
-        lo, hi = _limit(min_size), _limit(max_size)
-        _check_limits(lo, hi)
-        (opts.min_width, opts.min_height), (opts.max_width, opts.max_height) = lo, hi
+        or 0 on a side for no limit). `window_mode` opens it `WINDOWED`, `BORDERLESS` or `MAXIMIZED` (exclusive
+        fullscreen is chosen once it is open: `set_window_mode`). Raises ValueError for a bad size, limits or mode,
+        RuntimeError if no window can be opened."""
+        opts, lo, hi = _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode)
         if not hasattr(_L, "bk_display_open_ex"):
             raise RuntimeError("this build of libbrightkiln has no window support")
         self.quit()
@@ -851,57 +1045,6 @@ class _Display:
         keeps its size and is scaled to fit; a following one takes the new size (see `set_follow`)."""
         w, h = _size(size)
         _check(_L.bk_display_set_size(self._need(), w, h))
-
-    def get_follow(self):
-        """True if the surface follows the window's size (see `set_follow`)."""
-        m = _L.bk_display_surface_mode(self._need())
-        if m < 0:
-            _check(m)
-        return m == 1
-
-    def set_follow(self, follow, high_dpi=True):
-        """Make the surface follow the window's size (True) or keep its size and be scaled to fit (False).
-        Following resizes the surface at once (in screen pixels with `high_dpi`, else logical pixels) and queues a
-        `VIDEORESIZE` event with its size; turning it off keeps the current size. The Surface object stays the
-        same."""
-        h = self._need()
-        _check(_L.bk_display_set_surface_mode(h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi"))))
-
-    def get_scale(self):
-        """The window's scale factor: screen pixels per logical pixel (2.0 on most high-DPI screens). A UI drawn
-        on a following high-DPI surface looks right at this scale (`Ui.scale`)."""
-        v = ctypes.c_double()
-        _check(_L.bk_display_scale_factor(self._need(), ctypes.byref(v)))
-        return v.value
-
-    def get_window_size(self):
-        """The window's size in screen pixels, (width, height)."""
-        w, h = c_uint32(), c_uint32()
-        _check(_L.bk_display_window_size(self._need(), ctypes.byref(w), ctypes.byref(h)))
-        return (w.value, h.value)
-
-    def set_resizable(self, resizable):
-        """Let the user resize the window (True) or not."""
-        h = self._need()
-        _check(_L.bk_display_set_resizable(h, int(_flag(resizable, "resizable"))))
-
-    def set_min_size(self, size):
-        """The smallest size the user can make the window, in logical pixels (None, or 0 on a side, for no limit).
-        Raises ValueError if it is larger than the maximum."""
-        h = self._need()
-        lo = _limit(size)
-        _check_limits(lo, self._max)
-        _check(_L.bk_display_set_min_size(h, *lo))
-        self._min = lo
-
-    def set_max_size(self, size):
-        """The largest size the user can make the window, in logical pixels (None, or 0 on a side, for no limit).
-        Raises ValueError if it is smaller than the minimum."""
-        h = self._need()
-        hi = _limit(size)
-        _check_limits(self._min, hi)
-        _check(_L.bk_display_set_max_size(h, *hi))
-        self._max = hi
 
     def run(self, on_frame, on_event=None, fps=60):
         """Run a callback-driven main loop instead of polling.
@@ -1395,6 +1538,7 @@ __all__ = [
     "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",
     "BUTTON_LEFT", "BUTTON_MIDDLE", "BUTTON_RIGHT", "BUTTON_BACK", "BUTTON_FORWARD",
     "GRAB_NONE", "GRAB_CONFINED", "GRAB_LOCKED", "WHEEL_PIXELS_PER_LINE", "KEY_NAMES",
+    "WINDOWED", "BORDERLESS", "MAXIMIZED", "EXCLUSIVE", "VideoMode", "Monitor",
 ]
 from . import collide  # noqa: E402
 from . import camera  # noqa: E402

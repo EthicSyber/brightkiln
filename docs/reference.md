@@ -331,7 +331,7 @@ Draw `text` onto a new transparent `Surface` just large enough to hold it, and r
 
 The software window. `display` is a single object; there is one window at a time.
 
-### display.set_mode(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None)
+### display.set_mode(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None, window_mode=WINDOWED)
 
 Open a window of `size` (logical pixels) and return its drawing `Surface`. Calling it again replaces the window
 and invalidates the old surface.
@@ -344,9 +344,12 @@ and invalidates the old surface.
   screens (draw a UI at `Ui.scale = display.get_scale()`); with `high_dpi=False` one pixel per logical pixel.
 - `resizable=False` stops the user resizing the window. `min_size` and `max_size` limit how far they can, in logical
   pixels (`None`, or 0 on a side, for no limit).
+- `window_mode` opens the window `WINDOWED` (the default), `BORDERLESS` or `MAXIMIZED` (see
+  `display.set_window_mode`). Exclusive fullscreen needs a video mode, so it is chosen once the window is open.
 
-Raises `ValueError` for a size below 1 x 1 or a minimum larger than the maximum, `TypeError` if `follow`,
-`high_dpi` or `resizable` is not a bool, and `RuntimeError` if no window can be opened.
+Raises `ValueError` for a size below 1 x 1, a minimum larger than the maximum or an unknown window mode
+(`EXCLUSIVE` included), `TypeError` if `follow`, `high_dpi` or `resizable` is not a bool or `window_mode` not an int,
+and `RuntimeError` if no window can be opened.
 
 ### display.get_surface()
 
@@ -408,6 +411,48 @@ The smallest size the user can make the window, in logical pixels (`None`, or 0 
 The largest size the user can make the window, in logical pixels (`None`, or 0 on a side, for no limit). Raises
 `ValueError` if it is smaller than the minimum.
 
+### display.get_window_mode()
+
+The window's mode now, as the system reports it (the user may have changed it, for example by maximizing the
+window): one of the window mode constants below.
+
+### display.set_window_mode(mode, monitor=None, video_mode=None)
+
+Change the window's mode, at any time:
+
+| `mode` | What it does |
+|---|---|
+| `WINDOWED` | an ordinary window with a frame (the default) |
+| `BORDERLESS` | a frameless window covering the whole monitor, at the monitor's own video mode: switching is quick |
+| `MAXIMIZED` | a framed window as large as the monitor's work area allows |
+| `EXCLUSIVE` | the monitor switched to `video_mode` (one of `list_modes(monitor)`), with the window covering it |
+
+`monitor` picks the monitor for `BORDERLESS` and `EXCLUSIVE`, as a number from `get_monitors()`; `None` means the
+window's own. A `VIDEORESIZE` event follows once the window's size has changed, so a following surface takes the new
+size like after any resize. Raises `ValueError` for an unknown mode or monitor, `EXCLUSIVE` without a video mode, or a
+video mode the monitor does not have; `TypeError` if `video_mode` is not a `VideoMode`. A toggle on F11:
+
+```python no-run
+if e.type == bk.KEYDOWN and e.key == bk.K_F11:
+    full = display.get_window_mode() == bk.BORDERLESS
+    display.set_window_mode(bk.WINDOWED if full else bk.BORDERLESS)
+```
+
+### display.get_monitors()
+
+The monitors, as a list of `Monitor`, in the order the system lists them; a monitor's number is its place in the
+list.
+
+### display.get_current_monitor()
+
+The number of the monitor the window is on (mostly), or `None` if the system does not say.
+
+### display.list_modes(monitor=None)
+
+A monitor's video modes for `EXCLUSIVE` fullscreen, as a list of `VideoMode`: largest first, then highest refresh
+rate, then deepest colour, without repeats. `monitor=None` means the window's own monitor (or the first). An empty
+list if there is no such monitor or it lists no modes.
+
 ### display.run(on_frame, on_event=None, fps=60)
 
 Run a callback-driven main loop until a callback returns `False`. `on_frame(surface)` is called whenever a
@@ -420,6 +465,23 @@ held or dragged). Call it on the main thread.
 ### display.quit()
 
 Close the window. Its surface becomes unusable (`ValueError` if used).
+
+## Window modes and monitors
+
+The window mode constants are `WINDOWED` (0), `BORDERLESS` (1), `MAXIMIZED` (2) and `EXCLUSIVE` (3), for
+`display.set_window_mode` and `Window.set_window_mode`.
+
+### VideoMode
+
+A named tuple `(size, bit_depth, refresh_millihertz)`: a video mode from `list_modes()`, with its size in screen
+pixels, bits per pixel, and refresh rate in thousandths of a hertz (`59940` is 59.94 Hz). Pass one to
+`set_window_mode(EXCLUSIVE, video_mode=...)`.
+
+### Monitor
+
+A named tuple `(name, position, size, refresh_millihertz, scale)` from `get_monitors()`: the monitor's name (`""` if
+the system gives none), its position `(x, y)` on the desktop and size `(width, height)` in screen pixels, its
+current refresh rate in thousandths of a hertz (0 if unknown) and its scale factor.
 
 ## event
 
@@ -806,6 +868,12 @@ The canvas as raw RGBA bytes.
 
 `(width, height)`.
 
+### Canvas.resize(size)
+
+Change the canvas's size, like `Surface.resize`: the pixels that fit in both sizes keep their place at the top left,
+new pixels are transparent and the clip is lifted. Raises `ValueError` for a size the GPU cannot make (the canvas is
+unchanged). A window's canvas that follows the window's size takes it again at the next `VIDEORESIZE`.
+
 ### Canvas.get_width()
 
 The width in pixels.
@@ -822,11 +890,117 @@ A picture uploaded to the GPU, for `Canvas.blit`. Upload once and draw as often 
 
 `(width, height)`.
 
-### Window(size, caption="brightkiln")
+### Window(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None, window_mode=WINDOWED, vsync=VSYNC_FIFO)
 
 A window whose canvas is drawn by the GPU. Open it on the main thread; only one window can exist at a time.
 It works as a context manager (`with bk.gpu.Window(...) as window:`). `window.canvas` is the canvas to draw on.
-The canvas keeps the size you gave and is scaled to fit if the window is resized.
+
+The keywords are those of `display.set_mode`, with the same checks and errors, plus `vsync` (see
+`Window.set_vsync`). By default the canvas keeps the size you gave and is scaled to fit the window. With
+`follow=True` it takes the window's size instead: the same `Canvas` object is resized when you are given the
+`VIDEORESIZE` event (the pixels that still fit are kept), and mouse positions are in its pixels; with
+`high_dpi=True` it has one pixel per screen pixel, sharp on high-DPI screens.
+
+```python window gpu
+from brightkiln import gpu
+
+win = gpu.Window((320, 180), "follows", follow=True, vsync=gpu.VSYNC_MAILBOX)
+assert win.canvas.get_size() == win.get_window_size()  # in screen pixels
+assert win.get_vsync() in win.get_vsync_modes()  # MAILBOX, or FIFO where the system lacks it
+win.close()
+```
+
+### Window.get_follow()
+
+`True` if the canvas follows the window's size.
+
+### Window.set_follow(follow, high_dpi=True)
+
+Switch between a canvas that follows the window's size (`True`) and one that keeps its size and is scaled to fit
+(`False`), like `display.set_follow`. Following resizes the canvas at once and queues a `VIDEORESIZE` event.
+
+### Window.get_scale()
+
+The window's scale factor, like `display.get_scale()`.
+
+### Window.get_window_size()
+
+The window's size in screen pixels, `(width, height)`.
+
+### Window.set_resizable(resizable)
+
+Let the user resize the window (`True`) or not.
+
+### Window.set_min_size(size)
+
+The smallest size the user can make the window, like `display.set_min_size`.
+
+### Window.set_max_size(size)
+
+The largest size the user can make the window, like `display.set_max_size`.
+
+### Window.get_window_mode()
+
+The window's mode now, as the system reports it (the user may have changed it, for example by maximizing the
+window): one of the window mode constants below.
+
+### Window.set_window_mode(mode, monitor=None, video_mode=None)
+
+Change the window's mode, at any time:
+
+| `mode` | What it does |
+|---|---|
+| `WINDOWED` | an ordinary window with a frame (the default) |
+| `BORDERLESS` | a frameless window covering the whole monitor, at the monitor's own video mode: switching is quick |
+| `MAXIMIZED` | a framed window as large as the monitor's work area allows |
+| `EXCLUSIVE` | the monitor switched to `video_mode` (one of `list_modes(monitor)`), with the window covering it |
+
+`monitor` picks the monitor for `BORDERLESS` and `EXCLUSIVE`, as a number from `get_monitors()`; `None` means the
+window's own. A `VIDEORESIZE` event follows once the window's size has changed, so a following canvas takes the new
+size like after any resize. Raises `ValueError` for an unknown mode or monitor, `EXCLUSIVE` without a video mode, or a
+video mode the monitor does not have; `TypeError` if `video_mode` is not a `VideoMode`. A toggle on F11:
+
+```python no-run
+if e.type == bk.KEYDOWN and e.key == bk.K_F11:
+    full = win.get_window_mode() == bk.BORDERLESS
+    win.set_window_mode(bk.WINDOWED if full else bk.BORDERLESS)
+```
+
+### Window.get_monitors()
+
+The monitors, as a list of `Monitor`, in the order the system lists them; a monitor's number is its place in the
+list.
+
+### Window.get_current_monitor()
+
+The number of the monitor the window is on (mostly), or `None` if the system does not say.
+
+### Window.list_modes(monitor=None)
+
+A monitor's video modes for `EXCLUSIVE` fullscreen, as a list of `VideoMode`: largest first, then highest refresh
+rate, then deepest colour, without repeats. `monitor=None` means the window's own monitor (or the first). An empty
+list if there is no such monitor or it lists no modes.
+
+### Window.get_vsync()
+
+How frames are presented now: `VSYNC_FIFO`, `VSYNC_MAILBOX` or `VSYNC_IMMEDIATE`.
+
+### Window.set_vsync(mode)
+
+Choose how frames are presented, and return the mode now in use:
+
+| `mode` | What it does |
+|---|---|
+| `gpu.VSYNC_FIFO` | wait for the display's refresh: never tears, may queue one frame (the default; every system has it) |
+| `gpu.VSYNC_MAILBOX` | wait for the refresh, but replace a waiting frame with a newer one: no tearing, less delay |
+| `gpu.VSYNC_IMMEDIATE` | present at once: the least delay, but may tear |
+
+A mode the system lacks falls back to `VSYNC_FIFO`. Raises `ValueError` for an unknown mode, `TypeError` for a
+non-int. The software window has no vsync setting: it paces frames by the `fps` you give `run()`.
+
+### Window.get_vsync_modes()
+
+The vsync modes this window's system offers, in number order; always including `VSYNC_FIFO`.
 
 ### Window.adapter
 
@@ -844,7 +1018,7 @@ images with `Canvas.to_image()` and drawn onto `window.canvas`; images from `win
 
 ### Window.flip()
 
-Present the canvas. Waits for the display's refresh. Use it in a polling loop.
+Present the canvas. With `VSYNC_FIFO` (the default) it waits for the display's refresh. Use it in a polling loop.
 
 ### Window.events()
 
@@ -860,7 +1034,8 @@ Change the window's title.
 
 ### Window.set_size(size)
 
-Ask for the window to be resized (logical pixels). The window system may decline.
+Ask for the window to be resized (logical pixels). The window system may decline. A fixed canvas keeps its size
+and is scaled to fit; a following one takes the new size.
 
 ### Window.run(on_frame, on_event=None, fps=0)
 

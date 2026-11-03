@@ -171,6 +171,63 @@ int32_t bk_display_set_max_size(BkDisplay *d, uint32_t w, uint32_t h);
 Switching to `BK_SURFACE_FOLLOW` resizes the surface at once and queues a `BK_EV_RESIZED` event; switching back to
 `BK_SURFACE_FIXED` keeps the current size. Limits that cross are refused with `BK_ERR_INVALID`.
 
+The GPU window (`BK_GPU` and `BK_WINDOW`) has the same options and calls: `bk_gpu_window_open_ex` with the same
+`BkWindowOptions`, and `bk_gpu_window_surface_mode`, `_set_surface_mode`, `_high_dpi`, `_scale_factor`, `_window_size`,
+`_set_resizable`, `_set_min_size` and `_set_max_size`. A following canvas is resized when the event is delivered; the
+`BkGpuCanvas` pointer from `bk_gpu_window_canvas` stays valid. `bk_gpu_canvas_resize` resizes any canvas the same way
+as `bk_surface_resize`.
+
+## Window modes, monitors and vsync
+
+`window_mode` in `BkWindowOptions` opens a window `BK_WINDOW_WINDOWED` (the default), `BK_WINDOW_BORDERLESS` (covering
+its monitor at the monitor's own video mode) or `BK_WINDOW_MAXIMIZED`. `BK_WINDOW_EXCLUSIVE` (the monitor switched to a
+video mode of your choice) needs a mode from the monitor's list, so it is set once the window is open. `vsync` picks how
+a GPU window presents frames: `BK_VSYNC_FIFO` (the default, on every system: waits for the display's refresh),
+`BK_VSYNC_MAILBOX` (waits too, but a newer frame replaces a waiting one) or `BK_VSYNC_IMMEDIATE` (at once; may tear).
+A mode the system lacks falls back to `BK_VSYNC_FIFO`. The software window ignores `vsync`: it paces frames by `fps`.
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkWindowOptions o = bk_window_options(1280, 720);   /* windowed, BK_VSYNC_FIFO */
+  o.window_mode = BK_WINDOW_BORDERLESS;               /* open covering the monitor */
+  o.vsync = BK_VSYNC_MAILBOX;                         /* for a GPU window */
+  if (bk_window_options_check(&o) != BK_OK) return 1;
+
+  o.window_mode = BK_WINDOW_EXCLUSIVE;                /* needs a video mode: chosen after opening */
+  if (bk_window_options_check(&o) != BK_ERR_INVALID) return 2;
+  uint8_t why[160];
+  size_t n = bk_last_error_message(why, sizeof why);
+  printf("%.*s\n", (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+  return 0;
+}
+```
+
+Monitors are numbered from 0 in the order the system lists them. Each call below exists for the software window
+(`bk_display_*`, taking a `BkDisplay *`) and the GPU window (`bk_gpu_window_*`, taking a `BkGpuWindow *`):
+
+```
+int32_t bk_display_window_mode(const BkDisplay *d);              /* BK_WINDOW_*, as the system reports it now */
+int32_t bk_display_set_window_mode(const BkDisplay *d, uint32_t mode, int32_t monitor, const BkVideoMode *video);
+int32_t bk_display_monitor_count(const BkDisplay *d);
+int32_t bk_display_current_monitor(const BkDisplay *d, uint32_t *out);     /* BK_ERR_INVALID if unknown */
+int32_t bk_display_monitor_info(const BkDisplay *d, uint32_t i, BkMonitorInfo *out);
+size_t bk_display_monitor_name(const BkDisplay *d, uint32_t i, uint8_t *buf, size_t cap);
+size_t bk_display_video_modes(const BkDisplay *d, uint32_t i, BkVideoMode *out, size_t cap); /* largest first */
+
+int32_t bk_gpu_window_vsync(const BkGpuWindow *d);                 /* BK_VSYNC_* in use */
+int32_t bk_gpu_window_set_vsync(BkGpuWindow *d, uint32_t mode);    /* returns the mode now in use */
+size_t bk_gpu_window_vsync_modes(const BkGpuWindow *d, uint32_t *out, size_t cap); /* always has BK_VSYNC_FIFO */
+```
+
+`monitor` is -1 for the window's own monitor. For `BK_WINDOW_EXCLUSIVE`, `video` must be one of the monitor's modes
+from `bk_display_video_modes` (`BK_ERR_INVALID` otherwise); the other modes ignore it, and it may be null. A
+`BkVideoMode` is `width`, `height` (screen pixels), `bit_depth` and `refresh_millihertz` (59940 is 59.94 Hz); a
+`BkMonitorInfo` is the monitor's `x`, `y`, `width`, `height` on the desktop, its `refresh_millihertz` (0 if unknown)
+and its `scale`. The window answers a change of mode with a `BK_EV_RESIZED` event.
+
 ## Audio
 
 Define `BK_AUDIO` before including `brightkiln.h` to see these declarations (the library has them when it is built with the

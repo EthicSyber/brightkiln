@@ -1238,3 +1238,34 @@ fn ecs_sprites_match_software() {
     draw_sprites(&mut sw, &draws, Some(&cam), &|i| (i == 1).then_some((&sw_img, Some(&sheet))));
     assert_close("ecs_sprites", &canvas.read_pixels().unwrap(), &sw, 2);
 }
+
+#[test]
+fn a_resized_canvas_keeps_its_top_left_pixels_like_a_surface() {
+    let ctx = gpu!();
+    let draw = |w: u32, h: u32| {
+        let mut s = Surface::new(w, h);
+        let mut c = Canvas::new(&ctx, w, h).unwrap();
+        for (i, r) in [Rect { x: 1, y: 1, w: 9, h: 5 }, Rect { x: 6, y: 3, w: 8, h: 8 }].into_iter().enumerate() {
+            let col = Color::new(200, 40 + 100 * i as u8, 90, 180);
+            s.rect(r, col);
+            c.fill_rect(r, col);
+        }
+        s.set_clip(Some(Rect { x: 2, y: 2, w: 3, h: 3 }));
+        c.set_clip(Some(Rect { x: 2, y: 2, w: 3, h: 3 }));
+        (s, c)
+    };
+    for (w, h) in [(20, 6), (7, 13), (3, 3), (16, 12)] {
+        let (mut s, mut c) = draw(16, 12);
+        assert!(s.resize(w, h));
+        c.resize(w, h).unwrap();
+        assert_eq!(c.clip(), Rect { x: 0, y: 0, w: w as i32, h: h as i32 }, "the clip is lifted");
+        // Drawing after the resize lands on the new texture, unclipped.
+        s.rect(Rect { x: 0, y: 0, w: 2, h: 2 }, Color::new(9, 9, 9, 255));
+        c.fill_rect(Rect { x: 0, y: 0, w: 2, h: 2 }, Color::new(9, 9, 9, 255));
+        let got = c.read_pixels().unwrap();
+        assert_close(&format!("resized to {w} x {h}"), &got, &s, 2);
+    }
+    let (_, mut c) = draw(16, 12);
+    assert!(c.resize(1 << 20, 1).is_err());
+    assert_eq!((c.width(), c.height()), (16, 12), "unchanged after a failed resize");
+}

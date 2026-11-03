@@ -4,13 +4,21 @@
 //! You draw on [`GpuDisplay::canvas`] with the GPU renderer and call [`GpuDisplay::flip`]; the canvas
 //! is then scaled onto the window by a small full-screen pass (nearest-neighbour, using the same
 //! integer mapping as the software window, so the two look identical at any window size).
+//!
+//! Like the software window, the canvas is either fixed (the default: it keeps its size and is scaled to the
+//! window) or follows the window's size ([`BK_SURFACE_FOLLOW`](crate::BK_SURFACE_FOLLOW)): it is then resized,
+//! in place, whenever you are given a `BK_EV_RESIZED` event, so the event, the canvas and mouse positions agree.
 
 use super::{Canvas, GpuContext, GpuError};
 use crate::display::{
-    create_window, park_event_loop, run_loop, set_grab, take_event_loop, Input, InputEvent, PointerState, RunEvent,
-    Shown,
+    create_window, current_monitor, monitor_count, monitor_info, monitor_name, park_event_loop, run_loop, set_grab,
+    set_window_mode, take_event_loop, video_modes, window_mode, Input, InputEvent, PointerState, RunEvent, Shown,
+    BK_EV_RESIZED,
 };
-use crate::window_size::WindowOptions;
+use crate::window_size::{
+    check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
+    BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX, SURFACE_MODE_ERROR,
+};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use winit::event::WindowEvent;
@@ -55,6 +63,13 @@ pub struct GpuDisplay {
     sizes: wgpu::Buffer,
     ctx: Arc<GpuContext>,
     input: Input,
+    // BK_SURFACE_FIXED or BK_SURFACE_FOLLOW, high-DPI, size limits, and the vsync modes the system offers.
+    mode: u32,
+    high_dpi: bool,
+    min: (u32, u32),
+    max: (u32, u32),
+    vsync_offered: Vec<u32>,
+    vsync: u32,
     window: Arc<Window>,
     event_loop: Option<EventLoop<()>>,
 }
@@ -72,8 +87,24 @@ impl GpuDisplay {
     /// Open a window whose drawing surface is a `w` x `h` GPU canvas. Must be called on the main
     /// thread (a macOS requirement).
     pub fn open(w: u32, h: u32, title: &str) -> Result<Self, GpuError> {
+        Self::open_with(&WindowOptions::new(w, h), title)
+    }
+
+    /// Open a window as `opts` says (see [`WindowOptions`]): with `BK_SURFACE_FOLLOW` the canvas starts at the
+    /// window's size and follows it. `opts.vsync` picks how frames are presented (see [`set_vsync`](Self::set_vsync)).
+    /// Must be called on the main thread.
+    ///
+    /// ```no_run
+    /// use brightkiln::gpu::GpuDisplay;
+    /// use brightkiln::{WindowOptions, BK_SURFACE_FOLLOW, BK_VSYNC_MAILBOX};
+    /// let opts = WindowOptions { surface: BK_SURFACE_FOLLOW, vsync: BK_VSYNC_MAILBOX, ..WindowOptions::new(800, 450) };
+    /// let mut d = GpuDisplay::open_with(&opts, "follows its size").unwrap();
+    /// println!("scale {}, canvas {} wide, vsync {}", d.scale_factor(), d.canvas().width(), d.vsync());
+    /// ```
+    pub fn open_with(opts: &WindowOptions, title: &str) -> Result<Self, GpuError> {
+        opts.validate().map_err(GpuError::Device)?;
         let event_loop = take_event_loop().map_err(GpuError::Device)?;
-        match Self::build(&event_loop, w, h, title) {
+        match Self::build(&event_loop, opts, title) {
             Ok(mut d) => {
                 d.event_loop = Some(event_loop);
                 Ok(d)
@@ -85,8 +116,17 @@ impl GpuDisplay {
         }
     }
 
-    fn build(el: &EventLoop<()>, w: u32, h: u32, title: &str) -> Result<Self, GpuError> {
-        let window = create_window(el, &WindowOptions::new(w, h), title).map_err(GpuError::Device)?;
+    fn build(el: &EventLoop<()>, opts: &WindowOptions, title: &str) -> Result<Self, GpuError> {
+        let window = create_window(el, opts, title).map_err(GpuError::Device)?;
+        // If anything below fails, the window must not linger on screen.
+        let hide = |e: GpuError, w: &Window| {
+            w.set_visible(false);
+            e
+        };
+        Self::build_on(window.clone(), opts).map_err(|e| hide(e, &window))
+    }
+
+    fn build_on(window: Arc<Window>, opts: &WindowOptions) -> Result<Self, GpuError> {
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window.clone()).map_err(|e| GpuError::Device(e.to_string()))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -108,7 +148,9 @@ impl GpuDisplay {
             .copied()
             .find(|f| !f.is_srgb())
             .ok_or_else(|| GpuError::Device("the surface offers only sRGB formats".into()))?;
-        config.present_mode = wgpu::PresentMode::Fifo; // vsync; supported everywhere
+        let vsync_offered: Vec<u32> = caps.present_modes.iter().filter_map(|m| vsync_of(*m)).collect();
+        let vsync = pick_vsync(opts.vsync, &vsync_offered).map_err(GpuError::Device)?;
+        config.present_mode = present_mode(vsync);
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
         }
@@ -180,6 +222,12 @@ impl GpuDisplay {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let high_dpi = opts.high_dpi != 0;
+        let mut input = Input::new();
+        input.set_follow((opts.surface == BK_SURFACE_FOLLOW).then_some(high_dpi));
+        input.set_scale(window.scale_factor());
+        input.set_max_side(ctx.max_dimension());
+        let (w, h) = input.follow_of((size.width, size.height)).unwrap_or((opts.width, opts.height));
         let canvas = Canvas::new(&ctx, w, h)?;
         Ok(Self {
             canvas,
@@ -189,16 +237,170 @@ impl GpuDisplay {
             blit_layout,
             sizes,
             ctx,
-            input: Input::new(),
+            input,
+            mode: opts.surface,
+            high_dpi,
+            min: (opts.min_width, opts.min_height),
+            max: (opts.max_width, opts.max_height),
+            vsync_offered,
+            vsync,
             window,
             event_loop: None,
         })
     }
 
-    /// The canvas you draw on. Its size is the size you passed to [`GpuDisplay::open`]; the window
-    /// may be resized freely and the canvas is scaled to fit.
+    /// The canvas you draw on. A fixed canvas keeps the size you opened the window at and is scaled to fit the
+    /// window; a following one is resized with the window (the same `Canvas`, so references to it stay good).
     pub fn canvas(&mut self) -> &mut Canvas {
         &mut self.canvas
+    }
+
+    /// `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW`.
+    pub fn surface_mode(&self) -> u32 {
+        self.mode
+    }
+
+    /// Whether a following canvas has one pixel per screen pixel (see [`WindowOptions::high_dpi`]).
+    pub fn high_dpi(&self) -> bool {
+        self.high_dpi
+    }
+
+    /// Switch the canvas between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
+    /// it at once and queues a `BK_EV_RESIZED` event with its size; switching to `BK_SURFACE_FIXED` keeps its
+    /// current size (scaled to fill the window from then on). Resizing keeps the top-left pixels.
+    pub fn set_surface_mode(&mut self, mode: u32, high_dpi: bool) -> Result<(), GpuError> {
+        if mode != BK_SURFACE_FIXED && mode != BK_SURFACE_FOLLOW {
+            return Err(GpuError::Device(SURFACE_MODE_ERROR.to_string()));
+        }
+        (self.mode, self.high_dpi) = (mode, high_dpi);
+        let follow = (mode == BK_SURFACE_FOLLOW).then_some(high_dpi);
+        self.input.set_follow(follow);
+        if follow.is_some() {
+            let size = self.window.inner_size();
+            self.input.set_scale(self.window.scale_factor());
+            if let Some(e) = self.input.resized((size.width, size.height)) {
+                self.resize_canvas(e.a as u32, e.b as u32)?;
+                self.input.push(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// The window's scale factor: screen pixels per logical pixel (2 on most high-DPI screens).
+    pub fn scale_factor(&self) -> f64 {
+        self.window.scale_factor()
+    }
+
+    /// The window's inner size in screen (physical) pixels.
+    pub fn window_size(&self) -> (u32, u32) {
+        let s = self.window.inner_size();
+        (s.width, s.height)
+    }
+
+    /// Let the user resize the window, or not.
+    pub fn set_resizable(&self, resizable: bool) {
+        self.window.set_resizable(resizable);
+    }
+
+    /// The smallest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
+    /// it is larger than the maximum.
+    pub fn set_min_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+        check_limits((w, h), self.max)?;
+        self.min = (w, h);
+        self.window.set_min_inner_size(crate::display::min_limit((w, h)));
+        Ok(())
+    }
+
+    /// The largest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
+    /// it is smaller than the minimum.
+    pub fn set_max_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+        check_limits(self.min, (w, h))?;
+        self.max = (w, h);
+        self.window.set_max_inner_size(crate::display::max_limit((w, h)));
+        Ok(())
+    }
+
+    /// The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
+    /// `BK_WINDOW_EXCLUSIVE` (as the system reports it: the user may have changed it).
+    pub fn window_mode(&self) -> u32 {
+        window_mode(&self.window)
+    }
+
+    /// Change the window's mode. `monitor` picks the monitor for borderless and exclusive fullscreen (`None`: the
+    /// window's own); exclusive fullscreen needs one of that monitor's [`video_modes`](Self::video_modes).
+    pub fn set_window_mode(&self, mode: u32, monitor: Option<u32>, video: Option<&VideoMode>) -> Result<(), String> {
+        set_window_mode(&self.window, mode, monitor, video)
+    }
+
+    /// How many monitors there are (numbered from 0, in the order the system lists them).
+    pub fn monitor_count(&self) -> u32 {
+        monitor_count(&self.window)
+    }
+
+    /// The number of the monitor the window is on, if the system says.
+    pub fn current_monitor(&self) -> Option<u32> {
+        current_monitor(&self.window)
+    }
+
+    /// Where monitor `i` is and how large.
+    pub fn monitor_info(&self, i: u32) -> Result<MonitorInfo, String> {
+        monitor_info(&self.window, i)
+    }
+
+    /// Monitor `i`'s name ("" if the system gives none).
+    pub fn monitor_name(&self, i: u32) -> Result<String, String> {
+        monitor_name(&self.window, i)
+    }
+
+    /// Monitor `i`'s video modes for exclusive fullscreen, largest first.
+    pub fn video_modes(&self, i: u32) -> Result<Vec<VideoMode>, String> {
+        video_modes(&self.window, i)
+    }
+
+    /// How frames are presented now: `BK_VSYNC_FIFO`, `BK_VSYNC_MAILBOX` or `BK_VSYNC_IMMEDIATE`.
+    pub fn vsync(&self) -> u32 {
+        self.vsync
+    }
+
+    /// The vsync modes this window's system offers (always including `BK_VSYNC_FIFO`), in number order.
+    pub fn vsync_modes(&self) -> Vec<u32> {
+        let mut v = self.vsync_offered.clone();
+        v.push(BK_VSYNC_FIFO);
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Choose how frames are presented: `BK_VSYNC_FIFO` waits for the display's refresh (never tears; always
+    /// available), `BK_VSYNC_MAILBOX` waits too but drops a waiting frame for a newer one, `BK_VSYNC_IMMEDIATE`
+    /// presents at once (may tear). A mode the system lacks falls back to `BK_VSYNC_FIFO`. Returns the mode in use.
+    pub fn set_vsync(&mut self, mode: u32) -> Result<u32, String> {
+        let got = pick_vsync(mode, &self.vsync_offered)?;
+        if got != self.vsync {
+            self.vsync = got;
+            self.config.present_mode = present_mode(got);
+            if self.config.width > 0 && self.config.height > 0 {
+                self.surface.configure(&self.ctx.device, &self.config);
+            }
+        }
+        Ok(got)
+    }
+
+    /// A following canvas takes its new size when the program is given the `BK_EV_RESIZED` event.
+    fn after_delivery(&mut self, e: &InputEvent) {
+        if e.kind == BK_EV_RESIZED && self.mode == BK_SURFACE_FOLLOW && e.a > 0 && e.b > 0 {
+            // A size the device cannot make was never reported (see `Input::set_max_side`), so this only fails
+            // if the device is lost; the canvas then keeps its size and the next flip reports the error.
+            let _ = self.resize_canvas(e.a as u32, e.b as u32);
+        }
+    }
+
+    /// Resize the canvas if its size differs (an unchanged size keeps its clip, like the software window).
+    fn resize_canvas(&mut self, w: u32, h: u32) -> Result<(), GpuError> {
+        if (self.canvas.w, self.canvas.h) == (w, h) {
+            return Ok(());
+        }
+        self.canvas.resize(w, h)
     }
 
     pub fn context(&self) -> &Arc<GpuContext> {
@@ -235,8 +437,8 @@ impl GpuDisplay {
         set_grab(&self.window, mode)
     }
 
-    /// Ask the window system to resize the window to `w` x `h` (logical pixels); it may decline. The canvas
-    /// keeps its size and is scaled to fit.
+    /// Ask the window system to resize the window to `w` x `h` (logical pixels); it may decline. A fixed canvas
+    /// keeps its size and is scaled to fit; a following one takes the new size.
     pub fn set_size(&self, w: u32, h: u32) {
         let _ = self.window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
     }
@@ -267,11 +469,13 @@ impl GpuDisplay {
     pub fn poll(&mut self) -> Option<InputEvent> {
         let logical = (self.canvas.w, self.canvas.h);
         let el = self.event_loop.as_mut()?;
-        self.input.poll(el, &self.window, logical)
+        let e = self.input.poll(el, &self.window, logical)?;
+        self.after_delivery(&e);
+        Some(e)
     }
 
-    /// Send queued drawing to the GPU and present the canvas, scaled to the window. Blocks until the
-    /// display is ready for a new frame (vsync).
+    /// Send queued drawing to the GPU and present the canvas, scaled to the window. With `BK_VSYNC_FIFO` (the
+    /// default) it blocks until the display is ready for a new frame.
     pub fn flip(&mut self) -> Result<(), GpuError> {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
@@ -361,8 +565,41 @@ impl Shown for GpuDisplay {
     }
     fn deliver(&mut self, e: &InputEvent) {
         self.input.deliver(e);
+        self.after_delivery(e);
     }
     fn present(&mut self) -> Result<(), GpuError> {
         self.flip()
+    }
+}
+
+/// The vsync number for a present mode we offer, if it is one.
+fn vsync_of(m: wgpu::PresentMode) -> Option<u32> {
+    match m {
+        wgpu::PresentMode::Fifo => Some(BK_VSYNC_FIFO),
+        wgpu::PresentMode::Mailbox => Some(BK_VSYNC_MAILBOX),
+        wgpu::PresentMode::Immediate => Some(BK_VSYNC_IMMEDIATE),
+        _ => None,
+    }
+}
+
+fn present_mode(vsync: u32) -> wgpu::PresentMode {
+    match vsync {
+        BK_VSYNC_MAILBOX => wgpu::PresentMode::Mailbox,
+        BK_VSYNC_IMMEDIATE => wgpu::PresentMode::Immediate,
+        _ => wgpu::PresentMode::Fifo,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vsync_numbers_and_present_modes_match() {
+        for v in [BK_VSYNC_FIFO, BK_VSYNC_MAILBOX, BK_VSYNC_IMMEDIATE] {
+            assert_eq!(vsync_of(present_mode(v)), Some(v));
+        }
+        assert_eq!(vsync_of(wgpu::PresentMode::FifoRelaxed), None);
+        assert_eq!(vsync_of(wgpu::PresentMode::AutoVsync), None);
     }
 }

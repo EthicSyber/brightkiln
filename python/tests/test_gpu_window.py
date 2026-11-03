@@ -25,9 +25,9 @@ pytestmark = pytest.mark.skipif(
 W, H = 320, 240
 
 
-def open_window(size, caption):
+def open_window(size, caption, **kw):
     try:
-        return gpu.Window(size, caption)
+        return gpu.Window(size, caption, **kw)
     except bk.BrightkilnError as e:
         if os.environ.get("BRIGHTKILN_REQUIRE_DISPLAY"):
             pytest.fail(f"could not open a GPU window: {e}")
@@ -140,3 +140,80 @@ def test_window_pixels_match_the_software_renderer(size):
     # Opaque shapes are identical; only the translucent circle (~10% of the scene) may differ by blending rounding.
     assert max(diffs) <= 2, f"largest channel difference {max(diffs)}"
     assert different / len(diffs) <= 0.12, f"{100 * different / len(diffs):.1f}% of pixels differ"
+
+
+def _resized(win, size, seconds=5.0):
+    got, end = [], time.time() + seconds
+    while time.time() < end and not any(e.type == bk.VIDEORESIZE and e.size == size for e in got):
+        got += win.events()
+        win.flip()
+        time.sleep(0.02)
+    return got
+
+
+def test_a_following_canvas_takes_the_window_size():
+    win = open_window((200, 100), "kilngpufollow", follow=True, min_size=(50, 40), max_size=(800, 600),
+                      vsync=gpu.VSYNC_MAILBOX)
+    try:
+        cv = win.canvas
+        assert win.get_follow() is True
+        assert win.get_scale() == 1.0  # xvfb
+        assert cv.get_size() == win.get_window_size() == (200, 100)
+        assert win.get_vsync() in win.get_vsync_modes()
+        assert win.get_vsync_modes()[0] == gpu.VSYNC_FIFO
+        wid = subprocess.check_output(["xdotool", "search", "--name", "^kilngpufollow$"]).split()[0].decode()
+        subprocess.run(["xdotool", "windowsize", wid, "300", "150"], check=True)
+        got = _resized(win, (300, 150))
+        r = [e for e in got if e.type == bk.VIDEORESIZE][-1]
+        assert (r.size, r.window_size, r.scale) == ((300, 150), (300, 150), 1.0)
+        assert win.canvas is cv and cv.get_size() == (300, 150)  # the same Canvas, resized
+        cv.clear((9, 8, 7))
+        bk.draw.rect(cv, (200, 10, 10), (290, 140, 10, 10))  # the new bottom-right corner is drawable
+        assert cv.get_at((295, 145)) == (200, 10, 10, 255)
+        win.flip()
+
+        # Mouse positions are in canvas pixels: one per window pixel here.
+        subprocess.run(["xdotool", "mousemove", "--window", wid, "250", "120"], check=True)
+        got, end = [], time.time() + 3
+        while time.time() < end and not any(e.type == bk.MOUSEMOTION for e in got):
+            got += win.events()
+            time.sleep(0.02)
+        motions = [e.pos for e in got if e.type == bk.MOUSEMOTION]
+        assert motions and motions[-1] == (250, 120), got
+
+        win.set_follow(False)
+        subprocess.run(["xdotool", "windowsize", wid, "200", "100"], check=True)
+        _resized(win, (200, 100))
+        assert cv.get_size() == (300, 150)
+        win.set_follow(True)
+        assert cv.get_size() == (200, 100)
+        assert any(e.type == bk.VIDEORESIZE and e.size == (200, 100) for e in win.events())
+
+        for m in (gpu.VSYNC_FIFO, gpu.VSYNC_MAILBOX, gpu.VSYNC_IMMEDIATE):
+            got = win.set_vsync(m)
+            assert got == (m if m in win.get_vsync_modes() else gpu.VSYNC_FIFO) == win.get_vsync()
+            win.flip()
+        with pytest.raises(ValueError):
+            win.set_vsync(3)
+        with pytest.raises(TypeError):
+            win.set_vsync(True)
+        with pytest.raises(ValueError):
+            win.set_min_size((900, 10))  # above the maximum
+        win.set_max_size(None)
+        win.set_resizable(False)
+        win.set_resizable(True)
+        assert win.get_window_mode() in (bk.WINDOWED, bk.MAXIMIZED)
+        assert isinstance(win.get_monitors(), list)
+        with pytest.raises(ValueError):
+            win.set_window_mode(bk.EXCLUSIVE)
+    finally:
+        win.close()
+
+
+def test_gpu_window_options_are_checked():
+    for kw, err in [({"vsync": 3}, ValueError), ({"vsync": "fifo"}, TypeError), ({"follow": 1}, TypeError),
+                    ({"window_mode": bk.EXCLUSIVE}, ValueError), ({"min_size": (9, 9), "max_size": (5, 5)}, ValueError)]:
+        with pytest.raises(err):
+            gpu.Window((64, 64), "kilnbad", **kw)
+    with pytest.raises(ValueError):
+        gpu.Window((0, 64))

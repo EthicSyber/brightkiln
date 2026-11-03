@@ -14,6 +14,17 @@
   `display.get_follow` / `set_follow` / `get_scale` / `get_window_size` / `set_resizable` / `set_min_size` /
   `set_max_size`, and `window_size` and `scale` on `VIDEORESIZE` events. A window that fails to open no longer loses
   the event loop for the next one.
+- Piece 2a: the GPU window's canvas can follow the window's size too (`GpuDisplay::open_with`, C
+  `bk_gpu_window_open_ex`, Python `gpu.Window(..., follow=True, ...)` with every `display.set_mode` keyword), resized
+  in place behind the same handle when the `BK_EV_RESIZED` event is delivered, with mouse positions and events in
+  canvas pixels and the scale factor; never larger than the GPU allows. `Canvas::resize` / `bk_gpu_canvas_resize` /
+  `Canvas.resize` keep the top-left pixels like `Surface::resize`. Window modes for both windows: windowed,
+  borderless fullscreen, maximized and exclusive fullscreen (`BK_WINDOW_*`; Python `WINDOWED`, `BORDERLESS`,
+  `MAXIMIZED`, `EXCLUSIVE`), at open (`WindowOptions::window_mode`) and at any time (`set_window_mode`), with the
+  monitor list, each monitor's video modes (largest first) and the current monitor (`BkVideoMode`, `BkMonitorInfo`;
+  Python `VideoMode`, `Monitor`, `get_monitors`, `list_modes`). Vsync for GPU windows (`BK_VSYNC_FIFO`, `_MAILBOX`,
+  `_IMMEDIATE`; `WindowOptions::vsync`, `set_vsync`, `vsync_modes`), falling back to FIFO where the system lacks a
+  mode. `BkWindowOptions` gains `window_mode` and `vsync` at the end.
 
 ## 0.30.0 (2026-11-02)
 

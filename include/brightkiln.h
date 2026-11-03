@@ -1783,6 +1783,41 @@
  */
 #define BK_SURFACE_FOLLOW 1
 
+/**
+ * An ordinary window with a frame (the default).
+ */
+#define BK_WINDOW_WINDOWED 0
+
+/**
+ * A frameless window covering a whole monitor, at the monitor's own video mode (switching to it is quick).
+ */
+#define BK_WINDOW_BORDERLESS 1
+
+/**
+ * A framed window as large as the monitor's work area allows.
+ */
+#define BK_WINDOW_MAXIMIZED 2
+
+/**
+ * The monitor switched to a video mode of your choice ([`VideoMode`]), with the window covering it.
+ */
+#define BK_WINDOW_EXCLUSIVE 3
+
+/**
+ * Wait for the display's vertical refresh; never tears, may queue a frame (the default; always available).
+ */
+#define BK_VSYNC_FIFO 0
+
+/**
+ * Wait for the refresh, but replace a waiting frame with a newer one: no tearing, less delay.
+ */
+#define BK_VSYNC_MAILBOX 1
+
+/**
+ * Present at once: least delay, may tear.
+ */
+#define BK_VSYNC_IMMEDIATE 2
+
 #if defined(BK_WINDOW)
 #define BK_EV_QUIT 1
 #endif
@@ -2118,6 +2153,16 @@ typedef struct {
    * The tallest the user can make the window; 0 for no limit.
    */
   uint32_t max_height;
+  /**
+   * How the window opens: `BK_WINDOW_WINDOWED` (the default), `BK_WINDOW_BORDERLESS` or `BK_WINDOW_MAXIMIZED`
+   * (exclusive fullscreen needs a video mode, so it is chosen once the window is open).
+   */
+  uint32_t window_mode;
+  /**
+   * GPU windows: `BK_VSYNC_FIFO` (the default), `BK_VSYNC_MAILBOX` or `BK_VSYNC_IMMEDIATE`, falling back to
+   * `BK_VSYNC_FIFO` where the system lacks the mode. The software window ignores it and paces by frame rate.
+   */
+  uint32_t vsync;
 } BkWindowOptions;
 
 #if defined(BK_AUDIO)
@@ -3688,6 +3733,40 @@ typedef struct {
 } BkPointerState;
 #endif
 
+/**
+ * One of a monitor's video modes, for exclusive fullscreen. Sizes are in screen pixels.
+ */
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  /**
+   * Bits per pixel.
+   */
+  uint32_t bit_depth;
+  /**
+   * The refresh rate in thousandths of a hertz (59940 is 59.94 Hz).
+   */
+  uint32_t refresh_millihertz;
+} BkVideoMode;
+
+/**
+ * A monitor: where it is on the desktop and how large, in screen pixels.
+ */
+typedef struct {
+  int32_t x;
+  int32_t y;
+  uint32_t width;
+  uint32_t height;
+  /**
+   * The current refresh rate in thousandths of a hertz, 0 if unknown.
+   */
+  uint32_t refresh_millihertz;
+  /**
+   * Screen pixels per logical pixel on this monitor.
+   */
+  double scale;
+} BkMonitorInfo;
+
 #if defined(BK_WINDOW)
 /**
  * Called when a frame is due. Draw on the display's surface, then return nonzero to present it and keep
@@ -3776,7 +3855,7 @@ int32_t bk_surface_resize(BkSurface *s,
 
 /**
  * Default options for a `w` x `h` window (logical pixels): a fixed surface of that size, resizable, high-DPI on, no
- * size limits. Change the fields you need and pass them to `bk_display_open_ex`.
+ * size limits, windowed, `BK_VSYNC_FIFO`. Change the fields you need and pass them to `bk_display_open_ex`.
  */
 BkWindowOptions bk_window_options(uint32_t w,
                                   uint32_t h);
@@ -9839,6 +9918,18 @@ int32_t bk_gpu_canvas_set_clip(BkGpuCanvas *c,
 
 #if defined(BK_GPU)
 /**
+ * Change the canvas's size, like `bk_surface_resize`: pixels in both sizes keep their place at the top left, new
+ * pixels are transparent, the clip is lifted, and queued drawing is done first. `BK_ERR_INVALID` (canvas unchanged)
+ * for a size the device cannot make. A window's canvas can be resized too, but a following one takes the window's
+ * size again at the next `BK_EV_RESIZED`.
+ */
+int32_t bk_gpu_canvas_resize(BkGpuCanvas *c,
+                             uint32_t w,
+                             uint32_t h);
+#endif
+
+#if defined(BK_GPU)
+/**
  * Remove the canvas's clip rectangle.
  */
 int32_t bk_gpu_canvas_reset_clip(BkGpuCanvas *c);
@@ -9920,6 +10011,171 @@ int32_t bk_gpu_window_set_cursor_visible(const BkGpuWindow *d, int32_t visible);
  */
 int32_t bk_gpu_window_set_cursor_grab(const BkGpuWindow *d,
                                       uint32_t mode);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Open a GPU window as `opts` says (see `bk_window_options`; with `BK_SURFACE_FOLLOW` the canvas follows the
+ * window's size, and `opts->vsync` picks how frames are presented), titled with `title_len` bytes of UTF-8 at
+ * `title` (null with 0 for no title). Main thread only. Null on failure, with the reason in `bk_last_error`.
+ */
+BkGpuWindow *bk_gpu_window_open_ex(const BkWindowOptions *opts,
+                                   const char *title,
+                                   size_t title_len);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW` (or an error).
+ */
+int32_t bk_gpu_window_surface_mode(const BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * 1 if a following canvas has one pixel per screen pixel, 0 if one per logical pixel.
+ */
+int32_t bk_gpu_window_high_dpi(const BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Switch the canvas between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes it
+ * at once (keeping the top-left pixels; the canvas pointer stays valid) and queues a `BK_EV_RESIZED` event;
+ * switching to `BK_SURFACE_FIXED` keeps its current size.
+ */
+int32_t bk_gpu_window_set_surface_mode(BkGpuWindow *d,
+                                       uint32_t mode,
+                                       int32_t high_dpi);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The window's scale factor: screen pixels per logical pixel (2 on most high-DPI screens).
+ */
+int32_t bk_gpu_window_scale_factor(const BkGpuWindow *d, double *out);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The window's inner size in screen (physical) pixels.
+ */
+int32_t bk_gpu_window_window_size(const BkGpuWindow *d, uint32_t *w, uint32_t *h);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Let the user resize the window (1) or not (0).
+ */
+int32_t bk_gpu_window_set_resizable(BkGpuWindow *d, int32_t resizable);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The smallest size the user can make the window, in logical pixels (0 on a side: no limit there).
+ * `BK_ERR_INVALID` if it is larger than the maximum.
+ */
+int32_t bk_gpu_window_set_min_size(BkGpuWindow *d, uint32_t w, uint32_t h);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The largest size the user can make the window, in logical pixels (0 on a side: no limit there).
+ * `BK_ERR_INVALID` if it is smaller than the minimum.
+ */
+int32_t bk_gpu_window_set_max_size(BkGpuWindow *d, uint32_t w, uint32_t h);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * How frames are presented now: `BK_VSYNC_FIFO`, `BK_VSYNC_MAILBOX` or `BK_VSYNC_IMMEDIATE`; negative on error.
+ */
+int32_t bk_gpu_window_vsync(const BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Choose how frames are presented (see `BK_VSYNC_FIFO`). A mode the system lacks falls back to
+ * `BK_VSYNC_FIFO`. Returns the mode now in use, or `BK_ERR_INVALID` for an unknown mode.
+ */
+int32_t bk_gpu_window_set_vsync(BkGpuWindow *d, uint32_t mode);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Write up to `cap` of the vsync modes this window's system offers to `out`, in number order (always including
+ * `BK_VSYNC_FIFO`). Returns how many there are in all. `out` may be null to count.
+ */
+size_t bk_gpu_window_vsync_modes(const BkGpuWindow *d,
+                                 uint32_t *out,
+                                 size_t cap);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
+ * `BK_WINDOW_EXCLUSIVE`, as the system reports it (the user may have changed it); negative on error.
+ */
+int32_t bk_gpu_window_window_mode(const BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Change the window's mode. `monitor` (borderless and exclusive fullscreen) is a monitor number from 0, or -1
+ * for the window's own monitor. Exclusive fullscreen needs `video`, one of that monitor's modes from
+ * `bk_gpu_window_video_modes`; the other modes ignore it (it may be null). `BK_ERR_INVALID` for an unknown mode,
+ * monitor or video mode. The window system answers with a `BK_EV_RESIZED` event once the size has changed.
+ */
+int32_t bk_gpu_window_set_window_mode(const BkGpuWindow *d,
+                                      uint32_t mode,
+                                      int32_t monitor,
+                                      const BkVideoMode *video);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * How many monitors there are (numbered from 0, in the order the system lists them); negative on error.
+ */
+int32_t bk_gpu_window_monitor_count(const BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Write the number of the monitor the window is on to `out`. `BK_ERR_INVALID` if the system does not say.
+ */
+int32_t bk_gpu_window_current_monitor(const BkGpuWindow *d,
+                                      uint32_t *out);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Where monitor `i` is on the desktop and how large (screen pixels). `BK_ERR_INVALID` if there is no such monitor.
+ */
+int32_t bk_gpu_window_monitor_info(const BkGpuWindow *d,
+                                   uint32_t i,
+                                   BkMonitorInfo *out);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator). Returns the name's
+ * full length; 0 if it has none, or there is no such monitor.
+ */
+size_t bk_gpu_window_monitor_name(const BkGpuWindow *d,
+                                  uint32_t i,
+                                  uint8_t *buf,
+                                  size_t cap);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Write up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
+ * exclusive fullscreen. Returns how many it has in all (0 for no such monitor). `out` may be null to count.
+ */
+size_t bk_gpu_window_video_modes(const BkGpuWindow *d,
+                                 uint32_t i,
+                                 BkVideoMode *out,
+                                 size_t cap);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -10144,6 +10400,73 @@ int32_t bk_display_set_min_size(BkDisplay *d, uint32_t w, uint32_t h);
  * `BK_ERR_INVALID` if it is smaller than the minimum.
  */
 int32_t bk_display_set_max_size(BkDisplay *d, uint32_t w, uint32_t h);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
+ * `BK_WINDOW_EXCLUSIVE`, as the system reports it (the user may have changed it); negative on error.
+ */
+int32_t bk_display_window_mode(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Change the window's mode. `monitor` (borderless and exclusive fullscreen) is a monitor number from 0, or -1
+ * for the window's own monitor. Exclusive fullscreen needs `video`, one of that monitor's modes from
+ * `bk_display_video_modes`; the other modes ignore it (it may be null). `BK_ERR_INVALID` for an unknown mode,
+ * monitor or video mode. The window system answers with a `BK_EV_RESIZED` event once the size has changed.
+ */
+int32_t bk_display_set_window_mode(const BkDisplay *d,
+                                   uint32_t mode,
+                                   int32_t monitor,
+                                   const BkVideoMode *video);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * How many monitors there are (numbered from 0, in the order the system lists them); negative on error.
+ */
+int32_t bk_display_monitor_count(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Write the number of the monitor the window is on to `out`. `BK_ERR_INVALID` if the system does not say.
+ */
+int32_t bk_display_current_monitor(const BkDisplay *d,
+                                   uint32_t *out);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Where monitor `i` is on the desktop and how large (screen pixels). `BK_ERR_INVALID` if there is no such monitor.
+ */
+int32_t bk_display_monitor_info(const BkDisplay *d,
+                                uint32_t i,
+                                BkMonitorInfo *out);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator). Returns the name's
+ * full length; 0 if it has none, or there is no such monitor.
+ */
+size_t bk_display_monitor_name(const BkDisplay *d,
+                               uint32_t i,
+                               uint8_t *buf,
+                               size_t cap);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Write up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
+ * exclusive fullscreen. Returns how many it has in all (0 for no such monitor). `out` may be null to count.
+ */
+size_t bk_display_video_modes(const BkDisplay *d,
+                              uint32_t i,
+                              BkVideoMode *out,
+                              size_t cap);
 #endif
 
 #if defined(BK_WINDOW)

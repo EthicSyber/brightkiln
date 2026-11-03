@@ -70,7 +70,44 @@ int main(void) {
   if (wait_resized(d, &e)) {                                           /* the window system may decline */
     CHECK(bk_surface_width(s) == (uint32_t)e.a && bk_surface_height(s) == (uint32_t)e.b, 24);
   }
+
+  /* Window modes and monitors. Under xvfb there is one monitor with one video mode and no window manager, so this
+   * checks the calls and their answers' shape; switching modes for real is checked by hand. */
+  int monitors = bk_display_monitor_count(d);
+  CHECK(monitors >= 0, 30);
+  CHECK(bk_display_window_mode(d) == BK_WINDOW_WINDOWED, 31);
+  CHECK(bk_display_set_window_mode(d, 7, -1, NULL) == BK_ERR_INVALID, 32);
+  CHECK(strstr(last_error(), "BK_WINDOW_EXCLUSIVE (3)") != NULL, 33);
+  CHECK(bk_display_set_window_mode(d, BK_WINDOW_EXCLUSIVE, -1, NULL) == BK_ERR_INVALID, 34);
+  CHECK(strstr(last_error(), "needs a video mode") != NULL, 35);
+  CHECK(bk_display_set_window_mode(d, BK_WINDOW_BORDERLESS, monitors, NULL) == BK_ERR_INVALID, 36);
+  CHECK(bk_display_set_window_mode(d, BK_WINDOW_BORDERLESS, -2, NULL) == BK_ERR_INVALID, 37);
+  CHECK(bk_display_video_modes(d, (uint32_t)monitors, NULL, 0) == 0, 38);  /* no such monitor */
+  BkMonitorInfo info;
+  CHECK(bk_display_monitor_info(d, (uint32_t)monitors, &info) == BK_ERR_INVALID, 39);
+  if (monitors > 0) {
+    uint32_t cur = 0;
+    if (bk_display_current_monitor(d, &cur) == BK_OK) CHECK(cur < (uint32_t)monitors, 40);
+    CHECK(bk_display_monitor_info(d, 0, &info) == BK_OK && info.width > 0 && info.scale > 0, 41);
+    uint8_t name[64];
+    size_t name_len = bk_display_monitor_name(d, 0, name, sizeof name);
+    CHECK(name_len < 4096, 42);
+    BkVideoMode modes[64];
+    size_t n = bk_display_video_modes(d, 0, modes, 64);
+    for (size_t i = 1; i < n && i < 64; i++)                          /* largest first */
+      CHECK((uint64_t)modes[i - 1].width * modes[i - 1].height >= (uint64_t)modes[i].width * modes[i].height, 43);
+    BkVideoMode bogus = {12345, 3, 32, 1000};
+    CHECK(bk_display_set_window_mode(d, BK_WINDOW_EXCLUSIVE, 0, &bogus) == BK_ERR_INVALID, 44);
+    CHECK(strstr(last_error(), "not one of the monitor's") != NULL, 45);
+    CHECK(bk_display_set_window_mode(d, BK_WINDOW_BORDERLESS, 0, NULL) == BK_OK, 46);
+    for (int i = 0; i < 5; i++) { BkInputEvent x; while (bk_display_poll(d, &x) == 1) {} bk_display_flip(d); }
+    CHECK(bk_display_set_window_mode(d, BK_WINDOW_MAXIMIZED, -1, NULL) == BK_OK, 47);
+    CHECK(bk_display_set_window_mode(d, BK_WINDOW_WINDOWED, -1, NULL) == BK_OK, 48);
+  }
   bk_display_close(d);
+  CHECK(bk_display_window_mode(NULL) == BK_ERR_NULL && bk_display_monitor_count(NULL) == BK_ERR_NULL, 49);
+  CHECK(bk_display_video_modes(NULL, 0, NULL, 0) == 0 && bk_display_monitor_name(NULL, 0, NULL, 0) == 0, 50);
+  CHECK(bk_display_set_window_mode(NULL, 0, -1, NULL) == BK_ERR_NULL, 51);
   CHECK(bk_display_surface_mode(NULL) == BK_ERR_NULL && bk_display_scale_factor(NULL, &scale) == BK_ERR_NULL, 25);
   CHECK(bk_display_high_dpi(NULL) == BK_ERR_NULL && bk_display_window_size(NULL, &w, &h) == BK_ERR_NULL, 26);
   CHECK(bk_display_set_surface_mode(NULL, 0, 1) == BK_ERR_NULL && bk_display_set_resizable(NULL, 1) == BK_ERR_NULL, 27);

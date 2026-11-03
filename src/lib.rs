@@ -98,7 +98,10 @@ pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
 pub use text::Font;
 pub use tiles::{SolidTiles, TileBodyOptions, TileCollider, TileError, TileLayer, TileSet};
 pub use timers::{Timers, BK_MAX_TIMERS};
-pub use window_size::{WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW};
+pub use window_size::{
+    MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE,
+    BK_VSYNC_MAILBOX, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED, BK_WINDOW_WINDOWED,
+};
 
 pub mod imageio {
     pub use crate::image_io::{decode, encode_png};
@@ -309,7 +312,7 @@ pub unsafe extern "C" fn bk_surface_resize(s: *mut Surface, w: u32, h: u32) -> i
 }
 
 /// Default options for a `w` x `h` window (logical pixels): a fixed surface of that size, resizable, high-DPI on, no
-/// size limits. Change the fields you need and pass them to `bk_display_open_ex`.
+/// size limits, windowed, `BK_VSYNC_FIFO`. Change the fields you need and pass them to `bk_display_open_ex`.
 #[no_mangle]
 pub extern "C" fn bk_window_options(w: u32, h: u32) -> WindowOptions {
     WindowOptions::new(w, h)
@@ -543,6 +546,7 @@ pub unsafe extern "C" fn bk_font_measure(
 #[cfg(feature = "window")]
 mod display_ffi {
     use super::*;
+    use crate::window_size::{MonitorInfo, VideoMode};
     use std::ffi::{c_char, CStr};
 
     unsafe fn cstr(p: *const c_char) -> String {
@@ -709,6 +713,106 @@ mod display_ffi {
                 BK_ERR_INVALID
             }
         }
+    }
+
+    /// The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
+    /// `BK_WINDOW_EXCLUSIVE`, as the system reports it (the user may have changed it); negative on error.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_window_mode(d: *const Display) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.window_mode() as i32)
+    }
+
+    /// Change the window's mode. `monitor` (borderless and exclusive fullscreen) is a monitor number from 0, or -1
+    /// for the window's own monitor. Exclusive fullscreen needs `video`, one of that monitor's modes from
+    /// `bk_display_video_modes`; the other modes ignore it (it may be null). `BK_ERR_INVALID` for an unknown mode,
+    /// monitor or video mode. The window system answers with a `BK_EV_RESIZED` event once the size has changed.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_set_window_mode(
+        d: *const Display,
+        mode: u32,
+        monitor: i32,
+        video: *const VideoMode,
+    ) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        let mon = match monitor {
+            -1 => None,
+            m if m >= 0 => Some(m as u32),
+            _ => {
+                set_last_error("the monitor must be a number from 0, or -1 for the window's own");
+                return BK_ERR_INVALID;
+            }
+        };
+        match catch_unwind(AssertUnwindSafe(|| d.set_window_mode(mode, mon, video.as_ref()))) {
+            Ok(Ok(())) => BK_OK,
+            Ok(Err(e)) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+            Err(_) => BK_ERR_PANIC,
+        }
+    }
+
+    /// How many monitors there are (numbered from 0, in the order the system lists them); negative on error.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_monitor_count(d: *const Display) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.monitor_count() as i32)
+    }
+
+    /// Write the number of the monitor the window is on to `out`. `BK_ERR_INVALID` if the system does not say.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_current_monitor(d: *const Display, out: *mut u32) -> i32 {
+        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        match d.current_monitor() {
+            Some(i) => {
+                *out = i;
+                BK_OK
+            }
+            None => {
+                set_last_error("the system does not say which monitor the window is on");
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// Where monitor `i` is on the desktop and how large (screen pixels). `BK_ERR_INVALID` if there is no such monitor.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_monitor_info(d: *const Display, i: u32, out: *mut MonitorInfo) -> i32 {
+        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        match d.monitor_info(i) {
+            Ok(m) => {
+                *out = m;
+                BK_OK
+            }
+            Err(e) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator). Returns the name's
+    /// full length; 0 if it has none, or there is no such monitor.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_monitor_name(d: *const Display, i: u32, buf: *mut u8, cap: usize) -> usize {
+        d.as_ref().and_then(|d| d.monitor_name(i).ok()).map_or(0, |n| copy_out(&n, buf, cap))
+    }
+
+    /// Write up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
+    /// exclusive fullscreen. Returns how many it has in all (0 for no such monitor). `out` may be null to count.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_video_modes(
+        d: *const Display,
+        i: u32,
+        out: *mut VideoMode,
+        cap: usize,
+    ) -> usize {
+        let Some(modes) = d.as_ref().and_then(|d| d.video_modes(i).ok()) else { return 0 };
+        if !out.is_null() {
+            for (k, m) in modes.iter().take(cap).enumerate() {
+                *out.add(k) = *m;
+            }
+        }
+        modes.len()
     }
 
     /// 1 = event written to `out`, 0 = queue empty, <0 = error.

@@ -28,6 +28,101 @@ pub const BK_SURFACE_FOLLOW: u32 = 1;
 
 pub(crate) const SURFACE_MODE_ERROR: &str = "the surface mode must be BK_SURFACE_FIXED (0) or BK_SURFACE_FOLLOW (1)";
 
+/// An ordinary window with a frame (the default).
+pub const BK_WINDOW_WINDOWED: u32 = 0;
+/// A frameless window covering a whole monitor, at the monitor's own video mode (switching to it is quick).
+pub const BK_WINDOW_BORDERLESS: u32 = 1;
+/// A framed window as large as the monitor's work area allows.
+pub const BK_WINDOW_MAXIMIZED: u32 = 2;
+/// The monitor switched to a video mode of your choice ([`VideoMode`]), with the window covering it.
+pub const BK_WINDOW_EXCLUSIVE: u32 = 3;
+
+/// Wait for the display's vertical refresh; never tears, may queue a frame (the default; always available).
+pub const BK_VSYNC_FIFO: u32 = 0;
+/// Wait for the refresh, but replace a waiting frame with a newer one: no tearing, less delay.
+pub const BK_VSYNC_MAILBOX: u32 = 1;
+/// Present at once: least delay, may tear.
+pub const BK_VSYNC_IMMEDIATE: u32 = 2;
+
+pub(crate) const WINDOW_MODE_ERROR: &str = "the window mode must be BK_WINDOW_WINDOWED (0), BK_WINDOW_BORDERLESS (1), \
+     BK_WINDOW_MAXIMIZED (2) or BK_WINDOW_EXCLUSIVE (3)";
+pub(crate) const OPEN_EXCLUSIVE_ERROR: &str =
+    "a window cannot open in exclusive fullscreen: open it, then choose one of its monitor's video modes";
+pub(crate) const VSYNC_ERROR: &str = "vsync must be BK_VSYNC_FIFO (0), BK_VSYNC_MAILBOX (1) or BK_VSYNC_IMMEDIATE (2)";
+#[cfg(feature = "window")]
+pub(crate) const NO_MONITOR_ERROR: &str = "there is no monitor with that number";
+#[cfg(feature = "window")]
+pub(crate) const NEED_VIDEO_MODE_ERROR: &str = "exclusive fullscreen needs a video mode";
+#[cfg(feature = "window")]
+pub(crate) const UNKNOWN_VIDEO_MODE_ERROR: &str = "that video mode is not one of the monitor's";
+
+/// One of a monitor's video modes, for exclusive fullscreen. Sizes are in screen pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VideoMode {
+    pub width: u32,
+    pub height: u32,
+    /// Bits per pixel.
+    pub bit_depth: u32,
+    /// The refresh rate in thousandths of a hertz (59940 is 59.94 Hz).
+    pub refresh_millihertz: u32,
+}
+
+/// A monitor: where it is on the desktop and how large, in screen pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorInfo {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// The current refresh rate in thousandths of a hertz, 0 if unknown.
+    pub refresh_millihertz: u32,
+    /// Screen pixels per logical pixel on this monitor.
+    pub scale: f64,
+}
+
+/// Put video modes in the order they are listed: largest first, then highest refresh rate, then deepest colour,
+/// with repeats removed. The order depends only on the modes, never on how the system listed them.
+///
+/// ```
+/// use brightkiln::window_size::{sort_video_modes, VideoMode};
+/// let m = |w, h, r| VideoMode { width: w, height: h, bit_depth: 32, refresh_millihertz: r };
+/// let mut v = vec![m(800, 600, 60000), m(1920, 1080, 60000), m(1920, 1080, 120000), m(800, 600, 60000)];
+/// sort_video_modes(&mut v);
+/// assert_eq!(v, [m(1920, 1080, 120000), m(1920, 1080, 60000), m(800, 600, 60000)]);
+/// ```
+pub fn sort_video_modes(modes: &mut Vec<VideoMode>) {
+    let key = |m: &VideoMode| (m.width as u64 * m.height as u64, m.width, m.refresh_millihertz, m.bit_depth, m.height);
+    modes.sort_by_key(|m| std::cmp::Reverse(key(m)));
+    modes.dedup();
+}
+
+/// The vsync mode a GPU window gets when it asks for `wanted` and the system offers `offered`: `wanted` if offered,
+/// else [`BK_VSYNC_FIFO`] (every system has it). `Err` for an unknown mode.
+///
+/// ```
+/// use brightkiln::window_size::{pick_vsync, BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX};
+/// assert_eq!(pick_vsync(BK_VSYNC_MAILBOX, &[BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE]), Ok(BK_VSYNC_FIFO));
+/// assert_eq!(pick_vsync(BK_VSYNC_IMMEDIATE, &[BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE]), Ok(BK_VSYNC_IMMEDIATE));
+/// assert!(pick_vsync(7, &[BK_VSYNC_FIFO]).is_err());
+/// ```
+pub fn pick_vsync(wanted: u32, offered: &[u32]) -> Result<u32, String> {
+    if wanted > BK_VSYNC_IMMEDIATE {
+        return Err(VSYNC_ERROR.to_string());
+    }
+    Ok(if offered.contains(&wanted) { wanted } else { BK_VSYNC_FIFO })
+}
+
+/// Check a window mode number.
+pub(crate) fn check_window_mode(mode: u32) -> Result<(), String> {
+    if mode > BK_WINDOW_EXCLUSIVE {
+        Err(WINDOW_MODE_ERROR.to_string())
+    } else {
+        Ok(())
+    }
+}
+
 /// A usable scale factor: anything that is not a positive finite number counts as 1.
 fn sane_scale(scale: f64) -> f64 {
     if scale.is_nan() || scale <= 0.0 || scale.is_infinite() {
@@ -114,6 +209,12 @@ pub struct WindowOptions {
     pub max_width: u32,
     /// The tallest the user can make the window; 0 for no limit.
     pub max_height: u32,
+    /// How the window opens: `BK_WINDOW_WINDOWED` (the default), `BK_WINDOW_BORDERLESS` or `BK_WINDOW_MAXIMIZED`
+    /// (exclusive fullscreen needs a video mode, so it is chosen once the window is open).
+    pub window_mode: u32,
+    /// GPU windows: `BK_VSYNC_FIFO` (the default), `BK_VSYNC_MAILBOX` or `BK_VSYNC_IMMEDIATE`, falling back to
+    /// `BK_VSYNC_FIFO` where the system lacks the mode. The software window ignores it and paces by frame rate.
+    pub vsync: u32,
 }
 
 impl WindowOptions {
@@ -136,11 +237,13 @@ impl WindowOptions {
             min_height: 0,
             max_width: 0,
             max_height: 0,
+            window_mode: BK_WINDOW_WINDOWED,
+            vsync: BK_VSYNC_FIFO,
         }
     }
 
-    /// Check the options: a size of at least 1 x 1, a known surface mode, yes/no fields 0 or 1, and limits that do
-    /// not cross (see [`check_limits`]).
+    /// Check the options: a size of at least 1 x 1, a known surface mode, yes/no fields 0 or 1, limits that do
+    /// not cross (see [`check_limits`]), a window mode a window can open in, and a known vsync mode.
     pub fn validate(&self) -> Result<(), String> {
         if self.width == 0 || self.height == 0 {
             return Err("the window size must be at least 1 x 1".to_string());
@@ -151,7 +254,12 @@ impl WindowOptions {
         if !matches!(self.high_dpi, 0 | 1) || !matches!(self.resizable, 0 | 1) {
             return Err("high_dpi and resizable must be 0 or 1".to_string());
         }
-        check_limits((self.min_width, self.min_height), (self.max_width, self.max_height))
+        check_limits((self.min_width, self.min_height), (self.max_width, self.max_height))?;
+        check_window_mode(self.window_mode)?;
+        if self.window_mode == BK_WINDOW_EXCLUSIVE {
+            return Err(OPEN_EXCLUSIVE_ERROR.to_string());
+        }
+        pick_vsync(self.vsync, &[]).map(|_| ())
     }
 }
 
@@ -198,6 +306,9 @@ mod tests {
             (WindowOptions { resizable: -1, ..o }, "0 or 1"),
             (WindowOptions { min_width: 11, max_width: 10, ..o }, "larger than the maximum"),
             (WindowOptions { min_height: 11, max_height: 10, ..o }, "larger than the maximum"),
+            (WindowOptions { window_mode: 4, ..o }, "BK_WINDOW_EXCLUSIVE (3)"),
+            (WindowOptions { window_mode: BK_WINDOW_EXCLUSIVE, ..o }, "cannot open in exclusive"),
+            (WindowOptions { vsync: 3, ..o }, "BK_VSYNC_IMMEDIATE (2)"),
         ];
         for (opts, want) in bad {
             let e = opts.validate().unwrap_err();
@@ -205,5 +316,49 @@ mod tests {
         }
         // A limit on one side only, or a minimum with no maximum, is fine.
         assert_eq!(WindowOptions { min_width: 500, max_height: 5, ..o }.validate(), Ok(()));
+        for (mode, vsync) in [(BK_WINDOW_BORDERLESS, BK_VSYNC_MAILBOX), (BK_WINDOW_MAXIMIZED, BK_VSYNC_IMMEDIATE)] {
+            assert_eq!(WindowOptions { window_mode: mode, vsync, ..o }.validate(), Ok(()));
+        }
+    }
+
+    #[test]
+    fn vsync_falls_back_to_fifo() {
+        let all = [BK_VSYNC_FIFO, BK_VSYNC_MAILBOX, BK_VSYNC_IMMEDIATE];
+        for w in all {
+            assert_eq!(pick_vsync(w, &all), Ok(w));
+            assert_eq!(pick_vsync(w, &[BK_VSYNC_FIFO]), Ok(BK_VSYNC_FIFO));
+            assert_eq!(pick_vsync(w, &[]), Ok(BK_VSYNC_FIFO));
+        }
+        assert_eq!(pick_vsync(3, &all).unwrap_err(), VSYNC_ERROR);
+        assert_eq!(pick_vsync(u32::MAX, &all).unwrap_err(), VSYNC_ERROR);
+    }
+
+    #[test]
+    fn window_modes_are_checked() {
+        for m in [BK_WINDOW_WINDOWED, BK_WINDOW_BORDERLESS, BK_WINDOW_MAXIMIZED, BK_WINDOW_EXCLUSIVE] {
+            assert_eq!(check_window_mode(m), Ok(()));
+        }
+        assert_eq!(check_window_mode(4).unwrap_err(), WINDOW_MODE_ERROR);
+    }
+
+    #[test]
+    fn video_modes_sort_the_same_whatever_order_they_come_in() {
+        let m = |w, h, d, r| VideoMode { width: w, height: h, bit_depth: d, refresh_millihertz: r };
+        let want = vec![
+            m(2560, 1440, 32, 60000),
+            m(1920, 1200, 32, 60000),
+            m(1920, 1080, 32, 144000),
+            m(1920, 1080, 32, 59940),
+            m(1920, 1080, 24, 59940),
+            m(1440, 1080, 32, 60000),
+            m(640, 480, 32, 60000),
+        ];
+        let mut rev: Vec<_> = want.iter().rev().copied().collect();
+        rev.extend(want.iter().copied()); // repeats too
+        sort_video_modes(&mut rev);
+        assert_eq!(rev, want);
+        let mut one = vec![m(1, 1, 8, 0)];
+        sort_video_modes(&mut one);
+        assert_eq!(one, [m(1, 1, 8, 0)]);
     }
 }

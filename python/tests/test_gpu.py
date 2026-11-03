@@ -242,3 +242,21 @@ def test_font_draw_rejects_bad_arguments_on_a_canvas(ctx):
         font.draw(cv, "x", (2**31, 0), 16)
     with pytest.raises(ValueError):
         font.draw(cv, "x", (0, 0), 16, (300, 0, 0))
+
+
+def test_a_resized_canvas_keeps_its_top_left_pixels_like_a_surface(ctx):
+    for size in [(20, 6), (7, 13), (3, 3)]:
+        cv, s = ctx.canvas((16, 12)), bk.Surface((16, 12))
+        for t in (cv, s):
+            bk.draw.rect(t, (200, 40, 90, 255), (1, 1, 9, 5))
+            bk.draw.rect(t, (20, 140, 90, 255), (6, 3, 8, 8))
+            t.set_clip((2, 2, 3, 3))
+            t.resize(size)
+            assert t.get_clip() == (0, 0) + size
+            bk.draw.rect(t, (9, 9, 9), (0, 0, 2, 2))
+        assert cv.get_size() == size
+        assert cv.to_bytes() == s.to_bytes(), size
+    cv = ctx.canvas((4, 4))
+    with pytest.raises(ValueError):
+        cv.resize((1 << 20, 1))
+    assert cv.get_size() == (4, 4)
