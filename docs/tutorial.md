@@ -11,8 +11,9 @@ They are all run by the test suite (`python/tests/test_docs.py`), so they work a
    `--features gpu`: `cargo build --release --features gpu`.
 2. Run scripts from the repository root with the Python package on the path:
    `PYTHONPATH=python python3 myscript.py` (or put your script in `python/`).
-3. The text examples load a font file called `DejaVuSans.ttf`. Any TrueType or OpenType file works; a copy
-   lives in `tests/assets/`. Put the one you use next to your script.
+3. The text examples use the built-in font, `bk.Font.builtin()`: bk_sans, which covers printable ASCII, the
+   arrows and the minus sign. For other characters or another look, load any TrueType or OpenType file with
+   `bk.Font("path/to/font.ttf")`.
 
 Pixels are numbered from the **top-left** corner: `x` grows to the right and `y` grows **downwards**.
 Colours are `(red, green, blue)` or `(red, green, blue, alpha)` with each number from 0 to 255; alpha 255 is
@@ -107,7 +108,7 @@ makes a new surface just big enough for the text. Sizes are in pixels (1 to 512)
 ```python
 import brightkiln as bk
 
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 
 width, height = font.size("Hello, brightkiln!", 32)        # measure before drawing
 card = bk.Surface((width + 40, height + 40))
@@ -240,7 +241,7 @@ Here both are used together:
 import brightkiln as bk
 
 screen = bk.display.set_mode((640, 360), "Input")
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 clock = bk.Clock()
 
 x, y = 320, 180
@@ -297,7 +298,7 @@ shortcuts. Use `KEYDOWN` for the keys themselves (Backspace, Enter, shortcuts):
 import brightkiln as bk
 
 screen = bk.display.set_mode((640, 200), "Typing")
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 text = ""
 
 def on_event(event):
@@ -425,7 +426,7 @@ import brightkiln as bk
 W, H = 640, 400
 random.seed(1)
 screen = bk.display.set_mode((W, H), "Catch the stars")
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 
 paddle_x, paddle_w, paddle_h = W // 2, 90, 14
 paddle_y = H - 30
@@ -483,7 +484,7 @@ timers. `bk.timer.after(ms, function)` calls your function once, `ms` millisecon
 import brightkiln as bk
 
 screen = bk.display.set_mode((640, 360), "Timers")
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 state = {"blink": True, "seconds": 0, "message": ""}
 
 bk.timer.every(500, lambda: state.update(blink=not state["blink"]))        # blink twice a second
@@ -591,7 +592,7 @@ A `bk.gpu.Window` is a window whose canvas is drawn by the GPU. Pictures to draw
 ```python gpu window
 import brightkiln as bk
 
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 with bk.gpu.Window((640, 360), "GPU window") as window:    # the with-block closes the window for you
     sprite_surface = bk.Surface((32, 32))
     bk.draw.circle(sprite_surface, (240, 170, 60), (16, 16), 14)
@@ -824,7 +825,7 @@ from brightkiln import actions, gamepad
 W, H = 640, 400
 random.seed(1)
 bk.display.set_mode((W, H), "Catch the stars (with actions)")
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 pads = gamepad.Gamepads()
 controls = actions.Actions("""
     axis move (deadzone 0.1) = keys left right, keys a d, pad left_x, pads dpad_left dpad_right

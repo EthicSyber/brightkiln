@@ -60,7 +60,7 @@ import brightkiln as bk
 
 win = bk.gpu.Window((800, 600), "demo")      # one window at a time, on the main thread
 sprite = win.image(bk.image.load("player.png"))
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 running = True
 while running:
     for e in win.events():
@@ -276,7 +276,7 @@ The same from Rust (`brightkiln::ui`) and C (`bk_ui_*`). Try `python3 python/ui_
 import brightkiln as bk
 
 screen = bk.display.set_mode((640, 480), "demo")
-font = bk.Font("DejaVuSans.ttf")
+font = bk.Font.builtin()
 bk.draw.circle(screen, (240, 170, 60), (320, 240), 40, 3)
 bk.draw.polygon(screen, (80, 200, 140), [(10, 10), (120, 20), (60, 90)])
 font.draw(screen, "hello", (20, 400), 32)
@@ -357,8 +357,9 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 project, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional
 terms or conditions.
 
-The DejaVu Sans font in `tests/assets/` is used only by the tests and keeps its own permissive license
-(`tests/assets/DejaVu-LICENSE.txt`).
+The examples and demos draw text with brightkiln's built-in font, bk_sans, which is made in-house and licensed like
+the rest of brightkiln. The DejaVu Sans font in `tests/assets/` is used only by tests that need a font file or
+characters bk_sans lacks, and keeps its own permissive license (`tests/assets/DejaVu-LICENSE.txt`).
 
 ## Known limits
 

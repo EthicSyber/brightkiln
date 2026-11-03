@@ -214,9 +214,10 @@ def test_random_opaque_scenes_are_pixel_identical(ctx, ops):
 FONT = os.path.join(os.path.dirname(__file__), "..", "..", "tests", "assets", "DejaVuSans.ttf")
 
 
+@pytest.mark.parametrize("builtin", [True, False])
 @pytest.mark.parametrize("size", [8, 14.5, 24, 60])
-def test_font_draw_puts_the_same_glyphs_on_gpu_and_software(ctx, size):
-    font = bk.Font(FONT)
+def test_font_draw_puts_the_same_glyphs_on_gpu_and_software(ctx, size, builtin):
+    font = bk.Font.builtin() if builtin else bk.Font(FONT)
     both(ctx, (260, 120), lambda t: font.draw(t, "Hello, brightkiln!\nsecond line", (6, 4), size, (240, 120, 60)), tol=2)
 
 
@@ -231,8 +232,13 @@ def test_font_draw_clips_and_handles_unicode_on_both(ctx):
     both(ctx, (200, 80), draw, tol=3)
 
 
+def test_builtin_font_marks_match_on_gpu_and_software(ctx):
+    font = bk.Font.builtin()
+    both(ctx, (220, 40), lambda t: font.draw(t, "\u2190 \u2191 \u2192 \u2193  \u22121", (4, 6), 24, (120, 240, 160)), tol=2)
+
+
 def test_font_draw_rejects_bad_arguments_on_a_canvas(ctx):
-    font, cv = bk.Font(FONT), gpu.Canvas((20, 20), ctx)
+    font, cv = bk.Font.builtin(), gpu.Canvas((20, 20), ctx)
     for bad_size in [0, -3, 513, float("nan"), True, "16"]:
         with pytest.raises(ValueError):
             font.draw(cv, "x", (0, 0), bad_size)

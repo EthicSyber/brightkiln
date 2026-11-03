@@ -3919,6 +3919,20 @@ int32_t bk_blit(BkSurface *dst, const BkSurface *src, int32_t x, int32_t y);
  */
 BkFont *bk_font_load(const uint8_t *data, size_t len);
 
+/**
+ * brightkiln's built-in font (bk_sans: printable ASCII, the arrows and the minus sign) as a new font, which you
+ * release with `bk_font_free` like a loaded one. Each call gives a fresh copy with its own glyph cache. Returns null
+ * only if something went badly wrong.
+ */
+BkFont *bk_font_builtin(void);
+
+/**
+ * The built-in font's TrueType file: writes its length to `len` and returns its bytes, or returns null when `len`
+ * is null. The bytes belong to the library and stay valid while it is loaded: never free or change them. Save them
+ * as a `.ttf` file, or pass them to `bk_font_load`.
+ */
+const uint8_t *bk_font_builtin_data(size_t *len);
+
 void bk_font_free(BkFont *f);
 
 /**

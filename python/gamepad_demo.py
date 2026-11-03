@@ -101,7 +101,7 @@ class Bot:
 def main():
     argv = sys.argv[1:]
     opts = demo.Options(argv)
-    font = bk.Font(demo.FONT_PATH)
+    font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
     bot = Bot(pads) if "--virtual" in argv else None

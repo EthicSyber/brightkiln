@@ -495,6 +495,25 @@ pub unsafe extern "C" fn bk_font_load(data: *const u8, len: usize) -> *mut Font 
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// brightkiln's built-in font (bk_sans: printable ASCII, the arrows and the minus sign) as a new font, which you
+/// release with `bk_font_free` like a loaded one. Each call gives a fresh copy with its own glyph cache. Returns null
+/// only if something went badly wrong.
+#[no_mangle]
+pub extern "C" fn bk_font_builtin() -> *mut Font {
+    catch_unwind(|| Box::into_raw(Box::new(Font::builtin()))).unwrap_or(std::ptr::null_mut())
+}
+
+/// The built-in font's TrueType file: writes its length to `len` and returns its bytes, or returns null when `len`
+/// is null. The bytes belong to the library and stay valid while it is loaded: never free or change them. Save them
+/// as a `.ttf` file, or pass them to `bk_font_load`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_font_builtin_data(len: *mut usize) -> *const u8 {
+    let Some(len) = len.as_mut() else { return std::ptr::null() };
+    let data = Font::builtin_bytes();
+    *len = data.len();
+    data.as_ptr()
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn bk_font_free(f: *mut Font) {
     if !f.is_null() {

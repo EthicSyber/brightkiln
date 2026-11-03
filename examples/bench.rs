@@ -49,7 +49,7 @@ fn main() {
             s.blit(&sprite, (i * 7) % 1700, (i * 5) % 800)
         }
     });
-    let mut font = Font::from_bytes(include_bytes!("../tests/assets/DejaVuSans.ttf")).unwrap();
+    let mut font = Font::builtin();
     time("text 200 chars @24px", 50, || {
         font.draw(&mut s, &"The quick brown fox jumps. ".repeat(8), 10, 10, 24.0, opaque)
     });

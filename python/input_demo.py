@@ -58,7 +58,7 @@ def main():
     argv = sys.argv[1:]
     opts = demo.Options(argv)
     use_gpu = "--gpu" in argv
-    font = bk.Font(demo.FONT_PATH)
+    font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     log, typed, wheel = [], "", [0.0, 0.0]
 

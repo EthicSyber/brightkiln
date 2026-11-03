@@ -625,7 +625,7 @@ class Game:
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
-    font = bk.Font(demo.FONT_PATH)
+    font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
     game = Game()

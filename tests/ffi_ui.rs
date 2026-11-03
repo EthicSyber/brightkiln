@@ -904,8 +904,7 @@ fn styles_themes_fonts_and_images() {
         assert_eq!(bk_ui_style(ui, b, null_mut()), BK_ERR_NULL);
 
         // Fonts: the C font handle stays the caller's.
-        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/DejaVuSans.ttf")).unwrap();
-        let f = bk_font_load(data.as_ptr(), data.len());
+        let f = bk_font_builtin();
         assert!(!f.is_null());
         let mut fid = 0;
         assert_eq!(bk_ui_register_font(ui, f, &mut fid), BK_OK);

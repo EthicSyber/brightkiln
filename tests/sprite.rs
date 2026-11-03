@@ -182,9 +182,7 @@ fn whole_pixel_moves_shift_the_result_exactly() {
 #[test]
 fn clip_limits_every_operation() {
     let src = sprite(9, 7);
-    let font = std::cell::RefCell::new(
-        brightkiln::Font::from_bytes(&std::fs::read("tests/assets/DejaVuSans.ttf").unwrap()).unwrap(),
-    );
+    let font = std::cell::RefCell::new(brightkiln::Font::builtin());
     type Op = Box<dyn Fn(&mut Surface)>;
     let ops: Vec<Op> = vec![
         Box::new(|s| s.fill(Color::new(1, 2, 3, 255))),

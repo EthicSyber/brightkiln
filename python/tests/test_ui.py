@@ -11,7 +11,6 @@ import brightkiln as bk
 from brightkiln import actions, gpu, ui
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-FONT = os.path.join(ROOT_DIR, "tests", "assets", "DejaVuSans.ttf")
 GOLDEN = os.path.join(ROOT_DIR, "tests", "golden", "ui.png")
 W, H = 560, 520
 
@@ -286,7 +285,7 @@ def test_styles_themes_fonts_and_images():
     assert u.style(b) == t.button
     with pytest.raises(TypeError):
         u.set_style(b, t)
-    f = u.register_font(bk.Font(FONT))
+    f = u.register_font(bk.Font.builtin())
     assert f == 2
     u.set_font(b, f)
     assert any(c.kind == "text" and c.font == 2 and c.text == "Go" for c in u.draw_list())

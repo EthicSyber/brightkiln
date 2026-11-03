@@ -517,7 +517,7 @@ def arrow(target, color, p, n, length):
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
-    font = bk.Font(demo.FONT_PATH)
+    font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
     game = Game("topdown" if "--top-down" in argv else "platformer")

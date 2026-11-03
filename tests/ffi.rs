@@ -76,6 +76,35 @@ fn encode_and_free_roundtrip() {
 }
 
 #[test]
+fn the_builtin_font_from_c() {
+    unsafe {
+        assert!(bk_font_builtin_data(null_mut()).is_null());
+        let mut n = 0usize;
+        let p = bk_font_builtin_data(&mut n);
+        assert!(!p.is_null());
+        assert_eq!(std::slice::from_raw_parts(p, n), brightkiln::Font::builtin_bytes());
+        assert_eq!(bk_font_builtin_data(&mut n), p, "the same bytes every time");
+        let (a, b) = (bk_font_builtin(), bk_font_load(p, n));
+        assert!(!a.is_null() && !b.is_null() && a != b, "each call is a fresh font");
+        let (mut w, mut h) = (0, 0);
+        assert_eq!(bk_font_measure(a, b"".as_ptr() as _, 0, 16.0, &mut w, &mut h), BK_OK);
+        assert_eq!((w, h), (0, 19), "the empty text is one line high");
+        let text = "Move: \u{2190} \u{2192}  \u{2212}1";
+        let (sa, sb) = (bk_surface_new(160, 40), bk_surface_new(160, 40));
+        assert_eq!(bk_font_draw(a, sa, text.as_ptr() as _, text.len(), 2, 2, 20.0, 0xffff_ffff), BK_OK);
+        assert_eq!(bk_font_draw(b, sb, text.as_ptr() as _, text.len(), 2, 2, 20.0, 0xffff_ffff), BK_OK);
+        let px = |s: *mut Surface| std::slice::from_raw_parts(bk_surface_pixels(s), 160 * 40 * 4).to_vec();
+        let ink = px(sa);
+        assert_eq!(ink, px(sb), "the built-in font and its bytes loaded draw the same");
+        assert!(ink.chunks(4).any(|p| p[3] > 0));
+        bk_surface_free(sa);
+        bk_surface_free(sb);
+        bk_font_free(a);
+        bk_font_free(b);
+    }
+}
+
+#[test]
 fn fonts_reject_garbage_and_bad_utf8() {
     unsafe {
         assert!(bk_font_load(null(), 5).is_null());

@@ -305,12 +305,43 @@ Build a `Surface` from raw RGBA bytes. `len(data)` must equal `width * height * 
 
 ## Font
 
-A TrueType or OpenType font.
+A TrueType or OpenType font. `Font.builtin()` gives brightkiln's own font; any other TrueType or OpenType file
+loads with `Font(path)`.
 
 ### Font(path=None, *, data=None)
 
 Load a font from a file path, or from bytes with `data=`. Pass exactly one (`TypeError` otherwise). A file that
 is not a valid font raises `ValueError`; a missing file raises `OSError`.
+
+### Font.builtin()
+
+brightkiln's built-in font, **bk_sans**: a monoline geometric sans made in-house and licensed like brightkiln. It
+covers printable ASCII, the arrows ← ↑ → ↓ and the minus sign −; other characters show its placeholder box. Each
+call returns a fresh copy. At 16 pixels a line is 19 pixels high (`size("", 16)` is `(0, 19)`).
+
+```python
+import brightkiln as bk
+
+font = bk.Font.builtin()
+print(font.size("Score: 120", 16))
+assert font.size("", 16) == (0, 19)
+surf = font.render("Move: ← →", 20, (255, 220, 120))
+assert surf.get_size()[1] > 0
+```
+
+### Font.builtin_data()
+
+The built-in font's TrueType file as `bytes`: save it as a `.ttf` file, or load it with `Font(data=...)` (which
+draws exactly like `Font.builtin()`).
+
+```python
+import brightkiln as bk
+
+data = bk.Font.builtin_data()
+assert data[:4] == b"\x00\x01\x00\x00"         # a TrueType file
+font = bk.Font(data=data)
+assert font.size("Hi", 16) == bk.Font.builtin().size("Hi", 16)
+```
 
 ### Font.size(text, size)
 
@@ -1787,8 +1818,8 @@ because the bottom face button is "A" on an Xbox pad, "Cross" on a PlayStation p
 | `keys a d`, `pads dpad_left dpad_right` | A / D, D-pad Left / D-pad Right | same | same | same |
 | `key ctrl+s`, `mouse shift+left`, `key super+w` | Ctrl+S, Shift+Mouse Left, Cmd+W on macOS and Super+W elsewhere | same | same | same |
 
-Labels are UTF-8 (arrows and the Nintendo "−"), so draw them with a font that has those characters, such as the
-DejaVu Sans the examples use. Labels do not read back as bindings.
+Labels are UTF-8 (arrows and the Nintendo "−"); the built-in font (`Font.builtin()`) has those characters.
+Labels do not read back as bindings.
 
 ### actions.Actions(text=None)
 

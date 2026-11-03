@@ -62,6 +62,44 @@ int main(void) {
 }
 ```
 
+## Text
+
+`BkFont` draws UTF-8 text on a surface (`bk_font_draw`; on a GPU canvas `bk_gpu_font_draw`) and measures it
+(`bk_font_measure`, which gives one line's height for empty text). `bk_font_builtin` makes brightkiln's own font,
+bk_sans (printable ASCII, the arrows ← ↑ → ↓ and the minus sign −); `bk_font_load` reads any TrueType or OpenType
+file from memory. Both are released with `bk_font_free`. `bk_font_builtin_data` gives the built-in font's file
+itself: the bytes belong to the library and stay valid while it is loaded, so never free them.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkFont *font = bk_font_builtin();
+  BkSurface *s = bk_surface_new(200, 40);
+  if (!font || !s) return 1;
+
+  int32_t w = 0, h = 0;
+  if (bk_font_measure(font, "", 0, 16.0f, &w, &h) != BK_OK || h != 19) return 2;  /* one line at 16 px */
+  const char *text = "Score: 120";
+  if (bk_font_measure(font, text, 10, 16.0f, &w, &h) != BK_OK) return 3;
+  printf("%s is %d x %d pixels\n", text, (int)w, (int)h);
+  if (bk_font_draw(font, s, text, 10, 4, 4, 16.0f, 0xffffffffu) != BK_OK) return 4;
+
+  size_t len = 0;
+  const uint8_t *ttf = bk_font_builtin_data(&len);    /* the library's own bytes: do not free */
+  if (!ttf || len < 4 || ttf[0] != 0 || ttf[1] != 1) return 5;
+  BkFont *copy = bk_font_load(ttf, len);              /* draws exactly like bk_font_builtin() */
+  if (!copy) return 6;
+
+  bk_font_free(copy);
+  bk_font_free(font);
+  bk_surface_free(s);
+  return 0;
+}
+```
+
 ## Input
 
 Events arrive as a `BkInputEvent` from `bk_display_poll` / `bk_gpu_window_poll` or in the callbacks below. Its `kind`

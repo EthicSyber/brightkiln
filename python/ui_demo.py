@@ -95,7 +95,7 @@ class Game:
     """Everything but the window: the UI, the actions and the little game. Tests drive it with made-up events, virtual
     pads and `step`."""
 
-    def __init__(self, font_path=demo.FONT_PATH):
+    def __init__(self, second_font=None):
         self.ctl = actions.Actions(DEFAULTS)
         self.ui = u = ui.Ui(W, H)
         self.running, self.log, self.clicks = True, [], []
@@ -107,7 +107,7 @@ class Game:
         self.debug_on, self.frozen, self.orbit, self.phase, self.cheat, self.cheats = False, False, 0.4, 0.0, "", 0
 
         # Fonts and images are registered once and named by ids.
-        self.second_font = u.register_font(bk.Font(font_path))
+        self.second_font = u.register_font(second_font or bk.Font.builtin())
         self.scene_img = u.register_image(bk.Surface((1, 1)))  # resized to the viewport when first drawn
         icon = u.register_image(ship_icon())
 

@@ -127,7 +127,7 @@ fn main() {
 
     if run_mode {
         // Callback main loop: the window system calls us, so frames keep coming during a live resize.
-        let mut font = Font::from_bytes(include_bytes!("../tests/assets/DejaVuSans.ttf")).expect("font");
+        let mut font = Font::builtin();
         let (mut last, mut fps_t, mut fps_n, mut fps) = (Instant::now(), Instant::now(), 0u32, 0.0f32);
         let (mut resizes, mut win_size) = (0u32, (w, h));
         let result = display.run(0, |d, step| match step {

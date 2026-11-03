@@ -11,12 +11,10 @@ Other options: `--frames N` quits after N frames; `--log-stalls` prints any paus
 rate (0 = as fast as the display allows; default 60 for the software window, 0 for the GPU window).
 """
 import math
-import os
 import time
 
 import brightkiln as bk
 
-FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "assets", "DejaVuSans.ttf")
 W, H = 800, 600
 
 

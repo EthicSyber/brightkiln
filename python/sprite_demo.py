@@ -150,7 +150,7 @@ def handle(e, scene, stats):
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
-    font = bk.Font(demo.FONT_PATH)
+    font = bk.Font.builtin()
     scene, stats, clock = Scene(), demo.Stats(opts.log_stalls), [0.0]
     sheet_surface = make_sheet()
     print(f"sprite sheet: {FRAMES} frames of {CELL}x{CELL}", flush=True)

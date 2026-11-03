@@ -82,8 +82,9 @@ impl Font {
         })
     }
 
-    /// brightkiln's built-in font, **bk_sans**: a monoline geometric sans covering printable ASCII, made in-house with
-    /// [`fontgen`](crate::fontgen) from `assets/fonts/bk_sans.glyphs` and licensed like brightkiln (MIT OR
+    /// brightkiln's built-in font, **bk_sans**: a monoline geometric sans covering printable ASCII, the arrows
+    /// ← ↑ → ↓ and the minus sign −, made in-house with [`fontgen`](crate::fontgen) from
+    /// `assets/fonts/bk_sans.glyphs` and licensed like brightkiln (MIT OR
     /// Apache-2.0). Each call loads a fresh copy with its own glyph cache.
     ///
     /// ```
@@ -263,14 +264,14 @@ mod tests {
 
     #[test]
     fn fonts_get_distinct_ids() {
-        let ttf = include_bytes!("../tests/assets/DejaVuSans.ttf");
+        let ttf = Font::builtin_bytes();
         let (a, b) = (Font::from_bytes(ttf).unwrap(), Font::from_bytes(ttf).unwrap());
         assert_ne!(a.id(), b.id());
     }
 
     #[test]
     fn layout_skips_spaces_and_follows_newlines() {
-        let mut f = Font::from_bytes(include_bytes!("../tests/assets/DejaVuSans.ttf")).unwrap();
+        let mut f = Font::builtin();
         let (g, px) = f.layout("a b\nc", 5, 7, 20.0);
         assert_eq!(px, 20.0);
         assert_eq!(g.iter().map(|g| g.ch).collect::<String>(), "abc"); // the space has no bitmap

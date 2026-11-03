@@ -16,7 +16,7 @@ import demo_common as demo
 
 def main():
     opts = demo.Options(sys.argv[1:])
-    font = bk.Font(demo.FONT_PATH)
+    font = bk.Font.builtin()
     bk.display.set_mode((demo.W, demo.H), "brightkiln bounce")
     ball, stats = demo.Ball(), demo.Stats(opts.log_stalls)
 

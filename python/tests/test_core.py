@@ -117,6 +117,27 @@ def test_fonts():
         bk.Font()
 
 
+def test_the_builtin_font():
+    f = bk.Font.builtin()
+    assert f.size("", 16) == (0, 19)  # one line at 16 px
+    w, h = f.size("Hello", 20)
+    assert w > 30 and h >= 20
+    data = bk.Font.builtin_data()
+    assert data[:4] == b"\x00\x01\x00\x00" and data == bk.Font.builtin_data()
+    loaded = bk.Font(data=data)
+    for text in ["Hi there", "Move: \u2190 \u2191 \u2192 \u2193", "\u22121 +1"]:
+        assert f.render(text, 22).to_bytes() == loaded.render(text, 22).to_bytes()
+    # The arrows and the minus sign have glyphs of their own, not the placeholder box.
+    box = f.render("\u0100", 30).to_bytes()
+    marks = [f.render(ch, 30).to_bytes() for ch in "\u2190\u2191\u2192\u2193\u2212"]
+    assert box not in marks and len(set(marks)) == 5
+    assert f.size("\u2212", 30) == f.size("+", 30)
+    assert bk.Font.builtin() is not f
+    for bad in (0, 513):
+        with pytest.raises(ValueError):
+            f.size("x", bad)
+
+
 def test_unicode_text_does_not_crash():
     f = bk.Font(FONT)
     f.render("héllo wörld ✓ 日本語 \U0001F600\nline two", 18)

@@ -60,6 +60,8 @@ _sig = {
     "bk_surface_clip": (c_int32, [_P] + [POINTER(c_int32)] * 4),
     "bk_font_load": (_P, [c_char_p, c_size_t]),
     "bk_font_free": (None, [_P]),
+    "bk_font_builtin": (_P, []),
+    "bk_font_builtin_data": (c_void_p, [POINTER(c_size_t)]),
     "bk_font_draw": (c_int32, [_P, _P, c_char_p, c_size_t, c_int32, c_int32, c_float, c_uint32]),
     "bk_font_measure": (c_int32, [_P, c_char_p, c_size_t, c_float, POINTER(c_int32), POINTER(c_int32)]),
     "bk_sprite_sheet_init": (c_int32, [c_void_p] + [c_uint32] * 6),
@@ -551,7 +553,7 @@ class image:
 
 
 class Font:
-    """A TrueType/OpenType font. `Font(path)` or `Font(data=bytes)`; sizes are in pixels."""
+    """A TrueType/OpenType font. `Font(path)`, `Font(data=bytes)` or `Font.builtin()`; sizes are in pixels."""
 
     def __init__(self, path=None, *, data=None):
         if (path is None) == (data is None):
@@ -563,6 +565,22 @@ class Font:
         self._h = _L.bk_font_load(data, len(data))
         if not self._h:
             raise ValueError("not a valid font file")
+
+    @classmethod
+    def builtin(cls):
+        """brightkiln's built-in font, bk_sans (printable ASCII, the arrows and the minus sign): a fresh copy."""
+        font = cls.__new__(cls)
+        font._h = _L.bk_font_builtin()
+        if not font._h:
+            raise MemoryError("the built-in font could not be made")
+        return font
+
+    @staticmethod
+    def builtin_data():
+        """The built-in font's TrueType file as bytes (save it as a .ttf, or load it with `Font(data=...)`)."""
+        n = c_size_t()
+        p = _L.bk_font_builtin_data(ctypes.byref(n))
+        return ctypes.string_at(p, n.value)
 
     def __del__(self):
         h, self._h = getattr(self, "_h", None), None

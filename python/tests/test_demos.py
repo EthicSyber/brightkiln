@@ -306,7 +306,7 @@ def test_actions_demo_controls_screen_works_with_the_mouse(tmp_path):
         click(demo.MENU.index("load"))                       # no file yet: a message, nothing changes
         assert any("could not load" in line for line in game.log)
         surface = bk.Surface((demo.W, demo.H))
-        game.draw(surface, bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf")))
+        game.draw(surface, bk.Font.builtin())
         click(demo.MENU.index("back"))
         assert game.menu is None
 
@@ -571,7 +571,7 @@ def test_collide_demo_draws_the_same_on_the_gpu():
     if not (gpu.HAS_GPU and gpu.is_available()):
         pytest.skip("no GPU is available here")
     demo, game = _collide_game()
-    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    font = bk.Font.builtin()
     with game.world, game.ctl:
         game.mouse = (700, 230)
         _run(game, 40, [bk.K_RIGHT])
@@ -867,7 +867,7 @@ def test_tilemap_demo_coins_are_culled_and_collected():
     demo, game = _tilemap_game()
     try:
         surface = bk.Surface((demo.W, demo.H))
-        font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+        font = bk.Font.builtin()
         game.draw(surface, font)
         assert 0 < game.shown < len(game.coins)  # the far coins were skipped
         game.place(1500, 590)
@@ -921,7 +921,7 @@ def test_tilemap_demo_draws_the_same_on_the_gpu():
     if not (gpu.HAS_GPU and gpu.is_available()):
         pytest.skip("no GPU is available here")
     demo, game = _tilemap_game()
-    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    font = bk.Font.builtin()
     try:
         game.debug = True
         scenes = [lambda g: _settle(g), lambda g: (g.place(1400, 590), _settle(g, 4)),
@@ -1173,7 +1173,7 @@ def test_particles_demo_draws_the_same_on_the_gpu():
     if not (gpu.HAS_GPU and gpu.is_available()):
         pytest.skip("no GPU is available here")
     demo, game = _particles_game()
-    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    font = bk.Font.builtin()
     try:
         scenes = [lambda g: _run(g, 40, [bk.K_RIGHT]),
                   lambda g: (_run(g, 1, [bk.K_SPACE]), _click(g, (820, 200)), _run(g, 8)),
@@ -1872,7 +1872,7 @@ def test_ecs_demo_save_and_load_carry_on_the_same(tmp_path):
             assert len(game.world) == n and game.world.to_text() == text
             _ecs_play(game, SCRIPT[2:])
             surface = bk.Surface((demo.W, demo.H))
-            game.draw(surface, bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf")))
+            game.draw(surface, bk.Font.builtin())
             return game.world.to_text(), surface.to_bytes()
 
         assert after_load() == after_load()
@@ -1888,7 +1888,7 @@ def test_ecs_demo_draws_the_same_on_the_gpu():
     if not (gpu.HAS_GPU and gpu.is_available()):
         pytest.skip("no GPU is available here")
     demo, game = _ecs_game()
-    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    font = bk.Font.builtin()
     try:
         for i, part in enumerate([SCRIPT[:1], SCRIPT[1:3]]):
             _ecs_play(game, part)

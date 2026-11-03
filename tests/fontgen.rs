@@ -24,6 +24,28 @@ fn bk_sans_ttf_is_built_from_its_source() {
 }
 
 #[test]
+fn bk_sans_has_the_binding_label_marks() {
+    let mut font = Font::builtin();
+    let white = Color { r: 255, g: 255, b: 255, a: 255 };
+    let shape = |font: &mut Font, ch: char| {
+        let mut s = Surface::new(60, 60);
+        font.draw(&mut s, &ch.to_string(), 5, 5, 40.0, white);
+        s.as_bytes().to_vec()
+    };
+    let missing = shape(&mut font, '\u{100}'); // no glyph: the placeholder box
+    let mut seen = Vec::new();
+    for ch in ['\u{2190}', '\u{2191}', '\u{2192}', '\u{2193}', '\u{2212}'] {
+        let ink = shape(&mut font, ch);
+        assert!(ink.chunks(4).any(|p| p[3] > 0), "{ch:?} drew nothing");
+        assert_ne!(ink, missing, "{ch:?} is the placeholder");
+        assert!(!seen.contains(&ink), "{ch:?} looks like another mark");
+        seen.push(ink);
+    }
+    // The minus sign is the plus sign's bar: the same width, so "+1" and "\u{2212}1" line up.
+    assert_eq!(font.measure("\u{2212}", 30.0), font.measure("+", 30.0));
+}
+
+#[test]
 fn bk_sans_covers_printable_ascii() {
     let mut font = Font::builtin();
     let white = Color { r: 255, g: 255, b: 255, a: 255 };

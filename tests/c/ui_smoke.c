@@ -498,12 +498,8 @@ int main(void) {
   CHECK(bk_ui_set_style(ui, quit, &style) == BK_ERR_INVALID, 95);
 
   /* Fonts: the built-in font is 1; a loaded font becomes 2 (the handle stays ours). */
-  FILE *f = fopen("tests/assets/DejaVuSans.ttf", "rb");
-  if (f) {
-    static uint8_t data[1 << 20];
-    size_t n = fread(data, 1, sizeof data, f);
-    fclose(f);
-    BkFont *font = bk_font_load(data, n);
+  {
+    BkFont *font = bk_font_builtin();
     uint32_t font_id;
     CHECK(font && bk_ui_register_font(ui, font, &font_id) == BK_OK && font_id == 2, 100);
     bk_font_free(font);

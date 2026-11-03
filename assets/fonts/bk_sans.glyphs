@@ -411,3 +411,23 @@ line 70 698 180 698 180 330 270 290 180 250 180 -118 70 -118
 glyph ~ 560
 arc 190 265 100 70 180 180
 arc 390 265 100 70 180 -180
+
+# Marks the binding labels use (arrows and the minus sign), after ASCII so the ASCII glyphs keep their ids.
+glyph U+2212 560
+line 70 300 490 300
+
+glyph U+2190 720
+line 110 300 640 300
+line 300 510 90 300 300 90
+
+glyph U+2191 560
+line 280 0 280 660
+line 70 470 280 680 490 470
+
+glyph U+2192 720
+line 80 300 610 300
+line 420 510 630 300 420 90
+
+glyph U+2193 560
+line 280 40 280 700
+line 70 230 280 20 490 230

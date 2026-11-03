@@ -1,6 +1,13 @@
 # Changelog
 ## 0.31.0 (unreleased)
 
+- **Display**, piece 2b: the built-in font from C and Python. `bk_font_builtin()` makes bk_sans as a `BkFont`
+  (released with `bk_font_free`) and `bk_font_builtin_data(&len)` gives its TrueType bytes (owned by the library);
+  Python has `Font.builtin()` and `Font.builtin_data()`. bk_sans gains the arrows ← ↑ → ↓ and the minus sign −,
+  so input-action labels draw with it. The demos, the README, tutorial and reference examples, the Rust examples
+  and the tests that only need some font now use the built-in font; DejaVu Sans stays only for tests that load a
+  font file or need characters bk_sans lacks, and for the existing golden images. `ui_demo.Game` takes an optional
+  `second_font` instead of a font path.
 - **Display**, piece 1: software windows whose surface follows the window's size. `WindowOptions` (C:
   `BkWindowOptions` from `bk_window_options`, checked by `bk_window_options_check`; Rust: `Display::open_with`;
   C: `bk_display_open_ex`) gives the size, the surface mode (`BK_SURFACE_FIXED`, the default and the old behaviour,
