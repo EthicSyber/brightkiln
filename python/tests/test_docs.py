@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, camera, collide, gamepad, gpu, particles, tiles, ui
+from brightkiln import actions, audio, camera, collide, ecs, gamepad, gpu, particles, tiles, ui
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -134,6 +134,8 @@ PUBLIC = [
     ("WidgetStyle", ui.WidgetStyle), ("Theme", ui.Theme), ("UiNav", ui.UiNav), ("UiEvent", ui.UiEvent),
     ("DrawCmd", ui.DrawCmd), ("RowSource", ui.RowSource), ("ViewRow", ui.ViewRow), ("DockTarget", ui.DockTarget),
     ("PropertySource", ui.PropertySource), ("Property", ui.Property), ("PropValue", ui.PropValue), ("Anim", ui.Anim),
+    ("ecs.World", ecs.World), ("ecs.Commands", ecs.Commands), ("ecs.Schedule", ecs.Schedule),
+    ("ecs.SystemCtx", ecs.SystemCtx), ("ecs.Transform", ecs.Transform),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -189,6 +191,13 @@ def test_the_reference_describes_every_public_name():
                                      "PropertySource", "Property", "PropValue", "Anim") if f"ui.{n}" not in reference]
     missing += [f"ui.{n}" for n in dir(ui) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"ui.{n}" not in reference]
+    missing += [f"ecs.{n}" for n in ("World", "Commands", "Schedule", "SystemCtx", "Transform", "ComponentType",
+                                      "EventType", "EventCursor", "WorldTextError", "Name", "Transform2D",
+                                      "GlobalTransform2D", "Velocity", "Sprite", "SpriteAnim", "Body", "Collider",
+                                      "Emitter", "CameraFollow", "Spawned", "Destroyed", "ComponentAdded",
+                                      "ComponentRemoved", "Contact", "AnimFinished") if f"ecs.{n}" not in reference]
+    missing += [f"ecs.{n}" for n in dir(ecs) if n.isupper() and not n.startswith("_") and n != "POINTER"
+                and f"ecs.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"tiles.{n}" not in reference]
     for name in dir(bk):

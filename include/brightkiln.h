@@ -1430,6 +1430,131 @@
  */
 #define BK_UI_EASE_STEP 5
 
+/**
+ * `BkEcsValue.kind` and field kinds: a bool (`i`, 0 or 1).
+ */
+#define BK_ECS_FIELD_BOOL 0
+
+/**
+ * An `int32_t` (`i`).
+ */
+#define BK_ECS_FIELD_I32 1
+
+/**
+ * A `uint32_t` (`u`).
+ */
+#define BK_ECS_FIELD_U32 2
+
+/**
+ * A `float` (`f`).
+ */
+#define BK_ECS_FIELD_F32 3
+
+/**
+ * Two floats (`v`).
+ */
+#define BK_ECS_FIELD_VEC2 4
+
+/**
+ * A colour (`color`, `0xRRGGBBAA`).
+ */
+#define BK_ECS_FIELD_COLOR 5
+
+/**
+ * An entity (`entity`, 0 for none).
+ */
+#define BK_ECS_FIELD_ENTITY 6
+
+/**
+ * An option index (`u`) into the field's option names.
+ */
+#define BK_ECS_FIELD_ENUM 7
+
+/**
+ * UTF-8 text (`text`, `text_len`).
+ */
+#define BK_ECS_FIELD_TEXT 8
+
+/**
+ * The built-in component ids: `Name { name: text }`.
+ */
+#define BK_ECS_C_NAME 1
+
+/**
+ * `Transform2D { pos: vec2, angle: f32, scale: vec2 }`, relative to the parent.
+ */
+#define BK_ECS_C_TRANSFORM2D 2
+
+/**
+ * `GlobalTransform2D` (the same fields), kept by `bk_ecs_propagate_transforms`.
+ */
+#define BK_ECS_C_GLOBAL_TRANSFORM2D 3
+
+/**
+ * `Velocity { linear: vec2, angular: f32 }`.
+ */
+#define BK_ECS_C_VELOCITY 4
+
+/**
+ * `Sprite`.
+ */
+#define BK_ECS_C_SPRITE 5
+
+/**
+ * `SpriteAnim`.
+ */
+#define BK_ECS_C_SPRITE_ANIM 6
+
+/**
+ * `Body` (kept by the physics sync).
+ */
+#define BK_ECS_C_BODY 7
+
+/**
+ * `Collider`.
+ */
+#define BK_ECS_C_COLLIDER 8
+
+/**
+ * `Emitter`.
+ */
+#define BK_ECS_C_EMITTER 9
+
+/**
+ * `CameraFollow`.
+ */
+#define BK_ECS_C_CAMERA_FOLLOW 10
+
+/**
+ * The built-in event kinds: `Spawned { entity }`.
+ */
+#define BK_ECS_EV_SPAWNED 1
+
+/**
+ * `Destroyed { entity }`.
+ */
+#define BK_ECS_EV_DESTROYED 2
+
+/**
+ * `ComponentAdded { entity, component: u32 }`.
+ */
+#define BK_ECS_EV_COMPONENT_ADDED 3
+
+/**
+ * `ComponentRemoved { entity, component: u32 }`.
+ */
+#define BK_ECS_EV_COMPONENT_REMOVED 4
+
+/**
+ * `Contact { a, b: entity, begin: bool }`.
+ */
+#define BK_ECS_EV_CONTACT 5
+
+/**
+ * `AnimFinished { entity }`.
+ */
+#define BK_ECS_EV_ANIM_FINISHED 6
+
 #define BK_PAD_BUTTON_SOUTH 0
 
 #define BK_PAD_BUTTON_EAST 1
@@ -1770,6 +1895,26 @@ typedef struct BkCamera BkCamera;
  * A spatial grid of shapes.
  */
 typedef struct BkCollideGrid BkCollideGrid;
+
+/**
+ * Recorded changes to make to a world later (`bk_ecs_apply`).
+ */
+typedef struct BkEcsCommands BkEcsCommands;
+
+/**
+ * An ordered list of named systems.
+ */
+typedef struct BkEcsSchedule BkEcsSchedule;
+
+/**
+ * What a running system is given: its step length, ticks, commands and event cursors. Valid only during the call.
+ */
+typedef struct BkEcsSystemCtx BkEcsSystemCtx;
+
+/**
+ * A world of entities and their components.
+ */
+typedef struct BkEcsWorld BkEcsWorld;
 
 /**
  * An emitter of particles (or a view of one inside a particle set).
@@ -3182,6 +3327,141 @@ typedef struct {
    */
   void (*release)(void *user);
 } BkUiPropertySource;
+
+/**
+ * A field to register: `name_len` bytes of name and a `BK_ECS_FIELD_*` kind. An enum's option names are in
+ * `options` (`options_len` bytes), separated by `\n`; other kinds take no options.
+ */
+typedef struct {
+  const char *name;
+  size_t name_len;
+  uint32_t kind;
+  const char *options;
+  size_t options_len;
+} BkEcsFieldDef;
+
+/**
+ * About a component or event type.
+ */
+typedef struct {
+  size_t field_count;
+  /**
+   * The size of its bytes (runtime-registered types; 0 for Rust ones).
+   */
+  size_t size;
+  /**
+   * 1 for a type defined in Rust (its bytes cannot be read or written as such), else 0.
+   */
+  uint32_t is_rust;
+} BkEcsTypeInfo;
+
+/**
+ * About one field.
+ */
+typedef struct {
+  /**
+   * A `BK_ECS_FIELD_*`.
+   */
+  uint32_t kind;
+  /**
+   * How many options an enum has (0 for other kinds).
+   */
+  uint32_t option_count;
+  /**
+   * Where it is in the bytes of a runtime-registered type (`SIZE_MAX` for text, and for Rust types).
+   */
+  size_t offset;
+} BkEcsFieldInfo;
+
+/**
+ * One field's value. `kind` (a `BK_ECS_FIELD_*`) says which member holds it. Text going in is `text_len` bytes of
+ * UTF-8 at `text`; coming out, `text` is null and `text_len` the length (read it with the `_text` calls).
+ */
+typedef struct {
+  uint32_t kind;
+  /**
+   * bool (0 or 1) and i32.
+   */
+  int32_t i;
+  /**
+   * u32 and enum option index.
+   */
+  uint32_t u;
+  float f;
+  BkVec2 v;
+  /**
+   * `0xRRGGBBAA`.
+   */
+  uint32_t color;
+  uint64_t entity;
+  const char *text;
+  size_t text_len;
+} BkEcsValue;
+
+/**
+ * A component changed or added after `tick`.
+ */
+typedef struct {
+  uint32_t component;
+  uint64_t tick;
+} BkEcsSince;
+
+/**
+ * Which entities `bk_ecs_query` lists: those with every `with` component, none of the `without` ones, and each
+ * `changed` / `added` component changed / added after its tick. Arrays may be null when their count is 0.
+ */
+typedef struct {
+  const uint32_t *with;
+  size_t with_count;
+  const uint32_t *without;
+  size_t without_count;
+  const BkEcsSince *changed;
+  size_t changed_count;
+  const BkEcsSince *added;
+  size_t added_count;
+} BkEcsQuery;
+
+/**
+ * Where a reader is in the events of one kind: start at `{0}`.
+ */
+typedef struct {
+  uint64_t next;
+} BkEcsEventCursor;
+
+/**
+ * A 2D transform: scale first, then rotate (degrees, clockwise on screen), then move to `pos`.
+ */
+typedef struct {
+  BkVec2 pos;
+  float angle;
+  BkVec2 scale;
+} BkEcsTransform;
+
+/**
+ * A change to make with the world in hand: `run` is called when the commands are applied, `release` (may be null)
+ * once afterwards, or when the commands are freed unapplied.
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  void (*run)(void *user, BkEcsWorld *world);
+  void (*release)(void *user);
+} BkEcsCommandFn;
+
+/**
+ * A system. `run` is called once per `bk_ecs_schedule_run` with the world and the system's context; `release` (may
+ * be null) once when the schedule lets go of it (removed, the schedule freed, or adding it failed).
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  void (*run)(void *user, BkEcsWorld *world, BkEcsSystemCtx *ctx);
+  void (*release)(void *user);
+} BkEcsSystem;
 
 #if defined(BK_WINDOW)
 /**
@@ -8072,6 +8352,680 @@ int32_t bk_ui_imm_animate(BkUi *ui,
                           float duration,
                           float delay,
                           uint32_t ease_);
+
+/**
+ * Makes an empty world (with the built-in components and events). Free with `bk_ecs_world_free`.
+ */
+int32_t bk_ecs_world_new(BkEcsWorld **out_world);
+
+/**
+ * Frees the handle (not from inside one of the world's own callbacks).
+ */
+int32_t bk_ecs_world_free(BkEcsWorld *w);
+
+/**
+ * How many world handles are live (for finding leaks).
+ */
+size_t bk_ecs_world_live_handles(void);
+
+/**
+ * Makes an entity (alive, without components, last among the roots) and writes it to `*entity`.
+ */
+int32_t bk_ecs_spawn(BkEcsWorld *w, uint64_t *entity);
+
+/**
+ * 1 if `entity` is alive, else 0.
+ */
+int32_t bk_ecs_alive(const BkEcsWorld *w, uint64_t entity);
+
+/**
+ * Destroys `entity` and its descendants: 1, or 0 if it was not alive.
+ */
+int32_t bk_ecs_destroy(BkEcsWorld *w, uint64_t entity);
+
+/**
+ * Destroys `entity` only, moving its children to its parent (or the roots) where it was, keeping their place in
+ * the world: 1, or 0 if it was not alive.
+ */
+int32_t bk_ecs_destroy_keep_children(BkEcsWorld *w,
+                                     uint64_t entity);
+
+/**
+ * Writes how many entities are alive to `*count`.
+ */
+int32_t bk_ecs_len(const BkEcsWorld *w, size_t *count);
+
+/**
+ * Lists the live entities by slot index.
+ */
+int32_t bk_ecs_entities(const BkEcsWorld *w, uint64_t *arr, size_t cap, size_t *count);
+
+/**
+ * Destroys every entity.
+ */
+int32_t bk_ecs_clear(BkEcsWorld *w);
+
+/**
+ * Writes the world's tick (it starts at 1) to `*tick`.
+ */
+int32_t bk_ecs_tick(const BkEcsWorld *w, uint64_t *tick);
+
+/**
+ * Advances the tick by one and writes the new one to `*tick` (may be null).
+ */
+int32_t bk_ecs_advance_tick(BkEcsWorld *w, uint64_t *tick);
+
+/**
+ * Registers a component of `n` fields named `name` (`len` bytes) and writes its id to `*id`. Its bytes are laid
+ * out like a C struct of those fields in order (bools 1 byte, enums `uint32_t`, entities `uint64_t`, vec2 two
+ * floats, colours 4 bytes r, g, b, a; text kept apart).
+ */
+int32_t bk_ecs_register(BkEcsWorld *w,
+                        const char *name,
+                        size_t len,
+                        const BkEcsFieldDef *fields,
+                        size_t n,
+                        uint32_t *id);
+
+/**
+ * Writes the id of the component named `name` to `*id` (0 if none): 1 if there is one, else 0.
+ */
+int32_t bk_ecs_component_named(const BkEcsWorld *w, const char *name, size_t len, uint32_t *id);
+
+/**
+ * Lists the component ids in order.
+ */
+int32_t bk_ecs_component_ids(const BkEcsWorld *w, uint32_t *arr, size_t cap, size_t *count);
+
+/**
+ * Describes component `id`.
+ */
+int32_t bk_ecs_component_info(const BkEcsWorld *w, uint32_t id, BkEcsTypeInfo *info);
+
+/**
+ * Writes component `id`'s name.
+ */
+int32_t bk_ecs_component_name(const BkEcsWorld *w,
+                              uint32_t id,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
+
+/**
+ * Describes field `field` of component `id`.
+ */
+int32_t bk_ecs_component_field(const BkEcsWorld *w,
+                               uint32_t id,
+                               uint32_t field,
+                               BkEcsFieldInfo *info);
+
+/**
+ * Writes the name of field `field` of component `id`.
+ */
+int32_t bk_ecs_component_field_name(const BkEcsWorld *w,
+                                    uint32_t id,
+                                    uint32_t field,
+                                    uint8_t *buf,
+                                    size_t cap,
+                                    size_t *len);
+
+/**
+ * Writes the name of option `option` of enum field `field` of component `id`.
+ */
+int32_t bk_ecs_component_option_name(const BkEcsWorld *w,
+                                     uint32_t id,
+                                     uint32_t field,
+                                     uint32_t option,
+                                     uint8_t *buf,
+                                     size_t cap,
+                                     size_t *len);
+
+/**
+ * Writes the index of component `id`'s field named `name` to `*index`: 1 if there is one, else 0.
+ */
+int32_t bk_ecs_field_index(const BkEcsWorld *w,
+                           uint32_t id,
+                           const char *name,
+                           size_t len,
+                           uint32_t *index);
+
+/**
+ * Lists the components `entity` has, in id order.
+ */
+int32_t bk_ecs_components_of(const BkEcsWorld *w,
+                             uint64_t entity,
+                             uint32_t *arr,
+                             size_t cap,
+                             size_t *count);
+
+/**
+ * Gives `entity` component `id` with its default fields: 1, or 0 if it had it already.
+ */
+int32_t bk_ecs_add_id(BkEcsWorld *w, uint64_t entity, uint32_t id);
+
+/**
+ * Takes component `id` from `entity`: 1, or 0 if it did not have it.
+ */
+int32_t bk_ecs_remove_id(BkEcsWorld *w, uint64_t entity, uint32_t id);
+
+/**
+ * 1 if `entity` is alive and has component `id`, else 0.
+ */
+int32_t bk_ecs_has_id(const BkEcsWorld *w, uint64_t entity, uint32_t id);
+
+/**
+ * Reads field `field` of `entity`'s component `id` into `*value` (text: its length; see `bk_ecs_get_text`).
+ */
+int32_t bk_ecs_get_field(const BkEcsWorld *w,
+                         uint64_t entity,
+                         uint32_t id,
+                         uint32_t field,
+                         BkEcsValue *value);
+
+/**
+ * Reads text field `field` of `entity`'s component `id`.
+ */
+int32_t bk_ecs_get_text(const BkEcsWorld *w,
+                        uint64_t entity,
+                        uint32_t id,
+                        uint32_t field,
+                        uint8_t *buf,
+                        size_t cap,
+                        size_t *len);
+
+/**
+ * Writes field `field` of `entity`'s component `id` (marking the component changed); the value's kind must match.
+ */
+int32_t bk_ecs_set_field(BkEcsWorld *w,
+                         uint64_t entity,
+                         uint32_t id,
+                         uint32_t field,
+                         const BkEcsValue *value);
+
+/**
+ * Copies the bytes of `entity`'s runtime-registered component `id` (`bk_ecs_component_info`'s `size`).
+ */
+int32_t bk_ecs_bytes(const BkEcsWorld *w,
+                     uint64_t entity,
+                     uint32_t id,
+                     uint8_t *buf,
+                     size_t cap,
+                     size_t *len);
+
+/**
+ * Replaces the bytes of `entity`'s runtime-registered component `id` (exactly its size; bools 0 or 1 and enum
+ * indexes in range), marking it changed.
+ */
+int32_t bk_ecs_set_bytes(BkEcsWorld *w,
+                         uint64_t entity,
+                         uint32_t id,
+                         const uint8_t *bytes,
+                         size_t len);
+
+/**
+ * Writes the tick at which `entity` got component `id`: 1, or 0 if it does not have it.
+ */
+int32_t bk_ecs_added_tick(const BkEcsWorld *w, uint64_t entity, uint32_t id, uint64_t *tick);
+
+/**
+ * Writes the tick at which `entity`'s component `id` last changed: 1, or 0 if it does not have it.
+ */
+int32_t bk_ecs_changed_tick(const BkEcsWorld *w, uint64_t entity, uint32_t id, uint64_t *tick);
+
+/**
+ * Lists the entities `*query` matches, in the dense order of the smallest `with` component (by slot index without
+ * one).
+ */
+int32_t bk_ecs_query(const BkEcsWorld *w,
+                     const BkEcsQuery *query,
+                     uint64_t *arr,
+                     size_t cap,
+                     size_t *count);
+
+/**
+ * Registers an event kind of `n` fields named `name` and writes it to `*kind`.
+ */
+int32_t bk_ecs_register_event(BkEcsWorld *w,
+                              const char *name,
+                              size_t len,
+                              const BkEcsFieldDef *fields,
+                              size_t n,
+                              uint32_t *kind);
+
+/**
+ * Writes the event kind named `name` to `*kind` (0 if none): 1 if there is one, else 0.
+ */
+int32_t bk_ecs_event_named(const BkEcsWorld *w, const char *name, size_t len, uint32_t *kind);
+
+/**
+ * Lists the event kinds in order.
+ */
+int32_t bk_ecs_event_kinds(const BkEcsWorld *w, uint32_t *arr, size_t cap, size_t *count);
+
+/**
+ * Describes event kind `kind`.
+ */
+int32_t bk_ecs_event_info(const BkEcsWorld *w, uint32_t kind, BkEcsTypeInfo *info);
+
+/**
+ * Writes event kind `kind`'s name.
+ */
+int32_t bk_ecs_event_name(const BkEcsWorld *w,
+                          uint32_t kind,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * Describes field `field` of event kind `kind`.
+ */
+int32_t bk_ecs_event_field(const BkEcsWorld *w,
+                           uint32_t kind,
+                           uint32_t field,
+                           BkEcsFieldInfo *info);
+
+/**
+ * Writes the name of field `field` of event kind `kind`.
+ */
+int32_t bk_ecs_event_field_name(const BkEcsWorld *w,
+                                uint32_t kind,
+                                uint32_t field,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *len);
+
+/**
+ * Writes the name of option `option` of enum field `field` of event kind `kind`.
+ */
+int32_t bk_ecs_event_option_name(const BkEcsWorld *w,
+                                 uint32_t kind,
+                                 uint32_t field,
+                                 uint32_t option,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+
+/**
+ * Writes the index of event kind `kind`'s field named `name` to `*index`: 1 if there is one, else 0.
+ */
+int32_t bk_ecs_event_field_index(const BkEcsWorld *w,
+                                 uint32_t kind,
+                                 const char *name,
+                                 size_t len,
+                                 uint32_t *index);
+
+/**
+ * Sends an event with its first `n` fields from `values` (the rest default) and writes its sequence number to
+ * `*seq` (may be null). Events are kept for the step they are sent in and the next (`bk_ecs_update_events`).
+ */
+int32_t bk_ecs_send_event(BkEcsWorld *w,
+                          uint32_t kind,
+                          const BkEcsValue *values,
+                          size_t n,
+                          uint64_t *seq);
+
+/**
+ * Lists the sequence numbers of the events of kind `kind` after `*cursor`, oldest first, and moves the cursor past
+ * them, but only if all of them fit in `cap` (check `*count`).
+ */
+int32_t bk_ecs_read_events(const BkEcsWorld *w,
+                           uint32_t kind,
+                           BkEcsEventCursor *cursor,
+                           uint64_t *arr,
+                           size_t cap,
+                           size_t *count);
+
+/**
+ * Reads field `field` of the event `seq` of kind `kind` (while it is kept).
+ */
+int32_t bk_ecs_event_value(const BkEcsWorld *w,
+                           uint32_t kind,
+                           uint64_t seq,
+                           uint32_t field,
+                           BkEcsValue *value);
+
+/**
+ * Reads text field `field` of the event `seq` of kind `kind`.
+ */
+int32_t bk_ecs_event_text(const BkEcsWorld *w,
+                          uint32_t kind,
+                          uint64_t seq,
+                          uint32_t field,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * Starts a new step for events: those from two steps ago are dropped (`bk_ecs_schedule_run` does this first).
+ */
+int32_t bk_ecs_update_events(BkEcsWorld *w);
+
+/**
+ * Writes `entity`'s parent to `*parent`: 1, or 0 (with `*parent` 0) for a root.
+ */
+int32_t bk_ecs_parent(const BkEcsWorld *w, uint64_t entity, uint64_t *parent);
+
+/**
+ * Lists `entity`'s children in order.
+ */
+int32_t bk_ecs_children(const BkEcsWorld *w,
+                        uint64_t entity,
+                        uint64_t *arr,
+                        size_t cap,
+                        size_t *count);
+
+/**
+ * Writes how many children `entity` has to `*count`.
+ */
+int32_t bk_ecs_child_count(const BkEcsWorld *w, uint64_t entity, size_t *count);
+
+/**
+ * Lists the roots (entities without a parent) in order.
+ */
+int32_t bk_ecs_roots(const BkEcsWorld *w, uint64_t *arr, size_t cap, size_t *count);
+
+/**
+ * Writes where `entity` is among its parent's children (or the roots) to `*index`.
+ */
+int32_t bk_ecs_sibling_index(const BkEcsWorld *w, uint64_t entity, size_t *index);
+
+/**
+ * Lists `entity`'s descendants in preorder (not `entity` itself).
+ */
+int32_t bk_ecs_descendants(const BkEcsWorld *w,
+                           uint64_t entity,
+                           uint64_t *arr,
+                           size_t cap,
+                           size_t *count);
+
+/**
+ * Moves `child` under `parent` (0: to the roots) at `index` among its new siblings (counted after taking it out;
+ * past the end, such as `SIZE_MAX`, puts it last). A cycle is `BK_ERR_INVALID`.
+ */
+int32_t bk_ecs_set_parent(BkEcsWorld *w,
+                          uint64_t child,
+                          uint64_t parent,
+                          size_t index);
+
+/**
+ * Like `bk_ecs_set_parent`, but rewrites `child`'s `Transform2D` (if it has one) to keep it where it is in the world.
+ */
+int32_t bk_ecs_set_parent_keep_global(BkEcsWorld *w,
+                                      uint64_t child,
+                                      uint64_t parent,
+                                      size_t index);
+
+/**
+ * Writes `entity`'s `Transform2D` to `*t`: 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_transform(const BkEcsWorld *w, uint64_t entity, BkEcsTransform *t);
+
+/**
+ * Gives `entity` the `Transform2D` `*t` (added if it had none; numbers finite). Its `GlobalTransform2D` follows at
+ * the next `bk_ecs_propagate_transforms`.
+ */
+int32_t bk_ecs_set_transform(BkEcsWorld *w,
+                             uint64_t entity,
+                             const BkEcsTransform *t);
+
+/**
+ * Writes `entity`'s `GlobalTransform2D` to `*t`: 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_global_transform(const BkEcsWorld *w, uint64_t entity, BkEcsTransform *t);
+
+/**
+ * Sets every `GlobalTransform2D` from the `Transform2D`s down the hierarchy (adding it where missing).
+ */
+int32_t bk_ecs_propagate_transforms(BkEcsWorld *w);
+
+/**
+ * Writes the world position of local point `p` under the world transform `*t` to `*out_p`.
+ */
+int32_t bk_ecs_transform_apply(const BkEcsTransform *t, BkVec2 p, BkVec2 *out_p);
+
+/**
+ * Writes the world transform of a child with local transform `*local` under world transform `*parent`.
+ */
+int32_t bk_ecs_transform_compose(const BkEcsTransform *parent,
+                                 const BkEcsTransform *local,
+                                 BkEcsTransform *out_t);
+
+/**
+ * Writes the local transform that puts a child at world transform `*global` under world transform `*parent`.
+ */
+int32_t bk_ecs_transform_local_of(const BkEcsTransform *parent,
+                                  const BkEcsTransform *global,
+                                  BkEcsTransform *out_t);
+
+/**
+ * Writes the world as text ("brightkiln-world 1": entities, their names and components, indented by hierarchy).
+ */
+int32_t bk_ecs_world_to_text(const BkEcsWorld *w,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * Adds the entities in world text (`len` bytes) after the existing roots and lists the new roots. Nothing is added
+ * if the text is bad: `BK_ERR_INVALID`, with its 1-based line in `*line` (may be null).
+ */
+int32_t bk_ecs_world_load_text(BkEcsWorld *w,
+                               const char *text_in,
+                               size_t len,
+                               uint64_t *roots,
+                               size_t cap,
+                               size_t *count,
+                               uint32_t *line);
+
+/**
+ * Writes the world text to the file at `path` (`len` bytes of UTF-8): `BK_ERR_IO` if that fails.
+ */
+int32_t bk_ecs_world_save(const BkEcsWorld *w, const char *path, size_t len);
+
+/**
+ * Like `bk_ecs_world_load_text` with the text of the file at `path`: `BK_ERR_IO` (line 0) if it cannot be read.
+ */
+int32_t bk_ecs_world_load(BkEcsWorld *w,
+                          const char *path,
+                          size_t len,
+                          uint64_t *roots,
+                          size_t cap,
+                          size_t *count,
+                          uint32_t *line);
+
+/**
+ * Makes an empty set of commands for `w` (entities they spawn are made in it at once). Free with
+ * `bk_ecs_commands_free`.
+ */
+int32_t bk_ecs_commands_new(const BkEcsWorld *w, BkEcsCommands **out_cmds);
+
+/**
+ * Frees the handle, dropping the changes it still holds (entities it spawned stay). A system's commands are not
+ * freed (`BK_ERR_INVALID`).
+ */
+int32_t bk_ecs_commands_free(BkEcsCommands *c);
+
+/**
+ * How many commands handles are live (for finding leaks).
+ */
+size_t bk_ecs_commands_live_handles(void);
+
+/**
+ * Writes how many changes wait to `*count` (spawns are not counted: they happened already).
+ */
+int32_t bk_ecs_commands_len(const BkEcsCommands *c, size_t *count);
+
+/**
+ * Makes an entity now and writes it to `*entity`; its `Spawned` event is sent when the commands are applied.
+ */
+int32_t bk_ecs_cmd_spawn(BkEcsCommands *c,
+                         uint64_t *entity);
+
+/**
+ * Records destroying `entity` and its descendants.
+ */
+int32_t bk_ecs_cmd_destroy(BkEcsCommands *c, uint64_t entity);
+
+/**
+ * Records `bk_ecs_destroy_keep_children`.
+ */
+int32_t bk_ecs_cmd_destroy_keep_children(BkEcsCommands *c, uint64_t entity);
+
+/**
+ * Records `bk_ecs_add_id`.
+ */
+int32_t bk_ecs_cmd_add_id(BkEcsCommands *c, uint64_t entity, uint32_t id);
+
+/**
+ * Records `bk_ecs_remove_id`.
+ */
+int32_t bk_ecs_cmd_remove_id(BkEcsCommands *c, uint64_t entity, uint32_t id);
+
+/**
+ * Records `bk_ecs_set_field` (the value, text included, is copied now; a change that no longer applies is skipped).
+ */
+int32_t bk_ecs_cmd_set_field(BkEcsCommands *c,
+                             uint64_t entity,
+                             uint32_t id,
+                             uint32_t field,
+                             const BkEcsValue *value);
+
+/**
+ * Records `bk_ecs_set_parent`.
+ */
+int32_t bk_ecs_cmd_set_parent(BkEcsCommands *c, uint64_t child, uint64_t parent, size_t index);
+
+/**
+ * Records `bk_ecs_send_event` (values copied now).
+ */
+int32_t bk_ecs_cmd_send_event(BkEcsCommands *c, uint32_t kind, const BkEcsValue *values, size_t n);
+
+/**
+ * Records a call of `f->run` with the world when the commands are applied. The commands keep a copy of `*f`;
+ * `release` is called once afterwards (or when they are freed unapplied, or at once if this call fails).
+ */
+int32_t bk_ecs_cmd_push(BkEcsCommands *c,
+                        const BkEcsCommandFn *f);
+
+/**
+ * Applies the commands to `w` in order and empties them (`BK_ERR_INVALID` if they belong to another world).
+ */
+int32_t bk_ecs_apply(BkEcsWorld *w,
+                     BkEcsCommands *c);
+
+/**
+ * Makes an empty schedule. Free with `bk_ecs_schedule_free`.
+ */
+int32_t bk_ecs_schedule_new(BkEcsSchedule **out_s);
+
+/**
+ * Frees the handle (releasing its systems), not from inside one of its systems.
+ */
+int32_t bk_ecs_schedule_free(BkEcsSchedule *s);
+
+/**
+ * How many schedule handles are live (for finding leaks).
+ */
+size_t bk_ecs_schedule_live_handles(void);
+
+/**
+ * Adds system `*system` named `name` at the end. Names follow the component name rules and are unique in a schedule.
+ * The schedule keeps a copy of `*system`; if the call fails, `release` is called at once.
+ */
+int32_t bk_ecs_schedule_add(BkEcsSchedule *s,
+                            const char *name,
+                            size_t len,
+                            const BkEcsSystem *system);
+
+/**
+ * Like `bk_ecs_schedule_add`, just before the system named `anchor`.
+ */
+int32_t bk_ecs_schedule_add_before(BkEcsSchedule *s,
+                                   const char *anchor,
+                                   size_t anchor_len,
+                                   const char *name,
+                                   size_t len,
+                                   const BkEcsSystem *system);
+
+/**
+ * Like `bk_ecs_schedule_add`, just after the system named `anchor`.
+ */
+int32_t bk_ecs_schedule_add_after(BkEcsSchedule *s,
+                                  const char *anchor,
+                                  size_t anchor_len,
+                                  const char *name,
+                                  size_t len,
+                                  const BkEcsSystem *system);
+
+/**
+ * Removes (and releases) the system named `name`: 1, or 0 if there is none.
+ */
+int32_t bk_ecs_schedule_remove(BkEcsSchedule *s, const char *name, size_t len);
+
+/**
+ * 1 if the schedule has a system named `name`, else 0.
+ */
+int32_t bk_ecs_schedule_contains(const BkEcsSchedule *s, const char *name, size_t len);
+
+/**
+ * Writes how many systems the schedule has to `*count`.
+ */
+int32_t bk_ecs_schedule_len(const BkEcsSchedule *s, size_t *count);
+
+/**
+ * Writes the name of system number `index` (in run order).
+ */
+int32_t bk_ecs_schedule_name(const BkEcsSchedule *s,
+                             size_t index,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * Writes the tick of the last run of the system named `name` (0 before its first) to `*tick`: 1, or 0 if there
+ * is no such system.
+ */
+int32_t bk_ecs_schedule_last_run(const BkEcsSchedule *s,
+                                 const char *name,
+                                 size_t len,
+                                 uint64_t *tick);
+
+/**
+ * Runs one step of `dt` seconds (finite, not negative): starts a new step for events, then for each system in
+ * order advances the tick, runs it and applies its commands.
+ */
+int32_t bk_ecs_schedule_run(BkEcsSchedule *s,
+                            BkEcsWorld *w,
+                            float dt);
+
+/**
+ * Writes the step length the system runs for to `*dt`.
+ */
+int32_t bk_ecs_ctx_dt(BkEcsSystemCtx *ctx, float *dt);
+
+/**
+ * Writes the tick of the system's previous run (0 on its first) to `*last_run` and of this run to `*this_run`
+ * (either may be null): ask for changes after `last_run`.
+ */
+int32_t bk_ecs_ctx_ticks(BkEcsSystemCtx *ctx,
+                         uint64_t *last_run,
+                         uint64_t *this_run);
+
+/**
+ * Writes the system's commands to `*cmds`: applied after it returns, usable only while it runs, never freed.
+ */
+int32_t bk_ecs_ctx_commands(BkEcsSystemCtx *ctx,
+                            BkEcsCommands **cmds);
+
+/**
+ * Lists the sequence numbers of the events of kind `kind` sent since this system last read them (each one once,
+ * if it runs at least every other step), but marks them read only if all fit in `cap` (check `*count`).
+ */
+int32_t bk_ecs_ctx_read_events(BkEcsSystemCtx *ctx,
+                               uint32_t kind,
+                               uint64_t *arr,
+                               size_t cap,
+                               size_t *count);
 
 #if defined(BK_GPU)
 /**

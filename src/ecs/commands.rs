@@ -128,6 +128,15 @@ impl Commands {
         self.ops.push(Box::new(f));
     }
 
+    /// Moves the waiting changes into new commands, leaving these empty (for the C interface).
+    pub(crate) fn take(&mut self) -> Commands {
+        Commands {
+            entities: self.entities.clone(),
+            ops: std::mem::take(&mut self.ops),
+            spawns: std::mem::take(&mut self.spawns),
+        }
+    }
+
     /// How many changes wait (spawns are not counted: they happened already).
     pub fn len(&self) -> usize {
         self.ops.len() - self.spawns

@@ -22,6 +22,16 @@ impl EventCursor {
     pub fn new() -> EventCursor {
         EventCursor::default()
     }
+
+    /// A cursor before the event with sequence number `next` (for the C interface).
+    pub(crate) fn at(next: u64) -> EventCursor {
+        EventCursor { next }
+    }
+
+    /// The sequence number this cursor reads from next.
+    pub(crate) fn next_seq(&self) -> u64 {
+        self.next
+    }
 }
 
 crate::bk_component! {

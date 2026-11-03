@@ -2917,7 +2917,136 @@ print(round(u.theme.tab_slide, 3))  # 0.2 (stored as a 32-bit float)
 - **An animated widget is clicked where it was.** Offsets and opacity change drawing only; animate `size` or change the
   layout to move what is hit.
 
-## 17. When something goes wrong
+## 17. Entities and systems
+
+For a game with many things in it, `brightkiln.ecs` keeps them as **entities** (plain ints) with **components**
+(named records of fields) and runs your game logic as **systems** over them, once per fixed step. Everything comes
+out in a fixed order, so the same inputs give the same game.
+
+### Components and queries
+
+Register your own components with their fields; the built-ins (`ecs.Name`, `ecs.Transform2D`, ...) are always there.
+
+```python
+from brightkiln import ecs
+
+world = ecs.World()
+health = world.register("Health", [("hp", "i32"), ("max", "i32")])
+team = world.register("Team", [("side", "enum", ["red", "blue"])])
+
+hero = world.spawn()
+world.add(hero, ecs.Name, name="hero")
+world.add(hero, health, hp=7, max=10)
+world.add(hero, team, side="blue")
+goblin = world.spawn()
+world.add(goblin, health, hp=3, max=3)
+
+assert world.get(hero, health) == {"hp": 7, "max": 10}
+world.set(hero, health, hp=8)
+assert world.get_field(hero, "Team", "side") == "blue"      # a name works too
+assert world.query(health) == [hero, goblin]
+assert world.query(health, without=[team]) == [goblin]
+tick = world.advance_tick()
+world.set(goblin, health, hp=2)
+assert world.query(health, changed=[health], since=tick - 1) == [goblin]
+```
+
+`changed` and `added` find components changed or added after a tick: the world's tick advances before each system,
+so a system asks for changes since `ctx.last_run`.
+
+### Systems, commands and events
+
+A `Schedule` runs named systems in order. Each gets the world and a `SystemCtx`. Spawning, destroying and adding or
+removing components while you go through a query is best done with the system's **commands**, which are applied
+when it returns. Events are sent to everyone and kept for two steps; each system reads each one once.
+
+```python
+from brightkiln import ecs
+
+world = ecs.World()
+health = world.register("Health", [("hp", "i32")])
+hurt = world.register_event("Hurt", [("who", "entity"), ("amount", "i32")])
+
+a, b = world.spawn(), world.spawn()
+world.add(a, health, hp=3)
+world.add(b, health, hp=10)
+
+def poison(world, ctx):
+    for e in world.query(health):
+        world.send_event(hurt, who=e, amount=2)
+
+def apply_damage(world, ctx):
+    for seq, ev in ctx.read(hurt):
+        hp = world.get_field(ev["who"], health, "hp") - ev["amount"]
+        world.set(ev["who"], health, hp=hp)
+        if hp <= 0:
+            ctx.commands.destroy(ev["who"])
+
+schedule = ecs.Schedule()
+schedule.add("damage", apply_damage)
+schedule.add("poison", poison, before="damage")
+assert schedule.names() == ["poison", "damage"]
+for _ in range(2):
+    schedule.run(world, 1 / 60)
+assert not world.alive(a) and world.get(b, health) == {"hp": 6}
+
+gone = ecs.EventCursor()
+assert [ev["entity"] for _, ev in world.read_events(ecs.Destroyed, gone)] == [a]
+```
+
+### The hierarchy and transforms
+
+Entities form a tree. A `Transform2D` is relative to the parent; `propagate_transforms` works out every entity's
+`GlobalTransform2D` in the world (angles in degrees, clockwise on screen). `destroy` takes the children with it;
+`destroy_keep_children` hands them to the grandparent where they were.
+
+```python
+from brightkiln import ecs
+
+world = ecs.World()
+ship, turret = world.spawn(), world.spawn()
+world.set_transform(ship, ecs.Transform((100, 50), angle=90))
+world.set_transform(turret, ecs.Transform((10, 0)))
+world.set_parent(turret, ship)
+world.propagate_transforms()
+x, y = world.global_transform(turret).pos
+assert abs(x - 100) < 1e-3 and abs(y - 60) < 1e-3   # 10 to the right of the ship, turned 90 degrees
+assert world.children(ship) == [turret] and world.roots() == [ship]
+
+world.set_parent(turret, None, keep_global=True)     # detach, staying put
+world.propagate_transforms()
+assert world.parent(turret) is None
+assert abs(world.global_transform(turret).pos[1] - 60) < 1e-3
+```
+
+### Saving worlds
+
+A world turns into readable text and back; loading adds the entities after the ones already there.
+
+```python
+from brightkiln import ecs
+
+world = ecs.World()
+coins = world.register("Coins", [("count", "u32")])
+hero = world.spawn()
+world.add(hero, ecs.Name, name="hero")
+world.add(hero, coins, count=12)
+world.save("level.world")
+
+again = ecs.World()
+again.register("Coins", [("count", "u32")])        # loading needs the same components
+(loaded,) = again.load("level.world")
+assert again.get(loaded, "Coins") == {"count": 12}
+assert again.get_field(loaded, ecs.Name, "name") == "hero"
+try:
+    again.load_text("brightkiln-world 1\nentity #1\n  Nope x=1\n")
+except ecs.WorldTextError as e:
+    assert e.line == 3
+else:
+    raise AssertionError("expected a WorldTextError")
+```
+
+## 18. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

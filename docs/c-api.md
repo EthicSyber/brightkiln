@@ -1998,6 +1998,112 @@ int main(void) {
 }
 ```
 
+## Entities and systems
+
+The ECS (`bk_ecs_*`) works on a `BkEcsWorld` handle. Entities are `uint64_t` (0 is none), component ids and event
+kinds `uint32_t`: the built-ins are `BK_ECS_C_*` (`BK_ECS_C_NAME`, `BK_ECS_C_TRANSFORM2D`, ... `BK_ECS_C_CAMERA_FOLLOW`)
+and `BK_ECS_EV_*`, and registered ones count up from 11 and 7. A call about an entity that is not alive is
+`BK_ERR_INVALID`, except `bk_ecs_alive`, `bk_ecs_has_id` and `bk_ecs_destroy`, which answer 0.
+
+- **Components**: `bk_ecs_register(w, name, len, fields, n, &id)` with `BkEcsFieldDef { name, name_len, kind,
+  options, options_len }` (`kind` a `BK_ECS_FIELD_*`; an enum's options in one string separated by `\n`). A
+  registered component's bytes are laid out like a C struct of its fields, little-endian (bool 1 byte, enum
+  `uint32_t`, entity `uint64_t`, vec2 two floats, colour 4 bytes r, g, b, a; text kept apart): `bk_ecs_bytes`,
+  `bk_ecs_set_bytes`. `bk_ecs_component_named`, `_ids`, `_info`, `_name`, `_field`, `_field_name`, `_option_name`
+  and `bk_ecs_field_index` describe any component, the built-ins included.
+- **Values**: `bk_ecs_get_field` / `bk_ecs_set_field` take a `BkEcsValue`, whose `kind` says which member holds the
+  value (`i` for bool and i32, `u` for u32 and enums, `f`, `v`, `color` as `0xRRGGBBAA`, `entity`). Text goes in
+  as `text` and `text_len`; coming out, only `text_len` is set: read it with `bk_ecs_get_text`.
+- **Entities**: `bk_ecs_spawn`, `_alive`, `_destroy` (with its descendants), `_destroy_keep_children`, `_len`,
+  `_entities`, `_clear`; `bk_ecs_add_id`, `_remove_id`, `_has_id`, `_components_of`.
+- **Queries and ticks**: `bk_ecs_query` with a `BkEcsQuery` (`with`, `without`, and `BkEcsSince { component, tick }`
+  arrays for `changed` and `added`). `bk_ecs_tick`, `_advance_tick`, `_added_tick`, `_changed_tick`.
+- **Commands**: `bk_ecs_commands_new(w, &c)` records `bk_ecs_cmd_spawn` (made at once), `_destroy`, `_add_id`,
+  `_remove_id`, `_set_field` (copied now), `_set_parent`, `_send_event` and `_push` (a `BkEcsCommandFn { user, run,
+  release }`) for `bk_ecs_apply(w, c)`. Free with `bk_ecs_commands_free`.
+- **Systems**: a `BkEcsSchedule` holds `BkEcsSystem { user, run, release }` callbacks by name
+  (`bk_ecs_schedule_add`, `_add_before`, `_add_after`, `_remove`, `_contains`, `_len`, `_name`, `_last_run`).
+  `bk_ecs_schedule_run(s, w, dt)` starts a new step for events, then for each system advances the tick, calls
+  `run(user, w, ctx)` and applies its commands. A system may call any `bk_ecs_*` function on `w`; running a schedule
+  on `w`, freeing it, or using the running schedule from inside is `BK_ERR_INVALID`. The `BkEcsSystemCtx` is valid
+  only during the call: `bk_ecs_ctx_dt`, `_ticks` (last and this run), `_commands` (the system's own, never freed)
+  and `_read_events` (its own cursor).
+- **Events**: `bk_ecs_register_event`, `bk_ecs_send_event(w, kind, values, n, &seq)` (the first `n` fields; the rest
+  default), `bk_ecs_read_events(w, kind, &cursor, arr, cap, &count)` with a `BkEcsEventCursor` that starts at `{0}`
+  (moved only if all fit), `bk_ecs_event_value`, `_event_text`, and `bk_ecs_update_events`. Events live for the step
+  they are sent in and the next.
+- **Hierarchy and transforms**: `bk_ecs_parent`, `_children`, `_child_count`, `_roots`, `_sibling_index`,
+  `_descendants`, `bk_ecs_set_parent(w, child, parent or 0, index)` (`SIZE_MAX` for last) and `_keep_global`.
+  `bk_ecs_get_transform` / `_set_transform` / `_get_global_transform` with `BkEcsTransform { pos, angle, scale }`,
+  `bk_ecs_propagate_transforms`, and the math as `bk_ecs_transform_apply`, `_compose` and `_local_of`.
+- **World text**: `bk_ecs_world_to_text`, `bk_ecs_world_load_text(w, text, len, roots, cap, &count, &line)` (adds
+  nothing if the text is bad: `BK_ERR_INVALID` with the line), `bk_ecs_world_save` and `bk_ecs_world_load`
+  (`BK_ERR_IO` with line 0 for file errors).
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static uint32_t health;
+
+/* Each step: lose 1 hp; at 0, destroy through the system's commands. */
+static void poison(void *user, BkEcsWorld *w, BkEcsSystemCtx *ctx) {
+    (void)user;
+    uint32_t with[1] = {health};
+    BkEcsQuery q = {with, 1, NULL, 0, NULL, 0, NULL, 0};
+    uint64_t ents[8];
+    size_t n = 0;
+    BkEcsCommands *cmds = NULL;
+    bk_ecs_query(w, &q, ents, 8, &n);
+    bk_ecs_ctx_commands(ctx, &cmds);
+    for (size_t i = 0; i < n && i < 8; i++) {
+        BkEcsValue v;
+        bk_ecs_get_field(w, ents[i], health, 0, &v);
+        v.i -= 1;
+        bk_ecs_set_field(w, ents[i], health, 0, &v);
+        if (v.i <= 0) bk_ecs_cmd_destroy(cmds, ents[i]);
+    }
+}
+
+int main(void) {
+    BkEcsWorld *w = NULL;
+    bk_ecs_world_new(&w);
+    BkEcsFieldDef hp = {S("hp"), BK_ECS_FIELD_I32, NULL, 0};
+    bk_ecs_register(w, S("Health"), &hp, 1, &health);
+
+    uint64_t hero = 0;
+    bk_ecs_spawn(w, &hero);
+    bk_ecs_add_id(w, hero, health);
+    BkEcsValue three = {BK_ECS_FIELD_I32, 3, 0, 0, {0, 0}, 0, 0, NULL, 0};
+    bk_ecs_set_field(w, hero, health, 0, &three);
+    BkEcsTransform t = {{100, 50}, 0, {1, 1}};
+    bk_ecs_set_transform(w, hero, &t);
+
+    BkEcsSchedule *s = NULL;
+    bk_ecs_schedule_new(&s);
+    BkEcsSystem sys = {NULL, poison, NULL};
+    bk_ecs_schedule_add(s, S("poison"), &sys);
+    int steps = 0;
+    while (bk_ecs_alive(w, hero) == 1) {
+        bk_ecs_schedule_run(s, w, 1.0f / 60);
+        steps++;
+    }
+
+    BkEcsEventCursor cur = {0};
+    uint64_t seqs[4];
+    size_t n = 0;
+    bk_ecs_read_events(w, BK_ECS_EV_DESTROYED, &cur, seqs, 4, &n);
+    printf("gone after %d steps (%zu Destroyed event)\n", steps, n);
+    bk_ecs_schedule_free(s);
+    bk_ecs_world_free(w);
+    return steps == 3 && n == 1 ? 0 : 1;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -2033,4 +2139,5 @@ The Python package (`python/brightkiln/`) is itself a small, complete example of
 
 ## Not in the C API yet
 
-Nothing that the Rust API has.
+The ECS built-in sync systems (physics, animation, emitters, camera), ECS sprite drawing and the ECS editor views
+(`EntityInspector`, `Outliner`) are Rust-only for now; their components are reachable by id.

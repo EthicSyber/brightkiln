@@ -28,6 +28,15 @@ impl SystemCtx {
         }
     }
 
+    /// This system's cursor for `kind` (for the C interface).
+    pub(crate) fn cursor(&self, kind: EventKind) -> EventCursor {
+        self.cursors.get(&kind).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn set_cursor(&mut self, kind: EventKind, cursor: EventCursor) {
+        self.cursors.insert(kind, cursor);
+    }
+
     /// Like [`SystemCtx::read`] for any kind, giving sequence numbers for [`World::event_field`].
     pub fn read_seqs(&mut self, world: &World, kind: EventKind) -> Result<Vec<u64>, EcsError> {
         let mut cursor = self.cursors.get(&kind).copied().unwrap_or_default();

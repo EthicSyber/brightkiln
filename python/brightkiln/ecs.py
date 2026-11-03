@@ -1,0 +1,1257 @@
+"""Entities, components, systems and events: a thin layer over the C ECS API (``bk_ecs_*``).
+
+    from brightkiln import ecs
+
+    world = ecs.World()
+    health = world.register("Health", [("hp", "i32"), ("max", "i32")])
+    hero = world.spawn()
+    world.add(hero, health, hp=10, max=10)
+    world.set_transform(hero, ecs.Transform((100, 50)))
+
+    def regen(world, ctx):
+        for e in world.query(health):
+            h = world.get(e, health)
+            if h["hp"] < h["max"]:
+                world.set(e, health, hp=h["hp"] + 1)
+
+    schedule = ecs.Schedule()
+    schedule.add("regen", regen)
+    schedule.run(world, 1 / 60)
+
+Entities are ints (0 means none). Components and events are named types with fields; the built-in ones are module
+attributes (`Name`, `Transform2D`, ... and `Spawned`, `Destroyed`, ...). Wherever a component or event type is
+wanted, its `ComponentType` / `EventType` or its name works. Field kinds are ``"bool"``, ``"i32"``, ``"u32"``,
+``"f32"``, ``"vec2"`` (an ``(x, y)`` tuple), ``"color"`` (``(r, g, b, a)``), ``"entity"`` (an int, or ``None``),
+``"enum"`` (an option name) and ``"text"`` (a ``str``). Floats cross as 32-bit floats. Bad input raises
+``ValueError`` (wrong types ``TypeError``).
+"""
+import ctypes
+import itertools
+import weakref
+from ctypes import CFUNCTYPE as _CFUNCTYPE
+from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_uint64, c_void_p
+
+from . import BrightkilnError, _L, _last_error
+
+_INVALID, _IO = -4, -9
+_ERR_NAMES = {-1: "null handle", -2: "internal panic", -4: "invalid argument", -7: "not a live handle"}
+_U32, _U64 = 2**32, 2**64
+_I32_MIN, _I32_MAX = -(2**31), 2**31 - 1
+_KINDS = ["bool", "i32", "u32", "f32", "vec2", "color", "entity", "enum", "text"]
+_SIZE_MAX = 2**64 - 1 if ctypes.sizeof(c_size_t) == 8 else 2**32 - 1
+
+
+class _V(Structure):
+    _fields_ = [("x", c_float), ("y", c_float)]
+
+
+class _Value(Structure):
+    _fields_ = [("kind", c_uint32), ("i", c_int32), ("u", c_uint32), ("f", c_float), ("v", _V), ("color", c_uint32),
+                ("entity", c_uint64), ("text", c_char_p), ("text_len", c_size_t)]
+
+
+class _FieldDef(Structure):
+    _fields_ = [("name", c_char_p), ("name_len", c_size_t), ("kind", c_uint32), ("options", c_char_p),
+                ("options_len", c_size_t)]
+
+
+class _TypeInfo(Structure):
+    _fields_ = [("field_count", c_size_t), ("size", c_size_t), ("is_rust", c_uint32)]
+
+
+class _FieldInfo(Structure):
+    _fields_ = [("kind", c_uint32), ("option_count", c_uint32), ("offset", c_size_t)]
+
+
+class _Since(Structure):
+    _fields_ = [("component", c_uint32), ("tick", c_uint64)]
+
+
+class _Query(Structure):
+    _fields_ = [("with_", POINTER(c_uint32)), ("with_count", c_size_t), ("without", POINTER(c_uint32)),
+                ("without_count", c_size_t), ("changed", POINTER(_Since)), ("changed_count", c_size_t),
+                ("added", POINTER(_Since)), ("added_count", c_size_t)]
+
+
+class _Cursor(Structure):
+    _fields_ = [("next", c_uint64)]
+
+
+class _Transform(Structure):
+    _fields_ = [("pos", _V), ("angle", c_float), ("scale", _V)]
+
+
+_RUN = _CFUNCTYPE(None, c_void_p, c_void_p, c_void_p)
+_CMD = _CFUNCTYPE(None, c_void_p, c_void_p)
+_RELEASE = _CFUNCTYPE(None, c_void_p)
+
+
+class _System(Structure):
+    _fields_ = [("user", c_void_p), ("run", _RUN), ("release", _RELEASE)]
+
+
+class _CommandFn(Structure):
+    _fields_ = [("user", c_void_p), ("run", _CMD), ("release", _RELEASE)]
+
+
+_H, _P, _S, _U64P, _SZP, _U32P = c_void_p, c_void_p, c_size_t, POINTER(c_uint64), POINTER(c_size_t), POINTER(c_uint32)
+_TXT = [c_void_p, c_size_t, _SZP]
+_sig = {
+    "bk_ecs_world_new": [POINTER(c_void_p)],
+    "bk_ecs_world_free": [_H],
+    "bk_ecs_spawn": [_H, _U64P],
+    "bk_ecs_alive": [_H, c_uint64],
+    "bk_ecs_destroy": [_H, c_uint64],
+    "bk_ecs_destroy_keep_children": [_H, c_uint64],
+    "bk_ecs_len": [_H, _SZP],
+    "bk_ecs_entities": [_H, _U64P, _S, _SZP],
+    "bk_ecs_clear": [_H],
+    "bk_ecs_tick": [_H, _U64P],
+    "bk_ecs_advance_tick": [_H, _U64P],
+    "bk_ecs_register": [_H, c_char_p, _S, POINTER(_FieldDef), _S, _U32P],
+    "bk_ecs_component_named": [_H, c_char_p, _S, _U32P],
+    "bk_ecs_component_ids": [_H, _U32P, _S, _SZP],
+    "bk_ecs_component_info": [_H, c_uint32, POINTER(_TypeInfo)],
+    "bk_ecs_component_name": [_H, c_uint32] + _TXT,
+    "bk_ecs_component_field": [_H, c_uint32, c_uint32, POINTER(_FieldInfo)],
+    "bk_ecs_component_field_name": [_H, c_uint32, c_uint32] + _TXT,
+    "bk_ecs_component_option_name": [_H, c_uint32, c_uint32, c_uint32] + _TXT,
+    "bk_ecs_components_of": [_H, c_uint64, _U32P, _S, _SZP],
+    "bk_ecs_add_id": [_H, c_uint64, c_uint32],
+    "bk_ecs_remove_id": [_H, c_uint64, c_uint32],
+    "bk_ecs_has_id": [_H, c_uint64, c_uint32],
+    "bk_ecs_get_field": [_H, c_uint64, c_uint32, c_uint32, POINTER(_Value)],
+    "bk_ecs_get_text": [_H, c_uint64, c_uint32, c_uint32] + _TXT,
+    "bk_ecs_set_field": [_H, c_uint64, c_uint32, c_uint32, POINTER(_Value)],
+    "bk_ecs_bytes": [_H, c_uint64, c_uint32] + _TXT,
+    "bk_ecs_set_bytes": [_H, c_uint64, c_uint32, c_char_p, _S],
+    "bk_ecs_added_tick": [_H, c_uint64, c_uint32, _U64P],
+    "bk_ecs_changed_tick": [_H, c_uint64, c_uint32, _U64P],
+    "bk_ecs_query": [_H, POINTER(_Query), _U64P, _S, _SZP],
+    "bk_ecs_register_event": [_H, c_char_p, _S, POINTER(_FieldDef), _S, _U32P],
+    "bk_ecs_event_named": [_H, c_char_p, _S, _U32P],
+    "bk_ecs_event_kinds": [_H, _U32P, _S, _SZP],
+    "bk_ecs_event_info": [_H, c_uint32, POINTER(_TypeInfo)],
+    "bk_ecs_event_name": [_H, c_uint32] + _TXT,
+    "bk_ecs_event_field": [_H, c_uint32, c_uint32, POINTER(_FieldInfo)],
+    "bk_ecs_event_field_name": [_H, c_uint32, c_uint32] + _TXT,
+    "bk_ecs_event_option_name": [_H, c_uint32, c_uint32, c_uint32] + _TXT,
+    "bk_ecs_send_event": [_H, c_uint32, POINTER(_Value), _S, _U64P],
+    "bk_ecs_read_events": [_H, c_uint32, POINTER(_Cursor), _U64P, _S, _SZP],
+    "bk_ecs_event_value": [_H, c_uint32, c_uint64, c_uint32, POINTER(_Value)],
+    "bk_ecs_event_text": [_H, c_uint32, c_uint64, c_uint32] + _TXT,
+    "bk_ecs_update_events": [_H],
+    "bk_ecs_parent": [_H, c_uint64, _U64P],
+    "bk_ecs_children": [_H, c_uint64, _U64P, _S, _SZP],
+    "bk_ecs_child_count": [_H, c_uint64, _SZP],
+    "bk_ecs_roots": [_H, _U64P, _S, _SZP],
+    "bk_ecs_sibling_index": [_H, c_uint64, _SZP],
+    "bk_ecs_descendants": [_H, c_uint64, _U64P, _S, _SZP],
+    "bk_ecs_set_parent": [_H, c_uint64, c_uint64, _S],
+    "bk_ecs_set_parent_keep_global": [_H, c_uint64, c_uint64, _S],
+    "bk_ecs_get_transform": [_H, c_uint64, POINTER(_Transform)],
+    "bk_ecs_set_transform": [_H, c_uint64, POINTER(_Transform)],
+    "bk_ecs_get_global_transform": [_H, c_uint64, POINTER(_Transform)],
+    "bk_ecs_propagate_transforms": [_H],
+    "bk_ecs_transform_apply": [POINTER(_Transform), _V, POINTER(_V)],
+    "bk_ecs_transform_compose": [POINTER(_Transform), POINTER(_Transform), POINTER(_Transform)],
+    "bk_ecs_transform_local_of": [POINTER(_Transform), POINTER(_Transform), POINTER(_Transform)],
+    "bk_ecs_world_to_text": [_H] + _TXT,
+    "bk_ecs_world_load_text": [_H, c_char_p, _S, _U64P, _S, _SZP, _U32P],
+    "bk_ecs_world_save": [_H, c_char_p, _S],
+    "bk_ecs_world_load": [_H, c_char_p, _S, _U64P, _S, _SZP, _U32P],
+    "bk_ecs_commands_new": [_H, POINTER(c_void_p)],
+    "bk_ecs_commands_free": [_H],
+    "bk_ecs_commands_len": [_H, _SZP],
+    "bk_ecs_cmd_spawn": [_H, _U64P],
+    "bk_ecs_cmd_destroy": [_H, c_uint64],
+    "bk_ecs_cmd_destroy_keep_children": [_H, c_uint64],
+    "bk_ecs_cmd_add_id": [_H, c_uint64, c_uint32],
+    "bk_ecs_cmd_remove_id": [_H, c_uint64, c_uint32],
+    "bk_ecs_cmd_set_field": [_H, c_uint64, c_uint32, c_uint32, POINTER(_Value)],
+    "bk_ecs_cmd_set_parent": [_H, c_uint64, c_uint64, _S],
+    "bk_ecs_cmd_send_event": [_H, c_uint32, POINTER(_Value), _S],
+    "bk_ecs_cmd_push": [_H, POINTER(_CommandFn)],
+    "bk_ecs_apply": [_H, _H],
+    "bk_ecs_schedule_new": [POINTER(c_void_p)],
+    "bk_ecs_schedule_free": [_H],
+    "bk_ecs_schedule_add": [_H, c_char_p, _S, POINTER(_System)],
+    "bk_ecs_schedule_add_before": [_H, c_char_p, _S, c_char_p, _S, POINTER(_System)],
+    "bk_ecs_schedule_add_after": [_H, c_char_p, _S, c_char_p, _S, POINTER(_System)],
+    "bk_ecs_schedule_remove": [_H, c_char_p, _S],
+    "bk_ecs_schedule_contains": [_H, c_char_p, _S],
+    "bk_ecs_schedule_len": [_H, _SZP],
+    "bk_ecs_schedule_name": [_H, _S] + _TXT,
+    "bk_ecs_schedule_last_run": [_H, c_char_p, _S, _U64P],
+    "bk_ecs_schedule_run": [_H, _H, c_float],
+    "bk_ecs_ctx_dt": [_H, POINTER(c_float)],
+    "bk_ecs_ctx_ticks": [_H, _U64P, _U64P],
+    "bk_ecs_ctx_commands": [_H, POINTER(c_void_p)],
+    "bk_ecs_ctx_read_events": [_H, c_uint32, _U64P, _S, _SZP],
+}
+for _n, _a in _sig.items():
+    _f = getattr(_L, _n)
+    _f.restype, _f.argtypes = c_int32, _a
+for _n in ("bk_ecs_world_live_handles", "bk_ecs_schedule_live_handles", "bk_ecs_commands_live_handles"):
+    getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
+
+
+class WorldTextError(ValueError):
+    """World text that could not be read: `line` (1-based) and `message` say where and why."""
+
+    def __init__(self, line, message):
+        super().__init__(f"line {line}: {message}")
+        self.line = line
+        self.message = message
+
+
+def _check(code):
+    if code == _INVALID:
+        raise ValueError(_last_error())
+    if code == _IO:
+        raise OSError(_last_error())
+    if code < 0:
+        raise BrightkilnError(f"brightkiln: {_ERR_NAMES.get(code, 'error')} (code {code}): {_last_error()}")
+    return code
+
+
+# Exceptions raised in callbacks (they must not cross C): re-raised once the outermost call returns.
+_errors = []
+
+
+def _fail(e):
+    _errors.append(e)
+
+
+def _reraise():
+    if _errors:
+        e = _errors[0]
+        _errors.clear()
+        raise e
+
+
+def _b(s, name):
+    if not isinstance(s, str):
+        raise TypeError(f"{name} must be a str, not {type(s).__name__}")
+    return s.encode("utf-8")
+
+
+def _int(v, name, lo, hi):
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise TypeError(f"{name} must be an int, not {type(v).__name__}")
+    if not lo <= v <= hi:
+        raise ValueError(f"{name} must be {lo} to {hi}, not {v}")
+    return v
+
+
+def _ent(v, name="entity"):
+    return _int(v, name, 0, _U64 - 1)
+
+
+def _num(v, name):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise TypeError(f"{name} must be a number, not {type(v).__name__}")
+    return float(v)
+
+
+def _pair(p, name):
+    try:
+        x, y = p
+    except (TypeError, ValueError):
+        raise TypeError(f"{name} must be an (x, y) pair, not {p!r}") from None
+    return _V(_num(x, name), _num(y, name))
+
+
+def _tup(v):
+    return (v.x, v.y)
+
+
+def _text_out(fn, *args):
+    n = c_size_t()
+    _check(fn(*args, None, 0, ctypes.byref(n)))
+    while True:
+        buf = ctypes.create_string_buffer(max(n.value, 1))
+        want = n.value
+        _check(fn(*args, buf, want, ctypes.byref(n)))
+        if n.value <= want:
+            return buf.raw[:n.value]
+
+
+def _list(fn, ctype, *args):
+    n = c_size_t()
+    _check(fn(*args, None, 0, ctypes.byref(n)))
+    while True:
+        cap = n.value
+        arr = (ctype * max(cap, 1))()
+        _check(fn(*args, arr, cap, ctypes.byref(n)))
+        if n.value <= cap:
+            return list(arr[:n.value])
+
+
+def _opt(e):
+    return None if e == 0 else e
+
+
+class ComponentType:
+    """A component type: its `id` in a world and its `name`. The built-in types are the same in every world; one
+    returned by `World.register` names a component of that world."""
+
+    def __init__(self, id, name):
+        self.id = id
+        self.name = name
+
+    def __eq__(self, o):
+        return isinstance(o, ComponentType) and (o.id, o.name) == (self.id, self.name)
+
+    def __hash__(self):
+        return hash(("component", self.id, self.name))
+
+    def __repr__(self):
+        return f"ComponentType({self.id}, {self.name!r})"
+
+
+class EventType:
+    """An event kind: its `id` in a world and its `name` (like `ComponentType`)."""
+
+    def __init__(self, id, name):
+        self.id = id
+        self.name = name
+
+    def __eq__(self, o):
+        return isinstance(o, EventType) and (o.id, o.name) == (self.id, self.name)
+
+    def __hash__(self):
+        return hash(("event", self.id, self.name))
+
+    def __repr__(self):
+        return f"EventType({self.id}, {self.name!r})"
+
+
+Name = ComponentType(1, "Name")
+Transform2D = ComponentType(2, "Transform2D")
+GlobalTransform2D = ComponentType(3, "GlobalTransform2D")
+Velocity = ComponentType(4, "Velocity")
+Sprite = ComponentType(5, "Sprite")
+SpriteAnim = ComponentType(6, "SpriteAnim")
+Body = ComponentType(7, "Body")
+Collider = ComponentType(8, "Collider")
+Emitter = ComponentType(9, "Emitter")
+CameraFollow = ComponentType(10, "CameraFollow")
+Spawned = EventType(1, "Spawned")
+Destroyed = EventType(2, "Destroyed")
+ComponentAdded = EventType(3, "ComponentAdded")
+ComponentRemoved = EventType(4, "ComponentRemoved")
+Contact = EventType(5, "Contact")
+AnimFinished = EventType(6, "AnimFinished")
+
+
+class EventCursor:
+    """Where a reader is in the events of one kind (`World.read_events`): `next` is the sequence number it reads
+    from next (0 at first: every event still kept)."""
+
+    def __init__(self, next=0):
+        self.next = _ent(next, "next")
+
+    def __repr__(self):
+        return f"EventCursor({self.next})"
+
+
+class Transform:
+    """A 2D transform: `scale` (x, y) applies first, then `angle` (degrees, clockwise on screen), then the move to
+    `pos` (x, y). The math runs in the library, in 32-bit floats, so it matches Rust and C exactly."""
+
+    def __init__(self, pos=(0.0, 0.0), angle=0.0, scale=(1.0, 1.0)):
+        self.pos = _tup(_pair(pos, "pos"))
+        self.angle = _num(angle, "angle")
+        self.scale = _tup(_pair(scale, "scale"))
+
+    def _c(self):
+        return _Transform(_pair(self.pos, "pos"), _num(self.angle, "angle"), _pair(self.scale, "scale"))
+
+    @staticmethod
+    def _from(t):
+        return Transform(_tup(t.pos), t.angle, _tup(t.scale))
+
+    def apply(self, point):
+        """The world position of local `point` under this (world) transform."""
+        o = _V()
+        _check(_L.bk_ecs_transform_apply(ctypes.byref(self._c()), _pair(point, "point"), ctypes.byref(o)))
+        return _tup(o)
+
+    def compose(self, local):
+        """The world transform of a child with transform `local` under this (world) transform."""
+        o = _Transform()
+        _check(_L.bk_ecs_transform_compose(ctypes.byref(self._c()), ctypes.byref(_tf(local)), ctypes.byref(o)))
+        return Transform._from(o)
+
+    def local_of(self, world_transform):
+        """The local transform that puts a child at `world_transform` under this (world) transform."""
+        o = _Transform()
+        _check(_L.bk_ecs_transform_local_of(ctypes.byref(self._c()), ctypes.byref(_tf(world_transform)),
+                                            ctypes.byref(o)))
+        return Transform._from(o)
+
+    def __eq__(self, o):
+        return isinstance(o, Transform) and (o.pos, o.angle, o.scale) == (self.pos, self.angle, self.scale)
+
+    def __repr__(self):
+        return f"Transform({self.pos}, {self.angle}, {self.scale})"
+
+
+def _tf(t, name="transform"):
+    if not isinstance(t, Transform):
+        raise TypeError(f"{name} must be a Transform, not {type(t).__name__}")
+    return t._c()
+
+
+def _field_defs(fields):
+    if isinstance(fields, (str, bytes)):
+        raise TypeError("fields must be a list of (name, kind) pairs")
+    defs, keep = [], []
+    for f in fields:
+        if not isinstance(f, (tuple, list)) or len(f) not in (2, 3):
+            raise TypeError(f"a field must be (name, kind) or (name, 'enum', options), not {f!r}")
+        name = _b(f[0], "a field name")
+        kind = f[1]
+        if kind not in _KINDS:
+            raise ValueError(f"unknown field kind {kind!r} (one of {', '.join(_KINDS)})")
+        opts = b""
+        if kind == "enum":
+            if len(f) != 3 or isinstance(f[2], str):
+                raise TypeError(f"an enum field is (name, 'enum', [option names]), not {f!r}")
+            opts = b"\n".join(_b(o, "an option name") for o in f[2])
+        elif len(f) == 3:
+            raise ValueError(f"only enum fields take options: {f!r}")
+        keep += [name, opts]
+        defs.append(_FieldDef(name, len(name), _KINDS.index(kind), opts, len(opts)))
+    return (_FieldDef * max(len(defs), 1))(*defs), len(defs), keep
+
+
+class _Layout:
+    """A type's fields as the world gives them: [(name, kind, options)] plus an index by name."""
+
+    def __init__(self, name, fields):
+        self.name = name
+        self.fields = fields
+        self.index = {f[0]: i for i, f in enumerate(fields)}
+
+    def spec(self):
+        return [(n, k, list(o)) if k == "enum" else (n, k) for n, k, o in self.fields]
+
+
+def _to_c(kind, options, v, name):
+    """A Python value as a _Value for a field of `kind` (and something to keep alive for the call)."""
+    c = _Value(kind=_KINDS.index(kind))
+    keep = None
+    if kind == "bool":
+        if not isinstance(v, bool):
+            raise TypeError(f"{name} must be a bool, not {type(v).__name__}")
+        c.i = int(v)
+    elif kind == "i32":
+        c.i = _int(v, name, _I32_MIN, _I32_MAX)
+    elif kind == "u32":
+        c.u = _int(v, name, 0, _U32 - 1)
+    elif kind == "f32":
+        c.f = _num(v, name)
+    elif kind == "vec2":
+        c.v = _pair(v, name)
+    elif kind == "color":
+        if not isinstance(v, (tuple, list)) or len(v) not in (3, 4):
+            raise TypeError(f"{name} must be an (r, g, b[, a]) tuple, not {v!r}")
+        r, g, b, a = (list(v) + [255])[:4]
+        r, g, b, a = (_int(x, name, 0, 255) for x in (r, g, b, a))
+        c.color = r << 24 | g << 16 | b << 8 | a
+    elif kind == "entity":
+        c.entity = 0 if v is None else _ent(v, name)
+    elif kind == "enum":
+        if isinstance(v, str):
+            if v not in options:
+                raise ValueError(f"{name}: {v!r} is not one of {', '.join(options)}")
+            c.u = options.index(v)
+        else:
+            c.u = _int(v, name, 0, len(options) - 1)
+    else:
+        keep = _b(v, name)
+        c.text, c.text_len = keep, len(keep)
+    return c, keep
+
+
+def _from_c(kind, options, c, text):
+    if kind == "bool":
+        return bool(c.i)
+    if kind == "i32":
+        return c.i
+    if kind in ("u32",):
+        return c.u
+    if kind == "f32":
+        return c.f
+    if kind == "vec2":
+        return _tup(c.v)
+    if kind == "color":
+        x = c.color
+        return (x >> 24 & 255, x >> 16 & 255, x >> 8 & 255, x & 255)
+    if kind == "entity":
+        return _opt(c.entity)
+    if kind == "enum":
+        return options[c.u] if c.u < len(options) else c.u
+    return text().decode("utf-8")
+
+
+_WORLDS = weakref.WeakValueDictionary()
+_keep = {}
+_next_user = itertools.count(1)
+
+
+@_RELEASE
+def _release_cb(user):
+    _keep.pop(user, None)
+
+
+@_RUN
+def _system_cb(user, world, ctx):
+    try:
+        fn = _keep[user]
+        w = _WORLDS[world]
+        c = SystemCtx(ctx, w)
+        try:
+            fn(w, c)
+        finally:
+            c._h = None
+            if c._cmds is not None:
+                c._cmds._h = None
+    except BaseException as e:  # noqa: BLE001 - must not cross C
+        _fail(e)
+
+
+@_CMD
+def _command_cb(user, world):
+    try:
+        _keep[user](_WORLDS[world])
+    except BaseException as e:  # noqa: BLE001
+        _fail(e)
+
+
+def _keep_fn(fn, what):
+    if not callable(fn):
+        raise TypeError(f"{what} must be callable, not {type(fn).__name__}")
+    user = next(_next_user)
+    _keep[user] = fn
+    return user
+
+
+class World:
+    """Entities and their components, events and hierarchy (`brightkiln.ecs.World`). Use it as a context manager,
+    or `close` it, to free it at once."""
+
+    def __init__(self):
+        h = c_void_p()
+        _check(_L.bk_ecs_world_new(ctypes.byref(h)))
+        self._h = h.value
+        self._layouts = {}
+        _WORLDS[self._h] = self
+
+    @property
+    def _handle(self):
+        if self._h is None:
+            raise BrightkilnError("the world is closed")
+        return self._h
+
+    def close(self):
+        """Free the native object now (later uses raise BrightkilnError). Closing twice is harmless."""
+        if self._h is not None:
+            _check(_L.bk_ecs_world_free(self._h))
+            _WORLDS.pop(self._h, None)
+            self._h = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 (nothing to do about it at exit)
+            pass
+
+    @staticmethod
+    def live_handles():
+        """How many native world handles are open (for finding leaks)."""
+        return _L.bk_ecs_world_live_handles()
+
+    # entities
+
+    def spawn(self):
+        """Make an entity (no components, last among the roots) and return it."""
+        e = c_uint64()
+        _check(_L.bk_ecs_spawn(self._handle, ctypes.byref(e)))
+        return e.value
+
+    def alive(self, entity):
+        """Whether `entity` is alive."""
+        return bool(_check(_L.bk_ecs_alive(self._handle, _ent(entity))))
+
+    def destroy(self, entity):
+        """Destroy `entity` and its descendants; False if it was not alive."""
+        return bool(_check(_L.bk_ecs_destroy(self._handle, _ent(entity))))
+
+    def destroy_keep_children(self, entity):
+        """Destroy `entity` only: its children move to its parent (or the roots) where it was, keeping their place
+        in the world. False if it was not alive."""
+        return bool(_check(_L.bk_ecs_destroy_keep_children(self._handle, _ent(entity))))
+
+    def __len__(self):
+        n = c_size_t()
+        _check(_L.bk_ecs_len(self._handle, ctypes.byref(n)))
+        return n.value
+
+    def entities(self):
+        """The live entities, by slot index."""
+        return _list(_L.bk_ecs_entities, c_uint64, self._handle)
+
+    def clear(self):
+        """Destroy every entity."""
+        _check(_L.bk_ecs_clear(self._handle))
+
+    @property
+    def tick(self):
+        """The current tick (it starts at 1); changes are stamped with it."""
+        t = c_uint64()
+        _check(_L.bk_ecs_tick(self._handle, ctypes.byref(t)))
+        return t.value
+
+    def advance_tick(self):
+        """Advance the tick by one and return the new one."""
+        t = c_uint64()
+        _check(_L.bk_ecs_advance_tick(self._handle, ctypes.byref(t)))
+        return t.value
+
+    # types
+
+    def _layout(self, event, id):
+        key = (event, id)
+        lay = self._layouts.get(key)
+        if lay is None:
+            p = "bk_ecs_event" if event else "bk_ecs_component"
+            info = _TypeInfo()
+            _check(getattr(_L, p + "_info")(self._handle, id, ctypes.byref(info)))
+            name = _text_out(getattr(_L, p + "_name"), self._handle, id).decode()
+            fields = []
+            for i in range(info.field_count):
+                fi = _FieldInfo()
+                _check(getattr(_L, p + "_field")(self._handle, id, i, ctypes.byref(fi)))
+                fname = _text_out(getattr(_L, p + "_field_name"), self._handle, id, i).decode()
+                opts = tuple(_text_out(getattr(_L, p + "_option_name"), self._handle, id, i, k).decode()
+                             for k in range(fi.option_count))
+                fields.append((fname, _KINDS[fi.kind], opts))
+            lay = _Layout(name, fields)
+            self._layouts[key] = lay
+        return lay
+
+    def _type(self, t, event):
+        cls, what = (EventType, "event type") if event else (ComponentType, "component")
+        if isinstance(t, str):
+            found = (self.event_type if event else self.component)(t)
+            if found is None:
+                raise ValueError(f"no {what} named {t!r}")
+            t = found
+        if not isinstance(t, cls):
+            raise TypeError(f"expected a {cls.__name__} or a name, not {type(t).__name__}")
+        try:
+            lay = self._layout(event, t.id)
+        except ValueError:
+            raise ValueError(f"this world has no {what} {t!r}") from None
+        if lay.name != t.name:
+            raise ValueError(f"{t!r} is not this world's {what} {t.id} ({lay.name!r})")
+        return t.id, lay
+
+    def _register(self, event, name, fields):
+        arr, n, keep = _field_defs(fields)
+        nb = _b(name, "name")
+        id = c_uint32()
+        fn = _L.bk_ecs_register_event if event else _L.bk_ecs_register
+        _check(fn(self._handle, nb, len(nb), arr, n, ctypes.byref(id)))
+        del keep
+        return (EventType if event else ComponentType)(id.value, name)
+
+    def register(self, name, fields):
+        """Register a component named `name` with `fields`, a list of ``(name, kind)`` pairs (``(name, "enum",
+        [option names])`` for an enum), and return its `ComponentType`."""
+        return self._register(False, name, fields)
+
+    def component(self, name):
+        """The component named `name`, or None."""
+        nb = _b(name, "name")
+        id = c_uint32()
+        if _check(_L.bk_ecs_component_named(self._handle, nb, len(nb), ctypes.byref(id))):
+            return ComponentType(id.value, name)
+        return None
+
+    def components(self):
+        """Every component type, in id order (the built-ins first)."""
+        return [ComponentType(i, self._layout(False, i).name)
+                for i in _list(_L.bk_ecs_component_ids, c_uint32, self._handle)]
+
+    def fields(self, type):
+        """The fields of a component or event type, as `register` takes them."""
+        return self._type(type, isinstance(type, EventType))[1].spec()
+
+    def components_of(self, entity):
+        """The components `entity` has, in id order."""
+        return [ComponentType(i, self._layout(False, i).name)
+                for i in _list(_L.bk_ecs_components_of, c_uint32, self._handle, _ent(entity))]
+
+    # component data
+
+    def _field(self, lay, field):
+        if not isinstance(field, str):
+            raise TypeError(f"a field name must be a str, not {type(field).__name__}")
+        i = lay.index.get(field)
+        if i is None:
+            raise ValueError(f"{lay.name} has no field {field!r}")
+        return i
+
+    def has(self, entity, component):
+        """Whether `entity` is alive and has `component`."""
+        id, _ = self._type(component, False)
+        return bool(_check(_L.bk_ecs_has_id(self._handle, _ent(entity), id)))
+
+    def add(self, entity, component, **fields):
+        """Give `entity` `component` (with default fields if it had none), then set the given `fields`. True if it
+        was newly added."""
+        id, lay = self._type(component, False)
+        values = [self._value(lay, k, v) for k, v in fields.items()]
+        new = bool(_check(_L.bk_ecs_add_id(self._handle, _ent(entity), id)))
+        for i, c, _keep_alive in values:
+            _check(_L.bk_ecs_set_field(self._handle, entity, id, i, ctypes.byref(c)))
+        return new
+
+    def remove(self, entity, component):
+        """Take `component` from `entity`; False if it did not have it."""
+        id, _ = self._type(component, False)
+        return bool(_check(_L.bk_ecs_remove_id(self._handle, _ent(entity), id)))
+
+    def _value(self, lay, field, v):
+        i = self._field(lay, field)
+        _, kind, opts = lay.fields[i]
+        c, keep = _to_c(kind, opts, v, f"{lay.name}.{field}")
+        return i, c, keep
+
+    def _read(self, entity, id, lay, i):
+        _, kind, opts = lay.fields[i]
+        c = _Value()
+        _check(_L.bk_ecs_get_field(self._handle, entity, id, i, ctypes.byref(c)))
+        return _from_c(kind, opts, c, lambda: _text_out(_L.bk_ecs_get_text, self._handle, entity, id, i))
+
+    def get(self, entity, component):
+        """`entity`'s `component` as a dict of its fields (ValueError if it does not have it)."""
+        id, lay = self._type(component, False)
+        e = _ent(entity)
+        return {lay.fields[i][0]: self._read(e, id, lay, i) for i in range(len(lay.fields))}
+
+    def get_field(self, entity, component, field):
+        """One field of `entity`'s `component`."""
+        id, lay = self._type(component, False)
+        return self._read(_ent(entity), id, lay, self._field(lay, field))
+
+    def set(self, entity, component, **fields):
+        """Set the given fields of `entity`'s `component` (marking it changed)."""
+        id, lay = self._type(component, False)
+        e = _ent(entity)
+        for i, c, _keep_alive in [self._value(lay, k, v) for k, v in fields.items()]:
+            _check(_L.bk_ecs_set_field(self._handle, e, id, i, ctypes.byref(c)))
+
+    def bytes(self, entity, component):
+        """The bytes of `entity`'s runtime-registered `component` (laid out like a C struct of its fields)."""
+        id, _ = self._type(component, False)
+        return _text_out(_L.bk_ecs_bytes, self._handle, _ent(entity), id)
+
+    def set_bytes(self, entity, component, data):
+        """Replace the bytes of `entity`'s runtime-registered `component` (exactly its size)."""
+        id, _ = self._type(component, False)
+        if not isinstance(data, (bytes, bytearray)):
+            raise TypeError(f"data must be bytes, not {type(data).__name__}")
+        data = bytes(data)
+        _check(_L.bk_ecs_set_bytes(self._handle, _ent(entity), id, data, len(data)))
+
+    def added_tick(self, entity, component):
+        """The tick at which `entity` got `component`, or None if it does not have it."""
+        id, _ = self._type(component, False)
+        t = c_uint64()
+        return t.value if _check(_L.bk_ecs_added_tick(self._handle, _ent(entity), id, ctypes.byref(t))) else None
+
+    def changed_tick(self, entity, component):
+        """The tick at which `entity`'s `component` last changed, or None if it does not have it."""
+        id, _ = self._type(component, False)
+        t = c_uint64()
+        return t.value if _check(_L.bk_ecs_changed_tick(self._handle, _ent(entity), id, ctypes.byref(t))) else None
+
+    def query(self, *with_, without=(), changed=(), added=(), since=None):
+        """The entities with every component in `with_` and none in `without`, in a deterministic order. `changed`
+        and `added` hold components (changed / added after `since`) or ``(component, tick)`` pairs."""
+        def ids(ts):
+            return [self._type(t, False)[0] for t in ts]
+
+        def ticks(ts, what):
+            out = []
+            for t in ts:
+                if isinstance(t, tuple):
+                    c, tick = t
+                elif since is None:
+                    raise ValueError(f"{what} needs since= or (component, tick) pairs")
+                else:
+                    c, tick = t, since
+                out.append(_Since(self._type(c, False)[0], _ent(tick, "tick")))
+            return out
+
+        w, wo = ids(with_), ids(without)
+        ch, ad = ticks(changed, "changed"), ticks(added, "added")
+        q = _Query((c_uint32 * max(len(w), 1))(*w), len(w), (c_uint32 * max(len(wo), 1))(*wo), len(wo),
+                   (_Since * max(len(ch), 1))(*ch), len(ch), (_Since * max(len(ad), 1))(*ad), len(ad))
+        return _list(_L.bk_ecs_query, c_uint64, self._handle, ctypes.byref(q))
+
+    # commands
+
+    def commands(self):
+        """New `Commands` for this world."""
+        return Commands(self)
+
+    def apply(self, commands):
+        """Apply `commands` in order and empty them."""
+        if not isinstance(commands, Commands):
+            raise TypeError(f"commands must be Commands, not {type(commands).__name__}")
+        r = _L.bk_ecs_apply(self._handle, commands._handle)
+        _reraise()
+        _check(r)
+
+    # events
+
+    def register_event(self, name, fields):
+        """Register an event kind named `name` with `fields` (as for `register`) and return its `EventType`."""
+        return self._register(True, name, fields)
+
+    def event_type(self, name):
+        """The event kind named `name`, or None."""
+        nb = _b(name, "name")
+        id = c_uint32()
+        if _check(_L.bk_ecs_event_named(self._handle, nb, len(nb), ctypes.byref(id))):
+            return EventType(id.value, name)
+        return None
+
+    def event_types(self):
+        """Every event kind, in id order (the built-ins first)."""
+        return [EventType(i, self._layout(True, i).name) for i in _list(_L.bk_ecs_event_kinds, c_uint32, self._handle)]
+
+    def _event_values(self, kind, fields):
+        id, lay = self._type(kind, True)
+        vals = [None] * len(lay.fields)
+        keep = []
+        for k, v in fields.items():
+            i, c, kp = self._value(lay, k, v)
+            vals[i] = c
+            keep.append(kp)
+        n = max([i + 1 for i, c in enumerate(vals) if c is not None], default=0)
+        for i in range(n):
+            if vals[i] is None:
+                _, kind_name, opts = lay.fields[i]
+                vals[i] = _Value(kind=_KINDS.index(kind_name))  # zero: the field's default
+        return id, (_Value * max(n, 1))(*vals[:n]), n, keep
+
+    def send_event(self, kind, **fields):
+        """Send an event of `kind` with the given fields (the rest default) and return its sequence number. Events
+        are kept for the step they are sent in and the next."""
+        id, arr, n, keep = self._event_values(kind, fields)
+        seq = c_uint64()
+        _check(_L.bk_ecs_send_event(self._handle, id, arr, n, ctypes.byref(seq)))
+        del keep
+        return seq.value
+
+    def _event_dict(self, id, lay, seq):
+        def one(i):
+            _, kind, opts = lay.fields[i]
+            c = _Value()
+            _check(_L.bk_ecs_event_value(self._handle, id, seq, i, ctypes.byref(c)))
+            return _from_c(kind, opts, c, lambda: _text_out(_L.bk_ecs_event_text, self._handle, id, seq, i))
+        return {lay.fields[i][0]: one(i) for i in range(len(lay.fields))}
+
+    def read_events(self, kind, cursor):
+        """The events of `kind` after `cursor` (an `EventCursor`, moved past them), oldest first, as
+        ``(seq, fields)`` pairs."""
+        if not isinstance(cursor, EventCursor):
+            raise TypeError(f"cursor must be an EventCursor, not {type(cursor).__name__}")
+        id, lay = self._type(kind, True)
+        c = _Cursor(cursor.next)
+        n = c_size_t()
+        cap = 16
+        while True:
+            arr = (c_uint64 * cap)()
+            _check(_L.bk_ecs_read_events(self._handle, id, ctypes.byref(c), arr, cap, ctypes.byref(n)))
+            if n.value <= cap:
+                break
+            cap = n.value
+        cursor.next = c.next
+        return [(s, self._event_dict(id, lay, s)) for s in arr[:n.value]]
+
+    def event_field(self, kind, seq, field):
+        """One field of the event `seq` of `kind` (while it is kept)."""
+        id, lay = self._type(kind, True)
+        i = self._field(lay, field)
+        _, k, opts = lay.fields[i]
+        c = _Value()
+        seq = _ent(seq, "seq")
+        _check(_L.bk_ecs_event_value(self._handle, id, seq, i, ctypes.byref(c)))
+        return _from_c(k, opts, c, lambda: _text_out(_L.bk_ecs_event_text, self._handle, id, seq, i))
+
+    def update_events(self):
+        """Start a new step for events: those from two steps ago are dropped (`Schedule.run` does this)."""
+        _check(_L.bk_ecs_update_events(self._handle))
+
+    # hierarchy
+
+    def parent(self, entity):
+        """`entity`'s parent, or None for a root."""
+        p = c_uint64()
+        return p.value if _check(_L.bk_ecs_parent(self._handle, _ent(entity), ctypes.byref(p))) else None
+
+    def children(self, entity):
+        """`entity`'s children, in order."""
+        return _list(_L.bk_ecs_children, c_uint64, self._handle, _ent(entity))
+
+    def child_count(self, entity):
+        """How many children `entity` has."""
+        n = c_size_t()
+        _check(_L.bk_ecs_child_count(self._handle, _ent(entity), ctypes.byref(n)))
+        return n.value
+
+    def roots(self):
+        """The entities without a parent, in order."""
+        return _list(_L.bk_ecs_roots, c_uint64, self._handle)
+
+    def sibling_index(self, entity):
+        """Where `entity` is among its parent's children (or the roots)."""
+        n = c_size_t()
+        _check(_L.bk_ecs_sibling_index(self._handle, _ent(entity), ctypes.byref(n)))
+        return n.value
+
+    def descendants(self, entity):
+        """`entity`'s descendants in preorder (not `entity` itself)."""
+        return _list(_L.bk_ecs_descendants, c_uint64, self._handle, _ent(entity))
+
+    def set_parent(self, child, parent, index=None, keep_global=False):
+        """Move `child` under `parent` (None: to the roots) at `index` among its new siblings (None: last). With
+        `keep_global` its `Transform2D` is rewritten so it stays where it is in the world. A cycle is ValueError."""
+        p = 0 if parent is None else _ent(parent, "parent")
+        i = _SIZE_MAX if index is None else _int(index, "index", 0, _SIZE_MAX)
+        fn = _L.bk_ecs_set_parent_keep_global if keep_global else _L.bk_ecs_set_parent
+        _check(fn(self._handle, _ent(child, "child"), p, i))
+
+    # transforms
+
+    def transform(self, entity):
+        """`entity`'s `Transform2D` as a `Transform`, or None if it has none."""
+        t = _Transform()
+        return Transform._from(t) if _check(_L.bk_ecs_get_transform(self._handle, _ent(entity), ctypes.byref(t))) \
+            else None
+
+    def set_transform(self, entity, transform):
+        """Give `entity` the `Transform2D` `transform` (added if missing)."""
+        _check(_L.bk_ecs_set_transform(self._handle, _ent(entity), ctypes.byref(_tf(transform))))
+
+    def global_transform(self, entity):
+        """`entity`'s `GlobalTransform2D` (kept by `propagate_transforms`), or None if it has none."""
+        t = _Transform()
+        ok = _check(_L.bk_ecs_get_global_transform(self._handle, _ent(entity), ctypes.byref(t)))
+        return Transform._from(t) if ok else None
+
+    def propagate_transforms(self):
+        """Set every `GlobalTransform2D` from the `Transform2D`s down the hierarchy."""
+        _check(_L.bk_ecs_propagate_transforms(self._handle))
+
+    # world text
+
+    def to_text(self):
+        """The world as text (``brightkiln-world 1``)."""
+        return _text_out(_L.bk_ecs_world_to_text, self._handle).decode("utf-8")
+
+    def _loaded(self, fn, arg):
+        line = c_uint32()
+        n = c_size_t()
+        arr = (c_uint64 * 16)()
+        r = fn(self._handle, arg, len(arg), arr, 16, ctypes.byref(n), ctypes.byref(line))
+        if r == _INVALID and line.value:
+            msg = _last_error()
+            prefix = f"line {line.value}: "
+            raise WorldTextError(line.value, msg[len(prefix):] if msg.startswith(prefix) else msg)
+        _check(r)
+        if n.value <= 16:
+            return list(arr[:n.value])
+        return self.roots()[-n.value:]  # loaded already (the array was short): the new roots come last
+
+    def load_text(self, text):
+        """Add the entities in world `text` after the existing roots and return the new roots. Nothing is added if
+        the text is bad: `WorldTextError`."""
+        return self._loaded(_L.bk_ecs_world_load_text, _b(text, "text"))
+
+    def save(self, path):
+        """Write the world text to the file at `path` (``OSError`` if that fails)."""
+        p = _b(str(path), "path")
+        _check(_L.bk_ecs_world_save(self._handle, p, len(p)))
+
+    def load(self, path):
+        """Like `load_text` with the file at `path` (``OSError`` if it cannot be read)."""
+        return self._loaded(_L.bk_ecs_world_load, _b(str(path), "path"))
+
+
+class Commands:
+    """Changes recorded to make to a world later (`World.apply`, or after a system returns). Entities they spawn
+    are made at once. A system's commands (`SystemCtx.commands`) are usable only while it runs."""
+
+    def __init__(self, world):
+        if not isinstance(world, World):
+            raise TypeError(f"world must be a World, not {type(world).__name__}")
+        h = c_void_p()
+        _check(_L.bk_ecs_commands_new(world._handle, ctypes.byref(h)))
+        self._h = h.value
+        self._world = world
+        self._owned = True
+
+    @classmethod
+    def _lent(cls, h, world):
+        c = cls.__new__(cls)
+        c._h, c._world, c._owned = h, world, False
+        return c
+
+    @property
+    def _handle(self):
+        if self._h is None:
+            raise BrightkilnError("these commands are closed (or their system returned)")
+        return self._h
+
+    def close(self):
+        """Free the native object now, dropping the changes it holds (a system's commands are not closed)."""
+        if self._h is not None and self._owned:
+            _check(_L.bk_ecs_commands_free(self._h))
+        self._h = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        try:
+            if getattr(self, "_owned", False):
+                self.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    def live_handles():
+        """How many native commands handles are open (for finding leaks)."""
+        return _L.bk_ecs_commands_live_handles()
+
+    def __len__(self):
+        n = c_size_t()
+        _check(_L.bk_ecs_commands_len(self._handle, ctypes.byref(n)))
+        return n.value
+
+    def spawn(self):
+        """Make an entity now and return it (its `Spawned` event is sent when the commands are applied)."""
+        e = c_uint64()
+        _check(_L.bk_ecs_cmd_spawn(self._handle, ctypes.byref(e)))
+        return e.value
+
+    def destroy(self, entity):
+        """Record destroying `entity` and its descendants."""
+        _check(_L.bk_ecs_cmd_destroy(self._handle, _ent(entity)))
+
+    def destroy_keep_children(self, entity):
+        """Record `World.destroy_keep_children`."""
+        _check(_L.bk_ecs_cmd_destroy_keep_children(self._handle, _ent(entity)))
+
+    def add(self, entity, component, **fields):
+        """Record `World.add`."""
+        id, lay = self._world._type(component, False)
+        e = _ent(entity)
+        values = [self._world._value(lay, k, v) for k, v in fields.items()]
+        _check(_L.bk_ecs_cmd_add_id(self._handle, e, id))
+        for i, c, _keep_alive in values:
+            _check(_L.bk_ecs_cmd_set_field(self._handle, e, id, i, ctypes.byref(c)))
+
+    def remove(self, entity, component):
+        """Record `World.remove`."""
+        id, _ = self._world._type(component, False)
+        _check(_L.bk_ecs_cmd_remove_id(self._handle, _ent(entity), id))
+
+    def set(self, entity, component, **fields):
+        """Record `World.set` (a change that no longer applies when they are applied is skipped)."""
+        id, lay = self._world._type(component, False)
+        e = _ent(entity)
+        for i, c, _keep_alive in [self._world._value(lay, k, v) for k, v in fields.items()]:
+            _check(_L.bk_ecs_cmd_set_field(self._handle, e, id, i, ctypes.byref(c)))
+
+    def set_parent(self, child, parent, index=None):
+        """Record `World.set_parent`."""
+        p = 0 if parent is None else _ent(parent, "parent")
+        i = _SIZE_MAX if index is None else _int(index, "index", 0, _SIZE_MAX)
+        _check(_L.bk_ecs_cmd_set_parent(self._handle, _ent(child, "child"), p, i))
+
+    def send_event(self, kind, **fields):
+        """Record `World.send_event`."""
+        id, arr, n, keep = self._world._event_values(kind, fields)
+        _check(_L.bk_ecs_cmd_send_event(self._handle, id, arr, n))
+        del keep
+
+    def push(self, fn):
+        """Record calling ``fn(world)`` when the commands are applied."""
+        user = _keep_fn(fn, "fn")
+        f = _CommandFn(user, _command_cb, _release_cb)
+        _check(_L.bk_ecs_cmd_push(self._handle, ctypes.byref(f)))
+
+
+class SystemCtx:
+    """What a running system is given (valid only while it runs): the step length `dt`, its `last_run` and
+    `this_run` ticks, its `commands` and its own event cursors (`read`)."""
+
+    def __init__(self, h, world):
+        self._h = h
+        self._world = world
+        self._cmds = None
+
+    @property
+    def _handle(self):
+        if self._h is None:
+            raise BrightkilnError("this system context is over: its system returned")
+        return self._h
+
+    @property
+    def dt(self):
+        """The step length in seconds."""
+        d = c_float()
+        _check(_L.bk_ecs_ctx_dt(self._handle, ctypes.byref(d)))
+        return d.value
+
+    def _ticks(self):
+        a, b = c_uint64(), c_uint64()
+        _check(_L.bk_ecs_ctx_ticks(self._handle, ctypes.byref(a), ctypes.byref(b)))
+        return a.value, b.value
+
+    @property
+    def last_run(self):
+        """The tick of this system's previous run (0 on its first): ask for changes after it."""
+        return self._ticks()[0]
+
+    @property
+    def this_run(self):
+        """The tick of this run."""
+        return self._ticks()[1]
+
+    @property
+    def commands(self):
+        """The system's `Commands`, applied after it returns."""
+        if self._cmds is None:
+            h = c_void_p()
+            _check(_L.bk_ecs_ctx_commands(self._handle, ctypes.byref(h)))
+            self._cmds = Commands._lent(h.value, self._world)
+        return self._cmds
+
+    def read(self, kind):
+        """The events of `kind` sent since this system last read them, as ``(seq, fields)`` pairs."""
+        id, lay = self._world._type(kind, True)
+        n = c_size_t()
+        cap = 16
+        while True:
+            arr = (c_uint64 * cap)()
+            _check(_L.bk_ecs_ctx_read_events(self._handle, id, arr, cap, ctypes.byref(n)))
+            if n.value <= cap:
+                break
+            cap = n.value
+        return [(s, self._world._event_dict(id, lay, s)) for s in arr[:n.value]]
+
+
+class Schedule:
+    """An ordered list of named systems, run once per fixed step (`run`). A system is any ``fn(world, ctx)``."""
+
+    def __init__(self):
+        h = c_void_p()
+        _check(_L.bk_ecs_schedule_new(ctypes.byref(h)))
+        self._h = h.value
+
+    @property
+    def _handle(self):
+        if self._h is None:
+            raise BrightkilnError("the schedule is closed")
+        return self._h
+
+    def close(self):
+        """Free the native object now (releasing its systems). Closing twice is harmless."""
+        if self._h is not None:
+            _check(_L.bk_ecs_schedule_free(self._h))
+            self._h = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    def live_handles():
+        """How many native schedule handles are open (for finding leaks)."""
+        return _L.bk_ecs_schedule_live_handles()
+
+    def add(self, name, fn, before=None, after=None):
+        """Add system ``fn(world, ctx)`` named `name` at the end, or just `before` / `after` the system of that name.
+        Names follow the component name rules and are unique in a schedule."""
+        if before is not None and after is not None:
+            raise ValueError("give before or after, not both")
+        nb = _b(name, "name")
+        user = _keep_fn(fn, "fn")
+        s = _System(user, _system_cb, _release_cb)
+        if before is None and after is None:
+            _check(_L.bk_ecs_schedule_add(self._handle, nb, len(nb), ctypes.byref(s)))
+        else:
+            a = _b(before if before is not None else after, "anchor")
+            f = _L.bk_ecs_schedule_add_before if before is not None else _L.bk_ecs_schedule_add_after
+            _check(f(self._handle, a, len(a), nb, len(nb), ctypes.byref(s)))
+
+    def remove(self, name):
+        """Remove the system named `name`; False if there is none."""
+        nb = _b(name, "name")
+        return bool(_check(_L.bk_ecs_schedule_remove(self._handle, nb, len(nb))))
+
+    def __contains__(self, name):
+        nb = _b(name, "name")
+        return bool(_check(_L.bk_ecs_schedule_contains(self._handle, nb, len(nb))))
+
+    def __len__(self):
+        n = c_size_t()
+        _check(_L.bk_ecs_schedule_len(self._handle, ctypes.byref(n)))
+        return n.value
+
+    def names(self):
+        """The system names in run order."""
+        return [_text_out(_L.bk_ecs_schedule_name, self._handle, i).decode() for i in range(len(self))]
+
+    def last_run(self, name):
+        """The tick of the last run of the system named `name` (0 before its first), or None if there is none."""
+        nb = _b(name, "name")
+        t = c_uint64()
+        return t.value if _check(_L.bk_ecs_schedule_last_run(self._handle, nb, len(nb), ctypes.byref(t))) else None
+
+    def run(self, world, dt):
+        """Run one step of `dt` seconds on `world`: start a new step for events, then for each system advance the
+        tick, run it and apply its commands. An exception raised in a system is raised here, after the step."""
+        if not isinstance(world, World):
+            raise TypeError(f"world must be a World, not {type(world).__name__}")
+        r = _L.bk_ecs_schedule_run(self._handle, world._handle, _num(dt, "dt"))
+        _reraise()
+        _check(r)

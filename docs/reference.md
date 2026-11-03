@@ -4866,6 +4866,401 @@ laid-out size of an axis that is not fixed), ``(x, y, 0, 0)`` for ``"scroll"`` a
 Animate the last call's widget, starting only when the target changes (so it can be called every frame): the target
 is compared with where the property is going (the running animation's target, else its value).
 
+## ecs
+
+`from brightkiln import ecs`: entities, components, systems and events, the Python face of `brightkiln::ecs` (the
+C `bk_ecs_*` API underneath). The [tutorial](tutorial.md#17-entities-and-systems) walks through it.
+
+An entity is an int (`generation << 32 | (index + 1)`; 0 never names one). A destroyed entity's slot is reused with
+a new generation, so an old id stays dead. Components are named types with fields, stored per entity; events are
+named types with fields that live for two steps. Wherever a component or event type is wanted, its `ComponentType` /
+`EventType` or its name works. Field kinds and their Python values:
+
+| kind | value |
+| --- | --- |
+| `"bool"` | `bool` |
+| `"i32"`, `"u32"` | `int` (in range) |
+| `"f32"` | `float` (stored as a 32-bit float) |
+| `"vec2"` | `(x, y)` |
+| `"color"` | `(r, g, b, a)` (``(r, g, b)`` accepted, alpha 255) |
+| `"entity"` | `int`, or `None` for none |
+| `"enum"` | an option name (an index is accepted) |
+| `"text"` | `str` |
+
+Everything is deterministic: queries, lists and events come in a fixed order for the same calls.
+
+### ecs.ComponentType(id, name)
+
+A component type: `id` and `name`. The built-in ones, the same in every world, are module attributes:
+`ecs.Name` (1: `name` text), `ecs.Transform2D` (2: `pos` vec2, `angle` f32 degrees clockwise, `scale` vec2, relative
+to the parent), `ecs.GlobalTransform2D` (3: the same fields, in the world; kept by `World.propagate_transforms`),
+`ecs.Velocity` (4), `ecs.Sprite` (5), `ecs.SpriteAnim` (6), `ecs.Body` (7), `ecs.Collider` (8), `ecs.Emitter` (9)
+and `ecs.CameraFollow` (10); `World.fields` lists any type's fields. Registered components get ids from 11.
+
+### ecs.EventType(id, name)
+
+An event kind: `id` and `name`. Built in: `ecs.Spawned` (1: `entity`), `ecs.Destroyed` (2: `entity`; sent for
+children first), `ecs.ComponentAdded` (3) and `ecs.ComponentRemoved` (4) (`entity`, `component`: the component id),
+`ecs.Contact` (5: `a`, `b`, `begin`) and `ecs.AnimFinished` (6: `entity`).
+
+### ecs.EventCursor(next=0)
+
+Where a reader is in one kind's events: `next` is the sequence number read from next.
+
+### ecs.WorldTextError
+
+A `ValueError` for world text that could not be read, with `line` (1-based) and `message`.
+
+### ecs.World()
+
+An empty world (with the built-in types). Use it as a context manager, or `close` it, to free it at once.
+`len(world)` is how many entities are alive.
+
+### ecs.World.close()
+
+Free the native object now (later uses raise `BrightkilnError`). Closing twice is harmless.
+
+### ecs.World.live_handles()
+
+How many native world handles are open (static; for finding leaks).
+
+### ecs.World.spawn()
+
+Make an entity (no components, last among the roots) and return it.
+
+### ecs.World.alive(entity)
+
+Whether `entity` is alive.
+
+### ecs.World.destroy(entity)
+
+Destroy `entity` and all its descendants (False if it was not alive).
+
+### ecs.World.destroy_keep_children(entity)
+
+Destroy `entity` only: its children move to its parent (or the roots) where it was, keeping their place in the
+world. False if it was not alive.
+
+### ecs.World.entities()
+
+The live entities, by slot index.
+
+### ecs.World.clear()
+
+Destroy every entity.
+
+### ecs.World.tick
+
+The current tick (it starts at 1). Adding or changing a component stamps it with the tick; `Schedule.run` advances
+it before each system.
+
+### ecs.World.advance_tick()
+
+Advance the tick by one and return the new one.
+
+### ecs.World.register(name, fields)
+
+Register a component and return its `ComponentType`. `fields` is a list of `(name, kind)` pairs, with
+`(name, "enum", [option names])` for an enum. Names are 1 to 64 letters, digits or `_`, not starting with a digit,
+and unique. Its bytes (`bytes`) are laid out like a C struct of the fields in order (text fields kept apart).
+
+### ecs.World.component(name)
+
+The component named `name`, or None.
+
+### ecs.World.components()
+
+Every component type in id order (the built-ins first).
+
+### ecs.World.fields(type)
+
+A component or event type's fields, as `register` takes them.
+
+### ecs.World.components_of(entity)
+
+The components `entity` has, in id order.
+
+### ecs.World.has(entity, component)
+
+Whether `entity` is alive and has `component`.
+
+### ecs.World.add(entity, component, **fields)
+
+Give `entity` `component` (default fields if it had none), then set the given fields; True if it was newly added.
+Defaults are zero, false, empty, none and the first option; the built-ins have their own (a `Transform2D` scale of
+`(1, 1)`).
+
+### ecs.World.remove(entity, component)
+
+Take `component` from `entity`; False if it did not have it.
+
+### ecs.World.get(entity, component)
+
+`entity`'s `component` as a dict of field values (ValueError if it does not have it).
+
+### ecs.World.get_field(entity, component, field)
+
+One field's value.
+
+### ecs.World.set(entity, component, **fields)
+
+Set the given fields (marking the component changed at the current tick).
+
+### ecs.World.bytes(entity, component)
+
+The bytes of a registered component (little-endian, like a C struct of its fields). Built-in components are Rust
+types and have no bytes (ValueError).
+
+### ecs.World.set_bytes(entity, component, data)
+
+Replace a registered component's bytes: exactly its size, bools 0 or 1 and enum indexes in range.
+
+### ecs.World.added_tick(entity, component)
+
+The tick at which `entity` got `component`, or None.
+
+### ecs.World.changed_tick(entity, component)
+
+The tick at which `entity`'s `component` last changed, or None.
+
+### ecs.World.query(*with_, without=(), changed=(), added=(), since=None)
+
+The entities with every component in `with_` and none in `without`, in the dense order of the smallest `with_`
+component (by slot index if there is none). `changed` and `added` hold components changed / added after `since`, or
+`(component, tick)` pairs. In a system, pass ``since=ctx.last_run`` to see what changed since it last ran.
+
+### ecs.World.commands()
+
+New `Commands` for this world.
+
+### ecs.World.apply(commands)
+
+Apply `commands` in order and empty them. An exception raised in a `Commands.push` function is raised here.
+
+### ecs.World.register_event(name, fields)
+
+Register an event kind (fields as for `register`) and return its `EventType`.
+
+### ecs.World.event_type(name)
+
+The event kind named `name`, or None.
+
+### ecs.World.event_types()
+
+Every event kind in id order (the built-ins first).
+
+### ecs.World.send_event(kind, **fields)
+
+Send an event with the given fields (the rest default) and return its sequence number (they increase across all
+kinds). An event is kept for the step it is sent in and the next.
+
+### ecs.World.read_events(kind, cursor)
+
+The events of `kind` after `cursor` (an `EventCursor`, moved past them), oldest first, as `(seq, fields)` pairs.
+
+### ecs.World.event_field(kind, seq, field)
+
+One field of the event `seq` (ValueError once it is dropped).
+
+### ecs.World.update_events()
+
+Start a new step for events, dropping those from two steps ago (`Schedule.run` does this first).
+
+### ecs.World.parent(entity)
+
+`entity`'s parent, or None for a root.
+
+### ecs.World.children(entity)
+
+`entity`'s children in order.
+
+### ecs.World.child_count(entity)
+
+How many children `entity` has.
+
+### ecs.World.roots()
+
+The entities without a parent, in order.
+
+### ecs.World.sibling_index(entity)
+
+Where `entity` is among its parent's children (or the roots).
+
+### ecs.World.descendants(entity)
+
+`entity`'s descendants in preorder, not `entity` itself.
+
+### ecs.World.set_parent(child, parent, index=None, keep_global=False)
+
+Move `child` under `parent` (None: to the roots) at `index` among its new siblings (None: last; counted after taking
+it out). With `keep_global`, its `Transform2D` is rewritten so it stays where it is in the world. Making an entity a
+child of itself or of a descendant is ValueError.
+
+### ecs.World.transform(entity)
+
+`entity`'s `Transform2D` as a `Transform`, or None.
+
+### ecs.World.set_transform(entity, transform)
+
+Give `entity` the `Transform2D` `transform` (added if missing).
+
+### ecs.World.global_transform(entity)
+
+`entity`'s `GlobalTransform2D` as a `Transform`, or None.
+
+### ecs.World.propagate_transforms()
+
+Set every `GlobalTransform2D` from the `Transform2D`s down the hierarchy (added where missing): the parent's world
+transform composed with the child's.
+
+### ecs.World.to_text()
+
+The world as text: a `brightkiln-world 1` line, then each entity (`entity #n "Name"`) with its component lines
+(`Comp field=value ...`) indented, children indented under their parent. `GlobalTransform2D`, `Name` and `Body` are
+not written as component lines.
+
+### ecs.World.load_text(text)
+
+Add the entities in world text after the existing roots and return the new roots. If the text is bad, nothing is
+added: `WorldTextError`.
+
+### ecs.World.save(path)
+
+Write the world text to a file (`OSError` if that fails).
+
+### ecs.World.load(path)
+
+`load_text` with a file's text (`OSError` if it cannot be read).
+
+### ecs.Commands(world)
+
+Changes to make to `world` later, with `World.apply` (a system's own commands are applied after it returns). Entities
+they spawn are made at once. A changed value is copied when it is recorded. Use it as a context manager or `close`
+it; `len(commands)` is how many changes wait.
+
+### ecs.Commands.close()
+
+Free the native object, dropping the changes it holds (a system's commands are never closed).
+
+### ecs.Commands.live_handles()
+
+How many native commands handles are open (static).
+
+### ecs.Commands.spawn()
+
+Make an entity now and return it; its `Spawned` event is sent when the commands are applied.
+
+### ecs.Commands.destroy(entity)
+
+Record `World.destroy`.
+
+### ecs.Commands.destroy_keep_children(entity)
+
+Record `World.destroy_keep_children`.
+
+### ecs.Commands.add(entity, component, **fields)
+
+Record `World.add`.
+
+### ecs.Commands.remove(entity, component)
+
+Record `World.remove`.
+
+### ecs.Commands.set(entity, component, **fields)
+
+Record `World.set` (skipped when it no longer applies).
+
+### ecs.Commands.set_parent(child, parent, index=None)
+
+Record `World.set_parent`.
+
+### ecs.Commands.send_event(kind, **fields)
+
+Record `World.send_event`.
+
+### ecs.Commands.push(fn)
+
+Record calling `fn(world)` when the commands are applied.
+
+### ecs.Schedule()
+
+An ordered list of named systems. A system is any `fn(world, ctx)`, run with the `World` and a `SystemCtx`. Use it
+as a context manager or `close` it; `len(schedule)` counts the systems and `name in schedule` finds one.
+
+### ecs.Schedule.close()
+
+Free the native object now (releasing its systems).
+
+### ecs.Schedule.live_handles()
+
+How many native schedule handles are open (static).
+
+### ecs.Schedule.add(name, fn, before=None, after=None)
+
+Add a system at the end, or just before / after the one named so. Names follow the component name rules and are
+unique in a schedule.
+
+### ecs.Schedule.remove(name)
+
+Remove a system; False if there is none.
+
+### ecs.Schedule.names()
+
+The system names in run order.
+
+### ecs.Schedule.last_run(name)
+
+The tick of the system's last run (0 before its first), or None if there is no such system.
+
+### ecs.Schedule.run(world, dt)
+
+Run one step of `dt` seconds (finite, not negative): start a new step for events, then for each system in order
+advance the tick, run it and apply its commands. Inside a system, the world can be used freely, but not run by a
+schedule, closed, or given to this schedule's methods (ValueError). An exception raised in a system is raised here,
+after the step.
+
+### ecs.SystemCtx
+
+What a system gets besides the world, valid only while it runs.
+
+### ecs.SystemCtx.dt
+
+The step length in seconds.
+
+### ecs.SystemCtx.last_run
+
+The tick of the system's previous run (0 on its first).
+
+### ecs.SystemCtx.this_run
+
+The tick of this run.
+
+### ecs.SystemCtx.commands
+
+The system's `Commands`, applied after it returns.
+
+### ecs.SystemCtx.read(kind)
+
+The events of `kind` sent since this system last read them, as `(seq, fields)` pairs: each event once, if the
+system runs at least every other step.
+
+### ecs.Transform(pos=(0, 0), angle=0, scale=(1, 1))
+
+A 2D transform: `scale` first, then `angle` (degrees, clockwise on screen), then the move to `pos`. Its math runs in
+the library (32-bit floats), matching Rust and C exactly.
+
+### ecs.Transform.apply(point)
+
+The world position of local `point` under this world transform.
+
+### ecs.Transform.compose(local)
+
+The world transform of a child with transform `local` under this world transform.
+
+### ecs.Transform.local_of(world_transform)
+
+The local transform that puts a child at `world_transform` under this world transform.
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.

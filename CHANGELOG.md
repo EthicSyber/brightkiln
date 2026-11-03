@@ -51,6 +51,18 @@
   fields, keys from `inspector_group_key` / `inspector_field_key`; edits advance the tick and propagate an edited
   transform) and `Outliner` (a `RowSource` over the hierarchy keyed by entity bits, labelled by `entity_label`)
   show a shared world in the UI. World text leaves out `Body` (the sync remakes bodies after loading).
+- **ECS**, piece 4a: the store, systems, events, hierarchy, transforms and world text from C and Python. C
+  (`bk_ecs_*`): `BkEcsWorld`, `BkEcsSchedule` and `BkEcsCommands` handles; entities as `uint64_t`; components
+  registered with `BkEcsFieldDef`s and read and written by id and field index with `BkEcsValue` (text by length and
+  `_text` calls), as bytes, or as `BkEcsTransform`s; the built-ins as `BK_ECS_C_*` / `BK_ECS_EV_*`; queries with
+  `BkEcsQuery` (`with`, `without`, `changed` / `added` since a tick); commands (`bk_ecs_cmd_*`, `bk_ecs_apply`,
+  callbacks with `BkEcsCommandFn`); systems as `BkEcsSystem` callbacks, which may use their world freely while they
+  run, with a `BkEcsSystemCtx` for `dt`, ticks, their commands and their own event cursors; events with
+  `BkEcsEventCursor`; the hierarchy, transform propagation and transform math; world text, save and load (with the
+  bad line). Python `brightkiln.ecs`: `World` (components as dicts of field values, queries, events as
+  `(seq, fields)`, hierarchy, `Transform`s, text), `Commands`, `Schedule` of `fn(world, ctx)` systems (exceptions
+  re-raised after `run`), `SystemCtx`, `EventCursor`, `ComponentType` / `EventType` (the built-ins as module
+  attributes) and `WorldTextError`. Docs: the C API's ECS section, the Python reference and tutorial chapter 17.
 
 ## 0.29.0
 
