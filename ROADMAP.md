@@ -1,8 +1,12 @@
 # Roadmap
 
-What comes next for brightkiln: gameplay foundations (collision, world, effects), then the tool side (a GUI toolkit,
-ECS), then 3D and an editor. Every version ships from Rust, C and Python with tests, docs and a demo, in-house with no
-new licensed dependencies.
+brightkiln is meant to be a kiln: one library, from Rust, C and Python, that turns raw material into finished work:
+2D and 3D games of every scale, the tools to make them (scene editors, a modeling and animation app, image and video
+editors) and media processing (images, video, audio, data). Each capability is designed and written here, in-house,
+with no other project's code and no new licensed dependencies. Every version ships from Rust, C and Python with tests,
+docs and a demo.
+
+## Done
 
 - **0.25.0, 2D collision and physics**: 1 shapes and narrow phase, 2 spatial grid + move-and-slide, 3 C API + Python,
   4 docs + demo, 5 stretch: rigid bodies, layers/masks.
@@ -27,9 +31,59 @@ new licensed dependencies.
   with change detection, commands, ordered systems on the fixed step, events, a hierarchy with transform propagation,
   world text, built-in components with syncs to physics, animation, particles and the camera, sprite drawing, and an
   entity inspector and outliner for editors; with an ECS demo game and the editor demo rebuilt on it.
-- **Later**: 3D; node graphs, curves and timelines with it; then an editor built on the UI.
 
-Each version's pieces are agreed at its start. Done versions are in [CHANGELOG.md](CHANGELOG.md).
+## Next, in order
+
+Each version is about five pieces, agreed at its start; the order can change as needs show up.
+
+- **0.31.0, display fundamentals**: surfaces and GPU canvases that can follow the window's size, at its real pixel
+  density (sharp on high-DPI screens), with resize events in surface units so UIs reflow; fullscreen and window modes,
+  size limits, vsync control; more than one window (tool windows, a second view); stretch: cursor shapes, files
+  dropped onto a window.
+- **0.32.0, data formats**: in-house readers and writers for JSON, XML and CSV (and brightkiln's own compact binary
+  form), one value tree for all of them with line and column errors, streaming for large files; mapping between
+  documents and Rust types, ECS components and Python objects; stretch: prefabs (reusable entity templates in world
+  text) and loading a world from JSON.
+- **0.33.0, image processing**: filters (blur, sharpen, convolution, edge and noise), quality resampling, colour
+  adjustment (levels, curves, hue and saturation), colour modes and bit depths, blend modes and masks, more file
+  formats with metadata, and batch pipelines over folders.
+- **0.34.0, image editor**: an image editing app in its own window, built on the UI: layers, selections, brushes and
+  shapes, the filters of 0.33, history, export.
+- **0.35.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node
+  graph editing, as widgets and as data, shared by animation, video, materials and effects.
+- **0.36.0, 3D core** (GPU only, tested on a software Vulkan): 3D math, cameras, meshes, the depth buffer, primitives,
+  picking, `Transform3D` and 3D drawing in the ECS, 3D in a UI viewport.
+- **0.37.0, 3D look**: materials and textures, lights and shadows, environment lighting, transparency, basic
+  post-processing.
+- **0.38.0, 3D assets**: glTF in and out (on 0.32's JSON), instancing, level of detail, an asset catalogue.
+- **0.39.0, animation**: skeletons and skinning, keyframe clips on 0.35's curves, blending and layers, root motion,
+  inverse kinematics (limbs, look-at, feet and hands on surfaces), animation state machines.
+- **0.40.0 and 0.41.0, modeling**: an editable mesh structure; primitives; vertex, edge and face selection; edit tools
+  (extrude, inset, bevel, loop cut, merge); then modifiers (mirror, array, subdivision, booleans), UV unwrapping and
+  editing, weight painting for skeletons, and export.
+- **0.42.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
+  (slopes, steps, ledges) with a collision-aware follow camera.
+- **0.43.0 to 0.45.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
+  machines, behaviour trees, utility scoring); line of sight and cover; terrain; world streaming and level of detail
+  for large open worlds; 3D positional audio and an audio sync for the ECS; saves for very large worlds; dialogue,
+  quests, inventory and stats as data-driven systems; fog of war and box selection for many units; networking
+  (deterministic lockstep, which brightkiln's bit-identical rule already suits, and client-server replication of ECS
+  state).
+- **0.46.0 and 0.47.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
+  (patented formats only through an optional external encoder program at run time); clips, cutting, compositing,
+  text, transitions, effects and audio on 0.35's timeline, as a scriptable pipeline; then a video editor in its own
+  window.
+- **0.48.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
+  for saves, game data and asset catalogues, mapped to ECS components and Python objects.
+
+## Then
+
+- **Editors**: a game editor (scenes, prefabs, an asset browser, play mode, the inspector and outliner of 0.30) and a
+  modeling and animation app, both built from the layers above.
+- Together these cover third-person action-adventure, turn-based tactics, open-world role-playing and real-time
+  strategy games, as well as 2D games, tools and media work.
+
+Done versions are in [CHANGELOG.md](CHANGELOG.md).
 
 CI on GitHub Actions is off until next month (usage limit); until then, `scripts/test_all.sh` passing on the
 maintainer's Mac is the bar for every piece.
