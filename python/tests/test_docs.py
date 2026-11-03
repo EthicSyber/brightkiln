@@ -136,6 +136,9 @@ PUBLIC = [
     ("PropertySource", ui.PropertySource), ("Property", ui.Property), ("PropValue", ui.PropValue), ("Anim", ui.Anim),
     ("ecs.World", ecs.World), ("ecs.Commands", ecs.Commands), ("ecs.Schedule", ecs.Schedule),
     ("ecs.SystemCtx", ecs.SystemCtx), ("ecs.Transform", ecs.Transform),
+    ("ecs.PhysicsSync", ecs.PhysicsSync), ("ecs.AnimSync", ecs.AnimSync), ("ecs.EmitterSync", ecs.EmitterSync),
+    ("ecs.CameraSync", ecs.CameraSync), ("ecs.SpriteDraw", ecs.SpriteDraw),
+    ("ecs.EntityInspector", ecs.EntityInspector), ("ecs.Outliner", ecs.Outliner),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -195,7 +198,8 @@ def test_the_reference_describes_every_public_name():
                                       "EventType", "EventCursor", "WorldTextError", "Name", "Transform2D",
                                       "GlobalTransform2D", "Velocity", "Sprite", "SpriteAnim", "Body", "Collider",
                                       "Emitter", "CameraFollow", "Spawned", "Destroyed", "ComponentAdded",
-                                      "ComponentRemoved", "Contact", "AnimFinished") if f"ecs.{n}" not in reference]
+                                      "ComponentRemoved", "Contact", "AnimFinished", "VelocitySystem",
+                                      "PropagateSystem", "draw_sprites") if f"ecs.{n}" not in reference]
     missing += [f"ecs.{n}" for n in dir(ecs) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"ecs.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"

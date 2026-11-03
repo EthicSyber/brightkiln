@@ -5261,6 +5261,259 @@ The world transform of a child with transform `local` under this world transform
 
 The local transform that puts a child at `world_transform` under this world transform.
 
+### ecs.World.integrate_velocity(dt)
+
+Move the `Transform2D` of every entity with a `Velocity` and no `Body` by `dt` seconds (finite, not negative) of it;
+angles stay below 360 in size.
+
+### ecs.World.sprite_draws()
+
+The visible sprites as `ecs.SpriteDraw` values in drawing order (by z; ties in hierarchy order), with their global
+transforms worked out as `propagate_transforms` would.
+
+### ecs.VelocitySystem()
+
+A system for `ecs.Schedule.add` that runs `World.integrate_velocity` with the step's dt.
+
+### ecs.PropagateSystem()
+
+A system for `ecs.Schedule.add` that runs `World.propagate_transforms`.
+
+### ecs.PhysicsSync(physics)
+
+Keeps a `collide.World` (shared) in step with the entities that have a `Collider`: it makes, changes and removes
+their bodies, moves bodies of moved entities, and copies moving bodies back. Bodies it did not make are never
+touched. Give it to `ecs.Schedule.add` to run `update` with the step's dt (the schedule keeps it even after
+`close`). A context manager.
+
+### ecs.PhysicsSync.close()
+
+Free the native object now (later uses raise BrightkilnError). Closing twice is harmless.
+
+### ecs.PhysicsSync.live_handles()
+
+How many native physics sync handles are open.
+
+### ecs.PhysicsSync.physics
+
+The `collide.World` it drives.
+
+### ecs.PhysicsSync.push(world)
+
+Bring the physics world up to date with `world`.
+
+### ecs.PhysicsSync.step(dt)
+
+Step the physics world by `dt` seconds; the number of fixed steps taken.
+
+### ecs.PhysicsSync.pull(world)
+
+Copy moving bodies' positions and velocities into `world` and send `ecs.Contact` events.
+
+### ecs.PhysicsSync.update(world, dt)
+
+`push`, `step` by `dt`, then `pull`.
+
+### ecs.PhysicsSync.entity_of(body)
+
+The entity of body id `body` (an entity's `Body` `id`), or None if this sync did not make it.
+
+### ecs.PhysicsSync.bodies()
+
+The bodies this sync made, as `(body, entity)` pairs by body id.
+
+### ecs.AnimSync()
+
+Plays the clips it knows by name into the `Sprite.frame` of entities with a `SpriteAnim`: loops wrap, a `"once"`
+clip stops at its end and sends `ecs.AnimFinished`, unknown clips are skipped. A system for `ecs.Schedule.add`; a
+context manager.
+
+### ecs.AnimSync.close()
+
+Free the native object now. Closing twice is harmless.
+
+### ecs.AnimSync.live_handles()
+
+How many native animation sync handles are open.
+
+### ecs.AnimSync.add_clip(name, animation)
+
+Add (or replace) clip `name`: a copy of the `Animation`.
+
+### ecs.AnimSync.remove_clip(name)
+
+Remove clip `name`; False if there was none.
+
+### ecs.AnimSync.clip(name)
+
+A copy of clip `name` as an `Animation`, or None.
+
+### ecs.AnimSync.clip_names()
+
+The clip names, sorted.
+
+### ecs.AnimSync.update(world, dt)
+
+Advance every playing `SpriteAnim` by `dt` seconds times its speed.
+
+### ecs.EmitterSync(particles)
+
+Makes, moves and ends the emitters of a `particles.ParticleSet` (shared) for entities with an `Emitter`, from named
+presets; unknown presets are skipped. A system for `ecs.Schedule.add`; a context manager.
+
+### ecs.EmitterSync.close()
+
+Free the native object now. Closing twice is harmless.
+
+### ecs.EmitterSync.live_handles()
+
+How many native emitter sync handles are open.
+
+### ecs.EmitterSync.particles
+
+The `particles.ParticleSet` it drives.
+
+### ecs.EmitterSync.add_preset(name, config)
+
+Add (or replace) preset `name`: a copy of the `particles.EmitterConfig` (validated).
+
+### ecs.EmitterSync.remove_preset(name)
+
+Remove preset `name`; False if there was none.
+
+### ecs.EmitterSync.preset(name)
+
+A copy of preset `name`, or None.
+
+### ecs.EmitterSync.preset_names()
+
+The preset names, sorted.
+
+### ecs.EmitterSync.entity_of(emitter)
+
+The entity that owns emitter id `emitter` (an entity's `Emitter` `id`), or None.
+
+### ecs.EmitterSync.update(world, dt)
+
+Make, move and end emitters for `world`, then update the particle set by `dt`.
+
+### ecs.CameraSync(camera)
+
+Makes a `camera.Camera` (shared) follow the entity with the highest-priority active `CameraFollow`. A system for
+`ecs.Schedule.add`; a context manager.
+
+### ecs.CameraSync.close()
+
+Free the native object now. Closing twice is harmless.
+
+### ecs.CameraSync.live_handles()
+
+How many native camera sync handles are open.
+
+### ecs.CameraSync.camera
+
+The `camera.Camera` it drives.
+
+### ecs.CameraSync.update(world, dt)
+
+Follow `world`'s target and update the camera by `dt`; the entity followed, or None (the camera stops following
+only if this sync made it follow).
+
+### ecs.CameraSync.target(world)
+
+The entity a camera sync would follow in `world` (highest priority, first on a tie), or None.
+
+### ecs.SpriteDraw
+
+One sprite to draw, from `World.sprite_draws` (read-only).
+
+### ecs.SpriteDraw.entity
+
+The sprite's entity.
+
+### ecs.SpriteDraw.image
+
+The image key (`Sprite.image`).
+
+### ecs.SpriteDraw.frame
+
+The frame of the image's sprite sheet.
+
+### ecs.SpriteDraw.z
+
+The drawing order key (lower first).
+
+### ecs.SpriteDraw.pos
+
+The world position `(x, y)` the pivot goes to.
+
+### ecs.SpriteDraw.angle
+
+The global angle in degrees (clockwise on screen).
+
+### ecs.SpriteDraw.scale
+
+The global scale `(x, y)`.
+
+### ecs.SpriteDraw.pivot
+
+The pivot in the frame, in pixels from its top-left corner.
+
+### ecs.SpriteDraw.flip_x
+
+Whether the sprite is mirrored left to right.
+
+### ecs.SpriteDraw.flip_y
+
+Whether the sprite is mirrored top to bottom.
+
+### ecs.SpriteDraw.tint
+
+The tint `(r, g, b, a)`.
+
+### ecs.SpriteDraw.place(size, sheet=None, camera=None)
+
+Where the sprite's top-left corner lands for an image of `size` cut by `sheet` through `camera`, or None if it is off
+screen or the frame is not in the sheet.
+
+### ecs.draw_sprites(target, draws, images, camera=None)
+
+Draw `draws` onto a `Surface` or a `gpu.Canvas` through `camera` (None: world = screen). `images` maps each image
+key to its picture (a `Surface`, or a `gpu.Image` for a canvas) or to a `(picture, SpriteSheet)` pair; sprites with
+a key not there are skipped. Software and GPU agree within 2 per channel.
+
+### ecs.EntityInspector(world, entity=None)
+
+Shows an entity's components in a Ui inspector (`ui.Ui.set_inspector_source`): a group per component in id order,
+then its fields (key `component_id << 32 | (field + 1) << 8`). `GlobalTransform2D`, `Body` and entity fields are
+read-only; editing a `Transform2D` updates the global transforms below it. While the world is busy on another
+thread it shows what it last read and refuses edits. A context manager.
+
+### ecs.EntityInspector.close()
+
+Free the native object now (an inspector it was given to keeps showing it). Closing twice is harmless.
+
+### ecs.EntityInspector.live_handles()
+
+How many native inspector handles are open.
+
+### ecs.EntityInspector.world
+
+The `ecs.World` it shows.
+
+### ecs.EntityInspector.entity
+
+The entity shown, or None; set it to show another, then call `ui.Ui.inspector_refresh`.
+
+### ecs.Outliner(world)
+
+Shows a world's hierarchy in a Ui tree (`ui.Ui.set_view_source`): the roots at the top level, a row's key is its
+entity and its one cell the entity's `Name` (else `#3v1`).
+
+### ecs.Outliner.world
+
+The `ecs.World` it shows.
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.

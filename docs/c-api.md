@@ -2104,6 +2104,96 @@ int main(void) {
 }
 ```
 
+### Built-ins, syncs, sprite drawing and the editor
+
+- **Built-in components**: every one is reachable by id and field, and the common ones have typed calls:
+  `bk_ecs_get_velocity` / `_set_velocity` (`BkEcsVelocity { linear, angular }`), `bk_ecs_get_sprite` /
+  `_set_sprite` (`BkEcsSprite`; `bk_ecs_sprite_init(&s, image)` for the defaults), `bk_ecs_get_collider` /
+  `_set_collider` (`BkEcsCollider`, `shape` a `BK_ECS_COLLIDER_*`, `kind` a `BK_BODY_*`; `bk_ecs_collider_init`,
+  `_rect`, `_circle`), `bk_ecs_get_camera_follow` / `_set_camera_follow` (`bk_ecs_camera_follow_init`),
+  `bk_ecs_get_name` / `_set_name` and `bk_ecs_get_body` (the body id a physics sync made). A get answers 1, or 0 if
+  the entity does not have the component; a set adds it if missing. `SpriteAnim` and `Emitter` hold text: use
+  `bk_ecs_set_field` / `bk_ecs_get_text`.
+- **Built-in systems**: `bk_ecs_integrate_velocity(w, dt)` moves entities with a `Velocity` and no `Body`;
+  `bk_ecs_velocity_system(&sys)` and `bk_ecs_propagate_system(&sys)` fill a `BkEcsSystem` for
+  `bk_ecs_schedule_add` that runs it (or `bk_ecs_propagate_transforms`) with the step's dt.
+- **Syncs** are handles over other objects they share (`_new`, `_free`, `_live_handles`), each usable through its
+  plain calls or as a system: `bk_ecs_<sync>_system(sync, &sys)` fills a `BkEcsSystem` that keeps its own
+  reference, so the handle can be freed while the schedule still runs it.
+  - `BkEcsPhysicsSync` over a `BkPhysicsWorld`: `_push(s, w)` (bodies for colliders, changed colliders and
+    velocities, moved entities), `_step(s, dt, &steps)`, `_pull(s, w)` (positions, velocities, `Contact` events),
+    `_update(s, w, dt)` (all three), `_entity_of(s, body, &e)` and `_bodies` (`BkEcsBody { body, entity }`). Bodies
+    it did not make are never touched.
+  - `BkEcsAnimSync`: clips by name, copied from a `BkAnimation` (`_add_clip`, `_remove_clip`, `_clip` gives a new
+    copy, `_clip_count`, `_clip_name`), and `_update(s, w, dt)`.
+  - `BkEcsEmitterSync` over a `BkParticleSet`: presets by name from a `BkEmitterConfig` (`_add_preset`,
+    `_remove_preset`, `_preset`, `_preset_count`, `_preset_name`), `_entity_of(s, emitter, &e)` and `_update`.
+  - `BkEcsCameraSync` over a `BkCamera`: `_update(s, w, dt, &followed)`; `bk_ecs_camera_target(w, &e)` tells which
+    entity it would follow.
+  Lock order: a call that takes a world and a sync locks the world first, then the sync, then what the sync
+  drives. A sync call from inside a system works on the lent world.
+- **Sprite drawing**: `bk_ecs_sprite_draws(w, arr, cap, &count)` lists the visible sprites as `BkEcsSpriteDraw
+  { entity, image, frame, z, pos, opts }` in drawing order. `bk_ecs_draw_sprites(surface, draws, n, camera, images,
+  image_count)` draws them, each with the picture of its image key from a `BkEcsSpriteImage { key, surface, sheet }`
+  table (a null sheet: one frame; a key not in the table: skipped; a null camera: world = screen).
+  `bk_ecs_draw_sprites_gpu` does the same onto a GPU canvas with `BkEcsGpuSpriteImage`. `bk_ecs_place_sprite` gives
+  the position and options of one draw, for drawing it yourself.
+- **Editor views**: `bk_ecs_inspector_new(w, entity, &insp)` (`_entity`, `_set_entity`, `_free`) and
+  `bk_ecs_inspector_source(insp, &src)` fill a `BkUiPropertySource` for `bk_ui_set_inspector_source`: a group per
+  component, then its fields (property keys `component << 32 | (field + 1) << 8`). `bk_ecs_outliner_source(w, &src)`
+  fills a `BkUiRowSource` for a tree (`bk_ui_set_view_source`): the roots, then children; key = entity. The sources
+  keep their own references; if the `bk_ui_set_*` call fails, call `src.release(src.user)`. While the world is busy
+  on another thread they answer from what they last read and refuse edits.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkEcsWorld *w = NULL;
+    bk_ecs_world_new(&w);
+    uint64_t e = 0;
+    bk_ecs_spawn(w, &e);
+    BkEcsTransform t = {{10.0f, 10.0f}, 0.0f, {1.0f, 1.0f}};
+    bk_ecs_set_transform(w, e, &t);
+    BkEcsVelocity v = {{60.0f, 0.0f}, 0.0f};
+    bk_ecs_set_velocity(w, e, &v);
+    BkEcsSprite sprite;
+    bk_ecs_sprite_init(&sprite, 1);
+    bk_ecs_set_sprite(w, e, &sprite);
+
+    BkEcsSchedule *s = NULL;
+    bk_ecs_schedule_new(&s);
+    BkEcsSystem sys;
+    bk_ecs_velocity_system(&sys);
+    bk_ecs_schedule_add(s, "velocity", 8, &sys);
+    bk_ecs_propagate_system(&sys);
+    bk_ecs_schedule_add(s, "transforms", 10, &sys);
+    for (int i = 0; i < 30; i++) {
+        bk_ecs_schedule_run(s, w, 1.0f / 60.0f);
+    }
+
+    BkSurface *pic = bk_surface_new(4, 4);
+    bk_surface_fill(pic, 0xFF0000FF);
+    BkEcsSpriteImage images[1] = {{1, pic, NULL}};
+    BkEcsSpriteDraw draws[8];
+    size_t n = 0;
+    bk_ecs_sprite_draws(w, draws, 8, &n);
+    BkSurface *screen = bk_surface_new(64, 32);
+    bk_ecs_draw_sprites(screen, draws, n, NULL, images, 1);
+    uint32_t px = 0;
+    bk_surface_get_pixel(screen, 41, 11, &px);
+    printf("sprite at (%g, %g), pixel %08x\n", draws[0].pos.x, draws[0].pos.y, (unsigned)px);
+    bk_surface_free(screen);
+    bk_surface_free(pic);
+    bk_ecs_schedule_free(s);
+    bk_ecs_world_free(w);
+    return px == 0xFF0000FF ? 0 : 1;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -2128,6 +2218,10 @@ These are compiled and run by the test suite on every change:
   save and load, drawing through a camera on a surface and (with `-DBK_GPU`) a GPU canvas, and misuse.
 - `tests/c/tilecollide_smoke.c`: tile colliders: every way of saying which cells are solid, the merge, edits and
   syncs into a grid and a world, ids kept by unchanged chunks, one target at a time, parallax cameras, and misuse.
+- `tests/c/ecs_smoke.c`: the ECS: components, a C system with commands and events, the hierarchy, transforms and world
+  text.
+- `tests/c/ecs_sync_smoke.c`: the ECS built-ins: typed components, every sync as a system in one schedule, sprite
+  drawing compared with blitting by hand, and the inspector and outliner in a Ui.
 - `tests/c/ui_smoke.c`: the UI: every kind of widget, layout and rectangles, styles and themes, fonts and images, the
   controls, focus and keys, the pointer, actions navigation, events, the draw list, drawing on a surface, window events
   (with `-DBK_WINDOW`) and a GPU canvas (with `-DBK_GPU`), misuse, then splits, tabs, scrolling, docking and its
@@ -2139,5 +2233,5 @@ The Python package (`python/brightkiln/`) is itself a small, complete example of
 
 ## Not in the C API yet
 
-The ECS built-in sync systems (physics, animation, emitters, camera), ECS sprite drawing and the ECS editor views
-(`EntityInspector`, `Outliner`) are Rust-only for now; their components are reachable by id.
+Rust ECS component types (`bk_component!` and hand-written `Component` impls) and Rust systems are Rust-only: from C,
+components are reached by id and field, and systems are `BkEcsSystem` callbacks.

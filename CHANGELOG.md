@@ -63,6 +63,20 @@
   `(seq, fields)`, hierarchy, `Transform`s, text), `Commands`, `Schedule` of `fn(world, ctx)` systems (exceptions
   re-raised after `run`), `SystemCtx`, `EventCursor`, `ComponentType` / `EventType` (the built-ins as module
   attributes) and `WorldTextError`. Docs: the C API's ECS section, the Python reference and tutorial chapter 17.
+- **ECS**, piece 4b: the built-ins, syncs, sprite drawing and editor views from C and Python. C: typed
+  `BkEcsVelocity`, `BkEcsSprite`, `BkEcsCollider` (`BK_ECS_COLLIDER_*` shapes) and `BkEcsCameraFollow` get / set calls
+  with initialisers, `bk_ecs_get_name` / `_set_name`, `bk_ecs_get_body`; `bk_ecs_integrate_velocity` and ready-made
+  `bk_ecs_velocity_system` / `_propagate_system`; `BkEcsPhysicsSync` (over a `BkPhysicsWorld`), `BkEcsAnimSync`
+  (clips copied from `BkAnimation`s), `BkEcsEmitterSync` (over a `BkParticleSet`, presets from `BkEmitterConfig`s)
+  and `BkEcsCameraSync` (over a `BkCamera`) handles, each with its plain calls and a `_system` call filling a
+  `BkEcsSystem` that shares it (lock order: world, then sync, then what it drives); `bk_ecs_sprite_draws` as
+  `BkEcsSpriteDraw`s, `bk_ecs_place_sprite`, and `bk_ecs_draw_sprites` / `_gpu` with a key -> image table;
+  `BkEcsInspector` and `bk_ecs_inspector_source` / `bk_ecs_outliner_source` filling a `BkUiPropertySource` /
+  `BkUiRowSource` (while the world is busy on another thread they answer from what they last read and refuse
+  edits). Python: `World.integrate_velocity`, `World.sprite_draws` (`SpriteDraw`), `draw_sprites` (Surface or GPU
+  canvas), `VelocitySystem`, `PropagateSystem`, `PhysicsSync`, `AnimSync`, `EmitterSync`, `CameraSync` (all usable
+  in `Schedule.add`), and `EntityInspector` / `Outliner` for `ui.Ui.set_inspector_source` / `set_view_source`.
+  Rust: the inspector and outliner logic moved to crate functions over `&mut World` (behaviour unchanged).
 
 ## 0.29.0
 

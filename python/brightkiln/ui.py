@@ -2121,11 +2121,24 @@ class Ui:
         (`set_inspector_source`), with groups that fold. Returns its id."""
         return self._add(_L.bk_ui_add_inspector, parent)
 
+    def _native_source(self, fn, id, fill, ctype):
+        c = ctype()
+        fill(ctypes.addressof(c))
+        code = fn(self._handle, id, ctypes.byref(c))
+        if code < 0 and c.release:
+            c.release(c.user)
+        _check(code)
+
     def set_inspector_source(self, inspector, source):
-        """Give an inspector its properties: a `PropertySource` (or None for none), read at once. Its methods run
+        """Give an inspector its properties: a `PropertySource` or an `ecs.EntityInspector` (or None for none),
+        read at once. Its methods run
         during this and later Ui calls; an exception in one is raised after that call returns."""
         if source is None:
             _check(_L.bk_ui_set_inspector_source(self._handle, _id(inspector), None))
+            return
+        if hasattr(source, "_fill_property_source"):
+            self._native_source(_L.bk_ui_set_inspector_source, _id(inspector), source._fill_property_source,
+                                _CPropSource)
             return
         if not isinstance(source, PropertySource):
             raise TypeError("source must be a PropertySource")
@@ -2199,10 +2212,13 @@ class Ui:
         return tuple(v) if found else None
 
     def set_view_source(self, view, source):
-        """Give a view its rows: a `RowSource` (or None for none). Its methods run during layout and input calls;
+        """Give a view its rows: a `RowSource` or an `ecs.Outliner` (or None for none). Its methods run during layout and input calls;
         an exception in one is raised after that call returns."""
         if source is None:
             _check(_L.bk_ui_set_view_source(self._handle, _id(view), None))
+            return
+        if hasattr(source, "_fill_row_source"):
+            self._native_source(_L.bk_ui_set_view_source, _id(view), source._fill_row_source, _CRowSource)
             return
         if not isinstance(source, RowSource):
             raise TypeError("source must be a RowSource")

@@ -31,7 +31,9 @@ import weakref
 from ctypes import CFUNCTYPE as _CFUNCTYPE
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_uint64, c_void_p
 
-from . import BrightkilnError, _L, _last_error
+from . import BrightkilnError, _CBlitOptions, _L, _last_error
+from . import SpriteSheet as _SpriteSheet
+from . import Surface as _Surface
 
 _INVALID, _IO = -4, -9
 _ERR_NAMES = {-1: "null handle", -2: "internal panic", -4: "invalid argument", -7: "not a live handle"}
@@ -189,10 +191,77 @@ _sig = {
     "bk_ecs_ctx_commands": [_H, POINTER(c_void_p)],
     "bk_ecs_ctx_read_events": [_H, c_uint32, _U64P, _S, _SZP],
 }
+
+
+class _Body(Structure):
+    _fields_ = [("body", c_uint32), ("entity", c_uint64)]
+
+
+class _SpriteDraw(Structure):
+    _fields_ = [("entity", c_uint64), ("image", c_uint32), ("frame", c_uint32), ("z", c_int32), ("pos", _V),
+                ("opts", _CBlitOptions)]
+
+
+class _SpriteImage(Structure):
+    _fields_ = [("key", c_uint32), ("image", c_void_p), ("sheet", c_void_p)]
+
+
+_FP = POINTER(c_float)
+_sig.update({
+    "bk_ecs_integrate_velocity": [_H, c_float],
+    "bk_ecs_velocity_system": [POINTER(_System)],
+    "bk_ecs_propagate_system": [POINTER(_System)],
+    "bk_ecs_physics_sync_new": [_H, POINTER(c_void_p)],
+    "bk_ecs_physics_sync_free": [_H],
+    "bk_ecs_physics_sync_system": [_H, POINTER(_System)],
+    "bk_ecs_physics_sync_push": [_H, _H],
+    "bk_ecs_physics_sync_step": [_H, c_float, _U32P],
+    "bk_ecs_physics_sync_pull": [_H, _H],
+    "bk_ecs_physics_sync_update": [_H, _H, c_float],
+    "bk_ecs_physics_sync_entity_of": [_H, c_uint32, _U64P],
+    "bk_ecs_physics_sync_bodies": [_H, POINTER(_Body), _S, _SZP],
+    "bk_ecs_anim_sync_new": [POINTER(c_void_p)],
+    "bk_ecs_anim_sync_free": [_H],
+    "bk_ecs_anim_sync_system": [_H, POINTER(_System)],
+    "bk_ecs_anim_sync_add_clip": [_H, c_char_p, _S, _P],
+    "bk_ecs_anim_sync_remove_clip": [_H, c_char_p, _S],
+    "bk_ecs_anim_sync_clip": [_H, c_char_p, _S, POINTER(c_void_p)],
+    "bk_ecs_anim_sync_clip_count": [_H, _SZP],
+    "bk_ecs_anim_sync_clip_name": [_H, _S] + _TXT,
+    "bk_ecs_anim_sync_update": [_H, _H, c_float],
+    "bk_ecs_emitter_sync_new": [_H, POINTER(c_void_p)],
+    "bk_ecs_emitter_sync_free": [_H],
+    "bk_ecs_emitter_sync_system": [_H, POINTER(_System)],
+    "bk_ecs_emitter_sync_add_preset": [_H, c_char_p, _S, _P],
+    "bk_ecs_emitter_sync_remove_preset": [_H, c_char_p, _S],
+    "bk_ecs_emitter_sync_preset": [_H, c_char_p, _S, _P],
+    "bk_ecs_emitter_sync_preset_count": [_H, _SZP],
+    "bk_ecs_emitter_sync_preset_name": [_H, _S] + _TXT,
+    "bk_ecs_emitter_sync_entity_of": [_H, c_uint32, _U64P],
+    "bk_ecs_emitter_sync_update": [_H, _H, c_float],
+    "bk_ecs_camera_sync_new": [_H, POINTER(c_void_p)],
+    "bk_ecs_camera_sync_free": [_H],
+    "bk_ecs_camera_sync_system": [_H, POINTER(_System)],
+    "bk_ecs_camera_sync_update": [_H, _H, c_float, _U64P],
+    "bk_ecs_camera_target": [_H, _U64P],
+    "bk_ecs_sprite_draws": [_H, POINTER(_SpriteDraw), _S, _SZP],
+    "bk_ecs_place_sprite": [POINTER(_SpriteDraw), c_uint32, c_uint32, _P, _H, _FP, _FP, POINTER(_CBlitOptions)],
+    "bk_ecs_draw_sprites": [_H, POINTER(_SpriteDraw), _S, _H, POINTER(_SpriteImage), _S],
+    "bk_ecs_inspector_new": [_H, c_uint64, POINTER(c_void_p)],
+    "bk_ecs_inspector_free": [_H],
+    "bk_ecs_inspector_entity": [_H, _U64P],
+    "bk_ecs_inspector_set_entity": [_H, c_uint64],
+    "bk_ecs_inspector_source": [_H, c_void_p],
+    "bk_ecs_outliner_source": [_H, c_void_p],
+})
+if hasattr(_L, "bk_ecs_draw_sprites_gpu"):
+    _sig["bk_ecs_draw_sprites_gpu"] = [_H, POINTER(_SpriteDraw), _S, _H, POINTER(_SpriteImage), _S]
 for _n, _a in _sig.items():
     _f = getattr(_L, _n)
     _f.restype, _f.argtypes = c_int32, _a
-for _n in ("bk_ecs_world_live_handles", "bk_ecs_schedule_live_handles", "bk_ecs_commands_live_handles"):
+for _n in ("bk_ecs_world_live_handles", "bk_ecs_schedule_live_handles", "bk_ecs_commands_live_handles",
+           "bk_ecs_physics_sync_live_handles", "bk_ecs_anim_sync_live_handles", "bk_ecs_emitter_sync_live_handles",
+           "bk_ecs_camera_sync_live_handles", "bk_ecs_inspector_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 
@@ -1002,6 +1071,22 @@ class World:
         """Like `load_text` with the file at `path` (``OSError`` if it cannot be read)."""
         return self._loaded(_L.bk_ecs_world_load, _b(str(path), "path"))
 
+    def integrate_velocity(self, dt):
+        """Move the `Transform2D` of every entity with a `Velocity` and no `Body` by `dt` seconds (finite, not
+        negative) of it."""
+        _check(_L.bk_ecs_integrate_velocity(self._handle, _num(dt, "dt")))
+
+    def sprite_draws(self):
+        """The visible sprites as `SpriteDraw` values in drawing order (by z; ties in hierarchy order), with
+        global transforms worked out as `propagate_transforms` would."""
+        n = c_size_t()
+        while True:
+            cap = n.value
+            arr = (_SpriteDraw * max(cap, 1))()
+            _check(_L.bk_ecs_sprite_draws(self._handle, arr, cap, ctypes.byref(n)))
+            if n.value <= cap:
+                return [SpriteDraw(_SpriteDraw.from_buffer_copy(arr[i])) for i in range(n.value)]
+
 
 class Commands:
     """Changes recorded to make to a world later (`World.apply`, or after a system returns). Entities they spawn
@@ -1210,12 +1295,19 @@ class Schedule:
 
     def add(self, name, fn, before=None, after=None):
         """Add system ``fn(world, ctx)`` named `name` at the end, or just `before` / `after` the system of that name.
-        Names follow the component name rules and are unique in a schedule."""
+        Names follow the component name rules and are unique in a schedule. `fn` may also be a sync
+        (`PhysicsSync`, `AnimSync`, `EmitterSync`, `CameraSync`, shared, run with the step's dt), a
+        `VelocitySystem` or a `PropagateSystem`."""
         if before is not None and after is not None:
             raise ValueError("give before or after, not both")
         nb = _b(name, "name")
-        user = _keep_fn(fn, "fn")
-        s = _System(user, _system_cb, _release_cb)
+        fill = getattr(fn, "_fill_system", None)
+        if fill is not None:
+            s = _System()
+            fill(s)
+        else:
+            user = _keep_fn(fn, "fn")
+            s = _System(user, _system_cb, _release_cb)
         if before is None and after is None:
             _check(_L.bk_ecs_schedule_add(self._handle, nb, len(nb), ctypes.byref(s)))
         else:
@@ -1255,3 +1347,473 @@ class Schedule:
         r = _L.bk_ecs_schedule_run(self._handle, world._handle, _num(dt, "dt"))
         _reraise()
         _check(r)
+
+
+# ---------------------------------------------------------------------------------------- built-in systems
+
+
+class VelocitySystem:
+    """A system for `Schedule.add` that runs `World.integrate_velocity` with the step's dt."""
+
+    def _fill_system(self, s):
+        _check(_L.bk_ecs_velocity_system(ctypes.byref(s)))
+
+
+class PropagateSystem:
+    """A system for `Schedule.add` that runs `World.propagate_transforms`."""
+
+    def _fill_system(self, s):
+        _check(_L.bk_ecs_propagate_system(ctypes.byref(s)))
+
+
+def _world_arg(world):
+    if not isinstance(world, World):
+        raise TypeError(f"world must be an ecs.World, not {type(world).__name__}")
+    return world._handle
+
+
+def _opt_out(fn, *args):
+    e = c_uint64()
+    return e.value if _check(fn(*args, ctypes.byref(e))) else None
+
+
+class _Native:
+    _what = "object"
+    _prefix = ""
+
+    def _set(self, h):
+        self._h = h
+
+    @property
+    def _handle(self):
+        if getattr(self, "_h", None) is None:
+            raise BrightkilnError(f"the {self._what} is closed")
+        return self._h
+
+    def close(self):
+        """Free the native object now (later uses raise BrightkilnError; schedules and Ui views it was given to
+        keep their own reference). Closing twice is harmless."""
+        h = getattr(self, "_h", None)
+        if h is not None:
+            _check(getattr(_L, self._prefix + "_free")(h))
+            self._h = None
+
+    def __del__(self):
+        h = getattr(self, "_h", None)
+        if h is not None and _L is not None:
+            getattr(_L, self._prefix + "_free")(h)
+            self._h = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def _fill_system(self, s):
+        _check(getattr(_L, self._prefix + "_system")(self._handle, ctypes.byref(s)))
+
+    def _names(self, kind):
+        n = c_size_t()
+        _check(getattr(_L, f"{self._prefix}_{kind}_count")(self._handle, ctypes.byref(n)))
+        fn = getattr(_L, f"{self._prefix}_{kind}_name")
+        return [_text_out(fn, self._handle, i).decode() for i in range(n.value)]
+
+
+class PhysicsSync(_Native):
+    """Keeps a `collide.World`'s bodies in step with the entities that have a `Collider` (shared: the physics world
+    stays usable). Bodies it did not make are never touched. Use it as a context manager, or `close` it."""
+
+    _what, _prefix = "physics sync", "bk_ecs_physics_sync"
+
+    def __init__(self, physics):
+        from .collide import World as _PhysicsWorld
+
+        if not isinstance(physics, _PhysicsWorld):
+            raise TypeError(f"physics must be a collide.World, not {type(physics).__name__}")
+        h = c_void_p()
+        _check(_L.bk_ecs_physics_sync_new(physics._handle, ctypes.byref(h)))
+        self._set(h.value)
+        self._physics = physics
+
+    @staticmethod
+    def live_handles():
+        """How many native physics sync handles are open (for finding leaks)."""
+        return _L.bk_ecs_physics_sync_live_handles()
+
+    @property
+    def physics(self):
+        """The `collide.World` it drives."""
+        return self._physics
+
+    def push(self, world):
+        """Bring the physics world up to date with `world`: remove bodies of dead or collider-less entities, make
+        bodies for new colliders, apply changed colliders and velocities, move bodies whose entity was moved."""
+        _check(_L.bk_ecs_physics_sync_push(self._handle, _world_arg(world)))
+
+    def step(self, dt):
+        """Step the physics world by `dt` seconds; the number of fixed steps taken."""
+        n = c_uint32()
+        _check(_L.bk_ecs_physics_sync_step(self._handle, _num(dt, "dt"), ctypes.byref(n)))
+        return n.value
+
+    def pull(self, world):
+        """Copy moving bodies' positions and velocities into `world` and send `Contact` events."""
+        _check(_L.bk_ecs_physics_sync_pull(self._handle, _world_arg(world)))
+
+    def update(self, world, dt):
+        """`push`, `step` by `dt`, then `pull`."""
+        _check(_L.bk_ecs_physics_sync_update(self._handle, _world_arg(world), _num(dt, "dt")))
+
+    def entity_of(self, body):
+        """The entity of body id `body`, or None if this sync did not make it."""
+        return _opt_out(_L.bk_ecs_physics_sync_entity_of, self._handle, _int(body, "body", 0, 2**32 - 1))
+
+    def bodies(self):
+        """The bodies this sync made, as ``(body, entity)`` pairs by body id."""
+        return [(b.body, b.entity) for b in _list(_L.bk_ecs_physics_sync_bodies, _Body, self._handle)]
+
+
+class AnimSync(_Native):
+    """Plays the `SpriteAnim` clips it knows (named `Animation` copies) into `Sprite.frame`. Use it as a context
+    manager, or `close` it."""
+
+    _what, _prefix = "animation sync", "bk_ecs_anim_sync"
+
+    def __init__(self):
+        h = c_void_p()
+        _check(_L.bk_ecs_anim_sync_new(ctypes.byref(h)))
+        self._set(h.value)
+        self._modes = {}
+
+    @staticmethod
+    def live_handles():
+        """How many native animation sync handles are open (for finding leaks)."""
+        return _L.bk_ecs_anim_sync_live_handles()
+
+    def add_clip(self, name, animation):
+        """Add (or replace) clip `name`: a copy of `animation` (its own time is not used)."""
+        from . import Animation
+
+        if not isinstance(animation, Animation):
+            raise TypeError(f"animation must be an Animation, not {type(animation).__name__}")
+        nb = _b(name, "name")
+        _check(_L.bk_ecs_anim_sync_add_clip(self._handle, nb, len(nb), animation._h))
+        self._modes[name] = animation.mode
+
+    def remove_clip(self, name):
+        """Remove clip `name`; False if there was none."""
+        nb = _b(name, "name")
+        self._modes.pop(name, None)
+        return bool(_check(_L.bk_ecs_anim_sync_remove_clip(self._handle, nb, len(nb))))
+
+    def clip(self, name):
+        """A copy of clip `name` as an `Animation`, or None."""
+        from . import Animation
+
+        nb = _b(name, "name")
+        h = c_void_p()
+        if not _check(_L.bk_ecs_anim_sync_clip(self._handle, nb, len(nb), ctypes.byref(h))):
+            return None
+        a = Animation.__new__(Animation)
+        a._h, a.mode = h.value, self._modes.get(name)
+        return a
+
+    def clip_names(self):
+        """The clip names, sorted."""
+        return self._names("clip")
+
+    def update(self, world, dt):
+        """Advance every playing `SpriteAnim` of `world` by `dt` seconds times its speed and set its sprite's
+        frame (a ``"once"`` clip stops at its end and sends `AnimFinished`)."""
+        _check(_L.bk_ecs_anim_sync_update(self._handle, _world_arg(world), _num(dt, "dt")))
+
+
+class EmitterSync(_Native):
+    """Makes, moves and ends the emitters of a `particles.ParticleSet` (shared) for entities with an `Emitter`,
+    from named presets. Use it as a context manager, or `close` it."""
+
+    _what, _prefix = "emitter sync", "bk_ecs_emitter_sync"
+
+    def __init__(self, particles):
+        from .particles import ParticleSet
+
+        if not isinstance(particles, ParticleSet):
+            raise TypeError(f"particles must be a particles.ParticleSet, not {type(particles).__name__}")
+        h = c_void_p()
+        _check(_L.bk_ecs_emitter_sync_new(particles._handle, ctypes.byref(h)))
+        self._set(h.value)
+        self._particles = particles
+
+    @staticmethod
+    def live_handles():
+        """How many native emitter sync handles are open (for finding leaks)."""
+        return _L.bk_ecs_emitter_sync_live_handles()
+
+    @property
+    def particles(self):
+        """The `particles.ParticleSet` it drives."""
+        return self._particles
+
+    def add_preset(self, name, config):
+        """Add (or replace) preset `name`: a copy of `config` (a `particles.EmitterConfig`, validated)."""
+        from .particles import EmitterConfig
+
+        if not isinstance(config, EmitterConfig):
+            raise TypeError(f"config must be a particles.EmitterConfig, not {type(config).__name__}")
+        nb = _b(name, "name")
+        _check(_L.bk_ecs_emitter_sync_add_preset(self._handle, nb, len(nb), ctypes.addressof(config._c)))
+
+    def remove_preset(self, name):
+        """Remove preset `name`; False if there was none."""
+        nb = _b(name, "name")
+        return bool(_check(_L.bk_ecs_emitter_sync_remove_preset(self._handle, nb, len(nb))))
+
+    def preset(self, name):
+        """A copy of preset `name` as a `particles.EmitterConfig`, or None."""
+        from .particles import EmitterConfig, _CConfig
+
+        nb = _b(name, "name")
+        c = _CConfig()
+        if not _check(_L.bk_ecs_emitter_sync_preset(self._handle, nb, len(nb), ctypes.addressof(c))):
+            return None
+        return EmitterConfig._from_c(c)
+
+    def preset_names(self):
+        """The preset names, sorted."""
+        return self._names("preset")
+
+    def entity_of(self, emitter):
+        """The entity that owns emitter id `emitter` of the particle set, or None."""
+        return _opt_out(_L.bk_ecs_emitter_sync_entity_of, self._handle, _int(emitter, "emitter", 0, 2**32 - 1))
+
+    def update(self, world, dt):
+        """Make, move and end emitters for `world`'s `Emitter` components, then update the particle set by `dt`."""
+        _check(_L.bk_ecs_emitter_sync_update(self._handle, _world_arg(world), _num(dt, "dt")))
+
+
+class CameraSync(_Native):
+    """Makes a `camera.Camera` (shared) follow the entity with the highest-priority active `CameraFollow`. Use it
+    as a context manager, or `close` it."""
+
+    _what, _prefix = "camera sync", "bk_ecs_camera_sync"
+
+    def __init__(self, camera):
+        from .camera import Camera
+
+        if not isinstance(camera, Camera):
+            raise TypeError(f"camera must be a camera.Camera, not {type(camera).__name__}")
+        h = c_void_p()
+        _check(_L.bk_ecs_camera_sync_new(camera._handle, ctypes.byref(h)))
+        self._set(h.value)
+        self._camera = camera
+
+    @staticmethod
+    def live_handles():
+        """How many native camera sync handles are open (for finding leaks)."""
+        return _L.bk_ecs_camera_sync_live_handles()
+
+    @property
+    def camera(self):
+        """The `camera.Camera` it drives."""
+        return self._camera
+
+    def update(self, world, dt):
+        """Make the camera follow `world`'s `target` and update it by `dt`; the entity followed, or None (the
+        camera stops following only if this sync made it follow)."""
+        return _opt_out(_L.bk_ecs_camera_sync_update, self._handle, _world_arg(world), _num(dt, "dt"))
+
+    @staticmethod
+    def target(world):
+        """The entity a camera sync would follow in `world` (highest priority, first on a tie), or None."""
+        return _opt_out(_L.bk_ecs_camera_target, _world_arg(world))
+
+
+# ---------------------------------------------------------------------------------------- sprite drawing
+
+
+class SpriteDraw:
+    """One sprite to draw, from `World.sprite_draws` (read-only)."""
+
+    def __init__(self, c):
+        self._c = c
+
+    def __repr__(self):
+        return f"SpriteDraw(entity={self.entity}, image={self.image}, frame={self.frame}, z={self.z}, pos={self.pos})"
+
+    @property
+    def entity(self):
+        """The sprite's entity."""
+        return self._c.entity
+
+    @property
+    def image(self):
+        """The image key (`Sprite.image`)."""
+        return self._c.image
+
+    @property
+    def frame(self):
+        """The frame of the image's sprite sheet."""
+        return self._c.frame
+
+    @property
+    def z(self):
+        """The drawing order key (lower first)."""
+        return self._c.z
+
+    @property
+    def pos(self):
+        """The world position ``(x, y)`` the pivot goes to."""
+        return _tup(self._c.pos)
+
+    @property
+    def angle(self):
+        """The global angle in degrees (clockwise on screen)."""
+        return self._c.opts.angle
+
+    @property
+    def scale(self):
+        """The global scale ``(x, y)``."""
+        return (self._c.opts.scale_x, self._c.opts.scale_y)
+
+    @property
+    def pivot(self):
+        """The pivot in the frame, in pixels from its top-left corner."""
+        return (self._c.opts.pivot_x, self._c.opts.pivot_y)
+
+    @property
+    def flip_x(self):
+        """Whether the sprite is mirrored left to right."""
+        return bool(self._c.opts.flags & 1)
+
+    @property
+    def flip_y(self):
+        """Whether the sprite is mirrored top to bottom."""
+        return bool(self._c.opts.flags & 2)
+
+    @property
+    def tint(self):
+        """The tint ``(r, g, b, a)``."""
+        x = self._c.opts.tint
+        return (x >> 24 & 255, x >> 16 & 255, x >> 8 & 255, x & 255)
+
+    def place(self, size, sheet=None, camera=None):
+        """Where the sprite's top-left corner lands, ``(x, y)``, for an image of `size` ``(w, h)`` cut by `sheet`
+        (a `SpriteSheet`, or None for one frame) through `camera` (None: world = screen); None if it is off
+        screen or the frame is not in the sheet."""
+        w, h = size
+        w, h = _int(w, "width", 0, 2**32 - 1), _int(h, "height", 0, 2**32 - 1)
+        x, y, o = c_float(), c_float(), _CBlitOptions()
+        r = _check(_L.bk_ecs_place_sprite(ctypes.byref(self._c), w, h, _sheet_arg(sheet), _camera_arg(camera),
+                                          ctypes.byref(x), ctypes.byref(y), ctypes.byref(o)))
+        return (x.value, y.value) if r else None
+
+
+def _sheet_arg(sheet):
+    if sheet is None:
+        return None
+    if not isinstance(sheet, _SpriteSheet):
+        raise TypeError(f"sheet must be a SpriteSheet or None, not {type(sheet).__name__}")
+    return ctypes.addressof(sheet._c)
+
+
+def _camera_arg(camera):
+    if camera is None:
+        return None
+    from .camera import Camera
+
+    if not isinstance(camera, Camera):
+        raise TypeError(f"camera must be a camera.Camera or None, not {type(camera).__name__}")
+    return camera._handle
+
+
+def draw_sprites(target, draws, images, camera=None):
+    """Draw `draws` (from `World.sprite_draws`, maybe filtered) onto `target` (a `Surface`, or a `gpu.Canvas`)
+    through `camera` (None: world = screen). `images` maps each image key to its picture (a `Surface`, or a
+    `gpu.Image` for a canvas) or to a ``(picture, SpriteSheet)`` pair; sprites with a key not there are skipped."""
+    gpu = not isinstance(target, _Surface)
+    if gpu:
+        from .gpu import Canvas, Image
+
+        if not isinstance(target, Canvas):
+            raise TypeError(f"target must be a Surface or a gpu.Canvas, not {type(target).__name__}")
+        kind, kname = Image, "gpu.Image"
+    else:
+        kind, kname = _Surface, "Surface"
+    ds = list(draws)
+    for d in ds:
+        if not isinstance(d, SpriteDraw):
+            raise TypeError(f"draws must be SpriteDraw values, not {type(d).__name__}")
+    if not isinstance(images, dict):
+        raise TypeError("images must be a dict of image key -> picture or (picture, SpriteSheet)")
+    items = []
+    for key, v in images.items():
+        pic, sheet = v if isinstance(v, tuple) else (v, None)
+        if not isinstance(pic, kind):
+            raise TypeError(f"images[{key!r}] must be a {kname}, not {type(pic).__name__}")
+        items.append(_SpriteImage(_int(key, "image key", 0, 2**32 - 1), pic._handle, _sheet_arg(sheet)))
+    darr = (_SpriteDraw * max(len(ds), 1))(*[d._c for d in ds])
+    iarr = (_SpriteImage * max(len(items), 1))(*items)
+    fn = _L.bk_ecs_draw_sprites_gpu if gpu else _L.bk_ecs_draw_sprites
+    _check(fn(target._handle, darr, len(ds), _camera_arg(camera), iarr, len(items)))
+
+
+# ---------------------------------------------------------------------------------------- editor views
+
+
+class EntityInspector(_Native):
+    """Shows an entity's components in a Ui inspector: give it to `ui.Ui.set_inspector_source`. A group per
+    component (in id order), then its fields; `GlobalTransform2D`, `Body` and entity fields are read-only. While
+    the world is busy on another thread it shows what it last read and refuses edits. Use it as a context
+    manager, or `close` it."""
+
+    _what, _prefix = "inspector", "bk_ecs_inspector"
+
+    def __init__(self, world, entity=None):
+        h = c_void_p()
+        _check(_L.bk_ecs_inspector_new(_world_arg(world), _ent(entity) if entity is not None else 0,
+                                       ctypes.byref(h)))
+        self._set(h.value)
+        self._world = world
+
+    @staticmethod
+    def live_handles():
+        """How many native inspector handles are open (for finding leaks)."""
+        return _L.bk_ecs_inspector_live_handles()
+
+    @property
+    def world(self):
+        """The `World` it shows."""
+        return self._world
+
+    @property
+    def entity(self):
+        """The entity shown, or None. Setting it shows another; call `ui.Ui.inspector_refresh` afterwards."""
+        e = c_uint64()
+        _check(_L.bk_ecs_inspector_entity(self._handle, ctypes.byref(e)))
+        return _opt(e.value)
+
+    @entity.setter
+    def entity(self, entity):
+        _check(_L.bk_ecs_inspector_set_entity(self._handle, _ent(entity) if entity is not None else 0))
+
+    def _fill_property_source(self, address):
+        _check(_L.bk_ecs_inspector_source(self._handle, address))
+
+
+class Outliner:
+    """Shows a world's hierarchy in a Ui view (a tree): give it to `ui.Ui.set_view_source`. The roots are the
+    top level; a row's key is its entity and its one cell the entity's `Name` (else ``#3v1``). While the world is
+    busy on another thread it shows what it last read."""
+
+    def __init__(self, world):
+        _world_arg(world)
+        self._world = world
+
+    @property
+    def world(self):
+        """The `World` it shows."""
+        return self._world
+
+    def _fill_row_source(self, address):
+        _check(_L.bk_ecs_outliner_source(self._world._handle, address))

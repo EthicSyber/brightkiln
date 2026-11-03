@@ -3046,6 +3046,76 @@ else:
     raise AssertionError("expected a WorldTextError")
 ```
 
+### Built-in components, syncs and drawing
+
+The built-in components cover the usual game objects: `Velocity`, `Sprite`, `SpriteAnim`, `Collider`, `Emitter`
+and `CameraFollow`. **Syncs** connect them to the physics world, animations, particles and the camera; each is a
+system, so a whole game step is one `Schedule`, in this order:
+
+```python
+import brightkiln as bk
+from brightkiln import collide, ecs
+from brightkiln.camera import Camera
+
+world = ecs.World()
+hero = world.spawn()
+world.add(hero, ecs.Name, name="hero")
+world.set_transform(hero, ecs.Transform((80, 20)))
+world.add(hero, ecs.Collider, kind="dynamic", size=(8.0, 8.0))
+world.add(hero, ecs.Sprite, image=1, pivot=(4.0, 4.0))
+world.add(hero, ecs.SpriteAnim, clip="walk")
+world.add(hero, ecs.CameraFollow)
+
+physics = collide.World(64, gravity=(0, 300))
+camera = Camera((0, 0, 160, 120))
+anims = ecs.AnimSync()
+anims.add_clip("walk", bk.Animation([0, 1], 0.1))
+
+step = ecs.Schedule()
+step.add("velocity", ecs.VelocitySystem())
+step.add("physics", ecs.PhysicsSync(physics))
+step.add("transforms", ecs.PropagateSystem())
+step.add("animation", anims)
+step.add("camera", ecs.CameraSync(camera))
+for _ in range(30):
+    step.run(world, 1 / 60)
+
+sheet_image = bk.Surface((16, 8))
+sheet_image.fill((250, 200, 60))
+screen = bk.Surface((160, 120))
+ecs.draw_sprites(screen, world.sprite_draws(), {1: (sheet_image, bk.SpriteSheet(sheet_image, (8, 8)))}, camera)
+assert world.transform(hero).pos[1] > 20               # it fell
+assert world.get(hero, ecs.Sprite)["frame"] == 1       # and walked
+```
+
+`ecs.draw_sprites` also draws onto a `gpu.Canvas` (with `gpu.Image` pictures). An `ecs.EmitterSync` makes particle
+emitters from named presets the same way.
+
+### Inspecting a world
+
+An editor shows a world with `ecs.Outliner` (the hierarchy, in a tree) and `ecs.EntityInspector` (one entity's
+components, editable):
+
+```python
+from brightkiln import ecs, ui
+
+world = ecs.World()
+hero = world.spawn()
+world.add(hero, ecs.Name, name="hero")
+world.set_transform(hero, ecs.Transform((10, 20)))
+
+u = ui.Ui(480, 320)
+tree = u.add_tree(u.root)
+u.set_view_source(tree, ecs.Outliner(world))
+panel = u.add_inspector(u.root)
+inspector = ecs.EntityInspector(world, hero)
+u.set_inspector_source(panel, inspector)
+u.layout()
+assert u.view_row_count(tree) == 1
+inspector.entity = None             # show nothing
+u.inspector_refresh(panel)
+```
+
 ## 18. When something goes wrong
 
 | You see | Why, and what to do |

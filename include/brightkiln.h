@@ -1555,6 +1555,21 @@
  */
 #define BK_ECS_EV_ANIM_FINISHED 6
 
+/**
+ * `BkEcsCollider.shape`: a rectangle `size.x` by `size.y`, centred on the entity's position plus the offset.
+ */
+#define BK_ECS_COLLIDER_RECT 0
+
+/**
+ * A circle of radius `size.x`, centred on the entity's position plus the offset.
+ */
+#define BK_ECS_COLLIDER_CIRCLE 1
+
+/**
+ * The segment from the entity's position plus the offset to that point plus `size`.
+ */
+#define BK_ECS_COLLIDER_SEGMENT 2
+
 #define BK_PAD_BUTTON_SOUTH 0
 
 #define BK_PAD_BUTTON_EAST 1
@@ -1897,9 +1912,34 @@ typedef struct BkCamera BkCamera;
 typedef struct BkCollideGrid BkCollideGrid;
 
 /**
+ * An animation sync: plays the `SpriteAnim` clips it knows into `Sprite.frame`.
+ */
+typedef struct BkEcsAnimSync BkEcsAnimSync;
+
+/**
+ * A camera sync: makes a camera follow the entity with the highest-priority active `CameraFollow`.
+ */
+typedef struct BkEcsCameraSync BkEcsCameraSync;
+
+/**
  * Recorded changes to make to a world later (`bk_ecs_apply`).
  */
 typedef struct BkEcsCommands BkEcsCommands;
+
+/**
+ * An emitter sync: makes and moves particle emitters for entities with an `Emitter`.
+ */
+typedef struct BkEcsEmitterSync BkEcsEmitterSync;
+
+/**
+ * An entity inspector: an ECS world and the entity whose components it shows in a Ui inspector.
+ */
+typedef struct BkEcsInspector BkEcsInspector;
+
+/**
+ * A physics sync: keeps a physics world's bodies in step with the entities that have a `Collider`.
+ */
+typedef struct BkEcsPhysicsSync BkEcsPhysicsSync;
 
 /**
  * An ordered list of named systems.
@@ -3462,6 +3502,99 @@ typedef struct {
   void (*run)(void *user, BkEcsWorld *world, BkEcsSystemCtx *ctx);
   void (*release)(void *user);
 } BkEcsSystem;
+
+/**
+ * The `Velocity` component: `linear` in units per second, `angular` in degrees per second (clockwise on screen).
+ */
+typedef struct {
+  BkVec2 linear;
+  float angular;
+} BkEcsVelocity;
+
+/**
+ * The `Sprite` component: `image` is the app's key for a picture, `frame` a frame of its sprite sheet, `tint`
+ * `0xRRGGBBAA`; the flags are 1 or 0. `z` orders drawing (lower first).
+ */
+typedef struct {
+  uint32_t image;
+  uint32_t frame;
+  BkVec2 pivot;
+  uint32_t tint;
+  int32_t flip_x;
+  int32_t flip_y;
+  int32_t z;
+  int32_t visible;
+} BkEcsSprite;
+
+/**
+ * The `Collider` component: `shape` is `BK_ECS_COLLIDER_*`, `kind` `BK_BODY_*`; the rest as in `BkBodyDef`
+ * (`sensor` 1 or 0).
+ */
+typedef struct {
+  uint32_t shape;
+  BkVec2 size;
+  BkVec2 offset;
+  uint32_t kind;
+  float density;
+  float mass;
+  float restitution;
+  float friction;
+  float gravity_scale;
+  uint32_t layer;
+  uint32_t mask;
+  int32_t sensor;
+} BkEcsCollider;
+
+/**
+ * The `CameraFollow` component (`active` 1 or 0).
+ */
+typedef struct {
+  BkVec2 offset;
+  int32_t priority;
+  int32_t active;
+} BkEcsCameraFollow;
+
+/**
+ * A body made by a physics sync and its entity.
+ */
+typedef struct {
+  uint32_t body;
+  uint64_t entity;
+} BkEcsBody;
+
+/**
+ * One sprite to draw (see `bk_ecs_sprite_draws`): its entity, image key, frame, z, world position and blit
+ * options (angle, scale, pivot, flips, tint, alpha; `area` is set from the sprite sheet when drawn).
+ */
+typedef struct {
+  uint64_t entity;
+  uint32_t image;
+  uint32_t frame;
+  int32_t z;
+  BkVec2 pos;
+  BkBlitOptions opts;
+} BkEcsSpriteDraw;
+
+/**
+ * An image for `bk_ecs_draw_sprites`: the picture for sprites with image key `key`, cut into frames by `sheet`
+ * (null: the whole picture is one frame).
+ */
+typedef struct {
+  uint32_t key;
+  const BkSurface *surface;
+  const BkSpriteSheet *sheet;
+} BkEcsSpriteImage;
+
+#if defined(BK_GPU)
+/**
+ * An image for `bk_ecs_draw_sprites_gpu` (as `BkEcsSpriteImage`, on the canvas's GPU context).
+ */
+typedef struct {
+  uint32_t key;
+  const BkGpuImage *image;
+  const BkSpriteSheet *sheet;
+} BkEcsGpuSpriteImage;
+#endif
 
 #if defined(BK_WINDOW)
 /**
@@ -9026,6 +9159,434 @@ int32_t bk_ecs_ctx_read_events(BkEcsSystemCtx *ctx,
                                uint64_t *arr,
                                size_t cap,
                                size_t *count);
+
+/**
+ * Writes `entity`'s `Velocity` to `*v`: 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_velocity(const BkEcsWorld *w, uint64_t entity, BkEcsVelocity *v);
+
+/**
+ * Gives `entity` the `Velocity` `*v` (added if it had none; numbers finite).
+ */
+int32_t bk_ecs_set_velocity(BkEcsWorld *w, uint64_t entity, const BkEcsVelocity *v);
+
+/**
+ * Fills `*s` with a default sprite of image `image` (frame 0, white, visible, z 0).
+ */
+int32_t bk_ecs_sprite_init(BkEcsSprite *s, uint32_t image);
+
+/**
+ * Writes `entity`'s `Sprite` to `*s`: 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_sprite(const BkEcsWorld *w, uint64_t entity, BkEcsSprite *s);
+
+/**
+ * Gives `entity` the `Sprite` `*s` (added if it had none; pivot finite).
+ */
+int32_t bk_ecs_set_sprite(BkEcsWorld *w, uint64_t entity, const BkEcsSprite *s);
+
+/**
+ * Fills `*k` with the default collider: a static 16 x 16 rectangle with the `BkBodyDef` defaults.
+ */
+int32_t bk_ecs_collider_init(BkEcsCollider *k);
+
+/**
+ * Fills `*k` with a `kind` (`BK_BODY_*`) rectangle `w` by `h`, other fields default.
+ */
+int32_t bk_ecs_collider_rect(BkEcsCollider *k, uint32_t kind, float w, float h);
+
+/**
+ * Fills `*k` with a `kind` (`BK_BODY_*`) circle of radius `radius`, other fields default.
+ */
+int32_t bk_ecs_collider_circle(BkEcsCollider *k, uint32_t kind, float radius);
+
+/**
+ * Writes `entity`'s `Collider` to `*k`: 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_collider(const BkEcsWorld *w, uint64_t entity, BkEcsCollider *k);
+
+/**
+ * Gives `entity` the `Collider` `*k` (added if it had none; numbers finite). A physics sync applies it at its
+ * next push.
+ */
+int32_t bk_ecs_set_collider(BkEcsWorld *w,
+                            uint64_t entity,
+                            const BkEcsCollider *k);
+
+/**
+ * Fills `*f` with the default `CameraFollow` (no offset, priority 0, active).
+ */
+int32_t bk_ecs_camera_follow_init(BkEcsCameraFollow *f);
+
+/**
+ * Writes `entity`'s `CameraFollow` to `*f`: 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_camera_follow(const BkEcsWorld *w, uint64_t entity, BkEcsCameraFollow *f);
+
+/**
+ * Gives `entity` the `CameraFollow` `*f` (added if it had none; offset finite).
+ */
+int32_t bk_ecs_set_camera_follow(BkEcsWorld *w, uint64_t entity, const BkEcsCameraFollow *f);
+
+/**
+ * Writes the id of `entity`'s physics body (its `Body`, kept by a physics sync) to `*body`: 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_body(const BkEcsWorld *w,
+                        uint64_t entity,
+                        uint32_t *body);
+
+/**
+ * Puts `entity`'s `Name` in `buf` (at most `cap` bytes, the full length in `*len`): 1, or 0 if it has none.
+ */
+int32_t bk_ecs_get_name(const BkEcsWorld *w,
+                        uint64_t entity,
+                        uint8_t *buf,
+                        size_t cap,
+                        size_t *len);
+
+/**
+ * Gives `entity` the `Name` of `len` bytes of UTF-8 at `name` (added if it had none).
+ */
+int32_t bk_ecs_set_name(BkEcsWorld *w, uint64_t entity, const char *name, size_t len);
+
+/**
+ * Moves the `Transform2D` of every entity with a `Velocity` and no `Body` by `dt` seconds (finite, not
+ * negative) of it. Angles stay below 360 in size.
+ */
+int32_t bk_ecs_integrate_velocity(BkEcsWorld *w,
+                                  float dt);
+
+/**
+ * Fills `*system` with a system that runs `bk_ecs_integrate_velocity` with the step's dt (for
+ * `bk_ecs_schedule_add`).
+ */
+int32_t bk_ecs_velocity_system(BkEcsSystem *system);
+
+/**
+ * Fills `*system` with a system that runs `bk_ecs_propagate_transforms`.
+ */
+int32_t bk_ecs_propagate_system(BkEcsSystem *system);
+
+/**
+ * Makes a physics sync for physics world `physics` (shared: the world stays usable through its handle). Bodies
+ * it did not make are never touched. Free with `bk_ecs_physics_sync_free`.
+ */
+int32_t bk_ecs_physics_sync_new(const BkPhysicsWorld *physics,
+                                BkEcsPhysicsSync **out_sync);
+
+/**
+ * Frees the handle (schedules it was added to keep using it). Null is ignored.
+ */
+int32_t bk_ecs_physics_sync_free(BkEcsPhysicsSync *s);
+
+/**
+ * How many physics sync handles are live (for finding leaks).
+ */
+size_t bk_ecs_physics_sync_live_handles(void);
+
+/**
+ * Fills `*system` with a system that runs `bk_ecs_physics_sync_update` with the step's dt (for
+ * `bk_ecs_schedule_add`); it shares the sync.
+ */
+int32_t bk_ecs_physics_sync_system(BkEcsPhysicsSync *s, BkEcsSystem *system);
+
+/**
+ * Brings the physics world up to date with world `w`: removes bodies of dead or collider-less entities, makes
+ * bodies for new colliders, applies changed colliders and velocities, and moves bodies whose entity was moved.
+ */
+int32_t bk_ecs_physics_sync_push(BkEcsPhysicsSync *s,
+                                 BkEcsWorld *w);
+
+/**
+ * Steps the physics world by `dt` seconds; `*steps` (may be null) gets the number of fixed steps taken.
+ */
+int32_t bk_ecs_physics_sync_step(BkEcsPhysicsSync *s,
+                                 float dt,
+                                 uint32_t *steps);
+
+/**
+ * Copies moving bodies' positions and velocities into world `w` and sends `Contact` events.
+ */
+int32_t bk_ecs_physics_sync_pull(BkEcsPhysicsSync *s, BkEcsWorld *w);
+
+/**
+ * Push, step by `dt` seconds, then pull.
+ */
+int32_t bk_ecs_physics_sync_update(BkEcsPhysicsSync *s, BkEcsWorld *w, float dt);
+
+/**
+ * Writes the entity of body `body` to `*entity`: 1, or 0 if this sync did not make that body.
+ */
+int32_t bk_ecs_physics_sync_entity_of(const BkEcsPhysicsSync *s, uint32_t body, uint64_t *entity);
+
+/**
+ * Lists the bodies this sync made, with their entities, by body id.
+ */
+int32_t bk_ecs_physics_sync_bodies(const BkEcsPhysicsSync *s,
+                                   BkEcsBody *bodies,
+                                   size_t cap,
+                                   size_t *count);
+
+/**
+ * Makes an animation sync with no clips. Free with `bk_ecs_anim_sync_free`.
+ */
+int32_t bk_ecs_anim_sync_new(BkEcsAnimSync **out_sync);
+
+/**
+ * Frees the handle (schedules it was added to keep using it). Null is ignored.
+ */
+int32_t bk_ecs_anim_sync_free(BkEcsAnimSync *s);
+
+/**
+ * How many animation sync handles are live (for finding leaks).
+ */
+size_t bk_ecs_anim_sync_live_handles(void);
+
+/**
+ * Fills `*system` with a system that runs `bk_ecs_anim_sync_update` with the step's dt; it shares the sync.
+ */
+int32_t bk_ecs_anim_sync_system(BkEcsAnimSync *s,
+                                BkEcsSystem *system);
+
+/**
+ * Adds (or replaces) clip `name` (`len` bytes of UTF-8): a copy of `*clip` (its own time is not used).
+ */
+int32_t bk_ecs_anim_sync_add_clip(BkEcsAnimSync *s,
+                                  const char *name,
+                                  size_t len,
+                                  const BkAnimation *clip);
+
+/**
+ * Removes clip `name`: 1, or 0 if there was none.
+ */
+int32_t bk_ecs_anim_sync_remove_clip(BkEcsAnimSync *s, const char *name, size_t len);
+
+/**
+ * Puts a new copy of clip `name` in `*out_clip` (free it with `bk_animation_free`): 1, or 0 (and null) if there
+ * is none.
+ */
+int32_t bk_ecs_anim_sync_clip(const BkEcsAnimSync *s,
+                              const char *name,
+                              size_t len,
+                              BkAnimation **out_clip);
+
+/**
+ * Writes the number of clips to `*count`.
+ */
+int32_t bk_ecs_anim_sync_clip_count(const BkEcsAnimSync *s, size_t *count);
+
+/**
+ * Puts the name of clip `index` (in name order) in `buf` (at most `cap` bytes, the full length in `*len`).
+ */
+int32_t bk_ecs_anim_sync_clip_name(const BkEcsAnimSync *s,
+                                   size_t index,
+                                   uint8_t *buf,
+                                   size_t cap,
+                                   size_t *len);
+
+/**
+ * Advances every playing `SpriteAnim` of world `w` by `dt` seconds times its speed and sets its `Sprite.frame`.
+ */
+int32_t bk_ecs_anim_sync_update(BkEcsAnimSync *s,
+                                BkEcsWorld *w,
+                                float dt);
+
+/**
+ * Makes an emitter sync for particle set `set` (shared), with no presets. Free with `bk_ecs_emitter_sync_free`.
+ */
+int32_t bk_ecs_emitter_sync_new(const BkParticleSet *set,
+                                BkEcsEmitterSync **out_sync);
+
+/**
+ * Frees the handle (schedules it was added to keep using it). Null is ignored.
+ */
+int32_t bk_ecs_emitter_sync_free(BkEcsEmitterSync *s);
+
+/**
+ * How many emitter sync handles are live (for finding leaks).
+ */
+size_t bk_ecs_emitter_sync_live_handles(void);
+
+/**
+ * Fills `*system` with a system that runs `bk_ecs_emitter_sync_update` with the step's dt; it shares the sync.
+ */
+int32_t bk_ecs_emitter_sync_system(BkEcsEmitterSync *s,
+                                   BkEcsSystem *system);
+
+/**
+ * Adds (or replaces) preset `name`: a copy of `*config` (validated).
+ */
+int32_t bk_ecs_emitter_sync_add_preset(BkEcsEmitterSync *s,
+                                       const char *name,
+                                       size_t len,
+                                       const BkEmitterConfig *cfg);
+
+/**
+ * Removes preset `name`: 1, or 0 if there was none.
+ */
+int32_t bk_ecs_emitter_sync_remove_preset(BkEcsEmitterSync *s, const char *name, size_t len);
+
+/**
+ * Writes preset `name` to `*cfg`: 1, or 0 if there is none.
+ */
+int32_t bk_ecs_emitter_sync_preset(const BkEcsEmitterSync *s,
+                                   const char *name,
+                                   size_t len,
+                                   BkEmitterConfig *cfg);
+
+/**
+ * Writes the number of presets to `*count`.
+ */
+int32_t bk_ecs_emitter_sync_preset_count(const BkEcsEmitterSync *s, size_t *count);
+
+/**
+ * Puts the name of preset `index` (in name order) in `buf` (at most `cap` bytes, the full length in `*len`).
+ */
+int32_t bk_ecs_emitter_sync_preset_name(const BkEcsEmitterSync *s,
+                                        size_t index,
+                                        uint8_t *buf,
+                                        size_t cap,
+                                        size_t *len);
+
+/**
+ * Writes the entity that owns emitter `emitter` of the particle set to `*entity`: 1, or 0 if none does.
+ */
+int32_t bk_ecs_emitter_sync_entity_of(const BkEcsEmitterSync *s,
+                                      uint32_t emitter,
+                                      uint64_t *entity);
+
+/**
+ * Makes, moves and ends emitters for world `w`'s `Emitter` components, then updates the particle set by `dt`.
+ */
+int32_t bk_ecs_emitter_sync_update(BkEcsEmitterSync *s,
+                                   BkEcsWorld *w,
+                                   float dt);
+
+/**
+ * Makes a camera sync for camera `camera` (shared). Free with `bk_ecs_camera_sync_free`.
+ */
+int32_t bk_ecs_camera_sync_new(const BkCamera *camera, BkEcsCameraSync **out_sync);
+
+/**
+ * Frees the handle (schedules it was added to keep using it). Null is ignored.
+ */
+int32_t bk_ecs_camera_sync_free(BkEcsCameraSync *s);
+
+/**
+ * How many camera sync handles are live (for finding leaks).
+ */
+size_t bk_ecs_camera_sync_live_handles(void);
+
+/**
+ * Fills `*system` with a system that runs `bk_ecs_camera_sync_update` with the step's dt; it shares the sync.
+ */
+int32_t bk_ecs_camera_sync_system(BkEcsCameraSync *s,
+                                  BkEcsSystem *system);
+
+/**
+ * Makes the camera follow world `w`'s target (see `bk_ecs_camera_target`) and updates it by `dt`: 1 with
+ * `*followed` (may be null) set to the target, or 0 if there is none (the camera stops following only if this
+ * sync made it follow).
+ */
+int32_t bk_ecs_camera_sync_update(BkEcsCameraSync *s,
+                                  BkEcsWorld *w,
+                                  float dt,
+                                  uint64_t *followed);
+
+/**
+ * Writes the entity a camera sync would follow (the highest-priority active `CameraFollow` with a position,
+ * the first on a tie) to `*entity`: 1, or 0 if there is none.
+ */
+int32_t bk_ecs_camera_target(const BkEcsWorld *w,
+                             uint64_t *entity);
+
+/**
+ * Lists world `w`'s visible sprites in drawing order (by z; ties in hierarchy order), with their global
+ * transforms worked out as `bk_ecs_propagate_transforms` would.
+ */
+int32_t bk_ecs_sprite_draws(const BkEcsWorld *w,
+                            BkEcsSpriteDraw *draws,
+                            size_t cap,
+                            size_t *count);
+
+/**
+ * Where `*draw` lands for an image `w` x `h` cut by `sheet` (null: the whole image) through `camera` (null: world
+ * = screen): 1 with `*x`, `*y` and `*opts` set for `bk_surface_blit_ex`, or 0 if it is off screen or the frame
+ * is not in the sheet.
+ */
+int32_t bk_ecs_place_sprite(const BkEcsSpriteDraw *draw,
+                            uint32_t w,
+                            uint32_t h,
+                            const BkSpriteSheet *sheet,
+                            const BkCamera *camera,
+                            float *x,
+                            float *y,
+                            BkBlitOptions *opts);
+
+/**
+ * Draws `draws` (from `bk_ecs_sprite_draws`, maybe filtered) onto `target` through `camera` (null: world =
+ * screen), each with the image of its key from `images` (sprites with a key not there are skipped).
+ */
+int32_t bk_ecs_draw_sprites(BkSurface *target,
+                            const BkEcsSpriteDraw *draws,
+                            size_t draw_count,
+                            const BkCamera *camera,
+                            const BkEcsSpriteImage *images,
+                            size_t image_count);
+
+#if defined(BK_GPU)
+/**
+ * Draws `draws` onto GPU canvas `target`, as `bk_ecs_draw_sprites` (the images must be of the canvas's context).
+ */
+int32_t bk_ecs_draw_sprites_gpu(BkGpuCanvas *target,
+                                const BkEcsSpriteDraw *draws,
+                                size_t draw_count,
+                                const BkCamera *camera,
+                                const BkEcsGpuSpriteImage *images,
+                                size_t image_count);
+#endif
+
+/**
+ * Makes an inspector of `entity` (0 for none: no rows) in world `w`. Give it to a Ui inspector with
+ * `bk_ecs_inspector_source`. Free with `bk_ecs_inspector_free`.
+ */
+int32_t bk_ecs_inspector_new(const BkEcsWorld *w, uint64_t entity, BkEcsInspector **out_insp);
+
+/**
+ * Frees the handle (Ui inspectors given its source keep showing it). Null is ignored.
+ */
+int32_t bk_ecs_inspector_free(BkEcsInspector *i);
+
+/**
+ * How many inspector handles are live (for finding leaks).
+ */
+size_t bk_ecs_inspector_live_handles(void);
+
+/**
+ * Writes the entity shown to `*entity` (0 for none).
+ */
+int32_t bk_ecs_inspector_entity(const BkEcsInspector *i, uint64_t *entity);
+
+/**
+ * Shows `entity` (0 for none) from now on; call `bk_ui_inspector_refresh` on the Ui inspectors showing it.
+ */
+int32_t bk_ecs_inspector_set_entity(BkEcsInspector *i,
+                                    uint64_t entity);
+
+/**
+ * Fills `*source` with a property source for `bk_ui_set_inspector_source`: a group per component, then its
+ * fields. It shares the inspector. If `bk_ui_set_inspector_source` fails, call `source->release(source->user)`.
+ */
+int32_t bk_ecs_inspector_source(const BkEcsInspector *i,
+                                BkUiPropertySource *source);
+
+/**
+ * Fills `*source` with a row source for `bk_ui_set_view_source` showing world `w`'s hierarchy: the roots at the
+ * top level, key = entity, one cell (its `Name`, else `#3v1`). If `bk_ui_set_view_source` fails, call
+ * `source->release(source->user)`.
+ */
+int32_t bk_ecs_outliner_source(const BkEcsWorld *w,
+                               BkUiRowSource *source);
 
 #if defined(BK_GPU)
 /**

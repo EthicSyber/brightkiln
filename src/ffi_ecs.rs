@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::raw::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 
 /// `BkEcsValue.kind` and field kinds: a bool (`i`, 0 or 1).
 pub const BK_ECS_FIELD_BOOL: u32 = 0;
@@ -229,23 +229,23 @@ pub struct BkEcsCommandFn {
 
 // ------------------------------------------------------------------ plumbing
 
-type Shared<T> = Arc<Mutex<T>>;
-type Table<T> = HashMap<usize, Shared<T>>;
+pub(crate) type Shared<T> = Arc<Mutex<T>>;
+pub(crate) type Table<T> = HashMap<usize, Shared<T>>;
 static WORLDS: Mutex<Option<Table<World>>> = Mutex::new(None);
 static SCHEDULES: Mutex<Option<Table<Schedule>>> = Mutex::new(None);
 static COMMANDS: Mutex<Option<Table<Commands>>> = Mutex::new(None);
 
-fn table<T, R>(t: &Mutex<Option<Table<T>>>, f: impl FnOnce(&mut Table<T>) -> R) -> R {
+pub(crate) fn table<T, R>(t: &Mutex<Option<Table<T>>>, f: impl FnOnce(&mut Table<T>) -> R) -> R {
     f(lock(t).get_or_insert_with(HashMap::new))
 }
 
-fn add<T>(t: &Mutex<Option<Table<T>>>, v: T) -> usize {
+pub(crate) fn add<T>(t: &Mutex<Option<Table<T>>>, v: T) -> usize {
     let h = next_handle();
     table(t, |t| t.insert(h, Arc::new(Mutex::new(v))));
     h
 }
 
-fn find<T>(t: &Mutex<Option<Table<T>>>, h: usize, what: &str) -> Result<Shared<T>, i32> {
+pub(crate) fn find<T>(t: &Mutex<Option<Table<T>>>, h: usize, what: &str) -> Result<Shared<T>, i32> {
     if h == 0 {
         return Err(fail(BK_ERR_NULL, format!("the {what} handle is null")));
     }
@@ -257,26 +257,19 @@ fn find<T>(t: &Mutex<Option<Table<T>>>, h: usize, what: &str) -> Result<Shared<T
     })
 }
 
-fn free<T>(t: &Mutex<Option<Table<T>>>, h: usize, what: &str) -> Result<i32, i32> {
+pub(crate) fn free<T>(t: &Mutex<Option<Table<T>>>, h: usize, what: &str) -> Result<i32, i32> {
     match table(t, |t| t.remove(&h)) {
         Some(_) => Ok(BK_OK),
         None => Err(fail(BK_ERR_HANDLE, format!("that is not a live {what} handle: freed twice?"))),
     }
 }
 
-/// Whether `h` is a live world handle (for the 4b syncs and views), without setting an error.
-#[allow(dead_code)]
+/// Whether `h` is a live world handle, without setting an error.
 pub(crate) fn live_world(h: usize) -> bool {
     table(&WORLDS, |t| t.contains_key(&h))
 }
 
-/// The world behind a handle, for the other C interfaces (the inspector and outliner need it shared).
-#[allow(dead_code)]
-pub(crate) fn find_world(h: *const BkEcsWorld) -> Result<Shared<World>, i32> {
-    find(&WORLDS, h as usize, "world")
-}
-
-fn run(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
+pub(crate) fn run(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) | Ok(Err(v)) => v,
         Err(_) => {
@@ -350,7 +343,37 @@ fn on_world(h: usize, f: impl FnOnce(&mut World) -> Result<i32, i32>) -> Result<
     f(&mut w)
 }
 
-fn with(h: *const BkEcsWorld, f: impl FnOnce(&mut World) -> Result<i32, i32>) -> i32 {
+/// What `try_world` found.
+pub(crate) enum Got<R> {
+    Ok(R),
+    /// In use (locked on this thread by a call, or on another thread).
+    Busy,
+    /// No such world (freed).
+    Gone,
+}
+
+/// Runs `f` on the world `h` if it can be had without waiting: the one lent to a running callback, else locked
+/// with `try_lock` (for the editor sources, which run inside Ui calls).
+pub(crate) fn try_world<R>(h: usize, f: impl FnOnce(&mut World) -> R) -> Got<R> {
+    if let Some(fr) = frame_where(|x| x.handle == h) {
+        if fr.world.is_null() {
+            return Got::Busy;
+        }
+        let _p = push(Frame { ctx: 0, ctx_ptr: std::ptr::null_mut(), cmds: 0, ..fr });
+        // SAFETY: as in `on_world`.
+        return Got::Ok(f(unsafe { &mut *fr.world }));
+    }
+    let Some(w) = table(&WORLDS, |t| t.get(&h).cloned()) else { return Got::Gone };
+    let mut g = match w.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => return Got::Busy,
+    };
+    let _p = push(locked(h));
+    Got::Ok(f(&mut g))
+}
+
+pub(crate) fn with(h: *const BkEcsWorld, f: impl FnOnce(&mut World) -> Result<i32, i32>) -> i32 {
     run(|| on_world(h as usize, f))
 }
 
@@ -375,7 +398,7 @@ fn with_sched(h: *const BkEcsSchedule, f: impl FnOnce(&mut Schedule) -> Result<i
     run(|| sched_run(h as *mut BkEcsSchedule, f))
 }
 
-fn with_ctx(h: *mut BkEcsSystemCtx, f: impl FnOnce(&mut World, &mut SystemCtx) -> Result<i32, i32>) -> i32 {
+pub(crate) fn with_ctx(h: *mut BkEcsSystemCtx, f: impl FnOnce(&mut World, &mut SystemCtx) -> Result<i32, i32>) -> i32 {
     run(|| {
         let h = h as usize;
         if h == 0 {
@@ -397,7 +420,7 @@ fn ent(bits: u64) -> Entity {
     Entity::from_bits(bits)
 }
 
-fn alive(w: &World, bits: u64) -> Result<Entity, i32> {
+pub(crate) fn alive(w: &World, bits: u64) -> Result<Entity, i32> {
     let e = ent(bits);
     if w.alive(e) {
         Ok(e)
@@ -414,7 +437,7 @@ fn bits(es: &[Entity]) -> Vec<u64> {
     es.iter().map(|e| e.to_bits()).collect()
 }
 
-fn slice<'a, T>(p: *const T, n: usize, what: &str) -> Result<&'a [T], i32> {
+pub(crate) fn slice<'a, T>(p: *const T, n: usize, what: &str) -> Result<&'a [T], i32> {
     if n == 0 {
         return Ok(&[]);
     }

@@ -101,6 +101,9 @@ pub use commands::Commands;
 pub use draw::draw_sprites_gpu;
 pub use draw::{draw_sprites, place_sprite, sprite_draws, SpriteDraw};
 pub use editor::{entity_label, inspector_field_key, inspector_group_key, EntityInspector, Outliner};
+pub(crate) use editor::{
+    inspector_count, inspector_property, inspector_set, outliner_fill, outliner_find, outliner_kids, outliner_parent,
+};
 pub use entity::Entity;
 pub use events::{ComponentAdded, ComponentRemoved, Destroyed, EventCursor, EventKind, Spawned};
 pub use layout::{Component, ComponentId, ComponentInfo, EcsError, FieldDef, FieldKind, FieldType, Value};

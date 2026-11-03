@@ -121,59 +121,66 @@ fn field_value(kind: &FieldKind, value: &PropValue) -> Option<Value> {
     })
 }
 
+/// How many inspector rows `e` has: a group per component plus its fields.
+pub(crate) fn inspector_count(w: &World, e: Entity) -> usize {
+    w.components_of(e).into_iter().map(|id| 1 + w.component_info(id).map_or(0, |i| i.fields().len())).sum()
+}
+
+/// Inspector row `index` of `e`.
+pub(crate) fn inspector_property(w: &World, e: Entity, index: usize, out: &mut Property) {
+    let mut i = index;
+    for id in w.components_of(e) {
+        let Some(info) = w.component_info(id) else { continue };
+        let fields = info.fields();
+        if i == 0 {
+            *out = Property::new(inspector_group_key(id), info.name(), PropValue::Group);
+            return;
+        }
+        if i <= fields.len() {
+            let f = &fields[i - 1];
+            let value = w.get_field(e, id, i - 1).map_or(PropValue::Text(String::new()), |v| prop_value(&f.kind, &v));
+            *out = Property::new(inspector_field_key(id, i - 1), &f.name, value);
+            out.depth = 1;
+            out.read_only = read_only(w, id) || f.kind == FieldKind::Entity;
+            return;
+        }
+        i -= 1 + fields.len();
+    }
+    *out = Property::default();
+}
+
+/// Applies an inspector edit of `e`'s property `key`; false if refused.
+pub(crate) fn inspector_set(w: &mut World, e: Entity, key: u64, value: &PropValue) -> bool {
+    let id = ComponentId((key >> 32) as u32);
+    let Some(field) = ((key >> 8) & 0xff_ffff).checked_sub(1).map(|f| f as usize) else { return false };
+    if key & 0xff != 0 || !w.has_id(e, id) || read_only(w, id) {
+        return false;
+    }
+    let Some(kind) = w.component_info(id).and_then(|i| i.fields().get(field)).map(|f| f.kind.clone()) else {
+        return false;
+    };
+    let Some(v) = field_value(&kind, value) else { return false };
+    w.advance_tick();
+    if w.set_field(e, id, field, &v).is_err() {
+        return false;
+    }
+    if Some(id) == w.component_id::<Transform2D>() {
+        propagate_subtree(w, e);
+    }
+    true
+}
+
 impl PropertySource for EntityInspector {
     fn count(&self) -> usize {
-        let w = lock(&self.world);
-        w.components_of(self.entity)
-            .into_iter()
-            .map(|id| 1 + w.component_info(id).map_or(0, |i| i.fields().len()))
-            .sum()
+        inspector_count(&lock(&self.world), self.entity)
     }
 
     fn property(&self, index: usize, out: &mut Property) {
-        let w = lock(&self.world);
-        let mut i = index;
-        for id in w.components_of(self.entity) {
-            let Some(info) = w.component_info(id) else { continue };
-            let fields = info.fields();
-            if i == 0 {
-                *out = Property::new(inspector_group_key(id), info.name(), PropValue::Group);
-                return;
-            }
-            if i <= fields.len() {
-                let f = &fields[i - 1];
-                let value = w
-                    .get_field(self.entity, id, i - 1)
-                    .map_or(PropValue::Text(String::new()), |v| prop_value(&f.kind, &v));
-                *out = Property::new(inspector_field_key(id, i - 1), &f.name, value);
-                out.depth = 1;
-                out.read_only = read_only(&w, id) || f.kind == FieldKind::Entity;
-                return;
-            }
-            i -= 1 + fields.len();
-        }
-        *out = Property::default();
+        inspector_property(&lock(&self.world), self.entity, index, out);
     }
 
     fn set(&mut self, key: u64, value: &PropValue) -> bool {
-        let mut w = lock(&self.world);
-        let id = ComponentId((key >> 32) as u32);
-        let Some(field) = ((key >> 8) & 0xff_ffff).checked_sub(1).map(|f| f as usize) else { return false };
-        if key & 0xff != 0 || !w.has_id(self.entity, id) || read_only(&w, id) {
-            return false;
-        }
-        let Some(kind) = w.component_info(id).and_then(|i| i.fields().get(field)).map(|f| f.kind.clone()) else {
-            return false;
-        };
-        let Some(v) = field_value(&kind, value) else { return false };
-        w.advance_tick();
-        if w.set_field(self.entity, id, field, &v).is_err() {
-            return false;
-        }
-        if Some(id) == w.component_id::<Transform2D>() {
-            propagate_subtree(&mut w, self.entity);
-        }
-        true
+        inspector_set(&mut lock(&self.world), self.entity, key, value)
     }
 }
 
@@ -214,49 +221,64 @@ impl Outliner {
     pub fn world(&self) -> &Arc<Mutex<World>> {
         &self.world
     }
+}
 
-    fn kids(w: &World, parent: Option<u64>) -> Vec<Entity> {
-        match parent {
-            None => w.roots(),
-            Some(k) => w.children(Entity::from_bits(k)),
-        }
+/// The outliner rows under `parent` (the roots for `None`).
+pub(crate) fn outliner_kids(w: &World, parent: Option<u64>) -> Vec<Entity> {
+    match parent {
+        None => w.roots(),
+        Some(k) => w.children(Entity::from_bits(k)),
     }
+}
+
+pub(crate) fn outliner_count(w: &World, parent: Option<u64>) -> usize {
+    match parent {
+        None => w.roots().len(),
+        Some(k) => w.child_count(Entity::from_bits(k)),
+    }
+}
+
+/// Fills outliner row `e`.
+pub(crate) fn outliner_fill(w: &World, e: Entity, row: &mut ViewRow) {
+    row.key = e.to_bits();
+    row.cells.clear();
+    row.cells.push(entity_label(w, e));
+    row.has_children = w.child_count(e) > 0;
+}
+
+pub(crate) fn outliner_parent(w: &World, key: u64) -> Option<u64> {
+    w.parent(Entity::from_bits(key)).map(|p| p.to_bits())
+}
+
+pub(crate) fn outliner_find(w: &World, parent: Option<u64>, key: u64) -> Option<usize> {
+    let e = Entity::from_bits(key);
+    if !w.alive(e) || w.parent(e).map(|p| p.to_bits()) != parent {
+        return None;
+    }
+    w.sibling_index(e)
 }
 
 impl RowSource for Outliner {
     fn count(&mut self, parent: Option<u64>) -> usize {
-        let w = lock(&self.world);
-        match parent {
-            None => w.roots().len(),
-            Some(k) => w.child_count(Entity::from_bits(k)),
-        }
+        outliner_count(&lock(&self.world), parent)
     }
 
     fn row(&mut self, parent: Option<u64>, index: usize, row: &mut ViewRow) {
         let w = lock(&self.world);
-        if let Some(&e) = Outliner::kids(&w, parent).get(index) {
-            row.key = e.to_bits();
-            row.cells.clear();
-            row.cells.push(entity_label(&w, e));
-            row.has_children = w.child_count(e) > 0;
+        if let Some(&e) = outliner_kids(&w, parent).get(index) {
+            outliner_fill(&w, e, row);
         }
     }
 
     fn key(&mut self, parent: Option<u64>, index: usize) -> u64 {
-        let w = lock(&self.world);
-        Outliner::kids(&w, parent).get(index).map_or(index as u64, |e| e.to_bits())
+        outliner_kids(&lock(&self.world), parent).get(index).map_or(index as u64, |e| e.to_bits())
     }
 
     fn parent(&mut self, key: u64) -> Option<u64> {
-        lock(&self.world).parent(Entity::from_bits(key)).map(|p| p.to_bits())
+        outliner_parent(&lock(&self.world), key)
     }
 
     fn find(&mut self, parent: Option<u64>, key: u64) -> Option<usize> {
-        let w = lock(&self.world);
-        let e = Entity::from_bits(key);
-        if !w.alive(e) || w.parent(e).map(|p| p.to_bits()) != parent {
-            return None;
-        }
-        w.sibling_index(e)
+        outliner_find(&lock(&self.world), parent, key)
     }
 }

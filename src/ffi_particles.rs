@@ -213,7 +213,7 @@ fn sets<R>(f: impl FnOnce(&mut Sets) -> R) -> R {
     f(lock(&SETS).get_or_insert_with(HashMap::new))
 }
 
-fn find_set(h: *const BkParticleSet) -> Result<Arc<Mutex<ParticleSet>>, i32> {
+pub(crate) fn find_set(h: *const BkParticleSet) -> Result<Arc<Mutex<ParticleSet>>, i32> {
     if h.is_null() {
         return Err(fail(BK_ERR_NULL, "the particle set handle is null"));
     }
