@@ -54,6 +54,10 @@ CASES = [
     ("editor_demo.py", ["--poll"]),
     ("editor_demo.py", ["--gpu"]),
     ("editor_demo.py", ["--gpu", "--poll"]),
+    ("ecs_demo.py", []),
+    ("ecs_demo.py", ["--poll"]),
+    ("ecs_demo.py", ["--gpu"]),
+    ("ecs_demo.py", ["--gpu", "--poll"]),
 ]
 
 
@@ -97,9 +101,14 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
                 "ui_right, ui_accept, ui_back" in r.stdout), r.stdout
         assert "theme: dark, scale: 1" in r.stdout, r.stdout
     if script == "editor_demo.py":
-        assert "actions: move_x, move_y, next, layout, float, quit" in r.stdout, r.stdout
         assert "panels: outliner, game, objects, notes, props" in r.stdout, r.stdout
-        assert "objects: 8, selected: sun, layout: 1" in r.stdout, r.stdout
+        assert "actions: move_x, move_y, next, layout, float, delete, save, load, quit" in r.stdout, r.stdout
+        assert "entities: 11, objects: 8, selected: sun, layout: 1" in r.stdout, r.stdout
+    if script == "ecs_demo.py":
+        assert "actions: move_x, move_y, fire, detach, save, load, reset, quit" in r.stdout, r.stdout
+        assert ("systems: steer, patrol, fire, velocity, physics, transforms, hits, deaths, lifetime, flash, sparkle, "
+                "score, waves, animation, cleanup, emitters, camera" in r.stdout), r.stdout
+        assert "wave 1" in r.stdout and "score: 0, wave: 1, ticks: " in r.stdout, r.stdout
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -1452,13 +1461,13 @@ def test_ui_demo_draws_the_same_on_the_gpu():
 # ---- the editor demo, without a window
 
 
-def _editor_game():
+def _editor_game(tmp_path=None):
     sys.path.insert(0, PYTHON_DIR)
     try:
         import editor_demo
     finally:
         sys.path.remove(PYTHON_DIR)
-    return editor_demo, editor_demo.Game()
+    return editor_demo, editor_demo.Game(None if tmp_path is None else str(tmp_path / "world.txt"))
 
 
 def _row_point(game, view, key):
@@ -1472,37 +1481,100 @@ def _row_point(game, view, key):
     raise AssertionError(f"row {key} is not shown")
 
 
+def _named(game, name):
+    return next(e for e in game.world.entities() if game.name(e) == name)
+
+
+def test_editor_demo_level_is_a_world_with_groups():
+    demo, game = _editor_game()
+    w = game.world
+    try:
+        assert len(w) == 11 and [game.name(g) for g in w.roots()] == ["Lights", "Props", "Enemies"]
+        assert [game.name(e) for e in w.children(_named(game, "Props"))] == ["crate", "barrel", "rock"]
+        assert len(game.objects()) == 8 and game.ui.view_row_count(game.tree) == 11
+        assert all(w.has(e, game.Bob) == (game.name(w.parent(e)) == "Enemies") for e in game.objects())
+    finally:
+        game.close()
+
+
 def test_editor_demo_selection_follows_everywhere():
     demo, game = _editor_game()
     u = game.ui
+    sun, rock, slime, crate = (_named(game, n) for n in ("sun", "rock", "slime", "crate"))
     try:
-        assert game.selected == 0 and u.selection(game.tree) == [1000] and u.selection(game.table) == [1000]
+        assert game.selected == sun and u.selection(game.tree) == [sun] and u.selection(game.table) == [sun]
         # A click on a table row selects it in the tree too, and the properties show it.
-        _ui_click(game, _row_point(game, game.table, 1004))
-        assert game.selected == 4 and u.selection(game.tree) == [1004]
+        _ui_click(game, _row_point(game, game.table, rock))
+        assert game.selected == rock and u.selection(game.tree) == [rock]
         game.step(1 / 60)
         texts = [u.text(w) for w in _all_widgets(u, game.p_props) if u.kind(w) in ("label", "text_input")]
         assert "rock" in texts
         # A click on the tree's row.
-        _ui_click(game, _row_point(game, game.tree, 1006))
-        assert game.selected == 6 and u.selection(game.table) == [1006]
+        _ui_click(game, _row_point(game, game.tree, slime))
+        assert game.selected == slime and u.selection(game.table) == [slime]
         # A click on an object in the game's viewport (where it shows, not bobbing: the props are still).
         u.focus(game.view)
-        o = game.objects[2]
+        cx, cy = game.world.global_transform(crate).pos
         k, ox, oy = game.fit(*game.scene_size)
         vx, vy, _, _ = u.rect(game.view)
-        _ui_click(game, (vx + int(ox + o.x * k), vy + int(oy + o.y * k)))
-        assert game.selected == 2
-        # The arrows move it while the game has the focus; the table shows the new place.
-        x0 = o.x
+        _ui_click(game, (vx + int(ox + cx * k), vy + int(oy + cy * k)))
+        assert game.selected == crate
+        # The arrows move it while the game has the focus; the world (and so the table) has the new place.
         game.handle(bk.Event(bk.KEYDOWN, key=bk.K_RIGHT, repeat=False, mods=0))
         for _ in range(10):
             game.step(1 / 60)
         game.handle(bk.Event(bk.KEYUP, key=bk.K_RIGHT, repeat=False, mods=0))
         game.step(1 / 60)
-        assert o.x > x0
+        assert game.world.global_transform(crate).pos[0] > cx
         _ui_key(game, bk.K_n)
-        assert game.selected == 3
+        assert game.name(game.selected) == "barrel"
+    finally:
+        game.close()
+
+
+def test_editor_demo_moving_a_group_moves_its_objects_and_delete_is_recursive():
+    demo, game = _editor_game()
+    u, w = game.ui, game.world
+    props, crate = _named(game, "Props"), _named(game, "crate")
+    try:
+        _ui_click(game, _row_point(game, game.tree, props))
+        assert game.selected == props and u.selection(game.table) == []
+        x0 = w.global_transform(crate).pos[0]
+        u.focus(game.view)
+        game.handle(bk.Event(bk.KEYDOWN, key=bk.K_DOWN, repeat=False, mods=0))
+        for _ in range(5):
+            game.step(1 / 60)
+        game.handle(bk.Event(bk.KEYUP, key=bk.K_DOWN, repeat=False, mods=0))
+        game.step(1 / 60)
+        assert w.global_transform(crate).pos[0] == x0 and w.transform(crate).pos[1] < w.global_transform(crate).pos[1]
+        _ui_key(game, bk.K_DELETE)
+        assert not w.alive(props) and not w.alive(crate) and len(w) == 7 and len(game.objects()) == 5
+        assert u.view_row_count(game.table) == 5 and game.name(game.selected) == "bat"
+        assert game.ui.view_row_count(game.tree) == 7
+    finally:
+        game.close()
+
+
+def test_editor_demo_inspector_edits_change_the_scene():
+    demo, game = _editor_game()
+    u, w = game.ui, game.world
+    sun = _named(game, "sun")
+    try:
+        # The inspector shows the entity's components: Name, Transform2D, GlobalTransform2D, then Look.
+        for _ in range(30):  # the inspector's slide-in
+            game.step(1 / 60)
+        look_size = (game.Look.id << 32) | (2 << 8)
+        size_input = u.inspector_widget(game.insp, look_size)
+        assert size_input is not None and u.inspector_widget(game.insp, demo.NAME_KEY) is not None
+        surface = bk.Surface((demo.W, demo.H))
+        game.draw(surface)
+        before = game.scene.to_bytes()
+        # Hide it through the Look's visible checkbox: the object is gone from the scene.
+        vis = u.inspector_widget(game.insp, (game.Look.id << 32) | (4 << 8))
+        _ui_click(game, _centre(game, vis))
+        assert not game.look(sun)["visible"]
+        game.draw(surface)
+        assert game.scene.to_bytes() != before
     finally:
         game.close()
 
@@ -1517,27 +1589,27 @@ def _all_widgets(u, w):
 def test_editor_demo_sorts_edits_and_rearranges():
     demo, game = _editor_game()
     u = game.ui
+    sun = _named(game, "sun")
     try:
         # A header click sorts the table by name; the selection stays with its object.
         u.layout()
         x, y, _, _ = u.rect(game.table)
         _ui_click(game, (x + 20, y + 8))
         assert game.sort == (0, True) and u.sort_indicator(game.table) == (0, True)
-        names = sorted(o.name for o in game.objects)
-        assert [u.view_row_at(game.table, i) for i in range(8)] == [
-            next(o.key for o in game.objects if o.name == n) for n in names]
-        assert u.selection(game.table) == [1000]
-        # Typing a new name in the inspector (committed by Enter) renames it in the views.
+        names = sorted(game.name(e) for e in game.objects())
+        assert [game.name(u.view_row_at(game.table, i)) for i in range(8)] == names
+        assert u.selection(game.table) == [sun]
+        # Typing a new name in the inspector (committed by Enter) renames it in the world and the views.
         props = _all_widgets(u, game.p_props)
         name_input = next(w for w in props if u.kind(w) == "text_input")
-        assert name_input == u.inspector_widget(game.insp, 2)
+        assert name_input == u.inspector_widget(game.insp, demo.NAME_KEY)
         u.focus(name_input)
         game.handle(bk.Event(bk.TEXTINPUT, text="2"))
         game.step(1 / 60)
-        assert game.objects[0].name == "sun"  # not yet committed
+        assert game.name(sun) == "sun"  # not yet committed
         _ui_key(game, bk.K_RETURN)
         game.step(1 / 60)
-        assert game.objects[0].name == "sun2" and u.view_row_at(game.table, 7) == 1000
+        assert game.name(sun) == "sun2" and u.view_row_at(game.table, 7) == sun
         # The World page: pausing stops the bobbing; the page's widgets stay while hidden.
         tabs = u.children(game.p_props)[0]
         world = u.children(tabs)[1]
@@ -1568,6 +1640,26 @@ def test_editor_demo_sorts_edits_and_rearranges():
         game.close()
 
 
+def test_editor_demo_saves_and_loads_the_world_text(tmp_path):
+    demo, game = _editor_game(tmp_path)
+    w = game.world
+    try:
+        _ui_key(game, bk.K_F9)
+        assert game.log[-1] == "nothing saved yet"
+        _ui_key(game, bk.K_F5)
+        text = (tmp_path / "world.txt").read_text()
+        assert text == w.to_text() and text.startswith("brightkiln-world 1")
+        u = game.ui
+        u.focus(game.view)
+        _ui_key(game, bk.K_DELETE)  # the sun goes
+        assert len(w) == 10
+        _ui_key(game, bk.K_F9)
+        assert len(w) == 11 and w.to_text() == text and game.name(game.selected) == "sun"
+        assert u.view_row_count(game.tree) == 11 and u.view_row_count(game.table) == 8
+    finally:
+        game.close()
+
+
 def test_editor_demo_draws_the_same_on_the_gpu():
     """The editor (both layouts, a hovered header) and the level in its viewport draw the same on a Canvas as on a
     Surface, within 2 per channel."""
@@ -1583,6 +1675,227 @@ def test_editor_demo_draws_the_same_on_the_gpu():
             game.draw(surface)
             canvas = gpu.Canvas((demo.W, demo.H))
             game.draw(canvas)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
+    finally:
+        game.close()
+
+
+# ---- the ECS demo, without a window
+
+
+def _ecs_game(tmp_path=None):
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import ecs_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    return ecs_demo, ecs_demo.Game(None if tmp_path is None else str(tmp_path / "world.txt"))
+
+
+def _ecs_run(game, ticks, keys=()):
+    for k in keys:
+        game.handle(bk.Event(bk.KEYDOWN, key=k, repeat=False, mods=0))
+    for _ in range(ticks):
+        game.step(1 / 60)
+    for k in keys:
+        game.handle(bk.Event(bk.KEYUP, key=k, repeat=False, mods=0))
+
+
+def _ecs_tap(game, key):
+    _ecs_run(game, 1, [key])
+    game.step(1 / 60)
+
+
+def _ecs_kill(game, drone, keys=()):
+    """Shoot `drone` down (by its Health, as three bullets would) and run one tick."""
+    game.world.set(drone, game.Health, hp=0)
+    _ecs_run(game, 1, keys)
+
+
+def test_ecs_demo_first_wave_is_made_by_commands():
+    demo, game = _ecs_game()
+    w = game.world
+    try:
+        assert len(game.drones()) == 0 and len(game.coins()) == 0
+        game.step(1 / 60)
+        drones = game.drones()
+        assert len(drones) == demo.DRONES and len(game.coins()) == demo.COINS and game.points()["wave"] == 1
+        d = drones[0]
+        ring = w.children(d)[0]
+        pods = w.children(ring)
+        assert game.name(ring) == "ring" and game.name(d) == "drone1"
+        assert len(pods) == 2 and all(w.has(p, bk.ecs.Sprite) for p in pods)
+        game.step(1 / 60)
+        assert all(w.has(e, bk.ecs.Body) for e in drones)  # the physics sync made their bodies, on the next tick
+        # The ring spins (the velocity system) and the pods turn with it (propagation).
+        a0 = w.global_transform(pods[0]).pos
+        game.step(0.25)
+        assert w.transform(ring).angle != 0 and w.global_transform(pods[0]).pos != a0
+    finally:
+        game.close()
+
+
+def test_ecs_demo_destroy_is_recursive_unless_detach_is_held():
+    demo, game = _ecs_game()
+    w = game.world
+    try:
+        game.step(1 / 60)
+        d1, d2 = game.drones()[:2]
+        ring1, ring2 = w.children(d1)[0], w.children(d2)[0]
+        pods1 = w.children(ring1)
+        _ecs_kill(game, d1)
+        assert not w.alive(d1) and not w.alive(ring1) and not any(w.alive(p) for p in pods1)
+        g_ring = w.global_transform(ring2).pos
+        w.set(d2, game.Health, hp=0)
+        _ecs_run(game, 1, [bk.K_c])
+        assert not w.alive(d2) and w.alive(ring2) and w.parent(ring2) is None and ring2 in w.roots()
+        # The freed ring keeps its place (only its own spin has moved the pods since).
+        gx, gy = w.global_transform(ring2).pos
+        assert abs(gx - g_ring[0]) < 3 and abs(gy - g_ring[1]) < 3
+        assert len(w.children(ring2)) == 2 and all(w.alive(p) for p in w.children(ring2))
+        assert game.points()["kills"] == 2
+    finally:
+        game.close()
+
+
+def test_ecs_demo_explosion_plays_once_and_cleans_up():
+    demo, game = _ecs_game()
+    w = game.world
+    try:
+        game.step(1 / 60)
+        _ecs_kill(game, game.drones()[0])
+        booms = [e for e in w.entities() if game.name(e) == "boom"]
+        assert len(booms) == 1 and w.has(booms[0], bk.ecs.Emitter)
+        game.step(0.2)
+        assert w.alive(booms[0]) and w.get_field(booms[0], bk.ecs.Sprite, "frame") > 0
+        _ecs_run(game, 20)
+        assert not w.alive(booms[0])  # AnimFinished
+    finally:
+        game.close()
+
+
+def test_ecs_demo_bullets_flash_drones_and_expire():
+    demo, game = _ecs_game()
+    w = game.world
+    try:
+        game.step(1 / 60)
+        _ecs_run(game, 1, [bk.K_SPACE])
+        bullets = w.query(game.Bullet)
+        assert len(bullets) == 1 and w.get_field(bullets[0], bk.ecs.Velocity, "linear")[1] < 0
+        _ecs_run(game, 70)
+        assert not w.alive(bullets[0])  # out of the arena or out of time
+        # A hit: put a bullet on a drone; its Health drops and the change makes it flash.
+        d = game.drones()[0]
+        x, y = w.global_transform(d).pos
+        b = w.spawn()
+        w.set_transform(b, bk.ecs.Transform((x, y)))
+        w.add(b, game.Bullet, damage=1)
+        w.add(b, game.Lifetime, left=1.0)
+        game.step(1 / 60)
+        assert not w.alive(b) and w.get_field(d, game.Health, "hp") == demo.DRONE_HP - 1
+        assert w.has(d, game.Flash) and w.get_field(d, bk.ecs.Sprite, "tint")[1] < 255
+        _ecs_run(game, 10)
+        assert not w.has(d, game.Flash) and w.get_field(d, bk.ecs.Sprite, "tint") == (255, 255, 255, 255)
+    finally:
+        game.close()
+
+
+def test_ecs_demo_collects_a_coin_once_through_contact_events():
+    demo, game = _ecs_game()
+    w = game.world
+    try:
+        game.step(1 / 60)
+        game.step(1 / 60)
+        coin = game.coins()[0]
+        assert w.has(coin, bk.ecs.Emitter)  # sparkle: the added query gave it an emitter
+        p = game.player()
+        w.set_transform(p, bk.ecs.Transform(w.transform(coin).pos))  # a teleport onto it
+        _ecs_run(game, 3)
+        s = game.points()
+        assert not w.alive(coin) and s["coins"] == 1 and s["points"] == 10 and len(game.coins()) == demo.COINS - 1
+        _ecs_run(game, 10)
+        assert game.points()["coins"] == 1
+    finally:
+        game.close()
+
+
+def test_ecs_demo_ship_moves_and_the_camera_follows():
+    demo, game = _ecs_game()
+    w = game.world
+    try:
+        game.step(1 / 60)
+        p = game.player()
+        x0, y0 = w.transform(p).pos
+        c0 = game.camera.center
+        _ecs_run(game, 30, [bk.K_LEFT])
+        x1, y1 = w.transform(p).pos
+        assert x1 < x0 - 50 and abs(y1 - y0) < 1 and game.camera.center[0] < c0[0]
+        assert w.get_field(p, game.Ship, "facing")[0] < -0.9 and abs(w.transform(p).angle) > 170
+    finally:
+        game.close()
+
+
+def _ecs_play(game, script):
+    for ticks, keys in script:
+        _ecs_run(game, ticks, keys)
+
+
+SCRIPT = [(20, [bk.K_RIGHT]), (30, [bk.K_SPACE, bk.K_UP]), (40, [bk.K_LEFT, bk.K_SPACE]), (30, [])]
+
+
+def test_ecs_demo_same_inputs_same_world():
+    def play():
+        demo, game = _ecs_game()
+        try:
+            _ecs_play(game, SCRIPT)
+            return game.world.to_text()
+        finally:
+            game.close()
+
+    assert play() == play()
+
+
+def test_ecs_demo_save_and_load_carry_on_the_same(tmp_path):
+    demo, game = _ecs_game(tmp_path)
+    try:
+        _ecs_play(game, SCRIPT[:2])
+        _ecs_tap(game, bk.K_F5)
+        text = (tmp_path / "world.txt").read_text()
+        assert text.startswith("brightkiln-world 1") and "Score" in text and "Patrol" in text
+        n = len(game.world)
+        _ecs_play(game, SCRIPT[2:])
+
+        def after_load():
+            game.load()
+            assert len(game.world) == n and game.world.to_text() == text
+            _ecs_play(game, SCRIPT[2:])
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface, bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf")))
+            return game.world.to_text(), surface.to_bytes()
+
+        assert after_load() == after_load()
+        _ecs_tap(game, bk.K_F9)
+        assert f"loaded {n} entities" in game.log
+        _ecs_tap(game, bk.K_r)
+        assert game.points()["wave"] == 1 and len(game.coins()) == demo.COINS
+    finally:
+        game.close()
+
+
+def test_ecs_demo_draws_the_same_on_the_gpu():
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _ecs_game()
+    font = bk.Font(os.path.join(PYTHON_DIR, "..", "tests", "assets", "DejaVuSans.ttf"))
+    try:
+        for i, part in enumerate([SCRIPT[:1], SCRIPT[1:3]]):
+            _ecs_play(game, part)
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface, font)
+            canvas = gpu.Canvas((demo.W, demo.H))
+            game.draw(canvas, font)
             a, b = surface.to_bytes(), canvas.to_bytes()
             worst = max(abs(x - y) for x, y in zip(a, b))
             assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"

@@ -8,7 +8,7 @@ language, with a Python API on top. It provides a software-rendered `Surface`, 2
 main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
 audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
 resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
-test suite built to keep all of that honest. 2D collision and physics, a 2D camera, tile maps, particles and the core of brightkiln's own GUI toolkit are in; advanced UI, an ECS, 3D and an editor are planned: see the
+test suite built to keep all of that honest. 2D collision and physics, a 2D camera, tile maps, particles, brightkiln's own GUI toolkit (with docking, virtual views and inspectors) and an ECS are in; 3D and an editor are planned: see the
 [roadmap](ROADMAP.md). Sound output is written for macOS, Linux and Windows.
 
 ```
@@ -21,7 +21,8 @@ python3 python/collide_demo.py             # collision: a platformer and a top-d
 python3 python/tilemap_demo.py             # a scrolling tile-map platformer through a following, zooming camera
 python3 python/particles_demo.py           # particles: a fountain, a carried torch, explosions and snow, with replays
 python3 python/ui_demo.py                  # the UI toolkit: a settings panel beside a game in a viewport, with a HUD
-python3 python/editor_demo.py              # tool panels: a docked level editor with a tree, a table, notes and a viewport
+python3 python/editor_demo.py              # tool panels: a docked level editor over an ECS world, with an outliner and inspector
+python3 python/ecs_demo.py                 # an arena game built on the ECS: systems, syncs, hierarchy, save and load
 ```
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`

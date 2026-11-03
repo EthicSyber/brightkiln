@@ -1,31 +1,37 @@
-"""Editor demo: a small level editor built from brightkiln.ui's tool panels, all drawn by brightkiln itself.
+"""Editor demo: a small level editor over a `brightkiln.ecs.World`, built from brightkiln.ui's tool panels.
 
     python3 python/editor_demo.py              # software window, callback loop
     python3 python/editor_demo.py --poll       # game-style polling loop instead
     python3 python/editor_demo.py --gpu        # GPU window (either loop)
 
-A dock holds five panels: an outliner (a tree of the level's objects by group), the game (a viewport showing the
-level), an objects table (sortable by a click on a header), notes (a text area with undo and the clipboard) and the
-properties of the selected object (an inspector, inside an immediate-style panel). Pick an object in the tree, the table or the game (a
-click on it); the selection follows everywhere. The arrows, WASD or the left stick move the selected object while the
-game has the focus (or nothing does); N or the bottom face button picks the next one. Drag tab headers to rearrange the
-panels (onto a stack, beside one, or out into a floating window); F2 (or the top face button) switches between the two
-built-in layouts, F3 (or the left face button) floats the notes. Tab moves the focus through the panels; Esc goes back
-to the game, and quits from there. `--frames N` quits after N frames; `--log-stalls` prints any long pause.
+The level is a world: three group entities (Lights, Props, Enemies), each the parent of its objects. A dock holds five
+panels: an outliner (the world's hierarchy), the game (a viewport showing the level), an objects table (sortable by a
+click on a header), notes (a text area with undo and the clipboard) and the properties of the selected entity (an
+entity inspector, inside an immediate-style panel). Pick an entity in the tree, the table or the game (a click on it);
+the selection follows everywhere. The arrows, WASD or the left stick move the selected entity while the game has the
+focus (or nothing does): moving a group moves its objects. N or the bottom face button picks the next object, Delete
+removes the selection (a group with everything in it). F5 saves the world as text and F9 loads it back (`--save PATH`
+picks the file; default: editor_demo_world.txt in the temp directory). Drag tab headers to rearrange the panels (onto
+a stack, beside one, or out into a floating window); F2 (or the top face button) switches between the two built-in
+layouts, F3 (or the left face button) floats the notes. Tab moves the focus through the panels; Esc goes back to the
+game, and quits from there. `--frames N` quits after N frames; `--log-stalls` prints any long pause.
 
-How it is built (see the tutorial's UI chapter):
+How it is built (see the tutorial's UI chapter and its chapter on entities and systems):
 
 - The root holds a column: the dock (`add_dock`, filling the window) over a status line. The panels are named dock
   panels (`add_dock_panel`); their arrangement comes from layout text (`set_dock_layout_text`), which is also what F2
   switches between, so a saved layout is just a string.
-- The outliner and the table are views over the same objects through two small `RowSource` classes: they hand out only
-  the rows shown, and `view_invalidate` refreshes them after an edit. Object rows are keyed by the object's id, so the
-  selection survives sorting and renaming; a ``"sorted"`` event re-sorts the table's rows.
+- Objects are entities with a `Name`, a `Transform2D` (relative to their group) and a runtime `Look` component (shape,
+  size, colour, visible); enemies also have a `Bob`. Where an object shows is its `GlobalTransform2D`, which
+  `World.propagate_transforms` works out every tick.
+- The outliner is `ecs.Outliner(world)`: rows keyed by entity, so the selection survives edits. The table is a small
+  `RowSource` over a query (every entity with a `Look`), also keyed by entity; a ``"sorted"`` event re-sorts its rows.
+  `view_invalidate` refreshes them after an edit.
 - The properties panel is immediate style: `properties` describes it as code every frame (``with im.tabs():`` and
-  ``with im.tab("Object") as shown:`` pages, a ``with im.split(...)`` and a ``with im.scroll()`` log); the dock stays
-  retained around it. The "Object" page holds a property inspector (`add_inspector`, a retained widget added inside
-  the immediate column, so it stays) over `ObjectProps`, a `PropertySource` reading the selected object: edits change
-  the object, and `inspector_refresh` reads it again when it changes elsewhere (moved, selected, reset).
+  ``with im.tab("Entity") as shown:`` pages, a ``with im.split(...)`` and a ``with im.scroll()`` log); the dock stays
+  retained around it. The "Entity" page holds a property inspector (`add_inspector`, a retained widget added inside
+  the immediate column, so it stays) over an `ecs.EntityInspector`: it shows every component of the selected entity,
+  edits change the world (and so the scene), and `inspector_refresh` reads it again when it changes elsewhere.
 - When the selection changes, the inspector jumps out of sight (opacity 0 and an offset, zero-duration animations
   that land on the next `Ui.step`) and its ``"anim_done"`` event starts the slide and fade back in.
 - The game is drawn into a render target the size of the viewport, as in ui_demo.py: a `Surface` with `update_image`
@@ -36,11 +42,13 @@ How it is built (see the tutorial's UI chapter):
 import math
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import brightkiln as bk
 import demo_common as demo
 from brightkiln import actions
+from brightkiln import ecs
 from brightkiln import gamepad as gp
 from brightkiln import gpu
 from brightkiln import ui
@@ -52,6 +60,7 @@ BG, FLOOR, GRID = (14, 16, 24), (34, 40, 56), (44, 52, 72)
 GROUPS = ("Lights", "Props", "Enemies")
 GROUP_COLORS = {"Lights": (250, 220, 120), "Props": (170, 130, 90), "Enemies": (220, 90, 110)}
 COLUMNS = ("Name", "Group", "X", "Y")
+NAME_KEY = (1 << 32) | (1 << 8)  # the inspector's key of Name.name (component 1, field 0)
 
 DEFAULTS = """\
 axis move_x (deadzone 0.2) = keys left right, keys a d, pad left_x
@@ -59,6 +68,9 @@ axis move_y (deadzone 0.2) = keys up down, keys w s, pad left_y
 button next = key n, pad south
 button layout = key f2, pad north
 button float = key f3, pad west
+button delete = key delete
+button save = key f5
+button load = key f9
 button quit = key escape
 """
 
@@ -69,7 +81,7 @@ split horizontal
   3 split vertical
     2 tabs *game
     1 tabs *objects notes
-  1.2 tabs *props
+  1.5 tabs *props
 """,
     """brightkiln dock 1
 split horizontal
@@ -81,129 +93,45 @@ float 700 60 320 380
 )
 
 
-class Obj:
-    """One object of the level."""
 
-    def __init__(self, oid, name, group, x, y, size):
-        self.oid, self.name, self.group, self.x, self.y, self.size = oid, name, group, x, y, size
-        self.visible, self.bob = True, group == "Enemies"
-        self.color = GROUP_COLORS[group] + (255,)
-
-    @property
-    def key(self):
-        return 1000 + self.oid
-
-
-def level():
-    rows = [("sun", "Lights", 60, 50, 16), ("lamp", "Lights", 380, 70, 10), ("crate", "Props", 140, 230, 14),
-            ("barrel", "Props", 200, 250, 11), ("rock", "Props", 330, 240, 18), ("bat", "Enemies", 260, 110, 9),
-            ("slime", "Enemies", 100, 150, 12), ("ghost", "Enemies", 410, 180, 13)]
-    return [Obj(i, *r) for i, r in enumerate(rows)]
-
-
-class ObjectProps(ui.PropertySource):
-    """The inspector's rows: the selected object's properties, in two groups. Edits change the object."""
-
-    def __init__(self, game):
-        self.game = game
-
-    def count(self):
-        return 0 if self.game.current() is None else 10
-
-    def property(self, index):
-        o, P = self.game.current(), ui.PropValue
-        return (
-            ui.Property(1, "Object", P.group()),
-            ui.Property(2, "Name", P.text(o.name), depth=1),
-            ui.Property(3, "Id", P.text(str(o.oid)), depth=1, read_only=True),
-            ui.Property(4, "Group", P.choice(GROUPS.index(o.group), GROUPS), depth=1),
-            ui.Property(5, "Colour", P.color(o.color), depth=1),
-            ui.Property(6, "Visible", P.bool(o.visible), depth=1),
-            ui.Property(7, "Place", P.group()),
-            ui.Property(8, "X", P.number(o.x, 0, WORLD_W), depth=1),
-            ui.Property(9, "Y", P.number(o.y, 0, WORLD_H), depth=1),
-            ui.Property(10, "Size", P.number(o.size, 4, 40, 1), depth=1),
-        )[index]
-
-    def set(self, key, value):
-        o, v = self.game.current(), value.value
-        if o is None:
-            return False
-        if key == 2:
-            if not v.strip():
-                return False  # refused: the input goes back to the name
-            o.name = v.strip()
-        elif key == 4:
-            if o.color == GROUP_COLORS[o.group] + (255,):  # an unchanged colour follows the group
-                o.color = GROUP_COLORS[GROUPS[v]] + (255,)
-            o.group = GROUPS[v]
-        elif key == 5:
-            o.color = tuple(v)
-        elif key == 6:
-            o.visible = v
-        elif key == 8:
-            o.x = v
-        elif key == 9:
-            o.y = v
-        elif key == 10:
-            o.size = v
-        else:
-            return False
-        return True
-
-
-class Outline(ui.RowSource):
-    """The tree: groups at the top (keys 1..3), their objects under them (key 1000 + id)."""
-
-    def __init__(self, game):
-        self.game = game
-
-    def members(self, g):
-        return [o for o in self.game.objects if o.group == GROUPS[g]]
-
-    def count(self, parent):
-        return len(GROUPS) if parent is None else len(self.members(parent - 1))
-
-    def row(self, parent, index, row):
-        if parent is None:
-            row.key, row.has_children = index + 1, True
-            row.cell(f"{GROUPS[index]} ({len(self.members(index))})")
-        else:
-            o = self.members(parent - 1)[index]
-            row.key, row.check = o.key, o.visible
-            row.cell(o.name)
-
-    def parent(self, key):
-        return None if key < 1000 else GROUPS.index(self.game.by_key(key).group) + 1
+ROWS = [("sun", "Lights", 60, 50, 16), ("lamp", "Lights", 380, 70, 10), ("crate", "Props", 140, 230, 14),
+        ("barrel", "Props", 200, 250, 11), ("rock", "Props", 330, 240, 18), ("bat", "Enemies", 260, 110, 9),
+        ("slime", "Enemies", 100, 150, 12), ("ghost", "Enemies", 410, 180, 13)]
 
 
 class Table(ui.RowSource):
-    """The table: every object, in the game's sort order, one cell per column."""
+    """The table: every object (entity with a Look), in the game's sort order, one cell per column."""
 
     def __init__(self, game):
         self.game = game
 
     def count(self, parent):
-        return 0 if parent is not None else len(self.game.objects)
+        return 0 if parent is not None else len(self.game.objects())
 
     def row(self, parent, index, row):
-        o = self.game.sorted_objects()[index]
-        row.key = o.key
-        for c in (o.name, o.group, f"{o.x:.0f}", f"{o.y:.0f}"):
+        g, e = self.game, self.game.sorted_objects()[index]
+        row.key = e
+        x, y = g.world.global_transform(e).pos
+        for c in (g.name(e), g.name(g.world.parent(e)), f"{x:.0f}", f"{y:.0f}"):
             row.cell(c)
 
 
 class Game:
-    """Everything but the window: the editor's UI, the actions and the level. Tests drive it with made-up events,
+    """Everything but the window: the editor's UI, the actions and the world. Tests drive it with made-up events,
     virtual pads and `step`."""
 
-    def __init__(self):
+    def __init__(self, save_path=None):
         self.ctl = actions.Actions(DEFAULTS)
         self.ui = u = ui.Ui(W, H)
+        self.save_path = save_path or os.path.join(tempfile.gettempdir(), "editor_demo_world.txt")
         self.running, self.log, self.clicks = True, [], []
         self.acc, self.ticks = 0.0, 0
-        self.objects = level()
-        self.selected = None          # an object's id
+        self.world = w = ecs.World()
+        self.Look = w.register("Look", [("shape", "enum", ["round", "box"]), ("size", "f32"), ("color", "color"),
+                                        ("visible", "bool")])
+        self.Bob = w.register("Bob", [("speed", "f32"), ("height", "f32")])
+        self.source = ecs.EntityInspector(w)
+        self.selected = None          # an entity
         self.sort = (None, True)      # (column, ascending)
         self.layout_index = 0
         self.paused, self.grid_on, self.bob_speed, self.counts = False, True, 1.0, None
@@ -226,9 +154,7 @@ class Game:
 
         self.tree = u.add_tree(self.p_outliner)
         u.set_size(self.tree, ui.Size.fill(), ui.Size.fill())
-        u.set_view_source(self.tree, Outline(self))
-        for g in range(len(GROUPS)):
-            u.set_expanded(self.tree, g + 1, True)
+        u.set_view_source(self.tree, ecs.Outliner(w))
 
         self.scene_img = u.register_image(bk.Surface((1, 1)))
         self.view = u.add_viewport(self.p_game, self.scene_img)
@@ -246,60 +172,139 @@ class Game:
 
         self.imm = u.imm(self.p_props)
         self.properties()
-        self.select(0)
+        self.new_level()
         self.fit_target()
 
-    # ---- the level
+    # ---- the world
 
-    def by_key(self, key):
-        return self.objects[key - 1000]
+    def new_level(self):
+        """Fill the emptied world with the level: a group entity per group, its objects as children."""
+        w = self.world
+        w.clear()
+        groups = {}
+        for g in GROUPS:
+            e = groups[g] = w.spawn()
+            w.add(e, ecs.Name, name=g)
+            w.set_transform(e, ecs.Transform())
+        for i, (name, g, x, y, size) in enumerate(ROWS):
+            e = w.spawn()
+            w.add(e, ecs.Name, name=name)
+            w.set_transform(e, ecs.Transform((x, y)))
+            w.add(e, self.Look, shape="box" if g == "Props" else "round", size=size,
+                  color=GROUP_COLORS[g] + (255,), visible=True)
+            if g == "Enemies":
+                w.add(e, self.Bob, speed=2.0, height=6.0)
+            w.set_parent(e, groups[g])
+        self.world_changed()
+
+    def world_changed(self):
+        """A new world (new level, or loaded): transforms, views and the selection start again."""
+        self.world.propagate_transforms()
+        for g in self.world.roots():
+            self.ui.set_expanded(self.tree, g, True)
+        self.selected, self.counts = None, None
+        self.edited()
+        objs = self.objects()
+        if objs:
+            self.select(objs[0])
+
+    def objects(self):
+        return self.world.query(self.Look)
+
+    def name(self, e):
+        if e is None or not self.world.has(e, ecs.Name):
+            return ""
+        return self.world.get_field(e, ecs.Name, "name")
+
+    def look(self, e):
+        return self.world.get(e, self.Look)
 
     def current(self):
-        return None if self.selected is None else self.objects[self.selected]
+        return self.selected if self.selected is not None and self.world.alive(self.selected) else None
 
     def sorted_objects(self):
         col, up = self.sort
+        objs = self.objects()
         if col is None:
-            return list(self.objects)
-        keys = (lambda o: o.name, lambda o: o.group, lambda o: o.x, lambda o: o.y)[col]
-        return sorted(self.objects, key=lambda o: (keys(o), o.oid), reverse=not up)
+            return objs
+        keys = (lambda e: self.name(e), lambda e: self.name(self.world.parent(e)),
+                lambda e: self.world.global_transform(e).pos[0], lambda e: self.world.global_transform(e).pos[1])[col]
+        return sorted(objs, key=lambda e: (keys(e), e), reverse=not up)
 
-    def select(self, oid):
-        """Select an object (by id) everywhere: the tree, the table and the properties follow."""
+    def select(self, e):
+        """Select an entity everywhere: the tree, the table and the properties follow."""
         u = self.ui
-        self.selected = oid
-        key = self.objects[oid].key
-        u.set_selection(self.tree, [key])
-        u.set_view_cursor(self.tree, key)
-        u.set_selection(self.table, [key])
-        u.set_view_cursor(self.table, key)
-        u.scroll_to_row(self.tree, key)
-        u.scroll_to_row(self.table, key)
+        self.selected = e
+        u.set_selection(self.tree, [e])
+        u.set_view_cursor(self.tree, e)
+        u.scroll_to_row(self.tree, e)
+        is_obj = self.world.has(e, self.Look)
+        u.set_selection(self.table, [e] if is_obj else [])
+        if is_obj:
+            u.set_view_cursor(self.table, e)
+            u.scroll_to_row(self.table, e)
+        self.source.entity = e
         if self.insp is not None:
             u.inspector_refresh(self.insp)
             # Jump out of sight (zero durations land on the next step); "anim_done" starts the slide back in.
             self.hiding = u.animate(self.insp, ui.Anim.opacity(0.0, 0.0))
             u.animate(self.insp, ui.Anim.offset(-24, 0, 0.0))
-        self.say(f"selected {self.objects[oid].name}")
+        self.say(f"selected {self.name(e)}")
 
     def edited(self):
-        """The objects changed: the views and the inspector read them again."""
+        """The world changed: the views and the inspector read it again."""
+        self.world.propagate_transforms()
         self.ui.view_invalidate(self.tree)
         self.ui.view_invalidate(self.table)
         if self.insp is not None:
             self.ui.inspector_refresh(self.insp)
 
-    def position(self, o, t=None):
-        """Where an object shows: enemies bob up and down."""
+    def position(self, e, t=None):
+        """Where an object shows: its global position, bobbing up and down with a Bob."""
         t = self.ticks if t is None else t
-        dy = math.sin(t * STEP * 2.0 * self.bob_speed + o.oid) * 6.0 if o.bob else 0.0
-        return o.x, o.y + dy
+        x, y = self.world.global_transform(e).pos
+        if self.world.has(e, self.Bob):
+            b = self.world.get(e, self.Bob)
+            y += math.sin(t * STEP * b["speed"] * self.bob_speed + (e & 0xFFFFFFFF)) * b["height"]
+        return x, y
+
+    def delete(self):
+        e = self.current()
+        if e is None:
+            return
+        # The next object after it and everything under it, in entity order.
+        last = max([e, *self.world.descendants(e)], key=lambda x: x & 0xFFFFFFFF) & 0xFFFFFFFF
+        name, objs = self.name(e), self.objects()
+        later = sorted((o for o in objs if o & 0xFFFFFFFF > last), key=lambda x: x & 0xFFFFFFFF)
+        self.world.destroy(e)  # recursive: a group takes its objects with it
+        self.selected = None
+        self.source.entity = None
+        self.edited()
+        self.say(f"deleted {name}")
+        rest = self.objects()
+        if rest:
+            self.select(later[0] if later else rest[0])
+
+    def save(self):
+        self.world.save(self.save_path)
+        self.say(f"saved {len(self.world)} entities")
+
+    def load(self):
+        if not os.path.exists(self.save_path):
+            self.say("nothing saved yet")
+            return
+        self.world.clear()
+        self.world.load(self.save_path)
+        self.world_changed()
+        self.say(f"loaded {len(self.world)} entities")
 
     # ---- frames
 
     def close(self):
+        self.source.close()
         self.ctl.close()
         self.ui.close()
+        self.world.close()
 
     def say(self, line):
         print(line, flush=True)
@@ -336,7 +341,16 @@ class Game:
         c, u = self.ctl, self.ui
         panel = self.in_panel()
         if c.pressed("next") and not panel:
-            self.select(((self.selected or 0) + 1) % len(self.objects))
+            objs = self.objects()
+            if objs:
+                cur = self.current()
+                self.select(objs[(objs.index(cur) + 1) % len(objs)] if cur in objs else objs[0])
+        if c.pressed("delete") and not panel:
+            self.delete()
+        if c.pressed("save"):
+            self.save()
+        if c.pressed("load"):
+            self.load()
         if c.pressed("layout"):
             self.switch_layout()
         if c.pressed("float"):
@@ -355,33 +369,32 @@ class Game:
             self.acc -= STEP
             self.tick(held)
         self.properties()  # after input and the ticks, before drawing
-        o = self.current()
-        name = o.name if o else "nothing"
-        u.set_text(self.status, f"{name} selected   notes: {u.text_line_count(self.notes)} lines   "
-                                f"F2: layout   F3: float the notes   N: next   Esc: back / quit")
+        e = self.current()
+        name = self.name(e) if e is not None else "nothing"
+        u.set_text(self.status, f"{name} selected   notes: {u.text_line_count(self.notes)} lines   F2: layout   "
+                                f"F3: float the notes   N: next   Del: delete   F5/F9: save/load   Esc: back / quit")
 
     def tick(self, held):
         self.ui.step(STEP)
         if not self.paused:
             self.ticks += 1
-        o = self.current()
-        if o is not None and (held[0] or held[1]):
-            o.x = min(max(o.x + held[0] * 2.0, 0.0), WORLD_W)
-            o.y = min(max(o.y + held[1] * 2.0, 0.0), WORLD_H)
+        e = self.current()
+        if e is not None and (held[0] or held[1]):
+            x, y = self.world.transform(e).pos
+            t = self.world.transform(e)
+            self.world.set_transform(e, ecs.Transform((min(max(x + held[0] * 2.0, -WORLD_W), WORLD_W),
+                                                       min(max(y + held[1] * 2.0, -WORLD_H), WORLD_H)),
+                                                      t.angle, t.scale))
+            self.world.propagate_transforms()
             self.ui.view_invalidate(self.table)
             self.ui.inspector_refresh(self.insp)
 
     def on_ui(self, ev):
         u, w, kind = self.ui, ev.widget, ev.kind
         if kind == "changed" and w in (self.tree, self.table):
-            keys = [k for k in u.selection(w) if k >= 1000]
-            if keys and keys[0] - 1000 != self.selected:
-                self.select(keys[0] - 1000)
-        elif kind == "toggled" and w == self.tree and ev.key >= 1000:
-            o = self.by_key(ev.key)
-            o.visible = not o.visible
-            self.edited()
-            self.say(f"{o.name} {'shown' if o.visible else 'hidden'}")
+            keys = u.selection(w)
+            if keys and keys[0] != self.selected:
+                self.select(keys[0])
         elif kind == "sorted" and w == self.table:
             self.sort = (ev.column, ev.ascending)
             u.set_sort_indicator(self.table, ev.column, ascending=ev.ascending)
@@ -389,7 +402,7 @@ class Game:
             self.say(f"sorted by {COLUMNS[ev.column]} ({'up' if ev.ascending else 'down'})")
         elif kind == "edited" and w == self.insp:
             self.edited()
-            self.say(f"{self.current().name} edited")
+            self.say(f"{self.name(self.current())} edited")
         elif kind == "anim_done" and ev.anim == self.hiding:
             self.hiding = None
             u.animate(w, ui.Anim.opacity(1.0, 0.25).ease("linear"))
@@ -404,11 +417,12 @@ class Game:
         k, ox, oy = self.fit(*self.scene_size)
         wx, wy = (p[0] - ox) / k, (p[1] - oy) / k
         best = None
-        for o in self.objects:
-            x, y = self.position(o)
+        for e in self.objects():
+            lk = self.look(e)
+            x, y = self.position(e)
             d = math.hypot(x - wx, y - wy)
-            if o.visible and d <= o.size + 4 and (best is None or d < best[0]):
-                best = (d, o.oid)
+            if lk["visible"] and d <= lk["size"] + 4 and (best is None or d < best[0]):
+                best = (d, e)
         if best is not None:
             self.select(best[1])
 
@@ -422,14 +436,13 @@ class Game:
         self.say("notes float")
 
     def properties(self):
-        """Describe the properties panel from the selected object; runs every frame (after input, before drawing)."""
-        im, u, o = self.imm, self.ui, self.current()
-        changed = False
+        """Describe the properties panel from the selection; runs every frame (after input, before drawing)."""
+        im, u, e = self.imm, self.ui, self.current()
         with im:
             with im.tabs() as tabs:
                 if im.created:
                     u.set_size(tabs, ui.Size.fill(), ui.Size.fill())
-                with im.tab("Object"):
+                with im.tab("Entity"):
                     with im.column() as col:
                         if im.created:
                             u.set_size(col, ui.Size.fill(), ui.Size.fill())
@@ -437,9 +450,9 @@ class Game:
                             # A retained widget inside an immediate scope: the scope keeps what it did not make.
                             self.insp = u.add_inspector(col)
                             u.set_size(self.insp, ui.Size.fill(), ui.Size.fill())
-                            u.set_inspector_name_width(self.insp, 84)
-                            u.set_inspector_source(self.insp, ObjectProps(self))
-                        if o is None:
+                            u.set_inspector_name_width(self.insp, 110)
+                            u.set_inspector_source(self.insp, self.source)
+                        if e is None:
                             im.label("Nothing selected")
                 with im.tab("World") as shown:
                     with im.split("vertical") as split:
@@ -455,22 +468,29 @@ class Game:
                             with im.row():
                                 im.label("Bob speed")
                                 self.bob_speed = im.slider(0, 3, self.bob_speed)
+                            with im.row():
+                                if im.button("Save"):
+                                    self.save()
+                                if im.button("Load"):
+                                    self.load()
                             if im.button("Reset the level"):
-                                self.objects = level()
-                                changed = True
+                                self.new_level()
                                 self.say("level reset")
                         with im.scroll():
                             im.pane_weight(2)
                             # Counting is the "expensive" update: done only while the page shows (the label is
                             # still called when hidden, with the last text, so it stays).
                             if shown or self.counts is None:
-                                n = {g: sum(1 for o in self.objects if o.group == g and o.visible) for g in GROUPS}
-                                self.counts = "   ".join(f"{g}: {n[g]}" for g in GROUPS)
+                                parts = []
+                                for g in self.world.roots():
+                                    n = sum(1 for o in self.world.descendants(g)
+                                            if self.world.has(o, self.Look) and self.look(o)["visible"])
+                                    parts.append(f"{self.name(g)}: {n}")
+                                self.counts = "   ".join(parts)
                             im.label(self.counts)
                             for i, line in enumerate(self.log[-12:]):
                                 im.label(line, id=f"log{i}")
-        if changed:
-            self.edited()
+
 
     # ---- drawing
 
@@ -507,16 +527,17 @@ class Game:
                 bk.draw.line(target, GRID, at(gx, 0), at(gx, WORLD_H))
             for gy in range(0, int(WORLD_H) + 1, 40):
                 bk.draw.line(target, GRID, at(0, gy), at(WORLD_W, gy))
-        for o in self.objects:
-            if not o.visible:
+        for e in self.objects():
+            lk = self.look(e)
+            if not lk["visible"]:
                 continue
-            c = at(*self.position(o))
-            r = max(2, int(o.size * k))
-            if o.group == "Props":
-                bk.draw.rect(target, o.color, (c[0] - r, c[1] - r, 2 * r, 2 * r))
+            c = at(*self.position(e))
+            r = max(2, int(lk["size"] * k))
+            if lk["shape"] == "box":
+                bk.draw.rect(target, lk["color"], (c[0] - r, c[1] - r, 2 * r, 2 * r))
             else:
-                bk.draw.circle(target, o.color, c, r)
-            if o.oid == self.selected:
+                bk.draw.circle(target, lk["color"], c, r)
+            if e == self.selected:
                 bk.draw.circle(target, (255, 255, 255, 200), c, r + max(3, int(4 * k)), 2)
 
     def draw(self, target):
@@ -542,9 +563,10 @@ def main():
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
-    game = Game()
+    game = Game(argv[argv.index("--save") + 1] if "--save" in argv else None)
     print(f"actions: {', '.join(game.ctl.names())}", flush=True)
     print(f"panels: {', '.join(game.ui.dock_panel_name(p) for p in game.ui.dock_panels(game.dock))}", flush=True)
+    print(f"save file: {game.save_path}", flush=True)
 
     def frame(target):
         game.step(stats.tick(), pads)
@@ -574,9 +596,9 @@ def main():
         loop(bk.event.get, bk.display.flip, bk.display.get_surface, bk.display.run, 60 if opts.fps is None else opts.fps)
         bk.display.quit()
     print("window closed", flush=True)
-    o = game.current()
-    print(f"objects: {len(game.objects)}, selected: {o.name if o else None}, layout: {game.layout_index + 1}",
-          flush=True)
+    e = game.current()
+    print(f"entities: {len(game.world)}, objects: {len(game.objects())}, selected: {game.name(e) if e else None}, "
+          f"layout: {game.layout_index + 1}", flush=True)
     game.close()
     pads.close()
     print(stats.summary())

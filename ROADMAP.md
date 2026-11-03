@@ -23,8 +23,10 @@ new licensed dependencies.
 - **0.29.0, UI advanced** (done): docking and splittable panels, tabs, floating windows; virtualized trees, lists and tables
   (outliners, asset browsers); full text editing (selection, clipboard, undo, IME); property inspectors bound to data;
   widget animation and transitions for game menus.
-- **0.30.0, ECS**: design first, informed by the game code of 0.25–0.27 and by what editors built on the UI need to
-  inspect; then store, queries, systems.
+- **0.30.0, ECS** (done): entities with generations, sparse-set components (Rust types and runtime ones), queries
+  with change detection, commands, ordered systems on the fixed step, events, a hierarchy with transform propagation,
+  world text, built-in components with syncs to physics, animation, particles and the camera, sprite drawing, and an
+  entity inspector and outliner for editors; with an ECS demo game and the editor demo rebuilt on it.
 - **Later**: 3D; node graphs, curves and timelines with it; then an editor built on the UI.
 
 Each version's pieces are agreed at its start. Done versions are in [CHANGELOG.md](CHANGELOG.md).

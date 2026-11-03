@@ -3145,4 +3145,5 @@ u.inspector_refresh(panel)
   room with a debug view of the collisions; `python/tilemap_demo.py` is a scrolling platformer built from tile layers
   and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays;
   `python/ui_demo.py` is a settings panel next to a game in a viewport, built from `brightkiln.ui` widgets;
-  `python/editor_demo.py` is a docked level editor with a tree, a table, a text area and the game in a viewport.
+  `python/editor_demo.py` is a docked level editor over an ECS world, with an outliner, an entity inspector, a table, a
+  text area and the game in a viewport; `python/ecs_demo.py` is an arena game built entirely on the ECS.

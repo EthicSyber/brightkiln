@@ -1,5 +1,5 @@
 # Changelog
-## 0.30.0 (in progress)
+## 0.30.0 (2026-11-02)
 
 - **ECS**, piece 1: the store, from Rust (`brightkiln::ecs`). A `World` of entities (`Entity`: a slot index and a
   generation in 64 bits, 0 meaning none; freed slots are reused first-in first-out with a new generation, so stale ids
@@ -77,6 +77,16 @@
   canvas), `VelocitySystem`, `PropagateSystem`, `PhysicsSync`, `AnimSync`, `EmitterSync`, `CameraSync` (all usable
   in `Schedule.add`), and `EntityInspector` / `Outliner` for `ui.Ui.set_inspector_source` / `set_view_source`.
   Rust: the inspector and outliner logic moved to crate functions over `&mut World` (behaviour unchanged).
+- **ECS**, piece 5: the demos. New `python/ecs_demo.py`: an arena game whose every object is an entity (walls, ship,
+  drones each carrying a spinning ring of pods, coins, bullets, explosions and a "game" entity with the score), with
+  runtime components and a runtime event, one `Schedule` on the fixed 1/60 s step (input systems, the velocity and
+  propagate systems, all four syncs, contact and AnimFinished handling, `changed` / `added` queries, Commands for
+  spawning and for recursive or keep-children destroys), sprites drawn through the camera on a Surface or a GPU
+  canvas, and F5 / F9 saving and loading the whole game as world text. `python/editor_demo.py` rebuilt on the ECS:
+  the level is a world of group entities and their objects, the outliner is `ecs.Outliner`, the properties page an
+  `ecs.EntityInspector` (edits change the scene), the objects table a `RowSource` over a query, Delete removes the
+  selection with its children, F5 / F9 save and load the world. Both are in `test_demos.py` (both loops, both
+  windows, software against GPU). Version 0.30.0.
 
 ## 0.29.0
 
