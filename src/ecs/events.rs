@@ -5,7 +5,8 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 
 /// An event kind's id in a [`World`] (from 1, in registration order). The built-in kinds come first:
-/// [`Spawned`] 1, [`Destroyed`] 2, [`ComponentAdded`] 3 and [`ComponentRemoved`] 4.
+/// [`Spawned`] 1, [`Destroyed`] 2, [`ComponentAdded`] 3, [`ComponentRemoved`] 4,
+/// [`Contact`](super::Contact) 5 and [`AnimFinished`](super::AnimFinished) 6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EventKind(pub u32);
 
@@ -185,6 +186,8 @@ impl Events {
         ev.register::<Destroyed>().expect("built-in event");
         ev.register::<ComponentAdded>().expect("built-in event");
         ev.register::<ComponentRemoved>().expect("built-in event");
+        ev.register::<super::builtins::Contact>().expect("built-in event");
+        ev.register::<super::builtins::AnimFinished>().expect("built-in event");
         ev
     }
 

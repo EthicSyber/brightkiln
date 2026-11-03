@@ -224,7 +224,7 @@ fn registration_errors() {
     let many: Vec<FieldDef> = (0..256).map(|i| FieldDef::new(&format!("f{i}"), FieldKind::Bool)).collect();
     assert_eq!(w.register_dynamic("M", &many), Err(EcsError::BadLayout));
     assert_eq!(w.component_named("Pos"), Some(pos));
-    assert_eq!(w.component_ids().len(), 5);
+    assert_eq!(w.component_ids().len(), 12);
     let info = w.component_info(pos).unwrap();
     assert!(info.is_rust());
     assert_eq!(info.field("y"), Some(1));

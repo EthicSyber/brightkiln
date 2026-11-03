@@ -27,6 +27,13 @@
 //!
 //! A world saves as indented text ([`World::to_text`], [`World::load_text`]).
 //!
+//! Built-in game components cover movement ([`Velocity`], [`integrate_velocity`]), sprites ([`Sprite`],
+//! [`SpriteAnim`] played by [`AnimSync`], drawn with [`sprite_draws`] and [`draw_sprites`]), physics ([`Collider`]
+//! and [`Body`], kept in step with a [`collide::World`](crate::collide::World) by [`PhysicsSync`], which sends
+//! [`Contact`] events), particles ([`Emitter`], [`EmitterSync`]) and the camera ([`CameraFollow`], [`CameraSync`]).
+//! A typical schedule runs velocity, physics, [`propagate_transforms`], animation, emitters, then the camera.
+//! [`EntityInspector`] and [`Outliner`] show a world in the UI's inspector and tree views.
+//!
 //! ```
 //! use brightkiln::bk_component;
 //! use brightkiln::collide::Vec2;
@@ -64,7 +71,10 @@
 //! assert!(world.get::<Pos>(moving).is_none());
 //! ```
 
+mod builtins;
 mod commands;
+mod draw;
+mod editor;
 mod entity;
 mod events;
 mod hierarchy;
@@ -72,19 +82,31 @@ mod layout;
 mod query;
 mod schedule;
 mod storage;
+mod sync;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_p2;
+#[cfg(test)]
+mod tests_p3;
 mod text;
 mod transform;
 
+pub use builtins::{
+    integrate_velocity, AnimFinished, Body, CameraFollow, Collider, ColliderShape, Contact, Emitter, Sprite,
+    SpriteAnim, Velocity,
+};
 pub use commands::Commands;
+#[cfg(feature = "gpu")]
+pub use draw::draw_sprites_gpu;
+pub use draw::{draw_sprites, place_sprite, sprite_draws, SpriteDraw};
+pub use editor::{entity_label, inspector_field_key, inspector_group_key, EntityInspector, Outliner};
 pub use entity::Entity;
 pub use events::{ComponentAdded, ComponentRemoved, Destroyed, EventCursor, EventKind, Spawned};
 pub use layout::{Component, ComponentId, ComponentInfo, EcsError, FieldDef, FieldKind, FieldType, Value};
 pub use query::{Mut, Query, QueryIter, QueryMut, QueryRef, QueryTerm, ReadOnly};
 pub use schedule::{Schedule, System, SystemCtx};
+pub use sync::{AnimSync, CameraSync, EmitterSync, PhysicsSync};
 pub use text::WorldTextError;
 pub use transform::{propagate_transforms, GlobalTransform2D, Name, Transform2D};
 
@@ -124,7 +146,8 @@ impl fmt::Debug for World {
 
 impl World {
     /// An empty world at tick 1, with the built-in components registered first: [`Name`] (id 1),
-    /// [`Transform2D`] (2) and [`GlobalTransform2D`] (3).
+    /// [`Transform2D`] (2), [`GlobalTransform2D`] (3), [`Velocity`] (4), [`Sprite`] (5), [`SpriteAnim`] (6),
+    /// [`Body`] (7), [`Collider`] (8), [`Emitter`] (9) and [`CameraFollow`] (10); other components get ids from 11.
     pub fn new() -> World {
         let mut w = World {
             entities: Arc::default(),
@@ -138,6 +161,13 @@ impl World {
         w.register::<Name>().expect("built-in component");
         w.register::<Transform2D>().expect("built-in component");
         w.register::<GlobalTransform2D>().expect("built-in component");
+        w.register::<Velocity>().expect("built-in component");
+        w.register::<Sprite>().expect("built-in component");
+        w.register::<SpriteAnim>().expect("built-in component");
+        w.register::<Body>().expect("built-in component");
+        w.register::<Collider>().expect("built-in component");
+        w.register::<Emitter>().expect("built-in component");
+        w.register::<CameraFollow>().expect("built-in component");
         w
     }
 

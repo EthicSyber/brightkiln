@@ -40,7 +40,7 @@ fn builtins_registered_first() {
     assert_eq!(w.event_kind::<ComponentAdded>(), Some(EventKind(3)));
     assert_eq!(w.event_kind::<ComponentRemoved>(), Some(EventKind(4)));
     assert_eq!(w.event_kind_named("Spawned"), Some(EventKind(1)));
-    assert_eq!(w.event_kinds().len(), 4);
+    assert_eq!(w.event_kinds().len(), 6);
     assert_eq!(Transform2D::default().scale, Vec2::new(1.0, 1.0));
 }
 

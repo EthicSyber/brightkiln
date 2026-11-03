@@ -33,6 +33,24 @@
   `save` / `load`): indented `entity` lines with names and `#n` ids for referenced entities, component lines of
   `field=value`, floats that read back to the same bits; loading adds new roots and reports errors with their line
   (`WorldTextError`), changing nothing.
+- **ECS**, piece 3: built-in game components and their syncs, sprite drawing and editor views, from Rust. New
+  built-in components (ids 4 to 10, so other components now start at 11): `Velocity` (moved by
+  `integrate_velocity` when there is no body), `Sprite` (app image key, sheet frame, pivot, tint, flips, z,
+  visible), `SpriteAnim` (a named clip, time, speed, playing), `Body` and `Collider` (shape rect / circle / segment
+  with size and offset, body kind, mass, material, layers, sensor), `Emitter` (a named particle preset, offset,
+  follow angle, linger) and `CameraFollow` (offset, priority, active); built-in events `Contact` (kind 5) and
+  `AnimFinished` (6). Syncs, each a `System` over a shared object it locks and usable without a schedule:
+  `PhysicsSync` keeps a `collide::World`'s bodies (which it owns) in step with colliders (`push`: bodies made,
+  reshaped, remade on a kind change, removed with their entity or collider, moved when the entity moved; `step`;
+  `pull`: positions back into `Transform2D` relative to the parent and velocities into `Velocity`, contacts sent as
+  `Contact`), `AnimSync` plays clips by name into `Sprite::frame`, `EmitterSync` makes emitters from presets in a
+  `ParticleSet`, moves them with their entities and stops (lingering) or removes them when the entity goes, and
+  `CameraSync` points a `Camera2D` at the highest-priority follower. `sprite_draws` lists visible sprites by z with
+  ties in hierarchy order; `draw_sprites` (and `draw_sprites_gpu`) draw them through an optional camera, taking
+  frames from each image's sprite sheet. `EntityInspector` (a `PropertySource`: a group row per component then its
+  fields, keys from `inspector_group_key` / `inspector_field_key`; edits advance the tick and propagate an edited
+  transform) and `Outliner` (a `RowSource` over the hierarchy keyed by entity bits, labelled by `entity_label`)
+  show a shared world in the UI. World text leaves out `Body` (the sync remakes bodies after loading).
 
 ## 0.29.0
 

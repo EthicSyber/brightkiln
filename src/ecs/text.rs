@@ -209,7 +209,7 @@ impl World {
     /// The first line is `brightkiln-world 1`. Each entity is a line `entity`, followed by `#n` when another
     /// entity's field refers to it and by its [`Name`] in quotes; its components follow on lines indented two
     /// spaces more (in component id order, every field as `name=value`), then its children, indented the same.
-    /// [`GlobalTransform2D`] is not written (loading computes it). Values: `true` / `false`, integers, floats
+    /// [`GlobalTransform2D`] is not written (loading computes it), nor is [`Body`](super::Body) (a sync remakes it). Values: `true` / `false`, integers, floats
     /// written so they read back to the same bits, vec2 as `x y`, colors as `#rrggbbaa`, entities as `#n` or
     /// `none`, enums by option name, text in double quotes with `\"`, `\\`, `\n`, `\r` and `\t`.
     ///
@@ -237,13 +237,14 @@ impl World {
     pub fn to_text(&self) -> String {
         let name_id = self.component_id::<Name>();
         let global_id = self.component_id::<GlobalTransform2D>();
+        let body_id = self.component_id::<super::Body>();
         let mut order = Vec::new();
         let mut stack: Vec<(Entity, usize)> = self.roots().into_iter().rev().map(|r| (r, 0)).collect();
         while let Some((e, depth)) = stack.pop() {
             order.push((e, depth));
             stack.extend(self.children(e).into_iter().rev().map(|c| (c, depth + 1)));
         }
-        let saved = |id: ComponentId| Some(id) != name_id && Some(id) != global_id;
+        let saved = |id: ComponentId| Some(id) != name_id && Some(id) != global_id && Some(id) != body_id;
         let mut referenced = BTreeSet::new();
         for &(e, _) in &order {
             for id in self.components_of(e).into_iter().filter(|&id| saved(id)) {

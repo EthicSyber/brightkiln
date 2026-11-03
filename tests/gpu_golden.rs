@@ -1206,3 +1206,35 @@ fn ui_animation_matches_software_and_golden() {
     let golden = imageio::decode(&std::fs::read(path).unwrap()).unwrap();
     assert_close("ui_anim-golden", &gpu, &golden, 4);
 }
+
+#[test]
+fn ecs_sprites_match_software() {
+    use brightkiln::anim::SpriteSheet;
+    use brightkiln::camera::Camera2D;
+    use brightkiln::collide::Vec2;
+    use brightkiln::ecs::{draw_sprites, draw_sprites_gpu, sprite_draws, Sprite, Transform2D, World};
+    let ctx = gpu!();
+    let sw_img = sprite();
+    let img = GpuImage::from_surface(&ctx, &sw_img).unwrap();
+    let sheet = SpriteSheet::grid(24, 20, 12, 10).unwrap();
+    let mut w = World::new();
+    for (i, &(x, y, a, z)) in
+        [(20.0, 15.0, 0.0, 0), (40.0, 25.0, 30.0, 1), (35.0, 30.0, -45.0, -1), (60.0, 10.0, 90.0, 0)].iter().enumerate()
+    {
+        let e = w.spawn();
+        w.insert(e, Transform2D { pos: Vec2::new(x, y), angle: a, scale: Vec2::new(1.5, 1.0) });
+        let s = Sprite { frame: i as u32, pivot: Vec2::new(6.0, 5.0), flip_x: i % 2 == 1, z, ..Sprite::new(1) };
+        w.insert(e, Sprite { tint: c(255, 200, 180, 220), ..s });
+    }
+    let draws = sprite_draws(&w);
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 70, h: 50 }).unwrap();
+    cam.set_center(Vec2::new(40.0, 22.0)).unwrap();
+    cam.set_zoom(1.25).unwrap();
+    let mut canvas = Canvas::new(&ctx, 70, 50).unwrap();
+    let mut sw = Surface::new(70, 50);
+    canvas.clear(c(40, 40, 60, 255));
+    sw.fill(c(40, 40, 60, 255));
+    draw_sprites_gpu(&mut canvas, &draws, Some(&cam), &|i| (i == 1).then_some((&img, Some(&sheet))));
+    draw_sprites(&mut sw, &draws, Some(&cam), &|i| (i == 1).then_some((&sw_img, Some(&sheet))));
+    assert_close("ecs_sprites", &canvas.read_pixels().unwrap(), &sw, 2);
+}

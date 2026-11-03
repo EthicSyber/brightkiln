@@ -120,7 +120,7 @@ impl GlobalTransform2D {
         }
     }
 
-    fn same_bits(&self, o: &GlobalTransform2D) -> bool {
+    pub(crate) fn same_bits(&self, o: &GlobalTransform2D) -> bool {
         let bits = |g: &GlobalTransform2D| [g.pos.x, g.pos.y, g.angle, g.scale.x, g.scale.y].map(f32::to_bits);
         bits(self) == bits(o)
     }
@@ -129,6 +129,14 @@ impl GlobalTransform2D {
 /// The world transform `e` would have, computed from the [`Transform2D`]s of it and its ancestors (an entity
 /// without one passes its parent's on). The identity for a dead entity or one without any.
 pub(crate) fn global_of(world: &World, e: Entity) -> GlobalTransform2D {
+    global_opt(world, e).unwrap_or_default()
+}
+
+/// Like [`global_of`], `None` when neither `e` nor an ancestor has a [`Transform2D`].
+pub(crate) fn global_opt(world: &World, e: Entity) -> Option<GlobalTransform2D> {
+    if !world.alive(e) {
+        return None;
+    }
     let mut chain = vec![e];
     let mut a = e;
     while let Some(p) = world.parent(a) {
@@ -144,7 +152,7 @@ pub(crate) fn global_of(world: &World, e: Entity) -> GlobalTransform2D {
             });
         }
     }
-    g.unwrap_or_default()
+    g
 }
 
 /// Set every [`GlobalTransform2D`] from the [`Transform2D`]s, walking the hierarchy from the roots. An entity with
@@ -171,7 +179,19 @@ pub fn propagate_transforms(world: &mut World) {
 
 /// [`propagate_transforms`] for the trees under `roots` only (roots of the world).
 pub(crate) fn propagate_from(world: &mut World, roots: &[Entity]) {
-    let mut stack: Vec<(Entity, Option<GlobalTransform2D>)> = roots.iter().rev().map(|&r| (r, None)).collect();
+    let stack: Vec<(Entity, Option<GlobalTransform2D>)> = roots.iter().rev().map(|&r| (r, None)).collect();
+    propagate_stack(world, stack);
+}
+
+/// [`propagate_transforms`] for `e` and its descendants only.
+pub(crate) fn propagate_subtree(world: &mut World, e: Entity) {
+    if world.alive(e) {
+        let pg = world.parent(e).and_then(|p| global_opt(world, p));
+        propagate_stack(world, vec![(e, pg)]);
+    }
+}
+
+fn propagate_stack(world: &mut World, mut stack: Vec<(Entity, Option<GlobalTransform2D>)>) {
     while let Some((e, pg)) = stack.pop() {
         let mut g = pg;
         if let Some(t) = world.get::<Transform2D>(e).copied() {
