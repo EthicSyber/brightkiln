@@ -159,6 +159,9 @@ def test_the_reference_describes_every_public_name():
     reference = open(os.path.join(DOCS, "reference.md"), encoding="utf-8").read()
     reference += open(os.path.join(DOCS, "keys.md"), encoding="utf-8").read()  # the key constants are listed there
     missing = [f"{label}.{n}" for label, obj in PUBLIC for n in public_members(obj) if f"{label}.{n}" not in reference]
+    # The software Window has display's methods (described once, under display.*): only what it adds needs its own.
+    missing += [f"bk.Window.{n}" for n in public_members(bk.Window)
+                if f"bk.Window.{n}" not in reference and f"display.{n}" not in reference]
     for name in ["BrightkilnError", "Event", "Clock", "Font", "Surface", "HAS_GPU", "HAS_WINDOW", "is_available", "default_context", "Scheduler", "Timer", "timer"]:
         if name not in reference:
             missing.append(name)

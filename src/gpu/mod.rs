@@ -170,7 +170,12 @@ impl Pipe {
 
 /// The GPU device, queue and the render pipelines everything shares.
 pub struct GpuContext {
-    _instance: wgpu::Instance, // keeps the instance alive for as long as surfaces made from it exist
+    // Keeps the instance alive for as long as surfaces made from it exist; windows sharing this context make their
+    // surfaces from it and present through the adapter (read only with the `window` feature).
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    instance: wgpu::Instance,
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
@@ -308,7 +313,8 @@ impl GpuContext {
 
         let white = texture_bind_group(&device, &queue, &texture_layout, 1, 1, &[255, 255, 255, 255]);
         Ok(Arc::new(Self {
-            _instance: instance,
+            instance,
+            adapter: adapter.clone(),
             device,
             queue,
             info,
@@ -322,6 +328,17 @@ impl GpuContext {
             white,
             atlas: std::sync::Mutex::new(text::Atlas::default()),
         }))
+    }
+
+    /// The instance and adapter, for a window that presents with this context.
+    #[cfg(feature = "window")]
+    pub(crate) fn instance(&self) -> &wgpu::Instance {
+        &self.instance
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn adapter(&self) -> &wgpu::Adapter {
+        &self.adapter
     }
 
     pub fn adapter_name(&self) -> String {

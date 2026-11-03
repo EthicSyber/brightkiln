@@ -360,7 +360,8 @@ Draw `text` onto a new transparent `Surface` just large enough to hold it, and r
 
 ## display
 
-The software window. `display` is a single object; there is one window at a time.
+The main software window: `display` is a `Window` (the software one, below) that `set_mode` opens. More windows
+can be open beside it (tool windows, a second view): see [Window (software)](#window-software).
 
 ### display.set_mode(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None, window_mode=WINDOWED)
 
@@ -497,6 +498,87 @@ held or dragged). Call it on the main thread.
 
 Close the window. Its surface becomes unusable (`ValueError` if used).
 
+### display.close()
+
+The same as `quit()`.
+
+### display.id
+
+The window's id, from 1: the `window` attribute of its events. Every window opened while the program runs gets a
+new one (software and GPU windows share the numbering), so an id is never reused. 0 while the window is not
+open.
+
+### display.events()
+
+The window's pending events, the same as `event.get()`.
+
+### display.is_key_down(code)
+
+True while the key with this code (a `K_` constant) is held in this window, as of the last event the window gave
+you. Every window has its own key and pointer state.
+
+### display.get_pressed_keys()
+
+A frozenset of the codes of the keys held in this window.
+
+### display.get_mouse_pos()
+
+The pointer's `(x, y)` in this window's surface coordinates, as of its last event.
+
+### display.get_mouse_buttons(num_buttons=3)
+
+A tuple of booleans, one per mouse button from the left: True while held in this window.
+
+### display.mouse_in_window()
+
+True while the pointer is over this window.
+
+## Window (software)
+
+### bk.Window(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None, window_mode=WINDOWED)
+
+Another software window, beside `display` or instead of it. Any number can be open at once; open them on the main
+thread. The keywords are those of `display.set_mode`, with the same checks and errors. `window.surface` is its
+drawing surface, and every `display.*` call above works on it too (`flip`, `events`, `set_follow`, `get_scale`,
+`set_window_mode`, `is_key_down`, `run`, ...), except `set_mode` and `quit`: close it with `close()` or a `with`
+block.
+
+Each window has its own events: `window.events()` returns only that window's, each with `window` set to its `id`.
+Polling any window checks the window system once for all of them and puts every event in the queue of the window it
+belongs to, so a window you poll less often loses nothing. (A window nobody reads keeps a bounded backlog: from about
+a thousand waiting events on, mouse motion and size changes in a row are merged; beyond 4096 the oldest are
+dropped, but their effect on the key and pointer state is kept, and `QUIT` and `VIDEORESIZE` are never dropped.)
+A window's close button gives a `QUIT` for that window only. `event.get()` and the `key` and `mouse` functions
+belong to the main window: `display` while it is open, else the oldest open window.
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((320, 180), "game")
+tool = bk.Window((200, 150), "tool", follow=True)
+assert tool.id != bk.display.id
+for frame in range(3):
+    for e in bk.event.get():  # the game window's events
+        assert e.window in (None, bk.display.id)  # None: a timer's event
+    for e in tool.events():  # the tool window's
+        assert e.window in (None, tool.id)
+    screen.fill((20, 24, 36)); bk.display.flip()
+    tool.surface.fill((60, 60, 70)); tool.flip()
+tool.close()
+bk.display.quit()
+```
+
+A `run()` loop drives only the window it is called on; other windows' events wait in their queues meanwhile.
+
+### bk.Window.surface
+
+The window's drawing `Surface` (`None` once it is closed). The same object for the window's life: a following
+surface is resized in place.
+
+### bk.Window.close()
+
+Close the window. Its surface becomes unusable. Closing twice is fine.
+
 ## Window modes and monitors
 
 The window mode constants are `WINDOWED` (0), `BORDERLESS` (1), `MAXIMIZED` (2) and `EXCLUSIVE` (3), for
@@ -518,8 +600,8 @@ current refresh rate in thousandths of a hertz (0 if unknown) and its scale fact
 
 ### event.get()
 
-Return a list of the input events that arrived since the last call (possibly empty). Call it every frame in a
-polling loop.
+Return a list of the main window's (`display`'s) input events that arrived since the last call (possibly empty).
+Call it every frame in a polling loop. Another window has its own `events()`.
 
 ## Event
 
@@ -530,6 +612,7 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
 |---|---|---|
 | `type` | all | one of the event type constants below |
 | `mods` | all | the modifier keys held, a bit mask of the `KMOD_` constants |
+| `window` | all but `TIMER` | the `id` of the window the event belongs to |
 | `key` | `KEYDOWN`, `KEYUP` | the key code (a `K_` constant); 0 for a key the library does not know |
 | `scancode` | `KEYDOWN`, `KEYUP` | the platform's raw code for the physical key, or `None` if the platform gives none (0 is a real code: on macOS it is the A key). Useful for keys with no `K_` constant |
 | `text` | `KEYDOWN`, `TEXTINPUT` | the characters the key types (see below); `''` when it types none |
@@ -921,10 +1004,16 @@ A picture uploaded to the GPU, for `Canvas.blit`. Upload once and draw as often 
 
 `(width, height)`.
 
-### Window(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None, window_mode=WINDOWED, vsync=VSYNC_FIFO)
+### Window(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None, window_mode=WINDOWED, vsync=VSYNC_FIFO, context=None)
 
-A window whose canvas is drawn by the GPU. Open it on the main thread; only one window can exist at a time.
-It works as a context manager (`with bk.gpu.Window(...) as window:`). `window.canvas` is the canvas to draw on.
+A window whose canvas is drawn by the GPU. Open it on the main thread; any number of windows, software and GPU, can
+be open at once, each with its own events, key and pointer state (as for the software `bk.Window`). It works as a
+context manager (`with bk.gpu.Window(...) as window:`). `window.canvas` is the canvas to draw on.
+
+`context` chooses the GPU device. With `None` (the default) the window shares the context of the first open GPU
+window that can present to it, so an `Image` or canvas made for one window draws in the others; if none can (or
+none is open) it gets a context of its own. Given a `Context`, the window uses exactly that one (a fresh
+`Context()` gives it a device of its own) and raises `BrightkilnError` if it cannot present to the window.
 
 The keywords are those of `display.set_mode`, with the same checks and errors, plus `vsync` (see
 `Window.set_vsync`). By default the canvas keeps the size you gave and is scaled to fit the window. With
@@ -1053,11 +1142,35 @@ Present the canvas. With `VSYNC_FIFO` (the default) it waits for the display's r
 
 ### Window.events()
 
-A list of the pending input events, like `event.get()`.
+A list of this window's pending input events, like `event.get()` (each with `window` set to its `id`).
 
 ### Window.has_focus()
 
 True while the window has the keyboard focus, as of the last event you were given.
+
+### Window.id
+
+The window's id: the `window` attribute of its events (see `display.id`).
+
+### Window.is_key_down(code)
+
+True while the key is held in this window (see `display.is_key_down`).
+
+### Window.get_pressed_keys()
+
+A frozenset of the codes of the keys held in this window.
+
+### Window.get_mouse_pos()
+
+The pointer's `(x, y)` in this window's canvas coordinates, as of its last event.
+
+### Window.get_mouse_buttons(num_buttons=3)
+
+A tuple of booleans, one per mouse button from the left: True while held in this window.
+
+### Window.mouse_in_window()
+
+True while the pointer is over this window.
 
 ### Window.set_caption(title)
 

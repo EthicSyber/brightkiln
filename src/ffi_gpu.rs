@@ -478,10 +478,39 @@ mod window {
     /// window's size, and `opts->vsync` picks how frames are presented), titled with `title_len` bytes of UTF-8 at
     /// `title` (null with 0 for no title). Main thread only. Null on failure, with the reason in `bk_last_error`.
     #[no_mangle]
+    ///
+    /// A window opened while other GPU windows are open shares the GPU context of the first of them that can
+    /// present to it (images and canvases made for one then work in all); if none can, it gets its own.
     pub unsafe extern "C" fn bk_gpu_window_open_ex(
         opts: *const WindowOptions,
         title: *const c_char,
         title_len: usize,
+    ) -> *mut GpuDisplay {
+        gpu_window_open(opts, title, title_len, None)
+    }
+
+    /// Like `bk_gpu_window_open_ex`, on the GPU context `ctx` (from `bk_gpu_context_new` or
+    /// `bk_gpu_window_context`; the window keeps what it needs, so `ctx` may be freed afterwards): images and
+    /// canvases made on it work in this window. Null if `ctx` is null or its adapter cannot present to the window.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_open_shared(
+        opts: *const WindowOptions,
+        title: *const c_char,
+        title_len: usize,
+        ctx: *const GpuContextHandle,
+    ) -> *mut GpuDisplay {
+        let Some(c) = ctx.as_ref() else {
+            set_last_error("GPU window open failed: the context is null");
+            return std::ptr::null_mut();
+        };
+        gpu_window_open(opts, title, title_len, Some(&c.0))
+    }
+
+    unsafe fn gpu_window_open(
+        opts: *const WindowOptions,
+        title: *const c_char,
+        title_len: usize,
+        ctx: Option<&Arc<GpuContext>>,
     ) -> *mut GpuDisplay {
         let fail = |e: String| {
             set_last_error(format!("GPU window open failed: {e}"));
@@ -500,7 +529,11 @@ mod window {
             std::slice::from_raw_parts(title as *const u8, title_len)
         };
         let title = String::from_utf8_lossy(t).into_owned();
-        match catch_unwind(AssertUnwindSafe(|| GpuDisplay::open_with(o, &title))) {
+        let open = || match ctx {
+            Some(c) => GpuDisplay::open_on(o, &title, c),
+            None => GpuDisplay::open_with(o, &title),
+        };
+        match catch_unwind(AssertUnwindSafe(open)) {
             Ok(Ok(d)) => Box::into_raw(Box::new(d)),
             Ok(Err(e)) => fail(e.to_string()),
             Err(_) => fail("internal panic".to_string()),
@@ -511,6 +544,13 @@ mod window {
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_surface_mode(d: *const GpuDisplay) -> i32 {
         d.as_ref().map_or(BK_ERR_NULL, |d| d.surface_mode() as i32)
+    }
+
+    /// The window's id: the `window` field of its events (from 1, never reused; software and GPU windows share
+    /// the numbering). 0 if `d` is null.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_id(d: *const GpuDisplay) -> u32 {
+        d.as_ref().map_or(0, |d| d.id())
     }
 
     /// 1 if a following canvas has one pixel per screen pixel, 0 if one per logical pixel.

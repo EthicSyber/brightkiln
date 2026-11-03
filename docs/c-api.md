@@ -107,8 +107,9 @@ is one of the `BK_EV_*` values and says which of the fields mean something: key 
 `BK_K_*` value), `b` (the platform scancode, -1 if there is none; 0 is a real code), `c` (1 for an auto-repeat) and `text`; mouse events carry positions and
 buttons; wheel events carry `fx` and `fy` in lines; `text` holds typed characters (`BK_EV_TEXTINPUT`) or a dropped
 file's path (`BK_EV_DROPFILE`), as zero-terminated UTF-8 of at most `BK_TEXT_CAP - 1` bytes. `mods` is a mask of
-`BK_MOD_SHIFT`, `BK_MOD_CTRL`, `BK_MOD_ALT` and `BK_MOD_SUPER`. The comment on `BkInputEvent` in the header lists
-every field for every kind.
+`BK_MOD_SHIFT`, `BK_MOD_CTRL`, `BK_MOD_ALT` and `BK_MOD_SUPER`. `window` is the id of the window the event belongs to
+(see [More than one window](#more-than-one-window)). The comment on `BkInputEvent` in the header lists every field for
+every kind.
 
 You can also ask for the current state instead of watching events:
 
@@ -265,6 +266,37 @@ from `bk_display_video_modes` (`BK_ERR_INVALID` otherwise); the other modes igno
 `BkVideoMode` is `width`, `height` (screen pixels), `bit_depth` and `refresh_millihertz` (59940 is 59.94 Hz); a
 `BkMonitorInfo` is the monitor's `x`, `y`, `width`, `height` on the desktop, its `refresh_millihertz` (0 if unknown)
 and its `scale`. The window answers a change of mode with a `BK_EV_RESIZED` event.
+
+## More than one window
+
+Any number of windows can be open at once, software (`BkDisplay`) and GPU (`BkGpuWindow`) alike: tool windows, a
+second view of a scene. Open them on the main thread. Each has an id from 1 (`bk_display_window_id`,
+`bk_gpu_window_id`; 0 for null), never reused while the program runs and shared between the two kinds, and every
+`BkInputEvent` carries it in `window`.
+
+Each window has its own event queue and its own key and pointer state. `bk_display_poll` and `bk_gpu_window_poll`
+return only that window's events; when its queue is empty, the call checks the window system once for every window
+and puts each event in the queue of the window it belongs to, so a window polled less often loses nothing. A window
+nobody polls keeps a bounded backlog: from 1024 waiting events on, mouse motion and size changes in a row merge into
+one; beyond 4096 the oldest event is dropped, after its effect on the key and pointer state has been recorded
+(`BK_EV_QUIT` and `BK_EV_RESIZED` are never dropped). A window's close button gives a `BK_EV_QUIT` for that window
+only; nothing closes until you call `bk_display_close` / `bk_gpu_window_close`.
+
+GPU windows share one GPU context (device) where they can: `bk_gpu_window_open_ex` uses the context of the first open
+GPU window that can present to the new one, so a `BkGpuImage` or canvas made for one window draws in the others (if
+none can, the window gets a context of its own; `bk_gpu_window_context` tells you which). `bk_gpu_window_open_shared`
+names the context instead (one from `bk_gpu_context_new` gives the window a device of its own) and fails if that
+context cannot present to the window.
+
+`bk_display_run` and `bk_gpu_window_run` drive only the window they are given; other windows' events wait in their
+queues meanwhile, and a window cannot be opened while a run loop is running.
+
+```
+uint32_t bk_display_window_id(const BkDisplay *d);
+uint32_t bk_gpu_window_id(const BkGpuWindow *d);
+BkGpuWindow *bk_gpu_window_open_shared(const BkWindowOptions *opts, const char *title, size_t title_len,
+                                       const BkGpuContext *ctx);
+```
 
 ## Audio
 

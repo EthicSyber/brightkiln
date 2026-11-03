@@ -224,6 +224,38 @@ default) waits for the display's refresh, `VSYNC_MAILBOX` waits too but always s
 `VSYNC_IMMEDIATE` shows frames at once (the least delay, but it can tear). `window.set_vsync(mode)` switches at any
 time and returns the mode it got: a system without the one you asked for gives `VSYNC_FIFO`.
 
+### More than one window
+
+A tool window or a second view is a `bk.Window` (or another `gpu.Window`). Each window has its own events, so poll
+each one; the `window` attribute of an event says which window it came from, and polling any window fetches
+everything that is waiting, so nothing is lost while you handle the others:
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((320, 180), "game")
+palette = bk.Window((160, 120), "palette")
+picked = (200, 80, 40)
+for frame in range(3):
+    for e in bk.event.get():
+        if e.type == bk.QUIT:
+            pass  # the game window's close button
+    for e in palette.events():
+        if e.type == bk.MOUSEBUTTONDOWN:
+            picked = palette.surface.get_at(e.pos)[:3]
+        if e.type == bk.QUIT:
+            palette.close()  # closes the palette only
+    screen.fill(picked)
+    bk.display.flip()
+    if palette.get_surface() is not None:
+        palette.surface.fill((90, 90, 110))
+        palette.flip()
+palette.close()
+bk.display.quit()
+```
+
+Two GPU windows share one GPU device, so an image uploaded for one draws in the other.
+
 ## 6. Keyboard, mouse and focus
 
 There are two ways to learn what the player is doing, and they answer different questions:

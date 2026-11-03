@@ -11,18 +11,19 @@
 
 use super::{Canvas, GpuContext, GpuError};
 use crate::display::{
-    create_window, current_monitor, monitor_count, monitor_info, monitor_name, park_event_loop, run_loop, set_grab,
-    set_window_mode, take_event_loop, video_modes, window_mode, Input, InputEvent, PointerState, RunEvent, Shown,
-    BK_EV_RESIZED,
+    create_window, current_monitor, monitor_count, monitor_info, monitor_name, next_window_id, poll_input,
+    register_window, return_event_loop, run_loop, set_grab, set_window_mode, take_event_loop, unregister_window,
+    video_modes, window_mode, with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
 };
 use crate::window_size::{
     check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
     BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX, SURFACE_MODE_ERROR,
 };
+use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
 use winit::event::WindowEvent;
-use winit::event_loop::EventLoop;
 use winit::window::{Window, WindowId};
 
 /// Full-screen triangle that copies the canvas onto the window. Texels are fetched with integer
@@ -62,7 +63,7 @@ pub struct GpuDisplay {
     blit_layout: wgpu::BindGroupLayout,
     sizes: wgpu::Buffer,
     ctx: Arc<GpuContext>,
-    input: Input,
+    input: Rc<RefCell<Input>>,
     // BK_SURFACE_FIXED or BK_SURFACE_FOLLOW, high-DPI, size limits, and the vsync modes the system offers.
     mode: u32,
     high_dpi: bool,
@@ -71,15 +72,31 @@ pub struct GpuDisplay {
     vsync_offered: Vec<u32>,
     vsync: u32,
     window: Arc<Window>,
-    event_loop: Option<EventLoop<()>>,
+}
+
+/// Why a window cannot use the context it was given.
+pub(crate) const SHARED_CONTEXT_ERROR: &str = "that GPU context cannot present to this window";
+
+thread_local! {
+    // The contexts of the open GPU windows (by window id), oldest first: a new window shares the first that can
+    // present to it, so images and canvases work in every window.
+    static OPEN_CONTEXTS: RefCell<Vec<(u32, Weak<GpuContext>)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn open_contexts() -> Vec<Arc<GpuContext>> {
+    OPEN_CONTEXTS.with(|c| c.borrow().iter().filter_map(|(_, w)| w.upgrade()).collect())
 }
 
 impl Drop for GpuDisplay {
     fn drop(&mut self) {
         self.window.set_visible(false); // vanish at once, even if releasing the GPU objects takes a moment
-        if let Some(el) = self.event_loop.take() {
-            park_event_loop(el);
-        }
+        unregister_window(self.window.id());
+        let id = self.id();
+        let _ = OPEN_CONTEXTS.try_with(|c| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.retain(|(i, w)| *i != id && w.strong_count() > 0);
+            }
+        });
     }
 }
 
@@ -101,40 +118,64 @@ impl GpuDisplay {
     /// let mut d = GpuDisplay::open_with(&opts, "follows its size").unwrap();
     /// println!("scale {}, canvas {} wide, vsync {}", d.scale_factor(), d.canvas().width(), d.vsync());
     /// ```
+    ///
+    /// A window opened while other GPU windows are open shares the context (the device) of the first of them
+    /// that can present to it, so images and canvases made for one work in all; if none can, it makes its own.
+    /// [`open_on`](Self::open_on) picks the context instead.
     pub fn open_with(opts: &WindowOptions, title: &str) -> Result<Self, GpuError> {
+        Self::open_impl(opts, title, None)
+    }
+
+    /// Like [`open_with`](Self::open_with), on the context `ctx` (from another window or
+    /// [`GpuContext::new_headless`]): images and canvases made on it work in this window. Fails if that context's
+    /// adapter cannot present to the window.
+    pub fn open_on(opts: &WindowOptions, title: &str, ctx: &Arc<GpuContext>) -> Result<Self, GpuError> {
+        Self::open_impl(opts, title, Some(ctx))
+    }
+
+    fn open_impl(opts: &WindowOptions, title: &str, ctx: Option<&Arc<GpuContext>>) -> Result<Self, GpuError> {
         opts.validate().map_err(GpuError::Device)?;
-        let event_loop = take_event_loop().map_err(GpuError::Device)?;
-        match Self::build(&event_loop, opts, title) {
-            Ok(mut d) => {
-                d.event_loop = Some(event_loop);
-                Ok(d)
-            }
-            Err(e) => {
-                park_event_loop(event_loop); // keep the loop so a later attempt can reuse it
-                Err(e)
-            }
-        }
-    }
-
-    fn build(el: &EventLoop<()>, opts: &WindowOptions, title: &str) -> Result<Self, GpuError> {
-        let window = create_window(el, opts, title).map_err(GpuError::Device)?;
+        let window = with_event_loop(|el| create_window(el, opts, title).map_err(GpuError::Device))?;
         // If anything below fails, the window must not linger on screen.
-        let hide = |e: GpuError, w: &Window| {
-            w.set_visible(false);
-            e
-        };
-        Self::build_on(window.clone(), opts).map_err(|e| hide(e, &window))
+        let d = Self::build_on(window.clone(), opts, ctx).inspect_err(|_| window.set_visible(false))?;
+        register_window(&d.window, &d.input);
+        let id = d.id();
+        OPEN_CONTEXTS.with(|c| {
+            let mut c = c.borrow_mut();
+            c.retain(|(_, w)| w.strong_count() > 0);
+            c.push((id, Arc::downgrade(&d.ctx)));
+        });
+        Ok(d)
     }
 
-    fn build_on(window: Arc<Window>, opts: &WindowOptions) -> Result<Self, GpuError> {
-        let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(window.clone()).map_err(|e| GpuError::Device(e.to_string()))?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .map_err(|_| GpuError::NoAdapter)?;
-        let ctx = GpuContext::from_adapter(instance, adapter.clone())?;
+    /// A surface for `window` that `ctx` can present to.
+    fn surface_on(ctx: &GpuContext, window: &Arc<Window>) -> Option<wgpu::Surface<'static>> {
+        let s = ctx.instance().create_surface(window.clone()).ok()?;
+        ctx.adapter().is_surface_supported(&s).then_some(s)
+    }
+
+    fn build_on(window: Arc<Window>, opts: &WindowOptions, want: Option<&Arc<GpuContext>>) -> Result<Self, GpuError> {
+        let shared = match want {
+            Some(c) => {
+                let s = Self::surface_on(c, &window).ok_or_else(|| GpuError::Device(SHARED_CONTEXT_ERROR.into()))?;
+                Some((c.clone(), s))
+            }
+            None => open_contexts().into_iter().find_map(|c| Self::surface_on(&c, &window).map(|s| (c, s))),
+        };
+        let (ctx, surface) = match shared {
+            Some(cs) => cs,
+            None => {
+                let instance = wgpu::Instance::default();
+                let surface = instance.create_surface(window.clone()).map_err(|e| GpuError::Device(e.to_string()))?;
+                let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    compatible_surface: Some(&surface),
+                    ..Default::default()
+                }))
+                .map_err(|_| GpuError::NoAdapter)?;
+                (GpuContext::from_adapter(instance, adapter)?, surface)
+            }
+        };
+        let adapter = ctx.adapter().clone();
 
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
@@ -229,6 +270,9 @@ impl GpuDisplay {
         input.set_max_side(ctx.max_dimension());
         let (w, h) = input.follow_of((size.width, size.height)).unwrap_or((opts.width, opts.height));
         let canvas = Canvas::new(&ctx, w, h)?;
+        input.set_id(next_window_id());
+        input.shown = (w, h);
+        let input = Rc::new(RefCell::new(input));
         Ok(Self {
             canvas,
             surface,
@@ -245,7 +289,6 @@ impl GpuDisplay {
             vsync_offered,
             vsync,
             window,
-            event_loop: None,
         })
     }
 
@@ -274,13 +317,17 @@ impl GpuDisplay {
         }
         (self.mode, self.high_dpi) = (mode, high_dpi);
         let follow = (mode == BK_SURFACE_FOLLOW).then_some(high_dpi);
-        self.input.set_follow(follow);
+        self.input.borrow_mut().set_follow(follow);
         if follow.is_some() {
             let size = self.window.inner_size();
-            self.input.set_scale(self.window.scale_factor());
-            if let Some(e) = self.input.resized((size.width, size.height)) {
+            let resized = {
+                let mut inp = self.input.borrow_mut();
+                inp.set_scale(self.window.scale_factor());
+                inp.resized((size.width, size.height))
+            };
+            if let Some(e) = resized {
                 self.resize_canvas(e.a as u32, e.b as u32)?;
-                self.input.push(e);
+                self.input.borrow_mut().push(e);
             }
         }
         Ok(())
@@ -400,7 +447,15 @@ impl GpuDisplay {
         if (self.canvas.w, self.canvas.h) == (w, h) {
             return Ok(());
         }
-        self.canvas.resize(w, h)
+        let r = self.canvas.resize(w, h);
+        self.input.borrow_mut().shown = (self.canvas.w, self.canvas.h);
+        r
+    }
+
+    /// This window's id: the `window` field of its events (from 1, never reused while the program runs; software
+    /// and GPU windows share the numbering).
+    pub fn id(&self) -> u32 {
+        self.input.borrow().id()
     }
 
     pub fn context(&self) -> &Arc<GpuContext> {
@@ -410,22 +465,22 @@ impl GpuDisplay {
     /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (off by default). Text input
     /// events always repeat.
     pub fn set_key_repeat(&mut self, on: bool) {
-        self.input.set_repeat(on);
+        self.input.borrow_mut().set_repeat(on);
     }
 
     /// Is this key held? Answers as of the last event you were given.
     pub fn key_down(&self, key: i32) -> bool {
-        self.input.key_down(key)
+        self.input.borrow().key_down(key)
     }
 
     /// The keys currently held, in code order.
     pub fn pressed_keys(&self) -> Vec<i32> {
-        self.input.pressed_keys()
+        self.input.borrow().pressed_keys()
     }
 
     /// Where the pointer is, which buttons are held, which modifiers, and whether the window has focus.
     pub fn pointer_state(&self) -> PointerState {
-        self.input.pointer()
+        self.input.borrow().pointer()
     }
 
     pub fn set_cursor_visible(&self, visible: bool) {
@@ -447,10 +502,9 @@ impl GpuDisplay {
     /// is due (draw on `display.canvas()`; the loop presents it). Return `false` to stop. `fps` 0 means as
     /// fast as vsync allows. Do not call `flip` from the handler.
     pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut GpuDisplay, RunEvent) -> bool) -> Result<(), GpuError> {
-        let mut el =
-            self.event_loop.take().ok_or_else(|| GpuError::Device("the event loop is already running".into()))?;
+        let mut el = take_event_loop().map_err(GpuError::Device)?;
         let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
-        self.event_loop = Some(el);
+        return_event_loop(el);
         match res {
             Ok(r) => r,
             Err(p) => std::panic::resume_unwind(p),
@@ -465,11 +519,11 @@ impl GpuDisplay {
         self.window.set_title(title);
     }
 
-    /// Pump OS events without blocking, then return the next queued event if any.
+    /// Return this window's next event if any. When its queue is empty, the window system is pumped once
+    /// without blocking, which also fills the queues of every other open window.
     pub fn poll(&mut self) -> Option<InputEvent> {
         let logical = (self.canvas.w, self.canvas.h);
-        let el = self.event_loop.as_mut()?;
-        let e = self.input.poll(el, &self.window, logical)?;
+        let e = poll_input(&self.input, logical)?;
         self.after_delivery(&e);
         Some(e)
     }
@@ -560,11 +614,12 @@ impl Shown for GpuDisplay {
     fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent> {
         let logical = (self.canvas.w, self.canvas.h);
         let size = self.window.inner_size();
-        self.input.set_scale(self.window.scale_factor());
-        self.input.translate(ev, (size.width, size.height), logical)
+        let mut inp = self.input.borrow_mut();
+        inp.set_scale(self.window.scale_factor());
+        inp.translate(ev, (size.width, size.height), logical)
     }
     fn deliver(&mut self, e: &InputEvent) {
-        self.input.deliver(e);
+        self.input.borrow_mut().deliver(e);
         self.after_delivery(e);
     }
     fn present(&mut self) -> Result<(), GpuError> {

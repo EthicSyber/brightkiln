@@ -1,4 +1,5 @@
-/* The software window's size options from C: a surface that follows the window's size, switching modes, size limits.
+/* The software window's size options from C: a surface that follows the window's size, switching modes, size limits,
+ * and more than one window at once (ids, events routed to the window they belong to).
  * Needs a display (run under xvfb-run, where the scale factor is 1).
  * Build: cc -Wall -Wextra -Werror -DBK_WINDOW -Iinclude tests/c/display_smoke.c -Ltarget/release -lbrightkiln */
 #include <stdio.h>
@@ -104,6 +105,47 @@ int main(void) {
     CHECK(bk_display_set_window_mode(d, BK_WINDOW_MAXIMIZED, -1, NULL) == BK_OK, 47);
     CHECK(bk_display_set_window_mode(d, BK_WINDOW_WINDOWED, -1, NULL) == BK_OK, 48);
   }
+
+  /* A second window: its own id, its own events. Polling the first pumps the window system for both, and the
+   * second's events wait in its own queue. */
+  uint32_t id1 = bk_display_window_id(d);
+  BkWindowOptions o2 = bk_window_options(120, 80);
+  o2.surface = BK_SURFACE_FOLLOW;
+  const char *title2 = "display smoke two";
+  BkDisplay *d2 = bk_display_open_ex(&o2, title2, strlen(title2));
+  if (!d2) { printf("no second window: %s\n", last_error()); return 60; }
+  uint32_t id2 = bk_display_window_id(d2);
+  CHECK(id1 >= 1 && id2 > id1 && bk_display_window_id(NULL) == 0, 61);
+  CHECK(bk_display_set_surface_mode(d2, BK_SURFACE_FIXED, 1) == BK_OK, 62);
+  CHECK(bk_display_set_surface_mode(d2, BK_SURFACE_FOLLOW, 1) == BK_OK, 63);  /* queues a RESIZED for d2 */
+  CHECK(bk_display_set_size(d2, 150, 90) == BK_OK, 64);
+  for (int i = 0; i < 100; i++) {                                     /* poll only the first window */
+    BkInputEvent x;
+    while (bk_display_poll(d, &x) == 1) CHECK(x.window == id1, 65);
+    bk_display_flip(d);
+    bk_display_flip(d2);
+    for (volatile int spin = 0; spin < 1000000; spin++) {}
+  }
+  int seen = 0, sized = 0;
+  BkInputEvent x2;
+  while (bk_display_poll(d2, &x2) == 1) {
+    CHECK(x2.window == id2, 66);
+    if (x2.kind == BK_EV_RESIZED) {
+      seen++;
+      if (x2.a == 150 && x2.b == 90) sized = 1;                       /* routed while the first was polled */
+    }
+  }
+  CHECK(seen >= 1, 67);
+  if (!sized) printf("note: the window system kept the second window's size\n");
+  BkSurface *s2 = bk_display_surface(d2);
+  CHECK(s2 != s && bk_surface_width(s2) >= 1, 68);
+  bk_display_close(d2);
+  BkInputEvent x3;
+  for (int i = 0; i < 5; i++) while (bk_display_poll(d, &x3) == 1) CHECK(x3.window == id1, 69);
+  BkDisplay *d3 = bk_display_open(40, 30, "display smoke three");
+  CHECK(d3 != NULL && bk_display_window_id(d3) > id2, 70);            /* ids are never reused */
+  bk_display_close(d3);
+
   bk_display_close(d);
   CHECK(bk_display_window_mode(NULL) == BK_ERR_NULL && bk_display_monitor_count(NULL) == BK_ERR_NULL, 49);
   CHECK(bk_display_video_modes(NULL, 0, NULL, 0) == 0 && bk_display_monitor_name(NULL, 0, NULL, 0) == 0, 50);

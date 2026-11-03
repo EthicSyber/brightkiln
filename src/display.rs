@@ -5,9 +5,12 @@
 
 use crate::keys;
 use crate::surface::Surface;
+use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::error::EventLoopError;
@@ -71,7 +74,8 @@ pub const BK_WHEEL_PIXELS_PER_LINE: f32 = 20.0;
 /// - `BK_EV_DROPFILE`: `text` = the dropped file's path.
 /// - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
 ///
-/// `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened.
+/// `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened. `window` is the id of the window the
+/// event belongs to (from 1, never reused while the program runs; 0 only for events made outside a window).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct InputEvent {
@@ -84,11 +88,12 @@ pub struct InputEvent {
     pub fx: f32,
     pub fy: f32,
     pub text: [u8; BK_TEXT_CAP],
+    pub window: u32,
 }
 
 impl Default for InputEvent {
     fn default() -> Self {
-        Self { kind: 0, a: 0, b: 0, c: 0, d: 0, mods: 0, fx: 0.0, fy: 0.0, text: [0; BK_TEXT_CAP] }
+        Self { kind: 0, a: 0, b: 0, c: 0, d: 0, mods: 0, fx: 0.0, fy: 0.0, text: [0; BK_TEXT_CAP], window: 0 }
     }
 }
 
@@ -114,27 +119,155 @@ impl InputEvent {
     }
 }
 
-thread_local! {
-    static PARKED_LOOP: std::cell::RefCell<Option<EventLoop<()>>> = const { std::cell::RefCell::new(None) };
+// ------------------------------------------------------------ the shared event-loop session
+//
+// winit allows one EventLoop per process, and every window belongs to it. The session keeps it (from the first
+// window on, for the life of the thread) together with the list of open windows, so that whichever window is
+// polled pumps the loop once and every event lands in the queue of the window it belongs to.
+
+/// One open window: where its events go.
+struct Entry {
+    id: WindowId,
+    window: Arc<Window>,
+    input: Weak<RefCell<Input>>,
 }
 
-/// winit allows one EventLoop per process, so it is parked in a thread-local between windows.
-pub(crate) fn take_event_loop() -> Result<EventLoop<()>, String> {
-    match PARKED_LOOP.with(|p| p.borrow_mut().take()) {
-        Some(el) => Ok(el),
-        None => EventLoopBuilder::new().build().map_err(|e| match e {
-            winit::error::EventLoopError::NotSupported(_) => {
-                "could not connect to the display server (is a display available, and is DISPLAY or WAYLAND_DISPLAY set?)"
-                    .to_string()
+#[derive(Default)]
+struct Session {
+    // None before the first window opens, and while a `run()` loop holds it (`made` tells the two apart).
+    event_loop: Option<EventLoop<()>>,
+    made: bool,
+    windows: Vec<Entry>,
+}
+
+thread_local! {
+    static SESSION: RefCell<Session> = RefCell::new(Session::default());
+}
+
+static NEXT_WINDOW_ID: AtomicU32 = AtomicU32::new(1);
+
+/// A new window id: from 1, never reused while the program runs.
+pub(crate) fn next_window_id() -> u32 {
+    NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Why a window cannot open right now: a `run()` loop holds the event loop.
+pub(crate) const OPEN_WHILE_RUNNING_ERROR: &str = "a window cannot be opened while a run() loop is running";
+
+fn build_event_loop() -> Result<EventLoop<()>, String> {
+    EventLoopBuilder::new().build().map_err(|e| match e {
+        winit::error::EventLoopError::NotSupported(_) => {
+            "could not connect to the display server (is a display available, and is DISPLAY or WAYLAND_DISPLAY set?)"
+                .to_string()
+        }
+        other => other.to_string(),
+    })
+}
+
+/// Call `f` with the session's event loop (made on first use), to create a window on it.
+pub(crate) fn with_event_loop<R, E: From<String>>(f: impl FnOnce(&EventLoop<()>) -> Result<R, E>) -> Result<R, E> {
+    SESSION.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.event_loop.is_none() {
+            if s.made {
+                return Err(E::from(OPEN_WHILE_RUNNING_ERROR.to_string()));
             }
-            other => other.to_string(),
-        }),
+            s.event_loop = Some(build_event_loop()?);
+            s.made = true;
+        }
+        match s.event_loop.as_ref() {
+            Some(el) => f(el),
+            None => Err(E::from(OPEN_WHILE_RUNNING_ERROR.to_string())),
+        }
+    })
+}
+
+/// Add an open window to the session, so its events reach its queue.
+pub(crate) fn register_window(window: &Arc<Window>, input: &Rc<RefCell<Input>>) {
+    SESSION.with(|s| {
+        let mut s = s.borrow_mut();
+        s.windows.retain(|e| e.input.strong_count() > 0);
+        s.windows.push(Entry { id: window.id(), window: window.clone(), input: Rc::downgrade(input) });
+    });
+}
+
+/// Remove a closing window from the session (its queued events go with it).
+pub(crate) fn unregister_window(id: WindowId) {
+    // `try_with`: a window dropped while the thread ends may outlive the thread-local.
+    let _ = SESSION.try_with(|s| {
+        if let Ok(mut s) = s.try_borrow_mut() {
+            s.windows.retain(|e| e.id != id && e.input.strong_count() > 0);
+        }
+    });
+}
+
+/// Take the event loop for a `run()` loop (give it back with [`return_event_loop`]).
+pub(crate) fn take_event_loop() -> Result<EventLoop<()>, String> {
+    SESSION.with(|s| s.borrow_mut().event_loop.take()).ok_or_else(|| "the event loop is already running".to_string())
+}
+
+pub(crate) fn return_event_loop(el: EventLoop<()>) {
+    SESSION.with(|s| s.borrow_mut().event_loop = Some(el));
+}
+
+/// Pump the window system once without blocking, routing every event to its window's queue. Does nothing while a
+/// `run()` loop holds the event loop (that loop routes the events itself).
+pub(crate) fn pump_events() {
+    SESSION.with(|s| {
+        let mut s = s.borrow_mut();
+        let Session { event_loop, windows, .. } = &mut *s;
+        if let Some(el) = event_loop.as_mut() {
+            let _ = el.pump_events(Some(Duration::ZERO), |ev, _| {
+                if let Event::WindowEvent { window_id, event } = ev {
+                    route(windows, window_id, &event);
+                }
+            });
+        }
+    });
+}
+
+/// Route an event for a window that a `run()` loop is not drawing to that window's queue.
+pub(crate) fn route_event(id: WindowId, ev: &WindowEvent) {
+    SESSION.with(|s| {
+        if let Ok(s) = s.try_borrow() {
+            route(&s.windows, id, ev);
+        }
+    });
+}
+
+fn route(windows: &[Entry], id: WindowId, ev: &WindowEvent) {
+    let Some(entry) = windows.iter().find(|e| e.id == id) else { return }; // a window that has just closed
+    let Some(input) = entry.input.upgrade() else { return };
+    let Ok(mut inp) = input.try_borrow_mut() else { return };
+    inp.set_scale(entry.window.scale_factor());
+    let size = entry.window.inner_size();
+    let shown = inp.shown;
+    for e in inp.translate(ev, (size.width, size.height), shown) {
+        inp.enqueue(e);
     }
 }
 
-pub(crate) fn park_event_loop(el: EventLoop<()>) {
-    PARKED_LOOP.with(|p| *p.borrow_mut() = Some(el));
+/// A window's next event: its queue first, else pump the window system once (filling every window's queue).
+/// `shown` is the size of what the window shows (mouse positions are reported in its coordinates).
+pub(crate) fn poll_input(input: &Rc<RefCell<Input>>, shown: (u32, u32)) -> Option<InputEvent> {
+    let empty = {
+        let mut inp = input.borrow_mut();
+        inp.shown = shown;
+        inp.queue.is_empty()
+    };
+    if empty {
+        pump_events();
+    }
+    let mut inp = input.borrow_mut();
+    let e = inp.queue.pop_front()?;
+    inp.deliver(&e);
+    Some(e)
 }
+
+/// How many events a window's queue holds before the oldest are dropped (a window nobody polls).
+pub(crate) const QUEUE_CAP: usize = 4096;
+/// From this many queued events on, mouse motion and size changes in a row are merged into one.
+pub(crate) const QUEUE_MERGE_FROM: usize = 1024;
 
 /// A window's largest size on a side that has no maximum (logical pixels).
 const NO_MAX: u32 = 1 << 16;
@@ -348,6 +481,9 @@ pub(crate) struct Input {
     max_side: u32,
     // What the program has been shown (the answers to state queries).
     state: InputState,
+    // The window's id (stamped on every event) and the size of what it shows (surface or canvas).
+    id: u32,
+    pub(crate) shown: (u32, u32),
 }
 
 impl Input {
@@ -363,7 +499,64 @@ impl Input {
             scale: 1.0,
             max_side: u32::MAX,
             state: InputState::default(),
+            id: 0,
+            shown: (1, 1),
         }
+    }
+
+    /// The window's id, stamped on every event it gives.
+    pub(crate) fn set_id(&mut self, id: u32) {
+        self.id = id;
+    }
+
+    pub(crate) fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// Queue an event for the program. A backlog (a window nobody polls) is kept in bounds: from
+    /// `QUEUE_MERGE_FROM` events on, motion and size changes in a row merge into one; beyond `QUEUE_CAP` the oldest
+    /// event is dropped, but first applied to the input state, so held keys and buttons, the pointer and the focus
+    /// stay right. `BK_EV_QUIT` and `BK_EV_RESIZED` are never dropped (a following surface takes its size from it).
+    pub(crate) fn enqueue(&mut self, e: InputEvent) {
+        if self.queue.len() >= QUEUE_MERGE_FROM {
+            if let Some(last) = self.queue.back_mut() {
+                if last.kind == e.kind && last.mods == e.mods && last.window == e.window {
+                    if e.kind == BK_EV_MOUSEMOTION {
+                        (last.a, last.b) = (e.a, e.b);
+                        last.c = last.c.saturating_add(e.c);
+                        last.d = last.d.saturating_add(e.d);
+                        return;
+                    }
+                    if e.kind == BK_EV_RESIZED {
+                        *last = e;
+                        return;
+                    }
+                }
+            }
+        }
+        self.queue.push_back(e);
+        while self.queue.len() > QUEUE_CAP {
+            let Some(i) = self.queue.iter().position(|q| q.kind != BK_EV_QUIT && q.kind != BK_EV_RESIZED) else {
+                break;
+            };
+            if let Some(old) = self.queue.remove(i) {
+                self.deliver(&old);
+            }
+        }
+    }
+
+    /// How many events are waiting.
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// Take the next waiting event, recording that the program has been given it.
+    #[cfg(test)]
+    pub(crate) fn next(&mut self) -> Option<InputEvent> {
+        let e = self.queue.pop_front()?;
+        self.deliver(&e);
+        Some(e)
     }
 
     /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (off by default).
@@ -394,8 +587,9 @@ impl Input {
     }
 
     /// Queue an event as if the window system had sent it.
-    pub(crate) fn push(&mut self, e: InputEvent) {
-        self.queue.push_back(e);
+    pub(crate) fn push(&mut self, mut e: InputEvent) {
+        e.window = self.id;
+        self.enqueue(e);
     }
 
     /// The size mouse positions are reported in: a following surface's size for a window `phys` pixels large, else
@@ -414,6 +608,7 @@ impl Input {
         let (lw, lh) = logical_size(phys, self.scale);
         let mut e = InputEvent::new(BK_EV_RESIZED, a as i32, b as i32, lw as i32, lh as i32, self.mods);
         e.fx = self.scale as f32;
+        e.window = self.id;
         Some(e)
     }
 
@@ -472,30 +667,17 @@ impl Input {
         }
     }
 
-    /// Pump OS events without blocking, then return the next queued event if any.
-    /// `logical` is the size of the thing being shown (framebuffer or canvas): mouse positions
-    /// are reported in its coordinates, however the window is scaled.
-    pub(crate) fn poll(&mut self, el: &mut EventLoop<()>, window: &Window, logical: (u32, u32)) -> Option<InputEvent> {
-        if self.queue.is_empty() {
-            let _ = el.pump_events(Some(Duration::ZERO), |ev, _| self.handle(ev, window, logical));
-        }
-        let e = self.queue.pop_front()?;
-        self.deliver(&e);
-        Some(e)
-    }
-
-    fn handle(&mut self, ev: Event<()>, window: &Window, logical: (u32, u32)) {
-        if let Event::WindowEvent { event, .. } = ev {
-            self.scale = window.scale_factor();
-            let size = window.inner_size();
-            let events = self.translate(&event, (size.width, size.height), logical);
-            self.queue.extend(events);
-        }
-    }
-
     /// The `InputEvent`s for a window event (none if it is not one we report; a key press can give two:
     /// the key and the text it types). `phys` is the window's size in pixels.
     pub(crate) fn translate(&mut self, ev: &WindowEvent, phys: (u32, u32), logical: (u32, u32)) -> Vec<InputEvent> {
+        let mut v = self.translate_event(ev, phys, logical);
+        for e in &mut v {
+            e.window = self.id;
+        }
+        v
+    }
+
+    fn translate_event(&mut self, ev: &WindowEvent, phys: (u32, u32), logical: (u32, u32)) -> Vec<InputEvent> {
         let m = self.mods;
         let one = |kind: u32, a: i32, b: i32, c: i32, d: i32| vec![InputEvent::new(kind, a, b, c, d, m)];
         match ev {
@@ -728,6 +910,7 @@ pub(crate) fn run_loop<D: Shown>(
                     }
                 }
             },
+            Event::WindowEvent { window_id, event } => route_event(window_id, &event), // another window's
             Event::AboutToWait => {
                 // Always poll. On macOS the OS runs its own loop while a window edge or title bar is held;
                 // it keeps calling a polling handler, but timer-based waits (`WaitUntil`) may not fire.
@@ -771,24 +954,23 @@ struct State {
     _context: softbuffer::Context<Arc<Window>>,
     sb: softbuffer::Surface<Arc<Window>, Arc<Window>>,
     framebuffer: Box<Surface>,
-    input: Input,
+    input: Rc<RefCell<Input>>,
     mode: u32,
     high_dpi: bool,
     min: (u32, u32),
     max: (u32, u32),
 }
 
+/// A window showing a software [`Surface`]. Several can be open at once: each has its own events (polled with
+/// [`poll`](Self::poll), which pumps the window system for all of them) and its own key and pointer state.
 pub struct Display {
-    event_loop: Option<EventLoop<()>>,
     st: State,
 }
 
 impl Drop for Display {
     fn drop(&mut self) {
         self.st.window.set_visible(false); // vanish at once, even if releasing the rest takes a moment
-        if let Some(el) = self.event_loop.take() {
-            park_event_loop(el);
-        }
+        unregister_window(self.st.window.id());
     }
 }
 
@@ -803,11 +985,12 @@ impl Shown for Display {
     fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent> {
         let logical = (self.st.framebuffer.width(), self.st.framebuffer.height());
         let size = self.st.window.inner_size();
-        self.st.input.set_scale(self.st.window.scale_factor());
-        self.st.input.translate(ev, (size.width, size.height), logical)
+        let mut inp = self.st.input.borrow_mut();
+        inp.set_scale(self.st.window.scale_factor());
+        inp.translate(ev, (size.width, size.height), logical)
     }
     fn deliver(&mut self, e: &InputEvent) {
-        self.st.input.deliver(e);
+        self.st.input.borrow_mut().deliver(e);
         self.after_delivery(e);
     }
     fn present(&mut self) -> Result<(), String> {
@@ -823,7 +1006,8 @@ impl Display {
 
     /// Open a window as `opts` says. With `BK_SURFACE_FOLLOW` the surface starts at the window's size (in screen
     /// pixels with `high_dpi`, else logical pixels) and is resized whenever you are given a `BK_EV_RESIZED` event.
-    /// Must be called on the main thread.
+    /// Must be called on the main thread. More windows can be opened while this one is open (each a `Display`
+    /// with its own [`id`](Self::id)), but not while a [`run`](Self::run) loop is running.
     ///
     /// ```no_run
     /// use brightkiln::{Display, WindowOptions, BK_SURFACE_FOLLOW};
@@ -833,17 +1017,16 @@ impl Display {
     /// ```
     pub fn open_with(opts: &WindowOptions, title: &str) -> Result<Self, String> {
         opts.validate()?;
-        let event_loop = take_event_loop()?;
+        let window = with_event_loop(|el| create_window(el, opts, title))?;
         let made = (|| {
-            let window = create_window(&event_loop, opts, title)?;
             let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
             let sb = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
-            Ok::<_, String>((window, context, sb))
+            Ok::<_, String>((context, sb))
         })();
-        let (window, context, sb) = match made {
+        let (context, sb) = match made {
             Ok(m) => m,
             Err(e) => {
-                park_event_loop(event_loop); // keep it for the next window: winit makes only one
+                window.set_visible(false);
                 return Err(e);
             }
         };
@@ -855,14 +1038,16 @@ impl Display {
             .unwrap_or((opts.width, opts.height));
         let Some(framebuffer) = Surface::try_new(fw, fh) else {
             window.set_visible(false);
-            park_event_loop(event_loop);
             return Err("window size too large".to_string());
         };
         let mut input = Input::new();
         input.set_follow(follow);
         input.set_scale(scale);
+        input.set_id(next_window_id());
+        input.shown = (fw, fh);
+        let input = Rc::new(RefCell::new(input));
+        register_window(&window, &input);
         Ok(Self {
-            event_loop: Some(event_loop),
             st: State {
                 window,
                 _context: context,
@@ -896,13 +1081,17 @@ impl Display {
         }
         (self.st.mode, self.st.high_dpi) = (mode, high_dpi);
         let follow = (mode == BK_SURFACE_FOLLOW).then_some(high_dpi);
-        self.st.input.set_follow(follow);
+        self.st.input.borrow_mut().set_follow(follow);
         if follow.is_some() {
             let size = self.st.window.inner_size();
-            self.st.input.set_scale(self.st.window.scale_factor());
-            if let Some(e) = self.st.input.resized((size.width, size.height)) {
+            let resized = {
+                let mut inp = self.st.input.borrow_mut();
+                inp.set_scale(self.st.window.scale_factor());
+                inp.resized((size.width, size.height))
+            };
+            if let Some(e) = resized {
                 self.resize_framebuffer(e.a as u32, e.b as u32);
-                self.st.input.push(e);
+                self.st.input.borrow_mut().push(e);
             }
         }
         Ok(())
@@ -993,6 +1182,12 @@ impl Display {
         if (fb.width(), fb.height()) != (w, h) {
             fb.resize(w, h);
         }
+        self.st.input.borrow_mut().shown = (fb.width(), fb.height());
+    }
+
+    /// This window's id: the `window` field of its events (from 1, never reused while the program runs).
+    pub fn id(&self) -> u32 {
+        self.st.input.borrow().id()
     }
 
     /// The drawing surface (what `flip` presents).
@@ -1011,22 +1206,22 @@ impl Display {
     /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (off by default). Text input
     /// events always repeat.
     pub fn set_key_repeat(&mut self, on: bool) {
-        self.st.input.set_repeat(on);
+        self.st.input.borrow_mut().set_repeat(on);
     }
 
     /// Is this key held? Answers as of the last event you were given.
     pub fn key_down(&self, key: i32) -> bool {
-        self.st.input.key_down(key)
+        self.st.input.borrow().key_down(key)
     }
 
     /// The keys currently held, in code order.
     pub fn pressed_keys(&self) -> Vec<i32> {
-        self.st.input.pressed_keys()
+        self.st.input.borrow().pressed_keys()
     }
 
     /// Where the pointer is, which buttons are held, which modifiers, and whether the window has focus.
     pub fn pointer_state(&self) -> PointerState {
-        self.st.input.pointer()
+        self.st.input.borrow().pointer()
     }
 
     pub fn set_cursor_visible(&self, visible: bool) {
@@ -1045,22 +1240,23 @@ impl Display {
 
     /// Run the callback-driven main loop: `handler` gets input events and a `Frame` event each time a frame
     /// is due (draw on `display.surface()`; the loop presents it). Return `false` to stop. `fps` 0 means
-    /// as fast as possible. Do not call `flip` from the handler.
+    /// as fast as possible. Do not call `flip` from the handler. Events for other open windows wait in their
+    /// queues meanwhile (their `poll` returns them, from the handler or afterwards).
     pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut Display, RunEvent) -> bool) -> Result<(), String> {
-        let mut el = self.event_loop.take().ok_or("the event loop is already running")?;
+        let mut el = take_event_loop()?;
         let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
-        self.event_loop = Some(el);
+        return_event_loop(el);
         match res {
             Ok(r) => r,
             Err(p) => std::panic::resume_unwind(p),
         }
     }
 
-    /// Pump OS events without blocking, then return the next queued event if any.
+    /// Return this window's next event if any. When its queue is empty, the window system is pumped once
+    /// without blocking, which also fills the queues of every other open window.
     pub fn poll(&mut self) -> Option<InputEvent> {
         let logical = (self.st.framebuffer.width(), self.st.framebuffer.height());
-        let el = self.event_loop.as_mut()?;
-        let e = self.st.input.poll(el, &self.st.window, logical)?;
+        let e = poll_input(&self.st.input, logical)?;
         self.after_delivery(&e);
         Some(e)
     }
@@ -1338,5 +1534,83 @@ mod tests {
         let s = e.text_str();
         assert!(s.len() < BK_TEXT_CAP && s.len() >= BK_TEXT_CAP - 2, "kept as much as fits: {}", s.len());
         assert!(s.chars().all(|c| c == 'é'), "no broken character at the end");
+    }
+
+    #[test]
+    fn every_event_carries_its_window_id() {
+        let mut inp = Input::new();
+        inp.set_id(7);
+        let moved = moved(&mut inp, 10.0, 10.0);
+        assert_eq!(moved.window, 7);
+        let resized = resize_to(&mut inp, 300, 200);
+        assert!(resized.iter().all(|e| e.window == 7), "{resized:?}");
+        inp.push(InputEvent::new(BK_EV_QUIT, 0, 0, 0, 0, 0));
+        assert_eq!(inp.next().map(|e| (e.kind, e.window)), Some((BK_EV_QUIT, 7)));
+        assert_eq!(InputEvent::default().window, 0);
+    }
+
+    fn key(kind: u32, k: i32, mods: u32) -> InputEvent {
+        InputEvent::new(kind, k, 0, 0, 0, mods)
+    }
+
+    #[test]
+    fn a_short_queue_keeps_every_motion_event() {
+        let mut inp = Input::new();
+        for x in 0..10 {
+            inp.enqueue(InputEvent::new(BK_EV_MOUSEMOTION, x, 0, 1, 0, 0));
+        }
+        assert_eq!(inp.queued(), 10, "a program polling every frame sees every point (a paint stroke needs them)");
+    }
+
+    #[test]
+    fn a_backlog_merges_motion_and_size_changes_in_a_row() {
+        let mut inp = Input::new();
+        for _ in 0..QUEUE_MERGE_FROM {
+            inp.enqueue(key(BK_EV_TEXTINPUT, 0, 0));
+        }
+        for x in 1..=10 {
+            inp.enqueue(InputEvent::new(BK_EV_MOUSEMOTION, x, 2 * x, 1, 2, 0));
+        }
+        assert_eq!(inp.queued(), QUEUE_MERGE_FROM + 1);
+        inp.enqueue(InputEvent::new(BK_EV_MOUSEMOTION, 50, 50, 1, 1, BK_MOD_SHIFT)); // other mods: not merged
+        inp.enqueue(InputEvent::new(BK_EV_RESIZED, 300, 200, 300, 200, BK_MOD_SHIFT));
+        inp.enqueue(InputEvent::new(BK_EV_RESIZED, 320, 240, 320, 240, BK_MOD_SHIFT));
+        assert_eq!(inp.queued(), QUEUE_MERGE_FROM + 3);
+        let all: Vec<InputEvent> = std::iter::from_fn(|| inp.next()).collect();
+        let m = all[QUEUE_MERGE_FROM];
+        assert_eq!((m.kind, m.a, m.b, m.c, m.d), (BK_EV_MOUSEMOTION, 10, 20, 10, 20), "last position, summed movement");
+        let r = all[QUEUE_MERGE_FROM + 2];
+        assert_eq!((r.kind, r.a, r.b), (BK_EV_RESIZED, 320, 240), "the last size");
+        assert_eq!(inp.pointer().x, 50);
+    }
+
+    #[test]
+    fn a_full_queue_drops_the_oldest_but_keeps_the_state_right_and_never_drops_quit_or_resized() {
+        let mut inp = Input::new();
+        inp.enqueue(key(BK_EV_KEYDOWN, keys::BK_K_X, 0));
+        assert!(inp.next().is_some());
+        assert!(inp.key_down(keys::BK_K_X));
+        inp.enqueue(key(BK_EV_QUIT, 0, 0));
+        inp.enqueue(InputEvent::new(BK_EV_RESIZED, 64, 48, 64, 48, 0));
+        inp.enqueue(key(BK_EV_KEYUP, keys::BK_K_X, 0)); // will be dropped, but must still release X
+        inp.enqueue(key(BK_EV_KEYDOWN, keys::BK_K_Y, 0)); // dropped: Y counts as held
+        for i in 0..QUEUE_CAP as i32 {
+            // alternating mods, so nothing merges
+            inp.enqueue(InputEvent::new(BK_EV_MOUSEMOTION, i, i, 1, 1, (i as u32) & 1));
+        }
+        assert_eq!(inp.queued(), QUEUE_CAP);
+        assert!(!inp.key_down(keys::BK_K_X), "the dropped release still released the key");
+        assert!(inp.key_down(keys::BK_K_Y), "the dropped press still counts");
+        let all: Vec<InputEvent> = std::iter::from_fn(|| inp.next()).collect();
+        assert_eq!((all[0].kind, all[1].kind), (BK_EV_QUIT, BK_EV_RESIZED), "kept, in order");
+        assert_eq!(all.last().map(|e| e.a), Some(QUEUE_CAP as i32 - 1), "the newest events are kept");
+        assert!(all.iter().all(|e| e.kind != BK_EV_KEYUP && e.kind != BK_EV_KEYDOWN));
+    }
+
+    #[test]
+    fn window_ids_are_new_each_time() {
+        let a = next_window_id();
+        let b = next_window_id();
+        assert!(a >= 1 && b > a);
     }
 }

@@ -658,6 +658,13 @@ mod display_ffi {
         d.as_ref().map_or(BK_ERR_NULL, |d| d.surface_mode() as i32)
     }
 
+    /// The window's id: the `window` field of its events (from 1, never reused while the program runs; software
+    /// and GPU windows share the numbering). 0 if `d` is null.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_window_id(d: *const Display) -> u32 {
+        d.as_ref().map_or(0, |d| d.id())
+    }
+
     /// 1 if a following surface has one pixel per screen pixel, 0 if one per logical pixel.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_high_dpi(d: *const Display) -> i32 {

@@ -2078,6 +2078,10 @@ typedef struct BkGpuCanvas BkGpuCanvas;
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * A window showing a software [`Surface`]. Several can be open at once: each has its own events (polled with
+ * [`poll`](Self::poll), which pumps the window system for all of them) and its own key and pointer state.
+ */
 typedef struct BkDisplay BkDisplay;
 #endif
 
@@ -2426,7 +2430,8 @@ typedef struct {
  * - `BK_EV_DROPFILE`: `text` = the dropped file's path.
  * - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
  *
- * `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened.
+ * `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened. `window` is the id of the window the
+ * event belongs to (from 1, never reused while the program runs; 0 only for events made outside a window).
  */
 typedef struct {
   uint32_t kind;
@@ -2438,6 +2443,7 @@ typedef struct {
   float fx;
   float fy;
   uint8_t text[BK_TEXT_CAP];
+  uint32_t window;
 } BkInputEvent;
 #endif
 
@@ -10032,6 +10038,9 @@ int32_t bk_gpu_window_set_cursor_grab(const BkGpuWindow *d,
  * Open a GPU window as `opts` says (see `bk_window_options`; with `BK_SURFACE_FOLLOW` the canvas follows the
  * window's size, and `opts->vsync` picks how frames are presented), titled with `title_len` bytes of UTF-8 at
  * `title` (null with 0 for no title). Main thread only. Null on failure, with the reason in `bk_last_error`.
+ *
+ * A window opened while other GPU windows are open shares the GPU context of the first of them that can
+ * present to it (images and canvases made for one then work in all); if none can, it gets its own.
  */
 BkGpuWindow *bk_gpu_window_open_ex(const BkWindowOptions *opts,
                                    const char *title,
@@ -10040,9 +10049,29 @@ BkGpuWindow *bk_gpu_window_open_ex(const BkWindowOptions *opts,
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
+ * Like `bk_gpu_window_open_ex`, on the GPU context `ctx` (from `bk_gpu_context_new` or
+ * `bk_gpu_window_context`; the window keeps what it needs, so `ctx` may be freed afterwards): images and
+ * canvases made on it work in this window. Null if `ctx` is null or its adapter cannot present to the window.
+ */
+BkGpuWindow *bk_gpu_window_open_shared(const BkWindowOptions *opts,
+                                       const char *title,
+                                       size_t title_len,
+                                       const BkGpuContext *ctx);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
  * `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW` (or an error).
  */
 int32_t bk_gpu_window_surface_mode(const BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The window's id: the `window` field of its events (from 1, never reused; software and GPU windows share
+ * the numbering). 0 if `d` is null.
+ */
+uint32_t bk_gpu_window_id(const BkGpuWindow *d);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -10360,6 +10389,14 @@ BkDisplay *bk_display_open_ex(const BkWindowOptions *opts,
  * `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW` (or an error).
  */
 int32_t bk_display_surface_mode(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The window's id: the `window` field of its events (from 1, never reused while the program runs; software
+ * and GPU windows share the numbering). 0 if `d` is null.
+ */
+uint32_t bk_display_window_id(const BkDisplay *d);
 #endif
 
 #if defined(BK_WINDOW)

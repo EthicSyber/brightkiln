@@ -8,6 +8,7 @@ import ctypes
 import os
 import sys
 import time as _time
+import weakref as _weakref
 from collections import namedtuple as _namedtuple
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
@@ -641,7 +642,7 @@ from .keys import KEY_NAMES  # noqa: E402
 class _CEvent(ctypes.Structure):
     _fields_ = [
         ("kind", c_uint32), ("a", c_int32), ("b", c_int32), ("c", c_int32), ("d", c_int32), ("mods", c_uint32),
-        ("fx", ctypes.c_float), ("fy", ctypes.c_float), ("text", ctypes.c_char * 512),
+        ("fx", ctypes.c_float), ("fy", ctypes.c_float), ("text", ctypes.c_char * 512), ("window", c_uint32),
     ]
 
 
@@ -667,26 +668,27 @@ for _prefix in ("bk_display_", "bk_gpu_window_"):
         if _fn is not None:
             _fn.restype, _fn.argtypes = _res, _args
 
-# The window that the `key` and `mouse` functions talk to: (function prefix, handle getter, owner). There is one
-# window at a time; opening a window registers it, closing it forgets it.
-_current = [None]
+# The open windows, oldest first, as (function prefix, handle getter, owner): opening a window registers it,
+# closing it forgets it. The `key` and `mouse` functions talk to the main window: `display` while it is open,
+# else the oldest window still open.
+_windows = []
 
 
 def _register_window(prefix, get_handle, owner):
-    _current[0] = (prefix, get_handle, owner)
+    _forget_window(owner)
+    _windows.append((prefix, get_handle, owner))
 
 
 def _forget_window(owner):
-    if _current[0] is not None and _current[0][2] is owner:
-        _current[0] = None
+    _windows[:] = [w for w in _windows if w[2] is not owner]
 
 
 def _input_target():
-    target = _current[0]
-    handle = target[1]() if target else None
-    if not handle:
-        raise RuntimeError("no window is open: call display.set_mode() or open a gpu.Window first")
-    return target[0], handle
+    live = [w for w in _windows if w[1]()]
+    live.sort(key=lambda w: w[2] is not display)  # stable: display first, then the oldest
+    if not live:
+        raise RuntimeError("no window is open: call display.set_mode() or open a Window first")
+    return live[0][0], live[0][1]()
 
 
 def _pointer():
@@ -710,7 +712,7 @@ class Event:
     otherwise. See the reference for which type has which."""
 
     __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path", "timer",
-                 "window_size", "scale")
+                 "window_size", "scale", "window")
 
     def __init__(self, type, **kw):
         self.type = type
@@ -723,6 +725,12 @@ class Event:
 
 
 def _convert(e):
+    ev = _convert_kind(e)
+    ev.window = int(e.window)  # the id of the window it belongs to (`Window.id`)
+    return ev
+
+
+def _convert_kind(e):
     t, mods = e.kind, e.mods
     if t in (KEYDOWN, KEYUP):
         return Event(t, key=e.a, scancode=e.b if e.b >= 0 else None, repeat=bool(e.c), text=e.text.decode("utf-8", "replace"), mods=mods)
@@ -836,6 +844,8 @@ for _dn in ("surface_mode", "high_dpi", "set_surface_mode", "scale_factor", "win
             "set_min_size", "set_max_size"):
     _DISPLAY_SIGS["bk_gpu_window_" + _dn] = _DISPLAY_SIGS["bk_display_" + _dn]
 _DISPLAY_SIGS["bk_gpu_window_open_ex"] = _DISPLAY_SIGS["bk_display_open_ex"]
+_DISPLAY_SIGS["bk_gpu_window_open_shared"] = (_P, [POINTER(_CWindowOptions), ctypes.c_char_p, ctypes.c_size_t, _P])
+_DISPLAY_SIGS["bk_display_window_id"] = _DISPLAY_SIGS["bk_gpu_window_id"] = (c_uint32, [_P])
 for _dn, (_dr, _da) in _DISPLAY_SIGS.items():
     _dfn = getattr(_L, _dn, None)
     if _dfn is not None:
@@ -903,6 +913,53 @@ class _WindowControls:
 
     def _c(self, name):
         return getattr(_L, self._pfx + name)
+
+    @property
+    def id(self):
+        """The window's id: the `window` attribute of its events (from 1, never reused while the program runs;
+        software and GPU windows share the numbering); 0 while it is not open."""
+        h = getattr(self, "_h", None)
+        if not h:
+            return 0
+        fn = _L.bk_display_window_id if self._pfx == "bk_display_" else _L.bk_gpu_window_id
+        return int(fn(h))
+
+    def _pointer_state(self):
+        state = _CPointer()
+        _check(self._c("pointer_state")(self._need(), ctypes.byref(state)))
+        return state
+
+    def has_focus(self):
+        """True while the window has the keyboard focus (as of the last event you were given)."""
+        return bool(self._pointer_state().focused)
+
+    def is_key_down(self, code):
+        """True while the key with this code (a `K_` constant) is held in this window (as of its last event)."""
+        r = self._c("key_down")(self._need(), int(code))
+        if r < 0:
+            _check(r)
+        return r == 1
+
+    def get_pressed_keys(self):
+        """A frozenset of the codes of the keys held in this window (as of its last event)."""
+        fn, h = self._c("pressed_keys"), self._need()
+        n = fn(h, None, 0)
+        buf = (c_int32 * max(n, 1))()
+        return frozenset(buf[:min(n, fn(h, buf, n))])
+
+    def get_mouse_pos(self):
+        """The pointer's `(x, y)` in this window's surface (or canvas) coordinates, as of its last event."""
+        p = self._pointer_state()
+        return (p.x, p.y)
+
+    def get_mouse_buttons(self, num_buttons=3):
+        """A tuple of booleans, one per mouse button from the left, True while held in this window."""
+        buttons = self._pointer_state().buttons
+        return tuple(bool(buttons >> i & 1) for i in range(num_buttons))
+
+    def mouse_in_window(self):
+        """True while the pointer is over this window."""
+        return bool(self._pointer_state().inside)
 
     def get_follow(self):
         """True if the drawing surface (a GPU window's canvas) follows the window's size (see `set_follow`)."""
@@ -1023,40 +1080,76 @@ class _WindowControls:
         return [VideoMode((m.width, m.height), m.bit_depth, m.refresh_millihertz) for m in buf[:n]]
 
 
-class _Display(_WindowControls):
-    def __init__(self):
-        self._h = None
-        self._surf = None
-        self._min = self._max = (0, 0)
+_display_close = getattr(_L, "bk_display_close", None)
 
-    def set_mode(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
+
+class Window(_WindowControls):
+    """A window showing a software Surface (the GPU twin is `gpu.Window`). Open it on the main thread; any number
+    can be open at once. `display` is one too: the main window, opened with `display.set_mode`.
+
+    The keywords are those of `display.set_mode`. Each window has its own events (`events()`; polling any window
+    fetches the events of every open window, so none are lost), its own key and pointer state, its own surface
+    (`surface`) and its own `flip()`. Its close button gives a `QUIT` event for that window only. Close it with
+    `close()` or a ``with`` block."""
+
+    _pfx = "bk_display_"
+
+    def __init__(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
                  max_size=None, window_mode=WINDOWED):
-        """Open a window of `size` (logical pixels) and return its drawing Surface. There is one window at a time:
-        calling it again replaces the first.
+        self._h = self.surface = None
+        self._min = self._max = (0, 0)
+        self._open(size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode)
 
-        By default the surface has the window's opening size and is scaled to fill the window. With `follow=True`
-        it takes the window's size instead, whenever the window is resized (a `VIDEORESIZE` event says so):
-        in screen pixels with `high_dpi=True` (sharp on high-DPI screens), else in logical pixels. `resizable`
-        says whether the user may resize the window; `min_size` / `max_size` limit how far (logical pixels, None
-        or 0 on a side for no limit). `window_mode` opens it `WINDOWED`, `BORDERLESS` or `MAXIMIZED` (exclusive
-        fullscreen is chosen once it is open: `set_window_mode`). Raises ValueError for a bad size, limits or mode,
-        RuntimeError if no window can be opened."""
+    def _open(self, size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode):
         opts, lo, hi = _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode)
         if not hasattr(_L, "bk_display_open_ex"):
             raise RuntimeError("this build of libbrightkiln has no window support")
-        self.quit()
         title = str(caption).encode()
-        self._h = _L.bk_display_open_ex(ctypes.byref(opts), title, len(title))
+        h = _L.bk_display_open_ex(ctypes.byref(opts), title, len(title))
+        if not h:
+            raise _window_open_error()
+        self._h, (self._min, self._max) = h, (lo, hi)
+        self.surface = Surface._borrow(_L.bk_display_surface(h))
+        _register_window("bk_display_", lambda ref=_weakref.ref(self): getattr(ref(), "_h", None), self)
+        return self.surface
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        self.close()
+
+    def close(self, _close=_display_close):
+        """Close the window. Its surface becomes unusable."""
+        surf = getattr(self, "surface", None)
+        if surf is not None:
+            surf._h = None  # invalidate: the native framebuffer dies with the window
+        h, self._h, self.surface = getattr(self, "_h", None), None, None
+        _forget_window(self)
+        if h and _close:
+            _close(h)
+
+    def _need(self):
         if not self._h:
-            raise RuntimeError("could not open a window (is a display available?)")
-        self._min, self._max = lo, hi
-        self._surf = Surface._borrow(_L.bk_display_surface(self._h))
-        _register_window("bk_display_", lambda: display._h, self)
-        return self._surf
+            raise RuntimeError("the window is closed")
+        return self._h
 
     def get_surface(self):
-        """The window's drawing surface (None before `set_mode`)."""
-        return self._surf
+        """The window's drawing surface (None once it is closed)."""
+        return self.surface
+
+    def events(self):
+        """This window's pending input events, as a list of `Event` (each with `window` set to this window's id).
+        When its queue is empty, the window system is checked once, which also queues other windows' events."""
+        out, raw, h = [], _CEvent(), self._need()
+        while _L.bk_display_poll(h, ctypes.byref(raw)) == 1:
+            out.append(_convert(raw))
+        timer.update()  # timers that are due run here, on your thread
+        out.extend(timer.take_events())
+        return out
 
     def set_size(self, size):
         """Ask for the window to be resized (logical pixels). The window system may decline. A fixed surface
@@ -1070,15 +1163,11 @@ class _Display(_WindowControls):
         `on_frame(surface)` is called whenever a frame is due: draw on `surface`; the loop presents it. Return
         False to stop. `on_event(event)` gets input events; return False to stop (by default the loop stops
         when the window is closed). `fps=0` runs as fast as possible. Frames keep coming while the window is
-        being resized, which polling cannot do on macOS. Call from the main thread; do not call `flip()`."""
+        being resized, which polling cannot do on macOS. Call from the main thread; do not call `flip()`.
+        Other windows' events wait in their queues meanwhile (their `events()` returns them)."""
         if not hasattr(_L, "bk_display_run"):
             raise RuntimeError("this build of libbrightkiln has no window support")
-        _run_loop(_L.bk_display_run, self._need(), self._surf, on_frame, on_event, fps)
-
-    def _need(self):
-        if not self._h:
-            raise RuntimeError("call display.set_mode() first")
-        return self._h
+        _run_loop(_L.bk_display_run, self._need(), self.surface, on_frame, on_event, fps)
 
     def flip(self):
         """Show what you have drawn on the window's surface. Call it once per frame (not needed inside `run()`)."""
@@ -1090,18 +1179,47 @@ class _Display(_WindowControls):
         """Change the window's title."""
         _check(_L.bk_display_set_title(self._need(), str(title).encode()))
 
+
+def _window_open_error():
+    msg = _last_error()
+    base = "could not open a window (is a display available?)"
+    return RuntimeError(f"{base}: {msg}" if msg else base)
+
+
+class _Display(Window):
+    """The main software window (`display`): opened with `set_mode`, closed with `quit`."""
+
+    def __init__(self):  # noqa: D107 - not opened until set_mode
+        self._h = self.surface = None
+        self._min = self._max = (0, 0)
+
+    def set_mode(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
+                 max_size=None, window_mode=WINDOWED):
+        """Open the main window, of `size` (logical pixels), and return its drawing Surface. Calling it again
+        replaces it (more windows at once: `Window`).
+
+        By default the surface has the window's opening size and is scaled to fill the window. With `follow=True`
+        it takes the window's size instead, whenever the window is resized (a `VIDEORESIZE` event says so):
+        in screen pixels with `high_dpi=True` (sharp on high-DPI screens), else in logical pixels. `resizable`
+        says whether the user may resize the window; `min_size` / `max_size` limit how far (logical pixels, None
+        or 0 on a side for no limit). `window_mode` opens it `WINDOWED`, `BORDERLESS` or `MAXIMIZED` (exclusive
+        fullscreen is chosen once it is open: `set_window_mode`). Raises ValueError for a bad size, limits or mode,
+        RuntimeError if no window can be opened."""
+        _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode)  # check before closing
+        self.quit()
+        return self._open(size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode)
+
+    def _need(self):
+        if not self._h:
+            raise RuntimeError("call display.set_mode() first")
+        return self._h
+
     def quit(self):
         """Close the window. Its surface becomes unusable."""
-        if self._surf is not None:
-            self._surf._h = None  # invalidate: the native framebuffer dies with the display
-        if self._h:
-            _L.bk_display_close(self._h)
-        self._h = self._surf = None
-        _forget_window(self)
+        self.close()
 
-    def has_focus(self):
-        """True while the window has the keyboard focus (as of the last event you were given)."""
-        return bool(_pointer().focused)
+    def __del__(self):
+        pass  # the module's window lives as long as the program (or until quit)
 
 
 display = _Display()
@@ -1110,7 +1228,8 @@ display = _Display()
 class event:
     @staticmethod
     def get():
-        """Drain and return all pending events."""
+        """Drain and return the main window's (`display`'s) pending events; another `Window` has its own
+        `events()`. Due timers' events are added at the end."""
         out, raw, h = [], _CEvent(), display._need()
         while _L.bk_display_poll(h, ctypes.byref(raw)) == 1:
             out.append(_convert(raw))
@@ -1121,7 +1240,8 @@ class event:
 
 class key:
     """Keyboard state. It reflects the events you have been given, so call `event.get()` (or run a `run()`
-    loop) every frame; it describes the window opened last."""
+    loop) every frame; it describes the main window: `display` while it is open, else the oldest open window
+    (each window also answers for itself: `Window.is_key_down`)."""
 
     _by_name = None
 
@@ -1177,7 +1297,8 @@ class key:
 
 class mouse:
     """Mouse state and cursor control. State reflects the events you have been given, so call `event.get()`
-    (or run a `run()` loop) every frame; it describes the window opened last. Positions are in the
+    (or run a `run()` loop) every frame; it describes the main window: `display` while it is open, else the oldest
+    open window (each window also answers for itself: `Window.get_mouse_pos`). Positions are in the
     coordinates of the window's surface (or canvas), however the window is scaled."""
 
     @staticmethod

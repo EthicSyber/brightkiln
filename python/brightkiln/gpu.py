@@ -29,7 +29,6 @@ from ctypes import POINTER, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
 from . import (
     timer,
     _forget_window,
-    _pointer,
     _register_window,
     BrightkilnError,
     Event,
@@ -420,25 +419,36 @@ class Image:
 
 
 class Window(_WindowControls):
-    """A window showing a GPU canvas. Open it on the main thread; only one window can exist at a time.
+    """A window showing a GPU canvas. Open it on the main thread; any number of windows (software and GPU) can be
+    open at once, each with its own events (`events()`), key and pointer state, canvas and `flip()`.
 
     The keywords are those of `display.set_mode`, plus `vsync` (`VSYNC_FIFO`, `VSYNC_MAILBOX` or
     `VSYNC_IMMEDIATE`; see `set_vsync`). By default the canvas keeps the size you gave here and is scaled to fit
     the window; with `follow=True` it takes the window's size whenever the window is resized (a `VIDEORESIZE`
-    event says so), in screen pixels with `high_dpi=True`. The `canvas` object stays the same throughout. Raises
-    ValueError for a bad size, limits or mode. Close it with `close()` or a ``with`` block."""
+    event says so), in screen pixels with `high_dpi=True`. The `canvas` object stays the same throughout.
+
+    `context` picks the GPU device: None (the default) shares the context of the first open GPU window that can
+    present to this one, so images and canvases work in both (if none can, the window gets its own); a `Context`
+    uses exactly that one (pass a fresh `Context()` for a device of its own) and raises BrightkilnError if it
+    cannot present to this window. Raises ValueError for a bad size, limits or mode. Close it with `close()` or a
+    ``with`` block."""
 
     _pfx = "bk_gpu_window_"
 
     def __init__(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
-                 max_size=None, window_mode=_WINDOWED, vsync=VSYNC_FIFO):
+                 max_size=None, window_mode=_WINDOWED, vsync=VSYNC_FIFO, context=None):
         _require()
+        if context is not None and not isinstance(context, Context):
+            raise TypeError("context must be a gpu.Context or None")
         if not HAS_WINDOW:
             raise RuntimeError(_NO_WINDOW)
         opts, self._min, self._max = _window_options(size, follow, high_dpi, resizable, min_size, max_size,
                                                      window_mode, vsync)
         title = str(caption).encode()
-        self._h = _L.bk_gpu_window_open_ex(ctypes.byref(opts), title, len(title))
+        if context is None:
+            self._h = _L.bk_gpu_window_open_ex(ctypes.byref(opts), title, len(title))
+        else:
+            self._h = _L.bk_gpu_window_open_shared(ctypes.byref(opts), title, len(title), context._handle)
         if not self._h:
             raise _fail("could not open a GPU window (is a display available?)")
         self.canvas = Canvas._borrow(_L.bk_gpu_window_canvas(self._h), self)
@@ -522,16 +532,14 @@ class Window(_WindowControls):
             raise _fail("could not upload the image")
         return Image._adopt(h, self)
 
-    def has_focus(self):
-        """True while the window has the keyboard focus (as of the last event you were given)."""
-        return bool(_pointer().focused)
-
     def flip(self):
         """Present the canvas (with `VSYNC_FIFO`, the default, it waits for the display's refresh)."""
         _check(_L.bk_gpu_window_flip(self._handle))
 
     def events(self):
-        """All pending input events, as a list of `brightkiln.Event`."""
+        """This window's pending input events, as a list of `brightkiln.Event` (each with `window` set to this
+        window's id). When its queue is empty, the window system is checked once, which also queues other windows'
+        events."""
         out, raw, h = [], _CEvent(), self._handle
         while _L.bk_gpu_window_poll(h, ctypes.byref(raw)) == 1:
             out.append(_convert(raw))

@@ -144,3 +144,98 @@ def test_window_modes_and_monitors():
     s = bk.display.set_mode((100, 60), "kilnborderless", window_mode=bk.BORDERLESS)
     bk.display.flip()
     bk.display.quit()
+
+
+def _wid(caption):
+    return subprocess.check_output(["xdotool", "search", "--name", f"^{caption}$"]).split()[0].decode()
+
+
+def test_two_windows_each_get_their_own_events_and_state():
+    from screen_helpers import request_close
+
+    main = bk.display.set_mode((200, 100), "kilnmain")
+    tool = bk.Window((160, 90), "kilntool", follow=True)
+    assert tool.id > bk.display.id >= 1
+    assert tool.surface.get_size() == (160, 90) and tool.get_surface() is tool.surface
+    assert tool.get_follow() is True and bk.display.get_follow() is False
+    main.fill((40, 0, 0)); tool.surface.fill((0, 40, 0))
+    for _ in range(3):
+        bk.display.flip(); tool.flip(); bk.event.get(); tool.events(); time.sleep(0.05)
+    wid = _wid("kilntool")
+
+    def collect(seconds):
+        # Poll only the main window: the tool window's events must wait in the tool window's own queue.
+        end = time.time() + seconds
+        while time.time() < end:
+            for e in bk.event.get():
+                assert e.window in (None, bk.display.id), e  # None: a timer's event
+            bk.display.flip(); tool.flip()
+            time.sleep(0.02)
+        return tool.events()
+
+    got = space_press_events(wid, collect)
+    mine = [e for e in got if e.window is not None]
+    assert mine and all(e.window == tool.id for e in mine), got
+    assert any(e.type == bk.KEYDOWN and e.key == bk.K_SPACE for e in mine), got
+    assert any(e.type == bk.MOUSEMOTION and e.pos == (100, 50) for e in mine), got
+    assert tool.get_mouse_pos() == (100, 50)  # each window has its own pointer state
+    assert tool.get_mouse_buttons() == (False, False, False) and not tool.is_key_down(bk.K_SPACE)
+    assert isinstance(tool.get_pressed_keys(), frozenset) and isinstance(tool.mouse_in_window(), bool)
+    assert bk.display.get_mouse_pos() != (100, 50) or bk.display.mouse_in_window() is False
+
+    # The tool window's close button: a QUIT for that window only.
+    request_close(wid)
+    quits, end = [], time.time() + 5
+    while time.time() < end and not quits:
+        assert not any(e.type == bk.QUIT for e in bk.event.get()), "the main window was not closed"
+        quits = [e for e in tool.events() if e.type == bk.QUIT]
+        time.sleep(0.02)
+    assert quits and quits[0].window == tool.id
+    surf, tool_id = tool.surface, tool.id
+    tool.close()
+    assert tool.id == 0
+    with pytest.raises(ValueError):
+        surf.fill((1, 1, 1))
+    with pytest.raises(RuntimeError):
+        tool.flip()
+    tool.close()  # twice is fine
+
+    # The main window carries on; ids are never reused.
+    bk.event.get(); bk.display.flip()
+    with bk.Window((50, 40), "kilnthird") as third:
+        assert third.id > tool_id
+    assert bk.key.get_pressed() is not None  # the key functions talk to the main window
+    bk.display.quit()
+
+
+def test_the_key_functions_talk_to_the_oldest_window_without_display():
+    with bk.Window((40, 30), "kilnonly") as w:
+        assert bk.key.get_pressed() == w.get_pressed_keys()
+        assert bk.mouse.get_pos() == w.get_mouse_pos()
+    with pytest.raises(RuntimeError):
+        bk.key.get_pressed()
+
+
+def test_gpu_windows_share_a_context_unless_given_one():
+    gpu = bk.gpu
+    if not (gpu.HAS_GPU and gpu.HAS_WINDOW and gpu.is_available()):
+        pytest.skip("no GPU windows")
+    with gpu.Window((80, 60), "kilngpuone") as a, gpu.Window((80, 60), "kilngputwo") as b:
+        assert b.id > a.id >= 1
+        img = a.image(bk.Surface((4, 4)))
+        b.canvas.blit(img, (1, 1))  # shared context: an image made for one window draws in the other
+        b.flip(); a.flip()
+        for _ in range(5):
+            assert all(e.window == a.id for e in a.events() if e.window is not None)
+            assert all(e.window == b.id for e in b.events() if e.window is not None)
+        own = gpu.Context()
+        with gpu.Window((80, 60), "kilngputhree", context=own) as c:
+            with pytest.raises(bk.BrightkilnError):
+                c.canvas.blit(img, (1, 1))  # another device
+            c.canvas.blit(own.image(bk.Surface((4, 4))), (1, 1))
+            c.flip()
+        with pytest.raises(TypeError):
+            gpu.Window((8, 8), context=5)
+        with bk.Window((40, 30), "kilnmixed") as soft:  # software and GPU windows together, one numbering
+            assert soft.id > b.id
+            soft.flip(); soft.events()

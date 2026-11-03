@@ -102,6 +102,43 @@ int main(void) {
     CHECK(bk_gpu_window_monitor_info(d, 0, &info) == BK_OK && info.height > 0, 34);
     CHECK(bk_gpu_window_set_window_mode(d, BK_WINDOW_WINDOWED, 0, NULL) == BK_OK, 35);
   }
+
+  /* A second GPU window shares the first one's context, so an image made for one draws in the other. */
+  BkSurface *px = bk_surface_new(4, 4);
+  BkGpuImage *img = bk_gpu_window_image_new(d, px);
+  CHECK(img != NULL, 50);
+  BkWindowOptions o2 = bk_window_options(100, 60);
+  const char *title2 = "gpu display smoke two";
+  BkGpuWindow *d2 = bk_gpu_window_open_ex(&o2, title2, strlen(title2));
+  if (!d2) { printf("no second GPU window: %s\n", last_error()); return 51; }
+  uint32_t id1 = bk_gpu_window_id(d), id2 = bk_gpu_window_id(d2);
+  CHECK(id1 >= 1 && id2 > id1 && bk_gpu_window_id(NULL) == 0, 52);
+  CHECK(bk_gpu_canvas_blit_ex(bk_gpu_window_canvas(d2), img, 1, 1, NULL) == BK_OK, 53);
+  CHECK(bk_gpu_window_flip(d2) == BK_OK && bk_gpu_window_flip(d) == BK_OK, 54);
+  for (int i = 0; i < 20; i++) {                                      /* each window gets only its own events */
+    BkInputEvent x;
+    while (bk_gpu_window_poll(d, &x) == 1) CHECK(x.window == id1, 55);
+    while (bk_gpu_window_poll(d2, &x) == 1) CHECK(x.window == id2, 56);
+  }
+  /* A window on a context of its own: that image is refused there, one made on its context draws. */
+  CHECK(bk_gpu_window_open_shared(&o2, "x", 1, NULL) == NULL, 57);
+  BkGpuContext *own = bk_gpu_context_new();
+  BkGpuWindow *d3 = own ? bk_gpu_window_open_shared(&o2, "gpu display smoke three", 23, own) : NULL;
+  if (d3) {
+    CHECK(bk_gpu_window_id(d3) > id2, 58);
+    CHECK(bk_gpu_canvas_blit_ex(bk_gpu_window_canvas(d3), img, 1, 1, NULL) == BK_ERR_INVALID, 59);
+    BkGpuImage *img3 = bk_gpu_image_new(own, px);
+    CHECK(img3 != NULL && bk_gpu_canvas_blit_ex(bk_gpu_window_canvas(d3), img3, 1, 1, NULL) == BK_OK, 60);
+    CHECK(bk_gpu_window_flip(d3) == BK_OK, 61);
+    bk_gpu_image_free(img3);
+    bk_gpu_window_close(d3);
+  } else {
+    printf("note: no window on a context of its own: %s\n", last_error());
+  }
+  bk_gpu_context_free(own);
+  bk_gpu_window_close(d2);
+  bk_gpu_image_free(img);
+  bk_surface_free(px);
   bk_gpu_window_close(d);
 
   CHECK(bk_gpu_window_vsync(NULL) == BK_ERR_NULL && bk_gpu_window_set_vsync(NULL, 0) == BK_ERR_NULL, 36);

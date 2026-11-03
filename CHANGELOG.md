@@ -1,6 +1,17 @@
 # Changelog
 ## 0.31.0 (unreleased)
 
+- **Display**, piece 3a: more than one window. Software and GPU windows can be open at once, sharing one event-loop session: polling
+  any window checks the window system once and routes every event to its window's queue (a window nobody polls keeps
+  a bounded backlog: motion and size changes merge from 1024 waiting events, the oldest drop beyond 4096 with their
+  effect on the key and pointer state kept, `QUIT` and `RESIZED` never dropped); key and pointer state per window; a
+  window's close button gives `QUIT` for that window only. Window ids from 1, never reused: `Display::id`,
+  `GpuDisplay::id`, C `bk_display_window_id` / `bk_gpu_window_id`, and a `window` field at the end of `BkInputEvent`
+  (ABI change; Python `Event.window`). GPU windows share the GPU context of the first open GPU window that can present
+  to them (`GpuDisplay::open_on` / C `bk_gpu_window_open_shared` / Python `gpu.Window(context=...)` pick one).
+  Python: `bk.Window` (the software window; `display` is one), and every window gains `id`, `is_key_down`,
+  `get_pressed_keys`, `get_mouse_pos`, `get_mouse_buttons`, `mouse_in_window` and its own `has_focus`; `key` and
+  `mouse` talk to the main window (`display`, else the oldest open window).
 - **Display**, piece 2b: the built-in font from C and Python. `bk_font_builtin()` makes bk_sans as a `BkFont`
   (released with `bk_font_free`) and `bk_font_builtin_data(&len)` gives its TrueType bytes (owned by the library);
   Python has `Font.builtin()` and `Font.builtin_data()`. bk_sans gains the arrows ← ↑ → ↓ and the minus sign −,
