@@ -296,3 +296,30 @@ fn sprite_sheets_and_animations_over_the_c_abi() {
         assert_eq!((bk_animation_time(null()), bk_animation_step(null()), bk_animation_finished(null())), (0.0, 0, 0));
     }
 }
+
+#[test]
+fn window_options_are_checked_and_surfaces_resize() {
+    use brightkiln::window_size::WindowOptions;
+    unsafe {
+        let o = bk_window_options(320, 200);
+        assert_eq!((o.width, o.height, o.surface, o.high_dpi, o.resizable), (320, 200, BK_SURFACE_FIXED, 1, 1));
+        assert_eq!((o.min_width, o.min_height, o.max_width, o.max_height), (0, 0, 0, 0));
+        assert_eq!(bk_window_options_check(&o), BK_OK);
+        assert_eq!(bk_window_options_check(null()), BK_ERR_NULL);
+        for bad in [
+            WindowOptions { surface: 7, ..o },
+            WindowOptions { width: 0, ..o },
+            WindowOptions { high_dpi: 3, ..o },
+            WindowOptions { min_width: 400, max_width: 300, ..o },
+        ] {
+            assert_eq!(bk_window_options_check(&bad), BK_ERR_INVALID, "{bad:?}");
+        }
+        let s = bk_surface_new(4, 4);
+        assert_eq!(bk_surface_resize(s, 8, 2), BK_OK);
+        assert_eq!((bk_surface_width(s), bk_surface_height(s)), (8, 2));
+        assert_eq!(bk_surface_resize(s, u32::MAX, u32::MAX), BK_ERR_INVALID);
+        assert_eq!((bk_surface_width(s), bk_surface_height(s)), (8, 2));
+        assert_eq!(bk_surface_resize(null_mut(), 1, 1), BK_ERR_NULL);
+        bk_surface_free(s);
+    }
+}

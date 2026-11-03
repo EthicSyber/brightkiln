@@ -71,6 +71,7 @@ pub mod tile_collide;
 pub mod tiles;
 pub mod timers;
 pub mod ui;
+pub mod window_size;
 
 #[cfg(feature = "gpu")]
 pub mod gpu;
@@ -97,6 +98,7 @@ pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
 pub use text::Font;
 pub use tiles::{SolidTiles, TileBodyOptions, TileCollider, TileError, TileLayer, TileSet};
 pub use timers::{Timers, BK_MAX_TIMERS};
+pub use window_size::{WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW};
 
 pub mod imageio {
     pub use crate::image_io::{decode, encode_png};
@@ -290,6 +292,42 @@ pub unsafe extern "C" fn bk_surface_free(s: *mut Surface) {
     }
 }
 
+/// Change a surface's size in place, keeping the pixels that still fit (top-left aligned); new pixels are
+/// transparent and the clip is reset to the whole surface. The surface pointer stays valid; pointers from
+/// `bk_surface_pixels` do not. `BK_ERR_INVALID` (nothing changed) if the size is too large (see `BK_MAX_PIXELS`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_surface_resize(s: *mut Surface, w: u32, h: u32) -> i32 {
+    let Some(s) = s.as_mut() else { return BK_ERR_NULL };
+    match catch_unwind(AssertUnwindSafe(|| s.resize(w, h))) {
+        Ok(true) => BK_OK,
+        Ok(false) => {
+            set_last_error("surface too large");
+            BK_ERR_INVALID
+        }
+        Err(_) => BK_ERR_PANIC,
+    }
+}
+
+/// Default options for a `w` x `h` window (logical pixels): a fixed surface of that size, resizable, high-DPI on, no
+/// size limits. Change the fields you need and pass them to `bk_display_open_ex`.
+#[no_mangle]
+pub extern "C" fn bk_window_options(w: u32, h: u32) -> WindowOptions {
+    WindowOptions::new(w, h)
+}
+
+/// Check window options without opening a window: `BK_OK`, or `BK_ERR_INVALID` with the reason in `bk_last_error`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_window_options_check(opts: *const WindowOptions) -> i32 {
+    let Some(o) = opts.as_ref() else { return BK_ERR_NULL };
+    match o.validate() {
+        Ok(()) => BK_OK,
+        Err(e) => {
+            set_last_error(e);
+            BK_ERR_INVALID
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_width(s: *const Surface) -> u32 {
     s.as_ref().map_or(0, |s| s.width())
@@ -300,7 +338,7 @@ pub unsafe extern "C" fn bk_surface_height(s: *const Surface) -> u32 {
     s.as_ref().map_or(0, |s| s.height())
 }
 
-/// Pointer to w*h*4 RGBA bytes; valid until the surface is freed.
+/// Pointer to w*h*4 RGBA bytes; valid until the surface is freed or resized.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_pixels(s: *const Surface) -> *const u8 {
     s.as_ref().map_or(std::ptr::null(), |s| s.as_bytes().as_ptr())
@@ -566,6 +604,111 @@ mod display_ffi {
         }
         (*d).set_title(&cstr(title));
         BK_OK
+    }
+
+    /// Open a window as `opts` says (see `bk_window_options`), titled with `title_len` bytes of UTF-8 at `title`
+    /// (null with 0 for no title). Must be called on the main thread. Returns null on failure, with the reason in
+    /// `bk_last_error`.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_open_ex(
+        opts: *const WindowOptions,
+        title: *const c_char,
+        title_len: usize,
+    ) -> *mut Display {
+        let fail = |e: String| {
+            set_last_error(format!("display open failed: {e}"));
+            std::ptr::null_mut()
+        };
+        let Some(o) = opts.as_ref() else { return fail("the options are null".to_string()) };
+        let Some(t) = bytes(title as *const u8, title_len) else { return fail("the title is null".to_string()) };
+        let title = String::from_utf8_lossy(t).into_owned();
+        match catch_unwind(AssertUnwindSafe(|| Display::open_with(o, &title))) {
+            Ok(Ok(d)) => Box::into_raw(Box::new(d)),
+            Ok(Err(e)) => fail(e),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+
+    /// `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW` (or an error).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_surface_mode(d: *const Display) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.surface_mode() as i32)
+    }
+
+    /// 1 if a following surface has one pixel per screen pixel, 0 if one per logical pixel.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_high_dpi(d: *const Display) -> i32 {
+        d.as_ref().map_or(BK_ERR_NULL, |d| d.high_dpi() as i32)
+    }
+
+    /// Switch the surface between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
+    /// it at once and queues a `BK_EV_RESIZED` event; switching to `BK_SURFACE_FIXED` keeps its current size.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_set_surface_mode(d: *mut Display, mode: u32, high_dpi: i32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        if !matches!(high_dpi, 0 | 1) {
+            set_last_error("high_dpi must be 0 or 1");
+            return BK_ERR_INVALID;
+        }
+        match d.set_surface_mode(mode, high_dpi == 1) {
+            Ok(()) => BK_OK,
+            Err(e) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// The window's scale factor: screen pixels per logical pixel (2 on most high-DPI screens).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_scale_factor(d: *const Display, out: *mut f64) -> i32 {
+        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        *out = d.scale_factor();
+        BK_OK
+    }
+
+    /// The window's inner size in screen (physical) pixels.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_window_size(d: *const Display, w: *mut u32, h: *mut u32) -> i32 {
+        let (Some(d), Some(w), Some(h)) = (d.as_ref(), w.as_mut(), h.as_mut()) else { return BK_ERR_NULL };
+        (*w, *h) = d.window_size();
+        BK_OK
+    }
+
+    /// Let the user resize the window (1) or not (0).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_set_resizable(d: *mut Display, resizable: i32) -> i32 {
+        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        d.set_resizable(resizable != 0);
+        BK_OK
+    }
+
+    /// The smallest size the user can make the window, in logical pixels (0 on a side: no limit there).
+    /// `BK_ERR_INVALID` if it is larger than the maximum.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_set_min_size(d: *mut Display, w: u32, h: u32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        match d.set_min_size(w, h) {
+            Ok(()) => BK_OK,
+            Err(e) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+        }
+    }
+
+    /// The largest size the user can make the window, in logical pixels (0 on a side: no limit there).
+    /// `BK_ERR_INVALID` if it is smaller than the minimum.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_set_max_size(d: *mut Display, w: u32, h: u32) -> i32 {
+        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        match d.set_max_size(w, h) {
+            Ok(()) => BK_OK,
+            Err(e) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+        }
     }
 
     /// 1 = event written to `out`, 0 = queue empty, <0 = error.

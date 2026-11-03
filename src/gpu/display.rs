@@ -10,6 +10,7 @@ use crate::display::{
     create_window, park_event_loop, run_loop, set_grab, take_event_loop, Input, InputEvent, PointerState, RunEvent,
     Shown,
 };
+use crate::window_size::WindowOptions;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use winit::event::WindowEvent;
@@ -85,7 +86,7 @@ impl GpuDisplay {
     }
 
     fn build(el: &EventLoop<()>, w: u32, h: u32, title: &str) -> Result<Self, GpuError> {
-        let window = create_window(el, w, h, title).map_err(GpuError::Device)?;
+        let window = create_window(el, &WindowOptions::new(w, h), title).map_err(GpuError::Device)?;
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window.clone()).map_err(|e| GpuError::Device(e.to_string()))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -355,6 +356,7 @@ impl Shown for GpuDisplay {
     fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent> {
         let logical = (self.canvas.w, self.canvas.h);
         let size = self.window.inner_size();
+        self.input.set_scale(self.window.scale_factor());
         self.input.translate(ev, (size.width, size.height), logical)
     }
     fn deliver(&mut self, e: &InputEvent) {

@@ -1,4 +1,20 @@
 # Changelog
+## 0.31.0 (unreleased)
+
+- **Display**, piece 1: software windows whose surface follows the window's size. `WindowOptions` (C:
+  `BkWindowOptions` from `bk_window_options`, checked by `bk_window_options_check`; Rust: `Display::open_with`;
+  C: `bk_display_open_ex`) gives the size, the surface mode (`BK_SURFACE_FIXED`, the default and the old behaviour,
+  or `BK_SURFACE_FOLLOW`), high-DPI (one surface pixel per screen pixel, or per logical pixel), resizable and
+  minimum/maximum sizes. A following surface is resized in place when the program is given `BK_EV_RESIZED` (the
+  pointer and the Python `Surface` stay the same), and mouse positions are in its pixels. `BK_EV_RESIZED` now also
+  carries the window's logical size (`c`, `d`) and scale factor (`fx`); for a following surface `a`, `b` are its
+  size. At run time: `set_surface_mode`, `surface_mode`, `high_dpi`, `scale_factor`, `window_size` (screen
+  pixels), `set_resizable`, `set_min_size`, `set_max_size`. `Surface::resize` (C `bk_surface_resize`, Python
+  `Surface.resize`). Python: `display.set_mode(..., follow=, high_dpi=, resizable=, min_size=, max_size=)`,
+  `display.get_follow` / `set_follow` / `get_scale` / `get_window_size` / `set_resizable` / `set_min_size` /
+  `set_max_size`, and `window_size` and `scale` on `VIDEORESIZE` events. A window that fails to open no longer loses
+  the event loop for the next one.
+
 ## 0.30.0 (2026-11-02)
 
 - **ECS**, piece 1: the store, from Rust (`brightkiln::ecs`). A `World` of entities (`Entity`: a slot index and a

@@ -69,6 +69,37 @@ impl Surface {
         Some(Self { w, h, px: data, clip: (0, 0, w, h) })
     }
 
+    /// Change the size in place, keeping the pixels that still fit (top-left aligned); new pixels are transparent.
+    /// The clip is reset to the whole surface. Returns `false`, changing nothing, if the new size is too large
+    /// (see [`BK_MAX_PIXELS`]).
+    ///
+    /// ```
+    /// use brightkiln::{Color, Surface};
+    /// let mut s = Surface::new(2, 2);
+    /// s.fill(Color::new(255, 0, 0, 255));
+    /// assert!(s.resize(3, 1));
+    /// assert_eq!((s.width(), s.height()), (3, 1));
+    /// assert_eq!(s.get(1, 0), Some(Color::new(255, 0, 0, 255))); // kept
+    /// assert_eq!(s.get(2, 0), Some(Color::new(0, 0, 0, 0))); // new
+    /// ```
+    pub fn resize(&mut self, w: u32, h: u32) -> bool {
+        let Some(n) = (w as u64).checked_mul(h as u64) else { return false };
+        if n > BK_MAX_PIXELS {
+            return false;
+        }
+        if (w, h) != (self.w, self.h) {
+            let mut px = vec![0u8; n as usize * 4];
+            let (cw, ch) = (self.w.min(w) as usize * 4, self.h.min(h) as usize);
+            for y in 0..ch {
+                let (s, d) = (y * self.w as usize * 4, y * w as usize * 4);
+                px[d..d + cw].copy_from_slice(&self.px[s..s + cw]);
+            }
+            (self.w, self.h, self.px) = (w, h, px);
+        }
+        self.clip = (0, 0, w, h);
+        true
+    }
+
     pub fn width(&self) -> u32 {
         self.w
     }
@@ -628,6 +659,30 @@ fn clip_line(x0: f64, y0: f64, x1: f64, y1: f64, maxx: f64, maxy: f64) -> Option
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resize_keeps_the_top_left_pixels_and_resets_the_clip() {
+        let mut s = super::Surface::new(3, 2);
+        for (i, p) in s.px.iter_mut().enumerate() {
+            *p = i as u8 + 1;
+        }
+        let before = s.px.clone();
+        s.clip = (1, 1, 2, 2);
+        assert!(s.resize(2, 3));
+        assert_eq!((s.w, s.h, s.clip), (2, 3, (0, 0, 2, 3)));
+        assert_eq!(&s.px[0..8], &before[0..8]); // row 0, first two pixels
+        assert_eq!(&s.px[8..16], &before[12..20]); // row 1
+        assert!(s.px[16..].iter().all(|&b| b == 0)); // the new row is transparent
+        let kept = s.px.clone();
+        assert!(!s.resize(1 << 20, 1 << 20));
+        assert!(!s.resize(u32::MAX, u32::MAX));
+        assert_eq!((s.w, s.h), (2, 3));
+        assert_eq!(s.px, kept, "a refused resize changes nothing");
+        assert!(s.resize(0, 5));
+        assert!(s.px.is_empty());
+        assert!(s.resize(1, 1));
+        assert_eq!(s.px, vec![0; 4]);
+    }
+
     use super::*;
     const RED: Color = Color::new(255, 0, 0, 255);
 

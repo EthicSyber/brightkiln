@@ -147,3 +147,33 @@ def test_frombytes_roundtrips_or_rejects(w, h, data):
 def test_python_and_native_versions_agree():
     v = bk._L.bk_version()
     assert f"{v >> 16}.{(v >> 8) & 255}.{v & 255}" == bk.__version__
+
+
+def test_surface_resize_keeps_pixels_and_checks_sizes():
+    s = bk.Surface((3, 2))
+    s.fill((1, 2, 3))
+    s.set_clip((1, 1, 1, 1))
+    s.resize((4, 4))
+    assert s.get_size() == (4, 4)
+    assert s.get_clip() == (0, 0, 4, 4)
+    assert s.get_at((2, 1)) == (1, 2, 3, 255) and s.get_at((3, 1)) == (0, 0, 0, 0) and s.get_at((0, 3)) == (0, 0, 0, 0)
+    with pytest.raises(ValueError):
+        s.resize((1 << 20, 1 << 20))
+    with pytest.raises(TypeError):
+        s.resize(5)
+    assert s.get_size() == (4, 4)
+
+
+def test_window_options_are_checked_before_a_window_opens():
+    if not hasattr(bk._L, "bk_display_open_ex"):
+        pytest.skip("no window support")
+    with pytest.raises(ValueError, match="at least 1 x 1"):
+        bk.display.set_mode((0, 10), follow=True)
+    with pytest.raises(ValueError, match="larger than the maximum"):
+        bk.display.set_mode((100, 100), min_size=(200, 0), max_size=(150, 150))
+    with pytest.raises(TypeError):
+        bk.display.set_mode((100, 100), follow="yes")
+    with pytest.raises(TypeError):
+        bk.display.set_mode((100, 100), resizable=1)
+    with pytest.raises(TypeError):
+        bk.display.set_mode((100, 100), min_size=7)

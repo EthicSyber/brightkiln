@@ -135,6 +135,22 @@ The `(r, g, b, a)` tuple of the pixel at `pos`. Raises `IndexError` outside the 
 
 Draw one pixel, blending `color`'s alpha over it. Positions outside the surface are ignored.
 
+### Surface.resize(size)
+
+Change the surface's size in place, keeping the pixels that still fit (top-left aligned). New pixels are transparent
+and the clip is reset to the whole surface. Raises `ValueError` if the size is too large.
+
+```python
+import brightkiln as bk
+
+s = bk.Surface((4, 4))
+s.fill((255, 0, 0))
+s.resize((6, 2))
+assert s.get_size() == (6, 2)
+assert s.get_at((3, 1)) == (255, 0, 0, 255)   # kept
+assert s.get_at((5, 1)) == (0, 0, 0, 0)       # new
+```
+
 ### Surface.get_size()
 
 `(width, height)`.
@@ -315,10 +331,22 @@ Draw `text` onto a new transparent `Surface` just large enough to hold it, and r
 
 The software window. `display` is a single object; there is one window at a time.
 
-### display.set_mode(size, caption="brightkiln")
+### display.set_mode(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None)
 
-Open a window with a drawing surface of `size` and return that `Surface`. Calling it again replaces the window
-and invalidates the old surface. Raises `RuntimeError` if no window can be opened.
+Open a window of `size` (logical pixels) and return its drawing `Surface`. Calling it again replaces the window
+and invalidates the old surface.
+
+- By default the surface keeps the opening size and is scaled to fill the window (nearest neighbour), however the
+  window is resized.
+- `follow=True`: the surface takes the window's size instead. It is resized when you are given the `VIDEORESIZE`
+  event (same `Surface` object, new size; the pixels that still fit are kept and the rest is transparent), and mouse
+  positions are in its pixels. With `high_dpi=True` it has one pixel per screen pixel, so it is sharp on high-DPI
+  screens (draw a UI at `Ui.scale = display.get_scale()`); with `high_dpi=False` one pixel per logical pixel.
+- `resizable=False` stops the user resizing the window. `min_size` and `max_size` limit how far they can, in logical
+  pixels (`None`, or 0 on a side, for no limit).
+
+Raises `ValueError` for a size below 1 x 1 or a minimum larger than the maximum, `TypeError` if `follow`,
+`high_dpi` or `resizable` is not a bool, and `RuntimeError` if no window can be opened.
 
 ### display.get_surface()
 
@@ -344,8 +372,41 @@ Change the window's title.
 
 ### display.set_size(size)
 
-Ask for the window to be resized to `size` (logical pixels). The window system may decline. The surface keeps
-its size and is scaled to fit the window.
+Ask for the window to be resized to `size` (logical pixels). The window system may decline. A fixed surface keeps
+its size and is scaled to fit the window; a following one takes the new size.
+
+### display.get_follow()
+
+`True` if the surface follows the window's size.
+
+### display.set_follow(follow, high_dpi=True)
+
+Switch between a surface that follows the window's size (`True`) and one that keeps its size and is scaled to fit
+(`False`), at any time. Following resizes the surface at once and queues a `VIDEORESIZE` event with its size;
+turning it off keeps the current size. The `Surface` object stays the same.
+
+### display.get_scale()
+
+The window's scale factor: screen pixels per logical pixel, as a float (1.0 on most screens, 2.0 on most high-DPI
+ones). It changes when the window moves to another screen; `VIDEORESIZE` events carry it too.
+
+### display.get_window_size()
+
+The window's size in screen pixels, `(width, height)`.
+
+### display.set_resizable(resizable)
+
+Let the user resize the window (`True`) or not.
+
+### display.set_min_size(size)
+
+The smallest size the user can make the window, in logical pixels (`None`, or 0 on a side, for no limit). Raises
+`ValueError` if it is larger than the maximum.
+
+### display.set_max_size(size)
+
+The largest size the user can make the window, in logical pixels (`None`, or 0 on a side, for no limit). Raises
+`ValueError` if it is smaller than the minimum.
 
 ### display.run(on_frame, on_event=None, fps=60)
 
@@ -385,7 +446,9 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
 | `button` | `MOUSEBUTTONDOWN`, `MOUSEBUTTONUP` | 1 left, 2 middle, 3 right, 4 back, 5 forward, 6 and up for others |
 | `wheel` | `MOUSEWHEEL` | `(x, y)` scrolled, in lines: positive is right and up |
 | `precise` | `MOUSEWHEEL` | True if the device reports smooth pixel scrolling (a touchpad), so `wheel` can be fractional |
-| `size` | `VIDEORESIZE` | the window's new size in pixels, `(width, height)` |
+| `size` | `VIDEORESIZE` | the surface's (or canvas's) new size if it follows the window, else the window's size in screen pixels, `(width, height)` |
+| `window_size` | `VIDEORESIZE` | the window's size in logical pixels, `(width, height)` |
+| `scale` | `VIDEORESIZE` | the window's scale factor: screen pixels per logical pixel (see `display.get_scale()`) |
 | `path` | `DROPFILE` | the path of the file that was dropped on the window |
 | `timer` | `TIMER` | the `Timer` that fired |
 

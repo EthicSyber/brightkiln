@@ -24,6 +24,7 @@ parse_deps = false
 "Display" = "BkDisplay"
 "InputEvent" = "BkInputEvent"
 "PointerState" = "BkPointerState"
+"WindowOptions" = "BkWindowOptions"
 "Timers" = "BkTimers"
 "GpuContextHandle" = "BkGpuContext"
 "Canvas" = "BkGpuCanvas"

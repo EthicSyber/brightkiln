@@ -19,6 +19,10 @@ use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
 use winit::platform::scancode::PhysicalKeyExtScancode;
 use winit::window::{Window, WindowBuilder, WindowId};
 
+use crate::window_size::{
+    check_limits, follow_size, logical_size, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, SURFACE_MODE_ERROR,
+};
+
 pub const BK_EV_QUIT: u32 = 1;
 pub const BK_EV_KEYDOWN: u32 = 2;
 pub const BK_EV_KEYUP: u32 = 3;
@@ -57,7 +61,9 @@ pub const BK_WHEEL_PIXELS_PER_LINE: f32 = 20.0;
 /// - `BK_EV_MOUSEWHEEL`: `fx`, `fy` = scroll in lines (positive: right / up), `c` = 1 if the device reports
 ///   pixels (a touchpad), `a`, `b` = pointer x, y.
 /// - `BK_EV_MOUSEENTER`, `BK_EV_MOUSELEAVE`: `a`, `b` = last pointer x, y.
-/// - `BK_EV_RESIZED`: `a`, `b` = new window size in pixels.
+/// - `BK_EV_RESIZED`: `a`, `b` = the new size of the surface (or canvas) if it follows the window
+///   (`BK_SURFACE_FOLLOW`), else of the window in screen pixels; `c`, `d` = the window's size in logical pixels;
+///   `fx` = the scale factor (screen pixels per logical pixel).
 /// - `BK_EV_DROPFILE`: `text` = the dropped file's path.
 /// - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
 ///
@@ -126,13 +132,32 @@ pub(crate) fn park_event_loop(el: EventLoop<()>) {
     PARKED_LOOP.with(|p| *p.borrow_mut() = Some(el));
 }
 
-pub(crate) fn create_window(el: &EventLoop<()>, w: u32, h: u32, title: &str) -> Result<Arc<Window>, String> {
-    let window = WindowBuilder::new()
+/// A window's largest size on a side that has no maximum (logical pixels).
+const NO_MAX: u32 = 1 << 16;
+
+/// The minimum size to give the window system, if any (0 on a side means no limit there).
+fn min_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
+    (m != (0, 0)).then(|| winit::dpi::LogicalSize::new(m.0.max(1), m.1.max(1)))
+}
+
+/// The maximum size to give the window system, if any (0 on a side means no limit there).
+fn max_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
+    let side = |v: u32| if v == 0 { NO_MAX } else { v };
+    (m != (0, 0)).then(|| winit::dpi::LogicalSize::new(side(m.0), side(m.1)))
+}
+
+pub(crate) fn create_window(el: &EventLoop<()>, o: &WindowOptions, title: &str) -> Result<Arc<Window>, String> {
+    let mut b = WindowBuilder::new()
         .with_title(title)
-        .with_inner_size(winit::dpi::LogicalSize::new(w, h))
-        .build(el)
-        .map_err(|e| e.to_string())?;
-    Ok(Arc::new(window))
+        .with_inner_size(winit::dpi::LogicalSize::new(o.width, o.height))
+        .with_resizable(o.resizable != 0);
+    if let Some(s) = min_limit((o.min_width, o.min_height)) {
+        b = b.with_min_inner_size(s);
+    }
+    if let Some(s) = max_limit((o.max_width, o.max_height)) {
+        b = b.with_max_inner_size(s);
+    }
+    Ok(Arc::new(b.build(el).map_err(|e| e.to_string())?))
 }
 
 /// What the program has been shown so far: the answers to "is this key down?" and "where is the pointer?".
@@ -211,6 +236,10 @@ pub(crate) struct Input {
     mods: u32,
     held_mod_keys: HashSet<i32>,
     repeat_keys: bool,
+    // `Some(high_dpi)` when the surface follows the window's size (see `BK_SURFACE_FOLLOW`).
+    follow: Option<bool>,
+    // The window's scale factor, as last seen.
+    scale: f64,
     // What the program has been shown (the answers to state queries).
     state: InputState,
 }
@@ -224,6 +253,8 @@ impl Input {
             mods: 0,
             held_mod_keys: HashSet::new(),
             repeat_keys: false,
+            follow: None,
+            scale: 1.0,
             state: InputState::default(),
         }
     }
@@ -231,6 +262,40 @@ impl Input {
     /// Report auto-repeating key presses as repeated `BK_EV_KEYDOWN` events (off by default).
     pub(crate) fn set_repeat(&mut self, on: bool) {
         self.repeat_keys = on;
+    }
+
+    /// Make `BK_EV_RESIZED` events and mouse positions follow the window's size (`Some(high_dpi)`) or not (`None`).
+    pub(crate) fn set_follow(&mut self, follow: Option<bool>) {
+        self.follow = follow;
+    }
+
+    /// The window's scale factor (screen pixels per logical pixel).
+    pub(crate) fn set_scale(&mut self, scale: f64) {
+        self.scale = scale;
+    }
+
+    /// Queue an event as if the window system had sent it.
+    pub(crate) fn push(&mut self, e: InputEvent) {
+        self.queue.push_back(e);
+    }
+
+    /// The size mouse positions are reported in: a following surface's size for a window `phys` pixels large, else
+    /// `logical` (the size of what is shown, scaled to the window).
+    fn target(&self, phys: (u32, u32), logical: (u32, u32)) -> (u32, u32) {
+        self.follow.and_then(|hd| follow_size(phys, self.scale, hd)).unwrap_or(logical)
+    }
+
+    /// The `BK_EV_RESIZED` event for a window `phys` pixels large (none for a following surface while the window
+    /// has no area: the surface keeps its size).
+    pub(crate) fn resized(&self, phys: (u32, u32)) -> Option<InputEvent> {
+        let (a, b) = match self.follow {
+            Some(hd) => follow_size(phys, self.scale, hd)?,
+            None => phys,
+        };
+        let (lw, lh) = logical_size(phys, self.scale);
+        let mut e = InputEvent::new(BK_EV_RESIZED, a as i32, b as i32, lw as i32, lh as i32, self.mods);
+        e.fx = self.scale as f32;
+        Some(e)
     }
 
     pub(crate) fn key_down(&self, key: i32) -> bool {
@@ -302,6 +367,7 @@ impl Input {
 
     fn handle(&mut self, ev: Event<()>, window: &Window, logical: (u32, u32)) {
         if let Event::WindowEvent { event, .. } = ev {
+            self.scale = window.scale_factor();
             let size = window.inner_size();
             let events = self.translate(&event, (size.width, size.height), logical);
             self.queue.extend(events);
@@ -315,7 +381,11 @@ impl Input {
         let one = |kind: u32, a: i32, b: i32, c: i32, d: i32| vec![InputEvent::new(kind, a, b, c, d, m)];
         match ev {
             WindowEvent::CloseRequested => one(BK_EV_QUIT, 0, 0, 0, 0),
-            WindowEvent::Resized(s) => one(BK_EV_RESIZED, s.width as i32, s.height as i32, 0, 0),
+            WindowEvent::Resized(s) => self.resized((s.width, s.height)).into_iter().collect(),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.scale = *scale_factor;
+                self.resized(phys).into_iter().collect()
+            }
             WindowEvent::Focused(gained) => one(if *gained { BK_EV_FOCUSGAINED } else { BK_EV_FOCUSLOST }, 0, 0, 0, 0),
             WindowEvent::ModifiersChanged(mods) => {
                 self.mods = mods_from(mods.state()); // the exact state, as the OS reports it
@@ -335,7 +405,7 @@ impl Input {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = (position.x, position.y);
-                let (x, y) = to_logical(self.mouse, phys, logical);
+                let (x, y) = to_logical(self.mouse, phys, self.target(phys, logical));
                 let (dx, dy) = self.last_pos.map_or((0, 0), |(px, py)| (x - px, y - py));
                 self.last_pos = Some((x, y));
                 one(BK_EV_MOUSEMOTION, x, y, dx, dy)
@@ -350,7 +420,7 @@ impl Input {
                 one(BK_EV_MOUSELEAVE, x, y, 0, 0)
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let (x, y) = to_logical(self.mouse, phys, logical);
+                let (x, y) = to_logical(self.mouse, phys, self.target(phys, logical));
                 let b = match button {
                     MouseButton::Left => 1,
                     MouseButton::Middle => 2,
@@ -363,7 +433,7 @@ impl Input {
                 one(kind, b, x, y, 0)
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (x, y) = to_logical(self.mouse, phys, logical);
+                let (x, y) = to_logical(self.mouse, phys, self.target(phys, logical));
                 let (fx, fy, precise) = match delta {
                     MouseScrollDelta::LineDelta(dx, dy) => (*dx, *dy, 0),
                     MouseScrollDelta::PixelDelta(p) => {
@@ -583,6 +653,10 @@ struct State {
     sb: softbuffer::Surface<Arc<Window>, Arc<Window>>,
     framebuffer: Box<Surface>,
     input: Input,
+    mode: u32,
+    high_dpi: bool,
+    min: (u32, u32),
+    max: (u32, u32),
 }
 
 pub struct Display {
@@ -610,10 +684,12 @@ impl Shown for Display {
     fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent> {
         let logical = (self.st.framebuffer.width(), self.st.framebuffer.height());
         let size = self.st.window.inner_size();
+        self.st.input.set_scale(self.st.window.scale_factor());
         self.st.input.translate(ev, (size.width, size.height), logical)
     }
     fn deliver(&mut self, e: &InputEvent) {
         self.st.input.deliver(e);
+        self.after_delivery(e);
     }
     fn present(&mut self) -> Result<(), String> {
         self.flip()
@@ -621,21 +697,145 @@ impl Shown for Display {
 }
 
 impl Display {
+    /// Open a `w` x `h` window (logical pixels) with a fixed surface of that size, scaled to fill the window.
     pub fn open(w: u32, h: u32, title: &str) -> Result<Self, String> {
+        Self::open_with(&WindowOptions::new(w, h), title)
+    }
+
+    /// Open a window as `opts` says. With `BK_SURFACE_FOLLOW` the surface starts at the window's size (in screen
+    /// pixels with `high_dpi`, else logical pixels) and is resized whenever you are given a `BK_EV_RESIZED` event.
+    /// Must be called on the main thread.
+    ///
+    /// ```no_run
+    /// use brightkiln::{Display, WindowOptions, BK_SURFACE_FOLLOW};
+    /// let opts = WindowOptions { surface: BK_SURFACE_FOLLOW, ..WindowOptions::new(800, 450) };
+    /// let mut d = Display::open_with(&opts, "follows its size").unwrap();
+    /// println!("scale {}, surface {}", d.scale_factor(), d.surface().width());
+    /// ```
+    pub fn open_with(opts: &WindowOptions, title: &str) -> Result<Self, String> {
+        opts.validate()?;
         let event_loop = take_event_loop()?;
-        let window = create_window(&event_loop, w, h, title)?;
-        let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
-        let sb = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
+        let made = (|| {
+            let window = create_window(&event_loop, opts, title)?;
+            let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
+            let sb = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
+            Ok::<_, String>((window, context, sb))
+        })();
+        let (window, context, sb) = match made {
+            Ok(m) => m,
+            Err(e) => {
+                park_event_loop(event_loop); // keep it for the next window: winit makes only one
+                return Err(e);
+            }
+        };
+        let high_dpi = opts.high_dpi != 0;
+        let follow = (opts.surface == BK_SURFACE_FOLLOW).then_some(high_dpi);
+        let (phys, scale) = (window.inner_size(), window.scale_factor());
+        let (fw, fh) = follow
+            .and_then(|hd| follow_size((phys.width, phys.height), scale, hd))
+            .unwrap_or((opts.width, opts.height));
+        let Some(framebuffer) = Surface::try_new(fw, fh) else {
+            window.set_visible(false);
+            park_event_loop(event_loop);
+            return Err("window size too large".to_string());
+        };
+        let mut input = Input::new();
+        input.set_follow(follow);
+        input.set_scale(scale);
         Ok(Self {
             event_loop: Some(event_loop),
             st: State {
                 window,
                 _context: context,
                 sb,
-                framebuffer: Box::new(Surface::try_new(w, h).ok_or("window size too large")?),
-                input: Input::new(),
+                framebuffer: Box::new(framebuffer),
+                input,
+                mode: opts.surface,
+                high_dpi,
+                min: (opts.min_width, opts.min_height),
+                max: (opts.max_width, opts.max_height),
             },
         })
+    }
+
+    /// `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW`.
+    pub fn surface_mode(&self) -> u32 {
+        self.st.mode
+    }
+
+    /// Whether a following surface has one pixel per screen pixel (see [`WindowOptions::high_dpi`]).
+    pub fn high_dpi(&self) -> bool {
+        self.st.high_dpi
+    }
+
+    /// Switch the surface between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
+    /// it at once and queues a `BK_EV_RESIZED` event with its size; switching to `BK_SURFACE_FIXED` keeps its
+    /// current size (scaled to fill the window from then on).
+    pub fn set_surface_mode(&mut self, mode: u32, high_dpi: bool) -> Result<(), String> {
+        if mode != BK_SURFACE_FIXED && mode != BK_SURFACE_FOLLOW {
+            return Err(SURFACE_MODE_ERROR.to_string());
+        }
+        (self.st.mode, self.st.high_dpi) = (mode, high_dpi);
+        let follow = (mode == BK_SURFACE_FOLLOW).then_some(high_dpi);
+        self.st.input.set_follow(follow);
+        if follow.is_some() {
+            let size = self.st.window.inner_size();
+            self.st.input.set_scale(self.st.window.scale_factor());
+            if let Some(e) = self.st.input.resized((size.width, size.height)) {
+                self.resize_framebuffer(e.a as u32, e.b as u32);
+                self.st.input.push(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// The window's scale factor: screen pixels per logical pixel (2 on most high-DPI screens).
+    pub fn scale_factor(&self) -> f64 {
+        self.st.window.scale_factor()
+    }
+
+    /// The window's inner size in screen (physical) pixels.
+    pub fn window_size(&self) -> (u32, u32) {
+        let s = self.st.window.inner_size();
+        (s.width, s.height)
+    }
+
+    /// Let the user resize the window, or not.
+    pub fn set_resizable(&self, resizable: bool) {
+        self.st.window.set_resizable(resizable);
+    }
+
+    /// The smallest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
+    /// it is larger than the maximum.
+    pub fn set_min_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+        check_limits((w, h), self.st.max)?;
+        self.st.min = (w, h);
+        self.st.window.set_min_inner_size(min_limit((w, h)));
+        Ok(())
+    }
+
+    /// The largest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
+    /// it is smaller than the minimum.
+    pub fn set_max_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+        check_limits(self.st.min, (w, h))?;
+        self.st.max = (w, h);
+        self.st.window.set_max_inner_size(max_limit((w, h)));
+        Ok(())
+    }
+
+    /// A following surface takes its new size when the program is given the `BK_EV_RESIZED` event, so the two
+    /// always agree.
+    fn after_delivery(&mut self, e: &InputEvent) {
+        if e.kind == BK_EV_RESIZED && self.st.mode == BK_SURFACE_FOLLOW && e.a > 0 && e.b > 0 {
+            self.resize_framebuffer(e.a as u32, e.b as u32);
+        }
+    }
+
+    fn resize_framebuffer(&mut self, w: u32, h: u32) {
+        let fb = &mut self.st.framebuffer;
+        if (fb.width(), fb.height()) != (w, h) {
+            fb.resize(w, h);
+        }
     }
 
     /// The drawing surface (what `flip` presents).
@@ -703,7 +903,9 @@ impl Display {
     pub fn poll(&mut self) -> Option<InputEvent> {
         let logical = (self.st.framebuffer.width(), self.st.framebuffer.height());
         let el = self.event_loop.as_mut()?;
-        self.st.input.poll(el, &self.st.window, logical)
+        let e = self.st.input.poll(el, &self.st.window, logical)?;
+        self.after_delivery(&e);
+        Some(e)
     }
 
     /// Present the framebuffer (nearest-neighbour scaled to the window).
@@ -736,6 +938,48 @@ mod tests {
 
     const WIN: (u32, u32) = (200, 100);
     const FB: (u32, u32) = (100, 50);
+
+    fn resize_to(inp: &mut Input, w: u32, h: u32) -> Vec<InputEvent> {
+        inp.translate(&WindowEvent::Resized(winit::dpi::PhysicalSize::new(w, h)), (w, h), FB)
+    }
+
+    #[test]
+    fn a_fixed_surface_reports_the_window_size_and_scales_the_mouse() {
+        let mut inp = Input::new();
+        inp.set_scale(2.0);
+        let e = resize_to(&mut inp, 200, 100).remove(0);
+        assert_eq!((e.kind, e.a, e.b, e.c, e.d, e.fx), (BK_EV_RESIZED, 200, 100, 100, 50, 2.0));
+        let m = moved(&mut inp, 150.0, 90.0);
+        assert_eq!((m.a, m.b), (75, 45));
+        // a window with no area is still reported, as before
+        assert_eq!(resize_to(&mut inp, 0, 0).len(), 1);
+    }
+
+    #[test]
+    fn a_following_surface_reports_its_own_size_and_maps_the_mouse_to_it() {
+        let mut inp = Input::new();
+        inp.set_scale(2.0);
+        inp.set_follow(Some(true));
+        let e = resize_to(&mut inp, 200, 100).remove(0);
+        assert_eq!((e.a, e.b, e.c, e.d, e.fx), (200, 100, 100, 50, 2.0));
+        let m = moved(&mut inp, 150.0, 90.0); // one surface pixel per screen pixel
+        assert_eq!((m.a, m.b), (150, 90));
+        inp.set_follow(Some(false));
+        let e = resize_to(&mut inp, 200, 100).remove(0);
+        assert_eq!((e.a, e.b, e.c, e.d), (100, 50, 100, 50));
+        let m = moved(&mut inp, 151.0, 91.0); // one surface pixel per logical pixel
+        assert_eq!((m.a, m.b), (75, 45));
+        assert!(resize_to(&mut inp, 0, 0).is_empty(), "no area: the surface keeps its size");
+    }
+
+    #[test]
+    fn size_limits_with_zero_sides() {
+        use winit::dpi::LogicalSize;
+        assert_eq!(min_limit((0, 0)), None);
+        assert_eq!(min_limit((0, 50)), Some(LogicalSize::new(1, 50)));
+        assert_eq!(max_limit((0, 0)), None);
+        assert_eq!(max_limit((300, 0)), Some(LogicalSize::new(300, NO_MAX)));
+    }
 
     fn moved(inp: &mut Input, x: f64, y: f64) -> InputEvent {
         let ev = WindowEvent::CursorMoved { device_id: dev(), position: PhysicalPosition::new(x, y) };

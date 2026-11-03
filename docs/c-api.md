@@ -125,6 +125,52 @@ bk_gpu_window_run(window, on_event, on_frame, user_data, 0 /* fps: 0 = display r
 `bk_display_run` does the same for the software window. The frame callback must not call the flip function:
 the loop presents the frame itself.
 
+## Window size and high-DPI screens
+
+A window opened with `bk_display_open` has a fixed surface: it keeps the size it was opened at and is scaled to fill
+the window. For a surface that follows the window's size, open the window with `bk_display_open_ex` and options made
+by `bk_window_options`:
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkWindowOptions o = bk_window_options(800, 450);    /* fixed surface, resizable, high-DPI on, no limits */
+  o.surface = BK_SURFACE_FOLLOW;                      /* the surface takes the window's size */
+  o.min_width = 400;                                  /* the user cannot make it narrower (0: no limit) */
+  o.min_height = 225;
+  if (bk_window_options_check(&o) != BK_OK) return 1;
+
+  o.max_width = 300;                                  /* narrower than the minimum: refused */
+  if (bk_window_options_check(&o) != BK_ERR_INVALID) return 2;
+  printf("checked\n");
+  return 0;
+}
+```
+
+With `BK_SURFACE_FOLLOW` the surface is resized when you are given the `BK_EV_RESIZED` event (by `bk_display_poll`
+or the run loop's event callback), so the event and the surface always agree: `a` and `b` are its new size, `c` and
+`d` the window's size in logical pixels and `fx` the scale factor. The `BkSurface` pointer stays valid; pointers from
+`bk_surface_pixels` do not. With `high_dpi` 1 the surface has one pixel per screen pixel (sharp on high-DPI screens),
+with 0 one per logical pixel. Mouse positions are always in the surface's pixels. While the window has no area
+(minimized) the surface keeps its size. `bk_surface_resize` resizes any surface the same way.
+
+```
+BkDisplay *bk_display_open_ex(const BkWindowOptions *opts, const char *title, size_t title_len);
+int32_t bk_display_set_surface_mode(BkDisplay *d, uint32_t mode, int32_t high_dpi); /* switch at any time */
+int32_t bk_display_surface_mode(const BkDisplay *d);                                /* BK_SURFACE_FIXED or _FOLLOW */
+int32_t bk_display_high_dpi(const BkDisplay *d);
+int32_t bk_display_scale_factor(const BkDisplay *d, double *out);                  /* screen pixels per logical one */
+int32_t bk_display_window_size(const BkDisplay *d, uint32_t *w, uint32_t *h);       /* screen pixels */
+int32_t bk_display_set_resizable(BkDisplay *d, int32_t resizable);
+int32_t bk_display_set_min_size(BkDisplay *d, uint32_t w, uint32_t h);             /* logical pixels; 0: no limit */
+int32_t bk_display_set_max_size(BkDisplay *d, uint32_t w, uint32_t h);
+```
+
+Switching to `BK_SURFACE_FOLLOW` resizes the surface at once and queues a `BK_EV_RESIZED` event; switching back to
+`BK_SURFACE_FIXED` keeps the current size. Limits that cross are refused with `BK_ERR_INVALID`.
+
 ## Audio
 
 Define `BK_AUDIO` before including `brightkiln.h` to see these declarations (the library has them when it is built with the

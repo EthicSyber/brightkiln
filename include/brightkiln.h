@@ -1773,6 +1773,16 @@
  */
 #define BK_MAX_TIMERS 100000
 
+/**
+ * The surface keeps the size it was opened at and is scaled to fill the window (the default).
+ */
+#define BK_SURFACE_FIXED 0
+
+/**
+ * The surface takes the window's size whenever the window is resized, so nothing is stretched.
+ */
+#define BK_SURFACE_FOLLOW 1
+
 #if defined(BK_WINDOW)
 #define BK_EV_QUIT 1
 #endif
@@ -2066,6 +2076,50 @@ typedef struct BkSurface BkSurface;
 
 typedef struct BkTimers BkTimers;
 
+/**
+ * How to open a window: start from `bk_window_options` (Rust: `WindowOptions::new`) and change what you need.
+ * Yes/no fields are 1 or 0. Sizes are in logical pixels.
+ */
+typedef struct {
+  /**
+   * The window's width; with `BK_SURFACE_FIXED`, also the surface's.
+   */
+  uint32_t width;
+  /**
+   * The window's height; with `BK_SURFACE_FIXED`, also the surface's.
+   */
+  uint32_t height;
+  /**
+   * `BK_SURFACE_FIXED` (the default) or `BK_SURFACE_FOLLOW`.
+   */
+  uint32_t surface;
+  /**
+   * With `BK_SURFACE_FOLLOW`: 1 (the default) for one surface pixel per screen pixel, sharp on high-DPI screens;
+   * 0 for one per logical pixel (the same size on every screen, scaled up on high-DPI ones).
+   */
+  int32_t high_dpi;
+  /**
+   * 1 (the default) if the user may resize the window.
+   */
+  int32_t resizable;
+  /**
+   * The narrowest the user can make the window; 0 for no limit.
+   */
+  uint32_t min_width;
+  /**
+   * The shortest the user can make the window; 0 for no limit.
+   */
+  uint32_t min_height;
+  /**
+   * The widest the user can make the window; 0 for no limit.
+   */
+  uint32_t max_width;
+  /**
+   * The tallest the user can make the window; 0 for no limit.
+   */
+  uint32_t max_height;
+} BkWindowOptions;
+
 #if defined(BK_AUDIO)
 /**
  * How to play a sound. Fill it with `bk_play_options_default` and change what you need.
@@ -2321,7 +2375,9 @@ typedef struct {
  * - `BK_EV_MOUSEWHEEL`: `fx`, `fy` = scroll in lines (positive: right / up), `c` = 1 if the device reports
  *   pixels (a touchpad), `a`, `b` = pointer x, y.
  * - `BK_EV_MOUSEENTER`, `BK_EV_MOUSELEAVE`: `a`, `b` = last pointer x, y.
- * - `BK_EV_RESIZED`: `a`, `b` = new window size in pixels.
+ * - `BK_EV_RESIZED`: `a`, `b` = the new size of the surface (or canvas) if it follows the window
+ *   (`BK_SURFACE_FOLLOW`), else of the window in screen pixels; `c`, `d` = the window's size in logical pixels;
+ *   `fx` = the scale factor (screen pixels per logical pixel).
  * - `BK_EV_DROPFILE`: `text` = the dropped file's path.
  * - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
  *
@@ -3709,12 +3765,33 @@ void bk_buffer_free(uint8_t *p, size_t len);
 
 void bk_surface_free(BkSurface *s);
 
+/**
+ * Change a surface's size in place, keeping the pixels that still fit (top-left aligned); new pixels are
+ * transparent and the clip is reset to the whole surface. The surface pointer stays valid; pointers from
+ * `bk_surface_pixels` do not. `BK_ERR_INVALID` (nothing changed) if the size is too large (see `BK_MAX_PIXELS`).
+ */
+int32_t bk_surface_resize(BkSurface *s,
+                          uint32_t w,
+                          uint32_t h);
+
+/**
+ * Default options for a `w` x `h` window (logical pixels): a fixed surface of that size, resizable, high-DPI on, no
+ * size limits. Change the fields you need and pass them to `bk_display_open_ex`.
+ */
+BkWindowOptions bk_window_options(uint32_t w,
+                                  uint32_t h);
+
+/**
+ * Check window options without opening a window: `BK_OK`, or `BK_ERR_INVALID` with the reason in `bk_last_error`.
+ */
+int32_t bk_window_options_check(const BkWindowOptions *opts);
+
 uint32_t bk_surface_width(const BkSurface *s);
 
 uint32_t bk_surface_height(const BkSurface *s);
 
 /**
- * Pointer to w*h*4 RGBA bytes; valid until the surface is freed.
+ * Pointer to w*h*4 RGBA bytes; valid until the surface is freed or resized.
  */
 const uint8_t *bk_surface_pixels(const BkSurface *s);
 
@@ -9995,6 +10072,78 @@ int32_t bk_display_flip(BkDisplay *d);
 
 #if defined(BK_WINDOW)
 int32_t bk_display_set_title(BkDisplay *d, const char *title);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Open a window as `opts` says (see `bk_window_options`), titled with `title_len` bytes of UTF-8 at `title`
+ * (null with 0 for no title). Must be called on the main thread. Returns null on failure, with the reason in
+ * `bk_last_error`.
+ */
+BkDisplay *bk_display_open_ex(const BkWindowOptions *opts,
+                              const char *title,
+                              size_t title_len);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW` (or an error).
+ */
+int32_t bk_display_surface_mode(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * 1 if a following surface has one pixel per screen pixel, 0 if one per logical pixel.
+ */
+int32_t bk_display_high_dpi(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Switch the surface between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
+ * it at once and queues a `BK_EV_RESIZED` event; switching to `BK_SURFACE_FIXED` keeps its current size.
+ */
+int32_t bk_display_set_surface_mode(BkDisplay *d,
+                                    uint32_t mode,
+                                    int32_t high_dpi);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The window's scale factor: screen pixels per logical pixel (2 on most high-DPI screens).
+ */
+int32_t bk_display_scale_factor(const BkDisplay *d, double *out);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The window's inner size in screen (physical) pixels.
+ */
+int32_t bk_display_window_size(const BkDisplay *d, uint32_t *w, uint32_t *h);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Let the user resize the window (1) or not (0).
+ */
+int32_t bk_display_set_resizable(BkDisplay *d, int32_t resizable);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The smallest size the user can make the window, in logical pixels (0 on a side: no limit there).
+ * `BK_ERR_INVALID` if it is larger than the maximum.
+ */
+int32_t bk_display_set_min_size(BkDisplay *d, uint32_t w, uint32_t h);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The largest size the user can make the window, in logical pixels (0 on a side: no limit there).
+ * `BK_ERR_INVALID` if it is smaller than the minimum.
+ */
+int32_t bk_display_set_max_size(BkDisplay *d, uint32_t w, uint32_t h);
 #endif
 
 #if defined(BK_WINDOW)

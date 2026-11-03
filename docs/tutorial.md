@@ -151,6 +151,40 @@ bk.display.quit()
 Open the window on the **main thread**, and only one window can exist at a time. If a window cannot be opened
 (for example on a machine with no display) `set_mode` raises `RuntimeError`.
 
+### Windows that follow their size
+
+A window's surface keeps the size you opened it at and is scaled to fill the window, so a game drawn for 640 x 360
+looks the same however the window is resized. For tools and UIs that should use the space instead, open the window
+with `follow=True`: the surface then takes the window's size, and a `VIDEORESIZE` event tells you when it changed.
+On a high-DPI screen (a Retina display, say) the surface has one pixel per screen pixel, so it is sharp; scale what
+you draw by `display.get_scale()`, which is 2.0 there.
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "Resize me", follow=True, min_size=(320, 180))
+scale = bk.display.get_scale()
+print("scale", scale, "surface", screen.get_size())
+frames, running = 0, True
+while running and frames < 60:
+    for event in bk.event.get():
+        if event.type == bk.QUIT:
+            running = False
+        elif event.type == bk.VIDEORESIZE:
+            scale = event.scale
+            print("the surface is now", event.size)  # it already has that size
+    w, h = screen.get_size()
+    panel = int(120 * scale)
+    screen.fill((16, 18, 28))
+    bk.draw.rect(screen, (60, 64, 80), (w - panel, 0, panel, h))  # a side panel that stays on the right edge
+    bk.display.flip()
+    frames += 1
+bk.display.quit()
+```
+
+`display.set_follow()` switches at any time, `set_resizable`, `set_min_size` and `set_max_size` change the window's
+limits, and `get_window_size()` gives its size in screen pixels.
+
 ## 6. Keyboard, mouse and focus
 
 There are two ways to learn what the player is doing, and they answer different questions:

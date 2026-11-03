@@ -39,6 +39,7 @@ _sig = {
     "bk_surface_encode_png": (c_int32, [_P, POINTER(POINTER(c_uint8)), POINTER(c_size_t)]),
     "bk_buffer_free": (None, [POINTER(c_uint8), c_size_t]),
     "bk_surface_width": (c_uint32, [_P]),
+    "bk_surface_resize": (c_int32, [_P, c_uint32, c_uint32]),
     "bk_surface_height": (c_uint32, [_P]),
     "bk_surface_pixels": (POINTER(c_uint8), [_P]),
     "bk_surface_fill": (c_int32, [_P, c_uint32]),
@@ -336,6 +337,16 @@ class Surface:
     def get_size(self):
         """(width, height) in pixels."""
         return (_L.bk_surface_width(self._handle), _L.bk_surface_height(self._handle))
+
+    def resize(self, size):
+        """Change the size in place, keeping the pixels that still fit (top-left aligned); new pixels are
+        transparent and the clip is reset to the whole surface. Raises ValueError if the size is too large. A window
+        whose surface follows its size (`display.set_follow`) resizes its surface itself."""
+        w, h = _size(size)
+        code = _L.bk_surface_resize(self._handle, w, h)
+        if code == -4:
+            raise ValueError("surface too large")
+        _check(code)
 
     def get_width(self):
         """Width in pixels."""
@@ -679,7 +690,8 @@ class Event:
     `type` says what happened; the other attributes are filled in for the types they belong to and are None
     otherwise. See the reference for which type has which."""
 
-    __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path", "timer")
+    __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path", "timer",
+                 "window_size", "scale")
 
     def __init__(self, type, **kw):
         self.type = type
@@ -708,7 +720,7 @@ def _convert(e):
     if t == DROPFILE:
         return Event(t, path=e.text.decode("utf-8", "replace"), mods=mods)
     if t == VIDEORESIZE:
-        return Event(t, size=(e.a, e.b), mods=mods)
+        return Event(t, size=(e.a, e.b), window_size=(e.c, e.d), scale=float(e.fx), mods=mods)
     return Event(t, mods=mods)
 
 
@@ -753,20 +765,79 @@ def _run_loop(native_run, handle, target, on_frame, on_event, fps):
     _check(code)
 
 
+class _CWindowOptions(ctypes.Structure):
+    _fields_ = [
+        ("width", c_uint32), ("height", c_uint32), ("surface", c_uint32), ("high_dpi", c_int32), ("resizable", c_int32),
+        ("min_width", c_uint32), ("min_height", c_uint32), ("max_width", c_uint32), ("max_height", c_uint32),
+    ]
+
+
+_DISPLAY_SIGS = {
+    "bk_display_open_ex": (_P, [POINTER(_CWindowOptions), ctypes.c_char_p, ctypes.c_size_t]),
+    "bk_display_surface_mode": (c_int32, [_P]),
+    "bk_display_high_dpi": (c_int32, [_P]),
+    "bk_display_set_surface_mode": (c_int32, [_P, c_uint32, c_int32]),
+    "bk_display_scale_factor": (c_int32, [_P, POINTER(ctypes.c_double)]),
+    "bk_display_window_size": (c_int32, [_P, POINTER(c_uint32), POINTER(c_uint32)]),
+    "bk_display_set_resizable": (c_int32, [_P, c_int32]),
+    "bk_display_set_min_size": (c_int32, [_P, c_uint32, c_uint32]),
+    "bk_display_set_max_size": (c_int32, [_P, c_uint32, c_uint32]),
+}
+for _dn, (_dr, _da) in _DISPLAY_SIGS.items():
+    _dfn = getattr(_L, _dn, None)
+    if _dfn is not None:
+        _dfn.restype, _dfn.argtypes = _dr, _da
+
+
+def _flag(v, name):
+    if not isinstance(v, bool):
+        raise TypeError(f"{name} must be True or False")
+    return v
+
+
+def _limit(size):
+    """A window size limit: None for none, else (width, height) where 0 on a side means no limit there."""
+    return (0, 0) if size is None else _size(size)
+
+
+def _check_limits(lo, hi):
+    if (hi[0] and lo[0] > hi[0]) or (hi[1] and lo[1] > hi[1]):
+        raise ValueError("the minimum size is larger than the maximum size")
+
+
 class _Display:
     def __init__(self):
         self._h = None
         self._surf = None
+        self._min = self._max = (0, 0)
 
-    def set_mode(self, size, caption="brightkiln"):
-        """Open a window with a drawing surface of `size` and return that Surface. There is one window at a time: calling it again replaces the first. Raises RuntimeError if no window can be opened."""
+    def set_mode(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
+                 max_size=None):
+        """Open a window of `size` (logical pixels) and return its drawing Surface. There is one window at a time:
+        calling it again replaces the first.
+
+        By default the surface has the window's opening size and is scaled to fill the window. With `follow=True`
+        it takes the window's size instead, whenever the window is resized (a `VIDEORESIZE` event says so):
+        in screen pixels with `high_dpi=True` (sharp on high-DPI screens), else in logical pixels. `resizable`
+        says whether the user may resize the window; `min_size` / `max_size` limit how far (logical pixels, None
+        or 0 on a side for no limit). Raises ValueError for a bad size or limits, RuntimeError if no window can be
+        opened."""
         w, h = _size(size)
-        if not hasattr(_L, "bk_display_open"):
+        if w < 1 or h < 1:
+            raise ValueError("the window size must be at least 1 x 1")
+        opts = _CWindowOptions(w, h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi")),
+                               int(_flag(resizable, "resizable")))
+        lo, hi = _limit(min_size), _limit(max_size)
+        _check_limits(lo, hi)
+        (opts.min_width, opts.min_height), (opts.max_width, opts.max_height) = lo, hi
+        if not hasattr(_L, "bk_display_open_ex"):
             raise RuntimeError("this build of libbrightkiln has no window support")
         self.quit()
-        self._h = _L.bk_display_open(w, h, str(caption).encode())
+        title = str(caption).encode()
+        self._h = _L.bk_display_open_ex(ctypes.byref(opts), title, len(title))
         if not self._h:
             raise RuntimeError("could not open a window (is a display available?)")
+        self._min, self._max = lo, hi
         self._surf = Surface._borrow(_L.bk_display_surface(self._h))
         _register_window("bk_display_", lambda: display._h, self)
         return self._surf
@@ -776,10 +847,61 @@ class _Display:
         return self._surf
 
     def set_size(self, size):
-        """Ask for the window to be resized (logical pixels). The window system may decline; the surface
-        keeps its size and is scaled to fit."""
+        """Ask for the window to be resized (logical pixels). The window system may decline. A fixed surface
+        keeps its size and is scaled to fit; a following one takes the new size (see `set_follow`)."""
         w, h = _size(size)
         _check(_L.bk_display_set_size(self._need(), w, h))
+
+    def get_follow(self):
+        """True if the surface follows the window's size (see `set_follow`)."""
+        m = _L.bk_display_surface_mode(self._need())
+        if m < 0:
+            _check(m)
+        return m == 1
+
+    def set_follow(self, follow, high_dpi=True):
+        """Make the surface follow the window's size (True) or keep its size and be scaled to fit (False).
+        Following resizes the surface at once (in screen pixels with `high_dpi`, else logical pixels) and queues a
+        `VIDEORESIZE` event with its size; turning it off keeps the current size. The Surface object stays the
+        same."""
+        h = self._need()
+        _check(_L.bk_display_set_surface_mode(h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi"))))
+
+    def get_scale(self):
+        """The window's scale factor: screen pixels per logical pixel (2.0 on most high-DPI screens). A UI drawn
+        on a following high-DPI surface looks right at this scale (`Ui.scale`)."""
+        v = ctypes.c_double()
+        _check(_L.bk_display_scale_factor(self._need(), ctypes.byref(v)))
+        return v.value
+
+    def get_window_size(self):
+        """The window's size in screen pixels, (width, height)."""
+        w, h = c_uint32(), c_uint32()
+        _check(_L.bk_display_window_size(self._need(), ctypes.byref(w), ctypes.byref(h)))
+        return (w.value, h.value)
+
+    def set_resizable(self, resizable):
+        """Let the user resize the window (True) or not."""
+        h = self._need()
+        _check(_L.bk_display_set_resizable(h, int(_flag(resizable, "resizable"))))
+
+    def set_min_size(self, size):
+        """The smallest size the user can make the window, in logical pixels (None, or 0 on a side, for no limit).
+        Raises ValueError if it is larger than the maximum."""
+        h = self._need()
+        lo = _limit(size)
+        _check_limits(lo, self._max)
+        _check(_L.bk_display_set_min_size(h, *lo))
+        self._min = lo
+
+    def set_max_size(self, size):
+        """The largest size the user can make the window, in logical pixels (None, or 0 on a side, for no limit).
+        Raises ValueError if it is smaller than the minimum."""
+        h = self._need()
+        hi = _limit(size)
+        _check_limits(self._min, hi)
+        _check(_L.bk_display_set_max_size(h, *hi))
+        self._max = hi
 
     def run(self, on_frame, on_event=None, fps=60):
         """Run a callback-driven main loop instead of polling.
