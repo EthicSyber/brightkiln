@@ -62,6 +62,12 @@ CASES = [
     ("ecs_demo.py", ["--poll"]),
     ("ecs_demo.py", ["--gpu"]),
     ("ecs_demo.py", ["--gpu", "--poll"]),
+    ("window_demo.py", []),
+    ("window_demo.py", ["--poll"]),
+    ("window_demo.py", ["--gpu"]),
+    ("window_demo.py", ["--gpu", "--poll"]),
+    ("window_demo.py", ["--second"]),
+    ("window_demo.py", ["--gpu", "--poll", "--second"]),
 ]
 
 
@@ -116,6 +122,14 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert ("systems: steer, patrol, fire, velocity, physics, transforms, hits, deaths, lifetime, flash, sparkle, "
                 "score, waves, animation, cleanup, emitters, camera" in r.stdout), r.stdout
         assert "wave 1" in r.stdout and "score: 0, wave: 1, ticks: " in r.stdout, r.stdout
+    if script == "window_demo.py":
+        assert ("actions: borderless, exclusive, maximize, windowed, back, follow, vsync, second, cursor"
+                in r.stdout), r.stdout
+        assert "monitors: " in r.stdout and ", video modes: " in r.stdout, r.stdout
+        # The second window opens before the loop and closes after it, in either loop.
+        assert ("second window opened (id " in r.stdout) == ("--second" in extra), r.stdout
+        assert ("second window closed" in r.stdout) == ("--second" in extra), r.stdout
+        assert "mode: windowed, follow: on, drops: 0, cursor: auto" in r.stdout, r.stdout
 
 
 def test_gamepad_demo_shows_a_virtual_pad():

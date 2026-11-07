@@ -1,6 +1,23 @@
 # Changelog
 ## 0.31.0 (unreleased)
 
+- Piece 5b1, the window demo. New `python/window_demo.py` covers every 0.31 point from one panel that reflows as the
+  window changes (follow mode at the window's scale): status rows for the window mode, logical window size, surface
+  size, scale, follow, vsync and the offered vsync modes (GPU), the monitors and the window's own; a list view of its
+  monitor's video modes (the pick starts at the monitor's own size and highest refresh rate); keys F11 (borderless),
+  Shift+F11 (exclusive fullscreen at the picked mode, a chord), M (maximized), W and Esc (windowed; Esc from windowed
+  quits), F (follow on/off), V (cycle vsync), N (a second window showing its own id, sizes and events) and C (cycle a
+  forced cursor shape, then back to the UI's); a grid with one cell per cursor shape (`set_widget_cursor`, so hovering
+  shows it); and a drop area listing the last 8 hover, drop and cancel events from either window with window, index
+  and full path. The `Game` never touches the window: `main` hands it a `WindowInfo` each frame and applies the
+  requests it queues. Both loops, both window kinds; `--second` opens the second window at start, and `--tour` (with
+  `--tour-frames N`) runs a scripted sequence through every mode, vsync mode, the second window and every cursor,
+  each mode or follow step waiting (up to 5 s) for the window to report the change; `--no-exclusive` leaves exclusive
+  fullscreen out. The slow monitor and video-mode lists are read only at start, after a mode change and when the
+  window moves to another monitor, never per frame or per resize.
+  Tests: `python/tests/test_window_demo.py` (requests, chords, Esc, drops, reflow at scale 2 and with follow off, the
+  cursor grid, the video-mode list, the tour, software vs GPU within 2, and `--tour` through real windows in both
+  loops and kinds) and six new run cases in `test_demos.py`.
 - Piece 5a, the UI demos on following windows. `python/ui_demo.py` and `python/editor_demo.py` open their windows
   with `follow=True` (software and GPU): the UI's viewport is the surface's size in screen pixels and its scale the
   window's scale factor, set after opening and on every `VIDEORESIZE`, so resizing the window reflows the panels
