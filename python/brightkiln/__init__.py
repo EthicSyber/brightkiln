@@ -935,6 +935,7 @@ for _dp in ("bk_display_", "bk_gpu_window_"):
     _DISPLAY_SIGS.update({
         _dp + "window_mode": (c_int32, [_P]),
         _dp + "set_window_mode": (c_int32, [_P, c_uint32, c_int32, POINTER(_CVideoMode)]),
+        _dp + "window_mode_changing": (c_int32, [_P]),
         _dp + "monitor_count": (c_int32, [_P]),
         _dp + "current_monitor": (c_int32, [_P, POINTER(c_uint32)]),
         _dp + "monitor_info": (c_int32, [_P, c_uint32, POINTER(_CMonitorInfo)]),
@@ -1178,7 +1179,8 @@ class _WindowControls:
         """Change the window's mode: `WINDOWED`, `BORDERLESS` (fullscreen at the monitor's own video mode),
         `MAXIMIZED` or `EXCLUSIVE` (fullscreen at `video_mode`, one of `list_modes(monitor)`). `monitor` is a
         monitor number from `get_monitors()` (None: the window's own). Raises ValueError for an unknown mode,
-        monitor or video mode. A `VIDEORESIZE` event follows once the window's size has changed."""
+        monitor or video mode. A `VIDEORESIZE` event follows once the window's size has changed. A change asked for
+        while an earlier one is still under way waits until the window has settled (`is_mode_changing`)."""
         h = self._need()
         _choice(mode, "mode", EXCLUSIVE)
         mon = -1 if monitor is None else _choice(monitor, "monitor", 2**31 - 1)
@@ -1194,6 +1196,12 @@ class _WindowControls:
         if r == _ERR_INVALID:
             raise ValueError(_last_error())
         _check(r)
+
+    def is_mode_changing(self):
+        """True while a mode change from `set_window_mode` is still under way or waiting for an earlier one to finish
+        (the window ends in the mode asked for last); False once it is done, and for a closed window."""
+        h = getattr(self, "_h", None)
+        return bool(h) and bool(self._c("window_mode_changing")(h))
 
     def get_monitors(self):
         """The monitors as a list of `Monitor`, numbered by their place in it (the order the system lists them)."""

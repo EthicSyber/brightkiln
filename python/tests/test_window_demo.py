@@ -344,12 +344,14 @@ def test_tour_waits_for_the_window_to_report_a_mode_change():
         for _ in range(8):                                    # settled, plus the step's own frames
             game.step(1 / 60)
         assert game.take_requests() == [("mode", bk.MAXIMIZED)]
-        for _ in range(round(demo.TOUR_RETRY * 60) + 2):       # not reported: asked again, once
+        game.set_info(_info(mode=bk.MAXIMIZED, changing=True))  # reported, but the library is still changing it
+        for _ in range(round(demo.TOUR_SETTLE * 60) + 8):
             game.step(1 / 60)
-        assert game.take_requests() == [("mode", bk.MAXIMIZED)]
-        for _ in range(round((demo.TOUR_WAIT - demo.TOUR_RETRY) * 60) + 2):  # still not: the tour goes on
+        assert game.take_requests() == [] and game.tour_at == 2
+        game.set_info(_info())                                # back to windowed: never reported, asked only once
+        for _ in range(round(demo.TOUR_WAIT * 60) + 2):       # the tour goes on with a note
             game.step(1 / 60)
-        assert game.take_requests() == [("mode", bk.WINDOWED)] and game.running
+        assert game.take_requests()[0] == ("mode", bk.WINDOWED) and game.running
     finally:
         game.close()
     # Time, not frames: at thousands of frames a second the wait lasts just as long.

@@ -751,6 +751,7 @@ mod display_ffi {
     /// for the window's own monitor. Exclusive fullscreen needs `video`, one of that monitor's modes from
     /// `bk_display_video_modes`; the other modes ignore it (it may be null). `BK_ERR_INVALID` for an unknown mode,
     /// monitor or video mode. The window system answers with a `BK_EV_RESIZED` event once the size has changed.
+    /// Asked for while an earlier change is under way, it waits (see `bk_display_window_mode_changing`).
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_set_window_mode(
         d: *const Display,
@@ -775,6 +776,15 @@ mod display_ffi {
             }
             Err(_) => BK_ERR_PANIC,
         }
+    }
+
+    /// 1 while a mode change from `bk_display_set_window_mode` is still under way or waiting for an earlier one,
+    /// else 0 (also for null). A change asked for during another (a fullscreen animation, say) is held until the window
+    /// has settled, and only the last one asked for is kept, so the window ends in the mode asked for last. Changes are
+    /// carried on while the program polls or runs the window.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_window_mode_changing(d: *const Display) -> i32 {
+        d.as_ref().map_or(0, |d| d.mode_changing() as i32)
     }
 
     /// How many monitors there are (numbered from 0, in the order the system lists them); negative on error.

@@ -3,9 +3,16 @@
  * where the scale factor is 1).
  * Build: cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/gpu_display_smoke.c -Ltarget/release
  *        -lbrightkiln */
+#define _POSIX_C_SOURCE 199309L
 #include <stdio.h>
 #include <string.h>
 #include "brightkiln.h"
+#include <time.h>
+
+static void nap_ms(long ms) {
+  struct timespec t = {0, ms * 1000000L};
+  nanosleep(&t, NULL);
+}
 
 static const char *last_error(void) {
   static uint8_t buf[256];
@@ -144,7 +151,20 @@ int main(void) {
     BkMonitorInfo info;
     CHECK(bk_gpu_window_monitor_info(d, 0, &info) == BK_OK && info.height > 0, 34);
     CHECK(bk_gpu_window_set_window_mode(d, BK_WINDOW_WINDOWED, 0, NULL) == BK_OK, 35);
+    CHECK(bk_gpu_window_window_mode_changing(d) == 0, 86);         /* already windowed: nothing to wait for */
+    CHECK(bk_gpu_window_set_window_mode(d, BK_WINDOW_BORDERLESS, -1, NULL) == BK_OK, 87);
+    CHECK(bk_gpu_window_set_window_mode(d, BK_WINDOW_MAXIMIZED, -1, NULL) == BK_OK, 88);
+    CHECK(bk_gpu_window_set_window_mode(d, BK_WINDOW_WINDOWED, -1, NULL) == BK_OK, 89);
+    CHECK(bk_gpu_window_window_mode_changing(d) == 1, 90);
+    for (int i = 0; i < 2000 && bk_gpu_window_window_mode_changing(d); i++) {
+      BkInputEvent x;
+      while (bk_gpu_window_poll(d, &x) == 1) {}
+      bk_gpu_window_flip(d);
+      nap_ms(5);
+    }
+    CHECK(bk_gpu_window_window_mode_changing(d) == 0 && bk_gpu_window_window_mode(d) == BK_WINDOW_WINDOWED, 91);
   }
+  CHECK(bk_gpu_window_window_mode_changing(NULL) == 0, 92);
 
   /* A second GPU window shares the first one's context, so an image made for one draws in the other. */
   BkSurface *px = bk_surface_new(4, 4);

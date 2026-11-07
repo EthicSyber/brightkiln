@@ -470,6 +470,19 @@ if e.type == bk.KEYDOWN and e.key == bk.K_F11:
     display.set_window_mode(bk.WINDOWED if full else bk.BORDERLESS)
 ```
 
+Changes can come faster than the window carries them out: going in and out of fullscreen is animated on some systems
+(macOS), and a change asked for during the animation would be lost there. So a change asked for while an earlier one
+is still under way waits until the window has settled (it has stopped resizing), and only the last one asked for is
+kept; if the window settles in another mode, the last one asked for is given again. The window ends in the mode
+asked for last. Changes are carried on while the
+program polls or runs the window. `get_window_mode` keeps reporting what the window is meanwhile.
+
+### display.is_mode_changing()
+
+True while a mode change from `display.set_window_mode` is still under way or waiting for an earlier one to finish;
+False once the window has settled in the mode asked for last, and for a closed window. A program can wait for it
+before reading sizes it means to keep, or show that a change is in progress.
+
 ### display.get_monitors()
 
 The monitors, as a list of `Monitor`, in the order the system lists them; a monitor's number is its place in the
@@ -1174,6 +1187,19 @@ if e.type == bk.KEYDOWN and e.key == bk.K_F11:
     full = win.get_window_mode() == bk.BORDERLESS
     win.set_window_mode(bk.WINDOWED if full else bk.BORDERLESS)
 ```
+
+Changes can come faster than the window carries them out: going in and out of fullscreen is animated on some systems
+(macOS), and a change asked for during the animation would be lost there. So a change asked for while an earlier one
+is still under way waits until the window has settled (it has stopped resizing), and only the last one asked for is
+kept; if the window settles in another mode, the last one asked for is given again. The window ends in the mode
+asked for last. Changes are carried on while the
+program polls or runs the window. `get_window_mode` keeps reporting what the window is meanwhile.
+
+### Window.is_mode_changing()
+
+True while a mode change from `Window.set_window_mode` is still under way or waiting for an earlier one to finish;
+False once the window has settled in the mode asked for last, and for a closed window. A program can wait for it
+before reading sizes it means to keep, or show that a change is in progress.
 
 ### Window.get_monitors()
 

@@ -219,6 +219,9 @@ bk.display.quit()
 ```
 
 For exclusive fullscreen pass one of the listed modes: `bk.display.set_window_mode(bk.EXCLUSIVE, video_mode=modes[0])`.
+Pressing F11 twice quickly is fine: a change asked for while another is still under way (a fullscreen animation) waits
+for the window to settle, and the window ends in the mode asked for last; `bk.display.is_mode_changing()` is True
+until then.
 A GPU window has the same calls, and also chooses how frames reach the screen: `vsync=bk.gpu.VSYNC_FIFO` (the
 default) waits for the display's refresh, `VSYNC_MAILBOX` waits too but always shows the newest frame, and
 `VSYNC_IMMEDIATE` shows frames at once (the least delay, but it can tear). `window.set_vsync(mode)` switches at any

@@ -243,6 +243,7 @@ pub(crate) fn pump_events() {
             });
         }
     });
+    advance_modes();
 }
 
 /// Route an event for a window that a `run()` loop is not drawing to that window's queue.
@@ -393,33 +394,209 @@ pub(crate) fn window_mode(w: &Window) -> u32 {
     }
 }
 
-/// Put the window in `mode`. `monitor` (borderless and exclusive) is a monitor number, `None` for the window's own
-/// monitor; exclusive fullscreen needs one of that monitor's video modes.
-pub(crate) fn set_window_mode(
+/// How long a window must go without resizing before a mode change counts as done.
+pub(crate) const MODE_QUIET: Duration = Duration::from_millis(250);
+/// The least time a change into or out of fullscreen counts as under way: the system may animate it, and changes
+/// asked for during the animation would be lost.
+pub(crate) const MODE_HOLD: Duration = Duration::from_secs(1);
+/// The longest a mode change counts as under way (a window system that ignores it, or a change that resizes nothing).
+pub(crate) const MODE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How many times the mode asked for last is given again when the window settles in another mode (leaving
+/// fullscreen, macOS can put back the maximized state the window had before it).
+pub(crate) const MODE_RETRIES: u32 = 2;
+
+/// What a mode change gives the window system: a window with a frame (maximized or not) or fullscreen.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ModeTarget {
+    Windowed { maximized: bool },
+    Full(Fullscreen),
+}
+
+/// A mode change: what to give the window system and the `BK_WINDOW_*` mode the window reports once it is done.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ModeReq<R> {
+    pub(crate) target: R,
+    pub(crate) mode: u32,
+}
+
+/// A mode change given to the window system, not yet done.
+struct Flight<R> {
+    target: R,
+    started: Instant,
+    resized: Option<Instant>,
+    hold: bool,
+}
+
+/// A window's mode changes. A change asked for while an earlier one is under way (a fullscreen animation, say) is
+/// held and given to the window system once the window has settled, so the window always ends in the mode asked for
+/// last. A change is done when the window has resized and then been quiet for `MODE_QUIET` (and, into or out of
+/// fullscreen, `MODE_HOLD` has passed since it started), or after `MODE_TIMEOUT` in any case. If the window then
+/// reports another mode than the one asked for last, that one is given again, up to `MODE_RETRIES` times.
+pub(crate) struct ModeChanger<R> {
+    flight: Option<Flight<R>>,
+    pending: Option<ModeReq<R>>,
+    // The change asked for last, until the window has settled in its mode (or the retries are used up).
+    want: Option<ModeReq<R>>,
+    retries: u32,
+}
+
+impl<R: PartialEq + Clone> ModeChanger<R> {
+    pub(crate) fn new() -> Self {
+        Self { flight: None, pending: None, want: None, retries: 0 }
+    }
+
+    /// A change asked for: returned to be applied now, or held (`None`) while an earlier one is under way. Only the
+    /// last held change is kept, and one asking for what the change under way gives replaces nothing.
+    pub(crate) fn request(&mut self, req: ModeReq<R>) -> Option<ModeReq<R>> {
+        self.want = Some(req.clone());
+        self.retries = 0;
+        match &self.flight {
+            None => {
+                self.pending = None;
+                Some(req)
+            }
+            Some(f) => {
+                self.pending = if f.target == req.target { None } else { Some(req) };
+                None
+            }
+        }
+    }
+
+    /// `req` is about to be given to a window that reports the mode `before`. A change to the mode the window is
+    /// already in is not waited for.
+    pub(crate) fn applied(&mut self, req: ModeReq<R>, before: u32, now: Instant) {
+        if before == req.mode {
+            self.flight = None;
+            self.want = None;
+            return;
+        }
+        let full = |m: u32| m == BK_WINDOW_BORDERLESS || m == BK_WINDOW_EXCLUSIVE;
+        let hold = full(before) || full(req.mode);
+        self.flight = Some(Flight { target: req.target, started: now, resized: None, hold });
+    }
+
+    /// The window has resized.
+    pub(crate) fn resized(&mut self, now: Instant) {
+        if let Some(f) = &mut self.flight {
+            f.resized = Some(now);
+        }
+    }
+
+    /// The change to apply now, if the change under way is done: the held one, or the one asked for last again when
+    /// the window reports another mode (`reported`).
+    pub(crate) fn poll(&mut self, now: Instant, reported: u32) -> Option<ModeReq<R>> {
+        if let Some(f) = &self.flight {
+            let since = now.saturating_duration_since(f.started);
+            let quiet = f.resized.is_some_and(|t| now.saturating_duration_since(t) >= MODE_QUIET);
+            let done = (quiet && (!f.hold || since >= MODE_HOLD)) || since >= MODE_TIMEOUT;
+            if !done {
+                return None;
+            }
+            self.flight = None;
+        }
+        if let Some(p) = self.pending.take() {
+            return Some(p);
+        }
+        let w = self.want.as_ref()?;
+        if reported == w.mode || self.retries >= MODE_RETRIES {
+            self.want = None;
+            return None;
+        }
+        self.retries += 1;
+        Some(w.clone())
+    }
+
+    /// Whether a change is under way, held, or not yet seen through.
+    pub(crate) fn changing(&self) -> bool {
+        self.flight.is_some() || self.pending.is_some() || self.want.is_some()
+    }
+}
+
+/// Check a mode change and work out what to give the window system. `monitor` (borderless and exclusive) is a
+/// monitor number, `None` for the window's own monitor; exclusive fullscreen needs one of that monitor's video modes.
+fn resolve_mode(
     w: &Window,
     mode: u32,
     monitor_no: Option<u32>,
     video: Option<&VideoMode>,
-) -> Result<(), String> {
+) -> Result<ModeReq<ModeTarget>, String> {
     check_window_mode(mode)?;
     let mon = match monitor_no {
         Some(i) => Some(monitor(w, i)?),
         None => None,
     };
-    match mode {
-        BK_WINDOW_WINDOWED | BK_WINDOW_MAXIMIZED => {
-            w.set_fullscreen(None);
-            w.set_maximized(mode == BK_WINDOW_MAXIMIZED);
-        }
-        BK_WINDOW_BORDERLESS => w.set_fullscreen(Some(Fullscreen::Borderless(mon))),
+    let target = match mode {
+        BK_WINDOW_WINDOWED | BK_WINDOW_MAXIMIZED => ModeTarget::Windowed { maximized: mode == BK_WINDOW_MAXIMIZED },
+        BK_WINDOW_BORDERLESS => ModeTarget::Full(Fullscreen::Borderless(mon)),
         _ => {
             let want = video.ok_or(NEED_VIDEO_MODE_ERROR)?;
             let mon = mon.or_else(|| w.current_monitor()).ok_or(NO_MONITOR_ERROR)?;
             let found = mon.video_modes().find(|m| to_mode(m) == *want).ok_or(UNKNOWN_VIDEO_MODE_ERROR)?;
-            w.set_fullscreen(Some(Fullscreen::Exclusive(found)));
+            ModeTarget::Full(Fullscreen::Exclusive(found))
         }
+    };
+    Ok(ModeReq { target, mode })
+}
+
+fn apply_mode(w: &Window, t: &ModeTarget) {
+    match t {
+        ModeTarget::Windowed { maximized } => {
+            w.set_fullscreen(None);
+            w.set_maximized(*maximized);
+        }
+        ModeTarget::Full(f) => w.set_fullscreen(Some(f.clone())),
+    }
+}
+
+/// Give a mode change to the window system, noting it first (the system may deliver events while it works).
+fn start_mode(w: &Window, input: &RefCell<Input>, req: ModeReq<ModeTarget>) {
+    let target = req.target.clone();
+    if let Ok(mut inp) = input.try_borrow_mut() {
+        inp.modes.applied(req, window_mode(w), Instant::now());
+    }
+    apply_mode(w, &target);
+}
+
+/// Put the window in `mode`. `monitor` (borderless and exclusive) is a monitor number, `None` for the window's own
+/// monitor; exclusive fullscreen needs one of that monitor's video modes. Asked for while an earlier change is under
+/// way, the change is held until the window has settled (see [`ModeChanger`]).
+pub(crate) fn set_window_mode(
+    w: &Window,
+    input: &RefCell<Input>,
+    mode: u32,
+    monitor_no: Option<u32>,
+    video: Option<&VideoMode>,
+) -> Result<(), String> {
+    let req = resolve_mode(w, mode, monitor_no, video)?;
+    let now = input.borrow_mut().modes.request(req);
+    if let Some(req) = now {
+        start_mode(w, input, req);
     }
     Ok(())
+}
+
+/// Whether a mode change is under way or held for the window.
+pub(crate) fn mode_changing(input: &RefCell<Input>) -> bool {
+    input.try_borrow().is_ok_and(|i| i.modes.changing())
+}
+
+/// Give every window whose mode change is done its held change, if any.
+pub(crate) fn advance_modes() {
+    type Due = (Arc<Window>, Rc<RefCell<Input>>, ModeReq<ModeTarget>);
+    let due: Vec<Due> = SESSION.with(|s| {
+        let Ok(s) = s.try_borrow() else { return Vec::new() };
+        s.windows
+            .iter()
+            .filter_map(|e| {
+                let input = e.input.upgrade()?;
+                let req = input.try_borrow_mut().ok()?.modes.poll(Instant::now(), window_mode(&e.window))?;
+                Some((e.window.clone(), input, req))
+            })
+            .collect()
+    });
+    for (w, input, req) in due {
+        start_mode(&w, &input, req);
+    }
 }
 
 /// What the program has been shown so far: the answers to "is this key down?" and "where is the pointer?".
@@ -517,6 +694,8 @@ pub(crate) struct Input {
     // The kind of the file event translated last (BK_EV_DROPFILE / BK_EV_DROPHOVER, 0 after any other event) and
     // its place in its drop.
     batch: (u32, i32),
+    // Mode changes under way or held.
+    pub(crate) modes: ModeChanger<ModeTarget>,
 }
 
 impl Input {
@@ -538,6 +717,7 @@ impl Input {
             drops: VecDeque::new(),
             drop_serial: 0,
             batch: (0, 0),
+            modes: ModeChanger::new(),
         }
     }
 
@@ -710,6 +890,9 @@ impl Input {
     /// The `InputEvent`s for a window event (none if it is not one we report; a key press can give two:
     /// the key and the text it types). `phys` is the window's size in pixels.
     pub(crate) fn translate(&mut self, ev: &WindowEvent, phys: (u32, u32), logical: (u32, u32)) -> Vec<InputEvent> {
+        if matches!(ev, WindowEvent::Resized(_)) {
+            self.modes.resized(Instant::now());
+        }
         let mut v = self.translate_event(ev, phys, logical);
         for e in &mut v {
             e.window = self.id;
@@ -1459,6 +1642,7 @@ pub(crate) fn run_loop<D: Shown>(
                 // Always poll. On macOS the OS runs its own loop while a window edge or title bar is held;
                 // it keeps calling a polling handler, but timer-based waits (`WaitUntil`) may not fire.
                 elwt.set_control_flow(ControlFlow::Poll);
+                advance_modes();
                 // Events that waited in a window's queue from before it joined the loop.
                 for id in joined_ids(main_id) {
                     let evs = take_queued(id);
@@ -1705,9 +1889,18 @@ impl Display {
 
     /// Change the window's mode. `monitor` picks the monitor for borderless and exclusive fullscreen (`None`: the
     /// window's own); exclusive fullscreen needs one of that monitor's [`video_modes`](Self::video_modes). The
-    /// window system answers with a `BK_EV_RESIZED` event once the size has changed.
+    /// window system answers with a `BK_EV_RESIZED` event once the size has changed. A change asked for while an
+    /// earlier one is still under way (a fullscreen animation, say) waits until the window has settled, and only the
+    /// last one asked for is kept, so the window ends in the mode asked for last; see
+    /// [`mode_changing`](Self::mode_changing).
     pub fn set_window_mode(&self, mode: u32, monitor: Option<u32>, video: Option<&VideoMode>) -> Result<(), String> {
-        set_window_mode(&self.st.window, mode, monitor, video)
+        set_window_mode(&self.st.window, &self.st.input, mode, monitor, video)
+    }
+
+    /// Whether a mode change from [`set_window_mode`](Self::set_window_mode) is still under way or waiting for an
+    /// earlier one. Changes are carried on while the program polls or runs the window.
+    pub fn mode_changing(&self) -> bool {
+        mode_changing(&self.st.input)
     }
 
     /// How many monitors there are (numbered from 0, in the order the system lists them).
@@ -1922,6 +2115,121 @@ impl Display {
 
 #[cfg(test)]
 mod tests {
+    // --- Mode changes held during another (ModeChanger) ---
+
+    fn mode_req(m: u32) -> ModeReq<u32> {
+        ModeReq { target: m, mode: m }
+    }
+
+    fn at(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn a_mode_change_asked_for_during_another_waits_and_the_last_one_wins() {
+        let t0 = Instant::now();
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        assert!(!c.changing());
+        let r = c.request(mode_req(BK_WINDOW_BORDERLESS)).expect("nothing under way: applied at once");
+        c.applied(r, BK_WINDOW_WINDOWED, t0);
+        assert!(c.changing());
+        assert!(c.request(mode_req(BK_WINDOW_MAXIMIZED)).is_none());
+        assert!(c.request(mode_req(BK_WINDOW_WINDOWED)).is_none());
+        // Reported and quiet after a resize, but into fullscreen: held for MODE_HOLD.
+        c.resized(at(t0, 300));
+        assert!(c.poll(at(t0, 700), BK_WINDOW_BORDERLESS).is_none());
+        // Still resizing after the hold: it waits for MODE_QUIET.
+        c.resized(at(t0, 1100));
+        assert!(c.poll(at(t0, 1200), BK_WINDOW_BORDERLESS).is_none());
+        assert!(c.changing());
+        let r = c.poll(at(t0, 1360), BK_WINDOW_BORDERLESS).expect("settled: the held change is due");
+        assert_eq!(r, mode_req(BK_WINDOW_WINDOWED));
+        c.applied(r, BK_WINDOW_BORDERLESS, at(t0, 1360));
+        assert!(c.changing());
+        // No resize: done after MODE_TIMEOUT, and the window reports the mode asked for.
+        assert!(c.poll(at(t0, 1360 + 2990), BK_WINDOW_WINDOWED).is_none() && c.changing());
+        assert!(c.poll(at(t0, 1360 + 3010), BK_WINDOW_WINDOWED).is_none());
+        assert!(!c.changing());
+        // Nothing under way: the next change is applied at once.
+        assert!(c.request(mode_req(BK_WINDOW_MAXIMIZED)).is_some());
+    }
+
+    #[test]
+    fn asking_for_what_the_change_under_way_gives_drops_the_held_one() {
+        let t0 = Instant::now();
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        let r = c.request(mode_req(BK_WINDOW_BORDERLESS)).unwrap();
+        c.applied(r, BK_WINDOW_WINDOWED, t0);
+        assert!(c.request(mode_req(BK_WINDOW_MAXIMIZED)).is_none());
+        assert!(c.request(mode_req(BK_WINDOW_BORDERLESS)).is_none());
+        c.resized(at(t0, 100));
+        assert!(c.poll(at(t0, 1010), BK_WINDOW_BORDERLESS).is_none());
+        assert!(!c.changing());
+    }
+
+    #[test]
+    fn mode_changes_outside_fullscreen_need_no_hold_but_a_resize() {
+        let t0 = Instant::now();
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        // The mode the window is already in: nothing to wait for.
+        let r = c.request(mode_req(BK_WINDOW_WINDOWED)).unwrap();
+        c.applied(r, BK_WINDOW_WINDOWED, t0);
+        assert!(!c.changing());
+        let r = c.request(mode_req(BK_WINDOW_MAXIMIZED)).unwrap();
+        c.applied(r, BK_WINDOW_WINDOWED, t0);
+        assert!(c.request(mode_req(BK_WINDOW_WINDOWED)).is_none());
+        // Reported, but no resize yet: not done.
+        assert!(c.poll(at(t0, 500), BK_WINDOW_MAXIMIZED).is_none() && c.changing());
+        c.resized(at(t0, 510));
+        assert!(c.poll(at(t0, 700), BK_WINDOW_MAXIMIZED).is_none());
+        assert_eq!(c.poll(at(t0, 770), BK_WINDOW_MAXIMIZED), Some(mode_req(BK_WINDOW_WINDOWED)));
+        // A resize from before a change started is not counted for it.
+        let r = c.request(mode_req(BK_WINDOW_WINDOWED)).unwrap();
+        c.applied(r, BK_WINDOW_MAXIMIZED, at(t0, 800));
+        assert!(c.poll(at(t0, 1100), BK_WINDOW_WINDOWED).is_none() && c.changing());
+    }
+
+    #[test]
+    fn a_window_that_settles_in_another_mode_is_asked_again() {
+        let t0 = Instant::now();
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        let r = c.request(mode_req(BK_WINDOW_WINDOWED)).unwrap();
+        c.applied(r, BK_WINDOW_BORDERLESS, t0);
+        c.resized(at(t0, 400));
+        // Left fullscreen, but the system put back the maximized state: windowed is given again.
+        assert_eq!(c.poll(at(t0, 1010), BK_WINDOW_MAXIMIZED), Some(mode_req(BK_WINDOW_WINDOWED)));
+        assert!(c.changing());
+        for n in 0..MODE_RETRIES {
+            let r = mode_req(BK_WINDOW_WINDOWED);
+            c.applied(r, BK_WINDOW_MAXIMIZED, at(t0, 2000 + 4000 * n as u64));
+            let after = at(t0, 2000 + 4000 * n as u64 + 3010);
+            let again = c.poll(after, BK_WINDOW_MAXIMIZED);
+            if n + 1 < MODE_RETRIES {
+                assert_eq!(again, Some(mode_req(BK_WINDOW_WINDOWED)));
+            } else {
+                assert!(again.is_none(), "the retries are used up");
+            }
+        }
+        assert!(!c.changing());
+        // Settled in the mode asked for: nothing more.
+        let r = c.request(mode_req(BK_WINDOW_MAXIMIZED)).unwrap();
+        c.applied(r, BK_WINDOW_WINDOWED, t0);
+        c.resized(at(t0, 100));
+        assert!(c.poll(at(t0, 400), BK_WINDOW_MAXIMIZED).is_none() && !c.changing());
+    }
+
+    #[test]
+    fn an_input_notes_resizes_for_the_change_under_way() {
+        let t0 = Instant::now();
+        let mut inp = Input::new();
+        let r = inp.modes.request(ModeReq { target: ModeTarget::Windowed { maximized: true }, mode: 2 }).unwrap();
+        inp.modes.applied(r, BK_WINDOW_WINDOWED, t0);
+        inp.translate(&WindowEvent::Resized(winit::dpi::PhysicalSize::new(300, 200)), (300, 200), (300, 200));
+        let later = Instant::now() + MODE_QUIET + Duration::from_millis(10);
+        assert!(inp.modes.poll(later, BK_WINDOW_MAXIMIZED).is_none());
+        assert!(!inp.modes.changing());
+    }
+
     use super::*;
     use winit::dpi::PhysicalPosition;
     use winit::event::{DeviceId, TouchPhase};

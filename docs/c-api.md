@@ -280,6 +280,7 @@ Monitors are numbered from 0 in the order the system lists them. Each call below
 ```
 int32_t bk_display_window_mode(const BkDisplay *d);              /* BK_WINDOW_*, as the system reports it now */
 int32_t bk_display_set_window_mode(const BkDisplay *d, uint32_t mode, int32_t monitor, const BkVideoMode *video);
+int32_t bk_display_window_mode_changing(const BkDisplay *d);     /* 1 while a mode change is under way or held */
 int32_t bk_display_monitor_count(const BkDisplay *d);
 int32_t bk_display_current_monitor(const BkDisplay *d, uint32_t *out);     /* BK_ERR_INVALID if unknown */
 int32_t bk_display_monitor_info(const BkDisplay *d, uint32_t i, BkMonitorInfo *out);
@@ -290,6 +291,13 @@ int32_t bk_gpu_window_vsync(const BkGpuWindow *d);                 /* BK_VSYNC_*
 int32_t bk_gpu_window_set_vsync(BkGpuWindow *d, uint32_t mode);    /* returns the mode now in use */
 size_t bk_gpu_window_vsync_modes(const BkGpuWindow *d, uint32_t *out, size_t cap); /* always has BK_VSYNC_FIFO */
 ```
+
+A mode change asked for while an earlier one is still under way (going in and out of fullscreen is animated on some
+systems, and a change asked for meanwhile would be lost there) waits until the window has settled (it has stopped
+resizing). Only the last change asked for is kept, and if the window settles in another mode it is given again, so
+the window ends in the mode asked for last. `bk_display_window_mode_changing` (`bk_gpu_window_window_mode_changing`) is 1 until then; changes are
+carried on while the program polls or runs the window, and `bk_display_window_mode` keeps reporting what the window
+is meanwhile.
 
 `monitor` is -1 for the window's own monitor. For `BK_WINDOW_EXCLUSIVE`, `video` must be one of the monitor's modes
 from `bk_display_video_modes` (`BK_ERR_INVALID` otherwise); the other modes ignore it, and it may be null. A

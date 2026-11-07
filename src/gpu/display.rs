@@ -11,10 +11,10 @@
 
 use super::{Canvas, GpuContext, GpuError};
 use crate::display::{
-    create_window, current_monitor, is_joined, join_shared, monitor_count, monitor_info, monitor_name, next_window_id,
-    poll_input, presented_by_loop, register_window, return_event_loop, run_loop, set_cursor_shape, set_driver,
-    set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_mode, with_event_loop, Input,
-    InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
+    create_window, current_monitor, is_joined, join_shared, mode_changing, monitor_count, monitor_info, monitor_name,
+    next_window_id, poll_input, presented_by_loop, register_window, return_event_loop, run_loop, set_cursor_shape,
+    set_driver, set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_mode,
+    with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
 };
 use crate::window_size::{
     check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
@@ -375,9 +375,17 @@ impl GpuDisplay {
     }
 
     /// Change the window's mode. `monitor` picks the monitor for borderless and exclusive fullscreen (`None`: the
-    /// window's own); exclusive fullscreen needs one of that monitor's [`video_modes`](Self::video_modes).
+    /// window's own); exclusive fullscreen needs one of that monitor's [`video_modes`](Self::video_modes). A change
+    /// asked for while an earlier one is still under way (a fullscreen animation, say) waits until the window has
+    /// settled, and only the last one asked for is kept; see [`mode_changing`](Self::mode_changing).
     pub fn set_window_mode(&self, mode: u32, monitor: Option<u32>, video: Option<&VideoMode>) -> Result<(), String> {
-        set_window_mode(&self.window, mode, monitor, video)
+        set_window_mode(&self.window, &self.input, mode, monitor, video)
+    }
+
+    /// Whether a mode change from [`set_window_mode`](Self::set_window_mode) is still under way or waiting for an
+    /// earlier one. Changes are carried on while the program polls or runs the window.
+    pub fn mode_changing(&self) -> bool {
+        mode_changing(&self.input)
     }
 
     /// How many monitors there are (numbered from 0, in the order the system lists them).

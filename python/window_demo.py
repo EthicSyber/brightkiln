@@ -63,12 +63,10 @@ DROPS_KEPT = 8
 EVENTS_KEPT = 8
 TOUR_FRAMES = 60
 # A tour step that changes the window waits in seconds of real time, not frames (a window being animated can run at
-# thousands of frames a second): until the window reports the change and then has not resized for TOUR_SETTLE s
-# (some systems report the new mode at once but animate the change, as macOS does going in and out of fullscreen, and
-# ignore another change asked for in the middle of that). It asks again once after TOUR_RETRY s, and goes on with a
-# note after TOUR_WAIT s.
+# thousands of frames a second): until the window reports the change, the library says no mode change is under way
+# (is_mode_changing: a change asked for during another is held until the window settles) and the window has not
+# resized for TOUR_SETTLE s. It goes on with a note after TOUR_WAIT s.
 TOUR_SETTLE = 1.0
-TOUR_RETRY = 2.0
 TOUR_WAIT = 5.0
 
 DEFAULTS = """\
@@ -99,19 +97,21 @@ TITLE = (255, 200, 80)
 
 
 class WindowInfo:
-    """What `main` reads from a window for the Game: `mode` (a `WINDOWED`... constant), `window_size` (logical
+    """What `main` reads from a window for the Game: `mode` (a `WINDOWED`... constant), `changing` (a mode change is
+    still under way: `is_mode_changing`), `window_size` (logical
     pixels), `surface_size` (surface pixels), `scale`, `follow`, `vsync` and `vsync_modes` (None and [] for a software
     window), `monitors` (a list of `bk.Monitor`), `monitor` (the number of the window's, or None) and `modes` (its
     video modes, a list of `bk.VideoMode`)."""
 
     __slots__ = ("mode", "window_size", "surface_size", "scale", "follow", "vsync", "vsync_modes", "monitors",
-                 "monitor", "modes")
+                 "monitor", "modes", "changing")
 
     def __init__(self, mode=bk.WINDOWED, window_size=(W, H), surface_size=(W, H), scale=1.0, follow=True, vsync=None,
-                 vsync_modes=(), monitors=(), monitor=None, modes=()):
+                 vsync_modes=(), monitors=(), monitor=None, modes=(), changing=False):
         self.mode, self.window_size, self.surface_size, self.scale = mode, window_size, surface_size, scale
         self.follow, self.vsync, self.vsync_modes = follow, vsync, list(vsync_modes)
         self.monitors, self.monitor, self.modes = list(monitors), monitor, list(modes)
+        self.changing = changing
 
 
 def read_info(win, target_size, monitors=None, monitor=None, modes=None):
@@ -125,7 +125,7 @@ def read_info(win, target_size, monitors=None, monitor=None, modes=None):
         modes = win.list_modes()
     return WindowInfo(win.get_window_mode(), (round(ww / scale), round(wh / scale)), target_size, scale,
                       win.get_follow(), win.get_vsync() if is_gpu else None, win.get_vsync_modes() if is_gpu else [],
-                      monitors, monitor, modes)
+                      monitors, monitor, modes, win.is_mode_changing())
 
 
 def default_mode(modes, monitor):
@@ -182,7 +182,7 @@ class Game:
         self.second_wanted, self.second_id, self.second_size, self.second_events = False, 0, None, []
         self.tour = self.tour_steps(exclusive) if tour else None
         self.tour_frames, self.tour_at, self.tour_next = max(1, tour_frames), 0, max(1, tour_frames)
-        self.tour_wait = None  # [what it waits for, the request function, a test of the WindowInfo, start, retried]
+        self.tour_wait = None  # (what it waits for, a test of the WindowInfo, start)
         self.clock = 0.0  # seconds of real time stepped so far
         self.last_resize = 0.0  # the clock at the main window's latest VIDEORESIZE
         self.font = bk.Font.builtin()
@@ -571,18 +571,15 @@ class Game:
 
     def tour_step(self):
         if self.tour_wait is not None:
-            name, fn, test, since, retried = self.tour_wait
+            name, test, since = self.tour_wait
             waited = self.clock - since
-            if test(self.info) and self.clock - max(since, self.last_resize) >= TOUR_SETTLE:
+            done = test(self.info) and not self.info.changing
+            if done and self.clock - max(since, self.last_resize) >= TOUR_SETTLE:
                 print(f"tour: {name} reached after {waited:.1f} s", flush=True)
             elif waited >= TOUR_WAIT:
                 print(f"tour: {name} not reported after {TOUR_WAIT:g} s (mode: "
                       f"{MODE_NAMES.get(self.info.mode, self.info.mode)}); going on", flush=True)
             else:
-                if waited >= TOUR_RETRY and not retried and not test(self.info):
-                    print(f"tour: {name} not reported after {TOUR_RETRY:g} s; asking again", flush=True)
-                    self.tour_wait[4] = True
-                    fn()
                 return
             self.tour_wait = None
             self.tour_next = self.frames + self.tour_frames
@@ -595,7 +592,7 @@ class Game:
             print(f"tour: {name}", flush=True)
             test = fn()
             if callable(test):
-                self.tour_wait = [name, fn, test, self.clock, False]
+                self.tour_wait = (name, test, self.clock)
             else:
                 self.tour_next = self.frames + self.tour_frames
         else:

@@ -10351,11 +10351,22 @@ int32_t bk_gpu_window_window_mode(const BkGpuWindow *d);
  * for the window's own monitor. Exclusive fullscreen needs `video`, one of that monitor's modes from
  * `bk_gpu_window_video_modes`; the other modes ignore it (it may be null). `BK_ERR_INVALID` for an unknown mode,
  * monitor or video mode. The window system answers with a `BK_EV_RESIZED` event once the size has changed.
+ * Asked for while an earlier change is under way, it waits (see `bk_gpu_window_window_mode_changing`).
  */
 int32_t bk_gpu_window_set_window_mode(const BkGpuWindow *d,
                                       uint32_t mode,
                                       int32_t monitor,
                                       const BkVideoMode *video);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * 1 while a mode change from `bk_gpu_window_set_window_mode` is still under way or waiting for an earlier one,
+ * else 0 (also for null). A change asked for during another (a fullscreen animation, say) is held until the window
+ * has settled, and only the last one asked for is kept, so the window ends in the mode asked for last. Changes are
+ * carried on while the program polls or runs the window.
+ */
+int32_t bk_gpu_window_window_mode_changing(const BkGpuWindow *d);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -10731,11 +10742,22 @@ int32_t bk_display_window_mode(const BkDisplay *d);
  * for the window's own monitor. Exclusive fullscreen needs `video`, one of that monitor's modes from
  * `bk_display_video_modes`; the other modes ignore it (it may be null). `BK_ERR_INVALID` for an unknown mode,
  * monitor or video mode. The window system answers with a `BK_EV_RESIZED` event once the size has changed.
+ * Asked for while an earlier change is under way, it waits (see `bk_display_window_mode_changing`).
  */
 int32_t bk_display_set_window_mode(const BkDisplay *d,
                                    uint32_t mode,
                                    int32_t monitor,
                                    const BkVideoMode *video);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * 1 while a mode change from `bk_display_set_window_mode` is still under way or waiting for an earlier one,
+ * else 0 (also for null). A change asked for during another (a fullscreen animation, say) is held until the window
+ * has settled, and only the last one asked for is kept, so the window ends in the mode asked for last. Changes are
+ * carried on while the program polls or runs the window.
+ */
+int32_t bk_display_window_mode_changing(const BkDisplay *d);
 #endif
 
 #if defined(BK_WINDOW)

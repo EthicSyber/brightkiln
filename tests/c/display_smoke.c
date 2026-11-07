@@ -2,9 +2,16 @@
  * more than one window at once (ids, events routed to the window they belong to), and one run loop drawing several.
  * Needs a display (run under xvfb-run, where the scale factor is 1).
  * Build: cc -Wall -Wextra -Werror -DBK_WINDOW -Iinclude tests/c/display_smoke.c -Ltarget/release -lbrightkiln */
+#define _POSIX_C_SOURCE 199309L
 #include <stdio.h>
 #include <string.h>
 #include "brightkiln.h"
+#include <time.h>
+
+static void nap_ms(long ms) {
+  struct timespec t = {0, ms * 1000000L};
+  nanosleep(&t, NULL);
+}
 
 static const char *last_error(void) {
   static uint8_t buf[256];
@@ -184,7 +191,17 @@ int main(void) {
     for (int i = 0; i < 5; i++) { BkInputEvent x; while (bk_display_poll(d, &x) == 1) {} bk_display_flip(d); }
     CHECK(bk_display_set_window_mode(d, BK_WINDOW_MAXIMIZED, -1, NULL) == BK_OK, 47);
     CHECK(bk_display_set_window_mode(d, BK_WINDOW_WINDOWED, -1, NULL) == BK_OK, 48);
+    /* Asked for while BORDERLESS is still under way, MAXIMIZED and then WINDOWED are held; only the last is kept. */
+    CHECK(bk_display_window_mode_changing(d) == 1, 128);
+    for (int i = 0; i < 2000 && bk_display_window_mode_changing(d); i++) {
+      BkInputEvent x;
+      while (bk_display_poll(d, &x) == 1) {}
+      bk_display_flip(d);
+      nap_ms(5);
+    }
+    CHECK(bk_display_window_mode_changing(d) == 0 && bk_display_window_mode(d) == BK_WINDOW_WINDOWED, 129);
   }
+  CHECK(bk_display_window_mode_changing(NULL) == 0, 130);
 
   /* A second window: its own id, its own events. Polling the first pumps the window system for both, and the
    * second's events wait in its own queue. */

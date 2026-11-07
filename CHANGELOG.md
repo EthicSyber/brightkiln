@@ -1,6 +1,25 @@
 # Changelog
 ## 0.31.0 (unreleased)
 
+- Piece 5b2a, mode changes that are never lost. On macOS a window-mode change asked for while a fullscreen animation
+  was still running was dropped (borderless, then maximized and windowed a few frames apart ended maximized). Now
+  every window keeps its mode changes: a change asked for while an earlier one is under way is held, only the last
+  one asked for is kept (one asking for what the change under way gives drops the held one), and it is given to the
+  window system once the window has settled: it has resized and then been quiet for 250 ms, and, into or out of
+  fullscreen, 1 s has passed since the change started; 3 s ends the wait in any case (a window system that ignores
+  the change). If the window then reports another mode than the one asked for last (leaving fullscreen, macOS can put
+  back the maximized state the window had before, and a change asked for as a window first appears can be lost), that
+  mode is asked for again, up to twice. Held changes are carried on while the program polls (`pump_events`) or runs the window
+  (each turn of the `run()` loop), for polled, run and joined windows alike. `set_window_mode` still checks the mode,
+  monitor and video mode at once and reports errors as before; `get_window_mode` keeps reporting what the window is.
+  New: Rust `Display::mode_changing` / `GpuDisplay::mode_changing`, C `bk_display_window_mode_changing` /
+  `bk_gpu_window_window_mode_changing` (1 while a change is under way or held, 0 also for null), Python
+  `is_mode_changing()` on every window. `python/window_demo.py`'s tour waits on it and no longer asks twice.
+  Tests: Rust unit tests of the bookkeeping (held and last wins, a request for the change under way, hold, quiet,
+  timeout, asking again when the window settles in another mode, no wait for the current mode, resizes noted by
+  `Input`), C checks (display_smoke 128-130, gpu_display_smoke
+  86-92: fast changes end in the last mode), `python/tests/test_mode_change.py` (fast changes in both kinds and both
+  loops end in the last mode).
 - Piece 5b1, the window demo. New `python/window_demo.py` covers every 0.31 point from one panel that reflows as the
   window changes (follow mode at the window's scale): status rows for the window mode, logical window size, surface
   size, scale, follow, vsync and the offered vsync modes (GPU), the monitors and the window's own; a list view of its
