@@ -85,7 +85,7 @@ _sig = {
     "bk_gpu_canvas_reset_clip": (c_int32, [_P]),
     "bk_gpu_canvas_clip": (c_int32, [_P] + [POINTER(c_int32)] * 4),
     "bk_gpu_window_open": (_P, [c_uint32, c_uint32, c_char_p]),
-    "bk_gpu_window_close": (None, [_P]),
+    "bk_gpu_window_close": (c_int32, [_P]),
     "bk_gpu_window_canvas": (_P, [_P]),
     "bk_gpu_window_image_new": (_P, [_P, _P]),
     "bk_gpu_window_flip": (c_int32, [_P]),
@@ -463,13 +463,20 @@ class Window(_WindowControls):
     def __del__(self):
         self.close()
 
-    def close(self, _close=_window_close):
-        """Close the window. Its canvas becomes unusable; images made from it keep working."""
+    def _frame_target(self):
+        return self.canvas
+
+    def close(self, _close=_window_close, _forget=_forget_window):
+        """Close the window. Its canvas becomes unusable; images made from it keep working. Closing it from a
+        callback of its own `run()` loop stops that loop; the window closes when `run()` returns."""
+        if self._in_run:
+            self._close_requested = True
+            return
         canvas = getattr(self, "canvas", None)
         if canvas is not None:
             canvas._h = None
         h, self._h = getattr(self, "_h", None), None
-        _forget_window(self)
+        _forget(self)
         if h and _close:
             _close(h)
 
@@ -563,7 +570,9 @@ class Window(_WindowControls):
         `on_frame(canvas)` is called whenever a frame is due: draw on `canvas`; the loop presents it. Return
         False to stop. `on_event(event)` gets input events; return False to stop (by default the loop stops
         when the window is closed). `fps=0` is paced by vsync. Frames keep coming while the window is being
-        resized, which polling cannot do on macOS. Call from the main thread; do not call `flip()`::
+        resized, which polling cannot do on macOS. Call from the main thread (`flip()` does nothing inside the
+        loop). Windows with a frame callback (`set_on_frame`, software ones too) are drawn by the loop as well;
+        see `display.run`::
 
             def frame(canvas):
                 canvas.clear((16, 18, 28))
@@ -571,7 +580,7 @@ class Window(_WindowControls):
 
             win.run(frame)
         """
-        _run_loop(_L.bk_gpu_window_run, self._handle, self.canvas, on_frame, on_event, fps)
+        _run_loop(_L.bk_gpu_window_run, self._handle, self.canvas, on_frame, on_event, fps, window=self)
 
 
 __all__ = ["Context", "Canvas", "Image", "Window", "default_context", "is_available", "HAS_GPU", "HAS_WINDOW",

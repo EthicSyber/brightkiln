@@ -3705,8 +3705,10 @@ typedef struct {
 
 #if defined(BK_WINDOW)
 /**
- * Called for each input event. Return 0 to stop the loop, nonzero to keep going. With no callback, the
- * loop stops when the window is closed.
+ * Called for each input event (of the window running the loop and of every window with a frame callback; see
+ * the event's `window`). Return 0 to stop the loop, nonzero to keep going. With no callback, the loop stops
+ * when the window running it is closed, and a closed window with a frame callback is hidden and leaves the loop
+ * (close it yourself afterwards).
  */
 typedef int32_t (*BkEventCallback)(void *user, const BkInputEvent *event);
 #endif
@@ -3773,12 +3775,54 @@ typedef struct {
   double scale;
 } BkMonitorInfo;
 
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * A frame callback for a GPU window that run loops draw (see `bk_gpu_window_set_on_frame`).
+ */
+typedef struct {
+  /**
+   * Passed back to `frame` and `release`.
+   */
+  void *user;
+  /**
+   * Called when a frame is due: draw on the window's canvas, return nonzero to present it and keep going,
+   * or 0 to stop the loop. Required.
+   */
+  int32_t (*frame)(void *user, BkGpuWindow *window);
+  /**
+   * Called once when the callback is dropped (replaced, cleared, or its window closed); may be null.
+   */
+  void (*release)(void *user);
+} BkGpuFrameFn;
+#endif
+
 #if defined(BK_WINDOW)
 /**
  * Called when a frame is due. Draw on the display's surface, then return nonzero to present it and keep
  * going, or 0 to stop. Do not call `bk_display_flip` from inside it.
  */
 typedef int32_t (*BkDisplayFrameCallback)(void *user, BkDisplay *display);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * A frame callback for a software window that `run()` loops draw (see `bk_display_set_on_frame`).
+ */
+typedef struct {
+  /**
+   * Passed back to `frame` and `release`.
+   */
+  void *user;
+  /**
+   * Called when a frame is due: draw on the window's surface, return nonzero to present it and keep going, or
+   * 0 to stop the loop. Required.
+   */
+  int32_t (*frame)(void *user, BkDisplay *display);
+  /**
+   * Called once when the callback is dropped (replaced, cleared, or its window closed); may be null.
+   */
+  void (*release)(void *user);
+} BkDisplayFrameFn;
 #endif
 
 
@@ -10229,7 +10273,30 @@ BkGpuWindow *bk_gpu_window_open(uint32_t w, uint32_t h, const char *title);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
-void bk_gpu_window_close(BkGpuWindow *d);
+/**
+ * Close a window opened with `bk_gpu_window_open*` and free it. Inside a run loop: a window closed from its
+ * own frame callback vanishes at once and is freed when the callback returns; the window running the loop
+ * cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it). Returns 0 (also for null)
+ * or `BK_ERR_INVALID`.
+ */
+int32_t bk_gpu_window_close(BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Have every run loop (`bk_gpu_window_run`, `bk_display_run`) draw this window too; the GPU twin of
+ * `bk_display_set_on_frame`, with the same rules. With `BK_VSYNC_FIFO` each present waits for the display,
+ * so several such windows at `fps` 0 share its rate: give the loop an `fps`, or use `BK_VSYNC_IMMEDIATE`.
+ */
+int32_t bk_gpu_window_set_on_frame(BkGpuWindow *d,
+                                   const BkGpuFrameFn *cb);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * 1 if the window has a frame callback (`bk_gpu_window_set_on_frame`), 0 if not or null.
+ */
+int32_t bk_gpu_window_has_on_frame(const BkGpuWindow *d);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -10279,7 +10346,9 @@ size_t bk_gpu_window_adapter_name(const BkGpuWindow *d, uint8_t *buf, size_t cap
 #if defined(BK_WINDOW)
 /**
  * Run the main loop until a callback returns 0. `fps` 0 means as fast as possible. Must be called from the
- * main thread. Returns 0 or a negative `BK_ERR_*`.
+ * main thread. Returns 0 or a negative `BK_ERR_*`. Windows with a frame callback (`bk_display_set_on_frame`,
+ * `bk_gpu_window_set_on_frame`) are drawn by the loop too. Windows can be opened and closed from the callbacks;
+ * calling a run call again from inside one fails.
  */
 int32_t bk_display_run(BkDisplay *d,
                        BkEventCallback on_event,
@@ -10349,13 +10418,39 @@ int32_t bk_display_set_cursor_grab(const BkDisplay *d,
 
 #if defined(BK_WINDOW)
 /**
- * Must be called on the main thread (required on macOS). Returns null on failure.
+ * Have every run loop (`bk_display_run`, `bk_gpu_window_run`) draw this window too: when a frame is due,
+ * `cb->frame` is called with it and the loop presents it, and its events go to the loop's event callback
+ * instead of its queue. A hidden, minimised or covered window is not drawn meanwhile. Replaces any earlier
+ * callback (whose `release` runs); null `cb` clears it. The struct is copied. Outside a loop nothing changes.
+ * Returns 0, `BK_ERR_NULL` for a null window, or `BK_ERR_INVALID` when `cb->frame` is null (then `cb` is not
+ * taken: its `release` is not called).
  */
-BkDisplay *bk_display_open(uint32_t w, uint32_t h, const char *title);
+int32_t bk_display_set_on_frame(BkDisplay *d,
+                                const BkDisplayFrameFn *cb);
 #endif
 
 #if defined(BK_WINDOW)
-void bk_display_close(BkDisplay *d);
+/**
+ * 1 if the window has a frame callback (`bk_display_set_on_frame`), 0 if not or null.
+ */
+int32_t bk_display_has_on_frame(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Close a window opened with `bk_display_open` or `bk_display_open_ex` and free it. Inside a run loop: a window
+ * closed from its own frame callback vanishes at once and is freed when the callback returns; the window
+ * running the loop cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it). Returns 0 (also
+ * for null) or `BK_ERR_INVALID`.
+ */
+int32_t bk_display_close(BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Must be called on the main thread (required on macOS). Returns null on failure.
+ */
+BkDisplay *bk_display_open(uint32_t w, uint32_t h, const char *title);
 #endif
 
 #if defined(BK_WINDOW)

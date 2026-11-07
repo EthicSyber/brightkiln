@@ -591,13 +591,6 @@ mod display_ffi {
         }
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn bk_display_close(d: *mut Display) {
-        if !d.is_null() {
-            drop(Box::from_raw(d));
-        }
-    }
-
     /// The window's framebuffer; owned by the display, valid until `bk_display_close`.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_surface(d: *mut Display) -> *mut Surface {

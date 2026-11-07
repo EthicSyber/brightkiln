@@ -355,11 +355,12 @@ pub unsafe extern "C" fn bk_gpu_canvas_clip(
 #[cfg(feature = "window")]
 mod window {
     use super::*;
-    use crate::ffi_window::BkEventCallback;
+    use crate::display::{close_raw, join_raw, CRelease};
+    use crate::ffi_window::{default_event, BkEventCallback};
     use crate::gpu::GpuDisplay;
     use crate::window_size::{MonitorInfo, VideoMode, WindowOptions};
     use crate::InputEvent;
-    use crate::{RunEvent, BK_ERR_PANIC, BK_EV_QUIT, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW};
+    use crate::{RunEvent, BK_ERR_PANIC, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW};
     use std::ffi::{c_char, c_void, CStr};
 
     /// Called when a frame is due. Draw on the window's canvas, then return nonzero to present it and keep
@@ -381,7 +382,7 @@ mod window {
             d.run(fps, |win, step| match step {
                 RunEvent::Input(e) => match on_event {
                     Some(f) => f(user, &e) != 0,
-                    None => e.kind != BK_EV_QUIT,
+                    None => default_event(&e, win.id()),
                 },
                 RunEvent::Frame => match on_frame {
                     Some(f) => f(user, win as *mut GpuDisplay) != 0,
@@ -775,11 +776,67 @@ mod window {
         boxed(catch_unwind(AssertUnwindSafe(|| GpuDisplay::open(w, h, &title))))
     }
 
+    /// Close a window opened with `bk_gpu_window_open*` and free it. Inside a run loop: a window closed from its
+    /// own frame callback vanishes at once and is freed when the callback returns; the window running the loop
+    /// cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it). Returns 0 (also for null)
+    /// or `BK_ERR_INVALID`.
     #[no_mangle]
-    pub unsafe extern "C" fn bk_gpu_window_close(d: *mut GpuDisplay) {
-        if !d.is_null() {
-            drop(Box::from_raw(d));
+    pub unsafe extern "C" fn bk_gpu_window_close(d: *mut GpuDisplay) -> i32 {
+        if d.is_null() {
+            return BK_OK;
         }
+        match catch_unwind(AssertUnwindSafe(|| close_raw(d))) {
+            Ok(Ok(())) => BK_OK,
+            Ok(Err(e)) => {
+                set_last_error(e);
+                BK_ERR_INVALID
+            }
+            Err(_) => crate::BK_ERR_PANIC,
+        }
+    }
+
+    /// A frame callback for a GPU window that run loops draw (see `bk_gpu_window_set_on_frame`).
+    #[repr(C)]
+    pub struct BkGpuFrameFn {
+        /// Passed back to `frame` and `release`.
+        pub user: *mut c_void,
+        /// Called when a frame is due: draw on the window's canvas, return nonzero to present it and keep going,
+        /// or 0 to stop the loop. Required.
+        pub frame: Option<unsafe extern "C" fn(user: *mut c_void, window: *mut GpuDisplay) -> i32>,
+        /// Called once when the callback is dropped (replaced, cleared, or its window closed); may be null.
+        pub release: Option<unsafe extern "C" fn(user: *mut c_void)>,
+    }
+
+    /// Have every run loop (`bk_gpu_window_run`, `bk_display_run`) draw this window too; the GPU twin of
+    /// `bk_display_set_on_frame`, with the same rules. With `BK_VSYNC_FIFO` each present waits for the display,
+    /// so several such windows at `fps` 0 share its rate: give the loop an `fps`, or use `BK_VSYNC_IMMEDIATE`.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_set_on_frame(d: *mut GpuDisplay, cb: *const BkGpuFrameFn) -> i32 {
+        let Some(win) = d.as_mut() else { return BK_ERR_NULL };
+        let Some(cb) = cb.as_ref() else {
+            win.clear_on_frame();
+            return BK_OK;
+        };
+        let Some(frame) = cb.frame else {
+            set_last_error("a frame callback needs its frame function");
+            return BK_ERR_INVALID;
+        };
+        let keep = CRelease { user: cb.user, release: cb.release };
+        // `keep` (not just its field) moves into the callback, so `release` runs when the callback is dropped.
+        join_raw(
+            d,
+            Box::new(move |w: &mut GpuDisplay| {
+                let keep = &keep;
+                frame(keep.user, w as *mut GpuDisplay) != 0
+            }),
+        );
+        BK_OK
+    }
+
+    /// 1 if the window has a frame callback (`bk_gpu_window_set_on_frame`), 0 if not or null.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_has_on_frame(d: *const GpuDisplay) -> i32 {
+        d.as_ref().map_or(0, |d| d.has_on_frame() as i32)
     }
 
     /// The window's canvas. Owned by the window: valid until `bk_gpu_window_close`; do not free it.

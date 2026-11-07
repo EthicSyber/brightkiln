@@ -1,6 +1,17 @@
 # Changelog
 ## 0.31.0 (unreleased)
 
+- Piece 3b, one `run()` for every window: a window given a frame callback (Rust `Display::set_on_frame` /
+  `GpuDisplay::set_on_frame` on an `Rc<RefCell<..>>`, C `bk_display_set_on_frame` / `bk_gpu_window_set_on_frame`
+  with a `{user, frame, release}` struct, Python `win.set_on_frame(fn)`) is drawn and presented by any run loop, at
+  most once per frame and again after a resize, skipped while hidden, minimised or covered; its events go to the
+  loop's one event callback, tagged with `window`. Windows can be opened and closed from the callbacks (a window
+  closed from its own frame callback is freed when it returns; the window running the loop refuses, and in Python
+  closing it stops the loop and closes it afterwards); with no event callback a closed extra window is hidden and
+  leaves the loop (closed in Python). Other windows keep queueing their events; events a window queued before
+  joining go to the loop. `flip` does nothing for windows a running loop presents. `has_on_frame` everywhere;
+  `bk_display_close` / `bk_gpu_window_close` now return a status. Other windows keep their pace while the window
+  running the loop is not drawn.
 - **Display**, piece 3a: more than one window. Software and GPU windows can be open at once, sharing one event-loop session: polling
   any window checks the window system once and routes every event to its window's queue (a window nobody polls keeps
   a bounded backlog: motion and size changes merge from 1024 waiting events, the oldest drop beyond 4096 with their

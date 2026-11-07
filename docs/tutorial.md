@@ -256,6 +256,45 @@ bk.display.quit()
 
 Two GPU windows share one GPU device, so an image uploaded for one draws in the other.
 
+The callback loop, `run()`, can drive all of them. Give each extra window a frame callback with `set_on_frame`:
+the loop calls it whenever a frame is due and shows the result, and the window's events come to the loop's one
+`on_event`, tagged with `event.window`. Windows opened from a callback can join the same way, and closing one
+takes it out of the loop:
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((320, 180), "game")
+picked = [(200, 80, 40)]
+palette = bk.Window((160, 120), "palette")
+palette.set_on_frame(lambda surface: surface.fill((90, 90, 110)))
+frames = []
+
+
+def frame(surface):  # the game window, as before
+    surface.fill(picked[0])
+    frames.append(1)
+    return len(frames) < 5
+
+
+def on_event(e):
+    if e.window == palette.id and e.type == bk.MOUSEBUTTONDOWN:
+        picked[0] = palette.surface.get_at(e.pos)[:3]
+    elif e.window == palette.id and e.type == bk.QUIT:
+        palette.close()  # closes the palette only; the loop goes on
+    elif e.type == bk.QUIT:
+        return False
+    return True
+
+
+bk.display.run(frame, on_event)
+palette.close()
+bk.display.quit()
+```
+
+Every window is drawn at the loop's pace (its `fps`), but a hidden, minimised or covered window is skipped, so
+keep the game's logic in the main frame callback and only draw in the others.
+
 ## 6. Keyboard, mouse and focus
 
 There are two ways to learn what the player is doing, and they answer different questions:

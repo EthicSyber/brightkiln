@@ -288,14 +288,61 @@ none can, the window gets a context of its own; `bk_gpu_window_context` tells yo
 names the context instead (one from `bk_gpu_context_new` gives the window a device of its own) and fails if that
 context cannot present to the window.
 
-`bk_display_run` and `bk_gpu_window_run` drive only the window they are given; other windows' events wait in their
-queues meanwhile, and a window cannot be opened while a run loop is running.
+One run loop (`bk_display_run` or `bk_gpu_window_run`) can drive every window. Give a window a frame callback with
+`bk_display_set_on_frame` / `bk_gpu_window_set_on_frame` (a `BkDisplayFrameFn` / `BkGpuFrameFn`: `user`, `frame`,
+`release`, copied by the call) and every run loop draws it: when a frame is due, `frame(user, window)` is called and
+the loop presents the window (return 0 to stop the loop). A window is drawn at most once per frame of the loop and
+again at once after it is resized; while it is hidden, minimised or covered it is skipped, so keep game logic in the
+loop's own frame callback. Its events go to the loop's event callback, so check `window`; with a null event
+callback, the loop stops when the window running it is closed, and a window with a frame callback whose close button
+is pressed is hidden and leaves the loop (close it yourself afterwards). Windows without a frame callback are left
+alone: their events wait in their queues. Outside a loop a frame callback changes nothing, and `bk_display_flip` /
+`bk_gpu_window_flip` do nothing for the windows a running loop presents.
+
+`release(user)` (may be null) is called exactly once: when the callback is replaced or cleared (a null `BkDisplayFrameFn
+*`), or its window is closed; if that happens from inside the callback itself, after it returns. A call that fails
+(a null `frame` gives `BK_ERR_INVALID`) takes nothing, so `release` is not called.
+
+Windows can be opened from the loop's callbacks (they join once they have a frame callback) and closed from them,
+even from their own frame callback: such a window vanishes at once and is freed when the callback returns. The window
+running the loop cannot be closed inside it: `bk_display_close` / `bk_gpu_window_close` (which now return a status)
+give `BK_ERR_INVALID`; return 0 to stop the loop, then close it. Calling a run call from inside a running loop fails.
+All windows share the loop's `fps`; with `fps` 0, GPU windows using `BK_VSYNC_FIFO` each wait for the display, so
+several of them share its rate: give the loop an `fps`, or use `BK_VSYNC_IMMEDIATE` on the extra windows.
+
+```
+static int32_t draw_tool(void *user, BkDisplay *tool) {
+  (void)user;
+  bk_surface_fill(bk_display_surface(tool), 0x285aa0ffu);
+  return 1;
+}
+
+static int32_t draw_game(void *user, BkDisplay *game) {
+  (void)user;
+  bk_surface_fill(bk_display_surface(game), 0x141414ffu);
+  return 1;
+}
+
+BkDisplay *game = bk_display_open(320, 180, "game");
+BkDisplay *tool = bk_display_open(160, 120, "tool");
+BkDisplayFrameFn f = {NULL, draw_tool, NULL};
+bk_display_set_on_frame(tool, &f);
+bk_display_run(game, NULL, draw_game, NULL, 60);  /* closing the tool hides it; closing the game stops */
+bk_display_close(tool);
+bk_display_close(game);
+```
 
 ```
 uint32_t bk_display_window_id(const BkDisplay *d);
 uint32_t bk_gpu_window_id(const BkGpuWindow *d);
 BkGpuWindow *bk_gpu_window_open_shared(const BkWindowOptions *opts, const char *title, size_t title_len,
                                        const BkGpuContext *ctx);
+int32_t bk_display_set_on_frame(BkDisplay *d, const BkDisplayFrameFn *cb);
+int32_t bk_display_has_on_frame(const BkDisplay *d);
+int32_t bk_gpu_window_set_on_frame(BkGpuWindow *d, const BkGpuFrameFn *cb);
+int32_t bk_gpu_window_has_on_frame(const BkGpuWindow *d);
+int32_t bk_display_close(BkDisplay *d);
+int32_t bk_gpu_window_close(BkGpuWindow *d);
 ```
 
 ## Audio

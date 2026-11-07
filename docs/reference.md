@@ -389,8 +389,8 @@ The window's surface, or `None` before `set_mode`.
 
 ### display.flip()
 
-Show what has been drawn on the window's surface. Call it once per frame in a polling loop. Not needed inside
-`run()`.
+Show what has been drawn on the window's surface. Call it once per frame in a polling loop. Inside `run()` it
+does nothing for the window running the loop and for windows with a frame callback (the loop shows those).
 
 ### display.update()
 
@@ -494,9 +494,61 @@ events; with no `on_event` the loop stops when the window's close button is pres
 from `run()`. Unlike polling, this keeps drawing while the OS is busy with the window (on macOS, while it is
 held or dragged). Call it on the main thread.
 
+One loop can drive every window: windows given a frame callback with `set_on_frame` (software and GPU alike) are
+drawn by it too, and their events come to the same `on_event`, so check `event.window`. With no `on_event`, the
+loop stops when this window is closed, and another window that is closed is closed for good. Other windows' events
+wait in their queues (`events()`). Windows can be opened (and then given a frame callback) and closed from the
+callbacks; closing this window from a callback stops the loop and closes it when `run()` returns. All windows
+share the loop's `fps`; with `0`, GPU windows using `VSYNC_FIFO` each wait for the display, so several of them
+share its rate: give the loop an `fps`, or use `VSYNC_IMMEDIATE` on the extra windows.
+
+### display.set_on_frame(on_frame)
+
+Have every `run()` loop draw this window too, whichever window runs it. When a frame is due, `on_frame(surface)`
+(a `gpu.Window` passes its canvas) is called and the loop shows the result; return `False` to stop the loop
+(an exception stops it too and is raised from `run()`). It is called at most once per frame of the loop, and
+again at once after the window is resized. While the window is hidden, minimised or covered it is not drawn, so
+keep game logic in the main `on_frame`, not here. The window's events go to the loop's `on_event` instead of
+`events()`. `None` takes the callback away; outside a loop nothing changes (poll and flip as usual). The window
+keeps `on_frame` until it is replaced, taken away or the window is closed. Raises `TypeError` for something not
+callable.
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((320, 180), "game")
+tool = bk.Window((160, 120), "tool")
+tool.set_on_frame(lambda surface: surface.fill((40, 90, 160)))
+frames = []
+
+
+def frame(surface):
+    surface.fill((20, 20, 20))
+    frames.append(1)
+    return len(frames) < 5
+
+
+def on_event(e):
+    if e.type == bk.QUIT and e.window == tool.id:
+        tool.close()  # only the tool window
+        return True
+    return e.type != bk.QUIT
+
+
+bk.display.run(frame, on_event)
+tool.close()
+bk.display.quit()
+```
+
+### display.has_on_frame()
+
+True while the window has a frame callback (`set_on_frame`); False once it is closed.
+
 ### display.quit()
 
-Close the window. Its surface becomes unusable (`ValueError` if used).
+Close the window. Its surface becomes unusable (`ValueError` if used). Inside a `run()` loop, any other window
+can be closed at once, even from its own frame callback; the window running the loop stops the loop and closes
+when `run()` returns.
 
 ### display.close()
 
@@ -1184,12 +1236,21 @@ and is scaled to fit; a following one takes the new size.
 ### Window.run(on_frame, on_event=None, fps=0)
 
 Run a callback-driven main loop until a callback returns `False`; the same as `display.run`, except that
-`on_frame(canvas)` receives the canvas and `fps=0` means paced by the display's refresh rate.
+`on_frame(canvas)` receives the canvas and `fps=0` means paced by the display's refresh rate. It draws
+windows with a frame callback too, software ones included.
+
+### Window.set_on_frame(on_frame)
+
+The same as `display.set_on_frame`: `on_frame(canvas)` is called with the window's canvas.
+
+### Window.has_on_frame()
+
+True while the window has a frame callback; False once it is closed.
 
 ### Window.close()
 
 Close the window. Its canvas becomes unusable; images made from it keep working. A `with` block does this
-for you.
+for you. From a callback of its own `run()` loop it stops the loop and closes when `run()` returns.
 
 ## audio
 

@@ -27,6 +27,49 @@ static int wait_resized(BkGpuWindow *d, BkInputEvent *out) {
   return 0;
 }
 
+/* One GPU run loop drawing a GPU and a software window with frame callbacks; callbacks released once each. */
+typedef struct { BkGpuWindow *main; BkGpuWindow *gextra; BkDisplay *sextra; int frames, g, s, released; } Many;
+
+static void many_release(void *user) { ((Many *)user)->released++; }
+
+static int32_t gpu_extra(void *user, BkGpuWindow *w) {
+  ((Many *)user)->g++;
+  return bk_gpu_canvas_clear(bk_gpu_window_canvas(w), 0x00a000ffu) == BK_OK;
+}
+
+static int32_t soft_extra(void *user, BkDisplay *d) {
+  ((Many *)user)->s++;
+  return bk_surface_fill(bk_display_surface(d), 0x0000a0ffu) == BK_OK;
+}
+
+static int32_t many_frame(void *user, BkGpuWindow *w) {
+  Many *m = user;
+  bk_gpu_canvas_clear(bk_gpu_window_canvas(w), 0xa00000ffu);
+  return ++m->frames < 30;
+}
+
+static int run_many(void) {
+  Many m;
+  memset(&m, 0, sizeof m);
+  m.main = bk_gpu_window_open(120, 90, "gpu smoke run main");
+  m.gextra = bk_gpu_window_open(80, 60, "gpu smoke run extra");
+  m.sextra = bk_display_open(80, 60, "gpu smoke run software extra");
+  CHECK(m.main != NULL && m.gextra != NULL && m.sextra != NULL, 70);
+  BkGpuFrameFn bad = {&m, NULL, many_release};
+  CHECK(bk_gpu_window_set_on_frame(m.gextra, &bad) == BK_ERR_INVALID && m.released == 0, 71);
+  BkGpuFrameFn g = {&m, gpu_extra, many_release};
+  BkDisplayFrameFn s = {&m, soft_extra, many_release};
+  CHECK(bk_gpu_window_set_on_frame(m.gextra, &g) == BK_OK && bk_gpu_window_has_on_frame(m.gextra) == 1, 72);
+  CHECK(bk_display_set_on_frame(m.sextra, &s) == BK_OK && bk_gpu_window_has_on_frame(NULL) == 0, 73);
+  CHECK(bk_gpu_window_run(m.main, NULL, many_frame, &m, 60) == BK_OK, 74);
+  CHECK(m.frames == 30 && m.g >= 10 && m.s >= 10 && m.g <= 34 && m.s <= 34, 75);
+  CHECK(bk_gpu_window_set_on_frame(m.gextra, NULL) == BK_OK && m.released == 1, 76);
+  CHECK(bk_display_close(m.sextra) == BK_OK && m.released == 2, 77);
+  CHECK(bk_gpu_window_close(m.gextra) == BK_OK && bk_gpu_window_close(m.main) == BK_OK, 78);
+  CHECK(bk_gpu_window_close(NULL) == BK_OK, 79);
+  return 0;
+}
+
 int main(void) {
   BkWindowOptions o = bk_window_options(160, 120);
   o.vsync = 9;
@@ -147,6 +190,8 @@ int main(void) {
   CHECK(bk_gpu_window_set_min_size(NULL, 1, 1) == BK_ERR_NULL && bk_gpu_window_window_mode(NULL) == BK_ERR_NULL, 39);
   BkWindowOptions ok = bk_window_options(1, 1);
   CHECK(bk_gpu_window_open_ex(&ok, NULL, 5) == NULL, 40);             /* a null title with a length */
+  int many = run_many();
+  if (many) return many;
   printf("gpu display smoke ok\n");
   return 0;
 }

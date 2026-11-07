@@ -76,7 +76,7 @@ _sig = {
     "bk_animation_step": (c_size_t, [_P]),
     "bk_animation_finished": (c_int32, [_P]),
     "bk_display_open": (_P, [c_uint32, c_uint32, c_char_p]),
-    "bk_display_close": (None, [_P]),
+    "bk_display_close": (c_int32, [_P]),
     "bk_display_surface": (_P, [_P]),
     "bk_display_flip": (c_int32, [_P]),
     "bk_display_set_title": (c_int32, [_P, c_char_p]),
@@ -680,6 +680,8 @@ def _register_window(prefix, get_handle, owner):
 
 
 def _forget_window(owner):
+    if _windows is None:  # the interpreter is shutting down
+        return
     _windows[:] = [w for w in _windows if w[2] is not owner]
 
 
@@ -700,6 +702,42 @@ def _pointer():
 
 _EVENT_CB = ctypes.CFUNCTYPE(c_int32, c_void_p, POINTER(_CEvent))
 _FRAME_CB = ctypes.CFUNCTYPE(c_int32, c_void_p, c_void_p)
+_RELEASE_CB = ctypes.CFUNCTYPE(None, c_void_p)
+
+
+class _CFrameFn(ctypes.Structure):
+    _fields_ = [("user", c_void_p), ("frame", _FRAME_CB), ("release", _RELEASE_CB)]
+
+
+# Frame callbacks handed to the library (`set_on_frame`), by token, until it releases them: ctypes must not free a
+# callback the library still holds. Released tokens are forgotten at the next safe point (never inside a call).
+_frame_keep = {}
+_frame_released = []
+_frame_next = [1]
+# The error lists of the run() loops running now (innermost last): frame callbacks put their exceptions there.
+_run_errors = []
+
+
+def _on_release(user):
+    _frame_released.append(user)
+
+
+_RELEASE = _RELEASE_CB(_on_release)  # one for every callback, alive for the whole program
+
+
+def _flush_released():
+    while _frame_released:
+        _frame_keep.pop(_frame_released.pop(), None)
+
+
+for _n in ("bk_display_set_on_frame", "bk_gpu_window_set_on_frame"):
+    if hasattr(_L, _n):
+        getattr(_L, _n).restype = c_int32
+        getattr(_L, _n).argtypes = [c_void_p, POINTER(_CFrameFn)]
+for _n in ("bk_display_has_on_frame", "bk_gpu_window_has_on_frame"):
+    if hasattr(_L, _n):
+        getattr(_L, _n).restype = c_int32
+        getattr(_L, _n).argtypes = [c_void_p]
 if hasattr(_L, "bk_display_run"):
     _L.bk_display_run.restype = c_int32
     _L.bk_display_run.argtypes = [c_void_p, _EVENT_CB, _FRAME_CB, c_void_p, c_uint32]
@@ -751,11 +789,13 @@ def _convert_kind(e):
     return Event(t, mods=mods)
 
 
-def _run_loop(native_run, handle, target, on_frame, on_event, fps):
+def _run_loop(native_run, handle, target, on_frame, on_event, fps, window=None):
     """Shared by `display.run` and `gpu.Window.run`: adapt Python callbacks to the native main loop.
 
-    A callback that returns False stops the loop. An exception in a callback stops it too and is re-raised
-    here, once the window system has been left cleanly."""
+    A callback that returns False stops the loop. An exception in a callback (frame callbacks of other windows
+    included) stops it too and is re-raised here, once the window system has been left cleanly. Closing `window`
+    from a callback stops the loop and closes it afterwards. With no `on_event`, the loop stops when `window` is
+    closed, and another window that is closed is closed for good."""
     if isinstance(fps, bool) or not isinstance(fps, int) or fps < 0:
         raise ValueError("fps must be an integer >= 0 (0 means as fast as the display allows)")
     if not callable(on_frame):
@@ -764,12 +804,25 @@ def _run_loop(native_run, handle, target, on_frame, on_event, fps):
         raise TypeError("on_event must be callable or None")
     errors = []
 
+    def go_on(keep):
+        return 0 if not keep or (window is not None and window._close_requested) else 1
+
+    def default_event(e):
+        if e.type != QUIT:
+            return True
+        if window is None or e.window == window.id:
+            return False
+        for _p, _g, owner in list(_windows):
+            if owner is not window and owner.id == e.window:
+                owner.close()
+        return True
+
     def on_native_event(_user, raw):
         try:
             e = _convert(raw.contents)
             if on_event is None:
-                return 0 if e.type == QUIT else 1
-            return 0 if on_event(e) is False else 1
+                return go_on(default_event(e))
+            return go_on(on_event(e) is not False)
         except BaseException as exc:  # noqa: BLE001 - must not unwind into native code
             errors.append(exc)
             return 0
@@ -780,13 +833,25 @@ def _run_loop(native_run, handle, target, on_frame, on_event, fps):
             for e in timer.take_events():
                 if on_event is not None and on_event(e) is False:
                     return 0
-            return 0 if on_frame(target) is False else 1
+            return go_on(on_frame(target) is not False)
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
             return 0
 
     ev_cb, fr_cb = _EVENT_CB(on_native_event), _FRAME_CB(on_native_frame)  # kept alive for the whole call
-    code = native_run(handle, ev_cb, fr_cb, None, fps)
+    _run_errors.append(errors)
+    if window is not None:
+        window._in_run, window._close_requested = True, False
+    try:
+        code = native_run(handle, ev_cb, fr_cb, None, fps)
+    finally:
+        _run_errors.remove(errors)
+        if window is not None:
+            window._in_run = False
+            if window._close_requested:
+                window._close_requested = False
+                window.close()
+        _flush_released()
     if errors:
         raise errors[0]
     _check(code)
@@ -923,6 +988,48 @@ class _WindowControls:
             return 0
         fn = _L.bk_display_window_id if self._pfx == "bk_display_" else _L.bk_gpu_window_id
         return int(fn(h))
+
+    _in_run = _close_requested = False
+
+    def set_on_frame(self, on_frame):
+        """Have every `run()` loop draw this window too, whichever window runs it: when a frame is due,
+        `on_frame(surface)` (a `gpu.Window` passes its canvas) is called and the loop presents the result; return
+        False to stop the loop (an exception stops it too and is raised from `run()`). The window's events then go
+        to the loop's `on_event` (their `window` is this window's id) instead of `events()`. A hidden, minimised
+        or covered window is not drawn meanwhile, so keep game logic in the main frame callback. With no
+        `on_event`, closing this window closes it. `None` takes the callback away. Outside a loop nothing
+        changes: poll and flip the window as usual. The window keeps `on_frame` until it is replaced, taken away
+        or the window closes."""
+        if on_frame is not None and not callable(on_frame):
+            raise TypeError("on_frame must be callable or None")
+        h = self._need()
+        _flush_released()
+        native_set = self._c("set_on_frame")
+        if on_frame is None:
+            _check(native_set(h, None))
+            return
+        target = self._frame_target()
+
+        def native(_user, _window):
+            try:
+                return 0 if on_frame(target) is False else 1
+            except BaseException as exc:  # noqa: BLE001 - must not unwind into native code
+                if _run_errors:
+                    _run_errors[-1].append(exc)
+                return 0
+
+        token, cb = _frame_next[0], _FRAME_CB(native)
+        _frame_next[0] += 1
+        _frame_keep[token] = cb
+        code = native_set(h, ctypes.byref(_CFrameFn(token, cb, _RELEASE)))
+        if code < 0:
+            _frame_keep.pop(token, None)
+            _check(code)
+
+    def has_on_frame(self):
+        """True while the window has a frame callback (`set_on_frame`); False once it is closed."""
+        h = getattr(self, "_h", None)
+        return bool(h) and bool(self._c("has_on_frame")(h))
 
     def _pointer_state(self):
         state = _CPointer()
@@ -1122,13 +1229,20 @@ class Window(_WindowControls):
     def __del__(self):
         self.close()
 
-    def close(self, _close=_display_close):
-        """Close the window. Its surface becomes unusable."""
+    def _frame_target(self):
+        return self.surface
+
+    def close(self, _close=_display_close, _forget=_forget_window):
+        """Close the window. Its surface becomes unusable. Closing it from a callback of its own `run()` loop
+        stops that loop; the window closes when `run()` returns."""
+        if self._in_run:
+            self._close_requested = True
+            return
         surf = getattr(self, "surface", None)
         if surf is not None:
             surf._h = None  # invalidate: the native framebuffer dies with the window
         h, self._h, self.surface = getattr(self, "_h", None), None, None
-        _forget_window(self)
+        _forget(self)
         if h and _close:
             _close(h)
 
@@ -1163,11 +1277,14 @@ class Window(_WindowControls):
         `on_frame(surface)` is called whenever a frame is due: draw on `surface`; the loop presents it. Return
         False to stop. `on_event(event)` gets input events; return False to stop (by default the loop stops
         when the window is closed). `fps=0` runs as fast as possible. Frames keep coming while the window is
-        being resized, which polling cannot do on macOS. Call from the main thread; do not call `flip()`.
-        Other windows' events wait in their queues meanwhile (their `events()` returns them)."""
+        being resized, which polling cannot do on macOS. Call from the main thread (`flip()` does nothing
+        inside the loop). Windows with a frame callback (`set_on_frame`) are drawn by the loop too and their
+        events come to `on_event` (check `event.window`; by default closing one closes it); other windows' events
+        wait in their queues (their `events()` returns them). Windows can be opened and closed from the
+        callbacks."""
         if not hasattr(_L, "bk_display_run"):
             raise RuntimeError("this build of libbrightkiln has no window support")
-        _run_loop(_L.bk_display_run, self._need(), self.surface, on_frame, on_event, fps)
+        _run_loop(_L.bk_display_run, self._need(), self.surface, on_frame, on_event, fps, window=self)
 
     def flip(self):
         """Show what you have drawn on the window's surface. Call it once per frame (not needed inside `run()`)."""

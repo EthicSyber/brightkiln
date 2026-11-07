@@ -5,7 +5,7 @@
 
 use crate::keys;
 use crate::surface::Surface;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -164,8 +164,16 @@ fn build_event_loop() -> Result<EventLoop<()>, String> {
     })
 }
 
-/// Call `f` with the session's event loop (made on first use), to create a window on it.
-pub(crate) fn with_event_loop<R, E: From<String>>(f: impl FnOnce(&EventLoop<()>) -> Result<R, E>) -> Result<R, E> {
+/// Call `f` with the session's event loop (made on first use), to create a window on it. Inside a running
+/// `run()` loop, `f` gets that loop instead, so windows can be opened from its callbacks.
+pub(crate) fn with_event_loop<R, E: From<String>>(
+    f: impl FnOnce(&EventLoopWindowTarget<()>) -> Result<R, E>,
+) -> Result<R, E> {
+    let running = RUNNING_TARGET.with(Cell::get);
+    if !running.is_null() {
+        // SAFETY: set only while the running loop's callback, which lent it, is on the stack (`TargetGuard`).
+        return f(unsafe { &*running });
+    }
     SESSION.with(|s| {
         let mut s = s.borrow_mut();
         if s.event_loop.is_none() {
@@ -199,6 +207,7 @@ pub(crate) fn unregister_window(id: WindowId) {
             s.windows.retain(|e| e.id != id && e.input.strong_count() > 0);
         }
     });
+    remove_slot(id); // its frame callback (and a C callback's release) goes too
 }
 
 /// Take the event loop for a `run()` loop (give it back with [`return_event_loop`]).
@@ -283,7 +292,11 @@ pub(crate) fn max_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
     (m != (0, 0)).then(|| winit::dpi::LogicalSize::new(side(m.0), side(m.1)))
 }
 
-pub(crate) fn create_window(el: &EventLoop<()>, o: &WindowOptions, title: &str) -> Result<Arc<Window>, String> {
+pub(crate) fn create_window(
+    el: &EventLoopWindowTarget<()>,
+    o: &WindowOptions,
+    title: &str,
+) -> Result<Arc<Window>, String> {
     let mut b = WindowBuilder::new()
         .with_title(title)
         .with_inner_size(winit::dpi::LogicalSize::new(o.width, o.height))
@@ -828,13 +841,429 @@ pub enum RunEvent {
 
 /// What the run loop needs from a window (software or GPU).
 pub(crate) trait Shown {
-    type Error: From<String>;
+    type Error: From<String> + std::fmt::Display;
     fn window_id(&self) -> WindowId;
+    fn shown_window(&self) -> &Window;
     fn request_redraw(&self);
     fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent>;
     /// Record that the program has been given an event (updates the input state).
     fn deliver(&mut self, e: &InputEvent);
     fn present(&mut self) -> Result<(), Self::Error>;
+}
+
+// ------------------------------------------------------------------ windows drawn by a run() loop
+//
+// A window with a frame callback (`set_on_frame`) joins every `run()` loop: the loop calls its callback when a
+// frame is due, presents it, and hands its events to the loop's handler (tagged with the window's id). The
+// callbacks live in SLOTS, apart from the session, so a callback can open, close, join or leave windows: a
+// slot's driver is taken out while it runs and put back afterwards (unless it was replaced or removed
+// meanwhile, which `gen` tells), and anything removed is dropped only once no table is borrowed.
+
+/// Why a window's frame callback cannot be set right now.
+pub(crate) const BUSY_ERROR: &str = "the window is busy (it is borrowed, for example inside its own frame callback)";
+/// Why the window running a `run()` loop cannot be closed from inside that loop.
+pub(crate) const CLOSE_RUNNING_ERROR: &str =
+    "the window running a run() loop cannot be closed inside that loop: return 0 (False) to stop the loop first";
+
+/// The pace of the other windows while the `run()` window is not being drawn (minimised or covered).
+const FALLBACK_FRAME: Duration = Duration::from_micros(16_667);
+
+type Panic = Box<dyn std::any::Any + Send>;
+
+/// What a `run()` loop needs from a window it draws through a frame callback.
+pub(crate) trait FrameDriver {
+    fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent>;
+    /// Record that the program is being given `e` (input state, a following surface's size).
+    fn deliver(&mut self, e: &InputEvent);
+    /// Call the frame callback, then present (unless the window was closed meanwhile). `Ok(false)` stops the loop.
+    fn frame(&mut self) -> Result<bool, String>;
+}
+
+/// The window a driver draws.
+pub(crate) enum Target<D> {
+    /// A Rust window, shared so the loop can reach it; a window that is gone or borrowed is skipped.
+    Shared(Weak<RefCell<D>>),
+    /// A C window (a boxed pointer). Valid while its slot exists: closing the window removes the slot first, and
+    /// a window closed inside its own frame callback is freed only after that callback returns.
+    Raw(*mut D),
+}
+
+/// A window's frame callback: draw, return `false` to stop the loop.
+pub(crate) type FrameFn<D> = Box<dyn FnMut(&mut D) -> bool>;
+
+pub(crate) struct Driver<D> {
+    target: Target<D>,
+    f: FrameFn<D>,
+}
+
+impl<D: Shown> Driver<D> {
+    pub(crate) fn new(target: Target<D>, f: FrameFn<D>) -> Self {
+        Self { target, f }
+    }
+
+    fn with<R>(&mut self, g: impl FnOnce(&mut D, &mut FrameFn<D>) -> R) -> Option<R> {
+        let Driver { target, f } = self;
+        match target {
+            Target::Shared(w) => {
+                let rc = w.upgrade()?;
+                let mut d = rc.try_borrow_mut().ok()?;
+                let r = g(&mut d, f);
+                Some(r)
+            }
+            // SAFETY: see `Target::Raw`.
+            Target::Raw(p) => Some(g(unsafe { &mut **p }, f)),
+        }
+    }
+}
+
+impl<D: Shown> FrameDriver for Driver<D> {
+    fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent> {
+        self.with(|d, _| d.translate(ev)).unwrap_or_default()
+    }
+    fn deliver(&mut self, e: &InputEvent) {
+        self.with(|d, _| d.deliver(e));
+    }
+    fn frame(&mut self) -> Result<bool, String> {
+        self.with(|d, f| {
+            if !f(d) {
+                return Ok(false);
+            }
+            if CLOSED_WHILE_DRAWING.with(Cell::get) {
+                return Ok(true); // closed from its own callback: nothing to present
+            }
+            d.present().map(|()| true).map_err(|e| e.to_string())
+        })
+        .unwrap_or(Ok(true))
+    }
+}
+
+/// A C callback's release function, called once when the callback is dropped (replaced, removed, or its window
+/// closed).
+pub(crate) struct CRelease {
+    pub(crate) user: *mut std::ffi::c_void,
+    pub(crate) release: Option<unsafe extern "C" fn(user: *mut std::ffi::c_void)>,
+}
+
+impl Drop for CRelease {
+    fn drop(&mut self) {
+        if let Some(r) = self.release {
+            // SAFETY: the C caller handed us this function and pointer for exactly this call.
+            unsafe { r(self.user) }
+        }
+    }
+}
+
+struct Slot {
+    id: WindowId,
+    gen: u64,
+    // None while its callback runs.
+    driver: Option<Box<dyn FrameDriver>>,
+    occluded: bool,
+    // The tick it was last drawn in, and whether it was resized since (then it is drawn again at once).
+    drawn: Option<u64>,
+    dirty: bool,
+}
+
+thread_local! {
+    static SLOTS: RefCell<Vec<Slot>> = const { RefCell::new(Vec::new()) };
+    static NEXT_GEN: Cell<u64> = const { Cell::new(1) };
+    static TICK: Cell<u64> = const { Cell::new(1) };
+    // While a run() loop is calling us: the running loop's window target (new windows open on it), else null.
+    static RUNNING_TARGET: Cell<*const EventLoopWindowTarget<()>> = const { Cell::new(std::ptr::null()) };
+    // The window running a run() loop, and the joined window whose frame callback is running.
+    static RUN_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
+    static DRAWING: Cell<Option<WindowId>> = const { Cell::new(None) };
+    static CLOSED_WHILE_DRAWING: Cell<bool> = const { Cell::new(false) };
+    // Windows closed from inside their own frame callback, freed when it returns.
+    static CLOSED: RefCell<Vec<Box<dyn std::any::Any>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn next_gen() -> u64 {
+    NEXT_GEN.with(|g| {
+        let n = g.get();
+        g.set(n + 1);
+        n
+    })
+}
+
+/// Give window `id` a frame callback, or take it away (`None`). The old one is dropped (its release runs) after
+/// the bookkeeping; one that is running is dropped when it returns.
+pub(crate) fn set_driver(id: WindowId, driver: Option<Box<dyn FrameDriver>>) {
+    let old = SLOTS.with(|s| {
+        let mut s = s.borrow_mut();
+        let pos = s.iter().position(|x| x.id == id);
+        match (pos, driver) {
+            (Some(i), None) => s.remove(i).driver,
+            (Some(i), Some(d)) => {
+                let slot = &mut s[i];
+                slot.gen = next_gen();
+                slot.dirty = true;
+                slot.driver.replace(d)
+            }
+            (None, Some(d)) => {
+                let gen = next_gen();
+                s.push(Slot { id, gen, driver: Some(d), occluded: false, drawn: None, dirty: true });
+                None
+            }
+            (None, None) => None,
+        }
+    });
+    drop(old);
+}
+
+/// Does window `id` have a frame callback (is it drawn by `run()` loops)?
+pub(crate) fn is_joined(id: WindowId) -> bool {
+    SLOTS.with(|s| s.try_borrow().is_ok_and(|s| s.iter().any(|x| x.id == id)))
+}
+
+fn remove_slot(id: WindowId) {
+    let gone = SLOTS
+        .try_with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.iter().position(|x| x.id == id).map(|i| s.remove(i))));
+    drop(gone);
+}
+
+/// Run `g` on window `id`'s driver, taken out of its slot meanwhile (so `g` may change any slot).
+fn with_driver<R>(id: WindowId, g: impl FnOnce(&mut dyn FrameDriver) -> R) -> Option<R> {
+    let (mut d, gen) = SLOTS.with(|s| {
+        let mut s = s.borrow_mut();
+        let slot = s.iter_mut().find(|x| x.id == id)?;
+        slot.driver.take().map(|d| (d, slot.gen))
+    })?;
+    let r = g(&mut *d);
+    let back = SLOTS.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.iter_mut().find(|x| x.id == id && x.gen == gen && x.driver.is_none()) {
+            Some(slot) => {
+                slot.driver = Some(d);
+                None
+            }
+            None => Some(d), // replaced or removed meanwhile
+        }
+    });
+    drop(back);
+    Some(r)
+}
+
+/// Give a driver for the shared window `this` (see `Display::set_on_frame`).
+pub(crate) fn join_shared<D: Shown + 'static>(this: &Rc<RefCell<D>>, f: FrameFn<D>) -> Result<(), String> {
+    let id = this.try_borrow().map_err(|_| BUSY_ERROR.to_string())?.window_id();
+    set_driver(id, Some(Box::new(Driver::new(Target::Shared(Rc::downgrade(this)), f))));
+    Ok(())
+}
+
+/// Give a driver for the C window `p`.
+///
+/// # Safety
+/// `p` must be a live window made with `Box::into_raw`, closed only through [`close_raw`].
+pub(crate) unsafe fn join_raw<D: Shown + 'static>(p: *mut D, f: FrameFn<D>) {
+    let id = (*p).window_id();
+    set_driver(id, Some(Box::new(Driver::new(Target::Raw(p), f))));
+}
+
+/// Close a C window as the running loop allows: at once, after its own running frame callback returns, or not at
+/// all while it runs the loop (`Err`).
+///
+/// # Safety
+/// `p` must be a live window made with `Box::into_raw`; it must not be used once this returns `Ok`.
+pub(crate) unsafe fn close_raw<D: Shown + 'static>(p: *mut D) -> Result<(), &'static str> {
+    let id = (*p).window_id();
+    if RUN_WINDOW.with(Cell::get) == Some(id) {
+        return Err(CLOSE_RUNNING_ERROR);
+    }
+    let b = Box::from_raw(p);
+    if DRAWING.with(Cell::get) == Some(id) {
+        b.shown_window().set_visible(false);
+        CLOSED_WHILE_DRAWING.with(|c| c.set(true));
+        set_driver(id, None);
+        CLOSED.with(|c| c.borrow_mut().push(b));
+    } else {
+        drop(b);
+    }
+    Ok(())
+}
+
+fn drain_closed() {
+    let v = CLOSED.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    drop(v);
+}
+
+/// Is a `run()` loop presenting window `id` (so `flip` must not)?
+pub(crate) fn presented_by_loop(id: WindowId) -> bool {
+    match RUN_WINDOW.with(Cell::get) {
+        Some(r) => r == id || is_joined(id),
+        None => false,
+    }
+}
+
+/// Take window `window` (an id from its events) out of the running loop and hide it: what a closed extra window
+/// does when the C run call has no event callback.
+pub(crate) fn leave_loop(window: u32) -> bool {
+    let found = SESSION.with(|s| {
+        let s = s.try_borrow().ok()?;
+        let e = s
+            .windows
+            .iter()
+            .find(|e| e.input.upgrade().is_some_and(|i| i.try_borrow().is_ok_and(|i| i.id() == window)))?;
+        Some((e.id, e.window.clone()))
+    });
+    let Some((id, w)) = found else { return false };
+    w.set_visible(false);
+    set_driver(id, None);
+    true
+}
+
+fn window_of(id: WindowId) -> Option<Arc<Window>> {
+    SESSION.with(|s| s.try_borrow().ok()?.windows.iter().find(|e| e.id == id).map(|e| e.window.clone()))
+}
+
+fn showing(w: &Window) -> bool {
+    w.is_visible() != Some(false) && w.is_minimized() != Some(true)
+}
+
+fn joined_ids(except: WindowId) -> Vec<WindowId> {
+    SLOTS.with(|s| s.borrow().iter().map(|x| x.id).filter(|&i| i != except).collect())
+}
+
+fn set_occluded(id: WindowId, occluded: bool) {
+    SLOTS.with(|s| {
+        if let Some(x) = s.borrow_mut().iter_mut().find(|x| x.id == id) {
+            x.occluded = occluded;
+        }
+    });
+}
+
+fn mark_dirty(id: WindowId) {
+    SLOTS.with(|s| {
+        if let Some(x) = s.borrow_mut().iter_mut().find(|x| x.id == id) {
+            x.dirty = true;
+        }
+    });
+}
+
+/// Is window `id` due to be drawn in tick `tick`? Marks it drawn when so. A hidden, minimised or covered window
+/// is skipped (presenting to it can block).
+fn take_turn(id: WindowId, tick: u64) -> bool {
+    if !window_of(id).is_some_and(|w| showing(&w)) {
+        return false;
+    }
+    SLOTS.with(|s| match s.borrow_mut().iter_mut().find(|x| x.id == id) {
+        Some(x) if !x.occluded && (x.drawn != Some(tick) || x.dirty) => {
+            x.drawn = Some(tick);
+            x.dirty = false;
+            true
+        }
+        _ => false,
+    })
+}
+
+fn request_joined_redraws(except: WindowId) {
+    let ids: Vec<(WindowId, bool)> = SLOTS.with(|s| s.borrow().iter().map(|x| (x.id, x.occluded)).collect());
+    for (id, occluded) in ids {
+        if id == except || occluded {
+            continue;
+        }
+        if let Some(w) = window_of(id).filter(|w| showing(w)) {
+            w.request_redraw();
+        }
+    }
+}
+
+/// The events waiting in window `id`'s queue (from before it joined the loop), not yet delivered.
+fn take_queued(id: WindowId) -> Vec<InputEvent> {
+    let input = SESSION.with(|s| s.try_borrow().ok()?.windows.iter().find(|e| e.id == id)?.input.upgrade());
+    match input {
+        Some(i) => match i.try_borrow_mut() {
+            Ok(mut i) => i.queue.drain(..).collect(),
+            Err(_) => Vec::new(),
+        },
+        None => Vec::new(),
+    }
+}
+
+enum Drawn {
+    Kept,
+    Stop,
+    Failed(String),
+    Panicked(Panic),
+}
+
+fn draw_joined(id: WindowId) -> Drawn {
+    DRAWING.with(|c| c.set(Some(id)));
+    CLOSED_WHILE_DRAWING.with(|c| c.set(false));
+    let r = with_driver(id, |drv| catch_unwind(AssertUnwindSafe(|| drv.frame())));
+    DRAWING.with(|c| c.set(None));
+    CLOSED_WHILE_DRAWING.with(|c| c.set(false));
+    drain_closed();
+    match r {
+        None | Some(Ok(Ok(true))) => Drawn::Kept,
+        Some(Ok(Ok(false))) => Drawn::Stop,
+        Some(Ok(Err(e))) => Drawn::Failed(e),
+        Some(Err(p)) => Drawn::Panicked(p),
+    }
+}
+
+/// Give a joined window's events to the handler, each delivered to the window first. `true`: stop the loop.
+fn feed<D, H: FnMut(&mut D, RunEvent) -> bool>(
+    d: &mut D,
+    id: WindowId,
+    evs: Vec<InputEvent>,
+    handler: &mut H,
+    panicked: &mut Option<Panic>,
+) -> bool {
+    for e in evs {
+        if with_driver(id, |drv| drv.deliver(&e)).is_none() {
+            break; // the window left the loop
+        }
+        let resized = e.kind == BK_EV_RESIZED;
+        let r = catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Input(e))));
+        drain_closed();
+        match r {
+            Ok(true) => {
+                if resized {
+                    mark_dirty(id); // redraw at the new size right away
+                    if let Some(w) = window_of(id) {
+                        w.request_redraw();
+                    }
+                }
+            }
+            Ok(false) => return true,
+            Err(p) => {
+                *panicked = Some(p);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Marks the window running a loop (restored on drop, even when unwinding).
+struct RunGuard(Option<WindowId>);
+
+impl RunGuard {
+    fn enter(id: WindowId) -> Self {
+        RunGuard(RUN_WINDOW.with(|c| c.replace(Some(id))))
+    }
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        let _ = RUN_WINDOW.try_with(|c| c.set(self.0));
+    }
+}
+
+/// Makes the running loop's window target available to `with_event_loop` for one callback.
+struct TargetGuard(*const EventLoopWindowTarget<()>);
+
+impl TargetGuard {
+    fn enter(t: &EventLoopWindowTarget<()>) -> Self {
+        TargetGuard(RUNNING_TARGET.with(|c| c.replace(t as *const _)))
+    }
+}
+
+impl Drop for TargetGuard {
+    fn drop(&mut self) {
+        let _ = RUNNING_TARGET.try_with(|c| c.set(self.0));
+    }
 }
 
 /// Run a callback-driven main loop until the handler returns `false`.
@@ -843,6 +1272,10 @@ pub(crate) trait Shown {
 /// window itself (on macOS, dragging an edge to resize it). `fps == 0` draws as fast as presenting allows
 /// (GPU windows are paced by vsync); otherwise frames are paced to `fps`. A panic in the handler stops the
 /// loop and is re-raised once the window system has been left cleanly.
+///
+/// Windows with a frame callback are drawn too, at most once per frame of this window (and again at once after
+/// they are resized), and their events go to `handler`, each delivered to its window first. While this window is
+/// not being drawn, the others keep the same pace (60 per second when `fps` is 0).
 pub(crate) fn run_loop<D: Shown>(
     d: &mut D,
     el: &mut EventLoop<()>,
@@ -850,48 +1283,65 @@ pub(crate) fn run_loop<D: Shown>(
     mut handler: impl FnMut(&mut D, RunEvent) -> bool,
 ) -> Result<(), D::Error> {
     let frame = (fps > 0).then(|| Duration::from_secs_f64(1.0 / fps as f64));
+    let fallback = frame.unwrap_or(FALLBACK_FRAME);
+    let main_id = d.window_id();
+    let _running = RunGuard::enter(main_id);
     let mut next = Instant::now();
+    let mut last_main = Instant::now();
+    let mut last_tick = Instant::now();
     // Once the handler has asked to stop, deliver nothing more: some platforms (macOS) keep delivering queued
     // events for a while before the loop actually exits, and a callback must not run after returning `false`.
     let mut stopping = false;
     let mut outcome: Result<(), D::Error> = Ok(());
-    let mut panicked: Option<Box<dyn std::any::Any + Send>> = None;
+    let mut panicked: Option<Panic> = None;
     let mut callback = |event: Event<()>, elwt: &EventLoopWindowTarget<()>| {
+        let _target = TargetGuard::enter(elwt);
         if stopping {
             elwt.exit();
             return;
         }
         let mut stop = false;
         match event {
-            Event::WindowEvent { window_id, event } if window_id == d.window_id() => match event {
-                WindowEvent::RedrawRequested => match catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Frame))) {
-                    Ok(true) => {
-                        if let Err(e) = d.present() {
-                            outcome = Err(e);
-                            stop = true;
-                        } else if let Some(f) = frame {
-                            // Pace by sleeping the rest of the frame. (A timer-based wait is avoided on
-                            // purpose: timers may not fire while the OS is tracking the window.)
-                            next += f;
-                            let now = Instant::now();
-                            if next > now {
-                                std::thread::sleep(next - now);
+            Event::WindowEvent { window_id, event } if window_id == main_id => match event {
+                WindowEvent::RedrawRequested => {
+                    let r = catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Frame)));
+                    drain_closed();
+                    match r {
+                        Ok(true) => {
+                            if let Err(e) = d.present() {
+                                outcome = Err(e);
+                                stop = true;
                             } else {
-                                next = now; // running behind: do not try to catch up
+                                TICK.with(|t| t.set(t.get() + 1));
+                                last_main = Instant::now();
+                                last_tick = last_main;
+                                if let Some(f) = frame {
+                                    // Pace by sleeping the rest of the frame. (A timer-based wait is avoided on
+                                    // purpose: timers may not fire while the OS is tracking the window.)
+                                    next += f;
+                                    let now = Instant::now();
+                                    if next > now {
+                                        std::thread::sleep(next - now);
+                                    } else {
+                                        next = now; // running behind: do not try to catch up
+                                    }
+                                }
                             }
                         }
+                        Ok(false) => stop = true,
+                        Err(p) => {
+                            panicked = Some(p);
+                            stop = true;
+                        }
                     }
-                    Ok(false) => stop = true,
-                    Err(p) => {
-                        panicked = Some(p);
-                        stop = true;
-                    }
-                },
+                }
                 other => {
                     for i in d.translate(&other) {
                         d.deliver(&i);
                         let resized = i.kind == BK_EV_RESIZED;
-                        match catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Input(i)))) {
+                        let r = catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Input(i))));
+                        drain_closed();
+                        match r {
                             Ok(true) => {
                                 if resized {
                                     d.request_redraw(); // redraw at the new size right away, even mid-drag
@@ -910,12 +1360,54 @@ pub(crate) fn run_loop<D: Shown>(
                     }
                 }
             },
-            Event::WindowEvent { window_id, event } => route_event(window_id, &event), // another window's
+            Event::WindowEvent { window_id, event } if is_joined(window_id) => match event {
+                WindowEvent::RedrawRequested => {
+                    if take_turn(window_id, TICK.with(Cell::get)) {
+                        match draw_joined(window_id) {
+                            Drawn::Kept => {}
+                            Drawn::Stop => stop = true,
+                            Drawn::Failed(e) => {
+                                outcome = Err(D::Error::from(e));
+                                stop = true;
+                            }
+                            Drawn::Panicked(p) => {
+                                panicked = Some(p);
+                                stop = true;
+                            }
+                        }
+                    }
+                }
+                WindowEvent::Occluded(o) => set_occluded(window_id, o),
+                other => {
+                    let evs = with_driver(window_id, |drv| drv.translate(&other)).unwrap_or_default();
+                    stop = feed(d, window_id, evs, &mut handler, &mut panicked);
+                }
+            },
+            Event::WindowEvent { window_id, event } => route_event(window_id, &event), // a window polled instead
             Event::AboutToWait => {
                 // Always poll. On macOS the OS runs its own loop while a window edge or title bar is held;
                 // it keeps calling a polling handler, but timer-based waits (`WaitUntil`) may not fire.
                 elwt.set_control_flow(ControlFlow::Poll);
+                // Events that waited in a window's queue from before it joined the loop.
+                for id in joined_ids(main_id) {
+                    let evs = take_queued(id);
+                    if !evs.is_empty() && feed(d, id, evs, &mut handler, &mut panicked) {
+                        stop = true;
+                        break;
+                    }
+                }
+                if !stop && last_main.elapsed() >= fallback * 2 {
+                    // This window is not being drawn: keep the others' pace without spinning.
+                    let due = last_tick + fallback;
+                    let now = Instant::now();
+                    if due > now {
+                        std::thread::sleep(due - now);
+                    }
+                    TICK.with(|t| t.set(t.get() + 1));
+                    last_tick = Instant::now();
+                }
                 d.request_redraw();
+                request_joined_redraws(main_id);
             }
             _ => {}
         }
@@ -979,6 +1471,9 @@ impl Shown for Display {
     fn window_id(&self) -> WindowId {
         self.st.window.id()
     }
+    fn shown_window(&self) -> &Window {
+        &self.st.window
+    }
     fn request_redraw(&self) {
         self.st.window.request_redraw();
     }
@@ -994,7 +1489,7 @@ impl Shown for Display {
         self.after_delivery(e);
     }
     fn present(&mut self) -> Result<(), String> {
-        self.flip()
+        self.present_now()
     }
 }
 
@@ -1240,8 +1735,10 @@ impl Display {
 
     /// Run the callback-driven main loop: `handler` gets input events and a `Frame` event each time a frame
     /// is due (draw on `display.surface()`; the loop presents it). Return `false` to stop. `fps` 0 means
-    /// as fast as possible. Do not call `flip` from the handler. Events for other open windows wait in their
-    /// queues meanwhile (their `poll` returns them, from the handler or afterwards).
+    /// as fast as possible. Windows with a frame callback ([`set_on_frame`](Self::set_on_frame)) are drawn by
+    /// the loop too, and their events come to `handler` (check `InputEvent::window`); other windows' events wait
+    /// in their queues (their `poll` returns them, from the handler or afterwards). Windows can be opened and
+    /// closed from the handler. Calling `run` again from inside it fails.
     pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut Display, RunEvent) -> bool) -> Result<(), String> {
         let mut el = take_event_loop()?;
         let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
@@ -1261,8 +1758,67 @@ impl Display {
         Some(e)
     }
 
-    /// Present the framebuffer (nearest-neighbour scaled to the window).
+    /// Present the framebuffer (nearest-neighbour scaled to the window). Inside a `run()` loop this does nothing
+    /// for a window the loop presents itself (the one running it, and any with a frame callback).
     pub fn flip(&mut self) -> Result<(), String> {
+        if presented_by_loop(self.st.window.id()) {
+            return Ok(());
+        }
+        self.present_now()
+    }
+
+    /// Have every `run()` loop draw this window too: when a frame is due, `f` is called with the window (draw on
+    /// its surface; return `false` to stop the loop) and the loop presents it. The window's events then go to
+    /// the loop's handler (tagged with its id in `InputEvent::window`) instead of its queue. A window that is
+    /// hidden, minimised or covered is not drawn meanwhile, so keep game logic out of `f`. Replaces any earlier
+    /// callback. Outside a loop nothing changes: poll and flip it as usual.
+    ///
+    /// The window is shared so the loop can reach it; give `f` the `&mut Display` it is handed rather than
+    /// capturing `this` (a strong capture would keep the window open forever, and borrowing it inside `f`
+    /// panics). Fails with a busy error while the window is borrowed.
+    ///
+    /// ```no_run
+    /// use brightkiln::{Color, Display, RunEvent, BK_EV_QUIT};
+    /// use std::{cell::RefCell, rc::Rc};
+    /// let mut main = Display::open(320, 240, "main").unwrap();
+    /// let tool = Rc::new(RefCell::new(Display::open(200, 150, "tool").unwrap()));
+    /// Display::set_on_frame(&tool, |w| {
+    ///     w.surface().fill(Color::new(40, 90, 160, 255));
+    ///     true
+    /// })
+    /// .unwrap();
+    /// let tool_id = tool.borrow().id();
+    /// main.run(60, |d, ev| match ev {
+    ///     RunEvent::Frame => {
+    ///         d.surface().fill(Color::new(20, 20, 20, 255));
+    ///         true
+    ///     }
+    ///     RunEvent::Input(e) if e.kind == BK_EV_QUIT && e.window == tool_id => {
+    ///         tool.borrow().clear_on_frame(); // leave the loop; dropping `tool` closes it
+    ///         true
+    ///     }
+    ///     RunEvent::Input(e) => e.kind != BK_EV_QUIT,
+    /// })
+    /// .unwrap();
+    /// ```
+    pub fn set_on_frame(
+        this: &Rc<RefCell<Display>>,
+        f: impl FnMut(&mut Display) -> bool + 'static,
+    ) -> Result<(), String> {
+        join_shared(this, Box::new(f))
+    }
+
+    /// Take away the window's frame callback: `run()` loops leave it alone again (its events queue).
+    pub fn clear_on_frame(&self) {
+        set_driver(self.st.window.id(), None);
+    }
+
+    /// Does the window have a frame callback (see [`set_on_frame`](Self::set_on_frame))?
+    pub fn has_on_frame(&self) -> bool {
+        is_joined(self.st.window.id())
+    }
+
+    pub(crate) fn present_now(&mut self) -> Result<(), String> {
         let st = &mut self.st;
         let size = st.window.inner_size();
         let (ww, wh) = (size.width, size.height);
@@ -1612,5 +2168,136 @@ mod tests {
         let a = next_window_id();
         let b = next_window_id();
         assert!(a >= 1 && b > a);
+    }
+
+    // ---------------------------------------------------------------- frame-callback bookkeeping
+
+    struct Counting {
+        frames: Rc<Cell<u32>>,
+        dropped: Rc<Cell<u32>>,
+        answer: bool,
+    }
+
+    impl FrameDriver for Counting {
+        fn translate(&mut self, _ev: &WindowEvent) -> Vec<InputEvent> {
+            Vec::new()
+        }
+        fn deliver(&mut self, _e: &InputEvent) {}
+        fn frame(&mut self) -> Result<bool, String> {
+            self.frames.set(self.frames.get() + 1);
+            Ok(self.answer)
+        }
+    }
+
+    impl Drop for Counting {
+        fn drop(&mut self) {
+            self.dropped.set(self.dropped.get() + 1);
+        }
+    }
+
+    type Counted = (Box<dyn FrameDriver>, Rc<Cell<u32>>, Rc<Cell<u32>>);
+
+    fn counting(answer: bool) -> Counted {
+        let (frames, dropped) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        (Box::new(Counting { frames: frames.clone(), dropped: dropped.clone(), answer }), frames, dropped)
+    }
+
+    #[test]
+    fn a_frame_callback_is_dropped_once_when_replaced_cleared_or_its_window_goes() {
+        let id = WindowId::from(9_000_001);
+        let (a, _, a_dropped) = counting(true);
+        let (b, _, b_dropped) = counting(true);
+        assert!(!is_joined(id));
+        set_driver(id, Some(a));
+        assert!(is_joined(id));
+        set_driver(id, Some(b));
+        assert_eq!((a_dropped.get(), b_dropped.get()), (1, 0));
+        set_driver(id, None);
+        assert!(!is_joined(id));
+        assert_eq!(b_dropped.get(), 1);
+        set_driver(id, None); // nothing to clear
+        let (c, _, c_dropped) = counting(true);
+        set_driver(id, Some(c));
+        unregister_window(id); // the window closes
+        assert!(!is_joined(id));
+        assert_eq!(c_dropped.get(), 1);
+    }
+
+    #[test]
+    fn a_running_callback_replaced_or_cleared_from_inside_is_dropped_when_it_returns() {
+        let id = WindowId::from(9_000_002);
+        let (a, a_frames, a_dropped) = counting(true);
+        set_driver(id, Some(a));
+        let (b, b_frames, b_dropped) = counting(true);
+        let seen = with_driver(id, |d| {
+            assert!(d.frame().unwrap());
+            set_driver(id, Some(b)); // replaced while running
+            assert!(is_joined(id));
+            a_dropped.get()
+        });
+        assert_eq!(seen, Some(0)); // not dropped while it ran
+        assert_eq!((a_frames.get(), a_dropped.get()), (1, 1));
+        assert_eq!(draw_joined_kind(id), "kept");
+        assert_eq!((b_frames.get(), b_dropped.get()), (1, 0)); // the new one stayed
+        with_driver(id, |_| set_driver(id, None));
+        assert!(!is_joined(id));
+        assert_eq!(b_dropped.get(), 1);
+        assert!(with_driver(id, |_| ()).is_none());
+    }
+
+    fn draw_joined_kind(id: WindowId) -> &'static str {
+        match draw_joined(id) {
+            Drawn::Kept => "kept",
+            Drawn::Stop => "stop",
+            Drawn::Failed(_) => "failed",
+            Drawn::Panicked(_) => "panicked",
+        }
+    }
+
+    struct Panicking;
+
+    impl FrameDriver for Panicking {
+        fn translate(&mut self, _ev: &WindowEvent) -> Vec<InputEvent> {
+            Vec::new()
+        }
+        fn deliver(&mut self, _e: &InputEvent) {}
+        fn frame(&mut self) -> Result<bool, String> {
+            panic!("a frame callback panicked");
+        }
+    }
+
+    #[test]
+    fn drawing_a_joined_window_reports_stop_and_panics_and_clears_the_drawing_marks() {
+        let id = WindowId::from(9_000_003);
+        let (stop, frames, _) = counting(false);
+        set_driver(id, Some(stop));
+        assert_eq!(draw_joined_kind(id), "stop");
+        assert_eq!(frames.get(), 1);
+        assert_eq!(DRAWING.with(Cell::get), None);
+        set_driver(id, Some(Box::new(Panicking)));
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let kind = draw_joined_kind(id);
+        std::panic::set_hook(hook);
+        assert_eq!(kind, "panicked");
+        assert!(is_joined(id)); // the loop stops; the window keeps its callback
+        set_driver(id, None);
+        assert_eq!(draw_joined_kind(id), "kept"); // a window that left: nothing to draw
+        assert!(!presented_by_loop(id)); // no loop is running
+    }
+
+    static RELEASED: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn count_release(user: *mut std::ffi::c_void) {
+        assert_eq!(user as usize, 7);
+        RELEASED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_c_release_runs_once_and_a_null_one_is_fine() {
+        let before = RELEASED.load(Ordering::Relaxed);
+        drop(CRelease { user: 7 as *mut std::ffi::c_void, release: Some(count_release) });
+        assert!(RELEASED.load(Ordering::Relaxed) > before);
+        drop(CRelease { user: std::ptr::null_mut(), release: None });
     }
 }

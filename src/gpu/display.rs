@@ -11,9 +11,10 @@
 
 use super::{Canvas, GpuContext, GpuError};
 use crate::display::{
-    create_window, current_monitor, monitor_count, monitor_info, monitor_name, next_window_id, poll_input,
-    register_window, return_event_loop, run_loop, set_grab, set_window_mode, take_event_loop, unregister_window,
-    video_modes, window_mode, with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
+    create_window, current_monitor, is_joined, join_shared, monitor_count, monitor_info, monitor_name, next_window_id,
+    poll_input, presented_by_loop, register_window, return_event_loop, run_loop, set_driver, set_grab, set_window_mode,
+    take_event_loop, unregister_window, video_modes, window_mode, with_event_loop, Input, InputEvent, PointerState,
+    RunEvent, Shown, BK_EV_RESIZED,
 };
 use crate::window_size::{
     check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
@@ -500,7 +501,9 @@ impl GpuDisplay {
 
     /// Run the callback-driven main loop: `handler` gets input events and a `Frame` event each time a frame
     /// is due (draw on `display.canvas()`; the loop presents it). Return `false` to stop. `fps` 0 means as
-    /// fast as vsync allows. Do not call `flip` from the handler.
+    /// fast as vsync allows. Windows with a frame callback ([`set_on_frame`](Self::set_on_frame)) are drawn by
+    /// the loop too, and their events come to `handler` (check `InputEvent::window`). Windows can be opened and
+    /// closed from the handler.
     pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut GpuDisplay, RunEvent) -> bool) -> Result<(), GpuError> {
         let mut el = take_event_loop().map_err(GpuError::Device)?;
         let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
@@ -529,8 +532,38 @@ impl GpuDisplay {
     }
 
     /// Send queued drawing to the GPU and present the canvas, scaled to the window. With `BK_VSYNC_FIFO` (the
-    /// default) it blocks until the display is ready for a new frame.
+    /// default) it blocks until the display is ready for a new frame. Inside a `run()` loop this does nothing for a
+    /// window the loop presents itself (the one running it, and any with a frame callback).
     pub fn flip(&mut self) -> Result<(), GpuError> {
+        if presented_by_loop(self.window.id()) {
+            return Ok(());
+        }
+        self.present_now()
+    }
+
+    /// Have every `run()` loop draw this window too (software windows' loops included): when a frame is due, `f`
+    /// is called with the window (draw on its canvas; return `false` to stop the loop) and the loop presents
+    /// it, and its events go to the loop's handler. See `Display::set_on_frame`; the same rules apply. With
+    /// `BK_VSYNC_FIFO` every present waits for the display, so several such windows at `fps` 0 share the
+    /// display's rate between them: give the loop an `fps`, or use `BK_VSYNC_IMMEDIATE` on the extra windows.
+    pub fn set_on_frame(
+        this: &Rc<RefCell<GpuDisplay>>,
+        f: impl FnMut(&mut GpuDisplay) -> bool + 'static,
+    ) -> Result<(), GpuError> {
+        join_shared(this, Box::new(f)).map_err(GpuError::Device)
+    }
+
+    /// Take away the window's frame callback: `run()` loops leave it alone again (its events queue).
+    pub fn clear_on_frame(&self) {
+        set_driver(self.window.id(), None);
+    }
+
+    /// Does the window have a frame callback (see [`set_on_frame`](Self::set_on_frame))?
+    pub fn has_on_frame(&self) -> bool {
+        is_joined(self.window.id())
+    }
+
+    pub(crate) fn present_now(&mut self) -> Result<(), GpuError> {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(()); // minimised: nothing to show
@@ -608,6 +641,9 @@ impl Shown for GpuDisplay {
     fn window_id(&self) -> WindowId {
         self.window.id()
     }
+    fn shown_window(&self) -> &Window {
+        &self.window
+    }
     fn request_redraw(&self) {
         self.window.request_redraw();
     }
@@ -623,7 +659,7 @@ impl Shown for GpuDisplay {
         self.after_delivery(e);
     }
     fn present(&mut self) -> Result<(), GpuError> {
-        self.flip()
+        self.present_now()
     }
 }
 

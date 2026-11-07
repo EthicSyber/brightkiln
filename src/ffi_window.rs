@@ -6,14 +6,18 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+use crate::display::{close_raw, join_raw, leave_loop, CRelease};
 use crate::{
-    set_last_error, Display, InputEvent, RunEvent, BK_ERR_DISPLAY, BK_ERR_NULL, BK_ERR_PANIC, BK_EV_QUIT, BK_OK,
+    set_last_error, Display, InputEvent, RunEvent, BK_ERR_DISPLAY, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
+    BK_EV_QUIT, BK_OK,
 };
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-/// Called for each input event. Return 0 to stop the loop, nonzero to keep going. With no callback, the
-/// loop stops when the window is closed.
+/// Called for each input event (of the window running the loop and of every window with a frame callback; see
+/// the event's `window`). Return 0 to stop the loop, nonzero to keep going. With no callback, the loop stops
+/// when the window running it is closed, and a closed window with a frame callback is hidden and leaves the loop
+/// (close it yourself afterwards).
 pub type BkEventCallback = Option<unsafe extern "C" fn(user: *mut c_void, event: *const InputEvent) -> i32>;
 
 /// Called when a frame is due. Draw on the display's surface, then return nonzero to present it and keep
@@ -21,7 +25,9 @@ pub type BkEventCallback = Option<unsafe extern "C" fn(user: *mut c_void, event:
 pub type BkDisplayFrameCallback = Option<unsafe extern "C" fn(user: *mut c_void, display: *mut Display) -> i32>;
 
 /// Run the main loop until a callback returns 0. `fps` 0 means as fast as possible. Must be called from the
-/// main thread. Returns 0 or a negative `BK_ERR_*`.
+/// main thread. Returns 0 or a negative `BK_ERR_*`. Windows with a frame callback (`bk_display_set_on_frame`,
+/// `bk_gpu_window_set_on_frame`) are drawn by the loop too. Windows can be opened and closed from the callbacks;
+/// calling a run call again from inside one fails.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_run(
     d: *mut Display,
@@ -35,7 +41,7 @@ pub unsafe extern "C" fn bk_display_run(
         d.run(fps, |disp, step| match step {
             RunEvent::Input(e) => match on_event {
                 Some(f) => f(user, &e) != 0,
-                None => e.kind != BK_EV_QUIT,
+                None => default_event(&e, disp.id()),
             },
             RunEvent::Frame => match on_frame {
                 Some(f) => f(user, disp as *mut Display) != 0,
@@ -125,5 +131,83 @@ pub unsafe extern "C" fn bk_display_set_cursor_grab(d: *const Display, mode: u32
             crate::set_last_error(e);
             crate::BK_ERR_DISPLAY
         }
+    }
+}
+
+/// What a run call does with an event when it has no event callback: stop when the window running the loop is
+/// closed; hide a closed window with a frame callback and take it out of the loop.
+pub(crate) fn default_event(e: &InputEvent, running: u32) -> bool {
+    if e.kind != BK_EV_QUIT {
+        return true;
+    }
+    if e.window != running && leave_loop(e.window) {
+        return true;
+    }
+    false
+}
+
+/// A frame callback for a software window that `run()` loops draw (see `bk_display_set_on_frame`).
+#[repr(C)]
+pub struct BkDisplayFrameFn {
+    /// Passed back to `frame` and `release`.
+    pub user: *mut c_void,
+    /// Called when a frame is due: draw on the window's surface, return nonzero to present it and keep going, or
+    /// 0 to stop the loop. Required.
+    pub frame: Option<unsafe extern "C" fn(user: *mut c_void, display: *mut Display) -> i32>,
+    /// Called once when the callback is dropped (replaced, cleared, or its window closed); may be null.
+    pub release: Option<unsafe extern "C" fn(user: *mut c_void)>,
+}
+
+/// Have every run loop (`bk_display_run`, `bk_gpu_window_run`) draw this window too: when a frame is due,
+/// `cb->frame` is called with it and the loop presents it, and its events go to the loop's event callback
+/// instead of its queue. A hidden, minimised or covered window is not drawn meanwhile. Replaces any earlier
+/// callback (whose `release` runs); null `cb` clears it. The struct is copied. Outside a loop nothing changes.
+/// Returns 0, `BK_ERR_NULL` for a null window, or `BK_ERR_INVALID` when `cb->frame` is null (then `cb` is not
+/// taken: its `release` is not called).
+#[no_mangle]
+pub unsafe extern "C" fn bk_display_set_on_frame(d: *mut Display, cb: *const BkDisplayFrameFn) -> i32 {
+    let Some(disp) = d.as_mut() else { return BK_ERR_NULL };
+    let Some(cb) = cb.as_ref() else {
+        disp.clear_on_frame();
+        return BK_OK;
+    };
+    let Some(frame) = cb.frame else {
+        set_last_error("a frame callback needs its frame function");
+        return BK_ERR_INVALID;
+    };
+    let keep = CRelease { user: cb.user, release: cb.release };
+    // `keep` (not just its field) moves into the callback, so `release` runs when the callback is dropped.
+    join_raw(
+        d,
+        Box::new(move |w: &mut Display| {
+            let keep = &keep;
+            frame(keep.user, w as *mut Display) != 0
+        }),
+    );
+    BK_OK
+}
+
+/// 1 if the window has a frame callback (`bk_display_set_on_frame`), 0 if not or null.
+#[no_mangle]
+pub unsafe extern "C" fn bk_display_has_on_frame(d: *const Display) -> i32 {
+    d.as_ref().map_or(0, |d| d.has_on_frame() as i32)
+}
+
+/// Close a window opened with `bk_display_open` or `bk_display_open_ex` and free it. Inside a run loop: a window
+/// closed from its own frame callback vanishes at once and is freed when the callback returns; the window
+/// running the loop cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it). Returns 0 (also
+/// for null) or `BK_ERR_INVALID`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_display_close(d: *mut Display) -> i32 {
+    if d.is_null() {
+        return BK_OK;
+    }
+    match catch_unwind(AssertUnwindSafe(|| close_raw(d))) {
+        Ok(Ok(())) => BK_OK,
+        Ok(Err(e)) => {
+            set_last_error(e);
+            BK_ERR_INVALID
+        }
+        Err(_) => BK_ERR_PANIC,
     }
 }

@@ -1,5 +1,5 @@
 /* The software window's size options from C: a surface that follows the window's size, switching modes, size limits,
- * and more than one window at once (ids, events routed to the window they belong to).
+ * more than one window at once (ids, events routed to the window they belong to), and one run loop drawing several.
  * Needs a display (run under xvfb-run, where the scale factor is 1).
  * Build: cc -Wall -Wextra -Werror -DBK_WINDOW -Iinclude tests/c/display_smoke.c -Ltarget/release -lbrightkiln */
 #include <stdio.h>
@@ -24,6 +24,86 @@ static int wait_resized(BkDisplay *d, BkInputEvent *out) {
     bk_display_flip(d);
     for (volatile int spin = 0; spin < 2000000; spin++) {}
   }
+  return 0;
+}
+
+/* One run loop driving several windows: a frame callback per extra window, the extra windows' events in the one
+ * event callback, a window opened from a callback joining the loop and closing itself, the window running the loop
+ * refusing to close, and every callback released exactly once. */
+typedef struct {
+  BkDisplay *main, *extra, *third;
+  int frames, extra_frames, second_frames, third_frames, released, closed_third, run_close, bad_event;
+} Many;
+
+static void many_release(void *user) { ((Many *)user)->released++; }
+
+static int32_t extra_frame(void *user, BkDisplay *d) {
+  ((Many *)user)->extra_frames++;
+  bk_surface_fill(bk_display_surface(d), 0x005a00ffu);
+  return 1;
+}
+
+static int32_t second_frame(void *user, BkDisplay *d) {
+  ((Many *)user)->second_frames++;
+  bk_surface_fill(bk_display_surface(d), 0x00005affu);
+  return 1;
+}
+
+static int32_t third_frame(void *user, BkDisplay *d) {
+  Many *m = user;
+  m->third_frames++;
+  if (m->third_frames == 3) m->closed_third = bk_display_close(d) == BK_OK; /* itself: freed when this returns */
+  return 1;
+}
+
+static int32_t many_event(void *user, const BkInputEvent *e) {
+  Many *m = user;
+  if (e->window == 0) m->bad_event = 1;                               /* every event says whose it is */
+  return 1;
+}
+
+static int32_t many_frame(void *user, BkDisplay *d) {
+  Many *m = user;
+  m->frames++;
+  bk_surface_fill(bk_display_surface(d), 0x5a0000ffu);
+  if (m->frames == 2) {                                                /* opened inside the loop */
+    m->third = bk_display_open(60, 40, "display smoke opened in the loop");
+    if (!m->third) return 0;
+    BkDisplayFrameFn f = {m, third_frame, many_release};
+    bk_display_set_on_frame(m->third, &f);
+  }
+  if (m->frames == 4) m->run_close = bk_display_close(d);             /* refused: it runs the loop */
+  if (m->frames == 20) {                                               /* replaced: the first one is released */
+    BkDisplayFrameFn f = {m, second_frame, many_release};
+    bk_display_set_on_frame(m->extra, &f);
+  }
+  return m->frames < 40;
+}
+
+static int run_many(void) {
+  Many m;
+  memset(&m, 0, sizeof m);
+  m.main = bk_display_open(120, 90, "display smoke run main");
+  m.extra = bk_display_open(80, 60, "display smoke run extra");
+  CHECK(m.main != NULL && m.extra != NULL, 101);
+  BkDisplayFrameFn bad = {&m, NULL, many_release};
+  CHECK(bk_display_set_on_frame(m.extra, &bad) == BK_ERR_INVALID && m.released == 0, 102); /* not taken */
+  CHECK(bk_display_set_on_frame(NULL, &bad) == BK_ERR_NULL, 103);
+  BkDisplayFrameFn f = {&m, extra_frame, many_release};
+  CHECK(bk_display_set_on_frame(m.extra, &f) == BK_OK && bk_display_has_on_frame(m.extra) == 1, 104);
+  CHECK(bk_display_has_on_frame(m.main) == 0 && bk_display_has_on_frame(NULL) == 0, 105);
+  CHECK(bk_display_run(m.main, many_event, many_frame, &m, 60) == BK_OK, 106);
+  CHECK(m.frames == 40 && m.extra_frames >= 10 && m.second_frames >= 10, 107);
+  CHECK(m.extra_frames + m.second_frames <= m.frames + 4, 108);        /* at most once per frame (+ resizes) */
+  CHECK(m.third_frames == 3 && m.closed_third, 109);                   /* not drawn after closing itself */
+  CHECK(m.run_close == BK_ERR_INVALID && strstr(last_error(), "return 0") != NULL, 110);
+  CHECK(m.released == 2 && !m.bad_event, 111);              /* the replaced callback and the third window's */
+  CHECK(bk_display_set_on_frame(m.extra, NULL) == BK_OK && m.released == 3, 112);
+  CHECK(bk_display_has_on_frame(m.extra) == 0, 113);
+  BkDisplayFrameFn again = {&m, extra_frame, many_release};
+  CHECK(bk_display_set_on_frame(m.extra, &again) == BK_OK, 114);
+  CHECK(bk_display_close(m.extra) == BK_OK && m.released == 4, 115);  /* closing releases it */
+  CHECK(bk_display_close(m.main) == BK_OK && bk_display_close(NULL) == BK_OK, 116);
   return 0;
 }
 
@@ -156,6 +236,8 @@ int main(void) {
   CHECK(bk_display_set_min_size(NULL, 1, 1) == BK_ERR_NULL && bk_display_set_max_size(NULL, 1, 1) == BK_ERR_NULL, 28);
   BkWindowOptions ok = bk_window_options(1, 1);
   CHECK(bk_display_open_ex(&ok, NULL, 5) == NULL, 29);                 /* a null title with a length */
+  int many = run_many();
+  if (many) return many;
   printf("display smoke ok\n");
   return 0;
 }
