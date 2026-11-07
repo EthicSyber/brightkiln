@@ -227,6 +227,12 @@ default) waits for the display's refresh, `VSYNC_MAILBOX` waits too but always s
 `VSYNC_IMMEDIATE` shows frames at once (the least delay, but it can tear). `window.set_vsync(mode)` switches at any
 time and returns the mode it got: a system without the one you asked for gives `VSYNC_FIFO`.
 
+`python3 python/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the mode,
+sizes, scale, vsync and monitors, and the monitor's video modes to pick from. F11 is borderless, Shift+F11 exclusive
+fullscreen at the picked mode, M maximized, W or Esc windowed, F follow on and off, V the next vsync mode. `--tour`
+steps through every mode by itself (`--no-exclusive` leaves exclusive fullscreen out); add `--gpu` for the GPU window
+and `--poll` for the polling loop.
+
 ### More than one window
 
 A tool window or a second view is a `bk.Window` (or another `gpu.Window`). Each window has its own events, so poll
@@ -301,7 +307,8 @@ keep the game's logic in the main frame callback and only draw in the others.
 `python/editor_demo.py` has a second view (F6): the level alone in its own following window, zoomed in on the
 selection, with both loops. With `run()` the view joins through `set_on_frame` and its events reach the same
 `on_event`, told apart by `event.window`; with polling the loop reads its `events()` and flips it after the main
-window.
+window. `python/window_demo.py` opens a second window with N (or `--second`): it shows its own id, sizes and events, in
+both loops.
 
 ## 6. Keyboard, mouse and focus
 
@@ -491,15 +498,14 @@ bk.display.quit()
 A drop carries no pointer position (no system reports it during a drag). Drops work on macOS, Windows and X11, not
 yet on Wayland.
 
+`python/window_demo.py` has a cell for each cursor shape (hover one to see it; C forces each shape in turn) and lists
+the last hover, drop and cancel events from either of its windows.
+
 ### Focus
 
 `FOCUSLOST` and `FOCUSGAINED` events (and `bk.display.has_focus()`) tell you when the player clicks away. While the
 window is not focused, key-up events never arrive, so the library treats every key and mouse button as released
 when focus is lost, and your "held" state can never get stuck. A good game pauses on `FOCUSLOST`.
-
-### Dropped files
-
-Dragging a file onto the window gives a `DROPFILE` event whose `path` is the file's location.
 
 ### Try it
 
@@ -3381,4 +3387,6 @@ u.inspector_refresh(panel)
   and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays;
   `python/ui_demo.py` is a settings panel next to a game in a viewport, built from `brightkiln.ui` widgets;
   `python/editor_demo.py` is a docked level editor over an ECS world, with an outliner, an entity inspector, a table, a
-  text area and the game in a viewport, and a second view window; `python/ecs_demo.py` is an arena game built entirely on the ECS.
+  text area and the game in a viewport, and a second view window; `python/ecs_demo.py` is an arena game built entirely on the ECS;
+  `python/window_demo.py` shows window modes, exclusive fullscreen, following surfaces, vsync, a second window,
+  cursor shapes and dropped files.

@@ -1,6 +1,25 @@
 # Changelog
-## 0.31.0 (unreleased)
+## 0.31.0 (2026-11-07)
 
+Display fundamentals. A window's surface or GPU canvas can follow the window's size at its real pixel density
+(sharp on high-DPI screens; resize events carry the surface size, the logical size and the scale, so a UI reflows
+at `Ui.scale` instead of stretching); fixed, scaled surfaces stay the default. Windows have size limits and four
+modes (windowed, borderless fullscreen, maximized, exclusive fullscreen at a video mode from a monitor's list), GPU
+windows have vsync control, and a mode change asked for while another is under way is held so the window ends in
+the mode asked for last. More than one window can be open, software and GPU alike, each with its own events, state
+and id (`BkInputEvent.window`), polled one by one or all driven by one `run()` loop through frame callbacks; GPU
+windows share a GPU context by default. Each window has its own cursor shape (thirteen, plus a per-widget UI
+cursor), and files dragged onto a window arrive as hover, drop and cancel events with full paths. The built-in font
+is reachable from C and Python. All of it from Rust, C and Python, with the UI and editor demos on following
+windows (the editor with a second view) and a new window demo.
+
+- Piece 5b2b, the release. README: the window demo in the demo list, a "Windows and displays" section and a row in
+  the tests table; tutorial pointers to `python/window_demo.py` (fullscreen and monitors, more than one window,
+  cursor shapes and dropped files, "Where next"), and the old one-line "Dropped files" section folded into
+  "Cursor shapes and dropped files"; ROADMAP: 0.31.0 done; `scripts/mac_check_5b2.py`, a hand check on a real
+  screen (the window demo's tour, exclusive fullscreen included unless `--no-exclusive`, and fast mode changes 0, 1
+  and 6 frames apart and in seeded random bursts, each in both loops and both window kinds); version 0.31.0
+  (`bk_version()` 0x001F00).
 - Piece 5b2a, mode changes that are never lost. On macOS a window-mode change asked for while a fullscreen animation
   was still running was dropped (borderless, then maximized and windowed a few frames apart ended maximized). Now
   every window keeps its mode changes: a change asked for while an earlier one is under way is held, only the last

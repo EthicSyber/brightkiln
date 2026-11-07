@@ -31,15 +31,16 @@ docs and a demo.
   with change detection, commands, ordered systems on the fixed step, events, a hierarchy with transform propagation,
   world text, built-in components with syncs to physics, animation, particles and the camera, sprite drawing, and an
   entity inspector and outliner for editors; with an ECS demo game and the editor demo rebuilt on it.
+- **0.31.0, display fundamentals** (done): 1 software surfaces that follow the window's size at its real pixel
+  density, size limits; 2 the same for GPU canvases, window modes (borderless, maximized, exclusive fullscreen with
+  video modes), monitors and vsync, and the built-in font from C and Python; 3 more than one window, polled or all
+  driven by one `run()`; 4 stretch: cursor shapes and dropped files; 5 the UI and editor demos on following windows,
+  a window demo, mode changes that are never lost, then the version bump.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.31.0, display fundamentals**: surfaces and GPU canvases that can follow the window's size, at its real pixel
-  density (sharp on high-DPI screens), with resize events in surface units so UIs reflow; fullscreen and window modes,
-  size limits, vsync control; more than one window (tool windows, a second view); stretch: cursor shapes, files
-  dropped onto a window.
 - **0.32.0, data formats**: in-house readers and writers for JSON, XML and CSV (and brightkiln's own compact binary
   form), one value tree for all of them with line and column errors, streaming for large files; mapping between
   documents and Rust types, ECS components and Python objects; stretch: prefabs (reusable entity templates in world
