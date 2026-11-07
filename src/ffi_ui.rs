@@ -1064,6 +1064,33 @@ pub unsafe extern "C" fn bk_ui_is_pressed(ui: *const BkUi, id: u32) -> i32 {
     with(ui, |u| Ok(yes(u.is_pressed(WidgetId(id)))))
 }
 
+/// The mouse cursor shape the UI wants now (a `BK_CURSOR_*` value) to `*shape`: from a drag in progress, else the
+/// widget under the pointer (its own cursor, its kind's: resize arrows over bars and edges, an I-beam over text,
+/// then an ancestor's own), else `BK_CURSOR_ARROW`. Show it with the window's `set_cursor` once a frame.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_cursor(ui: *const BkUi, shape: *mut u32) -> i32 {
+    with(ui, |u| {
+        *out(shape, "the shape")? = u.cursor();
+        Ok(BK_OK)
+    })
+}
+
+/// Give a widget a cursor shape of its own (a `BK_CURSOR_*` value), shown over it and its descendants that have
+/// none of their own or of their kind; `BK_CURSOR_AUTO` takes it away.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_widget_cursor(ui: *mut BkUi, id: u32, shape: u32) -> i32 {
+    with(ui, |u| ok(u.set_widget_cursor(WidgetId(id), shape)))
+}
+
+/// A widget's own cursor shape to `*shape`, or `BK_CURSOR_AUTO` if it has none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_widget_cursor(ui: *const BkUi, id: u32, shape: *mut u32) -> i32 {
+    with(ui, |u| {
+        *out(shape, "the shape")? = u.widget_cursor(WidgetId(id)).map_err(err)?;
+        Ok(BK_OK)
+    })
+}
+
 /// Runs the layout if anything changed since the last run.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_layout(ui: *mut BkUi) -> i32 {

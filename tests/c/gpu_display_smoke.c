@@ -182,7 +182,13 @@ int main(void) {
   bk_gpu_window_close(d2);
   bk_gpu_image_free(img);
   bk_surface_free(px);
+  CHECK(bk_gpu_window_cursor(d) == BK_CURSOR_ARROW, 80);
+  CHECK(bk_gpu_window_set_cursor(d, BK_CURSOR_RESIZE_NWSE) == BK_OK && bk_gpu_window_cursor(d) == 7, 81);
+  CHECK(bk_gpu_window_set_cursor(d, 99) == BK_ERR_INVALID && bk_gpu_window_cursor(d) == 7, 82);
+  CHECK(bk_gpu_window_drop_path(d, 1, NULL, 0) == 0, 83);
   bk_gpu_window_close(d);
+  CHECK(bk_gpu_window_set_cursor(NULL, 0) == BK_ERR_NULL && bk_gpu_window_cursor(NULL) == 0, 84);
+  CHECK(bk_gpu_window_drop_path(NULL, 1, NULL, 0) == 0, 85);
 
   CHECK(bk_gpu_window_vsync(NULL) == BK_ERR_NULL && bk_gpu_window_set_vsync(NULL, 0) == BK_ERR_NULL, 36);
   CHECK(bk_gpu_window_vsync_modes(NULL, NULL, 0) == 0 && bk_gpu_canvas_resize(NULL, 1, 1) == BK_ERR_NULL, 37);

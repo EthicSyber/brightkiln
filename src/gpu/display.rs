@@ -12,9 +12,9 @@
 use super::{Canvas, GpuContext, GpuError};
 use crate::display::{
     create_window, current_monitor, is_joined, join_shared, monitor_count, monitor_info, monitor_name, next_window_id,
-    poll_input, presented_by_loop, register_window, return_event_loop, run_loop, set_driver, set_grab, set_window_mode,
-    take_event_loop, unregister_window, video_modes, window_mode, with_event_loop, Input, InputEvent, PointerState,
-    RunEvent, Shown, BK_EV_RESIZED,
+    poll_input, presented_by_loop, register_window, return_event_loop, run_loop, set_cursor_shape, set_driver,
+    set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_mode, with_event_loop, Input,
+    InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
 };
 use crate::window_size::{
     check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
@@ -484,8 +484,27 @@ impl GpuDisplay {
         self.input.borrow().pointer()
     }
 
+    /// Show or hide the mouse cursor while it is over the window. A hidden cursor keeps its shape
+    /// ([`set_cursor`](Self::set_cursor)), which shows again when it is shown.
     pub fn set_cursor_visible(&self, visible: bool) {
         self.window.set_cursor_visible(visible);
+    }
+
+    /// Show the cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every frame:
+    /// the window system is asked only when the shape changes.
+    pub fn set_cursor(&self, shape: u32) -> Result<(), String> {
+        set_cursor_shape(&self.window, &self.input, shape)
+    }
+
+    /// The cursor shape set for the window (`BK_CURSOR_ARROW` until [`set_cursor`](Self::set_cursor)).
+    pub fn cursor(&self) -> u32 {
+        self.input.borrow().cursor()
+    }
+
+    /// The full path of a file dropped on (or dragged over) the window, by the serial in its event's `c`. The
+    /// window keeps its last 256 paths; `None` for an older or unknown serial.
+    pub fn drop_path(&self, serial: u32) -> Option<String> {
+        self.input.borrow().drop_path(serial)
     }
 
     /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.

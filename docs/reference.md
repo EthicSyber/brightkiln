@@ -585,6 +585,16 @@ A tuple of booleans, one per mouse button from the left: True while held in this
 
 True while the pointer is over this window.
 
+### display.set_cursor(shape)
+
+Show the cursor as `shape` (a `CURSOR_` constant) while it is over this window. Cheap to call every frame: the window
+system is asked only when the shape changes. A hidden cursor keeps its shape and shows it again when it is shown. A
+value that is not a shape raises `ValueError` (`CURSOR_AUTO` too: it is only for UI widgets), a non-int `TypeError`.
+
+### display.get_cursor()
+
+The cursor shape set for this window: `CURSOR_ARROW` until `set_cursor`.
+
 ## Window (software)
 
 ### bk.Window(size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None, max_size=None, window_mode=WINDOWED)
@@ -677,7 +687,8 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
 | `size` | `VIDEORESIZE` | the surface's (or canvas's) new size if it follows the window, else the window's size in screen pixels, `(width, height)` |
 | `window_size` | `VIDEORESIZE` | the window's size in logical pixels, `(width, height)` |
 | `scale` | `VIDEORESIZE` | the window's scale factor: screen pixels per logical pixel (see `display.get_scale()`) |
-| `path` | `DROPFILE` | the path of the file that was dropped on the window |
+| `path` | `DROPFILE`, `DROPHOVER` | the full path of the file dropped on (or dragged over) the window, however long |
+| `index` | `DROPFILE`, `DROPHOVER` | the file's place among the files of one drop or drag: 0 for the first |
 | `timer` | `TIMER` | the `Timer` that fired |
 
 ### Event types
@@ -697,7 +708,14 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
   and mouse button is treated as released (their release events would never arrive). A key that is already held when
   the window gains focus is not reported as pressed until it is pressed again.
 - `VIDEORESIZE`: the window was resized.
-- `DROPFILE`: a file was dragged onto the window.
+- `DROPFILE`: a file was dropped on the window. Several files dropped at once give one event each, in a row, with
+  `index` 0, 1, 2, ...
+- `DROPHOVER`: a file is being dragged over the window, one event per file as the drag comes in (not as it moves).
+  A drag that hovered ends with its `DROPFILE` events or with `DROPCANCEL`.
+- `DROPCANCEL`: the files dragged over the window left it, or the drag was given up, without a drop.
+
+Drop events carry no pointer position: the operating system does not report the pointer during a drag. They are
+reported on macOS, Windows and X11; Wayland does not report them yet.
 - `TIMER`: a timer made without a function fired. Unlike the others it is made by the library, not the window system, and
   is delivered by `event.get()` or to `on_event`, like any event (see `Scheduler`).
 
@@ -798,6 +816,25 @@ saying so. Any other value raises `ValueError`.
 ### GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED
 
 The modes for `mouse.set_grab`: 0, 1 and 2.
+
+### mouse.set_cursor(shape)
+
+Show the cursor as `shape` (a `CURSOR_` constant) while it is over the window, as `display.set_cursor` does for the
+main window.
+
+### mouse.get_cursor()
+
+The cursor shape set for the main window.
+
+### Cursor constants
+
+Shapes for `set_cursor` on a window, and what `ui.Ui.cursor()` reports: `CURSOR_ARROW` (0, the default),
+`CURSOR_TEXT` (1, an I-beam for text), `CURSOR_HAND` (2, something to click), `CURSOR_CROSSHAIR` (3, picking a point),
+`CURSOR_WAIT` (4, busy), `CURSOR_RESIZE_EW` (5, left and right), `CURSOR_RESIZE_NS` (6, up and down),
+`CURSOR_RESIZE_NWSE` (7, top-left to bottom-right), `CURSOR_RESIZE_NESW` (8, top-right to bottom-left), `CURSOR_MOVE`
+(9), `CURSOR_NOT_ALLOWED` (10), `CURSOR_GRAB` (11, an open hand: something to drag, such as a view to pan) and
+`CURSOR_GRABBING` (12, a closed hand: being dragged). On Windows the two hands show as the pointing hand.
+`CURSOR_AUTO` (255) is only for `ui.Ui.set_widget_cursor`: it takes a widget's own cursor away.
 
 ## Clock
 
@@ -1219,6 +1256,14 @@ The pointer's `(x, y)` in this window's canvas coordinates, as of its last event
 ### Window.get_mouse_buttons(num_buttons=3)
 
 A tuple of booleans, one per mouse button from the left: True while held in this window.
+
+### Window.set_cursor(shape)
+
+As `display.set_cursor`, for this GPU window.
+
+### Window.get_cursor()
+
+As `display.get_cursor`, for this GPU window.
 
 ### Window.mouse_in_window()
 
@@ -4100,6 +4145,41 @@ Whether a widget is under the pointer.
 ### Ui.is_pressed(widget)
 
 Whether a widget is held down (or a slider dragged).
+
+### Ui.cursor()
+
+The mouse cursor shape the UI wants now (a `CURSOR_` constant), to show with the window's `set_cursor` once a frame
+after input. A drag in progress decides first: a split's bar or a table column's edge shows a resize arrow along its
+axis, a floating window's edge or corner the resize arrow for it, a torn-out panel or a floating window moved by its
+title `CURSOR_MOVE`, panned content `CURSOR_GRABBING` and a text selection `CURSOR_TEXT`, wherever the pointer is.
+Otherwise the widget under the pointer (or the one it pressed) decides: its own cursor (`set_widget_cursor`), then its
+kind's (the same resize arrows over bars and edges, `CURSOR_TEXT` over an enabled text input or text area), then the
+nearest ancestor's own cursor. Anything else, or no pointer, is `CURSOR_ARROW`.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(320, 200)
+view = u.add_viewport(u.root, u.register_image(bk.Surface((64, 64))))
+u.set_size(view, 200, 120)
+u.set_widget_cursor(view, bk.CURSOR_CROSSHAIR)   # aim in the game view
+u.layout()
+u.pointer_moved((20, 20))
+assert u.cursor() == bk.CURSOR_CROSSHAIR
+u.pointer_left()
+assert u.cursor() == bk.CURSOR_ARROW
+```
+
+### Ui.set_widget_cursor(widget, shape)
+
+Give a widget a cursor shape of its own (a `CURSOR_` constant), shown over it and over its descendants that have none
+of their own or of their kind (a text input inside keeps its I-beam). `CURSOR_AUTO` takes it away. Removing the
+widget forgets it. A value that is neither raises `ValueError`.
+
+### Ui.widget_cursor(widget)
+
+A widget's own cursor shape, or `CURSOR_AUTO` if it has none.
 
 ### Ui.layout()
 

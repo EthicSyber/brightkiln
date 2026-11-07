@@ -3,6 +3,7 @@
 //! The input handling, event-loop reuse and window creation here are shared with the GPU window
 //! (`gpu::GpuDisplay`); only the way pixels reach the screen differs.
 
+use crate::cursor::{check_cursor, to_icon, BK_CURSOR_ARROW};
 use crate::keys;
 use crate::surface::Surface;
 use std::cell::{Cell, RefCell};
@@ -44,6 +45,11 @@ pub const BK_EV_FOCUSGAINED: u32 = 11;
 pub const BK_EV_FOCUSLOST: u32 = 12;
 pub const BK_EV_TEXTINPUT: u32 = 13;
 pub const BK_EV_DROPFILE: u32 = 14;
+// 15 is not a window event: the Python layer's timer events use it.
+/// Files are being dragged over the window (one event per file, as the drag comes in).
+pub const BK_EV_DROPHOVER: u32 = 16;
+/// The files dragged over the window left it, or the drag was given up, without a drop.
+pub const BK_EV_DROPCANCEL: u32 = 17;
 
 /// Modifier keys held, as a bit mask in `InputEvent::mods`.
 pub const BK_MOD_SHIFT: u32 = 1;
@@ -71,7 +77,11 @@ pub const BK_WHEEL_PIXELS_PER_LINE: f32 = 20.0;
 /// - `BK_EV_RESIZED`: `a`, `b` = the new size of the surface (or canvas) if it follows the window
 ///   (`BK_SURFACE_FOLLOW`), else of the window in screen pixels; `c`, `d` = the window's size in logical pixels;
 ///   `fx` = the scale factor (screen pixels per logical pixel).
-/// - `BK_EV_DROPFILE`: `text` = the dropped file's path.
+/// - `BK_EV_DROPFILE` (a file dropped on the window), `BK_EV_DROPHOVER` (a file dragged over it): `text` = the
+///   path (cut to fit `BK_TEXT_CAP`), `a` = the file's place among the files of this drop or drag (0 for the first),
+///   `c` = the path's serial (from 1, per window; the full path stays available by it for the window's last 256
+///   paths), `d` = the full path's length in bytes. A drag that hovered ends with its `BK_EV_DROPFILE` events or a
+///   `BK_EV_DROPCANCEL`. These events carry no pointer position.
 /// - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
 ///
 /// `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened. `window` is the id of the window the
@@ -277,6 +287,8 @@ pub(crate) fn poll_input(input: &Rc<RefCell<Input>>, shown: (u32, u32)) -> Optio
 pub(crate) const QUEUE_CAP: usize = 4096;
 /// From this many queued events on, mouse motion and size changes in a row are merged into one.
 pub(crate) const QUEUE_MERGE_FROM: usize = 1024;
+/// How many dropped or hovered paths a window keeps (by serial) for `drop_path`.
+pub(crate) const DROP_KEEP: usize = 256;
 
 /// A window's largest size on a side that has no maximum (logical pixels).
 const NO_MAX: u32 = 1 << 16;
@@ -497,6 +509,14 @@ pub(crate) struct Input {
     // The window's id (stamped on every event) and the size of what it shows (surface or canvas).
     id: u32,
     pub(crate) shown: (u32, u32),
+    // The cursor shape shown over the window (BK_CURSOR_*).
+    cursor: u32,
+    // The last DROP_KEEP dropped or hovered paths, by serial, and the last serial given.
+    drops: VecDeque<(u32, String)>,
+    drop_serial: u32,
+    // The kind of the file event translated last (BK_EV_DROPFILE / BK_EV_DROPHOVER, 0 after any other event) and
+    // its place in its drop.
+    batch: (u32, i32),
 }
 
 impl Input {
@@ -514,6 +534,10 @@ impl Input {
             state: InputState::default(),
             id: 0,
             shown: (1, 1),
+            cursor: BK_CURSOR_ARROW,
+            drops: VecDeque::new(),
+            drop_serial: 0,
+            batch: (0, 0),
         }
     }
 
@@ -529,7 +553,8 @@ impl Input {
     /// Queue an event for the program. A backlog (a window nobody polls) is kept in bounds: from
     /// `QUEUE_MERGE_FROM` events on, motion and size changes in a row merge into one; beyond `QUEUE_CAP` the oldest
     /// event is dropped, but first applied to the input state, so held keys and buttons, the pointer and the focus
-    /// stay right. `BK_EV_QUIT` and `BK_EV_RESIZED` are never dropped (a following surface takes its size from it).
+    /// stay right. `BK_EV_QUIT`, `BK_EV_RESIZED` (a following surface takes its size from it) and `BK_EV_DROPFILE`
+    /// (it cannot be had again) are never dropped.
     pub(crate) fn enqueue(&mut self, e: InputEvent) {
         if self.queue.len() >= QUEUE_MERGE_FROM {
             if let Some(last) = self.queue.back_mut() {
@@ -549,7 +574,9 @@ impl Input {
         }
         self.queue.push_back(e);
         while self.queue.len() > QUEUE_CAP {
-            let Some(i) = self.queue.iter().position(|q| q.kind != BK_EV_QUIT && q.kind != BK_EV_RESIZED) else {
+            let Some(i) =
+                self.queue.iter().position(|q| !matches!(q.kind, BK_EV_QUIT | BK_EV_RESIZED | BK_EV_DROPFILE))
+            else {
                 break;
             };
             if let Some(old) = self.queue.remove(i) {
@@ -690,7 +717,38 @@ impl Input {
         v
     }
 
+    /// The cursor shape shown over the window.
+    pub(crate) fn cursor(&self) -> u32 {
+        self.cursor
+    }
+
+    /// The full path of the dropped or hovered file with this serial, if it is still kept.
+    pub(crate) fn drop_path(&self, serial: u32) -> Option<String> {
+        self.drops.iter().find(|(s, _)| *s == serial).map(|(_, p)| p.clone())
+    }
+
+    /// A file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window: keep its full path by a
+    /// new serial and number it among the files of its drop.
+    fn file_event(&mut self, kind: u32, path: &std::path::Path) -> Vec<InputEvent> {
+        let at = if self.batch.0 == kind { self.batch.1.saturating_add(1) } else { 0 };
+        self.batch = (kind, at);
+        let p = path.to_string_lossy().into_owned();
+        // Serials stay positive as an i32 (the event's `c`); after about two billion they start again at 1.
+        self.drop_serial = if self.drop_serial >= i32::MAX as u32 { 1 } else { self.drop_serial + 1 };
+        let serial = self.drop_serial;
+        let len = i32::try_from(p.len()).unwrap_or(i32::MAX);
+        let e = InputEvent::new(kind, at, 0, serial as i32, len, self.mods).with_text(&p);
+        self.drops.push_back((serial, p));
+        while self.drops.len() > DROP_KEEP {
+            self.drops.pop_front();
+        }
+        vec![e]
+    }
+
     fn translate_event(&mut self, ev: &WindowEvent, phys: (u32, u32), logical: (u32, u32)) -> Vec<InputEvent> {
+        if !matches!(ev, WindowEvent::DroppedFile(_) | WindowEvent::HoveredFile(_)) {
+            self.batch = (0, 0);
+        }
         let m = self.mods;
         let one = |kind: u32, a: i32, b: i32, c: i32, d: i32| vec![InputEvent::new(kind, a, b, c, d, m)];
         match ev {
@@ -758,9 +816,9 @@ impl Input {
                 (e.fx, e.fy) = (fx, fy);
                 vec![e]
             }
-            WindowEvent::DroppedFile(path) => {
-                vec![InputEvent::new(BK_EV_DROPFILE, 0, 0, 0, 0, m).with_text(&path.to_string_lossy())]
-            }
+            WindowEvent::DroppedFile(path) => self.file_event(BK_EV_DROPFILE, path),
+            WindowEvent::HoveredFile(path) => self.file_event(BK_EV_DROPHOVER, path),
+            WindowEvent::HoveredFileCancelled => one(BK_EV_DROPCANCEL, 0, 0, 0, 0),
             _ => Vec::new(),
         }
     }
@@ -814,6 +872,19 @@ impl Input {
         }
         out
     }
+}
+
+/// Show a cursor shape over a window (asking the window system only when it changes).
+pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: u32) -> Result<(), String> {
+    let shape = check_cursor(shape)?;
+    let changed = {
+        let mut inp = input.borrow_mut();
+        std::mem::replace(&mut inp.cursor, shape) != shape
+    };
+    if changed {
+        window.set_cursor_icon(to_icon(shape));
+    }
+    Ok(())
 }
 
 /// Apply a cursor grab mode to a window: 0 free, 1 confined to the window, 2 locked in place.
@@ -1719,8 +1790,27 @@ impl Display {
         self.st.input.borrow().pointer()
     }
 
+    /// Show or hide the mouse cursor while it is over the window. A hidden cursor keeps its shape
+    /// ([`set_cursor`](Self::set_cursor)), which shows again when it is shown.
     pub fn set_cursor_visible(&self, visible: bool) {
         self.st.window.set_cursor_visible(visible);
+    }
+
+    /// Show the cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every frame:
+    /// the window system is asked only when the shape changes.
+    pub fn set_cursor(&self, shape: u32) -> Result<(), String> {
+        set_cursor_shape(&self.st.window, &self.st.input, shape)
+    }
+
+    /// The cursor shape set for the window (`BK_CURSOR_ARROW` until [`set_cursor`](Self::set_cursor)).
+    pub fn cursor(&self) -> u32 {
+        self.st.input.borrow().cursor()
+    }
+
+    /// The full path of a file dropped on (or dragged over) the window, by the serial in its event's `c`. The
+    /// window keeps its last 256 paths; `None` for an older or unknown serial.
+    pub fn drop_path(&self, serial: u32) -> Option<String> {
+        self.st.input.borrow().drop_path(serial)
     }
 
     /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.
@@ -2084,6 +2174,61 @@ mod tests {
     }
 
     #[test]
+    fn dropped_and_hovered_files_are_numbered_in_their_drop_and_keep_their_full_path() {
+        let mut inp = Input::new();
+        let file = |inp: &mut Input, ev: WindowEvent| inp.translate(&ev, WIN, FB).remove(0);
+        let h0 = file(&mut inp, WindowEvent::HoveredFile("/a/one.png".into()));
+        let h1 = file(&mut inp, WindowEvent::HoveredFile("/a/two.png".into()));
+        assert_eq!((h0.kind, h0.a, h0.c, h0.d, h0.text_str()), (BK_EV_DROPHOVER, 0, 1, 10, "/a/one.png"));
+        assert_eq!((h1.kind, h1.a, h1.c), (BK_EV_DROPHOVER, 1, 2));
+        let d0 = file(&mut inp, WindowEvent::DroppedFile("/a/one.png".into()));
+        let d1 = file(&mut inp, WindowEvent::DroppedFile("/a/two.png".into()));
+        assert_eq!((d0.kind, d0.a, d0.c), (BK_EV_DROPFILE, 0, 3), "a drop after a hover starts again at 0");
+        assert_eq!((d1.a, d1.c), (1, 4));
+        assert_eq!(inp.drop_path(4).as_deref(), Some("/a/two.png"));
+        // Any other event ends the drop: the next file starts a new one.
+        assert!(inp.translate(&WindowEvent::Focused(true), WIN, FB).len() == 1);
+        let d2 = file(&mut inp, WindowEvent::DroppedFile("/b".into()));
+        assert_eq!((d2.a, d2.c), (0, 5));
+        let cancel = inp.translate(&WindowEvent::HoveredFileCancelled, WIN, FB);
+        assert_eq!(kinds(&cancel), vec![BK_EV_DROPCANCEL]);
+        assert_eq!((cancel[0].a, cancel[0].c, cancel[0].d), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_long_dropped_path_is_cut_in_the_event_but_kept_whole_by_serial() {
+        let mut inp = Input::new();
+        let long = format!("/{}/end.txt", "dé".repeat(400)); // 1209 bytes
+        let e = inp.translate(&WindowEvent::DroppedFile(long.clone().into()), WIN, FB).remove(0);
+        assert_eq!(e.d as usize, long.len());
+        assert!(e.text_str().len() < BK_TEXT_CAP && long.starts_with(e.text_str()));
+        assert_eq!(inp.drop_path(e.c as u32), Some(long));
+        assert_eq!(inp.drop_path(0), None);
+        assert_eq!(inp.drop_path(2), None);
+    }
+
+    #[test]
+    fn only_the_last_paths_are_kept() {
+        let mut inp = Input::new();
+        for i in 0..DROP_KEEP + 10 {
+            inp.translate(&WindowEvent::DroppedFile(format!("/f{i}").into()), WIN, FB);
+        }
+        assert_eq!(inp.drop_path(10), None, "the oldest are forgotten");
+        assert_eq!(inp.drop_path(11).as_deref(), Some("/f10"));
+        assert_eq!(inp.drop_path((DROP_KEEP + 10) as u32).as_deref(), Some(&*format!("/f{}", DROP_KEEP + 9)));
+    }
+
+    #[test]
+    fn drop_serials_start_again_before_they_turn_negative() {
+        let mut inp = Input::new();
+        inp.drop_serial = i32::MAX as u32 - 1;
+        let a = inp.translate(&WindowEvent::DroppedFile("/a".into()), WIN, FB).remove(0);
+        let b = inp.translate(&WindowEvent::DroppedFile("/b".into()), WIN, FB).remove(0);
+        assert_eq!((a.c, b.c), (i32::MAX, 1));
+        assert_eq!(inp.drop_path(1).as_deref(), Some("/b"));
+    }
+
+    #[test]
     fn text_is_cut_at_a_character_boundary_not_in_the_middle_of_one() {
         let long = "é".repeat(400); // 800 bytes
         let e = InputEvent::default().with_text(&long);
@@ -2150,6 +2295,7 @@ mod tests {
         inp.enqueue(InputEvent::new(BK_EV_RESIZED, 64, 48, 64, 48, 0));
         inp.enqueue(key(BK_EV_KEYUP, keys::BK_K_X, 0)); // will be dropped, but must still release X
         inp.enqueue(key(BK_EV_KEYDOWN, keys::BK_K_Y, 0)); // dropped: Y counts as held
+        inp.enqueue(InputEvent::new(BK_EV_DROPFILE, 0, 0, 1, 2, 0)); // never dropped
         for i in 0..QUEUE_CAP as i32 {
             // alternating mods, so nothing merges
             inp.enqueue(InputEvent::new(BK_EV_MOUSEMOTION, i, i, 1, 1, (i as u32) & 1));
@@ -2158,7 +2304,7 @@ mod tests {
         assert!(!inp.key_down(keys::BK_K_X), "the dropped release still released the key");
         assert!(inp.key_down(keys::BK_K_Y), "the dropped press still counts");
         let all: Vec<InputEvent> = std::iter::from_fn(|| inp.next()).collect();
-        assert_eq!((all[0].kind, all[1].kind), (BK_EV_QUIT, BK_EV_RESIZED), "kept, in order");
+        assert_eq!((all[0].kind, all[1].kind, all[2].kind), (BK_EV_QUIT, BK_EV_RESIZED, BK_EV_DROPFILE), "kept");
         assert_eq!(all.last().map(|e| e.a), Some(QUEUE_CAP as i32 - 1), "the newest events are kept");
         assert!(all.iter().all(|e| e.kind != BK_EV_KEYUP && e.kind != BK_EV_KEYDOWN));
     }

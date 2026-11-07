@@ -621,6 +621,8 @@ class Font:
 (QUIT, KEYDOWN, KEYUP, MOUSEMOTION, MOUSEBUTTONDOWN, MOUSEBUTTONUP, VIDEORESIZE, MOUSEWHEEL, MOUSEENTER, MOUSELEAVE,
  FOCUSGAINED, FOCUSLOST, TEXTINPUT, DROPFILE) = range(1, 15)
 TIMER = 15  # made by the library itself (see Scheduler), not by the window system
+# Files dragged over a window (one event per file as the drag comes in), and a drag that left or was given up.
+DROPHOVER, DROPCANCEL = 16, 17
 
 # Modifier keys, as bits of `Event.mods` and the result of `key.get_mods()`. SUPER is the Command key on macOS
 # and the Windows key elsewhere.
@@ -631,6 +633,20 @@ BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_BACK, BUTTON_FORWARD = 1, 2, 3,
 
 # Cursor grab modes for `mouse.set_grab`.
 GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED = 0, 1, 2
+
+# Mouse cursor shapes, for `set_cursor` on a window (or `mouse.set_cursor`) and what `ui.Ui.cursor()` reports.
+# CURSOR_AUTO only takes a UI widget's own cursor away (`ui.Ui.set_widget_cursor`).
+(CURSOR_ARROW, CURSOR_TEXT, CURSOR_HAND, CURSOR_CROSSHAIR, CURSOR_WAIT, CURSOR_RESIZE_EW, CURSOR_RESIZE_NS,
+ CURSOR_RESIZE_NWSE, CURSOR_RESIZE_NESW, CURSOR_MOVE, CURSOR_NOT_ALLOWED, CURSOR_GRAB, CURSOR_GRABBING) = range(13)
+CURSOR_AUTO = 255
+
+
+def _cursor_shape(shape):
+    if isinstance(shape, bool) or not isinstance(shape, int):
+        raise TypeError(f"the cursor shape must be a CURSOR_ constant (an int), not {type(shape).__name__}")
+    if not 0 <= shape <= CURSOR_GRABBING:
+        raise ValueError("the cursor shape must be a CURSOR_ constant (0 to 12)")
+    return shape
 
 # Scroll distances reported in pixels (touchpads) are divided by this to express them in lines.
 WHEEL_PIXELS_PER_LINE = 20.0
@@ -661,6 +677,9 @@ _INPUT_SIGS = {
     "set_key_repeat": (c_int32, [c_void_p, c_int32]),
     "set_cursor_visible": (c_int32, [c_void_p, c_int32]),
     "set_cursor_grab": (c_int32, [c_void_p, c_uint32]),
+    "set_cursor": (c_int32, [c_void_p, c_uint32]),
+    "cursor": (c_uint32, [c_void_p]),
+    "drop_path": (ctypes.c_size_t, [c_void_p, c_uint32, c_void_p, ctypes.c_size_t]),
 }
 for _prefix in ("bk_display_", "bk_gpu_window_"):
     for _name, (_res, _args) in _INPUT_SIGS.items():
@@ -750,7 +769,7 @@ class Event:
     otherwise. See the reference for which type has which."""
 
     __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path", "timer",
-                 "window_size", "scale", "window")
+                 "window_size", "scale", "window", "index")
 
     def __init__(self, type, **kw):
         self.type = type
@@ -768,6 +787,23 @@ def _convert(e):
     return ev
 
 
+def _drop_path(e):
+    """A dropped or hovered file's full path: the event's text, or fetched from its window when the text was cut."""
+    raw = bytes(e.text).split(b"\0", 1)[0]
+    if len(raw) < e.d and e.c > 0:
+        for prefix, get_handle, owner in list(_windows):
+            h = get_handle()
+            if h and owner.id == e.window:
+                fn = getattr(_L, prefix + "drop_path")
+                n = fn(h, e.c, None, 0)
+                if n > 0:
+                    buf = ctypes.create_string_buffer(n)
+                    got = fn(h, e.c, ctypes.cast(buf, c_void_p), n)  # copy first, then read the buffer
+                    raw = buf.raw[:min(n, got)]
+                break
+    return raw.decode("utf-8", "replace")
+
+
 def _convert_kind(e):
     t, mods = e.kind, e.mods
     if t in (KEYDOWN, KEYUP):
@@ -782,8 +818,8 @@ def _convert_kind(e):
         return Event(t, pos=(e.a, e.b), mods=mods)
     if t == TEXTINPUT:
         return Event(t, text=e.text.decode("utf-8", "replace"), mods=mods)
-    if t == DROPFILE:
-        return Event(t, path=e.text.decode("utf-8", "replace"), mods=mods)
+    if t in (DROPFILE, DROPHOVER):
+        return Event(t, path=_drop_path(e), index=e.a, mods=mods)
     if t == VIDEORESIZE:
         return Event(t, size=(e.a, e.b), window_size=(e.c, e.d), scale=float(e.fx), mods=mods)
     return Event(t, mods=mods)
@@ -1067,6 +1103,17 @@ class _WindowControls:
     def mouse_in_window(self):
         """True while the pointer is over this window."""
         return bool(self._pointer_state().inside)
+
+    def set_cursor(self, shape):
+        """Show the cursor as `shape` (a `CURSOR_` constant) while it is over this window, for example
+        `win.set_cursor(ui.cursor())` once a frame. Cheap to call every frame (the window system is asked only when
+        the shape changes); a hidden cursor keeps its shape for when it shows again."""
+        shape = _cursor_shape(shape)
+        _check(self._c("set_cursor")(self._need(), shape))
+
+    def get_cursor(self):
+        """The cursor shape set for this window (`CURSOR_ARROW` until `set_cursor`)."""
+        return int(self._c("cursor")(self._need()))
 
     def get_follow(self):
         """True if the drawing surface (a GPU window's canvas) follows the window's size (see `set_follow`)."""
@@ -1450,6 +1497,20 @@ class mouse:
         _check(getattr(_L, prefix + "set_cursor_visible")(handle, 1 if visible else 0))
 
     @staticmethod
+    def set_cursor(shape):
+        """Show the cursor as `shape` (a `CURSOR_` constant) while it is over the window. Cheap to call every
+        frame; a hidden cursor keeps its shape for when it shows again."""
+        shape = _cursor_shape(shape)
+        prefix, handle = _input_target()
+        _check(getattr(_L, prefix + "set_cursor")(handle, shape))
+
+    @staticmethod
+    def get_cursor():
+        """The cursor shape set for the window (`CURSOR_ARROW` until `set_cursor`)."""
+        prefix, handle = _input_target()
+        return int(getattr(_L, prefix + "cursor")(handle))
+
+    @staticmethod
     def set_grab(mode):
         """Grab the cursor: `GRAB_NONE` (or False), `GRAB_CONFINED` (or True: it cannot leave the window) or
         `GRAB_LOCKED` (it stays put and you read `Event.rel`). Not every platform supports every mode; an
@@ -1791,6 +1852,9 @@ __all__ = [
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",
+    "DROPHOVER", "DROPCANCEL",
+    "CURSOR_ARROW", "CURSOR_TEXT", "CURSOR_HAND", "CURSOR_CROSSHAIR", "CURSOR_WAIT", "CURSOR_RESIZE_EW",
+    "CURSOR_RESIZE_NS", "CURSOR_RESIZE_NWSE", "CURSOR_RESIZE_NESW", "CURSOR_MOVE", "CURSOR_NOT_ALLOWED", "CURSOR_GRAB", "CURSOR_GRABBING", "CURSOR_AUTO",
     "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",
     "BUTTON_LEFT", "BUTTON_MIDDLE", "BUTTON_RIGHT", "BUTTON_BACK", "BUTTON_FORWARD",
     "GRAB_NONE", "GRAB_CONFINED", "GRAB_LOCKED", "WHEEL_PIXELS_PER_LINE", "KEY_NAMES",

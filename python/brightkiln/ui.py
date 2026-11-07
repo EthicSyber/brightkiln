@@ -33,6 +33,8 @@ from ctypes import POINTER, Structure, c_char_p, c_double, c_float, c_int32, c_s
 from ctypes import c_void_p
 
 from . import BrightkilnError, Event, Surface, _CEvent, _L, _last_error, _rgba
+from . import CURSOR_AUTO as _CURSOR_AUTO
+from . import _cursor_shape
 from . import Font as _Font
 from . import actions as _actions
 from . import gpu as _gpu
@@ -204,6 +206,9 @@ _sig = {
     "bk_ui_set_enabled": [_P, _W, c_int32],
     "bk_ui_is_enabled": [_P, _W],
     "bk_ui_is_hovered": [_P, _W],
+    "bk_ui_cursor": [_P, POINTER(c_uint32)],
+    "bk_ui_set_widget_cursor": [_P, _W, c_uint32],
+    "bk_ui_widget_cursor": [_P, _W, POINTER(c_uint32)],
     "bk_ui_is_pressed": [_P, _W],
     "bk_ui_layout": [_P],
     "bk_ui_rect": [_P, _W, POINTER(_CRect)],
@@ -1599,6 +1604,31 @@ class Ui:
     def is_pressed(self, widget):
         """Whether a widget is held down (or a slider dragged)."""
         return _check(_L.bk_ui_is_pressed(self._handle, _id(widget))) == 1
+
+    def cursor(self):
+        """The mouse cursor shape the UI wants now (a `CURSOR_` constant), to show with the window's `set_cursor`
+        once a frame after input. A drag in progress decides first (resize arrows for split bars, column edges and
+        floating-window edges, `CURSOR_MOVE` for a moved panel or floating window, `CURSOR_GRABBING` for panned
+        content, `CURSOR_TEXT` for a text selection); else the widget under the pointer: its own cursor
+        (`set_widget_cursor`), then its kind's (the same resize arrows over bars and edges, `CURSOR_TEXT` over an
+        enabled text input or text area), then the nearest ancestor's own. Otherwise `CURSOR_ARROW`."""
+        shape = c_uint32()
+        _check(_L.bk_ui_cursor(self._handle, ctypes.byref(shape)))
+        return shape.value
+
+    def set_widget_cursor(self, widget, shape):
+        """Give a widget a cursor shape of its own (a `CURSOR_` constant), shown over it and over its descendants
+        that have none of their own or of their kind; `CURSOR_AUTO` takes it away. For example `CURSOR_CROSSHAIR`
+        on a game viewport or `CURSOR_HAND` on a button."""
+        if shape != _CURSOR_AUTO or isinstance(shape, bool):
+            shape = _cursor_shape(shape)
+        _check(_L.bk_ui_set_widget_cursor(self._handle, _id(widget), shape))
+
+    def widget_cursor(self, widget):
+        """A widget's own cursor shape, or `CURSOR_AUTO` if it has none (see `set_widget_cursor`)."""
+        shape = c_uint32()
+        _check(_L.bk_ui_widget_cursor(self._handle, _id(widget), ctypes.byref(shape)))
+        return shape.value
 
     def layout(self):
         """Run the layout now if anything changed (drawing and input do it themselves)."""

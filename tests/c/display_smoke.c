@@ -226,7 +226,23 @@ int main(void) {
   CHECK(d3 != NULL && bk_display_window_id(d3) > id2, 70);            /* ids are never reused */
   bk_display_close(d3);
 
+  /* Cursor shapes, and dropped-file paths by serial (no file can be dropped here: unknown serials give 0). */
+  CHECK(bk_display_cursor(d) == BK_CURSOR_ARROW, 117);
+  CHECK(bk_display_set_cursor(d, BK_CURSOR_TEXT) == BK_OK && bk_display_cursor(d) == BK_CURSOR_TEXT, 118);
+  CHECK(bk_display_set_cursor_visible(d, 0) == BK_OK && bk_display_cursor(d) == BK_CURSOR_TEXT, 119);
+  CHECK(bk_display_set_cursor_visible(d, 1) == BK_OK, 120);
+  CHECK(bk_display_set_cursor(d, 13) == BK_ERR_INVALID && strstr(last_error(), "BK_CURSOR_") != NULL, 121);
+  CHECK(bk_display_set_cursor(d, BK_CURSOR_AUTO) == BK_ERR_INVALID && bk_display_cursor(d) == BK_CURSOR_TEXT, 122);
+  for (uint32_t c = BK_CURSOR_ARROW; c <= BK_CURSOR_GRABBING; c++) {
+    CHECK(bk_display_set_cursor(d, c) == BK_OK && bk_display_cursor(d) == c, 123);
+  }
+  uint8_t pb[8];
+  CHECK(bk_display_drop_path(d, 1, pb, sizeof pb) == 0 && bk_display_drop_path(d, 0, NULL, 0) == 0, 124);
+  CHECK(BK_EV_DROPFILE == 14 && BK_EV_DROPHOVER == 16 && BK_EV_DROPCANCEL == 17, 125);
+
   bk_display_close(d);
+  CHECK(bk_display_set_cursor(NULL, 0) == BK_ERR_NULL && bk_display_cursor(NULL) == 0, 126);
+  CHECK(bk_display_drop_path(NULL, 1, NULL, 0) == 0, 127);
   CHECK(bk_display_window_mode(NULL) == BK_ERR_NULL && bk_display_monitor_count(NULL) == BK_ERR_NULL, 49);
   CHECK(bk_display_video_modes(NULL, 0, NULL, 0) == 0 && bk_display_monitor_name(NULL, 0, NULL, 0) == 0, 50);
   CHECK(bk_display_set_window_mode(NULL, 0, -1, NULL) == BK_ERR_NULL, 51);

@@ -439,6 +439,50 @@ bk.display.quit()
 (`GRAB_LOCKED` holds it still so you can steer with `rel`, as a first-person camera does). Not every platform
 supports every grab mode; an unsupported one raises `BrightkilnError`.
 
+### Cursor shapes and dropped files
+
+`set_cursor` changes the cursor's shape while it is over a window: `bk.CURSOR_TEXT` over text, `CURSOR_HAND` over
+something to click, `CURSOR_CROSSHAIR` for aiming, the `CURSOR_RESIZE_` arrows over edges, `CURSOR_GRAB` and
+`CURSOR_GRABBING` for panning, and more (see the reference). Each window has its own; `bk.mouse.set_cursor` sets the
+main window's. It is cheap to call every frame, which is the easy way to keep it right.
+
+Files dragged from the desktop onto a window arrive as events. `DROPHOVER` comes for each file as a drag enters the
+window (to show that a drop is welcome), `DROPFILE` for each file dropped, and `DROPCANCEL` if the drag leaves
+without a drop. `event.path` is always the full path, and `event.index` numbers the files of one drop from 0:
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 360), "Drop files here")
+font = bk.Font.builtin()
+dropped, hovering = [], False
+
+def on_event(event):
+    global hovering
+    if event.type == bk.DROPHOVER:
+        hovering = True
+    elif event.type == bk.DROPCANCEL:
+        hovering = False
+    elif event.type == bk.DROPFILE:
+        hovering = False
+        if event.index == 0:                       # a new drop: forget the last one
+            dropped.clear()
+        dropped.append(event.path)
+    return event.type != bk.QUIT
+
+def on_frame(surface):
+    surface.fill((40, 60, 40) if hovering else (16, 18, 28))
+    bk.display.set_cursor(bk.CURSOR_GRABBING if hovering else bk.CURSOR_ARROW)
+    for i, path in enumerate(dropped[-15:]):
+        font.draw(surface, path, (10, 10 + 22 * i), 16)
+
+bk.display.run(on_frame, on_event)
+bk.display.quit()
+```
+
+A drop carries no pointer position (no system reports it during a drag). Drops work on macOS, Windows and X11, not
+yet on Wayland.
+
 ### Focus
 
 `FOCUSLOST` and `FOCUSGAINED` events (and `bk.display.has_focus()`) tell you when the player clicks away. While the
@@ -2603,6 +2647,26 @@ assert screen.get_at((vx + 30, vy + 30))[:3] == (240, 200, 80)
 
 With a viewport focused, as with nothing focused, the UI takes only Tab from the keyboard: the arrows and Escape go to
 the game.
+
+### The cursor
+
+A UI knows which cursor its widgets want: an I-beam over text fields, resize arrows over split bars, table column
+edges and floating windows' edges, a moving cursor while a panel is dragged. `ui.cursor()` reports it; show it with
+the window's `set_cursor` once a frame, after input. A widget can have its own with `set_widget_cursor` (it covers
+its descendants too, apart from those with a cursor of their own or of their kind), such as `CURSOR_CROSSHAIR` on the
+game's viewport or `CURSOR_HAND` on a link-like button; `CURSOR_AUTO` takes it away.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(320, 200)
+name = u.add_text_input(u.root, "Ada")
+u.set_size(name, 150, 30)
+u.layout()
+u.pointer_moved((10, 10))
+assert u.cursor() == bk.CURSOR_TEXT    # in a frame: window.set_cursor(u.cursor())
+```
 
 ### High-DPI screens: scale
 

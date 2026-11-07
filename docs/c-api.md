@@ -120,10 +120,40 @@ int32_t bk_display_pointer_state(const BkDisplay *d, BkPointerState *out);      
 int32_t bk_display_set_key_repeat(BkDisplay *d, int32_t enabled);
 int32_t bk_display_set_cursor_visible(const BkDisplay *d, int32_t visible);
 int32_t bk_display_set_cursor_grab(const BkDisplay *d, uint32_t mode);                 /* 0 free, 1 confined, 2 locked */
+int32_t bk_display_set_cursor(const BkDisplay *d, uint32_t shape);                     /* a BK_CURSOR_* shape */
+uint32_t bk_display_cursor(const BkDisplay *d);                                        /* the shape set */
+size_t  bk_display_drop_path(const BkDisplay *d, uint32_t serial, uint8_t *buf, size_t cap); /* a dropped file's path */
 ```
 
 Every one of these has a `bk_gpu_window_` twin for the GPU window. The state answers as of the last event you were
 given, so poll events every frame. When the window loses the focus every key and button counts as released.
+
+**Cursor shapes.** `bk_display_set_cursor` shows one of the `BK_CURSOR_*` shapes while the cursor is over the window:
+`BK_CURSOR_ARROW` (0, the default), `_TEXT`, `_HAND`, `_CROSSHAIR`, `_WAIT`, `_RESIZE_EW`, `_RESIZE_NS`, `_RESIZE_NWSE`,
+`_RESIZE_NESW`, `_MOVE`, `_NOT_ALLOWED`, `_GRAB` and `_GRABBING` (12); anything else is `BK_ERR_INVALID`. It is cheap to
+call every frame (the window system is asked only when the shape changes), and a hidden cursor keeps its shape. The
+constants are always built, because a UI reports them without a window (`bk_ui_cursor`, under [UI](#ui));
+`BK_CURSOR_AUTO` (255) is only for `bk_ui_set_widget_cursor`.
+
+**Dropped files.** `BK_EV_DROPFILE` comes for each file dropped on the window, `BK_EV_DROPHOVER` (16) for each file as a
+drag enters it, and `BK_EV_DROPCANCEL` (17) when the drag leaves without a drop (15 is not used by windows). For the
+two file events, `text` holds the path (cut to fit `BK_TEXT_CAP`), `a` the file's place in its drop (0 for the first),
+`c` the path's serial and `d` its full length in bytes. When `d` is `BK_TEXT_CAP` or more, fetch the whole path by its
+serial with `bk_display_drop_path`, which copies it (no terminator) and returns its length; each window keeps its last
+256 paths, and 0 means the serial is not kept. A dropped-file event is never dropped from a full queue. The events
+carry no pointer position. They are reported on macOS, Windows and X11, not yet on Wayland.
+
+```
+if (e.kind == BK_EV_DROPFILE) {
+  size_t n = (size_t)e.d;
+  char *path = malloc(n + 1);
+  if (path && bk_display_drop_path(d, (uint32_t)e.c, (uint8_t *)path, n) == n) {
+    path[n] = 0;
+    open_file(path);
+  }
+  free(path);
+}
+```
 
 Keys have one table: `bk_key_count()` and `bk_key_info()` list every key with its code, its constant's name and a
 readable name, which is how the Python constants are generated.
@@ -1456,6 +1486,31 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   consumed it (the game should skip it). `bk_ui_poll` gives `BkUiEvent`s (`BK_UI_EVENT_CLICKED`, `_CHANGED`,
   `_SUBMITTED`, `_BACK`, and the panel, dock and view events below, some with `data`) oldest first; `bk_ui_clicked` says whether a widget was clicked this frame and
   `bk_ui_submitted` whether a text input was submitted.
+- **Cursor**: `bk_ui_cursor` gives the `BK_CURSOR_*` shape the UI wants now (from a drag in progress, else the widget
+  under the pointer: its own cursor, its kind's, then an ancestor's), to show with `bk_display_set_cursor` once a
+  frame; `bk_ui_set_widget_cursor` gives a widget its own (`BK_CURSOR_AUTO` takes it away) and `bk_ui_widget_cursor`
+  reads it.
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t name, shape = 99;
+  if (bk_ui_new(320, 200, &ui) != BK_OK) return 1;
+  bk_ui_add_text_input(ui, BK_UI_ROOT, "Ada", 3, &name);
+  bk_ui_set_size(ui, name, (BkUiSize){BK_UI_SIZE_FIXED, 150}, (BkUiSize){BK_UI_SIZE_FIXED, 30});
+  bk_ui_layout(ui);
+  bk_ui_pointer_moved(ui, 10, 10);
+  if (bk_ui_cursor(ui, &shape) != BK_OK || shape != BK_CURSOR_TEXT) return 2;
+  bk_ui_set_widget_cursor(ui, name, BK_CURSOR_HAND);          /* its own beats its kind's */
+  if (bk_ui_cursor(ui, &shape) != BK_OK || shape != BK_CURSOR_HAND) return 3;
+  printf("cursor %u\n", shape);
+  return bk_ui_free(ui);
+}
+```
 - **Drawing**: `bk_ui_draw` (a `BkSurface`), `bk_ui_draw_canvas` (`BK_GPU`, a `BkGpuCanvas`: the same pixels within 2
   per channel) and `bk_ui_draw_list` (an array of `BkUiDrawCmd`, `kind` one of `BK_UI_DRAW_*`) each end the frame.
   `bk_ui_last_draw_list` copies the last built list again without ending another frame, and `bk_ui_draw_text` gives

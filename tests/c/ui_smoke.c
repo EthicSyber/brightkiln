@@ -546,6 +546,18 @@ int main(void) {
   CHECK(bk_ui_pointer_button(ui, 1, 0, r.x + 2, r.y + 2) == 1 && bk_ui_clicked(ui, play) == 1, 143);
   CHECK(bk_ui_poll(ui, &e) == 1 && e.widget == play && e.kind == BK_UI_EVENT_CLICKED, 144);
   CHECK(bk_ui_pointer_left(ui) == BK_OK && bk_ui_is_hovered(ui, play) == 0, 145);
+  /* Cursors: a text input shows an I-beam, a widget can have its own, BK_CURSOR_AUTO takes it away. */
+  uint32_t shape = 99;
+  CHECK(bk_ui_cursor(ui, &shape) == BK_OK && shape == BK_CURSOR_ARROW, 410);
+  CHECK(bk_ui_layout(ui) == BK_OK && bk_ui_rect(ui, name, &r) == 1, 411);
+  CHECK(bk_ui_pointer_moved(ui, r.x + 2, r.y + 2) == 1 && bk_ui_cursor(ui, &shape) == BK_OK, 412);
+  CHECK(shape == BK_CURSOR_TEXT, 413);
+  CHECK(bk_ui_widget_cursor(ui, name, &shape) == BK_OK && shape == BK_CURSOR_AUTO, 414);
+  CHECK(bk_ui_set_widget_cursor(ui, name, BK_CURSOR_HAND) == BK_OK && bk_ui_cursor(ui, &shape) == BK_OK, 415);
+  CHECK(shape == BK_CURSOR_HAND && bk_ui_set_widget_cursor(ui, name, 13) == BK_ERR_INVALID, 416);
+  CHECK(bk_ui_set_widget_cursor(ui, name, BK_CURSOR_AUTO) == BK_OK, 417);
+  CHECK(bk_ui_widget_cursor(ui, 999999, &shape) != BK_OK && bk_ui_cursor(ui, NULL) != BK_OK, 418);
+  CHECK(bk_ui_pointer_left(ui) == BK_OK, 419);
   float ix, iy;
   CHECK(bk_ui_viewport_point(ui, view, vr.x + 4, vr.y + 2, &ix, &iy) == 1 && ix == 2 && iy == 1, 146);
   CHECK(bk_ui_pointer_button(ui, 1, 1, vr.x + 4, vr.y + 2) == 0, 147); /* passes through to the game */

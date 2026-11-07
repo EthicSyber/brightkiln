@@ -13,6 +13,7 @@ pub mod actions;
 pub mod anim;
 pub mod camera;
 pub mod collide;
+pub mod cursor;
 pub mod ecs;
 pub mod fontgen;
 mod image_io;
@@ -88,6 +89,11 @@ pub use display::*;
 
 pub use anim::{Animation, Playback, SpriteSheet, BK_MAX_FRAME_TIME};
 pub use camera::{Camera2D, CameraError};
+pub use cursor::{
+    BK_CURSOR_ARROW, BK_CURSOR_AUTO, BK_CURSOR_CROSSHAIR, BK_CURSOR_GRAB, BK_CURSOR_GRABBING, BK_CURSOR_HAND,
+    BK_CURSOR_MOVE, BK_CURSOR_NOT_ALLOWED, BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NESW, BK_CURSOR_RESIZE_NS,
+    BK_CURSOR_RESIZE_NWSE, BK_CURSOR_TEXT, BK_CURSOR_WAIT,
+};
 pub use keys::{KeyInfo, KEYS};
 pub use particles::{
     Emitter, EmitterConfig, Particle, ParticleError, ParticleSet, ParticleShape, ParticleSprite, ParticleStyle,

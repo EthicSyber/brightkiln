@@ -8,7 +8,7 @@
 
 use crate::display::{close_raw, join_raw, leave_loop, CRelease};
 use crate::{
-    set_last_error, Display, InputEvent, RunEvent, BK_ERR_DISPLAY, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
+    copy_out, set_last_error, Display, InputEvent, RunEvent, BK_ERR_DISPLAY, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
     BK_EV_QUIT, BK_OK,
 };
 use std::ffi::c_void;
@@ -118,6 +118,36 @@ pub unsafe extern "C" fn bk_display_set_cursor_visible(d: *const Display, visibl
     let Some(d) = d.as_ref() else { return BK_ERR_NULL };
     d.set_cursor_visible(visible != 0);
     BK_OK
+}
+
+/// Show the mouse cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every
+/// frame: the window system is asked only when the shape changes. A hidden cursor keeps its shape. `BK_ERR_INVALID`
+/// (with a message) for a value that is not a shape.
+#[no_mangle]
+pub unsafe extern "C" fn bk_display_set_cursor(d: *const Display, shape: u32) -> i32 {
+    let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+    match d.set_cursor(shape) {
+        Ok(()) => BK_OK,
+        Err(e) => {
+            set_last_error(e);
+            BK_ERR_INVALID
+        }
+    }
+}
+
+/// The cursor shape set for the window (`BK_CURSOR_ARROW` until `bk_display_set_cursor`, and for a null window).
+#[no_mangle]
+pub unsafe extern "C" fn bk_display_cursor(d: *const Display) -> u32 {
+    d.as_ref().map_or(0, |d| d.cursor())
+}
+
+/// The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
+/// serial in its event's `c`, as UTF-8 copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null to
+/// ask the length). Returns the path's full length (the event's `d`); 0 for a serial the window does not keep (it
+/// keeps its last 256 paths) or a null window.
+#[no_mangle]
+pub unsafe extern "C" fn bk_display_drop_path(d: *const Display, serial: u32, buf: *mut u8, cap: usize) -> usize {
+    d.as_ref().and_then(|d| d.drop_path(serial)).map_or(0, |p| copy_out(&p, buf, cap))
 }
 
 /// Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a

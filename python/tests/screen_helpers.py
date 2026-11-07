@@ -98,3 +98,67 @@ def space_press_events(wid, collect, attempts=4, wait=1.5):
             if any(e.type == bk.KEYDOWN and e.key == bk.K_SPACE for e in got):
                 return got
     return got
+
+
+class FileDrag:
+    """Drag files onto a window the way a file manager does on X11 (the XDND protocol), so drop events can be
+    tested under xvfb. `pump()` is called between steps so the window under test reads its events (the files
+    must exist: the window resolves their paths)."""
+
+    def __init__(self, window_id, paths, pump):
+        from Xlib import X, display as xdisplay
+
+        self.X, self.pump = X, pump
+        self.d = xdisplay.Display()
+        a = self.d.intern_atom
+        self.atoms = {n: a(n) for n in ("XdndEnter", "XdndPosition", "XdndDrop", "XdndLeave", "XdndSelection",
+                                         "XdndActionCopy", "text/uri-list", "XdndStatus", "XdndFinished")}
+        self.target = self.d.create_resource_object("window", int(window_id))
+        root = self.d.screen().root
+        self.source = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+        self.source.set_selection_owner(self.atoms["XdndSelection"], X.CurrentTime)
+        self.data = "".join("file://" + p + "\r\n" for p in paths).encode()
+        self.d.flush()
+
+    def _send(self, name, rest):
+        from Xlib import protocol
+
+        e = protocol.event.ClientMessage(window=self.target, client_type=self.atoms[name],
+                                         data=(32, [self.source.id] + rest))
+        self.target.send_event(e, event_mask=self.X.NoEventMask)
+        self.d.flush()
+
+    def _serve(self, seconds):
+        """Answer the window's request for the dragged data while it pumps its events."""
+        from Xlib import protocol
+
+        end = time.time() + seconds
+        while time.time() < end:
+            self.pump()
+            while self.d.pending_events():
+                ev = self.d.next_event()
+                if ev.type == self.X.SelectionRequest:
+                    ev.requestor.change_property(ev.property, ev.target, 8, self.data)
+                    note = protocol.event.SelectionNotify(time=ev.time, requestor=ev.requestor,
+                                                          selection=ev.selection, target=ev.target,
+                                                          property=ev.property)
+                    ev.requestor.send_event(note)
+                    self.d.flush()
+            time.sleep(0.02)
+
+    def hover(self, seconds=1.0):
+        self._send("XdndEnter", [5 << 24, self.atoms["text/uri-list"], 0, 0])
+        self._send("XdndPosition", [0, (10 << 16) | 10, self.X.CurrentTime, self.atoms["XdndActionCopy"]])
+        self._serve(seconds)
+
+    def drop(self, seconds=1.0):
+        self._send("XdndDrop", [0, self.X.CurrentTime, 0, 0])
+        self._serve(seconds)
+
+    def leave(self, seconds=1.0):
+        self._send("XdndLeave", [0, 0, 0, 0])
+        self._serve(seconds)
+
+    def close(self):
+        self.source.destroy()
+        self.d.close()

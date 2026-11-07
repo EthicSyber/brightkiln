@@ -76,6 +76,76 @@
  */
 #define BK_MAX_FRAME_TIME 1000000.0
 
+/**
+ * The usual pointer (the default).
+ */
+#define BK_CURSOR_ARROW 0
+
+/**
+ * An I-beam, for text that can be selected or edited.
+ */
+#define BK_CURSOR_TEXT 1
+
+/**
+ * A pointing hand, for links and things to click.
+ */
+#define BK_CURSOR_HAND 2
+
+/**
+ * A cross, for picking a point precisely.
+ */
+#define BK_CURSOR_CROSSHAIR 3
+
+/**
+ * Busy: the program is working and cannot take input.
+ */
+#define BK_CURSOR_WAIT 4
+
+/**
+ * Resize left and right (east-west).
+ */
+#define BK_CURSOR_RESIZE_EW 5
+
+/**
+ * Resize up and down (north-south).
+ */
+#define BK_CURSOR_RESIZE_NS 6
+
+/**
+ * Resize along the diagonal from top-left to bottom-right.
+ */
+#define BK_CURSOR_RESIZE_NWSE 7
+
+/**
+ * Resize along the diagonal from top-right to bottom-left.
+ */
+#define BK_CURSOR_RESIZE_NESW 8
+
+/**
+ * Move something in any direction.
+ */
+#define BK_CURSOR_MOVE 9
+
+/**
+ * What is under the pointer cannot be used, or dropped here.
+ */
+#define BK_CURSOR_NOT_ALLOWED 10
+
+/**
+ * An open hand: something can be grabbed and dragged (a view to pan).
+ */
+#define BK_CURSOR_GRAB 11
+
+/**
+ * A closed hand: something is being dragged (a view being panned).
+ */
+#define BK_CURSOR_GRABBING 12
+
+/**
+ * For a UI widget's cursor only: no shape of its own, so the widget kind's usual one applies.
+ */
+#define BK_CURSOR_AUTO 255
+
 #define BK_K_BACKSPACE 8
 
 #define BK_K_TAB 9
@@ -1876,6 +1946,20 @@
 
 #if defined(BK_WINDOW)
 /**
+ * Files are being dragged over the window (one event per file, as the drag comes in).
+ */
+#define BK_EV_DROPHOVER 16
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The files dragged over the window left it, or the drag was given up, without a drop.
+ */
+#define BK_EV_DROPCANCEL 17
+#endif
+
+#if defined(BK_WINDOW)
+/**
  * Modifier keys held, as a bit mask in `InputEvent::mods`.
  */
 #define BK_MOD_SHIFT 1
@@ -2427,7 +2511,11 @@ typedef struct {
  * - `BK_EV_RESIZED`: `a`, `b` = the new size of the surface (or canvas) if it follows the window
  *   (`BK_SURFACE_FOLLOW`), else of the window in screen pixels; `c`, `d` = the window's size in logical pixels;
  *   `fx` = the scale factor (screen pixels per logical pixel).
- * - `BK_EV_DROPFILE`: `text` = the dropped file's path.
+ * - `BK_EV_DROPFILE` (a file dropped on the window), `BK_EV_DROPHOVER` (a file dragged over it): `text` = the
+ *   path (cut to fit `BK_TEXT_CAP`), `a` = the file's place among the files of this drop or drag (0 for the first),
+ *   `c` = the path's serial (from 1, per window; the full path stays available by it for the window's last 256
+ *   paths), `d` = the full path's length in bytes. A drag that hovered ends with its `BK_EV_DROPFILE` events or a
+ *   `BK_EV_DROPCANCEL`. These events carry no pointer position.
  * - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
  *
  * `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened. `window` is the id of the window the
@@ -7485,6 +7573,27 @@ int32_t bk_ui_is_hovered(const BkUi *ui, uint32_t id);
 int32_t bk_ui_is_pressed(const BkUi *ui, uint32_t id);
 
 /**
+ * The mouse cursor shape the UI wants now (a `BK_CURSOR_*` value) to `*shape`: from a drag in progress, else the
+ * widget under the pointer (its own cursor, its kind's: resize arrows over bars and edges, an I-beam over text,
+ * then an ancestor's own), else `BK_CURSOR_ARROW`. Show it with the window's `set_cursor` once a frame.
+ */
+int32_t bk_ui_cursor(const BkUi *ui,
+                     uint32_t *shape);
+
+/**
+ * Give a widget a cursor shape of its own (a `BK_CURSOR_*` value), shown over it and its descendants that have
+ * none of their own or of their kind; `BK_CURSOR_AUTO` takes it away.
+ */
+int32_t bk_ui_set_widget_cursor(BkUi *ui,
+                                uint32_t id,
+                                uint32_t shape);
+
+/**
+ * A widget's own cursor shape to `*shape`, or `BK_CURSOR_AUTO` if it has none.
+ */
+int32_t bk_ui_widget_cursor(const BkUi *ui, uint32_t id, uint32_t *shape);
+
+/**
  * Runs the layout if anything changed since the last run.
  */
 int32_t bk_ui_layout(BkUi *ui);
@@ -10070,6 +10179,36 @@ int32_t bk_gpu_window_set_cursor_visible(const BkGpuWindow *d, int32_t visible);
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
+ * Show the mouse cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every
+ * frame: the window system is asked only when the shape changes. A hidden cursor keeps its shape. `BK_ERR_INVALID`
+ * (with a message) for a value that is not a shape.
+ */
+int32_t bk_gpu_window_set_cursor(const BkGpuWindow *d,
+                                 uint32_t shape);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The cursor shape set for the window (`BK_CURSOR_ARROW` until `bk_gpu_window_set_cursor`, and for a null window).
+ */
+uint32_t bk_gpu_window_cursor(const BkGpuWindow *d);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
+ * serial in its event's `c`, as UTF-8 copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null to
+ * ask the length). Returns the path's full length (the event's `d`); 0 for a serial the window does not keep (it
+ * keeps its last 256 paths) or a null window.
+ */
+size_t bk_gpu_window_drop_path(const BkGpuWindow *d,
+                               uint32_t serial,
+                               uint8_t *buf,
+                               size_t cap);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
  * Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
  * message from `bk_last_error_message`) if the platform does not support that mode.
  */
@@ -10405,6 +10544,36 @@ int32_t bk_display_set_key_repeat(BkDisplay *d,
  * Show (nonzero) or hide (0) the mouse cursor while it is over the window.
  */
 int32_t bk_display_set_cursor_visible(const BkDisplay *d, int32_t visible);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Show the mouse cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every
+ * frame: the window system is asked only when the shape changes. A hidden cursor keeps its shape. `BK_ERR_INVALID`
+ * (with a message) for a value that is not a shape.
+ */
+int32_t bk_display_set_cursor(const BkDisplay *d,
+                              uint32_t shape);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The cursor shape set for the window (`BK_CURSOR_ARROW` until `bk_display_set_cursor`, and for a null window).
+ */
+uint32_t bk_display_cursor(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
+ * serial in its event's `c`, as UTF-8 copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null to
+ * ask the length). Returns the path's full length (the event's `d`); 0 for a serial the window does not keep (it
+ * keeps its last 256 paths) or a null window.
+ */
+size_t bk_display_drop_path(const BkDisplay *d,
+                            uint32_t serial,
+                            uint8_t *buf,
+                            size_t cap);
 #endif
 
 #if defined(BK_WINDOW)

@@ -1,6 +1,20 @@
 # Changelog
 ## 0.31.0 (unreleased)
 
+- Piece 4, cursor shapes and dropped files. Thirteen `BK_CURSOR_*` shapes (arrow, text, hand, crosshair, wait, four
+  resize directions, move, not-allowed, grab, grabbing; always built, in `brightkiln::cursor`) set per window with
+  `set_cursor` / `cursor` (Rust `Display` and `GpuDisplay`, C `bk_display_set_cursor` / `bk_gpu_window_set_cursor`
+  and their getters, Python `set_cursor` / `get_cursor` on every window and on `mouse`); the window system is asked
+  only when the shape changes, and a hidden cursor keeps its shape. `Ui::cursor` (C `bk_ui_cursor`, Python
+  `Ui.cursor()`) reports the shape the UI wants: resize arrows over and while dragging split bars, table column edges
+  and floating windows' edges, move while dragging a panel or floating window, a closed hand while panning, an I-beam
+  over enabled text fields and while selecting text; `set_widget_cursor` / `widget_cursor` give a widget (and its
+  descendants) a shape of its own, `BK_CURSOR_AUTO` taking it away. Dropped files: new `BK_EV_DROPHOVER` (16) for
+  each file a drag brings over the window and `BK_EV_DROPCANCEL` (17) for a drag that leaves (Python `DROPHOVER`,
+  `DROPCANCEL`); file events now carry the file's place in its drop (`a`, Python `Event.index`), a per-window path
+  serial (`c`) and the full path length (`d`), and the full path of any of a window's last 256 files is had by serial
+  (`drop_path`, C `bk_display_drop_path` / `bk_gpu_window_drop_path`); Python's `Event.path` is always the full
+  path. A full event queue never drops `DROPFILE`.
 - Piece 3b, one `run()` for every window: a window given a frame callback (Rust `Display::set_on_frame` /
   `GpuDisplay::set_on_frame` on an `Rc<RefCell<..>>`, C `bk_display_set_on_frame` / `bk_gpu_window_set_on_frame`
   with a `{user, frame, release}` struct, Python `win.set_on_frame(fn)`) is drawn and presented by any run loop, at

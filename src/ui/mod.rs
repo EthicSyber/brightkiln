@@ -210,6 +210,7 @@
 //! ```
 
 mod anim;
+mod cursor;
 mod dock;
 mod draw;
 mod focus;
@@ -733,6 +734,7 @@ pub struct Ui {
     text_click: Option<(WidgetId, f64, u8, (i32, i32))>, // the last press on text: when, which click, where
     inspectors: std::collections::BTreeMap<WidgetId, inspector::Inspector>,
     insp_focus: Option<WidgetId>, // the inspector text input that had focus when last checked
+    cursors: std::collections::BTreeMap<WidgetId, u32>, // widgets' own cursor shapes
     anim: anim::AnimState,
 }
 
@@ -777,6 +779,7 @@ impl Ui {
             text_click: None,
             inspectors: std::collections::BTreeMap::new(),
             insp_focus: None,
+            cursors: std::collections::BTreeMap::new(),
             anim: anim::AnimState::default(),
         }
     }
@@ -965,6 +968,7 @@ impl Ui {
             }
             self.view_sources.remove(&w);
             self.inspectors.remove(&w);
+            self.cursors.remove(&w);
             self.anim.forget(w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
