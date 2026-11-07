@@ -11,12 +11,18 @@ or move a text input's caret, Enter or Space presses, and Esc goes back to the g
 the panel, the d-pad or left stick moves the focus, the bottom face button presses and the right one goes back. Type a
 name and press Enter to be greeted. F4 (or the pad's Back/View button) shows a debug overlay over the game, built in
 the immediate style. F2 (or the top face button) switches between the dark and light themes, F3 (or the
-left face button) the scale between 1x and 1.25x, as for a high-DPI screen. The light theme is the text file
-python/themes/light.txt: edit it while the demo runs and press F5 to reload it. Esc quits from the game. `--frames N` quits
-after N frames; `--log-stalls` prints any long pause between frames.
+left face button) the scale between 1x and 1.25x on top of the screen's own (2x on most high-DPI screens). The light
+theme is the text file python/themes/light.txt: edit it while the demo runs and press F5 to reload it. Esc quits
+from the game. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames.
 
 How it is built (see the tutorial's UI chapter):
 
+- The window's surface follows its size (`follow=True`) in screen pixels, so it is sharp on a high-DPI screen and
+  resizing the window reflows the panel instead of stretching it: `fit_window` gives the UI the surface's size as its
+  viewport and the window's scale factor (times the F3 factor) as its scale, once after opening and again on every
+  `VIDEORESIZE` (whose `size` is the new surface size and `scale` the window's scale factor).
+- The mouse cursor is what the UI asks for (`Ui.cursor`, applied with the window's `set_cursor` every frame): a
+  crosshair over the game's viewport (its own `set_widget_cursor`), a text bar over the name input, an arrow elsewhere.
 - One `ui.Ui` holds everything. The root is an anchor box; in it a row fills the window: on the left an anchor box
   holding the viewport and the HUD over it, on the right the settings column. The settings are a grid (labels in a
   `Fit` column, controls in a `Fill` column) with a text input, two sliders and three checkboxes (one disabled), then
@@ -55,6 +61,7 @@ STEP = 1 / 60
 WORLD_W, WORLD_H = 400.0, 300.0  # the game's world; it is drawn scaled to fit the viewport
 BG, SKY = (12, 14, 22), (16, 20, 38)
 SCALES = (1.0, 1.25)
+MIN_SIZE = (800, 500)  # the window's smallest size: the panel and the game still fit at the 1.25x factor
 
 DEFAULTS = """\
 axis move_x (deadzone 0.2) = keys left right, keys a d, pad left_x, pads dpad_left dpad_right
@@ -104,6 +111,7 @@ class Game:
         self.speed, self.volume, self.trail_on, self.stars_on, self.name = 140.0, 60.0, True, True, ""
         self.trail, self.theme_name, self.spin = [], "dark", 0.0
         self.scene = self.gpu_scene = self.scene_size = None
+        self.base_scale, self.factor = 1.0, 1.0  # the window's scale factor, and F3's on top of it
         self.debug_on, self.frozen, self.orbit, self.phase, self.cheat, self.cheats = False, False, 0.4, 0.0, "", 0
 
         # Fonts and images are registered once and named by ids.
@@ -120,6 +128,7 @@ class Game:
         stage = u.add_anchor_box(main)
         u.set_size(stage, ui.Size.fill(), ui.Size.fill())
         self.view = u.add_viewport(stage, self.scene_img)
+        u.set_widget_cursor(self.view, bk.CURSOR_CROSSHAIR)  # a click there sends the ship
         u.set_size(self.view, ui.Size.fill(), ui.Size.fill())
         self.hud = u.add_row(stage)
         u.set_anchor(self.hud, "top_left", (8, 8))
@@ -130,8 +139,12 @@ class Game:
         self.score_label = u.add_label(self.hud, "")
         self.hello = u.add_label(stage, "")
         u.set_anchor(self.hello, "bottom", (0, -10))
-        self.hint = u.add_label(stage, "Tab: panel   F2: theme   F3: scale   F4: debug   F5: reload   Esc: quit")
+        # Two short lines rather than one long one: the stage is never narrower than what it holds.
+        self.hint = u.add_column(stage)
         u.set_anchor(self.hint, "bottom_right", (-8, -8))
+        u.set_align(self.hint, "end")
+        self.hint_lines = [u.add_label(self.hint, "Tab: panel   F2: theme   F3: scale"),
+                           u.add_label(self.hint, "F4: debug   F5: reload   Esc: quit")]
         # The debug overlay: an empty column the immediate-style helper fills while it is shown (F4).
         self.debug = u.add_column(stage)
         u.set_anchor(self.debug, "top_right", (-8, 8))
@@ -189,6 +202,18 @@ class Game:
         self.show_hud()
         self.fit_target()
 
+    def fit_window(self, size, scale):
+        """Fit the UI to a following surface of `size` pixels on a window with scale factor `scale`: the UI's
+        viewport is the surface and its scale the window's (times the F3 factor), so it reflows when the window is
+        resized and stays sharp on a high-DPI screen."""
+        self.ui.viewport = size
+        self.base_scale = scale
+        self.ui.scale = scale * self.factor
+
+    def cursor(self):
+        """The mouse cursor shape to show now: the one the UI asks for."""
+        return self.ui.cursor()
+
     def fit_target(self):
         """Keep the registered render target the size of the viewport's rectangle (it follows the scale and the
         window), so the game is drawn pixel for pixel. Returns that size."""
@@ -232,10 +257,10 @@ class Game:
         hud.border_width = 1
         u.set_style(self.hud, hud)
         u.set_style(self.debug, hud)
-        for label in (self.score_label, self.hello, self.hint):
+        for label in (self.score_label, self.hello, *self.hint_lines):
             s = u.style(label)
             s.normal.text = (240, 240, 250, 255)
-            s.text_px = 15 if label == self.hint else 18
+            s.text_px = 15 if label in self.hint_lines else 18
             u.set_style(label, s)
         u.set_font(self.score_label, self.second_font)
         quit_look = u.style(self.quit_btn)
@@ -262,8 +287,9 @@ class Game:
         return True
 
     def toggle_scale(self):
-        s = SCALES[(SCALES.index(self.ui.scale) + 1) % len(SCALES)] if self.ui.scale in SCALES else SCALES[0]
-        self.ui.scale = s
+        s = SCALES[(SCALES.index(self.factor) + 1) % len(SCALES)] if self.factor in SCALES else SCALES[0]
+        self.factor = s
+        self.ui.scale = self.base_scale * s
         self.ui.set_text(self.scale_btn, f"Scale: {s:g}x")
         self.say(f"scale: {s:g}x")
 
@@ -294,7 +320,7 @@ class Game:
             self.running = False
             return False
         if e.type == bk.VIDEORESIZE:
-            self.ui.viewport = e.size
+            self.fit_window(e.size, e.scale or self.base_scale)  # the new surface size, in screen pixels
         used = self.ui.handle_event(e)
         if not used or e.type in (bk.KEYUP, bk.MOUSEBUTTONUP):  # releases always reach the actions
             self.ctl.handle(e)
@@ -534,8 +560,11 @@ def main():
     print(f"actions: {', '.join(game.ctl.names())}", flush=True)
     print(f"widgets: {len(game.ui.children(game.side))} in the panel, focus starts on nothing", flush=True)
 
+    win = None  # the open window (display or a gpu.Window)
+
     def frame(target):
         game.step(stats.tick(), pads)
+        win.set_cursor(game.cursor())  # after input, so it is the cursor for where the pointer is now
         game.draw(target)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 
@@ -555,14 +584,17 @@ def main():
         print("main loop finished", flush=True)
 
     if use_gpu:
-        with bk.gpu.Window((W, H), "brightkiln ui (GPU)") as win:
+        with bk.gpu.Window((W, H), "brightkiln ui (GPU)", follow=True, min_size=MIN_SIZE) as win:
+            game.fit_window(win.canvas.get_size(), win.get_scale())
             loop(win.events, win.flip, lambda: win.canvas, win.run, 0 if opts.fps is None else opts.fps)
     else:
-        bk.display.set_mode((W, H), "brightkiln ui")
+        bk.display.set_mode((W, H), "brightkiln ui", follow=True, min_size=MIN_SIZE)
+        win = bk.display
+        game.fit_window(bk.display.get_surface().get_size(), bk.display.get_scale())
         loop(bk.event.get, bk.display.flip, bk.display.get_surface, bk.display.run, 60 if opts.fps is None else opts.fps)
         bk.display.quit()
     print("window closed", flush=True)
-    print(f"ticks: {game.ticks}, gems: {game.score}, theme: {game.theme_name}, scale: {game.ui.scale:g}", flush=True)
+    print(f"ticks: {game.ticks}, gems: {game.score}, theme: {game.theme_name}, scale: {game.factor:g}", flush=True)
     game.close()
     pads.close()
     print(stats.summary())

@@ -3,6 +3,7 @@
     python3 python/editor_demo.py              # software window, callback loop
     python3 python/editor_demo.py --poll       # game-style polling loop instead
     python3 python/editor_demo.py --gpu        # GPU window (either loop)
+    python3 python/editor_demo.py --view       # with the second view window open from the start
 
 The level is a world: three group entities (Lights, Props, Enemies), each the parent of its objects. A dock holds five
 panels: an outliner (the world's hierarchy), the game (a viewport showing the level), an objects table (sortable by a
@@ -13,11 +14,23 @@ focus (or nothing does): moving a group moves its objects. N or the bottom face 
 removes the selection (a group with everything in it). F5 saves the world as text and F9 loads it back (`--save PATH`
 picks the file; default: editor_demo_world.txt in the temp directory). Drag tab headers to rearrange the panels (onto
 a stack, beside one, or out into a floating window); F2 (or the top face button) switches between the two built-in
-layouts, F3 (or the left face button) floats the notes. Tab moves the focus through the panels; Esc goes back to the
-game, and quits from there. `--frames N` quits after N frames; `--log-stalls` prints any long pause.
+layouts, F3 (or the left face button) floats the notes. F6 opens a second window, "view 2": the level alone,
+zoomed in on the selection (the mouse wheel zooms, a click there picks); F6 again or its close button closes it.
+Tab moves the focus through the panels; Esc goes back to the game, and quits from there. `--frames N` quits after N
+frames; `--log-stalls` prints any long pause.
 
 How it is built (see the tutorial's UI chapter and its chapter on entities and systems):
 
+- The window's surface follows its size (`follow=True`) in screen pixels: `fit_window` gives the UI the surface's
+  size as its viewport and the window's scale factor as its scale, once after opening and on every `VIDEORESIZE`, so
+  the dock reflows when the window is resized and is sharp on a high-DPI screen. The cursor is the UI's
+  (`Ui.cursor`: resize arrows over split bars, a text bar in the notes, ...) or a hand over an object in the game,
+  applied with the window's `set_cursor` every frame.
+- The second view is a second window of the same kind (a GPU one shares the main window's GPU context). It shows the
+  same `Game`: `draw_view` paints the level into it at its own size, `handle_view` takes its events (its keys go to
+  the same actions, so the arrows move the selection from either window). With the callback loop it joins the main
+  window's `run()` through `set_on_frame`; with polling, the loop reads its `events()` and flips it too. The game asks
+  for it (`view_wanted`) and the loop opens or closes it.
 - The root holds a column: the dock (`add_dock`, filling the window) over a status line. The panels are named dock
   panels (`add_dock_panel`); their arrangement comes from layout text (`set_dock_layout_text`), which is also what F2
   switches between, so a saved layout is just a string.
@@ -56,6 +69,8 @@ from brightkiln import ui
 W, H = 1100, 700
 STEP = 1 / 60
 WORLD_W, WORLD_H = 480.0, 320.0
+VIEW_W, VIEW_H = 640, 420  # the second view window's first size
+ZOOM_MIN, ZOOM_MAX = 1.0, 6.0
 BG, FLOOR, GRID = (14, 16, 24), (34, 40, 56), (44, 52, 72)
 GROUPS = ("Lights", "Props", "Enemies")
 GROUP_COLORS = {"Lights": (250, 220, 120), "Props": (170, 130, 90), "Enemies": (220, 90, 110)}
@@ -72,6 +87,7 @@ button delete = key delete
 button save = key f5
 button load = key f9
 button quit = key escape
+button view = key f6
 """
 
 LAYOUTS = (
@@ -137,6 +153,8 @@ class Game:
         self.paused, self.grid_on, self.bob_speed, self.counts = False, True, 1.0, None
         self.scene = self.gpu_scene = self.scene_size = None
         self.insp = self.hiding = None  # the inspector (made by `properties`) and the jump before its slide-in
+        self.base_scale, self.mouse = 1.0, None  # the window's scale factor; the pointer when no widget took it
+        self.view_wanted, self.view_zoom, self.view_size, self.view_mouse = False, 2.0, (VIEW_W, VIEW_H), None
 
         main = u.add_column(u.root)
         u.set_size(main, ui.Size.fill(), ui.Size.fill())
@@ -323,8 +341,11 @@ class Game:
             self.running = False
             return False
         if e.type == bk.VIDEORESIZE:
-            self.ui.viewport = e.size
+            self.fit_window(e.size, e.scale or self.base_scale)  # the new surface size, in screen pixels
         used = self.ui.handle_event(e)
+        if e.type in (bk.MOUSEMOTION, bk.MOUSEBUTTONDOWN, bk.MOUSELEAVE):
+            # Where the pointer is, unless a widget took it (a panel or floating window over the game, say).
+            self.mouse = e.pos if e.type != bk.MOUSELEAVE and not used else None
         if not used or e.type in (bk.KEYUP, bk.MOUSEBUTTONUP):  # releases always reach the actions
             self.ctl.handle(e)
         if e.type == bk.MOUSEBUTTONDOWN and e.button == 1 and not used:
@@ -355,6 +376,9 @@ class Game:
             self.switch_layout()
         if c.pressed("float"):
             self.float_notes()
+        if c.pressed("view"):
+            self.view_wanted = not self.view_wanted
+            self.say("view 2 open" if self.view_wanted else "view 2 closed")
         if c.pressed("quit") and not panel:
             self.say("quit pressed")
             self.running = False
@@ -372,7 +396,8 @@ class Game:
         e = self.current()
         name = self.name(e) if e is not None else "nothing"
         u.set_text(self.status, f"{name} selected   notes: {u.text_line_count(self.notes)} lines   F2: layout   "
-                                f"F3: float the notes   N: next   Del: delete   F5/F9: save/load   Esc: back / quit")
+                                f"F3: float the notes   F6: view 2   N: next   Del: delete   F5/F9: save/load   "
+                                f"Esc: back / quit")
 
     def tick(self, held):
         self.ui.step(STEP)
@@ -414,7 +439,13 @@ class Game:
 
     def pick(self, p):
         """A click in the game's render target: select the nearest object under it."""
-        k, ox, oy = self.fit(*self.scene_size)
+        e = self.entity_at(p, self.fit(*self.scene_size))
+        if e is not None:
+            self.select(e)
+
+    def entity_at(self, p, fit):
+        """The visible object nearest to point `p` of a target drawn with `fit` = (k, ox, oy), if one is under it."""
+        k, ox, oy = fit
         wx, wy = (p[0] - ox) / k, (p[1] - oy) / k
         best = None
         for e in self.objects():
@@ -423,8 +454,65 @@ class Game:
             d = math.hypot(x - wx, y - wy)
             if lk["visible"] and d <= lk["size"] + 4 and (best is None or d < best[0]):
                 best = (d, e)
-        if best is not None:
-            self.select(best[1])
+        return None if best is None else best[1]
+
+    # ---- the window, the cursor and the second view
+
+    def fit_window(self, size, scale):
+        """Fit the UI to a following surface of `size` pixels on a window with scale factor `scale`."""
+        self.ui.viewport = size
+        self.ui.scale = self.base_scale = scale
+
+    def cursor(self):
+        """The main window's cursor shape now: the UI's, or a hand over an object in the game's viewport."""
+        c = self.ui.cursor()
+        if c == bk.CURSOR_ARROW and self.mouse is not None and self.scene_size:
+            p = self.ui.viewport_point(self.view, self.mouse)
+            if p is not None and self.entity_at(p, self.fit(*self.scene_size)) is not None:
+                return bk.CURSOR_HAND
+        return c
+
+    def view_fit(self, w, h):
+        """The second view's scale and offset for a w x h target: zoomed in, centred on the selection (on the
+        level's middle when nothing is selected)."""
+        k = min(w / WORLD_W, h / WORLD_H) * self.view_zoom
+        e = self.current()
+        cx, cy = self.position(e) if e is not None else (WORLD_W / 2, WORLD_H / 2)
+        return k, w / 2 - cx * k, h / 2 - cy * k
+
+    def handle_view(self, e):
+        """An event of the second view's window. Returns False when that window should close (its close button)."""
+        if e.type == bk.QUIT:
+            self.view_wanted = False
+            self.view_mouse = None
+            self.say("view 2 closed (its close button)")
+            return False
+        if e.type == bk.MOUSEMOTION:
+            self.view_mouse = e.pos
+        elif e.type == bk.MOUSELEAVE:
+            self.view_mouse = None
+        elif e.type == bk.MOUSEBUTTONDOWN and e.button == 1:
+            self.view_mouse = e.pos
+            hit = self.entity_at(e.pos, self.view_fit(*self.view_size))
+            if hit is not None:
+                self.select(hit)
+        elif e.type == bk.MOUSEWHEEL and e.wheel[1]:
+            z = self.view_zoom * (1.25 if e.wheel[1] > 0 else 0.8)
+            self.view_zoom = min(max(z, ZOOM_MIN), ZOOM_MAX)
+        elif e.type in (bk.KEYDOWN, bk.KEYUP):
+            self.ctl.handle(e)  # the same actions as the main window: the arrows move the selection from here too
+        return True
+
+    def view_cursor(self):
+        """The second view's cursor shape now: a hand over an object, else the arrow."""
+        if self.view_mouse is not None and self.entity_at(self.view_mouse, self.view_fit(*self.view_size)):
+            return bk.CURSOR_HAND
+        return bk.CURSOR_ARROW
+
+    def draw_view(self, target):
+        """Draw the second view on a Surface or a gpu.Canvas: the level alone at the target's size."""
+        w, h = self.view_size = target.get_size()
+        self.paint_scene(target, w, h, self.view_fit(w, h))
 
     def switch_layout(self):
         self.layout_index = (self.layout_index + 1) % len(LAYOUTS)
@@ -513,9 +601,10 @@ class Game:
         k = min(w / WORLD_W, h / WORLD_H)
         return k, (w - WORLD_W * k) / 2, (h - WORLD_H * k) / 2
 
-    def paint_scene(self, target, w, h):
-        """Draw the level on a Surface or a gpu.Canvas of w x h pixels; the calls are the same."""
-        k, ox, oy = self.fit(w, h)
+    def paint_scene(self, target, w, h, fit=None):
+        """Draw the level on a Surface or a gpu.Canvas of w x h pixels (the calls are the same), placed by `fit` =
+        (k, ox, oy); None letterboxes it (`Game.fit`)."""
+        k, ox, oy = fit or self.fit(w, h)
 
         def at(x, y):
             return (int(ox + x * k), int(oy + y * k))
@@ -568,31 +657,88 @@ def main():
     print(f"panels: {', '.join(game.ui.dock_panel_name(p) for p in game.ui.dock_panels(game.dock))}", flush=True)
     print(f"save file: {game.save_path}", flush=True)
 
+    game.view_wanted = "--view" in argv
+    win = view = None  # the main window (display or a gpu.Window) and the second view's window, while open
+
+    def view_target():
+        return view.canvas if use_gpu else view.get_surface()
+
+    def view_frame(target):
+        game.draw_view(target)
+        view.set_cursor(game.view_cursor())
+        return True
+
+    def open_view():
+        nonlocal view
+        if use_gpu:  # shares the main window's GPU context; with polling it must not wait for vsync a second time
+            view = gpu.Window((VIEW_W, VIEW_H), "brightkiln editor: view 2 (GPU)", follow=True,
+                              vsync=gpu.VSYNC_IMMEDIATE if opts.poll else gpu.VSYNC_FIFO)
+        else:
+            view = bk.Window((VIEW_W, VIEW_H), "brightkiln editor: view 2", follow=True)
+        if not opts.poll:
+            view.set_on_frame(view_frame)  # joins the running loop
+        print(f"view window opened (id {view.id})", flush=True)
+
+    def close_view():
+        nonlocal view
+        view.close()
+        view = None
+        print("view window closed", flush=True)
+
+    def sync_view():
+        """Open or close the second view's window as the game asks."""
+        if game.view_wanted and view is None:
+            open_view()
+        elif not game.view_wanted and view is not None:
+            close_view()
+
+    def on_event(e):
+        if view is not None and e.window == view.id:
+            if not game.handle_view(e):
+                close_view()
+            return game.running
+        return game.handle(e)
+
     def frame(target):
         game.step(stats.tick(), pads)
+        sync_view()
+        win.set_cursor(game.cursor())  # after input, so it is the cursor for where the pointer is now
         game.draw(target)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 
     def loop(events, flip, target, run, fps):
         print("loop:", "polling" if opts.poll else "callbacks (run)", flush=True)
+        sync_view()
         if opts.poll:
             running, pace = True, (None if use_gpu else bk.Clock())
             while running:
                 for e in events():
                     running = game.handle(e) and running
+                for e in view.events() if view is not None else ():
+                    if not game.handle_view(e):
+                        close_view()
+                        break
                 running = frame(target()) and running
                 flip()
+                if view is not None:
+                    view_frame(view_target())
+                    view.flip()
                 if pace:
                     pace.tick(60)
         else:
-            run(frame, game.handle, fps=fps)
+            run(frame, on_event, fps=fps)
         print("main loop finished", flush=True)
+        if view is not None:
+            close_view()
 
     if use_gpu:
-        with bk.gpu.Window((W, H), "brightkiln editor (GPU)") as win:
+        with bk.gpu.Window((W, H), "brightkiln editor (GPU)", follow=True) as win:
+            game.fit_window(win.canvas.get_size(), win.get_scale())
             loop(win.events, win.flip, lambda: win.canvas, win.run, 0 if opts.fps is None else opts.fps)
     else:
-        bk.display.set_mode((W, H), "brightkiln editor")
+        bk.display.set_mode((W, H), "brightkiln editor", follow=True)
+        win = bk.display
+        game.fit_window(bk.display.get_surface().get_size(), bk.display.get_scale())
         loop(bk.event.get, bk.display.flip, bk.display.get_surface, bk.display.run, 60 if opts.fps is None else opts.fps)
         bk.display.quit()
     print("window closed", flush=True)

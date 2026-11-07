@@ -1,6 +1,22 @@
 # Changelog
 ## 0.31.0 (unreleased)
 
+- Piece 5a, the UI demos on following windows. `python/ui_demo.py` and `python/editor_demo.py` open their windows
+  with `follow=True` (software and GPU): the UI's viewport is the surface's size in screen pixels and its scale the
+  window's scale factor, set after opening and on every `VIDEORESIZE`, so resizing the window reflows the panels
+  instead of stretching the game area and pushing the right-hand panel off the surface, and both are sharp on high-DPI
+  screens. ui_demo's F3 factor (1x / 1.25x) now goes on top of the window's scale. Both demos show the UI's cursor
+  every frame (`Ui.cursor` with the window's `set_cursor`): ui_demo's viewport has a crosshair of its own, the editor
+  shows a hand over an object in the game. The editor gets a second view window (F6, or `--view` at start): the level
+  alone at the window's own size, zoomed in on the selection (the wheel zooms, a click picks, keys drive the same
+  actions), joining the main window's `run()` through `set_on_frame` or polled beside it; its close button closes it.
+  The editor's actions gain `view` (F6). ui_demo's key hint is two short lines (a long one kept the game area from
+  shrinking, so at 1.25x the panel overflowed even before) and its window has a smallest size (800 x 500). Fixed: a
+  hit test between removing a widget and the next layout (`Ui::cursor` after an immediate-style panel dropped a
+  widget) panicked on the removed widget. Tutorial: fitting a UI to a following window, the editor's second view.
+  Tests: reflow at scale 2 and on resizes (nothing pushed off the surface), the cursors, the second view (centring,
+  picking, cursor, zoom limits, keys, close) and its software vs GPU drawing within 2, and the editor run with the
+  view in both loops and both window kinds.
 - Piece 4, cursor shapes and dropped files. Thirteen `BK_CURSOR_*` shapes (arrow, text, hand, crosshair, wait, four
   resize directions, move, not-allowed, grab, grabbing; always built, in `brightkiln::cursor`) set per window with
   `set_cursor` / `cursor` (Rust `Display` and `GpuDisplay`, C `bk_display_set_cursor` / `bk_gpu_window_set_cursor`

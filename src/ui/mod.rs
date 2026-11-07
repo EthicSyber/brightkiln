@@ -982,6 +982,10 @@ impl Ui {
                 self.hover_part = None;
             }
         }
+        // The hit order is as of the last layout: keep it to live widgets, so hit tests made before the next layout
+        // (the cursor, say) never meet a removed one.
+        let nodes = &self.nodes;
+        self.order.retain(|w| nodes.get(w.0 as usize - 1).is_some_and(|n| n.is_some()));
         self.layout_dirty = true;
         Ok(())
     }

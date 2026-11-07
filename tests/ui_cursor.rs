@@ -183,3 +183,24 @@ fn widgets_own_cursors_apply_to_them_and_their_descendants() {
     assert_eq!(ui.widget_cursor(button), Err(UiError::NoSuchWidget));
     assert_eq!(ui.set_widget_cursor(button, BK_CURSOR_HAND), Err(UiError::NoSuchWidget));
 }
+
+#[test]
+fn a_widget_removed_since_the_last_layout_is_not_hit() {
+    let mut ui = Ui::new(300, 200);
+    let col = ui.add_column(ui.root()).unwrap();
+    let field = ui.add_text_input(col, "x").unwrap();
+    fixed(&mut ui, field, 200.0, 30.0);
+    let r = ui.rect(field).unwrap_or_else(|| {
+        ui.layout();
+        ui.rect(field).unwrap()
+    });
+    ui.pointer_moved(r.x + 5, r.y + 5);
+    assert_eq!(ui.cursor(), BK_CURSOR_TEXT);
+    // Removed with no layout since (as an immediate-style panel does between input and drawing): no panic.
+    ui.remove(field).unwrap();
+    assert_eq!(ui.cursor(), BK_CURSOR_ARROW);
+    let again = ui.add_text_input(col, "y").unwrap();
+    ui.remove(col).unwrap();
+    assert_eq!(ui.cursor(), BK_CURSOR_ARROW);
+    assert!(ui.rect(again).is_none());
+}

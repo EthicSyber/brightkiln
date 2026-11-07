@@ -54,6 +54,10 @@ CASES = [
     ("editor_demo.py", ["--poll"]),
     ("editor_demo.py", ["--gpu"]),
     ("editor_demo.py", ["--gpu", "--poll"]),
+    ("editor_demo.py", ["--view"]),
+    ("editor_demo.py", ["--poll", "--view"]),
+    ("editor_demo.py", ["--gpu", "--view"]),
+    ("editor_demo.py", ["--gpu", "--poll", "--view"]),
     ("ecs_demo.py", []),
     ("ecs_demo.py", ["--poll"]),
     ("ecs_demo.py", ["--gpu"]),
@@ -102,7 +106,10 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert "theme: dark, scale: 1" in r.stdout, r.stdout
     if script == "editor_demo.py":
         assert "panels: outliner, game, objects, notes, props" in r.stdout, r.stdout
-        assert "actions: move_x, move_y, next, layout, float, delete, save, load, quit" in r.stdout, r.stdout
+        assert "actions: move_x, move_y, next, layout, float, delete, save, load, quit, view" in r.stdout, r.stdout
+        # The second view opens before the loop and closes after it, in either loop.
+        assert ("view window opened (id " in r.stdout) == ("--view" in extra), r.stdout
+        assert ("view window closed" in r.stdout) == ("--view" in extra), r.stdout
         assert "entities: 11, objects: 8, selected: sun, layout: 1" in r.stdout, r.stdout
     if script == "ecs_demo.py":
         assert "actions: move_x, move_y, fire, detach, save, load, reset, quit" in r.stdout, r.stdout
@@ -1458,6 +1465,66 @@ def test_ui_demo_draws_the_same_on_the_gpu():
         game.close()
 
 
+def _inside(game, size, *widgets):
+    """Each widget's rectangle lies within a surface of `size` (nothing pushed off it)."""
+    game.ui.layout()
+    for w in widgets:
+        x, y, rw, rh = game.ui.rect(w)
+        assert x >= 0 and y >= 0 and x + rw <= size[0] and y + rh <= size[1], (w, (x, y, rw, rh), size)
+
+
+def _motion(game, pos):
+    game.handle(bk.Event(bk.MOUSEMOTION, pos=pos, rel=(0, 0), mods=0))
+    game.step(1 / 60)
+
+
+def test_ui_demo_follows_a_high_dpi_window_and_reflows_on_resize():
+    """A following surface at scale 2: the UI is drawn at twice the size, sharp, and a resize reflows it (the panel
+    stays on the surface instead of being pushed off it)."""
+    demo, game = _ui_game()
+    u = game.ui
+    try:
+        game.draw(bk.Surface((demo.W, demo.H)))
+        small = game.scene_size
+        size = (demo.W * 2, demo.H * 2)
+        game.fit_window(size, 2.0)
+        assert u.viewport == size and u.scale == 2.0
+        game.draw(bk.Surface(size))
+        assert abs(game.scene_size[0] - 2 * small[0]) <= 2 and abs(game.scene_size[1] - 2 * small[1]) <= 2
+        _inside(game, size, game.side, game.quit_btn, game.view)
+        _ui_key(game, bk.K_F3)                                # F3's factor goes on top of the window's scale
+        assert u.scale == 2.5 and game.factor == 1.25 and u.text(game.scale_btn) == "Scale: 1.25x"
+        _inside(game, size, game.side, game.quit_btn, game.view)
+        for new in ((1700, 1000), (3000, 1000)):             # near the smallest, then much wider
+            game.handle(bk.Event(bk.VIDEORESIZE, size=new, window_size=(new[0] // 2, new[1] // 2), scale=2.0,
+                                 mods=0))
+            assert u.viewport == new and u.scale == 2.5
+            surface = bk.Surface(new)
+            game.draw(surface)
+            _inside(game, new, game.side, game.quit_btn, game.view)
+            assert game.scene_size == u.rect(game.view)[2:]
+        assert u.rect(game.view)[2] > 3000 // 2               # the extra width went to the game
+        _ui_key(game, bk.K_F3)
+        assert u.scale == 2.0 and game.factor == 1.0
+    finally:
+        game.close()
+
+
+def test_ui_demo_cursor_is_the_uis():
+    demo, game = _ui_game()
+    try:
+        game.draw(bk.Surface((demo.W, demo.H)))
+        x, y, w, h = game.ui.rect(game.view)
+        _motion(game, (x + w // 2, y + h // 2))
+        assert game.cursor() == bk.CURSOR_CROSSHAIR           # the viewport's own cursor
+        _motion(game, _centre(game, game.name_input))
+        assert game.cursor() == bk.CURSOR_TEXT                # a text input's kind
+        _motion(game, _centre(game, game.quit_btn))
+        assert game.cursor() == bk.CURSOR_ARROW
+    finally:
+        game.close()
+
+
 # ---- the editor demo, without a window
 
 
@@ -1678,6 +1745,126 @@ def test_editor_demo_draws_the_same_on_the_gpu():
             a, b = surface.to_bytes(), canvas.to_bytes()
             worst = max(abs(x - y) for x, y in zip(a, b))
             assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
+    finally:
+        game.close()
+
+
+def test_editor_demo_follows_a_high_dpi_window_and_reflows_on_resize():
+    demo, game = _editor_game()
+    u = game.ui
+    try:
+        for size in ((demo.W * 2, demo.H * 2), (1600, 1000), (3200, 1200)):
+            game.handle(bk.Event(bk.VIDEORESIZE, size=size, window_size=(size[0] // 2, size[1] // 2), scale=2.0,
+                                 mods=0))
+            assert u.viewport == size and u.scale == 2.0
+            game.step(1 / 60)
+            game.draw(bk.Surface(size))
+            _inside(game, size, game.dock, game.status, game.tree, game.table, game.view)
+            assert game.scene_size == u.rect(game.view)[2:]
+    finally:
+        game.close()
+
+
+def _scene_point(game, e):
+    """Where entity `e` shows in the main window: through the viewport's rectangle and the scene's fit."""
+    game.ui.layout()
+    vx, vy, _, _ = game.ui.rect(game.view)
+    k, ox, oy = game.fit(*game.scene_size)
+    x, y = game.position(e)
+    return (vx + int(ox + x * k), vy + int(oy + y * k))
+
+
+def test_editor_demo_cursor_is_a_hand_over_objects():
+    demo, game = _editor_game()
+    try:
+        game.draw(bk.Surface((demo.W, demo.H)))
+        _motion(game, _scene_point(game, _named(game, "crate")))
+        assert game.cursor() == bk.CURSOR_HAND
+        vx, vy, vw, vh = game.ui.rect(game.view)
+        _motion(game, (vx + 1, vy + vh - 2))                   # the letterbox's corner: nothing there
+        assert game.cursor() == bk.CURSOR_ARROW
+        _ui_key(game, bk.K_F3)                                 # float the notes (they share a stack with the table)
+        game.draw(bk.Surface((demo.W, demo.H)))
+        _motion(game, _centre(game, game.notes))
+        assert game.cursor() == bk.CURSOR_TEXT                 # the UI's own cursor
+        game.handle(bk.Event(bk.MOUSELEAVE, pos=(0, 0), mods=0))
+        game.step(1 / 60)
+        assert game.cursor() == bk.CURSOR_ARROW
+    finally:
+        game.close()
+
+
+def _view_point(game, e):
+    k, ox, oy = game.view_fit(*game.view_size)
+    x, y = game.position(e)
+    return (int(ox + x * k), int(oy + y * k))
+
+
+def test_editor_demo_second_view_follows_the_selection_and_picks():
+    demo, game = _editor_game()
+    try:
+        assert not game.view_wanted
+        _ui_key(game, bk.K_F6)
+        assert game.view_wanted
+        size = (demo.VIEW_W + 60, demo.VIEW_H - 20)
+        game.draw_view(bk.Surface(size))
+        assert game.view_size == size
+        crate, barrel = _named(game, "crate"), _named(game, "barrel")
+        game.select(crate)
+        cx, cy = _view_point(game, crate)
+        assert abs(cx - size[0] // 2) <= 1 and abs(cy - size[1] // 2) <= 1   # centred on the selection
+        # A click on another object in the view selects it everywhere (and the view centres on it).
+        bx, by = _view_point(game, barrel)
+        for t in (bk.MOUSEBUTTONDOWN, bk.MOUSEBUTTONUP):
+            assert game.handle_view(bk.Event(t, button=1, pos=(bx, by), mods=0))
+        assert game.current() == barrel and game.ui.selection(game.table) == [barrel]
+        # The cursor: a hand over an object, the arrow elsewhere.
+        game.handle_view(bk.Event(bk.MOUSEMOTION, pos=_view_point(game, barrel), rel=(0, 0), mods=0))
+        assert game.view_cursor() == bk.CURSOR_HAND
+        for p in ((0, 0), (5, size[1] - 5), (size[0] - 5, 5), (size[0] // 4, size[1] // 4)):
+            game.handle_view(bk.Event(bk.MOUSEMOTION, pos=p, rel=(0, 0), mods=0))
+            hit = game.entity_at(p, game.view_fit(*size)) is not None
+            assert game.view_cursor() == (bk.CURSOR_HAND if hit else bk.CURSOR_ARROW)
+        # The wheel zooms, within its limits.
+        game.handle_view(bk.Event(bk.MOUSEWHEEL, wheel=(0.0, 1.0), precise=False, pos=(0, 0), mods=0))
+        assert game.view_zoom == 2.5
+        for _ in range(20):
+            game.handle_view(bk.Event(bk.MOUSEWHEEL, wheel=(0.0, 1.0), precise=False, pos=(0, 0), mods=0))
+        assert game.view_zoom == demo.ZOOM_MAX
+        for _ in range(40):
+            game.handle_view(bk.Event(bk.MOUSEWHEEL, wheel=(0.0, -1.0), precise=False, pos=(0, 0), mods=0))
+        assert game.view_zoom == demo.ZOOM_MIN
+        # Keys in the view drive the same actions: the arrows move the selection.
+        x0 = game.world.transform(barrel).pos[0]
+        game.handle_view(bk.Event(bk.KEYDOWN, key=bk.K_RIGHT, repeat=False, mods=0))
+        for _ in range(10):
+            game.step(1 / 60)
+        game.handle_view(bk.Event(bk.KEYUP, key=bk.K_RIGHT, repeat=False, mods=0))
+        assert game.world.transform(barrel).pos[0] > x0 + 10
+        # Its close button: the window should close, and F6 would open it again.
+        assert game.handle_view(bk.Event(bk.QUIT, mods=0)) is False
+        assert not game.view_wanted and game.running
+        _ui_key(game, bk.K_F6)
+        assert game.view_wanted
+    finally:
+        game.close()
+
+
+def test_editor_demo_second_view_draws_the_same_on_the_gpu():
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _editor_game()
+    try:
+        for i, zoom in enumerate((1.0, 2.0, 4.5)):
+            game.view_zoom = zoom
+            game.select(game.objects()[i])
+            surface = bk.Surface((demo.VIEW_W, demo.VIEW_H))
+            game.draw_view(surface)
+            canvas = gpu.Canvas((demo.VIEW_W, demo.VIEW_H))
+            game.draw_view(canvas)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"zoom {zoom}: a channel differs by {worst}"
     finally:
         game.close()
 

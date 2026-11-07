@@ -295,6 +295,11 @@ bk.display.quit()
 Every window is drawn at the loop's pace (its `fps`), but a hidden, minimised or covered window is skipped, so
 keep the game's logic in the main frame callback and only draw in the others.
 
+`python/editor_demo.py` has a second view (F6): the level alone in its own following window, zoomed in on the
+selection, with both loops. With `run()` the view joins through `set_on_frame` and its events reach the same
+`on_event`, told apart by `event.window`; with polling the loop reads its `events()` and flips it after the main
+window.
+
 ## 6. Keyboard, mouse and focus
 
 There are two ways to learn what the player is doing, and they answer different questions:
@@ -2690,6 +2695,24 @@ u.viewport = (1600, 1200)                  # the window grew: tell the UI
 assert u.viewport == (1600, 1200)
 ```
 
+In a window whose surface follows its size (`follow=True`, see "Windows that follow their size"), give the UI the
+surface's size as its viewport and the window's scale factor as its scale, once after opening and again on every
+`VIDEORESIZE`: the event's `size` is the new surface size in screen pixels and its `scale` the window's factor. The UI
+then reflows when the window is resized and is sharp on a high-DPI screen, instead of being stretched:
+
+```python no-run
+screen = bk.display.set_mode((960, 600), "Tool", follow=True)
+u = ui.Ui(960, 600)
+u.viewport, u.scale = screen.get_size(), bk.display.get_scale()
+...
+for event in bk.event.get():
+    if event.type == bk.VIDEORESIZE:
+        u.viewport, u.scale = event.size, event.scale
+    u.handle_event(event)
+```
+
+A setting of your own (a "bigger text" option, say) goes on top: `u.scale = event.scale * factor`.
+
 ### Drawing on the GPU
 
 `draw_canvas` draws the same UI on a GPU `Canvas`, within 2 per channel of `draw`. A viewport's render target can stay
@@ -2750,7 +2773,8 @@ for cmd in u.draw_list():
 ```
 
 `python/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
-viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation. `python/actions_demo.py`
+viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation, in a window that
+follows its size at the screen's pixel density, with the UI's cursor. `python/actions_demo.py`
 builds its controls screen from these widgets.
 
 ### Immediate style: a panel as code
@@ -3354,4 +3378,4 @@ u.inspector_refresh(panel)
   and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays;
   `python/ui_demo.py` is a settings panel next to a game in a viewport, built from `brightkiln.ui` widgets;
   `python/editor_demo.py` is a docked level editor over an ECS world, with an outliner, an entity inspector, a table, a
-  text area and the game in a viewport; `python/ecs_demo.py` is an arena game built entirely on the ECS.
+  text area and the game in a viewport, and a second view window; `python/ecs_demo.py` is an arena game built entirely on the ECS.
