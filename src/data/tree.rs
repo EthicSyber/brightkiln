@@ -50,10 +50,22 @@ pub enum Kind {
     Array,
     /// Keys and values, in the order they were added; keys may repeat (see [`Duplicates`]).
     Object,
+    /// An XML element: a name, ordered attributes (name and value strings) and children (elements, text as
+    /// strings, comments, CDATA sections, processing instructions).
+    Element,
+    /// An XML comment's text.
+    Comment,
+    /// An XML CDATA section's text.
+    CData,
+    /// An XML processing instruction: a target name and its data.
+    Instruction,
+    /// An XML DOCTYPE, kept as its raw text (its entity declarations are never expanded).
+    Doctype,
 }
 
 impl Kind {
-    /// A short name: `null`, `bool`, `int`, `float`, `bignum`, `string`, `bytes`, `array` or `object`.
+    /// A short name: `null`, `bool`, `int`, `float`, `bignum`, `string`, `bytes`, `array`, `object`, `element`,
+    /// `comment`, `cdata`, `instruction` or `doctype`.
     pub fn name(self) -> &'static str {
         match self {
             Kind::Null => "null",
@@ -65,6 +77,11 @@ impl Kind {
             Kind::Bytes => "bytes",
             Kind::Array => "array",
             Kind::Object => "object",
+            Kind::Element => "element",
+            Kind::Comment => "comment",
+            Kind::CData => "cdata",
+            Kind::Instruction => "instruction",
+            Kind::Doctype => "doctype",
         }
     }
 }
@@ -85,6 +102,21 @@ pub enum Value {
     Bytes(Vec<u8>),
     Array(Vec<Value>),
     Object(Vec<(String, Value)>),
+    /// An XML element: its name as written (`prefix:local`), attributes in order, and children.
+    Element {
+        name: String,
+        attrs: Vec<(String, String)>,
+        children: Vec<Value>,
+    },
+    Comment(String),
+    CData(String),
+    /// A processing instruction (`<?target data?>`).
+    Instruction {
+        target: String,
+        data: String,
+    },
+    /// A DOCTYPE's raw text, as between `<!DOCTYPE ` and `>`.
+    Doctype(String),
 }
 
 impl Value {
@@ -100,6 +132,11 @@ impl Value {
             Value::Bytes(_) => Kind::Bytes,
             Value::Array(_) => Kind::Array,
             Value::Object(_) => Kind::Object,
+            Value::Element { .. } => Kind::Element,
+            Value::Comment(_) => Kind::Comment,
+            Value::CData(_) => Kind::CData,
+            Value::Instruction { .. } => Kind::Instruction,
+            Value::Doctype(_) => Kind::Doctype,
         }
     }
 
@@ -111,6 +148,10 @@ impl Value {
             (Value::Object(a), Value::Object(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|((ka, va), (kb, vb))| ka == kb && va.identical(vb))
             }
+            (
+                Value::Element { name: na, attrs: aa, children: ca },
+                Value::Element { name: nb, attrs: ab, children: cb },
+            ) => na == nb && aa == ab && ca.len() == cb.len() && ca.iter().zip(cb).all(|(x, y)| x.identical(y)),
             _ => self == other,
         }
     }
@@ -206,6 +247,21 @@ impl Obj {
     }
 }
 
+/// An XML attribute held in its element (attributes are not nodes).
+#[derive(Clone, Debug)]
+pub(crate) struct Attr {
+    pub(crate) name: Box<str>,
+    pub(crate) value: Box<str>,
+    pub(crate) pos: Pos,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Elem {
+    pub(crate) name: Box<str>,
+    pub(crate) attrs: Vec<Attr>,
+    pub(crate) children: Vec<NodeId>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Data {
     Dead,
@@ -218,6 +274,11 @@ pub(crate) enum Data {
     Bytes(Box<[u8]>),
     Array(Vec<NodeId>),
     Object(Obj),
+    Element(Box<Elem>),
+    Comment(Box<str>),
+    Cdata(Box<str>),
+    Instruction(Box<str>, Box<str>),
+    Doctype(Box<str>),
 }
 
 impl Data {
@@ -233,6 +294,11 @@ impl Data {
             Data::Bytes(_) => Kind::Bytes,
             Data::Array(_) => Kind::Array,
             Data::Object(_) => Kind::Object,
+            Data::Element(_) => Kind::Element,
+            Data::Comment(_) => Kind::Comment,
+            Data::Cdata(_) => Kind::CData,
+            Data::Instruction(..) => Kind::Instruction,
+            Data::Doctype(_) => Kind::Doctype,
         })
     }
 
@@ -248,6 +314,18 @@ impl Data {
             Value::Bytes(b) => Data::Bytes(b.as_slice().into()),
             Value::Array(_) => Data::Array(Vec::new()),
             Value::Object(_) => Data::Object(Obj::default()),
+            Value::Element { name, attrs, .. } => Data::Element(Box::new(Elem {
+                name: name.as_str().into(),
+                attrs: attrs
+                    .iter()
+                    .map(|(n, v)| Attr { name: n.as_str().into(), value: v.as_str().into(), pos: Pos::default() })
+                    .collect(),
+                children: Vec::new(),
+            })),
+            Value::Comment(t) => Data::Comment(t.as_str().into()),
+            Value::CData(t) => Data::Cdata(t.as_str().into()),
+            Value::Instruction { target, data } => Data::Instruction(target.as_str().into(), data.as_str().into()),
+            Value::Doctype(t) => Data::Doctype(t.as_str().into()),
         }
     }
 }
@@ -337,6 +415,10 @@ impl Document {
                 items.push(id);
                 Outcome::Added
             }
+            (Data::Element(e), None) => {
+                e.children.push(id);
+                Outcome::Added
+            }
             (Data::Object(obj), Some((k, kpos))) => match (obj.find(&k), dup) {
                 (None, _) | (Some(_), Duplicates::Keep) => {
                     obj.push(k, id);
@@ -382,6 +464,10 @@ impl Document {
         self.slot(id).map(|s| &s.data)
     }
 
+    pub(crate) fn data_mut(&mut self, id: NodeId) -> Option<&mut Data> {
+        self.slots.get_mut(id.slot()).map(|s| &mut s.data).filter(|d| !matches!(d, Data::Dead))
+    }
+
     /// Whether `id` is a node of this document (not removed).
     pub fn contains(&self, id: NodeId) -> bool {
         self.slot(id).is_some()
@@ -397,7 +483,7 @@ impl Document {
         self.slot(id).and_then(|s| s.data.kind())
     }
 
-    /// The array or object holding the node; `None` for the root (or no such node).
+    /// The array, object or element holding the node; `None` for the root (or no such node).
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.slot(id).and_then(|s| NodeId::from_raw(s.parent))
     }
@@ -406,12 +492,13 @@ impl Document {
         match self.data(id) {
             Some(Data::Array(a)) => a.clone(),
             Some(Data::Object(o)) => o.entries.iter().map(|e| e.1).collect(),
+            Some(Data::Element(e)) => e.children.clone(),
             _ => Vec::new(),
         }
     }
 
     /// Marks a node and everything under it dead (no recursion, so any depth is fine).
-    fn kill(&mut self, id: NodeId) {
+    pub(crate) fn kill(&mut self, id: NodeId) {
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             let Some(slot) = self.slots.get_mut(n.slot()) else { continue };
@@ -419,6 +506,7 @@ impl Document {
                 Data::Dead => continue,
                 Data::Array(a) => stack.extend(a),
                 Data::Object(o) => stack.extend(o.entries.into_iter().map(|e| e.1)),
+                Data::Element(e) => stack.extend(e.children),
                 _ => {}
             }
             self.alive -= 1;
@@ -432,13 +520,18 @@ impl Document {
             }
             Value::Array(items) => items.iter().try_for_each(Document::check),
             Value::Object(entries) => entries.iter().try_for_each(|(_, v)| Document::check(v)),
+            Value::Element { children, .. } => {
+                super::xml::check_value(value)?;
+                children.iter().try_for_each(Document::check)
+            }
+            Value::Instruction { .. } => super::xml::check_value(value),
             _ => Ok(()),
         }
     }
 
     fn fill(&mut self, id: NodeId, value: &Value) -> Result<(), DataError> {
         match value {
-            Value::Array(items) => {
+            Value::Array(items) | Value::Element { children: items, .. } => {
                 for v in items {
                     let c = self.add_child(id, None, Data::shallow(v), Pos::default(), Duplicates::Keep)?;
                     self.fill(c, v)?;
@@ -476,7 +569,7 @@ impl Document {
     fn container(&self, id: NodeId, object: bool) -> Result<(), DataError> {
         match (self.data(id), object) {
             (None, _) => Err(DataError::plain(NO_NODE)),
-            (Some(Data::Array(_)), false) | (Some(Data::Object(_)), true) => Ok(()),
+            (Some(Data::Array(_)), false) | (Some(Data::Element(_)), false) | (Some(Data::Object(_)), true) => Ok(()),
             (Some(_), false) => Err(DataError::plain("that node is not an array")),
             (Some(_), true) => Err(DataError::plain("that node is not an object")),
         }
@@ -490,7 +583,7 @@ impl Document {
         Ok(id)
     }
 
-    /// Adds `value` at the end of an array; returns its id.
+    /// Adds `value` at the end of an array, or as the last child of an XML element; returns its id.
     pub fn push(&mut self, array: NodeId, value: impl Into<Value>) -> Result<NodeId, DataError> {
         self.container(array, false)?;
         self.put(array, None, &value.into())
@@ -516,7 +609,7 @@ impl Document {
         self.put(object, Some(key), &value.into())
     }
 
-    /// Removes a node (an array item, or an object entry with its key) and everything under it.
+    /// Removes a node (an array item, an object entry with its key, or an element's child) and everything under it.
     pub fn remove(&mut self, id: NodeId) -> Result<(), DataError> {
         if !self.contains(id) {
             return Err(DataError::plain(NO_NODE));
@@ -526,6 +619,7 @@ impl Document {
         };
         match &mut self.slots[parent.slot()].data {
             Data::Array(a) => a.retain(|&c| c != id),
+            Data::Element(e) => e.children.retain(|&c| c != id),
             Data::Object(o) => {
                 o.entries.retain(|e| e.1 != id);
                 o.reindex();
@@ -563,6 +657,15 @@ impl Document {
                     .map(|(k, c)| Some((k.to_string(), self.value_at(*c, depth + 1)?)))
                     .collect::<Option<_>>()?,
             ),
+            Data::Element(e) => Value::Element {
+                name: e.name.to_string(),
+                attrs: e.attrs.iter().map(|a| (a.name.to_string(), a.value.to_string())).collect(),
+                children: e.children.iter().map(|&c| self.value_at(c, depth + 1)).collect::<Option<_>>()?,
+            },
+            Data::Comment(t) => Value::Comment(t.to_string()),
+            Data::Cdata(t) => Value::CData(t.to_string()),
+            Data::Instruction(t, d) => Value::Instruction { target: t.to_string(), data: d.to_string() },
+            Data::Doctype(t) => Value::Doctype(t.to_string()),
         })
     }
 
@@ -577,7 +680,20 @@ impl Document {
                 (Data::Bool(p), Data::Bool(q)) => p == q,
                 (Data::Int(p), Data::Int(q)) => p == q,
                 (Data::Float(p), Data::Float(q)) => p.to_bits() == q.to_bits(),
-                (Data::BigNum(p), Data::BigNum(q)) | (Data::Str(p), Data::Str(q)) => p == q,
+                (Data::BigNum(p), Data::BigNum(q))
+                | (Data::Str(p), Data::Str(q))
+                | (Data::Comment(p), Data::Comment(q))
+                | (Data::Cdata(p), Data::Cdata(q))
+                | (Data::Doctype(p), Data::Doctype(q)) => p == q,
+                (Data::Instruction(p, d), Data::Instruction(q, e)) => p == q && d == e,
+                (Data::Element(p), Data::Element(q)) => {
+                    let head = p.name == q.name
+                        && p.children.len() == q.children.len()
+                        && p.attrs.len() == q.attrs.len()
+                        && p.attrs.iter().zip(&q.attrs).all(|(x, y)| x.name == y.name && x.value == y.value);
+                    stack.extend(p.children.iter().copied().zip(q.children.iter().copied()));
+                    head
+                }
                 (Data::Bytes(p), Data::Bytes(q)) => p == q,
                 (Data::Array(p), Data::Array(q)) => {
                     stack.extend(p.iter().copied().zip(q.iter().copied()));
@@ -645,7 +761,7 @@ impl<'a> Node<'a> {
         self.slot.pos
     }
 
-    /// The array or object holding this node; `None` for the root.
+    /// The array, object or element holding this node; `None` for the root.
     pub fn parent(&self) -> Option<Node<'a>> {
         NodeId::from_raw(self.slot.parent).and_then(|p| self.doc.node(p))
     }
@@ -706,11 +822,12 @@ impl<'a> Node<'a> {
         }
     }
 
-    /// How many items (array) or entries (object) the node has; 0 for other kinds.
+    /// How many items (array), entries (object) or children (element) the node has; 0 for other kinds.
     pub fn len(&self) -> usize {
         match &self.slot.data {
             Data::Array(a) => a.len(),
             Data::Object(o) => o.entries.len(),
+            Data::Element(e) => e.children.len(),
             _ => 0,
         }
     }
@@ -720,11 +837,12 @@ impl<'a> Node<'a> {
         self.len() == 0
     }
 
-    /// Item `i` of an array, or the value of entry `i` of an object.
+    /// Item `i` of an array, the value of entry `i` of an object, or child `i` of an element.
     pub fn at(&self, i: usize) -> Option<Node<'a>> {
         let id = match &self.slot.data {
             Data::Array(a) => *a.get(i)?,
             Data::Object(o) => o.entries.get(i)?.1,
+            Data::Element(e) => *e.children.get(i)?,
             _ => return None,
         };
         self.doc.node(id)
@@ -751,11 +869,12 @@ impl<'a> Node<'a> {
         self.entries().filter(move |(k, _)| *k == key).map(|(_, n)| n)
     }
 
-    /// An array's items, or an object's values, in order.
+    /// An array's items, an object's values, or an element's children, in order.
     pub fn items(&self) -> impl Iterator<Item = Node<'a>> + 'a {
         let doc = self.doc;
         let (items, entries): (&'a [NodeId], &'a [(Box<str>, NodeId)]) = match &self.slot.data {
             Data::Array(a) => (a, &[]),
+            Data::Element(e) => (&e.children, &[]),
             Data::Object(o) => (&[], &o.entries),
             _ => (&[], &[]),
         };
@@ -775,5 +894,49 @@ impl<'a> Node<'a> {
     /// The node and everything under it as a [`Value`].
     pub fn to_value(&self) -> Value {
         self.doc.to_value(self.id).unwrap_or(Value::Null)
+    }
+
+    /// An XML element's name as written (`prefix:local`), or a processing instruction's target.
+    pub fn name(&self) -> Option<&'a str> {
+        match &self.slot.data {
+            Data::Element(e) => Some(&e.name),
+            Data::Instruction(t, _) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// An XML element's attributes in order, as (name, value); empty for other nodes.
+    pub fn attrs(&self) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
+        let attrs: &'a [super::tree::Attr] = match &self.slot.data {
+            Data::Element(e) => &e.attrs,
+            _ => &[],
+        };
+        attrs.iter().map(|a| (&*a.name, &*a.value))
+    }
+
+    /// The value of an XML element's attribute.
+    pub fn attr(&self, name: &str) -> Option<&'a str> {
+        self.attr_slot(name).map(|a| &*a.value)
+    }
+
+    /// Where an XML element's attribute was read (line 0 if it was made in code).
+    pub fn attr_pos(&self, name: &str) -> Option<Pos> {
+        self.attr_slot(name).map(|a| a.pos)
+    }
+
+    fn attr_slot(&self, name: &str) -> Option<&'a Attr> {
+        match &self.slot.data {
+            Data::Element(e) => e.attrs.iter().find(|a| &*a.name == name),
+            _ => None,
+        }
+    }
+
+    /// The text a node holds: a string's, a comment's, a CDATA section's, a DOCTYPE's raw text, or a processing
+    /// instruction's data.
+    pub fn text(&self) -> Option<&'a str> {
+        match &self.slot.data {
+            Data::Str(t) | Data::Comment(t) | Data::Cdata(t) | Data::Doctype(t) | Data::Instruction(_, t) => Some(t),
+            _ => None,
+        }
     }
 }

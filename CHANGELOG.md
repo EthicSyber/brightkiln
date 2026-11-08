@@ -18,6 +18,26 @@
   (`NonFinite`); bytes are written as base64 strings (`base64_encode` / strict `base64_decode`) and read back as
   strings. Writing a tree and reading it back gives the same tree (`Document::same`, floats to the bit). New fuzz
   target `parse_json` (round trips and piece-by-piece reading against whole reading) in the scheduled fuzz jobs.
+- Piece 2a, XML: XML reads into the same tree with nodes of its own (`Kind::Element` with its name as written and
+  ordered attributes, `Comment`, `CData`, `Instruction`, `Doctype`; text is strings), so documents round-trip with no
+  convention; the root is an array of the top-level nodes (`Document::xml_element` finds the element). `XmlReader`
+  is a pull reader in the `JsonReader` shape (`Step` is now generic over its event type), giving `XmlEvent`s whose
+  text runs are never split by how input was fed; it checks well-formed XML 1.x in UTF-8 (one root, matching tags,
+  unique attributes, valid names and characters, the declaration's version/encoding/standalone; a UTF-16 byte order
+  mark is a clear error). The five predefined entities and character references are decoded and any other entity is
+  an error even when the DOCTYPE declares it, so entities are never expanded; the DOCTYPE is kept as raw text. Line
+  ends become `\n`, and attribute whitespace is normalized as XML specifies. `XmlOptions` (in `ReadOptions::xml`)
+  drop comments, instructions or whitespace-only text, merge CDATA into text, trim text, or turn off the namespace
+  checks (undeclared prefixes are errors by default). Attributes keep their positions (`Node::attr_pos`) and count
+  toward `Limits::max_nodes`; nesting, text and tag sizes are limited too. New `Node::name`, `attrs`, `attr`, `text`;
+  `Document::set_attr`, `remove_attr`, `normalize_text` (merges neighbouring strings, as reading gives them), `push`
+  onto elements, `namespace` / `attr_namespace` (declarations in scope, `xml` built in). XML is written compact or
+  pretty (children on lines of their own only where an element holds no text, so text never changes), with escapes
+  that keep line ends and tabs in attributes, `&#x..;` with `ascii_only`, and an optional declaration
+  (`WriteOptions::xml_declaration`); scalars inside elements are written as text, bytes as base64. `to_plain` turns
+  an element into a plain object (`@attr`, `#text`, repeated children as arrays, text-only elements as their text,
+  optional typing of numbers and bools) and `Value::from_plain` turns one back, for mapping. XML nodes written as
+  JSON are a clear error. New fuzz target `parse_xml` in the scheduled fuzz jobs.
 
 ## 0.31.0 (2026-11-07)
 

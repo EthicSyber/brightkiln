@@ -28,11 +28,12 @@ pub enum Event {
     String(String),
 }
 
-/// What [`JsonReader::next`] found.
+/// What a pull reader's `next` found: [`JsonReader::next`] gives [`Event`]s,
+/// [`XmlReader::next`](super::XmlReader::next) gives [`XmlEvent`](super::XmlEvent)s.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Step {
+pub enum Step<E = Event> {
     /// An event and where it starts.
-    Event(Event, Pos),
+    Event(E, Pos),
     /// Everything fed so far is used up: [`feed`](JsonReader::feed) more, or [`finish`](JsonReader::finish).
     NeedMore,
     /// The input is complete.
@@ -523,7 +524,7 @@ pub(crate) fn is_json_number(t: &str) -> bool {
 
 /// The event for a number's text: an int when it has no fraction or exponent and fits an `i64`, a float when
 /// the `f64` is finite (and not zero from nonzero digits), else a bignum. `-0` is the float `-0.0`.
-fn number_event(t: &str) -> Option<Event> {
+pub(crate) fn number_event(t: &str) -> Option<Event> {
     if !is_json_number(t) {
         return None;
     }
@@ -689,6 +690,13 @@ fn open(
             }
         },
         Data::BigNum(t) => out.push_str(t),
+        Data::Element(_) => {
+            return Err(DataError::plain("an XML element cannot be written as JSON (to_plain turns it into an object)"))
+        }
+        Data::Comment(_) | Data::Cdata(_) | Data::Instruction(..) | Data::Doctype(_) => {
+            let kind = doc.kind(id).map_or("xml", |k| k.name());
+            return Err(DataError::plain(format!("a {kind} node cannot be written as JSON")));
+        }
         Data::Str(s) => write_str(out, s, o.ascii_only),
         Data::Bytes(b) => write_str(out, &base64_encode(b), false),
         Data::Array(a) if a.is_empty() => out.push_str("[]"),

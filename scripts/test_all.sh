@@ -25,6 +25,7 @@ sh scripts/check_iokit_decls.sh
 sh scripts/check_evdev_decls.sh
 sh scripts/check_xinput_decls.sh
 step "rust tests (headless)"; cargo test --no-default-features
+step "data formats (release)"; cargo test --release --no-default-features --test data_json --test data_xml
 step "rust tests (with window feature)"; cargo test
 step "release build (with GPU support)"; cargo build --release --features gpu
 if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/check_header.sh

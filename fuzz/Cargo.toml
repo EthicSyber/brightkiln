@@ -41,4 +41,10 @@ path = "fuzz_targets/parse_json.rs"
 test = false
 doc = false
 
+[[bin]]
+name = "parse_xml"
+path = "fuzz_targets/parse_xml.rs"
+test = false
+doc = false
+
 [workspace]

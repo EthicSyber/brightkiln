@@ -1,5 +1,5 @@
-//! Data formats: one value tree for JSON (and, in later pieces, XML, CSV and brightkiln's own binary form), with
-//! line-and-column errors, limits against hostile input, and a pull reader for files of any size.
+//! Data formats: one value tree for JSON and XML (and, in later pieces, CSV and brightkiln's own binary form),
+//! with line-and-column errors, limits against hostile input, and pull readers for files of any size.
 //!
 //! A [`Document`] holds a tree of nodes addressed by [`NodeId`]. Numbers keep their exactness: a whole number
 //! that fits an `i64` is an int, other numbers are `f64` floats, and a number neither can hold (a whole number
@@ -9,6 +9,10 @@
 //! Writing a tree and reading it back gives the same tree (floats to the bit). The text itself is not kept: the
 //! writer chooses spacing, number spelling and escapes. Bytes have no form in JSON and are written as base64
 //! strings, which read back as strings.
+//!
+//! XML reads into the same tree with nodes of its own ([`Kind::Element`], [`Kind::Comment`], [`Kind::CData`],
+//! [`Kind::Instruction`], [`Kind::Doctype`]; text is strings), so documents round-trip without any convention;
+//! [`Document::to_plain`] and [`Value::from_plain`] map between elements and plain objects.
 //!
 //! ```
 //! use brightkiln::data::{Document, Kind, WriteOptions};
@@ -27,11 +31,13 @@ mod base64;
 mod error;
 mod json;
 mod tree;
+mod xml;
 
 pub use base64::{base64_decode, base64_encode};
 pub use error::{DataError, Pos};
 pub use json::{Event, JsonReader, Step};
 pub use tree::{Document, Kind, Node, NodeId, Value};
+pub use xml::{XmlAttr, XmlEvent, XmlReader};
 
 /// Caps that keep hostile or broken input from using unbounded time, memory or stack. Going over one is an error
 /// at the place it happened.
@@ -79,6 +85,32 @@ pub struct ReadOptions {
     pub duplicates: Duplicates,
     /// Read any number of values one after another (JSON Lines); the root is then an array of them.
     pub multiple: bool,
+    /// What reading XML keeps.
+    pub xml: XmlOptions,
+}
+
+/// What reading XML keeps. By default everything is kept as written: comments, CDATA sections, processing
+/// instructions and whitespace-only text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XmlOptions {
+    /// Keep comments (default true).
+    pub comments: bool,
+    /// Keep CDATA sections as nodes of their own (default true); off, their text joins the text around them.
+    pub cdata: bool,
+    /// Keep processing instructions (default true).
+    pub instructions: bool,
+    /// Keep text that is only whitespace (default true), as between the elements of indented XML.
+    pub whitespace: bool,
+    /// Trim whitespace from both ends of every text (default false); text left empty is dropped.
+    pub trim: bool,
+    /// Check names against namespaces (default true): a used prefix must be declared, a name has at most one `:`.
+    pub namespaces: bool,
+}
+
+impl Default for XmlOptions {
+    fn default() -> Self {
+        XmlOptions { comments: true, cdata: true, instructions: true, whitespace: true, trim: false, namespaces: true }
+    }
 }
 
 /// What writing JSON does with NaN and infinities, which JSON cannot hold.
@@ -100,9 +132,12 @@ pub struct WriteOptions {
     pub tabs: bool,
     /// Write object entries sorted by key (byte order; repeated keys keep their order).
     pub sort_keys: bool,
-    /// Escape every non-ASCII character (`\u00e9`, surrogate pairs above U+FFFF).
+    /// Escape every non-ASCII character (JSON: `\u00e9`, surrogate pairs above U+FFFF; XML: `&#xE9;` in text and
+    /// attributes, and an error in names, comments, CDATA and instructions).
     pub ascii_only: bool,
     pub non_finite: NonFinite,
+    /// Start XML text with `<?xml version="1.0" encoding="UTF-8"?>`.
+    pub xml_declaration: bool,
 }
 
 impl WriteOptions {
