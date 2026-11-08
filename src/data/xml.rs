@@ -17,6 +17,25 @@ pub(crate) const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 /// Attributes per element beyond which duplicates are found through a set.
 const ATTR_SET_FROM: usize = 16;
 
+impl XmlEvent {
+    /// The same event as an [`Event`](super::Event), the one event type every format shares: `Start` becomes
+    /// `StartElement` (attribute positions dropped), `End` becomes `EndElement`, `Text` becomes `String`.
+    pub fn into_event(self) -> super::Event {
+        use super::Event;
+        match self {
+            XmlEvent::Start { name, attrs } => {
+                Event::StartElement { name, attrs: attrs.into_iter().map(|a| (a.name, a.value)).collect() }
+            }
+            XmlEvent::End { .. } => Event::EndElement,
+            XmlEvent::Text(t) => Event::String(t),
+            XmlEvent::CData(t) => Event::CData(t),
+            XmlEvent::Comment(t) => Event::Comment(t),
+            XmlEvent::Instruction { target, data } => Event::Instruction { target, data },
+            XmlEvent::Doctype(t) => Event::Doctype(t),
+        }
+    }
+}
+
 /// One thing an [`XmlReader`] found.
 #[derive(Clone, Debug, PartialEq)]
 pub enum XmlEvent {
@@ -93,7 +112,7 @@ fn describe(c: Option<char>) -> String {
     }
 }
 
-fn quoted(t: &str) -> String {
+pub(crate) fn quoted(t: &str) -> String {
     super::json::quote_json(super::tree::clip(t))
 }
 

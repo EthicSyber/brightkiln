@@ -1,4 +1,4 @@
-//! Data formats: one value tree for JSON, XML and CSV (and, in a later piece, brightkiln's own binary form),
+//! Data formats: one value tree for JSON, XML, CSV and brightkiln's own binary form,
 //! with line-and-column errors, limits against hostile input, and pull readers for files of any size.
 //!
 //! A [`Document`] holds a tree of nodes addressed by [`NodeId`]. Numbers keep their exactness: a whole number
@@ -13,6 +13,10 @@
 //! XML reads into the same tree with nodes of its own ([`Kind::Element`], [`Kind::Comment`], [`Kind::CData`],
 //! [`Kind::Instruction`], [`Kind::Doctype`]; text is strings), so documents round-trip without any convention;
 //! [`Document::to_plain`] and [`Value::from_plain`] map between elements and plain objects.
+//!
+//! The binary form ([`Document::to_binary`], [`Document::read_binary`]) holds every node kind exactly, bytes
+//! included, in a compact self-describing layout that can be written and read a piece at a time
+//! ([`BinaryReader`]); see [`Document::to_binary`] for the byte layout.
 //!
 //! CSV reads into an array of rows ([`Document::read_csv`]): arrays of fields, or objects keyed by a header row
 //! ([`CsvOptions::header`]); fields are strings unless [`CsvOptions::infer`] types them.
@@ -31,15 +35,19 @@
 //! ```
 
 mod base64;
+mod binary;
 mod csv;
 mod error;
+mod events;
 mod json;
 mod tree;
 mod xml;
 
 pub use base64::{base64_decode, base64_encode};
+pub use binary::BinaryReader;
 pub use csv::{CsvEvent, CsvReader};
 pub use error::{DataError, Pos};
+pub use events::NodeEvents;
 pub use json::{Event, JsonReader, Step};
 pub use tree::{Document, Kind, Node, NodeId, Value};
 pub use xml::{XmlAttr, XmlEvent, XmlReader};
@@ -189,7 +197,7 @@ pub enum NonFinite {
 }
 
 /// How to write.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WriteOptions {
     /// Spaces per level; 0 (with `tabs` off) writes everything on one line with no spaces.
     pub indent: usize,
@@ -205,6 +213,27 @@ pub struct WriteOptions {
     pub xml_declaration: bool,
     /// How CSV is written (separator, quote, line ending, `quote_all`, `skip_blank`, comment).
     pub csv: CsvOptions,
+    /// End the binary form with a CRC-32 of everything before it, so reading finds damaged data (default on).
+    pub checksum: bool,
+    /// Keep every node's source position (line, column, offset) in the binary form, so a file read from text and
+    /// stored as binary still reports its source lines (default off).
+    pub binary_positions: bool,
+}
+
+impl Default for WriteOptions {
+    fn default() -> Self {
+        WriteOptions {
+            indent: 0,
+            tabs: false,
+            sort_keys: false,
+            ascii_only: false,
+            non_finite: NonFinite::Error,
+            xml_declaration: false,
+            csv: CsvOptions::default(),
+            checksum: true,
+            binary_positions: false,
+        }
+    }
 }
 
 impl WriteOptions {

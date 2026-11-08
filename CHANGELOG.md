@@ -54,6 +54,20 @@
   row has 3 fields, but the first row has 2", "a quote inside an unquoted field ..."). Tests: tests/data_csv.rs
   (proptest round trips of random string, typed and object tables, random bytes read the same in pieces); fuzz
   target parse_csv.
+- Piece 3a1, the binary form: `Document::to_binary` / `write_binary` / `save_binary` and `read_binary` /
+  `read_binary_from` / `load_binary` keep every node kind exactly (ints, floats to the bit including NaN payloads
+  and `-0.0`, bignum text, bytes, key order and repeated keys, XML elements, comments, CDATA, instructions,
+  DOCTYPEs). Layout (format version 1): `BKDT`, a version byte, a flags byte (several values, source positions, a
+  CRC-32 trailer); one tag byte per value with LEB128 varints (zigzag for ints) and raw f64 bits; the ints -32 to 95
+  in the tag itself; containers closed by an end marker, so data streams; an implicit string table for keys, names
+  and short strings. `WriteOptions::checksum` (on by default) and `WriteOptions::binary_positions` (keeps source
+  lines, so text cached as binary still reports them). `BinaryReader` is a pull reader in the usual shape
+  (`is_multiple`, `has_positions`, `has_checksum`, `attr_positions`), linear when fed in tiny pieces; newer versions,
+  unknown flags or tags, bad varints, invalid UTF-8, damaged checksums and truncation are refused with byte offsets
+  (errors with line 0 and an offset now display as `byte 12: ...`), and lengths beyond the limits fail before any
+  allocation. `Event` (now `#[non_exhaustive]`) gains `Bytes`, `StartElement`, `EndElement`, `Comment`, `CData`,
+  `Instruction` and `Doctype`, the one event type every format shares (`XmlEvent::into_event`);
+  `Document::events` walks any subtree as events without recursion. New fuzz target `parse_binary`.
 
 ## 0.31.0 (2026-11-07)
 

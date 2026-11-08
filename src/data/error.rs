@@ -21,7 +21,8 @@ impl Pos {
 /// Why data could not be read, written or changed.
 ///
 /// `line` and `column` are from 1 and `offset` is in bytes; `line` is 0 when the error is not about a place in a
-/// text. Shown as `line 3, column 14: expected ':'`, or just the message when there is no place.
+/// text. Shown as `line 3, column 14: expected ':'`; errors in the binary form (and about nodes read from it) have
+/// line 0 and a byte offset, shown as `byte 1234: unknown tag 0x41`; otherwise just the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataError {
     pub line: u32,
@@ -47,7 +48,9 @@ impl DataError {
 
 impl fmt::Display for DataError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.line == 0 {
+        if self.line == 0 && self.offset > 0 {
+            write!(f, "byte {}: {}", self.offset, self.message)
+        } else if self.line == 0 {
             f.write_str(&self.message)
         } else {
             write!(f, "line {}, column {}: {}", self.line, self.column, self.message)

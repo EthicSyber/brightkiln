@@ -12,6 +12,7 @@ const CHUNK: usize = 64 * 1024;
 
 /// One step of JSON, from [`JsonReader::next`].
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     StartObject,
     EndObject,
@@ -25,7 +26,26 @@ pub enum Event {
     Float(f64),
     /// A number neither `Int` nor `Float` can hold exactly, as its text (see [`Kind::BigNum`](super::Kind)).
     BigNum(String),
+    /// A string (inside an element: its text).
     String(String),
+    /// Raw bytes (only the binary form holds them; the text formats write them as base64 strings).
+    Bytes(Vec<u8>),
+    /// An XML element's start: its name as written and its attributes in order. Its children follow, then
+    /// [`EndElement`](Event::EndElement).
+    StartElement {
+        name: String,
+        attrs: Vec<(String, String)>,
+    },
+    EndElement,
+    Comment(String),
+    CData(String),
+    /// A processing instruction (`<?target data?>`).
+    Instruction {
+        target: String,
+        data: String,
+    },
+    /// A DOCTYPE's raw text.
+    Doctype(String),
 }
 
 /// What a pull reader's `next` found: [`JsonReader::next`] gives [`Event`]s,
@@ -624,6 +644,7 @@ fn build(
             Event::Float(f) => Data::Float(f),
             Event::BigNum(t) => Data::BigNum(t.into_boxed_str()),
             Event::String(s) => Data::Str(s.into_boxed_str()),
+            _ => return Err(DataError::at(pos, "the JSON reader gave an event JSON cannot hold")),
         };
         let max = opts.limits.max_nodes;
         if doc.node_count() >= max {
