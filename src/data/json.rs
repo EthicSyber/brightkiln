@@ -581,7 +581,7 @@ pub(crate) fn quote_json(s: &str) -> String {
     out
 }
 
-fn write_str(out: &mut String, s: &str, ascii_only: bool) {
+pub(crate) fn write_str(out: &mut String, s: &str, ascii_only: bool) {
     out.push('"');
     for ch in s.chars() {
         match ch {
@@ -688,7 +688,7 @@ impl Out<'_> {
     }
 }
 
-fn newline(out: &mut String, o: &WriteOptions, depth: usize) {
+pub(crate) fn newline(out: &mut String, o: &WriteOptions, depth: usize) {
     out.push('\n');
     if o.tabs {
         out.extend(std::iter::repeat_n('\t', depth));

@@ -2,7 +2,9 @@
 
 use super::error::{DataError, Pos};
 use super::json::Event;
+use super::json::Step;
 use super::tree::{Attr, Data, Document, NodeId, NO_NODE};
+use super::{BinaryReader, CsvEvent, CsvReader, JsonReader, XmlEvent, XmlReader};
 
 /// A borrowed event: what writers consume, so walking a tree copies no text.
 pub(crate) enum Ev<'a> {
@@ -18,7 +20,7 @@ pub(crate) enum Ev<'a> {
     StartObject,
     Key(&'a str),
     EndObject,
-    StartElement(&'a str, &'a [Attr]),
+    StartElement(&'a str, Attrs<'a>),
     EndElement,
     Comment(&'a str),
     CData(&'a str),
@@ -26,7 +28,71 @@ pub(crate) enum Ev<'a> {
     Doctype(&'a str),
 }
 
-impl Ev<'_> {
+/// An element's attributes, from a tree or from an [`Event`].
+#[derive(Clone, Copy)]
+pub(crate) enum Attrs<'a> {
+    Tree(&'a [Attr]),
+    Pairs(&'a [(String, String)]),
+}
+
+impl<'a> Attrs<'a> {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Attrs::Tree(a) => a.len(),
+            Attrs::Pairs(a) => a.len(),
+        }
+    }
+
+    /// Name, value and position (line 0 for attributes from events).
+    pub(crate) fn get(&self, i: usize) -> (&'a str, &'a str, Pos) {
+        match *self {
+            Attrs::Tree(a) => (&a[i].name, &a[i].value, a[i].pos),
+            Attrs::Pairs(a) => (&a[i].0, &a[i].1, Pos::default()),
+        }
+    }
+}
+
+impl<'a> Ev<'a> {
+    /// The borrowed form of an event.
+    pub(crate) fn of(e: &'a Event) -> Ev<'a> {
+        match e {
+            Event::Null => Ev::Null,
+            Event::Bool(b) => Ev::Bool(*b),
+            Event::Int(i) => Ev::Int(*i),
+            Event::Float(f) => Ev::Float(*f),
+            Event::BigNum(t) => Ev::BigNum(t),
+            Event::String(t) => Ev::Str(t),
+            Event::Bytes(b) => Ev::Bytes(b),
+            Event::StartArray => Ev::StartArray,
+            Event::EndArray => Ev::EndArray,
+            Event::StartObject => Ev::StartObject,
+            Event::Key(k) => Ev::Key(k),
+            Event::EndObject => Ev::EndObject,
+            Event::StartElement { name, attrs } => Ev::StartElement(name, Attrs::Pairs(attrs)),
+            Event::EndElement => Ev::EndElement,
+            Event::Comment(t) => Ev::Comment(t),
+            Event::CData(t) => Ev::CData(t),
+            Event::Instruction { target, data } => Ev::Instruction(target, data),
+            Event::Doctype(t) => Ev::Doctype(t),
+        }
+    }
+
+    /// The kind name for messages ("comment", "element", ...).
+    pub(crate) fn kind_name(&self) -> &'static str {
+        match self {
+            Ev::StartElement(..) | Ev::EndElement => "element",
+            Ev::Comment(_) => "comment",
+            Ev::CData(_) => "cdata",
+            Ev::Instruction(..) => "instruction",
+            Ev::Doctype(_) => "doctype",
+            Ev::StartArray | Ev::EndArray => "array",
+            Ev::StartObject | Ev::EndObject | Ev::Key(_) => "object",
+            Ev::Str(_) => "string",
+            Ev::Bytes(_) => "bytes",
+            _ => "value",
+        }
+    }
+
     pub(crate) fn to_event(&self) -> Event {
         match *self {
             Ev::Null => Event::Null,
@@ -43,7 +109,12 @@ impl Ev<'_> {
             Ev::EndObject => Event::EndObject,
             Ev::StartElement(name, attrs) => Event::StartElement {
                 name: name.to_string(),
-                attrs: attrs.iter().map(|a| (a.name.to_string(), a.value.to_string())).collect(),
+                attrs: (0..attrs.len())
+                    .map(|i| {
+                        let (n, v, _) = attrs.get(i);
+                        (n.to_string(), v.to_string())
+                    })
+                    .collect(),
             },
             Ev::EndElement => Event::EndElement,
             Ev::Comment(t) => Event::Comment(t.to_string()),
@@ -104,7 +175,7 @@ impl<'a> Walk<'a> {
             }
             Some(Data::Element(e)) => {
                 self.stack.push(Frame { id, next: 0 });
-                Ev::StartElement(&e.name, &e.attrs)
+                Ev::StartElement(&e.name, Attrs::Tree(&e.attrs))
             }
         };
         (ev, pos)
@@ -191,5 +262,224 @@ impl Document {
     /// ```
     pub fn events(&self, id: NodeId) -> Result<NodeEvents<'_>, DataError> {
         Ok(NodeEvents { walk: Walk::new(self, id)? })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ctx {
+    Array,
+    Object,
+    Element,
+}
+
+/// The order checker every streaming writer shares: `check` says whether an event may come next, `apply` takes it.
+pub(crate) struct Order {
+    pub(crate) stack: Vec<Ctx>,
+    want_value: bool,
+    roots: u64,
+    multiple: bool,
+}
+
+fn plain<T>(m: &str) -> Result<T, DataError> {
+    Err(DataError::plain(m))
+}
+
+impl Order {
+    pub(crate) fn new(multiple: bool) -> Order {
+        Order { stack: Vec::new(), want_value: false, roots: 0, multiple }
+    }
+
+    pub(crate) fn top(&self) -> Option<Ctx> {
+        self.stack.last().copied()
+    }
+
+    pub(crate) fn check(&self, ev: &Ev) -> Result<(), DataError> {
+        let top = self.top();
+        let close = match ev {
+            Ev::Key(_) => {
+                if top != Some(Ctx::Object) {
+                    return plain("a key can only be written inside an object");
+                }
+                if self.want_value {
+                    return plain("the last key needs a value before the next key");
+                }
+                return Ok(());
+            }
+            Ev::EndArray => Some((Ctx::Array, "EndArray does not close an array")),
+            Ev::EndObject => Some((Ctx::Object, "EndObject does not close an object")),
+            Ev::EndElement => Some((Ctx::Element, "EndElement does not close an element")),
+            _ => None,
+        };
+        if let Some((want, msg)) = close {
+            if self.want_value {
+                return plain("the last key needs a value before the object ends");
+            }
+            return if top == Some(want) { Ok(()) } else { plain(msg) };
+        }
+        if top.is_none() && self.roots > 0 && !self.multiple {
+            return plain("the root value is complete; nothing more can be written");
+        }
+        if top == Some(Ctx::Object) && !self.want_value {
+            return plain("an object value needs a key first");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply(&mut self, ev: &Ev) {
+        match ev {
+            Ev::Key(_) => self.want_value = true,
+            Ev::EndArray | Ev::EndObject | Ev::EndElement => {
+                self.stack.pop();
+                if self.stack.is_empty() {
+                    self.roots += 1;
+                }
+            }
+            _ => {
+                self.want_value = false;
+                match ev {
+                    Ev::StartArray => self.stack.push(Ctx::Array),
+                    Ev::StartObject => self.stack.push(Ctx::Object),
+                    Ev::StartElement(..) => self.stack.push(Ctx::Element),
+                    _ if self.stack.is_empty() => self.roots += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn finish(&self) -> Result<(), DataError> {
+        match self.stack.len() {
+            0 => {}
+            1 => return plain("1 container is still open"),
+            n => return Err(DataError::plain(format!("{n} containers are still open"))),
+        }
+        if self.roots == 0 && !self.multiple {
+            return plain("nothing was written");
+        }
+        Ok(())
+    }
+}
+
+/// A pull reader of any format, for [`Events`]: [`JsonReader`], [`XmlReader`], [`CsvReader`] and
+/// [`BinaryReader`] all are.
+pub trait PullReader {
+    /// What the reader gives.
+    type Event;
+    /// Hands the reader more input.
+    fn feed(&mut self, bytes: &[u8]) -> Result<(), DataError>;
+    /// Says the input is complete.
+    fn finish(&mut self);
+    /// The next event, [`Step::NeedMore`] or [`Step::End`].
+    fn next(&mut self) -> Result<Step<Self::Event>, DataError>;
+}
+
+macro_rules! pull_reader {
+    ($t:ty, $e:ty) => {
+        impl PullReader for $t {
+            type Event = $e;
+            fn feed(&mut self, bytes: &[u8]) -> Result<(), DataError> {
+                <$t>::feed(self, bytes)
+            }
+            fn finish(&mut self) {
+                <$t>::finish(self)
+            }
+            fn next(&mut self) -> Result<Step<$e>, DataError> {
+                <$t>::next(self)
+            }
+        }
+    };
+}
+
+pull_reader!(JsonReader, Event);
+pull_reader!(XmlReader, XmlEvent);
+pull_reader!(CsvReader, CsvEvent);
+pull_reader!(BinaryReader, Event);
+
+const CHUNK: usize = 64 * 1024;
+
+/// Events pulled from a stream (a file, a socket) through any [`PullReader`], as an iterator: the way to read a
+/// file of any size without building a tree, with [`bytes_read`](Events::bytes_read) for progress.
+///
+/// After an error the iterator ends.
+///
+/// ```
+/// use brightkiln::data::{Event, Events, JsonReader, ReadOptions};
+///
+/// let file = std::io::Cursor::new(b"[1, 2, 3]".to_vec());
+/// let mut sum = 0;
+/// let mut events = Events::new(file, JsonReader::new(&ReadOptions::default()));
+/// for item in &mut events {
+///     if let (Event::Int(i), _) = item.unwrap() {
+///         sum += i;
+///     }
+/// }
+/// assert_eq!((sum, events.bytes_read()), (6, 9));
+/// ```
+pub struct Events<R, P> {
+    src: R,
+    reader: P,
+    chunk: Vec<u8>,
+    read: u64,
+    done: bool,
+}
+
+impl<R: std::io::Read, P: PullReader> Events<R, P> {
+    /// Reads `src` through `reader`.
+    pub fn new(src: R, reader: P) -> Events<R, P> {
+        Events { src, reader, chunk: vec![0; CHUNK], read: 0, done: false }
+    }
+
+    /// How many bytes have been read from the stream so far.
+    pub fn bytes_read(&self) -> u64 {
+        self.read
+    }
+
+    /// The reader (for its depth, position and the like).
+    pub fn reader(&self) -> &P {
+        &self.reader
+    }
+
+    /// The stream and the reader back.
+    pub fn into_parts(self) -> (R, P) {
+        (self.src, self.reader)
+    }
+
+    fn pull(&mut self) -> Result<Option<(P::Event, Pos)>, DataError> {
+        loop {
+            match self.reader.next()? {
+                Step::Event(e, p) => return Ok(Some((e, p))),
+                Step::End => return Ok(None),
+                Step::NeedMore => {
+                    let n = loop {
+                        match self.src.read(&mut self.chunk) {
+                            Ok(n) => break n,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(e) => return Err(DataError::plain(format!("could not read the input: {e}"))),
+                        }
+                    };
+                    if n == 0 {
+                        self.reader.finish();
+                    } else {
+                        self.read += n as u64;
+                        self.reader.feed(&self.chunk[..n])?;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<R: std::io::Read, P: PullReader> Iterator for Events<R, P> {
+    type Item = Result<(P::Event, Pos), DataError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let r = self.pull();
+        if !matches!(r, Ok(Some(_))) {
+            self.done = true;
+        }
+        r.transpose()
     }
 }

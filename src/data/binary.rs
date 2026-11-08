@@ -197,10 +197,11 @@ impl Enc {
                 self.tag(T_ELEMENT, p);
                 self.sref(name, 0);
                 put_varint(&mut self.out, attrs.len() as u64);
-                for a in attrs {
-                    self.sref(&a.name, 0);
-                    put_bytes(&mut self.out, a.value.as_bytes());
-                    self.pos(a.pos);
+                for i in 0..attrs.len() {
+                    let (n, v, p) = attrs.get(i);
+                    self.sref(n, 0);
+                    put_bytes(&mut self.out, v.as_bytes());
+                    self.pos(p);
                 }
             }
             Ev::Comment(t) => self.text(T_COMMENT, t, p),

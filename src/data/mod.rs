@@ -41,15 +41,17 @@ mod error;
 mod events;
 mod json;
 mod tree;
+mod writers;
 mod xml;
 
 pub use base64::{base64_decode, base64_encode};
 pub use binary::BinaryReader;
 pub use csv::{CsvEvent, CsvReader};
 pub use error::{DataError, Pos};
-pub use events::NodeEvents;
+pub use events::{Events, NodeEvents, PullReader};
 pub use json::{Event, JsonReader, Step};
 pub use tree::{Document, Kind, Node, NodeId, Value};
+pub use writers::{BinaryWriter, CsvWriter, JsonWriter, XmlWriter};
 pub use xml::{XmlAttr, XmlEvent, XmlReader};
 
 /// Caps that keep hostile or broken input from using unbounded time, memory or stack. Going over one is an error

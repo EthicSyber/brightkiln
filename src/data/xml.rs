@@ -75,7 +75,7 @@ pub(crate) fn is_xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
 }
 
-fn is_xml_ws(c: char) -> bool {
+pub(crate) fn is_xml_ws(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
@@ -1142,7 +1142,7 @@ impl Out<'_> {
     }
 }
 
-fn newline(out: &mut String, o: &WriteOptions, depth: usize) {
+pub(crate) fn newline(out: &mut String, o: &WriteOptions, depth: usize) {
     out.push('\n');
     if o.tabs {
         out.extend(std::iter::repeat_n('\t', depth));
@@ -1156,7 +1156,7 @@ fn bad_char(c: char, what: &str) -> DataError {
 }
 
 /// Text or an attribute value (`attr`), escaped.
-fn escape(out: &mut String, s: &str, attr: bool, ascii_only: bool) -> Result<(), DataError> {
+pub(crate) fn escape(out: &mut String, s: &str, attr: bool, ascii_only: bool) -> Result<(), DataError> {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -1177,7 +1177,7 @@ fn escape(out: &mut String, s: &str, attr: bool, ascii_only: bool) -> Result<(),
 }
 
 /// Raw text (comment, CDATA, instruction data, DOCTYPE): written as is, so it must read back the same.
-fn raw(out: &mut String, s: &str, what: &str, ascii_only: bool) -> Result<(), DataError> {
+pub(crate) fn raw(out: &mut String, s: &str, what: &str, ascii_only: bool) -> Result<(), DataError> {
     for c in s.chars() {
         if !is_xml_char(c) || c == '\r' {
             return Err(bad_char(c, what));
@@ -1190,7 +1190,7 @@ fn raw(out: &mut String, s: &str, what: &str, ascii_only: bool) -> Result<(), Da
     Ok(())
 }
 
-fn name(out: &mut String, n: &str, ascii_only: bool) -> Result<(), DataError> {
+pub(crate) fn name(out: &mut String, n: &str, ascii_only: bool) -> Result<(), DataError> {
     if ascii_only && !n.is_ascii() {
         return Err(DataError::plain(format!("the name {} cannot be written as ASCII only", quoted(n))));
     }

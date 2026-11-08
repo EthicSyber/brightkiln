@@ -68,6 +68,16 @@
   allocation. `Event` (now `#[non_exhaustive]`) gains `Bytes`, `StartElement`, `EndElement`, `Comment`, `CData`,
   `Instruction` and `Doctype`, the one event type every format shares (`XmlEvent::into_event`);
   `Document::events` walks any subtree as events without recursion. New fuzz target `parse_binary`.
+- Piece 3a2, streaming writers: `JsonWriter`, `XmlWriter`, `CsvWriter` and `BinaryWriter` take events (`write`,
+  `write_at`, `write_node` for a subtree) and write to any `io::Write` without a tree, giving the same output as
+  the tree writers for the same events. They are checked state machines: keys only in objects and each followed by a
+  value, every start closed by its own end, one root value; any other order, an unclosed container at `finish`, or
+  a format rule broken (XML names and documents, CSV rows, numbers) is an error, and the first error sticks.
+  `JsonWriter::lines` writes JSON Lines and `BinaryWriter::multiple` a run of values read back as an array;
+  `CsvWriter` takes object rows' columns from the first row or from `columns` given up front; pretty XML indents
+  an element when its first child is markup (text after that is refused). The `Events` adapter pulls events from
+  any `io::Read` through any `PullReader` (`JsonReader`, `XmlReader`, `CsvReader`, `BinaryReader`) as an iterator,
+  with `bytes_read` for progress.
 
 ## 0.31.0 (2026-11-07)
 

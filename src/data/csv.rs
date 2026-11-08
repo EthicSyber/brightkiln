@@ -487,7 +487,7 @@ impl Out<'_> {
 
 /// Writes `s` as a field, quoted when it must be (or always, with `quote_all`). `typed` also quotes text that
 /// [`CsvOptions::infer`] would read as something other than this string.
-fn put_str(out: &mut String, s: &str, first: bool, typed: bool, o: &WriteOptions) -> Result<(), DataError> {
+pub(crate) fn put_str(out: &mut String, s: &str, first: bool, typed: bool, o: &WriteOptions) -> Result<(), DataError> {
     let c = &o.csv;
     if o.ascii_only && !s.is_ascii() {
         return Err(DataError::plain("CSV has no escapes for non-ASCII text (ascii_only)"));
@@ -575,7 +575,7 @@ fn write_row(
     out.flush(false)
 }
 
-fn line_end(o: &WriteOptions) -> &'static str {
+pub(crate) fn line_end(o: &WriteOptions) -> &'static str {
     match o.csv.line_ending {
         LineEnding::Lf => "\n",
         LineEnding::CrLf => "\r\n",
