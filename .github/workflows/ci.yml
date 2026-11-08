@@ -165,7 +165,7 @@ jobs:
     timeout-minutes: 25
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
-      matrix: { target: [decode_image, decode_audio, load_font, draw_ops] }
+      matrix: { target: [decode_image, decode_audio, load_font, draw_ops, parse_json] }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

@@ -35,4 +35,10 @@ path = "fuzz_targets/draw_ops.rs"
 test = false
 doc = false
 
+[[bin]]
+name = "parse_json"
+path = "fuzz_targets/parse_json.rs"
+test = false
+doc = false
+
 [workspace]

@@ -14,6 +14,7 @@ pub mod anim;
 pub mod camera;
 pub mod collide;
 pub mod cursor;
+pub mod data;
 pub mod ecs;
 pub mod fontgen;
 mod image_io;

@@ -1,4 +1,24 @@
 # Changelog
+## 0.32.0 (unreleased)
+
+- Piece 1, the value tree and JSON: new module `brightkiln::data`. A `Document` holds a tree of nodes addressed by
+  `NodeId` (from 1, never reused: removed or replaced nodes are refused, not reached by mistake), read through
+  `Node` views (`get`, `at`, `items`, `entries`, `as_i64`, `as_f64`, ...) and changed with `set`, `push`, `insert`,
+  `append` and `remove`; an owned `Value` builds and compares trees from Rust. Numbers keep their exactness: ints
+  are exact `i64`, floats are `f64` (read correctly rounded, written in their shortest form that reads back to the
+  same bits, always with `.` or an exponent), and a number neither can hold is a bignum kept as its exact text
+  (`-0` reads as the float `-0.0`). Objects keep key order; repeated keys are an error, or kept, or the last wins
+  (`Duplicates`); objects with more than 16 keys keep an index. `JsonReader` is a strict JSON pull reader fed in
+  pieces split anywhere (memory bounded by the largest token), with events and their positions, a UTF-8 byte order
+  mark skipped and JSON Lines (`ReadOptions::multiple`). `DataError` has the line, column (in characters) and byte
+  offset (`line 3, column 7: expected ':', found '2'`). `Limits` caps nesting (256 by default), string and number
+  length (64 MiB), node count and input size; reading, writing, comparing and removing never recurse, so even
+  unlimited depth is safe. JSON is written compact or pretty (spaces or tabs), optionally with sorted keys and
+  ASCII-only escapes, from any node, to a `String`, a stream or a file; NaN and infinities are an error or `null`
+  (`NonFinite`); bytes are written as base64 strings (`base64_encode` / strict `base64_decode`) and read back as
+  strings. Writing a tree and reading it back gives the same tree (`Document::same`, floats to the bit). New fuzz
+  target `parse_json` (round trips and piece-by-piece reading against whole reading) in the scheduled fuzz jobs.
+
 ## 0.31.0 (2026-11-07)
 
 Display fundamentals. A window's surface or GPU canvas can follow the window's size at its real pixel density
