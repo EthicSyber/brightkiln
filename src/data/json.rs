@@ -103,7 +103,7 @@ impl JsonReader {
             finished: false,
             stack: Vec::new(),
             state: State::Value,
-            here: Pos::START,
+            here: Pos::start(),
             fed: 0,
             bom_done: false,
             scan: 0,
@@ -585,7 +585,7 @@ fn build(
     let mut stack: Vec<NodeId> = Vec::new();
     let mut key: Option<(Box<str>, Pos)> = None;
     if opts.multiple {
-        stack.push(doc.alloc(Data::Array(Vec::new()), 0, Pos::START)?);
+        stack.push(doc.alloc(Data::Array(Vec::new()), 0, Pos::start())?);
     }
     loop {
         let (event, pos) = match r.next()? {

@@ -13,7 +13,9 @@ pub struct Pos {
 
 impl Pos {
     /// The start of a text: line 1, column 1, offset 0.
-    pub const START: Pos = Pos { line: 1, column: 1, offset: 0 };
+    pub const fn start() -> Pos {
+        Pos { line: 1, column: 1, offset: 0 }
+    }
 }
 
 /// Why data could not be read, written or changed.
