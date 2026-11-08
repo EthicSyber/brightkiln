@@ -90,6 +90,16 @@
   `Document::map` / `from_data`, `data::from_json` / `to_json` / `from_binary` / `to_binary`, `write_value` on every
   streaming writer, and `DocBuilder`, which builds one document per value from events (with positions) for
   reading huge files a record at a time.
+- Piece 3b2, XML in place and ECS components as data: `bk_data_struct!` types, `Vec2`, maps and collections read
+  straight from XML elements (a field is an attribute or the child elements of that name, repeated children fill
+  a `Vec`, `#text` is the element's own text, text-only elements read as their text, empty ones as structs with
+  every field missing; values read as text, positions kept, attributes' included; unknown attributes, children
+  and text follow `MapOptions`); `FromData::from_items` hook; `data::from_xml`, `to_xml`, `to_element`,
+  `from_csv` and `to_csv` shortcuts. ECS: `EntityMap` (entities numbered from 1 per document, like the world
+  text's `#n`), `World::component_to_data` (an object of fields: vec2 `[x, y]`, color `"#rrggbbaa"`, enums by
+  name, entities by number or null) and `World::component_from_data` (from an object or XML element; adds the
+  component, missing fields keep their values, all-or-nothing, `no entity 7 in this document`), for runtime and
+  Rust components alike.
 
 ## 0.31.0 (2026-11-07)
 

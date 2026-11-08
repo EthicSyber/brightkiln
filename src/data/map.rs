@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::base64::base64_decode;
-use super::error::DataError;
+use super::error::{DataError, Pos};
 use super::json::quote_json;
 use super::tree::{clip, Document, Kind, Node, NodeId, Value, NO_NODE};
-use super::{ReadOptions, WriteOptions};
+use super::{CsvOptions, ReadOptions, WriteOptions};
 use crate::collide::Vec2;
 use crate::Color;
 
@@ -68,6 +68,21 @@ pub trait FromData: Sized {
     /// gives `Some(None)`, so missing optional fields read as `None`.
     fn missing() -> Option<Self> {
         None
+    }
+
+    /// Reads the value from the XML items an element holds for one field `key` (in order: the attribute
+    /// `key`, or each child element named `key`; text-only children come as strings). No items means the field
+    /// is absent (`Ok(None)`). By default exactly one item is read with [`FromData::from_data`] and more are an
+    /// error (`expected one <hp> element, found 3`); `Vec`, `VecDeque` and `BTreeSet` read every item (none is
+    /// an empty collection), so repeated child elements fill a list.
+    fn from_items(items: &[Node<'_>], key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        match items {
+            [] => Ok(None),
+            [one] => Self::from_data(*one, opts).map(Some),
+            [_, second, ..] => {
+                Err(DataError::new(second.pos(), format!("expected one <{key}> element, found {}", items.len())))
+            }
+        }
     }
 }
 
@@ -370,6 +385,10 @@ impl<T: FromData> FromData for Box<T> {
         T::from_data(node, opts).map(Box::new)
     }
 
+    fn from_items(items: &[Node<'_>], key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        Ok(T::from_items(items, key, opts)?.map(Box::new))
+    }
+
     fn missing() -> Option<Self> {
         T::missing().map(Box::new)
     }
@@ -395,6 +414,14 @@ impl<T: FromData> FromData for Option<T> {
     fn missing() -> Option<Self> {
         Some(None)
     }
+
+    fn from_items(items: &[Node<'_>], key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        match items {
+            [] => Ok(None),
+            [one] => Self::from_data(*one, opts).map(Some),
+            _ => Ok(T::from_items(items, key, opts)?.map(Some)),
+        }
+    }
 }
 
 fn items<'a>(node: Node<'a>, what: &str) -> Result<impl Iterator<Item = Node<'a>> + 'a, DataError> {
@@ -407,6 +434,11 @@ fn items<'a>(node: Node<'a>, what: &str) -> Result<impl Iterator<Item = Node<'a>
 
 fn read_items<T: FromData, C: FromIterator<T>>(node: Node<'_>, opts: &MapOptions) -> Result<C, DataError> {
     items(node, "an array")?.enumerate().map(|(i, n)| T::from_data(n, opts).map_err(|e| e.in_index(i))).collect()
+}
+
+/// Every XML item of a field as one collection item.
+fn list_items<T: FromData, C: FromIterator<T>>(items: &[Node<'_>], opts: &MapOptions) -> Result<C, DataError> {
+    items.iter().enumerate().map(|(i, n)| T::from_data(*n, opts).map_err(|e| e.in_index(i))).collect()
 }
 
 impl<T: ToData> ToData for [T] {
@@ -425,6 +457,10 @@ impl<T: FromData> FromData for Vec<T> {
     fn from_data(node: Node<'_>, opts: &MapOptions) -> Result<Self, DataError> {
         read_items(node, opts)
     }
+
+    fn from_items(items: &[Node<'_>], _key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        list_items(items, opts).map(Some)
+    }
 }
 
 impl<T: ToData> ToData for VecDeque<T> {
@@ -436,6 +472,10 @@ impl<T: ToData> ToData for VecDeque<T> {
 impl<T: FromData> FromData for VecDeque<T> {
     fn from_data(node: Node<'_>, opts: &MapOptions) -> Result<Self, DataError> {
         read_items(node, opts)
+    }
+
+    fn from_items(items: &[Node<'_>], _key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        list_items(items, opts).map(Some)
     }
 }
 
@@ -454,6 +494,16 @@ impl<T: FromData + Ord> FromData for BTreeSet<T> {
             }
         }
         Ok(set)
+    }
+
+    fn from_items(items: &[Node<'_>], _key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        let mut set = BTreeSet::new();
+        for (i, n) in items.iter().enumerate() {
+            if !set.insert(T::from_data(*n, opts).map_err(|e| e.in_index(i))?) {
+                return Err(DataError::new(n.pos(), "repeated item").in_index(i));
+            }
+        }
+        Ok(Some(set))
     }
 }
 
@@ -476,6 +526,23 @@ impl<T: FromData, const N: usize> FromData for [T; N] {
         let v: Vec<T> = read_items(node, opts)?;
         v.try_into().map_err(|_| count_err(node, N))
     }
+
+    fn from_items(items: &[Node<'_>], _key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        match items {
+            [] => Ok(None),
+            _ if items.len() == N => {
+                let v: Vec<T> = list_items(items, opts)?;
+                Ok(v.try_into().ok())
+            }
+            [one] => Self::from_data(*one, opts).map(Some),
+            [.., last] => Err(item_count_err(last.pos(), N, items.len())),
+        }
+    }
+}
+
+fn item_count_err(pos: Pos, want: usize, got: usize) -> DataError {
+    let s = if want == 1 { "" } else { "s" };
+    DataError::new(pos, format!("expected {want} item{s}, found {got}"))
 }
 
 macro_rules! tuples {
@@ -558,6 +625,12 @@ impl<K: DataKey, V: ToData> ToData for BTreeMap<K, V> {
 
 impl<K: DataKey, V: FromData> FromData for BTreeMap<K, V> {
     fn from_data(node: Node<'_>, opts: &MapOptions) -> Result<Self, DataError> {
+        if node.kind() == Kind::Element {
+            return element_map(node, opts);
+        }
+        if blank_text(node, opts) {
+            return Ok(BTreeMap::new());
+        }
         if node.kind() != Kind::Object {
             return Err(expected(node, "an object"));
         }
@@ -648,7 +721,7 @@ impl FromData for Vec2 {
                 let [x, y] = <[f32; 2]>::from_data(node, opts)?;
                 Ok(Vec2 { x, y })
             }
-            Kind::Object => {
+            Kind::Object | Kind::Element => {
                 let obj = __macro::object(node, opts, &["x", "y"])?;
                 let get = |k: &str| match __macro::field::<f32>(obj, k, opts)? {
                     Some(v) => Ok(v),
@@ -657,6 +730,17 @@ impl FromData for Vec2 {
                 Ok(Vec2 { x: get("x")?, y: get("y")? })
             }
             _ => Err(expected(node, "a vec2 ([x, y])")),
+        }
+    }
+
+    fn from_items(items: &[Node<'_>], key: &str, opts: &MapOptions) -> Result<Option<Self>, DataError> {
+        match items {
+            [_, _] => {
+                let [x, y] = <[f32; 2]>::from_items(items, key, opts)?.unwrap_or_default();
+                Ok(Some(Vec2 { x, y }))
+            }
+            [_, _, last, ..] => Err(item_count_err(last.pos(), 2, items.len())),
+            _ => items.first().map(|n| Self::from_data(*n, opts)).transpose(),
         }
     }
 }
@@ -762,6 +846,266 @@ pub fn to_binary<T: ToData + ?Sized>(value: &T, opts: &WriteOptions) -> Result<V
     doc.to_binary(doc.root(), opts)
 }
 
+// ---- XML elements read in place -------------------------------------------------------------------------------
+
+/// `xmlns` and `xmlns:*` attributes declare namespaces; they are never fields.
+fn is_xmlns(name: &str) -> bool {
+    name == "xmlns" || name.starts_with("xmlns:")
+}
+
+/// The text directly in an element (its strings and CDATA sections, comments skipped).
+fn own_text(el: Node<'_>) -> String {
+    el.items().filter(|c| matches!(c.kind(), Kind::String | Kind::CData)).filter_map(|c| c.text()).collect()
+}
+
+/// An element with no attributes (namespace declarations aside) and no child elements: read as its text.
+fn text_only(el: Node<'_>) -> bool {
+    el.attrs().all(|(n, _)| is_xmlns(n)) && !el.items().any(|c| c.kind() == Kind::Element)
+}
+
+/// A string of whitespace only, read from text: an empty element, so a struct or map with nothing in it.
+fn blank_text(node: Node<'_>, opts: &MapOptions) -> bool {
+    text(node, opts).is_some_and(|t| t.trim().is_empty())
+}
+
+/// With [`Unknown::Error`]: every attribute and child element of `el` names a field, and its own text is only
+/// whitespace unless `#text` is a field.
+fn check_element_fields(el: Node<'_>, known: &[&str]) -> Result<(), DataError> {
+    let unknown = |pos: Pos, name: &str| DataError::new(pos, format!("unknown field {}", quote_json(clip(name))));
+    if let Some((n, _)) = el.attrs().find(|(n, _)| !is_xmlns(n) && !known.contains(n)) {
+        return Err(unknown(el.attr_pos(n).unwrap_or(el.pos()), n));
+    }
+    for c in el.items() {
+        match c.kind() {
+            Kind::Element if !known.contains(&c.name().unwrap_or("")) => {
+                return Err(unknown(c.pos(), c.name().unwrap_or("")));
+            }
+            Kind::String | Kind::CData if !known.contains(&"#text") && !c.text().unwrap_or("").trim().is_empty() => {
+                return Err(unknown(c.pos(), "#text"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+enum Pick<'a> {
+    Node(Node<'a>),
+    Text(NodeId),
+}
+
+/// An element as a field value: itself, or (text-only) its text as a string node in `tmp`.
+fn pick<'a>(el: Node<'a>, tmp: &mut Document) -> Result<Pick<'a>, DataError> {
+    Ok(if text_only(el) { Pick::Text(tmp.loose_str(&own_text(el), el.pos())?) } else { Pick::Node(el) })
+}
+
+fn resolve<'a>(picks: Vec<Pick<'a>>, tmp: &'a Document) -> Vec<Node<'a>> {
+    picks
+        .into_iter()
+        .filter_map(|p| match p {
+            Pick::Node(n) => Some(n),
+            Pick::Text(id) => tmp.node(id),
+        })
+        .collect()
+}
+
+/// Calls `f` with the items element `el` holds for the field `key`: the attribute `key` (as a string at the
+/// attribute's position), or every child element named `key`, or for `#text` the element's own text.
+fn with_items<R>(el: Node<'_>, key: &str, f: impl FnOnce(&[Node<'_>]) -> Result<R, DataError>) -> Result<R, DataError> {
+    let mut tmp = Document::empty();
+    let mut picks = Vec::new();
+    if key == "#text" {
+        picks.push(Pick::Text(tmp.loose_str(&own_text(el), el.pos())?));
+    } else {
+        let kids: Vec<Node<'_>> = el.items().filter(|c| c.kind() == Kind::Element && c.name() == Some(key)).collect();
+        if let Some(v) = el.attr(key).filter(|_| !is_xmlns(key)) {
+            if let Some(k) = kids.first() {
+                return Err(DataError::new(
+                    k.pos(),
+                    format!("{} is both an attribute and a child element", quote_json(clip(key))),
+                ));
+            }
+            picks.push(Pick::Text(tmp.loose_str(v, el.attr_pos(key).unwrap_or(el.pos()))?));
+        }
+        for k in kids {
+            picks.push(pick(k, &mut tmp)?);
+        }
+    }
+    f(&resolve(picks, &tmp))
+}
+
+/// A map read from an element: an entry per attribute and per child element name, in order.
+fn element_map<K: DataKey, V: FromData>(el: Node<'_>, opts: &MapOptions) -> Result<BTreeMap<K, V>, DataError> {
+    let o = MapOptions { from_text: true, ..*opts };
+    let mut names: Vec<(&str, Pos)> = Vec::new();
+    for (n, _) in el.attrs().filter(|(n, _)| !is_xmlns(n)) {
+        names.push((n, el.attr_pos(n).unwrap_or(el.pos())));
+    }
+    for c in el.items().filter(|c| c.kind() == Kind::Element) {
+        let n = c.name().unwrap_or("");
+        if !names.iter().any(|(m, _)| *m == n) {
+            names.push((n, c.pos()));
+        }
+    }
+    let mut map = BTreeMap::new();
+    for (n, pos) in names {
+        let key = K::from_key(n)
+            .ok_or_else(|| DataError::new(pos, format!("expected an integer key, found {}", quote_json(clip(n)))))?;
+        let v = with_items(el, n, |items| V::from_items(items, n, &o)).map_err(|e| e.in_key(n))?;
+        if let Some(v) = v {
+            map.insert(key, v);
+        }
+    }
+    Ok(map)
+}
+
+/// Reads XML text straight into a `T`: the document's root element is read in place. A struct's fields are the
+/// element's attributes or child elements of the same name (repeated children fill a `Vec`), and `#text` (a
+/// field renamed `as "#text"`) is the element's own text. An element with only text is read as that text, an
+/// empty one as a struct or map with every field missing. All values are read as if
+/// [`MapOptions::from_text`] were on, since XML holds only text. Positions are kept, attributes' included.
+///
+/// ```
+/// use brightkiln::bk_data_struct;
+/// use brightkiln::collide::Vec2;
+/// use brightkiln::data::{self, MapOptions, WriteOptions};
+///
+/// #[derive(Debug, PartialEq)]
+/// struct Item {
+///     name: String,
+///     count: u32,
+/// }
+/// bk_data_struct!(Item { name, count = 1 });
+///
+/// #[derive(Debug, PartialEq)]
+/// struct Player {
+///     name: String,
+///     hp: i32,
+///     pos: Vec2,
+///     items: Vec<Item>,
+/// }
+/// bk_data_struct!(Player { name, hp, pos, items as "item" });
+///
+/// let text = r#"<player name="Ada" hp="90">
+///   <pos x="1" y="2.5"/>
+///   <item name="key"/>
+///   <item name="coin" count="12"/>
+/// </player>"#;
+/// let p: Player = data::from_xml(text, &MapOptions::default()).unwrap();
+/// assert_eq!(p.pos, Vec2 { x: 1.0, y: 2.5 });
+/// assert_eq!(p.items[1], Item { name: "coin".into(), count: 12 });
+///
+/// let back = data::to_xml(&p, "player", &WriteOptions::compact()).unwrap();
+/// assert_eq!(data::from_xml::<Player>(&back, &MapOptions::default()).unwrap(), p);
+///
+/// let err = data::from_xml::<Player>(r#"<player name="Bo" hp="lots"><pos x="0" y="0"/></player>"#,
+///     &MapOptions::default()).unwrap_err();
+/// assert_eq!(err.to_string(), r#"line 1, column 19: hp: expected an integer, found "lots""#);
+/// ```
+pub fn from_xml<T: FromData>(text: &str, opts: &MapOptions) -> Result<T, DataError> {
+    let doc = Document::parse_xml(text)?;
+    let root = doc.xml_element().and_then(|id| doc.node(id));
+    let root = root.ok_or_else(|| DataError::plain("the XML has no root element"))?;
+    let o = MapOptions { from_text: true, ..*opts };
+    let mut tmp = Document::empty();
+    let picks = vec![pick(root, &mut tmp)?];
+    T::from_data(resolve(picks, &tmp)[0], &o)
+}
+
+/// Writes a `T` as an XML element named `name` (see [`to_element`]).
+pub fn to_xml<T: ToData + ?Sized>(value: &T, name: &str, opts: &WriteOptions) -> Result<String, DataError> {
+    let doc = Document::from_value(&to_element(name, value)?)?;
+    doc.to_xml(doc.root(), opts)
+}
+
+/// A `T` as an XML element named `name`, the form [`from_xml`] reads back: in an object, plain values become
+/// attributes (numbers as in JSON, floats exactly, non-finite ones as `NaN`, `inf` and `-inf`, bytes as
+/// base64), objects child elements, arrays one child element per item, `"#text"` the element's text; nulls
+/// are left out. A value other than an object becomes the element's text. Fails for an array (or an array in
+/// an array), XML nodes, and keys that are not XML names. Note that an `Option` holding an empty string reads
+/// back as `None`, as with any text-only source.
+///
+/// ```
+/// use brightkiln::data::{self, Value, WriteOptions};
+///
+/// let v = Value::Object(vec![
+///     ("id".into(), Value::Int(7)),
+///     ("tag".into(), Value::Array(vec!["a".into(), "b".into()])),
+///     ("#text".into(), "hi".into()),
+/// ]);
+/// let doc = brightkiln::data::Document::from_value(&data::to_element("x", &v).unwrap()).unwrap();
+/// let text = doc.to_xml(doc.root(), &WriteOptions::compact()).unwrap();
+/// assert_eq!(text, r#"<x id="7"><tag>a</tag><tag>b</tag>hi</x>"#);
+/// ```
+pub fn to_element<T: ToData + ?Sized>(name: &str, value: &T) -> Result<Value, DataError> {
+    let v = value.to_data();
+    if matches!(v, Value::Array(_)) {
+        return Err(DataError::plain("an array cannot be written as one element (wrap it in a struct)"));
+    }
+    Value::from_plain(name, &plain_form(v))
+}
+
+fn finite_text(v: Value) -> Value {
+    match v {
+        Value::Float(f) if f.is_nan() => Value::String("NaN".into()),
+        Value::Float(f) if f.is_infinite() => Value::String(if f > 0.0 { "inf" } else { "-inf" }.into()),
+        v => v,
+    }
+}
+
+/// A value in the plain form of [`Value::from_plain`]: plain object entries become `@` attributes.
+fn plain_form(v: Value) -> Value {
+    match v {
+        Value::Object(entries) => Value::Object(
+            entries
+                .into_iter()
+                .map(|(k, v)| match v {
+                    Value::Object(_) => (k, plain_form(v)),
+                    Value::Array(items) => (k, Value::Array(items.into_iter().map(plain_form).collect())),
+                    v if k == "#text" => (k, finite_text(v)),
+                    v => (format!("@{k}"), finite_text(v)),
+                })
+                .collect(),
+        ),
+        v => finite_text(v),
+    }
+}
+
+/// Reads CSV text straight into a `T` (usually a `Vec` of structs read with `header` on, or a `Vec` of tuples
+/// without). Values are read as if [`MapOptions::from_text`] were on.
+///
+/// ```
+/// use brightkiln::bk_data_struct;
+/// use brightkiln::data::{self, CsvOptions, MapOptions, WriteOptions};
+///
+/// #[derive(Debug, PartialEq)]
+/// struct Row {
+///     name: String,
+///     score: f32,
+///     note: Option<String>,
+/// }
+/// bk_data_struct!(Row { name, score, note });
+///
+/// let csv = CsvOptions { header: true, ..CsvOptions::default() };
+/// let text = "name,score,note\nAda,9.5,\nBo,7,late\n";
+/// let rows: Vec<Row> = data::from_csv(text, &csv, &MapOptions::default()).unwrap();
+/// assert_eq!(rows[1], Row { name: "Bo".into(), score: 7.0, note: Some("late".into()) });
+/// assert_eq!(rows[0].note, None);
+/// let out = data::to_csv(&rows, &WriteOptions::default()).unwrap();
+/// assert_eq!(out, "name,score,note\nAda,9.5,\nBo,7.0,late\n");
+/// ```
+pub fn from_csv<T: FromData>(text: &str, csv: &CsvOptions, opts: &MapOptions) -> Result<T, DataError> {
+    let ro = ReadOptions { csv: *csv, ..ReadOptions::default() };
+    let doc = Document::read_csv(text.as_bytes(), &ro)?;
+    doc.map(doc.root(), &MapOptions { from_text: true, ..*opts })
+}
+
+/// Writes a `T` (a list of rows: structs, maps, arrays or tuples) as CSV text.
+pub fn to_csv<T: ToData + ?Sized>(value: &T, opts: &WriteOptions) -> Result<String, DataError> {
+    let doc = Document::from_data(value)?;
+    doc.to_csv(doc.root(), opts)
+}
+
 /// Helpers for [`bk_data_struct!`](crate::bk_data_struct) and [`bk_data_enum!`](crate::bk_data_enum); not a
 /// stable API.
 #[doc(hidden)]
@@ -770,6 +1114,15 @@ pub mod __macro {
 
     /// Checks that `node` is an object and, with [`Unknown::Error`], that every key is one of `known`.
     pub fn object<'a>(node: Node<'a>, opts: &MapOptions, known: &[&str]) -> Result<Node<'a>, DataError> {
+        if node.kind() == Kind::Element {
+            if opts.unknown_fields == Unknown::Error {
+                check_element_fields(node, known)?;
+            }
+            return Ok(node);
+        }
+        if blank_text(node, opts) || (opts.from_text && node.kind() == Kind::String && known.contains(&"#text")) {
+            return Ok(node);
+        }
         if node.kind() != Kind::Object {
             return Err(expected(node, "an object"));
         }
@@ -783,6 +1136,16 @@ pub mod __macro {
 
     /// The field `key` of `obj`, if present.
     pub fn field<T: FromData>(obj: Node<'_>, key: &str, opts: &MapOptions) -> Result<Option<T>, DataError> {
+        if obj.kind() == Kind::Element {
+            let o = MapOptions { from_text: true, ..*opts };
+            return with_items(obj, key, |items| T::from_items(items, key, &o)).map_err(|e| e.in_key(key));
+        }
+        if obj.kind() == Kind::String {
+            return match key {
+                "#text" => T::from_data(obj, opts).map(Some).map_err(|e| e.in_key(key)),
+                _ => Ok(None),
+            };
+        }
         match obj.get(key) {
             Some(n) => T::from_data(n, opts).map(Some).map_err(|e| e.in_key(key)),
             None => Ok(None),
@@ -807,7 +1170,25 @@ pub mod __macro {
     }
 
     pub fn not_one_of(node: Node<'_>, got: &str, names: &[&str]) -> DataError {
-        DataError::new(node.pos(), format!("{} is not one of: {}", quote_json(clip(got)), names.join(", ")))
+        not_one_of_at(node.pos(), got, names)
+    }
+
+    /// The "is not one of" error at `pos`.
+    pub fn not_one_of_at<S: AsRef<str>>(pos: Pos, got: &str, names: &[S]) -> DataError {
+        let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+        DataError::new(pos, format!("{} is not one of: {}", quote_json(clip(got)), names.join(", ")))
+    }
+
+    /// Where the field `key` of an object or XML element was read (the container's position when absent).
+    pub fn field_pos(obj: Node<'_>, key: &str) -> Pos {
+        if let Some(p) = obj.attr_pos(key) {
+            return p;
+        }
+        let child = match obj.kind() {
+            Kind::Element => obj.items().find(|c| c.kind() == Kind::Element && c.name() == Some(key)),
+            _ => obj.get(key),
+        };
+        child.map_or(obj.pos(), |c| c.pos())
     }
 }
 

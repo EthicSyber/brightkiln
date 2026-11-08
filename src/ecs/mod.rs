@@ -79,6 +79,7 @@ mod entity;
 mod events;
 mod hierarchy;
 mod layout;
+mod mapping;
 mod query;
 mod schedule;
 mod storage;
@@ -107,6 +108,7 @@ pub(crate) use editor::{
 pub use entity::Entity;
 pub use events::{ComponentAdded, ComponentRemoved, Destroyed, EventCursor, EventKind, Spawned};
 pub use layout::{Component, ComponentId, ComponentInfo, EcsError, FieldDef, FieldKind, FieldType, Value};
+pub use mapping::EntityMap;
 pub use query::{Mut, Query, QueryIter, QueryMut, QueryRef, QueryTerm, ReadOnly};
 pub use schedule::{Schedule, System, SystemCtx};
 pub use sync::{AnimSync, CameraSync, EmitterSync, PhysicsSync};

@@ -60,7 +60,8 @@ pub use json::{Event, JsonReader, Step};
 #[doc(hidden)]
 pub use map::__macro;
 pub use map::{
-    expected, from_binary, from_json, to_binary, to_json, Bytes, DataKey, FromData, MapOptions, ToData, Unknown,
+    expected, from_binary, from_csv, from_json, from_xml, to_binary, to_csv, to_element, to_json, to_xml, Bytes,
+    DataKey, FromData, MapOptions, ToData, Unknown,
 };
 pub use tree::{Document, Kind, Node, NodeId, Value};
 pub use writers::{BinaryWriter, CsvWriter, JsonWriter, XmlWriter};

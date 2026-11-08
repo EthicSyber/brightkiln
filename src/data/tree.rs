@@ -394,6 +394,11 @@ impl Document {
         Ok(NodeId(self.slots.len() as u32))
     }
 
+    /// A string node with no parent (for reading XML text through [`FromData`](super::FromData)).
+    pub(crate) fn loose_str(&mut self, s: &str, pos: Pos) -> Result<NodeId, DataError> {
+        self.alloc(Data::Str(s.into()), 0, pos)
+    }
+
     /// Adds `data` under `parent`: an array (no key) or an object (a key, with where it was read for errors).
     pub(crate) fn add_child(
         &mut self,
