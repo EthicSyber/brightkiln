@@ -255,6 +255,12 @@ a GPU window presents frames: `BK_VSYNC_FIFO` (the default, on every system: wai
 `BK_VSYNC_MAILBOX` (waits too, but a newer frame replaces a waiting one) or `BK_VSYNC_IMMEDIATE` (at once; may tear).
 A mode the system lacks falls back to `BK_VSYNC_FIFO`. The software window ignores `vsync`: it paces frames by `fps`.
 
+On macOS `BK_WINDOW_BORDERLESS` is instant: the window covers its monitor on the current desktop (menu bar and dock
+hidden) with no animation and no desktop of its own, moving onto the monitor asked for first (`BK_ERR_INVALID` if it
+cannot). Exclusive fullscreen and the title bar's fullscreen button are animated by macOS: a new one waits until no
+window of the program is in such a change and a second has passed since the last (closing a window in that
+fullscreen counts), with `bk_display_window_mode_changing` / `bk_gpu_window_window_mode_changing` returning 1 meanwhile.
+
 ```c
 #include <stdio.h>
 #include "brightkiln.h"

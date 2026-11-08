@@ -321,11 +321,18 @@ pub(crate) fn create_window(
         b = b.with_max_inner_size(s);
     }
     match o.window_mode {
+        // On macOS borderless is the instant kind (see `ModeTarget::Simple`), entered once the window exists.
+        #[cfg(not(target_os = "macos"))]
         BK_WINDOW_BORDERLESS => b = b.with_fullscreen(Some(Fullscreen::Borderless(None))),
         BK_WINDOW_MAXIMIZED => b = b.with_maximized(true),
         _ => {}
     }
-    Ok(Arc::new(b.build(el).map_err(|e| e.to_string())?))
+    let w = Arc::new(b.build(el).map_err(|e| e.to_string())?);
+    #[cfg(target_os = "macos")]
+    if o.window_mode == BK_WINDOW_BORDERLESS {
+        let _ = mac::enter(&w, None);
+    }
+    Ok(w)
 }
 
 // ------------------------------------------------------------------ window modes and monitors (both windows)
@@ -386,6 +393,10 @@ pub(crate) fn video_modes(w: &Window, i: u32) -> Result<Vec<VideoMode>, String> 
 
 /// The window's mode as the system reports it now (the user may have changed it).
 pub(crate) fn window_mode(w: &Window) -> u32 {
+    #[cfg(target_os = "macos")]
+    if mac::is_simple(w) {
+        return BK_WINDOW_BORDERLESS;
+    }
     match w.fullscreen() {
         Some(Fullscreen::Exclusive(_)) => BK_WINDOW_EXCLUSIVE,
         Some(Fullscreen::Borderless(_)) => BK_WINDOW_BORDERLESS,
@@ -404,12 +415,211 @@ pub(crate) const MODE_TIMEOUT: Duration = Duration::from_secs(3);
 /// How many times the mode asked for last is given again when the window settles in another mode (leaving
 /// fullscreen, macOS can put back the maximized state the window had before it).
 pub(crate) const MODE_RETRIES: u32 = 2;
+/// The longest a change into or out of native (system-animated) fullscreen counts as under way while the window has
+/// not reached it (see [`Arrive`]): macOS can take seconds, and reports the new mode before the window gets there.
+pub(crate) const NATIVE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Whether a window of `size` covers a monitor of `mon` (both in physical pixels) as native fullscreen does: the
+/// width within 2 px, the height between 90 % of the monitor's (fullscreen sits below a camera notch) and 2 px more.
+pub(crate) fn fits_monitor(size: (u32, u32), mon: (u32, u32)) -> bool {
+    let (w, h) = (u64::from(size.0), u64::from(size.1));
+    let (mw, mh) = (u64::from(mon.0), u64::from(mon.1));
+    w.abs_diff(mw) <= 2 && h * 10 >= mh * 9 && h <= mh + 2
+}
+
+/// Where a native fullscreen change ends: entering it (the `BK_WINDOW_*` mode, at the monitor's size) or leaving it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Arrive {
+    Enter(u32),
+    Leave,
+}
+
+/// What a window shows now, to tell whether a native fullscreen change has reached its end (see [`Arrive`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Look {
+    /// In native fullscreen.
+    pub(crate) native: bool,
+    /// The `BK_WINDOW_*` mode it reports.
+    pub(crate) mode: u32,
+    /// Its size in physical pixels.
+    pub(crate) size: (u32, u32),
+    /// Its monitor's size in physical pixels, if known.
+    pub(crate) monitor: Option<(u32, u32)>,
+}
+
+impl Arrive {
+    /// Whether the window shown by `l` is where this change ends. Readings during a transition (the new mode at the
+    /// old size, or a size larger than the monitor) do not count.
+    pub(crate) fn reached(self, l: &Look) -> bool {
+        match self {
+            Arrive::Enter(mode) => l.native && l.mode == mode && l.monitor.is_some_and(|m| fits_monitor(l.size, m)),
+            Arrive::Leave => !l.native,
+        }
+    }
+}
 
 /// What a mode change gives the window system: a window with a frame (maximized or not) or fullscreen.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ModeTarget {
-    Windowed { maximized: bool },
+    Windowed {
+        maximized: bool,
+    },
     Full(Fullscreen),
+    /// macOS borderless: the window covers its monitor on the current desktop, menu bar and dock hidden, with no
+    /// animation and no transition the system can refuse (winit 0.29 deadlocks when macOS refuses a native
+    /// fullscreen entry). The monitor, if given, is the one to move the window onto first.
+    #[cfg(target_os = "macos")]
+    Simple(Option<MonitorHandle>),
+}
+
+/// What borderless fullscreen on `mon` gives the window system.
+#[cfg(target_os = "macos")]
+fn borderless_target(mon: Option<MonitorHandle>) -> ModeTarget {
+    ModeTarget::Simple(mon)
+}
+
+/// What borderless fullscreen on `mon` gives the window system.
+#[cfg(not(target_os = "macos"))]
+fn borderless_target(mon: Option<MonitorHandle>) -> ModeTarget {
+    ModeTarget::Full(Fullscreen::Borderless(mon))
+}
+
+/// The least time between native (system-animated) fullscreen changes of any of the program's windows before a new
+/// native entry is given to macOS (see [`native_gate_open`]).
+pub(crate) const NATIVE_GAP: Duration = Duration::from_secs(1);
+
+/// Whether a native fullscreen entry may be given to the window system now: no native change of any window is under
+/// way (`busy`) and `NATIVE_GAP` has passed since the last one started or ended (`last`, which may lie ahead).
+pub(crate) fn native_gate_open(now: Instant, busy: bool, last: Option<Instant>) -> bool {
+    !busy && last.is_none_or(|t| t <= now && now.duration_since(t) >= NATIVE_GAP)
+}
+
+thread_local! {
+    // When a window closed in native fullscreen, plus MODE_HOLD (its exit animation): counts as a native change.
+    static CLOSED_NATIVE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Whether any window has a native fullscreen change under way, and when the last one started or ended.
+fn native_state() -> (bool, Option<Instant>) {
+    let mut busy = false;
+    let mut last = CLOSED_NATIVE.try_with(|c| c.get()).ok().flatten();
+    let _ = SESSION.try_with(|s| {
+        if let Ok(s) = s.try_borrow() {
+            for e in &s.windows {
+                if let Some(input) = e.input.upgrade() {
+                    if let Ok(i) = input.try_borrow() {
+                        busy |= i.modes.native_busy();
+                        last = last.max(i.modes.native_mark());
+                    }
+                }
+            }
+        }
+    });
+    (busy, last)
+}
+
+/// The program's windows that are in simple fullscreen, in the order they entered it: `id` enters (again).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn simple_push<T: PartialEq + Copy>(stack: &mut Vec<T>, id: T) {
+    stack.retain(|x| *x != id);
+    stack.push(id);
+}
+
+/// `id` leaves simple fullscreen: it is removed and the windows that entered after it are returned, in entry order.
+/// Each window restores the menu-bar and dock setting it saw when it entered, so those must leave first (latest
+/// first) and enter again after `id` has left; they stay at the end of the stack in the same order.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn simple_remove<T: PartialEq + Copy>(stack: &mut Vec<T>, id: T) -> Vec<T> {
+    let Some(i) = stack.iter().position(|x| *x == id) else { return Vec::new() };
+    let later = stack.split_off(i + 1);
+    stack.pop();
+    stack.extend(later.iter().copied());
+    later
+}
+
+/// macOS simple fullscreen (borderless). The macOS-only calls are kept here, small, against winit 0.29.15's
+/// `WindowExtMacOS`.
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use winit::platform::macos::WindowExtMacOS;
+
+    /// The window could not be put on the monitor asked for (simple fullscreen covers the window's own monitor).
+    pub(super) const MONITOR_MOVE_ERROR: &str = "the window could not be moved onto that monitor";
+
+    thread_local! {
+        static STACK: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn is_simple(w: &Window) -> bool {
+        w.simple_fullscreen()
+    }
+
+    /// One of the program's windows and its state.
+    type Found = (Arc<Window>, Option<Rc<RefCell<Input>>>);
+
+    fn find(id: WindowId) -> Option<Found> {
+        SESSION
+            .try_with(|s| {
+                s.try_borrow()
+                    .ok()
+                    .and_then(|s| s.windows.iter().find(|e| e.id == id).map(|e| (e.window.clone(), e.input.upgrade())))
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Put `w` in simple fullscreen, on `mon` if given (moving it there first).
+    pub(super) fn enter(w: &Window, mon: Option<&MonitorHandle>) -> Result<(), String> {
+        if w.simple_fullscreen() {
+            if mon.is_none() || w.current_monitor().as_ref() == mon {
+                return Ok(());
+            }
+            leave(w);
+        }
+        if let Some(m) = mon {
+            if w.current_monitor().as_ref() != Some(m) {
+                let p = m.position();
+                w.set_outer_position(winit::dpi::PhysicalPosition::new(p.x + 64, p.y + 64));
+                if w.current_monitor().as_ref() != Some(m) {
+                    return Err(MONITOR_MOVE_ERROR.to_string());
+                }
+            }
+        }
+        if w.set_simple_fullscreen(true) {
+            let _ = STACK.try_with(|s| simple_push(&mut s.borrow_mut(), w.id()));
+        }
+        Ok(())
+    }
+
+    /// Take `w` out of simple fullscreen, re-stacking the windows that entered after it.
+    pub(super) fn leave(w: &Window) {
+        if !w.simple_fullscreen() {
+            return;
+        }
+        let later = STACK.try_with(|s| simple_remove(&mut s.borrow_mut(), w.id())).unwrap_or_default();
+        let others: Vec<_> = later.into_iter().filter_map(find).collect();
+        for (o, _) in others.iter().rev() {
+            o.set_simple_fullscreen(false);
+        }
+        w.set_simple_fullscreen(false);
+        for (o, input) in &others {
+            o.set_simple_fullscreen(true);
+            if let Some(Ok(mut i)) = input.as_ref().map(|i| i.try_borrow_mut()) {
+                i.modes.restacked(Instant::now());
+            }
+        }
+    }
+}
+
+/// A window is closing: leave simple fullscreen (macOS restores the menu bar and dock), and count closing in native
+/// fullscreen as a native change (its exit animation) for the app-wide hold.
+pub(crate) fn window_closing(w: &Window) {
+    if w.fullscreen().is_some() {
+        let _ = CLOSED_NATIVE.try_with(|c| c.set(Some(Instant::now() + MODE_HOLD)));
+    }
+    #[cfg(target_os = "macos")]
+    mac::leave(w);
 }
 
 /// A mode change: what to give the window system and the `BK_WINDOW_*` mode the window reports once it is done.
@@ -419,12 +629,16 @@ pub(crate) struct ModeReq<R> {
     pub(crate) mode: u32,
 }
 
-/// A mode change given to the window system, not yet done.
+/// A mode change given to the window system, not yet done (`target` is `None` for a window put back into
+/// fullscreen by brightkiln itself, see [`ModeChanger::restacked`]).
 struct Flight<R> {
-    target: R,
+    target: Option<R>,
     started: Instant,
     resized: Option<Instant>,
     hold: bool,
+    // Where a native change ends (macOS), and since when the window has been there.
+    expect: Option<Arrive>,
+    arrived: Option<Instant>,
 }
 
 /// A window's mode changes. A change asked for while an earlier one is under way (a fullscreen animation, say) is
@@ -438,11 +652,26 @@ pub(crate) struct ModeChanger<R> {
     // The change asked for last, until the window has settled in its mode (or the retries are used up).
     want: Option<ModeReq<R>>,
     retries: u32,
+    // When this window's last system-animated (native) fullscreen change started or ended.
+    native_mark: Option<Instant>,
+    // Whether the window was in native fullscreen when last looked at (to notice changes the user made).
+    seen_native: Option<bool>,
+    // The window's size when last looked at: a change counts as a resize even if its event never arrives (macOS
+    // drops events a window sends between two pumps of a polling loop, such as the resize of instant fullscreen).
+    seen_size: Option<(u32, u32)>,
 }
 
 impl<R: PartialEq + Clone> ModeChanger<R> {
     pub(crate) fn new() -> Self {
-        Self { flight: None, pending: None, want: None, retries: 0 }
+        Self {
+            flight: None,
+            pending: None,
+            want: None,
+            retries: 0,
+            native_mark: None,
+            seen_native: None,
+            seen_size: None,
+        }
     }
 
     /// A change asked for: returned to be applied now, or held (`None`) while an earlier one is under way. Only the
@@ -456,23 +685,113 @@ impl<R: PartialEq + Clone> ModeChanger<R> {
                 Some(req)
             }
             Some(f) => {
-                self.pending = if f.target == req.target { None } else { Some(req) };
+                self.pending = if f.target.as_ref() == Some(&req.target) { None } else { Some(req) };
                 None
             }
         }
     }
 
-    /// `req` is about to be given to a window that reports the mode `before`. A change to the mode the window is
-    /// already in is not waited for.
+    /// [`applied_hold`](Self::applied_hold) with the hold of a window system that animates every fullscreen change.
+    #[cfg(test)]
     pub(crate) fn applied(&mut self, req: ModeReq<R>, before: u32, now: Instant) {
+        let full = |m: u32| m == BK_WINDOW_BORDERLESS || m == BK_WINDOW_EXCLUSIVE;
+        let hold = full(before) || full(req.mode);
+        self.applied_hold(req, before, hold, now);
+    }
+
+    /// `req` is about to be given to a window that reports the mode `before`; `hold` when the system animates the
+    /// change (into or out of native fullscreen), so it counts as under way for at least `MODE_HOLD`. A change to the
+    /// mode the window is already in is not waited for.
+    pub(crate) fn applied_hold(&mut self, req: ModeReq<R>, before: u32, hold: bool, now: Instant) {
         if before == req.mode {
             self.flight = None;
             self.want = None;
             return;
         }
-        let full = |m: u32| m == BK_WINDOW_BORDERLESS || m == BK_WINDOW_EXCLUSIVE;
-        let hold = full(before) || full(req.mode);
-        self.flight = Some(Flight { target: req.target, started: now, resized: None, hold });
+        if hold {
+            self.native_mark = Some(now);
+        }
+        self.flight =
+            Some(Flight { target: Some(req.target), started: now, resized: None, hold, expect: None, arrived: None });
+    }
+
+    /// Hold `req` to be given once the change under way is done, unless a newer change is already held: the second
+    /// step of a change made in two, or a change waiting for another window's fullscreen change.
+    pub(crate) fn defer(&mut self, req: ModeReq<R>) {
+        if self.pending.is_none() {
+            self.pending = Some(req);
+        }
+    }
+
+    /// A change given to the window system failed at once: nothing is under way or wanted any more.
+    pub(crate) fn failed(&mut self) {
+        self.flight = None;
+        self.pending = None;
+        self.want = None;
+    }
+
+    /// brightkiln took the window out of fullscreen and put it back (see `mac::leave`): it resizes twice, so it
+    /// counts as changing until it has been quiet. Nothing changes when a change is already under way.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn restacked(&mut self, now: Instant) {
+        if self.flight.is_none() {
+            self.flight =
+                Some(Flight { target: None, started: now, resized: None, hold: false, expect: None, arrived: None });
+        }
+    }
+
+    /// The change under way is native and ends at `a`: it is done only once the window has got there (see
+    /// [`look`](Self::look)) and stayed for `MODE_QUIET`, or after `NATIVE_TIMEOUT`.
+    pub(crate) fn expect(&mut self, a: Arrive) {
+        if let Some(f) = &mut self.flight {
+            f.expect = Some(a);
+            f.arrived = None;
+        }
+    }
+
+    /// Whether the change under way waits for the window to reach its end (see [`expect`](Self::expect)).
+    pub(crate) fn expecting(&self) -> bool {
+        self.flight.as_ref().is_some_and(|f| f.expect.is_some())
+    }
+
+    /// The window shows `l` now: note when it reached the end of the change under way (and forget it if it left).
+    pub(crate) fn look(&mut self, now: Instant, l: &Look) {
+        if let Some(f) = &mut self.flight {
+            if let Some(a) = f.expect {
+                if !a.reached(l) {
+                    f.arrived = None;
+                } else if f.arrived.is_none() {
+                    f.arrived = Some(now);
+                }
+            }
+        }
+    }
+
+    /// The window's size is `size` now: a change since it was last looked at counts as a resize.
+    pub(crate) fn size(&mut self, now: Instant, size: (u32, u32)) {
+        if self.seen_size.is_some_and(|was| was != size) {
+            self.resized(now);
+        }
+        self.seen_size = Some(size);
+    }
+
+    /// Whether a system-animated (native) fullscreen change is under way.
+    pub(crate) fn native_busy(&self) -> bool {
+        self.flight.as_ref().is_some_and(|f| f.hold)
+    }
+
+    /// When the last native fullscreen change started or ended, if any.
+    pub(crate) fn native_mark(&self) -> Option<Instant> {
+        self.native_mark
+    }
+
+    /// The window is (`native`) or is not in native fullscreen now. A change nobody asked for through brightkiln
+    /// (the green title-bar button on macOS) counts as a native change starting now.
+    pub(crate) fn observe(&mut self, native: bool, now: Instant) {
+        if self.seen_native.is_some_and(|was| was != native) && !self.native_busy() {
+            self.native_mark = Some(now);
+        }
+        self.seen_native = Some(native);
     }
 
     /// The window has resized.
@@ -487,10 +806,23 @@ impl<R: PartialEq + Clone> ModeChanger<R> {
     pub(crate) fn poll(&mut self, now: Instant, reported: u32) -> Option<ModeReq<R>> {
         if let Some(f) = &self.flight {
             let since = now.saturating_duration_since(f.started);
-            let quiet = f.resized.is_some_and(|t| now.saturating_duration_since(t) >= MODE_QUIET);
-            let done = (quiet && (!f.hold || since >= MODE_HOLD)) || since >= MODE_TIMEOUT;
+            let quiet_since = |t: Instant| now.saturating_duration_since(t) >= MODE_QUIET;
+            let done = match f.expect {
+                // Native: there for MODE_QUIET, no resize for MODE_QUIET, MODE_HOLD since it started.
+                Some(_) => {
+                    let there = f.arrived.is_some_and(quiet_since) && f.resized.is_none_or(quiet_since);
+                    (there && since >= MODE_HOLD) || since >= NATIVE_TIMEOUT
+                }
+                None => {
+                    let quiet = f.resized.is_some_and(quiet_since);
+                    (quiet && (!f.hold || since >= MODE_HOLD)) || since >= MODE_TIMEOUT
+                }
+            };
             if !done {
                 return None;
+            }
+            if f.hold {
+                self.native_mark = Some(now);
             }
             self.flight = None;
         }
@@ -527,7 +859,7 @@ fn resolve_mode(
     };
     let target = match mode {
         BK_WINDOW_WINDOWED | BK_WINDOW_MAXIMIZED => ModeTarget::Windowed { maximized: mode == BK_WINDOW_MAXIMIZED },
-        BK_WINDOW_BORDERLESS => ModeTarget::Full(Fullscreen::Borderless(mon)),
+        BK_WINDOW_BORDERLESS => borderless_target(mon),
         _ => {
             let want = video.ok_or(NEED_VIDEO_MODE_ERROR)?;
             let mon = mon.or_else(|| w.current_monitor()).ok_or(NO_MONITOR_ERROR)?;
@@ -538,23 +870,84 @@ fn resolve_mode(
     Ok(ModeReq { target, mode })
 }
 
-fn apply_mode(w: &Window, t: &ModeTarget) {
+/// Give `t` to the window system. `Ok(true)` when only the first of two steps was taken (macOS: leaving native
+/// fullscreen before borderless), so the change must be given again once the window has settled.
+fn apply_mode(w: &Window, t: &ModeTarget) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let ModeTarget::Simple(mon) = t {
+            if w.fullscreen().is_some() {
+                w.set_fullscreen(None);
+                return Ok(true);
+            }
+            mac::enter(w, mon.as_ref())?;
+            return Ok(false);
+        }
+        mac::leave(w); // winit ignores other mode changes while a window is in simple fullscreen
+    }
     match t {
         ModeTarget::Windowed { maximized } => {
             w.set_fullscreen(None);
             w.set_maximized(*maximized);
         }
         ModeTarget::Full(f) => w.set_fullscreen(Some(f.clone())),
+        #[cfg(target_os = "macos")]
+        ModeTarget::Simple(_) => {}
     }
+    Ok(false)
 }
 
-/// Give a mode change to the window system, noting it first (the system may deliver events while it works).
-fn start_mode(w: &Window, input: &RefCell<Input>, req: ModeReq<ModeTarget>) {
+/// Whether native fullscreen entries wait for every window's earlier native changes (see [`native_gate_open`]).
+const NATIVE_GATE: bool = cfg!(target_os = "macos");
+
+/// Give a mode change to the window system, noting it first (the system may deliver events while it works). On
+/// macOS a native fullscreen entry is held while any window's native change is under way or ended less than
+/// `NATIVE_GAP` ago.
+fn start_mode(w: &Window, input: &RefCell<Input>, req: ModeReq<ModeTarget>) -> Result<(), String> {
     let target = req.target.clone();
-    if let Ok(mut inp) = input.try_borrow_mut() {
-        inp.modes.applied(req, window_mode(w), Instant::now());
+    let entry = matches!(target, ModeTarget::Full(_));
+    if NATIVE_GATE && entry {
+        let (busy, last) = native_state();
+        if !native_gate_open(Instant::now(), busy, last) {
+            if let Ok(mut inp) = input.try_borrow_mut() {
+                inp.modes.defer(req);
+            }
+            return Ok(());
+        }
     }
-    apply_mode(w, &target);
+    let hold = w.fullscreen().is_some() || entry;
+    let mut before = window_mode(w);
+    if hold && !entry && before == req.mode {
+        // macOS: a window put in native borderless fullscreen by the user, asked for (simple) borderless. Leaving
+        // native fullscreen must be waited for before the second step, although the mode reads the same now.
+        before = u32::MAX;
+    }
+    let size = |w: &Window| (w.inner_size().width, w.inner_size().height);
+    if let Ok(mut inp) = input.try_borrow_mut() {
+        inp.modes.size(Instant::now(), size(w)); // the size before, so a change made at once is noticed below
+        inp.modes.applied_hold(req.clone(), before, hold, Instant::now());
+        if NATIVE_GATE && hold {
+            // macOS reports a native change before the window gets there: wait for it to arrive.
+            inp.modes.expect(if entry { Arrive::Enter(req.mode) } else { Arrive::Leave });
+        }
+    }
+    match apply_mode(w, &target) {
+        Ok(two_step) => {
+            if let Ok(mut inp) = input.try_borrow_mut() {
+                inp.modes.size(Instant::now(), size(w));
+                if two_step {
+                    inp.modes.defer(req);
+                }
+            }
+            Ok(())
+        }
+        Err(e) => {
+            if let Ok(mut inp) = input.try_borrow_mut() {
+                inp.modes.failed();
+            }
+            Err(e)
+        }
+    }
 }
 
 /// Put the window in `mode`. `monitor` (borderless and exclusive) is a monitor number, `None` for the window's own
@@ -569,10 +962,10 @@ pub(crate) fn set_window_mode(
 ) -> Result<(), String> {
     let req = resolve_mode(w, mode, monitor_no, video)?;
     let now = input.borrow_mut().modes.request(req);
-    if let Some(req) = now {
-        start_mode(w, input, req);
+    match now {
+        Some(req) => start_mode(w, input, req),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Whether a mode change is under way or held for the window.
@@ -589,13 +982,25 @@ pub(crate) fn advance_modes() {
             .iter()
             .filter_map(|e| {
                 let input = e.input.upgrade()?;
-                let req = input.try_borrow_mut().ok()?.modes.poll(Instant::now(), window_mode(&e.window))?;
+                let mut inp = input.try_borrow_mut().ok()?;
+                let now = Instant::now();
+                inp.modes.observe(e.window.fullscreen().is_some(), now);
+                let sz = e.window.inner_size();
+                inp.modes.size(now, (sz.width, sz.height));
+                let mode = window_mode(&e.window);
+                if inp.modes.expecting() {
+                    let monitor = e.window.current_monitor().map(|m| (m.size().width, m.size().height));
+                    let native = e.window.fullscreen().is_some();
+                    inp.modes.look(now, &Look { native, mode, size: (sz.width, sz.height), monitor });
+                }
+                let req = inp.modes.poll(now, mode)?;
+                drop(inp);
                 Some((e.window.clone(), input, req))
             })
             .collect()
     });
     for (w, input, req) in due {
-        start_mode(&w, &input, req);
+        let _ = start_mode(&w, &input, req); // a held change that fails now has no caller to tell
     }
 }
 
@@ -1717,6 +2122,7 @@ pub struct Display {
 impl Drop for Display {
     fn drop(&mut self) {
         self.st.window.set_visible(false); // vanish at once, even if releasing the rest takes a moment
+        window_closing(&self.st.window);
         unregister_window(self.st.window.id());
     }
 }
@@ -2115,6 +2521,255 @@ impl Display {
 
 #[cfg(test)]
 mod tests {
+    // --- The app-wide hold for native fullscreen, two-step changes, simple-fullscreen stacking (5b2c) ---
+
+    #[test]
+    fn native_gate_waits_for_busy_windows_and_the_gap() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        assert!(native_gate_open(t0, false, None));
+        assert!(!native_gate_open(t0, true, None));
+        assert!(!native_gate_open(at(999), false, Some(t0)));
+        assert!(native_gate_open(at(1000), false, Some(t0)));
+        assert!(!native_gate_open(at(5000), true, Some(t0)));
+        // A mark ahead of now (a window closed in fullscreen, plus its exit animation) keeps the gate shut.
+        assert!(!native_gate_open(t0, false, Some(at(1000))));
+        assert!(native_gate_open(at(2000), false, Some(at(1000))));
+    }
+
+    #[test]
+    fn native_marks_at_start_and_end_of_held_changes() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        assert_eq!(c.native_mark(), None);
+        let r = c.request(ModeReq { target: 3, mode: BK_WINDOW_EXCLUSIVE }).unwrap();
+        c.applied_hold(r, BK_WINDOW_WINDOWED, true, t0);
+        assert!(c.native_busy());
+        assert_eq!(c.native_mark(), Some(t0));
+        c.resized(at(100));
+        assert_eq!(c.poll(at(1200), BK_WINDOW_EXCLUSIVE), None);
+        assert!(!c.native_busy());
+        assert_eq!(c.native_mark(), Some(at(1200)));
+        // Without a hold (simple fullscreen) nothing is marked and the change is done once quiet.
+        let r = c.request(ModeReq { target: 1, mode: BK_WINDOW_BORDERLESS }).unwrap();
+        c.applied_hold(r, BK_WINDOW_WINDOWED, false, at(2000));
+        assert!(!c.native_busy());
+        c.resized(at(2010));
+        assert_eq!(c.poll(at(2300), BK_WINDOW_BORDERLESS), None);
+        assert!(!c.changing());
+        assert_eq!(c.native_mark(), Some(at(1200)));
+    }
+
+    #[test]
+    fn observe_marks_native_changes_nobody_asked_for() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        c.observe(false, t0);
+        c.observe(false, at(10));
+        assert_eq!(c.native_mark(), None);
+        c.observe(true, at(20)); // the green title-bar button
+        assert_eq!(c.native_mark(), Some(at(20)));
+        // During a change brightkiln asked for, the change marks itself.
+        let r = c.request(ModeReq { target: 0, mode: BK_WINDOW_WINDOWED }).unwrap();
+        c.applied_hold(r, BK_WINDOW_BORDERLESS, true, at(100));
+        c.observe(false, at(150));
+        assert_eq!(c.native_mark(), Some(at(100)));
+    }
+
+    #[test]
+    fn deferred_second_step_is_given_after_the_first_and_newer_requests_win() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        // Exclusive to (simple) borderless: leave native fullscreen first, then borderless.
+        let r = c.request(ModeReq { target: 1, mode: BK_WINDOW_BORDERLESS }).unwrap();
+        c.applied_hold(r.clone(), BK_WINDOW_EXCLUSIVE, true, t0);
+        c.defer(r.clone());
+        assert!(c.changing());
+        c.resized(at(100));
+        assert_eq!(c.poll(at(500), BK_WINDOW_WINDOWED), None); // held for MODE_HOLD
+        assert_eq!(c.poll(at(1100), BK_WINDOW_WINDOWED), Some(r));
+        // A request during the first step replaces the second step.
+        let r = c.request(ModeReq { target: 1, mode: BK_WINDOW_BORDERLESS }).unwrap();
+        c.applied_hold(r.clone(), BK_WINDOW_EXCLUSIVE, true, at(2000));
+        c.defer(r);
+        let m = ModeReq { target: 2, mode: BK_WINDOW_MAXIMIZED };
+        assert_eq!(c.request(m.clone()), None);
+        c.defer(ModeReq { target: 1, mode: BK_WINDOW_BORDERLESS }); // an older step does not replace it
+        assert_eq!(c.poll(at(5100), BK_WINDOW_WINDOWED), Some(m));
+        // A change held by the app-wide gate (no flight) comes back on every poll until it can be given.
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        let r = c.request(ModeReq { target: 3, mode: BK_WINDOW_EXCLUSIVE }).unwrap();
+        c.defer(r.clone());
+        assert!(c.changing());
+        assert_eq!(c.poll(t0, BK_WINDOW_WINDOWED), Some(r));
+    }
+
+    #[test]
+    fn failed_change_leaves_nothing_under_way() {
+        let t0 = Instant::now();
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        let r = c.request(ModeReq { target: 1, mode: BK_WINDOW_BORDERLESS }).unwrap();
+        c.applied_hold(r, BK_WINDOW_WINDOWED, false, t0);
+        c.failed();
+        assert!(!c.changing());
+        assert_eq!(c.poll(t0 + Duration::from_secs(5), BK_WINDOW_WINDOWED), None);
+    }
+
+    #[test]
+    fn restacked_window_counts_as_changing_until_quiet() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        c.restacked(t0);
+        assert!(c.changing());
+        assert!(!c.native_busy());
+        c.resized(at(20));
+        assert_eq!(c.poll(at(100), BK_WINDOW_BORDERLESS), None);
+        assert!(c.changing());
+        assert_eq!(c.poll(at(300), BK_WINDOW_BORDERLESS), None);
+        assert!(!c.changing());
+        // A request during it is held (its target is nobody's), then given.
+        c.restacked(at(400));
+        let r = ModeReq { target: 0, mode: BK_WINDOW_WINDOWED };
+        assert_eq!(c.request(r.clone()), None);
+        assert_eq!(c.poll(at(400 + 3100), BK_WINDOW_BORDERLESS), Some(r));
+        // It never replaces a change under way.
+        let r = c.request(ModeReq { target: 2, mode: BK_WINDOW_MAXIMIZED }).unwrap();
+        c.applied_hold(r.clone(), BK_WINDOW_WINDOWED, false, at(4000));
+        c.restacked(at(4001));
+        assert_eq!(c.request(r), None); // equal to the flight's target: still the real change
+    }
+
+    #[test]
+    fn size_changes_count_as_resizes_without_events() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        c.size(t0, (800, 600)); // the first look only notes the size
+        let r = c.request(ModeReq { target: 1, mode: BK_WINDOW_BORDERLESS }).unwrap();
+        c.applied_hold(r, BK_WINDOW_WINDOWED, false, t0);
+        c.size(at(10), (800, 600));
+        assert_eq!(c.poll(at(400), BK_WINDOW_BORDERLESS), None);
+        assert!(c.changing()); // no resize seen: still under way
+        c.size(at(500), (1512, 982));
+        assert_eq!(c.poll(at(700), BK_WINDOW_BORDERLESS), None);
+        assert!(c.changing()); // quiet for only 200 ms
+        assert_eq!(c.poll(at(760), BK_WINDOW_BORDERLESS), None);
+        assert!(!c.changing());
+    }
+
+    #[test]
+    fn simple_stack_restacks_windows_that_entered_later() {
+        let mut st: Vec<u32> = Vec::new();
+        for id in [1, 2, 3, 4] {
+            simple_push(&mut st, id);
+        }
+        simple_push(&mut st, 2); // entering again moves it to the end
+        assert_eq!(st, [1, 3, 4, 2]);
+        assert_eq!(simple_remove(&mut st, 3), [4, 2]);
+        assert_eq!(st, [1, 4, 2]);
+        assert_eq!(simple_remove(&mut st, 2), Vec::<u32>::new());
+        assert_eq!(st, [1, 4]);
+        assert_eq!(simple_remove(&mut st, 9), Vec::<u32>::new());
+        assert_eq!(st, [1, 4]);
+        assert_eq!(simple_remove(&mut st, 1), [4]);
+        assert_eq!(st, [4]);
+    }
+
+    #[test]
+    fn fits_monitor_allows_a_notch_but_not_a_transition() {
+        let mon = (3024, 1964);
+        assert!(fits_monitor((3024, 1964), mon));
+        assert!(fits_monitor((3024, 1898), mon)); // below a camera notch
+        assert!(fits_monitor((3025, 1966), mon));
+        assert!(!fits_monitor((6048, 3798), mon)); // mid-transition reading
+        assert!(!fits_monitor((480, 320), mon));
+        assert!(!fits_monitor((3024, 1700), mon));
+        assert!(!fits_monitor((3020, 1964), mon));
+        assert!(!fits_monitor((u32::MAX, u32::MAX), (u32::MAX - 3, u32::MAX)));
+    }
+
+    fn look(native: bool, mode: u32, size: (u32, u32)) -> Look {
+        Look { native, mode, size, monitor: Some((3024, 1964)) }
+    }
+
+    #[test]
+    fn native_entry_is_done_only_when_the_window_got_there() {
+        // The case seen on a Mac: exclusive read at once at the old size, then a size twice the screen, then the
+        // screen; windowed asked for meanwhile is given only after that, and leaving waits for the window to leave.
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        let r = c.request(mode_req(BK_WINDOW_EXCLUSIVE)).unwrap();
+        c.applied_hold(r, BK_WINDOW_WINDOWED, true, t0);
+        c.expect(Arrive::Enter(BK_WINDOW_EXCLUSIVE));
+        assert!(c.expecting());
+        c.size(t0, (480, 320));
+        c.look(at(50), &look(true, BK_WINDOW_EXCLUSIVE, (480, 320)));
+        c.size(at(600), (482, 322));
+        c.look(at(600), &look(true, BK_WINDOW_EXCLUSIVE, (482, 322)));
+        // Quiet, held for MODE_HOLD and reporting the mode: done by the old rule, not here.
+        assert_eq!(c.poll(at(1500), BK_WINDOW_EXCLUSIVE), None);
+        assert!(c.native_busy());
+        let w = mode_req(BK_WINDOW_WINDOWED);
+        assert_eq!(c.request(w.clone()), None);
+        c.size(at(1600), (6048, 3798));
+        c.look(at(1600), &look(true, BK_WINDOW_BORDERLESS, (6048, 3798)));
+        assert_eq!(c.poll(at(2000), BK_WINDOW_BORDERLESS), None);
+        c.size(at(2100), (3024, 1898));
+        c.look(at(2100), &look(true, BK_WINDOW_EXCLUSIVE, (3024, 1898)));
+        assert_eq!(c.poll(at(2300), BK_WINDOW_EXCLUSIVE), None); // there for only 200 ms
+        c.look(at(2360), &look(true, BK_WINDOW_EXCLUSIVE, (3024, 1898)));
+        assert_eq!(c.poll(at(2360), BK_WINDOW_EXCLUSIVE), Some(w.clone()));
+        // Leaving: a fullscreen reading does not count; the window out of fullscreen does.
+        c.applied_hold(w, BK_WINDOW_EXCLUSIVE, true, at(2400));
+        c.expect(Arrive::Leave);
+        c.size(at(2500), (6048, 3798));
+        c.look(at(2500), &look(true, BK_WINDOW_BORDERLESS, (6048, 3798)));
+        assert_eq!(c.poll(at(3600), BK_WINDOW_BORDERLESS), None);
+        c.size(at(3700), (960, 640));
+        c.look(at(3700), &look(false, BK_WINDOW_WINDOWED, (960, 640)));
+        assert_eq!(c.poll(at(3900), BK_WINDOW_WINDOWED), None);
+        c.look(at(3960), &look(false, BK_WINDOW_WINDOWED, (960, 640)));
+        assert_eq!(c.poll(at(3960), BK_WINDOW_WINDOWED), None);
+        assert!(!c.changing());
+    }
+
+    #[test]
+    fn native_arrival_is_forgotten_when_the_window_moves_on_and_times_out_late() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        let r = c.request(mode_req(BK_WINDOW_EXCLUSIVE)).unwrap();
+        c.applied_hold(r, BK_WINDOW_WINDOWED, true, t0);
+        c.expect(Arrive::Enter(BK_WINDOW_EXCLUSIVE));
+        c.look(at(100), &look(true, BK_WINDOW_EXCLUSIVE, (3024, 1964)));
+        c.look(at(900), &look(true, BK_WINDOW_EXCLUSIVE, (6048, 3798))); // a later transition reading
+        c.look(at(1200), &look(true, BK_WINDOW_EXCLUSIVE, (3024, 1964)));
+        assert_eq!(c.poll(at(1300), BK_WINDOW_EXCLUSIVE), None); // back for only 100 ms
+                                                                 // A monitor size not known never counts; MODE_TIMEOUT does not end a native change, NATIVE_TIMEOUT does.
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        let r = c.request(mode_req(BK_WINDOW_EXCLUSIVE)).unwrap();
+        c.applied_hold(r, BK_WINDOW_WINDOWED, true, t0);
+        c.expect(Arrive::Enter(BK_WINDOW_EXCLUSIVE));
+        let mut l = look(true, BK_WINDOW_EXCLUSIVE, (3024, 1964));
+        l.monitor = None;
+        c.look(at(100), &l);
+        assert_eq!(c.poll(at(3500), BK_WINDOW_EXCLUSIVE), None);
+        assert!(c.changing());
+        assert_eq!(c.poll(at(8100), BK_WINDOW_EXCLUSIVE), None);
+        assert!(!c.changing());
+        // expect() with nothing under way (a change to the current mode) does nothing.
+        let mut c: ModeChanger<u32> = ModeChanger::new();
+        c.expect(Arrive::Leave);
+        assert!(!c.expecting());
+        assert!(Arrive::Leave.reached(&look(false, BK_WINDOW_MAXIMIZED, (10, 10))));
+        assert!(!Arrive::Enter(BK_WINDOW_EXCLUSIVE).reached(&look(false, BK_WINDOW_EXCLUSIVE, (3024, 1964))));
+    }
+
     // --- Mode changes held during another (ModeChanger) ---
 
     fn mode_req(m: u32) -> ModeReq<u32> {

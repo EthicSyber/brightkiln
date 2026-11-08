@@ -396,6 +396,14 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
+- On macOS, borderless fullscreen is the instant kind on the current desktop (menu bar and dock hidden), not a
+  fullscreen desktop of its own: winit 0.29 deadlocks when macOS refuses a system fullscreen entry, which an animated
+  borderless change could trigger. Exclusive fullscreen and the title bar's fullscreen button still use the system's
+  animated fullscreen, so brightkiln spaces those out across all its windows (a second apart, none during another);
+  that lowers the risk but cannot remove it until brightkiln moves to winit 0.30.
+- On macOS, exclusive fullscreen asked for by a polled window after a `run()` loop has ended in the same program
+  does not finish (winit 0.29 keeps that loop's exit), and the window then stays fullscreen. Polling alone and
+  `run()` alone are fine; this too goes away with winit 0.30.
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
   loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).

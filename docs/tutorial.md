@@ -192,7 +192,9 @@ limits, and `get_window_size()` gives its size in screen pixels. A GPU window ta
 A window is `WINDOWED`, `BORDERLESS` (covering its monitor at the monitor's own video mode: quick to switch and kind
 to other windows), `MAXIMIZED`, or `EXCLUSIVE` (the monitor switched to a video mode you pick from
 `list_modes()`). Open it in a mode with `window_mode=`, or change it at any time; the window answers with a
-`VIDEORESIZE` event, so a following surface takes the new size like after any resize. F11 is the usual toggle:
+`VIDEORESIZE` event, so a following surface takes the new size like after any resize. On macOS borderless is
+instant, on the current desktop, with no animation (the title bar's fullscreen button still gives the system's
+animated kind). F11 is the usual toggle:
 
 ```python window
 import brightkiln as bk

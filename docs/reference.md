@@ -462,7 +462,16 @@ Change the window's mode, at any time:
 `monitor` picks the monitor for `BORDERLESS` and `EXCLUSIVE`, as a number from `get_monitors()`; `None` means the
 window's own. A `VIDEORESIZE` event follows once the window's size has changed, so a following surface takes the new
 size like after any resize. Raises `ValueError` for an unknown mode or monitor, `EXCLUSIVE` without a video mode, or a
-video mode the monitor does not have; `TypeError` if `video_mode` is not a `VideoMode`. A toggle on F11:
+video mode the monitor does not have; `TypeError` if `video_mode` is not a `VideoMode`.
+
+On macOS, `BORDERLESS` is instant: the window covers its monitor on the current desktop with the menu bar and dock
+hidden, with no animation and no desktop of its own (the title bar's fullscreen button still gives the system's
+animated fullscreen, which reads as `BORDERLESS` too). With `monitor`, the window is moved onto that monitor first;
+an error is raised if it cannot be. Exclusive fullscreen and the button's fullscreen are animated by macOS, so a new
+one waits until no window of the program is in such a change and a second has passed since the last one (closing a
+window in that fullscreen counts); `is_mode_changing()` is True while it waits.
+
+A toggle on F11:
 
 ```python no-run
 if e.type == bk.KEYDOWN and e.key == bk.K_F11:
@@ -1180,7 +1189,16 @@ Change the window's mode, at any time:
 `monitor` picks the monitor for `BORDERLESS` and `EXCLUSIVE`, as a number from `get_monitors()`; `None` means the
 window's own. A `VIDEORESIZE` event follows once the window's size has changed, so a following canvas takes the new
 size like after any resize. Raises `ValueError` for an unknown mode or monitor, `EXCLUSIVE` without a video mode, or a
-video mode the monitor does not have; `TypeError` if `video_mode` is not a `VideoMode`. A toggle on F11:
+video mode the monitor does not have; `TypeError` if `video_mode` is not a `VideoMode`.
+
+On macOS, `BORDERLESS` is instant: the window covers its monitor on the current desktop with the menu bar and dock
+hidden, with no animation and no desktop of its own (the title bar's fullscreen button still gives the system's
+animated fullscreen, which reads as `BORDERLESS` too). With `monitor`, the window is moved onto that monitor first;
+an error is raised if it cannot be. Exclusive fullscreen and the button's fullscreen are animated by macOS, so a new
+one waits until no window of the program is in such a change and a second has passed since the last one (closing a
+window in that fullscreen counts); `is_mode_changing()` is True while it waits.
+
+A toggle on F11:
 
 ```python no-run
 if e.type == bk.KEYDOWN and e.key == bk.K_F11:

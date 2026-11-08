@@ -13,8 +13,8 @@ use super::{Canvas, GpuContext, GpuError};
 use crate::display::{
     create_window, current_monitor, is_joined, join_shared, mode_changing, monitor_count, monitor_info, monitor_name,
     next_window_id, poll_input, presented_by_loop, register_window, return_event_loop, run_loop, set_cursor_shape,
-    set_driver, set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_mode,
-    with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
+    set_driver, set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_closing,
+    window_mode, with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
 };
 use crate::window_size::{
     check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
@@ -91,6 +91,7 @@ fn open_contexts() -> Vec<Arc<GpuContext>> {
 impl Drop for GpuDisplay {
     fn drop(&mut self) {
         self.window.set_visible(false); // vanish at once, even if releasing the GPU objects takes a moment
+        window_closing(&self.window);
         unregister_window(self.window.id());
         let id = self.id();
         let _ = OPEN_CONTEXTS.try_with(|c| {

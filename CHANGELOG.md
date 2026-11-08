@@ -6,13 +6,34 @@ Display fundamentals. A window's surface or GPU canvas can follow the window's s
 at `Ui.scale` instead of stretching); fixed, scaled surfaces stay the default. Windows have size limits and four
 modes (windowed, borderless fullscreen, maximized, exclusive fullscreen at a video mode from a monitor's list), GPU
 windows have vsync control, and a mode change asked for while another is under way is held so the window ends in
-the mode asked for last. More than one window can be open, software and GPU alike, each with its own events, state
+the mode asked for last (on macOS borderless is instant fullscreen on the current desktop). More than one window can be open, software and GPU alike, each with its own events, state
 and id (`BkInputEvent.window`), polled one by one or all driven by one `run()` loop through frame callbacks; GPU
 windows share a GPU context by default. Each window has its own cursor shape (thirteen, plus a per-widget UI
 cursor), and files dragged onto a window arrive as hover, drop and cancel events with full paths. The built-in font
 is reachable from C and Python. All of it from Rust, C and Python, with the UI and editor demos on following
 windows (the editor with a second view) and a new window demo.
 
+- Piece 5b2c, a macOS fix before the release: winit 0.29.15 deadlocks when macOS refuses a system fullscreen entry
+  (seen as a hang when a window was closed while borderless and the next one went borderless at once). On macOS
+  `BORDERLESS` now uses instant fullscreen on the current desktop (menu bar and dock hidden, no animation and no
+  ~400 ms stall; `get_window_mode` still reports `BORDERLESS`), opening borderless included. Leaving it turns it off
+  first; going borderless from system fullscreen leaves that first and finishes once the window has settled; with a
+  monitor number the window is moved there first ("the window could not be moved onto that monitor" otherwise).
+  Several borderless windows are re-stacked when one leaves out of order, so the dock and menu bar come back, and a
+  window closed while borderless gives them back. System fullscreen entries (exclusive, the title-bar button) wait,
+  across all windows, until none is under way and a second has passed since the last started or ended; a window
+  closed in system fullscreen counts. A mode change also notices the window's size changing without a resize
+  event (macOS drops those a window sends between two pumps of a polling loop), so polling loops no longer wait out
+  the 3 s timeout per change. On macOS a system fullscreen change counts as done only once the window has really got
+  there: an entry when the window reports the mode and covers its monitor (allowing for a camera notch), leaving when
+  it is out of system fullscreen, then quiet for 250 ms; readings during the animation (the new mode at the old size,
+  or a size larger than the screen) do not count, and such a change gives up only after 8 s. Known limit on macOS: winit 0.29 keeps the exit a
+  finished `run()` asked for, so exclusive fullscreen asked for by a polled window after a `run()` loop has ended in
+  the same process never finishes its transition and does not come back to windowed (moving to winit 0.30 fixes it). A change asked for right
+  as exclusive fullscreen seemed to settle was lost before. Unit tests of the hold, two-step changes, re-stacking and
+  arrival; `scripts/mac_check_5b2.py` part 3 (`--macos-only`): close while borderless or exclusive then the same at
+  once, two borderless windows, the other monitor, and a hang watchdog; a failing case prints the mode each window
+  ended in and a per-frame trace of the last change.
 - Piece 5b2b, the release. README: the window demo in the demo list, a "Windows and displays" section and a row in
   the tests table; tutorial pointers to `python/window_demo.py` (fullscreen and monitors, more than one window,
   cursor shapes and dropped files, "Where next"), and the old one-line "Dropped files" section folded into

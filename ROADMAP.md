@@ -35,7 +35,9 @@ docs and a demo.
   density, size limits; 2 the same for GPU canvases, window modes (borderless, maximized, exclusive fullscreen with
   video modes), monitors and vsync, and the built-in font from C and Python; 3 more than one window, polled or all
   driven by one `run()`; 4 stretch: cursor shapes and dropped files; 5 the UI and editor demos on following windows,
-  a window demo, mode changes that are never lost, then the version bump.
+  a window demo, mode changes that are never lost, then the version bump. On macOS, borderless is instant
+  fullscreen on the current desktop to keep clear of a winit 0.29 deadlock; moving to winit 0.30 is the complete fix,
+  after which borderless can use the system's own fullscreen again.
 
 ## Next, in order
 
