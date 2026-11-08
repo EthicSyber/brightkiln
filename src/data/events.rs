@@ -3,7 +3,7 @@
 use super::error::{DataError, Pos};
 use super::json::Event;
 use super::json::Step;
-use super::tree::{Attr, Data, Document, NodeId, NO_NODE};
+use super::tree::{Attr, Data, Document, NodeId, Value, NO_NODE};
 use super::{BinaryReader, CsvEvent, CsvReader, JsonReader, XmlEvent, XmlReader};
 
 /// A borrowed event: what writers consume, so walking a tree copies no text.
@@ -121,6 +121,67 @@ impl<'a> Ev<'a> {
             Ev::CData(t) => Event::CData(t.to_string()),
             Ev::Instruction(t, d) => Event::Instruction { target: t.to_string(), data: d.to_string() },
             Ev::Doctype(t) => Event::Doctype(t.to_string()),
+        }
+    }
+}
+
+enum ValueFrame<'a> {
+    Seq(std::slice::Iter<'a, Value>, bool),
+    Obj(std::slice::Iter<'a, (String, Value)>),
+}
+
+/// Hands every event of an owned value to `f`, depth first, without recursion.
+pub(crate) fn walk_value(v: &Value, mut f: impl FnMut(&Ev) -> Result<(), DataError>) -> Result<(), DataError> {
+    let mut stack: Vec<ValueFrame> = Vec::new();
+    let mut cur = Some(v);
+    loop {
+        if let Some(v) = cur.take() {
+            match v {
+                Value::Array(items) => {
+                    f(&Ev::StartArray)?;
+                    stack.push(ValueFrame::Seq(items.iter(), false));
+                }
+                Value::Element { name, attrs, children } => {
+                    f(&Ev::StartElement(name, Attrs::Pairs(attrs)))?;
+                    stack.push(ValueFrame::Seq(children.iter(), true));
+                }
+                Value::Object(entries) => {
+                    f(&Ev::StartObject)?;
+                    stack.push(ValueFrame::Obj(entries.iter()));
+                }
+                Value::Null => f(&Ev::Null)?,
+                Value::Bool(b) => f(&Ev::Bool(*b))?,
+                Value::Int(i) => f(&Ev::Int(*i))?,
+                Value::Float(x) => f(&Ev::Float(*x))?,
+                Value::BigNum(t) => f(&Ev::BigNum(t))?,
+                Value::String(t) => f(&Ev::Str(t))?,
+                Value::Bytes(b) => f(&Ev::Bytes(b))?,
+                Value::Comment(t) => f(&Ev::Comment(t))?,
+                Value::CData(t) => f(&Ev::CData(t))?,
+                Value::Instruction { target, data } => f(&Ev::Instruction(target, data))?,
+                Value::Doctype(t) => f(&Ev::Doctype(t))?,
+            }
+        }
+        let Some(top) = stack.last_mut() else { return Ok(()) };
+        match top {
+            ValueFrame::Seq(it, element) => match it.next() {
+                Some(c) => cur = Some(c),
+                None => {
+                    let end = if *element { Ev::EndElement } else { Ev::EndArray };
+                    stack.pop();
+                    f(&end)?;
+                }
+            },
+            ValueFrame::Obj(it) => match it.next() {
+                Some((k, c)) => {
+                    f(&Ev::Key(k))?;
+                    cur = Some(c);
+                }
+                None => {
+                    stack.pop();
+                    f(&Ev::EndObject)?;
+                }
+            },
         }
     }
 }

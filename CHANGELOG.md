@@ -78,6 +78,18 @@
   an element when its first child is markup (text after that is refused). The `Events` adapter pulls events from
   any `io::Read` through any `PullReader` (`JsonReader`, `XmlReader`, `CsvReader`, `BinaryReader`) as an iterator,
   with `bytes_read` for progress.
+- Piece 3b1, mapping to Rust types: `ToData` (to an owned `Value`) and `FromData` (from a `Node`, so errors keep
+  the source position) for the integers (range-checked, wide ones through bignums), floats (f32 written in its
+  shortest form, bit-exact back), bool, char, String, `()`, Option (null or missing is `None`), Box, Vec,
+  VecDeque, BTreeSet, BTreeMap (string or integer keys), arrays and tuples (exact lengths), `Bytes` (bytes nodes
+  or base64 strings), `Value`, `Vec2` (`[x, y]` or `{x, y}`) and `Color` (`"#rrggbbaa"`, `"#rrggbb"` or
+  `[r, g, b(, a)]`). `bk_data_struct!` (defaults, renamed entries, skipped fields) and `bk_data_enum!` implement
+  both for your own types. `MapOptions` chooses whether unknown fields are errors and whether values read from text
+  (`lenient()`, for CSV and XML). Mapping errors carry a path: `line 3, column 9: players[2].hp: expected an
+  integer, found a string` (`DataError::path`, `in_key`, `in_index`, `new`, and `data::expected`).
+  `Document::map` / `from_data`, `data::from_json` / `to_json` / `from_binary` / `to_binary`, `write_value` on every
+  streaming writer, and `DocBuilder`, which builds one document per value from events (with positions) for
+  reading huge files a record at a time.
 
 ## 0.31.0 (2026-11-07)
 

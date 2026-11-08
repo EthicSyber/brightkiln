@@ -29,7 +29,7 @@ fn bignum_ok(t: &str) -> Result<(), DataError> {
 }
 
 /// The XML rules the tree keeps (names, attributes, instruction targets), for events made in code.
-fn xml_ok(ev: &Ev) -> Result<(), DataError> {
+pub(crate) fn xml_ok(ev: &Ev) -> Result<(), DataError> {
     match ev {
         Ev::StartElement(n, attrs) => {
             if !is_xml_name(n) {
@@ -130,6 +130,12 @@ macro_rules! common_calls {
                 self.step(&ev, pos)?;
             }
             Ok(())
+        }
+
+        /// Writes an owned [`Value`] and everything in it, as its events, wherever a value may come: handy for
+        /// writing a long run of records one at a time (each from [`ToData::to_data`](super::ToData)).
+        pub fn write_value(&mut self, value: &super::Value) -> Result<(), DataError> {
+            super::events::walk_value(value, |ev| self.step(ev, Pos::default()))
         }
 
         /// How many containers are open.

@@ -21,6 +21,10 @@
 //! CSV reads into an array of rows ([`Document::read_csv`]): arrays of fields, or objects keyed by a header row
 //! ([`CsvOptions::header`]); fields are strings unless [`CsvOptions::infer`] types them.
 //!
+//! Rust types map to and from documents through [`ToData`] and [`FromData`] ([`Document::map`], [`from_json`],
+//! [`to_json`]); [`bk_data_struct!`](crate::bk_data_struct) and [`bk_data_enum!`](crate::bk_data_enum) implement
+//! them for your own types, and mapping errors name the path to the value (`players[2].hp`).
+//!
 //! ```
 //! use brightkiln::data::{Document, Kind, WriteOptions};
 //!
@@ -36,20 +40,28 @@
 
 mod base64;
 mod binary;
+mod build;
 mod csv;
 mod error;
 mod events;
 mod json;
+mod map;
 mod tree;
 mod writers;
 mod xml;
 
 pub use base64::{base64_decode, base64_encode};
 pub use binary::BinaryReader;
+pub use build::DocBuilder;
 pub use csv::{CsvEvent, CsvReader};
 pub use error::{DataError, Pos};
 pub use events::{Events, NodeEvents, PullReader};
 pub use json::{Event, JsonReader, Step};
+#[doc(hidden)]
+pub use map::__macro;
+pub use map::{
+    expected, from_binary, from_json, to_binary, to_json, Bytes, DataKey, FromData, MapOptions, ToData, Unknown,
+};
 pub use tree::{Document, Kind, Node, NodeId, Value};
 pub use writers::{BinaryWriter, CsvWriter, JsonWriter, XmlWriter};
 pub use xml::{XmlAttr, XmlEvent, XmlReader};

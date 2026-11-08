@@ -21,7 +21,8 @@ impl Pos {
 /// Why data could not be read, written or changed.
 ///
 /// `line` and `column` are from 1 and `offset` is in bytes; `line` is 0 when the error is not about a place in a
-/// text. Shown as `line 3, column 14: expected ':'`; errors in the binary form (and about nodes read from it) have
+/// text. Shown as `line 3, column 14: expected ':'` (with a mapping path: `line 3, column 14: players[2].hp:
+/// expected an integer, found a string`); errors in the binary form (and about nodes read from it) have
 /// line 0 and a byte offset, shown as `byte 1234: unknown tag 0x41`; otherwise just the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataError {
@@ -29,15 +30,44 @@ pub struct DataError {
     pub column: u32,
     pub offset: u64,
     pub message: String,
+    /// Where in the data a mapping error happened (`players[2].hp`), or empty: see [`DataError::in_key`].
+    pub path: String,
 }
 
 impl DataError {
     pub(crate) fn at(pos: Pos, message: impl Into<String>) -> DataError {
-        DataError { line: pos.line, column: pos.column, offset: pos.offset, message: message.into() }
+        DataError {
+            line: pos.line,
+            column: pos.column,
+            offset: pos.offset,
+            message: message.into(),
+            path: String::new(),
+        }
     }
 
     pub(crate) fn plain(message: impl Into<String>) -> DataError {
         DataError::at(Pos::default(), message)
+    }
+
+    /// An error at `pos` (line 0 for none) with no path, for hand-written [`FromData`](super::FromData) impls.
+    pub fn new(pos: Pos, message: impl Into<String>) -> DataError {
+        DataError::at(pos, message)
+    }
+
+    /// The error with an object key in front of its path: `hp` becomes `player.hp`, and keys that are not plain
+    /// names are quoted (`["max hp"]`).
+    pub fn in_key(mut self, key: &str) -> DataError {
+        let plain = key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        let seg = if plain { key.to_string() } else { format!("[{}]", super::json::quote_json(key)) };
+        self.path = join(seg, &self.path);
+        self
+    }
+
+    /// The error with an array index in front of its path: `hp` becomes `[2].hp`.
+    pub fn in_index(mut self, index: usize) -> DataError {
+        self.path = join(format!("[{index}]"), &self.path);
+        self
     }
 
     /// The place as a [`Pos`].
@@ -46,15 +76,27 @@ impl DataError {
     }
 }
 
+fn join(seg: String, rest: &str) -> String {
+    if rest.is_empty() {
+        seg
+    } else if rest.starts_with('[') {
+        seg + rest
+    } else {
+        seg + "." + rest
+    }
+}
+
 impl fmt::Display for DataError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.line == 0 && self.offset > 0 {
-            write!(f, "byte {}: {}", self.offset, self.message)
-        } else if self.line == 0 {
-            f.write_str(&self.message)
-        } else {
-            write!(f, "line {}, column {}: {}", self.line, self.column, self.message)
+            write!(f, "byte {}: ", self.offset)?;
+        } else if self.line > 0 {
+            write!(f, "line {}, column {}: ", self.line, self.column)?;
         }
+        if !self.path.is_empty() {
+            write!(f, "{}: ", self.path)?;
+        }
+        f.write_str(&self.message)
     }
 }
 
