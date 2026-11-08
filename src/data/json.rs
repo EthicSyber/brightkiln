@@ -544,6 +544,16 @@ pub(crate) fn number_event(t: &str) -> Option<Event> {
     }
 }
 
+/// What a text would be typed as when guessing types (XML's plain mapping, CSV's `infer`): `true` and `false`,
+/// or a number in JSON's syntax; `None` when it stays a string.
+pub(crate) fn infer_event(t: &str) -> Option<Event> {
+    match t {
+        "true" => Some(Event::Bool(true)),
+        "false" => Some(Event::Bool(false)),
+        _ => number_event(t),
+    }
+}
+
 /// `s` as a JSON string, for messages.
 pub(crate) fn quote_json(s: &str) -> String {
     let mut out = String::new();

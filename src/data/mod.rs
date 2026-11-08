@@ -1,4 +1,4 @@
-//! Data formats: one value tree for JSON and XML (and, in later pieces, CSV and brightkiln's own binary form),
+//! Data formats: one value tree for JSON, XML and CSV (and, in a later piece, brightkiln's own binary form),
 //! with line-and-column errors, limits against hostile input, and pull readers for files of any size.
 //!
 //! A [`Document`] holds a tree of nodes addressed by [`NodeId`]. Numbers keep their exactness: a whole number
@@ -14,6 +14,9 @@
 //! [`Kind::Instruction`], [`Kind::Doctype`]; text is strings), so documents round-trip without any convention;
 //! [`Document::to_plain`] and [`Value::from_plain`] map between elements and plain objects.
 //!
+//! CSV reads into an array of rows ([`Document::read_csv`]): arrays of fields, or objects keyed by a header row
+//! ([`CsvOptions::header`]); fields are strings unless [`CsvOptions::infer`] types them.
+//!
 //! ```
 //! use brightkiln::data::{Document, Kind, WriteOptions};
 //!
@@ -28,12 +31,14 @@
 //! ```
 
 mod base64;
+mod csv;
 mod error;
 mod json;
 mod tree;
 mod xml;
 
 pub use base64::{base64_decode, base64_encode};
+pub use csv::{CsvEvent, CsvReader};
 pub use error::{DataError, Pos};
 pub use json::{Event, JsonReader, Step};
 pub use tree::{Document, Kind, Node, NodeId, Value};
@@ -87,6 +92,8 @@ pub struct ReadOptions {
     pub multiple: bool,
     /// What reading XML keeps.
     pub xml: XmlOptions,
+    /// How CSV is laid out and typed.
+    pub csv: CsvOptions,
 }
 
 /// What reading XML keeps. By default everything is kept as written: comments, CDATA sections, processing
@@ -113,13 +120,71 @@ impl Default for XmlOptions {
     }
 }
 
-/// What writing JSON does with NaN and infinities, which JSON cannot hold.
+/// The line end CSV writes after each row. Reading accepts `\n`, `\r\n` and `\r` whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineEnding {
+    /// `\n` (the default).
+    #[default]
+    Lf,
+    /// `\r\n`.
+    CrLf,
+}
+
+/// How CSV is laid out, read and written, in [`ReadOptions::csv`] and [`WriteOptions::csv`].
+///
+/// The separator, quote and comment characters must differ from each other and must not be `\r` or `\n`
+/// (reading or writing fails at once otherwise).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CsvOptions {
+    /// Between fields (default `,`); any character, such as `;` or `\t`.
+    pub separator: char,
+    /// Around fields that hold separators, quotes or line ends (default `"`); doubled inside them.
+    pub quote: char,
+    /// The line end written after each row (default `\n`).
+    pub line_ending: LineEnding,
+    /// Reading: the first row names the columns, and the other rows become objects keyed by them (default
+    /// false: rows are arrays). Repeated names follow [`ReadOptions::duplicates`]. Writing ignores it: object
+    /// rows always get a header row.
+    pub header: bool,
+    /// Reading: type unquoted fields (default false: every field is a string). Empty is null, `true` and
+    /// `false` are bools, and numbers in JSON's syntax are ints, floats or bignums; anything else (`007`, `+5`,
+    /// `1.`, `NaN`, `True`) stays a string.
+    pub infer: bool,
+    /// Reading: rows may have different numbers of fields (default false: an error).
+    pub ragged: bool,
+    /// Writing: quote every string, not only where needed (default false).
+    pub quote_all: bool,
+    /// Skip blank lines (default true). Off, a blank line is a row of one empty field. Writing refuses a row
+    /// that would be a blank line while it is on.
+    pub skip_blank: bool,
+    /// Lines starting with this character are skipped (default none). Writing quotes a row's first field when it
+    /// starts with it.
+    pub comment: Option<char>,
+}
+
+impl Default for CsvOptions {
+    fn default() -> Self {
+        CsvOptions {
+            separator: ',',
+            quote: '"',
+            line_ending: LineEnding::Lf,
+            header: false,
+            infer: false,
+            ragged: false,
+            quote_all: false,
+            skip_blank: true,
+            comment: None,
+        }
+    }
+}
+
+/// What writing does with NaN and infinities, which JSON and CSV cannot hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NonFinite {
     /// Fail (the default).
     #[default]
     Error,
-    /// Write `null`.
+    /// Write `null` (JSON), nothing (XML text) or an empty field (CSV).
     Null,
 }
 
@@ -138,6 +203,8 @@ pub struct WriteOptions {
     pub non_finite: NonFinite,
     /// Start XML text with `<?xml version="1.0" encoding="UTF-8"?>`.
     pub xml_declaration: bool,
+    /// How CSV is written (separator, quote, line ending, `quote_all`, `skip_blank`, comment).
+    pub csv: CsvOptions,
 }
 
 impl WriteOptions {

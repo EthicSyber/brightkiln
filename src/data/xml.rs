@@ -1041,18 +1041,12 @@ fn opts_prefix(rest: &[u8]) -> bool {
 /// zeros, a leading `+`, `NaN` and the like stay strings).
 pub(crate) fn infer_scalar(text: &str, infer: bool) -> Value {
     if infer {
-        match text {
-            "true" => return Value::Bool(true),
-            "false" => return Value::Bool(false),
+        match super::json::infer_event(text) {
+            Some(super::json::Event::Bool(b)) => return Value::Bool(b),
+            Some(super::json::Event::Int(i)) => return Value::Int(i),
+            Some(super::json::Event::Float(f)) => return Value::Float(f),
+            Some(super::json::Event::BigNum(t)) => return Value::BigNum(t),
             _ => {}
-        }
-        if super::json::is_json_number(text) {
-            match super::json::number_event(text) {
-                Some(super::json::Event::Int(i)) => return Value::Int(i),
-                Some(super::json::Event::Float(f)) => return Value::Float(f),
-                Some(super::json::Event::BigNum(t)) => return Value::BigNum(t),
-                _ => {}
-            }
         }
     }
     Value::String(text.to_string())

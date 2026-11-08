@@ -38,6 +38,22 @@
   an element into a plain object (`@attr`, `#text`, repeated children as arrays, text-only elements as their text,
   optional typing of numbers and bools) and `Value::from_plain` turns one back, for mapping. XML nodes written as
   JSON are a clear error. New fuzz target `parse_xml` in the scheduled fuzz jobs.
+- Piece 2b, CSV: `Document::read_csv` / `parse_csv` / `read_csv_from` / `load_csv` read CSV into an array of rows
+  (arrays of fields, or objects keyed by a header row with `CsvOptions::header`, repeated names following
+  `ReadOptions::duplicates`), and `to_csv` / `write_csv` / `save_csv` write arrays of arrays or of objects (a header of
+  every key in first-seen order, repeated keys taking more columns, `sort_keys` sorting them). `CsvOptions` (in both
+  `ReadOptions::csv` and `WriteOptions::csv`) sets the separator and quote (any characters), the written line ending
+  (`LineEnding::Lf` or `CrLf`; reading accepts `\n`, `\r\n` and `\r`), `infer` (unquoted fields typed: empty is null,
+  `true`/`false`, numbers in JSON's syntax as ints, floats or bignums; `007`, `+5`, `1.`, `NaN` stay strings),
+  `ragged` rows (with a header, extra fields keyed by column number), `quote_all`, `skip_blank` and a `comment`
+  character. Quoted fields may span lines and double their quotes; a leading BOM is skipped. The writer quotes only
+  where needed, including any string `infer` would read as something else, so tables round-trip exactly with or
+  without typing; it refuses nested values and a row that would be a blank line while `skip_blank` is on.
+  `CsvReader` is a pull reader in the same shape (`CsvEvent::Field { text, quoted }` / `EndRow`, memory bounded by
+  the largest field, identical events and errors however the input is split). Errors have lines and columns ("this
+  row has 3 fields, but the first row has 2", "a quote inside an unquoted field ..."). Tests: tests/data_csv.rs
+  (proptest round trips of random string, typed and object tables, random bytes read the same in pieces); fuzz
+  target parse_csv.
 
 ## 0.31.0 (2026-11-07)
 

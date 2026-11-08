@@ -47,4 +47,10 @@ path = "fuzz_targets/parse_xml.rs"
 test = false
 doc = false
 
+[[bin]]
+name = "parse_csv"
+path = "fuzz_targets/parse_csv.rs"
+test = false
+doc = false
+
 [workspace]
