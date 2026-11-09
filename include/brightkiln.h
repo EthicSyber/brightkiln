@@ -1640,6 +1640,184 @@
  */
 #define BK_ECS_COLLIDER_SEGMENT 2
 
+/**
+ * JSON text (RFC 8259); with `multiple` in the options, JSON Lines.
+ */
+#define BK_DATA_JSON 0
+
+/**
+ * XML 1.0 text (UTF-8).
+ */
+#define BK_DATA_XML 1
+
+/**
+ * CSV text.
+ */
+#define BK_DATA_CSV 2
+
+/**
+ * brightkiln's binary form.
+ */
+#define BK_DATA_BINARY 3
+
+/**
+ * Node kinds (`bk_data_node_kind`, `BkDataValue.kind`).
+ */
+#define BK_DATA_K_NULL 0
+
+#define BK_DATA_K_BOOL 1
+
+/**
+ * An exact 64-bit integer.
+ */
+#define BK_DATA_K_INT 2
+
+/**
+ * A double.
+ */
+#define BK_DATA_K_FLOAT 3
+
+/**
+ * A number neither an int nor a float can hold, kept as its exact text.
+ */
+#define BK_DATA_K_BIGNUM 4
+
+#define BK_DATA_K_STRING 5
+
+#define BK_DATA_K_BYTES 6
+
+#define BK_DATA_K_ARRAY 7
+
+#define BK_DATA_K_OBJECT 8
+
+/**
+ * An XML element: a name, attributes and children.
+ */
+#define BK_DATA_K_ELEMENT 9
+
+#define BK_DATA_K_COMMENT 10
+
+#define BK_DATA_K_CDATA 11
+
+/**
+ * An XML processing instruction: a target (the name) and data (the text).
+ */
+#define BK_DATA_K_INSTRUCTION 12
+
+#define BK_DATA_K_DOCTYPE 13
+
+/**
+ * Event kinds (`BkDataEvent.kind`).
+ */
+#define BK_DATA_EV_START_OBJECT 1
+
+#define BK_DATA_EV_END_OBJECT 2
+
+#define BK_DATA_EV_START_ARRAY 3
+
+#define BK_DATA_EV_END_ARRAY 4
+
+/**
+ * An object key (the text).
+ */
+#define BK_DATA_EV_KEY 5
+
+#define BK_DATA_EV_NULL 6
+
+#define BK_DATA_EV_BOOL 7
+
+#define BK_DATA_EV_INT 8
+
+#define BK_DATA_EV_FLOAT 9
+
+#define BK_DATA_EV_BIGNUM 10
+
+#define BK_DATA_EV_STRING 11
+
+#define BK_DATA_EV_BYTES 12
+
+/**
+ * An element's start: the name and attributes.
+ */
+#define BK_DATA_EV_START_ELEMENT 13
+
+#define BK_DATA_EV_END_ELEMENT 14
+
+#define BK_DATA_EV_COMMENT 15
+
+#define BK_DATA_EV_CDATA 16
+
+/**
+ * A processing instruction: the target (the name) and data (the text).
+ */
+#define BK_DATA_EV_INSTRUCTION 17
+
+#define BK_DATA_EV_DOCTYPE 18
+
+/**
+ * A CSV reader's raw field (the text; `b` is 1 if it was quoted).
+ */
+#define BK_DATA_EV_FIELD 19
+
+/**
+ * A CSV reader's end of a row.
+ */
+#define BK_DATA_EV_END_ROW 20
+
+/**
+ * `bk_data_reader_next` / `_next_document`: everything fed so far is used up; feed more, or finish.
+ */
+#define BK_DATA_NEED_MORE 0
+
+/**
+ * `bk_data_reader_next` / `_next_document`: an event or a document was given.
+ */
+#define BK_DATA_EVENT 1
+
+/**
+ * `bk_data_reader_next` / `_next_document`: the input is complete.
+ */
+#define BK_DATA_END 2
+
+/**
+ * Repeated object keys: an error.
+ */
+#define BK_DATA_DUP_ERROR 0
+
+/**
+ * Repeated object keys: all kept, in order.
+ */
+#define BK_DATA_DUP_KEEP 1
+
+/**
+ * Repeated object keys: the last one wins.
+ */
+#define BK_DATA_DUP_LAST 2
+
+#define BK_DATA_LF 0
+
+#define BK_DATA_CRLF 1
+
+/**
+ * Writing NaN or an infinity: an error.
+ */
+#define BK_DATA_NONFINITE_ERROR 0
+
+/**
+ * Writing NaN or an infinity: written as null.
+ */
+#define BK_DATA_NONFINITE_NULL 1
+
+/**
+ * Mapping: object entries without a matching field are ignored.
+ */
+#define BK_DATA_UNKNOWN_IGNORE 0
+
+/**
+ * Mapping: object entries without a matching field are an error.
+ */
+#define BK_DATA_UNKNOWN_ERROR 1
+
 #define BK_PAD_BUTTON_SOUTH 0
 
 #define BK_PAD_BUTTON_EAST 1
@@ -2041,6 +2219,21 @@ typedef struct BkCamera BkCamera;
 typedef struct BkCollideGrid BkCollideGrid;
 
 /**
+ * A document: a tree of nodes addressed by `uint32_t` ids (from 1, never reused). Free with `bk_data_doc_free`.
+ */
+typedef struct BkDataDoc BkDataDoc;
+
+/**
+ * A streaming reader: fed bytes, gives events or documents. Free with `bk_data_reader_free`.
+ */
+typedef struct BkDataReader BkDataReader;
+
+/**
+ * A streaming writer: given events or nodes, writes to memory or a file. Free with `bk_data_writer_free`.
+ */
+typedef struct BkDataWriter BkDataWriter;
+
+/**
  * An animation sync: plays the `SpriteAnim` clips it knows into `Sprite.frame`.
  */
 typedef struct BkEcsAnimSync BkEcsAnimSync;
@@ -2059,6 +2252,11 @@ typedef struct BkEcsCommands BkEcsCommands;
  * An emitter sync: makes and moves particle emitters for entities with an `Emitter`.
  */
 typedef struct BkEcsEmitterSync BkEcsEmitterSync;
+
+/**
+ * Entity numbers for components as data: entity fields are written as these numbers, not raw entity bits.
+ */
+typedef struct BkEcsEntityMap BkEcsEntityMap;
 
 /**
  * An entity inspector: an ECS world and the entity whose components it shows in a Ui inspector.
@@ -3790,6 +3988,172 @@ typedef struct {
   const BkSpriteSheet *sheet;
 } BkEcsGpuSpriteImage;
 #endif
+
+/**
+ * CSV options. `separator`, `quote` and `comment` are Unicode code points (`comment` 0: none).
+ */
+typedef struct {
+  uint32_t separator;
+  uint32_t quote;
+  /**
+   * `BK_DATA_LF` or `BK_DATA_CRLF` (writing).
+   */
+  uint32_t line_ending;
+  /**
+   * The first row names the columns: rows become objects.
+   */
+  uint8_t header;
+  /**
+   * Unquoted fields are typed (empty is null, true/false, numbers); otherwise every field is a string.
+   */
+  uint8_t infer;
+  /**
+   * Rows may have fewer or more fields than the first.
+   */
+  uint8_t ragged;
+  /**
+   * Writing: quote every field.
+   */
+  uint8_t quote_all;
+  /**
+   * Reading: skip blank lines.
+   */
+  uint8_t skip_blank;
+  uint32_t comment;
+} BkDataCsvOptions;
+
+/**
+ * Reading and writing options in one struct; fill it with `bk_data_options_default` first. Flags are 0 or 1.
+ * Limits of 0 mean no limit.
+ */
+typedef struct {
+  uint64_t max_depth;
+  /**
+   * Bytes in one string, byte string or number.
+   */
+  uint64_t max_string;
+  uint64_t max_nodes;
+  /**
+   * Bytes of input in all.
+   */
+  uint64_t max_input;
+  /**
+   * `BK_DATA_DUP_*`.
+   */
+  uint32_t duplicates;
+  /**
+   * Several top-level values (JSON Lines, several binary values): the root becomes an array of them.
+   */
+  uint8_t multiple;
+  uint8_t xml_comments;
+  uint8_t xml_cdata;
+  uint8_t xml_instructions;
+  /**
+   * Keep whitespace-only text between elements.
+   */
+  uint8_t xml_whitespace;
+  /**
+   * Trim text at its ends.
+   */
+  uint8_t xml_trim;
+  /**
+   * Check namespace prefixes.
+   */
+  uint8_t xml_namespaces;
+  BkDataCsvOptions csv;
+  /**
+   * Writing: spaces per level (0: compact).
+   */
+  uint32_t indent;
+  uint8_t tabs;
+  uint8_t sort_keys;
+  uint8_t ascii_only;
+  /**
+   * `BK_DATA_NONFINITE_*`.
+   */
+  uint32_t non_finite;
+  uint8_t xml_declaration;
+  /**
+   * Binary: a CRC-32 trailer.
+   */
+  uint8_t checksum;
+  /**
+   * Binary: keep node positions.
+   */
+  uint8_t binary_positions;
+} BkDataOptions;
+
+/**
+ * One node's value. `kind` (a `BK_DATA_K_*`) says which members hold it: `b` (bool), `i` (int), `f` (float; also
+ * the value of ints and bignums coming out), `text` (string, bignum digits, bytes, comment, CDATA, doctype,
+ * instruction data) and `name` (element name, instruction target). Going in, `text`/`name` are `*_len` bytes
+ * (UTF-8 except bytes); coming out they are null and `*_len` is the length: read them with `bk_data_node_text`
+ * and `bk_data_node_name`.
+ */
+typedef struct {
+  uint32_t kind;
+  uint8_t b;
+  int64_t i;
+  double f;
+  const char *text;
+  size_t text_len;
+  const char *name;
+  size_t name_len;
+} BkDataValue;
+
+/**
+ * A place in the input: `line` and `column` from 1 (`line` 0: made in code or read from the binary form),
+ * `offset` in bytes.
+ */
+typedef struct {
+  uint32_t line;
+  uint32_t column;
+  uint64_t offset;
+} BkDataPos;
+
+/**
+ * An XML attribute (name and value, UTF-8), or a CSV column name (`name` only).
+ */
+typedef struct {
+  const char *name;
+  size_t name_len;
+  const char *value;
+  size_t value_len;
+} BkDataAttr;
+
+/**
+ * One streaming event. `kind` is a `BK_DATA_EV_*`; the members are as in `BkDataValue`, plus the attributes of an
+ * element start. Coming out of a reader, `text`, `name` and `attrs` are null and the lengths and `attr_count` are
+ * set: read them with `bk_data_reader_text`, `_name`, `_attr_name` and `_attr_value` (valid until the next call
+ * on the reader). Going into a writer, `pos` is kept only by the binary form with `binary_positions`.
+ */
+typedef struct {
+  uint32_t kind;
+  uint8_t b;
+  int64_t i;
+  double f;
+  const char *text;
+  size_t text_len;
+  const char *name;
+  size_t name_len;
+  const BkDataAttr *attrs;
+  size_t attr_count;
+  BkDataPos pos;
+} BkDataEvent;
+
+/**
+ * Mapping options for `bk_ecs_component_from_data`.
+ */
+typedef struct {
+  /**
+   * `BK_DATA_UNKNOWN_*`.
+   */
+  uint32_t unknown_fields;
+  /**
+   * Read numbers and bools from strings too (and strings from numbers): for text-only sources.
+   */
+  uint8_t from_text;
+} BkDataMapOptions;
 
 #if defined(BK_WINDOW)
 /**
@@ -9916,6 +10280,594 @@ int32_t bk_ecs_inspector_source(const BkEcsInspector *i,
  */
 int32_t bk_ecs_outliner_source(const BkEcsWorld *w,
                                BkUiRowSource *source);
+
+/**
+ * Fills `*opts` with the defaults: limits of depth 256 and strings of 64 MiB, duplicate keys an error, XML
+ * comments, CDATA, instructions, whitespace and namespaces kept, CSV comma separated with `"` quotes and blank
+ * lines skipped, compact writing, and binary checksums on.
+ */
+int32_t bk_data_options_default(BkDataOptions *opts);
+
+/**
+ * Where the error of the last data call on this thread was: 1 with its line, column and byte offset (line 0 with
+ * an offset for the binary form), or 0 when that call succeeded or its error has no position. Null pointers are
+ * skipped.
+ */
+int32_t bk_data_error_position(uint32_t *line,
+                               uint32_t *column,
+                               uint64_t *offset);
+
+/**
+ * The mapping path of the last data call's error (`players[2].hp`), or empty. Writes up to `cap` bytes (not
+ * zero-terminated) and the full length to `*len`.
+ */
+int32_t bk_data_error_path(uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * The last data call's error message alone, without position or path (`bk_last_error_message` has both), or
+ * empty. Written as `bk_data_error_path`.
+ */
+int32_t bk_data_error_text(uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * Makes a document whose root is null. Free with `bk_data_doc_free`.
+ */
+int32_t bk_data_doc_new(BkDataDoc **doc);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_data_doc_free(BkDataDoc *doc);
+
+/**
+ * How many document handles are live (for finding leaks).
+ */
+size_t bk_data_doc_live_handles(void);
+
+/**
+ * Reads `len` bytes in `format` (a `BK_DATA_*` format) into a new document. Errors in the input give
+ * `BK_ERR_DECODE` (see `bk_data_error_position`).
+ */
+int32_t bk_data_parse(uint32_t format,
+                      const uint8_t *bytes,
+                      size_t len,
+                      const BkDataOptions *opts,
+                      BkDataDoc **doc);
+
+/**
+ * Reads the file at `path` (`path_len` bytes of UTF-8) in `format` into a new document. A file that cannot be
+ * read gives `BK_ERR_IO`.
+ */
+int32_t bk_data_load(uint32_t format,
+                     const char *path,
+                     size_t path_len,
+                     const BkDataOptions *opts,
+                     BkDataDoc **doc);
+
+/**
+ * Writes the subtree at `node` in `format`: up to `cap` bytes to `buf` (not zero-terminated) and the full length
+ * to `*len`; call again with a bigger buffer when `*len > cap`.
+ */
+int32_t bk_data_write(const BkDataDoc *doc,
+                      uint32_t node_id,
+                      uint32_t format,
+                      const BkDataOptions *opts,
+                      uint8_t *buf,
+                      size_t cap,
+                      size_t *len);
+
+/**
+ * Writes the subtree at `node` in `format` to the file at `path` (replacing it).
+ */
+int32_t bk_data_save(const BkDataDoc *doc,
+                     uint32_t node_id,
+                     uint32_t format,
+                     const char *path,
+                     size_t path_len,
+                     const BkDataOptions *opts);
+
+/**
+ * Writes the root's id to `*node`.
+ */
+int32_t bk_data_root(const BkDataDoc *doc, uint32_t *node_id);
+
+/**
+ * Writes how many nodes the document holds to `*count`.
+ */
+int32_t bk_data_node_count(const BkDataDoc *doc, size_t *count);
+
+/**
+ * Writes the node's kind (a `BK_DATA_K_*`) to `*kind`.
+ */
+int32_t bk_data_node_kind(const BkDataDoc *doc, uint32_t node_id, uint32_t *kind);
+
+/**
+ * Writes how many items an array, entries an object, or children an element has to `*len` (0 for other kinds).
+ */
+int32_t bk_data_node_len(const BkDataDoc *doc,
+                         uint32_t node_id,
+                         size_t *len);
+
+/**
+ * Writes the node's parent to `*parent` (0 for the root).
+ */
+int32_t bk_data_node_parent(const BkDataDoc *doc, uint32_t node_id, uint32_t *parent);
+
+/**
+ * Writes item `index` of an array, the value of entry `index` of an object, or child `index` of an element to
+ * `*child`.
+ */
+int32_t bk_data_node_child(const BkDataDoc *doc,
+                           uint32_t node_id,
+                           size_t index,
+                           uint32_t *child);
+
+/**
+ * Writes the key of entry `index` of an object as text (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_data_node_key(const BkDataDoc *doc,
+                         uint32_t node_id,
+                         size_t index,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *len);
+
+/**
+ * Finds the first entry with this key in an object: 1 with its value's id in `*child`, or 0.
+ */
+int32_t bk_data_object_find(const BkDataDoc *doc,
+                            uint32_t object,
+                            const char *key,
+                            size_t key_len,
+                            uint32_t *child);
+
+/**
+ * The values of every entry with this key in an object (repeated keys), in order: up to `cap` ids to `arr` and
+ * their number to `*count`.
+ */
+int32_t bk_data_object_find_all(const BkDataDoc *doc,
+                                uint32_t object,
+                                const char *key,
+                                size_t key_len,
+                                uint32_t *arr,
+                                size_t cap,
+                                size_t *count);
+
+/**
+ * Writes the node's value to `*value` (see `BkDataValue`; text and name come out as lengths).
+ */
+int32_t bk_data_node_get(const BkDataDoc *doc, uint32_t node_id, BkDataValue *value);
+
+/**
+ * Writes the node's text (string, bignum digits, raw bytes, comment, CDATA, doctype or instruction data): up to
+ * `cap` bytes, full length to `*len`. Other kinds have no text (`BK_ERR_INVALID`; an element's text is
+ * `bk_data_element_text`).
+ */
+int32_t bk_data_node_text(const BkDataDoc *doc,
+                          uint32_t node_id,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * Writes an element's name or an instruction's target, as `bk_data_node_text`.
+ */
+int32_t bk_data_node_name(const BkDataDoc *doc,
+                          uint32_t node_id,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * Writes where the node was read from to `*pos` (line 0: made in code, or read from the binary form without
+ * positions, where `offset` is its byte offset).
+ */
+int32_t bk_data_node_pos(const BkDataDoc *doc,
+                         uint32_t node_id,
+                         BkDataPos *pos);
+
+/**
+ * 1 if the subtrees are the same (kinds, values, keys in order, attributes; floats to the bit), else 0. The two
+ * documents may be the same one.
+ */
+int32_t bk_data_same(const BkDataDoc *a_doc,
+                     uint32_t a,
+                     const BkDataDoc *b_doc,
+                     uint32_t b);
+
+/**
+ * Writes how many attributes an element has to `*count`.
+ */
+int32_t bk_data_element_attr_count(const BkDataDoc *doc, uint32_t elem, size_t *count);
+
+/**
+ * Writes the name of attribute `index` (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_data_element_attr_name(const BkDataDoc *doc,
+                                  uint32_t elem,
+                                  size_t index,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
+
+/**
+ * Writes the value of attribute `index` (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_data_element_attr_value(const BkDataDoc *doc,
+                                   uint32_t elem,
+                                   size_t index,
+                                   uint8_t *buf,
+                                   size_t cap,
+                                   size_t *len);
+
+/**
+ * Finds the attribute `name`: 1 with its value written (up to `cap` bytes, full length to `*len`), or 0.
+ */
+int32_t bk_data_element_attr(const BkDataDoc *doc,
+                             uint32_t elem,
+                             const char *name,
+                             size_t name_len,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * Finds the attribute `name`: 1 with where its name was read written to `*pos`, or 0.
+ */
+int32_t bk_data_element_attr_pos(const BkDataDoc *doc,
+                                 uint32_t elem,
+                                 const char *name,
+                                 size_t name_len,
+                                 BkDataPos *pos);
+
+/**
+ * Sets the attribute `name` (replacing its value in place, or adding it last).
+ */
+int32_t bk_data_element_set_attr(BkDataDoc *doc,
+                                 uint32_t elem,
+                                 const char *name,
+                                 size_t name_len,
+                                 const char *value,
+                                 size_t value_len);
+
+/**
+ * Removes the attribute `name`: 1, or 0 if there was none.
+ */
+int32_t bk_data_element_remove_attr(BkDataDoc *doc,
+                                    uint32_t elem,
+                                    const char *name,
+                                    size_t name_len);
+
+/**
+ * Writes an element's own text: its string and CDATA children joined (comments and child elements skipped).
+ */
+int32_t bk_data_element_text(const BkDataDoc *doc,
+                             uint32_t elem,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * The namespace URI of an element's name: 1 with it written, or 0 when it has none.
+ */
+int32_t bk_data_element_namespace(const BkDataDoc *doc,
+                                  uint32_t elem,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
+
+/**
+ * The namespace URI of the attribute `name` (prefixed names only): 1 with it written, or 0.
+ */
+int32_t bk_data_element_attr_namespace(const BkDataDoc *doc,
+                                       uint32_t elem,
+                                       const char *name,
+                                       size_t name_len,
+                                       uint8_t *buf,
+                                       size_t cap,
+                                       size_t *len);
+
+/**
+ * Normalizes the text under `node`: adjacent strings and CDATA joined into one string, empty strings removed.
+ */
+int32_t bk_data_normalize_text(BkDataDoc *doc,
+                               uint32_t node_id);
+
+/**
+ * Adds a value under `parent` and writes its id to `*node` (null is fine): pushed last in an array or element
+ * (`key` null), or in an object under `key` (`key_len` bytes), replacing the value of the first entry with that
+ * key in place if there is one (keeping its id). `BK_DATA_K_ARRAY`, `_OBJECT` and `_ELEMENT` add empty ones.
+ */
+int32_t bk_data_add(BkDataDoc *doc,
+                    uint32_t parent,
+                    const char *key,
+                    size_t key_len,
+                    const BkDataValue *value,
+                    uint32_t *node_id);
+
+/**
+ * Adds an entry to an object even if the key is there already (repeated keys), as `bk_data_add`.
+ */
+int32_t bk_data_append(BkDataDoc *doc,
+                       uint32_t object,
+                       const char *key,
+                       size_t key_len,
+                       const BkDataValue *value,
+                       uint32_t *node_id);
+
+/**
+ * Replaces a node's value in place (its id stays; any children are removed).
+ */
+int32_t bk_data_set(BkDataDoc *doc, uint32_t node_id, const BkDataValue *value);
+
+/**
+ * Removes a node and everything under it (not the root). Its id is never used again.
+ */
+int32_t bk_data_remove(BkDataDoc *doc, uint32_t node_id);
+
+/**
+ * Copies the subtree at `src_node` of `src` (which may be `doc` itself) under `parent`, as `bk_data_add`. With
+ * `parent` 0 the copy replaces the root's value.
+ */
+int32_t bk_data_add_copy(BkDataDoc *doc,
+                         uint32_t parent,
+                         const char *key,
+                         size_t key_len,
+                         const BkDataDoc *src,
+                         uint32_t src_node,
+                         uint32_t *node_id);
+
+/**
+ * Makes a streaming reader of `format`. Feed it bytes with `bk_data_reader_feed` (pieces of any size; the
+ * same events as feeding everything at once), say the input is complete with `bk_data_reader_finish`, and take
+ * events with `bk_data_reader_next` or whole documents with `bk_data_reader_next_document`.
+ */
+int32_t bk_data_reader_new(uint32_t format,
+                           const BkDataOptions *opts,
+                           BkDataReader **reader);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_data_reader_free(BkDataReader *reader);
+
+/**
+ * How many reader handles are live (for finding leaks).
+ */
+size_t bk_data_reader_live_handles(void);
+
+/**
+ * Hands the reader `len` more bytes (copied).
+ */
+int32_t bk_data_reader_feed(BkDataReader *reader, const uint8_t *bytes, size_t len);
+
+/**
+ * Says the input is complete.
+ */
+int32_t bk_data_reader_finish(BkDataReader *reader);
+
+/**
+ * Writes how many containers are open to `*depth` (0 for CSV).
+ */
+int32_t bk_data_reader_depth(const BkDataReader *reader, size_t *depth);
+
+/**
+ * The next event: `BK_DATA_EVENT` with it in `*event`, `BK_DATA_NEED_MORE` (feed more, or finish), or
+ * `BK_DATA_END`; errors in the input give `BK_ERR_DECODE` and stay (every later call gives the same error).
+ * JSON, XML and the binary form give the shared events; CSV gives `BK_DATA_EV_FIELD` and `_END_ROW`.
+ */
+int32_t bk_data_reader_next(BkDataReader *reader,
+                            BkDataEvent *event);
+
+/**
+ * The next whole document: `BK_DATA_EVENT` with a new document in `*doc` (free it with `bk_data_doc_free`),
+ * `BK_DATA_NEED_MORE` or `BK_DATA_END`. One document per top-level value (JSON Lines, several binary values; in
+ * XML each top-level node, whitespace between them skipped) and, for CSV, one per row (an array, or an object
+ * with `csv.header`). A reader gives either events or documents, not both.
+ */
+int32_t bk_data_reader_next_document(BkDataReader *reader,
+                                     BkDataDoc **doc);
+
+/**
+ * Writes the last event's text (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_data_reader_text(const BkDataReader *reader, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Writes the last event's name (element name, instruction target).
+ */
+int32_t bk_data_reader_name(const BkDataReader *reader, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Writes the name of the last element start's attribute `index`.
+ */
+int32_t bk_data_reader_attr_name(const BkDataReader *reader,
+                                 size_t index,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+
+/**
+ * Writes the value of the last element start's attribute `index`.
+ */
+int32_t bk_data_reader_attr_value(const BkDataReader *reader,
+                                  size_t index,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
+
+/**
+ * Makes a streaming writer of `format` that writes to memory: drain it with `bk_data_writer_take`. Bytes arrive
+ * in pieces as the writer fills its buffer, and all of them after `bk_data_writer_finish`.
+ */
+int32_t bk_data_writer_new(uint32_t format,
+                           const BkDataOptions *opts,
+                           BkDataWriter **writer);
+
+/**
+ * Makes a streaming writer of `format` that writes to the file at `path` (created or replaced).
+ */
+int32_t bk_data_writer_new_file(uint32_t format,
+                                const char *path,
+                                size_t path_len,
+                                const BkDataOptions *opts,
+                                BkDataWriter **writer);
+
+/**
+ * Makes a JSON Lines writer (one compact value per line, any number of values): to the file at `path`, or to
+ * memory when `path` is null.
+ */
+int32_t bk_data_writer_new_lines(const char *path,
+                                 size_t path_len,
+                                 const BkDataOptions *opts,
+                                 BkDataWriter **writer);
+
+/**
+ * Makes a binary-form writer of several values (any number): to the file at `path`, or to memory when `path`
+ * is null.
+ */
+int32_t bk_data_writer_new_multiple(const char *path,
+                                    size_t path_len,
+                                    const BkDataOptions *opts,
+                                    BkDataWriter **writer);
+
+/**
+ * Frees the handle (null is fine). A file writer not finished leaves its file incomplete.
+ */
+int32_t bk_data_writer_free(BkDataWriter *writer);
+
+/**
+ * How many writer handles are live (for finding leaks).
+ */
+size_t bk_data_writer_live_handles(void);
+
+/**
+ * Writes one event. Events are checked as they come (keys only in objects, one root, the tree's XML rules); the
+ * first error sticks.
+ */
+int32_t bk_data_writer_write(BkDataWriter *writer,
+                             const BkDataEvent *event);
+
+/**
+ * Writes the subtree at `node` of `doc` as events.
+ */
+int32_t bk_data_writer_write_node(BkDataWriter *writer, const BkDataDoc *doc, uint32_t node_id);
+
+/**
+ * CSV: gives every column up front (`count` names, in the `name` members), before the first row; the header is
+ * written even with no rows.
+ */
+int32_t bk_data_writer_columns(BkDataWriter *writer,
+                               const BkDataAttr *names,
+                               size_t count);
+
+/**
+ * Writes how many containers are open to `*depth`.
+ */
+int32_t bk_data_writer_depth(const BkDataWriter *writer, size_t *depth);
+
+/**
+ * Checks that the output is complete and writes out the rest (closing a file). Later writes are refused; a
+ * memory writer can still be drained.
+ */
+int32_t bk_data_writer_finish(BkDataWriter *writer);
+
+/**
+ * Writes how many bytes a memory writer holds, waiting to be taken, to `*count`.
+ */
+int32_t bk_data_writer_pending(const BkDataWriter *writer, size_t *count);
+
+/**
+ * Moves up to `cap` of a memory writer's waiting bytes to `buf` (removing them) and writes how many were moved
+ * to `*len`.
+ */
+int32_t bk_data_writer_take(BkDataWriter *writer,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *len);
+
+/**
+ * Makes an empty entity map. Free with `bk_ecs_entity_map_free`.
+ */
+int32_t bk_ecs_entity_map_new(BkEcsEntityMap **map);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_ecs_entity_map_free(BkEcsEntityMap *map);
+
+/**
+ * How many entity map handles are live (for finding leaks).
+ */
+size_t bk_ecs_entity_map_live_handles(void);
+
+/**
+ * Gives `entity` a number (its existing one, or one past the highest) and writes it to `*number`.
+ */
+int32_t bk_ecs_entity_map_insert(BkEcsEntityMap *map, uint64_t entity, uint32_t *number);
+
+/**
+ * Binds `number` to `entity`: 1, or 0 when `number` is 0 or either is taken already.
+ */
+int32_t bk_ecs_entity_map_bind(BkEcsEntityMap *map, uint32_t number, uint64_t entity);
+
+/**
+ * The number of `entity`: 1 with it in `*number`, or 0.
+ */
+int32_t bk_ecs_entity_map_local(const BkEcsEntityMap *map, uint64_t entity, uint32_t *number);
+
+/**
+ * The entity numbered `number`: 1 with it in `*entity`, or 0.
+ */
+int32_t bk_ecs_entity_map_entity(const BkEcsEntityMap *map, uint32_t number, uint64_t *entity);
+
+/**
+ * Writes how many entities are numbered to `*len`.
+ */
+int32_t bk_ecs_entity_map_len(const BkEcsEntityMap *map, size_t *len);
+
+/**
+ * Writes up to `cap` pairs, by number, to `numbers` and `entities` (either may be null) and how many there are
+ * to `*count`.
+ */
+int32_t bk_ecs_entity_map_entries(const BkEcsEntityMap *map,
+                                  uint32_t *numbers,
+                                  uint64_t *entities,
+                                  size_t cap,
+                                  size_t *count);
+
+/**
+ * Writes the component `component` of `entity` as data: an object of its fields in order (vec2 `[x, y]`, color
+ * `"#rrggbbaa"`, enums by option name, entities as their number in `map` or null; a null `map` is an empty one),
+ * added under `parent` of `doc` as `bk_data_add` does, or made the root with `parent` 0. Its id goes to `*node`.
+ */
+int32_t bk_ecs_component_to_data(const BkEcsWorld *world,
+                                 uint64_t entity,
+                                 uint32_t component,
+                                 const BkEcsEntityMap *map,
+                                 BkDataDoc *doc,
+                                 uint32_t parent,
+                                 const char *key,
+                                 size_t key_len,
+                                 uint32_t *node_id);
+
+/**
+ * Reads the component `component` of `entity` from the object or XML element at `node` of `doc` and adds or
+ * updates it (missing fields keep their values; all fields are read before any is set, so on an error nothing
+ * changes). Entity numbers are looked up in `map` (null: an empty one); null clears an entity field. `opts` may
+ * be null. Errors give `BK_ERR_DECODE` with a position and path (`hp: out of range for i32: 3000000000`).
+ */
+int32_t bk_ecs_component_from_data(BkEcsWorld *world,
+                                   uint64_t entity,
+                                   uint32_t component,
+                                   const BkDataDoc *doc,
+                                   uint32_t node_id,
+                                   const BkEcsEntityMap *map,
+                                   const BkDataMapOptions *opts);
 
 #if defined(BK_GPU)
 /**

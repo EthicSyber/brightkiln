@@ -60,6 +60,8 @@ mod ffi_ecs;
 pub use ffi_ecs::*;
 mod ffi_ecs_sync;
 pub use ffi_ecs_sync::*;
+mod ffi_data;
+pub use ffi_data::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

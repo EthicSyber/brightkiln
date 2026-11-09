@@ -64,6 +64,7 @@ jobs:
       - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/actions_smoke.c -Ltarget/release -lbrightkiln -lm -o actions_smoke && LD_LIBRARY_PATH=target/release ./actions_smoke
       - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/ecs_smoke.c -Ltarget/release -lbrightkiln -lm -o ecs_smoke && LD_LIBRARY_PATH=target/release ./ecs_smoke
       - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/ecs_sync_smoke.c -Ltarget/release -lbrightkiln -lm -o ecs_sync_smoke && LD_LIBRARY_PATH=target/release ./ecs_sync_smoke
+      - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/data_smoke.c -Ltarget/release -lbrightkiln -lm -o data_smoke && LD_LIBRARY_PATH=target/release ./data_smoke
 
   python:
     name: python ${{ matrix.py }} (${{ matrix.os }})

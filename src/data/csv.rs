@@ -400,37 +400,34 @@ fn field_data(text: String, quoted: bool, infer: bool) -> Data {
     Data::Str(text.into_boxed_str())
 }
 
-type Row = Vec<(String, bool, Pos)>;
+pub(crate) type Row = Vec<(String, bool, Pos)>;
 
-fn build(
-    opts: &ReadOptions,
-    mut more: impl FnMut(&mut CsvReader) -> Result<(), DataError>,
-) -> Result<Document, DataError> {
-    let o = opts.csv;
-    let mut r = CsvReader::new(opts);
-    let mut doc = Document::empty();
-    let root = doc.alloc(Data::Array(Vec::new()), 0, Pos::start())?;
-    let mut row: Row = Vec::new();
-    let mut header: Option<Vec<Box<str>>> = None;
-    let mut width: Option<usize> = None;
-    loop {
-        let (event, _) = match r.next()? {
-            Step::NeedMore => {
-                more(&mut r)?;
-                continue;
-            }
-            Step::End => break,
-            Step::Event(CsvEvent::Field { text, quoted }, pos) => {
-                row.push((text, quoted, pos));
-                continue;
-            }
-            Step::Event(e, pos) => (e, pos),
-        };
-        debug_assert_eq!(event, CsvEvent::EndRow);
-        let fields = std::mem::take(&mut row);
+/// Turns finished rows into nodes: the header row, width checks and field typing shared by the tree reader and
+/// the C reader's one-document-per-row mode.
+pub(crate) struct Rows {
+    o: CsvOptions,
+    dup: Duplicates,
+    max_nodes: usize,
+    header: Option<Vec<Box<str>>>,
+    width: Option<usize>,
+}
+
+impl Rows {
+    pub(crate) fn new(opts: &ReadOptions) -> Rows {
+        Rows { o: opts.csv, dup: opts.duplicates, max_nodes: opts.limits.max_nodes, header: None, width: None }
+    }
+
+    /// Adds one finished row under `parent`, or as the root of `doc` when `parent` is `None`. Gives `None` for
+    /// the header row (which makes no node).
+    pub(crate) fn add(
+        &mut self,
+        fields: Row,
+        doc: &mut Document,
+        parent: Option<NodeId>,
+    ) -> Result<Option<NodeId>, DataError> {
         let start = fields.first().map_or(Pos::start(), |f| f.2);
-        if o.header && header.is_none() {
-            if opts.duplicates == Duplicates::Error {
+        if self.o.header && self.header.is_none() {
+            if self.dup == Duplicates::Error {
                 let mut seen = HashSet::new();
                 for (t, _, p) in &fields {
                     if !seen.insert(t.as_str()) {
@@ -438,30 +435,55 @@ fn build(
                     }
                 }
             }
-            header = Some(fields.into_iter().map(|f| f.0.into_boxed_str()).collect());
-            continue;
+            self.header = Some(fields.into_iter().map(|f| f.0.into_boxed_str()).collect());
+            return Ok(None);
         }
-        let expected = match &header {
+        let expected = match &self.header {
             Some(h) => h.len(),
-            None => *width.get_or_insert(fields.len()),
+            None => *self.width.get_or_insert(fields.len()),
         };
-        if !o.ragged && fields.len() != expected {
-            let what = if header.is_some() { "the header has" } else { "the first row has" };
+        if !self.o.ragged && fields.len() != expected {
+            let what = if self.header.is_some() { "the header has" } else { "the first row has" };
             let s = if fields.len() == 1 { "" } else { "s" };
             return Err(DataError::at(start, format!("this row has {} field{s}, but {what} {expected}", fields.len())));
         }
-        let max = opts.limits.max_nodes;
+        let max = self.max_nodes;
         if doc.node_count().saturating_add(1 + fields.len()) > max {
             return Err(DataError::at(start, format!("the document has more nodes than the limit of {max}")));
         }
-        let data = if header.is_some() { Data::Object(Default::default()) } else { Data::Array(Vec::new()) };
-        let id = doc.add_child(root, None, data, start, opts.duplicates)?;
+        let data = if self.header.is_some() { Data::Object(Default::default()) } else { Data::Array(Vec::new()) };
+        let id = match parent {
+            Some(p) => doc.add_child(p, None, data, start, self.dup)?,
+            None => doc.alloc(data, 0, start)?,
+        };
         for (i, (text, quoted, pos)) in fields.into_iter().enumerate() {
-            let key = header.as_ref().map(|h| match h.get(i) {
+            let key = self.header.as_ref().map(|h| match h.get(i) {
                 Some(k) => (k.clone(), pos),
                 None => ((i + 1).to_string().into_boxed_str(), pos),
             });
-            doc.add_child(id, key, field_data(text, quoted, o.infer), pos, opts.duplicates)?;
+            doc.add_child(id, key, field_data(text, quoted, self.o.infer), pos, self.dup)?;
+        }
+        Ok(Some(id))
+    }
+}
+
+fn build(
+    opts: &ReadOptions,
+    mut more: impl FnMut(&mut CsvReader) -> Result<(), DataError>,
+) -> Result<Document, DataError> {
+    let mut r = CsvReader::new(opts);
+    let mut doc = Document::empty();
+    let root = doc.alloc(Data::Array(Vec::new()), 0, Pos::start())?;
+    let mut row: Row = Vec::new();
+    let mut rows = Rows::new(opts);
+    loop {
+        match r.next()? {
+            Step::NeedMore => more(&mut r)?,
+            Step::End => break,
+            Step::Event(CsvEvent::Field { text, quoted }, pos) => row.push((text, quoted, pos)),
+            Step::Event(CsvEvent::EndRow, _) => {
+                rows.add(std::mem::take(&mut row), &mut doc, Some(root))?;
+            }
         }
     }
     Ok(doc)

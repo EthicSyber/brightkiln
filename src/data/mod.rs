@@ -41,7 +41,7 @@
 mod base64;
 mod binary;
 mod build;
-mod csv;
+pub(crate) mod csv;
 mod error;
 mod events;
 mod json;

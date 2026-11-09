@@ -100,6 +100,24 @@
   name, entities by number or null) and `World::component_from_data` (from an object or XML element; adds the
   component, missing fields keep their values, all-or-nothing, `no entity 7 in this document`), for runtime and
   Rust components alike.
+- Piece 4a, the data C API (`bk_data_*`): documents are `BkDataDoc` handles and nodes `uint32_t` ids. Read with
+  `bk_data_parse` / `bk_data_load` in any format (`BK_DATA_JSON`, `_XML`, `_CSV`, `_BINARY`) under one
+  `BkDataOptions` (`bk_data_options_default`; limits, duplicates, multiple values, XML and CSV options, and the
+  writing options), navigate (`bk_data_root`, `_node_kind`, `_len`, `_parent`, `_child`, `_key`, `_pos`,
+  `bk_data_object_find` / `_find_all`), read values through `BkDataValue` with text by length (`bk_data_node_text`,
+  `_name`), work with elements (attributes by index or name with positions, own text, namespaces, set/remove
+  attributes, normalize text), build (`bk_data_add`, `_append`, `_set`, `_remove`, `_add_copy`), compare
+  (`bk_data_same`) and write to a buffer or file (`bk_data_write`, `bk_data_save`). Input errors are
+  `BK_ERR_DECODE`, misuse `BK_ERR_INVALID`; `bk_data_error_position`, `_path` and `_text` give the parts of the last
+  data error. Streaming: `BkDataReader` (`bk_data_reader_new`, `_feed` in any pieces, `_finish`, `_next` giving
+  `BkDataEvent`s with their text, name and attributes read by length; CSV gives raw fields and row ends) or whole
+  documents with `bk_data_reader_next_document` (one per top-level value, one per row for CSV); `BkDataWriter` to
+  memory (`bk_data_writer_take`, `_pending`) or a file, plain, JSON Lines or several binary values, taking events or
+  subtrees, CSV columns up front, order checked. ECS components as data: `BkEcsEntityMap` (`bk_ecs_entity_map_*`),
+  `bk_ecs_component_to_data` and `bk_ecs_component_from_data` (with `BkDataMapOptions`). Internally, CSV's row
+  building is shared by the tree reader and the per-row documents. docs/c-api.md has a Data formats section with
+  runnable examples; tests/ffi_data.rs (C against Rust, pieces against whole, round trips, hostile input) and
+  tests/c/data_smoke.c (in CI).
 
 ## 0.31.0 (2026-11-07)
 

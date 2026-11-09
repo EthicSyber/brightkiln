@@ -412,11 +412,11 @@ pub(crate) fn with_ctx(h: *mut BkEcsSystemCtx, f: impl FnOnce(&mut World, &mut S
     })
 }
 
-fn ecs(e: EcsError) -> i32 {
+pub(crate) fn ecs(e: EcsError) -> i32 {
     invalid(e.to_string())
 }
 
-fn ent(bits: u64) -> Entity {
+pub(crate) fn ent(bits: u64) -> Entity {
     Entity::from_bits(bits)
 }
 

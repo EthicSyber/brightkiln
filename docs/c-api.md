@@ -2483,6 +2483,227 @@ int main(void) {
 }
 ```
 
+## Data formats
+
+`bk_data_*` reads and writes JSON, XML, CSV and brightkiln's binary form (`BK_DATA_JSON`, `_XML`, `_CSV`,
+`_BINARY`) as one tree of nodes. A `BkDataDoc` handle holds a document; its nodes are `uint32_t` ids from 1 (0 is
+none), never reused: a removed node's id stays invalid (`BK_ERR_INVALID`).
+
+- **Options**: one `BkDataOptions` for reading and writing; fill it with `bk_data_options_default` and change what you
+  need (flags are 0 or 1, limits of 0 mean none; `csv` is a `BkDataCsvOptions` with code points for `separator`,
+  `quote` and `comment`). Every call that takes options accepts null for the defaults.
+- **Reading**: `bk_data_parse(format, bytes, len, opts, &doc)` and `bk_data_load(format, path, path_len, opts, &doc)`
+  (`BK_ERR_IO` when the file cannot be read). XML gives an array root of the top-level nodes; CSV an array of rows
+  (arrays, or objects with `csv.header`). Free with `bk_data_doc_free`; `bk_data_doc_new` makes one with a null root.
+- **Errors**: input that cannot be read gives `BK_ERR_DECODE`; anything wrong with what was asked (building, writing,
+  streaming order, a removed node) `BK_ERR_INVALID`. `bk_last_error_message` has the whole text (`line 3, column 14:
+  expected ':'`); `bk_data_error_position(&line, &column, &offset)` answers 1 with the place (line 0 with a byte
+  offset for the binary form), `bk_data_error_path` gives a mapping path (`players[2].hp`) and `bk_data_error_text`
+  the bare message, all about the last data call on this thread.
+- **Nodes**: `bk_data_root`, `bk_data_node_kind` (a `BK_DATA_K_*`), `_len`, `_parent`, `_child(doc, node, index,
+  &child)` (array items, object values, element children), `_key` (an object entry's key), `_pos` (a `BkDataPos`),
+  `bk_data_node_count`, `bk_data_object_find` (1 or 0) and `_find_all` (repeated keys). `bk_data_node_get` fills a
+  `BkDataValue`: `kind`, `b`, `i`, `f` (also set for ints and bignums), and the lengths of `text` and `name`, read
+  with `bk_data_node_text` (strings, bignum digits, bytes, comments, CDATA, doctypes, instruction data) and
+  `bk_data_node_name` (element names, instruction targets). `bk_data_same` compares two subtrees.
+- **Elements**: `bk_data_element_attr_count`, `_attr_name(index)`, `_attr_value(index)`, `_attr(name)` and
+  `_attr_pos(name)` (1 or 0), `_set_attr`, `_remove_attr`, `_text` (its strings and CDATA joined), `_namespace` and
+  `_attr_namespace` (1 with the URI, or 0), and `bk_data_normalize_text`.
+- **Building**: `bk_data_add(doc, parent, key, key_len, &value, &node)` pushes into an array or element (null key) or
+  inserts into an object (an existing key's value is replaced in place, keeping its id); `BK_DATA_K_ARRAY`,
+  `_OBJECT` and `_ELEMENT` add empty ones. `bk_data_append` adds a repeated key, `bk_data_set` replaces a node's value
+  in place, `bk_data_remove` removes a subtree (not the root) and `bk_data_add_copy` copies a subtree from any
+  document (parent 0: as the new root).
+- **Writing**: `bk_data_write(doc, node, format, opts, buf, cap, &len)` writes up to `cap` bytes (not
+  zero-terminated) and sets `len` to the full length: call again with a bigger buffer when `len > cap`.
+  `bk_data_save` writes a file. Bytes are written as base64 strings in the text formats; the binary form keeps them.
+  Every format reads back to the same tree (`bk_data_same`).
+
+Every string goes in as a pointer and a length and comes out through `(buf, cap, &len)`, so a call with a null
+buffer asks for the length first:
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+    const char *json = "{\"name\": \"Ship\", \"hp\": 100, \"tags\": [\"fast\"]}";
+    BkDataDoc *doc = NULL;
+    bk_data_parse(BK_DATA_JSON, (const uint8_t *)json, strlen(json), NULL, &doc);
+    uint32_t root = 0, hp = 0, tags = 0, added = 0;
+    bk_data_root(doc, &root);
+    bk_data_object_find(doc, root, S("hp"), &hp);
+    BkDataValue v;
+    bk_data_node_get(doc, hp, &v);
+    printf("hp %lld\n", (long long)v.i);
+
+    /* Change hp in place, add a tag and a nested object. */
+    BkDataValue hp2 = {BK_DATA_K_INT, 0, 90, 0, NULL, 0, NULL, 0};
+    bk_data_set(doc, hp, &hp2);
+    bk_data_object_find(doc, root, S("tags"), &tags);
+    BkDataValue tag = {BK_DATA_K_STRING, 0, 0, 0, S("shiny"), NULL, 0};
+    bk_data_add(doc, tags, NULL, 0, &tag, &added);
+    BkDataValue obj = {BK_DATA_K_OBJECT, 0, 0, 0, NULL, 0, NULL, 0};
+    uint32_t pos = 0;
+    bk_data_add(doc, root, S("pos"), &obj, &pos);
+    BkDataValue x = {BK_DATA_K_FLOAT, 0, 0, 1.5, NULL, 0, NULL, 0};
+    bk_data_add(doc, pos, S("x"), &x, &added);
+
+    char buf[256];
+    size_t len = 0;
+    bk_data_write(doc, root, BK_DATA_JSON, NULL, (uint8_t *)buf, sizeof buf, &len);
+    printf("%.*s\n", (int)len, buf);
+    int ok = len == strlen("{\"name\":\"Ship\",\"hp\":90,\"tags\":[\"fast\",\"shiny\"],\"pos\":{\"x\":1.5}}");
+
+    /* The same tree as XML: written pretty, read back the same. */
+    BkDataOptions opts;
+    bk_data_options_default(&opts);
+    opts.indent = 2;
+    BkDataDoc *xml = NULL;
+    BkDataValue ship = {BK_DATA_K_ELEMENT, 0, 0, 0, NULL, 0, S("ship")};
+    bk_data_doc_new(&xml);
+    uint32_t xroot = 0;
+    bk_data_root(xml, &xroot);
+    bk_data_set(xml, xroot, &ship);
+    bk_data_element_set_attr(xml, xroot, S("hp"), S("90"));
+    bk_data_write(xml, xroot, BK_DATA_XML, &opts, (uint8_t *)buf, sizeof buf, &len);
+    printf("%.*s\n", (int)len, buf);
+    ok = ok && len == strlen("<ship hp=\"90\"/>");
+
+    /* A mistake in the input: the code, the place and the message. */
+    BkDataDoc *bad = NULL;
+    int32_t r = bk_data_parse(BK_DATA_JSON, (const uint8_t *)"{\"a\": 1,\n \"b\" 2}", 16, NULL, &bad);
+    uint32_t line = 0, column = 0;
+    bk_data_error_position(&line, &column, NULL);
+    len = bk_last_error_message((uint8_t *)buf, sizeof buf);
+    printf("%d at %u:%u: %.*s\n", r, line, column, (int)len, buf);
+    ok = ok && r == BK_ERR_DECODE && line == 2 && column == 6;
+
+    bk_data_doc_free(xml);
+    bk_data_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
+
+### Streaming
+
+- **Readers**: `bk_data_reader_new(format, opts, &r)`; `bk_data_reader_feed(r, bytes, len)` as data arrives (pieces
+  of any size give the same events as the whole) and `bk_data_reader_finish(r)` at the end. `bk_data_reader_next(r,
+  &event)` answers `BK_DATA_EVENT` with a `BkDataEvent`, `BK_DATA_NEED_MORE` (feed more, or finish) or
+  `BK_DATA_END`; an error stays. JSON, XML and the binary form give the shared `BK_DATA_EV_*` events, CSV its raw
+  `BK_DATA_EV_FIELD` (`b` 1 if quoted) and `BK_DATA_EV_END_ROW`. An event's text, name and attributes come out as
+  lengths: read them with `bk_data_reader_text`, `_name`, `_attr_name(index)` and `_attr_value(index)` before the
+  next call. `bk_data_reader_depth` tells how many containers are open.
+- **Documents from a stream**: `bk_data_reader_next_document(r, &doc)` instead gives whole documents (each freed by
+  the caller): one per top-level value (JSON Lines with `multiple`, several binary values; in XML each top-level
+  node), and for CSV one per row, so a file of any size is read a row at a time. A reader gives events or documents,
+  not both.
+- **Writers**: `bk_data_writer_new(format, opts, &w)` writes to memory (`bk_data_writer_pending`, and
+  `bk_data_writer_take(w, buf, cap, &len)` moves out and removes up to `cap` bytes; they arrive in pieces as the
+  writer's buffer fills, and all of them after `bk_data_writer_finish`). `bk_data_writer_new_file` writes a file;
+  `bk_data_writer_new_lines` (JSON Lines) and `_new_multiple` (several binary values) take a path or null for
+  memory. Give it `BkDataEvent`s with `bk_data_writer_write` (strings as pointers and lengths, an element's
+  attributes as `BkDataAttr`s) or whole subtrees with `bk_data_writer_write_node`; the order is checked as it goes
+  and the first error stays. A CSV writer takes an array of rows (arrays or objects), with `bk_data_writer_columns` up front if you like;
+  an XML writer one node, or a document: `BK_DATA_EV_START_ARRAY`, the top-level nodes (one element among them),
+  `BK_DATA_EV_END_ARRAY`.
+  `bk_data_writer_finish` checks that everything is closed.
+
+### Components as data
+
+An entity field is written as a small number from a `BkEcsEntityMap` (`bk_ecs_entity_map_new`, `_insert(map, entity,
+&n)`, `_bind(map, n, entity)`, `_local`, `_entity`, `_len`, `_entries`, `_free`), so saved data never holds raw
+entity bits. `bk_ecs_component_to_data(world, entity, component, map, doc, parent, key, key_len, &node)` adds the
+component as an object of its fields (vec2 `[x, y]`, colour `"#rrggbbaa"`, enums by option name, entities by
+number or null) under `parent`, or as the root with `parent` 0. `bk_ecs_component_from_data(world, entity,
+component, doc, node, map, &map_opts)` reads it back from an object or an XML element, adding the component if
+needed; missing fields keep their values, and on an error (`BK_ERR_DECODE` with a position and a path) nothing
+changes. `BkDataMapOptions { unknown_fields, from_text }` may be null. A null map is an empty one.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+    /* A CSV file read one row at a time, each row an object with typed fields. */
+    const char *csv = "name,hp\nslime,12\ndragon,900\n";
+    BkDataOptions opts;
+    bk_data_options_default(&opts);
+    opts.csv.header = 1;
+    opts.csv.infer = 1;
+    BkDataReader *r = NULL;
+    bk_data_reader_new(BK_DATA_CSV, &opts, &r);
+    bk_data_reader_feed(r, (const uint8_t *)csv, strlen(csv));
+    bk_data_reader_finish(r);
+    int64_t total = 0;
+    BkDataDoc *row = NULL;
+    while (bk_data_reader_next_document(r, &row) == BK_DATA_EVENT) {
+        uint32_t root = 0, hp = 0;
+        BkDataValue v;
+        bk_data_root(row, &root);
+        bk_data_object_find(row, root, S("hp"), &hp);
+        bk_data_node_get(row, hp, &v);
+        total += v.i;
+        bk_data_doc_free(row);
+    }
+    bk_data_reader_free(r);
+    printf("total hp %lld\n", (long long)total);
+
+    /* A component written as JSON events, then read back onto another entity. */
+    BkEcsWorld *w = NULL;
+    bk_ecs_world_new(&w);
+    BkEcsFieldDef fields[2] = {{S("hp"), BK_ECS_FIELD_I32, NULL, 0}, {S("target"), BK_ECS_FIELD_ENTITY, NULL, 0}};
+    uint32_t stats = 0;
+    bk_ecs_register(w, S("Stats"), fields, 2, &stats);
+    uint64_t hero = 0, foe = 0, copy = 0;
+    bk_ecs_spawn(w, &hero);
+    bk_ecs_spawn(w, &foe);
+    bk_ecs_spawn(w, &copy);
+    bk_ecs_add_id(w, hero, stats);
+    BkEcsValue hp = {BK_ECS_FIELD_I32, 30, 0, 0, {0, 0}, 0, 0, NULL, 0};
+    BkEcsValue target = {BK_ECS_FIELD_ENTITY, 0, 0, 0, {0, 0}, 0, foe, NULL, 0};
+    bk_ecs_set_field(w, hero, stats, 0, &hp);
+    bk_ecs_set_field(w, hero, stats, 1, &target);
+
+    BkEcsEntityMap *map = NULL;
+    uint32_t n = 0;
+    bk_ecs_entity_map_new(&map);
+    bk_ecs_entity_map_insert(map, hero, &n);
+    bk_ecs_entity_map_insert(map, foe, &n);
+    BkDataDoc *doc = NULL;
+    uint32_t node = 0;
+    bk_data_doc_new(&doc);
+    bk_ecs_component_to_data(w, hero, stats, map, doc, 0, NULL, 0, &node);
+
+    BkDataWriter *out = NULL;
+    char buf[128];
+    size_t len = 0;
+    bk_data_writer_new(BK_DATA_JSON, NULL, &out);
+    bk_data_writer_write_node(out, doc, node);
+    bk_data_writer_finish(out);
+    bk_data_writer_take(out, (uint8_t *)buf, sizeof buf, &len);
+    bk_data_writer_free(out);
+    printf("%.*s\n", (int)len, buf);
+
+    bk_ecs_component_from_data(w, copy, stats, doc, node, map, NULL);
+    BkEcsValue got;
+    bk_ecs_get_field(w, copy, stats, 1, &got);
+    int ok = total == 912 && len == strlen("{\"hp\":30,\"target\":2}") && got.entity == foe;
+    bk_data_doc_free(doc);
+    bk_ecs_entity_map_free(map);
+    bk_ecs_world_free(w);
+    return ok ? 0 : 1;
+}
+```
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -2511,6 +2732,9 @@ These are compiled and run by the test suite on every change:
   text.
 - `tests/c/ecs_sync_smoke.c`: the ECS built-ins: typed components, every sync as a system in one schedule, sprite
   drawing compared with blitting by hand, and the inspector and outliner in a Ui.
+- `tests/c/data_smoke.c`: data formats: parsing and navigating, building and writing, an error's position, a
+  streaming reader fed a byte at a time, one document per CSV row, a streaming writer, and a component to data and
+  back.
 - `tests/c/ui_smoke.c`: the UI: every kind of widget, layout and rectangles, styles and themes, fonts and images, the
   controls, focus and keys, the pointer, actions navigation, events, the draw list, drawing on a surface, window events
   (with `-DBK_WINDOW`) and a GPU canvas (with `-DBK_GPU`), misuse, then splits, tabs, scrolling, docking and its
@@ -2524,3 +2748,7 @@ The Python package (`python/brightkiln/`) is itself a small, complete example of
 
 Rust ECS component types (`bk_component!` and hand-written `Component` impls) and Rust systems are Rust-only: from C,
 components are reached by id and field, and systems are `BkEcsSystem` callbacks.
+
+The data mapping traits (`ToData` / `FromData`, `bk_data_struct!`, `bk_data_enum!`) and the owned `Value` tree are
+Rust-only: from C, data is read and built through node ids. So is `Events` over a Rust reader: C feeds bytes to a
+`BkDataReader`.
