@@ -9,7 +9,7 @@
 use super::text::quote;
 use super::transform::{propagate_subtree, GlobalTransform2D, Name};
 use super::{Body, ComponentId, Entity, Value, World, WorldTextError};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// (line, column), both 1-based; (0, 0) when not about a place in text.
 pub(crate) type Loc = (usize, usize);
@@ -66,6 +66,9 @@ pub(crate) struct At {
     pub children: Vec<Spec>,
     pub loc: Loc,
     pub entity: Option<Entity>,
+    /// While a saved instance is being written: the `at` edit of the parent prefab child (`usize::MAX` for the
+    /// instance itself) and this child's path segment. `path` is filled in only for edits that are kept.
+    pub up: Option<(usize, Seg)>,
 }
 
 /// An entity with every component in full, after prefabs are applied. `Slot::Ref` holds a serial.
@@ -78,11 +81,11 @@ pub(crate) struct Node {
     pub origin: Option<Origin>,
 }
 
-/// Which instance a node belongs to: the prefab, the node's path in it and its root's serial.
+/// Which instance a node belongs to: the prefab, the node's serial in the prefab and its root's serial.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Origin {
     pub prefab: String,
-    pub path: Vec<usize>,
+    pub serial: usize,
     pub root: usize,
 }
 
@@ -190,6 +193,7 @@ impl At {
             children: Vec::new(),
             loc: (0, 0),
             entity: None,
+            up: None,
         }
     }
 
@@ -204,6 +208,7 @@ impl At {
             children: Vec::with_capacity(self.children.len()),
             loc: self.loc,
             entity: self.entity,
+            up: self.up.clone(),
         }
     }
 }
@@ -289,12 +294,64 @@ pub(crate) struct Prefab {
     pub spec: Spec,
     /// Serials 0.. in preorder, no origins.
     pub expanded: Node,
+    pub shape: Shape,
+}
+
+impl Prefab {
+    fn new(spec: Spec, expanded: Node) -> Prefab {
+        let shape = Shape::of(&expanded);
+        Prefab { spec, expanded, shape }
+    }
+}
+
+/// Where each node of a prefab's expansion sits, by serial: its parent's serial and its index among the parent's
+/// children (`usize::MAX` for the root). Prefab nodes are found by serial, so deep prefabs need no paths.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Shape {
+    pub parent: Vec<usize>,
+    pub index: Vec<usize>,
+}
+
+impl Shape {
+    fn of(root: &Node) -> Shape {
+        let mut sh = Shape::default();
+        let mut stack = vec![(root, usize::MAX, usize::MAX)];
+        while let Some((n, p, i)) = stack.pop() {
+            if sh.parent.len() <= n.serial {
+                sh.parent.resize(n.serial + 1, usize::MAX);
+                sh.index.resize(n.serial + 1, usize::MAX);
+            }
+            sh.parent[n.serial] = p;
+            sh.index[n.serial] = i;
+            stack.extend(n.children.iter().enumerate().map(|(k, c)| (c, n.serial, k)));
+        }
+        sh
+    }
+
+    fn len(&self) -> usize {
+        self.parent.len()
+    }
+}
+
+/// The nodes of a prefab's expansion by serial.
+fn by_serial(root: &Node) -> Vec<&Node> {
+    let mut out: Vec<&Node> = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if out.len() <= n.serial {
+            out.resize(n.serial + 1, root);
+        }
+        out[n.serial] = n;
+        stack.extend(n.children.iter());
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Link {
     pub prefab: String,
-    pub path: Vec<usize>,
+    /// The entity's node in the prefab's expansion (0 for the instance root).
+    pub serial: usize,
     pub root: Entity,
 }
 
@@ -304,7 +361,7 @@ pub(crate) struct Prefabs {
     pub links: BTreeMap<Entity, Link>,
 }
 
-type Groups = BTreeMap<Entity, Vec<(Vec<usize>, Entity)>>;
+type Groups = BTreeMap<Entity, Vec<(usize, Entity)>>;
 
 /// Where a spec written by [`World::live_spec`] goes: child `k`, or child `k` of `at` edit `a`.
 #[derive(Clone, Copy)]
@@ -342,39 +399,87 @@ pub(crate) fn path_text(segs: &[Seg]) -> String {
     parts.join("/")
 }
 
-/// How child `i` of `n` is named in a path: its name when that is unique among its siblings and can be written
+/// How each child of `n` is named in a path: its name when that is unique among its siblings and can be written
 /// in a path, else its index.
-fn seg_of(n: &Node, i: usize) -> Seg {
-    if let Some(name) = &n.children[i].name {
-        let usable = !name.is_empty() && !name.contains('/') && !name.starts_with('[');
-        if usable && n.children.iter().filter(|c| c.name.as_ref() == Some(name)).count() == 1 {
-            return Seg::Name(name.clone());
+fn segs_of(n: &Node) -> Vec<Seg> {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for c in &n.children {
+        if let Some(name) = &c.name {
+            *count.entry(name.as_str()).or_default() += 1;
         }
     }
-    Seg::Index(i)
+    n.children
+        .iter()
+        .enumerate()
+        .map(|(i, c)| match &c.name {
+            Some(name)
+                if !name.is_empty()
+                    && !name.contains('/')
+                    && !name.starts_with('[')
+                    && count.get(name.as_str()) == Some(&1) =>
+            {
+                Seg::Name(name.clone())
+            }
+            _ => Seg::Index(i),
+        })
+        .collect()
 }
 
-fn resolve_path(node: &Node, segs: &[Seg]) -> Result<Vec<usize>, String> {
+/// Finds children by name: a scan for nodes with few children, an index (built once per node) for the others.
+#[derive(Default)]
+struct Names<'n> {
+    ix: HashMap<usize, BTreeMap<&'n str, (usize, usize)>>,
+}
+
+impl<'n> Names<'n> {
+    /// The child of `n` that `s` names: Ok(index), or Err(number of children with that name, 0 or several).
+    fn find(&mut self, n: &'n Node, s: &Seg) -> Result<usize, usize> {
+        let name = match s {
+            Seg::Index(i) => return if *i < n.children.len() { Ok(*i) } else { Err(0) },
+            Seg::Name(name) => name.as_str(),
+        };
+        let (first, count) = if n.children.len() <= 16 {
+            let mut hit = (usize::MAX, 0);
+            for (i, c) in n.children.iter().enumerate() {
+                if c.name.as_deref() == Some(name) {
+                    if hit.1 == 0 {
+                        hit.0 = i;
+                    }
+                    hit.1 += 1;
+                }
+            }
+            hit
+        } else {
+            let ix = self.ix.entry(n as *const Node as usize).or_insert_with(|| {
+                let mut m: BTreeMap<&'n str, (usize, usize)> = BTreeMap::new();
+                for (i, c) in n.children.iter().enumerate() {
+                    if let Some(cn) = &c.name {
+                        m.entry(cn.as_str()).or_insert((i, 0)).1 += 1;
+                    }
+                }
+                m
+            });
+            ix.get(name).copied().unwrap_or((usize::MAX, 0))
+        };
+        if count == 1 {
+            Ok(first)
+        } else {
+            Err(count)
+        }
+    }
+}
+
+fn resolve_path<'n>(node: &'n Node, segs: &[Seg], names: &mut Names<'n>) -> Result<Vec<usize>, String> {
     let mut cur = node;
     let mut out = Vec::with_capacity(segs.len());
     for s in segs {
-        let i = match s {
-            Seg::Index(i) => (*i < cur.children.len()).then_some(*i),
-            Seg::Name(n) => {
-                let hits: Vec<usize> =
-                    (0..cur.children.len()).filter(|&i| cur.children[i].name.as_ref() == Some(n)).collect();
-                if hits.len() > 1 {
-                    return Err(format!(
-                        "{} names {} children here; write [index] for the one meant",
-                        quote(n),
-                        hits.len()
-                    ));
-                }
-                hits.first().copied()
+        let i = match names.find(cur, s) {
+            Ok(i) => i,
+            Err(k) if k > 1 => {
+                let Seg::Name(n) = s else { unreachable!("only names repeat") };
+                return Err(format!("{} names {} children here; write [index] for the one meant", quote(n), k));
             }
-        };
-        let Some(i) = i else {
-            return Err(format!("the prefab has no child {}", quote(&path_text(segs))));
+            Err(_) => return Err(format!("the prefab has no child {}", quote(&path_text(segs)))),
         };
         out.push(i);
         cur = &cur.children[i];
@@ -382,33 +487,11 @@ fn resolve_path(node: &Node, segs: &[Seg]) -> Result<Vec<usize>, String> {
     Ok(out)
 }
 
-pub(crate) fn node_at<'n>(mut n: &'n Node, path: &[usize]) -> Option<&'n Node> {
-    for &i in path {
-        n = n.children.get(i)?;
-    }
-    Some(n)
-}
-
 fn node_at_mut<'n>(mut n: &'n mut Node, path: &[usize]) -> Option<&'n mut Node> {
     for &i in path {
         n = n.children.get_mut(i)?;
     }
     Some(n)
-}
-
-/// Path of every node by serial (serials 0.. as in a cached prefab).
-fn serial_paths(root: &Node) -> BTreeMap<usize, Vec<usize>> {
-    let mut out = BTreeMap::new();
-    let mut stack = vec![(root, Vec::new())];
-    while let Some((n, p)) = stack.pop() {
-        for (i, c) in n.children.iter().enumerate() {
-            let mut q = p.clone();
-            q.push(i);
-            stack.push((c, q));
-        }
-        out.insert(n.serial, p);
-    }
-    out
 }
 
 /// Renumber serials 0.. in preorder (references to nodes no longer there become none) and drop origins.
@@ -509,7 +592,7 @@ pub(crate) fn build_prefabs(
         let mut node = ex.expand(spec)?;
         ex.finish(std::slice::from_mut(&mut node))?;
         let expanded = canonical(node);
-        done.insert(name, Prefab { spec: spec.clone(), expanded });
+        done.insert(name, Prefab::new(spec.clone(), expanded));
     }
     Ok(done)
 }
@@ -567,8 +650,9 @@ impl<'a> Expander<'a> {
         let off = self.next;
         let mut n = base.clone();
         let mut count = 0;
-        let mut stack: Vec<(&mut Node, Vec<usize>)> = vec![(&mut n, Vec::new())];
-        while let Some((x, path)) = stack.pop() {
+        let mut stack: Vec<&mut Node> = vec![&mut n];
+        while let Some(x) = stack.pop() {
+            let serial = x.serial;
             x.serial += off;
             count += 1;
             for (_, slots) in &mut x.comps {
@@ -578,12 +662,8 @@ impl<'a> Expander<'a> {
                     }
                 }
             }
-            x.origin = Some(Origin { prefab: prefab.to_string(), path: path.clone(), root: off });
-            for (i, c) in x.children.iter_mut().enumerate() {
-                let mut p = path.clone();
-                p.push(i);
-                stack.push((c, p));
-            }
+            x.origin = Some(Origin { prefab: prefab.to_string(), serial, root: off });
+            stack.extend(x.children.iter_mut());
         }
         self.next = off + count;
         n
@@ -607,12 +687,16 @@ impl<'a> Expander<'a> {
         }
         self.edit(&mut node, &spec.comps, &spec.removes)?;
         let mut targets: Vec<(Vec<usize>, &'s At)> = Vec::new();
-        for at in &spec.ats {
-            let path = resolve_path(&node, &at.path).map_err(|m| err_at(at.loc, m))?;
-            if targets.iter().any(|t| t.0 == path) {
-                return Err(err_at(at.loc, format!("at {} is given twice", quote(&path_text(&at.path)))));
+        {
+            let mut names = Names::default();
+            let mut seen: BTreeSet<Vec<usize>> = BTreeSet::new();
+            for at in &spec.ats {
+                let path = resolve_path(&node, &at.path, &mut names).map_err(|m| err_at(at.loc, m))?;
+                if !seen.insert(path.clone()) {
+                    return Err(err_at(at.loc, format!("at {} is given twice", quote(&path_text(&at.path)))));
+                }
+                targets.push((path, at));
             }
-            targets.push((path, at));
         }
         Ok(ExFrame { spec, node, targets, target: 0, kids: Vec::new(), next: 0, targets_done: false })
     }
@@ -864,27 +948,28 @@ impl World {
         let mut g: Groups = BTreeMap::new();
         for (e, l) in &self.prefabs.links {
             if self.alive(*e) && self.alive(l.root) {
-                g.entry(l.root).or_default().push((l.path.clone(), *e));
+                g.entry(l.root).or_default().push((l.serial, *e));
             }
         }
         g
     }
 
-    /// The live entities of instance `r` by their path in `base`: each must still sit under its prefab parent.
-    fn matched(&self, r: Entity, base: &Node, group: &[(Vec<usize>, Entity)]) -> BTreeMap<Vec<usize>, Entity> {
-        let mut sorted: Vec<&(Vec<usize>, Entity)> = group.iter().collect();
+    /// The live entities of instance `r` by serial in a prefab of shape `shape`: each must still sit under its
+    /// prefab parent. Members are taken in (serial, entity) order, the first that fits winning.
+    fn matched(&self, r: Entity, shape: &Shape, group: &[(usize, Entity)]) -> Vec<Option<Entity>> {
+        let mut sorted: Vec<(usize, Entity)> = group.to_vec();
         sorted.sort();
-        let mut m: BTreeMap<Vec<usize>, Entity> = BTreeMap::new();
-        for (p, x) in sorted {
-            if node_at(base, p).is_none() || m.contains_key(p) {
+        let mut m: Vec<Option<Entity>> = vec![None; shape.len()];
+        for (sl, x) in sorted {
+            if sl >= m.len() || m[sl].is_some() {
                 continue;
             }
-            let ok = match p.split_last() {
-                None => *x == r,
-                Some((_, parent)) => m.get(parent).is_some_and(|&pe| self.parent(*x) == Some(pe)),
+            let ok = match shape.parent[sl] {
+                usize::MAX => x == r,
+                p => m[p].is_some_and(|pe| self.parent(x) == Some(pe)),
             };
             if ok {
-                m.insert(p.clone(), *x);
+                m[sl] = Some(x);
             }
         }
         m
@@ -892,12 +977,7 @@ impl World {
 
     /// `e` as written: an instance as its edits against its prefab, anything else in full. Each entity is
     /// written by [`World::live_one`] with empty places for the specs under it, which are filled in afterwards.
-    pub(crate) fn live_spec(
-        &self,
-        e: Entity,
-        flat: bool,
-        groups: &BTreeMap<Entity, Vec<(Vec<usize>, Entity)>>,
-    ) -> Spec {
+    pub(crate) fn live_spec(&self, e: Entity, flat: bool, groups: &Groups) -> Spec {
         let mut done: Vec<(Spec, usize, Hole)> = Vec::new();
         let mut todo: Vec<(Entity, bool, usize, Hole)> = vec![(e, flat, usize::MAX, Hole::Child(0))];
         while let Some((x, flat, parent, hole)) = todo.pop() {
@@ -924,7 +1004,7 @@ impl World {
     fn live_one(&self, e: Entity, flat: bool, groups: &Groups) -> (Spec, Vec<(Hole, Entity, bool)>) {
         if !flat {
             if let Some(link) = self.prefabs.links.get(&e) {
-                if link.root == e && link.path.is_empty() {
+                if link.root == e && link.serial == 0 {
                     if let Some(pf) = self.prefabs.map.get(&link.prefab) {
                         if let Some(s) = self.instance_spec(e, &link.prefab, pf, groups) {
                             return s;
@@ -951,16 +1031,17 @@ impl World {
         groups: &Groups,
     ) -> Option<(Spec, Vec<(Hole, Entity, bool)>)> {
         let base = &pf.expanded;
-        let m = self.matched(e, base, groups.get(&e).map_or(&[][..], |v| v));
-        let inside: BTreeSet<Entity> = m.values().copied().collect();
-        let index_of: BTreeMap<Entity, &Vec<usize>> = m.iter().map(|(p, x)| (*x, p)).collect();
+        let m = self.matched(e, &pf.shape, groups.get(&e).map_or(&[][..], |v| v));
+        let inside: BTreeSet<Entity> = m.iter().flatten().copied().collect();
+        let index_of: BTreeMap<Entity, usize> =
+            m.iter().enumerate().filter_map(|(sl, x)| x.map(|x| (x, pf.shape.index[sl]))).collect();
         // Prefab children must come first, in prefab order; otherwise the instance is written in full.
-        for &y in m.values() {
+        for &y in m.iter().flatten() {
             let mut last: Option<usize> = None;
             let mut extra = false;
             for c in self.children(y) {
-                match index_of.get(&c).and_then(|p| p.last()) {
-                    Some(&i) => {
+                match index_of.get(&c).copied().filter(|&i| i != usize::MAX) {
+                    Some(i) => {
                         if extra || last.is_some_and(|l| l >= i) {
                             return None;
                         }
@@ -970,40 +1051,34 @@ impl World {
                 }
             }
         }
-        let mut smap: BTreeMap<usize, Entity> = BTreeMap::new();
-        for (serial, path) in serial_paths(base) {
-            if let Some(&x) = m.get(&path) {
-                smap.insert(serial, x);
-            }
-        }
+        let smap: BTreeMap<usize, Entity> = m.iter().enumerate().filter_map(|(sl, x)| x.map(|x| (sl, x))).collect();
         let extras =
             |y: Entity| -> Vec<Entity> { self.children(y).into_iter().filter(|c| !inside.contains(c)).collect() };
         let mut under: Vec<(Hole, Entity, bool)> = Vec::new();
         let (comps, removes, _) = self.diff(e, base, &smap);
         let mut ats = Vec::new();
-        let mut stack: Vec<(&Node, Vec<usize>, Vec<Seg>)> = Vec::new();
-        for i in (0..base.children.len()).rev() {
-            stack.push((&base.children[i], vec![i], vec![seg_of(base, i)]));
+        // Each prefab child gets an `at` edit holding its parent's edit and its own path segment; paths are made
+        // only for the edits that are kept (see `World::convert`).
+        let mut stack: Vec<(&Node, usize, Seg)> = Vec::new();
+        for (i, sg) in segs_of(base).into_iter().enumerate().rev() {
+            stack.push((&base.children[i], usize::MAX, sg));
         }
-        while let Some((n, path, segs)) = stack.pop() {
-            match m.get(&path) {
+        while let Some((n, up, sg)) = stack.pop() {
+            let mut at = At::new(Vec::new());
+            at.up = Some((up, sg));
+            match m[n.serial] {
                 None => {
-                    let mut at = At::new(segs);
                     at.removed = true;
                     ats.push(at);
                 }
-                Some(&x) => {
+                Some(x) => {
                     let (comps, removes, rename) = self.diff(x, n, &smap);
-                    for i in (0..n.children.len()).rev() {
-                        let mut p = path.clone();
-                        p.push(i);
-                        let mut s = segs.clone();
-                        s.push(seg_of(n, i));
-                        stack.push((&n.children[i], p, s));
+                    let k = ats.len();
+                    for (i, sg) in segs_of(n).into_iter().enumerate().rev() {
+                        stack.push((&n.children[i], k, sg));
                     }
                     let kids = extras(x);
-                    under.extend(kids.iter().enumerate().map(|(k, &c)| (Hole::At(ats.len(), k), c, false)));
-                    let mut at = At::new(segs);
+                    under.extend(kids.iter().enumerate().map(|(j, &c)| (Hole::At(k, j), c, false)));
                     at.rename = rename;
                     at.comps = comps;
                     at.removes = removes;
@@ -1122,15 +1197,9 @@ impl World {
             match item {
                 Item::Spec(s) => {
                     fix(&mut s.comps)?;
+                    fill_paths(&mut s.ats);
                     // Only edits with nothing in them are dropped, so no reference is skipped.
-                    s.ats.retain(|a| {
-                        a.removed
-                            || a.id.is_some()
-                            || a.rename.is_some()
-                            || !a.comps.is_empty()
-                            || !a.removes.is_empty()
-                            || !a.children.is_empty()
-                    });
+                    s.ats.retain(kept);
                     stack.extend(s.children.iter_mut().rev().map(Item::Spec));
                     stack.extend(s.ats.iter_mut().rev().map(Item::At));
                 }
@@ -1174,7 +1243,7 @@ impl World {
             }
             if let Some(o) = &n.origin {
                 if let Some(&root) = made.get(&o.root) {
-                    self.prefabs.links.insert(*e, Link { prefab: o.prefab.clone(), path: o.path.clone(), root });
+                    self.prefabs.links.insert(*e, Link { prefab: o.prefab.clone(), serial: o.serial, root });
                 }
             }
         }
@@ -1222,116 +1291,160 @@ impl World {
 
     fn commit_prefabs(&mut self, built: BTreeMap<String, Prefab>) {
         let old = std::mem::replace(&mut self.prefabs.map, built);
-        let changed: Vec<(String, Node, Node)> = self
+        let changed: Vec<(String, Prefab, Prefab)> = self
             .prefabs
             .map
             .iter()
             .filter_map(|(n, p)| {
                 let o = old.get(n)?;
-                (o.expanded != p.expanded).then(|| (n.clone(), o.expanded.clone(), p.expanded.clone()))
+                (o.expanded != p.expanded).then(|| (n.clone(), o.clone(), p.clone()))
             })
             .collect();
-        for (n, o, p) in changed {
-            self.update_instances(&n, &o, &p);
-        }
-    }
-
-    fn update_instances(&mut self, name: &str, old: &Node, new: &Node) {
-        self.prune_links();
-        let groups = self.groups();
-        let roots: Vec<Entity> = self
-            .prefabs
-            .links
-            .iter()
-            .filter(|(e, l)| l.prefab == name && l.path.is_empty() && l.root == **e)
-            .map(|(e, _)| *e)
-            .collect();
-        for r in roots {
-            let group = groups.get(&r).cloned().unwrap_or_default();
-            self.update_one(name, r, old, new, &group);
-        }
-    }
-
-    /// Bring instance `r` from prefab version `old` to `new`, keeping its own edits.
-    fn update_one(&mut self, name: &str, r: Entity, old: &Node, new: &Node, group: &[(Vec<usize>, Entity)]) {
-        let m_old = self.matched(r, old, group);
-        if !m_old.contains_key(&Vec::new()) {
+        if changed.is_empty() {
             return;
         }
-        // Old nodes correspond to new ones by path (names where unique), parent by parent.
-        let mut corr: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
-        corr.insert(Vec::new(), Vec::new());
-        let mut stack: Vec<(&Node, Vec<usize>, Vec<Seg>)> = vec![(old, Vec::new(), Vec::new())];
-        while let Some((n, path, segs)) = stack.pop() {
-            for i in 0..n.children.len() {
-                let mut p = path.clone();
-                p.push(i);
-                let mut s = segs.clone();
-                s.push(seg_of(n, i));
-                if let Ok(np) = resolve_path(new, &s) {
-                    if corr.get(&path).is_some_and(|pp| pp[..] == np[..np.len() - 1]) {
-                        corr.insert(p.clone(), np);
-                    }
-                }
-                stack.push((&n.children[i], p, s));
+        // Links and groups are gathered once; entities destroyed by one update are skipped by the later ones.
+        self.prune_links();
+        let groups = self.groups();
+        let mut roots: BTreeMap<String, Vec<Entity>> = BTreeMap::new();
+        for (e, l) in &self.prefabs.links {
+            if l.serial == 0 && l.root == *e {
+                roots.entry(l.prefab.clone()).or_default().push(*e);
             }
         }
-        let mut m_new: BTreeMap<Vec<usize>, Entity> = BTreeMap::new();
-        let mut back: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+        let mut updated = Vec::new();
+        for (n, o, p) in changed {
+            let Some(rs) = roots.get(&n) else { continue };
+            let (on, nn) = (by_serial(&o.expanded), by_serial(&p.expanded));
+            for &r in rs {
+                if !self.alive(r) || self.prefabs.links.get(&r).is_none_or(|l| l.prefab != n || l.root != r) {
+                    continue;
+                }
+                let group = groups.get(&r).map_or(&[][..], |v| v);
+                if self.update_one(&n, r, (&o.shape, &on), (&p.shape, &nn), group) {
+                    updated.push(r);
+                }
+            }
+        }
+        self.prune_links();
+        // World transforms once for the updated instances, each tree from its topmost updated root.
+        for r in self.topmost(&updated) {
+            propagate_subtree(self, r);
+        }
+    }
+
+    /// The live entities of `roots` (in their order) that have none of the others above them.
+    fn topmost(&self, roots: &[Entity]) -> Vec<Entity> {
+        let set: BTreeSet<Entity> = roots.iter().copied().filter(|&r| self.alive(r)).collect();
+        // Whether an entity has a member of `set` above it (itself excluded), for every entity walked.
+        let mut above: BTreeMap<Entity, bool> = BTreeMap::new();
+        let mut out = Vec::new();
+        for &r in roots {
+            if !set.contains(&r) {
+                continue;
+            }
+            let mut chain = vec![r];
+            let mut known = false;
+            while let Some(p) = self.parent(*chain.last().expect("a link")) {
+                if let Some(&v) = above.get(&p) {
+                    known = v || set.contains(&p);
+                    break;
+                }
+                chain.push(p);
+            }
+            for &x in chain.iter().rev() {
+                above.insert(x, known);
+                known = known || set.contains(&x);
+            }
+            if !above[&r] {
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    /// Bring instance `r` from prefab version `old` to `new` (shapes and nodes by serial), keeping its own edits.
+    /// False when `r` no longer matches the old prefab (nothing done).
+    fn update_one(
+        &mut self,
+        name: &str,
+        r: Entity,
+        old: (&Shape, &[&Node]),
+        new: (&Shape, &[&Node]),
+        group: &[(usize, Entity)],
+    ) -> bool {
+        let (os, on) = old;
+        let (ns, nn) = new;
+        let group: Vec<(usize, Entity)> = group.iter().copied().filter(|&(_, x)| self.alive(x)).collect();
+        let m_old = self.matched(r, os, &group);
+        if m_old[0].is_none() {
+            return false;
+        }
+        // Old nodes correspond to new ones by path segment (names where unique), parent by parent; serial order
+        // visits parents first.
+        let mut corr: Vec<Option<usize>> = vec![None; on.len()];
+        corr[0] = Some(0);
+        let mut names = Names::default();
+        for sl in 0..on.len() {
+            let Some(np) = corr[sl] else { continue };
+            let (o, nw) = (on[sl], nn[np]);
+            for (c, sg) in o.children.iter().zip(segs_of(o)) {
+                if let Ok(j) = names.find(nw, &sg) {
+                    corr[c.serial] = Some(nw.children[j].serial);
+                }
+            }
+        }
+        let mut m_new: Vec<Option<Entity>> = vec![None; nn.len()];
+        let mut back: Vec<Option<usize>> = vec![None; nn.len()];
         let mut doomed = Vec::new();
-        for (op, &x) in &m_old {
-            match corr.get(op) {
+        for (sl, x) in m_old.iter().enumerate() {
+            let Some(x) = *x else { continue };
+            match corr[sl] {
                 Some(np) => {
-                    m_new.insert(np.clone(), x);
-                    back.insert(np.clone(), op.clone());
+                    m_new[np] = Some(x);
+                    back[np] = Some(sl);
                 }
                 None => doomed.push(x),
             }
         }
-        let deleted: BTreeSet<Vec<usize>> =
-            corr.iter().filter(|(op, _)| !m_old.contains_key(*op)).map(|(_, np)| np.clone()).collect();
-        let mut smap_old: BTreeMap<usize, Entity> = BTreeMap::new();
-        for (s, p) in serial_paths(old) {
-            if let Some(&x) = m_old.get(&p) {
-                smap_old.insert(s, x);
+        let mut deleted = vec![false; nn.len()];
+        for (sl, c) in corr.iter().enumerate() {
+            if let (Some(np), None) = (c, m_old[sl]) {
+                deleted[*np] = true;
             }
         }
+        let smap_old: BTreeMap<usize, Entity> =
+            m_old.iter().enumerate().filter_map(|(sl, x)| x.map(|x| (sl, x))).collect();
         // Make the new prefab children.
-        let mut created: BTreeSet<Vec<usize>> = BTreeSet::new();
-        let mut stack: Vec<(&Node, Vec<usize>)> = vec![(new, Vec::new())];
-        while let Some((n, p)) = stack.pop() {
-            if !p.is_empty() && !m_new.contains_key(&p) {
-                if deleted.contains(&p) {
+        let mut created = vec![false; nn.len()];
+        let mut stack: Vec<&Node> = vec![nn[0]];
+        while let Some(n) = stack.pop() {
+            let sl = n.serial;
+            if sl != 0 && m_new[sl].is_none() {
+                if deleted[sl] {
                     continue;
                 }
-                let Some(&parent) = m_new.get(&p[..p.len() - 1]) else { continue };
+                let Some(parent) = m_new[ns.parent[sl]] else { continue };
                 let e = self.spawn();
                 let _ = self.set_parent(e, Some(parent), usize::MAX);
                 if let Some(nm) = &n.name {
                     self.insert(e, Name::new(nm));
                 }
-                m_new.insert(p.clone(), e);
-                created.insert(p.clone());
+                m_new[sl] = Some(e);
+                created[sl] = true;
             }
-            for i in (0..n.children.len()).rev() {
-                let mut q = p.clone();
-                q.push(i);
-                stack.push((&n.children[i], q));
-            }
+            stack.extend(n.children.iter().rev());
         }
-        let mut smap_new: BTreeMap<usize, Entity> = BTreeMap::new();
-        for (s, p) in serial_paths(new) {
-            if let Some(&x) = m_new.get(&p) {
-                smap_new.insert(s, x);
-            }
-        }
+        let smap_new: BTreeMap<usize, Entity> =
+            m_new.iter().enumerate().filter_map(|(sl, x)| x.map(|x| (sl, x))).collect();
         let name_id = self.component_id::<Name>();
-        for (np, &x) in &m_new {
-            let Some(nn) = node_at(new, np) else { continue };
-            self.prefabs.links.insert(x, Link { prefab: name.to_string(), path: np.clone(), root: r });
-            let on = if created.contains(np) { None } else { back.get(np).and_then(|op| node_at(old, op)) };
-            let Some(on) = on else {
-                for (id, slots) in &nn.comps {
+        for (sl, x) in m_new.iter().enumerate() {
+            let Some(x) = *x else { continue };
+            let nd = nn[sl];
+            self.prefabs.links.insert(x, Link { prefab: name.to_string(), serial: sl, root: r });
+            let od = if created[sl] { None } else { back[sl].map(|op| on[op]) };
+            let Some(od) = od else {
+                for (id, slots) in &nd.comps {
                     let _ = self.add_id(x, *id);
                     for (f, s) in slots.iter().enumerate() {
                         let _ = self.set_field(x, *id, f, &resolve(s, &smap_new));
@@ -1340,8 +1453,8 @@ impl World {
                 continue;
             };
             let live = self.saved_components(x);
-            for (id, nslots) in &nn.comps {
-                let oslots = on.comps.iter().find(|c| c.0 == *id).map(|c| &c.1);
+            for (id, nslots) in &nd.comps {
+                let oslots = od.comps.iter().find(|c| c.0 == *id).map(|c| &c.1);
                 match (live.contains(id), oslots) {
                     (true, Some(oslots)) => {
                         for (f, ns) in nslots.iter().enumerate() {
@@ -1360,8 +1473,8 @@ impl World {
                     _ => {}
                 }
             }
-            for (id, oslots) in &on.comps {
-                if nn.comps.iter().any(|c| c.0 == *id) || !live.contains(id) {
+            for (id, oslots) in &od.comps {
+                if nd.comps.iter().any(|c| c.0 == *id) || !live.contains(id) {
                     continue;
                 }
                 let unchanged = oslots
@@ -1373,10 +1486,10 @@ impl World {
                 }
             }
             let live_name = self.get::<Name>(x).map(|n| n.name.clone());
-            if np.is_empty() || live_name != on.name {
+            if sl == 0 || live_name != od.name {
                 continue;
             }
-            match (&nn.name, name_id) {
+            match (&nd.name, name_id) {
                 (Some(nm), _) => {
                     self.insert(x, Name::new(nm));
                 }
@@ -1390,9 +1503,28 @@ impl World {
             self.prefabs.links.remove(&x);
             self.destroy(x);
         }
+        // Members that did not match the old prefab (moved out of place) follow their node to the new prefab, or
+        // stop being part of the instance when it has none there.
+        let placed: BTreeSet<Entity> = m_new.iter().flatten().copied().collect();
+        for &(sl, x) in &group {
+            if placed.contains(&x) || !self.alive(x) || self.prefabs.links.get(&x).is_none_or(|l| l.root != r) {
+                continue;
+            }
+            match corr.get(sl).copied().flatten() {
+                Some(np) => {
+                    if let Some(l) = self.prefabs.links.get_mut(&x) {
+                        l.serial = np;
+                    }
+                }
+                None => {
+                    self.prefabs.links.remove(&x);
+                }
+            }
+        }
         // Prefab children first, in prefab order.
-        for (np, &y) in &m_new {
-            if !self.alive(y) || node_at(new, np).is_none_or(|n| n.children.is_empty()) {
+        for (sl, y) in m_new.iter().enumerate() {
+            let Some(y) = *y else { continue };
+            if !self.alive(y) || nn[sl].children.is_empty() {
                 continue;
             }
             let mut kids: Vec<(usize, Entity)> = self
@@ -1400,8 +1532,7 @@ impl World {
                 .into_iter()
                 .filter_map(|c| {
                     let l = self.prefabs.links.get(&c)?;
-                    (l.root == r && l.path.len() == np.len() + 1 && l.path.starts_with(np))
-                        .then(|| (l.path[np.len()], c))
+                    (l.root == r && l.serial < ns.len() && ns.parent[l.serial] == sl).then(|| (ns.index[l.serial], c))
                 })
                 .collect();
             kids.sort();
@@ -1409,22 +1540,18 @@ impl World {
                 let _ = self.set_parent(c, Some(y), i);
             }
         }
-        propagate_subtree(self, r);
+        true
     }
 
     fn link_tree(&mut self, root: Entity, name: &str, expanded: &Node) {
-        let mut stack: Vec<(Entity, &Node, Vec<usize>)> = vec![(root, expanded, Vec::new())];
-        while let Some((e, n, p)) = stack.pop() {
-            self.prefabs.links.insert(e, Link { prefab: name.to_string(), path: p.clone(), root });
+        let mut stack: Vec<(Entity, &Node)> = vec![(root, expanded)];
+        while let Some((e, n)) = stack.pop() {
+            self.prefabs.links.insert(e, Link { prefab: name.to_string(), serial: n.serial, root });
             let kids = self.children(e);
             if kids.len() != n.children.len() {
                 continue;
             }
-            for (i, (c, cn)) in kids.into_iter().zip(&n.children).enumerate() {
-                let mut q = p.clone();
-                q.push(i);
-                stack.push((c, cn, q));
-            }
+            stack.extend(kids.into_iter().zip(&n.children));
         }
     }
 
@@ -1510,7 +1637,7 @@ impl World {
     /// The prefab `e` is an instance of (when `e` is the root of a live instance).
     pub fn prefab_of(&self, e: Entity) -> Option<String> {
         let l = self.prefabs.links.get(&e)?;
-        (l.root == e && l.path.is_empty() && self.alive(e) && self.prefabs.map.contains_key(&l.prefab))
+        (l.root == e && l.serial == 0 && self.alive(e) && self.prefabs.map.contains_key(&l.prefab))
             .then(|| l.prefab.clone())
     }
 
@@ -1547,5 +1674,46 @@ fn resolve(s: &Slot, map: &BTreeMap<usize, Entity>) -> Value {
     match s {
         Slot::Value(v) => v.clone(),
         Slot::Ref(r) => Value::Entity(r.and_then(|k| map.get(&k).copied()).unwrap_or_default()),
+    }
+}
+
+/// Whether an `at` edit made when saving is written: only ones with nothing in them are dropped.
+fn kept(a: &At) -> bool {
+    a.removed
+        || a.id.is_some()
+        || a.rename.is_some()
+        || !a.comps.is_empty()
+        || !a.removes.is_empty()
+        || !a.children.is_empty()
+}
+
+/// Give the kept `at` edits made by `World::instance_spec` their paths, from the chain of parent edits. A path
+/// costs as much as writing it, so deep prefabs stay linear unless edits are made deep down.
+fn fill_paths(ats: &mut [At]) {
+    if ats.iter().all(|a| a.up.is_none()) {
+        return;
+    }
+    let mut paths: Vec<(usize, Vec<Seg>)> = Vec::new();
+    for k in 0..ats.len() {
+        if !kept(&ats[k]) || ats[k].up.is_none() {
+            continue;
+        }
+        let mut segs = Vec::new();
+        let mut j = k;
+        while let Some((p, sg)) = &ats[j].up {
+            segs.push(sg.clone());
+            if *p == usize::MAX {
+                break;
+            }
+            j = *p;
+        }
+        segs.reverse();
+        paths.push((k, segs));
+    }
+    for (k, p) in paths {
+        ats[k].path = p;
+    }
+    for a in ats.iter_mut() {
+        a.up = None;
     }
 }

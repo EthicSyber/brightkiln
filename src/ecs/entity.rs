@@ -330,11 +330,12 @@ impl Entities {
             None => 0,
         };
         // Only a parent among `child` and its descendants makes a cycle; a childless entity (such as one just
-        // spawned while loading a deep hierarchy) needs no walk up the parent's ancestors.
+        // spawned while loading a deep hierarchy), or one only moved among its siblings, needs no walk up the
+        // parent's ancestors.
         if p == s {
             return Err(EcsError::Cycle);
         }
-        if p != 0 && self.ln(s).first != 0 {
+        if p != 0 && self.ln(s).first != 0 && self.ln(s).parent != p {
             let mut a = self.ln(p).parent;
             while a != 0 {
                 if a == s {

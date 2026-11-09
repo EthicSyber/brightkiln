@@ -1,5 +1,7 @@
 //! 0.32 piece 5a3: worlds of any hierarchy depth save and load (world text, JSON, XML, the binary form; flat or
-//! with prefabs) without recursion. Each deep test runs on a thread with a 2 MiB stack, as test threads have.
+//! with prefabs) without recursion, and prefab bookkeeping costs time linear in the world's size (deep prefab
+//! children, deep `at` edits, instances nested in instances, long variant chains, wide prefabs, redefinition).
+//! Each deep test runs on a thread with a 2 MiB stack, as test threads have.
 
 use brightkiln::collide::Vec2;
 use brightkiln::data::{Document, Format, MapOptions, ReadOptions, WriteOptions};
@@ -278,32 +280,39 @@ fn deep_instances_nested_in_instances() {
 fn deep_variant_chain() {
     small_stack(|| {
         // Each prefab a variant of the one before, the deepest instanced.
-        let k = 20_000;
-        let mut t = String::from("brightkiln-world 2\nprefab \"V00000\"\n  Tag on=true\n");
+        let k = DEEP;
+        let mut t = String::from("brightkiln-world 2\nprefab \"V000000\"\n  Tag on=true\n");
         for i in 1..k {
-            t.push_str(&format!("prefab \"V{i:05}\" from \"V{:05}\"\n", i - 1));
+            t.push_str(&format!("prefab \"V{i:06}\" from \"V{:06}\"\n", i - 1));
             if i == 1000 {
                 t.push_str("  Stats hp=1000 target=none\n");
             } else if i % 1000 == 0 {
                 t.push_str(&format!("  Stats hp={i}\n"));
             }
         }
-        t.push_str(&format!("entity \"last\" from \"V{:05}\"\n", k - 1));
+        t.push_str(&format!("entity \"last\" from \"V{:06}\"\n", k - 1));
         let mut w = world();
         let roots = w.load_text(&t).unwrap();
         assert_eq!(w.prefab_names().len(), k);
         let stats = w.component_named("Stats").unwrap();
-        assert_eq!(w.get_field(roots[0], stats, 0).unwrap(), Value::I32(19_000));
+        assert_eq!(w.get_field(roots[0], stats, 0).unwrap(), Value::I32(99_000));
         let text = w.to_text();
         assert_eq!(text, t);
         // Loading the same prefabs again redefines them all (unchanged).
         w.load_text(&text).unwrap();
         assert_eq!(w.roots().len(), 2);
         round_trips(&w);
+        // Redefining the base changes every prefab of the chain, and both instances follow.
+        w.load_text("brightkiln-world 2\nprefab \"V000000\"\n  Tag on=false\n").unwrap();
+        let tag = w.component_named("Tag").unwrap();
+        for r in w.roots() {
+            assert_eq!(w.get_field(r, tag, 0).unwrap(), Value::Bool(false));
+        }
+        round_trips(&w);
         // A cycle at the end of a long chain is still found, at its place.
-        let cyc = t.replacen("prefab \"V00000\"\n", "prefab \"V00000\" from \"V19999\"\n", 1);
+        let cyc = t.replacen("prefab \"V000000\"\n", &format!("prefab \"V000000\" from \"V{:06}\"\n", k - 1), 1);
         let err = world().load_text(&cyc).unwrap_err();
-        assert_eq!(err.message, "prefab \"V00000\" uses itself");
+        assert_eq!(err.message, "prefab \"V000000\" uses itself");
     });
 }
 
@@ -328,6 +337,190 @@ fn deep_errors_keep_their_paths() {
         assert_eq!((err.line, err.column), (1, column));
         let err = world().load_json(&json.replacen("Nope", "Tag", 1).replacen("{}", r#"{"on": 3}"#, 1)).unwrap_err();
         assert_eq!(err.path, format!("entities[0]{}.components.Tag.on", ".children[0]".repeat(d)));
+    });
+}
+
+// ------------------------------------------------------------------ prefabs at full depth
+
+/// Compact JSON, the binary form and compact XML each read back to the same world (compared through compact
+/// JSON, whose size is linear in the depth), and the copy read from JSON is returned.
+fn compact_round_trips(w: &World) -> World {
+    let json = compact(w);
+    let mut j = world();
+    j.load_json(&json).unwrap();
+    assert!(compact(&j) == json, "JSON round trip differs");
+    let doc = w.to_data();
+    let bin = doc.to_binary(doc.root(), &WriteOptions::default()).unwrap();
+    let read = Document::read_binary(&bin, &World::read_options()).unwrap();
+    let mut b = world();
+    b.load_data(&read, read.root(), &MapOptions::strict()).unwrap();
+    assert!(compact(&b) == json, "binary round trip differs");
+    let el = w.to_element().unwrap();
+    let xml = el.to_xml(el.root(), &WriteOptions::compact()).unwrap();
+    let read = Document::read_xml(xml.as_bytes(), &World::read_options()).unwrap();
+    let mut x = world();
+    x.load_data(&read, read.root(), &MapOptions::strict()).unwrap();
+    assert!(compact(&x) == json, "XML round trip differs");
+    j
+}
+
+#[test]
+fn full_depth_prefab_with_at_edits_and_redefinition() {
+    small_stack(|| {
+        let mut w = world();
+        let stats = w.component_named("Stats").unwrap();
+        let (root, _) = chain(&mut w, DEEP);
+        w.define_prefab("P", root).unwrap();
+        assert_eq!(w.prefab_of(root).as_deref(), Some("P"));
+        // An instance edited at the very bottom, with an extra child there.
+        let inst = w.instantiate("P", None).unwrap();
+        let bottom = *w.descendants(inst).last().unwrap();
+        assert_eq!(depth_of(&w, bottom), DEEP - 1);
+        w.set_field(bottom, stats, 0, &Value::I32(-1)).unwrap();
+        let extra = w.spawn();
+        w.insert(extra, Name::new("extra"));
+        w.set_parent(extra, Some(bottom), usize::MAX).unwrap();
+        let json = compact(&w);
+        // One `at` edit, written by its full path of DEEP - 1 steps; nothing else of the instance.
+        assert_eq!(json.matches("\"at\":").count(), 1);
+        let back = compact_round_trips(&w);
+        let r = back.roots()[1];
+        let b = back.parent(*back.descendants(r).last().unwrap()).unwrap();
+        assert_eq!(back.get_field(b, stats, 0).unwrap(), Value::I32(-1));
+        assert_eq!(back.prefab_of(r).as_deref(), Some("P"));
+
+        // A second instance changed in the middle and at the bottom; the prefab redefined from it.
+        let other = w.instantiate("P", None).unwrap();
+        // Index MID of the descendants is the entity chain() made with i = 50 000, so it has Stats.
+        const MID: usize = 49_998;
+        let od = w.descendants(other);
+        w.set_field(od[MID], stats, 0, &Value::I32(777)).unwrap();
+        w.set_field(*od.last().unwrap(), stats, 0, &Value::I32(500)).unwrap();
+        w.define_prefab("P", other).unwrap();
+        let id = w.descendants(inst);
+        // The first instance keeps its own edit at the bottom; its unchanged middle follows the prefab.
+        assert_eq!(w.get_field(bottom, stats, 0).unwrap(), Value::I32(-1));
+        assert_eq!(w.get_field(id[MID], stats, 0).unwrap(), Value::I32(777));
+        let rd = w.descendants(root);
+        assert_eq!(w.get_field(rd[MID], stats, 0).unwrap(), Value::I32(777));
+        assert_eq!(w.get_field(*rd.last().unwrap(), stats, 0).unwrap(), Value::I32(500));
+        // Transforms were brought up to date down to the bottom.
+        assert_eq!(w.get::<GlobalTransform2D>(bottom).unwrap().pos, Vec2::new(DEEP as f32, 0.0));
+        compact_round_trips(&w);
+
+        // Removing a deep prefab child from an instance, then destroying and removing.
+        assert!(w.destroy(id[10]));
+        let json = compact(&w);
+        assert!(json.contains("\"removed\":true"));
+        compact_round_trips(&w);
+        assert!(w.destroy(other));
+        assert!(w.remove_prefab("P").unwrap());
+        assert_eq!(w.prefab_of(inst), None);
+        compact_round_trips(&w);
+    });
+}
+
+/// Compact world JSON: prefab "S" (a root with a child "kid" holding Stats), and a chain of `n` instances of it,
+/// each under the previous one's kid, kid `i` with hp `i`.
+fn nested_instances_json(n: usize) -> String {
+    let mut j = String::from(concat!(
+        r#"{"format":"brightkiln-world","version":1,"prefabs":{"S":{"children":"#,
+        r#"[{"name":"kid","components":{"Stats":{"hp":-5}}}]}},"entities":["#
+    ));
+    for i in 0..n {
+        j.push_str(&format!(r#"{{"prefab":"S","at":{{"kid":{{"components":{{"Stats":{{"hp":{i}}}}}"#));
+        if i + 1 < n {
+            j.push_str(r#","children":["#);
+        }
+    }
+    for i in (0..n).rev() {
+        if i + 1 < n {
+            j.push(']');
+        }
+        j.push_str("}}}");
+    }
+    j.push_str("]}");
+    j
+}
+
+#[test]
+fn full_depth_instances_nested_in_instances() {
+    small_stack(|| {
+        let mut w = world();
+        let stats = w.component_named("Stats").unwrap();
+        let tag = w.component_named("Tag").unwrap();
+        let roots = w.load_json(&nested_instances_json(DEEP)).unwrap();
+        let top = roots[0];
+        assert_eq!(w.descendants(top).len(), 2 * DEEP - 1);
+        let last = *w.descendants(top).last().unwrap();
+        assert_eq!(w.get::<Name>(last).unwrap().name, "kid");
+        assert_eq!(w.get_field(last, stats, 0).unwrap(), Value::I32(DEEP as i32 - 1));
+        assert_eq!(depth_of(&w, last), 2 * DEEP - 1);
+        compact_round_trips(&w);
+        // Redefine S from a fresh instance (hp changed, Tag added on the kid): all DEEP nested instances follow
+        // where they hold the old value, and each keeps its own hp.
+        let fresh = w.instantiate("S", None).unwrap();
+        let kid = w.children(fresh)[0];
+        w.add_id(kid, tag).unwrap();
+        w.set_field(kid, tag, 0, &Value::Bool(true)).unwrap();
+        w.define_prefab("S", fresh).unwrap();
+        assert_eq!(w.get_field(last, tag, 0).unwrap(), Value::Bool(true));
+        assert_eq!(w.get_field(last, stats, 0).unwrap(), Value::I32(DEEP as i32 - 1));
+        assert_eq!(w.prefab_of(top).as_deref(), Some("S"));
+        let back = compact_round_trips(&w);
+        assert_eq!(back.roots().len(), 2);
+    });
+}
+
+#[test]
+fn wide_prefabs() {
+    small_stack(|| {
+        // A prefab whose root has WIDE children: most named uniquely, every 7th sharing a name (written by index).
+        const WIDE: usize = 50_000;
+        let mut t = String::from("brightkiln-world 2\nprefab \"W\"\n");
+        for i in 0..WIDE {
+            let name = if i % 7 == 0 { "same".to_string() } else { format!("c{i}") };
+            t.push_str(&format!("  entity \"{name}\"\n    Stats hp={i} target=none\n"));
+        }
+        // An instance editing every child (by name or by index), and one removing every other child.
+        t.push_str("entity \"I\" from \"W\"\n");
+        for i in 0..WIDE {
+            let path = if i % 7 == 0 { format!("[{i}]") } else { format!("c{i}") };
+            t.push_str(&format!("  at \"{path}\"\n    Stats hp={}\n", -(i as i32) - 1));
+        }
+        t.push_str("entity \"J\" from \"W\"\n");
+        for i in (1..WIDE).step_by(2) {
+            let path = if i % 7 == 0 { format!("[{i}]") } else { format!("c{i}") };
+            t.push_str(&format!("  - at \"{path}\"\n"));
+        }
+        let mut w = world();
+        let roots = w.load_text(&t).unwrap();
+        assert_eq!(w.to_text(), t);
+        let stats = w.component_named("Stats").unwrap();
+        let ic = w.children(roots[0]);
+        assert_eq!(w.get_field(ic[WIDE - 1], stats, 0).unwrap(), Value::I32(-(WIDE as i32)));
+        assert_eq!(w.children(roots[1]).len(), WIDE / 2);
+        round_trips(&w);
+        // Redefine W from a third instance with one child's hp changed and Tag added to another.
+        let tag = w.component_named("Tag").unwrap();
+        let k = w.instantiate("W", None).unwrap();
+        let kc = w.children(k);
+        w.set_field(kc[1], stats, 0, &Value::I32(12345)).unwrap();
+        w.add_id(kc[2], tag).unwrap();
+        w.define_prefab("W", k).unwrap();
+        let jc = w.children(roots[1]);
+        assert_eq!(jc.len(), WIDE / 2);
+        assert_eq!(w.get_field(ic[1], stats, 0).unwrap(), Value::I32(-2));
+        assert!(w.has_id(ic[2], tag) && w.has_id(jc[1], tag));
+        assert_eq!(w.get_field(jc[0], stats, 0).unwrap(), Value::I32(0));
+        round_trips(&w);
+        // Repeated names in an `at` path, and an `at` given twice, are still errors.
+        let bad = t.replacen("at \"[0]\"", "at \"same\"", 1);
+        let err = world().load_text(&bad).unwrap_err();
+        assert!(err.message.contains("\"same\" names"), "{}", err.message);
+        let bad = t.replacen("at \"c1\"", "at \"c2\"", 1);
+        let err = world().load_text(&bad).unwrap_err();
+        assert_eq!(err.message, "at \"c2\" is given twice");
     });
 }
 

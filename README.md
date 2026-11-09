@@ -395,8 +395,11 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
 - Text (software and GPU) has no kerning, subpixel positioning or complex shaping.
 - A world of any hierarchy depth saves and loads (world text and every data format, flat or with prefabs) without
   recursion. Indented output (world text, pretty JSON and XML) grows with the square of the depth, though: for
-  hierarchies thousands of entities deep, write compact JSON, compact XML or the binary form. Deep prefab children
-  and instances still keep a path per entity, so memory grows with the square of their depth.
+  hierarchies thousands of entities deep, write compact JSON, compact XML or the binary form. An `at` edit of a
+  prefab child d levels down is written with its full path of d steps, so edits at every level of a deep prefab
+  also grow with the square of the depth. World transforms of entities under deep hierarchies are recomputed from
+  the root for each physics body and emitter each step, so physics on chains thousands deep costs the square of
+  the depth.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.

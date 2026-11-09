@@ -177,8 +177,25 @@
   `World::load_json` uses it, and so do `bk_ecs_world_read_data` and `bk_ecs_world_load_data_file` given null read
   options; `World::load_data_file` takes the options given. Giving a childless entity a parent (as loading does
   for every entity) no longer walks the new parent's ancestors. Indented output (world text, pretty JSON and XML)
-  still grows with the square of the depth, and deep prefab children keep a path per entity (next: 5a3b). New
-  tests/ecs_deep.rs.
+  still grows with the square of the depth. New tests/ecs_deep.rs.
+- Piece 5a3b, prefab bookkeeping in linear time: a prefab node is now known by its serial in the prefab's
+  expansion (with each prefab's parent and child-index tables built once) instead of by a path of child indices, so
+  instance links, saving instances, matching their entities and redefining prefabs cost time and memory linear in
+  the world's size: deep prefab children, deep `at` edits, instances nested in instances, long variant chains and
+  wide prefabs (children found by name through an index; "given twice" through a set). `at` edits made while saving
+  get a path only when they are written; redefinition matches old prefab children to new ones parent by parent and
+  gathers links once for all changed prefabs, then brings world transforms up to date once from the topmost updated
+  instances. Moving an entity among its own siblings no longer walks its parent's ancestors. Output, error messages
+  and positions are unchanged (checked against the previous version on 400 random worlds and thousands of damaged
+  documents), with three deliberate changes. Fixed: when updating one instance destroyed a prefab child holding
+  another instance, that dead instance was still updated and its new prefab children were left as stray root
+  entities. An instance entity that no longer sits where its prefab puts it follows its prefab node through a
+  redefinition (or stops being part of the instance when that node is gone) instead of keeping an index path that
+  the new prefab reads differently. World transforms are brought up to date once, after every instance is updated,
+  so an entity whose Transform2D the update removes keeps its last GlobalTransform2D instead of one computed half
+  way through. tests/ecs_deep.rs now checks
+  prefabs at 100 000 deep through compact JSON, binary and compact XML (instances nested 100 000 deep, a redefined
+  100 000-long variant chain, a 50 000-wide prefab). An `at` edit at depth d still writes a path of d steps.
 
 ## 0.31.0 (2026-11-07)
 
