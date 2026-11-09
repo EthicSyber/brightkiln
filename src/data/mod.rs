@@ -201,6 +201,20 @@ impl Default for CsvOptions {
     }
 }
 
+/// A data format, for calls that read or write any of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Format {
+    /// JSON (RFC 8259).
+    Json,
+    /// XML 1.0.
+    Xml,
+    /// Comma-separated values.
+    Csv,
+    /// brightkiln's binary form (see [`Document::to_binary`]).
+    Binary,
+}
+
 /// What writing does with NaN and infinities, which JSON and CSV cannot hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NonFinite {

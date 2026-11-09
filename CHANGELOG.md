@@ -149,6 +149,15 @@
   differences from the prefab; redefining a prefab updates live instances wherever they still hold the old value.
   World text with prefabs starts `brightkiln-world 2`; worlds without are written exactly as before.
   `WorldTextError` gains `column` and is displayed as `line 3, column 9: message`. New tests/ecs_prefab.rs.
+- Piece 5a2a, the world as data (Rust): `World::to_data` (JSON and the binary form) and `World::to_element` (XML)
+  write the same model as world text (prefabs, instances as what differs from their prefab, entity references as
+  local `"id"` numbers; `_flat` variants write everything in full), and `World::load_data` reads either shape back
+  with the same loading and update-on-redefine rules. The world's own keys, elements and attributes are always
+  checked; component fields follow `MapOptions`. Errors have line, column and path
+  (`entities[0].components.Stats.target: no entity 7 in this document`) and change nothing. Shortcuts `to_json`,
+  `load_json` (strict), `save_data` / `load_data_file` with the new `data::Format`. Component field reading is
+  shared with `component_from_data`. New tests/ecs_worlddata.rs (exact shapes, JSON and XML error tables, files,
+  special values, a proptest of random prefab worlds through JSON, binary and compact/pretty XML).
 
 ## 0.31.0 (2026-11-07)
 

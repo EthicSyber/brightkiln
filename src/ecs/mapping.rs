@@ -174,12 +174,53 @@ impl World {
         if !self.alive(e) {
             return Err(DataError::new(node.pos(), "the entity is not alive"));
         }
+        let mut sets = Vec::new();
+        for (i, read, pos) in self.read_component_fields(id, node, opts)? {
+            let v = match read {
+                FieldRead::Value(v) => v,
+                FieldRead::Entity(None) => FieldValue::Entity(Entity::default()),
+                FieldRead::Entity(Some(n)) => match map.entity(n) {
+                    Some(t) => FieldValue::Entity(t),
+                    None => {
+                        let k = fields[i].name.as_str();
+                        return Err(DataError::new(pos, format!("no entity {n} in this document")).in_key(k));
+                    }
+                },
+            };
+            sets.push((i, v));
+        }
+        let fail = |err: EcsError| DataError::new(node.pos(), err.to_string());
+        self.add_id(e, id).map_err(fail)?;
+        for (i, v) in sets {
+            self.set_field(e, id, i, &v).map_err(fail)?;
+        }
+        Ok(())
+    }
+}
+
+/// A component field as read from data: a value, or an entity by its document number (`None`: no entity).
+pub(crate) enum FieldRead {
+    Value(FieldValue),
+    Entity(Option<u32>),
+}
+
+impl World {
+    /// The fields of component `id` given in `node` (an object, or an XML element read in place): (field index,
+    /// value, where it was read), in field order. Fields not given are left out.
+    pub(crate) fn read_component_fields(
+        &self,
+        id: ComponentId,
+        node: Node<'_>,
+        opts: &MapOptions,
+    ) -> Result<Vec<(usize, FieldRead, data::Pos)>, DataError> {
+        let info =
+            self.component_info(id).ok_or_else(|| DataError::new(node.pos(), format!("no component {}", id.0)))?;
+        let fields = info.fields();
         let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
         let obj = data::__macro::object(node, opts, &names)?;
-        let mut sets = Vec::new();
+        let mut out = Vec::new();
         for (i, def) in fields.iter().enumerate() {
             let k = def.name.as_str();
-            let at = |msg: String| DataError::new(data::__macro::field_pos(obj, k), msg).in_key(k);
             let v = match &def.kind {
                 FieldKind::Bool => data::__macro::field::<bool>(obj, k, opts)?.map(FieldValue::Bool),
                 FieldKind::I32 => data::__macro::field::<i32>(obj, k, opts)?.map(FieldValue::I32),
@@ -201,22 +242,16 @@ impl World {
                 },
                 FieldKind::Entity => match data::__macro::field::<Option<u32>>(obj, k, opts)? {
                     None => None,
-                    Some(None) => Some(FieldValue::Entity(Entity::default())),
-                    Some(Some(n)) => match map.entity(n) {
-                        Some(t) => Some(FieldValue::Entity(t)),
-                        None => return Err(at(format!("no entity {n} in this document"))),
-                    },
+                    Some(n) => {
+                        out.push((i, FieldRead::Entity(n), data::__macro::field_pos(obj, k)));
+                        continue;
+                    }
                 },
             };
             if let Some(v) = v {
-                sets.push((i, v));
+                out.push((i, FieldRead::Value(v), data::__macro::field_pos(obj, k)));
             }
         }
-        let fail = |err: EcsError| DataError::new(node.pos(), err.to_string());
-        self.add_id(e, id).map_err(fail)?;
-        for (i, v) in sets {
-            self.set_field(e, id, i, &v).map_err(fail)?;
-        }
-        Ok(())
+        Ok(out)
     }
 }

@@ -93,6 +93,7 @@ mod tests_p2;
 mod tests_p3;
 mod text;
 mod transform;
+mod worlddata;
 
 pub use builtins::{
     integrate_velocity, AnimFinished, Body, CameraFollow, Collider, ColliderShape, Contact, Emitter, Sprite,
