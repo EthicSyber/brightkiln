@@ -169,6 +169,45 @@ int main(void) {
     CHECK(bk_ecs_get_field(world, e2, stats, 0, &ev));
     EXPECT(ev.i == 42);
     CHECK(bk_data_doc_free(comp));
+
+    /* Prefabs and the world as data, in every world format. */
+    CHECK(bk_ecs_prefab_define(world, "Blob", 4, e1));
+    uint64_t inst = 0;
+    CHECK(bk_ecs_prefab_instantiate(world, "Blob", 4, 0, &inst));
+    size_t pcount = 0;
+    CHECK(bk_ecs_prefab_count(world, &pcount));
+    EXPECT(pcount == 1);
+    EXPECT(bk_ecs_prefab_of(world, inst, (uint8_t *)buf, sizeof buf, &len) == 1 && len == 4);
+    char wbuf[2048];
+    const uint32_t formats[3] = {BK_DATA_JSON, BK_DATA_XML, BK_DATA_BINARY};
+    for (int f = 0; f < 3; f++) {
+        CHECK(bk_ecs_world_write_data(world, formats[f], 0, NULL, (uint8_t *)wbuf, sizeof wbuf, &len));
+        EXPECT(len <= sizeof wbuf);
+        BkEcsWorld *w2 = NULL;
+        CHECK(bk_ecs_world_new(&w2));
+        uint32_t stats2 = 0;
+        CHECK(bk_ecs_register(w2, "Stats", 5, &field, 1, &stats2));
+        uint64_t roots[8];
+        size_t nroots = 0;
+        CHECK(bk_ecs_world_read_data(w2, formats[f], (const uint8_t *)wbuf, len, NULL, NULL, roots, 8, &nroots));
+        EXPECT(nroots == 3);
+        EXPECT(bk_ecs_prefab_of(w2, roots[2], NULL, 0, &len) == 1 && len == 4);
+        BkDataDoc *wd = NULL;
+        uint32_t wnode = 0;
+        CHECK(bk_data_doc_new(&wd));
+        CHECK(bk_ecs_world_to_data(w2, formats[f], 1, wd, 0, NULL, 0, &wnode));
+        CHECK(bk_data_doc_free(wd));
+        CHECK(bk_ecs_world_free(w2));
+    }
+    const char *typo = "{\"format\": \"brightkiln-world\", \"version\": 1, \"entites\": []}";
+    uint64_t r0[1];
+    size_t n0 = 0;
+    EXPECT(bk_ecs_world_read_data(world, BK_DATA_JSON, (const uint8_t *)typo, strlen(typo), NULL, NULL, r0, 1, &n0) ==
+           BK_ERR_DECODE);
+    uint32_t eline = 0, ecol = 0;
+    uint64_t eoff = 0;
+    EXPECT(bk_data_error_position(&eline, &ecol, &eoff) == 1 && eline == 1 && ecol == 57);
+    EXPECT(bk_ecs_prefab_remove(world, "Blob", 4) == 1);
     CHECK(bk_ecs_world_free(world));
 
     CHECK(bk_data_doc_free(doc));

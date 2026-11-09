@@ -9660,6 +9660,79 @@ int32_t bk_ecs_world_load(BkEcsWorld *w,
                           uint32_t *line);
 
 /**
+ * Writes the line and column (1-based; column 0 when the error is about a whole line) of the last world text call
+ * on this thread (`bk_ecs_world_load_text`, `bk_ecs_world_load`, `bk_ecs_world_save`) that failed at a place in
+ * the text: 1, or 0 (both set to 0) when that call succeeded or failed otherwise. Either pointer may be null.
+ */
+int32_t bk_ecs_world_text_error_position(uint32_t *line,
+                                         uint32_t *column);
+
+/**
+ * Writes the world as text with no prefabs: every entity in full (header "brightkiln-world 1").
+ */
+int32_t bk_ecs_world_to_text_flat(const BkEcsWorld *w, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Makes the entity `root` (with its children) the prefab `name` (`len` bytes of UTF-8, any characters, not
+ * empty), replacing a prefab of that name (its instances are updated). The root's name is not part of the prefab;
+ * the root becomes an instance of it. A root that is an instance of another prefab gives a variant of that one.
+ */
+int32_t bk_ecs_prefab_define(BkEcsWorld *w,
+                             const char *name,
+                             size_t len,
+                             uint64_t root);
+
+/**
+ * Makes a new instance of the prefab `name` under `parent` (0: a new root), named after the prefab, and writes it
+ * to `*entity`.
+ */
+int32_t bk_ecs_prefab_instantiate(BkEcsWorld *w,
+                                  const char *name,
+                                  size_t len,
+                                  uint64_t parent,
+                                  uint64_t *entity);
+
+/**
+ * Removes the prefab `name`: 1, or 0 if there is none. Its instances become plain entities. A prefab another
+ * prefab is made from cannot be removed (`BK_ERR_INVALID`).
+ */
+int32_t bk_ecs_prefab_remove(BkEcsWorld *w,
+                             const char *name,
+                             size_t len);
+
+/**
+ * Makes the instance root `entity` a plain entity (its prefab no longer updates it): 1, or 0 if it is not an
+ * instance root.
+ */
+int32_t bk_ecs_prefab_unlink(BkEcsWorld *w,
+                             uint64_t entity);
+
+/**
+ * Writes how many prefabs the world has to `*count`.
+ */
+int32_t bk_ecs_prefab_count(const BkEcsWorld *w, size_t *count);
+
+/**
+ * Writes the name of prefab `index` (from 0, in name order) as UTF-8: up to `cap` bytes to `buf`, the full
+ * length to `*len`.
+ */
+int32_t bk_ecs_prefab_name(const BkEcsWorld *w,
+                           size_t index,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * Writes the name of the prefab `entity` is an instance root of (as `bk_ecs_prefab_name`): 1, or 0 (length 0)
+ * if it is not an instance root.
+ */
+int32_t bk_ecs_prefab_of(const BkEcsWorld *w,
+                         uint64_t entity,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *len);
+
+/**
  * Makes an empty set of commands for `w` (entities they spawn are made in it at once). Free with
  * `bk_ecs_commands_free`.
  */
@@ -10868,6 +10941,85 @@ int32_t bk_ecs_component_from_data(BkEcsWorld *world,
                                    uint32_t node_id,
                                    const BkEcsEntityMap *map,
                                    const BkDataMapOptions *opts);
+
+/**
+ * Writes the world as data into `doc`, under `parent` as `bk_data_add` does (or as the root with `parent` 0), and
+ * its id to `*node`. `format` chooses the shape: `BK_DATA_JSON` and `BK_DATA_BINARY` an object (`{"format":
+ * "brightkiln-world", "version": 1, "prefabs": .., "entities": [..]}`), `BK_DATA_XML` a `<world>` element.
+ * `flat` 1 writes every entity in full with no prefabs. A text field XML cannot hold is `BK_ERR_INVALID`.
+ */
+int32_t bk_ecs_world_to_data(const BkEcsWorld *world,
+                             uint32_t format,
+                             uint8_t flat,
+                             BkDataDoc *doc,
+                             uint32_t parent,
+                             const char *key,
+                             size_t key_len,
+                             uint32_t *node_id);
+
+/**
+ * Writes the world in `format` (as `bk_ecs_world_to_data` shapes it): up to `cap` bytes to `buf` (not
+ * zero-terminated) and the full length to `*len`. `opts` may be null.
+ */
+int32_t bk_ecs_world_write_data(const BkEcsWorld *world,
+                                uint32_t format,
+                                uint8_t flat,
+                                const BkDataOptions *opts,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *len);
+
+/**
+ * Writes the world in `format` to the file at `path` (`path_len` bytes of UTF-8), replacing it: `BK_ERR_IO` if
+ * that fails.
+ */
+int32_t bk_ecs_world_save_data(const BkEcsWorld *world,
+                               uint32_t format,
+                               uint8_t flat,
+                               const char *path,
+                               size_t path_len,
+                               const BkDataOptions *opts);
+
+/**
+ * Adds the entities in the world document at `node` of `doc` (the world object, the `<world>` element, or an
+ * array holding exactly one element) as new roots after the existing ones, defines its prefabs, and lists the new
+ * roots. `opts` may be null (unknown component fields ignored); the world's own keys are always checked. An error
+ * gives `BK_ERR_DECODE` with a position and path, and nothing changes.
+ */
+int32_t bk_ecs_world_load_data(BkEcsWorld *world,
+                               const BkDataDoc *doc,
+                               uint32_t node_id,
+                               const BkDataMapOptions *opts,
+                               uint64_t *roots,
+                               size_t cap,
+                               size_t *count);
+
+/**
+ * Reads a world from `len` bytes in `format` and loads it as `bk_ecs_world_load_data` does. `read_opts` and
+ * `map_opts` may be null (null map options: unknown component fields are errors too).
+ */
+int32_t bk_ecs_world_read_data(BkEcsWorld *world,
+                               uint32_t format,
+                               const uint8_t *bytes,
+                               size_t len,
+                               const BkDataOptions *read_opts,
+                               const BkDataMapOptions *map_opts_p,
+                               uint64_t *roots,
+                               size_t cap,
+                               size_t *count);
+
+/**
+ * Like `bk_ecs_world_read_data` with the file at `path`: `BK_ERR_IO` if it cannot be read.
+ */
+int32_t bk_ecs_world_load_data_file(BkEcsWorld *world,
+                                    uint32_t format,
+                                    const char *path,
+                                    size_t path_len,
+                                    const BkDataOptions *read_opts,
+                                    const BkDataMapOptions *map_opts_p,
+                                    uint64_t *roots,
+                                    size_t cap,
+                                    size_t *count);
 
 #if defined(BK_GPU)
 /**

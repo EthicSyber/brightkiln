@@ -29,7 +29,7 @@ use crate::ffi_collide::{fail, invalid, list, lock, out, put, yes, BkVec2};
 use crate::ffi_tiles::text;
 use crate::ffi_ui::{read, text_out};
 use crate::{next_handle, Color, BK_ERR_HANDLE, BK_ERR_IO, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::raw::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -580,8 +580,21 @@ fn global_out(g: &GlobalTransform2D) -> BkEcsTransform {
     transform_out(g.pos, g.angle, g.scale)
 }
 
+thread_local! {
+    /// Where the last world text call on this thread failed: (line, column), or none.
+    static TEXT_POS: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+}
+
+fn text_pos(p: Option<(u32, u32)>) {
+    TEXT_POS.with(|t| t.set(p));
+}
+
 fn text_error(e: WorldTextError, line: *mut u32) -> i32 {
     put(line, u32::try_from(e.line).unwrap_or(u32::MAX));
+    if e.line > 0 {
+        let c = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+        text_pos(Some((c(e.line), c(e.column))));
+    }
     if e.line == 0 {
         fail(BK_ERR_IO, e.to_string())
     } else {
@@ -1479,6 +1492,7 @@ pub unsafe extern "C" fn bk_ecs_world_load_text(
     line: *mut u32,
 ) -> i32 {
     with(w, |w| {
+        text_pos(None);
         let t = text(text_in, len, "world text")?;
         put(line, 0);
         let r = w.load_text(t).map_err(|e| text_error(e, line))?;
@@ -1490,6 +1504,7 @@ pub unsafe extern "C" fn bk_ecs_world_load_text(
 #[no_mangle]
 pub unsafe extern "C" fn bk_ecs_world_save(w: *const BkEcsWorld, path: *const c_char, len: usize) -> i32 {
     with(w, |w| {
+        text_pos(None);
         let p = text(path, len, "path")?;
         w.save(p).map_err(|e| text_error(e, std::ptr::null_mut()))?;
         Ok(BK_OK)
@@ -1509,10 +1524,148 @@ pub unsafe extern "C" fn bk_ecs_world_load(
     line: *mut u32,
 ) -> i32 {
     with(w, |w| {
+        text_pos(None);
         let p = text(path, len, "path")?;
         put(line, 0);
         let r = w.load(p).map_err(|e| text_error(e, line))?;
         list(&bits(&r), roots, cap, count)
+    })
+}
+
+/// Writes the line and column (1-based; column 0 when the error is about a whole line) of the last world text call
+/// on this thread (`bk_ecs_world_load_text`, `bk_ecs_world_load`, `bk_ecs_world_save`) that failed at a place in
+/// the text: 1, or 0 (both set to 0) when that call succeeded or failed otherwise. Either pointer may be null.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_text_error_position(line: *mut u32, column: *mut u32) -> i32 {
+    let p = TEXT_POS.with(|t| t.get());
+    let (l, c) = p.unwrap_or((0, 0));
+    put(line, l);
+    put(column, c);
+    yes(p.is_some())
+}
+
+/// Writes the world as text with no prefabs: every entity in full (header "brightkiln-world 1").
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_to_text_flat(
+    w: *const BkEcsWorld,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    with(w, |w| {
+        text_out(&w.to_text_flat(), buf, cap, len);
+        Ok(BK_OK)
+    })
+}
+
+// ------------------------------------------------------------------ prefabs
+
+/// A prefab call's error: `BK_ERR_INVALID` with its message.
+fn prefab_error(e: WorldTextError) -> i32 {
+    text_pos(None);
+    invalid(e.message)
+}
+
+/// Makes the entity `root` (with its children) the prefab `name` (`len` bytes of UTF-8, any characters, not
+/// empty), replacing a prefab of that name (its instances are updated). The root's name is not part of the prefab;
+/// the root becomes an instance of it. A root that is an instance of another prefab gives a variant of that one.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_prefab_define(w: *mut BkEcsWorld, name: *const c_char, len: usize, root: u64) -> i32 {
+    with(w, |w| {
+        let n = text(name, len, "prefab name")?;
+        w.define_prefab(n, ent(root)).map_err(prefab_error)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Makes a new instance of the prefab `name` under `parent` (0: a new root), named after the prefab, and writes it
+/// to `*entity`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_prefab_instantiate(
+    w: *mut BkEcsWorld,
+    name: *const c_char,
+    len: usize,
+    parent: u64,
+    entity: *mut u64,
+) -> i32 {
+    with(w, |w| {
+        let o = out(entity, "the entity")?;
+        let n = text(name, len, "prefab name")?;
+        *o = w.instantiate(n, opt_ent(parent)).map_err(prefab_error)?.to_bits();
+        Ok(BK_OK)
+    })
+}
+
+/// Removes the prefab `name`: 1, or 0 if there is none. Its instances become plain entities. A prefab another
+/// prefab is made from cannot be removed (`BK_ERR_INVALID`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_prefab_remove(w: *mut BkEcsWorld, name: *const c_char, len: usize) -> i32 {
+    with(w, |w| {
+        let n = text(name, len, "prefab name")?;
+        Ok(yes(w.remove_prefab(n).map_err(prefab_error)?))
+    })
+}
+
+/// Makes the instance root `entity` a plain entity (its prefab no longer updates it): 1, or 0 if it is not an
+/// instance root.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_prefab_unlink(w: *mut BkEcsWorld, entity: u64) -> i32 {
+    with(w, |w| Ok(yes(w.unlink(ent(entity)))))
+}
+
+/// Writes how many prefabs the world has to `*count`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_prefab_count(w: *const BkEcsWorld, count: *mut usize) -> i32 {
+    with(w, |w| {
+        *out(count, "the count")? = w.prefab_names().len();
+        Ok(BK_OK)
+    })
+}
+
+/// Writes the name of prefab `index` (from 0, in name order) as UTF-8: up to `cap` bytes to `buf`, the full
+/// length to `*len`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_prefab_name(
+    w: *const BkEcsWorld,
+    index: usize,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    with(w, |w| {
+        out(len, "the length")?;
+        let names = w.prefab_names();
+        let n = names.len();
+        let s = names.get(index).ok_or_else(|| {
+            invalid(format!("no prefab at index {index} (the world has {n} prefab{})", if n == 1 { "" } else { "s" }))
+        })?;
+        text_out(s, buf, cap, len);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes the name of the prefab `entity` is an instance root of (as `bk_ecs_prefab_name`): 1, or 0 (length 0)
+/// if it is not an instance root.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_prefab_of(
+    w: *const BkEcsWorld,
+    entity: u64,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    with(w, |w| {
+        out(len, "the length")?;
+        match w.prefab_of(ent(entity)) {
+            Some(s) => {
+                text_out(&s, buf, cap, len);
+                Ok(1)
+            }
+            None => {
+                put(len, 0);
+                Ok(0)
+            }
+        }
     })
 }
 

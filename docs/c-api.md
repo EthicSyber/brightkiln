@@ -2327,7 +2327,15 @@ and `BK_ECS_EV_*`, and registered ones count up from 11 and 7. A call about an e
   `bk_ecs_propagate_transforms`, and the math as `bk_ecs_transform_apply`, `_compose` and `_local_of`.
 - **World text**: `bk_ecs_world_to_text`, `bk_ecs_world_load_text(w, text, len, roots, cap, &count, &line)` (adds
   nothing if the text is bad: `BK_ERR_INVALID` with the line), `bk_ecs_world_save` and `bk_ecs_world_load`
-  (`BK_ERR_IO` with line 0 for file errors).
+  (`BK_ERR_IO` with line 0 for file errors). `bk_ecs_world_text_error_position(&line, &column)` gives 1 with the
+  line and column (0 when the error is about a whole line) when the last of these calls on this thread failed at a
+  place in the text. `bk_ecs_world_to_text_flat` writes every entity in full, with no prefabs.
+- **Prefabs**: `bk_ecs_prefab_define(w, name, len, root)` makes an entity and its children the prefab `name` (any
+  characters, not empty; redefining one updates its instances), `bk_ecs_prefab_instantiate(w, name, len, parent,
+  &entity)` (parent 0: a new root), `bk_ecs_prefab_remove` and `bk_ecs_prefab_unlink(w, entity)` (1, or 0 when there
+  was nothing to do), `bk_ecs_prefab_count` + `bk_ecs_prefab_name(w, index, buf, cap, &len)` (name order), and
+  `bk_ecs_prefab_of(w, entity, buf, cap, &len)` (1 for an instance root). Errors are `BK_ERR_INVALID` with the
+  message (`no prefab "x"`). World text and world data keep prefabs and write instances as their differences.
 
 ```c
 #include <stdint.h>
@@ -2699,6 +2707,96 @@ int main(void) {
     int ok = total == 912 && len == strlen("{\"hp\":30,\"target\":2}") && got.entity == foe;
     bk_data_doc_free(doc);
     bk_ecs_entity_map_free(map);
+    bk_ecs_world_free(w);
+    return ok ? 0 : 1;
+}
+```
+
+### The world as data
+
+A whole world (prefabs and entities) goes to and from JSON, XML and the binary form. `format` chooses the shape:
+`BK_DATA_JSON` and `BK_DATA_BINARY` an object (`{"format": "brightkiln-world", "version": 1, "prefabs": {..},
+"entities": [..]}`), `BK_DATA_XML` a `<world>` element; CSV cannot hold a world (`BK_ERR_INVALID`). `flat` 1 writes
+every entity in full with no prefabs.
+
+- `bk_ecs_world_to_data(world, format, flat, doc, parent, key, key_len, &node)` adds the world under `parent` of a
+  document as `bk_data_add` does (or as its root with `parent` 0), so it can sit inside a larger save file.
+- `bk_ecs_world_write_data(world, format, flat, &opts, buf, cap, &len)` and `bk_ecs_world_save_data(world, format,
+  flat, path, path_len, &opts)` write bytes or a file.
+- `bk_ecs_world_load_data(world, doc, node, &map_opts, roots, cap, &count)` adds the world at `node` (the object, the
+  `<world>` element, or an array holding it) after the existing roots, defines its prefabs and lists the new roots.
+  Null map options ignore unknown component fields.
+- `bk_ecs_world_read_data(world, format, bytes, len, &read_opts, &map_opts, roots, cap, &count)` and
+  `bk_ecs_world_load_data_file(world, format, path, path_len, ...)` read bytes or a file; null map options make
+  unknown component fields errors too.
+
+The world's own keys, elements and attributes are always checked. A load error is `BK_ERR_DECODE` with the place:
+`bk_data_error_position`, `bk_data_error_path` and `bk_data_error_text` give its line, column, path
+(`entities[0].components.Stats.hp`) and message, and nothing is added. Reading or writing a file that fails is
+`BK_ERR_IO`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+    BkEcsWorld *w = NULL;
+    bk_ecs_world_new(&w);
+    BkEcsFieldDef field = {S("hp"), BK_ECS_FIELD_I32, NULL, 0};
+    uint32_t stats = 0;
+    bk_ecs_register(w, S("Stats"), &field, 1, &stats);
+
+    /* A prefab with 10 hp, and two instances of it: one keeps the prefab's value, one changes it. */
+    uint64_t proto = 0, a = 0, b = 0;
+    bk_ecs_spawn(w, &proto);
+    bk_ecs_add_id(w, proto, stats);
+    BkEcsValue hp = {BK_ECS_FIELD_I32, 10, 0, 0, {0, 0}, 0, 0, NULL, 0};
+    bk_ecs_set_field(w, proto, stats, 0, &hp);
+    bk_ecs_prefab_define(w, S("Slime"), proto);
+    bk_ecs_prefab_instantiate(w, S("Slime"), 0, &a);
+    bk_ecs_prefab_instantiate(w, S("Slime"), 0, &b);
+    hp.i = 25;
+    bk_ecs_set_field(w, b, stats, 0, &hp);
+
+    /* Written as JSON (only differences from the prefab are kept), then read into a new world. */
+    char buf[512];
+    size_t len = 0;
+    bk_ecs_world_write_data(w, BK_DATA_JSON, 0, NULL, (uint8_t *)buf, sizeof buf, &len);
+    printf("%.*s\n", (int)len, buf);
+
+    BkEcsWorld *w2 = NULL;
+    bk_ecs_world_new(&w2);
+    uint32_t stats2 = 0;
+    bk_ecs_register(w2, S("Stats"), &field, 1, &stats2);
+    uint64_t roots[8];
+    size_t count = 0;
+    int read = bk_ecs_world_read_data(w2, BK_DATA_JSON, (const uint8_t *)buf, len, NULL, NULL, roots, 8, &count);
+    char name[16];
+    size_t name_len = 0;
+    int is_instance = bk_ecs_prefab_of(w2, roots[2], (uint8_t *)name, sizeof name, &name_len);
+    BkEcsValue got;
+    bk_ecs_get_field(w2, roots[2], stats2, 0, &got);
+
+    /* A typo in a component field: an error with its place, and nothing added. */
+    const char *bad = "{\"format\": \"brightkiln-world\", \"version\": 1,\n"
+                      " \"entities\": [{\"components\": {\"Stats\": {\"hp\": \"lots\"}}}]}";
+    int err = bk_ecs_world_read_data(w2, BK_DATA_JSON, (const uint8_t *)bad, strlen(bad), NULL, NULL, roots, 8,
+                                     &count);
+    uint32_t line = 0, column = 0;
+    uint64_t offset = 0;
+    bk_data_error_position(&line, &column, &offset);
+    char path[64];
+    size_t path_len = 0;
+    bk_data_error_path((uint8_t *)path, sizeof path, &path_len);
+    printf("line %u, column %u: %.*s\n", line, column, (int)path_len, path);
+
+    int ok = read == BK_OK && count == 3 && is_instance == 1 && name_len == 5 && got.i == 25 &&
+             err == BK_ERR_DECODE && line == 2 && path_len == strlen("entities[0].components.Stats.hp");
+    bk_ecs_world_free(w2);
     bk_ecs_world_free(w);
     return ok ? 0 : 1;
 }

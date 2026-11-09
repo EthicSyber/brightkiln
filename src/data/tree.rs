@@ -302,6 +302,18 @@ impl Data {
         })
     }
 
+    /// A copy of the node's own part (element name and attributes included); containers start empty.
+    fn shallow_copy(&self) -> Data {
+        match self {
+            Data::Array(_) => Data::Array(Vec::new()),
+            Data::Object(_) => Data::Object(Obj::default()),
+            Data::Element(e) => {
+                Data::Element(Box::new(Elem { name: e.name.clone(), attrs: e.attrs.clone(), children: Vec::new() }))
+            }
+            d => d.clone(),
+        }
+    }
+
     /// The node's own part of a value; containers start empty.
     fn shallow(v: &Value) -> Data {
         match v {
@@ -500,6 +512,37 @@ impl Document {
             Some(Data::Element(e)) => e.children.clone(),
             _ => Vec::new(),
         }
+    }
+
+    /// Makes node `dst` a copy of node `src` of `from` (everything under it, attributes and positions included),
+    /// replacing what it held; `dst` keeps its id and its place. No recursion, so any depth is fine. To copy within
+    /// one document, copy into a scratch document first.
+    pub(crate) fn graft(&mut self, dst: NodeId, from: &Document, src: NodeId) -> Result<(), DataError> {
+        let (Some(top), true) = (from.slot(src), self.contains(dst)) else {
+            return Err(DataError::plain(NO_NODE));
+        };
+        for c in self.children(dst) {
+            self.kill(c);
+        }
+        let slot = &mut self.slots[dst.slot()];
+        slot.data = top.data.shallow_copy();
+        slot.pos = top.pos;
+        let mut stack = vec![(src, dst)];
+        while let Some((s, d)) = stack.pop() {
+            let kids: Vec<(Option<Box<str>>, NodeId)> = match &from.slots[s.slot()].data {
+                Data::Array(a) => a.iter().map(|&c| (None, c)).collect(),
+                Data::Element(e) => e.children.iter().map(|&c| (None, c)).collect(),
+                Data::Object(o) => o.entries.iter().map(|(k, c)| (Some(k.clone()), *c)).collect(),
+                _ => continue,
+            };
+            for (k, c) in kids {
+                let cs = &from.slots[c.slot()];
+                let key = k.map(|k| (k, Pos::default()));
+                let n = self.add_child(d, key, cs.data.shallow_copy(), cs.pos, Duplicates::Keep)?;
+                stack.push((c, n));
+            }
+        }
+        Ok(())
     }
 
     /// Marks a node and everything under it dead (no recursion, so any depth is fine).

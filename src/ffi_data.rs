@@ -8,8 +8,8 @@ use crate::data::{
     Duplicates, Event, JsonReader, JsonWriter, Kind, Limits, LineEnding, MapOptions, Node, NodeId, NonFinite, Pos,
     ReadOptions, Step, Unknown, Value, WriteOptions, XmlOptions, XmlReader, XmlWriter,
 };
-use crate::ecs::{ComponentId, EntityMap};
-use crate::ffi_collide::{fail, invalid, lock, out, put, yes};
+use crate::ecs::{ComponentId, EntityMap, World};
+use crate::ffi_collide::{fail, invalid, list, lock, out, put, yes};
 use crate::ffi_ecs::{add, ecs, ent, find, free, slice, table, with, BkEcsWorld, Table};
 use crate::ffi_tiles::text;
 use crate::{set_last_error, BK_ERR_DECODE, BK_ERR_INVALID, BK_ERR_IO, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
@@ -1263,17 +1263,29 @@ pub unsafe extern "C" fn bk_data_add_copy(
 ) -> i32 {
     drun(|| {
         let k = key_arg(key, key_len)?;
-        let v = {
+        // Copied into a scratch document first, so only one document is locked at a time (and a document can
+        // copy from itself).
+        let mut tmp = Document::new();
+        {
             let h = find(&DOCS, src as usize, "document")?;
             let s = lock(&h);
             let id = node(&s, src_node)?.id();
-            s.to_value(id).ok_or_else(|| invalid("that subtree is nested too deeply to copy (over 512 levels)"))?
-        };
+            let root = tmp.root();
+            tmp.graft(root, &s, id).map_err(bad)?;
+        }
         let h = find(&DOCS, doc as usize, "document")?;
         let mut d = lock(&h);
-        put(node_id, set_or_add(&mut d, parent, k, v)?);
+        put(node_id, graft_at(&mut d, parent, k, &tmp)?);
         Ok(BK_OK)
     })
+}
+
+/// Copies the whole of `src` as `set_or_add` places a value; returns the new node's id.
+fn graft_at(d: &mut Document, parent: u32, key: Option<&str>, src: &Document) -> Result<u32, i32> {
+    let id = set_or_add(d, parent, key, Value::Null)?;
+    let n = NodeId::from_raw(id).ok_or_else(|| invalid("no node"))?;
+    d.graft(n, src, src.root()).map_err(bad)?;
+    Ok(id)
 }
 
 /// With `parent` 0, sets the root to `v`; otherwise adds it as `bk_data_add` does.
@@ -2210,17 +2222,7 @@ pub unsafe extern "C" fn bk_ecs_component_from_data(
 ) -> i32 {
     clear_err();
     with(world, |w| {
-        let mo = match crate::ffi_ui::maybe(opts) {
-            None => MapOptions::default(),
-            Some(o) => MapOptions {
-                unknown_fields: match o.unknown_fields {
-                    BK_DATA_UNKNOWN_IGNORE => Unknown::Ignore,
-                    BK_DATA_UNKNOWN_ERROR => Unknown::Error,
-                    v => return Err(invalid(format!("unknown_fields must be a BK_DATA_UNKNOWN_* value, not {v}"))),
-                },
-                from_text: flag(o.from_text, "from_text")?,
-            },
-        };
+        let mo = map_opts(opts, MapOptions::default())?;
         map_or_empty(map, |m| {
             let h = find(&DOCS, doc as usize, "document")?;
             let d = lock(&h);
@@ -2228,5 +2230,211 @@ pub unsafe extern "C" fn bk_ecs_component_from_data(
             w.component_from_data(ent(entity), ComponentId(component), n, m, &mo).map_err(decode)?;
             Ok(BK_OK)
         })
+    })
+}
+
+// ------------------------------------------------------------------ world as data
+
+/// The map options at `p`, or `default` when it is null.
+fn map_opts(p: *const BkDataMapOptions, default: MapOptions) -> Result<MapOptions, i32> {
+    Ok(match crate::ffi_ui::maybe(p) {
+        None => default,
+        Some(o) => MapOptions {
+            unknown_fields: match o.unknown_fields {
+                BK_DATA_UNKNOWN_IGNORE => Unknown::Ignore,
+                BK_DATA_UNKNOWN_ERROR => Unknown::Error,
+                v => return Err(invalid(format!("unknown_fields must be a BK_DATA_UNKNOWN_* value, not {v}"))),
+            },
+            from_text: flag(o.from_text, "from_text")?,
+        },
+    })
+}
+
+/// A world format (JSON, XML or binary); CSV gives `BK_ERR_INVALID` "a world cannot be <verb> CSV".
+fn world_format(format: u32, verb: &str) -> Result<u32, i32> {
+    match format_arg(format)? {
+        BK_DATA_CSV => Err(bad(DataError::plain(format!("a world cannot be {verb} CSV")))),
+        f => Ok(f),
+    }
+}
+
+/// The world as a document in the shape for `format`: XML gives the `<world>` element, the others the object.
+fn world_doc(w: &World, format: u32, flat: bool) -> Result<Document, i32> {
+    match (format, flat) {
+        (BK_DATA_XML, false) => w.to_element().map_err(bad),
+        (BK_DATA_XML, true) => w.to_element_flat().map_err(bad),
+        (_, false) => Ok(w.to_data()),
+        (_, true) => Ok(w.to_data_flat()),
+    }
+}
+
+/// Loads a world document into the world and lists the new roots.
+fn world_load(
+    w: &mut World,
+    d: &Document,
+    id: NodeId,
+    mo: &MapOptions,
+    roots: *mut u64,
+    cap: usize,
+    count: *mut usize,
+) -> Result<i32, i32> {
+    out(count, "the count")?;
+    let r = w.load_data(d, id, mo).map_err(decode)?;
+    let b: Vec<u64> = r.iter().map(|e| e.to_bits()).collect();
+    list(&b, roots, cap, count)
+}
+
+/// Writes the world as data into `doc`, under `parent` as `bk_data_add` does (or as the root with `parent` 0), and
+/// its id to `*node`. `format` chooses the shape: `BK_DATA_JSON` and `BK_DATA_BINARY` an object (`{"format":
+/// "brightkiln-world", "version": 1, "prefabs": .., "entities": [..]}`), `BK_DATA_XML` a `<world>` element.
+/// `flat` 1 writes every entity in full with no prefabs. A text field XML cannot hold is `BK_ERR_INVALID`.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_to_data(
+    world: *const BkEcsWorld,
+    format: u32,
+    flat: u8,
+    doc: *mut BkDataDoc,
+    parent: u32,
+    key: *const c_char,
+    key_len: usize,
+    node_id: *mut u32,
+) -> i32 {
+    clear_err();
+    with(world, |w| {
+        let f = world_format(format, "written as")?;
+        let flat = flag(flat, "flat")?;
+        let k = key_arg(key, key_len)?;
+        let src = world_doc(w, f, flat)?;
+        let h = find(&DOCS, doc as usize, "document")?;
+        let mut d = lock(&h);
+        put(node_id, graft_at(&mut d, parent, k, &src)?);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes the world in `format` (as `bk_ecs_world_to_data` shapes it): up to `cap` bytes to `buf` (not
+/// zero-terminated) and the full length to `*len`. `opts` may be null.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_write_data(
+    world: *const BkEcsWorld,
+    format: u32,
+    flat: u8,
+    opts: *const BkDataOptions,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    clear_err();
+    with(world, |w| {
+        out(len, "the length")?;
+        let f = world_format(format, "written as")?;
+        let flat = flag(flat, "flat")?;
+        let (_, wo) = options(opts)?;
+        let d = world_doc(w, f, flat)?;
+        let v = write_to(&d, d.root(), f, &wo)?;
+        bytes_out(&v, buf, cap, len);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes the world in `format` to the file at `path` (`path_len` bytes of UTF-8), replacing it: `BK_ERR_IO` if
+/// that fails.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_save_data(
+    world: *const BkEcsWorld,
+    format: u32,
+    flat: u8,
+    path: *const c_char,
+    path_len: usize,
+    opts: *const BkDataOptions,
+) -> i32 {
+    clear_err();
+    with(world, |w| {
+        let f = world_format(format, "written as")?;
+        let flat = flag(flat, "flat")?;
+        let (_, wo) = options(opts)?;
+        let p = text(path, path_len, "path")?;
+        let d = world_doc(w, f, flat)?;
+        let v = write_to(&d, d.root(), f, &wo)?;
+        std::fs::write(p, v).map_err(|e| fail(BK_ERR_IO, format!("could not write {p}: {e}")))?;
+        Ok(BK_OK)
+    })
+}
+
+/// Adds the entities in the world document at `node` of `doc` (the world object, the `<world>` element, or an
+/// array holding exactly one element) as new roots after the existing ones, defines its prefabs, and lists the new
+/// roots. `opts` may be null (unknown component fields ignored); the world's own keys are always checked. An error
+/// gives `BK_ERR_DECODE` with a position and path, and nothing changes.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_load_data(
+    world: *mut BkEcsWorld,
+    doc: *const BkDataDoc,
+    node_id: u32,
+    opts: *const BkDataMapOptions,
+    roots: *mut u64,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    clear_err();
+    with(world, |w| {
+        let mo = map_opts(opts, MapOptions::default())?;
+        let h = find(&DOCS, doc as usize, "document")?;
+        let d = lock(&h);
+        let id = node(&d, node_id)?.id();
+        world_load(w, &d, id, &mo, roots, cap, count)
+    })
+}
+
+/// Reads a world from `len` bytes in `format` and loads it as `bk_ecs_world_load_data` does. `read_opts` and
+/// `map_opts` may be null (null map options: unknown component fields are errors too).
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_read_data(
+    world: *mut BkEcsWorld,
+    format: u32,
+    bytes: *const u8,
+    len: usize,
+    read_opts: *const BkDataOptions,
+    map_opts_p: *const BkDataMapOptions,
+    roots: *mut u64,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    clear_err();
+    with(world, |w| {
+        let f = world_format(format, "read from")?;
+        let (r, _) = options(read_opts)?;
+        let mo = map_opts(map_opts_p, MapOptions::strict())?;
+        let b = raw(bytes as *const c_char, len, "input")?;
+        let d = parse(f, b, &r).map_err(decode)?;
+        world_load(w, &d, d.root(), &mo, roots, cap, count)
+    })
+}
+
+/// Like `bk_ecs_world_read_data` with the file at `path`: `BK_ERR_IO` if it cannot be read.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub unsafe extern "C" fn bk_ecs_world_load_data_file(
+    world: *mut BkEcsWorld,
+    format: u32,
+    path: *const c_char,
+    path_len: usize,
+    read_opts: *const BkDataOptions,
+    map_opts_p: *const BkDataMapOptions,
+    roots: *mut u64,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    clear_err();
+    with(world, |w| {
+        let f = world_format(format, "read from")?;
+        let (r, _) = options(read_opts)?;
+        let mo = map_opts(map_opts_p, MapOptions::strict())?;
+        let (_, b) = read_file(path, path_len)?;
+        let d = parse(f, &b, &r).map_err(decode)?;
+        world_load(w, &d, d.root(), &mo, roots, cap, count)
     })
 }

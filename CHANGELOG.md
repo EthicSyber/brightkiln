@@ -158,6 +158,15 @@
   `load_json` (strict), `save_data` / `load_data_file` with the new `data::Format`. Component field reading is
   shared with `component_from_data`. New tests/ecs_worlddata.rs (exact shapes, JSON and XML error tables, files,
   special values, a proptest of random prefab worlds through JSON, binary and compact/pretty XML).
+- Piece 5a2b1, prefabs and the world as data from C: `bk_ecs_prefab_define`, `_instantiate`, `_remove`, `_unlink`,
+  `_count`, `_name` and `_of`; `bk_ecs_world_to_text_flat`; `bk_ecs_world_text_error_position` (line and column of
+  the last world text error on the thread); `bk_ecs_world_to_data` (into a document, under any node),
+  `_write_data`, `_save_data`, `_load_data` (from a document node), `_read_data` and `_load_data_file`, with load
+  errors as `BK_ERR_DECODE` carrying a position and path. `bk_data_add_copy` now copies without recursion, so
+  subtrees of any depth can be copied (it used to refuse beyond 512 levels). New tests/ffi_world_data.rs (bytes equal
+  to Rust's in every format, flat or not, compact or pretty; a load error table checked against Rust; prefab calls;
+  files; deep copies; a proptest of random worlds), additions to tests/c/data_smoke.c, and a "The world as data"
+  section in docs/c-api.md.
 
 ## 0.31.0 (2026-11-07)
 
