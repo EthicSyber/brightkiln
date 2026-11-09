@@ -7,7 +7,7 @@
 //! again) updates every live instance where it still holds the prefab's old value, so overrides survive.
 
 use super::text::quote;
-use super::transform::{propagate_subtree, GlobalTransform2D, Name};
+use super::transform::{propagate_subtree, propagate_subtree_with, GlobalTransform2D, Globals, Name};
 use super::{Body, ComponentId, Entity, Value, World, WorldTextError};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1328,8 +1328,9 @@ impl World {
         }
         self.prune_links();
         // World transforms once for the updated instances, each tree from its topmost updated root.
+        let mut globals = Globals::new();
         for r in self.topmost(&updated) {
-            propagate_subtree(self, r);
+            propagate_subtree_with(self, r, &mut globals);
         }
     }
 

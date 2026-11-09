@@ -2,6 +2,7 @@
 
 use super::{Entity, World};
 use crate::collide::Vec2;
+use std::collections::{BTreeMap, BTreeSet};
 
 crate::bk_component! {
     /// An entity's name, shown by editors and written on its `entity` line in world text.
@@ -155,6 +156,84 @@ pub(crate) fn global_opt(world: &World, e: Entity) -> Option<GlobalTransform2D> 
     g
 }
 
+/// World transforms of many entities in one pass, each computed once: [`Globals::get`] walks up only to the
+/// nearest entity already computed (or the top) and folds down from there in the same order as [`global_opt`],
+/// so results are bit-identical to it and a pass over a hierarchy costs time linear in its size, not depth per
+/// entity. The cache follows the world only through [`Globals::forget`]: call it right after changing an
+/// entity's [`Transform2D`] (or its parent).
+#[derive(Default)]
+pub(crate) struct Globals {
+    // Every cached entity's world transform and its cached children. The cached set holds every ancestor of each
+    // entity in it (get caches the whole way down), so forgetting a subtree needs only these child sets.
+    cache: BTreeMap<Entity, (Option<GlobalTransform2D>, BTreeSet<Entity>)>,
+}
+
+impl Globals {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// [`global_opt`] of `e`, computing (and caching) only what is not cached yet. `None` for a dead entity.
+    pub(crate) fn get(&mut self, world: &World, e: Entity) -> Option<GlobalTransform2D> {
+        if let Some(v) = self.cache.get(&e) {
+            return v.0;
+        }
+        if !world.alive(e) {
+            return None;
+        }
+        let mut chain = vec![e];
+        let mut a = e;
+        let mut g: Option<GlobalTransform2D> = None;
+        while let Some(p) = world.parent(a) {
+            if let Some(v) = self.cache.get(&p) {
+                g = v.0;
+                break;
+            }
+            chain.push(p);
+            a = p;
+        }
+        for &x in chain.iter().rev() {
+            if let Some(t) = world.get::<Transform2D>(x) {
+                g = Some(match g {
+                    Some(p) => p.compose(t),
+                    None => (*t).into(),
+                });
+            }
+            if let Some(p) = world.parent(x) {
+                if let Some(v) = self.cache.get_mut(&p) {
+                    v.1.insert(x);
+                }
+            }
+            self.cache.insert(x, (g, BTreeSet::new()));
+        }
+        g
+    }
+
+    /// Drop `e` and its cached descendants (after `e`'s [`Transform2D`] changed). Costs time linear in what was
+    /// cached under `e`.
+    pub(crate) fn forget(&mut self, world: &World, e: Entity) {
+        let Some((_, kids)) = self.cache.remove(&e) else {
+            return;
+        };
+        if let Some(p) = world.parent(e) {
+            if let Some(v) = self.cache.get_mut(&p) {
+                v.1.remove(&e);
+            }
+        }
+        let mut stack: Vec<Entity> = kids.into_iter().collect();
+        while let Some(x) = stack.pop() {
+            if let Some((_, k)) = self.cache.remove(&x) {
+                stack.extend(k);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.cache.len()
+    }
+}
+
 /// Set every [`GlobalTransform2D`] from the [`Transform2D`]s, walking the hierarchy from the roots. An entity with
 /// a `Transform2D` gets a `GlobalTransform2D` (added if missing, written only when its bits differ, so unchanged
 /// ones keep their changed tick); one without passes its parent's world transform on to its children.
@@ -185,8 +264,17 @@ pub(crate) fn propagate_from(world: &mut World, roots: &[Entity]) {
 
 /// [`propagate_transforms`] for `e` and its descendants only.
 pub(crate) fn propagate_subtree(world: &mut World, e: Entity) {
+    propagate_subtree_with(world, e, &mut Globals::new());
+}
+
+/// [`propagate_subtree`] taking the parent's world transform from `globals` (which stays valid: propagating
+/// writes only [`GlobalTransform2D`]s).
+pub(crate) fn propagate_subtree_with(world: &mut World, e: Entity, globals: &mut Globals) {
     if world.alive(e) {
-        let pg = world.parent(e).and_then(|p| global_opt(world, p));
+        let pg = match world.parent(e) {
+            Some(p) => globals.get(world, p),
+            None => None,
+        };
         propagate_stack(world, vec![(e, pg)]);
     }
 }

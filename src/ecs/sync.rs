@@ -2,7 +2,7 @@
 //! the camera and sprite animation.
 
 use super::builtins::{AnimFinished, Body, CameraFollow, Collider, Contact, Emitter, Sprite, SpriteAnim, Velocity};
-use super::transform::{global_of, GlobalTransform2D, Transform2D};
+use super::transform::{global_of, GlobalTransform2D, Globals, Transform2D};
 use super::{Component, Entity, System, SystemCtx, World};
 use crate::anim::{Animation, Playback};
 use crate::camera::Camera2D;
@@ -92,8 +92,15 @@ impl PhysicsSync {
         (self.bodies.get(&id).map(|b| b.0) == Some(e) && physics.contains(ShapeId(id))).then_some(id)
     }
 
-    fn add_body(&mut self, world: &mut World, physics: &mut crate::collide::World, e: Entity, c: &Collider) {
-        let pos = global_of(world, e).pos;
+    fn add_body(
+        &mut self,
+        world: &mut World,
+        physics: &mut crate::collide::World,
+        globals: &mut Globals,
+        e: Entity,
+        c: &Collider,
+    ) {
+        let pos = globals.get(world, e).unwrap_or_default().pos;
         let v = world.get::<Velocity>(e).map_or(Vec2::ZERO, |v| v.linear);
         match physics.add(&c.body_def(pos, v, e.to_bits())) {
             Ok(id) => {
@@ -123,9 +130,11 @@ impl PhysicsSync {
             }
         }
         let colliders: Vec<(Entity, Collider)> = world.query::<&Collider>().into_iter().map(|(e, c)| (e, *c)).collect();
+        // Nothing here writes a Transform2D, so one cache serves the whole pass.
+        let mut globals = Globals::new();
         for (e, c) in colliders {
             let Some(id) = self.body_of(world, e, physics) else {
-                self.add_body(world, physics, e, &c);
+                self.add_body(world, physics, &mut globals, e, &c);
                 continue;
             };
             let bid = ShapeId(id);
@@ -134,10 +143,10 @@ impl PhysicsSync {
                 if physics.kind(bid) != Some(c.kind) {
                     physics.remove(bid);
                     self.bodies.remove(&id);
-                    self.add_body(world, physics, e, &c);
+                    self.add_body(world, physics, &mut globals, e, &c);
                     continue;
                 }
-                let pos = global_of(world, e).pos;
+                let pos = globals.get(world, e).unwrap_or_default().pos;
                 self.bodies.insert(id, (e, pos));
                 physics.set_shape(bid, c.shape_at(pos));
                 physics.set_material(bid, c.restitution, c.friction);
@@ -148,7 +157,7 @@ impl PhysicsSync {
                     physics.set_mass(bid, c.body_mass());
                 }
             } else {
-                let pos = global_of(world, e).pos;
+                let pos = globals.get(world, e).unwrap_or_default().pos;
                 if self.bodies.get(&id).is_some_and(|b| b.1 != pos) {
                     self.bodies.insert(id, (e, pos));
                     physics.set_position(bid, pos + c.anchor());
@@ -171,6 +180,8 @@ impl PhysicsSync {
     /// Bring the world up to date with the bodies and send the contacts (see the [type docs](PhysicsSync)).
     pub fn pull(&mut self, world: &mut World, physics: &crate::collide::World) {
         let made: Vec<(u32, Entity)> = self.bodies.iter().map(|(&id, &(e, _))| (id, e)).collect();
+        // A body's Transform2D written here drops its cached subtree; bodies stay in id order as before.
+        let mut globals = Globals::new();
         for (id, e) in made {
             let bid = ShapeId(id);
             if matches!(physics.kind(bid), None | Some(BodyKind::Static)) || !world.alive(e) {
@@ -180,10 +191,12 @@ impl PhysicsSync {
                 continue;
             };
             let gpos = center - c.anchor();
-            let cur = global_of(world, e);
+            let cur = globals.get(world, e).unwrap_or_default();
             if cur.pos != gpos {
                 let pos = match world.parent(e) {
-                    Some(p) => global_of(world, p).local_of(&GlobalTransform2D { pos: gpos, ..cur }).pos,
+                    Some(p) => {
+                        globals.get(world, p).unwrap_or_default().local_of(&GlobalTransform2D { pos: gpos, ..cur }).pos
+                    }
                     None => gpos,
                 };
                 match world.get_mut::<Transform2D>(e) {
@@ -192,7 +205,8 @@ impl PhysicsSync {
                         world.insert(e, Transform2D::at(pos));
                     }
                 }
-                let now = global_of(world, e);
+                globals.forget(world, e);
+                let now = globals.get(world, e).unwrap_or_default();
                 if world.get::<GlobalTransform2D>(e).is_some_and(|g| !g.same_bits(&now)) {
                     world.insert(e, now);
                 }
@@ -421,8 +435,10 @@ impl EmitterSync {
         }
         let emitters: Vec<(Entity, Emitter)> =
             world.query::<&Emitter>().into_iter().map(|(e, m)| (e, m.clone())).collect();
+        // Nothing here writes a Transform2D, so one cache serves the whole pass.
+        let mut globals = Globals::new();
         for (e, m) in emitters {
-            let g = global_of(world, e);
+            let g = globals.get(world, e).unwrap_or_default();
             let (pos, angle) =
                 if m.follow_angle { (g.apply(m.offset), Some(g.angle)) } else { (g.pos + m.offset, None) };
             let linked = m.id != 0 && self.owners.get(&m.id).map(|o| o.0) == Some(e);

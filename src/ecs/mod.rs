@@ -88,6 +88,8 @@ mod sync;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_globals;
+#[cfg(test)]
 mod tests_p2;
 #[cfg(test)]
 mod tests_p3;

@@ -265,6 +265,37 @@ impl Entities {
     }
 
     /// `e`'s position among its siblings (or among the roots).
+    /// Move all of `e`'s children into `e`'s place among its siblings (in order, just before `e`) in one pass,
+    /// leaving `e` childless. No cycle check is needed: they move to an ancestor. False when `e` is dead.
+    pub(crate) fn lift_children(&mut self, e: Entity) -> bool {
+        let Some(s) = self.slot(e) else {
+            return false;
+        };
+        let l = *self.ln(s);
+        if l.first == 0 {
+            return true;
+        }
+        let mut c = l.first;
+        while c != 0 {
+            self.ln_mut(c).parent = l.parent;
+            c = self.ln(c).next;
+        }
+        if l.prev != 0 {
+            self.ln_mut(l.prev).next = l.first;
+        } else {
+            self.list_mut(l.parent).first = l.first;
+        }
+        self.ln_mut(l.first).prev = l.prev;
+        self.ln_mut(l.last).next = s;
+        let m = self.ln_mut(s);
+        m.prev = l.last;
+        m.first = 0;
+        m.last = 0;
+        m.count = 0;
+        self.list_mut(l.parent).count += l.count;
+        true
+    }
+
     pub(crate) fn sibling_index(&self, e: Entity) -> Option<usize> {
         let s = self.slot(e)?;
         let mut c = self.list(self.ln(s).parent).first;

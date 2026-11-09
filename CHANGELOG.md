@@ -196,6 +196,15 @@
   way through. tests/ecs_deep.rs now checks
   prefabs at 100 000 deep through compact JSON, binary and compact XML (instances nested 100 000 deep, a redefined
   100 000-long variant chain, a 50 000-wide prefab). An `at` edit at depth d still writes a path of d steps.
+- Piece 5a3b2, world transforms in linear time: the physics sync (placing bodies and reading them back), the
+  emitter sync and prefab redefinition share one cache of world transforms per pass, each entity computed once
+  from its nearest computed ancestor (the same fold, so results are bit-identical); a body whose Transform2D the
+  sync writes drops only its own cached subtree. `World::destroy_keep_children` computes the entity's world
+  transform once and splices its children into its place in one step, so it costs time linear in the number of
+  children at any depth (before: their number squared, plus the depth for each child with children of its own).
+  Results are unchanged (checked against the previous version on 400 random scenes of nested bodies, emitters,
+  reparenting and `destroy_keep_children`). New tests/ecs_globals.rs: bodies and emitters along a 100 000-deep
+  chain, `destroy_keep_children` of an entity 50 000 deep with 50 000 children.
 
 ## 0.31.0 (2026-11-07)
 

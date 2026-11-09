@@ -397,9 +397,9 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
   recursion. Indented output (world text, pretty JSON and XML) grows with the square of the depth, though: for
   hierarchies thousands of entities deep, write compact JSON, compact XML or the binary form. An `at` edit of a
   prefab child d levels down is written with its full path of d steps, so edits at every level of a deep prefab
-  also grow with the square of the depth. World transforms of entities under deep hierarchies are recomputed from
-  the root for each physics body and emitter each step, so physics on chains thousands deep costs the square of
-  the depth.
+  also grow with the square of the depth. The physics and particle syncs compute world transforms once per pass
+  (linear in the hierarchy), except that a body moved by physics under another body moved earlier in the same
+  pass, deep down a chain, can make the stretch between them be computed again.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.

@@ -1,6 +1,6 @@
 //! The entity hierarchy: parents, ordered children and the ordered root list.
 
-use super::transform::{global_of, Transform2D};
+use super::transform::{global_of, global_opt, Transform2D};
 use super::{EcsError, Entity, World};
 
 impl World {
@@ -81,7 +81,7 @@ impl World {
     }
 
     /// Destroy `e` alone: its children take its place among its siblings (in order), keeping where they are in the
-    /// world. False when `e` was not alive.
+    /// world. False when `e` was not alive. Costs time linear in the number of children, at any depth.
     ///
     /// ```
     /// use brightkiln::ecs::World;
@@ -93,12 +93,31 @@ impl World {
     /// assert_eq!(world.roots(), [a, c]);
     /// ```
     pub fn destroy_keep_children(&mut self, e: Entity) -> bool {
-        let Some(index) = self.sibling_index(e) else {
+        if !self.alive(e) {
             return false;
-        };
-        let parent = self.parent(e);
-        for (k, c) in self.children(e).into_iter().enumerate() {
-            let _ = self.set_parent_keep_global(c, parent, index + k);
+        }
+        let kids = self.children(e);
+        if !kids.is_empty() {
+            // The same fold and local_of as set_parent_keep_global per child, with e's world transform and its
+            // parent's computed once, and the children spliced into e's place in one pass (time linear in the
+            // number of children, whatever the depth).
+            let ge = global_opt(self, e);
+            let pg = match self.parent(e) {
+                Some(p) => global_of(self, p),
+                None => Default::default(),
+            };
+            for c in kids {
+                let Some(t) = self.get::<Transform2D>(c).copied() else { continue };
+                let g = match ge {
+                    Some(p) => p.compose(&t),
+                    None => t.into(),
+                };
+                let local = pg.local_of(&g);
+                if let Some(mut m) = self.get_mut::<Transform2D>(c) {
+                    *m = local;
+                }
+            }
+            self.ents().lift_children(e);
         }
         self.destroy(e)
     }
