@@ -80,6 +80,7 @@ mod events;
 mod hierarchy;
 mod layout;
 mod mapping;
+mod prefab;
 mod query;
 mod schedule;
 mod storage;
@@ -131,6 +132,7 @@ pub struct World {
     by_type: BTreeMap<TypeId, ComponentId>,
     tick: u64,
     events: events::Events,
+    prefabs: prefab::Prefabs,
 }
 
 impl Default for World {
@@ -162,6 +164,7 @@ impl World {
             by_type: BTreeMap::new(),
             tick: 1,
             events: events::Events::new(),
+            prefabs: prefab::Prefabs::default(),
         };
         w.register::<Name>().expect("built-in component");
         w.register::<Transform2D>().expect("built-in component");
@@ -213,6 +216,7 @@ impl World {
                 }
             }
             self.events.destroyed(x);
+            self.prefabs.links.remove(&x);
             self.ents().destroy(x);
         }
         true

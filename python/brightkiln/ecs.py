@@ -27,6 +27,7 @@ wanted, its `ComponentType` / `EventType` or its name works. Field kinds are ``"
 """
 import ctypes
 import itertools
+import re as _re
 import weakref
 from ctypes import CFUNCTYPE as _CFUNCTYPE
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
@@ -1120,8 +1121,8 @@ class World:
         r = fn(self._handle, arg, len(arg), arr, 16, ctypes.byref(n), ctypes.byref(line))
         if r == _INVALID and line.value:
             msg = _last_error()
-            prefix = f"line {line.value}: "
-            raise WorldTextError(line.value, msg[len(prefix):] if msg.startswith(prefix) else msg)
+            m = _re.match(r"line \d+(, column \d+)?: ", msg)
+            raise WorldTextError(line.value, msg[m.end():] if m else msg)
         _check(r)
         if n.value <= 16:
             return list(arr[:n.value])

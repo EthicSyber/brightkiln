@@ -87,6 +87,8 @@ pub trait Column: Send {
     /// Add a default row; false when `e` already has one.
     fn add_default(&mut self, e: Entity, tick: u64) -> bool;
     fn get_value(&self, e: Entity, field: usize) -> Option<Value>;
+    /// Field `field` of a default row.
+    fn default_value(&self, field: usize) -> Option<Value>;
     /// The kind was checked by the caller.
     fn set_value(&mut self, e: Entity, field: usize, value: &Value, tick: u64) -> Result<(), EcsError>;
     fn as_any(&self) -> &dyn Any;
@@ -115,6 +117,9 @@ impl<T: Component> Column for TypedColumn<T> {
         }
         self.0.insert(e, T::default(), tick);
         true
+    }
+    fn default_value(&self, field: usize) -> Option<Value> {
+        T::default().get(field)
     }
     fn get_value(&self, e: Entity, field: usize) -> Option<Value> {
         let i = self.0.index_of(e)?;
@@ -222,6 +227,9 @@ impl Column for BlobColumn {
         let row = self.default_row();
         self.store.insert(e, row, tick);
         true
+    }
+    fn default_value(&self, field: usize) -> Option<Value> {
+        self.kinds.get(field).map(|k| k.default_value())
     }
     fn get_value(&self, e: Entity, field: usize) -> Option<Value> {
         let row = &self.store.rows[self.store.index_of(e)?];

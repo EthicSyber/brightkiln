@@ -141,6 +141,14 @@
   `World.component_to_data`, `component_to_node` and `component_from_data` over the C calls. New
   python/tests/test_data_map.py (an error table matching Rust's, XML in place, Hypothesis round trips through every
   format).
+- Piece 5a1, prefabs in world text (Rust): `prefab "Name"` blocks (`from "Other"` for variants) define reusable
+  entity templates, and `entity "Name" from "Prefab"` makes an instance with edits: changed fields, added components,
+  `- Component` removals, `at "Child/Path"` edits to a prefab child (renames, `#n`, extra children) and
+  `- at "Path"` removals. `World::define_prefab` (from a live tree; the root becomes an instance), `instantiate`,
+  `prefab_names`, `prefab_of`, `unlink`, `remove_prefab` and `to_text_flat`. Saving writes instances as their
+  differences from the prefab; redefining a prefab updates live instances wherever they still hold the old value.
+  World text with prefabs starts `brightkiln-world 2`; worlds without are written exactly as before.
+  `WorldTextError` gains `column` and is displayed as `line 3, column 9: message`. New tests/ecs_prefab.rs.
 
 ## 0.31.0 (2026-11-07)
 

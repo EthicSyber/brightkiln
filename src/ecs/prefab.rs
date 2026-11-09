@@ -1,0 +1,1230 @@
+//! Prefabs: entity templates kept by a [`World`] and written as `prefab` blocks in world text.
+//!
+//! A prefab is a template entity with components and children. [`World::instantiate`] makes an instance of it,
+//! and an instance remembers where it came from: world text writes it as `entity "Name" from "Prefab"` followed
+//! only by what differs from the prefab (changed fields, added or removed components, changed or removed prefab
+//! children, extra children). Changing a prefab later ([`World::define_prefab`] or loading text that defines it
+//! again) updates every live instance where it still holds the prefab's old value, so overrides survive.
+
+use super::text::quote;
+use super::transform::{propagate_subtree, GlobalTransform2D, Name};
+use super::{Body, ComponentId, Entity, Value, World, WorldTextError};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// (line, column), both 1-based; (0, 0) when not about a place in text.
+pub(crate) type Loc = (usize, usize);
+
+pub(crate) fn err_at(loc: Loc, message: impl Into<String>) -> WorldTextError {
+    WorldTextError { line: loc.0, column: loc.1, message: message.into() }
+}
+
+/// A field value: a plain value, or a reference to an entity by number (`#n`) or `none`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Slot {
+    Value(Value),
+    Ref(Option<usize>),
+}
+
+/// A component line: the fields it gives (field index, value, place).
+#[derive(Clone, Debug)]
+pub(crate) struct Comp {
+    pub id: ComponentId,
+    pub fields: Vec<(usize, Slot, Loc)>,
+}
+
+/// One step of a path to a prefab child: a child name, or a child index (`[2]`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Seg {
+    Name(String),
+    Index(usize),
+}
+
+/// An entity as written: plain (every component it has), or an instance of a prefab (`from`) with edits.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Spec {
+    pub id: Option<usize>,
+    pub name: Option<String>,
+    pub from: Option<String>,
+    pub comps: Vec<Comp>,
+    pub removes: Vec<(ComponentId, Loc)>,
+    pub ats: Vec<At>,
+    pub children: Vec<Spec>,
+    pub from_loc: Loc,
+    /// The live entity it was made from (when saving).
+    pub entity: Option<Entity>,
+}
+
+/// Edits to one child of an instance's prefab, found by path.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct At {
+    pub path: Vec<Seg>,
+    pub id: Option<usize>,
+    pub rename: Option<String>,
+    pub removed: bool,
+    pub comps: Vec<Comp>,
+    pub removes: Vec<(ComponentId, Loc)>,
+    pub children: Vec<Spec>,
+    pub loc: Loc,
+    pub entity: Option<Entity>,
+}
+
+/// An entity with every component in full, after prefabs are applied. `Slot::Ref` holds a serial.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Node {
+    pub serial: usize,
+    pub name: Option<String>,
+    pub comps: Vec<(ComponentId, Vec<Slot>)>,
+    pub children: Vec<Node>,
+    pub origin: Option<Origin>,
+}
+
+/// Which instance a node belongs to: the prefab, the node's path in it and its root's serial.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Origin {
+    pub prefab: String,
+    pub path: Vec<usize>,
+    pub root: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Prefab {
+    pub spec: Spec,
+    /// Serials 0.. in preorder, no origins.
+    pub expanded: Node,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Link {
+    pub prefab: String,
+    pub path: Vec<usize>,
+    pub root: Entity,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Prefabs {
+    pub map: BTreeMap<String, Prefab>,
+    pub links: BTreeMap<Entity, Link>,
+}
+
+type Groups = BTreeMap<Entity, Vec<(Vec<usize>, Entity)>>;
+
+pub(crate) fn parse_path(s: &str) -> Option<Vec<Seg>> {
+    if s.is_empty() {
+        return None;
+    }
+    s.split('/')
+        .map(|p| {
+            if let Some(d) = p.strip_prefix('[') {
+                let d = d.strip_suffix(']')?;
+                if d.is_empty() || !d.chars().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
+                return d.parse().ok().map(Seg::Index);
+            }
+            (!p.is_empty()).then(|| Seg::Name(p.to_string()))
+        })
+        .collect()
+}
+
+pub(crate) fn path_text(segs: &[Seg]) -> String {
+    let parts: Vec<String> = segs
+        .iter()
+        .map(|s| match s {
+            Seg::Name(n) => n.clone(),
+            Seg::Index(i) => format!("[{i}]"),
+        })
+        .collect();
+    parts.join("/")
+}
+
+/// How child `i` of `n` is named in a path: its name when that is unique among its siblings and can be written
+/// in a path, else its index.
+fn seg_of(n: &Node, i: usize) -> Seg {
+    if let Some(name) = &n.children[i].name {
+        let usable = !name.is_empty() && !name.contains('/') && !name.starts_with('[');
+        if usable && n.children.iter().filter(|c| c.name.as_ref() == Some(name)).count() == 1 {
+            return Seg::Name(name.clone());
+        }
+    }
+    Seg::Index(i)
+}
+
+fn resolve_path(node: &Node, segs: &[Seg]) -> Result<Vec<usize>, String> {
+    let mut cur = node;
+    let mut out = Vec::with_capacity(segs.len());
+    for s in segs {
+        let i = match s {
+            Seg::Index(i) => (*i < cur.children.len()).then_some(*i),
+            Seg::Name(n) => {
+                let hits: Vec<usize> =
+                    (0..cur.children.len()).filter(|&i| cur.children[i].name.as_ref() == Some(n)).collect();
+                if hits.len() > 1 {
+                    return Err(format!(
+                        "{} names {} children here; write [index] for the one meant",
+                        quote(n),
+                        hits.len()
+                    ));
+                }
+                hits.first().copied()
+            }
+        };
+        let Some(i) = i else {
+            return Err(format!("the prefab has no child {}", quote(&path_text(segs))));
+        };
+        out.push(i);
+        cur = &cur.children[i];
+    }
+    Ok(out)
+}
+
+pub(crate) fn node_at<'n>(mut n: &'n Node, path: &[usize]) -> Option<&'n Node> {
+    for &i in path {
+        n = n.children.get(i)?;
+    }
+    Some(n)
+}
+
+fn node_at_mut<'n>(mut n: &'n mut Node, path: &[usize]) -> Option<&'n mut Node> {
+    for &i in path {
+        n = n.children.get_mut(i)?;
+    }
+    Some(n)
+}
+
+/// Path of every node by serial (serials 0.. as in a cached prefab).
+fn serial_paths(root: &Node) -> BTreeMap<usize, Vec<usize>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![(root, Vec::new())];
+    while let Some((n, p)) = stack.pop() {
+        for (i, c) in n.children.iter().enumerate() {
+            let mut q = p.clone();
+            q.push(i);
+            stack.push((c, q));
+        }
+        out.insert(n.serial, p);
+    }
+    out
+}
+
+/// Renumber serials 0.. in preorder (references to nodes no longer there become none) and drop origins.
+fn canonical(mut root: Node) -> Node {
+    let mut map = BTreeMap::new();
+    {
+        let mut stack = vec![&root];
+        while let Some(x) = stack.pop() {
+            let k = map.len();
+            map.insert(x.serial, k);
+            stack.extend(x.children.iter().rev());
+        }
+    }
+    let mut stack = vec![&mut root];
+    while let Some(x) = stack.pop() {
+        x.serial = map[&x.serial];
+        x.origin = None;
+        for (_, slots) in &mut x.comps {
+            for s in slots.iter_mut() {
+                if let Slot::Ref(Some(t)) = *s {
+                    *s = Slot::Ref(map.get(&t).copied());
+                }
+            }
+        }
+        stack.extend(x.children.iter_mut().rev());
+    }
+    root
+}
+
+/// The prefabs `spec` uses directly or through its children, with where.
+fn deps(spec: &Spec, out: &mut Vec<(String, Loc)>) {
+    if let Some(f) = &spec.from {
+        out.push((f.clone(), spec.from_loc));
+    }
+    for at in &spec.ats {
+        for c in &at.children {
+            deps(c, out);
+        }
+    }
+    for c in &spec.children {
+        deps(c, out);
+    }
+}
+
+fn visit(
+    name: &str,
+    specs: &BTreeMap<String, Spec>,
+    state: &mut BTreeMap<String, u8>,
+    order: &mut Vec<String>,
+) -> Result<(), WorldTextError> {
+    state.insert(name.to_string(), 1);
+    let mut ds = Vec::new();
+    deps(&specs[name], &mut ds);
+    for (d, loc) in ds {
+        if !specs.contains_key(&d) {
+            continue;
+        }
+        match state.get(&d) {
+            Some(1) => return Err(err_at(loc, format!("prefab {} uses itself", quote(&d)))),
+            Some(_) => {}
+            None => visit(&d, specs, state, order)?,
+        }
+    }
+    state.insert(name.to_string(), 2);
+    order.push(name.to_string());
+    Ok(())
+}
+
+/// Expand every prefab, those used by others first.
+pub(crate) fn build_prefabs(
+    world: &World,
+    specs: &BTreeMap<String, Spec>,
+) -> Result<BTreeMap<String, Prefab>, WorldTextError> {
+    let mut state = BTreeMap::new();
+    let mut order = Vec::new();
+    for name in specs.keys() {
+        if !state.contains_key(name) {
+            visit(name, specs, &mut state, &mut order)?;
+        }
+    }
+    let mut done: BTreeMap<String, Prefab> = BTreeMap::new();
+    for name in order {
+        let spec = &specs[&name];
+        let mut ex = Expander::new(world, &done);
+        let mut node = ex.expand(spec)?;
+        ex.finish(std::slice::from_mut(&mut node))?;
+        let expanded = canonical(node);
+        done.insert(name, Prefab { spec: spec.clone(), expanded });
+    }
+    Ok(done)
+}
+
+fn uses(spec: &Spec, name: &str, map: &BTreeMap<String, Prefab>) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut todo = Vec::new();
+    deps(spec, &mut todo);
+    while let Some((d, _)) = todo.pop() {
+        if d == name {
+            return true;
+        }
+        if seen.insert(d.clone()) {
+            if let Some(p) = map.get(&d) {
+                deps(&p.spec, &mut todo);
+            }
+        }
+    }
+    false
+}
+
+/// Turns specs into nodes, applying prefabs.
+pub(crate) struct Expander<'a> {
+    world: &'a World,
+    prefabs: &'a BTreeMap<String, Prefab>,
+    next: usize,
+    ids: BTreeMap<usize, usize>,
+    refs: Vec<(usize, ComponentId, usize, usize, Loc)>,
+}
+
+impl<'a> Expander<'a> {
+    pub(crate) fn new(world: &'a World, prefabs: &'a BTreeMap<String, Prefab>) -> Expander<'a> {
+        Expander { world, prefabs, next: 0, ids: BTreeMap::new(), refs: Vec::new() }
+    }
+
+    fn fresh(&mut self) -> usize {
+        self.next += 1;
+        self.next - 1
+    }
+
+    /// A copy of a cached prefab with new serials, every node marked as part of this instance.
+    fn graft(&mut self, base: &Node, prefab: &str) -> Node {
+        let off = self.next;
+        let mut n = base.clone();
+        let mut count = 0;
+        let mut stack: Vec<(&mut Node, Vec<usize>)> = vec![(&mut n, Vec::new())];
+        while let Some((x, path)) = stack.pop() {
+            x.serial += off;
+            count += 1;
+            for (_, slots) in &mut x.comps {
+                for s in slots.iter_mut() {
+                    if let Slot::Ref(Some(t)) = s {
+                        *t += off;
+                    }
+                }
+            }
+            x.origin = Some(Origin { prefab: prefab.to_string(), path: path.clone(), root: off });
+            for (i, c) in x.children.iter_mut().enumerate() {
+                let mut p = path.clone();
+                p.push(i);
+                stack.push((c, p));
+            }
+        }
+        self.next = off + count;
+        n
+    }
+
+    pub(crate) fn expand(&mut self, spec: &Spec) -> Result<Node, WorldTextError> {
+        let mut node = match &spec.from {
+            Some(p) => {
+                let prefabs = self.prefabs;
+                let Some(pf) = prefabs.get(p) else {
+                    return Err(err_at(spec.from_loc, format!("no prefab {}", quote(p))));
+                };
+                self.graft(&pf.expanded, p)
+            }
+            None => Node { serial: self.fresh(), name: None, comps: Vec::new(), children: Vec::new(), origin: None },
+        };
+        node.name = spec.name.clone();
+        if let Some(n) = spec.id {
+            self.ids.insert(n, node.serial);
+        }
+        self.edit(&mut node, &spec.comps, &spec.removes)?;
+        let mut targets: Vec<(Vec<usize>, &At)> = Vec::new();
+        for at in &spec.ats {
+            let path = resolve_path(&node, &at.path).map_err(|m| err_at(at.loc, m))?;
+            if targets.iter().any(|t| t.0 == path) {
+                return Err(err_at(at.loc, format!("at {} is given twice", quote(&path_text(&at.path)))));
+            }
+            targets.push((path, at));
+        }
+        for (path, at) in &targets {
+            let mut kids = Vec::with_capacity(at.children.len());
+            for c in &at.children {
+                kids.push(self.expand(c)?);
+            }
+            let x = node_at_mut(&mut node, path).expect("resolved path");
+            if let Some(n) = at.id {
+                self.ids.insert(n, x.serial);
+            }
+            if let Some(r) = &at.rename {
+                x.name = Some(r.clone());
+            }
+            self.edit(x, &at.comps, &at.removes)?;
+            x.children.extend(kids);
+        }
+        let mut removed: Vec<&Vec<usize>> = targets.iter().filter(|t| t.1.removed).map(|t| &t.0).collect();
+        removed.sort();
+        for p in removed.into_iter().rev() {
+            if let Some((&last, parent)) = p.split_last() {
+                if let Some(par) = node_at_mut(&mut node, parent) {
+                    if last < par.children.len() {
+                        par.children.remove(last);
+                    }
+                }
+            }
+        }
+        for c in &spec.children {
+            let k = self.expand(c)?;
+            node.children.push(k);
+        }
+        Ok(node)
+    }
+
+    fn edit(&mut self, node: &mut Node, comps: &[Comp], removes: &[(ComponentId, Loc)]) -> Result<(), WorldTextError> {
+        let name_id = self.world.component_id::<Name>();
+        for (id, loc) in removes {
+            if Some(*id) == name_id {
+                if node.name.take().is_none() {
+                    return Err(err_at(*loc, "the prefab gives no Name to remove"));
+                }
+                continue;
+            }
+            match node.comps.iter().position(|c| c.0 == *id) {
+                Some(i) => {
+                    node.comps.remove(i);
+                }
+                None => {
+                    let cname = self.world.component_info(*id).map_or("?", |i| i.name());
+                    return Err(err_at(*loc, format!("the prefab gives no {cname} to remove")));
+                }
+            }
+        }
+        for c in comps {
+            if Some(c.id) == name_id {
+                let text = c.fields.iter().find_map(|(f, s, _)| match (f, s) {
+                    (0, Slot::Value(Value::Text(t))) => Some(t.clone()),
+                    _ => None,
+                });
+                node.name = Some(text.unwrap_or_default());
+                continue;
+            }
+            let i = match node.comps.iter().position(|x| x.0 == c.id) {
+                Some(i) => i,
+                None => {
+                    let at = node.comps.partition_point(|x| x.0 < c.id);
+                    node.comps.insert(at, (c.id, self.world.default_slots(c.id)));
+                    at
+                }
+            };
+            for (f, slot, loc) in &c.fields {
+                let Some(dst) = node.comps[i].1.get_mut(*f) else { continue };
+                match slot {
+                    Slot::Ref(Some(n)) => {
+                        self.refs.push((node.serial, c.id, *f, *n, *loc));
+                        *dst = Slot::Ref(None);
+                    }
+                    Slot::Value(Value::Entity(_)) => *dst = Slot::Ref(None),
+                    s => *dst = s.clone(),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve `#n` references; an undefined one is an error.
+    pub(crate) fn finish(&mut self, roots: &mut [Node]) -> Result<(), WorldTextError> {
+        let mut fix: BTreeMap<usize, Vec<(ComponentId, usize, usize)>> = BTreeMap::new();
+        for &(serial, comp, f, n, loc) in &self.refs {
+            let t = *self.ids.get(&n).ok_or_else(|| err_at(loc, format!("#{n} is not defined")))?;
+            fix.entry(serial).or_default().push((comp, f, t));
+        }
+        if fix.is_empty() {
+            return Ok(());
+        }
+        let mut stack: Vec<&mut Node> = roots.iter_mut().collect();
+        while let Some(x) = stack.pop() {
+            if let Some(v) = fix.get(&x.serial) {
+                for (c, f, t) in v {
+                    if let Some(slots) = x.comps.iter_mut().find(|k| k.0 == *c) {
+                        slots.1[*f] = Slot::Ref(Some(*t));
+                    }
+                }
+            }
+            stack.extend(x.children.iter_mut());
+        }
+        Ok(())
+    }
+}
+
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::F32(x), Value::F32(y)) => x.to_bits() == y.to_bits(),
+        (Value::Vec2(x), Value::Vec2(y)) => x.x.to_bits() == y.x.to_bits() && x.y.to_bits() == y.y.to_bits(),
+        _ => a == b,
+    }
+}
+
+fn collect_refs(s: &Spec, out: &mut BTreeSet<Entity>) {
+    let comps = |cs: &[Comp], out: &mut BTreeSet<Entity>| {
+        for c in cs {
+            for (_, v, _) in &c.fields {
+                if let Slot::Value(Value::Entity(t)) = v {
+                    out.insert(*t);
+                }
+            }
+        }
+    };
+    comps(&s.comps, out);
+    for at in &s.ats {
+        comps(&at.comps, out);
+        for c in &at.children {
+            collect_refs(c, out);
+        }
+    }
+    for c in &s.children {
+        collect_refs(c, out);
+    }
+}
+
+/// Number the referenced entities in the order they are written.
+fn number(s: &mut Spec, refd: &BTreeSet<Entity>, ids: &mut BTreeMap<Entity, usize>) {
+    if let Some(e) = s.entity.filter(|e| refd.contains(e)) {
+        let n = ids.len() + 1;
+        ids.insert(e, n);
+        s.id = Some(n);
+    }
+    for at in &mut s.ats {
+        if let Some(e) = at.entity.filter(|e| refd.contains(e)) {
+            let n = ids.len() + 1;
+            ids.insert(e, n);
+            at.id = Some(n);
+        }
+        for c in &mut at.children {
+            number(c, refd, ids);
+        }
+    }
+    for c in &mut s.children {
+        number(c, refd, ids);
+    }
+}
+
+impl World {
+    fn not_saved(&self, id: ComponentId) -> bool {
+        Some(id) == self.component_id::<Name>()
+            || Some(id) == self.component_id::<GlobalTransform2D>()
+            || Some(id) == self.component_id::<Body>()
+    }
+
+    /// The components world text writes (not Name, GlobalTransform2D or Body), in id order.
+    pub(crate) fn saved_components(&self, e: Entity) -> Vec<ComponentId> {
+        self.components_of(e).into_iter().filter(|&id| !self.not_saved(id)).collect()
+    }
+
+    /// Default field values of component `id` (entities as none).
+    pub(crate) fn default_slots(&self, id: ComponentId) -> Vec<Slot> {
+        let n = self.component_info(id).map_or(0, |i| i.fields().len());
+        let Ok(col) = self.column(id) else { return Vec::new() };
+        (0..n)
+            .map(|f| match col.default_value(f) {
+                Some(Value::Entity(_)) | None => Slot::Ref(None),
+                Some(v) => Slot::Value(v),
+            })
+            .collect()
+    }
+
+    fn full_comp(&self, e: Entity, id: ComponentId) -> Comp {
+        let n = self.component_info(id).map_or(0, |i| i.fields().len());
+        let fields =
+            (0..n).filter_map(|f| self.get_field(e, id, f).ok().map(|v| (f, Slot::Value(v), (0, 0)))).collect();
+        Comp { id, fields }
+    }
+
+    pub(crate) fn groups_for_text(&self) -> Groups {
+        self.groups()
+    }
+
+    fn groups(&self) -> Groups {
+        let mut g: Groups = BTreeMap::new();
+        for (e, l) in &self.prefabs.links {
+            if self.alive(*e) && self.alive(l.root) {
+                g.entry(l.root).or_default().push((l.path.clone(), *e));
+            }
+        }
+        g
+    }
+
+    /// The live entities of instance `r` by their path in `base`: each must still sit under its prefab parent.
+    fn matched(&self, r: Entity, base: &Node, group: &[(Vec<usize>, Entity)]) -> BTreeMap<Vec<usize>, Entity> {
+        let mut sorted: Vec<&(Vec<usize>, Entity)> = group.iter().collect();
+        sorted.sort();
+        let mut m: BTreeMap<Vec<usize>, Entity> = BTreeMap::new();
+        for (p, x) in sorted {
+            if node_at(base, p).is_none() || m.contains_key(p) {
+                continue;
+            }
+            let ok = match p.split_last() {
+                None => *x == r,
+                Some((_, parent)) => m.get(parent).is_some_and(|&pe| self.parent(*x) == Some(pe)),
+            };
+            if ok {
+                m.insert(p.clone(), *x);
+            }
+        }
+        m
+    }
+
+    /// `e` as written: an instance as its edits against its prefab, anything else in full.
+    pub(crate) fn live_spec(
+        &self,
+        e: Entity,
+        flat: bool,
+        groups: &BTreeMap<Entity, Vec<(Vec<usize>, Entity)>>,
+    ) -> Spec {
+        if !flat {
+            if let Some(link) = self.prefabs.links.get(&e) {
+                if link.root == e && link.path.is_empty() {
+                    if let Some(pf) = self.prefabs.map.get(&link.prefab) {
+                        if let Some(s) = self.instance_spec(e, &link.prefab, pf, groups) {
+                            return s;
+                        }
+                    }
+                }
+            }
+        }
+        Spec {
+            name: self.get::<Name>(e).map(|n| n.name.clone()),
+            comps: self.saved_components(e).into_iter().map(|id| self.full_comp(e, id)).collect(),
+            children: self.children(e).into_iter().map(|c| self.live_spec(c, flat, groups)).collect(),
+            entity: Some(e),
+            ..Spec::default()
+        }
+    }
+
+    fn instance_spec(&self, e: Entity, prefab: &str, pf: &Prefab, groups: &Groups) -> Option<Spec> {
+        let base = &pf.expanded;
+        let m = self.matched(e, base, groups.get(&e).map_or(&[][..], |v| v));
+        let inside: BTreeSet<Entity> = m.values().copied().collect();
+        let index_of: BTreeMap<Entity, &Vec<usize>> = m.iter().map(|(p, x)| (*x, p)).collect();
+        // Prefab children must come first, in prefab order; otherwise the instance is written in full.
+        for &y in m.values() {
+            let mut last: Option<usize> = None;
+            let mut extra = false;
+            for c in self.children(y) {
+                match index_of.get(&c).and_then(|p| p.last()) {
+                    Some(&i) => {
+                        if extra || last.is_some_and(|l| l >= i) {
+                            return None;
+                        }
+                        last = Some(i);
+                    }
+                    None => extra = true,
+                }
+            }
+        }
+        let mut smap: BTreeMap<usize, Entity> = BTreeMap::new();
+        for (serial, path) in serial_paths(base) {
+            if let Some(&x) = m.get(&path) {
+                smap.insert(serial, x);
+            }
+        }
+        let extras = |y: Entity| -> Vec<Spec> {
+            self.children(y)
+                .into_iter()
+                .filter(|c| !inside.contains(c))
+                .map(|c| self.live_spec(c, false, groups))
+                .collect()
+        };
+        let (comps, removes, _) = self.diff(e, base, &smap);
+        let mut ats = Vec::new();
+        let mut stack: Vec<(&Node, Vec<usize>, Vec<Seg>)> = Vec::new();
+        for i in (0..base.children.len()).rev() {
+            stack.push((&base.children[i], vec![i], vec![seg_of(base, i)]));
+        }
+        while let Some((n, path, segs)) = stack.pop() {
+            match m.get(&path) {
+                None => ats.push(At { path: segs, removed: true, ..At::default() }),
+                Some(&x) => {
+                    let (comps, removes, rename) = self.diff(x, n, &smap);
+                    for i in (0..n.children.len()).rev() {
+                        let mut p = path.clone();
+                        p.push(i);
+                        let mut s = segs.clone();
+                        s.push(seg_of(n, i));
+                        stack.push((&n.children[i], p, s));
+                    }
+                    ats.push(At {
+                        path: segs,
+                        rename,
+                        comps,
+                        removes,
+                        children: extras(x),
+                        entity: Some(x),
+                        ..At::default()
+                    });
+                }
+            }
+        }
+        Some(Spec {
+            name: self.get::<Name>(e).map(|n| n.name.clone()),
+            from: Some(prefab.to_string()),
+            comps,
+            removes,
+            ats,
+            children: extras(e),
+            entity: Some(e),
+            ..Spec::default()
+        })
+    }
+
+    fn same(&self, v: &Value, s: &Slot, smap: &BTreeMap<usize, Entity>) -> bool {
+        match (v, s) {
+            (Value::Entity(t), Slot::Ref(r)) => {
+                let want = r.and_then(|k| smap.get(&k).copied());
+                let got = Some(*t).filter(|t| self.alive(*t));
+                want == got
+            }
+            (_, Slot::Value(w)) => same_value(v, w),
+            _ => false,
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn diff(
+        &self,
+        x: Entity,
+        node: &Node,
+        smap: &BTreeMap<usize, Entity>,
+    ) -> (Vec<Comp>, Vec<(ComponentId, Loc)>, Option<String>) {
+        let live = self.saved_components(x);
+        let mut comps = Vec::new();
+        for id in &live {
+            match node.comps.iter().find(|c| c.0 == *id) {
+                Some((_, slots)) => {
+                    let fields: Vec<(usize, Slot, Loc)> = slots
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(f, s)| {
+                            let v = self.get_field(x, *id, f).ok()?;
+                            (!self.same(&v, s, smap)).then_some((f, Slot::Value(v), (0, 0)))
+                        })
+                        .collect();
+                    if !fields.is_empty() {
+                        comps.push(Comp { id: *id, fields });
+                    }
+                }
+                None => comps.push(self.full_comp(x, *id)),
+            }
+        }
+        let mut removes: Vec<(ComponentId, Loc)> =
+            node.comps.iter().filter(|c| !live.contains(&c.0)).map(|c| (c.0, (0, 0))).collect();
+        let name = self.get::<Name>(x).map(|n| n.name.clone());
+        let mut rename = None;
+        if name != node.name {
+            match name {
+                None => {
+                    if let Some(id) = self.component_id::<Name>() {
+                        removes.insert(0, (id, (0, 0)));
+                    }
+                }
+                Some(n) => rename = Some(n),
+            }
+        }
+        (comps, removes, rename)
+    }
+
+    /// Give referenced entities numbers, turn entity values into references and drop empty `at` edits. In a
+    /// prefab (`prefab`), a reference to an entity outside it is an error.
+    pub(crate) fn localize(&self, specs: &mut [Spec], prefab: bool) -> Result<(), WorldTextError> {
+        let mut refd = BTreeSet::new();
+        for s in specs.iter() {
+            collect_refs(s, &mut refd);
+        }
+        refd.retain(|e| self.alive(*e));
+        let mut ids = BTreeMap::new();
+        for s in specs.iter_mut() {
+            number(s, &refd, &mut ids);
+        }
+        for s in specs.iter_mut() {
+            self.convert(s, &ids, prefab)?;
+        }
+        Ok(())
+    }
+
+    fn convert(&self, s: &mut Spec, ids: &BTreeMap<Entity, usize>, prefab: bool) -> Result<(), WorldTextError> {
+        let fix = |cs: &mut [Comp]| -> Result<(), WorldTextError> {
+            for c in cs {
+                for (_, v, _) in &mut c.fields {
+                    if let Slot::Value(Value::Entity(t)) = *v {
+                        *v = match ids.get(&t) {
+                            Some(&n) => Slot::Ref(Some(n)),
+                            None if prefab && self.alive(t) => {
+                                return Err(err_at((0, 0), "a field refers to an entity outside the prefab"))
+                            }
+                            None => Slot::Ref(None),
+                        };
+                    }
+                }
+            }
+            Ok(())
+        };
+        fix(&mut s.comps)?;
+        for at in &mut s.ats {
+            fix(&mut at.comps)?;
+            for c in &mut at.children {
+                self.convert(c, ids, prefab)?;
+            }
+        }
+        s.ats.retain(|a| {
+            a.removed
+                || a.id.is_some()
+                || a.rename.is_some()
+                || !a.comps.is_empty()
+                || !a.removes.is_empty()
+                || !a.children.is_empty()
+        });
+        for c in &mut s.children {
+            self.convert(c, ids, prefab)?;
+        }
+        Ok(())
+    }
+
+    /// Make entities for `nodes` (as children of `parent`, or as new roots) and return the top ones.
+    pub(crate) fn spawn_nodes(&mut self, nodes: &[Node], parent: Option<Entity>) -> Vec<Entity> {
+        let mut made: BTreeMap<usize, Entity> = BTreeMap::new();
+        let mut all: Vec<(&Node, Entity)> = Vec::new();
+        let mut roots = Vec::new();
+        let mut stack: Vec<(&Node, Option<Entity>, bool)> = nodes.iter().rev().map(|n| (n, parent, true)).collect();
+        while let Some((n, p, top)) = stack.pop() {
+            let e = self.spawn();
+            if let Some(p) = p {
+                let _ = self.set_parent(e, Some(p), usize::MAX);
+            }
+            if top {
+                roots.push(e);
+            }
+            if let Some(name) = &n.name {
+                self.insert(e, Name::new(name));
+            }
+            made.insert(n.serial, e);
+            all.push((n, e));
+            stack.extend(n.children.iter().rev().map(|c| (c, Some(e), false)));
+        }
+        for (n, e) in &all {
+            for (id, slots) in &n.comps {
+                let _ = self.add_id(*e, *id);
+                for (f, s) in slots.iter().enumerate() {
+                    let v = resolve(s, &made);
+                    let _ = self.set_field(*e, *id, f, &v);
+                }
+            }
+            if let Some(o) = &n.origin {
+                if let Some(&root) = made.get(&o.root) {
+                    self.prefabs.links.insert(*e, Link { prefab: o.prefab.clone(), path: o.path.clone(), root });
+                }
+            }
+        }
+        roots
+    }
+
+    /// Define `prefabs` (replacing ones of the same name), then add `roots` as new root entities. Everything is
+    /// checked first: on an error nothing changes.
+    pub(crate) fn load_specs(
+        &mut self,
+        prefabs: Vec<(String, Spec, Loc)>,
+        roots: Vec<Spec>,
+    ) -> Result<Vec<Entity>, WorldTextError> {
+        let mut specs: BTreeMap<String, Spec> =
+            self.prefabs.map.iter().map(|(k, p)| (k.clone(), p.spec.clone())).collect();
+        let mut given = BTreeSet::new();
+        for (name, spec, loc) in prefabs {
+            if !given.insert(name.clone()) {
+                return Err(err_at(loc, format!("prefab {} is given twice", quote(&name))));
+            }
+            specs.insert(name, spec);
+        }
+        let built = if given.is_empty() { self.prefabs.map.clone() } else { build_prefabs(self, &specs)? };
+        let mut nodes = Vec::with_capacity(roots.len());
+        {
+            let mut ex = Expander::new(self, &built);
+            for s in &roots {
+                nodes.push(ex.expand(s)?);
+            }
+            ex.finish(&mut nodes)?;
+        }
+        if !given.is_empty() {
+            self.commit_prefabs(built);
+        }
+        self.prune_links();
+        let made = self.spawn_nodes(&nodes, None);
+        super::transform::propagate_from(self, &made);
+        Ok(made)
+    }
+
+    fn prune_links(&mut self) {
+        let ents = self.entities.lock().unwrap_or_else(|p| p.into_inner());
+        self.prefabs.links.retain(|e, l| ents.is_alive(*e) && ents.is_alive(l.root));
+    }
+
+    fn commit_prefabs(&mut self, built: BTreeMap<String, Prefab>) {
+        let old = std::mem::replace(&mut self.prefabs.map, built);
+        let changed: Vec<(String, Node, Node)> = self
+            .prefabs
+            .map
+            .iter()
+            .filter_map(|(n, p)| {
+                let o = old.get(n)?;
+                (o.expanded != p.expanded).then(|| (n.clone(), o.expanded.clone(), p.expanded.clone()))
+            })
+            .collect();
+        for (n, o, p) in changed {
+            self.update_instances(&n, &o, &p);
+        }
+    }
+
+    fn update_instances(&mut self, name: &str, old: &Node, new: &Node) {
+        self.prune_links();
+        let groups = self.groups();
+        let roots: Vec<Entity> = self
+            .prefabs
+            .links
+            .iter()
+            .filter(|(e, l)| l.prefab == name && l.path.is_empty() && l.root == **e)
+            .map(|(e, _)| *e)
+            .collect();
+        for r in roots {
+            let group = groups.get(&r).cloned().unwrap_or_default();
+            self.update_one(name, r, old, new, &group);
+        }
+    }
+
+    /// Bring instance `r` from prefab version `old` to `new`, keeping its own edits.
+    fn update_one(&mut self, name: &str, r: Entity, old: &Node, new: &Node, group: &[(Vec<usize>, Entity)]) {
+        let m_old = self.matched(r, old, group);
+        if !m_old.contains_key(&Vec::new()) {
+            return;
+        }
+        // Old nodes correspond to new ones by path (names where unique), parent by parent.
+        let mut corr: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+        corr.insert(Vec::new(), Vec::new());
+        let mut stack: Vec<(&Node, Vec<usize>, Vec<Seg>)> = vec![(old, Vec::new(), Vec::new())];
+        while let Some((n, path, segs)) = stack.pop() {
+            for i in 0..n.children.len() {
+                let mut p = path.clone();
+                p.push(i);
+                let mut s = segs.clone();
+                s.push(seg_of(n, i));
+                if let Ok(np) = resolve_path(new, &s) {
+                    if corr.get(&path).is_some_and(|pp| pp[..] == np[..np.len() - 1]) {
+                        corr.insert(p.clone(), np);
+                    }
+                }
+                stack.push((&n.children[i], p, s));
+            }
+        }
+        let mut m_new: BTreeMap<Vec<usize>, Entity> = BTreeMap::new();
+        let mut back: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+        let mut doomed = Vec::new();
+        for (op, &x) in &m_old {
+            match corr.get(op) {
+                Some(np) => {
+                    m_new.insert(np.clone(), x);
+                    back.insert(np.clone(), op.clone());
+                }
+                None => doomed.push(x),
+            }
+        }
+        let deleted: BTreeSet<Vec<usize>> =
+            corr.iter().filter(|(op, _)| !m_old.contains_key(*op)).map(|(_, np)| np.clone()).collect();
+        let mut smap_old: BTreeMap<usize, Entity> = BTreeMap::new();
+        for (s, p) in serial_paths(old) {
+            if let Some(&x) = m_old.get(&p) {
+                smap_old.insert(s, x);
+            }
+        }
+        // Make the new prefab children.
+        let mut created: BTreeSet<Vec<usize>> = BTreeSet::new();
+        let mut stack: Vec<(&Node, Vec<usize>)> = vec![(new, Vec::new())];
+        while let Some((n, p)) = stack.pop() {
+            if !p.is_empty() && !m_new.contains_key(&p) {
+                if deleted.contains(&p) {
+                    continue;
+                }
+                let Some(&parent) = m_new.get(&p[..p.len() - 1]) else { continue };
+                let e = self.spawn();
+                let _ = self.set_parent(e, Some(parent), usize::MAX);
+                if let Some(nm) = &n.name {
+                    self.insert(e, Name::new(nm));
+                }
+                m_new.insert(p.clone(), e);
+                created.insert(p.clone());
+            }
+            for i in (0..n.children.len()).rev() {
+                let mut q = p.clone();
+                q.push(i);
+                stack.push((&n.children[i], q));
+            }
+        }
+        let mut smap_new: BTreeMap<usize, Entity> = BTreeMap::new();
+        for (s, p) in serial_paths(new) {
+            if let Some(&x) = m_new.get(&p) {
+                smap_new.insert(s, x);
+            }
+        }
+        let name_id = self.component_id::<Name>();
+        for (np, &x) in &m_new {
+            let Some(nn) = node_at(new, np) else { continue };
+            self.prefabs.links.insert(x, Link { prefab: name.to_string(), path: np.clone(), root: r });
+            let on = if created.contains(np) { None } else { back.get(np).and_then(|op| node_at(old, op)) };
+            let Some(on) = on else {
+                for (id, slots) in &nn.comps {
+                    let _ = self.add_id(x, *id);
+                    for (f, s) in slots.iter().enumerate() {
+                        let _ = self.set_field(x, *id, f, &resolve(s, &smap_new));
+                    }
+                }
+                continue;
+            };
+            let live = self.saved_components(x);
+            for (id, nslots) in &nn.comps {
+                let oslots = on.comps.iter().find(|c| c.0 == *id).map(|c| &c.1);
+                match (live.contains(id), oslots) {
+                    (true, Some(oslots)) => {
+                        for (f, ns) in nslots.iter().enumerate() {
+                            let Ok(v) = self.get_field(x, *id, f) else { continue };
+                            if oslots.get(f).is_some_and(|os| self.same(&v, os, &smap_old)) {
+                                let _ = self.set_field(x, *id, f, &resolve(ns, &smap_new));
+                            }
+                        }
+                    }
+                    (false, None) => {
+                        let _ = self.add_id(x, *id);
+                        for (f, s) in nslots.iter().enumerate() {
+                            let _ = self.set_field(x, *id, f, &resolve(s, &smap_new));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (id, oslots) in &on.comps {
+                if nn.comps.iter().any(|c| c.0 == *id) || !live.contains(id) {
+                    continue;
+                }
+                let unchanged = oslots
+                    .iter()
+                    .enumerate()
+                    .all(|(f, os)| self.get_field(x, *id, f).is_ok_and(|v| self.same(&v, os, &smap_old)));
+                if unchanged {
+                    let _ = self.remove_id(x, *id);
+                }
+            }
+            let live_name = self.get::<Name>(x).map(|n| n.name.clone());
+            if np.is_empty() || live_name != on.name {
+                continue;
+            }
+            match (&nn.name, name_id) {
+                (Some(nm), _) => {
+                    self.insert(x, Name::new(nm));
+                }
+                (None, Some(id)) => {
+                    let _ = self.remove_id(x, id);
+                }
+                (None, None) => {}
+            }
+        }
+        for x in doomed {
+            self.prefabs.links.remove(&x);
+            self.destroy(x);
+        }
+        // Prefab children first, in prefab order.
+        for (np, &y) in &m_new {
+            if !self.alive(y) || node_at(new, np).is_none_or(|n| n.children.is_empty()) {
+                continue;
+            }
+            let mut kids: Vec<(usize, Entity)> = self
+                .children(y)
+                .into_iter()
+                .filter_map(|c| {
+                    let l = self.prefabs.links.get(&c)?;
+                    (l.root == r && l.path.len() == np.len() + 1 && l.path.starts_with(np))
+                        .then(|| (l.path[np.len()], c))
+                })
+                .collect();
+            kids.sort();
+            for (i, (_, c)) in kids.into_iter().enumerate() {
+                let _ = self.set_parent(c, Some(y), i);
+            }
+        }
+        propagate_subtree(self, r);
+    }
+
+    fn link_tree(&mut self, root: Entity, name: &str, expanded: &Node) {
+        let mut stack: Vec<(Entity, &Node, Vec<usize>)> = vec![(root, expanded, Vec::new())];
+        while let Some((e, n, p)) = stack.pop() {
+            self.prefabs.links.insert(e, Link { prefab: name.to_string(), path: p.clone(), root });
+            let kids = self.children(e);
+            if kids.len() != n.children.len() {
+                continue;
+            }
+            for (i, (c, cn)) in kids.into_iter().zip(&n.children).enumerate() {
+                let mut q = p.clone();
+                q.push(i);
+                stack.push((c, cn, q));
+            }
+        }
+    }
+
+    // ---- public prefab calls ----
+
+    /// Define prefab `name` (replacing any of that name) from the live entity `root` and its descendants, and
+    /// make `root` an instance of it. The root's [`Name`] is not part of the prefab (each instance has its own);
+    /// references from its fields to entities outside the tree are an error. When `root` is an instance of another
+    /// prefab, the new prefab is a variant of that one (it keeps only what differs). Replacing a prefab updates
+    /// every live instance wherever it still holds the old prefab value. Errors have line 0.
+    ///
+    /// ```
+    /// use brightkiln::collide::Vec2;
+    /// use brightkiln::ecs::{Name, Transform2D, World};
+    ///
+    /// let mut world = World::new();
+    /// let ship = world.spawn();
+    /// world.insert(ship, Transform2D::at(Vec2::new(5.0, 0.0)));
+    /// world.define_prefab("Ship", ship).unwrap();
+    /// let copy = world.instantiate("Ship", None).unwrap();
+    /// assert_eq!(world.get::<Transform2D>(copy).unwrap().pos, Vec2::new(5.0, 0.0));
+    /// assert_eq!(world.prefab_of(copy).as_deref(), Some("Ship"));
+    /// ```
+    pub fn define_prefab(&mut self, name: &str, root: Entity) -> Result<(), WorldTextError> {
+        if name.is_empty() {
+            return Err(err_at((0, 0), "a prefab name cannot be empty"));
+        }
+        if !self.alive(root) {
+            return Err(err_at((0, 0), "the entity is not alive"));
+        }
+        let groups = self.groups();
+        let mut spec = self.live_spec(root, false, &groups);
+        if uses(&spec, name, &self.prefabs.map) {
+            spec = self.live_spec(root, true, &groups);
+        }
+        spec.name = None;
+        self.localize(std::slice::from_mut(&mut spec), true)?;
+        let mut specs: BTreeMap<String, Spec> =
+            self.prefabs.map.iter().map(|(k, p)| (k.clone(), p.spec.clone())).collect();
+        specs.insert(name.to_string(), spec);
+        let built = build_prefabs(self, &specs)?;
+        let expanded = built[name].expanded.clone();
+        let mut tree = BTreeSet::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            tree.insert(e);
+            stack.extend(self.children(e));
+        }
+        self.prefabs.links.retain(|e, _| !tree.contains(e));
+        self.commit_prefabs(built);
+        self.link_tree(root, name, &expanded);
+        Ok(())
+    }
+
+    /// Make an instance of prefab `name`, named after it, as the last child of `parent` (or the last root), with
+    /// its transforms computed; return its root entity. Errors (line 0): no such prefab, or a dead parent.
+    pub fn instantiate(&mut self, name: &str, parent: Option<Entity>) -> Result<Entity, WorldTextError> {
+        if !self.prefabs.map.contains_key(name) {
+            return Err(err_at((0, 0), format!("no prefab {}", quote(name))));
+        }
+        if parent.is_some_and(|p| !self.alive(p)) {
+            return Err(err_at((0, 0), "the parent is not alive"));
+        }
+        let spec = Spec { name: Some(name.to_string()), from: Some(name.to_string()), ..Spec::default() };
+        let node = {
+            let mut ex = Expander::new(self, &self.prefabs.map);
+            let mut n = ex.expand(&spec)?;
+            ex.finish(std::slice::from_mut(&mut n))?;
+            n
+        };
+        let e = self.spawn_nodes(std::slice::from_ref(&node), parent)[0];
+        propagate_subtree(self, e);
+        Ok(e)
+    }
+
+    /// The names of the prefabs, in order.
+    pub fn prefab_names(&self) -> Vec<String> {
+        self.prefabs.map.keys().cloned().collect()
+    }
+
+    /// The prefab `e` is an instance of (when `e` is the root of a live instance).
+    pub fn prefab_of(&self, e: Entity) -> Option<String> {
+        let l = self.prefabs.links.get(&e)?;
+        (l.root == e && l.path.is_empty() && self.alive(e) && self.prefabs.map.contains_key(&l.prefab))
+            .then(|| l.prefab.clone())
+    }
+
+    /// Make the instance rooted at `e` plain entities (they stay as they are); false when `e` is not an
+    /// instance root.
+    pub fn unlink(&mut self, e: Entity) -> bool {
+        if self.prefab_of(e).is_none() {
+            return false;
+        }
+        self.prefabs.links.retain(|_, l| l.root != e);
+        true
+    }
+
+    /// Remove prefab `name`; its instances become plain entities. Ok(false) when there is no such prefab; an
+    /// error (line 0) when another prefab uses it.
+    pub fn remove_prefab(&mut self, name: &str) -> Result<bool, WorldTextError> {
+        if !self.prefabs.map.contains_key(name) {
+            return Ok(false);
+        }
+        for (other, p) in &self.prefabs.map {
+            let mut ds = Vec::new();
+            deps(&p.spec, &mut ds);
+            if other != name && ds.iter().any(|d| d.0 == name) {
+                return Err(err_at((0, 0), format!("prefab {} is used by prefab {}", quote(name), quote(other))));
+            }
+        }
+        self.prefabs.map.remove(name);
+        self.prefabs.links.retain(|_, l| l.prefab != name);
+        Ok(true)
+    }
+}
+
+fn resolve(s: &Slot, map: &BTreeMap<usize, Entity>) -> Value {
+    match s {
+        Slot::Value(v) => v.clone(),
+        Slot::Ref(r) => Value::Entity(r.and_then(|k| map.get(&k).copied()).unwrap_or_default()),
+    }
+}

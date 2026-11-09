@@ -1,20 +1,25 @@
 //! Worlds saved as indented text.
 
 use super::layout::valid_name;
-use super::transform::{propagate_from, GlobalTransform2D, Name};
+use super::prefab::{err_at, parse_path, path_text, At, Comp, Loc, Slot, Spec};
 use super::{ComponentId, Entity, FieldKind, Value, World};
 use crate::collide::Vec2;
 use crate::Color;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
 const HEADER: &str = "brightkiln-world 1";
+const HEADER_2: &str = "brightkiln-world 2";
 
-/// Why world text could not be read (or a world file written). `line` is 1-based, 0 when not about a line.
+/// Why world text could not be read (or a world file written, or a prefab call failed). `line` and `column`
+/// are 1-based, 0 when not about a place in text. Displayed as `line 3, column 9: message` (or `line 3: message`
+/// without a column, or the bare message).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldTextError {
     pub line: usize,
+    /// 1-based, in characters; 0 when not about a place on the line.
+    pub column: usize,
     pub message: String,
 }
 
@@ -22,6 +27,8 @@ impl fmt::Display for WorldTextError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.line == 0 {
             f.write_str(&self.message)
+        } else if self.column > 0 {
+            write!(f, "line {}, column {}: {}", self.line, self.column, self.message)
         } else {
             write!(f, "line {}: {}", self.line, self.message)
         }
@@ -30,7 +37,7 @@ impl fmt::Display for WorldTextError {
 
 impl std::error::Error for WorldTextError {}
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for ch in s.chars() {
         match ch {
@@ -74,7 +81,8 @@ enum Tok {
     Key(String),
 }
 
-fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
+/// Tokens of `s` with their 1-based columns; `base` is the number of characters before `s` on its line.
+fn tokenize(s: &str, base: usize) -> Result<Vec<(Tok, usize)>, (String, usize)> {
     let chars: Vec<char> = s.chars().collect();
     let mut toks = Vec::new();
     let mut i = 0;
@@ -83,12 +91,13 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
             i += 1;
             continue;
         }
+        let col = base + i + 1;
         if chars[i] == '"' {
             let mut text = String::new();
             i += 1;
             loop {
                 match chars.get(i) {
-                    None => return Err("unterminated text".into()),
+                    None => return Err(("unterminated text".into(), col)),
                     Some('"') => break,
                     Some('\\') => {
                         text.push(match chars.get(i + 1) {
@@ -97,7 +106,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                             Some('n') => '\n',
                             Some('r') => '\r',
                             Some('t') => '\t',
-                            _ => return Err("unknown escape in text".into()),
+                            _ => return Err(("unknown escape in text".into(), base + i + 1)),
                         });
                         i += 1;
                     }
@@ -107,9 +116,9 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
             }
             i += 1;
             if chars.get(i).is_some_and(|&c| c != ' ') {
-                return Err("expected a space after text".into());
+                return Err(("expected a space after text".into(), base + i + 1));
             }
-            toks.push(Tok::Str(text));
+            toks.push((Tok::Str(text), col));
             continue;
         }
         let start = i;
@@ -119,23 +128,17 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
         let word: String = chars[start..i].iter().collect();
         if chars.get(i) == Some(&'=') {
             if !valid_name(&word) {
-                return Err(format!("bad field name {word:?}"));
+                return Err((format!("bad field name {word:?}"), col));
             }
-            toks.push(Tok::Key(word));
+            toks.push((Tok::Key(word), col));
             i += 1;
         } else if word.is_empty() {
-            return Err("expected a space before text".into());
+            return Err(("expected a space before text".into(), col));
         } else {
-            toks.push(Tok::Word(word));
+            toks.push((Tok::Word(word), col));
         }
     }
     Ok(toks)
-}
-
-/// A field value before entity references are resolved.
-enum Pending {
-    Value(Value),
-    Ref(Option<usize>),
 }
 
 fn file_ref(w: &str) -> Option<Option<usize>> {
@@ -146,9 +149,9 @@ fn file_ref(w: &str) -> Option<Option<usize>> {
     (n > 0 && w[1..].chars().all(|c| c.is_ascii_digit())).then_some(Some(n))
 }
 
-fn parse_value(kind: &FieldKind, toks: &[Tok]) -> Option<Pending> {
+fn parse_value(kind: &FieldKind, toks: &[(Tok, usize)]) -> Option<Slot> {
     let word = |i: usize| match toks.get(i) {
-        Some(Tok::Word(w)) => Some(w.as_str()),
+        Some((Tok::Word(w), _)) => Some(w.as_str()),
         _ => None,
     };
     let count = match kind {
@@ -159,7 +162,7 @@ fn parse_value(kind: &FieldKind, toks: &[Tok]) -> Option<Pending> {
         return None;
     }
     let f32_at = |i: usize| word(i)?.parse::<f32>().ok();
-    Some(Pending::Value(match kind {
+    Some(Slot::Value(match kind {
         FieldKind::Bool => match word(0)? {
             "true" => Value::Bool(true),
             "false" => Value::Bool(false),
@@ -177,41 +180,497 @@ fn parse_value(kind: &FieldKind, toks: &[Tok]) -> Option<Pending> {
             let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
             Value::Color(Color { r: b(0)?, g: b(2)?, b: b(4)?, a: b(6)? })
         }
-        FieldKind::Entity => return Some(Pending::Ref(file_ref(word(0)?)?)),
+        FieldKind::Entity => return Some(Slot::Ref(file_ref(word(0)?)?)),
         FieldKind::Enum(options) => {
             let w = word(0)?;
             Value::Enum(options.iter().position(|o| o == w)? as u32)
         }
-        FieldKind::Text => match &toks[0] {
+        FieldKind::Text => match &toks[0].0 {
             Tok::Str(s) => Value::Text(s.clone()),
             _ => return None,
         },
     }))
 }
 
-/// (field, value, line) of a component line.
-type FieldValues = Vec<(usize, Pending, usize)>;
-
-struct ParsedEntity {
-    parent: Option<usize>,
-    name: Option<String>,
-    // (component, [(field, value, line)])
-    components: Vec<(ComponentId, FieldValues)>,
+fn err(line: usize, column: usize, message: impl Into<String>) -> WorldTextError {
+    WorldTextError { line, column, message: message.into() }
 }
 
-fn err(line: usize, message: impl Into<String>) -> WorldTextError {
-    WorldTextError { line, message: message.into() }
+/// One `entity`, `prefab` or `at` line while reading; children are indices of later items.
+struct Raw {
+    is_at: bool,
+    prefab: Option<(String, Loc)>,
+    spec: Spec,
+    at: At,
+    kids: Vec<usize>,
+    ats: Vec<usize>,
+    scope: usize,
+}
+
+impl Raw {
+    fn instance(&self) -> bool {
+        !self.is_at && self.spec.from.is_some()
+    }
+    fn comps(&mut self) -> &mut Vec<Comp> {
+        if self.is_at {
+            &mut self.at.comps
+        } else {
+            &mut self.spec.comps
+        }
+    }
+    fn removes(&mut self) -> &mut Vec<(ComponentId, Loc)> {
+        if self.is_at {
+            &mut self.at.removes
+        } else {
+            &mut self.spec.removes
+        }
+    }
+}
+
+type Parsed = (Vec<(String, Spec, Loc)>, Vec<Spec>);
+
+/// The optional `#n` at `toks[*k]` (not the word `from`).
+fn take_id(toks: &[(Tok, usize)], k: &mut usize, line: usize) -> Result<Option<(usize, usize)>, WorldTextError> {
+    if let Some((Tok::Word(w), c)) = toks.get(*k) {
+        if w != "from" {
+            let Some(Some(n)) = file_ref(w) else {
+                return Err(err(line, *c, format!("expected #number, not {w:?}")));
+            };
+            *k += 1;
+            return Ok(Some((n, *c)));
+        }
+    }
+    Ok(None)
+}
+
+fn take_from(toks: &[(Tok, usize)], k: &mut usize, line: usize) -> Result<Option<(String, Loc)>, WorldTextError> {
+    if let Some((Tok::Word(w), c)) = toks.get(*k) {
+        if w == "from" {
+            let Some((Tok::Str(p), pc)) = toks.get(*k + 1) else {
+                return Err(err(line, *c, "expected a prefab name in quotes after from"));
+            };
+            *k += 2;
+            return Ok(Some((p.clone(), (line, *pc))));
+        }
+    }
+    Ok(None)
 }
 
 impl World {
+    fn parse_text(&self, text: &str) -> Result<Parsed, WorldTextError> {
+        let mut raws: Vec<Raw> = Vec::new();
+        let mut tops: Vec<usize> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
+        let mut scopes = 1;
+        let mut defined: BTreeMap<(usize, usize), ()> = BTreeMap::new();
+        let mut header = false;
+        let mut last_line = 0;
+        for (i, raw) in text.lines().enumerate() {
+            let line = i + 1;
+            last_line = line;
+            let content = raw.trim_start_matches(' ');
+            if content.trim().is_empty() {
+                continue;
+            }
+            let content = content.trim_end();
+            let indent = raw.len() - raw.trim_start_matches(' ').len();
+            if !header {
+                if raw.starts_with(' ') || (content != HEADER && content != HEADER_2) {
+                    let newer = content.strip_prefix("brightkiln-world ").and_then(|v| v.parse::<u32>().ok());
+                    if let Some(v) = newer.filter(|&v| v > 2 && !raw.starts_with(' ')) {
+                        return Err(err(line, 1, format!("world text of format {v} is newer than this library")));
+                    }
+                    return Err(err(line, indent + 1, format!("expected {HEADER:?}")));
+                }
+                header = true;
+                continue;
+            }
+            if content.starts_with('\t') {
+                return Err(err(line, indent + 1, "indent with spaces, not tabs"));
+            }
+            if indent % 2 != 0 {
+                return Err(err(line, indent + 1, "indent by two spaces per level"));
+            }
+            let depth = indent / 2;
+            let toks = tokenize(content, indent).map_err(|(m, c)| err(line, c, m))?;
+            let (first, fc) = match toks.first() {
+                Some((Tok::Word(w), c)) => (w.as_str(), *c),
+                Some((_, c)) => return Err(err(line, *c, "expected entity or a component name")),
+                None => continue,
+            };
+            let rest_err = |k: usize, msg: &str| -> Result<(), WorldTextError> {
+                match toks.get(k) {
+                    Some((_, c)) => Err(err(line, *c, msg)),
+                    None => Ok(()),
+                }
+            };
+            // The item a line at this depth belongs to (for components, removals and at).
+            let owner_of = |stack: &mut Vec<usize>, what: &str| -> Result<usize, WorldTextError> {
+                if depth == 0 || depth > stack.len() {
+                    return Err(err(line, fc, format!("{what} must be indented one level under its entity")));
+                }
+                stack.truncate(depth);
+                Ok(stack[depth - 1])
+            };
+            match first {
+                "entity" => {
+                    if depth > stack.len() {
+                        return Err(err(line, fc, "entity indented more than one level under the one before"));
+                    }
+                    stack.truncate(depth);
+                    let mut k = 1;
+                    let id = take_id(&toks, &mut k, line)?;
+                    let mut name = None;
+                    if let Some((Tok::Str(s), _)) = toks.get(k) {
+                        name = Some(s.clone());
+                        k += 1;
+                    }
+                    let from = take_from(&toks, &mut k, line)?;
+                    rest_err(k, "expected an optional #number and an optional name in quotes")?;
+                    let (scope, parent) = match depth {
+                        0 => (0, None),
+                        _ => {
+                            let o = stack[depth - 1];
+                            if raws[o].is_at && raws[o].at.removed {
+                                return Err(err(line, fc, "a removed child has nothing under it"));
+                            }
+                            (raws[o].scope, Some(o))
+                        }
+                    };
+                    if let Some((n, c)) = id {
+                        if defined.insert((scope, n), ()).is_some() {
+                            return Err(err(line, c, format!("#{n} is used twice")));
+                        }
+                    }
+                    let idx = raws.len();
+                    let (from, from_loc) = from.map_or((None, (0, 0)), |(p, l)| (Some(p), l));
+                    raws.push(Raw {
+                        is_at: false,
+                        prefab: None,
+                        spec: Spec { id: id.map(|x| x.0), name, from, from_loc, ..Spec::default() },
+                        at: At::default(),
+                        kids: Vec::new(),
+                        ats: Vec::new(),
+                        scope,
+                    });
+                    match parent {
+                        Some(o) => raws[o].kids.push(idx),
+                        None => tops.push(idx),
+                    }
+                    stack.push(idx);
+                }
+                "prefab" => {
+                    if depth != 0 {
+                        return Err(err(line, fc, "a prefab starts at the left edge, not indented"));
+                    }
+                    stack.clear();
+                    let mut k = 1;
+                    let id = take_id(&toks, &mut k, line)?;
+                    let Some((Tok::Str(name), nc)) = toks.get(k) else {
+                        let c = toks.get(k).map_or(content.chars().count() + indent + 1, |t| t.1);
+                        return Err(err(line, c, "expected a prefab name in quotes"));
+                    };
+                    if name.is_empty() {
+                        return Err(err(line, *nc, "a prefab name cannot be empty"));
+                    }
+                    k += 1;
+                    let from = take_from(&toks, &mut k, line)?;
+                    rest_err(k, "expected prefab, an optional #number, a name in quotes and an optional from")?;
+                    let scope = scopes;
+                    scopes += 1;
+                    if let Some((n, _)) = id {
+                        defined.insert((scope, n), ());
+                    }
+                    let idx = raws.len();
+                    let (from, from_loc) = from.map_or((None, (0, 0)), |(p, l)| (Some(p), l));
+                    raws.push(Raw {
+                        is_at: false,
+                        prefab: Some((name.clone(), (line, *nc))),
+                        spec: Spec { id: id.map(|x| x.0), from, from_loc, ..Spec::default() },
+                        at: At::default(),
+                        kids: Vec::new(),
+                        ats: Vec::new(),
+                        scope,
+                    });
+                    tops.push(idx);
+                    stack.push(idx);
+                }
+                "at" | "-" => {
+                    let removed_at = first == "-" && matches!(toks.get(1), Some((Tok::Word(w), _)) if w == "at");
+                    if first == "-" && !removed_at {
+                        // `- Component`
+                        let o = owner_of(&mut stack, "a removal")?;
+                        let Some((Tok::Word(cname), cc)) = toks.get(1) else {
+                            let c = toks.get(1).map_or(fc, |t| t.1);
+                            return Err(err(line, c, "expected a component name after -"));
+                        };
+                        rest_err(2, "expected only a component name after -")?;
+                        if !(raws[o].instance() || raws[o].is_at && !raws[o].at.removed) {
+                            return Err(err(line, fc, "- needs an entity made from a prefab (one with from)"));
+                        }
+                        let id = self
+                            .component_named(cname)
+                            .ok_or_else(|| err(line, *cc, format!("unknown component {cname}")))?;
+                        if raws[o].removes().iter().any(|r| r.0 == id) {
+                            return Err(err(line, *cc, format!("component {cname} is removed twice")));
+                        }
+                        if raws[o].comps().iter().any(|c| c.id == id) {
+                            return Err(err(line, *cc, format!("component {cname} is both given and removed")));
+                        }
+                        raws[o].removes().push((id, (line, *cc)));
+                        continue;
+                    }
+                    let o = owner_of(&mut stack, "at")?;
+                    if !raws[o].instance() {
+                        return Err(err(line, fc, "at needs an entity made from a prefab (one with from)"));
+                    }
+                    let mut k = if removed_at { 2 } else { 1 };
+                    let id = if removed_at { None } else { take_id(&toks, &mut k, line)? };
+                    let Some((Tok::Str(ptext), pc)) = toks.get(k) else {
+                        let c = toks.get(k).map_or(fc, |t| t.1);
+                        return Err(err(line, c, "expected a child path in quotes"));
+                    };
+                    let Some(path) = parse_path(ptext) else {
+                        return Err(err(
+                            line,
+                            *pc,
+                            format!("bad child path {} (names joined by /, or [index])", quote(ptext)),
+                        ));
+                    };
+                    k += 1;
+                    let mut rename = None;
+                    if !removed_at {
+                        if let Some((Tok::Str(r), _)) = toks.get(k) {
+                            rename = Some(r.clone());
+                            k += 1;
+                        }
+                    }
+                    rest_err(
+                        k,
+                        if removed_at {
+                            "expected only a child path after - at"
+                        } else {
+                            "expected at, an optional #number, a child path in quotes and an optional new name"
+                        },
+                    )?;
+                    let scope = raws[o].scope;
+                    if let Some((n, c)) = id {
+                        if defined.insert((scope, n), ()).is_some() {
+                            return Err(err(line, c, format!("#{n} is used twice")));
+                        }
+                    }
+                    let idx = raws.len();
+                    raws.push(Raw {
+                        is_at: true,
+                        prefab: None,
+                        spec: Spec::default(),
+                        at: At {
+                            path,
+                            id: id.map(|x| x.0),
+                            rename,
+                            removed: removed_at,
+                            loc: (line, *pc),
+                            ..At::default()
+                        },
+                        kids: Vec::new(),
+                        ats: Vec::new(),
+                        scope,
+                    });
+                    raws[o].ats.push(idx);
+                    stack.push(idx);
+                }
+                cname => {
+                    let what = format!("component {cname}");
+                    let o = owner_of(&mut stack, &what)?;
+                    if raws[o].is_at && raws[o].at.removed {
+                        return Err(err(line, fc, "a removed child has nothing under it"));
+                    }
+                    let id = self
+                        .component_named(cname)
+                        .ok_or_else(|| err(line, fc, format!("unknown component {cname}")))?;
+                    if raws[o].comps().iter().any(|c| c.id == id) {
+                        return Err(err(line, fc, format!("component {cname} is given twice")));
+                    }
+                    if raws[o].removes().iter().any(|r| r.0 == id) {
+                        return Err(err(line, fc, format!("component {cname} is both given and removed")));
+                    }
+                    let fields = self.component_info(id).map(|i| i.fields().to_vec()).unwrap_or_default();
+                    let mut values: Vec<(usize, Slot, Loc)> = Vec::new();
+                    let mut k = 1;
+                    while k < toks.len() {
+                        let (Tok::Key(fname), kc) = &toks[k] else {
+                            return Err(err(line, toks[k].1, "expected field=value"));
+                        };
+                        let mut end = k + 1;
+                        while end < toks.len() && !matches!(toks[end].0, Tok::Key(_)) {
+                            end += 1;
+                        }
+                        let f = fields
+                            .iter()
+                            .position(|d| &d.name == fname)
+                            .ok_or_else(|| err(line, *kc, format!("{cname} has no field {fname}")))?;
+                        if values.iter().any(|v| v.0 == f) {
+                            return Err(err(line, *kc, format!("field {fname} is given twice")));
+                        }
+                        let vc = toks.get(k + 1).map_or(*kc + fname.chars().count() + 1, |t| t.1);
+                        let v = parse_value(&fields[f].kind, &toks[k + 1..end])
+                            .ok_or_else(|| err(line, vc, format!("bad value for {cname}.{fname}")))?;
+                        values.push((f, v, (line, vc)));
+                        k = end;
+                    }
+                    raws[o].comps().push(Comp { id, fields: values });
+                }
+            }
+        }
+        if !header {
+            return Err(err(last_line.max(1), 1, format!("expected {HEADER:?}")));
+        }
+        // Assemble from the last item back: children always come after their parents.
+        let n = raws.len();
+        let mut specs: Vec<Option<Spec>> = (0..n).map(|_| None).collect();
+        let mut ats: Vec<Option<At>> = (0..n).map(|_| None).collect();
+        for i in (0..n).rev() {
+            let r = &mut raws[i];
+            let kids: Vec<Spec> = r.kids.iter().map(|&k| specs[k].take().expect("child built")).collect();
+            if r.is_at {
+                let mut a = std::mem::take(&mut r.at);
+                a.children = kids;
+                ats[i] = Some(a);
+            } else {
+                let mut s = std::mem::take(&mut r.spec);
+                s.ats = r.ats.iter().map(|&k| ats[k].take().expect("at built")).collect();
+                s.children = kids;
+                specs[i] = Some(s);
+            }
+        }
+        let mut prefabs = Vec::new();
+        let mut roots = Vec::new();
+        for t in tops {
+            let s = specs[t].take().expect("top built");
+            match raws[t].prefab.take() {
+                Some((name, loc)) => prefabs.push((name, s, loc)),
+                None => roots.push(s),
+            }
+        }
+        Ok((prefabs, roots))
+    }
+
+    fn write_edits(&self, out: &mut String, comps: &[Comp], removes: &[(ComponentId, Loc)], depth: usize) {
+        let none = BTreeMap::new();
+        for c in comps {
+            let Some(info) = self.component_info(c.id) else { continue };
+            out.push_str(&"  ".repeat(depth));
+            out.push_str(info.name());
+            for (f, v, _) in &c.fields {
+                let Some(def) = info.fields().get(*f) else { continue };
+                out.push(' ');
+                out.push_str(&def.name);
+                out.push('=');
+                match v {
+                    Slot::Ref(Some(n)) => out.push_str(&format!("#{n}")),
+                    Slot::Ref(None) => out.push_str("none"),
+                    Slot::Value(v) => write_value(out, &def.kind, v, &none),
+                }
+            }
+            out.push('\n');
+        }
+        for (id, _) in removes {
+            out.push_str(&"  ".repeat(depth));
+            out.push_str("- ");
+            out.push_str(self.component_info(*id).map_or("?", |i| i.name()));
+            out.push('\n');
+        }
+    }
+
+    fn write_spec(&self, out: &mut String, title: Option<&str>, s: &Spec, depth: usize) {
+        out.push_str(&"  ".repeat(depth));
+        out.push_str(if title.is_some() { "prefab" } else { "entity" });
+        if let Some(n) = s.id {
+            out.push_str(&format!(" #{n}"));
+        }
+        if let Some(name) = title.or(s.name.as_deref()) {
+            out.push(' ');
+            out.push_str(&quote(name));
+        }
+        if let Some(f) = &s.from {
+            out.push_str(" from ");
+            out.push_str(&quote(f));
+        }
+        out.push('\n');
+        self.write_edits(out, &s.comps, &s.removes, depth + 1);
+        for at in &s.ats {
+            out.push_str(&"  ".repeat(depth + 1));
+            if at.removed {
+                out.push_str("- at ");
+                out.push_str(&quote(&path_text(&at.path)));
+                out.push('\n');
+                continue;
+            }
+            out.push_str("at");
+            if let Some(n) = at.id {
+                out.push_str(&format!(" #{n}"));
+            }
+            out.push(' ');
+            out.push_str(&quote(&path_text(&at.path)));
+            if let Some(r) = &at.rename {
+                out.push(' ');
+                out.push_str(&quote(r));
+            }
+            out.push('\n');
+            self.write_edits(out, &at.comps, &at.removes, depth + 2);
+            for c in &at.children {
+                self.write_spec(out, None, c, depth + 2);
+            }
+        }
+        for c in &s.children {
+            self.write_spec(out, None, c, depth + 1);
+        }
+    }
+
+    fn write_text(&self, flat: bool) -> String {
+        let groups = BTreeMap::new();
+        let groups = if flat { groups } else { self.groups_for_text() };
+        let mut specs: Vec<Spec> = self.roots().into_iter().map(|r| self.live_spec(r, flat, &groups)).collect();
+        let _ = self.localize(&mut specs, false);
+        let prefabs = !flat && !self.prefabs.map.is_empty();
+        let v2 = prefabs || specs.iter().any(uses_prefabs);
+        let mut out = format!("{}\n", if v2 { HEADER_2 } else { HEADER });
+        if prefabs {
+            for (name, pf) in &self.prefabs.map {
+                self.write_spec(&mut out, Some(name), &pf.spec, 0);
+            }
+        }
+        for s in &specs {
+            self.write_spec(&mut out, None, s, 0);
+        }
+        out
+    }
+
     /// The world as indented text, which [`World::load_text`] reads back.
     ///
-    /// The first line is `brightkiln-world 1`. Each entity is a line `entity`, followed by `#n` when another
-    /// entity's field refers to it and by its [`Name`] in quotes; its components follow on lines indented two
-    /// spaces more (in component id order, every field as `name=value`), then its children, indented the same.
-    /// [`GlobalTransform2D`] is not written (loading computes it), nor is [`Body`](super::Body) (a sync remakes it). Values: `true` / `false`, integers, floats
+    /// The first line is `brightkiln-world 1` (`brightkiln-world 2` when the world has prefabs). Each entity is a
+    /// line `entity`, followed by `#n` when another entity's field refers to it and by its [`Name`](super::Name) in quotes;
+    /// its components follow on lines indented two spaces more (in component id order, every field as
+    /// `name=value`), then its children, indented the same. [`GlobalTransform2D`](super::GlobalTransform2D) is not written (loading computes
+    /// it), nor is [`Body`](super::Body) (a sync remakes it). Values: `true` / `false`, integers, floats
     /// written so they read back to the same bits, vec2 as `x y`, colors as `#rrggbbaa`, entities as `#n` or
     /// `none`, enums by option name, text in double quotes with `\"`, `\\`, `\n`, `\r` and `\t`.
+    ///
+    /// Prefabs ([`World::define_prefab`]) come first, each as a block `prefab "Name"` (`prefab #n "Name"` when a
+    /// field inside refers to its root; `from "Other"` for a prefab made from another) written like an entity;
+    /// `#n` inside a prefab is local to it. An instance is written `entity "Name" from "Prefab"` followed only by
+    /// what differs from the prefab:
+    ///
+    /// - component lines with just the changed fields (a component the prefab lacks in full), `- Component` for a
+    ///   prefab component it no longer has (`- Name` for a removed name);
+    /// - `at "Path"` for a prefab child with changes (its path is child names joined by `/`, or `[index]` where a
+    ///   name is missing, repeated among its siblings or holds `/`), optionally followed by `#n` before the path
+    ///   and a new name after it; the child's changes and extra children go under it, indented once more;
+    ///   `- at "Path"` for a prefab child it no longer has;
+    /// - its extra children, after the prefab's.
+    ///
+    /// An instance whose prefab children were reordered, or moved in among its extra children, is written in full
+    /// (no longer an instance after loading).
     ///
     /// ```
     /// use brightkiln::collide::Vec2;
@@ -233,221 +692,46 @@ impl World {
     /// let roots = copy.load_text(&text).unwrap();
     /// assert_eq!(copy.children(roots[0]).len(), 1);
     /// assert_eq!(copy.to_text(), text);
+    ///
+    /// // Prefabs: only what differs is written.
+    /// world.define_prefab("Ship", ship).unwrap();
+    /// let other = world.instantiate("Ship", None).unwrap();
+    /// world.get_mut::<Transform2D>(other).unwrap().angle = 90.0;
+    /// assert!(world.to_text().ends_with("entity \"Ship\" from \"Ship\"\n  Transform2D angle=90\n"));
     /// ```
     pub fn to_text(&self) -> String {
-        let name_id = self.component_id::<Name>();
-        let global_id = self.component_id::<GlobalTransform2D>();
-        let body_id = self.component_id::<super::Body>();
-        let mut order = Vec::new();
-        let mut stack: Vec<(Entity, usize)> = self.roots().into_iter().rev().map(|r| (r, 0)).collect();
-        while let Some((e, depth)) = stack.pop() {
-            order.push((e, depth));
-            stack.extend(self.children(e).into_iter().rev().map(|c| (c, depth + 1)));
-        }
-        let saved = |id: ComponentId| Some(id) != name_id && Some(id) != global_id && Some(id) != body_id;
-        let mut referenced = BTreeSet::new();
-        for &(e, _) in &order {
-            for id in self.components_of(e).into_iter().filter(|&id| saved(id)) {
-                for f in 0..self.component_info(id).map_or(0, |i| i.fields().len()) {
-                    if let Ok(Value::Entity(t)) = self.get_field(e, id, f) {
-                        if self.alive(t) {
-                            referenced.insert(t);
-                        }
-                    }
-                }
-            }
-        }
-        let mut ids = BTreeMap::new();
-        for &(e, _) in &order {
-            if referenced.contains(&e) {
-                let n = ids.len() + 1;
-                ids.insert(e, n);
-            }
-        }
-        let mut out = format!("{HEADER}\n");
-        for &(e, depth) in &order {
-            out.push_str(&"  ".repeat(depth));
-            out.push_str("entity");
-            if let Some(n) = ids.get(&e) {
-                out.push_str(&format!(" #{n}"));
-            }
-            if let Some(name) = self.get::<Name>(e) {
-                out.push(' ');
-                out.push_str(&quote(&name.name));
-            }
-            out.push('\n');
-            for id in self.components_of(e).into_iter().filter(|&id| saved(id)) {
-                let Some(info) = self.component_info(id) else { continue };
-                out.push_str(&"  ".repeat(depth + 1));
-                out.push_str(info.name());
-                for (f, def) in info.fields().iter().enumerate() {
-                    if let Ok(v) = self.get_field(e, id, f) {
-                        out.push(' ');
-                        out.push_str(&def.name);
-                        out.push('=');
-                        write_value(&mut out, &def.kind, &v, &ids);
-                    }
-                }
-                out.push('\n');
-            }
-        }
-        out
+        self.write_text(false)
+    }
+
+    /// [`World::to_text`] with every instance written in full and no prefabs, as `brightkiln-world 1` text.
+    pub fn to_text_flat(&self) -> String {
+        self.write_text(true)
     }
 
     /// Add the entities described by `text` (see [`World::to_text`]) as new roots after the existing ones, and
-    /// return those roots. Their [`GlobalTransform2D`]s are computed. Missing fields keep their defaults; an
-    /// unknown component or field, a bad value, bad indentation (tabs, odd counts, an entity more than one level
-    /// under the one before) or an undefined `#n` is an error with its line, and then nothing is added.
+    /// return those roots. Their [`GlobalTransform2D`](super::GlobalTransform2D)s are computed. Missing fields keep their defaults (an
+    /// instance's, its prefab's values). Prefab blocks define prefabs, replacing ones of the same name (live
+    /// instances are updated wherever they still hold the old prefab value); `from` may name a prefab in the text
+    /// or one the world already has. An unknown component, prefab or field, a bad value, bad indentation (tabs,
+    /// odd counts, an entity more than one level under the one before), an undefined `#n`, a missing prefab child
+    /// or a prefab that uses itself is an error with its line and column, and then nothing changes.
     pub fn load_text(&mut self, text: &str) -> Result<Vec<Entity>, WorldTextError> {
-        let mut parsed: Vec<ParsedEntity> = Vec::new();
-        let mut file_ids: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut refs: Vec<(usize, usize)> = Vec::new();
-        let mut stack: Vec<usize> = Vec::new();
-        let mut header = false;
-        let mut last_line = 0;
-        for (i, raw) in text.lines().enumerate() {
-            let line = i + 1;
-            last_line = line;
-            let content = raw.trim_start_matches(' ');
-            if content.trim().is_empty() {
-                continue;
-            }
-            let content = content.trim_end();
-            if !header {
-                if content != HEADER || raw.starts_with(' ') {
-                    return Err(err(line, format!("expected {HEADER:?}")));
-                }
-                header = true;
-                continue;
-            }
-            if content.starts_with('\t') {
-                return Err(err(line, "indent with spaces, not tabs"));
-            }
-            let indent = raw.len() - raw.trim_start_matches(' ').len();
-            if indent % 2 != 0 {
-                return Err(err(line, "indent by two spaces per level"));
-            }
-            let depth = indent / 2;
-            let toks = tokenize(content).map_err(|m| err(line, m))?;
-            if toks.first() == Some(&Tok::Word("entity".into())) {
-                if depth > stack.len() {
-                    return Err(err(line, "entity indented more than one level under the one before"));
-                }
-                stack.truncate(depth);
-                let mut rest = &toks[1..];
-                if let Some(Tok::Word(w)) = rest.first() {
-                    let Some(Some(n)) = file_ref(w) else {
-                        return Err(err(line, format!("expected #number, not {w:?}")));
-                    };
-                    if file_ids.insert(n, parsed.len()).is_some() {
-                        return Err(err(line, format!("#{n} is used twice")));
-                    }
-                    rest = &rest[1..];
-                }
-                let name = match rest {
-                    [] => None,
-                    [Tok::Str(s)] => Some(s.clone()),
-                    _ => return Err(err(line, "expected an optional #number and an optional name in quotes")),
-                };
-                stack.push(parsed.len());
-                parsed.push(ParsedEntity {
-                    parent: stack.len().checked_sub(2).map(|p| stack[p]),
-                    name,
-                    components: Vec::new(),
-                });
-                continue;
-            }
-            let Some(Tok::Word(cname)) = toks.first() else {
-                return Err(err(line, "expected entity or a component name"));
-            };
-            if depth == 0 || depth > stack.len() {
-                return Err(err(line, format!("component {cname} must be indented one level under its entity")));
-            }
-            stack.truncate(depth);
-            let owner = stack[depth - 1];
-            let id = self.component_named(cname).ok_or_else(|| err(line, format!("unknown component {cname}")))?;
-            if parsed[owner].components.iter().any(|c| c.0 == id) {
-                return Err(err(line, format!("component {cname} is given twice")));
-            }
-            let fields = self.component_info(id).map(|i| i.fields().to_vec()).unwrap_or_default();
-            let mut values: FieldValues = Vec::new();
-            let mut k = 1;
-            while k < toks.len() {
-                let Tok::Key(fname) = &toks[k] else {
-                    return Err(err(line, "expected field=value"));
-                };
-                let mut end = k + 1;
-                while end < toks.len() && !matches!(toks[end], Tok::Key(_)) {
-                    end += 1;
-                }
-                let f = fields
-                    .iter()
-                    .position(|d| &d.name == fname)
-                    .ok_or_else(|| err(line, format!("{cname} has no field {fname}")))?;
-                if values.iter().any(|v| v.0 == f) {
-                    return Err(err(line, format!("field {fname} is given twice")));
-                }
-                let v = parse_value(&fields[f].kind, &toks[k + 1..end])
-                    .ok_or_else(|| err(line, format!("bad value for {cname}.{fname}")))?;
-                if let Pending::Ref(Some(n)) = v {
-                    refs.push((n, line));
-                }
-                values.push((f, v, line));
-                k = end;
-            }
-            parsed[owner].components.push((id, values));
-        }
-        if !header {
-            return Err(err(last_line.max(1), format!("expected {HEADER:?}")));
-        }
-        for &(n, line) in &refs {
-            if !file_ids.contains_key(&n) {
-                return Err(err(line, format!("#{n} is not defined")));
-            }
-        }
-        // Everything checked: build.
-        let mut made: Vec<Entity> = Vec::with_capacity(parsed.len());
-        let mut roots = Vec::new();
-        for p in &parsed {
-            let e = self.spawn();
-            match p.parent {
-                Some(pi) => {
-                    let _ = self.set_parent(e, Some(made[pi]), usize::MAX);
-                }
-                None => roots.push(e),
-            }
-            if let Some(name) = &p.name {
-                self.insert(e, Name::new(name));
-            }
-            made.push(e);
-        }
-        for (p, &e) in parsed.iter().zip(&made) {
-            for (id, values) in &p.components {
-                let _ = self.add_id(e, *id);
-                for (f, v, line) in values {
-                    let value = match v {
-                        Pending::Value(v) => v.clone(),
-                        Pending::Ref(None) => Value::Entity(Entity::default()),
-                        Pending::Ref(Some(n)) => Value::Entity(made[file_ids[n]]),
-                    };
-                    if self.set_field(e, *id, *f, &value).is_err() {
-                        return Err(err(*line, "the value does not fit the field"));
-                    }
-                }
-            }
-        }
-        propagate_from(self, &roots);
-        Ok(roots)
+        let (prefabs, roots) = self.parse_text(text)?;
+        self.load_specs(prefabs, roots)
     }
 
     /// Write [`World::to_text`] to a file.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), WorldTextError> {
-        std::fs::write(path, self.to_text()).map_err(|e| err(0, e.to_string()))
+        std::fs::write(path, self.to_text()).map_err(|e| err_at((0, 0), e.to_string()))
     }
 
     /// Read a file written by [`World::save`] (see [`World::load_text`]).
     pub fn load(&mut self, path: impl AsRef<Path>) -> Result<Vec<Entity>, WorldTextError> {
-        let text = std::fs::read_to_string(path).map_err(|e| err(0, e.to_string()))?;
+        let text = std::fs::read_to_string(path).map_err(|e| err_at((0, 0), e.to_string()))?;
         self.load_text(&text)
     }
+}
+
+fn uses_prefabs(s: &Spec) -> bool {
+    s.from.is_some() || s.children.iter().any(uses_prefabs)
 }
