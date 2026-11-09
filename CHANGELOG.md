@@ -130,6 +130,17 @@
   memory or a file (JSON Lines, several binary values, CSV columns up front). Errors are `data.DataError`, a
   `ValueError` with `line`, `column`, `offset`, `path` and `message`. New python/tests/test_data.py (Hypothesis
   round trips through JSON and the binary form).
+- Piece 4b2, mapping from Python: `data.from_data(cls, src)` reads plain objects, a `data.Node` or a `data.Document`
+  as typed values, and `data.to_data(obj)` writes them back, with the Rust mapping's rules, messages and paths
+  (`players[2].hp: expected an integer, found a string`) plus line and column when the source has positions. Types:
+  int, float, bool, str, bytes (or strict base64), None, Any, Optional, list, tuple, set, frozenset, dict with str or
+  int keys, Enums (by value, else name), dataclasses (renames and skips through field metadata), NamedTuples,
+  annotated classes (`__data_names__`, `__data_skip__`), and the markers `data.Vec2` and `data.Color`; options
+  `unknown_fields`, `from_text` and the `lenient` / `strict` shortcuts. Shortcuts `from_json` / `to_json` and the
+  same for binary, XML (elements read in place, as in Rust) and CSV. ECS: `ecs.EntityMap` and
+  `World.component_to_data`, `component_to_node` and `component_from_data` over the C calls. New
+  python/tests/test_data_map.py (an error table matching Rust's, XML in place, Hypothesis round trips through every
+  format).
 
 ## 0.31.0 (2026-11-07)
 

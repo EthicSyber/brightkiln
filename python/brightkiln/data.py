@@ -17,11 +17,16 @@ that neither an int nor a float can hold exactly come back as ints (whole number
 ``str`` (bytes are accepted too); the binary form as ``bytes``. Bad input raises `data.DataError`, a ``ValueError``
 that says where (line and column, or byte offset) and why.
 """
+import base64 as _base64
 import ctypes
+import dataclasses as _dc
 import decimal as _decimal
+import enum as _enum
 import os as _os
 import re as _re
 import struct as _struct
+import types as _types
+import typing as _typing
 from collections import namedtuple as _namedtuple
 from collections.abc import Mapping as _Mapping
 from ctypes import POINTER, Structure, c_char_p, c_double, c_int32, c_int64, c_size_t, c_uint8, c_uint32, c_uint64
@@ -413,7 +418,7 @@ def _bignum(text):
     return int(text) if _INT_TEXT.match(text) else _decimal.Decimal(text)
 
 
-def _decode(b, pairs=False):
+def _decode(b, pairs=False, big=_bignum):
     """Plain objects from the binary form as the library writes it (no positions, no checksum)."""
     if b[:5] != b"BKDT\x01":
         raise BrightkilnError("brightkiln: unexpected binary data from the library")
@@ -495,7 +500,7 @@ def _decode(b, pairs=False):
                 pos += n
             elif t == 0x06:
                 n, pos = _varint(b, pos)
-                v = _bignum(b[pos:pos + n].decode("ascii"))
+                v = big(b[pos:pos + n].decode("ascii"))
                 pos += n
             elif t == 0x0C:
                 name, pos = _sref(b, pos, table)
@@ -1826,3 +1831,1119 @@ def _attr_pairs(attrs):
             raise TypeError(f"attributes must be (name, value) pairs, not {p!r}") from None
         out.append((k, v))
     return out
+
+
+# ------------------------------------------------------------------ mapping: classes <-> data
+
+class _Big:
+    """A bignum while mapping: its exact source text."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text):
+        self.text = text
+
+
+class _Absent:
+    __slots__ = ()
+
+
+_ABSENT = _Absent()
+_I64 = (-2**63, 2**63)
+_WS = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029" \
+    "\u202f\u205f\u3000"
+_ESC = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}
+_FLOAT_TEXT = _re.compile(r"[+-]?(?:(?i:inf|infinity|nan)|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\Z")
+_PLAIN_KEY = _re.compile(r"[A-Za-z_][A-Za-z0-9_\-]*\Z")
+_B64 = _re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\Z")
+_HEX = _re.compile(r"#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})\Z")
+_COLOR_WHAT = 'a color ("#rrggbbaa" or [r, g, b, a])'
+
+
+def _trim(s):
+    return s.strip(_WS)
+
+
+def _q(s, clip=True):
+    """Text quoted as JSON (cut to 40 characters), as the library's messages show it."""
+    if clip:
+        s = s[:40]
+    out = []
+    for ch in s:
+        e = _ESC.get(ch)
+        if e is not None:
+            out.append(e)
+        elif ch < " ":
+            out.append(f"\\u{ord(ch):04x}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _ffmt(f):
+    """A float written the way the library writes floats (shortest form, `1e16`, `NaN`, `inf`)."""
+    if f != f:
+        return "NaN"
+    if f in (float("inf"), float("-inf")):
+        return "inf" if f > 0 else "-inf"
+    r = repr(f)
+    if "e" in r:
+        m, e = r.split("e")
+        return f"{m}e{int(e)}"
+    return r
+
+
+def _digits(v):
+    try:
+        return str(v)
+    except ValueError:  # beyond the interpreter's integer string limit
+        return "a number too long to show"
+
+
+def _btext(v):
+    return v.text if type(v) is _Big else _bignum_text(v)
+
+
+def _join(seg, rest):
+    if not rest:
+        return seg
+    return seg + rest if rest.startswith("[") else seg + "." + rest
+
+
+class _Fail(Exception):
+    """A mapping error on its way up: message, where (a loc) and the path built so far."""
+
+    def __init__(self, msg, loc):
+        super().__init__(msg)
+        self.msg, self.loc, self.path = msg, loc, ""
+
+    def key(self, k):
+        seg = k if _PLAIN_KEY.match(k) else f"[{_q(k, False)}]"
+        self.path = _join(seg, self.path)
+        return self
+
+    def index(self, i):
+        self.path = _join(f"[{i}]", self.path)
+        return self
+
+
+def _kind(v):
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "bool"
+    if isinstance(v, int):
+        return "int" if _I64[0] <= v < _I64[1] else "bignum"
+    if isinstance(v, float):
+        return "float"
+    if isinstance(v, (_Big, _decimal.Decimal)):
+        return "bignum"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, (bytes, bytearray, memoryview)):
+        return "bytes"
+    if isinstance(v, Pairs):
+        return "object"
+    if isinstance(v, (list, tuple)):
+        return "array"
+    if isinstance(v, _Mapping):
+        return "object"
+    if isinstance(v, Element):
+        return "element"
+    if isinstance(v, Comment):
+        return "comment"
+    if isinstance(v, CData):
+        return "cdata"
+    if isinstance(v, Instruction):
+        return "instruction"
+    if isinstance(v, Doctype):
+        return "doctype"
+    raise TypeError(f"cannot read a {type(v).__name__} as data")
+
+
+def _found(v):
+    k = _kind(v)
+    return "null" if k == "null" else ("an " if k[0] in "aeiou" else "a ") + k
+
+
+def _expected(v, loc, what):
+    return _Fail(f"expected {what}, found {_found(v)}", loc)
+
+
+def _is_array(v):
+    return isinstance(v, (list, tuple)) and not isinstance(v, Pairs)
+
+
+def _is_object(v):
+    return isinstance(v, (Pairs, _Mapping))
+
+
+def _entries(v):
+    return list(v) if isinstance(v, Pairs) else list(v.items())
+
+
+def _blank(v, o):
+    return o[1] and isinstance(v, str) and not _trim(v)
+
+
+def _pos_of(node, loc):
+    steps = []
+    while loc is not None:
+        loc, s = loc
+        steps.append(s)
+    n = node
+    for s in reversed(steps):
+        if isinstance(s, str):
+            return n.attr_pos(s) or n.pos
+        n = n._child(s)
+    return n.pos
+
+
+# --- XML elements read in place
+
+def _xmlns(name):
+    return name == "xmlns" or name.startswith("xmlns:")
+
+
+def _own_text(el):
+    return "".join(c if isinstance(c, str) else c.text for c in el.children if isinstance(c, (str, CData)))
+
+
+def _text_only(el):
+    return all(_xmlns(n) for n in el.attrs) and not any(isinstance(c, Element) for c in el.children)
+
+
+def _with_items(el, loc, key):
+    """The items an element holds for field `key`, as (value, loc) pairs."""
+    if key == "#text":
+        return [(_own_text(el), loc)]
+    kids = [(c, (loc, i)) for i, c in enumerate(el.children) if isinstance(c, Element) and c.name == key]
+    picks = []
+    if key in el.attrs and not _xmlns(key):
+        if kids:
+            raise _Fail(f"{_q(key)} is both an attribute and a child element", kids[0][1])
+        picks.append((el.attrs[key], (loc, key)))
+    for c, cl in kids:
+        picks.append((_own_text(c), cl) if _text_only(c) else (c, cl))
+    return picks
+
+
+def _check_fields(el, loc, known):
+    for n in el.attrs:
+        if not _xmlns(n) and n not in known:
+            raise _Fail(f"unknown field {_q(n)}", (loc, n))
+    for i, c in enumerate(el.children):
+        if isinstance(c, Element):
+            if c.name not in known:
+                raise _Fail(f"unknown field {_q(c.name)}", (loc, i))
+        elif isinstance(c, (str, CData)) and "#text" not in known:
+            if _trim(c if isinstance(c, str) else c.text):
+                raise _Fail('unknown field "#text"', (loc, i))
+
+
+# --- readers (and writers) per type
+
+def _int_of(v, loc, o):
+    if isinstance(v, bool):
+        raise _expected(v, loc, "an integer")
+    if isinstance(v, int):
+        return v
+    if isinstance(v, (_Big, _decimal.Decimal)):
+        t = _btext(v)
+        if _INT_TEXT.match(t):
+            return _int_text(t, loc)
+        raise _expected(v, loc, "an integer")
+    if o[1] and isinstance(v, str):
+        t = _trim(v)
+        if _INT_TEXT.match(t):
+            return _int_text(t, loc)
+        raise _Fail(f"expected an integer, found {_q(t)}", loc)
+    raise _expected(v, loc, "an integer")
+
+
+def _int_text(t, loc):
+    try:
+        return int(t)
+    except ValueError:  # beyond the interpreter's integer string limit
+        raise _Fail(f"out of range for int: {t[:40]}", loc) from None
+
+
+class _R:
+    """Reads one type from plain values (with locs for errors) and writes it back as plain values."""
+
+    def items(self, items, key, o):
+        if not items:
+            return _ABSENT
+        if len(items) == 1:
+            return self.read(items[0][0], items[0][1], o)
+        raise _Fail(f"expected one <{key}> element, found {len(items)}", items[1][1])
+
+    def missing(self):
+        return _ABSENT
+
+    def write(self, v, seen):
+        return _w(v, seen)
+
+
+class _RInt(_R):
+    def read(self, v, loc, o):
+        return _int_of(v, loc, o)
+
+
+class _RFloat(_R):
+    def read(self, v, loc, o):
+        if isinstance(v, bool):
+            raise _expected(v, loc, "a number")
+        if isinstance(v, float):
+            return v
+        if isinstance(v, int):
+            try:
+                return float(v)
+            except OverflowError:
+                raise _Fail(f"out of range for f64: {_digits(v)[:40]}", loc) from None
+        if isinstance(v, (_Big, _decimal.Decimal)):
+            t = _btext(v)
+            f = float(t)
+            if f - f != 0:
+                raise _Fail(f"out of range for f64: {t[:40]}", loc)
+            return f
+        if o[1] and isinstance(v, str):
+            t = _trim(v)
+            if _FLOAT_TEXT.match(t):
+                return float(t)
+            raise _Fail(f"expected a number, found {_q(v)}", loc)
+        raise _expected(v, loc, "a number")
+
+
+class _RBool(_R):
+    def read(self, v, loc, o):
+        if isinstance(v, bool):
+            return v
+        if o[1] and isinstance(v, str):
+            t = _trim(v)
+            if t in ("true", "false"):
+                return t == "true"
+            raise _Fail(f"expected a bool, found {_q(t)}", loc)
+        raise _expected(v, loc, "a bool")
+
+
+class _RStr(_R):
+    def read(self, v, loc, o):
+        if isinstance(v, str):
+            return v
+        if o[1]:
+            if isinstance(v, bool):
+                return "true" if v else "false"
+            if isinstance(v, int):
+                return _digits(v)
+            if isinstance(v, float):
+                return _ffmt(v)
+            if isinstance(v, (_Big, _decimal.Decimal)):
+                return _btext(v)
+        raise _expected(v, loc, "a string")
+
+
+def _b64(s, loc):
+    if _B64.match(s):
+        b = _base64.b64decode(s)
+        if _base64.b64encode(b).decode("ascii") == s:
+            return b
+    raise _Fail("not valid base64", loc)
+
+
+class _RBytes(_R):
+    def read(self, v, loc, o):
+        if isinstance(v, (bytes, bytearray, memoryview)):
+            return bytes(v)
+        if isinstance(v, str):
+            return _b64(v, loc)
+        raise _expected(v, loc, "bytes or a base64 string")
+
+
+class _RNone(_R):
+    def read(self, v, loc, o):
+        if v is None:
+            return None
+        raise _expected(v, loc, "null")
+
+
+class _RAny(_R):
+    def read(self, v, loc, o):
+        return _plain(v)
+
+
+def _plain(v):
+    """A mapping-time value as loads_* would give it (bignums as int or Decimal, objects as dicts unless a key
+    repeats)."""
+    if type(v) is _Big:
+        return _bignum(v.text)
+    if isinstance(v, Pairs):
+        items = [(k, _plain(x)) for k, x in v]
+        keys = {k for k, _ in items}
+        return dict(items) if len(keys) == len(items) else Pairs(items)
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    if isinstance(v, Element):
+        return Element(v.name, dict(v.attrs), [_plain(c) for c in v.children])
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    return v
+
+
+class _ROpt(_R):
+    def __init__(self, inner):
+        self.inner = inner
+
+    def read(self, v, loc, o):
+        if v is None or (o[1] and isinstance(v, str) and v == ""):
+            return None
+        return self.inner.read(v, loc, o)
+
+    def missing(self):
+        return None
+
+    def items(self, items, key, o):
+        if not items:
+            return _ABSENT
+        if len(items) == 1:
+            return self.read(items[0][0], items[0][1], o)
+        return self.inner.items(items, key, o)
+
+    def write(self, v, seen):
+        return None if v is None else self.inner.write(v, seen)
+
+
+def _sorted(v):
+    try:
+        return sorted(v)
+    except TypeError:
+        return list(v)
+
+
+class _RList(_R):
+    """list, variadic tuple, set and frozenset."""
+
+    def __init__(self, inner, make):
+        self.inner, self.make = inner, make
+
+    def _all(self, pairs, o):
+        out = []
+        seen = set() if self.make in (set, frozenset) else None
+        for i, (x, xl) in enumerate(pairs):
+            try:
+                r = self.inner.read(x, xl, o)
+            except _Fail as e:
+                raise e.index(i)
+            if seen is not None:
+                if r in seen:
+                    raise _Fail("repeated item", xl).index(i)
+                seen.add(r)
+            out.append(r)
+        return out if self.make is list else self.make(out)
+
+    def read(self, v, loc, o):
+        if not _is_array(v):
+            raise _expected(v, loc, "an array")
+        return self._all([(x, (loc, i)) for i, x in enumerate(v)], o)
+
+    def items(self, items, key, o):
+        return self._all(items, o)
+
+    def write(self, v, seen):
+        if isinstance(v, (list, tuple, set, frozenset)) and not isinstance(v, Pairs):
+            _enter(v, seen)
+            try:
+                src = _sorted(v) if isinstance(v, (set, frozenset)) else v
+                return [self.inner.write(x, seen) for x in src]
+            finally:
+                seen.discard(id(v))
+        return _w(v, seen)
+
+
+def _count(want, got, loc):
+    return _Fail(f"expected {want} item{'' if want == 1 else 's'}, found {got}", loc)
+
+
+class _RTuple(_R):
+    """A fixed-size tuple."""
+
+    def __init__(self, types):
+        self.types = types
+
+    def _all(self, pairs, o):
+        out = []
+        for i, ((x, xl), t) in enumerate(zip(pairs, self.types)):
+            try:
+                out.append(t.read(x, xl, o))
+            except _Fail as e:
+                raise e.index(i)
+        return tuple(out)
+
+    def read(self, v, loc, o):
+        if not _is_array(v):
+            raise _expected(v, loc, "an array")
+        if len(v) != len(self.types):
+            raise _count(len(self.types), len(v), loc)
+        return self._all([(x, (loc, i)) for i, x in enumerate(v)], o)
+
+    def items(self, items, key, o):
+        n = len(self.types)
+        if not items:
+            return _ABSENT
+        if len(items) == n:
+            return self._all(items, o)
+        if len(items) == 1:
+            return self.read(items[0][0], items[0][1], o)
+        raise _count(n, len(items), items[-1][1])
+
+    def write(self, v, seen):
+        if isinstance(v, (list, tuple)) and not isinstance(v, Pairs) and len(v) == len(self.types):
+            _enter(v, seen)
+            try:
+                return [t.write(x, seen) for t, x in zip(self.types, v)]
+            finally:
+                seen.discard(id(v))
+        return _w(v, seen)
+
+
+class _RDict(_R):
+    def __init__(self, int_keys, inner):
+        self.int_keys, self.inner = int_keys, inner
+
+    def _key(self, k, loc):
+        if not self.int_keys:
+            return k
+        if _INT_TEXT.match(k):
+            return _int_text(k, loc)
+        raise _Fail(f"expected an integer key, found {_q(k)}", loc)
+
+    def read(self, v, loc, o):
+        if isinstance(v, Element):
+            return self._element(v, loc, o)
+        if _blank(v, o):
+            return {}
+        if not _is_object(v):
+            raise _expected(v, loc, "an object")
+        out = {}
+        for i, (k, x) in enumerate(_entries(v)):
+            xl = (loc, i)
+            key = self._key(k, xl)
+            try:
+                r = self.inner.read(x, xl, o)
+            except _Fail as e:
+                raise e.key(k)
+            if key in out:
+                raise _Fail(f"repeated key {_q(k)}", xl)
+            out[key] = r
+        return out
+
+    def _element(self, el, loc, o):
+        o2 = (o[0], True)
+        names = [(n, (loc, n)) for n in el.attrs if not _xmlns(n)]
+        seen = {n for n, _ in names}
+        for i, c in enumerate(el.children):
+            if isinstance(c, Element) and c.name not in seen:
+                seen.add(c.name)
+                names.append((c.name, (loc, i)))
+        out = {}
+        for n, nl in names:
+            key = self._key(n, nl)
+            try:
+                r = self.inner.items(_with_items(el, loc, n), n, o2)
+            except _Fail as e:
+                raise e.key(n)
+            if r is not _ABSENT:
+                out[key] = r
+        return out
+
+    def write(self, v, seen):
+        if isinstance(v, _Mapping):
+            _enter(v, seen)
+            try:
+                return {_key_out(k): self.inner.write(x, seen) for k, x in v.items()}
+            finally:
+                seen.discard(id(v))
+        return _w(v, seen)
+
+
+def _label(m):
+    v = m.value
+    return v if isinstance(v, str) or (isinstance(v, int) and not isinstance(v, bool)) else m.name
+
+
+class _REnum(_R):
+    def __init__(self, cls):
+        self.cls = cls
+        members = list(cls)
+        self.by_str = {}
+        self.by_int = {}
+        for m in members:
+            lab = _label(m)
+            (self.by_str if isinstance(lab, str) else self.by_int).setdefault(lab, m)
+        self.by_name = dict(cls.__members__)
+        self.names = ", ".join(str(_label(m)) for m in members)
+
+    def read(self, v, loc, o):
+        if isinstance(v, str):
+            m = self.by_str.get(v)
+            if m is None and o[1] and self.by_int:
+                t = _trim(v)
+                if _INT_TEXT.match(t):
+                    m = self.by_int.get(_int_text(t, loc))
+            if m is None:
+                m = self.by_name.get(v)
+            if m is None:
+                raise _Fail(f"{_q(v)} is not one of: {self.names}", loc)
+            return m
+        if isinstance(v, int) and not isinstance(v, bool) and self.by_int:
+            m = self.by_int.get(v)
+            if m is None:
+                raise _Fail(f"{_digits(v)} is not one of: {self.names}", loc)
+            return m
+        raise _expected(v, loc, "a string or an integer" if self.by_int else "a string")
+
+    def write(self, v, seen):
+        return _label(v) if isinstance(v, self.cls) else _w(v, seen)
+
+
+class _F:
+    __slots__ = ("attr", "name", "reader", "default", "init")
+
+    def __init__(self, attr, name, reader, default, init=True):
+        self.attr, self.name, self.reader, self.default, self.init = attr, name, reader, default, init
+
+
+class _RClass(_R):
+    """A dataclass, a NamedTuple or an annotated class (fields filled in by _fill_struct)."""
+
+    def __init__(self, cls):
+        self.cls, self.fields, self.names, self.make = cls, [], [], None
+
+    def read(self, v, loc, o):
+        names = self.names
+        if isinstance(v, Element):
+            if o[0]:
+                _check_fields(v, loc, names)
+            mode = 1
+        elif _blank(v, o) or (o[1] and isinstance(v, str) and "#text" in names):
+            mode = 2
+        elif _is_object(v):
+            ents = _entries(v)
+            if o[0]:
+                for i, (k, _) in enumerate(ents):
+                    if k not in names:
+                        raise _Fail(f"unknown field {_q(k)}", (loc, i))
+            first = {}
+            for i, (k, _) in enumerate(ents):
+                first.setdefault(k, i)
+            mode = 3
+        else:
+            raise _expected(v, loc, "an object")
+        vals = {}
+        for f in self.fields:
+            try:
+                if mode == 1:
+                    r = f.reader.items(_with_items(v, loc, f.name), f.name, (o[0], True))
+                elif mode == 2:
+                    r = f.reader.read(v, loc, o) if f.name == "#text" else _ABSENT
+                else:
+                    i = first.get(f.name)
+                    r = _ABSENT if i is None else f.reader.read(ents[i][1], (loc, i), o)
+            except _Fail as e:
+                raise e.key(f.name)
+            if r is _ABSENT:
+                if f.default:
+                    continue
+                r = f.reader.missing()
+                if r is _ABSENT:
+                    raise _Fail(f"missing field {_q(f.name, False)}", loc)
+            vals[f.attr] = r
+        return self.make(vals)
+
+    def write(self, v, seen):
+        if not isinstance(v, self.cls):
+            return _w(v, seen)
+        _enter(v, seen)
+        try:
+            return {f.name: f.reader.write(getattr(v, f.attr), seen) for f in self.fields}
+        finally:
+            seen.discard(id(v))
+
+
+class _RVec2(_R):
+    def __init__(self):
+        self.f = _RFloat()
+        self.obj = _RClass(tuple)
+        self.obj.fields = [_F("x", "x", self.f, False), _F("y", "y", self.f, False)]
+        self.obj.names = ["x", "y"]
+        self.obj.make = lambda d: (d["x"], d["y"])
+
+    def _two(self, pairs, o):
+        out = []
+        for i, (x, xl) in enumerate(pairs):
+            try:
+                out.append(self.f.read(x, xl, o))
+            except _Fail as e:
+                raise e.index(i)
+        return tuple(out)
+
+    def read(self, v, loc, o):
+        if _is_array(v):
+            if len(v) != 2:
+                raise _count(2, len(v), loc)
+            return self._two([(x, (loc, i)) for i, x in enumerate(v)], o)
+        if _is_object(v) or isinstance(v, Element):
+            return self.obj.read(v, loc, o)
+        raise _expected(v, loc, "a vec2 ([x, y])")
+
+    def items(self, items, key, o):
+        if len(items) == 2:
+            return self._two(items, o)
+        if len(items) > 2:
+            raise _count(2, len(items), items[-1][1])
+        return self.read(items[0][0], items[0][1], o) if items else _ABSENT
+
+    def write(self, v, seen):
+        try:
+            x, y = v
+            return [float(x), float(y)]
+        except (TypeError, ValueError):
+            raise TypeError(f"a data.Vec2 value must be a pair of numbers, not {v!r}") from None
+
+
+def _parse_color(s):
+    if not _HEX.match(s):
+        return None
+    h = s[1:]
+    c = tuple(int(h[i:i + 2], 16) for i in range(0, len(h), 2))
+    return c if len(c) == 4 else c + (255,)
+
+
+class _RColor(_R):
+    def read(self, v, loc, o):
+        if isinstance(v, str):
+            c = _parse_color(v)
+            if c is None:
+                raise _Fail(f"expected {_COLOR_WHAT}, found {_q(v)}", loc)
+            return c
+        if _is_array(v):
+            if len(v) not in (3, 4):
+                raise _Fail(f"expected 3 or 4 items, found {len(v)}", loc)
+            out = []
+            for i, x in enumerate(v):
+                xl = (loc, i)
+                try:
+                    n = _int_of(x, xl, o)
+                    if not 0 <= n <= 255:
+                        raise _Fail(f"out of range for u8: {_digits(n)[:40]}", xl)
+                except _Fail as e:
+                    raise e.index(i)
+                out.append(n)
+            return tuple(out) if len(out) == 4 else tuple(out) + (255,)
+        raise _expected(v, loc, _COLOR_WHAT)
+
+    def write(self, v, seen):
+        if isinstance(v, str):
+            c = _parse_color(v)
+        else:
+            try:
+                c = tuple(v)
+            except TypeError:
+                c = None
+            ok = c is not None and len(c) in (3, 4)
+            ok = ok and all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 255 for x in c)
+            c = (c if len(c) == 4 else c + (255,)) if ok else None
+        if c is None:
+            raise TypeError(f"a data.Color value must be (r, g, b[, a]) of 0-255 ints or \"#rrggbb[aa]\", not {v!r}")
+        return "#%02x%02x%02x%02x" % c
+
+
+class Vec2:
+    """A type marker for `data.from_data` / `data.to_data`: a 2D vector read from ``[x, y]``, ``{"x": .., "y": ..}``
+    (or x/y attributes or children in XML) as an ``(x, y)`` tuple of floats, and written as ``[x, y]``."""
+
+    __slots__ = ()
+
+    def __new__(cls, *args, **kw):
+        raise TypeError("data.Vec2 is a type marker for annotations; vectors are (x, y) tuples")
+
+
+class Color:
+    """A type marker for `data.from_data` / `data.to_data`: a color read from ``"#rrggbbaa"``, ``"#rrggbb"``,
+    ``[r, g, b]`` or ``[r, g, b, a]`` as an ``(r, g, b, a)`` tuple of 0-255 ints, and written as ``"#rrggbbaa"``."""
+
+    __slots__ = ()
+
+    def __new__(cls, *args, **kw):
+        raise TypeError("data.Color is a type marker for annotations; colors are (r, g, b, a) tuples")
+
+
+# --- plans (cached per type)
+
+_PLANS = {}
+_UNION_TYPES = tuple(t for t in (getattr(_types, "UnionType", None),) if t is not None)
+
+
+def _hints(tp):
+    try:
+        hints = _typing.get_type_hints(tp)
+    except Exception as e:
+        raise TypeError(f"cannot read the annotations of {tp.__name__}: {e}") from None
+    cv = _typing.ClassVar
+    return {k: t for k, t in hints.items() if not (t is cv or _typing.get_origin(t) is cv)}
+
+
+def _plan(tp):
+    try:
+        hit = _PLANS.get(tp)
+    except TypeError:
+        raise TypeError(f"cannot map type {tp!r}") from None
+    if hit is None:
+        hit = _make_plan(tp)
+        _PLANS[tp] = hit
+    return hit
+
+
+_SIMPLE = {int: _RInt, float: _RFloat, bool: _RBool, str: _RStr, bytes: _RBytes, type(None): _RNone,
+           Vec2: _RVec2, Color: _RColor}
+
+
+def _make_plan(tp):
+    if tp is _typing.Any or tp is object:
+        return _RAny()
+    if tp is None:
+        tp = type(None)
+    if tp in _SIMPLE:
+        return _SIMPLE[tp]()
+    origin, args = _typing.get_origin(tp), _typing.get_args(tp)
+    if origin is _typing.Union or (_UNION_TYPES and origin in _UNION_TYPES):
+        some = [a for a in args if a is not type(None)]
+        if len(some) == 1 and len(some) < len(args):
+            return _ROpt(_plan(some[0]))
+        raise TypeError(f"cannot map type {tp!r} (only Optional unions are supported)")
+    if tp in (list, tuple, set, frozenset, dict):
+        origin, args = tp, ()
+    if origin in (list, set, frozenset):
+        return _RList(_plan(args[0]) if args else _RAny(), origin)
+    if origin is tuple:
+        if not args:
+            return _RList(_RAny(), tuple)
+        if len(args) == 2 and args[1] is Ellipsis:
+            return _RList(_plan(args[0]), tuple)
+        if args == ((),):
+            return _RTuple([])
+        return _RTuple([_plan(a) for a in args])
+    if origin is dict:
+        k, v = args if args else (str, object)
+        if k not in (str, int):
+            raise TypeError(f"cannot map type {tp!r} (map keys must be str or int)")
+        return _RDict(k is int, _plan(v))
+    if isinstance(tp, type) and issubclass(tp, _enum.Enum):
+        return _REnum(tp)
+    if _struct_kind(tp):
+        r = _RClass(tp)
+        _PLANS[tp] = r  # placeholder first: classes may refer to themselves
+        try:
+            _fill_struct(r)
+        except BaseException:
+            del _PLANS[tp]
+            raise
+        return r
+    raise TypeError(f"cannot map type {tp!r}")
+
+
+def _struct_kind(tp):
+    if not isinstance(tp, type) or tp.__module__ == "builtins" or issubclass(tp, _enum.Enum):
+        return None
+    if _dc.is_dataclass(tp):
+        return "dc"
+    if issubclass(tp, tuple) and hasattr(tp, "_fields"):
+        return "nt"
+    if issubclass(tp, (list, dict, set, frozenset, bytes, str, int, float, _Mapping)):
+        return None
+    if tp in (Element, Comment, CData, Doctype, Instruction, Pairs):
+        return None
+    return "plain" if _hints(tp) else None
+
+
+def _fill_struct(r):
+    tp = r.cls
+    kind = _struct_kind(tp)
+    hints = _hints(tp)
+    names = getattr(tp, "__data_names__", {}) if kind != "dc" else {}
+    skip = set(getattr(tp, "__data_skip__", ())) if kind != "dc" else set()
+    for a in list(names) + list(skip):
+        if a not in hints and not (kind == "nt" and a in tp._fields):
+            raise TypeError(f"{tp.__name__} has no annotated field {a!r} (in __data_names__ or __data_skip__)")
+    fields = []
+    if kind == "dc":
+        for f in _dc.fields(tp):
+            has = f.default is not _dc.MISSING or f.default_factory is not _dc.MISSING
+            if f.metadata.get("data_skip"):
+                if f.init and not has:
+                    raise TypeError(f"{tp.__name__}.{f.name} is skipped (data_skip) but has no default")
+                continue
+            name = f.metadata.get("data", f.name)
+            if not isinstance(name, str):
+                raise TypeError(f"{tp.__name__}.{f.name}: the \"data\" name must be a str, not {name!r}")
+            fields.append(_F(f.name, name, _plan(hints.get(f.name, _typing.Any)), has, f.init))
+    elif kind == "nt":
+        defaults = getattr(tp, "_field_defaults", {})
+        for a in tp._fields:
+            if a in skip:
+                if a not in defaults:
+                    raise TypeError(f"{tp.__name__}.{a} is skipped (__data_skip__) but has no default")
+                continue
+            fields.append(_F(a, names.get(a, a), _plan(hints.get(a, _typing.Any)), a in defaults))
+    else:
+        for a, t in hints.items():
+            if a in skip:
+                continue
+            fields.append(_F(a, names.get(a, a), _plan(t), hasattr(tp, a)))
+    seen = set()
+    for f in fields:
+        if not isinstance(f.name, str):
+            raise TypeError(f"{tp.__name__}.{f.attr}: the data name must be a str, not {f.name!r}")
+        if f.name in seen:
+            raise TypeError(f"{tp.__name__}: two fields are named {f.name!r} in data")
+        seen.add(f.name)
+    r.fields, r.names = fields, [f.name for f in fields]
+    if kind == "dc":
+        late = [f.attr for f in fields if not f.init]
+
+        def make(vals, tp=tp, late=late):
+            kw = {a: v for a, v in vals.items() if a not in late}
+            obj = tp(**kw)
+            for a in late:
+                if a in vals:
+                    object.__setattr__(obj, a, vals[a])
+            return obj
+    elif kind == "nt":
+        def make(vals, tp=tp):
+            return tp(**vals)
+    else:
+        def make(vals, tp=tp):
+            obj = tp.__new__(tp)
+            for a, v in vals.items():
+                setattr(obj, a, v)
+            return obj
+    r.make = make
+
+
+# --- writing (runtime types)
+
+def _enter(v, seen):
+    if id(v) in seen:
+        raise ValueError("cannot write a value that contains itself")
+    seen.add(id(v))
+
+
+def _key_out(k):
+    if isinstance(k, str):
+        return k
+    if isinstance(k, int) and not isinstance(k, bool):
+        return _digits(k)
+    raise TypeError(f"a map key must be a str or an int, not {type(k).__name__}")
+
+
+def _w(v, seen):
+    if v is None or isinstance(v, (bool, int, float, str, bytes, _decimal.Decimal)):
+        return v
+    if isinstance(v, (bytearray, memoryview)):
+        return bytes(v)
+    if isinstance(v, _enum.Enum):
+        return _label(v)
+    if isinstance(v, (Element, _Leaf, Instruction)):
+        return v
+    if isinstance(v, Pairs):
+        _enter(v, seen)
+        try:
+            return Pairs((_key_out(k), _w(x, seen)) for k, x in v)
+        finally:
+            seen.discard(id(v))
+    if isinstance(v, _Mapping):
+        _enter(v, seen)
+        try:
+            return {_key_out(k): _w(x, seen) for k, x in v.items()}
+        finally:
+            seen.discard(id(v))
+    if _struct_kind(type(v)):
+        return _plan(type(v)).write(v, seen)
+    if isinstance(v, (list, tuple, set, frozenset)):
+        _enter(v, seen)
+        try:
+            src = _sorted(v) if isinstance(v, (set, frozenset)) else v
+            return [_w(x, seen) for x in src]
+        finally:
+            seen.discard(id(v))
+    raise TypeError(f"cannot write a {type(v).__name__} as data")
+
+
+# --- XML from plain values (as the library's to_element)
+
+def _ptext(v):
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return _digits(v)
+    if isinstance(v, float):
+        return _ffmt(v)
+    if isinstance(v, _decimal.Decimal):
+        return _bignum_text(v)
+    if isinstance(v, str):
+        return v
+    if isinstance(v, bytes):
+        return _base64.b64encode(v).decode("ascii")
+    raise DataError("an attribute or #text must be a plain value, not an array or object")
+
+
+def _el(name, v):
+    attrs, children = {}, []
+    if _is_object(v):
+        for k, x in _entries(v):
+            if _is_object(x):
+                children.append(_el(k, x))
+            elif _is_array(x):
+                for item in x:
+                    if _is_array(item):
+                        raise DataError(f"{_q(k)}: an array in an array cannot be written as elements")
+                    children.append(_el(k, item))
+            elif k == "#text":
+                t = _ptext(x)
+                if t:
+                    children.append(t)
+            else:
+                t = _ptext(x)
+                if t is not None:
+                    if k in attrs:
+                        raise DataError(f"duplicate attribute {_q(k)}")
+                    attrs[k] = t
+    elif isinstance(v, (Element, _Leaf, Instruction)):
+        raise DataError("from_plain takes plain values, not XML nodes")
+    else:
+        t = _ptext(v)
+        if t:
+            children.append(t)
+    return Element(name, attrs, children)
+
+
+# --- the public calls
+
+def _map_opts(kw):
+    lenient, strict = kw.pop("lenient", False), kw.pop("strict", False)
+    for n, v in (("lenient", lenient), ("strict", strict)):
+        if not isinstance(v, bool):
+            raise TypeError(f"{n} must be True or False, not {v!r}")
+    uf, ft = kw.pop("unknown_fields", None), kw.pop("from_text", None)
+    if lenient and ft is not None:
+        raise TypeError("pass lenient=True or from_text=, not both")
+    if strict and uf is not None:
+        raise TypeError("pass strict=True or unknown_fields=, not both")
+    if ft is not None and not isinstance(ft, bool):
+        raise TypeError(f"from_text must be True or False, not {ft!r}")
+    if uf is not None and uf not in ("ignore", "error"):
+        raise ValueError(f"unknown_fields must be 'ignore' or 'error', not {uf!r}")
+    return (strict or uf == "error", lenient or bool(ft))
+
+
+def _run(plan, src, o):
+    node = src.root if isinstance(src, Document) else src if isinstance(src, Node) else None
+    if node is not None:
+        v = _decode(_write(node._h, node.id, 3, _raw(), guess=4096), True, _Big)
+    else:
+        v = src
+    try:
+        return plan.read(v, None, o)
+    except _Fail as e:
+        p = _pos_of(node, e.loc) if node is not None else Pos(0, 0, 0)
+        raise DataError(e.msg, p.line, p.column, p.offset, e.path) from None
+
+
+def from_data(cls, src, *, unknown_fields=None, from_text=None, lenient=False, strict=False):
+    """Reads `src` (a `data.Node`, a `data.Document`, a `data.Element` or plain objects) as a `cls`: int, float,
+    bool, str, bytes, None, Any, Optional, list, tuple, set, frozenset, dict (str or int keys), Enum, dataclasses,
+    NamedTuples, annotated classes and the markers `data.Vec2` and `data.Color`, nested in any way. Errors raise
+    `data.DataError` with the line and column (for Nodes and Documents) and the field path.
+    ``unknown_fields="error"`` (or ``strict=True``) refuses fields the class doesn't have; ``from_text=True`` (or
+    ``lenient=True``) reads numbers and bools from strings and strings from numbers and bools."""
+    o = _map_opts(dict(unknown_fields=unknown_fields, from_text=from_text, lenient=lenient, strict=strict))
+    return _run(_plan(cls), src, o)
+
+
+def to_data(obj, type=None):
+    """`obj` as plain objects (dicts, lists, scalars), ready for the dumps_* calls. Dataclasses, NamedTuples and
+    annotated classes become dicts by their fields (renames and skips applied), enums their value (or name), sets
+    sorted lists. `type` is only needed where `obj` itself is a marker such as `data.Color` (or holds them, as in
+    ``list[data.Color]``); fields of classes go by their annotations."""
+    seen = set()
+    return _w(obj, seen) if type is None else _plan(type).write(obj, seen)
+
+
+def _split(options, force_text=False):
+    o = _map_opts(options)
+    return (o[0], True) if force_text else o
+
+
+def from_json(cls, text, **options):
+    """Reads JSON text as a `cls` (see `data.from_data`); takes the mapping keywords and the reading options of
+    `data.loads_json`."""
+    o, plan = _split(options), _plan(cls)
+    with Document.parse(text, "json", **options) as doc:
+        return _run(plan, doc, o)
+
+
+def to_json(obj, type=None, **options):
+    """`data.to_data` written as JSON text; takes the options of `data.dumps_json`."""
+    return dumps_json(to_data(obj, type), **options)
+
+
+def from_binary(cls, data, **options):
+    """Reads brightkiln's binary form as a `cls` (see `data.from_data`); takes the mapping keywords and the reading
+    options of `data.loads_binary`."""
+    o, plan = _split(options), _plan(cls)
+    with Document.parse(data, "binary", **options) as doc:
+        return _run(plan, doc, o)
+
+
+def to_binary(obj, type=None, **options):
+    """`data.to_data` written in brightkiln's binary form (bytes); takes the options of `data.dumps_binary`."""
+    return dumps_binary(to_data(obj, type), **options)
+
+
+def from_xml(cls, text, **options):
+    """Reads an XML document's root element as a `cls`, in place: a field is the attribute of its name or every
+    child element of its name (a child with only text is read as its text), ``"#text"`` is the element's own text,
+    and values are read from text. Takes the mapping keywords and the reading options of `data.loads_xml`."""
+    o, plan = _split(options), _plan(cls)
+    with Document.parse(text, "xml", **options) as doc:
+        root = next(n for n in doc.root if n.kind == "element")
+        return _run(plan, root, o)
+
+
+def to_xml(obj, root_name, type=None, **options):
+    """`data.to_data` written as one XML element named `root_name`: plain values become attributes, objects child
+    elements, lists repeated children, a ``"#text"`` field the text; None is left out. Takes the options of
+    `data.dumps_xml`."""
+    v = to_data(obj, type)
+    if _is_array(v):
+        raise DataError("an array cannot be written as one element (wrap it in a struct)")
+    el = _el(root_name, v)
+    try:
+        return dumps_xml(el, **options)
+    except DataError as e:  # a byte offset here is only where the value crossed into the library
+        raise DataError(e.message, path=e.path) from None
+
+
+def from_csv(cls, text, **options):
+    """Reads CSV as a `cls` (usually ``list[Row]``, with ``header=True``), values read from text. Takes the mapping
+    keywords and the reading options of `data.loads_csv`."""
+    o, plan = _split(options, True), _plan(cls)
+    with Document.parse(text, "csv", **options) as doc:
+        return _run(plan, doc, o)
+
+
+def to_csv(obj, type=None, **options):
+    """`data.to_data` written as CSV (a list of rows); takes the options of `data.dumps_csv`."""
+    return dumps_csv(to_data(obj, type), **options)

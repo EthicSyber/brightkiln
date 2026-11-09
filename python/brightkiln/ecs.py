@@ -29,10 +29,11 @@ import ctypes
 import itertools
 import weakref
 from ctypes import CFUNCTYPE as _CFUNCTYPE
-from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_uint64, c_void_p
+from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import BrightkilnError, _CBlitOptions, _L, _last_error
 from . import SpriteSheet as _SpriteSheet
+from . import data as _data
 from . import Surface as _Surface
 
 _INVALID, _IO = -4, -9
@@ -98,7 +99,23 @@ class _CommandFn(Structure):
 
 _H, _P, _S, _U64P, _SZP, _U32P = c_void_p, c_void_p, c_size_t, POINTER(c_uint64), POINTER(c_size_t), POINTER(c_uint32)
 _TXT = [c_void_p, c_size_t, _SZP]
+
+
+class _MapOpts(Structure):
+    _fields_ = [("unknown_fields", c_uint32), ("from_text", c_uint8)]
+
+
 _sig = {
+    "bk_ecs_entity_map_new": [POINTER(c_void_p)],
+    "bk_ecs_entity_map_free": [_H],
+    "bk_ecs_entity_map_insert": [_H, c_uint64, _U32P],
+    "bk_ecs_entity_map_bind": [_H, c_uint32, c_uint64],
+    "bk_ecs_entity_map_local": [_H, c_uint64, _U32P],
+    "bk_ecs_entity_map_entity": [_H, c_uint32, _U64P],
+    "bk_ecs_entity_map_len": [_H, _SZP],
+    "bk_ecs_entity_map_entries": [_H, _U32P, _U64P, _S, _SZP],
+    "bk_ecs_component_to_data": [_H, c_uint64, c_uint32, _H, _H, c_uint32, c_char_p, _S, _U32P],
+    "bk_ecs_component_from_data": [_H, c_uint64, c_uint32, _H, c_uint32, _H, POINTER(_MapOpts)],
     "bk_ecs_world_new": [POINTER(c_void_p)],
     "bk_ecs_world_free": [_H],
     "bk_ecs_spawn": [_H, _U64P],
@@ -261,7 +278,7 @@ for _n, _a in _sig.items():
     _f.restype, _f.argtypes = c_int32, _a
 for _n in ("bk_ecs_world_live_handles", "bk_ecs_schedule_live_handles", "bk_ecs_commands_live_handles",
            "bk_ecs_physics_sync_live_handles", "bk_ecs_anim_sync_live_handles", "bk_ecs_emitter_sync_live_handles",
-           "bk_ecs_camera_sync_live_handles", "bk_ecs_inspector_live_handles"):
+           "bk_ecs_camera_sync_live_handles", "bk_ecs_inspector_live_handles", "bk_ecs_entity_map_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 
@@ -648,6 +665,59 @@ class World:
     def live_handles():
         """How many native world handles are open (for finding leaks)."""
         return _L.bk_ecs_world_live_handles()
+
+    # components as data
+
+    def component_to_data(self, entity, component, map=None):
+        """`entity`'s `component` as plain objects: a dict of its fields in order (vec2 as ``[x, y]``, color as
+        ``"#rrggbbaa"``, enums by option name, entity fields as their number in `map` (an `ecs.EntityMap`; None:
+        an empty one), or None)."""
+        id, _ = self._type(component, False)
+        with _data.Document() as doc:
+            n = c_uint32()
+            _data._check(_L.bk_ecs_component_to_data(self._handle, _ent(entity), id, _emap(map), doc._handle, 0,
+                                                     None, 0, ctypes.byref(n)))
+            return doc.to_python()
+
+    def component_to_node(self, entity, component, parent, key=None, map=None):
+        """Writes `entity`'s `component` (as `component_to_data`) into a data document and returns its
+        `data.Node`: added to `parent` (a Node: an array or element, or an object with `key`), or as the new root
+        when `parent` is a `data.Document`."""
+        id, _ = self._type(component, False)
+        if isinstance(parent, _data.Document):
+            doc, pid = parent, 0
+        elif isinstance(parent, _data.Node):
+            doc, pid = parent.document, parent.id
+        else:
+            raise TypeError(f"parent must be a data.Node or a data.Document, not {type(parent).__name__}")
+        k = None if key is None else _data._text_arg(key, "key")
+        n = c_uint32()
+        _data._check(_L.bk_ecs_component_to_data(self._handle, _ent(entity), id, _emap(map), doc._handle, pid, k,
+                                                 0 if k is None else len(k), ctypes.byref(n)))
+        return _data.Node(doc, n.value)
+
+    def component_from_data(self, entity, component, src, map=None, *, unknown_fields=None, from_text=None,
+                            lenient=False, strict=False):
+        """Sets `entity`'s `component` from data: `src` is a `data.Node`, a `data.Document` (its root) or plain
+        objects (a dict of fields, or a `data.Element`). Adds the component if missing; fields left out keep their
+        values; nothing is set unless every field reads. Entity numbers are looked up in `map` (None: an empty one);
+        null clears an entity field. Errors raise `data.DataError` with the position (for Nodes) and field path.
+        The mapping keywords are those of `data.from_data`."""
+        id, _ = self._type(component, False)
+        uf, ft = _data._map_opts(dict(unknown_fields=unknown_fields, from_text=from_text, lenient=lenient,
+                                      strict=strict))
+        opts = _MapOpts(1 if uf else 0, 1 if ft else 0)
+        if isinstance(src, _data.Node):
+            self._from_node(entity, id, src.document, src.id, map, opts)
+        elif isinstance(src, _data.Document):
+            self._from_node(entity, id, src, src.root.id, map, opts)
+        else:
+            with _data.Document(src) as doc:
+                self._from_node(entity, id, doc, doc.root.id, map, opts)
+
+    def _from_node(self, entity, id, doc, node, map, opts):
+        _data._check(_L.bk_ecs_component_from_data(self._handle, _ent(entity), id, doc._handle, node, _emap(map),
+                                                   ctypes.byref(opts)))
 
     # entities
 
@@ -1817,3 +1887,89 @@ class Outliner:
 
     def _fill_row_source(self, address):
         _check(_L.bk_ecs_outliner_source(self._world._handle, address))
+
+
+def _emap(map):
+    if map is None:
+        return None
+    if not isinstance(map, EntityMap):
+        raise TypeError(f"map must be an ecs.EntityMap or None, not {type(map).__name__}")
+    return map._handle
+
+
+class EntityMap:
+    """Numbers for entities while components are written or read as data (`World.component_to_data` and
+    `World.component_from_data`): an entity field is written as its number, so saved data doesn't depend on the
+    entity ids of one run. Use it as a context manager, or `close` it, to free it at once."""
+
+    def __init__(self):
+        h = c_void_p()
+        _check(_L.bk_ecs_entity_map_new(ctypes.byref(h)))
+        self._h = h.value
+
+    @property
+    def _handle(self):
+        if self._h is None:
+            raise BrightkilnError("the entity map is closed")
+        return self._h
+
+    def close(self):
+        """Free the native object now (later uses raise BrightkilnError). Closing twice is harmless."""
+        if self._h is not None:
+            _check(_L.bk_ecs_entity_map_free(self._h))
+            self._h = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self, _L=_L):
+        if getattr(self, "_h", None) is not None and _L is not None:
+            try:
+                _L.bk_ecs_entity_map_free(self._h)
+            except Exception:  # noqa: BLE001 (nothing to do about it at exit)
+                pass
+            self._h = None
+
+    @staticmethod
+    def live_handles():
+        """How many native entity map handles are open (for finding leaks)."""
+        return _L.bk_ecs_entity_map_live_handles()
+
+    def insert(self, entity):
+        """The number of `entity`, giving it the next one (one past the highest) if it has none yet."""
+        n = c_uint32()
+        _check(_L.bk_ecs_entity_map_insert(self._handle, _ent(entity), ctypes.byref(n)))
+        return n.value
+
+    def bind(self, number, entity):
+        """Gives `entity` the number `number` (as when loading): False if `number` is 0 or either is taken."""
+        n = _int(number, "number", 0, 2**32 - 1)
+        return bool(_check(_L.bk_ecs_entity_map_bind(self._handle, n, _ent(entity))))
+
+    def local(self, entity):
+        """The number of `entity`, or None."""
+        n = c_uint32()
+        return n.value if _check(_L.bk_ecs_entity_map_local(self._handle, _ent(entity), ctypes.byref(n))) else None
+
+    def entity(self, number):
+        """The entity numbered `number`, or None."""
+        e = c_uint64()
+        n = _int(number, "number", 0, 2**32 - 1)
+        return e.value if _check(_L.bk_ecs_entity_map_entity(self._handle, n, ctypes.byref(e))) else None
+
+    def __len__(self):
+        n = c_size_t()
+        _check(_L.bk_ecs_entity_map_len(self._handle, ctypes.byref(n)))
+        return n.value
+
+    def items(self):
+        """Every (number, entity) pair, by number."""
+        while True:
+            cap = len(self)
+            nums, ents, count = (c_uint32 * cap)(), (c_uint64 * cap)(), c_size_t()
+            _check(_L.bk_ecs_entity_map_entries(self._handle, nums, ents, cap, ctypes.byref(count)))
+            if count.value <= cap:
+                return [(nums[i], ents[i]) for i in range(count.value)]

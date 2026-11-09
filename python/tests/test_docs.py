@@ -139,6 +139,7 @@ PUBLIC = [
     ("ecs.PhysicsSync", ecs.PhysicsSync), ("ecs.AnimSync", ecs.AnimSync), ("ecs.EmitterSync", ecs.EmitterSync),
     ("ecs.CameraSync", ecs.CameraSync), ("ecs.SpriteDraw", ecs.SpriteDraw),
     ("ecs.EntityInspector", ecs.EntityInspector), ("ecs.Outliner", ecs.Outliner),
+    ("ecs.EntityMap", ecs.EntityMap),
     ("data.Document", data.Document), ("data.Node", data.Node), ("data.Reader", data.Reader),
     ("data.Writer", data.Writer),
 ]

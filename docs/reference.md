@@ -6081,6 +6081,81 @@ entity and its one cell the entity's `Name` (else `#3v1`).
 
 The `ecs.World` it shows.
 
+### Components as data
+
+A component can be written as data and read back, for saving worlds or editing components in any format:
+`World.component_to_data` gives a dict of fields (vec2 as `[x, y]`, color as `"#rrggbbaa"`, enums by option name,
+text as strings), and `World.component_from_data` sets a component from a dict, a `data.Node` or a
+`data.Document`. Entity fields are written as numbers from an `ecs.EntityMap`, so the data does not depend on the
+ids of one run.
+
+```python
+from brightkiln import data, ecs
+
+with ecs.World() as w, ecs.EntityMap() as m:
+    s = w.register("Stats", [("hp", "i32"), ("home", "vec2"), ("friend", "entity")])
+    a, b = w.spawn(), w.spawn()
+    w.add(a, s, hp=5, home=(1.0, 2.0), friend=b)
+    m.insert(b)
+    saved = data.dumps_json(w.component_to_data(a, s, m))
+    print(saved)  # {"hp":5,"home":[1.0,2.0],"friend":1}
+
+    c = w.spawn()
+    with data.Document.parse(saved, "json") as doc:
+        w.component_from_data(c, s, doc, m)
+    assert w.get(c, s)["friend"] == b
+```
+
+### ecs.World.component_to_data(entity, component, map=None)
+
+`entity`'s `component` as a dict of its fields in order; entity fields are their number in `map` (an
+`ecs.EntityMap`; None: an empty one), or None when the entity has none or is dead.
+
+### ecs.World.component_to_node(entity, component, parent, key=None, map=None)
+
+Writes the component into a data document and returns its `data.Node`: added to `parent` (a Node: an array, an
+element, or an object with `key`), or as the new root when `parent` is a `data.Document`.
+
+### ecs.World.component_from_data(entity, component, src, map=None, *, unknown_fields=None, from_text=None, lenient=False, strict=False)
+
+Sets `entity`'s `component` from `src` (a `data.Node`, a `data.Document` or plain objects; an XML element works too).
+The component is added if missing; fields left out keep their values; nothing changes unless every field reads.
+Entity numbers are looked up in `map`; null clears an entity field. Errors raise `data.DataError` with the position
+(for Nodes) and the field path (`mode: "x" is not one of: calm, angry`, `target: no entity 7 in this document`).
+The keywords are those of `data.from_data`.
+
+### ecs.EntityMap()
+
+Numbers for entities while components are written or read as data. Use it as a context manager, or `close` it.
+
+### ecs.EntityMap.insert(entity)
+
+The number of `entity`, giving it the next one (one past the highest) if it has none.
+
+### ecs.EntityMap.bind(number, entity)
+
+Gives `entity` the number `number` (as when loading): False when `number` is 0 or either is taken already.
+
+### ecs.EntityMap.local(entity)
+
+The number of `entity`, or None.
+
+### ecs.EntityMap.entity(number)
+
+The entity numbered `number`, or None.
+
+### ecs.EntityMap.items()
+
+Every `(number, entity)` pair, by number. `len(m)` is how many there are.
+
+### ecs.EntityMap.close()
+
+Frees the native object now (later uses raise `BrightkilnError`).
+
+### ecs.EntityMap.live_handles()
+
+How many native entity maps are open (for finding leaks).
+
 ## data
 
 `from brightkiln import data`: JSON, XML, CSV and brightkiln's own binary form, the Python face of
@@ -6512,6 +6587,120 @@ Frees the writer without finishing it.
 ### data.Writer.live_handles()
 
 How many writers the library holds.
+
+### Mapping classes
+
+`data.from_data` reads plain objects, a `data.Node` or a `data.Document` as typed Python values, and `data.to_data`
+writes them back as plain objects, with the same rules and error messages as the Rust mapping (`FromData`/`ToData`).
+Types: `int` (any size), `float`, `bool`, `str`, `bytes` (a bytes value or a strict base64 string), `None`, `Any` /
+`object` (the plain value), `Optional[X]` / `X | None` (null, or a missing field, is None), `list`, `tuple` (fixed
+size, or `tuple[X, ...]`), `set` / `frozenset` (an item twice is an error), `dict` with `str` or `int` keys, `Enum`s
+(read by value, else by name; written as their value when it is a str or int, else their name), dataclasses,
+`NamedTuple`s, annotated classes, and the markers `data.Vec2` and `data.Color`, nested in any way.
+
+```python
+import dataclasses
+from typing import List, Optional
+from brightkiln import data
+
+
+@dataclasses.dataclass
+class Player:
+    name: str
+    hp: int = 100
+    pos: data.Vec2 = dataclasses.field(default=(0.0, 0.0), metadata={"data": "position"})
+    tint: data.Color = (255, 255, 255, 255)
+    title: Optional[str] = None
+    seen: int = dataclasses.field(default=0, metadata={"data_skip": True})
+
+
+@dataclasses.dataclass
+class Game:
+    players: List[Player]
+
+
+g = data.from_json(Game, '{"players": [{"name": "Ann", "position": [3, 4], "tint": "#ff0000"}]}')
+assert g.players[0] == Player("Ann", 100, (3.0, 4.0), (255, 0, 0, 255))
+assert data.to_data(g.players[0])["tint"] == "#ff0000ff"
+assert data.from_xml(Player, '<player name="Bo" hp="7"><position>1</position><position>2</position></player>').hp == 7
+
+try:
+    data.from_json(Game, '{"players": [\n  {"name": "Bo", "hp": "lots"}]}')
+except data.DataError as e:
+    print(e)  # line 2, column 24: players[0].hp: expected an integer, found a string
+```
+
+Fields: a dataclass's fields in order (`field(metadata={"data": "name"})` renames one, `{"data_skip": True}` skips
+one, which then needs a default; defaults and default factories fill missing fields, and `__post_init__` runs); a
+NamedTuple's fields; an annotated class's annotations, base classes first (`__data_names__ = {"attr": "data name"}`
+renames, `__data_skip__ = {"attr"}` skips; instances are made without calling `__init__`, and a class attribute of
+the same name is the default). A missing field without a default is an error, unless it is Optional (then None).
+
+Errors raise `data.DataError` with `path` (`players[2].hp`, `["max hp"]`) and, when the source is a Node, a
+Document or text, the position: a missing field points at its object, an unknown field at its value, an XML
+attribute at its name. A type that cannot be mapped raises `TypeError` before anything is read.
+
+XML is read in place: a field is the attribute of its name or every child element of its name (a child with only
+text is read as that text; lists, sets and variadic tuples take every one, a `Vec2` two), a field named `"#text"`
+is the element's own text, and values are read from text. `data.to_xml` writes the other way: plain values as
+attributes, objects as child elements, lists as repeated children, None left out.
+
+### data.from_data(cls, src, *, unknown_fields=None, from_text=None, lenient=False, strict=False)
+
+Reads `src` (a `data.Node`, a `data.Document`, a `data.Element` or plain objects) as a `cls`.
+`unknown_fields="error"` (or `strict=True`) refuses fields the class does not have (default `"ignore"`);
+`from_text=True` (or `lenient=True`) reads numbers and bools from (trimmed) strings, strings from numbers and bools,
+and `""` as None for Optional. A shortcut and the keyword it sets cannot both be given (`TypeError`).
+
+### data.to_data(obj, type=None)
+
+`obj` as plain objects for the `dumps_*` calls: classes as dicts of their fields, enums as their value (or name),
+sets as sorted lists, `int` map keys as text. `type` is needed only where `obj` itself is a marker (`data.Color`,
+`list[data.Color]`); class fields go by their annotations. Other values go by their own type; a value that contains
+itself raises `ValueError`, one that cannot be written `TypeError`.
+
+### data.from_json(cls, text, **options)
+
+`data.from_data` over JSON text; takes the mapping keywords and the reading options.
+
+### data.to_json(obj, type=None, **options)
+
+`data.to_data` written as JSON; takes the options of `data.dumps_json`.
+
+### data.from_binary(cls, data, **options)
+
+`data.from_data` over the binary form (bytes).
+
+### data.to_binary(obj, type=None, **options)
+
+`data.to_data` in the binary form.
+
+### data.from_xml(cls, text, **options)
+
+`data.from_data` over the root element of an XML document (read in place, see above).
+
+### data.to_xml(obj, root_name, type=None, **options)
+
+`data.to_data` written as one XML element named `root_name` (a list at the top raises `data.DataError`: wrap it in
+a class); takes the options of `data.dumps_xml`.
+
+### data.from_csv(cls, text, **options)
+
+`data.from_data` over CSV rows, values always read from text: usually `list[Row]` with `header=True`.
+
+### data.to_csv(obj, type=None, **options)
+
+`data.to_data` written as CSV (a list of rows); takes the options of `data.dumps_csv`.
+
+### data.Vec2
+
+A type marker: a 2D vector read from `[x, y]` or `{"x": .., "y": ..}` (or x/y attributes or children in XML) as an
+`(x, y)` tuple of floats, written as `[x, y]`. It cannot be instantiated.
+
+### data.Color
+
+A type marker: a color read from `"#rrggbbaa"`, `"#rrggbb"`, `[r, g, b]` or `[r, g, b, a]` as an `(r, g, b, a)`
+tuple of 0-255 ints, written as `"#rrggbbaa"`. It cannot be instantiated.
 
 ## Limits
 
