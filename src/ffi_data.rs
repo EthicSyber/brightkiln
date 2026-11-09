@@ -2389,7 +2389,8 @@ pub unsafe extern "C" fn bk_ecs_world_load_data(
 }
 
 /// Reads a world from `len` bytes in `format` and loads it as `bk_ecs_world_load_data` does. `read_opts` and
-/// `map_opts` may be null (null map options: unknown component fields are errors too).
+/// `map_opts` may be null (null read options: the defaults with no depth limit, so a hierarchy of any depth loads;
+/// null map options: unknown component fields are errors too).
 #[allow(clippy::too_many_arguments)]
 #[no_mangle]
 pub unsafe extern "C" fn bk_ecs_world_read_data(
@@ -2406,7 +2407,7 @@ pub unsafe extern "C" fn bk_ecs_world_read_data(
     clear_err();
     with(world, |w| {
         let f = world_format(format, "read from")?;
-        let (r, _) = options(read_opts)?;
+        let r = if read_opts.is_null() { crate::ecs::World::read_options() } else { options(read_opts)?.0 };
         let mo = map_opts(map_opts_p, MapOptions::strict())?;
         let b = raw(bytes as *const c_char, len, "input")?;
         let d = parse(f, b, &r).map_err(decode)?;
@@ -2431,7 +2432,7 @@ pub unsafe extern "C" fn bk_ecs_world_load_data_file(
     clear_err();
     with(world, |w| {
         let f = world_format(format, "read from")?;
-        let (r, _) = options(read_opts)?;
+        let r = if read_opts.is_null() { crate::ecs::World::read_options() } else { options(read_opts)?.0 };
         let mo = map_opts(map_opts_p, MapOptions::strict())?;
         let (_, b) = read_file(path, path_len)?;
         let d = parse(f, &b, &r).map_err(decode)?;

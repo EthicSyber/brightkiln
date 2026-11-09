@@ -2727,8 +2727,10 @@ every entity in full with no prefabs.
   `<world>` element, or an array holding it) after the existing roots, defines its prefabs and lists the new roots.
   Null map options ignore unknown component fields.
 - `bk_ecs_world_read_data(world, format, bytes, len, &read_opts, &map_opts, roots, cap, &count)` and
-  `bk_ecs_world_load_data_file(world, format, path, path_len, ...)` read bytes or a file; null map options make
-  unknown component fields errors too.
+  `bk_ecs_world_load_data_file(world, format, path, path_len, ...)` read bytes or a file; null read options are the
+  defaults with no depth limit (each entity nests two levels deeper than its parent in JSON, so the default limit of
+  256 would stop at about 127), and null map options make unknown component fields errors too. Saving and loading
+  never recurse, so any depth works.
 
 The world's own keys, elements and attributes are always checked. A load error is `BK_ERR_DECODE` with the place:
 `bk_data_error_position`, `bk_data_error_path` and `bk_data_error_text` give its line, column, path

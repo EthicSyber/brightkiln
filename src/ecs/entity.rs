@@ -329,12 +329,19 @@ impl Entities {
             Some(p) => self.slot(p).ok_or(EcsError::DeadEntity)?,
             None => 0,
         };
-        let mut a = p;
-        while a != 0 {
-            if a == s {
-                return Err(EcsError::Cycle);
+        // Only a parent among `child` and its descendants makes a cycle; a childless entity (such as one just
+        // spawned while loading a deep hierarchy) needs no walk up the parent's ancestors.
+        if p == s {
+            return Err(EcsError::Cycle);
+        }
+        if p != 0 && self.ln(s).first != 0 {
+            let mut a = self.ln(p).parent;
+            while a != 0 {
+                if a == s {
+                    return Err(EcsError::Cycle);
+                }
+                a = self.ln(a).parent;
             }
-            a = self.ln(a).parent;
         }
         self.unlink(s);
         self.link(s, p, index);

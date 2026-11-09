@@ -406,6 +406,16 @@ impl Document {
         Ok(NodeId(self.slots.len() as u32))
     }
 
+    /// Adds `value` under `parent` as [`Document::from_value`] would build it (checked the same way); `key` for an
+    /// object parent. For building large trees a piece at a time without a deep [`Value`].
+    pub(crate) fn add_value(&mut self, parent: NodeId, key: Option<&str>, value: &Value) -> Result<NodeId, DataError> {
+        Document::check(value)?;
+        let key = key.map(|k| (k.into(), Pos::default()));
+        let c = self.add_child(parent, key, Data::shallow(value), Pos::default(), Duplicates::Keep)?;
+        self.fill(c, value)?;
+        Ok(c)
+    }
+
     /// A string node with no parent (for reading XML text through [`FromData`](super::FromData)).
     pub(crate) fn loose_str(&mut self, s: &str, pos: Pos) -> Result<NodeId, DataError> {
         self.alloc(Data::Str(s.into()), 0, pos)

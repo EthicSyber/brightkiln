@@ -10996,7 +10996,8 @@ int32_t bk_ecs_world_load_data(BkEcsWorld *world,
 
 /**
  * Reads a world from `len` bytes in `format` and loads it as `bk_ecs_world_load_data` does. `read_opts` and
- * `map_opts` may be null (null map options: unknown component fields are errors too).
+ * `map_opts` may be null (null read options: the defaults with no depth limit, so a hierarchy of any depth loads;
+ * null map options: unknown component fields are errors too).
  */
 int32_t bk_ecs_world_read_data(BkEcsWorld *world,
                                uint32_t format,

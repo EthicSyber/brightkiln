@@ -40,7 +40,7 @@ pub(crate) enum Seg {
 }
 
 /// An entity as written: plain (every component it has), or an instance of a prefab (`from`) with edits.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Spec {
     pub id: Option<usize>,
     pub name: Option<String>,
@@ -55,7 +55,7 @@ pub(crate) struct Spec {
 }
 
 /// Edits to one child of an instance's prefab, found by path.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct At {
     pub path: Vec<Seg>,
     pub id: Option<usize>,
@@ -69,7 +69,7 @@ pub(crate) struct At {
 }
 
 /// An entity with every component in full, after prefabs are applied. `Slot::Ref` holds a serial.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct Node {
     pub serial: usize,
     pub name: Option<String>,
@@ -84,6 +84,204 @@ pub(crate) struct Origin {
     pub prefab: String,
     pub path: Vec<usize>,
     pub root: usize,
+}
+
+// Specs and nodes can nest as deep as the hierarchy, so copying, comparing and dropping them walk an explicit
+// stack instead of recursing.
+
+/// Where a spec sits in its parent: among its children, or among the children of its `at` edit `k`.
+#[derive(Clone, Copy)]
+enum Place {
+    Child,
+    At(usize),
+}
+
+impl Spec {
+    /// A spec with nothing in it.
+    pub(crate) fn new() -> Spec {
+        Spec {
+            id: None,
+            name: None,
+            from: None,
+            comps: Vec::new(),
+            removes: Vec::new(),
+            ats: Vec::new(),
+            children: Vec::new(),
+            from_loc: (0, 0),
+            entity: None,
+        }
+    }
+
+    /// This spec without its children (its `at` edits without theirs).
+    fn shallow(&self) -> Spec {
+        Spec {
+            id: self.id,
+            name: self.name.clone(),
+            from: self.from.clone(),
+            comps: self.comps.clone(),
+            removes: self.removes.clone(),
+            ats: self.ats.iter().map(At::shallow).collect(),
+            children: Vec::with_capacity(self.children.len()),
+            from_loc: self.from_loc,
+            entity: self.entity,
+        }
+    }
+
+    /// Moves every child spec (its own and its `at` edits') onto `out`.
+    fn take_kids(&mut self, out: &mut Vec<Spec>) {
+        out.append(&mut self.children);
+        for at in &mut self.ats {
+            out.append(&mut at.children);
+        }
+    }
+}
+
+impl Clone for Spec {
+    fn clone(&self) -> Spec {
+        // Copy every spec shallowly with where it goes (siblings in increasing order), then put them together
+        // from the last: each spec is complete when it is reached.
+        let mut flat: Vec<(Spec, usize, Place)> = Vec::new();
+        let mut stack: Vec<(&Spec, usize, Place)> = vec![(self, usize::MAX, Place::Child)];
+        while let Some((s, parent, place)) = stack.pop() {
+            let i = flat.len();
+            flat.push((s.shallow(), parent, place));
+            stack.extend(s.children.iter().rev().map(|c| (c, i, Place::Child)));
+            for (k, at) in s.ats.iter().enumerate().rev() {
+                stack.extend(at.children.iter().rev().map(|c| (c, i, Place::At(k))));
+            }
+        }
+        while let Some((mut s, parent, place)) = flat.pop() {
+            s.children.reverse();
+            for at in &mut s.ats {
+                at.children.reverse();
+            }
+            if parent == usize::MAX {
+                return s;
+            }
+            match place {
+                Place::Child => flat[parent].0.children.push(s),
+                Place::At(k) => flat[parent].0.ats[k].children.push(s),
+            }
+        }
+        unreachable!("the first spec is the last one taken")
+    }
+}
+
+impl Drop for Spec {
+    fn drop(&mut self) {
+        let mut stack = Vec::new();
+        self.take_kids(&mut stack);
+        while let Some(mut s) = stack.pop() {
+            s.take_kids(&mut stack);
+        }
+    }
+}
+
+impl At {
+    /// An `at` edit of `path` with nothing in it.
+    pub(crate) fn new(path: Vec<Seg>) -> At {
+        At {
+            path,
+            id: None,
+            rename: None,
+            removed: false,
+            comps: Vec::new(),
+            removes: Vec::new(),
+            children: Vec::new(),
+            loc: (0, 0),
+            entity: None,
+        }
+    }
+
+    fn shallow(&self) -> At {
+        At {
+            path: self.path.clone(),
+            id: self.id,
+            rename: self.rename.clone(),
+            removed: self.removed,
+            comps: self.comps.clone(),
+            removes: self.removes.clone(),
+            children: Vec::with_capacity(self.children.len()),
+            loc: self.loc,
+            entity: self.entity,
+        }
+    }
+}
+
+impl Clone for At {
+    fn clone(&self) -> At {
+        let mut at = self.shallow();
+        at.children = self.children.to_vec();
+        at
+    }
+}
+
+impl Drop for At {
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut s) = stack.pop() {
+            s.take_kids(&mut stack);
+        }
+    }
+}
+
+impl Node {
+    fn shallow(&self) -> Node {
+        Node {
+            serial: self.serial,
+            name: self.name.clone(),
+            comps: self.comps.clone(),
+            children: Vec::with_capacity(self.children.len()),
+            origin: self.origin.clone(),
+        }
+    }
+}
+
+impl Clone for Node {
+    fn clone(&self) -> Node {
+        let mut flat: Vec<(Node, usize)> = Vec::new();
+        let mut stack: Vec<(&Node, usize)> = vec![(self, usize::MAX)];
+        while let Some((n, parent)) = stack.pop() {
+            let i = flat.len();
+            flat.push((n.shallow(), parent));
+            stack.extend(n.children.iter().rev().map(|c| (c, i)));
+        }
+        while let Some((mut n, parent)) = flat.pop() {
+            n.children.reverse();
+            if parent == usize::MAX {
+                return n;
+            }
+            flat[parent].0.children.push(n);
+        }
+        unreachable!("the first node is the last one taken")
+    }
+}
+
+impl PartialEq for Node {
+    fn eq(&self, other: &Node) -> bool {
+        let mut stack = vec![(self, other)];
+        while let Some((a, b)) = stack.pop() {
+            if a.serial != b.serial
+                || a.name != b.name
+                || a.comps != b.comps
+                || a.origin != b.origin
+                || a.children.len() != b.children.len()
+            {
+                return false;
+            }
+            stack.extend(a.children.iter().zip(&b.children));
+        }
+        true
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut n) = stack.pop() {
+            stack.append(&mut n.children);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +305,13 @@ pub(crate) struct Prefabs {
 }
 
 type Groups = BTreeMap<Entity, Vec<(Vec<usize>, Entity)>>;
+
+/// Where a spec written by [`World::live_spec`] goes: child `k`, or child `k` of `at` edit `a`.
+#[derive(Clone, Copy)]
+enum Hole {
+    Child(usize),
+    At(usize, usize),
+}
 
 pub(crate) fn parse_path(s: &str) -> Option<Vec<Seg>> {
     if s.is_empty() {
@@ -235,40 +440,53 @@ fn canonical(mut root: Node) -> Node {
 
 /// The prefabs `spec` uses directly or through its children, with where.
 fn deps(spec: &Spec, out: &mut Vec<(String, Loc)>) {
-    if let Some(f) = &spec.from {
-        out.push((f.clone(), spec.from_loc));
-    }
-    for at in &spec.ats {
-        for c in &at.children {
-            deps(c, out);
+    let mut stack = vec![spec];
+    while let Some(s) = stack.pop() {
+        if let Some(f) = &s.from {
+            out.push((f.clone(), s.from_loc));
         }
-    }
-    for c in &spec.children {
-        deps(c, out);
+        stack.extend(s.children.iter().rev());
+        for at in s.ats.iter().rev() {
+            stack.extend(at.children.iter().rev());
+        }
     }
 }
 
+/// Puts `name` and every prefab it uses into `order`, used ones first (a depth-first walk with its own stack).
 fn visit(
     name: &str,
     specs: &BTreeMap<String, Spec>,
     state: &mut BTreeMap<String, u8>,
     order: &mut Vec<String>,
 ) -> Result<(), WorldTextError> {
-    state.insert(name.to_string(), 1);
-    let mut ds = Vec::new();
-    deps(&specs[name], &mut ds);
-    for (d, loc) in ds {
+    let enter = |n: &str, state: &mut BTreeMap<String, u8>| {
+        state.insert(n.to_string(), 1);
+        let mut ds = Vec::new();
+        deps(&specs[n], &mut ds);
+        (n.to_string(), ds, 0usize)
+    };
+    let mut frames = vec![enter(name, state)];
+    while let Some(top) = frames.last_mut() {
+        if top.2 == top.1.len() {
+            let (n, _, _) = frames.pop().expect("a frame");
+            state.insert(n.clone(), 2);
+            order.push(n);
+            continue;
+        }
+        let (d, loc) = top.1[top.2].clone();
+        top.2 += 1;
         if !specs.contains_key(&d) {
             continue;
         }
         match state.get(&d) {
             Some(1) => return Err(err_at(loc, format!("prefab {} uses itself", quote(&d)))),
             Some(_) => {}
-            None => visit(&d, specs, state, order)?,
+            None => {
+                let f = enter(&d, state);
+                frames.push(f);
+            }
         }
     }
-    state.insert(name.to_string(), 2);
-    order.push(name.to_string());
     Ok(())
 }
 
@@ -311,6 +529,18 @@ fn uses(spec: &Spec, name: &str, map: &BTreeMap<String, Prefab>) -> bool {
         }
     }
     false
+}
+
+/// One spec being expanded: its `at` targets one by one (the children of target `target` expanded into `kids`,
+/// `next` counting them), then its children (`next` counting again).
+struct ExFrame<'s> {
+    spec: &'s Spec,
+    node: Node,
+    targets: Vec<(Vec<usize>, &'s At)>,
+    target: usize,
+    kids: Vec<Node>,
+    next: usize,
+    targets_done: bool,
 }
 
 /// Turns specs into nodes, applying prefabs.
@@ -359,7 +589,8 @@ impl<'a> Expander<'a> {
         n
     }
 
-    pub(crate) fn expand(&mut self, spec: &Spec) -> Result<Node, WorldTextError> {
+    /// The start of expanding `spec`: its node, name, id, own edits and `at` targets.
+    fn open<'s>(&mut self, spec: &'s Spec) -> Result<ExFrame<'s>, WorldTextError> {
         let mut node = match &spec.from {
             Some(p) => {
                 let prefabs = self.prefabs;
@@ -375,7 +606,7 @@ impl<'a> Expander<'a> {
             self.ids.insert(n, node.serial);
         }
         self.edit(&mut node, &spec.comps, &spec.removes)?;
-        let mut targets: Vec<(Vec<usize>, &At)> = Vec::new();
+        let mut targets: Vec<(Vec<usize>, &'s At)> = Vec::new();
         for at in &spec.ats {
             let path = resolve_path(&node, &at.path).map_err(|m| err_at(at.loc, m))?;
             if targets.iter().any(|t| t.0 == path) {
@@ -383,37 +614,78 @@ impl<'a> Expander<'a> {
             }
             targets.push((path, at));
         }
-        for (path, at) in &targets {
-            let mut kids = Vec::with_capacity(at.children.len());
-            for c in &at.children {
-                kids.push(self.expand(c)?);
-            }
-            let x = node_at_mut(&mut node, path).expect("resolved path");
-            if let Some(n) = at.id {
-                self.ids.insert(n, x.serial);
-            }
-            if let Some(r) = &at.rename {
-                x.name = Some(r.clone());
-            }
-            self.edit(x, &at.comps, &at.removes)?;
-            x.children.extend(kids);
+        Ok(ExFrame { spec, node, targets, target: 0, kids: Vec::new(), next: 0, targets_done: false })
+    }
+
+    /// Applies `at` target `t` of `f` (its children already expanded into `f.kids`).
+    fn apply_target(&mut self, f: &mut ExFrame<'_>) -> Result<(), WorldTextError> {
+        let (path, at) = (&f.targets[f.target].0, f.targets[f.target].1);
+        let kids = std::mem::take(&mut f.kids);
+        let x = node_at_mut(&mut f.node, path).expect("resolved path");
+        if let Some(n) = at.id {
+            self.ids.insert(n, x.serial);
         }
-        let mut removed: Vec<&Vec<usize>> = targets.iter().filter(|t| t.1.removed).map(|t| &t.0).collect();
-        removed.sort();
-        for p in removed.into_iter().rev() {
-            if let Some((&last, parent)) = p.split_last() {
-                if let Some(par) = node_at_mut(&mut node, parent) {
-                    if last < par.children.len() {
-                        par.children.remove(last);
+        if let Some(r) = &at.rename {
+            x.name = Some(r.clone());
+        }
+        self.edit(x, &at.comps, &at.removes)?;
+        x.children.extend(kids);
+        Ok(())
+    }
+
+    /// Expands `spec` and everything under it: `at` targets (their children first, then their edits), removed
+    /// prefab children, then its own children. Walks its own stack, so any depth is fine.
+    pub(crate) fn expand(&mut self, spec: &Spec) -> Result<Node, WorldTextError> {
+        let mut stack = vec![self.open(spec)?];
+        loop {
+            let top = stack.last_mut().expect("a frame");
+            let next: Option<&Spec> = if !top.targets_done {
+                if top.target < top.targets.len() {
+                    let at = top.targets[top.target].1;
+                    if top.next < at.children.len() {
+                        top.next += 1;
+                        Some(&at.children[top.next - 1])
+                    } else {
+                        self.apply_target(top)?;
+                        top.target += 1;
+                        top.next = 0;
+                        None
                     }
+                } else {
+                    let mut removed: Vec<&Vec<usize>> =
+                        top.targets.iter().filter(|t| t.1.removed).map(|t| &t.0).collect();
+                    removed.sort();
+                    for p in removed.into_iter().rev() {
+                        if let Some((&last, parent)) = p.split_last() {
+                            if let Some(par) = node_at_mut(&mut top.node, parent) {
+                                if last < par.children.len() {
+                                    par.children.remove(last);
+                                }
+                            }
+                        }
+                    }
+                    top.targets_done = true;
+                    top.next = 0;
+                    None
                 }
+            } else if top.next < top.spec.children.len() {
+                top.next += 1;
+                Some(&top.spec.children[top.next - 1])
+            } else {
+                let done = stack.pop().expect("a frame");
+                let node = done.node;
+                match stack.last_mut() {
+                    None => return Ok(node),
+                    Some(p) if !p.targets_done => p.kids.push(node),
+                    Some(p) => p.node.children.push(node),
+                }
+                continue;
+            };
+            if let Some(c) = next {
+                let f = self.open(c)?;
+                stack.push(f);
             }
         }
-        for c in &spec.children {
-            let k = self.expand(c)?;
-            node.children.push(k);
-        }
-        Ok(node)
     }
 
     fn edit(&mut self, node: &mut Node, comps: &[Comp], removes: &[(ComponentId, Loc)]) -> Result<(), WorldTextError> {
@@ -510,37 +782,46 @@ fn collect_refs(s: &Spec, out: &mut BTreeSet<Entity>) {
             }
         }
     };
-    comps(&s.comps, out);
-    for at in &s.ats {
-        comps(&at.comps, out);
-        for c in &at.children {
-            collect_refs(c, out);
+    let mut stack = vec![s];
+    while let Some(s) = stack.pop() {
+        comps(&s.comps, out);
+        for at in &s.ats {
+            comps(&at.comps, out);
+            stack.extend(at.children.iter());
         }
+        stack.extend(s.children.iter());
     }
-    for c in &s.children {
-        collect_refs(c, out);
-    }
+}
+
+/// A spec or an `at` edit on a walk's stack.
+enum Item<'a> {
+    Spec(&'a mut Spec),
+    At(&'a mut At),
 }
 
 /// Number the referenced entities in the order they are written.
 fn number(s: &mut Spec, refd: &BTreeSet<Entity>, ids: &mut BTreeMap<Entity, usize>) {
-    if let Some(e) = s.entity.filter(|e| refd.contains(e)) {
-        let n = ids.len() + 1;
-        ids.insert(e, n);
-        s.id = Some(n);
-    }
-    for at in &mut s.ats {
-        if let Some(e) = at.entity.filter(|e| refd.contains(e)) {
-            let n = ids.len() + 1;
-            ids.insert(e, n);
-            at.id = Some(n);
+    let mut stack = vec![Item::Spec(s)];
+    while let Some(item) = stack.pop() {
+        match item {
+            Item::Spec(s) => {
+                if let Some(e) = s.entity.filter(|e| refd.contains(e)) {
+                    let n = ids.len() + 1;
+                    ids.insert(e, n);
+                    s.id = Some(n);
+                }
+                stack.extend(s.children.iter_mut().rev().map(Item::Spec));
+                stack.extend(s.ats.iter_mut().rev().map(Item::At));
+            }
+            Item::At(at) => {
+                if let Some(e) = at.entity.filter(|e| refd.contains(e)) {
+                    let n = ids.len() + 1;
+                    ids.insert(e, n);
+                    at.id = Some(n);
+                }
+                stack.extend(at.children.iter_mut().rev().map(Item::Spec));
+            }
         }
-        for c in &mut at.children {
-            number(c, refd, ids);
-        }
-    }
-    for c in &mut s.children {
-        number(c, refd, ids);
     }
 }
 
@@ -609,13 +890,38 @@ impl World {
         m
     }
 
-    /// `e` as written: an instance as its edits against its prefab, anything else in full.
+    /// `e` as written: an instance as its edits against its prefab, anything else in full. Each entity is
+    /// written by [`World::live_one`] with empty places for the specs under it, which are filled in afterwards.
     pub(crate) fn live_spec(
         &self,
         e: Entity,
         flat: bool,
         groups: &BTreeMap<Entity, Vec<(Vec<usize>, Entity)>>,
     ) -> Spec {
+        let mut done: Vec<(Spec, usize, Hole)> = Vec::new();
+        let mut todo: Vec<(Entity, bool, usize, Hole)> = vec![(e, flat, usize::MAX, Hole::Child(0))];
+        while let Some((x, flat, parent, hole)) = todo.pop() {
+            let i = done.len();
+            let (s, under) = self.live_one(x, flat, groups);
+            todo.extend(under.into_iter().map(|(h, c, f)| (c, f, i, h)));
+            done.push((s, parent, hole));
+        }
+        // Every spec comes after the one it goes into.
+        while let Some((s, parent, hole)) = done.pop() {
+            if parent == usize::MAX {
+                return s;
+            }
+            let p = &mut done[parent].0;
+            match hole {
+                Hole::Child(k) => p.children[k] = s,
+                Hole::At(a, k) => p.ats[a].children[k] = s,
+            }
+        }
+        unreachable!("the first spec is the last one taken")
+    }
+
+    /// `e` alone, with empty specs where the ones under it go, and those (place, entity, flat).
+    fn live_one(&self, e: Entity, flat: bool, groups: &Groups) -> (Spec, Vec<(Hole, Entity, bool)>) {
         if !flat {
             if let Some(link) = self.prefabs.links.get(&e) {
                 if link.root == e && link.path.is_empty() {
@@ -627,16 +933,23 @@ impl World {
                 }
             }
         }
-        Spec {
-            name: self.get::<Name>(e).map(|n| n.name.clone()),
-            comps: self.saved_components(e).into_iter().map(|id| self.full_comp(e, id)).collect(),
-            children: self.children(e).into_iter().map(|c| self.live_spec(c, flat, groups)).collect(),
-            entity: Some(e),
-            ..Spec::default()
-        }
+        let kids = self.children(e);
+        let mut s = Spec::new();
+        s.name = self.get::<Name>(e).map(|n| n.name.clone());
+        s.comps = self.saved_components(e).into_iter().map(|id| self.full_comp(e, id)).collect();
+        s.children = kids.iter().map(|_| Spec::new()).collect();
+        s.entity = Some(e);
+        (s, kids.into_iter().enumerate().map(|(k, c)| (Hole::Child(k), c, flat)).collect())
     }
 
-    fn instance_spec(&self, e: Entity, prefab: &str, pf: &Prefab, groups: &Groups) -> Option<Spec> {
+    #[allow(clippy::type_complexity)]
+    fn instance_spec(
+        &self,
+        e: Entity,
+        prefab: &str,
+        pf: &Prefab,
+        groups: &Groups,
+    ) -> Option<(Spec, Vec<(Hole, Entity, bool)>)> {
         let base = &pf.expanded;
         let m = self.matched(e, base, groups.get(&e).map_or(&[][..], |v| v));
         let inside: BTreeSet<Entity> = m.values().copied().collect();
@@ -663,13 +976,9 @@ impl World {
                 smap.insert(serial, x);
             }
         }
-        let extras = |y: Entity| -> Vec<Spec> {
-            self.children(y)
-                .into_iter()
-                .filter(|c| !inside.contains(c))
-                .map(|c| self.live_spec(c, false, groups))
-                .collect()
-        };
+        let extras =
+            |y: Entity| -> Vec<Entity> { self.children(y).into_iter().filter(|c| !inside.contains(c)).collect() };
+        let mut under: Vec<(Hole, Entity, bool)> = Vec::new();
         let (comps, removes, _) = self.diff(e, base, &smap);
         let mut ats = Vec::new();
         let mut stack: Vec<(&Node, Vec<usize>, Vec<Seg>)> = Vec::new();
@@ -678,7 +987,11 @@ impl World {
         }
         while let Some((n, path, segs)) = stack.pop() {
             match m.get(&path) {
-                None => ats.push(At { path: segs, removed: true, ..At::default() }),
+                None => {
+                    let mut at = At::new(segs);
+                    at.removed = true;
+                    ats.push(at);
+                }
                 Some(&x) => {
                     let (comps, removes, rename) = self.diff(x, n, &smap);
                     for i in (0..n.children.len()).rev() {
@@ -688,28 +1001,29 @@ impl World {
                         s.push(seg_of(n, i));
                         stack.push((&n.children[i], p, s));
                     }
-                    ats.push(At {
-                        path: segs,
-                        rename,
-                        comps,
-                        removes,
-                        children: extras(x),
-                        entity: Some(x),
-                        ..At::default()
-                    });
+                    let kids = extras(x);
+                    under.extend(kids.iter().enumerate().map(|(k, &c)| (Hole::At(ats.len(), k), c, false)));
+                    let mut at = At::new(segs);
+                    at.rename = rename;
+                    at.comps = comps;
+                    at.removes = removes;
+                    at.children = kids.iter().map(|_| Spec::new()).collect();
+                    at.entity = Some(x);
+                    ats.push(at);
                 }
             }
         }
-        Some(Spec {
-            name: self.get::<Name>(e).map(|n| n.name.clone()),
-            from: Some(prefab.to_string()),
-            comps,
-            removes,
-            ats,
-            children: extras(e),
-            entity: Some(e),
-            ..Spec::default()
-        })
+        let kids = extras(e);
+        under.extend(kids.iter().enumerate().map(|(k, &c)| (Hole::Child(k), c, false)));
+        let mut s = Spec::new();
+        s.name = self.get::<Name>(e).map(|n| n.name.clone());
+        s.from = Some(prefab.to_string());
+        s.comps = comps;
+        s.removes = removes;
+        s.ats = ats;
+        s.children = kids.iter().map(|_| Spec::new()).collect();
+        s.entity = Some(e);
+        Some((s, under))
     }
 
     fn same(&self, v: &Value, s: &Slot, smap: &BTreeMap<usize, Entity>) -> bool {
@@ -803,23 +1117,28 @@ impl World {
             }
             Ok(())
         };
-        fix(&mut s.comps)?;
-        for at in &mut s.ats {
-            fix(&mut at.comps)?;
-            for c in &mut at.children {
-                self.convert(c, ids, prefab)?;
+        let mut stack = vec![Item::Spec(s)];
+        while let Some(item) = stack.pop() {
+            match item {
+                Item::Spec(s) => {
+                    fix(&mut s.comps)?;
+                    // Only edits with nothing in them are dropped, so no reference is skipped.
+                    s.ats.retain(|a| {
+                        a.removed
+                            || a.id.is_some()
+                            || a.rename.is_some()
+                            || !a.comps.is_empty()
+                            || !a.removes.is_empty()
+                            || !a.children.is_empty()
+                    });
+                    stack.extend(s.children.iter_mut().rev().map(Item::Spec));
+                    stack.extend(s.ats.iter_mut().rev().map(Item::At));
+                }
+                Item::At(at) => {
+                    fix(&mut at.comps)?;
+                    stack.extend(at.children.iter_mut().rev().map(Item::Spec));
+                }
             }
-        }
-        s.ats.retain(|a| {
-            a.removed
-                || a.id.is_some()
-                || a.rename.is_some()
-                || !a.comps.is_empty()
-                || !a.removes.is_empty()
-                || !a.children.is_empty()
-        });
-        for c in &mut s.children {
-            self.convert(c, ids, prefab)?;
         }
         Ok(())
     }
@@ -1169,7 +1488,9 @@ impl World {
         if parent.is_some_and(|p| !self.alive(p)) {
             return Err(err_at((0, 0), "the parent is not alive"));
         }
-        let spec = Spec { name: Some(name.to_string()), from: Some(name.to_string()), ..Spec::default() };
+        let mut spec = Spec::new();
+        spec.name = Some(name.to_string());
+        spec.from = Some(name.to_string());
         let node = {
             let mut ex = Expander::new(self, &self.prefabs.map);
             let mut n = ex.expand(&spec)?;

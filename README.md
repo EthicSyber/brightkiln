@@ -393,6 +393,10 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
   the canvas; there is no image that follows a canvas live. It is GPU only: on the software side, a `Surface` is
   already an image.
 - Text (software and GPU) has no kerning, subpixel positioning or complex shaping.
+- A world of any hierarchy depth saves and loads (world text and every data format, flat or with prefabs) without
+  recursion. Indented output (world text, pretty JSON and XML) grows with the square of the depth, though: for
+  hierarchies thousands of entities deep, write compact JSON, compact XML or the binary form. Deep prefab children
+  and instances still keep a path per entity, so memory grows with the square of their depth.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.

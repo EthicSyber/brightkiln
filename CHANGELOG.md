@@ -167,6 +167,18 @@
   to Rust's in every format, flat or not, compact or pretty; a load error table checked against Rust; prefab calls;
   files; deep copies; a proptest of random worlds), additions to tests/c/data_smoke.c, and a "The world as data"
   section in docs/c-api.md.
+- Piece 5a3, worlds of any depth: saving and loading a world (world text, JSON, XML and the binary form, flat or
+  with prefabs) no longer recurse over the hierarchy, so a chain 100 000 entities deep saves and loads on a 2 MiB
+  stack. Every walk over specs and prefab expansions (writing, reading, expanding prefabs and variants, numbering
+  references, comparing, copying and dropping them) uses its own stack; the data forms are built a node at a time
+  instead of through one deep `Value`; error paths are kept in a shared table instead of a copy per level. Output,
+  error messages and positions are unchanged (checked against the previous version on 400 random worlds and
+  thousands of damaged documents). New `World::read_options` (the default read options without a depth limit):
+  `World::load_json` uses it, and so do `bk_ecs_world_read_data` and `bk_ecs_world_load_data_file` given null read
+  options; `World::load_data_file` takes the options given. Giving a childless entity a parent (as loading does
+  for every entity) no longer walks the new parent's ancestors. Indented output (world text, pretty JSON and XML)
+  still grows with the square of the depth, and deep prefab children keep a path per entity (next: 5a3b). New
+  tests/ecs_deep.rs.
 
 ## 0.31.0 (2026-11-07)
 

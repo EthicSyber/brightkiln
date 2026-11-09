@@ -347,7 +347,14 @@ impl World {
                     raws.push(Raw {
                         is_at: false,
                         prefab: None,
-                        spec: Spec { id: id.map(|x| x.0), name, from, from_loc, ..Spec::default() },
+                        spec: {
+                            let mut sp = Spec::new();
+                            sp.id = id.map(|x| x.0);
+                            sp.name = name;
+                            sp.from = from;
+                            sp.from_loc = from_loc;
+                            sp
+                        },
                         at: At::default(),
                         kids: Vec::new(),
                         ats: Vec::new(),
@@ -386,7 +393,13 @@ impl World {
                     raws.push(Raw {
                         is_at: false,
                         prefab: Some((name.clone(), (line, *nc))),
-                        spec: Spec { id: id.map(|x| x.0), from, from_loc, ..Spec::default() },
+                        spec: {
+                            let mut sp = Spec::new();
+                            sp.id = id.map(|x| x.0);
+                            sp.from = from;
+                            sp.from_loc = from_loc;
+                            sp
+                        },
                         at: At::default(),
                         kids: Vec::new(),
                         ats: Vec::new(),
@@ -464,13 +477,13 @@ impl World {
                         is_at: true,
                         prefab: None,
                         spec: Spec::default(),
-                        at: At {
-                            path,
-                            id: id.map(|x| x.0),
-                            rename,
-                            removed: removed_at,
-                            loc: (line, *pc),
-                            ..At::default()
+                        at: {
+                            let mut at = At::new(path);
+                            at.id = id.map(|x| x.0);
+                            at.rename = rename;
+                            at.removed = removed_at;
+                            at.loc = (line, *pc);
+                            at
                         },
                         kids: Vec::new(),
                         ats: Vec::new(),
@@ -582,48 +595,57 @@ impl World {
         }
     }
 
+    /// Writes `s` and everything under it, with an explicit stack (any depth is fine).
     fn write_spec(&self, out: &mut String, title: Option<&str>, s: &Spec, depth: usize) {
-        out.push_str(&"  ".repeat(depth));
-        out.push_str(if title.is_some() { "prefab" } else { "entity" });
-        if let Some(n) = s.id {
-            out.push_str(&format!(" #{n}"));
+        enum Item<'a> {
+            Spec(&'a Spec, Option<&'a str>, usize),
+            At(&'a At, usize),
         }
-        if let Some(name) = title.or(s.name.as_deref()) {
-            out.push(' ');
-            out.push_str(&quote(name));
-        }
-        if let Some(f) = &s.from {
-            out.push_str(" from ");
-            out.push_str(&quote(f));
-        }
-        out.push('\n');
-        self.write_edits(out, &s.comps, &s.removes, depth + 1);
-        for at in &s.ats {
-            out.push_str(&"  ".repeat(depth + 1));
-            if at.removed {
-                out.push_str("- at ");
-                out.push_str(&quote(&path_text(&at.path)));
-                out.push('\n');
-                continue;
+        let mut stack = vec![Item::Spec(s, title, depth)];
+        while let Some(item) = stack.pop() {
+            match item {
+                Item::Spec(s, title, depth) => {
+                    out.push_str(&"  ".repeat(depth));
+                    out.push_str(if title.is_some() { "prefab" } else { "entity" });
+                    if let Some(n) = s.id {
+                        out.push_str(&format!(" #{n}"));
+                    }
+                    if let Some(name) = title.or(s.name.as_deref()) {
+                        out.push(' ');
+                        out.push_str(&quote(name));
+                    }
+                    if let Some(f) = &s.from {
+                        out.push_str(" from ");
+                        out.push_str(&quote(f));
+                    }
+                    out.push('\n');
+                    self.write_edits(out, &s.comps, &s.removes, depth + 1);
+                    stack.extend(s.children.iter().rev().map(|c| Item::Spec(c, None, depth + 1)));
+                    stack.extend(s.ats.iter().rev().map(|a| Item::At(a, depth + 1)));
+                }
+                Item::At(at, depth) => {
+                    out.push_str(&"  ".repeat(depth));
+                    if at.removed {
+                        out.push_str("- at ");
+                        out.push_str(&quote(&path_text(&at.path)));
+                        out.push('\n');
+                        continue;
+                    }
+                    out.push_str("at");
+                    if let Some(n) = at.id {
+                        out.push_str(&format!(" #{n}"));
+                    }
+                    out.push(' ');
+                    out.push_str(&quote(&path_text(&at.path)));
+                    if let Some(r) = &at.rename {
+                        out.push(' ');
+                        out.push_str(&quote(r));
+                    }
+                    out.push('\n');
+                    self.write_edits(out, &at.comps, &at.removes, depth + 1);
+                    stack.extend(at.children.iter().rev().map(|c| Item::Spec(c, None, depth + 1)));
+                }
             }
-            out.push_str("at");
-            if let Some(n) = at.id {
-                out.push_str(&format!(" #{n}"));
-            }
-            out.push(' ');
-            out.push_str(&quote(&path_text(&at.path)));
-            if let Some(r) = &at.rename {
-                out.push(' ');
-                out.push_str(&quote(r));
-            }
-            out.push('\n');
-            self.write_edits(out, &at.comps, &at.removes, depth + 2);
-            for c in &at.children {
-                self.write_spec(out, None, c, depth + 2);
-            }
-        }
-        for c in &s.children {
-            self.write_spec(out, None, c, depth + 1);
         }
     }
 
@@ -671,6 +693,10 @@ impl World {
     ///
     /// An instance whose prefab children were reordered, or moved in among its extra children, is written in full
     /// (no longer an instance after loading).
+    ///
+    /// Saving and loading walk the hierarchy without recursion, so any depth works; each level indents two more
+    /// spaces, though, so the text of a hierarchy thousands deep is large (the data forms, [`World::to_data`], are
+    /// not indented when written compact).
     ///
     /// ```
     /// use brightkiln::collide::Vec2;
@@ -733,5 +759,12 @@ impl World {
 }
 
 fn uses_prefabs(s: &Spec) -> bool {
-    s.from.is_some() || s.children.iter().any(uses_prefabs)
+    let mut stack = vec![s];
+    while let Some(s) = stack.pop() {
+        if s.from.is_some() {
+            return true;
+        }
+        stack.extend(s.children.iter());
+    }
+    false
 }
