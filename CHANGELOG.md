@@ -118,6 +118,18 @@
   building is shared by the tree reader and the per-row documents. docs/c-api.md has a Data formats section with
   runnable examples; tests/ffi_data.rs (C against Rust, pieces against whole, round trips, hostile input) and
   tests/c/data_smoke.c (in CI).
+- Piece 4b1, data from Python: new module `brightkiln.data`. `loads_json` / `dumps_json` (and `_xml`, `_csv`,
+  `_binary`, plus `load` / `save` for files) read and write plain objects: ints of any size, bit-exact floats,
+  `decimal.Decimal` for bignums that are not whole numbers, `bytes`, lists, dicts (or `data.Pairs`, keeping repeated
+  keys), and `data.Element`, `Comment`, `CData`, `Instruction` and `Doctype` for XML; options are keyword arguments
+  mirroring `BkDataOptions`, and JSON Lines and several binary values read and write as lists. Plain objects cross
+  into the library in one call each way, carried in the binary form. `data.Document` / `data.Node` walk, edit and
+  build trees whose nodes keep their positions (elements, attributes, namespaces and repeated keys included), and
+  write or save any subtree. `data.Reader` streams `data.Event`s or one `Document` per value or CSV row, from bytes,
+  a file or anything readable, fed in pieces split anywhere; `data.Writer` streams events and whole values to
+  memory or a file (JSON Lines, several binary values, CSV columns up front). Errors are `data.DataError`, a
+  `ValueError` with `line`, `column`, `offset`, `path` and `message`. New python/tests/test_data.py (Hypothesis
+  round trips through JSON and the binary form).
 
 ## 0.31.0 (2026-11-07)
 

@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, camera, collide, ecs, gamepad, gpu, particles, tiles, ui
+from brightkiln import actions, audio, camera, collide, data, ecs, gamepad, gpu, particles, tiles, ui
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -139,6 +139,8 @@ PUBLIC = [
     ("ecs.PhysicsSync", ecs.PhysicsSync), ("ecs.AnimSync", ecs.AnimSync), ("ecs.EmitterSync", ecs.EmitterSync),
     ("ecs.CameraSync", ecs.CameraSync), ("ecs.SpriteDraw", ecs.SpriteDraw),
     ("ecs.EntityInspector", ecs.EntityInspector), ("ecs.Outliner", ecs.Outliner),
+    ("data.Document", data.Document), ("data.Node", data.Node), ("data.Reader", data.Reader),
+    ("data.Writer", data.Writer),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -205,6 +207,13 @@ def test_the_reference_describes_every_public_name():
                                       "PropagateSystem", "draw_sprites") if f"ecs.{n}" not in reference]
     missing += [f"ecs.{n}" for n in dir(ecs) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"ecs.{n}" not in reference]
+    data_functions = [n for n, f in vars(data).items() if inspect.isfunction(f) and not n.startswith("_")
+                      and f.__module__ == data.__name__]
+    missing += [f"data.{n}" for n in data_functions + ["DataError", "Pos", "Pairs", "Element", "Comment", "CData",
+                                                       "Instruction", "Doctype", "Event", "Document", "Node",
+                                                       "Reader", "Writer"] if f"data.{n}" not in reference]
+    missing += [f"data.{n}" for n in dir(data) if n.isupper() and not n.startswith("_") and n != "POINTER"
+                and f"data.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"tiles.{n}" not in reference]
     for name in dir(bk):

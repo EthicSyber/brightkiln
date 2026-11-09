@@ -6081,6 +6081,438 @@ entity and its one cell the entity's `Name` (else `#3v1`).
 
 The `ecs.World` it shows.
 
+## data
+
+`from brightkiln import data`: JSON, XML, CSV and brightkiln's own binary form, the Python face of
+`brightkiln::data` (the C `bk_data_*` API underneath). Read and write plain Python objects with the `loads_*` /
+`dumps_*` calls, keep positions and edit in place with `data.Document`, or stream with `data.Reader` and
+`data.Writer`.
+
+```python
+from brightkiln import data
+
+level = data.loads_json('{"name": "cave", "size": [64, 32], "seed": 18446744073709551616}')
+assert level["seed"] == 2**64                        # ints of any size
+text = data.dumps_json(level, pretty=True)
+assert data.loads_binary(data.dumps_binary(level)) == level
+
+doc = data.Document.parse(text, "json")
+size = doc.root["size"]
+print(size[1].value, size.pos.line, size.pos.column)  # 32 3 11
+size.add(16)
+assert doc.to_python()["size"] == [64, 32, 16]
+
+try:
+    data.loads_json('{"hp": 10,\n "mp": }')
+except data.DataError as e:
+    print(e.line, e.column, e.message)               # 2 8 expected a value, found '}'
+```
+
+Plain objects, both ways:
+
+| data | Python |
+| --- | --- |
+| null, bool, string | `None`, `bool`, `str` |
+| int | `int` (beyond 64 bits: a bignum, written as its digits) |
+| float | `float`, bit-exact (NaN and infinities are kept by the binary form; JSON refuses them, or writes `null` with `non_finite="null"`) |
+| bignum (a number neither an int nor a float holds exactly, like `1e400`) | `int` for whole numbers, else `decimal.Decimal` (finite Decimals are written as bignums) |
+| bytes | `bytes` (`bytearray`, `memoryview` accepted); JSON, XML and CSV write them as base64 strings, read back as strings |
+| array | `list` (tuples are written as arrays) |
+| object | `dict` (any mapping is written), or `data.Pairs` with `pairs=True` |
+| XML element, comment, CDATA, instruction, DOCTYPE | `data.Element`, `data.Comment`, `data.CData`, `data.Instruction`, `data.Doctype` |
+
+Text formats are given as `str` (UTF-8 bytes are accepted) and returned as `str`; the binary form is `bytes`.
+Formats are named `"json"`, `"xml"`, `"csv"` and `"binary"`. Options are keyword arguments; an unknown one raises
+`TypeError`, a bad value `ValueError`:
+
+- reading: `max_depth` (256), `max_string` (64 MiB), `max_nodes`, `max_input` (None for no limit), `duplicates`
+  (`"error"`, `"keep"` or `"last"`: what a repeated object key does), `multiple` (JSON Lines, or several binary
+  values: the result is a list), and for XML `xml_comments`, `xml_instructions` (keep them), `xml_cdata` (CDATA as
+  its own node, else plain text), `xml_whitespace` (keep whitespace-only text), `xml_trim`, `xml_namespaces`;
+- writing: `indent` (spaces per level, 0 for compact), `pretty` (2 spaces), `tabs`, `sort_keys`, `ascii_only`,
+  `non_finite` (`"error"` or `"null"`), `xml_declaration`, `checksum` (binary, on by default), `binary_positions`;
+- CSV, both ways: `separator` (`","`), `quote` (`'"'`), `line_ending` (`"lf"` or `"crlf"`), `header`, `infer`
+  (type numbers, bools and empty fields), `ragged`, `quote_all`, `skip_blank`, `comment` (a character, or None).
+
+### data.loads_json(text, **options)
+
+Plain objects from JSON; `pairs=True` gives every object as a `data.Pairs` (needed with `duplicates="keep"`).
+
+### data.dumps_json(obj, *, lines=False, **options)
+
+JSON text; `lines=True` writes a list as JSON Lines, one compact value per line.
+
+### data.loads_xml(text, **options)
+
+The list of the top-level nodes: the element, plus comments, instructions and the DOCTYPE when kept.
+
+### data.dumps_xml(obj, **options)
+
+XML text of a `data.Element`, or of a list of top-level nodes holding exactly one element.
+
+### data.loads_csv(text, **options)
+
+A list of rows: lists of strings, or dicts with `header=True`; `infer=True` types the fields.
+
+### data.dumps_csv(rows, **options)
+
+CSV text of a list of rows (lists, or dicts: the header is every key in first-seen order).
+
+### data.loads_binary(data, **options)
+
+Plain objects from the binary form (its checksum is checked).
+
+### data.dumps_binary(obj, *, multiple=False, **options)
+
+The binary form (`bytes`): every value comes back exactly. `multiple=True` writes a list as several values.
+
+### data.load(path, format=None, **options)
+
+Plain objects from a file; `format` may be left out for `.json`, `.xml` and `.csv`. A missing file raises
+`OSError`.
+
+### data.save(obj, path, format=None, **options)
+
+Writes plain objects to a file, replacing it.
+
+### data.DataError
+
+A `ValueError` for data that could not be read or written: `line` and `column` (1-based, in characters; 0 when
+unknown), `offset` (bytes; for the binary form the place is a byte offset), `path` (the field, when mapping;
+else `""`) and `message`. `str(e)` reads `line 3, column 14: msg` (or `byte 1234: msg`).
+
+### data.Pos
+
+A named tuple `(line, column, offset)`: where a node or event was read from. Line 0 means made in code, or read
+from the binary form without positions.
+
+### data.Pairs
+
+A `list` of `(key, value)` pairs that is read and written as an object, keeping order and repeated keys.
+
+### data.Element(name, attrs=None, children=None)
+
+An XML element: `name`, `attrs` (a dict of names to string values) and `children` (strings and XML nodes).
+Elements compare equal by value. `data.Comment(text)`, `data.CData(text)` and `data.Doctype(text)` hold a `text`;
+`data.Instruction(target, data="")` a `target` and `data`.
+
+### data.Document(obj=None)
+
+A tree of nodes that keep where they were read from. `Document()` has a null root; `Document(obj)` holds plain
+objects. Use it with `with`, or call `close`, to free it at once.
+
+### data.Document.parse(src, format, **options)
+
+Reads text or bytes in a format.
+
+### data.Document.load(path, format=None, **options)
+
+Reads a file.
+
+### data.Document.root
+
+The root `data.Node`: for XML an array of the top-level nodes, for CSV an array of rows.
+
+### data.Document.node_count
+
+How many nodes the document holds.
+
+### data.Document.node(id)
+
+The node with this id (ints from 1, never reused); `ValueError` for a removed or unknown id.
+
+### data.Document.dumps(format, node=None, **options)
+
+The document (or the subtree at `node`) as text (`bytes` for the binary form).
+
+### data.Document.save(path, format=None, node=None, **options)
+
+Writes the document (or a subtree) to a file.
+
+### data.Document.to_python(pairs=False)
+
+The whole tree as plain objects. An object with a repeated key needs `pairs=True`.
+
+### data.Document.same(other)
+
+Whether another document holds the same tree (kinds, values with floats to the bit, key order, XML nodes; not
+positions).
+
+### data.Document.copy()
+
+A new document with a copy of the tree (positions kept).
+
+### data.Document.close()
+
+Frees the document; its nodes stop working (`ValueError`).
+
+### data.Document.live_handles()
+
+How many documents the library holds (for leak checks).
+
+### data.Node
+
+One node of a document (`document` and `id`), valid until it is removed. Nodes compare equal when they are the same
+node.
+
+### data.Node.kind
+
+`"null"`, `"bool"`, `"int"`, `"float"`, `"bignum"`, `"string"`, `"bytes"`, `"array"`, `"object"`, `"element"`,
+`"comment"`, `"cdata"`, `"instruction"` or `"doctype"`.
+
+### data.Node.pos
+
+Where it was read from, a `data.Pos`.
+
+### data.Node.parent
+
+The parent node, or None at the root.
+
+### data.Node.value
+
+The value of a scalar, the text of a comment, CDATA or DOCTYPE, or a `data.Instruction`; containers raise
+`ValueError`. `len(node)` counts children, `node[i]` (negative too) and `node["key"]` reach them (`IndexError`,
+`KeyError`), iterating gives them in order, and `"key" in node` asks an object.
+
+### data.Node.to_python(pairs=False)
+
+The node and everything under it as plain objects.
+
+### data.Node.get(key, default=None)
+
+An object's first entry named `key`.
+
+### data.Node.get_all(key)
+
+Every entry named `key` (repeated keys).
+
+### data.Node.key_at(index)
+
+The key of an object's entry at `index`.
+
+### data.Node.keys()
+
+An object's keys in order.
+
+### data.Node.items()
+
+An object's `(key, node)` entries in order.
+
+### data.Node.same(other)
+
+Whether the subtree at another node (of any document) is the same.
+
+### data.Node.name
+
+An element's name or an instruction's target, else None.
+
+### data.Node.text
+
+An element's own text (its strings and CDATA joined), or the text of a string, comment, CDATA, DOCTYPE or
+instruction.
+
+### data.Node.attrs
+
+An element's attributes as a dict, in order.
+
+### data.Node.attr(name, default=None)
+
+One attribute of an element.
+
+### data.Node.attr_pos(name)
+
+Where an attribute was read from (its name), or None.
+
+### data.Node.namespace
+
+The namespace URI of an element's name, or None.
+
+### data.Node.attr_namespace(name)
+
+The namespace URI of a prefixed attribute, or None.
+
+### data.Node.set_attr(name, value)
+
+Sets an attribute (an existing one keeps its place).
+
+### data.Node.remove_attr(name)
+
+Removes an attribute; returns whether it was there.
+
+### data.Node.normalize_text()
+
+Merges adjacent text and drops empty text, through the element and everything under it.
+
+### data.Node.set(obj)
+
+Replaces the node's value with any plain object, in place: the node keeps its id, its old children go.
+
+### data.Node.add(obj, key=None)
+
+Adds a child and returns its node: pushed onto an array or element, or put in an object under `key` (an existing
+entry with that key is replaced in place).
+
+### data.Node.append(key, obj)
+
+Adds an object entry even when the key is already there.
+
+### data.Node.add_copy(src, key=None)
+
+Adds a copy of the subtree at `src`, a node of any document, positions kept.
+
+### data.Node.remove()
+
+Removes the node and its subtree (not the root).
+
+### data.Event
+
+A named tuple `(kind, value, name, attrs, quoted, pos)`: one step of a stream. Kinds: `"start_object"`,
+`"end_object"`, `"start_array"`, `"end_array"`, `"key"` (value: the key), `"null"`, `"bool"`, `"int"`,
+`"float"`, `"bignum"`, `"string"`, `"bytes"`, `"start_element"` (`name`, `attrs`: a list of `(name, value)`
+pairs), `"end_element"`, `"comment"`, `"cdata"`, `"doctype"`, `"instruction"` (`name` the target, `value` the
+data); CSV read as events gives `"field"` (`value` the raw text, `quoted`) and `"end_row"`.
+
+### data.Reader(format, source=None, *, chunk_size=65536, **options)
+
+A streaming reader. `source` is bytes, a `str`, or anything with a `read` method (read `chunk_size` at a time);
+without one, give it input with `feed` and `finish`. Iterating gives `data.Event`s; with no source it stops when
+it needs more input, and continues after the next `feed`. Errors raise `data.DataError` and stick.
+
+```python
+from brightkiln import data
+import io
+
+stream = io.BytesIO(b'{"id": 1}\n{"id": 2}\n')
+ids = [d.root["id"].value for d in data.Reader("json", stream, multiple=True).documents()]
+assert ids == [1, 2]
+kinds = [e.kind for e in data.Reader("json", "[1, true]")]
+assert kinds == ["start_array", "int", "bool", "end_array"]
+```
+
+### data.Reader.open(path, format=None, **options)
+
+A reader over a file, closed with the reader.
+
+### data.Reader.feed(data)
+
+More input (bytes, or a `str` as UTF-8), split anywhere.
+
+### data.Reader.finish()
+
+Says the input is complete.
+
+### data.Reader.documents()
+
+Yields a `data.Document` per top-level value instead of events: each JSON Lines line or binary value, each
+top-level XML node, each CSV row. A reader gives either events or documents, not both.
+
+### data.Reader.depth
+
+How many containers are open (0 for CSV).
+
+### data.Reader.close()
+
+Frees the reader.
+
+### data.Reader.live_handles()
+
+How many readers the library holds.
+
+### data.Writer(format, path=None, *, lines=False, multiple=False, **options)
+
+A streaming writer, to memory or to the file at `path`: write events and values in order, then `finish`. `lines`
+writes JSON Lines, `multiple` several binary values; a stream cannot sort keys. With `with`, it is finished (when
+no exception was raised) and freed. Out-of-order writes raise `data.DataError` (`"1 container is still open"`).
+
+```python
+from brightkiln import data
+
+w = data.Writer("csv")
+w.columns(["name", "hp"])
+w.start_array()
+for row in [{"name": "bat", "hp": 3}, {"name": "ogre", "hp": 40}]:
+    w.value(row)
+w.end_array()
+assert w.finish() == "name,hp\nbat,3\nogre,40\n"
+```
+
+### data.Writer.write(event)
+
+Writes a `data.Event` (its `pos` is kept only with `binary_positions=True`).
+
+### data.Writer.start_object()
+
+Starts an object: then a `key` before each value.
+
+### data.Writer.end_object()
+
+Ends the innermost object.
+
+### data.Writer.start_array()
+
+Starts an array.
+
+### data.Writer.end_array()
+
+Ends the innermost array.
+
+### data.Writer.key(key)
+
+An object's next key.
+
+### data.Writer.value(obj)
+
+A whole value: a scalar or any plain object.
+
+### data.Writer.start_element(name, attrs=None)
+
+Starts an XML element (`attrs` a dict or a list of pairs).
+
+### data.Writer.end_element()
+
+Ends the innermost element.
+
+### data.Writer.comment(text)
+
+An XML comment.
+
+### data.Writer.cdata(text)
+
+An XML CDATA section.
+
+### data.Writer.instruction(target, data="")
+
+An XML processing instruction.
+
+### data.Writer.doctype(text)
+
+An XML DOCTYPE.
+
+### data.Writer.write_node(node)
+
+A `data.Node` and its subtree.
+
+### data.Writer.columns(names)
+
+A CSV writer's columns, given before the first row (the header is written even with no rows).
+
+### data.Writer.depth
+
+How many containers are open.
+
+### data.Writer.finish()
+
+Checks the stream is complete and returns the text (`bytes` for the binary form) of a memory writer, or None
+for a file writer.
+
+### data.Writer.close()
+
+Frees the writer without finishing it.
+
+### data.Writer.live_handles()
+
+How many writers the library holds.
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.
