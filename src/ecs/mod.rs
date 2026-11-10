@@ -25,7 +25,14 @@
 //! Events ([`World::send_event`], [`World::read_events`] with an [`EventCursor`]) are kept for the step they were
 //! sent in and the next; the world sends [`Spawned`], [`Destroyed`], [`ComponentAdded`] and [`ComponentRemoved`].
 //!
-//! A world saves as indented text ([`World::to_text`], [`World::load_text`]).
+//! A world saves as indented text ([`World::to_text`], [`World::load_text`]) and as data in any of
+//! [`data`](crate::data)'s formats but CSV ([`World::to_data`], [`World::to_element`], [`World::to_json`],
+//! [`World::save_data`], [`World::load_data`], [`World::load_json`], [`World::load_data_file`]); one component
+//! goes to and from data with [`World::component_to_data`] and [`World::component_from_data`], entity references
+//! numbered through an [`EntityMap`]. Prefabs are entity templates kept by the world and saved with it
+//! ([`World::define_prefab`], [`World::instantiate`]): instances are written as what differs from their prefab, and
+//! redefining a prefab updates every instance where it still holds the old value. Saving, loading, prefabs and
+//! destroying work at any hierarchy depth without recursion.
 //!
 //! Built-in game components cover movement ([`Velocity`], [`integrate_velocity`]), sprites ([`Sprite`],
 //! [`SpriteAnim`] played by [`AnimSync`], drawn with [`sprite_draws`] and [`draw_sprites`]), physics ([`Collider`]

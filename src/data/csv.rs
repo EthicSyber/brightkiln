@@ -16,7 +16,12 @@ const CHUNK: usize = 64 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CsvEvent {
     /// A field's text (quotes removed, doubled quotes undone) and whether it was quoted.
-    Field { text: String, quoted: bool },
+    Field {
+        /// The field's text.
+        text: String,
+        /// Whether it was in quotes.
+        quoted: bool,
+    },
     /// The end of a row (at its line end, or at the end of the input).
     EndRow,
 }

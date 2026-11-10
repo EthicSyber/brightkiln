@@ -34,7 +34,9 @@ impl NodeId {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
+    /// `null`.
     Null,
+    /// `true` or `false`.
     Bool,
     /// A whole number that fits an `i64`, held exactly.
     Int,
@@ -47,6 +49,7 @@ pub enum Kind {
     String,
     /// Raw bytes. The text formats write them as base64 strings, which read back as strings.
     Bytes,
+    /// Items in order.
     Array,
     /// Keys and values, in the order they were added; keys may repeat (see [`Duplicates`]).
     Object,
@@ -92,27 +95,42 @@ impl Kind {
 /// A `Value` is an ordinary recursive Rust value: keep very deep trees (thousands of levels) in a [`Document`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
+    /// `null`.
     Null,
+    /// `true` or `false`.
     Bool(bool),
+    /// A whole number that fits an `i64`.
     Int(i64),
+    /// An `f64`.
     Float(f64),
     /// The exact number text, in JSON number syntax.
     BigNum(String),
+    /// UTF-8 text.
     String(String),
+    /// Raw bytes (the text formats write them as base64 strings).
     Bytes(Vec<u8>),
+    /// Items in order.
     Array(Vec<Value>),
+    /// Keys and values in order; keys may repeat.
     Object(Vec<(String, Value)>),
     /// An XML element: its name as written (`prefix:local`), attributes in order, and children.
     Element {
+        /// The name, prefix included.
         name: String,
+        /// Attribute names and values, in order.
         attrs: Vec<(String, String)>,
+        /// Text (strings), elements and the other XML nodes, in order.
         children: Vec<Value>,
     },
+    /// An XML comment's text.
     Comment(String),
+    /// A CDATA section's text.
     CData(String),
     /// A processing instruction (`<?target data?>`).
     Instruction {
+        /// The instruction's target name.
         target: String,
+        /// Everything after the target and its whitespace.
         data: String,
     },
     /// A DOCTYPE's raw text, as between `<!DOCTYPE ` and `>`.

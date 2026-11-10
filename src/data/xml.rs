@@ -41,22 +41,29 @@ impl XmlEvent {
 pub enum XmlEvent {
     /// An element's start tag. An empty element (`<a/>`) gives `Start` then `End`.
     Start {
+        /// The element's name, prefix included.
         name: String,
+        /// Its attributes, in order.
         attrs: Vec<XmlAttr>,
     },
     /// An element's end.
     End {
+        /// The element's name (the same as its start's).
         name: String,
     },
     /// A whole run of character data between markup, with entities decoded and line ends as `\n`. Never split by
-    /// how the input was fed. With [`XmlOptions::cdata`] off, CDATA sections are part of it; dropped comments and
-    /// instructions (see [`XmlOptions`]) do not end it.
+    /// how the input was fed. With [`XmlOptions::cdata`](super::XmlOptions::cdata) off, CDATA sections are part of it; dropped comments and
+    /// instructions (see [`XmlOptions`](super::XmlOptions)) do not end it.
     Text(String),
+    /// A CDATA section's text (with [`XmlOptions::cdata`](super::XmlOptions::cdata) on).
     CData(String),
+    /// A comment's text (with [`XmlOptions::comments`](super::XmlOptions::comments) on).
     Comment(String),
     /// A processing instruction (`<?target data?>`); the XML declaration is checked, not reported.
     Instruction {
+        /// The instruction's target name.
         target: String,
+        /// Everything after the target and its whitespace.
         data: String,
     },
     /// A DOCTYPE's raw text, as between `<!DOCTYPE ` and `>`.
@@ -66,8 +73,11 @@ pub enum XmlEvent {
 /// An attribute of an [`XmlEvent::Start`], its value decoded, with where its name starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XmlAttr {
+    /// The attribute's name as written, prefix included.
     pub name: String,
+    /// The value with references decoded (`&amp;` is `&`).
     pub value: String,
+    /// Where the name starts.
     pub pos: Pos,
 }
 
@@ -322,7 +332,7 @@ struct DoctypeScan {
 /// largest tag or text run, itself capped by [`Limits::max_string`](super::Limits).
 ///
 /// The reader checks that the input is well-formed XML 1.x in UTF-8: one root element, matching tags, unique
-/// attributes, valid names and characters, and (with [`XmlOptions::namespaces`]) declared prefixes. The five
+/// attributes, valid names and characters, and (with [`XmlOptions::namespaces`](super::XmlOptions::namespaces)) declared prefixes. The five
 /// predefined entities and character references are decoded; any other entity is an error, even one the DOCTYPE
 /// declares, so entities are never expanded. After an error every call returns that error again.
 ///

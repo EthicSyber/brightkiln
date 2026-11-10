@@ -2,7 +2,8 @@
 
 This walks you from your first picture to a small game, then shows how to draw on the GPU, how to animate,
 turn and scale sprites, how to read input through actions, how to make things collide, how to scroll a camera over
-a tile map and how to make particle effects. Every example is a complete program: copy it into a file and run it.
+a tile map, how to make particle effects, how to build a user interface, how to keep a game in an entity world, and
+how to read and write data files (JSON, XML, CSV and a binary form). Every example is a complete program: copy it into a file and run it.
 They are all run by the test suite (`python/tests/test_docs.py`), so they work as written.
 
 ## Before you start
@@ -3359,7 +3360,317 @@ inspector.entity = None             # show nothing
 u.inspector_refresh(panel)
 ```
 
-## 18. When something goes wrong
+## 18. Data formats
+
+Games and tools keep a lot outside their code: levels, settings, saves, tables of enemies, data from the web.
+`brightkiln.data` reads and writes four formats with one set of calls: **JSON**, **XML**, **CSV**, and brightkiln's
+own compact **binary** form. All four are written here, in brightkiln, and all four read into the same tree, so
+what you learn for one works for the others. When a file is wrong, the error says where: line, column, and for
+mapped data the field (`players[2].hp`).
+
+### Plain Python objects
+
+The quickest way in and out: `loads_*` turns text into dicts, lists, strings and numbers, `dumps_*` turns them
+back into text.
+
+```python
+from brightkiln import data
+
+level = data.loads_json('{"name": "cave", "size": [64, 32], "gravity": 9.8, "secret": null}')
+assert level == {"name": "cave", "size": [64, 32], "gravity": 9.8, "secret": None}
+
+level["size"][0] = 80
+assert data.dumps_json(level) == '{"name":"cave","size":[80,32],"gravity":9.8,"secret":null}'
+print(data.dumps_json(level, pretty=True))    # two spaces per level; indent=4 or tabs=True for others
+
+assert data.loads_json("18446744073709551616") == 2**64        # whole numbers of any size stay exact
+assert data.loads_json("0.1") == 0.1                           # floats come back to the bit
+```
+
+Keys keep the order they were written in. A key given twice is an error unless you ask otherwise
+(`duplicates="last"` keeps the last one, `duplicates="keep"` with `pairs=True` keeps them all as a `data.Pairs`).
+More options for writing: `sort_keys=True`, `ascii_only=True` (escape everything beyond ASCII) and
+`non_finite="null"` (JSON has no NaN or infinity: by default writing one is an error).
+
+`data.save(obj, path)` and `data.load(path)` do the same with files, picking the format from `.json`, `.xml` or
+`.csv` (pass `format=` for anything else).
+
+### XML
+
+XML has more than objects and lists: elements with attributes, text, comments. They come in as `data.Element`
+(and `data.Comment`, `data.CData`, `data.Instruction`, `data.Doctype`), and `loads_xml` gives the list of the
+document's top-level nodes:
+
+```python
+from brightkiln import data
+
+text = """<settings version="1">
+  <title>Cave</title>
+  <spawn x="3" y="12"/>
+</settings>"""
+(settings,) = data.loads_xml(text, xml_whitespace=False)   # drop the indentation between elements
+assert settings.name == "settings" and settings.attrs == {"version": "1"}
+title, spawn = settings.children
+assert title.children == ["Cave"]
+assert spawn.attrs == {"x": "3", "y": "12"}                 # attributes are always text
+
+spawn.attrs["x"] = "4"
+out = data.dumps_xml(settings)
+assert out == '<settings version="1"><title>Cave</title><spawn x="4" y="12"/></settings>'
+```
+
+By default everything is kept as written: comments, processing instructions, CDATA sections and whitespace-only
+text. Turn them off with `xml_comments=False`, `xml_instructions=False`, `xml_cdata=False` (CDATA becomes plain
+text) and `xml_whitespace=False`. Only the five predefined entities (`&lt;` and friends) and character references are
+read; a DOCTYPE is kept as text and never expanded, so a hostile file cannot make the reader fetch or multiply
+anything.
+
+### CSV
+
+CSV is a table: an array of rows. Without a header each row is a list of strings; `header=True` makes each row
+a dict, and `infer=True` turns numbers, `true`/`false` and empty fields into numbers, bools and `None`:
+
+```python
+from brightkiln import data
+
+table = "name,hp,boss\nbat,3,false\nogre,40,true\n"
+assert data.loads_csv(table) == [["name", "hp", "boss"], ["bat", "3", "false"], ["ogre", "40", "true"]]
+rows = data.loads_csv(table, header=True, infer=True)
+assert rows[1] == {"name": "ogre", "hp": 40, "boss": True}
+
+assert data.dumps_csv(rows) == table                    # dicts: the header is their keys
+assert data.dumps_csv([["a;b", 1]], separator=";") == '"a;b";1\n'
+```
+
+Other options: `quote`, `line_ending="crlf"`, `ragged` (rows of different lengths), `quote_all`, `skip_blank`
+and `comment` (a character that starts a comment line).
+
+### The binary form
+
+`dumps_binary` writes brightkiln's own format: no text to parse, repeated strings stored once, and exact for
+everything, including `bytes`, NaN and the XML node kinds that JSON cannot hold. A checksum at the end catches
+damaged files.
+
+```python
+import math
+from brightkiln import data
+
+save = {"player": "Ann", "pos": [1.5, -2.0], "thumbnail": b"\x89PNG...", "best": math.inf}
+blob = data.dumps_binary(save)
+assert isinstance(blob, bytes) and blob[:4] == b"BKDT"
+assert data.loads_binary(blob) == save
+
+try:
+    data.loads_binary(blob[:-1] + bytes([blob[-1] ^ 1]))   # one bit flipped
+except data.DataError as e:
+    assert e.message == "the checksum does not match"
+```
+
+In the text formats `bytes` are written as base64 strings, and come back as strings: only the binary form, or
+mapping to a class with a `bytes` field (below), turns them back into bytes.
+
+### Documents: positions and editing in place
+
+`data.Document` keeps the tree in the library, with every node's place in the file. Use it to point at a
+problem in a file, or to change a file without rebuilding it all:
+
+```python
+from brightkiln import data
+
+text = """{
+  "name": "cave",
+  "enemies": [
+    {"kind": "bat", "hp": 3},
+    {"kind": "ogre", "hp": -40}
+  ]
+}"""
+with data.Document.parse(text, "json") as doc:
+    for enemy in doc.root["enemies"]:
+        hp = enemy["hp"]
+        if hp.value < 0:
+            print(f"line {hp.pos.line}, column {hp.pos.column}: hp cannot be negative")   # line 5, column 28
+            assert (hp.pos.line, hp.pos.column) == (5, 28)
+            hp.set(40)
+    doc.root["enemies"].add({"kind": "slime", "hp": 1})
+    doc.root.add("dark", key="mood")                # a new key at the end
+    assert [e["kind"].value for e in doc.root["enemies"]] == ["bat", "ogre", "slime"]
+    assert doc.root.keys() == ["name", "enemies", "mood"]
+    print(doc.dumps("json", pretty=True))
+    xml_doc = data.Document.parse("<a><b n='1'/>hi</a>", "xml")
+    a = xml_doc.root[0]
+    assert a.name == "a" and a.text == "hi" and a[0].attr("n") == "1"
+```
+
+A node is found by key (`node["hp"]`, `get`), by index, or by walking `items()`; `kind` says what it is
+(`"int"`, `"string"`, `"object"`, `"element"` ...); `value` gives a scalar and `to_python()` a whole subtree. Every
+node has an id that is never reused, so a node you removed cannot be confused with a new one.
+
+### Errors and limits
+
+Every reading and mapping error is a `data.DataError` (a `ValueError`) with `line`, `column`, `path` and
+`message`; for the binary form the place is a byte `offset`.
+
+```python
+from brightkiln import data
+
+try:
+    data.loads_json('{"hp": 10,\n "mp": }')
+except data.DataError as e:
+    assert (e.line, e.column) == (2, 8)
+    print(e)                                    # line 2, column 8: expected a value, found '}'
+
+deep = "[" * 1000 + "]" * 1000
+try:
+    data.loads_json(deep)
+except data.DataError as e:
+    assert "deeper than the limit of 256" in e.message
+assert data.loads_json(deep, max_depth=None) is not None     # when you trust the file
+```
+
+Limits guard against hostile or broken input: `max_depth` (256 levels), `max_string` (64 MiB), `max_nodes` and
+`max_input` (no limit unless given). Data from the network should keep them; your own files can lift them.
+
+### Large files: streaming
+
+A file too large to hold, or one that keeps arriving, is read a piece at a time with `data.Reader` and written with
+`data.Writer`. JSON Lines (one value per line, `lines=True`) suits logs and datasets:
+
+```python
+from brightkiln import data
+
+with data.Writer("json", "scores.jsonl", lines=True) as w:
+    for i in range(1000):
+        w.value({"player": f"p{i}", "score": i * 7 % 100})
+
+best = 0
+with data.Reader.open("scores.jsonl", "json", multiple=True) as r:
+    for doc in r.documents():                   # one small document per line
+        best = max(best, doc.root["score"].value)
+assert best == 99
+
+events = [e.kind for e in data.Reader("json", '{"a": [1, "x"]}')]
+assert events == ["start_object", "key", "start_array", "int", "string", "end_array", "end_object"]
+```
+
+The events are the same for every format (XML adds `start_element`, `end_element`, `comment` ...; CSV gives
+`field` and `end_row`), so one loop can read any of them. A `Writer` checks what it is given as it goes (a key
+outside an object, a missing value, an element left open) and writes the same text as `dumps_*` would.
+
+### Mapping to your own classes
+
+Most code wants its own types, not dicts. `data.from_data` and its shortcuts build dataclasses (and NamedTuples,
+enums and annotated classes) from any format, checking every field, and `data.to_data` goes back:
+
+```python
+import dataclasses
+import enum
+from typing import List, Optional
+from brightkiln import data
+
+
+class Kind(enum.Enum):
+    BAT = "bat"
+    OGRE = "ogre"
+
+
+@dataclasses.dataclass
+class Enemy:
+    kind: Kind
+    pos: data.Vec2                       # [x, y] or {"x": .., "y": ..}
+    hp: int = 10
+    tint: data.Color = (255, 255, 255, 255)
+    note: Optional[str] = None
+
+
+@dataclasses.dataclass
+class Level:
+    name: str
+    enemies: List[Enemy]
+
+
+level = data.from_json(Level, '{"name": "cave", "enemies": [{"kind": "ogre", "pos": [3, 4], "tint": "#40ff40"}]}')
+assert level.enemies[0] == Enemy(Kind.OGRE, (3.0, 4.0), 10, (64, 255, 64, 255))
+assert data.to_data(level)["enemies"][0]["tint"] == "#40ff40ff"
+
+# The same class from XML (attributes or child elements) and from CSV (text read as numbers).
+ogre = data.from_xml(Enemy, '<enemy kind="ogre" hp="40"><pos x="1" y="2"/></enemy>')
+assert ogre.hp == 40 and ogre.pos == (1.0, 2.0)
+assert data.to_xml(ogre, "enemy") == '<enemy kind="ogre" hp="40" tint="#ffffffff"><pos>1.0</pos><pos>2.0</pos></enemy>'
+
+try:
+    data.from_json(Level, '{"name": "cave",\n "enemies": [{"kind": "dragon", "pos": [0, 0]}]}')
+except data.DataError as e:
+    print(e)        # line 2, column 23: enemies[0].kind: "dragon" is not one of: bat, ogre
+    assert e.path == "enemies[0].kind"
+```
+
+Unknown fields are ignored unless you pass `strict=True` (then they are errors, which catches typos);
+`lenient=True` also reads numbers and bools written as text. A field's name in the data can differ from Python's
+(`dataclasses.field(metadata={"data": "position"})`), and `{"data_skip": True}` leaves a field out.
+
+### Components and whole worlds
+
+ECS components and whole worlds (chapter 17) are data too. A component becomes a dict of its fields; references
+to other entities are written as numbers from an `ecs.EntityMap`, so a file never depends on one run's entity ids.
+A world, prefabs included, is written to any format but CSV, and can sit inside a bigger document such as a save
+file:
+
+```python
+from brightkiln import data, ecs
+
+with ecs.World() as w:
+    w.register("Stats", [("hp", "i32"), ("target", "entity")])
+    bat = w.spawn()
+    w.add(bat, ecs.Name, name="Bat")
+    w.add(bat, "Stats", hp=3)
+    w.define_prefab("Bat", bat)              # a reusable template, kept in the saved world
+    w.instantiate("Bat")
+    w.instantiate("Bat")
+
+    with ecs.EntityMap() as m:
+        m.insert(bat)
+        assert w.component_to_data(bat, "Stats", m) == {"hp": 3, "target": None}
+
+    with data.Document({"slot": 1, "time": 754}) as save:
+        w.to_node(save.root, "world")
+        save.save("slot1.bin", "binary")
+
+with ecs.World() as v:
+    v.register("Stats", [("hp", "i32"), ("target", "entity")])
+    with data.Document.load("slot1.bin", "binary") as save:
+        assert save.root["time"].value == 754
+        v.load_data(save.root["world"], strict=True)
+    assert v.prefab_names() == ["Bat"] and len(v.roots()) == 3
+```
+
+`World.save_data(path)` / `load_data_file(path)` and `to_json()` / `load_json(text)` do the same for a world on
+its own. World loads have no depth limit, since a deep hierarchy is a normal world, not an attack.
+
+### From Rust and C
+
+Rust has the same calls in `brightkiln::data` (`Document::parse_json`, `to_json`, `JsonReader` and the other pull
+readers, `JsonWriter` and the other writers, `Events` over any `io::Read`), plus `ToData`/`FromData` with
+`bk_data_struct!` and `bk_data_enum!` for your own types; the module's rustdoc has runnable examples. C has
+`bk_data_parse`, `bk_data_write`, node calls, readers and writers over handles (`bk_data_*`), and
+`bk_ecs_world_*_data` for worlds: see [the C API](c-api.md#data-formats).
+
+### Pitfalls
+
+- XML text includes the indentation between elements unless you read with `xml_whitespace=False`.
+- Attributes are text: `from_xml` and `from_csv` read numbers from text for you, `loads_xml` does not.
+- `bytes` written to JSON, XML or CSV come back as base64 strings, not bytes.
+- JSON refuses NaN and infinity unless you pass `non_finite="null"` (they then come back as `None`).
+- The text of a file is not kept: writing it back may change spacing, number spelling and escapes (the values are
+  the same).
+- A long decimal like `0.10000000000000000001` reads as the nearest float; only the binary form keeps a
+  `decimal.Decimal` exactly.
+
+`python3 python/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
+settings, shown in a tree with an inspector to edit values; F1 writes every document in every format with sizes and
+a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
+error's line and column, and F4 saves the ECS world inside a save document and loads it back.
+
+## 19. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -3377,6 +3688,9 @@ u.inspector_refresh(panel)
 | `TileParseError: ... line N` | The tile text is wrong at line N: check the `size`, the number of cells in each row, and that flag letters come in the order `x`, `y`, `d`. |
 | Sprites drawn through the camera spill outside it | Set the clip to `cam.viewport` first (section 14). |
 | `NoSuchWidget` | A UI widget id that was removed (with its parent, perhaps); ids are never reused (section 16). |
+| `DataError: line 3, column 14: ...` | The file is not valid at that place; for mapped data `e.path` names the field (`players[2].hp`) (section 18). |
+| `DataError: ... deeper than the limit of 256` | A guard against hostile input: pass `max_depth=None` (or a larger number) for files you trust (section 18). |
+| An XML element's children start with `"\n  "` | That is the indentation; read with `xml_whitespace=False` (section 18). |
 
 ## Where next
 
@@ -3391,4 +3705,5 @@ u.inspector_refresh(panel)
   `python/editor_demo.py` is a docked level editor over an ECS world, with an outliner, an entity inspector, a table, a
   text area and the game in a viewport, and a second view window; `python/ecs_demo.py` is an arena game built entirely on the ECS;
   `python/window_demo.py` shows window modes, exclusive fullscreen, following surfaces, vsync, a second window,
-  cursor shapes and dropped files.
+  cursor shapes and dropped files; `python/data_demo.py` is a level-data browser over JSON, CSV and XML files,
+  with an inspector, every format side by side, streaming, broken files and a saved ECS world.

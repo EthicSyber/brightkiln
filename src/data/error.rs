@@ -6,8 +6,11 @@ use std::fmt;
 /// `offset` from 0. Nodes made in code, and errors that are not about a place, have line 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Pos {
+    /// The line, from 1; 0 for nodes made in code or read from the binary form without positions.
     pub line: u32,
+    /// The column in characters (not bytes), from 1; 0 with line 0.
     pub column: u32,
+    /// The byte offset from the start of the input, from 0.
     pub offset: u64,
 }
 
@@ -24,11 +27,27 @@ impl Pos {
 /// text. Shown as `line 3, column 14: expected ':'` (with a mapping path: `line 3, column 14: players[2].hp:
 /// expected an integer, found a string`); errors in the binary form (and about nodes read from it) have
 /// line 0 and a byte offset, shown as `byte 1234: unknown tag 0x41`; otherwise just the message.
+///
+/// ```
+/// use brightkiln::data::{from_json, Document, MapOptions};
+///
+/// let err = Document::parse_json("{\"hp\": 10,\n \"mp\": }").unwrap_err();
+/// assert_eq!((err.line, err.column, err.offset), (2, 8, 18));
+/// assert_eq!(err.to_string(), "line 2, column 8: expected a value, found '}'");
+///
+/// let err = from_json::<Vec<u8>>("[1, 300]", &MapOptions::default()).unwrap_err();
+/// assert_eq!(err.path, "[1]");
+/// assert_eq!(err.to_string(), "line 1, column 5: [1]: out of range for u8: 300");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataError {
+    /// The line of the place, from 1; 0 when the error is not about a place in a text.
     pub line: u32,
+    /// The column in characters, from 1; 0 with line 0.
     pub column: u32,
+    /// The byte offset of the place; for the binary form (line 0) the only position.
     pub offset: u64,
+    /// What went wrong, without the place or the path (`expected ':'`).
     pub message: String,
     /// Where in the data a mapping error happened (`players[2].hp`), or empty: see [`DataError::in_key`].
     pub path: String,

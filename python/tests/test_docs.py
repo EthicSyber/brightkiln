@@ -102,6 +102,23 @@ def run_c_example(code, tmp_path):
     assert run.returncode == 0, f"the C example exited with {run.returncode}:\n{run.stdout}{run.stderr}"
 
 
+# Prefixes whose C functions must all be named in docs/c-api.md or docs/audio.md (scripts/check_c_docs.py);
+# widened as the rest of the C API is documented.
+C_DOCUMENTED = ("bk_data_", "bk_ecs_prefab_", "bk_ecs_entity_map_", "bk_ecs_component_to_data",
+                "bk_ecs_component_from_data", "bk_ecs_world_to_data", "bk_ecs_world_write_data", "bk_ecs_world_save_data", "bk_ecs_world_load_data",
+                "bk_ecs_world_read_data", "bk_ecs_world_to_text_flat", "bk_ecs_world_text_error_position")
+
+
+def test_the_c_api_docs_name_every_function():
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    try:
+        import check_c_docs
+    finally:
+        sys.path.pop(0)
+    missing = check_c_docs.undocumented(C_DOCUMENTED, ROOT)
+    assert not missing, f"C functions not named in docs/c-api.md or docs/audio.md: {missing}"
+
+
 def test_relative_links_resolve():
     files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, "README.md")]
     broken = []

@@ -2515,7 +2515,7 @@ none), never reused: a removed node's id stays invalid (`BK_ERR_INVALID`).
   with `bk_data_node_text` (strings, bignum digits, bytes, comments, CDATA, doctypes, instruction data) and
   `bk_data_node_name` (element names, instruction targets). `bk_data_same` compares two subtrees.
 - **Elements**: `bk_data_element_attr_count`, `_attr_name(index)`, `_attr_value(index)`, `_attr(name)` and
-  `_attr_pos(name)` (1 or 0), `_set_attr`, `_remove_attr`, `_text` (its strings and CDATA joined), `_namespace` and
+  `_attr_pos(name)` (1 or 0), `_set_attr`, `_remove_attr`, `_text` (its strings and CDATA joined), `bk_data_element_namespace` and
   `_attr_namespace` (1 with the URI, or 0), and `bk_data_normalize_text`.
 - **Building**: `bk_data_add(doc, parent, key, key_len, &value, &node)` pushes into an array or element (null key) or
   inserts into an object (an existing key's value is replaced in place, keeping its id); `BK_DATA_K_ARRAY`,
@@ -2619,7 +2619,10 @@ int main(void) {
   and the first error stays. A CSV writer takes an array of rows (arrays or objects), with `bk_data_writer_columns` up front if you like;
   an XML writer one node, or a document: `BK_DATA_EV_START_ARRAY`, the top-level nodes (one element among them),
   `BK_DATA_EV_END_ARRAY`.
-  `bk_data_writer_finish` checks that everything is closed.
+  `bk_data_writer_depth` tells how many containers are open, and `bk_data_writer_finish` checks that everything is
+  closed.
+- **Leaks**: `bk_data_doc_live_handles`, `bk_data_reader_live_handles` and `bk_data_writer_live_handles` count the
+  documents, readers and writers not yet freed (`bk_ecs_entity_map_live_handles` the entity maps).
 
 ### Components as data
 

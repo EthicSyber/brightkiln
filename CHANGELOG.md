@@ -223,6 +223,14 @@
   then `data.Reader` 64 KiB a tick with a progress bar, F3 shows broken files' errors with line, column and path
   and a mark under the column, F4 saves an entity world (a prefab and its instances) inside a save document and
   loads it back. Both loops, both windows; tests in python/tests/test_demos.py.
+- Piece 5c1, data docs: a "Data formats" chapter in docs/tutorial.md (chapter 18; "When something goes wrong" is
+  now 19) with runnable examples of plain objects and JSON options, XML, CSV, the binary form, documents with
+  positions and editing, errors and limits, streaming, mapping to classes, components and worlds as data, pitfalls
+  and data_demo.py. Rustdoc: every public item of `brightkiln::data` documented (event and value variants, `Pos`,
+  `DataError` fields with an example), broken links fixed, and the ECS module docs cover world data, component
+  mapping and prefabs. docs/c-api.md names every `bk_data_*` call; new scripts/check_c_docs.py lists header
+  functions the C docs never mention (it understands the `_suffix` shorthand), and test_docs fails on any gap in
+  the data, prefab, entity-map and world-data calls.
 
 ## 0.31.0 (2026-11-07)
 

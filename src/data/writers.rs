@@ -132,7 +132,7 @@ macro_rules! common_calls {
             Ok(())
         }
 
-        /// Writes an owned [`Value`] and everything in it, as its events, wherever a value may come: handy for
+        /// Writes an owned [`Value`](super::Value) and everything in it, as its events, wherever a value may come: handy for
         /// writing a long run of records one at a time (each from [`ToData::to_data`](super::ToData)).
         pub fn write_value(&mut self, value: &super::Value) -> Result<(), DataError> {
             super::events::walk_value(value, |ev| self.step(ev, Pos::default()))

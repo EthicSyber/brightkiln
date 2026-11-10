@@ -14,15 +14,23 @@ const CHUNK: usize = 64 * 1024;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Event {
+    /// An object's start; keys and values follow, then [`EndObject`](Event::EndObject).
     StartObject,
+    /// An object's end.
     EndObject,
+    /// An array's start; its items follow, then [`EndArray`](Event::EndArray).
     StartArray,
+    /// An array's end.
     EndArray,
     /// An object key; its value follows.
     Key(String),
+    /// `null`.
     Null,
+    /// `true` or `false`.
     Bool(bool),
+    /// A whole number that fits an `i64`.
     Int(i64),
+    /// Any other number an `f64` holds.
     Float(f64),
     /// A number neither `Int` nor `Float` can hold exactly, as its text (see [`Kind::BigNum`](super::Kind)).
     BigNum(String),
@@ -33,15 +41,22 @@ pub enum Event {
     /// An XML element's start: its name as written and its attributes in order. Its children follow, then
     /// [`EndElement`](Event::EndElement).
     StartElement {
+        /// The element's name, prefix included.
         name: String,
+        /// Its attributes, names and decoded values, in order.
         attrs: Vec<(String, String)>,
     },
+    /// An XML element's end.
     EndElement,
+    /// An XML comment's text.
     Comment(String),
+    /// A CDATA section's text.
     CData(String),
     /// A processing instruction (`<?target data?>`).
     Instruction {
+        /// The instruction's target name.
         target: String,
+        /// Everything after the target and its whitespace.
         data: String,
     },
     /// A DOCTYPE's raw text.

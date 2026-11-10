@@ -109,7 +109,9 @@ pub enum Duplicates {
 /// How to read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReadOptions {
+    /// Limits against hostile or broken input: depth, string length, node count and input size.
     pub limits: Limits,
+    /// What a repeated object key does.
     pub duplicates: Duplicates,
     /// Read any number of values one after another (JSON Lines); the root is then an array of them.
     pub multiple: bool,
@@ -237,6 +239,7 @@ pub struct WriteOptions {
     /// Escape every non-ASCII character (JSON: `\u00e9`, surrogate pairs above U+FFFF; XML: `&#xE9;` in text and
     /// attributes, and an error in names, comments, CDATA and instructions).
     pub ascii_only: bool,
+    /// What a NaN or infinite float does in JSON and the other text formats (the binary form keeps them).
     pub non_finite: NonFinite,
     /// Start XML text with `<?xml version="1.0" encoding="UTF-8"?>`.
     pub xml_declaration: bool,
