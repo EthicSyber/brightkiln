@@ -205,6 +205,15 @@
   Results are unchanged (checked against the previous version on 400 random scenes of nested bodies, emitters,
   reparenting and `destroy_keep_children`). New tests/ecs_globals.rs: bodies and emitters along a 100 000-deep
   chain, `destroy_keep_children` of an entity 50 000 deep with 50 000 children.
+- Piece 5a2b2, prefabs and the world as data from Python: `ecs.World.define_prefab`, `instantiate`,
+  `prefab_names`, `prefab_of`, `unlink`, `remove_prefab` and `to_text_flat`; `World.to_data` (a `data.Document`
+  holding the world object, or the `<world>` element with `xml=True`; `flat=True` for no prefabs), `to_node` (a world
+  inside a bigger document), `load_data` (from a Node, a Document, a dict or XML elements), `write_data` /
+  `to_json`, `save_data`, `read_data` / `load_json` and `load_data_file` in JSON, XML and binary. Errors are
+  `data.DataError` with the line, column (or byte offset) and path the library reports; the reading calls have no
+  depth limit unless `max_depth` is given, and are strict unless given a mapping keyword. `ecs.WorldTextError` has
+  a `column`, and reads as `line 3, column 9: msg`. New python/tests/test_world_data.py: the library's error tables,
+  random prefab worlds through JSON, binary and XML (compact and pretty), prefab redefinition, a 20 000-deep world.
 
 ## 0.31.0 (2026-11-07)
 

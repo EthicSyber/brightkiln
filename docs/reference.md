@@ -5476,7 +5476,8 @@ Where a reader is in one kind's events: `next` is the sequence number read from 
 
 ### ecs.WorldTextError
 
-A `ValueError` for world text that could not be read, with `line` (1-based) and `message`.
+A `ValueError` for world text that could not be read, with `line` and `column` (1-based, the column in characters; 0
+when unknown) and `message`. `str(e)` is `line 3, column 9: msg` (`line 3: msg` without a column).
 
 ### ecs.World()
 
@@ -5682,7 +5683,8 @@ transform composed with the child's.
 
 ### ecs.World.to_text()
 
-The world as text: a `brightkiln-world 1` line, then each entity (`entity #n "Name"`) with its component lines
+The world as text: a `brightkiln-world 1` line (`brightkiln-world 2` when it has prefabs, which come first as `prefab`
+blocks, and instances, written as `entity ... from "Prefab"` with only their differences), then each entity (`entity #n "Name"`) with its component lines
 (`Comp field=value ...`) indented, children indented under their parent. `GlobalTransform2D`, `Name` and `Body` are
 not written as component lines.
 
@@ -6155,6 +6157,178 @@ Frees the native object now (later uses raise `BrightkilnError`).
 ### ecs.EntityMap.live_handles()
 
 How many native entity maps are open (for finding leaks).
+
+### Prefabs
+
+A prefab is a named entity tree to make copies of. `World.define_prefab` makes one from an entity and its
+descendants (the entity becomes its first instance); `World.instantiate` makes another instance. Each instance can
+change fields, add or remove components and children; defining the prefab again updates every instance, keeping
+what each changed. An instance's root made into a prefab gives a variant: a prefab made from another one. World text,
+`to_data` and the data files keep prefabs and write instances as their differences.
+
+```python
+from brightkiln import ecs
+
+with ecs.World() as w:
+    w.register("Stats", [("hp", "i32"), ("target", "entity")])
+    ship = w.spawn()
+    w.add(ship, "Stats", hp=10)
+    gun = w.spawn()
+    w.add(gun, ecs.Name, name="Gun")
+    w.add(gun, "Stats", hp=3, target=ship)
+    w.set_parent(gun, ship)
+    w.define_prefab("Ship", ship)
+
+    a = w.instantiate("Ship")
+    (a_gun,) = w.children(a)
+    assert w.get(a_gun, "Stats")["target"] == a  # references stay inside each copy
+    w.set(a_gun, "Stats", hp=99)  # this instance's own change
+
+    w.set(gun, "Stats", hp=4)
+    w.set(ship, "Stats", hp=20)
+    w.define_prefab("Ship", ship)  # every instance is updated...
+    assert w.get(a, "Stats")["hp"] == 20
+    assert w.get(a_gun, "Stats")["hp"] == 99  # ...but keeps what it changed
+    assert w.prefab_names() == ["Ship"] and w.prefab_of(a) == "Ship"
+    print(w.to_text())
+```
+
+### ecs.World.define_prefab(name, root)
+
+Make the prefab `name` from `root` and its descendants (`root`'s own `Name` is not part of it); `root` becomes an
+instance of it. If the prefab exists it is redefined: every instance is updated, fields still equal to the old
+prefab's taking the new values, and components or children an instance added or removed staying so. A `root` that is
+an instance of another prefab gives a variant of that one. `ValueError` for an empty name or a dead entity.
+
+### ecs.World.instantiate(name, parent=None)
+
+A new instance of the prefab `name`, named after it, last among `parent`'s children (None: the roots); returns its
+root entity. Entity fields that point inside the prefab point inside the new copy. `ValueError` if there is no such
+prefab (`no prefab "x"`) or `parent` is dead.
+
+### ecs.World.prefab_names()
+
+The prefab names, in name order.
+
+### ecs.World.prefab_of(entity)
+
+The name of the prefab `entity` is an instance root of, or None (also for the entities inside an instance).
+
+### ecs.World.unlink(entity)
+
+Make the instance `entity` a plain entity, keeping its components and children: later redefinitions leave it
+alone. False if it was not an instance root.
+
+### ecs.World.remove_prefab(name)
+
+Remove the prefab `name`; its instances become plain entities. False if there is none. `ValueError` if another
+prefab is made from it (`prefab "Ship" is used by prefab "Big"`).
+
+### ecs.World.to_text_flat()
+
+The world as `to_text` gives it, but with no prefabs: every entity written in full (`brightkiln-world 1`).
+
+### The world as data
+
+A whole world, prefabs included, can be written as data and read back in JSON, XML or the binary form (not CSV).
+JSON and binary hold an object:
+`{"format": "brightkiln-world", "version": 1, "prefabs": {name: entity}, "entities": [entity, ...]}`, each entity an
+object of `id` (when something refers to it), `name`, `prefab` (made from), `components` (`{"Stats": {"hp": 3}}`;
+an instance gives only changed fields), `remove` (prefab components it removed; `"Name"` for its name), `at` (edits
+to prefab children by path: names joined by `/`, or `[index]`; `{"removed": true}` for a removed child) and
+`children`. XML holds a `<world format="brightkiln-world" version="1">` element with `<prefab name=..>` and
+`<entity id=.. name=.. prefab=..>` elements, components as elements with their fields as attributes (a vec2 as a
+child `<field x=".." y=".."/>`), `<remove component=".."/>` and `<at path=..>`. Values are written as
+`World.component_to_data` writes them; entity fields are ids (null or `""` for none).
+
+Reading checks the world's own keys, elements and attributes always; component fields follow the keywords of
+`data.from_data`. `load_data` ignores unknown fields by default; `read_data`, `load_json` and `load_data_file` are
+strict unless given a mapping keyword. Errors raise `data.DataError` with the line, column (or binary byte offset)
+and the path (`entities[0].components.Stats.hp: expected an integer, found a string`); nothing changes on an
+error. Reading has no depth limit unless `max_depth` is given, so worlds of any depth load.
+
+```python
+from brightkiln import data, ecs
+
+with ecs.World() as w:
+    w.register("Stats", [("hp", "i32"), ("speed", "f32")])
+    hero = w.spawn()
+    w.add(hero, ecs.Name, name="Hero")
+    w.add(hero, "Stats", hp=3, speed=1.5)
+    print(w.to_json())
+    # {"format":"brightkiln-world","version":1,"entities":[{"name":"Hero","components":{"Stats":{...}}}]}
+    xml = w.write_data("xml")
+    assert xml.endswith('<entity name="Hero"><Stats hp="3" speed="1.5"/></entity></world>')
+    w.save_data("world.json", pretty=True)
+    w.save_data("world.bin", "binary")
+
+with ecs.World() as v:
+    v.register("Stats", [("hp", "i32"), ("speed", "f32")])
+    (h,) = v.load_data_file("world.bin", "binary")
+    assert v.get(h, "Stats")["hp"] == 3
+    bad = '{"format": "brightkiln-world", "version": 1,\n "entities": [{"components": {"Stats": {"hp": "x"}}}]}'
+    try:
+        v.load_json(bad)
+    except data.DataError as e:
+        print(e)  # line 2, column 47: entities[0].components.Stats.hp: expected an integer, found a string
+        assert (e.line, e.column, e.path) == (2, 47, "entities[0].components.Stats.hp")
+
+    # a world inside a bigger document, such as a save file
+    with data.Document({"slot": 1}) as save:
+        v.to_node(save.root, "world")
+        with ecs.World() as u:
+            u.register("Stats", [("hp", "i32"), ("speed", "f32")])
+            u.load_data(save.root["world"])
+            assert u.to_text() == v.to_text()
+```
+
+### ecs.World.to_data(*, flat=False, xml=False)
+
+The world as a new `data.Document` whose root is the world object (for JSON and binary), or the `<world>` element
+with `xml=True`. `flat=True` writes every entity in full with no prefabs. `ValueError` with `xml=True` when a text
+field holds a character XML cannot (such as U+0001).
+
+### ecs.World.to_node(parent, key=None, *, flat=False, xml=False)
+
+Writes the world (as `to_data`) into a data document and returns its `data.Node`: added to `parent` (a Node: an
+array, an element, or an object with `key`), or as the new root when `parent` is a `data.Document`.
+
+### ecs.World.load_data(src, *, unknown_fields=None, from_text=None, lenient=False, strict=False)
+
+Add the world in `src` after the existing roots and return the new roots. `src` is a `data.Node`, a `data.Document`
+(its root), or plain objects (a dict; the list `data.loads_xml` gives, or a `data.Element`). Prefabs in it are
+defined, or redefined with their instances updated. The keywords are those of `data.from_data`; unknown component
+fields are ignored by default. Errors raise `data.DataError`, and nothing changes.
+
+### ecs.World.write_data(format="json", *, flat=False, **options)
+
+The world written as `"json"`, `"xml"` or `"binary"`: str for text, bytes for binary. Takes the writing options of
+the matching `data.dumps_*` call (`pretty=True`, `indent`, `checksum`, ...). A NaN field fails in JSON unless
+`non_finite="null"`. CSV raises `data.DataError` (`a world cannot be written as CSV`).
+
+### ecs.World.to_json(**options)
+
+`write_data("json", ...)`.
+
+### ecs.World.save_data(path, format=None, *, flat=False, **options)
+
+Write the world to a file, replacing it. `format` may be left out for .json and .xml files (binary needs
+`format="binary"`); options as for `write_data`. `OSError` if writing fails.
+
+### ecs.World.read_data(src, format="json", **options)
+
+Add the world in `src` (str or bytes) written in `format` and return the new roots, as `load_data`. Takes the
+reading options of the matching `data.loads_*` call (with no depth limit unless `max_depth` is given) and the mapping
+keywords of `data.from_data`; without a mapping keyword it is strict: unknown component fields are errors.
+
+### ecs.World.load_json(text, **options)
+
+`read_data(text, "json", ...)`.
+
+### ecs.World.load_data_file(path, format=None, **options)
+
+`read_data` with the file at `path` (`format` may be left out for .json and .xml files). `OSError` if it cannot be
+read.
 
 ## data
 

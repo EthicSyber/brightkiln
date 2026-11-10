@@ -180,6 +180,21 @@ _sig = {
     "bk_ecs_world_load_text": [_H, c_char_p, _S, _U64P, _S, _SZP, _U32P],
     "bk_ecs_world_save": [_H, c_char_p, _S],
     "bk_ecs_world_load": [_H, c_char_p, _S, _U64P, _S, _SZP, _U32P],
+    "bk_ecs_world_to_text_flat": [_H] + _TXT,
+    "bk_ecs_world_text_error_position": [_U32P, _U32P],
+    "bk_ecs_prefab_define": [_H, c_char_p, _S, c_uint64],
+    "bk_ecs_prefab_instantiate": [_H, c_char_p, _S, c_uint64, _U64P],
+    "bk_ecs_prefab_remove": [_H, c_char_p, _S],
+    "bk_ecs_prefab_unlink": [_H, c_uint64],
+    "bk_ecs_prefab_count": [_H, _SZP],
+    "bk_ecs_prefab_name": [_H, _S] + _TXT,
+    "bk_ecs_prefab_of": [_H, c_uint64] + _TXT,
+    "bk_ecs_world_to_data": [_H, c_uint32, c_uint8, _H, c_uint32, c_char_p, _S, _U32P],
+    "bk_ecs_world_write_data": [_H, c_uint32, c_uint8, _H] + _TXT,
+    "bk_ecs_world_save_data": [_H, c_uint32, c_uint8, c_char_p, _S, _H],
+    "bk_ecs_world_load_data": [_H, _H, c_uint32, POINTER(_MapOpts), _U64P, _S, _SZP],
+    "bk_ecs_world_read_data": [_H, c_uint32, c_char_p, _S, _H, POINTER(_MapOpts), _U64P, _S, _SZP],
+    "bk_ecs_world_load_data_file": [_H, c_uint32, c_char_p, _S, _H, POINTER(_MapOpts), _U64P, _S, _SZP],
     "bk_ecs_commands_new": [_H, POINTER(c_void_p)],
     "bk_ecs_commands_free": [_H],
     "bk_ecs_commands_len": [_H, _SZP],
@@ -284,11 +299,13 @@ for _n in ("bk_ecs_world_live_handles", "bk_ecs_schedule_live_handles", "bk_ecs_
 
 
 class WorldTextError(ValueError):
-    """World text that could not be read: `line` (1-based) and `message` say where and why."""
+    """World text that could not be read: `line` and `column` (1-based, in characters; column 0 when unknown) and
+    `message` say where and why; ``str(e)`` is ``line 3, column 9: msg`` (``line 3: msg`` without a column)."""
 
-    def __init__(self, line, message):
-        super().__init__(f"line {line}: {message}")
+    def __init__(self, line, message, column=0):
+        super().__init__(f"line {line}, column {column}: {message}" if column else f"line {line}: {message}")
         self.line = line
+        self.column = column
         self.message = message
 
 
@@ -714,7 +731,10 @@ class World:
             self._from_node(entity, id, src, src.root.id, map, opts)
         else:
             with _data.Document(src) as doc:
-                self._from_node(entity, id, doc, doc.root.id, map, opts)
+                try:
+                    self._from_node(entity, id, doc, doc.root.id, map, opts)
+                except _data.DataError as e:  # plain objects have no place: drop the transfer's byte offset
+                    raise _data.DataError(e.message, path=e.path) from None
 
     def _from_node(self, entity, id, doc, node, map, opts):
         _data._check(_L.bk_ecs_component_from_data(self._handle, _ent(entity), id, doc._handle, node, _emap(map),
@@ -1111,8 +1131,13 @@ class World:
     # world text
 
     def to_text(self):
-        """The world as text (``brightkiln-world 1``)."""
+        """The world as text (``brightkiln-world 1``, or ``brightkiln-world 2`` when it has prefabs or
+        instances)."""
         return _text_out(_L.bk_ecs_world_to_text, self._handle).decode("utf-8")
+
+    def to_text_flat(self):
+        """The world as text with every entity written in full and no prefabs (``brightkiln-world 1``)."""
+        return _text_out(_L.bk_ecs_world_to_text_flat, self._handle).decode("utf-8")
 
     def _loaded(self, fn, arg):
         line = c_uint32()
@@ -1122,7 +1147,9 @@ class World:
         if r == _INVALID and line.value:
             msg = _last_error()
             m = _re.match(r"line \d+(, column \d+)?: ", msg)
-            raise WorldTextError(line.value, msg[m.end():] if m else msg)
+            col = c_uint32()
+            _L.bk_ecs_world_text_error_position(None, ctypes.byref(col))
+            raise WorldTextError(line.value, msg[m.end():] if m else msg, col.value)
         _check(r)
         if n.value <= 16:
             return list(arr[:n.value])
@@ -1141,6 +1168,158 @@ class World:
     def load(self, path):
         """Like `load_text` with the file at `path` (``OSError`` if it cannot be read)."""
         return self._loaded(_L.bk_ecs_world_load, _b(str(path), "path"))
+
+    # prefabs
+
+    def define_prefab(self, name, root):
+        """Make (or redefine) the prefab `name` from `root` and its descendants (`root`'s own name is not part of
+        it); `root` becomes an instance of it. Redefining updates every instance, keeping the changes each made.
+        A root that is an instance of another prefab gives a variant of it."""
+        n = _b(name, "name")
+        _check(_L.bk_ecs_prefab_define(self._handle, n, len(n), _ent(root, "root")))
+
+    def instantiate(self, name, parent=None):
+        """A new instance of the prefab `name` (named after it), last among `parent`'s children (None: the
+        roots); returns its root entity."""
+        n = _b(name, "name")
+        e = c_uint64()
+        p = 0 if parent is None else _ent(parent, "parent")
+        _check(_L.bk_ecs_prefab_instantiate(self._handle, n, len(n), p, ctypes.byref(e)))
+        return e.value
+
+    def prefab_names(self):
+        """The prefab names, in name order."""
+        n = c_size_t()
+        _check(_L.bk_ecs_prefab_count(self._handle, ctypes.byref(n)))
+        return [_text_out(_L.bk_ecs_prefab_name, self._handle, i).decode("utf-8") for i in range(n.value)]
+
+    def prefab_of(self, entity):
+        """The name of the prefab `entity` is an instance root of, or None."""
+        h, e, n = self._handle, _ent(entity), c_size_t()
+        if not _check(_L.bk_ecs_prefab_of(h, e, None, 0, ctypes.byref(n))):
+            return None
+        while True:
+            want = n.value
+            buf = ctypes.create_string_buffer(max(want, 1))
+            if not _check(_L.bk_ecs_prefab_of(h, e, buf, want, ctypes.byref(n))):
+                return None
+            if n.value <= want:
+                return buf.raw[:n.value].decode("utf-8")
+
+    def unlink(self, entity):
+        """Make the instance `entity` a plain entity (it keeps its components and children); False if it was not
+        an instance root."""
+        return bool(_check(_L.bk_ecs_prefab_unlink(self._handle, _ent(entity))))
+
+    def remove_prefab(self, name):
+        """Remove the prefab `name`; its instances become plain entities. False if there is none; ValueError if
+        another prefab is made from it."""
+        n = _b(name, "name")
+        return bool(_check(_L.bk_ecs_prefab_remove(self._handle, n, len(n))))
+
+    # the world as data
+
+    def to_data(self, *, flat=False, xml=False):
+        """The world as a new `data.Document`: its root is the world object (for JSON and binary), or the
+        ``<world>`` element with ``xml=True``. ``flat=True`` writes every entity in full with no prefabs."""
+        doc = _data.Document()
+        try:
+            self._to_doc(doc, 0, None, flat, xml)
+        except BaseException:
+            doc.close()
+            raise
+        return doc
+
+    def to_node(self, parent, key=None, *, flat=False, xml=False):
+        """Writes the world (as `to_data`) into a data document and returns its `data.Node`: added to `parent` (a
+        Node: an array, an element, or an object with `key`), or as the new root when `parent` is a
+        `data.Document`."""
+        if isinstance(parent, _data.Document):
+            doc, pid = parent, 0
+        elif isinstance(parent, _data.Node):
+            doc, pid = parent.document, parent.id
+        else:
+            raise TypeError(f"parent must be a data.Node or a data.Document, not {type(parent).__name__}")
+        return _data.Node(doc, self._to_doc(doc, pid, key, flat, xml))
+
+    def _to_doc(self, doc, pid, key, flat, xml):
+        k = None if key is None else _data._text_arg(key, "key")
+        n = c_uint32()
+        _data._check(_L.bk_ecs_world_to_data(self._handle, 1 if _data._flag(xml, "xml") else 0,
+                                             _data._flag(flat, "flat"), doc._handle, pid, k,
+                                             0 if k is None else len(k), ctypes.byref(n)))
+        return n.value
+
+    def load_data(self, src, *, unknown_fields=None, from_text=None, lenient=False, strict=False):
+        """Add the world held in `src` (a `data.Node`, a `data.Document` (its root), or plain objects: a dict, or
+        what `data.loads_xml` gives) after the existing roots and return the new roots. Prefabs in it are defined,
+        or redefined with their instances updated. Nothing changes on an error: `data.DataError` with the line,
+        column and path. Component fields follow the keywords of `data.from_data` (by default unknown fields are
+        ignored); the world's own keys are always checked."""
+        mo = _world_map_opts(dict(unknown_fields=unknown_fields, from_text=from_text, lenient=lenient,
+                                  strict=strict))
+        if isinstance(src, _data.Node):
+            return self._data_loaded(_L.bk_ecs_world_load_data, src.document._handle, src.id, mo)
+        if isinstance(src, _data.Document):
+            return self._data_loaded(_L.bk_ecs_world_load_data, src._handle, src.root.id, mo)
+        with _data.Document(src) as doc:
+            try:
+                return self._data_loaded(_L.bk_ecs_world_load_data, doc._handle, doc.root.id, mo)
+            except _data.DataError as e:  # plain objects have no place: drop the internal transfer's byte offset
+                raise _data.DataError(e.message, path=e.path) from None
+
+    def _data_loaded(self, fn, *args):
+        n = c_size_t()
+        arr = (c_uint64 * 16)()
+        _data._check(fn(self._handle, *args, arr, 16, ctypes.byref(n)))
+        if n.value <= 16:
+            return list(arr[:n.value])
+        return self.roots()[-n.value:]  # loaded already (the array was short): the new roots come last
+
+    def write_data(self, format="json", *, flat=False, **options):
+        """The world written as "json", "xml" or "binary" (str for text, bytes for binary), with the writing
+        options of the matching `data.dumps_*` call. ``flat=True`` writes every entity in full with no prefabs.
+        A NaN field fails in JSON unless ``non_finite="null"``."""
+        fmt = _data._format(format)
+        opts = _data._options(options, _data._WRITE_KEYS)
+        b = _data._out(_L.bk_ecs_world_write_data, self._handle, fmt, _data._flag(flat, "flat"),
+                       ctypes.byref(opts), guess=4096)
+        return _data._text_out(fmt, b)
+
+    def to_json(self, **options):
+        """The world as JSON text: ``write_data("json", ...)`` (``pretty=True`` indents it)."""
+        return self.write_data("json", **options)
+
+    def save_data(self, path, format=None, *, flat=False, **options):
+        """Write the world to a file in `format` ("json", "xml" or "binary"; may be left out for .json and .xml
+        files), replacing it; options as for `write_data` (``OSError`` if writing fails)."""
+        fmt = _data._format_for(path, format)
+        p = _data._path(path)
+        opts = _data._options(options, _data._WRITE_KEYS)
+        _data._check(_L.bk_ecs_world_save_data(self._handle, fmt, _data._flag(flat, "flat"), p, len(p),
+                                               ctypes.byref(opts)))
+
+    def read_data(self, src, format="json", **options):
+        """Add the world in `src` (str or bytes) written as "json", "xml" or "binary" and return the new roots, as
+        `load_data`. Takes the reading options of the matching `data.loads_*` call (no depth limit unless
+        `max_depth` is given) and the mapping keywords of `data.from_data`; without mapping keywords it is
+        strict (unknown component fields are errors)."""
+        fmt = _data._format(format)
+        ro, mo = _world_read_opts(options)
+        b = _data._input(src)
+        return self._data_loaded(_L.bk_ecs_world_read_data, fmt, b, len(b), ro, mo)
+
+    def load_json(self, text, **options):
+        """``read_data(text, "json", ...)``: strict, with no depth limit unless `max_depth` is given."""
+        return self.read_data(text, "json", **options)
+
+    def load_data_file(self, path, format=None, **options):
+        """`read_data` with the file at `path` (`format` may be left out for .json and .xml files; binary needs
+        ``format="binary"``); ``OSError`` if it cannot be read."""
+        fmt = _data._format_for(path, format)
+        ro, mo = _world_read_opts(options)
+        p = _data._path(path)
+        return self._data_loaded(_L.bk_ecs_world_load_data_file, fmt, p, len(p), ro, mo)
 
     def integrate_velocity(self, dt):
         """Move the `Transform2D` of every entity with a `Velocity` and no `Body` by `dt` seconds (finite, not
@@ -1888,6 +2067,36 @@ class Outliner:
 
     def _fill_row_source(self, address):
         _check(_L.bk_ecs_outliner_source(self._world._handle, address))
+
+
+_MAP_KEYS = ("unknown_fields", "from_text", "lenient", "strict")
+
+
+def _world_map_opts(kw):
+    """Mapping options for a world load: None (the library's default) when no keyword was given."""
+    if kw["unknown_fields"] is None and kw["from_text"] is None and kw["lenient"] is False and kw["strict"] is False:
+        return None
+    uf, ft = _data._map_opts(dict(kw))
+    return ctypes.byref(_MapOpts(1 if uf else 0, 1 if ft else 0))
+
+
+def _world_read_opts(options):
+    """(read options, mapping options) for read_data / load_data_file: None for either when no keyword of its kind
+    was given (the library then lifts the depth limit, and reads strictly)."""
+    map_kw = {k: options.pop(k) for k in _MAP_KEYS if k in options}
+    if map_kw:
+        map_kw.setdefault("lenient", False)
+        map_kw.setdefault("strict", False)
+        uf, ft = _data._map_opts(map_kw)
+        mo = ctypes.byref(_MapOpts(1 if uf else 0, 1 if ft else 0))
+    else:
+        mo = None
+    if not options:
+        return None, mo
+    ro = _data._options(options, _data._READ_KEYS)
+    if "max_depth" not in options:
+        ro.max_depth = 0
+    return ctypes.byref(ro), mo
 
 
 def _emap(map):
