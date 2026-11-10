@@ -231,6 +231,15 @@
   mapping and prefabs. docs/c-api.md names every `bk_data_*` call; new scripts/check_c_docs.py lists header
   functions the C docs never mention (it understands the `_suffix` shorthand), and test_docs fails on any gap in
   the data, prefab, entity-map and world-data calls.
+- Piece 5c2, C API docs completeness: every C function is now named and described in docs/c-api.md or
+  docs/audio.md. 5c2a: docs/audio.md's "From C" covers buffers, files and synthesis, the mixer (voices, buses,
+  effects, events), the soundboard and output and streams, and docs/c-api.md gains "Drawing on surfaces" and "The
+  GPU" (with the window twins). 5c2b: the rest: event kinds, commands and the four ECS syncs one by one, the
+  collision grid's editing, lists and casts, every physics body accessor, emitter and particle-set state, the UI
+  getters beside their setters, camera, tile-layer, action and gamepad reads, and `bk_version`, with runnable C
+  examples extended or added for each (events and commands, the syncs, grid queries and casts, an impulse, emitter
+  state). The Conventions now list every checked-handle area and say several windows can be open at once; Complete
+  examples lists the particle and display smoke tests. test_docs fails on any undocumented `bk_` function.
 
 ## 0.31.0 (2026-11-07)
 

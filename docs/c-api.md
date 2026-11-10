@@ -2,7 +2,9 @@
 
 The core of brightkiln is a Rust library with a plain C interface, so any language that can call C can use
 it. `include/brightkiln.h` is generated from the source and checked by the test suite, so it always matches
-the library. This page explains the conventions; the header has every function with its documentation.
+the library. This page explains the conventions and then goes area by area (text, drawing, the GPU, input and
+windows, audio, gamepads and actions, sprites, collision and physics, cameras and tiles, particles, the UI, the ECS
+and data formats), naming every function with runnable examples; the header has each function's own documentation.
 
 ## Building and linking
 
@@ -21,18 +23,28 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   `BkDisplay`, `BkGpuCanvas`, ...).
 - **Colours** are packed as `0xRRGGBBAA` in a `uint32_t`.
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
-  handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` and
-  `BK_ERR_GPU`, and for audio, gamepads, actions, collision, cameras and tile layers `BK_ERR_HANDLE` (a freed or wrong-kind handle), `BK_ERR_DEVICE` (the sound
-  card), `BK_ERR_IO` (a file) and `BK_ERR_UNSUPPORTED` (a device that cannot do that, such as a pad that cannot
-  rumble). After a failure, `bk_last_error_message` copies a human-readable explanation into your buffer.
+  handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` (bad image, sound or
+  data input), `BK_ERR_GPU`, `BK_ERR_HANDLE` (a freed, never-made or wrong-kind handle: see below),
+  `BK_ERR_DEVICE` (the sound card), `BK_ERR_IO` (a file) and `BK_ERR_UNSUPPORTED` (a device that cannot do that,
+  such as a pad that cannot rumble). After a failure, `bk_last_error_message` copies a human-readable explanation
+  into your buffer.
+- **Checked handles.** Audio objects, gamepads, actions, collision grids, physics worlds, cameras, tile layers and
+  tile colliders, emitters and particle sets, UIs, the ECS's worlds, schedules, commands, syncs, inspectors and entity
+  maps, and data documents, readers and writers are numbers in a table, never reused, so a freed or made-up handle is
+  `BK_ERR_HANDLE` rather than a crash, and freeing one twice is an error. Each area has `*_live_handles()` calls
+  counting those not yet freed, for finding leaks. Surfaces, fonts, images, animations, sheets, GPU objects and
+  windows are plain pointers: use them only while they are alive.
 - **Constructors return a handle or `NULL`** (for example `bk_surface_new`); check for `NULL`.
 - **Ownership.** You own what a constructor returns and release it with the matching `*_free` or `*_close`.
   Buffers the library allocates (such as encoded PNG data) are released with `bk_buffer_free`, never with
   `free`. A window's canvas belongs to the window: do not free it.
 - **Safety.** Every function checks for null handles and bad sizes, never crashes on out-of-range coordinates,
   and never lets a panic cross into your code.
-- **Threads.** Windows must be used from the main thread, and only one window can exist at a time. Audio, gamepad and
-  actions handles can be used from any thread (see [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread.
+- **Threads.** Windows must be used from the main thread; several can be open at once (see [More than one
+  window](#more-than-one-window)). Checked handles lock on every call, so they can be used from any thread (see
+  [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread.
+- **Version.** `bk_version()` gives the library's version as `0x00MMmmpp` (major, minor, patch), to check against the
+  header you built with.
 
 ## A first program
 
@@ -522,29 +534,31 @@ Define `BK_AUDIO` before including `brightkiln.h` to see these declarations (the
 - **Handles are checked.** An audio handle is not an address but a number the library looks up, and numbers are never
   reused. Using a freed handle, freeing one twice, or passing a mixer where a buffer belongs gives `BK_ERR_HANDLE` and a
   message saying which; it never touches freed memory. Freeing `NULL` does nothing.
-- **Any thread.** Each call locks the object it works on, so one mixer can be played on one thread and rendered on another.
-  A call never holds two locks of the same kind, so calls cannot deadlock each other. Freeing a handle while another thread
-  is in the middle of a call with it is safe: that call finishes, and later calls get `BK_ERR_HANDLE`.
-- **Ids.** Sounds, voices and effects are `uint64_t` ids, never 0; buses are `uint32_t` numbers (`BK_BUS_MASTER` is 0). An id
-  that refers to nothing any more (a finished voice, an unloaded sound) is harmless: functions that look one up return 1
-  for found and 0 for not found, and actions on it do nothing.
+- **Any thread.** Each call locks the object it works on, so one mixer can be played on one thread and rendered on
+  another. A call never holds two locks of the same kind, so calls cannot deadlock each other. Freeing a handle while
+  another thread is in the middle of a call with it is safe: that call finishes, and later calls get `BK_ERR_HANDLE`.
+- **Ids.** Sounds, voices and effects are `uint64_t` ids, never 0; buses are `uint32_t` numbers (`BK_BUS_MASTER` is
+  0). An id that refers to nothing any more (a finished voice, an unloaded sound) is harmless: functions that look one
+  up return 1 for found and 0 for not found, and actions on it do nothing.
 - **Structures** are filled with defaults first: `bk_play_options_default`, `bk_effect_default` (or `bk_effect_flanger`)
   and `bk_pad_default`; then change the fields you need. `BkEffect` holds the fields of every kind of effect, and `kind`
   says which are used. `BkPad`'s strings are zero-terminated UTF-8 in fixed arrays.
-- **Text out** (a bus's name, a soundboard's problems) is written like `bk_last_error_message`: not zero-terminated, with the
-  full length returned. **Bytes out** (WAV files, layout JSON) are released with `bk_buffer_free`.
-- **An output's mixer.** `bk_audio_output_mixer` gives a `BkMixer` for the mixer the output plays; every `bk_mixer_*` call
-  on it changes what you hear. Keep those calls short: while one runs, the audio thread's next block is silent.
-  `bk_mixer_load` converts the sound before it takes the mixer. The mixer handle stays usable after the output is freed.
+- **Text out** (a bus's name, a soundboard's problems) is written like `bk_last_error_message`: not zero-terminated,
+  with the full length returned. **Bytes out** (WAV files, layout JSON) are released with `bk_buffer_free`.
+- **An output's mixer.** `bk_audio_output_mixer` gives a `BkMixer` for the mixer the output plays; every `bk_mixer_*`
+  call on it changes what you hear. Keep those calls short: while one runs, the audio thread's next block is silent.
+  `bk_mixer_load` converts the sound before it takes the mixer. The mixer handle stays usable after the output is
+  freed.
 - **Streams.** `bk_audio_stream_open` (a path) or `bk_audio_stream_open_memory` (bytes, copied) reads only a file's
   headers. Until it is played, a `BkAudioStream` is a decoder: `bk_audio_stream_read` fills your array with the next
   frames (exactly the samples `bk_audio_decode` gives) and `bk_audio_stream_seek` goes to any frame.
-  `bk_mixer_play_stream(mixer, stream, play_options, stream_options, &voice)` hands it to a voice (fill `BkStreamOptions`
-  with `bk_stream_options_default`: half a second read ahead by a reader thread, or `BK_STREAM_READ_MANUAL` and call
-  `bk_audio_stream_pump` yourself). It reads the start of the stream before it takes the mixer. Options it refuses leave
-  the stream a decoder; a stream plays once. From then on `bk_audio_stream_status` fills a `BkStreamStatus` (state,
-  read-ahead, underruns, whether it reached the end or an error) and `bk_audio_stream_error` gives the message.
-  `bk_mixer_seek` moves any voice, a stream's included. Freeing the stream handle leaves its voice playing.
+  `bk_mixer_play_stream(mixer, stream, play_options, stream_options, &voice)` hands it to a voice (fill
+  `BkStreamOptions` with `bk_stream_options_default`: half a second read ahead by a reader thread, or
+  `BK_STREAM_READ_MANUAL` and call `bk_audio_stream_pump` yourself). It reads the start of the stream before it takes
+  the mixer. Options it refuses leave the stream a decoder; a stream plays once. From then on `bk_audio_stream_status`
+  fills a `BkStreamStatus` (state, read-ahead, underruns, whether it reached the end or an error) and
+  `bk_audio_stream_error` gives the message. `bk_mixer_seek` moves any voice, a stream's included. Freeing the stream
+  handle leaves its voice playing.
 - `bk_audio_live_handles` counts the audio handles that are alive, for finding leaks.
 
 ## Gamepads
@@ -589,7 +603,8 @@ int main(void) {
 - **The standard layout.** Buttons are `BK_PAD_BUTTON_*`, named by position (`BK_PAD_BUTTON_SOUTH` is the bottom face
   button, whatever its label); axes are `BK_PAD_AXIS_*`: sticks -1 to 1 with *y* positive down, triggers 0 to 1. Each
   device's raw controls stay readable with `bk_gamepads_raw_button`, `bk_gamepads_raw_axis` and `bk_gamepads_raw_hat`
-  (`BK_PAD_HAT_*` bits); `BkGamepadInfo` says how many it has.
+  (`BK_PAD_HAT_*` bits); `BkGamepadInfo` says how many it has. `bk_gamepads_buttons(pads, pad, &mask)` gives every
+  standard button held at once, bit `n` for `BK_PAD_BUTTON_*` number `n` (0 for a pad not connected).
 - **Events** (`BkGamepadEvent`): `kind` is `BK_PAD_EV_ADDED` (`control` = the slot), `BK_PAD_EV_REMOVED`,
   `BK_PAD_EV_BUTTONDOWN`/`UP` (`control` = the button) or `BK_PAD_EV_AXIS` (`control` = the axis, `value` after the
   deadzone). A press and release between two updates both show; axis events are coalesced to one per axis per update.
@@ -700,10 +715,11 @@ int main(void) {
   (`"key space"`, `"mouse left"`, `"pad left_y-"`, `"keys a d"`, `"pads dpad_left dpad_right"`) is the one save files
   use, described with every name in the [bindings text](reference.md#bindings-text) section of the reference, so C,
   Python and saved files agree. Names are passed with their length and need no terminating zero.
-- **Reads** answer as of the last `bk_actions_update`: `bk_actions_down`, `bk_actions_pressed`,
-  `bk_actions_released` (1 or 0), `bk_actions_value` and `bk_actions_vector`. How buttons, axes, deadzones
-  (`bk_actions_set_deadzone`), thresholds (`bk_actions_set_threshold`), pads, focus loss and binding changes behave is
-  in [How actions behave](reference.md#how-actions-behave); it is the same library underneath.
+- **Reads** answer as of the last `bk_actions_update`: `bk_actions_down`, `bk_actions_pressed`, `bk_actions_released`
+  (1 or 0), `bk_actions_value` and `bk_actions_vector`. How buttons, axes, deadzones (`bk_actions_set_deadzone`, read
+  back with `bk_actions_deadzone(a, id, &deadzone)`), thresholds (`bk_actions_set_threshold`, `bk_actions_threshold(a,
+  id, &threshold)`), pads, focus loss and binding changes behave is in [How actions
+  behave](reference.md#how-actions-behave); it is the same library underneath.
 - **Raw input** for `bk_actions_handle_input(a, kind, pad, code, value)`: `BK_ACTION_INPUT_KEY` (`code` a `BK_K_*`,
   down if `value` is not 0), `BK_ACTION_INPUT_MOUSE` (`code` 1 to 5), `BK_ACTION_INPUT_PAD_BUTTON` (`code` a
   `BK_PAD_BUTTON_*`), `BK_ACTION_INPUT_PAD_AXIS` (`code` a `BK_PAD_AXIS_*`, `value` its new position),
@@ -821,6 +837,8 @@ Shapes are plain values: a `BkCollideShape` holds a kind (`BK_COLLIDE_RECT`, `BK
 `BK_COLLIDE_POLYGON` or `BK_COLLIDE_SEGMENT`), a point count, a radius and up to `BK_COLLIDE_MAX_POLYGON_POINTS`
 points. Fill one with a builder (`bk_collide_rect`, `_circle`, `_segment`, `_polygon`, `_rotated_rect`, `_regular`),
 which checks it; a shape you fill by hand is checked on every call that takes it (`bk_collide_check` asks first).
+`bk_collide_aabb(&shape, &out)` writes the smallest axis-aligned rectangle holding a shape (`out` may be the shape
+itself).
 Coordinates are `float` screen coordinates with y down, angles degrees clockwise on screen. Every shape includes its
 edge, so shapes that only touch overlap with depth 0.
 
@@ -852,6 +870,24 @@ with `bk_collide_grid_translate` by the result's `delta`, and pass its id as `ig
 defaults (`bk_collide_slide_defaults`: up `(0, -1)`, 4 sweeps, a 0.01 skin, floors up to 45 degrees).
 `bk_collide_clip` takes the hits and a velocity and removes what pushes into them, so standing builds up no falling
 speed.
+
+Besides inserting, getting, translating, sliding and the queries the example shows, a `BkCollideGrid` has:
+
+- **Editing**: `bk_collide_grid_set_shape(g, id, &shape)` replaces a shape; `bk_collide_grid_remove(g, id, &shape)`
+  takes one out, writing it to `shape` (which may be null; the id is never handed out again).
+- **About a shape**: `bk_collide_grid_user_data(g, id, &u)` and `bk_collide_grid_set_user_data(g, id, u)` read and
+  change the number given at insert; `bk_collide_grid_layers(g, id, &layer, &mask)` reads what
+  `bk_collide_grid_set_layers` set (either pointer may be null). All four answer 1, or 0 for an id the grid does not
+  hold.
+- **Lists**: `bk_collide_grid_ids(g, ids, cap, &count)` every id; `bk_collide_grid_query_point(g, p, ignore, mask,
+  ids, cap, &count)` the shapes holding point `p` (edges count); `bk_collide_grid_query_aabb(g, x, y, w, h, ids, cap,
+  &count)` the shapes whose bounding rectangles overlap a rectangle (a quick broad check: no layers, no exact shapes);
+  `bk_collide_grid_pairs(g, pairs, cap, &count)` every overlapping pair whose layers match as `BkCollidePair { a, b }`
+  with `a < b`, sorted by `a` then `b`; `bk_collide_grid_contacts(g, contacts, cap, &count)` the same pairs with how
+  they meet (`BkCollidePairContact { a, b, contact }`).
+- **Casting**: `bk_collide_grid_cast(g, &shape, motion, ignore, mask, &id, &hit)` answers 1 if the shape moved by
+  `motion` meets a shape of the grid, with the first one's id and a `BkCollideCastHit` (both may be null), else 0.
+- **The rest**: `bk_collide_grid_cell_size(g, &size)`, and `bk_collide_grid_live_handles()` counts grids not yet freed.
 
 ```c
 #include <stdint.h>
@@ -902,10 +938,30 @@ int main(void) {
   bk_collide_grid_query_shape(world, &box, box_id, BK_COLLIDE_ALL_LAYERS, ids, 4, &count);
   printf("%zu shapes overlap the box\n", count);              /* 0: the slide keeps a skin's width away */
 
+  /* Where the wall stands on the floor, both hold the point; touching counts as a pair. */
+  size_t at_point = 0, npairs = 0;
+  bk_collide_grid_query_point(world, (BkVec2){310.0f, 400.0f}, 0, BK_COLLIDE_ALL_LAYERS, ids, 4, &at_point);
+  BkCollidePair pairs[4];
+  bk_collide_grid_pairs(world, pairs, 4, &npairs);
+  printf("%zu shapes hold (310, 400); %zu pair: %u and %u\n", at_point, npairs, pairs[0].a, pairs[0].b);
+
+  /* Cast the box to the right, tag it, then take the wall out. */
+  uint32_t first = 0;
+  int meets = bk_collide_grid_cast(world, &box, (BkVec2){100.0f, 0.0f}, box_id, BK_COLLIDE_ALL_LAYERS, &first, NULL);
+  bk_collide_grid_set_user_data(world, box_id, 42);
+  uint64_t tag = 0;
+  bk_collide_grid_user_data(world, box_id, &tag);
+  bk_collide_grid_remove(world, wall_id, NULL);
+  size_t left = 0;
+  bk_collide_grid_ids(world, ids, 4, &left);
+  printf("cast meets %u: %d; box tagged %u; left: %u and %u\n", first, meets, (unsigned)tag, ids[0], ids[1]);
+
   int ok = r.on_floor && at.y > 381.9f && at.y < 382.0f && at.x > 287.9f && at.x < 288.0f && found == 1 &&
-           id == wall_id && hit.point.x == 300.0f && count == 0 && floor_id == 1;
+           id == wall_id && hit.point.x == 300.0f && count == 0 && floor_id == 1 && at_point == 2 && npairs == 1 &&
+           pairs[0].a == floor_id && pairs[0].b == wall_id && meets == 1 && first == wall_id && tag == 42 &&
+           left == 2 && ids[0] == floor_id && ids[1] == box_id;
   bk_collide_grid_free(world);
-  return ok ? 0 : 3;
+  return ok && bk_collide_grid_live_handles() == 0 ? 0 : 3;
 }
 ```
 
@@ -932,11 +988,30 @@ changes just gravity. `bk_physics_world_step(w, dt, &substeps)` runs as many fix
 time allows (at most `max_substeps`, dropping the rest), `bk_physics_world_step_once` runs exactly one, and
 `bk_physics_world_alpha` says how far the saved-up time is into the next step, for drawing between steps.
 
-Each body has a getter and setter pair: `_position`, `_velocity`, `_shape`, `_mass`, `_material` (restitution and
-friction), `_gravity_scale`, `_sensor`, `_layers`, `_user_data`; plus `_kind`, `_apply_impulse` and `_apply_force`
-(which lasts one `bk_physics_world_step` call). They return 1, or 0 for an id the world does not hold or a call that
-does not apply to the body's kind (a static body's velocity, a kinematic body's mass, an impulse on anything but a
-dynamic body); a non-finite or out-of-range value is `BK_ERR_INVALID`. `bk_physics_world_contacts` (`BkBodyContact`:
+Each body has a getter and setter pair; every getter's pointers may be null:
+
+- `bk_physics_world_position(w, id, &p)` / `bk_physics_world_set_position(w, id, p)`, and
+  `bk_physics_world_velocity(w, id, &v)` / `bk_physics_world_set_velocity(w, id, v)`.
+- `bk_physics_world_shape(w, id, &shape)` gives the shape where it is now; `bk_physics_world_set_shape(w, id, &shape)`
+  gives the body a new one (to turn or resize it; the mass is kept).
+- `bk_physics_world_mass(w, id, &m)` (0 for static and kinematic bodies) / `bk_physics_world_set_mass(w, id, m)`
+  (dynamic bodies only; finite, above 0).
+- `bk_physics_world_material(w, id, &restitution, &friction)` / `bk_physics_world_set_material(w, id, restitution,
+  friction)` (finite, not negative).
+- `bk_physics_world_gravity_scale(w, id, &scale)` / `bk_physics_world_set_gravity_scale(w, id, scale)` (how much of
+  the gravity it feels; finite, not negative).
+- `bk_physics_world_sensor(w, id, &sensor)` (1 or 0) / `bk_physics_world_set_sensor(w, id, sensor)`.
+- `bk_physics_world_layers(w, id, &layer, &mask)` / `bk_physics_world_set_layers(w, id, layer, mask)`.
+- `bk_physics_world_user_data(w, id, &u)` / `bk_physics_world_set_user_data(w, id, u)`: a number of yours.
+
+`bk_physics_world_kind(w, id, &kind)` gives its `BK_BODY_*`. `bk_physics_world_apply_impulse(w, id, impulse)` changes a
+dynamic body's velocity by `impulse / mass` at once; `bk_physics_world_apply_force(w, id, force)` pushes it through each
+fixed step of the next `bk_physics_world_step` that runs one, then is cleared. These calls return 1, or 0 for an id the
+world does not hold or a call that does not apply to the body's kind (a static body's velocity, a kinematic body's
+mass, an impulse on anything but a dynamic body); a non-finite or out-of-range value is `BK_ERR_INVALID`.
+`bk_physics_world_len(w, &n)` counts the bodies and `bk_physics_world_ids(w, ids, cap, &count)` lists them;
+`bk_physics_world_clear(w)` removes them all (ids keep counting up); `bk_physics_world_live_handles()` counts worlds not
+yet freed. `bk_physics_world_contacts` (`BkBodyContact`:
 `a < b`, the `BkCollideContact` with its normal from `a` to `b`, `sensor`, and the impulses used) and
 `bk_physics_world_events` (`BkContactEvent`: `a`, `b`, `begin` 1 or 0) are lists in the usual `(array, cap, *count)`
 form. Removing a body reports no end event for it. `bk_physics_world_raycast`, `_cast`, `_query_shape` and
@@ -1012,8 +1087,22 @@ int main(void) {
   bk_physics_world_position(w, hero, &h);
   bk_physics_world_position(w, crate, &c);
   printf("hero at x %.1f, crate at (%.1f, %.1f), %d coin\n", h.x, c.x, c.y, coins);   /* shoved along the floor */
+
+  /* Kick the crate up: an impulse of 100 on a mass of 2 adds 50 to its speed at once. */
+  BkVec2 before, after;
+  bk_physics_world_set_mass(w, crate, 2.0f);
+  bk_physics_world_velocity(w, crate, &before);
+  bk_physics_world_apply_impulse(w, crate, (BkVec2){0.0f, -100.0f});
+  bk_physics_world_velocity(w, crate, &after);
+  float kick = after.y - before.y;
+  uint32_t kind = 0;
+  bk_physics_world_kind(w, crate, &kind);
+  size_t bodies = 0;
+  bk_physics_world_len(w, &bodies);
+  printf("kick %.1f, %zu bodies left\n", kick, bodies);
   int ok = h.x > 300.0f && c.x > h.x + 20.0f && fabsf(c.y - 385.0f) < 0.5f && coins == 1 &&
-           bk_physics_world_contains(w, coin) == 0;
+           bk_physics_world_contains(w, coin) == 0 && kick > -50.01f && kick < -49.99f &&
+           kind == BK_BODY_DYNAMIC && bodies == 3;
   bk_physics_world_free(w);
   return ok ? 0 : 3;
 }
@@ -1058,7 +1147,8 @@ yes or no return 1 or 0: `bk_camera_bounds`, `bk_camera_target`, `bk_camera_pixe
 - **Following.** `bk_camera_follow(cam, point)` every frame, then `bk_camera_update(cam, dt)`.
   `bk_camera_set_dead_zone(cam, size)` is a world-sized rectangle around the centre the target can move in without
   the camera moving. `bk_camera_set_follow_speed(cam, s)` moves the camera `s * dt` of the way (at most all of it) on
-  each update, never overshooting; 0, the default, follows at once. `bk_camera_target` (1/0) and
+  each update, never overshooting; 0, the default, follows at once. `bk_camera_dead_zone(cam, &size)` and
+  `bk_camera_follow_speed(cam, &s)` read them back. `bk_camera_target` (1/0) and
   `bk_camera_unfollow` complete the set.
 - **Shake.** `bk_camera_shake(cam, amplitude_px, duration_s, frequency_hz)` wobbles the view with seeded noise that
   fades with the square of the time left. A shake weaker than the running one is ignored. `_stop_shake`, `_is_shaking`,
@@ -1164,9 +1254,11 @@ half turn `BK_TILE_FLIP_X | BK_TILE_FLIP_Y` and a quarter turn anticlockwise `BK
   `BK_ERR_INVALID`. `_fill_rect(x, y, w, h, id)` ignores the part outside, and `_clear` empties every cell.
   `_tiles(ids, cap, &count)` copies the whole grid row by row (cell (x, y) at `y * width + x`), the usual list pattern.
   `_set_tiles(ids, len)` replaces it, and needs exactly `width * height` ids.
-- **Geometry.** `_cell_rect(x, y, &aabb)` (1/0), `_world_bounds`, and `_cell_at(point, &x, &y)` (1/0; a point on an
-  edge belongs to the cell right of or below it). `_cells_in(rect, &x0, &y0, &x1, &y1)` gives the block of cells
-  touching a world rectangle, half-open; it may hold one extra cell on each side.
+- **Geometry.** `bk_tilelayer_cell_rect(layer, x, y, &aabb)` (1, or 0 outside the layer; `aabb` may be null),
+  `bk_tilelayer_world_bounds`, and `bk_tilelayer_cell_at(layer, point, &x, &y)` (1/0; a point on an edge belongs to
+  the cell right of or below it). `bk_tilelayer_cells_in(layer, rect, &x0, &y0, &x1, &y1)` gives the block of cells
+  touching a world rectangle: columns `x0..x1` and rows `y0..y1`, half-open, inside the layer (empty when the rectangle
+  misses it); it may hold one extra cell on each side.
 - **Text.** `_to_text(buf, cap, &len)` writes the layer in the tile layer text format (UTF-8, not zero-terminated;
   ask with a null buffer and `cap` 0 for the length first). `bk_tilelayer_from_text(text, len, &line, &layer)` reads
   it back. Wrong text is `BK_ERR_INVALID`, with the line (from 1) in `*line` and the problem in
@@ -1396,10 +1488,32 @@ The spawn shape is `shape` (`BK_SPAWN_POINT`, `_RECT`, `_CIRCLE`, `_RING`, `_LIN
 `_update`, `_set_position`, `_set_angle`, `_rng_state`/`_set_rng_state` and the rest follow the Rust `Emitter`;
 `bk_emitter_particles` reads the live particles out as `BkParticle`s, oldest first.
 
+- **Reading an emitter**: `bk_emitter_position(e, &p)` (where new particles appear) and `bk_emitter_angle(e,
+  &degrees)` (clockwise); `bk_emitter_config(e, &config)` copies its config and `bk_emitter_set_config(e, &config)`
+  changes it (live particles keep what they were born with but take the new gravity, drag and colours; if
+  `max_particles` shrinks below the live count, the oldest go); `bk_emitter_count(e, &n)` counts live particles and
+  `bk_emitter_dropped(e, &n)` (a `uint64_t`) those not made because `max_particles` were live.
+- **Its state**: `bk_emitter_is_emitting(e)` answers 1 between start and stop (or the end of `duration`), else 0;
+  `bk_emitter_is_done(e)` answers 1 once it is stopped and has no particles left (a one-shot has finished).
+  `bk_emitter_clear(e)` removes every live particle (emission carries on if it was on); `bk_emitter_clone(e, &copy)`
+  makes a new, separate emitter with the same particles, state and randomness. `bk_emitter_live_handles()` counts
+  emitter handles not yet freed, views of emitters in sets included.
+- **Configs**: `bk_emitter_config_validate(&config)` answers `BK_OK` for a config every call accepts, else
+  `BK_ERR_INVALID` with the message; `bk_emitter_config_color_at(&config, t, &color)` gives the colour `t` of the way
+  through a life (0 at birth, 1 at death; clamped). For one particle, `bk_particle_progress(&particle, &p)` gives `age /
+  life`, from 0 up to 1.
+
 A `BkParticleSet` holds emitters with ids from 1: `bk_particleset_add` adds a copy of an emitter,
 `bk_particleset_spawn` makes a one-shot that removes itself when done, and `bk_particleset_emitter` gives a
 `BkEmitter` handle that refers to an emitter inside the set, so every `bk_emitter_*` call works on it (free that handle
 with `bk_emitter_free`; once the emitter leaves the set, calls on it are `BK_ERR_INVALID`).
+`bk_particleset_len(set, &n)` counts the emitters and `bk_particleset_ids(set, ids, cap, &count)` lists them, lowest
+first; `bk_particleset_particles(set, arr, cap, &count)` reads every live particle in drawing order (emitters lowest id
+first, each emitter's oldest first). `bk_particleset_is_one_shot(set, id)` answers 1 for an emitter made by
+`bk_particleset_spawn`, else 0 (also for no such id). `bk_particleset_remove(set, id, &emitter)` takes an emitter out,
+particles and all: 1 with a new handle owning it (pass null if you do not want it), or 0 for no such id.
+`bk_particleset_clear(set)` removes every emitter (ids are still never reused); `bk_particleset_live_handles()` counts
+sets not yet freed.
 
 `bk_surface_draw_emitter`, `bk_surface_draw_particleset` and `bk_surface_draw_particles` (a `BkParticle` array) draw
 in a `BkParticleStyle` (`bk_particle_style_init`, or `NULL` for solid squares): `shape` is `BK_PARTICLE_SQUARE` or
@@ -1448,11 +1562,38 @@ int main(void) {
   size_t live = 0;
   bk_particleset_particle_count(effects, &live);
   printf("%zu sparks\n", live);                         /* 40 sparks */
+
+  /* Look inside: the first spark's age, the colour half way, the emitter's state. */
+  BkParticle first[1];
+  size_t n = 0;
+  float progress = 0.0f;
+  uint32_t half = 0;
+  bk_particleset_particles(effects, first, 1, &n);
+  bk_particle_progress(&first[0], &progress);
+  bk_emitter_config_color_at(&sparks, 0.5f, &half);
+  int one_shot = bk_particleset_is_one_shot(effects, id);
+  BkEmitter *view = NULL, *copy = NULL;
+  bk_particleset_emitter(effects, id, &view);
+  int emitting = bk_emitter_is_emitting(view);
+  bk_emitter_clone(view, &copy);                        /* a separate emitter, sparks and all */
+  bk_emitter_free(view);
+  printf("%zu particles, the first %.2f through its life; half-way colour %08x; one-shot %d, emitting %d\n", n,
+         progress, (unsigned)half, one_shot, emitting);
+
   for (int frame = 0; frame < 60; frame++) bk_particleset_update(effects, 1.0f / 60.0f);
   int gone = bk_particleset_contains(effects, id) == 0;  /* the one-shot removed itself */
+  size_t emitters = 1, copied = 0;
+  bk_particleset_len(effects, &emitters);
+  bk_emitter_count(copy, &copied);                      /* the copy was not updated: all 40 still there */
+  bk_emitter_clear(copy);
+  int done = bk_emitter_is_done(copy);
+  bk_emitter_free(copy);
   bk_surface_free(screen);
   bk_particleset_free(effects);
-  return live == 40 && gone ? 0 : 3;
+  return live == 40 && n == 40 && progress > 0.0f && progress < 1.0f && one_shot == 1 && emitting == 0 && gone &&
+                 emitters == 0 && copied == 40 && done == 1 && bk_emitter_live_handles() == 0
+             ? 0
+             : 3;
 }
 ```
 
@@ -1589,38 +1730,44 @@ A `BkUi` (`bk_ui_new`, `bk_ui_free`) is brightkiln's own GUI toolkit: a retained
 pixels and drawn by brightkiln itself, with the same rules as the Rust `brightkiln::ui` module (its docs are the
 guide). Widgets are `uint32_t` ids from 1, never reused; `BK_UI_ROOT` (1) is an anchor box that always fills the
 viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that does not apply to a widget's kind:
-`bk_last_error_message` says which). The calls mirror the Rust ones:
+`bk_last_error_message` says which); `bk_ui_contains(ui, id)` answers 1 for a live widget, else 0.
+`bk_ui_live_handles()` counts the `BkUi` handles not yet freed. The calls mirror the Rust ones:
 
 - **Tree**: `bk_ui_add_row`, `_column`, `_grid` (an array of `BkUiSize` column tracks), `_anchor_box`, `_label`,
   `_button`, `_image`, `_checkbox`, `_slider`, `_text_input` and `_viewport` give the new id through their last
   argument; `bk_ui_remove`, `_parent` (0 for the root), `_children` (`(array, cap, *count)`), `_kind`
   (`BK_UI_KIND_*`), `_text` (buffer, cap, `*len`; a null buffer asks for the length) and `_set_text`.
 - **Layout**: `BkUiSize` is `{kind, value}` with `BK_UI_SIZE_FIT`, `_FIXED` (logical pixels) or `_FILL` (a weight).
-  `bk_ui_set_size`/`_size`, `_set_min_max` (`INFINITY` for no maximum), `_set_padding` (a `BkUiEdges`, or null for
-  the theme's), `_set_margin`, `_set_gap`, `_set_align` (`BK_UI_ALIGN_*`), `_set_columns`, `_set_anchor`
-  (`BK_UI_ANCHOR_*` and an offset), `_set_visible`/`_is_visible`, `_set_enabled`/`_is_enabled`, `_is_hovered`,
-  `_is_pressed`, `_layout`, and `_rect` (1 with the physical rectangle, 0 if the widget is not shown).
-  `bk_ui_set_viewport`/`_viewport` and `_set_scale`/`_scale` set the physical size and pixels per logical pixel.
+  `bk_ui_set_size` / `bk_ui_size(ui, id, &width, &height)` (either pointer may be null), `_set_min_max` (`INFINITY`
+  for no maximum), `_set_padding` (a `BkUiEdges`, or null for the theme's), `_set_margin`, `_set_gap`, `_set_align`
+  (`BK_UI_ALIGN_*`), `_set_columns`, `_set_anchor` (`BK_UI_ANCHOR_*` and an offset), `_set_visible`/`_is_visible`,
+  `_set_enabled`/`_is_enabled`, `_is_hovered`, `_is_pressed`, `_layout`, and `_rect` (1 with the physical rectangle, 0
+  if the widget is not shown). `bk_ui_set_viewport` / `bk_ui_viewport(ui, &width, &height)` (physical pixels; either
+  pointer may be null) and `bk_ui_set_scale` / `bk_ui_scale(ui, &scale)` (physical pixels per logical pixel) set and
+  read the size and scale.
 - **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
   padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind and part (panels, splits, tabs, scroll
   boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers), the focus and
-  selection colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme`/`_theme`, `_set_style` (null goes back to the theme)
-  and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours; the built-in font is
-  `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a surface's pixels,
-  `_update_image` replaces them (any size), `_set_image` and `_set_tint` change image widgets and viewports, and
-  `_set_gpu_image` (`BK_GPU`) draws an image from a `BkGpuImage` of the same size on canvases of its context.
+  selection colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
+  &theme)`, `bk_ui_set_style` (null goes back to the theme) / `bk_ui_style(ui, id, &style)` (its own style, or the
+  theme's for its kind) and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours;
+  the built-in font is `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a
+  surface's pixels, `_update_image` replaces them (any size), `_set_image` and `_set_tint` change image widgets and
+  viewports, and `_set_gpu_image` (`BK_GPU`) draws an image from a `BkGpuImage` of the same size on canvases of its
+  context.
 - **Controls**: `bk_ui_checked` (1 or 0)/`_set_checked`; `bk_ui_value`/`_set_value`, `_slider_range`,
   `_set_slider_step` (null for none)/`_slider_step` (1 with the step, 0 for none); `bk_ui_caret` (a character offset),
   `_set_max_chars` (null for no limit)/`_max_chars`, `_type_text`; `bk_ui_viewport_point` maps a physical pixel to
   image pixels (1 inside, 0 outside). Your own `set` calls queue no events.
-- **Focus and input**: `bk_ui_focus`, `_focused` (1 with the id, 0 for none), `_clear_focus`, `_set_key_nav`/`_key_nav`;
-  `bk_ui_key(code, down, mods)` with `BK_K_*` codes and `BK_UI_MOD_*` bits (the actions layer's bits:
-  Ctrl 1, Shift 2, Alt 4, Super 8, not the window's `BK_MOD_*`); `bk_ui_pointer_moved`, `_pointer_button`,
-  `_pointer_left`; `bk_ui_handle_event` (`BK_WINDOW`) takes a `BkInputEvent` and converts its modifiers itself;
-  `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call returns 1 if the UI
-  consumed it (the game should skip it). `bk_ui_poll` gives `BkUiEvent`s (`BK_UI_EVENT_CLICKED`, `_CHANGED`,
-  `_SUBMITTED`, `_BACK`, and the panel, dock and view events below, some with `data`) oldest first; `bk_ui_clicked` says whether a widget was clicked this frame and
-  `bk_ui_submitted` whether a text input was submitted.
+- **Focus and input**: `bk_ui_focus`, `_focused` (1 with the id, 0 for none), `_clear_focus`,
+  `_set_key_nav`/`_key_nav`; `bk_ui_key(code, down, mods)` with `BK_K_*` codes and `BK_UI_MOD_*` bits (the actions
+  layer's bits: Ctrl 1, Shift 2, Alt 4, Super 8, not the window's `BK_MOD_*`); `bk_ui_pointer_moved`,
+  `_pointer_button`, `_pointer_left`; `bk_ui_handle_event` (`BK_WINDOW`) takes a `BkInputEvent` and converts its
+  modifiers itself; `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call
+  returns 1 if the UI consumed it (the game should skip it). `bk_ui_poll` gives `BkUiEvent`s (`BK_UI_EVENT_CLICKED`,
+  `_CHANGED`, `_SUBMITTED`, `_BACK`, and the panel, dock and view events below, some with `data`) oldest first;
+  `bk_ui_clicked` says whether a widget was clicked this frame and `bk_ui_submitted` whether a text input was
+  submitted.
 - **Cursor**: `bk_ui_cursor` gives the `BK_CURSOR_*` shape the UI wants now (from a drag in progress, else the widget
   under the pointer: its own cursor, its kind's, then an ancestor's), to show with `bk_display_set_cursor` once a
   frame; `bk_ui_set_widget_cursor` gives a widget its own (`BK_CURSOR_AUTO` takes it away) and `bk_ui_widget_cursor`
@@ -1922,16 +2069,17 @@ calls.
 - **Splits**: `bk_ui_add_split(ui, parent, BK_UI_HORIZONTAL or BK_UI_VERTICAL, &id)`; its children are panes with a
   draggable bar between each pair (`BkUiTheme.split_width` thick). `bk_ui_set_pane_weight`/`_pane_weight` share the
   room (the user's drags change the weights; `BK_UI_EVENT_CHANGED`), `bk_ui_split_orientation` reads it back.
-- **Tabs**: `bk_ui_add_tabs`; each child is a page with a header (`bk_ui_set_tab_title`/`_tab_title`).
-  `bk_ui_select_tab(ui, page)` shows one, `bk_ui_selected_tab(ui, tabs, &page)` (1, or 0 with no pages) reads it,
-  `bk_ui_tab_rect` gives a header's rectangle. A click picks a page (`BK_UI_EVENT_CHANGED`) and a drag along the strip
-  reorders them (`BK_UI_EVENT_REORDERED`; read the order with `bk_ui_children`).
-- **Scroll boxes**: `bk_ui_add_scroll` (children laid out as a column), `bk_ui_set_scroll_axes`/`_scroll_axes`. These
-  also work on views and text areas: `bk_ui_set_scroll_offset`/`_scroll_offset` (logical pixels),
-  `_scroll_content_size`, and `bk_ui_scroll_into_view(ui, widget)`. `bk_ui_pointer_wheel(ui, dx, dy, x, y)` scrolls
-  the innermost scroller under the pointer by lines of 40 logical pixels (positive: right / up, as window events
-  report it; 1 if the UI consumed it); user scrolling queues
-  `BK_UI_EVENT_SCROLLED`.
+- **Tabs**: `bk_ui_add_tabs`; each child is a page with a header (`bk_ui_set_tab_title` / `bk_ui_tab_title(ui, page,
+  buf, cap, &len)`, read like `bk_ui_text`). `bk_ui_select_tab(ui, page)` shows one, `bk_ui_selected_tab(ui, tabs,
+  &page)` (1, or 0 with no pages) reads it, `bk_ui_tab_rect` gives a header's rectangle. A click picks a page
+  (`BK_UI_EVENT_CHANGED`) and a drag along the strip reorders them (`BK_UI_EVENT_REORDERED`; read the order with
+  `bk_ui_children`).
+- **Scroll boxes**: `bk_ui_add_scroll` (children laid out as a column), `bk_ui_set_scroll_axes` /
+  `bk_ui_scroll_axes(ui, id, &x, &y)` (1 or 0 each; either pointer may be null). These also work on views and text
+  areas: `bk_ui_set_scroll_offset`/`_scroll_offset` (logical pixels), `_scroll_content_size`, and
+  `bk_ui_scroll_into_view(ui, widget)`. `bk_ui_pointer_wheel(ui, dx, dy, x, y)` scrolls the innermost scroller under
+  the pointer by lines of 40 logical pixels (positive: right / up, as window events report it; 1 if the UI consumed
+  it); user scrolling queues `BK_UI_EVENT_SCROLLED`.
 
 ```c
 #include <stdint.h>
@@ -2053,9 +2201,9 @@ is locked: a callback that calls into the same Ui gets `BK_ERR_INVALID` ("inside
 
 - Rows: `bk_ui_view_row_count` (rows shown, expanded children included), `_view_row_at` (key of a shown row: 1, or 0),
   `_view_row_index`, `_view_row_at_point`, `bk_ui_scroll_to_row`.
-- Selection by key: `bk_ui_set_selection_mode` (`BK_UI_SELECT_NONE`, `_SINGLE` the default, `_MULTI`),
-  `_selection_mode`, `_selection` (`uint64_t` keys, smallest first), `_is_selected`, `_set_selection` (no event);
-  the cursor: `bk_ui_view_cursor` (1 with its key, 0 for none), `_set_view_cursor`.
+- Selection by key: `bk_ui_set_selection_mode` / `bk_ui_selection_mode(ui, id, &mode)` (`BK_UI_SELECT_NONE`, `_SINGLE`
+  the default, `_MULTI`), `_selection_mode`, `_selection` (`uint64_t` keys, smallest first), `_is_selected`,
+  `_set_selection` (no event); the cursor: `bk_ui_view_cursor` (1 with its key, 0 for none), `_set_view_cursor`.
 - Trees and tables: `bk_ui_set_expanded`/`_is_expanded`. Tables: `bk_ui_add_table_column(ui, table, title, len,
   width, &column)`, `_remove_table_column`, `_table_column_count`, `_set_column_width`/`_column_size` (a `BkUiSize`),
   `_column_width` (logical pixels as laid out), `_set_column_title`/`_column_title`, `_set_sort_indicator` (a column
@@ -2140,10 +2288,11 @@ into the whole text (a line break counts 1).
 
 - `bk_ui_text`/`_set_text` read and replace the whole text; `bk_ui_caret`, `bk_ui_text_selection(ui, id, &anchor,
   &caret)`, `_set_text_selection`, `_selected_text`, `_text_len`, `_text_line_count`.
-- `bk_ui_replace_range(ui, id, start, end, s, len)` edits (undoable on its own, no event); `bk_ui_type_text` types into
-  the focused one, replacing its selection. `bk_ui_set_max_chars`/`_max_chars`, `bk_ui_set_wrap`/`_wrap` (text areas),
-  `bk_ui_set_undo_limit`/`_undo_limit` (1000 by default), `bk_ui_undo`/`_redo` (1 if there was a step, no event),
-  `_can_undo`/`_can_redo`. Typing groups into one undo step until a pause of a second on `bk_ui_step`'s clock.
+- `bk_ui_replace_range(ui, id, start, end, s, len)` edits (undoable on its own, no event); `bk_ui_type_text` types
+  into the focused one, replacing its selection. `bk_ui_set_max_chars`/`_max_chars`, `bk_ui_set_wrap` /
+  `bk_ui_wrap(ui, id)` (text areas; 1 or 0), `bk_ui_set_undo_limit` / `bk_ui_undo_limit(ui, id, &limit)` (1000 by
+  default), `bk_ui_undo`/`_redo` (1 if there was a step, no event), `_can_undo`/`_can_redo`. Typing groups into one
+  undo step until a pause of a second on `bk_ui_step`'s clock.
 - The clipboard: by default a string kept in the Ui. `bk_ui_set_clipboard(ui, &clipboard)` gives your own as a
   `BkUiClipboard`: `get(user, buf, cap, &len)` writes at most `cap` bytes and the full length and returns 1 (or 0 if
   empty; it is called again with a larger buffer when the text did not fit), and `set(user, s, len)`. Null goes back to
@@ -2225,8 +2374,9 @@ a copy; `release(user)` runs when the source is replaced, cleared with null, or 
   read again either way.
 - The source is read only when it is given and on `bk_ui_inspector_refresh` (call it after your data changes): rows
   are matched by key, so focus, hover and folding carry over. `bk_ui_inspector_widget` gives a row's editor (to focus
-  or style it; 0 when the row is folded away), `bk_ui_set_inspector_name_width` the name column's width, and
-  `bk_ui_set_inspector_expanded`/`_inspector_expanded` fold groups (the user's folding queues
+  or style it; 0 when the row is folded away), `bk_ui_set_inspector_name_width` / `bk_ui_inspector_name_width(ui, id,
+  &width)` the name column's width, and `bk_ui_set_inspector_expanded` / `bk_ui_inspector_expanded(ui, id, key,
+  &expanded)` (1, or 0 with `expanded` 0 for no such group) fold groups (the user's folding queues
   `BK_UI_EVENT_EXPANDED`/`_COLLAPSED` with the key).
 - The callbacks run inside Ui calls: calling back into the same Ui from one gives `BK_ERR_INVALID` ("inside a property
   callback").
@@ -2430,7 +2580,10 @@ and `BK_ECS_EV_*`, and registered ones count up from 11 and 7. A call about an e
   arrays for `changed` and `added`). `bk_ecs_tick`, `_advance_tick`, `_added_tick`, `_changed_tick`.
 - **Commands**: `bk_ecs_commands_new(w, &c)` records `bk_ecs_cmd_spawn` (made at once), `_destroy`, `_add_id`,
   `_remove_id`, `_set_field` (copied now), `_set_parent`, `_send_event` and `_push` (a `BkEcsCommandFn { user, run,
-  release }`) for `bk_ecs_apply(w, c)`. Free with `bk_ecs_commands_free`.
+  release }`) for `bk_ecs_apply(w, c)`, which applies them in order and empties them (`BK_ERR_INVALID` for commands
+  made for another world). `bk_ecs_cmd_destroy_keep_children(c, e)` records `bk_ecs_destroy_keep_children`.
+  `bk_ecs_commands_len(c, &n)` counts the changes waiting (spawns are not counted: they happened already). Free with
+  `bk_ecs_commands_free`.
 - **Systems**: a `BkEcsSchedule` holds `BkEcsSystem { user, run, release }` callbacks by name
   (`bk_ecs_schedule_add`, `_add_before`, `_add_after`, `_remove`, `_contains`, `_len`, `_name`, `_last_run`).
   `bk_ecs_schedule_run(s, w, dt)` starts a new step for events, then for each system advances the tick, calls
@@ -2442,8 +2595,16 @@ and `BK_ECS_EV_*`, and registered ones count up from 11 and 7. A call about an e
   default), `bk_ecs_read_events(w, kind, &cursor, arr, cap, &count)` with a `BkEcsEventCursor` that starts at `{0}`
   (moved only if all fit), `bk_ecs_event_value`, `_event_text`, and `bk_ecs_update_events`. Events live for the step
   they are sent in and the next.
+- **Event kinds** are described like components, the built-in `BK_ECS_EV_*` included: `bk_ecs_event_kinds(w, arr,
+  cap, &count)` lists them in order; `bk_ecs_event_named(w, name, len, &kind)` answers 1, or 0 (kind 0) if there is
+  no such kind; `bk_ecs_event_info(w, kind, &info)` fills a `BkEcsTypeInfo { field_count, size, is_rust }`;
+  `bk_ecs_event_name(w, kind, buf, cap, &len)`; `bk_ecs_event_field(w, kind, field, &info)` fills a `BkEcsFieldInfo`;
+  `bk_ecs_event_field_name(w, kind, field, buf, cap, &len)`; `bk_ecs_event_field_index(w, kind, name, len, &index)`
+  answers 1 or 0; `bk_ecs_event_option_name(w, kind, field, option, buf, cap, &len)` names an enum field's option.
 - **Hierarchy and transforms**: `bk_ecs_parent`, `_children`, `_child_count`, `_roots`, `_sibling_index`,
-  `_descendants`, `bk_ecs_set_parent(w, child, parent or 0, index)` (`SIZE_MAX` for last) and `_keep_global`.
+  `_descendants`, `bk_ecs_set_parent(w, child, parent or 0, index)` (`SIZE_MAX` for last), and
+  `bk_ecs_set_parent_keep_global` with the same arguments, which also rewrites the child's `Transform2D` (if it has
+  one) so it stays where it is in the world.
   `bk_ecs_get_transform` / `_set_transform` / `_get_global_transform` with `BkEcsTransform { pos, angle, scale }`,
   `bk_ecs_propagate_transforms`, and the math as `bk_ecs_transform_apply`, `_compose` and `_local_of`.
 - **World text**: `bk_ecs_world_to_text`, `bk_ecs_world_load_text(w, text, len, roots, cap, &count, &line)` (adds
@@ -2457,6 +2618,8 @@ and `BK_ECS_EV_*`, and registered ones count up from 11 and 7. A call about an e
   was nothing to do), `bk_ecs_prefab_count` + `bk_ecs_prefab_name(w, index, buf, cap, &len)` (name order), and
   `bk_ecs_prefab_of(w, entity, buf, cap, &len)` (1 for an instance root). Errors are `BK_ERR_INVALID` with the
   message (`no prefab "x"`). World text and world data keep prefabs and write instances as their differences.
+- **Leaks**: `bk_ecs_world_live_handles()`, `bk_ecs_commands_live_handles()`, `bk_ecs_schedule_live_handles()` and
+  `bk_ecs_inspector_live_handles()` count the handles of each kind not yet freed.
 
 ```c
 #include <stdint.h>
@@ -2516,9 +2679,37 @@ int main(void) {
     size_t n = 0;
     bk_ecs_read_events(w, BK_ECS_EV_DESTROYED, &cur, seqs, 4, &n);
     printf("gone after %d steps (%zu Destroyed event)\n", steps, n);
+
+    /* Describe a registered event kind. */
+    BkEcsFieldDef dmg = {S("damage"), BK_ECS_FIELD_I32, NULL, 0};
+    uint32_t hit = 0, found = 0;
+    bk_ecs_register_event(w, S("Hit"), &dmg, 1, &hit);
+    int named = bk_ecs_event_named(w, S("Hit"), &found);
+    BkEcsTypeInfo info;
+    bk_ecs_event_info(w, found, &info);
+    uint8_t fname[16];
+    size_t flen = 0;
+    bk_ecs_event_field_name(w, found, 0, fname, sizeof fname, &flen);
+    printf("event Hit: kind %u, %zu field (%.*s)\n", (unsigned)found, info.field_count, (int)flen, (const char *)fname);
+
+    /* Destroy a parent through commands, keeping its child. */
+    uint64_t parent = 0, child = 0, up = 1;
+    bk_ecs_spawn(w, &parent);
+    bk_ecs_spawn(w, &child);
+    bk_ecs_set_parent(w, child, parent, SIZE_MAX);
+    BkEcsCommands *c = NULL;
+    bk_ecs_commands_new(w, &c);
+    bk_ecs_cmd_destroy_keep_children(c, parent);
+    size_t waiting = 0;
+    bk_ecs_commands_len(c, &waiting);
+    bk_ecs_apply(w, c);
+    int root = bk_ecs_parent(w, child, &up) == 0 && up == 0;
+    printf("%zu command waited; child alive %d, now a root %d\n", waiting, bk_ecs_alive(w, child), root);
+    bk_ecs_commands_free(c);
     bk_ecs_schedule_free(s);
     bk_ecs_world_free(w);
-    return steps == 3 && n == 1 ? 0 : 1;
+    int ok = steps == 3 && n == 1 && named == 1 && found == hit && info.field_count == 1 && waiting == 1 && root;
+    return ok && bk_ecs_world_live_handles() == 0 ? 0 : 1;
 }
 ```
 
@@ -2535,21 +2726,42 @@ int main(void) {
 - **Built-in systems**: `bk_ecs_integrate_velocity(w, dt)` moves entities with a `Velocity` and no `Body`;
   `bk_ecs_velocity_system(&sys)` and `bk_ecs_propagate_system(&sys)` fill a `BkEcsSystem` for
   `bk_ecs_schedule_add` that runs it (or `bk_ecs_propagate_transforms`) with the step's dt.
-- **Syncs** are handles over other objects they share (`_new`, `_free`, `_live_handles`), each usable through its
-  plain calls or as a system: `bk_ecs_<sync>_system(sync, &sys)` fills a `BkEcsSystem` that keeps its own
-  reference, so the handle can be freed while the schedule still runs it.
-  - `BkEcsPhysicsSync` over a `BkPhysicsWorld`: `_push(s, w)` (bodies for colliders, changed colliders and
-    velocities, moved entities), `_step(s, dt, &steps)`, `_pull(s, w)` (positions, velocities, `Contact` events),
-    `_update(s, w, dt)` (all three), `_entity_of(s, body, &e)` and `_bodies` (`BkEcsBody { body, entity }`). Bodies
-    it did not make are never touched.
-  - `BkEcsAnimSync`: clips by name, copied from a `BkAnimation` (`_add_clip`, `_remove_clip`, `_clip` gives a new
-    copy, `_clip_count`, `_clip_name`), and `_update(s, w, dt)`.
-  - `BkEcsEmitterSync` over a `BkParticleSet`: presets by name from a `BkEmitterConfig` (`_add_preset`,
-    `_remove_preset`, `_preset`, `_preset_count`, `_preset_name`), `_entity_of(s, emitter, &e)` and `_update`.
-  - `BkEcsCameraSync` over a `BkCamera`: `_update(s, w, dt, &followed)`; `bk_ecs_camera_target(w, &e)` tells which
-    entity it would follow.
-  Lock order: a call that takes a world and a sync locks the world first, then the sync, then what the sync
-  drives. A sync call from inside a system works on the lent world.
+- **Syncs** keep the ECS and another object in step. Each is a handle sharing that object (made with `_new`, freed
+  with `_free`, counted by `_live_handles` for finding leaks), usable through its plain calls or as a system: its
+  `_system(sync, &sys)` fills a `BkEcsSystem` for `bk_ecs_schedule_add` that runs its `_update` with the step's dt and
+  keeps its own reference, so the handle can be freed while the schedule still runs it.
+- **The physics sync** `BkEcsPhysicsSync`: `bk_ecs_physics_sync_new(physics, &s)` over a `BkPhysicsWorld` (shared: the
+  world stays usable through its own handle), `bk_ecs_physics_sync_free`, `bk_ecs_physics_sync_live_handles`.
+  `bk_ecs_physics_sync_push(s, w)` brings the physics world up to date with world `w` (removes bodies of dead or
+  collider-less entities, makes bodies for new colliders, applies changed colliders and velocities, moves bodies whose
+  entity was moved); `bk_ecs_physics_sync_step(s, dt, &steps)` steps the physics world (`steps`, which may be null,
+  gets the number of fixed steps taken); `bk_ecs_physics_sync_pull(s, w)` copies moving bodies' positions and
+  velocities back and sends `Contact` events; `bk_ecs_physics_sync_update(s, w, dt)` does all three.
+  `bk_ecs_physics_sync_entity_of(s, body, &e)` answers 1, or 0 for a body it did not make;
+  `bk_ecs_physics_sync_bodies(s, arr, cap, &count)` lists `BkEcsBody { body, entity }` by body id;
+  `bk_ecs_physics_sync_system`. Bodies it did not make are never touched.
+- **The animation sync** `BkEcsAnimSync`: `bk_ecs_anim_sync_new(&s)` (no clips), `bk_ecs_anim_sync_free`,
+  `bk_ecs_anim_sync_live_handles`. Clips by name: `bk_ecs_anim_sync_add_clip(s, name, len, anim)` adds or replaces a
+  copy of a `BkAnimation` (its own time is not used), `bk_ecs_anim_sync_remove_clip` answers 1, or 0 if there was
+  none, `bk_ecs_anim_sync_clip(s, name, len, &anim)` gives a new copy (free it with `bk_animation_free`; 1, or 0 and
+  null), `bk_ecs_anim_sync_clip_count(s, &n)` and `bk_ecs_anim_sync_clip_name(s, index, buf, cap, &len)` (name order).
+  `bk_ecs_anim_sync_update(s, w, dt)` advances every playing `SpriteAnim` by `dt` times its speed and sets its
+  `Sprite.frame`; `bk_ecs_anim_sync_system`.
+- **The emitter sync** `BkEcsEmitterSync`: `bk_ecs_emitter_sync_new(set, &s)` over a `BkParticleSet` (shared), with no
+  presets, `bk_ecs_emitter_sync_free`, `bk_ecs_emitter_sync_live_handles`. Presets by name:
+  `bk_ecs_emitter_sync_add_preset(s, name, len, &config)` adds or replaces a copy of a `BkEmitterConfig` (validated
+  first), `bk_ecs_emitter_sync_remove_preset` (1, or 0), `bk_ecs_emitter_sync_preset(s, name, len, &config)` (1, or 0
+  if there is none), `bk_ecs_emitter_sync_preset_count(s, &n)` and `bk_ecs_emitter_sync_preset_name(s, index, buf,
+  cap, &len)` (name order). `bk_ecs_emitter_sync_update(s, w, dt)` makes, moves and ends emitters for the world's
+  `Emitter` components, then updates the particle set by `dt`; `bk_ecs_emitter_sync_entity_of(s, emitter, &e)` answers
+  1 with the entity that owns an emitter of the set, or 0; `bk_ecs_emitter_sync_system`.
+- **The camera sync** `BkEcsCameraSync`: `bk_ecs_camera_sync_new(camera, &s)` over a `BkCamera` (shared),
+  `bk_ecs_camera_sync_free`, `bk_ecs_camera_sync_live_handles`. `bk_ecs_camera_sync_update(s, w, dt, &followed)` makes
+  the camera follow the world's target and updates it by `dt`: 1 with `followed` (which may be null) set to the target,
+  or 0 if there is none (the camera then stops following only if this sync made it follow).
+  `bk_ecs_camera_target(w, &e)` tells which entity it would follow; `bk_ecs_camera_sync_system`.
+- **Locks**: a call that takes a world and a sync locks the world first, then the sync, then what the sync drives. A
+  sync call from inside a system works on the lent world.
 - **Sprite drawing**: `bk_ecs_sprite_draws(w, arr, cap, &count)` lists the visible sprites as `BkEcsSpriteDraw
   { entity, image, frame, z, pos, opts }` in drawing order. `bk_ecs_draw_sprites(surface, draws, n, camera, images,
   image_count)` draws them, each with the picture of its image key from a `BkEcsSpriteImage { key, surface, sheet }`
@@ -2612,6 +2824,85 @@ int main(void) {
 }
 ```
 
+The syncs through their plain calls: a body made for a collider, an animation clip and an emitter preset by name.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+    BkEcsWorld *w = NULL;
+    bk_ecs_world_new(&w);
+    uint64_t box = 0;
+    bk_ecs_spawn(w, &box);
+    BkEcsTransform t = {{100.0f, 50.0f}, 0.0f, {1.0f, 1.0f}};
+    bk_ecs_set_transform(w, box, &t);
+    BkEcsCollider k;
+    bk_ecs_collider_rect(&k, BK_BODY_DYNAMIC, 16.0f, 16.0f);
+    bk_ecs_set_collider(w, box, &k);
+    BkEcsVelocity v = {{120.0f, 0.0f}, 0.0f};
+    bk_ecs_set_velocity(w, box, &v);
+
+    BkPhysicsWorld *pw = NULL;
+    bk_physics_world_new(64.0f, &pw);
+    BkEcsPhysicsSync *ps = NULL;
+    bk_ecs_physics_sync_new(pw, &ps);
+    bk_ecs_physics_sync_push(ps, w);
+    uint32_t steps = 0;
+    bk_ecs_physics_sync_step(ps, 0.5f, &steps);
+    bk_ecs_physics_sync_pull(ps, w);
+    BkEcsBody bodies[4];
+    size_t nb = 0;
+    bk_ecs_physics_sync_bodies(ps, bodies, 4, &nb);
+    uint64_t owner = 0;
+    int mine = bk_ecs_physics_sync_entity_of(ps, bodies[0].body, &owner);
+    bk_ecs_get_transform(w, box, &t);
+    printf("%zu body after %u steps, owned by the box %d, x %g\n", nb, (unsigned)steps, mine && owner == box,
+           t.pos.x);
+
+    uint32_t frames[3] = {0, 1, 2};
+    double seconds[3] = {0.1, 0.1, 0.1};
+    BkAnimation *walk = bk_animation_new(frames, seconds, 3, BK_ANIM_LOOP);
+    BkEcsAnimSync *as = NULL;
+    bk_ecs_anim_sync_new(&as);
+    bk_ecs_anim_sync_add_clip(as, S("walk"), walk);
+    bk_animation_free(walk);
+    size_t clips = 0, len = 0;
+    uint8_t name[16];
+    bk_ecs_anim_sync_clip_count(as, &clips);
+    bk_ecs_anim_sync_clip_name(as, 0, name, sizeof name, &len);
+    printf("%zu clip: %.*s\n", clips, (int)len, (const char *)name);
+
+    BkParticleSet *set = NULL;
+    bk_particleset_new(7, &set);
+    BkEcsEmitterSync *es = NULL;
+    bk_ecs_emitter_sync_new(set, &es);
+    BkEmitterConfig smoke;
+    bk_emitter_config_init(&smoke);
+    bk_ecs_emitter_sync_add_preset(es, S("smoke"), &smoke);
+    BkEmitterConfig back;
+    int has = bk_ecs_emitter_sync_preset(es, S("smoke"), &back);
+    int gone = bk_ecs_emitter_sync_remove_preset(es, S("fire"));
+    size_t presets = 0;
+    bk_ecs_emitter_sync_preset_count(es, &presets);
+    printf("%zu preset (smoke %d, fire removed %d)\n", presets, has, gone);
+
+    bk_ecs_emitter_sync_free(es);
+    bk_particleset_free(set);
+    bk_ecs_anim_sync_free(as);
+    bk_ecs_physics_sync_free(ps);
+    bk_physics_world_free(pw);
+    bk_ecs_world_free(w);
+    size_t live = bk_ecs_physics_sync_live_handles() + bk_ecs_anim_sync_live_handles() +
+                  bk_ecs_emitter_sync_live_handles();
+    return nb == 1 && mine == 1 && owner == box && clips == 1 && has == 1 && gone == 0 && live == 0 ? 0 : 1;
+}
+```
+
 ## Data formats
 
 `bk_data_*` reads and writes JSON, XML, CSV and brightkiln's binary form (`BK_DATA_JSON`, `_XML`, `_CSV`,
@@ -2636,8 +2927,8 @@ none), never reused: a removed node's id stays invalid (`BK_ERR_INVALID`).
   with `bk_data_node_text` (strings, bignum digits, bytes, comments, CDATA, doctypes, instruction data) and
   `bk_data_node_name` (element names, instruction targets). `bk_data_same` compares two subtrees.
 - **Elements**: `bk_data_element_attr_count`, `_attr_name(index)`, `_attr_value(index)`, `_attr(name)` and
-  `_attr_pos(name)` (1 or 0), `_set_attr`, `_remove_attr`, `_text` (its strings and CDATA joined), `bk_data_element_namespace` and
-  `_attr_namespace` (1 with the URI, or 0), and `bk_data_normalize_text`.
+  `_attr_pos(name)` (1 or 0), `_set_attr`, `_remove_attr`, `_text` (its strings and CDATA joined),
+  `bk_data_element_namespace` and `_attr_namespace` (1 with the URI, or 0), and `bk_data_normalize_text`.
 - **Building**: `bk_data_add(doc, parent, key, key_len, &value, &node)` pushes into an array or element (null key) or
   inserts into an object (an existing key's value is replaced in place, keeping its id); `BK_DATA_K_ARRAY`,
   `_OBJECT` and `_ELEMENT` add empty ones. `bk_data_append` adds a repeated key, `bk_data_set` replaces a node's value
@@ -2734,14 +3025,13 @@ int main(void) {
 - **Writers**: `bk_data_writer_new(format, opts, &w)` writes to memory (`bk_data_writer_pending`, and
   `bk_data_writer_take(w, buf, cap, &len)` moves out and removes up to `cap` bytes; they arrive in pieces as the
   writer's buffer fills, and all of them after `bk_data_writer_finish`). `bk_data_writer_new_file` writes a file;
-  `bk_data_writer_new_lines` (JSON Lines) and `_new_multiple` (several binary values) take a path or null for
-  memory. Give it `BkDataEvent`s with `bk_data_writer_write` (strings as pointers and lengths, an element's
-  attributes as `BkDataAttr`s) or whole subtrees with `bk_data_writer_write_node`; the order is checked as it goes
-  and the first error stays. A CSV writer takes an array of rows (arrays or objects), with `bk_data_writer_columns` up front if you like;
-  an XML writer one node, or a document: `BK_DATA_EV_START_ARRAY`, the top-level nodes (one element among them),
-  `BK_DATA_EV_END_ARRAY`.
-  `bk_data_writer_depth` tells how many containers are open, and `bk_data_writer_finish` checks that everything is
-  closed.
+  `bk_data_writer_new_lines` (JSON Lines) and `_new_multiple` (several binary values) take a path or null for memory.
+  Give it `BkDataEvent`s with `bk_data_writer_write` (strings as pointers and lengths, an element's attributes as
+  `BkDataAttr`s) or whole subtrees with `bk_data_writer_write_node`; the order is checked as it goes and the first
+  error stays. A CSV writer takes an array of rows (arrays or objects), with `bk_data_writer_columns` up front if you
+  like; an XML writer one node, or a document: `BK_DATA_EV_START_ARRAY`, the top-level nodes (one element among them),
+  `BK_DATA_EV_END_ARRAY`. `bk_data_writer_depth` tells how many containers are open, and `bk_data_writer_finish`
+  checks that everything is closed.
 - **Leaks**: `bk_data_doc_live_handles`, `bk_data_reader_live_handles` and `bk_data_writer_live_handles` count the
   documents, readers and writers not yet freed (`bk_ecs_entity_map_live_handles` the entity maps).
 
@@ -2935,9 +3225,13 @@ These are compiled and run by the test suite on every change:
 - `tests/c/abi_smoke.c`: surfaces, drawing, PNG encode/decode.
 - `tests/c/gpu_smoke.c`: the GPU context, canvas and read-back.
 - `tests/c/run_smoke.c`: callback main loops for both windows, including a resize while running.
-- `tests/c/audio_smoke.c`: synthesis checked against libm, a WAV file read by hand (and streamed: every sample checked),
-  a stream voice against the same file loaded, a mixer with a bus and an effect, a soundboard, a silent output, and misuse
-  (double frees, wrong-kind handles, one mixer from four threads).
+- `tests/c/display_smoke.c`: the software window's size options: a surface that follows the window, switching
+  modes, size limits, several windows at once with their own ids and events, and one run loop drawing several.
+- `tests/c/gpu_display_smoke.c`: the GPU window's size, mode and vsync options: a canvas that follows the window,
+  switching modes, size limits and vsync.
+- `tests/c/audio_smoke.c`: synthesis checked against libm, a WAV file read by hand (and streamed: every sample
+  checked), a stream voice against the same file loaded, a mixer with a bus and an effect, a soundboard, a silent
+  output, and misuse (double frees, wrong-kind handles, one mixer from four threads).
 - `tests/c/gamepad_smoke.c`: gamepads with virtual pads: events and polling agreeing, deadzones, raw controls, rumble,
   removal, slots, a full queue, misuse, and one handle from four threads.
 - `tests/c/actions_smoke.c`: input actions: names and ids, bindings as text, edges and values from window events, raw
@@ -2952,6 +3246,10 @@ These are compiled and run by the test suite on every change:
   save and load, drawing through a camera on a surface and (with `-DBK_GPU`) a GPU canvas, and misuse.
 - `tests/c/tilecollide_smoke.c`: tile colliders: every way of saying which cells are solid, the merge, edits and
   syncs into a grid and a world, ids kept by unchanged chunks, one target at a time, parallax cameras, and misuse.
+- `tests/c/particles_smoke.c`: particles: the seeded generator, configs, emitters (bursts, rate, duration, position
+  and angle, local space, replay from a saved generator state, dropping), particle sets with one-shots and views,
+  tint and additive blending, drawing on a surface and (with `-DBK_GPU`) a GPU canvas, preset text, collision with a
+  grid, a tile collider and a physics world, and misuse.
 - `tests/c/ecs_smoke.c`: the ECS: components, a C system with commands and events, the hierarchy, transforms and world
   text.
 - `tests/c/ecs_sync_smoke.c`: the ECS built-ins: typed components, every sync as a system in one schedule, sprite

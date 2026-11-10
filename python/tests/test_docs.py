@@ -102,11 +102,8 @@ def run_c_example(code, tmp_path):
     assert run.returncode == 0, f"the C example exited with {run.returncode}:\n{run.stdout}{run.stderr}"
 
 
-# Prefixes whose C functions must all be named in docs/c-api.md or docs/audio.md (scripts/check_c_docs.py);
-# widened as the rest of the C API is documented.
-C_DOCUMENTED = ("bk_data_", "bk_ecs_prefab_", "bk_ecs_entity_map_", "bk_ecs_component_to_data",
-                "bk_ecs_component_from_data", "bk_ecs_world_to_data", "bk_ecs_world_write_data", "bk_ecs_world_save_data", "bk_ecs_world_load_data",
-                "bk_ecs_world_read_data", "bk_ecs_world_to_text_flat", "bk_ecs_world_text_error_position")
+# Every C function must be named in docs/c-api.md or docs/audio.md (scripts/check_c_docs.py).
+C_DOCUMENTED = ("bk_",)
 
 
 def test_the_c_api_docs_name_every_function():
