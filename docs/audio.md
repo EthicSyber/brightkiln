@@ -704,7 +704,9 @@ taking the mixer.
 The same in C: `bk_audio_*` for buffers, files and synthesis, `bk_audio_stream_*` for streams, `bk_mixer_*`,
 `bk_soundboard_*` and `bk_audio_output_*`.
 Define `BK_AUDIO` before including the header to see these declarations. [The C guide](c-api.md#audio) gives the
-conventions; `tests/c/audio_smoke.c` is a complete program.
+conventions (handles written through the last argument, `BK_ERR_HANDLE` for freed ones, 1/0 answers for lookups);
+`tests/c/audio_smoke.c` is a complete program. Every call below returns `BK_OK` or a negative `BK_ERR_*` code unless it
+says otherwise; output pointers marked "may be null" can be left out.
 
 ```c
 #define BK_AUDIO 1
@@ -729,6 +731,257 @@ int main(void) {
   bk_audio_buffer_free(beep);
   return 0;
 }
+```
+
+### Buffers in C
+
+- **Making one:** `bk_audio_buffer_new(rate, channels, frames, &buf)` is silence (channels 1 to 8, rate 1000 to 768000);
+  `bk_audio_buffer_from_samples(rate, channels, samples, count, &buf)` copies `count` interleaved floats (a whole number
+  of frames; values that are not numbers become 0) and `bk_audio_buffer_from_i16` the same from 16-bit integers
+  (-32768 is -1.0). `bk_audio_buffer_clone(buf, &copy)` copies one.
+- **Reading it:** `bk_audio_buffer_info(buf, &rate, &channels, &frames)` (any pointer may be null);
+  `bk_audio_buffer_read(buf, start, out, cap, &written)` copies interleaved samples from sample `start` (at most `cap`),
+  `bk_audio_buffer_read_i16` as 16-bit integers (clipped, rounded); `bk_audio_buffer_level(buf, &peak, &rms)`.
+- **Editing in place:** `bk_audio_buffer_gain(buf, factor)` (0 to 1000), `bk_audio_buffer_gain_db(buf, db)`,
+  `bk_audio_buffer_normalize(buf, target_peak, &factor)` (the factor used; may be null), `bk_audio_buffer_fade_in(buf,
+  frames)` and `bk_audio_buffer_fade_out` (the first or last `frames`), `bk_audio_buffer_envelope(buf, attack, decay,
+  sustain, release)` (seconds, sustain 0 to 1), `bk_audio_buffer_reverse`, `bk_audio_buffer_remove_dc`,
+  `bk_audio_buffer_append(buf, other)` (same rate and channels; `other` may be `buf` itself) and
+  `bk_audio_buffer_mix_in(buf, other, offset, gain)` (mixed in from frame `offset`; the buffer grows if need be).
+- **New buffers from one:** `bk_audio_buffer_slice(buf, start, end, &part)` (frames, clamped),
+  `bk_audio_buffer_trim_silence(buf, threshold, &trimmed)`, `bk_audio_buffer_to_channels(buf, channels, &converted)`
+  (mono is spread or summed, more channels mixed down) and `bk_audio_buffer_resample(buf, rate, &converted)`.
+
+### Files and synthesis in C
+
+- **Reading:** `bk_audio_decode(data, len, &buf)` from bytes, `bk_audio_decode_file(path, path_len, &buf)` from a file
+  (`BK_ERR_IO` if it cannot be read, `BK_ERR_DECODE` if it is not audio this library reads).
+  `bk_audio_detect_format(data, len, name, cap)` writes the format's name (`wav`, `aiff`, `caf`, `flac`, `ogg` or `mp3`;
+  not zero-terminated) and returns its length, or 0 if the bytes are none of them.
+- **Writing:** `bk_audio_encode_wav(buf, format, &bytes, &len)` (release with `bk_buffer_free`) and
+  `bk_audio_save_wav(buf, path, path_len, format)`, `format` one of `BK_WAV_PCM16`, `BK_WAV_PCM24`, `BK_WAV_FLOAT32`.
+- **Making sound:** `bk_audio_tone` (a `BK_WAVE_*`), `bk_audio_sweep(wave, pulse_width, from_hz, to_hz, secs, rate,
+  amplitude, curve, &buf)` (`BK_SWEEP_LINEAR` or `BK_SWEEP_EXPONENTIAL`) and `bk_audio_noise(kind, secs, rate, amplitude,
+  seed, &buf)` (`BK_NOISE_WHITE`, `_PINK` or `_BROWN`; the same seed gives the same noise) all make mono buffers.
+- **Pitches:** `bk_audio_note_frequency(name, len, &hz)` reads a note name such as `A4`, `C#3` or `Bb2`
+  (`BK_ERR_INVALID` for anything else); `bk_audio_midi_frequency(note)` returns the frequency of a MIDI note number
+  directly (69 is 440 Hz; fractions are cents).
+
+```c
+#define BK_AUDIO 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *a = NULL, *hiss = NULL, *part = NULL;
+  double hz = 0;
+  if (bk_audio_note_frequency("A4", 2, &hz) || hz != 440.0 || bk_audio_midi_frequency(81) != 880.0) return 1;
+  if (bk_audio_tone(BK_WAVE_SQUARE, 0.5f, hz, 0.5, 8000, 0.5f, &a)) return 2;
+  if (bk_audio_noise(BK_NOISE_PINK, 0.25, 8000, 0.1f, 7, &hiss)) return 3;
+  if (bk_audio_buffer_mix_in(a, hiss, 2000, 1.0f) || bk_audio_buffer_fade_out(a, 800)) return 4;
+  float factor = 0, peak = 0;
+  if (bk_audio_buffer_normalize(a, 0.8f, &factor) || bk_audio_buffer_level(a, &peak, NULL)) return 5;
+  if (bk_audio_buffer_slice(a, 0, 1000, &part)) return 6;
+  uint32_t rate = 0;
+  uint16_t channels = 0;
+  size_t frames = 0;
+  bk_audio_buffer_info(part, &rate, &channels, &frames);
+  printf("%u Hz, %u channel(s), %zu frames, peak %.2f\n", rate, channels, frames, peak);
+
+  uint8_t *wav = NULL;
+  size_t len = 0;
+  char name[8];
+  if (bk_audio_encode_wav(part, BK_WAV_PCM16, &wav, &len)) return 7;
+  size_t name_len = bk_audio_detect_format(wav, len, (uint8_t *)name, sizeof name);
+  printf("%.*s, %zu bytes\n", (int)name_len, name, len);
+  bk_buffer_free(wav, len);
+  bk_audio_buffer_free(part);
+  bk_audio_buffer_free(hiss);
+  bk_audio_buffer_free(a);
+  return frames == 1000 && name_len == 3 ? 0 : 8;
+}
+```
+
+### The mixer in C
+
+- **Sounds:** `bk_mixer_load(m, buf, &sound)` converts a buffer to the mixer's rate and channels and gives a sound id;
+  `bk_mixer_sound_frames(m, sound, &frames)` (1 if found, 0 if not) and `bk_mixer_unload(m, sound)` (stops its voices;
+  1 if it was loaded, 0 if not).
+- **Voices:** `bk_mixer_play(m, sound, &opt, &voice)` with a `BkPlayOptions` from `bk_play_options_default` (volume,
+  pan, pitch, loops (0 for ever), priority, bus, loop points, delay, start frame, fade-in). Then, each answering 1 if
+  the voice was there and 0 if not: `bk_mixer_set_volume(m, voice, v)` (it glides), `bk_mixer_set_pan`,
+  `bk_mixer_set_pitch`, `bk_mixer_pause`, `bk_mixer_resume`, `bk_mixer_stop(m, voice, fade_frames)` (0: at once),
+  `bk_mixer_is_playing` (playing, waiting to start or paused) and `bk_mixer_position(m, voice, &frames)`.
+  `bk_mixer_stop_all(m, fade_frames)` stops every voice.
+- **Voice limits and events:** `bk_mixer_set_max_voices(m, n)` (1 to 1024); `bk_mixer_voices(m, &playing, &max)`.
+  When every voice is busy, a new voice takes the lowest-priority one (the oldest of those) unless every voice has
+  a higher priority than it, in which case `bk_mixer_play` refuses it with `BK_ERR_INVALID`.
+  `bk_mixer_take_events(m, events, cap, &count)` hands over what happened since the last call, oldest first, as
+  `BkMixerEvent { kind, voice }` with `kind` `BK_MIXER_EVENT_FINISHED` or `BK_MIXER_EVENT_STOLEN`; events that do not
+  fit stay for the next call.
+- **Rendering:** `bk_mixer_render(m, frames, &buf)` makes a new buffer; `bk_mixer_render_into(m, out, count)` fills
+  your array (`count` interleaved samples, a whole number of frames, else `BK_ERR_INVALID`).
+  `bk_mixer_info(m, &rate, &channels, &frames_rendered)` (any pointer may be null).
+- **Buses:** `bk_mixer_add_bus(m, name, len, parent, &bus)` (a name of 1 to 64 bytes, playing into bus `parent`;
+  `BK_BUS_MASTER` is 0), `bk_mixer_bus_by_name(m, name, len, &bus)` (1 if found, 0 if not), `bk_mixer_bus_count(m,
+  &count)` (buses are numbered 0 to count - 1), `bk_mixer_bus_info(m, bus, name, cap, &name_len, &parent, &volume,
+  &muted)` (the name is not zero-terminated and its full length goes to `name_len`; the master is its own parent; any
+  output may be null), `bk_mixer_set_bus_volume(m, bus, v)` (0 to 16), `bk_mixer_set_bus_muted(m, bus, on)`,
+  `bk_mixer_set_master_volume(m, v)` (0 to 16) and `bk_mixer_set_limiter(m, on, ceiling, release_secs)` for the
+  master's limiter. Play a voice into a bus with `opt.bus`.
+- **Effects:** fill a `BkEffect` with `bk_effect_default(kind, &fx)` (`BK_EFFECT_FILTER`, `_DELAY`, `_REVERB`,
+  `_COMPRESSOR`, `_DISTORTION` or `_CHORUS`; `bk_effect_flanger` for a flanger) and change the fields its kind uses.
+  `bk_mixer_add_effect(m, target_kind, target, index, &fx, &id)` puts it on a voice (`BK_TARGET_VOICE`, `target` a voice
+  id) or a bus (`BK_TARGET_BUS`, a bus number) at position `index` (0 first; `SIZE_MAX` or anything past the end is
+  the end; at most `BK_EFFECT_MAX_PER_TARGET`). These answer 1 if the effect was there and 0 if not:
+  `bk_mixer_set_effect(m, id, &fx)` (same kind; settings glide), `bk_mixer_remove_effect(m, id)` (it fades out first),
+  `bk_mixer_set_effect_bypassed(m, id, on)`, `bk_mixer_effect_bypassed(m, id, &bypassed)` and
+  `bk_mixer_get_effect(m, id, &fx, curve, cap)` (the settings as clamped; a distortion's curve points are copied to
+  `curve`, at most `cap`, with the full count in `fx.curve_len` and `fx.curve` set to null).
+  `bk_mixer_effects(m, target_kind, target, ids, cap, &count)` lists a target's effects in order.
+
+```c
+#define BK_AUDIO 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *blip = NULL;
+  BkMixer *m = NULL;
+  if (bk_audio_tone(BK_WAVE_TRIANGLE, 0.5f, 330.0, 0.05, 8000, 0.5f, &blip) || bk_mixer_new(8000, 2, &m)) return 1;
+  uint64_t sound = 0, a = 0, b = 0, fx_id = 0;
+  uint32_t sfx = 0, found = 0;
+  if (bk_mixer_load(m, blip, &sound) || bk_mixer_add_bus(m, "sfx", 3, BK_BUS_MASTER, &sfx)) return 2;
+  if (bk_mixer_bus_by_name(m, "sfx", 3, &found) != 1 || found != sfx) return 3;
+
+  BkEffect fx;
+  bk_effect_default(BK_EFFECT_FILTER, &fx);
+  fx.filter_kind = BK_FILTER_LOW_PASS;
+  fx.freq_hz = 1200.0f;
+  if (bk_mixer_add_effect(m, BK_TARGET_BUS, sfx, SIZE_MAX, &fx, &fx_id)) return 4;
+  bk_mixer_set_bus_volume(m, sfx, 0.8f);
+
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.bus = sfx;
+  if (bk_mixer_play(m, sound, &opt, &a)) return 5;
+  opt.loops = 0;                                    /* for ever */
+  if (bk_mixer_play(m, sound, &opt, &b)) return 6;
+  bk_mixer_set_pan(m, b, 0.75f);
+
+  static float block[2 * 800];
+  bk_mixer_render_into(m, block, 2 * 800);          /* 0.1 s: voice a has ended, b loops */
+  if (bk_mixer_stop(m, b, 80) != 1) return 7;
+  bk_mixer_render_into(m, block, 2 * 800);
+
+  BkMixerEvent ev[8];
+  size_t n = 0, playing = 0, max = 0;
+  bk_mixer_take_events(m, ev, 8, &n);
+  for (size_t i = 0; i < n; i++)
+    printf("voice %s: %s\n", ev[i].voice == a ? "a" : "b", ev[i].kind == BK_MIXER_EVENT_FINISHED ? "finished" : "stolen");
+  bk_mixer_voices(m, &playing, &max);
+  printf("%zu playing of %zu, effect still there: %d\n", playing, max, bk_mixer_set_effect_bypassed(m, fx_id, 1));
+  bk_mixer_free(m);
+  bk_audio_buffer_free(blip);
+  return n == 2 && playing == 0 ? 0 : 8;
+}
+```
+
+### The soundboard in C
+
+- **Making one:** `bk_soundboard_new(m, name, len, &board)` is empty, over mixer `m` (which it keeps alive).
+  `bk_soundboard_load(m, path, len, trusted, &board)` builds one from a layout file: its buses are added to the mixer
+  and each pad's sound file is read from next to the layout (unless `trusted` is nonzero, sound paths must stay inside
+  that folder); `bk_soundboard_from_json(m, json, json_len, base_dir, base_len, trusted, &board)` does the same from
+  layout text, finding files relative to `base_dir`. A pad whose file cannot be read is still added, without a sound,
+  and `bk_soundboard_problems(board, buf, cap, &len)` lists those, one per line (not zero-terminated; empty for a
+  board made with `bk_soundboard_new`).
+- **Pads** are numbered 0 to count - 1 (`bk_soundboard_pad_count(board, &count)`). Fill a `BkPad` with
+  `bk_pad_default(name, len, &pad)` (`mode` `BK_PAD_ONE_SHOT`, `_LOOP` or `_HOLD`, `bus` by name, `has_key`/`key`,
+  volume, pan, pitch in semitones, polyphony, choke group (-1 none), fade-out). `bk_soundboard_add_pad(board, &pad,
+  sound, &index)` loads `sound` for it (null for a pad with no sound yet); `bk_soundboard_get_pad(board, i, &pad)`,
+  `bk_soundboard_set_pad(board, i, &pad)` (checked: if the settings are not valid nothing changes),
+  `bk_soundboard_set_pad_sound(board, i, sound)`, `bk_soundboard_has_sound(board, i)` (1 or 0, also 0 for no such
+  pad) and `bk_soundboard_remove_pad(board, i)` (its voices stop and its sound is unloaded; later pads move up).
+- **Playing:** `bk_soundboard_press(board, i, &voice)` answers 1 with the voice it started (may be null), or 0 if it
+  started nothing (no sound, or a loop pad this press stopped). `bk_soundboard_release(board, i)` (a hold pad stops),
+  `bk_soundboard_is_active(board, i)` (1 while it sounds), `bk_soundboard_stop_pad(board, i)` (with the pad's
+  fade-out) and `bk_soundboard_stop_all(board)`. `bk_soundboard_press_key(board, key, pads, cap, &count)` presses every
+  pad bound to `key` and lists them; if the mixer refused one (every voice busy with something more important), the
+  others are still pressed and listed, and the result is `BK_ERR_INVALID` with the first refusal as the message.
+  `bk_soundboard_release_key(board, key)` releases them.
+- **Saving:** `bk_soundboard_to_json(board, &bytes, &len)` (the mixer's buses and the pads; release with
+  `bk_buffer_free`) and `bk_soundboard_save(board, path, len)`.
+
+```c
+#define BK_AUDIO 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *kick = NULL;
+  BkMixer *m = NULL;
+  BkSoundboard *board = NULL, *copy = NULL;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 60.0, 0.2, 8000, 0.9f, &kick) || bk_mixer_new(8000, 2, &m)) return 1;
+  if (bk_soundboard_new(m, "drums", 5, &board)) return 2;
+  BkPad pad;
+  bk_pad_default("kick", 4, &pad);
+  pad.has_key = 1;
+  pad.key = BK_K_SPACE;
+  size_t index = 0, count = 0, pads[4];
+  if (bk_soundboard_add_pad(board, &pad, kick, &index)) return 3;
+  if (bk_soundboard_press_key(board, BK_K_SPACE, pads, 4, &count) || count != 1) return 4;
+  printf("pad %zu active: %d\n", pads[0], bk_soundboard_is_active(board, pads[0]));
+  bk_soundboard_stop_all(board);
+
+  uint8_t *json = NULL;
+  size_t len = 0, problems = 0;
+  char buf[64];
+  if (bk_soundboard_to_json(board, &json, &len)) return 5;
+  if (bk_soundboard_from_json(m, (const char *)json, len, ".", 1, 0, &copy)) return 6;
+  bk_soundboard_pad_count(copy, &count);
+  bk_soundboard_problems(copy, (uint8_t *)buf, sizeof buf, &problems);
+  printf("copy: %zu pad(s), has sound: %d, problems: %zu bytes\n", count, bk_soundboard_has_sound(copy, 0), problems);
+  bk_buffer_free(json, len);
+  bk_soundboard_free(copy);
+  bk_soundboard_free(board);
+  bk_mixer_free(m);
+  bk_audio_buffer_free(kick);
+  return count == 1 ? 0 : 7;
+}
+```
+
+### Output and streams in C
+
+- `bk_audio_output_start_default(&out)` opens the system's default sound output and starts it (`BK_ERR_DEVICE` if
+  there is none); `bk_audio_output_start_silent(rate, channels, &out)` runs the same audio thread with no sound card
+  (blocks are pulled in real time and thrown away), for tests and machines without sound. `bk_audio_output_mixer(out,
+  &m)` gives the mixer it plays; `bk_audio_output_info(out, &rate, &channels)` (either may be null);
+  `bk_audio_output_status(out, &st)` fills a `BkOutputStatus` (`callbacks`, `frames`, `contended`: blocks played as
+  silence because a call held the mixer, `panics`).
+- `bk_audio_stream_info(s, &rate, &channels, &frames)` gives what the file says (`frames` -1 if it does not say; any
+  pointer may be null; works in every state) and `bk_audio_stream_format(s, buf, cap, &len)` its format's name (not
+  zero-terminated). The rest of streaming is in [the C guide](c-api.md#audio).
+
+```
+BkAudioOutput *out = NULL;
+BkMixer *m = NULL;
+BkAudioStream *music = NULL;
+uint64_t voice = 0;
+bk_audio_output_start_default(&out);                       /* or bk_audio_output_start_silent(48000, 2, &out) */
+bk_audio_output_mixer(out, &m);
+bk_audio_stream_open("music.ogg", 9, &music);
+BkPlayOptions opt;  bk_play_options_default(&opt);  opt.loops = 0;
+BkStreamOptions so; bk_stream_options_default(&so);
+bk_mixer_play_stream(m, music, &opt, &so, &voice);          /* plays through the speakers */
+/* ... later */
+bk_mixer_stop(m, voice, 4800);
+bk_audio_stream_free(music);
+bk_mixer_free(m);
+bk_audio_output_free(out);
 ```
 
 ## MP3 notes

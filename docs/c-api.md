@@ -100,6 +100,127 @@ int main(void) {
 }
 ```
 
+## Drawing on surfaces
+
+A `BkSurface` is an RGBA image in memory. Every drawing call takes any `int32_t` coordinates (what falls outside the
+surface, or outside its clip rectangle from [`bk_surface_set_clip`](#sprites-and-clipping), is skipped), blends
+translucent colours over what is there, and returns `BK_OK` or `BK_ERR_NULL`.
+
+- **Making one:** `bk_surface_new(w, h)` (transparent black), `bk_surface_from_rgba(w, h, data, len)` (copies `len`
+  bytes of RGBA, which must be `w * h * 4`) and `bk_surface_load(data, len)` (decodes PNG or JPEG bytes). Each returns
+  `NULL` on failure; free with `bk_surface_free`. `bk_surface_width` and `bk_surface_height` give the size (0 for
+  `NULL`).
+- **Pixels:** `bk_surface_set_pixel(s, x, y, rgba)` blends one pixel (outside: nothing happens);
+  `bk_surface_get_pixel(s, x, y, &rgba)` reads one exactly (`BK_ERR_INVALID` outside); `bk_surface_fill(s, rgba)`
+  replaces every pixel. For exact translucent pixels, build the surface with `bk_surface_from_rgba`.
+- **Shapes:** `bk_draw_rect(s, x, y, w, h, rgba)` and `bk_draw_rect_outline(s, x, y, w, h, thickness, rgba)` (the
+  outline is drawn inward), `bk_draw_circle(s, cx, cy, r, rgba)` and `bk_draw_circle_outline`, `bk_draw_line(s, x0, y0,
+  x1, y1, rgba)` (one pixel wide) and `bk_draw_line_thick(s, x0, y0, x1, y1, width, rgba)` (a filled quad; a width of 1
+  or less draws `bk_draw_line`), and `bk_draw_polygon(s, pts, n, rgba)`, filled by the even-odd rule, `pts` holding `n`
+  (x, y) pairs (`2 * n` values).
+- **Copying:** `bk_blit(dst, src, x, y)` draws `src` onto `dst` with its top-left at (x, y), blended and clipped
+  (`BK_ERR_INVALID` if `dst` and `src` are the same surface). `bk_surface_blit_ex` adds scaling, rotation, flips and
+  more (see [Sprites and clipping](#sprites-and-clipping)).
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  uint8_t rgba[2 * 2 * 4] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128};
+  BkSurface *tile = bk_surface_from_rgba(2, 2, rgba, sizeof rgba);
+  BkSurface *s = bk_surface_new(32, 24);
+  if (!tile || !s) return 1;
+  bk_surface_fill(s, 0x000000ffu);
+  bk_draw_rect_outline(s, 0, 0, 32, 24, 2, 0x808080ffu);
+  bk_draw_line(s, 2, 2, 29, 21, 0xffff00ffu);
+  bk_draw_line_thick(s, 2, 21, 29, 2, 3.0f, 0x00ffffffu);
+  bk_draw_circle_outline(s, 16, 12, 6, 0xff00ffffu);
+  int32_t tri[] = {4, 20, 10, 20, 7, 14};
+  bk_draw_polygon(s, tri, 3, 0xff8000ffu);
+  bk_surface_set_pixel(s, 100, 100, 0xffffffffu);        /* outside: nothing happens */
+  if (bk_blit(s, tile, 20, 2) || bk_blit(s, s, 0, 0) != BK_ERR_INVALID) return 2;
+
+  uint32_t px = 0;
+  bk_surface_get_pixel(s, 21, 3, &px);                    /* the tile's last pixel, half white over black */
+  printf("%ux%u, pixel %08x\n", bk_surface_width(s), bk_surface_height(s), px);
+  bk_surface_free(tile);
+  bk_surface_free(s);
+  return px == 0x808080ffu ? 0 : 3;
+}
+```
+
+## The GPU
+
+With `BK_GPU` defined (and a library built with the `gpu` feature), the same drawing runs on the graphics card.
+`bk_gpu_context_new()` opens a device without a window (`NULL` if there is none; free with `bk_gpu_context_free`), and
+`bk_gpu_context_adapter_name(ctx, buf, cap)` describes it (copied to `buf`, not zero-terminated; returns the full
+length). A GPU window has its own context and a canvas (see [More than one window](#more-than-one-window)).
+
+- **Canvases:** `bk_gpu_canvas_new(ctx, w, h)` (`NULL` on failure; free with `bk_gpu_canvas_free`, never a window's
+  own canvas), `bk_gpu_canvas_width` and `bk_gpu_canvas_height`. Drawing is queued: `bk_gpu_canvas_flush(c)` sends
+  it to the GPU, and `bk_gpu_canvas_read(c)` flushes and copies the canvas into a new `BkSurface` (`NULL` on failure).
+  `bk_gpu_canvas_clear(c, rgba)` fills the whole canvas, discarding what was drawn before it.
+- **Images:** `bk_gpu_image_new(ctx, surface)` uploads a surface (`NULL` on failure; free with `bk_gpu_image_free`;
+  `bk_gpu_image_width` and `bk_gpu_image_height`); `bk_gpu_window_image_new(window, surface)` makes one for a window's
+  canvas. `bk_gpu_blit(canvas, image, x, y)` draws it; the image and canvas must belong to the same context
+  (`BK_ERR_INVALID` otherwise). `bk_gpu_canvas_blit_ex` is under [Sprites and clipping](#sprites-and-clipping).
+- **Shapes,** with the same arguments and the same pixels as the surface calls (within 2 per channel):
+  `bk_gpu_fill_rect`, `bk_gpu_rect_outline`, `bk_gpu_fill_circle`, `bk_gpu_circle_outline`, `bk_gpu_line`,
+  `bk_gpu_line_thick` and `bk_gpu_fill_polygon` (even-odd); text with `bk_gpu_font_draw`.
+- **Particles:** `bk_gpu_canvas_draw_particles(canvas, particles, count, &style, image, camera)`,
+  `bk_gpu_canvas_draw_particleset(canvas, set, &style, image, camera)` and `bk_gpu_canvas_draw_emitter(canvas,
+  emitter, &style, image, camera)` draw in one batch what the `bk_surface_draw_*` twins draw (see
+  [Particles](#particles)); the image must belong to the canvas's context.
+- **The GPU window's twins** of the software window's calls work the same way: `bk_gpu_window_open(w, h, title)` (main
+  thread; `NULL` on failure), `bk_gpu_window_set_title`, `bk_gpu_window_set_size` (`bk_display_set_title(d, title)`
+  and `bk_display_set_size(d, w, h)` for the software window: a zero-terminated title, and a size in logical pixels
+  that the window system may decline), `bk_gpu_window_adapter_name` (like the context's),
+  [input](#input) (`bk_gpu_window_key_down`, `bk_gpu_window_pressed_keys`, `bk_gpu_window_pointer_state`,
+  `bk_gpu_window_set_key_repeat`, `bk_gpu_window_set_cursor_visible`, `bk_gpu_window_set_cursor_grab`,
+  `bk_gpu_window_set_cursor`, `bk_gpu_window_cursor`, `bk_gpu_window_drop_path`) and
+  [window modes and monitors](#window-modes-monitors-and-vsync) (`bk_gpu_window_window_mode`,
+  `bk_gpu_window_set_window_mode`, `bk_gpu_window_monitor_count`, `bk_gpu_window_current_monitor`,
+  `bk_gpu_window_monitor_info`, `bk_gpu_window_monitor_name`, `bk_gpu_window_video_modes`).
+
+A GPU program needs a device, so this example is not run by the tests:
+
+```
+#define BK_GPU 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkGpuContext *ctx = bk_gpu_context_new();
+  if (!ctx) { printf("no GPU here\n"); return 0; }
+  char name[128];
+  size_t n = bk_gpu_context_adapter_name(ctx, (uint8_t *)name, sizeof name);
+  printf("%.*s\n", (int)(n < sizeof name ? n : sizeof name), name);
+
+  BkSurface *pic = bk_surface_new(4, 4);
+  bk_surface_fill(pic, 0xff0000ffu);
+  BkGpuImage *img = bk_gpu_image_new(ctx, pic);
+  BkGpuCanvas *c = bk_gpu_canvas_new(ctx, 32, 32);
+  if (!img || !c) return 1;
+  bk_gpu_canvas_clear(c, 0x000000ffu);
+  bk_gpu_fill_rect(c, 2, 2, 8, 8, 0x00ff00ffu);
+  bk_gpu_line_thick(c, 0, 31, 31, 0, 2.0f, 0xffffffffu);
+  bk_gpu_blit(c, img, 20, 20);
+  BkSurface *back = bk_gpu_canvas_read(c);                /* flushes, then copies */
+  uint32_t px = 0;
+  bk_surface_get_pixel(back, 21, 21, &px);
+  printf("%ux%u canvas, pixel %08x\n", bk_gpu_canvas_width(c), bk_gpu_canvas_height(c), px);   /* ff0000ff */
+  bk_surface_free(back);
+  bk_gpu_canvas_free(c);
+  bk_gpu_image_free(img);
+  bk_surface_free(pic);
+  bk_gpu_context_free(ctx);
+  return 0;
+}
+```
+
 ## Input
 
 Events arrive as a `BkInputEvent` from `bk_display_poll` / `bk_gpu_window_poll` or in the callbacks below. Its `kind`
@@ -392,8 +513,8 @@ int32_t bk_gpu_window_close(BkGpuWindow *d);
 ## Audio
 
 Define `BK_AUDIO` before including `brightkiln.h` to see these declarations (the library has them when it is built with the
-`audio` feature, which is on by default). What each part does is explained in [the audio guide](audio.md); the example there
-is compiled and run by the tests.
+`audio` feature, which is on by default). What each part does is explained in [the audio guide](audio.md), and its
+[From C](audio.md#from-c) section describes every audio call, with examples the tests compile and run.
 
 - **Five handle types:** `BkAudioBuffer`, `BkMixer`, `BkSoundboard`, `BkAudioOutput` and `BkAudioStream`. They are made
   by functions that write the new handle through their last argument and return a status, and freed with
