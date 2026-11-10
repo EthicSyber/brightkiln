@@ -214,6 +214,15 @@
   depth limit unless `max_depth` is given, and are strict unless given a mapping keyword. `ecs.WorldTextError` has
   a `column`, and reads as `line 3, column 9: msg`. New python/tests/test_world_data.py: the library's error tables,
   random prefab worlds through JSON, binary and XML (compact and pretty), prefab redefinition, a 20 000-deep world.
+- Piece 5b, python/data_demo.py, a level-data browser: a level kept as JSON (entities), CSV (tile grid) and XML
+  (settings), written by the demo into its folder, shown as a tree of nodes (a `ui.RowSource` keyed by node id) with
+  an inspector of the selected node (kind, path, line and column; values and attributes edited through `Node.set`
+  and `set_attr`) and drawn from all three through the mapping layer (dataclasses, an Enum, a `#text` field, read in
+  place from the XML element). F1 writes every document in every format with its size and a round-trip check (or
+  the library's reason a format cannot hold it), F2 streams a generated JSON Lines file through `data.Writer` and
+  then `data.Reader` 64 KiB a tick with a progress bar, F3 shows broken files' errors with line, column and path
+  and a mark under the column, F4 saves an entity world (a prefab and its instances) inside a save document and
+  loads it back. Both loops, both windows; tests in python/tests/test_demos.py.
 
 ## 0.31.0 (2026-11-07)
 

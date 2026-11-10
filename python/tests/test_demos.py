@@ -2,6 +2,7 @@
 
 Needs a display (e.g. xvfb-run). The GPU demo also needs a GPU window. BRIGHTKILN_REQUIRE_DISPLAY turns a
 window that cannot open into a failure."""
+import json
 import math
 import os
 import subprocess
@@ -68,15 +69,20 @@ CASES = [
     ("window_demo.py", ["--gpu", "--poll"]),
     ("window_demo.py", ["--second"]),
     ("window_demo.py", ["--gpu", "--poll", "--second"]),
+    ("data_demo.py", []),
+    ("data_demo.py", ["--poll"]),
+    ("data_demo.py", ["--gpu"]),
+    ("data_demo.py", ["--gpu", "--poll"]),
 ]
 
 
 @pytest.mark.parametrize("script,extra", CASES, ids=lambda v: " ".join(v) if isinstance(v, list) else v)
-def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
+def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra, tmp_path):
     if (script == "bounce_gpu.py" or "--gpu" in extra) and not (gpu.HAS_WINDOW and gpu.is_available()):
         pytest.skip("libbrightkiln has no GPU window support")
     r = subprocess.run(
-        [sys.executable, os.path.join(PYTHON_DIR, script), "--frames", "20", "--log-stalls", *extra],
+        [sys.executable, os.path.join(PYTHON_DIR, script), "--frames", "20", "--log-stalls", *extra,
+         *(["--dir", str(tmp_path / "data")] if script == "data_demo.py" else [])],
         capture_output=True,
         text=True,
         timeout=120,
@@ -130,6 +136,11 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra):
         assert ("second window opened (id " in r.stdout) == ("--second" in extra), r.stdout
         assert ("second window closed" in r.stdout) == ("--second" in extra), r.stdout
         assert "mode: windowed, follow: on, drops: 0, cursor: auto" in r.stdout, r.stdout
+    if script == "data_demo.py":
+        assert "actions: prev_file, next_file, formats, stream, bad, world, write, reset, quit" in r.stdout, r.stdout
+        assert "files: entities.json, tiles.csv, settings.xml" in r.stdout, r.stdout
+        assert "file: entities.json, edits: 0, streamed: 0, errors shown: 0" in r.stdout, r.stdout
+        assert sorted(os.listdir(tmp_path / "data")) == ["bad", "entities.json", "settings.xml", "tiles.csv"]
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -2097,6 +2108,340 @@ def test_ecs_demo_draws_the_same_on_the_gpu():
             game.draw(surface, font)
             canvas = gpu.Canvas((demo.W, demo.H))
             game.draw(canvas, font)
+            a, b = surface.to_bytes(), canvas.to_bytes()
+            worst = max(abs(x - y) for x, y in zip(a, b))
+            assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
+    finally:
+        game.close()
+
+
+# ---- the data demo's browser, without a window
+
+
+def _data_game(tmp_path, records=2000):
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import data_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    return data_demo, data_demo.Game(str(tmp_path / "level"), records)
+
+
+def _rows(game):
+    """The tree's shown rows as (key, text)."""
+    u = game.ui
+    u.layout()
+    out = []
+    for i in range(u.view_row_count(game.tree)):
+        k = u.view_row_at(game.tree, i)
+        out.append(k)
+    return out
+
+
+def _edit_text(game, key, text):
+    """Type `text` over the inspector's editor of property `key` and commit it with Enter."""
+    u = game.ui
+    w = u.inspector_widget(game.insp, key)
+    assert w is not None
+    u.focus(w)
+    for _ in range(40):
+        _ui_key(game, bk.K_BACKSPACE)
+    game.handle(bk.Event(bk.TEXTINPUT, text=text))
+    _ui_key(game, bk.K_RETURN)
+    u.focus(game.view)  # back to the level, so the keys reach the actions
+    game.step(1 / 60)
+
+
+def test_data_demo_reads_three_formats_into_the_tree_and_the_level(tmp_path):
+    from brightkiln import data
+
+    demo, game = _data_game(tmp_path)
+    u = game.ui
+    try:
+        names = sorted(os.listdir(tmp_path / "level"))
+        assert names == ["bad", "entities.json", "settings.xml", "tiles.csv"], names
+        assert sorted(os.listdir(tmp_path / "level" / "bad")) == sorted(demo.BAD_FILES)
+        # The level drawn from all three: the classes the mapping layer made.
+        lv, s = game.level, game.settings
+        assert lv.name == "Crystal Cavern" and lv.spawn == (50.0, 220.0) and len(lv.entities) == 10
+        assert lv.entities[3] == demo.Entity("bat 3", "bat", (330.0, 100.0), 35, ["boss"])
+        assert (s.version, s.title, s.gravity, s.spawn) == (1, "Crystal Cavern", 980.0, (50.0, 220.0))
+        assert s.music == demo.Music(0.8, "cave_theme") and s.difficulty is demo.Difficulty.NORMAL
+        assert game.grid == demo.tile_grid() and len(game.grid) == demo.ROWS
+        # The entities document: a top row (the root), its entries, the first selected.
+        d = game.doc
+        rows = _rows(game)
+        assert rows[0] == d.root.id and rows[1:] == [n.id for _, n in d.root.items()]
+        assert game.selected == d.root["name"].id and u.selection(game.tree) == [game.selected]
+        texts = [demo.label(n, k) for k, n in d.root.items()]
+        assert texts == ['name: "Crystal Cavern"', "spawn: [2]", "entities: [10]"]
+        assert demo.label(d.root["entities"][3]) == '{5} "bat 3"'
+        assert demo.node_path(d.root["entities"][3]["hp"]) == "entities[3].hp"
+        # Expanding entities shows them; the inspector shows the selection's kind, path and position.
+        ents = d.root["entities"]
+        u.set_expanded(game.tree, ents.id, True)
+        assert len(_rows(game)) == 4 + 10
+        game.select(ents[3]["hp"].id)
+        props = {p.name: p.value.value for p in game.props.rows}
+        assert props == {"kind": "int", "path": "entities[3].hp", "read from": "line 8, column 63", "value": 35.0}
+        assert ents[3]["hp"].pos[:2] == (8, 63)
+        # Tiles: rows of numbers (typed by infer); settings: the comment and the element with its attributes.
+        _ui_key(game, bk.K_PAGEDOWN)
+        assert game.index == 1 and game.doc.root.kind == "array" and len(game.doc.root) == demo.ROWS
+        assert demo.label(game.doc.root[0][0]) == "1" and game.doc.root[0][0].kind == "int"
+        _ui_key(game, bk.K_PAGEDOWN)
+        d = game.doc
+        assert game.index == 2 and [n.kind for n in d.root] == ["comment", "element"]
+        el = d.root[1]
+        assert demo.label(el) == '<settings version="1">' and game.selected == el.id
+        assert [demo.label(c) for c in el] == ["<title>", "<gravity>", '<spawn x="50" y="220">', '<music volume="0.8">', "<difficulty>"]
+        props = [(p.name, p.value.value, p.read_only) for p in game.props.rows]
+        assert props[3:] == [("name", "settings", True), ("attributes", None, False), ("version", "1", False)]
+        # The world save does not exist yet: nothing to browse; PgUp wraps around.
+        _ui_key(game, bk.K_PAGEDOWN)
+        assert game.index == 3 and game.doc is None and _rows(game) == []
+        _ui_key(game, bk.K_PAGEDOWN)
+        assert game.index == 0
+        _ui_key(game, bk.K_PAGEUP)
+        assert game.index == 3
+        _ui_click(game, _centre(game, game.file_buttons[2]))
+        assert game.index == 2
+        assert isinstance(game.doc, data.Document)
+    finally:
+        game.close()
+
+
+def test_data_demo_inspector_edits_change_the_document_and_the_level(tmp_path):
+    from brightkiln import data
+
+    demo, game = _data_game(tmp_path)
+    u = game.ui
+    try:
+        ents = game.doc.root["entities"]
+        surface = bk.Surface((demo.W, demo.H))
+        game.draw(surface)
+        before = game.scene.to_bytes()
+        # A number: bat 3's hp. Not taken until Enter; then the document, the level and the drawing change.
+        game.select(ents[3]["hp"].id)
+        _edit_text(game, demo.KEY_VALUE, "90")
+        assert ents[3]["hp"].value == 90 and game.level.entities[3].hp == 90 and game.edits == 1
+        game.draw(surface)
+        assert game.scene.to_bytes() != before
+        # A string: its name shows in the tree's row text.
+        game.select(ents[3]["name"].id)
+        _edit_text(game, demo.KEY_VALUE, "big bat")
+        assert game.level.entities[3].name == "big bat" and demo.label(ents[3]["name"], "name") == 'name: "big bat"'
+        # A position: an array item; the bat moves.
+        game.select(ents[3]["pos"][0].id)
+        _edit_text(game, demo.KEY_VALUE, "100")
+        assert game.level.entities[3].pos == (100.0, 100.0)
+        # A tile in the CSV, then an XML attribute: the music's volume. Text the class cannot read as a number
+        # is fine for the document, but the level says why it cannot use it.
+        _ui_key(game, bk.K_PAGEDOWN)
+        game.select(game.doc.root[2][13].id)
+        assert game.grid[2][13] == 0
+        _edit_text(game, demo.KEY_VALUE, "3")
+        assert game.grid[2][13] == 3
+        _ui_key(game, bk.K_PAGEDOWN)
+        music = next(c for c in game.doc.root[1] if c.kind == "element" and c.name == "music")
+        game.select(music.id)
+        _edit_text(game, demo.KEY_ATTR, "0.25")
+        assert music.attr("volume") == "0.25" and game.settings.music.volume == 0.25
+        _edit_text(game, demo.KEY_ATTR, "loud")
+        assert game.problem is not None and "volume" in game.problem and game.settings.music.volume == 0.25
+        _edit_text(game, demo.KEY_ATTR, "0.5")
+        assert game.problem is None and game.edits == 7
+        assert sorted(game.dirty) == ["entities.json", "settings.xml", "tiles.csv"]
+        # F5 writes the edits back; the files read back as edited.
+        _ui_key(game, bk.K_F5)
+        assert not game.dirty
+        lv = data.from_json(demo.Level, (tmp_path / "level" / "entities.json").read_text())
+        assert lv.entities[3] == demo.Entity("big bat", "bat", (100.0, 100.0), 90, ["boss"])
+        assert data.loads_csv((tmp_path / "level" / "tiles.csv").read_text(), infer=True)[2][13] == 3
+        s = data.from_xml(demo.Settings, (tmp_path / "level" / "settings.xml").read_text())
+        assert s.music == demo.Music(0.5, "cave_theme")
+        # F9 starts again from fresh files.
+        _ui_key(game, bk.K_F9)
+        assert game.edits == 0 and game.level.entities[3].hp == 35 and game.grid[2][13] == 0
+        assert game.index == 2 and game.settings.music.volume == 0.8
+    finally:
+        game.close()
+
+
+def test_data_demo_writes_every_format_and_reads_it_back(tmp_path):
+    demo, game = _data_game(tmp_path)
+    try:
+        _ui_key(game, bk.K_F1)
+        got = {(f, fmt): (size, status) for f, fmt, size, status in game.results}
+        out = tmp_path / "level" / "out"
+        ok = [(f, fmt) for (f, fmt), (_, st) in got.items() if st == "round trip ok"]
+        assert ok == [("entities.json", "json"), ("entities.json", "binary"), ("tiles.csv", "json"),
+                      ("tiles.csv", "csv"), ("tiles.csv", "binary"), ("settings.xml", "xml"),
+                      ("settings.xml", "binary")]
+        for f, fmt in ok:
+            size = got[(f, fmt)][0]
+            path = out / f"{f.rsplit('.', 1)[0]}.{demo.EXT[fmt]}"
+            assert size > 0 and path.stat().st_size == size, (f, fmt)
+        refused = {k: st for k, (size, st) in got.items() if size is None}
+        assert refused == REFUSED
+        assert got[("entities.json", "binary")][0] < got[("entities.json", "json")][0]
+        # The world save joins once it exists.
+        _ui_key(game, bk.K_F4)
+        _ui_key(game, bk.K_F1)
+        assert [st for f, fmt, _, st in game.results if f == "save.json" and fmt in ("json", "binary")] == [
+            "round trip ok"] * 2
+    finally:
+        game.close()
+
+
+REFUSED = {  # the library's own reasons
+    ("entities.json", "xml"): "an object cannot be written as XML (from_plain turns it into elements)",
+    ("entities.json", "csv"): "CSV is written from an array of rows (arrays or objects)",
+    ("tiles.csv", "xml"): "an XML document holds only elements, comments, instructions and a DOCTYPE at the top",
+    ("settings.xml", "json"): "a comment node cannot be written as JSON",
+    ("settings.xml", "csv"): "row 1: a row must be an array or object",
+}
+
+
+def test_data_demo_streams_a_large_file_a_chunk_at_a_time(tmp_path):
+    demo, game = _data_game(tmp_path, records=3000)
+    try:
+        _ui_key(game, bk.K_F2)
+        s = game.stream
+        progress, phases = [s["progress"]], [s["phase"]]
+        ticks = 0
+        while game.stream["phase"] != "done":
+            game.step(1 / 60)
+            progress.append(s["progress"])
+            phases.append(s["phase"])
+            ticks += 1
+            assert ticks < 500
+        assert progress == sorted(progress) and progress[0] < 0.5 and progress[-1] == 1.0
+        assert phases.count("write") == 2  # 1 000 records a tick, the first during the key press
+        path = tmp_path / "level" / "big.jsonl"
+        lines = path.read_text().splitlines()
+        assert len(lines) == 3000 and json.loads(lines[7]) == demo.record(7)
+        assert s["records"] == 3000 and s["size"] == path.stat().st_size and s["bytes"] == s["size"]
+        assert s["hp"] == sum(demo.record(i)["hp"] for i in range(3000))
+        assert s["alive"] == sum(1 for i in range(3000) if i % 3)
+        assert 0 < s["max_feed"] <= demo.STREAM_CHUNK
+        assert phases.count("read") >= s["size"] // demo.STREAM_CHUNK
+        assert game.streamed == 1 and game.log[-1].startswith("streamed 3000 records (")
+        surface = bk.Surface((demo.W, demo.H))
+        game.draw(surface)
+    finally:
+        game.close()
+
+
+def test_data_demo_broken_files_show_where_their_error_is(tmp_path):
+    demo, game = _data_game(tmp_path)
+    try:
+        seen = []
+        for _ in demo.BAD_FILES:
+            _ui_key(game, bk.K_F3)
+            name, err, line = game.bad
+            seen.append((name, err.line, err.column, err.path, err.message, line))
+            assert game.mode == "bad" and game.doc is None and _rows(game) == []
+            game.draw(bk.Surface((demo.W, demo.H)))
+        assert seen == BAD_SEEN
+        assert game.errors_shown == 4
+        _ui_key(game, bk.K_F3)
+        assert game.bad[0] == demo.BAD_FILES[0]
+        _ui_key(game, bk.K_ESCAPE)  # back to browsing, not quitting
+        assert game.mode == "browse" and game.running
+        _ui_key(game, bk.K_ESCAPE)
+        assert not game.running
+    finally:
+        game.close()
+
+
+BAD_SEEN = [
+    ("missing_comma.json", 4, 3, "", "expected ',' or '}', found '\"'", '  "entities": []'),
+    ("mismatched.xml", 3, 15, "", "expected </gravity>, found </weight>", "  <gravity>980</weight>"),
+    ("unclosed_quote.csv", 2, 3, "", "a quoted field is not closed", '1,"0,1'),
+    ("bad_hp.json", 8, 63, "entities[3].hp", "expected an integer, found a string",
+     '    {"name": "bat 3", "kind": "bat", "pos": [330, 100], "hp": "lots", "tags": ["boss"]},'),
+]
+
+
+def test_data_demo_saves_the_world_inside_a_save_document(tmp_path):
+    from brightkiln import data, ecs
+
+    demo, game = _data_game(tmp_path)
+    try:
+        for _ in range(5):
+            game.step(1 / 60)
+        _ui_key(game, bk.K_F4)
+        assert game.world_report == (13, 3, ["Bat"], True)  # 10 entities and each bat's wings
+        assert game.index == 3 and game.doc is game.docs["save.json"]
+        save = json.loads((tmp_path / "level" / "save.json").read_text())
+        assert (save["level"], save["entities"], save["ticks"]) == ("Crystal Cavern", 10, 5)
+        assert save["world"]["format"] == "brightkiln-world" and list(save["world"]["prefabs"]) == ["Bat"]
+        bats = [e for e in save["world"]["entities"] if e.get("prefab") == "Bat"]
+        assert [b["name"] for b in bats] == ["bat 1", "bat 2", "bat 3"]
+        assert "Stats" not in bats[0].get("components", {}) and bats[2]["components"]["Stats"] == {"hp": 35}
+        # Its tree: the save's keys, the world under them.
+        assert [demo.label(n, k) for k, n in game.doc.root.items()][:3] == [
+            'level: "Crystal Cavern"', "ticks: 5", "entities: 10"]
+        w = ecs.World()
+        w.register("Stats", [("hp", "i32"), ("kind", "text")])
+        roots = w.load_data(data.Document.load(str(tmp_path / "level" / "save.json")).root["world"])
+        assert len(roots) == 10 and len(w) == 13 and w.prefab_names() == ["Bat"]
+        w.close()
+    finally:
+        game.close()
+
+
+def test_data_demo_same_inputs_same_documents(tmp_path):
+    def play(path):
+        demo, game = _data_game(path)
+        try:
+            game.select(game.doc.root["entities"][1]["hp"].id)
+            _edit_text(game, demo.KEY_VALUE, "7")
+            for key in (bk.K_F1, bk.K_F4, bk.K_PAGEDOWN, bk.K_F3):
+                _ui_key(game, key)
+            return [game.docs[f].dumps("binary") for f in demo.FILES], game.log[:]
+        finally:
+            game.close()
+
+    a, b = play(tmp_path / "a"), play(tmp_path / "b")
+    assert a[0] == b[0]
+    assert [line.replace(str(tmp_path / "a"), "") for line in a[1]] == [
+        line.replace(str(tmp_path / "b"), "") for line in b[1]]
+
+
+def test_data_demo_follows_a_high_dpi_window_and_reflows_on_resize(tmp_path):
+    demo, game = _data_game(tmp_path)
+    u = game.ui
+    try:
+        for size in ((demo.W * 2, demo.H * 2), (1600, 1000), (3200, 1200)):
+            game.handle(bk.Event(bk.VIDEORESIZE, size=size, window_size=(size[0] // 2, size[1] // 2), scale=2.0,
+                                 mods=0))
+            assert u.viewport == size and u.scale == 2.0
+            game.step(1 / 60)
+            game.draw(bk.Surface(size))
+            _inside(game, size, game.tree, game.view, game.insp, game.status)
+            assert game.scene_size == u.rect(game.view)[2:]
+    finally:
+        game.close()
+
+
+def test_data_demo_draws_the_same_on_the_gpu(tmp_path):
+    """The browser, the level in its viewport, a broken file and the stream's progress bar draw the same on a Canvas
+    as on a Surface, within 2 per channel."""
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game = _data_game(tmp_path, records=3000)
+    try:
+        for i, key in enumerate((None, bk.K_F2, bk.K_F3, bk.K_ESCAPE)):
+            if key is not None:
+                _ui_key(game, key)
+            for _ in range(2):
+                game.step(1 / 60)
+            surface = bk.Surface((demo.W, demo.H))
+            game.draw(surface)
+            canvas = gpu.Canvas((demo.W, demo.H))
+            game.draw(canvas)
             a, b = surface.to_bytes(), canvas.to_bytes()
             worst = max(abs(x - y) for x, y in zip(a, b))
             assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
