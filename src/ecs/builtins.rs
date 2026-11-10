@@ -66,7 +66,9 @@ crate::bk_component! {
     /// body's).
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Velocity {
+        /// Units per second.
         pub linear: Vec2,
+        /// Degrees per second, clockwise on screen.
         pub angular: f32,
     }
 }
@@ -78,13 +80,21 @@ crate::bk_component! {
     /// and that it turns and scales about. Higher `z` draws later (on top). Default: white tint, visible.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Sprite {
+        /// The app's number for the image.
         pub image: u32,
+        /// The frame of the image's sprite sheet.
         pub frame: u32,
+        /// The point of the frame, in its pixels, that lands on the entity and that it turns and scales about.
         pub pivot: Vec2,
+        /// Multiplies the image's colours.
         pub tint: Color,
+        /// Flips it left to right.
         pub flip_x: bool,
+        /// Flips it top to bottom.
         pub flip_y: bool,
+        /// Drawing order: higher draws later (on top).
         pub z: i32,
+        /// Drawn or not.
         pub visible: bool,
     }
 }
@@ -117,9 +127,13 @@ crate::bk_component! {
     /// at its end: `playing` turns false and [`AnimFinished`] is sent. Default: speed 1, playing.
     #[derive(Clone, Debug, PartialEq)]
     pub struct SpriteAnim {
+        /// The clip's name.
         pub clip: String,
+        /// Seconds into the clip.
         pub time: f32,
+        /// How fast time advances (1 is normal).
         pub speed: f32,
+        /// Advancing or paused.
         pub playing: bool,
     }
 }
@@ -142,6 +156,7 @@ crate::bk_component! {
     /// [`collide::World`](crate::collide::World), which owns the body. Kept by the sync (not saved in world text).
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct Body {
+        /// The body's id in the physics world.
         pub id: u32,
     }
 }
@@ -160,17 +175,29 @@ crate::bk_component! {
     /// static rectangle with `BodyDef`'s defaults.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Collider {
+        /// The shape (see [`ColliderShape`]).
         pub shape: ColliderShape,
+        /// The shape's size (see [`ColliderShape`]).
         pub size: Vec2,
+        /// Where the shape sits from the entity's position.
         pub offset: Vec2,
+        /// Static, kinematic or dynamic.
         pub kind: BodyKind,
+        /// Mass per square unit, used when `mass` is 0.
         pub density: f32,
+        /// Mass (0: worked out from `density`).
         pub mass: f32,
+        /// Bounciness.
         pub restitution: f32,
+        /// Friction.
         pub friction: f32,
+        /// How strongly gravity pulls it (1 is normal).
         pub gravity_scale: f32,
+        /// Its collision layer bits.
         pub layer: u32,
+        /// The layers it collides with.
         pub mask: u32,
+        /// A sensor reports touches but does not push.
         pub sensor: bool,
     }
 }
@@ -260,10 +287,15 @@ crate::bk_component! {
     /// emitter stops and its particles live out their lives; otherwise they vanish at once. Default: lingering.
     #[derive(Clone, Debug, PartialEq)]
     pub struct Emitter {
+        /// The preset's name.
         pub preset: String,
+        /// The emitter's id in the sync's particle set (0 until it is made).
         pub id: u32,
+        /// Where the emitter sits from the entity.
         pub offset: Vec2,
+        /// Turn and scale the offset with the entity, and set the emitter's angle from it.
         pub follow_angle: bool,
+        /// When it goes, let its particles live out their lives.
         pub linger: bool,
     }
 }
@@ -286,8 +318,11 @@ crate::bk_component! {
     /// ones the highest `priority` wins (the first in query order on a tie). Default: active.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct CameraFollow {
+        /// Where the camera looks from the entity.
         pub offset: Vec2,
+        /// Of the active follows, the highest priority wins.
         pub priority: i32,
+        /// Whether this follow counts.
         pub active: bool,
     }
 }
@@ -304,8 +339,11 @@ crate::bk_component! {
     /// gives no entity (`Entity::default()`).
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct Contact {
+        /// The entity owning the body with the smaller id.
         pub a: Entity,
+        /// The other entity.
         pub b: Entity,
+        /// True when they start touching, false when they stop.
         pub begin: bool,
     }
 }
@@ -314,6 +352,7 @@ crate::bk_component! {
     /// Event (kind 6): a [`SpriteAnim`] playing a clip once reached its end.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct AnimFinished {
+        /// The entity whose clip ended.
         pub entity: Entity,
     }
 }

@@ -31,19 +31,33 @@ use crate::window_size::{
 use winit::monitor::MonitorHandle;
 use winit::window::Fullscreen;
 
+/// Event kinds (`InputEvent::kind`): the window was asked to close.
 pub const BK_EV_QUIT: u32 = 1;
+/// A key was pressed (or repeated).
 pub const BK_EV_KEYDOWN: u32 = 2;
+/// A key was released.
 pub const BK_EV_KEYUP: u32 = 3;
+/// The pointer moved.
 pub const BK_EV_MOUSEMOTION: u32 = 4;
+/// A mouse button was pressed.
 pub const BK_EV_MOUSEDOWN: u32 = 5;
+/// A mouse button was released.
 pub const BK_EV_MOUSEUP: u32 = 6;
+/// The window was resized.
 pub const BK_EV_RESIZED: u32 = 7;
+/// The wheel or touchpad scrolled.
 pub const BK_EV_MOUSEWHEEL: u32 = 8;
+/// The pointer entered the window.
 pub const BK_EV_MOUSEENTER: u32 = 9;
+/// The pointer left the window.
 pub const BK_EV_MOUSELEAVE: u32 = 10;
+/// The window gained keyboard focus.
 pub const BK_EV_FOCUSGAINED: u32 = 11;
+/// The window lost keyboard focus.
 pub const BK_EV_FOCUSLOST: u32 = 12;
+/// Text was typed.
 pub const BK_EV_TEXTINPUT: u32 = 13;
+/// A file was dropped on the window.
 pub const BK_EV_DROPFILE: u32 = 14;
 // 15 is not a window event: the Python layer's timer events use it.
 /// Files are being dragged over the window (one event per file, as the drag comes in).
@@ -53,7 +67,9 @@ pub const BK_EV_DROPCANCEL: u32 = 17;
 
 /// Modifier keys held, as a bit mask in `InputEvent::mods`.
 pub const BK_MOD_SHIFT: u32 = 1;
+/// Ctrl.
 pub const BK_MOD_CTRL: u32 = 2;
+/// Alt (Option on macOS).
 pub const BK_MOD_ALT: u32 = 4;
 /// The Command key on macOS, the Windows key elsewhere.
 pub const BK_MOD_SUPER: u32 = 8;
@@ -89,15 +105,25 @@ pub const BK_WHEEL_PIXELS_PER_LINE: f32 = 20.0;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct InputEvent {
+    /// A `BK_EV_*`.
     pub kind: u32,
+    /// First integer payload (see above).
     pub a: i32,
+    /// Second integer payload.
     pub b: i32,
+    /// Third integer payload.
     pub c: i32,
+    /// Fourth integer payload.
     pub d: i32,
+    /// Modifier keys held (`BK_MOD_*`).
     pub mods: u32,
+    /// Horizontal scroll in lines, or the scale factor (`BK_EV_RESIZED`).
     pub fx: f32,
+    /// Vertical scroll in lines.
     pub fy: f32,
+    /// Text, zero-terminated UTF-8.
     pub text: [u8; BK_TEXT_CAP],
+    /// The id of the window the event belongs to.
     pub window: u32,
 }
 
@@ -1020,11 +1046,15 @@ struct InputState {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PointerState {
+    /// Pointer x.
     pub x: i32,
+    /// Pointer y.
     pub y: i32,
     /// Bit `n - 1` is set while mouse button `n` is held (1 left, 2 middle, 3 right, ...).
     pub buttons: u32,
+    /// Modifier keys held (`BK_MOD_*`).
     pub mods: u32,
+    /// True while the window has keyboard focus.
     pub focused: bool,
     /// The pointer is over the window.
     pub inside: bool,
@@ -2360,10 +2390,12 @@ impl Display {
         &mut self.st.framebuffer
     }
 
+    /// A raw pointer to the drawing surface (for the C API).
     pub fn surface_ptr(&mut self) -> *mut Surface {
         &mut *self.st.framebuffer as *mut Surface
     }
 
+    /// Sets the window's title.
     pub fn set_title(&self, t: &str) {
         self.st.window.set_title(t);
     }

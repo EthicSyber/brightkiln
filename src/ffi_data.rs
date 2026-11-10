@@ -30,6 +30,7 @@ pub const BK_DATA_BINARY: u32 = 3;
 
 /// Node kinds (`bk_data_node_kind`, `BkDataValue.kind`).
 pub const BK_DATA_K_NULL: u32 = 0;
+/// A boolean.
 pub const BK_DATA_K_BOOL: u32 = 1;
 /// An exact 64-bit integer.
 pub const BK_DATA_K_INT: u32 = 2;
@@ -37,39 +38,60 @@ pub const BK_DATA_K_INT: u32 = 2;
 pub const BK_DATA_K_FLOAT: u32 = 3;
 /// A number neither an int nor a float can hold, kept as its exact text.
 pub const BK_DATA_K_BIGNUM: u32 = 4;
+/// A UTF-8 string.
 pub const BK_DATA_K_STRING: u32 = 5;
+/// A byte string.
 pub const BK_DATA_K_BYTES: u32 = 6;
+/// An array of values.
 pub const BK_DATA_K_ARRAY: u32 = 7;
+/// An object: key and value pairs, in order.
 pub const BK_DATA_K_OBJECT: u32 = 8;
 /// An XML element: a name, attributes and children.
 pub const BK_DATA_K_ELEMENT: u32 = 9;
+/// An XML comment.
 pub const BK_DATA_K_COMMENT: u32 = 10;
+/// An XML CDATA section.
 pub const BK_DATA_K_CDATA: u32 = 11;
 /// An XML processing instruction: a target (the name) and data (the text).
 pub const BK_DATA_K_INSTRUCTION: u32 = 12;
+/// An XML document type declaration (its text).
 pub const BK_DATA_K_DOCTYPE: u32 = 13;
 
 /// Event kinds (`BkDataEvent.kind`).
 pub const BK_DATA_EV_START_OBJECT: u32 = 1;
+/// An object's end.
 pub const BK_DATA_EV_END_OBJECT: u32 = 2;
+/// An array's start.
 pub const BK_DATA_EV_START_ARRAY: u32 = 3;
+/// An array's end.
 pub const BK_DATA_EV_END_ARRAY: u32 = 4;
 /// An object key (the text).
 pub const BK_DATA_EV_KEY: u32 = 5;
+/// Null.
 pub const BK_DATA_EV_NULL: u32 = 6;
+/// A boolean (`b`).
 pub const BK_DATA_EV_BOOL: u32 = 7;
+/// An integer (`i`).
 pub const BK_DATA_EV_INT: u32 = 8;
+/// A float (`f`).
 pub const BK_DATA_EV_FLOAT: u32 = 9;
+/// A bignum (its digits as the text).
 pub const BK_DATA_EV_BIGNUM: u32 = 10;
+/// A string (the text).
 pub const BK_DATA_EV_STRING: u32 = 11;
+/// A byte string (the text).
 pub const BK_DATA_EV_BYTES: u32 = 12;
 /// An element's start: the name and attributes.
 pub const BK_DATA_EV_START_ELEMENT: u32 = 13;
+/// An element's end.
 pub const BK_DATA_EV_END_ELEMENT: u32 = 14;
+/// A comment (the text).
 pub const BK_DATA_EV_COMMENT: u32 = 15;
+/// A CDATA section (the text).
 pub const BK_DATA_EV_CDATA: u32 = 16;
 /// A processing instruction: the target (the name) and data (the text).
 pub const BK_DATA_EV_INSTRUCTION: u32 = 17;
+/// A document type declaration (the text).
 pub const BK_DATA_EV_DOCTYPE: u32 = 18;
 /// A CSV reader's raw field (the text; `b` is 1 if it was quoted).
 pub const BK_DATA_EV_FIELD: u32 = 19;
@@ -89,7 +111,9 @@ pub const BK_DATA_DUP_ERROR: u32 = 0;
 pub const BK_DATA_DUP_KEEP: u32 = 1;
 /// Repeated object keys: the last one wins.
 pub const BK_DATA_DUP_LAST: u32 = 2;
+/// Writing: lines end with `\n`.
 pub const BK_DATA_LF: u32 = 0;
+/// Writing: lines end with `\r\n`.
 pub const BK_DATA_CRLF: u32 = 1;
 /// Writing NaN or an infinity: an error.
 pub const BK_DATA_NONFINITE_ERROR: u32 = 0;
@@ -128,7 +152,9 @@ pub struct BkEcsEntityMap {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkDataCsvOptions {
+    /// The field separator (`,` by default).
     pub separator: u32,
+    /// The quote character (`"` by default).
     pub quote: u32,
     /// `BK_DATA_LF` or `BK_DATA_CRLF` (writing).
     pub line_ending: u32,
@@ -142,6 +168,7 @@ pub struct BkDataCsvOptions {
     pub quote_all: u8,
     /// Reading: skip blank lines.
     pub skip_blank: u8,
+    /// Reading: lines starting with this character are skipped (0: none).
     pub comment: u32,
 }
 
@@ -150,9 +177,11 @@ pub struct BkDataCsvOptions {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkDataOptions {
+    /// Nesting depth.
     pub max_depth: u64,
     /// Bytes in one string, byte string or number.
     pub max_string: u64,
+    /// Nodes in one document.
     pub max_nodes: u64,
     /// Bytes of input in all.
     pub max_input: u64,
@@ -160,8 +189,11 @@ pub struct BkDataOptions {
     pub duplicates: u32,
     /// Several top-level values (JSON Lines, several binary values): the root becomes an array of them.
     pub multiple: u8,
+    /// Keep XML comments.
     pub xml_comments: u8,
+    /// Keep CDATA sections as their own nodes.
     pub xml_cdata: u8,
+    /// Keep XML processing instructions.
     pub xml_instructions: u8,
     /// Keep whitespace-only text between elements.
     pub xml_whitespace: u8,
@@ -169,14 +201,19 @@ pub struct BkDataOptions {
     pub xml_trim: u8,
     /// Check namespace prefixes.
     pub xml_namespaces: u8,
+    /// CSV options.
     pub csv: BkDataCsvOptions,
     /// Writing: spaces per level (0: compact).
     pub indent: u32,
+    /// Writing: indent with tabs instead of spaces.
     pub tabs: u8,
+    /// Writing: object keys in sorted order.
     pub sort_keys: u8,
+    /// Writing JSON: escape everything outside ASCII.
     pub ascii_only: u8,
     /// `BK_DATA_NONFINITE_*`.
     pub non_finite: u32,
+    /// Writing XML: start with an XML declaration.
     pub xml_declaration: u8,
     /// Binary: a CRC-32 trailer.
     pub checksum: u8,
@@ -189,8 +226,11 @@ pub struct BkDataOptions {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BkDataPos {
+    /// Line, from 1.
     pub line: u32,
+    /// Column, from 1.
     pub column: u32,
+    /// Offset in bytes.
     pub offset: u64,
 }
 
@@ -202,13 +242,21 @@ pub struct BkDataPos {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkDataValue {
+    /// A `BK_DATA_K_*`.
     pub kind: u32,
+    /// A bool's value.
     pub b: u8,
+    /// An int's value.
     pub i: i64,
+    /// A float's value.
     pub f: f64,
+    /// The text (see above).
     pub text: *const c_char,
+    /// The text's length in bytes.
     pub text_len: usize,
+    /// The name (see above).
     pub name: *const c_char,
+    /// The name's length in bytes.
     pub name_len: usize,
 }
 
@@ -216,9 +264,13 @@ pub struct BkDataValue {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkDataAttr {
+    /// The name.
     pub name: *const c_char,
+    /// The name's length in bytes.
     pub name_len: usize,
+    /// The value.
     pub value: *const c_char,
+    /// The value's length in bytes.
     pub value_len: usize,
 }
 
@@ -229,16 +281,27 @@ pub struct BkDataAttr {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkDataEvent {
+    /// A `BK_DATA_EV_*`.
     pub kind: u32,
+    /// A bool's value.
     pub b: u8,
+    /// An int's value.
     pub i: i64,
+    /// A float's value.
     pub f: f64,
+    /// The text.
     pub text: *const c_char,
+    /// The text's length in bytes.
     pub text_len: usize,
+    /// The name.
     pub name: *const c_char,
+    /// The name's length in bytes.
     pub name_len: usize,
+    /// An element start's attributes.
     pub attrs: *const BkDataAttr,
+    /// How many attributes.
     pub attr_count: usize,
+    /// Where it was in the input.
     pub pos: BkDataPos,
 }
 

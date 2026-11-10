@@ -27,7 +27,9 @@ use std::ops::{Deref, DerefMut};
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
+    /// Components every listed entity has.
     pub with: Vec<ComponentId>,
+    /// Components no listed entity has.
     pub without: Vec<ComponentId>,
     /// (component, tick): changed after the tick.
     pub changed: Vec<(ComponentId, u64)>,

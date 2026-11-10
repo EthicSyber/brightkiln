@@ -88,7 +88,12 @@ const NAMES: [&str; 21] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PresetError {
     /// Text that is not a valid preset: the line (from 1) and what is wrong.
-    Parse { line: usize, message: String },
+    Parse {
+        /// The line, from 1.
+        line: usize,
+        /// What is wrong.
+        message: String,
+    },
     /// A file could not be read or written.
     Io(String),
 }

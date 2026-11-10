@@ -39,6 +39,7 @@ crate::bk_component! {
     /// commands are applied (even if the entity was destroyed in between).
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Spawned {
+        /// The new entity.
         pub entity: Entity,
     }
 }
@@ -47,6 +48,7 @@ crate::bk_component! {
     /// Sent when an entity is destroyed, after a [`ComponentRemoved`] for each of its components.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Destroyed {
+        /// The destroyed entity.
         pub entity: Entity,
     }
 }
@@ -55,6 +57,7 @@ crate::bk_component! {
     /// Sent when an entity gets a component it did not have (replacing one sends nothing).
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct ComponentAdded {
+        /// The entity.
         pub entity: Entity,
         /// The [`super::ComponentId`] number.
         pub component: u32,
@@ -65,6 +68,7 @@ crate::bk_component! {
     /// Sent when an entity loses a component, also when it is destroyed.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct ComponentRemoved {
+        /// The entity.
         pub entity: Entity,
         /// The [`super::ComponentId`] number.
         pub component: u32,

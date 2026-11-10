@@ -2,8 +2,8 @@
 //!
 //! An action is bound to any number of inputs, and the bindings can change while the game runs. Each frame:
 //!
-//! 1. feed the actions every input event ([`Actions::handle_event`] for window events, [`Actions::handle_pad`] for
-//!    gamepad events, or [`Actions::handle`] for input from elsewhere);
+//! 1. feed the actions every input event (`Actions::handle_event` for window events, with the `window` feature;
+//!    [`Actions::handle_pad`] for gamepad events; or [`Actions::handle`] for input from elsewhere);
 //! 2. call [`Actions::update`] once;
 //! 3. read the actions ([`Actions::down`], [`Actions::pressed`], [`Actions::released`], [`Actions::value`]).
 //!
@@ -36,6 +36,20 @@
 //! For a controls screen: [`Actions::save`] and [`Actions::load`] write and read the bindings as text (the format is
 //! in [`text`]), [`Actions::conflicts`] finds the actions already using an input, and [`Actions::listen`] waits for
 //! the player to press whatever they want to bind.
+//!
+//! ```
+//! use brightkiln::actions::{Actions, Binding, RawInput};
+//! use brightkiln::keys::BK_K_SPACE;
+//!
+//! let mut actions = Actions::new();
+//! let jump = actions.add_button("jump").unwrap();
+//! actions.bind(jump, Binding::Key(BK_K_SPACE)).unwrap();
+//! actions.handle(RawInput::Key { key: BK_K_SPACE, down: true });
+//! actions.update();
+//! assert!(actions.pressed(jump) && actions.down(jump));
+//! actions.update(); // still held: down, but no new press
+//! assert!(!actions.pressed(jump) && actions.down(jump));
+//! ```
 
 mod label;
 #[cfg(test)]
@@ -70,9 +84,13 @@ pub const BK_ACTION_LISTEN_PUSH: f32 = 0.5;
 pub struct Mods(u8);
 
 impl Mods {
+    /// No modifiers.
     pub const NONE: Mods = Mods(0);
+    /// Ctrl.
     pub const CTRL: Mods = Mods(1);
+    /// Shift.
     pub const SHIFT: Mods = Mods(2);
+    /// Alt (Option on macOS).
     pub const ALT: Mods = Mods(4);
     /// The Command key on a Mac, the Windows key on a PC.
     pub const SUPER: Mods = Mods(8);
@@ -84,6 +102,7 @@ impl Mods {
         (bits & !Mods::ALL.0 == 0).then_some(Mods(bits))
     }
 
+    /// The modifier bits.
     pub fn bits(self) -> u8 {
         self.0
     }
@@ -93,6 +112,7 @@ impl Mods {
         self.0 & other.0 == other.0
     }
 
+    /// True when no modifier is held.
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -137,9 +157,12 @@ impl ActionId {
     }
 }
 
+/// Whether an action is a button or an axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
+    /// Pressed or not, with presses and releases.
     Button,
+    /// A value from -1 to 1.
     Axis,
 }
 
@@ -276,30 +299,46 @@ impl Binding {
 /// One change of input, in a form that does not depend on where it came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RawInput {
+    /// A key went down or up.
     Key {
+        /// The key code (`BK_K_*`).
         key: i32,
+        /// True for a press.
         down: bool,
     },
+    /// A mouse button went down or up.
     Mouse {
+        /// The button (1 left, 2 middle, 3 right, ...).
         button: i32,
+        /// True for a press.
         down: bool,
     },
+    /// A pad's standard button went down or up.
     PadButton {
+        /// The pad's id.
         pad: u32,
+        /// The button (`BK_PAD_BUTTON_*`).
         button: i32,
+        /// True for a press.
         down: bool,
     },
     /// The axis's new value (after the pad's deadzone), -1..1 (triggers 0..1).
     PadAxis {
+        /// The pad's id.
         pad: u32,
+        /// The axis (`BK_PAD_AXIS_*`).
         axis: i32,
+        /// The axis's value.
         value: f32,
     },
+    /// A pad was connected.
     PadAdded {
+        /// The pad's id.
         pad: u32,
     },
     /// Releases everything the pad was holding.
     PadRemoved {
+        /// The pad's id.
         pad: u32,
     },
     /// The window lost the focus: releases every key and mouse button.
@@ -382,6 +421,7 @@ fn apply_deadzone(v: f32, dz: f32) -> f32 {
 }
 
 impl Actions {
+    /// An empty set of actions.
     pub fn new() -> Self {
         Self::default()
     }
@@ -431,10 +471,12 @@ impl Actions {
         (0..self.actions.len() as u32).map(ActionId)
     }
 
+    /// How many actions there are.
     pub fn len(&self) -> usize {
         self.actions.len()
     }
 
+    /// True when there are no actions.
     pub fn is_empty(&self) -> bool {
         self.actions.is_empty()
     }
@@ -447,10 +489,12 @@ impl Actions {
         self.actions.get_mut(id.index()).ok_or_else(|| format!("no action with id {}", id.0))
     }
 
+    /// An action's name.
     pub fn name(&self, id: ActionId) -> Option<&str> {
         self.get(id).map(|a| a.name.as_str())
     }
 
+    /// An action's kind.
     pub fn kind(&self, id: ActionId) -> Option<ActionKind> {
         self.get(id).map(|a| a.kind)
     }
@@ -509,6 +553,7 @@ impl Actions {
         Ok(())
     }
 
+    /// An axis action's deadzone.
     pub fn deadzone(&self, id: ActionId) -> Option<f32> {
         self.get(id).map(|a| a.deadzone)
     }
@@ -524,6 +569,7 @@ impl Actions {
         Ok(())
     }
 
+    /// A button action's threshold (the axis value that counts as pressed).
     pub fn threshold(&self, id: ActionId) -> Option<f32> {
         self.get(id).map(|a| a.threshold)
     }

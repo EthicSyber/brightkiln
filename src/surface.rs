@@ -8,15 +8,21 @@ use crate::sprite::div255;
 /// Largest surface we will allocate, in pixels (2^28 px = 1 GiB of RGBA).
 pub const BK_MAX_PIXELS: u64 = 1 << 28;
 
+/// A straight-alpha RGBA colour, 8 bits per channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Color {
+    /// Red.
     pub r: u8,
+    /// Green.
     pub g: u8,
+    /// Blue.
     pub b: u8,
+    /// Alpha (0 transparent, 255 opaque).
     pub a: u8,
 }
 
 impl Color {
+    /// A colour from its channels.
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
@@ -24,19 +30,26 @@ impl Color {
     pub fn from_u32(v: u32) -> Self {
         Self::new((v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
+    /// The colour as `0xRRGGBBAA`.
     pub fn to_u32(self) -> u32 {
         ((self.r as u32) << 24) | ((self.g as u32) << 16) | ((self.b as u32) << 8) | self.a as u32
     }
 }
 
+/// A rectangle of whole pixels: top-left corner (`x`, `y`), width `w` and height `h`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
+    /// Left edge.
     pub x: i32,
+    /// Top edge.
     pub y: i32,
+    /// Width.
     pub w: i32,
+    /// Height.
     pub h: i32,
 }
 
+/// An RGBA image in memory that the software renderer draws on, with a clip rectangle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Surface {
     w: u32,
@@ -61,6 +74,7 @@ impl Surface {
         Self::try_new(w, h).expect("surface too large")
     }
 
+    /// A surface from `w * h * 4` bytes of RGBA; `None` if the length does not match or it is too large.
     pub fn from_rgba(w: u32, h: u32, data: Vec<u8>) -> Option<Self> {
         let n = (w as u64).checked_mul(h as u64)?;
         if n > BK_MAX_PIXELS || data.len() as u64 != n * 4 {
@@ -100,12 +114,15 @@ impl Surface {
         true
     }
 
+    /// Width in pixels.
     pub fn width(&self) -> u32 {
         self.w
     }
+    /// Height in pixels.
     pub fn height(&self) -> u32 {
         self.h
     }
+    /// The pixels as RGBA bytes, row by row.
     pub fn as_bytes(&self) -> &[u8] {
         &self.px
     }
@@ -155,6 +172,7 @@ impl Surface {
         }
     }
 
+    /// The pixel at (`x`, `y`) exactly as stored; `None` outside the surface.
     pub fn get(&self, x: i32, y: i32) -> Option<Color> {
         self.idx(x as i64, y as i64).map(|i| Color::new(self.px[i], self.px[i + 1], self.px[i + 2], self.px[i + 3]))
     }
@@ -212,6 +230,7 @@ impl Surface {
         }
     }
 
+    /// Fills a rectangle (inside the clip) with `c`, blending it over what is there.
     pub fn rect(&mut self, r: Rect, c: Color) {
         self.rect64(r.x as i64, r.y as i64, r.w.max(0) as i64, r.h.max(0) as i64, c);
     }

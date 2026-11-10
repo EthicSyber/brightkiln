@@ -8,6 +8,7 @@ crate::bk_component! {
     /// An entity's name, shown by editors and written on its `entity` line in world text.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Name {
+        /// The name.
         pub name: String,
     }
 }
@@ -24,8 +25,11 @@ crate::bk_component! {
     /// then the rotation (degrees, clockwise on screen), then the move to `pos`. The default is the identity.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Transform2D {
+        /// Position.
         pub pos: Vec2,
+        /// Rotation in degrees, clockwise on screen.
         pub angle: f32,
+        /// Scale on each axis.
         pub scale: Vec2,
     }
 }
@@ -49,8 +53,11 @@ crate::bk_component! {
     /// multiply per axis.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct GlobalTransform2D {
+        /// Position in the world.
         pub pos: Vec2,
+        /// Rotation in degrees, clockwise on screen.
         pub angle: f32,
+        /// Scale on each axis.
         pub scale: Vec2,
     }
 }

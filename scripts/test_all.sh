@@ -27,6 +27,8 @@ sh scripts/check_xinput_decls.sh
 step "rust tests (headless)"; cargo test --no-default-features
 step "data formats (release)"; cargo test --release --no-default-features --test data_json --test data_xml
 step "rust tests (with window feature)"; cargo test
+step "rustdoc, no window (no warnings)"; RUSTDOCFLAGS="-D warnings" cargo doc --no-default-features --no-deps
+step "rustdoc, gpu + window (no warnings)"; RUSTDOCFLAGS="-D warnings" cargo doc --features gpu --no-deps
 step "release build (with GPU support)"; cargo build --release --features gpu
 if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/check_header.sh
   step "C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/abi_smoke.c -Ltarget/release -lbrightkiln -o /tmp/bk_abi_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_abi_smoke

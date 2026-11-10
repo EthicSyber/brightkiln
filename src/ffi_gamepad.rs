@@ -40,12 +40,15 @@ pub struct BkGamepads {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BkGamepadInfo {
+    /// The pad's id (from 1, never reused).
     pub id: u32,
     /// The lowest number (from 0) not taken by another connected pad: "player 1" is slot 0.
     pub slot: u32,
+    /// The device's name.
     pub name: [u8; 129],
     /// USB vendor and product ids (0 if unknown).
     pub vendor: u16,
+    /// USB product id (0 if unknown).
     pub product: u16,
     /// `BK_PAD_KIND_*`.
     pub kind: u32,
@@ -53,7 +56,9 @@ pub struct BkGamepadInfo {
     pub known: i32,
     /// How many raw buttons, axes and hats the device has (see `bk_gamepads_raw_*`).
     pub raw_buttons: u32,
+    /// How many raw axes.
     pub raw_axes: u32,
+    /// How many raw hats.
     pub raw_hats: u32,
 }
 

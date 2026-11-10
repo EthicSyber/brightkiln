@@ -6,6 +6,7 @@ use super::resample;
 pub const BK_AUDIO_MAX_CHANNELS: u16 = 8;
 /// The lowest and highest sample rates accepted (in Hz).
 pub const BK_AUDIO_MIN_SAMPLE_RATE: u32 = 1_000;
+/// The highest sample rate accepted (in Hz).
 pub const BK_AUDIO_MAX_SAMPLE_RATE: u32 = 768_000;
 /// The most samples (all channels together) one buffer can hold: 2^27, which is 512 MiB of 32-bit floats, or about
 /// 25 minutes of 44.1 kHz stereo.
@@ -77,10 +78,12 @@ impl AudioBuffer {
         Self::from_samples(sample_rate, channels, samples.iter().map(|&s| s as f32 / 32768.0).collect())
     }
 
+    /// Frames per second.
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
 
+    /// Channels per frame (1 mono, 2 stereo, ...).
     pub fn channels(&self) -> u16 {
         self.channels
     }
@@ -90,10 +93,12 @@ impl AudioBuffer {
         self.data.len() / self.channels as usize
     }
 
+    /// True when it holds no samples.
     pub fn is_empty(&self) -> bool {
         self.data.is_empty()
     }
 
+    /// Its length in seconds.
     pub fn duration_secs(&self) -> f64 {
         self.frames() as f64 / self.sample_rate as f64
     }
@@ -109,6 +114,7 @@ impl AudioBuffer {
         &self.data[i * c..(i + 1) * c]
     }
 
+    /// Its samples, interleaved by channel.
     pub fn into_samples(self) -> Vec<f32> {
         self.data
     }

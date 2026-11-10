@@ -39,6 +39,7 @@ pub struct Property {
     pub key: u64,
     /// Shown in the name column.
     pub name: String,
+    /// Its value, and how it is edited.
     pub value: PropValue,
     /// How far the row is indented: rows deeper than a [`PropValue::Group`] just before them belong to it and hide
     /// while it is collapsed.
@@ -66,16 +67,41 @@ pub enum PropValue {
     /// A slider when both bounds are finite, else a text input that takes a number (Enter or leaving it commits;
     /// text that is not a finite number goes back to the value). Infinite bounds mean unbounded; a `step` above 0
     /// moves values onto `min + k * step` (from 0 when `min` is infinite), 0 allows any value.
-    Number { value: f32, min: f32, max: f32, step: f32 },
+    Number {
+        /// The value.
+        value: f32,
+        /// The lower bound.
+        min: f32,
+        /// The upper bound.
+        max: f32,
+        /// The step (0: any value).
+        step: f32,
+    },
     /// A text input (Enter or leaving it commits).
     Text(String),
     /// A button showing the option picked; a click, Enter or Right picks the next one, Left the one before (wrapping).
-    Choice { index: usize, options: Vec<String> },
+    Choice {
+        /// The option picked.
+        index: usize,
+        /// The options' names.
+        options: Vec<String>,
+    },
     /// A swatch and a text input taking `#rrggbbaa` or `#rrggbb` (the `#` is optional).
     Color(Color),
     /// `len` (2 to 4) number inputs side by side for the first `len` values, all within `min` to `max` on `step` as
     /// for [`PropValue::Number`].
-    Vector { values: [f32; 4], len: u8, min: f32, max: f32, step: f32 },
+    Vector {
+        /// The values (the first `len` are used).
+        values: [f32; 4],
+        /// How many values, 2 to 4.
+        len: u8,
+        /// The lower bound.
+        min: f32,
+        /// The upper bound.
+        max: f32,
+        /// The step (0: any value).
+        step: f32,
+    },
 }
 
 impl PropValue {

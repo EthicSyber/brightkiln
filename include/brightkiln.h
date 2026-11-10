@@ -9,16 +9,34 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/**
+ * Success.
+ */
 #define BK_OK 0
 
+/**
+ * A required pointer was null.
+ */
 #define BK_ERR_NULL -1
 
+/**
+ * The library panicked inside the call (a bug; the message says where).
+ */
 #define BK_ERR_PANIC -2
 
+/**
+ * The window or display failed.
+ */
 #define BK_ERR_DISPLAY -3
 
+/**
+ * An argument was out of range, or the call does not apply here.
+ */
 #define BK_ERR_INVALID -4
 
+/**
+ * A file or byte string could not be decoded.
+ */
 #define BK_ERR_DECODE -5
 
 /**
@@ -146,392 +164,974 @@
  */
 #define BK_CURSOR_AUTO 255
 
+/**
+ * The backspace key.
+ */
 #define BK_K_BACKSPACE 8
 
+/**
+ * The tab key.
+ */
 #define BK_K_TAB 9
 
+/**
+ * The return key.
+ */
 #define BK_K_RETURN 13
 
+/**
+ * The pause key.
+ */
 #define BK_K_PAUSE 19
 
+/**
+ * The escape key.
+ */
 #define BK_K_ESCAPE 27
 
+/**
+ * The space key.
+ */
 #define BK_K_SPACE 32
 
+/**
+ * The "'" key.
+ */
 #define BK_K_QUOTE 39
 
+/**
+ * The "," key.
+ */
 #define BK_K_COMMA 44
 
+/**
+ * The "-" key.
+ */
 #define BK_K_MINUS 45
 
+/**
+ * The "." key.
+ */
 #define BK_K_PERIOD 46
 
+/**
+ * The "/" key.
+ */
 #define BK_K_SLASH 47
 
+/**
+ * The "0" key.
+ */
 #define BK_K_0 48
 
+/**
+ * The "1" key.
+ */
 #define BK_K_1 49
 
+/**
+ * The "2" key.
+ */
 #define BK_K_2 50
 
+/**
+ * The "3" key.
+ */
 #define BK_K_3 51
 
+/**
+ * The "4" key.
+ */
 #define BK_K_4 52
 
+/**
+ * The "5" key.
+ */
 #define BK_K_5 53
 
+/**
+ * The "6" key.
+ */
 #define BK_K_6 54
 
+/**
+ * The "7" key.
+ */
 #define BK_K_7 55
 
+/**
+ * The "8" key.
+ */
 #define BK_K_8 56
 
+/**
+ * The "9" key.
+ */
 #define BK_K_9 57
 
+/**
+ * The ";" key.
+ */
 #define BK_K_SEMICOLON 59
 
+/**
+ * The "=" key.
+ */
 #define BK_K_EQUALS 61
 
+/**
+ * The "[" key.
+ */
 #define BK_K_LEFTBRACKET 91
 
+/**
+ * The "\" key.
+ */
 #define BK_K_BACKSLASH 92
 
+/**
+ * The "]" key.
+ */
 #define BK_K_RIGHTBRACKET 93
 
+/**
+ * The "`" key.
+ */
 #define BK_K_BACKQUOTE 96
 
+/**
+ * The "a" key.
+ */
 #define BK_K_A 97
 
+/**
+ * The "b" key.
+ */
 #define BK_K_B 98
 
+/**
+ * The "c" key.
+ */
 #define BK_K_C 99
 
+/**
+ * The "d" key.
+ */
 #define BK_K_D 100
 
+/**
+ * The "e" key.
+ */
 #define BK_K_E 101
 
+/**
+ * The "f" key.
+ */
 #define BK_K_F 102
 
+/**
+ * The "g" key.
+ */
 #define BK_K_G 103
 
+/**
+ * The "h" key.
+ */
 #define BK_K_H 104
 
+/**
+ * The "i" key.
+ */
 #define BK_K_I 105
 
+/**
+ * The "j" key.
+ */
 #define BK_K_J 106
 
+/**
+ * The "k" key.
+ */
 #define BK_K_K 107
 
+/**
+ * The "l" key.
+ */
 #define BK_K_L 108
 
+/**
+ * The "m" key.
+ */
 #define BK_K_M 109
 
+/**
+ * The "n" key.
+ */
 #define BK_K_N 110
 
+/**
+ * The "o" key.
+ */
 #define BK_K_O 111
 
+/**
+ * The "p" key.
+ */
 #define BK_K_P 112
 
+/**
+ * The "q" key.
+ */
 #define BK_K_Q 113
 
+/**
+ * The "r" key.
+ */
 #define BK_K_R 114
 
+/**
+ * The "s" key.
+ */
 #define BK_K_S 115
 
+/**
+ * The "t" key.
+ */
 #define BK_K_T 116
 
+/**
+ * The "u" key.
+ */
 #define BK_K_U 117
 
+/**
+ * The "v" key.
+ */
 #define BK_K_V 118
 
+/**
+ * The "w" key.
+ */
 #define BK_K_W 119
 
+/**
+ * The "x" key.
+ */
 #define BK_K_X 120
 
+/**
+ * The "y" key.
+ */
 #define BK_K_Y 121
 
+/**
+ * The "z" key.
+ */
 #define BK_K_Z 122
 
+/**
+ * The delete key.
+ */
 #define BK_K_DELETE 127
 
+/**
+ * The keypad 0 key.
+ */
 #define BK_K_KP0 256
 
+/**
+ * The keypad 1 key.
+ */
 #define BK_K_KP1 257
 
+/**
+ * The keypad 2 key.
+ */
 #define BK_K_KP2 258
 
+/**
+ * The keypad 3 key.
+ */
 #define BK_K_KP3 259
 
+/**
+ * The keypad 4 key.
+ */
 #define BK_K_KP4 260
 
+/**
+ * The keypad 5 key.
+ */
 #define BK_K_KP5 261
 
+/**
+ * The keypad 6 key.
+ */
 #define BK_K_KP6 262
 
+/**
+ * The keypad 7 key.
+ */
 #define BK_K_KP7 263
 
+/**
+ * The keypad 8 key.
+ */
 #define BK_K_KP8 264
 
+/**
+ * The keypad 9 key.
+ */
 #define BK_K_KP9 265
 
+/**
+ * The keypad . key.
+ */
 #define BK_K_KP_PERIOD 266
 
+/**
+ * The keypad / key.
+ */
 #define BK_K_KP_DIVIDE 267
 
+/**
+ * The keypad * key.
+ */
 #define BK_K_KP_MULTIPLY 268
 
+/**
+ * The keypad - key.
+ */
 #define BK_K_KP_MINUS 269
 
+/**
+ * The keypad + key.
+ */
 #define BK_K_KP_PLUS 270
 
+/**
+ * The keypad enter key.
+ */
 #define BK_K_KP_ENTER 271
 
+/**
+ * The keypad = key.
+ */
 #define BK_K_KP_EQUALS 272
 
+/**
+ * The up key.
+ */
 #define BK_K_UP 273
 
+/**
+ * The down key.
+ */
 #define BK_K_DOWN 274
 
+/**
+ * The right key.
+ */
 #define BK_K_RIGHT 275
 
+/**
+ * The left key.
+ */
 #define BK_K_LEFT 276
 
+/**
+ * The insert key.
+ */
 #define BK_K_INSERT 277
 
+/**
+ * The home key.
+ */
 #define BK_K_HOME 278
 
+/**
+ * The end key.
+ */
 #define BK_K_END 279
 
+/**
+ * The page up key.
+ */
 #define BK_K_PAGEUP 280
 
+/**
+ * The page down key.
+ */
 #define BK_K_PAGEDOWN 281
 
+/**
+ * The f1 key.
+ */
 #define BK_K_F1 282
 
+/**
+ * The f2 key.
+ */
 #define BK_K_F2 283
 
+/**
+ * The f3 key.
+ */
 #define BK_K_F3 284
 
+/**
+ * The f4 key.
+ */
 #define BK_K_F4 285
 
+/**
+ * The f5 key.
+ */
 #define BK_K_F5 286
 
+/**
+ * The f6 key.
+ */
 #define BK_K_F6 287
 
+/**
+ * The f7 key.
+ */
 #define BK_K_F7 288
 
+/**
+ * The f8 key.
+ */
 #define BK_K_F8 289
 
+/**
+ * The f9 key.
+ */
 #define BK_K_F9 290
 
+/**
+ * The f10 key.
+ */
 #define BK_K_F10 291
 
+/**
+ * The f11 key.
+ */
 #define BK_K_F11 292
 
+/**
+ * The f12 key.
+ */
 #define BK_K_F12 293
 
+/**
+ * The f13 key.
+ */
 #define BK_K_F13 294
 
+/**
+ * The f14 key.
+ */
 #define BK_K_F14 295
 
+/**
+ * The f15 key.
+ */
 #define BK_K_F15 296
 
+/**
+ * The num lock key.
+ */
 #define BK_K_NUMLOCK 300
 
+/**
+ * The caps lock key.
+ */
 #define BK_K_CAPSLOCK 301
 
+/**
+ * The scroll lock key.
+ */
 #define BK_K_SCROLLLOCK 302
 
+/**
+ * The right shift key.
+ */
 #define BK_K_RSHIFT 303
 
+/**
+ * The left shift key.
+ */
 #define BK_K_LSHIFT 304
 
+/**
+ * The right ctrl key.
+ */
 #define BK_K_RCTRL 305
 
+/**
+ * The left ctrl key.
+ */
 #define BK_K_LCTRL 306
 
+/**
+ * The right alt key.
+ */
 #define BK_K_RALT 307
 
+/**
+ * The left alt key.
+ */
 #define BK_K_LALT 308
 
+/**
+ * The left super key.
+ */
 #define BK_K_LSUPER 311
 
+/**
+ * The right super key.
+ */
 #define BK_K_RSUPER 312
 
+/**
+ * The help key.
+ */
 #define BK_K_HELP 315
 
+/**
+ * The print screen key.
+ */
 #define BK_K_PRINTSCREEN 316
 
+/**
+ * The menu key.
+ */
 #define BK_K_MENU 319
 
+/**
+ * The power key.
+ */
 #define BK_K_POWER 320
 
+/**
+ * The f16 key.
+ */
 #define BK_K_F16 330
 
+/**
+ * The f17 key.
+ */
 #define BK_K_F17 331
 
+/**
+ * The f18 key.
+ */
 #define BK_K_F18 332
 
+/**
+ * The f19 key.
+ */
 #define BK_K_F19 333
 
+/**
+ * The f20 key.
+ */
 #define BK_K_F20 334
 
+/**
+ * The f21 key.
+ */
 #define BK_K_F21 335
 
+/**
+ * The f22 key.
+ */
 #define BK_K_F22 336
 
+/**
+ * The f23 key.
+ */
 #define BK_K_F23 337
 
+/**
+ * The f24 key.
+ */
 #define BK_K_F24 338
 
+/**
+ * The f25 key.
+ */
 #define BK_K_F25 339
 
+/**
+ * The f26 key.
+ */
 #define BK_K_F26 340
 
+/**
+ * The f27 key.
+ */
 #define BK_K_F27 341
 
+/**
+ * The f28 key.
+ */
 #define BK_K_F28 342
 
+/**
+ * The f29 key.
+ */
 #define BK_K_F29 343
 
+/**
+ * The f30 key.
+ */
 #define BK_K_F30 344
 
+/**
+ * The f31 key.
+ */
 #define BK_K_F31 345
 
+/**
+ * The f32 key.
+ */
 #define BK_K_F32 346
 
+/**
+ * The f33 key.
+ */
 #define BK_K_F33 347
 
+/**
+ * The f34 key.
+ */
 #define BK_K_F34 348
 
+/**
+ * The f35 key.
+ */
 #define BK_K_F35 349
 
+/**
+ * The international backslash key.
+ */
 #define BK_K_INTL_BACKSLASH 400
 
+/**
+ * The international ro key.
+ */
 #define BK_K_INTL_RO 401
 
+/**
+ * The international yen key.
+ */
 #define BK_K_INTL_YEN 402
 
+/**
+ * The convert key.
+ */
 #define BK_K_CONVERT 403
 
+/**
+ * The kana key.
+ */
 #define BK_K_KANA 404
 
+/**
+ * The language 1 key.
+ */
 #define BK_K_LANG1 405
 
+/**
+ * The language 2 key.
+ */
 #define BK_K_LANG2 406
 
+/**
+ * The language 3 key.
+ */
 #define BK_K_LANG3 407
 
+/**
+ * The language 4 key.
+ */
 #define BK_K_LANG4 408
 
+/**
+ * The language 5 key.
+ */
 #define BK_K_LANG5 409
 
+/**
+ * The non-convert key.
+ */
 #define BK_K_NONCONVERT 410
 
+/**
+ * The fn key.
+ */
 #define BK_K_FN 411
 
+/**
+ * The fn lock key.
+ */
 #define BK_K_FNLOCK 412
 
+/**
+ * The keypad backspace key.
+ */
 #define BK_K_KP_BACKSPACE 413
 
+/**
+ * The keypad clear key.
+ */
 #define BK_K_KP_CLEAR 414
 
+/**
+ * The keypad clear entry key.
+ */
 #define BK_K_KP_CLEARENTRY 415
 
+/**
+ * The keypad , key.
+ */
 #define BK_K_KP_COMMA 416
 
+/**
+ * The keypad # key.
+ */
 #define BK_K_KP_HASH 417
 
+/**
+ * The keypad memory add key.
+ */
 #define BK_K_KP_MEMADD 418
 
+/**
+ * The keypad memory clear key.
+ */
 #define BK_K_KP_MEMCLEAR 419
 
+/**
+ * The keypad memory recall key.
+ */
 #define BK_K_KP_MEMRECALL 420
 
+/**
+ * The keypad memory store key.
+ */
 #define BK_K_KP_MEMSTORE 421
 
+/**
+ * The keypad memory subtract key.
+ */
 #define BK_K_KP_MEMSUBTRACT 422
 
+/**
+ * The keypad ( key.
+ */
 #define BK_K_KP_LEFTPAREN 423
 
+/**
+ * The keypad ) key.
+ */
 #define BK_K_KP_RIGHTPAREN 424
 
+/**
+ * The keypad star key.
+ */
 #define BK_K_KP_STAR 425
 
+/**
+ * The browser back key.
+ */
 #define BK_K_BROWSER_BACK 426
 
+/**
+ * The browser favorites key.
+ */
 #define BK_K_BROWSER_FAVORITES 427
 
+/**
+ * The browser forward key.
+ */
 #define BK_K_BROWSER_FORWARD 428
 
+/**
+ * The browser home key.
+ */
 #define BK_K_BROWSER_HOME 429
 
+/**
+ * The browser refresh key.
+ */
 #define BK_K_BROWSER_REFRESH 430
 
+/**
+ * The browser search key.
+ */
 #define BK_K_BROWSER_SEARCH 431
 
+/**
+ * The browser stop key.
+ */
 #define BK_K_BROWSER_STOP 432
 
+/**
+ * The eject key.
+ */
 #define BK_K_EJECT 433
 
+/**
+ * The launch app 1 key.
+ */
 #define BK_K_LAUNCH_APP1 434
 
+/**
+ * The launch app 2 key.
+ */
 #define BK_K_LAUNCH_APP2 435
 
+/**
+ * The launch mail key.
+ */
 #define BK_K_LAUNCH_MAIL 436
 
+/**
+ * The play/pause key.
+ */
 #define BK_K_MEDIA_PLAY_PAUSE 437
 
+/**
+ * The media select key.
+ */
 #define BK_K_MEDIA_SELECT 438
 
+/**
+ * The media stop key.
+ */
 #define BK_K_MEDIA_STOP 439
 
+/**
+ * The next track key.
+ */
 #define BK_K_MEDIA_NEXT 440
 
+/**
+ * The previous track key.
+ */
 #define BK_K_MEDIA_PREVIOUS 441
 
+/**
+ * The sleep key.
+ */
 #define BK_K_SLEEP 442
 
+/**
+ * The volume down key.
+ */
 #define BK_K_VOLUME_DOWN 443
 
+/**
+ * The volume mute key.
+ */
 #define BK_K_VOLUME_MUTE 444
 
+/**
+ * The volume up key.
+ */
 #define BK_K_VOLUME_UP 445
 
+/**
+ * The wake up key.
+ */
 #define BK_K_WAKEUP 446
 
+/**
+ * The meta key.
+ */
 #define BK_K_META 447
 
+/**
+ * The hyper key.
+ */
 #define BK_K_HYPER 448
 
+/**
+ * The turbo key.
+ */
 #define BK_K_TURBO 449
 
+/**
+ * The abort key.
+ */
 #define BK_K_ABORT 450
 
+/**
+ * The resume key.
+ */
 #define BK_K_RESUME 451
 
+/**
+ * The suspend key.
+ */
 #define BK_K_SUSPEND 452
 
+/**
+ * The again key.
+ */
 #define BK_K_AGAIN 453
 
+/**
+ * The copy key.
+ */
 #define BK_K_COPY 454
 
+/**
+ * The cut key.
+ */
 #define BK_K_CUT 455
 
+/**
+ * The find key.
+ */
 #define BK_K_FIND 456
 
+/**
+ * The open key.
+ */
 #define BK_K_OPEN 457
 
+/**
+ * The paste key.
+ */
 #define BK_K_PASTE 458
 
+/**
+ * The props key.
+ */
 #define BK_K_PROPS 459
 
+/**
+ * The select key.
+ */
 #define BK_K_SELECT 460
 
+/**
+ * The undo key.
+ */
 #define BK_K_UNDO 461
 
+/**
+ * The hiragana key.
+ */
 #define BK_K_HIRAGANA 462
 
+/**
+ * The katakana key.
+ */
 #define BK_K_KATAKANA 463
 
 #if defined(BK_AUDIO)
@@ -556,6 +1156,9 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * The highest sample rate accepted (in Hz).
+ */
 #define BK_AUDIO_MAX_SAMPLE_RATE 768000
 #endif
 
@@ -631,6 +1234,9 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * The fastest playback speed.
+ */
 #define BK_MIXER_MAX_PITCH 16.0
 #endif
 
@@ -677,10 +1283,16 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * 24-bit integer samples.
+ */
 #define BK_WAV_PCM24 1
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * 32-bit float samples.
+ */
 #define BK_WAV_FLOAT32 2
 #endif
 
@@ -692,38 +1304,65 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A square wave.
+ */
 #define BK_WAVE_SQUARE 1
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A triangle wave.
+ */
 #define BK_WAVE_TRIANGLE 2
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A sawtooth wave.
+ */
 #define BK_WAVE_SAW 3
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A pulse wave with a chosen pulse width.
+ */
 #define BK_WAVE_PULSE 4
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Noise colours for `bk_audio_noise`: white (flat spectrum).
+ */
 #define BK_NOISE_WHITE 0
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Pink noise (equal energy per octave).
+ */
 #define BK_NOISE_PINK 1
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Brown noise (falling 6 dB per octave).
+ */
 #define BK_NOISE_BROWN 2
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Sweep curves for `bk_audio_sweep`: frequency moves evenly in Hz.
+ */
 #define BK_SWEEP_LINEAR 0
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Frequency moves evenly in pitch (octaves per second stay the same).
+ */
 #define BK_SWEEP_EXPONENTIAL 1
 #endif
 
@@ -742,6 +1381,9 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A voice was stopped to make room for another (voice limit reached).
+ */
 #define BK_MIXER_EVENT_STOLEN 2
 #endif
 
@@ -753,6 +1395,9 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * `target` is a bus number.
+ */
 #define BK_TARGET_BUS 1
 #endif
 
@@ -764,66 +1409,114 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * An echo delay.
+ */
 #define BK_EFFECT_DELAY 2
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A reverb.
+ */
 #define BK_EFFECT_REVERB 3
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A compressor.
+ */
 #define BK_EFFECT_COMPRESSOR 4
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A distortion (wave shaper).
+ */
 #define BK_EFFECT_DISTORTION 5
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A chorus.
+ */
 #define BK_EFFECT_CHORUS 6
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Filter kinds for `BkEffect.filter_kind`: low-pass.
+ */
 #define BK_FILTER_LOW_PASS 0
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * High-pass.
+ */
 #define BK_FILTER_HIGH_PASS 1
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Band-pass.
+ */
 #define BK_FILTER_BAND_PASS 2
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Notch (band-stop).
+ */
 #define BK_FILTER_NOTCH 3
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Peak (bell): boosts or cuts around the frequency by `gain_db`.
+ */
 #define BK_FILTER_PEAK 4
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Low shelf: boosts or cuts below the frequency by `gain_db`.
+ */
 #define BK_FILTER_LOW_SHELF 5
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * High shelf: boosts or cuts above the frequency by `gain_db`.
+ */
 #define BK_FILTER_HIGH_SHELF 6
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Distortion shapes for `BkEffect.shape`: a smooth soft clip.
+ */
 #define BK_SHAPE_SOFT_CLIP 0
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A hard clip at full scale.
+ */
 #define BK_SHAPE_HARD_CLIP 1
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Fold-back: peaks past full scale fold back down.
+ */
 #define BK_SHAPE_FOLDBACK 2
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A curve of your own (`curve`, `curve_len`).
+ */
 #define BK_SHAPE_CURVE 3
 #endif
 
@@ -835,10 +1528,16 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * A press starts the sound looping; the next press stops it.
+ */
 #define BK_PAD_LOOP 1
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * Loops the sound while held; the release stops it.
+ */
 #define BK_PAD_HOLD 2
 #endif
 
@@ -865,6 +1564,9 @@
 #endif
 
 #if defined(BK_AUDIO)
+/**
+ * The program reads it with `bk_audio_stream_pump`.
+ */
 #define BK_STREAM_READ_MANUAL 1
 #endif
 
@@ -1144,6 +1846,9 @@
  */
 #define BK_UI_ALIGN_START 0
 
+/**
+ * Centred.
+ */
 #define BK_UI_ALIGN_CENTER 1
 
 /**
@@ -1161,20 +1866,44 @@
  */
 #define BK_UI_ANCHOR_TOP_LEFT 0
 
+/**
+ * Top edge, centred across.
+ */
 #define BK_UI_ANCHOR_TOP 1
 
+/**
+ * Top-right corner.
+ */
 #define BK_UI_ANCHOR_TOP_RIGHT 2
 
+/**
+ * Left edge, centred down.
+ */
 #define BK_UI_ANCHOR_LEFT 3
 
+/**
+ * The centre.
+ */
 #define BK_UI_ANCHOR_CENTER 4
 
+/**
+ * Right edge, centred down.
+ */
 #define BK_UI_ANCHOR_RIGHT 5
 
+/**
+ * Bottom-left corner.
+ */
 #define BK_UI_ANCHOR_BOTTOM_LEFT 6
 
+/**
+ * Bottom edge, centred across.
+ */
 #define BK_UI_ANCHOR_BOTTOM 7
 
+/**
+ * Bottom-right corner.
+ */
 #define BK_UI_ANCHOR_BOTTOM_RIGHT 8
 
 /**
@@ -1182,30 +1911,69 @@
  */
 #define BK_UI_KIND_ROW 0
 
+/**
+ * A column: children top to bottom.
+ */
 #define BK_UI_KIND_COLUMN 1
 
+/**
+ * A grid of cells.
+ */
 #define BK_UI_KIND_GRID 2
 
+/**
+ * An anchor box: children placed at anchor points.
+ */
 #define BK_UI_KIND_ANCHOR_BOX 3
 
+/**
+ * A text label.
+ */
 #define BK_UI_KIND_LABEL 4
 
+/**
+ * A button.
+ */
 #define BK_UI_KIND_BUTTON 5
 
+/**
+ * An image.
+ */
 #define BK_UI_KIND_IMAGE 6
 
+/**
+ * A checkbox.
+ */
 #define BK_UI_KIND_CHECKBOX 7
 
+/**
+ * A slider.
+ */
 #define BK_UI_KIND_SLIDER 8
 
+/**
+ * A one-line text input.
+ */
 #define BK_UI_KIND_TEXT_INPUT 9
 
+/**
+ * A viewport: a rectangle the app draws into.
+ */
 #define BK_UI_KIND_VIEWPORT 10
 
+/**
+ * A split: two panes with a draggable bar.
+ */
 #define BK_UI_KIND_SPLIT 11
 
+/**
+ * Tabs: a header bar and one page at a time.
+ */
 #define BK_UI_KIND_TABS 12
 
+/**
+ * A scroll box.
+ */
 #define BK_UI_KIND_SCROLL 13
 
 /**
@@ -1341,6 +2109,9 @@
  */
 #define BK_UI_DRAW_PUSH_CLIP 4
 
+/**
+ * End the limit set by the matching `BK_UI_DRAW_PUSH_CLIP`.
+ */
 #define BK_UI_DRAW_POP_CLIP 5
 
 /**
@@ -1348,10 +2119,19 @@
  */
 #define BK_UI_MOD_CTRL 1
 
+/**
+ * Shift.
+ */
 #define BK_UI_MOD_SHIFT 2
 
+/**
+ * Alt (Option on macOS).
+ */
 #define BK_UI_MOD_ALT 4
 
+/**
+ * Super (Command on macOS; acts like Ctrl for editing shortcuts).
+ */
 #define BK_UI_MOD_SUPER 8
 
 /**
@@ -1384,10 +2164,19 @@
  */
 #define BK_UI_SIDE_LEFT 0
 
+/**
+ * The right side.
+ */
 #define BK_UI_SIDE_RIGHT 1
 
+/**
+ * The top side.
+ */
 #define BK_UI_SIDE_TOP 2
 
+/**
+ * The bottom side.
+ */
 #define BK_UI_SIDE_BOTTOM 3
 
 /**
@@ -1665,6 +2454,9 @@
  */
 #define BK_DATA_K_NULL 0
 
+/**
+ * A boolean.
+ */
 #define BK_DATA_K_BOOL 1
 
 /**
@@ -1682,12 +2474,24 @@
  */
 #define BK_DATA_K_BIGNUM 4
 
+/**
+ * A UTF-8 string.
+ */
 #define BK_DATA_K_STRING 5
 
+/**
+ * A byte string.
+ */
 #define BK_DATA_K_BYTES 6
 
+/**
+ * An array of values.
+ */
 #define BK_DATA_K_ARRAY 7
 
+/**
+ * An object: key and value pairs, in order.
+ */
 #define BK_DATA_K_OBJECT 8
 
 /**
@@ -1695,8 +2499,14 @@
  */
 #define BK_DATA_K_ELEMENT 9
 
+/**
+ * An XML comment.
+ */
 #define BK_DATA_K_COMMENT 10
 
+/**
+ * An XML CDATA section.
+ */
 #define BK_DATA_K_CDATA 11
 
 /**
@@ -1704,6 +2514,9 @@
  */
 #define BK_DATA_K_INSTRUCTION 12
 
+/**
+ * An XML document type declaration (its text).
+ */
 #define BK_DATA_K_DOCTYPE 13
 
 /**
@@ -1711,10 +2524,19 @@
  */
 #define BK_DATA_EV_START_OBJECT 1
 
+/**
+ * An object's end.
+ */
 #define BK_DATA_EV_END_OBJECT 2
 
+/**
+ * An array's start.
+ */
 #define BK_DATA_EV_START_ARRAY 3
 
+/**
+ * An array's end.
+ */
 #define BK_DATA_EV_END_ARRAY 4
 
 /**
@@ -1722,18 +2544,39 @@
  */
 #define BK_DATA_EV_KEY 5
 
+/**
+ * Null.
+ */
 #define BK_DATA_EV_NULL 6
 
+/**
+ * A boolean (`b`).
+ */
 #define BK_DATA_EV_BOOL 7
 
+/**
+ * An integer (`i`).
+ */
 #define BK_DATA_EV_INT 8
 
+/**
+ * A float (`f`).
+ */
 #define BK_DATA_EV_FLOAT 9
 
+/**
+ * A bignum (its digits as the text).
+ */
 #define BK_DATA_EV_BIGNUM 10
 
+/**
+ * A string (the text).
+ */
 #define BK_DATA_EV_STRING 11
 
+/**
+ * A byte string (the text).
+ */
 #define BK_DATA_EV_BYTES 12
 
 /**
@@ -1741,10 +2584,19 @@
  */
 #define BK_DATA_EV_START_ELEMENT 13
 
+/**
+ * An element's end.
+ */
 #define BK_DATA_EV_END_ELEMENT 14
 
+/**
+ * A comment (the text).
+ */
 #define BK_DATA_EV_COMMENT 15
 
+/**
+ * A CDATA section (the text).
+ */
 #define BK_DATA_EV_CDATA 16
 
 /**
@@ -1752,6 +2604,9 @@
  */
 #define BK_DATA_EV_INSTRUCTION 17
 
+/**
+ * A document type declaration (the text).
+ */
 #define BK_DATA_EV_DOCTYPE 18
 
 /**
@@ -1794,8 +2649,14 @@
  */
 #define BK_DATA_DUP_LAST 2
 
+/**
+ * Writing: lines end with `\n`.
+ */
 #define BK_DATA_LF 0
 
+/**
+ * Writing: lines end with `\r\n`.
+ */
 #define BK_DATA_CRLF 1
 
 /**
@@ -1818,12 +2679,24 @@
  */
 #define BK_DATA_UNKNOWN_ERROR 1
 
+/**
+ * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
+ */
 #define BK_PAD_BUTTON_SOUTH 0
 
+/**
+ * The right face button.
+ */
 #define BK_PAD_BUTTON_EAST 1
 
+/**
+ * The left face button.
+ */
 #define BK_PAD_BUTTON_WEST 2
 
+/**
+ * The top face button.
+ */
 #define BK_PAD_BUTTON_NORTH 3
 
 /**
@@ -1841,20 +2714,44 @@
  */
 #define BK_PAD_BUTTON_START 6
 
+/**
+ * Pressing the left stick in.
+ */
 #define BK_PAD_BUTTON_LEFTSTICK 7
 
+/**
+ * Pressing the right stick in.
+ */
 #define BK_PAD_BUTTON_RIGHTSTICK 8
 
+/**
+ * The left shoulder button (bumper).
+ */
 #define BK_PAD_BUTTON_LEFTSHOULDER 9
 
+/**
+ * The right shoulder button (bumper).
+ */
 #define BK_PAD_BUTTON_RIGHTSHOULDER 10
 
+/**
+ * D-pad up.
+ */
 #define BK_PAD_BUTTON_DPAD_UP 11
 
+/**
+ * D-pad down.
+ */
 #define BK_PAD_BUTTON_DPAD_DOWN 12
 
+/**
+ * D-pad left.
+ */
 #define BK_PAD_BUTTON_DPAD_LEFT 13
 
+/**
+ * D-pad right.
+ */
 #define BK_PAD_BUTTON_DPAD_RIGHT 14
 
 /**
@@ -1862,30 +2759,69 @@
  */
 #define BK_PAD_BUTTON_MISC1 15
 
+/**
+ * The first back paddle.
+ */
 #define BK_PAD_BUTTON_PADDLE1 16
 
+/**
+ * The second back paddle.
+ */
 #define BK_PAD_BUTTON_PADDLE2 17
 
+/**
+ * The third back paddle.
+ */
 #define BK_PAD_BUTTON_PADDLE3 18
 
+/**
+ * The fourth back paddle.
+ */
 #define BK_PAD_BUTTON_PADDLE4 19
 
+/**
+ * Pressing the touchpad.
+ */
 #define BK_PAD_BUTTON_TOUCHPAD 20
 
+/**
+ * How many standard buttons there are.
+ */
 #define BK_PAD_BUTTON_COUNT 21
 
+/**
+ * Standard axes: the left stick across (-1 left to 1 right).
+ */
 #define BK_PAD_AXIS_LEFTX 0
 
+/**
+ * The left stick down (-1 up to 1 down).
+ */
 #define BK_PAD_AXIS_LEFTY 1
 
+/**
+ * The right stick across.
+ */
 #define BK_PAD_AXIS_RIGHTX 2
 
+/**
+ * The right stick down.
+ */
 #define BK_PAD_AXIS_RIGHTY 3
 
+/**
+ * The left trigger (0 to 1).
+ */
 #define BK_PAD_AXIS_TRIGGERLEFT 4
 
+/**
+ * The right trigger (0 to 1).
+ */
 #define BK_PAD_AXIS_TRIGGERRIGHT 5
 
+/**
+ * How many standard axes there are.
+ */
 #define BK_PAD_AXIS_COUNT 6
 
 /**
@@ -1903,6 +2839,9 @@
  */
 #define BK_PAD_EV_BUTTONDOWN 3
 
+/**
+ * `control` = the button (`BK_PAD_BUTTON_*`), released.
+ */
 #define BK_PAD_EV_BUTTONUP 4
 
 /**
@@ -1925,8 +2864,14 @@
  */
 #define BK_PAD_MAX_RAW 64
 
+/**
+ * The stick deadzone a new pad starts with.
+ */
 #define BK_PAD_DEFAULT_STICK_DEADZONE 0.15
 
+/**
+ * The trigger deadzone a new pad starts with.
+ */
 #define BK_PAD_DEFAULT_TRIGGER_DEADZONE 0.05
 
 /**
@@ -1934,10 +2879,19 @@
  */
 #define BK_PAD_HAT_UP 1
 
+/**
+ * Hat pointing right.
+ */
 #define BK_PAD_HAT_RIGHT 2
 
+/**
+ * Hat pointing down.
+ */
 #define BK_PAD_HAT_DOWN 4
 
+/**
+ * Hat pointing left.
+ */
 #define BK_PAD_HAT_LEFT 8
 
 /**
@@ -1945,10 +2899,19 @@
  */
 #define BK_PAD_KIND_UNKNOWN 0
 
+/**
+ * An Xbox-style pad.
+ */
 #define BK_PAD_KIND_XBOX 1
 
+/**
+ * A PlayStation-style pad.
+ */
 #define BK_PAD_KIND_PLAYSTATION 2
 
+/**
+ * A Nintendo-style pad.
+ */
 #define BK_PAD_KIND_NINTENDO 3
 
 /**
@@ -2067,58 +3030,100 @@
 #define BK_VSYNC_IMMEDIATE 2
 
 #if defined(BK_WINDOW)
+/**
+ * Event kinds (`InputEvent::kind`): the window was asked to close.
+ */
 #define BK_EV_QUIT 1
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * A key was pressed (or repeated).
+ */
 #define BK_EV_KEYDOWN 2
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * A key was released.
+ */
 #define BK_EV_KEYUP 3
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The pointer moved.
+ */
 #define BK_EV_MOUSEMOTION 4
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * A mouse button was pressed.
+ */
 #define BK_EV_MOUSEDOWN 5
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * A mouse button was released.
+ */
 #define BK_EV_MOUSEUP 6
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The window was resized.
+ */
 #define BK_EV_RESIZED 7
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The wheel or touchpad scrolled.
+ */
 #define BK_EV_MOUSEWHEEL 8
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The pointer entered the window.
+ */
 #define BK_EV_MOUSEENTER 9
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The pointer left the window.
+ */
 #define BK_EV_MOUSELEAVE 10
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The window gained keyboard focus.
+ */
 #define BK_EV_FOCUSGAINED 11
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The window lost keyboard focus.
+ */
 #define BK_EV_FOCUSLOST 12
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * Text was typed.
+ */
 #define BK_EV_TEXTINPUT 13
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * A file was dropped on the window.
+ */
 #define BK_EV_DROPFILE 14
 #endif
 
@@ -2144,10 +3149,16 @@
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * Ctrl.
+ */
 #define BK_MOD_CTRL 2
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * Alt (Option on macOS).
+ */
 #define BK_MOD_ALT 4
 #endif
 
@@ -2367,6 +3378,9 @@ typedef struct BkGpuCanvas BkGpuCanvas;
 typedef struct BkDisplay BkDisplay;
 #endif
 
+/**
+ * A TrueType font that draws text onto surfaces (see [`Font::builtin`] for the built-in one).
+ */
 typedef struct BkFont BkFont;
 
 #if defined(BK_GPU)
@@ -2377,6 +3391,9 @@ typedef struct BkGpuContext BkGpuContext;
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * A window shown through the GPU: a canvas you draw on and present.
+ */
 typedef struct BkGpuWindow BkGpuWindow;
 #endif
 
@@ -2393,8 +3410,14 @@ typedef struct BkGpuImage BkGpuImage;
  */
 typedef struct Mods Mods;
 
+/**
+ * An RGBA image in memory that the software renderer draws on, with a clip rectangle.
+ */
 typedef struct BkSurface BkSurface;
 
+/**
+ * A timer scheduler (see the module docs).
+ */
 typedef struct BkTimers BkTimers;
 
 /**
@@ -2512,6 +3535,9 @@ typedef struct {
    * `BK_MIXER_EVENT_FINISHED` or `BK_MIXER_EVENT_STOLEN`.
    */
   int32_t kind;
+  /**
+   * The voice's id.
+   */
   uint64_t voice;
 } BkMixerEvent;
 #endif
@@ -2526,54 +3552,123 @@ typedef struct {
    * `BK_EFFECT_*`.
    */
   int32_t kind;
+  /**
+   * The wet share, 0 to 1.
+   */
   float mix;
   /**
    * Filter: `BK_FILTER_*`, 10 Hz to 0.49 times the sample rate, resonance 0.1 to 100, gain -48 to 48 dB.
    */
   int32_t filter_kind;
+  /**
+   * Filter frequency in Hz.
+   */
   float freq_hz;
+  /**
+   * Filter resonance (Q).
+   */
   float q;
+  /**
+   * Filter gain in dB (peak and shelf filters).
+   */
   float gain_db;
   /**
    * Delay: 0.001 to 10 s; feedback -0.98 to 0.98 (chorus: -0.95 to 0.95); damping 0 (off) or 20 Hz and up; ping-pong 0 or 1.
    */
   float time_secs;
+  /**
+   * Delay and chorus feedback.
+   */
   float feedback;
+  /**
+   * Delay damping in Hz (0: off).
+   */
   float damping_hz;
+  /**
+   * Delay: 1 to bounce echoes between left and right.
+   */
   int32_t ping_pong;
   /**
    * Reverb: decay 0.1 to 30 s, pre-delay 0 to 0.5 s, damping 0 to 1, width 0 to 1.
    */
   float decay_secs;
+  /**
+   * Reverb pre-delay in seconds.
+   */
   float pre_delay_secs;
+  /**
+   * Reverb damping, 0 to 1.
+   */
   float damping;
+  /**
+   * Reverb stereo width, 0 to 1.
+   */
   float width;
   /**
    * Compressor: threshold -80 to 0 dB, ratio 1 to 100, knee 0 to 24 dB, attack 0.00005 to 1 s, release 0.001 to 5 s,
    * makeup -24 to 48 dB.
    */
   float threshold_db;
+  /**
+   * Compressor ratio.
+   */
   float ratio;
+  /**
+   * Compressor knee in dB.
+   */
   float knee_db;
+  /**
+   * Compressor attack in seconds.
+   */
   float attack_secs;
+  /**
+   * Compressor release in seconds.
+   */
   float release_secs;
+  /**
+   * Compressor makeup gain in dB.
+   */
   float makeup_db;
   /**
    * Distortion: `BK_SHAPE_*`, drive -24 to 60 dB, output -60 to 24 dB. For `BK_SHAPE_CURVE`, `curve` points at
    * `curve_len` (2 to 4096) values spread over the input from -1 to 1.
    */
   int32_t shape;
+  /**
+   * Distortion drive in dB.
+   */
   float drive_db;
+  /**
+   * Distortion output level in dB.
+   */
   float output_db;
+  /**
+   * `BK_SHAPE_CURVE`: the curve's values.
+   */
   const float *curve;
+  /**
+   * `BK_SHAPE_CURVE`: how many values `curve` holds.
+   */
   size_t curve_len;
   /**
    * Chorus: rate 0.01 to 20 Hz, depth 0 to 0.02 s, delay 0.0005 to 0.05 s, 1 to 4 voices, spread 0 to 1.
    */
   float rate_hz;
+  /**
+   * Chorus depth in seconds.
+   */
   float depth_secs;
+  /**
+   * Chorus delay in seconds.
+   */
   float delay_secs;
+  /**
+   * Chorus voices, 1 to 4.
+   */
   uint32_t voices;
+  /**
+   * Chorus stereo spread, 0 to 1.
+   */
   float spread;
 } BkEffect;
 #endif
@@ -2583,6 +3678,9 @@ typedef struct {
  * One pad's settings. The strings are UTF-8 and zero-terminated.
  */
 typedef struct {
+  /**
+   * The pad's name (up to 64 bytes).
+   */
   uint8_t name[65];
   /**
    * "master" or the name of a bus in the mixer.
@@ -2596,12 +3694,21 @@ typedef struct {
    * Nonzero if `key` triggers the pad (see `bk_soundboard_press_key`).
    */
   int32_t has_key;
+  /**
+   * The key code (`BK_K_*`) that triggers it.
+   */
   uint32_t key;
   /**
    * `BK_PAD_*`.
    */
   int32_t mode;
+  /**
+   * Linear volume, 0 to 16 (1 is unchanged).
+   */
   float volume;
+  /**
+   * Pan, -1 (left) to 1 (right).
+   */
   float pan;
   /**
    * -48 to 48 semitones.
@@ -2643,6 +3750,9 @@ typedef struct {
    * Frames read ahead and waiting, and how many the stream's buffer holds (0 for a decoder).
    */
   uint64_t buffered_frames;
+  /**
+   * How many frames the stream's buffer holds (0 for a decoder).
+   */
   uint64_t capacity_frames;
   /**
    * Frames the voice had to wait for because nothing had been read yet (silence, with its place held).
@@ -2680,7 +3790,13 @@ typedef struct {
  * How the audio thread of an output has been doing.
  */
 typedef struct {
+  /**
+   * How many times the audio thread asked for sound.
+   */
   uint64_t callbacks;
+  /**
+   * Frames it was given in all.
+   */
   uint64_t frames;
   /**
    * Blocks that were silent because the program held the mixer at that moment.
@@ -2720,15 +3836,45 @@ typedef struct {
  * event belongs to (from 1, never reused while the program runs; 0 only for events made outside a window).
  */
 typedef struct {
+  /**
+   * A `BK_EV_*`.
+   */
   uint32_t kind;
+  /**
+   * First integer payload (see above).
+   */
   int32_t a;
+  /**
+   * Second integer payload.
+   */
   int32_t b;
+  /**
+   * Third integer payload.
+   */
   int32_t c;
+  /**
+   * Fourth integer payload.
+   */
   int32_t d;
+  /**
+   * Modifier keys held (`BK_MOD_*`).
+   */
   uint32_t mods;
+  /**
+   * Horizontal scroll in lines, or the scale factor (`BK_EV_RESIZED`).
+   */
   float fx;
+  /**
+   * Vertical scroll in lines.
+   */
   float fy;
+  /**
+   * Text, zero-terminated UTF-8.
+   */
   uint8_t text[BK_TEXT_CAP];
+  /**
+   * The id of the window the event belongs to.
+   */
   uint32_t window;
 } BkInputEvent;
 #endif
@@ -2741,8 +3887,17 @@ typedef struct {
    * `BK_PAD_EV_*`.
    */
   uint32_t kind;
+  /**
+   * The pad's id.
+   */
   uint32_t pad;
+  /**
+   * The button or axis, as the kind says.
+   */
   int32_t control;
+  /**
+   * An axis's new value.
+   */
   float value;
 } BkGamepadEvent;
 
@@ -2750,7 +3905,13 @@ typedef struct {
  * A point or a vector, in screen coordinates (y down).
  */
 typedef struct {
+  /**
+   * Across, to the right.
+   */
   float x;
+  /**
+   * Down the screen.
+   */
   float y;
 } BkVec2;
 
@@ -2770,6 +3931,9 @@ typedef struct {
    * A circle's radius; 0 for the other kinds.
    */
   float radius;
+  /**
+   * A polygon's (or segment's) points; the first `count` are used.
+   */
   BkVec2 points[8];
 } BkCollideShape;
 
@@ -2843,7 +4007,13 @@ typedef struct {
  * Two overlapping shapes of a grid, `a < b` (`bk_collide_grid_pairs`).
  */
 typedef struct {
+  /**
+   * The first shape's id.
+   */
   uint32_t a;
+  /**
+   * The second shape's id.
+   */
   uint32_t b;
 } BkCollidePair;
 
@@ -2851,8 +4021,17 @@ typedef struct {
  * Two overlapping shapes of a grid, `a < b`, and how they meet, normal from `a` to `b` (`bk_collide_grid_contacts`).
  */
 typedef struct {
+  /**
+   * The first shape's id.
+   */
   uint32_t a;
+  /**
+   * The second shape's id.
+   */
   uint32_t b;
+  /**
+   * How they meet.
+   */
   BkCollideContact contact;
 } BkCollidePairContact;
 
@@ -2938,6 +4117,9 @@ typedef struct {
    * A `BK_BODY_*`.
    */
   uint32_t kind;
+  /**
+   * The body's shape.
+   */
   BkCollideShape shape;
   /**
    * Starting velocity, in units per second. Default zero.
@@ -3011,8 +4193,17 @@ typedef struct {
  * Two bodies touching in the last fixed step, `a < b`, normal from `a` to `b`.
  */
 typedef struct {
+  /**
+   * The first body's id.
+   */
   uint32_t a;
+  /**
+   * The second body's id.
+   */
   uint32_t b;
+  /**
+   * How they meet.
+   */
   BkCollideContact contact;
   /**
    * 1 if one of them is a sensor (then nothing was pushed).
@@ -3032,8 +4223,17 @@ typedef struct {
  * Two bodies starting (`begin` 1) or stopping (`begin` 0) touching, `a < b`.
  */
 typedef struct {
+  /**
+   * The first body's id.
+   */
   uint32_t a;
+  /**
+   * The second body's id.
+   */
   uint32_t b;
+  /**
+   * 1 when they start touching, 0 when they stop.
+   */
   uint32_t begin;
 } BkContactEvent;
 
@@ -3041,9 +4241,21 @@ typedef struct {
  * A rectangle of whole pixels: top-left corner (`x`, `y`), width `w` and height `h`.
  */
 typedef struct {
+  /**
+   * Left edge.
+   */
   int32_t x;
+  /**
+   * Top edge.
+   */
   int32_t y;
+  /**
+   * Width.
+   */
   int32_t w;
+  /**
+   * Height.
+   */
   int32_t h;
 } BkRect;
 
@@ -3051,7 +4263,13 @@ typedef struct {
  * A world rectangle from its smallest corner `min` to its largest corner `max`.
  */
 typedef struct {
+  /**
+   * The smallest corner (top-left).
+   */
   BkVec2 min;
+  /**
+   * The largest corner (bottom-right).
+   */
   BkVec2 max;
 } BkAabb;
 
@@ -3064,19 +4282,34 @@ typedef struct {
    * The part of the image to draw, used when `flags` has `BK_BLIT_AREA`.
    */
   int32_t area_x;
+  /**
+   * Top edge of the drawn part.
+   */
   int32_t area_y;
+  /**
+   * Width of the drawn part.
+   */
   int32_t area_w;
+  /**
+   * Height of the drawn part.
+   */
   int32_t area_h;
   /**
    * The point of the drawn part, in its pixels, that lands on the position and that scaling and
    * rotation turn about (0, 0 is its top-left corner).
    */
   float pivot_x;
+  /**
+   * The pivot's y.
+   */
   float pivot_y;
   /**
    * Scale (1 is the image's own size). Outside `BK_MIN_SCALE..BK_MAX_SCALE`, or not finite, nothing is drawn.
    */
   float scale_x;
+  /**
+   * Vertical scale.
+   */
   float scale_y;
   /**
    * Rotation in degrees, clockwise on screen.
@@ -3107,11 +4340,29 @@ typedef struct {
  * then top to bottom, from 0.
  */
 typedef struct {
+  /**
+   * Width of one frame in pixels.
+   */
   uint32_t frame_w;
+  /**
+   * Height of one frame in pixels.
+   */
   uint32_t frame_h;
+  /**
+   * Pixels between the image's edges and the frames.
+   */
   uint32_t margin;
+  /**
+   * Pixels between neighbouring frames.
+   */
   uint32_t spacing;
+  /**
+   * Frames across.
+   */
   uint32_t columns;
+  /**
+   * Frames down.
+   */
   uint32_t rows;
 } BkSpriteSheet;
 
@@ -3152,16 +4403,25 @@ typedef int32_t (*BkTileSolidFn)(uint32_t id, void *user);
  * What is known about a pad. `name` is UTF-8 and zero-terminated.
  */
 typedef struct {
+  /**
+   * The pad's id (from 1, never reused).
+   */
   uint32_t id;
   /**
    * The lowest number (from 0) not taken by another connected pad: "player 1" is slot 0.
    */
   uint32_t slot;
+  /**
+   * The device's name.
+   */
   uint8_t name[129];
   /**
    * USB vendor and product ids (0 if unknown).
    */
   uint16_t vendor;
+  /**
+   * USB product id (0 if unknown).
+   */
   uint16_t product;
   /**
    * `BK_PAD_KIND_*`.
@@ -3175,7 +4435,13 @@ typedef struct {
    * How many raw buttons, axes and hats the device has (see `bk_gamepads_raw_*`).
    */
   uint32_t raw_buttons;
+  /**
+   * How many raw axes.
+   */
   uint32_t raw_axes;
+  /**
+   * How many raw hats.
+   */
   uint32_t raw_hats;
 } BkGamepadInfo;
 
@@ -3184,6 +4450,9 @@ typedef struct {
  * `bk_rng_init`; the same seed gives the same numbers in Rust, C and Python.
  */
 typedef struct {
+  /**
+   * The generator's state (any value; `bk_rng_init` sets it from a seed).
+   */
   uint32_t state;
 } BkRng;
 
@@ -3191,7 +4460,13 @@ typedef struct {
  * A `(min, max)` pair: each particle draws its own value between them. `min` must not be above `max`.
  */
 typedef struct {
+  /**
+   * The smallest value.
+   */
   float min;
+  /**
+   * The largest value.
+   */
   float max;
 } BkParticleRange;
 
@@ -3211,6 +4486,9 @@ typedef struct {
    * Unused values read back as 0.
    */
   float shape_a;
+  /**
+   * A rectangle's height (0 for the other shapes).
+   */
   float shape_b;
   /**
    * Particles per second while emitting (fractions carry over).
@@ -3256,6 +4534,9 @@ typedef struct {
    * Size at birth and at the end of life (the side of a square, the diameter of a disc, a sprite's width).
    */
   BkParticleRange size_start;
+  /**
+   * Size at the end of life.
+   */
   BkParticleRange size_end;
   /**
    * Turning speed in degrees per second, clockwise.
@@ -3306,11 +4587,17 @@ typedef struct {
    * Where it is (world coordinates) and its velocity in units per second.
    */
   BkVec2 pos;
+  /**
+   * Its velocity in units per second.
+   */
   BkVec2 vel;
   /**
    * Seconds since birth, and seconds it lives in all.
    */
   float age;
+  /**
+   * Seconds it lives in all.
+   */
   float life;
   /**
    * Its size now.
@@ -3328,6 +4615,9 @@ typedef struct {
    * Its size at birth and at death.
    */
   float size_start;
+  /**
+   * Its size at death.
+   */
   float size_end;
   /**
    * Its turning speed, degrees per second.
@@ -3358,6 +4648,9 @@ typedef struct {
    * 1).
    */
   uint32_t first;
+  /**
+   * How many frames play over each particle's life.
+   */
   uint32_t frames;
 } BkParticleStyle;
 
@@ -3365,7 +4658,13 @@ typedef struct {
  * A size rule for one axis: `BK_UI_SIZE_*` and its value.
  */
 typedef struct {
+  /**
+   * A `BK_UI_SIZE_*`.
+   */
   uint32_t kind;
+  /**
+   * The size in logical pixels (`BK_UI_SIZE_FIXED`) or the share of spare room (`BK_UI_SIZE_FILL`).
+   */
   float value;
 } BkUiSize;
 
@@ -3373,9 +4672,21 @@ typedef struct {
  * Space on each side, in logical pixels (0 to 1e6).
  */
 typedef struct {
+  /**
+   * Left.
+   */
   float left;
+  /**
+   * Top.
+   */
   float top;
+  /**
+   * Right.
+   */
   float right;
+  /**
+   * Bottom.
+   */
   float bottom;
 } BkUiEdges;
 
@@ -3383,9 +4694,21 @@ typedef struct {
  * A rectangle in physical pixels.
  */
 typedef struct {
+  /**
+   * Left edge.
+   */
   int32_t x;
+  /**
+   * Top edge.
+   */
   int32_t y;
+  /**
+   * Width.
+   */
   int32_t w;
+  /**
+   * Height.
+   */
   int32_t h;
 } BkUiRect;
 
@@ -3393,8 +4716,17 @@ typedef struct {
  * The colours of a widget in one state (`0xRRGGBBAA`; fully transparent parts are not drawn).
  */
 typedef struct {
+  /**
+   * Background colour.
+   */
   uint32_t background;
+  /**
+   * Border colour.
+   */
   uint32_t border;
+  /**
+   * Text colour.
+   */
   uint32_t text;
 } BkUiStateColors;
 
@@ -3402,6 +4734,9 @@ typedef struct {
  * How one kind of widget (or one widget) looks.
  */
 typedef struct {
+  /**
+   * At rest.
+   */
   BkUiStateColors normal;
   /**
    * Under the pointer.
@@ -3411,6 +4746,9 @@ typedef struct {
    * Held down, or dragged (sliders).
    */
   BkUiStateColors pressed;
+  /**
+   * Disabled.
+   */
   BkUiStateColors disabled;
   /**
    * Used when the widget has no padding of its own.
@@ -3435,12 +4773,33 @@ typedef struct {
    * Rows, columns, grids and anchor boxes.
    */
   BkUiStyle panel;
+  /**
+   * Labels.
+   */
   BkUiStyle label;
+  /**
+   * Buttons.
+   */
   BkUiStyle button;
+  /**
+   * Images.
+   */
   BkUiStyle image;
+  /**
+   * Checkboxes.
+   */
   BkUiStyle checkbox;
+  /**
+   * Sliders.
+   */
   BkUiStyle slider;
+  /**
+   * Text inputs and text areas.
+   */
   BkUiStyle text_input;
+  /**
+   * Viewports.
+   */
   BkUiStyle viewport;
   /**
    * A split's bars (the split itself draws no background).
@@ -3544,9 +4903,21 @@ typedef struct {
  * The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
  */
 typedef struct {
+  /**
+   * Moves focus up.
+   */
   uint32_t up;
+  /**
+   * Moves focus down.
+   */
   uint32_t down;
+  /**
+   * Moves focus left.
+   */
   uint32_t left;
+  /**
+   * Moves focus right.
+   */
   uint32_t right;
   /**
    * Presses the focused widget (as Enter does).
@@ -3562,6 +4933,9 @@ typedef struct {
  * Something that happened to a widget, from `bk_ui_poll`.
  */
 typedef struct {
+  /**
+   * The widget it happened to.
+   */
   uint32_t widget;
   /**
    * `BK_UI_EVENT_*`.
@@ -3583,6 +4957,9 @@ typedef struct {
  * One drawing step, in physical pixels; `kind` (`BK_UI_DRAW_*`) says which fields are used, the rest are 0.
  */
 typedef struct {
+  /**
+   * A `BK_UI_DRAW_*`.
+   */
   uint32_t kind;
   /**
    * The rectangle (rects, outlines, images and clips).
@@ -3600,14 +4977,29 @@ typedef struct {
    * Text: its top-left corner, its size in pixels, its font id and its length in bytes.
    */
   int32_t x;
+  /**
+   * Text: its top edge.
+   */
   int32_t y;
+  /**
+   * Text: its size in pixels.
+   */
   float px;
+  /**
+   * Text: its font id.
+   */
   uint32_t font;
+  /**
+   * Text: its length in bytes (read it with `bk_ui_draw_text`).
+   */
   size_t text_len;
   /**
    * Image: the registered image id and the part of it shown.
    */
   uint32_t image;
+  /**
+   * Image: the part of it shown.
+   */
   BkUiRect src;
 } BkUiDrawCmd;
 
@@ -3622,9 +5014,21 @@ typedef struct {
    * `BK_UI_DOCK_*`.
    */
   uint32_t kind;
+  /**
+   * The stack or other dock node it goes into or beside.
+   */
   uint32_t node;
+  /**
+   * `BK_UI_DOCK_TAB`: the page index.
+   */
   size_t index;
+  /**
+   * `BK_UI_DOCK_SPLIT`: a `BK_UI_SIDE_*`.
+   */
   uint32_t side;
+  /**
+   * `BK_UI_DOCK_FLOAT`: x, y, width and height.
+   */
   float rect[4];
 } BkUiDockTarget;
 
@@ -3677,7 +5081,13 @@ typedef struct {
    * Handed back to every callback.
    */
   void *user;
+  /**
+   * Reads the clipboard's text (may be null).
+   */
   int32_t (*get)(void *user, uint8_t *buf, size_t cap, size_t *len);
+  /**
+   * Puts text on the clipboard (may be null).
+   */
   void (*set)(void *user, const char *text, size_t len);
   /**
    * Called once when the Ui lets go of the clipboard.
@@ -3689,7 +5099,13 @@ typedef struct {
  * A range of characters, `start` to `end`.
  */
 typedef struct {
+  /**
+   * The first character.
+   */
   size_t start;
+  /**
+   * One past the last character.
+   */
   size_t end;
 } BkUiRange;
 
@@ -3710,12 +5126,21 @@ typedef struct {
    * `BK_UI_PROP_NUMBER` and `_VECTOR`: the bounds (infinite for none) and step (0 for any value).
    */
   float min;
+  /**
+   * The upper bound.
+   */
   float max;
+  /**
+   * The step (0 for any value).
+   */
   float step;
   /**
    * `BK_UI_PROP_TEXT`: `text_len` bytes of UTF-8 (not NUL-terminated).
    */
   const char *text;
+  /**
+   * The text's length in bytes.
+   */
   size_t text_len;
   /**
    * `BK_UI_PROP_CHOICE`: the option picked. `BK_UI_PROP_BOOL`: 1 or 0.
@@ -3729,6 +5154,9 @@ typedef struct {
    * `BK_UI_PROP_VECTOR`: the first `len` (2 to 4) values.
    */
   float values[4];
+  /**
+   * How many of `values` are used.
+   */
   uint32_t len;
 } BkUiPropValue;
 
@@ -3766,10 +5194,25 @@ typedef struct {
  * `options` (`options_len` bytes), separated by `\n`; other kinds take no options.
  */
 typedef struct {
+  /**
+   * The field's name (UTF-8).
+   */
   const char *name;
+  /**
+   * The name's length in bytes.
+   */
   size_t name_len;
+  /**
+   * A `BK_ECS_FIELD_*`.
+   */
   uint32_t kind;
+  /**
+   * An enum's option names, separated by `\n` (null for other kinds).
+   */
   const char *options;
+  /**
+   * The options' length in bytes.
+   */
   size_t options_len;
 } BkEcsFieldDef;
 
@@ -3777,6 +5220,9 @@ typedef struct {
  * About a component or event type.
  */
 typedef struct {
+  /**
+   * How many fields it has.
+   */
   size_t field_count;
   /**
    * The size of its bytes (runtime-registered types; 0 for Rust ones).
@@ -3811,6 +5257,9 @@ typedef struct {
  * UTF-8 at `text`; coming out, `text` is null and `text_len` the length (read it with the `_text` calls).
  */
 typedef struct {
+  /**
+   * A `BK_ECS_FIELD_*`.
+   */
   uint32_t kind;
   /**
    * bool (0 or 1) and i32.
@@ -3820,14 +5269,29 @@ typedef struct {
    * u32 and enum option index.
    */
   uint32_t u;
+  /**
+   * f32.
+   */
   float f;
+  /**
+   * Vec2.
+   */
   BkVec2 v;
   /**
    * `0xRRGGBBAA`.
    */
   uint32_t color;
+  /**
+   * An entity's bits.
+   */
   uint64_t entity;
+  /**
+   * Text going in (UTF-8; null coming out).
+   */
   const char *text;
+  /**
+   * The text's length in bytes.
+   */
   size_t text_len;
 } BkEcsValue;
 
@@ -3835,7 +5299,13 @@ typedef struct {
  * A component changed or added after `tick`.
  */
 typedef struct {
+  /**
+   * The component's id.
+   */
   uint32_t component;
+  /**
+   * The tick to compare with.
+   */
   uint64_t tick;
 } BkEcsSince;
 
@@ -3844,13 +5314,37 @@ typedef struct {
  * `changed` / `added` component changed / added after its tick. Arrays may be null when their count is 0.
  */
 typedef struct {
+  /**
+   * Components every listed entity has.
+   */
   const uint32_t *with;
+  /**
+   * How many `with` holds.
+   */
   size_t with_count;
+  /**
+   * Components no listed entity has.
+   */
   const uint32_t *without;
+  /**
+   * How many `without` holds.
+   */
   size_t without_count;
+  /**
+   * Components that must have changed after their tick.
+   */
   const BkEcsSince *changed;
+  /**
+   * How many `changed` holds.
+   */
   size_t changed_count;
+  /**
+   * Components that must have been added after their tick.
+   */
   const BkEcsSince *added;
+  /**
+   * How many `added` holds.
+   */
   size_t added_count;
 } BkEcsQuery;
 
@@ -3858,6 +5352,9 @@ typedef struct {
  * Where a reader is in the events of one kind: start at `{0}`.
  */
 typedef struct {
+  /**
+   * The next event to read.
+   */
   uint64_t next;
 } BkEcsEventCursor;
 
@@ -3865,8 +5362,17 @@ typedef struct {
  * A 2D transform: scale first, then rotate (degrees, clockwise on screen), then move to `pos`.
  */
 typedef struct {
+  /**
+   * Position.
+   */
   BkVec2 pos;
+  /**
+   * Angle in degrees, clockwise on screen.
+   */
   float angle;
+  /**
+   * Scale on each axis.
+   */
   BkVec2 scale;
 } BkEcsTransform;
 
@@ -3879,7 +5385,13 @@ typedef struct {
    * Handed back to every callback.
    */
   void *user;
+  /**
+   * Makes the change.
+   */
   void (*run)(void *user, BkEcsWorld *world);
+  /**
+   * Lets go of `user` (may be null).
+   */
   void (*release)(void *user);
 } BkEcsCommandFn;
 
@@ -3892,7 +5404,13 @@ typedef struct {
    * Handed back to every callback.
    */
   void *user;
+  /**
+   * Runs the system.
+   */
   void (*run)(void *user, BkEcsWorld *world, BkEcsSystemCtx *ctx);
+  /**
+   * Lets go of `user` (may be null).
+   */
   void (*release)(void *user);
 } BkEcsSystem;
 
@@ -3900,7 +5418,13 @@ typedef struct {
  * The `Velocity` component: `linear` in units per second, `angular` in degrees per second (clockwise on screen).
  */
 typedef struct {
+  /**
+   * Units per second.
+   */
   BkVec2 linear;
+  /**
+   * Degrees per second, clockwise on screen.
+   */
   float angular;
 } BkEcsVelocity;
 
@@ -3909,13 +5433,37 @@ typedef struct {
  * `0xRRGGBBAA`; the flags are 1 or 0. `z` orders drawing (lower first).
  */
 typedef struct {
+  /**
+   * The app's key for the picture.
+   */
   uint32_t image;
+  /**
+   * The frame of its sprite sheet.
+   */
   uint32_t frame;
+  /**
+   * The point of the frame, in its pixels, that lands on the entity and that it turns and scales about.
+   */
   BkVec2 pivot;
+  /**
+   * Tint, `0xRRGGBBAA`.
+   */
   uint32_t tint;
+  /**
+   * 1 to flip left to right.
+   */
   int32_t flip_x;
+  /**
+   * 1 to flip top to bottom.
+   */
   int32_t flip_y;
+  /**
+   * Drawing order (lower first).
+   */
   int32_t z;
+  /**
+   * 1 to draw it.
+   */
   int32_t visible;
 } BkEcsSprite;
 
@@ -3924,17 +5472,53 @@ typedef struct {
  * (`sensor` 1 or 0).
  */
 typedef struct {
+  /**
+   * A `BK_ECS_COLLIDER_*`.
+   */
   uint32_t shape;
+  /**
+   * The shape's size (see `BK_ECS_COLLIDER_*`).
+   */
   BkVec2 size;
+  /**
+   * Where the shape sits from the entity.
+   */
   BkVec2 offset;
+  /**
+   * A `BK_BODY_*`.
+   */
   uint32_t kind;
+  /**
+   * Mass per unit of area.
+   */
   float density;
+  /**
+   * Mass (0: worked out from `density`).
+   */
   float mass;
+  /**
+   * Bounciness, 0 to 1.
+   */
   float restitution;
+  /**
+   * Friction.
+   */
   float friction;
+  /**
+   * How strongly gravity pulls it (1 is normal).
+   */
   float gravity_scale;
+  /**
+   * Its collision layer bits.
+   */
   uint32_t layer;
+  /**
+   * The layers it collides with.
+   */
   uint32_t mask;
+  /**
+   * 1 for a sensor (reports touches, does not push).
+   */
   int32_t sensor;
 } BkEcsCollider;
 
@@ -3942,8 +5526,17 @@ typedef struct {
  * The `CameraFollow` component (`active` 1 or 0).
  */
 typedef struct {
+  /**
+   * Where the camera looks from the entity.
+   */
   BkVec2 offset;
+  /**
+   * Of the active follows, the highest priority wins.
+   */
   int32_t priority;
+  /**
+   * 1 if this follow counts.
+   */
   int32_t active;
 } BkEcsCameraFollow;
 
@@ -3951,7 +5544,13 @@ typedef struct {
  * A body made by a physics sync and its entity.
  */
 typedef struct {
+  /**
+   * The body's id in the physics world.
+   */
   uint32_t body;
+  /**
+   * The entity's bits.
+   */
   uint64_t entity;
 } BkEcsBody;
 
@@ -3960,11 +5559,29 @@ typedef struct {
  * options (angle, scale, pivot, flips, tint, alpha; `area` is set from the sprite sheet when drawn).
  */
 typedef struct {
+  /**
+   * The entity's bits.
+   */
   uint64_t entity;
+  /**
+   * The image key.
+   */
   uint32_t image;
+  /**
+   * The frame.
+   */
   uint32_t frame;
+  /**
+   * Drawing order (lower first).
+   */
   int32_t z;
+  /**
+   * World position.
+   */
   BkVec2 pos;
+  /**
+   * How to draw it.
+   */
   BkBlitOptions opts;
 } BkEcsSpriteDraw;
 
@@ -3973,8 +5590,17 @@ typedef struct {
  * (null: the whole picture is one frame).
  */
 typedef struct {
+  /**
+   * The image key it serves.
+   */
   uint32_t key;
+  /**
+   * The picture.
+   */
   const BkSurface *surface;
+  /**
+   * Its sprite sheet (null: one frame).
+   */
   const BkSpriteSheet *sheet;
 } BkEcsSpriteImage;
 
@@ -3983,8 +5609,17 @@ typedef struct {
  * An image for `bk_ecs_draw_sprites_gpu` (as `BkEcsSpriteImage`, on the canvas's GPU context).
  */
 typedef struct {
+  /**
+   * The image key it serves.
+   */
   uint32_t key;
+  /**
+   * The picture, on the canvas's GPU context.
+   */
   const BkGpuImage *image;
+  /**
+   * Its sprite sheet (null: one frame).
+   */
   const BkSpriteSheet *sheet;
 } BkEcsGpuSpriteImage;
 #endif
@@ -3993,7 +5628,13 @@ typedef struct {
  * CSV options. `separator`, `quote` and `comment` are Unicode code points (`comment` 0: none).
  */
 typedef struct {
+  /**
+   * The field separator (`,` by default).
+   */
   uint32_t separator;
+  /**
+   * The quote character (`"` by default).
+   */
   uint32_t quote;
   /**
    * `BK_DATA_LF` or `BK_DATA_CRLF` (writing).
@@ -4019,6 +5660,9 @@ typedef struct {
    * Reading: skip blank lines.
    */
   uint8_t skip_blank;
+  /**
+   * Reading: lines starting with this character are skipped (0: none).
+   */
   uint32_t comment;
 } BkDataCsvOptions;
 
@@ -4027,11 +5671,17 @@ typedef struct {
  * Limits of 0 mean no limit.
  */
 typedef struct {
+  /**
+   * Nesting depth.
+   */
   uint64_t max_depth;
   /**
    * Bytes in one string, byte string or number.
    */
   uint64_t max_string;
+  /**
+   * Nodes in one document.
+   */
   uint64_t max_nodes;
   /**
    * Bytes of input in all.
@@ -4045,8 +5695,17 @@ typedef struct {
    * Several top-level values (JSON Lines, several binary values): the root becomes an array of them.
    */
   uint8_t multiple;
+  /**
+   * Keep XML comments.
+   */
   uint8_t xml_comments;
+  /**
+   * Keep CDATA sections as their own nodes.
+   */
   uint8_t xml_cdata;
+  /**
+   * Keep XML processing instructions.
+   */
   uint8_t xml_instructions;
   /**
    * Keep whitespace-only text between elements.
@@ -4060,18 +5719,33 @@ typedef struct {
    * Check namespace prefixes.
    */
   uint8_t xml_namespaces;
+  /**
+   * CSV options.
+   */
   BkDataCsvOptions csv;
   /**
    * Writing: spaces per level (0: compact).
    */
   uint32_t indent;
+  /**
+   * Writing: indent with tabs instead of spaces.
+   */
   uint8_t tabs;
+  /**
+   * Writing: object keys in sorted order.
+   */
   uint8_t sort_keys;
+  /**
+   * Writing JSON: escape everything outside ASCII.
+   */
   uint8_t ascii_only;
   /**
    * `BK_DATA_NONFINITE_*`.
    */
   uint32_t non_finite;
+  /**
+   * Writing XML: start with an XML declaration.
+   */
   uint8_t xml_declaration;
   /**
    * Binary: a CRC-32 trailer.
@@ -4091,13 +5765,37 @@ typedef struct {
  * and `bk_data_node_name`.
  */
 typedef struct {
+  /**
+   * A `BK_DATA_K_*`.
+   */
   uint32_t kind;
+  /**
+   * A bool's value.
+   */
   uint8_t b;
+  /**
+   * An int's value.
+   */
   int64_t i;
+  /**
+   * A float's value.
+   */
   double f;
+  /**
+   * The text (see above).
+   */
   const char *text;
+  /**
+   * The text's length in bytes.
+   */
   size_t text_len;
+  /**
+   * The name (see above).
+   */
   const char *name;
+  /**
+   * The name's length in bytes.
+   */
   size_t name_len;
 } BkDataValue;
 
@@ -4106,8 +5804,17 @@ typedef struct {
  * `offset` in bytes.
  */
 typedef struct {
+  /**
+   * Line, from 1.
+   */
   uint32_t line;
+  /**
+   * Column, from 1.
+   */
   uint32_t column;
+  /**
+   * Offset in bytes.
+   */
   uint64_t offset;
 } BkDataPos;
 
@@ -4115,9 +5822,21 @@ typedef struct {
  * An XML attribute (name and value, UTF-8), or a CSV column name (`name` only).
  */
 typedef struct {
+  /**
+   * The name.
+   */
   const char *name;
+  /**
+   * The name's length in bytes.
+   */
   size_t name_len;
+  /**
+   * The value.
+   */
   const char *value;
+  /**
+   * The value's length in bytes.
+   */
   size_t value_len;
 } BkDataAttr;
 
@@ -4128,16 +5847,49 @@ typedef struct {
  * on the reader). Going into a writer, `pos` is kept only by the binary form with `binary_positions`.
  */
 typedef struct {
+  /**
+   * A `BK_DATA_EV_*`.
+   */
   uint32_t kind;
+  /**
+   * A bool's value.
+   */
   uint8_t b;
+  /**
+   * An int's value.
+   */
   int64_t i;
+  /**
+   * A float's value.
+   */
   double f;
+  /**
+   * The text.
+   */
   const char *text;
+  /**
+   * The text's length in bytes.
+   */
   size_t text_len;
+  /**
+   * The name.
+   */
   const char *name;
+  /**
+   * The name's length in bytes.
+   */
   size_t name_len;
+  /**
+   * An element start's attributes.
+   */
   const BkDataAttr *attrs;
+  /**
+   * How many attributes.
+   */
   size_t attr_count;
+  /**
+   * Where it was in the input.
+   */
   BkDataPos pos;
 } BkDataEvent;
 
@@ -4178,13 +5930,25 @@ typedef int32_t (*BkGpuFrameCallback)(void *user, BkGpuWindow *window);
  * A snapshot of the pointer and modifiers, as of the last event the program was given.
  */
 typedef struct {
+  /**
+   * Pointer x.
+   */
   int32_t x;
+  /**
+   * Pointer y.
+   */
   int32_t y;
   /**
    * Bit `n - 1` is set while mouse button `n` is held (1 left, 2 middle, 3 right, ...).
    */
   uint32_t buttons;
+  /**
+   * Modifier keys held (`BK_MOD_*`).
+   */
   uint32_t mods;
+  /**
+   * True while the window has keyboard focus.
+   */
   bool focused;
   /**
    * The pointer is over the window.
@@ -4197,7 +5961,13 @@ typedef struct {
  * One of a monitor's video modes, for exclusive fullscreen. Sizes are in screen pixels.
  */
 typedef struct {
+  /**
+   * Width in screen pixels.
+   */
   uint32_t width;
+  /**
+   * Height in screen pixels.
+   */
   uint32_t height;
   /**
    * Bits per pixel.
@@ -4213,9 +5983,21 @@ typedef struct {
  * A monitor: where it is on the desktop and how large, in screen pixels.
  */
 typedef struct {
+  /**
+   * Left edge on the desktop.
+   */
   int32_t x;
+  /**
+   * Top edge on the desktop.
+   */
   int32_t y;
+  /**
+   * Width in screen pixels.
+   */
   uint32_t width;
+  /**
+   * Height in screen pixels.
+   */
   uint32_t height;
   /**
    * The current refresh rate in thousandths of a hertz, 0 if unknown.
@@ -4320,6 +6102,9 @@ int32_t bk_key_info(size_t index,
  */
 size_t bk_last_error_message(uint8_t *buf, size_t cap);
 
+/**
+ * The library's version as `0x00MMmmpp` (major, minor, patch).
+ */
 uint32_t bk_version(void);
 
 /**
@@ -4342,8 +6127,14 @@ BkSurface *bk_surface_load(const uint8_t *data, size_t len);
  */
 int32_t bk_surface_encode_png(const BkSurface *s, uint8_t **out, size_t *out_len);
 
+/**
+ * Frees a byte buffer the library handed out (`p` and `len` as it gave them). Null is ignored.
+ */
 void bk_buffer_free(uint8_t *p, size_t len);
 
+/**
+ * Frees a surface. Null is ignored.
+ */
 void bk_surface_free(BkSurface *s);
 
 /**
@@ -4367,8 +6158,14 @@ BkWindowOptions bk_window_options(uint32_t w,
  */
 int32_t bk_window_options_check(const BkWindowOptions *opts);
 
+/**
+ * A surface's width in pixels (0 for null).
+ */
 uint32_t bk_surface_width(const BkSurface *s);
 
+/**
+ * A surface's height in pixels (0 for null).
+ */
 uint32_t bk_surface_height(const BkSurface *s);
 
 /**
@@ -4376,8 +6173,14 @@ uint32_t bk_surface_height(const BkSurface *s);
  */
 const uint8_t *bk_surface_pixels(const BkSurface *s);
 
+/**
+ * Fills the whole surface with `rgba` (`0xRRGGBBAA`), replacing what was there.
+ */
 int32_t bk_surface_fill(BkSurface *s, uint32_t rgba);
 
+/**
+ * Blends `rgba` over the pixel at (`x`, `y`); points outside the surface are ignored.
+ */
 int32_t bk_surface_set_pixel(BkSurface *s, int32_t x, int32_t y, uint32_t rgba);
 
 /**
@@ -4385,8 +6188,14 @@ int32_t bk_surface_set_pixel(BkSurface *s, int32_t x, int32_t y, uint32_t rgba);
  */
 int32_t bk_surface_get_pixel(const BkSurface *s, int32_t x, int32_t y, uint32_t *out);
 
+/**
+ * Fills a rectangle (clipped to the surface and its clip rectangle).
+ */
 int32_t bk_draw_rect(BkSurface *s, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgba);
 
+/**
+ * Draws a rectangle's outline, `thickness` pixels wide, inside the rectangle.
+ */
 int32_t bk_draw_rect_outline(BkSurface *s,
                              int32_t x,
                              int32_t y,
@@ -4395,8 +6204,14 @@ int32_t bk_draw_rect_outline(BkSurface *s,
                              int32_t thickness,
                              uint32_t rgba);
 
+/**
+ * Draws a one-pixel line from (`x0`, `y0`) to (`x1`, `y1`).
+ */
 int32_t bk_draw_line(BkSurface *s, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t rgba);
 
+/**
+ * Draws a line `width` pixels wide (a width of 1 or less draws a one-pixel line).
+ */
 int32_t bk_draw_line_thick(BkSurface *s,
                            int32_t x0,
                            int32_t y0,
@@ -4405,8 +6220,14 @@ int32_t bk_draw_line_thick(BkSurface *s,
                            float width,
                            uint32_t rgba);
 
+/**
+ * Fills a circle of radius `r` around (`cx`, `cy`).
+ */
 int32_t bk_draw_circle(BkSurface *s, int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
 
+/**
+ * Draws a circle's one-pixel outline.
+ */
 int32_t bk_draw_circle_outline(BkSurface *s, int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
 
 /**
@@ -4414,6 +6235,9 @@ int32_t bk_draw_circle_outline(BkSurface *s, int32_t cx, int32_t cy, int32_t r, 
  */
 int32_t bk_draw_polygon(BkSurface *s, const int32_t *pts, size_t n, uint32_t rgba);
 
+/**
+ * Draws `src` onto `dst` with its top-left corner at (`x`, `y`), blending. `src` must not be `dst`.
+ */
 int32_t bk_blit(BkSurface *dst, const BkSurface *src, int32_t x, int32_t y);
 
 /**
@@ -4435,6 +6259,9 @@ BkFont *bk_font_builtin(void);
  */
 const uint8_t *bk_font_builtin_data(size_t *len);
 
+/**
+ * Frees a font. Null is ignored.
+ */
 void bk_font_free(BkFont *f);
 
 /**
@@ -4449,7 +6276,16 @@ int32_t bk_font_draw(BkFont *f,
                      float px,
                      uint32_t rgba);
 
-int32_t bk_font_measure(BkFont *f, const char *text, size_t len, float px, int32_t *w, int32_t *h);
+/**
+ * Measures `len` bytes of UTF-8 text at `px` pixels: its width and height go to `*w` and `*h` (the height of `""`
+ * is the line height).
+ */
+int32_t bk_font_measure(BkFont *f,
+                        const char *text,
+                        size_t len,
+                        float px,
+                        int32_t *w,
+                        int32_t *h);
 
 #if defined(BK_AUDIO)
 /**
@@ -7181,6 +9017,9 @@ BkAnimation *bk_animation_new(const uint32_t *frames,
                               size_t n,
                               uint32_t playback);
 
+/**
+ * Frees an animation. Null is ignored.
+ */
 void bk_animation_free(BkAnimation *a);
 
 /**

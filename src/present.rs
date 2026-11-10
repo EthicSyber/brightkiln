@@ -1,6 +1,16 @@
 #![forbid(unsafe_code)]
 //! Converting a framebuffer into the window's 0x00RRGGBB pixel format (what `flip` does).
 //! Kept separate from the windowing code so it can be tested and benchmarked headlessly.
+//!
+//! ```
+//! use brightkiln::{present::to_xrgb_scaled, Color, Surface};
+//!
+//! let mut frame = Surface::new(2, 1);
+//! frame.fill(Color::new(255, 128, 0, 255));
+//! let mut window = vec![0u32; 4 * 2]; // 4 x 2: scaled up
+//! to_xrgb_scaled(&frame, &mut window, 4);
+//! assert!(window.iter().all(|&p| p == 0x00FF8000));
+//! ```
 
 use crate::surface::Surface;
 

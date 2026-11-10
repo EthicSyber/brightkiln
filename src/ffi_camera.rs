@@ -20,9 +20,13 @@ use std::sync::{Arc, Mutex};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkRect {
+    /// Left edge.
     pub x: i32,
+    /// Top edge.
     pub y: i32,
+    /// Width.
     pub w: i32,
+    /// Height.
     pub h: i32,
 }
 
@@ -30,7 +34,9 @@ pub struct BkRect {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkAabb {
+    /// The smallest corner (top-left).
     pub min: BkVec2,
+    /// The largest corner (bottom-right).
     pub max: BkVec2,
 }
 

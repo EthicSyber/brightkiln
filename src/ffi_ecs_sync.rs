@@ -50,7 +50,9 @@ pub const BK_ECS_COLLIDER_SEGMENT: u32 = 2;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkEcsVelocity {
+    /// Units per second.
     pub linear: BkVec2,
+    /// Degrees per second, clockwise on screen.
     pub angular: f32,
 }
 
@@ -59,13 +61,21 @@ pub struct BkEcsVelocity {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkEcsSprite {
+    /// The app's key for the picture.
     pub image: u32,
+    /// The frame of its sprite sheet.
     pub frame: u32,
+    /// The point of the frame, in its pixels, that lands on the entity and that it turns and scales about.
     pub pivot: BkVec2,
+    /// Tint, `0xRRGGBBAA`.
     pub tint: u32,
+    /// 1 to flip left to right.
     pub flip_x: i32,
+    /// 1 to flip top to bottom.
     pub flip_y: i32,
+    /// Drawing order (lower first).
     pub z: i32,
+    /// 1 to draw it.
     pub visible: i32,
 }
 
@@ -74,17 +84,29 @@ pub struct BkEcsSprite {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkEcsCollider {
+    /// A `BK_ECS_COLLIDER_*`.
     pub shape: u32,
+    /// The shape's size (see `BK_ECS_COLLIDER_*`).
     pub size: BkVec2,
+    /// Where the shape sits from the entity.
     pub offset: BkVec2,
+    /// A `BK_BODY_*`.
     pub kind: u32,
+    /// Mass per unit of area.
     pub density: f32,
+    /// Mass (0: worked out from `density`).
     pub mass: f32,
+    /// Bounciness, 0 to 1.
     pub restitution: f32,
+    /// Friction.
     pub friction: f32,
+    /// How strongly gravity pulls it (1 is normal).
     pub gravity_scale: f32,
+    /// Its collision layer bits.
     pub layer: u32,
+    /// The layers it collides with.
     pub mask: u32,
+    /// 1 for a sensor (reports touches, does not push).
     pub sensor: i32,
 }
 
@@ -92,8 +114,11 @@ pub struct BkEcsCollider {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkEcsCameraFollow {
+    /// Where the camera looks from the entity.
     pub offset: BkVec2,
+    /// Of the active follows, the highest priority wins.
     pub priority: i32,
+    /// 1 if this follow counts.
     pub active: i32,
 }
 
@@ -101,7 +126,9 @@ pub struct BkEcsCameraFollow {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkEcsBody {
+    /// The body's id in the physics world.
     pub body: u32,
+    /// The entity's bits.
     pub entity: u64,
 }
 
@@ -110,11 +137,17 @@ pub struct BkEcsBody {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEcsSpriteDraw {
+    /// The entity's bits.
     pub entity: u64,
+    /// The image key.
     pub image: u32,
+    /// The frame.
     pub frame: u32,
+    /// Drawing order (lower first).
     pub z: i32,
+    /// World position.
     pub pos: BkVec2,
+    /// How to draw it.
     pub opts: CBlitOptions,
 }
 
@@ -123,8 +156,11 @@ pub struct BkEcsSpriteDraw {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEcsSpriteImage {
+    /// The image key it serves.
     pub key: u32,
+    /// The picture.
     pub surface: *const Surface,
+    /// Its sprite sheet (null: one frame).
     pub sheet: *const SpriteSheet,
 }
 
@@ -133,8 +169,11 @@ pub struct BkEcsSpriteImage {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEcsGpuSpriteImage {
+    /// The image key it serves.
     pub key: u32,
+    /// The picture, on the canvas's GPU context.
     pub image: *const crate::gpu::GpuImage,
+    /// Its sprite sheet (null: one frame).
     pub sheet: *const SpriteSheet,
 }
 

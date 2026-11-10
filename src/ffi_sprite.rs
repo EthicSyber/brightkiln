@@ -52,15 +52,20 @@ const WHITE: Color = Color { r: 255, g: 255, b: 255, a: 255 };
 pub struct CBlitOptions {
     /// The part of the image to draw, used when `flags` has `BK_BLIT_AREA`.
     pub area_x: i32,
+    /// Top edge of the drawn part.
     pub area_y: i32,
+    /// Width of the drawn part.
     pub area_w: i32,
+    /// Height of the drawn part.
     pub area_h: i32,
     /// The point of the drawn part, in its pixels, that lands on the position and that scaling and
     /// rotation turn about (0, 0 is its top-left corner).
     pub pivot_x: f32,
+    /// The pivot's y.
     pub pivot_y: f32,
     /// Scale (1 is the image's own size). Outside `BK_MIN_SCALE..BK_MAX_SCALE`, or not finite, nothing is drawn.
     pub scale_x: f32,
+    /// Vertical scale.
     pub scale_y: f32,
     /// Rotation in degrees, clockwise on screen.
     pub angle: f32,
@@ -307,6 +312,7 @@ pub unsafe extern "C" fn bk_animation_new(
     )
 }
 
+/// Frees an animation. Null is ignored.
 #[no_mangle]
 pub unsafe extern "C" fn bk_animation_free(a: *mut Animation) {
     if !a.is_null() {

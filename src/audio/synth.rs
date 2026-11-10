@@ -3,12 +3,22 @@
 //! Saw, square and pulse waves are *band-limited* (PolyBLEP): the sharp edges are smoothed over a sample or two so
 //! they do not alias into harsh, inharmonic whistles at high pitches. Noise is generated from a seeded generator, so
 //! the same seed always gives the same noise.
+//!
+//! ```
+//! use brightkiln::audio::synth::{note_frequency, tone, Waveform};
+//!
+//! let a4 = note_frequency("A4").unwrap();
+//! assert_eq!(a4, 440.0);
+//! let note = tone(Waveform::Triangle, a4, 0.5, 44_100, 0.8).unwrap();
+//! assert_eq!((note.sample_rate(), note.channels(), note.frames()), (44_100, 1, 22_050));
+//! ```
 
 use super::buffer::{AudioBuffer, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE};
 
 /// The shape of a periodic wave.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Waveform {
+    /// A sine wave: a pure tone.
     Sine,
     /// Equal time high and low.
     Square,
@@ -20,6 +30,7 @@ pub enum Waveform {
     Pulse(f32),
 }
 
+/// The colour of noise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoiseKind {
     /// The same power at every frequency: a hiss.
@@ -30,6 +41,7 @@ pub enum NoiseKind {
     Brown,
 }
 
+/// How a sweep moves from its start frequency to its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SweepCurve {
     /// The frequency changes by the same number of hertz each second.
@@ -236,10 +248,13 @@ pub fn noise(kind: NoiseKind, secs: f64, sample_rate: u32, amplitude: f32, seed:
 /// over `decay` seconds, stays there, and falls to 0 over the last `release` seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Adsr {
+    /// Seconds to rise to full.
     pub attack: f64,
+    /// Seconds to fall to the sustain level.
     pub decay: f64,
     /// The held level, from 0.0 to 1.0.
     pub sustain: f32,
+    /// Seconds to fall to 0 at the end.
     pub release: f64,
 }
 

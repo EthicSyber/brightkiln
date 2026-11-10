@@ -46,21 +46,32 @@ pub const BK_ERR_DEVICE: i32 = -8;
 
 /// WAV sample formats for `bk_audio_encode_wav` and `bk_audio_save_wav`.
 pub const BK_WAV_PCM16: i32 = 0;
+/// 24-bit integer samples.
 pub const BK_WAV_PCM24: i32 = 1;
+/// 32-bit float samples.
 pub const BK_WAV_FLOAT32: i32 = 2;
 
 /// Waveforms for `bk_audio_tone` and `bk_audio_sweep` (`BK_WAVE_PULSE` takes a pulse width).
 pub const BK_WAVE_SINE: i32 = 0;
+/// A square wave.
 pub const BK_WAVE_SQUARE: i32 = 1;
+/// A triangle wave.
 pub const BK_WAVE_TRIANGLE: i32 = 2;
+/// A sawtooth wave.
 pub const BK_WAVE_SAW: i32 = 3;
+/// A pulse wave with a chosen pulse width.
 pub const BK_WAVE_PULSE: i32 = 4;
 
+/// Noise colours for `bk_audio_noise`: white (flat spectrum).
 pub const BK_NOISE_WHITE: i32 = 0;
+/// Pink noise (equal energy per octave).
 pub const BK_NOISE_PINK: i32 = 1;
+/// Brown noise (falling 6 dB per octave).
 pub const BK_NOISE_BROWN: i32 = 2;
 
+/// Sweep curves for `bk_audio_sweep`: frequency moves evenly in Hz.
 pub const BK_SWEEP_LINEAR: i32 = 0;
+/// Frequency moves evenly in pitch (octaves per second stay the same).
 pub const BK_SWEEP_EXPONENTIAL: i32 = 1;
 
 /// The master bus: every bus ends there.
@@ -68,36 +79,56 @@ pub const BK_BUS_MASTER: u32 = 0;
 
 /// Kinds of `BkMixerEvent`.
 pub const BK_MIXER_EVENT_FINISHED: i32 = 1;
+/// A voice was stopped to make room for another (voice limit reached).
 pub const BK_MIXER_EVENT_STOLEN: i32 = 2;
 
 /// What an effect goes on: `target` is then a voice id or a bus number.
 pub const BK_TARGET_VOICE: i32 = 0;
+/// `target` is a bus number.
 pub const BK_TARGET_BUS: i32 = 1;
 
 /// Kinds of `BkEffect`.
 pub const BK_EFFECT_FILTER: i32 = 1;
+/// An echo delay.
 pub const BK_EFFECT_DELAY: i32 = 2;
+/// A reverb.
 pub const BK_EFFECT_REVERB: i32 = 3;
+/// A compressor.
 pub const BK_EFFECT_COMPRESSOR: i32 = 4;
+/// A distortion (wave shaper).
 pub const BK_EFFECT_DISTORTION: i32 = 5;
+/// A chorus.
 pub const BK_EFFECT_CHORUS: i32 = 6;
 
+/// Filter kinds for `BkEffect.filter_kind`: low-pass.
 pub const BK_FILTER_LOW_PASS: i32 = 0;
+/// High-pass.
 pub const BK_FILTER_HIGH_PASS: i32 = 1;
+/// Band-pass.
 pub const BK_FILTER_BAND_PASS: i32 = 2;
+/// Notch (band-stop).
 pub const BK_FILTER_NOTCH: i32 = 3;
+/// Peak (bell): boosts or cuts around the frequency by `gain_db`.
 pub const BK_FILTER_PEAK: i32 = 4;
+/// Low shelf: boosts or cuts below the frequency by `gain_db`.
 pub const BK_FILTER_LOW_SHELF: i32 = 5;
+/// High shelf: boosts or cuts above the frequency by `gain_db`.
 pub const BK_FILTER_HIGH_SHELF: i32 = 6;
 
+/// Distortion shapes for `BkEffect.shape`: a smooth soft clip.
 pub const BK_SHAPE_SOFT_CLIP: i32 = 0;
+/// A hard clip at full scale.
 pub const BK_SHAPE_HARD_CLIP: i32 = 1;
+/// Fold-back: peaks past full scale fold back down.
 pub const BK_SHAPE_FOLDBACK: i32 = 2;
+/// A curve of your own (`curve`, `curve_len`).
 pub const BK_SHAPE_CURVE: i32 = 3;
 
 /// Pad modes for `BkPad`.
 pub const BK_PAD_ONE_SHOT: i32 = 0;
+/// A press starts the sound looping; the next press stops it.
 pub const BK_PAD_LOOP: i32 = 1;
+/// Loops the sound while held; the release stops it.
 pub const BK_PAD_HOLD: i32 = 2;
 /// The longest pad or bus name, in bytes (the arrays in `BkPad` have room for a terminating zero too).
 pub const BK_PAD_NAME_MAX: usize = 64;
@@ -140,6 +171,7 @@ pub struct BkAudioStream {
 /// How a stream is read once it plays: by a reader thread the library starts, or by the program calling
 /// `bk_audio_stream_pump` (at least a few times per buffer's length).
 pub const BK_STREAM_READ_THREAD: i32 = 0;
+/// The program reads it with `bk_audio_stream_pump`.
 pub const BK_STREAM_READ_MANUAL: i32 = 1;
 
 /// What a `BkAudioStream` handle is now (`BkStreamStatus.state`).
@@ -172,6 +204,7 @@ pub struct BkStreamStatus {
     pub has_error: i32,
     /// Frames read ahead and waiting, and how many the stream's buffer holds (0 for a decoder).
     pub buffered_frames: u64,
+    /// How many frames the stream's buffer holds (0 for a decoder).
     pub capacity_frames: u64,
     /// Frames the voice had to wait for because nothing had been read yet (silence, with its place held).
     pub underruns: u64,
@@ -215,6 +248,7 @@ pub struct BkPlayOptions {
 pub struct BkMixerEvent {
     /// `BK_MIXER_EVENT_FINISHED` or `BK_MIXER_EVENT_STOLEN`.
     pub kind: i32,
+    /// The voice's id.
     pub voice: u64,
 }
 
@@ -225,42 +259,65 @@ pub struct BkMixerEvent {
 pub struct BkEffect {
     /// `BK_EFFECT_*`.
     pub kind: i32,
+    /// The wet share, 0 to 1.
     pub mix: f32,
     /// Filter: `BK_FILTER_*`, 10 Hz to 0.49 times the sample rate, resonance 0.1 to 100, gain -48 to 48 dB.
     pub filter_kind: i32,
+    /// Filter frequency in Hz.
     pub freq_hz: f32,
+    /// Filter resonance (Q).
     pub q: f32,
+    /// Filter gain in dB (peak and shelf filters).
     pub gain_db: f32,
     /// Delay: 0.001 to 10 s; feedback -0.98 to 0.98 (chorus: -0.95 to 0.95); damping 0 (off) or 20 Hz and up; ping-pong 0 or 1.
     pub time_secs: f32,
+    /// Delay and chorus feedback.
     pub feedback: f32,
+    /// Delay damping in Hz (0: off).
     pub damping_hz: f32,
+    /// Delay: 1 to bounce echoes between left and right.
     pub ping_pong: i32,
     /// Reverb: decay 0.1 to 30 s, pre-delay 0 to 0.5 s, damping 0 to 1, width 0 to 1.
     pub decay_secs: f32,
+    /// Reverb pre-delay in seconds.
     pub pre_delay_secs: f32,
+    /// Reverb damping, 0 to 1.
     pub damping: f32,
+    /// Reverb stereo width, 0 to 1.
     pub width: f32,
     /// Compressor: threshold -80 to 0 dB, ratio 1 to 100, knee 0 to 24 dB, attack 0.00005 to 1 s, release 0.001 to 5 s,
     /// makeup -24 to 48 dB.
     pub threshold_db: f32,
+    /// Compressor ratio.
     pub ratio: f32,
+    /// Compressor knee in dB.
     pub knee_db: f32,
+    /// Compressor attack in seconds.
     pub attack_secs: f32,
+    /// Compressor release in seconds.
     pub release_secs: f32,
+    /// Compressor makeup gain in dB.
     pub makeup_db: f32,
     /// Distortion: `BK_SHAPE_*`, drive -24 to 60 dB, output -60 to 24 dB. For `BK_SHAPE_CURVE`, `curve` points at
     /// `curve_len` (2 to 4096) values spread over the input from -1 to 1.
     pub shape: i32,
+    /// Distortion drive in dB.
     pub drive_db: f32,
+    /// Distortion output level in dB.
     pub output_db: f32,
+    /// `BK_SHAPE_CURVE`: the curve's values.
     pub curve: *const f32,
+    /// `BK_SHAPE_CURVE`: how many values `curve` holds.
     pub curve_len: usize,
     /// Chorus: rate 0.01 to 20 Hz, depth 0 to 0.02 s, delay 0.0005 to 0.05 s, 1 to 4 voices, spread 0 to 1.
     pub rate_hz: f32,
+    /// Chorus depth in seconds.
     pub depth_secs: f32,
+    /// Chorus delay in seconds.
     pub delay_secs: f32,
+    /// Chorus voices, 1 to 4.
     pub voices: u32,
+    /// Chorus stereo spread, 0 to 1.
     pub spread: f32,
 }
 
@@ -268,6 +325,7 @@ pub struct BkEffect {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BkPad {
+    /// The pad's name (up to 64 bytes).
     pub name: [u8; 65],
     /// "master" or the name of a bus in the mixer.
     pub bus: [u8; 65],
@@ -275,10 +333,13 @@ pub struct BkPad {
     pub file: [u8; 1025],
     /// Nonzero if `key` triggers the pad (see `bk_soundboard_press_key`).
     pub has_key: i32,
+    /// The key code (`BK_K_*`) that triggers it.
     pub key: u32,
     /// `BK_PAD_*`.
     pub mode: i32,
+    /// Linear volume, 0 to 16 (1 is unchanged).
     pub volume: f32,
+    /// Pan, -1 (left) to 1 (right).
     pub pan: f32,
     /// -48 to 48 semitones.
     pub pitch_semitones: f32,
@@ -294,7 +355,9 @@ pub struct BkPad {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BkOutputStatus {
+    /// How many times the audio thread asked for sound.
     pub callbacks: u64,
+    /// Frames it was given in all.
     pub frames: u64,
     /// Blocks that were silent because the program held the mixer at that moment.
     pub contended: u64,

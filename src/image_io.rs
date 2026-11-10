@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 const MAX_DIM: u32 = 16384;
 
+/// Decodes PNG or JPEG bytes into a surface (with limits on the size).
 pub fn decode(bytes: &[u8]) -> Result<Surface, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = Limits::default();
@@ -19,6 +20,7 @@ pub fn decode(bytes: &[u8]) -> Result<Surface, String> {
     Surface::from_rgba(w, h, img.into_raw()).ok_or_else(|| "image too large".to_string())
 }
 
+/// Encodes a surface as PNG.
 pub fn encode_png(s: &Surface) -> Result<Vec<u8>, String> {
     let img = image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
         .ok_or_else(|| "bad surface dimensions".to_string())?;

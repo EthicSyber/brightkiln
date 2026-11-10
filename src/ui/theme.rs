@@ -6,8 +6,11 @@ use crate::surface::Color;
 /// The colours of a widget in one state. Fully transparent parts are not drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StateColors {
+    /// Background colour.
     pub background: Color,
+    /// Border colour.
     pub border: Color,
+    /// Text colour.
     pub text: Color,
 }
 
@@ -27,11 +30,13 @@ pub struct StateColors {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WidgetStyle {
+    /// At rest.
     pub normal: StateColors,
     /// Under the pointer (buttons, checkboxes, sliders and text inputs).
     pub hovered: StateColors,
     /// Held down (buttons and checkboxes) or dragged (sliders).
     pub pressed: StateColors,
+    /// Disabled.
     pub disabled: StateColors,
     /// Used when the widget has no padding of its own.
     pub padding: Edges,
@@ -78,12 +83,19 @@ impl WidgetStyle {
 pub struct Theme {
     /// Rows, columns, grids and anchor boxes.
     pub panel: WidgetStyle,
+    /// Labels.
     pub label: WidgetStyle,
+    /// Buttons.
     pub button: WidgetStyle,
+    /// Images.
     pub image: WidgetStyle,
+    /// Checkboxes.
     pub checkbox: WidgetStyle,
+    /// Sliders.
     pub slider: WidgetStyle,
+    /// Text inputs and text areas.
     pub text_input: WidgetStyle,
+    /// Viewports.
     pub viewport: WidgetStyle,
     /// A split's bars (the split itself draws no background).
     pub split: WidgetStyle,

@@ -73,10 +73,13 @@ pub struct BkUiPropValue {
     pub number: f32,
     /// `BK_UI_PROP_NUMBER` and `_VECTOR`: the bounds (infinite for none) and step (0 for any value).
     pub min: f32,
+    /// The upper bound.
     pub max: f32,
+    /// The step (0 for any value).
     pub step: f32,
     /// `BK_UI_PROP_TEXT`: `text_len` bytes of UTF-8 (not NUL-terminated).
     pub text: *const c_char,
+    /// The text's length in bytes.
     pub text_len: usize,
     /// `BK_UI_PROP_CHOICE`: the option picked. `BK_UI_PROP_BOOL`: 1 or 0.
     pub index: usize,
@@ -84,6 +87,7 @@ pub struct BkUiPropValue {
     pub color: u32,
     /// `BK_UI_PROP_VECTOR`: the first `len` (2 to 4) values.
     pub values: [f32; 4],
+    /// How many of `values` are used.
     pub len: u32,
 }
 

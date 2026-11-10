@@ -10,6 +10,16 @@
 //! - The clock is either the real monotonic clock, or a *manual* one that only moves when `advance` is called,
 //!   which makes timing exactly testable and lets a game run a simulation at any speed.
 //! - Not thread-safe: use one scheduler from one thread.
+//!
+//! ```
+//! use brightkiln::Timers;
+//!
+//! let mut timers = Timers::new(true); // a manual clock
+//! let once = timers.add(100, 0).unwrap();
+//! let tick = timers.add(50, 50).unwrap();
+//! timers.advance(100).unwrap(); // `tick` fell behind: it fires once, not twice
+//! assert_eq!(timers.poll(10), [tick, once]);
+//! ```
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -29,6 +39,7 @@ struct Entry {
     interval: u64,
 }
 
+/// A timer scheduler (see the module docs).
 pub struct Timers {
     clock: Clock,
     next_id: u32,
@@ -39,6 +50,7 @@ pub struct Timers {
 }
 
 impl Timers {
+    /// A scheduler on the real monotonic clock, or (`manual`) on a clock that moves only with `advance`.
     pub fn new(manual: bool) -> Self {
         Self {
             clock: if manual { Clock::Manual(0) } else { Clock::Real(Instant::now()) },
@@ -88,6 +100,7 @@ impl Timers {
         was
     }
 
+    /// Does a timer with this id exist?
     pub fn is_active(&self, id: u32) -> bool {
         self.entries.contains_key(&id)
     }
@@ -97,6 +110,7 @@ impl Timers {
         self.entries.len()
     }
 
+    /// True when there are no timers.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

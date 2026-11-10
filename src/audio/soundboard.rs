@@ -17,6 +17,22 @@
 //!
 //! The soundboard does not own the mixer: every call that needs it takes it as an argument, so one mixer can serve a
 //! soundboard and anything else that plays sound.
+//!
+//! ```
+//! use brightkiln::audio::mixer::Mixer;
+//! use brightkiln::audio::soundboard::{PadSpec, Soundboard};
+//! use brightkiln::audio::synth::{tone, Waveform};
+//! use brightkiln::keys::BK_K_SPACE;
+//!
+//! let mut mixer = Mixer::new(48_000, 2).unwrap();
+//! let mut board = Soundboard::new("effects");
+//! let mut spec = PadSpec::new("blip");
+//! spec.key = Some(BK_K_SPACE as u32);
+//! let blip = tone(Waveform::Square, 880.0, 0.1, 48_000, 0.3).unwrap();
+//! let pad = board.add_pad(&mut mixer, spec, Some(&blip)).unwrap();
+//! assert_eq!(board.press_key(&mut mixer, BK_K_SPACE as u32), (vec![pad], None));
+//! assert_eq!(mixer.voice_count(), 1);
+//! ```
 
 use super::buffer::AudioBuffer;
 use super::decode::decode_file;
@@ -72,6 +88,7 @@ pub struct PadSpec {
     pub file: String,
     /// A key that triggers the pad: whatever number your program uses for keys (the `K_` constants will do).
     pub key: Option<u32>,
+    /// How a press plays it.
     pub mode: PadMode,
     /// Linear volume, 0.0 to 16.0.
     pub volume: f32,
@@ -81,6 +98,7 @@ pub struct PadSpec {
     pub pitch_semitones: f32,
     /// How many copies can play at once, 1 to 32.
     pub polyphony: u32,
+    /// Pads in the same choke group stop each other: starting one stops the others.
     pub choke_group: Option<u8>,
     /// The bus the pad plays into: "master" or the name of a bus in the layout.
     pub bus: String,
@@ -143,23 +161,31 @@ impl PadSpec {
 /// A bus in a layout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BusSpec {
+    /// The bus's name.
     pub name: String,
     /// "master", or a bus listed earlier.
     pub parent: String,
+    /// Linear volume.
     pub volume: f32,
+    /// Muted or not.
     pub muted: bool,
 }
 
 /// A whole setup: buses and pads, as data that can be saved and loaded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
+    /// The layout's name.
     pub name: String,
+    /// The master bus's volume.
     pub master_volume: f32,
+    /// The buses, parents before children.
     pub buses: Vec<BusSpec>,
+    /// The pads.
     pub pads: Vec<PadSpec>,
 }
 
 impl Layout {
+    /// An empty layout with this name.
     pub fn new(name: &str) -> Layout {
         Layout { name: name.to_string(), master_volume: 1.0, buses: Vec::new(), pads: Vec::new() }
     }
@@ -396,10 +422,12 @@ impl Soundboard {
         Soundboard { name: name.to_string(), pads: Vec::new() }
     }
 
+    /// The board's name.
     pub fn name(&self) -> &str {
         &self.name
     }
 
+    /// How many pads it has.
     pub fn pad_count(&self) -> usize {
         self.pads.len()
     }

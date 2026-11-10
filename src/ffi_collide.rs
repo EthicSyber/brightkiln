@@ -55,7 +55,9 @@ pub const BK_COLLIDE_DEFAULT_LAYER: u32 = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkVec2 {
+    /// Across, to the right.
     pub x: f32,
+    /// Down the screen.
     pub y: f32,
 }
 
@@ -69,6 +71,7 @@ pub struct BkCollideShape {
     pub count: u32,
     /// A circle's radius; 0 for the other kinds.
     pub radius: f32,
+    /// A polygon's (or segment's) points; the first `count` are used.
     pub points: [BkVec2; 8],
 }
 
@@ -118,7 +121,9 @@ pub struct BkCollideCastHit {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkCollidePair {
+    /// The first shape's id.
     pub a: u32,
+    /// The second shape's id.
     pub b: u32,
 }
 
@@ -126,8 +131,11 @@ pub struct BkCollidePair {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkCollidePairContact {
+    /// The first shape's id.
     pub a: u32,
+    /// The second shape's id.
     pub b: u32,
+    /// How they meet.
     pub contact: BkCollideContact,
 }
 

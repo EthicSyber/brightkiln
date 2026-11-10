@@ -34,9 +34,13 @@ pub(super) struct FloatState {
 /// A side, for [`DockTarget::Split`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockSide {
+    /// The left side.
     Left,
+    /// The right side.
     Right,
+    /// The top side.
     Top,
+    /// The bottom side.
     Bottom,
 }
 
@@ -58,14 +62,27 @@ impl DockSide {
 pub enum DockTarget {
     /// Into a stack (tabs of the dock) as a page, at `index` among its pages (an index past the end appends). The
     /// panel becomes the stack's selected page.
-    Tab { stack: WidgetId, index: usize },
+    Tab {
+        /// The stack.
+        stack: WidgetId,
+        /// The page index.
+        index: usize,
+    },
     /// Into a new stack beside `node`, which is a stack or split of the dock (the new stack takes half of its
     /// space), a floating window (beside its whole tree, half each) or the dock itself (along that edge of the
     /// main tree, taking a quarter of the dock).
-    Split { node: WidgetId, side: DockSide },
+    Split {
+        /// The node it goes beside.
+        node: WidgetId,
+        /// Which side.
+        side: DockSide,
+    },
     /// Into a new floating window at (x, y), `w` x `h` logical pixels, relative to the dock's content box. It goes
     /// on top of the other floating windows.
-    Float { rect: (f32, f32, f32, f32) },
+    Float {
+        /// x, y, width and height.
+        rect: (f32, f32, f32, f32),
+    },
 }
 
 /// Why a dock layout could not be read or written ([`Ui::set_dock_layout_text`], [`Ui::load_dock_layout`]).
@@ -87,7 +104,12 @@ pub enum DockTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DockLayoutError {
     /// Text that is not a valid layout: the line (from 1) and what is wrong.
-    Parse { line: usize, message: String },
+    Parse {
+        /// The line, from 1.
+        line: usize,
+        /// What is wrong.
+        message: String,
+    },
     /// A file could not be read or written.
     Io(String),
     /// The widget is not a dock (or no widget ids are left).

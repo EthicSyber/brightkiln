@@ -117,17 +117,23 @@ pub struct BkEcsSystemCtx {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEcsValue {
+    /// A `BK_ECS_FIELD_*`.
     pub kind: u32,
     /// bool (0 or 1) and i32.
     pub i: i32,
     /// u32 and enum option index.
     pub u: u32,
+    /// f32.
     pub f: f32,
+    /// Vec2.
     pub v: BkVec2,
     /// `0xRRGGBBAA`.
     pub color: u32,
+    /// An entity's bits.
     pub entity: u64,
+    /// Text going in (UTF-8; null coming out).
     pub text: *const c_char,
+    /// The text's length in bytes.
     pub text_len: usize,
 }
 
@@ -136,10 +142,15 @@ pub struct BkEcsValue {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEcsFieldDef {
+    /// The field's name (UTF-8).
     pub name: *const c_char,
+    /// The name's length in bytes.
     pub name_len: usize,
+    /// A `BK_ECS_FIELD_*`.
     pub kind: u32,
+    /// An enum's option names, separated by `\n` (null for other kinds).
     pub options: *const c_char,
+    /// The options' length in bytes.
     pub options_len: usize,
 }
 
@@ -147,6 +158,7 @@ pub struct BkEcsFieldDef {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BkEcsTypeInfo {
+    /// How many fields it has.
     pub field_count: usize,
     /// The size of its bytes (runtime-registered types; 0 for Rust ones).
     pub size: usize,
@@ -170,7 +182,9 @@ pub struct BkEcsFieldInfo {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BkEcsSince {
+    /// The component's id.
     pub component: u32,
+    /// The tick to compare with.
     pub tick: u64,
 }
 
@@ -179,13 +193,21 @@ pub struct BkEcsSince {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEcsQuery {
+    /// Components every listed entity has.
     pub with: *const u32,
+    /// How many `with` holds.
     pub with_count: usize,
+    /// Components no listed entity has.
     pub without: *const u32,
+    /// How many `without` holds.
     pub without_count: usize,
+    /// Components that must have changed after their tick.
     pub changed: *const BkEcsSince,
+    /// How many `changed` holds.
     pub changed_count: usize,
+    /// Components that must have been added after their tick.
     pub added: *const BkEcsSince,
+    /// How many `added` holds.
     pub added_count: usize,
 }
 
@@ -193,6 +215,7 @@ pub struct BkEcsQuery {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BkEcsEventCursor {
+    /// The next event to read.
     pub next: u64,
 }
 
@@ -200,8 +223,11 @@ pub struct BkEcsEventCursor {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BkEcsTransform {
+    /// Position.
     pub pos: BkVec2,
+    /// Angle in degrees, clockwise on screen.
     pub angle: f32,
+    /// Scale on each axis.
     pub scale: BkVec2,
 }
 
@@ -212,7 +238,9 @@ pub struct BkEcsTransform {
 pub struct BkEcsSystem {
     /// Handed back to every callback.
     pub user: *mut c_void,
+    /// Runs the system.
     pub run: Option<unsafe extern "C" fn(user: *mut c_void, world: *mut BkEcsWorld, ctx: *mut BkEcsSystemCtx)>,
+    /// Lets go of `user` (may be null).
     pub release: Option<unsafe extern "C" fn(user: *mut c_void)>,
 }
 
@@ -223,7 +251,9 @@ pub struct BkEcsSystem {
 pub struct BkEcsCommandFn {
     /// Handed back to every callback.
     pub user: *mut c_void,
+    /// Makes the change.
     pub run: Option<unsafe extern "C" fn(user: *mut c_void, world: *mut BkEcsWorld)>,
+    /// Lets go of `user` (may be null).
     pub release: Option<unsafe extern "C" fn(user: *mut c_void)>,
 }
 

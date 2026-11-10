@@ -12,6 +12,7 @@ use crate::Surface;
 /// One sprite to draw, from [`sprite_draws`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpriteDraw {
+    /// The entity.
     pub entity: Entity,
     /// [`Sprite::image`].
     pub image: u32,

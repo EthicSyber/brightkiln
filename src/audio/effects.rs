@@ -19,6 +19,16 @@
 //! the bilinear transform (frequency warped so the given frequency is exact). They are run as a state-variable filter
 //! derived with the trapezoidal rule, which gives the same transfer function as the usual biquad but behaves well when its
 //! settings move while it plays.
+//!
+//! ```
+//! use brightkiln::audio::effects::{Filter, Reverb};
+//! use brightkiln::audio::mixer::{BusId, EffectTarget, Mixer};
+//!
+//! let mut mixer = Mixer::new(48_000, 2).unwrap();
+//! let muffle = mixer.add_effect(EffectTarget::Bus(BusId::MASTER), Filter::low_pass(800.0)).unwrap();
+//! mixer.add_effect(EffectTarget::Bus(BusId::MASTER), Reverb::default()).unwrap();
+//! assert_eq!(mixer.effect_bypassed(muffle), Some(false));
+//! ```
 
 use std::f64::consts::PI;
 
@@ -56,6 +66,7 @@ pub enum FilterKind {
 /// A second-order filter (a "biquad").
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Filter {
+    /// Which filter.
     pub kind: FilterKind,
     /// The frequency, 10 Hz to 0.49 times the sample rate.
     pub freq_hz: f32,
@@ -72,24 +83,31 @@ impl Filter {
     pub fn new(kind: FilterKind, freq_hz: f32) -> Filter {
         Filter { kind, freq_hz, q: std::f32::consts::FRAC_1_SQRT_2, gain_db: 0.0, mix: 1.0 }
     }
+    /// A low-pass filter: keeps what is below `freq_hz`.
     pub fn low_pass(freq_hz: f32) -> Filter {
         Filter::new(FilterKind::LowPass, freq_hz)
     }
+    /// A high-pass filter: keeps what is above `freq_hz`.
     pub fn high_pass(freq_hz: f32) -> Filter {
         Filter::new(FilterKind::HighPass, freq_hz)
     }
+    /// A band-pass filter: keeps a band around `freq_hz`, narrower as `q` rises.
     pub fn band_pass(freq_hz: f32, q: f32) -> Filter {
         Filter { q, ..Filter::new(FilterKind::BandPass, freq_hz) }
     }
+    /// A notch filter: removes a band around `freq_hz`, narrower as `q` rises.
     pub fn notch(freq_hz: f32, q: f32) -> Filter {
         Filter { q, ..Filter::new(FilterKind::Notch, freq_hz) }
     }
+    /// A peak (bell) filter: raises or lowers a band around `freq_hz` by `gain_db`.
     pub fn peak(freq_hz: f32, q: f32, gain_db: f32) -> Filter {
         Filter { q, gain_db, ..Filter::new(FilterKind::Peak, freq_hz) }
     }
+    /// A low shelf: raises or lowers everything below `freq_hz` by `gain_db`.
     pub fn low_shelf(freq_hz: f32, gain_db: f32) -> Filter {
         Filter { gain_db, ..Filter::new(FilterKind::LowShelf, freq_hz) }
     }
+    /// A high shelf: raises or lowers everything above `freq_hz` by `gain_db`.
     pub fn high_shelf(freq_hz: f32, gain_db: f32) -> Filter {
         Filter { gain_db, ..Filter::new(FilterKind::HighShelf, freq_hz) }
     }
@@ -112,6 +130,7 @@ pub struct Delay {
     pub damping_hz: f32,
     /// On a stereo mixer, the echoes alternate between left and right (the input is taken as mono).
     pub ping_pong: bool,
+    /// The wet share, 0.0 (dry only) to 1.0 (wet only).
     pub mix: f32,
 }
 
@@ -132,6 +151,7 @@ pub struct Reverb {
     pub damping: f32,
     /// 0.0 (mono) to 1.0 (the full width of the reverb). Ignored on a mono mixer.
     pub width: f32,
+    /// The wet share, 0.0 (dry only) to 1.0 (wet only).
     pub mix: f32,
 }
 
@@ -161,6 +181,7 @@ pub struct Compressor {
     pub release_secs: f32,
     /// Gain after compressing, -24 to 48 dB.
     pub makeup_db: f32,
+    /// The wet share, 0.0 (dry only) to 1.0 (wet only).
     pub mix: f32,
 }
 
@@ -197,11 +218,13 @@ pub enum Shape {
 /// It is not oversampled, so a strong drive on high notes makes aliasing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Distortion {
+    /// The shaping curve.
     pub shape: Shape,
     /// -24 to 60 dB.
     pub drive_db: f32,
     /// -60 to 24 dB.
     pub output_db: f32,
+    /// The wet share, 0.0 (dry only) to 1.0 (wet only).
     pub mix: f32,
 }
 
@@ -229,6 +252,7 @@ pub struct Chorus {
     pub voices: u8,
     /// 0.0 (left and right move together) to 1.0 (opposite). Ignored on a mono mixer.
     pub spread: f32,
+    /// The wet share, 0.0 (dry only) to 1.0 (wet only).
     pub mix: f32,
 }
 
@@ -248,11 +272,17 @@ impl Chorus {
 /// An effect and its settings.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// A filter.
     Filter(Filter),
+    /// An echo delay.
     Delay(Delay),
+    /// A reverb.
     Reverb(Reverb),
+    /// A compressor.
     Compressor(Compressor),
+    /// A distortion.
     Distortion(Distortion),
+    /// A chorus.
     Chorus(Chorus),
 }
 
@@ -269,6 +299,7 @@ impl Effect {
         }
     }
 
+    /// The effect's wet share.
     pub fn mix(&self) -> f32 {
         match self {
             Effect::Filter(e) => e.mix,

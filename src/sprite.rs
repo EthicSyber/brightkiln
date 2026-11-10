@@ -30,6 +30,18 @@
 //!
 //! With the default options the result is identical to a plain blit at the pixel nearest `(x, y)`
 //! (halves round down), so whole-number positions behave exactly like `blit`.
+//!
+//! ```
+//! use brightkiln::{BlitOptions, Color, Surface};
+//!
+//! let mut image = Surface::new(4, 2);
+//! image.fill(Color::new(255, 0, 0, 255));
+//! let mut screen = Surface::new(8, 8);
+//! let turned = BlitOptions { angle: 90.0, ..BlitOptions::default() };
+//! screen.blit_ex(&image, 4.0, 2.0, &turned);
+//! let red = screen.as_bytes().chunks(4).filter(|p| p[0] == 255).count();
+//! assert_eq!(red, 8); // all eight pixels, now two wide and four tall
+//! ```
 
 use crate::surface::{Color, Rect};
 
@@ -69,6 +81,7 @@ pub struct BlitOptions {
     pub angle: f32,
     /// Mirror left to right / top to bottom.
     pub flip_x: bool,
+    /// Mirror top to bottom.
     pub flip_y: bool,
     /// Opacity multiplied into the image's own alpha (255 leaves it unchanged).
     pub alpha: u8,

@@ -20,6 +20,22 @@
 //!   replays and bots use them.
 //! - `Gamepads` is `Send` but not `Sync`: use it from one thread at a time. A system backend may read devices on its own
 //!   thread.
+//!
+//! ```
+//! use brightkiln::gamepad::*;
+//!
+//! let mut pads = Gamepads::virtual_only(); // no devices: only pads the program adds
+//! let handle = pads.add_virtual("test pad", BK_PAD_KIND_XBOX);
+//! pads.update();
+//! let added = pads.poll_event().unwrap();
+//! assert_eq!(added.kind, BK_PAD_EV_ADDED);
+//! pads.virtual_button(handle, BK_PAD_BUTTON_SOUTH, true).unwrap();
+//! pads.virtual_axis(handle, BK_PAD_AXIS_LEFTX, 1.0).unwrap();
+//! pads.update();
+//! while pads.poll_event().is_some() {} // the polling answers follow the events delivered
+//! assert!(pads.button_down(added.pad, BK_PAD_BUTTON_SOUTH));
+//! assert_eq!(pads.axis(added.pad, BK_PAD_AXIS_LEFTX), 1.0);
+//! ```
 
 // HID usages and the systems' functions (Apple's, the Linux kernel's, XInput's) are declared in here; they are not part of this library's C interface
 /// cbindgen:ignore
@@ -44,9 +60,13 @@ pub use usermap::{UserMapping, AXIS_NAMES, BUTTON_NAMES};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+/// Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
 pub const BK_PAD_BUTTON_SOUTH: i32 = 0;
+/// The right face button.
 pub const BK_PAD_BUTTON_EAST: i32 = 1;
+/// The left face button.
 pub const BK_PAD_BUTTON_WEST: i32 = 2;
+/// The top face button.
 pub const BK_PAD_BUTTON_NORTH: i32 = 3;
 /// View / Select / Share / Minus.
 pub const BK_PAD_BUTTON_BACK: i32 = 4;
@@ -54,29 +74,50 @@ pub const BK_PAD_BUTTON_BACK: i32 = 4;
 pub const BK_PAD_BUTTON_GUIDE: i32 = 5;
 /// Menu / Start / Options / Plus.
 pub const BK_PAD_BUTTON_START: i32 = 6;
+/// Pressing the left stick in.
 pub const BK_PAD_BUTTON_LEFTSTICK: i32 = 7;
+/// Pressing the right stick in.
 pub const BK_PAD_BUTTON_RIGHTSTICK: i32 = 8;
+/// The left shoulder button (bumper).
 pub const BK_PAD_BUTTON_LEFTSHOULDER: i32 = 9;
+/// The right shoulder button (bumper).
 pub const BK_PAD_BUTTON_RIGHTSHOULDER: i32 = 10;
+/// D-pad up.
 pub const BK_PAD_BUTTON_DPAD_UP: i32 = 11;
+/// D-pad down.
 pub const BK_PAD_BUTTON_DPAD_DOWN: i32 = 12;
+/// D-pad left.
 pub const BK_PAD_BUTTON_DPAD_LEFT: i32 = 13;
+/// D-pad right.
 pub const BK_PAD_BUTTON_DPAD_RIGHT: i32 = 14;
 /// The Xbox Series Share button, the PlayStation microphone button, the Switch Capture button.
 pub const BK_PAD_BUTTON_MISC1: i32 = 15;
+/// The first back paddle.
 pub const BK_PAD_BUTTON_PADDLE1: i32 = 16;
+/// The second back paddle.
 pub const BK_PAD_BUTTON_PADDLE2: i32 = 17;
+/// The third back paddle.
 pub const BK_PAD_BUTTON_PADDLE3: i32 = 18;
+/// The fourth back paddle.
 pub const BK_PAD_BUTTON_PADDLE4: i32 = 19;
+/// Pressing the touchpad.
 pub const BK_PAD_BUTTON_TOUCHPAD: i32 = 20;
+/// How many standard buttons there are.
 pub const BK_PAD_BUTTON_COUNT: i32 = 21;
 
+/// Standard axes: the left stick across (-1 left to 1 right).
 pub const BK_PAD_AXIS_LEFTX: i32 = 0;
+/// The left stick down (-1 up to 1 down).
 pub const BK_PAD_AXIS_LEFTY: i32 = 1;
+/// The right stick across.
 pub const BK_PAD_AXIS_RIGHTX: i32 = 2;
+/// The right stick down.
 pub const BK_PAD_AXIS_RIGHTY: i32 = 3;
+/// The left trigger (0 to 1).
 pub const BK_PAD_AXIS_TRIGGERLEFT: i32 = 4;
+/// The right trigger (0 to 1).
 pub const BK_PAD_AXIS_TRIGGERRIGHT: i32 = 5;
+/// How many standard axes there are.
 pub const BK_PAD_AXIS_COUNT: i32 = 6;
 
 /// `pad` = the new pad's id, `control` = its slot.
@@ -85,6 +126,7 @@ pub const BK_PAD_EV_ADDED: u32 = 1;
 pub const BK_PAD_EV_REMOVED: u32 = 2;
 /// `control` = the button (`BK_PAD_BUTTON_*`).
 pub const BK_PAD_EV_BUTTONDOWN: u32 = 3;
+/// `control` = the button (`BK_PAD_BUTTON_*`), released.
 pub const BK_PAD_EV_BUTTONUP: u32 = 4;
 /// `control` = the axis (`BK_PAD_AXIS_*`), `value` = its new value (after the deadzone).
 pub const BK_PAD_EV_AXIS: u32 = 5;
@@ -96,7 +138,9 @@ pub const BK_PAD_QUEUE_CAP: usize = 1024;
 /// The most raw buttons, axes and hats a device can have (each); more are ignored.
 pub const BK_PAD_MAX_RAW: usize = 64;
 
+/// The stick deadzone a new pad starts with.
 pub const BK_PAD_DEFAULT_STICK_DEADZONE: f32 = 0.15;
+/// The trigger deadzone a new pad starts with.
 pub const BK_PAD_DEFAULT_TRIGGER_DEADZONE: f32 = 0.05;
 
 /// A gamepad event (fixed layout, for the C ABI).
@@ -105,26 +149,36 @@ pub const BK_PAD_DEFAULT_TRIGGER_DEADZONE: f32 = 0.05;
 pub struct PadEvent {
     /// `BK_PAD_EV_*`.
     pub kind: u32,
+    /// The pad's id.
     pub pad: u32,
+    /// The button or axis, as the kind says.
     pub control: i32,
+    /// An axis's new value.
     pub value: f32,
 }
 
 /// What is known about a pad.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PadInfo {
+    /// The pad's id (from 1, never reused).
     pub id: u32,
+    /// The lowest number (from 0) not taken by another connected pad: "player 1" is slot 0.
     pub slot: u32,
+    /// The device's name.
     pub name: String,
     /// USB vendor and product ids (0 if unknown).
     pub vendor: u16,
+    /// USB product id (0 if unknown).
     pub product: u16,
     /// `BK_PAD_KIND_*`.
     pub kind: u32,
     /// False when the mapping is a guess (the device is not one the library knows).
     pub known: bool,
+    /// How many raw buttons the device has.
     pub raw_buttons: u32,
+    /// How many raw axes.
     pub raw_axes: u32,
+    /// How many raw hats.
     pub raw_hats: u32,
 }
 
@@ -224,6 +278,7 @@ impl Backend for Virtual {
     }
 }
 
+/// The connected pads: events, game-style polling, rumble and virtual pads (see the module docs).
 pub struct Gamepads {
     system: Option<Box<dyn Backend>>,
     virt: Virtual,
@@ -314,6 +369,7 @@ impl Gamepads {
         self.shown.keys().copied().collect()
     }
 
+    /// What is known about a pad; `None` if it is not connected.
     pub fn info(&self, pad: u32) -> Option<PadInfo> {
         self.shown.get(&pad).map(|s| s.info.clone())
     }
@@ -346,6 +402,7 @@ impl Gamepads {
         self.live_of(pad)?.raw.buttons.get(index as usize).copied()
     }
 
+    /// A raw axis, -1 to 1.
     pub fn raw_axis(&self, pad: u32, index: u32) -> Option<f32> {
         self.live_of(pad)?.raw.axes.get(index as usize).copied()
     }
@@ -459,6 +516,7 @@ impl Gamepads {
         }
     }
 
+    /// Presses or releases a standard button of a virtual pad.
     pub fn virtual_button(&mut self, handle: u64, button: i32, down: bool) -> Result<(), String> {
         self.check_virtual(handle)?;
         if !(0..BK_PAD_BUTTON_COUNT).contains(&button) {
@@ -487,6 +545,7 @@ impl Gamepads {
         self.virt.alive.get(&handle).copied().flatten()
     }
 
+    /// Unplugs a virtual pad (its removal arrives as an event).
     pub fn remove_virtual(&mut self, handle: u64) -> Result<(), String> {
         self.virt.alive.remove(&handle).ok_or("no such virtual pad")?;
         self.virt.pending.push(RawEvent::Removed(handle));

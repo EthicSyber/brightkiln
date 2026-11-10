@@ -111,13 +111,27 @@ pub enum SpawnShape {
     /// At the emitter's position.
     Point,
     /// Anywhere in a `w` by `h` rectangle centred on the emitter.
-    Rect { w: f32, h: f32 },
+    Rect {
+        /// Width.
+        w: f32,
+        /// Height.
+        h: f32,
+    },
     /// Anywhere in a disc of radius `r` (evenly over its area).
-    Circle { r: f32 },
+    Circle {
+        /// Radius.
+        r: f32,
+    },
     /// On the edge of a circle of radius `r`.
-    Ring { r: f32 },
+    Ring {
+        /// Radius.
+        r: f32,
+    },
     /// On a line `len` long through the emitter, along its angle (horizontal at angle 0).
-    Line { len: f32 },
+    Line {
+        /// Length.
+        len: f32,
+    },
 }
 
 /// Whether live particles move when the emitter moves.
@@ -436,6 +450,7 @@ pub struct Particle {
     pub color: Color,
     /// Its size at birth and at death.
     pub size_start: f32,
+    /// Its size at death.
     pub size_end: f32,
     /// Its turning speed, degrees per second.
     pub spin: f32,

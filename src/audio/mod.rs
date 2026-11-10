@@ -15,6 +15,20 @@
 //! The guide, with examples that `cargo test` runs, is `docs/audio.md`.
 //!
 //! No function here panics on bad input: sizes, rates and channel counts are validated and reported as errors.
+//!
+//! ```
+//! use brightkiln::audio::mixer::{Mixer, PlayOptions};
+//! use brightkiln::audio::synth::{tone, Waveform};
+//!
+//! let beep = tone(Waveform::Sine, 440.0, 0.25, 48_000, 0.5).unwrap();
+//! let mut mixer = Mixer::new(48_000, 2).unwrap();
+//! let sound = mixer.load(&beep).unwrap();
+//! let voice = mixer.play(sound, &PlayOptions::default()).unwrap();
+//! let out = mixer.render(4_800).unwrap(); // what an output would hear (see `output`)
+//! assert!(out.peak() > 0.0 && mixer.is_playing(voice));
+//! mixer.render(12_000).unwrap();
+//! assert!(!mixer.is_playing(voice));
+//! ```
 
 // Newer clippy suggests `is_multiple_of` and `repeat_n`, which older compilers do not have; the plain forms are kept so
 // the crate builds on the Rust versions people actually have.

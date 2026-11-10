@@ -45,14 +45,18 @@ pub fn page_crc(page: &[u8]) -> u32 {
 /// One packet, and the granule position of the page it ended on if it was the last packet to end there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
+    /// The packet's bytes.
     pub data: Vec<u8>,
+    /// The granule position, if this was the last packet to end on its page.
     pub granule: Option<i64>,
 }
 
 /// The packets of one logical stream.
 #[derive(Debug)]
 pub struct Stream {
+    /// The stream's serial number.
     pub serial: u32,
+    /// Its packets, in order.
     pub packets: Vec<Packet>,
     /// The stream's last page (the one marked "end of stream") was reached.
     pub complete: bool,

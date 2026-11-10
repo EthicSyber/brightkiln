@@ -1,9 +1,83 @@
-//! brightkiln: C ABI over the safe core.
+//! brightkiln: one library for making games and the tools around them.
 //!
-//! Conventions: handles are opaque and owned by the caller until the matching `*_free`;
-//! every call null-checks, validates lengths, never unwinds across the boundary, and
-//! returns 0 on success or a negative `BK_ERR_*` code.
+//! brightkiln is a kiln: a Rust core, written in-house, that grows one piece at a time towards 2D and 3D games of
+//! every scale, the tools to make them (scene editors, modeling and animation, image and video editors) and media
+//! processing (images, audio, video, data). Everything it does is reachable from three languages: Rust (this
+//! crate), C (the header `include/brightkiln.h`, described in `docs/c-api.md`) and Python (the `brightkiln`
+//! package, a thin layer over the C ABI, described in `docs/reference.md` and `docs/tutorial.md`).
+//!
+//! # A first program
+//!
+//! Draw on a [`Surface`] (an RGBA image in memory) with the built-in font, then save it as PNG:
+//!
+//! ```
+//! use brightkiln::{imageio, Color, Font, Rect, Surface};
+//!
+//! let mut screen = Surface::new(160, 40);
+//! screen.fill(Color::new(20, 24, 32, 255));
+//! screen.rect(Rect { x: 4, y: 4, w: 8, h: 32 }, Color::new(255, 140, 40, 255));
+//! let mut font = Font::builtin();
+//! font.draw(&mut screen, "hello, kiln", 20, 10, 16.0, Color::new(240, 240, 240, 255));
+//! let png = imageio::encode_png(&screen).unwrap();
+//! assert_eq!(imageio::decode(&png).unwrap(), screen);
+//! ```
+//!
+//! # What is here
+//!
+//! - **Drawing.** [`Surface`] (software drawing: shapes, text with [`Font`], images with [`BlitOptions`]: scale,
+//!   rotation, flips, tint, blend modes), [`imageio`] (PNG and JPEG), [`sprite`] (the shared pixel rules),
+//!   [`anim`] (sprite sheets and frame animation), [`fontgen`] (building TrueType fonts in-house; the built-in
+//!   font is made by it). With the `gpu` feature, the `gpu` module draws the same things on the GPU.
+//! - **Windows and input** (`window` feature). Software windows (`Display`) and, with `gpu`, GPU windows; several
+//!   windows at once, polled or driven by one `run` loop; window modes, monitors, cursors and dropped files
+//!   ([`window_size`], [`cursor`]); key codes ([`keys`]); [`gamepad`] (game-style polling plus events, rumble,
+//!   mappings as text); [`actions`] (named buttons and axes bound to keys, mouse and pads, rebindable at run
+//!   time); [`timers`].
+//! - **2D game systems.** [`collide`] (shapes, raycasts, a spatial grid, move-and-slide and a physics world),
+//!   [`camera`] (a 2D camera), [`tiles`] and [`tile_collide`] (tile maps and their collision), [`particles`]
+//!   (emitters and presets as text), [`rng`] (seeded random numbers).
+//! - **UI.** [`ui`]: a retained widget tree with an immediate-style layer, themes as text, docking panels,
+//!   virtualized lists, trees and tables, text editing, a property inspector and widget animation. It draws
+//!   through a renderer-independent draw list, so it works in games, in tools and on either renderer.
+//! - **ECS.** [`ecs`]: entities, components (Rust or registered at run time), queries, systems, events, a
+//!   transform hierarchy, built-in components with syncs to physics, particles and the camera, the world as text
+//!   or data, and prefabs.
+//! - **Data.** [`data`]: one value tree for JSON, XML, CSV and a binary form, with pull readers, checked
+//!   streaming writers and mapping to Rust types and ECS components.
+//! - **Audio** (`audio` feature). The `audio` module: decoding many file formats, buffers, synthesis, effects, a
+//!   mixer with buses and voices, streaming and a soundboard, played through the system's sound output.
+//!
+//! # Features
+//!
+//! - `window` (default): windows, input events and the software presenter.
+//! - `audio` (default): the audio module. It adds no dependencies.
+//! - `gpu`: the GPU renderer (Vulkan, Metal and DirectX 12), and GPU windows together with `window`.
+//! - `wayland`: Wayland support for windows on Linux.
+//!
+//! Everything else (drawing on surfaces, collision, tiles, particles, UI, ECS, data, actions, gamepads and
+//! timers) is always built, so tools and servers can use it with no window at all.
+//!
+//! # Conventions
+//!
+//! - Screen and world coordinates have y pointing down; world and collision math is `f32`; angles are in degrees,
+//!   clockwise on screen.
+//! - Results are deterministic: the same inputs give bit-identical results on the same machine. Randomness is
+//!   always seeded ([`rng`]), and nothing depends on hash order or the wall clock (animation and simulation run on
+//!   fixed steps).
+//! - Colours are straight-alpha RGBA; in C and Python a colour is one `0xRRGGBBAA` number. The software and GPU
+//!   renderers follow the same pixel rules and agree within 2 per channel.
+//! - Ids are numbers from 1 that are never reused.
+//!
+//! # The C ABI
+//!
+//! The `bk_*` functions, `BK_*` constants and `Bk*` types at the root of this crate are the C ABI that
+//! `include/brightkiln.h` declares (the header is generated from them). Handles are opaque and owned by the caller
+//! until the matching `*_free`; every call checks its pointers and lengths, never unwinds across the boundary, and
+//! returns 0 (`BK_OK`) on success or a negative `BK_ERR_*` code, with the message available from
+//! `bk_last_error_message`. Calls that answer yes or no return 1 or 0; lists come back as an array, its capacity and
+//! a count. The other language bindings are built on this ABI.
 
+#![warn(missing_docs)]
 #![allow(clippy::missing_safety_doc)]
 // Newer clippy (1.88+) suggests `as_chunks` here, which does not exist on older toolchains.
 // Revisit when the minimum supported Rust version is raised.
@@ -112,6 +186,7 @@ pub use window_size::{
     BK_VSYNC_MAILBOX, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED, BK_WINDOW_WINDOWED,
 };
 
+/// Image files: decoding PNG and JPEG into a surface, and encoding a surface as PNG.
 pub mod imageio {
     pub use crate::image_io::{decode, encode_png};
 }
@@ -119,11 +194,17 @@ pub mod imageio {
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+/// Success.
 pub const BK_OK: i32 = 0;
+/// A required pointer was null.
 pub const BK_ERR_NULL: i32 = -1;
+/// The library panicked inside the call (a bug; the message says where).
 pub const BK_ERR_PANIC: i32 = -2;
+/// The window or display failed.
 pub const BK_ERR_DISPLAY: i32 = -3;
+/// An argument was out of range, or the call does not apply here.
 pub const BK_ERR_INVALID: i32 = -4;
+/// A file or byte string could not be decoded.
 pub const BK_ERR_DECODE: i32 = -5;
 /// The GPU reported a failure; `bk_last_error_message` says what.
 pub const BK_ERR_GPU: i32 = -6;
@@ -243,6 +324,7 @@ macro_rules! surf {
     };
 }
 
+/// The library's version as `0x00MMmmpp` (major, minor, patch).
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
     0x0000_1F00
@@ -290,6 +372,7 @@ pub unsafe extern "C" fn bk_surface_encode_png(s: *const Surface, out: *mut *mut
     })
 }
 
+/// Frees a byte buffer the library handed out (`p` and `len` as it gave them). Null is ignored.
 #[no_mangle]
 pub unsafe extern "C" fn bk_buffer_free(p: *mut u8, len: usize) {
     if !p.is_null() {
@@ -297,6 +380,7 @@ pub unsafe extern "C" fn bk_buffer_free(p: *mut u8, len: usize) {
     }
 }
 
+/// Frees a surface. Null is ignored.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_free(s: *mut Surface) {
     if !s.is_null() {
@@ -340,11 +424,13 @@ pub unsafe extern "C" fn bk_window_options_check(opts: *const WindowOptions) -> 
     }
 }
 
+/// A surface's width in pixels (0 for null).
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_width(s: *const Surface) -> u32 {
     s.as_ref().map_or(0, |s| s.width())
 }
 
+/// A surface's height in pixels (0 for null).
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_height(s: *const Surface) -> u32 {
     s.as_ref().map_or(0, |s| s.height())
@@ -356,6 +442,7 @@ pub unsafe extern "C" fn bk_surface_pixels(s: *const Surface) -> *const u8 {
     s.as_ref().map_or(std::ptr::null(), |s| s.as_bytes().as_ptr())
 }
 
+/// Fills the whole surface with `rgba` (`0xRRGGBBAA`), replacing what was there.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_fill(s: *mut Surface, rgba: u32) -> i32 {
     let s = surf!(s);
@@ -365,6 +452,7 @@ pub unsafe extern "C" fn bk_surface_fill(s: *mut Surface, rgba: u32) -> i32 {
     })
 }
 
+/// Blends `rgba` over the pixel at (`x`, `y`); points outside the surface are ignored.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_set_pixel(s: *mut Surface, x: i32, y: i32, rgba: u32) -> i32 {
     let s = surf!(s);
@@ -389,6 +477,7 @@ pub unsafe extern "C" fn bk_surface_get_pixel(s: *const Surface, x: i32, y: i32,
 
 // ------------------------------------------------------------------- drawing
 
+/// Fills a rectangle (clipped to the surface and its clip rectangle).
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_rect(s: *mut Surface, x: i32, y: i32, w: i32, h: i32, rgba: u32) -> i32 {
     let s = surf!(s);
@@ -398,6 +487,7 @@ pub unsafe extern "C" fn bk_draw_rect(s: *mut Surface, x: i32, y: i32, w: i32, h
     })
 }
 
+/// Draws a rectangle's outline, `thickness` pixels wide, inside the rectangle.
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_rect_outline(
     s: *mut Surface,
@@ -415,6 +505,7 @@ pub unsafe extern "C" fn bk_draw_rect_outline(
     })
 }
 
+/// Draws a one-pixel line from (`x0`, `y0`) to (`x1`, `y1`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_line(s: *mut Surface, x0: i32, y0: i32, x1: i32, y1: i32, rgba: u32) -> i32 {
     let s = surf!(s);
@@ -424,6 +515,7 @@ pub unsafe extern "C" fn bk_draw_line(s: *mut Surface, x0: i32, y0: i32, x1: i32
     })
 }
 
+/// Draws a line `width` pixels wide (a width of 1 or less draws a one-pixel line).
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_line_thick(
     s: *mut Surface,
@@ -441,6 +533,7 @@ pub unsafe extern "C" fn bk_draw_line_thick(
     })
 }
 
+/// Fills a circle of radius `r` around (`cx`, `cy`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_circle(s: *mut Surface, cx: i32, cy: i32, r: i32, rgba: u32) -> i32 {
     let s = surf!(s);
@@ -450,6 +543,7 @@ pub unsafe extern "C" fn bk_draw_circle(s: *mut Surface, cx: i32, cy: i32, r: i3
     })
 }
 
+/// Draws a circle's one-pixel outline.
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_circle_outline(s: *mut Surface, cx: i32, cy: i32, r: i32, rgba: u32) -> i32 {
     let s = surf!(s);
@@ -477,6 +571,7 @@ pub unsafe extern "C" fn bk_draw_polygon(s: *mut Surface, pts: *const i32, n: us
     })
 }
 
+/// Draws `src` onto `dst` with its top-left corner at (`x`, `y`), blending. `src` must not be `dst`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_blit(dst: *mut Surface, src: *const Surface, x: i32, y: i32) -> i32 {
     if dst.is_null() || src.is_null() {
@@ -523,6 +618,7 @@ pub unsafe extern "C" fn bk_font_builtin_data(len: *mut usize) -> *const u8 {
     data.as_ptr()
 }
 
+/// Frees a font. Null is ignored.
 #[no_mangle]
 pub unsafe extern "C" fn bk_font_free(f: *mut Font) {
     if !f.is_null() {
@@ -550,6 +646,8 @@ pub unsafe extern "C" fn bk_font_draw(
     })
 }
 
+/// Measures `len` bytes of UTF-8 text at `px` pixels: its width and height go to `*w` and `*h` (the height of `""`
+/// is the line height).
 #[no_mangle]
 pub unsafe extern "C" fn bk_font_measure(
     f: *mut Font,

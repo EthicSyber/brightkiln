@@ -10,7 +10,9 @@ pub const MAX_POLYGON_POINTS: usize = 8;
 /// An axis-aligned rectangle from `min` (top left) to `max` (bottom right), edges included.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aabb {
+    /// The smallest corner (top-left).
     pub min: Vec2,
+    /// The largest corner (bottom-right).
     pub max: Vec2,
 }
 
@@ -31,14 +33,17 @@ impl Aabb {
         Aabb { min: center - h, max: center + h }
     }
 
+    /// Its width.
     pub fn width(&self) -> f32 {
         self.max.x - self.min.x
     }
 
+    /// Its height.
     pub fn height(&self) -> f32 {
         self.max.y - self.min.y
     }
 
+    /// Its centre.
     pub fn center(&self) -> Vec2 {
         (self.min + self.max) * 0.5
     }
@@ -60,6 +65,7 @@ impl Aabb {
 /// A circle (with its inside).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Circle {
+    /// The centre.
     pub center: Vec2,
     /// Not negative.
     pub radius: f32,
@@ -68,7 +74,9 @@ pub struct Circle {
 /// A line segment from `a` to `b`, with no thickness.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Segment {
+    /// One end.
     pub a: Vec2,
+    /// The other end.
     pub b: Vec2,
 }
 
@@ -211,9 +219,13 @@ impl Polygon {
 /// A shape to test for collision. See the [module docs](super).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
+    /// An axis-aligned rectangle.
     Rect(Aabb),
+    /// A circle.
     Circle(Circle),
+    /// A convex polygon.
     Polygon(Polygon),
+    /// A line segment.
     Segment(Segment),
 }
 

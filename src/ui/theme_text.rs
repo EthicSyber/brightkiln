@@ -48,7 +48,12 @@ const PARTS: [&str; 3] = ["background", "border", "text"];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThemeError {
     /// Text that is not a valid theme: the line (from 1) and what is wrong.
-    Parse { line: usize, message: String },
+    Parse {
+        /// The line, from 1.
+        line: usize,
+        /// What is wrong.
+        message: String,
+    },
     /// A file could not be read or written.
     Io(String),
 }

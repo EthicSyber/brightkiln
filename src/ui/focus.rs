@@ -12,9 +12,13 @@ use crate::keys::{
 /// else the actions layer reads. Each is read as pressed this frame ([`Actions::pressed`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiNav {
+    /// Moves focus up.
     pub up: ActionId,
+    /// Moves focus down.
     pub down: ActionId,
+    /// Moves focus left (or lowers a slider).
     pub left: ActionId,
+    /// Moves focus right (or raises a slider).
     pub right: ActionId,
     /// Clicks the focused button, toggles a checkbox or submits a text input.
     pub accept: ActionId,

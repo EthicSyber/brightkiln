@@ -34,8 +34,11 @@ pub const BK_UI_DOCK_FLOAT: u32 = 2;
 
 /// Sides, for `BK_UI_DOCK_SPLIT`.
 pub const BK_UI_SIDE_LEFT: u32 = 0;
+/// The right side.
 pub const BK_UI_SIDE_RIGHT: u32 = 1;
+/// The top side.
 pub const BK_UI_SIDE_TOP: u32 = 2;
+/// The bottom side.
 pub const BK_UI_SIDE_BOTTOM: u32 = 3;
 
 /// Selection modes: nothing is selected (the cursor still moves).
@@ -54,9 +57,13 @@ pub const BK_UI_SELECT_MULTI: u32 = 2;
 pub struct BkUiDockTarget {
     /// `BK_UI_DOCK_*`.
     pub kind: u32,
+    /// The stack or other dock node it goes into or beside.
     pub node: u32,
+    /// `BK_UI_DOCK_TAB`: the page index.
     pub index: usize,
+    /// `BK_UI_DOCK_SPLIT`: a `BK_UI_SIDE_*`.
     pub side: u32,
+    /// `BK_UI_DOCK_FLOAT`: x, y, width and height.
     pub rect: [f32; 4],
 }
 
@@ -64,7 +71,9 @@ pub struct BkUiDockTarget {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkUiRange {
+    /// The first character.
     pub start: usize,
+    /// One past the last character.
     pub end: usize,
 }
 
@@ -110,7 +119,9 @@ pub struct BkUiRowSource {
 pub struct BkUiClipboard {
     /// Handed back to every callback.
     pub user: *mut c_void,
+    /// Reads the clipboard's text (may be null).
     pub get: Option<unsafe extern "C" fn(user: *mut c_void, buf: *mut u8, cap: usize, len: *mut usize) -> i32>,
+    /// Puts text on the clipboard (may be null).
     pub set: Option<unsafe extern "C" fn(user: *mut c_void, text: *const c_char, len: usize)>,
     /// Called once when the Ui lets go of the clipboard.
     pub release: Option<unsafe extern "C" fn(user: *mut c_void)>,

@@ -12,33 +12,49 @@ use crate::text::Font;
 pub enum DrawCmd {
     /// A filled rectangle.
     Rect {
+        /// The rectangle.
         rect: Rect,
+        /// Its colour.
         color: Color,
     },
     /// A rectangle outline drawn inward, `thickness` pixels wide.
     RectOutline {
+        /// The rectangle.
         rect: Rect,
+        /// The outline's width in pixels.
         thickness: i32,
+        /// Its colour.
         color: Color,
     },
     /// Text with its top-left corner at (x, y), at `px` pixels, laid out as [`Font::draw`] does.
     Text {
+        /// Left edge.
         x: i32,
+        /// Top edge.
         y: i32,
+        /// The text.
         text: String,
+        /// Its size in pixels.
         px: f32,
+        /// Its colour.
         color: Color,
+        /// The font.
         font: FontId,
     },
     /// The `src` part of a registered image, stretched over `rect`, its colours multiplied by `tint`.
     Image {
+        /// Where it is drawn.
         rect: Rect,
+        /// The image.
         image: ImageId,
+        /// The part of the image shown.
         src: Rect,
+        /// Its colours are multiplied by this.
         tint: Color,
     },
     /// Limit what follows (until the matching `PopClip`) to this rectangle, within any limit already in effect.
     PushClip(Rect),
+    /// End the limit set by the matching `PushClip`.
     PopClip,
 }
 

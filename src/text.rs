@@ -14,6 +14,7 @@ use swash::{CacheKey, FontRef};
 
 static NEXT_FONT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// A TrueType font that draws text onto surfaces (see [`Font::builtin`] for the built-in one).
 pub struct Font {
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))] // only the GPU glyph atlas reads it
     id: u64,
@@ -68,6 +69,7 @@ impl Font {
         }
     }
 
+    /// Loads a font from the bytes of a TrueType file.
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         // The font libraries parse untrusted bytes. A bug in them must never take the caller down, so a panic
         // while reading the file means "not a valid font".

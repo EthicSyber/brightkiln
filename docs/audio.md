@@ -966,7 +966,7 @@ int main(void) {
   pointer may be null; works in every state) and `bk_audio_stream_format(s, buf, cap, &len)` its format's name (not
   zero-terminated). The rest of streaming is in [the C guide](c-api.md#audio).
 
-```
+```text
 BkAudioOutput *out = NULL;
 BkMixer *m = NULL;
 BkAudioStream *music = NULL;

@@ -25,7 +25,9 @@ pub enum BodyKind {
 /// What [`World::add`] makes. [`BodyDef::new`] gives the defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BodyDef {
+    /// Static, kinematic or dynamic.
     pub kind: BodyKind,
+    /// The body's shape, where it starts.
     pub shape: Shape,
     /// Starting velocity, in units per second. Default zero.
     pub velocity: Vec2,
@@ -322,6 +324,7 @@ impl World {
         &self.grid
     }
 
+    /// The world's gravity, in units per second squared.
     pub fn gravity(&self) -> Vec2 {
         self.gravity
     }
@@ -461,6 +464,7 @@ impl World {
         self.events.clear();
     }
 
+    /// A body's kind.
     pub fn kind(&self, id: BodyId) -> Option<BodyKind> {
         self.bodies.get(&id).map(|b| b.kind)
     }
@@ -490,6 +494,7 @@ impl World {
         self.bodies.contains_key(&id) && self.grid.set_shape(id, shape)
     }
 
+    /// A body's velocity in units per second.
     pub fn velocity(&self, id: BodyId) -> Option<Vec2> {
         self.bodies.get(&id).map(|b| b.velocity)
     }
@@ -566,6 +571,7 @@ impl World {
         }
     }
 
+    /// How strongly gravity pulls a body.
     pub fn gravity_scale(&self, id: BodyId) -> Option<f32> {
         self.bodies.get(&id).map(|b| b.gravity_scale)
     }
@@ -581,6 +587,7 @@ impl World {
         }
     }
 
+    /// Is the body a sensor?
     pub fn is_sensor(&self, id: BodyId) -> Option<bool> {
         self.bodies.get(&id).map(|b| b.sensor)
     }
@@ -606,10 +613,12 @@ impl World {
         self.grid.layers(id)
     }
 
+    /// The number the program stored with a body.
     pub fn user_data(&self, id: BodyId) -> Option<u64> {
         self.grid.user_data(id)
     }
 
+    /// Stores a number with a body; false if there is no such body.
     pub fn set_user_data(&mut self, id: BodyId, user_data: u64) -> bool {
         self.grid.set_user_data(id, user_data)
     }

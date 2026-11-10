@@ -36,6 +36,17 @@
 //! orders or threads, the only math beyond `+ - * /` is `sqrt` (which IEEE 754 rounds exactly), and rotations take
 //! their sine and cosine from the crate's own series once, when a shape is built. Results across platforms should
 //! agree too but are not promised bit for bit. Non-finite inputs never panic, but their results are unspecified.
+//!
+//! ```
+//! use brightkiln::collide::{collide, Circle, Shape, Vec2};
+//!
+//! let wall = Shape::rect(0.0, 0.0, 10.0, 100.0);
+//! let ball = Shape::Circle(Circle { center: Vec2::new(12.0, 50.0), radius: 4.0 });
+//! let contact = collide(&wall, &ball).unwrap();
+//! assert_eq!((contact.normal, contact.depth), (Vec2::new(1.0, 0.0), 2.0));
+//! let hit = wall.raycast(Vec2::new(50.0, 20.0), Vec2::new(-50.0, 20.0)).unwrap();
+//! assert_eq!(hit.point, Vec2::new(10.0, 20.0));
+//! ```
 
 mod cast;
 mod grid;
@@ -61,7 +72,9 @@ use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 /// A 2D vector or point (y points down).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec2 {
+    /// Across, to the right.
     pub x: f32,
+    /// Down the screen.
     pub y: f32,
 }
 
@@ -69,10 +82,12 @@ impl Vec2 {
     /// (0, 0).
     pub const ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 };
 
+    /// A vector from its parts.
     pub const fn new(x: f32, y: f32) -> Vec2 {
         Vec2 { x, y }
     }
 
+    /// The dot product.
     pub fn dot(self, o: Vec2) -> f32 {
         self.x * o.x + self.y * o.y
     }
@@ -82,10 +97,12 @@ impl Vec2 {
         self.x * o.y - self.y * o.x
     }
 
+    /// The squared length (no square root).
     pub fn length_squared(self) -> f32 {
         self.dot(self)
     }
 
+    /// The length.
     pub fn length(self) -> f32 {
         self.length_squared().sqrt()
     }
@@ -117,6 +134,7 @@ impl Vec2 {
         self + (o - self) * t
     }
 
+    /// True when both parts are finite.
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }

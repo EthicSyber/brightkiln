@@ -240,6 +240,14 @@
   examples extended or added for each (events and commands, the syncs, grid queries and casts, an impulse, emitter
   state). The Conventions now list every checked-handle area and say several windows can be open at once; Complete
   examples lists the particle and display smoke tests. test_docs fails on any undocumented `bk_` function.
+- Piece 5c3, whole-crate rustdoc: `#![warn(missing_docs)]` on the crate, and every public item documented (989
+  were not: key codes, the C ABI's constants and struct fields, gamepads, actions, the window, UI, audio, GPU,
+  collision, ECS fields and more). The C ABI's new comments reach include/brightkiln.h. The crate root's docs are now
+  an overview of the whole library (a first program, the modules by area, features, conventions, then the C ABI's
+  conventions). New runnable module examples: actions, collision, gamepads (a virtual pad), sprite blits, timers,
+  presenting, keys, and audio (playing a tone through the mixer, buses and looping, effects, the soundboard,
+  synthesis). Key code docs come from scripts/gen_keys_rs.py. `cargo doc` gives no warnings with `-D warnings` in
+  every feature set (the broken `Actions::handle_event` link is fixed).
 
 ## 0.31.0 (2026-11-07)
 

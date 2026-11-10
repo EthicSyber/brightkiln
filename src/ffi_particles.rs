@@ -67,7 +67,9 @@ pub const BK_PARTICLE_DISC: u32 = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkParticleRange {
+    /// The smallest value.
     pub min: f32,
+    /// The largest value.
     pub max: f32,
 }
 
@@ -83,6 +85,7 @@ pub struct BkEmitterConfig {
     /// The shape's size: a rectangle's width (`shape_b` its height), a circle's or ring's radius, a line's length.
     /// Unused values read back as 0.
     pub shape_a: f32,
+    /// A rectangle's height (0 for the other shapes).
     pub shape_b: f32,
     /// Particles per second while emitting (fractions carry over).
     pub rate: f32,
@@ -106,6 +109,7 @@ pub struct BkEmitterConfig {
     pub drag: f32,
     /// Size at birth and at the end of life (the side of a square, the diameter of a disc, a sprite's width).
     pub size_start: BkParticleRange,
+    /// Size at the end of life.
     pub size_end: BkParticleRange,
     /// Turning speed in degrees per second, clockwise.
     pub spin: BkParticleRange,
@@ -136,9 +140,11 @@ pub struct BkEmitterConfig {
 pub struct BkParticle {
     /// Where it is (world coordinates) and its velocity in units per second.
     pub pos: BkVec2,
+    /// Its velocity in units per second.
     pub vel: BkVec2,
     /// Seconds since birth, and seconds it lives in all.
     pub age: f32,
+    /// Seconds it lives in all.
     pub life: f32,
     /// Its size now.
     pub size: f32,
@@ -148,6 +154,7 @@ pub struct BkParticle {
     pub color: u32,
     /// Its size at birth and at death.
     pub size_start: f32,
+    /// Its size at death.
     pub size_end: f32,
     /// Its turning speed, degrees per second.
     pub spin: f32,
@@ -168,6 +175,7 @@ pub struct BkParticleStyle {
     /// With a sheet: the first frame, and how many frames from it play once over each particle's life (0 counts as
     /// 1).
     pub first: u32,
+    /// How many frames play over each particle's life.
     pub frames: u32,
 }
 
@@ -176,6 +184,7 @@ pub struct BkParticleStyle {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkRng {
+    /// The generator's state (any value; `bk_rng_init` sets it from a seed).
     pub state: u32,
 }
 

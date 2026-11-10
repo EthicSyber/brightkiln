@@ -55,6 +55,7 @@ fn fs_main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// A window shown through the GPU: a canvas you draw on and present.
 pub struct GpuDisplay {
     // Field order matters: GPU objects are released before the window, and the window before the loop.
     canvas: Canvas,
@@ -468,6 +469,7 @@ impl GpuDisplay {
         self.input.borrow().id()
     }
 
+    /// The GPU context its canvas lives on.
     pub fn context(&self) -> &Arc<GpuContext> {
         &self.ctx
     }
@@ -542,10 +544,12 @@ impl GpuDisplay {
         }
     }
 
+    /// The name of the GPU (or software renderer) in use.
     pub fn adapter_name(&self) -> String {
         self.ctx.adapter_name()
     }
 
+    /// Sets the window's title.
     pub fn set_title(&self, title: &str) {
         self.window.set_title(title);
     }

@@ -36,6 +36,7 @@ pub const BK_BODY_DYNAMIC: u32 = 2;
 pub struct BkBodyDef {
     /// A `BK_BODY_*`.
     pub kind: u32,
+    /// The body's shape.
     pub shape: BkCollideShape,
     /// Starting velocity, in units per second. Default zero.
     pub velocity: BkVec2,
@@ -79,8 +80,11 @@ pub struct BkPhysicsSettings {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkBodyContact {
+    /// The first body's id.
     pub a: u32,
+    /// The second body's id.
     pub b: u32,
+    /// How they meet.
     pub contact: BkCollideContact,
     /// 1 if one of them is a sensor (then nothing was pushed).
     pub sensor: u32,
@@ -94,8 +98,11 @@ pub struct BkBodyContact {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkContactEvent {
+    /// The first body's id.
     pub a: u32,
+    /// The second body's id.
     pub b: u32,
+    /// 1 when they start touching, 0 when they stop.
     pub begin: u32,
 }
 

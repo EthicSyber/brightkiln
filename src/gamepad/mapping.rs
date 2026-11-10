@@ -19,36 +19,62 @@ use super::{BK_PAD_AXIS_COUNT, BK_PAD_AXIS_TRIGGERLEFT, BK_PAD_BUTTON_COUNT};
 
 /// Hat directions, as bits.
 pub const BK_PAD_HAT_UP: u8 = 1;
+/// Hat pointing right.
 pub const BK_PAD_HAT_RIGHT: u8 = 2;
+/// Hat pointing down.
 pub const BK_PAD_HAT_DOWN: u8 = 4;
+/// Hat pointing left.
 pub const BK_PAD_HAT_LEFT: u8 = 8;
 
 /// The kind of controller, for showing the right button labels.
 pub const BK_PAD_KIND_UNKNOWN: u32 = 0;
+/// An Xbox-style pad.
 pub const BK_PAD_KIND_XBOX: u32 = 1;
+/// A PlayStation-style pad.
 pub const BK_PAD_KIND_PLAYSTATION: u32 = 2;
+/// A Nintendo-style pad.
 pub const BK_PAD_KIND_NINTENDO: u32 = 3;
 
 /// Which part of an axis a source uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Half {
+    /// The whole axis.
     Whole,
+    /// Only its positive half.
     Positive,
+    /// Only its negative half.
     Negative,
 }
 
 /// A raw control of the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
+    /// A raw button, by index.
     Button(u16),
-    Axis { index: u16, half: Half, invert: bool },
-    Hat { index: u16, mask: u8 },
+    /// A raw axis (or half of one), possibly inverted.
+    Axis {
+        /// The raw axis.
+        index: u16,
+        /// Which part of it.
+        half: Half,
+        /// Flip its direction.
+        invert: bool,
+    },
+    /// A raw hat direction.
+    Hat {
+        /// The raw hat.
+        index: u16,
+        /// The `BK_PAD_HAT_*` bits.
+        mask: u8,
+    },
 }
 
 /// A standard control (`BK_PAD_BUTTON_*` or `BK_PAD_AXIS_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    /// A standard button.
     Button(i32),
+    /// A standard axis.
     Axis(i32),
 }
 
@@ -57,6 +83,7 @@ pub enum Target {
 pub struct Mapping {
     /// `BK_PAD_KIND_*`.
     pub kind: u32,
+    /// Which raw control drives which standard one.
     pub binds: Vec<(Source, Target)>,
 }
 

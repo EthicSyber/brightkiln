@@ -17,9 +17,11 @@ const HEADER_2: &str = "brightkiln-world 2";
 /// without a column, or the bare message).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldTextError {
+    /// 1-based line.
     pub line: usize,
     /// 1-based, in characters; 0 when not about a place on the line.
     pub column: usize,
+    /// What is wrong.
     pub message: String,
 }
 

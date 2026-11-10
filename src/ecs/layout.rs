@@ -15,8 +15,11 @@ pub struct ComponentId(pub u32);
 pub enum FieldKind {
     /// One byte, 0 or 1.
     Bool,
+    /// A signed 32-bit integer.
     I32,
+    /// An unsigned 32-bit integer.
     U32,
+    /// A 32-bit float.
     F32,
     /// Two f32: x then y.
     Vec2,
@@ -85,26 +88,37 @@ impl FieldKind {
 /// A field's value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
+    /// A bool.
     Bool(bool),
+    /// An i32.
     I32(i32),
+    /// A u32.
     U32(u32),
+    /// An f32.
     F32(f32),
+    /// A vector.
     Vec2(Vec2),
+    /// A colour.
     Color(Color),
+    /// An entity.
     Entity(Entity),
     /// An option index.
     Enum(u32),
+    /// Text.
     Text(String),
 }
 
 /// A field's name and kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldDef {
+    /// The field's name.
     pub name: String,
+    /// Its kind.
     pub kind: FieldKind,
 }
 
 impl FieldDef {
+    /// A field with this name and kind.
     pub fn new(name: &str, kind: FieldKind) -> FieldDef {
         FieldDef { name: name.to_string(), kind }
     }
@@ -114,7 +128,9 @@ impl FieldDef {
 /// `f32`, [`Vec2`], [`Color`], [`Entity`] and `String`; implement it for your own enums with
 /// [`FieldKind::Enum`].
 pub trait FieldType: Sized {
+    /// The field kind this type maps to.
     fn kind() -> FieldKind;
+    /// This value as a [`Value`].
     fn to_value(&self) -> Value;
     /// `None` when the value is of another kind (or names no option).
     fn from_value(value: &Value) -> Option<Self>;

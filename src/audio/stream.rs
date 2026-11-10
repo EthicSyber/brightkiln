@@ -182,10 +182,12 @@ impl StreamDecoder {
         self.format
     }
 
+    /// Frames per second.
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
 
+    /// Channels per frame.
     pub fn channels(&self) -> u16 {
         self.channels
     }
@@ -462,6 +464,7 @@ pub struct StreamOptions {
     /// How much audio is read ahead, in seconds (0.05 to 30). More survives longer stalls; less starts faster and
     /// seeks with less wasted reading.
     pub buffer_seconds: f64,
+    /// Who reads the stream ahead.
     pub reading: StreamReading,
 }
 
@@ -476,6 +479,7 @@ impl Default for StreamOptions {
 pub struct StreamStatus {
     /// Frames read ahead and waiting in the ring, and how many it holds.
     pub buffered_frames: usize,
+    /// How many frames the ring holds.
     pub capacity_frames: usize,
     /// Frames the voice had to wait for (silence, with the place held) because the ring was empty.
     pub underruns: u64,

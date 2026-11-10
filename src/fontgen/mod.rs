@@ -71,22 +71,29 @@ pub use ttf::build_ttf;
 /// row imply an on-curve point halfway between them, as TrueType defines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Point {
+    /// Across, in font units.
     pub x: i16,
+    /// Up, in font units.
     pub y: i16,
+    /// On the outline (true) or a control point (false).
     pub on_curve: bool,
 }
 
 /// A closed outline. Filled outlines run clockwise and holes anticlockwise (TrueType's convention, y up).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Contour {
+    /// The points of one closed outline.
     pub points: Vec<Point>,
 }
 
 /// One glyph for [`build_ttf`]: the character it draws, its advance width and its outline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Glyph {
+    /// The character it draws.
     pub ch: char,
+    /// How far the pen moves after it, in font units.
     pub advance: u16,
+    /// Its outlines.
     pub contours: Vec<Contour>,
 }
 

@@ -50,6 +50,7 @@ pub const BK_UI_SIZE_FILL: u32 = 2;
 
 /// `bk_ui_set_align`: top (in a row) or left (in a column).
 pub const BK_UI_ALIGN_START: u32 = 0;
+/// Centred.
 pub const BK_UI_ALIGN_CENTER: u32 = 1;
 /// Bottom or right.
 pub const BK_UI_ALIGN_END: u32 = 2;
@@ -58,29 +59,50 @@ pub const BK_UI_ALIGN_STRETCH: u32 = 3;
 
 /// `bk_ui_set_anchor`: the nine points of an anchor box.
 pub const BK_UI_ANCHOR_TOP_LEFT: u32 = 0;
+/// Top edge, centred across.
 pub const BK_UI_ANCHOR_TOP: u32 = 1;
+/// Top-right corner.
 pub const BK_UI_ANCHOR_TOP_RIGHT: u32 = 2;
+/// Left edge, centred down.
 pub const BK_UI_ANCHOR_LEFT: u32 = 3;
+/// The centre.
 pub const BK_UI_ANCHOR_CENTER: u32 = 4;
+/// Right edge, centred down.
 pub const BK_UI_ANCHOR_RIGHT: u32 = 5;
+/// Bottom-left corner.
 pub const BK_UI_ANCHOR_BOTTOM_LEFT: u32 = 6;
+/// Bottom edge, centred across.
 pub const BK_UI_ANCHOR_BOTTOM: u32 = 7;
+/// Bottom-right corner.
 pub const BK_UI_ANCHOR_BOTTOM_RIGHT: u32 = 8;
 
 /// `bk_ui_kind`: what a widget is.
 pub const BK_UI_KIND_ROW: u32 = 0;
+/// A column: children top to bottom.
 pub const BK_UI_KIND_COLUMN: u32 = 1;
+/// A grid of cells.
 pub const BK_UI_KIND_GRID: u32 = 2;
+/// An anchor box: children placed at anchor points.
 pub const BK_UI_KIND_ANCHOR_BOX: u32 = 3;
+/// A text label.
 pub const BK_UI_KIND_LABEL: u32 = 4;
+/// A button.
 pub const BK_UI_KIND_BUTTON: u32 = 5;
+/// An image.
 pub const BK_UI_KIND_IMAGE: u32 = 6;
+/// A checkbox.
 pub const BK_UI_KIND_CHECKBOX: u32 = 7;
+/// A slider.
 pub const BK_UI_KIND_SLIDER: u32 = 8;
+/// A one-line text input.
 pub const BK_UI_KIND_TEXT_INPUT: u32 = 9;
+/// A viewport: a rectangle the app draws into.
 pub const BK_UI_KIND_VIEWPORT: u32 = 10;
+/// A split: two panes with a draggable bar.
 pub const BK_UI_KIND_SPLIT: u32 = 11;
+/// Tabs: a header bar and one page at a time.
 pub const BK_UI_KIND_TABS: u32 = 12;
+/// A scroll box.
 pub const BK_UI_KIND_SCROLL: u32 = 13;
 /// A dock (named panels in a tree of splits and stacks, plus floating windows).
 pub const BK_UI_KIND_DOCK: u32 = 14;
@@ -139,19 +161,25 @@ pub const BK_UI_DRAW_TEXT: u32 = 2;
 pub const BK_UI_DRAW_IMAGE: u32 = 3;
 /// Limit what follows (until the matching `BK_UI_DRAW_POP_CLIP`) to `rect`, within any limit already in effect.
 pub const BK_UI_DRAW_PUSH_CLIP: u32 = 4;
+/// End the limit set by the matching `BK_UI_DRAW_PUSH_CLIP`.
 pub const BK_UI_DRAW_POP_CLIP: u32 = 5;
 
 /// `bk_ui_key` modifier bits (the bits the actions layer uses for chords; not the window's `BK_MOD_*` bits).
 pub const BK_UI_MOD_CTRL: u32 = 1;
+/// Shift.
 pub const BK_UI_MOD_SHIFT: u32 = 2;
+/// Alt (Option on macOS).
 pub const BK_UI_MOD_ALT: u32 = 4;
+/// Super (Command on macOS; acts like Ctrl for editing shortcuts).
 pub const BK_UI_MOD_SUPER: u32 = 8;
 
 /// A size rule for one axis: `BK_UI_SIZE_*` and its value.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkUiSize {
+    /// A `BK_UI_SIZE_*`.
     pub kind: u32,
+    /// The size in logical pixels (`BK_UI_SIZE_FIXED`) or the share of spare room (`BK_UI_SIZE_FILL`).
     pub value: f32,
 }
 
@@ -159,9 +187,13 @@ pub struct BkUiSize {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkUiEdges {
+    /// Left.
     pub left: f32,
+    /// Top.
     pub top: f32,
+    /// Right.
     pub right: f32,
+    /// Bottom.
     pub bottom: f32,
 }
 
@@ -169,9 +201,13 @@ pub struct BkUiEdges {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkUiRect {
+    /// Left edge.
     pub x: i32,
+    /// Top edge.
     pub y: i32,
+    /// Width.
     pub w: i32,
+    /// Height.
     pub h: i32,
 }
 
@@ -179,8 +215,11 @@ pub struct BkUiRect {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkUiStateColors {
+    /// Background colour.
     pub background: u32,
+    /// Border colour.
     pub border: u32,
+    /// Text colour.
     pub text: u32,
 }
 
@@ -188,11 +227,13 @@ pub struct BkUiStateColors {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkUiStyle {
+    /// At rest.
     pub normal: BkUiStateColors,
     /// Under the pointer.
     pub hovered: BkUiStateColors,
     /// Held down, or dragged (sliders).
     pub pressed: BkUiStateColors,
+    /// Disabled.
     pub disabled: BkUiStateColors,
     /// Used when the widget has no padding of its own.
     pub padding: BkUiEdges,
@@ -209,12 +250,19 @@ pub struct BkUiStyle {
 pub struct BkUiTheme {
     /// Rows, columns, grids and anchor boxes.
     pub panel: BkUiStyle,
+    /// Labels.
     pub label: BkUiStyle,
+    /// Buttons.
     pub button: BkUiStyle,
+    /// Images.
     pub image: BkUiStyle,
+    /// Checkboxes.
     pub checkbox: BkUiStyle,
+    /// Sliders.
     pub slider: BkUiStyle,
+    /// Text inputs and text areas.
     pub text_input: BkUiStyle,
+    /// Viewports.
     pub viewport: BkUiStyle,
     /// A split's bars (the split itself draws no background).
     pub split: BkUiStyle,
@@ -270,9 +318,13 @@ pub struct BkUiTheme {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkUiNav {
+    /// Moves focus up.
     pub up: u32,
+    /// Moves focus down.
     pub down: u32,
+    /// Moves focus left.
     pub left: u32,
+    /// Moves focus right.
     pub right: u32,
     /// Presses the focused widget (as Enter does).
     pub accept: u32,
@@ -284,6 +336,7 @@ pub struct BkUiNav {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkUiEvent {
+    /// The widget it happened to.
     pub widget: u32,
     /// `BK_UI_EVENT_*`.
     pub kind: u32,
@@ -299,6 +352,7 @@ pub struct BkUiEvent {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BkUiDrawCmd {
+    /// A `BK_UI_DRAW_*`.
     pub kind: u32,
     /// The rectangle (rects, outlines, images and clips).
     pub rect: BkUiRect,
@@ -308,12 +362,17 @@ pub struct BkUiDrawCmd {
     pub thickness: i32,
     /// Text: its top-left corner, its size in pixels, its font id and its length in bytes.
     pub x: i32,
+    /// Text: its top edge.
     pub y: i32,
+    /// Text: its size in pixels.
     pub px: f32,
+    /// Text: its font id.
     pub font: u32,
+    /// Text: its length in bytes (read it with `bk_ui_draw_text`).
     pub text_len: usize,
     /// Image: the registered image id and the part of it shown.
     pub image: u32,
+    /// Image: the part of it shown.
     pub src: BkUiRect,
 }
 

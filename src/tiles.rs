@@ -162,7 +162,12 @@ pub enum TileError {
     /// A cell outside the layer.
     OutOfRange,
     /// Text that is not a valid tile layer: the line (from 1) and what is wrong.
-    Parse { line: usize, message: String },
+    Parse {
+        /// The line, from 1.
+        line: usize,
+        /// What is wrong.
+        message: String,
+    },
     /// A file could not be read or written.
     Io(String),
     /// A [`TileCollider`] was synced with (or detached from) a grid while it feeds a world, or the other way round.
@@ -193,7 +198,9 @@ impl std::error::Error for TileError {}
 /// `GpuImage` for the GPU one.
 #[derive(Clone, Debug)]
 pub struct TileSet<I> {
+    /// The image the tiles come from.
     pub image: I,
+    /// How the image is cut into tiles (tile id 1 is frame 0).
     pub sheet: SpriteSheet,
 }
 

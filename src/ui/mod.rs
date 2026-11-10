@@ -275,6 +275,7 @@ pub enum Size {
 pub enum Align {
     /// Top (in a row) or left (in a column).
     Start,
+    /// Centred.
     Center,
     /// Bottom or right.
     End,
@@ -285,14 +286,23 @@ pub enum Align {
 /// One of the nine points of an anchor box a child is pinned to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
+    /// The top-left corner.
     TopLeft,
+    /// The top edge, centred across.
     Top,
+    /// The top-right corner.
     TopRight,
+    /// The left edge, centred down.
     Left,
+    /// The centre.
     Center,
+    /// The right edge, centred down.
     Right,
+    /// The bottom-left corner.
     BottomLeft,
+    /// The bottom edge, centred across.
     Bottom,
+    /// The bottom-right corner.
     BottomRight,
 }
 
@@ -317,15 +327,21 @@ impl Anchor {
 /// Space on each side, in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edges {
+    /// Space on the left.
     pub left: f32,
+    /// Space at the top.
     pub top: f32,
+    /// Space on the right.
     pub right: f32,
+    /// Space at the bottom.
     pub bottom: f32,
 }
 
 impl Edges {
+    /// No space on any side.
     pub const ZERO: Edges = Edges { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
 
+    /// Space on each side, in the order left, top, right, bottom.
     pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
         Self { left, top, right, bottom }
     }
@@ -376,8 +392,11 @@ pub enum WidgetKind {
     Grid,
     /// Children pinned to anchor points, overlapping (the root is one).
     AnchorBox,
+    /// A line of text.
     Label,
+    /// A button with a text label.
     Button,
+    /// A registered image.
     Image,
     /// A box that is checked or not, with a label.
     Checkbox,
@@ -439,7 +458,9 @@ impl WidgetKind {
 /// Something that happened to a widget, from [`Ui::poll`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiEvent {
+    /// The widget it happened to.
     pub widget: WidgetId,
+    /// What happened.
     pub kind: UiEventKind,
 }
 
@@ -465,22 +486,45 @@ pub enum UiEventKind {
     /// with [`Ui::dock_layout_text`]). The widget is the dock.
     Docked,
     /// The user expanded a tree's (or table's) row with this key: load its children now if they are not yet.
-    Expanded { key: u64 },
+    Expanded {
+        /// The row's key.
+        key: u64,
+    },
     /// The user collapsed the row with this key.
-    Collapsed { key: u64 },
+    Collapsed {
+        /// The row's key.
+        key: u64,
+    },
     /// The user clicked the check box of the row with this key (or pressed Space on it): change your data and call
     /// [`Ui::view_invalidate`].
-    Toggled { key: u64 },
+    Toggled {
+        /// The row's key.
+        key: u64,
+    },
     /// The user clicked a table's column header: sort your data by it and call [`Ui::view_invalidate`]. The header
     /// shows the arrow already ([`Ui::sort_indicator`]).
-    Sorted { column: u32, ascending: bool },
+    Sorted {
+        /// The column.
+        column: u32,
+        /// True to sort ascending.
+        ascending: bool,
+    },
     /// The user resized a table's column by dragging its edge (read [`Ui::column_width`]).
-    ColumnResized { column: u32 },
+    ColumnResized {
+        /// The column.
+        column: u32,
+    },
     /// The user edited the inspector's property with this key and its [`PropertySource`] took the new value (an
     /// inspector queues this instead of its editors' own events).
-    Edited { key: u64 },
+    Edited {
+        /// The property's key.
+        key: u64,
+    },
     /// An animation of this widget reached its end ([`Ui::animate`]; not when it was cancelled or replaced).
-    AnimDone { anim: AnimId },
+    AnimDone {
+        /// The animation.
+        anim: AnimId,
+    },
 }
 
 /// Why a [`Ui`] call failed.
@@ -496,7 +540,9 @@ pub enum UiError {
     Root,
     /// A value is out of range (named in the message).
     InvalidValue(&'static str),
+    /// The font id is not registered.
     NoSuchFont,
+    /// The image id is not registered.
     NoSuchImage,
     /// No widget ids are left (about four billion were made).
     TooManyWidgets,

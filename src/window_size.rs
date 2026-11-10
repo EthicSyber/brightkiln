@@ -60,7 +60,9 @@ pub(crate) const UNKNOWN_VIDEO_MODE_ERROR: &str = "that video mode is not one of
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VideoMode {
+    /// Width in screen pixels.
     pub width: u32,
+    /// Height in screen pixels.
     pub height: u32,
     /// Bits per pixel.
     pub bit_depth: u32,
@@ -72,9 +74,13 @@ pub struct VideoMode {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorInfo {
+    /// Left edge on the desktop.
     pub x: i32,
+    /// Top edge on the desktop.
     pub y: i32,
+    /// Width in screen pixels.
     pub width: u32,
+    /// Height in screen pixels.
     pub height: u32,
     /// The current refresh rate in thousandths of a hertz, 0 if unknown.
     pub refresh_millihertz: u32,

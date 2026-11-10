@@ -8,22 +8,68 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// A polyline stroke: open (`line`) or closed (`loop`).
-    Line { points: Vec<(f32, f32)>, closed: bool, width: f32 },
+    Line {
+        /// The points.
+        points: Vec<(f32, f32)>,
+        /// Joins the last point to the first.
+        closed: bool,
+        /// Stroke width.
+        width: f32,
+    },
     /// An elliptical arc stroke; degrees, 0 right, 90 down, clockwise as seen; `sweep` may be negative.
-    Arc { cx: f32, cy: f32, rx: f32, ry: f32, start: f32, sweep: f32, width: f32 },
+    Arc {
+        /// Centre x.
+        cx: f32,
+        /// Centre y.
+        cy: f32,
+        /// Radius across.
+        rx: f32,
+        /// Radius down.
+        ry: f32,
+        /// Start angle.
+        start: f32,
+        /// Angle swept.
+        sweep: f32,
+        /// Stroke width.
+        width: f32,
+    },
     /// A whole-ellipse stroke.
-    Ring { cx: f32, cy: f32, rx: f32, ry: f32, width: f32 },
+    Ring {
+        /// Centre x.
+        cx: f32,
+        /// Centre y.
+        cy: f32,
+        /// Radius across.
+        rx: f32,
+        /// Radius down.
+        ry: f32,
+        /// Stroke width.
+        width: f32,
+    },
     /// A filled circle.
-    Dot { cx: f32, cy: f32, r: f32 },
+    Dot {
+        /// Centre x.
+        cx: f32,
+        /// Centre y.
+        cy: f32,
+        /// Radius.
+        r: f32,
+    },
     /// A filled polygon.
-    Fill { points: Vec<(f32, f32)> },
+    Fill {
+        /// The polygon's corners.
+        points: Vec<(f32, f32)>,
+    },
 }
 
 /// One glyph of a [`FontSource`]: its character, advance width and shapes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceGlyph {
+    /// The character it draws.
     pub ch: char,
+    /// How far the pen moves after it, in font units.
     pub advance: u16,
+    /// The strokes and fills it is made of.
     pub shapes: Vec<Shape>,
 }
 
@@ -42,9 +88,11 @@ pub struct SourceGlyph {
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontSource {
+    /// The font's names and metrics.
     pub info: FontInfo,
     /// Default stroke width.
     pub stroke: f32,
+    /// The glyphs.
     pub glyphs: Vec<SourceGlyph>,
 }
 
@@ -57,7 +105,9 @@ pub struct FontSource {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontSourceError {
+    /// 1-based line.
     pub line: usize,
+    /// What is wrong.
     pub message: String,
 }
 

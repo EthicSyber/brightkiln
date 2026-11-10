@@ -28,11 +28,17 @@ use crate::surface::Rect;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpriteSheet {
+    /// Width of one frame in pixels.
     pub frame_w: u32,
+    /// Height of one frame in pixels.
     pub frame_h: u32,
+    /// Pixels between the image's edges and the frames.
     pub margin: u32,
+    /// Pixels between neighbouring frames.
     pub spacing: u32,
+    /// Frames across.
     pub columns: u32,
+    /// Frames down.
     pub rows: u32,
 }
 
@@ -70,6 +76,7 @@ impl SpriteSheet {
         self.columns.saturating_mul(self.rows)
     }
 
+    /// True when the sheet has no frames.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -177,6 +184,7 @@ impl Animation {
         self.total() as f64 / 1e6
     }
 
+    /// How the animation plays (once, looping, ...).
     pub fn playback(&self) -> Playback {
         self.playback
     }

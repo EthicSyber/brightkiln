@@ -20,6 +20,23 @@
 //!
 //! **Pitch** is the playback speed: 2.0 is an octave up and twice as fast. It is interpolated with a cubic, and at exactly
 //! 1.0 the samples are copied without any interpolation at all.
+//!
+//! ```
+//! use brightkiln::audio::mixer::{BusId, Loop, Mixer, PlayOptions};
+//! use brightkiln::audio::synth::{tone, Waveform};
+//!
+//! let mut mixer = Mixer::new(48_000, 2).unwrap();
+//! let music = mixer.add_bus("music", BusId::MASTER).unwrap();
+//! mixer.set_bus_volume(music, 0.5).unwrap();
+//! let hum = mixer.load(&tone(Waveform::Saw, 110.0, 0.1, 48_000, 0.3).unwrap()).unwrap();
+//! let options = PlayOptions { looping: Loop::Forever, bus: music, ..PlayOptions::default() };
+//! let voice = mixer.play(hum, &options).unwrap();
+//! mixer.render(48_000).unwrap(); // a second of a 0.1 s loop
+//! assert!(mixer.is_playing(voice));
+//! mixer.stop(voice, 480); // fades out over 10 ms
+//! mixer.render(1_000).unwrap();
+//! assert!(!mixer.is_playing(voice));
+//! ```
 
 use super::buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
@@ -39,6 +56,7 @@ pub const BK_MIXER_MAX_SOUNDS: usize = 4096;
 pub const BK_MIXER_MAX_TOTAL_SAMPLES: usize = 1 << 28;
 /// The slowest and fastest playback speed.
 pub const BK_MIXER_MIN_PITCH: f64 = 1.0 / 16.0;
+/// The fastest playback speed.
 pub const BK_MIXER_MAX_PITCH: f64 = 16.0;
 /// The loudest a voice or bus can be set (linear).
 pub const BK_MIXER_MAX_VOLUME: f32 = 16.0;
@@ -126,7 +144,9 @@ pub enum MixerEvent {
 /// Where an effect goes: on one voice, or on a bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectTarget {
+    /// On one voice.
     Voice(VoiceId),
+    /// On a bus (everything mixed into it).
     Bus(BusId),
 }
 
@@ -139,10 +159,13 @@ pub struct PlayOptions {
     pub pan: f32,
     /// Playback speed, 1/16 to 16 (2.0 is an octave up).
     pub pitch: f64,
+    /// Whether and how often it repeats.
     pub looping: Loop,
     /// Where a loop begins and ends, in frames of the sound: the whole sound by default.
     pub loop_start: usize,
+    /// Where a loop ends (`None`: the end of the sound).
     pub loop_end: Option<usize>,
+    /// The bus it plays into.
     pub bus: BusId,
     /// 0 to 255. When all the voices are in use, a new voice takes the lowest-priority one (the oldest of those), unless every
     /// voice has a higher priority than the new one, in which case the new voice is refused.
@@ -670,6 +693,7 @@ impl Mixer {
         })
     }
 
+    /// Frames per second of the mix.
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
@@ -680,6 +704,7 @@ impl Mixer {
         self.max_total_samples = samples;
     }
 
+    /// Channels of the mix (1 or 2).
     pub fn channels(&self) -> u16 {
         self.channels as u16
     }
@@ -694,6 +719,7 @@ impl Mixer {
         self.max_voices
     }
 
+    /// Sets the most voices that can play at once (1 to `BK_MIXER_MAX_VOICES`).
     pub fn set_max_voices(&mut self, n: usize) -> Result<(), String> {
         if n == 0 || n > BK_MIXER_MAX_VOICES {
             return Err(format!("the number of voices must be from 1 to {BK_MIXER_MAX_VOICES}, not {n}"));
@@ -823,6 +849,7 @@ impl Mixer {
         self.buses.iter().position(|b| b.name == name).map(|i| BusId(i as u32))
     }
 
+    /// How many buses there are, the master bus included.
     pub fn bus_count(&self) -> usize {
         self.buses.len()
     }
@@ -832,6 +859,7 @@ impl Mixer {
         (index < self.buses.len()).then_some(BusId(index as u32))
     }
 
+    /// A bus's name.
     pub fn bus_name(&self, bus: BusId) -> Option<&str> {
         self.buses.get(bus.index()).map(|b| b.name.as_str())
     }
@@ -841,10 +869,12 @@ impl Mixer {
         self.buses.get(bus.index()).map(|b| BusId(b.parent as u32))
     }
 
+    /// A bus's volume.
     pub fn bus_volume(&self, bus: BusId) -> Option<f32> {
         self.buses.get(bus.index()).map(|b| b.volume)
     }
 
+    /// Is the bus muted?
     pub fn bus_muted(&self, bus: BusId) -> Option<bool> {
         self.buses.get(bus.index()).map(|b| b.muted)
     }
@@ -857,6 +887,7 @@ impl Mixer {
         Ok(())
     }
 
+    /// Mutes or unmutes a bus.
     pub fn set_bus_muted(&mut self, bus: BusId, muted: bool) -> Result<(), String> {
         self.buses.get_mut(bus.index()).ok_or("that bus does not exist")?.muted = muted;
         Ok(())
@@ -1329,6 +1360,7 @@ impl Mixer {
         }
     }
 
+    /// Is the effect bypassed (passing its input through)?
     pub fn effect_bypassed(&self, id: EffectId) -> Option<bool> {
         self.find_effect_ref(id).map(|s| s.bypassed)
     }

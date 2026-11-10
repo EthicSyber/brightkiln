@@ -1,4 +1,4 @@
-//! GPU backend built on wgpu (Vulkan, Metal, DirectX 12).
+//! The GPU renderer (Vulkan, Metal, DirectX 12).
 //!
 //! A [`Canvas`] is a texture you draw shapes, text and [`GpuImage`] sprites onto, then read back as a
 //! software [`Surface`], turn into a [`GpuImage`] to draw elsewhere ([`Canvas::to_image`]) or, with the
@@ -33,18 +33,25 @@ const NO_SHAPE: [f32; 4] = [0.0; 4];
 const MAX_SHADER_RADIUS: u32 = 2048;
 const MAX_CENTRE: u32 = 1 << 22;
 
+/// What can go wrong on the GPU.
 #[derive(Debug)]
 pub enum GpuError {
     /// No usable GPU (or software fallback) was found.
     NoAdapter,
+    /// The GPU device could not be made or used (the message says why).
     Device(String),
     /// The GPU driver reported a validation error while running our commands.
     Validation(String),
+    /// A canvas size outside `1..=max` on a side.
     InvalidSize {
+        /// The width asked for.
         w: u32,
+        /// The height asked for.
         h: u32,
+        /// The largest side the GPU allows.
         max: u32,
     },
+    /// Reading pixels back from the GPU failed.
     Readback(String),
 }
 
@@ -341,6 +348,7 @@ impl GpuContext {
         &self.adapter
     }
 
+    /// The name of the GPU (or software renderer) in use.
     pub fn adapter_name(&self) -> String {
         format!("{} ({:?}, {:?})", self.info.name, self.info.backend, self.info.device_type)
     }
@@ -370,6 +378,7 @@ impl GpuImage {
         GpuImage { ctx: self.ctx.clone(), bind: self.bind.clone(), w: self.w, h: self.h }
     }
 
+    /// Uploads a surface as a GPU image.
     pub fn from_surface(ctx: &Arc<GpuContext>, s: &Surface) -> Result<Self, GpuError> {
         let (w, h) = (s.width(), s.height());
         let max = ctx.max_dimension();
@@ -381,9 +390,11 @@ impl GpuImage {
         Ok(Self { ctx: ctx.clone(), bind, w, h })
     }
 
+    /// Width in pixels.
     pub fn width(&self) -> u32 {
         self.w
     }
+    /// Height in pixels.
     pub fn height(&self) -> u32 {
         self.h
     }
@@ -427,6 +438,7 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// A `w` by `h` canvas (each side from 1 to the GPU's largest).
     pub fn new(ctx: &Arc<GpuContext>, w: u32, h: u32) -> Result<Self, GpuError> {
         let max = ctx.max_dimension();
         if w == 0 || h == 0 || w > max || h > max {
@@ -473,12 +485,15 @@ impl Canvas {
         })
     }
 
+    /// Width in pixels.
     pub fn width(&self) -> u32 {
         self.w
     }
+    /// Height in pixels.
     pub fn height(&self) -> u32 {
         self.h
     }
+    /// The GPU context it lives on.
     pub fn context(&self) -> &Arc<GpuContext> {
         &self.ctx
     }

@@ -73,7 +73,9 @@ const DIRECTIONS: [(&str, u8); 4] =
 /// One `pad` entry of a mapping text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserMapping {
+    /// The USB vendor id it applies to.
     pub vendor: u16,
+    /// The USB product id it applies to.
     pub product: u16,
     /// `BK_PAD_KIND_*`, if the entry names one.
     pub kind: Option<u32>,

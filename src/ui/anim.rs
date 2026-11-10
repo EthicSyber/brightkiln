@@ -101,12 +101,15 @@ pub enum AnimProp {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anim {
+    /// The property that moves.
     pub prop: AnimProp,
+    /// The value it moves to (the first one to four values are used, as the property needs).
     pub to: [f32; 4],
     /// Seconds from start to end (0 to 1e6; 0 jumps at the first step after the delay).
     pub duration: f32,
     /// Seconds to wait before starting (0 to 1e6); the property is left alone meanwhile.
     pub delay: f32,
+    /// How it moves over time.
     pub ease: Ease,
 }
 
