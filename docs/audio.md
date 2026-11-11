@@ -4,8 +4,8 @@ brightkiln reads audio files, holds sound in memory, makes sound from nothing, m
 WAV files. Everything here is written in this crate: there are no audio libraries underneath.
 
 Audio is behind the `audio` feature, which is on by default, and can be used from **Rust**, **C** and **Python**
-([From Python](#from-python), [From C](#from-c)). Sound output is written for **macOS**, **Linux** and **Windows** (see the
-end of the output section for what has been run where). The **mixer**, with its **effects** (filters, delay, reverb, a
+([From Python](#from-python), [From C](#from-c)). Sound output is written for **macOS**, **Linux** and **Windows** (see
+[How it is checked](#how-it-is-checked) for what has been run where). The **mixer**, with its **effects** (filters, delay, reverb, a
 compressor, distortion, chorus and flanger), and the **soundboard** render to buffers you can write to a file, which is also
 how they are tested. Long files can be [streamed](#streaming): played while they are read.
 
@@ -660,7 +660,9 @@ the same with a mixer of your own on another thread.)
 ## From Python
 
 `brightkiln.audio` wraps the C interface below, so it gives exactly the samples the Rust API gives (the tests compare them
-bit for bit). Every name is described in [the Python reference](reference.md#audio).
+bit for bit). To learn it step by step (playing a sound, streamed music, buses, effects and the soundboard), read the
+tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter; `python3 python/audio_demo.py` puts it all in a
+small game. Every name is described in [the Python reference](reference.md#audio).
 
 ```python
 from brightkiln import audio

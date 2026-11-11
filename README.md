@@ -2,38 +2,98 @@
 
 ![brightkiln](assets/icon/tile/brightkiln-128.png)
 
-A Rust graphics and game-engine core, exported over a stable C ABI so it can be used from any
-language, with a Python API on top. It provides a software-rendered `Surface`, 2D drawing, sprites
-(sprite-sheet frames, scaled, rotated, flipped and faded, with sprite-sheet and frame-animation helpers) and clip rectangles, image loading/saving, TrueType text, windows with full keyboard, mouse, text and focus input, timers, a callback
-main loop that keeps drawing while a window is dragged, an optional GPU renderer (`wgpu`), and, from Rust, C and Python,
-audio: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 (every decoder written here), synthesis, analysis and
-resampling, a mixer with effects (filters, delay, reverb, compressor, distortion, chorus) and a soundboard. It comes with a
-test suite built to keep all of that honest. 2D collision and physics, a 2D camera, tile maps, particles, brightkiln's own GUI toolkit (with docking, virtual views and inspectors) and an ECS are in; 3D and an editor are planned: see the
-[roadmap](ROADMAP.md). Sound output is written for macOS, Linux and Windows.
+brightkiln is meant to be a kiln: one library for 2D and 3D games of every scale, the tools to make them (scene
+editors, a modeling and animation app, image and video editors) and media processing (images, video, audio, data),
+grown one core piece at a time. The core is written in Rust, in-house, and everything it does is reachable from
+**Rust**, from **C** (a stable C ABI, so other languages can bind it) and from **Python**.
 
-```
+What is in today:
+
+- **Drawing**: a software-rendered `Surface` with shapes, images (PNG, JPEG), TrueType text with a built-in font
+  made in-house, sprites (sprite-sheet frames, scaled, rotated, flipped, tinted, faded or added) and clip
+  rectangles; an optional GPU renderer that draws the same pixels.
+- **Windows and input**: several windows at once, windowed, borderless, maximized or exclusive fullscreen,
+  sharp on high-DPI screens; keyboard, mouse, text, focus, cursor shapes and dropped files; a polling loop or a
+  callback loop that keeps drawing while a window is dragged; timers; gamepads with rumble; input actions that
+  players can rebind.
+- **2D game systems**: collision and rigid-body physics, a camera, tile maps, particles.
+- **UI**: brightkiln's own GUI toolkit, for game menus and HUDs as well as docked tool panels with lists, trees,
+  tables, text editing and inspectors.
+- **Entities**: an ECS with systems, events, a transform hierarchy, prefabs, and syncs to physics, particles and
+  the camera.
+- **Data**: JSON, XML, CSV and a binary form in one value tree, streamed or mapped to your own types.
+- **Sound**: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3, synthesis, a mixer with buses and effects,
+  streaming, a soundboard, and output on macOS, Linux and Windows.
+
+Image processing, an image editor, 3D, animation, modeling, video and more come next: see the
+[roadmap](ROADMAP.md).
+
+## Quick start
+
+```sh
 cargo build --release                      # X11 window support on Linux by default
-cargo build --release --features wayland   # needs rustc >= 1.79
-python3 python/bounce.py                   # interactive demo (arrows, click, Esc)
+cargo build --release --features gpu       # with the GPU renderer and GPU windows (the demos' --gpu)
+cargo build --release --features wayland   # Wayland too; needs rustc >= 1.79
+python3 python/bounce.py                   # a bouncing ball (arrows, click, Esc); bounce_gpu.py on the GPU
+python3 python/input_demo.py               # what the library reports from the keyboard, mouse and window
+python3 python/window_demo.py              # windows: modes, exclusive fullscreen, follow, vsync, a second window, cursors, drops
 python3 python/sprite_demo.py              # an animated sprite sheet: walking, flipping, spinning, fading
+python3 python/gamepad_demo.py             # connected pads and their live state (--virtual: no pad needed)
 python3 python/actions_demo.py             # a game read through input actions, with a controls screen
-python3 python/collide_demo.py             # collision: a platformer and a top-down room, with a debug view
+python3 python/collide_demo.py             # collision and physics: a platformer and a top-down room, with a debug view
 python3 python/tilemap_demo.py             # a scrolling tile-map platformer through a following, zooming camera
 python3 python/particles_demo.py           # particles: a fountain, a carried torch, explosions and snow, with replays
 python3 python/ui_demo.py                  # the UI toolkit: a settings panel beside a game in a viewport, with a HUD
-python3 python/editor_demo.py              # tool panels: a docked level editor over an ECS world, with an outliner and inspector
 python3 python/ecs_demo.py                 # an arena game built on the ECS: systems, syncs, hierarchy, save and load
-python3 python/window_demo.py              # windows: modes, exclusive fullscreen, follow, vsync, a second window, cursors, drops
+python3 python/editor_demo.py              # tool panels: a docked level editor over an ECS world, with an outliner and inspector
+python3 python/data_demo.py                # a level-data browser: JSON, CSV and XML files, streaming, broken files
+python3 python/audio_demo.py               # sound: effects, streamed music, buses, a hum that follows you, drum pads
 ```
 
+Python loads the library from `target/release`. Most demos take `--poll` (the polling loop instead of the callback
+loop) and `--gpu` (a GPU window; build with `--features gpu`).
+
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
+
+From Rust, a first program (draw with the built-in font and save a PNG):
+
+```rust
+use brightkiln::{imageio, Color, Font, Rect, Surface};
+
+let mut screen = Surface::new(160, 40);
+screen.fill(Color::new(20, 24, 32, 255));
+screen.rect(Rect { x: 4, y: 4, w: 8, h: 32 }, Color::new(255, 140, 40, 255));
+let mut font = Font::builtin();
+font.draw(&mut screen, "hello, kiln", 20, 10, 16.0, Color::new(240, 240, 240, 255));
+std::fs::write("hello.png", imageio::encode_png(&screen).unwrap()).unwrap();
+```
+
+From Python:
+
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((640, 480), "demo")
+font = bk.Font.builtin()
+bk.draw.circle(screen, (240, 170, 60), (320, 240), 40, 3)
+bk.draw.polygon(screen, (80, 200, 140), [(10, 10), (120, 20), (60, 90)])
+font.draw(screen, "hello", (20, 400), 32)
+sprite = bk.Surface((64, 32))
+sprite.fill((200, 80, 40))                                  # or bk.image.load("player.png")
+screen.blit(sprite, (100, 100))
+screen.blit(sprite, (300.5, 200), pivot="center", angle=30, scale=2, flip=(True, False), alpha=200)
+sheet = bk.SpriteSheet(sprite, (32, 32)); walk = bk.Animation(sheet, 0.125)   # frames and timing
+screen.blit(sprite, (100, 300), sheet[walk.update(1 / 60)])
+bk.display.flip()
+bk.display.quit()
+```
 
 ## Main loop: polling or callbacks
 
 Two styles, same windows. **Polling** is game-style polling: `events()`, draw, `flip()`. **Callbacks** hand the loop to
 the window system so it can keep drawing when the OS is busy with the window itself:
 
-```python
+```python no-run
 def on_frame(canvas):                 # called whenever a frame is due; the loop presents it
     canvas.clear((16, 18, 28))
     bk.draw.circle(canvas, (240, 170, 60), (400, 300), 40)
@@ -63,17 +123,17 @@ apart by `event.window`). Each window also has its own cursor shape, and files d
 `DROPHOVER`, `DROPFILE` and `DROPCANCEL` events with full paths. The same from Rust (`Display`, `GpuDisplay`,
 `WindowOptions`) and C (`bk_display_*`, `bk_gpu_window_*`, `BkWindowOptions`). Try `python3 python/window_demo.py`
 (`--tour` steps through everything by itself). See the [tutorial](docs/tutorial.md#5-opening-a-window), the
-[Python reference](docs/reference.md) and the [C API](docs/c-api.md#more-than-one-window).
+[Python reference](docs/reference.md#display) and the [C API](docs/c-api.md#more-than-one-window).
 
-## GPU from Python
+## GPU
 
 Build the library with GPU support (`cargo build --release --features gpu`), then the same `bk.draw` calls work on a
 GPU `Canvas`, with the same pixels as the software `Surface`:
 
-```python
+```python no-run
 import brightkiln as bk
 
-win = bk.gpu.Window((800, 600), "demo")      # one window at a time, on the main thread
+win = bk.gpu.Window((800, 600), "demo")      # on the main thread; more can be open beside it
 sprite = win.image(bk.image.load("player.png"))
 font = bk.Font.builtin()
 running = True
@@ -85,42 +145,42 @@ while running:
     win.canvas.blit(sprite, (100, 100))
     font.draw(win.canvas, "score: 42", (10, 10), 24, (255, 255, 255))   # text works on a Surface or a Canvas
     win.flip()
+```
 
-# headless: render to a file
+Without a window, render to a file:
+
+```python gpu
+import brightkiln as bk
+
 canvas = bk.gpu.Canvas((256, 256))
 bk.draw.polygon(canvas, (80, 200, 140), [(10, 10), (240, 40), (120, 230)])
 bk.image.save(canvas.read(), "out.png")
 ```
 
 `bk.gpu.is_available()` tells you whether a GPU (or software fallback) can be opened. Images and canvases belong to one
-GPU context and cannot be mixed across contexts (that raises `BrightkilnError`). From C, see `include/brightkiln.h` (`bk_gpu_*`,
-guarded by `BK_GPU`) and `tests/c/gpu_smoke.c`.
+GPU context and cannot be mixed across contexts (that raises `BrightkilnError`); GPU windows share one context unless
+you give them their own. From Rust, `GpuDisplay` shows a GPU `Canvas` in a window, scaled with the same integer mapping
+as the software window (`cargo run --release --features gpu --example gpu_bounce`); Metal, Vulkan and DirectX 12 are
+supported. From C, see `include/brightkiln.h` (`bk_gpu_*`, guarded by `BK_GPU`) and `tests/c/gpu_smoke.c`. See the
+[tutorial](docs/tutorial.md#10-using-the-gpu).
 
-## GPU window (Rust, `--features gpu`)
-
-```
-cargo run --release --features gpu --example gpu_bounce
-```
-
-`GpuDisplay` shows a GPU `Canvas` in a window: draw with the GPU renderer, call `flip()`, and the canvas is
-scaled to the window with the same integer mapping as the software window. Metal, Vulkan and DirectX are
-supported by `wgpu`.
-
-## Audio
+## Sound and music
 
 Audio (the `audio` feature, on by default) can be used from Rust, C and Python: every decoder is written in this crate,
 with no audio libraries underneath. A mixer (voices with volume, pan, pitch and looping, buses, a limiter, and effects on
 voices and buses: filters, delay, reverb, compressor, distortion, chorus and flanger) and a soundboard (pads, choke groups,
-saved layouts) render to buffers, and `AudioOutput` plays a mixer through the sound card (CoreAudio on macOS, ALSA on Linux,
-WASAPI on Windows). Long files can be streamed: played while they are read, never decoded whole into memory.
+saved layouts) render to buffers, and `AudioOutput` plays a mixer through the sound card (on macOS, Linux and
+Windows). Long files can be streamed: played while they are read, never decoded whole into memory.
 
-```python
+Open the output once, load your sounds at the start, and play them when things happen:
+
+```python no-run
 from brightkiln import audio
 
 speakers = audio.AudioOutput.default()      # audio.AudioOutput.silent() where there is no sound card
-beep = speakers.mixer.load(audio.tone(880, 0.1))
+beep = speakers.mixer.load(audio.tone(880, 0.1))                 # or audio.load("jump.wav")
 speakers.mixer.play(beep, volume=0.5, pan=-0.3)
-speakers.mixer.play_stream(audio.AudioStream("music.ogg"), volume=0.6, loops=0)   # read as it plays
+music = speakers.mixer.play_stream(audio.AudioStream("music.ogg"), volume=0.6, loops=0)   # loops until stopped
 ```
 
 In Rust:
@@ -132,7 +192,9 @@ let sound = decode_file("tests/assets/audio/tone.flac").unwrap(); // the content
 println!("{} Hz, {} channel(s), {:.2} s", sound.sample_rate(), sound.channels(), sound.duration_secs());
 ```
 
-See [the audio guide](docs/audio.md) for the formats, what is and is not supported, and how it is checked.
+The tutorial's [Sound and music](docs/tutorial.md#19-sound-and-music) chapter walks through playing sounds and
+music, buses, effects and the soundboard, and `python3 python/audio_demo.py` puts them in a small game. See
+[the audio guide](docs/audio.md) for the formats, what is and is not supported, and how it is checked.
 
 ## Gamepads
 
@@ -141,7 +203,7 @@ the events it returned. No window is needed. Every pad is shown in one standard 
 -1 to 1 with *y* down, triggers 0 to 1), with radial deadzones, player slots and rumble; the raw controls stay
 readable. Virtual pads, played by the program, behave exactly like real ones, for tests, replays and bots.
 
-```python
+```python no-run
 from brightkiln import gamepad
 
 pads = gamepad.Gamepads()
@@ -185,6 +247,33 @@ player's set can be limited to their own pad (`controls.pad = pad_id`). Try
 `python3 python/actions_demo.py`, a game with a controls screen. See the [tutorial](docs/tutorial.md#12-input-actions),
 the [Python reference](docs/reference.md#actions) and the [C API](docs/c-api.md#input-actions).
 
+## Collision and physics
+
+`brightkiln.collide` answers the questions a 2D game asks of its shapes: do these overlap and how (rectangles,
+circles, convex polygons and segments, with contact normals, depths and points), what does this ray meet first, and
+where does a moving shape first touch something. A `SpatialGrid` keeps many shapes and answers queries, swept casts
+and **move-and-slide** for characters (sliding along walls and up slopes, with floor, wall and ceiling hits);
+collision layers and masks decide who meets whom. A `World` adds rigid bodies (static, kinematic and dynamic, without
+rotation) with gravity, bounce, friction, impulses, sensors and contact events, stepped at a fixed rate. Everything is
+deterministic: the same steps give the same results, bit for bit, on the same machine.
+
+```python
+from brightkiln import collide
+
+world = collide.World(64)                              # gravity (0, 980): down the screen
+world.add(collide.Rect(0, 400, 640, 40), "static")     # the floor
+ball = world.add(collide.Circle((300, 100), 15), restitution=0.7)
+for frame in range(300):                               # five seconds at 60 steps a second
+    world.step(1 / 60)
+assert abs(ball.position[1] - 385) < 0.5               # bounced, then came to rest on the floor
+hit = world.raycast((0, 300), (640, 300))              # a ray across the room
+world.close()
+```
+
+The same from Rust (`brightkiln::collide`) and C (`bk_collide_*`, `bk_physics_*`). Try `python3 python/collide_demo.py`
+(a platformer and a top-down room, with a debug view). See the [tutorial](docs/tutorial.md#13-collision), the
+[Python reference](docs/reference.md#collide) and the [C API](docs/c-api.md#collision).
+
 ## Camera and tile maps
 
 A `Camera` decides which part of the world shows in which part of the screen: it scrolls, zooms (about the mouse if
@@ -212,7 +301,7 @@ The same from Rust (`Camera2D`, `brightkiln::tiles`, `TileCollider`) and C (`bk_
 `python3 python/tilemap_demo.py`. See the [tutorial](docs/tutorial.md#14-camera-and-tilemaps), the
 [Python reference](docs/reference.md#camera) and the [C API](docs/c-api.md#camera).
 
-### Particles
+## Particles
 
 Emitters make sparks, smoke, dust, rain and snow: a spawn shape, a rate or a burst, ranges for speed, life, size and
 spin, gravity and drag, and colours over a life; a particle set holds many and plays one-shot effects that clean up
@@ -236,16 +325,17 @@ The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitt
 `bk_rng_*`). Try `python3 python/particles_demo.py`. See the [tutorial](docs/tutorial.md#15-particles), the
 [Python reference](docs/reference.md#particles) and the [C API](docs/c-api.md#particles).
 
-### UI
+## UI
 
 brightkiln has its own GUI toolkit, drawn by brightkiln itself: a retained tree of widgets (labels, buttons, images,
 checkboxes, sliders, text inputs and viewports that show a render target) in rows, columns, grids and anchor boxes,
 with fixed, fit and fill sizes, padding, margins and gaps; focus with keyboard and gamepad navigation (through input
-actions); themes and per-widget styles (also as text files); any font; a scale for high-DPI screens; and an
-immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame. For tools and
-editors it has splits, tabs and scroll boxes, docking with floating windows and saved layouts, virtualized lists,
-trees and tables fed from your own data, and text areas with selection, undo, the clipboard and IME input. It draws
-on a `Surface`, a GPU `Canvas`, or through your own renderer from its draw list.
+actions); themes and per-widget styles (also as text files); any font; a scale for high-DPI screens; cursor shapes
+per widget; and an immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame.
+For tools and editors it has splits, tabs and scroll boxes, docking with floating windows and saved layouts,
+virtualized lists, trees and tables fed from your own data, text areas with selection, undo, the clipboard and IME
+input, property inspectors and widget animation. It draws on a `Surface`, a GPU `Canvas`, or through your own
+renderer from its draw list.
 
 ```python
 import brightkiln as bk
@@ -274,39 +364,104 @@ The same from Rust (`brightkiln::ui`) and C (`bk_ui_*`). Try `python3 python/ui_
 [tutorial](docs/tutorial.md#16-user-interface), the [Python reference](docs/reference.md#ui) and the
 [C API](docs/c-api.md#ui).
 
+## Entities (ECS)
+
+`brightkiln.ecs` keeps a game's things as **entities** with **components** (Rust types, or records registered at run
+time from any language) and runs the game's logic as **systems**, in a fixed order, once per fixed step. It has
+queries (with, without, changed and added), commands for changes made while iterating, events, a parent/child
+hierarchy with transforms, and built-in components (names, transforms, velocities, sprites and their animation,
+physics bodies and colliders, emitters, a camera follow) with syncs that drive physics, particles and the camera and draw the sprites. A world saves as readable
+text or as data (JSON, XML or the binary form) with **prefabs**: templates whose instances are saved as their
+differences. Editors get an entity inspector and an outliner built on the UI's views. Hierarchies of any depth save
+and load.
+
+```python
+from brightkiln import ecs
+
+world = ecs.World()
+health = world.register("Health", [("hp", "i32")])
+hero = world.spawn()
+world.add(hero, ecs.Name, name="hero")
+world.add(hero, health, hp=3)
+
+
+def poison(world, ctx):
+    for e in world.query(health):
+        hp = world.get_field(e, health, "hp") - 1
+        world.set(e, health, hp=hp)
+        if hp <= 0:
+            ctx.commands.destroy(e)
+
+
+schedule = ecs.Schedule()
+schedule.add("poison", poison)
+for step in range(2):
+    schedule.run(world, 1 / 60)
+assert world.get(hero, health) == {"hp": 1}
+saved = world.to_json()                      # or world.save("level.world") as text
+```
+
+The same from Rust (`brightkiln::ecs`) and C (`bk_ecs_*`). Try `python3 python/ecs_demo.py` (an arena game) and
+`python3 python/editor_demo.py` (a level editor over a world). See the
+[tutorial](docs/tutorial.md#17-entities-and-systems), the [Python reference](docs/reference.md#ecs) and the
+[C API](docs/c-api.md#entities-and-systems).
+
+## Data formats
+
+`brightkiln.data` reads and writes JSON, XML, CSV and brightkiln's own binary form through one value tree, for
+configs, documents, datasets, web payloads and pipelines as much as for games. Read straight into plain Python
+objects, or into a `Document` that keeps every value's position (line and column) for error messages and editing in
+place; errors say where, and limits (depth, string size, node count, input size) keep hostile input in check. Large
+files are streamed with pull readers and checked streaming writers. Data maps to your own types (dataclasses, enums
+and named tuples in Python; `ToData` / `FromData` in Rust), and ECS components and whole worlds read and write as
+data.
+
+```python
+import dataclasses
+from brightkiln import data
+
+level = data.loads_json('{"name": "cave", "size": [64, 32], "secret": null}')
+assert level == {"name": "cave", "size": [64, 32], "secret": None}
+rows = data.loads_csv("x,y\n1,2\n3,4\n", header=True, infer=True)
+assert rows == [{"x": 1, "y": 2}, {"x": 3, "y": 4}]
+print(data.dumps_xml(data.loads_xml("<level name='cave'><exit x='3'/></level>")))
+
+
+@dataclasses.dataclass
+class Exit:
+    x: int
+    y: int = 0
+
+
+assert data.from_json(Exit, '{"x": 3}') == Exit(3, 0)
+```
+
+The same from Rust (`brightkiln::data`) and C (`bk_data_*`). Try `python3 python/data_demo.py` (a level-data
+browser). See the [tutorial](docs/tutorial.md#18-data-formats), the [Python reference](docs/reference.md#data) and
+the [C API](docs/c-api.md#data-formats).
+
 ## Documentation
 
 - [Roadmap](ROADMAP.md): what comes next, version by version.
-- [Tutorial](docs/tutorial.md): from a first picture to a small game, with the GPU at the end. Every example is
-  run by the test suite.
-- [Reference](docs/reference.md): every function, class and constant of the Python package.
+- [Tutorial](docs/tutorial.md): from a first picture to whole games, in Python, with every example run by the test
+  suite: 1 a first picture, 2 colours, alpha and shapes, 3 images, 4 text, 5 opening a window (and several), 6
+  keyboard, mouse and focus, 7 the callback loop, 8 a small game, 9 timers, 10 the GPU, 11 sprites and transforms,
+  12 input actions (and gamepads), 13 collision (and physics), 14 camera and tile maps, 15 particles, 16 user
+  interface, 17 entities and systems, 18 data formats, 19 sound and music, 20 when something goes wrong.
+- [Reference](docs/reference.md): every function, class and constant of the Python package, in the tutorial's order.
 - [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
-- [C API](docs/c-api.md): using the library from C and other languages.
-- [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its effects, the
-  soundboard and sound output, from Rust, C and Python, with examples that the tests run.
-
-## Python
-
-```python
-import brightkiln as bk
-
-screen = bk.display.set_mode((640, 480), "demo")
-font = bk.Font.builtin()
-bk.draw.circle(screen, (240, 170, 60), (320, 240), 40, 3)
-bk.draw.polygon(screen, (80, 200, 140), [(10, 10), (120, 20), (60, 90)])
-font.draw(screen, "hello", (20, 400), 32)
-sprite = bk.image.load("player.png"); screen.blit(sprite, (100, 100))
-screen.blit(sprite, (300.5, 200), pivot="center", angle=30, scale=2, flip=(True, False), alpha=200)
-sheet = bk.SpriteSheet(sprite, (32, 32)); walk = bk.Animation(sheet, 0.125)   # frames and timing
-screen.blit(sprite, (100, 300), sheet[walk.update(1 / 60)])
-bk.display.flip()
-```
+- [C API](docs/c-api.md): using the library from C and other languages, with every function described.
+- [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
+  effects, the soundboard, sound output and streaming, from Rust, C and Python, with examples that the tests run.
+- The Rust API: `cargo doc --open` (the crate root gives an overview; every public item is documented, many with
+  runnable examples).
 
 ## C
 
-`include/brightkiln.h` is generated (`scripts/gen_header.sh`) and checked in CI; see `tests/c/abi_smoke.c`.
-Functions are prefixed `bk_`, types `Bk`. Every function returns `0` or a negative `BK_ERR_*`; handles are
-opaque; nothing unwinds across the ABI.
+`include/brightkiln.h` is generated (`scripts/gen_header.sh`) and checked in CI; see `tests/c/abi_smoke.c` and the
+other smoke tests in `tests/c/`. Functions are prefixed `bk_`, types `Bk`. Every function returns `0` or a negative
+`BK_ERR_*` (`bk_last_error_message` explains the last one); most objects are reached through checked handles that are
+never reused, so a stale or forged one gives `BK_ERR_HANDLE` instead of a crash; nothing unwinds across the ABI.
 
 ## Scripts and generated files
 
@@ -318,6 +473,7 @@ tools, so they are regenerated by hand.
 | `scripts/test_all.sh` | runs every check available locally | Rust, Python |
 | `scripts/gen_keys_rs.py`, `gen_keys.py` | `src/keys.rs`, `python/brightkiln/keys.py`, `docs/keys.md` (`--check` to verify) | Python |
 | `scripts/gen_header.sh`, `check_header.sh` | `include/brightkiln.h` | cbindgen |
+| `scripts/check_c_docs.py` | nothing: lists C functions that `docs/c-api.md` and `docs/audio.md` never name (the doc tests require none) | Python |
 | `scripts/mac_check_5b2.py` | nothing: a hand check of 0.31's windows on a real screen (the window demo's tour in both loops and both window kinds, and fast mode changes), printing PASS or FAIL | the release library, a display |
 | `scripts/gen_mp3_tables.py`, `gen_mp3_window.py` | `src/audio/mp3_tables.rs`, `mp3_window.rs` (the numbers MP3 needs that have no formula; see [the audio guide](docs/audio.md#where-the-numbers-come-from)) | `minimp3.h`, gcc, numpy |
 | `scripts/gen_filter_reference.py` | `src/audio/effects_reference.rs` (filter responses from scipy, for the tests) | numpy, scipy |
@@ -335,27 +491,38 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Property | no panics on any `i32`; drawing stays inside its bounding box; PNG round-trip | `tests/properties.rs` (proptest) |
 | FFI abuse | null handles, absurd sizes/lengths, bad UTF-8, random call sequences | `tests/ffi.rs` |
 | Decoder robustness | mutated PNG/fonts, decompression-bomb headers | `tests/decode_robust.rs` |
-| C ABI | real C program built against the generated header | `tests/c/abi_smoke.c` |
+| C ABI | real C programs built against the generated header, one smoke test per area | `tests/c/*_smoke.c` |
+| Built-in font | the font maker's TrueType output, and the built-in font rebuilt from its glyph file matches the committed one | `tests/fontgen.rs` |
+| Sprites | transformed blits (pivot, angle, scale, flips, alpha, tint, additive blending) and clip rectangles against a plain model, on both renderers; sprite sheets and frame animation | `tests/sprite.rs`, `python/tests/test_sprite.py` |
 | Audio from C and Python | the same samples and bytes as the Rust API (bit for bit) for synthesis, editing, WAV, the mixer with effects, and the soundboard; a sine against libm and Python's `math`; WAV files against Python's `wave`; the low-pass against scipy; freed, forged and wrong-kind handles, double frees, stale ids, threads (one mixer from four threads; a free during a render), random call sequences, leaks | `tests/ffi_audio.rs`, `tests/c/audio_smoke.c`, `python/tests/test_audio.py`, `examples/audio_reference.rs` |
 | Streaming | every format read in pieces gives exactly the samples of a whole decode, seeks land on the exact frame; a stream voice sounds exactly like the file loaded and played (options, loops, seeks, any block size); underruns, damaged and cut files, threads, misuse; the same from C and Python (a WAV stream also against values read by hand and by Python's `wave`) | `src/audio/stream_tests.rs`, `tests/ffi_audio.rs`, `tests/c/audio_smoke.c`, `python/tests/test_audio.py` |
 | Gamepads | the core against a plain model (events and polling agree, deadzones, slots, ids, overflow, removal, rumble, virtual pads); mappings and mapping text; the macOS (IOKit), Linux (evdev) and Windows (XInput) backends against fakes, including a replay of a recorded Xbox pad, hot-plug and leaks; declarations checked against the SDK, kernel and MinGW-w64 headers; the C and Python APIs with virtual pads | `src/gamepad/`, `tests/c/gamepad_smoke.c`, `python/tests/test_gamepad.py`, `scripts/check_*_decls.sh` |
+| Input actions | buttons and axes from keys, mouse and pads; the bindings text (written, read, refused); rebinding, conflicts, listening for the next input, labels; chords (the most specific wins); per-player pads; the C and Python APIs | `tests/actions.rs`, `tests/c/actions_smoke.c`, `python/tests/test_actions.py` |
+| Collision and physics | every pair of shapes (contacts, depths, normals), raycasts and swept casts against exact answers; the grid against checking every shape; move-and-slide on floors, walls and slopes; layers and masks; rigid bodies (resting, stacking, bouncing, friction, impulses, sensors, contact events, fast bodies against static ones); same-machine bit-identical replays; the C and Python APIs | `src/collide/`, `tests/collide.rs`, `tests/physics.rs`, `tests/c/collide_smoke.c`, `physics_smoke.c`, `python/tests/test_collide.py`, `test_physics.py` |
+| Camera and tiles | camera mapping both ways, bounds, follow with dead zone and speed, zoom about a point, shake, parallax; tile ids and flags, the tile text, seamless drawing on both renderers; tile colliders that merge cells and redo only changed chunks | `src/camera.rs`, `tests/camera.rs`, `tests/tiles.rs`, `tests/c/camera_smoke.c`, `tiles_smoke.c`, `tilecollide_smoke.c`, `python/tests/test_camera.py`, `test_tiles.py` |
+| Particles | emitters (rates, bursts, shapes, ranges, colours over life), seeded replays bit for bit, drawing on both renderers, presets as text, dying on or bouncing off grids, tile colliders and worlds | `tests/particles.rs`, `particle_draw.rs`, `particle_presets.rs`, `particle_collision.rs`, `ffi_particles.rs`, `tests/c/particles_smoke.c`, `python/tests/test_particles.py` |
+| UI | layout, every widget and its events, focus and navigation, themes and their text, immediate style, panels, docking and layouts as text, virtualized views, text editing (selection, undo, IME), inspectors, animation, cursors; golden images on the software renderer and the GPU within 2 of it; the C and Python APIs | `tests/ui*.rs`, `tests/ffi_ui.rs`, `tests/c/ui_smoke.c`, `python/tests/test_ui.py`, `test_ui_insp_anim.py` |
+| ECS | storage, queries, change ticks, systems, commands, events, the hierarchy and transforms, the world text, the built-in components and syncs, prefabs (instances as differences, variants, redefinition), worlds 100 000 entities deep without recursion; the C and Python APIs | `tests/ecs*.rs`, `tests/ffi_ecs.rs`, `ffi_ecs_sync.rs`, `tests/c/ecs_smoke.c`, `ecs_sync_smoke.c`, `python/tests/test_ecs.py`, `test_ecs_sync.py` |
+| Data formats | JSON, XML, CSV and the binary form read, written and round-tripped, with the exact position of every error; limits; streaming readers and writers against whole reads; mapping to Rust and Python types; components and worlds as data; random documents and damaged input; the C and Python APIs | `tests/data_*.rs`, `tests/ecs_data.rs`, `ecs_worlddata.rs`, `ffi_data.rs`, `ffi_world_data.rs`, `tests/c/data_smoke.c`, `python/tests/test_data.py`, `test_data_map.py`, `test_world_data.py` |
+| Demos | every demo's game runs headless on a fixed step, through its input actions, and in both loops and both window kinds; software and GPU frames agree within 2 per channel | `python/tests/test_demos.py`, `test_window_demo.py` |
 | Python | validation, error mapping, hypothesis, window + input under Xvfb | `python/tests` |
-| GPU vs software | the headless wgpu renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
+| GPU vs software | the headless GPU renderer must match the software renderer: pixel-exact for every opaque shape (rects, lines, circles, polygons, outlines, sprites), within rounding for translucent blends. Includes near-tie cases at huge radii. Runs on a software Vulkan driver in CI and on Metal locally | `tests/gpu_golden.rs` (`--features gpu`) |
 | Audio decoding and synthesis | decoding WAV (PCM, float, A-law, µ-law, IMA and Microsoft ADPCM), AIFF/AIFF-C, CAF, FLAC, Ogg Vorbis and MP3 (MPEG-1, 2 and 2.5 Layer III, all nine sample rates; MP3 matches ffmpeg to float rounding, about 2e-6, on 17 files made by an encoder, with gapless trimming from the Xing/LAME header), each checked against reference data (lossless formats sample-exact; ADPCM identical to ffmpeg's output; Vorbis within 5e-7 of ffmpeg's decode, sample-aligned with it, and checked against the true tones the files were made from; the Ogg container, checksums and multi-page packets tested separately); a test-only FLAC encoder covering every channel mode, bit depth, block size and rate code; damaged and truncated files; resampling (pitch, level, anti-aliasing), synthesis (pitch and harmonics of each wave, noise spectra, envelopes), analysis (FFT, pitch) | `src/audio/`, `tests/assets/audio/`, `scripts/make_audio_fixtures.py`, `fuzz/fuzz_targets/decode_audio.rs` |
 | Sound output | the platform-independent core (a lock the audio thread only tries, a silent block when it is busy, panic and poisoning, real-time pacing, start and stop); the macOS CoreAudio and Windows WASAPI glue against fakes that check call order, structure sizes, format and cleanup after every failure; ALSA against the real libasound (`null` and `file` devices: the file holds exactly the mixer's sound) and a fake for its error paths; declarations compiled against ALSA's and MinGW-w64's headers; CoreAudio run by hand on a Mac (built-in output at 48 kHz, stereo, 512-frame blocks at real-time pace, no lost blocks, pan moving the right way) | `src/audio/output.rs`, `coreaudio.rs`, `alsa.rs`, `wasapi.rs`, `scripts/check_*_decls.sh` |
 | Effects | filters against scipy (`butter`, `iirpeak`, `iirnotch`, `bilinear`; impulse, step and magnitude) and against their transfer functions computed separately; exact echoes, chorus delays, compressor curve and time constants, waveshaper values; reverb decay measured by Schroeder integration; extreme settings and random changes stay finite; no clicks on any change; identical sound in any block size; deliberate breakages | `src/audio/effects.rs`, `effects_tests.rs`, `scripts/gen_filter_reference.py` |
 | Mixer and soundboard | exact numbers: a bit-exact copy at unit settings, the pan law, pitch measured and compared with the ideal sine, fades and ramps sample by sample, identical sound however the blocks are sized, voice stealing, buses, the limiter; layouts written, read, refused and loaded from real files; random call sequences; more than 50 deliberate breakages | `src/audio/mixer.rs`, `soundboard.rs`, `json.rs` |
 | Audio guide | every Rust example in `docs/audio.md` is compiled and run as a doctest, so the guide cannot go stale | `cargo test` |
+| Rust API docs | every public item documented (`missing_docs`), the docs built with warnings as errors in every feature set, and their examples run as doctests | `cargo doc`, `cargo test --doc` |
 | Timers | the scheduler against a plain model for any sequence of adds, cancels, clock advances and polls; one-shot and repeating timers, late timers skipping missed ticks, ordering, cancelling, limits, huge delays; the Python side with a manual clock (callbacks, events, exceptions, timers made inside callbacks) and the default timer inside `event.get()` and `run()` loops with real windows; C checks | `src/timers.rs`, `tests/properties.rs`, `python/tests/test_timers.py`, `python/tests/test_timer_loops.py`, `tests/c/abi_smoke.c` |
-| Keyboard, mouse and focus input | the key table (every winit key mapped once, unique codes and names, classic codes unchanged, Python and docs generated from it); typed text, repeats, modifiers, state, relative motion, wheel, enter/leave, drops and focus loss in unit tests; real synthetic key, mouse, wheel, text and focus input on both the software and GPU windows (every key group, held and released); state is current inside `run()` callbacks; C key table and state queries | `src/keys.rs`, `src/display.rs`, `python/tests/test_keys.py`, `python/tests/test_input.py`, `tests/c/abi_smoke.c`, `tests/c/run_smoke.c` |
-| Documentation | every example in `docs/` is run (windows and GPU ones with a frame budget; the C one is compiled and run); every link resolves; every public function, method and constant is described in the reference; every public member has a docstring | `python/tests/test_docs.py`, `python/tests/docs_runner.py` |
+| Keyboard, mouse and focus input | the key table (every window-system key mapped once, unique codes and names, classic codes unchanged, Python and docs generated from it); typed text, repeats, modifiers, state, relative motion, wheel, enter/leave, drops and focus loss in unit tests; real synthetic key, mouse, wheel, text and focus input on both the software and GPU windows (every key group, held and released); state is current inside `run()` callbacks; C key table and state queries | `src/keys.rs`, `src/display.rs`, `python/tests/test_keys.py`, `python/tests/test_input.py`, `tests/c/abi_smoke.c`, `tests/c/run_smoke.c` |
+| Documentation | every Python and C example in `docs/` and this README is run (windows and GPU ones with a frame budget); every link resolves; every public function, method and constant is described in the reference; every public member has a docstring; every C function is described in the C docs | `python/tests/test_docs.py`, `python/tests/docs_runner.py`, `scripts/check_c_docs.py` |
 | Callback main loop | frames keep coming and a resize requested mid-run is reported; pacing; pixels on the real screen are correct after resizing a running window; callback exceptions propagate; polling still works afterwards; C function-pointer API for both windows | `tests/gpu_window.rs`, `python/tests/test_run.py`, `python/tests/test_demos.py`, `tests/c/run_smoke.c` |
 | GPU text | `Font.draw` / `Canvas::draw_text` place every glyph exactly where the software renderer does, across sizes, scripts, clipping, extreme positions, bad sizes and a glyph atlas that overflows and resets | `tests/gpu_golden.rs`, `python/tests/test_gpu.py` |
 | Python GPU API | the same `bk.draw` calls give identical pixels on a `Surface` and a `gpu.Canvas`; images, errors, lifetimes; a window driven from Python shows correct screen pixels; a C smoke test of the `bk_gpu_*` ABI | `python/tests/test_gpu.py`, `test_gpu_window.py`, `tests/c/gpu_smoke.c` |
 | GPU window | window opens, presents and reopens (smoke test); the captured X screen matches the software renderer at 1:1, 2x, downscaled and odd sizes | `tests/gpu_window.rs`, `python/tests/test_gpu_screen.py` |
 | Screen pixels | real X-screen readback after `flip()` at 1:1, 2x and downscaled window sizes (Linux/Xvfb) | `python/tests/test_screen.py` |
 | Windows and displays | follow sizes and scale math, size limits, window and vsync modes, video-mode sorting (unit); C display and GPU display smoke tests (follow, modes, monitors, several windows, one `run()` for all, cursors, drops, fast mode changes); several windows polled and run, routing, close buttons, GPU context sharing, cursors, real XDND drops, held mode changes, the window demo and its tour (Linux/Xvfb) | `src/window_size.rs`, `src/display.rs`, `src/cursor.rs`, `tests/c/display_smoke.c`, `tests/c/gpu_display_smoke.c`, `python/tests/test_window.py`, `test_run_many.py`, `test_cursor_drop.py`, `test_mode_change.py`, `test_window_demo.py` |
-| Fuzzing (CI, nightly) | libFuzzer on image decode, audio decode (every format), font load, draw ops | `fuzz/` |
+| Fuzzing (CI, nightly) | libFuzzer on image decode, audio decode (every format), font load, draw ops, and JSON, XML, CSV and binary data reading | `fuzz/` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
 
 `cargo run --release --no-default-features --example bench` prints software-renderer timings,
@@ -381,7 +548,7 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
 ## Known limits
 
 - The GPU renderer is not a default feature: build with `--features gpu`. It draws rectangles and outlines, image
-  sprites, lines (plain and thick), circles and rings, even-odd polygons and text, offscreen or in a window
+  sprites, lines (plain and thick), circles and rings, even-odd polygons, text and particles, offscreen or in a window
   (`GpuDisplay`, `bk.gpu.Window`, `bk_gpu_window_*`), matching the software renderer pixel for pixel. The software
   window (`Display`, `bk.display`) and the GPU window are separate types. Large software alpha blits cost about
   1 ns/pixel on an M4.
@@ -392,7 +559,9 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
 - Render to texture (`Canvas::to_image`, `bk.gpu.Canvas.to_image`) makes a new GPU image on each call, a snapshot of
   the canvas; there is no image that follows a canvas live. It is GPU only: on the software side, a `Surface` is
   already an image.
-- Text (software and GPU) has no kerning, subpixel positioning or complex shaping.
+- Text (software and GPU) has no kerning, subpixel positioning or complex shaping. The built-in font covers printable
+  ASCII, four arrows and the minus sign; load a TrueType font for anything else.
+- Bodies in the physics world do not rotate.
 - A world of any hierarchy depth saves and loads (world text and every data format, flat or with prefabs) without
   recursion. Indented output (world text, pretty JSON and XML) grows with the square of the depth, though: for
   hierarchies thousands of entities deep, write compact JSON, compact XML or the binary form. An `at` edit of a
@@ -400,6 +569,12 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
   also grow with the square of the depth. The physics and particle syncs compute world transforms once per pass
   (linear in the hierarchy), except that a body moved by physics under another body moved earlier in the same
   pass, deep down a chain, can make the stretch between them be computed again.
+- Data formats: bytes are written to JSON, XML and CSV as base64 strings, one way (the mapping layer decodes them
+  back where a field is declared as bytes; a plain read gives the string). Text formats are read into values, not
+  kept byte for byte: writing a document back gives the same values, not the same spacing, quoting or number
+  spelling. CSV reads as a flat array of rows (lists, or objects with a header), with no nesting. XML DTDs are kept
+  as they are, and their entities are not expanded. In Python, plain objects (`loads_*`, `dumps_*`) cost about a
+  microsecond per value; use a `Document` or a `Reader` for very large files.
 - Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
@@ -411,6 +586,9 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
 - On macOS, exclusive fullscreen asked for by a polled window after a `run()` loop has ended in the same program
   does not finish (winit 0.29 keeps that loop's exit), and the window then stays fullscreen. Polling alone and
   `run()` alone are fine; this too goes away with winit 0.30.
+- On Linux, a notice that a window has been covered or uncovered that arrives while windows are polled, before a
+  `run()` loop starts, never reaches that loop: a covered window then keeps being drawn by it, or an uncovered one
+  is skipped.
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
   loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
   and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).

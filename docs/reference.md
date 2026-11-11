@@ -4,6 +4,25 @@ Every public name in the `brightkiln` package. For a guided introduction read `d
 listed in `docs/keys.md`. The test suite checks that every public function, method and constant is described here
 or there.
 
+Contents, in the tutorial's order:
+
+- [Conventions](#conventions) and [BrightkilnError](#brightkilnerror)
+- Pictures: [Surface](#surface), [draw](#draw), [image](#image), [Font](#font)
+- Windows and input: [display](#display), [Window (software)](#window-software),
+  [Window modes and monitors](#window-modes-and-monitors), [event](#event), [Event](#event-1), [key](#key),
+  [mouse](#mouse)
+- Time: [Clock](#clock), [Scheduler](#scheduler), [Timer](#timer), [timer](#timer-1)
+- The GPU: [gpu](#gpu)
+- Sprites: [SpriteSheet](#spritesheet), [Animation](#animation)
+- Game input: [gamepad](#gamepad), [actions](#actions)
+- The game world: [collide](#collide), [camera](#camera), [tiles](#tiles), [particles](#particles)
+- User interface: [ui](#ui)
+- Entities: [ecs](#ecs)
+- Data formats: [data](#data)
+- Sound: [audio](#audio), [AudioBuffer](#audiobuffer), [Mixer](#mixer), [Effects](#effects),
+  [Soundboard](#soundboard), [Pad](#pad), [AudioStream](#audiostream), [AudioOutput](#audiooutput)
+- [Limits](#limits)
+
 ```python
 import brightkiln as bk
 ```
@@ -22,8 +41,8 @@ import brightkiln as bk
 - **Targets.** Wherever a function takes a *target* it accepts a `Surface` or a `gpu.Canvas`.
 - **Errors.** Problems reported by the native library raise `BrightkilnError` (a `RuntimeError`), with the
   library's explanation in the message.
-- **Threads and windows.** Open windows on the main thread. Only one window (software or GPU) can exist at a
-  time.
+- **Threads and windows.** Open windows on the main thread. Any number can be open at once, software and GPU
+  alike, each with its own events (see [Window (software)](#window-software)).
 
 ## BrightkilnError
 
@@ -166,91 +185,6 @@ The height in pixels.
 ### Surface.to_bytes()
 
 The pixels as raw RGBA bytes, row by row from the top-left: `width * height * 4` bytes.
-
-## SpriteSheet
-
-### SpriteSheet(image, frame_size, margin=0, spacing=0)
-
-A grid of equal frames on a picture, numbered left to right, then top to bottom, from 0. `image` is a `Surface`,
-a `gpu.Image` or a `(width, height)` pair; `frame_size` is `(width, height)`; `margin` is the gap round the edges
-of the picture and `spacing` the gap between frames, in pixels. Only whole frames count, so a sheet can have no
-frames; a frame size of 0 is a `BrightkilnError`. `sheet[n]` is frame `n`'s `(x, y, width, height)`, ready for
-`blit(..., area=sheet[n])`; negative numbers count from the end, and `len(sheet)` is the number of frames.
-Iterating gives every frame's rectangle in order.
-
-### SpriteSheet.columns
-
-Frames across the sheet.
-
-### SpriteSheet.rows
-
-Frames down the sheet.
-
-### SpriteSheet.frame_size
-
-`(width, height)` of each frame.
-
-```python
-import brightkiln as bk
-
-picture = bk.Surface((100, 70))
-sheet = bk.SpriteSheet(picture, (32, 32))            # 3 columns, 2 rows: the spare pixels are not a frame
-assert (sheet.columns, sheet.rows, len(sheet)) == (3, 2, 6)
-assert sheet[4] == (32, 32, 32, 32) and sheet[-1] == (64, 32, 32, 32)
-tiles = bk.SpriteSheet((54, 20), (16, 16), margin=2, spacing=1)
-assert list(tiles) == [(2, 2, 16, 16), (19, 2, 16, 16), (36, 2, 16, 16)]
-```
-
-## Animation
-
-### Animation(frames, frame_time=0.1, mode="loop")
-
-A sequence of frame numbers (usually `SpriteSheet` frames), each shown for its own time. `frames` is a list of
-frame numbers, or a `SpriteSheet` for all of its frames in order; `frame_time` is the seconds each one is shown, or
-a list with a time for each (above 0, at most a million seconds); `mode` is `"loop"`, `"once"` (stop on the last
-frame) or `"pingpong"` (back and forth, without showing the end frames twice). Time is kept in whole microseconds,
-so the same updates always show the same frames, on every platform. Bad arguments raise `ValueError` or
-`TypeError`.
-
-### Animation.update(dt)
-
-Let `dt` seconds pass and return the frame number to show now. Negative, zero and non-finite times are ignored.
-
-### Animation.frame
-
-The frame number to show now.
-
-### Animation.step
-
-Which step of the sequence is showing (0 for the first).
-
-### Animation.time
-
-Seconds since the start; set it to jump.
-
-### Animation.finished
-
-`True` once a `"once"` animation has played to the end; never for the other modes.
-
-### Animation.restart()
-
-Go back to the start.
-
-```python
-import brightkiln as bk
-
-sheet = bk.SpriteSheet((64, 16), (16, 16))
-walk = bk.Animation(sheet, 0.125)                      # all four frames, eight a second, looping
-assert walk.update(0.3) == 2                           # 0.3 s in: the third frame
-screen = bk.Surface((40, 40))
-screen.blit(bk.Surface((64, 16)), (10, 10), sheet[walk.frame], scale=2)
-
-blink = bk.Animation([0, 1, 0], [2.0, 0.1, 0.0001], "once")   # each frame its own time
-blink.update(5)
-assert blink.finished and blink.frame == 0
-bounce = bk.Animation([0, 1, 2], 0.1, "pingpong")      # 0, 1, 2, 1, 0, 1, ...
-assert [bounce.update(0.1) for _ in range(4)] == [1, 2, 1, 0]
-```
 
 ## draw
 
@@ -652,7 +586,8 @@ tool.close()
 bk.display.quit()
 ```
 
-A `run()` loop drives only the window it is called on; other windows' events wait in their queues meanwhile.
+A `run()` loop drives the window it is called on and every window given a frame callback with `set_on_frame`
+(see `display.run`); other windows' events wait in their queues meanwhile.
 
 ### bk.Window.surface
 
@@ -1341,358 +1276,90 @@ True while the window has a frame callback; False once it is closed.
 Close the window. Its canvas becomes unusable; images made from it keep working. A `with` block does this
 for you. From a callback of its own `run()` loop it stops the loop and closes when `run()` returns.
 
-## audio
+## SpriteSheet
 
-```python no-run
-from brightkiln import audio
+### SpriteSheet(image, frame_size, margin=0, spacing=0)
+
+A grid of equal frames on a picture, numbered left to right, then top to bottom, from 0. `image` is a `Surface`,
+a `gpu.Image` or a `(width, height)` pair; `frame_size` is `(width, height)`; `margin` is the gap round the edges
+of the picture and `spacing` the gap between frames, in pixels. Only whole frames count, so a sheet can have no
+frames; a frame size of 0 is a `BrightkilnError`. `sheet[n]` is frame `n`'s `(x, y, width, height)`, ready for
+`blit(..., area=sheet[n])`; negative numbers count from the end, and `len(sheet)` is the number of frames.
+Iterating gives every frame's rectangle in order.
+
+### SpriteSheet.columns
+
+Frames across the sheet.
+
+### SpriteSheet.rows
+
+Frames down the sheet.
+
+### SpriteSheet.frame_size
+
+`(width, height)` of each frame.
+
+```python
+import brightkiln as bk
+
+picture = bk.Surface((100, 70))
+sheet = bk.SpriteSheet(picture, (32, 32))            # 3 columns, 2 rows: the spare pixels are not a frame
+assert (sheet.columns, sheet.rows, len(sheet)) == (3, 2, 6)
+assert sheet[4] == (32, 32, 32, 32) and sheet[-1] == (64, 32, 32, 32)
+tiles = bk.SpriteSheet((54, 20), (16, 16), margin=2, spacing=1)
+assert list(tiles) == [(2, 2, 16, 16), (19, 2, 16, 16), (36, 2, 16, 16)]
 ```
 
-Sound: buffers, files, synthesis, a mixer with buses, a limiter and effects, a soundboard, and output to the sound card.
-It is a thin layer over the C audio API, so it gives exactly the samples the Rust API gives. The guide, with more
-examples, is [the audio guide](audio.md#from-python).
+## Animation
 
-- **Native objects.** `AudioBuffer`, `AudioStream`, `Mixer`, `Soundboard` and `AudioOutput` hold a native object. It is freed when the
-  Python object is garbage-collected, or at once by `close()` or a `with` block; using it afterwards raises
-  `BrightkilnError`. Closing twice is harmless.
-- **Ids.** Sounds, voices and effects are integer ids; buses are numbers (`audio.MASTER` is 0). An id that no longer
-  refers to anything (a voice that has ended, an unloaded sound) is harmless: methods report it as not there (`False`,
-  `None`).
-- **Threads.** Every object can be used from any thread; each native call locks the object it works on.
-- **Errors.** The library's checks raise `BrightkilnError` with its message ("invalid argument", "not a live handle",
-  "sound device error", "file error", "decode error"). Numbers that cannot reach C (negative counts, integers too large,
-  a `bool` or a string for a number) raise `ValueError` or `TypeError` first.
-- **Choices** are strings: `audio.WAVEFORMS` (`"sine"`, `"square"`, `"triangle"`, `"saw"`, `"pulse"`), `audio.NOISES`
-  (`"white"`, `"pink"`, `"brown"`), `audio.SWEEPS` (`"linear"`, `"exponential"`), `audio.WAV_FORMATS` (`"pcm16"`,
-  `"pcm24"`, `"float32"`), `audio.FILTERS`, `audio.SHAPES`, `audio.PAD_MODES` (`"one-shot"`, `"loop"`, `"hold"`) and
-  `audio.STREAM_READING` (`"thread"`, `"manual"`). Each is a dict from the name to the C constant.
+### Animation(frames, frame_time=0.1, mode="loop")
 
-### audio.load(path)
+A sequence of frame numbers (usually `SpriteSheet` frames), each shown for its own time. `frames` is a list of
+frame numbers, or a `SpriteSheet` for all of its frames in order; `frame_time` is the seconds each one is shown, or
+a list with a time for each (above 0, at most a million seconds); `mode` is `"loop"`, `"once"` (stop on the last
+frame) or `"pingpong"` (back and forth, without showing the end frames twice). Time is kept in whole microseconds,
+so the same updates always show the same frames, on every platform. Bad arguments raise `ValueError` or
+`TypeError`.
 
-Read an audio file (WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3; the contents decide) into an `AudioBuffer`.
+### Animation.update(dt)
 
-### audio.loads(data)
+Let `dt` seconds pass and return the frame number to show now. Negative, zero and non-finite times are ignored.
 
-Decode audio file bytes.
+### Animation.frame
 
-### audio.detect_format(data)
+The frame number to show now.
 
-`"wav"`, `"aiff"`, `"caf"`, `"flac"`, `"ogg"` or `"mp3"`, or `None`.
+### Animation.step
 
-### audio.tone(freq, secs, wave="sine", sample_rate=48000, amplitude=0.5, pulse_width=0.5)
+Which step of the sequence is showing (0 for the first).
 
-A mono tone. `pulse_width` (0 to 1) is used by `"pulse"`.
+### Animation.time
 
-### audio.sweep(from_hz, to_hz, secs, wave="sine", sample_rate=48000, amplitude=0.5, curve="exponential", pulse_width=0.5)
+Seconds since the start; set it to jump.
 
-A mono tone gliding from one frequency to another.
+### Animation.finished
 
-### audio.noise(secs, kind="white", sample_rate=48000, amplitude=0.5, seed=1)
+`True` once a `"once"` animation has played to the end; never for the other modes.
 
-Mono noise; the same seed gives the same noise.
+### Animation.restart()
 
-### audio.midi_frequency(note)
+Go back to the start.
 
-The frequency of a MIDI note number (69 is A4, 440 Hz; fractions are cents).
+```python
+import brightkiln as bk
 
-### audio.note_frequency(name)
+sheet = bk.SpriteSheet((64, 16), (16, 16))
+walk = bk.Animation(sheet, 0.125)                      # all four frames, eight a second, looping
+assert walk.update(0.3) == 2                           # 0.3 s in: the third frame
+screen = bk.Surface((40, 40))
+screen.blit(bk.Surface((64, 16)), (10, 10), sheet[walk.frame], scale=2)
 
-The frequency of a note name such as `"A4"`, `"C#3"` or `"Bb2"` (middle C is `"C4"`).
-
-### audio.live_handles()
-
-How many native audio objects are alive, of every kind (for finding leaks).
-
-## AudioBuffer
-
-Interleaved 32-bit float samples with a sample rate and a channel count (1 to 8).
-
-### AudioBuffer(sample_rate=48000, channels=1, frames=0)
-
-Silence. `AudioBuffer.from_samples(samples, sample_rate=48000, channels=1)` copies interleaved floats (any sequence of
-numbers or an `array('f')`); `AudioBuffer.from_i16(samples, sample_rate=48000, channels=1)` takes 16-bit integers.
-
-`AudioBuffer.sample_rate`, `AudioBuffer.channels`, `AudioBuffer.frames` and `AudioBuffer.duration` (seconds) are
-read-only; `len(buffer)` is the number of frames.
-
-### AudioBuffer.samples()
-
-Every sample, interleaved, as an `array('f')`. `AudioBuffer.to_i16()` gives them as an `array('h')` (clipped, rounded).
-
-### AudioBuffer.peak()
-
-The largest absolute sample. `AudioBuffer.rms()` is the root-mean-square level.
-
-### AudioBuffer.gain(factor)
-
-Multiply every sample (0 to 1000). `AudioBuffer.gain_db(db)` does it in decibels. These and the other editing methods
-change the buffer and return it, so they can be chained.
-
-### AudioBuffer.normalize(peak=1.0)
-
-Scale so the loudest sample is `peak`; returns the factor used.
-
-### AudioBuffer.remove_dc()
-
-Remove any constant offset from each channel. `AudioBuffer.reverse()` reverses the buffer in time.
-
-### AudioBuffer.fade_in(frames)
-
-Fade the first `frames` frames in from silence; `AudioBuffer.fade_out(frames)` fades the last ones out.
-
-### AudioBuffer.envelope(attack, decay, sustain, release)
-
-Shape with an ADSR envelope (times in seconds, sustain 0 to 1).
-
-### AudioBuffer.append(other)
-
-Add `other` (same rate and channels) to the end. `AudioBuffer.mix_in(other, offset=0, gain=1.0)` adds it into this buffer
-from frame `offset`, growing it if need be.
-
-### AudioBuffer.copy()
-
-A new buffer with the same contents. These also return new buffers: `AudioBuffer.slice(start, end=None)` (frames, clamped),
-`AudioBuffer.trim_silence(threshold=0.001)`, `AudioBuffer.to_channels(channels)` and `AudioBuffer.resampled(sample_rate)`.
-
-### AudioBuffer.to_wav(format="pcm16")
-
-The buffer as WAV file bytes. `AudioBuffer.save_wav(path, format="pcm16")` writes a file.
-
-### AudioBuffer.close()
-
-Free the native buffer now.
-
-## Mixer
-
-Plays many sounds at once: voices, buses, a limiter and effects. It renders into buffers; to hear it, use an
-`AudioOutput`'s mixer.
-
-### Mixer(sample_rate=48000, channels=2)
-
-A mixer with 1 or 2 channels. `Mixer.sample_rate`, `Mixer.channels`, `Mixer.frames_rendered` and `Mixer.voice_count` are
-read-only; `Mixer.max_voices` (1 to 1024) can be set.
-
-### Mixer.load(buffer)
-
-Load a sound (converted once to the mixer's rate, mono or stereo); returns its id. `Mixer.unload(sound)` frees it and
-stops its voices (False if it was not loaded); `Mixer.sound_frames(sound)` is its length, or `None`.
-
-### Mixer.play(sound, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0, loop_end=None, delay=0, start=0, fade_in=0)
-
-Start a sound and return the voice id. `loops` is how many times to play (0: until stopped). `delay`, `start`, `fade_in`,
-`loop_start` and `loop_end` are in frames. When every voice is busy, the new voice takes the lowest-priority one, or is
-refused (`BrightkilnError`) if every voice matters more.
-
-### Mixer.play_stream(stream, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0, loop_end=None, delay=0, start=0, fade_in=0, buffer=0.5, reading="thread")
-
-Play an `AudioStream` while it is read, and return the voice id: the voice is like any other (stop, pause, volume, pan,
-pitch, effects, buses, `Mixer.seek`). The options are those of `Mixer.play`, in frames at the mixer's rate. `buffer` is how
-many seconds are read ahead (0.05 to 30): more survives longer stalls, less starts sooner. `reading` is `"thread"` (a
-reader thread the library starts and stops) or `"manual"` (call `stream.pump()` from your loop, a few times per buffer's
-length). The start of the stream is read before this returns, without holding the mixer, so an output's sound is not
-interrupted. Options the library refuses leave the stream as it was; a stream plays once (open it again to play it
-again).
-
-### Mixer.seek(voice, frame)
-
-Move a voice to frame `frame` of its sound; False if the voice has ended, `BrightkilnError` for a frame past the end. A
-stream voice reads again from there and waits (silently, without losing its place) until it has.
-
-### Mixer.is_playing(voice)
-
-Whether the voice is still there (playing, waiting to start, or paused). `Mixer.position(voice)` is where it is in its
-sound, in frames, or `None`.
-
-### Mixer.stop(voice, fade=0)
-
-Stop a voice, fading out over `fade` frames; False if it had already ended. `Mixer.stop_all(fade=0)` stops every voice.
-
-### Mixer.pause(voice)
-
-Pause a voice; `Mixer.resume(voice)` lets it go on. Both return whether the voice was there.
-
-### Mixer.set_volume(voice, volume)
-
-Change a playing voice (it glides). `Mixer.set_pan(voice, pan)` and `Mixer.set_pitch(voice, pitch)` likewise.
-
-### Mixer.events()
-
-What happened to voices since the last call: a list of `("finished", voice)` and `("stolen", voice)`.
-
-### Mixer.add_bus(name, parent=MASTER)
-
-Add a bus (a name of 1 to 64 bytes, unique) and return its number. `Mixer.bus(name)` finds one (or `None`),
-`Mixer.bus_count` counts them (the master included), and `Mixer.bus_info(bus)` is `{"name", "parent", "volume", "muted"}`.
-
-### Mixer.set_bus_volume(bus, volume)
-
-0 to 16. `Mixer.set_bus_muted(bus, muted)` mutes; `Mixer.set_master_volume(volume)` sets the master's.
-
-### Mixer.set_limiter(on, ceiling=1.0, release=0.1)
-
-The limiter on the master: its ceiling (linear) and release time in seconds.
-
-### Mixer.add_effect(effect, *, voice=None, bus=None, index=None)
-
-Put an effect on a voice or a bus (exactly one of the two), at `index` among its effects (the end by default); returns
-the effect's id. At most 16 effects per voice or bus.
-
-### Mixer.set_effect(effect_id, effect)
-
-Change an effect's settings (it must stay the same kind; they glide). `Mixer.get_effect(effect_id)` reads them back (as
-clamped), or `None`.
-
-### Mixer.set_bypassed(effect_id, bypassed=True)
-
-Bypass an effect or bring it back; `Mixer.is_bypassed(effect_id)` says which (`None` if gone).
-
-### Mixer.remove_effect(effect_id)
-
-Take an effect out (it fades out). `Mixer.effects(voice=None, bus=None)` lists the ids on a voice or bus, in order.
-
-### Mixer.render(frames)
-
-The next `frames` frames as a new `AudioBuffer`. `Mixer.render_into(out)` fills an `array('f')` (whole frames) instead.
-
-### Mixer.close()
-
-Free the native mixer (a `Soundboard` keeps its mixer's native object alive until it is closed too).
-
-## Effects
-
-`audio.Filter(kind="low_pass", freq_hz=1000.0, **settings)`, `audio.Delay(**settings)`, `audio.Reverb(**settings)`,
-`audio.Compressor(**settings)`, `audio.Distortion(**settings)` and `audio.Chorus(**settings)`, and `Chorus.flanger(**settings)`.
-Each starts from the library's defaults; settings are attributes, named as in the Rust API:
-
-- `Filter`: `filter_kind` (a name from `audio.FILTERS`), `freq_hz`, `q`, `gain_db`, `mix`;
-- `Delay`: `time_secs`, `feedback`, `damping_hz`, `ping_pong`, `mix`;
-- `Reverb`: `decay_secs`, `pre_delay_secs`, `damping`, `width`, `mix`;
-- `Compressor`: `threshold_db`, `ratio`, `knee_db`, `attack_secs`, `release_secs`, `makeup_db`, `mix`;
-- `Distortion`: `shape` (`"soft_clip"`, `"hard_clip"`, `"foldback"`, or a list of 2 to 4096 numbers), `drive_db`,
-  `output_db`, `mix`;
-- `Chorus`: `rate_hz`, `depth_secs`, `delay_secs`, `feedback`, `voices`, `spread`, `mix`.
-
-The ranges are those of [the audio guide](audio.md#effects); values outside them are clamped by the mixer. `Effect.settings()`
-(also `Filter.settings()`, `Delay.settings()`, `Reverb.settings()`, `Compressor.settings()`, `Distortion.settings()`,
-`Chorus.settings()`) is the settings as a dict.
-
-## Soundboard
-
-Pads over one mixer.
-
-### Soundboard(mixer, name="soundboard")
-
-An empty soundboard. `Soundboard.load(mixer, path, trusted=False)` builds one from a layout file: its buses are added to the
-mixer and each pad's sound is read from next to the layout (unless `trusted`, paths must stay in that folder).
-`Soundboard.from_json(mixer, text, base_dir=".", trusted=False)` does the same from JSON text. A pad whose file cannot be
-read is kept without a sound; `Soundboard.problems` lists those. `len(board)` is the number of pads.
-
-### Soundboard.add_pad(pad, sound=None)
-
-Add a pad (a `Pad`, or a name for the usual settings) with an optional `AudioBuffer`; returns its number.
-
-### Soundboard.pad(index)
-
-A pad's settings as a `Pad`. `Soundboard.set_pad(index, pad=None, **changes)` replaces or changes them (checked: nothing
-changes if they are not valid); `Soundboard.set_pad_sound(index, sound)` gives it a sound; `Soundboard.has_sound(index)`
-says whether it has one; `Soundboard.remove_pad(index)` removes it (later pads move up).
-
-### Soundboard.press(index)
-
-Press a pad: the voice it started, or `None` (no sound, or a loop pad this press stopped). `Soundboard.release(index)`
-releases it (a hold pad stops).
-
-### Soundboard.press_key(key)
-
-Press every pad bound to `key` (any int; the `K_` constants will do); returns their numbers. `Soundboard.release_key(key)`
-releases them.
-
-### Soundboard.stop_pad(index)
-
-Stop a pad (with its fade-out). `Soundboard.stop_all()` stops every pad; `Soundboard.is_active(index)` says whether a pad is
-sounding.
-
-### Soundboard.to_json()
-
-The setup as layout JSON. `Soundboard.save(path)` writes it to a file.
-
-### Soundboard.close()
-
-Free the native soundboard (its voices keep playing).
-
-## Pad
-
-A pad's settings: `name`, `file`, `key` (`None` or an int), `mode` (`"one-shot"`, `"loop"`, `"hold"`), `volume`, `pan`,
-`pitch` (semitones, -48 to 48), `polyphony` (1 to 32), `choke_group` (`None` or 0 to 255), `bus` (a bus name) and
-`fade_out_ms`. `Pad(name, **settings)` starts from the usual settings; `Pad.settings()` is them as a dict.
-
-## AudioStream
-
-A sound file read a piece at a time instead of decoded whole: memory use does not grow with the file's length. WAV, AIFF,
-CAF, FLAC, Ogg Vorbis and MP3 all stream (the formats `audio.load` reads, except those it refuses).
-
-### AudioStream(path)
-
-Open a file for streaming; only its headers are read now (`AudioStream.open(path)` is the same).
-`AudioStream.from_bytes(data)` streams file bytes already in memory (they are copied). `BrightkilnError` ("file error" or
-"decode error") if the file cannot be opened or is not audio this library streams. `AudioStream.format` (`"wav"`,
-`"aiff"`, `"caf"`, `"flac"`, `"ogg"`, `"mp3"`), `AudioStream.sample_rate`, `AudioStream.channels`, `AudioStream.frames`
-and `AudioStream.duration` (seconds) are the file's; the last two are `None` if the file does not say.
-
-### AudioStream.read(frames=4096)
-
-Before it is played, a stream is a decoder: the next `frames` frames (1 to 2**20) as a new `AudioBuffer`, or `None` at the
-end. The samples are exactly those `audio.load` gives. `AudioStream.position` is the next frame `read` gives.
-
-### AudioStream.seek(frame)
-
-Before it is played: go to frame `frame` (at the file's rate; past the end goes to the end). A playing stream is moved with
-`Mixer.seek`.
-
-### AudioStream.state
-
-`"decoder"` (not played yet), `"playing"`, or `"closed"` (its voice has ended).
-
-### AudioStream.status()
-
-`{"state", "finished", "error", "buffered_frames", "capacity_frames", "underruns", "frames"}`: whether the reading has
-reached the end (until a seek or a loop starts it again), what ended it early, how much is read ahead and how much fits,
-how many frames the voice had to wait for (silence, with its place held), and the length at the mixer's rate.
-
-### AudioStream.error
-
-What ended the stream early (the file is damaged or cut short there, or reading it failed), or `None`. The sound up to
-that point plays (or is read) as usual.
-
-### AudioStream.pump()
-
-Read until the stream's buffer is full. Needed with `reading="manual"`; harmless with a reader thread. Returns whether
-there may be more to do later (False once everything has been read, until a seek asks for more, or once the voice has
-ended).
-
-### AudioStream.close()
-
-Free the native stream. A voice playing it goes on (with a reader thread, to the end; with `reading="manual"` nothing
-reads it any more, so it soon waits in silence until stopped).
-
-## AudioOutput
-
-A mixer playing through the sound card.
-
-### AudioOutput.default()
-
-Open the system's default output (CoreAudio on macOS, ALSA on Linux, WASAPI on Windows); `BrightkilnError` ("sound device
-error") if there is none. `AudioOutput.silent(sample_rate=48000, channels=2)` needs no sound card: blocks are pulled in real
-time and thrown away. Its `mixer` attribute is a `Mixer`: what you do to it is what plays. Keep those calls short: while one
-runs, the audio thread's next block is silent. `AudioOutput.sample_rate` and `AudioOutput.channels` are the device's.
-
-### AudioOutput.status()
-
-`{"callbacks", "frames", "contended", "panics"}`: blocks asked for, frames rendered, blocks that were silent because your
-thread held the mixer, and blocks lost to a panic (always 0, we hope).
-
-### AudioOutput.stop()
-
-Stop the sound (the same as `AudioOutput.close()`). Its mixer stays usable for rendering by hand.
+blink = bk.Animation([0, 1, 0], [2.0, 0.1, 0.0001], "once")   # each frame its own time
+blink.update(5)
+assert blink.finished and blink.frame == 0
+bounce = bk.Animation([0, 1, 2], 0.1, "pingpong")      # 0, 1, 2, 1, 0, 1, ...
+assert [bounce.update(0.1) for _ in range(4)] == [1, 2, 1, 0]
+```
 
 ## gamepad
 
@@ -6876,19 +6543,373 @@ A type marker: a 2D vector read from `[x, y]` or `{"x": .., "y": ..}` (or x/y at
 A type marker: a color read from `"#rrggbbaa"`, `"#rrggbb"`, `[r, g, b]` or `[r, g, b, a]` as an `(r, g, b, a)`
 tuple of 0-255 ints, written as `"#rrggbbaa"`. It cannot be instantiated.
 
+## audio
+
+```python no-run
+from brightkiln import audio
+```
+
+Sound: buffers, files, synthesis, a mixer with buses, a limiter and effects, a soundboard, and output to the sound card.
+It is a thin layer over the C audio API, so it gives exactly the samples the Rust API gives. To start, read the
+tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter and run `python3 python/audio_demo.py`; the
+[audio guide](audio.md#from-python) has the formats, more examples and how it is checked.
+
+- **Native objects.** `AudioBuffer`, `AudioStream`, `Mixer`, `Soundboard` and `AudioOutput` hold a native object. It is freed when the
+  Python object is garbage-collected, or at once by `close()` or a `with` block; using it afterwards raises
+  `BrightkilnError`. Closing twice is harmless.
+- **Ids.** Sounds, voices and effects are integer ids; buses are numbers (`audio.MASTER` is 0). An id that no longer
+  refers to anything (a voice that has ended, an unloaded sound) is harmless: methods report it as not there (`False`,
+  `None`).
+- **Threads.** Every object can be used from any thread; each native call locks the object it works on.
+- **Errors.** The library's checks raise `BrightkilnError` with its message ("invalid argument", "not a live handle",
+  "sound device error", "file error", "decode error"). Numbers that cannot reach C (negative counts, integers too large,
+  a `bool` or a string for a number) raise `ValueError` or `TypeError` first.
+- **Choices** are strings: `audio.WAVEFORMS` (`"sine"`, `"square"`, `"triangle"`, `"saw"`, `"pulse"`), `audio.NOISES`
+  (`"white"`, `"pink"`, `"brown"`), `audio.SWEEPS` (`"linear"`, `"exponential"`), `audio.WAV_FORMATS` (`"pcm16"`,
+  `"pcm24"`, `"float32"`), `audio.FILTERS`, `audio.SHAPES`, `audio.PAD_MODES` (`"one-shot"`, `"loop"`, `"hold"`) and
+  `audio.STREAM_READING` (`"thread"`, `"manual"`). Each is a dict from the name to the C constant.
+
+### audio.load(path)
+
+Read an audio file (WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3; the contents decide) into an `AudioBuffer`.
+
+### audio.loads(data)
+
+Decode audio file bytes.
+
+### audio.detect_format(data)
+
+`"wav"`, `"aiff"`, `"caf"`, `"flac"`, `"ogg"` or `"mp3"`, or `None`.
+
+### audio.tone(freq, secs, wave="sine", sample_rate=48000, amplitude=0.5, pulse_width=0.5)
+
+A mono tone. `pulse_width` (0 to 1) is used by `"pulse"`.
+
+### audio.sweep(from_hz, to_hz, secs, wave="sine", sample_rate=48000, amplitude=0.5, curve="exponential", pulse_width=0.5)
+
+A mono tone gliding from one frequency to another.
+
+### audio.noise(secs, kind="white", sample_rate=48000, amplitude=0.5, seed=1)
+
+Mono noise; the same seed gives the same noise.
+
+### audio.midi_frequency(note)
+
+The frequency of a MIDI note number (69 is A4, 440 Hz; fractions are cents).
+
+### audio.note_frequency(name)
+
+The frequency of a note name such as `"A4"`, `"C#3"` or `"Bb2"` (middle C is `"C4"`).
+
+### audio.live_handles()
+
+How many native audio objects are alive, of every kind (for finding leaks).
+
+## AudioBuffer
+
+Interleaved 32-bit float samples with a sample rate and a channel count (1 to 8).
+
+### AudioBuffer(sample_rate=48000, channels=1, frames=0)
+
+Silence. `AudioBuffer.from_samples(samples, sample_rate=48000, channels=1)` copies interleaved floats (any sequence of
+numbers or an `array('f')`); `AudioBuffer.from_i16(samples, sample_rate=48000, channels=1)` takes 16-bit integers.
+
+`AudioBuffer.sample_rate`, `AudioBuffer.channels`, `AudioBuffer.frames` and `AudioBuffer.duration` (seconds) are
+read-only; `len(buffer)` is the number of frames.
+
+### AudioBuffer.samples()
+
+Every sample, interleaved, as an `array('f')`. `AudioBuffer.to_i16()` gives them as an `array('h')` (clipped, rounded).
+
+### AudioBuffer.peak()
+
+The largest absolute sample. `AudioBuffer.rms()` is the root-mean-square level.
+
+### AudioBuffer.gain(factor)
+
+Multiply every sample (0 to 1000). `AudioBuffer.gain_db(db)` does it in decibels. These and the other editing methods
+change the buffer and return it, so they can be chained.
+
+### AudioBuffer.normalize(peak=1.0)
+
+Scale so the loudest sample is `peak`; returns the factor used.
+
+### AudioBuffer.remove_dc()
+
+Remove any constant offset from each channel. `AudioBuffer.reverse()` reverses the buffer in time.
+
+### AudioBuffer.fade_in(frames)
+
+Fade the first `frames` frames in from silence; `AudioBuffer.fade_out(frames)` fades the last ones out.
+
+### AudioBuffer.envelope(attack, decay, sustain, release)
+
+Shape with an ADSR envelope (times in seconds, sustain 0 to 1).
+
+### AudioBuffer.append(other)
+
+Add `other` (same rate and channels) to the end. `AudioBuffer.mix_in(other, offset=0, gain=1.0)` adds it into this buffer
+from frame `offset`, growing it if need be.
+
+### AudioBuffer.copy()
+
+A new buffer with the same contents. These also return new buffers: `AudioBuffer.slice(start, end=None)` (frames, clamped),
+`AudioBuffer.trim_silence(threshold=0.001)`, `AudioBuffer.to_channels(channels)` and `AudioBuffer.resampled(sample_rate)`.
+
+### AudioBuffer.to_wav(format="pcm16")
+
+The buffer as WAV file bytes. `AudioBuffer.save_wav(path, format="pcm16")` writes a file.
+
+### AudioBuffer.close()
+
+Free the native buffer now.
+
+## Mixer
+
+Plays many sounds at once: voices, buses, a limiter and effects. It renders into buffers; to hear it, use an
+`AudioOutput`'s mixer.
+
+### Mixer(sample_rate=48000, channels=2)
+
+A mixer with 1 or 2 channels. `Mixer.sample_rate`, `Mixer.channels`, `Mixer.frames_rendered` and `Mixer.voice_count` are
+read-only; `Mixer.max_voices` (1 to 1024) can be set.
+
+### Mixer.load(buffer)
+
+Load a sound (converted once to the mixer's rate, mono or stereo); returns its id. `Mixer.unload(sound)` frees it and
+stops its voices (False if it was not loaded); `Mixer.sound_frames(sound)` is its length, or `None`.
+
+### Mixer.play(sound, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0, loop_end=None, delay=0, start=0, fade_in=0)
+
+Start a sound and return the voice id. `loops` is how many times to play (0: until stopped). `delay`, `start`, `fade_in`,
+`loop_start` and `loop_end` are in frames. When every voice is busy, the new voice takes the lowest-priority one, or is
+refused (`BrightkilnError`) if every voice matters more.
+
+### Mixer.play_stream(stream, volume=1.0, pan=0.0, pitch=1.0, loops=1, bus=MASTER, priority=128, loop_start=0, loop_end=None, delay=0, start=0, fade_in=0, buffer=0.5, reading="thread")
+
+Play an `AudioStream` while it is read, and return the voice id: the voice is like any other (stop, pause, volume, pan,
+pitch, effects, buses, `Mixer.seek`). The options are those of `Mixer.play`, in frames at the mixer's rate. `buffer` is how
+many seconds are read ahead (0.05 to 30): more survives longer stalls, less starts sooner. `reading` is `"thread"` (a
+reader thread the library starts and stops) or `"manual"` (call `stream.pump()` from your loop, a few times per buffer's
+length). The start of the stream is read before this returns, without holding the mixer, so an output's sound is not
+interrupted. Options the library refuses leave the stream as it was; a stream plays once (open it again to play it
+again).
+
+### Mixer.seek(voice, frame)
+
+Move a voice to frame `frame` of its sound; False if the voice has ended, `BrightkilnError` for a frame past the end. A
+stream voice reads again from there and waits (silently, without losing its place) until it has.
+
+### Mixer.is_playing(voice)
+
+Whether the voice is still there (playing, waiting to start, or paused). `Mixer.position(voice)` is where it is in its
+sound, in frames, or `None`.
+
+### Mixer.stop(voice, fade=0)
+
+Stop a voice, fading out over `fade` frames; False if it had already ended. `Mixer.stop_all(fade=0)` stops every voice.
+
+### Mixer.pause(voice)
+
+Pause a voice; `Mixer.resume(voice)` lets it go on. Both return whether the voice was there.
+
+### Mixer.set_volume(voice, volume)
+
+Change a playing voice (it glides). `Mixer.set_pan(voice, pan)` and `Mixer.set_pitch(voice, pitch)` likewise.
+
+### Mixer.events()
+
+What happened to voices since the last call: a list of `("finished", voice)` and `("stolen", voice)`.
+
+### Mixer.add_bus(name, parent=MASTER)
+
+Add a bus (a name of 1 to 64 bytes, unique) and return its number. `Mixer.bus(name)` finds one (or `None`),
+`Mixer.bus_count` counts them (the master included), and `Mixer.bus_info(bus)` is `{"name", "parent", "volume", "muted"}`.
+
+### Mixer.set_bus_volume(bus, volume)
+
+0 to 16. `Mixer.set_bus_muted(bus, muted)` mutes; `Mixer.set_master_volume(volume)` sets the master's.
+
+### Mixer.set_limiter(on, ceiling=1.0, release=0.1)
+
+The limiter on the master: its ceiling (linear) and release time in seconds.
+
+### Mixer.add_effect(effect, *, voice=None, bus=None, index=None)
+
+Put an effect on a voice or a bus (exactly one of the two), at `index` among its effects (the end by default); returns
+the effect's id. At most 16 effects per voice or bus.
+
+### Mixer.set_effect(effect_id, effect)
+
+Change an effect's settings (it must stay the same kind; they glide). `Mixer.get_effect(effect_id)` reads them back (as
+clamped), or `None`.
+
+### Mixer.set_bypassed(effect_id, bypassed=True)
+
+Bypass an effect or bring it back; `Mixer.is_bypassed(effect_id)` says which (`None` if gone).
+
+### Mixer.remove_effect(effect_id)
+
+Take an effect out (it fades out). `Mixer.effects(voice=None, bus=None)` lists the ids on a voice or bus, in order.
+
+### Mixer.render(frames)
+
+The next `frames` frames as a new `AudioBuffer`. `Mixer.render_into(out)` fills an `array('f')` (whole frames) instead.
+
+### Mixer.close()
+
+Free the native mixer (a `Soundboard` keeps its mixer's native object alive until it is closed too).
+
+## Effects
+
+`audio.Filter(kind="low_pass", freq_hz=1000.0, **settings)`, `audio.Delay(**settings)`, `audio.Reverb(**settings)`,
+`audio.Compressor(**settings)`, `audio.Distortion(**settings)` and `audio.Chorus(**settings)`, and `Chorus.flanger(**settings)`.
+Each starts from the library's defaults; settings are attributes, named as in the Rust API:
+
+- `Filter`: `filter_kind` (a name from `audio.FILTERS`), `freq_hz`, `q`, `gain_db`, `mix`;
+- `Delay`: `time_secs`, `feedback`, `damping_hz`, `ping_pong`, `mix`;
+- `Reverb`: `decay_secs`, `pre_delay_secs`, `damping`, `width`, `mix`;
+- `Compressor`: `threshold_db`, `ratio`, `knee_db`, `attack_secs`, `release_secs`, `makeup_db`, `mix`;
+- `Distortion`: `shape` (`"soft_clip"`, `"hard_clip"`, `"foldback"`, or a list of 2 to 4096 numbers), `drive_db`,
+  `output_db`, `mix`;
+- `Chorus`: `rate_hz`, `depth_secs`, `delay_secs`, `feedback`, `voices`, `spread`, `mix`.
+
+The ranges are those of [the audio guide](audio.md#effects); values outside them are clamped by the mixer. `Effect.settings()`
+(also `Filter.settings()`, `Delay.settings()`, `Reverb.settings()`, `Compressor.settings()`, `Distortion.settings()`,
+`Chorus.settings()`) is the settings as a dict.
+
+## Soundboard
+
+Pads over one mixer.
+
+### Soundboard(mixer, name="soundboard")
+
+An empty soundboard. `Soundboard.load(mixer, path, trusted=False)` builds one from a layout file: its buses are added to the
+mixer and each pad's sound is read from next to the layout (unless `trusted`, paths must stay in that folder).
+`Soundboard.from_json(mixer, text, base_dir=".", trusted=False)` does the same from JSON text. A pad whose file cannot be
+read is kept without a sound; `Soundboard.problems` lists those. `len(board)` is the number of pads.
+
+### Soundboard.add_pad(pad, sound=None)
+
+Add a pad (a `Pad`, or a name for the usual settings) with an optional `AudioBuffer`; returns its number.
+
+### Soundboard.pad(index)
+
+A pad's settings as a `Pad`. `Soundboard.set_pad(index, pad=None, **changes)` replaces or changes them (checked: nothing
+changes if they are not valid); `Soundboard.set_pad_sound(index, sound)` gives it a sound; `Soundboard.has_sound(index)`
+says whether it has one; `Soundboard.remove_pad(index)` removes it (later pads move up).
+
+### Soundboard.press(index)
+
+Press a pad: the voice it started, or `None` (no sound, or a loop pad this press stopped). `Soundboard.release(index)`
+releases it (a hold pad stops).
+
+### Soundboard.press_key(key)
+
+Press every pad bound to `key` (any int; the `K_` constants will do); returns their numbers. `Soundboard.release_key(key)`
+releases them.
+
+### Soundboard.stop_pad(index)
+
+Stop a pad (with its fade-out). `Soundboard.stop_all()` stops every pad; `Soundboard.is_active(index)` says whether a pad is
+sounding.
+
+### Soundboard.to_json()
+
+The setup as layout JSON. `Soundboard.save(path)` writes it to a file.
+
+### Soundboard.close()
+
+Free the native soundboard (its voices keep playing).
+
+## Pad
+
+A pad's settings: `name`, `file`, `key` (`None` or an int), `mode` (`"one-shot"`, `"loop"`, `"hold"`), `volume`, `pan`,
+`pitch` (semitones, -48 to 48), `polyphony` (1 to 32), `choke_group` (`None` or 0 to 255), `bus` (a bus name) and
+`fade_out_ms`. `Pad(name, **settings)` starts from the usual settings; `Pad.settings()` is them as a dict.
+
+## AudioStream
+
+A sound file read a piece at a time instead of decoded whole: memory use does not grow with the file's length. WAV, AIFF,
+CAF, FLAC, Ogg Vorbis and MP3 all stream (the formats `audio.load` reads, except those it refuses).
+
+### AudioStream(path)
+
+Open a file for streaming; only its headers are read now (`AudioStream.open(path)` is the same).
+`AudioStream.from_bytes(data)` streams file bytes already in memory (they are copied). `BrightkilnError` ("file error" or
+"decode error") if the file cannot be opened or is not audio this library streams. `AudioStream.format` (`"wav"`,
+`"aiff"`, `"caf"`, `"flac"`, `"ogg"`, `"mp3"`), `AudioStream.sample_rate`, `AudioStream.channels`, `AudioStream.frames`
+and `AudioStream.duration` (seconds) are the file's; the last two are `None` if the file does not say.
+
+### AudioStream.read(frames=4096)
+
+Before it is played, a stream is a decoder: the next `frames` frames (1 to 2**20) as a new `AudioBuffer`, or `None` at the
+end. The samples are exactly those `audio.load` gives. `AudioStream.position` is the next frame `read` gives.
+
+### AudioStream.seek(frame)
+
+Before it is played: go to frame `frame` (at the file's rate; past the end goes to the end). A playing stream is moved with
+`Mixer.seek`.
+
+### AudioStream.state
+
+`"decoder"` (not played yet), `"playing"`, or `"closed"` (its voice has ended).
+
+### AudioStream.status()
+
+`{"state", "finished", "error", "buffered_frames", "capacity_frames", "underruns", "frames"}`: whether the reading has
+reached the end (until a seek or a loop starts it again), what ended it early, how much is read ahead and how much fits,
+how many frames the voice had to wait for (silence, with its place held), and the length at the mixer's rate.
+
+### AudioStream.error
+
+What ended the stream early (the file is damaged or cut short there, or reading it failed), or `None`. The sound up to
+that point plays (or is read) as usual.
+
+### AudioStream.pump()
+
+Read until the stream's buffer is full. Needed with `reading="manual"`; harmless with a reader thread. Returns whether
+there may be more to do later (False once everything has been read, until a seek asks for more, or once the voice has
+ended).
+
+### AudioStream.close()
+
+Free the native stream. A voice playing it goes on (with a reader thread, to the end; with `reading="manual"` nothing
+reads it any more, so it soon waits in silence until stopped).
+
+## AudioOutput
+
+A mixer playing through the sound card.
+
+### AudioOutput.default()
+
+Open the system's default output (CoreAudio on macOS, ALSA on Linux, WASAPI on Windows); `BrightkilnError` ("sound device
+error") if there is none. `AudioOutput.silent(sample_rate=48000, channels=2)` needs no sound card: blocks are pulled in real
+time and thrown away. Its `mixer` attribute is a `Mixer`: what you do to it is what plays. Keep those calls short: while one
+runs, the audio thread's next block is silent. `AudioOutput.sample_rate` and `AudioOutput.channels` are the device's.
+
+### AudioOutput.status()
+
+`{"callbacks", "frames", "contended", "panics"}`: blocks asked for, frames rendered, blocks that were silent because your
+thread held the mixer, and blocks lost to a panic (always 0, we hope).
+
+### AudioOutput.stop()
+
+Stop the sound (the same as `AudioOutput.close()`). Its mixer stays usable for rendering by hand.
+
 ## Limits
 
 - A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.
 - Font sizes are 1 to 512 pixels.
 - Coordinates must fit a signed 32-bit integer.
 - Transformed blits sample the nearest pixel (no smoothing), and scales outside 1/1024 to 1024 draw nothing.
-- One window at a time, on the main thread.
+- Windows open on the main thread.
 - Keys the operating system keeps for itself are not delivered: on a Mac that is, by default, the top row (F1 to F12
   arrive only while Fn is held, and F11 not at all on the test Mac) and the media and volume keys; see the note under
   "Key constants".
-- Not supported yet: touch screens, input-method (IME) composition for languages like
-  Chinese and Japanese, the state of the lock keys (Caps Lock and the like: you see them being pressed), mouse cursor
-  shapes (you can hide or grab the cursor), and drag-and-drop *hovering* (only the final drop is reported).
-- Text input is limited to 511 bytes per event, and file paths to 511 bytes.
+- Not supported yet: touch screens, input-method (IME) composition coming from the window for languages like Chinese
+  and Japanese (the UI's text widgets accept a composition through `Ui.ime_preedit` and `Ui.ime_commit`), and the state
+  of the lock keys (Caps Lock and the like: you see them being pressed).
+- Text input is limited to 511 bytes per event. Dropped file paths are given in full, however long.
 - Timers run when your loop runs them, so they cannot be more precise than your frame rate, and they stop while the program is
   blocked.

@@ -1,7 +1,7 @@
 """The documentation is tested: every example runs, every link resolves, and every public name is described.
 
-Python examples in docs/*.md are run in a subprocess by docs_runner.py, in a temporary directory that holds
-the font the examples load. Tags after the language say what an example needs:
+Python examples in docs/*.md and README.md are run in a subprocess by docs_runner.py, in a temporary directory
+that holds the font the examples load. Tags after the language say what an example needs:
 
     ```python           runs anywhere
     ```python window    opens a window (needs a display)
@@ -36,7 +36,8 @@ def doc_files():
 
 
 def examples():
-    for name in doc_files():
+    # docs/*.md, then the README (one level up)
+    for name in doc_files() + [os.path.join(os.pardir, "README.md")]:
         text = open(os.path.join(DOCS, name), encoding="utf-8").read()
         for m in FENCE.finditer(text):
             lang, tags, code = m.group(1), m.group(2).split(), m.group(3)

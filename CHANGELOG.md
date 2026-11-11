@@ -248,6 +248,18 @@
   presenting, keys, and audio (playing a tone through the mixer, buses and looping, effects, the soundboard,
   synthesis). Key code docs come from scripts/gen_keys_rs.py. `cargo doc` gives no warnings with `-D warnings` in
   every feature set (the broken `Actions::handle_event` link is fixed).
+- Piece 5c4, an accuracy sweep of the guides and the README. The tutorial says what is true now (several windows,
+  sound, worlds saved as data with prefabs) and has a new chapter, "19. Sound and music": playing short sounds and
+  streamed music, buses, effects, rendering without a sound card and the soundboard, in plain steps; "When something
+  goes wrong" is now 20. New `python/audio_demo.py`: a small room full of sound (effects, a streamed generated tune,
+  buses with a low-pass and a delay, a hum that follows the ball, drum pads with choke groups), driven by input
+  actions on a fixed step, with `--silent`, tested headless for exact, repeatable sound. The Python reference no
+  longer says only one window can exist, describes which windows a `run()` loop drives, drops limits that 0.31
+  removed (cursor shapes, drag hovering, 511-byte file paths), has a contents list, and follows the tutorial's
+  order, with the audio sections after data. The audio guide points to the tutorial chapter and the demo. The
+  README is rewritten for what brightkiln is now: every demo, new sections on collision and physics, the ECS and
+  data formats, the tutorial's chapters, Testing rows for every area, and Known limits for data formats and a Linux
+  window note. The README's Python examples are now run by the documentation tests too.
 
 ## 0.31.0 (2026-11-07)
 
