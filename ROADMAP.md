@@ -38,15 +38,20 @@ docs and a demo.
   a window demo, mode changes that are never lost, then the version bump. On macOS, borderless is instant
   fullscreen on the current desktop to keep clear of a winit 0.29 deadlock; moving to winit 0.30 is the complete fix,
   after which borderless can use the system's own fullscreen again.
+- **0.32.0, data formats** (done): 1 one value tree (`Document`) with positions and exact numbers, and JSON; 2 XML
+  (everything kept: comments, CDATA, instructions, doctypes, whitespace) and CSV; 3 brightkiln's binary form, pull
+  readers and checked streaming writers for every format with one `Event` type, limits for untrusted input, and
+  mapping between documents and Rust types and ECS components; 4 C (`bk_data_*`) and Python (`brightkiln.data`, with
+  mapping to dataclasses, enums and annotated classes); 5 stretch: prefabs in world text (variants, instances written
+  as differences, redefinition updating instances), the world as JSON, XML and the binary form, worlds of any
+  hierarchy depth in linear time, a level-data browser demo, and every guide brought up to date (data and
+  sound-and-music tutorial chapters with an audio demo, a complete C API guide, the whole crate documented, the
+  README rewritten).
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.32.0, data formats**: in-house readers and writers for JSON, XML and CSV (and brightkiln's own compact binary
-  form), one value tree for all of them with line and column errors, streaming for large files; mapping between
-  documents and Rust types, ECS components and Python objects; stretch: prefabs (reusable entity templates in world
-  text) and loading a world from JSON.
 - **0.33.0, image processing**: filters (blur, sharpen, convolution, edge and noise), quality resampling, colour
   adjustment (levels, curves, hue and saturation), colour modes and bit depths, blend modes and masks, more file
   formats with metadata, and batch pipelines over folders.
@@ -67,11 +72,12 @@ Each version is about five pieces, agreed at its start; the order can change as 
 - **0.42.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
   (slopes, steps, ledges) with a collision-aware follow camera.
 - **0.43.0 to 0.45.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
-  machines, behaviour trees, utility scoring); line of sight and cover; terrain; world streaming and level of detail
-  for large open worlds; 3D positional audio and an audio sync for the ECS; saves for very large worlds; dialogue,
-  quests, inventory and stats as data-driven systems; fog of war and box selection for many units; networking
-  (deterministic lockstep, which brightkiln's bit-identical rule already suits, and client-server replication of ECS
-  state).
+  machines, behaviour trees, utility scoring); line of sight and cover; terrain; world streaming and level of detail for
+  large open worlds; 3D positional audio and an audio sync for the ECS; a save-game layer on 0.32's data formats
+  (versioned saves with migration from older versions, save slots, autosave, and saving only what changed since the last
+  save) and saves for very large worlds; dialogue, quests, inventory and stats as data-driven systems; fog of war and
+  box selection for many units; networking (deterministic lockstep, which brightkiln's bit-identical rule already suits,
+  and client-server replication of ECS state).
 - **0.46.0 and 0.47.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
   (patented formats only through an optional external encoder program at run time); clips, cutting, compositing,
   text, transitions, effects and audio on 0.35's timeline, as a scriptable pipeline; then a video editor in its own

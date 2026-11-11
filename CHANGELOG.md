@@ -1,6 +1,23 @@
 # Changelog
-## 0.32.0 (unreleased)
+## 0.32.0 (2026-11-11)
 
+Data formats. One value tree, the `Document`, holds JSON, XML, CSV and brightkiln's own binary form alike: nodes keep
+their kind (XML elements, comments, CDATA, instructions and doctypes included), their order and their position in the
+source, numbers keep their exactness (exact ints, shortest round-trip floats, bignums as exact text), and every error
+gives a line, column, byte offset and the path to the value. Limits on depth, string size, node count and input size
+keep untrusted input in bounds. Every format has a pull reader fed in pieces and a checked streaming writer sharing
+one `Event` type, for files and streams larger than memory (JSON Lines included). Documents map to Rust types
+(`ToData` / `FromData`, `bk_data_struct!`, `bk_data_enum!`, lenient or strict), to Python dataclasses, enums,
+NamedTuples and annotated classes, and to ECS components through an `EntityMap`. Worlds gain prefabs (reusable entity
+templates with variants, instances written as their differences and updated when the prefab changes) and save and
+load as JSON, XML or the binary form as well as world text, at any hierarchy depth and in linear time. All of it from
+Rust, C (`bk_data_*`, `bk_ecs_prefab_*`, `bk_ecs_world_*_data`) and Python (`brightkiln.data`), with a level-data
+browser demo. The release also brings every guide up to date: a data chapter and a sound-and-music chapter in the
+tutorial with a new audio demo, every C function described in the C API guide, every public Rust item documented, and
+the README rewritten for what brightkiln is now.
+
+- Piece 5c5, the release: this summary, ROADMAP (0.32.0 done; a save-game layer in the gameplay systems), version
+  0.32.0 (`bk_version()` 0x002000).
 - Piece 1, the value tree and JSON: new module `brightkiln::data`. A `Document` holds a tree of nodes addressed by
   `NodeId` (from 1, never reused: removed or replaced nodes are refused, not reached by mistake), read through
   `Node` views (`get`, `at`, `items`, `entries`, `as_i64`, `as_f64`, ...) and changed with `set`, `push`, `insert`,
