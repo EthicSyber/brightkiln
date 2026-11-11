@@ -73,6 +73,10 @@ CASES = [
     ("data_demo.py", ["--poll"]),
     ("data_demo.py", ["--gpu"]),
     ("data_demo.py", ["--gpu", "--poll"]),
+    ("audio_demo.py", ["--silent"]),
+    ("audio_demo.py", ["--silent", "--poll"]),
+    ("audio_demo.py", ["--silent", "--gpu"]),
+    ("audio_demo.py", ["--silent", "--gpu", "--poll"]),
 ]
 
 
@@ -82,7 +86,7 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra, tmp_p
         pytest.skip("libbrightkiln has no GPU window support")
     r = subprocess.run(
         [sys.executable, os.path.join(PYTHON_DIR, script), "--frames", "20", "--log-stalls", *extra,
-         *(["--dir", str(tmp_path / "data")] if script == "data_demo.py" else [])],
+         *(["--dir", str(tmp_path / "data")] if script in ("data_demo.py", "audio_demo.py") else [])],
         capture_output=True,
         text=True,
         timeout=120,
@@ -141,6 +145,13 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra, tmp_p
         assert "files: entities.json, tiles.csv, settings.xml" in r.stdout, r.stdout
         assert "file: entities.json, edits: 0, streamed: 0, errors shown: 0" in r.stdout, r.stdout
         assert sorted(os.listdir(tmp_path / "data")) == ["bad", "entities.json", "settings.xml", "tiles.csv"]
+    if script == "audio_demo.py":
+        assert "audio: silent output at 48000 Hz, 2 channels" in r.stdout, r.stdout
+        assert ("actions: move_x, move_y, jump, music, pause, underwater, echo, hum, louder, quieter, quit"
+                in r.stdout), r.stdout
+        assert "pads: kick (1), snare (2), hat (3), drone (4)" in r.stdout, r.stdout
+        assert "music: playing, coins: 0, jumps: 0, ticks: " in r.stdout, r.stdout
+        assert os.listdir(tmp_path / "data") == ["music.wav"]
 
 
 def test_gamepad_demo_shows_a_virtual_pad():
@@ -2446,4 +2457,163 @@ def test_data_demo_draws_the_same_on_the_gpu(tmp_path):
             worst = max(abs(x - y) for x, y in zip(a, b))
             assert len(a) == len(b) and worst <= 2, f"scene {i}: a channel differs by {worst}"
     finally:
+        game.close()
+
+
+# ---- the audio demo's room, without a window or a sound card
+
+
+def _audio_game(tmp_path):
+    from brightkiln import audio
+    sys.path.insert(0, PYTHON_DIR)
+    try:
+        import audio_demo
+    finally:
+        sys.path.remove(PYTHON_DIR)
+    os.makedirs(tmp_path, exist_ok=True)
+    mixer = audio.Mixer(48000, 2)
+    return audio_demo, audio_demo.Game(mixer, str(tmp_path)), mixer
+
+
+def _sound(game, mixer, ticks, keys=(), release=True):
+    """Holds `keys` for `ticks` steps, rendering the mixer by hand after each (one tick is 800 frames); returns the
+    sound as a list of (left, right) sums of absolute samples, one per tick."""
+    _press(game, *keys)
+    out = []
+    for _ in range(ticks):
+        game.step(1 / 60)
+        s = mixer.render(800).samples()
+        out.append((sum(abs(v) for v in s[0::2]), sum(abs(v) for v in s[1::2])))
+    if release:
+        _press(game, *keys, down=False)
+        game.step(0.0)
+    return out
+
+
+def test_audio_demo_jump_sounds_from_where_the_ball_is(tmp_path):
+    demo, game, mixer = _audio_game(tmp_path)
+    with mixer:
+        mixer.set_bus_muted(game.music_bus, True)
+        _sound(game, mixer, 80, [bk.K_LEFT])               # to the left wall
+        assert game.pan() < -0.8 and game.bumps == 1
+        _sound(game, mixer, 30)                            # let the thud end
+        quiet = _sound(game, mixer, 1)
+        loud = _sound(game, mixer, 8, [bk.K_SPACE])
+        assert game.jumps == 1
+        left, right = sum(v[0] for v in loud), sum(v[1] for v in loud)
+        assert left > 5 * right > 0 and left > 100 * (quiet[0][0] + 1e-9)
+        game.close()
+
+
+def test_audio_demo_wall_thuds_once_while_pushed_and_coins_ring(tmp_path):
+    demo, game, mixer = _audio_game(tmp_path)
+    with mixer:
+        _sound(game, mixer, 120, [bk.K_RIGHT])
+        assert game.bumps == 1 and game.against == {"right"}
+        _sound(game, mixer, 60, [bk.K_RIGHT, bk.K_DOWN])    # into the corner: the bottom wall is new
+        assert game.bumps == 2 and game.against == {"right", "bottom"}
+        cx, cy = demo.COINS[0]
+        game.x, game.y = cx + demo.FIELD[0], cy + demo.FIELD[1]
+        before = mixer.voice_count
+        _sound(game, mixer, 1)
+        assert game.coins == 1 and game.coin == 1 and mixer.voice_count == before + 1
+        game.close()
+
+
+def test_audio_demo_music_fades_out_pauses_and_starts_again(tmp_path):
+    demo, game, mixer = _audio_game(tmp_path)
+    with mixer:
+        assert game.music_state() == "playing"
+        _sound(game, mixer, 30)
+        _sound(game, mixer, 1, [bk.K_p])
+        assert game.music_state() == "paused"
+        at = mixer.position(game.music)                     # a pause glides to a stop within the tick
+        _sound(game, mixer, 30)
+        assert mixer.position(game.music) == at
+        _sound(game, mixer, 1, [bk.K_p])
+        assert game.music_state() == "playing"
+        fade = _sound(game, mixer, 1, [bk.K_m]) + _sound(game, mixer, 66)
+        assert game.music_state() == "stopped" and "the music has faded out" in game.log
+        assert fade[0][0] > fade[50][0] > 0 and fade[-1] == (0.0, 0.0)
+        _sound(game, mixer, 1, [bk.K_m])
+        assert game.music_state() == "playing"
+        assert max(v[0] for v in _sound(game, mixer, 40)) > 0
+        game.close()
+
+
+def test_audio_demo_switches_effects_volume_and_the_hum(tmp_path):
+    demo, game, mixer = _audio_game(tmp_path)
+    with mixer:
+        assert mixer.is_bypassed(game.underwater) and mixer.is_bypassed(game.echo)
+        _sound(game, mixer, 1, [bk.K_u, bk.K_e])
+        assert not mixer.is_bypassed(game.underwater) and not mixer.is_bypassed(game.echo)
+        _sound(game, mixer, 1, [bk.K_MINUS])
+        _sound(game, mixer, 1, [bk.K_MINUS])
+        assert game.master == 0.8
+        _sound(game, mixer, 1, [bk.K_h])
+        hum = game.hum
+        assert hum is not None and mixer.is_playing(hum)
+        mixer.set_bus_muted(game.music_bus, True)
+        left = _sound(game, mixer, 50, [bk.K_LEFT])[-1]
+        right = _sound(game, mixer, 100, [bk.K_RIGHT])[-1]
+        assert left[0] > 3 * left[1] and right[1] > 3 * right[0]   # the hum follows the ball
+        _sound(game, mixer, 1, [bk.K_h])
+        _sound(game, mixer, 10)
+        assert game.hum is None and not mixer.is_playing(hum)
+        game.close()
+
+
+def test_audio_demo_pads_play_from_their_keys_and_hold_pads_follow_the_key(tmp_path):
+    demo, game, mixer = _audio_game(tmp_path)
+    with mixer:
+        _sound(game, mixer, 1, [bk.K_1])
+        assert game.board.is_active(0)
+        _sound(game, mixer, 30, [bk.K_4], release=False)
+        assert game.board.is_active(3)
+        _press(game, bk.K_4, down=False)
+        _sound(game, mixer, 30)
+        assert not game.board.is_active(3)
+        _sound(game, mixer, 1, [bk.K_3])
+        assert game.board.is_active(2)
+        _sound(game, mixer, 1, [bk.K_1])                   # the kick chokes the hi-hat
+        _sound(game, mixer, 3)
+        assert game.board.is_active(0) and not game.board.is_active(2)
+        game.close()
+
+
+def test_audio_demo_same_inputs_same_sound(tmp_path):
+    def play(folder):
+        demo, game, mixer = _audio_game(folder)
+        with mixer:
+            out = []
+            for keys, ticks in (([bk.K_h], 1), ([bk.K_RIGHT, bk.K_UP], 40), ([bk.K_SPACE, bk.K_2], 5),
+                                ([bk.K_e, bk.K_u], 1), ([bk.K_LEFT], 60), ([bk.K_m], 1), ((), 30), ([bk.K_m], 1),
+                                ((), 20)):
+                _press(game, *keys)
+                for _ in range(ticks):
+                    game.step(1 / 60)
+                    out.append(mixer.render(800).to_wav("float32"))
+                _press(game, *keys, down=False)
+                game.step(0.0)
+            game.close()
+            return out
+    a, b = play(tmp_path / "a"), play(tmp_path / "b")
+    assert a == b
+
+
+def test_audio_demo_draws_the_same_on_the_gpu(tmp_path):
+    if not (gpu.HAS_GPU and gpu.is_available()):
+        pytest.skip("no GPU is available here")
+    demo, game, mixer = _audio_game(tmp_path)
+    font = bk.Font.builtin()
+    with mixer:
+        _sound(game, mixer, 1, [bk.K_h, bk.K_e])
+        _sound(game, mixer, 20, [bk.K_RIGHT, bk.K_4], release=False)
+        surface = bk.Surface((demo.W, demo.H))
+        game.draw(surface, font)
+        canvas = gpu.Canvas((demo.W, demo.H))
+        game.draw(canvas, font)
+        a, b = surface.to_bytes(), canvas.to_bytes()
+        worst = max(abs(x - y) for x, y in zip(a, b))
+        assert len(a) == len(b) and worst <= 2, f"a channel differs by {worst}"
         game.close()

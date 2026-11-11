@@ -1,9 +1,10 @@
 # brightkiln tutorial (Python)
 
-This walks you from your first picture to a small game, then shows how to draw on the GPU, how to animate,
-turn and scale sprites, how to read input through actions, how to make things collide, how to scroll a camera over
-a tile map, how to make particle effects, how to build a user interface, how to keep a game in an entity world, and
-how to read and write data files (JSON, XML, CSV and a binary form). Every example is a complete program: copy it into a file and run it.
+This walks you from your first picture to a small game, then shows how to open windows (several of them,
+fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
+input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
+effects, how to build a user interface, how to keep a game in an entity world, how to read and write data files
+(JSON, XML, CSV and a binary form), and how to play sound and music. Every example is a complete program: copy it into a file and run it.
 They are all run by the test suite (`python/tests/test_docs.py`), so they work as written.
 
 ## Before you start
@@ -150,8 +151,8 @@ while running:
 bk.display.quit()
 ```
 
-Open the window on the **main thread**, and only one window can exist at a time. If a window cannot be opened
-(for example on a machine with no display) `set_mode` raises `RuntimeError`.
+Open windows on the **main thread**. You can have more than one: see [More than one window](#more-than-one-window)
+below. If a window cannot be opened (for example on a machine with no display) `set_mode` raises `RuntimeError`.
 
 ### Windows that follow their size
 
@@ -3290,6 +3291,32 @@ else:
     raise AssertionError("expected a WorldTextError")
 ```
 
+A **prefab** is a template entity (with its children) that the world keeps by name: `define_prefab(name, root)`
+makes one from an entity (which becomes its first instance), and `instantiate(name)` makes another. Prefabs are saved with the world, and each instance
+is written as its differences from its prefab. The same world, prefabs included, can also be written as JSON, XML or
+the binary form (`to_json`, `save_data`, `load_json`, `load_data_file`), on its own or inside a bigger file such as a
+save game (chapter 18):
+
+```python
+from brightkiln import ecs
+
+with ecs.World() as world:
+    coin = world.spawn()
+    world.add(coin, ecs.Name, name="coin")
+    world.define_prefab("Coin", coin)
+    first = world.instantiate("Coin")
+    world.set(first, ecs.Name, name="lucky coin")          # an instance that differs from its prefab
+    text = world.to_text()
+    json_text = world.to_json()
+
+with ecs.World() as again:
+    again.load_json(json_text)
+    assert again.prefab_names() == ["Coin"]
+    names = sorted(again.get_field(e, ecs.Name, "name") for e in again.roots())
+    assert names == ["coin", "lucky coin"]
+assert 'prefab "Coin"' in text and 'entity "lucky coin" from "Coin"' in text
+```
+
 ### Built-in components, syncs and drawing
 
 The built-in components cover the usual game objects: `Velocity`, `Sprite`, `SpriteAnim`, `Collider`, `Emitter`
@@ -3670,18 +3697,271 @@ settings, shown in a tree with an inspector to edit values; F1 writes every docu
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
 
-## 19. When something goes wrong
+## 19. Sound and music
+
+Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
+*voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
+**output** runs a mixer against the sound card, on an audio thread of its own, so your program only says what to play
+and when. Three steps, then: open the output, load your sounds, play them when things happen.
+
+### Your first sound
+
+```python no-run
+import time
+from brightkiln import audio
+
+speakers = audio.AudioOutput.default()               # the system's sound output
+beep = speakers.mixer.load(audio.tone(880, 0.2))     # a 0.2 second, 880 Hz beep, made from nothing
+speakers.mixer.play(beep)                            # returns at once: the sound plays in the background
+time.sleep(0.5)                                      # so keep the program alive until it has played
+speakers.close()
+```
+
+`AudioOutput.default()` opens the sound output the system is set to (speakers, headphones). If there is none, it
+raises `BrightkilnError`. `AudioOutput.silent()` is an output with no sound card: the mixer runs in real time and the
+sound is thrown away. It is what the examples below use, so they run anywhere; put `default()` in its place to hear
+them. A game that should still run without sound can try one, then the other:
+
+```python no-run
+import brightkiln as bk
+from brightkiln import audio
+
+try:
+    speakers = audio.AudioOutput.default()
+except bk.BrightkilnError:
+    speakers = audio.AudioOutput.silent()            # no sound card: the game runs, silently
+```
+
+Keep the output in a variable for as long as you want sound: when it is closed, or garbage collected, or the program
+ends, the sound stops.
+
+### Playing a sound
+
+Load each sound **once**, at the start, and play it as often as you like. `audio.load` reads WAV, AIFF, CAF, FLAC,
+Ogg Vorbis and MP3 files (the contents decide the format, not the name). `mixer.load` gives back a number that stands
+for the sound, and `mixer.play` gives back the number of the voice it started:
+
+```python
+from brightkiln import audio
+
+audio.tone(660, 0.3).save_wav("ping.wav")            # stands in for a sound file of your own
+speakers = audio.AudioOutput.silent()                # AudioOutput.default() to hear it
+mixer = speakers.mixer
+ping = mixer.load(audio.load("ping.wav"))            # once, at the start
+
+voice = mixer.play(ping)                             # as it is
+mixer.play(ping, volume=0.5, pan=-1.0)               # half as loud, from the left speaker only
+mixer.play(ping, pitch=2.0)                          # an octave higher (and twice as fast)
+mixer.play(ping, delay=speakers.sample_rate // 4)    # a quarter of a second from now
+assert mixer.is_playing(voice)
+mixer.set_pan(voice, 1.0)                            # a voice can be changed while it plays: now on the right
+speakers.close()
+```
+
+`volume` is linear (1 is as recorded, 0.5 half as loud), `pan` goes from -1 (left) to 1 (right), and `pitch` is a
+speed (2 is an octave up, 0.5 an octave down). A sound plays once; `loops=3` plays it three times and `loops=0` until
+it is stopped. `mixer.stop(voice)`, `pause(voice)` and `resume(voice)` do what they say. Times (`delay`, `start`,
+`fade_in`, and `fade` when stopping) are counted in **frames**: seconds times the output's `sample_rate`.
+
+You can also make sounds in code: `audio.tone` (sine, square, triangle, saw and pulse waves), `audio.sweep` (a tone
+that slides from one pitch to another), `audio.noise` (white, pink or brown) and `envelope` to shape them. The
+[audio guide](audio.md) has everything an `AudioBuffer` can do.
+
+### Music: streaming a long file
+
+A song decoded whole would take tens of megabytes. `AudioStream` reads a file a piece at a time instead, while it
+plays; `mixer.play_stream` plays it as a voice like any other:
+
+```python
+import time
+from brightkiln import audio
+
+audio.tone(220, 2.0, amplitude=0.3).save_wav("music.wav")  # stands in for your song (any format above)
+speakers = audio.AudioOutput.silent()
+mixer = speakers.mixer
+
+music = mixer.play_stream(audio.AudioStream("music.wav"), volume=0.6, loops=0)  # loop until stopped
+mixer.pause(music)                                   # the menu opens...
+mixer.resume(music)                                  # ...and closes
+mixer.stop(music, fade=speakers.sample_rate // 2)    # fade out over half a second
+time.sleep(1.0)
+assert not mixer.is_playing(music)
+assert ("finished", music) in mixer.events()         # what happened to voices since you last asked
+speakers.close()
+```
+
+A stream plays **once**: to start the music again, open the file again (`fade_in=` makes it come in gently). A small
+thread of the library's keeps the stream read ahead, so there is nothing to call while it plays; `stream.status()`
+says how the reading goes (`"underruns"` counts any moment the reading fell behind). Short sounds (shots, steps,
+coins) are better loaded whole: they start at once and cost nothing to read.
+
+### Buses: music, effects and voices
+
+A **bus** is a group of voices with its own volume, like the sliders of a settings menu. Every voice plays into a bus,
+and every bus into the master (`audio.MASTER`, the default). The master has a limiter, which keeps many loud voices
+from clipping:
+
+```python
+from brightkiln import audio
+
+speakers = audio.AudioOutput.silent()
+mixer = speakers.mixer
+music_bus = mixer.add_bus("music")
+sfx_bus = mixer.add_bus("sfx")
+ping = mixer.load(audio.tone(660, 0.3))
+
+mixer.play(ping, bus=sfx_bus)                        # a sound effect
+mixer.set_bus_volume(music_bus, 0.5)                 # the player turned the music down
+mixer.set_bus_muted(sfx_bus, True)                   # ...and the effects off
+mixer.set_master_volume(0.8)
+mixer.set_limiter(True, ceiling=0.95)
+assert mixer.bus_info(sfx_bus)["muted"] and mixer.bus("music") == music_bus
+speakers.close()
+```
+
+### Effects
+
+Effects change the sound of one voice or of a whole bus: `audio.Filter` (low-pass, high-pass and more), `Delay` (an
+echo), `Reverb` (a room), `Compressor`, `Distortion` and `Chorus` (`Chorus.flanger()` too). A low-pass filter on the
+music bus is the classic "under water" or "behind a door" sound; reverb on the effects bus makes a cave:
+
+```python
+from brightkiln import audio
+
+speakers = audio.AudioOutput.silent()
+mixer = speakers.mixer
+music_bus = mixer.add_bus("music")
+muffle = mixer.add_effect(audio.Filter("low_pass", 600), bus=music_bus)   # returns the effect's number
+mixer.set_bypassed(muffle, True)                     # added once, switched off until it is needed
+mixer.set_bypassed(muffle, False)                    # the player dives in
+
+ping = mixer.load(audio.tone(660, 0.3))
+voice = mixer.play(ping)
+mixer.add_effect(audio.Reverb(decay_secs=2.0, mix=0.3), voice=voice)   # on this one voice only
+cave = mixer.get_effect(muffle)
+cave.freq_hz = 300                                   # settings can be changed as it plays
+mixer.set_effect(muffle, cave)
+assert mixer.get_effect(muffle).freq_hz == 300 and not mixer.is_bypassed(muffle)
+speakers.close()
+```
+
+Switching an effect, or changing a volume, glides over a few milliseconds, so it never clicks.
+
+### Hearing it without a sound card: rendering
+
+A plain `audio.Mixer` is not connected to anything: `render(frames)` gives you what it would have played, as an
+`AudioBuffer` you can measure or save. That is how sound is tested, and a quick way to make sound files:
+
+```python
+from brightkiln import audio
+
+mixer = audio.Mixer(48000, 2)                        # sample rate and channels
+kick = mixer.load(audio.sweep(140, 45, 0.3, amplitude=0.9).envelope(0.001, 0.25, 0.0, 0.05))
+for beat in range(4):
+    mixer.play(kick, delay=beat * 24000)             # one every half second
+out = mixer.render(48000 * 2)                        # two seconds of sound
+out.save_wav("beat.wav")
+assert out.frames == 96000 and 0.5 < out.peak() <= 1.0
+```
+
+### The soundboard
+
+A `Soundboard` is a set of **pads** on a mixer, each with a sound and settings, for drum kits, jingles and voice
+lines that should be played by name or by key. A pad is `"one-shot"` (plays through), `"loop"` (until pressed again)
+or `"hold"` (while its key is down); pads in the same `choke_group` cut each other off (an open hi-hat silenced by a
+closed one):
+
+```python
+import brightkiln as bk
+from brightkiln import audio
+
+mixer = audio.Mixer(48000, 2)
+mixer.add_bus("pads")
+board = audio.Soundboard(mixer, "drums")
+kick = board.add_pad(audio.Pad("kick", key=bk.K_1, bus="pads"), audio.tone(60, 0.2, amplitude=0.8))
+drone = board.add_pad(audio.Pad("drone", key=bk.K_2, mode="hold", fade_out_ms=200), audio.tone(147, 2.0))
+
+assert board.press_key(bk.K_1) == [kick]             # from a KEYDOWN event: every pad on that key
+board.press(drone)                                   # or by number
+assert board.is_active(drone)
+board.release(drone)                                 # a hold pad fades out when let go
+mixer.render(48000)
+assert not board.is_active(drone)
+
+board.pad(kick).volume                               # a pad's settings...
+board.set_pad(kick, volume=0.7)                      # ...and changing some of them
+board.save("drums.json")                             # the layout, with the files the pads play
+assert '"kick"' in board.to_json()
+```
+
+A pad given a sound in code (as here) is saved without one; give pads a `file=` to make a layout that
+`audio.Soundboard.load(mixer, "drums.json")` brings back whole, sounds and all. The [audio guide](audio.md#the-soundboard)
+has the details.
+
+### In a game
+
+Put it together like this: open the output and load everything before the loop, play sounds from the step that
+decides they happen, and change voices (a pan that follows the player, a music volume from the settings) as the game
+goes on. The audio thread never waits for your program: if it needs the next block of sound while a call of yours
+holds the mixer, that block is silent. So keep calls to the output's mixer short (play, stop, set a volume); `load`
+does its slow part before taking the mixer.
+
+```python no-run
+import brightkiln as bk
+from brightkiln import audio
+
+screen = bk.display.set_mode((640, 360), "sound")
+try:
+    speakers = audio.AudioOutput.default()
+except bk.BrightkilnError:
+    speakers = audio.AudioOutput.silent()
+mixer = speakers.mixer
+sfx = mixer.add_bus("sfx")
+jump = mixer.load(audio.load("jump.wav"))
+music = mixer.play_stream(audio.AudioStream("music.ogg"), volume=0.6, loops=0, bus=mixer.add_bus("music"))
+
+x, clock, running = 320, bk.Clock(), True
+while running:
+    for e in bk.event.get():
+        if e.type == bk.QUIT:
+            running = False
+        elif e.type == bk.KEYDOWN and e.key == bk.K_SPACE:
+            mixer.play(jump, pan=x / 320 - 1, bus=sfx)   # from where the player is
+    screen.fill((16, 18, 28))
+    bk.display.flip()
+    clock.tick(60)
+speakers.close()
+bk.display.quit()
+```
+
+`python/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room they
+happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum pads.
+It runs on a fixed step driven by input actions, so its tests render its mixer by hand and check what it played.
+
+### Pitfalls
+
+- `loops=1` (the default) plays a sound **once**; `loops=0` plays it until it is stopped.
+- Times are in **frames**, not seconds: multiply by the output's `sample_rate`, which is the sound card's own rate
+  (often 48000, sometimes 44100), not by a number you assume.
+- Load sounds once, not every time they play: `load` converts the whole sound to the mixer's rate.
+- A stream plays once: open the file again to play it again.
+- No sound at all? The output was closed or garbage collected, the program ended before the sound did, the bus is
+  muted, or it is a `silent()` output.
+- A `Pad`'s `pitch` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
+- AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
+
+## 20. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
 | `OSError: could not find libbrightkiln...` | The library is not built, or Python cannot find it. Run `cargo build --release`, or set `BRIGHTKILN_LIB` to the library's path. |
 | `RuntimeError: this build of libbrightkiln has no GPU support` | Build with `cargo build --release --features gpu`. |
-| `RuntimeError: could not open a window` | No display is available (a remote shell?), or another window is already open: only one window can exist at a time. |
+| `RuntimeError: could not open a window` | No display is available (a remote shell?). |
 | `BrightkilnError: ... different GPU contexts` | An image was made on one context and drawn on a canvas from another. Make images with `window.image(...)` (or `context.image(...)`) for the canvas you draw on. |
 | `ValueError: color components must be ints in 0..255` | Colours are whole numbers from 0 to 255, as 3 or 4 values. |
 | `OverflowError: ... does not fit in a 32-bit integer` | Coordinates must fit in a signed 32-bit integer. |
 | `MemoryError: cannot allocate ...` | A surface can have at most 2**28 pixels. |
-| `ValueError: surface is closed` | You kept using the surface of a window after closing it (or after opening a new window). |
+| `ValueError: surface is closed` | You kept using the surface of a window after closing it (or after calling `set_mode` again, which replaces the display window; extra windows are `bk.Window`s, section 5). |
 | The window freezes on macOS while held | Use the callback loop, `run()` (section 7). |
 | Nothing is drawn | You forgot `bk.display.flip()` in a polling loop, or you are drawing on a different surface than the window's. |
 | `TypeError: drawing on a gpu.Canvas needs a tile set made from a gpu.Image` | Make a second `TileSet` from `canvas.context.image(sheet)` for the GPU (section 14). |
@@ -3691,11 +3971,16 @@ error's line and column, and F4 saves the ECS world inside a save document and l
 | `DataError: line 3, column 14: ...` | The file is not valid at that place; for mapped data `e.path` names the field (`players[2].hp`) (section 18). |
 | `DataError: ... deeper than the limit of 256` | A guard against hostile input: pass `max_depth=None` (or a larger number) for files you trust (section 18). |
 | An XML element's children start with `"\n  "` | That is the indentation; read with `xml_whitespace=False` (section 18). |
+| `BrightkilnError` from `AudioOutput.default()` | There is no sound output here; use `AudioOutput.silent()` instead, and the game runs without sound (section 19). |
+| A sound is not heard, or stops early | The output was closed or garbage collected, the program ended, or the bus is muted (section 19). |
+| A sound plays forever, or only once | `loops=0` means until stopped; the default, `loops=1`, plays it once (section 19). |
 
 ## Where next
 
 - `docs/reference.md` lists every function, class and constant; `docs/keys.md` lists every key.
 - `docs/c-api.md` explains using the library from C and other languages.
+- `docs/audio.md` is the full guide to sound: the formats, everything an `AudioBuffer` can do, the mixer, its
+  effects, the soundboard, output and streaming, from Rust, C and Python.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
   `--log-stalls` options); `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window), and
   `python/actions_demo.py` is a game with a controls screen; `python/collide_demo.py` is a platformer and a top-down
@@ -3706,4 +3991,6 @@ error's line and column, and F4 saves the ECS world inside a save document and l
   text area and the game in a viewport, and a second view window; `python/ecs_demo.py` is an arena game built entirely on the ECS;
   `python/window_demo.py` shows window modes, exclusive fullscreen, following surfaces, vsync, a second window,
   cursor shapes and dropped files; `python/data_demo.py` is a level-data browser over JSON, CSV and XML files,
-  with an inspector, every format side by side, streaming, broken files and a saved ECS world.
+  with an inspector, every format side by side, streaming, broken files and a saved ECS world;
+  `python/audio_demo.py` is a room full of sound: effects from where they happen, streamed music with fades and
+  filters, buses, an echo and drum pads.
