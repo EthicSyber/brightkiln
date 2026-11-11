@@ -60,3 +60,9 @@ test = false
 doc = false
 
 [workspace]
+
+[[bin]]
+name = "decode_pnm"
+path = "fuzz_targets/decode_pnm.rs"
+test = false
+doc = false

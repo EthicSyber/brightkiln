@@ -1,4 +1,16 @@
 # Changelog
+## 0.33.0 (unreleased)
+
+- Piece 1a, the raster core: `brightkiln::imaging` with `Raster`, an image in grey, grey + alpha, RGB, RGBA or
+  indexed (palette) mode at 8 or 16 bits or as 32-bit floats, tagged sRGB or linear, straight alpha, stored in
+  copy-on-write tiles of 256 pixels (clones share tiles until written; `shared_tiles`); bulk access by rectangle in
+  any format with a stride (`read_rect` / `write_rect`), single pixels as normalized RGBA, `fill`, `from_bytes` /
+  `to_bytes`; `convert` between every format (`ConvertOptions`: background for dropped alpha, luma weights, luma in
+  linear light, palette for indexed output); deterministic in-house `exp`, `ln`, `pow` and sRGB curves
+  (`srgb_to_linear`, `linear_to_srgb`), exact round trips for every 8- and 16-bit code; `ImagingError` with an
+  `ErrorKind`, and `Limits` for untrusted files; the PNM family (`imaging::pnm`: PBM, PGM, PPM plain and raw, PAM,
+  PFM) read and written, with a fuzz target.
+
 ## 0.32.0 (2026-11-11)
 
 Data formats. One value tree, the `Document`, holds JSON, XML, CSV and brightkiln's own binary form alike: nodes keep
