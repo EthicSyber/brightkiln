@@ -66,3 +66,9 @@ name = "decode_pnm"
 path = "fuzz_targets/decode_pnm.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "inflate"
+path = "fuzz_targets/inflate.rs"
+test = false
+doc = false

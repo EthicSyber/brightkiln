@@ -21,6 +21,15 @@
   median cut plus refinement, exact colours kept in a stable order when they fit, non-opaque entries first, one
   shared transparent entry) and fixed palettes (`uniform_palette`, `grey_palette`); nearest-palette mapping now
   compares colours with premultiplied alpha.
+- Piece 2a1, inflate: a new always-built module `brightkiln::compress` with in-house DEFLATE decoding (stored, fixed
+  and dynamic blocks) inside the zlib and gzip wrappers or raw (`Format::Raw`, `Zlib`, `Gzip`, `Auto` to detect the
+  wrapper); whole buffers with `inflate` / `inflate_with` (`InflateOptions`: limits, a preset dictionary, every gzip
+  member or only the first) or a piece at a time with `Inflater` (`decompress` takes input and output buffers of any
+  size and reports a `Progress`; all memory reserved up front) and the `InflateReader` adapter; every header field and
+  checksum checked, gzip header fields kept (`GzipHeader`); hostile input never panics and never allocates past
+  `Limits` (output size, gzip field size); `CompressError` gives an `ErrorKind` and the byte offset where the problem
+  was found; `crc32_update` (moved here from the data module, which now uses it) and `adler32_update`; a fuzz target
+  comparing whole and streaming decoding.
 
 ## 0.32.0 (2026-11-11)
 

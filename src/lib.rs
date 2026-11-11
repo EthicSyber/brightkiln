@@ -90,6 +90,7 @@ pub mod actions;
 pub mod anim;
 pub mod camera;
 pub mod collide;
+pub mod compress;
 pub mod cursor;
 pub mod data;
 pub mod ecs;
