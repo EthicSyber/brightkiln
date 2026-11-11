@@ -10,6 +10,17 @@
   (`srgb_to_linear`, `linear_to_srgb`), exact round trips for every 8- and 16-bit code; `ImagingError` with an
   `ErrorKind`, and `Limits` for untrusted files; the PNM family (`imaging::pnm`: PBM, PGM, PPM plain and raw, PAM,
   PFM) read and written, with a fuzz target.
+- Piece 1b, threads, edges and palettes: `Runner` runs imaging work on threads (`map_tiles`, `bands`, `threads: 0`
+  for one per core, cancelling with `with_cancel` and `ErrorKind::Cancelled`), always cutting work by tiles or fixed
+  bands so results are bit-identical for any thread count; `read_region` reads rectangles reaching past the image
+  with an `Edge` (clamp, wrap, mirror, reflect, transparent or a colour) and `grow` adds a filter's halo;
+  `Raster::from_surface` / `to_surface` and, with the `gpu` feature, `to_gpu_image`; dithering when precision shrinks
+  (`ConvertOptions::dither`: ordered Bayer 2 to 16 placed by image coordinates, or error diffusion with seven
+  kernels, optionally serpentine; alpha of exactly 0 or 1 is never dithered) and `ConvertOptions::threads`; an
+  in-house quantizer (`quantize`, `Raster::to_indexed`, `QuantizeOptions`: up to 256 colours, reserved entries,
+  median cut plus refinement, exact colours kept in a stable order when they fit, non-opaque entries first, one
+  shared transparent entry) and fixed palettes (`uniform_palette`, `grey_palette`); nearest-palette mapping now
+  compares colours with premultiplied alpha.
 
 ## 0.32.0 (2026-11-11)
 

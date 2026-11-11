@@ -1,6 +1,7 @@
 //! The tiled raster.
 
 use super::convert::{self, ConvertOptions};
+use super::runner::Runner;
 use super::{ImagingError, Mode, PixelFormat};
 use crate::surface::Rect;
 use std::fmt;
@@ -28,7 +29,7 @@ pub(crate) fn alloc_zeroed(n: usize) -> Result<Vec<u8>, ImagingError> {
     Ok(v)
 }
 
-fn check_buffer(rect: Rect, row_bytes: usize, len: usize, stride: usize) -> Result<(), ImagingError> {
+pub(crate) fn check_buffer(rect: Rect, row_bytes: usize, len: usize, stride: usize) -> Result<(), ImagingError> {
     if rect.h == 0 || rect.w == 0 {
         return Ok(());
     }
@@ -47,25 +48,40 @@ impl Raster {
     /// Fails if the format is invalid or the image would have more than [`BK_MAX_PIXELS`](crate::BK_MAX_PIXELS)
     /// pixels or not fit in memory.
     pub fn new(w: u32, h: u32, fmt: PixelFormat) -> Result<Raster, ImagingError> {
+        let shell = Raster::shell(w, h, fmt)?;
+        let bpp = fmt.bytes_per_pixel();
+        let mut tiles = Vec::new();
+        tiles
+            .try_reserve_exact(shell.tile_count())
+            .map_err(|_| ImagingError::limit("not enough memory for the image"))?;
+        for t in 0..shell.tile_count() {
+            let r = shell.tile_rect(t);
+            tiles.push(Arc::new(alloc_zeroed(r.w as usize * r.h as usize * bpp)?));
+        }
+        Ok(shell.with_tiles(tiles))
+    }
+
+    /// A checked raster without tiles yet (`tile_count` and `tile_rect` work; fill it with `with_tiles`).
+    pub(crate) fn shell(w: u32, h: u32, fmt: PixelFormat) -> Result<Raster, ImagingError> {
         fmt.validate()?;
         if w as u64 * h as u64 > crate::BK_MAX_PIXELS {
             return Err(ImagingError::limit("image too large"));
         }
-        let tiles_x = w.div_ceil(TILE);
-        let tiles_y = h.div_ceil(TILE);
-        let bpp = fmt.bytes_per_pixel();
-        let mut tiles = Vec::new();
-        tiles
-            .try_reserve_exact((tiles_x * tiles_y) as usize)
-            .map_err(|_| ImagingError::limit("not enough memory for the image"))?;
-        for ty in 0..tiles_y {
-            for tx in 0..tiles_x {
-                let tw = (w - tx * TILE).min(TILE) as usize;
-                let th = (h - ty * TILE).min(TILE) as usize;
-                tiles.push(Arc::new(alloc_zeroed(tw * th * bpp)?));
-            }
-        }
-        Ok(Raster { w, h, fmt, tiles_x, tiles, palette: Vec::new() })
+        Ok(Raster { w, h, fmt, tiles_x: w.div_ceil(TILE), tiles: Vec::new(), palette: Vec::new() })
+    }
+
+    /// The shell with its tiles, one per tile in tile order, each sized for its tile.
+    pub(crate) fn with_tiles(mut self, tiles: Vec<Arc<Vec<u8>>>) -> Raster {
+        debug_assert_eq!(tiles.len(), self.tile_count());
+        self.tiles = tiles;
+        self
+    }
+
+    /// Tile `t`'s rectangle in the image.
+    pub(crate) fn tile_rect(&self, t: usize) -> Rect {
+        let (tx, ty) = (t as u32 % self.tiles_x.max(1), t as u32 / self.tiles_x.max(1));
+        let (x, y) = (tx * TILE, ty * TILE);
+        Rect { x: x as i32, y: y as i32, w: (self.w - x).min(TILE) as i32, h: (self.h - y).min(TILE) as i32 }
     }
 
     /// A raster made from tightly packed pixels (rows of `w` pixels in `fmt`, no padding).
@@ -128,7 +144,7 @@ impl Raster {
 
     /// The number of tiles.
     pub fn tile_count(&self) -> usize {
-        self.tiles.len()
+        self.tiles_x as usize * self.h.div_ceil(TILE) as usize
     }
 
     fn check_rect(&self, rect: Rect) -> Result<(), ImagingError> {
@@ -185,10 +201,18 @@ impl Raster {
         check_buffer(rect, rect.w as usize * dbpp, out.len(), stride)?;
         let conv = convert::Converter::new(self.fmt, &self.palette, fmt, opts)?;
         let top = rect.y as u32;
+        if let Some(mut st) = conv.diffusion(rect.w as usize) {
+            let mut row = vec![0u8; rect.w as usize * self.fmt.bytes_per_pixel()];
+            for j in 0..rect.h as usize {
+                self.raw_row(rect.x as u32, rect.y as u32 + j as u32, &mut row);
+                conv.diffuse_row(&mut st, &row, &mut out[j * stride..j * stride + rect.w as usize * dbpp]);
+            }
+            return Ok(());
+        }
         self.runs(rect, |dx, y, t, off, n| {
             let src = &self.tiles[t][off..off + n * self.fmt.bytes_per_pixel()];
             let d0 = (y - top) as usize * stride + dx * dbpp;
-            conv.run(src, &mut out[d0..d0 + n * dbpp]);
+            conv.run(src, &mut out[d0..d0 + n * dbpp], rect.x as u32 + dx as u32, y);
         });
         Ok(())
     }
@@ -222,12 +246,21 @@ impl Raster {
         let conv = convert::Converter::new(fmt, &[], self.fmt, &o)?;
         let dbpp = self.fmt.bytes_per_pixel();
         let top = rect.y as u32;
+        if let Some(mut st) = conv.diffusion(rect.w as usize) {
+            let mut row = vec![0u8; rect.w as usize * dbpp];
+            for j in 0..rect.h as usize {
+                let s0 = j * stride;
+                conv.diffuse_row(&mut st, &data[s0..s0 + rect.w as usize * sbpp], &mut row);
+                self.put_row(rect.x as u32, rect.y as u32 + j as u32, &row);
+            }
+            return Ok(());
+        }
         let mut jobs = Vec::new();
         self.runs(rect, |dx, y, t, off, n| jobs.push((dx, y, t, off, n)));
         for (dx, y, t, off, n) in jobs {
             let s0 = (y - top) as usize * stride + dx * sbpp;
             let tile = Arc::make_mut(&mut self.tiles[t]);
-            conv.run(&data[s0..s0 + n * sbpp], &mut tile[off..off + n * dbpp]);
+            conv.run(&data[s0..s0 + n * sbpp], &mut tile[off..off + n * dbpp], rect.x as u32 + dx as u32, y);
         }
         Ok(())
     }
@@ -289,25 +322,103 @@ impl Raster {
         if fmt == self.fmt && (fmt.mode != Mode::Indexed || opts.palette.is_none()) {
             return Ok(self.clone());
         }
-        let mut out = Raster::new(self.w, self.h, fmt)?;
+        let mut palette = Vec::new();
         if fmt.mode == Mode::Indexed {
-            out.palette = match (&opts.palette, self.fmt.mode) {
+            palette = match (&opts.palette, self.fmt.mode) {
                 (Some(p), _) => p.clone(),
                 (None, Mode::Indexed) => self.palette.clone(),
                 (None, _) => return Err(ImagingError::invalid("converting to indexed pixels needs a palette")),
             };
-            if out.palette.len() > 256 {
+            if palette.len() > 256 {
                 return Err(ImagingError::invalid("a palette holds at most 256 colours"));
             }
         }
         let conv = convert::Converter::new(self.fmt, &self.palette, fmt, opts)?;
         let (sbpp, dbpp) = (self.fmt.bytes_per_pixel(), fmt.bytes_per_pixel());
-        for (s, d) in self.tiles.iter().zip(out.tiles.iter_mut()) {
-            let d = Arc::make_mut(d);
-            let n = d.len() / dbpp;
-            conv.run(&s[..n * sbpp], d);
+        if let Some(mut st) = conv.diffusion(self.w as usize) {
+            let mut out = Raster::new(self.w, self.h, fmt)?.with_palette(palette);
+            let (mut src, mut dst) = (vec![0u8; self.w as usize * sbpp], vec![0u8; self.w as usize * dbpp]);
+            for y in 0..self.h {
+                self.raw_row(0, y, &mut src);
+                conv.diffuse_row(&mut st, &src, &mut dst);
+                out.put_row(0, y, &dst);
+            }
+            return Ok(out);
         }
-        Ok(out)
+        let shell = Raster::shell(self.w, self.h, fmt)?;
+        let tiles = Runner::new(opts.threads).items(self.tiles.len(), |t| {
+            let r = shell.tile_rect(t);
+            let (rw, s) = (r.w as usize, &self.tiles[t]);
+            let mut d = alloc_zeroed(rw * r.h as usize * dbpp)?;
+            for j in 0..r.h as usize {
+                let (s0, d0) = (j * rw * sbpp, j * rw * dbpp);
+                conv.run(&s[s0..s0 + rw * sbpp], &mut d[d0..d0 + rw * dbpp], r.x as u32, r.y as u32 + j as u32);
+            }
+            Ok(Arc::new(d))
+        })?;
+        Ok(shell.with_tiles(tiles).with_palette(palette))
+    }
+
+    fn with_palette(mut self, palette: Vec<[u8; 4]>) -> Raster {
+        self.palette = palette;
+        self
+    }
+
+    /// Copies `out.len() / bpp` pixels of row `y` from `x` on, in the raster's own format.
+    fn raw_row(&self, x: u32, y: u32, out: &mut [u8]) {
+        let bpp = self.fmt.bytes_per_pixel();
+        let rect = Rect { x: x as i32, y: y as i32, w: (out.len() / bpp) as i32, h: 1 };
+        self.runs(rect, |dx, _, t, off, n| {
+            out[dx * bpp..(dx + n) * bpp].copy_from_slice(&self.tiles[t][off..off + n * bpp])
+        });
+    }
+
+    /// Writes pixels in the raster's own format into row `y` from `x` on.
+    fn put_row(&mut self, x: u32, y: u32, data: &[u8]) {
+        let bpp = self.fmt.bytes_per_pixel();
+        let rect = Rect { x: x as i32, y: y as i32, w: (data.len() / bpp) as i32, h: 1 };
+        let mut jobs = Vec::new();
+        self.runs(rect, |dx, _, t, off, n| jobs.push((dx, t, off, n)));
+        for (dx, t, off, n) in jobs {
+            Arc::make_mut(&mut self.tiles[t])[off..off + n * bpp].copy_from_slice(&data[dx * bpp..(dx + n) * bpp]);
+        }
+    }
+
+    /// A raster holding a copy of a software [`Surface`](crate::Surface)'s pixels (8-bit sRGB RGBA, straight
+    /// alpha).
+    ///
+    /// ```
+    /// use brightkiln::{imaging::{ConvertOptions, Raster}, Color, Surface};
+    /// let mut s = Surface::new(3, 2);
+    /// s.fill(Color::new(10, 20, 30, 255));
+    /// let r = Raster::from_surface(&s).unwrap();
+    /// assert_eq!(r.get_pixel(2, 1), Some([10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 1.0]));
+    /// let back = r.to_surface(&ConvertOptions::default()).unwrap();
+    /// assert_eq!(back.as_bytes(), s.as_bytes());
+    /// ```
+    pub fn from_surface(s: &crate::Surface) -> Result<Raster, ImagingError> {
+        Raster::from_bytes(s.width(), s.height(), PixelFormat::RGBA8, s.as_bytes())
+    }
+
+    /// A software [`Surface`](crate::Surface) of this raster, converted to 8-bit sRGB RGBA with `opts` (dithering
+    /// included).
+    pub fn to_surface(&self, opts: &ConvertOptions) -> Result<crate::Surface, ImagingError> {
+        let px = self.convert(PixelFormat::RGBA8, opts)?.to_bytes();
+        crate::Surface::from_rgba(self.w, self.h, px)
+            .ok_or_else(|| ImagingError::limit("image too large for a surface"))
+    }
+
+    /// Uploads this raster as a GPU image (converted as [`to_surface`](Self::to_surface)); a texture size the GPU
+    /// cannot hold is an [`ErrorKind::Invalid`](super::ErrorKind::Invalid) error with the GPU's message. Needs the
+    /// `gpu` feature.
+    #[cfg(feature = "gpu")]
+    pub fn to_gpu_image(
+        &self,
+        ctx: &Arc<crate::gpu::GpuContext>,
+        opts: &ConvertOptions,
+    ) -> Result<crate::gpu::GpuImage, ImagingError> {
+        let s = self.to_surface(opts)?;
+        crate::gpu::GpuImage::from_surface(ctx, &s).map_err(|e| ImagingError::invalid(e.to_string()))
     }
 
     fn locate(&self, x: u32, y: u32) -> (usize, usize) {

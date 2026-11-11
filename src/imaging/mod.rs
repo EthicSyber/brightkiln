@@ -32,13 +32,21 @@
 //! ```
 
 mod convert;
+mod dither;
+mod edge;
 mod math;
 pub mod pnm;
+mod quantize;
 mod raster;
+mod runner;
 
 pub use convert::ConvertOptions;
+pub use dither::{DiffusionKernel, Dither};
+pub use edge::{grow, Edge};
 pub use math::{linear_to_srgb, srgb_to_linear};
+pub use quantize::{grey_palette, quantize, uniform_palette, QuantizeOptions};
 pub use raster::{Raster, TILE};
+pub use runner::Runner;
 
 use std::fmt;
 
@@ -176,6 +184,8 @@ pub enum ErrorKind {
     Io,
     /// A call's arguments do not fit (a rectangle outside the image, a buffer too small, ...).
     Invalid,
+    /// The work was cancelled (see [`Runner::with_cancel`]).
+    Cancelled,
 }
 
 /// An error from the imaging module.
@@ -191,6 +201,10 @@ impl ImagingError {
     /// An error of the given kind.
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         ImagingError { kind, message: message.into() }
+    }
+
+    pub(crate) fn cancelled() -> Self {
+        ImagingError::new(ErrorKind::Cancelled, "cancelled")
     }
 
     pub(crate) fn invalid(message: impl Into<String>) -> Self {

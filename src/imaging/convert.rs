@@ -1,7 +1,8 @@
 //! Pixel conversion between formats.
 
+use super::dither::{self, Diffusion};
 use super::math::{linear_to_srgb_f64, srgb16_table, srgb8_table, srgb_to_linear_f64};
-use super::{ColorSpace, Depth, ImagingError, Mode, PixelFormat};
+use super::{ColorSpace, Depth, Dither, ImagingError, Mode, PixelFormat};
 
 /// Options for converting pixels between formats.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,11 +16,23 @@ pub struct ConvertOptions {
     pub luma_linear: bool,
     /// The palette to map colours onto when converting to indexed pixels (nearest colour, first on a tie).
     pub palette: Option<Vec<[u8; 4]>>,
+    /// Dithering when precision shrinks (default none); see [`Dither`].
+    pub dither: Dither,
+    /// Threads for whole-raster conversions (0, the default: one per core). Results never depend on it; error
+    /// diffusion always runs on one thread.
+    pub threads: usize,
 }
 
 impl Default for ConvertOptions {
     fn default() -> Self {
-        ConvertOptions { background: None, luma_weights: [0.2126, 0.7152, 0.0722], luma_linear: false, palette: None }
+        ConvertOptions {
+            background: None,
+            luma_weights: [0.2126, 0.7152, 0.0722],
+            luma_linear: false,
+            palette: None,
+            dither: Dither::None,
+            threads: 0,
+        }
     }
 }
 
@@ -75,19 +88,43 @@ fn quant(v: f32, max: f32) -> f32 {
     }
 }
 
-fn wr(out: &mut [u8], i: usize, depth: Depth, v: f32) {
+/// Stores one channel and returns the value stored, normalized.
+fn wr(out: &mut [u8], i: usize, depth: Depth, v: f32) -> f32 {
     match depth {
-        Depth::U8 => out[i] = quant(v, 255.0) as u8,
-        Depth::U16 => out[2 * i..2 * i + 2].copy_from_slice(&(quant(v, 65535.0) as u16).to_ne_bytes()),
-        Depth::F32 => out[4 * i..4 * i + 4].copy_from_slice(&v.to_ne_bytes()),
+        Depth::U8 => {
+            let q = quant(v, 255.0);
+            out[i] = q as u8;
+            q / 255.0
+        }
+        Depth::U16 => {
+            let q = quant(v, 65535.0);
+            out[2 * i..2 * i + 2].copy_from_slice(&(q as u16).to_ne_bytes());
+            q / 65535.0
+        }
+        Depth::F32 => {
+            out[4 * i..4 * i + 4].copy_from_slice(&v.to_ne_bytes());
+            v
+        }
     }
 }
 
-/// The index of the palette colour nearest to `c` (first on a tie; 0 for an empty palette).
+/// Squared distance between two colours with premultiplied alpha: red, green and blue times alpha, plus alpha
+/// times 255, so a transparent pixel's colour does not count.
+pub(crate) fn dist(a: [u8; 4], b: [u8; 4]) -> u64 {
+    let mut d = 0u64;
+    for (x, y) in a.iter().zip(b).take(3) {
+        let e = *x as i64 * a[3] as i64 - y as i64 * b[3] as i64;
+        d += (e * e) as u64;
+    }
+    let e = (a[3] as i64 - b[3] as i64) * 255;
+    d + (e * e) as u64
+}
+
+/// The index of the palette colour nearest to `c` by [`dist`] (first on a tie; 0 for an empty palette).
 pub(crate) fn nearest(pal: &[[u8; 4]], c: [u8; 4]) -> u8 {
-    let mut best = (u32::MAX, 0usize);
+    let mut best = (u64::MAX, 0usize);
     for (i, p) in pal.iter().enumerate() {
-        let d: u32 = (0..4).map(|k| (p[k] as i32 - c[k] as i32).pow(2) as u32).sum();
+        let d = dist(*p, c);
         if d < best.0 {
             best = (d, i);
             if d == 0 {
@@ -97,6 +134,57 @@ pub(crate) fn nearest(pal: &[[u8; 4]], c: [u8; 4]) -> u8 {
     }
     best.1 as u8
 }
+
+/// A small direct-mapped cache of nearest-palette lookups (one per conversion run).
+struct Cache(Vec<(u32, u16)>);
+
+impl Cache {
+    const SIZE: usize = 1024;
+
+    fn new(on: bool) -> Cache {
+        Cache(if on { vec![(0, u16::MAX); Cache::SIZE] } else { Vec::new() })
+    }
+
+    fn get(&mut self, pal: &[[u8; 4]], c: [u8; 4]) -> u8 {
+        if self.0.is_empty() {
+            return nearest(pal, c);
+        }
+        let key = u32::from_be_bytes(c);
+        let slot = (key.wrapping_mul(0x9e37_79b1) >> 22) as usize;
+        let (k, v) = self.0[slot];
+        if k == key && v != u16::MAX {
+            return v as u8;
+        }
+        let i = nearest(pal, c);
+        self.0[slot] = (key, i as u16);
+        i
+    }
+}
+
+/// The median distance (normalized) from each palette entry to its nearest other entry.
+fn palette_spacing(pal: &[[u8; 4]]) -> f32 {
+    if pal.len() < 2 {
+        return 0.0;
+    }
+    let mut d: Vec<u64> = pal
+        .iter()
+        .enumerate()
+        .map(|(i, a)| pal.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, b)| dist(*a, *b)).min().unwrap_or(0))
+        .collect();
+    d.sort_unstable();
+    ((d[d.len() / 2] as f64).sqrt() / 65025.0) as f32
+}
+
+fn rank(d: Depth) -> u8 {
+    match d {
+        Depth::U8 => 0,
+        Depth::U16 => 1,
+        Depth::F32 => 2,
+    }
+}
+
+/// Ordered dithering prepared for one conversion: matrix side, threshold offsets and amount.
+type Ordered = (usize, Vec<f32>, f32);
 
 /// A prepared conversion from one format to another.
 pub(crate) struct Converter {
@@ -108,6 +196,8 @@ pub(crate) struct Converter {
     copy_index: bool,
     early_lin: bool,
     luma: bool,
+    ordered: Option<Ordered>,
+    diffusion: Option<(dither::DiffusionKernel, bool)>,
     opts: ConvertOptions,
 }
 
@@ -124,33 +214,104 @@ impl Converter {
         let remap =
             s.mode == Mode::Indexed && d.mode == Mode::Indexed && opts.palette.as_deref().is_some_and(|p| p != spal);
         let copy_index = s.mode == Mode::Indexed && d.mode == Mode::Indexed && !remap;
+        let copy = s == d && s.mode != Mode::Indexed;
         let luma = s.mode.has_color() && !d.mode.has_color();
         let early_lin =
             s.space == ColorSpace::Srgb && if luma { opts.luma_linear } else { d.space == ColorSpace::Linear };
+        let dpal = opts.palette.clone().unwrap_or_default();
+        let s_rank = if s.mode == Mode::Indexed { 0 } else { rank(s.depth) };
+        let shrink = !copy && !copy_index && if d.mode == Mode::Indexed { true } else { rank(d.depth) < s_rank };
+        let (ordered, diffusion) = match opts.dither {
+            Dither::None => (None, None),
+            Dither::Ordered { size, amount } => {
+                let offs = dither::bayer(size)
+                    .ok_or_else(|| ImagingError::invalid("an ordered dither's size is 2, 4, 8 or 16"))?;
+                if let Some(a) = amount {
+                    if !(a.is_finite() && a >= 0.0) {
+                        return Err(ImagingError::invalid("a dither amount is finite and not negative"));
+                    }
+                }
+                let auto = || match (d.mode, d.depth) {
+                    (Mode::Indexed, _) => palette_spacing(&dpal),
+                    (_, Depth::U8) => 1.0 / 255.0,
+                    (_, Depth::U16) => 1.0 / 65535.0,
+                    (_, Depth::F32) => 0.0,
+                };
+                let amount = amount.unwrap_or_else(auto);
+                (shrink.then_some((size as usize, offs, amount)), None)
+            }
+            Dither::Diffusion { kernel, serpentine } => (None, shrink.then_some((kernel, serpentine))),
+        };
         Ok(Converter {
             s,
             spal: spal.to_vec(),
             d,
-            dpal: opts.palette.clone().unwrap_or_default(),
-            copy: s == d && s.mode != Mode::Indexed,
+            dpal,
+            copy,
             copy_index,
             early_lin,
             luma,
+            ordered,
+            diffusion,
             opts: opts.clone(),
         })
     }
 
-    /// Converts pixels from `src` (format `s`) into `dst` (format `d`); both hold the same number of pixels.
-    pub(crate) fn run(&self, src: &[u8], dst: &mut [u8]) {
+    /// A fresh error-diffusion state for rows of `w` pixels, if this conversion diffuses error.
+    pub(crate) fn diffusion(&self, w: usize) -> Option<Diffusion> {
+        self.diffusion.map(|(k, serp)| Diffusion::new(k, serp, w))
+    }
+
+    /// Converts pixels from `src` (format `s`) into `dst` (format `d`); both hold the same number of pixels, the
+    /// first at image position (`x`, `y`) in a row running right (where ordered dithering takes its threshold).
+    pub(crate) fn run(&self, src: &[u8], dst: &mut [u8], x: u32, y: u32) {
         if self.copy || self.copy_index {
             dst.copy_from_slice(src);
             return;
         }
         let (sb, db) = (self.s.bytes_per_pixel(), self.d.bytes_per_pixel());
-        for (sp, dp) in src.chunks_exact(sb).zip(dst.chunks_exact_mut(db)) {
-            let v = self.pixel(sp);
-            self.store(v, dp);
+        let mut cache = Cache::new(self.d.mode == Mode::Indexed && src.len() / sb > 8);
+        for (i, (sp, dp)) in src.chunks_exact(sb).zip(dst.chunks_exact_mut(db)).enumerate() {
+            let mut v = self.pixel(sp);
+            if let Some((n, offs, amount)) = &self.ordered {
+                let off = offs[(y as usize % n) * n + (x as usize + i) % n] * amount;
+                for (c, val) in v.iter_mut().enumerate() {
+                    if c < 3 || (*val != 0.0 && *val != 1.0) {
+                        *val += off;
+                    }
+                }
+            }
+            self.store(v, dp, &mut cache);
         }
+    }
+
+    /// Converts one row with error diffusion, in the state's direction for this row, then moves the state on.
+    pub(crate) fn diffuse_row(&self, st: &mut Diffusion, src: &[u8], dst: &mut [u8]) {
+        let (sb, db) = (self.s.bytes_per_pixel(), self.d.bytes_per_pixel());
+        let n = src.len() / sb;
+        let mut cache = Cache::new(self.d.mode == Mode::Indexed);
+        let rev = st.reversed();
+        for k in 0..n {
+            let x = if rev { n - 1 - k } else { k };
+            let mut v = self.pixel(&src[x * sb..(x + 1) * sb]);
+            let keep_alpha = v[3] == 0.0 || v[3] == 1.0;
+            let e = st.take(x);
+            for (c, (val, e)) in v.iter_mut().zip(e).enumerate() {
+                if c < 3 || !keep_alpha {
+                    *val += e;
+                }
+                *val = if val.is_nan() { 0.0 } else { val.clamp(0.0, 1.0) };
+            }
+            let q = self.store(v, &mut dst[x * db..(x + 1) * db], &mut cache);
+            let mut err = [0.0f32; 4];
+            for (c, ((e, val), q)) in err.iter_mut().zip(v).zip(q).enumerate() {
+                if c < 3 || !keep_alpha {
+                    *e = val - q;
+                }
+            }
+            st.spread(x, err);
+        }
+        st.next_row();
     }
 
     fn pixel(&self, sp: &[u8]) -> [f32; 4] {
@@ -187,20 +348,44 @@ impl Converter {
         v
     }
 
-    fn store(&self, v: [f32; 4], dp: &mut [u8]) {
+    /// Stores one pixel and returns what was stored, normalized (channels the target lacks keep `v`'s values).
+    fn store(&self, v: [f32; 4], dp: &mut [u8], cache: &mut Cache) -> [f32; 4] {
         let dd = self.d.depth;
+        let mut q = v;
         match self.d.mode {
-            Mode::Grey => wr(dp, 0, dd, v[0]),
+            Mode::Grey => q[0] = wr(dp, 0, dd, v[0]),
             Mode::GreyAlpha => {
-                wr(dp, 0, dd, v[0]);
-                wr(dp, 1, dd, v[3]);
+                q[0] = wr(dp, 0, dd, v[0]);
+                q[3] = wr(dp, 1, dd, v[3]);
             }
-            Mode::Rgb => (0..3).for_each(|i| wr(dp, i, dd, v[i])),
-            Mode::Rgba => (0..4).for_each(|i| wr(dp, i, dd, v[i])),
+            Mode::Rgb | Mode::Rgba => {
+                let n = self.d.mode.channels();
+                for (i, (qc, vc)) in q.iter_mut().zip(v).enumerate().take(n) {
+                    *qc = wr(dp, i, dd, vc);
+                }
+            }
             Mode::Indexed => {
                 let c = [0, 1, 2, 3].map(|i| quant(v[i], 255.0) as u8);
-                dp[0] = nearest(&self.dpal, c);
+                let i = cache.get(&self.dpal, c);
+                dp[0] = i;
+                let p = self.dpal.get(i as usize).copied().unwrap_or([0; 4]);
+                q = p.map(|b| b as f32 / 255.0);
             }
         }
+        q
     }
+}
+
+/// One colour (straight, normalized RGBA in `fmt`'s colour space) encoded as a pixel of `fmt`.
+pub(crate) fn encode_color(c: [f32; 4], fmt: PixelFormat, opts: &ConvertOptions) -> Result<Vec<u8>, ImagingError> {
+    let src = PixelFormat { mode: Mode::Rgba, depth: Depth::F32, space: fmt.space };
+    let o = ConvertOptions { dither: Dither::None, palette: None, ..opts.clone() };
+    let conv = Converter::new(src, &[], fmt, &o)?;
+    let mut px = [0u8; 16];
+    for (i, v) in c.iter().enumerate() {
+        px[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes());
+    }
+    let mut out = vec![0u8; fmt.bytes_per_pixel()];
+    conv.run(&px, &mut out, 0, 0);
+    Ok(out)
 }
