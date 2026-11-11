@@ -33,13 +33,13 @@ share/python-wheels/
 *.egg
 MANIFEST
 
-# Virtual environments
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
+# Virtual environments (top level only, so a future assets/env/ of environment maps stays tracked)
+/.venv
+/env/
+/venv/
+/ENV/
+/env.bak/
+/venv.bak/
 
 # Secrets and configuration
 .env
