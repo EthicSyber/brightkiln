@@ -1,6 +1,4 @@
-# brightkiln
-
-![brightkiln](assets/icon/tile/brightkiln-128.png)
+![brightkiln: Game & Media Crafting Engine](assets/banner/brightkiln-banner.png)
 
 brightkiln is meant to be a kiln: one library for 2D and 3D games of every scale, the tools to make them (scene
 editors, a modeling and animation app, image and video editors) and media processing (images, video, audio, data),
