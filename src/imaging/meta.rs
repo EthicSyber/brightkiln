@@ -292,7 +292,7 @@ impl RawChunk {
     }
 }
 
-/// Metadata read from (and, from piece 2b2, written to) an image file.
+/// Metadata read from and written to an image file.
 ///
 /// Every field is optional; [`ImageMeta::default`] is empty. Values are kept as the file gives them, so a file
 /// read and written again keeps its tags.

@@ -54,7 +54,8 @@ Each version is about five pieces, agreed at its start; the order can change as 
 
 - **0.33.0, image processing**: filters (blur, sharpen, convolution, edge and noise), quality resampling, colour
   adjustment (levels, curves, hue and saturation), colour modes and bit depths, blend modes and masks, more file
-  formats with metadata, and batch pipelines over folders.
+  formats with metadata, and batch pipelines over folders. Animated PNG frames are read in its piece 4 alongside GIF
+  (a separate `png::decode_animation` and an animation type shared by both).
 - **0.34.0, image editor**: an image editing app in its own window, built on the UI: layers, selections, brushes and
   shapes, the filters of 0.33, history, export.
 - **0.35.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node

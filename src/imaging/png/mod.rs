@@ -10,6 +10,10 @@
 //! reported in [`Decoded::warnings`] and skipped, unless [`DecodeOptions::strict`] is set; damage to the image
 //! itself is always an error. Every error and warning gives the byte where it was found.
 //!
+//! [`encode`], [`encode_with`] (with metadata) and [`encode_to`] (into any [`Write`]) write files: by default in
+//! the smallest lossless form (see [`EncodeOptions::reduce`]), with adaptive row filters and DEFLATE
+//! level 3. The output is the same, byte for byte, for the same raster and options on every machine.
+//!
 //! ```
 //! use brightkiln::imaging::{png, Mode};
 //! use brightkiln::{Color, Surface};
@@ -28,12 +32,15 @@
 //! ```
 
 mod decode;
+mod encode;
+mod encode_meta;
 mod filter;
 
 pub use decode::PngDecoder;
+pub use encode::{Compression, EncodeOptions, Filter, OutputDepth};
 
 use super::{ImageMeta, ImagingError, Limits, Raster};
-use std::io::Read;
+use std::io::{Read, Write};
 
 /// The eight bytes every PNG file starts with.
 pub(crate) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -279,4 +286,94 @@ pub fn probe(bytes: &[u8]) -> Result<PngHeader, ImagingError> {
     let mut h = header.ok_or_else(|| ImagingError::format("file ends before the IHDR chunk").at(bytes.len() as u64))?;
     h.animated = animated;
     Ok(h)
+}
+
+/// Writes `r` as a PNG file.
+///
+/// ```
+/// use brightkiln::imaging::{png, Mode, PixelFormat, Raster};
+///
+/// let mut r = Raster::new(8, 4, PixelFormat::RGBA8).unwrap();
+/// r.fill([1.0, 1.0, 1.0, 1.0]);
+/// let file = png::encode(&r, &png::EncodeOptions::default()).unwrap();
+///
+/// // opaque white is written as 1-bit grey and comes back as 8-bit grey
+/// let h = png::probe(&file).unwrap();
+/// assert_eq!((h.color_type, h.bit_depth), (png::ColorType::Grey, 1));
+/// let back = png::decode(&file, &png::DecodeOptions::default()).unwrap().raster;
+/// assert_eq!(back.format().mode, Mode::Grey);
+/// assert_eq!(back.get_pixel(3, 2), r.get_pixel(3, 2));
+/// ```
+pub fn encode(r: &Raster, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    encode_with(r, &ImageMeta::default(), opts)
+}
+
+/// Writes `r` as a PNG file with the metadata in `meta`.
+///
+/// Chunks go in a fixed order: colour information (cHRM, gAMA, iCCP or sRGB) and sBIT, unknown chunks placed
+/// [`ChunkPlace::BeforePlte`](super::ChunkPlace::BeforePlte), the palette and transparency, bKGD, pHYs, eXIf, tIME,
+/// text in the order given, unknown chunks placed before the image data, the image data, then unknown chunks placed
+/// after it. Without a palette, chunks placed between the palette and the image data are read back as placed
+/// before the palette. The rules:
+///
+/// - Colour: a linear raster gets a gamma of 1.0 (when [`EncodeOptions::write_color_tag`] is set or the metadata
+///   says so), and the metadata's sRGB, ICC profile and other gamma are left out, since they would contradict it.
+///   An sRGB raster gets the metadata's own gamma, ICC profile and sRGB intent (the intent wins over a profile, as a
+///   file may not hold both; a gamma of 1.0 alone is left out), or an sRGB chunk when it has none and
+///   `write_color_tag` is set. Chromaticities are written as they are.
+/// - Significant bits are written for the colour type chosen (grey takes the largest of red, green and blue), cut
+///   to the bit depth written; a missing alpha value becomes the full depth; left out when a value needed is 0.
+/// - The background colour is on the sample scale of the raster given (0..=65535 for 16-bit and float rasters,
+///   0..=255 for 8-bit ones, a palette index for indexed ones). It is written in the colour type chosen, exactly:
+///   left out when it cannot be (a colour that is not grey for grey output, a colour not in the palette, a value
+///   between the steps of a low bit depth, or a 16-bit value that does not fit 8 bits unless the depth was lowered
+///   by [`EncodeOptions::depth`], which rounds it). An indexed raster's palette keeps the background's entry.
+/// - Orientation other than [`Orientation::Normal`](super::Orientation::Normal) is written into the EXIF data's
+///   orientation tag; without EXIF data, a small block holding only that tag is made; EXIF data without the tag
+///   keeps no orientation. EXIF data is otherwise written as it is.
+/// - Text with a language, a translated key or [`TextKind::Utf8`](super::TextKind::Utf8) is written as
+///   international (UTF-8) text and reads back as UTF-8; other text as Latin-1, compressed when asked. Keys and
+///   ICC profile names must be 1 to 79 printable Latin-1 characters with no leading, trailing or double spaces;
+///   text may not hold a zero character.
+/// - Unknown chunks are written only when safe to copy, unless [`EncodeOptions::keep_unsafe_chunks`] is set; they
+///   must not be critical or a chunk this module knows (animation chunks included).
+/// - The modified time is written only when set.
+///
+/// ```
+/// use brightkiln::imaging::{png, Density, DensityUnit, ImageMeta, PixelFormat, Raster, TextEntry};
+///
+/// let r = Raster::new(4, 4, PixelFormat::RGB8).unwrap();
+/// let mut meta = ImageMeta::default();
+/// meta.text.push(TextEntry::new("Title", "Kiln at dusk"));
+/// meta.density = Some(Density { x: 2835, y: 2835, unit: DensityUnit::Meter });
+/// let file = png::encode_with(&r, &meta, &png::EncodeOptions::default()).unwrap();
+///
+/// let back = png::decode(&file, &png::DecodeOptions::default()).unwrap().meta;
+/// assert_eq!(back.text_value("Title"), Some("Kiln at dusk"));
+/// assert_eq!(back.density, meta.density);
+///
+/// let mut bad = ImageMeta::default();
+/// bad.text.push(TextEntry::new(" Title", "x"));
+/// let e = png::encode_with(&r, &bad, &png::EncodeOptions::default()).unwrap_err();
+/// assert!(e.to_string().starts_with("the text key ' Title' must be 1 to 79"));
+/// ```
+pub fn encode_with(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    let mut out = Vec::new();
+    encode::encode_into(&mut out, r, meta, opts)?;
+    Ok(out)
+}
+
+/// Writes `r` with `meta` as a PNG file into `w`, chunk by chunk as they are made (with
+/// [`Compression::Small`], once the smallest file has been found), and returns the number of bytes written.
+///
+/// ```
+/// use brightkiln::imaging::{png, ImageMeta, PixelFormat, Raster};
+///
+/// let r = Raster::new(16, 16, PixelFormat::GREY16).unwrap();
+/// let mut file = Vec::new();
+/// let n = png::encode_to(&mut file, &r, &ImageMeta::default(), &png::EncodeOptions::default()).unwrap();
+/// assert_eq!(n, file.len() as u64);
+/// ```
+pub fn encode_to(w: impl Write, r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<u64, ImagingError> {
+    encode::encode_into(w, r, meta, opts)
 }

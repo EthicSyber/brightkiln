@@ -58,6 +58,23 @@
   `Limits` gains `max_chunk` and `max_metadata`. Animated PNGs give their default image with a warning (frames come
   with GIF in piece 4). Tests on generated files of every kind and on damaged files, cross-checks with files from
   another encoder, and a `decode_png` fuzz target comparing whole and streaming decoding.
+- Piece 2b2, PNG encoding: `png::encode`, `encode_with` (with an `ImageMeta`) and `encode_to` (into any writer, chunk
+  by chunk) with `EncodeOptions`: `OutputDepth` (`Auto` keeps 8 and 16 bits and writes floats at 16 bits, `Eight`,
+  `Sixteen`), `space` (floats are written as sRGB unless `Some(Linear)`), `dither`, `reduce`, `Filter` (none, sub, up,
+  average, Paeth or adaptive per row), `Compression` (`Fast` Huffman only, `Default` level 3, `Small` trying
+  filters, levels and palette forms for the smallest file, `Custom`), Adam7 `interlace`, `idat_size`, `keep_unsafe_chunks` and
+  `write_color_tag`. Lossless reduction picks the form with the fewest raw bytes: 16-bit samples that fit 8 bits, grey
+  for equal channels, a tRNS colour key or no alpha where every pixel allows it, grey at 1, 2 or 4 bits, a palette of
+  up to 256 colours (non-opaque entries first so tRNS stays short; never for linear rasters); indexed rasters keep
+  their palette, trimmed of unused entries at the end, unless another form is strictly smaller. Decoding gives back
+  the same samples (the same colours for indexed rasters). Metadata is written in a fixed chunk order: colour
+  information following the space written, significant bits and the background colour converted to the colour type
+  chosen (left out when they cannot be written exactly), orientation written into EXIF (a minimal EXIF block when
+  there is none), Latin-1 and UTF-8 text compressed or not, unknown chunks in their place when safe to copy; keys,
+  names, text and chunk names are checked. The output is the same, byte for byte, for the same input and options on
+  every machine. Tests through the decoder for every mode, depth and option, metadata round trips, a cross-check with
+  another decoder, every error message, a `png_roundtrip` fuzz target and an ignored speed and size bench
+  (`tests/imaging_png_bench.rs`).
 
 ## 0.32.0 (2026-11-11)
 
