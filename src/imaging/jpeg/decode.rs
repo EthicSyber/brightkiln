@@ -2,6 +2,7 @@
 //! out of input is rolled back and decoded again once more has arrived, so pieces of any size give the same
 //! result), damage handling and the final output.
 
+use super::arith::{self, ArithReader, ArithState, Stats};
 use super::bits::{BitState, Reader};
 use super::huffman::{standard_table, HuffTable};
 use super::meta::{exif_density, exif_ok, text};
@@ -73,6 +74,8 @@ struct Frame {
     progressive: bool,
     lossless: bool,
     precision: u8,
+    /// Arithmetic coding (SOF9 and later) rather than Huffman coding.
+    arith: bool,
     /// The frame's height is zero and waits on a DNL marker after the first scan.
     wait: Option<Wait>,
 }
@@ -186,7 +189,27 @@ struct Scan {
     scanned_to: usize,
     /// Where the search for a restart marker resumes.
     search: usize,
+    /// Arithmetic-coded scans: the decoder, its statistics and conditioning.
+    ar: Option<Box<ArScan>>,
 }
+
+/// An arithmetic-coded scan's decoder state.
+#[derive(Debug)]
+struct ArScan {
+    st: ArithState,
+    stats: Stats,
+    /// Per scan component: its DC difference class (the conditioning context for the next difference).
+    dctx: [u8; 4],
+    /// Per scan component: its DC and AC conditioning table numbers.
+    tno: [(u8, u8); 4],
+    /// The conditioning in force when the scan began: DC bounds (L, U) and AC Kx per table.
+    cond: [(u8, u8); 4],
+    kx: [u8; 4],
+}
+
+/// Bytes an arithmetic coder may leave unread before the marker that ends its data (the end of its final flush):
+/// not counted as junk.
+const ARITH_TAIL: u64 = 4;
 
 /// A JPEG decoder fed in pieces.
 ///
@@ -238,6 +261,9 @@ pub struct JpegDecoder {
     any_dht: bool,
     std_warned: bool,
     restart: u16,
+    /// Arithmetic conditioning per table: DC bounds (L, U) and AC Kx (set by DAC segments).
+    cond: [(u8, u8); 4],
+    kx: [u8; 4],
     frame: Option<Frame>,
     header: Option<JpegHeader>,
     scan: Option<Scan>,
@@ -577,6 +603,8 @@ impl JpegDecoder {
             any_dht: false,
             std_warned: false,
             restart: 0,
+            cond: [(0, 1); 4],
+            kx: [5; 4],
             frame: None,
             header: None,
             scan: None,
@@ -668,6 +696,9 @@ impl JpegDecoder {
             sc.search = sc.search.saturating_sub(keep);
             sc.scanned_to = sc.scanned_to.saturating_sub(keep);
             sc.mark = sc.mark.map(|m| m - keep);
+            if let Some(ar) = sc.ar.as_mut() {
+                ar.st.pos = ar.st.pos.saturating_sub(keep);
+            }
         }
     }
 
@@ -788,8 +819,10 @@ impl JpegDecoder {
     fn segment(&mut self, code: u8, body: &[u8], at: u64) -> Result<(), ImagingError> {
         let fail = |m: &str| Err(ImagingError::format(m).at(at));
         match code {
-            0xC0..=0xC3 => self.frame(code, body, at),
-            0xC9..=0xCB => fail("arithmetic-coded JPEG is not supported yet"),
+            0xC0..=0xC3 | 0xC9 => self.frame(code, body, at),
+            0xCA => fail("arithmetic-coded progressive JPEG is not supported yet"),
+            0xCB => fail("arithmetic-coded lossless JPEG is not supported yet"),
+            0xCC => self.dac(body, at),
             0xC5..=0xC7 | 0xCD..=0xCF | 0xDE | 0xDF => fail("hierarchical JPEG is not supported"),
             0xF7 => fail("JPEG-LS files are not supported"),
             0xC4 => self.dht(body, at),
@@ -811,7 +844,7 @@ impl JpegDecoder {
                 }
                 Ok(())
             }
-            0xC8 | 0xCC | 0xF0..=0xFD => Ok(()),
+            0xC8 | 0xF0..=0xFD => Ok(()),
             _ => self.soft(format!("unknown marker 0xFF{code:02X}"), at),
         }
     }
@@ -861,6 +894,7 @@ impl JpegDecoder {
         if b.len() != 6 + 3 * nf {
             return fail("the frame header's length does not match its component count".into());
         }
+        let arith = code >= 0xC9;
         let lossless = code == 0xC3;
         if lossless {
             if !(2..=16).contains(&p) {
@@ -911,6 +945,11 @@ impl JpegDecoder {
         if wid == 0 {
             return fail("the image width is zero".into());
         }
+        if hgt == 0 && arith {
+            return fail(
+                "a height of zero (set later by a DNL marker) is not supported yet in arithmetic-coded files".into(),
+            );
+        }
         self.opts.limits.check(wid as u64, hgt.max(1) as u64).map_err(|e| e.at(at))?;
         let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
         let vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
@@ -949,13 +988,14 @@ impl JpegDecoder {
         let components =
             comps.iter().map(|c| Component { id: c.id, h: c.h as u8, v: c.v as u8, quant_table: c.tq }).collect();
         let wait = (hgt == 0).then(Wait::default);
-        self.frame = Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2, lossless, precision: p, wait });
+        self.frame =
+            Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2, lossless, precision: p, arith, wait });
         self.header = Some(JpegHeader {
             width: wid as u32,
             height: hgt as u32,
             precision: p,
             process,
-            coding: Coding::Huffman,
+            coding: if arith { Coding::Arithmetic } else { Coding::Huffman },
             color: JpegColor::Grey,
             components,
             restart_interval: 0,
@@ -963,6 +1003,36 @@ impl JpegDecoder {
             color_transform: self.transform,
         });
         self.update_color();
+        Ok(())
+    }
+
+    /// A DAC segment: arithmetic conditioning for DC tables (bounds L and U) and AC tables (Kx).
+    fn dac(&mut self, b: &[u8], at: u64) -> Result<(), ImagingError> {
+        let fail = |m: String| Err(ImagingError::format(m).at(at));
+        if !b.len().is_multiple_of(2) {
+            return fail("the DAC segment's length is not a multiple of 2".into());
+        }
+        for p in b.chunks(2) {
+            let (tc, tb, cs) = (p[0] >> 4, (p[0] & 15) as usize, p[1]);
+            if tc > 1 {
+                return fail(format!("a DAC segment's table class {tc} is not 0 or 1"));
+            }
+            if tb > 3 {
+                return fail(format!("arithmetic conditioning table {tb} is past 3"));
+            }
+            if tc == 0 {
+                let (l, u) = (cs & 15, cs >> 4);
+                if l > u {
+                    return fail(format!("DC conditioning bounds L {l}, U {u} are not valid (0 <= L <= U <= 15)"));
+                }
+                self.cond[tb] = (l, u);
+            } else {
+                if cs == 0 || cs > 63 {
+                    return fail(format!("AC conditioning Kx {cs} is not valid (1 to 63)"));
+                }
+                self.kx[tb] = cs;
+            }
+        }
         Ok(())
     }
 
@@ -1070,7 +1140,8 @@ impl JpegDecoder {
         let (ss, se, a) = (b[1 + 2 * ns], b[2 + 2 * ns], b[3 + 2 * ns]);
         let (ah, al) = (a >> 4, a & 15);
         let frame = self.frame.as_ref().expect("checked above");
-        let (progressive, lossless, precision) = (frame.progressive, frame.lossless, frame.precision);
+        let (progressive, lossless, precision, arith) =
+            (frame.progressive, frame.lossless, frame.precision, frame.arith);
         let mut ll = None;
         let prog = if progressive {
             if ss > se || se > 63 || (ss == 0) != (se == 0) {
@@ -1109,6 +1180,7 @@ impl JpegDecoder {
             None
         };
         let (need_dc, need_ac) = match prog {
+            _ if arith => (false, false),
             None => (true, !lossless),
             Some((ss, _, ah, _)) => (ss == 0 && ah == 0, ss > 0),
         };
@@ -1170,6 +1242,20 @@ impl JpegDecoder {
                 h.restart_interval = self.restart;
             }
         }
+        let ar = arith.then(|| {
+            let mut tno = [(0, 0); 4];
+            for (t, &(_, td, ta)) in tno.iter_mut().zip(&picks) {
+                *t = (td as u8, ta as u8);
+            }
+            Box::new(ArScan {
+                st: ArithState::at(self.pos),
+                stats: Stats::new(),
+                dctx: [0; 4],
+                tno,
+                cond: self.cond,
+                kx: self.kx,
+            })
+        });
         self.scans += 1;
         self.scan = Some(Scan {
             comps,
@@ -1190,6 +1276,7 @@ impl JpegDecoder {
             mark: None,
             scanned_to: self.pos,
             search: self.pos,
+            ar,
         });
         self.state = State::Scan;
         Ok(())
@@ -1480,6 +1567,11 @@ impl JpegDecoder {
         sc.mark = None;
         sc.scanned_to = i + 2;
         sc.search = i + 2;
+        if let Some(ar) = sc.ar.as_mut() {
+            ar.st = ArithState::at(i + 2);
+            ar.stats.reset();
+            ar.dctx = [0; 4];
+        }
     }
 
     /// Commits a decoded MCU: the reader moves on, and a restart marker is due at the end of an interval.
@@ -1517,6 +1609,13 @@ impl JpegDecoder {
                 Phase::Done => return Ok(true),
                 Phase::Mcu => {
                     if sc.next >= sc.total {
+                        if sc.ar.is_some() {
+                            match find_marker(&self.buf, sc.bits.pos) {
+                                None if !end => return Ok(false),
+                                Some((junk, i, _)) if junk <= ARITH_TAIL => sc.bits = BitState::at(i),
+                                _ => {}
+                            }
+                        }
                         sc.bits = sc.bits.aligned();
                         sc.phase = Phase::Done;
                         if sc.eobrun > 0 {
@@ -1600,6 +1699,59 @@ impl JpegDecoder {
                             t.copy_from_slice(&frame.comps[ci].coef[idx * 64..idx * 64 + 64]);
                         }
                     }
+                    if let Some(ar) = sc.ar.as_mut() {
+                        let mut rd = ArithReader::new(&self.buf, ar.st, end, &mut ar.stats);
+                        let mut preds = sc.preds;
+                        let mut dctx = ar.dctx;
+                        let mut res = Ok(());
+                        let mut k = 0;
+                        for (si, &(ci, _, _)) in sc.comps.iter().enumerate() {
+                            let n = if sc.comps.len() == 1 { 1 } else { frame.comps[ci].h * frame.comps[ci].v };
+                            let (td, ta) = (ar.tno[si].0 as usize, ar.tno[si].1 as usize);
+                            for _ in 0..n {
+                                if res.is_ok() {
+                                    let blk = &mut tmp[k];
+                                    *blk = [0; 64];
+                                    res = rd.dc_diff(arith::dc_base(td), &mut dctx[si], ar.cond[td]).and_then(|d| {
+                                        preds[si] = preds[si].wrapping_add(d);
+                                        blk[0] = clamp16(preds[si]);
+                                        rd.ac_first(arith::ac_base(ta), ar.kx[ta], (1, 63), |k, v| {
+                                            blk[ZIGZAG[k] as usize] = clamp16(v)
+                                        })
+                                    });
+                                }
+                                k += 1;
+                            }
+                        }
+                        let (starved, over, st) = (rd.starved, rd.overran(), rd.s);
+                        if starved {
+                            ar.stats.undo();
+                            return Ok(false);
+                        }
+                        if res.is_ok() && over {
+                            res = Err("the file ends inside the scan data");
+                        }
+                        match res {
+                            Ok(()) => {
+                                ar.stats.commit();
+                                ar.st = st;
+                                ar.dctx = dctx;
+                                let frame = self.frame.as_mut().expect("a scan has a frame");
+                                for (b, &(ci, idx)) in tmp.iter().zip(&dest).take(nb) {
+                                    frame.comps[ci].coef[idx * 64..idx * 64 + 64].copy_from_slice(b);
+                                }
+                                sc.preds = preds;
+                                self.advance(sc, BitState::at(st.pos))?;
+                            }
+                            Err(m) => {
+                                ar.stats.undo();
+                                let mut bs = BitState::at(st.pos);
+                                bs.eof = st.eof;
+                                self.mcu_failed(sc, bs, m.to_string())?;
+                            }
+                        }
+                        continue;
+                    }
                     let mut rd = Reader::new(&self.buf, sc.bits, end);
                     let mut preds = sc.preds;
                     let mut eobrun = sc.eobrun;
@@ -1666,6 +1818,7 @@ impl JpegDecoder {
                         self.damage(sc, "the file ends inside the scan data".into(), at, n)?;
                         continue;
                     };
+                    let junk = if sc.ar.is_some() && junk <= ARITH_TAIL { 0 } else { junk };
                     let expect = 0xD0 + (sc.interval % 8) as u8;
                     let rst = (0xD0..=0xD7).contains(&c);
                     if row_end && !rst {

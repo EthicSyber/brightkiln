@@ -132,6 +132,23 @@
   orientation after scaling, snapshots included; lossless files ignore it. Tests: DNL twins of every kind of file
   (whole, in pieces, snapshots, probe), every DNL problem, scaled output against a float reference (an eighth
   exactly), eighth-size previews from a progressive file's DC scans; the fuzz target covers the scales.
+- Piece 2c3a1, arithmetic-coded sequential JPEG decoding (SOF9, 8 and 12 bits): the standard's adaptive binary
+  arithmetic decoder (probability estimation state machine, renormalization, byte stuffing, zeros supplied at a
+  marker) and its DC and AC coding models, written in-house in `jpeg/arith.rs`. The decoder's registers are a Copy
+  state and the statistics roll back through a journal, so an MCU that runs out of input is decoded again later and
+  pieces of any size give the same result; restart intervals reset the statistics. DAC segments set the conditioning
+  (DC bounds L and U, AC Kx; defaults 0, 1, 5), are checked in every file, and may come before the frame header.
+  Up to 4 bytes a coder leaves unread before the marker that ends its data are not junk. The header reports
+  `Coding::Arithmetic`. New errors: "the DAC segment's length is not a multiple of 2", "a DAC segment's table class
+  N is not 0 or 1", "arithmetic conditioning table N is past 3", "DC conditioning bounds L l, U u are not valid (0
+  <= L <= U <= 15)", "AC conditioning Kx k is not valid (1 to 63)", "an arithmetic-coded magnitude is too large", "an
+  arithmetic-coded zero run goes past the end of its band"; until piece 2c3a2, "arithmetic-coded progressive JPEG
+  is not supported yet", "arithmetic-coded lossless JPEG is not supported yet" and "a height of zero (set later by a
+  DNL marker) is not supported yet in arithmetic-coded files" replace the old single message. The test-side JPEG
+  writer moved to tests/jpeg_writer/ (shared by the JPEG tests) and gained an arithmetic encoder; tests in
+  tests/imaging_jpeg_arith.rs: arithmetic twins equal their Huffman twins bit for bit (every colour, sampling,
+  precision, conditioning, restarts, stripped or kept trailing zeros; whole, in pieces, with snapshots, strict),
+  DAC problems, coding errors, damage and truncation.
 
 ## 0.32.0 (2026-11-11)
 

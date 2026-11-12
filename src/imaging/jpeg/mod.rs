@@ -13,6 +13,26 @@
 //! coded in one scan). [`JpegDecoder::snapshot`] renders the image as decoded so far, for previews while a file
 //! arrives; [`JpegDecoder::scans_done`] says how many scans have been read.
 //!
+//! Arithmetic-coded sequential files ([`Coding::Arithmetic`], 8 or 12 bits) decode to exactly the pixels of their
+//! Huffman-coded twins (the same coefficients). DAC segments set the coding models' conditioning (the bounds L and
+//! U for DC differences, Kx for AC coefficients, per table); a file that gives none gets the defaults 0, 1 and 5.
+//! Arithmetic coding supplies zeros once its data reaches a marker, so data that is simply missing before a marker
+//! cannot be told from data an encoder left out on purpose: lost bytes inside an interval show only as wrong
+//! pixels, while a restart marker out of order or a file that ends inside the data is damage as above.
+//!
+//! ```
+//! use brightkiln::imaging::jpeg::{self, Coding};
+//! // an 8 x 8 arithmetic-coded grey file: every quantizer 1, one block whose DC coefficient is 16
+//! let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+//! f.extend([1u8; 64]);
+//! f.extend([0xFF, 0xC9, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
+//! f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 0, 63, 0]);
+//! f.extend([0xD1, 0x20, 0xFF, 0xD9]); // the coded difference +16 and an end of block, then the end of the image
+//! let d = jpeg::decode(&f, &jpeg::DecodeOptions::default()).unwrap();
+//! assert_eq!(d.header.coding, Coding::Arithmetic);
+//! assert_eq!(d.raster.to_bytes(), vec![130; 64]); // 128 + 16 / 8
+//! ```
+//!
 //! Lossless files (prediction coding, [`Process::Lossless`]) with 2 to 16 bits per sample, any of the seven
 //! predictors and any point transform decode exactly: each sample comes out as coded, shifted left by the point
 //! transform. Samples that damage skips are mid grey, as blocks are.
@@ -74,6 +94,7 @@
 //! assert!(d.warnings.is_empty());
 //! ```
 
+mod arith;
 mod bits;
 mod decode;
 mod huffman;
