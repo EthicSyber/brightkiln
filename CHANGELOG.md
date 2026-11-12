@@ -117,6 +117,21 @@
   Tests: a test-side lossless writer (every predictor, precision 2 to 16, colour, sampling, point transform and
   restart interval) checked sample for sample, random files whole and in pieces with snapshots, damaged intervals,
   every message.
+- Piece 2c2b2, DNL markers and scaled JPEG decoding: a frame height of zero set by a DNL marker after the first
+  scan works for sequential, progressive and lossless files: the first scan's rows grow as they arrive (within
+  `max_height`, `max_pixels` and 65535 rows), the scan ends at padding on a row boundary, and the header says 0 and
+  `snapshot` gives `None` until the height is known. A missing DNL, or one asking for more rows than were decoded, is
+  damage (with `allow_partial`: the decoded rows, or the missing rows mid grey); one short of the decoded rows is a
+  warning and drops the extra rows. New errors: "the frame's height is zero and no DNL marker follows the first
+  scan", "the DNL marker's height N needs more rows than the first scan decoded (M)", "the DNL marker must follow
+  the first scan", "the DNL segment's length is not 4", "the DNL marker's height is zero", "the image data goes past
+  65535 rows"; soft: "the DNL marker's height N is short of the decoded rows (M); the extra rows were dropped". The
+  old "a height of zero (set later by a DNL marker) is not supported" is gone. `DecodeOptions::scale` with
+  `Scale { Full, Half, Quarter, Eighth }` (`divisor()`) decodes at reduced size with 4 x 4, 2 x 2 and 1 x 1 integer
+  inverse transforms on each block's lowest frequencies (1 x 1 is the block mean exactly), output `ceil(size / d)`,
+  orientation after scaling, snapshots included; lossless files ignore it. Tests: DNL twins of every kind of file
+  (whole, in pieces, snapshots, probe), every DNL problem, scaled output against a float reference (an eighth
+  exactly), eighth-size previews from a progressive file's DC scans; the fuzz target covers the scales.
 
 ## 0.32.0 (2026-11-11)
 

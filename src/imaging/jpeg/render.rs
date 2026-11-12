@@ -1,7 +1,7 @@
 //! The output stage: inverse DCT of every block into component planes, upsampling with exact integer weights,
 //! colour conversion and writing the raster's rows.
 
-use super::idct::idct8x8;
+use super::idct::idct_scaled;
 use super::{CmykOutput, JpegColor, Upsampling};
 use crate::imaging::{Depth, ImagingError, Mode, PixelFormat, Raster};
 use std::borrow::Cow;
@@ -17,7 +17,7 @@ pub(crate) struct CompData<'a> {
     /// Blocks per row and rows of blocks held (samples for lossless files).
     pub(crate) bw: usize,
     pub(crate) bh: usize,
-    /// The component's own size in samples.
+    /// The component's own size in output samples (reduced with the output).
     pub(crate) cw: usize,
     pub(crate) ch: usize,
     /// Sampling factors.
@@ -27,6 +27,7 @@ pub(crate) struct CompData<'a> {
 
 /// What to render.
 pub(crate) struct Job<'a> {
+    /// The output size (reduced when `n` is below 8).
     pub(crate) w: u32,
     pub(crate) h: u32,
     pub(crate) precision: u8,
@@ -38,6 +39,8 @@ pub(crate) struct Job<'a> {
     pub(crate) inverted: bool,
     pub(crate) cmyk: CmykOutput,
     pub(crate) upsampling: Upsampling,
+    /// Samples per block side in the output: 8 at full size, 4, 2 or 1 for reduced output (8 for lossless files).
+    pub(crate) n: usize,
 }
 
 fn alloc<T: Clone + Default>(n: usize) -> Result<Vec<T>, ImagingError> {
@@ -47,14 +50,14 @@ fn alloc<T: Clone + Default>(n: usize) -> Result<Vec<T>, ImagingError> {
     Ok(v)
 }
 
-/// Inverse-transforms every block of a component into a plane of `bw * 8` by `bh * 8` samples (a lossless
+/// Inverse-transforms every block of a component into a plane of `bw * n` by `bh * n` samples (a lossless
 /// component's samples are its plane); returns the plane and its row width.
-fn plane<'a>(c: &CompData<'a>, precision: u8) -> Result<(Cow<'a, [u16]>, usize), ImagingError> {
+fn plane<'a>(c: &CompData<'a>, precision: u8, n: usize) -> Result<(Cow<'a, [u16]>, usize), ImagingError> {
     if let Some(s) = c.samples {
         return Ok((Cow::Borrowed(s), c.bw));
     }
-    let pw = c.bw * 8;
-    let mut out = alloc::<u16>(pw * c.bh * 8)?;
+    let pw = c.bw * n;
+    let mut out = alloc::<u16>(pw * c.bh * n)?;
     let center = 1i32 << (precision - 1);
     let maxv = (1i32 << precision) - 1;
     let mut deq = [0i32; 64];
@@ -65,11 +68,11 @@ fn plane<'a>(c: &CompData<'a>, precision: u8) -> Result<(Cow<'a, [u16]>, usize),
             for i in 0..64 {
                 deq[i] = blk[i] as i32 * c.q[i] as i32;
             }
-            idct8x8(&deq, &mut px);
-            for y in 0..8 {
-                let row = &mut out[(by * 8 + y) * pw + bx * 8..][..8];
-                for x in 0..8 {
-                    row[x] = (px[y * 8 + x] + center).clamp(0, maxv) as u16;
+            idct_scaled(&deq, n, &mut px);
+            for y in 0..n {
+                let row = &mut out[(by * n + y) * pw + bx * n..][..n];
+                for x in 0..n {
+                    row[x] = (px[y * n + x] + center).clamp(0, maxv) as u16;
                 }
             }
         }
@@ -109,7 +112,7 @@ fn axis(out: usize, len: usize, f: usize, max: usize) -> Vec<(usize, usize, u32)
 pub(crate) fn render(job: &Job) -> Result<Raster, ImagingError> {
     let (w, h) = (job.w as usize, job.h as usize);
     let maxv = (1u32 << job.precision) - 1;
-    let planes = job.comps.iter().map(|c| plane(c, job.precision)).collect::<Result<Vec<_>, _>>()?;
+    let planes = job.comps.iter().map(|c| plane(c, job.precision, job.n)).collect::<Result<Vec<_>, _>>()?;
     let mode = match job.color {
         JpegColor::Grey => Mode::Grey,
         JpegColor::YCbCr | JpegColor::Rgb => Mode::Rgb,

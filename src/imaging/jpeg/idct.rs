@@ -11,6 +11,15 @@ const K: [[i64; 8]; 4] = [
     [370728, 102284, -484379, -291279, 370728, 435930, -200636, -514214],
 ];
 
+/// The 4-point and 2-point versions of `K` for reduced output (`cos((2x + 1) u pi / 2N)`), all rows written out.
+const K4: [[i64; 4]; 4] = [
+    [370728, 484379, 370728, 200636],
+    [370728, 200636, -370728, -484379],
+    [370728, -200636, -370728, 484379],
+    [370728, -484379, 370728, -200636],
+];
+const K2: [[i64; 2]; 2] = [[370728, 370728], [370728, -370728]];
+
 /// Fraction bits of `K`.
 const KB: u32 = 20;
 /// Extra fraction bits kept between the passes.
@@ -55,6 +64,47 @@ pub(crate) fn idct8x8(coef: &[i32; 64], out: &mut [i32; 64]) {
         pass(&mid[y], &mut row);
         for x in 0..8 {
             out[y * 8 + x] = ((row[x] + half) >> (KB + MID)) as i32;
+        }
+    }
+}
+
+fn k_small(n: usize, x: usize, u: usize) -> i64 {
+    if n == 4 {
+        K4[x][u]
+    } else {
+        K2[x][u]
+    }
+}
+
+/// Inverse-transforms the top-left `n` x `n` dequantized coefficients (natural order, stride 8) into an `n` x `n`
+/// block of rounded sample differences (row-major, in the first `n * n` entries of `out`), for output reduced by
+/// 8 / `n`. `n` is 8, 4, 2 or 1; the block keeps the 8 x 8 block's mean, and 1 x 1 is exactly `(DC + 4) >> 3`.
+pub(crate) fn idct_scaled(coef: &[i32; 64], n: usize, out: &mut [i32; 64]) {
+    match n {
+        8 => idct8x8(coef, out),
+        1 => out[0] = (coef[0].clamp(-65536, 65535) + 4) >> 3,
+        _ => {
+            let mut mid = [[0i64; 4]; 4];
+            let half = 1i64 << (KB - MID - 1);
+            for u in 0..n {
+                for (y, row) in mid.iter_mut().enumerate().take(n) {
+                    let mut s = 0i64;
+                    for v in 0..n {
+                        s += k_small(n, y, v) * coef[v * 8 + u].clamp(-65536, 65535) as i64;
+                    }
+                    row[u] = (s + half) >> (KB - MID);
+                }
+            }
+            let half = 1i64 << (KB + MID - 1);
+            for y in 0..n {
+                for x in 0..n {
+                    let mut s = 0i64;
+                    for (u, m) in mid[y].iter().enumerate().take(n) {
+                        s += k_small(n, x, u) * m;
+                    }
+                    out[y * n + x] = ((s + half) >> (KB + MID)) as i32;
+                }
+            }
         }
     }
 }
@@ -138,6 +188,60 @@ mod tests {
                 }
                 assert!(sq_sum.iter().sum::<i64>() as f64 / (64.0 * n) <= 0.02);
                 assert!((err_sum.iter().sum::<i64>() as f64 / (64.0 * n)).abs() <= 0.0015);
+            }
+        }
+    }
+
+    /// The reduced transform's definition: `cos((2x + 1) u pi / 2N)` with the 8 x 8 transform's c(u) / 2.
+    fn cosine_n(n: usize, x: usize, u: usize) -> f64 {
+        let c = if u == 0 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
+        c / 2.0 * ((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI / (2 * n) as f64).cos()
+    }
+
+    #[test]
+    fn reduced_constants_match_their_definition() {
+        for n in [4, 2] {
+            for x in 0..n {
+                for u in 0..n {
+                    assert_eq!(k_small(n, x, u), (cosine_n(n, x, u) * (1u64 << KB) as f64).round() as i64);
+                }
+            }
+        }
+    }
+
+    /// Reduced transforms against a float reference over the top-left coefficients: within 1 everywhere, and 1 x 1
+    /// exactly the DC divided by 8 rounded half up.
+    #[test]
+    fn reduced_transforms_match_the_float_reference() {
+        let mut seed = 7u64;
+        let mut rnd = |l: i64, h: i64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            l + ((seed >> 33) % (h - l + 1) as u64) as i64
+        };
+        for round in 0..20_000 {
+            let range = [64, 1024, 16384, 65536][round % 4];
+            let coef: [i32; 64] = std::array::from_fn(|_| rnd(-range, range - 1) as i32);
+            for n in [8usize, 4, 2, 1] {
+                let mut ours = [0i32; 64];
+                idct_scaled(&coef, n, &mut ours);
+                for y in 0..n {
+                    for x in 0..n {
+                        let mut f = 0.0;
+                        for v in 0..n {
+                            for u in 0..n {
+                                f += cosine_n(n, x, u) * cosine_n(n, y, v) * coef[v * 8 + u] as f64;
+                            }
+                        }
+                        // 1 x 1 exactly, without float rounding at the halves
+                        let want = if n == 1 { (coef[0] as i64 + 4).div_euclid(8) } else { (f + 0.5).floor() as i64 };
+                        let d = ours[y * n + x] as i64 - want;
+                        if n == 1 {
+                            assert_eq!(d, 0, "1 x 1 of {}", coef[0]);
+                        } else {
+                            assert!(d.abs() <= 1, "{n} x {n}: error {d}");
+                        }
+                    }
+                }
             }
         }
     }

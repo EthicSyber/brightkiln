@@ -17,6 +17,14 @@
 //! predictors and any point transform decode exactly: each sample comes out as coded, shifted left by the point
 //! transform. Samples that damage skips are mid grey, as blocks are.
 //!
+//! A frame header may give a height of zero and leave it to a DNL marker after the first scan; such files are
+//! read as they arrive (the first scan's rows grow as they come, within the limits), and the header and
+//! [`JpegDecoder::snapshot`] wait for the height: the header says 0 and the snapshot is `None` until then. A
+//! missing or wrong DNL marker is damage: an error, or with [`DecodeOptions::allow_partial`] a warning, keeping the
+//! rows that were decoded (rows the marker adds beyond them are mid grey).
+//!
+//! [`DecodeOptions::scale`] decodes at a half, a quarter or an eighth of the size for a fraction of the work.
+//!
 //! ```
 //! use brightkiln::imaging::jpeg::{self, Process};
 //! // a 4 x 2 lossless grey file: 8-bit samples, predictor 1, point transform 1, every difference zero
@@ -234,14 +242,82 @@ pub enum Upsampling {
     Nearest,
 }
 
+/// The size to decode at ([`DecodeOptions::scale`]).
+///
+/// Reduced sizes use smaller inverse transforms on each block's lowest frequencies, so they cost a fraction of a
+/// full decode and look like a well-filtered smaller image. The output is `ceil(width / d)` by
+/// `ceil(height / d)` for the divisor `d`; the header keeps the full size, and the orientation is applied after
+/// scaling. At [`Scale::Eighth`] every block becomes one pixel, its mean, so a progressive file's first scan
+/// already gives the final eighth-size image: a nearly free preview through [`JpegDecoder::snapshot`].
+///
+/// ```
+/// use brightkiln::imaging::jpeg::{self, DecodeOptions, Scale};
+/// # fn tiny(w: u16, h: u16) -> Vec<u8> {
+/// #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+/// #     f.extend([1u8; 64]);
+/// #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+/// #     for class in [0x00u8, 0x10] {
+/// #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+/// #         f.extend([0u8; 16]);
+/// #     }
+/// #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+/// #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+/// #     let mut data = vec![0u8; bits.div_ceil(8)];
+/// #     if bits % 8 != 0 {
+/// #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+/// #     }
+/// #     f.extend(data);
+/// #     f.extend([0xFF, 0xD9]);
+/// #     f
+/// # }
+/// // `tiny` builds a small mid-grey file
+/// let f = tiny(100, 30);
+/// let o = DecodeOptions { scale: Scale::Quarter, ..DecodeOptions::default() };
+/// let d = jpeg::decode(&f, &o).unwrap();
+/// assert_eq!((d.raster.width(), d.raster.height()), (25, 8));
+/// assert_eq!((d.header.width, d.header.height), (100, 30));
+/// assert_eq!(Scale::Quarter.divisor(), 4);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Scale {
+    /// Full size.
+    #[default]
+    Full,
+    /// Half the width and height (rounded up).
+    Half,
+    /// A quarter of the width and height (rounded up).
+    Quarter,
+    /// An eighth of the width and height (rounded up): one pixel per block.
+    Eighth,
+}
+
+impl Scale {
+    /// What the width and height are divided by: 1, 2, 4 or 8.
+    ///
+    /// ```
+    /// use brightkiln::imaging::jpeg::Scale;
+    /// let (w, h) = (1001u32, 600u32);
+    /// let d = Scale::Eighth.divisor();
+    /// assert_eq!((w.div_ceil(d), h.div_ceil(d)), (126, 75));
+    /// ```
+    pub fn divisor(self) -> u32 {
+        match self {
+            Scale::Full => 1,
+            Scale::Half => 2,
+            Scale::Quarter => 4,
+            Scale::Eighth => 8,
+        }
+    }
+}
+
 /// Options for reading JPEG files.
 ///
 /// ```
-/// use brightkiln::imaging::jpeg::{CmykOutput, DecodeOptions, Upsampling};
+/// use brightkiln::imaging::jpeg::{CmykOutput, DecodeOptions, Scale, Upsampling};
 /// let o = DecodeOptions::default();
 /// assert!(o.apply_orientation && o.keep_metadata && !o.strict && !o.allow_partial);
 /// assert_eq!((o.cmyk, o.upsampling), (CmykOutput::Rgb, Upsampling::Linear));
-/// assert_eq!(o.max_scans, 1000);
+/// assert_eq!((o.max_scans, o.scale), (1000, Scale::Full));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodeOptions {
@@ -265,6 +341,9 @@ pub struct DecodeOptions {
     /// The most scans a file may have (default 1000): a guard against files made of a great many tiny scans, each
     /// of which costs a pass over the image. Real progressive files have about 10.
     pub max_scans: u32,
+    /// Decode at full size (the default) or reduced by 2, 4 or 8, which is much cheaper: see [`Scale`]. Lossless
+    /// files ignore it and always come out at full size.
+    pub scale: Scale,
 }
 
 impl Default for DecodeOptions {
@@ -278,6 +357,7 @@ impl Default for DecodeOptions {
             cmyk: CmykOutput::Rgb,
             upsampling: Upsampling::Linear,
             max_scans: 1000,
+            scale: Scale::Full,
         }
     }
 }

@@ -5,7 +5,7 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     let limits = Limits { max_pixels: 1 << 22, max_metadata: 1 << 22, ..Limits::default() };
     // the options come from the length, so a file's own bytes stay free to be valid
-    let flags = data.len() % 16;
+    let flags = data.len() % 64;
     let opts = jpeg::DecodeOptions {
         limits,
         allow_partial: flags & 1 == 1,
@@ -13,6 +13,7 @@ fuzz_target!(|data: &[u8]| {
         cmyk: if flags & 4 == 4 { jpeg::CmykOutput::Keep } else { jpeg::CmykOutput::Rgb },
         upsampling: if flags & 8 == 8 { jpeg::Upsampling::Nearest } else { jpeg::Upsampling::Linear },
         max_scans: 64,
+        scale: [jpeg::Scale::Full, jpeg::Scale::Half, jpeg::Scale::Quarter, jpeg::Scale::Eighth][flags >> 4],
         ..jpeg::DecodeOptions::default()
     };
     let whole = jpeg::decode(data, &opts);

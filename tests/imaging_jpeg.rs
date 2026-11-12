@@ -1,9 +1,9 @@
 //! JPEG decoding: every sampling, colour and precision against a float reference; pieces against whole files;
-//! metadata; damage; structural errors and warnings; lossless files decoded exactly. Files come from a test-side
-//! writer.
+//! metadata; damage; structural errors and warnings; lossless files decoded exactly; heights set by DNL markers;
+//! scaled output. Files come from a test-side writer.
 #![allow(clippy::needless_range_loop)]
 
-use brightkiln::imaging::jpeg::{self, CmykOutput, DecodeOptions, JpegColor, JpegDecoder, Process, Upsampling};
+use brightkiln::imaging::jpeg::{self, CmykOutput, DecodeOptions, JpegColor, JpegDecoder, Process, Scale, Upsampling};
 use brightkiln::imaging::{
     Density, DensityUnit, Depth, ErrorKind, ImagingError, Limits, Mode, Orientation, PixelFormat, Raster,
 };
@@ -943,7 +943,7 @@ fn structural_errors() {
     assert_eq!(err_of(&with(sof + 4, 10)).message, "10-bit precision is not supported (8 or 12 bits)");
     let mut g = f.clone();
     g[sof + 5..sof + 7].fill(0);
-    assert_eq!(err_of(&g).message, "a height of zero (set later by a DNL marker) is not supported");
+    assert_eq!(err_of(&g).message, "the frame's height is zero and no DNL marker follows the first scan");
     let mut g = f.clone();
     g[sof + 7..sof + 9].fill(0);
     assert_eq!(err_of(&g).message, "the image width is zero");
@@ -2203,4 +2203,425 @@ fn lossless_sixteen_bit_extremes() {
         check_lossless(&s, pred, 0, false);
         check_lossless(&s, pred, 15, false);
     }
+}
+
+// ---------------------------------------------------------------- DNL markers and scaled output
+
+/// The offset of the first segment whose marker `want` accepts, walking the segments from SOI.
+fn seg_walk(f: &[u8], want: impl Fn(u8) -> bool) -> usize {
+    let mut i = 2;
+    loop {
+        assert_eq!(f[i], 0xFF);
+        if want(f[i + 1]) {
+            return i;
+        }
+        i += 2 + ((f[i + 2] as usize) << 8 | f[i + 3] as usize);
+    }
+}
+
+/// Where the first scan's entropy-coded data starts and ends (the next marker that is not a restart marker).
+fn first_scan(f: &[u8]) -> (usize, usize) {
+    let sos = seg_walk(f, |m| m == 0xDA);
+    let start = sos + 2 + ((f[sos + 2] as usize) << 8 | f[sos + 3] as usize);
+    let mut i = start;
+    while !(f[i] == 0xFF && f[i + 1] != 0 && !(0xD0..=0xD7).contains(&f[i + 1])) {
+        i += 1;
+    }
+    (start, i)
+}
+
+/// Where a DNL segment goes, and what it holds.
+#[derive(Clone, Copy, Debug)]
+enum Dnl {
+    /// Right after the first scan, with this height.
+    Right(u16),
+    /// None at all.
+    Absent,
+    /// Before the first scan.
+    Before,
+    /// After the first scan, but behind a comment segment.
+    Late(u16),
+    /// Right after the first scan, with this body.
+    Raw(&'static [u8]),
+}
+
+fn dnl_seg(body: &[u8]) -> Vec<u8> {
+    [&[0xFF, 0xDC, 0, 2 + body.len() as u8], body].concat()
+}
+
+/// The file with its frame header's height set to zero and a DNL segment placed as `d` says.
+fn with_dnl(f: &[u8], d: Dnl) -> Vec<u8> {
+    let mut g = f.to_vec();
+    let sof = seg_walk(&g, |m| (0xC0..=0xC3).contains(&m));
+    g[sof + 5..sof + 7].fill(0);
+    let end = first_scan(&g).1;
+    let (at, seg) = match d {
+        Dnl::Right(h) => (end, dnl_seg(&h.to_be_bytes())),
+        Dnl::Absent => return g,
+        Dnl::Before => (seg_walk(&g, |m| m == 0xDA), dnl_seg(&8u16.to_be_bytes())),
+        Dnl::Late(h) => (end, [&[0xFF, 0xFE, 0, 4, b'h', b'i'], dnl_seg(&h.to_be_bytes()).as_slice()].concat()),
+        Dnl::Raw(body) => (end, dnl_seg(body)),
+    };
+    g.splice(at..at, seg);
+    g
+}
+
+/// A file with its height in a DNL marker decodes exactly as the file itself, whole or in pieces; before the
+/// marker the header says 0 and there is no snapshot.
+fn check_dnl_twin(f: &[u8], o: &DecodeOptions, sizes: &[usize]) {
+    let twin = jpeg::decode(f, o).unwrap();
+    let g = with_dnl(f, Dnl::Right(twin.header.height as u16));
+    let d = jpeg::decode(&g, o).unwrap_or_else(|e| panic!("{:?}: {e}", twin.header));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    assert!(d.raster == twin.raster, "{:?}: the DNL file differs from its twin", twin.header);
+    assert_eq!(d.header, twin.header);
+    same(&Ok(d), &pieces_with_snapshots(&g, sizes, o));
+    let mut dec = JpegDecoder::new(o);
+    dec.feed(&g[..first_scan(&g).1]).unwrap();
+    assert_eq!(dec.header().unwrap().height, 0);
+    assert!(dec.snapshot().unwrap().is_none());
+    assert_eq!(jpeg::probe(&g).unwrap().height, 0);
+}
+
+#[test]
+fn dnl_files_decode_like_their_twins() {
+    let samplings: [&[(usize, usize)]; 4] = [&[(1, 1)], &[(2, 1), (1, 1)], &[(2, 2), (1, 1)], &[(1, 2), (1, 1)]];
+    let mut k = 0u64;
+    for color in [Color::Grey, Color::Jfif, Color::RgbIds, Color::CmykApp14] {
+        for smp in samplings {
+            let n = color.comps();
+            let hv: Vec<_> =
+                (0..n).map(|c| if c == 0 || c == 3 { smp[0] } else { *smp.get(1).unwrap_or(&smp[0]) }).collect();
+            for restart in [0u16, 2, 5] {
+                for interleave in [true, false] {
+                    k += 1;
+                    let s = Spec {
+                        hv: hv.clone(),
+                        precision: if k.is_multiple_of(2) { 12 } else { 8 },
+                        restart,
+                        interleave,
+                        seed: k,
+                        kind: (k % 3) as u32,
+                        ..Spec::new(29 + (k % 5) as usize, 17 + (k % 7) as usize, color)
+                    };
+                    let o = opts_keep();
+                    let sizes = [1 + (k % 50) as usize, 97, 300];
+                    let e = encode(&s);
+                    check_dnl_twin(&e.file, &o, &sizes);
+                    check_dnl_twin(&prog_file(&s, &e, &std_script(&s), 0).file, &o, &sizes);
+                    let ls = Spec { precision: 2 + (k % 15) as u8, ..s.clone() };
+                    let pt = (k % 3) as u8 % (ls.precision - 1);
+                    check_dnl_twin(&encode_lossless(&ls, 1 + (k % 7) as u8, pt).file, &o, &sizes);
+                }
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #[test]
+    fn random_dnl_files_decode_like_their_twins(w in 1..40usize, h in 1..40usize, ci in 0..8usize,
+                                                hv in prop::collection::vec((1..5usize, 1..5usize), 4),
+                                                kind in 0..3u8, restart in 0..6u16, seed: u64,
+                                                sizes in prop::collection::vec(1..300usize, 1..4)) {
+        random_dnl(w, h, ci, hv, kind, restart, seed, sizes);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn random_dnl(
+    w: usize,
+    h: usize,
+    ci: usize,
+    hv: Vec<(usize, usize)>,
+    kind: u8,
+    restart: u16,
+    seed: u64,
+    sizes: Vec<usize>,
+) {
+    let s = prog_case(w, h, ci, hv, seed.is_multiple_of(2), restart, seed);
+    let f = match kind {
+        0 => encode(&s).file,
+        1 => prog_file(&s, &encode(&s), &random_script(&s, seed), 0).file,
+        _ => {
+            let s = Spec { precision: 2 + (seed % 15) as u8, ..s };
+            let pt = (seed % 4) as u8 % (s.precision - 1);
+            encode_lossless(&s, 1 + (seed % 7) as u8, pt).file
+        }
+    };
+    check_dnl_twin(&f, &DecodeOptions::default(), &sizes);
+}
+
+fn partial() -> DecodeOptions {
+    DecodeOptions { allow_partial: true, ..DecodeOptions::default() }
+}
+
+fn warning_messages(d: &jpeg::Decoded) -> Vec<String> {
+    d.warnings.iter().map(|w| w.message.clone()).collect()
+}
+
+#[test]
+fn dnl_problems() {
+    // 30 x 20 grey: three rows of blocks (heights 17 to 24)
+    let s = Spec { seed: 9, ..Spec::new(30, 20, Color::Grey) };
+    let f = encode(&s).file;
+    let twin = jpeg::decode(&f, &DecodeOptions::default()).unwrap().raster.to_bytes();
+    let rows_equal = |d: &jpeg::Decoded, n: usize| assert_eq!(d.raster.to_bytes()[..30 * n], twin[..30 * n]);
+    let missing = "the frame's height is zero and no DNL marker follows the first scan";
+
+    // no DNL marker: an error, or the decoded rows
+    let g = with_dnl(&f, Dnl::Absent);
+    let e = err_of(&g);
+    assert_eq!(e.message, missing);
+    assert_eq!(e.offset, Some(first_scan(&g).1 as u64));
+    let d = jpeg::decode(&g, &partial()).unwrap();
+    assert_eq!(warning_messages(&d), vec![format!("{missing}; the decoded rows were kept")]);
+    assert_eq!((d.raster.height(), d.header.height), (24, 24));
+    rows_equal(&d, 20);
+    // the file ends right after the first scan
+    let cut = &g[..first_scan(&g).1];
+    let e = err_of(cut);
+    assert_eq!((e.message.as_str(), e.offset), (missing, Some(cut.len() as u64)));
+
+    // a height past the decoded rows: an error, or the missing rows mid grey
+    let g = with_dnl(&f, Dnl::Right(40));
+    let e = err_of(&g);
+    assert_eq!(e.message, "the DNL marker's height 40 needs more rows than the first scan decoded (24)");
+    assert_eq!(e.offset, Some(first_scan(&g).1 as u64));
+    let d = jpeg::decode(&g, &partial()).unwrap();
+    assert_eq!(warning_messages(&d), vec![format!("{}; the missing rows are mid grey", e.message)]);
+    assert_eq!(d.raster.height(), 40);
+    rows_equal(&d, 20);
+    assert!(d.raster.to_bytes()[30 * 24..].iter().all(|&v| v == 128));
+
+    // a height short of the decoded rows: a warning (error when strict), extra rows dropped
+    let g = with_dnl(&f, Dnl::Right(8));
+    let d = jpeg::decode(&g, &DecodeOptions::default()).unwrap();
+    let short = "the DNL marker's height 8 is short of the decoded rows (17); the extra rows were dropped";
+    assert_eq!(warning_messages(&d), vec![short.to_string()]);
+    assert_eq!(d.raster.height(), 8);
+    rows_equal(&d, 8);
+    let strict = DecodeOptions { strict: true, ..DecodeOptions::default() };
+    assert_eq!(jpeg::decode(&g, &strict).unwrap_err().message, short);
+    // every height that needs three rows is exact
+    for h in 17..=24 {
+        let d = jpeg::decode(&with_dnl(&f, Dnl::Right(h)), &DecodeOptions::default()).unwrap();
+        assert!(d.warnings.is_empty());
+        assert_eq!(d.raster.height(), h as u32);
+    }
+
+    // bad DNL segments
+    assert_eq!(err_of(&with_dnl(&f, Dnl::Before)).message, "the DNL marker must follow the first scan");
+    assert_eq!(err_of(&with_dnl(&f, Dnl::Raw(&[0, 20, 0]))).message, "the DNL segment's length is not 4");
+    assert_eq!(err_of(&with_dnl(&f, Dnl::Raw(&[0, 0]))).message, "the DNL marker's height is zero");
+    // a late DNL: the height was missing where it was due
+    let g = with_dnl(&f, Dnl::Late(20));
+    assert_eq!(err_of(&g).message, missing);
+    let d = jpeg::decode(&g, &partial()).unwrap();
+    assert_eq!(
+        warning_messages(&d),
+        vec![format!("{missing}; the decoded rows were kept"), "unexpected DNL marker".to_string()]
+    );
+    assert_eq!(d.raster.height(), 24);
+
+    // the rows grow within the limits
+    let small = DecodeOptions { limits: Limits { max_height: 16, ..Limits::default() }, ..DecodeOptions::default() };
+    let e = jpeg::decode(&with_dnl(&f, Dnl::Right(16)), &small).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+
+    // restart intervals of two MCUs (four per row): the data ends at a row start or in the middle of a row
+    let s = Spec { restart: 2, seed: 9, ..Spec::new(30, 20, Color::Grey) };
+    let g = with_dnl(&encode(&s).file, Dnl::Right(20));
+    let (start, end) = first_scan(&g);
+    let rst: Vec<usize> = (start..end).filter(|&i| g[i] == 0xFF && (0xD0..=0xD7).contains(&g[i + 1])).collect();
+    assert_eq!(rst.len(), 5);
+    // the data after the fourth marker (MCU 8, the start of the last row) removed: two rows
+    let mut h = g.clone();
+    h.drain(rst[3] + 2..end);
+    assert_eq!(err_of(&h).message, "the DNL marker's height 20 needs more rows than the first scan decoded (16)");
+    // the data after the fifth marker (MCU 10, mid row) removed: damage
+    let mut h = g.clone();
+    h.drain(rst[4] + 2..end);
+    let e = err_of(&h);
+    assert_eq!((e.message.as_str(), e.offset), ("the scan data ends early", Some(rst[4] as u64 + 2)));
+    let d = jpeg::decode(&h, &partial()).unwrap();
+    assert_eq!(warning_messages(&d), vec!["the scan data ends early; the damaged blocks were skipped".to_string()]);
+    assert_eq!(d.raster.height(), 20);
+    assert_eq!(d.raster.to_bytes()[..30 * 16], twin[..30 * 16]);
+
+    // a height past 65535: a lossless 1-pixel-wide file with 65536 rows of zero differences
+    let mut f = vec![0xFF, 0xD8, 0xFF, 0xC3, 0, 11, 8, 0, 0, 0, 1, 1, 1, 0x11, 0];
+    f.extend([0xFF, 0xC4, 0, 20, 0x00, 1]);
+    f.extend([0u8; 16]);
+    f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 1, 0, 0]);
+    let ok_rows = |n: usize| {
+        let mut g = f.clone();
+        g.extend(vec![0u8; n / 8]);
+        g.extend(dnl_seg(&(n as u16).to_be_bytes()));
+        g.extend([0xFF, 0xD9]);
+        g
+    };
+    let d = jpeg::decode(&ok_rows(65528), &DecodeOptions::default()).unwrap();
+    assert_eq!((d.raster.width(), d.raster.height()), (1, 65528));
+    f.extend(vec![0u8; 65536 / 8]);
+    f.extend([0xFF, 0xD9]);
+    assert_eq!(err_of(&f).message, "the image data goes past 65535 rows");
+}
+
+/// The expected samples at a reduced size: the inverse DCT formula with cos((2x + 1) u pi / 2N) over each block's
+/// top-left N x N coefficients, then the same upsampling and colour as at full size.
+fn scaled_reference(s: &Spec, e: &Enc, n: usize, nearest: bool) -> (Vec<i32>, usize) {
+    let g = geo(s);
+    let maxv = (1i32 << s.precision) - 1;
+    let center = 1 << (s.precision - 1);
+    let cosn = |x: usize, u: usize| {
+        let c = if u == 0 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
+        c / 2.0 * ((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI / (2 * n) as f64).cos()
+    };
+    let mut planes = Vec::new();
+    for (ci, &(_, _, bw, bh)) in g.c.iter().enumerate() {
+        let pw = bw * n;
+        let mut p = vec![0i32; pw * bh * n];
+        for by in 0..bh {
+            for bx in 0..bw {
+                let deq = |i: usize| (e.coef[ci][(by * bw + bx) * 64 + i] * e.q[ci][i] as i32) as f64;
+                for y in 0..n {
+                    for x in 0..n {
+                        let mut f = 0.0;
+                        for v in 0..n {
+                            for u in 0..n {
+                                f += cosn(x, u) * cosn(y, v) * deq(v * 8 + u);
+                            }
+                        }
+                        // an eighth: the block mean rounded half up, in integers (floats miss at the halves)
+                        let v = if n == 1 { (deq(0) as i32 + 4).div_euclid(8) } else { (f + 0.5).floor() as i32 };
+                        p[(by * n + y) * pw + bx * n + x] = (v + center).clamp(0, maxv);
+                    }
+                }
+            }
+        }
+        planes.push((p, pw));
+    }
+    let red = |v: usize| (v * n).div_ceil(8);
+    let s2 = Spec { w: red(s.w), h: red(s.h), ..s.clone() };
+    let c = g.c.iter().map(|&(cw, ch, bw, bh)| (red(cw), red(ch), bw, bh)).collect();
+    let g2 = Geo { c, ..g };
+    compose(&s2, &g2, &planes, nearest)
+}
+
+const SCALES: [Scale; 3] = [Scale::Half, Scale::Quarter, Scale::Eighth];
+
+fn check_scaled(s: &Spec, scale: Scale, nearest: bool) {
+    let e = encode(s);
+    let o = DecodeOptions {
+        scale,
+        upsampling: if nearest { Upsampling::Nearest } else { Upsampling::Linear },
+        ..opts_keep()
+    };
+    let d = jpeg::decode(&e.file, &o).unwrap_or_else(|err| panic!("{s:?}: {err}"));
+    let dv = scale.divisor() as usize;
+    assert_eq!((d.raster.width() as usize, d.raster.height() as usize), (s.w.div_ceil(dv), s.h.div_ceil(dv)));
+    assert_eq!((d.header.width as usize, d.header.height as usize), (s.w, s.h));
+    let (want, ch) = scaled_reference(s, &e, 8 / dv, nearest);
+    assert_eq!(d.raster.format().mode.channels(), ch);
+    let got = samples(&d.raster, s.precision);
+    let ycc = matches!(s.color, Color::Jfif | Color::Plain | Color::Ycck);
+    let tol = if ycc {
+        3
+    } else if scale == Scale::Eighth {
+        0
+    } else {
+        1
+    };
+    let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).max().unwrap();
+    assert!(worst <= tol, "{s:?} {scale:?}: worst difference {worst}");
+}
+
+#[test]
+fn scaled_output_matches_the_reference() {
+    let samplings: [&[(usize, usize)]; 4] = [&[(1, 1)], &[(2, 1), (1, 1)], &[(2, 2), (1, 1)], &[(1, 2), (1, 1)]];
+    let mut k = 0u64;
+    for color in COLORS {
+        for smp in samplings {
+            let n = color.comps();
+            let hv: Vec<_> =
+                (0..n).map(|c| if c == 0 || c == 3 { smp[0] } else { *smp.get(1).unwrap_or(&smp[0]) }).collect();
+            for scale in SCALES {
+                k += 1;
+                let s = Spec {
+                    hv: hv.clone(),
+                    precision: if k.is_multiple_of(3) { 12 } else { 8 },
+                    seed: k,
+                    kind: (k % 3) as u32,
+                    ..Spec::new(37, 21, color)
+                };
+                check_scaled(&s, scale, k.is_multiple_of(2));
+            }
+        }
+    }
+    // the default is full size, and lossless files ignore the scale
+    assert_eq!((Scale::default(), Scale::Full.divisor()), (Scale::Full, 1));
+    let s = Spec { seed: 2, ..Spec::new(23, 13, Color::Jfif) };
+    let f = encode_lossless(&s, 1, 0).file;
+    let full = jpeg::decode(&f, &DecodeOptions::default()).unwrap();
+    let small = jpeg::decode(&f, &DecodeOptions { scale: Scale::Eighth, ..DecodeOptions::default() }).unwrap();
+    assert!(full.raster == small.raster);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #[test]
+    fn random_scaled_files_match_the_reference(w in 1..50usize, h in 1..50usize, ci in 0..8usize,
+                                               hv in prop::collection::vec((1..5usize, 1..5usize), 4),
+                                               si in 0..3usize, twelve: bool, nearest: bool, seed: u64,
+                                               sizes in prop::collection::vec(1..300usize, 1..4)) {
+        random_scaled(w, h, ci, hv, SCALES[si], twelve, nearest, seed, sizes);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn random_scaled(
+    w: usize,
+    h: usize,
+    ci: usize,
+    hv: Vec<(usize, usize)>,
+    scale: Scale,
+    twelve: bool,
+    nearest: bool,
+    seed: u64,
+    sizes: Vec<usize>,
+) {
+    let s = prog_case(w, h, ci, hv, twelve, (seed % 4) as u16, seed);
+    check_scaled(&s, scale, nearest);
+    // progressive in pieces, with snapshots, against the whole sequential twin
+    let o = DecodeOptions { scale, ..DecodeOptions::default() };
+    let e = encode(&s);
+    let p = prog_file(&s, &e, &random_script(&s, seed), 0);
+    let twin = jpeg::decode(&e.file, &o).unwrap();
+    let d = pieces_with_snapshots(&p.file, &sizes, &o).unwrap();
+    assert!(d.raster == twin.raster);
+}
+
+#[test]
+fn scaled_previews_and_orientation() {
+    // at an eighth, a progressive file's DC scans already give the final image
+    let s = Spec { hv: vec![(2, 2), (1, 1), (1, 1)], seed: 4, ..Spec::new(40, 24, Color::Jfif) };
+    let mut script = dc_scans(&s, 0, 0);
+    let n_dc = script.len();
+    script.extend((0..3).map(|c| ps(&[c], 1, 63, 0, 0)));
+    let p = prog_file(&s, &encode(&s), &script, 0);
+    let o = DecodeOptions { scale: Scale::Eighth, ..DecodeOptions::default() };
+    let full = jpeg::decode(&p.file, &o).unwrap();
+    assert_eq!((full.raster.width(), full.raster.height()), (5, 3));
+    let mut dec = JpegDecoder::new(&o);
+    dec.feed(&p.file[..p.scans[n_dc]]).unwrap();
+    assert_eq!(dec.scans_done(), n_dc as u32);
+    assert!(dec.snapshot().unwrap().unwrap() == full.raster);
+    // the orientation is applied after scaling
+    let mut s = Spec { seed: 5, ..Spec::new(40, 24, Color::Grey) };
+    let plain = jpeg::decode(&encode(&s).file, &o).unwrap().raster;
+    s.pre = vec![(0xE1, [b"Exif\0\0".as_slice(), &tiff(&[(0x0112, 3, 1, 6)], &[])].concat())];
+    let turned = jpeg::decode(&encode(&s).file, &o).unwrap().raster;
+    assert!(turned == plain.orient(Orientation::Rotate90).unwrap());
 }

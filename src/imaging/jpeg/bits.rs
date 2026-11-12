@@ -50,6 +50,13 @@ impl BitState {
         p
     }
 
+    /// The rest of the partly read byte (if any) is all one bits: padding, as an encoder writes it before a marker
+    /// (no Huffman code is all ones, so such bits cannot be a whole code).
+    pub(crate) fn rest_is_padding(&self) -> bool {
+        let k = self.n % 8;
+        k == 0 || self.acc >> (64 - k) == (1u64 << k) - 1
+    }
+
     /// Drops the rest of the current byte and gives back unused whole bytes: a fresh state at the next byte.
     pub(crate) fn aligned(&self) -> BitState {
         BitState::at(self.next_byte())

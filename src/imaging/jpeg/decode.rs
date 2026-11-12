@@ -73,6 +73,77 @@ struct Frame {
     progressive: bool,
     lossless: bool,
     precision: u8,
+    /// The frame's height is zero and waits on a DNL marker after the first scan.
+    wait: Option<Wait>,
+}
+
+/// While the height is not known: the first scan's components and the rows it has grown so far.
+#[derive(Debug, Default)]
+struct Wait {
+    /// The first scan's components; with only one, its rows are that component's rows of blocks (or samples).
+    first: Vec<usize>,
+    single: bool,
+    rows: usize,
+}
+
+impl Frame {
+    /// Samples per block side: 1 for lossless files, else 8.
+    fn unit(&self) -> usize {
+        if self.lossless {
+            1
+        } else {
+            8
+        }
+    }
+
+    /// How many of the first scan's rows `unit * vmax` image rows hold: the component's vertical sampling factor
+    /// for a one-component scan, else 1 (an MCU row).
+    fn row_v(&self, w: &Wait) -> usize {
+        if w.single {
+            self.comps[w.first[0]].v
+        } else {
+            1
+        }
+    }
+
+    /// How many of the first scan's rows an image of `hgt` rows needs.
+    fn rows_for(&self, w: &Wait, hgt: usize) -> usize {
+        let u = self.unit();
+        if w.single {
+            (hgt * self.row_v(w)).div_ceil(self.vmax).div_ceil(u)
+        } else {
+            hgt.div_ceil(u * self.vmax)
+        }
+    }
+
+    /// The smallest and largest heights that need exactly `rows` of the first scan's rows.
+    fn heights(&self, w: &Wait, rows: usize) -> (usize, usize) {
+        let span = self.unit() * self.vmax;
+        let v = self.row_v(w);
+        let min = if rows == 0 { 0 } else { (rows - 1) * span / v + 1 };
+        (min, rows * span / v)
+    }
+
+    /// The value of a sample nothing has written: mid grey.
+    fn mid(&self) -> u16 {
+        1u16 << (self.precision - 1)
+    }
+}
+
+/// Sets how many rows of blocks (samples for lossless files) a component holds, keeping the rows it has; new rows
+/// are zero coefficients or mid grey samples.
+fn resize_rows(c: &mut Comp, bh: usize, lossless: bool, mid: u16) -> Result<(), ()> {
+    if lossless {
+        let n = c.bw * bh;
+        c.samples.try_reserve(n.saturating_sub(c.samples.len())).map_err(|_| ())?;
+        c.samples.resize(n, mid);
+    } else {
+        let n = c.bw * bh * 64;
+        c.coef.try_reserve(n.saturating_sub(c.coef.len())).map_err(|_| ())?;
+        c.coef.resize(n, 0);
+    }
+    c.bh = bh;
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +170,8 @@ struct Scan {
     clamped: bool,
     /// Blocks per row of a one-component scan.
     blocks_x: usize,
+    /// MCUs per row (for growing rows while the height waits on a DNL marker).
+    per_row: u64,
     total: u64,
     next: u64,
     /// MCUs per restart interval (0: none).
@@ -685,6 +758,9 @@ impl JpegDecoder {
     }
 
     fn on_marker(&mut self, code: u8, at: u64) -> Result<(), ImagingError> {
+        if code != 0xDC && self.scans > 0 && self.waiting() {
+            self.no_dnl(at)?;
+        }
         match code {
             0xD9 => {
                 self.state = State::End;
@@ -726,7 +802,7 @@ impl JpegDecoder {
                 Ok(())
             }
             0xDA => self.sos(body, at),
-            0xDC => self.soft("unexpected DNL marker", at),
+            0xDC => self.dnl(body, at),
             0xE0..=0xEF => self.app(code, body, at),
             0xFE => {
                 if self.opts.keep_metadata {
@@ -835,10 +911,7 @@ impl JpegDecoder {
         if wid == 0 {
             return fail("the image width is zero".into());
         }
-        if hgt == 0 {
-            return fail("a height of zero (set later by a DNL marker) is not supported".into());
-        }
-        self.opts.limits.check(wid as u64, hgt as u64).map_err(|e| e.at(at))?;
+        self.opts.limits.check(wid as u64, hgt.max(1) as u64).map_err(|e| e.at(at))?;
         let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
         let vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
         // a lossless MCU is one sample per sampling unit, a DCT MCU one 8 x 8 block
@@ -851,7 +924,9 @@ impl JpegDecoder {
             c.ch = (hgt * c.v).div_ceil(vmax);
             c.bw = mcux * c.h;
             c.bh = mcuy * c.v;
-            if lossless {
+            if hgt == 0 {
+                // the first scan grows its components row by row; the rest are made once a DNL marker comes
+            } else if lossless {
                 let n = c.bw * c.bh;
                 let mut v = Vec::new();
                 v.try_reserve_exact(n).map_err(|_| nomem())?;
@@ -873,7 +948,8 @@ impl JpegDecoder {
         };
         let components =
             comps.iter().map(|c| Component { id: c.id, h: c.h as u8, v: c.v as u8, quant_table: c.tq }).collect();
-        self.frame = Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2, lossless, precision: p });
+        let wait = (hgt == 0).then(Wait::default);
+        self.frame = Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2, lossless, precision: p, wait });
         self.header = Some(JpegHeader {
             width: wid as u32,
             height: hgt as u32,
@@ -1075,6 +1151,20 @@ impl JpegDecoder {
         } else {
             (0, (frame.mcux * frame.comps[0].bh / frame.comps[0].v) as u64)
         };
+        let per_row = if ns == 1 { blocks_x } else { frame.mcux } as u64;
+        let first: Vec<usize> = comps.iter().map(|c| c.0).collect();
+        let first_scan = self.scans == 0;
+        let frame = self.frame.as_mut().expect("checked above");
+        let total = match &mut frame.wait {
+            Some(w) => {
+                if first_scan {
+                    w.first = first;
+                    w.single = ns == 1;
+                }
+                u64::MAX
+            }
+            None => total,
+        };
         if self.scans == 0 {
             if let Some(h) = &mut self.header {
                 h.restart_interval = self.restart;
@@ -1089,6 +1179,7 @@ impl JpegDecoder {
             start: 0,
             clamped: false,
             blocks_x,
+            per_row,
             total,
             next: 0,
             ri: self.restart as u64,
@@ -1214,6 +1305,124 @@ impl JpegDecoder {
 
     /// Image-data damage: an error, or with `allow_partial` a warning, and the scan resumes at the next restart
     /// marker (searching from byte `from`).
+    /// The frame's height is zero and no DNL marker has set it yet.
+    fn waiting(&self) -> bool {
+        self.frame.as_ref().is_some_and(|f| f.wait.is_some())
+    }
+
+    /// Sets the height once it is known: every component gets its exact size (the first scan's keep their rows).
+    fn set_height(&mut self, hgt: usize, at: u64) -> Result<(), ImagingError> {
+        let header = self.header.as_mut().expect("a frame has a header");
+        self.opts.limits.check(header.width as u64, hgt as u64).map_err(|e| e.at(at))?;
+        header.height = hgt as u32;
+        let frame = self.frame.as_mut().expect("a header has a frame");
+        frame.wait = None;
+        let mcuy = hgt.div_ceil(frame.unit() * frame.vmax);
+        let (vmax, lossless, mid) = (frame.vmax, frame.lossless, frame.mid());
+        for c in &mut frame.comps {
+            c.ch = (hgt * c.v).div_ceil(vmax);
+            resize_rows(c, mcuy * c.v, lossless, mid)
+                .map_err(|_| ImagingError::limit("not enough memory for the image").at(at))?;
+        }
+        Ok(())
+    }
+
+    /// Makes room for `rows` rows of the first scan while the height is unknown.
+    fn grow(&mut self, rows: usize, at: u64) -> Result<(), ImagingError> {
+        let width = self.header.as_ref().expect("a frame has a header").width as u64;
+        let frame = self.frame.as_mut().expect("a scan has a frame");
+        let w = frame.wait.take().expect("waiting on a DNL marker");
+        let (min, _) = frame.heights(&w, rows);
+        let r = if min > 65535 {
+            Err(ImagingError::format("the image data goes past 65535 rows").at(at))
+        } else {
+            self.opts.limits.check(width, min as u64).map_err(|e| e.at(at))
+        };
+        let (lossless, mid) = (frame.lossless, frame.mid());
+        let mut res = r;
+        if res.is_ok() {
+            for &ci in &w.first {
+                let c = &mut frame.comps[ci];
+                let bh = if w.single { rows } else { rows * c.v };
+                if resize_rows(c, bh, lossless, mid).is_err() {
+                    res = Err(ImagingError::limit("not enough memory for the image").at(at));
+                    break;
+                }
+            }
+        }
+        frame.wait = Some(Wait { rows, ..w });
+        res
+    }
+
+    /// The first scan ended without a DNL marker after it: an error, or with `allow_partial` the decoded rows.
+    fn no_dnl(&mut self, at: u64) -> Result<(), ImagingError> {
+        let msg = "the frame's height is zero and no DNL marker follows the first scan";
+        let frame = self.frame.as_ref().expect("waiting has a frame");
+        let w = frame.wait.as_ref().expect("waiting");
+        if !self.opts.allow_partial || w.rows == 0 {
+            return Err(ImagingError::format(msg).at(at));
+        }
+        let (_, max) = frame.heights(w, w.rows);
+        self.warnings.push(ImagingError::format(format!("{msg}; the decoded rows were kept")).at(at));
+        self.set_height(max.min(65535), at)
+    }
+
+    /// A DNL segment: sets the height when the frame's is zero and the first scan has just ended.
+    fn dnl(&mut self, b: &[u8], at: u64) -> Result<(), ImagingError> {
+        if !self.waiting() {
+            return self.soft("unexpected DNL marker", at);
+        }
+        let fail = |m: &str| Err(ImagingError::format(m).at(at));
+        if self.scans == 0 {
+            return fail("the DNL marker must follow the first scan");
+        }
+        if b.len() != 2 {
+            return fail("the DNL segment's length is not 4");
+        }
+        let nl = be16(b, 0);
+        if nl == 0 {
+            return fail("the DNL marker's height is zero");
+        }
+        let frame = self.frame.as_ref().expect("waiting has a frame");
+        let w = frame.wait.as_ref().expect("waiting");
+        let (need, rows) = (frame.rows_for(w, nl), w.rows);
+        let (min, max) = frame.heights(w, rows);
+        if need > rows {
+            let msg = format!("the DNL marker's height {nl} needs more rows than the first scan decoded ({max})");
+            if !self.opts.allow_partial {
+                return Err(ImagingError::format(msg).at(at));
+            }
+            self.warnings.push(ImagingError::format(format!("{msg}; the missing rows are mid grey")).at(at));
+        } else if need < rows {
+            self.soft(
+                format!(
+                    "the DNL marker's height {nl} is short of the decoded rows ({min}); the extra rows were dropped"
+                ),
+                at,
+            )?;
+        }
+        self.set_height(nl, at)
+    }
+
+    /// While the height is unknown: at a row start, the scan has ended when only padding (one bits to the end of
+    /// the byte, then any fill bytes) comes before the next marker or the end of the file; returns where the scan
+    /// ends.
+    fn data_ended(&self, sc: &Scan, end: bool) -> Option<usize> {
+        if !sc.bits.rest_is_padding() {
+            return None;
+        }
+        let buf = &self.buf;
+        let mut p = sc.bits.next_byte();
+        while p + 1 < buf.len() && buf[p] == 0xFF && buf[p + 1] == 0xFF {
+            p += 1;
+        }
+        if p >= buf.len() {
+            return end.then_some(buf.len());
+        }
+        let marker = buf[p] == 0xFF && p + 1 < buf.len() && buf[p + 1] != 0 && !(0xD0..=0xD7).contains(&buf[p + 1]);
+        marker.then_some(p)
+    }
+
     fn damage(&mut self, sc: &mut Scan, msg: String, at: u64, from: usize) -> Result<(), ImagingError> {
         if !self.opts.allow_partial {
             return Err(ImagingError::format(msg).at(at));
@@ -1318,6 +1527,20 @@ impl JpegDecoder {
                     }
                     if !self.ready(sc, end) {
                         return Ok(false);
+                    }
+                    if let Some(rows) = self.frame.as_ref().and_then(|f| f.wait.as_ref()).map(|w| w.rows) {
+                        if sc.next.is_multiple_of(sc.per_row) && sc.eobrun == 0 {
+                            if let Some(p) = self.data_ended(sc, end) {
+                                sc.bits = BitState::at(p);
+                                sc.phase = Phase::Done;
+                                continue;
+                            }
+                        }
+                        let row = (sc.next / sc.per_row) as usize + 1;
+                        if row > rows {
+                            let at = self.off(sc.bits.bit_byte());
+                            self.grow(row, at)?;
+                        }
                     }
                     if let Some(ll) = sc.lossless {
                         let frame = self.frame.as_mut().expect("a scan has a frame");
@@ -1427,9 +1650,15 @@ impl JpegDecoder {
                 }
                 Phase::Rst => {
                     let p = sc.bits.pos;
+                    let row_end = self.waiting() && sc.next.is_multiple_of(sc.per_row);
                     let Some((junk, i, c)) = find_marker(&self.buf, p) else {
                         if !end {
                             return Ok(false);
+                        }
+                        if row_end && self.buf[p..].iter().all(|&b| b == 0xFF) {
+                            sc.bits = BitState::at(self.buf.len());
+                            sc.phase = Phase::Done;
+                            continue;
                         }
                         self.truncated = true;
                         let at = self.off(p);
@@ -1438,7 +1667,14 @@ impl JpegDecoder {
                         continue;
                     };
                     let expect = 0xD0 + (sc.interval % 8) as u8;
-                    if c == expect {
+                    let rst = (0xD0..=0xD7).contains(&c);
+                    if row_end && !rst {
+                        if junk > 0 {
+                            self.soft(format!("{junk} junk bytes before marker 0xFF{c:02X}"), self.off(p))?;
+                        }
+                        sc.bits = BitState::at(i);
+                        sc.phase = Phase::Done;
+                    } else if c == expect {
                         if junk > 0 {
                             self.soft(format!("{junk} junk bytes before marker 0xFF{c:02X}"), self.off(p))?;
                         }
@@ -1446,8 +1682,10 @@ impl JpegDecoder {
                         sc.interval += 1;
                         sc.phase = Phase::Mcu;
                     } else {
-                        let msg = if (0xD0..=0xD7).contains(&c) {
+                        let msg = if rst {
                             format!("restart marker RST{} where RST{} was expected", c - 0xD0, expect - 0xD0)
+                        } else if self.waiting() {
+                            "the scan data ends early".to_string()
                         } else {
                             format!("restart marker RST{} is missing", expect - 0xD0)
                         };
@@ -1489,9 +1727,11 @@ impl JpegDecoder {
     }
 
     fn job<'a>(&self, header: &JpegHeader, frame: &'a Frame) -> Job<'a> {
+        let n = if frame.lossless { 8 } else { 8 / self.opts.scale.divisor() as usize };
+        let red = |v: usize| (v * n).div_ceil(8);
         Job {
-            w: header.width,
-            h: header.height,
+            w: red(header.width as usize) as u32,
+            h: red(header.height as usize) as u32,
             precision: header.precision,
             hmax: frame.hmax,
             vmax: frame.vmax,
@@ -1504,8 +1744,8 @@ impl JpegDecoder {
                     q: c.q.unwrap_or([1; 64]),
                     bw: c.bw,
                     bh: c.bh,
-                    cw: c.cw,
-                    ch: c.ch,
+                    cw: if frame.lossless { c.cw } else { red(c.cw) },
+                    ch: if frame.lossless { c.ch } else { red(c.ch) },
                     h: c.h,
                     v: c.v,
                 })
@@ -1514,6 +1754,7 @@ impl JpegDecoder {
             inverted: header.color_transform.is_some(),
             cmyk: self.opts.cmyk,
             upsampling: self.opts.upsampling,
+            n,
         }
     }
 
@@ -1593,6 +1834,9 @@ impl JpegDecoder {
         let (Some(header), Some(frame)) = (&self.header, &self.frame) else {
             return Ok(None);
         };
+        if frame.wait.is_some() {
+            return Ok(None);
+        }
         let mut raster = render(&self.job(header, frame))?;
         if self.opts.apply_orientation {
             if let Some((o, _, _)) = self.exif.as_ref().and_then(|e| exif_orientation(e)) {
@@ -1611,6 +1855,9 @@ impl JpegDecoder {
         }
         self.run(true)?;
         let end = self.end();
+        if self.scans > 0 && self.waiting() {
+            self.no_dnl(end)?;
+        }
         let header = match self.header.take() {
             Some(h) => h,
             None if self.state == State::Sig => return Err(ImagingError::format("not a JPEG file").at(0)),
