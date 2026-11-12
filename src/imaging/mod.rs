@@ -7,7 +7,8 @@
 //!
 //! Pixels move in and out in bulk with [`Raster::read_rect`] / [`Raster::write_rect`] (any format, converted on
 //! the way), one at a time with [`Raster::get_pixel`] / [`Raster::set_pixel`], and whole images change format with
-//! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM).
+//! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM);
+//! [`png`] reads PNG files with their metadata ([`ImageMeta`]).
 //!
 //! Results are deterministic: the same inputs give bit-identical results on the same machine.
 //!
@@ -35,6 +36,9 @@ mod convert;
 mod dither;
 mod edge;
 mod math;
+mod meta;
+mod orient;
+pub mod png;
 pub mod pnm;
 mod quantize;
 mod raster;
@@ -44,6 +48,10 @@ pub use convert::ConvertOptions;
 pub use dither::{DiffusionKernel, Dither};
 pub use edge::{grow, Edge};
 pub use math::{linear_to_srgb, srgb_to_linear};
+pub use meta::{
+    Background, Chromaticities, ChunkPlace, Density, DensityUnit, IccProfile, ImageMeta, Orientation, RawChunk,
+    RenderingIntent, TextEntry, TextKind, Timestamp,
+};
 pub use quantize::{grey_palette, quantize, uniform_palette, QuantizeOptions};
 pub use raster::{Raster, TILE};
 pub use runner::Runner;
@@ -195,12 +203,26 @@ pub struct ImagingError {
     pub kind: ErrorKind,
     /// What went wrong, in words.
     pub message: String,
+    /// The byte in the file where the problem was found, when there is one.
+    pub offset: Option<u64>,
 }
 
 impl ImagingError {
     /// An error of the given kind.
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        ImagingError { kind, message: message.into() }
+        ImagingError { kind, message: message.into(), offset: None }
+    }
+
+    /// The same error placed at byte `offset` of a file.
+    ///
+    /// ```
+    /// use brightkiln::imaging::{ErrorKind, ImagingError};
+    /// let e = ImagingError::new(ErrorKind::Format, "bad CRC in chunk IDAT").at(41);
+    /// assert_eq!(e.to_string(), "bad CRC in chunk IDAT at byte 41");
+    /// ```
+    pub fn at(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
     }
 
     pub(crate) fn cancelled() -> Self {
@@ -222,7 +244,10 @@ impl ImagingError {
 
 impl fmt::Display for ImagingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        match self.offset {
+            Some(o) => write!(f, "{} at byte {}", self.message, o),
+            None => f.write_str(&self.message),
+        }
     }
 }
 
@@ -237,11 +262,23 @@ pub struct Limits {
     pub max_height: u32,
     /// The most pixels accepted (never more than [`BK_MAX_PIXELS`](crate::BK_MAX_PIXELS)).
     pub max_pixels: u64,
+    /// The largest single chunk or segment of a file held in memory (default 256 MiB; streamed image data is not
+    /// held, so it is not counted).
+    pub max_chunk: u32,
+    /// The most metadata kept from one file, after decompressing: text, ICC profile, EXIF and unknown chunks
+    /// together (default 64 MiB).
+    pub max_metadata: u64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_width: 1 << 20, max_height: 1 << 20, max_pixels: crate::surface::BK_MAX_PIXELS }
+        Limits {
+            max_width: 1 << 20,
+            max_height: 1 << 20,
+            max_pixels: crate::surface::BK_MAX_PIXELS,
+            max_chunk: 1 << 28,
+            max_metadata: 64 << 20,
+        }
     }
 }
 

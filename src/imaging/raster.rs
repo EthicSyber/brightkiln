@@ -359,13 +359,13 @@ impl Raster {
         Ok(shell.with_tiles(tiles).with_palette(palette))
     }
 
-    fn with_palette(mut self, palette: Vec<[u8; 4]>) -> Raster {
+    pub(crate) fn with_palette(mut self, palette: Vec<[u8; 4]>) -> Raster {
         self.palette = palette;
         self
     }
 
     /// Copies `out.len() / bpp` pixels of row `y` from `x` on, in the raster's own format.
-    fn raw_row(&self, x: u32, y: u32, out: &mut [u8]) {
+    pub(crate) fn raw_row(&self, x: u32, y: u32, out: &mut [u8]) {
         let bpp = self.fmt.bytes_per_pixel();
         let rect = Rect { x: x as i32, y: y as i32, w: (out.len() / bpp) as i32, h: 1 };
         self.runs(rect, |dx, _, t, off, n| {
@@ -374,7 +374,7 @@ impl Raster {
     }
 
     /// Writes pixels in the raster's own format into row `y` from `x` on.
-    fn put_row(&mut self, x: u32, y: u32, data: &[u8]) {
+    pub(crate) fn put_row(&mut self, x: u32, y: u32, data: &[u8]) {
         let bpp = self.fmt.bytes_per_pixel();
         let rect = Rect { x: x as i32, y: y as i32, w: (data.len() / bpp) as i32, h: 1 };
         let mut jobs = Vec::new();
@@ -382,6 +382,16 @@ impl Raster {
         for (dx, t, off, n) in jobs {
             Arc::make_mut(&mut self.tiles[t])[off..off + n * bpp].copy_from_slice(&data[dx * bpp..(dx + n) * bpp]);
         }
+    }
+
+    /// Writes one pixel in the raster's own format at (`x`, `y`) (inside the image).
+    pub(crate) fn put_pixel_raw(&mut self, x: u32, y: u32, px: &[u8]) {
+        let bpp = self.fmt.bytes_per_pixel();
+        let (tx, ty) = (x / TILE, y / TILE);
+        let tw = (self.w - tx * TILE).min(TILE) as usize;
+        let off = ((y % TILE) as usize * tw + (x % TILE) as usize) * bpp;
+        let t = (ty * self.tiles_x + tx) as usize;
+        Arc::make_mut(&mut self.tiles[t])[off..off + bpp].copy_from_slice(&px[..bpp]);
     }
 
     /// A raster holding a copy of a software [`Surface`](crate::Surface)'s pixels (8-bit sRGB RGBA, straight

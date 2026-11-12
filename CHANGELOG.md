@@ -42,6 +42,22 @@
   or in pieces of any size. Tests through the inflater (every level, wrapper and strategy, every piece size, flush
   points that decode mid-stream or restart decoding), a `deflate_roundtrip` fuzz target and an ignored speed and ratio
   bench (`tests/compress_bench.rs`).
+- Piece 2b1, PNG decoding: `imaging::png` reads every colour type at every bit depth (grey 1 to 16 bits, RGB, palette,
+  grey + alpha, RGBA), interlaced (Adam7) or not, all five row filters, into a `Raster` (bit depths below 8 scaled to
+  8 bits exactly, 16-bit samples native-endian, a tRNS colour key becoming an alpha channel, palettes kept as indexed
+  rasters with their tRNS alpha or expanded to RGBA with `expand_palette`, a gamma of 1.0 tagging the raster linear).
+  `decode`, `decode_reader` and the streaming `PngDecoder` (pieces of any size; the compressed image data is
+  decompressed row by row and never held whole) give a `Decoded` with the raster, its `ImageMeta`, the `PngHeader`,
+  warnings and the count of bytes after the end; `probe` reads only the header. Metadata (new `ImageMeta` beside the
+  raster, shared with later codecs): gamma, chromaticities, sRGB intent, ICC profile (decompressed), Latin-1 and
+  UTF-8 text (compressed or not), density, time, EXIF, significant bits, background and unknown ancillary chunks with
+  their place in the file. EXIF orientation is applied on load (`apply_orientation`; the tag is then set to 1) with
+  the new `Raster::orient` and `Orientation`. Every chunk's CRC is checked: damage to the image is an error, damage
+  elsewhere (bad or misplaced ancillary chunks, data after IEND, a missing IEND) a warning unless `strict`;
+  `allow_partial` keeps an image whose data ends early. `ImagingError` gains `offset` (shown as "at byte N"), and
+  `Limits` gains `max_chunk` and `max_metadata`. Animated PNGs give their default image with a warning (frames come
+  with GIF in piece 4). Tests on generated files of every kind and on damaged files, cross-checks with files from
+  another encoder, and a `decode_png` fuzz target comparing whole and streaming decoding.
 
 ## 0.32.0 (2026-11-11)
 
