@@ -4,6 +4,12 @@
 //! numbers) are read with integer arithmetic only, so every machine gives the same pixels, whether the file comes
 //! whole or in pieces of any size. Output is grey or RGB (or ink, see [`CmykOutput`]), 8-bit for 8-bit files and
 //! 16-bit for 12-bit files (each 12-bit value `v` becomes `v << 4 | v >> 8`).
+
+//!
+//! Sequential (baseline and extended) and progressive files are read. A progressive file's scans may come in any
+//! order the standard allows, and it decodes to exactly the pixels of its sequential twin (the same coefficients
+//! coded in one scan). [`JpegDecoder::snapshot`] renders the image as decoded so far, for previews while a file
+//! arrives; [`JpegDecoder::scans_done`] says how many scans have been read.
 //!
 //! Damage inside the image data (bad Huffman codes, missing or out-of-order restart markers, data that ends early)
 //! is an error, unless [`DecodeOptions::allow_partial`] is set: then decoding skips to the next restart marker
@@ -215,6 +221,7 @@ pub enum Upsampling {
 /// let o = DecodeOptions::default();
 /// assert!(o.apply_orientation && o.keep_metadata && !o.strict && !o.allow_partial);
 /// assert_eq!((o.cmyk, o.upsampling), (CmykOutput::Rgb, Upsampling::Linear));
+/// assert_eq!(o.max_scans, 1000);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodeOptions {
@@ -235,6 +242,9 @@ pub struct DecodeOptions {
     pub cmyk: CmykOutput,
     /// How to bring subsampled components to full size (default linear).
     pub upsampling: Upsampling,
+    /// The most scans a file may have (default 1000): a guard against files made of a great many tiny scans, each
+    /// of which costs a pass over the image. Real progressive files have about 10.
+    pub max_scans: u32,
 }
 
 impl Default for DecodeOptions {
@@ -247,6 +257,7 @@ impl Default for DecodeOptions {
             allow_partial: false,
             cmyk: CmykOutput::Rgb,
             upsampling: Upsampling::Linear,
+            max_scans: 1000,
         }
     }
 }

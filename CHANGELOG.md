@@ -93,6 +93,18 @@
   as RGB). Tests with a test-side writer (optimal or standard tables, every colour, sampling and precision) against a
   float reference, pieces against whole files with damage, every message, a cross-check with another decoder, and a
   `decode_jpeg` fuzz target.
+- Piece 2c2a, progressive JPEG decoding: Huffman-coded progressive files (8 and 12 bits) with DC first and refinement
+  scans (interleaved or not), AC first scans with end-of-band runs and AC refinement scans with correction bits, in any
+  order the standard allows; a progressive file decodes to exactly the pixels of its sequential twin. Scan headers that
+  cannot be read (bad spectral selection, an AC scan of several components, bad successive approximation) are errors;
+  scans that do not follow the earlier ones (an AC scan before its DC scan, a band coded twice, a refinement that skips
+  a bit) and end-of-band runs past their interval or scan are warnings, or errors when strict. Damaged progressive
+  data skipped with `allow_partial` keeps what earlier scans gave. `DecodeOptions::max_scans` (default 1000) limits
+  files made of a great many scans. `JpegDecoder::snapshot` renders the image decoded so far (for previews, also after
+  an error) and `JpegDecoder::scans_done` counts finished scans. Tests with a test-side progressive writer (the usual
+  progression and random valid scripts, restarts, every colour, sampling and precision) against sequential twins,
+  snapshots after every piece, every message, a cross-check with another decoder; the `decode_jpeg` fuzz target takes
+  snapshots too.
 
 ## 0.32.0 (2026-11-11)
 

@@ -921,7 +921,7 @@ fn structural_errors() {
         g
     };
     for (code, msg) in [
-        (0xC2, "progressive JPEG is not supported yet"),
+        (0xCA, "arithmetic-coded JPEG is not supported yet"),
         (0xC3, "lossless JPEG is not supported yet"),
         (0xC9, "arithmetic-coded JPEG is not supported yet"),
         (0xC5, "hierarchical JPEG is not supported"),
@@ -1209,4 +1209,643 @@ fn offsets_count_bytes_after_the_end() {
     let whole = jpeg::decode(&g, &DecodeOptions::default());
     assert_eq!(whole.as_ref().unwrap_err().offset, Some(g.len() as u64));
     same(&whole, &in_pieces(&g, &[3], &DecodeOptions::default()));
+}
+
+// ---------------------------------------------------------------- progressive
+
+/// One progressive scan: components (frame indices), band, successive approximation.
+#[derive(Clone, Debug)]
+struct PScan {
+    comps: Vec<usize>,
+    ss: u8,
+    se: u8,
+    ah: u8,
+    al: u8,
+}
+
+fn ps(comps: &[usize], ss: u8, se: u8, ah: u8, al: u8) -> PScan {
+    PScan { comps: comps.to_vec(), ss, se, ah, al }
+}
+
+/// An item of a progressive scan: a Huffman symbol (table slot ac * 2 + t) or raw bits.
+#[derive(Clone, Copy, Debug)]
+enum It {
+    S(usize, u8),
+    B(u32, u32),
+}
+
+/// A progressive file and where each scan's data starts.
+struct Prog {
+    file: Vec<u8>,
+    scans: Vec<usize>,
+}
+
+/// The sequential file's segments up to its first table or scan, with its SOF turned into SOF2.
+fn prog_prefix(f: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let mut i = 2;
+    let mut ids = Vec::new();
+    let mut out = f[..2].to_vec();
+    loop {
+        assert_eq!(f[i], 0xFF);
+        let m = f[i + 1];
+        if m == 0xC4 || m == 0xDA {
+            return (out, ids);
+        }
+        let len = (f[i + 2] as usize) << 8 | f[i + 3] as usize;
+        let mut seg = f[i..i + 2 + len].to_vec();
+        if m == 0xC0 || m == 0xC1 {
+            seg[1] = 0xC2;
+            let n = seg[9] as usize;
+            ids = (0..n).map(|c| seg[10 + 3 * c]).collect();
+        }
+        out.extend(seg);
+        i += 2 + len;
+    }
+}
+
+fn flush_eob(v: &mut Vec<It>, slot: usize, eobrun: &mut u32, pending: &mut Vec<u32>) {
+    if *eobrun > 0 {
+        let r = 31 - eobrun.leading_zeros();
+        v.push(It::S(slot, (r << 4) as u8));
+        v.push(It::B(*eobrun - (1 << r), r));
+        v.extend(pending.iter().map(|&b| It::B(b, 1)));
+        pending.clear();
+        *eobrun = 0;
+    }
+}
+
+/// Items of one AC first block (band ss..=se, point transform al).
+fn ac_first_block(b: &[i32], sc: &PScan, slot: usize, eobrun: &mut u32, v: &mut Vec<It>) {
+    let mut run = 0u32;
+    let mut none = Vec::new();
+    for k in sc.ss as usize..=sc.se as usize {
+        let x = b[ZZ[k]];
+        let t = (x.unsigned_abs() >> sc.al) as i32;
+        if t == 0 {
+            run += 1;
+            continue;
+        }
+        flush_eob(v, slot, eobrun, &mut none);
+        while run > 15 {
+            v.push(It::S(slot, 0xF0));
+            run -= 16;
+        }
+        let t = if x < 0 { -t } else { t };
+        let s = size_of(t);
+        v.push(It::S(slot, (run << 4 | s) as u8));
+        v.push(It::B(bits_of(t, s), s));
+        run = 0;
+    }
+    if run > 0 {
+        *eobrun += 1;
+        if *eobrun == 0x7FFF {
+            flush_eob(v, slot, eobrun, &mut none);
+        }
+    }
+}
+
+/// Items of one AC refinement block (band ss..=se, bit al), with correction bits buffered as the standard lays out.
+fn ac_refine_block(b: &[i32], sc: &PScan, slot: usize, eobrun: &mut u32, pending: &mut Vec<u32>, v: &mut Vec<It>) {
+    let (ss, se) = (sc.ss as usize, sc.se as usize);
+    let abs: Vec<u32> =
+        (0..64).map(|k| if k >= ss && k <= se { b[ZZ[k]].unsigned_abs() >> sc.al } else { 0 }).collect();
+    let eob = (ss..=se).rev().find(|&k| abs[k] == 1).unwrap_or(0);
+    let mut run = 0u32;
+    let mut cur: Vec<u32> = Vec::new();
+    for k in ss..=se {
+        let t = abs[k];
+        if t == 0 {
+            run += 1;
+            continue;
+        }
+        while run > 15 && k <= eob {
+            flush_eob(v, slot, eobrun, pending);
+            v.push(It::S(slot, 0xF0));
+            run -= 16;
+            v.extend(cur.iter().map(|&x| It::B(x, 1)));
+            cur.clear();
+        }
+        if t > 1 {
+            cur.push(t & 1);
+            continue;
+        }
+        flush_eob(v, slot, eobrun, pending);
+        v.push(It::S(slot, (run << 4 | 1) as u8));
+        v.push(It::B((b[ZZ[k]] > 0) as u32, 1));
+        v.extend(cur.iter().map(|&x| It::B(x, 1)));
+        cur.clear();
+        run = 0;
+    }
+    if run > 0 || !cur.is_empty() {
+        *eobrun += 1;
+        pending.extend(cur);
+        if *eobrun == 0x7FFF || pending.len() > 937 {
+            flush_eob(v, slot, eobrun, pending);
+        }
+    }
+}
+
+/// Writes the coefficients of a sequential file as a progressive one with this script; `extra_eob` lengthens the
+/// last end-of-band run of every AC scan past its end.
+fn prog_file(s: &Spec, e: &Enc, script: &[PScan], extra_eob: u32) -> Prog {
+    let g = geo(s);
+    let (mut f, ids) = prog_prefix(&e.file);
+    let nt = if s.color.comps() == 1 { 1 } else { 2 };
+    let tq = |ci: usize| if ci == 0 { 0 } else { nt - 1 };
+    let mut scans = Vec::new();
+    for sc in script {
+        let mut mcus: Vec<Vec<(usize, usize)>> = Vec::new();
+        if sc.comps.len() == 1 {
+            let ci = sc.comps[0];
+            let (cw, ch, bw, _) = g.c[ci];
+            for by in 0..ch.div_ceil(8) {
+                for bx in 0..cw.div_ceil(8) {
+                    mcus.push(vec![(ci, by * bw + bx)]);
+                }
+            }
+        } else {
+            for my in 0..g.mcuy {
+                for mx in 0..g.mcux {
+                    let mut m = Vec::new();
+                    for &ci in &sc.comps {
+                        let (h, v) = s.hv[ci];
+                        for y in 0..v {
+                            for x in 0..h {
+                                m.push((ci, (my * v + y) * g.c[ci].2 + mx * h + x));
+                            }
+                        }
+                    }
+                    mcus.push(m);
+                }
+            }
+        }
+        let ri = s.restart as usize;
+        let mut items: Vec<Vec<It>> = Vec::new();
+        let mut preds = [0i32; 4];
+        let (mut eobrun, mut pending) = (0u32, Vec::new());
+        let slot = |ci: usize| if sc.ss == 0 { tq(ci) } else { 2 + tq(ci) };
+        for (i, m) in mcus.iter().enumerate() {
+            if ri > 0 && i > 0 && i.is_multiple_of(ri) {
+                let last = items.last_mut().unwrap();
+                flush_eob(last, slot(sc.comps[0]), &mut eobrun, &mut pending);
+                preds = [0; 4];
+            }
+            let mut v = Vec::new();
+            for &(ci, bi) in m {
+                let b = &e.coef[ci][bi * 64..bi * 64 + 64];
+                match (sc.ss, sc.ah) {
+                    (0, 0) => {
+                        let x = b[0] >> sc.al;
+                        let diff = x - preds[ci];
+                        preds[ci] = x;
+                        let n = size_of(diff);
+                        v.push(It::S(slot(ci), n as u8));
+                        v.push(It::B(bits_of(diff, n), n));
+                    }
+                    (0, _) => v.push(It::B((b[0] >> sc.al) as u32 & 1, 1)),
+                    (_, 0) => ac_first_block(b, sc, slot(ci), &mut eobrun, &mut v),
+                    _ => ac_refine_block(b, sc, slot(ci), &mut eobrun, &mut pending, &mut v),
+                }
+            }
+            items.push(v);
+        }
+        if let Some(last) = items.last_mut() {
+            if sc.ss > 0 && (eobrun > 0 || extra_eob > 0) {
+                eobrun += extra_eob;
+            }
+            flush_eob(last, slot(sc.comps[0]), &mut eobrun, &mut pending);
+        }
+        let mut freq = vec![[0u64; 256]; 4];
+        for it in items.iter().flatten() {
+            if let It::S(t, sym) = *it {
+                freq[t][sym as usize] += 1;
+            }
+        }
+        let mut tabs = vec![vec![(0u32, 0u32); 256]; 4];
+        let mut dht = Vec::new();
+        for t in 0..4 {
+            if freq[t].iter().all(|&c| c == 0) {
+                continue;
+            }
+            let (counts, vals) = build_table(&freq[t]);
+            tabs[t] = codes(&counts, &vals);
+            dht.push(((t / 2) as u8) << 4 | (t % 2) as u8);
+            dht.extend(counts);
+            dht.extend(vals);
+        }
+        if !dht.is_empty() {
+            seg(&mut f, 0xC4, &dht);
+        }
+        let mut sos = vec![sc.comps.len() as u8];
+        for &ci in &sc.comps {
+            sos.extend([ids[ci], (tq(ci) << 4 | tq(ci)) as u8]);
+        }
+        sos.extend([sc.ss, sc.se, sc.ah << 4 | sc.al]);
+        seg(&mut f, 0xDA, &sos);
+        scans.push(f.len());
+        let mut w = BitW { out: Vec::new(), acc: 0, n: 0 };
+        for (i, m) in items.iter().enumerate() {
+            if ri > 0 && i > 0 && i.is_multiple_of(ri) {
+                w.flush();
+                w.out.extend([0xFF, 0xD0 + ((i / ri - 1) % 8) as u8]);
+            }
+            for &it in m {
+                match it {
+                    It::S(t, sym) => {
+                        let (c, cl) = tabs[t][sym as usize];
+                        assert!(cl > 0, "symbol {sym:#x} has no code");
+                        w.put(c, cl);
+                    }
+                    It::B(b, l) => w.put(b, l),
+                }
+            }
+        }
+        w.flush();
+        f.extend(w.out);
+    }
+    f.extend([0xFF, 0xD9]);
+    Prog { file: f, scans }
+}
+
+/// Whether the components fit one interleaved MCU.
+fn can_interleave(s: &Spec) -> bool {
+    s.interleave && s.hv.len() > 1 && s.hv.iter().map(|&(h, v)| h * v).sum::<usize>() <= 10
+}
+
+/// DC scans over every component: one interleaved scan, or one per component.
+fn dc_scans(s: &Spec, ah: u8, al: u8) -> Vec<PScan> {
+    let n = s.hv.len();
+    if can_interleave(s) {
+        vec![ps(&(0..n).collect::<Vec<_>>(), 0, 0, ah, al)]
+    } else {
+        (0..n).map(|c| ps(&[c], 0, 0, ah, al)).collect()
+    }
+}
+
+/// The usual ten-scan progression (six for one component).
+fn std_script(s: &Spec) -> Vec<PScan> {
+    let n = s.hv.len();
+    let mut v = dc_scans(s, 0, 1);
+    v.push(ps(&[0], 1, 5, 0, 2));
+    for c in (1..n).rev() {
+        v.push(ps(&[c], 1, 63, 0, 1));
+    }
+    v.push(ps(&[0], 6, 63, 0, 2));
+    v.push(ps(&[0], 1, 63, 2, 1));
+    v.extend(dc_scans(s, 1, 0));
+    for c in (1..n).rev() {
+        v.push(ps(&[c], 1, 63, 1, 0));
+    }
+    v.push(ps(&[0], 1, 63, 1, 0));
+    v
+}
+
+/// A random valid script: random bands and approximation chains per component, merged in a random order.
+fn random_script(s: &Spec, seed: u64) -> Vec<PScan> {
+    let mut r = Lcg(seed);
+    let n = s.hv.len();
+    let chain = |r: &mut Lcg, comps: &[usize], ss: u8, se: u8| -> Vec<PScan> {
+        let al0 = r.below(4) as u8;
+        let mut v = vec![ps(comps, ss, se, 0, al0)];
+        for a in (0..al0).rev() {
+            v.push(ps(comps, ss, se, a + 1, a));
+        }
+        v
+    };
+    let shared_dc = can_interleave(s) && r.below(2) == 0;
+    let mut global = if shared_dc { chain(&mut r, &(0..n).collect::<Vec<_>>(), 0, 0) } else { Vec::new() };
+    let mut queues: Vec<Vec<PScan>> = Vec::new();
+    for c in 0..n {
+        let mut q = if shared_dc { Vec::new() } else { chain(&mut r, &[c], 0, 0) };
+        let nb = 1 + r.below(4);
+        let mut cuts: Vec<u8> = (0..nb - 1).map(|_| 2 + r.below(62) as u8).collect();
+        cuts.push(1);
+        cuts.push(64);
+        cuts.sort_unstable();
+        cuts.dedup();
+        // bands, each with its own chain; chains of different bands interleave at random
+        let mut bands: Vec<Vec<PScan>> = cuts.windows(2).map(|w| chain(&mut r, &[c], w[0], w[1] - 1)).collect();
+        while bands.iter().any(|b| !b.is_empty()) {
+            let live: Vec<usize> = (0..bands.len()).filter(|&i| !bands[i].is_empty()).collect();
+            let i = live[r.below(live.len() as u32) as usize];
+            q.push(bands[i].remove(0));
+        }
+        queues.push(q);
+    }
+    let mut out = Vec::new();
+    if shared_dc {
+        out.push(global.remove(0));
+    }
+    loop {
+        let mut live: Vec<usize> = (0..n).filter(|&c| !queues[c].is_empty()).collect();
+        if !global.is_empty() {
+            live.push(n);
+        }
+        if live.is_empty() {
+            return out;
+        }
+        let i = live[r.below(live.len() as u32) as usize];
+        if i == n {
+            out.push(global.remove(0));
+        } else {
+            out.push(queues[i].remove(0));
+        }
+    }
+}
+
+fn check_prog_twin(s: &Spec, script: &[PScan]) {
+    let e = encode(s);
+    let p = prog_file(s, &e, script, 0);
+    let twin = jpeg::decode(&e.file, &opts_keep()).unwrap();
+    let d = jpeg::decode(&p.file, &opts_keep()).unwrap_or_else(|err| panic!("{s:?} {script:?}: {err}"));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    assert_eq!(d.header.process, Process::Progressive);
+    assert!(d.raster == twin.raster, "{s:?} {script:?}: progressive and sequential differ");
+}
+
+#[test]
+fn progressive_files_equal_their_sequential_twins() {
+    let samplings: [&[(usize, usize)]; 4] = [&[(1, 1)], &[(2, 1), (1, 1)], &[(2, 2), (1, 1)], &[(1, 2), (1, 1)]];
+    for (i, color) in COLORS.into_iter().enumerate() {
+        for (j, smp) in samplings.iter().enumerate() {
+            let n = color.comps();
+            let hv: Vec<_> =
+                (0..n).map(|c| if c == 0 || c == 3 { smp[0] } else { *smp.get(1).unwrap_or(&smp[0]) }).collect();
+            for precision in [8u8, 12] {
+                for restart in [0u16, 3] {
+                    for interleave in [true, false] {
+                        let s = Spec {
+                            hv: hv.clone(),
+                            precision,
+                            restart,
+                            interleave,
+                            seed: (i * 10 + j) as u64,
+                            kind: j as u32,
+                            ..Spec::new(37, 21, color)
+                        };
+                        check_prog_twin(&s, &std_script(&s));
+                    }
+                }
+            }
+        }
+    }
+    // the decoder counts the scans
+    let s = Spec::new(16, 16, Color::Jfif);
+    let p = prog_file(&s, &encode(&s), &std_script(&s), 0);
+    let mut d = JpegDecoder::new(&DecodeOptions::default());
+    d.feed(&p.file).unwrap();
+    assert_eq!(d.scans_done(), 10);
+}
+
+fn prog_case(w: usize, h: usize, ci: usize, hv: Vec<(usize, usize)>, twelve: bool, restart: u16, seed: u64) -> Spec {
+    let color = COLORS[ci];
+    let hv = hv[..color.comps()].to_vec();
+    let precision = if twelve { 12 } else { 8 };
+    Spec {
+        hv,
+        precision,
+        restart,
+        interleave: !seed.is_multiple_of(3),
+        quality: 1 + (seed % 200) as u32,
+        seed,
+        kind: (seed % 3) as u32,
+        ..Spec::new(w, h, color)
+    }
+}
+
+/// Decodes in pieces, taking a snapshot after every piece; the last one (all fed) must equal the result.
+fn pieces_with_snapshots(f: &[u8], sizes: &[usize], o: &DecodeOptions) -> Result<jpeg::Decoded, ImagingError> {
+    let mut d = JpegDecoder::new(o);
+    let (mut i, mut k) = (0, 0);
+    let mut last = None;
+    while i < f.len() {
+        let n = sizes[k % sizes.len()].max(1).min(f.len() - i);
+        let r = d.feed(&f[i..i + n]);
+        last = d.snapshot().unwrap();
+        r?;
+        i += n;
+        k += 1;
+    }
+    let done = d.finish()?;
+    assert!(last.as_ref() == Some(&done.raster), "the last snapshot differs from the result");
+    Ok(done)
+}
+
+fn random_prog(s: Spec, script_seed: u64, sizes: Vec<usize>) {
+    let script = random_script(&s, script_seed);
+    check_prog_twin(&s, &script);
+    let p = prog_file(&s, &encode(&s), &script, 0);
+    let o = DecodeOptions::default();
+    let whole = jpeg::decode(&p.file, &o);
+    same(&whole, &pieces_with_snapshots(&p.file, &sizes, &o));
+}
+
+fn damaged_prog(
+    s: Spec,
+    damage: Vec<(prop::sample::Index, u8)>,
+    cut: Option<prop::sample::Index>,
+    sizes: Vec<usize>,
+    partial: bool,
+    strict: bool,
+) {
+    let mut f = prog_file(&s, &encode(&s), &random_script(&s, s.seed), 0).file;
+    for (i, v) in damage {
+        let at = i.index(f.len());
+        f[at] = v;
+    }
+    if let Some(c) = cut {
+        f.truncate(c.index(f.len() + 1));
+    }
+    let o = DecodeOptions { allow_partial: partial, strict, ..DecodeOptions::default() };
+    let whole = jpeg::decode(&f, &o);
+    same(&whole, &in_pieces(&f, &sizes, &o));
+    same(&whole, &in_pieces(&f, &[1], &o));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #[test]
+    fn random_progressive_scripts_match_the_twin(w in 1..50usize, h in 1..50usize, ci in 0..8usize,
+                                                 hv in prop::collection::vec((1..5usize, 1..5usize), 4), twelve: bool,
+                                                 restart in 0..6u16, seed: u64, script: u64,
+                                                 sizes in prop::collection::vec(1..400usize, 1..4)) {
+        random_prog(prog_case(w, h, ci, hv, twelve, restart, seed), script, sizes);
+    }
+
+    #[test]
+    fn damaged_progressive_files_give_the_same_whole_or_in_pieces(w in 1..40usize, h in 1..40usize, ci in 0..8usize,
+                                                                  restart in 0..4u16, seed: u64,
+                                                                  damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
+                                                                  cut in prop::option::of(any::<prop::sample::Index>()),
+                                                                  sizes in prop::collection::vec(1..300usize, 1..5), partial: bool, strict: bool) {
+        let s = prog_case(w, h, ci, vec![(2, 1), (1, 1), (1, 1), (2, 1)], false, restart, seed);
+        damaged_prog(s, damage, cut, sizes, partial, strict);
+    }
+}
+
+#[test]
+fn snapshots_show_the_image_as_it_arrives() {
+    // grey, DC only at full precision first: after that scan every 8 x 8 block is flat
+    let s = Spec { kind: 1, ..Spec::new(40, 24, Color::Grey) };
+    let e = encode(&s);
+    let script = [ps(&[0], 0, 0, 0, 0), ps(&[0], 1, 63, 0, 0)];
+    let p = prog_file(&s, &e, &script, 0);
+    let mut d = JpegDecoder::new(&DecodeOptions::default());
+    let second = find(&p.file[p.scans[0]..], &[0xFF, 0xC4]) + p.scans[0];
+    assert!(second < p.scans[1]);
+    d.feed(&p.file[..second + 2]).unwrap();
+    assert_eq!(d.scans_done(), 1);
+    let snap = d.snapshot().unwrap().unwrap();
+    let px = snap.to_bytes();
+    for y in 0..24 {
+        for x in 0..40 {
+            assert_eq!(px[y * 40 + x], px[(y / 8 * 8) * 40 + x / 8 * 8], "({x}, {y})");
+        }
+    }
+    // the mean of each block is about that of the final image's block
+    d.feed(&p.file[second + 2..]).unwrap();
+    let fin = d.finish().unwrap().raster.to_bytes();
+    for by in 0..3 {
+        for bx in 0..5 {
+            let sum: i32 = (0..64).map(|i| fin[(by * 8 + i / 8) * 40 + bx * 8 + i % 8] as i32).sum();
+            assert!((sum / 64 - px[by * 8 * 40 + bx * 8] as i32).abs() <= 4);
+        }
+    }
+    // blocks not reached yet are mid grey; a sequential file shows its rows as they arrive
+    let s = Spec { restart: 5, seed: 3, ..Spec::new(40, 40, Color::Grey) };
+    let e = encode(&s);
+    let rst2 = find(&e.file, &[0xFF, 0xD1]);
+    let mut d = JpegDecoder::new(&DecodeOptions::default());
+    d.feed(&e.file[..rst2 + 2]).unwrap();
+    let px = d.snapshot().unwrap().unwrap().to_bytes();
+    let whole = jpeg::decode(&e.file, &DecodeOptions::default()).unwrap().raster.to_bytes();
+    assert_eq!(px[..40 * 16], whole[..40 * 16]);
+    assert!(px[40 * 16..].iter().all(|&v| v == 128));
+    // after an error the snapshot still shows what was read
+    let mut g = e.file.clone();
+    let at = find(&g, &[0xFF, 0xD3]);
+    g[at + 1] = 0xD5;
+    let mut d = JpegDecoder::new(&DecodeOptions::default());
+    assert!(d.feed(&g).is_err());
+    let px = d.snapshot().unwrap().unwrap().to_bytes();
+    assert_eq!(px[..40 * 16], whole[..40 * 16]);
+}
+
+#[test]
+fn progressive_scan_problems() {
+    let s = Spec { restart: 0, seed: 5, ..Spec::new(24, 16, Color::Jfif) };
+    let e = encode(&s);
+    let p = prog_file(&s, &e, &std_script(&s), 0);
+    let strict = DecodeOptions { strict: true, ..DecodeOptions::default() };
+    // hard errors in a scan header (Ss, Se, Ah/Al are the 3 bytes before the data)
+    let patch = |scan: usize, ss: u8, se: u8, a: u8| {
+        let mut f = p.file.clone();
+        let at = p.scans[scan];
+        f[at - 3..at].copy_from_slice(&[ss, se, a]);
+        (f, at)
+    };
+    for (scan, ss, se, a, msg) in [
+        (0, 0, 5, 0x01, "spectral selection 0 to 5 is not valid"),
+        (1, 1, 64, 0x02, "spectral selection 1 to 64 is not valid"),
+        (1, 6, 5, 0x02, "spectral selection 6 to 5 is not valid"),
+        (1, 1, 5, 0x0E, "successive approximation 0, 14 is not valid"),
+        (5, 1, 63, 0x30, "successive approximation 3, 0 is not valid"),
+    ] {
+        let (f, at) = patch(scan, ss, se, a);
+        let err = jpeg::decode(&f, &DecodeOptions::default()).unwrap_err();
+        assert_eq!(err.message, msg);
+        let sos = f[..at].windows(2).rposition(|w| w == [0xFF, 0xDA]).unwrap();
+        assert_eq!(err.offset, Some(sos as u64));
+    }
+    let bad = prog_file(&s, &e, &[ps(&[0, 1, 2], 0, 0, 0, 0), ps(&[0, 1], 1, 63, 0, 0)], 0);
+    assert_eq!(err_msg(&bad.file), "an AC scan must have exactly one component");
+    // soft: an AC scan before its DC scan, a band coded twice, a refinement that does not follow
+    for (script, msg) in [
+        (vec![ps(&[0], 1, 63, 0, 0), ps(&[0], 0, 0, 0, 0)], "an AC scan of component 1 comes before its DC scan"),
+        (
+            vec![ps(&[0], 0, 0, 0, 0), ps(&[0], 1, 63, 0, 0), ps(&[0], 1, 63, 0, 0)],
+            "coefficients 1 to 63 of component 1 are coded twice",
+        ),
+        (
+            vec![ps(&[0], 0, 0, 0, 0), ps(&[0], 1, 63, 0, 2), ps(&[0], 1, 63, 1, 0)],
+            "a refinement scan of component 1 does not follow the earlier scans",
+        ),
+    ] {
+        let g = Spec::new(16, 16, Color::Grey);
+        let f = prog_file(&g, &encode(&g), &script, 0).file;
+        let err = jpeg::decode(&f, &strict).unwrap_err();
+        assert_eq!(err.message, msg);
+        let d = jpeg::decode(&f, &DecodeOptions { allow_partial: true, ..DecodeOptions::default() }).unwrap();
+        assert_eq!(d.warnings[0].message, msg);
+    }
+    // an end-of-band run past the end of the scan: a warning, the image is fine
+    let g = Spec { seed: 2, ..Spec::new(32, 32, Color::Grey) };
+    let ge = encode(&g);
+    let f = prog_file(&g, &ge, &[ps(&[0], 0, 0, 0, 0), ps(&[0], 1, 63, 0, 0)], 5).file;
+    let d = jpeg::decode(&f, &DecodeOptions::default()).unwrap();
+    assert_eq!(d.warnings.len(), 1);
+    assert_eq!(d.warnings[0].message, "an end-of-band run goes past the end of its scan");
+    assert_eq!(d.raster, jpeg::decode(&ge.file, &DecodeOptions::default()).unwrap().raster);
+    assert!(jpeg::decode(&f, &strict).is_err());
+    // too many scans
+    let o = DecodeOptions { max_scans: 9, ..DecodeOptions::default() };
+    let err = jpeg::decode(&p.file, &o).unwrap_err();
+    assert_eq!((err.kind, err.message.as_str()), (ErrorKind::Limit, "the file has more than 9 scans"));
+    assert!(jpeg::decode(&p.file, &DecodeOptions { max_scans: 10, ..o }).is_ok());
+}
+
+fn err_msg(f: &[u8]) -> String {
+    jpeg::decode(f, &DecodeOptions::default()).unwrap_err().message
+}
+
+#[test]
+fn damaged_progressive_scans_keep_the_earlier_scans() {
+    let s = Spec { restart: 2, seed: 11, kind: 1, ..Spec::new(64, 16, Color::Grey) };
+    let e = encode(&s);
+    let script = [ps(&[0], 0, 0, 0, 0), ps(&[0], 1, 63, 0, 0)];
+    let p = prog_file(&s, &e, &script, 0);
+    // the AC scan's first restart interval goes missing
+    let r0 = find(&p.file[p.scans[1]..], &[0xFF, 0xD0]) + p.scans[1];
+    let f = [&p.file[..p.scans[1]], &p.file[r0..]].concat();
+    assert!(jpeg::decode(&f, &DecodeOptions::default()).is_err());
+    let o = DecodeOptions { allow_partial: true, ..DecodeOptions::default() };
+    let d = jpeg::decode(&f, &o).unwrap();
+    assert!(d.warnings[0].message.ends_with("; the damaged blocks were skipped"), "{:?}", d.warnings);
+    // the blocks after the damaged interval are exact; the damaged ones still have their DC (no mid grey)
+    let twin = jpeg::decode(&e.file, &DecodeOptions::default()).unwrap().raster.to_bytes();
+    let got = d.raster.to_bytes();
+    for y in 0..16 {
+        for x in 0..64 {
+            let block = (y / 8) * 8 + x / 8;
+            if block >= 2 {
+                assert_eq!(got[y * 64 + x], twin[y * 64 + x]);
+            }
+        }
+    }
+    let flat = (0..2).all(|b| {
+        let v = got[b * 8];
+        (0..64).all(|i| got[(i / 8) * 64 + b * 8 + i % 8] == v)
+    });
+    assert!(flat, "a block of the damaged interval should show only its DC");
+}
+
+#[test]
+fn progressive_agrees_with_the_dev_reference_decoder() {
+    for (i, smp) in [[(1, 1), (1, 1), (1, 1)], [(2, 2), (1, 1), (1, 1)]].iter().enumerate() {
+        for restart in [0u16, 4] {
+            let s = Spec { hv: smp.to_vec(), seed: i as u64, kind: 2, restart, ..Spec::new(45, 33, Color::Jfif) };
+            let e = encode(&s);
+            for script in [std_script(&s), random_script(&s, 7 + i as u64)] {
+                let f = prog_file(&s, &e, &script, 0).file;
+                let ours = jpeg::decode(&f, &DecodeOptions::default()).unwrap().raster.to_bytes();
+                let theirs = image::load_from_memory_with_format(&f, image::ImageFormat::Jpeg).unwrap().to_rgb8();
+                let theirs = theirs.into_raw();
+                assert_eq!(ours.len(), theirs.len());
+                let worst = ours.iter().zip(&theirs).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+                let mean = ours.iter().zip(&theirs).map(|(a, b)| (*a as i32 - *b as i32).abs()).sum::<i32>() as f64
+                    / ours.len() as f64;
+                assert!(worst <= 3 && mean <= 0.3, "worst {worst}, mean {mean}");
+            }
+        }
+    }
 }

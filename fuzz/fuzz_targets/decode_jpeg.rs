@@ -12,6 +12,7 @@ fuzz_target!(|data: &[u8]| {
         strict: flags & 2 == 2,
         cmyk: if flags & 4 == 4 { jpeg::CmykOutput::Keep } else { jpeg::CmykOutput::Rgb },
         upsampling: if flags & 8 == 8 { jpeg::Upsampling::Nearest } else { jpeg::Upsampling::Linear },
+        max_scans: 64,
         ..jpeg::DecodeOptions::default()
     };
     let whole = jpeg::decode(data, &opts);
@@ -19,8 +20,12 @@ fuzz_target!(|data: &[u8]| {
     let size = 1 + data.last().copied().unwrap_or(0) as usize % 97;
     let mut d = jpeg::JpegDecoder::new(&opts);
     let mut fed = Ok(());
-    for p in data.chunks(size) {
+    for (i, p) in data.chunks(size).enumerate() {
         fed = d.feed(p);
+        // previews along the way (also after an error) must not panic or change the result
+        if i % 8 == 7 || fed.is_err() {
+            let _ = d.snapshot();
+        }
         if fed.is_err() {
             break;
         }

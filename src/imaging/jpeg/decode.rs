@@ -8,7 +8,9 @@ use super::meta::{exif_density, exif_ok, text};
 use super::render::{render, CompData, Job};
 use super::{Coding, Component, DecodeOptions, Decoded, JpegColor, JpegHeader, Process};
 use crate::imaging::meta::{exif_orientation, exif_set_orientation};
-use crate::imaging::{Density, DensityUnit, IccProfile, ImageMeta, ImagingError, Orientation, RawSegment, TextEntry};
+use crate::imaging::{
+    Density, DensityUnit, IccProfile, ImageMeta, ImagingError, Orientation, Raster, RawSegment, TextEntry,
+};
 
 /// Natural (row-major) index of each zigzag position.
 pub(crate) const ZIGZAG: [u8; 64] = [
@@ -49,7 +51,13 @@ struct Comp {
     ch: usize,
     coef: Vec<i16>,
     scanned: bool,
+    /// Progressive files: the successive-approximation bit each coefficient has reached (NOT_CODED before its
+    /// first scan).
+    al: [u8; 64],
 }
+
+/// A coefficient no scan has coded yet.
+const NOT_CODED: u8 = 255;
 
 #[derive(Debug)]
 struct Frame {
@@ -57,6 +65,7 @@ struct Frame {
     hmax: usize,
     vmax: usize,
     mcux: usize,
+    progressive: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,8 +78,12 @@ enum Phase {
 
 #[derive(Debug)]
 struct Scan {
-    /// Frame component index and its DC and AC tables.
-    comps: Vec<(usize, HuffTable, HuffTable)>,
+    /// Frame component index and its DC and AC tables (only those the scan uses).
+    comps: Vec<(usize, Option<HuffTable>, Option<HuffTable>)>,
+    /// A progressive scan's Ss, Se, Ah and Al.
+    prog: Option<(u8, u8, u8, u8)>,
+    /// Blocks left in the current end-of-band run.
+    eobrun: u32,
     /// Blocks per row of a one-component scan.
     blocks_x: usize,
     total: u64,
@@ -143,6 +156,7 @@ pub struct JpegDecoder {
     header: Option<JpegHeader>,
     scan: Option<Scan>,
     scans: u32,
+    done: u32,
     junk: u64,
     junk_at: u64,
     seg_at: u64,
@@ -162,6 +176,11 @@ pub struct JpegDecoder {
 
 fn be16(b: &[u8], i: usize) -> usize {
     (b[i] as usize) << 8 | b[i + 1] as usize
+}
+
+/// A table a scan has (sos fetched every table the scan's kind uses).
+fn table(t: &Option<HuffTable>) -> &HuffTable {
+    t.as_ref().expect("the scan has this table")
 }
 
 fn clamp16(v: i32) -> i16 {
@@ -204,6 +223,134 @@ fn seq_block(
     }
     if k > 64 {
         return Err("a run of zeros goes past the end of its block");
+    }
+    Ok(())
+}
+
+/// Decodes one block of a progressive DC first scan.
+fn dc_first(r: &mut Reader, dc: &HuffTable, pred: &mut i32, blk: &mut [i16; 64], al: u8) -> Result<(), &'static str> {
+    let t = r.huff(dc)? as u32;
+    if t > 16 {
+        return Err("bad DC difference size in the scan data");
+    }
+    let diff = r.receive(t);
+    *pred = pred.wrapping_add(diff);
+    blk[0] = clamp16_wide((*pred as i64) << al);
+    Ok(())
+}
+
+/// Decodes one block of a progressive DC refinement scan: one bit.
+fn dc_refine(r: &mut Reader, blk: &mut [i16; 64], al: u8) {
+    if r.bits(1) == 1 {
+        blk[0] = clamp16(blk[0] as i32 | 1 << al);
+    }
+}
+
+fn clamp16_wide(v: i64) -> i16 {
+    v.clamp(i16::MIN as i64, i16::MAX as i64) as i16
+}
+
+/// Decodes one block of a progressive AC first scan (band `ss..=se`, point transform `al`).
+fn ac_first(
+    r: &mut Reader,
+    ac: &HuffTable,
+    blk: &mut [i16; 64],
+    (ss, se, al): (u8, u8, u8),
+    eobrun: &mut u32,
+) -> Result<(), &'static str> {
+    if *eobrun > 0 {
+        *eobrun -= 1;
+        return Ok(());
+    }
+    let (mut k, se) = (ss as usize, se as usize);
+    while k <= se {
+        let rs = r.huff(ac)?;
+        let (run, s) = ((rs >> 4) as u32, (rs & 15) as u32);
+        if s == 0 {
+            if run < 15 {
+                *eobrun = (1 << run) + r.bits(run) - 1;
+                return Ok(());
+            }
+            k += 16;
+            continue;
+        }
+        k += run as usize;
+        if k > se {
+            return Err("a coefficient lies past the end of its band");
+        }
+        blk[ZIGZAG[k] as usize] = clamp16_wide((r.receive(s) as i64) << al);
+        k += 1;
+    }
+    if k > se + 1 {
+        return Err("a run of zeros goes past the end of its band");
+    }
+    Ok(())
+}
+
+/// Reads a correction bit for a coefficient that is already nonzero.
+fn correct(r: &mut Reader, c: &mut i16, p1: i32) {
+    if r.bits(1) == 1 && (*c as i32 & p1) == 0 {
+        let v = *c as i32;
+        *c = clamp16(if v >= 0 { v + p1 } else { v - p1 });
+    }
+}
+
+/// Decodes one block of a progressive AC refinement scan (band `ss..=se`, bit `al`).
+fn ac_refine(
+    r: &mut Reader,
+    ac: &HuffTable,
+    blk: &mut [i16; 64],
+    (ss, se, al): (u8, u8, u8),
+    eobrun: &mut u32,
+) -> Result<(), &'static str> {
+    let p1 = 1i32 << al;
+    let (mut k, se) = (ss as usize, se as usize);
+    if *eobrun == 0 {
+        while k <= se {
+            let rs = r.huff(ac)?;
+            let (mut run, s) = ((rs >> 4) as u32, (rs & 15) as u32);
+            let mut val = 0i32;
+            if s != 0 {
+                if s != 1 {
+                    return Err("bad coefficient size in a refinement scan");
+                }
+                val = if r.bits(1) == 1 { p1 } else { -p1 };
+            } else if run != 15 {
+                *eobrun = (1 << run) + r.bits(run);
+                break;
+            }
+            let mut stopped = false;
+            while k <= se {
+                let z = ZIGZAG[k] as usize;
+                if blk[z] != 0 {
+                    correct(r, &mut blk[z], p1);
+                } else {
+                    if run == 0 {
+                        stopped = true;
+                        break;
+                    }
+                    run -= 1;
+                }
+                k += 1;
+            }
+            if !stopped {
+                return Err("a run of zeros goes past the end of its band");
+            }
+            if val != 0 {
+                blk[ZIGZAG[k] as usize] = val as i16;
+            }
+            k += 1;
+        }
+    }
+    if *eobrun > 0 {
+        while k <= se {
+            let z = ZIGZAG[k] as usize;
+            if blk[z] != 0 {
+                correct(r, &mut blk[z], p1);
+            }
+            k += 1;
+        }
+        *eobrun -= 1;
     }
     Ok(())
 }
@@ -253,6 +400,7 @@ impl JpegDecoder {
             header: None,
             scan: None,
             scans: 0,
+            done: 0,
             junk: 0,
             junk_at: 0,
             seg_at: 0,
@@ -456,10 +604,9 @@ impl JpegDecoder {
     fn segment(&mut self, code: u8, body: &[u8], at: u64) -> Result<(), ImagingError> {
         let fail = |m: &str| Err(ImagingError::format(m).at(at));
         match code {
-            0xC0 | 0xC1 => self.frame(code, body, at),
-            0xC2 | 0xCA => fail("progressive JPEG is not supported yet"),
+            0xC0..=0xC2 => self.frame(code, body, at),
             0xC3 | 0xCB => fail("lossless JPEG is not supported yet"),
-            0xC9 => fail("arithmetic-coded JPEG is not supported yet"),
+            0xC9 | 0xCA => fail("arithmetic-coded JPEG is not supported yet"),
             0xC5..=0xC7 | 0xCD..=0xCF | 0xDE | 0xDF => fail("hierarchical JPEG is not supported"),
             0xF7 => fail("JPEG-LS files are not supported"),
             0xC4 => self.dht(body, at),
@@ -556,7 +703,20 @@ impl JpegDecoder {
             if comps.iter().any(|c: &Comp| c.id == id) {
                 return fail(format!("component id {id} appears twice"));
             }
-            comps.push(Comp { id, h, v, tq, q: None, bw: 0, bh: 0, cw: 0, ch: 0, coef: Vec::new(), scanned: false });
+            comps.push(Comp {
+                id,
+                h,
+                v,
+                tq,
+                q: None,
+                bw: 0,
+                bh: 0,
+                cw: 0,
+                ch: 0,
+                coef: Vec::new(),
+                scanned: false,
+                al: [NOT_CODED; 64],
+            });
         }
         if wid == 0 {
             return fail("the image width is zero".into());
@@ -582,11 +742,12 @@ impl JpegDecoder {
         }
         let process = match code {
             0xC0 => Process::Baseline,
+            0xC2 => Process::Progressive,
             _ => Process::Extended,
         };
         let components =
             comps.iter().map(|c| Component { id: c.id, h: c.h as u8, v: c.v as u8, quant_table: c.tq }).collect();
-        self.frame = Some(Frame { comps, hmax, vmax, mcux });
+        self.frame = Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2 });
         self.header = Some(JpegHeader {
             width: wid as u32,
             height: hgt as u32,
@@ -677,6 +838,10 @@ impl JpegDecoder {
         if self.frame.is_none() {
             return fail("a scan comes before the frame header".into());
         }
+        if self.scans >= self.opts.max_scans {
+            let n = self.opts.max_scans;
+            return Err(ImagingError::limit(format!("the file has more than {n} scans")).at(at));
+        }
         let ns = b.first().copied().unwrap_or(0) as usize;
         if ns == 0 || ns > 4 {
             return fail("a scan must have 1 to 4 components".into());
@@ -701,17 +866,38 @@ impl JpegDecoder {
             picks.push((ci, td, ta));
         }
         let (ss, se, a) = (b[1 + 2 * ns], b[2 + 2 * ns], b[3 + 2 * ns]);
-        if (ss, se, a) != (0, 63, 0) {
-            self.soft("a sequential scan's spectral selection or approximation is not 0, 63, 0, 0 (ignored)", at)?;
-        }
+        let (ah, al) = (a >> 4, a & 15);
+        let progressive = self.frame.as_ref().expect("checked above").progressive;
+        let prog = if progressive {
+            if ss > se || se > 63 || (ss == 0) != (se == 0) {
+                return fail(format!("spectral selection {ss} to {se} is not valid"));
+            }
+            if ss > 0 && ns > 1 {
+                return fail("an AC scan must have exactly one component".into());
+            }
+            if al > 13 || (ah != 0 && ah != al + 1) {
+                return fail(format!("successive approximation {ah}, {al} is not valid"));
+            }
+            self.order_checks(&picks, (ss, se, ah, al), at)?;
+            Some((ss, se, ah, al))
+        } else {
+            if (ss, se, a) != (0, 63, 0) {
+                self.soft("a sequential scan's spectral selection or approximation is not 0, 63, 0, 0 (ignored)", at)?;
+            }
+            None
+        };
+        let (need_dc, need_ac) = match prog {
+            None => (true, true),
+            Some((ss, _, ah, _)) => (ss == 0 && ah == 0, ss > 0),
+        };
         let frame = self.frame.as_ref().expect("checked above");
         if ns > 1 && picks.iter().map(|&(c, _, _)| frame.comps[c].h * frame.comps[c].v).sum::<usize>() > 10 {
             return fail("a scan's MCU has more than 10 blocks".into());
         }
         let mut comps = Vec::new();
         for &(ci, td, ta) in &picks {
-            let dc = self.table(false, td, at)?;
-            let ac = self.table(true, ta, at)?;
+            let dc = if need_dc { Some(self.table(false, td, at)?) } else { None };
+            let ac = if need_ac { Some(self.table(true, ta, at)?) } else { None };
             let tq = self.frame.as_ref().expect("checked above").comps[ci].tq;
             let q = self.qt[tq as usize];
             let frame = self.frame.as_mut().expect("checked above");
@@ -724,7 +910,7 @@ impl JpegDecoder {
             }
             let (id, again) = (c.id, c.scanned);
             c.scanned = true;
-            if again {
+            if again && !progressive {
                 self.soft(format!("component {id} is in more than one scan"), at)?;
             }
             comps.push((ci, dc, ac));
@@ -745,6 +931,8 @@ impl JpegDecoder {
         self.scans += 1;
         self.scan = Some(Scan {
             comps,
+            prog,
+            eobrun: 0,
             blocks_x,
             total,
             next: 0,
@@ -758,6 +946,37 @@ impl JpegDecoder {
             search: self.pos,
         });
         self.state = State::Scan;
+        Ok(())
+    }
+
+    /// Checks a progressive scan against the scans before it (soft problems) and records the bits it codes.
+    fn order_checks(
+        &mut self,
+        picks: &[(usize, usize, usize)],
+        (ss, se, ah, al): (u8, u8, u8, u8),
+        at: u64,
+    ) -> Result<(), ImagingError> {
+        for &(ci, _, _) in picks {
+            let c = &self.frame.as_ref().expect("a scan has a frame").comps[ci];
+            let id = c.id;
+            let before_dc = ss > 0 && c.al[0] == NOT_CODED;
+            let band = &c.al[ss as usize..=se as usize];
+            let twice = ah == 0 && band.iter().any(|&v| v != NOT_CODED);
+            let unfollowed = ah > 0 && band.iter().any(|&v| v != ah);
+            if before_dc {
+                self.soft(format!("an AC scan of component {id} comes before its DC scan"), at)?;
+            }
+            if twice {
+                self.soft(format!("coefficients {ss} to {se} of component {id} are coded twice"), at)?;
+            }
+            if unfollowed {
+                self.soft(format!("a refinement scan of component {id} does not follow the earlier scans"), at)?;
+            }
+            let c = &mut self.frame.as_mut().expect("a scan has a frame").comps[ci];
+            for v in &mut c.al[ss as usize..=se as usize] {
+                *v = al;
+            }
+        }
         Ok(())
     }
 
@@ -856,6 +1075,7 @@ impl JpegDecoder {
         let r = self.scan_loop(&mut sc, end);
         match r {
             Ok(true) => {
+                self.done += 1;
                 self.pos = sc.bits.next_byte();
                 self.state = State::Marker;
                 Ok(true)
@@ -891,6 +1111,7 @@ impl JpegDecoder {
     fn after_marker(sc: &mut Scan, i: usize) {
         sc.bits = BitState::at(i + 2);
         sc.preds = [0; 4];
+        sc.eobrun = 0;
         sc.mark = None;
         sc.scanned_to = i + 2;
         sc.search = i + 2;
@@ -906,6 +1127,10 @@ impl JpegDecoder {
                     if sc.next >= sc.total {
                         sc.bits = sc.bits.aligned();
                         sc.phase = Phase::Done;
+                        if sc.eobrun > 0 {
+                            let at = self.off(sc.bits.pos);
+                            self.soft("an end-of-band run goes past the end of its scan", at)?;
+                        }
                         continue;
                     }
                     if !self.ready(sc, end) {
@@ -931,15 +1156,35 @@ impl JpegDecoder {
                             }
                         }
                     }
+                    if sc.prog.is_some() {
+                        for (t, &(ci, idx)) in tmp.iter_mut().zip(&dest).take(nb) {
+                            t.copy_from_slice(&frame.comps[ci].coef[idx * 64..idx * 64 + 64]);
+                        }
+                    }
                     let mut rd = Reader::new(&self.buf, sc.bits, end);
                     let mut preds = sc.preds;
+                    let mut eobrun = sc.eobrun;
                     let mut res = Ok(());
                     let mut k = 0;
                     for (si, (ci, dc, ac)) in sc.comps.iter().enumerate() {
                         let n = if sc.comps.len() == 1 { 1 } else { frame.comps[*ci].h * frame.comps[*ci].v };
                         for _ in 0..n {
                             if res.is_ok() {
-                                res = seq_block(&mut rd, dc, ac, &mut preds[si], &mut tmp[k]);
+                                let (blk, pred) = (&mut tmp[k], &mut preds[si]);
+                                res = match sc.prog {
+                                    None => seq_block(&mut rd, table(dc), table(ac), pred, blk),
+                                    Some((0, _, 0, al)) => dc_first(&mut rd, table(dc), pred, blk, al),
+                                    Some((0, _, _, al)) => {
+                                        dc_refine(&mut rd, blk, al);
+                                        Ok(())
+                                    }
+                                    Some((ss, se, 0, al)) => {
+                                        ac_first(&mut rd, table(ac), blk, (ss, se, al), &mut eobrun)
+                                    }
+                                    Some((ss, se, _, al)) => {
+                                        ac_refine(&mut rd, table(ac), blk, (ss, se, al), &mut eobrun)
+                                    }
+                                };
                             }
                             k += 1;
                         }
@@ -963,8 +1208,13 @@ impl JpegDecoder {
                             }
                             sc.bits = state;
                             sc.preds = preds;
+                            sc.eobrun = eobrun;
                             sc.next += 1;
                             if sc.ri > 0 && sc.next.is_multiple_of(sc.ri) && sc.next < sc.total {
+                                if sc.eobrun > 0 {
+                                    let at = self.off(sc.bits.next_byte());
+                                    self.soft("an end-of-band run goes past the end of its restart interval", at)?;
+                                }
                                 sc.bits = sc.bits.aligned();
                                 sc.search = sc.bits.pos;
                                 sc.phase = Phase::Rst;
@@ -1043,6 +1293,121 @@ impl JpegDecoder {
         }
     }
 
+    fn job<'a>(&self, header: &JpegHeader, frame: &'a Frame) -> Job<'a> {
+        Job {
+            w: header.width,
+            h: header.height,
+            precision: header.precision,
+            hmax: frame.hmax,
+            vmax: frame.vmax,
+            comps: frame
+                .comps
+                .iter()
+                .map(|c| CompData {
+                    coef: &c.coef,
+                    q: c.q.unwrap_or([1; 64]),
+                    bw: c.bw,
+                    bh: c.bh,
+                    cw: c.cw,
+                    ch: c.ch,
+                    h: c.h,
+                    v: c.v,
+                })
+                .collect(),
+            color: header.color,
+            inverted: header.color_transform.is_some(),
+            cmyk: self.opts.cmyk,
+            upsampling: self.opts.upsampling,
+        }
+    }
+
+    /// How many scans have been read to their end.
+    ///
+    /// A sequential file usually has one scan (one per component when they are not interleaved); a progressive
+    /// file refines the image over several, so a viewer can show [`snapshot`](Self::snapshot) after each.
+    ///
+    /// ```
+    /// use brightkiln::imaging::jpeg::{self, JpegDecoder};
+    /// # fn tiny(w: u16, h: u16) -> Vec<u8> {
+    /// #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+    /// #     f.extend([1u8; 64]);
+    /// #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+    /// #     for class in [0x00u8, 0x10] {
+    /// #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+    /// #         f.extend([0u8; 16]);
+    /// #     }
+    /// #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+    /// #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+    /// #     let mut data = vec![0u8; bits.div_ceil(8)];
+    /// #     if bits % 8 != 0 {
+    /// #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+    /// #     }
+    /// #     f.extend(data);
+    /// #     f.extend([0xFF, 0xD9]);
+    /// #     f
+    /// # }
+    /// let file = tiny(16, 16);
+    /// let mut d = JpegDecoder::new(&jpeg::DecodeOptions::default());
+    /// d.feed(&file[..file.len() - 2]).unwrap();
+    /// assert_eq!(d.scans_done(), 0); // the scan's end is known once the next marker arrives
+    /// d.feed(&file[file.len() - 2..]).unwrap();
+    /// assert_eq!(d.scans_done(), 1);
+    /// ```
+    pub fn scans_done(&self) -> u32 {
+        self.done
+    }
+
+    /// The image as decoded so far, for previews while a file arrives: `None` before the frame header.
+    ///
+    /// Blocks no scan has reached yet are mid grey; in a progressive file, coefficients not yet coded are zero and
+    /// those not yet fully refined lack their low bits, so early snapshots are blurry or blocky and then sharpen.
+    /// The decoder is not changed, it still works after an error (to show what was read before the damage), and
+    /// the EXIF orientation is applied as [`DecodeOptions::apply_orientation`] says. Each call renders the whole
+    /// image, so call it now and then (after each scan, say), not after every piece.
+    ///
+    /// ```
+    /// use brightkiln::imaging::jpeg::{self, JpegDecoder};
+    /// # fn tiny(w: u16, h: u16) -> Vec<u8> {
+    /// #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+    /// #     f.extend([1u8; 64]);
+    /// #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+    /// #     for class in [0x00u8, 0x10] {
+    /// #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+    /// #         f.extend([0u8; 16]);
+    /// #     }
+    /// #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+    /// #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+    /// #     let mut data = vec![0u8; bits.div_ceil(8)];
+    /// #     if bits % 8 != 0 {
+    /// #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+    /// #     }
+    /// #     f.extend(data);
+    /// #     f.extend([0xFF, 0xD9]);
+    /// #     f
+    /// # }
+    /// let file = tiny(24, 8);
+    /// let mut d = JpegDecoder::new(&jpeg::DecodeOptions::default());
+    /// d.feed(&file[..4]).unwrap();
+    /// assert!(d.snapshot().unwrap().is_none());
+    /// d.feed(&file[4..]).unwrap();
+    /// let preview = d.snapshot().unwrap().unwrap();
+    /// assert_eq!(d.finish().unwrap().raster, preview);
+    /// ```
+    pub fn snapshot(&self) -> Result<Option<Raster>, ImagingError> {
+        let (Some(header), Some(frame)) = (&self.header, &self.frame) else {
+            return Ok(None);
+        };
+        let mut raster = render(&self.job(header, frame))?;
+        if self.opts.apply_orientation {
+            if let Some((o, _, _)) = self.exif.as_ref().and_then(|e| exif_orientation(e)) {
+                if o != Orientation::Normal {
+                    raster = raster.orient(o)?;
+                }
+            }
+        }
+        Ok(Some(raster))
+    }
+
     /// Ends the file: checks that it was complete and returns the image.
     pub fn finish(mut self) -> Result<Decoded, ImagingError> {
         if let Some(e) = self.failed.take() {
@@ -1100,32 +1465,7 @@ impl JpegDecoder {
         if self.trailing > 0 {
             self.soft("data after the EOI marker", self.eoi_end)?;
         }
-        let job = Job {
-            w: header.width,
-            h: header.height,
-            precision: header.precision,
-            hmax: frame.hmax,
-            vmax: frame.vmax,
-            comps: frame
-                .comps
-                .iter()
-                .map(|c| CompData {
-                    coef: &c.coef,
-                    q: c.q.unwrap_or([1; 64]),
-                    bw: c.bw,
-                    bh: c.bh,
-                    cw: c.cw,
-                    ch: c.ch,
-                    h: c.h,
-                    v: c.v,
-                })
-                .collect(),
-            color: header.color,
-            inverted: header.color_transform.is_some(),
-            cmyk: self.opts.cmyk,
-            upsampling: self.opts.upsampling,
-        };
-        let mut raster = render(&job)?;
+        let mut raster = render(&self.job(&header, &frame))?;
         let mut meta = std::mem::take(&mut self.meta);
         if header.precision == 12 && header.color != JpegColor::Cmyk && header.color != JpegColor::Ycck {
             meta.significant_bits = Some([12, 12, 12, 0]);
