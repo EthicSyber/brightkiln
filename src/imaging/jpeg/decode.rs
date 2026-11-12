@@ -54,6 +54,11 @@ struct Comp {
     /// Progressive files: the successive-approximation bit each coefficient has reached (NOT_CODED before its
     /// first scan).
     al: [u8; 64],
+    /// Lossless files: the samples (`bw` by `bh`, already shifted left by the point transform), mid grey until
+    /// decoded.
+    samples: Vec<u16>,
+    /// Lossless files: the point transform of the component's scan.
+    pt: u8,
 }
 
 /// A coefficient no scan has coded yet.
@@ -66,6 +71,8 @@ struct Frame {
     vmax: usize,
     mcux: usize,
     progressive: bool,
+    lossless: bool,
+    precision: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +91,12 @@ struct Scan {
     prog: Option<(u8, u8, u8, u8)>,
     /// Blocks left in the current end-of-band run.
     eobrun: u32,
+    /// A lossless scan's predictor and point transform.
+    lossless: Option<(u8, u8)>,
+    /// The MCU that began the current restart interval.
+    start: u64,
+    /// Lossless: out-of-range samples were already reported in this scan.
+    clamped: bool,
     /// Blocks per row of a one-component scan.
     blocks_x: usize,
     total: u64,
@@ -357,6 +370,101 @@ fn ac_refine(
 
 /// Finds the next marker at or after `i`: (bytes skipped that were not fill bytes, position, code), or `None`
 /// when more input is needed. Stuffed 0xFF 0x00 pairs are skipped as data.
+/// One sample of a lossless MCU: (frame component, x, y, index in its samples).
+type LlPos = (usize, usize, usize, usize);
+
+/// The samples of lossless MCU `mcu` of the scan, in coding order; returns how many there are.
+fn ll_positions(frame: &Frame, sc: &Scan, mcu: u64, out: &mut [LlPos; 10]) -> usize {
+    if sc.comps.len() == 1 {
+        let ci = sc.comps[0].0;
+        let c = &frame.comps[ci];
+        let (x, y) = ((mcu % c.cw as u64) as usize, (mcu / c.cw as u64) as usize);
+        out[0] = (ci, x, y, y * c.bw + x);
+        return 1;
+    }
+    let (mx, my) = ((mcu % frame.mcux as u64) as usize, (mcu / frame.mcux as u64) as usize);
+    let mut n = 0;
+    for &(ci, _, _) in &sc.comps {
+        let c = &frame.comps[ci];
+        for v in 0..c.v {
+            for h in 0..c.h {
+                let (x, y) = (mx * c.h + h, my * c.v + v);
+                out[n] = (ci, x, y, y * c.bw + x);
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Decodes the samples of one lossless MCU straight into the frame; also says whether any sample was out of range
+/// (and clamped).
+///
+/// The first sample of a restart interval is predicted as half the range, the rest of that line from the left and
+/// the first column from above; everything else uses the scan's predictor. Differences are modulo 2^16.
+fn ll_mcu(
+    frame: &mut Frame,
+    sc: &Scan,
+    pos: &[LlPos],
+    r: &mut Reader,
+    (pred, pt): (u8, u8),
+) -> (Result<(), String>, bool) {
+    let mut first = [(0, 0, 0, 0); 10];
+    let nf = ll_positions(frame, sc, sc.start, &mut first);
+    let p = frame.precision;
+    let (init, maxx) = (1i32 << (p - pt - 1), (1i32 << (p - pt)) - 1);
+    let mut clamped = false;
+    for &(ci, x, y, idx) in pos {
+        let si = sc.comps.iter().position(|c| c.0 == ci).expect("the MCU's components are the scan's");
+        let (_, x0, y0, _) = *first[..nf].iter().find(|e| e.0 == ci).expect("every component starts the interval");
+        let c = &mut frame.comps[ci];
+        let bw = c.bw;
+        let at = |i: usize| (c.samples[i] >> pt) as i32;
+        let px = if (x, y) == (x0, y0) {
+            init
+        } else if y == y0 {
+            at(idx - 1)
+        } else if x == 0 {
+            at(idx - bw)
+        } else {
+            let (ra, rb, rc) = (at(idx - 1), at(idx - bw), at(idx - bw - 1));
+            match pred {
+                1 => ra,
+                2 => rb,
+                3 => rc,
+                4 => ra + rb - rc,
+                5 => ra + ((rb - rc) >> 1),
+                6 => rb + ((ra - rc) >> 1),
+                _ => (ra + rb) >> 1,
+            }
+        };
+        let t = match r.huff(table(&sc.comps[si].1)) {
+            Ok(t) => t as u32,
+            Err(m) => return (Err(m.to_string()), clamped),
+        };
+        if t > 16 {
+            return (Err(format!("bad lossless difference category {t}")), clamped);
+        }
+        let diff = if t == 16 { 32768 } else { r.receive(t) };
+        let mut v = (px + diff).rem_euclid(65536);
+        if v > maxx {
+            v = maxx;
+            clamped = true;
+        }
+        c.samples[idx] = (v << pt) as u16;
+    }
+    (Ok(()), clamped)
+}
+
+/// Why a reader used made-up bits.
+fn overrun_message(r: &Reader) -> &'static str {
+    if r.s.eof {
+        "the file ends inside the scan data"
+    } else {
+        "the scan data ends early"
+    }
+}
+
 fn find_marker(buf: &[u8], mut i: usize) -> Option<(u64, usize, u8)> {
     let mut junk = 0u64;
     loop {
@@ -604,9 +712,8 @@ impl JpegDecoder {
     fn segment(&mut self, code: u8, body: &[u8], at: u64) -> Result<(), ImagingError> {
         let fail = |m: &str| Err(ImagingError::format(m).at(at));
         match code {
-            0xC0..=0xC2 => self.frame(code, body, at),
-            0xC3 | 0xCB => fail("lossless JPEG is not supported yet"),
-            0xC9 | 0xCA => fail("arithmetic-coded JPEG is not supported yet"),
+            0xC0..=0xC3 => self.frame(code, body, at),
+            0xC9..=0xCB => fail("arithmetic-coded JPEG is not supported yet"),
             0xC5..=0xC7 | 0xCD..=0xCF | 0xDE | 0xDF => fail("hierarchical JPEG is not supported"),
             0xF7 => fail("JPEG-LS files are not supported"),
             0xC4 => self.dht(body, at),
@@ -678,7 +785,12 @@ impl JpegDecoder {
         if b.len() != 6 + 3 * nf {
             return fail("the frame header's length does not match its component count".into());
         }
-        if p != 8 && p != 12 {
+        let lossless = code == 0xC3;
+        if lossless {
+            if !(2..=16).contains(&p) {
+                return fail(format!("{p}-bit precision is not supported for lossless JPEG (2 to 16 bits)"));
+            }
+        } else if p != 8 && p != 12 {
             return fail(format!("{p}-bit precision is not supported (8 or 12 bits)"));
         }
         if code == 0xC0 && p != 8 {
@@ -716,6 +828,8 @@ impl JpegDecoder {
                 coef: Vec::new(),
                 scanned: false,
                 al: [NOT_CODED; 64],
+                samples: Vec::new(),
+                pt: 0,
             });
         }
         if wid == 0 {
@@ -727,27 +841,39 @@ impl JpegDecoder {
         self.opts.limits.check(wid as u64, hgt as u64).map_err(|e| e.at(at))?;
         let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
         let vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
-        let mcux = wid.div_ceil(8 * hmax);
-        let mcuy = hgt.div_ceil(8 * vmax);
+        // a lossless MCU is one sample per sampling unit, a DCT MCU one 8 x 8 block
+        let unit = if lossless { 1 } else { 8 };
+        let mcux = wid.div_ceil(unit * hmax);
+        let mcuy = hgt.div_ceil(unit * vmax);
+        let nomem = || ImagingError::limit("not enough memory for the image").at(at);
         for c in &mut comps {
             c.cw = (wid * c.h).div_ceil(hmax);
             c.ch = (hgt * c.v).div_ceil(vmax);
             c.bw = mcux * c.h;
             c.bh = mcuy * c.v;
-            let n = c.bw * c.bh * 64;
-            let mut v = Vec::new();
-            v.try_reserve_exact(n).map_err(|_| ImagingError::limit("not enough memory for the image").at(at))?;
-            v.resize(n, 0i16);
-            c.coef = v;
+            if lossless {
+                let n = c.bw * c.bh;
+                let mut v = Vec::new();
+                v.try_reserve_exact(n).map_err(|_| nomem())?;
+                v.resize(n, 1u16 << (p - 1));
+                c.samples = v;
+            } else {
+                let n = c.bw * c.bh * 64;
+                let mut v = Vec::new();
+                v.try_reserve_exact(n).map_err(|_| nomem())?;
+                v.resize(n, 0i16);
+                c.coef = v;
+            }
         }
         let process = match code {
             0xC0 => Process::Baseline,
             0xC2 => Process::Progressive,
+            0xC3 => Process::Lossless,
             _ => Process::Extended,
         };
         let components =
             comps.iter().map(|c| Component { id: c.id, h: c.h as u8, v: c.v as u8, quant_table: c.tq }).collect();
-        self.frame = Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2 });
+        self.frame = Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2, lossless, precision: p });
         self.header = Some(JpegHeader {
             width: wid as u32,
             height: hgt as u32,
@@ -867,7 +993,9 @@ impl JpegDecoder {
         }
         let (ss, se, a) = (b[1 + 2 * ns], b[2 + 2 * ns], b[3 + 2 * ns]);
         let (ah, al) = (a >> 4, a & 15);
-        let progressive = self.frame.as_ref().expect("checked above").progressive;
+        let frame = self.frame.as_ref().expect("checked above");
+        let (progressive, lossless, precision) = (frame.progressive, frame.lossless, frame.precision);
+        let mut ll = None;
         let prog = if progressive {
             if ss > se || se > 63 || (ss == 0) != (se == 0) {
                 return fail(format!("spectral selection {ss} to {se} is not valid"));
@@ -880,6 +1008,24 @@ impl JpegDecoder {
             }
             self.order_checks(&picks, (ss, se, ah, al), at)?;
             Some((ss, se, ah, al))
+        } else if lossless {
+            if ss == 0 {
+                return fail("predictor 0 is only for hierarchical files".into());
+            }
+            if ss > 7 {
+                return fail(format!("predictor {ss} is not valid"));
+            }
+            if se != 0 {
+                return fail("a lossless scan's Se must be 0".into());
+            }
+            if al >= precision {
+                return fail(format!("point transform {al} is not valid for {precision}-bit precision"));
+            }
+            if ah != 0 {
+                self.soft("a lossless scan's Ah is not 0 (ignored)", at)?;
+            }
+            ll = Some((ss, al));
+            None
         } else {
             if (ss, se, a) != (0, 63, 0) {
                 self.soft("a sequential scan's spectral selection or approximation is not 0, 63, 0, 0 (ignored)", at)?;
@@ -887,7 +1033,7 @@ impl JpegDecoder {
             None
         };
         let (need_dc, need_ac) = match prog {
-            None => (true, true),
+            None => (true, !lossless),
             Some((ss, _, ah, _)) => (ss == 0 && ah == 0, ss > 0),
         };
         let frame = self.frame.as_ref().expect("checked above");
@@ -902,7 +1048,9 @@ impl JpegDecoder {
             let q = self.qt[tq as usize];
             let frame = self.frame.as_mut().expect("checked above");
             let c = &mut frame.comps[ci];
-            if c.q.is_none() {
+            if lossless {
+                c.pt = al;
+            } else if c.q.is_none() {
                 match q {
                     Some(q) => c.q = Some(q),
                     None => return fail(format!("quantization table {tq} is not defined")),
@@ -918,8 +1066,12 @@ impl JpegDecoder {
         let frame = self.frame.as_ref().expect("checked above");
         let (blocks_x, total) = if ns == 1 {
             let c = &frame.comps[comps[0].0];
-            let bx = c.cw.div_ceil(8);
-            (bx, (bx * c.ch.div_ceil(8)) as u64)
+            if lossless {
+                (c.cw, (c.cw * c.ch) as u64)
+            } else {
+                let bx = c.cw.div_ceil(8);
+                (bx, (bx * c.ch.div_ceil(8)) as u64)
+            }
         } else {
             (0, (frame.mcux * frame.comps[0].bh / frame.comps[0].v) as u64)
         };
@@ -933,6 +1085,9 @@ impl JpegDecoder {
             comps,
             prog,
             eobrun: 0,
+            lossless: ll,
+            start: 0,
+            clamped: false,
             blocks_x,
             total,
             next: 0,
@@ -1112,9 +1267,37 @@ impl JpegDecoder {
         sc.bits = BitState::at(i + 2);
         sc.preds = [0; 4];
         sc.eobrun = 0;
+        sc.start = sc.next;
         sc.mark = None;
         sc.scanned_to = i + 2;
         sc.search = i + 2;
+    }
+
+    /// Commits a decoded MCU: the reader moves on, and a restart marker is due at the end of an interval.
+    fn advance(&mut self, sc: &mut Scan, state: BitState) -> Result<(), ImagingError> {
+        sc.bits = state;
+        sc.next += 1;
+        if sc.ri > 0 && sc.next.is_multiple_of(sc.ri) && sc.next < sc.total {
+            if sc.eobrun > 0 {
+                let at = self.off(sc.bits.next_byte());
+                self.soft("an end-of-band run goes past the end of its restart interval", at)?;
+            }
+            sc.bits = sc.bits.aligned();
+            sc.search = sc.bits.pos;
+            sc.phase = Phase::Rst;
+        }
+        Ok(())
+    }
+
+    /// An MCU could not be decoded: an error, or with `allow_partial` a warning and a search for the next restart
+    /// marker.
+    fn mcu_failed(&mut self, sc: &mut Scan, state: BitState, m: String) -> Result<(), ImagingError> {
+        if state.eof {
+            self.truncated = true;
+        }
+        let at = self.off(sc.bits.bit_byte());
+        let from = sc.bits.next_byte();
+        self.damage(sc, m, at, from)
     }
 
     fn scan_loop(&mut self, sc: &mut Scan, end: bool) -> Result<bool, ImagingError> {
@@ -1135,6 +1318,39 @@ impl JpegDecoder {
                     }
                     if !self.ready(sc, end) {
                         return Ok(false);
+                    }
+                    if let Some(ll) = sc.lossless {
+                        let frame = self.frame.as_mut().expect("a scan has a frame");
+                        let mut pos = [(0, 0, 0, 0); 10];
+                        let n = ll_positions(frame, sc, sc.next, &mut pos);
+                        let mut rd = Reader::new(&self.buf, sc.bits, end);
+                        let (mut res, clamped) = ll_mcu(frame, sc, &pos[..n], &mut rd, ll);
+                        if rd.starved {
+                            return Ok(false);
+                        }
+                        if res.is_ok() && rd.overran() {
+                            res = Err(overrun_message(&rd).to_string());
+                        }
+                        let state = rd.s;
+                        match res {
+                            Ok(()) => {
+                                if clamped && !sc.clamped {
+                                    sc.clamped = true;
+                                    let at = self.off(sc.bits.bit_byte());
+                                    self.soft("lossless samples out of range were clamped", at)?;
+                                }
+                                self.advance(sc, state)?;
+                            }
+                            Err(m) => {
+                                let frame = self.frame.as_mut().expect("a scan has a frame");
+                                let mid = 1u16 << (frame.precision - 1);
+                                for &(ci, _, _, idx) in &pos[..n] {
+                                    frame.comps[ci].samples[idx] = mid;
+                                }
+                                self.mcu_failed(sc, state, m)?;
+                            }
+                        }
+                        continue;
                     }
                     let frame = self.frame.as_ref().expect("a scan has a frame");
                     let mut nb = 0;
@@ -1193,11 +1409,7 @@ impl JpegDecoder {
                         return Ok(false);
                     }
                     if res.is_ok() && rd.overran() {
-                        res = Err(if rd.s.eof {
-                            "the file ends inside the scan data"
-                        } else {
-                            "the scan data ends early"
-                        });
+                        res = Err(overrun_message(&rd));
                     }
                     let state = rd.s;
                     match res {
@@ -1206,28 +1418,11 @@ impl JpegDecoder {
                             for (b, &(ci, idx)) in tmp.iter().zip(&dest).take(nb) {
                                 frame.comps[ci].coef[idx * 64..idx * 64 + 64].copy_from_slice(b);
                             }
-                            sc.bits = state;
                             sc.preds = preds;
                             sc.eobrun = eobrun;
-                            sc.next += 1;
-                            if sc.ri > 0 && sc.next.is_multiple_of(sc.ri) && sc.next < sc.total {
-                                if sc.eobrun > 0 {
-                                    let at = self.off(sc.bits.next_byte());
-                                    self.soft("an end-of-band run goes past the end of its restart interval", at)?;
-                                }
-                                sc.bits = sc.bits.aligned();
-                                sc.search = sc.bits.pos;
-                                sc.phase = Phase::Rst;
-                            }
+                            self.advance(sc, state)?;
                         }
-                        Err(m) => {
-                            if state.eof {
-                                self.truncated = true;
-                            }
-                            let at = self.off(sc.bits.bit_byte());
-                            let from = sc.bits.next_byte();
-                            self.damage(sc, m.to_string(), at, from)?;
-                        }
+                        Err(m) => self.mcu_failed(sc, state, m.to_string())?,
                     }
                 }
                 Phase::Rst => {
@@ -1305,6 +1500,7 @@ impl JpegDecoder {
                 .iter()
                 .map(|c| CompData {
                     coef: &c.coef,
+                    samples: if frame.lossless { Some(&c.samples) } else { None },
                     q: c.q.unwrap_or([1; 64]),
                     bw: c.bw,
                     bh: c.bh,
@@ -1467,8 +1663,10 @@ impl JpegDecoder {
         }
         let mut raster = render(&self.job(&header, &frame))?;
         let mut meta = std::mem::take(&mut self.meta);
-        if header.precision == 12 && header.color != JpegColor::Cmyk && header.color != JpegColor::Ycck {
-            meta.significant_bits = Some([12, 12, 12, 0]);
+        let bits = header.precision - frame.comps.iter().map(|c| c.pt).max().unwrap_or(0);
+        let full = if header.precision <= 8 { 8 } else { 16 };
+        if bits != full && header.color != JpegColor::Cmyk && header.color != JpegColor::Ycck {
+            meta.significant_bits = Some([bits, bits, bits, 0]);
         }
         if let Some(mut exif) = self.exif.take() {
             if meta.density.is_none() {

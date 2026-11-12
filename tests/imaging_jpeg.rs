@@ -1,5 +1,6 @@
 //! JPEG decoding: every sampling, colour and precision against a float reference; pieces against whole files;
-//! metadata; damage; structural errors and warnings. Files come from a test-side writer.
+//! metadata; damage; structural errors and warnings; lossless files decoded exactly. Files come from a test-side
+//! writer.
 #![allow(clippy::needless_range_loop)]
 
 use brightkiln::imaging::jpeg::{self, CmykOutput, DecodeOptions, JpegColor, JpegDecoder, Process, Upsampling};
@@ -619,12 +620,19 @@ fn reference(s: &Spec, e: &Enc, nearest: bool) -> (Vec<i32>, usize) {
         }
         planes.push(p);
     }
+    let planes: Vec<(Vec<i32>, usize)> = planes.into_iter().zip(&g.c).map(|(p, c)| (p, c.2 * 8)).collect();
+    compose(s, &g, &planes, nearest)
+}
+
+/// Upsampling and colour conversion of component planes (each with its row width), as the decoder does them.
+fn compose(s: &Spec, g: &Geo, planes: &[(Vec<i32>, usize)], nearest: bool) -> (Vec<i32>, usize) {
+    let maxv = (1i32 << s.precision) - 1;
+    let center = 1 << (s.precision - 1);
     let up: Vec<Vec<i32>> = (0..planes.len())
         .map(|ci| {
-            let (cw, ch, bw, _) = g.c[ci];
+            let (cw, ch, _, _) = g.c[ci];
             let (h, v) = s.hv[ci];
-            let pw = bw * 8;
-            let p = &planes[ci];
+            let (p, pw) = (&planes[ci].0, planes[ci].1);
             let ha = axis(s.w, cw, h, g.hmax);
             let va = axis(s.h, ch, v, g.vmax);
             let mut out = vec![0i32; s.w * s.h];
@@ -679,10 +687,10 @@ fn reference(s: &Spec, e: &Enc, nearest: bool) -> (Vec<i32>, usize) {
 fn samples(r: &Raster, precision: u8) -> Vec<i32> {
     let b = r.to_bytes();
     if r.format().depth == Depth::U8 {
-        assert_eq!(precision, 8);
-        b.iter().map(|&v| v as i32).collect()
+        assert!(precision <= 8);
+        b.iter().map(|&v| (v >> (8 - precision)) as i32).collect()
     } else {
-        b.chunks(2).map(|c| (u16::from_ne_bytes([c[0], c[1]]) >> 4) as i32).collect()
+        b.chunks(2).map(|c| (u16::from_ne_bytes([c[0], c[1]]) >> (16 - precision)) as i32).collect()
     }
 }
 
@@ -922,7 +930,7 @@ fn structural_errors() {
     };
     for (code, msg) in [
         (0xCA, "arithmetic-coded JPEG is not supported yet"),
-        (0xC3, "lossless JPEG is not supported yet"),
+        (0xCB, "arithmetic-coded JPEG is not supported yet"),
         (0xC9, "arithmetic-coded JPEG is not supported yet"),
         (0xC5, "hierarchical JPEG is not supported"),
         (0xF7, "JPEG-LS files are not supported"),
@@ -1847,5 +1855,352 @@ fn progressive_agrees_with_the_dev_reference_decoder() {
                 assert!(worst <= 3 && mean <= 0.3, "worst {worst}, mean {mean}");
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------- lossless files
+
+/// A lossless file and the samples the decoder must give back: per component (samples shifted left by the point
+/// transform, padded to whole MCUs, row width).
+struct LEnc {
+    file: Vec<u8>,
+    planes: Vec<(Vec<i32>, usize)>,
+    /// Where each scan's entropy-coded data starts.
+    scans: Vec<usize>,
+}
+
+/// The segments that mark the spec's colour.
+fn colour_segments(s: &Spec, f: &mut Vec<u8>) {
+    let m = match s.color {
+        Color::Jfif => Some(jfif(1, 72, 72)),
+        Color::RgbApp14 | Color::CmykApp14 => Some(app14(0)),
+        Color::Ycck => Some(app14(2)),
+        _ => None,
+    };
+    if let Some((m, b)) = m {
+        seg(f, m, &b);
+    }
+}
+
+/// Writes the spec's image as a lossless file with this predictor (1 to 7) and point transform.
+fn encode_lossless(s: &Spec, pred: u8, pt: u8) -> LEnc {
+    let g = geo(s);
+    let pl = planes(s, &g);
+    let (mcux, mcuy) = (s.w.div_ceil(g.hmax), s.h.div_ceil(g.vmax));
+    let dims: Vec<(usize, usize, usize, usize)> =
+        g.c.iter().zip(&s.hv).map(|(&(cw, ch, _, _), &(h, v))| (cw, ch, mcux * h, mcuy * v)).collect();
+    let vals: Vec<Vec<i32>> = dims
+        .iter()
+        .enumerate()
+        .map(|(ci, &(cw, ch, bw, bh))| {
+            let mut b = vec![0; bw * bh];
+            for y in 0..bh {
+                for x in 0..bw {
+                    b[y * bw + x] = pl[ci][y.min(ch - 1) * cw + x.min(cw - 1)] >> pt;
+                }
+            }
+            b
+        })
+        .collect();
+    let n = s.color.comps();
+    let nt = if n == 1 { 1 } else { 2 };
+    let tq = |ci: usize| if ci == 0 { 0 } else { nt - 1 };
+    let ids: Vec<u8> = match s.color {
+        Color::RgbIds => b"RGB".to_vec(),
+        _ => (1..=n as u8).collect(),
+    };
+    let mut f = vec![0xFF, 0xD8];
+    colour_segments(s, &mut f);
+    for (m, b) in &s.pre {
+        seg(&mut f, *m, b);
+    }
+    let mut sof = vec![s.precision];
+    sof.extend((s.h as u16).to_be_bytes());
+    sof.extend((s.w as u16).to_be_bytes());
+    sof.push(n as u8);
+    for ci in 0..n {
+        sof.extend([ids[ci], (s.hv[ci].0 << 4 | s.hv[ci].1) as u8, 0]);
+    }
+    seg(&mut f, 0xC3, &sof);
+    if s.restart > 0 {
+        seg(&mut f, 0xDD, &s.restart.to_be_bytes());
+    }
+    let units: usize = s.hv.iter().map(|&(h, v)| h * v).sum();
+    let groups: Vec<Vec<usize>> =
+        if s.interleave && n > 1 && units <= 10 { vec![(0..n).collect()] } else { (0..n).map(|c| vec![c]).collect() };
+    let mut scans = Vec::new();
+    for grp in groups {
+        // the MCUs: lists of (component, x, y)
+        let mut mcus: Vec<Vec<(usize, usize, usize)>> = Vec::new();
+        if grp.len() == 1 {
+            let (cw, ch, _, _) = dims[grp[0]];
+            for y in 0..ch {
+                for x in 0..cw {
+                    mcus.push(vec![(grp[0], x, y)]);
+                }
+            }
+        } else {
+            for my in 0..mcuy {
+                for mx in 0..mcux {
+                    let mut m = Vec::new();
+                    for &ci in &grp {
+                        let (h, v) = s.hv[ci];
+                        for y in 0..v {
+                            for x in 0..h {
+                                m.push((ci, mx * h + x, my * v + y));
+                            }
+                        }
+                    }
+                    mcus.push(m);
+                }
+            }
+        }
+        let ri = s.restart as usize;
+        let mut syms: Vec<Vec<Sym>> = Vec::new();
+        let mut freq = [[0u64; 256]; 2];
+        let mut start = 0;
+        for (k, m) in mcus.iter().enumerate() {
+            if ri > 0 && k.is_multiple_of(ri) {
+                start = k;
+            }
+            let mut out = Vec::new();
+            for &(ci, x, y) in m {
+                let &(_, x0, y0) = mcus[start].iter().find(|e| e.0 == ci).unwrap();
+                let bw = dims[ci].2;
+                let at = |xx: usize, yy: usize| vals[ci][yy * bw + xx];
+                let px = if (x, y) == (x0, y0) {
+                    1 << (s.precision - pt - 1)
+                } else if y == y0 {
+                    at(x - 1, y)
+                } else if x == 0 {
+                    at(x, y - 1)
+                } else {
+                    let (ra, rb, rc) = (at(x - 1, y), at(x, y - 1), at(x - 1, y - 1));
+                    match pred {
+                        1 => ra,
+                        2 => rb,
+                        3 => rc,
+                        4 => ra + rb - rc,
+                        5 => ra + ((rb - rc) >> 1),
+                        6 => rb + ((ra - rc) >> 1),
+                        _ => (ra + rb) >> 1,
+                    }
+                };
+                let mut d = (at(x, y) - px).rem_euclid(65536);
+                if d > 32768 {
+                    d -= 65536;
+                }
+                let (sym, b, l) = if d == 32768 {
+                    (16u8, 0, 0)
+                } else {
+                    let sz = size_of(d);
+                    (sz as u8, bits_of(d, sz), sz)
+                };
+                freq[tq(ci)][sym as usize] += 1;
+                out.push((tq(ci), false, sym, b, l));
+            }
+            syms.push(out);
+        }
+        let mut tabs = vec![vec![(0u32, 0u32); 256]; 2];
+        let mut dht = Vec::new();
+        for t in 0..nt {
+            if grp.iter().any(|&c| tq(c) == t) {
+                let (counts, vals) = build_table(&freq[t]);
+                tabs[t] = codes(&counts, &vals);
+                dht.push(t as u8);
+                dht.extend(counts);
+                dht.extend(vals);
+            }
+        }
+        seg(&mut f, 0xC4, &dht);
+        let mut sos = vec![grp.len() as u8];
+        for &ci in &grp {
+            sos.extend([ids[ci], (tq(ci) << 4) as u8]);
+        }
+        sos.extend([pred, 0, pt]);
+        seg(&mut f, 0xDA, &sos);
+        scans.push(f.len());
+        let mut w = BitW { out: Vec::new(), acc: 0, n: 0 };
+        for (i, m) in syms.iter().enumerate() {
+            if ri > 0 && i > 0 && i.is_multiple_of(ri) {
+                w.flush();
+                w.out.extend([0xFF, 0xD0 + ((i / ri - 1) % 8) as u8]);
+            }
+            for &(t, _, sym, b, l) in m {
+                let (c, cl) = tabs[t][sym as usize];
+                assert!(cl > 0, "symbol {sym} has no code");
+                w.put(c, cl);
+                w.put(b, l);
+            }
+        }
+        w.flush();
+        f.extend(w.out);
+    }
+    f.extend([0xFF, 0xD9]);
+    let planes = vals.iter().zip(&dims).map(|(v, d)| (v.iter().map(|&x| x << pt).collect(), d.2)).collect();
+    LEnc { file: f, planes, scans }
+}
+
+/// Encodes, decodes and compares with the exact samples (YCbCr within 3); returns the file.
+fn check_lossless(s: &Spec, pred: u8, pt: u8, nearest: bool) -> LEnc {
+    let e = encode_lossless(s, pred, pt);
+    let o = DecodeOptions { upsampling: if nearest { Upsampling::Nearest } else { Upsampling::Linear }, ..opts_keep() };
+    let d = jpeg::decode(&e.file, &o).unwrap_or_else(|err| panic!("{s:?} {pred} {pt}: {err}"));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    assert_eq!((d.header.process, d.header.precision), (Process::Lossless, s.precision));
+    let depth = if s.precision <= 8 { Depth::U8 } else { Depth::U16 };
+    assert_eq!(d.raster.format().depth, depth);
+    let bits = s.precision - pt;
+    let full = if s.precision <= 8 { 8 } else { 16 };
+    let ink = matches!(s.color, Color::CmykApp14 | Color::CmykPlain | Color::Ycck);
+    let sig = if bits != full && !ink { Some([bits, bits, bits, 0]) } else { None };
+    assert_eq!(d.meta.significant_bits, sig, "{s:?}");
+    let (want, ch) = compose(s, &geo(s), &e.planes, nearest);
+    assert_eq!(d.raster.format().mode.channels(), ch);
+    let got = samples(&d.raster, s.precision);
+    let tol = if matches!(s.color, Color::Jfif | Color::Plain | Color::Ycck) { 3 } else { 0 };
+    let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).max().unwrap();
+    assert!(worst <= tol, "{s:?} {pred} {pt}: worst difference {worst}");
+    e
+}
+
+#[test]
+fn lossless_files_decode_exactly() {
+    let mut k = 0u64;
+    for color in COLORS {
+        for precision in [2u8, 7, 8, 9, 12, 16] {
+            for pred in 1..=7u8 {
+                let n = color.comps();
+                let hv = if k.is_multiple_of(2) {
+                    vec![(1, 1); n]
+                } else {
+                    (0..n).map(|c| if c == 0 || c == 3 { (2, 1 + (k % 3) as usize % 2) } else { (1, 1) }).collect()
+                };
+                let s = Spec {
+                    hv,
+                    precision,
+                    restart: (k % 4) as u16 * 3,
+                    interleave: !k.is_multiple_of(5),
+                    seed: k,
+                    kind: (k % 3) as u32,
+                    ..Spec::new(23, 13, color)
+                };
+                check_lossless(&s, pred, (k % 3) as u8 % (precision - 1), !k.is_multiple_of(2));
+                k += 1;
+            }
+        }
+    }
+    // whole-row restart intervals, the case encoders write
+    let s = Spec { restart: 23, seed: 3, ..Spec::new(23, 13, Color::Grey) };
+    check_lossless(&s, 6, 0, false);
+    let s = Spec { restart: 12 * 2, interleave: true, seed: 4, ..Spec::new(23, 13, Color::RgbIds) };
+    check_lossless(&s, 7, 2, false);
+}
+
+fn random_lossless(s: Spec, pred: u8, pt_seed: u8, nearest: bool, sizes: Vec<usize>) {
+    let pt = pt_seed % s.precision;
+    let e = check_lossless(&s, pred, pt, nearest);
+    let o = DecodeOptions::default();
+    same(&jpeg::decode(&e.file, &o), &pieces_with_snapshots(&e.file, &sizes, &o));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #[test]
+    fn random_lossless_files_decode_exactly(w in 1..40usize, h in 1..40usize, ci in 0..8usize,
+                                            hv in prop::collection::vec((1..5usize, 1..5usize), 4),
+                                            precision in 2..=16u8, pred in 1..=7u8, pt_seed: u8, interleave: bool,
+                                            restart in 0..6u16, seed: u64, kind in 0..3u32, nearest: bool,
+                                            sizes in prop::collection::vec(1..300usize, 1..4)) {
+        let color = COLORS[ci];
+        let hv = hv[..color.comps()].to_vec();
+        let s = Spec { hv, precision, interleave, restart, seed, kind, ..Spec::new(w, h, color) };
+        random_lossless(s, pred, pt_seed, nearest, sizes);
+    }
+}
+
+#[test]
+fn damaged_lossless_intervals_are_mid_grey() {
+    let s = Spec { restart: 20, seed: 5, kind: 1, ..Spec::new(20, 6, Color::Grey) };
+    let e = encode_lossless(&s, 4, 0);
+    let st = e.scans[0];
+    let r0 = find(&e.file[st..], &[0xFF, 0xD0]) + st;
+    let r1 = find(&e.file[st..], &[0xFF, 0xD1]) + st;
+    // the second interval's data goes missing; its restart marker stays
+    let f = [&e.file[..r0 + 2], &e.file[r1..]].concat();
+    assert_eq!(err_msg(&f), "the scan data ends early");
+    let o = DecodeOptions { allow_partial: true, ..DecodeOptions::default() };
+    let d = jpeg::decode(&f, &o).unwrap();
+    assert_eq!(d.warnings.len(), 1, "{:?}", d.warnings);
+    assert_eq!(d.warnings[0].message, "the scan data ends early; the damaged blocks were skipped");
+    let got = samples(&d.raster, 8);
+    for y in 0..6 {
+        for x in 0..20 {
+            let want = if y == 1 { 128 } else { e.planes[0].0[y * 20 + x] };
+            assert_eq!(got[y * 20 + x], want, "({x}, {y})");
+        }
+    }
+    same(&jpeg::decode(&f, &o), &in_pieces(&f, &[1, 7, 64], &o));
+    same(&jpeg::decode(&f, &o), &pieces_with_snapshots(&f, &[3, 50], &o));
+}
+
+#[test]
+fn lossless_problems() {
+    let s = Spec { seed: 2, kind: 1, ..Spec::new(9, 7, Color::Grey) };
+    let e = encode_lossless(&s, 1, 0);
+    let f = e.file.clone();
+    let with = |i: usize, v: u8| {
+        let mut g = f.clone();
+        g[i] = v;
+        g
+    };
+    let sos = find(&f, &[0xFF, 0xDA]);
+    assert_eq!(err_msg(&with(sos + 7, 0)), "predictor 0 is only for hierarchical files");
+    assert_eq!(err_msg(&with(sos + 7, 8)), "predictor 8 is not valid");
+    assert_eq!(err_msg(&with(sos + 8, 1)), "a lossless scan's Se must be 0");
+    assert_eq!(err_msg(&with(sos + 9, 8)), "point transform 8 is not valid for 8-bit precision");
+    let e2 = err_of(&with(sos + 7, 8));
+    assert_eq!(e2.offset, Some(sos as u64));
+    // Ah is ignored, with a warning (an error when strict)
+    let g = with(sos + 9, 0x10);
+    let d = jpeg::decode(&g, &DecodeOptions::default()).unwrap();
+    assert_eq!(d.warnings.len(), 1);
+    assert_eq!(d.warnings[0].message, "a lossless scan's Ah is not 0 (ignored)");
+    assert_eq!(d.raster, jpeg::decode(&f, &DecodeOptions::default()).unwrap().raster);
+    let strict = DecodeOptions { strict: true, ..DecodeOptions::default() };
+    assert_eq!(jpeg::decode(&g, &strict).unwrap_err().message, "a lossless scan's Ah is not 0 (ignored)");
+    let sof = find(&f, &[0xFF, 0xC3]);
+    assert_eq!(err_msg(&with(sof + 4, 1)), "1-bit precision is not supported for lossless JPEG (2 to 16 bits)");
+    assert_eq!(err_msg(&with(sof + 4, 17)), "17-bit precision is not supported for lossless JPEG (2 to 16 bits)");
+    assert_eq!(err_msg(&with(sof + 1, 0xCB)), "arithmetic-coded JPEG is not supported yet");
+    assert_eq!(jpeg::probe(&f).unwrap().process, Process::Lossless);
+    // a difference category past 16: the first sample's symbol renamed in the table
+    let s0 = size_of(e.planes[0].0[0] - 128) as u8;
+    let dht = find(&f, &[0xFF, 0xC4]);
+    let nvals: usize = f[dht + 5..dht + 21].iter().map(|&c| c as usize).sum();
+    let vi = (dht + 21..dht + 21 + nvals).find(|&i| f[i] == s0).unwrap();
+    let g = with(vi, 17);
+    assert_eq!(err_msg(&g), "bad lossless difference category 17");
+    let o = DecodeOptions { allow_partial: true, ..DecodeOptions::default() };
+    let d = jpeg::decode(&g, &o).unwrap();
+    assert_eq!(d.warnings[0].message, "bad lossless difference category 17; the damaged blocks were skipped");
+    assert!(d.raster.to_bytes().iter().all(|&v| v == 128));
+    // 8-bit data read as 2-bit: the samples overflow and are clamped, reported once
+    let g = with(sof + 4, 2);
+    let d = jpeg::decode(&g, &DecodeOptions::default()).unwrap();
+    let msgs: Vec<_> = d.warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(msgs, ["lossless samples out of range were clamped"]);
+    assert!(samples(&d.raster, 2).iter().all(|&v| v <= 3));
+    assert_eq!(jpeg::decode(&g, &strict).unwrap_err().message, "lossless samples out of range were clamped");
+}
+
+#[test]
+fn lossless_sixteen_bit_extremes() {
+    // random 16-bit samples: differences near +-32768 and prediction that wraps
+    let mut s = Spec { seed: 9, kind: 1, ..Spec::new(17, 5, Color::Grey) };
+    s.precision = 16;
+    for pred in 1..=7 {
+        check_lossless(&s, pred, 0, false);
+        check_lossless(&s, pred, 15, false);
     }
 }

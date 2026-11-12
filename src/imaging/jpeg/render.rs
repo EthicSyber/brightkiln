@@ -4,14 +4,17 @@
 use super::idct::idct8x8;
 use super::{CmykOutput, JpegColor, Upsampling};
 use crate::imaging::{Depth, ImagingError, Mode, PixelFormat, Raster};
+use std::borrow::Cow;
 
 /// One component's coefficients and geometry.
 pub(crate) struct CompData<'a> {
     /// Quantized coefficients, 64 per block in natural order, blocks row by row (`bw` per row).
     pub(crate) coef: &'a [i16],
+    /// Lossless files: the samples (`bw` by `bh`), used instead of `coef`.
+    pub(crate) samples: Option<&'a [u16]>,
     /// The quantization table in natural order.
     pub(crate) q: [u16; 64],
-    /// Blocks per row and rows of blocks held.
+    /// Blocks per row and rows of blocks held (samples for lossless files).
     pub(crate) bw: usize,
     pub(crate) bh: usize,
     /// The component's own size in samples.
@@ -44,8 +47,12 @@ fn alloc<T: Clone + Default>(n: usize) -> Result<Vec<T>, ImagingError> {
     Ok(v)
 }
 
-/// Inverse-transforms every block of a component into a plane of `bw * 8` by `bh * 8` samples.
-fn plane(c: &CompData, precision: u8) -> Result<Vec<u16>, ImagingError> {
+/// Inverse-transforms every block of a component into a plane of `bw * 8` by `bh * 8` samples (a lossless
+/// component's samples are its plane); returns the plane and its row width.
+fn plane<'a>(c: &CompData<'a>, precision: u8) -> Result<(Cow<'a, [u16]>, usize), ImagingError> {
+    if let Some(s) = c.samples {
+        return Ok((Cow::Borrowed(s), c.bw));
+    }
     let pw = c.bw * 8;
     let mut out = alloc::<u16>(pw * c.bh * 8)?;
     let center = 1i32 << (precision - 1);
@@ -67,7 +74,21 @@ fn plane(c: &CompData, precision: u8) -> Result<Vec<u16>, ImagingError> {
             }
         }
     }
-    Ok(out)
+    Ok((Cow::Owned(out), pw))
+}
+
+/// Widens a `p`-bit sample to `to` bits by repeating its bits (exact when `p` is `to`).
+fn widen(v: u32, p: u8, to: u32) -> u32 {
+    let p = p as u32;
+    if p == to {
+        return v;
+    }
+    let (mut o, mut have) = (0u32, 0u32);
+    while have < to {
+        o = o << p | v;
+        have += p;
+    }
+    o >> (have - to)
 }
 
 /// For each output position: the two nearest sample positions and the weight of the second, out of `2 * max`.
@@ -97,7 +118,8 @@ pub(crate) fn render(job: &Job) -> Result<Raster, ImagingError> {
             CmykOutput::Keep => Mode::Cmyk,
         },
     };
-    let depth = if job.precision == 8 { Depth::U8 } else { Depth::U16 };
+    let depth = if job.precision <= 8 { Depth::U8 } else { Depth::U16 };
+    let bits = if depth == Depth::U8 { 8 } else { 16 };
     let fmt = PixelFormat::new(mode, depth);
     let mut raster = Raster::new(job.w, job.h, fmt)?;
     let nearest = job.upsampling == Upsampling::Nearest;
@@ -105,11 +127,10 @@ pub(crate) fn render(job: &Job) -> Result<Raster, ImagingError> {
     let vaxes: Vec<_> = job.comps.iter().map(|c| axis(h, c.ch, c.v, job.vmax)).collect();
     let mut rows: Vec<Vec<u32>> = job.comps.iter().map(|_| vec![0u32; w]).collect();
     let mut out = vec![0u8; w * fmt.bytes_per_pixel()];
-    let center = 1i32 << (job.precision - 1);
+    let center = 1i64 << (job.precision - 1);
     for y in 0..h {
         for (ci, c) in job.comps.iter().enumerate() {
-            let p = &planes[ci];
-            let pw = c.bw * 8;
+            let (p, pw) = (&planes[ci].0, planes[ci].1);
             let row = &mut rows[ci];
             if c.h == job.hmax && c.v == job.vmax {
                 let src = &p[y * pw..][..w];
@@ -136,21 +157,22 @@ pub(crate) fn render(job: &Job) -> Result<Raster, ImagingError> {
         }
         let mut k = 0;
         let mut put = |v: u32| {
+            let v = widen(v, job.precision, bits);
             if depth == Depth::U8 {
                 out[k] = v as u8;
                 k += 1;
             } else {
-                let w = (v << 4 | v >> 8) as u16;
-                out[k..k + 2].copy_from_slice(&w.to_ne_bytes());
+                out[k..k + 2].copy_from_slice(&(v as u16).to_ne_bytes());
                 k += 2;
             }
         };
+        // i64: at 16 bits the products pass i32's range
         let ycc = |yv: u32, cb: u32, cr: u32| -> [u32; 3] {
-            let (yv, cb, cr) = (yv as i32, cb as i32 - center, cr as i32 - center);
+            let (yv, cb, cr) = (yv as i64, cb as i64 - center, cr as i64 - center);
             let r = yv + ((91881 * cr + 32768) >> 16);
             let g = yv + ((-22554 * cb - 46802 * cr + 32768) >> 16);
             let b = yv + ((116130 * cb + 32768) >> 16);
-            [r, g, b].map(|v| v.clamp(0, maxv as i32) as u32)
+            [r, g, b].map(|v| v.clamp(0, maxv as i64) as u32)
         };
         for x in 0..w {
             match job.color {
@@ -181,7 +203,8 @@ pub(crate) fn render(job: &Job) -> Result<Raster, ImagingError> {
                         }
                         CmykOutput::Rgb => {
                             for v in &ink[..3] {
-                                put(((maxv - v) * (maxv - ink[3]) + maxv / 2) / maxv);
+                                let m = maxv as u64;
+                                put((((m - *v as u64) * (m - ink[3] as u64) + m / 2) / m) as u32);
                             }
                         }
                     }

@@ -2,14 +2,34 @@
 //!
 //! Grey, YCbCr, RGB, CMYK and YCCK files with any sampling factors (1 to 4, including ratios that are not whole
 //! numbers) are read with integer arithmetic only, so every machine gives the same pixels, whether the file comes
-//! whole or in pieces of any size. Output is grey or RGB (or ink, see [`CmykOutput`]), 8-bit for 8-bit files and
-//! 16-bit for 12-bit files (each 12-bit value `v` becomes `v << 4 | v >> 8`).
+//! whole or in pieces of any size. Output is grey or RGB (or ink, see [`CmykOutput`]), 8-bit for files of up to 8
+//! bits per sample and 16-bit for deeper ones, each sample widened by repeating its bits (a 12-bit value `v`
+//! becomes `v << 4 | v >> 8`); [`ImageMeta::significant_bits`] says how many bits are real when that is not the
+//! whole depth.
 
 //!
 //! Sequential (baseline and extended) and progressive files are read. A progressive file's scans may come in any
 //! order the standard allows, and it decodes to exactly the pixels of its sequential twin (the same coefficients
 //! coded in one scan). [`JpegDecoder::snapshot`] renders the image as decoded so far, for previews while a file
 //! arrives; [`JpegDecoder::scans_done`] says how many scans have been read.
+//!
+//! Lossless files (prediction coding, [`Process::Lossless`]) with 2 to 16 bits per sample, any of the seven
+//! predictors and any point transform decode exactly: each sample comes out as coded, shifted left by the point
+//! transform. Samples that damage skips are mid grey, as blocks are.
+//!
+//! ```
+//! use brightkiln::imaging::jpeg::{self, Process};
+//! // a 4 x 2 lossless grey file: 8-bit samples, predictor 1, point transform 1, every difference zero
+//! let mut f = vec![0xFF, 0xD8, 0xFF, 0xC3, 0, 11, 8, 0, 2, 0, 4, 1, 1, 0x11, 0];
+//! f.extend([0xFF, 0xC4, 0, 20, 0x00, 1]);
+//! f.extend([0u8; 15]);
+//! f.push(0); // the one symbol: difference category 0, coded as a single 0 bit
+//! f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 1, 0, 1, 0x00, 0xFF, 0xD9]);
+//! let d = jpeg::decode(&f, &jpeg::DecodeOptions::default()).unwrap();
+//! assert_eq!(d.header.process, Process::Lossless);
+//! assert_eq!(d.raster.to_bytes(), vec![128; 8]); // the first sample is predicted as 64, then shifted left by 1
+//! assert_eq!(d.meta.significant_bits, Some([7, 7, 7, 0]));
+//! ```
 //!
 //! Damage inside the image data (bad Huffman codes, missing or out-of-order restart markers, data that ends early)
 //! is an error, unless [`DecodeOptions::allow_partial`] is set: then decoding skips to the next restart marker

@@ -105,6 +105,18 @@
   progression and random valid scripts, restarts, every colour, sampling and precision) against sequential twins,
   snapshots after every piece, every message, a cross-check with another decoder; the `decode_jpeg` fuzz target takes
   snapshots too.
+- Piece 2c2b1, lossless JPEG decoding: Huffman-coded lossless files (SOF3) with 2 to 16 bits per sample, 1, 3 or 4
+  components with any sampling, predictors 1 to 7, any point transform and restart intervals decode exactly (integer
+  only, whole or in pieces, with snapshots). Samples of up to 8 bits come out 8-bit and deeper ones 16-bit, widened
+  by repeating their bits; `significant_bits` gives the precision less the point transform when that is not the
+  whole depth. Damaged samples are mid grey. New errors: "predictor 0 is only for hierarchical files", "predictor N
+  is not valid", "a lossless scan's Se must be 0", "point transform N is not valid for P-bit precision", "N-bit
+  precision is not supported for lossless JPEG (2 to 16 bits)", "bad lossless difference category N"; soft: "a
+  lossless scan's Ah is not 0 (ignored)" and "lossless samples out of range were clamped". SOFB now reports
+  arithmetic coding as not supported yet. YCbCr conversion uses 64-bit products.
+  Tests: a test-side lossless writer (every predictor, precision 2 to 16, colour, sampling, point transform and
+  restart interval) checked sample for sample, random files whole and in pieces with snapshots, damaged intervals,
+  every message.
 
 ## 0.32.0 (2026-11-11)
 
