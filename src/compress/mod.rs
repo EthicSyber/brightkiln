@@ -9,6 +9,11 @@
 //! at a time with an [`Inflater`] (feed input, take output, in pieces of any size) or read through an
 //! [`InflateReader`].
 //!
+//! Compressing works the same way: [`deflate`] / [`deflate_with`] for whole buffers ([`DeflateOptions`]: level 0
+//! to 9, a [`Strategy`], a preset dictionary, gzip header fields), a [`Deflater`] for pieces with [`Flush`] points,
+//! or a [`DeflateWriter`]. The compressed bytes depend only on the data, the options and the flush points: the same
+//! on every machine, and the same whether the input arrives at once or in pieces of any size.
+//!
 //! ```
 //! use brightkiln::compress::{inflate, Format};
 //!
@@ -17,18 +22,24 @@
 //! assert_eq!(inflate(&z, Format::Zlib).unwrap(), b"hello");
 //! // the wrapper can also be detected
 //! assert_eq!(inflate(&z, Format::Auto).unwrap(), b"hello");
+//!
+//! // and back
+//! use brightkiln::compress::deflate;
+//! assert_eq!(inflate(&deflate(b"hello", Format::Gzip, 6).unwrap(), Format::Auto).unwrap(), b"hello");
 //! ```
 
 use std::fmt;
 
 mod checksum;
+mod deflate;
 mod huffman;
 mod inflate;
 mod io;
 
 pub use checksum::{adler32_update, crc32_update};
+pub use deflate::{deflate, deflate_with, Deflater};
 pub use inflate::{inflate, inflate_with, Inflater};
-pub use io::InflateReader;
+pub use io::{DeflateWriter, InflateReader};
 
 /// Which wrapper surrounds the DEFLATE data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -210,4 +221,95 @@ pub enum Status {
     /// The stream is complete. For gzip with [`InflateOptions::all_members`], more members may still follow in
     /// later input.
     Done,
+}
+
+/// How the compressor looks for repeats.
+///
+/// ```
+/// use brightkiln::compress::{deflate_with, inflate, DeflateOptions, Format, Strategy};
+///
+/// // a row of an image where each byte repeats the one before it
+/// let row = [7u8; 300];
+/// let opts = DeflateOptions { strategy: Strategy::Rle, ..DeflateOptions::new(Format::Raw) };
+/// let z = deflate_with(&row, &opts).unwrap();
+/// assert!(z.len() < 10);
+/// assert_eq!(inflate(&z, Format::Raw).unwrap(), row);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Strategy {
+    /// Repeats at any distance, found through hash chains (how hard it looks depends on the level).
+    #[default]
+    Default,
+    /// No repeats at all: Huffman coding of the bytes only (fast; good for data with no repeats but uneven bytes).
+    HuffmanOnly,
+    /// Only runs of the same byte (repeats at distance 1): fast, and good for filtered image rows.
+    Rle,
+}
+
+/// How much output a [`Deflater::compress`] call must produce.
+///
+/// ```
+/// use brightkiln::compress::Flush;
+///
+/// assert_ne!(Flush::Sync, Flush::Full);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Flush {
+    /// Take the input; output comes out when there is enough of it.
+    None,
+    /// Write everything taken so far and end on a byte boundary (with an empty stored block), so a reader can
+    /// decode all of it now.
+    Sync,
+    /// As [`Flush::Sync`], and forget the history: later data never refers back past this point, so a reader can
+    /// start decoding from here.
+    Full,
+    /// End the stream: the final block and the trailer.
+    Finish,
+}
+
+/// Options for compressing.
+///
+/// ```
+/// use brightkiln::compress::{deflate_with, inflate_with, DeflateOptions, Format, GzipHeader, InflateOptions};
+/// use brightkiln::compress::Inflater;
+///
+/// let opts = DeflateOptions {
+///     level: 9,
+///     gzip: GzipHeader { name: Some(b"level.json".to_vec()), mtime: 1_700_000_000, ..GzipHeader::default() },
+///     ..DeflateOptions::new(Format::Gzip)
+/// };
+/// let gz = deflate_with(b"{\"tiles\": []}", &opts).unwrap();
+/// let mut inf = Inflater::new(&InflateOptions::new(Format::Gzip));
+/// let mut out = [0u8; 64];
+/// let p = inf.decompress(&gz, &mut out).unwrap();
+/// assert_eq!(&out[..p.written], b"{\"tiles\": []}");
+/// assert_eq!(inf.header().unwrap().name.as_deref(), Some(&b"level.json"[..]));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeflateOptions {
+    /// The wrapper: [`Format::Raw`], [`Format::Zlib`] or [`Format::Gzip`] ([`Format::Auto`] is only for inflating).
+    pub format: Format,
+    /// 0 (stored, no compression), 1 (fastest) to 9 (smallest); default 6.
+    pub level: u8,
+    /// How repeats are looked for (default [`Strategy::Default`]).
+    pub strategy: Strategy,
+    /// A preset dictionary: history the data may refer back to from its first byte (its last 32 KiB are used).
+    /// zlib records its Adler-32 in the header, and the reader must give the same dictionary; not for gzip.
+    pub dictionary: Option<Vec<u8>>,
+    /// The gzip header's fields (used only with [`Format::Gzip`]).
+    pub gzip: GzipHeader,
+}
+
+impl DeflateOptions {
+    /// The defaults (level 6, [`Strategy::Default`], no dictionary, an empty gzip header) with the given wrapper.
+    pub fn new(format: Format) -> DeflateOptions {
+        DeflateOptions { format, level: 6, strategy: Strategy::Default, dictionary: None, gzip: GzipHeader::default() }
+    }
+}
+
+impl Default for DeflateOptions {
+    /// zlib at level 6.
+    fn default() -> Self {
+        DeflateOptions::new(Format::Zlib)
+    }
 }

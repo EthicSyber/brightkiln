@@ -1,8 +1,8 @@
 //! `std::io` adapters.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 
-use super::{CompressError, Format, GzipHeader, InflateOptions, Inflater, Status};
+use super::{CompressError, DeflateOptions, Deflater, Flush, Format, GzipHeader, InflateOptions, Inflater, Status};
 
 fn io_err(e: CompressError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e)
@@ -104,6 +104,115 @@ impl<R: Read> Read for InflateReader<R> {
                     }
                 }
                 Status::OutputFull => {}
+            }
+        }
+    }
+}
+
+/// Writes compressed bytes to a writer as uncompressed ones are written to it.
+///
+/// [`flush`](Write::flush) makes a sync flush ([`Flush::Sync`]) and flushes the inner writer, so everything written
+/// so far can be decoded. [`finish`](DeflateWriter::finish) ends the stream and gives the inner writer back; call
+/// it to see errors. Dropping the adapter unfinished finishes the stream as well as it can, ignoring errors.
+///
+/// ```
+/// use std::io::Write;
+/// use brightkiln::compress::{inflate, DeflateOptions, DeflateWriter, Format};
+///
+/// let mut w = DeflateWriter::new(Vec::new(), &DeflateOptions::new(Format::Gzip)).unwrap();
+/// for i in 0..100 {
+///     writeln!(w, "line {i}").unwrap();
+/// }
+/// let gz = w.finish().unwrap();
+/// let text = String::from_utf8(inflate(&gz, Format::Gzip).unwrap()).unwrap();
+/// assert!(text.starts_with("line 0\nline 1\n") && text.ends_with("line 99\n"));
+/// ```
+pub struct DeflateWriter<W: Write> {
+    inner: Option<W>,
+    def: Deflater,
+    buf: Vec<u8>,
+}
+
+impl<W: Write> DeflateWriter<W> {
+    /// Wraps `inner`; fails like [`Deflater::new`] for bad options.
+    pub fn new(inner: W, opts: &DeflateOptions) -> Result<DeflateWriter<W>, CompressError> {
+        Ok(DeflateWriter { inner: Some(inner), def: Deflater::new(opts)?, buf: vec![0; 32 * 1024] })
+    }
+
+    /// The compressor (for its totals).
+    ///
+    /// ```
+    /// use std::io::Write;
+    /// use brightkiln::compress::{DeflateOptions, DeflateWriter, Format};
+    ///
+    /// let mut w = DeflateWriter::new(Vec::new(), &DeflateOptions::new(Format::Raw)).unwrap();
+    /// w.write_all(b"12345").unwrap();
+    /// assert_eq!(w.deflater().total_in(), 5);
+    /// ```
+    pub fn deflater(&self) -> &Deflater {
+        &self.def
+    }
+
+    /// The inner writer.
+    ///
+    /// ```
+    /// use brightkiln::compress::{DeflateOptions, DeflateWriter, Format};
+    ///
+    /// let w = DeflateWriter::new(Vec::new(), &DeflateOptions::new(Format::Zlib)).unwrap();
+    /// assert!(w.get_ref().len() <= 2); // at most the zlib header so far
+    /// ```
+    pub fn get_ref(&self) -> &W {
+        self.inner.as_ref().expect("the inner writer is there until finish")
+    }
+
+    fn run(&mut self, mut data: &[u8], flush: Flush) -> io::Result<()> {
+        let inner = self.inner.as_mut().expect("the inner writer is there until finish");
+        loop {
+            let p = self.def.compress(data, &mut self.buf, flush).map_err(io_err)?;
+            data = &data[p.consumed..];
+            inner.write_all(&self.buf[..p.written])?;
+            if p.status != Status::OutputFull {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Ends the stream (final block and trailer), flushes the inner writer and returns it.
+    ///
+    /// ```
+    /// use std::io::Write;
+    /// use brightkiln::compress::{inflate, DeflateOptions, DeflateWriter, Format};
+    ///
+    /// let mut w = DeflateWriter::new(Vec::new(), &DeflateOptions::new(Format::Zlib)).unwrap();
+    /// w.write_all(b"kiln").unwrap();
+    /// assert_eq!(inflate(&w.finish().unwrap(), Format::Zlib).unwrap(), b"kiln");
+    /// ```
+    pub fn finish(mut self) -> io::Result<W> {
+        self.run(&[], Flush::Finish)?;
+        let mut inner = self.inner.take().expect("the inner writer is there until finish");
+        inner.flush()?;
+        Ok(inner)
+    }
+}
+
+impl<W: Write> Write for DeflateWriter<W> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.run(data, Flush::None)?;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.run(&[], Flush::Sync)?;
+        self.inner.as_mut().expect("the inner writer is there until finish").flush()
+    }
+}
+
+impl<W: Write> Drop for DeflateWriter<W> {
+    fn drop(&mut self) {
+        if self.inner.is_some() && !self.def.is_done() {
+            let _ = self.run(&[], Flush::Finish);
+            if let Some(w) = self.inner.as_mut() {
+                let _ = w.flush();
             }
         }
     }

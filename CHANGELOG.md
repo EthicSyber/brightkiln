@@ -30,6 +30,18 @@
   `Limits` (output size, gzip field size); `CompressError` gives an `ErrorKind` and the byte offset where the problem
   was found; `crc32_update` (moved here from the data module, which now uses it) and `adler32_update`; a fuzz target
   comparing whole and streaming decoding.
+- Piece 2a2, deflate: in-house DEFLATE compression in `brightkiln::compress`, raw or inside the zlib and gzip
+  wrappers: `deflate` / `deflate_with` for whole buffers (`DeflateOptions`: level 0 stored to 9 smallest, default 6;
+  `Strategy::Default`, `HuffmanOnly` or `Rle` for filtered image rows; a preset dictionary for raw and zlib with the
+  zlib dictionary id; every gzip header field from `GzipHeader`), a `Deflater` for pieces (`compress` with `Flush::None`,
+  `Sync`, `Full` or `Finish`, `reset`, `total_in` / `total_out`, `is_done`; all memory reserved up front) and the
+  `DeflateWriter` adapter (`flush` is a sync flush; dropping it unfinished still ends the stream). Hash-chain LZ77 with
+  greedy (levels 1-3) or lazy (4-9) matching, blocks split where the statistics change and each written as whichever of
+  stored, fixed or dynamic is smallest, and length-limited codes built by package-merge. The output depends only on
+  the data, the options and the flush points: the same on every machine, and the same whether the input comes at once
+  or in pieces of any size. Tests through the inflater (every level, wrapper and strategy, every piece size, flush
+  points that decode mid-stream or restart decoding), a `deflate_roundtrip` fuzz target and an ignored speed and ratio
+  bench (`tests/compress_bench.rs`).
 
 ## 0.32.0 (2026-11-11)
 

@@ -72,3 +72,9 @@ name = "inflate"
 path = "fuzz_targets/inflate.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "deflate_roundtrip"
+path = "fuzz_targets/deflate_roundtrip.rs"
+test = false
+doc = false
