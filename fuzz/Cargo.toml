@@ -90,3 +90,9 @@ name = "png_roundtrip"
 path = "fuzz_targets/png_roundtrip.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_jpeg"
+path = "fuzz_targets/decode_jpeg.rs"
+test = false
+doc = false

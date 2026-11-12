@@ -1,0 +1,1151 @@
+//! The streaming JPEG decoder: markers and segments, metadata, scans decoded one MCU at a time (an MCU that runs
+//! out of input is rolled back and decoded again once more has arrived, so pieces of any size give the same
+//! result), damage handling and the final output.
+
+use super::bits::{BitState, Reader};
+use super::huffman::{standard_table, HuffTable};
+use super::meta::{exif_density, exif_ok, text};
+use super::render::{render, CompData, Job};
+use super::{Coding, Component, DecodeOptions, Decoded, JpegColor, JpegHeader, Process};
+use crate::imaging::meta::{exif_orientation, exif_set_orientation};
+use crate::imaging::{Density, DensityUnit, IccProfile, ImageMeta, ImagingError, Orientation, RawSegment, TextEntry};
+
+/// Natural (row-major) index of each zigzag position.
+pub(crate) const ZIGZAG: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
+    28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54,
+    47, 55, 62, 63,
+];
+
+/// The XMP packet's identifier in an APP1 segment.
+const XMP_ID: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+/// The text key XMP is kept under.
+const XMP_KEY: &str = "XML:com.adobe.xmp";
+
+/// Input bytes held before an MCU is tried without a marker or the end in sight (more than the largest MCU).
+const READY: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Sig,
+    Marker,
+    Segment(u8),
+    Scan,
+    End,
+}
+
+/// One frame component with its coefficients.
+#[derive(Debug)]
+struct Comp {
+    id: u8,
+    h: usize,
+    v: usize,
+    tq: u8,
+    /// The quantization table, latched at the component's first scan.
+    q: Option<[u16; 64]>,
+    bw: usize,
+    bh: usize,
+    cw: usize,
+    ch: usize,
+    coef: Vec<i16>,
+    scanned: bool,
+}
+
+#[derive(Debug)]
+struct Frame {
+    comps: Vec<Comp>,
+    hmax: usize,
+    vmax: usize,
+    mcux: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Mcu,
+    Rst,
+    Resync,
+    Done,
+}
+
+#[derive(Debug)]
+struct Scan {
+    /// Frame component index and its DC and AC tables.
+    comps: Vec<(usize, HuffTable, HuffTable)>,
+    /// Blocks per row of a one-component scan.
+    blocks_x: usize,
+    total: u64,
+    next: u64,
+    /// MCUs per restart interval (0: none).
+    ri: u64,
+    /// The current restart interval.
+    interval: u64,
+    bits: BitState,
+    preds: [i32; 4],
+    phase: Phase,
+    /// A marker known to lie ahead, and how far the search for one got.
+    mark: Option<usize>,
+    scanned_to: usize,
+    /// Where the search for a restart marker resumes.
+    search: usize,
+}
+
+/// A JPEG decoder fed in pieces.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::{self, JpegDecoder};
+/// # fn tiny(w: u16, h: u16) -> Vec<u8> {
+/// #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+/// #     f.extend([1u8; 64]);
+/// #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+/// #     for class in [0x00u8, 0x10] {
+/// #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+/// #         f.extend([0u8; 16]);
+/// #     }
+/// #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+/// #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+/// #     let mut data = vec![0u8; bits.div_ceil(8)];
+/// #     if bits % 8 != 0 {
+/// #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+/// #     }
+/// #     f.extend(data);
+/// #     f.extend([0xFF, 0xD9]);
+/// #     f
+/// # }
+/// let file = tiny(40, 30);
+/// let mut d = JpegDecoder::new(&jpeg::DecodeOptions::default());
+/// for piece in file.chunks(7) {
+///     d.feed(piece).unwrap();
+/// }
+/// assert_eq!(d.header().unwrap().width, 40);
+/// assert!(d.is_done());
+/// let whole = jpeg::decode(&file, &jpeg::DecodeOptions::default()).unwrap();
+/// assert_eq!(d.finish().unwrap().raster, whole.raster);
+/// ```
+#[derive(Debug)]
+pub struct JpegDecoder {
+    opts: DecodeOptions,
+    buf: Vec<u8>,
+    /// File offset of `buf[0]`.
+    base: u64,
+    /// Bytes fed so far.
+    total: u64,
+    pos: usize,
+    state: State,
+    failed: Option<ImagingError>,
+    warnings: Vec<ImagingError>,
+    qt: [Option<[u16; 64]>; 4],
+    dc: [Option<HuffTable>; 4],
+    ac: [Option<HuffTable>; 4],
+    any_dht: bool,
+    std_warned: bool,
+    restart: u16,
+    frame: Option<Frame>,
+    header: Option<JpegHeader>,
+    scan: Option<Scan>,
+    scans: u32,
+    junk: u64,
+    junk_at: u64,
+    seg_at: u64,
+    meta: ImageMeta,
+    exif: Option<Vec<u8>>,
+    icc: Vec<(u8, u8, Vec<u8>)>,
+    icc_bad: bool,
+    icc_at: u64,
+    used: u64,
+    jfif: bool,
+    transform: Option<u8>,
+    trailing: u64,
+    eoi_end: u64,
+    truncated: bool,
+    probe: bool,
+}
+
+fn be16(b: &[u8], i: usize) -> usize {
+    (b[i] as usize) << 8 | b[i + 1] as usize
+}
+
+fn clamp16(v: i32) -> i16 {
+    v.clamp(i16::MIN as i32, i16::MAX as i32) as i16
+}
+
+/// Decodes one block of a sequential Huffman scan.
+fn seq_block(
+    r: &mut Reader,
+    dc: &HuffTable,
+    ac: &HuffTable,
+    pred: &mut i32,
+    blk: &mut [i16; 64],
+) -> Result<(), &'static str> {
+    *blk = [0; 64];
+    let t = r.huff(dc)? as u32;
+    if t > 16 {
+        return Err("bad DC difference size in the scan data");
+    }
+    let diff = r.receive(t);
+    *pred = pred.wrapping_add(diff);
+    blk[0] = clamp16(*pred);
+    let mut k = 1usize;
+    while k < 64 {
+        let rs = r.huff(ac)?;
+        let (run, s) = ((rs >> 4) as usize, (rs & 15) as u32);
+        if s == 0 {
+            if run == 15 {
+                k += 16;
+                continue;
+            }
+            break;
+        }
+        k += run;
+        if k > 63 {
+            return Err("a coefficient lies past the end of its block");
+        }
+        blk[ZIGZAG[k] as usize] = clamp16(r.receive(s));
+        k += 1;
+    }
+    if k > 64 {
+        return Err("a run of zeros goes past the end of its block");
+    }
+    Ok(())
+}
+
+/// Finds the next marker at or after `i`: (bytes skipped that were not fill bytes, position, code), or `None`
+/// when more input is needed. Stuffed 0xFF 0x00 pairs are skipped as data.
+fn find_marker(buf: &[u8], mut i: usize) -> Option<(u64, usize, u8)> {
+    let mut junk = 0u64;
+    loop {
+        let &b = buf.get(i)?;
+        if b != 0xFF {
+            junk += 1;
+            i += 1;
+            continue;
+        }
+        let &c = buf.get(i + 1)?;
+        match c {
+            0xFF => i += 1,
+            0x00 => {
+                junk += 2;
+                i += 2;
+            }
+            _ => return Some((junk, i, c)),
+        }
+    }
+}
+
+impl JpegDecoder {
+    /// A decoder with these options.
+    pub fn new(opts: &DecodeOptions) -> JpegDecoder {
+        JpegDecoder {
+            opts: *opts,
+            buf: Vec::new(),
+            base: 0,
+            total: 0,
+            pos: 0,
+            state: State::Sig,
+            failed: None,
+            warnings: Vec::new(),
+            qt: [None; 4],
+            dc: [None, None, None, None],
+            ac: [None, None, None, None],
+            any_dht: false,
+            std_warned: false,
+            restart: 0,
+            frame: None,
+            header: None,
+            scan: None,
+            scans: 0,
+            junk: 0,
+            junk_at: 0,
+            seg_at: 0,
+            meta: ImageMeta::default(),
+            exif: None,
+            icc: Vec::new(),
+            icc_bad: false,
+            icc_at: 0,
+            used: 0,
+            jfif: false,
+            transform: None,
+            trailing: 0,
+            eoi_end: 0,
+            truncated: false,
+            probe: false,
+        }
+    }
+
+    pub(crate) fn probe_only(&mut self) {
+        self.probe = true;
+    }
+
+    pub(crate) fn probed_header(&self) -> Result<JpegHeader, ImagingError> {
+        match &self.header {
+            Some(h) => Ok(h.clone()),
+            None if self.state == State::Sig => Err(ImagingError::format("not a JPEG file").at(0)),
+            None => Err(ImagingError::format("the file ends before the frame header").at(self.end())),
+        }
+    }
+
+    /// The headers, once the frame header has been read.
+    pub fn header(&self) -> Option<&JpegHeader> {
+        self.header.as_ref()
+    }
+
+    /// Whether the end-of-image marker has been read.
+    pub fn is_done(&self) -> bool {
+        self.state == State::End
+    }
+
+    /// Feeds the next piece of the file. Errors are sticky: once one is returned, every later call returns it.
+    pub fn feed(&mut self, data: &[u8]) -> Result<(), ImagingError> {
+        if let Some(e) = &self.failed {
+            return Err(e.clone());
+        }
+        self.total += data.len() as u64;
+        if self.state == State::End {
+            self.trailing += data.len() as u64;
+            return Ok(());
+        }
+        self.buf.extend_from_slice(data);
+        let r = self.run(false);
+        if let Err(e) = &r {
+            self.failed = Some(e.clone());
+        }
+        self.compact();
+        r
+    }
+
+    fn end(&self) -> u64 {
+        self.total
+    }
+
+    fn off(&self, i: usize) -> u64 {
+        self.base + i as u64
+    }
+
+    fn compact(&mut self) {
+        let keep = match (&self.state, &self.scan) {
+            (State::Scan, Some(sc)) => match sc.phase {
+                Phase::Rst | Phase::Resync => sc.search.min(sc.bits.pos).saturating_sub(16),
+                _ => sc.bits.pos.saturating_sub(16),
+            },
+            _ => self.pos,
+        };
+        if keep == 0 {
+            return;
+        }
+        self.buf.drain(..keep);
+        self.base += keep as u64;
+        self.pos = self.pos.saturating_sub(keep);
+        if let Some(sc) = &mut self.scan {
+            sc.bits.pos -= keep;
+            sc.search = sc.search.saturating_sub(keep);
+            sc.scanned_to = sc.scanned_to.saturating_sub(keep);
+            sc.mark = sc.mark.map(|m| m - keep);
+        }
+    }
+
+    /// A problem outside the image: a warning, or an error when strict.
+    fn soft(&mut self, msg: impl Into<String>, at: u64) -> Result<(), ImagingError> {
+        let e = ImagingError::format(msg).at(at);
+        if self.opts.strict {
+            return Err(e);
+        }
+        self.warnings.push(e);
+        Ok(())
+    }
+
+    fn run(&mut self, end: bool) -> Result<(), ImagingError> {
+        loop {
+            if self.probe && self.scans > 0 {
+                return Ok(());
+            }
+            match self.state {
+                State::Sig => {
+                    let avail = &self.buf[self.pos..];
+                    if avail.first().is_some_and(|&b| b != 0xFF) || avail.get(1).is_some_and(|&b| b != 0xD8) {
+                        return Err(ImagingError::format("not a JPEG file").at(0));
+                    }
+                    if avail.len() < 2 {
+                        return Ok(());
+                    }
+                    self.pos += 2;
+                    self.state = State::Marker;
+                }
+                State::Marker => {
+                    let Some((junk, at, code)) = find_marker(&self.buf, self.pos) else {
+                        // remember the junk so far: at the end it is reported once
+                        let mut i = self.pos;
+                        while i < self.buf.len() && self.buf[i] != 0xFF {
+                            if self.junk == 0 {
+                                self.junk_at = self.off(i);
+                            }
+                            self.junk += 1;
+                            i += 1;
+                        }
+                        self.pos = i;
+                        return Ok(());
+                    };
+                    if junk > 0 && self.junk == 0 {
+                        self.junk_at = self.off(self.pos);
+                    }
+                    let junk = self.junk + junk;
+                    self.junk = 0;
+                    self.pos = at + 2;
+                    if junk > 0 {
+                        let ja = self.junk_at;
+                        self.soft(format!("{junk} junk bytes before marker 0xFF{code:02X}"), ja)?;
+                    }
+                    self.on_marker(code, self.off(at))?;
+                }
+                State::Segment(code) => {
+                    let avail = self.buf.len() - self.pos;
+                    if avail < 2 {
+                        return Ok(());
+                    }
+                    let len = be16(&self.buf, self.pos);
+                    if len < 2 {
+                        return Err(ImagingError::format(format!("marker segment 0xFF{code:02X} has a bad length"))
+                            .at(self.off(self.pos)));
+                    }
+                    if avail < len {
+                        return Ok(());
+                    }
+                    let body = self.buf[self.pos + 2..self.pos + len].to_vec();
+                    self.pos += len;
+                    self.state = State::Marker;
+                    let at = self.seg_at;
+                    self.segment(code, &body, at)?;
+                }
+                State::Scan => {
+                    if !self.scan_step(end)? {
+                        return Ok(());
+                    }
+                }
+                State::End => {
+                    self.trailing += (self.buf.len() - self.pos) as u64;
+                    self.pos = self.buf.len();
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn on_marker(&mut self, code: u8, at: u64) -> Result<(), ImagingError> {
+        match code {
+            0xD9 => {
+                self.state = State::End;
+                self.eoi_end = at + 2;
+            }
+            0xD8 => self.soft("a second start-of-image marker", at)?,
+            0xD0..=0xD7 => self.soft(format!("unexpected restart marker RST{}", code - 0xD0), at)?,
+            0x01 => {}
+            _ => {
+                self.seg_at = at;
+                self.state = State::Segment(code);
+            }
+        }
+        Ok(())
+    }
+
+    fn budget(&mut self, n: usize, at: u64) -> Result<(), ImagingError> {
+        self.used += n as u64;
+        if self.used > self.opts.limits.max_metadata {
+            return Err(ImagingError::limit("metadata is larger than the limits allow").at(at));
+        }
+        Ok(())
+    }
+
+    fn segment(&mut self, code: u8, body: &[u8], at: u64) -> Result<(), ImagingError> {
+        let fail = |m: &str| Err(ImagingError::format(m).at(at));
+        match code {
+            0xC0 | 0xC1 => self.frame(code, body, at),
+            0xC2 | 0xCA => fail("progressive JPEG is not supported yet"),
+            0xC3 | 0xCB => fail("lossless JPEG is not supported yet"),
+            0xC9 => fail("arithmetic-coded JPEG is not supported yet"),
+            0xC5..=0xC7 | 0xCD..=0xCF | 0xDE | 0xDF => fail("hierarchical JPEG is not supported"),
+            0xF7 => fail("JPEG-LS files are not supported"),
+            0xC4 => self.dht(body, at),
+            0xDB => self.dqt(body, at),
+            0xDD => {
+                if body.len() != 2 {
+                    return fail("bad restart interval segment");
+                }
+                self.restart = be16(body, 0) as u16;
+                Ok(())
+            }
+            0xDA => self.sos(body, at),
+            0xDC => self.soft("unexpected DNL marker", at),
+            0xE0..=0xEF => self.app(code, body, at),
+            0xFE => {
+                if self.opts.keep_metadata {
+                    self.budget(body.len(), at)?;
+                    self.meta.text.push(TextEntry::new("Comment", text(body)));
+                }
+                Ok(())
+            }
+            0xC8 | 0xCC | 0xF0..=0xFD => Ok(()),
+            _ => self.soft(format!("unknown marker 0xFF{code:02X}"), at),
+        }
+    }
+
+    fn color(&self) -> JpegColor {
+        let f = match &self.frame {
+            Some(f) => f,
+            None => return JpegColor::Grey,
+        };
+        match f.comps.len() {
+            1 => JpegColor::Grey,
+            3 => match self.transform {
+                Some(0) => JpegColor::Rgb,
+                Some(_) => JpegColor::YCbCr,
+                None if self.jfif => JpegColor::YCbCr,
+                None if f.comps.iter().map(|c| c.id).eq(*b"RGB") => JpegColor::Rgb,
+                None => JpegColor::YCbCr,
+            },
+            _ => match self.transform {
+                Some(2) => JpegColor::Ycck,
+                _ => JpegColor::Cmyk,
+            },
+        }
+    }
+
+    fn update_color(&mut self) {
+        let c = self.color();
+        let (t, j) = (self.transform, self.jfif);
+        if let Some(h) = &mut self.header {
+            if self.scans == 0 {
+                h.color = c;
+                h.color_transform = t;
+                h.jfif = j;
+            }
+        }
+    }
+
+    fn frame(&mut self, code: u8, b: &[u8], at: u64) -> Result<(), ImagingError> {
+        let fail = |m: String| Err(ImagingError::format(m).at(at));
+        if self.frame.is_some() {
+            return fail("a second frame header".into());
+        }
+        if b.len() < 6 {
+            return fail("the frame header is too short".into());
+        }
+        let (p, hgt, wid, nf) = (b[0], be16(b, 1), be16(b, 3), b[5] as usize);
+        if b.len() != 6 + 3 * nf {
+            return fail("the frame header's length does not match its component count".into());
+        }
+        if p != 8 && p != 12 {
+            return fail(format!("{p}-bit precision is not supported (8 or 12 bits)"));
+        }
+        if code == 0xC0 && p != 8 {
+            return fail("a baseline JPEG must have 8-bit precision".into());
+        }
+        if nf == 0 {
+            return fail("the frame has no components".into());
+        }
+        if nf == 2 || nf > 4 {
+            return fail(format!("{nf} components are not supported (1, 3 or 4)"));
+        }
+        let mut comps = Vec::new();
+        for i in 0..nf {
+            let (id, hv, tq) = (b[6 + 3 * i], b[7 + 3 * i], b[8 + 3 * i]);
+            let (h, v) = ((hv >> 4) as usize, (hv & 15) as usize);
+            if !(1..=4).contains(&h) || !(1..=4).contains(&v) {
+                return fail("sampling factors must be 1 to 4".into());
+            }
+            if tq > 3 {
+                return fail(format!("quantization table number {tq} is past 3"));
+            }
+            if comps.iter().any(|c: &Comp| c.id == id) {
+                return fail(format!("component id {id} appears twice"));
+            }
+            comps.push(Comp { id, h, v, tq, q: None, bw: 0, bh: 0, cw: 0, ch: 0, coef: Vec::new(), scanned: false });
+        }
+        if wid == 0 {
+            return fail("the image width is zero".into());
+        }
+        if hgt == 0 {
+            return fail("a height of zero (set later by a DNL marker) is not supported".into());
+        }
+        self.opts.limits.check(wid as u64, hgt as u64).map_err(|e| e.at(at))?;
+        let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
+        let vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
+        let mcux = wid.div_ceil(8 * hmax);
+        let mcuy = hgt.div_ceil(8 * vmax);
+        for c in &mut comps {
+            c.cw = (wid * c.h).div_ceil(hmax);
+            c.ch = (hgt * c.v).div_ceil(vmax);
+            c.bw = mcux * c.h;
+            c.bh = mcuy * c.v;
+            let n = c.bw * c.bh * 64;
+            let mut v = Vec::new();
+            v.try_reserve_exact(n).map_err(|_| ImagingError::limit("not enough memory for the image").at(at))?;
+            v.resize(n, 0i16);
+            c.coef = v;
+        }
+        let process = match code {
+            0xC0 => Process::Baseline,
+            _ => Process::Extended,
+        };
+        let components =
+            comps.iter().map(|c| Component { id: c.id, h: c.h as u8, v: c.v as u8, quant_table: c.tq }).collect();
+        self.frame = Some(Frame { comps, hmax, vmax, mcux });
+        self.header = Some(JpegHeader {
+            width: wid as u32,
+            height: hgt as u32,
+            precision: p,
+            process,
+            coding: Coding::Huffman,
+            color: JpegColor::Grey,
+            components,
+            restart_interval: 0,
+            jfif: self.jfif,
+            color_transform: self.transform,
+        });
+        self.update_color();
+        Ok(())
+    }
+
+    fn dqt(&mut self, b: &[u8], at: u64) -> Result<(), ImagingError> {
+        let mut i = 0;
+        while i < b.len() {
+            let (pq, tq) = (b[i] >> 4, (b[i] & 15) as usize);
+            if pq > 1 || tq > 3 {
+                return Err(ImagingError::format("bad quantization table segment").at(at));
+            }
+            let n = if pq == 1 { 128 } else { 64 };
+            if i + 1 + n > b.len() {
+                return Err(ImagingError::format("bad quantization table segment: too short").at(at));
+            }
+            let mut q = [0u16; 64];
+            let mut zero = false;
+            for (k, &z) in ZIGZAG.iter().enumerate() {
+                let v = if pq == 1 { be16(b, i + 1 + 2 * k) as u16 } else { b[i + 1 + k] as u16 };
+                zero |= v == 0;
+                q[z as usize] = v.max(1);
+            }
+            if zero {
+                self.soft(format!("quantization table {tq} holds a zero (read as 1)"), at)?;
+            }
+            self.qt[tq] = Some(q);
+            i += 1 + n;
+        }
+        Ok(())
+    }
+
+    fn dht(&mut self, b: &[u8], at: u64) -> Result<(), ImagingError> {
+        let mut i = 0;
+        while i < b.len() {
+            let (tc, th) = (b[i] >> 4, (b[i] & 15) as usize);
+            if tc > 1 || th > 3 || i + 17 > b.len() {
+                return Err(ImagingError::format("bad Huffman table segment").at(at));
+            }
+            let mut counts = [0u8; 16];
+            counts.copy_from_slice(&b[i + 1..i + 17]);
+            let n: usize = counts.iter().map(|&c| c as usize).sum();
+            if i + 17 + n > b.len() {
+                return Err(ImagingError::format("bad Huffman table segment").at(at));
+            }
+            let t = HuffTable::new(&counts, &b[i + 17..i + 17 + n]).map_err(|m| ImagingError::format(m).at(at))?;
+            if tc == 0 {
+                self.dc[th] = Some(t);
+            } else {
+                self.ac[th] = Some(t);
+            }
+            self.any_dht = true;
+            i += 17 + n;
+        }
+        Ok(())
+    }
+
+    fn table(&mut self, ac: bool, id: usize, at: u64) -> Result<HuffTable, ImagingError> {
+        let have = if ac { &self.ac[id] } else { &self.dc[id] };
+        if let Some(t) = have {
+            return Ok(t.clone());
+        }
+        if !self.any_dht && id < 2 {
+            if !self.std_warned {
+                self.std_warned = true;
+                self.soft("the file has no Huffman tables; the standard ones are used", at)?;
+            }
+            let (c, v) = standard_table(ac, id);
+            return HuffTable::new(&c, &v).map_err(|m| ImagingError::format(m).at(at));
+        }
+        let kind = if ac { "AC" } else { "DC" };
+        Err(ImagingError::format(format!("Huffman table {kind} {id} is not defined")).at(at))
+    }
+
+    fn sos(&mut self, b: &[u8], at: u64) -> Result<(), ImagingError> {
+        let fail = |m: String| Err(ImagingError::format(m).at(at));
+        if self.frame.is_none() {
+            return fail("a scan comes before the frame header".into());
+        }
+        let ns = b.first().copied().unwrap_or(0) as usize;
+        if ns == 0 || ns > 4 {
+            return fail("a scan must have 1 to 4 components".into());
+        }
+        if b.len() != 1 + 2 * ns + 3 {
+            return fail("the scan header's length does not match its component count".into());
+        }
+        let mut picks = Vec::new();
+        for i in 0..ns {
+            let (id, t) = (b[1 + 2 * i], b[2 + 2 * i]);
+            let frame = self.frame.as_ref().expect("checked above");
+            let Some(ci) = frame.comps.iter().position(|c| c.id == id) else {
+                return fail(format!("the scan names component {id}, which the frame does not have"));
+            };
+            if picks.iter().any(|&(c, _, _)| c == ci) {
+                return fail(format!("the scan names component {id} twice"));
+            }
+            let (td, ta) = ((t >> 4) as usize, (t & 15) as usize);
+            if td > 3 || ta > 3 {
+                return fail("a scan's Huffman table number is past 3".into());
+            }
+            picks.push((ci, td, ta));
+        }
+        let (ss, se, a) = (b[1 + 2 * ns], b[2 + 2 * ns], b[3 + 2 * ns]);
+        if (ss, se, a) != (0, 63, 0) {
+            self.soft("a sequential scan's spectral selection or approximation is not 0, 63, 0, 0 (ignored)", at)?;
+        }
+        let frame = self.frame.as_ref().expect("checked above");
+        if ns > 1 && picks.iter().map(|&(c, _, _)| frame.comps[c].h * frame.comps[c].v).sum::<usize>() > 10 {
+            return fail("a scan's MCU has more than 10 blocks".into());
+        }
+        let mut comps = Vec::new();
+        for &(ci, td, ta) in &picks {
+            let dc = self.table(false, td, at)?;
+            let ac = self.table(true, ta, at)?;
+            let tq = self.frame.as_ref().expect("checked above").comps[ci].tq;
+            let q = self.qt[tq as usize];
+            let frame = self.frame.as_mut().expect("checked above");
+            let c = &mut frame.comps[ci];
+            if c.q.is_none() {
+                match q {
+                    Some(q) => c.q = Some(q),
+                    None => return fail(format!("quantization table {tq} is not defined")),
+                }
+            }
+            let (id, again) = (c.id, c.scanned);
+            c.scanned = true;
+            if again {
+                self.soft(format!("component {id} is in more than one scan"), at)?;
+            }
+            comps.push((ci, dc, ac));
+        }
+        let frame = self.frame.as_ref().expect("checked above");
+        let (blocks_x, total) = if ns == 1 {
+            let c = &frame.comps[comps[0].0];
+            let bx = c.cw.div_ceil(8);
+            (bx, (bx * c.ch.div_ceil(8)) as u64)
+        } else {
+            (0, (frame.mcux * frame.comps[0].bh / frame.comps[0].v) as u64)
+        };
+        if self.scans == 0 {
+            if let Some(h) = &mut self.header {
+                h.restart_interval = self.restart;
+            }
+        }
+        self.scans += 1;
+        self.scan = Some(Scan {
+            comps,
+            blocks_x,
+            total,
+            next: 0,
+            ri: self.restart as u64,
+            interval: 0,
+            bits: BitState::at(self.pos),
+            preds: [0; 4],
+            phase: Phase::Mcu,
+            mark: None,
+            scanned_to: self.pos,
+            search: self.pos,
+        });
+        self.state = State::Scan;
+        Ok(())
+    }
+
+    fn app(&mut self, code: u8, b: &[u8], at: u64) -> Result<(), ImagingError> {
+        let keep = self.opts.keep_metadata;
+        if code == 0xE0 && b.starts_with(b"JFIF\0") {
+            self.jfif = true;
+            self.update_color();
+            if b.len() < 14 {
+                return self.soft("bad JFIF segment", at);
+            }
+            let (unit, x, y) = (b[7], be16(b, 8) as u32, be16(b, 10) as u32);
+            if x == 0 || y == 0 || unit > 2 {
+                return self.soft("bad JFIF segment", at);
+            }
+            self.meta.density = Some(match unit {
+                0 => Density { x, y, unit: DensityUnit::Unknown },
+                1 => Density { x, y, unit: DensityUnit::Inch },
+                _ => Density { x: x * 100, y: y * 100, unit: DensityUnit::Meter },
+            });
+            return Ok(());
+        }
+        if code == 0xE1 && b.len() >= 6 && b.starts_with(b"Exif\0") {
+            let data = &b[6..];
+            if !exif_ok(data) {
+                return self.soft("bad EXIF segment", at);
+            }
+            if self.exif.is_some() {
+                return self.soft("more than one EXIF segment (the first is kept)", at);
+            }
+            self.budget(data.len(), at)?;
+            self.exif = Some(data.to_vec());
+            return Ok(());
+        }
+        if code == 0xE1 && b.starts_with(XMP_ID) {
+            if keep {
+                self.budget(b.len() - XMP_ID.len(), at)?;
+                match std::str::from_utf8(&b[XMP_ID.len()..]) {
+                    Ok(s) => {
+                        let mut t = TextEntry::new(XMP_KEY, s);
+                        t.kind = crate::imaging::TextKind::Utf8;
+                        self.meta.text.push(t);
+                    }
+                    Err(_) => {
+                        self.meta.jpeg_segments.push(RawSegment { marker: code, data: b.to_vec() });
+                        self.soft("the XMP packet is not UTF-8 (kept as a raw segment)", at)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        if code == 0xE2 && b.starts_with(b"ICC_PROFILE\0") {
+            if self.icc.is_empty() && !self.icc_bad {
+                self.icc_at = at;
+            }
+            if b.len() < 14 {
+                self.icc_bad = true;
+            } else if keep {
+                self.budget(b.len() - 14, at)?;
+                self.icc.push((b[12], b[13], b[14..].to_vec()));
+            }
+            return Ok(());
+        }
+        if code == 0xEE && b.starts_with(b"Adobe") {
+            if b.len() < 12 || b[11] > 2 {
+                return self.soft("bad APP14 segment", at);
+            }
+            if self.scans == 0 {
+                self.transform = Some(b[11]);
+                self.update_color();
+            }
+            return Ok(());
+        }
+        if keep {
+            self.budget(b.len(), at)?;
+            self.meta.jpeg_segments.push(RawSegment { marker: code, data: b.to_vec() });
+        }
+        Ok(())
+    }
+
+    /// Image-data damage: an error, or with `allow_partial` a warning, and the scan resumes at the next restart
+    /// marker (searching from byte `from`).
+    fn damage(&mut self, sc: &mut Scan, msg: String, at: u64, from: usize) -> Result<(), ImagingError> {
+        if !self.opts.allow_partial {
+            return Err(ImagingError::format(msg).at(at));
+        }
+        self.warnings.push(ImagingError::format(format!("{msg}; the damaged blocks were skipped")).at(at));
+        sc.phase = Phase::Resync;
+        sc.search = from;
+        Ok(())
+    }
+
+    /// Runs the scan; returns true when it is finished.
+    fn scan_step(&mut self, end: bool) -> Result<bool, ImagingError> {
+        let mut sc = self.scan.take().expect("in a scan");
+        let r = self.scan_loop(&mut sc, end);
+        match r {
+            Ok(true) => {
+                self.pos = sc.bits.next_byte();
+                self.state = State::Marker;
+                Ok(true)
+            }
+            Ok(false) => {
+                self.scan = Some(sc);
+                Ok(false)
+            }
+            Err(e) => {
+                self.scan = Some(sc);
+                Err(e)
+            }
+        }
+    }
+
+    fn ready(&self, sc: &mut Scan, end: bool) -> bool {
+        if end || self.buf.len() - sc.bits.pos >= READY || sc.mark.is_some() {
+            return true;
+        }
+        let mut i = sc.scanned_to.max(sc.bits.pos);
+        while i + 1 < self.buf.len() {
+            if self.buf[i] == 0xFF && self.buf[i + 1] != 0 {
+                sc.mark = Some(i);
+                return true;
+            }
+            i += 1;
+        }
+        sc.scanned_to = i;
+        false
+    }
+
+    /// Consumes a restart marker at `i`: a fresh reader after it, predictions reset.
+    fn after_marker(sc: &mut Scan, i: usize) {
+        sc.bits = BitState::at(i + 2);
+        sc.preds = [0; 4];
+        sc.mark = None;
+        sc.scanned_to = i + 2;
+        sc.search = i + 2;
+    }
+
+    fn scan_loop(&mut self, sc: &mut Scan, end: bool) -> Result<bool, ImagingError> {
+        let mut tmp = [[0i16; 64]; 10];
+        let mut dest = [(0usize, 0usize); 10];
+        loop {
+            match sc.phase {
+                Phase::Done => return Ok(true),
+                Phase::Mcu => {
+                    if sc.next >= sc.total {
+                        sc.bits = sc.bits.aligned();
+                        sc.phase = Phase::Done;
+                        continue;
+                    }
+                    if !self.ready(sc, end) {
+                        return Ok(false);
+                    }
+                    let frame = self.frame.as_ref().expect("a scan has a frame");
+                    let mut nb = 0;
+                    if sc.comps.len() == 1 {
+                        let ci = sc.comps[0].0;
+                        let (bx, by) =
+                            ((sc.next % sc.blocks_x as u64) as usize, (sc.next / sc.blocks_x as u64) as usize);
+                        dest[0] = (ci, by * frame.comps[ci].bw + bx);
+                        nb = 1;
+                    } else {
+                        let (mx, my) = ((sc.next % frame.mcux as u64) as usize, (sc.next / frame.mcux as u64) as usize);
+                        for &(ci, _, _) in &sc.comps {
+                            let c = &frame.comps[ci];
+                            for v in 0..c.v {
+                                for h in 0..c.h {
+                                    dest[nb] = (ci, (my * c.v + v) * c.bw + mx * c.h + h);
+                                    nb += 1;
+                                }
+                            }
+                        }
+                    }
+                    let mut rd = Reader::new(&self.buf, sc.bits, end);
+                    let mut preds = sc.preds;
+                    let mut res = Ok(());
+                    let mut k = 0;
+                    for (si, (ci, dc, ac)) in sc.comps.iter().enumerate() {
+                        let n = if sc.comps.len() == 1 { 1 } else { frame.comps[*ci].h * frame.comps[*ci].v };
+                        for _ in 0..n {
+                            if res.is_ok() {
+                                res = seq_block(&mut rd, dc, ac, &mut preds[si], &mut tmp[k]);
+                            }
+                            k += 1;
+                        }
+                    }
+                    if rd.starved {
+                        return Ok(false);
+                    }
+                    if res.is_ok() && rd.overran() {
+                        res = Err(if rd.s.eof {
+                            "the file ends inside the scan data"
+                        } else {
+                            "the scan data ends early"
+                        });
+                    }
+                    let state = rd.s;
+                    match res {
+                        Ok(()) => {
+                            let frame = self.frame.as_mut().expect("a scan has a frame");
+                            for (b, &(ci, idx)) in tmp.iter().zip(&dest).take(nb) {
+                                frame.comps[ci].coef[idx * 64..idx * 64 + 64].copy_from_slice(b);
+                            }
+                            sc.bits = state;
+                            sc.preds = preds;
+                            sc.next += 1;
+                            if sc.ri > 0 && sc.next.is_multiple_of(sc.ri) && sc.next < sc.total {
+                                sc.bits = sc.bits.aligned();
+                                sc.search = sc.bits.pos;
+                                sc.phase = Phase::Rst;
+                            }
+                        }
+                        Err(m) => {
+                            if state.eof {
+                                self.truncated = true;
+                            }
+                            let at = self.off(sc.bits.bit_byte());
+                            let from = sc.bits.next_byte();
+                            self.damage(sc, m.to_string(), at, from)?;
+                        }
+                    }
+                }
+                Phase::Rst => {
+                    let p = sc.bits.pos;
+                    let Some((junk, i, c)) = find_marker(&self.buf, p) else {
+                        if !end {
+                            return Ok(false);
+                        }
+                        self.truncated = true;
+                        let at = self.off(p);
+                        let n = self.buf.len();
+                        self.damage(sc, "the file ends inside the scan data".into(), at, n)?;
+                        continue;
+                    };
+                    let expect = 0xD0 + (sc.interval % 8) as u8;
+                    if c == expect {
+                        if junk > 0 {
+                            self.soft(format!("{junk} junk bytes before marker 0xFF{c:02X}"), self.off(p))?;
+                        }
+                        Self::after_marker(sc, i);
+                        sc.interval += 1;
+                        sc.phase = Phase::Mcu;
+                    } else {
+                        let msg = if (0xD0..=0xD7).contains(&c) {
+                            format!("restart marker RST{} where RST{} was expected", c - 0xD0, expect - 0xD0)
+                        } else {
+                            format!("restart marker RST{} is missing", expect - 0xD0)
+                        };
+                        let at = self.off(i);
+                        self.damage(sc, msg, at, i)?;
+                    }
+                }
+                Phase::Resync => {
+                    let Some((_, i, c)) = find_marker(&self.buf, sc.search) else {
+                        if !end {
+                            sc.search = self.buf.len().saturating_sub(1).max(sc.search);
+                            return Ok(false);
+                        }
+                        self.truncated = true;
+                        sc.next = sc.total;
+                        sc.bits = BitState::at(self.buf.len());
+                        sc.phase = Phase::Done;
+                        continue;
+                    };
+                    if (0xD0..=0xD7).contains(&c) {
+                        if sc.ri == 0 {
+                            sc.search = i + 2;
+                            continue;
+                        }
+                        let m = (c - 0xD0) as u64;
+                        let ending = sc.interval + (m + 8 - sc.interval % 8) % 8;
+                        sc.interval = ending + 1;
+                        sc.next = (ending + 1).saturating_mul(sc.ri).min(sc.total);
+                        Self::after_marker(sc, i);
+                        sc.phase = Phase::Mcu;
+                    } else {
+                        sc.next = sc.total;
+                        sc.bits = BitState::at(i);
+                        sc.phase = Phase::Done;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends the file: checks that it was complete and returns the image.
+    pub fn finish(mut self) -> Result<Decoded, ImagingError> {
+        if let Some(e) = self.failed.take() {
+            return Err(e);
+        }
+        self.run(true)?;
+        let end = self.end();
+        let header = match self.header.take() {
+            Some(h) => h,
+            None if self.state == State::Sig => return Err(ImagingError::format("not a JPEG file").at(0)),
+            None => return Err(ImagingError::format("the file ends before the frame header").at(end)),
+        };
+        if self.scans == 0 {
+            return Err(ImagingError::format("the file has no image data (no scan)").at(end));
+        }
+        if !self.icc.is_empty() || self.icc_bad {
+            let count = self.icc.first().map(|c| c.1).unwrap_or(0);
+            let mut seqs: Vec<u8> = self.icc.iter().map(|c| c.0).collect();
+            seqs.sort_unstable();
+            let ok = !self.icc_bad
+                && self.icc.iter().all(|c| c.1 == count)
+                && seqs.iter().copied().eq(1..=count)
+                && self.icc.len() == count as usize;
+            if ok {
+                let mut parts = std::mem::take(&mut self.icc);
+                parts.sort_by_key(|c| c.0);
+                let data = parts.into_iter().flat_map(|c| c.2).collect();
+                self.meta.icc = Some(IccProfile { name: "icc".into(), data });
+            } else {
+                let at = self.icc_at;
+                self.soft("the ICC profile's chunks are incomplete or inconsistent; the profile was dropped", at)?;
+            }
+        }
+        if self.junk > 0 {
+            let (n, at) = (self.junk, self.junk_at);
+            self.soft(format!("{n} junk bytes at the end of the file"), at)?;
+        }
+        if self.state != State::End && !self.truncated {
+            let msg = match self.state {
+                State::Segment(c) => format!("the file ends inside marker segment 0xFF{c:02X}"),
+                _ => "the file ends without an EOI marker".to_string(),
+            };
+            self.soft(msg, end)?;
+        }
+        let frame = self.frame.take().expect("a header has a frame");
+        for c in &frame.comps {
+            if !c.scanned {
+                let msg = format!("component {} has no image data", c.id);
+                if !self.opts.allow_partial {
+                    return Err(ImagingError::format(msg).at(end));
+                }
+                self.warnings.push(ImagingError::format(format!("{msg}; it is mid grey")).at(end));
+            }
+        }
+        if self.trailing > 0 {
+            self.soft("data after the EOI marker", self.eoi_end)?;
+        }
+        let job = Job {
+            w: header.width,
+            h: header.height,
+            precision: header.precision,
+            hmax: frame.hmax,
+            vmax: frame.vmax,
+            comps: frame
+                .comps
+                .iter()
+                .map(|c| CompData {
+                    coef: &c.coef,
+                    q: c.q.unwrap_or([1; 64]),
+                    bw: c.bw,
+                    bh: c.bh,
+                    cw: c.cw,
+                    ch: c.ch,
+                    h: c.h,
+                    v: c.v,
+                })
+                .collect(),
+            color: header.color,
+            inverted: header.color_transform.is_some(),
+            cmyk: self.opts.cmyk,
+            upsampling: self.opts.upsampling,
+        };
+        let mut raster = render(&job)?;
+        let mut meta = std::mem::take(&mut self.meta);
+        if header.precision == 12 && header.color != JpegColor::Cmyk && header.color != JpegColor::Ycck {
+            meta.significant_bits = Some([12, 12, 12, 0]);
+        }
+        if let Some(mut exif) = self.exif.take() {
+            if meta.density.is_none() {
+                meta.density = exif_density(&exif);
+            }
+            if let Some((o, at, big)) = exif_orientation(&exif) {
+                if self.opts.apply_orientation && o != Orientation::Normal {
+                    raster = raster.orient(o)?;
+                    exif_set_orientation(&mut exif, at, big, Orientation::Normal);
+                } else {
+                    meta.orientation = o;
+                }
+            }
+            if self.opts.keep_metadata {
+                meta.exif = Some(exif);
+            }
+        }
+        Ok(Decoded { raster, meta, header, warnings: self.warnings, trailing_bytes: self.trailing })
+    }
+}

@@ -1,0 +1,1212 @@
+//! JPEG decoding: every sampling, colour and precision against a float reference; pieces against whole files;
+//! metadata; damage; structural errors and warnings. Files come from a test-side writer.
+#![allow(clippy::needless_range_loop)]
+
+use brightkiln::imaging::jpeg::{self, CmykOutput, DecodeOptions, JpegColor, JpegDecoder, Process, Upsampling};
+use brightkiln::imaging::{
+    Density, DensityUnit, Depth, ErrorKind, ImagingError, Limits, Mode, Orientation, PixelFormat, Raster,
+};
+use proptest::prelude::*;
+
+const ZZ: [usize; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
+    28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54,
+    47, 55, 62, 63,
+];
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+    fn below(&mut self, n: u32) -> u32 {
+        self.next() % n
+    }
+}
+
+fn cos_table() -> [[f64; 8]; 8] {
+    let mut t = [[0.0; 8]; 8];
+    for x in 0..8 {
+        for u in 0..8 {
+            let c = if u == 0 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
+            t[x][u] = c / 2.0 * ((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI / 16.0).cos();
+        }
+    }
+    t
+}
+
+/// Forward DCT of a block (natural order in and out), separable.
+fn fdct(px: &[f64; 64], c: &[[f64; 8]; 8]) -> [f64; 64] {
+    let mut tmp = [0.0; 64];
+    for y in 0..8 {
+        for u in 0..8 {
+            tmp[y * 8 + u] = (0..8).map(|x| px[y * 8 + x] * c[x][u]).sum();
+        }
+    }
+    let mut out = [0.0; 64];
+    for v in 0..8 {
+        for u in 0..8 {
+            out[v * 8 + u] = (0..8).map(|y| tmp[y * 8 + u] * c[y][v]).sum();
+        }
+    }
+    out
+}
+
+/// Inverse DCT in floats (the reference).
+fn idct(coef: &[f64; 64], c: &[[f64; 8]; 8]) -> [f64; 64] {
+    let mut tmp = [0.0; 64];
+    for v in 0..8 {
+        for x in 0..8 {
+            tmp[v * 8 + x] = (0..8).map(|u| coef[v * 8 + u] * c[x][u]).sum();
+        }
+    }
+    let mut out = [0.0; 64];
+    for y in 0..8 {
+        for x in 0..8 {
+            out[y * 8 + x] = (0..8).map(|v| tmp[v * 8 + x] * c[y][v]).sum();
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the writer
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Color {
+    Grey,
+    /// YCbCr marked by a JFIF segment.
+    Jfif,
+    /// YCbCr with no marking (ids 1, 2, 3).
+    Plain,
+    /// RGB by component ids.
+    RgbIds,
+    /// RGB by an APP14 transform 0.
+    RgbApp14,
+    /// CMYK stored inverted, APP14 transform 0.
+    CmykApp14,
+    /// CMYK stored as ink, no APP14.
+    CmykPlain,
+    /// YCCK, APP14 transform 2.
+    Ycck,
+}
+
+impl Color {
+    fn comps(self) -> usize {
+        match self {
+            Color::Grey => 1,
+            Color::CmykApp14 | Color::CmykPlain | Color::Ycck => 4,
+            _ => 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Spec {
+    w: usize,
+    h: usize,
+    precision: u8,
+    color: Color,
+    /// Sampling factors per component.
+    hv: Vec<(usize, usize)>,
+    interleave: bool,
+    restart: u16,
+    quality: u32,
+    /// The standard tables instead of optimal ones (8-bit only).
+    std_tables: bool,
+    /// Leave out every DHT segment (with `std_tables`).
+    no_dht: bool,
+    /// Extra segments written after SOI.
+    pre: Vec<(u8, Vec<u8>)>,
+    seed: u64,
+    kind: u32,
+}
+
+impl Spec {
+    fn new(w: usize, h: usize, color: Color) -> Spec {
+        Spec {
+            w,
+            h,
+            precision: 8,
+            color,
+            hv: vec![(1, 1); color.comps()],
+            interleave: true,
+            restart: 0,
+            quality: 50,
+            std_tables: false,
+            no_dht: false,
+            pre: Vec::new(),
+            seed: 1,
+            kind: 0,
+        }
+    }
+}
+
+struct Geo {
+    hmax: usize,
+    vmax: usize,
+    mcux: usize,
+    mcuy: usize,
+    /// Per component: cw, ch, bw, bh.
+    c: Vec<(usize, usize, usize, usize)>,
+}
+
+fn geo(s: &Spec) -> Geo {
+    let hmax = s.hv.iter().map(|c| c.0).max().unwrap();
+    let vmax = s.hv.iter().map(|c| c.1).max().unwrap();
+    let mcux = s.w.div_ceil(8 * hmax);
+    let mcuy = s.h.div_ceil(8 * vmax);
+    let c =
+        s.hv.iter().map(|&(h, v)| ((s.w * h).div_ceil(hmax), (s.h * v).div_ceil(vmax), mcux * h, mcuy * v)).collect();
+    Geo { hmax, vmax, mcux, mcuy, c }
+}
+
+/// Sample planes at each component's own size.
+fn planes(s: &Spec, g: &Geo) -> Vec<Vec<i32>> {
+    let maxv = (1i32 << s.precision) - 1;
+    let mut r = Lcg(s.seed);
+    g.c.iter()
+        .enumerate()
+        .map(|(ci, &(cw, ch, _, _))| {
+            let (a, b, c) = (r.below(9) as i32 + 1, r.below(9) as i32 + 1, r.below(maxv as u32) as i32);
+            let mut p = vec![0; cw * ch];
+            for y in 0..ch {
+                for x in 0..cw {
+                    let smooth = (c + (x as i32 * a + y as i32 * b) * (maxv / 64 + 1) + ci as i32 * 40) % (maxv + 1);
+                    p[y * cw + x] = match s.kind % 3 {
+                        0 => smooth,
+                        1 => r.below(maxv as u32 + 1) as i32,
+                        _ => (smooth + r.below(maxv as u32 / 8 + 1) as i32).min(maxv),
+                    };
+                }
+            }
+            p
+        })
+        .collect()
+}
+
+fn qtable(s: &Spec, t: usize) -> [u16; 64] {
+    let mut q = [0u16; 64];
+    let max = if s.precision == 8 { 255 } else { 4095 };
+    for v in 0..8 {
+        for u in 0..8 {
+            let base = 4 + 2 * (u + v) as u32 + t as u32 * 3;
+            q[v * 8 + u] = (base * s.quality / 50).clamp(1, max) as u16;
+        }
+    }
+    q
+}
+
+/// One coded symbol: (table, is AC, symbol, extra bits, extra length).
+type Sym = (usize, bool, u8, u32, u32);
+
+struct Enc {
+    file: Vec<u8>,
+    /// Quantized coefficients per component (natural order, bw * bh blocks).
+    coef: Vec<Vec<i32>>,
+    q: Vec<[u16; 64]>,
+    /// Where each scan's entropy-coded data starts.
+    scans: Vec<usize>,
+}
+
+struct BitW {
+    out: Vec<u8>,
+    acc: u32,
+    n: u32,
+}
+
+impl BitW {
+    fn put(&mut self, v: u32, len: u32) {
+        for i in (0..len).rev() {
+            self.acc = self.acc << 1 | (v >> i & 1);
+            self.n += 1;
+            if self.n == 8 {
+                self.byte(self.acc as u8);
+                self.acc = 0;
+                self.n = 0;
+            }
+        }
+    }
+    fn byte(&mut self, b: u8) {
+        self.out.push(b);
+        if b == 0xFF {
+            self.out.push(0);
+        }
+    }
+    fn flush(&mut self) {
+        while self.n != 0 {
+            self.put(1, 1);
+        }
+    }
+}
+
+/// Optimal code lengths limited to 16 bits by package-merge, with a dummy symbol of weight zero taking the
+/// all-ones code: returns (counts, symbols) for a DHT segment.
+fn build_table(freq: &[u64; 256]) -> ([u8; 16], Vec<u8>) {
+    let mut items: Vec<(u64, u16)> =
+        (0..256u16).filter(|&s| freq[s as usize] > 0).map(|s| (freq[s as usize], s)).collect();
+    if items.is_empty() {
+        items.push((1, 0));
+    }
+    items.push((0, 256));
+    items.sort();
+    let n = items.len();
+    let leaves: Vec<(u64, Vec<u16>)> = items
+        .iter()
+        .enumerate()
+        .map(|(i, &(w, _))| {
+            let mut c = vec![0u16; n];
+            c[i] = 1;
+            (w, c)
+        })
+        .collect();
+    let mut list = leaves.clone();
+    for _ in 1..16 {
+        let mut packs = Vec::new();
+        for pair in list.chunks(2) {
+            if pair.len() == 2 {
+                let c: Vec<u16> = pair[0].1.iter().zip(&pair[1].1).map(|(a, b)| a + b).collect();
+                packs.push((pair[0].0 + pair[1].0, c));
+            }
+        }
+        let mut merged = leaves.clone();
+        merged.extend(packs);
+        merged.sort_by_key(|p| p.0);
+        list = merged;
+    }
+    let mut len = vec![0u16; n];
+    for p in list.iter().take(2 * n - 2) {
+        for (l, c) in len.iter_mut().zip(&p.1) {
+            *l += c;
+        }
+    }
+    let mut syms: Vec<(u16, u16)> = items.iter().zip(&len).map(|(&(_, s), &l)| (l, s)).collect();
+    syms.sort();
+    let mut counts = [0u8; 16];
+    let mut vals = Vec::new();
+    for &(l, s) in &syms {
+        if s != 256 {
+            counts[l as usize - 1] += 1;
+            vals.push(s as u8);
+        }
+    }
+    (counts, vals)
+}
+
+/// The standard tables of the JPEG specification's annex K (as the decoder holds them).
+fn std_table(ac: bool, id: usize) -> ([u8; 16], Vec<u8>) {
+    let first: &[u8] = match (ac, id) {
+        (false, _) => {
+            return (
+                if id == 0 {
+                    [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]
+                } else {
+                    [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+                },
+                (0..12).collect(),
+            )
+        }
+        (true, 0) => &[
+            0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71,
+            0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72,
+            0x82,
+        ],
+        (true, _) => &[
+            0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22,
+            0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33, 0x52, 0xF0, 0x15, 0x62, 0x72, 0xD1,
+            0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25, 0xF1,
+        ],
+    };
+    let counts = if id == 0 {
+        [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D]
+    } else {
+        [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77]
+    };
+    let mut v = first.to_vec();
+    let mut all: Vec<u8> = vec![0x00, 0xF0];
+    for r in 0..16u8 {
+        for s in 1..=10u8 {
+            all.push(r << 4 | s);
+        }
+    }
+    all.sort_unstable();
+    v.extend(all.into_iter().filter(|s| !first.contains(s)));
+    (counts, v)
+}
+
+fn codes(counts: &[u8; 16], vals: &[u8]) -> Vec<(u32, u32)> {
+    let mut map = vec![(0u32, 0u32); 256];
+    let (mut code, mut k) = (0u32, 0usize);
+    for len in 1..=16u32 {
+        for _ in 0..counts[len as usize - 1] {
+            map[vals[k] as usize] = (code, len);
+            code += 1;
+            k += 1;
+        }
+        code <<= 1;
+    }
+    map
+}
+
+fn size_of(v: i32) -> u32 {
+    32 - v.unsigned_abs().leading_zeros()
+}
+
+fn bits_of(v: i32, s: u32) -> u32 {
+    if v >= 0 {
+        v as u32
+    } else {
+        (v - 1) as u32 & ((1 << s) - 1)
+    }
+}
+
+/// Symbols of one block: (table is AC, symbol, extra bits, extra length).
+fn block_syms(b: &[i32], pred: &mut i32, out: &mut Vec<(bool, u8, u32, u32)>) {
+    let diff = b[0] - *pred;
+    *pred = b[0];
+    let s = size_of(diff);
+    out.push((false, s as u8, bits_of(diff, s), s));
+    let mut run = 0;
+    for k in 1..64 {
+        let v = b[ZZ[k]];
+        if v == 0 {
+            run += 1;
+            continue;
+        }
+        while run > 15 {
+            out.push((true, 0xF0, 0, 0));
+            run -= 16;
+        }
+        let s = size_of(v);
+        out.push((true, (run << 4 | s) as u8, bits_of(v, s), s));
+        run = 0;
+    }
+    if run > 0 {
+        out.push((true, 0, 0, 0));
+    }
+}
+
+fn seg(f: &mut Vec<u8>, m: u8, body: &[u8]) {
+    f.extend([0xFF, m]);
+    f.extend(((body.len() + 2) as u16).to_be_bytes());
+    f.extend(body);
+}
+
+fn app14(t: u8) -> (u8, Vec<u8>) {
+    (0xEE, [b"Adobe".as_slice(), &[0, 100, 0, 0, 0, 0, t]].concat())
+}
+
+fn jfif(unit: u8, x: u16, y: u16) -> (u8, Vec<u8>) {
+    let mut b = b"JFIF\0\x01\x02".to_vec();
+    b.push(unit);
+    b.extend(x.to_be_bytes());
+    b.extend(y.to_be_bytes());
+    b.extend([0, 0]);
+    (0xE0, b)
+}
+
+fn encode(s: &Spec) -> Enc {
+    let g = geo(s);
+    let pl = planes(s, &g);
+    let ct = cos_table();
+    let center = 1 << (s.precision - 1);
+    let lim = if s.precision == 8 { 2047 } else { 32767 };
+    let nt = if s.color.comps() == 1 { 1 } else { 2 };
+    let qs: Vec<[u16; 64]> = (0..nt).map(|t| qtable(s, t)).collect();
+    let tq = |ci: usize| if ci == 0 { 0 } else { nt - 1 };
+    let mut coef = Vec::new();
+    for (ci, &(cw, ch, bw, bh)) in g.c.iter().enumerate() {
+        let q = qs[tq(ci)];
+        let mut cc = vec![0i32; bw * bh * 64];
+        for by in 0..bh {
+            for bx in 0..bw {
+                let mut px = [0.0; 64];
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let (sx, sy) = ((bx * 8 + x).min(cw - 1), (by * 8 + y).min(ch - 1));
+                        px[y * 8 + x] = (pl[ci][sy * cw + sx] - center) as f64;
+                    }
+                }
+                let f = fdct(&px, &ct);
+                for i in 0..64 {
+                    cc[(by * bw + bx) * 64 + i] = ((f[i] / q[i] as f64).round() as i32).clamp(-lim, lim);
+                }
+            }
+        }
+        coef.push(cc);
+    }
+    let ids: Vec<u8> = match s.color {
+        Color::RgbIds => b"RGB".to_vec(),
+        _ => (1..=s.color.comps() as u8).collect(),
+    };
+    let mut f = vec![0xFF, 0xD8];
+    match s.color {
+        Color::Jfif => {
+            let (m, b) = jfif(1, 72, 72);
+            seg(&mut f, m, &b);
+        }
+        Color::RgbApp14 | Color::CmykApp14 => {
+            let (m, b) = app14(0);
+            seg(&mut f, m, &b);
+        }
+        Color::Ycck => {
+            let (m, b) = app14(2);
+            seg(&mut f, m, &b);
+        }
+        _ => {}
+    }
+    for (m, b) in &s.pre {
+        seg(&mut f, *m, b);
+    }
+    for (t, q) in qs.iter().enumerate() {
+        let wide = q.iter().any(|&v| v > 255);
+        let mut b = vec![(wide as u8) << 4 | t as u8];
+        for k in 0..64 {
+            if wide {
+                b.extend(q[ZZ[k]].to_be_bytes());
+            } else {
+                b.push(q[ZZ[k]] as u8);
+            }
+        }
+        seg(&mut f, 0xDB, &b);
+    }
+    let mut sof = vec![s.precision];
+    sof.extend((s.h as u16).to_be_bytes());
+    sof.extend((s.w as u16).to_be_bytes());
+    sof.push(ids.len() as u8);
+    for ci in 0..ids.len() {
+        sof.extend([ids[ci], (s.hv[ci].0 << 4 | s.hv[ci].1) as u8, tq(ci) as u8]);
+    }
+    seg(&mut f, if s.precision == 8 { 0xC0 } else { 0xC1 }, &sof);
+    if s.restart > 0 {
+        seg(&mut f, 0xDD, &s.restart.to_be_bytes());
+    }
+    let blocks: usize = s.hv.iter().map(|&(h, v)| h * v).sum();
+    let groups: Vec<Vec<usize>> = if s.interleave && ids.len() > 1 && blocks <= 10 {
+        vec![(0..ids.len()).collect()]
+    } else {
+        (0..ids.len()).map(|c| vec![c]).collect()
+    };
+    let mut scans = Vec::new();
+    for grp in groups {
+        // the MCUs: lists of (component, block index)
+        let mut mcus: Vec<Vec<(usize, usize)>> = Vec::new();
+        if grp.len() == 1 {
+            let ci = grp[0];
+            let (cw, ch, bw, _) = g.c[ci];
+            for by in 0..ch.div_ceil(8) {
+                for bx in 0..cw.div_ceil(8) {
+                    mcus.push(vec![(ci, by * bw + bx)]);
+                }
+            }
+        } else {
+            for my in 0..g.mcuy {
+                for mx in 0..g.mcux {
+                    let mut m = Vec::new();
+                    for &ci in &grp {
+                        let (h, v) = s.hv[ci];
+                        for y in 0..v {
+                            for x in 0..h {
+                                m.push((ci, (my * v + y) * g.c[ci].2 + mx * h + x));
+                            }
+                        }
+                    }
+                    mcus.push(m);
+                }
+            }
+        }
+        let ri = s.restart as usize;
+        let mut syms: Vec<Vec<Sym>> = Vec::new();
+        let mut preds = [0i32; 4];
+        let mut freq = [[[0u64; 256]; 2]; 2];
+        for (i, m) in mcus.iter().enumerate() {
+            if ri > 0 && i.is_multiple_of(ri) {
+                preds = [0; 4];
+            }
+            let mut v = Vec::new();
+            for &(ci, bi) in m {
+                let mut tmp = Vec::new();
+                block_syms(&coef[ci][bi * 64..bi * 64 + 64], &mut preds[ci], &mut tmp);
+                for (ac, sym, b, l) in tmp {
+                    freq[ac as usize][tq(ci)][sym as usize] += 1;
+                    v.push((tq(ci), ac, sym, b, l));
+                }
+            }
+            syms.push(v);
+        }
+        let mut tabs = vec![vec![(0u32, 0u32); 256]; 4];
+        let mut dht = Vec::new();
+        for t in 0..nt {
+            if !grp.iter().any(|&c| tq(c) == t) {
+                continue;
+            }
+            for ac in [false, true] {
+                let (counts, vals) = if s.std_tables { std_table(ac, t) } else { build_table(&freq[ac as usize][t]) };
+                tabs[ac as usize * 2 + t] = codes(&counts, &vals);
+                dht.push((ac as u8) << 4 | t as u8);
+                dht.extend(counts);
+                dht.extend(vals);
+            }
+        }
+        if !s.no_dht {
+            seg(&mut f, 0xC4, &dht);
+        }
+        let mut sos = vec![grp.len() as u8];
+        for &ci in &grp {
+            sos.extend([ids[ci], (tq(ci) << 4 | tq(ci)) as u8]);
+        }
+        sos.extend([0, 63, 0]);
+        seg(&mut f, 0xDA, &sos);
+        scans.push(f.len());
+        let mut w = BitW { out: Vec::new(), acc: 0, n: 0 };
+        for (i, m) in syms.iter().enumerate() {
+            if ri > 0 && i > 0 && i.is_multiple_of(ri) {
+                w.flush();
+                w.out.extend([0xFF, 0xD0 + ((i / ri - 1) % 8) as u8]);
+            }
+            for &(t, ac, sym, b, l) in m {
+                let (c, cl) = tabs[ac as usize * 2 + t][sym as usize];
+                assert!(cl > 0, "symbol {sym:#x} has no code");
+                w.put(c, cl);
+                w.put(b, l);
+            }
+        }
+        w.flush();
+        f.extend(w.out);
+    }
+    f.extend([0xFF, 0xD9]);
+    Enc { file: f, coef, q: (0..ids.len()).map(|c| qs[tq(c)]).collect(), scans }
+}
+
+// ---------------------------------------------------------------- the reference
+
+fn axis(out: usize, len: usize, f: usize, max: usize) -> Vec<(usize, usize, u32)> {
+    let den = 2 * max as i64;
+    (0..out)
+        .map(|x| {
+            let num = (2 * x as i64 + 1) * f as i64 - max as i64;
+            let i0 = num.div_euclid(den);
+            let last = len as i64 - 1;
+            (i0.clamp(0, last) as usize, (i0 + 1).clamp(0, last) as usize, num.rem_euclid(den) as u32)
+        })
+        .collect()
+}
+
+/// The expected samples (channel-interleaved, at the file's precision) by a float inverse DCT, the same rational
+/// upsampling and float colour conversion. Four-component files are given as ink.
+fn reference(s: &Spec, e: &Enc, nearest: bool) -> (Vec<i32>, usize) {
+    let g = geo(s);
+    let ct = cos_table();
+    let maxv = (1i32 << s.precision) - 1;
+    let center = 1 << (s.precision - 1);
+    let mut planes = Vec::new();
+    for (ci, &(_, _, bw, bh)) in g.c.iter().enumerate() {
+        let pw = bw * 8;
+        let mut p = vec![0i32; pw * bh * 8];
+        for by in 0..bh {
+            for bx in 0..bw {
+                let mut c = [0.0; 64];
+                for i in 0..64 {
+                    c[i] = (e.coef[ci][(by * bw + bx) * 64 + i] * e.q[ci][i] as i32) as f64;
+                }
+                let px = idct(&c, &ct);
+                for y in 0..8 {
+                    for x in 0..8 {
+                        p[(by * 8 + y) * pw + bx * 8 + x] = (px[y * 8 + x].round() as i32 + center).clamp(0, maxv);
+                    }
+                }
+            }
+        }
+        planes.push(p);
+    }
+    let up: Vec<Vec<i32>> = (0..planes.len())
+        .map(|ci| {
+            let (cw, ch, bw, _) = g.c[ci];
+            let (h, v) = s.hv[ci];
+            let pw = bw * 8;
+            let p = &planes[ci];
+            let ha = axis(s.w, cw, h, g.hmax);
+            let va = axis(s.h, ch, v, g.vmax);
+            let mut out = vec![0i32; s.w * s.h];
+            for y in 0..s.h {
+                for x in 0..s.w {
+                    out[y * s.w + x] = if h == g.hmax && v == g.vmax {
+                        p[y * pw + x]
+                    } else if nearest {
+                        p[(y * v / g.vmax).min(ch - 1) * pw + (x * h / g.hmax).min(cw - 1)]
+                    } else {
+                        let (r0, r1, fy) = va[y];
+                        let (c0, c1, fx) = ha[x];
+                        let (dx, dy) = (2 * g.hmax as i32, 2 * g.vmax as i32);
+                        let (fx, fy) = (fx as i32, fy as i32);
+                        let top = p[r0 * pw + c0] * (dx - fx) + p[r0 * pw + c1] * fx;
+                        let bot = p[r1 * pw + c0] * (dx - fx) + p[r1 * pw + c1] * fx;
+                        (top * (dy - fy) + bot * fy + dx * dy / 2) / (dx * dy)
+                    };
+                }
+            }
+            out
+        })
+        .collect();
+    let ycc = |y: i32, cb: i32, cr: i32| -> [i32; 3] {
+        let (y, cb, cr) = (y as f64, (cb - center) as f64, (cr - center) as f64);
+        [y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb].map(|v| (v.round() as i32).clamp(0, maxv))
+    };
+    let n = s.w * s.h;
+    let ch = match s.color.comps() {
+        1 => 1,
+        3 => 3,
+        _ => 4,
+    };
+    let mut out = Vec::with_capacity(n * ch);
+    for i in 0..n {
+        match s.color {
+            Color::Grey => out.push(up[0][i]),
+            Color::RgbIds | Color::RgbApp14 => out.extend([up[0][i], up[1][i], up[2][i]]),
+            Color::Jfif | Color::Plain => out.extend(ycc(up[0][i], up[1][i], up[2][i])),
+            Color::CmykPlain => out.extend([up[0][i], up[1][i], up[2][i], up[3][i]]),
+            Color::CmykApp14 => out.extend([up[0][i], up[1][i], up[2][i], up[3][i]].map(|v| maxv - v)),
+            Color::Ycck => {
+                let c = ycc(up[0][i], up[1][i], up[2][i]);
+                out.extend([c[0], c[1], c[2], up[3][i]].map(|v| maxv - v));
+            }
+        }
+    }
+    (out, ch)
+}
+
+/// The decoded samples at the file's precision.
+fn samples(r: &Raster, precision: u8) -> Vec<i32> {
+    let b = r.to_bytes();
+    if r.format().depth == Depth::U8 {
+        assert_eq!(precision, 8);
+        b.iter().map(|&v| v as i32).collect()
+    } else {
+        b.chunks(2).map(|c| (u16::from_ne_bytes([c[0], c[1]]) >> 4) as i32).collect()
+    }
+}
+
+fn opts_keep() -> DecodeOptions {
+    DecodeOptions { cmyk: CmykOutput::Keep, ..DecodeOptions::default() }
+}
+
+fn check_against_reference(s: &Spec, nearest: bool) {
+    let e = encode(s);
+    let o = DecodeOptions { upsampling: if nearest { Upsampling::Nearest } else { Upsampling::Linear }, ..opts_keep() };
+    let d = jpeg::decode(&e.file, &o).unwrap_or_else(|err| panic!("{s:?}: {err}"));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    let (want, ch) = reference(s, &e, nearest);
+    assert_eq!(d.raster.format().mode.channels(), ch);
+    let got = samples(&d.raster, s.precision);
+    let tol = match s.color {
+        Color::Jfif | Color::Plain | Color::Ycck => 3,
+        _ => 1,
+    };
+    let mut worst = 0;
+    for (a, b) in got.iter().zip(&want) {
+        worst = worst.max((a - b).abs());
+    }
+    assert!(worst <= tol, "{s:?}: worst difference {worst}");
+}
+
+const COLORS: [Color; 8] = [
+    Color::Grey,
+    Color::Jfif,
+    Color::Plain,
+    Color::RgbIds,
+    Color::RgbApp14,
+    Color::CmykApp14,
+    Color::CmykPlain,
+    Color::Ycck,
+];
+
+#[test]
+fn every_colour_and_common_sampling() {
+    let samplings: [&[(usize, usize)]; 5] =
+        [&[(1, 1)], &[(2, 1), (1, 1)], &[(2, 2), (1, 1)], &[(1, 2), (1, 1)], &[(4, 1), (1, 1)]];
+    for (i, color) in COLORS.into_iter().enumerate() {
+        for (j, smp) in samplings.iter().enumerate() {
+            let n = color.comps();
+            let hv: Vec<_> =
+                (0..n).map(|c| if c == 0 || c == 3 { smp[0] } else { *smp.get(1).unwrap_or(&smp[0]) }).collect();
+            for precision in [8u8, 12] {
+                let s = Spec {
+                    hv: hv.clone(),
+                    precision,
+                    seed: (i * 10 + j) as u64,
+                    kind: j as u32,
+                    ..Spec::new(37, 21, color)
+                };
+                check_against_reference(&s, false);
+                check_against_reference(&s, true);
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+    #[test]
+    fn random_files_match_the_reference(w in 1..50usize, h in 1..50usize, ci in 0..8usize, hv in prop::collection::vec((1..5usize, 1..5usize), 4),
+                                        twelve: bool, interleave: bool, restart in 0..6u16, quality in 1..400u32,
+                                        seed: u64, kind in 0..3u32, nearest: bool, std: bool) {
+        let color = COLORS[ci];
+        let hv = hv[..color.comps()].to_vec();
+        let precision = if twelve { 12 } else { 8 };
+        let s = Spec { hv, precision, interleave, restart, quality, seed, kind, std_tables: std && !twelve, ..Spec::new(w, h, color) };
+        check_against_reference(&s, nearest);
+    }
+}
+
+// ---------------------------------------------------------------- pieces, damage
+
+fn in_pieces(f: &[u8], sizes: &[usize], o: &DecodeOptions) -> Result<jpeg::Decoded, ImagingError> {
+    let mut d = JpegDecoder::new(o);
+    let mut i = 0;
+    let mut k = 0;
+    while i < f.len() {
+        let n = sizes[k % sizes.len()].max(1).min(f.len() - i);
+        d.feed(&f[i..i + n])?;
+        i += n;
+        k += 1;
+    }
+    d.finish()
+}
+
+fn same(a: &Result<jpeg::Decoded, ImagingError>, b: &Result<jpeg::Decoded, ImagingError>) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.raster, b.raster);
+            assert_eq!(a.meta, b.meta);
+            assert_eq!(a.warnings, b.warnings);
+            assert_eq!(a.header, b.header);
+            assert_eq!(a.trailing_bytes, b.trailing_bytes);
+        }
+        (Err(a), Err(b)) => assert_eq!(a, b),
+        (a, b) => panic!("whole and pieces disagree: {:?} vs {:?}", a.as_ref().err(), b.as_ref().err()),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #[test]
+    fn pieces_match_whole_files_even_damaged(w in 1..40usize, h in 1..40usize, ci in 0..8usize, restart in 0..4u16,
+                                             seed: u64, damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
+                                             cut in prop::option::of(any::<prop::sample::Index>()),
+                                             sizes in prop::collection::vec(1..300usize, 1..5), partial: bool, strict: bool) {
+        let s = Spec { restart, seed, hv: vec![(2, 1); 1].into_iter().chain(std::iter::repeat((1, 1))).take(COLORS[ci].comps()).collect(), ..Spec::new(w, h, COLORS[ci]) };
+        let mut f = encode(&s).file;
+        for (i, v) in damage {
+            let at = i.index(f.len());
+            f[at] = v;
+        }
+        if let Some(c) = cut {
+            f.truncate(c.index(f.len() + 1));
+        }
+        let o = DecodeOptions { allow_partial: partial, strict, ..DecodeOptions::default() };
+        let whole = jpeg::decode(&f, &o);
+        same(&whole, &in_pieces(&f, &sizes, &o));
+        same(&whole, &in_pieces(&f, &[1], &o));
+    }
+}
+
+fn find(f: &[u8], pat: &[u8]) -> usize {
+    f.windows(pat.len()).position(|w| w == pat).expect("pattern")
+}
+
+fn restart_file() -> (Spec, Enc) {
+    let s = Spec { restart: 2, seed: 9, kind: 1, ..Spec::new(64, 16, Color::Grey) };
+    let e = encode(&s);
+    (s, e)
+}
+
+/// Blocks (8 x 8 tiles of a grey image) that equal the reference.
+fn good_blocks(s: &Spec, e: &Enc, r: &Raster) -> Vec<bool> {
+    let (want, _) = reference(s, e, false);
+    let got = samples(r, 8);
+    let (bx, by) = (s.w.div_ceil(8), s.h.div_ceil(8));
+    let mut ok = vec![true; bx * by];
+    for y in 0..s.h {
+        for x in 0..s.w {
+            if (got[y * s.w + x] - want[y * s.w + x]).abs() > 1 {
+                ok[(y / 8) * bx + x / 8] = false;
+            }
+        }
+    }
+    ok
+}
+
+#[test]
+fn damaged_data_is_an_error_or_skipped() {
+    let (s, e) = restart_file();
+    let partial = DecodeOptions { allow_partial: true, ..DecodeOptions::default() };
+    // a bad code in the first interval
+    let mut f = e.file.clone();
+    let at = e.scans[0] + 1;
+    f[at..at + 4].copy_from_slice(&[0xFF, 0, 0xFF, 0]);
+    let err = jpeg::decode(&f, &DecodeOptions::default()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Format);
+    assert_eq!(err.message, "bad Huffman code in the scan data");
+    let d = jpeg::decode(&f, &partial).unwrap();
+    assert_eq!(d.warnings.len(), 1);
+    assert!(d.warnings[0].message.ends_with("; the damaged blocks were skipped"));
+    let ok = good_blocks(&s, &e, &d.raster);
+    assert_eq!(ok.len(), 16);
+    assert!(ok[2..].iter().all(|&b| b), "{ok:?}");
+
+    // RST1 and the data of intervals 2 and 3 lost: decoding goes on after RST3
+    let mut f = e.file.clone();
+    let r1 = find(&f, &[0xFF, 0xD1]);
+    let r3 = find(&f, &[0xFF, 0xD3]);
+    f.drain(r1..r3);
+    let err = jpeg::decode(&f, &DecodeOptions::default()).unwrap_err();
+    assert_eq!(err.message, "restart marker RST3 where RST1 was expected");
+    assert_eq!(err.offset, Some(r1 as u64));
+    let d = jpeg::decode(&f, &partial).unwrap();
+    let ok = good_blocks(&s, &e, &d.raster);
+    assert_eq!(
+        ok,
+        [true, true, true, true, false, false, false, false, true, true, true, true, true, true, true, true]
+    );
+    assert_eq!(d.raster.to_bytes()[8 * 4 + 1], 128);
+
+    // RST1 removed: the data of interval 2 reads as junk up to RST2
+    let mut f = e.file.clone();
+    f.drain(r1..r1 + 2);
+    let err = jpeg::decode(&f, &DecodeOptions::default()).unwrap_err();
+    assert_eq!(err.message, "restart marker RST2 where RST1 was expected");
+    let d = jpeg::decode(&f, &partial).unwrap();
+    let ok = good_blocks(&s, &e, &d.raster);
+    assert_eq!(ok, [true, true, true, true, false, false, true, true, true, true, true, true, true, true, true, true]);
+
+    // the file cut inside the scan
+    let f = &e.file[..e.scans[0] + 20];
+    let err = jpeg::decode(f, &DecodeOptions::default()).unwrap_err();
+    assert_eq!(err.message, "the file ends inside the scan data");
+    let d = jpeg::decode(f, &partial).unwrap();
+    assert_eq!(d.warnings.len(), 1);
+    assert_eq!((d.raster.width(), d.raster.height()), (64, 16));
+    assert_eq!(*d.raster.to_bytes().last().unwrap(), 128);
+
+    // with no restart markers the rest of the scan is lost
+    let s2 = Spec { restart: 0, ..s.clone() };
+    let e2 = encode(&s2);
+    let mut f = e2.file.clone();
+    let at = e2.scans[0] + 1;
+    f[at..at + 4].copy_from_slice(&[0xFF, 0, 0xFF, 0]);
+    let d = jpeg::decode(&f, &partial).unwrap();
+    let ok = good_blocks(&s2, &e2, &d.raster);
+    assert!(!ok[15]);
+}
+
+// ---------------------------------------------------------------- structure
+
+fn grey_file() -> Vec<u8> {
+    encode(&Spec { seed: 3, ..Spec::new(16, 16, Color::Grey) }).file
+}
+
+fn err_of(f: &[u8]) -> ImagingError {
+    jpeg::decode(f, &DecodeOptions::default()).unwrap_err()
+}
+
+#[test]
+fn structural_errors() {
+    assert_eq!(err_of(b"GIF89a").to_string(), "not a JPEG file at byte 0");
+    assert_eq!(err_of(&[0xFF]).to_string(), "not a JPEG file at byte 0");
+    let f = grey_file();
+    let sof = find(&f, &[0xFF, 0xC0]);
+    let with = |i: usize, v: u8| {
+        let mut g = f.clone();
+        g[i] = v;
+        g
+    };
+    for (code, msg) in [
+        (0xC2, "progressive JPEG is not supported yet"),
+        (0xC3, "lossless JPEG is not supported yet"),
+        (0xC9, "arithmetic-coded JPEG is not supported yet"),
+        (0xC5, "hierarchical JPEG is not supported"),
+        (0xF7, "JPEG-LS files are not supported"),
+    ] {
+        let e = err_of(&with(sof + 1, code));
+        assert_eq!(e.message, msg);
+        assert_eq!(e.offset, Some(sof as u64));
+    }
+    assert_eq!(err_of(&with(sof + 4, 12)).message, "a baseline JPEG must have 8-bit precision");
+    assert_eq!(err_of(&with(sof + 4, 10)).message, "10-bit precision is not supported (8 or 12 bits)");
+    let mut g = f.clone();
+    g[sof + 5..sof + 7].fill(0);
+    assert_eq!(err_of(&g).message, "a height of zero (set later by a DNL marker) is not supported");
+    let mut g = f.clone();
+    g[sof + 7..sof + 9].fill(0);
+    assert_eq!(err_of(&g).message, "the image width is zero");
+    assert_eq!(err_of(&with(sof + 11, 0x51)).message, "sampling factors must be 1 to 4");
+    let dht = find(&f, &[0xFF, 0xC4]);
+    let mut g = f.clone();
+    g[dht + 5] = 3; // three one-bit codes
+    assert!(err_of(&g).message.starts_with("bad Huffman table"));
+    let sos = find(&f, &[0xFF, 0xDA]);
+    assert_eq!(err_of(&with(sos + 6, 0x22)).message, "Huffman table DC 2 is not defined");
+    assert_eq!(err_of(&with(sos + 5, 9)).message, "the scan names component 9, which the frame does not have");
+    let mut g = f[..sof].to_vec();
+    g.extend(&f[sos..]);
+    assert_eq!(err_of(&g).message, "a scan comes before the frame header");
+    let mut g = f[..sos].to_vec();
+    g.extend(&f[sof..sos]);
+    g.extend(&f[sos..]);
+    assert_eq!(err_of(&g).message, "a second frame header");
+    let e = jpeg::decode(
+        &f,
+        &DecodeOptions { limits: Limits { max_pixels: 100, ..Limits::default() }, ..DecodeOptions::default() },
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+    assert_eq!(err_of(&f[..sos]).message, "the file has no image data (no scan)");
+    assert_eq!(err_of(&f[..sof]).message, "the file ends before the frame header");
+    let mut two = Spec::new(8, 8, Color::Plain);
+    two.hv = vec![(1, 1); 3];
+    let g = encode(&two).file;
+    let sof = find(&g, &[0xFF, 0xC0]);
+    let mut h = g.clone();
+    h[sof + 9] = 2;
+    assert!(err_of(&h).message.starts_with("the frame header's length"));
+}
+
+#[test]
+fn soft_problems_warn_or_fail_when_strict() {
+    let f = grey_file();
+    let good = jpeg::decode(&f, &DecodeOptions::default()).unwrap();
+    let strict = DecodeOptions { strict: true, ..DecodeOptions::default() };
+    let sos = find(&f, &[0xFF, 0xDA]);
+    let mut cases: Vec<(Vec<u8>, &str)> = vec![
+        ([&f[..sos], b"xyz".as_slice(), &f[sos..]].concat(), "3 junk bytes before marker 0xFFDA"),
+        (f[..f.len() - 2].to_vec(), "the file ends without an EOI marker"),
+        ([&f[..], b"more"].concat(), "data after the EOI marker"),
+        ([&f[..sos], &[0xFF, 0xD3], &f[sos..]].concat(), "unexpected restart marker RST3"),
+    ];
+    let (m, b) = jfif(1, 72, 72);
+    let mut short = vec![];
+    seg(&mut short, m, &b[..9]);
+    cases.push(([&f[..2], &short, &f[2..]].concat(), "bad JFIF segment"));
+    let mut icc = vec![];
+    seg(&mut icc, 0xE2, &[b"ICC_PROFILE\0".as_slice(), &[2, 2], b"half"].concat());
+    cases.push((
+        [&f[..2], &icc, &f[2..]].concat(),
+        "the ICC profile's chunks are incomplete or inconsistent; the profile was dropped",
+    ));
+    for (g, msg) in cases {
+        let d = jpeg::decode(&g, &DecodeOptions::default()).unwrap();
+        assert_eq!(d.warnings.len(), 1, "{msg}: {:?}", d.warnings);
+        assert_eq!(d.warnings[0].message, msg);
+        assert_eq!(d.raster, good.raster);
+        assert_eq!(jpeg::decode(&g, &strict).unwrap_err().message, msg);
+    }
+    // no Huffman tables: the standard ones
+    let s = Spec { std_tables: true, ..Spec::new(30, 20, Color::Jfif) };
+    let with_dht = jpeg::decode(&encode(&s).file, &DecodeOptions::default()).unwrap();
+    let without = jpeg::decode(&encode(&Spec { no_dht: true, ..s }).file, &DecodeOptions::default()).unwrap();
+    assert_eq!(without.raster, with_dht.raster);
+    assert_eq!(without.warnings[0].message, "the file has no Huffman tables; the standard ones are used");
+}
+
+// ---------------------------------------------------------------- metadata, colour, header
+
+fn tiff(entries: &[(u16, u16, u32, u32)], extra: &[u8]) -> Vec<u8> {
+    let mut t = b"MM\0\x2a\0\0\0\x08".to_vec();
+    t.extend((entries.len() as u16).to_be_bytes());
+    for &(tag, typ, count, v) in entries {
+        t.extend(tag.to_be_bytes());
+        t.extend(typ.to_be_bytes());
+        t.extend(count.to_be_bytes());
+        if typ == 3 {
+            t.extend((v as u16).to_be_bytes());
+            t.extend([0, 0]);
+        } else {
+            t.extend(v.to_be_bytes());
+        }
+    }
+    t.extend([0, 0, 0, 0]);
+    t.extend(extra);
+    t
+}
+
+#[test]
+fn metadata_is_read() {
+    let icc: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
+    let chunk = |i: u8, part: &[u8]| (0xE2, [b"ICC_PROFILE\0".as_slice(), &[i, 3], part].concat());
+    // EXIF: orientation 6 and 300 dpi
+    let n = 3u32;
+    let off = 8 + 2 + 12 * n + 4;
+    let exif = tiff(
+        &[(0x0112, 3, 1, 6), (0x011A, 5, 1, off), (0x011B, 5, 1, off + 8)],
+        &[0, 0, 1, 44, 0, 0, 0, 1, 0, 0, 1, 44, 0, 0, 0, 1],
+    );
+    let mut s = Spec::new(24, 16, Color::Grey);
+    s.pre = vec![
+        jfif(2, 40, 50),
+        (0xE1, [b"Exif\0\0".as_slice(), &exif].concat()),
+        chunk(2, &icc[100..200]),
+        chunk(1, &icc[..100]),
+        chunk(3, &icc[200..]),
+        (0xE1, [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), "<x:xmpmeta>é</x:xmpmeta>".as_bytes()].concat()),
+        (0xFE, b"caf\xe9".to_vec()),
+        (0xFE, "café".as_bytes().to_vec()),
+        (0xE3, b"Meta\0data".to_vec()),
+    ];
+    let e = encode(&s);
+    let d = jpeg::decode(&e.file, &DecodeOptions::default()).unwrap();
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    let m = &d.meta;
+    assert_eq!(m.density, Some(Density { x: 4000, y: 5000, unit: DensityUnit::Meter }));
+    assert_eq!(m.icc.as_ref().unwrap().data, icc);
+    assert_eq!(m.text_value("XML:com.adobe.xmp"), Some("<x:xmpmeta>é</x:xmpmeta>"));
+    let comments: Vec<&str> = m.text.iter().filter(|t| t.key == "Comment").map(|t| t.value.as_str()).collect();
+    assert_eq!(comments, ["café", "café"]);
+    assert_eq!(m.jpeg_segments.len(), 1);
+    assert_eq!(m.jpeg_segments[0].app_number(), Some(3));
+    assert_eq!(m.orientation, Orientation::Normal);
+    assert_eq!((d.raster.width(), d.raster.height()), (16, 24));
+    let plain = jpeg::decode(&e.file, &DecodeOptions { apply_orientation: false, ..DecodeOptions::default() }).unwrap();
+    assert_eq!(plain.meta.orientation, Orientation::Rotate90);
+    assert_eq!(plain.raster.orient(Orientation::Rotate90).unwrap(), d.raster);
+    assert_eq!(plain.meta.exif.as_ref().unwrap(), &exif);
+    // the orientation tag reads 1 once applied
+    let mut fixed = exif.clone();
+    fixed[8 + 2 + 8 + 1] = 1;
+    assert_eq!(m.exif.as_ref().unwrap(), &fixed);
+
+    let bare = jpeg::decode(&e.file, &DecodeOptions { keep_metadata: false, ..DecodeOptions::default() }).unwrap();
+    assert!(bare.meta.text.is_empty() && bare.meta.icc.is_none() && bare.meta.exif.is_none());
+    assert!(bare.meta.jpeg_segments.is_empty());
+    assert_eq!(bare.meta.density, m.density);
+    assert_eq!(bare.raster, d.raster);
+
+    // density from EXIF when there is no JFIF segment
+    s.pre.remove(0);
+    let d = jpeg::decode(&encode(&s).file, &DecodeOptions::default()).unwrap();
+    assert_eq!(d.meta.density, Some(Density { x: 300, y: 300, unit: DensityUnit::Inch }));
+
+    let small = DecodeOptions { limits: Limits { max_metadata: 200, ..Limits::default() }, ..DecodeOptions::default() };
+    let e2 = jpeg::decode(&encode(&s).file, &small).unwrap_err();
+    assert_eq!((e2.kind, e2.message.as_str()), (ErrorKind::Limit, "metadata is larger than the limits allow"));
+}
+
+#[test]
+fn colour_rules_and_header() {
+    let cases = [
+        (Color::Grey, JpegColor::Grey, Mode::Grey),
+        (Color::Jfif, JpegColor::YCbCr, Mode::Rgb),
+        (Color::Plain, JpegColor::YCbCr, Mode::Rgb),
+        (Color::RgbIds, JpegColor::Rgb, Mode::Rgb),
+        (Color::RgbApp14, JpegColor::Rgb, Mode::Rgb),
+        (Color::CmykApp14, JpegColor::Cmyk, Mode::Rgb),
+        (Color::CmykPlain, JpegColor::Cmyk, Mode::Rgb),
+        (Color::Ycck, JpegColor::Ycck, Mode::Rgb),
+    ];
+    for (c, jc, mode) in cases {
+        let s = Spec { restart: 3, ..Spec::new(20, 12, c) };
+        let f = encode(&s).file;
+        let h = jpeg::probe(&f).unwrap();
+        assert_eq!(h.color, jc);
+        assert_eq!((h.width, h.height, h.precision, h.process, h.restart_interval), (20, 12, 8, Process::Baseline, 3));
+        assert_eq!(h.jfif, c == Color::Jfif);
+        let d = jpeg::decode(&f, &DecodeOptions::default()).unwrap();
+        assert_eq!(d.raster.format(), PixelFormat::new(mode, Depth::U8));
+        assert_eq!(d.header, h);
+        if c.comps() == 4 {
+            let ink = jpeg::decode(&f, &opts_keep()).unwrap().raster;
+            assert_eq!(ink.format().mode, Mode::Cmyk);
+            let (a, b) = (ink.to_bytes(), d.raster.to_bytes());
+            for i in 0..20 * 12 {
+                let k = a[i * 4 + 3] as u32;
+                for ch in 0..3 {
+                    let want = ((255 - a[i * 4 + ch] as u32) * (255 - k) + 127) / 255;
+                    assert_eq!(b[i * 3 + ch] as u32, want);
+                }
+            }
+        }
+    }
+    // an APP14 segment after the frame header still counts
+    let f = encode(&Spec::new(8, 8, Color::Plain)).file;
+    let sos = find(&f, &[0xFF, 0xDA]);
+    let mut seg14 = vec![];
+    let (m, b) = app14(0);
+    seg(&mut seg14, m, &b);
+    let g = [&f[..sos], &seg14, &f[sos..]].concat();
+    assert_eq!(jpeg::probe(&g).unwrap().color, JpegColor::Rgb);
+    assert_eq!(jpeg::decode(&g, &DecodeOptions::default()).unwrap().header.color_transform, Some(0));
+}
+
+#[test]
+fn twelve_bit_output_and_readers() {
+    let s = Spec { precision: 12, ..Spec::new(19, 9, Color::Jfif) };
+    let f = encode(&s).file;
+    let d = jpeg::decode(&f, &DecodeOptions::default()).unwrap();
+    assert_eq!(d.raster.format(), PixelFormat::new(Mode::Rgb, Depth::U16));
+    assert_eq!(d.header.process, Process::Extended);
+    assert_eq!(d.meta.significant_bits, Some([12, 12, 12, 0]));
+    for c in d.raster.to_bytes().chunks(2) {
+        let v = u16::from_ne_bytes([c[0], c[1]]);
+        assert_eq!(v, (v >> 4) << 4 | v >> 12);
+    }
+    let r = jpeg::decode_reader(std::io::Cursor::new(&f), &DecodeOptions::default()).unwrap();
+    assert_eq!(r.raster, d.raster);
+}
+
+#[test]
+fn cmyk_rasters_convert_through_rgb() {
+    let mut r = Raster::new(3, 1, PixelFormat::new(Mode::Cmyk, Depth::U8)).unwrap();
+    assert!(r.format().mode.has_color() && !r.format().mode.has_alpha());
+    r.fill([1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(r.to_bytes()[..4], [0, 255, 255, 0]);
+    let rgb = r.convert(PixelFormat::RGB8, &Default::default()).unwrap();
+    assert_eq!(rgb.to_bytes()[..3], [255, 0, 0]);
+    let back = rgb.convert(r.format(), &Default::default()).unwrap();
+    assert_eq!(back, r);
+    let ink = Raster::from_bytes(1, 1, PixelFormat::new(Mode::Cmyk, Depth::U8), &[0, 0, 0, 255]).unwrap();
+    assert_eq!(ink.get_pixel(0, 0), Some([0.0, 0.0, 0.0, 1.0]));
+    let png = brightkiln::imaging::png::encode(&ink, &Default::default()).unwrap();
+    let p = brightkiln::imaging::png::decode(&png, &Default::default()).unwrap();
+    assert_eq!(p.raster.get_pixel(0, 0), Some([0.0, 0.0, 0.0, 1.0]));
+    assert_eq!(brightkiln::imaging::pnm::encode(&ink).unwrap()[..2], *b"P6");
+}
+
+#[test]
+fn agrees_with_the_dev_reference_decoder() {
+    use image::codecs::jpeg::JpegEncoder;
+    use image::ExtendedColorType;
+    let mut files = Vec::new();
+    for (i, smp) in [[(1, 1), (1, 1), (1, 1)], [(2, 1), (1, 1), (1, 1)], [(2, 2), (1, 1), (1, 1)]].iter().enumerate() {
+        let s = Spec { hv: smp.to_vec(), seed: i as u64, kind: 2, ..Spec::new(45, 33, Color::Jfif) };
+        files.push((encode(&s).file, 3));
+    }
+    files.push((encode(&Spec { seed: 4, ..Spec::new(45, 33, Color::Grey) }).file, 1));
+    let mut r = Lcg(8);
+    for (ct, n) in [(ExtendedColorType::Rgb8, 3), (ExtendedColorType::L8, 1)] {
+        let px: Vec<u8> = (0..61 * 47 * n).map(|i| ((i / n % 61) as u32 * 4 + r.below(16)) as u8).collect();
+        for q in [50u8, 90] {
+            let mut out = Vec::new();
+            JpegEncoder::new_with_quality(&mut out, q).encode(&px, 61, 47, ct).unwrap();
+            files.push((out, n));
+        }
+    }
+    for (k, (f, n)) in files.iter().enumerate() {
+        let ours = jpeg::decode(f, &DecodeOptions::default()).unwrap().raster.to_bytes();
+        let theirs = image::load_from_memory_with_format(f, image::ImageFormat::Jpeg).unwrap();
+        let theirs = if *n == 3 { theirs.to_rgb8().into_raw() } else { theirs.to_luma8().into_raw() };
+        assert_eq!(ours.len(), theirs.len());
+        let worst = ours.iter().zip(&theirs).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+        let mean = ours.iter().zip(&theirs).map(|(a, b)| (*a as i32 - *b as i32).abs()).sum::<i32>() as f64
+            / ours.len() as f64;
+        assert!(worst <= 3 && mean <= 0.3, "file {k}: worst {worst}, mean {mean}");
+    }
+}
+
+#[test]
+fn offsets_count_bytes_after_the_end() {
+    let f = grey_file();
+    let sos = find(&f, &[0xFF, 0xDA]);
+    let g = [&f[..sos], &[0xFF, 0xD9], b"trailing data"].concat();
+    let whole = jpeg::decode(&g, &DecodeOptions::default());
+    assert_eq!(whole.as_ref().unwrap_err().offset, Some(g.len() as u64));
+    same(&whole, &in_pieces(&g, &[3], &DecodeOptions::default()));
+}

@@ -75,6 +75,24 @@
   every machine. Tests through the decoder for every mode, depth and option, metadata round trips, a cross-check with
   another decoder, every error message, a `png_roundtrip` fuzz target and an ignored speed and size bench
   (`tests/imaging_png_bench.rs`).
+- Piece 2c1, JPEG decoding (sequential): `imaging::jpeg` with `decode`, `decode_reader`, a streaming `JpegDecoder`
+  (`feed`/`finish`, errors sticky, the same result for pieces of any size: an MCU that runs out of input is decoded
+  again once more arrives) and `probe` (headers up to the first scan). Baseline and extended Huffman files, 8 and 12
+  bits, 1, 3 or 4 components with any sampling factors 1 to 4 (ratios that are not whole numbers included),
+  interleaved and one-component scans, restart intervals. Integer arithmetic only: an inverse DCT within the IEEE 1180
+  accuracy limits, linear upsampling with exact rational weights (or nearest), YCbCr with 16-bit fractions, so every
+  machine gives the same pixels. `JpegHeader` (`Process`, `Coding`, `JpegColor`, `Component`), `DecodeOptions`
+  (`cmyk: CmykOutput` RGB by the plain ink formula or `Keep`, `upsampling: Upsampling`, `allow_partial`, `strict`,
+  `keep_metadata`, `apply_orientation`, limits). Colour: an APP14 colour-transform segment first, then JFIF, then
+  'R','G','B' component ids; CMYK stored inverted when marked so. 12-bit files give 16-bit rasters. Metadata: JFIF or
+  EXIF density, EXIF (orientation applied), an ICC profile reassembled from its APP2 chunks, XMP as text, comments,
+  other APPn segments in the new `ImageMeta::jpeg_segments` (`RawSegment`). Damage inside the image data is an error,
+  or with `allow_partial` a warning and decoding resumes at the next restart marker (blocks that could not be read are
+  mid grey); damage outside it is a warning, or an error when strict. A baseline file without Huffman tables uses the
+  standard ones. New `Mode::Cmyk` (ink, a storage mode converted through RGB by the same formula; PNG and PNM write it
+  as RGB). Tests with a test-side writer (optimal or standard tables, every colour, sampling and precision) against a
+  float reference, pieces against whole files with damage, every message, a cross-check with another decoder, and a
+  `decode_jpeg` fuzz target.
 
 ## 0.32.0 (2026-11-11)
 

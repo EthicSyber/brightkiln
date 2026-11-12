@@ -1,0 +1,363 @@
+//! JPEG decoding into a [`Raster`] plus its [`ImageMeta`].
+//!
+//! Grey, YCbCr, RGB, CMYK and YCCK files with any sampling factors (1 to 4, including ratios that are not whole
+//! numbers) are read with integer arithmetic only, so every machine gives the same pixels, whether the file comes
+//! whole or in pieces of any size. Output is grey or RGB (or ink, see [`CmykOutput`]), 8-bit for 8-bit files and
+//! 16-bit for 12-bit files (each 12-bit value `v` becomes `v << 4 | v >> 8`).
+//!
+//! Damage inside the image data (bad Huffman codes, missing or out-of-order restart markers, data that ends early)
+//! is an error, unless [`DecodeOptions::allow_partial`] is set: then decoding skips to the next restart marker
+//! (blocks it could not read are left mid grey) and records a warning. Damage outside the image (junk between
+//! segments, a missing end marker, bad metadata segments) is a warning, or an error with
+//! [`DecodeOptions::strict`].
+//!
+//! ```
+//! use brightkiln::imaging::{jpeg, Mode};
+//! # fn tiny(w: u16, h: u16) -> Vec<u8> {
+//! #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+//! #     f.extend([1u8; 64]);
+//! #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+//! #     for class in [0x00u8, 0x10] {
+//! #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+//! #         f.extend([0u8; 16]);
+//! #     }
+//! #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+//! #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+//! #     let mut data = vec![0u8; bits.div_ceil(8)];
+//! #     if bits % 8 != 0 {
+//! #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+//! #     }
+//! #     f.extend(data);
+//! #     f.extend([0xFF, 0xD9]);
+//! #     f
+//! # }
+//! // `tiny` builds a small mid-grey file
+//! let file = tiny(20, 10);
+//! let d = jpeg::decode(&file, &jpeg::DecodeOptions::default()).unwrap();
+//! assert_eq!((d.raster.width(), d.raster.height()), (20, 10));
+//! assert_eq!(d.raster.format().mode, Mode::Grey);
+//! assert_eq!(d.raster.to_bytes()[0], 128);
+//! assert!(d.warnings.is_empty());
+//! ```
+
+mod bits;
+mod decode;
+mod huffman;
+mod idct;
+mod meta;
+mod render;
+
+pub use decode::JpegDecoder;
+
+use super::{ImageMeta, ImagingError, Limits, Raster};
+use std::io::Read;
+
+/// How the image data is organised (from the frame header's marker).
+///
+/// ```
+/// use brightkiln::imaging::jpeg::Process;
+/// assert_ne!(Process::Baseline, Process::Progressive);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Process {
+    /// Sequential DCT, 8-bit, at most two tables of each kind (the most common kind of file).
+    Baseline,
+    /// Sequential DCT, 8 or 12-bit.
+    Extended,
+    /// Progressive DCT: the image is refined over several scans.
+    Progressive,
+    /// Lossless prediction coding.
+    Lossless,
+}
+
+/// How the image data is entropy-coded.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::Coding;
+/// assert_ne!(Coding::Huffman, Coding::Arithmetic);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Coding {
+    /// Huffman coding.
+    Huffman,
+    /// Arithmetic coding.
+    Arithmetic,
+}
+
+/// What the file's components hold.
+///
+/// One component is grey. Three are YCbCr unless an APP14 colour-transform segment says 0 (RGB), or there is no
+/// JFIF or APP14 segment and the component ids are 'R', 'G' and 'B'. Four are CMYK, or YCCK when the APP14
+/// segment's transform is 2.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::JpegColor;
+/// assert_ne!(JpegColor::Cmyk, JpegColor::Ycck);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JpegColor {
+    /// One grey component.
+    Grey,
+    /// Luma and two colour differences.
+    YCbCr,
+    /// Red, green and blue.
+    Rgb,
+    /// Cyan, magenta, yellow and black ink.
+    Cmyk,
+    /// Luma, two colour differences and black ink.
+    Ycck,
+}
+
+/// One component of the frame.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::Component;
+/// let c = Component { id: 1, h: 2, v: 2, quant_table: 0 };
+/// assert_eq!(c.h * c.v, 4);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Component {
+    /// The component's id.
+    pub id: u8,
+    /// Horizontal sampling factor (1 to 4).
+    pub h: u8,
+    /// Vertical sampling factor (1 to 4).
+    pub v: u8,
+    /// The quantization table it uses (0 to 3).
+    pub quant_table: u8,
+}
+
+/// What a JPEG file's headers say.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::{self, Coding, JpegColor, Process};
+/// # fn tiny(w: u16, h: u16) -> Vec<u8> {
+/// #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+/// #     f.extend([1u8; 64]);
+/// #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+/// #     for class in [0x00u8, 0x10] {
+/// #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+/// #         f.extend([0u8; 16]);
+/// #     }
+/// #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+/// #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+/// #     let mut data = vec![0u8; bits.div_ceil(8)];
+/// #     if bits % 8 != 0 {
+/// #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+/// #     }
+/// #     f.extend(data);
+/// #     f.extend([0xFF, 0xD9]);
+/// #     f
+/// # }
+/// let h = jpeg::probe(&tiny(64, 48)).unwrap();
+/// assert_eq!((h.width, h.height, h.precision), (64, 48, 8));
+/// assert_eq!((h.process, h.coding, h.color), (Process::Baseline, Coding::Huffman, JpegColor::Grey));
+/// assert_eq!(h.components.len(), 1);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct JpegHeader {
+    /// Width in pixels, as stored (before any orientation).
+    pub width: u32,
+    /// Height in pixels, as stored.
+    pub height: u32,
+    /// Bits per sample: 8 or 12.
+    pub precision: u8,
+    /// How the image data is organised.
+    pub process: Process,
+    /// How it is entropy-coded.
+    pub coding: Coding,
+    /// What the components hold.
+    pub color: JpegColor,
+    /// The components in frame order.
+    pub components: Vec<Component>,
+    /// MCUs between restart markers in the first scan (0 when there are none).
+    pub restart_interval: u16,
+    /// Whether the file has a JFIF segment.
+    pub jfif: bool,
+    /// The transform of an APP14 colour-transform segment (0 none, 1 YCbCr, 2 YCCK), when there is one.
+    pub color_transform: Option<u8>,
+}
+
+/// What to give for four-component (CMYK and YCCK) files.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::CmykOutput;
+/// assert_eq!(CmykOutput::default(), CmykOutput::Rgb);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CmykOutput {
+    /// RGB by the plain ink formula R = (1 - C)(1 - K) (not colour-managed).
+    #[default]
+    Rgb,
+    /// A [`Mode::Cmyk`](super::Mode::Cmyk) raster of ink amounts (0 = no ink).
+    Keep,
+}
+
+/// How colour components stored at lower resolution are brought to full size.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::Upsampling;
+/// assert_eq!(Upsampling::default(), Upsampling::Linear);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Upsampling {
+    /// Linear interpolation between sample centres (centred siting), exact integer weights, edges repeated.
+    #[default]
+    Linear,
+    /// Each sample repeated.
+    Nearest,
+}
+
+/// Options for reading JPEG files.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::{CmykOutput, DecodeOptions, Upsampling};
+/// let o = DecodeOptions::default();
+/// assert!(o.apply_orientation && o.keep_metadata && !o.strict && !o.allow_partial);
+/// assert_eq!((o.cmyk, o.upsampling), (CmykOutput::Rgb, Upsampling::Linear));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodeOptions {
+    /// Size limits for untrusted files ([`Limits::max_metadata`] covers the metadata kept, plus EXIF always).
+    pub limits: Limits,
+    /// Turn the image as its EXIF orientation says (default true).
+    pub apply_orientation: bool,
+    /// Keep text, the ICC profile, EXIF and unknown segments (default true). Density is small and always kept;
+    /// EXIF is always read for the orientation.
+    pub keep_metadata: bool,
+    /// Treat damage outside the image (junk between segments, a missing end marker, bad metadata segments, data
+    /// after the end) as errors instead of warnings (default false).
+    pub strict: bool,
+    /// Return an image whose data is damaged or ends early, with the blocks that could not be read mid grey, plus
+    /// a warning per damaged place, instead of an error (default false).
+    pub allow_partial: bool,
+    /// What to give for four-component files (default RGB).
+    pub cmyk: CmykOutput,
+    /// How to bring subsampled components to full size (default linear).
+    pub upsampling: Upsampling,
+}
+
+impl Default for DecodeOptions {
+    fn default() -> Self {
+        DecodeOptions {
+            limits: Limits::default(),
+            apply_orientation: true,
+            keep_metadata: true,
+            strict: false,
+            allow_partial: false,
+            cmyk: CmykOutput::Rgb,
+            upsampling: Upsampling::Linear,
+        }
+    }
+}
+
+/// A decoded JPEG file.
+///
+/// ```
+/// use brightkiln::imaging::jpeg;
+/// # fn tiny(w: u16, h: u16) -> Vec<u8> {
+/// #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+/// #     f.extend([1u8; 64]);
+/// #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+/// #     for class in [0x00u8, 0x10] {
+/// #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+/// #         f.extend([0u8; 16]);
+/// #     }
+/// #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+/// #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+/// #     let mut data = vec![0u8; bits.div_ceil(8)];
+/// #     if bits % 8 != 0 {
+/// #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+/// #     }
+/// #     f.extend(data);
+/// #     f.extend([0xFF, 0xD9]);
+/// #     f
+/// # }
+/// let mut file = tiny(8, 8);
+/// file.extend_from_slice(b"junk");
+/// let d = jpeg::decode(&file, &jpeg::DecodeOptions::default()).unwrap();
+/// assert_eq!(d.trailing_bytes, 4);
+/// assert_eq!(d.warnings[0].message, "data after the EOI marker");
+/// ```
+#[derive(Clone, Debug)]
+pub struct Decoded {
+    /// The pixels (turned by the EXIF orientation unless that was turned off).
+    pub raster: Raster,
+    /// The metadata.
+    pub meta: ImageMeta,
+    /// The file's headers (width and height as stored, before any orientation).
+    pub header: JpegHeader,
+    /// Problems that were skipped, each with the byte where it was found.
+    pub warnings: Vec<ImagingError>,
+    /// Bytes after the end of the file (after EOI), ignored.
+    pub trailing_bytes: u64,
+}
+
+/// Reads a whole JPEG file.
+///
+/// ```
+/// use brightkiln::imaging::{jpeg, ErrorKind};
+/// let e = jpeg::decode(b"not a jpeg", &jpeg::DecodeOptions::default()).unwrap_err();
+/// assert_eq!(e.kind, ErrorKind::Format);
+/// assert_eq!(e.to_string(), "not a JPEG file at byte 0");
+/// ```
+pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Decoded, ImagingError> {
+    let mut d = JpegDecoder::new(opts);
+    d.feed(bytes)?;
+    d.finish()
+}
+
+/// Reads a JPEG file from `r` (in pieces of 64 KiB) up to its end.
+///
+/// ```
+/// use brightkiln::imaging::jpeg;
+/// # fn tiny(w: u16, h: u16) -> Vec<u8> {
+/// #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+/// #     f.extend([1u8; 64]);
+/// #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+/// #     for class in [0x00u8, 0x10] {
+/// #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+/// #         f.extend([0u8; 16]);
+/// #     }
+/// #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+/// #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+/// #     let mut data = vec![0u8; bits.div_ceil(8)];
+/// #     if bits % 8 != 0 {
+/// #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+/// #     }
+/// #     f.extend(data);
+/// #     f.extend([0xFF, 0xD9]);
+/// #     f
+/// # }
+/// let d = jpeg::decode_reader(std::io::Cursor::new(tiny(5, 5)), &jpeg::DecodeOptions::default()).unwrap();
+/// assert_eq!(d.raster.width(), 5);
+/// ```
+pub fn decode_reader(mut r: impl Read, opts: &DecodeOptions) -> Result<Decoded, ImagingError> {
+    let mut d = JpegDecoder::new(opts);
+    let mut buf = vec![0u8; 64 << 10];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => d.feed(&buf[..n])?,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(ImagingError::new(super::ErrorKind::Io, e.to_string())),
+        }
+    }
+    d.finish()
+}
+
+/// Reads only the headers of a JPEG file, up to its first scan (so an APP14 colour-transform segment after the
+/// frame header still counts).
+///
+/// ```
+/// use brightkiln::imaging::jpeg;
+/// let e = jpeg::probe(&[0xFF, 0xD8, 0xFF, 0xFE, 0, 4, b'h', b'i']).unwrap_err();
+/// assert_eq!(e.to_string(), "the file ends before the frame header at byte 8");
+/// ```
+pub fn probe(bytes: &[u8]) -> Result<JpegHeader, ImagingError> {
+    let opts = DecodeOptions { keep_metadata: false, ..DecodeOptions::default() };
+    let mut d = JpegDecoder::new(&opts);
+    d.probe_only();
+    d.feed(bytes)?;
+    d.probed_header()
+}

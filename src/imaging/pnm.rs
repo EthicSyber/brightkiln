@@ -245,7 +245,7 @@ fn decode_pfm(c: &mut Cursor<'_>, color: bool, limits: &Limits) -> Result<Raster
 
 /// Writes a raster as binary PGM (grey), PPM (RGB) or PAM (with alpha). 8-bit rasters are written with maximum
 /// value 255, others with 65535; samples are converted to sRGB first (floats become 16-bit), and indexed rasters
-/// are expanded to RGB, or RGBA when the palette has translucent colours.
+/// are expanded to RGB, or RGBA when the palette has translucent colours; ink ([`Mode::Cmyk`]) rasters become RGB.
 pub fn encode(img: &Raster) -> Result<Vec<u8>, ImagingError> {
     let f = img.format();
     let mode = match f.mode {
@@ -256,6 +256,7 @@ pub fn encode(img: &Raster) -> Result<Vec<u8>, ImagingError> {
                 Mode::Rgb
             }
         }
+        Mode::Cmyk => Mode::Rgb,
         m => m,
     };
     let depth = if f.depth == Depth::U8 { Depth::U8 } else { Depth::U16 };

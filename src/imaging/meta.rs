@@ -334,6 +334,31 @@ pub struct ImageMeta {
     pub background: Option<Background>,
     /// Unknown ancillary PNG chunks, in file order.
     pub png_chunks: Vec<RawChunk>,
+    /// Unknown JPEG application segments (APP0 to APP15), in file order.
+    pub jpeg_segments: Vec<RawSegment>,
+}
+
+/// A JPEG application segment kept as it is: its marker (0xE0 to 0xEF for APP0 to APP15) and its contents after
+/// the length field.
+///
+/// ```
+/// use brightkiln::imaging::RawSegment;
+/// let s = RawSegment { marker: 0xE3, data: b"Meta\0".to_vec() };
+/// assert_eq!(s.app_number(), Some(3));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RawSegment {
+    /// The marker's second byte.
+    pub marker: u8,
+    /// The contents.
+    pub data: Vec<u8>,
+}
+
+impl RawSegment {
+    /// The application segment's number (0 to 15), or `None` when the marker is not an APPn marker.
+    pub fn app_number(&self) -> Option<u8> {
+        (0xE0..=0xEF).contains(&self.marker).then(|| self.marker - 0xE0)
+    }
 }
 
 impl ImageMeta {

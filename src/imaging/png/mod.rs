@@ -288,7 +288,7 @@ pub fn probe(bytes: &[u8]) -> Result<PngHeader, ImagingError> {
     Ok(h)
 }
 
-/// Writes `r` as a PNG file.
+/// Writes `r` as a PNG file. Ink ([`Mode::Cmyk`](super::Mode::Cmyk)) rasters are written as RGB.
 ///
 /// ```
 /// use brightkiln::imaging::{png, Mode, PixelFormat, Raster};

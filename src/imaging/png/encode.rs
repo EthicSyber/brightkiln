@@ -217,7 +217,8 @@ fn read_px(mode: Mode, wide: bool, pal: &[[u8; 4]], row: &[u8], x: usize) -> [u1
     match mode {
         Mode::Grey => [s(0), s(0), s(0), max],
         Mode::GreyAlpha => [s(0), s(0), s(0), s(1)],
-        Mode::Rgb => [s(0), s(1), s(2), max],
+        // ink never gets here: prepare converts it to RGB
+        Mode::Rgb | Mode::Cmyk => [s(0), s(1), s(2), max],
         Mode::Rgba => [s(0), s(1), s(2), s(3)],
         Mode::Indexed => {
             let c = pal[p[0] as usize];
@@ -329,7 +330,11 @@ fn prepare(r: &Raster, o: &EncodeOptions) -> Result<Raster, ImagingError> {
         (OutputDepth::Auto, Depth::U8) | (OutputDepth::Eight, _) => Depth::U8,
         _ => Depth::U16,
     };
-    let mode = if f.mode == Mode::Indexed { Mode::Rgba } else { f.mode };
+    let mode = match f.mode {
+        Mode::Indexed => Mode::Rgba,
+        Mode::Cmyk => Mode::Rgb,
+        m => m,
+    };
     let space = match (o.space, f.depth) {
         (Some(s), _) => s,
         (None, Depth::F32) => ColorSpace::Srgb,
@@ -360,7 +365,7 @@ fn direct_plan(src: &Raster) -> Plan {
     let ct = match f.mode {
         Mode::Grey => ColorType::Grey,
         Mode::GreyAlpha => ColorType::GreyAlpha,
-        Mode::Rgb => ColorType::Rgb,
+        Mode::Rgb | Mode::Cmyk => ColorType::Rgb,
         Mode::Rgba => ColorType::Rgba,
         Mode::Indexed => ColorType::Indexed,
     };

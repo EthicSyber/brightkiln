@@ -70,6 +70,18 @@ fn load_with(px: &[u8], fmt: PixelFormat, pal: &[[u8; 4]], lin: bool) -> [f32; 4
         }
         Mode::Rgb => [r(0), r(1), r(2), 1.0],
         Mode::Rgba => [r(0), r(1), r(2), rd(px, 3, fmt.depth)],
+        Mode::Cmyk => {
+            let k = 1.0 - rd(px, 3, fmt.depth);
+            let ch = |i: usize| {
+                let v = (1.0 - rd(px, i, fmt.depth)) * k;
+                if lin {
+                    srgb_to_linear_f64(v as f64) as f32
+                } else {
+                    v
+                }
+            };
+            [ch(0), ch(1), ch(2), 1.0]
+        }
         Mode::Indexed => match pal.get(px[0] as usize) {
             Some(c) => {
                 let f = |v: u8| if lin { srgb8_table()[v as usize] } else { v as f32 / 255.0 };
@@ -363,6 +375,16 @@ impl Converter {
                 for (i, (qc, vc)) in q.iter_mut().zip(v).enumerate().take(n) {
                     *qc = wr(dp, i, dd, vc);
                 }
+            }
+            Mode::Cmyk => {
+                let rgb = [0, 1, 2].map(|i| if v[i].is_nan() { 0.0 } else { v[i].clamp(0.0, 1.0) });
+                let k = 1.0 - rgb[0].max(rgb[1]).max(rgb[2]);
+                let ink = |c: f32| if k >= 1.0 { 0.0 } else { (1.0 - c - k) / (1.0 - k) };
+                let (c0, c1, c2) = (wr(dp, 0, dd, ink(rgb[0])), wr(dp, 1, dd, ink(rgb[1])), wr(dp, 2, dd, ink(rgb[2])));
+                let kk = 1.0 - wr(dp, 3, dd, k);
+                q[0] = (1.0 - c0) * kk;
+                q[1] = (1.0 - c1) * kk;
+                q[2] = (1.0 - c2) * kk;
             }
             Mode::Indexed => {
                 let c = [0, 1, 2, 3].map(|i| quant(v[i], 255.0) as u8);

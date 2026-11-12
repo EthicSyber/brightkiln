@@ -35,6 +35,7 @@
 mod convert;
 mod dither;
 mod edge;
+pub mod jpeg;
 mod math;
 mod meta;
 mod orient;
@@ -50,7 +51,7 @@ pub use edge::{grow, Edge};
 pub use math::{linear_to_srgb, srgb_to_linear};
 pub use meta::{
     Background, Chromaticities, ChunkPlace, Density, DensityUnit, IccProfile, ImageMeta, Orientation, RawChunk,
-    RenderingIntent, TextEntry, TextKind, Timestamp,
+    RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
 };
 pub use quantize::{grey_palette, quantize, uniform_palette, QuantizeOptions};
 pub use raster::{Raster, TILE};
@@ -71,6 +72,11 @@ pub enum Mode {
     Rgba,
     /// One 8-bit index into the raster's palette of up to 256 RGBA colours.
     Indexed,
+    /// Cyan, magenta, yellow and black ink amounts (0 = no ink, the maximum = full ink), for print data such as
+    /// four-channel JPEG files. A storage mode: operations and formats without ink channels convert it to RGB with
+    /// the plain ink formula R = (1 - C)(1 - K) (likewise G from M and B from Y), which is not colour-managed; the
+    /// raster's colour space says how that RGB is encoded. Converting RGB to ink uses K = 1 - max(R, G, B).
+    Cmyk,
 }
 
 impl Mode {
@@ -80,7 +86,7 @@ impl Mode {
             Mode::Grey | Mode::Indexed => 1,
             Mode::GreyAlpha => 2,
             Mode::Rgb => 3,
-            Mode::Rgba => 4,
+            Mode::Rgba | Mode::Cmyk => 4,
         }
     }
 
@@ -89,9 +95,9 @@ impl Mode {
         matches!(self, Mode::GreyAlpha | Mode::Rgba)
     }
 
-    /// Whether the pixel holds colour (RGB or a palette) rather than grey.
+    /// Whether the pixel holds colour (RGB, ink or a palette) rather than grey.
     pub fn has_color(self) -> bool {
-        matches!(self, Mode::Rgb | Mode::Rgba | Mode::Indexed)
+        matches!(self, Mode::Rgb | Mode::Rgba | Mode::Indexed | Mode::Cmyk)
     }
 }
 
