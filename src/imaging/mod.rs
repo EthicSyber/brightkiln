@@ -1,6 +1,6 @@
 //! Image processing: [`Raster`], an image in any of several colour modes and bit depths, stored in tiles.
 //!
-//! A [`Raster`] holds grey, grey + alpha, RGB, RGBA or indexed (palette) pixels at 8 or 16 bits per sample or as
+//! A [`Raster`] holds grey, grey + alpha, RGB, RGBA, indexed (palette) or CMYK ink pixels at 8 or 16 bits per sample or as
 //! 32-bit floats, tagged with a [`ColorSpace`] (sRGB-encoded or linear light). Alpha is straight (not premultiplied).
 //! Pixels live in square tiles of [`TILE`] pixels that are shared between clones and copied only when written
 //! (copy on write), so keeping earlier versions of a large image costs only the tiles that changed.
@@ -8,9 +8,12 @@
 //! Pixels move in and out in bulk with [`Raster::read_rect`] / [`Raster::write_rect`] (any format, converted on
 //! the way), one at a time with [`Raster::get_pixel`] / [`Raster::set_pixel`], and whole images change format with
 //! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM);
-//! [`png`] reads PNG files with their metadata ([`ImageMeta`]).
+//! [`png`] reads and writes PNG files and [`jpeg`] reads JPEG files of every kind, each with its metadata
+//! ([`ImageMeta`]).
 //!
-//! Results are deterministic: the same inputs give bit-identical results on the same machine.
+//! Results are deterministic: the same inputs give bit-identical results on the same machine. Work that runs on
+//! threads ([`Runner`], and the `threads` fields of the options) is always cut the same way, whatever the thread
+//! count, so the count never changes a result.
 //!
 //! ```
 //! use brightkiln::imaging::{ConvertOptions, Depth, Mode, PixelFormat, Raster};

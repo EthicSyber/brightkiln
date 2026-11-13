@@ -64,6 +64,11 @@ impl Runner {
         self
     }
 
+    /// The same runner on one thread (keeping its cancel flag).
+    pub(crate) fn single(&self) -> Runner {
+        Runner { threads: 1, cancel: self.cancel.clone() }
+    }
+
     fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
     }

@@ -9,9 +9,12 @@ use super::meta::{exif_density, exif_ok, text};
 use super::render::{render, CompData, Job};
 use super::{Coding, Component, DecodeOptions, Decoded, JpegColor, JpegHeader, Process};
 use crate::imaging::meta::{exif_orientation, exif_set_orientation};
+use crate::imaging::Runner;
 use crate::imaging::{
     Density, DensityUnit, IccProfile, ImageMeta, ImagingError, Orientation, Raster, RawSegment, TextEntry,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// Natural (row-major) index of each zigzag position.
 pub(crate) const ZIGZAG: [u8; 64] = [
@@ -299,6 +302,7 @@ pub struct JpegDecoder {
     eoi_end: u64,
     truncated: bool,
     probe: bool,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 fn be16(b: &[u8], i: usize) -> usize {
@@ -678,6 +682,7 @@ impl JpegDecoder {
             eoi_end: 0,
             truncated: false,
             probe: false,
+            cancel: None,
         }
     }
 
@@ -708,6 +713,11 @@ impl JpegDecoder {
         if let Some(e) = &self.failed {
             return Err(e.clone());
         }
+        if self.is_cancelled() {
+            let e = ImagingError::cancelled();
+            self.failed = Some(e.clone());
+            return Err(e);
+        }
         self.total += data.len() as u64;
         if self.state == State::End {
             self.trailing += data.len() as u64;
@@ -720,6 +730,39 @@ impl JpegDecoder {
         }
         self.compact();
         r
+    }
+
+    /// Lets `flag` stop the work: once it is set, the next [`feed`](Self::feed) fails (and so does every call
+    /// after it), and rendering in [`finish`](Self::finish) or [`snapshot`](Self::snapshot) stops between its
+    /// bands and tiles; each fails with [`ErrorKind::Cancelled`](crate::imaging::ErrorKind::Cancelled). Setting the
+    /// flag from another thread is how a viewer abandons a large file.
+    ///
+    /// ```
+    /// use brightkiln::imaging::{jpeg, ErrorKind};
+    /// use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+    /// let stop = Arc::new(AtomicBool::new(false));
+    /// let mut d = jpeg::JpegDecoder::new(&jpeg::DecodeOptions::default()).with_cancel(stop.clone());
+    /// d.feed(&[0xFF, 0xD8]).unwrap();
+    /// stop.store(true, Ordering::Relaxed);
+    /// assert_eq!(d.feed(&[0xFF]).unwrap_err().kind, ErrorKind::Cancelled);
+    /// assert_eq!(d.finish().unwrap_err().kind, ErrorKind::Cancelled);
+    /// ```
+    pub fn with_cancel(mut self, flag: Arc<AtomicBool>) -> JpegDecoder {
+        self.cancel = Some(flag);
+        self
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+
+    /// The runner rendering uses: [`DecodeOptions::threads`] threads, with the cancel flag.
+    fn runner(&self) -> Runner {
+        let r = Runner::new(self.opts.threads);
+        match &self.cancel {
+            Some(c) => r.with_cancel(c.clone()),
+            None => r,
+        }
     }
 
     fn end(&self) -> u64 {
@@ -2204,7 +2247,7 @@ impl JpegDecoder {
         if frame.wait.is_some() {
             return Ok(None);
         }
-        let mut raster = render(&self.job(header, frame))?;
+        let mut raster = render(&self.job(header, frame), &self.runner())?;
         if self.opts.apply_orientation {
             if let Some((o, _, _)) = self.exif.as_ref().and_then(|e| exif_orientation(e)) {
                 if o != Orientation::Normal {
@@ -2275,7 +2318,7 @@ impl JpegDecoder {
         if self.trailing > 0 {
             self.soft("data after the EOI marker", self.eoi_end)?;
         }
-        let mut raster = render(&self.job(&header, &frame))?;
+        let mut raster = render(&self.job(&header, &frame), &self.runner())?;
         let mut meta = std::mem::take(&mut self.meta);
         let bits = header.precision - frame.comps.iter().map(|c| c.pt).max().unwrap_or(0);
         let full = if header.precision <= 8 { 8 } else { 16 };

@@ -1,74 +1,20 @@
-//! JPEG decoding into a [`Raster`] plus its [`ImageMeta`].
+//! JPEG decoding into a [`Raster`] plus its [`ImageMeta`], written in-house.
 //!
-//! Grey, YCbCr, RGB, CMYK and YCCK files with any sampling factors (1 to 4, including ratios that are not whole
-//! numbers) are read with integer arithmetic only, so every machine gives the same pixels, whether the file comes
-//! whole or in pieces of any size. Output is grey or RGB (or ink, see [`CmykOutput`]), 8-bit for files of up to 8
-//! bits per sample and 16-bit for deeper ones, each sample widened by repeating its bits (a 12-bit value `v`
-//! becomes `v << 4 | v >> 8`); [`ImageMeta::significant_bits`] says how many bits are real when that is not the
-//! whole depth.
-
+//! Every process of the standard except the hierarchical one is read, each Huffman- or arithmetic-coded
+//! ([`Process`], [`Coding`]): sequential (baseline and extended, 8 or 12 bits), progressive (8 or 12 bits) and
+//! lossless (2 to 16 bits). Files have 1 (grey), 3 (YCbCr or RGB) or 4 (CMYK or YCCK) components with any sampling
+//! factors from 1 to 4, ratios that are not whole numbers included ([`JpegColor`] says how the colour is decided).
+//! Decoding uses integer arithmetic only, so every machine gives the same pixels, and so does every way of
+//! running it: the whole file at once or in pieces of any size, on one thread or many.
 //!
-//! Sequential (baseline and extended) and progressive files are read. A progressive file's scans may come in any
-//! order the standard allows, and it decodes to exactly the pixels of its sequential twin (the same coefficients
-//! coded in one scan). [`JpegDecoder::snapshot`] renders the image as decoded so far, for previews while a file
-//! arrives; [`JpegDecoder::scans_done`] says how many scans have been read.
+//! # Reading
 //!
-//! Arithmetic-coded files ([`Coding::Arithmetic`]) of every process, sequential, progressive (8 or 12 bits) and
-//! lossless (2 to 16 bits), decode to exactly the pixels of their Huffman-coded twins (the same coefficients or
-//! samples). DAC segments set the coding models' conditioning (the bounds L and
-//! U for DC differences, Kx for AC coefficients, per table); a file that gives none gets the defaults 0, 1 and 5.
-//! Arithmetic coding supplies zeros once its data reaches a marker, so data that is simply missing before a marker
-//! cannot be told from data an encoder left out on purpose: lost bytes inside an interval show only as wrong
-//! pixels, while a restart marker out of order or a file that ends inside the data is damage as above.
-//!
-//! ```
-//! use brightkiln::imaging::jpeg::{self, Coding};
-//! // an 8 x 8 arithmetic-coded grey file: every quantizer 1, one block whose DC coefficient is 16
-//! let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
-//! f.extend([1u8; 64]);
-//! f.extend([0xFF, 0xC9, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
-//! f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 0, 63, 0]);
-//! f.extend([0xD1, 0x20, 0xFF, 0xD9]); // the coded difference +16 and an end of block, then the end of the image
-//! let d = jpeg::decode(&f, &jpeg::DecodeOptions::default()).unwrap();
-//! assert_eq!(d.header.coding, Coding::Arithmetic);
-//! assert_eq!(d.raster.to_bytes(), vec![130; 64]); // 128 + 16 / 8
-//! ```
-//!
-//! Lossless files (prediction coding, [`Process::Lossless`]) with 2 to 16 bits per sample, any of the seven
-//! predictors and any point transform decode exactly: each sample comes out as coded, shifted left by the point
-//! transform. Samples that damage skips are mid grey, as blocks are.
-//!
-//! A frame header may give a height of zero and leave it to a DNL marker after the first scan; such files are
-//! read as they arrive (the first scan's rows grow as they come, within the limits), and the header and
-//! [`JpegDecoder::snapshot`] wait for the height: the header says 0 and the snapshot is `None` until then. A
-//! missing or wrong DNL marker is damage: an error, or with [`DecodeOptions::allow_partial`] a warning, keeping the
-//! rows that were decoded (rows the marker adds beyond them are mid grey). Arithmetic-coded data cannot show where
-//! its rows end, so an arithmetic-coded first scan is buffered until the marker after it arrives: a DNL marker
-//! decides how many rows the data holds (bytes left unread before it are junk; rows past the data come from the
-//! zeros the coder supplies), and with any other marker the scan ends at the first row start where the data has
-//! reached it.
-//!
-//! [`DecodeOptions::scale`] decodes at a half, a quarter or an eighth of the size for a fraction of the work.
-//!
-//! ```
-//! use brightkiln::imaging::jpeg::{self, Process};
-//! // a 4 x 2 lossless grey file: 8-bit samples, predictor 1, point transform 1, every difference zero
-//! let mut f = vec![0xFF, 0xD8, 0xFF, 0xC3, 0, 11, 8, 0, 2, 0, 4, 1, 1, 0x11, 0];
-//! f.extend([0xFF, 0xC4, 0, 20, 0x00, 1]);
-//! f.extend([0u8; 15]);
-//! f.push(0); // the one symbol: difference category 0, coded as a single 0 bit
-//! f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 1, 0, 1, 0x00, 0xFF, 0xD9]);
-//! let d = jpeg::decode(&f, &jpeg::DecodeOptions::default()).unwrap();
-//! assert_eq!(d.header.process, Process::Lossless);
-//! assert_eq!(d.raster.to_bytes(), vec![128; 8]); // the first sample is predicted as 64, then shifted left by 1
-//! assert_eq!(d.meta.significant_bits, Some([7, 7, 7, 0]));
-//! ```
-//!
-//! Damage inside the image data (bad Huffman codes, missing or out-of-order restart markers, data that ends early)
-//! is an error, unless [`DecodeOptions::allow_partial`] is set: then decoding skips to the next restart marker
-//! (blocks it could not read are left mid grey) and records a warning. Damage outside the image (junk between
-//! segments, a missing end marker, bad metadata segments) is a warning, or an error with
-//! [`DecodeOptions::strict`].
+//! [`decode`] reads a whole file and [`decode_reader`] reads from an [`io::Read`](std::io::Read); both give a
+//! [`Decoded`] with the raster, its metadata, the [`JpegHeader`], warnings and the count of bytes after the end.
+//! [`JpegDecoder`] takes the file a piece at a time ([`feed`](JpegDecoder::feed), then
+//! [`finish`](JpegDecoder::finish)): the entropy-coded data is read as it arrives, and
+//! [`snapshot`](JpegDecoder::snapshot) renders the image decoded so far, for previews. [`probe`] reads only the
+//! headers. [`DecodeOptions`] holds every choice, with [`Limits`] for untrusted files.
 //!
 //! ```
 //! use brightkiln::imaging::{jpeg, Mode};
@@ -97,6 +43,129 @@
 //! assert_eq!(d.raster.format().mode, Mode::Grey);
 //! assert_eq!(d.raster.to_bytes()[0], 128);
 //! assert!(d.warnings.is_empty());
+//! ```
+//!
+//! # Output
+//!
+//! Output is grey or RGB, or ink for four-component files ([`CmykOutput`]), 8-bit for files of up to 8 bits per
+//! sample and 16-bit for deeper ones, each sample widened by repeating its bits (a 12-bit value `v` becomes
+//! `v << 4 | v >> 8`); [`ImageMeta::significant_bits`] says how many bits are real when that is not the whole
+//! depth. Colour components stored at lower resolution are brought to full size by linear interpolation with exact
+//! integer weights, or by repeating samples ([`Upsampling`]); YCbCr becomes RGB with 16-bit fractions.
+//! [`DecodeOptions::scale`] decodes at a half, a quarter or an eighth of the size for a fraction of the work
+//! ([`Scale`]); lossless files always come out at full size. The EXIF orientation is applied unless
+//! [`DecodeOptions::apply_orientation`] is off.
+//!
+//! The metadata kept: JFIF or EXIF density, EXIF, an ICC profile reassembled from its chunks, XMP as text,
+//! comments, and other application segments in [`ImageMeta::jpeg_segments`].
+//!
+//! # Processes
+//!
+//! A progressive file's scans may come in any order the standard allows, and it decodes to exactly the pixels of
+//! its sequential twin (the same coefficients coded in one scan). [`JpegDecoder::scans_done`] says how many scans
+//! have been read, so a viewer can show a snapshot after each; [`DecodeOptions::max_scans`] guards against files
+//! made of a great many tiny scans. At [`Scale::Eighth`] a progressive file's first scan already gives the final
+//! image, a nearly free preview.
+//!
+//! Lossless files (prediction coding) with any of the seven predictors and any point transform decode exactly:
+//! each sample comes out as coded, shifted left by the point transform.
+//!
+//! ```
+//! use brightkiln::imaging::jpeg::{self, Process};
+//! // a 4 x 2 lossless grey file: 8-bit samples, predictor 1, point transform 1, every difference zero
+//! let mut f = vec![0xFF, 0xD8, 0xFF, 0xC3, 0, 11, 8, 0, 2, 0, 4, 1, 1, 0x11, 0];
+//! f.extend([0xFF, 0xC4, 0, 20, 0x00, 1]);
+//! f.extend([0u8; 15]);
+//! f.push(0); // the one symbol: difference category 0, coded as a single 0 bit
+//! f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 1, 0, 1, 0x00, 0xFF, 0xD9]);
+//! let d = jpeg::decode(&f, &jpeg::DecodeOptions::default()).unwrap();
+//! assert_eq!(d.header.process, Process::Lossless);
+//! assert_eq!(d.raster.to_bytes(), vec![128; 8]); // the first sample is predicted as 64, then shifted left by 1
+//! assert_eq!(d.meta.significant_bits, Some([7, 7, 7, 0]));
+//! ```
+//!
+//! Arithmetic-coded files of every process decode to exactly the pixels of their Huffman-coded twins (the same
+//! coefficients or samples). DAC segments set the coding models' conditioning (the bounds L and U for DC
+//! differences, Kx for AC coefficients, per table); a file that gives none gets the defaults 0, 1 and 5.
+//! Arithmetic coding supplies zeros once its data reaches a marker, so data that is simply missing before a marker
+//! cannot be told from data an encoder left out on purpose: lost bytes inside an interval show only as wrong
+//! pixels, while a restart marker out of order or a file that ends inside the data is damage (below).
+//!
+//! ```
+//! use brightkiln::imaging::jpeg::{self, Coding};
+//! // an 8 x 8 arithmetic-coded grey file: every quantizer 1, one block whose DC coefficient is 16
+//! let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+//! f.extend([1u8; 64]);
+//! f.extend([0xFF, 0xC9, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
+//! f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 0, 63, 0]);
+//! f.extend([0xD1, 0x20, 0xFF, 0xD9]); // the coded difference +16 and an end of block, then the end of the image
+//! let d = jpeg::decode(&f, &jpeg::DecodeOptions::default()).unwrap();
+//! assert_eq!(d.header.coding, Coding::Arithmetic);
+//! assert_eq!(d.raster.to_bytes(), vec![130; 64]); // 128 + 16 / 8
+//! ```
+//!
+//! A frame header may give a height of zero and leave it to a DNL marker after the first scan; such files are
+//! read as they arrive (the first scan's rows grow as they come, within the limits), and the header and
+//! [`JpegDecoder::snapshot`] wait for the height: the header says 0 and the snapshot is `None` until then. A
+//! missing or wrong DNL marker is damage: an error, or with [`DecodeOptions::allow_partial`] a warning, keeping the
+//! rows that were decoded (rows the marker adds beyond them are mid grey). Arithmetic-coded data cannot show where
+//! its rows end, so an arithmetic-coded first scan is buffered until the marker after it arrives: a DNL marker
+//! decides how many rows the data holds (bytes left unread before it are junk; rows past the data come from the
+//! zeros the coder supplies), and with any other marker the scan ends at the first row start where the data has
+//! reached it.
+//!
+//! # Damage
+//!
+//! Damage inside the image data (bad Huffman codes, missing or out-of-order restart markers, data that ends early)
+//! is an error, unless [`DecodeOptions::allow_partial`] is set: then decoding skips to the next restart marker
+//! (blocks it could not read are left mid grey, as are lossless samples) and records a warning. Damage outside the
+//! image (junk between segments, a missing end marker, bad metadata segments, data after the end) is a warning, or
+//! an error with [`DecodeOptions::strict`]. Every error and warning gives the byte where it was found.
+//!
+//! # Threads
+//!
+//! Rendering (the inverse transforms, upsampling, colour conversion and writing the raster, at any scale, and
+//! lossless output) runs on [`DecodeOptions::threads`] threads, one per core by default, in both
+//! [`finish`](JpegDecoder::finish) and [`snapshot`](JpegDecoder::snapshot). The work is cut into fixed bands of
+//! block rows and the raster's tiles, never by thread count, so the pixels are the same for every count; small
+//! images use one thread. Reading the entropy-coded data stays on the caller's thread, as the data arrives.
+//! [`JpegDecoder::with_cancel`] lets another thread stop a decode
+//! ([`ErrorKind::Cancelled`](super::ErrorKind::Cancelled)).
+//!
+//! ```
+//! use brightkiln::imaging::jpeg::{self, DecodeOptions, JpegDecoder};
+//! # fn tiny(w: u16, h: u16) -> Vec<u8> {
+//! #     let mut f = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+//! #     f.extend([1u8; 64]);
+//! #     f.extend([0xFF, 0xC0, 0, 11, 8, (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 1, 1, 0x11, 0]);
+//! #     for class in [0x00u8, 0x10] {
+//! #         f.extend([0xFF, 0xC4, 0, 20, class, 1]);
+//! #         f.extend([0u8; 16]);
+//! #     }
+//! #     f.extend([0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]);
+//! #     let bits = 2 * (w as usize).div_ceil(8) * (h as usize).div_ceil(8);
+//! #     let mut data = vec![0u8; bits.div_ceil(8)];
+//! #     if bits % 8 != 0 {
+//! #         *data.last_mut().unwrap() = (1u8 << (8 - bits % 8)) - 1;
+//! #     }
+//! #     f.extend(data);
+//! #     f.extend([0xFF, 0xD9]);
+//! #     f
+//! # }
+//! let file = tiny(640, 480);
+//! // one thread or one per core (the default): the same pixels
+//! let one = jpeg::decode(&file, &DecodeOptions { threads: 1, ..DecodeOptions::default() }).unwrap();
+//! let all = jpeg::decode(&file, &DecodeOptions::default()).unwrap();
+//! assert_eq!(one.raster, all.raster);
+//! // the same file in pieces, as it arrives over a network, with a preview half way
+//! let mut d = JpegDecoder::new(&DecodeOptions::default());
+//! for (i, piece) in file.chunks(100).enumerate() {
+//!     d.feed(piece).unwrap();
+//!     if i == file.len() / 200 {
+//!         assert!(d.snapshot().unwrap().is_some());
+//!     }
+//! }
+//! assert_eq!(d.finish().unwrap().raster, all.raster);
 //! ```
 
 mod arith;
@@ -220,7 +289,7 @@ pub struct JpegHeader {
     pub width: u32,
     /// Height in pixels, as stored.
     pub height: u32,
-    /// Bits per sample: 8 or 12.
+    /// Bits per sample: 8 or 12 for DCT-based files, 2 to 16 for lossless ones.
     pub precision: u8,
     /// How the image data is organised.
     pub process: Process,
@@ -343,7 +412,7 @@ impl Scale {
 /// let o = DecodeOptions::default();
 /// assert!(o.apply_orientation && o.keep_metadata && !o.strict && !o.allow_partial);
 /// assert_eq!((o.cmyk, o.upsampling), (CmykOutput::Rgb, Upsampling::Linear));
-/// assert_eq!((o.max_scans, o.scale), (1000, Scale::Full));
+/// assert_eq!((o.max_scans, o.scale, o.threads), (1000, Scale::Full, 0));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodeOptions {
@@ -370,6 +439,11 @@ pub struct DecodeOptions {
     /// Decode at full size (the default) or reduced by 2, 4 or 8, which is much cheaper: see [`Scale`]. Lossless
     /// files ignore it and always come out at full size.
     pub scale: Scale,
+    /// Threads for rendering (the inverse transforms, upsampling, colour conversion and writing the raster) in
+    /// [`JpegDecoder::finish`] and [`JpegDecoder::snapshot`]: 0 (the default) means one per core. The work is cut
+    /// into fixed bands and tiles, never by thread count, so the pixels are the same for every value; small images
+    /// use one thread. Reading the entropy-coded data is always one thread, as the data arrives.
+    pub threads: usize,
 }
 
 impl Default for DecodeOptions {
@@ -384,6 +458,7 @@ impl Default for DecodeOptions {
             upsampling: Upsampling::Linear,
             max_scans: 1000,
             scale: Scale::Full,
+            threads: 0,
         }
     }
 }

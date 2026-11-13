@@ -168,6 +168,29 @@
   repository against libjpeg-turbo 2.1.5: its arithmetic progressive, restart and sequential transcodes of our files
   and its `cjpeg -arithmetic -progressive` output decode exactly like its Huffman versions, and its `djpeg` reads
   our arithmetic files exactly like their Huffman twins.
+- Piece 2c3b, JPEG render threads and wrap-up: `DecodeOptions::threads` (0, the default, is one per core) runs the
+  rendering, in `finish` and `snapshot` alike (inverse transforms at every scale, upsampling, colour conversion,
+  lossless output), on the piece-1b `Runner`: planes are cut into fixed bands of 16 block rows per component and the
+  raster is built tile by tile, so the pixels are the same for every thread count; images of fewer than 65536 stored
+  samples render on one thread. Reading the entropy-coded data stays single-threaded and streaming.
+  `JpegDecoder::with_cancel` takes a flag that stops the next `feed` and any render in progress with
+  `ErrorKind::Cancelled` (sticky, like other errors). The `imaging::jpeg` module docs were rewritten as one guide
+  (reading, output, processes, damage, threads), the `imaging` module docs now name JPEG decoding, PNG encoding,
+  CMYK and the thread rule, and `JpegHeader::precision` gives the lossless range. Tests in
+  tests/imaging_jpeg_threads.rs: every process, Huffman and arithmetic, every scale, CMYK kept and converted, YCCK,
+  odd and nearest sampling, 12 and 16 bits, damaged and cut files and snapshots taken while feeding give the same
+  pixels for 1, 2, 3, 4, 7 and all threads; cancelling before, during and after feeding. An ignored bench
+  (tests/imaging_jpeg_bench.rs): a 6-megapixel photo-like image as baseline, progressive, 12-bit, lossless and
+  arithmetic files, one thread against all cores, whole against 64 KiB pieces (reading and render timed apart), and
+  every scale.
+- Piece 2c, JPEG decoding, in all: `imaging::jpeg` reads every non-hierarchical JPEG process in-house, sequential
+  (baseline and extended), progressive and lossless, each Huffman- or arithmetic-coded, at 2 to 16 bits, with 1, 3
+  or 4 components and any sampling, from whole files or pieces of any size (with previews of the image so far), at
+  full size or reduced by 2, 4 or 8, heights from DNL markers, metadata (density, EXIF with the orientation applied,
+  ICC, XMP, comments, other segments), a real `Mode::Cmyk` for ink, and damage either refused or skipped to the next
+  restart marker. Integer arithmetic throughout, so pixels are the same on every machine, for every way of feeding
+  the file and every thread count. Checked against a float reference, against Huffman twins for every arithmetic
+  file and against libjpeg-turbo, and fuzzed whole against pieces.
 
 ## 0.32.0 (2026-11-11)
 
