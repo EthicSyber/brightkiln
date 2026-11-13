@@ -13,8 +13,9 @@
 //! coded in one scan). [`JpegDecoder::snapshot`] renders the image as decoded so far, for previews while a file
 //! arrives; [`JpegDecoder::scans_done`] says how many scans have been read.
 //!
-//! Arithmetic-coded sequential files ([`Coding::Arithmetic`], 8 or 12 bits) decode to exactly the pixels of their
-//! Huffman-coded twins (the same coefficients). DAC segments set the coding models' conditioning (the bounds L and
+//! Arithmetic-coded files ([`Coding::Arithmetic`]) of every process, sequential, progressive (8 or 12 bits) and
+//! lossless (2 to 16 bits), decode to exactly the pixels of their Huffman-coded twins (the same coefficients or
+//! samples). DAC segments set the coding models' conditioning (the bounds L and
 //! U for DC differences, Kx for AC coefficients, per table); a file that gives none gets the defaults 0, 1 and 5.
 //! Arithmetic coding supplies zeros once its data reaches a marker, so data that is simply missing before a marker
 //! cannot be told from data an encoder left out on purpose: lost bytes inside an interval show only as wrong
@@ -41,7 +42,11 @@
 //! read as they arrive (the first scan's rows grow as they come, within the limits), and the header and
 //! [`JpegDecoder::snapshot`] wait for the height: the header says 0 and the snapshot is `None` until then. A
 //! missing or wrong DNL marker is damage: an error, or with [`DecodeOptions::allow_partial`] a warning, keeping the
-//! rows that were decoded (rows the marker adds beyond them are mid grey).
+//! rows that were decoded (rows the marker adds beyond them are mid grey). Arithmetic-coded data cannot show where
+//! its rows end, so an arithmetic-coded first scan is buffered until the marker after it arrives: a DNL marker
+//! decides how many rows the data holds (bytes left unread before it are junk; rows past the data come from the
+//! zeros the coder supplies), and with any other marker the scan ends at the first row start where the data has
+//! reached it.
 //!
 //! [`DecodeOptions::scale`] decodes at a half, a quarter or an eighth of the size for a fraction of the work.
 //!

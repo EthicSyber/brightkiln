@@ -48,6 +48,25 @@ pub fn ac_bins(t: usize) -> usize {
     4 * DC_BINS + t * AC_BINS
 }
 
+/// Bins per lossless table: S0, SS, SP, SN for each pair of neighbour classes, then two sets of X and M bins.
+pub const LL_BINS: usize = 158;
+
+pub fn ll_bins(t: usize) -> usize {
+    4 * DC_BINS + 4 * AC_BINS + t * LL_BINS
+}
+
+/// The class of a difference: 0 zero, 1 small positive, 2 small negative, 3 large positive, 4 large negative.
+pub fn class(d: i32, (l, u): (u8, u8)) -> u8 {
+    let mag = d.unsigned_abs();
+    if mag <= (1u32 << l) >> 1 {
+        0
+    } else if mag > 1u32 << u {
+        3 + (d < 0) as u8
+    } else {
+        1 + (d < 0) as u8
+    }
+}
+
 /// The encoder: `raw` holds output bytes before stuffing (carries ripple back through it).
 pub struct ArithW {
     pub raw: Vec<u8>,
@@ -59,7 +78,7 @@ pub struct ArithW {
 
 impl ArithW {
     pub fn new() -> ArithW {
-        ArithW { raw: Vec::new(), c: 0, a: 0x10000, ct: 11, bins: vec![0; 4 * DC_BINS + 4 * AC_BINS] }
+        ArithW { raw: Vec::new(), c: 0, a: 0x10000, ct: 11, bins: vec![0; 4 * DC_BINS + 4 * AC_BINS + 4 * LL_BINS] }
     }
 
     fn out(&mut self) {
@@ -176,12 +195,10 @@ impl ArithW {
         }
     }
 
-    /// A DC (or lossless) difference; `ctx` is the component's difference class, updated with bounds `(l, u)`.
-    pub fn dc(&mut self, base: usize, ctx: &mut u8, (l, u): (u8, u8), diff: i32) {
-        let s0 = base + *ctx as usize;
+    /// A difference with its S0, SS, SP, SN bins at `s0` and its X bins at `x`.
+    fn diff(&mut self, s0: usize, x: usize, diff: i32) {
         if diff == 0 {
             self.put(s0, false);
-            *ctx = 0;
             return;
         }
         self.put(s0, true);
@@ -192,15 +209,55 @@ impl ArithW {
         if mag == 1 {
             self.put(st, false);
         } else {
-            self.magnitude(st, base + 20, false, mag - 1);
+            self.magnitude(st, x, false, mag - 1);
         }
-        *ctx = if mag <= (1 << l) >> 1 {
-            0
-        } else if mag > 1 << u {
-            12 + 4 * neg as u8
-        } else {
-            4 + 4 * neg as u8
-        };
+    }
+
+    /// A DC difference; `ctx` is the component's difference context (four times its class), updated with bounds
+    /// `lu`.
+    pub fn dc(&mut self, base: usize, ctx: &mut u8, lu: (u8, u8), diff: i32) {
+        self.diff(base + *ctx as usize, base + 20, diff);
+        *ctx = 4 * class(diff, lu);
+    }
+
+    /// A lossless difference given the classes of the left (`ca`) and upper (`cb`) neighbours' differences.
+    pub fn ll(&mut self, base: usize, (ca, cb): (u8, u8), diff: i32) {
+        let s0 = base + 4 * (5 * ca as usize + cb as usize);
+        self.diff(s0, base + 100 + if cb >= 3 { 29 } else { 0 }, diff);
+    }
+
+    /// A progressive AC refinement of coefficients `ss` to `se` at bit `al`; `coef(k)` is the full coefficient at
+    /// zigzag index `k`.
+    pub fn ac_refine(&mut self, base: usize, (ss, se): (usize, usize), al: u8, coef: impl Fn(usize) -> i32) {
+        let now = |k: usize| coef(k).unsigned_abs() >> al;
+        let ke = (1..=se).rev().find(|&k| now(k) != 0).unwrap_or(0);
+        let kex = (1..=ke).rev().find(|&k| now(k) >> 1 != 0).unwrap_or(0);
+        let mut k = ss;
+        while k <= ke {
+            let mut st = base + 3 * (k - 1);
+            if k > kex {
+                self.put(st, false);
+            }
+            loop {
+                let v = now(k);
+                if v != 0 {
+                    if v >> 1 != 0 {
+                        self.put(st + 2, v & 1 == 1);
+                    } else {
+                        self.put(st + 1, true);
+                        self.fixed(coef(k) < 0);
+                    }
+                    break;
+                }
+                self.put(st + 1, false);
+                st += 3;
+                k += 1;
+            }
+            k += 1;
+        }
+        if k <= se {
+            self.put(base + 3 * (k - 1), true);
+        }
     }
 
     /// AC coefficients `ss` to `se` given by zigzag index (`val(k)`, already shifted by any point transform).
@@ -410,4 +467,194 @@ pub fn arith_seq(s: &Spec, e: &Enc, o: ArOpts) -> (Vec<u8>, Vec<usize>) {
         }
     }
     (out, scans)
+}
+
+/// The arithmetic-coded twin of [`prog_file`]: the same scans (SOF10, no DHT segments, a DAC segment before the
+/// first scan as `o.dac` says), each scan's data the same coefficient bits arithmetic-coded. Returns the file and
+/// where each scan's data starts.
+pub fn arith_prog(s: &Spec, e: &Enc, script: &[PScan], o: ArOpts) -> (Vec<u8>, Vec<usize>) {
+    let g = geo(s);
+    let (cond, kx, dac) = conditioning(o.dac);
+    let (mut f, ids) = prog_prefix(&e.file);
+    let sof = seg_walk(&f, |m| m == 0xC2);
+    f[sof + 1] = 0xCA;
+    if let Some(d) = &dac {
+        seg(&mut f, 0xCC, d);
+    }
+    let nt = if s.color.comps() == 1 { 1 } else { 2 };
+    let tq = |ci: usize| if ci == 0 { 0 } else { nt - 1 };
+    let mut scans = Vec::new();
+    for sc in script {
+        let mut sos = vec![sc.comps.len() as u8];
+        for &ci in &sc.comps {
+            sos.extend([ids[ci], (tq(ci) << 4 | tq(ci)) as u8]);
+        }
+        sos.extend([sc.ss, sc.se, sc.ah << 4 | sc.al]);
+        seg(&mut f, 0xDA, &sos);
+        scans.push(f.len());
+        let mcus = scan_mcus(s, &g, &sc.comps);
+        let (ss, se, al) = (sc.ss as usize, sc.se as usize, sc.al);
+        let data = arith_intervals(&mcus, s.restart as usize, o.strip, |w, ci, bi, preds, ctx| {
+            let si = sc.comps.iter().position(|&c| c == ci).unwrap();
+            let t = tq(ci);
+            let b = &e.coef[ci][bi * 64..bi * 64 + 64];
+            match (sc.ss, sc.ah) {
+                (0, 0) => {
+                    let x = b[0] >> al;
+                    w.dc(dc_bins(t), &mut ctx[si], cond[t], x - preds[si]);
+                    preds[si] = x;
+                }
+                (0, _) => w.fixed((b[0] >> al) & 1 == 1),
+                (_, 0) => w.ac(ac_bins(t), kx[t], (ss, se), |k| {
+                    let m = (b[ZZ[k]].unsigned_abs() >> al) as i32;
+                    if b[ZZ[k]] < 0 {
+                        -m
+                    } else {
+                        m
+                    }
+                }),
+                _ => w.ac_refine(ac_bins(t), (ss, se), al, |k| b[ZZ[k]]),
+            }
+        });
+        f.extend(data);
+    }
+    f.extend([0xFF, 0xD9]);
+    (f, scans)
+}
+
+/// The arithmetic-coded twin of a lossless file made by [`encode_lossless`]: SOF3 becomes SOF11, the DHT segments
+/// go, a DAC segment comes before the first scan (as `o.dac` says), and each scan codes the same differences with
+/// the two-dimensional conditioning (the left and upper neighbours' difference classes, zero at the image's and the
+/// restart interval's edges). The planes are those of the Huffman file.
+pub fn arith_lossless(s: &Spec, le: &LEnc, o: ArOpts) -> LEnc {
+    let f = &le.file;
+    let g = geo(s);
+    let (cond, _, dac) = conditioning(o.dac);
+    let (mcux, mcuy) = (s.w.div_ceil(g.hmax), s.h.div_ceil(g.vmax));
+    let dims: Vec<(usize, usize, usize, usize)> =
+        g.c.iter().zip(&s.hv).map(|(&(cw, ch, _, _), &(h, v))| (cw, ch, mcux * h, mcuy * v)).collect();
+    let n = s.color.comps();
+    let ids: Vec<u8> = {
+        let sof = seg_walk(f, |m| m == 0xC3);
+        (0..n).map(|i| f[sof + 10 + 3 * i]).collect()
+    };
+    let mut out = vec![0xFF, 0xD8];
+    let mut scans = Vec::new();
+    let mut i = 2;
+    let mut dac_done = false;
+    loop {
+        let m = f[i + 1];
+        if m == 0xD9 {
+            out.extend([0xFF, 0xD9]);
+            break;
+        }
+        let len = (f[i + 2] as usize) << 8 | f[i + 3] as usize;
+        let body = &f[i + 4..i + 2 + len];
+        i += 2 + len;
+        match m {
+            0xC4 => {}
+            0xC3 => seg(&mut out, 0xCB, body),
+            0xDA => {
+                if let (Some(d), false) = (&dac, dac_done) {
+                    seg(&mut out, 0xCC, d);
+                    dac_done = true;
+                }
+                seg(&mut out, 0xDA, body);
+                scans.push(out.len());
+                let ns = body[0] as usize;
+                let comps: Vec<(usize, usize)> = (0..ns)
+                    .map(|k| (ids.iter().position(|&x| x == body[1 + 2 * k]).unwrap(), (body[2 + 2 * k] >> 4) as usize))
+                    .collect();
+                let (pred, pt) = (body[1 + 2 * ns], body[3 + 2 * ns] & 15);
+                // the MCUs: lists of (component, x, y); and each sample's MCU
+                let mut mcus: Vec<Vec<(usize, usize, usize)>> = Vec::new();
+                if ns == 1 {
+                    let ci = comps[0].0;
+                    let (cw, ch, _, _) = dims[ci];
+                    for y in 0..ch {
+                        for x in 0..cw {
+                            mcus.push(vec![(ci, x, y)]);
+                        }
+                    }
+                } else {
+                    for my in 0..mcuy {
+                        for mx in 0..mcux {
+                            let mut mm = Vec::new();
+                            for &(ci, _) in &comps {
+                                let (h, v) = s.hv[ci];
+                                for y in 0..v {
+                                    for x in 0..h {
+                                        mm.push((ci, mx * h + x, my * v + y));
+                                    }
+                                }
+                            }
+                            mcus.push(mm);
+                        }
+                    }
+                }
+                let mut mcu_of: Vec<Vec<usize>> = dims.iter().map(|d| vec![usize::MAX; d.2 * d.3]).collect();
+                for (k, mm) in mcus.iter().enumerate() {
+                    for &(ci, x, y) in mm {
+                        mcu_of[ci][y * dims[ci].2 + x] = k;
+                    }
+                }
+                let mut cls: Vec<Vec<u8>> = dims.iter().map(|d| vec![0; d.2 * d.3]).collect();
+                let ri = s.restart as usize;
+                let per = if ri == 0 { mcus.len().max(1) } else { ri };
+                for (nc, chunk) in mcus.chunks(per).enumerate() {
+                    if nc > 0 {
+                        out.extend([0xFF, 0xD0 + ((nc - 1) % 8) as u8]);
+                    }
+                    let start = nc * per;
+                    let mut w = ArithW::new();
+                    for mm in chunk {
+                        for &(ci, x, y) in mm {
+                            let &(_, x0, y0) = mcus[start].iter().find(|e| e.0 == ci).unwrap();
+                            let bw = dims[ci].2;
+                            let at = |xx: usize, yy: usize| le.planes[ci].0[yy * bw + xx] >> pt;
+                            let px = if (x, y) == (x0, y0) {
+                                1 << (s.precision - pt - 1)
+                            } else if y == y0 {
+                                at(x - 1, y)
+                            } else if x == 0 {
+                                at(x, y - 1)
+                            } else {
+                                let (ra, rb, rc) = (at(x - 1, y), at(x, y - 1), at(x - 1, y - 1));
+                                match pred {
+                                    1 => ra,
+                                    2 => rb,
+                                    3 => rc,
+                                    4 => ra + rb - rc,
+                                    5 => ra + ((rb - rc) >> 1),
+                                    6 => rb + ((ra - rc) >> 1),
+                                    _ => (ra + rb) >> 1,
+                                }
+                            };
+                            let mut d = (at(x, y) - px).rem_euclid(65536);
+                            if d > 32768 {
+                                d -= 65536;
+                            }
+                            let near = |xx: usize, yy: usize| {
+                                let j = yy * bw + xx;
+                                if mcu_of[ci][j] >= start {
+                                    cls[ci][j]
+                                } else {
+                                    0
+                                }
+                            };
+                            let ca = if x > 0 { near(x - 1, y) } else { 0 };
+                            let cb = if y > 0 { near(x, y - 1) } else { 0 };
+                            let t = comps.iter().find(|c| c.0 == ci).unwrap().1;
+                            w.ll(ll_bins(t), (ca, cb), d);
+                            cls[ci][y * bw + x] = class(d, cond[t]);
+                        }
+                    }
+                    out.extend(w.finish(o.strip));
+                }
+                i = data_end(f, i);
+            }
+            _ => seg(&mut out, m, body),
+        }
+    }
+    LEnc { file: out, planes: le.planes.clone(), scans }
 }

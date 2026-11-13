@@ -41,10 +41,16 @@ const STATES: [(u16, u8, u8, bool); 114] = [
 /// The fixed one-half state.
 const FIXED: u8 = 113;
 
-/// Statistics bins per DC (and lossless) conditioning table: S0, SS, SP and SN for each of the five difference
-/// classes (0 to 19), then the magnitude-category bins X1 to X15 (20 to 34) and the magnitude-bit bins M2 to M15
-/// (34 + 1 to 48; Mk sits 14 past Xk).
-pub(crate) const DC_BINS: usize = 49;
+/// Statistics bins per DC (and lossless) conditioning table. A DC table uses the first 49: S0, SS, SP and SN for each
+/// of the five difference classes (0 to 19), then the magnitude-category bins X1 to X15 (20 to 34) and the
+/// magnitude-bit bins M2 to M15 (35 to 48; Mk sits 14 past Xk). A lossless table uses all of them: S0, SS, SP and SN
+/// for each of the 25 pairs of the left and upper samples' difference classes (0 to 99), then one set of X and M bins
+/// (100 to 128) used when the upper difference is small and one (129 to 157) when it is large.
+pub(crate) const DC_BINS: usize = 158;
+/// Where a lossless table's two magnitude sets start, past its base.
+const LL_X: usize = 100;
+/// Bins in one set of X and M bins.
+const XM_SET: usize = 29;
 /// Statistics bins per AC conditioning table: three per coefficient index 1 to 63 (end of block, zero or not,
 /// first magnitude decision), then X2 to X15 and M2 to M15 for indices up to Kx (189 to 216) and again for those
 /// past it (217 to 244).
@@ -62,6 +68,19 @@ pub(crate) fn dc_base(t: usize) -> usize {
 /// The offset of AC table `t`'s bins.
 pub(crate) fn ac_base(t: usize) -> usize {
     AC_START + t * AC_BINS
+}
+
+/// The class of a difference under the conditioning bounds `(l, u)`: 0 zero (magnitude at most 2^L / 2), 1 small
+/// positive, 2 small negative (at most 2^U), 3 large positive, 4 large negative.
+pub(crate) fn class(d: i32, (l, u): (u8, u8)) -> u8 {
+    let (mag, neg) = (d.unsigned_abs(), (d < 0) as u8);
+    if mag <= (1u32 << l) >> 1 {
+        0
+    } else if mag > 1u32 << u {
+        3 + neg
+    } else {
+        1 + neg
+    }
 }
 
 /// The decoder's registers and input position between MCUs, copied to roll back an MCU that ran out of input.
@@ -133,11 +152,18 @@ pub(crate) struct ArithReader<'a> {
     /// Reading needed bytes that have not arrived yet: the caller must roll back and wait.
     pub(crate) starved: bool,
     stats: &'a mut Stats,
+    /// The end of the file ends the data like a marker (zeros supplied, not counted as made up).
+    eof_marker: bool,
 }
 
 impl<'a> ArithReader<'a> {
     pub(crate) fn new(d: &'a [u8], s: ArithState, end: bool, stats: &'a mut Stats) -> ArithReader<'a> {
-        ArithReader { d, s, end, starved: false, stats }
+        ArithReader { d, s, end, starved: false, stats, eof_marker: false }
+    }
+
+    /// Treats the end of the file as a marker that ends the data.
+    pub(crate) fn eof_is_marker(&mut self) {
+        self.eof_marker = true;
     }
 
     /// Bytes made up past the end of the file were used.
@@ -156,7 +182,9 @@ impl<'a> ArithReader<'a> {
             return 0;
         }
         let Some(&b) = self.d.get(s.pos) else {
-            if self.end {
+            if self.end && self.eof_marker {
+                s.marker = true;
+            } else if self.end {
                 s.eof = true;
                 s.pads += 1;
             } else {
@@ -178,7 +206,9 @@ impl<'a> ArithReader<'a> {
                 0
             }
             None => {
-                if self.end {
+                if self.end && self.eof_marker {
+                    s.marker = true;
+                } else if self.end {
                     s.eof = true;
                     s.pads += 1;
                 } else {
@@ -286,26 +316,31 @@ impl<'a> ArithReader<'a> {
         Ok(v)
     }
 
-    /// Decodes a DC (or lossless) difference with the table whose bins start at `base`; `ctx` is the component's
-    /// difference class (0 zero, 4 small positive, 8 small negative, 12 large positive, 16 large negative), set
-    /// from this difference with the conditioning bounds `(l, u)`.
-    pub(crate) fn dc_diff(&mut self, base: usize, ctx: &mut u8, (l, u): (u8, u8)) -> Result<i32, &'static str> {
-        let s0 = base + *ctx as usize;
+    /// Decodes a difference whose S0, SS, SP and SN bins start at `s0` and whose X bins start at `x`.
+    fn diff(&mut self, s0: usize, x: usize) -> Result<i32, &'static str> {
         if self.decide(s0) == 0 {
-            *ctx = 0;
             return Ok(0);
         }
         let neg = self.decide(s0 + 1) == 1;
         let st = s0 + 2 + neg as usize;
-        let mag = if self.decide(st) == 0 { 1 } else { self.magnitude(st, base + 20, false)? + 1 };
-        *ctx = if mag <= (1i32 << l) >> 1 {
-            0
-        } else if mag > 1i32 << u {
-            12 + 4 * neg as u8
-        } else {
-            4 + 4 * neg as u8
-        };
+        let mag = if self.decide(st) == 0 { 1 } else { self.magnitude(st, x, false)? + 1 };
         Ok(if neg { -mag } else { mag })
+    }
+
+    /// Decodes a DC difference with the table whose bins start at `base`; `ctx` is the component's difference
+    /// context (four times its [`class`]), set from this difference with the conditioning bounds `(l, u)`.
+    pub(crate) fn dc_diff(&mut self, base: usize, ctx: &mut u8, lu: (u8, u8)) -> Result<i32, &'static str> {
+        let d = self.diff(base + *ctx as usize, base + 20)?;
+        *ctx = 4 * class(d, lu);
+        Ok(d)
+    }
+
+    /// Decodes a lossless difference with the table whose bins start at `base`, given the classes of the
+    /// differences of the samples to the left (`ca`) and above (`cb`).
+    pub(crate) fn ll_diff(&mut self, base: usize, (ca, cb): (u8, u8)) -> Result<i32, &'static str> {
+        let s0 = base + 4 * (5 * ca as usize + cb as usize);
+        let x = base + LL_X + if cb >= 3 { XM_SET } else { 0 };
+        self.diff(s0, x)
     }
 
     /// Decodes AC coefficients `ss` to `se` of a block (sequential, or a progressive first scan) with the table

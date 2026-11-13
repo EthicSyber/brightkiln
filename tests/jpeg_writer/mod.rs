@@ -1502,7 +1502,7 @@ pub fn dnl_seg(body: &[u8]) -> Vec<u8> {
 /// The file with its frame header's height set to zero and a DNL segment placed as `d` says.
 pub fn with_dnl(f: &[u8], d: Dnl) -> Vec<u8> {
     let mut g = f.to_vec();
-    let sof = seg_walk(&g, |m| (0xC0..=0xC3).contains(&m));
+    let sof = seg_walk(&g, |m| (0xC0..=0xC3).contains(&m) || (0xC9..=0xCB).contains(&m));
     g[sof + 5..sof + 7].fill(0);
     let end = first_scan(&g).1;
     let (at, seg) = match d {

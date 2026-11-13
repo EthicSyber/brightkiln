@@ -146,12 +146,7 @@ fn structural_errors() {
         g[i] = v;
         g
     };
-    for (code, msg) in [
-        (0xCA, "arithmetic-coded progressive JPEG is not supported yet"),
-        (0xCB, "arithmetic-coded lossless JPEG is not supported yet"),
-        (0xC5, "hierarchical JPEG is not supported"),
-        (0xF7, "JPEG-LS files are not supported"),
-    ] {
+    for (code, msg) in [(0xC5, "hierarchical JPEG is not supported"), (0xF7, "JPEG-LS files are not supported")] {
         let e = err_of(&with(sof + 1, code));
         assert_eq!(e.message, msg);
         assert_eq!(e.offset, Some(sof as u64));
@@ -734,7 +729,6 @@ fn lossless_problems() {
     let sof = find(&f, &[0xFF, 0xC3]);
     assert_eq!(err_msg(&with(sof + 4, 1)), "1-bit precision is not supported for lossless JPEG (2 to 16 bits)");
     assert_eq!(err_msg(&with(sof + 4, 17)), "17-bit precision is not supported for lossless JPEG (2 to 16 bits)");
-    assert_eq!(err_msg(&with(sof + 1, 0xCB)), "arithmetic-coded lossless JPEG is not supported yet");
     assert_eq!(jpeg::probe(&f).unwrap().process, Process::Lossless);
     // a difference category past 16: the first sample's symbol renamed in the table
     let s0 = size_of(e.planes[0].0[0] - 128) as u8;

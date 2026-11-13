@@ -191,6 +191,18 @@ struct Scan {
     search: usize,
     /// Arithmetic-coded scans: the decoder, its statistics and conditioning.
     ar: Option<Box<ArScan>>,
+    /// An arithmetic-coded first scan waiting on its height: where the look for the marker after its data resumes,
+    /// and where its data stops when that marker is not a DNL marker.
+    look: usize,
+    stop: Option<usize>,
+}
+
+/// What lies after an arithmetic-coded first scan whose height waits on a DNL marker.
+enum Ahead {
+    /// A DNL marker: the scan's MCU count (0 when the segment is malformed; the segment itself reports that).
+    Total(u64),
+    /// Another marker, or the end of the file: where the data stops.
+    Stop(usize),
 }
 
 /// An arithmetic-coded scan's decoder state.
@@ -205,6 +217,9 @@ struct ArScan {
     /// The conditioning in force when the scan began: DC bounds (L, U) and AC Kx per table.
     cond: [(u8, u8); 4],
     kx: [u8; 4],
+    /// Lossless scans, per scan component: the class of each sample's difference (see [`arith::class`]), by sample
+    /// index; read only for neighbours in the current restart interval.
+    cls: [Vec<u8>; 4],
 }
 
 /// Bytes an arithmetic coder may leave unread before the marker that ends its data (the end of its final flush):
@@ -407,6 +422,47 @@ fn correct(r: &mut Reader, c: &mut i16, p1: i32) {
     }
 }
 
+/// Decodes one block of an arithmetic-coded progressive AC refinement scan (band `ss..=se`, bit `al`): past the
+/// last coefficient already non-zero an end-of-block decision comes first; a coefficient already non-zero gets a
+/// correction bit, a zero one says whether it becomes non-zero (then its sign).
+fn ar_ac_refine(
+    rd: &mut ArithReader,
+    base: usize,
+    blk: &mut [i16; 64],
+    (ss, se, al): (u8, u8, u8),
+) -> Result<(), &'static str> {
+    let p1 = 1i32 << al;
+    let (mut k, se) = (ss as usize, se as usize);
+    let kex = (1..=se).rev().find(|&k| blk[ZIGZAG[k] as usize] != 0).unwrap_or(0);
+    while k <= se {
+        let mut st = base + 3 * (k - 1);
+        if k > kex && rd.decide(st) == 1 {
+            break;
+        }
+        loop {
+            let z = ZIGZAG[k] as usize;
+            if blk[z] != 0 {
+                if rd.decide(st + 2) == 1 && (blk[z] as i32 & p1) == 0 {
+                    let v = blk[z] as i32;
+                    blk[z] = clamp16(if v >= 0 { v + p1 } else { v - p1 });
+                }
+                break;
+            }
+            if rd.decide(st + 1) == 1 {
+                blk[z] = (if rd.fixed() == 1 { -p1 } else { p1 }) as i16;
+                break;
+            }
+            st += 3;
+            k += 1;
+            if k > se {
+                return Err("an arithmetic-coded zero run goes past the end of its band");
+            }
+        }
+        k += 1;
+    }
+    Ok(())
+}
+
 /// Decodes one block of a progressive AC refinement scan (band `ss..=se`, bit `al`).
 fn ac_refine(
     r: &mut Reader,
@@ -496,8 +552,8 @@ fn ll_positions(frame: &Frame, sc: &Scan, mcu: u64, out: &mut [LlPos; 10]) -> us
     n
 }
 
-/// Decodes the samples of one lossless MCU straight into the frame; also says whether any sample was out of range
-/// (and clamped).
+/// Decodes the samples of one lossless MCU straight into the frame, each difference from `diff(scan component,
+/// position)`; also says whether any sample was out of range (and clamped).
 ///
 /// The first sample of a restart interval is predicted as half the range, the rest of that line from the left and
 /// the first column from above; everything else uses the scan's predictor. Differences are modulo 2^16.
@@ -505,8 +561,8 @@ fn ll_mcu(
     frame: &mut Frame,
     sc: &Scan,
     pos: &[LlPos],
-    r: &mut Reader,
     (pred, pt): (u8, u8),
+    mut diff: impl FnMut(usize, LlPos) -> Result<i32, String>,
 ) -> (Result<(), String>, bool) {
     let mut first = [(0, 0, 0, 0); 10];
     let nf = ll_positions(frame, sc, sc.start, &mut first);
@@ -516,7 +572,7 @@ fn ll_mcu(
     for &(ci, x, y, idx) in pos {
         let si = sc.comps.iter().position(|c| c.0 == ci).expect("the MCU's components are the scan's");
         let (_, x0, y0, _) = *first[..nf].iter().find(|e| e.0 == ci).expect("every component starts the interval");
-        let c = &mut frame.comps[ci];
+        let c = &frame.comps[ci];
         let bw = c.bw;
         let at = |i: usize| (c.samples[i] >> pt) as i32;
         let px = if (x, y) == (x0, y0) {
@@ -537,15 +593,12 @@ fn ll_mcu(
                 _ => (ra + rb) >> 1,
             }
         };
-        let t = match r.huff(table(&sc.comps[si].1)) {
-            Ok(t) => t as u32,
-            Err(m) => return (Err(m.to_string()), clamped),
+        let d = match diff(si, (ci, x, y, idx)) {
+            Ok(d) => d,
+            Err(m) => return (Err(m), clamped),
         };
-        if t > 16 {
-            return (Err(format!("bad lossless difference category {t}")), clamped);
-        }
-        let diff = if t == 16 { 32768 } else { r.receive(t) };
-        let mut v = (px + diff).rem_euclid(65536);
+        let c = &mut frame.comps[ci];
+        let mut v = (px + d).rem_euclid(65536);
         if v > maxx {
             v = maxx;
             clamped = true;
@@ -699,6 +752,8 @@ impl JpegDecoder {
             if let Some(ar) = sc.ar.as_mut() {
                 ar.st.pos = ar.st.pos.saturating_sub(keep);
             }
+            sc.look = sc.look.saturating_sub(keep);
+            sc.stop = sc.stop.map(|p| p.saturating_sub(keep));
         }
     }
 
@@ -819,9 +874,7 @@ impl JpegDecoder {
     fn segment(&mut self, code: u8, body: &[u8], at: u64) -> Result<(), ImagingError> {
         let fail = |m: &str| Err(ImagingError::format(m).at(at));
         match code {
-            0xC0..=0xC3 | 0xC9 => self.frame(code, body, at),
-            0xCA => fail("arithmetic-coded progressive JPEG is not supported yet"),
-            0xCB => fail("arithmetic-coded lossless JPEG is not supported yet"),
+            0xC0..=0xC3 | 0xC9..=0xCB => self.frame(code, body, at),
             0xCC => self.dac(body, at),
             0xC5..=0xC7 | 0xCD..=0xCF | 0xDE | 0xDF => fail("hierarchical JPEG is not supported"),
             0xF7 => fail("JPEG-LS files are not supported"),
@@ -895,7 +948,8 @@ impl JpegDecoder {
             return fail("the frame header's length does not match its component count".into());
         }
         let arith = code >= 0xC9;
-        let lossless = code == 0xC3;
+        let lossless = code == 0xC3 || code == 0xCB;
+        let progressive = code == 0xC2 || code == 0xCA;
         if lossless {
             if !(2..=16).contains(&p) {
                 return fail(format!("{p}-bit precision is not supported for lossless JPEG (2 to 16 bits)"));
@@ -945,11 +999,6 @@ impl JpegDecoder {
         if wid == 0 {
             return fail("the image width is zero".into());
         }
-        if hgt == 0 && arith {
-            return fail(
-                "a height of zero (set later by a DNL marker) is not supported yet in arithmetic-coded files".into(),
-            );
-        }
         self.opts.limits.check(wid as u64, hgt.max(1) as u64).map_err(|e| e.at(at))?;
         let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
         let vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
@@ -981,15 +1030,14 @@ impl JpegDecoder {
         }
         let process = match code {
             0xC0 => Process::Baseline,
-            0xC2 => Process::Progressive,
-            0xC3 => Process::Lossless,
+            0xC2 | 0xCA => Process::Progressive,
+            0xC3 | 0xCB => Process::Lossless,
             _ => Process::Extended,
         };
         let components =
             comps.iter().map(|c| Component { id: c.id, h: c.h as u8, v: c.v as u8, quant_table: c.tq }).collect();
         let wait = (hgt == 0).then(Wait::default);
-        self.frame =
-            Some(Frame { comps, hmax, vmax, mcux, progressive: code == 0xC2, lossless, precision: p, arith, wait });
+        self.frame = Some(Frame { comps, hmax, vmax, mcux, progressive, lossless, precision: p, arith, wait });
         self.header = Some(JpegHeader {
             width: wid as u32,
             height: hgt as u32,
@@ -1254,6 +1302,7 @@ impl JpegDecoder {
                 tno,
                 cond: self.cond,
                 kx: self.kx,
+                cls: Default::default(),
             })
         });
         self.scans += 1;
@@ -1277,6 +1326,8 @@ impl JpegDecoder {
             scanned_to: self.pos,
             search: self.pos,
             ar,
+            look: self.pos,
+            stop: None,
         });
         self.state = State::Scan;
         Ok(())
@@ -1628,7 +1679,27 @@ impl JpegDecoder {
                         return Ok(false);
                     }
                     if let Some(rows) = self.frame.as_ref().and_then(|f| f.wait.as_ref()).map(|w| w.rows) {
-                        if sc.next.is_multiple_of(sc.per_row) && sc.eobrun == 0 {
+                        if let Some(ar) = &sc.ar {
+                            // the bits cannot show where arithmetic-coded data ends: the marker after it decides
+                            let st = ar.st;
+                            if sc.total == u64::MAX && sc.stop.is_none() {
+                                match self.look_ahead(sc, end) {
+                                    None => return Ok(false),
+                                    Some(Ahead::Total(t)) => {
+                                        sc.total = t;
+                                        continue;
+                                    }
+                                    Some(Ahead::Stop(p)) => sc.stop = Some(p),
+                                }
+                            }
+                            if let Some(p) = sc.stop {
+                                if sc.next.is_multiple_of(sc.per_row) && (st.pos >= p || st.eof) {
+                                    sc.bits = BitState::at(p);
+                                    sc.phase = Phase::Done;
+                                    continue;
+                                }
+                            }
+                        } else if sc.next.is_multiple_of(sc.per_row) && sc.eobrun == 0 {
                             if let Some(p) = self.data_ended(sc, end) {
                                 sc.bits = BitState::at(p);
                                 sc.phase = Phase::Done;
@@ -1642,11 +1713,25 @@ impl JpegDecoder {
                         }
                     }
                     if let Some(ll) = sc.lossless {
+                        if let Some(mut ar) = sc.ar.take() {
+                            let r = self.ll_arith(sc, &mut ar, end, ll);
+                            sc.ar = Some(ar);
+                            if !r? {
+                                return Ok(false);
+                            }
+                            continue;
+                        }
                         let frame = self.frame.as_mut().expect("a scan has a frame");
                         let mut pos = [(0, 0, 0, 0); 10];
                         let n = ll_positions(frame, sc, sc.next, &mut pos);
                         let mut rd = Reader::new(&self.buf, sc.bits, end);
-                        let (mut res, clamped) = ll_mcu(frame, sc, &pos[..n], &mut rd, ll);
+                        let (mut res, clamped) = ll_mcu(frame, sc, &pos[..n], ll, |si, _| {
+                            let t = rd.huff(table(&sc.comps[si].1)).map_err(|m| m.to_string())? as u32;
+                            if t > 16 {
+                                return Err(format!("bad lossless difference category {t}"));
+                            }
+                            Ok(if t == 16 { 32768 } else { rd.receive(t) })
+                        });
                         if rd.starved {
                             return Ok(false);
                         }
@@ -1701,6 +1786,9 @@ impl JpegDecoder {
                     }
                     if let Some(ar) = sc.ar.as_mut() {
                         let mut rd = ArithReader::new(&self.buf, ar.st, end, &mut ar.stats);
+                        if end && sc.stop.is_some_and(|p| p >= self.buf.len()) {
+                            rd.eof_is_marker();
+                        }
                         let mut preds = sc.preds;
                         let mut dctx = ar.dctx;
                         let mut res = Ok(());
@@ -1708,17 +1796,36 @@ impl JpegDecoder {
                         for (si, &(ci, _, _)) in sc.comps.iter().enumerate() {
                             let n = if sc.comps.len() == 1 { 1 } else { frame.comps[ci].h * frame.comps[ci].v };
                             let (td, ta) = (ar.tno[si].0 as usize, ar.tno[si].1 as usize);
+                            let (dcb, acb, lu, kx) = (arith::dc_base(td), arith::ac_base(ta), ar.cond[td], ar.kx[ta]);
                             for _ in 0..n {
                                 if res.is_ok() {
-                                    let blk = &mut tmp[k];
-                                    *blk = [0; 64];
-                                    res = rd.dc_diff(arith::dc_base(td), &mut dctx[si], ar.cond[td]).and_then(|d| {
-                                        preds[si] = preds[si].wrapping_add(d);
-                                        blk[0] = clamp16(preds[si]);
-                                        rd.ac_first(arith::ac_base(ta), ar.kx[ta], (1, 63), |k, v| {
-                                            blk[ZIGZAG[k] as usize] = clamp16(v)
-                                        })
-                                    });
+                                    let (blk, pred, ctx) = (&mut tmp[k], &mut preds[si], &mut dctx[si]);
+                                    res = match sc.prog {
+                                        None => {
+                                            *blk = [0; 64];
+                                            rd.dc_diff(dcb, ctx, lu).and_then(|d| {
+                                                *pred = pred.wrapping_add(d);
+                                                blk[0] = clamp16(*pred);
+                                                rd.ac_first(acb, kx, (1, 63), |k, v| {
+                                                    blk[ZIGZAG[k] as usize] = clamp16(v)
+                                                })
+                                            })
+                                        }
+                                        Some((0, _, 0, al)) => rd.dc_diff(dcb, ctx, lu).map(|d| {
+                                            *pred = pred.wrapping_add(d);
+                                            blk[0] = clamp16_wide((*pred as i64) << al);
+                                        }),
+                                        Some((0, _, _, al)) => {
+                                            if rd.fixed() == 1 {
+                                                blk[0] = clamp16(blk[0] as i32 | 1 << al);
+                                            }
+                                            Ok(())
+                                        }
+                                        Some((ss, se, 0, al)) => rd.ac_first(acb, kx, (ss, se), |k, v| {
+                                            blk[ZIGZAG[k] as usize] = clamp16_wide((v as i64) << al)
+                                        }),
+                                        Some((ss, se, _, al)) => ar_ac_refine(&mut rd, acb, blk, (ss, se, al)),
+                                    };
                                 }
                                 k += 1;
                             }
@@ -1877,6 +1984,113 @@ impl JpegDecoder {
                 }
             }
         }
+    }
+
+    /// While an arithmetic-coded first scan waits on its height: looks for the first marker after its data that is
+    /// not a restart marker (resuming where the last look stopped); `None` when more input is needed.
+    fn look_ahead(&self, sc: &mut Scan, end: bool) -> Option<Ahead> {
+        let buf = &self.buf;
+        let mut i = sc.look;
+        loop {
+            let Some((_, p, c)) = find_marker(buf, i) else {
+                if end {
+                    return Some(Ahead::Stop(buf.len()));
+                }
+                sc.look = buf.len().saturating_sub(1).max(i);
+                return None;
+            };
+            if (0xD0..=0xD7).contains(&c) {
+                i = p + 2;
+                continue;
+            }
+            if c != 0xDC {
+                return Some(Ahead::Stop(p));
+            }
+            sc.look = p;
+            let have = buf.len() - p;
+            if have < 4 || (have < 6 && be16(buf, p + 2) == 4) {
+                return if end { Some(Ahead::Stop(p)) } else { None };
+            }
+            let nl = if be16(buf, p + 2) == 4 { be16(buf, p + 4) } else { 0 };
+            if nl == 0 {
+                return Some(Ahead::Total(0));
+            }
+            let frame = self.frame.as_ref().expect("a scan has a frame");
+            let w = frame.wait.as_ref().expect("waiting on a DNL marker");
+            return Some(Ahead::Total(frame.rows_for(w, nl) as u64 * sc.per_row));
+        }
+    }
+
+    /// Decodes the next MCU of an arithmetic-coded lossless scan (its decoder taken out of the scan); false when
+    /// more input is needed.
+    fn ll_arith(&mut self, sc: &mut Scan, ar: &mut ArScan, end: bool, ll: (u8, u8)) -> Result<bool, ImagingError> {
+        let frame = self.frame.as_mut().expect("a scan has a frame");
+        let mut pos = [(0, 0, 0, 0); 10];
+        let n = ll_positions(frame, sc, sc.next, &mut pos);
+        // per scan component: sampling factors, columns, row width
+        let mut geo = [(1usize, 1usize, 0usize, 0usize); 4];
+        for (g, &(ci, _, _)) in geo.iter_mut().zip(&sc.comps) {
+            let c = &frame.comps[ci];
+            *g = (c.h, c.v, c.cw, c.bw);
+        }
+        let (single, mcux, start) = (sc.comps.len() == 1, frame.mcux, sc.start);
+        // whether the sample at (x, y) of scan component si was coded in the current restart interval
+        let current = |si: usize, x: usize, y: usize| {
+            let (h, v, cw, _) = geo[si];
+            let mcu = if single { y * cw + x } else { (y / v) * mcux + x / h };
+            mcu as u64 >= start
+        };
+        let ArScan { st, stats, tno, cond, cls, .. } = ar;
+        let mut rd = ArithReader::new(&self.buf, *st, end, stats);
+        if end && sc.stop.is_some_and(|p| p >= self.buf.len()) {
+            rd.eof_is_marker();
+        }
+        let (mut res, clamped) = ll_mcu(frame, sc, &pos[..n], ll, |si, (_, x, y, idx)| {
+            let bw = geo[si].3;
+            let cl = &mut cls[si];
+            let near = |cl: &Vec<u8>, i: usize| cl.get(i).copied().unwrap_or(0);
+            let ca = if x > 0 && current(si, x - 1, y) { near(cl, idx - 1) } else { 0 };
+            let cb = if y > 0 && current(si, x, y - 1) { near(cl, idx - bw) } else { 0 };
+            let t = tno[si].0 as usize;
+            let d = rd.ll_diff(arith::dc_base(t), (ca, cb)).map_err(|m| m.to_string())?;
+            if cl.len() <= idx {
+                cl.resize(idx + 1, 0);
+            }
+            cl[idx] = arith::class(d, cond[t]);
+            Ok(d)
+        });
+        let (starved, over, state) = (rd.starved, rd.overran(), rd.s);
+        if starved {
+            stats.undo();
+            return Ok(false);
+        }
+        if res.is_ok() && over {
+            res = Err("the file ends inside the scan data".to_string());
+        }
+        match res {
+            Ok(()) => {
+                stats.commit();
+                *st = state;
+                if clamped && !sc.clamped {
+                    sc.clamped = true;
+                    let at = self.off(sc.bits.bit_byte());
+                    self.soft("lossless samples out of range were clamped", at)?;
+                }
+                self.advance(sc, BitState::at(state.pos))?;
+            }
+            Err(m) => {
+                stats.undo();
+                let frame = self.frame.as_mut().expect("a scan has a frame");
+                let mid = frame.mid();
+                for &(ci, _, _, idx) in &pos[..n] {
+                    frame.comps[ci].samples[idx] = mid;
+                }
+                let mut bs = BitState::at(state.pos);
+                bs.eof = state.eof;
+                self.mcu_failed(sc, bs, m)?;
+            }
+        }
+        Ok(true)
     }
 
     fn job<'a>(&self, header: &JpegHeader, frame: &'a Frame) -> Job<'a> {

@@ -149,6 +149,25 @@
   tests/imaging_jpeg_arith.rs: arithmetic twins equal their Huffman twins bit for bit (every colour, sampling,
   precision, conditioning, restarts, stripped or kept trailing zeros; whole, in pieces, with snapshots, strict),
   DAC problems, coding errors, damage and truncation.
+- Piece 2c3a2, arithmetic-coded progressive (SOF10) and lossless (SOF11) JPEG decoding, and arithmetic-coded files
+  whose height comes from a DNL marker. Progressive scans follow the same order rules, `max_scans` and snapshots as
+  Huffman ones, with statistics reset at each scan and restart interval: DC first and refinement scans, AC first
+  scans and AC refinement scans (end-of-block decisions only past the last coefficient already non-zero, correction
+  bits, newly non-zero coefficients with a fixed-estimate sign), rolled back cleanly when input runs out. Lossless
+  scans use the standard's two-dimensional conditioning: 25 contexts from the classes of the left and upper samples'
+  differences (zero at column 0, on the first line and across a restart interval's start) and two magnitude sets
+  chosen by whether the upper difference is large; a DC/lossless table now has 158 statistics bins. While the height
+  waits on a DNL marker, an arithmetic-coded first scan is buffered until the marker after it arrives: a DNL marker
+  sets how many rows the scan holds, any other marker (or the end of the file) ends it at the first row start where
+  the data has reached it, giving the usual missing-DNL error or, with `allow_partial`, the decoded rows. Whole and
+  pieces give identical results. The three interim "not supported yet" messages are gone. The test writer gained
+  `arith_prog`, `arith_lossless`, lossless and refinement encoding in `ArithW`, and arithmetic frames in `with_dnl`;
+  new tests: progressive twins (standard and random scripts) and lossless twins (every predictor, point transform
+  and precision 2 to 16) under every DAC kind with trailing zeros stripped and kept, DNL twins and problems, scaled
+  output against the twins and the reference, damage, and proptests for each process. Checked outside the
+  repository against libjpeg-turbo 2.1.5: its arithmetic progressive, restart and sequential transcodes of our files
+  and its `cjpeg -arithmetic -progressive` output decode exactly like its Huffman versions, and its `djpeg` reads
+  our arithmetic files exactly like their Huffman twins.
 
 ## 0.32.0 (2026-11-11)
 
