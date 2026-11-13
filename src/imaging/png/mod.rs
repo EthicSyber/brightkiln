@@ -15,12 +15,14 @@
 //! level 3. The output is the same, byte for byte, for the same raster and options on every machine.
 //!
 //! ```
-//! use brightkiln::imaging::{png, Mode};
+//! use brightkiln::imaging::{png, Mode, Raster};
 //! use brightkiln::{Color, Surface};
 //!
 //! let mut s = Surface::new(4, 3);
 //! s.fill(Color::new(200, 100, 50, 255));
-//! let file = brightkiln::imageio::encode_png(&s).unwrap();
+//! // `reduce: false` keeps RGBA; by default a one-colour image would be written with a palette
+//! let o = png::EncodeOptions { reduce: false, ..png::EncodeOptions::default() };
+//! let file = png::encode(&Raster::from_surface(&s).unwrap(), &o).unwrap();
 //!
 //! let header = png::probe(&file).unwrap();
 //! assert_eq!((header.width, header.height), (4, 3));
@@ -243,10 +245,12 @@ pub fn decode_reader(mut r: impl Read, opts: &DecodeOptions) -> Result<Decoded, 
 /// the file is animated when the animation chunk comes before the image data, as it must.
 ///
 /// ```
-/// use brightkiln::imaging::png::{self, ColorType};
+/// use brightkiln::imaging::png::{self, ColorType, EncodeOptions};
+/// use brightkiln::imaging::Raster;
 /// use brightkiln::Surface;
 ///
-/// let file = brightkiln::imageio::encode_png(&Surface::new(640, 480)).unwrap();
+/// let o = EncodeOptions { reduce: false, ..EncodeOptions::default() };
+/// let file = png::encode(&Raster::from_surface(&Surface::new(640, 480)).unwrap(), &o).unwrap();
 /// let h = png::probe(&file).unwrap();
 /// assert_eq!((h.width, h.height, h.color_type, h.bit_depth), (640, 480, ColorType::Rgba, 8));
 /// ```

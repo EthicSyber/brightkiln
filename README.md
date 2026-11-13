@@ -573,7 +573,9 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
   spelling. CSV reads as a flat array of rows (lists, or objects with a header), with no nesting. XML DTDs are kept
   as they are, and their entities are not expanded. In Python, plain objects (`loads_*`, `dumps_*`) cost about a
   microsecond per value; use a `Document` or a `Reader` for very large files.
-- Pinned `image =0.25.2` so it builds on older Rust; loosen on a current toolchain.
+- Image files load into surfaces (`bk.image.load`, `bk_surface_load`, `imageio::decode`) through brightkiln's own PNG
+  and JPEG codecs as 8-bit sRGB RGBA: 16-bit and 12-bit samples are rounded to 8 bits, CMYK is converted to RGB
+  and a PNG tagged as linear keeps its stored values. The `imaging` API keeps all of these as they are.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
 - On macOS, borderless fullscreen is the instant kind on the current desktop (menu bar and dock hidden), not a

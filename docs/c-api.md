@@ -119,9 +119,9 @@ surface, or outside its clip rectangle from [`bk_surface_set_clip`](#sprites-and
 translucent colours over what is there, and returns `BK_OK` or `BK_ERR_NULL`.
 
 - **Making one:** `bk_surface_new(w, h)` (transparent black), `bk_surface_from_rgba(w, h, data, len)` (copies `len`
-  bytes of RGBA, which must be `w * h * 4`) and `bk_surface_load(data, len)` (decodes PNG or JPEG bytes). Each returns
-  `NULL` on failure; free with `bk_surface_free`. `bk_surface_width` and `bk_surface_height` give the size (0 for
-  `NULL`).
+  bytes of RGBA, which must be `w * h * 4`) and `bk_surface_load(data, len)` (decodes PNG or JPEG bytes, as
+  `image.load` in the Python reference describes). Each returns `NULL` on failure; free with `bk_surface_free`.
+  `bk_surface_width` and `bk_surface_height` give the size (0 for `NULL`).
 - **Pixels:** `bk_surface_set_pixel(s, x, y, rgba)` blends one pixel (outside: nothing happens);
   `bk_surface_get_pixel(s, x, y, &rgba)` reads one exactly (`BK_ERR_INVALID` outside); `bk_surface_fill(s, rgba)`
   replaces every pixel. For exact translucent pixels, build the surface with `bk_surface_from_rgba`.

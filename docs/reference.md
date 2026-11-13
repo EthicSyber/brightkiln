@@ -219,7 +219,9 @@ Loading and saving pictures.
 ### image.load(path)
 
 Read a PNG or JPEG file into a `Surface`. Raises `ValueError` if it cannot be decoded (and `OSError` if the
-file cannot be read). Images up to 16384 pixels on a side are accepted.
+file cannot be read). Images up to 16384 pixels on a side and 2^27 pixels in all are accepted. Every PNG and every
+JPEG process (baseline, progressive, lossless, arithmetic-coded, 12-bit, CMYK) loads; the EXIF orientation is
+applied, and deep or CMYK images are converted to the surface's 8-bit RGBA.
 
 ### image.loads(data)
 

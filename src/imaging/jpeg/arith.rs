@@ -41,6 +41,24 @@ const STATES: [(u16, u8, u8, bool); 114] = [
 /// The fixed one-half state.
 const FIXED: u8 = 113;
 
+/// Per estimate byte (state in the low 7 bits, MPS in the top bit): the state's Qe, the estimate after an MPS and the
+/// estimate after an LPS (with the MPS swapped where the state says so). Bytes whose state is past 113 never occur.
+const TRANS: [(u16, u8, u8); 256] = {
+    let mut t = [(0u16, 0u8, 0u8); 256];
+    let mut sv = 0;
+    while sv < 256 {
+        let st = sv & 0x7F;
+        if st < STATES.len() {
+            let (qe, next_lps, next_mps, switch) = STATES[st];
+            let mps = (sv & 0x80) as u8;
+            let lps_mps = if switch { mps ^ 0x80 } else { mps };
+            t[sv] = (qe, mps | next_mps, lps_mps | next_lps);
+        }
+        sv += 1;
+    }
+    t
+};
+
 /// Statistics bins per DC (and lossless) conditioning table. A DC table uses the first 49: S0, SS, SP and SN for each
 /// of the five difference classes (0 to 19), then the magnitude-category bins X1 to X15 (20 to 34) and the
 /// magnitude-bit bins M2 to M15 (35 to 48; Mk sits 14 past Xk). A lossless table uses all of them: S0, SS, SP and SN
@@ -172,7 +190,22 @@ impl<'a> ArithReader<'a> {
     }
 
     /// The next data byte: a stuffed 0xFF 0x00 pair is one 0xFF; at a marker or the end, zeros.
+    #[inline(always)]
     fn byte_in(&mut self) -> u32 {
+        // after a marker or the end, the position rests on a 0xFF or past the data, so this path is not taken
+        if let Some(&b) = self.d.get(self.s.pos) {
+            if b != 0xFF {
+                self.s.pos += 1;
+                return b as u32;
+            }
+        }
+        self.byte_in_slow()
+    }
+
+    /// [`byte_in`](Self::byte_in) for 0xFF bytes, markers and the end of the data.
+    #[cold]
+    #[inline(never)]
+    fn byte_in_slow(&mut self) -> u32 {
         let s = &mut self.s;
         if s.marker {
             return 0;
@@ -219,6 +252,7 @@ impl<'a> ArithReader<'a> {
         }
     }
 
+    #[cold]
     fn start(&mut self) {
         let b0 = self.byte_in();
         let b1 = self.byte_in();
@@ -228,30 +262,36 @@ impl<'a> ArithReader<'a> {
         self.s.started = true;
     }
 
+    /// Doubles the interval until it is at least 0x8000 again, shifting the code register along with it: several
+    /// bits at a time, with each byte entering when the bits before it have been shifted out (as one bit at a time).
+    #[inline(always)]
     fn renorm(&mut self) {
-        while self.s.a < 0x8000 {
+        // the interval is never 0 here, so this is the number of doublings needed
+        let mut shift = self.s.a.leading_zeros() - 16;
+        while shift > 0 {
             if self.s.ct == 0 {
                 let b = self.byte_in();
                 self.s.c |= b << 8;
                 self.s.ct = 8;
             }
-            self.s.a <<= 1;
-            self.s.c <<= 1;
-            self.s.ct -= 1;
+            let k = shift.min(self.s.ct);
+            self.s.a <<= k;
+            self.s.c <<= k;
+            self.s.ct -= k;
+            shift -= k;
         }
     }
 
     /// Decodes one decision with the estimate `sv` (state in the low 7 bits, MPS in the top bit); returns the
     /// decision and the estimate after it.
+    #[inline(always)]
     fn code(&mut self, sv: u8) -> (u32, u8) {
         if !self.s.started {
             self.start();
         }
-        let (qe, next_lps, next_mps, switch) = STATES[(sv & 0x7F) as usize];
+        let (qe, after_mps, after_lps) = TRANS[sv as usize];
         let qe = qe as u32;
         let mps = (sv >> 7) as u32;
-        let after_mps = (sv & 0x80) | next_mps;
-        let after_lps = ((sv & 0x80) ^ if switch { 0x80 } else { 0 }) | next_lps;
         self.s.a -= qe;
         if self.s.c >> 16 < self.s.a {
             // the lower part of the interval: normally the MPS
@@ -272,6 +312,7 @@ impl<'a> ArithReader<'a> {
     }
 
     /// Decodes a decision with the adaptive bin `bin`.
+    #[inline(always)]
     pub(crate) fn decide(&mut self, bin: usize) -> u32 {
         let sv = self.stats.bins[bin];
         let (d, nsv) = self.code(sv);
@@ -283,6 +324,7 @@ impl<'a> ArithReader<'a> {
     }
 
     /// Decodes a decision with the fixed one-half estimate.
+    #[inline]
     pub(crate) fn fixed(&mut self) -> u32 {
         self.code(FIXED).0
     }

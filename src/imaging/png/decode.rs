@@ -303,12 +303,15 @@ enum State {
 /// A PNG decoder that takes the file in pieces of any size.
 ///
 /// ```
-/// use brightkiln::imaging::png::{DecodeOptions, PngDecoder};
+/// use brightkiln::imaging::png::{self, DecodeOptions, EncodeOptions, PngDecoder};
+/// use brightkiln::imaging::Raster;
 /// use brightkiln::{Color, Surface};
 ///
 /// let mut s = Surface::new(9, 7);
 /// s.fill(Color::new(1, 2, 3, 255));
-/// let file = brightkiln::imageio::encode_png(&s).unwrap();
+/// // written as RGBA (not reduced to a palette), so it reads back in the surface's layout
+/// let o = EncodeOptions { reduce: false, ..EncodeOptions::default() };
+/// let file = png::encode(&Raster::from_surface(&s).unwrap(), &o).unwrap();
 ///
 /// let mut dec = PngDecoder::new(&DecodeOptions::default());
 /// for piece in file.chunks(5) {

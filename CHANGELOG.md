@@ -191,6 +191,23 @@
   restart marker. Integer arithmetic throughout, so pixels are the same on every machine, for every way of feeding
   the file and every thread count. Checked against a float reference, against Huffman twins for every arithmetic
   file and against libjpeg-turbo, and fuzzed whole against pieces.
+- Piece 2d, faster arithmetic-coded JPEG reading and no `image` crate in the library. The arithmetic decoder looks
+  up each estimate's Qe and both next estimates in one table, decodes decisions inline, renormalizes several bits at
+  a time and reads ordinary bytes on a fast path; the rollback journal stays (profiling showed it costs about 1%).
+  Reading arithmetic-coded data is about a quarter faster for sequential files and a sixth for progressive ones on
+  the bench; pixels, errors, warnings and byte positions are unchanged (checked against the previous decoder with
+  60 000 fuzzed files, whole and in pieces). Surfaces now load from files through `imaging::png` and
+  `imaging::jpeg` (`imageio::decode`, `bk_surface_load`, `bk.image.load`): the limits stay at 16384 pixels a side
+  and 2^27 in all, errors start with "PNG:" or "JPEG:" (or say the bytes are neither), and `encode_png` writes with
+  `png::encode`, so files may be smaller (palette or grey forms) and their bytes differ, with the same pixels.
+  Changes for C and Python: 12-bit, lossless, arithmetic-coded and CMYK/YCCK JPEGs now load; the EXIF orientation
+  is applied; JPEG pixels can differ by a few levels from before (a different decoder); 16-bit images of 2^26 to
+  2^27 pixels, refused before, now load; a PNG tagged as linear still keeps its stored values. The `image` crate is
+  now a dev-dependency only, for tests that cross-check the codecs against an independent decoder and encoder. New
+  tests in tests/imageio.rs.
+- Piece 2, codecs I, in all: in-house DEFLATE, zlib and gzip (`brightkiln::compress`), PNG reading and writing with
+  metadata, and JPEG reading of every non-hierarchical process with render threads, all streaming and bounded by
+  `Limits`; surfaces load and save through them, and the library no longer depends on the `image` crate.
 
 ## 0.32.0 (2026-11-11)
 
