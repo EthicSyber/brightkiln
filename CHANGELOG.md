@@ -208,6 +208,16 @@
 - Piece 2, codecs I, in all: in-house DEFLATE, zlib and gzip (`brightkiln::compress`), PNG reading and writing with
   metadata, and JPEG reading of every non-hierarchical process with render threads, all streaming and bounded by
   `Limits`; surfaces load and save through them, and the library no longer depends on the `image` crate.
+- Piece 3a, filters: `imaging::filter` with `convolve` (`Kernel`, separable or not, any anchor, bias),
+  `gaussian_blur` (exact up to σ 8, `GAUSSIAN_EXACT_MAX_SIGMA`, then a 3-pass extended box cascade matching σ²
+  exactly; `BlurMethod`), `box_blur`, `sharpen`, `unsharp_mask` (amount, σ, threshold), `detect_edges` (Sobel,
+  Scharr, Laplacian; magnitude plus optional direction), `add_noise` (Gaussian, uniform, salt and pepper; seeded by
+  position, stable across versions), `median` and `morphology` (dilate, erode, open, close; square, disk or custom
+  `Shape`; any `Channels`). Each takes an options struct with a shared `FilterOptions` (`Edge`, `Light`, dither,
+  threads, cancel) and returns a new raster in the input's format (indexed and CMYK come back as RGB or RGBA). Blurs
+  and sharpening work in linear light with premultiplied alpha by default; edges, noise, the median and morphology on
+  stored values; the median and morphology are exact. Results are bit-identical for every thread count. In-house
+  `atan2` and cosine join the deterministic maths.
 
 ## 0.32.0 (2026-11-11)
 

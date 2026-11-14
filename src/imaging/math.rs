@@ -99,6 +99,80 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     exp(y * ln(x))
 }
 
+/// cos(2πu): the angle is given in turns, which makes the reduction exact. (`sqrt`, used below, is IEEE
+/// correctly rounded on every platform.)
+pub(crate) fn cos_turns(u: f64) -> f64 {
+    if !u.is_finite() {
+        return f64::NAN;
+    }
+    let q = (4.0 * u).round();
+    let r = (u - q * 0.25) * std::f64::consts::TAU;
+    let z = r * r;
+    // Taylor series on |r| <= pi/4, in Horner form
+    let mut s = 0.0;
+    let mut c = 0.0;
+    for n in (1..=9).rev() {
+        let n = n as f64;
+        s = 1.0 - z * s / ((2.0 * n) * (2.0 * n + 1.0));
+        c = 1.0 - z * c / ((2.0 * n - 1.0) * (2.0 * n));
+    }
+    let s = r * s;
+    match ((q as i64) % 4 + 4) % 4 {
+        0 => c,
+        1 => -s,
+        2 => -c,
+        _ => s,
+    }
+}
+
+/// atan(t) for t in 0..=1.
+fn atan01(t: f64) -> f64 {
+    // two argument halvings, atan(t) = 2 atan(t / (1 + sqrt(1 + t^2))), bring t below 0.2
+    let mut t = t;
+    for _ in 0..2 {
+        t /= 1.0 + (1.0 + t * t).sqrt();
+    }
+    let z = t * t;
+    // sum of (-1)^n z^n / (2n + 1), in Horner form
+    let mut s = 0.0;
+    for n in (0..16).rev() {
+        let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+        s = sign / (2 * n + 1) as f64 + z * s;
+    }
+    4.0 * t * s
+}
+
+/// The angle of (`x`, `y`) in radians, in -pi..=pi (0 for the origin, NaN if either is NaN).
+pub(crate) fn atan2(y: f64, x: f64) -> f64 {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    if x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
+    let (ax, ay) = (x.abs(), y.abs());
+    if ax == 0.0 && ay == 0.0 {
+        return 0.0;
+    }
+    let (t, swap) = if ax.is_infinite() && ay.is_infinite() {
+        (1.0, false)
+    } else if ay > ax {
+        (ax / ay, true)
+    } else {
+        (ay / ax, false)
+    };
+    let mut a = atan01(t);
+    if swap {
+        a = FRAC_PI_2 - a;
+    }
+    if x < 0.0 {
+        a = PI - a;
+    }
+    if y < 0.0 {
+        -a
+    } else {
+        a
+    }
+}
+
 /// Converts one sRGB-encoded value to linear light (exact sRGB curve; values outside 0..1 are mirrored about 0 and
 /// continue the curve above 1).
 pub fn srgb_to_linear(v: f32) -> f32 {
@@ -157,6 +231,24 @@ pub(crate) fn srgb16_table() -> &'static [f32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cos_and_atan2_match_std() {
+        for i in 0..=10_000 {
+            let u = i as f64 / 10_000.0;
+            assert!((cos_turns(u) - (u * std::f64::consts::TAU).cos()).abs() < 1e-14, "cos {u}");
+        }
+        for i in -60..=60 {
+            for j in -60..=60 {
+                let (y, x) = (i as f64 * 0.37, j as f64 * 0.53);
+                let want = if x == 0.0 && y == 0.0 { 0.0 } else { y.atan2(x) };
+                assert!((atan2(y, x) - want).abs() < 1e-14, "atan2 {y} {x}");
+            }
+        }
+        assert!((atan2(1e-300, 1.0)).abs() < 1e-299);
+        assert!((atan2(f64::INFINITY, f64::INFINITY) - std::f64::consts::FRAC_PI_4).abs() < 1e-15);
+        assert!(atan2(f64::NAN, 1.0).is_nan() && cos_turns(f64::NAN).is_nan());
+    }
 
     fn rel(a: f64, b: f64) -> f64 {
         if a == b {

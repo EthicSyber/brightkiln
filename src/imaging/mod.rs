@@ -38,6 +38,7 @@
 mod convert;
 mod dither;
 mod edge;
+pub mod filter;
 pub mod jpeg;
 mod math;
 mod meta;
