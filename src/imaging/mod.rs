@@ -47,6 +47,7 @@ pub mod png;
 pub mod pnm;
 mod quantize;
 mod raster;
+pub mod resample;
 mod runner;
 
 pub use convert::ConvertOptions;

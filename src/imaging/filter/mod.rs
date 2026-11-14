@@ -43,7 +43,7 @@ mod noise;
 mod rank;
 mod shape;
 mod sharpen;
-mod work;
+pub(crate) mod work;
 
 pub use blur::{box_blur, gaussian_blur, BlurMethod, BoxBlur, GaussianBlur, GAUSSIAN_EXACT_MAX_SIGMA};
 pub use edges::{detect_edges, EdgeDetect, EdgeOperator, Edges};

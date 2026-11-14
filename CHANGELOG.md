@@ -224,6 +224,15 @@
   intermediate pass as plain float tiles; the 8- and 16-bit median works on stored codes, with a sorting network for
   the 3 x 3 square and a serpentine walk for the histogram. The filter bench gains a σ 0 Gaussian row (the bare read
   and write) and median radius 1 rows at 8, 16 and 32 bits.
+- Piece 3b1, resizing: `imaging::resample` with `resize`, `resize_by` and `crop_subpixel`, taking a `Resize` (a
+  `Sampler`: nearest, bilinear, Catmull-Rom, Mitchell, Lanczos 3 by default, or box/area; an optional sub-pixel source
+  window that may reach past the edges; and the shared `FilterOptions`). Shrinking widens the kernel by the scale
+  factor; two separable float passes run in linear light with premultiplied alpha by default and write back through
+  the filters' direct path, dither included. Nearest is an exact pick that keeps every format, indexed included; scale
+  1 at a whole-pixel offset is an exact copy with any kernel; box by 2 is the mean of each 2 x 2 block. New
+  `Raster::crop` and `Raster::pad` (whole pixels, through any `Edge`). Results are bit-identical for every thread
+  count. The kernels are checked against numpy and scipy (python/tests/test_resample_reference.py, through
+  examples/resample_reference.rs); new tests in tests/imaging_resample.rs and a resize bench.
 
 ## 0.32.0 (2026-11-11)
 

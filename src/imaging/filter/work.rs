@@ -33,8 +33,12 @@ type Ordered = (usize, Vec<f32>, f32);
 
 /// One filter run: the formats involved, the edge, the runner and how results are written.
 pub(crate) struct Work {
+    /// The result's size.
     w: u32,
     h: u32,
+    /// The source image's size.
+    sw: u32,
+    sh: u32,
     /// The format results are returned in.
     pub(crate) out_fmt: PixelFormat,
     /// F32 in the working colour space, with the output's channels.
@@ -95,6 +99,16 @@ pub(crate) enum Src<'a> {
 impl Work {
     /// Prepares a run over `img`, in linear light when `linear` is set (otherwise on the stored values).
     pub(crate) fn new(img: &Raster, base: &FilterOptions, linear: bool) -> Result<Work, ImagingError> {
+        Work::sized(img, base, linear, (img.width(), img.height()))
+    }
+
+    /// [`Work::new`] for a result of another size (`w`, `h`), as resampling makes.
+    pub(crate) fn sized(
+        img: &Raster,
+        base: &FilterOptions,
+        linear: bool,
+        (w, h): (u32, u32),
+    ) -> Result<Work, ImagingError> {
         let f = img.format();
         let mode = match f.mode {
             Mode::Indexed if img.palette().iter().any(|c| c[3] != 255) => Mode::Rgba,
@@ -147,8 +161,10 @@ impl Work {
             _ => Reader::Direct { depth, lin: f.space == ColorSpace::Srgb && space == ColorSpace::Linear },
         };
         Ok(Work {
-            w: img.width(),
-            h: img.height(),
+            w,
+            h,
+            sw: img.width(),
+            sh: img.height(),
             out_fmt,
             work_fmt,
             nc: mode.channels(),
@@ -217,7 +233,7 @@ impl Work {
         }
         let mut out = vec![0.0f32; rect.w as usize * rect.h as usize * nc];
         match src {
-            Src::Image(img) => gather(rect, self.edge, (self.w, self.h), edge.as_deref(), nc, &mut out, |x, y, o| {
+            Src::Image(img) => gather(rect, self.edge, (self.sw, self.sh), edge.as_deref(), nc, &mut out, |x, y, o| {
                 self.decode_row(img, x, y, o, premul)
             }),
             Src::Floats(t) => {
@@ -299,9 +315,19 @@ impl Work {
         h: u32,
         f: impl Fn(Rect) -> Result<Vec<f32>, ImagingError> + Sync,
     ) -> Result<FloatTiles, ImagingError> {
-        let shell = Raster::shell(self.w, h, self.work_fmt)?;
+        self.build_floats_sized(self.w, h, f)
+    }
+
+    /// [`build_floats`](Self::build_floats) for `w` x `h` pixels.
+    pub(crate) fn build_floats_sized(
+        &self,
+        w: u32,
+        h: u32,
+        f: impl Fn(Rect) -> Result<Vec<f32>, ImagingError> + Sync,
+    ) -> Result<FloatTiles, ImagingError> {
+        let shell = Raster::shell(w, h, self.work_fmt)?;
         let tiles = self.runner.items(shell.tile_count(), |t| f(shell.tile_rect(t)))?;
-        Ok(FloatTiles { w: self.w, h, nc: self.nc, tiles_x: self.w.div_ceil(TILE), tiles })
+        Ok(FloatTiles { w, h, nc: self.nc, tiles_x: w.div_ceil(TILE), tiles })
     }
 
     /// Builds a raster of the image's size in the working format, tile by tile (`f` gives a tile's floats).
