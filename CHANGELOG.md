@@ -218,6 +218,12 @@
   and sharpening work in linear light with premultiplied alpha by default; edges, noise, the median and morphology on
   stored values; the median and morphology are exact. Results are bit-identical for every thread count. In-house
   `atan2` and cosine join the deterministic maths.
+- Piece 3a-perf, a faster filter read/write path with results unchanged byte for byte: 8-bit, 16-bit and float
+  grey, grey + alpha, RGB and RGBA tiles decode straight into working floats (premultiplied in the same pass) and
+  encode straight back, ordered dither included; separable filters and morphology's open and close keep their
+  intermediate pass as plain float tiles; the 8- and 16-bit median works on stored codes, with a sorting network for
+  the 3 x 3 square and a serpentine walk for the histogram. The filter bench gains a σ 0 Gaussian row (the bare read
+  and write) and median radius 1 rows at 8, 16 and 32 bits.
 
 ## 0.32.0 (2026-11-11)
 

@@ -1,11 +1,11 @@
-//! A rough timing of piece 3a's filters on a 6 MP RGBA8 photo-like image (run with
-//! `cargo test --release --test imaging_filter_bench -- --ignored --nocapture`).
+//! A rough timing of piece 3a's filters on a 6 MP RGBA8 photo-like image, the median radius 1 also at 16 bits and as
+//! floats (run with `cargo test --release --test imaging_filter_bench -- --ignored --nocapture`).
 
 use brightkiln::imaging::filter::{
     gaussian_blur, median, morphology, unsharp_mask, BlurMethod, FilterOptions, GaussianBlur, Median, Morphology,
     UnsharpMask, GAUSSIAN_EXACT_MAX_SIGMA,
 };
-use brightkiln::imaging::{PixelFormat, Raster};
+use brightkiln::imaging::{ConvertOptions, Depth, PixelFormat, Raster};
 use std::time::Instant;
 
 fn photo(w: u32, h: u32) -> Raster {
@@ -23,6 +23,9 @@ fn photo(w: u32, h: u32) -> Raster {
 #[ignore]
 fn bench_imaging_filter() {
     let img = photo(3000, 2000);
+    let deeper =
+        |d: Depth| img.convert(PixelFormat { depth: d, ..PixelFormat::RGBA8 }, &ConvertOptions::default()).unwrap();
+    let depths = [(8, img.clone()), (16, deeper(Depth::U16)), (32, deeper(Depth::F32))];
     let time = |name: &str, f: &dyn Fn()| {
         let t = Instant::now();
         f();
@@ -31,6 +34,10 @@ fn bench_imaging_filter() {
     let below = GAUSSIAN_EXACT_MAX_SIGMA;
     for threads in [1, 0] {
         let base = FilterOptions { threads, ..Default::default() };
+        let bare = GaussianBlur { base: base.clone(), ..GaussianBlur::new(0.0) };
+        time(&format!("gaussian sigma 0 (read + write only), threads {threads}"), &|| {
+            gaussian_blur(&img, &bare).unwrap();
+        });
         for (sigma, method) in [
             (1.0, BlurMethod::Auto),
             (4.0, BlurMethod::Auto),
@@ -49,12 +56,16 @@ fn bench_imaging_filter() {
         time(&format!("unsharp sigma 2, threads {threads}"), &|| {
             unsharp_mask(&img, &u).unwrap();
         });
-        for radius in [1, 3] {
-            let m = Median { radius, base: base.clone(), ..Default::default() };
-            time(&format!("median radius {radius}, threads {threads}"), &|| {
-                median(&img, &m).unwrap();
+        for (bits, src) in &depths {
+            let m = Median { radius: 1, base: base.clone(), ..Default::default() };
+            time(&format!("median radius 1, {bits}-bit, threads {threads}"), &|| {
+                median(src, &m).unwrap();
             });
         }
+        let m = Median { radius: 3, base: base.clone(), ..Default::default() };
+        time(&format!("median radius 3, threads {threads}"), &|| {
+            median(&img, &m).unwrap();
+        });
         let d = Morphology { radius: 5, base: base.clone(), ..Default::default() };
         time(&format!("dilate square radius 5, threads {threads}"), &|| {
             morphology(&img, &d).unwrap();

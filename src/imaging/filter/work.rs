@@ -2,8 +2,10 @@
 
 use super::line::Line;
 use super::FilterOptions;
-use crate::imaging::convert::Converter;
-use crate::imaging::math::srgb_to_linear_f64;
+use crate::imaging::convert::encode_color;
+use crate::imaging::dither::bayer;
+use crate::imaging::math::{linear_to_srgb_f64, srgb16_table, srgb8_table, srgb_to_linear_f64};
+use crate::imaging::raster::TILE;
 use crate::imaging::{
     srgb_to_linear, ColorSpace, ConvertOptions, Depth, Dither, Edge, ImagingError, Mode, PixelFormat, Raster, Runner,
 };
@@ -15,6 +17,19 @@ pub(crate) const ALPHA_EPS: f32 = 1e-7;
 
 /// The largest reach a filter may have on one side of a pixel.
 pub(crate) const MAX_REACH: usize = 1 << 16;
+
+/// How tiles of the image are read into working floats.
+#[derive(Clone, Copy)]
+enum Reader {
+    /// Stored values decoded straight into floats (grey, grey + alpha, RGB and RGBA at any depth); `lin` decodes
+    /// sRGB colour to linear light.
+    Direct { depth: Depth, lin: bool },
+    /// Through the general converter (indexed and CMYK images).
+    Convert,
+}
+
+/// Ordered dithering for the output: matrix side, threshold offsets and amount.
+type Ordered = (usize, Vec<f32>, f32);
 
 /// One filter run: the formats involved, the edge, the runner and how results are written.
 pub(crate) struct Work {
@@ -29,11 +44,52 @@ pub(crate) struct Work {
     /// Whether the last channel is alpha.
     pub(crate) alpha: bool,
     edge: Edge,
+    /// The edge colour as straight working floats (for transparent and constant edges).
+    edge_px: Option<Vec<f32>>,
+    reader: Reader,
+    ordered: Option<Ordered>,
     runner: Runner,
     dither: Dither,
     threads: usize,
-    conv: Option<Converter>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// Working floats laid out in the tiles of a raster (rows of a tile packed, tiles in raster order).
+pub(crate) struct FloatTiles {
+    w: u32,
+    h: u32,
+    nc: usize,
+    tiles_x: u32,
+    tiles: Vec<Vec<f32>>,
+}
+
+impl FloatTiles {
+    /// Copies `out.len() / nc` pixels of row `y` from `x` on.
+    fn row(&self, x: u32, y: u32, out: &mut [f32]) {
+        let nc = self.nc;
+        let (ty, ly) = (y / TILE, (y % TILE) as usize);
+        let end = x + (out.len() / nc) as u32;
+        let mut cx = x;
+        while cx < end {
+            let tx = cx / TILE;
+            let tw = (self.w - tx * TILE).min(TILE) as usize;
+            let n = (end.min((tx + 1) * TILE) - cx) as usize;
+            let tile = &self.tiles[(ty * self.tiles_x + tx) as usize];
+            let off = (ly * tw + (cx % TILE) as usize) * nc;
+            let d = (cx - x) as usize * nc;
+            out[d..d + n * nc].copy_from_slice(&tile[off..off + n * nc]);
+            cx += n as u32;
+        }
+    }
+}
+
+/// Where a tile read takes its pixels from.
+#[derive(Clone, Copy)]
+pub(crate) enum Src<'a> {
+    /// The image being filtered.
+    Image(&'a Raster),
+    /// An intermediate result of the image's size, as straight working floats.
+    Floats(&'a FloatTiles),
 }
 
 impl Work {
@@ -63,22 +119,32 @@ impl Work {
             }
             e => e,
         };
+        let edge_px = match edge {
+            Edge::Transparent => Some(vec![0.0; mode.channels()]),
+            Edge::Constant(c) => Some(to_f32(&encode_color(c, work_fmt, &ConvertOptions::default())?)),
+            _ => None,
+        };
+        let mut ordered = None;
         if let Dither::Ordered { size, amount } = base.dither {
-            if !matches!(size, 2 | 4 | 8 | 16) || amount.is_some_and(|a| !(a.is_finite() && a >= 0.0)) {
-                return Err(ImagingError::invalid("an ordered dither has size 2, 4, 8 or 16 and a finite amount"));
+            let offs = bayer(size).filter(|_| amount.is_none_or(|a| a.is_finite() && a >= 0.0));
+            let offs = offs
+                .ok_or_else(|| ImagingError::invalid("an ordered dither has size 2, 4, 8 or 16 and a finite amount"))?;
+            let auto = match depth {
+                Depth::U8 => 1.0 / 255.0,
+                Depth::U16 => 1.0 / 65535.0,
+                Depth::F32 => 0.0,
+            };
+            if depth != Depth::F32 {
+                ordered = Some((size as usize, offs, amount.unwrap_or(auto)));
             }
         }
         let mut runner = Runner::new(base.threads);
         if let Some(c) = &base.cancel {
             runner = runner.with_cancel(c.clone());
         }
-        let diffusion = matches!(base.dither, Dither::Diffusion { .. });
-        let fast = base.dither == Dither::None && depth != Depth::F32;
-        let conv = if diffusion || fast {
-            None
-        } else {
-            let o = ConvertOptions { dither: base.dither, threads: 1, ..ConvertOptions::default() };
-            Some(Converter::new(work_fmt, &[], out_fmt, &o)?)
+        let reader = match f.mode {
+            Mode::Indexed | Mode::Cmyk => Reader::Convert,
+            _ => Reader::Direct { depth, lin: f.space == ColorSpace::Srgb && space == ColorSpace::Linear },
         };
         Ok(Work {
             w: img.width(),
@@ -88,10 +154,12 @@ impl Work {
             nc: mode.channels(),
             alpha: mode.has_alpha(),
             edge,
+            edge_px,
+            reader,
+            ordered,
             runner,
             dither: base.dither,
             threads: base.threads,
-            conv,
             cancel: base.cancel.clone(),
         })
     }
@@ -106,23 +174,72 @@ impl Work {
         Raster::new(self.w, self.h, self.out_fmt)
     }
 
-    /// Reads `rect` of `img` (which may reach outside it) as working floats, premultiplied.
-    pub(crate) fn read(&self, img: &Raster, rect: Rect) -> Result<Vec<f32>, ImagingError> {
-        let row = rect.w as usize * self.nc * 4;
-        let mut bytes = vec![0u8; row * rect.h as usize];
-        img.read_region(rect, self.edge, self.work_fmt, &mut bytes, row)?;
-        let mut v = to_f32(&bytes);
-        self.premultiply(&mut v);
-        Ok(v)
+    /// The edge as it is applied (a constant colour in the working space).
+    pub(crate) fn edge(&self) -> Edge {
+        self.edge
     }
 
-    /// Reads `rect` of `src` (which may reach outside it) as straight working floats; `src` is the image or a
-    /// raster already in the working format.
-    pub(crate) fn read_straight(&self, src: &Raster, rect: Rect) -> Result<Vec<f32>, ImagingError> {
-        let row = rect.w as usize * self.nc * 4;
-        let mut bytes = vec![0u8; row * rect.h as usize];
-        src.read_region(rect, self.edge, self.work_fmt, &mut bytes, row)?;
-        Ok(to_f32(&bytes))
+    /// The edge colour as straight working floats, for transparent and constant edges.
+    pub(crate) fn edge_px(&self) -> Option<&[f32]> {
+        self.edge_px.as_deref()
+    }
+
+    /// Whether the image's stored values are read directly (not indexed or CMYK).
+    pub(crate) fn direct(&self) -> bool {
+        matches!(self.reader, Reader::Direct { .. })
+    }
+
+    /// Reads `rect` of `img` (which may reach outside it) as working floats, premultiplied.
+    pub(crate) fn read(&self, img: &Raster, rect: Rect) -> Result<Vec<f32>, ImagingError> {
+        self.region(Src::Image(img), rect, true)
+    }
+
+    /// Reads `rect` of `src` (which may reach outside it) as straight working floats.
+    pub(crate) fn read_straight(&self, src: Src, rect: Rect) -> Result<Vec<f32>, ImagingError> {
+        self.region(src, rect, false)
+    }
+
+    fn region(&self, src: Src, rect: Rect, premul: bool) -> Result<Vec<f32>, ImagingError> {
+        let nc = self.nc;
+        if let (Src::Image(img), Reader::Convert) = (src, self.reader) {
+            let row = rect.w as usize * nc * 4;
+            let mut bytes = vec![0u8; row * rect.h as usize];
+            img.read_region(rect, self.edge, self.work_fmt, &mut bytes, row)?;
+            let mut v = to_f32(&bytes);
+            if premul {
+                self.premultiply(&mut v);
+            }
+            return Ok(v);
+        }
+        let mut edge = self.edge_px.clone();
+        if let (true, Some(e)) = (premul, &mut edge) {
+            self.premultiply(e);
+        }
+        let mut out = vec![0.0f32; rect.w as usize * rect.h as usize * nc];
+        match src {
+            Src::Image(img) => gather(rect, self.edge, (self.w, self.h), edge.as_deref(), nc, &mut out, |x, y, o| {
+                self.decode_row(img, x, y, o, premul)
+            }),
+            Src::Floats(t) => {
+                gather(rect, self.edge, (t.w, t.h), edge.as_deref(), nc, &mut out, |x, y, o| t.row(x, y, o))
+            }
+        }
+        Ok(out)
+    }
+
+    /// Decodes `out.len() / nc` pixels of row `y` of `img` from `x` on into working floats.
+    fn decode_row(&self, img: &Raster, x: u32, y: u32, out: &mut [f32], premul: bool) {
+        let Reader::Direct { depth, lin } = self.reader else { unreachable!("direct reads only") };
+        let nc = self.nc;
+        img.row_runs(x, y, out.len() / nc, |dx, b| {
+            let o = &mut out[dx * nc..];
+            match nc {
+                1 => decode::<1, false>(b, o, depth, lin, premul),
+                2 => decode::<2, true>(b, o, depth, lin, premul),
+                3 => decode::<3, false>(b, o, depth, lin, premul),
+                _ => decode::<4, true>(b, o, depth, lin, premul),
+            }
+        });
     }
 
     /// Fails with a cancellation error once the cancel flag is set (for checks inside long tiles).
@@ -138,12 +255,14 @@ impl Work {
         &self.runner
     }
 
-    /// Reads `rect`, inside `r` (a raster in the working format), as it is.
-    pub(crate) fn read_inside(&self, r: &Raster, rect: Rect) -> Result<Vec<f32>, ImagingError> {
-        let row = rect.w as usize * self.nc * 4;
-        let mut bytes = vec![0u8; row * rect.h as usize];
-        r.read_rect(rect, self.work_fmt, &mut bytes, row)?;
-        Ok(to_f32(&bytes))
+    /// Reads `rect`, inside `t`, as it is.
+    pub(crate) fn read_inside(&self, t: &FloatTiles, rect: Rect) -> Vec<f32> {
+        let rw = rect.w as usize * self.nc;
+        let mut out = vec![0.0f32; rw * rect.h as usize];
+        for (j, o) in out.chunks_exact_mut(rw.max(1)).enumerate() {
+            t.row(rect.x as u32, rect.y as u32 + j as u32, o);
+        }
+        out
     }
 
     fn premultiply(&self, v: &mut [f32]) {
@@ -173,13 +292,21 @@ impl Work {
         }
     }
 
-    /// Builds a raster of the image's size in the working format, tile by tile (`f` gives a tile's floats).
-    pub(crate) fn build_work(
+    /// Working floats of `h` rows of the image's width, tile by tile (`f` gives a tile's floats), in the tiles
+    /// of a raster of that size.
+    pub(crate) fn build_floats(
         &self,
         h: u32,
         f: impl Fn(Rect) -> Result<Vec<f32>, ImagingError> + Sync,
-    ) -> Result<Raster, ImagingError> {
-        self.runner.map_tiles(self.w, h, self.work_fmt, |r, px| {
+    ) -> Result<FloatTiles, ImagingError> {
+        let shell = Raster::shell(self.w, h, self.work_fmt)?;
+        let tiles = self.runner.items(shell.tile_count(), |t| f(shell.tile_rect(t)))?;
+        Ok(FloatTiles { w: self.w, h, nc: self.nc, tiles_x: self.w.div_ceil(TILE), tiles })
+    }
+
+    /// Builds a raster of the image's size in the working format, tile by tile (`f` gives a tile's floats).
+    fn build_work(&self, f: impl Fn(Rect) -> Result<Vec<f32>, ImagingError> + Sync) -> Result<Raster, ImagingError> {
+        self.runner.map_tiles(self.w, self.h, self.work_fmt, |r, px| {
             let v = f(r)?;
             for (b, x) in px.as_chunks_mut::<4>().0.iter_mut().zip(v) {
                 b.copy_from_slice(&x.to_ne_bytes());
@@ -195,53 +322,82 @@ impl Work {
         f: impl Fn(Rect) -> Result<Vec<f32>, ImagingError> + Sync,
     ) -> Result<Raster, ImagingError> {
         if let Dither::Diffusion { .. } = self.dither {
-            let work = self.build_work(self.h, f)?;
+            let work = self.build_work(f)?;
             let o = ConvertOptions { dither: self.dither, threads: self.threads, ..ConvertOptions::default() };
             return work.convert(self.out_fmt, &o);
         }
         self.runner.map_tiles(self.w, self.h, self.out_fmt, |r, px| {
             let v = f(r)?;
-            match &self.conv {
-                Some(conv) => {
-                    let (sw, dw) = (r.w as usize * self.nc * 4, r.w as usize * self.out_fmt.bytes_per_pixel());
-                    let mut src = vec![0u8; sw];
-                    for j in 0..r.h as usize {
-                        let row = &v[j * r.w as usize * self.nc..(j + 1) * r.w as usize * self.nc];
-                        for (b, x) in src.as_chunks_mut::<4>().0.iter_mut().zip(row) {
-                            b.copy_from_slice(&x.to_ne_bytes());
-                        }
-                        conv.run(&src, &mut px[j * dw..(j + 1) * dw], r.x as u32, r.y as u32 + j as u32);
-                    }
-                }
-                None => self.encode(&v, px),
+            self.encode(&v, px, r);
+            Ok(())
+        })
+    }
+
+    /// The result of an 8- or 16-bit filter whose results are stored codes, tile by tile (`f` gives a tile's
+    /// codes, channel by channel).
+    pub(crate) fn output_codes(
+        &self,
+        f: impl Fn(Rect) -> Result<Vec<u16>, ImagingError> + Sync,
+    ) -> Result<Raster, ImagingError> {
+        self.runner.map_tiles(self.w, self.h, self.out_fmt, |r, px| {
+            let v = f(r)?;
+            match self.out_fmt.depth {
+                Depth::U8 => px.iter_mut().zip(v).for_each(|(o, c)| *o = c as u8),
+                _ => px.as_chunks_mut::<2>().0.iter_mut().zip(v).for_each(|(o, c)| *o = c.to_ne_bytes()),
             }
             Ok(())
         })
     }
 
-    /// Writes working floats in the output format without dithering (U8, U16 or F32).
-    fn encode(&self, v: &[f32], px: &mut [u8]) {
-        let colour = self.nc - self.alpha as usize;
+    /// Writes a tile's straight working floats in the output format (`r`: the tile, for ordered dithering).
+    fn encode(&self, v: &[f32], px: &mut [u8], r: Rect) {
+        let nc = self.nc;
+        let colour = nc - self.alpha as usize;
         let srgb = self.work_fmt.space == ColorSpace::Linear && self.out_fmt.space == ColorSpace::Srgb;
-        let quant = |x: f32, max: f32| if x.is_nan() { 0.0 } else { (x.clamp(0.0, 1.0) * max).round() };
+        let w = r.w as usize;
         match self.out_fmt.depth {
-            Depth::U8 => {
-                let t = thresholds(Depth::U8);
-                for (i, (o, x)) in px.iter_mut().zip(v).enumerate() {
-                    *o = if srgb && i % self.nc < colour { encode(t, *x) as u8 } else { quant(*x, 255.0) as u8 };
-                }
-            }
-            Depth::U16 => {
-                let t = thresholds(Depth::U16);
-                for (i, (o, x)) in px.as_chunks_mut::<2>().0.iter_mut().zip(v).enumerate() {
-                    let q = if srgb && i % self.nc < colour { encode(t, *x) } else { quant(*x, 65535.0) as u32 };
-                    o.copy_from_slice(&(q as u16).to_ne_bytes());
-                }
-            }
             Depth::F32 => {
-                for (i, (o, x)) in px.as_chunks_mut::<4>().0.iter_mut().zip(v).enumerate() {
-                    let y = if srgb && i % self.nc < colour { linear_to_srgb_value(*x) } else { *x };
-                    o.copy_from_slice(&y.to_ne_bytes());
+                for (i, (o, &x)) in px.as_chunks_mut::<4>().0.iter_mut().zip(v).enumerate() {
+                    let y = if srgb && i % nc < colour { linear_to_srgb_f64(x as f64) as f32 } else { x };
+                    *o = y.to_ne_bytes();
+                }
+            }
+            d => {
+                let (max, codes) = match d {
+                    Depth::U8 => (255.0, srgb_codes(Depth::U8)),
+                    _ => (65535.0, srgb_codes(Depth::U16)),
+                };
+                let mut put: Vec<u16> = vec![0; v.len()];
+                match &self.ordered {
+                    None => {
+                        for (p, q) in v.chunks_exact(nc).zip(put.chunks_exact_mut(nc)) {
+                            for c in 0..colour {
+                                q[c] = if srgb { codes.code(p[c]) as u16 } else { quant(p[c], max) as u16 };
+                            }
+                            if self.alpha {
+                                q[nc - 1] = quant(p[nc - 1], max) as u16;
+                            }
+                        }
+                    }
+                    Some((n, offs, amount)) => {
+                        let n = *n;
+                        for (i, (p, q)) in v.chunks_exact(nc).zip(put.chunks_exact_mut(nc)).enumerate() {
+                            let (x, y) = (r.x as usize + i % w, r.y as usize + i / w);
+                            let off = offs[(y % n) * n + x % n] * amount;
+                            for c in 0..colour {
+                                let val = if srgb { linear_to_srgb_f64(p[c] as f64) as f32 } else { p[c] };
+                                q[c] = quant(val + off, max) as u16;
+                            }
+                            if self.alpha {
+                                let a = p[nc - 1];
+                                q[nc - 1] = quant(if a != 0.0 && a != 1.0 { a + off } else { a }, max) as u16;
+                            }
+                        }
+                    }
+                }
+                match d {
+                    Depth::U8 => px.iter_mut().zip(put).for_each(|(o, c)| *o = c as u8),
+                    _ => px.as_chunks_mut::<2>().0.iter_mut().zip(put).for_each(|(o, c)| *o = c.to_ne_bytes()),
                 }
             }
         }
@@ -271,16 +427,142 @@ impl Work {
         }
         let ih = u32::try_from(self.h as usize + y0 + y1)
             .map_err(|_| ImagingError::limit("the filter reaches too far for this image"))?;
-        let inter = self.build_work(ih, |r| {
+        let inter = self.build_floats(ih, |r| {
             let rect = around(Rect { y: r.y - y0 as i32, ..r }, x0, x1, 0, 0);
             let v = self.read(img, rect)?;
             Ok(lx.rows(v, r.h as usize, rect.w as usize, nc))
         })?;
         self.output(|r| {
             let rect = Rect { h: r.h + (y0 + y1) as i32, ..r };
-            let v = self.read_inside(&inter, rect)?;
+            let v = self.read_inside(&inter, rect);
             f(r, ly.cols(v, rect.h as usize, r.w as usize, nc))
         })
+    }
+}
+
+/// Fills `out` with `rect` (which may reach outside a source of `w` x `h` pixels) pixel by pixel through `edge`: `row(x, y,
+/// o)` gives `o.len() / nc` pixels of source row `y` from `x` on; `edge_px` is the colour beyond the source for
+/// transparent and constant edges.
+pub(crate) fn gather<T: Copy>(
+    rect: Rect,
+    edge: Edge,
+    (w, h): (u32, u32),
+    edge_px: Option<&[T]>,
+    nc: usize,
+    out: &mut [T],
+    mut row: impl FnMut(u32, u32, &mut [T]),
+) {
+    let rw = rect.w as usize;
+    if rw == 0 || rect.h == 0 {
+        return;
+    }
+    let inside_x = rect.x >= 0 && rect.x as i64 + rect.w as i64 <= w as i64;
+    let xs: Vec<Option<i64>> =
+        if inside_x { Vec::new() } else { (0..rect.w as i64).map(|i| edge.map(rect.x as i64 + i, w as i64)).collect() };
+    let lo = xs.iter().flatten().min().copied();
+    let hi = xs.iter().flatten().max().copied();
+    let mut span: Vec<T> = Vec::new();
+    for (j, dst) in out.chunks_exact_mut(rw * nc).enumerate() {
+        let sy = edge.map(rect.y as i64 + j as i64, h as i64);
+        match sy {
+            Some(sy) if inside_x => row(rect.x as u32, sy as u32, dst),
+            Some(sy) => {
+                if let (Some(lo), Some(hi)) = (lo, hi) {
+                    if span.is_empty() {
+                        span = dst[..nc].repeat((hi - lo + 1) as usize);
+                    }
+                    row(lo as u32, sy as u32, &mut span);
+                }
+                for (px, sx) in dst.chunks_exact_mut(nc).zip(&xs) {
+                    match sx {
+                        Some(sx) => {
+                            let s = (*sx - lo.unwrap_or(0)) as usize * nc;
+                            px.copy_from_slice(&span[s..s + nc]);
+                        }
+                        None => px.copy_from_slice(edge_px.expect("edge colour")),
+                    }
+                }
+            }
+            None => {
+                let e = edge_px.expect("edge colour");
+                dst.chunks_exact_mut(nc).for_each(|px| px.copy_from_slice(e));
+            }
+        }
+    }
+}
+
+/// Decodes pixels of `N` channels (the last alpha when `A`) from stored bytes into working floats, as the
+/// converter does: codes divided by their maximum, sRGB colour through the exact tables when `lin`, alpha as
+/// stored; colour premultiplied by alpha when `premul`.
+fn decode<const N: usize, const A: bool>(b: &[u8], out: &mut [f32], depth: Depth, lin: bool, premul: bool) {
+    let colour = N - A as usize;
+    let out = out.as_chunks_mut::<N>().0;
+    let finish = |o: &mut [f32; N]| {
+        if A && premul {
+            let a = o[N - 1];
+            for x in &mut o[..colour] {
+                *x = if a == 0.0 { 0.0 } else { *x * a };
+            }
+        }
+    };
+    match depth {
+        Depth::U8 => {
+            let unit = unit8_table();
+            let ct = if lin { srgb8_table() } else { unit };
+            for (s, o) in b.as_chunks::<N>().0.iter().zip(out) {
+                for c in 0..colour {
+                    o[c] = ct[s[c] as usize];
+                }
+                if A {
+                    o[N - 1] = unit[s[N - 1] as usize];
+                }
+                finish(o);
+            }
+        }
+        Depth::U16 => {
+            let b = b.as_chunks::<2>().0;
+            let t = srgb16_table();
+            for (k, o) in out.iter_mut().enumerate().take(b.len() / N) {
+                let s = &b[k * N..k * N + N];
+                for c in 0..colour {
+                    let v = u16::from_ne_bytes(s[c]);
+                    o[c] = if lin { t[v as usize] } else { v as f32 / 65535.0 };
+                }
+                if A {
+                    o[N - 1] = u16::from_ne_bytes(s[N - 1]) as f32 / 65535.0;
+                }
+                finish(o);
+            }
+        }
+        Depth::F32 => {
+            let b = b.as_chunks::<4>().0;
+            for (k, o) in out.iter_mut().enumerate().take(b.len() / N) {
+                let s = &b[k * N..k * N + N];
+                for c in 0..colour {
+                    let v = f32::from_ne_bytes(s[c]);
+                    o[c] = if lin { srgb_to_linear_f64(v as f64) as f32 } else { v };
+                }
+                if A {
+                    o[N - 1] = f32::from_ne_bytes(s[N - 1]);
+                }
+                finish(o);
+            }
+        }
+    }
+}
+
+/// 8-bit codes divided by 255, as the converter computes them.
+fn unit8_table() -> &'static [f32; 256] {
+    static T: OnceLock<[f32; 256]> = OnceLock::new();
+    T.get_or_init(|| std::array::from_fn(|i| i as f32 / 255.0))
+}
+
+/// A normalized value rounded to a code of `max` (NaN gives 0), as the converter rounds.
+fn quant(x: f32, max: f32) -> f32 {
+    if x.is_nan() {
+        0.0
+    } else {
+        (x.clamp(0.0, 1.0) * max).round()
     }
 }
 
@@ -292,27 +574,55 @@ pub(crate) fn check_reach(n: usize) -> Result<(), ImagingError> {
     Ok(())
 }
 
-fn linear_to_srgb_value(x: f32) -> f32 {
-    crate::imaging::linear_to_srgb(x)
+/// The sRGB code of a linear value at one depth: how many of the depth's thresholds it reaches, found from a
+/// bucket table and a few steps rather than a search.
+pub(crate) struct SrgbCodes {
+    /// Linear values where the code steps up: entry `k` is the linear value of code `k + 0.5`.
+    t: Vec<f32>,
+    /// For each of `BUCKETS` equal slices of 0..1, a code to start stepping from.
+    start: Vec<u32>,
 }
 
-/// The code a linear value encodes to: how many thresholds it reaches (NaN gives 0).
-fn encode(t: &[f32], x: f32) -> u32 {
-    if x.is_nan() {
-        return 0;
+const BUCKETS: usize = 1 << 14;
+
+impl SrgbCodes {
+    fn new(max: u32) -> SrgbCodes {
+        let t: Vec<f32> = (0..max).map(|k| srgb_to_linear_f64((k as f64 + 0.5) / max as f64) as f32).collect();
+        let start = (0..BUCKETS).map(|b| t.partition_point(|&v| v <= b as f32 / BUCKETS as f32) as u32).collect();
+        SrgbCodes { t, start }
     }
-    t.partition_point(|&b| b <= x) as u32
+
+    /// The code `x` encodes to: the number of thresholds at or below it (NaN gives 0).
+    pub(crate) fn code(&self, x: f32) -> u32 {
+        if x.is_nan() {
+            return 0;
+        }
+        let b = if x > 0.0 { ((x * BUCKETS as f32) as usize).min(BUCKETS - 1) } else { 0 };
+        let t = &self.t;
+        let mut k = self.start[b] as usize;
+        while k < t.len() && t[k] <= x {
+            k += 1;
+        }
+        while k > 0 && t[k - 1] > x {
+            k -= 1;
+        }
+        k as u32
+    }
+
+    /// The thresholds.
+    #[cfg(test)]
+    pub(crate) fn thresholds(&self) -> &[f32] {
+        &self.t
+    }
 }
 
-/// Linear values where the sRGB code steps up: entry `k` is the linear value of code `k + 0.5`.
-fn thresholds(depth: Depth) -> &'static [f32] {
-    static T8: OnceLock<Vec<f32>> = OnceLock::new();
-    static T16: OnceLock<Vec<f32>> = OnceLock::new();
-    let make =
-        |max: u32| -> Vec<f32> { (0..max).map(|k| srgb_to_linear_f64((k as f64 + 0.5) / max as f64) as f32).collect() };
+/// The sRGB codes of 8 (`Depth::U8`) or 16 bits.
+pub(crate) fn srgb_codes(depth: Depth) -> &'static SrgbCodes {
+    static T8: OnceLock<SrgbCodes> = OnceLock::new();
+    static T16: OnceLock<SrgbCodes> = OnceLock::new();
     match depth {
-        Depth::U8 => T8.get_or_init(|| make(255)),
-        _ => T16.get_or_init(|| make(65535)),
+        Depth::U8 => T8.get_or_init(|| SrgbCodes::new(255)),
+        _ => T16.get_or_init(|| SrgbCodes::new(65535)),
     }
 }
 
@@ -330,5 +640,45 @@ pub(crate) fn luma(c: &[f32]) -> f32 {
     match c.len() {
         3 => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
         _ => c[0],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn srgb_codes_count_thresholds() {
+        for depth in [Depth::U8, Depth::U16] {
+            let c = srgb_codes(depth);
+            let t = c.thresholds();
+            assert!(t.windows(2).all(|p| p[0] <= p[1]));
+            let check = |x: f32| assert_eq!(c.code(x), t.partition_point(|&b| b <= x) as u32, "{x}");
+            for &b in t {
+                for x in [b, f32::from_bits(b.to_bits() - 1), f32::from_bits(b.to_bits() + 1)] {
+                    check(x);
+                }
+            }
+            for i in 0..=200_000u32 {
+                check(i as f32 / 200_000.0);
+            }
+            for x in [-1.0, -0.0, 0.0, 1.0, 1.5, f32::INFINITY, f32::NEG_INFINITY, f32::MIN_POSITIVE, 1e-30] {
+                check(x);
+            }
+            assert_eq!(c.code(f32::NAN), 0);
+        }
+    }
+
+    #[test]
+    fn codes_survive_the_float_round_trip() {
+        // what the median writes directly is what writing its value as a float would give
+        for k in 0..=255u32 {
+            assert_eq!(quant(k as f32 / 255.0, 255.0) as u32, k);
+            assert_eq!((unit8_table()[k as usize] * 255.0).round() as u32, k);
+        }
+        for k in 0..=65535u32 {
+            assert_eq!(quant(k as f32 / 65535.0, 65535.0) as u32, k);
+            assert_eq!(((k as f32 / 65535.0) * 65535.0).round() as u32, k);
+        }
     }
 }

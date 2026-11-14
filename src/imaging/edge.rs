@@ -37,7 +37,7 @@ pub enum Edge {
 
 impl Edge {
     /// The source coordinate for `v` in an axis of `n` pixels, or `None` for the edge colour.
-    fn map(self, v: i64, n: i64) -> Option<i64> {
+    pub(crate) fn map(self, v: i64, n: i64) -> Option<i64> {
         match self {
             Edge::Clamp => Some(v.clamp(0, n - 1)),
             Edge::Wrap => Some(v.rem_euclid(n)),

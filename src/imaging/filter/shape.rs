@@ -74,21 +74,4 @@ impl Window {
             }
         }
     }
-
-    /// The cells (dx, dy) that leave the window and that enter it when it moves one pixel right.
-    pub(crate) fn steps(&self) -> (Cells, Cells) {
-        let (mut out, mut inn) = (Vec::new(), Vec::new());
-        for (j, row) in self.rows.iter().enumerate() {
-            let dy = j as i32 - self.up as i32;
-            for &dx in row {
-                if !row.contains(&(dx - 1)) {
-                    out.push((dx, dy));
-                }
-                if !row.contains(&(dx + 1)) {
-                    inn.push((dx + 1, dy));
-                }
-            }
-        }
-        (out, inn)
-    }
 }

@@ -1,7 +1,7 @@
 //! Morphology: dilate, erode, open and close.
 
 use super::shape::{Shape, Window};
-use super::work::{around, Work};
+use super::work::{around, Src, Work};
 use super::FilterOptions;
 use crate::imaging::{Dither, ImagingError, Raster};
 use crate::surface::Rect;
@@ -102,14 +102,14 @@ pub fn morphology(img: &Raster, o: &Morphology) -> Result<Raster, ImagingError> 
     if wk.empty() {
         return wk.empty_result();
     }
-    let pass = |src: &Raster, dilate: bool, r: Rect| one(&wk, &win, o, src, dilate, r);
+    let pass = |src: Src, dilate: bool, r: Rect| one(&wk, &win, o, src, dilate, r);
     match o.op {
-        MorphOp::Dilate => wk.output(|r| pass(img, true, r)),
-        MorphOp::Erode => wk.output(|r| pass(img, false, r)),
+        MorphOp::Dilate => wk.output(|r| pass(Src::Image(img), true, r)),
+        MorphOp::Erode => wk.output(|r| pass(Src::Image(img), false, r)),
         MorphOp::Open | MorphOp::Close => {
             let first = o.op == MorphOp::Close;
-            let mid = wk.build_work(img.height(), |r| pass(img, first, r))?;
-            wk.output(|r| pass(&mid, !first, r))
+            let mid = wk.build_floats(img.height(), |r| pass(Src::Image(img), first, r))?;
+            wk.output(|r| pass(Src::Floats(&mid), !first, r))
         }
     }
 }
@@ -125,7 +125,7 @@ fn wins(a: f32, b: f32, dilate: bool) -> bool {
 }
 
 /// One dilation or erosion of a tile.
-fn one(wk: &Work, win: &Window, o: &Morphology, src: &Raster, dilate: bool, r: Rect) -> Result<Vec<f32>, ImagingError> {
+fn one(wk: &Work, win: &Window, o: &Morphology, src: Src, dilate: bool, r: Rect) -> Result<Vec<f32>, ImagingError> {
     let rect = around(r, win.left, win.right, win.up, win.down);
     let mut v = wk.read_straight(src, rect)?;
     let (nc, alpha) = (wk.nc, wk.alpha);

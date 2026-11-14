@@ -1,6 +1,6 @@
 //! Seeded noise.
 
-use super::work::Work;
+use super::work::{Src, Work};
 use super::{FilterOptions, Light};
 use crate::imaging::math::{cos_turns, ln};
 use crate::imaging::ImagingError;
@@ -108,7 +108,7 @@ pub fn add_noise(img: &Raster, o: &AddNoise) -> Result<Raster, ImagingError> {
     let colour = nc - alpha as usize;
     let seed = o.seed;
     wk.output(|r| {
-        let mut v = wk.read_straight(img, r)?;
+        let mut v = wk.read_straight(Src::Image(img), r)?;
         for (i, px) in v.chunks_exact_mut(nc).enumerate() {
             let (x, y) = (r.x as u32 + (i % r.w as usize) as u32, r.y as u32 + (i / r.w as usize) as u32);
             if alpha && px[nc - 1] == 0.0 {

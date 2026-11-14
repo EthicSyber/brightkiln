@@ -373,6 +373,14 @@ impl Raster {
         });
     }
 
+    /// Calls `f(dx, bytes)` for each run of `n` pixels of row `y` from `x` on that lies in one tile, with the
+    /// run's bytes in the raster's own format (`dx`: the run's first pixel, counted from `x`).
+    pub(crate) fn row_runs(&self, x: u32, y: u32, n: usize, mut f: impl FnMut(usize, &[u8])) {
+        let bpp = self.fmt.bytes_per_pixel();
+        let rect = Rect { x: x as i32, y: y as i32, w: n as i32, h: 1 };
+        self.runs(rect, |dx, _, t, off, n| f(dx, &self.tiles[t][off..off + n * bpp]));
+    }
+
     /// Writes pixels in the raster's own format into row `y` from `x` on.
     pub(crate) fn put_row(&mut self, x: u32, y: u32, data: &[u8]) {
         let bpp = self.fmt.bytes_per_pixel();
