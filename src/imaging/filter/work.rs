@@ -605,8 +605,11 @@ pub(crate) fn check_reach(n: usize) -> Result<(), ImagingError> {
 pub(crate) struct SrgbCodes {
     /// Linear values where the code steps up: entry `k` is the linear value of code `k + 0.5`.
     t: Vec<f32>,
-    /// For each of `BUCKETS` equal slices of 0..1, a code to start stepping from.
+    /// For each of `BUCKETS` equal slices of 0..1, the number of thresholds at or below its start (never more
+    /// than the code of any value in it), to step up from.
     start: Vec<u32>,
+    /// Whether every slice holds at most one threshold (8 bits), so one step is enough.
+    single: bool,
 }
 
 const BUCKETS: usize = 1 << 14;
@@ -614,23 +617,31 @@ const BUCKETS: usize = 1 << 14;
 impl SrgbCodes {
     fn new(max: u32) -> SrgbCodes {
         let t: Vec<f32> = (0..max).map(|k| srgb_to_linear_f64((k as f64 + 0.5) / max as f64) as f32).collect();
-        let start = (0..BUCKETS).map(|b| t.partition_point(|&v| v <= b as f32 / BUCKETS as f32) as u32).collect();
-        SrgbCodes { t, start }
+        let start: Vec<u32> =
+            (0..BUCKETS).map(|b| t.partition_point(|&v| v <= b as f32 / BUCKETS as f32) as u32).collect();
+        // the thresholds below each slice's end, less those at or below its start
+        let single = (0..BUCKETS).all(|b| {
+            let end =
+                if b + 1 == BUCKETS { t.len() } else { t.partition_point(|&v| v < (b + 1) as f32 / BUCKETS as f32) };
+            end - start[b] as usize <= 1
+        });
+        SrgbCodes { t, start, single }
     }
 
-    /// The code `x` encodes to: the number of thresholds at or below it (NaN gives 0).
+    /// The code `x` encodes to: the number of thresholds at or below it (NaN gives 0). `x · BUCKETS` is exact
+    /// (a power of two), so `x` lies in its slice and the code is at least the slice's start.
     pub(crate) fn code(&self, x: f32) -> u32 {
-        if x.is_nan() {
-            return 0;
+        if x.is_nan() || x <= 0.0 {
+            return 0; // NaN, and values at or below 0, which no threshold reaches
         }
-        let b = if x > 0.0 { ((x * BUCKETS as f32) as usize).min(BUCKETS - 1) } else { 0 };
+        let b = ((x * BUCKETS as f32) as usize).min(BUCKETS - 1);
         let t = &self.t;
         let mut k = self.start[b] as usize;
+        if self.single {
+            return (k + (k < t.len() && t[k] <= x) as usize) as u32;
+        }
         while k < t.len() && t[k] <= x {
             k += 1;
-        }
-        while k > 0 && t[k - 1] > x {
-            k -= 1;
         }
         k as u32
     }
@@ -677,6 +688,8 @@ mod tests {
     fn srgb_codes_count_thresholds() {
         for depth in [Depth::U8, Depth::U16] {
             let c = srgb_codes(depth);
+            // 8-bit slices hold at most one threshold each (one step); 16-bit ones step further
+            assert_eq!(c.single, depth == Depth::U8);
             let t = c.thresholds();
             assert!(t.windows(2).all(|p| p[0] <= p[1]));
             let check = |x: f32| assert_eq!(c.code(x), t.partition_point(|&b| b <= x) as u32, "{x}");

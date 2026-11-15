@@ -62,6 +62,52 @@ fn cubic(b: f64, c: f64, a: f64) -> f64 {
     }
 }
 
+/// Table steps per source pixel for the kernels read from [`Table`].
+const STEPS: f64 = 4096.0;
+
+/// Kernel values for the 2D sampler: the cubics and Lanczos 3 from a fixed table of [`STEPS`] entries per pixel
+/// (the nearest entry), bilinear and box computed exactly.
+pub(crate) struct Table {
+    s: Sampler,
+    v: Vec<f32>,
+}
+
+impl Table {
+    pub(crate) fn new(s: Sampler) -> Table {
+        let v = match s {
+            Sampler::CatmullRom | Sampler::Mitchell | Sampler::Lanczos3 => {
+                (0..=(s.radius() * STEPS) as usize).map(|i| s.eval(i as f64 / STEPS) as f32).collect()
+            }
+            _ => Vec::new(),
+        };
+        Table { s, v }
+    }
+
+    /// The kernel's value at `x`.
+    #[inline]
+    pub(crate) fn get(&self, x: f64) -> f32 {
+        let a = x.abs();
+        match self.s {
+            Sampler::Bilinear => (1.0 - a).max(0.0) as f32,
+            Sampler::Nearest | Sampler::Box => {
+                if a < 0.5 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            _ => {
+                let i = a * STEPS + 0.5;
+                if i < self.v.len() as f64 {
+                    self.v[i as usize]
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+}
+
 /// The weights of every output pixel along one axis: output `i` is the sum over `j` of `w[off[i] + j]` times
 /// source pixel `start[i] + j` (which may lie outside the source; the edge decides what it reads).
 pub(crate) struct Taps {
@@ -189,6 +235,21 @@ mod tests {
             let pi = std::f64::consts::PI;
             let want = (pi * x).sin() * (pi * x / 3.0).sin() / (pi * pi * x * x / 3.0);
             assert!((Sampler::Lanczos3.eval(x) - want).abs() < 1e-14, "{x}");
+        }
+    }
+
+    #[test]
+    fn tables_follow_the_kernels() {
+        for s in [Sampler::Bilinear, Sampler::CatmullRom, Sampler::Mitchell, Sampler::Lanczos3, Sampler::Box] {
+            let t = Table::new(s);
+            for i in -4000..4000 {
+                let x = i as f64 / 997.0;
+                let err = (t.get(x) as f64 - s.eval(x)).abs();
+                // a jump at the box's edge; elsewhere within half a step's slope
+                assert!(err < 4e-4 || (s == Sampler::Box && (x.abs() - 0.5).abs() < 1e-3), "{s:?} {x} {err}");
+            }
+            assert_eq!(t.get(0.0), 1.0f32.min(s.eval(0.0) as f32));
+            assert_eq!(t.get(s.radius() + 0.1), 0.0);
         }
     }
 

@@ -1,4 +1,5 @@
-//! Resampling: resizing with a choice of kernels, sub-pixel crops, and whole-pixel crops and padding.
+//! Resampling: resizing with a choice of kernels, sub-pixel crops, whole-pixel crops and padding, and affine
+//! transforms (rotation, shear, any 2 × 3 matrix) with lossless quarter turns and mirrors.
 //!
 //! **Coordinates.** Source pixel `k` covers `k..k + 1` along each axis, with its centre at `k + 0.5`. A resize maps
 //! a source window (the whole image unless [`Resize::src`] says otherwise) onto the output, so output pixel `i` of
@@ -22,7 +23,44 @@
 //! negative lobes overshoot at sharp edges); 8- and 16-bit results are clamped.
 //!
 //! A resize at scale 1 with a whole-pixel offset is an exact copy with every kernel (Mitchell, which is not
-//! interpolating, would otherwise soften the image). Results are bit-identical for every thread count.
+//! interpolating, would otherwise soften the image). A [`Sampler::Box`] resize by whole factors along both axes
+//! from a whole-pixel window inside the image, on the stored values ([`Light::Stored`](super::filter::Light)) of
+//! an 8- or 16-bit image without dither, is computed in integers: each result is the exact mean of its block
+//! rounded to the nearest code (halves up; with alpha, colour is the alpha-weighted mean). Results are
+//! bit-identical for every thread count.
+//!
+//! **Affine transforms.** [`transform`] maps an image through an [`Affine`] matrix (source to output, in the same
+//! pixel-area coordinates) into a [`Frame`]: the fitted bounds by default, the source size, or any rectangle.
+//! [`rotate`] turns about the centre. Each output pixel's centre is mapped back through the inverse matrix;
+//! with [`Sampler::Nearest`] the stored pixel under it is picked (every format kept, as for resizing; an indexed
+//! image is converted only when a pick may fall outside it and the edge is a colour). The other kernels weigh
+//! the source pixels at offset `d` from the mapped centre by `k(e₁)·k(e₂)`, `e = B·d`, where `B = V·min(Σ, 1)·Vᵀ`
+//! comes from the singular value decomposition of the matrix's linear part: the identity when nothing shrinks
+//! (a rotation weighs a square window aligned with the source), and stretched along each direction that shrinks
+//! by its factor (so detail does not alias). Kernel values come from a fixed table of 4096 steps per pixel
+//! (bilinear and box are computed exactly); in 2D, box is the box kernel through `B`, not exact area overlap.
+//! Weights are normalized for each pixel. The edge defaults to [`Edge::Transparent`](crate::imaging::Edge): the
+//! format is kept, so an RGB image gets black corners (convert it to RGBA first for transparent ones), and a
+//! pixel whose window lies wholly outside the image is the edge colour exactly.
+//!
+//! Some maps take a shorter road. Turns by multiples of 90°, mirrors and transposes (signed permutation
+//! matrices) with whole-pixel offsets are byte moves ([`Raster::orient`] plus a crop or pad through the edge):
+//! the format is kept, nothing is dithered, and the identity is an exact copy with every kernel. Maps that only
+//! scale along the axes (after any such turn or mirror) run as a separable [`resize`] of the turned image.
+//!
+//! ```
+//! use brightkiln::imaging::resample::{rotate, transform, Affine, Frame, Sampler, Transform};
+//! use brightkiln::imaging::{PixelFormat, Raster};
+//!
+//! let mut img = Raster::new(64, 48, PixelFormat::RGBA8).unwrap();
+//! img.fill([0.2, 0.5, 0.8, 1.0]);
+//! let turned = rotate(&img, 17.0, &Transform::default()).unwrap(); // Lanczos 3, transparent corners
+//! assert_eq!(turned.get_pixel(0, 0).unwrap()[3], 0.0);
+//! let m = Affine::shear(0.3, 0.0).then(&Affine::scale(0.5, 0.5));
+//! let t = Transform { sampler: Sampler::Bilinear, frame: Frame::Same, ..Default::default() };
+//! let sheared = transform(&img, &m, &t).unwrap();
+//! assert_eq!((sheared.width(), sheared.height()), (64, 48));
+//! ```
 //!
 //! ```
 //! use brightkiln::imaging::resample::{resize, Resize, Sampler};
@@ -37,11 +75,15 @@
 //! assert_eq!(blocky.format(), img.format());
 //! ```
 
+mod affine;
 mod crop;
 mod kernel;
 mod resize;
+mod transform;
 
+pub use affine::Affine;
 pub use resize::{crop_subpixel, resize, resize_by};
+pub use transform::{rotate, transform, Frame, Transform};
 
 use super::filter::FilterOptions;
 use super::{Depth, Mode, PixelFormat, Raster};

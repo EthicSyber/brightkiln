@@ -1,9 +1,9 @@
 //! Writes brightkiln's resampling results for fixed small cases, for python/tests/test_resample_reference.py to
 //! compare with numpy and scipy. Usage: `cargo run --example resample_reference -- OUT_DIR` (writes
-//! OUT_DIR/resample.json).
+//! OUT_DIR/resample.json with resizes and OUT_DIR/affine.json with affine transforms).
 
 use brightkiln::imaging::filter::Light;
-use brightkiln::imaging::resample::{resize, Resize, Sampler};
+use brightkiln::imaging::resample::{resize, transform, Affine, Frame, Resize, Sampler, Transform};
 use brightkiln::imaging::{ColorSpace, Depth, Edge, Mode, PixelFormat, Raster};
 use std::fmt::Write as _;
 
@@ -108,14 +108,7 @@ fn main() {
     for (i, c) in cases.iter().enumerate() {
         let r = resize(&c.img, c.out.0, c.out.1, &c.o).unwrap();
         let f = c.img.format();
-        let edge = match c.o.base.edge {
-            Edge::Clamp => "\"clamp\"".to_string(),
-            Edge::Wrap => "\"wrap\"".to_string(),
-            Edge::Mirror => "\"mirror\"".to_string(),
-            Edge::Reflect => "\"reflect\"".to_string(),
-            Edge::Transparent => "\"transparent\"".to_string(),
-            Edge::Constant(c) => format!("{:?}", c),
-        };
+        let edge = edge_json(c.o.base.edge);
         let src = c.o.src.unwrap_or([0.0, 0.0, c.img.width() as f64, c.img.height() as f64]);
         let sampler = samplers.iter().find(|p| p.1 == c.o.sampler).unwrap().0;
         write!(
@@ -140,4 +133,108 @@ fn main() {
     }
     s.push_str("]\n");
     std::fs::write(std::path::Path::new(&dir).join("resample.json"), s).unwrap();
+    affine(&dir, &samplers, &edges);
+}
+
+fn edge_json(e: Edge) -> String {
+    match e {
+        Edge::Clamp => "\"clamp\"".to_string(),
+        Edge::Wrap => "\"wrap\"".to_string(),
+        Edge::Mirror => "\"mirror\"".to_string(),
+        Edge::Reflect => "\"reflect\"".to_string(),
+        Edge::Transparent => "\"transparent\"".to_string(),
+        Edge::Constant(c) => format!("{:?}", c),
+    }
+}
+
+struct AffineCase {
+    name: String,
+    img: Raster,
+    m: Affine,
+    frame: Option<brightkiln::Rect>,
+    t: Transform,
+}
+
+/// Affine cases: turns at odd angles, shears, growing, shrinking and one-axis squashes (the general footprint),
+/// every kernel, with and without alpha; every edge with frames reaching past the image; 8-bit sRGB in linear
+/// and stored light.
+fn affine(dir: &str, samplers: &[(&str, Sampler)], edges: &[(&str, Edge)]) {
+    let lin = PixelFormat { mode: Mode::Rgba, depth: Depth::F32, space: ColorSpace::Linear };
+    let maps = [
+        ("rot17", Affine::rotate_about(17.0, 6.0, 4.5)),
+        ("rotm40", Affine::rotate(-40.0)),
+        ("shear", Affine::shear(0.3, -0.15)),
+        ("grow", Affine::rotate(23.0).then(&Affine::scale(1.8, 1.4))),
+        ("shrink", Affine::rotate(31.0).then(&Affine::scale(0.4, 0.4))),
+        ("squash", Affine::rotate(20.0).then(&Affine::scale(0.3, 1.2))),
+        ("diag", Affine::shear(-0.6, -0.6).then(&Affine::translate(0.3, 0.2))),
+    ];
+    let mut cases = Vec::new();
+    let opts = |s: Sampler, e: Edge, frame: Option<brightkiln::Rect>, light: Light| {
+        let mut t = Transform { sampler: s, ..Default::default() };
+        t.base.edge = e;
+        t.base.light = light;
+        if let Some(f) = frame {
+            t.frame = Frame::Rect(f);
+        }
+        t
+    };
+    for &(sn, s) in samplers {
+        for (mn, m) in maps {
+            for alpha in [false, true] {
+                let name = format!("{sn}_{mn}{}", if alpha { "_alpha" } else { "" });
+                let img = image(12, 9, lin, alpha);
+                cases.push(AffineCase { name, img, m, frame: None, t: opts(s, Edge::Transparent, None, Light::Auto) });
+            }
+        }
+        for (mn, m) in [maps[0], maps[3], maps[4]] {
+            for &(en, e) in edges {
+                let img = image(12, 9, lin, true);
+                let b = m.bounds(12, 9).unwrap();
+                let f = brightkiln::Rect { x: b.x - 5, y: b.y - 4, w: b.w + 9, h: b.h + 7 };
+                let name = format!("{sn}_{mn}_{en}");
+                cases.push(AffineCase { name, img, m, frame: Some(f), t: opts(s, e, Some(f), Light::Auto) });
+            }
+        }
+        for (ln, light) in [("linear", Light::Auto), ("stored", Light::Stored)] {
+            for (mn, m) in [maps[0], maps[4]] {
+                let img = image(13, 10, PixelFormat::RGBA8, true);
+                let name = format!("{sn}_srgb8_{mn}_{ln}");
+                cases.push(AffineCase { name, img, m, frame: None, t: opts(s, Edge::Transparent, None, light) });
+            }
+        }
+    }
+    let mut s = String::from("[\n");
+    for (i, c) in cases.iter().enumerate() {
+        let r = transform(&c.img, &c.m, &c.t).unwrap();
+        let fr = c.frame.unwrap_or_else(|| c.m.bounds(c.img.width(), c.img.height()).unwrap());
+        assert_eq!((r.width(), r.height()), (fr.w as u32, fr.h as u32));
+        let f = c.img.format();
+        let sampler = samplers.iter().find(|p| p.1 == c.t.sampler).unwrap().0;
+        let m = [c.m.a, c.m.b, c.m.c, c.m.d, c.m.e, c.m.f];
+        write!(
+            s,
+            "{{\"name\":\"{}\",\"sampler\":\"{sampler}\",\"edge\":{},\"m\":{m:?},\"frame\":[{},{},{},{}],\
+             \"w\":{},\"h\":{},\"depth\":\"{}\",\"srgb\":{},\"stored\":{},\"input\":",
+            c.name,
+            edge_json(c.t.base.edge),
+            fr.x,
+            fr.y,
+            fr.w,
+            fr.h,
+            c.img.width(),
+            c.img.height(),
+            if f.depth == Depth::U8 { "u8" } else { "f32" },
+            f.space == ColorSpace::Srgb,
+            c.t.base.light == Light::Stored,
+        )
+        .unwrap();
+        floats(&c.img, &mut s);
+        s.push_str(",\"output\":");
+        floats(&r, &mut s);
+        s.push('}');
+        s.push_str(if i + 1 < cases.len() { ",\n" } else { "\n" });
+    }
+    s.push_str("]\n");
+    std::fs::write(std::path::Path::new(dir).join("affine.json"), s).unwrap();
 }

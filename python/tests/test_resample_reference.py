@@ -8,6 +8,14 @@ and bilinear upscaling are also checked against ``scipy.ndimage.map_coordinates`
 
 Tolerances: float images 1e-6 on premultiplied colour and on alpha (the library sums in float32); 8-bit images one
 code (the reference is rounded from float64, the library from float32).
+
+Affine transforms (``resample::transform``; affine.json) are checked the same way against a float64 reference built
+from the same definitions: each output centre mapped back through the inverse matrix, the window ``k(e1)·k(e2)`` with
+``e = B·d`` and ``B = V·min(S, 1)·Vᵀ`` from numpy's SVD of the linear part, kernel values read as the library's
+table does (the nearest of 4096 steps per pixel for the cubics and Lanczos 3), and pixels whose window lies wholly
+outside a colour edge set to that colour. Where nothing shrinks, nearest and bilinear are also checked against
+``scipy.ndimage.affine_transform`` (order 0 and 1). Tolerances: float images 2e-5 on premultiplied values (windows
+of up to a few hundred taps summed in float32), 8-bit images one code.
 """
 import json
 import os
@@ -25,13 +33,24 @@ F32_TOL = 1e-6
 
 
 @pytest.fixture(scope="module")
-def cases(tmp_path_factory):
+def reference_dir(tmp_path_factory):
     cargo = shutil.which("cargo")
     if cargo is None:
         pytest.fail("cargo is needed to make the Rust results")
     out = tmp_path_factory.mktemp("resample_reference")
     subprocess.run([cargo, "run", "--quiet", "--example", "resample_reference", "--", str(out)], cwd=ROOT, check=True)
-    with open(out / "resample.json") as f:
+    return out
+
+
+@pytest.fixture(scope="module")
+def cases(reference_dir):
+    with open(reference_dir / "resample.json") as f:
+        return {c["name"]: c for c in json.load(f)}
+
+
+@pytest.fixture(scope="module")
+def affine_cases(reference_dir):
+    with open(reference_dir / "affine.json") as f:
         return {c["name"]: c for c in json.load(f)}
 
 
@@ -224,3 +243,192 @@ def test_nearest_is_an_exact_pick(cases):
             ref, _ = reference(c)
             got = np.array(c["output"], dtype=np.float64).reshape(ref.shape)
             assert np.array_equal(got, ref), name
+
+
+# ---- affine transforms ----
+
+AFFINE_F32_TOL = 2e-5
+STEPS = 4096
+
+
+def table_kernel(sampler, x):
+    """Kernel values as the library's 2D sampler reads them."""
+    a = np.abs(x)
+    if sampler == "bilinear":
+        return np.maximum(0.0, 1.0 - a)
+    if sampler == "box":
+        return np.where(a < 0.5, 1.0, 0.0)
+    idx = np.floor(a * STEPS + 0.5)
+    return np.where(idx <= RADIUS[sampler] * STEPS, kernel(sampler, idx / STEPS), 0.0)
+
+
+def footprint(m):
+    """B = V·min(S, 1)·Vᵀ for the linear part of matrix m (source to output)."""
+    lin = np.array([[m[0], m[1]], [m[3], m[4]]])
+    _, s, vt = np.linalg.svd(lin)
+    return vt.T @ np.diag(np.minimum(s, 1.0)) @ vt
+
+
+def inverse(m):
+    a, b, c, d, e, f = m
+    inv = np.linalg.inv(np.array([[a, b, c], [d, e, f], [0.0, 0.0, 1.0]]))
+    return inv[:2]
+
+
+def affine_source(c):
+    """The source as working floats (straight and premultiplied), the edge colour, and a reader through the edge."""
+    w, h = c["w"], c["h"]
+    px = np.array(c["input"], dtype=np.float64).reshape(h, w, 4)
+    stored = px.copy()
+    linear = c["srgb"] and not c["stored"]
+    if linear:
+        px[..., :3] = srgb_to_linear(px[..., :3])
+    edge = c["edge"]
+    colour = None
+    if edge == "transparent":
+        colour = np.zeros(4)
+    elif isinstance(edge, list):
+        colour = np.array(edge, dtype=np.float64)
+        if linear:
+            colour[:3] = srgb_to_linear(colour[:3])
+    return px, stored, colour, linear
+
+
+def affine_reference(c):
+    """The transform in float64: straight RGBA in the working space (and whether that is linear)."""
+    w, h = c["w"], c["h"]
+    fx, fy, fw, fh = c["frame"]
+    px, stored, colour, linear = affine_source(c)
+    edge = c["edge"]
+    pm = premultiplied(px)
+    inv = inverse(c["m"])
+    out = np.zeros((fh, fw, 4))
+    if c["sampler"] == "nearest":
+        c_stored = None if colour is None else (np.zeros(4) if edge == "transparent" else np.array(edge, float))
+        for j in range(fh):
+            for i in range(fw):
+                sx, sy = inv @ np.array([fx + i + 0.5, fy + j + 0.5, 1.0])
+                iy, ix = edge_index(int(np.floor(sy)), h, edge), edge_index(int(np.floor(sx)), w, edge)
+                out[j, i] = c_stored if iy is None or ix is None else stored[iy, ix]
+        return out, False
+    b = footprint(c["m"])
+    bi = np.linalg.inv(b)
+    r = 0.5 if c["sampler"] == "box" else RADIUS[c["sampler"]]
+    rx, ry = r * (abs(bi[0, 0]) + abs(bi[0, 1])), r * (abs(bi[1, 0]) + abs(bi[1, 1]))
+    pc = None if colour is None else premultiplied(colour[None, :])[0]
+
+    def read(ky, kx):
+        iy, ix = edge_index(ky, h, edge), edge_index(kx, w, edge)
+        return pc if iy is None or ix is None else pm[iy, ix]
+
+    for j in range(fh):
+        for i in range(fw):
+            sx, sy = inv @ np.array([fx + i + 0.5, fy + j + 0.5, 1.0])
+            cx, cy = sx - 0.5, sy - 0.5
+            kx0, kx1 = int(np.ceil(cx - rx)), int(np.floor(cx + rx))
+            ky0, ky1 = int(np.ceil(cy - ry)), int(np.floor(cy + ry))
+            if colour is not None and (kx1 < 0 or ky1 < 0 or kx0 >= w or ky0 >= h):
+                out[j, i] = colour
+                continue
+            ks, ls = np.arange(kx0, kx1 + 1), np.arange(ky0, ky1 + 1)
+            dx, dy = np.meshgrid(ks - cx, ls - cy)
+            wts = table_kernel(c["sampler"], b[0, 0] * dx + b[0, 1] * dy) * table_kernel(
+                c["sampler"], b[1, 0] * dx + b[1, 1] * dy
+            )
+            if wts.sum() <= 0:
+                v = read(int(np.floor(sy)), int(np.floor(sx)))
+            else:
+                src = np.array([[read(l, k) for k in ks] for l in ls])
+                v = np.einsum("lk,lkc->c", wts, src) / wts.sum()
+            a = v[3]
+            out[j, i, :3] = v[:3] / a if a > 1e-7 else 0.0
+            out[j, i, 3] = a
+    return out, linear
+
+
+def affine_compare(c, ref, linear, tol=AFFINE_F32_TOL):
+    fh, fw = c["frame"][3], c["frame"][2]
+    got = np.array(c["output"], dtype=np.float64).reshape(fh, fw, 4)
+    if c["depth"] == "u8":
+        want = ref.copy()
+        if linear:
+            want[..., :3] = linear_to_srgb(want[..., :3])
+        want = np.round(np.clip(want, 0, 1) * 255)
+        diff = np.abs(np.round(got * 255) - want)
+        assert diff.max() <= 1, f"{c['name']}: off by up to {diff.max()} codes"
+    else:
+        diff = np.abs(premultiplied(got) - premultiplied(ref))
+        assert diff.max() <= tol, f"{c['name']}: off by {diff.max():.3g}"
+
+
+def test_every_affine_case_matches_the_reference(affine_cases):
+    assert len(affine_cases) >= 6 * (14 + 18 + 4)
+    for c in affine_cases.values():
+        ref, linear = affine_reference(c)
+        affine_compare(c, ref, linear)
+
+
+def test_affine_nearest_is_an_exact_pick(affine_cases):
+    for name, c in affine_cases.items():
+        if name.startswith("nearest"):
+            ref, _ = affine_reference(c)
+            got = np.array(c["output"], dtype=np.float64).reshape(ref.shape)
+            assert np.array_equal(got, ref), name
+
+
+def test_the_affine_cases_cover_what_they_claim(affine_cases):
+    # shrinking widens the window; the squash and diagonal shear stretch it off the axes; frames reach past
+    # every edge; some pixels lie wholly outside the image (set to the edge colour exactly)
+    b = footprint(affine_cases["lanczos3_shrink"]["m"])
+    assert np.allclose(b, 0.4 * np.eye(2))
+    for name in ("lanczos3_squash", "lanczos3_diag"):
+        b = footprint(affine_cases[name]["m"])
+        assert abs(b[0, 1]) > 0.05, name
+        assert np.linalg.eigvalsh(b).min() < 0.5, name
+    assert np.allclose(footprint(affine_cases["lanczos3_grow"]["m"]), np.eye(2))
+    c = affine_cases["lanczos3_rot17_wrap"]
+    assert c["frame"][0] < -4 and c["frame"][2] > c["w"] + 8
+    c = affine_cases["lanczos3_rot17_alpha"]
+    out = np.array(c["output"]).reshape(-1, 4)
+    assert (out[:, 3] == 0).sum() > 4 and ((out[:, 3] > 0) & (out[:, 3] < 1)).sum() > 4
+    c = affine_cases["lanczos3_rot17_constant"]
+    out = np.array(c["output"]).reshape(-1, 4)
+    assert (np.abs(out - np.array(c["edge"])) < 1e-6).all(axis=1).sum() > 20
+
+
+SCIPY_MODES = {"clamp": "nearest", "reflect": "reflect", "mirror": "mirror", "wrap": "grid-wrap",
+               "transparent": "grid-constant"}
+
+
+def scipy_affine(c, order):
+    """The transform through scipy.ndimage.affine_transform (centre-based indices, arrays indexed [y, x])."""
+    w, h = c["w"], c["h"]
+    fx, fy, fw, fh = c["frame"]
+    px = np.array(c["input"], dtype=np.float64).reshape(h, w, 4)
+    inv = inverse(c["m"])
+    # input index = inv·(o + frame + 0.5) − 0.5 for output index o, in (x, y); scipy wants (y, x)
+    mat = np.array([[inv[1, 1], inv[1, 0]], [inv[0, 1], inv[0, 0]]])
+    base = inv @ np.array([fx + 0.5, fy + 0.5, 1.0]) - 0.5
+    offset = np.array([base[1], base[0]])
+    pm = premultiplied(px) if order else px
+    mode = SCIPY_MODES[c["edge"]]
+    out = np.stack(
+        [scipy_ndimage.affine_transform(pm[..., k], mat, offset=offset, output_shape=(fh, fw), order=order,
+                                        mode=mode, cval=0.0) for k in range(4)], -1)
+    if order:
+        a = out[..., 3:4]
+        out[..., :3] = np.where(a > 1e-7, out[..., :3] / np.where(a > 1e-7, a, 1), 0)
+    return out
+
+
+@pytest.mark.parametrize("sampler,order", [("nearest", 0), ("bilinear", 1)])
+def test_affine_matches_scipy_where_nothing_shrinks(affine_cases, sampler, order):
+    names = [f"{sampler}_{m}{a}" for m in ("rot17", "rotm40", "grow") for a in ("", "_alpha")]
+    names += [f"{sampler}_{m}_{e}" for m in ("rot17", "grow") for e in SCIPY_MODES]
+    for name in names:
+        c = affine_cases[name]
+        if order:
+            affine_compare(c, scipy_affine(c, order), False)
+        else:
+            got = np.array(c["output"], dtype=np.float64).reshape(c["frame"][3], c["frame"][2], 4)
+            assert np.array_equal(got, scipy_affine(c, order)), name

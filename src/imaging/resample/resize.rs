@@ -4,9 +4,10 @@ use super::crop::{copy_region, for_edge};
 use super::kernel::{nearest_index, taps, Taps};
 use super::{result_format, Resize, Sampler};
 use crate::imaging::convert::encode_color;
+use crate::imaging::filter::work::ALPHA_EPS;
 use crate::imaging::filter::work::{FloatTiles, Work};
 use crate::imaging::filter::Light;
-use crate::imaging::{ConvertOptions, Edge, ImagingError, Raster, Runner};
+use crate::imaging::{ConvertOptions, Depth, Dither, Edge, ImagingError, Mode, Raster, Runner};
 use crate::surface::Rect;
 
 /// The most working floats one block read holds before it is split.
@@ -64,6 +65,9 @@ pub fn resize(img: &Raster, w: u32, h: u32, o: &Resize) -> Result<Raster, Imagin
     if picks {
         return nearest(img, (w, h), [x0, y0, sw, sh], edge, &runner);
     }
+    if let Some(k) = integer_box(img, (w, h), [x0, y0, sw, sh], o) {
+        return box_mean(img, (w, h), (x0 as u32, y0 as u32), k, &runner);
+    }
     let linear = o.base.light != Light::Stored;
     let work = Work::sized(img, &o.base, linear, (w, h))?;
     let tx = taps(o.sampler, w, x0, sw)?;
@@ -108,6 +112,98 @@ pub fn crop_subpixel(img: &Raster, x: f64, y: f64, w: u32, h: u32, o: &Resize) -
         return resize(img, w, h, &Resize { src: None, ..o.clone() });
     }
     resize(img, w, h, &Resize { src: Some([x, y, w as f64, h as f64]), ..o.clone() })
+}
+
+/// The whole factors of a box downscale that [`box_mean`] computes exactly: stored values of an 8- or 16-bit
+/// grey, grey + alpha, RGB or RGBA image, no dither, a whole-pixel window inside the image, and whole factors
+/// along both axes.
+fn integer_box(img: &Raster, (w, h): (u32, u32), win: [f64; 4], o: &Resize) -> Option<(u32, u32)> {
+    let f = img.format();
+    let direct = !matches!(f.mode, Mode::Indexed | Mode::Cmyk) && f.depth != Depth::F32;
+    if o.sampler != Sampler::Box || o.base.light != Light::Stored || o.base.dither != Dither::None || !direct {
+        return None;
+    }
+    let [x0, y0, sw, sh] = win;
+    let (kx, ky) = (sw / w as f64, sh / h as f64);
+    let whole = |v: f64| v == v.floor() && v >= 0.0;
+    let ok = whole(x0) && whole(y0) && whole(kx) && whole(ky) && kx >= 1.0 && ky >= 1.0;
+    (ok && x0 + sw <= img.width() as f64 && y0 + sh <= img.height() as f64).then_some((kx as u32, ky as u32))
+}
+
+/// A box downscale by whole factors `kx`, `ky` from (`x0`, `y0`), in integers: each result is its block's exact
+/// mean rounded to the nearest code (halves up), colour weighted by alpha where there is alpha, as the float
+/// path would give without its rounding.
+fn box_mean(
+    img: &Raster,
+    (w, h): (u32, u32),
+    (x0, y0): (u32, u32),
+    (kx, ky): (u32, u32),
+    runner: &Runner,
+) -> Result<Raster, ImagingError> {
+    let fmt = img.format();
+    let nc = fmt.mode.channels();
+    let alpha = fmt.mode.has_alpha();
+    let wide = fmt.depth == Depth::U16;
+    let bpp = fmt.bytes_per_pixel();
+    let max: u128 = if wide { 65535 } else { 255 };
+    let n = kx as u128 * ky as u128;
+    // alpha sums at or below this give colour 0, as unpremultiplying floats does
+    let eps = ALPHA_EPS as f64 * max as f64 * n as f64;
+    runner.map_tiles(w, h, fmt, |r, px| {
+        let rw = r.w as usize;
+        let mut row = vec![0u8; rw * kx as usize * bpp];
+        let mut sums = vec![0u128; rw * nc];
+        let mut codes = vec![0u16; rw * nc];
+        let code = |b: &[u8], c: usize| -> u128 {
+            if wide {
+                u16::from_ne_bytes([b[2 * c], b[2 * c + 1]]) as u128
+            } else {
+                b[c] as u128
+            }
+        };
+        for (j, dst) in px.chunks_exact_mut(rw * bpp).enumerate() {
+            sums.iter_mut().for_each(|s| *s = 0);
+            for q in 0..ky {
+                let sy = y0 + (r.y as u32 + j as u32) * ky + q;
+                img.raw_row(x0 + r.x as u32 * kx, sy, &mut row);
+                for (i, s) in sums.chunks_exact_mut(nc).enumerate() {
+                    let block = i * kx as usize * bpp..(i + 1) * kx as usize * bpp;
+                    for p in row[block].chunks_exact(bpp) {
+                        if alpha {
+                            let a = code(p, nc - 1);
+                            s[nc - 1] += a;
+                            for (c, v) in s[..nc - 1].iter_mut().enumerate() {
+                                *v += code(p, c) * a;
+                            }
+                        } else {
+                            for (c, v) in s.iter_mut().enumerate() {
+                                *v += code(p, c);
+                            }
+                        }
+                    }
+                }
+            }
+            for (s, out) in sums.chunks_exact(nc).zip(codes.chunks_exact_mut(nc)) {
+                if alpha {
+                    let a = s[nc - 1];
+                    out[nc - 1] = ((2 * a + n) / (2 * n)) as u16;
+                    for c in 0..nc - 1 {
+                        out[c] = if a as f64 > eps { ((2 * s[c] + a) / (2 * a)).min(max) as u16 } else { 0 };
+                    }
+                } else {
+                    for c in 0..nc {
+                        out[c] = ((2 * s[c] + n) / (2 * n)) as u16;
+                    }
+                }
+            }
+            if wide {
+                dst.as_chunks_mut::<2>().0.iter_mut().zip(&codes).for_each(|(d, c)| *d = c.to_ne_bytes());
+            } else {
+                dst.iter_mut().zip(&codes).for_each(|(d, &c)| *d = c as u8);
+            }
+        }
+        Ok(())
+    })
 }
 
 /// `img` in its resampled format (indexed and CMYK converted).

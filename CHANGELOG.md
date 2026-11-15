@@ -233,6 +233,21 @@
   `Raster::crop` and `Raster::pad` (whole pixels, through any `Edge`). Results are bit-identical for every thread
   count. The kernels are checked against numpy and scipy (python/tests/test_resample_reference.py, through
   examples/resample_reference.rs); new tests in tests/imaging_resample.rs and a resize bench.
+- Piece 3b2, affine transforms: `resample::Affine` (a 2 × 3 source-to-output matrix with `IDENTITY`, `translate`,
+  `scale`, `rotate` (clockwise on screen, exact at quarter turns), `rotate_about`, `shear`, `flip_h`, `flip_v`, `then`,
+  `inverse`, `apply` and `bounds`), `transform` with a `Transform` (sampler, `Frame` — `Fit`, `Same` or a `Rect` — and
+  `FilterOptions`, edge `Transparent` by default) and `rotate` about the centre. Each output centre maps back through
+  the inverse; the 2D window weighs `k(e₁)·k(e₂)` with `e = B·d` from the SVD of the linear part, stretched along
+  directions that shrink so nothing aliases, kernel values from a fixed 4096-step table; pixels whose window lies
+  wholly outside a colour edge are that colour exactly. Nearest is an exact pick in every format (indexed converted
+  only when a pick may fall outside a colour edge). Quarter turns, mirrors and transposes at whole-pixel offsets are
+  lossless byte moves (format kept, no dither; the identity is an exact copy with any kernel), and axis-aligned scales
+  run as `resize` of the turned image. New `Raster::rotate90`, `rotate180`, `rotate270`, `flip_horizontal` and
+  `flip_vertical`. A box resize by whole factors on stored 8- and 16-bit values without dither is now computed in
+  integers: the exact rounded mean (halves up; colour weighted by alpha), which changes 3b1's results only at exact
+  ties. The sRGB encoding step shared by filters and resampling takes one step per value at 8 bits (results
+  bit-identical). Checked against a numpy reference and `scipy.ndimage.affine_transform`; new tests in
+  tests/imaging_transform.rs and rotation rows in the resample bench.
 
 ## 0.32.0 (2026-11-11)
 

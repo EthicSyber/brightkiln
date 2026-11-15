@@ -1,8 +1,9 @@
 //! A rough timing of piece 3b's resizing on a 6 MP RGBA8 photo-like image: down by 2, 3.7 and 8 and up by 2 with
-//! each kernel, at 1 thread and all cores (run with `cargo test --release --test imaging_resample_bench --
+//! each kernel, then rotations by 17° (Lanczos 3 and bilinear) and 90° (a lossless move), at 1 thread and all
+//! cores (run with `cargo test --release --test imaging_resample_bench --
 //! --ignored --nocapture`).
 
-use brightkiln::imaging::resample::{resize_by, Resize, Sampler};
+use brightkiln::imaging::resample::{resize_by, rotate, Resize, Sampler, Transform};
 use brightkiln::imaging::{PixelFormat, Raster};
 use std::time::Instant;
 
@@ -38,5 +39,20 @@ fn bench_imaging_resample() {
             }
             println!("{what:>9} {:<11} {:8.1} {:8.1}", format!("{k:?}"), ms[0], ms[1]);
         }
+    }
+    for (what, deg, k) in
+        [("rot 17", 17.0, Sampler::Lanczos3), ("rot 17", 17.0, Sampler::Bilinear), ("rot 90", 90.0, Sampler::Lanczos3)]
+    {
+        let mut ms = Vec::new();
+        for t in [1, 0] {
+            let mut o = Transform { sampler: k, ..Default::default() };
+            o.base.threads = t;
+            let t0 = Instant::now();
+            let r = rotate(&img, deg, &o).unwrap();
+            ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            std::hint::black_box(r);
+        }
+        let k = if deg == 90.0 { "lossless".to_string() } else { format!("{k:?}") };
+        println!("{what:>9} {k:<11} {:8.1} {:8.1}", ms[0], ms[1]);
     }
 }
