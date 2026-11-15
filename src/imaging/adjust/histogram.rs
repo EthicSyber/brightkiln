@@ -170,6 +170,10 @@ pub fn histogram(img: &Raster, o: &HistogramOptions) -> Result<Histogram, Imagin
         let mut lu = o.luma.then(|| ChannelCounts::new(n));
         let mut pixels = 0u64;
         let mut row = vec![0u8; w as usize * bpp];
+        if depth != Depth::F32 {
+            count_codes(img, (y0, rows), o, (&mut ch, &mut lu, &mut pixels), &mut row, alpha_at, bin);
+            return Ok((ch, lu, pixels));
+        }
         let mut vals = vec![0f32; nc];
         for y in y0..y0 + rows {
             img.raw_row(0, y, &mut row);
@@ -224,6 +228,81 @@ pub fn histogram(img: &Raster, o: &HistogramOptions) -> Result<Histogram, Imagin
         out.pixels += p;
     }
     Ok(out)
+}
+
+/// The counts of one band, its luma counts and its pixel count.
+type BandCounts<'a> = (&'a mut [ChannelCounts], &'a mut Option<ChannelCounts>, &'a mut u64);
+
+/// Counts the 8- and 16-bit codes (and indexed pixels' palette colours) of rows `y0..y0 + rows` directly, without
+/// floats; only the luma (when asked) is computed in floats, as the general path does.
+fn count_codes(
+    img: &Raster,
+    (y0, rows): (u32, u32),
+    o: &HistogramOptions,
+    (ch, lu, pixels): BandCounts,
+    row: &mut [u8],
+    alpha_at: Option<usize>,
+    bin: Binner,
+) {
+    let f = img.format();
+    let pal = img.palette();
+    if f.mode == Mode::Indexed {
+        let mut per = [0u64; 256];
+        for y in y0..y0 + rows {
+            img.raw_row(0, y, row);
+            for &i in row.iter() {
+                per[i as usize] += 1;
+            }
+        }
+        for (i, &k) in per.iter().enumerate() {
+            let c = pal.get(i).copied().unwrap_or([0; 4]);
+            if k == 0 || (o.skip_transparent && c[3] == 0) {
+                continue;
+            }
+            *pixels += k;
+            for (cc, v) in ch.iter_mut().zip(c) {
+                cc.bins[v as usize] += k;
+            }
+            if let Some(l) = lu {
+                let px = [i as u8];
+                let y = luma3(&load(&px, f, pal));
+                l.bins[(y.clamp(0.0, 1.0) * 255.0).round() as usize] += k;
+            }
+        }
+        return;
+    }
+    let nc = f.mode.channels();
+    let wide = f.depth == Depth::U16;
+    let mut codes = vec![0usize; nc];
+    let mut vals = vec![0f32; nc];
+    let bpp = f.bytes_per_pixel();
+    for y in y0..y0 + rows {
+        img.raw_row(0, y, row);
+        for p in row.chunks_exact(bpp) {
+            for (c, k) in codes.iter_mut().enumerate() {
+                *k = if wide { u16::from_ne_bytes([p[2 * c], p[2 * c + 1]]) as usize } else { p[c] as usize };
+            }
+            if o.skip_transparent && alpha_at.is_some_and(|a| codes[a] == 0) {
+                continue;
+            }
+            *pixels += 1;
+            for (cc, &k) in ch.iter_mut().zip(&codes) {
+                cc.bins[k] += 1;
+            }
+            if let Some(l) = lu {
+                let m = if wide { 65535.0 } else { 255.0 };
+                for (v, &k) in vals.iter_mut().zip(&codes) {
+                    *v = k as f32 / m;
+                }
+                let y = match f.mode {
+                    Mode::Grey | Mode::GreyAlpha => vals[0],
+                    Mode::Rgb | Mode::Rgba => luma3(&vals),
+                    _ => luma3(&load(p, f, pal)),
+                };
+                bin.put(l, y);
+            }
+        }
+    }
 }
 
 /// Options for [`auto_levels`] and [`auto_contrast`].

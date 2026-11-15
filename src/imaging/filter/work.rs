@@ -376,7 +376,7 @@ impl Work {
     }
 
     /// Writes a tile's straight working floats in the output format (`r`: the tile, for ordered dithering).
-    fn encode(&self, v: &[f32], px: &mut [u8], r: Rect) {
+    pub(crate) fn encode(&self, v: &[f32], px: &mut [u8], r: Rect) {
         let nc = self.nc;
         let colour = nc - self.alpha as usize;
         let srgb = self.work_fmt.space == ColorSpace::Linear && self.out_fmt.space == ColorSpace::Srgb;

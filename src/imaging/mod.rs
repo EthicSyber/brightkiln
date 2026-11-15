@@ -36,6 +36,7 @@
 //! ```
 
 pub mod adjust;
+pub mod composite;
 mod convert;
 mod dither;
 mod edge;

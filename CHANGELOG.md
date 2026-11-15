@@ -263,6 +263,20 @@
   `auto_contrast` (with their `_settings`) and `equalize` (per channel or by luma) built on it. Checked against a
   numpy reference (examples/adjust_reference.rs, python/tests/test_adjust_reference.py) in both lights, with and
   without alpha; new tests in tests/imaging_adjust.rs and a new bench, tests/imaging_adjust_bench.rs.
+- Piece 3c2, blend modes and compositing: a new `imaging::composite` module. `composite(dst, src, &Composite)` puts
+  a source at a whole-pixel offset (negative allowed, clipped) with a `PorterDuff` operator (clear, source,
+  destination, over, destination over, in, destination in, out, destination out, atop, destination atop, xor,
+  lighter; bounded to the source's rectangle), a `BlendMode` (normal, multiply, screen, overlay, darken, lighten,
+  colour dodge / burn, hard / soft light, difference, exclusion, add, subtract, divide, and the non-separable hue,
+  saturation, colour and luminosity with `luma_weights`: Rec. 709 by default, `LUMA_W3C` to match browsers), an
+  opacity and an optional coverage `Mask` (own offset; alpha, grey or luma channel); `blend` for same-size images.
+  Stored values by default, linear light per call; alpha premultiplied internally; the source converted as
+  `convert` would; destinations without alpha store the premultiplied result; indexed and CMYK destinations come
+  back as RGB(A). Tiles the source does not touch are shared with the destination; pixels with zero coverage or a
+  fully transparent source keep their bytes, and opaque normal over copies the source's converted codes exactly.
+  Checked against a numpy reference (examples/composite_reference.rs, python/tests/test_composite_reference.py);
+  new tests in tests/imaging_composite.rs and bench rows. `adjust::histogram` now counts 8- and 16-bit codes and
+  palette indices directly (identical counts, tests/imaging_histogram_codes.rs).
 
 ## 0.32.0 (2026-11-11)
 

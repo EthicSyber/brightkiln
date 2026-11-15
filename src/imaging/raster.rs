@@ -77,6 +77,11 @@ impl Raster {
         self
     }
 
+    /// Tile `t`'s storage.
+    pub(crate) fn tile(&self, t: usize) -> &Arc<Vec<u8>> {
+        &self.tiles[t]
+    }
+
     /// Tile `t`'s rectangle in the image.
     pub(crate) fn tile_rect(&self, t: usize) -> Rect {
         let (tx, ty) = (t as u32 % self.tiles_x.max(1), t as u32 / self.tiles_x.max(1));
