@@ -1,8 +1,12 @@
-//! Speed and size of the second set of codecs (BMP and QOI so far) on a 6-megapixel image:
+//! Speed and size of the second set of codecs (BMP, QOI and TIFF so far) on a 6-megapixel image:
 //! `cargo test --release --no-default-features --test imaging_codecs_bench -- --ignored --nocapture`.
-//! Each row gives decode and encode times (best of 3, ms) and the file size against the raw pixels.
+//! Each row gives decode and encode times (best of 3, ms) and the file size against the raw pixels (TIFF rows:
+//! decode only; the files are made by the tests' own encoders).
 
-use brightkiln::imaging::{self, bmp, png, qoi, Depth, Mode, OpenOptions, PixelFormat, Raster};
+#[path = "support/tiff_fix.rs"]
+mod tiff_fix;
+
+use brightkiln::imaging::{self, bmp, png, qoi, tiff, Depth, Mode, OpenOptions, PixelFormat, Raster};
 use std::time::Instant;
 
 const W: u32 = 3000;
@@ -71,6 +75,38 @@ fn row(name: &str, r: &Raster, enc: impl Fn(&Raster) -> Vec<u8>, dec: impl Fn(&[
     println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%");
 }
 
+/// An 8-bit RGB TIFF of `r`: `comp` (1, 5, 8 or 32773), the horizontal predictor when `pred`, strips of 32
+/// rows or 256 x 256 tiles.
+fn tiff_file(r: &Raster, comp: u16, pred: bool, tiled: bool) -> Vec<u8> {
+    use tiff_fix::*;
+    let (w, h) = (r.width() as usize, r.height() as usize);
+    let px = r.to_bytes();
+    let (units, rb) = if tiled { (tiles(&px, w, h, 3, 256, 256), 256 * 3) } else { (strips(&px, w * 3, 32), w * 3) };
+    let mut p = page(w as u32, h as u32, 8, 3, 2).short(259, comp).short(317, if pred { 2 } else { 1 });
+    p = if tiled { p.long(322, 256).long(323, 256) } else { p.long(278, 32) };
+    p.tiled = tiled;
+    p.units = units
+        .into_iter()
+        .map(|u| {
+            let u = if pred { hpredict(LE, &u, rb, 3, 8) } else { u };
+            match comp {
+                5 => lzw(&u),
+                8 => deflate(&u),
+                32773 => packbits(&u),
+                _ => u,
+            }
+        })
+        .collect();
+    LE.build(&[p])
+}
+
+/// A decode-only row.
+fn drow(name: &str, r: &Raster, file: &[u8], dec: impl Fn(&[u8])) {
+    let d = best(|| dec(file));
+    let pct = file.len() as f64 / r.byte_size() as f64 * 100.0;
+    println!("  {name:28} decode {d:8.1}  {:15}  size {pct:6.1}%", "");
+}
+
 #[test]
 #[ignore]
 fn codecs_speed_and_size() {
@@ -129,6 +165,21 @@ fn codecs_speed_and_size() {
             qoi::decode(f, &qo).unwrap();
         },
     );
+    println!("TIFF (8-bit RGB photo)");
+    let to = tiff::DecodeOptions::default();
+    for (name, comp, pred, tiled) in [
+        ("none, strips", 1, false, false),
+        ("LZW + predictor, strips", 5, true, false),
+        ("Deflate + predictor, strips", 8, true, false),
+        ("PackBits, strips", 32773, false, false),
+        ("LZW + predictor, tiles", 5, true, true),
+    ] {
+        let f = tiff_file(&rgb, comp, pred, tiled);
+        assert_eq!(tiff::decode(&f, &to).unwrap().raster, rgb);
+        drow(name, &rgb, &f, |f| {
+            tiff::decode(f, &to).unwrap();
+        });
+    }
     println!("PNG default, for comparison");
     let pe = png::EncodeOptions::default();
     let po = png::DecodeOptions::default();

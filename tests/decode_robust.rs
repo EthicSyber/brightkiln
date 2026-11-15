@@ -279,3 +279,83 @@ fn huge_bmp_and_qoi_headers_are_refused() {
         assert!(t.elapsed() < Duration::from_secs(1));
     }
 }
+
+#[path = "support/tiff_fix.rs"]
+mod tiff_fix;
+
+/// TIFF files of several kinds (LZW + predictor strips, Deflate tiles, planar, a 4-bit palette, floats with the
+/// float predictor, BigTIFF, several pages, metadata), mutated: the decoder, `pages` and `imaging::decode` return
+/// errors or images, never panic, and stay fast.
+#[test]
+fn mutated_tiff_never_panics() {
+    use brightkiln::imaging::{self, tiff, OpenOptions};
+    use tiff_fix::{deflate, fpredict, hpredict, lzw, packbits, page, strips, tiles, BE, BIG_BE, BIG_LE, LE, V};
+    let mut rng = Rng(0x9E3779B97F4A7C15);
+    let (w, h) = (21u32, 13u32);
+    let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 7 % 251) as u8).collect();
+    let rb = w as usize * 3;
+    let mut bases = Vec::new();
+    let mut p = page(w, h, 8, 3, 2).short(259, 5).short(317, 2).long(278, 4);
+    p.units = strips(&rgb, rb, 4).into_iter().map(|s| lzw(&hpredict(LE, &s, rb, 3, 8))).collect();
+    let p = p.tag(306, V::Ascii(b"2026:11:15 10:00:00\0".to_vec())).tag(282, V::Rational(vec![(72, 1)]));
+    let p = p.tag(283, V::Rational(vec![(72, 1)])).short(274, 5).tag(34675, V::Undef(vec![3; 40]));
+    bases.push(LE.build(&[p.clone(), p]));
+    let mut t = page(w, h, 8, 3, 2).short(259, 8).long(322, 16).long(323, 16);
+    t.tiled = true;
+    t.units = tiles(&rgb, w as usize, h as usize, 3, 16, 16).into_iter().map(|t| deflate(&t)).collect();
+    bases.push(BE.build(&[t.clone()]));
+    bases.push(BIG_BE.build(&[t]));
+    let mut pl = page(w, h, 8, 3, 2).short(259, 32773).short(284, 2).long(278, 7);
+    pl.units = (0..3)
+        .flat_map(|c| {
+            let plane: Vec<u8> = rgb.iter().skip(c).step_by(3).copied().collect();
+            strips(&plane, w as usize, 7).into_iter().map(|s| packbits(&s)).collect::<Vec<_>>()
+        })
+        .collect();
+    bases.push(BIG_LE.build(&[pl]));
+    let idx: Vec<u32> = (0..w * h).map(|i| i % 16).collect();
+    let mut pal = page(w, h, 4, 1, 3).tag(320, V::Short((0..48).map(|i| i * 1300).collect()));
+    pal.units = vec![LE.pack(&idx, w as usize, 4)];
+    bases.push(LE.build(&[pal]));
+    let vals: Vec<f32> = (0..w * h).map(|i| i as f32 / 9.0).collect();
+    let mut fl = page(w, h, 32, 1, 1).short(259, 8).short(317, 3).short(339, 3);
+    fl.units = vec![deflate(&fpredict(&vals, w as usize, 1))];
+    bases.push(LE.build(&[fl]));
+    let partial = OpenOptions { allow_partial: true, ..OpenOptions::default() };
+    let strict = tiff::DecodeOptions { strict: true, ..tiff::DecodeOptions::default() };
+    let t = Instant::now();
+    let mut ok = 0;
+    for (k, base) in bases.iter().enumerate() {
+        assert!(imaging::decode(base, &OpenOptions::default()).is_ok(), "base {k}");
+        for i in 0..1500u32 {
+            let m = mutate(base, &mut rng);
+            let o = if i.is_multiple_of(2) { OpenOptions::default() } else { partial };
+            if imaging::decode(&m, &o).is_ok() {
+                ok += 1;
+            }
+            let _ = tiff::decode(&m, &strict);
+            let _ = tiff::decode_page(&m, 1, &tiff::DecodeOptions::default());
+            let _ = tiff::pages(&m);
+        }
+    }
+    assert!(t.elapsed() < Duration::from_secs(60), "decoder too slow on mutated input");
+    eprintln!("mutated TIFF files decoding successfully: {ok}/{}", bases.len() * 1500);
+}
+
+/// TIFF pages claiming enormous sizes, strip counts or tiles are refused before anything large is allocated.
+#[test]
+fn huge_tiff_headers_are_refused() {
+    use brightkiln::imaging::{self, ErrorKind, OpenOptions};
+    use tiff_fix::{page, LE};
+    let mut big = page(0x7FFF_FFFF, 0x7FFF_FFFF, 8, 3, 2);
+    big.units = vec![vec![0; 8]];
+    // a million strips needed, one in the file
+    let mut many = page(16, 1_000_000, 8, 1, 1).long(278, 1);
+    many.units = vec![vec![0; 16]];
+    for f in [LE.build(&[big]), LE.build(&[many])] {
+        let t = Instant::now();
+        let e = imaging::decode(&f, &OpenOptions::default()).unwrap_err();
+        assert!(matches!(e.kind, ErrorKind::Limit | ErrorKind::Format), "{e}");
+        assert!(t.elapsed() < Duration::from_secs(1));
+    }
+}

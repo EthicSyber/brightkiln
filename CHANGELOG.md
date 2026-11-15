@@ -290,6 +290,21 @@
   tests/decode_robust.rs, cross-checks against `image` (its `bmp` and `qoi` features added to the dev-dependency),
   tests/imaging_bmp.rs, imaging_qoi.rs, imaging_file.rs, and tests/imaging_codecs_bench.rs. ROADMAP: Type I (own
   text engine) is 0.35.0; Type II (0.37.0), Type III (0.51.0), a font editor (0.52.0) and Web Kiln (0.53.0) added.
+- Piece 4b1, TIFF reading: a shared LZW core (private, for TIFF now and GIF later: one string table set by the
+  variant, the bit reader passed in). New `imaging::tiff` (`probe`, `pages`, `decode`, `decode_page`,
+  `DecodeOptions`, `Decoded`, `PageInfo` with `Compression`, `Photometric`, `SampleFormat`, `Predictor`, `Layout`):
+  both byte orders, classic and BigTIFF, strips and tiles, planar configuration 1 and 2; grey 1/2/4/8/16-bit
+  (WhiteIsZero and BlackIsZero), palette 1/2/4/8-bit, RGB(A) 8/16-bit, 32-bit float grey and RGB(A), CMYK (InkSet
+  1) into `Mode::Cmyk`; associated alpha un-premultiplied, unspecified extra samples as unassociated alpha with a
+  warning; compression none, PackBits, LZW (also old-style), Deflate (8 and 32946), horizontal predictor (8/16/32-bit)
+  and floating-point predictor, FillOrder 2; strips and tiles decoded in parallel (the same result for any thread
+  count); ICC, XMP, resolution, orientation, description / artist / software / copyright text, DateTime and the
+  EXIF and GPS directories (rebuilt as a standalone EXIF block) as metadata; every offset and count checked,
+  limits before allocation, damage with byte offsets, `allow_partial` keeping what decoded. `imaging::decode` /
+  `open` read TIFF (`OpenOptions::page` picks the page). CCITT and JPEG compression come in 4b2. Fuzz target
+  decode_tiff, mutation and limit cases in tests/decode_robust.rs, tests/imaging_tiff.rs (fixtures from
+  tests/support/tiff_fix.rs, cross-checks against `image`, its `tiff` feature added to the dev-dependency), and
+  TIFF rows in tests/imaging_codecs_bench.rs.
 
 ## 0.32.0 (2026-11-11)
 

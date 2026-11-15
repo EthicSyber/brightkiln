@@ -108,3 +108,9 @@ name = "decode_qoi"
 path = "fuzz_targets/decode_qoi.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_tiff"
+path = "fuzz_targets/decode_tiff.rs"
+test = false
+doc = false

@@ -1,7 +1,7 @@
 //! One way in and out for every image format: [`Format::detect`], [`decode`] / [`open`] and [`encode`] /
 //! [`save`].
 
-use super::{bmp, jpeg, png, pnm, qoi, ErrorKind, ImageMeta, ImagingError, Limits, Raster};
+use super::{bmp, jpeg, png, pnm, qoi, tiff, ErrorKind, ImageMeta, ImagingError, Limits, Raster};
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -25,7 +25,7 @@ pub enum Format {
     Jpeg,
     /// BMP.
     Bmp,
-    /// TIFF (recognized; reading and writing come in a later release).
+    /// TIFF (read; writing comes in a later release).
     Tiff,
     /// QOI.
     Qoi,
@@ -131,7 +131,7 @@ impl Format {
 
     /// Whether [`decode`] reads this format.
     pub fn can_decode(self) -> bool {
-        matches!(self, Format::Pnm | Format::Png | Format::Jpeg | Format::Bmp | Format::Qoi)
+        matches!(self, Format::Pnm | Format::Png | Format::Jpeg | Format::Bmp | Format::Qoi | Format::Tiff)
     }
 
     /// Whether [`encode`] writes this format.
@@ -164,6 +164,9 @@ pub struct OpenOptions {
     pub expand_palette: bool,
     /// The largest file [`open`] reads (default 1 GiB).
     pub max_file_bytes: u64,
+    /// Which page of a multi-page file to read, from 0 (default 0; only TIFF files have more than one, other
+    /// formats refuse anything but 0).
+    pub page: usize,
 }
 
 impl Default for OpenOptions {
@@ -176,6 +179,7 @@ impl Default for OpenOptions {
             allow_partial: false,
             expand_palette: false,
             max_file_bytes: 1 << 30,
+            page: 0,
         }
     }
 }
@@ -213,6 +217,13 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
         return Err(ImagingError::format("not an image file of a known format").at(0));
     };
     let o = opts;
+    if o.page != 0 && format != Format::Tiff {
+        return Err(ImagingError::invalid(format!(
+            "page {} asked for, but {} files have one page",
+            o.page,
+            format.name()
+        )));
+    }
     let (raster, meta, warnings) = match format {
         Format::Pnm => (pnm::decode(bytes, &o.limits)?, ImageMeta::default(), Vec::new()),
         Format::Png => {
@@ -254,6 +265,19 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
             let qo = qoi::DecodeOptions { limits: o.limits, strict: o.strict, allow_partial: o.allow_partial };
             let d = qoi::decode(bytes, &qo)?;
             (d.raster, d.meta, d.warnings)
+        }
+        Format::Tiff => {
+            let to = tiff::DecodeOptions {
+                limits: o.limits,
+                apply_orientation: o.apply_orientation,
+                expand_palette: o.expand_palette,
+                keep_metadata: o.keep_metadata,
+                strict: o.strict,
+                allow_partial: o.allow_partial,
+                ..tiff::DecodeOptions::default()
+            };
+            let d = tiff::decode_page(bytes, o.page, &to)?;
+            return Ok(Opened { raster: d.raster, meta: d.meta, format, warnings: d.warnings });
         }
         f => return Err(not_yet(f, "reading").at(0)),
     };
