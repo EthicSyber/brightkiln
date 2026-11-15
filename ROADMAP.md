@@ -54,37 +54,52 @@ Each version is about five pieces, agreed at its start; the order can change as 
 
 - **0.33.0, image processing**: filters (blur, sharpen, convolution, edge and noise), quality resampling, colour
   adjustment (levels, curves, hue and saturation), colour modes and bit depths, blend modes and masks, more file
-  formats with metadata, and batch pipelines over folders. Animated PNG frames are read in its piece 4 alongside GIF
-  (a separate `png::decode_animation` and an animation type shared by both).
+  formats with metadata (BMP, QOI, TIFF with LZW, Deflate and fax compression, lossless WebP, GIF and animated PNG
+  sharing one animation type, JPEG writing) behind one way in and out, and batch pipelines over folders.
 - **0.34.0, image editor**: an image editing app in its own window, built on the UI: layers, selections, brushes and
   shapes, the filters of 0.33, history, export.
-- **0.35.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node
+- **0.35.0, Type I**: brightkiln's own text engine: an in-house TrueType/OpenType reader and rasterizer replacing the
+  outside one, kerning, line breaking and wrapping, rich text (runs of fonts, sizes, colours and styles), and the same
+  pixels on the software and GPU renderers; bk_sans gains accented Latin, Greek, Cyrillic and symbols.
+- **0.36.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node
   graph editing, as widgets and as data, shared by animation, video, materials and effects.
-- **0.36.0, 3D core** (GPU only, tested on a software Vulkan): 3D math, cameras, meshes, the depth buffer, primitives,
+- **0.37.0, Type II**: the bk_sans family grows (weights, italic) and gains a monospaced companion, bk_mono; fontgen
+  learns kerning, ligatures and a variable weight axis; signed-distance-field text for sharp text at any scale and in
+  3D scenes; WOFF and WOFF2 fonts, with Brotli in `compress`.
+- **0.38.0, 3D core** (GPU only, tested on a software Vulkan): 3D math, cameras, meshes, the depth buffer, primitives,
   picking, `Transform3D` and 3D drawing in the ECS, 3D in a UI viewport.
-- **0.37.0, 3D look**: materials and textures, lights and shadows, environment lighting, transparency, basic
+- **0.39.0, 3D look**: materials and textures, lights and shadows, environment lighting, transparency, basic
   post-processing.
-- **0.38.0, 3D assets**: glTF in and out (on 0.32's JSON), instancing, level of detail, an asset catalogue.
-- **0.39.0, animation**: skeletons and skinning, keyframe clips on 0.35's curves, blending and layers, root motion,
+- **0.40.0, 3D assets**: glTF in and out (on 0.32's JSON), instancing, level of detail, an asset catalogue.
+- **0.41.0, animation**: skeletons and skinning, keyframe clips on 0.36's curves, blending and layers, root motion,
   inverse kinematics (limbs, look-at, feet and hands on surfaces), animation state machines.
-- **0.40.0 and 0.41.0, modeling**: an editable mesh structure; primitives; vertex, edge and face selection; edit tools
+- **0.42.0 and 0.43.0, modeling**: an editable mesh structure; primitives; vertex, edge and face selection; edit tools
   (extrude, inset, bevel, loop cut, merge); then modifiers (mirror, array, subdivision, booleans), UV unwrapping and
   editing, weight painting for skeletons, and export.
-- **0.42.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
+- **0.44.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
   (slopes, steps, ledges) with a collision-aware follow camera.
-- **0.43.0 to 0.45.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
+- **0.45.0 to 0.47.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
   machines, behaviour trees, utility scoring); line of sight and cover; terrain; world streaming and level of detail for
   large open worlds; 3D positional audio and an audio sync for the ECS; a save-game layer on 0.32's data formats
   (versioned saves with migration from older versions, save slots, autosave, and saving only what changed since the last
   save) and saves for very large worlds; dialogue, quests, inventory and stats as data-driven systems; fog of war and
   box selection for many units; networking (deterministic lockstep, which brightkiln's bit-identical rule already suits,
   and client-server replication of ECS state).
-- **0.46.0 and 0.47.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
+- **0.48.0 and 0.49.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
   (patented formats only through an optional external encoder program at run time); clips, cutting, compositing,
-  text, transitions, effects and audio on 0.35's timeline, as a scriptable pipeline; then a video editor in its own
+  text, transitions, effects and audio on 0.36's timeline, as a scriptable pipeline; then a video editor in its own
   window.
-- **0.48.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
+- **0.50.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
   for saves, game data and asset catalogues, mapped to ECS components and Python objects.
+- **0.51.0, Type III**: complex-script shaping, bidirectional text, colour emoji, and font fallback across several
+  fonts.
+- **0.52.0, font editor**: a font editing app reusing the image editor's canvas, editing fontgen's `.glyphs` sources
+  live (outlines, metrics, kerning, the weight axis) with instant previews in real text.
+- **0.53.0, Web Kiln**: web documents as another kind of media: parsing HTML and querying it with CSS selectors,
+  building pages and whole sites from code objects instead of writing HTML by hand, CSS as objects, and assets made
+  through imaging; later JavaScript, and perhaps rendering pages. Its placement is still open: HTML as a data format
+  (behind a feature) with the rest in `brightkiln::web`, or all of it in `brightkiln::web` on data's `Document` and
+  `Event`.
 
 ## Then
 

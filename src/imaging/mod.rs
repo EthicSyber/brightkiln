@@ -8,8 +8,9 @@
 //! Pixels move in and out in bulk with [`Raster::read_rect`] / [`Raster::write_rect`] (any format, converted on
 //! the way), one at a time with [`Raster::get_pixel`] / [`Raster::set_pixel`], and whole images change format with
 //! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM);
-//! [`png`] reads and writes PNG files and [`jpeg`] reads JPEG files of every kind, each with its metadata
-//! ([`ImageMeta`]).
+//! [`png`] reads and writes PNG files, [`jpeg`] reads JPEG files of every kind, [`bmp`] reads and writes BMP files and
+//! [`qoi`] QOI files, each with its metadata ([`ImageMeta`]). [`decode`] / [`open`] read any of them, the format
+//! found from the content ([`Format::detect`]), and [`encode`] / [`save`] write any of them by [`EncodeOptions`].
 //!
 //! Results are deterministic: the same inputs give bit-identical results on the same machine. Work that runs on
 //! threads ([`Runner`], and the `threads` fields of the options) is always cut the same way, whatever the thread
@@ -36,10 +37,12 @@
 //! ```
 
 pub mod adjust;
+pub mod bmp;
 pub mod composite;
 mod convert;
 mod dither;
 mod edge;
+mod file;
 pub mod filter;
 pub mod jpeg;
 mod math;
@@ -47,6 +50,7 @@ mod meta;
 mod orient;
 pub mod png;
 pub mod pnm;
+pub mod qoi;
 mod quantize;
 mod raster;
 pub mod resample;
@@ -55,6 +59,7 @@ mod runner;
 pub use convert::ConvertOptions;
 pub use dither::{DiffusionKernel, Dither};
 pub use edge::{grow, Edge};
+pub use file::{decode, encode, open, save, EncodeOptions, Format, OpenOptions, Opened};
 pub use math::{linear_to_srgb, srgb_to_linear};
 pub use meta::{
     Background, Chromaticities, ChunkPlace, Density, DensityUnit, IccProfile, ImageMeta, Orientation, RawChunk,

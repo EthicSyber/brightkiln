@@ -277,6 +277,19 @@
   Checked against a numpy reference (examples/composite_reference.rs, python/tests/test_composite_reference.py);
   new tests in tests/imaging_composite.rs and bench rows. `adjust::histogram` now counts 8- and 16-bit codes and
   palette indices directly (identical counts, tests/imaging_histogram_codes.rs).
+- Piece 4a, one way in and out, BMP and QOI: `imaging::Format` with `Format::detect` (by content: PNM, PNG, JPEG,
+  BMP, TIFF, QOI, WebP, GIF; TIFF, WebP and GIF are recognized and read in later pieces), `imaging::decode` / `open`
+  (`OpenOptions`: limits, orientation, metadata, strict, partial, palette expansion, a file-size limit) giving
+  `Opened { raster, meta, format, warnings }`, and `imaging::encode` / `save` by `EncodeOptions` (PNM, PFM, PNG, BMP,
+  QOI; `for_path` from the extension; `save` writes a temporary file and renames it). New `imaging::bmp`: reads
+  every common BMP (OS/2 1.x and 2.x and Windows headers up to V5; 1/2/4/8-bit palettes, RLE4/RLE8 with skipped
+  pixels transparent, 16/32-bit with default layouts or bit fields of any width including alpha, 24-bit, PNG/JPEG
+  inside; top-down and bottom-up; density, V5 ICC profiles and the sRGB intent) and writes 1/4/8-bit palette,
+  24-bit and 32-bit files with metadata. New `imaging::qoi`: reads and writes QOI exactly (colour-space flag as the
+  raster's colour space). Fuzz targets decode_bmp and decode_qoi, mutation and limit cases in
+  tests/decode_robust.rs, cross-checks against `image` (its `bmp` and `qoi` features added to the dev-dependency),
+  tests/imaging_bmp.rs, imaging_qoi.rs, imaging_file.rs, and tests/imaging_codecs_bench.rs. ROADMAP: Type I (own
+  text engine) is 0.35.0; Type II (0.37.0), Type III (0.51.0), a font editor (0.52.0) and Web Kiln (0.53.0) added.
 
 ## 0.32.0 (2026-11-11)
 

@@ -198,3 +198,84 @@ mod font_metrics {
         }
     }
 }
+
+/// BMP and QOI files of several kinds (palette, RLE, bit fields, V5 with a profile; QOI RGB and RGBA), mutated:
+/// their decoders and `imaging::decode` return errors or images, never panic, and stay fast.
+#[test]
+fn mutated_bmp_and_qoi_never_panic() {
+    use brightkiln::imaging::{self, bmp, qoi, IccProfile, ImageMeta, Mode, OpenOptions, PixelFormat, Raster};
+    let mut rng = Rng(0x2545F4914F6CDD1D);
+    let mut rgba = Raster::new(19, 11, PixelFormat::RGBA8).unwrap();
+    for y in 0..11 {
+        for x in 0..19 {
+            rgba.set_pixel(x, y, [x as f32 / 19.0, y as f32 / 11.0, 0.5, (x + y) as f32 / 30.0]);
+        }
+    }
+    let idx: Vec<u8> = (0..19 * 11).map(|i| (i % 7) as u8).collect();
+    let mut ix =
+        Raster::from_bytes(19, 11, PixelFormat::new(Mode::Indexed, brightkiln::imaging::Depth::U8), &idx).unwrap();
+    ix.set_palette((0..7).map(|i| [i * 30, 255 - i * 30, 9, 255]).collect()).unwrap();
+    let meta = ImageMeta { icc: Some(IccProfile { name: String::new(), data: vec![7; 64] }), ..ImageMeta::default() };
+    // a small RLE8 file: runs, an absolute run, a delta, end of line and end of bitmap
+    let mut rle = b"BM\0\0\0\0\0\0\0\0".to_vec();
+    let mut info = Vec::new();
+    for v in [40u32, 6, 3] {
+        info.extend_from_slice(&v.to_le_bytes());
+    }
+    info.extend_from_slice(&[1, 0, 8, 0]);
+    for v in [1u32, 0, 0, 0, 3, 0] {
+        info.extend_from_slice(&v.to_le_bytes());
+    }
+    let pal = [0u8, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0];
+    let pixels = [3u8, 1, 0, 3, 2, 1, 2, 0, 0, 0, 0, 2, 1, 1, 2, 2, 0, 0, 6, 1, 0, 1];
+    rle.extend_from_slice(&((14 + info.len() + pal.len()) as u32).to_le_bytes());
+    rle.extend_from_slice(&info);
+    rle.extend_from_slice(&pal);
+    rle.extend_from_slice(&pixels);
+    let bases = [
+        bmp::encode(&rgba, &bmp::EncodeOptions::default()).unwrap(),
+        bmp::encode_with(&rgba.convert(PixelFormat::RGB8, &Default::default()).unwrap(), &meta, &Default::default())
+            .unwrap(),
+        bmp::encode(&ix, &bmp::EncodeOptions::default()).unwrap(),
+        rle,
+        qoi::encode(&rgba).unwrap(),
+        qoi::encode(&ix).unwrap(),
+    ];
+    let partial = OpenOptions { allow_partial: true, ..OpenOptions::default() };
+    let t = Instant::now();
+    let mut ok = 0;
+    for (k, base) in bases.iter().enumerate() {
+        assert!(imaging::decode(base, &OpenOptions::default()).is_ok(), "base {k}");
+        for i in 0..1500u32 {
+            let m = mutate(base, &mut rng);
+            let o = if i.is_multiple_of(2) { OpenOptions::default() } else { partial };
+            if imaging::decode(&m, &o).is_ok() {
+                ok += 1;
+            }
+            let _ = bmp::decode(&m, &bmp::DecodeOptions { strict: true, ..Default::default() });
+            let _ = qoi::decode(&m, &qoi::DecodeOptions { strict: true, ..Default::default() });
+        }
+    }
+    assert!(t.elapsed() < Duration::from_secs(60), "decoders too slow on mutated input");
+    eprintln!("mutated BMP/QOI files decoding successfully: {ok}/9000");
+}
+
+/// BMP and QOI headers claiming enormous sizes are refused by the limits before anything large is allocated.
+#[test]
+fn huge_bmp_and_qoi_headers_are_refused() {
+    use brightkiln::imaging::{self, ErrorKind, OpenOptions};
+    let mut bmp = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+    bmp.extend_from_slice(&0x7FFF_FFFFu32.to_le_bytes());
+    bmp.extend_from_slice(&0x7FFF_FFFFu32.to_le_bytes());
+    bmp.extend_from_slice(&[1, 0, 24, 0]);
+    bmp.resize(54, 0);
+    let mut qoi = b"qoif".to_vec();
+    qoi.extend_from_slice(&u32::MAX.to_be_bytes());
+    qoi.extend_from_slice(&u32::MAX.to_be_bytes());
+    qoi.extend_from_slice(&[4, 0]);
+    for f in [bmp, qoi] {
+        let t = Instant::now();
+        assert_eq!(imaging::decode(&f, &OpenOptions::default()).unwrap_err().kind, ErrorKind::Limit);
+        assert!(t.elapsed() < Duration::from_secs(1));
+    }
+}

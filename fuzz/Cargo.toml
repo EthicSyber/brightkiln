@@ -96,3 +96,15 @@ name = "decode_jpeg"
 path = "fuzz_targets/decode_jpeg.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_bmp"
+path = "fuzz_targets/decode_bmp.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "decode_qoi"
+path = "fuzz_targets/decode_qoi.rs"
+test = false
+doc = false
