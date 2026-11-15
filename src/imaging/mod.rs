@@ -35,6 +35,7 @@
 //! assert_eq!(copy.shared_tiles(&img), 1);
 //! ```
 
+pub mod adjust;
 mod convert;
 mod dither;
 mod edge;

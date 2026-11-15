@@ -248,6 +248,21 @@
   ties. The sRGB encoding step shared by filters and resampling takes one step per value at 8 bits (results
   bit-identical). Checked against a numpy reference and `scipy.ndimage.affine_transform`; new tests in
   tests/imaging_transform.rs and rotation rows in the resample bench.
+- Piece 3c1, colour adjustments and histograms: a new `imaging::adjust` module of point operations, each a function
+  with an options struct holding an `AdjustOptions` (light, dither, threads, cancel): `brightness_contrast`,
+  `exposure` (stops, linear light by default), `gamma`, `levels` (per channel and master `Level`s, alpha, clip),
+  `curves` (Fritsch–Carlson monotone cubics, straight beyond the ends), `hsl` (hexcone), `vibrance`,
+  `color_balance` (shadows / midtones / highlights, keeping luma), `white_balance` (Planckian temperatures and tint
+  or picked gains, linear light by default), `invert`, `threshold`, `posterize`, `greyscale` with weights,
+  `channel_mixer` (4 × 5), and `set_alpha`, `multiply_alpha`, `alpha_to_grey`, `alpha_from_grey`. Everything but
+  exposure and white balance works on the stored values by default. Colour stays straight and alpha passes through
+  bit for bit; indexed images change their palette and stay indexed (unless dithered); CMYK comes back as RGB.
+  Neutral settings return the input's tiles; channelwise adjustments on 8- and 16-bit images run through per-code
+  tables made by the float path itself, so both give the same bytes. `histogram` (per code at 8/16 bits, binned
+  floats with below / above / NaN, optional luma, transparent pixels optionally left out), and `auto_levels`,
+  `auto_contrast` (with their `_settings`) and `equalize` (per channel or by luma) built on it. Checked against a
+  numpy reference (examples/adjust_reference.rs, python/tests/test_adjust_reference.py) in both lights, with and
+  without alpha; new tests in tests/imaging_adjust.rs and a new bench, tests/imaging_adjust_bench.rs.
 
 ## 0.32.0 (2026-11-11)
 
