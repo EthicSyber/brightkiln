@@ -1,4 +1,4 @@
-//! TIFF files: reading the common baseline and extension variants, BigTIFF included.
+//! TIFF files: reading the common baseline and extension variants, BigTIFF included, and writing them.
 //!
 //! [`decode`] reads:
 //! - both byte orders, classic TIFF and BigTIFF, strips and tiles, chunky and planar (PlanarConfiguration 1 and
@@ -53,6 +53,24 @@
 //! read (see [`jpeg::DecodeOptions::allow_partial`](super::jpeg::DecodeOptions::allow_partial)), and errors in
 //! the JPEG data name the strip or tile and the byte in the file (in the strip, or in the JPEGTables value).
 //!
+//! [`encode`] writes one page and [`encode_pages`] several, with [`EncodeOptions`]; everything written reads back
+//! through [`decode`] as the same raster (see [`EncodeOptions`] for the few forms that are converted on the way):
+//! - grey, grey with alpha, RGB and RGBA at 8 and 16 bits (alpha as unassociated, ExtraSamples 2), 32-bit floats
+//!   (SampleFormat 3) of the same modes, CMYK at 8 and 16 bits (InkSet 1), and indexed rasters as palette pages
+//!   at the fewest of 1, 2, 4 or 8 bits that hold the palette and every index;
+//! - with [`EncodeOptions::reduce`] (the default), an 8-bit grey raster whose values all allow it at 1 bit (only 0
+//!   and 255: bilevel), 2 bits (multiples of 85) or 4 bits (multiples of 17);
+//! - compression none, PackBits, LZW (the default) and Deflate, with the horizontal or floating-point predictor,
+//!   and CCITT Group 4 for bilevel pages;
+//! - strips or tiles, chunky samples, either byte order, classic TIFF or BigTIFF (chosen when the file would pass
+//!   4 GiB);
+//! - the metadata [`decode`] reads: the ICC profile, XMP, the resolution, the orientation, the Description,
+//!   Author, Software and Copyright text, the date, and the EXIF and GPS directories (from [`ImageMeta::exif`]).
+//!   Everything else in [`ImageMeta`] is dropped: the gamma, chromaticities, sRGB intent, significant bits,
+//!   background, raw PNG chunks and JPEG segments, the ICC profile's name, other text keys and later entries of
+//!   the same key, and the EXIF block's first-directory tags other than Make and Model (its orientation is
+//!   [`ImageMeta::orientation`]'s). An EXIF block that cannot be read is dropped.
+//!
 //! ```
 //! use brightkiln::imaging::{tiff, Mode};
 //!
@@ -83,6 +101,7 @@
 
 mod ccitt;
 mod decode;
+mod encode;
 mod ifd;
 mod jpeg_strip;
 mod meta;
@@ -447,6 +466,152 @@ pub struct Decoded {
     /// Bytes after the furthest byte any page's directory refers to (its entries, their values, its strips or
     /// tiles), ignored.
     pub trailing_bytes: u64,
+}
+
+/// How [`encode`] cuts a page's pixel data up.
+///
+/// ```
+/// use brightkiln::imaging::tiff::EncodeLayout;
+/// assert_eq!(EncodeLayout::default(), EncodeLayout::Strips);
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EncodeLayout {
+    /// Strips of about 64 KiB of uncompressed samples each (at least one row, at most the whole image).
+    #[default]
+    Strips,
+    /// Strips of this many rows (at least 1; more than the image's height is one strip).
+    StripRows(u32),
+    /// Tiles of this size: multiples of 16 from 16 to 65 536. A side larger than the image (rounded up to 16) is
+    /// cut to it. Tiles on the right and bottom edges are filled out by repeating the last column and row.
+    Tiles {
+        /// Tile width in pixels.
+        width: u32,
+        /// Tile height in pixels.
+        height: u32,
+    },
+}
+
+/// Whether [`encode`] writes a BigTIFF (8-byte offsets) instead of a classic TIFF.
+///
+/// ```
+/// use brightkiln::imaging::tiff::BigTiff;
+/// assert_eq!(BigTiff::default(), BigTiff::Auto);
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BigTiff {
+    /// Classic TIFF unless the file would pass 4 GiB.
+    #[default]
+    Auto,
+    /// Always BigTIFF.
+    Always,
+    /// Never BigTIFF: a file that would pass 4 GiB is a [`Limit`](super::ErrorKind::Limit) error.
+    Never,
+}
+
+/// Options for writing TIFF files.
+///
+/// What is written for each raster (each reads back through [`decode`] as the same raster unless said
+/// otherwise):
+/// - 8 and 16-bit grey, grey with alpha, RGB and RGBA as they are. Their values are taken as sRGB, as [`decode`]
+///   reads them: a raster in [`ColorSpace::Linear`](super::ColorSpace::Linear) is converted to sRGB at the same
+///   depth first.
+/// - 32-bit floats as floats, taken as linear light: a raster in [`ColorSpace::Srgb`](super::ColorSpace::Srgb) is
+///   converted to linear first.
+/// - CMYK at 8 and 16 bits as stored; 32-bit float CMYK is written as 16-bit. CMYK and indexed samples are
+///   written as stored whatever the raster's colour space says, and read back as sRGB.
+/// - Indexed rasters as palette pages at the fewest of 1, 2, 4 or 8 bits that hold the palette and the largest
+///   index (8 bits when the horizontal predictor is asked for). The colour map holds `1 << bits` entries, so a
+///   palette of another length comes back filled out with opaque black (the pixels are the same). A palette with
+///   any colour that is not opaque cannot be a TIFF palette: such a raster is written as 8-bit RGBA, and reads
+///   back as RGBA with the same pixels.
+///
+/// Errors ([`Invalid`](super::ErrorKind::Invalid) unless said otherwise): a compression other than none,
+/// PackBits, LZW, Deflate and Group 4; a Deflate level above 9; [`Predictor::Other`]; a horizontal or
+/// floating-point predictor without LZW or Deflate, the floating-point predictor on samples other than 32-bit
+/// floats, or the horizontal predictor on 1, 2 or 4-bit samples; Group 4 on a page that is not 1-bit grey;
+/// [`EncodeLayout::StripRows`] of 0 or tiles of a size [`EncodeLayout::Tiles`] does not allow (a tile of more
+/// than 4 GiB is a [`Limit`](super::ErrorKind::Limit) error); an empty page or no pages; and, with
+/// [`BigTiff::Never`], a file past 4 GiB ([`Limit`](super::ErrorKind::Limit)).
+///
+/// ```
+/// use brightkiln::imaging::tiff::{BigTiff, Compression, EncodeLayout, EncodeOptions};
+/// let o = EncodeOptions::default();
+/// assert_eq!((o.compression, o.deflate_level, o.predictor), (Compression::Lzw, 6, None));
+/// assert_eq!((o.layout, o.big_tiff), (EncodeLayout::Strips, BigTiff::Auto));
+/// assert!(o.reduce && !o.big_endian && o.threads == 0);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EncodeOptions {
+    /// The compression (default [`Compression::Lzw`]): [`Compression::None`], [`Compression::PackBits`],
+    /// [`Compression::Lzw`], [`Compression::Deflate`] or, for bilevel pages, [`Compression::Group4`].
+    pub compression: Compression,
+    /// The Deflate level, 0 to 9 (default 6).
+    pub deflate_level: u8,
+    /// The predictor, or `None` (the default) to choose: with LZW or Deflate, the floating-point predictor for
+    /// 32-bit floats and the horizontal one for other samples of 8 bits or more (palette indices excepted); no
+    /// predictor otherwise.
+    pub predictor: Option<Predictor>,
+    /// Strips or tiles (default [`EncodeLayout::Strips`]).
+    pub layout: EncodeLayout,
+    /// Write big-endian ("MM") instead of little-endian ("II", the default).
+    pub big_endian: bool,
+    /// Classic TIFF or BigTIFF (default [`BigTiff::Auto`]).
+    pub big_tiff: BigTiff,
+    /// Write 8-bit grey at 1, 2 or 4 bits when every value allows it (default true): only 0 and 255 at 1 bit,
+    /// multiples of 85 at 2 bits, multiples of 17 at 4 bits. [`decode`] gives back the same 8-bit raster. Not
+    /// done when the horizontal predictor is asked for. 1-bit pages are BlackIsZero, or WhiteIsZero with Group 4.
+    pub reduce: bool,
+    /// Threads to compress strips and tiles on (0, the default, for one per core). The file is the same for every
+    /// thread count.
+    pub threads: usize,
+}
+
+impl Default for EncodeOptions {
+    fn default() -> Self {
+        EncodeOptions {
+            compression: Compression::Lzw,
+            deflate_level: 6,
+            predictor: None,
+            layout: EncodeLayout::Strips,
+            big_endian: false,
+            big_tiff: BigTiff::Auto,
+            reduce: true,
+            threads: 0,
+        }
+    }
+}
+
+/// Writes a one-page TIFF file (see [`EncodeOptions`] for what is written and the errors).
+///
+/// ```
+/// use brightkiln::imaging::{tiff, ImageMeta, PixelFormat, Raster};
+/// let img = Raster::from_bytes(3, 1, PixelFormat::RGB8, &[255, 0, 0, 0, 128, 0, 0, 0, 255]).unwrap();
+/// let f = tiff::encode(&img, &ImageMeta::default(), &tiff::EncodeOptions::default()).unwrap();
+/// assert_eq!(&f[..4], b"II*\0");
+/// assert_eq!(tiff::decode(&f, &tiff::DecodeOptions::default()).unwrap().raster, img);
+/// ```
+pub fn encode(r: &super::Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    encode::encode_pages_with(&[(r, meta)], opts, u32::MAX as u64)
+}
+
+/// Writes a TIFF file of several pages, in order, all with the same options. With more than one page, each is
+/// marked as one page of many (NewSubfileType 2) with its PageNumber.
+///
+/// ```
+/// use brightkiln::imaging::{tiff, ImageMeta, PixelFormat, Raster};
+/// let a = Raster::from_bytes(2, 1, PixelFormat::GREY8, &[1, 2]).unwrap();
+/// let b = Raster::from_bytes(1, 2, PixelFormat::GREY16, &[0, 1, 0, 2]).unwrap();
+/// let m = ImageMeta::default();
+/// let f = tiff::encode_pages(&[(&a, &m), (&b, &m)], &tiff::EncodeOptions::default()).unwrap();
+/// let pages = tiff::pages(&f).unwrap();
+/// assert_eq!(pages.len(), 2);
+/// assert_eq!(pages[1].page_number, Some((1, 2)));
+/// assert_eq!(tiff::decode_page(&f, 1, &tiff::DecodeOptions::default()).unwrap().raster, b);
+/// ```
+pub fn encode_pages(pages: &[(&super::Raster, &ImageMeta)], opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    encode::encode_pages_with(pages, opts, u32::MAX as u64)
 }
 
 /// Records a recoverable problem (an error when strict).

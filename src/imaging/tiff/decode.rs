@@ -599,7 +599,7 @@ fn lzw_into<R: BitRead>(
 }
 
 /// PackBits run lengths.
-fn packbits(data: &[u8], out: &mut [u8]) -> (usize, Option<(String, usize)>) {
+pub(super) fn packbits(data: &[u8], out: &mut [u8]) -> (usize, Option<(String, usize)>) {
     let (mut i, mut o) = (0, 0);
     while o < out.len() && i < data.len() {
         let n = data[i] as i8;

@@ -102,9 +102,49 @@ pub fn probe(bytes: &[u8]) -> Result<QoiHeader, ImagingError> {
     Ok(h)
 }
 
-#[inline]
+/// The format's colour hash (the reference for [`hash_fast`]).
+#[cfg(test)]
 fn hash(p: [u8; 4]) -> usize {
     (p[0] as usize * 3 + p[1] as usize * 5 + p[2] as usize * 7 + p[3] as usize * 11) % 64
+}
+
+/// The format's colour hash, `(r * 3 + g * 5 + b * 7 + a * 11) % 64`, of a pixel held as a little-endian `u32`,
+/// with one multiply: red and blue go to the even 16-bit lanes and green and alpha to the odd ones, so the four
+/// products land in the top byte (the other products stay below it or fall off the top).
+#[inline(always)]
+fn hash32(v: u32) -> usize {
+    let v = v as u64;
+    // red at bit 0, blue at 16, green at 32, alpha at 48
+    let x = (v & 0x00FF_00FF) | ((v & 0xFF00_FF00) << 24);
+    const M: u64 = (3 << 56) | (7 << 40) | (5 << 24) | (11 << 8);
+    (x.wrapping_mul(M) >> 56) as usize & 63
+}
+
+#[inline(always)]
+fn hash_fast(p: [u8; 4]) -> usize {
+    hash32(u32::from_le_bytes(p))
+}
+
+/// Adds the bytes of `a` and `b` each on its own (wrapping), as four lanes of one `u32`.
+#[inline(always)]
+fn add_bytes(a: u32, b: u32) -> u32 {
+    ((a & 0x7F7F_7F7F) + (b & 0x7F7F_7F7F)) ^ ((a ^ b) & 0x8080_8080)
+}
+
+/// The colour change of each `QOI_OP_DIFF` op (by its low six bits), as bytes to add.
+static DIFF: [u32; 64] = diff_table();
+
+const fn diff_table() -> [u32; 64] {
+    let mut t = [0u32; 64];
+    let mut b = 0;
+    while b < 64 {
+        let dr = ((b >> 4) & 3) as u8;
+        let dg = ((b >> 2) & 3) as u8;
+        let db = (b & 3) as u8;
+        t[b] = u32::from_le_bytes([dr.wrapping_sub(2), dg.wrapping_sub(2), db.wrapping_sub(2), 0]);
+        b += 1;
+    }
+    t
 }
 
 /// Reads a whole QOI file.
@@ -165,16 +205,17 @@ fn pixels(bytes: &[u8], header: QoiHeader, shell: Raster) -> (Raster, Result<(us
     }
 }
 
-/// The decoder's state between bands of rows.
+/// The decoder's state between bands of rows (pixels as little-endian `u32`s: red in the low byte).
 struct State {
-    index: [[u8; 4]; 64],
-    px: [u8; 4],
+    index: [u32; 64],
+    px: u32,
     run: u32,
     i: usize,
 }
 
 impl State {
-    /// Decodes `out.len() / CH` pixels into `out`; on running out of data, the byte where it did.
+    /// Decodes `out.len() / CH` pixels into `out`; on running out of data, the byte where it did (the pixels from
+    /// there on are zero).
     #[inline(always)]
     fn fill<const CH: usize>(&mut self, bytes: &[u8], out: &mut [u8]) -> Result<(), usize> {
         let n = bytes.len();
@@ -182,49 +223,80 @@ impl State {
         let mut index = self.index;
         let mut result = Ok(());
         let (pxs, _) = out.as_chunks_mut::<CH>();
-        let mut stop = pxs.len();
-        for (k, o) in pxs.iter_mut().enumerate() {
+        let total = pxs.len();
+        let mut k = 0;
+        while k < total {
             if run > 0 {
-                run -= 1;
-            } else {
-                let b = if i < n { bytes[i] } else { 0 };
-                let need = match b {
-                    OP_RGB => 4,
-                    OP_RGBA => 5,
-                    _ if b >> 6 == 2 => 2,
-                    _ => 1,
-                };
-                if i + need > n {
-                    result = Err(n);
-                    stop = k;
-                    break;
-                }
-                match b {
-                    OP_RGB => px[..3].copy_from_slice(&bytes[i + 1..i + 4]),
-                    OP_RGBA => px.copy_from_slice(&bytes[i + 1..i + 5]),
-                    _ => match b >> 6 {
-                        0 => px = index[(b & 63) as usize],
-                        1 => {
-                            px[0] = px[0].wrapping_add((b >> 4) & 3).wrapping_sub(2);
-                            px[1] = px[1].wrapping_add((b >> 2) & 3).wrapping_sub(2);
-                            px[2] = px[2].wrapping_add(b & 3).wrapping_sub(2);
-                        }
-                        2 => {
-                            let dg = (b & 63).wrapping_sub(32);
-                            let b2 = bytes[i + 1];
-                            px[0] = px[0].wrapping_add(dg.wrapping_sub(8).wrapping_add(b2 >> 4));
-                            px[1] = px[1].wrapping_add(dg);
-                            px[2] = px[2].wrapping_add(dg.wrapping_sub(8).wrapping_add(b2 & 15));
-                        }
-                        _ => run = (b & 63) as u32,
-                    },
-                }
-                i += need;
-                index[hash(px)] = px;
+                // a run: one span of the same pixel
+                let m = (run as usize).min(total - k);
+                let b = px.to_le_bytes();
+                let v: [u8; CH] = std::array::from_fn(|c| b[c]);
+                pxs[k..k + m].fill(v);
+                k += m;
+                run -= m as u32;
+                continue;
             }
-            o.copy_from_slice(&px[..CH]);
+            // the op and the bytes after it as one little-endian word: one bounds check while eight bytes are
+            // left; near the end, zeros past the data and the op's length checked
+            let w: u64 = match bytes.get(i..i + 8) {
+                Some(w) => u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]),
+                None => {
+                    let mut w = [0u8; 8];
+                    let rest = bytes.get(i..).unwrap_or(&[]);
+                    w[..rest.len()].copy_from_slice(rest);
+                    let need = match w[0] {
+                        OP_RGB => 4,
+                        OP_RGBA => 5,
+                        b if b >> 6 == 2 => 2,
+                        _ => 1,
+                    };
+                    if i + need > n {
+                        result = Err(n);
+                        break;
+                    }
+                    u64::from_le_bytes(w)
+                }
+            };
+            let b = w as u8;
+            match b >> 6 {
+                0 => {
+                    px = index[b as usize];
+                    i += 1;
+                }
+                1 => {
+                    px = add_bytes(px, DIFF[(b & 63) as usize]);
+                    i += 1;
+                }
+                2 => {
+                    let dg = (b & 63).wrapping_sub(32);
+                    let b2 = (w >> 8) as u8;
+                    let dr = dg.wrapping_sub(8).wrapping_add(b2 >> 4);
+                    let db = dg.wrapping_sub(8).wrapping_add(b2 & 15);
+                    px = add_bytes(px, u32::from_le_bytes([dr, dg, db, 0]));
+                    i += 2;
+                }
+                _ if b == OP_RGBA => {
+                    px = (w >> 8) as u32;
+                    i += 5;
+                }
+                _ if b == OP_RGB => {
+                    px = (px & 0xFF00_0000) | ((w >> 8) as u32 & 0x00FF_FFFF);
+                    i += 4;
+                }
+                _ => {
+                    // this pixel and `b & 63` more
+                    run = (b & 63) as u32 + 1;
+                    index[hash32(px)] = px;
+                    i += 1;
+                    continue;
+                }
+            }
+            index[hash32(px)] = px;
+            let pb = px.to_le_bytes();
+            pxs[k] = std::array::from_fn(|c| pb[c]);
+            k += 1;
         }
-        out[stop * CH..].fill(0);
+        out[k * CH..].fill(0);
         (self.px, self.run, self.i, self.index) = (px, run, i, index);
         result
     }
@@ -234,30 +306,25 @@ fn pixels_n<const CH: usize>(bytes: &[u8], header: QoiHeader, shell: Raster) -> 
     let (w, h) = (header.width as usize, header.height as usize);
     let tile = TILE as usize;
     let tiles_x = w.div_ceil(tile);
-    let mut st = State { index: [[0; 4]; 64], px: [0, 0, 0, 255], run: 0, i: HEADER };
-    let mut band = vec![0u8; w * tile.min(h) * CH];
+    let mut st = State { index: [0; 64], px: 0xFF00_0000, run: 0, i: HEADER };
     let mut tiles = Vec::with_capacity(tiles_x * h.div_ceil(tile));
     let mut failed = None;
     for y0 in (0..h).step_by(tile) {
         let bh = tile.min(h - y0);
-        let px = &mut band[..w * bh * CH];
+        // straight into the band's tiles, row by row across them; after damage they stay zero
+        let mut band: Vec<Vec<u8>> = (0..tiles_x).map(|tx| vec![0u8; tile.min(w - tx * tile) * bh * CH]).collect();
         if failed.is_none() {
-            if let Err(at) = st.fill::<CH>(bytes, px) {
-                failed = Some(at);
+            'rows: for r in 0..bh {
+                for t in band.iter_mut() {
+                    let rb = t.len() / bh;
+                    if let Err(at) = st.fill::<CH>(bytes, &mut t[r * rb..(r + 1) * rb]) {
+                        failed = Some(at);
+                        break 'rows;
+                    }
+                }
             }
-        } else {
-            px.fill(0);
         }
-        for tx in 0..tiles_x {
-            let x0 = tx * tile;
-            let tw = tile.min(w - x0);
-            let mut t = Vec::with_capacity(tw * bh * CH);
-            for r in 0..bh {
-                let s = (r * w + x0) * CH;
-                t.extend_from_slice(&px[s..s + tw * CH]);
-            }
-            tiles.push(std::sync::Arc::new(t));
-        }
+        tiles.extend(band.into_iter().map(std::sync::Arc::new));
     }
     let result = match failed {
         Some(at) => Err(at),
@@ -330,7 +397,7 @@ pub fn encode(r: &Raster) -> Result<Vec<u8>, ImagingError> {
                 out.push(0xC0 | (run - 1));
                 run = 0;
             }
-            let hpos = hash(px);
+            let hpos = hash_fast(px);
             if index[hpos] == px {
                 out.push(hpos as u8);
             } else {
@@ -360,4 +427,33 @@ pub fn encode(r: &Raster) -> Result<Vec<u8>, ImagingError> {
     }
     out.extend_from_slice(&END);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_lanes_add_on_their_own() {
+        let mut s = 9u32;
+        for _ in 0..100_000 {
+            s = s.wrapping_mul(1103515245).wrapping_add(12345);
+            let (a, b) = (s.rotate_left(7), s.wrapping_mul(2654435761));
+            let want: Vec<u8> = a.to_le_bytes().iter().zip(b.to_le_bytes()).map(|(x, y)| x.wrapping_add(y)).collect();
+            assert_eq!(add_bytes(a, b).to_le_bytes().to_vec(), want);
+        }
+    }
+
+    #[test]
+    fn fast_hash_is_the_hash() {
+        let mut s = 1u32;
+        for _ in 0..200_000 {
+            s = s.wrapping_mul(1103515245).wrapping_add(12345);
+            let p = s.to_le_bytes();
+            assert_eq!(hash_fast(p), hash(p), "{p:?}");
+        }
+        for p in [[0u8; 4], [255; 4], [255, 0, 255, 0], [0, 255, 0, 255], [255, 255, 255, 0]] {
+            assert_eq!(hash_fast(p), hash(p));
+        }
+    }
 }

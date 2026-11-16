@@ -1,7 +1,8 @@
 //! Speed and size of the second set of codecs (BMP, QOI and TIFF so far) on a 6-megapixel image:
 //! `cargo test --release --no-default-features --test imaging_codecs_bench -- --ignored --nocapture`.
 //! Each row gives decode and encode times (best of 3, ms) and the file size against the raw pixels (TIFF rows:
-//! decode only; the files are made by the tests' own encoders).
+//! decode of a file made by the tests' own encoders, encode and size with `tiff::encode` in the same layout, and
+//! the test-made file's size in brackets; the JPEG row is decode only).
 
 mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
@@ -142,6 +143,16 @@ fn jpeg_tiff_file() -> Vec<u8> {
     LE.build(&[p.tag(347, V::Undef(tables))])
 }
 
+/// A TIFF row: decode of the test-made `file`, encode with `enc` (whose result is `ours`), both sizes.
+fn trow(name: &str, r: &Raster, file: &[u8], ours: &[u8], enc: impl Fn() -> Vec<u8>, dec: impl Fn(&[u8])) {
+    let d = best(|| dec(file));
+    let e = best(|| {
+        enc();
+    });
+    let pct = |n: usize| n as f64 / r.byte_size() as f64 * 100.0;
+    println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {:6.1}% ({:.1}%)", pct(ours.len()), pct(file.len()));
+}
+
 /// A decode-only row.
 fn drow(name: &str, r: &Raster, file: &[u8], dec: impl Fn(&[u8])) {
     let d = best(|| dec(file));
@@ -209,24 +220,51 @@ fn codecs_speed_and_size() {
     );
     println!("TIFF (8-bit RGB photo)");
     let to = tiff::DecodeOptions::default();
-    for (name, comp, pred, tiled) in [
-        ("none, strips", 1, false, false),
-        ("LZW + predictor, strips", 5, true, false),
-        ("Deflate + predictor, strips", 8, true, false),
-        ("PackBits, strips", 32773, false, false),
-        ("LZW + predictor, tiles", 5, true, true),
+    use tiff::{Compression, EncodeLayout, EncodeOptions};
+    let strips = EncodeLayout::StripRows(32);
+    let tiles = EncodeLayout::Tiles { width: 256, height: 256 };
+    for (name, comp, pred, tiled, compression, layout) in [
+        ("none, strips", 1, false, false, Compression::None, strips),
+        ("LZW + predictor, strips", 5, true, false, Compression::Lzw, strips),
+        ("Deflate + predictor, strips", 8, true, false, Compression::Deflate, strips),
+        ("PackBits, strips", 32773, false, false, Compression::PackBits, strips),
+        ("LZW + predictor, tiles", 5, true, true, Compression::Lzw, tiles),
     ] {
         let f = tiff_file(&rgb, comp, pred, tiled);
         assert_eq!(tiff::decode(&f, &to).unwrap().raster, rgb);
-        drow(name, &rgb, &f, |f| {
-            tiff::decode(f, &to).unwrap();
-        });
+        let eo = EncodeOptions { compression, layout, ..EncodeOptions::default() };
+        let ours = tiff::encode(&rgb, &Default::default(), &eo).unwrap();
+        assert_eq!(tiff::decode(&ours, &to).unwrap().raster, rgb);
+        trow(
+            name,
+            &rgb,
+            &f,
+            &ours,
+            || tiff::encode(&rgb, &Default::default(), &eo).unwrap(),
+            |f| {
+                tiff::decode(f, &to).unwrap();
+            },
+        );
     }
     let (g4, bilevel) = g4_file();
     assert_eq!(tiff::decode(&g4, &to).unwrap().raster, bilevel);
-    drow("CCITT G4, text (1-bit)", &bilevel, &g4, |f| {
-        tiff::decode(f, &to).unwrap();
-    });
+    let eo = EncodeOptions {
+        compression: Compression::Group4,
+        layout: EncodeLayout::StripRows(128),
+        ..EncodeOptions::default()
+    };
+    let ours = tiff::encode(&bilevel, &Default::default(), &eo).unwrap();
+    assert_eq!(tiff::decode(&ours, &to).unwrap().raster, bilevel);
+    trow(
+        "CCITT G4, text (1-bit)",
+        &bilevel,
+        &g4,
+        &ours,
+        || tiff::encode(&bilevel, &Default::default(), &eo).unwrap(),
+        |f| {
+            tiff::decode(f, &to).unwrap();
+        },
+    );
     let jt = jpeg_tiff_file();
     assert_eq!(tiff::decode(&jt, &to).unwrap().raster.format().mode, Mode::Rgb);
     drow("JPEG YCbCr 2x2, strips", &rgb, &jt, |f| {

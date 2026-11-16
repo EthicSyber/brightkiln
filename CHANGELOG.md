@@ -318,6 +318,24 @@
   tests/support/tiff_libtiff_fax.rs), tests/imaging_tiff_jpeg.rs (pixels bit-identical to `jpeg::decode` of each
   strip made standalone; libtiff-made files in tests/support/tiff_libtiff_jpeg.rs; `image` cross-check on grey and
   RGB pages), CCITT and JPEG bases in tests/decode_robust.rs, G4 and JPEG rows in tests/imaging_codecs_bench.rs.
+- Piece 4c, TIFF writing: `tiff::encode` (one page) and `tiff::encode_pages` (several, each with NewSubfileType 2
+  and PageNumber) with `tiff::EncodeOptions` (compression, Deflate level, predictor, `EncodeLayout`, byte order,
+  `BigTiff`, reduce, threads). Grey, grey + alpha, RGB, RGBA at 8/16 bits and 32-bit float, CMYK 8/16 (InkSet 1),
+  unassociated alpha (ExtraSamples 2); indexed rasters as palette pages at the fewest of 1/2/4/8 bits (a palette
+  with alpha written as RGBA); with `reduce` 8-bit grey at 1/2/4 bits when its values allow (bilevel at 1 bit).
+  Integers written as sRGB and floats as linear light (other spaces converted first), as the decoder reads them.
+  Compression none, PackBits, LZW (a crate-private encoder in `imaging::lzw`), Deflate (`compress`) and CCITT
+  Group 4 for 1-bit pages (a crate-private encoder in `tiff::ccitt`); horizontal and floating-point predictors
+  chosen by default; strips of about 64 KiB, set rows, or tiles (multiples of 16); chunky only; little- or
+  big-endian; BigTIFF chosen when the file would pass 4 GiB, or forced; strips and tiles compressed in parallel
+  (the same bytes for any thread count). Metadata out as 4b1 reads it: ICC, XMP, resolution, orientation, the four
+  text tags, DateTime, Make/Model and the EXIF (with interoperability) and GPS directories from `ImageMeta::exif`
+  (values turned to the file's byte order). `imaging::EncodeOptions::Tiff`, `Format::Tiff.can_encode()` and
+  `EncodeOptions::for_path("x.tif" / "x.tiff")` write TIFF (the asserts that TIFF saving fails in
+  tests/imaging_file.rs and tests/imaging_tiff.rs changed). Tests in tests/imaging_tiff_encode.rs (every mode,
+  compression, layout, byte order and BigTIFF; `image` on the chunky 8/16-bit files), fuzz target tiff_roundtrip,
+  encode columns and sizes for the TIFF rows in tests/imaging_codecs_bench.rs. QOI decoding reworked (pixels as
+  `u32` with byte-lane adds, one dispatch per op, straight into tile storage; results bit-identical).
 
 ## 0.32.0 (2026-11-11)
 

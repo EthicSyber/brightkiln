@@ -370,7 +370,7 @@ fn pages_and_open_options() {
         let o = imaging::decode(&f, &OpenOptions { page: 1, ..OpenOptions::default() }).unwrap();
         assert_eq!((o.format, o.raster.width()), (Format::Tiff, 4));
     }
-    assert!(Format::Tiff.can_decode() && !Format::Tiff.can_encode());
+    assert!(Format::Tiff.can_decode() && Format::Tiff.can_encode());
     // other formats have one page
     let one = brightkiln::imaging::Raster::new(1, 1, PixelFormat::GREY8).unwrap();
     let png = imaging::png::encode(&one, &Default::default()).unwrap();

@@ -136,7 +136,7 @@ impl Format {
 
     /// Whether [`encode`] writes this format.
     pub fn can_encode(self) -> bool {
-        matches!(self, Format::Pnm | Format::Png | Format::Bmp | Format::Qoi)
+        matches!(self, Format::Pnm | Format::Png | Format::Bmp | Format::Qoi | Format::Tiff)
     }
 }
 
@@ -334,6 +334,8 @@ pub enum EncodeOptions {
     Bmp(bmp::EncodeOptions),
     /// QOI.
     Qoi,
+    /// TIFF (one page; see [`tiff::encode_pages`] for more).
+    Tiff(tiff::EncodeOptions),
 }
 
 impl EncodeOptions {
@@ -344,6 +346,7 @@ impl EncodeOptions {
             EncodeOptions::Png(_) => Format::Png,
             EncodeOptions::Bmp(_) => Format::Bmp,
             EncodeOptions::Qoi => Format::Qoi,
+            EncodeOptions::Tiff(_) => Format::Tiff,
         }
     }
 
@@ -354,6 +357,7 @@ impl EncodeOptions {
             Format::Png => EncodeOptions::Png(png::EncodeOptions::default()),
             Format::Bmp => EncodeOptions::Bmp(bmp::EncodeOptions::default()),
             Format::Qoi => EncodeOptions::Qoi,
+            Format::Tiff => EncodeOptions::Tiff(tiff::EncodeOptions::default()),
             f => return Err(not_yet(f, "writing")),
         })
     }
@@ -371,8 +375,9 @@ impl EncodeOptions {
     }
 }
 
-/// Writes an image file in memory. Metadata is written where the format can hold it (PNG: all of it; BMP: the
-/// density, ICC profile and sRGB intent; PNM and QOI: none).
+/// Writes an image file in memory. Metadata is written where the format can hold it (PNG: all of it; TIFF: the
+/// ICC profile, XMP, density, orientation, text, date and EXIF, see [`tiff`]; BMP: the density, ICC profile and sRGB
+/// intent; PNM and QOI: none).
 pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
     match opts {
         EncodeOptions::Pnm => pnm::encode(r),
@@ -380,6 +385,7 @@ pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<
         EncodeOptions::Png(o) => png::encode_with(r, meta, o),
         EncodeOptions::Bmp(o) => bmp::encode_with(r, meta, o),
         EncodeOptions::Qoi => qoi::encode(r),
+        EncodeOptions::Tiff(o) => tiff::encode(r, meta, o),
     }
 }
 

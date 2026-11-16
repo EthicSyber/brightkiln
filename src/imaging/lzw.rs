@@ -261,9 +261,119 @@ impl Decoder {
     }
 }
 
+/// Slots in the encoder's string table (a power of two, about twice the most entries it ever holds).
+const HASH_SLOTS: usize = 1 << 13;
+
+/// The TIFF LZW encoder (compression 5): codes most significant bit first, 8-bit roots, the code width growing one
+/// code early, a clear code first and whenever the table fills, and the end code last.
+pub(crate) struct Encoder {
+    /// `(prefix << 8 | byte) + 1` per slot, 0 when empty.
+    keys: Vec<u32>,
+    codes: Vec<u16>,
+    next: u32,
+    width: u32,
+    acc: u64,
+    n: u32,
+}
+
+impl Encoder {
+    pub(crate) fn new() -> Encoder {
+        Encoder { keys: vec![0; HASH_SLOTS], codes: vec![0; HASH_SLOTS], next: 258, width: 9, acc: 0, n: 0 }
+    }
+
+    #[inline]
+    fn put(&mut self, code: u32, out: &mut Vec<u8>) {
+        self.acc = (self.acc << self.width) | code as u64;
+        self.n += self.width;
+        while self.n >= 8 {
+            self.n -= 8;
+            out.push((self.acc >> self.n) as u8);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.keys.fill(0);
+        self.next = 258;
+        self.width = 9;
+    }
+
+    /// Codes `data` as one whole stream (clear code first, end code last), appended to `out`.
+    pub(crate) fn encode(&mut self, data: &[u8], out: &mut Vec<u8>) {
+        self.reset();
+        self.acc = 0;
+        self.n = 0;
+        self.put(256, out);
+        let mask = HASH_SLOTS - 1;
+        if let Some((&first, rest)) = data.split_first() {
+            let mut cur = first as u32;
+            for &b in rest {
+                let key = (cur << 8 | b as u32) + 1;
+                let mut h = (key.wrapping_mul(0x9E37_79B1) >> (32 - 13)) as usize;
+                loop {
+                    let k = self.keys[h];
+                    if k == key {
+                        cur = self.codes[h] as u32;
+                        break;
+                    }
+                    if k == 0 {
+                        // not in the table: write the current string, add it plus `b`
+                        self.put(cur, out);
+                        self.keys[h] = key;
+                        self.codes[h] = self.next as u16;
+                        self.next += 1;
+                        if self.next + 1 > 1 << self.width {
+                            if self.width == 12 {
+                                self.put(256, out);
+                                self.reset();
+                            } else {
+                                self.width += 1;
+                            }
+                        }
+                        cur = b as u32;
+                        break;
+                    }
+                    h = (h + 1) & mask;
+                }
+            }
+            self.put(cur, out);
+            // the decoder adds an entry for this last code too, which can widen the end code
+            self.next += 1;
+            if self.next + 1 > 1 << self.width && self.width < 12 {
+                self.width += 1;
+            }
+        }
+        self.put(257, out);
+        if self.n > 0 {
+            out.push((self.acc << (8 - self.n)) as u8);
+            self.n = 0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoder_matches_the_plain_one() {
+        for n in [0usize, 1, 2, 3, 100, 5000, 70_000, 200_000] {
+            let d = data(n);
+            let (plain, _) = encode(&d, true, 1);
+            let mut mine = Vec::new();
+            Encoder::new().encode(&d, &mut mine);
+            assert_eq!(mine, plain, "n = {n}");
+        }
+        // runs of one byte make the longest strings and fill the table fastest
+        let d = vec![7u8; 100_000];
+        let mut mine = Vec::new();
+        let mut e = Encoder::new();
+        e.encode(&d, &mut mine);
+        assert_eq!(mine, encode(&d, true, 1).0);
+        // the same encoder again gives the same bytes
+        let mut again = Vec::new();
+        e.encode(&d, &mut again);
+        assert_eq!(again, mine);
+    }
 
     /// A plain LZW encoder (test only), MSB-first with early change, or LSB-first without.
     fn encode(data: &[u8], msb: bool, early: u16) -> (Vec<u8>, usize) {

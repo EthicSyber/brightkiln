@@ -1,8 +1,8 @@
 //! One way in and out: format detection, `imaging::decode` / `open` for every format, `encode` / `save`.
 
 use brightkiln::imaging::{
-    self, bmp, jpeg, png, pnm, qoi, EncodeOptions, ErrorKind, Format, ImageMeta, Limits, OpenOptions, PixelFormat,
-    Raster,
+    self, bmp, jpeg, png, pnm, qoi, tiff, EncodeOptions, ErrorKind, Format, ImageMeta, Limits, OpenOptions,
+    PixelFormat, Raster,
 };
 
 fn sample() -> Raster {
@@ -139,6 +139,9 @@ fn save_and_open() {
     let e = imaging::save(dir.join("no/such/dir/x.png"), &img, &ImageMeta::default(), &EncodeOptions::Qoi).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Io);
     assert_eq!(EncodeOptions::for_path("x.xyz").unwrap_err().kind, ErrorKind::Invalid);
-    assert_eq!(EncodeOptions::for_path("x.tif").unwrap_err().message, "TIFF writing is not supported yet");
+    for name in ["x.tif", "x.TIFF"] {
+        assert_eq!(EncodeOptions::for_path(name).unwrap(), EncodeOptions::Tiff(tiff::EncodeOptions::default()));
+    }
+    assert_eq!(EncodeOptions::for_path("x.gif").unwrap_err().message, "GIF writing is not supported yet");
     std::fs::remove_dir_all(&dir).unwrap();
 }

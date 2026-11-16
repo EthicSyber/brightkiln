@@ -657,6 +657,128 @@ fn g4_row(b: &mut Bits, width: u32, refs: &[u32], cur: &mut Vec<u32>) -> Result<
     row_2d(b, width, refs, cur)
 }
 
+// ---- Group 4 encoding ----
+
+/// An MSB-first bit writer.
+struct BitsOut {
+    out: Vec<u8>,
+    acc: u64,
+    n: u32,
+}
+
+impl BitsOut {
+    #[inline]
+    fn put(&mut self, code: u32, len: u32) {
+        self.acc = (self.acc << len) | code as u64;
+        self.n += len;
+        while self.n >= 8 {
+            self.n -= 8;
+            self.out.push((self.acc >> self.n) as u8);
+        }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        if self.n > 0 {
+            self.out.push((self.acc << (8 - self.n)) as u8);
+        }
+        self.out
+    }
+}
+
+/// Writes a run: make-up codes for the multiples of 64, then the terminating code.
+fn put_run(w: &mut BitsOut, black: bool, mut r: u32) {
+    let (term, makeup) = if black { (&BLACK_TERM, &BLACK_MAKEUP) } else { (&WHITE_TERM, &WHITE_MAKEUP) };
+    let mk = |w: &mut BitsOut, m: u32| {
+        let (c, l) = if m <= 1728 { makeup[(m / 64 - 1) as usize] } else { EXT_MAKEUP[((m - 1792) / 64) as usize] };
+        w.put(c as u32, l as u32);
+    };
+    while r >= 2624 {
+        mk(w, 2560);
+        r -= 2560;
+    }
+    if r >= 64 {
+        mk(w, r & !63);
+    }
+    let (c, l) = term[(r & 63) as usize];
+    w.put(c as u32, l as u32);
+}
+
+/// The changing elements of a packed row (1 bit per pixel from the high bit, black as 1), white first, then
+/// three `width` sentinels.
+fn changes(row: &[u8], width: u32, out: &mut Vec<u32>) {
+    out.clear();
+    let mut colour = 0u8;
+    'bytes: for (k, &byte) in row.iter().enumerate() {
+        let mut d = byte ^ colour;
+        while d != 0 {
+            let lz = d.leading_zeros();
+            let pos = k as u32 * 8 + lz;
+            if pos >= width {
+                break 'bytes;
+            }
+            out.push(pos);
+            colour = !colour;
+            d = (byte ^ colour) & (0x7F >> lz);
+        }
+    }
+    out.extend([width; 3]);
+}
+
+/// Codes `rows` packed rows of `rb` bytes each (`width` pixels, black as 1) as Group 4 data, each row against the
+/// one above (white above the first), ending with EOFB.
+pub(super) fn encode_g4(data: &[u8], width: u32, rows: usize, rb: usize) -> Vec<u8> {
+    let mut w = BitsOut { out: Vec::with_capacity(data.len() / 8 + 16), acc: 0, n: 0 };
+    let mut refs: Vec<u32> = vec![width; 3];
+    let mut cur: Vec<u32> = Vec::new();
+    const VERT: [(u32, u32); 7] =
+        [(0b0000010, 7), (0b000010, 6), (0b010, 3), (0b1, 1), (0b011, 3), (0b000011, 6), (0b0000011, 7)];
+    for y in 0..rows {
+        changes(&data[y * rb..(y + 1) * rb], width, &mut cur);
+        let mut a0: i64 = -1;
+        let mut black = false;
+        let (mut ai, mut bi) = (0usize, 0usize);
+        loop {
+            // a1: the next change in this row right of a0
+            while cur[ai] as i64 <= a0 {
+                ai += 1;
+            }
+            let a1 = cur[ai];
+            // b1: the first change above, right of a0, of the colour opposite to a0's; b2 the one after it
+            while bi > 0 && refs[bi - 1] as i64 > a0 {
+                bi -= 1;
+            }
+            while (refs[bi] as i64) <= a0 || (bi & 1 == 1) != black {
+                bi += 1;
+            }
+            let b1 = refs[bi];
+            let b2 = refs[(bi + 1).min(refs.len() - 1)];
+            if b2 < a1 {
+                w.put(0b0001, 4);
+                a0 = b2 as i64;
+            } else if (a1 as i64 - b1 as i64).abs() <= 3 {
+                let (c, l) = VERT[(a1 as i64 - b1 as i64 + 3) as usize];
+                w.put(c, l);
+                a0 = a1 as i64;
+                black = !black;
+            } else {
+                let a2 = cur[(ai + 1).min(cur.len() - 1)];
+                w.put(0b001, 3);
+                put_run(&mut w, black, a1 - a0.max(0) as u32);
+                put_run(&mut w, !black, a2 - a1);
+                a0 = a2 as i64;
+            }
+            if a0 >= width as i64 {
+                break;
+            }
+        }
+        std::mem::swap(&mut refs, &mut cur);
+    }
+    // EOFB
+    w.put(1, 12);
+    w.put(1, 12);
+    w.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,6 +809,48 @@ mod tests {
         assert_eq!(t[0b1000000].0, M::V(0));
         assert_eq!(t[0b0000001].0, M::Ext);
         assert_eq!(t[0].0, M::Zeros);
+    }
+
+    #[test]
+    fn group4_round_trips() {
+        let mut s = 7u32;
+        let mut rnd = || {
+            s = s.wrapping_mul(1103515245).wrapping_add(12345);
+            s >> 16
+        };
+        for &width in &[1u32, 2, 7, 8, 9, 63, 64, 65, 200, 1728, 2600, 5000] {
+            let rows = 9;
+            let rb = width.div_ceil(8) as usize;
+            let mut data = vec![0u8; rb * rows];
+            for y in 0..rows {
+                // long runs, short runs, all white, all black
+                let mut x = 0u32;
+                let mut colour = y % 3 == 1;
+                while x < width {
+                    let len = if y.is_multiple_of(4) { 1 + rnd() % 4 } else { 1 + rnd() % 3000 };
+                    let e = (x + len).min(width);
+                    if colour || y == 5 {
+                        set_bits(&mut data[y * rb..(y + 1) * rb], x as usize, e as usize);
+                    }
+                    colour = !colour;
+                    x = e;
+                }
+                if y == 6 {
+                    data[y * rb..(y + 1) * rb].fill(0);
+                }
+            }
+            // bits past the width stay 0 in what the decoder gives back
+            if !width.is_multiple_of(8) {
+                for y in 0..rows {
+                    data[y * rb + rb - 1] &= 0xFFu8 << (8 - width % 8);
+                }
+            }
+            let enc = encode_g4(&data, width, rows, rb);
+            let mut out = vec![0u8; rb * rows];
+            let (n, err) = decompress(Coding::Group4, width, &enc, &mut out, rb);
+            assert_eq!((n, err), (rb * rows, None), "width {width}");
+            assert_eq!(out, data, "width {width}");
+        }
     }
 
     #[test]
