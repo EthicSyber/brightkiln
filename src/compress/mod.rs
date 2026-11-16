@@ -32,7 +32,7 @@ use std::fmt;
 
 mod checksum;
 mod deflate;
-mod huffman;
+pub(crate) mod huffman;
 mod inflate;
 mod io;
 

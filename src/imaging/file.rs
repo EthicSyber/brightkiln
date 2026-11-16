@@ -1,7 +1,7 @@
 //! One way in and out for every image format: [`Format::detect`], [`decode`] / [`open`] and [`encode`] /
 //! [`save`].
 
-use super::{bmp, jpeg, png, pnm, qoi, tiff, ErrorKind, ImageMeta, ImagingError, Limits, Raster};
+use super::{bmp, jpeg, png, pnm, qoi, tiff, webp, ErrorKind, ImageMeta, ImagingError, Limits, Raster};
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -29,7 +29,7 @@ pub enum Format {
     Tiff,
     /// QOI.
     Qoi,
-    /// WebP (recognized; reading and writing come in a later release).
+    /// WebP (lossless files are read; lossy files and writing come in a later release).
     WebP,
     /// GIF (recognized; reading and writing come in a later release).
     Gif,
@@ -131,7 +131,10 @@ impl Format {
 
     /// Whether [`decode`] reads this format.
     pub fn can_decode(self) -> bool {
-        matches!(self, Format::Pnm | Format::Png | Format::Jpeg | Format::Bmp | Format::Qoi | Format::Tiff)
+        matches!(
+            self,
+            Format::Pnm | Format::Png | Format::Jpeg | Format::Bmp | Format::Qoi | Format::Tiff | Format::WebP
+        )
     }
 
     /// Whether [`encode`] writes this format.
@@ -278,6 +281,19 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
             };
             let d = tiff::decode_page(bytes, o.page, &to)?;
             return Ok(Opened { raster: d.raster, meta: d.meta, format, warnings: d.warnings });
+        }
+        Format::WebP => {
+            let wo = webp::DecodeOptions {
+                limits: o.limits,
+                apply_orientation: o.apply_orientation,
+                keep_metadata: o.keep_metadata,
+                expand_palette: o.expand_palette,
+                strict: o.strict,
+                allow_partial: o.allow_partial,
+                ..webp::DecodeOptions::default()
+            };
+            let d = webp::decode(bytes, &wo)?;
+            (d.raster, d.meta, d.warnings)
         }
         f => return Err(not_yet(f, "reading").at(0)),
     };

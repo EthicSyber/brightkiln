@@ -24,8 +24,47 @@ pub(crate) enum Dec {
     Bad,
 }
 
-fn reverse(code: u32, len: u32) -> u32 {
+pub(crate) fn reverse(code: u32, len: u32) -> u32 {
     code.reverse_bits() >> (32 - len)
+}
+
+/// The canonical code of a list of code lengths (shared by DEFLATE and WebP's VP8L, which number codes the same
+/// way).
+pub(crate) struct Canon {
+    /// How many codes have each length (`count[0]` is 0).
+    pub(crate) count: [u32; MAX_BITS + 1],
+    /// The code space left unused, in units of one `MAX_BITS`-long code shifted down to the longest length; 0 for
+    /// a complete code, negative when over-subscribed.
+    pub(crate) left: i64,
+    /// The longest code (0 when there are none).
+    pub(crate) max_len: u32,
+    /// The first code of each length.
+    pub(crate) next: [u32; MAX_BITS + 1],
+}
+
+/// Counts `lens` (each at most `MAX_BITS`) and finds the first canonical code of each length.
+pub(crate) fn canon(lens: &[u8]) -> Canon {
+    let mut count = [0u32; MAX_BITS + 1];
+    for &l in lens {
+        count[l as usize] += 1;
+    }
+    count[0] = 0;
+    let mut left: i64 = 1;
+    let mut max_len = 0;
+    for (len, &c) in count.iter().enumerate().skip(1) {
+        // once negative it stays negative, so the final value tells over-subscription
+        left = (left << 1) - c as i64;
+        if c > 0 {
+            max_len = len as u32;
+        }
+    }
+    let mut next = [0u32; MAX_BITS + 1];
+    let mut code = 0;
+    for bits in 1..=MAX_BITS {
+        code = (code + count[bits - 1]) << 1;
+        next[bits] = code;
+    }
+    Canon { count, left, max_len, next }
 }
 
 impl Table {
@@ -38,30 +77,12 @@ impl Table {
     /// Builds the canonical code for `lens`. Incomplete codes are accepted only when `incomplete_ok` and the code
     /// is a single one-bit code (or empty).
     pub(crate) fn build(&mut self, lens: &[u8], incomplete_ok: bool) -> Result<(), &'static str> {
-        let mut count = [0u32; MAX_BITS + 1];
-        for &l in lens {
-            count[l as usize] += 1;
-        }
-        count[0] = 0;
-        let mut left: i64 = 1;
-        let mut max_len = 0;
-        for (len, &c) in count.iter().enumerate().skip(1) {
-            left = (left << 1) - c as i64;
-            if left < 0 {
-                return Err("over-subscribed code");
-            }
-            if c > 0 {
-                max_len = len as u32;
-            }
+        let Canon { left, max_len, next, .. } = canon(lens);
+        if left < 0 {
+            return Err("over-subscribed code");
         }
         if left > 0 && (max_len > 1 || !incomplete_ok) {
             return Err("incomplete code");
-        }
-        let mut next = [0u32; MAX_BITS + 1];
-        let mut code = 0;
-        for bits in 1..=MAX_BITS {
-            code = (code + count[bits - 1]) << 1;
-            next[bits] = code;
         }
         let pbits = self.pbits;
         let pmask = (1u32 << pbits) - 1;

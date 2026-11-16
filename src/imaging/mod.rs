@@ -9,7 +9,7 @@
 //! the way), one at a time with [`Raster::get_pixel`] / [`Raster::set_pixel`], and whole images change format with
 //! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM);
 //! [`png`] reads and writes PNG files, [`jpeg`] reads JPEG files of every kind, [`bmp`] reads and writes BMP files,
-//! [`qoi`] QOI files and [`tiff`] reads TIFF files, each with its metadata ([`ImageMeta`]). [`decode`] / [`open`] read any of them, the format
+//! [`qoi`] QOI files and [`tiff`] TIFF files, and [`webp`] reads lossless WebP files, each with its metadata ([`ImageMeta`]). [`decode`] / [`open`] read any of them, the format
 //! found from the content ([`Format::detect`]), and [`encode`] / [`save`] write any of them by [`EncodeOptions`].
 //!
 //! Results are deterministic: the same inputs give bit-identical results on the same machine. Work that runs on
@@ -57,6 +57,7 @@ mod raster;
 pub mod resample;
 mod runner;
 pub mod tiff;
+pub mod webp;
 
 pub use convert::ConvertOptions;
 pub use dither::{DiffusionKernel, Dither};

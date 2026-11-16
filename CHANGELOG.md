@@ -336,6 +336,26 @@
   compression, layout, byte order and BigTIFF; `image` on the chunky 8/16-bit files), fuzz target tiff_roundtrip,
   encode columns and sizes for the TIFF rows in tests/imaging_codecs_bench.rs. QOI decoding reworked (pixels as
   `u32` with byte-lane adds, one dispatch per op, straight into tile storage; results bit-identical).
+- Piece 4d1, lossless WebP reading: a new module `imaging::webp` with `probe` (`WebpHeader`: size, lossless,
+  extended, alpha, animated, frames) and `decode` (`webp::DecodeOptions`: limits, orientation, metadata, palette
+  expansion, strict, partial, threads; `webp::Decoded`). The RIFF container (chunk sizes checked against the file and
+  the RIFF size, odd sizes padded, `VP8X` flags cross-checked against the chunks as warnings) and every VP8L feature,
+  in-house from RFC 9649: an LSB-first 64-bit bit reader, simple and normal prefix codes with two-level tables built
+  into one arena (`compress`'s canonical-code count shared through a new crate-private `huffman::canon`), the meta
+  prefix-code image (unused groups checked but not kept), the colour cache, LZ77 with the 120 short distance codes,
+  copies as spans, and the four transforms undone in reverse order (all 14 predictor modes, 14 and 15 as black with a
+  warning, as libwebp does; colour transform; subtract green; colour indexing at 1, 2, 4 and 8 bits per pixel).
+  8-bit sRGB out: RGBA when the stream's alpha_is_used hint is set, RGB otherwise; images whose last transform to
+  undo is colour indexing come out as `Mode::Indexed` (palette padded with transparent black up to the highest index
+  used; `expand_palette` for RGBA). From `VP8X` files: ICCP, EXIF (orientation applied, resolution read) and XMP;
+  animated files give their first frame on a transparent canvas with a warning; lossy (`VP8 `) files are a Format
+  error until 4d2. The predictor runs row by row, the other transforms and the tile filling by bands (the same result
+  for any thread count); limits checked for the image, every sub-image and the prefix-code tables. `Format::WebP`
+  can be decoded by `imaging::decode` / `open`. Bit-identical to libwebp 1.3.2's dwebp on a 1,875-file corpus made
+  with cwebp, webpmux and img2webp (outside the repo; small files kept in tests/support/webp_libwebp.rs). Tests in
+  tests/imaging_webp.rs with a test-side VP8L writer (tests/support/webp_fix.rs), WebP bases in
+  tests/decode_robust.rs, fuzz target decode_webp, WebP rows in tests/imaging_codecs_bench.rs; `image`'s `webp`
+  feature added to the dev-dependency for cross-checks.
 
 ## 0.32.0 (2026-11-11)
 

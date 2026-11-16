@@ -173,7 +173,7 @@ mod bits;
 mod decode;
 mod huffman;
 mod idct;
-mod meta;
+pub(crate) mod meta;
 mod render;
 
 pub use decode::JpegDecoder;

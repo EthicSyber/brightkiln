@@ -407,3 +407,121 @@ fn huge_tiff_headers_are_refused() {
         assert!(t.elapsed() < Duration::from_secs(1));
     }
 }
+
+#[path = "support/webp_fix.rs"]
+mod webp_fix;
+
+mod webp_libwebp {
+    include!("support/webp_libwebp.rs");
+}
+
+/// WebP files: hand-built streams using every VP8L feature (each transform, the colour cache, LZ77 with both kinds
+/// of distance, a meta prefix-code image, normal codes with max_symbol), VP8X files with metadata, an animated file
+/// and the libwebp-made files, mutated: the decoder, `probe` and `imaging::decode` return errors or images, never
+/// panic, and stay fast.
+#[test]
+fn mutated_webp_never_panics() {
+    use brightkiln::imaging::{self, webp, OpenOptions};
+    use webp_fix::{
+        anim, anmf, palette_art, photo, riff, simple, vp8l, vp8x, Entropy, Form, Groups, Modes, Opts, ALPHA, ANIM,
+        EXIF, ICC, T, XMP,
+    };
+    let img = photo(23, 17, true, 1);
+    let art = palette_art(21, 13, 11, true, 2);
+    let pred = T::Predictor { bits: 2, modes: Modes::Cycle((0..14).collect()) };
+    let s = |im, o: Opts| vp8l(im, &o).0;
+    let full = s(
+        &img,
+        Opts {
+            transforms: vec![T::SubtractGreen, pred.clone(), T::Color { bits: 2, k: (5, 6, 7) }],
+            main: Entropy { cache_bits: 3, ..Entropy::default() },
+            groups: Some(Groups { bits: 2, index: vec![0, 2, 3] }),
+            ..Opts::default()
+        },
+    );
+    let normal = s(
+        &img,
+        Opts {
+            main: Entropy { form: Form::Normal, max_symbol: true, plane: false, ..Entropy::default() },
+            ..Opts::default()
+        },
+    );
+    let pal = s(&art, Opts { transforms: vec![T::Palette, pred], ..Opts::default() });
+    let small =
+        s(&palette_art(9, 5, 3, false, 3), Opts { transforms: vec![T::Palette], alpha: false, ..Opts::default() });
+    let exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec();
+    let mut bases = vec![
+        simple(&full),
+        simple(&normal),
+        simple(&pal),
+        riff(&[
+            (b"VP8X", &vp8x(ICC | EXIF | XMP | ALPHA, 23, 17)),
+            (b"ICCP", &[3; 40]),
+            (b"VP8L", &full),
+            (b"EXIF", &exif),
+            (b"XMP ", b"<x/>"),
+        ]),
+        riff(&[
+            (b"VP8X", &vp8x(ANIM | ALPHA, 30, 20)),
+            (b"ANIM", &anim()),
+            (b"ANMF", &anmf(2, 4, 9, 5, &[(b"VP8L", &small)])),
+            (b"ANMF", &anmf(0, 0, 21, 13, &[(b"VP8L", &pal)])),
+        ]),
+    ];
+    bases.extend(webp_libwebp::FILES.iter().map(|f| f.1.to_vec()));
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let partial = OpenOptions { allow_partial: true, ..OpenOptions::default() };
+    let strict = webp::DecodeOptions { strict: true, threads: 2, ..Default::default() };
+    let t = Instant::now();
+    let mut ok = 0;
+    for (k, base) in bases.iter().enumerate() {
+        assert!(imaging::decode(base, &OpenOptions::default()).is_ok(), "base {k}");
+        for i in 0..1000u32 {
+            let m = mutate(base, &mut rng);
+            let o = if i.is_multiple_of(2) { OpenOptions::default() } else { partial };
+            if imaging::decode(&m, &o).is_ok() {
+                ok += 1;
+            }
+            let _ = webp::decode(&m, &strict);
+            let _ = webp::probe(&m);
+        }
+    }
+    assert!(t.elapsed() < Duration::from_secs(90), "decoder too slow on mutated input");
+    eprintln!("mutated WebP files decoding successfully: {ok}/{}", bases.len() * 1000);
+}
+
+/// WebP files claiming sizes over the limits are refused before anything large is allocated.
+#[test]
+fn huge_webp_headers_are_refused() {
+    use brightkiln::imaging::{self, webp, ErrorKind, Limits, OpenOptions};
+    use webp_fix::{riff, simple, vp8x, BitW};
+    // the largest VP8L image (16384 x 16384) with smaller limits, and a VP8X canvas of 2^24 x 2^7
+    let mut bw = BitW::default();
+    bw.put(0x2F, 8);
+    bw.put(16383, 14);
+    bw.put(16383, 14);
+    bw.put(0, 4);
+    bw.put(0, 8);
+    let big = simple(&bw.finish());
+    let limits = Limits { max_pixels: 1 << 24, ..Limits::default() };
+    let e = webp::decode(&big, &webp::DecodeOptions { limits, ..Default::default() }).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+    let canvas = riff(&[(b"VP8X", &vp8x(0, 1 << 24, 1 << 7)), (b"VP8L", &[0x2F, 0, 0, 0, 0])]);
+    let t = Instant::now();
+    let e = imaging::decode(&canvas, &OpenOptions::default()).unwrap_err();
+    assert!(matches!(e.kind, ErrorKind::Limit | ErrorKind::Format), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(1));
+    // a transform's sub-image is checked too: a predictor image of 16384 x 16384 blocks is never asked for, but
+    // the main image's size is, before the transforms are read
+    let mut bw = BitW::default();
+    bw.put(0x2F, 8);
+    bw.put(16383, 14);
+    bw.put(16383, 14);
+    bw.put(0, 4);
+    bw.put(1, 1);
+    bw.put(0, 2);
+    bw.put(0, 3);
+    let pred = simple(&bw.finish());
+    let e = webp::decode(&pred, &webp::DecodeOptions { limits, ..Default::default() }).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+}

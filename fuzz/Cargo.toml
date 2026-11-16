@@ -120,3 +120,9 @@ name = "tiff_roundtrip"
 path = "fuzz_targets/tiff_roundtrip.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_webp"
+path = "fuzz_targets/decode_webp.rs"
+test = false
+doc = false

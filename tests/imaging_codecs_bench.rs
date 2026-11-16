@@ -1,14 +1,17 @@
-//! Speed and size of the second set of codecs (BMP, QOI and TIFF so far) on a 6-megapixel image:
+//! Speed and size of the second set of codecs (BMP, QOI, TIFF and WebP so far) on a 6-megapixel image:
 //! `cargo test --release --no-default-features --test imaging_codecs_bench -- --ignored --nocapture`.
 //! Each row gives decode and encode times (best of 3, ms) and the file size against the raw pixels (TIFF rows:
 //! decode of a file made by the tests' own encoders, encode and size with `tiff::encode` in the same layout, and
-//! the test-made file's size in brackets; the JPEG row is decode only).
+//! the test-made file's size in brackets; the JPEG row is decode only; the WebP rows decode lossless files made by
+//! the tests' own VP8L writer).
 
 mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
 mod tiff_fix;
+#[path = "support/webp_fix.rs"]
+mod webp_fix;
 
-use brightkiln::imaging::{self, bmp, png, qoi, tiff, Depth, Mode, OpenOptions, PixelFormat, Raster};
+use brightkiln::imaging::{self, bmp, png, qoi, tiff, webp, Depth, Mode, OpenOptions, PixelFormat, Raster};
 use std::time::Instant;
 
 const W: u32 = 3000;
@@ -269,6 +272,48 @@ fn codecs_speed_and_size() {
     assert_eq!(tiff::decode(&jt, &to).unwrap().raster.format().mode, Mode::Rgb);
     drow("JPEG YCbCr 2x2, strips", &rgb, &jt, |f| {
         tiff::decode(f, &to).unwrap();
+    });
+    println!("WebP lossless");
+    let wo = webp::DecodeOptions::default();
+    let lz = webp_fix::Lz::Greedy { window: 1 << 16, tries: 4, min: 3 };
+    let photo_opts = webp_fix::Opts {
+        transforms: vec![
+            webp_fix::T::SubtractGreen,
+            webp_fix::T::Predictor { bits: 4, modes: webp_fix::Modes::Cycle(vec![11, 1, 2, 12, 13, 7, 5]) },
+            webp_fix::T::Color { bits: 5, k: (3, 250, 9) },
+        ],
+        main: webp_fix::Entropy { cache_bits: 10, lz, ..Default::default() },
+        groups: Some(webp_fix::Groups { bits: 6, index: (0..12).collect() }),
+        alpha: false,
+        ..Default::default()
+    };
+    let px: Vec<u32> = rgb
+        .to_bytes()
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| 0xFF00_0000 | u32::from_be_bytes([0, p[0], p[1], p[2]]))
+        .collect();
+    let f = webp_fix::simple(&webp_fix::vp8l(&webp_fix::Img { w: W, h: H, px }, &photo_opts).0);
+    assert_eq!(webp::decode(&f, &wo).unwrap().raster, rgb);
+    drow("lossless, photo (RGB)", &rgb, &f, |f| {
+        webp::decode(f, &wo).unwrap();
+    });
+    let art_opts = webp_fix::Opts {
+        transforms: vec![webp_fix::T::Palette],
+        main: webp_fix::Entropy { cache_bits: 0, lz, ..Default::default() },
+        alpha: false,
+        ..Default::default()
+    };
+    let rgba_art = ix.convert(PixelFormat::RGBA8, &Default::default()).unwrap();
+    let px: Vec<u32> =
+        rgba_art.to_bytes().as_chunks::<4>().0.iter().map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
+    let f = webp_fix::simple(&webp_fix::vp8l(&webp_fix::Img { w: W, h: H, px }, &art_opts).0);
+    let d = webp::decode(&f, &wo).unwrap();
+    assert_eq!(d.raster.format().mode, Mode::Indexed);
+    assert_eq!(d.raster.convert(PixelFormat::RGBA8, &Default::default()).unwrap(), rgba_art);
+    drow("lossless, palette art", &ix, &f, |f| {
+        webp::decode(f, &wo).unwrap();
     });
     println!("PNG default, for comparison");
     let pe = png::EncodeOptions::default();
