@@ -402,7 +402,7 @@ fn errors_name_the_problem_and_its_byte() {
         "WebP file starts with chunk ABCD, not VP8, VP8L or VP8X at byte 12"
     );
     let lossy = riff(&[(b"VP8 ", &[0x10, 0x02, 0, 0x9D, 0x01, 0x2A, 4, 0, 4, 0])]);
-    assert_eq!(err(&lossy).to_string(), "lossy WebP (VP8 chunk) is not supported yet at byte 12");
+    assert_eq!(err(&lossy).to_string(), "VP8 first partition runs past the chunk at byte 20");
     let h = webp::probe(&lossy).unwrap();
     assert_eq!((h.width, h.height, h.lossless), (4, 4, false));
     let canvas = riff(&[(b"VP8X", &vp8x(ALPHA, 11, 6)), (b"VP8L", &s)]);

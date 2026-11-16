@@ -356,6 +356,27 @@
   tests/imaging_webp.rs with a test-side VP8L writer (tests/support/webp_fix.rs), WebP bases in
   tests/decode_robust.rs, fuzz target decode_webp, WebP rows in tests/imaging_codecs_bench.rs; `image`'s `webp`
   feature added to the dev-dependency for cross-checks.
+- Piece 4d2, lossy WebP reading: `imaging::webp::decode` reads `VP8 ` chunks (simple files, `VP8X` files with an
+  optional `ALPH` chunk, lossy first frames of animated and mixed files), in-house from RFC 6386 and RFC 9649 and
+  bit-identical to libwebp 1.3.2's `dwebp`: VP8 key frames (frame tag and header, libwebp's boolean decoder with its
+  end-of-data rule, segments with map and absolute or delta values, the simple and normal loop filters with
+  sharpness and mode/reference deltas, 1/2/4/8 token partitions, quantizer deltas, coefficient probability updates,
+  skipped macroblocks, all intra modes with libwebp's edge values, the inverse WHT and DCT; an inter frame is a
+  Format error), each macroblock row filtered right after it is reconstructed (prediction reads the unfiltered
+  samples kept aside), then YUV 4:2:0 to RGB by bands through the `Runner` with libwebp's fancy upsampling and
+  integer conversion (no dithering; the same result for any thread count); `ALPH` raw or VP8L-compressed (through
+  `vp8l::stream`, the green channel taken by a new `transform::plane`, `render` sharing its row code) with libwebp's
+  horizontal, vertical and gradient unfilters, alpha straight. New option `DecodeOptions::fancy_upsampling`
+  (default true; false is `dwebp -nofancy`). The last `ALPH` before the image is used, as libwebp does (a second one
+  is a warning). Damage: VP8 partition sizes past the chunk are a warning; with `allow_partial` the macroblock rows
+  decoded before damage are kept (the rest zero) and damaged alpha levels leave the rest of the alpha opaque, else
+  both are errors. Bit-identical to dwebp (and `dwebp -nofancy`) on a 1,290-file corpus (cwebp `-q`, `-m`,
+  `-segments`, `-f`, `-sharpness`, `-strong`/`-nostrong`, `-sns`, `-pass`, `-af`, `-sharp_yuv`, the presets and the
+  alpha options on sizes from 1 x 1; img2webp `-lossy` and `-mixed`; outside the repo; small files added to
+  tests/support/webp_libwebp.rs as `LOSSY`). Tests in tests/imaging_webp_lossy.rs with a test-side VP8 writer
+  (tests/support/webp_vp8_fix.rs: a boolean encoder, a key-frame writer and its own RFC-style reconstruction, a
+  small closed-loop encoder, `ALPH` chunks); image-webp 0.1.3 checked: its alpha matches, its colour only on the
+  smallest images. Lossy and ALPH bases in tests/decode_robust.rs, lossy rows in tests/imaging_codecs_bench.rs.
 
 ## 0.32.0 (2026-11-11)
 

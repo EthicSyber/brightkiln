@@ -10,6 +10,7 @@ fuzz_target!(|data: &[u8]| {
         allow_partial: flags & 1 == 1,
         strict: flags & 2 == 2,
         expand_palette: flags & 4 == 4,
+        fancy_upsampling: flags & 8 == 0,
         apply_orientation: false,
         threads: 1,
         ..webp::DecodeOptions::default()

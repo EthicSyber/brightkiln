@@ -3,13 +3,16 @@
 //! Each row gives decode and encode times (best of 3, ms) and the file size against the raw pixels (TIFF rows:
 //! decode of a file made by the tests' own encoders, encode and size with `tiff::encode` in the same layout, and
 //! the test-made file's size in brackets; the JPEG row is decode only; the WebP rows decode lossless files made by
-//! the tests' own VP8L writer).
+//! the tests' own VP8L writer and lossy files made by the tests' own VP8 writer, the second with a VP8L-compressed
+//! ALPH chunk).
 
 mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
 mod tiff_fix;
 #[path = "support/webp_fix.rs"]
 mod webp_fix;
+#[path = "support/webp_vp8_fix.rs"]
+mod webp_vp8_fix;
 
 use brightkiln::imaging::{self, bmp, png, qoi, tiff, webp, Depth, Mode, OpenOptions, PixelFormat, Raster};
 use std::time::Instant;
@@ -313,6 +316,27 @@ fn codecs_speed_and_size() {
     assert_eq!(d.raster.format().mode, Mode::Indexed);
     assert_eq!(d.raster.convert(PixelFormat::RGBA8, &Default::default()).unwrap(), rgba_art);
     drow("lossless, palette art", &ix, &f, |f| {
+        webp::decode(f, &wo).unwrap();
+    });
+    println!("WebP lossy");
+    let img = |r: &Raster| {
+        let b = r.convert(PixelFormat::RGBA8, &Default::default()).unwrap().to_bytes();
+        let px = b.as_chunks::<4>().0.iter().map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
+        webp_fix::Img { w: W, h: H, px }
+    };
+    let eo = webp_vp8_fix::EncOpts { q: 4, segments: true, ..Default::default() };
+    let (payload, rec, _) = webp_vp8_fix::write(&webp_vp8_fix::encode(&img(&rgb), &eo));
+    let want = webp_vp8_fix::rgb(&rec, true);
+    let f = webp_vp8_fix::lossy(&payload);
+    assert_eq!(webp::decode(&f, &wo).unwrap().raster.to_bytes(), want);
+    drow("lossy, photo (RGB)", &rgb, &f, |f| {
+        webp::decode(f, &wo).unwrap();
+    });
+    let a: Vec<u8> = rgba.to_bytes().iter().skip(3).step_by(4).copied().collect();
+    let al = webp_vp8_fix::alph(&a, W, H, 1, 1, 0, &webp_fix::Opts::default());
+    let f = webp_vp8_fix::lossy_alpha(&payload, &al, W, H);
+    assert_eq!(webp::decode(&f, &wo).unwrap().raster.to_bytes(), webp_vp8_fix::with_alpha(&want, &a));
+    drow("lossy + ALPH, photo (RGBA)", &rgba, &f, |f| {
         webp::decode(f, &wo).unwrap();
     });
     println!("PNG default, for comparison");

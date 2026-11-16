@@ -239,16 +239,27 @@ fn row_step(px: &mut [u32], w: usize, y: usize, t: &Transform) {
     }
 }
 
-/// Undoes the transforms of `img` and builds the raster: rows not decoded (after damage) are zero. For
-/// [`Out::Indexed`], also returns the colour table padded with transparent black up to the highest index used.
-pub(crate) fn render(img: Image, out: Out, runner: &Runner) -> Result<(Raster, Vec<u32>), ImagingError> {
+/// An image with every transform up to the last predictor (in undo order) undone on the whole buffer, and the
+/// rest left to undo row by row.
+struct Undone {
+    width: u32,
+    height: u32,
+    px: Vec<u32>,
+    /// The width of `px`'s rows.
+    pw: usize,
+    rows: usize,
+    rest: Vec<Step>,
+}
+
+/// Undoes everything up to the last predictor (in undo order) on the whole buffer.
+fn undo_whole(img: Image) -> Result<Undone, ImagingError> {
     let Image { width, height, mut px, xsize, mut steps, rows, .. } = img;
     let rows = rows as usize;
     steps.reverse();
-    // everything up to the last predictor is undone on the whole buffer; the rest by bands
     let split = steps.iter().rposition(|s| matches!(s.t, Transform::Predictor { .. })).map_or(0, |i| i + 1);
     let mut pw = xsize as usize;
-    let seq = &steps[..split];
+    let rest = steps.split_off(split);
+    let seq = &steps[..];
     if seq.iter().any(|s| matches!(s.t, Transform::Indexing { .. })) {
         // the width changes on the way: each step over the whole buffer
         for s in seq {
@@ -277,8 +288,74 @@ pub(crate) fn render(img: Image, out: Out, runner: &Runner) -> Result<(Raster, V
             }
         }
     }
-    let rest = &steps[split..];
-    let table = match (out, rest.last()) {
+    Ok(Undone { width, height, px, pw, rows, rest })
+}
+
+/// Undoes the remaining steps on row `y`, with `a` and `b` (each at least as wide as any step) as work rows;
+/// returns the ARGB row. With `ix`, the last step (colour indexing) writes indices there instead (and the
+/// highest one into the `u32`), and the row returned is not meaningful.
+fn undo_row<'a>(
+    u: &'a Undone,
+    y: usize,
+    a: &'a mut [u32],
+    b: &'a mut [u32],
+    mut ix: Option<(&mut [u8], &mut u32)>,
+) -> &'a [u32] {
+    let pw = u.pw;
+    let src = &u.px[y * pw..(y + 1) * pw];
+    if u.rest.is_empty() {
+        return src;
+    }
+    let (mut a, mut b) = (a, b);
+    a[..pw].copy_from_slice(src);
+    let mut cw = pw;
+    for (k, s) in u.rest.iter().enumerate() {
+        match &s.t {
+            Transform::Color { bits, bw, mult } => uncolor(&mut a[..cw], y, *bits, *bw as usize, mult),
+            Transform::SubtractGreen => ungreen(&mut a[..cw]),
+            Transform::Indexing { wbits, table: t, .. } => {
+                let nw = s.xsize as usize;
+                match ix.as_mut() {
+                    Some((ix, top)) if k + 1 == u.rest.len() => indices(&a[..cw], nw, *wbits, |x, i| {
+                        ix[x] = i as u8;
+                        **top = (**top).max(i);
+                    }),
+                    _ => {
+                        unindex(&a[..cw], &mut b[..nw], *wbits, t);
+                        std::mem::swap(&mut a, &mut b);
+                    }
+                }
+                cw = nw;
+            }
+            Transform::Predictor { .. } => unreachable!("predictors are undone before the rows"),
+        }
+    }
+    a
+}
+
+/// Undoes the transforms of an alpha stream and keeps the green channel: `width * height` bytes and the number
+/// of rows decoded (the rest zero).
+pub(crate) fn plane(img: Image) -> Result<(Vec<u8>, u32), ImagingError> {
+    let u = undo_whole(img)?;
+    let w = u.width as usize;
+    let mut out = crate::imaging::raster::alloc_zeroed(w * u.height as usize)?;
+    let mut a = vec![0u32; w.max(u.pw)];
+    let mut b = vec![0u32; w.max(u.pw)];
+    for (y, dst) in out.chunks_mut(w.max(1)).take(u.rows).enumerate() {
+        let row = undo_row(&u, y, &mut a, &mut b, None);
+        for (d, &p) in dst.iter_mut().zip(row) {
+            *d = (p >> 8) as u8;
+        }
+    }
+    Ok((out, u.rows as u32))
+}
+
+/// Undoes the transforms of `img` and builds the raster: rows not decoded (after damage) are zero. For
+/// [`Out::Indexed`], also returns the colour table padded with transparent black up to the highest index used.
+pub(crate) fn render(img: Image, out: Out, runner: &Runner) -> Result<(Raster, Vec<u32>), ImagingError> {
+    let u = undo_whole(img)?;
+    let (width, height, pw, rows) = (u.width, u.height, u.pw, u.rows);
+    let table = match (out, u.rest.last()) {
         (Out::Indexed, Some(Step { t: Transform::Indexing { table, size, .. }, .. })) => Some((table, *size)),
         (Out::Indexed, _) => return Err(ImagingError::invalid("VP8L image is not indexed")),
         _ => None,
@@ -288,7 +365,7 @@ pub(crate) fn render(img: Image, out: Out, runner: &Runner) -> Result<(Raster, V
     let shell = Raster::shell(width, height, fmt)?;
     let (w, tile) = (width as usize, TILE as usize);
     let tiles_x = w.div_ceil(tile);
-    let px = &px[..];
+    let u = &u;
     let bands = runner.bands(height, TILE, |y0, bh| {
         let bh = bh as usize;
         let mut tiles: Vec<Vec<u8>> = Vec::with_capacity(tiles_x);
@@ -304,37 +381,8 @@ pub(crate) fn render(img: Image, out: Out, runner: &Runner) -> Result<(Raster, V
             if y >= rows {
                 break;
             }
-            let mut cw = pw;
-            let src = &px[y * pw..(y + 1) * pw];
-            // the row the output reads: straight from the buffer when no step is left, else a copy worked on
-            let mut direct = rest.is_empty();
-            if !direct {
-                a[..pw].copy_from_slice(src);
-            }
-            for (k, s) in rest.iter().enumerate() {
-                match &s.t {
-                    Transform::Color { bits, bw, mult } => uncolor(&mut a[..cw], y, *bits, *bw as usize, mult),
-                    Transform::SubtractGreen => ungreen(&mut a[..cw]),
-                    Transform::Indexing { wbits, table: t, .. } => {
-                        let nw = s.xsize as usize;
-                        if table.is_some() && k + 1 == rest.len() {
-                            indices(&a[..cw], nw, *wbits, |x, i| {
-                                ix[x] = i as u8;
-                                top = top.max(i);
-                            });
-                        } else {
-                            unindex(&a[..cw], &mut b[..nw], *wbits, t);
-                            std::mem::swap(&mut a, &mut b);
-                        }
-                        cw = nw;
-                    }
-                    Transform::Predictor { .. } => unreachable!("predictors are undone before the bands"),
-                }
-            }
-            if direct && table.is_some() {
-                direct = false;
-            }
-            let a = if direct { src } else { &a[..] };
+            let sink = table.is_some().then_some((&mut ix[..], &mut top));
+            let a = undo_row(u, y, &mut a, &mut b, sink);
             for (tx, t) in tiles.iter_mut().enumerate() {
                 let x0 = tx * tile;
                 let tw = tile.min(w - x0);

@@ -410,6 +410,8 @@ fn huge_tiff_headers_are_refused() {
 
 #[path = "support/webp_fix.rs"]
 mod webp_fix;
+#[path = "support/webp_vp8_fix.rs"]
+mod webp_vp8_fix;
 
 mod webp_libwebp {
     include!("support/webp_libwebp.rs");
@@ -524,4 +526,79 @@ fn huge_webp_headers_are_refused() {
     let pred = simple(&bw.finish());
     let e = webp::decode(&pred, &webp::DecodeOptions { limits, ..Default::default() }).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Limit);
+}
+
+/// Lossy WebP files: frames from the test-side writer (segments, both filters with deltas, four partitions,
+/// probability updates, skipped macroblocks, every mode), with raw and VP8L-compressed ALPH chunks, an animated
+/// file and the libwebp-made lossy files, mutated: errors or images, never a panic.
+#[test]
+fn mutated_lossy_webp_never_panics() {
+    use brightkiln::imaging::{self, webp, OpenOptions};
+    use webp_fix::{anim, anmf, photo, riff, vp8x, ALPHA, ANIM};
+    use webp_vp8_fix::{alph, encode, lossy, lossy_alpha, write, Deltas, EncOpts, Filt};
+    let img = photo(37, 29, false, 4);
+    let normal = EncOpts {
+        segments: true,
+        parts: 2,
+        filt: Filt {
+            simple: false,
+            level: 30,
+            sharpness: 3,
+            deltas: Some(Deltas { update: true, refs: [Some(4); 4], modes: [Some(-6); 4] }),
+        },
+        ..EncOpts::default()
+    };
+    let simple_f =
+        EncOpts { q: 90, filt: Filt { simple: true, level: 50, sharpness: 0, deltas: None }, ..EncOpts::default() };
+    let (a, _, _) = write(&encode(&img, &normal));
+    let (b, _, _) = write(&encode(&img, &simple_f));
+    let plane: Vec<u8> = (0..37 * 29).map(|i| (i * 7 % 256) as u8).collect();
+    let raw = alph(&plane, 37, 29, 0, 3, 1, &Default::default());
+    let comp = alph(&plane, 37, 29, 1, 1, 0, &Default::default());
+    let frame = anmf(2, 2, 37, 29, &[(b"ALPH", &comp), (b"VP8 ", &a)]);
+    let mut bases = vec![
+        lossy(&a),
+        lossy(&b),
+        lossy_alpha(&a, &raw, 37, 29),
+        lossy_alpha(&b, &comp, 37, 29),
+        riff(&[(b"VP8X", &vp8x(ANIM | ALPHA, 41, 33)), (b"ANIM", &anim()), (b"ANMF", &frame)]),
+    ];
+    bases.extend(webp_libwebp::LOSSY.iter().map(|f| f.1.to_vec()));
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let partial = OpenOptions { allow_partial: true, ..OpenOptions::default() };
+    let nofancy = webp::DecodeOptions { strict: true, fancy_upsampling: false, threads: 2, ..Default::default() };
+    let t = Instant::now();
+    let mut ok = 0;
+    for (k, base) in bases.iter().enumerate() {
+        assert!(imaging::decode(base, &OpenOptions::default()).is_ok(), "base {k}");
+        for i in 0..1000u32 {
+            let m = mutate(base, &mut rng);
+            let o = if i.is_multiple_of(2) { OpenOptions::default() } else { partial };
+            if imaging::decode(&m, &o).is_ok() {
+                ok += 1;
+            }
+            let _ = webp::decode(&m, &nofancy);
+            let _ = webp::probe(&m);
+        }
+    }
+    assert!(t.elapsed() < Duration::from_secs(90), "decoder too slow on mutated input");
+    eprintln!("mutated lossy WebP files decoding successfully: {ok}/{}", bases.len() * 1000);
+}
+
+/// Lossy files over the limits are refused before the frame is allocated; a frame cut short after its header only
+/// fills the rows it decodes.
+#[test]
+fn huge_lossy_webp_headers_are_refused() {
+    use brightkiln::imaging::{webp, ErrorKind, Limits};
+    use webp_vp8_fix::{lossy, write, Frame, Luma, Mb};
+    let (mut p, _, _) = write(&Frame::uniform(16, 16, Mb::new(Luma::I16(0), 0)));
+    p[6..10].copy_from_slice(&[0xFF, 0x3F, 0xFF, 0x3F]);
+    let file = lossy(&p);
+    let limits = Limits { max_pixels: 1 << 24, ..Limits::default() };
+    let e = webp::decode(&file, &webp::DecodeOptions { limits, ..Default::default() }).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+    let t = Instant::now();
+    let e = webp::decode(&file, &webp::DecodeOptions::default()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Format, "{e}");
+    assert!(t.elapsed() < Duration::from_secs(1));
 }

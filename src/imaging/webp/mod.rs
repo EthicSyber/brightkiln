@@ -1,34 +1,45 @@
-//! WebP files: reading lossless (VP8L) images, still and animated, with their metadata.
+//! WebP files: reading lossless (VP8L) and lossy (VP8) images, still and animated, with their metadata.
 //!
 //! [`decode`] reads:
 //! - simple lossless files (a `VP8L` chunk) and extended files (`VP8X`) holding one; every VP8L feature (the
 //!   predictor, colour, subtract-green and colour-indexing transforms, simple and normal prefix codes, the colour
 //!   cache, LZ77 back-references with the short distance codes, the meta prefix-code image);
-//! - animated files (`ANMF` frames), as their first frame placed on the canvas (transparent elsewhere), with a
-//!   warning; the other frames are not read;
+//! - simple lossy files (a `VP8 ` chunk) and extended files holding one, with or without an `ALPH` chunk: VP8 key
+//!   frames as RFC 6386 gives them (segments with their map and absolute or delta values, the simple and normal
+//!   loop filters with sharpness and mode and reference deltas, 1 to 8 token partitions, quantizer deltas,
+//!   coefficient probability updates, skipped macroblocks, every 16x16, 4x4 and chroma mode), and alpha raw or
+//!   VP8L-compressed with any of the horizontal, vertical and gradient filters (RFC 9649);
+//! - animated files (`ANMF` frames), as their first frame (lossless or lossy) placed on the canvas (transparent
+//!   elsewhere), with a warning; the other frames are not read;
 //! - from extended files: the `ICCP` profile into [`ImageMeta::icc`], `EXIF` into [`ImageMeta::exif`] (an
 //!   `Exif\0\0` prefix, which some writers add, is dropped), its orientation applied as for JPEG when
 //!   [`DecodeOptions::apply_orientation`] is on (and its resolution as [`ImageMeta::density`]), and `XMP ` as the
 //!   `XML:com.adobe.xmp` text entry, as for PNG, JPEG and TIFF. Other chunks are dropped.
 //!
-//! What comes out, as libwebp gives it: 8-bit sRGB, [`Mode::Rgba`](super::Mode::Rgba) when the stream's
-//! alpha_is_used hint is set (for animated files, when the `VP8X` alpha flag is set or the first frame does not
-//! cover the canvas) and [`Mode::Rgb`](super::Mode::Rgb) otherwise. Images whose last transform to undo is colour
-//! indexing (as libwebp writes every palette image) come out as 8-bit [`Mode::Indexed`](super::Mode::Indexed),
-//! with the stream's colour table as the palette (padded with transparent black up to the highest index used, as
-//! libwebp maps indices past the table; opaque when the alpha hint is off), unless
-//! [`DecodeOptions::expand_palette`] asks for RGBA.
+//! What comes out, as libwebp gives it: 8-bit sRGB, [`Mode::Rgba`](super::Mode::Rgba) when the image has alpha
+//! (for lossless stills, the stream's alpha_is_used hint; for lossy stills, the `VP8X` alpha flag or an `ALPH`
+//! chunk; for animated files, when the `VP8X` alpha flag is set or the first frame does not cover the canvas) and
+//! [`Mode::Rgb`](super::Mode::Rgb) otherwise; alpha straight, not premultiplied. Lossless images whose last
+//! transform to undo is colour indexing (as libwebp writes every palette image) come out as 8-bit
+//! [`Mode::Indexed`](super::Mode::Indexed), with the stream's colour table as the palette (padded with transparent
+//! black up to the highest index used, as libwebp maps indices past the table; opaque when the alpha hint is off),
+//! unless [`DecodeOptions::expand_palette`] asks for RGBA. Lossy images are converted from YUV 4:2:0 as `dwebp`
+//! does by default, bit for bit: libwebp's "fancy" upsampling of the chroma (or point sampling, with
+//! [`DecodeOptions::fancy_upsampling`] off, as `dwebp -nofancy`) and its integer conversion, without dithering.
 //!
-//! Not read: lossy images (a `VP8 ` chunk, with or without `ALPH`), a [`Format`](super::ErrorKind::Format)
-//! error naming the chunk; raw VP8L streams without the RIFF container.
+//! Not read: VP8 inter frames (WebP uses key frames only), a [`Format`](super::ErrorKind::Format) error; raw VP8L
+//! or VP8 streams without the RIFF container.
 //!
 //! Damaged files: every chunk size is checked against the file and the RIFF size, sizes are checked against the
-//! [`Limits`] before anything is allocated (the image, every sub-image of the stream, and the prefix-code tables,
-//! which together may take at most [`Limits::max_chunk`] bytes), and each error gives the byte where it was found.
-//! `VP8X` flags that disagree with the chunks present are a warning. With [`DecodeOptions::allow_partial`], damage
-//! in the image's pixels keeps the rows decoded before it (with every transform undone as usual) and leaves the
-//! rest zero, with a warning; damage before the pixels (in the transforms' data or the prefix codes) is still an
-//! error.
+//! [`Limits`] before anything is allocated (the image, every sub-image of a lossless stream and the prefix-code
+//! tables, which together may take at most [`Limits::max_chunk`] bytes; a lossy frame and its alpha plane), and
+//! each error gives the byte where it was found. `VP8X` flags that disagree with the chunks present are a warning,
+//! as are VP8 partition sizes past the chunk (the data there is used). With [`DecodeOptions::allow_partial`],
+//! damage in the image's pixels keeps the rows decoded before it (with every transform undone, or every macroblock
+//! row filtered and converted, as usual) and leaves the rest zero, with a warning; damage in the alpha levels of
+//! an intact lossy frame keeps the alpha rows decoded and makes the rest opaque, with a warning (without
+//! `allow_partial`, both are errors, as libwebp fails the decode). Damage before the pixels (in a lossless
+//! stream's transforms or prefix codes, a VP8 frame header or an `ALPH` header byte) is still an error.
 //!
 //! ```
 //! use brightkiln::imaging::{self, webp, Format, Mode, OpenOptions};
@@ -44,11 +55,27 @@
 //! assert_eq!(d.raster.format().mode, Mode::Rgb);
 //! assert_eq!(d.raster.to_bytes(), [255, 0, 0, 0, 0, 255]);
 //! assert_eq!(imaging::decode(&file, &OpenOptions::default()).unwrap().format, Format::WebP);
+//!
+//! // a 1 x 1 lossy image made by cwebp, and its pixel as dwebp gives it
+//! let file = [
+//!     0x52, 0x49, 0x46, 0x46, 0x38, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+//!     0x2C, 0x00, 0x00, 0x00, 0x90, 0x01, 0x00, 0x9D, 0x01, 0x2A, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00,
+//!     0x34, 0x25, 0xA0, 0x02, 0x74, 0xBA, 0x00, 0x03, 0x98, 0x00, 0xFE, 0xEE, 0x8E, 0x7F, 0xFE, 0xD6,
+//!     0x87, 0xFE, 0xAD, 0x0F, 0xFD, 0x5A, 0x1F, 0xC3, 0x87, 0xF8, 0xB6, 0x91, 0xD0, 0xA4, 0xF0, 0x00,
+//! ];
+//! let h = webp::probe(&file).unwrap();
+//! assert_eq!((h.width, h.height, h.lossless, h.alpha), (1, 1, false, false));
+//! let d = webp::decode(&file, &webp::DecodeOptions::default()).unwrap();
+//! assert_eq!(d.raster.to_bytes(), [127, 219, 18]);
 //! ```
 
+mod alpha;
 mod riff;
 mod transform;
+mod vp8;
+mod vp8_filter;
 mod vp8l;
+mod yuv;
 
 use super::jpeg::meta::{exif_density, exif_ok};
 use super::meta::{exif_orientation, exif_set_orientation};
@@ -95,6 +122,7 @@ pub struct WebpHeader {
 /// use brightkiln::imaging::webp::DecodeOptions;
 /// let o = DecodeOptions::default();
 /// assert!(o.apply_orientation && o.keep_metadata && !o.expand_palette && !o.strict && !o.allow_partial);
+/// assert!(o.fancy_upsampling);
 /// assert_eq!(o.threads, 0);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,8 +143,11 @@ pub struct DecodeOptions {
     /// Return an image whose pixel data is damaged or cut short, with the rows that could not be read zero, plus a
     /// warning, instead of an error (default false).
     pub allow_partial: bool,
-    /// Threads to undo the transforms and fill the tiles on (0, the default, for one per core). The result is the
-    /// same for every thread count.
+    /// Upsample the chroma of lossy images as libwebp does by default, each pixel from the four nearest chroma
+    /// samples (default true); false takes each chroma sample for its 2 x 2 pixels, as `dwebp -nofancy` does.
+    pub fancy_upsampling: bool,
+    /// Threads to undo the lossless transforms, convert lossy images to RGB and fill the tiles on (0, the
+    /// default, for one per core). The result is the same for every thread count.
     pub threads: usize,
 }
 
@@ -129,6 +160,7 @@ impl Default for DecodeOptions {
             expand_palette: false,
             strict: false,
             allow_partial: false,
+            fancy_upsampling: true,
             threads: 0,
         }
     }
@@ -165,6 +197,8 @@ struct File<'a> {
     header: WebpHeader,
     /// The image data of the still image or the first frame (`VP8 ` or `VP8L`).
     image: Chunk<'a>,
+    /// The `ALPH` chunk before a `VP8 ` image (the last one, as libwebp takes it).
+    alph: Option<Chunk<'a>>,
     frame: Option<Frame>,
     /// The `VP8X` alpha flag.
     alpha_flag: bool,
@@ -228,6 +262,7 @@ fn parse<'a>(
         return Ok(File {
             header,
             image: first,
+            alph: None,
             frame: None,
             alpha_flag: false,
             iccp: None,
@@ -266,7 +301,11 @@ fn parse<'a>(
                 continue;
             }
             b"ALPH" => {
-                if image.is_none() && alph.is_none() {
+                if image.is_none() {
+                    if alph.is_some() {
+                        let e = ImagingError::format("WebP file has a second ALPH chunk (the last one is used)");
+                        soft(strict, warnings, e.at(c.at))?;
+                    }
                     alph = Some(*c);
                 }
                 continue;
@@ -308,7 +347,7 @@ fn parse<'a>(
     flag_check(XMP_FLAG, xmp.is_some(), "XMP data", vp8x_at)?;
     flag_check(ANIMATION_FLAG, animated, "an animation", vp8x_at)?;
     let alpha_flag = flags & ALPHA_FLAG != 0;
-    let (image, frame, lossless, alpha, nframes) = if animated {
+    let (image, alph, frame, lossless, alpha, nframes) = if animated {
         let a = frames[0];
         if a.data.len() < 16 {
             return Err(ImagingError::format("ANMF chunk is too short").at(a.at));
@@ -319,15 +358,18 @@ fn parse<'a>(
             return Err(ImagingError::format("ANMF frame does not fit on the canvas").at(a.data_at()));
         }
         let subs = riff::chunks(&d[16..], a.data_at() + 16, limits, strict, warnings)?;
-        let Some(img) = subs.iter().find(|c| is_image(c)).copied() else {
+        let Some(pos) = subs.iter().position(is_image) else {
             return Err(ImagingError::format("ANMF frame has no image data").at(a.at));
         };
+        let img = subs[pos];
+        let alph = subs[..pos].iter().rev().find(|c| &c.id == b"ALPH").copied();
         let (w, h, lossless, _) = image_info(&img)?;
         if (w, h) != (f.w, f.h) {
             return Err(ImagingError::format(format!("ANMF frame is {} x {}, but its image is {w} x {h}", f.w, f.h))
                 .at(img.data_at()));
         }
-        (img, Some(f), lossless, alpha_flag, frames.len() as u32)
+        let alph = if lossless { None } else { alph };
+        (img, alph, Some(f), lossless, alpha_flag, frames.len() as u32)
     } else {
         let Some(img) = image else {
             return Err(ImagingError::format("WebP file has no image data").at(bytes.len() as u64));
@@ -346,10 +388,11 @@ fn parse<'a>(
             };
             soft(strict, warnings, ImagingError::format(e).at(vp8x_at))?;
         }
-        (img, None, lossless, alpha, 1)
+        let alph = if lossless { None } else { alph };
+        (img, alph, None, lossless, alpha, 1)
     };
     let header = WebpHeader { width: cw, height: ch, lossless, extended: true, alpha, animated, frames: nframes };
-    Ok(File { header, image, frame, alpha_flag, iccp, exif, xmp, trailing: r.trailing })
+    Ok(File { header, image, alph, frame, alpha_flag, iccp, exif, xmp, trailing: r.trailing })
 }
 
 /// The file's description, without decoding its pixels.
@@ -370,26 +413,42 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Decoded, ImagingErro
     let f = parse(bytes, &opts.limits, opts.strict, &mut warnings)?;
     let header = f.header;
     let c = f.image;
-    if &c.id == b"VP8 " {
-        return Err(ImagingError::format("lossy WebP (VP8 chunk) is not supported yet").at(c.at));
-    }
     opts.limits.check(header.width as u64, header.height as u64).map_err(|e| e.at(0))?;
-    let hd = vp8l::header(c.data, c.data_at())?;
     let frame = f.frame.unwrap_or(Frame { x: 0, y: 0, w: header.width, h: header.height, at: 0 });
     let covers = (frame.w, frame.h) == (header.width, header.height);
     let alpha = if header.animated { f.alpha_flag || !covers } else { header.alpha };
-    let at = c.data_at() + vp8l::HEADER as u64;
-    let mut img =
-        vp8l::stream(&c.data[vp8l::HEADER..], at, hd.width, hd.height, &opts.limits, opts.strict, &mut warnings)?;
-    match img.damage.take() {
-        Some(e) if !opts.allow_partial => return Err(e),
-        Some(e) => warnings.push(e),
-        None if c.cut => {
-            let e = ImagingError::format("VP8L chunk runs past the end of the file").at(bytes.len() as u64);
-            soft(opts.strict, &mut warnings, e)?;
-        }
-        None => {}
+    let mut raster = if &c.id == b"VP8 " {
+        lossy(&f, alpha, opts, &mut warnings)?
+    } else {
+        lossless(&f, alpha, covers, opts, &mut warnings)?
+    };
+    if !covers {
+        let mut canvas = Raster::new(header.width, header.height, PixelFormat::RGBA8)?;
+        let rect = crate::Rect { x: frame.x as i32, y: frame.y as i32, w: frame.w as i32, h: frame.h as i32 };
+        canvas.write_rect(rect, PixelFormat::RGBA8, &raster.to_bytes(), frame.w as usize * 4)?;
+        raster = canvas;
     }
+    if header.animated {
+        warnings.push(ImagingError::format("animated WebP: only the first frame was read").at(frame.at));
+    }
+    let (raster, meta) = metadata(&f, raster, opts, &mut warnings)?;
+    Ok(Decoded { raster, meta, header, warnings, trailing_bytes: f.trailing })
+}
+
+/// Reads the image of a `VP8L` chunk (RGBA with `alpha`; indexed for palette images covering the canvas unless
+/// asked otherwise).
+fn lossless(
+    f: &File,
+    alpha: bool,
+    covers: bool,
+    opts: &DecodeOptions,
+    warnings: &mut Vec<ImagingError>,
+) -> Result<Raster, ImagingError> {
+    let c = f.image;
+    let hd = vp8l::header(c.data, c.data_at())?;
+    let at = c.data_at() + vp8l::HEADER as u64;
+    let mut img = vp8l::stream(&c.data[vp8l::HEADER..], at, hd.width, hd.height, &opts.limits, opts.strict, warnings)?;
+    damaged(img.damage.take(), &c, opts, warnings)?;
     let palette = matches!(img.steps.first(), Some(Step { t: Transform::Indexing { .. }, .. }));
     let out = if palette && covers && !opts.expand_palette {
         Out::Indexed
@@ -404,17 +463,48 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Decoded, ImagingErro
         let pal = table.iter().map(|&v| [(v >> 16) as u8, (v >> 8) as u8, v as u8, a(v)]).collect();
         raster.set_palette(pal)?;
     }
-    if !covers {
-        let mut canvas = Raster::new(header.width, header.height, PixelFormat::RGBA8)?;
-        let rect = crate::Rect { x: frame.x as i32, y: frame.y as i32, w: frame.w as i32, h: frame.h as i32 };
-        canvas.write_rect(rect, PixelFormat::RGBA8, &raster.to_bytes(), frame.w as usize * 4)?;
-        raster = canvas;
+    Ok(raster)
+}
+
+/// Handles damage in an image chunk's pixel data: an error unless [`DecodeOptions::allow_partial`], else a
+/// warning; a chunk cut short without damage is a soft warning.
+fn damaged(
+    damage: Option<ImagingError>,
+    c: &Chunk,
+    opts: &DecodeOptions,
+    warnings: &mut Vec<ImagingError>,
+) -> Result<(), ImagingError> {
+    match damage {
+        Some(e) if !opts.allow_partial => Err(e),
+        Some(e) => {
+            warnings.push(e);
+            Ok(())
+        }
+        None if c.cut => {
+            let e = ImagingError::format(format!("{} chunk runs past the end of the file", c.name().trim_end()));
+            soft(opts.strict, warnings, e.at(c.data_at() + c.data.len() as u64))
+        }
+        None => Ok(()),
     }
-    if header.animated {
-        warnings.push(ImagingError::format("animated WebP: only the first frame was read").at(frame.at));
+}
+
+/// Reads the image of a `VP8 ` chunk and its `ALPH` chunk (RGBA with `alpha`, opaque without an `ALPH` chunk).
+fn lossy(
+    f: &File,
+    alpha: bool,
+    opts: &DecodeOptions,
+    warnings: &mut Vec<ImagingError>,
+) -> Result<Raster, ImagingError> {
+    let c = f.image;
+    let mut planes = vp8::decode(c.data, c.data_at(), &opts.limits, opts.strict, warnings)?;
+    damaged(planes.damage.take(), &c, opts, warnings)?;
+    let mut plane = None;
+    if let (true, Some(a)) = (alpha, f.alph) {
+        let mut ad = alpha::decode(&a, planes.width, planes.height, &opts.limits, opts.strict, warnings)?;
+        damaged(ad.damage.take(), &a, opts, warnings)?;
+        plane = Some(ad.plane);
     }
-    let (raster, meta) = metadata(&f, raster, opts, &mut warnings)?;
-    Ok(Decoded { raster, meta, header, warnings, trailing_bytes: f.trailing })
+    yuv::render(&planes, plane.as_deref(), alpha, opts.fancy_upsampling, &Runner::new(opts.threads))
 }
 
 /// Reads the metadata chunks, turning the raster as the EXIF orientation says when asked to.
