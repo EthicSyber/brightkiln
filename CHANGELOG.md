@@ -305,6 +305,19 @@
   decode_tiff, mutation and limit cases in tests/decode_robust.rs, tests/imaging_tiff.rs (fixtures from
   tests/support/tiff_fix.rs, cross-checks against `image`, its `tiff` feature added to the dev-dependency), and
   TIFF rows in tests/imaging_codecs_bench.rs.
+- Piece 4b2, TIFF CCITT and JPEG: `imaging::tiff` reads CCITT bilevel data (1-bit grey, WhiteIsZero or
+  BlackIsZero, as 8-bit 0/255): Modified Huffman (compression 2), Group 3 1D and 2D (3: T4Options, optional EOLs
+  before 1D rows, fill bits, RTC) and Group 4 (4, EOFB optional); uncompressed mode refused at its option tag; a
+  damaged row ends its strip or tile (earlier rows kept). And new-style JPEG (7) through the in-house JPEG decoder:
+  abbreviated streams with JPEGTables spliced in front, strips and tiles, YCbCr (the frame's subsampling, a
+  disagreeing YCbCrSubsampling tag a warning), RGB, grey and CMYK (ink; Adobe-inverted data turned back), the
+  colours forced from PhotometricInterpretation through a crate-private hook in `jpeg`, frames larger than their
+  unit cut (up to whole MCUs), errors with the byte in the strip or the JPEGTables value; 12-bit, planar and
+  extra-sample JPEG refused. 1-bit grey rows convert eight pixels at a time. No public API change. Tests:
+  tests/imaging_tiff_ccitt.rs (a test-side G3/G4 encoder in tests/support/tiff_fix.rs, libtiff-made files in
+  tests/support/tiff_libtiff_fax.rs), tests/imaging_tiff_jpeg.rs (pixels bit-identical to `jpeg::decode` of each
+  strip made standalone; libtiff-made files in tests/support/tiff_libtiff_jpeg.rs; `image` cross-check on grey and
+  RGB pages), CCITT and JPEG bases in tests/decode_robust.rs, G4 and JPEG rows in tests/imaging_codecs_bench.rs.
 
 ## 0.32.0 (2026-11-11)
 

@@ -298,6 +298,8 @@ pub struct JpegDecoder {
     used: u64,
     jfif: bool,
     transform: Option<u8>,
+    /// What three components hold, whatever the file says (set by TIFF, whose tags decide it).
+    forced: Option<JpegColor>,
     trailing: u64,
     eoi_end: u64,
     truncated: bool,
@@ -678,6 +680,7 @@ impl JpegDecoder {
             used: 0,
             jfif: false,
             transform: None,
+            forced: None,
             trailing: 0,
             eoi_end: 0,
             truncated: false,
@@ -688,6 +691,13 @@ impl JpegDecoder {
 
     pub(crate) fn probe_only(&mut self) {
         self.probe = true;
+    }
+
+    /// Takes three-component frames as `c` (RGB or YCbCr) whatever their JFIF and APP14 segments and component
+    /// ids say: for JPEG data inside TIFF files, whose PhotometricInterpretation decides. Must be set before the
+    /// frame header is fed.
+    pub(crate) fn force_color(&mut self, c: JpegColor) {
+        self.forced = Some(c);
     }
 
     pub(crate) fn probed_header(&self) -> Result<JpegHeader, ImagingError> {
@@ -950,6 +960,9 @@ impl JpegDecoder {
             Some(f) => f,
             None => return JpegColor::Grey,
         };
+        if let (3, Some(c)) = (f.comps.len(), self.forced) {
+            return c;
+        }
         match f.comps.len() {
             1 => JpegColor::Grey,
             3 => match self.transform {

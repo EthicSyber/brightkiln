@@ -4,12 +4,14 @@
 use super::super::lzw::{self, BitRead, LsbBits, MsbBits};
 use super::super::runner::Runner;
 use super::super::{ColorSpace, ConvertOptions, Depth, ImagingError, Mode, PixelFormat, Raster};
+use super::ccitt::{self, Coding};
 use super::ifd::{tag, Bytes, Ifd};
+use super::jpeg_strip::{self, JpegPlan};
 use super::{soft, Compression, DecodeOptions, Layout, PageInfo, Photometric, Predictor, SampleFormat};
 use crate::compress::{self, InflateOptions, Inflater, Status};
 
 /// How to read one page.
-struct Plan {
+pub(super) struct Plan {
     w: u32,
     h: u32,
     bits: u32,
@@ -18,6 +20,10 @@ struct Plan {
     float: bool,
     planar: bool,
     compression: Compression,
+    /// CCITT data: how it is coded.
+    fax: Option<Coding>,
+    /// JPEG data: the tables and colours.
+    pub(super) jpeg: Option<JpegPlan>,
     predictor: Predictor,
     fill_reversed: bool,
     /// Whether 16 and 32-bit samples are big-endian once the predictor is undone.
@@ -30,14 +36,14 @@ struct Plan {
     invert: bool,
     /// Scale 1, 2 and 4-bit samples to 8-bit (not for palette indices).
     scale: bool,
-    out: PixelFormat,
+    pub(super) out: PixelFormat,
     palette: Option<Vec<[u8; 4]>>,
     /// Stored unit size: strips are the image width by rows per strip; tiles the tile size.
-    unit_w: u32,
-    unit_h: u32,
+    pub(super) unit_w: u32,
+    pub(super) unit_h: u32,
     across: u32,
     down: u32,
-    tiled: bool,
+    pub(super) tiled: bool,
     offsets: Vec<u64>,
     counts: Vec<u64>,
     /// Where the offsets tag is (for errors about the data as a whole).
@@ -53,6 +59,16 @@ fn tag_at(d: &Ifd, t: u16) -> u64 {
     d.get(t).map_or(d.offset, |e| e.at)
 }
 
+/// A T4Options or T6Options value (0 when missing); uncompressed mode (bit 1) is not read.
+fn fax_options(r: &Bytes, d: &Ifd, t: u16, name: &str) -> Result<u64, ImagingError> {
+    let Some(e) = d.get(t) else { return Ok(0) };
+    let v = r.uint(e)?;
+    if v & 2 != 0 {
+        return Err(unsupported(format!("TIFF {name} asks for CCITT uncompressed mode, which is not supported"), e.at));
+    }
+    Ok(v)
+}
+
 fn plan(
     r: &Bytes,
     d: &Ifd,
@@ -63,17 +79,14 @@ fn plan(
     opts.limits.check(p.width as u64, p.height as u64)?;
     let ct = tag_at(d, tag::COMPRESSION);
     match p.compression {
-        Compression::None | Compression::Lzw | Compression::Deflate | Compression::PackBits => {}
-        Compression::Ccitt1D => {
-            return Err(unsupported("TIFF compression 2 (CCITT modified Huffman) is not supported yet".into(), ct))
-        }
-        Compression::Group3 => {
-            return Err(unsupported("TIFF compression 3 (CCITT Group 3) is not supported yet".into(), ct))
-        }
-        Compression::Group4 => {
-            return Err(unsupported("TIFF compression 4 (CCITT Group 4) is not supported yet".into(), ct))
-        }
-        Compression::Jpeg => return Err(unsupported("TIFF compression 7 (JPEG) is not supported yet".into(), ct)),
+        Compression::None
+        | Compression::Lzw
+        | Compression::Deflate
+        | Compression::PackBits
+        | Compression::Ccitt1D
+        | Compression::Group3
+        | Compression::Group4
+        | Compression::Jpeg => {}
         Compression::OldJpeg => {
             return Err(unsupported("TIFF compression 6 (old-style JPEG) is not supported".into(), ct))
         }
@@ -120,6 +133,7 @@ fn plan(
         Photometric::Palette => (1, "palette"),
         Photometric::Rgb => (3, "RGB"),
         Photometric::Separated => (4, "CMYK"),
+        Photometric::YCbCr if p.compression == Compression::Jpeg => (3, "YCbCr"),
         Photometric::YCbCr => {
             return Err(unsupported(
                 "TIFF YCbCr (PhotometricInterpretation 6) without JPEG compression is not supported".into(),
@@ -172,7 +186,7 @@ fn plan(
         Predictor::Horizontal | Predictor::Float => {}
         Predictor::Other(v) => return Err(unsupported(format!("TIFF Predictor {v} is not supported"), prt)),
     }
-    if predictor != Predictor::None && matches!(p.compression, Compression::None | Compression::PackBits) {
+    if predictor != Predictor::None && !matches!(p.compression, Compression::Lzw | Compression::Deflate) {
         soft(
             opts.strict,
             warnings,
@@ -180,6 +194,39 @@ fn plan(
         )?;
         predictor = Predictor::None;
     }
+
+    // CCITT: 1-bit grey only
+    let fax = match p.compression {
+        Compression::Ccitt1D => Some(Coding::ModifiedHuffman),
+        Compression::Group3 => {
+            Some(Coding::Group3 { two_d: fax_options(r, d, tag::T4_OPTIONS, "T4Options")? & 1 == 1 })
+        }
+        Compression::Group4 => {
+            fax_options(r, d, tag::T6_OPTIONS, "T6Options")?;
+            Some(Coding::Group4)
+        }
+        _ => None,
+    };
+    if fax.is_some() {
+        if !matches!(p.photometric, Photometric::WhiteIsZero | Photometric::BlackIsZero) {
+            return Err(unsupported(
+                format!("TIFF CCITT data with {kind} samples is not supported (only 1-bit grey)"),
+                pt,
+            ));
+        }
+        if bits != 1 || spp != 1 || float {
+            let at = if spp != 1 { tag_at(d, tag::SAMPLES) } else { bt };
+            return Err(unsupported(
+                format!(
+                    "TIFF CCITT data must be 1-bit grey, not {bits}-bit with {spp} sample{}",
+                    if spp == 1 { "" } else { "s" }
+                ),
+                at,
+            ));
+        }
+    }
+    let jpeg =
+        if p.compression == Compression::Jpeg { Some(jpeg_strip::plan(r, d, p, base, opts, warnings)?) } else { None };
 
     // channels: colour, then alpha
     let extras = spp - base;
@@ -319,6 +366,8 @@ fn plan(
         float,
         planar,
         compression: p.compression,
+        fax,
+        jpeg,
         predictor,
         fill_reversed: p.fill_order_reversed,
         sample_be,
@@ -340,9 +389,13 @@ fn plan(
 }
 
 /// One strip or tile in the raster's format (`w` x `h`, its part inside the image), with its warnings.
-struct Unit {
-    px: Vec<u8>,
-    warnings: Vec<ImagingError>,
+pub(super) struct Unit {
+    pub(super) px: Vec<u8>,
+    pub(super) warnings: Vec<ImagingError>,
+    /// JPEG data whose subsampling differs from the YCbCrSubsampling tag (one warning for the page).
+    pub(super) subsampling_differs: bool,
+    /// JPEG data whose JFIF or APP14 segment disagrees with PhotometricInterpretation (one warning for the page).
+    pub(super) color_differs: bool,
 }
 
 /// Decodes a page's pixels.
@@ -359,6 +412,14 @@ pub(super) fn pixels(
     let units = runner.items(n, |u| unit(r, &plan, u, opts))?;
     for u in &units {
         warnings.extend(u.warnings.iter().cloned());
+    }
+    if let Some(j) = &plan.jpeg {
+        if units.iter().any(|u| u.color_differs) {
+            soft(opts.strict, warnings, j.color_warning(tag_at(d, tag::PHOTOMETRIC)))?;
+        }
+        if units.iter().any(|u| u.subsampling_differs) {
+            soft(opts.strict, warnings, j.subsampling_warning())?;
+        }
     }
     let bpp = plan.out.bytes_per_pixel();
     let mut raster = runner.map_tiles(plan.w, plan.h, plan.out, |rect, px| {
@@ -405,36 +466,19 @@ fn unit(r: &Bytes, plan: &Plan, u: usize, opts: &DecodeOptions) -> Result<Unit, 
     let rb = (dw * sp * plan.bits as usize).div_ceil(8);
     let what = if plan.tiled { "tile" } else { "strip" };
     let mut warnings = Vec::new();
+    if plan.jpeg.is_some() {
+        let (data, at) = unit_data(r, plan, u, opts, &mut warnings)?;
+        return jpeg_strip::unit(plan, &data, at, u, (uw, uh), opts, warnings);
+    }
     let mut good_rows = dh;
     let mut bufs = Vec::with_capacity(planes);
     let n_units = plan.across as usize * plan.down as usize;
     for pl in 0..planes {
         let k = pl * n_units + u;
-        let (off, cnt) = (plan.offsets[k], plan.counts[k]);
-        let len = r.len();
-        let at = if off < len { off } else { plan.offsets_at };
-        if cnt > opts.limits.max_chunk as u64 {
-            return Err(ImagingError::limit(format!("TIFF {what} {k} is larger than the limits allow")).at(at));
-        }
-        let end = off.saturating_add(cnt);
-        if end > len {
-            soft(
-                opts.strict,
-                &mut warnings,
-                ImagingError::format(format!("TIFF {what} {k} runs past the end of the file")).at(at),
-            )?;
-        }
-        let data = if off < len { &r.b[off as usize..end.min(len) as usize] } else { &[][..] };
-        let reversed;
-        let data = if plan.fill_reversed {
-            reversed = data.iter().map(|b| b.reverse_bits()).collect::<Vec<u8>>();
-            &reversed[..]
-        } else {
-            data
-        };
+        let (data, at) = unit_data(r, plan, k, opts, &mut warnings)?;
         let expected = rb * dh;
         let mut buf = super::super::raster::alloc_zeroed(expected)?;
-        let (written, err) = decompress(plan.compression, data, &mut buf);
+        let (written, err) = decompress(plan, &data, &mut buf, rb);
         let rows = written / rb.max(1);
         if rows < dh {
             let e = match err {
@@ -464,12 +508,48 @@ fn unit(r: &Bytes, plan: &Plan, u: usize, opts: &DecodeOptions) -> Result<Unit, 
         planes_rows.extend(bufs.iter().map(|b| &b[y * rb..(y + 1) * rb]));
         convert_row(plan, &planes_rows, &mut px[y * uw * bpp..(y + 1) * uw * bpp], uw);
     }
-    Ok(Unit { px, warnings })
+    Ok(Unit { px, warnings, subsampling_differs: false, color_differs: false })
 }
 
-/// Decompresses into `out`: how much was written and, when the data is damaged, what and where in the data.
-fn decompress(c: Compression, data: &[u8], out: &mut [u8]) -> (usize, Option<(String, usize)>) {
-    match c {
+/// The stored bytes of strip or tile `k` (bit-reversed for FillOrder 2), and where they are in the file (the
+/// offsets tag when they are not).
+fn unit_data<'a>(
+    r: &Bytes<'a>,
+    plan: &Plan,
+    k: usize,
+    opts: &DecodeOptions,
+    warnings: &mut Vec<ImagingError>,
+) -> Result<(std::borrow::Cow<'a, [u8]>, u64), ImagingError> {
+    let what = if plan.tiled { "tile" } else { "strip" };
+    let (off, cnt) = (plan.offsets[k], plan.counts[k]);
+    let len = r.len();
+    let at = if off < len { off } else { plan.offsets_at };
+    if cnt > opts.limits.max_chunk as u64 {
+        return Err(ImagingError::limit(format!("TIFF {what} {k} is larger than the limits allow")).at(at));
+    }
+    let end = off.saturating_add(cnt);
+    if end > len {
+        soft(
+            opts.strict,
+            warnings,
+            ImagingError::format(format!("TIFF {what} {k} runs past the end of the file")).at(at),
+        )?;
+    }
+    let data = if off < len { &r.b[off as usize..end.min(len) as usize] } else { &[][..] };
+    Ok(if plan.fill_reversed {
+        (std::borrow::Cow::Owned(data.iter().map(|b| b.reverse_bits()).collect()), at)
+    } else {
+        (std::borrow::Cow::Borrowed(data), at)
+    })
+}
+
+/// Decompresses into `out` (rows of `rb` bytes): how much was written and, when the data is damaged, what and
+/// where in the data.
+fn decompress(plan: &Plan, data: &[u8], out: &mut [u8], rb: usize) -> (usize, Option<(String, usize)>) {
+    if let Some(coding) = plan.fax {
+        return ccitt::decompress(coding, plan.unit_w, data, out, rb);
+    }
+    match plan.compression {
         Compression::PackBits => packbits(data, out),
         Compression::Lzw => {
             let old = data.len() >= 2 && data[0] == 0 && data[1] & 1 == 1;
@@ -617,6 +697,25 @@ fn unpredict(plan: &Plan, buf: &mut [u8], rb: usize, sp: usize, big_endian: bool
     }
 }
 
+/// Each byte of 1-bit samples as eight 8-bit grey pixels: as stored (0 black), and turned (WhiteIsZero).
+static BITS_TO_GREY: [[[u8; 8]; 256]; 2] = bits_to_grey();
+
+const fn bits_to_grey() -> [[[u8; 8]; 256]; 2] {
+    let mut t = [[[0u8; 8]; 256]; 2];
+    let mut b = 0;
+    while b < 256 {
+        let mut i = 0;
+        while i < 8 {
+            let set = (b >> (7 - i)) & 1 == 1;
+            t[0][b][i] = if set { 255 } else { 0 };
+            t[1][b][i] = if set { 0 } else { 255 };
+            i += 1;
+        }
+        b += 1;
+    }
+    t
+}
+
 /// One row of a strip or tile in the raster's format.
 fn convert_row(plan: &Plan, planes: &[&[u8]], out: &mut [u8], w: usize) {
     let nc = plan.sel.len();
@@ -624,6 +723,19 @@ fn convert_row(plan: &Plan, planes: &[&[u8]], out: &mut [u8], w: usize) {
     // sample `s` of pixel `x`: its plane and index in that plane
     let place = |x: usize, s: usize| if plan.planar { (s, x) } else { (0, x * spp + s) };
     match (plan.bits, plan.float) {
+        (1, false) if nc == 1 && spp == 1 && plan.scale && plan.premultiplied.is_none() => {
+            // bilevel grey: eight pixels per byte
+            let t = if plan.invert { &BITS_TO_GREY[1] } else { &BITS_TO_GREY[0] };
+            let (whole, rest) = out[..w].as_chunks_mut::<8>();
+            for (o, &b) in whole.iter_mut().zip(planes[0]) {
+                *o = t[b as usize];
+            }
+            if !rest.is_empty() {
+                let b = planes[0][whole.len()];
+                let n = rest.len();
+                rest.copy_from_slice(&t[b as usize][..n]);
+            }
+        }
         (8, false) => {
             let identity = !plan.planar && nc == spp && !plan.invert;
             if identity {

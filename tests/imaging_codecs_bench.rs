@@ -3,6 +3,7 @@
 //! Each row gives decode and encode times (best of 3, ms) and the file size against the raw pixels (TIFF rows:
 //! decode only; the files are made by the tests' own encoders).
 
+mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
 mod tiff_fix;
 
@@ -100,6 +101,47 @@ fn tiff_file(r: &Raster, comp: u16, pred: bool, tiled: bool) -> Vec<u8> {
     LE.build(&[p])
 }
 
+/// A 1-bit text-like page of `W` x `H` as Group 4, in strips of 128 rows, and the grey raster it reads as.
+fn g4_file() -> (Vec<u8>, Raster) {
+    use tiff_fix::*;
+    let rows = text_rows(W as usize, H as usize, &mut tiff_fix::Rng(5));
+    let mut p = page(W, H, 1, 1, 0).short(259, 4).long(278, 128);
+    p.units = rows.chunks(128).map(|c| fax(c, FaxKind::G4 { eofb: true }).data).collect();
+    let grey: Vec<u8> = rows.iter().flat_map(|r| r.iter().map(|&b| if b { 0 } else { 255 })).collect();
+    let fmt = PixelFormat { mode: Mode::Grey, depth: Depth::U8, space: imaging::ColorSpace::Srgb };
+    (LE.build(&[p]), Raster::from_bytes(W, H, fmt, &grey).unwrap())
+}
+
+/// A `W` x `H` YCbCr (2 x 2) JPEG page in strips of 64 rows with shared tables (the test-side JPEG writer's
+/// smooth synthetic content).
+fn jpeg_tiff_file() -> Vec<u8> {
+    use jpeg_writer::{encode, Color, Spec};
+    use tiff_fix::*;
+    let mut tables = Vec::new();
+    let mut p = page(W, H, 8, 3, 6).short(259, 7).long(278, 64).tag(530, V::Short(vec![2, 2]));
+    for k in 0..H.div_ceil(64) {
+        let mut s = Spec::new(W as usize, 64.min(H - k * 64) as usize, Color::Plain);
+        s.hv = vec![(2, 2), (1, 1), (1, 1)];
+        s.std_tables = true;
+        s.quality = 25;
+        s.seed = k as u64;
+        let f = encode(&s).file;
+        // tables (DQT, DHT) out to JPEGTables
+        let (mut t, mut img) = (vec![0xFF, 0xD8], vec![0xFF, 0xD8]);
+        let mut i = 2;
+        while f[i + 1] != 0xDA {
+            let n = u16::from_be_bytes([f[i + 2], f[i + 3]]) as usize + 2;
+            if matches!(f[i + 1], 0xDB | 0xC4) { &mut t } else { &mut img }.extend(&f[i..i + n]);
+            i += n;
+        }
+        img.extend(&f[i..]);
+        t.extend([0xFF, 0xD9]);
+        tables = t;
+        p.units.push(img);
+    }
+    LE.build(&[p.tag(347, V::Undef(tables))])
+}
+
 /// A decode-only row.
 fn drow(name: &str, r: &Raster, file: &[u8], dec: impl Fn(&[u8])) {
     let d = best(|| dec(file));
@@ -180,6 +222,16 @@ fn codecs_speed_and_size() {
             tiff::decode(f, &to).unwrap();
         });
     }
+    let (g4, bilevel) = g4_file();
+    assert_eq!(tiff::decode(&g4, &to).unwrap().raster, bilevel);
+    drow("CCITT G4, text (1-bit)", &bilevel, &g4, |f| {
+        tiff::decode(f, &to).unwrap();
+    });
+    let jt = jpeg_tiff_file();
+    assert_eq!(tiff::decode(&jt, &to).unwrap().raster.format().mode, Mode::Rgb);
+    drow("JPEG YCbCr 2x2, strips", &rgb, &jt, |f| {
+        tiff::decode(f, &to).unwrap();
+    });
     println!("PNG default, for comparison");
     let pe = png::EncodeOptions::default();
     let po = png::DecodeOptions::default();

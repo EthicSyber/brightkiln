@@ -8,6 +8,15 @@
 //! - compression none, PackBits, LZW (also the old-style bit-reversed LZW of early writers) and Deflate (8 and
 //!   32946), with the horizontal predictor (2, on 8, 16 and 32-bit samples) and the floating-point predictor (3);
 //!   FillOrder 2;
+//! - CCITT bilevel data (1-bit grey, WhiteIsZero or BlackIsZero): Modified Huffman (compression 2), Group 3
+//!   one- and two-dimensional (3, with T4Options; EOLs optional before one-dimensional rows, fill bits, RTC) and
+//!   Group 4 (4, EOFB optional), as 8-bit grey 0 and 255;
+//! - JPEG (compression 7, "new-style"): each strip or tile an abbreviated JPEG stream with the JPEGTables tag (347)
+//!   in front, 8-bit, chunky, YCbCr (any subsampling: the JPEG frame's), RGB, grey and CMYK. The
+//!   PhotometricInterpretation tag decides what three components hold, whatever the stream says (a stream that
+//!   says otherwise gives a warning); YCbCr comes out as RGB; CMYK as ink (data stored inverted, Adobe style, is
+//!   turned back when the stream has an APP14 segment, as for a JPEG file). A frame larger than its strip or tile
+//!   (up to whole MCUs) is cut to it; a YCbCrSubsampling tag that disagrees with the frame gives a warning;
 //! - every page of a multi-page file ([`pages`], [`decode_page`]; [`decode`] reads the first), skipping SubIFDs;
 //! - metadata into [`ImageMeta`]: the ICC profile (tag 34675), XMP (700, as the `XML:com.adobe.xmp` text entry,
 //!   as for PNG and JPEG), the resolution (as [`Density`](super::Density)), the orientation (274, applied when
@@ -31,13 +40,18 @@
 //! JPEG (compression 6) and YCbCr without JPEG, CIE L\*a\*b\* and the other photometric interpretations not
 //! listed, other compressions, signed integer samples, other sample sizes (such as 12-bit, 32-bit integer and
 //! 16 or 64-bit floats), InkSet 2 or a number of inks other than 4, the horizontal predictor on samples below 8
-//! bits and the floating-point predictor on anything but 32-bit floats. CCITT (compression 2, 3 and 4) and JPEG
-//! (7) are not supported yet.
+//! bits and the floating-point predictor on anything but 32-bit floats; CCITT uncompressed mode (T4Options or
+//! T6Options bit 1) and CCITT data that is not 1-bit grey; 12-bit JPEG, planar JPEG, JPEG with extra samples and
+//! palette JPEG.
 //!
 //! Damaged files: every offset and count is checked against the file, sizes are checked against the
 //! [`Limits`] before anything is allocated, and each error gives the byte where it was found. With
 //! [`DecodeOptions::allow_partial`], a strip or tile that cannot be read whole leaves its missing rows zero, with
-//! a warning, and the rest of the image is kept.
+//! a warning, and the rest of the image is kept. In CCITT data a damaged row ends its strip or tile: the rows
+//! before it are kept, and it and every later row of that strip or tile are left zero, since two-dimensional rows
+//! are coded against the rows above them. JPEG damage inside a strip or tile keeps what the JPEG decoder could
+//! read (see [`jpeg::DecodeOptions::allow_partial`](super::jpeg::DecodeOptions::allow_partial)), and errors in
+//! the JPEG data name the strip or tile and the byte in the file (in the strip, or in the JPEGTables value).
 //!
 //! ```
 //! use brightkiln::imaging::{tiff, Mode};
@@ -67,8 +81,10 @@
 //! assert_eq!(tiff::pages(&f).unwrap().len(), 1);
 //! ```
 
+mod ccitt;
 mod decode;
 mod ifd;
+mod jpeg_strip;
 mod meta;
 
 use super::{ImageMeta, ImagingError, Limits};

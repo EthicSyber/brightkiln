@@ -182,6 +182,8 @@ pub(crate) mod tag {
     pub(crate) const X_RES: u16 = 282;
     pub(crate) const Y_RES: u16 = 283;
     pub(crate) const PLANAR: u16 = 284;
+    pub(crate) const T4_OPTIONS: u16 = 292;
+    pub(crate) const T6_OPTIONS: u16 = 293;
     pub(crate) const RES_UNIT: u16 = 296;
     pub(crate) const PAGE_NUMBER: u16 = 297;
     pub(crate) const SOFTWARE: u16 = 305;
@@ -197,6 +199,8 @@ pub(crate) mod tag {
     pub(crate) const NUMBER_OF_INKS: u16 = 334;
     pub(crate) const EXTRA_SAMPLES: u16 = 338;
     pub(crate) const SAMPLE_FORMAT: u16 = 339;
+    pub(crate) const JPEG_TABLES: u16 = 347;
+    pub(crate) const YCBCR_SUBSAMPLING: u16 = 530;
     pub(crate) const XMP: u16 = 700;
     pub(crate) const COPYRIGHT: u16 = 33432;
     pub(crate) const EXIF_IFD: u16 = 34665;

@@ -283,13 +283,21 @@ fn huge_bmp_and_qoi_headers_are_refused() {
 #[path = "support/tiff_fix.rs"]
 mod tiff_fix;
 
+type MadeJpeg = (&'static str, &'static [u8], u16, (usize, usize), (usize, usize), bool, &'static [(usize, usize)]);
+
+include!("support/tiff_libtiff_jpeg.rs");
+
 /// TIFF files of several kinds (LZW + predictor strips, Deflate tiles, planar, a 4-bit palette, floats with the
-/// float predictor, BigTIFF, several pages, metadata), mutated: the decoder, `pages` and `imaging::decode` return
-/// errors or images, never panic, and stay fast.
+/// float predictor, BigTIFF, several pages, metadata, CCITT Modified Huffman, Group 3 2D and Group 4 tiles, JPEG
+/// strips and tiles made by libtiff), mutated: the decoder, `pages` and `imaging::decode` return errors or images,
+/// never panic, and stay fast.
 #[test]
 fn mutated_tiff_never_panics() {
     use brightkiln::imaging::{self, tiff, OpenOptions};
-    use tiff_fix::{deflate, fpredict, hpredict, lzw, packbits, page, strips, tiles, BE, BIG_BE, BIG_LE, LE, V};
+    use tiff_fix::{
+        deflate, fax, fpredict, hpredict, lzw, packbits, page, strips, text_rows, tiles, FaxKind, BE, BIG_BE, BIG_LE,
+        LE, V,
+    };
     let mut rng = Rng(0x9E3779B97F4A7C15);
     let (w, h) = (21u32, 13u32);
     let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 7 % 251) as u8).collect();
@@ -321,6 +329,46 @@ fn mutated_tiff_never_panics() {
     let mut fl = page(w, h, 32, 1, 1).short(259, 8).short(317, 3).short(339, 3);
     fl.units = vec![deflate(&fpredict(&vals, w as usize, 1))];
     bases.push(LE.build(&[fl]));
+    // CCITT: Modified Huffman strips, Group 3 2D with fill bits (FillOrder 2), Group 4 tiles
+    let bw = 40usize;
+    let rows = text_rows(bw, 40, &mut tiff_fix::Rng(3));
+    let mut mh = page(bw as u32, 40, 1, 1, 0).short(259, 2).long(278, 16);
+    mh.units = rows.chunks(16).map(|c| fax(c, FaxKind::Mh).data).collect();
+    bases.push(LE.build(&[mh]));
+    let mut g3 = page(bw as u32, 40, 1, 1, 1).short(259, 3).long(292, 5).short(266, 2).long(278, 20);
+    g3.units = rows
+        .chunks(20)
+        .map(|c| {
+            fax(c, FaxKind::G3 { k: 4, eol: true, fill: true, rtc: true })
+                .data
+                .iter()
+                .map(|b| b.reverse_bits())
+                .collect()
+        })
+        .collect();
+    bases.push(BE.build(&[g3]));
+    let mut g4 = page(bw as u32, 40, 1, 1, 0).short(259, 4).long(322, 16).long(323, 16);
+    g4.tiled = true;
+    for ty in 0..3 {
+        for tx in 0..3 {
+            let t: Vec<Vec<bool>> = (0..16)
+                .map(|y| {
+                    (0..16)
+                        .map(|x| rows.get(ty * 16 + y).and_then(|r| r.get(tx * 16 + x)).copied().unwrap_or(false))
+                        .collect()
+                })
+                .collect();
+            g4.units.push(fax(&t, FaxKind::G4 { eofb: true }).data);
+        }
+    }
+    bases.push(LE.build(&[g4]));
+    // JPEG: YCbCr 2 x 2 strips, RGB tiles, CMYK strips
+    for &(name, file, ..) in LIBTIFF_JPEG {
+        if matches!(name, "rgb_17x9_jpeg.tif" | "rgb_40x40_jpegrawtiles.tif" | "jpeg_CMYK_17x9_0.tif") {
+            bases.push(file.to_vec());
+        }
+    }
+    assert_eq!(bases.len(), 12);
     let partial = OpenOptions { allow_partial: true, ..OpenOptions::default() };
     let strict = tiff::DecodeOptions { strict: true, ..tiff::DecodeOptions::default() };
     let t = Instant::now();

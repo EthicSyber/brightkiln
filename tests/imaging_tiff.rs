@@ -493,9 +493,9 @@ fn unsupported_variants_name_their_value() {
     };
     let base = page(4, 4, 8, 1, 1);
     for (c, words) in [
-        (4u16, "compression 4 (CCITT Group 4) is not supported yet"),
+        (32766u16, "compression 32766 is not supported"),
         (6, "compression 6 (old-style JPEG)"),
-        (7, "compression 7 (JPEG) is not supported yet"),
+        (34676, "compression 34676 is not supported"),
         (34712, "compression 34712 is not supported"),
     ] {
         let f = mk(base.clone().short(259, c));

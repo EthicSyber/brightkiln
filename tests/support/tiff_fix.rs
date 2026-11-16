@@ -444,3 +444,277 @@ pub fn tiles(data: &[u8], w: usize, h: usize, bpp: usize, tw: usize, th: usize) 
     }
     out
 }
+
+// ---- CCITT (test-side encoder) ----
+
+/// Run codes as bit strings (T.4 tables 2 and 3): terminating codes for 0 to 63, make-up codes from 64.
+const FAX_WHITE: &str = "00110101 000111 0111 1000 1011 1100 1110 1111 10011 10100 00111 01000 001000 000011 110100 \
+    110101 101010 101011 0100111 0001100 0001000 0010111 0000011 0000100 0101000 0101011 0010011 0100100 0011000 \
+    00000010 00000011 00011010 00011011 00010010 00010011 00010100 00010101 00010110 00010111 00101000 00101001 \
+    00101010 00101011 00101100 00101101 00000100 00000101 00001010 00001011 01010010 01010011 01010100 01010101 \
+    00100100 00100101 01011000 01011001 01011010 01011011 01001010 01001011 00110010 00110011 00110100";
+const FAX_WHITE_MAKEUP: &str = "11011 10010 010111 0110111 00110110 00110111 01100100 01100101 01101000 01100111 \
+    011001100 011001101 011010010 011010011 011010100 011010101 011010110 011010111 011011000 011011001 011011010 \
+    011011011 010011000 010011001 010011010 011000 010011011";
+const FAX_BLACK: &str = "0000110111 010 11 10 011 0011 0010 00011 000101 000100 0000100 0000101 0000111 00000100 \
+    00000111 000011000 0000010111 0000011000 0000001000 00001100111 00001101000 00001101100 00000110111 00000101000 \
+    00000010111 00000011000 000011001010 000011001011 000011001100 000011001101 000001101000 000001101001 \
+    000001101010 000001101011 000011010010 000011010011 000011010100 000011010101 000011010110 000011010111 \
+    000001101100 000001101101 000011011010 000011011011 000001010100 000001010101 000001010110 000001010111 \
+    000001100100 000001100101 000001010010 000001010011 000000100100 000000110111 000000111000 000000100111 \
+    000000101000 000001011000 000001011001 000000101011 000000101100 000001011010 000001100110 000001100111";
+const FAX_BLACK_MAKEUP: &str = "0000001111 000011001000 000011001001 000001011011 000000110011 000000110100 \
+    000000110101 0000001101100 0000001101101 0000001001010 0000001001011 0000001001100 0000001001101 0000001110010 \
+    0000001110011 0000001110100 0000001110101 0000001110110 0000001110111 0000001010010 0000001010011 0000001010100 \
+    0000001010101 0000001011010 0000001011011 0000001100100 0000001100101";
+const FAX_EXT_MAKEUP: &str = "00000001000 00000001100 00000001101 000000010010 000000010011 000000010100 \
+    000000010101 000000010110 000000010111 000000011100 000000011101 000000011110 000000011111";
+
+/// How to code bilevel rows.
+#[derive(Clone, Copy, Debug)]
+pub enum FaxKind {
+    /// Compression 2.
+    Mh,
+    /// Compression 3: `k` rows per one-dimensional row (1 = all 1D), EOLs (optional for 1D), fill bits, RTC.
+    G3 { k: usize, eol: bool, fill: bool, rtc: bool },
+    /// Compression 4, with or without EOFB.
+    G4 { eofb: bool },
+}
+
+/// Which codes an encoding used (so a test can check that its edge cases happened).
+#[derive(Clone, Debug, Default)]
+pub struct FaxStats {
+    pub pass: usize,
+    pub horizontal: usize,
+    /// Vertical codes by offset + 3.
+    pub vertical: [usize; 7],
+    pub makeup: usize,
+    pub ext_makeup: usize,
+    pub eol: usize,
+    pub rows_1d: usize,
+    pub rows_2d: usize,
+}
+
+pub struct FaxOut {
+    pub data: Vec<u8>,
+    /// The bit where each row's code starts (after its EOL and tag bit).
+    pub row_bits: Vec<usize>,
+    pub stats: FaxStats,
+}
+
+struct BitsW {
+    out: Vec<u8>,
+    n: usize,
+}
+
+impl BitsW {
+    fn bit(&mut self, b: bool) {
+        if self.n.is_multiple_of(8) {
+            self.out.push(0);
+        }
+        if b {
+            *self.out.last_mut().unwrap() |= 0x80 >> (self.n % 8);
+        }
+        self.n += 1;
+    }
+    fn s(&mut self, code: &str) {
+        code.bytes().for_each(|c| self.bit(c == b'1'));
+    }
+    fn align(&mut self) {
+        while !self.n.is_multiple_of(8) {
+            self.bit(false);
+        }
+    }
+}
+
+fn fax_codes(s: &str) -> Vec<&str> {
+    s.split_whitespace().collect()
+}
+
+fn fax_run(w: &mut BitsW, st: &mut FaxStats, black: bool, mut r: usize) {
+    let (term, makeup) = if black {
+        (fax_codes(FAX_BLACK), fax_codes(FAX_BLACK_MAKEUP))
+    } else {
+        (fax_codes(FAX_WHITE), fax_codes(FAX_WHITE_MAKEUP))
+    };
+    let ext = fax_codes(FAX_EXT_MAKEUP);
+    let mut mk = |w: &mut BitsW, m: usize| {
+        if m <= 1728 {
+            w.s(makeup[m / 64 - 1]);
+            st.makeup += 1;
+        } else {
+            w.s(ext[(m - 1792) / 64]);
+            st.ext_makeup += 1;
+        }
+    };
+    while r >= 2624 {
+        mk(w, 2560);
+        r -= 2560;
+    }
+    if r >= 64 {
+        mk(w, r & !63);
+    }
+    w.s(term[r & 63]);
+}
+
+/// Where the colour changes in a row (pixel x differs from x - 1, white before the row), from `from` on, with
+/// the width as the last.
+fn fax_next(row: &[bool], from: i64) -> usize {
+    let start = (from + 1).max(0) as usize;
+    for x in start..row.len() {
+        let prev = if x == 0 { false } else { row[x - 1] };
+        if row[x] != prev {
+            return x;
+        }
+    }
+    row.len()
+}
+
+fn fax_1d(w: &mut BitsW, st: &mut FaxStats, row: &[bool]) {
+    let (mut x, mut black) = (0usize, false);
+    while x < row.len() {
+        let mut e = x;
+        while e < row.len() && row[e] == black {
+            e += 1;
+        }
+        fax_run(w, st, black, e - x);
+        x = e;
+        black = !black;
+    }
+    if row.is_empty() {
+        fax_run(w, st, false, 0);
+    }
+    st.rows_1d += 1;
+}
+
+fn fax_2d(w: &mut BitsW, st: &mut FaxStats, row: &[bool], refr: &[bool]) {
+    let n = row.len();
+    let mut a0: i64 = -1;
+    let mut black = false;
+    loop {
+        let colour_at = |r: &[bool], x: usize| if x < n { r[x] } else { !black };
+        let a1 = fax_next(row, a0);
+        // b1: the first change above, right of a0, whose colour is not a0's
+        let mut b1 = fax_next(refr, a0);
+        while b1 < n && colour_at(refr, b1) == black {
+            b1 = fax_next(refr, b1 as i64);
+        }
+        let b2 = fax_next(refr, b1 as i64);
+        if b2 < a1 {
+            w.s("0001");
+            st.pass += 1;
+            a0 = b2 as i64;
+        } else if (a1 as i64 - b1 as i64).abs() <= 3 {
+            let d = a1 as i64 - b1 as i64;
+            w.s(["0000010", "000010", "010", "1", "011", "000011", "0000011"][(d + 3) as usize]);
+            st.vertical[(d + 3) as usize] += 1;
+            a0 = a1 as i64;
+            black = !black;
+        } else {
+            let a2 = fax_next(row, a1 as i64);
+            w.s("001");
+            st.horizontal += 1;
+            fax_run(w, st, black, a1 - a0.max(0) as usize);
+            fax_run(w, st, !black, a2 - a1);
+            a0 = a2 as i64;
+        }
+        if a0 >= n as i64 {
+            break;
+        }
+    }
+    st.rows_2d += 1;
+}
+
+/// Codes bilevel rows (`true` black).
+pub fn fax(rows: &[Vec<bool>], kind: FaxKind) -> FaxOut {
+    let mut w = BitsW { out: Vec::new(), n: 0 };
+    let mut st = FaxStats::default();
+    let mut row_bits = Vec::new();
+    let white = vec![false; rows.first().map_or(0, |r| r.len())];
+    let eol = |w: &mut BitsW, st: &mut FaxStats, fill: bool| {
+        if fill {
+            while w.n % 8 != 4 {
+                w.bit(false);
+            }
+        }
+        w.s("000000000001");
+        st.eol += 1;
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let refr = if i == 0 { &white } else { &rows[i - 1] };
+        match kind {
+            FaxKind::Mh => {
+                row_bits.push(w.n);
+                fax_1d(&mut w, &mut st, row);
+                w.align();
+            }
+            FaxKind::G3 { k, eol: with_eol, fill, .. } => {
+                let one_d = i.is_multiple_of(k);
+                if with_eol || k > 1 {
+                    eol(&mut w, &mut st, fill);
+                    if k > 1 {
+                        w.bit(one_d);
+                    }
+                }
+                row_bits.push(w.n);
+                if one_d {
+                    fax_1d(&mut w, &mut st, row);
+                } else {
+                    fax_2d(&mut w, &mut st, row, refr);
+                }
+            }
+            FaxKind::G4 { .. } => {
+                row_bits.push(w.n);
+                fax_2d(&mut w, &mut st, row, refr);
+            }
+        }
+    }
+    match kind {
+        FaxKind::G3 { k, rtc: true, fill, .. } => {
+            for _ in 0..6 {
+                eol(&mut w, &mut st, fill);
+                if k > 1 {
+                    w.bit(true);
+                }
+            }
+        }
+        FaxKind::G4 { eofb: true } => {
+            w.s("000000000001000000000001");
+        }
+        _ => {}
+    }
+    w.align();
+    FaxOut { data: w.out, row_bits, stats: st }
+}
+
+/// Bilevel rows packed 1 bit per pixel from the high bit, each starting on a byte (`true` as 1).
+pub fn pack_bilevel(rows: &[Vec<bool>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for r in rows {
+        for c in r.chunks(8) {
+            out.push(c.iter().enumerate().fold(0u8, |a, (i, &b)| a | ((b as u8) << (7 - i))));
+        }
+    }
+    out
+}
+
+/// Text-like bilevel content: short strokes on white, in lines.
+pub fn text_rows(w: usize, h: usize, rng: &mut Rng) -> Vec<Vec<bool>> {
+    let mut rows = vec![vec![false; w]; h];
+    let line = 24;
+    for top in (4..h.saturating_sub(16)).step_by(line) {
+        let mut x = 8 + (rng.next() % 16) as usize;
+        while x + 12 < w.saturating_sub(8) {
+            // a "glyph": a few strokes in a 10 x 14 box
+            for _ in 0..3 + rng.next() % 3 {
+                let (gx, gy) = ((rng.next() % 9) as usize, (rng.next() % 12) as usize);
+                let (gw, gh) = (1 + (rng.next() % 3) as usize, 2 + (rng.next() % 6) as usize);
+                for row in rows.iter_mut().skip(top + gy).take(gh.min(14 - gy)) {
+                    row[x + gx..(x + gx + gw).min(x + 10)].fill(true);
+                }
+            }
+            x += 11 + if rng.next().is_multiple_of(6) { 8 } else { 0 };
+        }
+    }
+    rows
+}
