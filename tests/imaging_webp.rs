@@ -510,7 +510,7 @@ fn thread_count_never_changes_the_result() {
 fn read_through_imaging_decode() {
     let art = palette_art(12, 9, 6, true, 17);
     let file = simple(&vp8l(&art, &Opts { transforms: vec![T::Palette], ..Opts::default() }).0);
-    assert!(Format::WebP.can_decode() && !Format::WebP.can_encode());
+    assert!(Format::WebP.can_decode() && Format::WebP.can_encode());
     let d = imaging::decode(&file, &OpenOptions::default()).unwrap();
     assert_eq!((d.format, d.raster.format().mode), (Format::WebP, Mode::Indexed));
     let d = imaging::decode(&file, &OpenOptions { expand_palette: true, ..OpenOptions::default() }).unwrap();

@@ -602,3 +602,61 @@ fn huge_lossy_webp_headers_are_refused() {
     assert_eq!(e.kind, ErrorKind::Format, "{e}");
     assert!(t.elapsed() < Duration::from_secs(1));
 }
+
+#[test]
+fn webp_encoding_never_panics() {
+    use brightkiln::imaging::{webp, ColorSpace, Depth, ImageMeta, Mode, PixelFormat, Raster};
+    let mut rng = Rng(77);
+    let fmts = [
+        PixelFormat::new(Mode::Grey, Depth::U8),
+        PixelFormat::new(Mode::GreyAlpha, Depth::U8),
+        PixelFormat::RGB8,
+        PixelFormat::RGBA8,
+        PixelFormat::new(Mode::Indexed, Depth::U8),
+        PixelFormat::RGBA16,
+        PixelFormat::new(Mode::Rgb, Depth::F32).with_space(ColorSpace::Linear),
+        PixelFormat::new(Mode::Cmyk, Depth::U8),
+    ];
+    for round in 0..160u32 {
+        let fmt = fmts[rng.below(fmts.len())];
+        let (w, h) = (rng.below(40) as u32, rng.below(30) as u32);
+        let Ok(mut r) = Raster::new(w, h, fmt) else { continue };
+        let n = w as usize * h as usize * fmt.bytes_per_pixel();
+        // flat areas, a few colours or noise
+        let kind = rng.below(3);
+        let mut bytes: Vec<u8> = (0..n)
+            .map(|i| match kind {
+                0 => (i / 97) as u8,
+                1 => [0u8, 255, 17, 128][rng.below(4)],
+                _ => rng.next() as u8,
+            })
+            .collect();
+        if fmt.depth == Depth::F32 {
+            for c in bytes.as_chunks_mut::<4>().0 {
+                *c = (rng.below(1000) as f32 / 999.0).to_le_bytes();
+            }
+        }
+        if let Ok(x) = Raster::from_bytes(w, h, fmt, &bytes) {
+            r = x;
+        }
+        if fmt.mode == Mode::Indexed {
+            // palettes shorter than the indices used, empty, or full
+            let k = rng.below(258);
+            let _ = r.set_palette((0..k).map(|i| [i as u8, 3, 7, (i * 31) as u8]).collect());
+        }
+        let o = webp::EncodeOptions {
+            effort: rng.below(11) as u8,
+            exact: rng.below(2) == 0,
+            reduce: rng.below(3) != 0,
+            threads: rng.below(3),
+            ..Default::default()
+        };
+        match webp::encode(&r, &ImageMeta::default(), &o) {
+            Ok(f) => {
+                let d = webp::decode(&f, &Default::default()).unwrap_or_else(|e| panic!("round {round}: {e}"));
+                assert_eq!((d.raster.width(), d.raster.height()), (w, h));
+            }
+            Err(e) => assert!(w == 0 || h == 0 || o.effort > 9, "round {round}: {e}"),
+        }
+    }
+}

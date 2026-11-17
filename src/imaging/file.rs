@@ -29,7 +29,7 @@ pub enum Format {
     Tiff,
     /// QOI.
     Qoi,
-    /// WebP (lossless files are read; lossy files and writing come in a later release).
+    /// WebP (lossless and lossy files are read; lossless files are written).
     WebP,
     /// GIF (recognized; reading and writing come in a later release).
     Gif,
@@ -139,7 +139,7 @@ impl Format {
 
     /// Whether [`encode`] writes this format.
     pub fn can_encode(self) -> bool {
-        matches!(self, Format::Pnm | Format::Png | Format::Bmp | Format::Qoi | Format::Tiff)
+        matches!(self, Format::Pnm | Format::Png | Format::Bmp | Format::Qoi | Format::Tiff | Format::WebP)
     }
 }
 
@@ -352,6 +352,8 @@ pub enum EncodeOptions {
     Qoi,
     /// TIFF (one page; see [`tiff::encode_pages`] for more).
     Tiff(tiff::EncodeOptions),
+    /// Lossless WebP.
+    WebP(webp::EncodeOptions),
 }
 
 impl EncodeOptions {
@@ -363,6 +365,7 @@ impl EncodeOptions {
             EncodeOptions::Bmp(_) => Format::Bmp,
             EncodeOptions::Qoi => Format::Qoi,
             EncodeOptions::Tiff(_) => Format::Tiff,
+            EncodeOptions::WebP(_) => Format::WebP,
         }
     }
 
@@ -374,6 +377,7 @@ impl EncodeOptions {
             Format::Bmp => EncodeOptions::Bmp(bmp::EncodeOptions::default()),
             Format::Qoi => EncodeOptions::Qoi,
             Format::Tiff => EncodeOptions::Tiff(tiff::EncodeOptions::default()),
+            Format::WebP => EncodeOptions::WebP(webp::EncodeOptions::default()),
             f => return Err(not_yet(f, "writing")),
         })
     }
@@ -402,6 +406,7 @@ pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<
         EncodeOptions::Bmp(o) => bmp::encode_with(r, meta, o),
         EncodeOptions::Qoi => qoi::encode(r),
         EncodeOptions::Tiff(o) => tiff::encode(r, meta, o),
+        EncodeOptions::WebP(o) => webp::encode(r, meta, o),
     }
 }
 

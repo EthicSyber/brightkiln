@@ -377,6 +377,27 @@
   (tests/support/webp_vp8_fix.rs: a boolean encoder, a key-frame writer and its own RFC-style reconstruction, a
   small closed-loop encoder, `ALPH` chunks); image-webp 0.1.3 checked: its alpha matches, its colour only on the
   smallest images. Lossy and ALPH bases in tests/decode_robust.rs, lossy rows in tests/imaging_codecs_bench.rs.
+- Piece 4e, lossless WebP writing: `imaging::webp::encode` / `encode_with_stats` (and `imaging::encode` /
+  `save` through the new `EncodeOptions::WebP`) write simple `VP8L` files, or `VP8X` files with `ICCP`, `EXIF`
+  (orientation set in it as the PNG encoder does) and `XMP ` when there is metadata, in-house from RFC 9649. New
+  `webp::EncodeOptions` (`effort` 0 to 9, default 6, in the spirit of `cwebp -lossless -z`; `exact`, default off;
+  `reduce`, default on; `write_icc` / `write_exif` / `write_xmp`; `threads`), `EncodeStats` and `TransformKind`.
+  RGB(A) 8-bit as is, grey as RGB(A), indexed rasters through colour indexing with their own palette and indices,
+  other depths, linear light and CMYK converted to 8-bit sRGB; the alpha_is_used hint from the pixels (an all
+  opaque RGBA raster decodes as RGB, at most 256 colours as indexed unless `reduce` is off). The stream: subtract
+  green, the predictor (all 14 modes chosen per block against the image's running histograms), the cross-colour
+  transform (multipliers searched per block), colour indexing with pixel bundling, each kept only when it pays and
+  chosen by an entropy estimate (at effort 9, several sets encoded and the smallest kept); LZ77 with a hash-chain
+  match finder, runs and a cost-model parse (shortest path), the 120 short distance codes; the colour cache size
+  chosen by estimate; the meta prefix image with histograms clustered (entropy bins, best-pair merges, each block
+  remapped); length-limited canonical codes through `compress::huffman` with run-friendly smoothing where smaller,
+  simple 1-2 symbol codes, trimmed code-length lists. Analysis by bands through the `Runner` (the same file for
+  any thread count); `transform::predict_any` shares the decoder's predictors. Every file of a 36-image corpus
+  (photos, palette art, screenshot, alpha gradient and cut-outs, 1 x 1 to 1500 x 1000, every input mode) at every
+  effort, `exact` on and off, decodes to the input with dwebp 1.3.2, our decoder and image-webp 0.1.3, and is
+  accepted by webpinfo; total size against `cwebp -lossless -z N` (`-exact` likewise) from -1.6% (effort 0) to
+  +1.6% (effort 9), +0.1% at the default. Tests in tests/imaging_webp_encode.rs, an encoding case in
+  tests/decode_robust.rs, fuzz target webp_roundtrip, WebP encode rows in tests/imaging_codecs_bench.rs.
 
 ## 0.32.0 (2026-11-11)
 

@@ -118,6 +118,28 @@ fn predict<const M: u8>(l: u32, t: u32, tl: u32, tr: u32) -> u32 {
     }
 }
 
+/// The prediction of mode `m` (14 and 15 act as 0), from the pixels to the left, above, above left and above
+/// right.
+#[inline(always)]
+pub(crate) fn predict_any(m: u8, l: u32, t: u32, tl: u32, tr: u32) -> u32 {
+    match m {
+        1 => predict::<1>(l, t, tl, tr),
+        2 => predict::<2>(l, t, tl, tr),
+        3 => predict::<3>(l, t, tl, tr),
+        4 => predict::<4>(l, t, tl, tr),
+        5 => predict::<5>(l, t, tl, tr),
+        6 => predict::<6>(l, t, tl, tr),
+        7 => predict::<7>(l, t, tl, tr),
+        8 => predict::<8>(l, t, tl, tr),
+        9 => predict::<9>(l, t, tl, tr),
+        10 => predict::<10>(l, t, tl, tr),
+        11 => predict::<11>(l, t, tl, tr),
+        12 => predict::<12>(l, t, tl, tr),
+        13 => predict::<13>(l, t, tl, tr),
+        _ => predict::<0>(l, t, tl, tr),
+    }
+}
+
 /// Undoes mode `M` on `px[i0..i1]` (one block run inside a row after the first, not starting at its first pixel).
 fn run<const M: u8>(px: &mut [u32], w: usize, i0: usize, i1: usize) {
     for i in i0..i1 {

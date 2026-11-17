@@ -2,9 +2,10 @@
 //! `cargo test --release --no-default-features --test imaging_codecs_bench -- --ignored --nocapture`.
 //! Each row gives decode and encode times (best of 3, ms) and the file size against the raw pixels (TIFF rows:
 //! decode of a file made by the tests' own encoders, encode and size with `tiff::encode` in the same layout, and
-//! the test-made file's size in brackets; the JPEG row is decode only; the WebP rows decode lossless files made by
-//! the tests' own VP8L writer and lossy files made by the tests' own VP8 writer, the second with a VP8L-compressed
-//! ALPH chunk).
+//! the test-made file's size in brackets; the JPEG row is decode only; the first two WebP lossless rows decode
+//! files made by the tests' own VP8L writer, the "enc" rows encode with `webp::encode` at its default effort and
+//! decode that file; the lossy rows decode files made by the tests' own VP8 writer, the second with a
+//! VP8L-compressed ALPH chunk).
 
 mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
@@ -316,6 +317,15 @@ fn codecs_speed_and_size() {
     assert_eq!(d.raster.format().mode, Mode::Indexed);
     assert_eq!(d.raster.convert(PixelFormat::RGBA8, &Default::default()).unwrap(), rgba_art);
     drow("lossless, palette art", &ix, &f, |f| {
+        webp::decode(f, &wo).unwrap();
+    });
+    // our own encoder at its default effort (the decode column reads its files)
+    let we = webp::EncodeOptions::default();
+    let wenc = |r: &Raster| webp::encode(r, &imaging::ImageMeta::default(), &we).unwrap();
+    row("lossless enc, photo (RGB)", &rgb, wenc, |f| {
+        webp::decode(f, &wo).unwrap();
+    });
+    row("lossless enc, palette art", &ix, wenc, |f| {
         webp::decode(f, &wo).unwrap();
     });
     println!("WebP lossy");

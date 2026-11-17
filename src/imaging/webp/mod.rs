@@ -1,4 +1,5 @@
-//! WebP files: reading lossless (VP8L) and lossy (VP8) images, still and animated, with their metadata.
+//! WebP files: reading lossless (VP8L) and lossy (VP8) images, still and animated, with their metadata, and
+//! writing lossless ones ([`encode`]).
 //!
 //! [`decode`] reads:
 //! - simple lossless files (a `VP8L` chunk) and extended files (`VP8X`) holding one; every VP8L feature (the
@@ -70,11 +71,13 @@
 //! ```
 
 mod alpha;
+mod encode;
 mod riff;
 mod transform;
 mod vp8;
 mod vp8_filter;
 mod vp8l;
+mod vp8l_enc;
 mod yuv;
 
 use super::jpeg::meta::{exif_density, exif_ok};
@@ -83,6 +86,7 @@ use super::tiff::soft;
 use super::{
     IccProfile, ImageMeta, ImagingError, Limits, Orientation, PixelFormat, Raster, Runner, TextEntry, TextKind,
 };
+pub use encode::{EncodeOptions, EncodeStats, Force, TransformKind};
 use riff::Chunk;
 use transform::{Out, Step, Transform};
 
@@ -405,6 +409,57 @@ fn parse<'a>(
 pub fn probe(bytes: &[u8]) -> Result<WebpHeader, ImagingError> {
     let mut warnings = Vec::new();
     Ok(parse(bytes, &Limits::default(), false, &mut warnings)?.header)
+}
+
+/// Writes a lossless WebP file: a simple `VP8L` file, or an extended (`VP8X`) one when there is an ICC profile,
+/// EXIF data or XMP to write (see [`EncodeOptions`]).
+///
+/// What is written: 8-bit RGB and RGBA rasters as they are; grey and grey + alpha as RGB(A) (decoding gives RGB
+/// or RGBA); indexed rasters through the colour-indexing transform with their own palette (as stored, as sRGB, as
+/// the PNG encoder writes them), so they decode to the same indices and palette; other depths, linear light and CMYK converted to 8-bit sRGB RGB(A) first (16-bit
+/// samples that are all multiples of 257 exactly). The alpha_is_used hint is set when a pixel (for an indexed
+/// raster, a palette entry) is not opaque, so an RGBA raster that is all opaque decodes as RGB. Decoding gives back
+/// the same pixels, except the red, green and blue of fully transparent pixels unless [`EncodeOptions::exact`]
+/// is on. Errors: an empty image, a side over 16 384, an effort over 9 ([`Invalid`](super::ErrorKind::Invalid)).
+///
+/// ```
+/// use brightkiln::imaging::{webp, ImageMeta, PixelFormat, Raster};
+/// let img = Raster::from_bytes(3, 1, PixelFormat::RGB8, &[255, 0, 0, 0, 128, 0, 0, 0, 255]).unwrap();
+/// let o = webp::EncodeOptions { reduce: false, ..Default::default() };
+/// let f = webp::encode(&img, &ImageMeta::default(), &o).unwrap();
+/// assert_eq!(&f[12..16], b"VP8L");
+/// assert_eq!(webp::decode(&f, &Default::default()).unwrap().raster, img);
+/// ```
+pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    Ok(encode::encode_file(r, meta, opts, &Force::default())?.0)
+}
+
+/// Writes a lossless WebP file as [`encode`] does, and says what it wrote.
+///
+/// ```
+/// use brightkiln::imaging::{webp, ImageMeta, PixelFormat, Raster};
+/// let img = Raster::new(40, 30, PixelFormat::RGB8).unwrap();
+/// let (f, st) = webp::encode_with_stats(&img, &ImageMeta::default(), &Default::default()).unwrap();
+/// assert_eq!(st.bytes as usize, u32::from_le_bytes([f[16], f[17], f[18], f[19]]) as usize);
+/// assert!(st.bytes < 40); // one colour takes almost nothing
+/// ```
+pub fn encode_with_stats(
+    r: &Raster,
+    meta: &ImageMeta,
+    opts: &EncodeOptions,
+) -> Result<(Vec<u8>, EncodeStats), ImagingError> {
+    encode::encode_file(r, meta, opts, &Force::default())
+}
+
+/// [`encode_with_stats`] with some of the encoder's choices forced (for tests).
+#[doc(hidden)]
+pub fn encode_forced(
+    r: &Raster,
+    meta: &ImageMeta,
+    opts: &EncodeOptions,
+    force: &Force,
+) -> Result<(Vec<u8>, EncodeStats), ImagingError> {
+    encode::encode_file(r, meta, opts, force)
 }
 
 /// Reads a whole WebP file (for animated files, the first frame).

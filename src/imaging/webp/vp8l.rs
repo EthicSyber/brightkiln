@@ -20,15 +20,15 @@ const LENGTH_CODES: u32 = 24;
 /// Distance prefix codes.
 const DISTANCE_CODES: usize = 40;
 /// The order the code-length code's lengths come in.
-const CL_ORDER: [usize; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+pub(crate) const CL_ORDER: [usize; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 /// Marks a root-table entry that points to a subtable.
 const SUB: u32 = 0x100;
 /// The colour cache's hash multiplier.
-const HASH: u32 = 0x1e35_a7bd;
+pub(crate) const HASH: u32 = 0x1e35_a7bd;
 
 /// The (x, y) offsets of the 120 short distance codes.
 #[rustfmt::skip]
-const PLANE: [(i8, i8); 120] = [
+pub(crate) const PLANE: [(i8, i8); 120] = [
     (0, 1), (1, 0), (1, 1), (-1, 1), (0, 2), (2, 0), (1, 2),
     (-1, 2), (2, 1), (-2, 1), (2, 2), (-2, 2), (0, 3), (3, 0),
     (1, 3), (-1, 3), (3, 1), (-3, 1), (2, 3), (-2, 3), (3, 2),
