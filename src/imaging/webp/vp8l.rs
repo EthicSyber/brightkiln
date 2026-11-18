@@ -173,13 +173,19 @@ impl<'a> Bits<'a> {
     }
 }
 
-/// One prefix code: where its table starts in the arena and the mask of its root index (0 for a single-symbol
-/// code, which takes no bits).
+/// One prefix code: where its table starts in the arena, the mask of its root index (0 for a single-symbol code,
+/// which takes no bits) and its longest code length (0 for a single symbol).
 #[derive(Clone, Copy, Debug, Default)]
 struct Code {
     off: u32,
     mask: u32,
+    max: u32,
 }
+
+/// Bits a packed literal table is indexed by.
+const PACKED_BITS: u32 = 6;
+/// A packed-table entry's bit count when the window does not start with a literal.
+const NOT_LITERAL: u32 = 0x100;
 
 /// The five prefix codes of a group, with the literal's red, blue and alpha when those three codes have one symbol
 /// each.
@@ -193,6 +199,64 @@ struct Group {
     /// Whether red, blue and alpha take no bits; `arb` then holds them.
     trivial: bool,
     arb: u32,
+    /// Whether every code of the group fits its root table (no subtables).
+    root: bool,
+    /// Whether `Codes::packed[poff..poff + 64]` gives each literal pixel of the next 6 bits whole.
+    packed: bool,
+    poff: u32,
+}
+
+/// Crate-private hooks for the decoder's fast-path tests: path counters and a switch to the slow paths. They exist
+/// only in test builds; elsewhere they are no-ops.
+#[cfg(test)]
+pub(crate) mod fast {
+    use std::cell::Cell;
+
+    /// Literals read from a packed table.
+    pub(crate) const PACKED: usize = 0;
+    /// Literals of groups whose codes are all root-only.
+    pub(crate) const ROOT: usize = 1;
+    /// Literals read the general way.
+    pub(crate) const GENERAL: usize = 2;
+
+    thread_local! {
+        static SLOW: Cell<bool> = const { Cell::new(false) };
+        static HITS: [Cell<u64>; 3] = const { [Cell::new(0), Cell::new(0), Cell::new(0)] };
+    }
+
+    /// Whether the fast paths are off.
+    pub(crate) fn slow() -> bool {
+        SLOW.with(|s| s.get())
+    }
+
+    /// Turns the fast paths off (`true`) or on.
+    pub(crate) fn set_slow(v: bool) {
+        SLOW.with(|s| s.set(v));
+    }
+
+    pub(crate) fn hit(i: usize) {
+        HITS.with(|h| h[i].set(h[i].get() + 1));
+    }
+
+    /// The counters, then zeroes them.
+    pub(crate) fn take() -> [u64; 3] {
+        HITS.with(|h| [h[0].replace(0), h[1].replace(0), h[2].replace(0)])
+    }
+}
+
+#[cfg(not(test))]
+pub(crate) mod fast {
+    pub(crate) const PACKED: usize = 0;
+    pub(crate) const ROOT: usize = 1;
+    pub(crate) const GENERAL: usize = 2;
+
+    #[inline(always)]
+    pub(crate) fn slow() -> bool {
+        false
+    }
+
+    #[inline(always)]
+    pub(crate) fn hit(_: usize) {}
 }
 
 /// Every table of every prefix code, in one arena. Entries: a leaf is `symbol << 16 | length`; a root entry
@@ -230,7 +294,7 @@ impl Tables {
             let sym = lens.iter().position(|&l| l != 0).unwrap_or(0) as u32;
             let off = self.grow(1, at)?;
             self.t[off] = sym << 16;
-            return Ok(Code { off: off as u32, mask: 0 });
+            return Ok(Code { off: off as u32, mask: 0, max: 0 });
         }
         if c.left != 0 {
             let what = if c.left < 0 { "over-subscribed" } else { "incomplete" };
@@ -294,20 +358,55 @@ impl Tables {
                 }
             }
         }
-        Ok(Code { off: off as u32, mask: rmask })
+        Ok(Code { off: off as u32, mask: rmask, max: c.max_len })
     }
 }
 
-/// Reads one symbol of `c` (at least 15 bits must be available).
+/// The leaf of `c` the bits `bits` start with (`symbol << 16 | length`). With `ROOT_ONLY`, `c` must have no
+/// subtables.
 #[inline(always)]
-fn sym(br: &mut Bits, t: &[u32], c: Code) -> u32 {
-    let bits = br.buf as u32;
+fn leaf<const ROOT_ONLY: bool>(t: &[u32], c: Code, bits: u32) -> u32 {
     let mut e = t[(c.off + (bits & c.mask)) as usize];
-    if e & SUB != 0 {
+    if !ROOT_ONLY && e & SUB != 0 {
         e = t[(c.off + (e >> 16) + ((bits >> ROOT) & ((1 << (e & 0xF)) - 1))) as usize];
     }
+    e
+}
+
+/// Reads one symbol of `c` (at least 15 bits must be available). With `ROOT_ONLY`, `c` must have no subtables.
+#[inline(always)]
+fn sym<const ROOT_ONLY: bool>(br: &mut Bits, t: &[u32], c: Code) -> u32 {
+    let e = leaf::<ROOT_ONLY>(t, c, br.buf as u32);
     br.skip(e & 0xFF);
     e >> 16
+}
+
+/// The packed literal table of group `g` (whose green literals and red, blue and alpha codes take at most
+/// [`PACKED_BITS`] bits together): for each value of the next 6 bits, the ARGB literal pixel they start with and
+/// its bit count, or [`NOT_LITERAL`] when they don't start with a literal. Each entry is what the general path
+/// reads from those bits, by construction.
+fn pack(t: &[u32], g: &Group, out: &mut Vec<(u32, u32)>) {
+    for v in 0..1u32 << PACKED_BITS {
+        let e = leaf::<false>(t, g.green, v);
+        let (gs, mut n) = (e >> 16, e & 0xFF);
+        if gs >= LITERALS as u32 || n > PACKED_BITS {
+            out.push((0, NOT_LITERAL));
+            continue;
+        }
+        let mut ch = |c: Code| {
+            let e = leaf::<false>(t, c, v >> n);
+            n += e & 0xFF;
+            e >> 16
+        };
+        let r = ch(g.red);
+        let b = ch(g.blue);
+        let a = ch(g.alpha);
+        if n > PACKED_BITS {
+            out.push((0, NOT_LITERAL));
+        } else {
+            out.push(((a << 24) | (r << 16) | (gs << 8) | b, n));
+        }
+    }
 }
 
 /// The value of a length or distance prefix symbol, reading its extra bits.
@@ -344,6 +443,8 @@ struct Meta {
 struct Codes {
     groups: Vec<Group>,
     meta: Option<Meta>,
+    /// The packed literal tables of the groups that have one, 64 entries each.
+    packed: Vec<(u32, u32)>,
 }
 
 /// The decoder's state while reading one stream.
@@ -522,22 +623,41 @@ impl Dec<'_, '_> {
         groups.try_reserve_exact(used.iter().filter(|&&u| u).count()).map_err(|_| {
             ImagingError::limit("VP8L prefix codes need more memory than the limits allow").at(self.br.offset())
         })?;
+        let mut packed = Vec::new();
+        // packed tables are an optimisation: within this budget (as many words as the tables may hold), and left
+        // out past it
+        let budget = self.tables.limit;
         for &u in &used {
             let mark = self.tables.t.len();
-            let g = self.group(cache_bits)?;
+            let (mut g, lit_max) = self.group(cache_bits)?;
             if u {
+                let fits = lit_max + g.red.max + g.blue.max + g.alpha.max <= PACKED_BITS;
+                let room =
+                    (packed.len() + (1 << PACKED_BITS)) * 2 <= budget && packed.try_reserve(1 << PACKED_BITS).is_ok();
+                if !g.trivial && fits && room && !fast::slow() {
+                    g.packed = true;
+                    g.poff = packed.len() as u32;
+                    pack(&self.tables.t, &g, &mut packed);
+                }
+                if fast::slow() {
+                    g.root = false;
+                }
                 groups.push(g);
             } else {
                 // an unused group must still be valid, but its tables are not kept
                 self.tables.t.truncate(mark);
             }
         }
-        Ok(Codes { groups, meta })
+        Ok(Codes { groups, meta, packed })
     }
 
-    fn group(&mut self, cache_bits: u32) -> Result<Group, ImagingError> {
+    /// Reads a group's five codes; also returns the longest code length of the green literals.
+    fn group(&mut self, cache_bits: u32) -> Result<(Group, u32), ImagingError> {
         let cache = if cache_bits > 0 { 1usize << cache_bits } else { 0 };
         let green = self.code(LITERALS + LENGTH_CODES as usize + cache)?;
+        let lit_max = self.lens[..LITERALS].iter().copied().max().unwrap_or(0) as u32;
+        // a single-symbol code takes no bits
+        let lit_max = if green.max == 0 { 0 } else { lit_max };
         let red = self.code(LITERALS)?;
         let blue = self.code(LITERALS)?;
         let alpha = self.code(LITERALS)?;
@@ -550,7 +670,8 @@ impl Dec<'_, '_> {
         } else {
             0
         };
-        Ok(Group { green, red, blue, alpha, dist, trivial, arb })
+        let root = [green, red, blue, alpha, dist].iter().all(|c| c.max <= ROOT);
+        Ok((Group { green, red, blue, alpha, dist, trivial, arb, root, packed: false, poff: 0 }, lit_max))
     }
 
     /// Reads one prefix code over `alphabet` symbols and builds its table.
@@ -596,7 +717,7 @@ impl Dec<'_, '_> {
             while s < alphabet && max > 0 {
                 max -= 1;
                 br.ensure(7);
-                let v = sym(br, &self.cl.t, clc);
+                let v = sym::<false>(br, &self.cl.t, clc);
                 if v < 16 {
                     lens[s] = v as u8;
                     s += 1;
@@ -635,8 +756,12 @@ fn pixels(
     cache_bits: u32,
 ) -> Result<(), (usize, ImagingError)> {
     let total = out.len();
-    let mut cache = vec![0u32; if cache_bits > 0 { 1 << cache_bits } else { 0 }];
+    // the cache at its largest size (11 bits), so masked indices need no bounds checks
+    let mut cache = vec![0u32; 1 << 11].into_boxed_slice();
+    let cache: &mut [u32; 1 << 11] = (&mut cache[..]).try_into().expect("2048 entries");
+    let csize = if cache_bits > 0 { 1usize << cache_bits } else { 0 };
     let shift = 32 - cache_bits;
+    let slot = |px: u32| (px.wrapping_mul(HASH) >> shift) as usize & ((1 << 11) - 1);
     let groups = &codes.groups[..];
     let (mbits, mw, map, mmask) = match &codes.meta {
         Some(m) => (m.bits, m.w, &m.map[..], (1usize << m.bits) - 1),
@@ -649,39 +774,55 @@ fn pixels(
             groups[map[(y >> mbits) * mw + (x >> mbits)] as usize]
         }
     };
+    let packed = &codes.packed[..];
     let (mut p, mut x, mut y) = (0usize, 0usize, 0usize);
     let mut g = group_at(0, 0);
-    while p < total {
+    'next: while p < total {
         if x & mmask == 0 {
             g = group_at(x, y);
         }
         let start = p;
         br.refill();
-        let code = sym(br, t, g.green);
-        if code < LITERALS as u32 {
-            let px = if g.trivial {
-                g.arb | (code << 8)
-            } else {
-                let r = sym(br, t, g.red);
-                let b = sym(br, t, g.blue);
+        // a literal or colour-cache pixel ends the block with the pixel; back-references go on to the next one
+        let px = 'pixel: {
+            if g.packed {
+                let (v, n) = packed[g.poff as usize + (br.buf as usize & ((1 << PACKED_BITS) - 1))];
+                if n != NOT_LITERAL {
+                    fast::hit(fast::PACKED);
+                    br.skip(n);
+                    break 'pixel v;
+                }
+            }
+            let code = if g.root { sym::<true>(br, t, g.green) } else { sym::<false>(br, t, g.green) };
+            if code < LITERALS as u32 {
+                if g.trivial {
+                    break 'pixel g.arb | (code << 8);
+                }
+                if g.root {
+                    // four codes of at most 8 bits fit the 56 bits a refill leaves
+                    fast::hit(fast::ROOT);
+                    let r = sym::<true>(br, t, g.red);
+                    let b = sym::<true>(br, t, g.blue);
+                    let a = sym::<true>(br, t, g.alpha);
+                    break 'pixel (a << 24) | (r << 16) | (code << 8) | b;
+                }
+                fast::hit(fast::GENERAL);
+                let r = sym::<false>(br, t, g.red);
+                let b = sym::<false>(br, t, g.blue);
                 br.ensure(15);
-                let a = sym(br, t, g.alpha);
-                (a << 24) | (r << 16) | (code << 8) | b
-            };
-            out[p] = px;
-            if cache_bits > 0 {
-                cache[(px.wrapping_mul(HASH) >> shift) as usize] = px;
+                let a = sym::<false>(br, t, g.alpha);
+                break 'pixel (a << 24) | (r << 16) | (code << 8) | b;
             }
-            p += 1;
-            x += 1;
-            if x == w {
-                x = 0;
-                y += 1;
+            if code >= LITERALS as u32 + LENGTH_CODES {
+                let key = (code - LITERALS as u32 - LENGTH_CODES) as usize;
+                if key >= csize {
+                    return Err((start, br.err("VP8L colour cache code is out of range")));
+                }
+                break 'pixel cache[key & ((1 << 11) - 1)];
             }
-        } else if code < LITERALS as u32 + LENGTH_CODES {
             let len = prefix_value(br, code - LITERALS as u32) as usize;
             br.ensure(15);
-            let dsym = sym(br, t, g.dist);
+            let dsym = if g.root { sym::<true>(br, t, g.dist) } else { sym::<false>(br, t, g.dist) };
             let dcode = prefix_value(br, dsym);
             let dist = plane_distance(dcode, w);
             if br.past_end() {
@@ -696,7 +837,7 @@ fn pixels(
             copy(out, p, dist, len);
             if cache_bits > 0 {
                 for &px in &out[p..p + len] {
-                    cache[(px.wrapping_mul(HASH) >> shift) as usize] = px;
+                    cache[slot(px)] = px;
                 }
             }
             p += len;
@@ -708,19 +849,20 @@ fn pixels(
             if p < total && x & mmask != 0 {
                 g = group_at(x, y);
             }
-        } else {
-            let key = (code - LITERALS as u32 - LENGTH_CODES) as usize;
-            let Some(&px) = cache.get(key) else {
-                return Err((start, br.err("VP8L colour cache code is out of range")));
-            };
-            out[p] = px;
-            cache[(px.wrapping_mul(HASH) >> shift) as usize] = px;
-            p += 1;
-            x += 1;
-            if x == w {
-                x = 0;
-                y += 1;
+            if br.past_end() {
+                return Err((start, br.ends_early()));
             }
+            continue 'next;
+        };
+        out[p] = px;
+        if cache_bits > 0 {
+            cache[slot(px)] = px;
+        }
+        p += 1;
+        x += 1;
+        if x == w {
+            x = 0;
+            y += 1;
         }
         if br.past_end() {
             return Err((start, br.ends_early()));
@@ -738,6 +880,18 @@ fn copy(out: &mut [u32], p: usize, dist: usize, len: usize) {
         out[p..end].fill(v);
         return;
     }
+    if dist >= len {
+        out.copy_within(p - dist..p - dist + len, p);
+        return;
+    }
+    if len <= 16 {
+        // short overlapping copies element by element (forwards, so the span repeats)
+        let s = &mut out[p - dist..end];
+        for k in 0..len {
+            s[dist + k] = s[k];
+        }
+        return;
+    }
     let src = p - dist;
     let mut q = p;
     while q < end {
@@ -745,5 +899,234 @@ fn copy(out: &mut [u32], p: usize, dist: usize, len: usize) {
         let n = (q - src).min(end - q);
         out.copy_within(src..src + n, q);
         q += n;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imaging::webp::webp_fix::{self as fix, put_lengths, BitW, Stats};
+
+    /// One step of a hand-written stream: a literal pixel, or a back-reference by length prefix symbol and its
+    /// extra bits, at distance 1 (distance symbol 1).
+    enum Op {
+        Lit(u32),
+        Back(u32, u32),
+    }
+
+    /// Lengths over `n` symbols: `(symbol, length)` pairs, the rest 0.
+    fn lens(n: usize, set: &[(std::ops::Range<usize>, u8)]) -> Vec<u8> {
+        let mut l = vec![0u8; n];
+        for (r, v) in set {
+            l[r.clone()].fill(*v);
+        }
+        l
+    }
+
+    /// A stream after its header (no transforms, no cache, one group with the codes `codes`) and its pixels.
+    fn build(w: usize, codes: [Vec<u8>; 5], ops: &[Op]) -> (Vec<u8>, Vec<u32>) {
+        let mut bw = BitW::default();
+        bw.put(0, 3);
+        for c in &codes {
+            put_lengths(&mut bw, c, false, &mut Stats::default());
+        }
+        let [g, r, b, a, d] = codes.map(fix::Code::new);
+        let mut px = Vec::new();
+        for op in ops {
+            match *op {
+                Op::Lit(v) => {
+                    g.put(&mut bw, ((v >> 8) & 0xFF) as usize);
+                    r.put(&mut bw, ((v >> 16) & 0xFF) as usize);
+                    b.put(&mut bw, (v & 0xFF) as usize);
+                    a.put(&mut bw, (v >> 24) as usize);
+                    px.push(v);
+                }
+                Op::Back(s, extra) => {
+                    g.put(&mut bw, 256 + s as usize);
+                    let len = if s < 4 {
+                        s + 1
+                    } else {
+                        let e = (s - 2) >> 1;
+                        bw.put(extra, e);
+                        ((2 + (s & 1)) << e) + extra + 1
+                    };
+                    d.put(&mut bw, 1);
+                    let last = *px.last().unwrap();
+                    px.extend(std::iter::repeat_n(last, len as usize));
+                }
+            }
+        }
+        assert!(px.len().is_multiple_of(w));
+        (bw.finish(), px)
+    }
+
+    /// Decodes `data` with the fast paths, then without: both must give `want`. Returns the fast run's counters.
+    fn both(data: &[u8], w: usize, want: &[u32]) -> [u64; 3] {
+        let h = want.len() / w;
+        let run = |slow: bool| {
+            fast::set_slow(slow);
+            fast::take();
+            let img = stream(data, 0, w as u32, h as u32, &Limits::default(), true, &mut Vec::new()).unwrap();
+            fast::set_slow(false);
+            assert!(img.damage.is_none());
+            (img.px, fast::take())
+        };
+        let (fpx, fc) = run(false);
+        let (spx, sc) = run(true);
+        assert_eq!(fpx, want);
+        assert_eq!(spx, want);
+        assert_eq!(sc[fast::PACKED] + sc[fast::ROOT], 0, "slow run took a fast path");
+        fc
+    }
+
+    /// Literals drawn from the given channel values, with back-references between them, `n` pixels in all.
+    fn ops(n: usize, g: &[u32], r: &[u32], b: &[u32], a: &[u32], backs: &[(u32, u32)], seed: u64) -> Vec<Op> {
+        let mut rng = fix::Rng(seed);
+        let mut v = Vec::new();
+        let mut left = n;
+        let pick = |rng: &mut fix::Rng, s: &[u32]| s[rng.below(s.len() as u32) as usize];
+        while left > 0 {
+            let back = backs[rng.below(backs.len() as u32) as usize];
+            let blen = if back.0 < 4 { back.0 + 1 } else { ((2 + (back.0 & 1)) << ((back.0 - 2) >> 1)) + back.1 + 1 };
+            if !v.is_empty() && rng.below(4) == 0 && blen as usize <= left {
+                v.push(Op::Back(back.0, back.1));
+                left -= blen as usize;
+            } else {
+                let p = (pick(&mut rng, a) << 24)
+                    | (pick(&mut rng, r) << 16)
+                    | (pick(&mut rng, g) << 8)
+                    | pick(&mut rng, b);
+                v.push(Op::Lit(p));
+                left -= 1;
+            }
+        }
+        v
+    }
+
+    const GREEN: usize = 256 + 24;
+
+    #[test]
+    fn packed_at_the_limit() {
+        // green literals of 3 bits and length codes of 3 and 7 bits; red, blue and alpha of 1 bit: 6 bits in all
+        let codes = [
+            lens(GREEN, &[(0..6, 3), (256..257, 3), (257..273, 7)]),
+            lens(256, &[(10..11, 1), (200..201, 1)]),
+            lens(256, &[(3..5, 1)]),
+            lens(256, &[(0..1, 1), (255..256, 1)]),
+            lens(40, &[(1..2, 1)]),
+        ];
+        let ops = ops(32 * 9, &[0, 1, 2, 3, 4, 5], &[10, 200], &[3, 4], &[0, 255], &[(0, 0), (4, 1), (4, 0)], 1);
+        let (data, want) = build(32, codes, &ops);
+        let c = both(&data, 32, &want);
+        assert!(c[fast::PACKED] > 0 && c[fast::GENERAL] == 0 && c[fast::ROOT] == 0, "{c:?}");
+    }
+
+    #[test]
+    fn one_bit_over_the_limit_is_not_packed() {
+        // as above with alpha of 2 bits: 7 bits, root-only
+        let codes = [
+            lens(GREEN, &[(0..6, 3), (256..257, 3), (257..273, 7)]),
+            lens(256, &[(10..11, 1), (200..201, 1)]),
+            lens(256, &[(3..5, 1)]),
+            lens(256, &[(0..2, 2), (254..256, 2)]),
+            lens(40, &[(1..2, 1)]),
+        ];
+        let ops = ops(32 * 9, &[0, 5], &[10, 200], &[3, 4], &[0, 1, 254, 255], &[(0, 0), (4, 1)], 2);
+        let (data, want) = build(32, codes, &ops);
+        let c = both(&data, 32, &want);
+        assert!(c[fast::PACKED] == 0 && c[fast::ROOT] > 0 && c[fast::GENERAL] == 0, "{c:?}");
+    }
+
+    #[test]
+    fn single_symbol_code_in_a_packed_group() {
+        // red has one symbol (no bits); green literals of 4 bits, blue and alpha of 1
+        let codes = [
+            lens(GREEN, &[(0..15, 4), (256..257, 4)]),
+            lens(256, &[(77..78, 1)]),
+            lens(256, &[(3..5, 1)]),
+            lens(256, &[(0..1, 1), (255..256, 1)]),
+            lens(40, &[(1..2, 1)]),
+        ];
+        let g: Vec<u32> = (0..15).collect();
+        let ops = ops(17 * 11, &g, &[77], &[3, 4], &[0, 255], &[(0, 0)], 3);
+        let (data, want) = build(17, codes, &ops);
+        let c = both(&data, 17, &want);
+        assert!(c[fast::PACKED] > 0 && c[fast::GENERAL] == 0, "{c:?}");
+    }
+
+    #[test]
+    fn codes_of_exactly_root_bits_are_root_only() {
+        let all8 = |n: usize| lens(n, &[(0..256, 8)]);
+        let codes = [all8(GREEN), all8(256), all8(256), all8(256), lens(40, &[(1..2, 1)])];
+        let v: Vec<u32> = (0..256).collect();
+        let ops = ops(64 * 8, &v, &v, &v, &v, &[(0, 0)], 4)
+            .into_iter()
+            .filter(|o| matches!(o, Op::Lit(_)))
+            .collect::<Vec<_>>();
+        let n = ops.len() / 64 * 64;
+        let (data, want) = build(64, codes, &ops[..n]);
+        let c = both(&data, 64, &want);
+        assert!(c[fast::ROOT] > 0 && c[fast::PACKED] == 0 && c[fast::GENERAL] == 0, "{c:?}");
+    }
+
+    #[test]
+    fn codes_one_bit_past_root_take_the_general_path() {
+        // green literal 255 and length code 0 of 9 bits
+        let codes = [
+            lens(GREEN, &[(0..255, 8), (255..257, 9)]),
+            lens(256, &[(0..256, 8)]),
+            lens(256, &[(0..256, 8)]),
+            lens(256, &[(0..256, 8)]),
+            lens(40, &[(1..2, 1)]),
+        ];
+        let v: Vec<u32> = (0..256).collect();
+        let ops = ops(64 * 8, &[0, 254, 255], &v, &v, &v, &[(0, 0)], 5);
+        let (data, want) = build(64, codes, &ops);
+        let c = both(&data, 64, &want);
+        assert!(c[fast::GENERAL] > 0 && c[fast::ROOT] == 0 && c[fast::PACKED] == 0, "{c:?}");
+    }
+
+    /// Whole streams from the test writer (transforms, cache, meta groups, codes up to 15 bits): fast and slow
+    /// decodes agree.
+    #[test]
+    fn writer_streams_decode_the_same_both_ways() {
+        let mut seen = [0u64; 3];
+        for (i, (img, groups, cache)) in [
+            (fix::photo(97, 61, true, 9), true, 10),
+            (fix::palette_art(130, 47, 12, false, 3), false, 0),
+            (fix::palette_art(64, 64, 200, true, 4), true, 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let o = fix::Opts {
+                transforms: vec![
+                    fix::T::SubtractGreen,
+                    fix::T::Predictor { bits: 3, modes: fix::Modes::Cycle((0..14).collect()) },
+                ],
+                main: fix::Entropy {
+                    cache_bits: cache,
+                    lz: fix::Lz::Greedy { window: 1 << 12, tries: 4, min: 3 },
+                    ..Default::default()
+                },
+                groups: groups.then(|| fix::Groups { bits: 3, index: (0..5).collect() }),
+                ..Default::default()
+            };
+            let (s, _) = fix::vp8l(&img, &o);
+            let run = |slow: bool| {
+                fast::set_slow(slow);
+                let r = stream(&s[HEADER..], 0, img.w, img.h, &Limits::default(), true, &mut Vec::new()).unwrap();
+                fast::set_slow(false);
+                r.px
+            };
+            let fpx = run(false);
+            let c = fast::take();
+            assert_eq!(fpx, run(true), "stream {i}");
+            fast::take();
+            for (s, c) in seen.iter_mut().zip(c) {
+                *s += c;
+            }
+        }
+        assert!(seen[fast::GENERAL] > 0, "{seen:?}");
     }
 }

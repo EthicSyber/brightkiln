@@ -398,6 +398,25 @@
   accepted by webpinfo; total size against `cwebp -lossless -z N` (`-exact` likewise) from -1.6% (effort 0) to
   +1.6% (effort 9), +0.1% at the default. Tests in tests/imaging_webp_encode.rs, an encoding case in
   tests/decode_robust.rs, fuzz target webp_roundtrip, WebP encode rows in tests/imaging_codecs_bench.rs.
+- Piece 4e2, faster WebP decoding, results unchanged: VP8L groups whose green literals and red, blue and alpha
+  codes take at most 6 bits together read each literal pixel with one lookup in a packed table (built by the
+  general reader over every 6-bit window, so exact by construction); groups whose codes all fit the 8-bit root
+  table read without the subtable check (and without refills inside a pixel); the select and clamp predictors
+  (modes 11 to 13) run in 16-bit lanes with masks, their left-independent parts a chunk at a time, and the modes
+  that don't use the left pixel without a dependency from pixel to pixel; the colour transform in 16-bit
+  multiplies (vectorized), colour indexing unpacked per bundle width from a fixed-size table, subtract green and
+  colour indexing read the stored row without a copy (indexed output too), RGB output four pixels at a time, the colour cache at a fixed
+  size with masked indices, short overlapping back-reference copies element by element. Lossy: the normal and simple loop
+  filters skip an edge's arithmetic and write-back when no lane passes the masks, and vertical edges gather and
+  scatter their lines with 8 x 8 byte transposes. On the sandbox (callgrind, decode only, 6 MP): cwebp lossless
+  photo -28% instructions, palette art -20%, our encoder's photo -28%, the bench's writer-made photo -16% and
+  palette art -17%, cwebp lossy photo -15%. Regenerated
+  corpora (232 lossless, 270 lossy with fancy and point upsampling, animated first frames, 114 files of our encoder
+  at efforts 0, 6 and 9) decode identically before and after, and as dwebp 1.3.2 does. Crate-private, test-only
+  path counters and a slow-path switch (`vp8l::fast`); unit tests in vp8l.rs, transform.rs and vp8_filter.rs
+  (packed groups at and over the 6-bit limit, a single-symbol code in a packed group, codes of exactly 8 and of 9
+  bits, writer streams both ways, every predictor against the scalar one with edge bytes, rows of every width
+  class, the transposes).
 
 ## 0.32.0 (2026-11-11)
 

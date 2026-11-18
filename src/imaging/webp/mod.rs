@@ -78,6 +78,10 @@ mod vp8;
 mod vp8_filter;
 mod vp8l;
 mod vp8l_enc;
+/// The tests' VP8L writer, for the decoder's fast-path unit tests.
+#[cfg(test)]
+#[path = "../../../tests/support/webp_fix.rs"]
+pub(crate) mod webp_fix;
 mod yuv;
 
 use super::jpeg::meta::{exif_density, exif_ok};
