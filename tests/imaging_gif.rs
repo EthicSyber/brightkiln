@@ -624,7 +624,8 @@ fn limits_bound_frames_and_their_memory() {
 #[test]
 fn the_one_way_in_and_out() {
     assert!(Format::Gif.can_decode() && Format::Gif.can_encode() && Format::Gif.can_animate());
-    for f in [Format::Png, Format::WebP, Format::Bmp, Format::Qoi, Format::Tiff, Format::Pnm, Format::Jpeg] {
+    assert!(Format::Png.can_animate() && Format::WebP.can_animate());
+    for f in [Format::Bmp, Format::Qoi, Format::Tiff, Format::Pnm, Format::Jpeg] {
         assert!(!f.can_animate());
     }
     assert_eq!(EncodeOptions::for_path("x.GIF").unwrap(), EncodeOptions::Gif(gif::EncodeOptions::default()));
@@ -640,10 +641,8 @@ fn the_one_way_in_and_out() {
     a.frames.push(AnimFrame::new(solid(4, 4, [1.0; 4]), Delay::from_ms(10)));
     a.frames.push(AnimFrame { x: 1, ..AnimFrame::new(solid(2, 2, [0.0, 0.0, 0.0, 1.0]), Delay::from_ms(10)) });
     let png = EncodeOptions::for_format(Format::Png).unwrap();
-    assert_eq!(
-        imaging::encode_animated(&a, &png).unwrap_err().message,
-        "PNG writing of animations is not supported yet"
-    );
+    let apng = imaging::encode_animated(&a, &png).unwrap();
+    assert_eq!(imaging::decode_animated(&apng, &OpenOptions::default()).unwrap().animation.frames.len(), 2);
     assert_eq!(
         imaging::encode_animated(&a, &EncodeOptions::Bmp(Default::default())).unwrap_err().kind,
         ErrorKind::Invalid

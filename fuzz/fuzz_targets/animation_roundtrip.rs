@@ -1,6 +1,6 @@
 #![no_main]
 use brightkiln::imaging::{
-    gif, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, Mode, PixelFormat, Raster,
+    gif, png, webp, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, Mode, PixelFormat, Raster,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -14,7 +14,7 @@ impl Bytes<'_> {
     }
 }
 
-/// The composed canvases, with clear pixels all zero (GIF keeps no colour under alpha 0).
+/// The composed canvases, with clear pixels all zero (GIF and WebP keep no colour under alpha 0).
 fn canvases(a: &AnimatedRaster) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     for c in a.canvases(&ComposeOptions::default()).unwrap() {
@@ -29,11 +29,13 @@ fn canvases(a: &AnimatedRaster) -> Vec<Vec<u8>> {
     out
 }
 
-// An animation from the bytes, written as GIF and read back: the same transparency everywhere, and the same
-// colours when they are few (frames of at most 64 colours on a grid of four levels a channel).
+// An animation from the bytes, written as GIF, APNG or WebP and read back. GIF: the same transparency
+// everywhere, and the same colours when they are few (frames of at most 64 colours on a grid of four levels a
+// channel). APNG and WebP (lossless, with partly clear pixels too): the same canvases.
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data, 0);
     let flags = b.byte();
+    let format = b.byte() % 3;
     let few = flags & 1 == 0;
     let (cw, ch) = (1 + b.byte() as u32 % 32, 1 + b.byte() as u32 % 32);
     let mut a = AnimatedRaster::new(cw, ch);
@@ -45,7 +47,13 @@ fuzz_target!(|data: &[u8]| {
         let kind = b.byte();
         let colour = |b: &mut Bytes| -> [u8; 4] {
             let v = b.byte();
-            let a = if v & 0xC0 == 0 { 0 } else { 255 };
+            let a = match (format, v & 0xC0) {
+                (0, 0) => 0,
+                (0, _) => 255,
+                (_, 0x40) => v.wrapping_mul(91),
+                (_, 0) => 0,
+                _ => 255,
+            };
             if few {
                 [(v & 3) * 85, ((v >> 2) & 3) * 85, ((v >> 4) & 3) * 85, a]
             } else {
@@ -67,6 +75,32 @@ fuzz_target!(|data: &[u8]| {
         let blend = if kind & 8 == 0 { Blend::Over } else { Blend::Source };
         let delay = Delay { num: b.byte() as u32, den: 1 + b.byte() as u32 % 200 };
         a.frames.push(AnimFrame { raster, x, y, delay, dispose, blend });
+    }
+    if format == 1 {
+        let o = png::EncodeOptions {
+            reduce: flags & 2 == 0,
+            interlace: flags & 4 == 4,
+            compression: if flags & 8 == 8 { png::Compression::Fast } else { png::Compression::Default },
+            idat_size: 1 + (flags as u32 >> 4) * 13,
+            ..png::EncodeOptions::default()
+        };
+        let file = png::encode_animated(&a, &o).unwrap();
+        let back = png::decode_animated(&file, &png::DecodeOptions { strict: true, ..Default::default() }).unwrap();
+        assert!(back.warnings.is_empty());
+        let got = &back.animation;
+        assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
+        assert_eq!(canvases(&a), canvases(got));
+        return;
+    }
+    if format == 2 {
+        let o = webp::EncodeOptions { effort: flags % 10, exact: flags & 16 == 16, ..webp::EncodeOptions::default() };
+        let file = webp::encode_animated(&a, &o).unwrap();
+        let back = webp::decode_animated(&file, &webp::DecodeOptions { strict: true, ..Default::default() }).unwrap();
+        assert!(back.warnings.is_empty());
+        let got = &back.animation;
+        assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
+        assert_eq!(canvases(&a), canvases(got));
+        return;
     }
     let opts = gif::EncodeOptions {
         tables: [gif::Tables::Auto, gif::Tables::Global, gif::Tables::Local][(flags as usize >> 1) % 3],

@@ -33,4 +33,19 @@ fuzz_target!(|data: &[u8]| {
         (Err(a), Err(b)) => assert_eq!(a, b),
         _ => panic!("whole and pieces disagree"),
     }
+    // every frame: a valid animation, its default image the one decode gives (both unturned)
+    let ao = png::DecodeOptions { apply_orientation: false, ..opts };
+    let ao = png::DecodeOptions { limits: Limits { max_animation_bytes: 1 << 24, ..ao.limits }, ..ao };
+    if let Ok(d) = png::decode_animated(data, &ao) {
+        let a = &d.animation;
+        a.validate().unwrap();
+        if let Ok(s) = png::decode(data, &ao) {
+            assert_eq!(a.still.as_ref().unwrap_or(&a.frames[0].raster), &s.raster);
+        }
+        if a.width as u64 * a.height as u64 * a.frames.len() as u64 <= 1 << 22 {
+            for c in a.canvases(&Default::default()).unwrap() {
+                c.unwrap();
+            }
+        }
+    }
 });

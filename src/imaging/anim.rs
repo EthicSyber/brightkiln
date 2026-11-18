@@ -132,7 +132,8 @@ impl AnimFrame {
 /// 3. before the next frame, the frame's rectangle is left as it is ([`Dispose::None`]), cleared to the background
 ///    ([`Dispose::Background`]) or put back as it was before the frame was drawn ([`Dispose::Previous`]).
 ///
-/// [`decode_animated`](super::decode_animated) reads animations from GIF files and gives other files as one frame;
+/// [`decode_animated`](super::decode_animated) reads animations from GIF, PNG (APNG) and WebP files and gives other
+/// files as one frame;
 /// [`encode_animated`](super::encode_animated) writes them.
 ///
 /// ```
@@ -160,6 +161,7 @@ pub struct AnimatedRaster {
     pub frames: Vec<AnimFrame>,
     /// How many times the animation plays (0: forever). A GIF file's loop count is the number of times it plays
     /// again after the first, so a GIF that loops 3 times plays 4 times; a GIF without a loop count plays once.
+    /// APNG's `num_plays` and WebP's loop count are the number of plays.
     pub plays: u32,
     /// A background colour the file suggests (8-bit straight RGBA). Players and [`AnimatedRaster::canvases`]
     /// use a transparent background unless asked ([`ComposeBackground::FileColour`]).
@@ -188,8 +190,11 @@ pub enum OverMath {
     /// Straight-alpha "over", rounded to nearest (the default).
     #[default]
     Exact,
-    /// libwebp's integer approximation (its animation decoder's), for canvases that match libwebp's bit for bit.
-    /// It applies to 8-bit canvases; 16-bit canvases use [`OverMath::Exact`].
+    /// libwebp's integer approximation (its animation decoder's), for canvases that match libwebp's bit for bit:
+    /// as libwebp does, a key frame (the first frame; a frame covering the canvas that has no alpha or replaces
+    /// what is there; or a frame after one cleared to the background that covered the canvas or was a key frame
+    /// itself) is not blended, nor are a frame's pixels inside the rectangle of the frame before it when that one
+    /// was cleared (those rules on the transparent background only). 16-bit canvases use [`OverMath::Exact`].
     Libwebp,
 }
 
@@ -299,7 +304,17 @@ impl AnimatedRaster {
                 px.copy_from_slice(&bg[..bpp]);
             }
         }
-        Ok(Canvases { anim: self, opts: *opts, wide, bg, canvas, saved: Vec::new(), next: 0, pending: None })
+        Ok(Canvases {
+            anim: self,
+            opts: *opts,
+            wide,
+            bg,
+            canvas,
+            saved: Vec::new(),
+            next: 0,
+            pending: None,
+            key: false,
+        })
     }
 
     /// The composed canvas of frame `i` (composing frames 0 to `i`).
@@ -362,7 +377,7 @@ impl AnimatedRaster {
 
 /// The part of `b` that differs from `a` (same size and format), with its place; 1 x 1 at (0, 0) when nothing
 /// differs.
-fn changed(a: &Raster, b: &Raster) -> Result<(Raster, u32, u32), ImagingError> {
+pub(crate) fn changed(a: &Raster, b: &Raster) -> Result<(Raster, u32, u32), ImagingError> {
     let bpp = a.format().bytes_per_pixel();
     let w = a.width() as usize;
     let (mut ra, mut rb) = (vec![0u8; w * bpp], vec![0u8; w * bpp]);
@@ -421,6 +436,8 @@ pub struct Canvases<'a> {
     next: usize,
     /// The disposal still to apply to the canvas, of the frame given last.
     pending: Option<usize>,
+    /// With [`OverMath::Libwebp`]: whether the frame given last was a key frame to libwebp.
+    key: bool,
 }
 
 impl Canvases<'_> {
@@ -481,14 +498,41 @@ impl Canvases<'_> {
         }
         let fmt = if self.wide { PixelFormat::RGBA16 } else { PixelFormat::RGBA8 };
         let px = frame_pixels(&f.raster, fmt)?;
-        let over = f.blend == Blend::Over;
         let libwebp = self.opts.over == OverMath::Libwebp;
+        // libwebp's animation decoder does not blend a key frame (drawn on a cleared canvas), nor the pixels of a
+        // frame inside the rectangle of a frame before it that was cleared: those pixels replace the canvas
+        let emulate = libwebp && !self.wide && self.bg == [0; 8];
+        let (cw, ch) = (anim.width, anim.height);
+        let full = |g: &AnimFrame| (g.x, g.y, g.raster.width(), g.raster.height()) == (0, 0, cw, ch);
+        let prev = i.checked_sub(1).map(|j| &anim.frames[j]);
+        let cleared = prev.filter(|p| p.dispose == Dispose::Background);
+        let key = emulate
+            && match prev {
+                None => true,
+                Some(p) => {
+                    ((!has_alpha(&f.raster) || f.blend == Blend::Source) && full(f))
+                        || (p.dispose == Dispose::Background && (full(p) || self.key))
+                }
+            };
+        self.key = key;
+        let over = f.blend == Blend::Over && !key;
+        let raw_in = cleared.filter(|_| emulate).map(|p| {
+            let (x0, x1) = (p.x as usize, p.x as usize + p.raster.width() as usize);
+            let (y0, y1) = (p.y as usize, p.y as usize + p.raster.height() as usize);
+            (x0, x1, y0, y1)
+        });
         let mut at = 0;
-        for (o, n) in rows {
+        for (j, (o, n)) in rows.into_iter().enumerate() {
             let src = &px[at..at + n];
             let dst = &mut self.canvas[o..o + n];
+            let y = f.y as usize + j;
             if !over {
                 dst.copy_from_slice(src);
+            } else if let Some((x0, x1, _, _)) = raw_in.filter(|r| (r.2..r.3).contains(&y)) {
+                for (k, (d, s)) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0).enumerate() {
+                    let x = f.x as usize + k;
+                    *d = if (x0..x1).contains(&x) { *s } else { over8_libwebp(*s, *d) };
+                }
             } else if self.wide {
                 for (d, s) in dst.as_chunks_mut::<8>().0.iter_mut().zip(src.as_chunks::<8>().0) {
                     *d = over16(s, d);
@@ -598,6 +642,14 @@ pub(crate) fn over8(s: [u8; 4], d: [u8; 4]) -> [u8; 4] {
     }
     out[3] = ((a + 127) / 255) as u8;
     out
+}
+
+/// Whether a frame's format can hold pixels that are not opaque (libwebp's "has alpha" of a frame).
+fn has_alpha(r: &Raster) -> bool {
+    match r.format().mode {
+        Mode::Indexed => r.palette().iter().any(|p| p[3] != 255),
+        m => m.has_alpha(),
+    }
 }
 
 /// libwebp's "over" of non-premultiplied 8-bit RGBA (`BlendPixelRowNonPremult` in its animation decoder, which

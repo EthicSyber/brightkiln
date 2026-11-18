@@ -26,7 +26,7 @@ Check jobs record each step's real exit code. All of these must pass:
 ## Setup job (background, rerunnable)
 
 - apt: `libasound2-dev libx11-xcb-dev libxcb1-dev xdotool xvfb valgrind libtiff-tools webp giflib-tools gifsicle
-  rustc-1.91 cargo-1.91 rust-1.91-clippy rustfmt-1.91`; link `/usr/lib/rust-1.91/bin/*` into `/usr/local/bin`. `webp` gives `cwebp`,
+  apngasm apngdis pngcheck rustc-1.91 cargo-1.91 rust-1.91-clippy rustfmt-1.91`; link `/usr/lib/rust-1.91/bin/*` into `/usr/local/bin`. `webp` gives `cwebp`,
   `dwebp`, `webpinfo`, `webpmux`, `img2webp`.
 - pip (`--break-system-packages`): `pytest numpy scipy hypothesis pillow tifffile imagecodecs scikit-image`.
 - `cargo install cargo-fuzz` (stable, used with `RUSTC_BOOTSTRAP=1`); `cargo install cbindgen --version 0.26.0

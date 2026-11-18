@@ -160,11 +160,11 @@ impl Format {
     ///
     /// ```
     /// use brightkiln::imaging::Format;
-    /// assert!(Format::Gif.can_animate());
+    /// assert!(Format::Gif.can_animate() && Format::Png.can_animate() && Format::WebP.can_animate());
     /// assert!(!Format::Bmp.can_animate());
     /// ```
     pub fn can_animate(self) -> bool {
-        matches!(self, Format::Gif)
+        matches!(self, Format::Gif | Format::Png | Format::WebP)
     }
 }
 
@@ -349,9 +349,10 @@ pub struct OpenedAnimation {
     pub warnings: Vec<ImagingError>,
 }
 
-/// Reads an animation from a file of any supported format, found from its content. GIF files give every frame
-/// (see [`gif::decode_animated`]); files of other formats give their image (as [`decode`] reads it) as one frame
-/// filling the canvas, played once, with its metadata (PNG and WebP animations: their first frame, with a warning).
+/// Reads an animation from a file of any supported format, found from its content. GIF, PNG and WebP files give
+/// every frame (see [`gif::decode_animated`], [`png::decode_animated`] and [`webp::decode_animated`]); files of
+/// other formats give their image (as [`decode`] reads it) as one frame filling the canvas, played once, with its
+/// metadata.
 ///
 /// ```
 /// use brightkiln::imaging::{self, EncodeOptions, Format, OpenOptions, PixelFormat, Raster};
@@ -363,9 +364,38 @@ pub struct OpenedAnimation {
 /// assert_eq!(a.animation.frames[0].raster, img);
 /// ```
 pub fn decode_animated(bytes: &[u8], opts: &OpenOptions) -> Result<OpenedAnimation, ImagingError> {
-    if Format::detect(bytes) == Some(Format::Gif) {
-        let d = gif::decode_animated(bytes, &gif_options(opts))?;
-        return Ok(OpenedAnimation { animation: d.animation, format: Format::Gif, warnings: d.warnings });
+    let o = opts;
+    match Format::detect(bytes) {
+        Some(Format::Gif) => {
+            let d = gif::decode_animated(bytes, &gif_options(o))?;
+            return Ok(OpenedAnimation { animation: d.animation, format: Format::Gif, warnings: d.warnings });
+        }
+        Some(Format::Png) => {
+            let po = png::DecodeOptions {
+                limits: o.limits,
+                apply_orientation: o.apply_orientation,
+                expand_palette: o.expand_palette,
+                keep_metadata: o.keep_metadata,
+                strict: o.strict,
+                allow_partial: o.allow_partial,
+            };
+            let d = png::decode_animated(bytes, &po)?;
+            return Ok(OpenedAnimation { animation: d.animation, format: Format::Png, warnings: d.warnings });
+        }
+        Some(Format::WebP) => {
+            let wo = webp::DecodeOptions {
+                limits: o.limits,
+                apply_orientation: o.apply_orientation,
+                keep_metadata: o.keep_metadata,
+                expand_palette: o.expand_palette,
+                strict: o.strict,
+                allow_partial: o.allow_partial,
+                ..webp::DecodeOptions::default()
+            };
+            let d = webp::decode_animated(bytes, &wo)?;
+            return Ok(OpenedAnimation { animation: d.animation, format: Format::WebP, warnings: d.warnings });
+        }
+        _ => {}
     }
     let d = decode(bytes, opts)?;
     Ok(OpenedAnimation {
@@ -499,9 +529,10 @@ pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<
     }
 }
 
-/// Writes an animation file in memory. GIF holds animations (see [`gif::encode_animated`]); in other formats an
-/// animation of one frame is written as its composed canvas (with [`AnimatedRaster::meta`]), and longer ones are
-/// refused ([`Format::can_animate`] says which formats hold them).
+/// Writes an animation file in memory. GIF, PNG and WebP hold animations (see [`gif::encode_animated`],
+/// [`png::encode_animated`] and [`webp::encode_animated`]); in other formats an animation of one frame is written
+/// as its composed canvas (with [`AnimatedRaster::meta`]), and longer ones are refused ([`Format::can_animate`]
+/// says which formats hold them).
 ///
 /// ```
 /// use brightkiln::imaging::{self, AnimFrame, AnimatedRaster, Delay, EncodeOptions, OpenOptions, PixelFormat, Raster};
@@ -518,16 +549,16 @@ pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<
 /// assert_eq!(e.message, "QOI files cannot hold animations");
 /// ```
 pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
-    if let EncodeOptions::Gif(o) = opts {
-        return gif::encode_animated(anim, o);
+    match opts {
+        EncodeOptions::Gif(o) => return gif::encode_animated(anim, o),
+        EncodeOptions::Png(o) => return png::encode_animated(anim, o),
+        EncodeOptions::WebP(o) => return webp::encode_animated(anim, o),
+        _ => {}
     }
     anim.validate()?;
     if anim.frames.len() > 1 {
         let f = opts.format();
-        return Err(match f {
-            Format::Png | Format::WebP => not_yet(f, "writing of animations"),
-            _ => ImagingError::invalid(format!("{} files cannot hold animations", f.name())),
-        });
+        return Err(ImagingError::invalid(format!("{} files cannot hold animations", f.name())));
     }
     let f = &anim.frames[0];
     if f.x == 0 && f.y == 0 && f.raster.width() == anim.width && f.raster.height() == anim.height {

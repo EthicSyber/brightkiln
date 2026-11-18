@@ -10,6 +10,9 @@
 //! reported in [`Decoded::warnings`] and skipped, unless [`DecodeOptions::strict`] is set; damage to the image
 //! itself is always an error. Every error and warning gives the byte where it was found.
 //!
+//! Animated PNG (APNG) files are read by [`decode_animated`], every frame, and written by [`encode_animated`];
+//! [`decode`] gives their default image.
+//!
 //! [`encode`], [`encode_with`] (with metadata) and [`encode_to`] (into any [`Write`]) write files: by default in
 //! the smallest lossless form (see [`EncodeOptions::reduce`]), with adaptive row filters and DEFLATE
 //! level 3. The output is the same, byte for byte, for the same raster and options on every machine.
@@ -39,9 +42,9 @@ mod encode_meta;
 mod filter;
 
 pub use decode::PngDecoder;
-pub use encode::{Compression, EncodeOptions, Filter, OutputDepth};
+pub use encode::{Compression, DefaultImage, EncodeOptions, Filter, OutputDepth};
 
-use super::{ImageMeta, ImagingError, Limits, Raster};
+use super::{AnimatedRaster, Dispose, ImageMeta, ImagingError, Limits, Raster};
 use std::io::{Read, Write};
 
 /// The eight bytes every PNG file starts with.
@@ -134,7 +137,7 @@ pub struct PngHeader {
     pub bit_depth: u8,
     /// Whether rows are stored in seven interlaced passes (Adam7).
     pub interlaced: bool,
-    /// Whether the file is an animated PNG (only its default image is read).
+    /// Whether the file is an animated PNG ([`decode`] reads its default image, [`decode_animated`] every frame).
     pub animated: bool,
 }
 
@@ -215,6 +218,114 @@ pub fn decode(bytes: &[u8], opts: &DecodeOptions) -> Result<Decoded, ImagingErro
     let mut d = PngDecoder::new(opts);
     d.feed(bytes)?;
     d.finish()
+}
+
+/// A decoded animated PNG file, from [`decode_animated`].
+#[derive(Clone, Debug)]
+pub struct DecodedAnimation {
+    /// The animation.
+    pub animation: AnimatedRaster,
+    /// The file's header.
+    pub header: PngHeader,
+    /// Problems that were skipped, each with the byte where it was found.
+    pub warnings: Vec<ImagingError>,
+    /// Bytes after the end of the file (after IEND), ignored.
+    pub trailing_bytes: u64,
+}
+
+/// Reads every frame of an animated PNG (APNG) file; a PNG file that is not animated gives its image as one frame
+/// filling the canvas, played once.
+///
+/// - The canvas is the image's size. When a frame control chunk comes before the image data, the default image is
+///   frame 0; otherwise it is kept as [`AnimatedRaster::still`] and the frames are those after it.
+/// - Frames are in the file's format, as [`decode`] gives the default image (indexed with the shared palette,
+///   grey or RGB with a transparent colour key as an alpha channel, 8 or 16 bits); delays are kept as stored, and
+///   the play count (`num_plays`, 0 for forever) becomes [`AnimatedRaster::plays`]. [`Dispose::Previous`] on frame
+///   0 is read as [`Dispose::Background`], as the format says. APNG has no background colour.
+/// - The EXIF orientation is not applied to animations; it stays in [`ImageMeta::orientation`].
+/// - Problems in the animation chunks are warnings unless [`DecodeOptions::strict`]: sequence numbers out of order
+///   or missing, a frame count in `acTL` that the file does not have, a first frame control that does not match
+///   the image, unknown dispose or blend values, frames reaching past the canvas (cut to fit; a frame wholly
+///   outside is left out). A damaged frame after the default image ends the animation there with a warning (one
+///   whose data ends early is kept, its missing rows zero, with [`DecodeOptions::allow_partial`]); damage to the
+///   default image is an error, as for [`decode`].
+/// - [`Limits::max_frames`] and [`Limits::max_animation_bytes`] bound the frames.
+///
+/// ```
+/// use brightkiln::imaging::{png, AnimFrame, AnimatedRaster, Delay, PixelFormat, Raster};
+///
+/// let mut anim = AnimatedRaster::new(4, 4);
+/// for v in [0.0, 1.0] {
+///     let mut f = Raster::new(4, 4, PixelFormat::RGB8).unwrap();
+///     f.fill([v, 0.5, 0.25, 1.0]);
+///     anim.frames.push(AnimFrame::new(f, Delay { num: 1, den: 12 }));
+/// }
+/// let file = png::encode_animated(&anim, &png::EncodeOptions::default()).unwrap();
+/// let back = png::decode_animated(&file, &png::DecodeOptions::default()).unwrap();
+/// assert!(back.header.animated && back.warnings.is_empty());
+/// assert_eq!(back.animation.frames.len(), 2);
+/// assert_eq!(back.animation.frames[1].delay, Delay { num: 1, den: 12 });
+/// assert_eq!(back.animation.frames[1].raster.get_pixel(3, 3), anim.frames[1].raster.get_pixel(3, 3));
+/// ```
+pub fn decode_animated(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedAnimation, ImagingError> {
+    let mut d = PngDecoder::new_animated(opts);
+    d.feed(bytes)?;
+    let (dec, apng) = d.finish_animated()?;
+    let Decoded { raster, meta, header, mut warnings, trailing_bytes } = dec;
+    let mut soft = |msg: String, at: u64| -> Result<(), ImagingError> {
+        let e = ImagingError::format(msg).at(at);
+        if opts.strict {
+            return Err(e);
+        }
+        warnings.push(e);
+        Ok(())
+    };
+    let still = |raster, meta| AnimatedRaster::still_image(raster, meta);
+    let animation = match apng {
+        Some(a) if a.actl.is_some() => {
+            let (said, plays) = a.actl.unwrap_or((0, 0));
+            let mut frames = Vec::with_capacity(a.frames.len() + 1);
+            let mut image = None;
+            match a.default_ctl {
+                Some(c) => frames.push(super::AnimFrame {
+                    raster,
+                    x: 0,
+                    y: 0,
+                    delay: c.delay,
+                    dispose: c.dispose,
+                    blend: c.blend,
+                }),
+                None => image = Some(raster),
+            }
+            let found = a.seen + a.default_ctl.is_some() as u64;
+            frames.extend(a.frames);
+            if !a.stopped && found != said as u64 {
+                soft(format!("acTL says the animation has {said} frames, but the file has {found}"), 8)?;
+            }
+            if let Some(f) = frames.first_mut() {
+                if f.dispose == Dispose::Previous {
+                    f.dispose = Dispose::Background;
+                }
+            }
+            match image {
+                Some(r) if frames.is_empty() => {
+                    soft("the animated PNG has no frames; its image is read as one".into(), 8)?;
+                    still(r, meta)
+                }
+                image => AnimatedRaster {
+                    width: header.width,
+                    height: header.height,
+                    frames,
+                    plays,
+                    background: None,
+                    still: image,
+                    meta,
+                },
+            }
+        }
+        _ => still(raster, meta),
+    };
+    Ok(DecodedAnimation { animation, header, warnings, trailing_bytes })
 }
 
 /// Reads a PNG file from `r` (in pieces of 64 KiB) up to its end.
@@ -365,6 +476,42 @@ pub fn encode_with(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result
     let mut out = Vec::new();
     encode::encode_into(&mut out, r, meta, opts)?;
     Ok(out)
+}
+
+/// Writes an animation as an animated PNG (APNG) file, with [`AnimatedRaster::meta`] as [`encode_with`] writes
+/// metadata. A one-frame animation is written as APNG too, keeping its delay and play count.
+///
+/// - Every frame (and the still image) is written in one IHDR format: when every image is indexed and the colours
+///   they use fit 256 entries, they share one merged palette; otherwise the images are widened to one mode and
+///   depth that holds each of them exactly (grey to grey + alpha or RGB, RGB to RGBA, 8 to 16 bits, indexed as RGB
+///   or RGBA), in frame 0's colour space (or [`EncodeOptions::space`]). [`EncodeOptions::reduce`] then looks at all
+///   of them together, so an animation of few colours is written with one palette, opaque ones without alpha.
+/// - The default image is [`AnimatedRaster::still`] (with [`DefaultImage::Auto`]; it must be the canvas's size)
+///   or frame 0; frame 0 is then widened to the whole canvas from its composed canvas, which the canvases do not
+///   notice, since the canvas starts clear.
+/// - Delays are written exactly when their parts fit 16 bits (reduced when needed), otherwise as the nearest
+///   fraction that fits; delays of more than 65 535 seconds are cut to that. [`Dispose::Previous`] on frame 0 is
+///   written as [`Dispose::Background`] (the same on a clear canvas). `num_plays` is [`AnimatedRaster::plays`].
+/// - [`Compression::Small`] picks each frame's filter and matching for the smallest data, and the palette or
+///   non-palette form with the smaller total.
+///
+/// ```
+/// use brightkiln::imaging::{png, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, PixelFormat, Raster};
+///
+/// let mut anim = AnimatedRaster::new(8, 8);
+/// let mut bg = Raster::new(8, 8, PixelFormat::RGB8).unwrap();
+/// bg.fill([0.0, 0.0, 1.0, 1.0]);
+/// anim.frames.push(AnimFrame::new(bg, Delay::from_ms(100)));
+/// let mut dot = Raster::new(2, 2, PixelFormat::RGBA8).unwrap();
+/// dot.fill([1.0, 1.0, 0.0, 0.5]);
+/// anim.frames.push(AnimFrame { x: 3, y: 3, blend: Blend::Over, ..AnimFrame::new(dot, Delay::from_ms(100)) });
+/// let file = png::encode_animated(&anim, &png::EncodeOptions::default()).unwrap();
+/// let back = png::decode_animated(&file, &png::DecodeOptions::default()).unwrap().animation;
+/// let o = ComposeOptions::default();
+/// assert_eq!(back.compose_frame(1, &o).unwrap(), anim.compose_frame(1, &o).unwrap());
+/// ```
+pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    encode::encode_animated(anim, opts)
 }
 
 /// Writes `r` with `meta` as a PNG file into `w`, chunk by chunk as they are made (with

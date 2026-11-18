@@ -29,11 +29,55 @@ module others will reuse.
   `compose_frame`, `from_canvases(pictures, crop)`, `validate`, `still_image`.
 - `frame_rgba8` / `frame_pixels`: a frame as RGBA bytes, with a palette fast path (test counter `INDEXED_FAST`);
   indices past a palette are clear. `over8` (rounded exact), `over8_libwebp` (libwebp's
-  `BlendPixelRowNonPremult`, opaque pixels kept), `over16`.
+  `BlendPixelRowNonPremult`, opaque pixels kept), `over16`. `changed(a, b)` (crate-private) is the rectangle
+  that differs between two pictures.
+- `OverMath::Libwebp` (4f2) also follows libwebp's `WebPAnimDecoderGetNext` (`demux/anim_decode.c`): a key frame
+  (the first; a whole-canvas frame without alpha or drawn with `Source`; or one after a frame cleared to the
+  background that covered the canvas or was itself a key frame) is not blended, and after a cleared frame the
+  pixels inside its rectangle are not blended either (8-bit canvases on the transparent background only). Without
+  this, a half-clear pixel over the clear canvas came out one level lower than libwebp's.
 - `Limits::max_frames` and `max_animation_bytes` (decoded frame bytes as stored), checked with
   `Limits::check_frame(frames, total, bytes)`.
-- `file.rs`: `decode_animated` / `open_animated` (GIF every frame, other formats one frame), `encode_animated` /
-  `save_animated` (GIF; others take one frame as its canvas), `Format::can_animate`.
+- `file.rs`: `decode_animated` / `open_animated` (GIF, PNG and WebP every frame, other formats one frame),
+  `encode_animated` / `save_animated` (GIF, PNG, WebP; others take one frame as its canvas), `Format::can_animate`.
+
+## APNG (`imaging/png/apng_dec.rs`, `apng_enc.rs`, 4f2)
+
+- Reading is inside the streaming `PngDecoder` (`new_animated`, `finish_animated`; child module `decode::apng`):
+  `acTL` / `fcTL` / `fdAT` arrive through the ancillary-chunk path (CRC already checked, bodies buffered under
+  `max_chunk`); each frame after the default image gets its own `Rows` from `make_rows(w, h)` (the default image's
+  layout: IHDR colour type, depth, interlacing, palette, tRNS key) and is fed the `fdAT` data as it comes; the
+  frame ends at the next `fcTL` or at the end (`end_frame`: cut to the canvas, damage stops the animation).
+  `png::decode_animated` builds the `AnimatedRaster` (default image as frame 0 or `still`, Previous on frame 0 as
+  Background, `acTL` count against the frames seen). Plain `decode` is unchanged (it never sets `anim`).
+- Writing reuses the still encoder, split for it into `write_head` (signature to the last chunk before IDAT, with
+  an extra chunk after IHDR) and `rows_into` (filtered, compressed rows of one image into a sink); `choose` takes
+  several rasters, so reduction (palette, grey, key, depth) is judged over every frame together (`raw_total`
+  counts the palette once). `apng_enc.rs`: `unify` (one space, then one palette by `merge` or one widened mode and
+  depth), frame 0 widened from `compose_frame(0)` when it is the default image and does not cover the canvas,
+  `fraction` (delays to 16-bit parts: exact, reduced, or nearest by continued fractions), `Compression::Small` per
+  frame with the plan of the smaller total.
+- Reference behaviour (4f2 corpus): apngdis 2.9 matches our transparent-background canvases on every frame,
+  exactly, except where partly transparent pixels are blended over others (its own rounding, within 1 for one
+  blend, more when blends build up over noise frames). Pillow 12.3 draws `blend_op` OVER with paste-with-mask
+  (partial alpha comes out squared: 140 over clear gives 77), so it is a reference only for frames without partly
+  clear pixels drawn over; it also paints disposed areas opaque black in files whose IHDR has no alpha.
+
+## Animated WebP (`imaging/webp/anim.rs`, 4f2)
+
+- `parse` keeps every `ANMF` chunk (`File::anmf`, only for animated files) and the first `ANIM` chunk with a count
+  (no new warnings in `decode`). `frame` reads one `ANMF` into an `AnimFrame` through the still paths (`lossless` /
+  `lossy` with a one-frame `File`); a VP8L frame is RGBA when its hint or the VP8X alpha flag says so.
+- The writer: `vp8l_stream` (split out of `encode_file`, output unchanged) per frame, `meta_chunks` for ICCP /
+  EXIF / XMP. `direct` keeps the frames, widening odd offsets with `widen` (clear pixels for Over, the canvas
+  before the frame for Source, which needs the composed canvases, built only when an offset is odd); it gives up
+  (`None`) on Previous after frame 0, or when a widened frame is cleared over pixels that were not transparent
+  black; then `composed` writes each canvas's changed rectangle (`changed`), Source and None, widened from the
+  canvas before it. WebP's loop count is the number of plays (gif2webp adds one to GIF's).
+- Reference behaviour: with `OverMath::Libwebp` our canvases match `anim_dump` (webp 1.3.2) and Pillow 12.3 on
+  every frame of the 4f2 corpus (img2webp lossless / lossy / mixed / min_size, gif2webp over Pillow GIFs,
+  webpmux-assembled files with mixed lossless and lossy frames, offsets, dispose and blend bits) and of our
+  encoder's output.
 
 ## GIF (`imaging/gif/`, 4f1)
 

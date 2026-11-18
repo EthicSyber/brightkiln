@@ -8,7 +8,9 @@
 //! VP8L-compressed ALPH chunk). The GIF rows: one 6-megapixel frame, and animations on a 6-megapixel canvas of 8
 //! frames (the whole picture, then 7 tiles of 1000 x 1000 from it moving across the canvas), decoded with
 //! `gif::decode_animated` and written with `gif::encode_animated` (sizes against the frames' raw pixels); the
-//! compose row makes all 8 canvases of the art animation.
+//! compose row makes all 8 canvases of the art animation. The APNG and animated WebP rows write and read the same
+//! two animations with `png::encode_animated` / `decode_animated` and `webp::encode_animated` / `decode_animated`
+//! (default options: PNG reduced and DEFLATE level 3, WebP lossless at effort 6).
 
 mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
@@ -98,6 +100,18 @@ fn arow(name: &str, a: &AnimatedRaster, o: &gif::EncodeOptions) {
     let d = best(|| {
         gif::decode_animated(&file, &gif::DecodeOptions::default()).unwrap();
     });
+    let raw: u64 = a.frames.iter().map(|f| f.raster.byte_size()).sum();
+    let pct = file.len() as f64 / raw as f64 * 100.0;
+    println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%");
+}
+
+/// An animation row: encode and decode times, and the size against the frames' raw pixels.
+fn anim_row(name: &str, a: &AnimatedRaster, enc: impl Fn(&AnimatedRaster) -> Vec<u8>, dec: impl Fn(&[u8])) {
+    let file = enc(a);
+    let e = best(|| {
+        enc(a);
+    });
+    let d = best(|| dec(&file));
     let raw: u64 = a.frames.iter().map(|f| f.raster.byte_size()).sum();
     let pct = file.len() as f64 / raw as f64 * 100.0;
     println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%");
@@ -419,6 +433,29 @@ fn codecs_speed_and_size() {
         assert_eq!(n, 8);
     });
     println!("  {:28} {c:8.1}", "compose 8 canvases (art)");
+    let photo_anim = animation(&rgb);
+    let pe = png::EncodeOptions::default();
+    let pd = png::DecodeOptions::default();
+    let penc = |a: &AnimatedRaster| png::encode_animated(a, &pe).unwrap();
+    let pdec = |f: &[u8]| {
+        png::decode_animated(f, &pd).unwrap();
+    };
+    let f = penc(&art_anim);
+    assert_eq!(last(&png::decode_animated(&f, &pd).unwrap().animation), last(&art_anim));
+    println!("APNG");
+    anim_row("anim, palette art", &art_anim, penc, pdec);
+    anim_row("anim, photo", &photo_anim, penc, pdec);
+    let we = webp::EncodeOptions::default();
+    let wd = webp::DecodeOptions::default();
+    let wenc = |a: &AnimatedRaster| webp::encode_animated(a, &we).unwrap();
+    let wdec = |f: &[u8]| {
+        webp::decode_animated(f, &wd).unwrap();
+    };
+    let f = wenc(&art_anim);
+    assert_eq!(last(&webp::decode_animated(&f, &wd).unwrap().animation), last(&art_anim));
+    println!("WebP animated (lossless)");
+    anim_row("anim, palette art", &art_anim, wenc, wdec);
+    anim_row("anim, photo", &photo_anim, wenc, wdec);
     println!("PNG default, for comparison");
     let pe = png::EncodeOptions::default();
     let po = png::DecodeOptions::default();

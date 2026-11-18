@@ -437,6 +437,37 @@
   lzw.rs; fuzz targets decode_gif, decode_animation and animation_roundtrip; GIF rows in
   tests/imaging_codecs_bench.rs. Two old assertions change: GIF is no longer "not supported yet" for writing
   (tests/imaging_file.rs `save_and_open`) or reading (`decode_matches_each_codec`).
+- Piece 4f2, APNG and animated WebP: `png::decode_animated` (`DecodedAnimation`) reads every frame of an animated
+  PNG (`acTL`, `fcTL`, `fdAT`, decoded as they arrive by the streaming decoder in the file's own format: the
+  default image as frame 0 or as `AnimatedRaster::still`, delays kept as stored, `num_plays`, `Previous` on frame 0
+  read as `Background`; sequence numbers out of order or missing, `acTL` frame counts the file does not have, a
+  first `fcTL` that does not match the image, unknown ops and frames past the canvas (cut to fit) are `soft`; a
+  damaged later frame ends the animation with a warning). `png::encode_animated` writes one: every frame in one
+  IHDR format (palettes merged when the colours used fit 256 entries, otherwise widened to a mode and depth that
+  holds each frame), reduction judged over all frames together, the still image or frame 0 (widened to the canvas)
+  as the default image (`EncodeOptions::default_image`, `DefaultImage::Auto` / `FirstFrame`), delays as exact or
+  nearest 16-bit fractions, `Compression::Small` per frame. `webp::decode_animated` (`DecodedAnimation`) reads
+  every `ANMF` frame (lossless, and lossy with `ALPH`), the `ANIM` background and loop count (problems with it
+  `soft`; a damaged or misplaced later frame ends the animation with a warning); `webp::encode_animated` writes
+  every frame with the lossless encoder, odd offsets widened by a pixel (clear for `Over` frames, from the canvas
+  for `Source` ones), and animations WebP cannot say (`Previous` after frame 0, a widened frame cleared over
+  pixels that were not clear) from their composed canvases, cropped to what changed. `imaging::decode_animated`
+  / `encode_animated` read and write every frame of both (a one-frame animation is now written as APNG or
+  animated WebP), and `Format::Png.can_animate()` / `Format::WebP.can_animate()` are true. `OverMath::Libwebp`
+  now also does what libwebp's animation decoder does with key frames and with pixels inside a cleared frame's
+  rectangle (not blended), so its canvases match libwebp's bit for bit; the still decoders and encoders are
+  unchanged (`decode` of APNG and animated WebP files, and still PNG and WebP encodes, are byte-identical to before
+  on the corpora). Our canvases match `anim_dump` (webp 1.3.2) and Pillow 12.3 on all 227 frames of a 40-file WebP
+  corpus (img2webp, gif2webp over Pillow GIFs, webpmux) and on all 415 frames of our encoder's files, and apngdis
+  2.9 on a 27-file APNG corpus (Pillow, apngasm) and on our encoder's files, exactly except where partly clear
+  pixels are blended over others (within 1 for one blend; more on two frames of a noise animation where such
+  blends build up frame after frame; Pillow draws APNG `OVER` as paste-with-mask, squaring partial alpha, so it is
+  a reference only without such pixels); every corpus animation round-trips exactly through both writers
+  (146 files), which pngcheck, webpinfo, Pillow, apngdis and anim_dump read. Tests in tests/imaging_apng.rs and
+  tests/imaging_webp_anim.rs; APNG and WebP in the animation_roundtrip fuzz target, `decode_animated` in decode_png
+  and decode_webp; APNG and animated WebP rows in tests/imaging_codecs_bench.rs. Assertions changed in
+  tests/imaging_gif.rs `the_one_way_in_and_out`: PNG and WebP can animate, and PNG animations are written instead
+  of "PNG writing of animations is not supported yet".
 
 ## 0.32.0 (2026-11-11)
 

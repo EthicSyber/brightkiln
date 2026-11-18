@@ -13,21 +13,13 @@ it did.
 - 4a one way in and out (`Format`), BMP, QOI · 4b LZW, TIFF decode, CCITT, JPEG-in-TIFF · 4c TIFF encode, QOI decode
   rework · 4d1 lossless WebP decode · 4d2 lossy WebP decode with ALPH · 4e1 lossless WebP encode · 4e2 VP8L decode
   fast paths (and a faster lossy loop filter) · 4f1 the animation type (`AnimatedRaster`), composing, GIF read and
-  write
+  write · 4f2 APNG and animated WebP read and write (4f done)
 
 ## Next, in order
 
-- **4f2** APNG and animated WebP, read and write, on the 4f1 type: `png::decode_animated` / `encode_animated`
-  (`acTL`, `fcTL`, `fdAT`, the default image as frame 0 or `AnimatedRaster::still`, sequence numbers `soft`),
-  `webp::decode_animated` / `encode_animated` (every `ANMF` frame, lossless and lossy with `ALPH`; written lossless;
-  odd offsets widened from the composed canvas, `Previous` disposal through composed canvases), both in
-  `imaging::decode_animated` / `encode_animated` and `Format::can_animate`; first frames through `decode` stay
-  bit-identical. Check WebP canvases bit for bit with `OverMath::Libwebp` (against `anim_dump` or Pillow) and APNG
-  against Pillow (±1 on partial-alpha over); add APNG and WebP to the `decode_animation` and `animation_roundtrip`
-  fuzz targets, and animated bench rows.
 - **4g** batch pipelines over folders.
 - **4h** JPEG encoder.
-- **4i** lossy WebP encode.
+- **4i** lossy WebP encode, and lossy frames in `webp::encode_animated` (4f2 writes every frame lossless).
 - **Piece 5**: the C API and Python for all of imaging.
 - **Piece 6**: docs, an image_lab demo, the 0.33.0 release.
 
@@ -42,3 +34,13 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
 - GIF encoding of photos is dominated by the quantizer and the existing palette mapping in `convert` (about 0.7 s
   and 1.2 to 1.5 s per 6 MP on the sandbox): 5.9 s for the bench's 8-frame photo animation. A faster nearest-colour
   search (results unchanged) would speed `to_indexed` too.
+- The APNG and WebP animation writers keep frames as given (no cropping to what changed, no choice of blending or
+  disposal for size, as apngasm and libwebp's encoder do); `AnimatedRaster::from_canvases(.., true)` crops before
+  writing. The WebP writer's composed-canvas path composes with `OverMath::Exact`, so a player's canvases (libwebp's
+  rounding) can differ by one level there where partly clear pixels were drawn over others.
+- Found by 4f2's `decode_png` fuzzing, older than 4f2 (the base commit fails the same way): a PNG whose image data
+  holds both a bad row (a bad filter type, a palette index past the palette) and, later, a DEFLATE error (a
+  distance too far back, a bad zlib checksum) gives the row error when fed in small pieces but the DEFLATE error
+  when fed whole (both errors; only the message and offset differ), so
+  the target's whole-versus-pieces check fails. The inflater seems to report the later stream error before the
+  bytes it had already produced when given more input at once. Not changed in 4f2 (it would change error results).

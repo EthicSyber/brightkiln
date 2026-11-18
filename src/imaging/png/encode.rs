@@ -80,6 +80,23 @@ pub enum Compression {
     },
 }
 
+/// The image an animated PNG shows in readers that do not animate (its default image), for
+/// [`encode_animated`](super::encode_animated).
+///
+/// ```
+/// use brightkiln::imaging::png::{DefaultImage, EncodeOptions};
+/// assert_eq!(EncodeOptions::default().default_image, DefaultImage::Auto);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DefaultImage {
+    /// [`AnimatedRaster::still`](crate::imaging::AnimatedRaster::still) when it is set (an image that is not part
+    /// of the animation), otherwise frame 0 (the default).
+    #[default]
+    Auto,
+    /// Frame 0, even when there is a still image (which is then not written).
+    FirstFrame,
+}
+
 /// Options for writing PNG files.
 ///
 /// Float rasters are converted to 16 bits and, unless [`EncodeOptions::space`] says otherwise, to sRGB: a linear
@@ -125,6 +142,8 @@ pub struct EncodeOptions {
     /// Say how the colours are encoded (default true): an sRGB chunk for sRGB, a gamma of 1.0 for linear light.
     /// Without it, a linear raster decodes as sRGB.
     pub write_color_tag: bool,
+    /// For animations: the image readers that do not animate show (default [`DefaultImage::Auto`]).
+    pub default_image: DefaultImage,
 }
 
 impl Default for EncodeOptions {
@@ -140,9 +159,14 @@ impl Default for EncodeOptions {
             idat_size: 65536,
             keep_unsafe_chunks: false,
             write_color_tag: true,
+            default_image: DefaultImage::Auto,
         }
     }
 }
+
+#[path = "apng_enc.rs"]
+mod apng;
+pub(crate) use apng::encode_animated;
 
 /// How the output is laid out.
 #[derive(Clone, Debug)]
@@ -170,10 +194,21 @@ impl Plan {
         self.bits as usize * self.channels()
     }
 
+    /// Raw image bytes, without interlacing.
+    fn rows_size(&self, w: u32, h: u32) -> u64 {
+        let row = (w as u64 * self.pixel_bits() as u64).div_ceil(8) + 1;
+        h as u64 * row
+    }
+
+    /// Raw bytes of several images written with this plan, plus the palette and key chunks once.
+    fn raw_total(&self, srcs: &[&Raster]) -> u64 {
+        let first = srcs.first().map_or(0, |r| self.raw_size(r.width(), r.height()));
+        first + srcs.iter().skip(1).map(|r| self.rows_size(r.width(), r.height())).sum::<u64>()
+    }
+
     /// Raw image bytes, without interlacing, plus the palette and key chunks.
     fn raw_size(&self, w: u32, h: u32) -> u64 {
-        let row = (w as u64 * self.pixel_bits() as u64).div_ceil(8) + 1;
-        let mut n = h as u64 * row;
+        let mut n = self.rows_size(w, h);
         if self.ct == ColorType::Indexed {
             n += 12 + 3 * self.palette.len() as u64;
             let t = trns_len(&self.palette);
@@ -437,24 +472,26 @@ fn palette_plan(st: &Stats, wide: bool) -> Plan {
     }
 }
 
-/// Chooses the plan (and, for [`Compression::Small`], the other form worth trying). An indexed raster's palette
-/// keeps entry `keep`.
-fn choose(src: &Raster, o: &EncodeOptions, keep: Option<u8>) -> (Plan, Option<Plan>) {
+/// Chooses the plan (and, for [`Compression::Small`], the other form worth trying) for the rasters in `srcs`,
+/// written together (all in one format, with one palette). An indexed raster's palette keeps entry `keep`.
+fn choose(srcs: &[&Raster], o: &EncodeOptions, keep: Option<u8>) -> (Plan, Option<Plan>) {
+    let src = srcs[0];
     let f = src.format();
     if !o.reduce {
         return (direct_plan(src), None);
     }
-    let (w, h) = (src.width(), src.height());
     let wide = f.depth == Depth::U16;
     let mut st = Stats::new();
     let mut seen = HashMap::new();
     if f.mode == Mode::Indexed {
         let mut used = [false; 256];
-        let mut row = vec![0u8; w as usize];
-        for y in 0..h {
-            src.raw_row(0, y, &mut row);
-            for &i in &row {
-                used[i as usize] = true;
+        for r in srcs {
+            let mut row = vec![0u8; r.width() as usize];
+            for y in 0..r.height() {
+                r.raw_row(0, y, &mut row);
+                for &i in &row {
+                    used[i as usize] = true;
+                }
             }
         }
         let mut last = used.iter().rposition(|&u| u).unwrap_or(0);
@@ -479,32 +516,39 @@ fn choose(src: &Raster, o: &EncodeOptions, keep: Option<u8>) -> (Plan, Option<Pl
             pass_index: true,
         };
         let plain = plain_plan(&st, false, false);
-        if plain.raw_size(w, h) < own.raw_size(w, h) {
+        if plain.raw_total(srcs) < own.raw_total(srcs) {
             return (plain, Some(own));
         }
         return (own, Some(plain));
     }
-    let mut row = vec![0u8; w as usize * f.bytes_per_pixel()];
     let mut last: Option<[u16; 4]> = None;
-    for y in 0..h {
-        src.raw_row(0, y, &mut row);
-        for x in 0..w as usize {
-            let c = read_px(f.mode, wide, &[], &row, x);
-            if last != Some(c) {
-                st.add(c, wide, &mut seen);
-                last = Some(c);
+    for r in srcs {
+        let w = r.width();
+        let mut row = vec![0u8; w as usize * f.bytes_per_pixel()];
+        for y in 0..r.height() {
+            r.raw_row(0, y, &mut row);
+            for x in 0..w as usize {
+                let c = read_px(f.mode, wide, &[], &row, x);
+                if last != Some(c) {
+                    st.add(c, wide, &mut seen);
+                    last = Some(c);
+                }
             }
         }
     }
     if st.transparent && st.key_ok && !st.partial {
         // no opaque pixel may have the key's colour
         let mut all = Vec::new();
-        for y in 0..h {
-            src.raw_row(0, y, &mut row);
-            all.extend((0..w as usize).map(|x| read_px(f.mode, wide, &[], &row, x)));
-            check_key(&mut st, all.drain(..));
-            if !st.key_ok {
-                break;
+        'frames: for r in srcs {
+            let w = r.width();
+            let mut row = vec![0u8; w as usize * f.bytes_per_pixel()];
+            for y in 0..r.height() {
+                r.raw_row(0, y, &mut row);
+                all.extend((0..w as usize).map(|x| read_px(f.mode, wide, &[], &row, x)));
+                check_key(&mut st, all.drain(..));
+                if !st.key_ok {
+                    break 'frames;
+                }
             }
         }
     }
@@ -515,7 +559,7 @@ fn choose(src: &Raster, o: &EncodeOptions, keep: Option<u8>) -> (Plan, Option<Pl
         return (plain, None);
     }
     let pal = palette_plan(&st, wide);
-    if pal.raw_size(w, h) < plain.raw_size(w, h) {
+    if pal.raw_total(srcs) < plain.raw_total(srcs) {
         (pal, Some(plain))
     } else {
         (plain, Some(pal))
@@ -699,15 +743,39 @@ fn write_file<W: Write>(
     filter: Filter,
     dopts: &DeflateOptions,
 ) -> Result<(), ImagingError> {
+    let deflater = Deflater::new(dopts).map_err(compress_err)?;
+    write_head(out, job, plan, None)?;
+    let mut idat = Idat { buf: Vec::new(), size: job.o.idat_size as usize };
+    let mut sink = |b: &[u8]| idat.push(out, b);
+    rows_into(deflater, job.src, plan, filter, job.o.interlace, &mut sink)?;
+    if !idat.buf.is_empty() {
+        out.chunk(b"IDAT", &idat.buf)?;
+    }
+    for (n, d) in &job.fixed.after_idat {
+        out.chunk(n, d)?;
+    }
+    out.chunk(b"IEND", &[])
+}
+
+/// Writes the signature and every chunk before the image data (`extra`, an animation control chunk, right after
+/// IHDR).
+fn write_head<W: Write>(
+    out: &mut Out<W>,
+    job: &Job,
+    plan: &Plan,
+    extra: Option<(&[u8; 4], &[u8])>,
+) -> Result<(), ImagingError> {
     let (src, o, meta) = (job.src, job.o, job.meta);
     let (w, h) = (src.width(), src.height());
-    let mut deflater = Deflater::new(dopts).map_err(compress_err)?;
     out.bytes(&PNG_SIGNATURE)?;
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&w.to_be_bytes());
     ihdr.extend_from_slice(&h.to_be_bytes());
     ihdr.extend_from_slice(&[plan.bits, plan.ct.code(), 0, 0, o.interlace as u8]);
     out.chunk(b"IHDR", &ihdr)?;
+    if let Some((n, d)) = extra {
+        out.chunk(n, d)?;
+    }
     for (n, d) in &job.fixed.color {
         out.chunk(n, d)?;
     }
@@ -746,6 +814,19 @@ fn write_file<W: Write>(
     for (n, d) in job.fixed.mid.iter().chain(&job.fixed.before_idat) {
         out.chunk(n, d)?;
     }
+    Ok(())
+}
+
+/// The compressed image data of `src` with a fixed plan and filter, given to `sink` piece by piece.
+fn rows_into(
+    mut deflater: Deflater,
+    src: &Raster,
+    plan: &Plan,
+    filter: Filter,
+    interlace: bool,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), ImagingError>,
+) -> Result<(), ImagingError> {
+    let (w, h) = (src.width(), src.height());
     let bpp = plan.pixel_bits().div_ceil(8).max(1);
     let fixed = match filter {
         Filter::None => Some(0u8),
@@ -753,15 +834,14 @@ fn write_file<W: Write>(
         Filter::Up => Some(2),
         Filter::Average => Some(3),
         Filter::Paeth => Some(4),
-        Filter::Adaptive if o.interlace || plan.pixel_bits() < 8 => Some(0),
+        Filter::Adaptive if interlace || plan.pixel_bits() < 8 => Some(0),
         Filter::Adaptive => None,
     };
-    let mut idat = Idat { buf: Vec::new(), size: o.idat_size as usize };
     let mut zbuf = vec![0u8; 64 << 10];
     let mut raw = vec![0u8; w as usize * src.format().bytes_per_pixel()];
     let (mut row, mut prev) = (Vec::new(), Vec::new());
     let mut cand: Vec<Vec<u8>> = vec![Vec::new(); 5];
-    let passes: &[(u32, u32, u32, u32)] = if o.interlace { &ADAM7 } else { &[(0, 0, 1, 1)] };
+    let passes: &[(u32, u32, u32, u32)] = if interlace { &ADAM7 } else { &[(0, 0, 1, 1)] };
     for &(x0, y0, dx, dy) in passes {
         if x0 >= w || y0 >= h {
             continue;
@@ -791,33 +871,25 @@ fn write_file<W: Write>(
                     best.1
                 }
             };
-            feed(&mut deflater, &cand[ft], Flush::None, &mut zbuf, &mut idat, out)?;
+            feed(&mut deflater, &cand[ft], Flush::None, &mut zbuf, sink)?;
             std::mem::swap(&mut row, &mut prev);
         }
     }
-    feed(&mut deflater, &[], Flush::Finish, &mut zbuf, &mut idat, out)?;
-    if !idat.buf.is_empty() {
-        out.chunk(b"IDAT", &idat.buf)?;
-    }
-    for (n, d) in &job.fixed.after_idat {
-        out.chunk(n, d)?;
-    }
-    out.chunk(b"IEND", &[])
+    feed(&mut deflater, &[], Flush::Finish, &mut zbuf, sink)
 }
 
-fn feed<W: Write>(
+fn feed(
     d: &mut Deflater,
     input: &[u8],
     flush: Flush,
     zbuf: &mut [u8],
-    idat: &mut Idat,
-    out: &mut Out<W>,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), ImagingError>,
 ) -> Result<(), ImagingError> {
     let mut pos = 0;
     loop {
         let p = d.compress(&input[pos..], zbuf, flush).map_err(compress_err)?;
         pos += p.consumed;
-        idat.push(out, &zbuf[..p.written])?;
+        sink(&zbuf[..p.written])?;
         match p.status {
             Status::Done => return Ok(()),
             Status::NeedInput if pos == input.len() && flush == Flush::None => return Ok(()),
@@ -863,7 +935,7 @@ pub(crate) fn encode_into<W: Write>(
         Some(crate::imaging::Background::Index(i)) => Some(i),
         _ => None,
     };
-    let (plan, other) = choose(&src, o, keep);
+    let (plan, other) = choose(&[&src], o, keep);
     let job = Job {
         src: &src,
         o,

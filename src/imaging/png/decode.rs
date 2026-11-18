@@ -1,5 +1,8 @@
 //! The streaming PNG decoder.
 
+#[path = "apng_dec.rs"]
+pub(crate) mod apng;
+
 use super::filter::unfilter;
 use super::{ColorType, DecodeOptions, Decoded, PngHeader, PNG_SIGNATURE};
 use crate::compress::{self, crc32_update, CompressError, Format, InflateOptions, Inflater, Status};
@@ -354,6 +357,8 @@ pub struct PngDecoder {
     trailing: u64,
     extra_warned: bool,
     pending_body: Option<Vec<u8>>,
+    /// Set for animated reads ([`PngDecoder::new_animated`]).
+    anim: Option<Box<apng::Apng>>,
 }
 
 impl PngDecoder {
@@ -391,6 +396,7 @@ impl PngDecoder {
             trailing: 0,
             extra_warned: false,
             pending_body: None,
+            anim: None,
         }
     }
 
@@ -561,6 +567,14 @@ impl PngDecoder {
             return Err(self.err("palette image has no PLTE chunk"));
         }
         self.idat_started = true;
+        let rows = self.make_rows(h.width, h.height)?;
+        self.rows = Some(rows);
+        Ok(())
+    }
+
+    /// The row decoder for a `w` x `h` image in the file's format (the image, or an animation frame).
+    fn make_rows(&self, w: u32, hgt: u32) -> Result<Rows, ImagingError> {
+        let h = PngHeader { width: w, height: hgt, ..self.header.expect("IHDR is first") };
         let mut palette = self.palette.clone();
         if let Some(t) = &self.trns {
             for (c, &a) in palette.iter_mut().zip(t) {
@@ -627,8 +641,7 @@ impl PngDecoder {
             skip: false,
         };
         rows.start_pass();
-        self.rows = Some(rows);
-        Ok(())
+        Ok(rows)
     }
 
     fn idat_data(&mut self, piece: &[u8]) -> Result<(), ImagingError> {
@@ -971,6 +984,7 @@ impl PngDecoder {
                 self.budget(body.len())?;
                 self.exif = Some(body);
             }
+            b"acTL" if self.anim.is_some() => self.apng_actl(&body)?,
             b"acTL" => {
                 if let Some(hd) = self.header.as_mut() {
                     hd.animated = true;
@@ -978,7 +992,7 @@ impl PngDecoder {
                 self.warnings
                     .push(ImagingError::format("animated PNG: only the default image was read").at(self.chunk_start));
             }
-            b"fcTL" | b"fdAT" => {}
+            b"fcTL" | b"fdAT" => self.apng_chunk(name, body)?,
             _ => {
                 if keep {
                     self.budget(body.len())?;
@@ -997,10 +1011,22 @@ impl PngDecoder {
     }
 
     /// Ends the file: checks that it was complete and returns the image.
-    pub fn finish(mut self) -> Result<Decoded, ImagingError> {
+    pub fn finish(self) -> Result<Decoded, ImagingError> {
+        Ok(self.finish_animated()?.0)
+    }
+
+    /// Ends the file as [`PngDecoder::finish`] does, and also gives what an animated read gathered.
+    pub(crate) fn finish_animated(mut self) -> Result<(Decoded, Option<Box<apng::Apng>>), ImagingError> {
         if let Some(e) = self.failed.take() {
             return Err(e);
         }
+        if let Err(b) = self.end_frame() {
+            match b {
+                Bad::Hard(e) => return Err(e),
+                Bad::Soft(m) => self.soft(m, self.pos)?,
+            }
+        }
+        let anim = self.anim.take();
         let end = self.pos;
         let header = match self.header {
             Some(h) => h,
@@ -1049,6 +1075,6 @@ impl PngDecoder {
                 meta.exif = Some(exif);
             }
         }
-        Ok(Decoded { raster, meta, header, warnings: self.warnings, trailing_bytes: self.trailing })
+        Ok((Decoded { raster, meta, header, warnings: self.warnings, trailing_bytes: self.trailing }, anim))
     }
 }

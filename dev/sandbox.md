@@ -7,6 +7,8 @@ GitHub). None of this applies on the maintainer's Mac.
 
 - Start background jobs with `setsid nohup bash script.sh > log 2>&1 < /dev/null &`, scripts kept outside the repo.
   Start each job on its own line: `a && setsid nohup … &` sends the whole chain to the background.
+- The shell reports such a job `Done` at once (`setsid` forks and its first process exits): the job is still
+  running. Check with `ps -eo pid,pgid,etime,cmd` before starting it again (4f2 ran two fuzz builds at once).
 - Jobs die when the chat turn ends: finish long jobs within one turn, or make them resumable.
 - A foreground command times out after 300 s by default. Wait on jobs with an `until` loop in a foreground call with
   the tool timeout set to 600000 ms (a leading sleep as long as the limit is refused).
@@ -36,6 +38,11 @@ GitHub). None of this applies on the maintainer's Mac.
 - No nightly could be downloaded: `cargo-fuzz` runs on stable with `RUSTC_BOOTSTRAP=1`.
 - Run with `<corpus> <seeds> -max_total_time=600 -artifact_prefix=<dir>/`. `decode_webp` did about 135 runs/s on
   264 lossless and lossy seeds (up to 12 KB) and about 240 runs/s with `-max_len=2048` in 4e2; do one run of each.
+- 4f2: `decode_animation` did about 1 200 runs/s on 219 APNG, WebP and GIF seeds (corpora and our encoders'
+  files, `-max_len=65536`); `animation_roundtrip` (GIF, APNG and WebP) about 220 runs/s, its inputs growing slowly
+  from an empty corpus (33 bytes after 10 minutes): give it random seeds of a few hundred bytes too;
+  `decode_png` about 420 runs/s, `decode_webp` about 640. `decode_png` stops at once on a crash that is older than
+  4f2 (see `dev/plan.md`): run it with `-fork=1 -ignore_crashes=1` to go on.
 - 4f1: `decode_gif` did about 50 runs/s and `decode_animation` about 100 runs/s on 120 GIF seeds (Pillow, gifsicle
   and our encoder's files, up to 56 KB); `animation_roundtrip` about 1 200 runs/s from an empty corpus with
   `-max_len=4096`. Round-trip harnesses compare canvases with RGB zeroed under alpha 0 (a `Blend::Source` frame keeps
@@ -70,6 +77,21 @@ GitHub). None of this applies on the maintainer's Mac.
   as we do; `giftext` (giflib-tools) parses them all; Auto and Local are exact for every file.
 - apt `webp` 1.3.2 also ships `anim_dump` (whole composed frames of animated WebP) and `gif2webp`; apt
   `giflib-tools` has `giftext`, `gifbuild`, `gif2rgb`, `giffix`.
+- Animation corpora (4f2): APNG from Pillow (`save_all`, every `disposal` 0 to 2 and `blend` 0 and 1, lists of
+  each, `default_image=True`, RGB / RGBA / P with transparency / L / LA, 1 x 1, odd sizes, noise) and from
+  `apngasm out.png frame*.png [num den] [-l2] [-z1] [-f]`; WebP from `img2webp` (`-lossless`, `-lossy -q`,
+  `-mixed`, `-min_size`, `-d`, `-loop`), `gif2webp` over Pillow GIFs (lossless by default: it has no `-lossless`;
+  `-lossy`, `-mixed`, `-min_size`, `-kmax 1`) and `webpmux -frame f.webp +ms+x+y+dispose[+b|-b] -loop n -bgcolor
+  a,r,g,b` (even offsets) with cwebp-made lossless and lossy-with-alpha parts: 27 APNG and 40 WebP files. Our
+  writers over those and the GIFs: 146 files. A temporary example printed each canvas's FNV-1a (RGB zeroed under
+  alpha 0) with `OverMath::Exact` and `Libwebp` and dumped the raw canvases for a Python script to compare.
+- `anim_dump -pam -folder DIR -prefix p file.webp` writes `p0000.pam`, ...; Pillow cannot read PAM (parse the
+  header up to `ENDHDR`). `apngdis in.png fr` writes `fr0.png`, `fr1.png`, ... (and `.txt` delays) beside its
+  input, not in the current directory: copy the file into a temporary directory first.
+- Pillow 12.3 reads APNG with its own composition: `blend_op` OVER is paste-with-mask (partial alpha squared),
+  and in a file whose IHDR has no alpha, disposed areas become opaque black. Pillow counts a default image that is
+  not part of the animation as frame 0 (`n_frames` one more). apngdis composes properly (its rounding differs from
+  ours by 1 per blend of partial alpha). `pngcheck` (apt) checks APNG chunks; `webpinfo` animated WebP.
 
 ## Profiling
 

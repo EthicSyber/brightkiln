@@ -1,5 +1,6 @@
 //! WebP files: reading lossless (VP8L) and lossy (VP8) images, still and animated, with their metadata, and
-//! writing lossless ones ([`encode`]).
+//! writing lossless ones ([`encode`]); every frame of an animation is read by [`decode_animated`] and written by
+//! [`encode_animated`].
 //!
 //! [`decode`] reads:
 //! - simple lossless files (a `VP8L` chunk) and extended files (`VP8X`) holding one; every VP8L feature (the
@@ -11,7 +12,7 @@
 //!   coefficient probability updates, skipped macroblocks, every 16x16, 4x4 and chroma mode), and alpha raw or
 //!   VP8L-compressed with any of the horizontal, vertical and gradient filters (RFC 9649);
 //! - animated files (`ANMF` frames), as their first frame (lossless or lossy) placed on the canvas (transparent
-//!   elsewhere), with a warning; the other frames are not read;
+//!   elsewhere), with a warning ([`decode_animated`] reads every frame);
 //! - from extended files: the `ICCP` profile into [`ImageMeta::icc`], `EXIF` into [`ImageMeta::exif`] (an
 //!   `Exif\0\0` prefix, which some writers add, is dropped), its orientation applied as for JPEG when
 //!   [`DecodeOptions::apply_orientation`] is on (and its resolution as [`ImageMeta::density`]), and `XMP ` as the
@@ -71,6 +72,7 @@
 //! ```
 
 mod alpha;
+mod anim;
 mod encode;
 mod riff;
 mod transform;
@@ -90,6 +92,7 @@ use super::tiff::soft;
 use super::{
     IccProfile, ImageMeta, ImagingError, Limits, Orientation, PixelFormat, Raster, Runner, TextEntry, TextKind,
 };
+pub use anim::{decode_animated, encode_animated, DecodedAnimation};
 pub use encode::{EncodeOptions, EncodeStats, Force, TransformKind};
 use riff::Chunk;
 use transform::{Out, Step, Transform};
@@ -214,6 +217,11 @@ struct File<'a> {
     exif: Option<Chunk<'a>>,
     xmp: Option<Chunk<'a>>,
     trailing: u64,
+    /// Every `ANMF` chunk, in order.
+    anmf: Vec<Chunk<'a>>,
+    /// The first `ANIM` chunk, and how many there are.
+    anim: Option<Chunk<'a>>,
+    anims: u32,
 }
 
 /// The size of a VP8 key frame.
@@ -277,6 +285,9 @@ fn parse<'a>(
             exif: None,
             xmp: None,
             trailing: r.trailing,
+            anmf: Vec::new(),
+            anim: None,
+            anims: 0,
         });
     }
     if &first.id != b"VP8X" {
@@ -299,8 +310,14 @@ fn parse<'a>(
     let mut image = None;
     let mut alph = None;
     let mut frames = Vec::new();
+    let (mut anim, mut anims) = (None, 0u32);
     for c in &r.chunks[1..] {
         let slot = match &c.id {
+            b"ANIM" => {
+                anims += 1;
+                anim = anim.or(Some(*c));
+                continue;
+            }
             b"ICCP" => &mut iccp,
             b"EXIF" => &mut exif,
             b"XMP " => &mut xmp,
@@ -400,7 +417,8 @@ fn parse<'a>(
         (img, alph, None, lossless, alpha, 1)
     };
     let header = WebpHeader { width: cw, height: ch, lossless, extended: true, alpha, animated, frames: nframes };
-    Ok(File { header, image, alph, frame, alpha_flag, iccp, exif, xmp, trailing: r.trailing })
+    let anmf = if animated { frames } else { Vec::new() };
+    Ok(File { header, image, alph, frame, alpha_flag, iccp, exif, xmp, trailing: r.trailing, anmf, anim, anims })
 }
 
 /// The file's description, without decoding its pixels.

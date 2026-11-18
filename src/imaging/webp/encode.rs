@@ -7,7 +7,7 @@ use crate::imaging::meta::{exif_orientation, exif_set_orientation};
 use crate::imaging::{ColorSpace, Depth, ImageMeta, ImagingError, Mode, Orientation, PixelFormat, Raster, Runner};
 
 /// The largest width or height a WebP image can have.
-const MAX_SIDE: u32 = 16384;
+pub(crate) const MAX_SIDE: u32 = 16384;
 
 /// How [`encode`](super::encode) writes a lossless WebP file.
 ///
@@ -133,7 +133,7 @@ pub struct Force {
 }
 
 /// EXIF data holding only an orientation tag.
-fn minimal_exif(o: Orientation) -> Vec<u8> {
+pub(crate) fn minimal_exif(o: Orientation) -> Vec<u8> {
     let mut b = b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
     b.extend_from_slice(&o.exif().to_be_bytes());
     b.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
@@ -141,7 +141,7 @@ fn minimal_exif(o: Orientation) -> Vec<u8> {
 }
 
 /// Appends one RIFF chunk, padded to an even size.
-fn chunk(out: &mut Vec<u8>, id: &[u8; 4], data: &[u8]) {
+pub(crate) fn chunk(out: &mut Vec<u8>, id: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(id);
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
     out.extend_from_slice(data);
@@ -212,6 +212,55 @@ fn source(r: &Raster) -> Result<Source, ImagingError> {
     Ok(Source::Argb(px, alpha))
 }
 
+/// The ICC profile, EXIF data and XMP to write, as the options say.
+pub(crate) type MetaChunks = (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// The metadata chunks' data: the ICC profile, EXIF (with the orientation set in it) and XMP.
+pub(crate) fn meta_chunks(meta: &ImageMeta, opts: &EncodeOptions) -> MetaChunks {
+    let icc = meta.icc.as_ref().filter(|_| opts.write_icc).map(|p| p.data.clone());
+    let mut exif = meta.exif.clone().filter(|_| opts.write_exif);
+    if opts.write_exif && meta.orientation != Orientation::Normal {
+        match &mut exif {
+            Some(e) => {
+                if let Some((_, pos, big)) = exif_orientation(e) {
+                    exif_set_orientation(e, pos, big, meta.orientation);
+                }
+            }
+            None => exif = Some(minimal_exif(meta.orientation)),
+        }
+    }
+    let xmp = if opts.write_xmp {
+        meta.text.iter().find(|t| t.key == XMP_KEY).map(|t| t.value.as_bytes().to_vec())
+    } else {
+        None
+    };
+    (icc, exif, xmp)
+}
+
+/// The `VP8L` stream of a raster (checked by the caller: not empty, at most 16 384 on a side, effort 0 to 9),
+/// what was written, and whether a pixel is not opaque.
+pub(crate) fn vp8l_stream(
+    r: &Raster,
+    opts: &EncodeOptions,
+    force: &Force,
+) -> Result<(Vec<u8>, EncodeStats, bool), ImagingError> {
+    let (w, h) = (r.width(), r.height());
+    let runner = Runner::new(opts.threads);
+    let mut s =
+        Settings { effort: opts.effort, exact: opts.exact, reduce: opts.reduce, alpha: false, force: force.clone() };
+    let (stream, stats) = match source(r)? {
+        Source::Argb(px, alpha) => {
+            s.alpha = alpha;
+            vp8l_enc::stream(w, h, Pixels::Argb(&px), &s, &runner)?
+        }
+        Source::Indexed(ix, pal, alpha) => {
+            s.alpha = alpha;
+            vp8l_enc::stream(w, h, Pixels::Indexed(&ix, &pal), &s, &runner)?
+        }
+    };
+    Ok((stream, stats, s.alpha))
+}
+
 /// Writes a file (see [`super::encode_with_stats`]), with `force`d choices.
 pub(crate) fn encode_file(
     r: &Raster,
@@ -231,44 +280,15 @@ pub(crate) fn encode_file(
     if opts.effort > 9 {
         return Err(ImagingError::invalid(format!("WebP effort {} is not 0 to 9", opts.effort)));
     }
-    let runner = Runner::new(opts.threads);
-    let mut s =
-        Settings { effort: opts.effort, exact: opts.exact, reduce: opts.reduce, alpha: false, force: force.clone() };
-    let (stream, stats) = match source(r)? {
-        Source::Argb(px, alpha) => {
-            s.alpha = alpha;
-            vp8l_enc::stream(w, h, Pixels::Argb(&px), &s, &runner)?
-        }
-        Source::Indexed(ix, pal, alpha) => {
-            s.alpha = alpha;
-            vp8l_enc::stream(w, h, Pixels::Indexed(&ix, &pal), &s, &runner)?
-        }
-    };
-    // the metadata
-    let icc = meta.icc.as_ref().filter(|_| opts.write_icc).map(|p| p.data.clone());
-    let mut exif = meta.exif.clone().filter(|_| opts.write_exif);
-    if opts.write_exif && meta.orientation != Orientation::Normal {
-        match &mut exif {
-            Some(e) => {
-                if let Some((_, pos, big)) = exif_orientation(e) {
-                    exif_set_orientation(e, pos, big, meta.orientation);
-                }
-            }
-            None => exif = Some(minimal_exif(meta.orientation)),
-        }
-    }
-    let xmp = if opts.write_xmp {
-        meta.text.iter().find(|t| t.key == XMP_KEY).map(|t| t.value.as_bytes().to_vec())
-    } else {
-        None
-    };
+    let (stream, stats, alpha) = vp8l_stream(r, opts, force)?;
+    let (icc, exif, xmp) = meta_chunks(meta, opts);
     let mut body = Vec::new();
     if icc.is_some() || exif.is_some() || xmp.is_some() {
         let mut flags = 0u8;
         if icc.is_some() {
             flags |= super::ICC_FLAG;
         }
-        if s.alpha {
+        if alpha {
             flags |= super::ALPHA_FLAG;
         }
         if exif.is_some() {
