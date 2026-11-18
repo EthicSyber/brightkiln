@@ -1,7 +1,10 @@
 //! One way in and out for every image format: [`Format::detect`], [`decode`] / [`open`] and [`encode`] /
-//! [`save`].
+//! [`save`], and for animations [`decode_animated`] / [`open_animated`] and [`encode_animated`] /
+//! [`save_animated`].
 
-use super::{bmp, jpeg, png, pnm, qoi, tiff, webp, ErrorKind, ImageMeta, ImagingError, Limits, Raster};
+use super::{
+    bmp, gif, jpeg, png, pnm, qoi, tiff, webp, AnimatedRaster, ErrorKind, ImageMeta, ImagingError, Limits, Raster,
+};
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -31,7 +34,7 @@ pub enum Format {
     Qoi,
     /// WebP (lossless and lossy files are read; lossless files are written).
     WebP,
-    /// GIF (recognized; reading and writing come in a later release).
+    /// GIF (still and animated).
     Gif,
 }
 
@@ -133,13 +136,35 @@ impl Format {
     pub fn can_decode(self) -> bool {
         matches!(
             self,
-            Format::Pnm | Format::Png | Format::Jpeg | Format::Bmp | Format::Qoi | Format::Tiff | Format::WebP
+            Format::Pnm
+                | Format::Png
+                | Format::Jpeg
+                | Format::Bmp
+                | Format::Qoi
+                | Format::Tiff
+                | Format::WebP
+                | Format::Gif
         )
     }
 
     /// Whether [`encode`] writes this format.
     pub fn can_encode(self) -> bool {
-        matches!(self, Format::Pnm | Format::Png | Format::Bmp | Format::Qoi | Format::Tiff | Format::WebP)
+        matches!(
+            self,
+            Format::Pnm | Format::Png | Format::Bmp | Format::Qoi | Format::Tiff | Format::WebP | Format::Gif
+        )
+    }
+
+    /// Whether [`decode_animated`] reads every frame of this format's animations and [`encode_animated`] writes
+    /// animations of more than one frame in it.
+    ///
+    /// ```
+    /// use brightkiln::imaging::Format;
+    /// assert!(Format::Gif.can_animate());
+    /// assert!(!Format::Bmp.can_animate());
+    /// ```
+    pub fn can_animate(self) -> bool {
+        matches!(self, Format::Gif)
     }
 }
 
@@ -295,9 +320,64 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
             let d = webp::decode(bytes, &wo)?;
             (d.raster, d.meta, d.warnings)
         }
-        f => return Err(not_yet(f, "reading").at(0)),
+        Format::Gif => {
+            let d = gif::decode(bytes, &gif_options(o))?;
+            (d.raster, d.meta, d.warnings)
+        }
     };
     Ok(Opened { raster, meta, format, warnings })
+}
+
+fn gif_options(o: &OpenOptions) -> gif::DecodeOptions {
+    gif::DecodeOptions {
+        limits: o.limits,
+        expand_palette: o.expand_palette,
+        keep_metadata: o.keep_metadata,
+        strict: o.strict,
+        allow_partial: o.allow_partial,
+    }
+}
+
+/// An animation read by [`decode_animated`] or [`open_animated`].
+#[derive(Clone, Debug)]
+pub struct OpenedAnimation {
+    /// The frames and their timing.
+    pub animation: AnimatedRaster,
+    /// The file's format.
+    pub format: Format,
+    /// Problems that were skipped, each with the byte where it was found.
+    pub warnings: Vec<ImagingError>,
+}
+
+/// Reads an animation from a file of any supported format, found from its content. GIF files give every frame
+/// (see [`gif::decode_animated`]); files of other formats give their image (as [`decode`] reads it) as one frame
+/// filling the canvas, played once, with its metadata (PNG and WebP animations: their first frame, with a warning).
+///
+/// ```
+/// use brightkiln::imaging::{self, EncodeOptions, Format, OpenOptions, PixelFormat, Raster};
+///
+/// let img = Raster::new(3, 2, PixelFormat::RGB8).unwrap();
+/// let file = imaging::encode(&img, &Default::default(), &EncodeOptions::Qoi).unwrap();
+/// let a = imaging::decode_animated(&file, &OpenOptions::default()).unwrap();
+/// assert_eq!((a.format, a.animation.frames.len(), a.animation.plays), (Format::Qoi, 1, 1));
+/// assert_eq!(a.animation.frames[0].raster, img);
+/// ```
+pub fn decode_animated(bytes: &[u8], opts: &OpenOptions) -> Result<OpenedAnimation, ImagingError> {
+    if Format::detect(bytes) == Some(Format::Gif) {
+        let d = gif::decode_animated(bytes, &gif_options(opts))?;
+        return Ok(OpenedAnimation { animation: d.animation, format: Format::Gif, warnings: d.warnings });
+    }
+    let d = decode(bytes, opts)?;
+    Ok(OpenedAnimation {
+        animation: AnimatedRaster::still_image(d.raster, d.meta),
+        format: d.format,
+        warnings: d.warnings,
+    })
+}
+
+/// Reads an animation from disk (see [`decode_animated`]; the format comes from the content, not the name).
+pub fn open_animated(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<OpenedAnimation, ImagingError> {
+    decode_animated(&read_file(path.as_ref(), opts)?, opts)
 }
 
 fn not_yet(f: Format, what: &str) -> ImagingError {
@@ -316,7 +396,11 @@ fn io_error(path: &Path, what: &str, e: std::io::Error) -> ImagingError {
 /// println!("{} x {} {}", img.raster.width(), img.raster.height(), img.format.name());
 /// ```
 pub fn open(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<Opened, ImagingError> {
-    let path = path.as_ref();
+    decode(&read_file(path.as_ref(), opts)?, opts)
+}
+
+/// Reads a whole file, up to the size limit.
+fn read_file(path: &Path, opts: &OpenOptions) -> Result<Vec<u8>, ImagingError> {
     let f = std::fs::File::open(path).map_err(|e| io_error(path, "cannot open", e))?;
     let mut bytes = Vec::new();
     f.take(opts.max_file_bytes.saturating_add(1))
@@ -325,7 +409,7 @@ pub fn open(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<Opened, Imagin
     if bytes.len() as u64 > opts.max_file_bytes {
         return Err(ImagingError::limit(format!("{} is larger than the file size limit", path.display())));
     }
-    decode(&bytes, opts)
+    Ok(bytes)
 }
 
 /// How [`encode`] and [`save`] write a file: the format and its options.
@@ -335,7 +419,7 @@ pub fn open(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<Opened, Imagin
 /// let o = EncodeOptions::for_path("out/photo.PNG").unwrap();
 /// assert_eq!(o.format(), Format::Png);
 /// assert_eq!(EncodeOptions::for_path("x.pfm").unwrap(), EncodeOptions::Pfm);
-/// assert!(EncodeOptions::for_path("x.gif").is_err()); // not written yet
+/// assert!(EncodeOptions::for_path("x.jpg").is_err()); // not written yet
 /// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
@@ -354,6 +438,8 @@ pub enum EncodeOptions {
     Tiff(tiff::EncodeOptions),
     /// Lossless WebP.
     WebP(webp::EncodeOptions),
+    /// GIF.
+    Gif(gif::EncodeOptions),
 }
 
 impl EncodeOptions {
@@ -366,6 +452,7 @@ impl EncodeOptions {
             EncodeOptions::Qoi => Format::Qoi,
             EncodeOptions::Tiff(_) => Format::Tiff,
             EncodeOptions::WebP(_) => Format::WebP,
+            EncodeOptions::Gif(_) => Format::Gif,
         }
     }
 
@@ -378,6 +465,7 @@ impl EncodeOptions {
             Format::Qoi => EncodeOptions::Qoi,
             Format::Tiff => EncodeOptions::Tiff(tiff::EncodeOptions::default()),
             Format::WebP => EncodeOptions::WebP(webp::EncodeOptions::default()),
+            Format::Gif => EncodeOptions::Gif(gif::EncodeOptions::default()),
             f => return Err(not_yet(f, "writing")),
         })
     }
@@ -397,7 +485,7 @@ impl EncodeOptions {
 
 /// Writes an image file in memory. Metadata is written where the format can hold it (PNG: all of it; TIFF: the
 /// ICC profile, XMP, density, orientation, text, date and EXIF, see [`tiff`]; BMP: the density, ICC profile and sRGB
-/// intent; PNM and QOI: none).
+/// intent; GIF: comments, the ICC profile, XMP and the pixel aspect ratio; PNM and QOI: none).
 pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
     match opts {
         EncodeOptions::Pnm => pnm::encode(r),
@@ -407,7 +495,53 @@ pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<
         EncodeOptions::Qoi => qoi::encode(r),
         EncodeOptions::Tiff(o) => tiff::encode(r, meta, o),
         EncodeOptions::WebP(o) => webp::encode(r, meta, o),
+        EncodeOptions::Gif(o) => gif::encode(r, meta, o),
     }
+}
+
+/// Writes an animation file in memory. GIF holds animations (see [`gif::encode_animated`]); in other formats an
+/// animation of one frame is written as its composed canvas (with [`AnimatedRaster::meta`]), and longer ones are
+/// refused ([`Format::can_animate`] says which formats hold them).
+///
+/// ```
+/// use brightkiln::imaging::{self, AnimFrame, AnimatedRaster, Delay, EncodeOptions, OpenOptions, PixelFormat, Raster};
+///
+/// let mut anim = AnimatedRaster::new(2, 2);
+/// for v in [0.0, 1.0] {
+///     let mut f = Raster::new(2, 2, PixelFormat::RGB8).unwrap();
+///     f.fill([v, 0.0, 0.0, 1.0]);
+///     anim.frames.push(AnimFrame::new(f, Delay::from_ms(100)));
+/// }
+/// let gif = imaging::encode_animated(&anim, &EncodeOptions::Gif(Default::default())).unwrap();
+/// assert_eq!(imaging::decode_animated(&gif, &OpenOptions::default()).unwrap().animation.frames.len(), 2);
+/// let e = imaging::encode_animated(&anim, &EncodeOptions::Qoi).unwrap_err();
+/// assert_eq!(e.message, "QOI files cannot hold animations");
+/// ```
+pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    if let EncodeOptions::Gif(o) = opts {
+        return gif::encode_animated(anim, o);
+    }
+    anim.validate()?;
+    if anim.frames.len() > 1 {
+        let f = opts.format();
+        return Err(match f {
+            Format::Png | Format::WebP => not_yet(f, "writing of animations"),
+            _ => ImagingError::invalid(format!("{} files cannot hold animations", f.name())),
+        });
+    }
+    let f = &anim.frames[0];
+    if f.x == 0 && f.y == 0 && f.raster.width() == anim.width && f.raster.height() == anim.height {
+        return encode(&f.raster, &anim.meta, opts);
+    }
+    let canvas = anim.compose_frame(0, &Default::default())?;
+    encode(&canvas, &anim.meta, opts)
+}
+
+/// Writes an animation file to disk (see [`encode_animated`]; written beside its final name and then renamed, as
+/// [`save`] does).
+pub fn save_animated(path: impl AsRef<Path>, anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<(), ImagingError> {
+    let bytes = encode_animated(anim, opts)?;
+    write_file(path.as_ref(), &bytes)
 }
 
 /// Writes an image file to disk. The file is written beside its final name and then renamed onto it, so a failure

@@ -9,9 +9,12 @@
 //! the way), one at a time with [`Raster::get_pixel`] / [`Raster::set_pixel`], and whole images change format with
 //! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM);
 //! [`png`] reads and writes PNG files, [`jpeg`] reads JPEG files of every kind, [`bmp`] reads and writes BMP files,
-//! [`qoi`] QOI files and [`tiff`] TIFF files, and [`webp`] reads lossless and lossy WebP files and writes lossless
-//! ones, each with its metadata ([`ImageMeta`]). [`decode`] / [`open`] read any of them, the format
-//! found from the content ([`Format::detect`]), and [`encode`] / [`save`] write any of them by [`EncodeOptions`].
+//! [`qoi`] QOI files and [`tiff`] TIFF files, [`webp`] reads lossless and lossy WebP files and writes lossless
+//! ones, and [`gif`] reads and writes still and animated GIF files, each with its metadata ([`ImageMeta`]).
+//! [`decode`] / [`open`] read any of them, the format found from the content ([`Format::detect`]), and [`encode`] /
+//! [`save`] write any of them by [`EncodeOptions`]. Animations are [`AnimatedRaster`]s: frames placed on a canvas
+//! with their timing, disposal and blending, composed into full canvases by [`AnimatedRaster::canvases`], read by
+//! [`decode_animated`] / [`open_animated`] and written by [`encode_animated`] / [`save_animated`].
 //!
 //! Results are deterministic: the same inputs give bit-identical results on the same machine. Work that runs on
 //! threads ([`Runner`], and the `threads` fields of the options) is always cut the same way, whatever the thread
@@ -38,6 +41,7 @@
 //! ```
 
 pub mod adjust;
+mod anim;
 pub mod bmp;
 pub mod composite;
 mod convert;
@@ -45,6 +49,7 @@ mod dither;
 mod edge;
 mod file;
 pub mod filter;
+pub mod gif;
 pub mod jpeg;
 mod lzw;
 mod math;
@@ -60,10 +65,16 @@ mod runner;
 pub mod tiff;
 pub mod webp;
 
+pub use anim::{
+    AnimFrame, AnimatedRaster, Blend, Canvases, ComposeBackground, ComposeOptions, Delay, Dispose, OverMath,
+};
 pub use convert::ConvertOptions;
 pub use dither::{DiffusionKernel, Dither};
 pub use edge::{grow, Edge};
-pub use file::{decode, encode, open, save, EncodeOptions, Format, OpenOptions, Opened};
+pub use file::{
+    decode, decode_animated, encode, encode_animated, open, open_animated, save, save_animated, EncodeOptions, Format,
+    OpenOptions, Opened, OpenedAnimation,
+};
 pub use math::{linear_to_srgb, srgb_to_linear};
 pub use meta::{
     Background, Chromaticities, ChunkPlace, Density, DensityUnit, IccProfile, ImageMeta, Orientation, RawChunk,
@@ -290,6 +301,11 @@ pub struct Limits {
     /// The most metadata kept from one file, after decompressing: text, ICC profile, EXIF and unknown chunks
     /// together (default 64 MiB).
     pub max_metadata: u64,
+    /// The most frames read from one animated file (default 65 536).
+    pub max_frames: u32,
+    /// The most bytes of decoded frames held for one animated file, all frames together, as stored (default
+    /// 1 GiB; composed canvases are made one at a time and not counted).
+    pub max_animation_bytes: u64,
 }
 
 impl Default for Limits {
@@ -300,11 +316,24 @@ impl Default for Limits {
             max_pixels: crate::surface::BK_MAX_PIXELS,
             max_chunk: 1 << 28,
             max_metadata: 64 << 20,
+            max_frames: 1 << 16,
+            max_animation_bytes: 1 << 30,
         }
     }
 }
 
 impl Limits {
+    /// Checks that one more frame of `bytes` bytes fits, after `frames` frames of `total` bytes in all.
+    pub(crate) fn check_frame(&self, frames: usize, total: u64, bytes: u64) -> Result<(), ImagingError> {
+        if frames as u64 >= self.max_frames as u64 {
+            return Err(ImagingError::limit("animation has more frames than the limits allow"));
+        }
+        if total.saturating_add(bytes) > self.max_animation_bytes {
+            return Err(ImagingError::limit("animation frames take more memory than the limits allow"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn check(&self, w: u64, h: u64) -> Result<(), ImagingError> {
         if w > self.max_width as u64 || h > self.max_height as u64 {
             return Err(ImagingError::limit("image is wider or taller than the limits allow"));

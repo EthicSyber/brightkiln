@@ -1,0 +1,91 @@
+#![no_main]
+use brightkiln::imaging::{
+    gif, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, Mode, PixelFormat, Raster,
+};
+use libfuzzer_sys::fuzz_target;
+
+/// Bytes taken one at a time (zeros once they run out).
+struct Bytes<'a>(&'a [u8], usize);
+impl Bytes<'_> {
+    fn byte(&mut self) -> u8 {
+        let v = self.0.get(self.1).copied().unwrap_or(0);
+        self.1 += 1;
+        v
+    }
+}
+
+/// The composed canvases, with clear pixels all zero (GIF keeps no colour under alpha 0).
+fn canvases(a: &AnimatedRaster) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for c in a.canvases(&ComposeOptions::default()).unwrap() {
+        let mut b = c.unwrap().to_bytes();
+        for p in b.chunks_mut(4) {
+            if p[3] == 0 {
+                p.fill(0);
+            }
+        }
+        out.push(b);
+    }
+    out
+}
+
+// An animation from the bytes, written as GIF and read back: the same transparency everywhere, and the same
+// colours when they are few (frames of at most 64 colours on a grid of four levels a channel).
+fuzz_target!(|data: &[u8]| {
+    let mut b = Bytes(data, 0);
+    let flags = b.byte();
+    let few = flags & 1 == 0;
+    let (cw, ch) = (1 + b.byte() as u32 % 32, 1 + b.byte() as u32 % 32);
+    let mut a = AnimatedRaster::new(cw, ch);
+    a.plays = b.byte() as u32 % 4;
+    let n = 1 + b.byte() as usize % 6;
+    for _ in 0..n {
+        let (w, h) = (1 + b.byte() as u32 % cw, 1 + b.byte() as u32 % ch);
+        let (x, y) = (b.byte() as u32 % (cw - w + 1), b.byte() as u32 % (ch - h + 1));
+        let kind = b.byte();
+        let colour = |b: &mut Bytes| -> [u8; 4] {
+            let v = b.byte();
+            let a = if v & 0xC0 == 0 { 0 } else { 255 };
+            if few {
+                [(v & 3) * 85, ((v >> 2) & 3) * 85, ((v >> 4) & 3) * 85, a]
+            } else {
+                [v.wrapping_mul(37), b.byte(), b.byte(), a]
+            }
+        };
+        let raster = if kind & 1 == 0 {
+            let px: Vec<u8> = (0..w * h).flat_map(|_| colour(&mut b)).collect();
+            Raster::from_bytes(w, h, PixelFormat::RGBA8, &px).unwrap()
+        } else {
+            let np = 1 + b.byte() as usize % 16;
+            let pal: Vec<[u8; 4]> = (0..np).map(|_| colour(&mut b)).collect();
+            let idx: Vec<u8> = (0..w * h).map(|_| b.byte() % np as u8).collect();
+            let mut r = Raster::from_bytes(w, h, PixelFormat::new(Mode::Indexed, Depth::U8), &idx).unwrap();
+            r.set_palette(pal).unwrap();
+            r
+        };
+        let dispose = [Dispose::None, Dispose::Background, Dispose::Previous][(kind as usize >> 1) % 3];
+        let blend = if kind & 8 == 0 { Blend::Over } else { Blend::Source };
+        let delay = Delay { num: b.byte() as u32, den: 1 + b.byte() as u32 % 200 };
+        a.frames.push(AnimFrame { raster, x, y, delay, dispose, blend });
+    }
+    let opts = gif::EncodeOptions {
+        tables: [gif::Tables::Auto, gif::Tables::Global, gif::Tables::Local][(flags as usize >> 1) % 3],
+        interlace: flags & 8 == 8,
+        ..gif::EncodeOptions::default()
+    };
+    let file = gif::encode_animated(&a, &opts).unwrap();
+    let back = gif::decode_animated(&file, &gif::DecodeOptions { strict: true, ..Default::default() }).unwrap();
+    assert!(back.warnings.is_empty());
+    let got = &back.animation;
+    assert_eq!((got.width, got.height, got.frames.len()), (cw, ch, n));
+    let (want, have) = (canvases(&a), canvases(got));
+    if few {
+        // at most 64 colours and clear: every table holds them exactly
+        assert_eq!(want, have);
+    }
+    for (p, q) in want.iter().zip(&have) {
+        for (c, d) in p.chunks(4).zip(q.chunks(4)) {
+            assert_eq!(c[3], d[3]);
+        }
+    }
+});

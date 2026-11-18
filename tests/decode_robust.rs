@@ -660,3 +660,93 @@ fn webp_encoding_never_panics() {
         }
     }
 }
+
+/// GIF files (still, interlaced, with metadata, and animations with every disposal and local tables), mutated:
+/// `gif::decode`, `gif::decode_animated` and composing what they read return errors or images, never panic, and
+/// stay fast.
+#[test]
+fn mutated_gif_never_panics() {
+    use brightkiln::imaging::{
+        gif, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Dispose, IccProfile, ImageMeta, Limits,
+        PixelFormat, Raster, TextEntry,
+    };
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rgba = Raster::new(23, 13, PixelFormat::RGBA8).unwrap();
+    for y in 0..13 {
+        for x in 0..23 {
+            rgba.set_pixel(x, y, [x as f32 / 23.0, y as f32 / 13.0, 0.5, if (x + y) % 5 == 0 { 0.0 } else { 1.0 }]);
+        }
+    }
+    let mut meta =
+        ImageMeta { icc: Some(IccProfile { name: String::new(), data: vec![3; 40] }), ..ImageMeta::default() };
+    meta.text.push(TextEntry::new("Comment", "kiln"));
+    meta.text.push(TextEntry::new("XML:com.adobe.xmp", "<x/>"));
+    let mut anim = AnimatedRaster::new(23, 13);
+    anim.plays = 0;
+    anim.frames.push(AnimFrame::new(rgba.clone(), Delay::from_ms(30)));
+    for (k, d) in [Dispose::None, Dispose::Background, Dispose::Previous].into_iter().enumerate() {
+        let mut f = Raster::new(7, 5, PixelFormat::RGBA8).unwrap();
+        f.fill([0.2 * k as f32, 1.0, 0.0, 1.0]);
+        anim.frames.push(AnimFrame {
+            x: 3 * k as u32,
+            y: k as u32,
+            dispose: d,
+            blend: Blend::Over,
+            ..AnimFrame::new(f, Delay::from_ms(40))
+        });
+    }
+    let bases = [
+        gif::encode(&rgba, &meta, &Default::default()).unwrap(),
+        gif::encode(&rgba, &ImageMeta::default(), &gif::EncodeOptions { interlace: true, ..Default::default() })
+            .unwrap(),
+        gif::encode_animated(&anim, &Default::default()).unwrap(),
+        gif::encode_animated(&anim, &gif::EncodeOptions { tables: gif::Tables::Local, ..Default::default() }).unwrap(),
+    ];
+    let small = Limits { max_pixels: 1 << 20, ..Limits::default() };
+    let opts = [
+        gif::DecodeOptions { limits: small, ..Default::default() },
+        gif::DecodeOptions { limits: small, allow_partial: true, ..Default::default() },
+        gif::DecodeOptions { limits: small, strict: true, expand_palette: true, ..Default::default() },
+    ];
+    let t = Instant::now();
+    let mut ok = 0;
+    for (k, base) in bases.iter().enumerate() {
+        assert!(gif::decode_animated(base, &opts[0]).is_ok(), "base {k}");
+        for i in 0..1500u32 {
+            let m = mutate(base, &mut rng);
+            let o = &opts[i as usize % 3];
+            let _ = gif::decode(&m, o);
+            let _ = gif::header(&m);
+            if let Ok(a) = gif::decode_animated(&m, o) {
+                ok += 1;
+                for c in a.animation.canvases(&ComposeOptions::default()).unwrap() {
+                    c.unwrap();
+                }
+            }
+        }
+    }
+    assert!(t.elapsed() < Duration::from_secs(60), "GIF decoder too slow on mutated input");
+    eprintln!("mutated GIF files decoding successfully: {ok}/6000");
+}
+
+/// GIF files claiming enormous screens and frames are refused before anything large is allocated.
+#[test]
+fn huge_gif_headers_are_refused() {
+    use brightkiln::imaging::{self, gif, ErrorKind, Limits, OpenOptions};
+    let mut f = b"GIF89a\xFF\xFF\xFF\xFF\x80\0\0\0\0\0\xFF\xFF\xFF".to_vec();
+    f.extend_from_slice(&[0x2C, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 2, 2, 0x4C, 1, 0]);
+    let t = Instant::now();
+    assert_eq!(imaging::decode(&f, &OpenOptions::default()).unwrap_err().kind, ErrorKind::Limit);
+    assert_eq!(imaging::decode_animated(&f, &OpenOptions::default()).unwrap_err().kind, ErrorKind::Limit);
+    // many frames, each small but adding up
+    let mut many = b"GIF89a\x10\0\x10\0\x80\0\0\0\0\0\xFF\xFF\xFF".to_vec();
+    for _ in 0..2000 {
+        many.extend_from_slice(&[0x2C, 0, 0, 0, 0, 0x10, 0, 0x10, 0, 0, 2, 2, 0x4C, 1, 0]);
+    }
+    many.push(0x3B);
+    // (each frame's data is one pixel, so partial frames are allowed)
+    let limits = Limits { max_animation_bytes: 100_000, ..Limits::default() };
+    let o = gif::DecodeOptions { limits, allow_partial: true, ..Default::default() };
+    assert_eq!(gif::decode_animated(&many, &o).unwrap_err().kind, ErrorKind::Limit);
+    assert!(t.elapsed() < Duration::from_secs(2));
+}

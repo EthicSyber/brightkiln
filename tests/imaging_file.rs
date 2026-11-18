@@ -103,9 +103,9 @@ fn decode_matches_each_codec() {
     let cut = &q[..q.len() / 2];
     assert!(imaging::decode(cut, &o).is_err());
     assert_eq!(imaging::decode(cut, &OpenOptions { allow_partial: true, ..o }).unwrap().warnings.len(), 1);
-    // recognized formats not read yet
+    // every recognized format is read now: a GIF too short to read says so
     let e = imaging::decode(b"GIF89a\x01\0\x01\0", &o).unwrap_err();
-    assert_eq!(e.to_string(), "GIF reading is not supported yet at byte 0");
+    assert_eq!(e.to_string(), "GIF header ends early at byte 10");
 }
 
 #[test]
@@ -142,6 +142,6 @@ fn save_and_open() {
     for name in ["x.tif", "x.TIFF"] {
         assert_eq!(EncodeOptions::for_path(name).unwrap(), EncodeOptions::Tiff(tiff::EncodeOptions::default()));
     }
-    assert_eq!(EncodeOptions::for_path("x.gif").unwrap_err().message, "GIF writing is not supported yet");
+    assert_eq!(EncodeOptions::for_path("x.jpg").unwrap_err().message, "JPEG writing is not supported yet");
     std::fs::remove_dir_all(&dir).unwrap();
 }

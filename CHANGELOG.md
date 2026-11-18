@@ -417,6 +417,26 @@
   (packed groups at and over the 6-bit limit, a single-symbol code in a packed group, codes of exactly 8 and of 9
   bits, writer streams both ways, every predictor against the scalar one with edge bytes, rows of every width
   class, the transposes).
+- Piece 4f1, animations and GIF: `imaging::AnimatedRaster` (a canvas, `AnimFrame`s each a raster in any format
+  with its place, `Delay` as a fraction of seconds, `Dispose` none / background / previous and `Blend` source /
+  over, `plays` with 0 forever, a background colour, a `still` image for APNG later, metadata), kept as stored and
+  composed by `canvases` (one canvas at a time, 8- or 16-bit RGBA, transparent or the file's background, rounded
+  "over" or libwebp's integer one) or `compose_frame`; `from_canvases` builds one from pictures, cropped to what
+  changed; `validate`. `imaging::gif` reads GIF87a and GIF89a (global and local tables, interlacing, the graphic
+  control extension, NETSCAPE2.0 / ANIMEXTS1.0 loop counts, comments, ICC and XMP extensions, the aspect ratio;
+  frames cut to the screen, damage read as far as it goes with `soft` warnings and `allow_partial`) and writes
+  GIF89a (indexed rasters exactly, others through one palette from all frames with an 8 x 8 ordered dither on
+  canvas coordinates, exact local tables when needed or smaller, alpha cut at 128, animations GIF cannot say
+  written as their composed canvases), on the shared LZW core (a GIF mode for its encoder). `decode_animated` /
+  `open_animated` / `encode_animated` / `save_animated` and `Format::can_animate` in `imaging::file`; GIF is now
+  readable and writable through `decode` / `encode` (`EncodeOptions::Gif`); `Limits::max_frames` and
+  `max_animation_bytes`; `quantize` takes several frames internally (results unchanged). Our canvases match Pillow
+  12.3 on every frame of a 72-file corpus (Pillow and gifsicle 1.94 at every optimization level, local tables,
+  lossy, interlaced) and of our encoder's 288 files of it, which giftext also reads. Tests in
+  tests/imaging_gif.rs and tests/imaging_anim.rs, GIF cases in tests/decode_robust.rs, unit tests in anim.rs and
+  lzw.rs; fuzz targets decode_gif, decode_animation and animation_roundtrip; GIF rows in
+  tests/imaging_codecs_bench.rs. Two old assertions change: GIF is no longer "not supported yet" for writing
+  (tests/imaging_file.rs `save_and_open`) or reading (`decode_matches_each_codec`).
 
 ## 0.32.0 (2026-11-11)
 

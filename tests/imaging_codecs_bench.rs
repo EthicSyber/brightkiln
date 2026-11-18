@@ -5,7 +5,10 @@
 //! the test-made file's size in brackets; the JPEG row is decode only; the first two WebP lossless rows decode
 //! files made by the tests' own VP8L writer, the "enc" rows encode with `webp::encode` at its default effort and
 //! decode that file; the lossy rows decode files made by the tests' own VP8 writer, the second with a
-//! VP8L-compressed ALPH chunk).
+//! VP8L-compressed ALPH chunk). The GIF rows: one 6-megapixel frame, and animations on a 6-megapixel canvas of 8
+//! frames (the whole picture, then 7 tiles of 1000 x 1000 from it moving across the canvas), decoded with
+//! `gif::decode_animated` and written with `gif::encode_animated` (sizes against the frames' raw pixels); the
+//! compose row makes all 8 canvases of the art animation.
 
 mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
@@ -15,7 +18,10 @@ mod webp_fix;
 #[path = "support/webp_vp8_fix.rs"]
 mod webp_vp8_fix;
 
-use brightkiln::imaging::{self, bmp, png, qoi, tiff, webp, Depth, Mode, OpenOptions, PixelFormat, Raster};
+use brightkiln::imaging::{
+    self, bmp, gif, png, qoi, tiff, webp, AnimFrame, AnimatedRaster, ComposeOptions, Delay, Depth, Mode, OpenOptions,
+    PixelFormat, Raster,
+};
 use std::time::Instant;
 
 const W: u32 = 3000;
@@ -61,6 +67,40 @@ fn art() -> Raster {
     let mut r = Raster::from_bytes(W, H, PixelFormat::new(Mode::Indexed, Depth::U8), &idx).unwrap();
     r.set_palette((0..200u32).map(|i| [(i * 37) as u8, (i * 11) as u8, (255 - i) as u8, 255]).collect()).unwrap();
     r
+}
+
+/// An 8-frame animation on the whole picture: `r`, then 7 tiles of 1000 x 1000 cut from it, moving.
+fn animation(r: &Raster) -> AnimatedRaster {
+    let mut a = AnimatedRaster::new(W, H);
+    a.frames.push(AnimFrame::new(r.clone(), Delay::from_ms(100)));
+    let bpp = r.format().bytes_per_pixel();
+    for k in 0..7u32 {
+        let (sx, sy) = (k * 250, (k * 140) % 1000);
+        let (x, y) = (2000 - k * 280, k * 150);
+        let mut buf = vec![0u8; 1000 * 1000 * bpp];
+        let rect = brightkiln::Rect { x: sx as i32, y: sy as i32, w: 1000, h: 1000 };
+        r.read_rect(rect, r.format(), &mut buf, 1000 * bpp).unwrap();
+        let mut t = Raster::from_bytes(1000, 1000, r.format(), &buf).unwrap();
+        if r.format().mode == Mode::Indexed {
+            t.set_palette(r.palette().to_vec()).unwrap();
+        }
+        a.frames.push(AnimFrame { x, y, ..AnimFrame::new(t, Delay::from_ms(100)) });
+    }
+    a
+}
+
+/// An animation row: decode and encode times, and the size against the frames' raw pixels.
+fn arow(name: &str, a: &AnimatedRaster, o: &gif::EncodeOptions) {
+    let file = gif::encode_animated(a, o).unwrap();
+    let e = best(|| {
+        gif::encode_animated(a, o).unwrap();
+    });
+    let d = best(|| {
+        gif::decode_animated(&file, &gif::DecodeOptions::default()).unwrap();
+    });
+    let raw: u64 = a.frames.iter().map(|f| f.raster.byte_size()).sum();
+    let pct = file.len() as f64 / raw as f64 * 100.0;
+    println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%");
 }
 
 /// The best of three runs, in milliseconds.
@@ -349,6 +389,36 @@ fn codecs_speed_and_size() {
     drow("lossy + ALPH, photo (RGBA)", &rgba, &f, |f| {
         webp::decode(f, &wo).unwrap();
     });
+    println!("GIF");
+    let go = gif::EncodeOptions::default();
+    let gd = gif::DecodeOptions::default();
+    let f = gif::encode(&ix, &Default::default(), &go).unwrap();
+    assert_eq!(gif::decode(&f, &gd).unwrap().raster.to_bytes(), ix.to_bytes());
+    row(
+        "still, palette art",
+        &ix,
+        |r| gif::encode(r, &Default::default(), &go).unwrap(),
+        |f| {
+            gif::decode(f, &gd).unwrap();
+        },
+    );
+    let art_anim = animation(&ix);
+    let file = gif::encode_animated(&art_anim, &go).unwrap();
+    let back = gif::decode_animated(&file, &gd).unwrap().animation;
+    let co = ComposeOptions::default();
+    let last = |a: &AnimatedRaster| a.compose_frame(7, &co).unwrap();
+    assert_eq!(last(&back), last(&art_anim));
+    arow("anim, palette art", &art_anim, &go);
+    arow("anim, photo (quantized)", &animation(&rgb), &go);
+    let c = best(|| {
+        let mut n = 0;
+        for c in art_anim.canvases(&co).unwrap() {
+            c.unwrap();
+            n += 1;
+        }
+        assert_eq!(n, 8);
+    });
+    println!("  {:28} {c:8.1}", "compose 8 canvases (art)");
     println!("PNG default, for comparison");
     let pe = png::EncodeOptions::default();
     let po = png::DecodeOptions::default();

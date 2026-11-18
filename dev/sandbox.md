@@ -36,6 +36,10 @@ GitHub). None of this applies on the maintainer's Mac.
 - No nightly could be downloaded: `cargo-fuzz` runs on stable with `RUSTC_BOOTSTRAP=1`.
 - Run with `<corpus> <seeds> -max_total_time=600 -artifact_prefix=<dir>/`. `decode_webp` did about 135 runs/s on
   264 lossless and lossy seeds (up to 12 KB) and about 240 runs/s with `-max_len=2048` in 4e2; do one run of each.
+- 4f1: `decode_gif` did about 50 runs/s and `decode_animation` about 100 runs/s on 120 GIF seeds (Pillow, gifsicle
+  and our encoder's files, up to 56 KB); `animation_roundtrip` about 1 200 runs/s from an empty corpus with
+  `-max_len=4096`. Round-trip harnesses compare canvases with RGB zeroed under alpha 0 (a `Blend::Source` frame keeps
+  the colour of clear pixels; GIF cannot).
 
 ## Corpora (outside the repo; regenerate each chat)
 
@@ -55,6 +59,17 @@ GitHub). None of this applies on the maintainer's Mac.
 - image-webp 0.1.3's lossless and ALPH decodes match libwebp; its lossy colour does not (up to 126 levels off). Use it
   only for lossless and alpha checks.
 - Encode corpus: our encoder at efforts 0, 6 and 9 over the sources, decoded by dwebp and by us.
+- GIF corpus (4f1): Pillow-made animations (a sprite moving over a photo, quantized frames, transparent frames with
+  each disposal 0 to 3, loop counts), stills (RGB, interlaced, 1 x 1, cut-out, grey, bilevel, noise), each animation
+  through gifsicle 1.94 (`-O1/-O2/-O3`, `--colors 16 -O2`, `-i`, `--colors 64 -f`, `-O3 --lossy=60`), and a
+  local-table file joined by gifsicle: 72 files. Compare per-frame FNV-1a of our transparent-background canvases with
+  Pillow's frames (`seek(i)`, `convert('RGBA')`, RGB zeroed where alpha is 0), and with `gifsicle -U --explode`.
+  gifsicle cannot unoptimize files with local tables or complex transparency ("GIF too complex to unoptimize") and
+  leaves them as they are: only Pillow is a reference for those.
+- Our GIF encoder over that corpus (Auto, Global, Local tables, interlaced): Pillow reads every frame of every file
+  as we do; `giftext` (giflib-tools) parses them all; Auto and Local are exact for every file.
+- apt `webp` 1.3.2 also ships `anim_dump` (whole composed frames of animated WebP) and `gif2webp`; apt
+  `giflib-tools` has `giftext`, `gifbuild`, `gif2rgb`, `giffix`.
 
 ## Profiling
 

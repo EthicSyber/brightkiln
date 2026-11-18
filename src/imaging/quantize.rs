@@ -184,6 +184,17 @@ const MERGE_ABOVE: usize = 32768;
 /// assert_eq!(pal, vec![[0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 255, 255]]);
 /// ```
 pub fn quantize(img: &Raster, opts: &QuantizeOptions) -> Result<Vec<[u8; 4]>, ImagingError> {
+    let co = ConvertOptions { threads: opts.threads, ..ConvertOptions::default() };
+    quantize_with(1, |_| Ok(img.convert(PixelFormat::RGBA8, &co)?.to_bytes()), opts)
+}
+
+/// [`quantize`] over the pixels of several images together (one palette for all of them, as for the frames of an
+/// animation): `pixels(i)` gives image `i` as 8-bit RGBA bytes, so only one is held at a time.
+pub(crate) fn quantize_with(
+    count: usize,
+    mut pixels: impl FnMut(usize) -> Result<Vec<u8>, ImagingError>,
+    opts: &QuantizeOptions,
+) -> Result<Vec<[u8; 4]>, ImagingError> {
     let limit = opts.colors as usize;
     if !(1..=256).contains(&limit) {
         return Err(ImagingError::invalid("a palette holds 1 to 256 colours"));
@@ -191,19 +202,20 @@ pub fn quantize(img: &Raster, opts: &QuantizeOptions) -> Result<Vec<[u8; 4]>, Im
     if opts.reserve.len() > limit {
         return Err(ImagingError::invalid("more reserved colours than the palette holds"));
     }
-    let co = ConvertOptions { threads: opts.threads, ..ConvertOptions::default() };
-    let px = img.convert(PixelFormat::RGBA8, &co)?.to_bytes();
     // Distinct colours in order of first appearance, with their pixel counts.
     let mut index: KeyMap<usize> = KeyMap::default();
     let mut seen: Vec<([u8; 4], u64)> = Vec::new();
-    for c in px.chunks_exact(4) {
-        let c = if c[3] == 0 { [0; 4] } else { [c[0], c[1], c[2], c[3]] };
-        let n = seen.len();
-        let i = *index.entry(u32::from_be_bytes(c)).or_insert(n);
-        if i == n {
-            seen.push((c, 0));
+    for i in 0..count {
+        let px = pixels(i)?;
+        for &c in px.as_chunks::<4>().0 {
+            let c = if c[3] == 0 { [0; 4] } else { c };
+            let n = seen.len();
+            let i = *index.entry(u32::from_be_bytes(c)).or_insert(n);
+            if i == n {
+                seen.push((c, 0));
+            }
+            seen[i].1 += 1;
         }
-        seen[i].1 += 1;
     }
     let reserve = &opts.reserve;
     let budget = limit - reserve.len();

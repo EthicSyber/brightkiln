@@ -7,7 +7,6 @@
 
 /// Which flavour of LZW a stream uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // GIF arrives in a later piece
 pub(crate) enum Variant {
     /// GIF: codes least significant bit first, a clear code of `1 << min_code_size`, no early change.
     Gif {
@@ -264,8 +263,9 @@ impl Decoder {
 /// Slots in the encoder's string table (a power of two, about twice the most entries it ever holds).
 const HASH_SLOTS: usize = 1 << 13;
 
-/// The TIFF LZW encoder (compression 5): codes most significant bit first, 8-bit roots, the code width growing one
-/// code early, a clear code first and whenever the table fills, and the end code last.
+/// The LZW encoder. TIFF (compression 5): codes most significant bit first, 8-bit roots, the code width growing
+/// one code early. GIF: codes least significant bit first, roots of the minimum code size, no early change. Both
+/// write a clear code first and whenever the table fills, and the end code last.
 pub(crate) struct Encoder {
     /// `(prefix << 8 | byte) + 1` per slot, 0 when empty.
     keys: Vec<u32>,
@@ -274,35 +274,78 @@ pub(crate) struct Encoder {
     width: u32,
     acc: u64,
     n: u32,
+    /// Bits of the root codes.
+    root: u32,
+    /// 1 when the width grows one code early (TIFF), else 0.
+    early: u32,
+    msb: bool,
 }
 
 impl Encoder {
+    /// The TIFF encoder.
     pub(crate) fn new() -> Encoder {
-        Encoder { keys: vec![0; HASH_SLOTS], codes: vec![0; HASH_SLOTS], next: 258, width: 9, acc: 0, n: 0 }
+        Encoder::with(8, 1, true)
+    }
+
+    /// The GIF encoder for roots of `min_code_size` bits (2 to 8).
+    pub(crate) fn gif(min_code_size: u8) -> Encoder {
+        Encoder::with(min_code_size.clamp(2, 8) as u32, 0, false)
+    }
+
+    fn with(root: u32, early: u32, msb: bool) -> Encoder {
+        let mut e = Encoder {
+            keys: vec![0; HASH_SLOTS],
+            codes: vec![0; HASH_SLOTS],
+            next: 0,
+            width: 0,
+            acc: 0,
+            n: 0,
+            root,
+            early,
+            msb,
+        };
+        e.reset();
+        e
+    }
+
+    fn clear(&self) -> u32 {
+        1 << self.root
     }
 
     #[inline]
     fn put(&mut self, code: u32, out: &mut Vec<u8>) {
-        self.acc = (self.acc << self.width) | code as u64;
-        self.n += self.width;
-        while self.n >= 8 {
-            self.n -= 8;
-            out.push((self.acc >> self.n) as u8);
+        if self.msb {
+            self.acc = (self.acc << self.width) | code as u64;
+            self.n += self.width;
+            while self.n >= 8 {
+                self.n -= 8;
+                out.push((self.acc >> self.n) as u8);
+            }
+        } else {
+            self.acc |= (code as u64) << self.n;
+            self.n += self.width;
+            while self.n >= 8 {
+                out.push(self.acc as u8);
+                self.acc >>= 8;
+                self.n -= 8;
+            }
         }
     }
 
     fn reset(&mut self) {
         self.keys.fill(0);
-        self.next = 258;
-        self.width = 9;
+        self.next = self.clear() + 2;
+        self.width = self.root + 1;
     }
 
-    /// Codes `data` as one whole stream (clear code first, end code last), appended to `out`.
+    /// Codes `data` as one whole stream (clear code first, end code last), appended to `out`. Every byte of
+    /// `data` must be below `1 << root bits` (always true for TIFF).
     pub(crate) fn encode(&mut self, data: &[u8], out: &mut Vec<u8>) {
         self.reset();
         self.acc = 0;
         self.n = 0;
-        self.put(256, out);
+        let clear = self.clear();
+        self.put(clear, out);
         let mask = HASH_SLOTS - 1;
         if let Some((&first, rest)) = data.split_first() {
             let mut cur = first as u32;
@@ -321,13 +364,11 @@ impl Encoder {
                         self.keys[h] = key;
                         self.codes[h] = self.next as u16;
                         self.next += 1;
-                        if self.next + 1 > 1 << self.width {
-                            if self.width == 12 {
-                                self.put(256, out);
-                                self.reset();
-                            } else {
-                                self.width += 1;
-                            }
+                        if self.next as usize >= MAX_CODES {
+                            self.put(clear, out);
+                            self.reset();
+                        } else if self.next + self.early > 1 << self.width {
+                            self.width += 1;
                         }
                         cur = b as u32;
                         break;
@@ -338,21 +379,66 @@ impl Encoder {
             self.put(cur, out);
             // the decoder adds an entry for this last code too, which can widen the end code
             self.next += 1;
-            if self.next + 1 > 1 << self.width && self.width < 12 {
+            if self.next + self.early > 1 << self.width && self.width < 12 {
                 self.width += 1;
             }
         }
-        self.put(257, out);
+        self.put(clear + 1, out);
         if self.n > 0 {
-            out.push((self.acc << (8 - self.n)) as u8);
+            if self.msb {
+                out.push((self.acc << (8 - self.n)) as u8);
+            } else {
+                out.push(self.acc as u8);
+            }
             self.n = 0;
         }
+        self.acc = 0;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_encoder_round_trips_at_every_code_size() {
+        for mcs in 2..=8u8 {
+            let top = 1u32 << mcs;
+            for n in [0usize, 1, 2, 5, 300, 5000, 70_000] {
+                // a mix of runs and noise, so strings grow and the table fills and is cleared
+                let mut x = 12345u32 ^ n as u32;
+                let d: Vec<u8> = (0..n)
+                    .map(|i| {
+                        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                        if (i / 64).is_multiple_of(2) {
+                            (i as u32 / 200 % top) as u8
+                        } else {
+                            ((x >> 16) % top) as u8
+                        }
+                    })
+                    .collect();
+                let mut z = Vec::new();
+                Encoder::gif(mcs).encode(&d, &mut z);
+                let mut out = vec![0u8; n];
+                let mut pos = 0;
+                let st =
+                    Decoder::new(Variant::Gif { min_code_size: mcs }).decode(&mut LsbBits::new(&z), &mut out, &mut pos);
+                assert_eq!(pos, n, "mcs {mcs} n {n}");
+                assert_eq!(out, d, "mcs {mcs} n {n}");
+                if n > 0 {
+                    // the end code follows the last pixel
+                    let mut more = vec![0u8; n + 1];
+                    let mut p = 0;
+                    let st2 = Decoder::new(Variant::Gif { min_code_size: mcs })
+                        .decode(&mut LsbBits::new(&z), &mut more, &mut p)
+                        .unwrap();
+                    assert_eq!((st2, p), (Status::End, n));
+                } else {
+                    assert_eq!(st.unwrap(), Status::Full);
+                }
+            }
+        }
+    }
 
     #[test]
     fn encoder_matches_the_plain_one() {

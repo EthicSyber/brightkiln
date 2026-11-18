@@ -15,7 +15,43 @@ module others will reuse.
 - `Raster`: `shell`, `with_tiles`, `put_row`, `from_bytes`, `set_palette`, `convert`, `read_rect`, `write_rect`;
   `raster::alloc_zeroed` for fallible buffers.
 - `Runner`: `bands`, crate-private `items`.
-- LZW (`imaging/lzw.rs`): one string table, for TIFF now and GIF later.
+- LZW (`imaging/lzw.rs`): one string table for TIFF and GIF; `Decoder::new(Variant)`, `Encoder::new()` (TIFF) and
+  `Encoder::gif(min_code_size)` (LSB first, no early change, a clear code when the table reaches 4096).
+- `quantize::quantize_with(count, pixels, opts)`: one palette over several images (frames), given one at a time as
+  8-bit RGBA; `quantize` is the one-image case (results unchanged).
+
+## Animations (`imaging/anim.rs`, 4f1)
+
+- `AnimatedRaster` (canvas, `frames: Vec<AnimFrame>`, `plays` with 0 forever, `background`, `still`, `meta`);
+  `AnimFrame` (raster in any format, `x`, `y`, `Delay { num, den }` with den 0 = 100, `Dispose`, `Blend`). Frames
+  are kept as stored; `canvases(&ComposeOptions)` composes one canvas at a time (RGBA8 or RGBA16, transparent or
+  the file's background, `OverMath::Exact` or `Libwebp`), holding one saved rectangle for `Previous`.
+  `compose_frame`, `from_canvases(pictures, crop)`, `validate`, `still_image`.
+- `frame_rgba8` / `frame_pixels`: a frame as RGBA bytes, with a palette fast path (test counter `INDEXED_FAST`);
+  indices past a palette are clear. `over8` (rounded exact), `over8_libwebp` (libwebp's
+  `BlendPixelRowNonPremult`, opaque pixels kept), `over16`.
+- `Limits::max_frames` and `max_animation_bytes` (decoded frame bytes as stored), checked with
+  `Limits::check_frame(frames, total, bytes)`.
+- `file.rs`: `decode_animated` / `open_animated` (GIF every frame, other formats one frame), `encode_animated` /
+  `save_animated` (GIF; others take one frame as its canvas), `Format::can_animate`.
+
+## GIF (`imaging/gif/`, 4f1)
+
+- `mod.rs`: `parse(bytes, opts, Pass)` walks the blocks once (`Count`: count images; `First`: decode the first,
+  count the rest; `All`); `Blocks` reads LZW codes across sub-blocks; `chain_end` / `chain_data` walk sub-block
+  chains. Frames stay indexed with their table, padded with opaque black only up to the largest index used, the
+  transparent index as alpha 0; disposal 2/3 map to `Background`/`Previous`, everything is `Blend::Over`. Damage:
+  a damaged first frame is an error (`allow_partial` keeps it), a later one ends the animation with a warning.
+  `decode` places the first frame on the screen (indexed with a clear fill when it can, else RGBA8).
+- `encode.rs`: frames are cut to binary alpha (`prep`), one global palette from all frames (`quantize_with`; an
+  indexed palette shared by every frame is kept as it is, with its indices), `Tables::Auto` gives a frame an exact
+  local table when the global one is not exact for it or when that is smaller; colours already in a table are
+  mapped exactly, others with the dither laid on canvas coordinates. `needs_canvases` checks on transparency masks
+  whether a `Blend::Source` frame clears what GIF would keep; then the composed canvases are written instead (full
+  frames, disposed to background). The transparent index is written whenever the table has a clear entry.
+- Reference behaviour (4f1 corpus): our transparent-background canvases match Pillow 12.3's frames (RGB zeroed
+  under alpha 0) on every frame of gifsicle- and Pillow-made files; Pillow paints disposal 2 with the background
+  colour only in files without transparency, so `ComposeBackground::FileColour` is not what Pillow does there.
 
 ## WebP
 

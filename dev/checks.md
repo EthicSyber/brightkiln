@@ -9,7 +9,8 @@ Check jobs record each step's real exit code. All of these must pass:
   Read the whole log for every `FAILED`, not only the targets the piece touched.
 - The fuzz targets the piece touches built and run for a while (say how long), and the other image fuzz targets
   built (`cargo fuzz build -O` builds them all): tiff_roundtrip, decode_tiff, decode_bmp, decode_qoi, decode_image,
-  decode_png, decode_jpeg, png_roundtrip, decode_pnm, decode_webp, webp_roundtrip.
+  decode_png, decode_jpeg, png_roundtrip, decode_pnm, decode_webp, webp_roundtrip, decode_gif,
+  decode_animation, animation_roundtrip.
 - pytest `python/tests/test_adjust_reference.py`, `test_composite_reference.py` and `test_resample_reference.py`.
 - `cargo rustdoc --no-default-features --lib -- -D warnings -W missing_docs`.
 - rustfmt `--check` on the changed files.
@@ -24,8 +25,8 @@ Check jobs record each step's real exit code. All of these must pass:
 
 ## Setup job (background, rerunnable)
 
-- apt: `libasound2-dev libx11-xcb-dev libxcb1-dev xdotool xvfb valgrind libtiff-tools webp rustc-1.91 cargo-1.91
-  rust-1.91-clippy rustfmt-1.91`; link `/usr/lib/rust-1.91/bin/*` into `/usr/local/bin`. `webp` gives `cwebp`,
+- apt: `libasound2-dev libx11-xcb-dev libxcb1-dev xdotool xvfb valgrind libtiff-tools webp giflib-tools gifsicle
+  rustc-1.91 cargo-1.91 rust-1.91-clippy rustfmt-1.91`; link `/usr/lib/rust-1.91/bin/*` into `/usr/local/bin`. `webp` gives `cwebp`,
   `dwebp`, `webpinfo`, `webpmux`, `img2webp`.
 - pip (`--break-system-packages`): `pytest numpy scipy hypothesis pillow tifffile imagecodecs scikit-image`.
 - `cargo install cargo-fuzz` (stable, used with `RUSTC_BOOTSTRAP=1`); `cargo install cbindgen --version 0.26.0
