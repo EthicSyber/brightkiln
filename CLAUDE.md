@@ -1,0 +1,37 @@
+# brightkiln: notes for Claude
+
+brightkiln is one library for games, the tools to make them and media processing: a Rust core written in-house,
+reachable from Rust, from C (a stable C ABI, header made by cbindgen) and from Python (ctypes bindings in
+`python/brightkiln`). See [README.md](README.md) for what is in, [ROADMAP.md](ROADMAP.md) for the versions ahead and
+[CHANGELOG.md](CHANGELOG.md) for every piece done.
+
+Read these too before starting a piece:
+
+- [dev/plan.md](dev/plan.md): the current version's pieces, what is done, what is next.
+- [dev/rules.md](dev/rules.md): the rules every piece follows (API, results, safety, tests, lints, delivery).
+- [dev/checks.md](dev/checks.md): the checks before delivery and the sandbox setup job.
+- [dev/sandbox.md](dev/sandbox.md): lessons from earlier chats about working in the Linux build sandbox.
+- [dev/internals.md](dev/internals.md): internals worth reusing, and notes on the codecs written so far.
+
+A piece's prompt says what is new (goal, scope, anything that overrides these files); these files hold the rest.
+
+## How a piece goes
+
+- The maintainer sends a tarball of the repo at a commit, and the piece's prompt. Start with a short proposal when the
+  prompt asks for one, and write code only after it is approved.
+- Lean mode: short messages, no restating, long work in background jobs, few polls.
+- Deliver one tarball of changed and new files against the base commit (say which files are deleted), applied with
+  `cd ~/Downloads/bk/brightkiln-0.4.1 && tar xf ~/Downloads/<name>.tar.gz`, plus one CHANGELOG bullet for the piece.
+- The maintainer runs `scripts/test_all.sh` and the benches on an M4 Pro Mac, then commits.
+- Add what a piece teaches to `dev/sandbox.md` (or the other `dev/` files) in the same delivery.
+
+## Layout
+
+- `src/lib.rs`; engine modules (`surface`, `sprite`, `window_size`, `ui/`, `ecs/`, `collide/`, `tiles`,
+  `particles`, `audio/`, `data/`, `gpu/`, ...); `src/ffi_*.rs` are the C API.
+- `src/compress/`: inflate, deflate, zlib, gzip, Huffman tables, `Limits`.
+- `src/imaging/`: `Raster`, `Runner` and the codecs (`png/`, `jpeg/`, `bmp.rs`, `qoi.rs`, `tiff/`, `webp/`, `pnm.rs`),
+  `file.rs` (`Format`, `decode` / `encode`), `filter/`, `resample/`, `adjust/`, `composite/`, `meta.rs`, `orient.rs`.
+- `include/`: the generated C header (`scripts/gen_header.sh`, checked by `scripts/check_header.sh`).
+- `tests/`: integration tests (`tests/support/` holds the test writers); `fuzz/`: cargo-fuzz targets;
+  `python/tests/`: pytest, including the reference tests; `docs/`: the guides.

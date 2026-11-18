@@ -9,6 +9,8 @@ keywords = ["graphics", "game-engine", "2d", "software-renderer", "ffi"]
 categories = ["graphics", "game-engines", "rendering"]
 # Keep private/unpublished until the project is ready; remove this line to allow `cargo publish`.
 publish = false
+# Notes for AI assistants and development, not part of the package.
+exclude = ["CLAUDE.md", "dev/"]
 
 [features]
 default = ["window", "audio"]
