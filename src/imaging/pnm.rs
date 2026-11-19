@@ -69,6 +69,57 @@ impl Cursor<'_> {
     }
 }
 
+/// The size, channels and bytes per sample of a PNM or PFM file, from its header alone.
+pub(crate) fn header(bytes: &[u8]) -> Result<(u64, u64, usize, usize), ImagingError> {
+    if bytes.len() < 2 || bytes[0] != b'P' {
+        return Err(ImagingError::format("not a PNM file"));
+    }
+    let kind = bytes[1];
+    let mut c = Cursor { b: bytes, i: 2 };
+    let size = |maxval: u64| if maxval > 255 { 2 } else { 1 };
+    match kind {
+        b'1'..=b'6' => {
+            let w = c.number()?;
+            let h = c.number()?;
+            let bitmap = kind == b'1' || kind == b'4';
+            let maxval = if bitmap { 1 } else { c.number()? };
+            let channels = if matches!(kind, b'3' | b'6') { 3 } else { 1 };
+            Ok((w, h, channels, size(maxval)))
+        }
+        b'7' => {
+            let (mut w, mut h, mut depth, mut maxval) = (None, None, None, None);
+            loop {
+                match c.token()? {
+                    b"ENDHDR" => break,
+                    b"WIDTH" => w = Some(c.number()?),
+                    b"HEIGHT" => h = Some(c.number()?),
+                    b"DEPTH" => depth = Some(c.number()?),
+                    b"MAXVAL" => maxval = Some(c.number()?),
+                    b"TUPLTYPE" => {
+                        while c.i < c.b.len() && c.b[c.i] != b'\n' {
+                            c.i += 1;
+                        }
+                    }
+                    _ => return Err(ImagingError::format("PAM header has an unknown field")),
+                }
+            }
+            let (Some(w), Some(h), Some(depth), Some(maxval)) = (w, h, depth, maxval) else {
+                return Err(ImagingError::format("PAM header misses WIDTH, HEIGHT, DEPTH or MAXVAL"));
+            };
+            if !(1..=4).contains(&depth) {
+                return Err(ImagingError::format("unsupported PAM depth"));
+            }
+            Ok((w, h, depth as usize, size(maxval)))
+        }
+        b'f' | b'F' => {
+            let w = c.number()?;
+            let h = c.number()?;
+            Ok((w, h, if kind == b'F' { 3 } else { 1 }, 4))
+        }
+        _ => Err(ImagingError::format("not a PNM file")),
+    }
+}
+
 /// Reads a PNM or PFM file.
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Raster, ImagingError> {
     if bytes.len() < 2 || bytes[0] != b'P' {

@@ -42,6 +42,7 @@
 
 pub mod adjust;
 mod anim;
+pub mod batch;
 pub mod bmp;
 pub mod composite;
 mod convert;
@@ -57,6 +58,7 @@ mod meta;
 mod orient;
 pub mod png;
 pub mod pnm;
+mod probe;
 pub mod qoi;
 mod quantize;
 mod raster;
@@ -80,6 +82,8 @@ pub use meta::{
     Background, Chromaticities, ChunkPlace, Density, DensityUnit, IccProfile, ImageMeta, Orientation, RawChunk,
     RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
 };
+pub use orient::auto_orient;
+pub use probe::{probe, Probe};
 pub use quantize::{grey_palette, quantize, uniform_palette, QuantizeOptions};
 pub use raster::{Raster, TILE};
 pub use runner::Runner;

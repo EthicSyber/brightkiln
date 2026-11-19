@@ -20,6 +20,26 @@ module others will reuse.
 - `quantize::quantize_with(count, pixels, opts)`: one palette over several images (frames), given one at a time as
   8-bit RGBA; `quantize` is the one-image case (results unchanged).
 
+## Pipelines (`imaging/batch/`, 4g1)
+
+- `step.rs`: `Step` and `run(step, raster, meta, &ApplyOptions)`, one arm per variant calling the public operation;
+  `fo` / `ao` and the `with_base!` macro put the run's threads and cancel flag into a step's `base` options (nothing
+  else changes). `Overlay::place` sizes and places an overlay; `pad_to` is `resample::crop::copy_region` (the same
+  pixels as pad then crop). `MetaParts::strip` never touches `orientation`.
+- `geometry.rs`: `Size::resolve` (f64, `round`, at least 1; Fit/Fill compare `a·h` with `b·w` in integers to
+  pick the exact side), `Region::resolve`, `Anchor::place` (middle = `div_euclid(2)`, so negative offsets round
+  down).
+- `mod.rs`: `apply_at` / `apply_animated_at` return the step index (and frame) with the error, for 4g2's
+  `ItemResult::step`; `step_error` makes `step i (name)[, frame f]: ...` (never for `Cancelled`, nor for errors
+  before any step, index `usize::MAX`). Animations: all canvases held (`max_animation_bytes`), each step over all
+  canvases in turn, so joint steps see every frame: `adjust::histogram::auto_many` / `equalize_many` (summed
+  histograms; one image is exactly the old path) and `quantize_with` + `convert` with the palette (as
+  `to_indexed` does); a montage would leak error diffusion and ordered dither across frames, so don't.
+- `probe.rs`: `imaging::probe` over each format's own `probe` / `header` (`pnm::header` added); the
+  probe_image fuzz target checks probed format and size against `decode` with `apply_orientation: false`.
+- `orient.rs`: `auto_orient` = `orient(meta.orientation)`, orientation Normal, EXIF tag set to 1 (what the PNG,
+  JPEG and WebP decoders do on load; TIFF clears the field).
+
 ## Animations (`imaging/anim.rs`, 4f1)
 
 - `AnimatedRaster` (canvas, `frames: Vec<AnimFrame>`, `plays` with 0 forever, `background`, `still`, `meta`);

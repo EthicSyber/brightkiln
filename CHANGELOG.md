@@ -468,6 +468,26 @@
   and decode_webp; APNG and animated WebP rows in tests/imaging_codecs_bench.rs. Assertions changed in
   tests/imaging_gif.rs `the_one_way_in_and_out`: PNG and WebP can animate, and PNG animations are written instead
   of "PNG writing of animations is not supported yet".
+- Piece 4g1, pipelines: new module `imaging::batch` with `Pipeline` (built with `then` / `push`), `Step` (one
+  variant per existing operation, holding that operation's own options: `AutoOrient`, `Orient`, `Rotate`, `Crop`,
+  `Pad`, `PadTo`, `Resize`, every filter, every adjustment, `SetAlpha` / `MultiplyAlpha`, `Overlay` for
+  watermarks, `Convert`, `Quantize`, `Meta`, `Custom`), `ApplyOptions` (threads, cancel flag, animation limits and
+  compose options, replacing each step's own threads and cancel) and `Applied`; `Pipeline::apply` gives exactly
+  what the same calls by hand give (each step's hand call is named in its docs, and errors name the step:
+  `step 2 (resize): ...`); `Pipeline::apply_animated` runs the steps on composed canvases and rebuilds the frames
+  with `AnimatedRaster::from_canvases` (delays, plays, background, metadata kept; the APNG default image through
+  `apply`), with `AutoLevels`, `AutoContrast` and `Equalize` measured over every frame together and `Quantize` making
+  one palette (crate-private `auto_many` / `equalize_many` in `adjust`, the one-image results unchanged). Helpers
+  that resolve against each image's size: `Size` (exact, width, height, fit, fill, long or short edge, scale; sides
+  rounded half away from zero), `Region` (pixels, fractions, aspect), `Anchor` (nine places), `Overlay` /
+  `OverlayScale` (`Overlay::place`), `MetaEdit` / `MetaParts`, `CustomStep`. New `imaging::auto_orient` (the
+  orientation loading applies, for an image loaded without it; equal to loading with it for PNG, WebP and TIFF in
+  every orientation) and `imaging::probe` / `Probe` (format, stored size, decoded bytes per pixel, animation and frame
+  count from the header alone, all formats). Tests in tests/imaging_batch.rs (every step against its hand call on
+  8-bit RGBA and 16-bit RGB on 1, 3 and all threads, chains, animations against canvases by hand, joint steps
+  against one tall image of every canvas); python/tests/test_batch_reference.py checks ten pipelines against Pillow
+  12.3 (moves, crops and padding exact; resizing, box blur, auto levels, grey and watermarks within one code); new
+  fuzz target probe_image.
 
 ## 0.32.0 (2026-11-11)
 

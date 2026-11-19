@@ -14,10 +14,22 @@ it did.
   rework · 4d1 lossless WebP decode · 4d2 lossy WebP decode with ALPH · 4e1 lossless WebP encode · 4e2 VP8L decode
   fast paths (and a faster lossy loop filter) · 4f1 the animation type (`AnimatedRaster`), composing, GIF read and
   write · 4f2 APNG and animated WebP read and write (4f done)
+- 4g1 pipelines (`imaging::batch`: `Pipeline`, `Step`, `apply` / `apply_animated`, `Size` / `Region` / `Anchor` /
+  `Overlay`), `auto_orient`, `probe`
 
 ## Next, in order
 
-- **4g** batch pipelines over folders.
+- **4g2** batch runs (the approved design): `Batch` with `Input` (files, folders
+  sorted by path bytes, bytes, images, animations; `Select`), `Output` (folder with `Template` and
+  `keep_structure`, memory, sink in item order), `OutputFormat`, `Existing` (default `Error`), `AnimationIn` /
+  `AnimationOut` (default `FirstFrame` with a warning), `RunOptions` (threads, `in_flight`, `max_in_flight_bytes`
+  2 GiB through `probe`, `stop_on_error`, cancel, `on_item`, `Progress`, `DryRun`), ordered commit (item i renames
+  its temporary file only after every earlier item), `Report` / `ItemResult` / `ItemStatus` / `Totals`; files open
+  with `apply_orientation: false` so `Step::AutoOrient` turns them; the bench row (64 mixed images, AutoOrient,
+  LongEdge 1600, Sharpen, PNG out for PNG/JPEG and lossless WebP for WebP, 1 and all threads, against a hand loop).
+- **4g3** the text form: `brightkiln_pipeline` / `brightkiln_batch` version 1 through `brightkiln::data`, one-key
+  step objects, defaults left out, unknown keys errors with line and column, images by path, the batch_text fuzz
+  target; then 4g done.
 - **4h** JPEG encoder.
 - **4i** lossy WebP encode, and lossy frames in `webp::encode_animated` (4f2 writes every frame lossless).
 - **Piece 5**: the C API and Python for all of imaging.

@@ -1,7 +1,8 @@
 //! Turning and mirroring a raster by an EXIF [`Orientation`].
 
+use super::meta::{exif_orientation, exif_set_orientation};
 use super::raster::alloc_zeroed;
-use super::{ImagingError, Orientation, Raster, Runner};
+use super::{ImageMeta, ImagingError, Orientation, Raster, Runner};
 use std::sync::Arc;
 
 /// The stored pixel shown at display position (`dx`, `dy`) of an image stored `w` x `h`.
@@ -62,4 +63,31 @@ impl Raster {
         })?;
         Ok(shell.with_tiles(tiles).with_palette(self.palette().to_vec()))
     }
+}
+
+/// The image turned as its metadata's orientation says, with metadata that says it is turned: the
+/// [`ImageMeta::orientation`] still to apply is done and set to [`Orientation::Normal`], and an orientation tag in
+/// the EXIF data is set to 1. That is what loading with `apply_orientation` does, for an image loaded without it
+/// (an image already turned comes back as it is).
+///
+/// ```
+/// use brightkiln::imaging::{auto_orient, ImageMeta, Orientation, PixelFormat, Raster};
+///
+/// let img = Raster::new(3, 2, PixelFormat::GREY8).unwrap();
+/// let meta = ImageMeta { orientation: Orientation::Rotate90, ..ImageMeta::default() };
+/// let (turned, m) = auto_orient(&img, &meta).unwrap();
+/// assert_eq!((turned.width(), turned.height(), m.orientation), (2, 3, Orientation::Normal));
+/// ```
+pub fn auto_orient(r: &Raster, meta: &ImageMeta) -> Result<(Raster, ImageMeta), ImagingError> {
+    let mut m = meta.clone();
+    let out = r.orient(m.orientation)?;
+    m.orientation = Orientation::Normal;
+    if let Some(exif) = m.exif.as_mut() {
+        if let Some((o, at, big)) = exif_orientation(exif) {
+            if o != Orientation::Normal {
+                exif_set_orientation(exif, at, big, Orientation::Normal);
+            }
+        }
+    }
+    Ok((out, m))
 }

@@ -395,13 +395,41 @@ fn level_for(r: Option<(f32, f32)>, to_linear: bool) -> Level {
     }
 }
 
-fn auto(img: &Raster, o: &AutoLevels, joint: bool) -> Result<Levels, ImagingError> {
+/// The histograms of several rasters of one format, summed (one raster: [`hist_for`] itself).
+fn hist_many(imgs: &[&Raster], base: &AdjustOptions) -> Result<Histogram, ImagingError> {
+    let mut h = hist_for(imgs[0], base)?;
+    for img in &imgs[1..] {
+        let o = hist_for(img, base)?;
+        for (a, b) in h.channels.iter_mut().zip(&o.channels) {
+            a.add(b);
+        }
+        if let (Some(a), Some(b)) = (h.luma.as_mut(), o.luma.as_ref()) {
+            a.add(b);
+        }
+        h.pixels = h.pixels.saturating_add(o.pixels);
+    }
+    Ok(h)
+}
+
+/// CMYK rasters converted to RGB (others as they are).
+fn rgb_all<'a>(imgs: &[&'a Raster]) -> Result<Vec<std::borrow::Cow<'a, Raster>>, ImagingError> {
+    imgs.iter()
+        .map(|img| Ok(rgb_if_cmyk(img)?.map_or(std::borrow::Cow::Borrowed(*img), std::borrow::Cow::Owned)))
+        .collect()
+}
+
+/// The automatic levels measured over several rasters of one format together (one raster: the plain settings).
+pub(crate) fn auto_many(imgs: &[&Raster], o: &AutoLevels, joint: bool) -> Result<Levels, ImagingError> {
     if !(0.0..0.5).contains(&o.clip) {
         return Err(ImagingError::invalid("the clip share is 0..0.5"));
     }
-    let conv = rgb_if_cmyk(img)?;
-    let img = conv.as_ref().unwrap_or(img);
-    let h = hist_for(img, &o.base)?;
+    if imgs.is_empty() {
+        return Err(ImagingError::invalid("no images to measure"));
+    }
+    let conv = rgb_all(imgs)?;
+    let refs: Vec<&Raster> = conv.iter().map(|c| c.as_ref()).collect();
+    let img = refs[0];
+    let h = hist_many(&refs, &o.base)?;
     let to_lin = linear(&o.base, false) && img.format().space == ColorSpace::Srgb;
     let mut l = Levels { base: o.base.clone(), ..Default::default() };
     let colour = if img.format().mode.has_color() { 3 } else { 1 };
@@ -416,6 +444,10 @@ fn auto(img: &Raster, o: &AutoLevels, joint: bool) -> Result<Levels, ImagingErro
         (l.red, l.green, l.blue) = (r, g, b);
     }
     Ok(l)
+}
+
+fn auto(img: &Raster, o: &AutoLevels, joint: bool) -> Result<Levels, ImagingError> {
+    auto_many(&[img], o, joint)
 }
 
 /// The levels [`auto_levels`] applies: for each colour channel (grey images: the master), the stored values
@@ -444,7 +476,7 @@ pub fn auto_contrast(img: &Raster, o: &AutoLevels) -> Result<Raster, ImagingErro
     apply_auto(img, &auto_contrast_settings(img, o)?)
 }
 
-fn apply_auto(img: &Raster, l: &Levels) -> Result<Raster, ImagingError> {
+pub(crate) fn apply_auto(img: &Raster, l: &Levels) -> Result<Raster, ImagingError> {
     match rgb_if_cmyk(img)? {
         Some(rgb) if [&l.master, &l.red, &l.green, &l.blue].iter().all(|v| v.is_identity()) => Ok(rgb),
         Some(rgb) => levels(&rgb, l),
@@ -567,13 +599,24 @@ impl PointOp for EqLuma {
 /// change of the luma is added to every colour channel. A channel whose values all lie in one bin is left as it
 /// is. On the stored values by default; alpha is kept.
 pub fn equalize(img: &Raster, o: &Equalize) -> Result<Raster, ImagingError> {
-    let conv = rgb_if_cmyk(img)?;
-    let img = conv.as_ref().unwrap_or(img);
+    let mut out = equalize_many(&[img], o)?;
+    Ok(out.remove(0))
+}
+
+/// [`equalize`] over several rasters of one format together: one mapping from their summed counts, applied to
+/// each (one raster: [`equalize`] itself).
+pub(crate) fn equalize_many(imgs: &[&Raster], o: &Equalize) -> Result<Vec<Raster>, ImagingError> {
+    if imgs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let conv = rgb_all(imgs)?;
+    let imgs: Vec<&Raster> = conv.iter().map(|c| c.as_ref()).collect();
+    let img = imgs[0];
     let lin = linear(&o.base, false) && img.format().space == ColorSpace::Srgb;
     let colour = if img.format().mode.has_color() { 3 } else { 1 };
     match o.by {
         EqualizeBy::PerChannel => {
-            let h = hist_for(img, &o.base)?;
+            let h = hist_many(&imgs, &o.base)?;
             let t: Vec<Option<Vec<f32>>> = (0..colour).map(|c| eq_table(&h.channels[c])).collect();
             let depth = h.depth;
             let (n, max) = match depth {
@@ -583,42 +626,54 @@ pub fn equalize(img: &Raster, o: &Equalize) -> Result<Raster, ImagingError> {
             };
             let bin = Binner { n, max, lo: 0.0, hi: 1.0 };
             if t.iter().all(|x| x.is_none()) {
-                return Ok(img.clone());
+                return Ok(imgs.iter().map(|i| (*i).clone()).collect());
             }
-            run(img, &o.base, false, &EqChan { t, bin, lin, depth })
+            let op = EqChan { t, bin, lin, depth };
+            imgs.iter().map(|i| run(i, &o.base, false, &op)).collect()
         }
         EqualizeBy::Luma => {
             let f = img.format();
             let n = if f.depth == Depth::U8 || f.mode == Mode::Indexed { 256 } else { 4096 };
             let wl = linear(&o.base, false);
-            let wk = Work::new(img, &o.base.filter(), wl)?;
-            if wk.empty() {
-                return wk.empty_result();
-            }
-            let (nc, alpha) = (wk.nc, wk.alpha);
-            let shell = Raster::shell(img.width(), img.height(), PixelFormat::GREY8)?;
-            let counts = wk.runner().items(shell.tile_count(), |t| {
-                let v = wk.read_straight(Src::Image(img), shell.tile_rect(t))?;
-                let mut c = vec![0u64; n];
-                for px in v.chunks_exact(nc) {
-                    if alpha && px[nc - 1] == 0.0 {
-                        continue;
-                    }
-                    let y = if colour == 1 { px[0] } else { luma3(px) };
-                    if !y.is_nan() {
-                        c[((y.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)] += 1;
-                    }
-                }
-                Ok(c)
-            })?;
             let mut all = ChannelCounts::new(n);
-            for c in counts {
-                for (a, b) in all.bins.iter_mut().zip(c) {
-                    *a += b;
+            let mut works = Vec::with_capacity(imgs.len());
+            for img in &imgs {
+                let wk = Work::new(img, &o.base.filter(), wl)?;
+                if !wk.empty() {
+                    let (nc, alpha) = (wk.nc, wk.alpha);
+                    let shell = Raster::shell(img.width(), img.height(), PixelFormat::GREY8)?;
+                    let counts = wk.runner().items(shell.tile_count(), |t| {
+                        let v = wk.read_straight(Src::Image(img), shell.tile_rect(t))?;
+                        let mut c = vec![0u64; n];
+                        for px in v.chunks_exact(nc) {
+                            if alpha && px[nc - 1] == 0.0 {
+                                continue;
+                            }
+                            let y = if colour == 1 { px[0] } else { luma3(px) };
+                            if !y.is_nan() {
+                                c[((y.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)] += 1;
+                            }
+                        }
+                        Ok(c)
+                    })?;
+                    for c in counts {
+                        for (a, b) in all.bins.iter_mut().zip(c) {
+                            *a += b;
+                        }
+                    }
                 }
+                works.push(wk);
             }
-            let Some(t) = eq_table(&all) else { return Ok(img.clone()) };
-            run(img, &o.base, false, &EqLuma { t, n })
+            let t = eq_table(&all);
+            let mut out = Vec::with_capacity(imgs.len());
+            for (img, wk) in imgs.iter().zip(&works) {
+                out.push(match &t {
+                    _ if wk.empty() => wk.empty_result()?,
+                    None => (*img).clone(),
+                    Some(t) => run(img, &o.base, false, &EqLuma { t: t.clone(), n })?,
+                });
+            }
+            Ok(out)
         }
     }
 }

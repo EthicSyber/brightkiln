@@ -43,6 +43,8 @@ GitHub). None of this applies on the maintainer's Mac.
   from an empty corpus (33 bytes after 10 minutes): give it random seeds of a few hundred bytes too;
   `decode_png` about 420 runs/s, `decode_webp` about 640. `decode_png` stops at once on a crash that is older than
   4f2 (see `dev/plan.md`): run it with `-fork=1 -ignore_crashes=1` to go on.
+- 4g1: `probe_image` did about 1 270 runs/s on 243 Pillow-made seeds (every format, a few modes and sizes,
+  animated GIF, APNG and WebP; `-max_len=65536`), with no crash in 10 minutes.
 - 4f1: `decode_gif` did about 50 runs/s and `decode_animation` about 100 runs/s on 120 GIF seeds (Pillow, gifsicle
   and our encoder's files, up to 56 KB); `animation_roundtrip` about 1 200 runs/s from an empty corpus with
   `-max_len=4096`. Round-trip harnesses compare canvases with RGB zeroed under alpha 0 (a `Blend::Source` frame keeps
@@ -92,6 +94,15 @@ GitHub). None of this applies on the maintainer's Mac.
   and in a file whose IHDR has no alpha, disposed areas become opaque black. Pillow counts a default image that is
   not part of the animation as frame 0 (`n_frames` one more). apngdis composes properly (its rounding differs from
   ours by 1 per blend of partial alpha). `pngcheck` (apt) checks APNG chunks; `webpinfo` animated WebP.
+
+## Reference tools (4g1)
+
+- Pillow 12.3 is the reference for whole pipelines (`python/tests/test_batch_reference.py`): set every step's light
+  to stored first. Its `ROTATE_90` is anticlockwise (our `Orientation::Rotate90` is Pillow's `ROTATE_270`);
+  `ImageOps.autocontrast` is per channel (our `AutoLevels`, not `AutoContrast`) and truncates its mapping (mean
+  difference about 0.5); `convert("L")` uses Rec. 601 weights (give `ConvertOptions::luma_weights`); `BOX` and
+  `alpha_composite` match exactly, `LANCZOS` within one code.
+- The setup job's `cargo install cargo-fuzz` may be missing from an earlier run: check `~/.cargo/bin` first.
 
 ## Profiling
 

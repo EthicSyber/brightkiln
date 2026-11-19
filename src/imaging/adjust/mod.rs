@@ -48,7 +48,7 @@
 mod alpha;
 mod color;
 pub(crate) mod engine;
-mod histogram;
+pub(crate) mod histogram;
 mod tone;
 
 pub use alpha::{alpha_from_grey, alpha_to_grey, multiply_alpha, set_alpha};

@@ -76,7 +76,7 @@
 //! ```
 
 mod affine;
-mod crop;
+pub(crate) mod crop;
 mod kernel;
 mod resize;
 mod transform;

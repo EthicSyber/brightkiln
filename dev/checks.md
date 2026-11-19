@@ -10,8 +10,9 @@ Check jobs record each step's real exit code. All of these must pass:
 - The fuzz targets the piece touches built and run for a while (say how long), and the other image fuzz targets
   built (`cargo fuzz build -O` builds them all): tiff_roundtrip, decode_tiff, decode_bmp, decode_qoi, decode_image,
   decode_png, decode_jpeg, png_roundtrip, decode_pnm, decode_webp, webp_roundtrip, decode_gif,
-  decode_animation, animation_roundtrip.
-- pytest `python/tests/test_adjust_reference.py`, `test_composite_reference.py` and `test_resample_reference.py`.
+  decode_animation, animation_roundtrip, probe_image.
+- pytest `python/tests/test_adjust_reference.py`, `test_composite_reference.py`, `test_resample_reference.py` and
+  `test_batch_reference.py`.
 - `cargo rustdoc --no-default-features --lib -- -D warnings -W missing_docs`.
 - rustfmt `--check` on the changed files.
 - clippy `--all-targets -- -D warnings -W clippy::type_complexity -W clippy::vec_init_then_push` in four
