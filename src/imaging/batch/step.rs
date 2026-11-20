@@ -26,7 +26,7 @@ use std::sync::Arc;
 /// changes a result. Steps that resolve something against the image (a [`Size`], a [`Region`], an [`Anchor`]) do
 /// it with the public `resolve` / `place` methods, so a loop written by hand can do the same.
 #[non_exhaustive]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// Turns the image as its metadata's orientation says: [`auto_orient`](crate::imaging::auto_orient).
     AutoOrient,
@@ -244,7 +244,7 @@ pub enum OverlayScale {
 /// assert_eq!(out.get_pixel(3, 2), Some([1.0, 1.0, 1.0, 1.0])); // 2 x 2 at (3, 2): 1 px from the corner
 /// assert_eq!(out.get_pixel(5, 4), Some([0.0, 0.0, 0.0, 1.0]));
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Overlay {
     /// The image drawn (cloning a raster shares its tiles).
     pub image: Raster,
@@ -490,6 +490,13 @@ impl CustomStep {
         f: impl Fn(Raster, ImageMeta) -> Result<(Raster, ImageMeta), ImagingError> + Send + Sync + 'static,
     ) -> CustomStep {
         CustomStep { name: name.into(), run: Arc::new(f) }
+    }
+}
+
+/// Equal when the names are and both run the same function (the same `Arc`).
+impl PartialEq for CustomStep {
+    fn eq(&self, o: &CustomStep) -> bool {
+        self.name == o.name && Arc::ptr_eq(&self.run, &o.run)
     }
 }
 

@@ -1,0 +1,1198 @@
+//! Round trips of every step and option, errors, and agreement with the operations' own checks.
+
+use super::steps::STEP_NAMES;
+use super::*;
+use crate::data::{Document, ReadOptions, WriteOptions};
+use crate::imaging::adjust::{
+    AdjustOptions, AutoLevels, BrightnessContrast, ChannelMixer, ColorBalance, Curve, Curves, Equalize, EqualizeBy,
+    Exposure, Gamma, Greyscale, Hsl, Level, Levels, Posterize, Threshold, Vibrance, WhiteBalance,
+};
+use crate::imaging::batch::{Anchor, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Region, Size, Step};
+use crate::imaging::composite::{BlendMode, Composite, Mask, MaskChannel, PorterDuff};
+use crate::imaging::filter::{
+    AddNoise, BlurMethod, BoxBlur, Channels, Convolve, EdgeDetect, EdgeOperator, FilterOptions, GaussianBlur, Kernel,
+    Light, Median, MorphOp, Morphology, NoiseKind, Shape, Sharpen, UnsharpMask,
+};
+use crate::imaging::resample::{Frame, Sampler, Transform};
+use crate::imaging::{
+    self, ColorSpace, ConvertOptions, Density, DensityUnit, Depth, DiffusionKernel, Dither, Edge, EncodeOptions,
+    IccProfile, ImageMeta, Mode, Orientation, PixelFormat, QuantizeOptions, Raster, Timestamp,
+};
+use crate::surface::Rect;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The i-th of `v`, cycling.
+fn pick<T: Clone>(v: &[T], i: usize) -> T {
+    v[i % v.len()].clone()
+}
+
+fn edge(i: usize) -> Edge {
+    pick(
+        &[
+            Edge::Clamp,
+            Edge::Wrap,
+            Edge::Mirror,
+            Edge::Reflect,
+            Edge::Transparent,
+            Edge::Constant([0.25, -0.0, 1.5, 0.1]),
+        ],
+        i,
+    )
+}
+
+fn light(i: usize) -> Light {
+    pick(&[Light::Auto, Light::Linear, Light::Stored], i)
+}
+
+const KERNELS: [DiffusionKernel; 7] = [
+    DiffusionKernel::FloydSteinberg,
+    DiffusionKernel::JarvisJudiceNinke,
+    DiffusionKernel::Stucki,
+    DiffusionKernel::Burkes,
+    DiffusionKernel::Sierra,
+    DiffusionKernel::SierraLite,
+    DiffusionKernel::Atkinson,
+];
+
+fn dither(i: usize) -> Dither {
+    match i % 4 {
+        0 => Dither::None,
+        1 => Dither::Ordered { size: pick(&[2, 4, 8, 16], i / 4), amount: None },
+        2 => Dither::Ordered { size: 4, amount: Some(0.3) },
+        _ => Dither::Diffusion { kernel: pick(&KERNELS, i / 4), serpentine: i % 8 == 3 },
+    }
+}
+
+fn fo(i: usize) -> FilterOptions {
+    FilterOptions { edge: edge(i), light: light(i), dither: dither(i), ..FilterOptions::default() }
+}
+
+fn ao(i: usize) -> AdjustOptions {
+    AdjustOptions { light: light(i + 1), dither: dither(i + 2), ..AdjustOptions::default() }
+}
+
+fn anchor(i: usize) -> Anchor {
+    pick(
+        &[
+            Anchor::TopLeft,
+            Anchor::Top,
+            Anchor::TopRight,
+            Anchor::Left,
+            Anchor::Centre,
+            Anchor::Right,
+            Anchor::BottomLeft,
+            Anchor::Bottom,
+            Anchor::BottomRight,
+        ],
+        i,
+    )
+}
+
+fn sampler(i: usize) -> Sampler {
+    pick(
+        &[Sampler::Nearest, Sampler::Bilinear, Sampler::CatmullRom, Sampler::Mitchell, Sampler::Lanczos3, Sampler::Box],
+        i,
+    )
+}
+
+fn shape(i: usize) -> Shape {
+    pick(
+        &[
+            Shape::Square,
+            Shape::Disk,
+            Shape::Custom { width: 3, height: 2, cells: vec![true, false, true, false, true, false] },
+        ],
+        i,
+    )
+}
+
+fn kernel(i: usize) -> Kernel {
+    match i % 4 {
+        0 => Kernel::identity(),
+        1 => Kernel::new(3, 2, vec![1.0, -2.5, 0.1, 0.0, 3.0, 1e-7]).unwrap().with_anchor(2, 0).unwrap(),
+        2 => Kernel::separable(vec![1.0, 2.0, 1.0], vec![0.25, 0.5]).unwrap(),
+        _ => Kernel::new(2, 2, vec![0.5; 4]).unwrap(),
+    }
+}
+
+fn level(i: usize) -> Level {
+    if i.is_multiple_of(2) {
+        Level::default()
+    } else {
+        Level { in_black: 0.1, in_white: 0.9, gamma: 1.25, out_black: 0.05, out_white: 0.95 }
+    }
+}
+
+fn curve(i: usize) -> Curve {
+    if i.is_multiple_of(2) {
+        Curve::default()
+    } else {
+        Curve { points: vec![[0.0, 0.1], [0.5, 0.6], [1.0, 0.9]] }
+    }
+}
+
+const ORIENTATIONS: [Orientation; 8] = [
+    Orientation::Normal,
+    Orientation::MirrorHorizontal,
+    Orientation::Rotate180,
+    Orientation::MirrorVertical,
+    Orientation::Transpose,
+    Orientation::Rotate90,
+    Orientation::Transverse,
+    Orientation::Rotate270,
+];
+
+const BLENDS: [BlendMode; 19] = [
+    BlendMode::Normal,
+    BlendMode::Multiply,
+    BlendMode::Screen,
+    BlendMode::Overlay,
+    BlendMode::Darken,
+    BlendMode::Lighten,
+    BlendMode::ColorDodge,
+    BlendMode::ColorBurn,
+    BlendMode::HardLight,
+    BlendMode::SoftLight,
+    BlendMode::Difference,
+    BlendMode::Exclusion,
+    BlendMode::Add,
+    BlendMode::Subtract,
+    BlendMode::Divide,
+    BlendMode::Hue,
+    BlendMode::Saturation,
+    BlendMode::Color,
+    BlendMode::Luminosity,
+];
+
+const OPS: [PorterDuff; 13] = [
+    PorterDuff::Clear,
+    PorterDuff::Source,
+    PorterDuff::Destination,
+    PorterDuff::Over,
+    PorterDuff::DestinationOver,
+    PorterDuff::In,
+    PorterDuff::DestinationIn,
+    PorterDuff::Out,
+    PorterDuff::DestinationOut,
+    PorterDuff::Atop,
+    PorterDuff::DestinationAtop,
+    PorterDuff::Xor,
+    PorterDuff::Lighter,
+];
+
+/// The test files: two pictures and an ICC profile, by name.
+struct Files {
+    logo: Raster,
+    mask: Raster,
+    icc: Vec<u8>,
+    map: HashMap<String, Vec<u8>>,
+}
+
+fn files() -> Files {
+    let mut logo = Raster::new(5, 3, PixelFormat::RGBA8).unwrap();
+    logo.fill([0.2, 0.4, 0.6, 0.8]);
+    let mut mask = Raster::new(5, 3, PixelFormat::new(Mode::GreyAlpha, Depth::U8)).unwrap();
+    mask.fill([0.5, 0.5, 0.5, 0.25]);
+    let enc = |r: &Raster| imaging::encode(r, &ImageMeta::default(), &EncodeOptions::Qoi).unwrap();
+    let icc: Vec<u8> = (0..200u32).map(|v| (v * 7 % 251) as u8).collect();
+    let mut map = HashMap::new();
+    map.insert("logo.qoi".to_string(), enc(&logo));
+    map.insert("pics/mask.qoi".to_string(), enc(&mask));
+    map.insert("p.icc".to_string(), icc.clone());
+    // the same pictures as read back
+    let logo = imaging::decode(&map["logo.qoi"], &Default::default()).unwrap().raster;
+    let mask = imaging::decode(&map["pics/mask.qoi"], &Default::default()).unwrap().raster;
+    Files { logo, mask, icc, map }
+}
+
+fn load_options(f: &Files) -> LoadOptions {
+    let map = f.map.clone();
+    let read = move |p: &Path| {
+        map.get(p.to_str().unwrap_or("")).cloned().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+    };
+    LoadOptions { files: Some(Arc::new(read)), ..LoadOptions::default() }
+}
+
+/// The variant's index in [`Step`], with no wildcard: a new variant fails to compile here until it has samples.
+fn variant_index(s: &Step) -> usize {
+    match s {
+        Step::AutoOrient => 0,
+        Step::Orient(_) => 1,
+        Step::Rotate { .. } => 2,
+        Step::Crop(_) => 3,
+        Step::Pad { .. } => 4,
+        Step::PadTo { .. } => 5,
+        Step::Resize { .. } => 6,
+        Step::GaussianBlur(_) => 7,
+        Step::BoxBlur(_) => 8,
+        Step::Sharpen(_) => 9,
+        Step::UnsharpMask(_) => 10,
+        Step::Convolve(_) => 11,
+        Step::Median(_) => 12,
+        Step::Morphology(_) => 13,
+        Step::AddNoise(_) => 14,
+        Step::DetectEdges(_) => 15,
+        Step::BrightnessContrast(_) => 16,
+        Step::Exposure(_) => 17,
+        Step::Gamma(_) => 18,
+        Step::Levels(_) => 19,
+        Step::Curves(_) => 20,
+        Step::Invert(_) => 21,
+        Step::Posterize(_) => 22,
+        Step::Threshold(_) => 23,
+        Step::Hsl(_) => 24,
+        Step::Vibrance(_) => 25,
+        Step::ColorBalance(_) => 26,
+        Step::WhiteBalance(_) => 27,
+        Step::Greyscale(_) => 28,
+        Step::ChannelMixer(_) => 29,
+        Step::AutoLevels(_) => 30,
+        Step::AutoContrast(_) => 31,
+        Step::Equalize(_) => 32,
+        Step::SetAlpha { .. } => 33,
+        Step::MultiplyAlpha { .. } => 34,
+        Step::Overlay(_) => 35,
+        Step::Convert { .. } => 36,
+        Step::Quantize(_) => 37,
+        Step::Meta(_) => 38,
+        Step::Custom(_) => 39,
+    }
+}
+
+/// The i-th sample of every step with a text form (i = 0: the defaults where a step has them).
+fn samples(i: usize, f: &Files) -> Vec<Step> {
+    let k = i as f32;
+    let sizes = [
+        Size::Exact(10, 20),
+        Size::Width(30),
+        Size::Height(1),
+        Size::Fit(64, 48),
+        Size::Fill(5, 5),
+        Size::LongEdge(1200),
+        Size::ShortEdge(7),
+        Size::Scale(0.1),
+    ];
+    let regions = [
+        Region::Rect(Rect { x: -3, y: 4, w: 10, h: 1 }),
+        Region::Fraction([0.1, 0.2, 0.5, 0.25]),
+        Region::Aspect { w: 16, h: 9, anchor: anchor(i) },
+        Region::Aspect { w: 1, h: 1, anchor: Anchor::Centre },
+    ];
+    let frames = [Frame::Fit, Frame::Same, Frame::Rect(Rect { x: -5, y: 0, w: 0, h: 12 })];
+    let noises = [
+        NoiseKind::Gaussian { sigma: 0.05 },
+        NoiseKind::Gaussian { sigma: 0.0 },
+        NoiseKind::Uniform { amount: 2.5 },
+        NoiseKind::SaltAndPepper { density: 1.0 },
+    ];
+    let channels = [Channels::All, Channels::Colour, Channels::Alpha, Channels::Mask(0b1010)];
+    let scales = [OverlayScale::None, OverlayScale::Width(0.25), OverlayScale::Fixed(3, 1)];
+    let meta = [
+        MetaEdit::StripAll,
+        MetaEdit::Strip(MetaParts::default()),
+        MetaEdit::Strip(MetaParts { exif: true, raw: true, ..MetaParts::default() }),
+        MetaEdit::KeepOnly(MetaParts::all()),
+        MetaEdit::SetText { key: "Title".into(), value: "a \"quoted\" title, ünïcode\n".into() },
+        MetaEdit::RemoveText(String::new()),
+        MetaEdit::SetDensity(Density {
+            x: 300,
+            y: 72,
+            unit: pick(&[DensityUnit::Unknown, DensityUnit::Meter, DensityUnit::Inch], i),
+        }),
+        MetaEdit::SetIcc(IccProfile {
+            name: if i.is_multiple_of(2) { String::new() } else { "sRGB".into() },
+            data: f.icc.clone(),
+        }),
+        MetaEdit::SetModified(Timestamp { year: 2026, month: 11, day: 20, hour: 23, minute: 59, second: 60 }),
+    ];
+    let formats = [
+        PixelFormat::RGBA8,
+        PixelFormat::GREY16,
+        PixelFormat::RGBA_F32,
+        PixelFormat::new(Mode::Rgb, Depth::F32).with_space(ColorSpace::Srgb),
+        PixelFormat::new(Mode::Indexed, Depth::U8),
+        PixelFormat::new(Mode::Cmyk, Depth::U8),
+        PixelFormat::new(Mode::GreyAlpha, Depth::U16).with_space(ColorSpace::Linear),
+    ];
+    let def = i == 0;
+    let mask = (!def).then(|| Mask {
+        offset: (i % 2 == 1).then_some((-2, 7)),
+        channel: pick(&[MaskChannel::Auto, MaskChannel::Grey, MaskChannel::Alpha, MaskChannel::Luma], i),
+        ..Mask::new(f.mask.clone())
+    });
+    let qo = |i: usize| QuantizeOptions {
+        colors: pick(&[256, 2, 16, 255], i),
+        refine: pick(&[3, 0, 10], i),
+        reserve: if i.is_multiple_of(2) { Vec::new() } else { vec![[0, 0, 0, 0], [255, 128, 1, 255]] },
+        dither: dither(i),
+        ..QuantizeOptions::default()
+    };
+    let steps = vec![
+        Step::AutoOrient,
+        Step::Orient(pick(&ORIENTATIONS, i)),
+        Step::Rotate {
+            degrees: pick(&[0.0, -0.0, 90.0, 33.333333333333336, -1e-300], i),
+            transform: if def {
+                Transform::default()
+            } else {
+                Transform { sampler: sampler(i), frame: pick(&frames, i), base: fo(i) }
+            },
+        },
+        Step::Crop(pick(&regions, i)),
+        if def {
+            Step::Pad { left: 0, top: 0, right: 0, bottom: 0, edge: Edge::Clamp }
+        } else {
+            Step::Pad { left: i as u32, top: 0, right: 7, bottom: u32::MAX, edge: edge(i) }
+        },
+        Step::PadTo { width: 1 + i as u32, height: 9, anchor: anchor(i), edge: edge(i + 1) },
+        Step::Resize {
+            size: pick(&sizes, i),
+            only_shrink: i % 2 == 1,
+            options: if def {
+                Default::default()
+            } else {
+                crate::imaging::resample::Resize {
+                    sampler: sampler(i),
+                    src: i.is_multiple_of(2).then_some([0.5, -1.0, 10.0, 0.25]),
+                    base: fo(i),
+                }
+            },
+        },
+        Step::GaussianBlur(if def {
+            GaussianBlur::default()
+        } else {
+            GaussianBlur {
+                sigma_x: k * 0.7,
+                sigma_y: 0.1,
+                method: pick(&[BlurMethod::Auto, BlurMethod::Exact, BlurMethod::Boxes], i),
+                base: fo(i),
+            }
+        }),
+        Step::BoxBlur(if def { BoxBlur::default() } else { BoxBlur { radius_x: 3, radius_y: i as u32, base: fo(i) } }),
+        Step::Sharpen(if def { Sharpen::default() } else { Sharpen { amount: -k, base: fo(i) } }),
+        Step::UnsharpMask(if def {
+            UnsharpMask::default()
+        } else {
+            UnsharpMask { amount: 2.0, sigma: 0.0, threshold: -0.5, base: fo(i) }
+        }),
+        Step::Convolve(if def {
+            Convolve::default()
+        } else {
+            Convolve { kernel: kernel(i), bias: 0.125, base: fo(i) }
+        }),
+        Step::Median(if def { Median::default() } else { Median { radius: 255, shape: shape(i), base: fo(i) } }),
+        Step::Morphology(if def {
+            Morphology::default()
+        } else {
+            Morphology {
+                op: pick(&[MorphOp::Dilate, MorphOp::Erode, MorphOp::Open, MorphOp::Close], i),
+                radius: pick(&[0, 4096, 2], i),
+                shape: shape(i),
+                channels: pick(&channels, i),
+                base: fo(i),
+            }
+        }),
+        Step::AddNoise(if def {
+            AddNoise::default()
+        } else {
+            AddNoise {
+                kind: pick(&noises, i),
+                seed: u64::MAX - i as u64,
+                monochrome: true,
+                alpha: i.is_multiple_of(2),
+                base: fo(i),
+            }
+        }),
+        Step::DetectEdges(if def {
+            EdgeDetect::default()
+        } else {
+            let operator = pick(&[EdgeOperator::Sobel, EdgeOperator::Scharr, EdgeOperator::Laplacian], i);
+            EdgeDetect { operator, scale: 3.0, direction: operator != EdgeOperator::Laplacian, base: fo(i) }
+        }),
+        Step::BrightnessContrast(if def {
+            BrightnessContrast::default()
+        } else {
+            BrightnessContrast { brightness: -0.1, contrast: 0.0, pivot: 1e30, base: ao(i) }
+        }),
+        Step::Exposure(if def { Exposure::default() } else { Exposure { stops: 1.5, offset: -0.0, base: ao(i) } }),
+        Step::Gamma(if def { Gamma::default() } else { Gamma { gamma: f32::MIN_POSITIVE, base: ao(i) } }),
+        Step::Levels(if def {
+            Levels::default()
+        } else {
+            Levels {
+                master: level(i),
+                red: level(i + 1),
+                green: level(i),
+                blue: level(i + 1),
+                alpha: level(1),
+                clip: false,
+                base: ao(i),
+            }
+        }),
+        Step::Curves(if def {
+            Curves::default()
+        } else {
+            Curves {
+                master: curve(i),
+                red: curve(i + 1),
+                green: curve(1),
+                blue: curve(i),
+                alpha: curve(i + 1),
+                base: ao(i),
+            }
+        }),
+        Step::Invert(if def { AdjustOptions::default() } else { ao(i) }),
+        Step::Posterize(if def {
+            Posterize::default()
+        } else {
+            Posterize { levels: pick(&[2, 65536, 7], i), base: ao(i) }
+        }),
+        Step::Threshold(if def {
+            Threshold::default()
+        } else {
+            Threshold { level: -2.0, per_channel: true, base: ao(i) }
+        }),
+        Step::Hsl(if def { Hsl::default() } else { Hsl { hue: 400.0, saturation: 0.0, lightness: -1.0, base: ao(i) } }),
+        Step::Vibrance(if def { Vibrance::default() } else { Vibrance { amount: 1.0, base: ao(i) } }),
+        Step::ColorBalance(if def {
+            ColorBalance::default()
+        } else {
+            ColorBalance {
+                shadows: [-1.0, 0.0, 1.0],
+                midtones: [0.1, 0.2, 0.3],
+                highlights: [0.0; 3],
+                preserve_luminosity: false,
+                base: ao(i),
+            }
+        }),
+        Step::WhiteBalance(if def {
+            WhiteBalance::default()
+        } else {
+            WhiteBalance {
+                temperature: 1667.0,
+                target: 25000.0,
+                tint: -0.25,
+                gains: (i % 2 == 1).then_some([1.0, 0.0, 2.5]),
+                base: ao(i),
+            }
+        }),
+        Step::Greyscale(if def {
+            Greyscale::default()
+        } else {
+            Greyscale { weights: [0.299, 0.587, 0.114], base: ao(i) }
+        }),
+        Step::ChannelMixer(if def {
+            ChannelMixer::default()
+        } else {
+            let mut matrix = [[0.0f32; 5]; 4];
+            matrix[0][4] = 0.5;
+            matrix[3][3] = -1.0;
+            ChannelMixer { matrix, base: ao(i) }
+        }),
+        Step::AutoLevels(if def { AutoLevels::default() } else { AutoLevels { clip: 0.0, base: ao(i) } }),
+        Step::AutoContrast(if def { AutoLevels::default() } else { AutoLevels { clip: 0.49, base: ao(i) } }),
+        Step::Equalize(if def {
+            Equalize::default()
+        } else {
+            Equalize { by: pick(&[EqualizeBy::PerChannel, EqualizeBy::Luma], i), base: ao(i) }
+        }),
+        Step::SetAlpha { value: -k, base: if def { AdjustOptions::default() } else { ao(i) } },
+        Step::MultiplyAlpha { factor: 1.0 + k, base: if def { AdjustOptions::default() } else { ao(i) } },
+        Step::Overlay(Box::new(if def {
+            Overlay::new(f.logo.clone(), Anchor::Centre)
+        } else {
+            Overlay {
+                image: f.logo.clone(),
+                anchor: anchor(i),
+                margin: (i as i32, -4),
+                scale: pick(&scales, i),
+                composite: Composite {
+                    x: -1,
+                    y: i32::MAX,
+                    op: pick(&OPS, i),
+                    blend: pick(&BLENDS, i),
+                    opacity: 0.5,
+                    mask: mask.clone(),
+                    luma_weights: [0.0, 1.0, 0.0],
+                    base: ao(i),
+                },
+            }
+        })),
+        Step::Convert {
+            format: pick(&formats, i),
+            options: if def {
+                ConvertOptions::default()
+            } else {
+                ConvertOptions {
+                    background: Some([1.0, 1.0, 1.0, 0.5]),
+                    luma_weights: [0.3, 0.6, 0.1],
+                    luma_linear: true,
+                    palette: (i % 2 == 1).then(|| vec![[0, 0, 0, 255], [255, 255, 255, 255]]),
+                    dither: dither(i),
+                    ..ConvertOptions::default()
+                }
+            },
+        },
+        Step::Quantize(if def { QuantizeOptions::default() } else { qo(i) }),
+        Step::Meta(pick(&meta, i)),
+    ];
+    steps
+}
+
+/// A pipeline of the samples with its files recorded.
+fn pipeline(steps: Vec<Step>, f: &Files) -> Pipeline {
+    let mut p = Pipeline::new();
+    p.steps = steps;
+    p.sources.image("logo.qoi", &f.logo);
+    p.sources.image("pics/mask.qoi", &f.mask);
+    p.sources.bytes("p.icc", &f.icc);
+    p
+}
+
+/// Text, read back, written again: the same pipeline and the same text; and the same through the binary form.
+fn round_trip(p: &Pipeline, o: &LoadOptions) -> String {
+    let t = p.to_text("".as_ref()).unwrap_or_else(|e| panic!("writing {:?}: {e}", p.steps));
+    let q = Pipeline::from_text(&t, o).unwrap_or_else(|e| panic!("reading {t}: {e}"));
+    assert_eq!(&q, p, "{t}");
+    assert_eq!(q.to_text("".as_ref()).unwrap(), t);
+    let bin = p.to_data("".as_ref()).unwrap();
+    let doc =
+        Document::read_binary(&bin.to_binary(bin.root(), &WriteOptions::default()).unwrap(), &ReadOptions::default())
+            .unwrap();
+    let r = Pipeline::from_data(&doc, doc.root(), o).unwrap();
+    assert_eq!(&r, p);
+    t
+}
+
+#[test]
+fn every_step_and_option_round_trips() {
+    let f = files();
+    let o = load_options(&f);
+    let mut seen = [false; 40];
+    seen[39] = true; // custom: no text form (see custom_steps_have_no_text_form)
+    for i in 0..24 {
+        let steps = samples(i, &f);
+        for s in &steps {
+            seen[variant_index(s)] = true;
+            round_trip(&pipeline(vec![s.clone()], &f), &o);
+        }
+        round_trip(&pipeline(steps, &f), &o);
+    }
+    assert!(seen.iter().all(|&s| s), "a step variant has no sample");
+    assert_eq!(STEP_NAMES.len(), 39);
+}
+
+#[test]
+fn default_steps_are_empty_objects() {
+    let f = files();
+    for s in samples(0, &f) {
+        let name = s.name().to_string();
+        let t = pipeline(vec![s], &f).to_text("".as_ref()).unwrap();
+        let required = [
+            "orient",
+            "rotate",
+            "crop",
+            "pad_to",
+            "resize",
+            "set_alpha",
+            "multiply_alpha",
+            "overlay",
+            "convert",
+            "meta",
+        ];
+        if !required.contains(&name.as_str()) {
+            assert!(t.contains(&format!("{{\"{name}\": {{}}}}")), "{t}");
+        }
+    }
+}
+
+#[test]
+fn floats_are_shortest_and_exact() {
+    let mut p = Pipeline::new();
+    for v in [0.1f32, 1.0 / 3.0, f32::MAX, f32::MIN_POSITIVE, 1e-45, -0.0, 16777217.0, 0.3] {
+        p.steps.push(Step::Sharpen(Sharpen { amount: v, ..Sharpen::default() }));
+    }
+    p.steps.push(Step::Rotate { degrees: 0.1, transform: Transform::default() });
+    let t = round_trip(&p, &LoadOptions::default());
+    assert!(
+        t.contains("\"amount\": 0.1}") && t.contains("\"degrees\": 0.1}") && t.contains("\"amount\": -0.0}"),
+        "{t}"
+    );
+    assert!(t.contains("\"amount\": 0.33333334}"), "{t}");
+}
+
+#[test]
+fn custom_steps_and_unrecorded_pictures_have_no_text_form() {
+    let mut p = Pipeline::new().then(Step::AutoOrient).then(Step::Custom(CustomStep::new("half", |r, m| Ok((r, m)))));
+    assert_eq!(p.to_text("".as_ref()).unwrap_err().to_string(), "steps[1]: custom step \"half\" has no text form");
+    let logo = Raster::new(2, 2, PixelFormat::RGBA8).unwrap();
+    p.steps = vec![Step::Overlay(Box::new(Overlay::new(logo.clone(), Anchor::Top)))];
+    assert_eq!(
+        p.to_text("".as_ref()).unwrap_err().to_string(),
+        "steps[0].overlay.image: this image was not read from a file (record its path in Pipeline::sources)"
+    );
+    p.sources.image("logo.png", &logo);
+    assert!(p.to_text("".as_ref()).unwrap().contains("\"image\": \"logo.png\""));
+    // a changed picture is no longer the file's
+    let mut changed = logo.clone();
+    changed.fill([1.0; 4]);
+    p.steps = vec![Step::Overlay(Box::new(Overlay::new(changed, Anchor::Top)))];
+    assert!(p.to_text("".as_ref()).is_err());
+    let icc = MetaEdit::SetIcc(IccProfile { name: String::new(), data: vec![1, 2, 3] });
+    p.steps = vec![Step::Meta(icc)];
+    assert_eq!(
+        p.to_text("".as_ref()).unwrap_err().to_string(),
+        "steps[0].meta.set_icc.file: these bytes were not read from a file (record their path in Pipeline::sources)"
+    );
+}
+
+#[test]
+fn paths_resolve_against_the_base_and_are_written_relative() {
+    let f = files();
+    let mut map: HashMap<String, Vec<u8>> = HashMap::new();
+    for (k, v) in &f.map {
+        map.insert(format!("/data/job/{k}"), v.clone());
+    }
+    let read = move |p: &Path| {
+        map.get(p.to_str().unwrap()).cloned().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+    };
+    let o = LoadOptions { base: "/data/job".into(), files: Some(Arc::new(read)), ..LoadOptions::default() };
+    let text = "{\n  \"format\": \"brightkiln_pipeline\",\n  \"version\": 1,\n  \"steps\": [\n    {\"overlay\": {\"image\": \"logo.qoi\", \"mask\": {\"image\": \"pics/mask.qoi\"}}},\n    {\"overlay\": {\"image\": \"logo.qoi\"}}\n  ]\n}\n";
+    let p = Pipeline::from_text(text, &o).unwrap();
+    assert_eq!(
+        p.sources.paths().collect::<Vec<_>>(),
+        [Path::new("/data/job/logo.qoi"), Path::new("/data/job/pics/mask.qoi")]
+    );
+    let (Step::Overlay(a), Step::Overlay(b)) = (&p.steps[0], &p.steps[1]) else { panic!() };
+    assert!(a.image.same_storage(&b.image), "one file, one shared picture");
+    assert_eq!(p.to_text("/data/job".as_ref()).unwrap(), text);
+    let other = p.to_text("/elsewhere".as_ref()).unwrap();
+    assert!(other.contains("\"../data/job/logo.qoi\""), "{other}");
+    let abs = p.to_text("relative/base".as_ref()).unwrap();
+    assert!(abs.contains("\"/data/job/logo.qoi\""), "{abs}");
+}
+
+#[test]
+fn layout_breaks_long_values_only() {
+    let mut p = Pipeline::new();
+    p.steps.push(Step::Pad { left: 1, top: 2, right: 3, bottom: 4, edge: Edge::Wrap });
+    p.steps.push(Step::Meta(MetaEdit::SetText { key: "k".repeat(60), value: "v".repeat(60) }));
+    let t = p.to_text("".as_ref()).unwrap();
+    assert_eq!(
+        t,
+        format!(
+            "{{\n  \"format\": \"brightkiln_pipeline\",\n  \"version\": 1,\n  \"steps\": [\n    {{\"pad\": {{\"left\": 1, \"top\": 2, \"right\": 3, \"bottom\": 4, \"edge\": \"wrap\"}}}},\n    {{\n      \"meta\": {{\n        \"set_text\": {{\n          \"key\": \"{}\",\n          \"value\": \"{}\"\n        }}\n      }}\n    }}\n  ]\n}}\n",
+            "k".repeat(60),
+            "v".repeat(60)
+        )
+    );
+    assert!(t.lines().all(|l| l.chars().count() <= 100));
+}
+
+/// `{"format": ..., "steps": [step]}`.
+fn doc(step: &str) -> String {
+    format!("{{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": [{step}]}}")
+}
+
+fn err(text: &str) -> String {
+    Pipeline::from_text(text, &load_options(&files())).unwrap_err().to_string()
+}
+
+#[test]
+fn reading_errors_name_the_place() {
+    let cases: &[(&str, &str)] = &[
+        ("[]", "line 1, column 1: expected an object, found an array"),
+        ("{\"format\": \"brightkiln_pipeline\", \"version\": 1}", "line 1, column 1: missing key \"steps\""),
+        ("{\"format\": \"x\", \"version\": 1, \"steps\": []}", "line 1, column 12: format: expected format \"brightkiln_pipeline\", found \"x\""),
+        ("{\"format\": \"brightkiln_pipeline\", \"steps\": []}", "line 1, column 1: missing key \"version\" (this brightkiln reads brightkiln_pipeline version 1)"),
+        ("{\"format\": \"brightkiln_pipeline\", \"version\": \"1\", \"steps\": []}", "line 1, column 46: version: expected a whole number from 0 to 4294967295, found a string"),
+        ("{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": [], \"extra\": 1}", "line 1, column 71: unknown key \"extra\" (known: format, version, steps)"),
+        (&doc("\"auto_orient\""), "line 1, column 59: steps[0]: expected a step: an object with one key, the step's name, found a string"),
+        (&doc("{\"sharpen\": {}, \"invert\": {}}"), "line 1, column 59: steps[0]: expected a step: an object with one key, the step's name, found an object with 2 keys"),
+        (&doc("{\"custom\": {}}"), "line 1, column 59: steps[0]: unknown step \"custom\""),
+        (&doc("{\"sharpen\": []}"), "line 1, column 71: steps[0].sharpen: expected an object, found an array"),
+        (&doc("{\"sharpen\": {\"amount\": true}}"), "line 1, column 82: steps[0].sharpen.amount: expected a number, found a bool"),
+        (&doc("{\"rotate\": {}}"), "line 1, column 70: steps[0].rotate: missing key \"degrees\""),
+        (&doc("{\"resize\": {}}"), "line 1, column 70: steps[0].resize: missing size: one of exact, width, height, fit, fill, long_edge, short_edge or scale"),
+        (&doc("{\"resize\": {\"width\": 0}}"), "line 1, column 80: steps[0].resize.width: a target size is at least 1 x 1"),
+        (&doc("{\"crop\": {\"rect\": [0, 0, 0, 5]}}"), "line 1, column 77: steps[0].crop.rect: the crop region holds no part of the image"),
+        (&doc("{\"pad\": {\"left\": 4294967296}}"), "line 1, column 76: steps[0].pad.left: expected a whole number from 0 to 4294967295, found 4294967296"),
+        (&doc("{\"pad\": {\"edge\": {\"constant\": [1, 2, 3]}}}"), "line 1, column 89: steps[0].pad.edge.constant: expected an array of 4, found an array"),
+        (&doc("{\"pad\": {\"edge\": \"constant\"}}"), "line 1, column 76: steps[0].pad.edge: edge \"constant\" is written as an object: {\"constant\": ...}"),
+        (&doc("{\"pad\": {\"edge\": {\"mirror\": 1}}}"), "line 1, column 76: steps[0].pad.edge: edge \"mirror\" is written as a name: \"mirror\""),
+        (&doc("{\"median\": {\"radius\": 256}}"), "line 1, column 81: steps[0].median.radius: this filter's radius is at most 255"),
+        (&doc("{\"median\": {\"shape\": {\"custom\": [\"#.\", \"#\"]}}}"), "line 1, column 98: steps[0].median.shape.custom[1]: a custom shape's rows are the same length, at least 1"),
+        (&doc("{\"median\": {\"shape\": {\"custom\": [\"..\"]}}}"), "line 1, column 80: steps[0].median.shape: a custom shape has at least one cell"),
+        (&doc("{\"convolve\": {\"kernel\": {\"width\": 2, \"height\": 2, \"weights\": [1]}}}"), "line 1, column 83: steps[0].convolve.kernel: a kernel has width x height weights"),
+        (&doc("{\"convolve\": {\"kernel\": {\"row\": [1], \"col\": [1], \"anchor\": [1, 0]}}}"), "line 1, column 118: steps[0].convolve.kernel.anchor: a kernel's anchor is one of its cells"),
+        (&doc("{\"detect_edges\": {\"operator\": \"laplacian\", \"direction\": true}}"), "line 1, column 115: steps[0].detect_edges.direction: the Laplacian has no direction"),
+        (&doc("{\"add_noise\": {\"kind\": {\"salt_and_pepper\": {\"density\": 1.5}}}}"), "line 1, column 114: steps[0].add_noise.kind.salt_and_pepper.density: noise amounts are finite and not negative (density 0..=1)"),
+        (&doc("{\"levels\": {\"red\": {\"in_black\": 1}}}"), "line 1, column 78: steps[0].levels.red: levels are finite, in_black differs from in_white and gamma is above 0"),
+        (&doc("{\"curves\": {\"master\": [[0, 0], [0, 1]]}}"), "line 1, column 81: steps[0].curves.master: a curve has at least two finite points with x strictly increasing"),
+        (&doc("{\"posterize\": {\"levels\": 1}}"), "line 1, column 84: steps[0].posterize.levels: posterize levels are 2..=65536"),
+        (&doc("{\"auto_levels\": {\"clip\": 0.5}}"), "line 1, column 84: steps[0].auto_levels.clip: the clip share is 0..0.5"),
+        (&doc("{\"white_balance\": {\"tint\": 2}}"), "line 1, column 86: steps[0].white_balance.tint: white balance temperatures are 1667..=25000 K and tint -1..=1"),
+        (&doc("{\"quantize\": {\"colors\": 2, \"reserve\": [[0,0,0,0],[1,1,1,1],[2,2,2,2]]}}"), "line 1, column 97: steps[0].quantize.reserve: more reserved colours than the palette holds"),
+        (&doc("{\"quantize\": {\"dither\": {\"ordered\": {\"size\": 3}}}}"), "line 1, column 104: steps[0].quantize.dither.ordered.size: an ordered dither's size is 2, 4, 8 or 16"),
+        (&doc("{\"convert\": {\"format\": {\"mode\": \"indexed\", \"depth\": \"u16\"}}}"), "line 1, column 82: steps[0].convert.format: indexed pixels use 8-bit depth"),
+        (&doc("{\"overlay\": {\"image\": \"nope.png\"}}"), "line 1, column 81: steps[0].overlay.image: could not read nope.png: entity not found"),
+        (&doc("{\"overlay\": {\"image\": \"p.icc\"}}"), "line 1, column 81: steps[0].overlay.image: could not read p.icc: not an image file of a known format"),
+        (&doc("{\"overlay\": {\"image\": \"logo.qoi\", \"opacity\": 2}}"), "line 1, column 104: steps[0].overlay.opacity: opacity is a number in 0..=1"),
+        (&doc("{\"overlay\": {\"image\": \"logo.qoi\", \"mask\": {\"image\": \"logo.qoi\", \"channel\": \"alpha\", \"x\": 1}}}"), "line 1, column 148: steps[0].overlay.mask: unknown key \"x\" (known: image, offset, channel)"),
+        (&doc("{\"meta\": \"strip\"}"), "line 1, column 68: steps[0].meta: metadata edit \"strip\" is written as an object: {\"strip\": ...}"),
+        (&doc("{\"meta\": {\"strip\": [\"exif\", \"exif\"]}}"), "line 1, column 87: steps[0].meta.strip[1]: the group \"exif\" is given twice"),
+        (&doc("{\"meta\": {\"set_modified\": \"2026-13-01T00:00:00\"}}"), "line 1, column 85: steps[0].meta.set_modified: expected a time as YYYY-MM-DDTHH:MM:SS (month 1-12, day 1-31, hour 0-23, minute 0-59, second 0-60)"),
+        (&doc("{\"meta\": {\"set_icc\": {\"file\": \"none.icc\"}}}"), "line 1, column 89: steps[0].meta.set_icc.file: could not read none.icc: entity not found"),
+        (&doc("{\"hsl\": {\"lightness\": 1e39}}"), "line 1, column 81: steps[0].hsl.lightness: out of range for a 32-bit float"),
+    ];
+    let mut bad = Vec::new();
+    for (text, want) in cases {
+        let got = err(text);
+        if &got != want {
+            bad.push(format!("{text}\n  got:  {got}\n  want: {want}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn repeated_keys_are_errors_even_when_the_reader_keeps_them() {
+    let text = doc("{\"sharpen\": {\"amount\": 1, \"amount\": 2}}");
+    let keep = ReadOptions { duplicates: crate::data::Duplicates::Keep, ..ReadOptions::default() };
+    let o = LoadOptions { read: keep, ..LoadOptions::default() };
+    assert_eq!(
+        Pipeline::from_text(&text, &o).unwrap_err().to_string(),
+        "line 1, column 95: steps[0].sharpen: the key \"amount\" is given twice"
+    );
+    assert_eq!(err(&text), "line 1, column 85: duplicate key \"amount\"");
+}
+
+/// Every value the text form refuses is refused by the step itself when it runs: the checks were taken from the
+/// operations and must not be stricter.
+#[test]
+fn refused_values_fail_when_run_too() {
+    let fo = FilterOptions::default;
+    let ao = AdjustOptions::default;
+    let bad = vec![
+        Step::Rotate { degrees: f64::NAN, transform: Transform::default() },
+        Step::Rotate {
+            degrees: 0.0,
+            transform: Transform { frame: Frame::Rect(Rect { x: 0, y: 0, w: -1, h: 2 }), ..Default::default() },
+        },
+        Step::Crop(Region::Rect(Rect { x: 0, y: 0, w: 0, h: 2 })),
+        Step::Crop(Region::Aspect { w: 0, h: 1, anchor: Anchor::Centre }),
+        Step::PadTo { width: 0, height: 1, anchor: Anchor::Centre, edge: Edge::Clamp },
+        Step::Resize { size: Size::Exact(0, 3), only_shrink: false, options: Default::default() },
+        Step::Resize { size: Size::LongEdge(0), only_shrink: false, options: Default::default() },
+        Step::Resize { size: Size::Scale(0.0), only_shrink: false, options: Default::default() },
+        Step::Resize {
+            size: Size::Exact(2, 2),
+            only_shrink: false,
+            options: crate::imaging::resample::Resize { src: Some([0.0, 0.0, 0.0, 1.0]), ..Default::default() },
+        },
+        Step::GaussianBlur(GaussianBlur { sigma_x: -1.0, ..GaussianBlur::default() }),
+        Step::UnsharpMask(UnsharpMask { sigma: -0.5, ..UnsharpMask::default() }),
+        Step::Median(Median { radius: 256, ..Median::default() }),
+        Step::Median(Median {
+            shape: Shape::Custom { width: 2, height: 1, cells: vec![false, false] },
+            ..Median::default()
+        }),
+        Step::Morphology(Morphology { radius: 4097, ..Morphology::default() }),
+        Step::AddNoise(AddNoise { kind: NoiseKind::Gaussian { sigma: -1.0 }, ..AddNoise::default() }),
+        Step::AddNoise(AddNoise { kind: NoiseKind::SaltAndPepper { density: 1.01 }, ..AddNoise::default() }),
+        Step::DetectEdges(EdgeDetect { operator: EdgeOperator::Laplacian, direction: true, ..EdgeDetect::default() }),
+        Step::Gamma(Gamma { gamma: 0.0, base: ao() }),
+        Step::Levels(Levels { blue: Level { in_black: 0.5, in_white: 0.5, ..Level::default() }, ..Levels::default() }),
+        Step::Curves(Curves { red: Curve { points: vec![[0.0, 0.0]] }, ..Curves::default() }),
+        Step::Posterize(Posterize { levels: 65537, base: ao() }),
+        Step::Hsl(Hsl { saturation: -0.1, ..Hsl::default() }),
+        Step::Hsl(Hsl { lightness: 1.1, ..Hsl::default() }),
+        Step::Vibrance(Vibrance { amount: -1.5, base: ao() }),
+        Step::ColorBalance(ColorBalance { midtones: [0.0, 2.0, 0.0], ..ColorBalance::default() }),
+        Step::WhiteBalance(WhiteBalance { temperature: 1000.0, ..WhiteBalance::default() }),
+        Step::WhiteBalance(WhiteBalance { gains: Some([1.0, -1.0, 1.0]), ..WhiteBalance::default() }),
+        Step::AutoLevels(AutoLevels { clip: -0.1, base: ao() }),
+        Step::AutoContrast(AutoLevels { clip: 0.5, base: ao() }),
+        Step::Sharpen(Sharpen { amount: f32::INFINITY, base: fo() }),
+        Step::Invert(AdjustOptions { dither: Dither::Ordered { size: 3, amount: None }, ..ao() }),
+        Step::Invert(AdjustOptions { dither: Dither::Ordered { size: 4, amount: Some(-1.0) }, ..ao() }),
+        Step::Quantize(QuantizeOptions { colors: 0, ..QuantizeOptions::default() }),
+        Step::Quantize(QuantizeOptions { colors: 1, reserve: vec![[0; 4], [1; 4]], ..QuantizeOptions::default() }),
+        Step::Convert { format: PixelFormat::new(Mode::Indexed, Depth::F32), options: ConvertOptions::default() },
+    ];
+    let mut img = Raster::new(6, 5, PixelFormat::RGBA8).unwrap();
+    img.fill([0.3, 0.5, 0.7, 1.0]);
+    let f = files();
+    let mut overlays = vec![
+        Step::Overlay(Box::new(Overlay {
+            composite: Composite { opacity: 1.5, ..Composite::default() },
+            ..Overlay::new(f.logo.clone(), Anchor::Centre)
+        })),
+        Step::Overlay(Box::new(Overlay {
+            composite: Composite { luma_weights: [-1.0, 0.0, 0.0], ..Composite::default() },
+            ..Overlay::new(f.logo.clone(), Anchor::Centre)
+        })),
+        Step::Overlay(Box::new(Overlay {
+            scale: OverlayScale::Width(0.0),
+            ..Overlay::new(f.logo.clone(), Anchor::Centre)
+        })),
+        Step::Overlay(Box::new(Overlay {
+            scale: OverlayScale::Fixed(0, 3),
+            ..Overlay::new(f.logo.clone(), Anchor::Centre)
+        })),
+    ];
+    let grey = Raster::new(5, 3, PixelFormat::GREY8).unwrap();
+    let mut with_grey_mask = Overlay::new(f.logo.clone(), Anchor::Centre);
+    with_grey_mask.composite.mask = Some(Mask { channel: MaskChannel::Alpha, ..Mask::new(grey.clone()) });
+    overlays.push(Step::Overlay(Box::new(with_grey_mask)));
+    for s in bad.into_iter().chain(overlays) {
+        let mut p = Pipeline::new().then(s.clone());
+        p.sources.image("logo.qoi", &f.logo);
+        p.sources.image("grey.png", &grey);
+        assert!(p.to_text("".as_ref()).is_err(), "the text form takes {s:?}");
+        assert!(p.apply(&img, &ImageMeta::default(), &Default::default()).is_err(), "the step runs with {s:?}");
+    }
+}
+
+/// The steps the text form takes with values at the edges of their ranges also run.
+#[test]
+fn accepted_edge_values_run() {
+    let f = files();
+    let mut img = Raster::new(6, 5, PixelFormat::RGBA8).unwrap();
+    img.fill([0.3, 0.5, 0.7, 1.0]);
+    for i in 0..24 {
+        for s in samples(i, &f) {
+            let heavy = matches!(&s, Step::Median(m) if m.radius > 8)
+                || matches!(&s, Step::Morphology(m) if m.radius > 8)
+                || matches!(&s, Step::Pad { .. } | Step::PadTo { .. } | Step::Resize { .. } | Step::Rotate { .. });
+            // these depend on the image (sizes, formats and palettes) and are checked by the round trips
+            if heavy || matches!(&s, Step::Convert { .. } | Step::Crop(_)) {
+                continue;
+            }
+            let p = Pipeline::new().then(s.clone());
+            assert!(p.apply(&img, &ImageMeta::default(), &Default::default()).is_ok(), "{s:?}");
+        }
+    }
+}
+
+// ---- batch documents ----
+
+use crate::compress::Strategy;
+use crate::imaging::batch::{
+    AnimationIn, AnimationOut, Batch, Existing, FolderInput, Input, Output, OutputFolder, OutputFormat, Select,
+    Template,
+};
+use crate::imaging::{bmp, gif, png, tiff, webp, Format, Limits, OpenOptions};
+
+fn encoders(i: usize) -> Vec<EncodeOptions> {
+    let png_full = png::EncodeOptions {
+        depth: pick(&[png::OutputDepth::Auto, png::OutputDepth::Eight, png::OutputDepth::Sixteen], i),
+        space: pick(&[None, Some(ColorSpace::Srgb), Some(ColorSpace::Linear)], i),
+        dither: dither(i),
+        reduce: false,
+        filter: pick(
+            &[
+                png::Filter::None,
+                png::Filter::Sub,
+                png::Filter::Up,
+                png::Filter::Average,
+                png::Filter::Paeth,
+                png::Filter::Adaptive,
+            ],
+            i,
+        ),
+        compression: pick(
+            &[
+                png::Compression::Fast,
+                png::Compression::Default,
+                png::Compression::Small,
+                png::Compression::Custom {
+                    level: 9,
+                    strategy: pick(&[Strategy::Default, Strategy::HuffmanOnly, Strategy::Rle], i),
+                },
+            ],
+            i,
+        ),
+        interlace: true,
+        idat_size: i32::MAX as u32,
+        keep_unsafe_chunks: true,
+        write_color_tag: false,
+        default_image: pick(&[png::DefaultImage::Auto, png::DefaultImage::FirstFrame], i),
+    };
+    let tiff_full = tiff::EncodeOptions {
+        compression: pick(
+            &[
+                tiff::Compression::Lzw,
+                tiff::Compression::Deflate,
+                tiff::Compression::None,
+                tiff::Compression::PackBits,
+                tiff::Compression::Group4,
+            ],
+            i,
+        ),
+        deflate_level: pick(&[0, 9, 6], i),
+        predictor: None,
+        layout: pick(
+            &[
+                tiff::EncodeLayout::Strips,
+                tiff::EncodeLayout::StripRows(1),
+                tiff::EncodeLayout::Tiles { width: 16, height: 512 },
+            ],
+            i,
+        ),
+        big_endian: true,
+        big_tiff: pick(&[tiff::BigTiff::Auto, tiff::BigTiff::Always, tiff::BigTiff::Never], i),
+        reduce: false,
+        ..tiff::EncodeOptions::default()
+    };
+    let tiff_pred = tiff::EncodeOptions {
+        predictor: Some(pick(&[tiff::Predictor::None, tiff::Predictor::Horizontal, tiff::Predictor::Float], i)),
+        ..tiff::EncodeOptions::default()
+    };
+    let webp_full = webp::EncodeOptions {
+        effort: (i % 10) as u8,
+        exact: true,
+        reduce: false,
+        write_icc: false,
+        write_exif: i.is_multiple_of(2),
+        write_xmp: false,
+        ..webp::EncodeOptions::default()
+    };
+    let gif_full = gif::EncodeOptions {
+        quantize: QuantizeOptions { colors: 17, dither: dither(i), ..QuantizeOptions::default() },
+        tables: pick(&[gif::Tables::Auto, gif::Tables::Global, gif::Tables::Local], i),
+        interlace: true,
+    };
+    vec![
+        EncodeOptions::Pnm,
+        EncodeOptions::Pfm,
+        EncodeOptions::Qoi,
+        EncodeOptions::Png(Default::default()),
+        EncodeOptions::Png(png_full),
+        EncodeOptions::Bmp(bmp::EncodeOptions {
+            bits: pick(&[bmp::BmpBits::Auto, bmp::BmpBits::Palette, bmp::BmpBits::Rgb, bmp::BmpBits::Rgba], i),
+        }),
+        EncodeOptions::Tiff(Default::default()),
+        EncodeOptions::Tiff(tiff_full),
+        EncodeOptions::Tiff(tiff_pred),
+        EncodeOptions::WebP(Default::default()),
+        EncodeOptions::WebP(webp_full),
+        EncodeOptions::Gif(Default::default()),
+        EncodeOptions::Gif(gif_full),
+    ]
+}
+
+fn batch_sample(i: usize, f: &Files) -> Batch {
+    let enc = encoders(i);
+    let formats = [
+        OutputFormat::default(),
+        OutputFormat::Fixed(pick(&enc, i)),
+        OutputFormat::SameAsInput { options: enc.clone(), fallback: pick(&enc, i + 1) },
+        OutputFormat::ByInput {
+            map: vec![
+                (Format::Jpeg, pick(&enc, i)),
+                (Format::Png, EncodeOptions::Qoi),
+                (Format::Gif, pick(&enc, i + 3)),
+            ],
+            fallback: EncodeOptions::Png(Default::default()),
+        },
+        OutputFormat::ByInput { map: Vec::new(), fallback: EncodeOptions::Qoi },
+    ];
+    let select = [
+        Select::Detected,
+        Select::All,
+        Select::Extensions(vec!["jpg".into(), "PNG".into()]),
+        Select::Extensions(Vec::new()),
+    ];
+    let output = if i.is_multiple_of(3) {
+        Output::Memory
+    } else {
+        Output::Folder(OutputFolder {
+            path: "out/thumbs".into(),
+            template: Template::parse(pick(
+                &["{stem}.{ext}", "{dir}/{stem}_{index:4}_{frame}.{ext}", "x/{{a}}{name}"],
+                i,
+            ))
+            .unwrap(),
+            keep_structure: i.is_multiple_of(2),
+        })
+    };
+    let mut b = Batch::new(pipeline(samples(i, f), f), output);
+    b.inputs = vec![
+        Input::File("a.jpg".into()),
+        Input::Files(vec!["/abs/b.png".into(), "c d/é.gif".into()]),
+        Input::Folder(FolderInput::new("photos")),
+        Input::Folder(FolderInput {
+            path: "more".into(),
+            recursive: false,
+            select: pick(&select, i),
+            hidden: true,
+            links: true,
+        }),
+    ];
+    if i == 0 {
+        b.inputs.clear();
+    }
+    b.format = pick(&formats, i);
+    b.existing = pick(&[Existing::Error, Existing::Skip, Existing::Replace, Existing::SkipUpToDate], i);
+    b.animation_in = pick(&[AnimationIn::Keep, AnimationIn::FirstFrame], i);
+    b.animation_out = pick(&[AnimationOut::FirstFrame, AnimationOut::Error, AnimationOut::Frames], i);
+    if i > 0 {
+        b.open = OpenOptions {
+            limits: Limits {
+                max_width: 9,
+                max_height: 1,
+                max_pixels: u64::MAX,
+                max_chunk: 0,
+                max_metadata: 7,
+                max_frames: 2,
+                max_animation_bytes: 3,
+            },
+            keep_metadata: false,
+            strict: true,
+            allow_partial: true,
+            expand_palette: true,
+            max_file_bytes: 1 << 40,
+            page: 3,
+            ..OpenOptions::default()
+        };
+    }
+    b
+}
+
+fn batch_round_trip(b: &Batch, o: &LoadOptions) -> String {
+    let t = b.to_text("".as_ref()).unwrap_or_else(|e| panic!("writing batch {i}: {e}", i = 0));
+    let c = Batch::from_text(&t, o).unwrap_or_else(|e| panic!("reading {t}: {e}"));
+    assert_eq!(&c, b, "{t}");
+    assert_eq!(c.to_text("".as_ref()).unwrap(), t);
+    let bin = b.to_data("".as_ref()).unwrap();
+    let doc =
+        Document::read_binary(&bin.to_binary(bin.root(), &WriteOptions::default()).unwrap(), &ReadOptions::default())
+            .unwrap();
+    assert_eq!(&Batch::from_data(&doc, doc.root(), o).unwrap(), b);
+    t
+}
+
+#[test]
+fn every_batch_option_round_trips() {
+    let f = files();
+    let o = load_options(&f);
+    for i in 0..24 {
+        let mut b = batch_sample(i, &f);
+        // the open options decode the pictures the steps name: the samples' limits would refuse them
+        b.open.limits = Limits::default();
+        b.open.max_file_bytes = OpenOptions::default().max_file_bytes;
+        batch_round_trip(&b, &o);
+        for e in encoders(i) {
+            b.format = OutputFormat::Fixed(e);
+            batch_round_trip(&b, &o);
+        }
+    }
+    // a strict open section is read before the steps' pictures are decoded
+    let b = batch_sample(1, &f);
+    let e = Batch::from_text(&b.to_text("".as_ref()).unwrap(), &o).unwrap_err();
+    assert!(e.message.contains("could not read logo.qoi") && e.path.starts_with("steps["), "{e}");
+}
+
+#[test]
+fn the_default_batch_document() {
+    let b = Batch::new(Pipeline::new(), Output::Memory);
+    let t = b.to_text("".as_ref()).unwrap();
+    assert_eq!(
+        t,
+        "{\n  \"format\": \"brightkiln_batch\",\n  \"version\": 1,\n  \"steps\": [],\n  \"output\": \"memory\"\n}\n"
+    );
+    assert_eq!(Batch::from_text(&t, &LoadOptions::default()).unwrap(), b);
+}
+
+fn batch_err(text: &str) -> String {
+    Batch::from_text(text, &load_options(&files())).unwrap_err().to_string()
+}
+
+#[test]
+fn batch_errors_name_the_place() {
+    let head = "{\"format\": \"brightkiln_batch\", \"version\": 1, \"steps\": [], ";
+    let cases: Vec<(String, &str)> = vec![
+        (format!("{head}\"output\": \"memory\", \"format_output\": 1}}"), "line 1, column 96: unknown key \"format_output\" (known: format, version, inputs, steps, output, output_format, existing, animation_in, animation_out, open)"),
+        (format!("{head}\"output\": \"disk\"}}"), "line 1, column 69: output: unknown output \"disk\" (expected memory or folder)"),
+        (format!("{head}\"output\": {{\"folder\": {{}}}}}}"), "line 1, column 80: output.folder: missing key \"path\""),
+        (format!("{head}\"output\": {{\"folder\": {{\"path\": \"o\", \"template\": \"{{stem}}.{{colour}}\"}}}}}}"), "line 1, column 106: output.folder.template: column 8 of the template: unknown field {colour}"),
+        (format!("{head}\"output\": {{\"folder\": {{\"path\": \"\"}}}}}}"), "line 1, column 89: output.folder.path: a path is not empty"),
+        (format!("{head}\"output\": \"memory\", \"inputs\": [\"a.jpg\"]}}"), "line 1, column 90: inputs[0]: expected input (an object with one key: file, files or folder), found a string"),
+        (format!("{head}\"output\": \"memory\", \"inputs\": [{{\"folder\": {{\"path\": \"p\", \"select\": \"png\"}}}}]}}"), "line 1, column 125: inputs[0].folder.select: unknown selection \"png\" (expected detected, all or extensions)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": \"png\"}}"), "line 1, column 96: output_format: expected output format rule (an object with one key: fixed, same_as_input or by_input), found a string"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": \"jpeg\"}}}}"), "line 1, column 106: output_format.fixed: unknown output format \"jpeg\" (expected pnm, pfm, qoi, png, bmp, tiff, webp or gif)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"effort\": 10}}}}}}}}"), "line 1, column 126: output_format.fixed.webp.effort: WebP effort 10 is not 0 to 9"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"tiff\": {{\"compression\": \"jpeg\"}}}}}}}}"), "line 1, column 115: output_format.fixed.tiff: TIFF compression 7 cannot be written (none, PackBits, LZW, Deflate and Group 4 can)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"png\": {{\"compression\": {{\"custom\": {{\"level\": 10, \"strategy\": \"rle\"}}}}}}}}}}}}"), "line 1, column 151: output_format.fixed.png.compression.custom.level: the level must be 0 to 9"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"by_input\": {{\"map\": {{\"heic\": \"png\"}}}}}}}}"), "line 1, column 126: output_format.by_input.map: unknown format \"heic\" (expected pnm, png, jpeg, bmp, tiff, qoi, webp or gif)"),
+        (format!("{head}\"output\": \"memory\", \"existing\": \"overwrite\"}}"), "line 1, column 91: existing: unknown existing-file rule \"overwrite\" (expected error, skip, replace or skip_up_to_date)"),
+        (format!("{head}\"output\": \"memory\", \"open\": {{\"threads\": 4}}}}"), "line 1, column 99: open: unknown key \"threads\" (known: limits, keep_metadata, strict, allow_partial, expand_palette, max_file_bytes, page)"),
+        ("{\"format\": \"brightkiln_batch\", \"version\": 1, \"output\": \"memory\"}".into(), "line 1, column 1: missing key \"steps\""),
+        ("{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": []}".into(), "line 1, column 12: format: expected format \"brightkiln_batch\", found \"brightkiln_pipeline\""),
+    ];
+    let mut bad = Vec::new();
+    for (text, want) in &cases {
+        let got = batch_err(text);
+        if &got != want {
+            bad.push(format!("{text}\n  got:  {got}\n  want: {want}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn batches_held_in_memory_have_no_text_form() {
+    let mut b = Batch::new(Pipeline::new(), Output::Memory);
+    b.inputs.push(Input::File("a.png".into()));
+    b.inputs.push(Input::Bytes { name: "beach.qoi".into(), bytes: vec![1] });
+    assert_eq!(
+        b.to_text("".as_ref()).unwrap_err().to_string(),
+        "inputs[1]: an input of bytes (\"beach.qoi\") has no text form"
+    );
+    b.inputs[1] = Input::Image {
+        name: "a.png".into(),
+        raster: Raster::new(1, 1, PixelFormat::RGB8).unwrap(),
+        meta: ImageMeta::default(),
+    };
+    assert_eq!(
+        b.to_text("".as_ref()).unwrap_err().to_string(),
+        "inputs[1]: an image in memory (\"a.png\") has no text form"
+    );
+    b.inputs.truncate(1);
+    b.output = Output::Sink(Arc::new(|_, _| Ok(())));
+    assert_eq!(b.to_text("".as_ref()).unwrap_err().to_string(), "output: a sink output has no text form");
+    b.output = Output::Memory;
+    b.format = OutputFormat::ByInput {
+        map: vec![(Format::Png, EncodeOptions::Qoi), (Format::Png, EncodeOptions::Pnm)],
+        fallback: EncodeOptions::Qoi,
+    };
+    assert_eq!(
+        b.to_text("".as_ref()).unwrap_err().to_string(),
+        "output_format.by_input.map: the format \"png\" is given twice"
+    );
+    b.format = OutputFormat::Fixed(EncodeOptions::Tiff(tiff::EncodeOptions {
+        compression: tiff::Compression::Jpeg,
+        ..Default::default()
+    }));
+    assert_eq!(
+        b.to_text("".as_ref()).unwrap_err().to_string(),
+        "output_format.fixed.tiff: TIFF compression 7 cannot be written (none, PackBits, LZW, Deflate and Group 4 can)"
+    );
+}
+
+#[test]
+fn relative_paths_by_their_parts() {
+    use super::io::relative;
+    let r = |p: &str, b: &str| relative(Path::new(p), Path::new(b)).map(|v| v.to_str().unwrap().to_string());
+    assert_eq!(r("/a/b/c.png", "/a/b").as_deref(), Some("c.png"));
+    assert_eq!(r("/a/x/c.png", "/a/b/d").as_deref(), Some("../../x/c.png"));
+    assert_eq!(r("/a/b", "/a/b").as_deref(), Some("."));
+    assert_eq!(r("/a/./b/c", "/a/b/").as_deref(), Some("c"));
+    assert_eq!(r("a/c", "b").as_deref(), Some("../a/c"));
+    assert_eq!(r("/x", "/").as_deref(), Some("x"));
+    assert_eq!(r("/a", "").as_deref(), None);
+    assert_eq!(r("a", "/b").as_deref(), None);
+    assert_eq!(r("/a/c", "/a/../b").as_deref(), None);
+}

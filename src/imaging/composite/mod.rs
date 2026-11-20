@@ -199,7 +199,7 @@ pub enum MaskChannel {
 /// A coverage mask: 0 leaves the destination, 1 applies the operation fully. Values are the stored values (never
 /// sRGB-decoded), float values clamped to 0..1 and NaN read as 0. Pixels the mask raster does not cover have
 /// coverage 0.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mask {
     /// The mask image (cloning a raster shares its tiles).
     pub raster: Raster,
@@ -217,7 +217,7 @@ impl Mask {
 }
 
 /// Settings for [`composite`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Composite {
     /// Where the source's top-left pixel goes in the destination (may be negative or outside it).
     pub x: i32,

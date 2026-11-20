@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// One thing a batch run reads. Items are numbered from 0 in the order inputs are given; a folder's files come
 /// sorted by their path inside the folder (compared as bytes).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     /// One file.
     File(PathBuf),

@@ -52,7 +52,7 @@ impl Channels {
 }
 
 /// Options for [`morphology`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Morphology {
     /// The operation (default dilate).
     pub op: MorphOp,

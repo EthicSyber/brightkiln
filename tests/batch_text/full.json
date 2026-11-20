@@ -1,0 +1,46 @@
+{
+  "format": "brightkiln_batch",
+  "version": 1,
+  "inputs": [
+    {"file": "single.bmp"},
+    {"files": ["loose/one.png", "loose/two.qoi"]},
+    {"folder": {"path": "photos", "select": {"extensions": ["png", "gif"]}, "hidden": true}}
+  ],
+  "steps": [
+    {"auto_orient": {}},
+    {"resize": {"fit": [24, 24], "only_shrink": true, "sampler": "catmull_rom"}},
+    {"gaussian_blur": {"sigma_x": 0.5, "sigma_y": 0.5, "edge": "mirror"}},
+    {"levels": {"master": {"in_black": 0.05, "in_white": 0.95}}},
+    {
+      "overlay": {
+        "image": "art/logo.png",
+        "anchor": "bottom_right",
+        "margin": [1, 1],
+        "scale": {"width": 0.25},
+        "blend": "screen",
+        "opacity": 0.75,
+        "mask": {"image": "art/mask.png", "channel": "grey"}
+      }
+    },
+    {"meta": {"keep_only": ["icc", "density"]}},
+    {"meta": {"set_icc": {"file": "art/profile.icc", "name": "house"}}},
+    {"meta": {"set_text": {"key": "Software", "value": "brightkiln"}}}
+  ],
+  "output": {
+    "folder": {
+      "path": "out",
+      "template": "{stem}_{width}x{height}_{frame:2}.{ext}",
+      "keep_structure": true
+    }
+  },
+  "output_format": {
+    "by_input": {
+      "map": {"gif": {"bmp": {"bits": "rgba"}}, "qoi": "qoi"},
+      "fallback": {"png": {"filter": "paeth", "compression": "fast"}}
+    }
+  },
+  "existing": "replace",
+  "animation_in": "first_frame",
+  "animation_out": "error",
+  "open": {"limits": {"max_frames": 64}, "keep_metadata": false}
+}

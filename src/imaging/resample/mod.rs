@@ -109,7 +109,7 @@ pub enum Sampler {
 }
 
 /// Options for [`resize`], [`resize_by`] and [`crop_subpixel`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Resize {
     /// The kernel (default [`Sampler::Lanczos3`]).
     pub sampler: Sampler,

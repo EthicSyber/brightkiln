@@ -63,6 +63,143 @@
 //! assert!(dir.join("thumbs/beach_60.qoi").exists());
 //! std::fs::remove_dir_all(&dir).unwrap();
 //! ```
+//!
+//! # The text form
+//!
+//! Pipelines and batches read from and write to documents through [`brightkiln::data`](crate::data):
+//! [`Pipeline::from_text`], [`Pipeline::load`], [`Pipeline::to_text`], [`Pipeline::save`] and the same on
+//! [`Batch`]; `from_data` / `to_data` work on a [`Document`](crate::data::Document) tree, so the binary form
+//! holds them too. A pipeline is a `brightkiln_pipeline` document, a batch a `brightkiln_batch` one, both
+//! version 1:
+//!
+//! ```json
+//! {
+//!   "format": "brightkiln_batch",
+//!   "version": 1,
+//!   "inputs": [{"folder": {"path": "photos", "select": {"extensions": ["jpg", "png"]}}}],
+//!   "steps": [
+//!     {"auto_orient": {}},
+//!     {"resize": {"long_edge": 1200, "only_shrink": true}},
+//!     {"overlay": {"image": "logo.png", "anchor": "bottom_right", "margin": [16, 16], "opacity": 0.8}},
+//!     {"meta": {"keep_only": ["icc"]}}
+//!   ],
+//!   "output": {"folder": {"path": "web", "template": "{stem}_{width}.{ext}", "keep_structure": true}},
+//!   "output_format": {"by_input": {"map": {"png": "qoi"}, "fallback": {"webp": {"effort": 4}}}},
+//!   "existing": "skip_up_to_date"
+//! }
+//! ```
+//!
+//! **Rules.**
+//! - Keys are the Rust field names; names of enum values are their variants in snake case. A variant without
+//!   data is a string (`"mirror"`); a variant with data is an object with one key (`{"constant": [0, 0, 0, 1]}`),
+//!   and every field inside it must be given.
+//! - Each step is an object with one key, its name ([`Step::name`]), holding an object of its options: the
+//!   options struct's fields, with the `base` options (`edge`, `light`, `dither`) in the same object.
+//!   `threads` and `cancel` are not written anywhere (the run sets them), nor are
+//!   [`OpenOptions`](crate::imaging::OpenOptions)'s
+//!   `apply_orientation` and `threads`; they read as their defaults.
+//! - A value equal to its default is left out when writing (compared bit for bit: `-0.0` is written); a step
+//!   with nothing set is `{}`. The defaults are the `Default` of the type holding the field: `rotate`'s `edge`
+//!   is `transparent` because [`Transform`](super::resample::Transform)'s is. Keys marked **required** below have
+//!   no default.
+//! - Reading is strict: an unknown key, a key given twice, a wrong type, a whole number outside its field's type,
+//!   a float outside `f32` or not finite, an unknown name, a missing or unknown `format` or `version`, and a
+//!   value outside the range its operation accepts (a negative sigma, posterize levels below 2) are errors with
+//!   the line and column of the value and the path to it: `line 7, column 19: steps[2].resize.fit[1]: expected a
+//!   whole number from 0 to 4294967295, found -3`. Ranges that depend on the image are still checked when the
+//!   step runs. JSON and the binary form read the same tree; XML and CSV do not hold this shape.
+//! - Writing puts keys in field order and each value on one line when it fits in 100 columns. Floats are
+//!   written in their shortest form that reads back to the same bits (an `f32` as its shortest `f32` decimal),
+//!   so reading the text and writing it again gives the same text.
+//! - Paths: reading joins every relative path to [`LoadOptions::base`] ([`Pipeline::load`] and [`Batch::load`]
+//!   use the document's folder when it is empty); writing makes paths relative to the folder given, by their
+//!   parts (`../art/logo.png`), and leaves them absolute when that cannot be done. The pictures and files steps
+//!   name are read when the document is read ([`LoadOptions::files`]) and recorded in [`Pipeline::sources`];
+//!   writing a step whose picture was made or changed in code is an error, as are steps and inputs with no text
+//!   form: [`Step::Custom`], [`Input::Bytes`], [`Input::Image`], [`Input::Animation`] and [`Output::Sink`].
+//!
+//! **Shared values.**
+//!
+//! | Value | Form |
+//! |---|---|
+//! | colour | `[r, g, b, a]`, floats (`[1, 1, 1, 1]` is white) |
+//! | palette entry | `[r, g, b, a]`, 0 to 255 |
+//! | rectangle | `[x, y, w, h]` |
+//! | `edge` | `"clamp"`, `"wrap"`, `"mirror"`, `"reflect"`, `"transparent"` or `{"constant": colour}` |
+//! | `light` | `"auto"`, `"linear"` or `"stored"` |
+//! | `dither` | `"none"`, `{"ordered": {"size": 2/4/8/16, "amount"?: f}}` or `{"diffusion": {"kernel": "floyd_steinberg" / "jarvis_judice_ninke" / "stucki" / "burkes" / "sierra" / "sierra_lite" / "atkinson", "serpentine": bool}}` |
+//! | `anchor` | `"top_left"`, `"top"`, `"top_right"`, `"left"`, `"centre"`, `"right"`, `"bottom_left"`, `"bottom"`, `"bottom_right"` |
+//! | `sampler` | `"nearest"`, `"bilinear"`, `"catmull_rom"`, `"mitchell"`, `"lanczos3"`, `"box"` |
+//! | pixel format | `{"mode": "grey"/"grey_alpha"/"rgb"/"rgba"/"indexed"/"cmyk", "depth": "u8"/"u16"/"f32", "space"?: "srgb"/"linear"}`; `space` defaults to what [`PixelFormat::new`] picks |
+//! | `shape` | `"square"`, `"disk"` or `{"custom": [".#.", "###", ".#."]}` (rows, `#` in) |
+//!
+//! Filter steps also take `edge`, `light` and `dither`; adjustment steps (and `overlay`) `light` and `dither`.
+//!
+//! **Steps** (keys with their defaults):
+//!
+//! | Step | Keys |
+//! |---|---|
+//! | `auto_orient` | none |
+//! | `orient` | `orientation` **required**: `"normal"`, `"mirror_horizontal"`, `"rotate180"`, `"mirror_vertical"`, `"transpose"`, `"rotate90"`, `"transverse"`, `"rotate270"` |
+//! | `rotate` | `degrees` **required**, `sampler` (`"lanczos3"`), `frame` (`"fit"`, `"same"` or `{"rect": rectangle}`), `edge` (`"transparent"`) |
+//! | `crop` | one of `rect` (rectangle), `fraction` (`[x, y, w, h]` of the size) or `aspect` (`{"w", "h", "anchor" ("centre")}`) |
+//! | `pad` | `left`, `top`, `right`, `bottom` (0), `edge` (`"clamp"`) |
+//! | `pad_to` | `width`, `height` **required**, `anchor` (`"centre"`), `edge` (`"clamp"`) |
+//! | `resize` | one size: `exact` `[w, h]`, `width` n, `height` n, `fit` `[w, h]`, `fill` `[w, h]`, `long_edge` n, `short_edge` n, `scale` f; then `only_shrink` (false), `sampler` (`"lanczos3"`), `src` (`[x, y, w, h]`, none) |
+//! | `gaussian_blur` | `sigma_x`, `sigma_y` (1), `method` (`"auto"`, `"exact"`, `"boxes"`) |
+//! | `box_blur` | `radius_x`, `radius_y` (0) |
+//! | `sharpen` | `amount` (1) |
+//! | `unsharp_mask` | `amount` (1), `sigma` (1), `threshold` (0) |
+//! | `convolve` | `kernel` (identity: `{"width", "height", "weights"}` or a separable `{"row", "col"}`, with `"anchor": [x, y]` when not the centre), `bias` (0) |
+//! | `median` | `radius` (1), `shape` (`"square"`) |
+//! | `morphology` | `op` (`"dilate"`, `"erode"`, `"open"`, `"close"`), `radius` (1), `shape` (`"square"`), `channels` (`"all"`, `"colour"`, `"alpha"` or `{"mask": bits}`) |
+//! | `add_noise` | `kind` (`{"gaussian": {"sigma": 0.05}}`, `{"uniform": {"amount"}}` or `{"salt_and_pepper": {"density"}}`), `seed` (0), `monochrome`, `alpha` (false) |
+//! | `detect_edges` | `operator` (`"sobel"`, `"scharr"`, `"laplacian"`), `scale` (1), `direction` (false) |
+//! | `brightness_contrast` | `brightness` (0), `contrast` (1), `pivot` (0.5) |
+//! | `exposure` | `stops`, `offset` (0) |
+//! | `gamma` | `gamma` (1) |
+//! | `levels` | `master`, `red`, `green`, `blue`, `alpha` (each `{"in_black": 0, "in_white": 1, "gamma": 1, "out_black": 0, "out_white": 1}`), `clip` (true) |
+//! | `curves` | `master`, `red`, `green`, `blue`, `alpha` (each points `[[x, y], ...]`, `[[0, 0], [1, 1]]`) |
+//! | `invert` | none |
+//! | `posterize` | `levels` (4) |
+//! | `threshold` | `level` (0.5), `per_channel` (false) |
+//! | `hsl` | `hue` (0), `saturation` (1), `lightness` (0) |
+//! | `vibrance` | `amount` (0) |
+//! | `color_balance` | `shadows`, `midtones`, `highlights` (`[0, 0, 0]`), `preserve_luminosity` (true) |
+//! | `white_balance` | `temperature`, `target` (6504), `tint` (0), `gains` (`[r, g, b]`, none) |
+//! | `greyscale` | `weights` (`[0.2126, 0.7152, 0.0722]`) |
+//! | `channel_mixer` | `matrix` (4 rows of 5, identity) |
+//! | `auto_levels`, `auto_contrast` | `clip` (0.001) |
+//! | `equalize` | `by` (`"per_channel"`, `"luma"`) |
+//! | `set_alpha` | `value` **required** |
+//! | `multiply_alpha` | `factor` **required** |
+//! | `overlay` | `image` **required** (a path), `anchor` (`"centre"`), `margin` (`[0, 0]`), `scale` (`"none"`, `{"width": fraction}` or `{"fixed": [w, h]}`), `x`, `y` (0), `op` (`"over"`; `"clear"`, `"source"`, `"destination"`, `"destination_over"`, `"in"`, `"destination_in"`, `"out"`, `"destination_out"`, `"atop"`, `"destination_atop"`, `"xor"`, `"lighter"`), `blend` (`"normal"`; `"multiply"`, `"screen"`, `"overlay"`, `"darken"`, `"lighten"`, `"color_dodge"`, `"color_burn"`, `"hard_light"`, `"soft_light"`, `"difference"`, `"exclusion"`, `"add"`, `"subtract"`, `"divide"`, `"hue"`, `"saturation"`, `"color"`, `"luminosity"`), `opacity` (1), `mask` (`{"image" required, "offset": [x, y], "channel": "auto"/"grey"/"alpha"/"luma"}`, none), `luma_weights` (Rec. 709) |
+//! | `convert` | `format` **required** (a pixel format), `background` (colour, none), `luma_weights` (Rec. 709), `luma_linear` (false), `palette` (entries, none), `dither` (`"none"`) |
+//! | `quantize` | `colors` (256), `refine` (3), `reserve` (`[]`), `dither` (`"none"`) |
+//! | `meta` | not an object of options but one edit: `"strip_all"`, `{"strip": groups}`, `{"keep_only": groups}`, `{"set_text": {"key", "value"}}`, `{"remove_text": key}`, `{"set_density": {"x", "y", "unit": "unknown"/"meter"/"inch"}}`, `{"set_icc": {"file" required (a path), "name" ("")}}`, `{"set_modified": "YYYY-MM-DDTHH:MM:SS"}`; groups are a list of `"icc"`, `"exif"`, `"text"`, `"density"`, `"modified"`, `"colour"`, `"raw"`, `"other"` |
+//!
+//! **A batch document** has `format` and `version`, then:
+//!
+//! | Key | Value (default) |
+//! |---|---|
+//! | `inputs` | a list (`[]`) of `{"file": path}`, `{"files": [paths]}` or `{"folder": {"path" required, "recursive" (true), "select" (`"detected"`, `"all"` or `{"extensions": ["jpg", ...]}`), "hidden" (false), "links" (false)}}` |
+//! | `steps` | **required**: the pipeline's steps |
+//! | `output` | **required**: `"memory"` or `{"folder": {"path" required, "template" ("{stem}.{ext}"), "keep_structure" (false)}}` |
+//! | `output_format` | (`{"same_as_input": {}}`) `{"fixed": format}`, `{"same_as_input": {"options": [formats], "fallback": format}}` or `{"by_input": {"map": {"jpeg": format, ...}, "fallback": format}}` (fallback `{"png": {}}`) |
+//! | `existing` | `"error"`, `"skip"`, `"replace"`, `"skip_up_to_date"` |
+//! | `animation_in` | `"keep"`, `"first_frame"` |
+//! | `animation_out` | `"first_frame"`, `"error"`, `"frames"` |
+//! | `open` | `{"limits": {"max_width", "max_height", "max_pixels", "max_chunk", "max_metadata", "max_frames", "max_animation_bytes"}, "keep_metadata" (true), "strict", "allow_partial", "expand_palette" (false), "max_file_bytes" (1 GiB), "page" (0)}`; the steps' pictures are read with these too (page 0) |
+//!
+//! A format (`fixed`, `fallback`, the entries of `options` and `map`) is `"pnm"`, `"pfm"`, `"qoi"` or one of:
+//!
+//! | Format | Keys (default) |
+//! |---|---|
+//! | `png` | `depth` (`"auto"`, `"eight"`, `"sixteen"`), `space` (`"srgb"`/`"linear"`, none), `dither` (`"none"`), `reduce` (true), `filter` (`"adaptive"`; `"none"`, `"sub"`, `"up"`, `"average"`, `"paeth"`), `compression` (`"default"`; `"fast"`, `"small"`, `{"custom": {"level": 0-9, "strategy": "default"/"huffman_only"/"rle"}}`), `interlace` (false), `idat_size` (65536), `keep_unsafe_chunks` (false), `write_color_tag` (true), `default_image` (`"auto"`, `"first_frame"`) |
+//! | `bmp` | `bits` (`"auto"`, `"palette"`, `"rgb"`, `"rgba"`) |
+//! | `tiff` | `compression` (`"lzw"`; `"none"`, `"pack_bits"`, `"deflate"`, `"group4"`), `deflate_level` (6), `predictor` (`"none"`/`"horizontal"`/`"float"`, none: chosen), `layout` (`"strips"`, `{"strip_rows": n}`, `{"tiles": {"width", "height"}}`), `big_endian` (false), `big_tiff` (`"auto"`, `"always"`, `"never"`), `reduce` (true) |
+//! | `webp` | `effort` (6), `exact` (false), `reduce` (true), `write_icc`, `write_exif`, `write_xmp` (true) |
+//! | `gif` | `quantize` (`{"colors", "refine", "reserve", "dither"}`, dithered `{"ordered": {"size": 8}}` by default), `tables` (`"auto"`, `"global"`, `"local"`), `interlace` (false) |
 
 mod geometry;
 mod input;
@@ -71,6 +208,7 @@ mod run;
 mod sched;
 mod step;
 mod template;
+mod text;
 
 pub use geometry::{Anchor, Region, Size};
 pub use input::{FolderInput, Input, Select};
@@ -81,6 +219,7 @@ pub use run::{
 };
 pub use step::{CustomFn, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Step};
 pub use template::{Template, TemplateError};
+pub use text::{FileFn, LoadOptions, Sources};
 
 use super::adjust::histogram::{apply_auto, auto_many, equalize_many};
 use super::quantize::quantize_with;
@@ -126,6 +265,16 @@ pub struct Applied {
 pub struct Pipeline {
     /// The steps, in order.
     pub steps: Vec<Step>,
+    /// Where the pictures and files the steps hold came from, for the text form ([`Pipeline::to_text`]).
+    /// Filled by reading a document; record them yourself for a pipeline built in code.
+    pub sources: Sources,
+}
+
+/// Equal when the steps are ([`Pipeline::sources`] is bookkeeping for writing and is left out).
+impl PartialEq for Pipeline {
+    fn eq(&self, o: &Pipeline) -> bool {
+        self.steps == o.steps
+    }
 }
 
 /// A step's error, with which step (and frame) it came from in its message.

@@ -28,7 +28,7 @@ pub enum BlurMethod {
 }
 
 /// Options for [`gaussian_blur`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GaussianBlur {
     /// Standard deviation across, in pixels (0: no blur across). Default 1.
     pub sigma_x: f32,
@@ -54,7 +54,7 @@ impl GaussianBlur {
 }
 
 /// Options for [`box_blur`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct BoxBlur {
     /// Radius across: each result averages `2 * radius_x + 1` pixels (0: no blur across).
     pub radius_x: u32,

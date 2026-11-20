@@ -18,7 +18,7 @@ pub enum EdgeOperator {
 }
 
 /// Options for [`detect_edges`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EdgeDetect {
     /// The operator (default Sobel).
     pub operator: EdgeOperator,

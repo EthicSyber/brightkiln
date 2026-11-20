@@ -65,6 +65,18 @@ pub enum Output {
     Sink(Arc<SinkFn>),
 }
 
+/// Equal when both are the same folder, both memory, or both the same sink (the same `Arc`).
+impl PartialEq for Output {
+    fn eq(&self, o: &Output) -> bool {
+        match (self, o) {
+            (Output::Folder(a), Output::Folder(b)) => a == b,
+            (Output::Memory, Output::Memory) => true,
+            (Output::Sink(a), Output::Sink(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Debug for Output {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -325,7 +337,7 @@ impl fmt::Debug for RunOptions {
 /// assert_eq!((out.name.as_deref(), out.width, out.height), (Some("a.png"), 10, 5));
 /// assert_eq!(report.summary(), "1 item: 1 done");
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Batch {
     /// What to read, in order.
     pub inputs: Vec<Input>,

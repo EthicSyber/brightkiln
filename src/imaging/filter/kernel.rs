@@ -100,6 +100,11 @@ impl Kernel {
         Ok(self)
     }
 
+    /// The row and column of a separable kernel.
+    pub(crate) fn parts(&self) -> Option<(&[f32], &[f32])> {
+        self.sep.as_ref().map(|(r, c)| (&r[..], &c[..]))
+    }
+
     /// Width in cells.
     pub fn width(&self) -> u32 {
         self.w
@@ -147,7 +152,7 @@ impl Kernel {
 }
 
 /// Options for [`convolve`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Convolve {
     /// The kernel (default: the identity).
     pub kernel: Kernel,

@@ -306,7 +306,7 @@ fn count_codes(
 }
 
 /// Options for [`auto_levels`] and [`auto_contrast`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AutoLevels {
     /// The share of values allowed to clip at each end, 0..0.5 (default 0.001).
     pub clip: f32,
@@ -495,7 +495,7 @@ pub enum EqualizeBy {
 }
 
 /// Options for [`equalize`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Equalize {
     /// Per channel or by luma (default per channel).
     pub by: EqualizeBy,

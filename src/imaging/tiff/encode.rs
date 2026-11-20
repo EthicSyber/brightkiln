@@ -55,7 +55,7 @@ impl Prepared<'_> {
 }
 
 /// Checks the options that do not depend on the page.
-fn check_options(o: &EncodeOptions) -> Result<(), ImagingError> {
+pub(crate) fn check_options(o: &EncodeOptions) -> Result<(), ImagingError> {
     match o.compression {
         Compression::None | Compression::PackBits | Compression::Lzw | Compression::Deflate | Compression::Group4 => {}
         c => {

@@ -84,6 +84,31 @@ module others will reuse.
 - With stop_on_error, items already in flight when the failure is committed run to the end (only cancel stops
   their operations): at most `in_flight` items of wasted work.
 
+## The text form (`imaging/batch/text/`, 4g3)
+
+- `io.rs`: `Ctx` (the path as `Seg`s, the first error, `Dir::Read(ReadEnv)` with base, files function, open
+  options and the `Sources` being filled, or `Dir::Write(WriteEnv)` with base and the sources to look up); the
+  `Text` trait (`get` from a node, `put` as a `data::Value`, `same` bit for bit) for primitives, arrays, pairs,
+  `Vec`, `PathBuf` (joined on read, `relative` on write), `Picture` (an image by path, decoded once per path and
+  recorded) and `FileBytes`. `Obj` visits a struct's fields with the same code both ways: `opt` (left out when
+  `same` as the default), `req`, `some` (`Option`), `pick` (exactly one of several keys), `check` / `check_all`
+  (a range check, the error at the key's node on read, at the path on write), `finish` (unknown and repeated
+  keys). `text_struct!` makes `Text` from a field visitor over the type's `Default`; `text_names!` for unit
+  enums; `variant` / `payload` / `put_one` for name-or-one-key-object enums.
+- `steps.rs`: one visitor per options type and `step_fields` over every `Step` (`blank(name)` makes the variant
+  with defaults, then the same visitor reads it). Range checks copy the operations' conditions and messages;
+  shared ones are reused (`filter::window_check` = `Window::check`, split out of `Window::new`; `Level::valid`,
+  `Curve::valid`, `Kernel::new` / `separable` / `with_anchor`, `PixelFormat::validate`, `tiff::check_options`).
+  The lib test `refused_values_fail_when_run_too` keeps them no stricter than the operations: add a case for
+  each new check.
+- `batch.rs`: inputs, outputs, `OutputFormat` (`FormatMap` for `by_input`), every encoder's options (GIF's
+  quantizer compared with the GIF default), `OpenOptions`; `open` is read first so the steps' pictures decode
+  with it (page 0).
+- `mod.rs`: the public API, `Sources` (matched by `Raster::same_storage`: every tile `Arc::ptr_eq`), the header
+  check, and the layout (`inline` when it fits in 100 columns, arrays directly under the root always broken).
+- Adding a `Step` variant fails to compile in `variant_index` (lib tests) until it has samples there and a name
+  in `STEP_NAMES`, `blank` and `step_fields`.
+
 ## Animations (`imaging/anim.rs`, 4f1)
 
 - `AnimatedRaster` (canvas, `frames: Vec<AnimFrame>`, `plays` with 0 forever, `background`, `still`, `meta`);

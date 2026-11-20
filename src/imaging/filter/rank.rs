@@ -14,7 +14,7 @@ pub const MEDIAN_MAX_RADIUS: u32 = 255;
 pub const MEDIAN_MAX_RADIUS_F32: u32 = 15;
 
 /// Options for [`median`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Median {
     /// Neighbourhood radius (default 1: 3 x 3).
     pub radius: u32,

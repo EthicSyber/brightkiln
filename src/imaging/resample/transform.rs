@@ -34,7 +34,7 @@ pub enum Frame {
 }
 
 /// Options for [`transform`] and [`rotate`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
     /// The kernel (default [`Sampler::Lanczos3`]).
     pub sampler: Sampler,

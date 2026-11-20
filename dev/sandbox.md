@@ -152,3 +152,18 @@ GitHub). None of this applies on the maintainer's Mac.
 - The sandbox has 2 cores: the tests use up to 8 threads to force interleaving anyway; they ran 15 times in a row
   without a failure.
 
+
+## The text form (4g3)
+
+- Strings holding `#` (custom shape rows like `"###"`) end a `r#"..."#` raw string early: use `r####"..."####`
+  in tests and doc examples.
+- Expected error columns in tests: run once and read them off the output rather than counting by hand (the
+  position is the value's first character; an object's errors sit at its `{`).
+- A check must never build what it checks: `Window::new` for a morphology radius of 4096 builds 67 M cells (half a
+  second in a debug build, per call); the text form uses `Window::check`.
+- Per-test times on stable: `RUSTC_BOOTSTRAP=1 cargo test ... -- --report-time -Zunstable-options`.
+- Fuzz seeds for `batch_text` were dumped by a temporary ignored lib test writing every sample pipeline and batch
+  as JSON and as the binary form, each behind its first byte (bit 0: batch, bit 1: binary); delete the test
+  before delivery.
+- `batch_text` did about 8 900 runs/s on 2 496 such seeds (`-max_len=65536`): 5.3 M runs in 10 minutes, no
+  crash; its files are served from memory (a 3 x 2 QOI for any path, paths holding `missing` not found).

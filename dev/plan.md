@@ -20,12 +20,12 @@ it did.
   `Existing`, `AnimationIn` / `AnimationOut`, `RunOptions`, `DryRun`, `Progress`, `Report`), `OpenOptions::threads`
 - 4g2b batch runs in parallel: workers, admission in order under the memory budget, ordered commit of temporary
   files, panics caught, the Pillow folder cross-check and the `batch_speed` bench (4g2 done)
+- 4g3 the text form: `brightkiln_pipeline` / `brightkiln_batch` version 1 through `brightkiln::data`, strict
+  reading with the operations' ranges, `Sources` for step pictures, the golden batch document, the `batch_text`
+  fuzz target (4g done)
 
 ## Next, in order
 
-- **4g3** the text form: `brightkiln_pipeline` / `brightkiln_batch` version 1 through `brightkiln::data`, one-key
-  step objects, defaults left out, unknown keys errors with line and column, images by path, the batch_text fuzz
-  target; then 4g done.
 - **4h** JPEG encoder, and **4i** lossy WebP encode with lossy frames in `webp::encode_animated` (4f2 writes
   every frame lossless): one chat if they fit, with one proposal covering both up front; split 4h / 4i (or further)
   if not.

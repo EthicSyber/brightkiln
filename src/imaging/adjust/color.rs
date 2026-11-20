@@ -6,7 +6,7 @@ use super::{finite, AdjustOptions};
 use crate::imaging::{ImagingError, Raster};
 
 /// Options for [`hsl`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Hsl {
     /// Hue rotation in degrees (default 0; positive turns red towards yellow).
     pub hue: f32,
@@ -113,7 +113,7 @@ pub fn hsl(img: &Raster, o: &Hsl) -> Result<Raster, ImagingError> {
 }
 
 /// Options for [`vibrance`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Vibrance {
     /// −1..=1 (default 0): how much to raise (or lower) the saturation of colours that are not yet saturated.
     pub amount: f32,
@@ -152,7 +152,7 @@ pub fn vibrance(img: &Raster, o: &Vibrance) -> Result<Raster, ImagingError> {
 
 /// Options for [`color_balance`]. Each shift is `[red, green, blue]`, each −1..=1: positive red is away from cyan,
 /// positive green from magenta, positive blue from yellow.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ColorBalance {
     /// Shift of the shadows (default 0).
     pub shadows: [f32; 3],
@@ -223,7 +223,7 @@ pub fn color_balance(img: &Raster, o: &ColorBalance) -> Result<Raster, ImagingEr
 }
 
 /// Options for [`white_balance`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WhiteBalance {
     /// The colour temperature of the light the image was taken under, in kelvin, 1667..=25000 (default 6504).
     pub temperature: f32,
@@ -340,7 +340,7 @@ pub fn white_balance(img: &Raster, o: &WhiteBalance) -> Result<Raster, ImagingEr
 }
 
 /// Options for [`greyscale`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Greyscale {
     /// Weights of red, green and blue (default Rec. 709: 0.2126, 0.7152, 0.0722).
     pub weights: [f32; 3],
@@ -381,7 +381,7 @@ pub fn greyscale(img: &Raster, o: &Greyscale) -> Result<Raster, ImagingError> {
 }
 
 /// Options for [`channel_mixer`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChannelMixer {
     /// Rows give red, green, blue and alpha; columns weigh red, green, blue, alpha and a constant 1 (default the
     /// identity).

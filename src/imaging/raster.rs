@@ -452,6 +452,19 @@ impl Raster {
     }
 }
 
+impl Raster {
+    /// Whether both rasters hold the very same storage: one is a clone of the other with no pixel changed since
+    /// (copy on write gives a changed tile its own storage).
+    pub(crate) fn same_storage(&self, o: &Raster) -> bool {
+        self.w == o.w
+            && self.h == o.h
+            && self.fmt == o.fmt
+            && self.palette == o.palette
+            && self.tiles.len() == o.tiles.len()
+            && self.tiles.iter().zip(&o.tiles).all(|(a, b)| Arc::ptr_eq(a, b))
+    }
+}
+
 impl PartialEq for Raster {
     /// Equal when size, format, palette and every stored byte match.
     fn eq(&self, other: &Raster) -> bool {

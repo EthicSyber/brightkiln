@@ -38,21 +38,13 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    pub(crate) fn new(shape: &Shape, radius: u32, max_radius: u32) -> Result<Window, ImagingError> {
+    /// The checks [`Window::new`] makes, without building the window.
+    pub(crate) fn check(shape: &Shape, radius: u32, max_radius: u32) -> Result<(), ImagingError> {
         match shape {
             Shape::Square | Shape::Disk => {
                 if radius > max_radius {
                     return Err(ImagingError::invalid(format!("this filter's radius is at most {max_radius}")));
                 }
-                let r = radius as i32;
-                let lim = radius as i64 * (radius as i64 + 1);
-                let rows = (-r..=r)
-                    .map(|dy| {
-                        (-r..=r).filter(|&dx| *shape == Shape::Square || (dx * dx + dy * dy) as i64 <= lim).collect()
-                    })
-                    .collect();
-                let r = radius as usize;
-                Ok(Window { rows, left: r, right: r, up: r, down: r })
             }
             Shape::Custom { width, height, cells } => {
                 let (w, h) = (*width as usize, *height as usize);
@@ -66,6 +58,27 @@ impl Window {
                 if !cells.iter().any(|&c| c) {
                     return Err(ImagingError::invalid("a custom shape has at least one cell"));
                 }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn new(shape: &Shape, radius: u32, max_radius: u32) -> Result<Window, ImagingError> {
+        Window::check(shape, radius, max_radius)?;
+        match shape {
+            Shape::Square | Shape::Disk => {
+                let r = radius as i32;
+                let lim = radius as i64 * (radius as i64 + 1);
+                let rows = (-r..=r)
+                    .map(|dy| {
+                        (-r..=r).filter(|&dx| *shape == Shape::Square || (dx * dx + dy * dy) as i64 <= lim).collect()
+                    })
+                    .collect();
+                let r = radius as usize;
+                Ok(Window { rows, left: r, right: r, up: r, down: r })
+            }
+            Shape::Custom { width, height, cells } => {
+                let (w, h) = (*width as usize, *height as usize);
                 let (ax, ay) = ((w - 1) / 2, (h - 1) / 2);
                 let rows = (0..h)
                     .map(|j| (0..w).filter(|&i| cells[j * w + i]).map(|i| i as i32 - ax as i32).collect())

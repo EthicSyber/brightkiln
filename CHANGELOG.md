@@ -529,6 +529,30 @@
   listed); a Pillow cross-check of a whole folder batch (`examples/batch_folder_reference.rs`,
   `python/tests/test_batch_folder_reference.py`); the `batch_speed` bench (64 images of 2 to 4 MP, the batch at
   1 and all threads against the same steps by hand).
+- Piece 4g3, the text form of pipelines and batches: `brightkiln_pipeline` and `brightkiln_batch` documents,
+  version 1 (`{"format": ..., "version": 1, ...}`), read and written through `brightkiln::data` by
+  `Pipeline::from_text` / `from_data` / `load` / `to_text` / `to_data` / `save` and the same on `Batch` (JSON text,
+  or the binary form through the tree; `load` tells them apart by `BKDT`). Every step is a one-key object holding
+  its options' fields (the `base` options `edge`, `light`, `dither` in the same object; `threads`, `cancel` and
+  `OpenOptions::apply_orientation` are not written), values equal to their defaults left out (compared bit for
+  bit), keys in field order, short values on one line, floats shortest-exact (`f32` as its shortest `f32`
+  decimal), so writing what was read gives the same text. Reading is strict: unknown and repeated keys, wrong
+  types, out-of-range numbers, unknown names and versions, and the ranges each operation checks (sigma, levels,
+  curves, kernels, shapes, palettes, dithers, encoder options...) are errors with the line, column and path
+  (`steps[2].resize.fit[1]`); a test checks that every value the text form refuses is refused when the step
+  runs. Paths are joined to `LoadOptions::base` (the document's folder for `load`) and written relative to the
+  folder given, by their parts (`../art/logo.png`). Pictures and files the steps hold (`Overlay` images, masks,
+  `MetaEdit::SetIcc`) are read when the document is (through `LoadOptions::files`, the disk by default; a batch's
+  own `open` options decode them, page 0) and recorded in the new `Pipeline::sources` (`Sources`: path to image,
+  matched by shared storage, or to bytes); writing a picture made or changed in code, `Step::Custom`, inputs held
+  in memory and `Output::Sink` are errors naming them. A batch's output format is `output_format`. New
+  `PartialEq` on `Step`, `Pipeline` (steps only), `Batch`, `Input`, `Output`, `Overlay`, `CustomStep` (name and
+  the same function) and the options of every step (`FilterOptions` / `AdjustOptions` compare cancel flags as the
+  same flag). The format is documented in the batch module's rustdoc. Tests: lib tests over every step variant
+  (an exhaustive match) and option value, through text and the binary form, every error message, the operations'
+  ranges, paths and layout; `tests/imaging_batch_text.rs` with the golden `tests/batch_text/full.json` (read, run
+  in a temporary folder, written back unchanged, run again from the binary form with the same files); the
+  `batch_text` fuzz target.
 
 ## 0.32.0 (2026-11-11)
 

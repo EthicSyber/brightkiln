@@ -52,6 +52,11 @@ pub use morph::{morphology, Channels, MorphOp, Morphology, MORPHOLOGY_MAX_RADIUS
 pub use noise::{add_noise, AddNoise, NoiseKind};
 pub use rank::{median, Median, MEDIAN_MAX_RADIUS, MEDIAN_MAX_RADIUS_F32};
 pub use shape::Shape;
+
+/// The checks a median or morphology window makes on its shape and radius (for the batch text form).
+pub(crate) fn window_check(shape: &Shape, radius: u32, max_radius: u32) -> Result<(), crate::imaging::ImagingError> {
+    shape::Window::check(shape, radius, max_radius)
+}
 pub use sharpen::{sharpen, unsharp_mask, Sharpen, UnsharpMask};
 
 use super::{Dither, Edge};
@@ -88,4 +93,20 @@ pub struct FilterOptions {
     /// Checked before each tile: once set, the filter stops with
     /// [`ErrorKind::Cancelled`](super::ErrorKind::Cancelled).
     pub cancel: Option<Arc<AtomicBool>>,
+}
+
+/// Equal when every option is, the cancel flags being the same flag (or both absent).
+impl PartialEq for FilterOptions {
+    fn eq(&self, o: &FilterOptions) -> bool {
+        let same_flag = match (&self.cancel, &o.cancel) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        self.edge == o.edge
+            && self.light == o.light
+            && self.dither == o.dither
+            && self.threads == o.threads
+            && same_flag
+    }
 }

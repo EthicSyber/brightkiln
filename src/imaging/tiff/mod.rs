@@ -102,6 +102,7 @@
 mod ccitt;
 mod decode;
 mod encode;
+pub(crate) use encode::check_options;
 mod ifd;
 mod jpeg_strip;
 mod meta;

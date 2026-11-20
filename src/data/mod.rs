@@ -44,7 +44,7 @@ mod build;
 pub(crate) mod csv;
 mod error;
 mod events;
-mod json;
+pub(crate) mod json;
 mod map;
 mod tree;
 mod writers;

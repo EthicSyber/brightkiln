@@ -85,6 +85,18 @@ pub struct AdjustOptions {
     pub cancel: Option<Arc<AtomicBool>>,
 }
 
+/// Equal when every option is, the cancel flags being the same flag (or both absent).
+impl PartialEq for AdjustOptions {
+    fn eq(&self, o: &AdjustOptions) -> bool {
+        let same_flag = match (&self.cancel, &o.cancel) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        self.light == o.light && self.dither == o.dither && self.threads == o.threads && same_flag
+    }
+}
+
 impl AdjustOptions {
     /// The same settings as filter options (clamped edges, which point operations never read).
     pub(crate) fn filter(&self) -> FilterOptions {

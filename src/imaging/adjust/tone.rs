@@ -19,7 +19,7 @@ pub(crate) fn spow(v: f32, p: f64) -> f32 {
 }
 
 /// Options for [`brightness_contrast`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BrightnessContrast {
     /// Added to every colour value (default 0).
     pub brightness: f32,
@@ -74,7 +74,7 @@ pub fn brightness_contrast(img: &Raster, o: &BrightnessContrast) -> Result<Raste
 }
 
 /// Options for [`exposure`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Exposure {
     /// Stops: each one doubles the light (default 0).
     pub stops: f32,
@@ -123,7 +123,7 @@ pub fn exposure(img: &Raster, o: &Exposure) -> Result<Raster, ImagingError> {
 }
 
 /// Options for [`gamma`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Gamma {
     /// The gamma, above 0 (default 1). Above 1 brightens the midtones.
     pub gamma: f32,
@@ -191,7 +191,7 @@ impl Level {
         *self == Level::default()
     }
 
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         finite(&[self.in_black, self.in_white, self.gamma, self.out_black, self.out_white])
             && self.in_black != self.in_white
             && self.gamma > 0.0
@@ -211,7 +211,7 @@ impl Level {
 }
 
 /// Options for [`levels`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Levels {
     /// Applied to every colour channel, after its own level (default identity).
     pub master: Level,
@@ -319,7 +319,7 @@ impl Curve {
         self.points.iter().all(|p| p[0] == p[1])
     }
 
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.points.len() >= 2
             && self.points.iter().all(|p| p[0].is_finite() && p[1].is_finite())
             && self.points.windows(2).all(|w| w[0][0] < w[1][0])
@@ -401,7 +401,7 @@ impl Spline {
 }
 
 /// Options for [`curves`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Curves {
     /// Applied to every colour channel, after its own curve (default identity).
     pub master: Curve,
@@ -485,7 +485,7 @@ pub fn invert(img: &Raster, base: &AdjustOptions) -> Result<Raster, ImagingError
 }
 
 /// Options for [`threshold`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Threshold {
     /// Values at or above it become 1, below it 0 (default 0.5).
     pub level: f32,
@@ -540,7 +540,7 @@ pub fn threshold(img: &Raster, o: &Threshold) -> Result<Raster, ImagingError> {
 }
 
 /// Options for [`posterize`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Posterize {
     /// Levels per channel, 2..=65536 (default 4).
     pub levels: u32,

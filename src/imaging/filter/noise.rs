@@ -28,7 +28,7 @@ pub enum NoiseKind {
 }
 
 /// Options for [`add_noise`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AddNoise {
     /// The noise (default Gaussian with sigma 0.05).
     pub kind: NoiseKind,

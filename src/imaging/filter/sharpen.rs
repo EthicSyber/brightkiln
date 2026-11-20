@@ -7,7 +7,7 @@ use super::{FilterOptions, Light};
 use crate::imaging::{ImagingError, Raster};
 
 /// Options for [`sharpen`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sharpen {
     /// Strength: the centre weight is `1 + 4 * amount` and each of the four direct neighbours `-amount`.
     /// Default 1.
@@ -23,7 +23,7 @@ impl Default for Sharpen {
 }
 
 /// Options for [`unsharp_mask`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UnsharpMask {
     /// How much of the difference from the blurred image is added (1 = 100%, the default).
     pub amount: f32,
