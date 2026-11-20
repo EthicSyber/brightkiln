@@ -11,6 +11,12 @@
 //! compose row makes all 8 canvases of the art animation. The APNG and animated WebP rows write and read the same
 //! two animations with `png::encode_animated` / `decode_animated` and `webp::encode_animated` / `decode_animated`
 //! (default options: PNG reduced and DEFLATE level 3, WebP lossless at effort 6).
+//!
+//! `batch_speed` (its own test, run by the same command): a folder of 64 images of 2 to 4 MP (PNG, JPEG from the
+//! tests' JPEG writer and lossless WebP in turn, made untimed) through AutoOrient, Resize LongEdge 1600 and
+//! Sharpen, written as PNG for PNG and JPEG inputs and lossless WebP for WebP inputs (`OutputFormat::ByInput`):
+//! the batch with 1 thread and with all threads, and the same steps called by hand in a loop (1 thread, and all
+//! threads per operation). Every output file is checked to be the same as the hand loop's.
 
 mod jpeg_writer;
 #[path = "support/tiff_fix.rs"]
@@ -25,6 +31,12 @@ use brightkiln::imaging::{
     PixelFormat, Raster,
 };
 use std::time::Instant;
+
+use brightkiln::imaging::batch::{Batch, FolderInput, Input, Output, OutputFolder, OutputFormat, Pipeline, Size, Step};
+use brightkiln::imaging::filter::{FilterOptions, Sharpen};
+use brightkiln::imaging::resample::{self, Resize};
+use brightkiln::imaging::{EncodeOptions, Format, ImageMeta};
+use std::path::Path;
 
 const W: u32 = 3000;
 const H: u32 = 2000;
@@ -474,4 +486,122 @@ fn codecs_speed_and_size() {
         imaging::decode(&f, &o).unwrap();
     });
     println!("  {:28} decode {d:8.1}", "QOI RGB (photo)");
+}
+
+/// A photo-like picture of `w` x `h` (gradients, noise and a few hard edges).
+fn photo_sized(w: u32, h: u32, seed: u64) -> Raster {
+    let mut rng = Rng(seed);
+    let mut b = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let n = (rng.next() % 9) as i32 - 4;
+            let edge = if (x / 97 + y / 61 + seed as u32).is_multiple_of(5) { 60 } else { 0 };
+            for c in [x * 255 / w, y * 255 / h, (x + y) * 127 / (w + h) + 64] {
+                b.push((c as i32 + n + edge).clamp(0, 255) as u8);
+            }
+        }
+    }
+    Raster::from_bytes(w, h, PixelFormat::RGB8, &b).unwrap()
+}
+
+/// The bench folder: 64 files of 2 to 4 MP, PNG, JPEG and lossless WebP in turn.
+fn batch_folder(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    for k in 0..64u32 {
+        let (w, h) = (1700 + (k * 53) % 700, 1200 + (k * 37) % 500);
+        let file = match k % 3 {
+            0 => png::encode(&photo_sized(w, h, k as u64 + 1), &png::EncodeOptions::default()).unwrap(),
+            1 => {
+                let mut s = jpeg_writer::Spec::new(w as usize, h as usize, jpeg_writer::Color::Plain);
+                s.hv = vec![(2, 2), (1, 1), (1, 1)];
+                s.quality = 80;
+                s.seed = k as u64;
+                jpeg_writer::encode(&s).file
+            }
+            _ => webp::encode(&photo_sized(w, h, k as u64 + 1), &ImageMeta::default(), &webp::EncodeOptions::default())
+                .unwrap(),
+        };
+        let ext = ["png", "jpg", "webp"][(k % 3) as usize];
+        std::fs::write(dir.join(format!("img{k:02}.{ext}")), file).unwrap();
+    }
+}
+
+fn batch_steps() -> Pipeline {
+    Pipeline::new()
+        .then(Step::AutoOrient)
+        .then(Step::Resize { size: Size::LongEdge(1600), only_shrink: false, options: Default::default() })
+        .then(Step::Sharpen(Sharpen::default()))
+}
+
+fn batch_format() -> OutputFormat {
+    // WebP writing is lossless (lossy comes in 4i).
+    let lossless = EncodeOptions::WebP(webp::EncodeOptions::default());
+    OutputFormat::ByInput { map: vec![(Format::WebP, lossless)], fallback: EncodeOptions::Png(Default::default()) }
+}
+
+/// The same work by hand: read, the three steps, encode, write.
+fn by_hand(input: &Path, out: &Path, threads: usize) {
+    let fo = FilterOptions { threads, ..FilterOptions::default() };
+    let open = OpenOptions { apply_orientation: false, threads, ..OpenOptions::default() };
+    let mut names: Vec<_> = std::fs::read_dir(input).unwrap().map(|e| e.unwrap().path()).collect();
+    names.sort();
+    for p in names {
+        let d = imaging::decode(&std::fs::read(&p).unwrap(), &open).unwrap();
+        let (r, meta): (Raster, ImageMeta) = imaging::auto_orient(&d.raster, &d.meta).unwrap();
+        let (w, h) = Size::LongEdge(1600).resolve(r.width(), r.height()).unwrap();
+        let r = resample::resize(&r, w, h, &Resize { base: fo.clone(), ..Resize::default() }).unwrap();
+        let r = imaging::filter::sharpen(&r, &Sharpen { base: fo.clone(), ..Sharpen::default() }).unwrap();
+        let webp = p.extension().is_some_and(|e| e == "webp");
+        let enc = match webp {
+            true => EncodeOptions::WebP(webp::EncodeOptions { threads, ..Default::default() }),
+            false => EncodeOptions::Png(Default::default()),
+        };
+        let file = imaging::encode(&r, &meta, &enc).unwrap();
+        let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+        std::fs::write(out.join(format!("{stem}.{}", if webp { "webp" } else { "png" })), file).unwrap();
+    }
+}
+
+#[test]
+#[ignore]
+fn batch_speed() {
+    let tmp = std::env::temp_dir().join(format!("bk_batch_bench_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (input, out, hand) = (tmp.join("in"), tmp.join("out"), tmp.join("hand"));
+    batch_folder(&input);
+    let all = imaging::Runner::new(0).threads();
+    println!(
+        "Batch: 64 images of 2 to 4 MP (PNG, JPEG, lossless WebP), AutoOrient, LongEdge 1600, Sharpen; best of 3, ms"
+    );
+    let batch = |threads: usize| {
+        let _ = std::fs::remove_dir_all(&out);
+        let mut b =
+            Batch { format: batch_format(), ..Batch::new(batch_steps(), Output::Folder(OutputFolder::new(&out))) };
+        b.inputs.push(Input::Folder(FolderInput::new(&input)));
+        let r = b.run(&imaging::batch::RunOptions { threads, ..Default::default() });
+        assert_eq!(r.totals.done, 64, "{}", r.summary());
+    };
+    let hand_loop = |threads: usize| {
+        let _ = std::fs::remove_dir_all(&hand);
+        std::fs::create_dir_all(&hand).unwrap();
+        by_hand(&input, &hand, threads);
+    };
+    for (name, f) in [
+        ("batch, 1 thread".to_owned(), Box::new(|| batch(1)) as Box<dyn Fn()>),
+        (format!("batch, all threads ({all})"), Box::new(|| batch(0))),
+        ("by hand, 1 thread".to_owned(), Box::new(|| hand_loop(1))),
+        ("by hand, all threads per op".to_owned(), Box::new(|| hand_loop(0))),
+    ] {
+        let t = best(&f);
+        println!("  {name:28} {t:9.1}");
+    }
+    // The batch's files are the hand loop's, byte for byte.
+    batch(0);
+    let mut names: Vec<_> = std::fs::read_dir(&hand).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names.len(), 64);
+    for n in names {
+        assert!(std::fs::read(out.join(&n)).unwrap() == std::fs::read(hand.join(&n)).unwrap(), "{n:?}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
 }

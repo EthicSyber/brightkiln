@@ -141,3 +141,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - `cargo test` integration tests run in parallel threads of one process: give every temporary folder a counter
   as well as the process id (`tests/imaging_batch_run.rs` has `Tmp`).
 
+## Parallel batch tests (4g2b)
+
+- Out-of-order finishing is forced with a `Step::Custom` that sleeps by image width; a custom step that records
+  `Progress::snapshot` and a concurrent counter checks admission (how many at once, bytes charged).
+- Comparing runs: run every configuration into the same output folder (removed first), so error messages holding
+  paths are equal; compare the report, the folder listing with FNV-1a of each file, and the `on_item` / sink calls.
+- A test that panics on purpose (custom step, sink, `on_item`) prints the panic message to stderr through the
+  default hook; that is expected and the test still passes.
+- The sandbox has 2 cores: the tests use up to 8 threads to force interleaving anyway; they ran 15 times in a row
+  without a failure.
+

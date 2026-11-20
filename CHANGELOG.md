@@ -510,6 +510,25 @@
   and `frame` of a failure), `ItemStatus`, `SkipReason`, `ItemOutput`, `Totals`, `Report::summary()`,
   `Report::to_data()`. New field `OpenOptions::threads` (JPEG, TIFF and WebP decoding; results unchanged). Tests in
   tests/imaging_batch_run.rs.
+- Piece 4g2b, batch runs in parallel: `Batch::run` makes items on worker threads (`RunOptions::in_flight` at
+  once, 0 for one per thread; an item counts from when it is taken until its commit) and plans and commits them on
+  the calling thread in item order, so the files, their bytes, the report and the `on_item` / sink order are the
+  same with any thread count, `in_flight` and budget. Items are admitted strictly in index order under
+  `max_in_flight_bytes`: 3 x the decoded bytes from `probe` (an animation read whole: 3 x one composed RGBA canvas
+  per frame, the APNG frame count from `acTL`; the whole budget when the header cannot say), lowered once made to
+  what is held in memory for `Output::Memory` / `Output::Sink`, given back at commit; an image larger than the
+  budget runs alone. Folder outputs are written by the workers to hidden temporary files in the output folder
+  (`.bktmp-{pid}-{run}-{index}-{k}`) and linked or renamed into place at commit (copied beside the target first
+  when it is on another disk); with `stop_on_error` or on cancelling, later items already made are thrown away
+  with their temporary files. `Progress::in_flight` / `bytes_in_flight` are kept up to date. Panics in a
+  `Step::Custom` become that step's error (`panicked: ...`, also for `Pipeline::apply`), in the sink the item's
+  failure, in `on_item` the item's failure after the call (`Progress` now counts an item after `on_item`).
+  Tests: `tests/imaging_batch_parallel.rs` (the same results over six thread / `in_flight` / budget settings with
+  failures, a panic, skips, a sink failure and `stop_on_error`, for folder, memory and sink outputs; admission
+  under the budget; estimates; progress read from another thread; failing and cancelling mid-run with the folder
+  listed); a Pillow cross-check of a whole folder batch (`examples/batch_folder_reference.rs`,
+  `python/tests/test_batch_folder_reference.py`); the `batch_speed` bench (64 images of 2 to 4 MP, the batch at
+  1 and all threads against the same steps by hand).
 
 ## 0.32.0 (2026-11-11)
 

@@ -462,6 +462,10 @@ pub type CustomFn = dyn Fn(Raster, ImageMeta) -> Result<(Raster, ImageMeta), Ima
 
 /// [`Step::Custom`]: code of your own, given each image and its metadata. It has no text form.
 ///
+/// A batch run may call it on several threads at once, for different images. A panic in it is caught and becomes
+/// the step's error (`panicked: <message>`), except in builds made with `panic = "abort"`; the panic hook still
+/// prints the message as usual.
+///
 /// ```
 /// use brightkiln::imaging::batch::{CustomStep, Pipeline, Step};
 /// use brightkiln::imaging::{PixelFormat, Raster};
@@ -586,7 +590,13 @@ pub(crate) fn run(
             e.apply(&mut meta);
             r
         }
-        Step::Custom(c) => return (c.run)(r, meta),
+        Step::Custom(c) => {
+            // Code of the caller's own: a panic in it is the step's error, so a batch run never panics.
+            return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (c.run)(r, meta))) {
+                Ok(r) => r,
+                Err(p) => Err(ImagingError::invalid(format!("panicked: {}", super::sched::panic_message(p.as_ref())))),
+            };
+        }
     };
     Ok((out, meta))
 }

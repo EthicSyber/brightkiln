@@ -18,23 +18,26 @@ it did.
   `Overlay`), `auto_orient`, `probe`
 - 4g2a batch runs, planned and run one item after another (`Batch`, `Input`, `Output`, `Template`, `OutputFormat`,
   `Existing`, `AnimationIn` / `AnimationOut`, `RunOptions`, `DryRun`, `Progress`, `Report`), `OpenOptions::threads`
+- 4g2b batch runs in parallel: workers, admission in order under the memory budget, ordered commit of temporary
+  files, panics caught, the Pillow folder cross-check and the `batch_speed` bench (4g2 done)
 
 ## Next, in order
 
-- **4g2b** running items in parallel (the approved design, on 4g2a's `Run`): `in_flight` items at once, admitted
-  strictly in index order; each reads its file, probes it and takes 3 × decoded bytes (animations: frames × one
-  composed canvas) from `max_in_flight_bytes`, released at commit (an image larger than the budget runs alone);
-  ordered commit (item i renames its temporary files, calls the sink and `on_item` only after every earlier item);
-  `stop_on_error` and cancel discard later items already made; `Progress::in_flight` / `bytes_in_flight`; the
-  determinism tests across 1 and many threads and `in_flight` (with failures, skips, `stop_on_error`), failing and
-  cancelling mid-run with the folder listed; Pillow cross-check of a folder batch (python/tests); the bench row (64
-  mixed images, AutoOrient, LongEdge 1600, Sharpen, PNG out for PNG/JPEG and lossless WebP for WebP, 1 and all
-  threads, against a hand loop).
 - **4g3** the text form: `brightkiln_pipeline` / `brightkiln_batch` version 1 through `brightkiln::data`, one-key
   step objects, defaults left out, unknown keys errors with line and column, images by path, the batch_text fuzz
   target; then 4g done.
-- **4h** JPEG encoder.
-- **4i** lossy WebP encode, and lossy frames in `webp::encode_animated` (4f2 writes every frame lossless).
+- **4h** JPEG encoder, and **4i** lossy WebP encode with lossy frames in `webp::encode_animated` (4f2 writes
+  every frame lossless): one chat if they fit, with one proposal covering both up front; split 4h / 4i (or further)
+  if not.
+- **4j** open issues, in this order:
+  - **4j1** the two bugs under "Left open": the PNG error that depends on how the data is fed (the inflater
+    reporting a later DEFLATE error before bytes it had produced), and the WebP composed-canvas rounding
+    (`OverMath::Exact` against players' rounding). They change error results and output bytes, so they land before
+    the C API and Python describe them.
+  - **4j2** speed, profiled on the Mac (Instruments), results bit-identical: lossy WebP token decoding, the GIF
+    quantizer and the nearest-colour search (`to_indexed` too).
+  - **4j3** smaller animations: the APNG and WebP writers crop frames to what changed and choose blending and
+    disposal for size.
 - **Piece 5**: the C API and Python for all of imaging.
 - **Piece 6**: docs, an image_lab demo, the 0.33.0 release.
 

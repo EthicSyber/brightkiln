@@ -57,6 +57,33 @@ module others will reuse.
   calling thread in order and runs `make` on workers.
 - `EncodeOptions::with_threads` (crate-private) sets an encoder's threads (TIFF, WebP, GIF's quantizer).
 
+## Parallel batch runs (`imaging/batch/run.rs`, `sched.rs`, 4g2b)
+
+- `Run::process_all`: planned items go into a `Sched` queue (none past the first planning failure with
+  `stop_on_error`); `min(in_flight, queued)` scoped workers (`workers() == 1`: none, the calling thread makes each
+  item when its turn comes, through the same `work`). The calling thread walks the items in order, waiting for
+  each one's `Arrival` on an mpsc channel (later ones are parked in a slot vector), commits it (`finish` ->
+  `commit`, with `taken` kept there), releases its charge and calls `emit`. Results for items never reached
+  (stopped) come from a copy of the planned `ItemResult`, never from a worker, so they do not depend on timing.
+- `Sched`: one mutex and condvar. `take` waits while `cap` (= workers) items are in flight, an item counting from
+  take to release (commit), so workers never race ahead of a slow early item. `admit(seq, bytes)` waits for turn
+  `seq` and room (`charged == 0` admits anything: an image larger than the budget alone); `pass` gives a turn up
+  without charging (an item failing before its estimate); `halt` stops taking and admitting and wakes everyone.
+  `Ticket` (per item) keeps the charge; `recharge` after making (bytes held for Memory / Sink, else 0).
+- Estimates (`make`, before decoding): `3 x Probe::decoded_bytes` for stills, `3 x frames x canvas` (RGBA8, or
+  RGBA16 when the probe's bytes per pixel is over 4) when read whole, with `sched::apng_frames` for APNG (`Probe`
+  gives no count there); the whole budget when the probe fails or the count is unknown; `Input::Image` /
+  `Animation` from their rasters.
+- `work` wraps `make` in `catch_unwind`; `stage` writes folder outputs to `.bktmp-{pid}-{run}-{index}-{k}` in the
+  output root (`RUNS` counts runs in the process, so two runs into one folder never share names); `place` links
+  or renames into the final folder at commit, copying beside the target first if that fails (another disk).
+  Temporary files are removed after every commit, and for every arrival thrown away (including those drained
+  from the channel after the workers are joined).
+- Panics: `Step::Custom`'s arm in `step.rs` catches (`panicked: ...`, so `step_error` adds the step); the sink and
+  `on_item` calls are wrapped in `run.rs`. `sched::panic_message` reads `&str` / `String` payloads.
+- With stop_on_error, items already in flight when the failure is committed run to the end (only cancel stops
+  their operations): at most `in_flight` items of wasted work.
+
 ## Animations (`imaging/anim.rs`, 4f1)
 
 - `AnimatedRaster` (canvas, `frames: Vec<AnimFrame>`, `plays` with 0 forever, `background`, `still`, `meta`);

@@ -68,6 +68,7 @@ mod geometry;
 mod input;
 mod report;
 mod run;
+mod sched;
 mod step;
 mod template;
 

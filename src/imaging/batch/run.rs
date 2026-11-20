@@ -2,6 +2,7 @@
 
 use super::input::{self, file_id, FileId, Item, Src};
 use super::report::{ItemOutput, ItemResult, ItemStatus, Report, SkipReason, Totals};
+use super::sched::{apng_frames, canvases, panic_message, three, Sched, Ticket};
 use super::template::{clean, Field, Fields, Template};
 use super::{step_error, ApplyOptions, Input, Pipeline};
 use crate::imaging::{
@@ -10,11 +11,13 @@ use crate::imaging::{
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::fmt;
 use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::SystemTime;
 
 /// A sink ([`Output::Sink`]): given each output with its bytes ([`ItemOutput::bytes`]), in item order. An error
@@ -163,8 +166,8 @@ pub struct Progress {
     done: AtomicUsize,
     skipped: AtomicUsize,
     failed: AtomicUsize,
-    in_flight: AtomicUsize,
-    bytes_in_flight: AtomicU64,
+    pub(super) in_flight: AtomicUsize,
+    pub(super) bytes_in_flight: AtomicU64,
 }
 
 /// A [`Progress`] reading.
@@ -246,11 +249,17 @@ impl Progress {
 pub struct RunOptions {
     /// Threads in all (0: one per core).
     pub threads: usize,
-    /// Items worked on at once (0: as many as threads). Each image's operations get
-    /// `max(1, threads / in_flight)` threads.
+    /// Items worked on at once (0: as many as threads), taken in item order. An item counts from when it is taken
+    /// until it is committed, so one made and waiting for an earlier item's commit still counts. Each image's
+    /// operations get `max(1, threads / in_flight)` threads.
     pub in_flight: usize,
     /// The memory the items being worked on may take together, estimated from their headers
-    /// ([`probe`](crate::imaging::probe)); default 2 GiB. An image larger than all of it runs alone.
+    /// ([`probe`](crate::imaging::probe)); default 2 GiB. An item takes 3 x its decoded bytes (an animation read
+    /// whole: 3 x one composed canvas per frame; an item whose header gives no size, all of it) before it is
+    /// decoded, keeps what it holds in memory for [`Output::Memory`] or [`Output::Sink`] once made, and gives it
+    /// back at its commit. Items are admitted strictly in item order, so a later item never overtakes one that
+    /// does not fit yet. An image larger than all of it runs alone. The estimate does not cover the input files'
+    /// bytes, nor the report's [`Output::Memory`] outputs once committed.
     pub max_in_flight_bytes: u64,
     /// Stop at the first failure: a failure at item i leaves items 0 to i-1 written and nothing after
     /// ([`ItemStatus::NotRun`]).
@@ -362,6 +371,20 @@ impl Batch {
     }
 
     /// Runs the batch. It never panics: every problem is in the [`Report`].
+    ///
+    /// Items are planned and committed on the calling thread in item order; with more than one item in flight
+    /// they are read, decoded, processed and encoded on worker threads, and a folder output is first written to
+    /// a hidden temporary file in the output folder (`.bktmp-...`), renamed (or linked) into place at its
+    /// commit. An item is committed (its files renamed, the sink and [`RunOptions::on_item`] called) only after
+    /// every earlier item, so the files, their bytes, the report and the order of calls are the same whatever
+    /// the thread count, [`RunOptions::in_flight`] and the memory budget. On failure with
+    /// [`RunOptions::stop_on_error`] or on cancelling, items made after that point are thrown away with their
+    /// temporary files; nothing partial is left (unless the process itself is killed).
+    ///
+    /// Panics in a [`Step::Custom`](super::Step::Custom) (that step's error), in the sink (the item's error; any
+    /// outputs it was already given for that item stay given) and in [`RunOptions::on_item`] (the item's status
+    /// becomes [`ItemStatus::Failed`] after the call; its files stay written) are caught, except in builds made
+    /// with `panic = "abort"`.
     pub fn run(&self, o: &RunOptions) -> Report {
         let mut report = Report::default();
         o.progress.start(0);
@@ -377,7 +400,7 @@ impl Batch {
         o.progress.start(listing.items.len());
         let ids: HashMap<FileId, usize> =
             listing.items.iter().enumerate().filter_map(|(i, it)| it.id.clone().map(|id| (id, i))).collect();
-        let mut run = Run { batch: self, opts: o, ids, taken: HashMap::new() };
+        let run = Run { batch: self, opts: o, ids, id: RUNS.fetch_add(1, Ordering::Relaxed) };
         let mut plans: Vec<Plan> = Vec::with_capacity(listing.items.len());
         let mut keys: HashMap<String, usize> = HashMap::new();
         for (index, item) in listing.items.into_iter().enumerate() {
@@ -395,31 +418,7 @@ impl Batch {
                 return run.finish_all(report, plans, Some(e));
             }
         }
-        let mut stopped = false;
-        for mut p in plans {
-            if !stopped && run.cancelled() {
-                report.cancelled = true;
-                stopped = true;
-            }
-            if !matches!(p.result.status, ItemStatus::Planned) {
-                p.result.outputs.clear();
-            }
-            if stopped {
-                p.result.status = ItemStatus::NotRun;
-                p.result.outputs.clear();
-            } else if p.result.status == ItemStatus::Planned {
-                run.process(&mut p);
-                if let ItemStatus::NotRun = p.result.status {
-                    report.cancelled = true;
-                    stopped = true;
-                }
-            }
-            if o.stop_on_error && matches!(p.result.status, ItemStatus::Failed(_)) {
-                stopped = true;
-            }
-            run.emit(&p.result);
-            report.items.push(p.result);
-        }
+        run.process_all(&mut report, plans);
         let w = report.warnings.len();
         report.totals = Totals::of(&report.items, w);
         report
@@ -469,19 +468,56 @@ type MakeError = (Option<usize>, Option<usize>, ImagingError);
 
 /// One output made, before it is written.
 struct Made {
+    /// The bytes, unless they are in `tmp`.
     bytes: Vec<u8>,
+    /// The temporary file holding them (folder outputs of a real run).
+    tmp: Option<PathBuf>,
+    size: u64,
     width: u32,
     height: u32,
     frame: Option<usize>,
 }
 
+impl Made {
+    fn new(bytes: Vec<u8>, width: u32, height: u32, frame: Option<usize>) -> Made {
+        Made { size: bytes.len() as u64, bytes, tmp: None, width, height, frame }
+    }
+}
+
+/// Removes the temporary files of outputs that are not written.
+fn discard(made: &[Made]) {
+    for t in made.iter().filter_map(|m| m.tmp.as_ref()) {
+        let _ = std::fs::remove_file(t);
+    }
+}
+
+/// An item made by a worker, back for its commit: the plan, what it is still charged, and what was made.
+struct Arrival<'i> {
+    plan: Plan<'i>,
+    charge: u64,
+    made: Result<Vec<Made>, MakeError>,
+}
+
+impl Arrival<'_> {
+    fn discard(&self) {
+        if let Ok(m) = &self.made {
+            discard(m);
+        }
+    }
+}
+
+/// Runs started in this process, to keep temporary names apart.
+static RUNS: AtomicU64 = AtomicU64::new(0);
+
 struct Run<'a> {
     batch: &'a Batch,
     opts: &'a RunOptions,
     ids: HashMap<FileId, usize>,
-    /// Final names written so far (ASCII lower case) and their item.
-    taken: HashMap<String, usize>,
+    /// This run's number in the process.
+    id: u64,
 }
+
+type Queue<'i> = Sched<Plan<'i>>;
 
 fn ext_of(e: &EncodeOptions) -> &'static str {
     match e {
@@ -547,11 +583,199 @@ impl<'a> Run<'a> {
         (all / n.max(1)).max(1)
     }
 
-    fn emit(&self, r: &ItemResult) {
-        self.opts.progress.finish(&r.status);
+    /// Gives an item's final result to `on_item`, then counts it. A panic in `on_item` fails the item (it is not
+    /// called again).
+    fn emit(&self, r: &mut ItemResult) {
         if let Some(f) = &self.opts.on_item {
-            f(r);
+            if let Err(p) = catch_unwind(AssertUnwindSafe(|| f(r))) {
+                let m = format!("on_item panicked: {}", panic_message(p.as_ref()));
+                r.status = ItemStatus::Failed(ImagingError::invalid(m));
+            }
         }
+        self.opts.progress.finish(&r.status);
+    }
+
+    /// The worker threads for `queued` items (1: none started, the calling thread makes them).
+    fn workers(&self, queued: usize) -> usize {
+        let all = Runner::new(self.opts.threads).threads();
+        let n = if self.opts.in_flight == 0 { all } else { self.opts.in_flight };
+        n.min(queued).max(1)
+    }
+
+    /// Makes and commits every planned item: made on workers (or here with one), committed here in item order.
+    fn process_all<'i>(&self, report: &mut Report, plans: Vec<Plan<'i>>) {
+        let n = plans.len();
+        // With stop_on_error, nothing after the first item that failed in planning can be written.
+        let limit = match self.opts.stop_on_error {
+            true => plans.iter().position(|p| matches!(p.result.status, ItemStatus::Failed(_))).unwrap_or(n),
+            false => n,
+        };
+        let mut base: Vec<ItemResult> = Vec::with_capacity(n);
+        let mut kept: Vec<Option<Plan<'i>>> = Vec::with_capacity(n);
+        let mut queue = VecDeque::new();
+        for p in plans {
+            base.push(p.result.clone());
+            if p.result.status == ItemStatus::Planned && p.result.index < limit {
+                kept.push(None);
+                queue.push_back(p);
+            } else {
+                kept.push(Some(p));
+            }
+        }
+        let workers = self.workers(queue.len());
+        let sched: Queue<'i> = Sched::new(queue, self.opts.max_in_flight_bytes, workers);
+        let (tx, rx) = mpsc::channel::<Arrival<'i>>();
+        let progress = &*self.opts.progress;
+        std::thread::scope(|s| {
+            if workers > 1 {
+                for _ in 0..workers {
+                    let tx = tx.clone();
+                    let sched = &sched;
+                    s.spawn(move || {
+                        while let Some((seq, plan)) = sched.take(progress) {
+                            if tx.send(self.work(sched, seq, plan)).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+            drop(tx);
+            let mut arrived: Vec<Option<Arrival<'i>>> = (0..n).map(|_| None).collect();
+            let mut taken: HashMap<String, usize> = HashMap::new();
+            let mut stopped = false;
+            for (index, (slot, mut result)) in kept.into_iter().zip(base).enumerate() {
+                if !stopped && self.cancelled() {
+                    report.cancelled = true;
+                    stopped = true;
+                    sched.halt();
+                }
+                if stopped {
+                    result.status = ItemStatus::NotRun;
+                    result.outputs.clear();
+                } else if let Some(mut p) = slot {
+                    if !matches!(p.result.status, ItemStatus::Planned) {
+                        p.result.outputs.clear();
+                    }
+                    if p.result.status == ItemStatus::Planned {
+                        // Planned but past the first failure with stop_on_error: never reached.
+                        p.result.status = ItemStatus::NotRun;
+                        p.result.outputs.clear();
+                    }
+                    result = p.result;
+                } else {
+                    let a = if workers > 1 {
+                        Self::wait_for(index, &rx, &mut arrived)
+                    } else {
+                        sched.take(progress).map(|(seq, plan)| self.work(&sched, seq, plan))
+                    };
+                    match a {
+                        Some(a) => {
+                            let Arrival { mut plan, charge, made } = a;
+                            self.finish(&mut plan, made, &mut taken);
+                            sched.release(charge, progress);
+                            result = plan.result;
+                            if result.status == ItemStatus::NotRun {
+                                report.cancelled = true;
+                                stopped = true;
+                                sched.halt();
+                            }
+                        }
+                        None => {
+                            let m = "the item was lost (a worker thread ended)";
+                            result.status = ItemStatus::Failed(ImagingError::invalid(m));
+                            result.outputs.clear();
+                        }
+                    }
+                }
+                self.emit(&mut result);
+                if self.opts.stop_on_error && matches!(result.status, ItemStatus::Failed(_)) && !stopped {
+                    stopped = true;
+                    sched.halt();
+                }
+                report.items.push(result);
+            }
+            sched.halt();
+            for a in arrived.into_iter().flatten() {
+                a.discard();
+            }
+        });
+        // Workers are joined: throw away whatever they made after the run stopped.
+        for a in rx.try_iter() {
+            a.discard();
+        }
+        sched.clear(progress);
+    }
+
+    /// Item `index`'s arrival, receiving others (kept for their turn) until it comes.
+    fn wait_for<'i>(
+        index: usize,
+        rx: &mpsc::Receiver<Arrival<'i>>,
+        arrived: &mut [Option<Arrival<'i>>],
+    ) -> Option<Arrival<'i>> {
+        loop {
+            if let Some(a) = arrived.get_mut(index).and_then(Option::take) {
+                return Some(a);
+            }
+            let a = rx.recv().ok()?;
+            let k = a.plan.result.index;
+            match arrived.get_mut(k) {
+                Some(slot) => *slot = Some(a),
+                None => a.discard(),
+            }
+        }
+    }
+
+    /// Makes one item on a worker: admitted in turn, decoded, processed and encoded, its folder outputs written to
+    /// temporary files. Never panics: a panic becomes the item's failure.
+    fn work<'i>(&self, sched: &Queue<'i>, seq: usize, mut p: Plan<'i>) -> Arrival<'i> {
+        p.result.outputs.clear();
+        let mut t = Ticket::new(sched, &self.opts.progress, seq);
+        let made = match catch_unwind(AssertUnwindSafe(|| self.make(&mut p, &mut t))) {
+            Ok(r) => r,
+            Err(e) => {
+                let m = format!("the item's processing panicked: {}", panic_message(e.as_ref()));
+                Err((None, None, ImagingError::invalid(m)))
+            }
+        };
+        t.finish();
+        let made = made.and_then(|m| self.stage(&p, m).map_err(|e| (None, None, e)));
+        // What the item still holds until its commit: bytes kept in memory.
+        let held = match &made {
+            Ok(m) => m.iter().fold(0u64, |a, m| a.saturating_add(m.bytes.len() as u64)),
+            Err(_) => 0,
+        };
+        t.recharge(held);
+        Arrival { plan: p, charge: t.charge, made }
+    }
+
+    /// Writes a folder output's bytes to temporary files in the output folder (a real run only).
+    fn stage(&self, p: &Plan, mut made: Vec<Made>) -> Result<Vec<Made>, ImagingError> {
+        let dry = self.opts.dry_run == DryRun::Process;
+        let f = match &self.batch.output {
+            Output::Folder(f) if !dry => f,
+            // Kept for the report, or for the sink.
+            Output::Memory => return Ok(made),
+            Output::Sink(_) if !dry => return Ok(made),
+            // A dry run's folder or sink output: only the sizes are needed.
+            _ => {
+                for m in &mut made {
+                    m.bytes = Vec::new();
+                }
+                return Ok(made);
+            }
+        };
+        for k in 0..made.len() {
+            let tmp = f.path.join(format!(".bktmp-{}-{}-{}-{k}", std::process::id(), self.id, p.result.index));
+            if let Err(e) = write_tmp(&tmp, &made[k].bytes) {
+                let _ = std::fs::remove_file(&tmp);
+                discard(&made);
+                return Err(e);
+            }
+            made[k].tmp = Some(tmp);
+            made[k].bytes = Vec::new();
+        }
+        Ok(made)
     }
 
     /// Ends a run that does not process anything (a plan, or a run that could not start).
@@ -560,7 +784,7 @@ impl<'a> Run<'a> {
             if error.is_some() {
                 p.result.status = ItemStatus::NotRun;
             }
-            self.emit(&p.result);
+            self.emit(&mut p.result);
             report.items.push(p.result);
         }
         report.error = error;
@@ -724,22 +948,26 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Processes and writes one planned item; sets its status.
-    fn process(&mut self, p: &mut Plan) {
-        p.result.outputs.clear();
-        match self.make(p) {
+    /// Commits one made item (in item order); sets its status. Its temporary files never stay.
+    fn finish(&self, p: &mut Plan, made: Result<Vec<Made>, MakeError>, taken: &mut HashMap<String, usize>) {
+        match made {
             Ok(made) => {
                 if self.cancelled() {
+                    discard(&made);
                     p.result.status = ItemStatus::NotRun;
                     return;
                 }
-                p.result.status = match self.commit(p, made) {
+                let tmps: Vec<PathBuf> = made.iter().filter_map(|m| m.tmp.clone()).collect();
+                p.result.status = match self.commit(p, made, taken) {
                     Ok(s) => s,
                     Err(e) => {
                         p.result.outputs.clear();
                         ItemStatus::Failed(e)
                     }
                 };
+                for t in tmps {
+                    let _ = std::fs::remove_file(t);
+                }
             }
             Err((step, frame, e)) => {
                 if e.kind == ErrorKind::Cancelled {
@@ -753,8 +981,8 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Decodes, runs the steps and encodes.
-    fn make(&self, p: &mut Plan) -> Result<Vec<Made>, MakeError> {
+    /// Decodes, runs the steps and encodes, once admitted (`t`) with its memory estimate.
+    fn make(&self, p: &mut Plan, t: &mut Ticket<Plan>) -> Result<Vec<Made>, MakeError> {
         let plain = |e: ImagingError| (None, None, e);
         let threads = self.image_threads();
         let enc = p.enc.as_ref().ok_or_else(|| plain(ImagingError::invalid("no output format")))?.with_threads(threads);
@@ -774,11 +1002,10 @@ impl<'a> Run<'a> {
         };
         // What to read: a still image, or the whole animation.
         // Whether it is an animation, and its frame count when known.
-        let (animated, count) = match (&p.item.src, bytes) {
-            (_, Some(b)) => match probe(b) {
-                Ok(pr) if pr.animated => (pr.frames != Some(1), pr.frames.map(|n| n as usize)),
-                _ => (false, None),
-            },
+        let probed = bytes.map(probe);
+        let (animated, count) = match (&p.item.src, &probed) {
+            (_, Some(Ok(pr))) if pr.animated => (pr.frames != Some(1), pr.frames.map(|n| n as usize)),
+            (_, Some(_)) => (false, None),
             (Src::Anim(a), _) => (a.frames.len() > 1 || animates, Some(a.frames.len())),
             _ => (false, None),
         };
@@ -786,6 +1013,35 @@ impl<'a> Run<'a> {
         let as_anim = whole
             && self.batch.animation_in == AnimationIn::Keep
             && (animates || self.batch.animation_out == AnimationOut::Frames);
+        // The memory estimate: 3 x the decoded picture, or x every composed canvas of an animation read whole;
+        // the whole budget when the header cannot say.
+        let estimate = match (&p.item.src, &probed) {
+            (_, Some(Ok(pr))) if as_anim => {
+                let frames = pr.frames.or_else(|| match pr.format {
+                    Format::Png => bytes.and_then(apng_frames),
+                    _ => None,
+                });
+                match frames {
+                    Some(n) => three(canvases(pr.width, pr.height, n as u64, pr.bytes_per_pixel > 4)),
+                    None => t.budget(),
+                }
+            }
+            (_, Some(Ok(pr))) => three(pr.decoded_bytes().max(match whole {
+                true => canvases(pr.width, pr.height, 1, pr.bytes_per_pixel > 4),
+                false => 0,
+            })),
+            (_, Some(Err(_))) => t.budget(),
+            (Src::Image(r, _), _) => three(r.byte_size()),
+            (Src::Anim(a), _) => {
+                let wide = a.frames.iter().any(|f| f.raster.format().bytes_per_pixel() > 4);
+                let n = if as_anim { a.frames.len() as u64 } else { 1 };
+                three(canvases(a.width, a.height, n, wide))
+            }
+            _ => 0,
+        };
+        if !t.admit(estimate) {
+            return Err(plain(ImagingError::cancelled()));
+        }
         if whole && !as_anim && self.batch.animation_in == AnimationIn::Keep && !animates {
             if self.batch.animation_out == AnimationOut::Error {
                 let m = format!("{} files cannot hold animations (AnimationOut::Error)", enc.format().name());
@@ -812,13 +1068,13 @@ impl<'a> Run<'a> {
                 .map_err(|(i, f, e)| ((i != usize::MAX).then_some(i), f, step_error(&pipeline.steps, i, f, e)))?;
             if animates {
                 let bytes = encode_animated(&out, &enc).map_err(plain)?;
-                return Ok(vec![Made { bytes, width: out.width, height: out.height, frame: None }]);
+                return Ok(vec![Made::new(bytes, out.width, out.height, None)]);
             }
             let mut made = Vec::with_capacity(out.frames.len());
             for (k, c) in out.canvases(&ComposeOptions::default()).map_err(plain)?.enumerate() {
                 let c = c.map_err(|e| (None, Some(k), e))?;
                 let bytes = encode(&c, &out.meta, &enc).map_err(|e| (None, Some(k), e))?;
-                made.push(Made { bytes, width: c.width(), height: c.height(), frame: Some(k) });
+                made.push(Made::new(bytes, c.width(), c.height(), Some(k)));
             }
             return Ok(made);
         }
@@ -836,11 +1092,16 @@ impl<'a> Run<'a> {
             .apply_at(&raster, &meta, &ao)
             .map_err(|(i, e)| (Some(i), None, step_error(&pipeline.steps, i, None, e)))?;
         let bytes = encode(&out.raster, &out.meta, &enc).map_err(plain)?;
-        Ok(vec![Made { bytes, width: out.raster.width(), height: out.raster.height(), frame: None }])
+        Ok(vec![Made::new(bytes, out.raster.width(), out.raster.height(), None)])
     }
 
     /// Writes an item's outputs (or keeps them, or gives them to the sink), in order.
-    fn commit(&mut self, p: &mut Plan, made: Vec<Made>) -> Result<ItemStatus, ImagingError> {
+    fn commit(
+        &self,
+        p: &mut Plan,
+        made: Vec<Made>,
+        taken: &mut HashMap<String, usize>,
+    ) -> Result<ItemStatus, ImagingError> {
         let enc = p.enc.clone().ok_or_else(|| ImagingError::invalid("no output format"))?;
         let dry = self.opts.dry_run == DryRun::Process;
         let done = if dry { ItemStatus::Processed } else { ItemStatus::Done };
@@ -853,7 +1114,7 @@ impl<'a> Run<'a> {
                 width: m.width,
                 height: m.height,
                 frame: m.frame,
-                size: m.bytes.len() as u64,
+                size: m.size,
                 bytes: None,
             });
         }
@@ -875,7 +1136,13 @@ impl<'a> Run<'a> {
                 if !dry {
                     for (o, m) in outs.iter_mut().zip(made) {
                         o.bytes = Some(m.bytes);
-                        let r = sink(&p.result, o);
+                        let r = match catch_unwind(AssertUnwindSafe(|| sink(&p.result, o))) {
+                            Ok(r) => r,
+                            Err(e) => {
+                                let m = format!("the sink panicked: {}", panic_message(e.as_ref()));
+                                Err(ImagingError::invalid(m))
+                            }
+                        };
                         o.bytes = None;
                         r?;
                     }
@@ -892,7 +1159,7 @@ impl<'a> Run<'a> {
                     v.frame = Some(m.frame.unwrap_or(0));
                     let name = Self::name(f, &v, false)?;
                     let key = fold(&name);
-                    if let Some(&k) = self.taken.get(&key) {
+                    if let Some(&k) = taken.get(&key) {
                         if k != p.result.index {
                             let m = format!("the output name {name:?} is the same as item {k}'s");
                             return Err(ImagingError::invalid(m));
@@ -915,7 +1182,8 @@ impl<'a> Run<'a> {
                         _ if dry => true,
                         _ => {
                             let replace = t == Target::Replace || self.batch.existing == Existing::Replace;
-                            let w = write(&path, &m.bytes, p.result.index, m.frame.unwrap_or(0), replace)?;
+                            let tmp = m.tmp.as_deref().ok_or_else(|| ImagingError::invalid("no file made"))?;
+                            let w = place(tmp, &path, replace)?;
                             if !w {
                                 if self.batch.existing == Existing::Error {
                                     return Err(ImagingError::invalid(format!("the output {} exists", path.display())));
@@ -927,7 +1195,7 @@ impl<'a> Run<'a> {
                     };
                     if written {
                         if let Some(n) = &o.name {
-                            self.taken.insert(fold(n), p.result.index);
+                            taken.insert(fold(n), p.result.index);
                         }
                         o.bytes = None;
                         kept.push(o);
@@ -965,29 +1233,43 @@ fn read_file(path: &Path, o: &OpenOptions) -> Result<Vec<u8>, ImagingError> {
     Ok(bytes)
 }
 
-/// Writes `bytes` to a temporary file beside `path`, then moves it there: replacing what is there when `replace`,
-/// else only when nothing is (gives false when something is). The temporary file never stays.
-fn write(path: &Path, bytes: &[u8], index: usize, frame: usize, replace: bool) -> Result<bool, ImagingError> {
+/// Writes a temporary file (made by a worker; moved into place at commit).
+fn write_tmp(tmp: &Path, bytes: &[u8]) -> Result<(), ImagingError> {
+    let mut f = std::fs::File::create(tmp).map_err(|e| io(tmp, "cannot create", e))?;
+    f.write_all(bytes).map_err(|e| io(tmp, "cannot write", e))?;
+    f.sync_all().map_err(|e| io(tmp, "cannot write", e))
+}
+
+/// Moves `from` to `to`: replacing what is there when `replace`, else only when nothing is (false when something
+/// is).
+fn move_file(from: &Path, to: &Path, replace: bool) -> std::io::Result<bool> {
+    if replace {
+        return std::fs::rename(from, to).map(|_| true);
+    }
+    match std::fs::hard_link(from, to) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        // No hard links here (some file systems): look, then rename.
+        Err(_) if std::fs::symlink_metadata(to).is_ok() => Ok(false),
+        Err(_) => std::fs::rename(from, to).map(|_| true),
+    }
+}
+
+/// Puts the temporary file `tmp` (in the output folder) at `path`, as [`move_file`] does. When it cannot be moved
+/// there directly (`path`'s folder is on another disk), it is copied beside `path` first. The caller removes `tmp`;
+/// the copy never stays.
+fn place(tmp: &Path, path: &Path, replace: bool) -> Result<bool, ImagingError> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| io(dir, "cannot make the folder", e))?;
+    if let Ok(w) = move_file(tmp, path, replace) {
+        return Ok(w);
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.bktmp-{}-{index}-{frame}", std::process::id()));
-    let result = (|| {
-        let mut f = std::fs::File::create(&tmp).map_err(|e| io(&tmp, "cannot create", e))?;
-        f.write_all(bytes).map_err(|e| io(&tmp, "cannot write", e))?;
-        f.sync_all().map_err(|e| io(&tmp, "cannot write", e))?;
-        drop(f);
-        if replace {
-            return std::fs::rename(&tmp, path).map(|_| true).map_err(|e| io(path, "cannot write", e));
-        }
-        match std::fs::hard_link(&tmp, path) {
-            Ok(()) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-            // No hard links here (some file systems): look, then rename.
-            Err(_) if std::fs::symlink_metadata(path).is_ok() => Ok(false),
-            Err(_) => std::fs::rename(&tmp, path).map(|_| true).map_err(|e| io(path, "cannot write", e)),
-        }
-    })();
-    let _ = std::fs::remove_file(&tmp);
-    result
+    let tmp_name = tmp.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let near = dir.join(format!(".{name}{tmp_name}"));
+    let r = std::fs::copy(tmp, &near)
+        .map_err(|e| io(&near, "cannot write", e))
+        .and_then(|_| move_file(&near, path, replace).map_err(|e| io(path, "cannot write", e)));
+    let _ = std::fs::remove_file(&near);
+    r
 }
