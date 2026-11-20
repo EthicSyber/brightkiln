@@ -195,6 +195,9 @@ pub struct OpenOptions {
     /// Which page of a multi-page file to read, from 0 (default 0; only TIFF files have more than one, other
     /// formats refuse anything but 0).
     pub page: usize,
+    /// Threads for decoders that use them (JPEG, TIFF, WebP); 0 means one per core (the default). The pixels are
+    /// the same with any count.
+    pub threads: usize,
 }
 
 impl Default for OpenOptions {
@@ -208,6 +211,7 @@ impl Default for OpenOptions {
             expand_palette: false,
             max_file_bytes: 1 << 30,
             page: 0,
+            threads: 0,
         }
     }
 }
@@ -273,6 +277,7 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
                 keep_metadata: o.keep_metadata,
                 strict: o.strict,
                 allow_partial: o.allow_partial,
+                threads: o.threads,
                 ..jpeg::DecodeOptions::default()
             };
             let d = jpeg::decode(bytes, &jo)?;
@@ -302,7 +307,7 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
                 keep_metadata: o.keep_metadata,
                 strict: o.strict,
                 allow_partial: o.allow_partial,
-                ..tiff::DecodeOptions::default()
+                threads: o.threads,
             };
             let d = tiff::decode_page(bytes, o.page, &to)?;
             return Ok(Opened { raster: d.raster, meta: d.meta, format, warnings: d.warnings });
@@ -315,6 +320,7 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
                 expand_palette: o.expand_palette,
                 strict: o.strict,
                 allow_partial: o.allow_partial,
+                threads: o.threads,
                 ..webp::DecodeOptions::default()
             };
             let d = webp::decode(bytes, &wo)?;
@@ -390,6 +396,7 @@ pub fn decode_animated(bytes: &[u8], opts: &OpenOptions) -> Result<OpenedAnimati
                 expand_palette: o.expand_palette,
                 strict: o.strict,
                 allow_partial: o.allow_partial,
+                threads: o.threads,
                 ..webp::DecodeOptions::default()
             };
             let d = webp::decode_animated(bytes, &wo)?;
@@ -484,6 +491,18 @@ impl EncodeOptions {
             EncodeOptions::WebP(_) => Format::WebP,
             EncodeOptions::Gif(_) => Format::Gif,
         }
+    }
+
+    /// The same options with `threads` threads for encoders that use them (the bytes are the same with any count).
+    pub(crate) fn with_threads(&self, threads: usize) -> EncodeOptions {
+        let mut o = self.clone();
+        match &mut o {
+            EncodeOptions::Tiff(t) => t.threads = threads,
+            EncodeOptions::WebP(w) => w.threads = threads,
+            EncodeOptions::Gif(g) => g.quantize.threads = threads,
+            _ => {}
+        }
+        o
     }
 
     /// The default options for a format.

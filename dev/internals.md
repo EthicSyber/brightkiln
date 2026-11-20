@@ -40,6 +40,23 @@ module others will reuse.
 - `orient.rs`: `auto_orient` = `orient(meta.orientation)`, orientation Normal, EXIF tag set to 1 (what the PNG,
   JPEG and WebP decoders do on load; TIFF clears the field).
 
+## Batch runs (`imaging/batch/`, 4g2a)
+
+- `input.rs`: `list(&[Input])` gives `Item`s (`Src::File` / `Bytes` / `Image` / `Anim`, name, folder part,
+  `FileId`) in order; `scan` walks a folder with a stack (no recursion), sorts by the relative path's
+  `as_encoded_bytes`; `file_id` is (dev, inode) on Unix, the canonical path elsewhere; `head` reads a file's start.
+- `template.rs`: `Template::parse` keeps `Part`s; `fill(&Fields)` writes unknown `{width}` / `{height}` /
+  `{frame}` as NUL, so the same call makes the collision key (`clean(.., key: true)`) and the final name;
+  `Field::late` says which fields need the result.
+- `run.rs`: `Run::plan` (per item, before any decoding: first 64 KiB, `Format::detect`, `choose` the encoder, the
+  key against earlier keys, `target` for names known up front), `Run::make` (read, `probe` for animation, decode
+  with `apply_orientation: false`, `apply_at` / `apply_animated_at`, encode; errors as `(step, frame, error)`),
+  `Run::commit` (names filled in, `taken` final names, `target` again, `write`: temporary
+  `.{name}.bktmp-{pid}-{index}-{frame}`, then `hard_link` for no-clobber or `rename` to replace, temporary
+  always removed). 4g2a calls plan, make and commit in order on one thread; 4g2b keeps plan and commit on the
+  calling thread in order and runs `make` on workers.
+- `EncodeOptions::with_threads` (crate-private) sets an encoder's threads (TIFF, WebP, GIF's quantizer).
+
 ## Animations (`imaging/anim.rs`, 4f1)
 
 - `AnimatedRaster` (canvas, `frames: Vec<AnimFrame>`, `plays` with 0 forever, `background`, `still`, `meta`);

@@ -488,6 +488,28 @@
   against one tall image of every canvas); python/tests/test_batch_reference.py checks ten pipelines against Pillow
   12.3 (moves, crops and padding exact; resizing, box blur, auto levels, grey and watermarks within one code); new
   fuzz target probe_image.
+- Piece 4g2a, batch runs (planning and a sequential runner): `imaging::batch::Batch` (inputs, pipeline, output,
+  `OutputFormat`, `Existing`, `AnimationIn` / `AnimationOut`, open options) and `Batch::run(&RunOptions) -> Report`,
+  which never panics. `Input` (`File`, `Files`, `Folder(FolderInput)` with `recursive`, `Select` (`Extensions`,
+  `Detected` default, `All`), hidden files and links off by default, `Bytes`, `Image`, `Animation`); folder files
+  sorted by relative path bytes, a file given twice runs once with a warning, items numbered from 0. `Output`
+  (`Folder(OutputFolder)` with `Template` and `keep_structure`, `Memory`, `Sink`); `Template::parse` with `{stem}
+  {name} {ext} {src_ext} {dir} {index} {index:N} {width} {height} {format} {frame} {frame:N}`, `{{` / `}}`, empty
+  parts dropped, errors with columns (`TemplateError`), names kept inside the output folder; collisions found before
+  running on the fields known then (ASCII case ignored; sizes and frames cannot tell names apart) and again as files
+  are written. `OutputFormat` (`Fixed`, `SameAsInput` with per-format options and a fallback, PFM kept, `ByInput`);
+  `Existing` (`Error` default, `Skip`, `Replace`, `SkipUpToDate`), checked while planning and when writing (no-clobber
+  hard link, rename otherwise); an output that is the item's own input only with `Replace`, another item's input
+  never. Animations: `AnimationIn::Keep` / `FirstFrame`, `AnimationOut::FirstFrame` (only the first image is read
+  and processed, with a warning), `Error`, `Frames` (composed frames as files through `{frame}`). Files open with
+  `apply_orientation: false` (`Step::AutoOrient` turns them). `RunOptions` (`threads`, `in_flight`,
+  `max_in_flight_bytes`, `stop_on_error`, `cancel`, `on_item`, `progress: Arc<Progress>` with `snapshot()`,
+  `dry_run: DryRun { Off, Plan, Process }`); items run one after another here (4g2b runs them in parallel), each
+  image's operations with `max(1, threads / in_flight)` threads; outputs written to a temporary name and renamed, in
+  item order. `Report` (`items`, `totals`, `warnings`, `error`, `ignored`, `cancelled`), `ItemResult` (with `step`
+  and `frame` of a failure), `ItemStatus`, `SkipReason`, `ItemOutput`, `Totals`, `Report::summary()`,
+  `Report::to_data()`. New field `OpenOptions::threads` (JPEG, TIFF and WebP decoding; results unchanged). Tests in
+  tests/imaging_batch_run.rs.
 
 ## 0.32.0 (2026-11-11)
 

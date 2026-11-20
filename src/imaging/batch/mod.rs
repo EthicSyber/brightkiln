@@ -33,12 +33,53 @@
 //! let by_hand = brightkiln::imaging::filter::sharpen(&by_hand, &Sharpen::default()).unwrap();
 //! assert_eq!(out.raster, by_hand);
 //! ```
+//!
+//! # Batch runs
+//!
+//! A [`Batch`] runs a pipeline over many inputs ([`Input`]: files, folders, bytes, images, animations) and writes
+//! the results ([`Output`]: a folder, named by a [`Template`]; memory; or a sink called in item order), in the
+//! format [`OutputFormat`] picks for each input. [`Batch::run`] never panics: it gives a [`Report`] with an
+//! [`ItemResult`] per item, in order. Before anything is decoded the run plans every item: its format, its output
+//! name, names that would collide (ASCII case ignored), files that exist ([`Existing`]) and outputs that would
+//! write over an input. Files are written under a temporary name in their folder and renamed when done, so a
+//! failure or a cancel never leaves a partial file. Files open without turning ([`Step::AutoOrient`] turns them),
+//! and an animation written to a format that cannot hold one gives its first image ([`AnimationOut`]).
+//!
+//! ```
+//! use brightkiln::imaging::batch::{Batch, Input, Output, OutputFolder, Pipeline, Size, Step, Template};
+//! use brightkiln::imaging::{self, EncodeOptions, PixelFormat, Raster};
+//!
+//! let dir = std::env::temp_dir().join(format!("bk_batch_doc_{}", std::process::id()));
+//! let photo = imaging::encode(&Raster::new(300, 200, PixelFormat::RGB8).unwrap(), &Default::default(),
+//!     &EncodeOptions::Qoi).unwrap();
+//! let pipeline = Pipeline::new()
+//!     .then(Step::AutoOrient)
+//!     .then(Step::Resize { size: Size::LongEdge(60), only_shrink: true, options: Default::default() });
+//! let out = OutputFolder { template: Template::parse("thumbs/{stem}_{width}.{ext}").unwrap(), ..OutputFolder::new(&dir) };
+//! let batch = Batch::new(pipeline, Output::Folder(out))
+//!     .input(Input::Bytes { name: "beach.qoi".into(), bytes: photo });
+//! let report = batch.run(&Default::default());
+//! assert_eq!(report.summary(), "1 item: 1 done");
+//! assert!(dir.join("thumbs/beach_60.qoi").exists());
+//! std::fs::remove_dir_all(&dir).unwrap();
+//! ```
 
 mod geometry;
+mod input;
+mod report;
+mod run;
 mod step;
+mod template;
 
 pub use geometry::{Anchor, Region, Size};
+pub use input::{FolderInput, Input, Select};
+pub use report::{ItemOutput, ItemResult, ItemStatus, Report, SkipReason, Totals};
+pub use run::{
+    AnimationIn, AnimationOut, Batch, DryRun, Existing, OnItemFn, Output, OutputFolder, OutputFormat, Progress,
+    ProgressSnapshot, RunOptions, SinkFn,
+};
 pub use step::{CustomFn, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Step};
+pub use template::{Template, TemplateError};
 
 use super::adjust::histogram::{apply_auto, auto_many, equalize_many};
 use super::quantize::quantize_with;

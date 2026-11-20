@@ -131,3 +131,13 @@ GitHub). None of this applies on the maintainer's Mac.
 - Don't zero scratch arrays inside short loops: hoist them out (once per row).
 - Tiny copies (a few elements) are cheaper through `copy_within` than an element loop when they don't overlap.
 - Skip a filter's write-back when nothing changed.
+
+## Batch tests (4g2a)
+
+- PNG can hold animations (APNG): a test that wants an animation written as its first image must use a format
+  that cannot (QOI, BMP, PNM, TIFF).
+- The Mac's disk ignores letter case: a test must never make two files or folders whose names differ only in case
+  (4g2a's `folder_listing` made `b` and `B`, which passed on the sandbox and failed on the Mac).
+- `cargo test` integration tests run in parallel threads of one process: give every temporary folder a counter
+  as well as the process id (`tests/imaging_batch_run.rs` has `Tmp`).
+
