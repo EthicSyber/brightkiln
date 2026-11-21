@@ -9,7 +9,7 @@ use crate::imaging::batch::{
     AnimationIn, AnimationOut, Batch, Existing, FolderInput, Input, Output, OutputFolder, OutputFormat, Pipeline,
     Select, Template,
 };
-use crate::imaging::{bmp, gif, png, tiff, webp, ColorSpace, EncodeOptions, Format, Limits, OpenOptions};
+use crate::imaging::{bmp, gif, jpeg, png, tiff, webp, ColorSpace, EncodeOptions, Format, Limits, OpenOptions};
 use std::path::Path;
 
 text_names!(Existing, "existing-file rule", {
@@ -262,6 +262,109 @@ fn bmp_options(o: &mut Obj<'_, '_, '_>, v: &mut bmp::EncodeOptions) {
     o.opt("bits", &mut v.bits, &bmp::EncodeOptions::default().bits);
 }
 
+text_names!(jpeg::JpegColor, "JPEG colour", {
+    jpeg::JpegColor::Grey => "grey",
+    jpeg::JpegColor::YCbCr => "ycbcr",
+    jpeg::JpegColor::Rgb => "rgb",
+    jpeg::JpegColor::Cmyk => "cmyk",
+    jpeg::JpegColor::Ycck => "ycck",
+});
+text_names!(jpeg::Subsampling, "JPEG chroma subsampling", {
+    jpeg::Subsampling::S444 => "4:4:4",
+    jpeg::Subsampling::S422 => "4:2:2",
+    jpeg::Subsampling::S420 => "4:2:0",
+    jpeg::Subsampling::S440 => "4:4:0",
+    jpeg::Subsampling::S411 => "4:1:1",
+});
+
+impl Text for jpeg::Restart {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<jpeg::Restart> {
+        let (k, p) = variant(c, n, "JPEG restart interval", &["none"], &["rows", "mcus"])?;
+        Some(match k {
+            "none" => jpeg::Restart::None,
+            "rows" => jpeg::Restart::Rows(payload(c, k, p)?),
+            _ => jpeg::Restart::Mcus(payload(c, k, p)?),
+        })
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        match self {
+            jpeg::Restart::None => Some(s("none")),
+            jpeg::Restart::Rows(r) => put_one(c, "rows", r),
+            jpeg::Restart::Mcus(m) => put_one(c, "mcus", m),
+        }
+    }
+    fn same(&self, o: &jpeg::Restart) -> bool {
+        self == o
+    }
+}
+
+impl Text for jpeg::AlphaFill {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<jpeg::AlphaFill> {
+        let (k, p) = variant(c, n, "JPEG alpha rule", &["ignore", "error"], &["flatten"])?;
+        Some(match k {
+            "ignore" => jpeg::AlphaFill::Ignore,
+            "error" => jpeg::AlphaFill::Error,
+            _ => jpeg::AlphaFill::Flatten(payload(c, k, p)?),
+        })
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        match self {
+            jpeg::AlphaFill::Ignore => Some(s("ignore")),
+            jpeg::AlphaFill::Error => Some(s("error")),
+            jpeg::AlphaFill::Flatten(rgb) => put_one(c, "flatten", rgb),
+        }
+    }
+    fn same(&self, o: &jpeg::AlphaFill) -> bool {
+        self == o
+    }
+}
+
+fn quant_tables(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::QuantTables) {
+    o.req("luma", &mut v.luma);
+    o.req("chroma", &mut v.chroma);
+}
+
+impl Text for jpeg::QuantTables {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<jpeg::QuantTables> {
+        let mut v = jpeg::QuantTables { luma: [0; 64], chroma: [0; 64] };
+        let mut o = Obj::new(c, Some(n))?;
+        quant_tables(&mut o, &mut v);
+        o.finish()?;
+        Some(v)
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        let mut v = *self;
+        let mut o = Obj::new(c, None)?;
+        quant_tables(&mut o, &mut v);
+        o.finish()
+    }
+    fn same(&self, o: &jpeg::QuantTables) -> bool {
+        self == o
+    }
+}
+
+fn jpeg_options(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::EncodeOptions) {
+    let d = jpeg::EncodeOptions::default();
+    o.opt("quality", &mut v.quality, &d.quality);
+    o.some("chroma_quality", &mut v.chroma_quality);
+    o.some("tables", &mut v.tables);
+    o.opt("subsampling", &mut v.subsampling, &d.subsampling);
+    o.some("color", &mut v.color);
+    o.opt("progressive", &mut v.progressive, &d.progressive);
+    o.opt("optimize", &mut v.optimize, &d.optimize);
+    o.opt("restart", &mut v.restart, &d.restart);
+    o.opt("alpha", &mut v.alpha, &d.alpha);
+    o.opt("write_jfif", &mut v.write_jfif, &d.write_jfif);
+    o.opt("write_icc", &mut v.write_icc, &d.write_icc);
+    o.opt("write_exif", &mut v.write_exif, &d.write_exif);
+    o.opt("write_xmp", &mut v.write_xmp, &d.write_xmp);
+    o.opt("write_comments", &mut v.write_comments, &d.write_comments);
+    o.opt("write_segments", &mut v.write_segments, &d.write_segments);
+    if let Err(e) = jpeg::check_options(v) {
+        o.check_all(false, &e.message);
+    }
+}
+
 const TIFF_COMPRESSIONS: &[(&str, tiff::Compression)] = &[
     ("none", tiff::Compression::None),
     ("ccitt1d", tiff::Compression::Ccitt1D),
@@ -400,7 +503,8 @@ fn gif_options(o: &mut Obj<'_, '_, '_>, v: &mut gif::EncodeOptions) {
 
 impl Text for EncodeOptions {
     fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<EncodeOptions> {
-        let (k, p) = variant(c, n, "output format", &["pnm", "pfm", "qoi"], &["png", "bmp", "tiff", "webp", "gif"])?;
+        let (k, p) =
+            variant(c, n, "output format", &["pnm", "pfm", "qoi"], &["png", "jpeg", "bmp", "tiff", "webp", "gif"])?;
         Some(match k {
             "pnm" => EncodeOptions::Pnm,
             "pfm" => EncodeOptions::Pfm,
@@ -409,6 +513,11 @@ impl Text for EncodeOptions {
                 let mut v = png::EncodeOptions::default();
                 sub(c, k, p, |o| png_options(o, &mut v))?;
                 EncodeOptions::Png(v)
+            }
+            "jpeg" => {
+                let mut v = jpeg::EncodeOptions::default();
+                sub(c, k, p, |o| jpeg_options(o, &mut v))?;
+                EncodeOptions::Jpeg(v)
             }
             "bmp" => {
                 let mut v = bmp::EncodeOptions::default();
@@ -440,6 +549,10 @@ impl Text for EncodeOptions {
             EncodeOptions::Png(v) => {
                 let mut v = v.clone();
                 one("png", sub(c, "png", None, |o| png_options(o, &mut v))?)
+            }
+            EncodeOptions::Jpeg(v) => {
+                let mut v = v.clone();
+                one("jpeg", sub(c, "jpeg", None, |o| jpeg_options(o, &mut v))?)
             }
             EncodeOptions::Bmp(v) => {
                 let mut v = *v;

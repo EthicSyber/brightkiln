@@ -275,8 +275,9 @@ impl Out<'_, '_> {
                 }
                 JpegColor::Cmyk | JpegColor::Ycck => {
                     let s = if job.color == JpegColor::Ycck {
+                        // YCCK holds the colour of the complemented samples (as libjpeg converts them)
                         let c = ycc(rows[0][x], rows[1][x], rows[2][x]);
-                        [c[0], c[1], c[2], rows[3][x]]
+                        [maxv - c[0], maxv - c[1], maxv - c[2], rows[3][x]]
                     } else {
                         [rows[0][x], rows[1][x], rows[2][x], rows[3][x]]
                     };

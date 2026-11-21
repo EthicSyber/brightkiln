@@ -10,9 +10,9 @@ Check jobs record each step's real exit code. All of these must pass:
 - The fuzz targets the piece touches built and run for a while (say how long), and the other image fuzz targets
   built (`cargo fuzz build -O` builds them all): tiff_roundtrip, decode_tiff, decode_bmp, decode_qoi, decode_image,
   decode_png, decode_jpeg, png_roundtrip, decode_pnm, decode_webp, webp_roundtrip, decode_gif,
-  decode_animation, animation_roundtrip, probe_image.
-- pytest `python/tests/test_adjust_reference.py`, `test_composite_reference.py`, `test_resample_reference.py` and
-  `test_batch_reference.py`.
+  decode_animation, animation_roundtrip, probe_image, jpeg_roundtrip.
+- pytest `python/tests/test_adjust_reference.py`, `test_composite_reference.py`, `test_resample_reference.py`,
+  `test_batch_reference.py` and `test_encode_reference.py`.
 - `cargo rustdoc --no-default-features --lib -- -D warnings -W missing_docs`.
 - rustfmt `--check` on the changed files.
 - clippy `--all-targets -- -D warnings -W clippy::type_complexity -W clippy::vec_init_then_push` in four
@@ -27,7 +27,7 @@ Check jobs record each step's real exit code. All of these must pass:
 ## Setup job (background, rerunnable)
 
 - apt: `libasound2-dev libx11-xcb-dev libxcb1-dev xdotool xvfb valgrind libtiff-tools webp giflib-tools gifsicle
-  apngasm apngdis pngcheck rustc-1.91 cargo-1.91 rust-1.91-clippy rustfmt-1.91`; link `/usr/lib/rust-1.91/bin/*` into `/usr/local/bin`. `webp` gives `cwebp`,
+  apngasm apngdis pngcheck libjpeg-turbo-progs libjpeg-turbo8-dev rustc-1.91 cargo-1.91 rust-1.91-clippy rustfmt-1.91`; link `/usr/lib/rust-1.91/bin/*` into `/usr/local/bin`. `webp` gives `cwebp`,
   `dwebp`, `webpinfo`, `webpmux`, `img2webp`.
 - pip (`--break-system-packages`): `pytest numpy scipy hypothesis pillow tifffile imagecodecs scikit-image`.
 - `cargo install cargo-fuzz` (stable, used with `RUSTC_BOOTSTRAP=1`); `cargo install cbindgen --version 0.26.0
@@ -41,3 +41,6 @@ Check jobs record each step's real exit code. All of these must pass:
 
 `cargo test --release --no-default-features --test imaging_codecs_bench -- --ignored --nocapture` prints the codec
 rows (6 MP, best of 3, ms). Sandbox ms run about 1.8 to 2.1x the M4's for WebP (2.4x for QOI) and are noisy.
+
+`cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture` prints the lossy
+encoders' rows (6 MP, ms on one thread and on all, bytes, PSNR).

@@ -629,7 +629,7 @@ fn the_one_way_in_and_out() {
         assert!(!f.can_animate());
     }
     assert_eq!(EncodeOptions::for_path("x.GIF").unwrap(), EncodeOptions::Gif(gif::EncodeOptions::default()));
-    assert_eq!(EncodeOptions::for_path("x.jpg").unwrap_err().message, "JPEG writing is not supported yet");
+    assert_eq!(EncodeOptions::for_path("x.jpg").unwrap().format(), Format::Jpeg);
     let r = gradient(5, 4);
     let file = imaging::encode(&r, &ImageMeta::default(), &EncodeOptions::Gif(Default::default())).unwrap();
     assert_eq!(Format::detect(&file), Some(Format::Gif));

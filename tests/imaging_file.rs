@@ -142,6 +142,6 @@ fn save_and_open() {
     for name in ["x.tif", "x.TIFF"] {
         assert_eq!(EncodeOptions::for_path(name).unwrap(), EncodeOptions::Tiff(tiff::EncodeOptions::default()));
     }
-    assert_eq!(EncodeOptions::for_path("x.jpg").unwrap_err().message, "JPEG writing is not supported yet");
+    assert_eq!(EncodeOptions::for_path("x.jpg").unwrap(), EncodeOptions::Jpeg(jpeg::EncodeOptions::default()));
     std::fs::remove_dir_all(&dir).unwrap();
 }

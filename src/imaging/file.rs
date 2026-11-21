@@ -24,7 +24,7 @@ pub enum Format {
     Pnm,
     /// PNG (and animated PNG).
     Png,
-    /// JPEG.
+    /// JPEG (read in every process but the hierarchical one; baseline and progressive files are written).
     Jpeg,
     /// BMP.
     Bmp,
@@ -151,7 +151,14 @@ impl Format {
     pub fn can_encode(self) -> bool {
         matches!(
             self,
-            Format::Pnm | Format::Png | Format::Bmp | Format::Qoi | Format::Tiff | Format::WebP | Format::Gif
+            Format::Pnm
+                | Format::Png
+                | Format::Jpeg
+                | Format::Bmp
+                | Format::Qoi
+                | Format::Tiff
+                | Format::WebP
+                | Format::Gif
         )
     }
 
@@ -417,10 +424,6 @@ pub fn open_animated(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<Opene
     decode_animated(&read_file(path.as_ref(), opts)?, opts)
 }
 
-fn not_yet(f: Format, what: &str) -> ImagingError {
-    ImagingError::format(format!("{} {what} is not supported yet", f.name()))
-}
-
 fn io_error(path: &Path, what: &str, e: std::io::Error) -> ImagingError {
     ImagingError::new(ErrorKind::Io, format!("{what} {}: {e}", path.display()))
 }
@@ -456,7 +459,8 @@ fn read_file(path: &Path, opts: &OpenOptions) -> Result<Vec<u8>, ImagingError> {
 /// let o = EncodeOptions::for_path("out/photo.PNG").unwrap();
 /// assert_eq!(o.format(), Format::Png);
 /// assert_eq!(EncodeOptions::for_path("x.pfm").unwrap(), EncodeOptions::Pfm);
-/// assert!(EncodeOptions::for_path("x.jpg").is_err()); // not written yet
+/// assert_eq!(EncodeOptions::for_path("x.jpg").unwrap().format(), Format::Jpeg);
+/// assert!(EncodeOptions::for_path("x.heic").is_err()); // no such format
 /// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
@@ -467,6 +471,8 @@ pub enum EncodeOptions {
     Pfm,
     /// PNG.
     Png(png::EncodeOptions),
+    /// JPEG.
+    Jpeg(jpeg::EncodeOptions),
     /// BMP.
     Bmp(bmp::EncodeOptions),
     /// QOI.
@@ -485,6 +491,7 @@ impl EncodeOptions {
         match self {
             EncodeOptions::Pnm | EncodeOptions::Pfm => Format::Pnm,
             EncodeOptions::Png(_) => Format::Png,
+            EncodeOptions::Jpeg(_) => Format::Jpeg,
             EncodeOptions::Bmp(_) => Format::Bmp,
             EncodeOptions::Qoi => Format::Qoi,
             EncodeOptions::Tiff(_) => Format::Tiff,
@@ -497,6 +504,7 @@ impl EncodeOptions {
     pub(crate) fn with_threads(&self, threads: usize) -> EncodeOptions {
         let mut o = self.clone();
         match &mut o {
+            EncodeOptions::Jpeg(j) => j.threads = threads,
             EncodeOptions::Tiff(t) => t.threads = threads,
             EncodeOptions::WebP(w) => w.threads = threads,
             EncodeOptions::Gif(g) => g.quantize.threads = threads,
@@ -510,12 +518,12 @@ impl EncodeOptions {
         Ok(match f {
             Format::Pnm => EncodeOptions::Pnm,
             Format::Png => EncodeOptions::Png(png::EncodeOptions::default()),
+            Format::Jpeg => EncodeOptions::Jpeg(jpeg::EncodeOptions::default()),
             Format::Bmp => EncodeOptions::Bmp(bmp::EncodeOptions::default()),
             Format::Qoi => EncodeOptions::Qoi,
             Format::Tiff => EncodeOptions::Tiff(tiff::EncodeOptions::default()),
             Format::WebP => EncodeOptions::WebP(webp::EncodeOptions::default()),
             Format::Gif => EncodeOptions::Gif(gif::EncodeOptions::default()),
-            f => return Err(not_yet(f, "writing")),
         })
     }
 
@@ -532,7 +540,8 @@ impl EncodeOptions {
     }
 }
 
-/// Writes an image file in memory. Metadata is written where the format can hold it (PNG: all of it; TIFF: the
+/// Writes an image file in memory. Metadata is written where the format can hold it (PNG: all of it; JPEG: the
+/// density, EXIF with the orientation, XMP, the ICC profile, comments and kept application segments; TIFF: the
 /// ICC profile, XMP, density, orientation, text, date and EXIF, see [`tiff`]; BMP: the density, ICC profile and sRGB
 /// intent; GIF: comments, the ICC profile, XMP and the pixel aspect ratio; PNM and QOI: none).
 pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
@@ -540,6 +549,7 @@ pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<
         EncodeOptions::Pnm => pnm::encode(r),
         EncodeOptions::Pfm => pnm::encode_pfm(r),
         EncodeOptions::Png(o) => png::encode_with(r, meta, o),
+        EncodeOptions::Jpeg(o) => jpeg::encode(r, meta, o),
         EncodeOptions::Bmp(o) => bmp::encode_with(r, meta, o),
         EncodeOptions::Qoi => qoi::encode(r),
         EncodeOptions::Tiff(o) => tiff::encode(r, meta, o),

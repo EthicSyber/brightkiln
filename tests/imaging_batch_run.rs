@@ -346,7 +346,7 @@ fn output_formats() {
         ]
     );
     assert!(run(OutputFormat::Fixed(qoi)).iter().all(|(f, _)| *f == Format::Qoi));
-    // A JPEG input with SameAsInput uses the fallback (JPEG is not written yet): its header is enough to plan.
+    // A JPEG input with SameAsInput is written as JPEG: its header is enough to plan.
     let jpeg_head = {
         let mut v = vec![0xFF, 0xD8, 0xFF, 0xE0];
         v.extend([0u8; 40]);
@@ -355,7 +355,7 @@ fn output_formats() {
     let b = Batch::new(Pipeline::new(), Output::Memory).input(Input::Bytes { name: "j.jpg".into(), bytes: jpeg_head });
     let r = b.run(&RunOptions { dry_run: DryRun::Plan, ..one(1) });
     assert_eq!(r.items[0].format, Some(Format::Jpeg));
-    assert_eq!(r.items[0].outputs[0].name.as_deref(), Some("j.png"));
+    assert_eq!(r.items[0].outputs[0].name.as_deref(), Some("j.jpg"));
     drop(tmp);
 }
 

@@ -883,7 +883,7 @@ use crate::imaging::batch::{
     AnimationIn, AnimationOut, Batch, Existing, FolderInput, Input, Output, OutputFolder, OutputFormat, Select,
     Template,
 };
-use crate::imaging::{bmp, gif, png, tiff, webp, Format, Limits, OpenOptions};
+use crate::imaging::{bmp, gif, jpeg, png, tiff, webp, Format, Limits, OpenOptions};
 
 fn encoders(i: usize) -> Vec<EncodeOptions> {
     let png_full = png::EncodeOptions {
@@ -959,6 +959,50 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         write_xmp: false,
         ..webp::EncodeOptions::default()
     };
+    let jpeg_full = jpeg::EncodeOptions {
+        quality: pick(&[1, 100, 37], i),
+        chroma_quality: pick(&[None, Some(1), Some(100)], i),
+        tables: pick(
+            &[
+                None,
+                Some(jpeg::QuantTables { luma: [1; 64], chroma: [255; 64] }),
+                Some(jpeg::QuantTables { luma: std::array::from_fn(|k| k as u8 + 1), chroma: [7; 64] }),
+            ],
+            i,
+        ),
+        subsampling: pick(
+            &[
+                jpeg::Subsampling::S444,
+                jpeg::Subsampling::S422,
+                jpeg::Subsampling::S420,
+                jpeg::Subsampling::S440,
+                jpeg::Subsampling::S411,
+            ],
+            i,
+        ),
+        color: pick(
+            &[
+                None,
+                Some(jpeg::JpegColor::Grey),
+                Some(jpeg::JpegColor::YCbCr),
+                Some(jpeg::JpegColor::Rgb),
+                Some(jpeg::JpegColor::Cmyk),
+                Some(jpeg::JpegColor::Ycck),
+            ],
+            i,
+        ),
+        progressive: true,
+        optimize: false,
+        restart: pick(&[jpeg::Restart::None, jpeg::Restart::Rows(1), jpeg::Restart::Mcus(65535)], i),
+        alpha: pick(&[jpeg::AlphaFill::Flatten([0, 128, 255]), jpeg::AlphaFill::Ignore, jpeg::AlphaFill::Error], i),
+        write_jfif: false,
+        write_icc: false,
+        write_exif: i.is_multiple_of(2),
+        write_xmp: false,
+        write_comments: false,
+        write_segments: false,
+        ..jpeg::EncodeOptions::default()
+    };
     let gif_full = gif::EncodeOptions {
         quantize: QuantizeOptions { colors: 17, dither: dither(i), ..QuantizeOptions::default() },
         tables: pick(&[gif::Tables::Auto, gif::Tables::Global, gif::Tables::Local], i),
@@ -970,6 +1014,8 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         EncodeOptions::Qoi,
         EncodeOptions::Png(Default::default()),
         EncodeOptions::Png(png_full),
+        EncodeOptions::Jpeg(Default::default()),
+        EncodeOptions::Jpeg(jpeg_full),
         EncodeOptions::Bmp(bmp::EncodeOptions {
             bits: pick(&[bmp::BmpBits::Auto, bmp::BmpBits::Palette, bmp::BmpBits::Rgb, bmp::BmpBits::Rgba], i),
         }),
@@ -1122,7 +1168,12 @@ fn batch_errors_name_the_place() {
         (format!("{head}\"output\": \"memory\", \"inputs\": [\"a.jpg\"]}}"), "line 1, column 90: inputs[0]: expected input (an object with one key: file, files or folder), found a string"),
         (format!("{head}\"output\": \"memory\", \"inputs\": [{{\"folder\": {{\"path\": \"p\", \"select\": \"png\"}}}}]}}"), "line 1, column 125: inputs[0].folder.select: unknown selection \"png\" (expected detected, all or extensions)"),
         (format!("{head}\"output\": \"memory\", \"output_format\": \"png\"}}"), "line 1, column 96: output_format: expected output format rule (an object with one key: fixed, same_as_input or by_input), found a string"),
-        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": \"jpeg\"}}}}"), "line 1, column 106: output_format.fixed: unknown output format \"jpeg\" (expected pnm, pfm, qoi, png, bmp, tiff, webp or gif)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": \"heic\"}}}}"), "line 1, column 106: output_format.fixed: unknown output format \"heic\" (expected pnm, pfm, qoi, png, jpeg, bmp, tiff, webp or gif)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"jpeg\": {{\"quality\": 0}}}}}}}}"), "line 1, column 115: output_format.fixed.jpeg: JPEG quality 0 is not 1 to 100"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"jpeg\": {{\"tables\": {{\"luma\": [1], \"chroma\": []}}}}}}}}}}"), "line 1, column 135: output_format.fixed.jpeg.tables.luma: expected an array of 64, found an array"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"jpeg\": {{\"restart\": {{\"rows\": 0}}}}}}}}}}"), "line 1, column 115: output_format.fixed.jpeg: a JPEG restart interval of 0 is not allowed (Restart::None has none)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"jpeg\": {{\"subsampling\": \"4:2:1\"}}}}}}}}"), "line 1, column 131: output_format.fixed.jpeg.subsampling: unknown JPEG chroma subsampling \"4:2:1\" (expected 4:4:4, 4:2:2, 4:2:0, 4:4:0 or 4:1:1)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"jpeg\": {{\"alpha\": {{\"flatten\": [1, 2]}}}}}}}}}}"), "line 1, column 137: output_format.fixed.jpeg.alpha.flatten: expected an array of 3, found an array"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"effort\": 10}}}}}}}}"), "line 1, column 126: output_format.fixed.webp.effort: WebP effort 10 is not 0 to 9"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"tiff\": {{\"compression\": \"jpeg\"}}}}}}}}"), "line 1, column 115: output_format.fixed.tiff: TIFF compression 7 cannot be written (none, PackBits, LZW, Deflate and Group 4 can)"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"png\": {{\"compression\": {{\"custom\": {{\"level\": 10, \"strategy\": \"rle\"}}}}}}}}}}}}"), "line 1, column 151: output_format.fixed.png.compression.custom.level: the level must be 0 to 9"),

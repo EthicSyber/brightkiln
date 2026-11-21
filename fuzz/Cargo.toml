@@ -162,3 +162,9 @@ name = "batch_text"
 path = "fuzz_targets/batch_text.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "jpeg_roundtrip"
+path = "fuzz_targets/jpeg_roundtrip.rs"
+test = false
+doc = false

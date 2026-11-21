@@ -186,6 +186,30 @@ module others will reuse.
   under alpha 0) on every frame of gifsicle- and Pillow-made files; Pillow paints disposal 2 with the background
   colour only in files without transparency, so `ComposeBackground::FileColour` is not what Pillow does there.
 
+## The JPEG encoder (`imaging/jpeg/encode.rs`, `entropy.rs`, 4h)
+
+- `encode.rs`: `check_options` (shared with the text form), `tables` (annex K scaled the IJG way), `source` (alpha
+  flattened / dropped / refused by hand at 8 bits, then `convert` to GREY8, RGB8 or CMYK8), `layout` (components:
+  ids 1.. or 'R' 'G' 'B', sampling, table 0 luma / 1 chroma, `bw`/`bh` blocks as stored in whole MCUs, `cw`/`ch`
+  blocks a one-component scan covers), `coefficients` (bands of `64 / (8 * vmax)` MCU rows through
+  `Runner::items`: rows replicated past the edges to whole MCUs, full-size planes, rounded box averages for chroma,
+  `fdct` then `quantize` into zigzag order, coefficients kept as `[i16; 64]` per block), `scans` (sequential, or
+  libjpeg's simple progression), `walk` (one scan's blocks in order with restarts, into any `Sink`), `metadata`.
+- The FDCT is a separable matrix DCT with 13-bit basis values (`BASIS`), the row pass rounded to 4 extra bits,
+  output times 2^17; `quantize` rounds `|f| / (q * 2^17)` and clamps to 1023.
+- Colour: Y = (19595 R + 38470 G + 7471 B + 2^15) >> 16; Cb and Cr with 32768-sum weights and `+ 128 << 16 +
+  32767` (neutral grey exact, no 256). CMYK samples are stored inverted (Adobe); YCCK holds the YCbCr of the ink
+  itself (the complement of the stored samples, as libjpeg converts), K inverted.
+- `entropy.rs`: `Sink` (`Counter` counts, `Writer` writes with byte stuffing and RST markers), `Table::optimal`
+  (annex K.2 with the reserved symbol, ties to the larger symbol, K.3 length limit), `State::block` for the four
+  scan kinds (AC refinement buffers correction bits per block and per end-of-band run, written out at 32 767 runs
+  or 937 pending bits, as libjpeg does). With `optimize` each scan is walked twice (count, then write); DHT before
+  each scan with only the tables it uses; DRI written whenever the interval changes (Rows counts MCUs per row, or
+  blocks per row in one-component scans).
+- Reference behaviour (4h): against Pillow 12.3 (libjpeg-turbo) at the same quality, subsampling and progression
+  with optimized tables, our files are 0.99 to 1.03 times the size with the same PSNR (within 0.06 dB); Pillow
+  decodes them within 3 levels of our decoder (4:1:1 differs more: libjpeg-turbo repeats chroma samples there).
+
 ## WebP
 
 - `webp/mod.rs`: `parse` sorts the chunks into a `File` (image chunk, the last `ALPH` before a `VP8 ` image, first

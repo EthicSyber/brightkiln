@@ -1,0 +1,106 @@
+#![no_main]
+//! The JPEG encoder: any raster (every mode, depth and space, palettes short or long, any alpha) with any options
+//! never panics; whatever encodes decodes strictly with our decoder at the same size, without warnings, and the
+//! progressive file decodes to the same pixels as the baseline one. JPEG files that decode are written again too.
+use brightkiln::imaging::jpeg::{
+    self, AlphaFill, DecodeOptions, EncodeOptions, JpegColor, QuantTables, Restart, Subsampling,
+};
+use brightkiln::imaging::{ColorSpace, Depth, ImageMeta, Limits, Mode, PixelFormat, Raster};
+use libfuzzer_sys::fuzz_target;
+
+fn check(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
+    let file = match jpeg::encode(r, meta, o) {
+        Ok(f) => f,
+        // the errors the options or the image can cause; anything else is a failure
+        Err(e) => {
+            let m = &e.message;
+            assert!(m.contains("not opaque") || m.contains("restart interval") || m.contains("does not fit"), "{m}");
+            return;
+        }
+    };
+    let opts = DecodeOptions { strict: true, cmyk: jpeg::CmykOutput::Keep, ..DecodeOptions::default() };
+    let d = jpeg::decode(&file, &opts).unwrap();
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    assert_eq!((d.raster.width(), d.raster.height()), (r.width(), r.height()));
+    let other = EncodeOptions { progressive: !o.progressive, ..o.clone() };
+    match jpeg::encode(r, meta, &other) {
+        Ok(f) => assert_eq!(jpeg::decode(&f, &opts).unwrap().raster, d.raster),
+        // a progressive file's scans of one component count restart rows in blocks, not MCUs
+        Err(e) => assert!(e.message.contains("restart interval"), "{}", e.message),
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    if data.len() < 10 {
+        return;
+    }
+    let (head, rest) = data.split_at(10);
+    let colors = [
+        None,
+        Some(JpegColor::Grey),
+        Some(JpegColor::YCbCr),
+        Some(JpegColor::Rgb),
+        Some(JpegColor::Cmyk),
+        Some(JpegColor::Ycck),
+    ];
+    let subs = [Subsampling::S444, Subsampling::S422, Subsampling::S420, Subsampling::S440, Subsampling::S411];
+    let restart = match head[8] % 4 {
+        0 => Restart::None,
+        1 => Restart::Rows(1 + head[9] as u16 % 4),
+        2 => Restart::Mcus(1 + head[9] as u16 % 7),
+        _ => Restart::Rows(u16::MAX),
+    };
+    let alpha = [AlphaFill::Flatten([head[9], 7, 200]), AlphaFill::Ignore, AlphaFill::Error][head[7] as usize % 3];
+    let tables = (head[6] & 0x40 == 0x40).then(|| QuantTables {
+        luma: std::array::from_fn(|i| 1 + (head[9] as usize + i * 3) as u8 % 255),
+        chroma: [1 + head[5] % 255; 64],
+    });
+    let o = EncodeOptions {
+        quality: 1 + head[4] % 100,
+        chroma_quality: (head[6] & 0x80 == 0x80).then_some(1 + head[5] % 100),
+        tables,
+        subsampling: subs[head[6] as usize % 5],
+        color: colors[(head[6] >> 3) as usize % 6],
+        progressive: head[7] & 0x10 == 0x10,
+        optimize: head[7] & 0x20 == 0,
+        restart,
+        alpha,
+        threads: 1 + (head[7] >> 6) as usize,
+        ..EncodeOptions::default()
+    };
+    if head[0] & 1 == 1 {
+        // a JPEG file: whatever decodes is written back (with its metadata)
+        let limits = Limits { max_pixels: 1 << 16, ..Limits::default() };
+        let dopts = DecodeOptions { limits, cmyk: jpeg::CmykOutput::Keep, ..DecodeOptions::default() };
+        let Ok(d) = jpeg::decode(rest, &dopts) else { return };
+        check(&d.raster, &d.meta, &o);
+        return;
+    }
+    let modes = [Mode::Grey, Mode::GreyAlpha, Mode::Rgb, Mode::Rgba, Mode::Cmyk, Mode::Indexed];
+    let mode = modes[head[1] as usize % 6];
+    let depth = if mode == Mode::Indexed {
+        Depth::U8
+    } else {
+        [Depth::U8, Depth::U8, Depth::U16, Depth::F32][head[2] as usize % 4]
+    };
+    let space = if head[2] & 0x80 == 0x80 { ColorSpace::Linear } else { ColorSpace::Srgb };
+    let (w, h) = (1 + head[3] as u32 % 70, 1 + (head[0] >> 1) as u32 % 50);
+    let f = PixelFormat { mode, depth, space };
+    let n = (w * h) as usize * f.bytes_per_pixel();
+    let src = if rest.is_empty() { &[0u8][..] } else { rest };
+    let mut px: Vec<u8> = (0..n).map(|i| src[i % src.len()]).collect();
+    if depth == Depth::F32 {
+        for c in px.as_chunks_mut::<4>().0 {
+            *c = (c[0] as f32 / 255.0 * 1.2 - 0.1).to_le_bytes();
+        }
+    }
+    let Ok(mut r) = Raster::from_bytes(w, h, f, &px) else { return };
+    if mode == Mode::Indexed {
+        let k = src[0] as usize;
+        let pal = (0..k)
+            .map(|i| [src[i % src.len()], i as u8, (i * 5) as u8, if i % 3 == 1 { (i * 7) as u8 } else { 255 }])
+            .collect();
+        let _ = r.set_palette(pal);
+    }
+    check(&r, &ImageMeta::default(), &o);
+});

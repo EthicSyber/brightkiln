@@ -553,6 +553,33 @@
   ranges, paths and layout; `tests/imaging_batch_text.rs` with the golden `tests/batch_text/full.json` (read, run
   in a temporary folder, written back unchanged, run again from the binary form with the same files); the
   `batch_text` fuzz target.
+- Piece 4h, the JPEG encoder: `jpeg::encode` with `jpeg::EncodeOptions` (`quality` 1 to 100, default 75, the
+  standard's annex K tables scaled the IJG way; `chroma_quality`; `tables: Option<QuantTables>` in row order;
+  `subsampling: Subsampling` S444, S422, S420 (default), S440, S411; `color: Option<JpegColor>` (grey, YCbCr,
+  RGB, CMYK, YCCK; chosen by the raster's mode when `None`); `progressive` (libjpeg's ten-scan script for YCbCr,
+  six scans otherwise, with successive approximation and end-of-band runs); `optimize` Huffman tables (default on,
+  always for progressive; standard tables otherwise); `restart: Restart` (`None`, `Rows(n)`, `Mcus(n)`);
+  `alpha: AlphaFill` (`Flatten([255, 255, 255])` default, `Ignore`, `Error`); `write_jfif` / `icc` / `exif` /
+  `xmp` / `comments` / `segments`; `threads`). Baseline (SOF0) and progressive (SOF2) Huffman files, 8 bits:
+  16-bit, float and linear rasters are converted to 8-bit sRGB, palettes expanded. Integer colour conversion,
+  box-averaged chroma, an integer separable forward DCT (within 0.25 of the float DCT) and rounded quantization,
+  in fixed bands of MCU rows, so the bytes are the same on every machine and for any thread count. Metadata: JFIF
+  density, EXIF with the orientation set (minimal EXIF when there is none), XMP, the ICC profile over APP2 segments,
+  Adobe APP14 for RGB / CMYK / YCCK, kept `jpeg_segments` (not the ones the encoder writes), comments split at
+  65 533 bytes; anything too long for its segment is an error. `EncodeOptions::Jpeg`, `Format::Jpeg.can_encode()`
+  and `for_format` / `for_path` (".jpg"); batch `OutputFormat::SameAsInput` now writes JPEG inputs as JPEG (the
+  tests that said JPEG is not written now say it is: the 4g2a PNG-fallback check, `for_path("x.jpg")` in
+  tests/imaging_file.rs, tests/imaging_gif.rs and the `file.rs` doc test, and the text form's unknown-format case); the text form's `"jpeg"` output format with every option (in the batch module's rustdoc). Decoder fix
+  found by cross-checking with libjpeg: YCCK files decoded their cyan, magenta and yellow complemented (the
+  test-side JPEG writer's reference had the same mistake; now both match libjpeg and Pillow, checked on a
+  libjpeg-made file in `tests/assets/libjpeg_ycck.jpg`); other decoding is unchanged. Tests:
+  `tests/imaging_jpeg_encode.rs` (every colour, subsampling and process; baseline, progressive, standard tables
+  and restarts decode to the same pixels; thread counts; sizes and PSNR in fixed ranges; tables as written;
+  metadata; modes and alpha; errors; the `image` crate reads every file), lib tests (the FDCT against the float
+  DCT, colour conversion, optimal Huffman tables limited to 16 bits, the bit writer), the `jpeg_roundtrip` fuzz
+  target, a Pillow cross-check (`examples/encode_reference.rs`, `python/tests/test_encode_reference.py`: Pillow
+  reads every file within 4 levels of us, and our files are 0.99 to 1.03 times the size of Pillow's at the same
+  settings with the same PSNR within 0.06 dB) and the `imaging_lossy_bench` bench.
 
 ## 0.32.0 (2026-11-11)
 

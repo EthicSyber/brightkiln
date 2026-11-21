@@ -675,7 +675,7 @@ pub fn compose(s: &Spec, g: &Geo, planes: &[(Vec<i32>, usize)], nearest: bool) -
             Color::CmykApp14 => out.extend([up[0][i], up[1][i], up[2][i], up[3][i]].map(|v| maxv - v)),
             Color::Ycck => {
                 let c = ycc(up[0][i], up[1][i], up[2][i]);
-                out.extend([c[0], c[1], c[2], up[3][i]].map(|v| maxv - v));
+                out.extend([c[0], c[1], c[2], maxv - up[3][i]]);
             }
         }
     }

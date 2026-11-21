@@ -1,4 +1,5 @@
-//! JPEG decoding into a [`Raster`] plus its [`ImageMeta`], written in-house.
+//! JPEG reading into a [`Raster`] plus its [`ImageMeta`], and writing baseline and progressive files, written
+//! in-house.
 //!
 //! Every process of the standard except the hierarchical one is read, each Huffman- or arithmetic-coded
 //! ([`Process`], [`Coding`]): sequential (baseline and extended, 8 or 12 bits), progressive (8 or 12 bits) and
@@ -122,6 +123,31 @@
 //! image (junk between segments, a missing end marker, bad metadata segments, data after the end) is a warning, or
 //! an error with [`DecodeOptions::strict`]. Every error and warning gives the byte where it was found.
 //!
+//! # Writing
+//!
+//! [`encode`] writes baseline sequential or progressive files with Huffman coding, 8 bits per sample
+//! ([`EncodeOptions`]): grey, YCbCr (with [`Subsampling`] of the chroma), RGB, CMYK or YCCK ([`JpegColor`]), the
+//! quantization from a quality or from [`QuantTables`], optimized or standard Huffman tables, and [`Restart`]
+//! markers. Rasters of 16 bits, float samples or linear light are converted to 8-bit sRGB first; palettes are
+//! expanded; alpha is flattened, dropped or refused ([`AlphaFill`]). The colour conversion, chroma reduction,
+//! forward DCT and quantization use integers only and are cut into fixed bands, so the file is the same on every
+//! machine and for any number of threads. The metadata written: JFIF density, EXIF (with the orientation), XMP, the
+//! ICC profile (split over APP2 segments), comments, and the other application segments kept from a JPEG file.
+//!
+//! ```
+//! use brightkiln::imaging::{jpeg, ImageMeta, PixelFormat, Raster};
+//! let mut img = Raster::new(32, 16, PixelFormat::RGB8).unwrap();
+//! img.fill([0.2, 0.4, 0.6, 1.0]);
+//! let file = jpeg::encode(&img, &ImageMeta::default(), &jpeg::EncodeOptions::default()).unwrap();
+//! let back = jpeg::decode(&file, &jpeg::DecodeOptions::default()).unwrap();
+//! assert_eq!(back.header.process, jpeg::Process::Baseline);
+//! let px = back.raster.get_pixel(5, 5).unwrap();
+//! assert!((px[2] - 0.6).abs() < 0.02); // a flat colour comes back within a level or two
+//! let prog = jpeg::EncodeOptions { progressive: true, ..Default::default() };
+//! let p = jpeg::decode(&jpeg::encode(&img, &ImageMeta::default(), &prog).unwrap(), &Default::default()).unwrap();
+//! assert_eq!(p.raster, back.raster); // the same coefficients, the same pixels
+//! ```
+//!
 //! # Threads
 //!
 //! Rendering (the inverse transforms, upsampling, colour conversion and writing the raster, at any scale, and
@@ -171,12 +197,16 @@
 mod arith;
 mod bits;
 mod decode;
+mod encode;
+mod entropy;
 mod huffman;
 mod idct;
 pub(crate) mod meta;
 mod render;
 
 pub use decode::JpegDecoder;
+pub(crate) use encode::check_options;
+pub use encode::{AlphaFill, EncodeOptions, QuantTables, Restart, Subsampling};
 
 use super::{ImageMeta, ImagingError, Limits, Raster};
 use std::io::Read;
@@ -572,4 +602,24 @@ pub fn probe(bytes: &[u8]) -> Result<JpegHeader, ImagingError> {
     d.probe_only();
     d.feed(bytes)?;
     d.probed_header()
+}
+
+/// Writes a JPEG file in memory (see [`EncodeOptions`] for what can be chosen, and the module's "Writing" section
+/// for how rasters and metadata are written).
+///
+/// Errors: an empty image or one over 65 535 pixels on a side, options out of range, a restart interval over
+/// 65 535 MCUs, metadata too long for its segments, and with [`AlphaFill::Error`] a pixel that is not opaque.
+///
+/// ```
+/// use brightkiln::imaging::{jpeg, ImageMeta, Mode, PixelFormat, Raster};
+/// let img = Raster::new(8, 8, PixelFormat::GREY8).unwrap();
+/// let file = jpeg::encode(&img, &ImageMeta::default(), &Default::default()).unwrap();
+/// assert_eq!(&file[..4], &[0xFF, 0xD8, 0xFF, 0xE0]); // SOI, then the JFIF segment
+/// let d = jpeg::decode(&file, &Default::default()).unwrap();
+/// assert_eq!((d.raster.format().mode, d.raster.to_bytes()), (Mode::Grey, vec![0; 64]));
+/// let e = jpeg::encode(&img, &ImageMeta::default(), &jpeg::EncodeOptions { quality: 0, ..Default::default() });
+/// assert_eq!(e.unwrap_err().message, "JPEG quality 0 is not 1 to 100");
+/// ```
+pub fn encode(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    encode::encode(r, meta, opts)
 }

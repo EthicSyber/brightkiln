@@ -167,3 +167,20 @@ GitHub). None of this applies on the maintainer's Mac.
   before delivery.
 - `batch_text` did about 8 900 runs/s on 2 496 such seeds (`-max_len=65536`): 5.3 M runs in 10 minutes, no
   crash; its files are served from memory (a 3 x 2 QOI for any path, paths holding `missing` not found).
+
+## The JPEG encoder (4h)
+
+- apt `libjpeg-turbo-progs` gives `cjpeg` / `djpeg` / `jpegtran`; `libjpeg-turbo8-dev` lets a small C program
+  call libjpeg itself (`gcc x.c -ljpeg`), the only easy way to make reference files cjpeg cannot (YCCK:
+  `jpeg_set_colorspace(&c, JCS_YCCK)` with `write_Adobe_marker`). Pillow writes CMYK JPEGs with Adobe transform 0,
+  never YCCK.
+- The YCCK convention was wrong in both our decoder and the test-side JPEG writer's reference (they agreed with
+  each other); only an independent file showed it. Check colour conventions against a file another program made.
+- A release build of a temporary example is the quick way to compare with Pillow and to time the encoder (a few
+  ms per 0.3 MP photo on the sandbox); delete the examples before delivery.
+- `jpeg_roundtrip` (fuzz) did about 100 runs/s on 207 seeds (our and libjpeg's files behind a 10-byte header with
+  its first byte odd, and random rasters; `-max_len=65536`): 62 000 runs in 10 minutes, no crash. It encodes twice
+  per input (baseline and progressive, to compare pixels); with `Restart::Rows` the second may refuse the interval
+  (a one-component scan counts blocks per row). `decode_jpeg` on 512 x 512 photos runs under 1 per second: give it
+  seeds under 12 KB (about 15 runs/s with `-max_len=16384`).
+

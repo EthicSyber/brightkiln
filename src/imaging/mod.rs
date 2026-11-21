@@ -8,9 +8,10 @@
 //! Pixels move in and out in bulk with [`Raster::read_rect`] / [`Raster::write_rect`] (any format, converted on
 //! the way), one at a time with [`Raster::get_pixel`] / [`Raster::set_pixel`], and whole images change format with
 //! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM);
-//! [`png`] reads and writes PNG files, [`jpeg`] reads JPEG files of every kind, [`bmp`] reads and writes BMP files,
-//! [`qoi`] QOI files and [`tiff`] TIFF files, [`webp`] reads lossless and lossy WebP files and writes lossless
-//! ones, and [`gif`] reads and writes still and animated GIF files, each with its metadata ([`ImageMeta`]).
+//! [`png`] reads and writes PNG files, [`jpeg`] reads JPEG files of every kind and writes baseline and progressive
+//! ones, [`bmp`] reads and writes BMP files, [`qoi`] QOI files and [`tiff`] TIFF files, [`webp`] reads lossless and
+//! lossy WebP files and writes lossless ones, and [`gif`] reads and writes still and animated GIF files, each with
+//! its metadata ([`ImageMeta`]).
 //! [`decode`] / [`open`] read any of them, the format found from the content ([`Format::detect`]), and [`encode`] /
 //! [`save`] write any of them by [`EncodeOptions`]. Animations are [`AnimatedRaster`]s: frames placed on a canvas
 //! with their timing, disposal and blending, composed into full canvases by [`AnimatedRaster::canvases`], read by
