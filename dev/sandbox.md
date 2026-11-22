@@ -184,3 +184,31 @@ GitHub). None of this applies on the maintainer's Mac.
   (a one-component scan counts blocks per row). `decode_jpeg` on 512 x 512 photos runs under 1 per second: give it
   seeds under 12 KB (about 15 runs/s with `-max_len=16384`).
 
+
+## The lossy WebP encoder (4i1)
+
+- libwebp's encoder sources (for behaviour and tables) are in the setup job's `libwebp-sys` vendor tree:
+  `enc/quant_enc.c` (matrices, lambdas, mode decisions, trellis), `enc/analysis_enc.c` (susceptibility,
+  k-means segments, the effort 0 / 1 texture test), `enc/frame_enc.c` (probabilities, skip, stats loop),
+  `enc/filter_enc.c`, `enc/picture_csp_enc.c` (RGB to YUV, gamma tables), `enc/picture_tools_enc.c` (clean-up of
+  clear areas), `enc/alpha_enc.c` and `utils/filters_utils.c` (alpha filters and their estimate). Tables computed
+  at run time there (the gamma tables) are computed by script the same way; `kInvAlpha` is `(1 << 19) / a`.
+- Pillow 12.3's wheel bundles libwebp 1.6.0 (`PIL.features.version("webp")`); apt's cwebp is 1.3.2. Both gave the
+  same picture of our sizes and PSNR. `Image.save(..., "WEBP", quality=q, method=m)` is the reference at our
+  `quality` / `effort`; Pillow decodes our files exactly as our decoder (fancy upsampling, RGBA for alpha).
+- There is no `/usr/bin/time` in the sandbox: time a command with `date +%s%N` before and after.
+- A quick comparison loop: a temporary example writing our file for `q=.. m=..`, and a Python script running
+  `cwebp -q -m` on the same PNG and comparing sizes and PSNR (both decoded by Pillow). Delete the example before
+  delivery.
+- rustfmt reflows long lines, so edits by exact string must match the formatted text: re-read the lines first
+  (a replacement that silently matched nothing left an override in place once).
+- Our VP8L encoder is slow on large alpha planes at high efforts (effort 5: 2.3 s, effort 9: 230 s for a 1.2 MP
+  disc on the sandbox): the alpha plane uses lossless efforts up to 5.
+- `webp_lossy_roundtrip` did about 27 runs/s (16 000 runs in 10 minutes) from 240 random seeds of 50 to 2 000
+  bytes behind a 12-byte header (`-max_len=4096`), with no crash; `decode_webp` about 16 runs/s on our 64 lossy
+  files (up to 85 KB, `-max_len=16384`), 9 700 runs, no crash. The full `cargo test` took about 25 minutes with a
+  fuzzer running beside it (the batch tests over 5 minutes).
+- 4i2: Pillow composes our lossy animations (VP8 and VP8L frames mixed, alpha frames over others) exactly as our
+  canvases with `OverMath::Libwebp`, with RGB zeroed where alpha is 0.
+- 4i2's `webp_lossy_roundtrip` (targets and two-frame animations too) did about 17 runs/s: 10 000 in 10 minutes,
+  no crash; `animation_roundtrip` 49 000 runs in 10 minutes from 120 random seeds of 60 to 500 bytes, no crash.

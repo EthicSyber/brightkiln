@@ -122,6 +122,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "webp_lossy_roundtrip"
+path = "fuzz_targets/webp_lossy_roundtrip.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "tiff_roundtrip"
 path = "fuzz_targets/tiff_roundtrip.rs"
 test = false

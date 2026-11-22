@@ -5,7 +5,7 @@
 //! `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture`
 
 use brightkiln::imaging::jpeg::{self, EncodeOptions, Subsampling};
-use brightkiln::imaging::{ImageMeta, PixelFormat, Raster};
+use brightkiln::imaging::{webp, ImageMeta, PixelFormat, Raster};
 use std::time::Instant;
 
 const W: u32 = 3000;
@@ -68,5 +68,58 @@ fn lossy_encoders() {
         let file = jpeg::encode(&img, &ImageMeta::default(), &o).unwrap();
         let back = jpeg::decode(&file, &Default::default()).unwrap().raster.to_bytes();
         println!("{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2}", file.len(), psnr(&src, &back));
+    }
+}
+
+/// The photo with an alpha plane: a soft-edged disc, clear outside.
+fn photo_alpha(img: &Raster) -> Raster {
+    let src = img.to_bytes();
+    let mut b = Vec::with_capacity((W * H * 4) as usize);
+    let (cx, cy, r) = (W as i64 / 2, H as i64 / 2, H as i64 * 9 / 20);
+    for y in 0..H as i64 {
+        for x in 0..W as i64 {
+            let i = ((y * W as i64 + x) * 3) as usize;
+            let d = ((x - cx).pow(2) + (y - cy).pow(2)) as f64;
+            let a = ((r as f64 - d.sqrt()) * 4.0).clamp(0.0, 255.0) as u8;
+            b.extend_from_slice(&[src[i], src[i + 1], src[i + 2], a]);
+        }
+    }
+    Raster::from_bytes(W, H, PixelFormat::RGBA8, &b).unwrap()
+}
+
+#[test]
+#[ignore]
+fn lossy_webp() {
+    let img = photo();
+    let with_alpha = photo_alpha(&img);
+    let src = img.to_bytes();
+    println!("{:<34} {:>9} {:>9} {:>10} {:>7}", "lossy WebP (6 MP RGB)", "1 thread", "all", "bytes", "PSNR");
+    let lossy = |quality: f32, effort: u8| webp::EncodeOptions {
+        lossy: Some(webp::LossyOptions { quality, effort, ..Default::default() }),
+        ..Default::default()
+    };
+    let rows: Vec<(&str, &Raster, webp::EncodeOptions)> = vec![
+        ("quality 50, effort 4", &img, lossy(50.0, 4)),
+        ("quality 75, effort 4", &img, lossy(75.0, 4)),
+        ("quality 90, effort 4", &img, lossy(90.0, 4)),
+        ("quality 75, effort 0", &img, lossy(75.0, 0)),
+        ("quality 75, effort 6", &img, lossy(75.0, 6)),
+        ("quality 75, effort 4, alpha", &with_alpha, lossy(75.0, 4)),
+    ];
+    for (name, r, o) in rows {
+        let run = |threads: usize| {
+            let o = webp::EncodeOptions { threads, ..o.clone() };
+            best(|| {
+                webp::encode(r, &ImageMeta::default(), &o).unwrap();
+            })
+        };
+        let (one, all) = (run(1), run(0));
+        let file = webp::encode(r, &ImageMeta::default(), &o).unwrap();
+        let back = webp::decode(&file, &Default::default()).unwrap().raster;
+        // PSNR of the colour (alpha rows: of the colour where it is visible, over black)
+        let back = back.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
+        let want = r.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
+        let _ = &src;
+        println!("{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2}", file.len(), psnr(&want, &back));
     }
 }

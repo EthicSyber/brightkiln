@@ -245,6 +245,68 @@ module others will reuse.
   vertical edges with `transpose8`.
 - The lib unit tests reach the VP8L test writer as `crate::imaging::webp::webp_fix` (`#[cfg(test)]`, `#[path]` in
   `webp/mod.rs`).
+- 4i1's lossy encoder: `webp/encode.rs` holds `LossyOptions` / `AlphaOptions` / `AlphaFilter`, `check_options`
+  (every range, used by `encode_file` before anything else), `vp8_frame` (raster to RGBA8, `csp::convert`, the VP8
+  frame and the `ALPH` data, the alpha encoded on a scoped thread beside the frame when there is more than one) and
+  `lossy_file` (the container). `webp/csp.rs`: libwebp's RGB to YUV (16-bit luma, chroma from 2 x 2 sums in its
+  gamma-0.8 light, alpha-weighted with `(1 << 19) / a` where a block is partly clear; lone columns and rows count
+  twice), the clean-up of clear areas (`exact` off: 8 x 8 blocks all clear flattened to the first of their run,
+  others given the average luma of their visible pixels), padding by repetition to whole macroblocks.
+  `webp/vp8_tables.rs` is made by a script (`LEVELS_FROM_DELTA` copied from libwebp's `filter_enc.c`, the gamma
+  tables computed as `picture_csp_enc.c` does).
+- `webp/vp8_enc.rs`: `Params` (quality in 1/256 steps), `Source`, `encode -> Encoded { data, rec }` (`rec`, the reconstruction, for tests).
+  The analysis (DC and TM predictions from the source with the standard's 127 / 129 edges, a histogram of
+  `|coeff| >> 3`, libwebp's alpha) runs by macroblock rows on the `Runner`; `assign_segments` is libwebp's k-means
+  with its alpha / beta per centre; `base_compression` and `segment_quant` are libwebp's quality curve (cube root,
+  SNS exponent) through `log2_q32` / `exp2_q32` (32 fraction bits, `isqrt` for the 2^(2^-k) factors), within one
+  index of libwebp's doubles and equal for 99.5% of qualities and alphas. Equal segments are merged. `Seg::setup`
+  takes the decoder's own dequantization factors (Y2 AC as the decoder computes it), libwebp's biases, sharpening
+  and lambdas.
+- The macroblock loop (`Enc::encode_mb`) keeps the decoder's work buffers (`BPS`, `ORG`, the 127 / 129 edges, the
+  top-right copies for 4x4 modes) and reconstructs with the decoder's `pred16` / `pred8` / `pred4_px` /
+  `transform` / `wht` (made `pub(crate)` in `vp8.rs`; `pred4` split into `pred4_px` and a write, and the filter
+  parameters into `filter_info`, decoding unchanged), so its reconstruction is what any decoder gives (a lib test
+  compares it with `vp8::decode` at every effort). Effort 0 to 2 choose by distortion and fixed mode costs
+  (`Rd::None`, libwebp's `RefineUsingDistortion`: at 0 and 1 the analysis's texture test (`Found::i4`, the 4x4
+  blocks' sums against `8 + 9 q / 100`, in u64 where libwebp's u32 wraps) picks 16x16 or 4x4, and at 0 the
+  analysis's chroma mode is kept; 2 tries both), 3 to 6 by rate and distortion (`Score`, libwebp's `PickBestIntra16` / `4` / `UV` with its flatness
+  rules); 5 requantizes the choice with `trellis`, 6 uses it while choosing and runs the loop twice (rates from the
+  first pass's fitted probabilities). `trellis` is an exact search over levels {0, l, l + 1} per position with the
+  next context as state. Rates come from `LevelCosts` (end-of-block bits and value bits per type, band, context and
+  level up to 67, cat 6's extra bits on top), equal to walking `tokens` with `Coster` (lib test).
+- One `tokens` walk serves writing (`Writer`), counting (`Counter`, for `fit_probs`: an update where it saves
+  bits, as libwebp's `FinalizeTokenProbas`) and costing; `walk` replays the contexts as the decoder keeps them
+  (they do not depend on skipping), so the skip probability (`skip_prob`, used under 250) is decided after the
+  loop. The loop filter: `filter_strength` per segment as libwebp's `SetupFilterStrength`, raised after the loop by
+  the largest DC step of blocky 16x16 macroblocks (`max_edge`, RD efforts only); `auto_filter` filters the
+  reconstruction at levels 0, 3, ... 63 with `vp8_filter::row` and keeps each segment's smallest luma error. The
+  frame level is the segments' highest (0 turns filtering off, as decoders read it). `write` emits partition 0
+  (an error past VP8's 19-bit size), the token partitions by macroblock row, and the frame tag (profile 0 normal
+  filter, 1 simple, 2 none).
+- `webp/alpha_enc.rs`: level reduction by integer k-means over the histogram (`2 + q / 5` levels up to quality
+  70, `16 + 8 (q - 70)` above; the pre-processing bit), the four filters (inverse of `alpha::unfilter`), "fast"
+  as libwebp estimates (none for 16 levels or fewer; else the filter with the fewest sampled residual bins in
+  steps of 16, plus none above 192 levels or above effort 3), raw or VP8L (green channel, our encoder at lossless
+  effort 0, 1, 1, 1, 1, 3, 5 for lossy efforts 0 to 6; the 5-byte header dropped; at 5 and 6 also with the
+  palette forced and no predictor, which our estimate undervalues for planes of few levels: 1 995 bytes against
+  3 551 for a cut-out disc, as libwebp's 1 924). The smallest try is kept. Our VP8L encoder is slow on large
+  alpha planes from effort 5 (2.3 s for 1.2 MP on the sandbox) and very slow at 9 (230 s): keep alpha below 7.
+- Cross-checks: against Pillow 12.3 (libwebp 1.6.0) at qualities 30 to 95 and efforts 0 to 6, our files are 0.90
+  to 1.01 times its size with PSNR within 0.32 dB, except at effort 0, where libwebp fits its token probabilities
+  to the first quarter of the macroblocks only (0.67 times for a screenshot); Pillow decodes our files exactly as
+  we do (`python/tests/test_encode_reference.py`). cwebp 1.3.2 gave the same picture. Speed on the
+  sandbox: about 1.4 times cwebp at quality 75 effort 4, 2 to 3 times at quality 90 or effort 6 (no SIMD).
+- 4i2: `lossy_file` converts once (`csp::convert`), encodes the frame and the alpha once (`frame_and_alpha`), then
+  for a `Target` re-encodes only the frame: a bisection over quality in 1/256 steps between 0 and 100 starting at
+  the options' quality (`lo` / `hi` move to the quality just tried by the side of the target), stopping after
+  `passes` encodes or when the step vanishes; it keeps the largest file within a size, or the smallest reaching a
+  PSNR (else the smallest file, or the smallest error per sample). `psnr_at_least` decodes the file and compares
+  integer squared errors with `65025 n 10^(-dB / 10)` from `vp8_enc::log2_q32` / `exp2_q32`, so the choice is
+  the same everywhere. `lossy_container` builds the file.
+- `anim.rs`: `kinds(i, opts)` (from `FrameCoding`), `encode_frame(i, raster, opts)` gives a frame's image chunks
+  (`VP8L`, or `ALPH` + `VP8 `), the smaller of its kinds, and checks its side (16 383 when lossy); `Out::stream`
+  holds those chunks, copied into `ANMF` as they are. Lossy frames use `lossy` or the default `LossyOptions`, never
+  a target.
 
 ## Reference material
 

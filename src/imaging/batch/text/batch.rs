@@ -475,7 +475,120 @@ fn webp_options(o: &mut Obj<'_, '_, '_>, v: &mut webp::EncodeOptions) {
     o.opt("write_icc", &mut v.write_icc, &d.write_icc);
     o.opt("write_exif", &mut v.write_exif, &d.write_exif);
     o.opt("write_xmp", &mut v.write_xmp, &d.write_xmp);
+    o.some("lossy", &mut v.lossy);
+    o.opt("frames", &mut v.frames, &d.frames);
 }
+
+text_names!(webp::FrameKind, "WebP frame kind", {
+    webp::FrameKind::Lossless => "lossless",
+    webp::FrameKind::Lossy => "lossy",
+});
+
+impl Text for webp::FrameCoding {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<webp::FrameCoding> {
+        let (k, p) = variant(c, n, "WebP frame coding", &["as_still", "smaller"], &["each"])?;
+        Some(match k {
+            "as_still" => webp::FrameCoding::AsStill,
+            "smaller" => webp::FrameCoding::Smaller,
+            _ => webp::FrameCoding::Each(payload(c, k, p)?),
+        })
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        match self {
+            webp::FrameCoding::AsStill => Some(s("as_still")),
+            webp::FrameCoding::Smaller => Some(s("smaller")),
+            webp::FrameCoding::Each(v) => put_one(c, "each", v),
+        }
+    }
+    fn same(&self, o: &webp::FrameCoding) -> bool {
+        self == o
+    }
+}
+
+impl Text for webp::Target {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<webp::Target> {
+        let (k, p) = variant(c, n, "WebP target", &["none"], &["size", "psnr"])?;
+        Some(match k {
+            "none" => webp::Target::None,
+            "size" => webp::Target::Size(payload(c, k, p)?),
+            _ => webp::Target::Psnr(payload(c, k, p)?),
+        })
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        match self {
+            webp::Target::None => Some(s("none")),
+            webp::Target::Size(n) => put_one(c, "size", n),
+            webp::Target::Psnr(p) => put_one(c, "psnr", p),
+        }
+    }
+    fn same(&self, o: &webp::Target) -> bool {
+        match (self, o) {
+            (webp::Target::Psnr(a), webp::Target::Psnr(b)) => a.to_bits() == b.to_bits(),
+            _ => self == o,
+        }
+    }
+}
+
+text_names!(webp::AlphaFilter, "WebP alpha filter", {
+    webp::AlphaFilter::None => "none",
+    webp::AlphaFilter::Fast => "fast",
+    webp::AlphaFilter::Best => "best",
+});
+
+fn webp_alpha(o: &mut Obj<'_, '_, '_>, v: &mut webp::AlphaOptions) {
+    let d = webp::AlphaOptions::default();
+    o.opt("quality", &mut v.quality, &d.quality);
+    o.check("quality", v.quality <= 100, &format!("lossy WebP alpha quality {} is not 0 to 100", v.quality));
+    o.opt("filter", &mut v.filter, &d.filter);
+    o.opt("effort", &mut v.effort, &d.effort);
+    o.check("effort", v.effort <= 1, &format!("lossy WebP alpha effort {} is not 0 or 1", v.effort));
+}
+super::io::text_struct!(webp::AlphaOptions, webp_alpha);
+
+fn webp_lossy(o: &mut Obj<'_, '_, '_>, v: &mut webp::LossyOptions) {
+    let d = webp::LossyOptions::default();
+    o.opt("quality", &mut v.quality, &d.quality);
+    o.check(
+        "quality",
+        (0.0..=100.0).contains(&v.quality),
+        &format!("lossy WebP quality {} is not 0 to 100", v.quality),
+    );
+    o.opt("effort", &mut v.effort, &d.effort);
+    o.check("effort", v.effort <= 6, &format!("lossy WebP effort {} is not 0 to 6", v.effort));
+    o.opt("filter_strength", &mut v.filter_strength, &d.filter_strength);
+    o.check(
+        "filter_strength",
+        v.filter_strength <= 100,
+        &format!("lossy WebP filter strength {} is not 0 to 100", v.filter_strength),
+    );
+    o.opt("strong_filter", &mut v.strong_filter, &d.strong_filter);
+    o.opt("sharpness", &mut v.sharpness, &d.sharpness);
+    o.check("sharpness", v.sharpness <= 7, &format!("lossy WebP sharpness {} is not 0 to 7", v.sharpness));
+    o.opt("auto_filter", &mut v.auto_filter, &d.auto_filter);
+    o.opt("segments", &mut v.segments, &d.segments);
+    o.check(
+        "segments",
+        (1..=4).contains(&v.segments),
+        &format!("lossy WebP segment count {} is not 1 to 4", v.segments),
+    );
+    o.opt("sns", &mut v.sns, &d.sns);
+    o.check("sns", v.sns <= 100, &format!("lossy WebP SNS {} is not 0 to 100", v.sns));
+    o.opt("partitions", &mut v.partitions, &d.partitions);
+    o.check("partitions", v.partitions <= 3, &format!("lossy WebP partitions {} is not 0 to 3", v.partitions));
+    o.opt("alpha", &mut v.alpha, &d.alpha);
+    o.opt("target", &mut v.target, &d.target);
+    let bad = match v.target {
+        webp::Target::Size(0) => Some("lossy WebP target size 0 is not at least 1 byte".to_string()),
+        webp::Target::Psnr(p) if !(1.0..=99.0).contains(&p) => {
+            Some(format!("lossy WebP target PSNR {p} is not 1 to 99 dB"))
+        }
+        _ => None,
+    };
+    o.check("target", bad.is_none(), &bad.unwrap_or_default());
+    o.opt("passes", &mut v.passes, &d.passes);
+    o.check("passes", (1..=10).contains(&v.passes), &format!("lossy WebP passes {} is not 1 to 10", v.passes));
+}
+super::io::text_struct!(webp::LossyOptions, webp_lossy);
 
 fn gif_options(o: &mut Obj<'_, '_, '_>, v: &mut gif::EncodeOptions) {
     let d = gif::EncodeOptions::default();

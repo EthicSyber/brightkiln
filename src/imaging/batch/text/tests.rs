@@ -959,6 +959,42 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         write_xmp: false,
         ..webp::EncodeOptions::default()
     };
+    let webp_lossy = webp::EncodeOptions {
+        exact: i.is_multiple_of(2),
+        lossy: Some(webp::LossyOptions {
+            quality: pick(&[0.0, 100.0, 37.25, 0.1], i),
+            effort: (i % 7) as u8,
+            filter_strength: pick(&[0, 100, 33], i),
+            strong_filter: false,
+            sharpness: (i % 8) as u8,
+            auto_filter: true,
+            segments: (i % 4) as u8 + 1,
+            sns: pick(&[0, 100, 7], i),
+            partitions: (i % 4) as u8,
+            alpha: webp::AlphaOptions {
+                quality: pick(&[0, 100, 55], i),
+                filter: pick(&[webp::AlphaFilter::None, webp::AlphaFilter::Fast, webp::AlphaFilter::Best], i),
+                effort: (i % 2) as u8,
+            },
+            target: pick(
+                &[webp::Target::None, webp::Target::Size(1), webp::Target::Psnr(37.5), webp::Target::Size(u64::MAX)],
+                i,
+            ),
+            passes: pick(&[1, 10, 6], i),
+        }),
+        frames: pick(
+            &[
+                webp::FrameCoding::AsStill,
+                webp::FrameCoding::Smaller,
+                webp::FrameCoding::Each(vec![webp::FrameKind::Lossy, webp::FrameKind::Lossless]),
+                webp::FrameCoding::Each(Vec::new()),
+            ],
+            i,
+        ),
+        ..webp::EncodeOptions::default()
+    };
+    let webp_lossy_default =
+        webp::EncodeOptions { lossy: Some(webp::LossyOptions::default()), ..webp::EncodeOptions::default() };
     let jpeg_full = jpeg::EncodeOptions {
         quality: pick(&[1, 100, 37], i),
         chroma_quality: pick(&[None, Some(1), Some(100)], i),
@@ -1024,6 +1060,8 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         EncodeOptions::Tiff(tiff_pred),
         EncodeOptions::WebP(Default::default()),
         EncodeOptions::WebP(webp_full),
+        EncodeOptions::WebP(webp_lossy),
+        EncodeOptions::WebP(webp_lossy_default),
         EncodeOptions::Gif(Default::default()),
         EncodeOptions::Gif(gif_full),
     ]
@@ -1175,6 +1213,15 @@ fn batch_errors_name_the_place() {
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"jpeg\": {{\"subsampling\": \"4:2:1\"}}}}}}}}"), "line 1, column 131: output_format.fixed.jpeg.subsampling: unknown JPEG chroma subsampling \"4:2:1\" (expected 4:4:4, 4:2:2, 4:2:0, 4:4:0 or 4:1:1)"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"jpeg\": {{\"alpha\": {{\"flatten\": [1, 2]}}}}}}}}}}"), "line 1, column 137: output_format.fixed.jpeg.alpha.flatten: expected an array of 3, found an array"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"effort\": 10}}}}}}}}"), "line 1, column 126: output_format.fixed.webp.effort: WebP effort 10 is not 0 to 9"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"quality\": 101}}}}}}}}}}"), "line 1, column 137: output_format.fixed.webp.lossy.quality: lossy WebP quality 101 is not 0 to 100"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"effort\": 7, \"segments\": 0}}}}}}}}}}"), "line 1, column 136: output_format.fixed.webp.lossy.effort: lossy WebP effort 7 is not 0 to 6"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"alpha\": {{\"filter\": \"slow\"}}}}}}}}}}}}"), "line 1, column 146: output_format.fixed.webp.lossy.alpha.filter: unknown WebP alpha filter \"slow\" (expected none, fast or best)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"alpha\": {{\"effort\": 2}}}}}}}}}}}}"), "line 1, column 146: output_format.fixed.webp.lossy.alpha.effort: lossy WebP alpha effort 2 is not 0 or 1"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"partitions\": 4, \"tokens\": 1}}}}}}}}}}"), "line 1, column 140: output_format.fixed.webp.lossy.partitions: lossy WebP partitions 4 is not 0 to 3"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"target\": {{\"psnr\": 100}}}}}}}}}}}}"), "line 1, column 136: output_format.fixed.webp.lossy.target: lossy WebP target PSNR 100 is not 1 to 99 dB"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"target\": {{\"bytes\": 9}}}}}}}}}}}}"), "line 1, column 136: output_format.fixed.webp.lossy.target: unknown WebP target \"bytes\" (expected none, size or psnr)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"passes\": 0}}}}}}}}}}"), "line 1, column 136: output_format.fixed.webp.lossy.passes: lossy WebP passes 0 is not 1 to 10"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"frames\": {{\"each\": [\"lossless\", \"vp8\"]}}}}}}}}}}"), "line 1, column 148: output_format.fixed.webp.frames.each[1]: unknown WebP frame kind \"vp8\" (expected lossless or lossy)"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"tiff\": {{\"compression\": \"jpeg\"}}}}}}}}"), "line 1, column 115: output_format.fixed.tiff: TIFF compression 7 cannot be written (none, PackBits, LZW, Deflate and Group 4 can)"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"png\": {{\"compression\": {{\"custom\": {{\"level\": 10, \"strategy\": \"rle\"}}}}}}}}}}}}"), "line 1, column 151: output_format.fixed.png.compression.custom.level: the level must be 0 to 9"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"by_input\": {{\"map\": {{\"heic\": \"png\"}}}}}}}}"), "line 1, column 126: output_format.by_input.map: unknown format \"heic\" (expected pnm, png, jpeg, bmp, tiff, qoi, webp or gif)"),

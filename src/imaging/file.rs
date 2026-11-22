@@ -32,7 +32,8 @@ pub enum Format {
     Tiff,
     /// QOI.
     Qoi,
-    /// WebP (lossless and lossy files are read; lossless files are written).
+    /// WebP (lossless and lossy files are read and written; lossless by default, lossy with
+    /// [`webp::EncodeOptions::lossy`]).
     WebP,
     /// GIF (still and animated).
     Gif,
@@ -479,7 +480,7 @@ pub enum EncodeOptions {
     Qoi,
     /// TIFF (one page; see [`tiff::encode_pages`] for more).
     Tiff(tiff::EncodeOptions),
-    /// Lossless WebP.
+    /// WebP: lossless, or lossy with [`webp::EncodeOptions::lossy`].
     WebP(webp::EncodeOptions),
     /// GIF.
     Gif(gif::EncodeOptions),

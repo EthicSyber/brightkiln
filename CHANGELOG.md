@@ -580,6 +580,47 @@
   target, a Pillow cross-check (`examples/encode_reference.rs`, `python/tests/test_encode_reference.py`: Pillow
   reads every file within 4 levels of us, and our files are 0.99 to 1.03 times the size of Pillow's at the same
   settings with the same PSNR within 0.06 dB) and the `imaging_lossy_bench` bench.
+- Piece 4i1, lossy WebP stills: `webp::EncodeOptions::lossy: Option<LossyOptions>` (`None`, the default, keeps
+  lossless output bit-identical; `EncodeOptions` drops `Eq`), with `LossyOptions` as `cwebp`'s settings and
+  defaults (`quality: f32` 0 to 100, default 75; `effort` 0 to 6, default 4; `filter_strength` 60; `strong_filter`
+  true; `sharpness` 0; `auto_filter` false; `segments` 4; `sns` 50; `partitions` 0) and `alpha: AlphaOptions`
+  (`quality` 100, `filter: AlphaFilter` None / Fast (default) / Best, `effort` 0 raw or 1 compressed, default 1). Our
+  own VP8 encoder (RFC 6386), integer only, so the bytes are the same on every machine and thread count: libwebp's
+  RGB to YUV (chroma averaged in its gamma-0.8 light, alpha-weighted; `exact` off smooths the colour under clear
+  pixels), its analysis and k-means segments with spatial noise shaping, its quality curve in fixed point, mode
+  decisions by distortion (efforts 0 to 2, with libwebp's texture test at 0 and 1) or by rate and distortion (3
+  to 6, rates from precomputed level costs), trellis quantization (5: of the final choice; 6: while choosing, and
+  a second pass with the first pass's probabilities), fitted token probabilities and skip probability, segment
+  merging, per-segment filter levels (raised for blocky macroblocks, or chosen by trying them with
+  `auto_filter`), 1 to 8 token partitions; reconstruction through the decoder's own prediction and transforms
+  (`webp/vp8.rs` exposes them; decoding unchanged). The `ALPH` plane: levels reduced below alpha quality 100,
+  filtered as libwebp estimates or by trying all four, raw or compressed by our VP8L encoder (effort following the
+  lossy effort). Containers: simple `VP8 `, or `VP8X` with `ALPH` and metadata as for lossless files; sides up to
+  16 383. Input modes converted as for lossless files. Text form: `"lossy": {...}` with every key (`alpha:
+  {quality, filter, effort}`), in the batch module's rustdoc; `Format::WebP` docs. Tests:
+  `tests/imaging_webp_lossy_encode.rs` (every effort and quality, fixed size and PSNR ranges, thread counts,
+  options read back from the frame header, alpha exact and filtered every way, alpha quality, `exact`, the `image`
+  crate reading the alpha plane, input modes, metadata, errors), lib tests (the bool coder against the decoder's,
+  fixed-point log2 / exp2, the quality curve against libwebp's doubles, transforms inverted by the decoder's, level
+  costs equal to the token walk, the reconstruction equal to the decoder's at every effort, trellis never worse),
+  the text form's samples and errors, the `webp_lossy_roundtrip` fuzz target, a Pillow cross-check
+  (`examples/encode_reference.rs`, `python/tests/test_encode_reference.py`: Pillow (libwebp 1.6.0) decodes every
+  file exactly as we do; sizes 0.90 to 1.01 times Pillow's at the same quality and method with PSNR within 0.32 dB,
+  and smaller at method 0, where libwebp fits its probabilities to a quarter of the image) and the bench rows in
+  `tests/imaging_lossy_bench.rs`.
+- Piece 4i2, lossy WebP targets and animations: `LossyOptions::target: Target` (`None`, the default;
+  `Size(bytes)`: the largest file at or under it; `Psnr(dB)`, 1 to 99: the smallest file reaching it, measured on
+  the decoded 8-bit RGB, or colour times alpha and alpha) found by a deterministic bisection over quality from
+  `quality`, at most `passes` encodes (1 to 10, default 6; the PSNR threshold in fixed point), the alpha plane
+  written once; `webp::EncodeOptions::frames: FrameCoding` for `encode_animated` (`AsStill`, the default: as
+  stills, lossy when `lossy` is set; `Smaller`: each frame both ways, the smaller kept, as `img2webp -mixed`;
+  `Each(Vec<FrameKind>)`: `Lossless` / `Lossy` per frame, a list of the wrong length an error), lossy frames as
+  `ALPH` + `VP8 ` in their `ANMF` chunks (canvases close to the source's, no longer the same; targets not used).
+  Text form: `"target": "none" | {"size": n} | {"psnr": x}`, `"passes"`, and `"frames": "as_still" | "smaller" |
+  {"each": [...]}`. Tests: targets (fit, more passes closer, unreachable targets, thread counts, alpha), every
+  frame coding (chunks per frame, canvases, the wrong length), the text form's samples and errors, the
+  `webp_lossy_roundtrip` fuzz target with targets and two-frame animations, and the Pillow cross-check composing
+  our lossy animations exactly as we do.
 
 ## 0.32.0 (2026-11-11)
 

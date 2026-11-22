@@ -1,6 +1,8 @@
-//! Animated WebP: reading every `ANMF` frame and writing animations with the lossless encoder.
+//! Animated WebP: reading every `ANMF` frame and writing animations with the lossless and lossy encoders.
 
-use super::encode::{chunk, meta_chunks, vp8l_stream, EncodeOptions, Force, MAX_SIDE};
+use super::encode::{
+    chunk, meta_chunks, vp8_stream, vp8l_stream, EncodeOptions, Force, FrameCoding, FrameKind, MAX_LOSSY_SIDE, MAX_SIDE,
+};
 use super::riff::{self, Chunk};
 use super::{
     image_info, is_image, le24, lossless, lossy, metadata, parse, soft, DecodeOptions, File, WebpHeader, ALPHA_FLAG,
@@ -173,6 +175,7 @@ pub fn decode_animated(bytes: &[u8], opts: &DecodeOptions) -> Result<DecodedAnim
 
 /// A frame ready to be written.
 struct Out {
+    /// The frame's image chunks (`VP8L`, or `ALPH` and `VP8 `), as written in the `ANMF` chunk.
     stream: Vec<u8>,
     x: u32,
     y: u32,
@@ -243,18 +246,62 @@ fn widen(
     Ok(Some((Raster::from_bytes(w as u32, h as u32, PixelFormat::RGBA8, &buf)?, x0, y0)))
 }
 
-fn check_side(i: usize, w: u32, h: u32) -> Result<(), ImagingError> {
-    if w > MAX_SIDE || h > MAX_SIDE {
+fn check_side(i: usize, w: u32, h: u32, max: u32) -> Result<(), ImagingError> {
+    if w > max || h > max {
+        let what = if max == MAX_SIDE { "a WebP frame" } else { "a lossy WebP frame" };
         return Err(ImagingError::invalid(format!(
-            "frame {i} is {w} x {h}, but a WebP frame is at most {MAX_SIDE} x {MAX_SIDE} pixels"
+            "frame {i} is {w} x {h}, but {what} is at most {max} x {max} pixels"
         )));
     }
     Ok(())
 }
 
-fn encode_frame(r: &Raster, opts: &EncodeOptions) -> Result<(Vec<u8>, bool), ImagingError> {
-    let (s, _, alpha) = vp8l_stream(r, opts, &Force::default())?;
-    Ok((s, alpha))
+/// The kinds frame `i` is tried as.
+fn kinds(i: usize, opts: &EncodeOptions) -> &'static [FrameKind] {
+    const LOSSLESS: &[FrameKind] = &[FrameKind::Lossless];
+    const LOSSY: &[FrameKind] = &[FrameKind::Lossy];
+    const BOTH: &[FrameKind] = &[FrameKind::Lossless, FrameKind::Lossy];
+    match &opts.frames {
+        FrameCoding::AsStill if opts.lossy.is_some() => LOSSY,
+        FrameCoding::AsStill => LOSSLESS,
+        FrameCoding::Smaller => BOTH,
+        FrameCoding::Each(v) => match v.get(i) {
+            Some(FrameKind::Lossy) => LOSSY,
+            _ => LOSSLESS,
+        },
+    }
+}
+
+/// Frame `i`'s image chunks (the smallest of its kinds) and whether a pixel is not opaque; checks its size.
+fn encode_frame(i: usize, r: &Raster, opts: &EncodeOptions) -> Result<(Vec<u8>, bool), ImagingError> {
+    let (w, h) = (r.width(), r.height());
+    let ks = kinds(i, opts);
+    let lossy = ks.contains(&FrameKind::Lossy);
+    check_side(i, w, h, if lossy { MAX_LOSSY_SIDE } else { MAX_SIDE })?;
+    let mut best: Option<(Vec<u8>, bool)> = None;
+    for k in ks {
+        let mut c = Vec::new();
+        let alpha = match k {
+            FrameKind::Lossless => {
+                let (s, _, alpha) = vp8l_stream(r, opts, &Force::default())?;
+                chunk(&mut c, b"VP8L", &s);
+                alpha
+            }
+            FrameKind::Lossy => {
+                let l = opts.lossy.clone().unwrap_or_default();
+                let (vp8, alph) = vp8_stream(r, opts, &l)?;
+                if let Some(a) = &alph {
+                    chunk(&mut c, b"ALPH", a);
+                }
+                chunk(&mut c, b"VP8 ", &vp8);
+                alph.is_some()
+            }
+        };
+        if best.as_ref().is_none_or(|b| c.len() < b.0.len()) {
+            best = Some((c, alpha));
+        }
+    }
+    Ok(best.expect("one kind at least"))
 }
 
 fn ms(d: Delay) -> u32 {
@@ -282,8 +329,7 @@ fn direct(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<Vec<Out>
             (std::borrow::Cow::Borrowed(&f.raster), f.x, f.y)
         };
         let (w, h) = (raster.width(), raster.height());
-        check_side(i, w, h)?;
-        let (stream, alpha) = encode_frame(&raster, opts)?;
+        let (stream, alpha) = encode_frame(i, &raster, opts)?;
         out.push(Out { stream, x, y, w, h, ms: ms(f.delay), source: f.blend == Blend::Source, clear, alpha });
         if let Some(p) = pics.as_mut() {
             let mut pic = p.next().unwrap_or_else(|| Err(ImagingError::invalid("no canvas")))?;
@@ -315,17 +361,17 @@ fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, Ima
             (r, x, y)
         };
         let (w, h) = (r.width(), r.height());
-        check_side(i, w, h)?;
-        let (stream, alpha) = encode_frame(&r, opts)?;
+        let (stream, alpha) = encode_frame(i, &r, opts)?;
         out.push(Out { stream, x, y, w, h, ms: ms(f.delay), source: true, clear: false, alpha });
         prev = Some(pic);
     }
     Ok(out)
 }
 
-/// Writes an animation as an animated WebP file, every frame with the lossless encoder (see
-/// [`encode`](super::encode) for how a frame's pixels are written; [`EncodeOptions`] applies to each frame), with
-/// the ICC profile, EXIF and XMP of [`AnimatedRaster::meta`] as [`encode`](super::encode) writes them.
+/// Writes an animation as an animated WebP file, each frame as [`EncodeOptions::frames`] says (by default as
+/// [`encode`](super::encode) writes a still: lossless, or lossy when [`EncodeOptions::lossy`] is set; a lossy
+/// target is not used), with the ICC profile, EXIF and XMP of [`AnimatedRaster::meta`] as
+/// [`encode`](super::encode) writes them.
 ///
 /// - Frames are written as they are, with their blending and their disposal ([`Dispose::Previous`] on frame 0
 ///   is written as [`Dispose::Background`], the same on a clear canvas). WebP frames start at even offsets: a
@@ -334,10 +380,12 @@ fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, Ima
 /// - Animations WebP cannot say that way (a [`Dispose::Previous`] frame after the first, or a widened frame
 ///   cleared afterwards over pixels that were not clear) are written from their composed canvases (composed with
 ///   [`OverMath::Exact`](crate::imaging::OverMath::Exact)): each frame the rectangle that changed, replacing what
-///   was there. Composing the file gives the same canvases.
+///   was there. Composing a file of lossless frames gives the same canvases; lossy frames give canvases close to
+///   them, not the same (and, with [`EncodeOptions::exact`] off, other colours under clear pixels).
 /// - Durations are rounded to milliseconds (at most 16 777 215); [`AnimatedRaster::plays`] becomes the loop count
 ///   (at most 65 535) and [`AnimatedRaster::background`] the background colour (transparent black when unset).
-/// - Errors: a canvas over 16 777 216 pixels on a side, a frame (after widening) over 16 384, an effort over 9.
+/// - Errors: a canvas over 16 777 216 pixels on a side, a frame (after widening) over 16 384 (16 383 for a lossy
+///   one), an option out of its range, a [`FrameCoding::Each`] list whose length is not the frame count.
 ///
 /// ```
 /// use brightkiln::imaging::{webp, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, PixelFormat, Raster};
@@ -355,6 +403,11 @@ fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, Ima
 /// assert_eq!((back.frames[1].x, back.frames[1].raster.width()), (2, 3));
 /// let o = ComposeOptions::default();
 /// assert_eq!(back.compose_frame(1, &o).unwrap(), anim.compose_frame(1, &o).unwrap());
+///
+/// // the first frame lossy, the second lossless
+/// let o = webp::EncodeOptions { frames: webp::FrameCoding::Each(vec![webp::FrameKind::Lossy, webp::FrameKind::Lossless]), ..Default::default() };
+/// let file = webp::encode_animated(&anim, &o).unwrap();
+/// assert_eq!(webp::decode_animated(&file, &webp::DecodeOptions::default()).unwrap().animation.frames.len(), 2);
 /// ```
 pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
     anim.validate()?;
@@ -364,8 +417,15 @@ pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Ve
             "a WebP canvas is at most 16 777 216 pixels on a side (and under 2^32 pixels); this one is {cw} x {ch}"
         )));
     }
-    if opts.effort > 9 {
-        return Err(ImagingError::invalid(format!("WebP effort {} is not 0 to 9", opts.effort)));
+    super::encode::check_options(opts)?;
+    if let FrameCoding::Each(v) = &opts.frames {
+        if v.len() != anim.frames.len() {
+            return Err(ImagingError::invalid(format!(
+                "FrameCoding::Each lists {} frame kinds for {} frames",
+                v.len(),
+                anim.frames.len()
+            )));
+        }
     }
     let frames = match direct(anim, opts)? {
         Some(f) => f,
@@ -403,7 +463,7 @@ pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Ve
         if f.stream.len() as u64 > u32::MAX as u64 - 64 {
             return Err(ImagingError::limit("the WebP file would be larger than 4 GB"));
         }
-        chunk(&mut d, b"VP8L", &f.stream);
+        d.extend_from_slice(&f.stream);
         chunk(&mut body, b"ANMF", &d);
     }
     if let Some(d) = &exif {

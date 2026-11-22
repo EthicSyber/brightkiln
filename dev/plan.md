@@ -25,19 +25,13 @@ it did.
   fuzz target (4g done)
 - 4h the JPEG encoder (`jpeg::encode`: baseline and progressive, every colour and subsampling, optimized tables,
   restarts, metadata), with the YCCK decoding fix
+- 4i1 lossy WebP stills (`webp::EncodeOptions::lossy`, `LossyOptions`, `AlphaOptions`): our VP8 encoder and the
+  `ALPH` plane, near libwebp's sizes and quality
+- 4i2 lossy WebP targets (`Target`: size or PSNR, `passes`) and lossy frames in animations (`FrameCoding`)
+  (4i done)
 
 ## Next, in order
 
-- **4i** lossy WebP encoding, as approved in the 4h/4i proposal (see the 4h chat): **4i1** the VP8 encoder for
-  stills (`webp::EncodeOptions::lossy: Option<LossyOptions>`, quality `f32`, effort 0 to 6, filter strength and
-  sharpness, segments, SNS, partitions, the ALPH alpha plane with `AlphaOptions`), its tests, fuzz target, bench
-  rows (in `tests/imaging_lossy_bench.rs`), Pillow cross-check and text-form keys; **4i2** `Target` (size or PSNR,
-  `passes`) and lossy frames in `webp::encode_animated` (`frames: FrameCoding` `AsStill`, `Smaller`, `Each`), with
-  their text keys. One chat, two tarballs, if they fit. `webp::EncodeOptions` loses `Eq` (approved). Defaults:
-  quality 75, effort 4, `filter_strength` 60, `strong_filter` true, `sharpness` 0, `auto_filter` false, `segments`
-  4, `sns` 50, `partitions` 0, alpha quality 100 / filter `Fast` / effort 1, no target, `passes` 6; `lossy: None`
-  keeps today's lossless output bit-identical. Checks: Pillow (libwebp) decodes our files to exactly our pixels;
-  sizes 0.8 to 1.25 times and PSNR within 1 dB of Pillow's encoder at the same quality and method.
 - **4j** open issues, in this order:
   - **4j1** the two bugs under "Left open": the PNG error that depends on how the data is fed (the inflater
     reporting a later DEFLATE error before bytes it had produced), and the WebP composed-canvas rounding
