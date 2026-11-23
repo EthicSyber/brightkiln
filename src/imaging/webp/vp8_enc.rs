@@ -3,13 +3,16 @@
 //! noise shaping) and filter levels, intra mode decisions by distortion or by rate and distortion, optional
 //! trellis quantization, token probabilities fitted to the frame, and the boolean coder. Reconstruction uses the
 //! decoder's own prediction and transform code ([`vp8`](super::vp8)), so prediction always matches what a decoder
-//! sees. Only integers are used: the bytes are the same on every machine and for every thread count (only the
-//! analysis runs in parallel).
+//! sees. Only integers are used: the bytes are the same on every machine and for every thread count (the analysis,
+//! the macroblock loop as a wavefront of rows, the token counts and the auto filter's levels run in parallel).
 
+use super::lanes::{self, at16};
 use super::vp8::{
-    self, code, edge_mode, filter_info, pred16, pred4_px, pred8, transform, wht, Probs, AC_TABLE, BANDS, BMODE_PROBS,
-    BPS, CATS, COEF_PROBS, COEF_UPDATE, DC_PRED, DC_TABLE, H_PRED, ORG, TM_PRED, V_PRED, ZIGZAG,
+    self, edge_mode, filter_info, pred16, pred4_px, pred8, wht, Probs, AC_TABLE, BANDS, BMODE_PROBS, BPS, CATS,
+    COEF_PROBS, COEF_UPDATE, DC_PRED, DC_TABLE, H_PRED, ORG, TM_PRED, V_PRED, ZIGZAG,
 };
+#[cfg(test)]
+use super::vp8::{code, transform};
 use super::vp8_filter::{self, FInfo};
 use super::vp8_tables::LEVELS_FROM_DELTA;
 use crate::imaging::{ImagingError, Runner};
@@ -384,9 +387,13 @@ impl Sink for PCost<'_> {
 /// Precomputed token costs for a set of probabilities: per type, band and context, the cost of the end-of-block
 /// bit (`more[..][0]` for the end, `[1]` for more) and of each level's value bits with its sign (levels 0 to 67;
 /// above 67, the cost at 67 plus the extra bits of category 6 beyond it).
+///
+/// `pmore` and `pos` hold the same costs by coding position rather than band (4j2b), so the rate loops index
+/// them without the band table; a value cost fits 16 bits (at most 18 boolean decisions of 2 048 / 256 bits).
 struct LevelCosts {
-    more: [[[[u32; 2]; 3]; 8]; 4],
     value: Box<[[[[u32; 68]; 3]; 8]; 4]>,
+    pmore: [[[[u32; 2]; 3]; 17]; 4],
+    pos: Box<[[[[u16; 68]; 3]; 16]; 4]>,
 }
 
 impl LevelCosts {
@@ -404,7 +411,31 @@ impl LevelCosts {
                 }
             }
         }
-        LevelCosts { more, value }
+        let mut pmore = [[[[0u32; 2]; 3]; 17]; 4];
+        let mut pos = Box::new([[[[0u16; 68]; 3]; 16]; 4]);
+        for ty in 0..4 {
+            for n in 0..17 {
+                pmore[ty][n] = more[ty][BANDS[n]];
+                if n < 16 {
+                    for c in 0..3 {
+                        for (o, &v) in pos[ty][n][c].iter_mut().zip(&value[ty][BANDS[n]][c]) {
+                            *o = v as u16;
+                        }
+                    }
+                }
+            }
+        }
+        LevelCosts { value, pmore, pos }
+    }
+
+    /// [`level`](Self::level) by coding position `n`.
+    #[inline(always)]
+    fn level_at(&self, t: &[u16; 257], ty: usize, n: usize, c: usize, v: u32) -> u32 {
+        if v < 68 {
+            self.pos[ty][n][c][v as usize] as u32
+        } else {
+            self.level(t, ty, BANDS[n], c, v)
+        }
     }
 
     /// The cost of level `v`'s value bits (from the zero-or-not bit, with its sign).
@@ -444,8 +475,9 @@ fn value_cost(t: &[u16; 257], p: &[u8; 11], level: u32) -> u32 {
 // ------------------------------------------------------------------------------------------------------------
 // transforms and quantization
 
-/// libwebp's forward 4x4 transform of `src - pred` (both 4 x 4, `ss` and `ps` bytes per row), raster order.
-#[inline]
+/// libwebp's forward 4x4 transform of `src - pred` (both 4 x 4, `ss` and `ps` bytes per row), raster order:
+/// the scalar reference of [`lanes::fdct`].
+#[cfg(test)]
 fn fdct(src: &[u8], ss: usize, pred: &[u8], ps: usize) -> [i32; 16] {
     let mut t = [0i32; 16];
     for i in 0..4 {
@@ -535,8 +567,15 @@ impl Matrix {
         (m, (sum + 8) >> 4)
     }
 
-    /// Quantizes raster-order coefficients from position `first` (coding order) into levels in coding order.
-    #[inline]
+    /// Its values for the lane kernels.
+    #[inline(always)]
+    fn lanes(&self) -> lanes::Quant<'_> {
+        lanes::Quant { iq: &self.iq, bias: &self.bias, zthresh: &self.zthresh, sharpen: &self.sharpen }
+    }
+
+    /// Quantizes raster-order coefficients from position `first` (coding order) into levels in coding order:
+    /// the scalar reference of [`lanes::quantize`].
+    #[cfg(test)]
     fn quantize(&self, c: &[i32; 16], first: usize) -> [i16; 16] {
         let mut out = [0i16; 16];
         for (n, o) in out.iter_mut().enumerate().skip(first) {
@@ -551,8 +590,9 @@ impl Matrix {
     }
 }
 
-/// Dequantizes levels (coding order) into raster-order coefficients as the decoder does (wrapping to 16 bits).
-#[inline]
+/// Dequantizes levels (coding order) into raster-order coefficients as the decoder does (wrapping to 16 bits):
+/// the scalar reference of [`lanes::dequant`].
+#[cfg(test)]
 fn dequant(lv: &[i16; 16], dq: [i32; 2], first: usize, out: &mut [i16]) {
     for n in first..16 {
         out[ZIGZAG[n]] = (lv[n] as i32).wrapping_mul(dq[(n > 0) as usize]) as i16;
@@ -560,17 +600,32 @@ fn dequant(lv: &[i16; 16], dq: [i32; 2], first: usize, out: &mut [i16]) {
 }
 
 /// The decoder's transform code of a block: the position after its last level and its DC.
-#[inline]
+#[cfg(test)]
 fn block_code(lv: &[i16; 16], first: usize, c: &[i16]) -> u32 {
     let nz = (first..16).rev().find(|&n| lv[n] != 0).map_or(first, |n| n + 1);
     code(nz, c[0] != 0)
+}
+
+/// A block's transform code (`dc`: its dequantized DC), as the decoder's [`code`] of the position after its last
+/// level: 3 with a level past position 2, else 2 with one past position 0, else whether the DC is non-zero.
+#[inline(always)]
+fn code_of(lv: &[i16; 16], first: usize, dc: i16) -> u32 {
+    debug_assert!(first <= 1);
+    let any = |r: &[i16]| r.iter().fold(0i16, |a, &v| a | v) != 0;
+    if any(&lv[3..]) {
+        3
+    } else if any(&lv[1..3]) {
+        2
+    } else {
+        (dc != 0) as u32
+    }
 }
 
 /// Whether at most `limit` AC levels are non-zero over `blocks`.
 fn is_flat(blocks: &[[i16; 16]], limit: usize) -> bool {
     let mut n = 0;
     for b in blocks {
-        n += b[1..].iter().filter(|&&v| v != 0).count();
+        n += b[1..].iter().map(|&v| (v != 0) as usize).sum::<usize>();
         if n > limit {
             return false;
         }
@@ -754,13 +809,13 @@ fn analyze_mb(src: &Source, mbx: usize, mby: usize, luma: bool, quality: u32) ->
     let i4 = threshold * m2 >= m * m;
     let mut best = -1;
     if luma {
+        let mut p = wy;
         for m in [DC_PRED, TM_PRED] {
-            let mut p = wy;
             pred16(&mut p, ORG, edge_mode(mbx, mby, m));
             let mut dist = [0u32; 32];
             for b in 0..16 {
-                let o = ORG + (b >> 2) * 4 * BPS + (b & 3) * 4;
-                add_histogram(&mut dist, &fdct(&wy[o..], BPS, &p[o..], BPS));
+                let o = at16(ORG, b);
+                add_histogram(&mut dist, &lanes::fdct(&wy[o..], BPS, &p[o..], BPS));
             }
             best = best.max(histogram_alpha(&dist));
         }
@@ -769,14 +824,15 @@ fn analyze_mb(src: &Source, mbx: usize, mby: usize, luma: bool, quality: u32) ->
     }
     let mut best_uv = -1;
     let mut smallest = (i32::MAX, DC_PRED);
+    let (mut pu, mut pv) = (wu, wv);
     for m in [DC_PRED, TM_PRED] {
+        pred8(&mut pu, ORG, edge_mode(mbx, mby, m));
+        pred8(&mut pv, ORG, edge_mode(mbx, mby, m));
         let mut dist = [0u32; 32];
-        for w in [&wu, &wv] {
-            let mut p = *w;
-            pred8(&mut p, ORG, edge_mode(mbx, mby, m));
+        for (w, p) in [(&wu, &pu), (&wv, &pv)] {
             for b in 0..4 {
                 let o = ORG + (b >> 1) * 4 * BPS + (b & 1) * 4;
-                add_histogram(&mut dist, &fdct(&w[o..], BPS, &p[o..], BPS));
+                add_histogram(&mut dist, &lanes::fdct(&w[o..], BPS, &p[o..], BPS));
             }
         }
         let a = histogram_alpha(&dist);
@@ -944,8 +1000,14 @@ struct Work {
     v: [u8; BPS * 9],
 }
 
-/// A 4x4 block's best mode so far: its score, mode, levels, reconstruction and whether its code is non-zero.
-type I4Choice = (Score, u8, [i16; 16], [u8; BPS * 4], bool);
+/// A 4x4 block reconstructed in `N` modes: levels, reconstructions (4 bytes per row), whether each code is
+/// non-zero, and each one's squared error against the source.
+struct I4Modes<const N: usize> {
+    levels: [[i16; 16]; N],
+    rec: [[u8; 16]; N],
+    coded: [bool; N],
+    dist: [i64; N],
+}
 
 /// The result of reconstructing one candidate.
 #[derive(Clone, Copy, Default)]
@@ -976,17 +1038,6 @@ struct Enc<'a> {
     /// Token costs at `rd_probs`.
     lc: LevelCosts,
     costs: &'static [u16; 257],
-    // reconstruction state
-    top_y: Vec<u8>,
-    top_u: Vec<u8>,
-    top_v: Vec<u8>,
-    w: Work,
-    nz_t: Vec<Nz>,
-    /// The current macroblock's top contexts.
-    nz_t_cur: Nz,
-    nz_l: Nz,
-    intra_t: Vec<u8>,
-    intra_l: [u8; 4],
     /// The reconstruction, padded like the source.
     rec_y: Vec<u8>,
     rec_u: Vec<u8>,
@@ -995,17 +1046,72 @@ struct Enc<'a> {
     levels: Vec<Levels>,
 }
 
-/// Sum of squared differences of `n` x `m` pixels.
-#[inline]
-fn sse(a: &[u8], sa: usize, b: &[u8], sb: usize, w: usize, h: usize) -> i64 {
-    let mut s = 0i64;
-    for j in 0..h {
-        for i in 0..w {
-            let d = a[j * sa + i] as i32 - b[j * sb + i] as i32;
-            s += (d * d) as i64;
+/// Which token probabilities a frame updates.
+type Updates = [[[[bool; 11]; 3]; 8]; 4];
+
+/// Tops sent between rows over channels (the tests check the wavefront really ran).
+#[cfg(test)]
+static TOPS_SENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One macroblock row's encoding state (4j2b2): its work buffers, left contexts and modes, the current
+/// macroblock's top contexts and modes, and what the row has made. Each row starts from a fresh one, so a row's
+/// bytes do not depend on which thread encoded it or what that thread did before.
+struct Row {
+    w: Work,
+    nz_t_cur: Nz,
+    nz_l: Nz,
+    intra_l: [u8; 4],
+    /// Each segment's largest edge the 16x16 modes found.
+    max_edge: [i32; 4],
+    mbs: Vec<MbOut>,
+    levels: Vec<Levels>,
+}
+
+impl Row {
+    fn new(mbw: usize) -> Row {
+        Row {
+            w: Work { y: [0; BPS * 17], u: [0; BPS * 9], v: [0; BPS * 9] },
+            nz_t_cur: [false; 9],
+            nz_l: [false; 9],
+            intra_l: [DC_PRED; 4],
+            max_edge: [0; 4],
+            mbs: Vec::with_capacity(mbw),
+            levels: Vec::with_capacity(mbw),
         }
     }
-    s
+}
+
+/// What a macroblock leaves the one below it: its bottom row of pixels, its contexts and its bottom 4x4 modes.
+#[derive(Clone, Copy)]
+struct Top {
+    y: [u8; 16],
+    u: [u8; 8],
+    v: [u8; 8],
+    nz: Nz,
+    intra: [u8; 4],
+}
+
+impl Top {
+    /// Above the first row: no pixels (the prologue fills those), contexts off, DC modes.
+    const NONE: Top = Top { y: [0; 16], u: [0; 8], v: [0; 8], nz: [false; 9], intra: [DC_PRED; 4] };
+}
+
+/// What the macroblocks above and above right left (none on the first row; no above right in the last column).
+type Above<'a> = Option<(&'a Top, Option<&'a Top>)>;
+
+/// One macroblock row of the reconstruction: 16 rows of luma, 8 of each chroma plane.
+struct RowRec<'a> {
+    y: &'a mut [u8],
+    u: &'a mut [u8],
+    v: &'a mut [u8],
+}
+
+fn sse16(a: &[u8], sa: usize, b: &[u8], sb: usize) -> i64 {
+    lanes::sse::<16, 16>(a, sa, b, sb)
+}
+
+fn sse8(a: &[u8], sa: usize, b: &[u8], sb: usize) -> i64 {
+    lanes::sse::<8, 8>(a, sa, b, sb)
 }
 
 /// The rate and distortion choice levels.
@@ -1025,7 +1131,8 @@ enum Rd {
 struct LumaOut {
     levels: [[i16; 16]; 16],
     y2: [i16; 16],
-    rec: [u8; BPS * 17],
+    /// The 16 x 16 reconstruction, 16 bytes per row.
+    rec: [u8; 256],
     coded: bool,
 }
 
@@ -1043,15 +1150,6 @@ impl<'a> Enc<'a> {
             rd_probs: COEF_PROBS,
             lc: LevelCosts::new(&COEF_PROBS, costs()),
             costs: costs(),
-            top_y: vec![0; mbw * 16],
-            top_u: vec![0; mbw * 8],
-            top_v: vec![0; mbw * 8],
-            w: Work { y: [0; BPS * 17], u: [0; BPS * 9], v: [0; BPS * 9] },
-            nz_t: vec![[false; 9]; mbw],
-            nz_t_cur: [false; 9],
-            nz_l: [false; 9],
-            intra_t: vec![DC_PRED; 4 * mbw],
-            intra_l: [DC_PRED; 4],
             rec_y: vec![0; src.y.len()],
             rec_u: vec![0; src.u.len()],
             rec_v: vec![0; src.v.len()],
@@ -1069,28 +1167,26 @@ impl<'a> Enc<'a> {
         }
     }
 
-    /// The rate of a block's tokens, 1/256 bits.
+    /// The rate of a block's tokens, 1/256 bits. Each position's context and end-of-block bit follow from the
+    /// level before it, so the terms are independent (no chain through the loop).
     #[inline]
     fn block_rate(&self, t: usize, ctx0: usize, first: usize, lv: &[i16; 16]) -> i64 {
         let lc = &self.lc;
-        let Some(last) = (first..16).rev().find(|&n| lv[n] != 0) else {
-            return lc.more[t][BANDS[first]][ctx0][0] as i64;
+        let Some(last) = lv[first..].iter().rposition(|&v| v != 0).map(|n| n + first) else {
+            return lc.pmore[t][first][ctx0][0] as i64;
         };
-        let mut ctx = ctx0;
-        let mut eob_ok = true;
-        let mut sum = 0u32;
-        for (n, &l) in lv.iter().enumerate().take(last + 1).skip(first) {
-            let b = BANDS[n];
-            if eob_ok {
-                sum += lc.more[t][b][ctx][1];
-            }
-            let v = l.unsigned_abs() as u32;
-            sum += lc.level(self.costs, t, b, ctx, v);
-            ctx = v.min(2) as usize;
-            eob_ok = v != 0;
+        let tc = self.costs;
+        let pm = &lc.pmore[t];
+        let mut sum = pm[first][ctx0][1] + lc.level_at(tc, t, first, ctx0, lv[first].unsigned_abs() as u32);
+        for n in first + 1..=last {
+            let p = lv[n - 1].unsigned_abs() as u32;
+            let ctx = p.min(2) as usize;
+            let v = lv[n].unsigned_abs() as u32;
+            sum += pm[n][ctx][1] * (p != 0) as u32 + lc.level_at(tc, t, n, ctx, v);
         }
         if last < 15 {
-            sum += lc.more[t][BANDS[last + 1]][ctx][0];
+            let ctx = (lv[last].unsigned_abs() as usize).min(2);
+            sum += pm[last + 1][ctx][0];
         }
         sum as i64
     }
@@ -1116,16 +1212,25 @@ impl<'a> Enc<'a> {
         // best[n][class] = (score, level, previous class); class 0 zero, 1 one, 2 larger
         const DEAD: i64 = i64::MAX / 4;
         let mut best = [[(DEAD, 0i16, 0u8); 3]; 16];
-        let mut best_end = lc.more[t][BANDS[first]][ctx0][0] as i64 * lambda;
+        let pm = &lc.pmore[t];
+        let mut best_end = pm[first][ctx0][0] as i64 * lambda;
         let mut end: Option<(usize, usize)> = None;
         for n in first..=last {
+            // the predecessors' scores, contexts and end-of-block bits: at `first` only the start (context
+            // `ctx0`, recorded as class 0); a dead one stays at or above DEAD whatever is added, so it never wins
+            let (prev, ctxs, eob) = if n == first {
+                ([0, DEAD, DEAD], [ctx0, 0, 0], [1u32, 0, 0])
+            } else {
+                let b = &best[n - 1];
+                ([b[0].0, b[1].0, b[2].0], [0, 1, 2], [0u32, 1, 1])
+            };
+            let more = &pm[n];
             let j = ZIGZAG[n];
             let sign = c[j] < 0;
             let coeff0 = (c[j].unsigned_abs() + m.sharpen[j]) as i64;
             let level0 = ((coeff0 as u64 * m.iq[j] as u64) >> QFIX).min(MAX_LEVEL as u64) as i64;
             let thresh_level =
                 ((coeff0 as u64 * m.iq[j] as u64 + (0x80 << (QFIX - 8))) >> QFIX).min(MAX_LEVEL as u64) as i64;
-            let b = BANDS[n];
             let mut cands = [0i64, level0, level0 + 1];
             let ncand = if level0 == 0 { 2 } else { 3 };
             if level0 == 0 {
@@ -1138,24 +1243,13 @@ impl<'a> Enc<'a> {
                 let err = coeff0 - level * m.q[j] as i64;
                 let delta = 16 * (err * err - coeff0 * coeff0);
                 let class = level.min(2) as usize;
-                // the best predecessor
+                // the best predecessor (the first of equals)
                 let mut found = (DEAD, 0u8);
-                let preds: &[usize] = if n == first { &[3] } else { &[0, 1, 2] };
-                for &pc in preds {
-                    let (prev, ctx, eob_ok) = if pc == 3 {
-                        (0, ctx0, true)
-                    } else {
-                        let s = best[n - 1][pc].0;
-                        if s >= DEAD {
-                            continue;
-                        }
-                        (s, pc, pc != 0)
-                    };
-                    let mut rate = if eob_ok { lc.more[t][b][ctx][1] } else { 0 };
-                    rate += lc.level(tc, t, b, ctx, level as u32);
-                    let s = prev + rate as i64 * lambda;
+                for (pc, ((&ctx, &e), &p)) in ctxs.iter().zip(&eob).zip(&prev).enumerate() {
+                    let rate = more[ctx][1] * e + lc.level_at(tc, t, n, ctx, level as u32);
+                    let s = p + rate as i64 * lambda;
                     if s < found.0 {
-                        found = (s, if pc == 3 { 0 } else { pc as u8 });
+                        found = (s, pc as u8);
                     }
                 }
                 if found.0 >= DEAD {
@@ -1171,7 +1265,7 @@ impl<'a> Enc<'a> {
                 if s >= DEAD {
                     continue;
                 }
-                let e = if n < 15 { lc.more[t][BANDS[n + 1]][class][0] as i64 * lambda } else { 0 };
+                let e = if n < 15 { pm[n + 1][class][0] as i64 * lambda } else { 0 };
                 if s + e < best_end {
                     best_end = s + e;
                     end = Some((n, class));
@@ -1193,8 +1287,8 @@ impl<'a> Enc<'a> {
     }
 
     /// Sets up the work buffers' edges for a macroblock, as the decoder does.
-    fn prologue(&mut self, mbx: usize, mby: usize) {
-        let w = &mut self.w;
+    fn prologue(&self, r: &mut Row, mbx: usize, mby: usize, above: Above) {
+        let w = &mut r.w;
         if mbx == 0 {
             for j in 0..16 {
                 w.y[ORG + j * BPS - 1] = 129;
@@ -1223,19 +1317,15 @@ impl<'a> Enc<'a> {
                 w.v.copy_within(o + 4..o + 8, o - 4);
             }
         }
-        if mby > 0 {
-            w.y[ORG - BPS..ORG - BPS + 16].copy_from_slice(&self.top_y[mbx * 16..mbx * 16 + 16]);
-            w.u[ORG - BPS..ORG - BPS + 8].copy_from_slice(&self.top_u[mbx * 8..mbx * 8 + 8]);
-            w.v[ORG - BPS..ORG - BPS + 8].copy_from_slice(&self.top_v[mbx * 8..mbx * 8 + 8]);
-        }
         // the top-right pixels the 4x4 modes see
         let tr = ORG - BPS + 16;
-        if mby > 0 {
-            if mbx + 1 >= self.src.mbw {
-                let p = self.top_y[mbx * 16 + 15];
-                w.y[tr..tr + 4].fill(p);
-            } else {
-                w.y[tr..tr + 4].copy_from_slice(&self.top_y[mbx * 16 + 16..mbx * 16 + 20]);
+        if let Some((top, right)) = above {
+            w.y[ORG - BPS..ORG - BPS + 16].copy_from_slice(&top.y);
+            w.u[ORG - BPS..ORG - BPS + 8].copy_from_slice(&top.u);
+            w.v[ORG - BPS..ORG - BPS + 8].copy_from_slice(&top.v);
+            match right {
+                Some(r) => w.y[tr..tr + 4].copy_from_slice(&r.y[..4]),
+                None => w.y[tr..tr + 4].fill(top.y[15]),
             }
         }
         for k in 1..4 {
@@ -1243,23 +1333,20 @@ impl<'a> Enc<'a> {
         }
     }
 
-    /// Reconstructs the luma of a 16x16 mode: levels, the reconstruction (in a copy of the work buffer), and
-    /// whether any transform code is non-zero.
-    fn luma16(&self, src: &[u8; 256], mbx: usize, mby: usize, mode: u8, seg: &Seg, trellis: bool) -> LumaOut {
-        let mut rec = self.w.y;
-        pred16(&mut rec, ORG, edge_mode(mbx, mby, mode));
+    /// Reconstructs the luma of a 16x16 mode from its prediction (`pred`, a work buffer whose 16 x 16 interior
+    /// holds it): levels, the reconstruction (16 bytes per row), and whether any transform code is non-zero.
+    fn luma16(&self, r: &Row, src: &[u8; 256], pred: &[u8; BPS * 17], seg: &Seg, trellis: bool) -> LumaOut {
         let mut cs = [[0i32; 16]; 16];
         let mut dcs = [0i32; 16];
-        for (b, c) in cs.iter_mut().enumerate() {
-            let o = ORG + (b >> 2) * 4 * BPS + (b & 3) * 4;
-            *c = fdct(&src[(b >> 2) * 64 + (b & 3) * 4..], 16, &rec[o..], BPS);
-            dcs[b] = c[0];
+        for (b, (c, dc)) in cs.iter_mut().zip(dcs.iter_mut()).enumerate() {
+            *c = lanes::fdct(&src[(b >> 2) * 64 + (b & 3) * 4..], 16, &pred[at16(ORG, b)..], BPS);
+            *dc = c[0];
         }
-        let y2 = seg.y2.quantize(&fwht(&dcs), 0);
+        let y2 = lanes::quantize(&fwht(&dcs), &seg.y2.lanes(), 0, MAX_LEVEL);
         let mut levels = [[0i16; 16]; 16];
         if trellis {
-            let mut tn = [self.nz_t_cur[0], self.nz_t_cur[1], self.nz_t_cur[2], self.nz_t_cur[3]];
-            let mut ln = [self.nz_l[0], self.nz_l[1], self.nz_l[2], self.nz_l[3]];
+            let mut tn = [r.nz_t_cur[0], r.nz_t_cur[1], r.nz_t_cur[2], r.nz_t_cur[3]];
+            let mut ln = [r.nz_l[0], r.nz_l[1], r.nz_l[2], r.nz_l[3]];
             for (b, lv) in levels.iter_mut().enumerate() {
                 let (x, y) = (b & 3, b >> 2);
                 *lv = self.trellis(&cs[b], &seg.y1, 0, tn[x] as usize + ln[y] as usize, 1, seg.lambda_tr_i16);
@@ -1268,124 +1355,145 @@ impl<'a> Enc<'a> {
                 ln[y] = nz;
             }
         } else {
-            for (b, lv) in levels.iter_mut().enumerate() {
-                *lv = seg.y1.quantize(&cs[b], 1);
+            let q = seg.y1.lanes();
+            for (lv, c) in levels.iter_mut().zip(&cs) {
+                *lv = lanes::quantize(c, &q, 1, MAX_LEVEL);
             }
         }
         // reconstruct as the decoder
         let mut dc = [0i16; 16];
-        dequant(&y2, seg.dq_y2, 0, &mut dc);
+        lanes::dequant(&y2, seg.dq_y2, 0, &mut dc);
         let mut coeffs = [0i16; 384];
         wht(&dc, &mut coeffs);
         let mut coded = false;
+        let mut rec = [0u8; 256];
         for (b, lv) in levels.iter().enumerate() {
-            let c = &mut coeffs[b * 16..b * 16 + 16];
-            dequant(lv, seg.dq_y1, 1, c);
-            let k = block_code(lv, 1, c);
+            let mut c = [0i16; 16];
+            c[0] = coeffs[b * 16];
+            lanes::dequant(lv, seg.dq_y1, 1, &mut c);
+            let k = code_of(lv, 1, c[0]);
             coded |= k != 0;
-            let o = ORG + (b >> 2) * 4 * BPS + (b & 3) * 4;
-            transform(k, c, &mut rec, o);
+            let r = lanes::recon(k, &c, &pred[at16(ORG, b)..], BPS);
+            let o = (b >> 2) * 64 + (b & 3) * 4;
+            for j in 0..4 {
+                rec[o + 16 * j..o + 16 * j + 4].copy_from_slice(&r[4 * j..4 * j + 4]);
+            }
         }
         LumaOut { levels, y2, rec, coded }
     }
 
     /// The rate of a 16x16 candidate's luma tokens with the current contexts.
-    fn luma16_rate(&self, l: &LumaOut) -> i64 {
-        let mut r = self.block_rate(1, self.nz_t_cur[8] as usize + self.nz_l[8] as usize, 0, &l.y2);
-        let mut tn = [self.nz_t_cur[0], self.nz_t_cur[1], self.nz_t_cur[2], self.nz_t_cur[3]];
-        let mut ln = [self.nz_l[0], self.nz_l[1], self.nz_l[2], self.nz_l[3]];
+    fn luma16_rate(&self, r: &Row, l: &LumaOut) -> i64 {
+        let mut rate = self.block_rate(1, r.nz_t_cur[8] as usize + r.nz_l[8] as usize, 0, &l.y2);
+        let mut tn = [r.nz_t_cur[0], r.nz_t_cur[1], r.nz_t_cur[2], r.nz_t_cur[3]];
+        let mut ln = [r.nz_l[0], r.nz_l[1], r.nz_l[2], r.nz_l[3]];
         for (b, lv) in l.levels.iter().enumerate() {
             let (x, y) = (b & 3, b >> 2);
-            r += self.block_rate(0, tn[x] as usize + ln[y] as usize, 1, lv);
+            rate += self.block_rate(0, tn[x] as usize + ln[y] as usize, 1, lv);
             let nz = lv[1..].iter().any(|&v| v != 0);
             tn[x] = nz;
             ln[y] = nz;
         }
-        r
+        rate
     }
 
-    /// Reconstructs one 4x4 block of mode `mode` at block `b` of the work buffer (whose edges hold what came
-    /// before): levels, the 4 x 4 reconstruction and whether its code is non-zero.
-    fn luma4(
+    /// Reconstructs the 4x4 block `b` of the work buffer (whose edges hold what came before) in each of
+    /// `modes`: levels, reconstructions (4 bytes per row), whether each code is non-zero, and each one's squared
+    /// error against the source block `s` (4 bytes per row). `trellis` is the context to quantize with the trellis
+    /// from (else plain quantization).
+    fn luma4<const N: usize>(
         &self,
-        src: &[u8; 256],
+        r: &Row,
+        s: &[u8; 16],
         b: usize,
-        mode: u8,
+        modes: &[u8; N],
         seg: &Seg,
-        ctx: usize,
-        trellis: bool,
-    ) -> ([i16; 16], [u8; BPS * 4], bool) {
-        let o = ORG + (b >> 2) * 4 * BPS + (b & 3) * 4;
-        let px = pred4_px(&self.w.y, o, mode);
-        let mut rec = [0u8; BPS * 4];
-        for (j, row) in px.iter().enumerate() {
-            rec[j * BPS..j * BPS + 4].copy_from_slice(row);
+        trellis: Option<usize>,
+    ) -> I4Modes<N> {
+        let o = at16(ORG, b);
+        let q = seg.y1.lanes();
+        let mut out = I4Modes { levels: [[0; 16]; N], rec: [[0; 16]; N], coded: [false; N], dist: [0; N] };
+        for (m, &mode) in modes.iter().enumerate() {
+            let px = pred4_px(&r.w.y, o, mode);
+            let p: &[u8; 16] = px.as_flattened().try_into().expect("16 pixels");
+            let c = lanes::fdct(s, 4, p, 4);
+            let lv = if let Some(ctx) = trellis {
+                self.trellis(&c, &seg.y1, 3, ctx, 0, seg.lambda_tr_i4)
+            } else {
+                lanes::quantize(&c, &q, 0, MAX_LEVEL)
+            };
+            let mut co = [0i16; 16];
+            lanes::dequant(&lv, seg.dq_y1, 0, &mut co);
+            let k = code_of(&lv, 0, co[0]);
+            let rec = lanes::recon(k, &co, p, 4);
+            out.coded[m] = k != 0;
+            out.dist[m] = lanes::sse::<4, 4>(s, 4, &rec, 4);
+            out.levels[m] = lv;
+            out.rec[m] = rec;
         }
-        let c = fdct(&src[(b >> 2) * 64 + (b & 3) * 4..], 16, &rec, BPS);
-        let lv = if trellis { self.trellis(&c, &seg.y1, 3, ctx, 0, seg.lambda_tr_i4) } else { seg.y1.quantize(&c, 0) };
-        let mut co = [0i16; 16];
-        dequant(&lv, seg.dq_y1, 0, &mut co);
-        let k = block_code(&lv, 0, &co);
-        transform(k, &co, &mut rec, 0);
-        (lv, rec, k != 0)
+        out
     }
 
-    /// Reconstructs the chroma of a mode: levels (4 U then 4 V), the reconstructions, whether any code is
-    /// non-zero.
+    /// Reconstructs the chroma of a mode from its predictions (`pu`, `pv`: work buffers whose 8 x 8 interiors
+    /// hold them): levels (4 U then 4 V), the reconstructions (8 bytes per row), whether any code is non-zero.
     fn chroma(
         &self,
         su: &[u8; 64],
         sv: &[u8; 64],
-        mbx: usize,
-        mby: usize,
-        mode: u8,
+        pu: &[u8; BPS * 9],
+        pv: &[u8; BPS * 9],
         seg: &Seg,
-    ) -> ([[i16; 16]; 8], [u8; BPS * 9], [u8; BPS * 9], bool) {
-        let m = edge_mode(mbx, mby, mode);
-        let mut ru = self.w.u;
-        let mut rv = self.w.v;
-        pred8(&mut ru, ORG, m);
-        pred8(&mut rv, ORG, m);
+    ) -> ([[i16; 16]; 8], [u8; 64], [u8; 64], bool) {
+        let q = seg.uv.lanes();
         let mut levels = [[0i16; 16]; 8];
+        let mut rec = [[0u8; 64]; 2];
         let mut coded = false;
-        for (ch, (s, r)) in [(su, &mut ru), (sv, &mut rv)].into_iter().enumerate() {
+        for (ch, (s, p)) in [(su, pu), (sv, pv)].into_iter().enumerate() {
             for b in 0..4 {
+                let so = (b >> 1) * 32 + (b & 1) * 4;
                 let o = ORG + (b >> 1) * 4 * BPS + (b & 1) * 4;
-                let c = fdct(&s[(b >> 1) * 32 + (b & 1) * 4..], 8, &r[o..], BPS);
-                let lv = seg.uv.quantize(&c, 0);
+                let c = lanes::fdct(&s[so..], 8, &p[o..], BPS);
+                let lv = lanes::quantize(&c, &q, 0, MAX_LEVEL);
                 let mut co = [0i16; 16];
-                dequant(&lv, seg.dq_uv, 0, &mut co);
-                let k = block_code(&lv, 0, &co);
+                lanes::dequant(&lv, seg.dq_uv, 0, &mut co);
+                let k = code_of(&lv, 0, co[0]);
                 coded |= k != 0;
-                transform(k, &co, &mut r[..], o);
+                let r = lanes::recon(k, &co, &p[o..], BPS);
+                for j in 0..4 {
+                    rec[ch][so + 8 * j..so + 8 * j + 4].copy_from_slice(&r[4 * j..4 * j + 4]);
+                }
                 levels[4 * ch + b] = lv;
             }
         }
-        (levels, ru, rv, coded)
+        (levels, rec[0], rec[1], coded)
     }
 
-    fn chroma_rate(&self, levels: &[[i16; 16]; 8]) -> i64 {
-        let mut r = 0;
+    fn chroma_rate(&self, r: &Row, levels: &[[i16; 16]; 8]) -> i64 {
+        let mut rate = 0;
         for ch in 0..2 {
-            let mut tn = [self.nz_t_cur[4 + 2 * ch], self.nz_t_cur[5 + 2 * ch]];
-            let mut ln = [self.nz_l[4 + 2 * ch], self.nz_l[5 + 2 * ch]];
+            let mut tn = [r.nz_t_cur[4 + 2 * ch], r.nz_t_cur[5 + 2 * ch]];
+            let mut ln = [r.nz_l[4 + 2 * ch], r.nz_l[5 + 2 * ch]];
             for b in 0..4 {
                 let (x, y) = (b & 1, b >> 1);
                 let lv = &levels[4 * ch + b];
-                r += self.block_rate(2, tn[x] as usize + ln[y] as usize, 0, lv);
+                rate += self.block_rate(2, tn[x] as usize + ln[y] as usize, 0, lv);
                 let nz = lv.iter().any(|&v| v != 0);
                 tn[x] = nz;
                 ln[y] = nz;
             }
         }
-        r
+        rate
     }
 
     /// Encodes one macroblock: chooses its modes, reconstructs it and records its levels.
-    fn encode_mb(&mut self, mbx: usize, mby: usize) {
+    /// Encodes the macroblock at (`mbx`, `mby`) of row state `r`, given what the macroblocks above and above
+    /// right left (none on the first row), into the row's reconstruction `rec`; returns what it leaves the
+    /// macroblock below.
+    fn encode_mb(&self, r: &mut Row, mbx: usize, mby: usize, above: Above, rec: &mut RowRec) -> Top {
         let mbw = self.src.mbw;
-        self.nz_t_cur = self.nz_t[mbx];
-        self.prologue(mbx, mby);
+        let t0 = above.map_or(Top::NONE, |(t, _)| *t);
+        r.nz_t_cur = t0.nz;
+        self.prologue(r, mbx, mby, above);
         let si = self.seg_of[mby * mbw + mbx] as usize;
         let seg = self.segs[si];
         let (ys, uvs) = (mbw * 16, mbw * 8);
@@ -1408,33 +1516,34 @@ impl<'a> Enc<'a> {
         let mut modes = [0u8; 16];
         let mut i4 = false;
         let mut luma_coded = false;
-        let top_modes =
-            [self.intra_t[4 * mbx], self.intra_t[4 * mbx + 1], self.intra_t[4 * mbx + 2], self.intra_t[4 * mbx + 3]];
+        let top_modes = t0.intra;
         let ctx_mode = |modes: &[u8; 16], b: usize| -> (usize, usize) {
             let top = if b < 4 { top_modes[b] } else { modes[b - 4] };
-            let left = if b & 3 == 0 { self.intra_l[b >> 2] } else { modes[b - 1] };
+            let left = if b & 3 == 0 { r.intra_l[b >> 2] } else { modes[b - 1] };
             (top as usize, left as usize)
         };
-        let block_src = |b: usize| -> [u8; 64] {
-            // the 4 x 4 source block in a BPS-free layout (16 bytes per row)
-            let mut o = [0u8; 64];
+        // the 4 x 4 source blocks (4 bytes per row)
+        let mut blocks = [[0u8; 16]; 16];
+        for (b, blk) in blocks.iter_mut().enumerate() {
             for j in 0..4 {
                 let r = ((b >> 2) * 4 + j) * 16 + (b & 3) * 4;
-                o[j * 16..j * 16 + 4].copy_from_slice(&sy[r..r + 4]);
+                blk[4 * j..4 * j + 4].copy_from_slice(&sy[r..r + 4]);
             }
-            o
-        };
-        let i4_block = |rec: &[u8; BPS * 4], b: usize| -> i64 {
-            let s = block_src(b);
-            sse(&s, 16, rec, BPS, 4, 4)
+        }
+        // one work buffer the 16x16 predictions are made in (they overwrite only its interior)
+        let mut p16 = r.w.y;
+        let put4 = |w: &mut [u8; BPS * 17], b: usize, rec: &[u8; 16]| {
+            let o = ORG + (b >> 2) * 4 * BPS + (b & 3) * 4;
+            for j in 0..4 {
+                w[o + j * BPS..o + j * BPS + 4].copy_from_slice(&rec[4 * j..4 * j + 4]);
+            }
         };
         let luma16_out: Option<LumaOut>;
         if rd == Rd::None {
             let mut best = (i64::MAX, DC_PRED);
             for m in [DC_PRED, TM_PRED, V_PRED, H_PRED] {
-                let mut p = self.w.y;
-                pred16(&mut p, ORG, edge_mode(mbx, mby, m));
-                let s = sse(&sy, 16, &p[ORG..], BPS, 16, 16) * DISTO_MULT + mc.i16[m as usize] as i64 * 106;
+                pred16(&mut p16, ORG, edge_mode(mbx, mby, m));
+                let s = sse16(&sy, 16, &p16[ORG..], BPS) * DISTO_MULT + mc.i16[m as usize] as i64 * 106;
                 if s < best.0 {
                     best = (s, m);
                 }
@@ -1455,17 +1564,16 @@ impl<'a> Enc<'a> {
                 let mut lv4 = [[0i16; 16]; 16];
                 let mut ok = true;
                 let mut coded = false;
-                for b in 0..16 {
+                for (b, s) in blocks.iter().enumerate() {
                     let (top, left) = ctx_mode(&modes, b);
                     let o = ORG + (b >> 2) * 4 * BPS + (b & 3) * 4;
-                    let s = block_src(b);
                     let mut bm = (i64::MAX, 0u8);
                     for m in 0..10u8 {
-                        let px = pred4_px(&self.w.y, o, m);
+                        let px = pred4_px(&r.w.y, o, m);
                         let mut d = 0i64;
                         for (j, row) in px.iter().enumerate() {
                             for (i, &v) in row.iter().enumerate() {
-                                let e = s[j * 16 + i] as i32 - v as i32;
+                                let e = s[j * 4 + i] as i32 - v as i32;
                                 d += (e * e) as i64;
                             }
                         }
@@ -1480,12 +1588,10 @@ impl<'a> Enc<'a> {
                         break;
                     }
                     modes[b] = bm.1;
-                    let (lv, rec, k) = self.luma4(&sy, b, bm.1, &seg, 0, false);
-                    for j in 0..4 {
-                        self.w.y[o + j * BPS..o + j * BPS + 4].copy_from_slice(&rec[j * BPS..j * BPS + 4]);
-                    }
-                    lv4[b] = lv;
-                    coded |= k;
+                    let q = self.luma4(r, s, b, &[bm.1], &seg, None);
+                    put4(&mut r.w.y, b, &q.rec[0]);
+                    lv4[b] = q.levels[0];
+                    coded |= q.coded[0];
                 }
                 if ok {
                     i4 = true;
@@ -1493,7 +1599,12 @@ impl<'a> Enc<'a> {
                     luma_coded = coded;
                 }
             }
-            luma16_out = if i4 { None } else { Some(self.luma16(&sy, mbx, mby, mode16, &seg, false)) };
+            luma16_out = if i4 {
+                None
+            } else {
+                pred16(&mut p16, ORG, edge_mode(mbx, mby, mode16));
+                Some(self.luma16(r, &sy, &p16, &seg, false))
+            };
             if !i4 {
                 modes = [mode16; 16];
             }
@@ -1502,11 +1613,12 @@ impl<'a> Enc<'a> {
             let mut best: Option<(Score, u8, LumaOut)> = None;
             let mut flat = flat_src;
             for m in [DC_PRED, TM_PRED, V_PRED, H_PRED] {
-                let l = self.luma16(&sy, mbx, mby, m, &seg, trellis_all);
+                pred16(&mut p16, ORG, edge_mode(mbx, mby, m));
+                let l = self.luma16(r, &sy, &p16, &seg, trellis_all);
                 let mut sc = Score {
-                    d: sse(&sy, 16, &l.rec[ORG..], BPS, 16, 16),
+                    d: sse16(&sy, 16, &l.rec, 16),
                     h: mc.i16[m as usize] as i64,
-                    r: self.luma16_rate(&l),
+                    r: self.luma16_rate(r, &l),
                     score: 0,
                 };
                 if flat {
@@ -1527,28 +1639,30 @@ impl<'a> Enc<'a> {
                 && s16.d > seg.min_disto
             {
                 let e = [1usize, 2, 4].iter().map(|&k| l16.y2[k].unsigned_abs() as i32).max().unwrap_or(0);
-                let me = &mut self.segs[si].max_edge;
+                let me = &mut r.max_edge[si];
                 *me = (*me).max(e);
             }
             // the 4x4 modes
             let mut total = Score { h: mc.i4_flag as i64, ..Score::default() };
             total.set(seg.lambda_mode);
-            let mut tn = [self.nz_t_cur[0], self.nz_t_cur[1], self.nz_t_cur[2], self.nz_t_cur[3]];
-            let mut ln = [self.nz_l[0], self.nz_l[1], self.nz_l[2], self.nz_l[3]];
+            let mut tn = [r.nz_t_cur[0], r.nz_t_cur[1], r.nz_t_cur[2], r.nz_t_cur[3]];
+            let mut ln = [r.nz_l[0], r.nz_l[1], r.nz_l[2], r.nz_l[3]];
             let mut lv4 = [[0i16; 16]; 16];
             let mut ok = true;
             let mut coded = false;
-            for b in 0..16 {
+            const ALL: [u8; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+            for (b, s) in blocks.iter().enumerate() {
                 let (top, left) = ctx_mode(&modes, b);
                 let (x, y) = (b & 3, b >> 2);
                 let ctx = tn[x] as usize + ln[y] as usize;
-                let mut bb: Option<I4Choice> = None;
-                for m in 0..10u8 {
-                    let (lv, rec, k) = self.luma4(&sy, b, m, &seg, ctx, trellis_all);
+                let all = self.luma4(r, s, b, &ALL, &seg, trellis_all.then_some(ctx));
+                let mut bb: Option<(Score, usize)> = None;
+                for m in 0..10 {
+                    let lv = &all.levels[m];
                     let mut sc = Score {
-                        d: i4_block(&rec, b),
-                        h: mc.i4[top][left][m as usize] as i64,
-                        r: if m > 0 && is_flat(std::slice::from_ref(&lv), 3) { FLAT_PENALTY } else { 0 },
+                        d: all.dist[m],
+                        h: mc.i4[top][left][m] as i64,
+                        r: if m > 0 && is_flat(std::slice::from_ref(lv), 3) { FLAT_PENALTY } else { 0 },
                         score: 0,
                     };
                     sc.set(seg.lambda_i4);
@@ -1557,13 +1671,13 @@ impl<'a> Enc<'a> {
                             continue;
                         }
                     }
-                    sc.r += self.block_rate(3, ctx, 0, &lv);
+                    sc.r += self.block_rate(3, ctx, 0, lv);
                     sc.set(seg.lambda_i4);
                     if bb.as_ref().is_none_or(|b| sc.score < b.0.score) {
-                        bb = Some((sc, m, lv, rec, k));
+                        bb = Some((sc, m));
                     }
                 }
-                let (mut sc, m, lv, rec, k) = bb.expect("ten modes tried");
+                let (mut sc, m) = bb.expect("ten modes tried");
                 sc.set(seg.lambda_mode);
                 total.d += sc.d;
                 total.r += sc.r;
@@ -1573,14 +1687,11 @@ impl<'a> Enc<'a> {
                     ok = false;
                     break;
                 }
-                let o = ORG + y * 4 * BPS + x * 4;
-                for j in 0..4 {
-                    self.w.y[o + j * BPS..o + j * BPS + 4].copy_from_slice(&rec[j * BPS..j * BPS + 4]);
-                }
-                modes[b] = m;
-                lv4[b] = lv;
-                coded |= k;
-                let nz = lv.iter().any(|&v| v != 0);
+                put4(&mut r.w.y, b, &all.rec[m]);
+                modes[b] = m as u8;
+                lv4[b] = all.levels[m];
+                coded |= all.coded[m];
+                let nz = lv4[b].iter().any(|&v| v != 0);
                 tn[x] = nz;
                 ln[y] = nz;
             }
@@ -1588,20 +1699,17 @@ impl<'a> Enc<'a> {
                 i4 = true;
                 if rd == Rd::Trellis {
                     // quantize the choice again with the trellis, in order
-                    let mut tn = [self.nz_t_cur[0], self.nz_t_cur[1], self.nz_t_cur[2], self.nz_t_cur[3]];
-                    let mut ln = [self.nz_l[0], self.nz_l[1], self.nz_l[2], self.nz_l[3]];
+                    let mut tn = [r.nz_t_cur[0], r.nz_t_cur[1], r.nz_t_cur[2], r.nz_t_cur[3]];
+                    let mut ln = [r.nz_l[0], r.nz_l[1], r.nz_l[2], r.nz_l[3]];
                     coded = false;
-                    for b in 0..16 {
+                    for (b, s) in blocks.iter().enumerate() {
                         let (x, y) = (b & 3, b >> 2);
                         let ctx = tn[x] as usize + ln[y] as usize;
-                        let (lv, rec, k) = self.luma4(&sy, b, modes[b], &seg, ctx, true);
-                        let o = ORG + y * 4 * BPS + x * 4;
-                        for j in 0..4 {
-                            self.w.y[o + j * BPS..o + j * BPS + 4].copy_from_slice(&rec[j * BPS..j * BPS + 4]);
-                        }
-                        lv4[b] = lv;
-                        coded |= k;
-                        let nz = lv.iter().any(|&v| v != 0);
+                        let q = self.luma4(r, s, b, &[modes[b]], &seg, Some(ctx));
+                        put4(&mut r.w.y, b, &q.rec[0]);
+                        lv4[b] = q.levels[0];
+                        coded |= q.coded[0];
+                        let nz = lv4[b].iter().any(|&v| v != 0);
                         tn[x] = nz;
                         ln[y] = nz;
                     }
@@ -1611,27 +1719,34 @@ impl<'a> Enc<'a> {
                 luma16_out = None;
             } else {
                 modes = [mode16; 16];
-                luma16_out = Some(if rd == Rd::Trellis { self.luma16(&sy, mbx, mby, mode16, &seg, true) } else { l16 });
+                luma16_out = Some(if rd == Rd::Trellis {
+                    pred16(&mut p16, ORG, edge_mode(mbx, mby, mode16));
+                    self.luma16(r, &sy, &p16, &seg, true)
+                } else {
+                    l16
+                });
             }
         }
         if let Some(l) = luma16_out {
-            self.w.y = l.rec;
+            for j in 0..16 {
+                r.w.y[ORG + j * BPS..ORG + j * BPS + 16].copy_from_slice(&l.rec[16 * j..16 * j + 16]);
+            }
             levels[..16].copy_from_slice(&l.levels);
             levels[24] = l.y2;
             luma_coded = l.coded;
         }
-        // chroma
+        // chroma: predictions made in one pair of work buffers (only their interiors change)
+        let mut pu = r.w.u;
+        let mut pv = r.w.v;
         let uv_mode = if self.p.effort == 0 {
             self.pre[mby * mbw + mbx].1
         } else if rd == Rd::None {
             let mut best = (i64::MAX, DC_PRED);
             for m in [DC_PRED, TM_PRED, V_PRED, H_PRED] {
                 let e = edge_mode(mbx, mby, m);
-                let mut pu = self.w.u;
-                let mut pv = self.w.v;
                 pred8(&mut pu, ORG, e);
                 pred8(&mut pv, ORG, e);
-                let d = sse(&su, 8, &pu[ORG..], BPS, 8, 8) + sse(&sv, 8, &pv[ORG..], BPS, 8, 8);
+                let d = sse8(&su, 8, &pu[ORG..], BPS) + sse8(&sv, 8, &pv[ORG..], BPS);
                 let s = d * DISTO_MULT + mc.uv[m as usize] as i64 * 120;
                 if s < best.0 {
                     best = (s, m);
@@ -1641,11 +1756,14 @@ impl<'a> Enc<'a> {
         } else {
             let mut best = (i64::MAX, DC_PRED);
             for m in [DC_PRED, TM_PRED, V_PRED, H_PRED] {
-                let (lv, ru, rv, _) = self.chroma(&su, &sv, mbx, mby, m, &seg);
+                let e = edge_mode(mbx, mby, m);
+                pred8(&mut pu, ORG, e);
+                pred8(&mut pv, ORG, e);
+                let (lv, ru, rv, _) = self.chroma(&su, &sv, &pu, &pv, &seg);
                 let mut sc = Score {
-                    d: sse(&su, 8, &ru[ORG..], BPS, 8, 8) + sse(&sv, 8, &rv[ORG..], BPS, 8, 8),
+                    d: sse8(&su, 8, &ru, 8) + sse8(&sv, 8, &rv, 8),
                     h: mc.uv[m as usize] as i64,
-                    r: self.chroma_rate(&lv),
+                    r: self.chroma_rate(r, &lv),
                     score: 0,
                 };
                 if m > 0 && is_flat(&lv, 2) {
@@ -1658,83 +1776,233 @@ impl<'a> Enc<'a> {
             }
             best.1
         };
-        let (lv, ru, rv, uv_coded) = self.chroma(&su, &sv, mbx, mby, uv_mode, &seg);
-        self.w.u = ru;
-        self.w.v = rv;
+        let e = edge_mode(mbx, mby, uv_mode);
+        pred8(&mut pu, ORG, e);
+        pred8(&mut pv, ORG, e);
+        let (lv, ru, rv, uv_coded) = self.chroma(&su, &sv, &pu, &pv, &seg);
+        for j in 0..8 {
+            r.w.u[ORG + j * BPS..ORG + j * BPS + 8].copy_from_slice(&ru[8 * j..8 * j + 8]);
+            r.w.v[ORG + j * BPS..ORG + j * BPS + 8].copy_from_slice(&rv[8 * j..8 * j + 8]);
+        }
         levels[16..24].copy_from_slice(&lv);
         // contexts, as the decoder updates them
-        let t = &mut self.nz_t[mbx];
+        let mut out = Top { nz: t0.nz, intra: t0.intra, ..Top::NONE };
+        let t = &mut out.nz;
         if !i4 {
             let dc = levels[24].iter().any(|&v| v != 0);
             t[8] = dc;
-            self.nz_l[8] = dc;
+            r.nz_l[8] = dc;
         }
         let first = if i4 { 0 } else { 1 };
         for b in 0..16 {
             let nz = levels[b][first..].iter().any(|&v| v != 0);
             t[b & 3] = nz;
-            self.nz_l[b >> 2] = nz;
+            r.nz_l[b >> 2] = nz;
         }
         for ch in 0..2 {
             for b in 0..4 {
                 let nz = levels[16 + 4 * ch + b].iter().any(|&v| v != 0);
                 t[4 + 2 * ch + (b & 1)] = nz;
-                self.nz_l[4 + 2 * ch + (b >> 1)] = nz;
+                r.nz_l[4 + 2 * ch + (b >> 1)] = nz;
             }
         }
         if i4 {
             for c in 0..4 {
-                self.intra_t[4 * mbx + c] = modes[12 + c];
-                self.intra_l[c] = modes[4 * c + 3];
+                out.intra[c] = modes[12 + c];
+                r.intra_l[c] = modes[4 * c + 3];
             }
         } else {
-            self.intra_t[4 * mbx..4 * mbx + 4].fill(modes[0]);
-            self.intra_l = [modes[0]; 4];
+            out.intra = [modes[0]; 4];
+            r.intra_l = [modes[0]; 4];
         }
         // out to the reconstruction, and the rows the next macroblock row predicts from
-        let w = &self.w;
+        let w = &r.w;
         for j in 0..16 {
-            let o = (mby * 16 + j) * ys + mbx * 16;
-            self.rec_y[o..o + 16].copy_from_slice(&w.y[ORG + j * BPS..ORG + j * BPS + 16]);
+            let o = j * ys + mbx * 16;
+            rec.y[o..o + 16].copy_from_slice(&w.y[ORG + j * BPS..ORG + j * BPS + 16]);
         }
         for j in 0..8 {
-            let o = (mby * 8 + j) * uvs + mbx * 8;
-            self.rec_u[o..o + 8].copy_from_slice(&w.u[ORG + j * BPS..ORG + j * BPS + 8]);
-            self.rec_v[o..o + 8].copy_from_slice(&w.v[ORG + j * BPS..ORG + j * BPS + 8]);
+            let o = j * uvs + mbx * 8;
+            rec.u[o..o + 8].copy_from_slice(&w.u[ORG + j * BPS..ORG + j * BPS + 8]);
+            rec.v[o..o + 8].copy_from_slice(&w.v[ORG + j * BPS..ORG + j * BPS + 8]);
         }
-        self.top_y[mbx * 16..mbx * 16 + 16].copy_from_slice(&w.y[ORG + 15 * BPS..ORG + 15 * BPS + 16]);
-        self.top_u[mbx * 8..mbx * 8 + 8].copy_from_slice(&w.u[ORG + 7 * BPS..ORG + 7 * BPS + 8]);
-        self.top_v[mbx * 8..mbx * 8 + 8].copy_from_slice(&w.v[ORG + 7 * BPS..ORG + 7 * BPS + 8]);
+        out.y.copy_from_slice(&w.y[ORG + 15 * BPS..ORG + 15 * BPS + 16]);
+        out.u.copy_from_slice(&w.u[ORG + 7 * BPS..ORG + 7 * BPS + 8]);
+        out.v.copy_from_slice(&w.v[ORG + 7 * BPS..ORG + 7 * BPS + 8]);
         let zero = levels.iter().all(|b| b.iter().all(|&v| v == 0));
-        self.mbs.push(MbOut { seg: si as u8, i4, modes, uv: uv_mode, zero, coded: luma_coded || uv_coded });
-        self.levels.push(levels);
+        r.mbs.push(MbOut { seg: si as u8, i4, modes, uv: uv_mode, zero, coded: luma_coded || uv_coded });
+        r.levels.push(levels);
+        out
     }
 
-    /// Runs the macroblock loop from a fresh state.
-    fn run(&mut self) {
+    /// Encodes macroblock row `mby` into `rec`: `above()` gives what the row above's macroblocks left, in order
+    /// (waiting for each when another thread is making it; `None` when that row gave up, and so does this one),
+    /// `below` takes what this row's macroblocks leave.
+    fn encode_row(
+        &self,
+        mby: usize,
+        mut above: impl FnMut() -> Option<Top>,
+        mut below: impl FnMut(Top),
+        mut rec: RowRec,
+    ) -> Option<Row> {
+        let mbw = self.src.mbw;
+        let mut r = Row::new(mbw);
+        let mut tops: Vec<Top> = Vec::with_capacity(mbw);
+        for mbx in 0..mbw {
+            let t = if mby == 0 {
+                None
+            } else {
+                // this macroblock's top, and its top right's (the next one) when there is one
+                let want = (mbx + 2).min(mbw);
+                while tops.len() < want {
+                    tops.push(above()?);
+                }
+                Some((&tops[mbx], tops.get(mbx + 1).filter(|_| mbx + 1 < mbw)))
+            };
+            let out = self.encode_mb(&mut r, mbx, mby, t, &mut rec);
+            below(out);
+        }
+        Some(r)
+    }
+
+    /// Runs the macroblock loop from a fresh state on `runner`'s threads, as a wavefront: rows are taken in
+    /// order, and row r encodes macroblock x once row r - 1 has made x and x + 1 (their tops go over a channel).
+    /// Every macroblock is encoded from the same inputs whatever the thread count, so the bytes are the same.
+    fn run(&mut self, runner: &Runner) -> Result<(), ImagingError> {
         let (mbw, mbh) = (self.src.mbw, self.src.mbh);
+        let (ys, uvs) = (mbw * 16, mbw * 8);
+        let mut rec_y = std::mem::take(&mut self.rec_y);
+        let mut rec_u = std::mem::take(&mut self.rec_u);
+        let mut rec_v = std::mem::take(&mut self.rec_v);
+        let recs: Vec<RowRec> = rec_y
+            .chunks_mut(16 * ys)
+            .zip(rec_u.chunks_mut(8 * uvs))
+            .zip(rec_v.chunks_mut(8 * uvs))
+            .map(|((y, u), v)| RowRec { y, u, v })
+            .collect();
+        let threads = runner.threads().min(mbh);
+        let rows = if threads <= 1 {
+            let mut prev: Vec<Top> = Vec::new();
+            let mut rows = Vec::with_capacity(mbh);
+            for (mby, rec) in recs.into_iter().enumerate() {
+                if runner.cancelled() {
+                    return Err(ImagingError::cancelled());
+                }
+                let mut cur = Vec::with_capacity(mbw);
+                let mut it = prev.iter().copied();
+                let row = self.encode_row(mby, || it.next(), |t| cur.push(t), rec);
+                rows.push(row.expect("the row above is whole"));
+                prev = cur;
+            }
+            rows
+        } else {
+            self.wavefront(runner, threads, recs)?
+        };
+        self.rec_y = rec_y;
+        self.rec_u = rec_u;
+        self.rec_v = rec_v;
         self.mbs.clear();
         self.levels.clear();
-        self.nz_t.fill([false; 9]);
-        self.intra_t.fill(DC_PRED);
         for s in &mut self.segs {
             s.max_edge = 0;
         }
-        for mby in 0..mbh {
-            self.nz_l = [false; 9];
-            self.intra_l = [DC_PRED; 4];
-            for mbx in 0..mbw {
-                self.encode_mb(mbx, mby);
+        for r in rows {
+            for (s, &e) in self.segs.iter_mut().zip(&r.max_edge) {
+                s.max_edge = s.max_edge.max(e);
             }
+            self.mbs.extend(r.mbs);
+            self.levels.extend(r.levels);
         }
+        Ok(())
+    }
+
+    /// The rows on `threads` scoped threads (see [`run`](Self::run)).
+    fn wavefront(&self, runner: &Runner, threads: usize, recs: Vec<RowRec>) -> Result<Vec<Row>, ImagingError> {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::mpsc::{channel, Receiver, Sender};
+        use std::sync::Mutex;
+        let mbh = self.src.mbh;
+        // channel k carries row k's tops to row k + 1
+        let mut txs: Vec<Option<Sender<Top>>> = Vec::with_capacity(mbh);
+        let mut rxs: Vec<Option<Receiver<Top>>> = vec![None];
+        for _ in 0..mbh {
+            let (tx, rx) = channel();
+            txs.push(Some(tx));
+            rxs.push(Some(rx));
+        }
+        txs[mbh - 1] = None;
+        // a row's parts, taken by whichever thread takes the row
+        type Parts<'r> = (RowRec<'r>, Option<Sender<Top>>, Option<Receiver<Top>>);
+        let slots: Vec<Mutex<Option<Parts>>> =
+            recs.into_iter().zip(txs).zip(rxs).map(|((rec, tx), rx)| Mutex::new(Some((rec, tx, rx)))).collect();
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let (slots, next, stop) = (&slots, &next, &stop);
+        let parts: Vec<Vec<(usize, Row)>> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    s.spawn(move || {
+                        let mut mine = Vec::new();
+                        loop {
+                            let mby = next.fetch_add(1, Ordering::Relaxed);
+                            if mby >= mbh {
+                                break;
+                            }
+                            let part = slots[mby].lock().unwrap_or_else(|e| e.into_inner()).take();
+                            let (rec, tx, rx) = part.expect("each row once");
+                            if runner.cancelled() {
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                            if stop.load(Ordering::Relaxed) {
+                                // dropping the row's sender lets the row below give up too
+                                continue;
+                            }
+                            let above = || rx.as_ref().and_then(|rx| rx.recv().ok());
+                            let below = |t: Top| {
+                                if let Some(tx) = &tx {
+                                    #[cfg(test)]
+                                    TOPS_SENT.fetch_add(1, Ordering::Relaxed);
+                                    // the row below may have stopped; nothing to do then
+                                    let _ = tx.send(t);
+                                }
+                            };
+                            match self.encode_row(mby, above, below, rec) {
+                                Some(row) => mine.push((mby, row)),
+                                None => stop.store(true, Ordering::Relaxed),
+                            }
+                        }
+                        mine
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+        });
+        if stop.load(Ordering::Relaxed) {
+            return Err(ImagingError::cancelled());
+        }
+        let mut all: Vec<(usize, Row)> = parts.into_iter().flatten().collect();
+        all.sort_by_key(|(i, _)| *i);
+        Ok(all.into_iter().map(|(_, r)| r).collect())
     }
 
     /// Walks every coded block's tokens in order (contexts as the decoder keeps them), skipping macroblocks
     /// with no levels when `skip` is used.
-    fn walk(&self, skip: bool, mut f: impl FnMut(usize, usize, usize, usize, &[i16; 16])) {
-        let (mbw, mbh) = (self.src.mbw, self.src.mbh);
-        let mut nz_t = vec![[false; 9]; mbw];
-        for mby in 0..mbh {
+    fn walk(&self, skip: bool, f: impl FnMut(usize, usize, usize, usize, &[i16; 16])) {
+        let mut nz_t = vec![[false; 9]; self.src.mbw];
+        self.walk_rows(skip, 0..self.src.mbh, &mut nz_t, f);
+    }
+
+    /// [`walk`](Self::walk) over the macroblock rows `rows`, from the top contexts `nz_t` (left as the last row
+    /// leaves them).
+    fn walk_rows(
+        &self,
+        skip: bool,
+        rows: std::ops::Range<usize>,
+        nz_t: &mut [Nz],
+        mut f: impl FnMut(usize, usize, usize, usize, &[i16; 16]),
+    ) {
+        let mbw = self.src.mbw;
+        for mby in rows {
             let mut l = [false; 9];
             for (mbx, t) in nz_t.iter_mut().enumerate() {
                 let i = mby * mbw + mbx;
@@ -1791,11 +2059,38 @@ impl<'a> Enc<'a> {
 
     /// The token probabilities fitted to the frame (an update kept wherever it saves bits) and whether each was
     /// updated.
-    fn fit_probs(&self, skip: bool) -> (Probs, [[[[bool; 11]; 3]; 8]; 4]) {
+    ///
+    /// The tokens are counted in bands of rows on `runner`'s threads (a pass without tokens finds the contexts
+    /// each band starts from); counts add up the same in any order.
+    fn fit_probs(&self, skip: bool, runner: &Runner) -> Result<(Probs, Updates), ImagingError> {
+        let (mbw, mbh) = (self.src.mbw, self.src.mbh);
+        let nbands = (2 * runner.threads()).clamp(1, mbh);
+        let band = mbh.div_ceil(nbands);
+        let mut starts = Vec::with_capacity(nbands);
+        let mut nz = vec![[false; 9]; mbw];
+        for b0 in (0..mbh).step_by(band) {
+            starts.push(nz.clone());
+            if starts.len() < nbands {
+                self.walk_rows(skip, b0..(b0 + band).min(mbh), &mut nz, |_, _, _, _, _| {});
+            }
+        }
+        type Counts = [[[[[u32; 2]; 11]; 3]; 8]; 4];
+        let parts: Vec<Box<Counts>> = runner.items(starts.len(), |k| {
+            let mut c: Box<Counts> = Box::new([[[[[0u32; 2]; 11]; 3]; 8]; 4]);
+            let mut nz = starts[k].clone();
+            let b0 = k * band;
+            self.walk_rows(skip, b0..(b0 + band).min(mbh), &mut nz, |_, t, ctx, first, lv| {
+                tokens(&mut Counter { c: &mut c[t] }, ctx, first, lv);
+            });
+            Ok(c)
+        })?;
         let mut counts = [[[[[0u32; 2]; 11]; 3]; 8]; 4];
-        self.walk(skip, |_, t, ctx, first, lv| {
-            tokens(&mut Counter { c: &mut counts[t] }, ctx, first, lv);
-        });
+        for part in &parts {
+            let all = part.iter().flatten().flatten().flatten().flatten();
+            for (a, b) in counts.iter_mut().flatten().flatten().flatten().flatten().zip(all) {
+                *a += b;
+            }
+        }
         let tc = self.costs;
         let mut probs = COEF_PROBS;
         let mut upd = [[[[false; 11]; 3]; 8]; 4];
@@ -1821,16 +2116,19 @@ impl<'a> Enc<'a> {
                 }
             }
         }
-        (probs, upd)
+        Ok((probs, upd))
     }
 
     /// The loop filter's levels per segment chosen by trying them on the reconstruction (auto filter): the level
     /// with the smallest luma error against the source, per segment.
-    fn auto_filter(&mut self, filter_type: u8) {
+    ///
+    /// The levels are tried on `runner`'s threads (each on its own copy) and compared in order afterwards.
+    fn auto_filter(&mut self, filter_type: u8, runner: &Runner) -> Result<(), ImagingError> {
         let (mbw, mbh) = (self.src.mbw, self.src.mbh);
         let sharp = self.p.sharpness as i32;
-        let mut best = [(i64::MAX, 0i32); 4];
-        for level in (0..=63).step_by(3).chain(std::iter::once(63)) {
+        let levels: Vec<i32> = (0..=63).step_by(3).chain(std::iter::once(63)).collect();
+        let errs = runner.items(levels.len(), |k| {
+            let level = levels[k];
             let mut err = [0i64; 4];
             let mut yuv = vp8::Yuv { y: self.rec_y.clone(), u: Vec::new(), v: Vec::new(), ys: mbw * 16, uvs: mbw * 8 };
             if level > 0 {
@@ -1853,10 +2151,14 @@ impl<'a> Enc<'a> {
                 for mbx in 0..mbw {
                     let o = mby * 16 * ys + mbx * 16;
                     let s = self.mbs[mby * mbw + mbx].seg as usize;
-                    err[s] += sse(&self.src.y[o..], ys, &yuv.y[o..], ys, 16, 16);
+                    err[s] += sse16(&self.src.y[o..], ys, &yuv.y[o..], ys);
                 }
             }
-            for (b, &e) in best.iter_mut().zip(&err).take(self.nseg) {
+            Ok(err)
+        })?;
+        let mut best = [(i64::MAX, 0i32); 4];
+        for (err, &level) in errs.iter().zip(&levels) {
+            for (b, &e) in best.iter_mut().zip(err).take(self.nseg) {
                 if e < b.0 {
                     *b = (e, level);
                 }
@@ -1865,6 +2167,7 @@ impl<'a> Enc<'a> {
         for (s, b) in self.segs.iter_mut().zip(&best).take(self.nseg) {
             s.fstrength = b.1;
         }
+        Ok(())
     }
 
     /// Writes the frame.
@@ -2061,7 +2364,8 @@ pub(crate) struct Encoded {
     pub(crate) rec: (Vec<u8>, Vec<u8>, Vec<u8>),
 }
 
-/// Encodes a key frame (`p` checked by the caller). The analysis runs on `runner`'s threads.
+/// Encodes a key frame (`p` checked by the caller). The analysis and the macroblock loop run on `runner`'s
+/// threads.
 pub(crate) fn encode(src: &Source, p: &Params, runner: &Runner) -> Result<Encoded, ImagingError> {
     let (mbw, mbh) = (src.mbw, src.mbh);
     let total = mbw * mbh;
@@ -2138,17 +2442,17 @@ pub(crate) fn encode(src: &Source, p: &Params, runner: &Runner) -> Result<Encode
     e.nseg = nseg;
     e.seg_of = seg_of;
     // the macroblocks (twice at effort 6: the second time with the rates of the first's probabilities)
-    e.run();
+    e.run(runner)?;
     if p.effort >= 6 {
-        let (probs, _) = e.fit_probs(e.skip_prob().is_some());
+        let (probs, _) = e.fit_probs(e.skip_prob().is_some(), runner)?;
         e.lc = LevelCosts::new(&probs, e.costs);
         e.rd_probs = probs;
-        e.run();
+        e.run(runner)?;
     }
     // the loop filter
     let filter_type = if p.strong { 2 } else { 1 };
     if p.auto_filter {
-        e.auto_filter(filter_type);
+        e.auto_filter(filter_type, runner)?;
     } else if p.filter_strength > 0 {
         for s in &mut e.segs[..nseg] {
             let delta = (s.max_edge * s.dq_y2[1]) >> 3;
@@ -2158,7 +2462,7 @@ pub(crate) fn encode(src: &Source, p: &Params, runner: &Runner) -> Result<Encode
     let level = e.segs[..nseg].iter().map(|s| s.fstrength).max().unwrap_or(0);
     let filter_type = if level == 0 { 0 } else { filter_type };
     let skip = e.skip_prob();
-    let (probs, upd) = e.fit_probs(skip.is_some());
+    let (probs, upd) = e.fit_probs(skip.is_some(), runner)?;
     let data = e.write(skip, &probs, &upd, filter_type, level)?;
     Ok(Encoded {
         data,
@@ -2266,6 +2570,75 @@ mod tests {
     }
 
     #[test]
+    fn vector_kernels_equal_the_scalar_ones() {
+        let mut r = Rng(21);
+        for round in 0..3000usize {
+            // residuals, sometimes at the extremes
+            let ext = round.is_multiple_of(5);
+            let px = |r: &mut Rng| if ext { [0u8, 255][r.below(2) as usize] } else { r.below(256) as u8 };
+            let src: Vec<u8> = (0..4 * 40).map(|_| px(&mut r)).collect();
+            let pred: Vec<u8> = (0..4 * 24).map(|_| px(&mut r)).collect();
+            let c = lanes::fdct(&src, 40, &pred, 24);
+            assert_eq!(c, fdct(&src, 40, &pred, 24));
+            // quantization of those and of random large coefficients, at every step
+            let q = round % 128;
+            let kind = round % 3;
+            let (m, _) = Matrix::new(DC_TABLE[q] as i32 * if kind == 1 { 2 } else { 1 }, AC_TABLE[q] as i32, kind);
+            let big: [i32; 16] = std::array::from_fn(|_| r.below(2 * 32000 + 1) as i32 - 32000);
+            for c in [&c, &big] {
+                for first in [0, 1] {
+                    assert_eq!(lanes::quantize(c, &m.lanes(), first, MAX_LEVEL), m.quantize(c, first));
+                }
+            }
+            // dequantization and the inverse transform, as the decoder's (levels up to the limit, wrapping)
+            let dq = [r.below(400) as i32 + 4, r.below(400) as i32 + 4];
+            let keep = [16, 1, 2, 3, 0][round % 5];
+            let lv: [i16; 16] = std::array::from_fn(|n| match r.below(4) {
+                _ if n >= keep => 0,
+                0 => (r.below(4095) as i32 - 2047) as i16,
+                1 => (r.below(9) as i32 - 4) as i16,
+                _ => 0,
+            });
+            for first in [0, 1] {
+                let dc0 = r.below(65536) as u16 as i16;
+                let (mut got, mut want) = ([0i16; 16], [0i16; 16]);
+                got[0] = dc0;
+                want[0] = dc0;
+                lanes::dequant(&lv, dq, first, &mut got);
+                dequant(&lv, dq, first, &mut want);
+                assert_eq!(got, want);
+                let mut w = [0u8; BPS * 4];
+                for j in 0..4 {
+                    w[j * BPS..j * BPS + 4].copy_from_slice(&pred[24 * j..24 * j + 4]);
+                }
+                let k = block_code(&lv, first, &want);
+                assert_eq!(k, code_of(&lv, first, want[0]));
+                transform(k, &want, &mut w, 0);
+                for rec in [lanes::idct_add(&got, &pred, 24), lanes::recon(k, &got, &pred, 24)] {
+                    for (kk, &v) in rec.iter().enumerate() {
+                        assert_eq!(v, w[(kk >> 2) * BPS + (kk & 3)], "position {kk}");
+                    }
+                }
+            }
+            // squared errors
+            let a: Vec<u8> = (0..40 * 17).map(|_| px(&mut r)).collect();
+            let b: Vec<u8> = (0..24 * 17).map(|_| px(&mut r)).collect();
+            let naive = |w: usize, h: usize| -> i64 {
+                let mut s = 0i64;
+                for j in 0..h {
+                    for (x, y) in a[j * 40..j * 40 + w].iter().zip(&b[j * 24..j * 24 + w]) {
+                        s += (*x as i64 - *y as i64).pow(2);
+                    }
+                }
+                s
+            };
+            assert_eq!(sse16(&a, 40, &b, 24), naive(16, 16));
+            assert_eq!(sse8(&a, 40, &b, 24), naive(8, 8));
+            assert_eq!(lanes::sse::<4, 4>(&a, 40, &b, 24), naive(4, 4));
+        }
+    }
+
+    #[test]
     fn level_costs_equal_the_token_walk() {
         let src = Source { width: 16, height: 16, mbw: 1, mbh: 1, y: vec![0; 256], u: vec![0; 64], v: vec![0; 64] };
         let e = Enc::new(
@@ -2303,7 +2676,7 @@ mod tests {
 
     fn source(w: u32, h: u32, seed: u64) -> Source {
         let img = photo(w, h, false, seed);
-        crate::imaging::webp::csp::convert(&img.rgba(), w, h, false).unwrap().0
+        crate::imaging::webp::csp::convert(&img.rgba(), w, h, false, &Runner::new(1)).unwrap().0
     }
 
     #[test]
@@ -2330,6 +2703,74 @@ mod tests {
                     assert!(d.y == e.rec.0 && d.u == e.rec.1 && d.v == e.rec.2, "{w} x {h}, effort {effort}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_wavefront_gives_the_same_bytes_on_any_thread_count() {
+        use std::sync::atomic::Ordering;
+        // tall and short, one macroblock wide, fewer columns than threads, odd sizes
+        for (w, h) in [(160, 120), (16, 200), (200, 16), (40, 72), (33, 47), (1, 1)] {
+            let src = source(w, h, (3 * w + h) as u64);
+            for effort in 0..=6 {
+                let p = Params {
+                    quality: (25 + 11 * effort as u32) * 256,
+                    effort,
+                    filter_strength: 40,
+                    strong: effort.is_multiple_of(2),
+                    sharpness: effort % 3,
+                    auto_filter: effort == 3,
+                    segments: 4,
+                    sns: 60,
+                    partitions: effort % 4,
+                };
+                let one = encode(&src, &p, &Runner::new(1)).unwrap();
+                for threads in 2..=8 {
+                    let before = TOPS_SENT.load(Ordering::Relaxed);
+                    let e = encode(&src, &p, &Runner::new(threads)).unwrap();
+                    assert!(e.data == one.data, "{w} x {h}, effort {effort}, {threads} threads");
+                    assert!(e.rec == one.rec);
+                    if h > 16 {
+                        assert!(TOPS_SENT.load(Ordering::Relaxed) > before, "the rows passed tops over channels");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn colour_conversion_is_the_same_in_bands() {
+        for (w, h, alpha) in [(300, 270, false), (77, 65, true), (5, 200, true), (1, 1, false)] {
+            let img = photo(w, h, alpha, w as u64);
+            let px = img.rgba();
+            let (a, pa) = crate::imaging::webp::csp::convert(&px, w, h, false, &Runner::new(1)).unwrap();
+            for threads in [2, 3, 8] {
+                let (b, pb) = crate::imaging::webp::csp::convert(&px, w, h, false, &Runner::new(threads)).unwrap();
+                assert!(a.y == b.y && a.u == b.u && a.v == b.v && pa == pb, "{w} x {h}, {threads} threads");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cancelled_wavefront_stops() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let src = source(64, 640, 9);
+        let p = Params {
+            quality: 75 * 256,
+            effort: 4,
+            filter_strength: 0,
+            strong: true,
+            sharpness: 0,
+            auto_filter: false,
+            segments: 1,
+            sns: 50,
+            partitions: 0,
+        };
+        for threads in [1, 4] {
+            let stop = Arc::new(AtomicBool::new(true));
+            let r = Runner::new(threads).with_cancel(stop);
+            assert!(encode(&src, &p, &r).is_err(), "{threads} threads");
         }
     }
 

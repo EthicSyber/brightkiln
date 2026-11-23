@@ -350,3 +350,44 @@ module others will reuse.
   blocks with a non-zero code are cleared (a debug assertion in `residuals` checks).
 - Tried and dropped (no gain on the sandbox): libwebp's per-position probability table (`bands_ptr`) in place of
   `BANDS[n]`.
+
+## Speed notes (4j2b1)
+
+- `webp/lanes.rs` holds the lossy encoder's vector kernels, each exact against the scalar code it replaced (kept
+  under `cfg(test)` as the reference: `vp8_enc::fdct`, `dequant`, `block_code`, `Matrix::quantize`; the trellis
+  keeps its own rounding): `fdct` (four 16-bit lanes, a block's rows then its columns with a 4 x 4 transpose between,
+  multiplies widened to 32 bits), `idct_add` (the decoder's inverse transform with its wrapping, on four 32-bit
+  lanes), `recon` (by the decoder's transform code: the prediction, plus the DC alone, or plus `idct_add`; doing
+  the full transform for codes 0 and 1 made encoding 25% slower), `quantize` and `dequant` (sixteen lanes in raster
+  order, the zigzag applied by a fixed permutation, `UNZIGZAG` for the coding positions), `sse::<W, H>` (fixed
+  sizes, `u32` sums). The decoder's own `transform` is untouched.
+- `vp8_enc::code_of` gives the decoder's code from OR reductions (3 with a level past position 2, 2 with one past
+  0, else the DC); `block_rate` reads `LevelCosts::pmore` / `pos` (costs by coding position, values in `u16`) and
+  takes each position's context from the level before it, so its terms have no chain; `trellis` reads the same
+  tables and scores its three predecessors without branches (a dead one stays above `DEAD`).
+- `encode_mb` predicts every 16x16 (and 8x8 chroma) mode into one copy of the work buffer (a prediction rewrites
+  only the interior), keeps reconstructions as 16 x 16 / 8 x 8 / 4 x 4 arrays and writes the chosen one into the
+  work buffer; the 4x4 source blocks are cut out once per macroblock; `luma4::<N>` reconstructs a block in `N`
+  modes (`I4Modes`: levels, reconstructions, codes, squared errors).
+
+## The lossy encoder's threads (4j2b2)
+
+- `Enc::run` encodes the macroblocks as a wavefront on the Runner's threads: rows are taken in order from a
+  counter by scoped threads (`Enc::wavefront`); row r encodes macroblock x once it has row r - 1's tops for x and
+  x + 1 (`Top`: the bottom row of pixels, the non-zero contexts, the bottom 4x4 modes), which come over a
+  `std::sync::mpsc` channel per row boundary. A row only waits on the row before it, which a running thread took
+  earlier, so it cannot deadlock. Each row starts from a fresh `Row` (work buffers, left contexts and modes, its
+  own `max_edge` per segment, its `MbOut` and levels) and writes its own slice of the reconstruction
+  (`RowRec`, from `chunks_mut`), so its bytes do not depend on the thread or the order. Afterwards the rows'
+  outputs are joined in order and each segment's `max_edge` is the maximum over rows. One thread runs the same
+  `encode_row` with the tops in a `Vec`. On cancellation (checked per row) or when a row gives up because the row
+  above dropped its sender, the remaining rows are taken and dropped, so every waiting row is released.
+- `TOPS_SENT` (test-only) counts tops sent over channels; the lib test checks 1 to 8 threads give the same file
+  and reconstruction at every effort and that the counter moved.
+- `fit_probs` counts tokens in bands of rows (twice the thread count) on the Runner: a pass of `walk_rows`
+  without tokens finds the contexts each band starts from; the counts are summed (any order gives the same).
+- `auto_filter` tries its 22 levels on the Runner (each filters its own copy of the reconstruction, so up to one
+  copy per thread at once) and compares them in level order.
+- `csp::convert` computes Y, then U and V, in bands of 32 rows with `Runner::each` (disjoint `&mut` parts, one
+  per item); the alpha cleanup and padding stay serial.
+

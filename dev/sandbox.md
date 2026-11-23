@@ -254,3 +254,38 @@ GitHub). None of this applies on the maintainer's Mac.
   on most misses. Exact candidate lists per colour cell took the mapping from 2.9 s to 0.13 s per 6 MP here.
 - Sandbox decode timings swing by 15% between runs (two cores, other work); compare instruction counts
   (callgrind) of old and new on the same file, and leave the wall-clock verdict to the Mac.
+
+## Speed work (4j2b1)
+
+- The golden check: a temporary example (kept outside the repo, copied into `examples/` for a run) writes FNV-1a
+  lines of our lossy encodes of 22 sources (skimage crops, a screenshot, cut-outs with garbage under clear
+  pixels, an alpha gradient, noise from 1 x 1 to 300 x 1) at 90 settings (every effort at 7 qualities; segments,
+  SNS, filters, sharpness, auto filter, partitions, alpha options, size and PSNR targets; two lossy animations),
+  each on 1 to 8 threads (flagging any difference), the lossy bench's 7 files and 153 cwebp decodes. Built from a
+  `git worktree` of the base and from the work tree into separate target dirs: about 2 minutes per run.
+- The sandbox's baseline x86-64 has no 32-bit vector multiply: build with `RUSTFLAGS="-C target-cpu=x86-64-v2"`
+  (SSE4.1, like NEON's 32-bit lanes) in its own target dir as a rough stand-in for the Mac's vectors, and time the
+  old and new binaries in alternation (runs swing 10 to 25%).
+- A temporary `#[ignore]` lib test timing each kernel alone (20 000 blocks, `std::hint::black_box` inputs) shows
+  which form vectorizes. Lanes over 16 blocks (one lane per block) gained nothing for the forward transform; four
+  lanes per block (its rows, transposed between the passes) were 2 to 3 times faster than scalar; quantization in
+  sixteen raster lanes 7 to 14 times.
+- `std::array::from_fn` nested inside another `from_fn` was left as a call (`core::array::try_from_fn` showed in
+  callgrind with 10% of the instructions): build four-lane arrays as literals and use loops for sixteen.
+- A kernel faster alone can make the whole slower: compare whole encodes before moving on (the full inverse
+  transform for blocks of code 0 and 1 cost 25%).
+- No aarch64 standard library can be installed here (`rustup target add` fails), so NEON code cannot be looked at;
+  the Mac's `sample` profile is the judge.
+- 4j2b1 fuzz rates (no crash): `webp_lossy_roundtrip` 8 168 runs in 10 minutes (about 14 per second, beside the
+  full `cargo test`) from 240 random seeds; `animation_roundtrip` 26 614 runs in 5 minutes from 120.
+- Callgrind of the encode alone: run the example once with 0 encodes and once with 1 of the bench's 6 MP photo
+  (about 1 minute each at effort 4 under valgrind) and subtract.
+
+## 4j2b2
+
+- The sandbox has 2 cores, so the wavefront's scaling shows only on the Mac (`lossy_webp_threads`,
+  `lossy_encode_q75e4_all`); 2 threads here gave about 1.6 times.
+- Disk: a `tgt_dev` built with incremental compilation grew to 18 GB and filled the disk mid-build (a linker bus
+  error, then "No space left on device"). Build every extra target dir with `CARGO_INCREMENTAL=0`, and remove
+  callgrind and micro-bench target dirs once read.
+

@@ -1,7 +1,9 @@
 //! Speed and size of the lossy encoders on a 6 MP photo-like image (gradients, waves, hard edges and noise): each
 //! row is the encode time (best of 3, ms) on one thread and on one per core, the file size and the PSNR of our
 //! decoding against the source (for the alpha row, as the tests measure it: of the colour times alpha, with the
-//! alpha; then the alpha's own PSNR, `inf` when it is kept exactly).
+//! alpha; then the alpha's own PSNR, `inf` when it is kept exactly). The WebP rows end with the file's FNV-1a, so
+//! runs on different machines or versions can be compared byte for byte; `lossy_webp_threads` times one setting
+//! on 1, 2, 4, 8 and all threads (the same file every time).
 //!
 //! `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture`
 
@@ -94,7 +96,10 @@ fn lossy_webp() {
     let img = photo();
     let with_alpha = photo_alpha(&img);
     let src = img.to_bytes();
-    println!("{:<34} {:>9} {:>9} {:>10} {:>7}", "lossy WebP (6 MP RGB)", "1 thread", "all", "bytes", "PSNR");
+    println!(
+        "{:<34} {:>9} {:>9} {:>10} {:>7} {:>16}",
+        "lossy WebP (6 MP RGB)", "1 thread", "all", "bytes", "PSNR", "FNV-1a"
+    );
     let lossy = |quality: f32, effort: u8| webp::EncodeOptions {
         lossy: Some(webp::LossyOptions { quality, effort, ..Default::default() }),
         ..Default::default()
@@ -104,6 +109,7 @@ fn lossy_webp() {
         ("quality 75, effort 4", &img, lossy(75.0, 4)),
         ("quality 90, effort 4", &img, lossy(90.0, 4)),
         ("quality 75, effort 0", &img, lossy(75.0, 0)),
+        ("quality 75, effort 5", &img, lossy(75.0, 5)),
         ("quality 75, effort 6", &img, lossy(75.0, 6)),
         ("quality 75, effort 4, alpha", &with_alpha, lossy(75.0, 4)),
     ];
@@ -124,16 +130,51 @@ fn lossy_webp() {
             let want = r.to_bytes();
             let alpha = |b: &[u8]| b.chunks(4).map(|p| p[3]).collect::<Vec<u8>>();
             println!(
-                "{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2} (alpha {:.2})",
+                "{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2} {:016x} (alpha {:.2})",
                 file.len(),
                 psnr(&visible(&want), &visible(&back)),
+                fnv(&file),
                 psnr(&alpha(&want), &alpha(&back))
             );
         } else {
             let back = back.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
             let want = r.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
-            println!("{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2}", file.len(), psnr(&want, &back));
+            println!(
+                "{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2} {:016x}",
+                file.len(),
+                psnr(&want, &back),
+                fnv(&file)
+            );
         }
+    }
+}
+
+/// FNV-1a (64 bits).
+fn fnv(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf29ce484222325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3))
+}
+
+#[test]
+#[ignore]
+fn lossy_webp_threads() {
+    let img = photo();
+    let threads = [1usize, 2, 4, 8, 0];
+    println!("{:<34} {:>7} {:>7} {:>7} {:>7} {:>7}", "lossy WebP threads (ms)", "1", "2", "4", "8", "all");
+    for (name, quality, effort) in [("quality 75, effort 4", 75.0, 4u8), ("quality 75, effort 6", 75.0, 6)] {
+        let o = |threads: usize| webp::EncodeOptions {
+            threads,
+            lossy: Some(webp::LossyOptions { quality, effort, ..Default::default() }),
+            ..Default::default()
+        };
+        let want = webp::encode(&img, &ImageMeta::default(), &o(1)).unwrap();
+        let mut row = format!("{name:<34}");
+        for t in threads {
+            let ms = best(|| {
+                assert!(webp::encode(&img, &ImageMeta::default(), &o(t)).unwrap() == want, "threads {t}");
+            });
+            row += &format!(" {ms:>7.1}");
+        }
+        println!("{row}");
     }
 }
 

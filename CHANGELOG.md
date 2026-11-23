@@ -662,6 +662,37 @@
   against the per-pixel path. `tests/imaging_profile.rs` workloads run `BK_PROFILE_SECS` seconds (10 by default);
   `dev/checks.md` profiles with macOS's `sample` (Instruments' `xctrace` needs the full Xcode), so
   `scripts/profile_top.py` is gone.
+- Piece 4j2b1, the lossy WebP encoder's kernels, every file byte for byte the same: the forward transform on four
+  16-bit lanes (a block's rows, then its columns after a transpose, multiplies widened to 32 bits), the decoder's
+  inverse transform on four 32-bit lanes for blocks that need it (the prediction alone or plus its DC for the
+  others, as the decoder does), quantization and dequantization on sixteen lanes in raster order with the zigzag
+  as a fixed permutation, squared errors at fixed sizes, the rate of a block and the trellis read from cost tables
+  by coding position (each position's context taken from the level before it), and fewer copies of the work
+  buffers per macroblock (`imaging/webp/lanes.rs`; the decoder is untouched). Lib tests check each kernel against
+  the scalar code it replaced. On the sandbox (baseline x86-64, so no 32-bit vector multiply), the encode alone
+  takes 5 to 7% fewer instructions at quality 75 efforts 0, 4 and 6 and quality 90; the Mac's NEON decides the
+  rest. The lossy bench gains a quality 75 effort 5 row, each WebP file's FNV-1a, and `lossy_webp_threads`
+  (efforts 4 and 6 on 1, 2, 4, 8 and all threads). Checked by FNV-1a of 1 989 of our encodes (22 pictures at 90
+  settings, each on 1 to 8 threads), the bench's 7 files and 153 cwebp decodes, all against 4j2a.
+  `scripts/test_quick.sh` is the Mac's focused check of a sub-piece (format, clippy, then what `dev/quick.txt`
+  lists: tests, bench rows with their files' FNV-1a, `sample` profiles), with one report to send back;
+  `scripts/test_all.sh` now runs once per piece.
+- Fix (Python): `data._ffmt`, the library's float text in Python, now breaks an exact tie between two shortest
+  forms as the library does (562949953421312.25 is `562949953421312.3`, where Python's repr gives `.2`); found by
+  the hypothesis test on the Mac. Checked against the library on 300 000 floats (857 of them ties).
+- Piece 4j2b2, the lossy WebP encoder on all threads, every file byte for byte the same on any thread count: the
+  macroblock loop runs as a wavefront (rows taken in order by scoped threads; a row encodes macroblock x once the
+  row above has made x and x + 1, whose bottom pixels, contexts and modes come over a channel; each row starts
+  from fresh state and writes its own slice of the reconstruction, and the rows are joined in order), for both
+  passes of effort 6. The token counts behind the fitted probabilities are taken in row bands, the auto filter
+  tries its levels in parallel, and the colour conversion runs in bands of rows (`Runner::each`). Cancellation is
+  checked per row. Lib tests: 1 to 8 threads give the same file and reconstruction at every effort (a test
+  counter checks the rows really passed tops over channels), a cancelled encode stops, and the colour conversion
+  is the same in bands. New: the `lossy_encode_q75e4_all` profile workload. Checked by the FNV-1a of the same
+  1 989 encodes on 1 to 8 threads, the bench's 7 files and 153 cwebp decodes, all against 4j2a. On the M4 Pro (all
+  threads, 6 MP, against 4j2a): quality 75 effort 4 325 to 56 ms, quality 90 785 to 121, effort 6 839 to 100,
+  effort 0 68 to 31; quality 75 effort 4 takes 322, 177, 103, 65 and 57 ms on 1, 2, 4, 8 and all threads. With
+  alpha 229 to 198 ms: the alpha plane's lossless encode now sets the time.
 
 ## 0.32.0 (2026-11-11)
 

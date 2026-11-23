@@ -168,6 +168,16 @@ fn lossy_encode_q90e4() {
 
 #[test]
 #[ignore]
+fn lossy_encode_q75e4_all() {
+    let r = lossy_photo();
+    let o = webp::EncodeOptions { threads: 0, ..lossy(75.0, 4) };
+    spin("lossy encode q75 e4, all threads", || {
+        webp::encode(&r, &ImageMeta::default(), &o).unwrap();
+    });
+}
+
+#[test]
+#[ignore]
 fn lossy_encode_q75e6() {
     let r = lossy_photo();
     spin("lossy encode q75 e6", || {

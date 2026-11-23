@@ -76,6 +76,7 @@ mod alpha_enc;
 mod anim;
 mod csp;
 mod encode;
+mod lanes;
 mod riff;
 mod transform;
 mod vp8;

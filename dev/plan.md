@@ -34,18 +34,20 @@ it did.
   kit
 - 4j2a the GIF quantizer and nearest-colour search (cells of candidates), byte shortcuts in `convert`, lossy WebP
   token reading and transforms (all bit-identical)
+- 4j2b1 the lossy WebP encoder's kernels: vector forward and inverse transforms, quantization, squared errors,
+  rate sums and trellis by coding position (bytes unchanged; on the M4, one thread: quality 90 32% faster,
+  efforts 4 and 6 7 to 9%)
+- 4j2b2 the lossy WebP encoder on all threads, bytes the same for every thread count: the macroblock loop as a
+  wavefront, token counting in row bands, the auto filter's levels and the colour conversion on the Runner
+  (4j2b done; on the M4 Pro, all threads against 4j2a: quality 75 effort 4 325 to 56 ms, effort 6 839 to 100,
+  quality 90 785 to 121)
 
 ## Next, in order
 
-- **4j** open issues (4j1 and 4j2a done), in this order:
-  - **4j2b** the lossy WebP encoder's speed, bytes the same for every thread count. The Mac profile (`sample`, 6 MP,
-    one thread) at quality 75 effort 4: `fdct` 22%, `luma4` 16%, `encode_mb` 12%, `block_rate` 10%, `luma16` 6%,
-    the decoder's `transform` 5%; at quality 90 `block_rate` 29% and `luma4` 21%; at effort 6 `trellis` 46%; the
-    filter-level search does not show (dropped from the plan). Work: SIMD-friendly integer `fdct`, transforms,
-    quantization, SSE and rate sums (`block_rate`, `trellis`), and the macroblock loop as a wavefront (row r
-    encodes x once row r - 1 has done x + 1; neighbour data passed between rows as messages, safe Rust; tokens
-    still written in order afterwards). Checked by the lossy bench's files byte for byte, the same bytes for 1 to
-    8 threads at every effort, and a test counter for the wavefront.
+Each sub-piece until piece 4 is complete: the Mac runs `scripts/test_quick.sh` (what `dev/quick.txt` lists) and
+commits locally; `scripts/test_all.sh` runs once after 4j3, then the commits are pushed (see `dev/checks.md`).
+
+- **4j** open issues (4j1 and 4j2 done):
   - **4j3** smaller animations, agreed design: `png::EncodeOptions::frame_layout` and
     `webp::EncodeOptions::frame_layout` (a shared `imaging::FrameLayout`: `Optimized`, the default, rebuilds frames
     from the composed canvases, `Libwebp` rounding for WebP and `Exact` for APNG; `AsGiven` keeps today's bytes),
@@ -73,8 +75,15 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
 
 - Lossy WebP token decoding is about half of a decode with many tokens; 4j2a took 3 to 6% of the instructions (the
   bit reader is libwebp's own scalar form); the loop filter and the YUV conversion are next.
-- 4e2's instruction counts (callgrind, x86) fell 15 to 28%, but the M4 times only 1 to 16%: the next speed work
-  should be profiled on the Mac (Instruments). See `dev/sandbox.md`.
+- The lossy encoder's serial parts after 4j2b: writing the tokens (one partition by default; a file with
+  partitions could write them in parallel), the RGBA copy, the alpha cleanup and padding, and the alpha plane's
+  VP8L encode (beside the frame, on its own thread) for pictures with alpha: on the M4 the quality 75 effort 4
+  alpha row is 198 ms against 56 without alpha, so the alpha encode is the next thing to speed up there. In the
+  all-thread profile the serial parts are the token writing (about 5% of the samples), the RGBA copy (2%) and
+  the probability fitting's context pass.
+- 4e2's instruction counts (callgrind, x86) fell 15 to 28%, but the M4 times only 1 to 16%: speed work is judged
+  by the Mac's `sample` profiles and bench (`dev/checks.md`); the sandbox cannot build for aarch64. See
+  `dev/sandbox.md`.
 - The APNG and WebP animation writers keep frames as given (no cropping to what changed, no choice of blending or
   disposal for size, as apngasm and libwebp's encoder do); `AnimatedRaster::from_canvases(.., true)` crops before
   writing (4j3).

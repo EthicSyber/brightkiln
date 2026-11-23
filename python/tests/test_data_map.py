@@ -252,9 +252,61 @@ def test_csv():
     assert str(e) == 'line 3, column 3: [1].hp: expected an integer, found "x"'
 
 
+# Floats exactly halfway between two shortest decimal forms (Python's repr and Rust break the tie differently).
+TIES = [
+    "-0x1.761e20bbe00edp+50",
+    "0x1.7a22b86eaf725p+50",
+    "0x1.fa08441d43c20p+43",
+    "0x1.1074febfe3465p+50",
+    "0x1.750f7f030bba8p+46",
+    "0x1.6b8574adf8522p+49",
+    "-0x1.3378f6738ec10p+44",
+    "-0x1.0b59a2952f342p+49",
+    "0x1.13b214a24272dp+50",
+    "-0x1.9d7140c1da8a8p+46",
+    "0x1.07a0b3f58f0b9p+50",
+    "0x1.2a080c6a25c94p+47",
+    "-0x1.9fe26f6100691p+50",
+    "0x1.3a8b7d9ce7212p+49",
+    "0x1.5d1a015248521p+50",
+    "0x1.079bbcd84b814p+47",
+    "-0x1.2b39d12ee23f4p+47",
+    "-0x1.48d1cd470f8b4p+47",
+    "0x1.e3f5de5964172p+49",
+    "-0x1.463da30ea1542p+49",
+    "0x1.921773e229050p+44",
+    "0x1.21553fefc54d0p+44",
+    "-0x1.ddff5ace359d2p+49",
+    "-0x1.9d0f7a8679ba2p+49",
+    "-0x1.19e70419ac534p+47",
+    "-0x1.5f4aef17b04b5p+50",
+    "-0x1.e82032767c888p+46",
+    "-0x1.8a84932ba6e25p+50",
+    "0x1.46c01846442e8p+46",
+    "0x1.3edca58250e0ap+49",
+    "0x1.cfdff78e3d4bdp+50",
+    "0x1.ff445a749fcaap+49",
+    "-0x1.b3dc95ef27e68p+46",
+    "-0x1.f5721f29ac112p+49",
+    "-0x1.20cef40ee1504p+47",
+    "0x1.c5d7f1ca0a7bdp+50",
+    "0x1.76e76672b3065p+50",
+    "0x1.edc7d7436f240p+41",
+    "0x1.88252a19b93c2p+49",
+    "0x1.4fcf9ec641240p+41",
+]
+
+
 def test_float_text_matches_library():
     for x in [0.1, 1e16, 1e15, 1.5e-7, 1e-4, 1e-5, -0.0, 123456.789, 5e-324, 1.7976931348623157e308, 2.0**60]:
         assert data._ffmt(x) == data.dumps_json(x)
+    # exact ties between two shortest forms: Python's repr and the library break them differently
+    for h in ["0x1.0000000000002p+49", "-0x1.0000000000002p+49"]:
+        x = float.fromhex(h)
+        assert data._ffmt(x) == data.dumps_json(x)
+    for line in TIES:
+        x = float.fromhex(line)
+        assert data._ffmt(x) == data.dumps_json(x), line
 
 
 @settings(max_examples=300, deadline=None)

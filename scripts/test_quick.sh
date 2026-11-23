@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# The focused check of one sub-piece (see dev/checks.md): format, one clippy configuration, then what
+# dev/quick.txt lists for the sub-piece (lib test filters, integration tests, bench rows with the FNV-1a each file
+# must have, profile workloads sampled with macOS's `sample`). Everything goes into one report to send back:
+# ~/prof/quick.txt (or the folder in BK_PROF). Runs every step even after a failure; ends with QUICK OK or the
+# list of what failed. Plain bash 3.2 (macOS's own).
+cd "$(dirname "$0")/.." || exit 1
+LIST="${BK_QUICK_LIST:-dev/quick.txt}"
+PROF="${BK_PROF:-$HOME/prof}"
+mkdir -p "$PROF"
+OUT="$PROF/quick.txt"
+: > "$OUT"
+FAILED=""
+log() { printf '%s\n' "$*" | tee -a "$OUT"; }
+run() { # name, command...
+    local name="$1"; shift
+    log ""; log "== $name"
+    if "$@" > "$PROF/step.txt" 2>&1; then
+        log "ok"
+    else
+        tail -40 "$PROF/step.txt" | tee -a "$OUT"
+        log "FAILED: $name"
+        FAILED="$FAILED
+  $name"
+    fi
+}
+
+log "brightkiln focused check: $(git rev-parse --short HEAD 2>/dev/null) $(date '+%Y-%m-%d %H:%M')"
+log "$(uname -sm); $(rustc --version)"
+grep '^# piece' "$LIST" | sed 's/^# //' | tee -a "$OUT"
+
+run "format" cargo fmt --check
+run "clippy (no default features)" cargo clippy --all-targets --no-default-features -- -D warnings
+
+LIBS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""
+while IFS= read -r line; do
+    case "$line" in
+        lib\ *) LIBS="$LIBS ${line#lib }" ;;
+        test\ *) TESTS="$TESTS --test ${line#test }" ;;
+        bench\ *) BENCHES="$BENCHES
+${line#bench }" ;;
+        profile\ *) PROFILES="$PROFILES ${line#profile }" ;;
+        pytest\ *) PYTESTS="$PYTESTS python/tests/${line#pytest }" ;;
+    esac
+done < "$LIST"
+
+for f in $LIBS; do
+    run "lib tests: $f" cargo test --release --no-default-features --lib "$f"
+done
+if [ -n "$TESTS" ]; then
+    # shellcheck disable=SC2086
+    run "integration tests:$TESTS" cargo test --release --no-default-features $TESTS
+fi
+
+if [ -n "$PYTESTS" ]; then
+    run "release library (for pytest)" cargo build --release
+    # shellcheck disable=SC2086
+    run "pytest:$PYTESTS" python3 -m pytest -q $PYTESTS
+fi
+
+# benches: "bench <test file> <filter>"; their output goes into the report whole
+echo "$BENCHES" | while read -r file filter; do
+    [ -z "$file" ] && continue
+    log ""; log "== bench $file $filter"
+    cargo test --release --no-default-features --test "$file" -- --ignored --nocapture --test-threads 1 $filter \
+        2>/dev/null | sed 's/^test [^ ]* \.\.\. //' | grep -v '^$\|^running\|^ok$\|^test result' | tee -a "$OUT"
+done
+# the files' FNV-1a: "fnv <row name>|<hash>"
+while IFS='|' read -r row hash; do
+    case "$row" in fnv\ *) ;; *) continue ;; esac
+    row="${row#fnv }"
+    if grep -F "$row " "$OUT" | grep -q "$hash"; then
+        log "fnv ok: $row"
+    else
+        log "FNV DIFFERS: $row (want $hash)"
+        FAILED="$FAILED
+  fnv $row"
+    fi
+done < "$LIST"
+
+# profiles: one thread unless the workload says otherwise; `sample` takes 6 seconds of a 12-second run
+if [ -n "$PROFILES" ]; then
+    if command -v sample > /dev/null; then
+        cargo test --release --no-default-features --test imaging_profile --no-run > /dev/null 2>&1
+        B="$(ls -t target/release/deps/imaging_profile-* | grep -v '\.d$' | head -1)"
+        for t in $PROFILES; do
+            BK_PROFILE_SECS=12 "$B" "$t" --ignored --exact --nocapture > "$PROF/$t.run.txt" 2>&1 &
+            pid=$!
+            sleep 3
+            sample "$pid" 6 -file "$PROF/$t.sample.txt" > /dev/null 2>&1
+            wait "$pid"
+            log ""; log "== profile $t"
+            grep -v '^$\|^running\|^test result' "$PROF/$t.run.txt" | tee -a "$OUT" > /dev/null
+            sed -n '/Sort by top of stack/,/^$/p' "$PROF/$t.sample.txt" | head -45 >> "$OUT"
+        done
+    else
+        log ""; log "(profiles skipped: no sample, which is macOS's)"
+    fi
+fi
+
+log ""
+if [ -z "$FAILED" ]; then
+    log "QUICK OK"
+else
+    log "FAILED:$FAILED"
+fi
+echo "report: $OUT"
+[ -z "$FAILED" ]

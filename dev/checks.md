@@ -24,6 +24,18 @@ Check jobs record each step's real exit code. All of these must pass:
 - Speed pieces: the bench rows run on the sandbox and reported, with callgrind instruction counts of the decode (or
   encode) alone, old and new code in one job.
 
+## On the Mac: the focused check, and `test_all.sh` once per piece
+
+Until a piece is complete (piece 4 ends with 4j3), each sub-piece is checked on the Mac with
+`scripts/test_quick.sh` only, then committed locally; `scripts/test_all.sh` runs once when the piece is complete,
+and the commits are pushed after it passes. The sandbox still runs every check above for every tarball, so the
+focused check covers what only the Mac shows (NEON code, Metal, timings).
+
+`scripts/test_quick.sh` runs `cargo fmt --check`, clippy without default features, and what `dev/quick.txt` lists
+for the sub-piece: lib test filters, integration tests, bench rows with the FNV-1a each file must show, and
+`tests/imaging_profile.rs` workloads sampled with `sample`. It writes one report, `~/prof/quick.txt` (to send back),
+and ends with `QUICK OK` or what failed. Each tarball rewrites `dev/quick.txt` for its own changes.
+
 ## Setup job (background, rerunnable)
 
 - apt: `libasound2-dev libx11-xcb-dev libxcb1-dev xdotool xvfb valgrind libtiff-tools webp giflib-tools gifsicle
@@ -43,7 +55,9 @@ Check jobs record each step's real exit code. All of these must pass:
 rows (6 MP, best of 3, ms). Sandbox ms run about 1.8 to 2.1x the M4's for WebP (2.4x for QOI) and are noisy.
 
 `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture` prints the lossy
-encoders' rows (6 MP, ms on one thread and on all, bytes, PSNR).
+encoders' rows (6 MP, ms on one thread and on all, bytes, PSNR; the WebP rows also each file's FNV-1a, to compare
+files across machines and versions) and `lossy_webp_threads` (quality 75 at efforts 4 and 6 on 1, 2, 4, 8 and all
+threads, each run checked to give the one-thread file).
 
 ## Profiling on the Mac (`sample`)
 

@@ -1,0 +1,26 @@
+# piece 4j2b2: the lossy WebP encoder on all threads (bytes the same for every thread count)
+# What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
+#   lib <filter>                 lib tests (release)
+#   test <file>                  integration tests (release, together)
+#   bench <file> <filter>        an ignored bench, output into the report
+#   fnv <row>|<hash>             a bench row must show this FNV-1a (the same bytes as before)
+#   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
+#   pytest <file>                python/tests/<file> (after a release build of the library)
+lib webp
+test imaging_webp_lossy_encode
+test imaging_webp_lossy
+test imaging_webp_encode
+test imaging_webp_anim
+test imaging_anim
+test imaging_batch_parallel
+pytest test_encode_reference.py
+bench imaging_lossy_bench lossy_webp
+fnv quality 50, effort 4|d674af25d70cdb3f
+fnv quality 75, effort 4|801053e9d5a1ea9e
+fnv quality 90, effort 4|e2da5e72432676d9
+fnv quality 75, effort 0|ecc4c8775d32ff84
+fnv quality 75, effort 5|c716f37f829ac9f7
+fnv quality 75, effort 6|40ef255a351cb76d
+fnv quality 75, effort 4, alpha|ab8675d31dc2ad85
+profile lossy_encode_q75e4_all
+profile lossy_encode_q75e4

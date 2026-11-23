@@ -31,6 +31,7 @@ from collections import namedtuple as _namedtuple
 from collections.abc import Mapping as _Mapping
 from ctypes import POINTER, Structure, c_char_p, c_double, c_int32, c_int64, c_size_t, c_uint8, c_uint32, c_uint64
 from ctypes import c_void_p
+from fractions import Fraction as _Fraction
 
 from . import BrightkilnError, _L, _last_error
 
@@ -1887,6 +1888,13 @@ def _ffmt(f):
     if f in (float("inf"), float("-inf")):
         return "inf" if f > 0 else "-inf"
     r = repr(f)
+    # Two shortest forms can be exactly as close (562949953421312.25 between ...312.2 and ...312.3): Python's
+    # repr takes the even last digit, the library (Rust's formatting) the larger one.
+    m, sep, e = r.partition("e")
+    if m[-1] in "02468" and m.strip("-0.") != "":
+        alt = m[:-1] + str(int(m[-1]) + 1) + sep + e
+        if float(alt) == f and abs(_Fraction(alt) - _Fraction(f)) == abs(_Fraction(r) - _Fraction(f)):
+            r = alt
     if "e" in r:
         m, e = r.split("e")
         return f"{m}e{int(e)}"

@@ -57,7 +57,8 @@ pub struct EncodeOptions {
     pub write_exif: bool,
     /// Write the `XML:com.adobe.xmp` text entry as an `XMP ` chunk (default true).
     pub write_xmp: bool,
-    /// Threads for the analysis (0, the default, for one per core).
+    /// Threads for the analysis, and for a lossy file the colour conversion, the macroblocks (a wavefront of
+    /// rows) and the probability fitting too (0, the default, for one per core).
     pub threads: usize,
     /// Write a lossy (`VP8 `) file with these settings instead of a lossless one (default `None`: lossless).
     /// [`effort`](Self::effort) and [`reduce`](Self::reduce) are then not used.
@@ -627,9 +628,9 @@ pub(crate) fn vp8_stream(
     l: &LossyOptions,
 ) -> Result<(Vec<u8>, Option<Vec<u8>>), ImagingError> {
     let px = rgba(r)?;
-    let (src, plane) = csp::convert(&px, r.width(), r.height(), opts.exact)?;
-    drop(px);
     let runner = Runner::new(opts.threads);
+    let (src, plane) = csp::convert(&px, r.width(), r.height(), opts.exact, &runner)?;
+    drop(px);
     let (vp8, alph) = frame_and_alpha(&src, plane.as_deref(), (&params(l, quality256(l)), &alpha_params(l)), &runner)?;
     Ok((vp8.data, alph))
 }
@@ -735,11 +736,11 @@ fn lossy_file(
         )));
     }
     let px = rgba(r)?;
-    let (src, plane) = csp::convert(&px, w, h, opts.exact)?;
+    let runner = Runner::new(opts.threads);
+    let (src, plane) = csp::convert(&px, w, h, opts.exact, &runner)?;
     let keep_px = matches!(l.target, Target::Psnr(_));
     let px = if keep_px { px } else { Vec::new() };
     let chunks = meta_chunks(meta, opts);
-    let runner = Runner::new(opts.threads);
     let ap = alpha_params(l);
     let q0 = quality256(l);
     let (first, alph) = frame_and_alpha(&src, plane.as_deref(), (&params(l, q0), &ap), &runner)?;

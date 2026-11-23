@@ -69,8 +69,23 @@ impl Runner {
         Runner { threads: 1, cancel: self.cancel.clone() }
     }
 
-    fn cancelled(&self) -> bool {
+    pub(crate) fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+
+    /// Runs `f(i, part)` for every part (each taken by one thread, by value: disjoint `&mut` slices, say).
+    pub(crate) fn each<P: Send>(
+        &self,
+        parts: Vec<P>,
+        f: impl Fn(usize, P) -> Result<(), ImagingError> + Sync,
+    ) -> Result<(), ImagingError> {
+        let slots: Vec<std::sync::Mutex<Option<P>>> =
+            parts.into_iter().map(|p| std::sync::Mutex::new(Some(p))).collect();
+        self.items(slots.len(), |i| {
+            let p = slots[i].lock().unwrap_or_else(|e| e.into_inner()).take().expect("each part once");
+            f(i, p)
+        })?;
+        Ok(())
     }
 
     /// Runs `f(i)` for every item `0..n` and returns the results in item order.
