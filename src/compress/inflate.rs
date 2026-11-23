@@ -207,6 +207,12 @@ impl Inflater {
         self.total_out
     }
 
+    /// The error that stopped decoding, once found (it may not have been returned yet: see
+    /// [`Inflater::decompress`]).
+    pub(crate) fn error(&self) -> Option<&CompressError> {
+        self.failed.as_ref()
+    }
+
     /// Whether the stream is complete (for gzip with every member, whether the input so far ends at a member's
     /// end).
     pub fn is_done(&self) -> bool {
@@ -230,6 +236,10 @@ impl Inflater {
     ///
     /// Returns how many input bytes were used and output bytes written, and why it stopped. Input not used must be
     /// given again in the next call. Once an error is returned, every later call returns it again.
+    ///
+    /// Output written before an error is never lost: a call that wrote bytes and then found an error returns those
+    /// bytes with [`Status::OutputFull`] (call again), and the next call (or [`Inflater::finish`]) returns the
+    /// error. So the bytes before an error are the same however the input is cut into pieces.
     pub fn decompress(&mut self, input: &[u8], output: &mut [u8]) -> Result<Progress, CompressError> {
         if let Some(e) = &self.failed {
             return Err(e.clone());
@@ -259,6 +269,10 @@ impl Inflater {
             Ok(status) => Ok(Progress { consumed: c.pos, written: c.o, status }),
             Err(e) => {
                 self.failed = Some(e.clone());
+                if c.o > 0 {
+                    // the bytes before the error first; the error comes with the next call
+                    return Ok(Progress { consumed: c.pos, written: c.o, status: Status::OutputFull });
+                }
                 Err(e)
             }
         }
@@ -872,7 +886,12 @@ pub fn inflate_with(input: &[u8], opts: &InflateOptions) -> Result<Vec<u8>, Comp
             Status::NeedInput => {
                 inf.finish()?;
             }
-            Status::OutputFull => chunk = chunk.saturating_mul(2).min(1 << 26),
+            Status::OutputFull => {
+                if let Some(e) = &inf.failed {
+                    return Err(e.clone());
+                }
+                chunk = chunk.saturating_mul(2).min(1 << 26)
+            }
         }
     }
 }

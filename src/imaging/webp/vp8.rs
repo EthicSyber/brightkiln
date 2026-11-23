@@ -35,6 +35,7 @@ pub(crate) struct Yuv {
 
 /// The boolean decoder, as libwebp runs it (`range` holds the range minus one; reading past the end gives one
 /// zero byte and sets `eof`).
+#[derive(Clone)]
 pub(crate) struct Bool<'a> {
     data: &'a [u8],
     pos: usize,
@@ -635,6 +636,17 @@ impl Dec<'_> {
                 self.finfo[mbx] = f;
             }
             self.reconstruct(&mb, mbx, mby, nzy, nzuv, &coeffs);
+            // back to all zeros for the next macroblock: only blocks with a code hold anything
+            for n in 0..16 {
+                if code_at(nzy, n) != 0 {
+                    coeffs[n * 16..n * 16 + 16].fill(0);
+                }
+            }
+            for n in 0..8 {
+                if code_at(nzuv << 16, n) != 0 {
+                    coeffs[(16 + n) * 16..(17 + n) * 16].fill(0);
+                }
+            }
             // out to the planes
             for j in 0..16 {
                 let o = (mby * 16 + j) * ys + mbx * 16;
@@ -656,7 +668,8 @@ impl Dec<'_> {
         let probs = &self.hd.probs;
         let q = &self.hd.dq[mb.seg as usize];
         let t = &mut self.nz_t[mbx];
-        out.fill(0);
+        // `out` is all zeros here: the caller clears the blocks it used (4j2a)
+        debug_assert!(out.iter().all(|&v| v == 0));
         let (first, ac) = if !mb.i4 {
             let mut dc = [0i16; 16];
             let ctx = t.dc as usize + nz_l.dc as usize;
@@ -801,7 +814,16 @@ pub(crate) fn edge_mode(mbx: usize, mby: usize, m: u8) -> u8 {
 /// Reads one block's tokens from position `n` (dequantized, in raster order); returns the position after the
 /// last one read.
 #[inline]
-fn coeffs(
+fn coeffs(br: &mut Bool, prob: &[[[u8; 11]; 3]; 8], ctx: usize, dq: [i32; 2], n: usize, out: &mut [i16; 16]) -> usize {
+    // the reader in a local, so its state stays in registers through the block (4j2a)
+    let mut b = br.clone();
+    let n = coeffs_in(&mut b, prob, ctx, dq, n, out);
+    *br = b;
+    n
+}
+
+#[inline(always)]
+fn coeffs_in(
     br: &mut Bool,
     prob: &[[[u8; 11]; 3]; 8],
     ctx: usize,
@@ -837,6 +859,7 @@ fn coeffs(
 }
 
 /// A token's value of 2 or more.
+#[inline(always)]
 fn large(br: &mut Bool, p: &[u8; 11]) -> i32 {
     if !br.bit(p[3]) {
         if !br.bit(p[4]) {
@@ -917,32 +940,39 @@ pub(crate) fn transform(code: u32, c: &[i16], w: &mut [u8], o: usize) {
                 }
             }
         }
-        _ => {
-            let mut t = [0i32; 16];
-            for i in 0..4 {
-                let (c0, c4, c8, c12) = (c[i] as i32, c[4 + i] as i32, c[8 + i] as i32, c[12 + i] as i32);
-                let a = c0 + c8;
-                let b = c0 - c8;
-                let cc = mul2(c4).wrapping_sub(mul1(c12));
-                let d = mul1(c4).wrapping_add(mul2(c12));
-                t[4 * i] = a.wrapping_add(d);
-                t[4 * i + 1] = b.wrapping_add(cc);
-                t[4 * i + 2] = b.wrapping_sub(cc);
-                t[4 * i + 3] = a.wrapping_sub(d);
-            }
-            for i in 0..4 {
-                let dc = t[i].wrapping_add(4);
-                let a = dc.wrapping_add(t[8 + i]);
-                let b = dc.wrapping_sub(t[8 + i]);
-                let cc = mul2(t[4 + i]).wrapping_sub(mul1(t[12 + i]));
-                let d = mul1(t[4 + i]).wrapping_add(mul2(t[12 + i]));
-                let r = o + i * BPS;
-                let row: &mut [u8; 4] = (&mut w[r..r + 4]).try_into().unwrap();
-                let xs = [a.wrapping_add(d), b.wrapping_add(cc), b.wrapping_sub(cc), a.wrapping_sub(d)];
-                for (p, x) in row.iter_mut().zip(xs) {
-                    *p = clip8((*p as i32).wrapping_add(x >> 3));
-                }
-            }
+        2 => idct::<true>(c, w, o),
+        _ => idct::<false>(c, w, o),
+    }
+}
+
+/// The inverse DCT added to the prediction; `AC3`: only coefficients 0, 1 and 4 can be nonzero (libwebp's
+/// `TransformAC3`), the others read as the zeros they are (4j2a).
+#[inline(always)]
+fn idct<const AC3: bool>(c: &[i16], w: &mut [u8], o: usize) {
+    let get = |k: usize| if AC3 && !matches!(k, 0 | 1 | 4) { 0 } else { c[k] as i32 };
+    let mut t = [0i32; 16];
+    for i in 0..4 {
+        let (c0, c4, c8, c12) = (get(i), get(4 + i), get(8 + i), get(12 + i));
+        let a = c0 + c8;
+        let b = c0 - c8;
+        let cc = mul2(c4).wrapping_sub(mul1(c12));
+        let d = mul1(c4).wrapping_add(mul2(c12));
+        t[4 * i] = a.wrapping_add(d);
+        t[4 * i + 1] = b.wrapping_add(cc);
+        t[4 * i + 2] = b.wrapping_sub(cc);
+        t[4 * i + 3] = a.wrapping_sub(d);
+    }
+    for i in 0..4 {
+        let dc = t[i].wrapping_add(4);
+        let a = dc.wrapping_add(t[8 + i]);
+        let b = dc.wrapping_sub(t[8 + i]);
+        let cc = mul2(t[4 + i]).wrapping_sub(mul1(t[12 + i]));
+        let d = mul1(t[4 + i]).wrapping_add(mul2(t[12 + i]));
+        let r = o + i * BPS;
+        let row: &mut [u8; 4] = (&mut w[r..r + 4]).try_into().unwrap();
+        let xs = [a.wrapping_add(d), b.wrapping_add(cc), b.wrapping_sub(cc), a.wrapping_sub(d)];
+        for (p, x) in row.iter_mut().zip(xs) {
+            *p = clip8((*p as i32).wrapping_add(x >> 3));
         }
     }
 }

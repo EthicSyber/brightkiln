@@ -645,7 +645,7 @@ pub(crate) fn over8(s: [u8; 4], d: [u8; 4]) -> [u8; 4] {
 }
 
 /// Whether a frame's format can hold pixels that are not opaque (libwebp's "has alpha" of a frame).
-fn has_alpha(r: &Raster) -> bool {
+pub(crate) fn has_alpha(r: &Raster) -> bool {
     match r.format().mode {
         Mode::Indexed => r.palette().iter().any(|p| p[3] != 255),
         m => m.has_alpha(),

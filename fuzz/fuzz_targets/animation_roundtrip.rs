@@ -1,6 +1,7 @@
 #![no_main]
 use brightkiln::imaging::{
-    gif, png, webp, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, Mode, PixelFormat, Raster,
+    gif, png, webp, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, Mode, OverMath,
+    PixelFormat, Raster,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -15,9 +16,9 @@ impl Bytes<'_> {
 }
 
 /// The composed canvases, with clear pixels all zero (GIF and WebP keep no colour under alpha 0).
-fn canvases(a: &AnimatedRaster) -> Vec<Vec<u8>> {
+fn canvases(a: &AnimatedRaster, over: OverMath) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    for c in a.canvases(&ComposeOptions::default()).unwrap() {
+    for c in a.canvases(&ComposeOptions { over, ..Default::default() }).unwrap() {
         let mut b = c.unwrap().to_bytes();
         for p in b.chunks_mut(4) {
             if p[3] == 0 {
@@ -89,7 +90,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(back.warnings.is_empty());
         let got = &back.animation;
         assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
-        assert_eq!(canvases(&a), canvases(got));
+        assert_eq!(canvases(&a, OverMath::Exact), canvases(got, OverMath::Exact));
         return;
     }
     if format == 2 {
@@ -99,7 +100,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(back.warnings.is_empty());
         let got = &back.animation;
         assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
-        assert_eq!(canvases(&a), canvases(got));
+        // the writer composes as libwebp does (4j1)
+        assert_eq!(canvases(&a, OverMath::Libwebp), canvases(got, OverMath::Libwebp));
         return;
     }
     let opts = gif::EncodeOptions {
@@ -112,7 +114,7 @@ fuzz_target!(|data: &[u8]| {
     assert!(back.warnings.is_empty());
     let got = &back.animation;
     assert_eq!((got.width, got.height, got.frames.len()), (cw, ch, n));
-    let (want, have) = (canvases(&a), canvases(got));
+    let (want, have) = (canvases(&a, OverMath::Exact), canvases(got, OverMath::Exact));
     if few {
         // at most 64 colours and clear: every table holds them exactly
         assert_eq!(want, have);

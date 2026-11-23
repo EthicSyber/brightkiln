@@ -145,3 +145,23 @@ fn save_and_open() {
     assert_eq!(EncodeOptions::for_path("x.jpg").unwrap(), EncodeOptions::Jpeg(jpeg::EncodeOptions::default()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_pnm_without_pixels_is_an_error() {
+    // found by the decode_animation fuzz target: a 5 x 0 PNM decoded to an empty image, and decode_animated gave
+    // an animation its own validate refused
+    for f in [
+        &b"P5\r5\r0\r\r5\r5\r\r"[..],
+        b"P5 0 3 255 ",
+        b"P2 4 0 9 ",
+        b"P4 0 1 ",
+        b"Pf 0 2 -1.0 ",
+        b"P7\nWIDTH 3\nHEIGHT 0\nDEPTH 1\nMAXVAL 255\nENDHDR\n",
+    ] {
+        let o = brightkiln::imaging::OpenOptions::default();
+        let e = brightkiln::imaging::decode(f, &o).unwrap_err();
+        assert_eq!(e.message, "PNM image has no pixels", "{f:?}");
+        assert!(brightkiln::imaging::decode_animated(f, &o).is_err());
+        assert!(brightkiln::imaging::probe(f).is_err());
+    }
+}

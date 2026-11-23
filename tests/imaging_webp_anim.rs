@@ -365,11 +365,23 @@ fn every_kind_of_frame_round_trips() {
                             .collect(),
                         ..a.clone()
                     };
+                    // the writer composes as libwebp does (4j1): the file plays as the animation does in libwebp
                     assert_eq!(
-                        pictures(&b, OverMath::Exact),
-                        pictures(&a8, OverMath::Exact),
+                        pictures(&b, OverMath::Libwebp),
+                        pictures(&a8, OverMath::Libwebp),
                         "set {k} shift {shift} odd {odd}"
                     );
+                    // and, where no frame was rebuilt from a composed canvas, with exact rounding too
+                    let composed = b.frames.iter().all(|f| f.blend == Blend::Source && f.dispose == Dispose::None)
+                        && a.frames.iter().any(|f| f.blend == Blend::Over || f.dispose != Dispose::None);
+                    let filled = a.frames.iter().skip(1).any(|f| f.blend == Blend::Source && (f.x | f.y) & 1 == 1);
+                    if !composed && !filled {
+                        assert_eq!(
+                            pictures(&b, OverMath::Exact),
+                            pictures(&a8, OverMath::Exact),
+                            "set {k} shift {shift} odd {odd}"
+                        );
+                    }
                 }
             }
         }
@@ -416,7 +428,8 @@ fn odd_offsets_and_what_webp_cannot_say() {
         let b = round_trip(&a, &Default::default());
         assert!(b.frames.iter().all(|f| f.blend == Blend::Source && f.dispose == Dispose::None));
         assert!(b.frames.iter().all(|f| (f.x | f.y) & 1 == 0));
-        assert_eq!(pictures(&b, OverMath::Exact), pictures(&a, OverMath::Exact));
+        // composed as libwebp does (4j1)
+        assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&a, OverMath::Libwebp));
     }
     // cleared afterwards with only clear pixels added (nothing drawn there yet): written as it is
     let a = sample(
@@ -515,4 +528,74 @@ fn damaged_files_never_panic() {
             check(&b);
         }
     }
+}
+
+#[test]
+fn the_writer_composes_as_libwebp() {
+    // where the writer builds frames from composed canvases, it composes as libwebp does: the file then plays
+    // in libwebp as the animation does, whichever way it was written (before 4j1 these were off by a level or
+    // more where partly clear pixels were drawn over others)
+    let bg = noise(12, 10, PixelFormat::RGBA8, 1);
+    let cases = [
+        // Previous after the first frame: written from the composed canvases
+        vec![
+            (bg.clone(), 0, 0, Dispose::None, Blend::Source),
+            (noise(5, 4, PixelFormat::RGBA8, 2), 2, 2, Dispose::Previous, Blend::Over),
+            (noise(6, 5, PixelFormat::RGBA8, 3), 4, 4, Dispose::None, Blend::Over),
+        ],
+        // a Source frame at an odd offset after a blend: its added pixels come from the canvas
+        vec![
+            (bg.clone(), 0, 0, Dispose::None, Blend::Source),
+            (noise(7, 6, PixelFormat::RGBA8, 4), 2, 2, Dispose::None, Blend::Over),
+            (noise(4, 4, PixelFormat::RGBA8, 5), 3, 3, Dispose::None, Blend::Source),
+        ],
+    ];
+    for frames in cases {
+        let a = sample(frames, 12, 10);
+        assert_ne!(pictures(&a, OverMath::Exact), pictures(&a, OverMath::Libwebp), "a case where it matters");
+        let b = round_trip(&a, &Default::default());
+        assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&a, OverMath::Libwebp));
+    }
+    // a frame after the first widened to cover the canvas and cleared: libwebp would not blend the frame after
+    // it, so the animation is written from its composed canvases
+    let mut first = noise(9, 9, PixelFormat::RGBA8, 6).to_bytes();
+    for (i, p) in first.chunks_mut(4).enumerate() {
+        if i < 9 || i.is_multiple_of(9) {
+            p.fill(0);
+        } else {
+            p[3] = 255;
+        }
+    }
+    let first = Raster::from_bytes(9, 9, PixelFormat::RGBA8, &first).unwrap();
+    let covering = sample(
+        vec![
+            (first, 0, 0, Dispose::None, Blend::Source),
+            (noise(8, 8, PixelFormat::RGBA8, 7), 1, 1, Dispose::Background, Blend::Over),
+            (noise(9, 9, PixelFormat::RGBA8, 8), 0, 0, Dispose::None, Blend::Over),
+        ],
+        9,
+        9,
+    );
+    let b = round_trip(&covering, &Default::default());
+    assert!(b.frames.iter().all(|f| f.blend == Blend::Source && f.dispose == Dispose::None));
+    assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&covering, OverMath::Libwebp));
+    // Previous on the first frame is written as Background, after which libwebp draws the next frame without
+    // blending: found by the animation_roundtrip fuzz target
+    let a = sample(
+        vec![
+            (noise(8, 2, PixelFormat::RGBA8, 9), 0, 1, Dispose::Previous, Blend::Over),
+            (noise(13, 3, PixelFormat::RGBA8, 10), 0, 0, Dispose::None, Blend::Over),
+        ],
+        14,
+        4,
+    );
+    let b = round_trip(&a, &Default::default());
+    assert!(b.frames.iter().all(|f| f.blend == Blend::Source));
+    assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&a, OverMath::Libwebp));
+    // the same as the last frame: nothing follows the cleared frame, so the frames are kept
+    let mut a2 = covering.clone();
+    a2.frames.pop();
+    let b = round_trip(&a2, &Default::default());
+    assert_eq!((b.frames[1].x, b.frames[1].raster.width(), b.frames[1].dispose), (0, 9, Dispose::Background));
+    assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&a2, OverMath::Libwebp));
 }

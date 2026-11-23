@@ -212,3 +212,45 @@ GitHub). None of this applies on the maintainer's Mac.
   canvases with `OverMath::Libwebp`, with RGB zeroed where alpha is 0.
 - 4i2's `webp_lossy_roundtrip` (targets and two-frame animations too) did about 17 runs/s: 10 000 in 10 minutes,
   no crash; `animation_roundtrip` 49 000 runs in 10 minutes from 120 random seeds of 60 to 500 bytes, no crash.
+
+## Bugs and profiling (4j1)
+
+- The repo tarball holds its own `.git` at the base commit: no `git init` is needed, but git refuses it ("dubious
+  ownership") until `git config --global --add safe.directory <repo>`. `git stash push <file>` then a test run is
+  the quick way to show a new test fails on the old code.
+- A tiny temporary example reproduces a whole-versus-pieces bug faster than the fuzz target: build the file by
+  hand (chunks with `crc32_update`), decode with `png::decode` and with `PngDecoder` in pieces of several sizes.
+- WebP animation cross-check: Pillow makes APNGs with partly clear sprites (`save_all`, every `disposal` and
+  `blend`, half-clear backgrounds; it crops frames to their changes, giving odd offsets); a temporary example
+  decodes them, writes WebP and dumps the input's canvases composed with `Libwebp` (width, height, count as `u32`
+  LE, then RGBA with RGB zeroed under alpha 0); a script compares `anim_dump -pam` and Pillow's frames with them.
+  28 files (174 frames) matched exactly after 4j1.
+- libwebp's key-frame rule can be hit by a frame after the first: frame 0 is a key frame whatever it is, so a test
+  of the "after a cleared frame that covered the canvas" rule needs the covering frame at index 1 or later.
+- `tests/imaging_profile.rs` workloads run on the sandbox too (one release binary,
+  `target/release/deps/imaging_profile-*`, each test about 5 s): quantize about 1.2 s and convert to indexed
+  about 3.2 s per 6 MP there, lossy decode 85 ms (ours, q75) to 142 ms (the test writer's file).
+- Changing when a streaming layer reports errors moves the race to the next layer: the inflater's held error let
+  the PNG chunk CRC check win when fed whole. Run the whole-versus-pieces fuzz target (`decode_png`) after any such
+  change; it found this within minutes.
+- `decode_animation` seeded with PNGs mutates into other formats' headers too: within minutes it found that a
+  `P5 5 0 255` PNM decoded to a 5 x 0 image (now an error). Give image fuzz targets a few seeds of every format.
+- 4j1 fuzz rates (no crash after the fixes): `decode_png` about 185 runs/s on 24 Pillow APNGs, 40 small Pillow
+  PNGs and 30 PNM seeds (`-max_len=65536`); `animation_roundtrip` about 60 runs/s from 60 random seeds of 60 to
+  500 bytes (36 000 runs in 10 minutes); `inflate` about 2 450 runs/s on 60 zlib streams; `decode_animation`,
+  `decode_pnm` and `probe_image` run 3 to 5 minutes each.
+
+## Speed work (4j2a)
+
+- Before touching code, record outputs as FNV-1a lines from a temporary example (decoded pixels of a cwebp corpus at
+  many settings, our encodes at every effort and thread count, palettes and indexed conversions with every dither,
+  GIF files) and `diff` them after each change: about 2 minutes, and it catches any drift at once.
+- On the Mac, `xcrun xctrace` needs the full Xcode; `sample <pid> <secs> -file out.txt` needs nothing but writes
+  nothing if the program ends before it does (three of eight workloads came back empty): start it after the setup
+  and give the workload more time (`BK_PROFILE_SECS`).
+- A `HashMap<u32, _>` with a multiply-only hasher on packed RGBA keys collided badly (hashbrown uses the low bits):
+  folding the high half down made the quantizer 3 to 12 times faster. Check custom hashers' low bits.
+- A per-row `Cache` that is born cold each row hides a slow search: the real cost was `nearest` scanning 256 entries
+  on most misses. Exact candidate lists per colour cell took the mapping from 2.9 s to 0.13 s per 6 MP here.
+- Sandbox decode timings swing by 15% between runs (two cores, other work); compare instruction counts
+  (callgrind) of old and new on the same file, and leave the wall-clock verdict to the Mac.

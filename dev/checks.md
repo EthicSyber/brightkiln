@@ -44,3 +44,33 @@ rows (6 MP, best of 3, ms). Sandbox ms run about 1.8 to 2.1x the M4's for WebP (
 
 `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture` prints the lossy
 encoders' rows (6 MP, ms on one thread and on all, bytes, PSNR).
+
+## Profiling on the Mac (`sample`)
+
+`tests/imaging_profile.rs` holds ignored workloads (an untimed setup, then about `BK_PROFILE_SECS` seconds of
+work, 10 by default; one thread where the operation has a thread option): `lossy_decode` (the codec bench's lossy
+file), `lossy_decode_ours` (our encoder's, quality 75), `gif_quantize`, `to_indexed_mapping` (the mapping alone),
+`gif_animation` (the bench's 8-frame photo GIF), `lossy_encode_q75e4`, `lossy_encode_q90e4`, `lossy_encode_q75e6`.
+`xctrace` needs the full Xcode; macOS's own `sample` needs nothing, and must finish before the program does (else
+it writes nothing), so it starts after the setup and stops well before the end:
+
+```
+cd ~/Downloads/bk/brightkiln-0.4.1
+cargo test --release --no-default-features --test imaging_profile --no-run
+B="$PWD/$(ls -t target/release/deps/imaging_profile-* | grep -v '\.d$' | head -1)"
+mkdir -p ~/prof
+for t in lossy_decode lossy_decode_ours gif_quantize to_indexed_mapping gif_animation \
+         lossy_encode_q75e4 lossy_encode_q90e4 lossy_encode_q75e6; do
+  "$B" $t --ignored --exact --nocapture > ~/prof/$t.run.txt 2>&1 &
+  pid=$!
+  sleep 3
+  sample $pid 5 -file ~/prof/$t.sample.txt > /dev/null 2>&1
+  wait $pid
+  { echo "=== $t"; cat ~/prof/$t.run.txt; sed -n '/Sort by top of stack/,/^$/p' ~/prof/$t.sample.txt; } > ~/prof/$t.txt
+done
+for t in lossy_decode lossy_decode_ours gif_quantize to_indexed_mapping gif_animation \
+         lossy_encode_q75e4 lossy_encode_q90e4 lossy_encode_q75e6; do cat ~/prof/$t.txt; done > ~/prof/all.txt
+```
+
+Send `~/prof/all.txt`: each workload's "Sort by top of stack" list (self samples per function;
+`semaphore_timedwait_trap` is idle threads). The full call trees stay in `~/prof/<name>.sample.txt`.

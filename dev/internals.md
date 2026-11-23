@@ -6,7 +6,13 @@ module others will reuse.
 ## Shared pieces
 
 - `compress`: inflate / deflate, zlib and gzip, Huffman tables (`compress::huffman::canon` is the shared
-  canonical-code count, used by `Table::build` and VP8L), `Limits`.
+  canonical-code count, used by `Table::build` and VP8L), `Limits`. `Inflater::decompress` never drops output:
+  a call that wrote bytes and then hit an error returns them (`Status::OutputFull`) and keeps the error in
+  `failed` for the next call and `finish` (4j1); `inflate_with` checks `failed` before growing its buffer. A
+  streaming decoder built on it sees the same bytes before an error however its input is cut, but must report a
+  held error (`Inflater::error`, crate-private) before it checks anything later in its own input: the PNG
+  decoder's `Rows::feed` does so at the end of every call (else a bad chunk CRC after the data came first when
+  fed whole).
 - `png`: `ImageMeta`, `Decoded`, the decoder and encoder conventions, palette and grey handling.
 - `jpeg`: EXIF orientation and density (`jpeg::meta` helpers), `soft` warnings.
 - `bmp`, `qoi`, `tiff`: the encoder shape and options, `soft` warnings, partial decoding.
@@ -163,6 +169,13 @@ module others will reuse.
   (`None`) on Previous after frame 0, or when a widened frame is cleared over pixels that were not transparent
   black; then `composed` writes each canvas's changed rectangle (`changed`), Source and None, widened from the
   canvas before it. WebP's loop count is the number of plays (gif2webp adds one to GIF's).
+- 4j1: wherever the writer composes (`composed`, and `direct`'s canvases for widening `Source` frames) it uses
+  `libwebp()` (`OverMath::Libwebp`), so its files play in libwebp as the animation composed with `Libwebp`,
+  whichever path was taken. `direct` first builds the frames as written (`written`: widened, Previous on frame 0
+  as Background) and, when any frame has alpha, `plays_the_same` composes both with `Libwebp` and compares them
+  (RGB under alpha 0 not counted); a difference sends the animation to `composed`. libwebp's key-frame rule
+  reads the frames as written, so widening a cleared frame to cover the canvas, or Previous on frame 0 becoming
+  Background, can stop it blending the next frame. Two extra compositions, only for animations with alpha.
 - Reference behaviour: with `OverMath::Libwebp` our canvases match `anim_dump` (webp 1.3.2) and Pillow 12.3 on
   every frame of the 4f2 corpus (img2webp lossless / lossy / mixed / min_size, gif2webp over Pillow GIFs,
   webpmux-assembled files with mixed lossless and lossy frames, offsets, dispose and blend bits) and of our
@@ -314,3 +327,26 @@ module others will reuse.
   `dev/checks.md`. `enc/vp8l_enc.c`, `enc/backward_references_enc.c`, `enc/histogram_enc.c`, `enc/predictor_enc.c`
   and `utils/huffman_encode_utils.c` show what cwebp does; `dec/` and `dsp/` what dwebp does. Ours is written
   in-house; tables are copied from them by script.
+
+## Speed notes (4j2a)
+
+- `convert::Nearest`: the exact faster `nearest` for palettes of 13 to 256 entries. Cells: 32 levels of R, G, B
+  (5 bits) by five alpha bands (255; 1-64, 65-128, 129-192, 193-254); alpha 0 has one answer (`clear`). A cell's
+  candidates are the entries whose least distance to the cell's box (premultiplied coordinates, `dist`'s space) is
+  at most the smallest greatest distance of any entry; kept in palette order, so a strict `<` scan picks the full
+  scan's entry, the first on a tie. Cells are `OnceLock`s inside a `OnceLock` table made after `WARM` (1 024) full
+  scans, so a small conversion allocates nothing; the 1 024-entry cache in `Cache` still sits in front.
+- `Converter::expand` (8-bit RGB to RGBA, one colour space, no dither) and `Converter::direct_index` (8-bit RGB or
+  RGBA to indexed, no dither: the pixel's bytes are the colour looked up) are switched on in `Converter::new` only
+  after running the per-pixel path over every value of every channel and comparing; `convert::tests` runs both
+  against the same converter with them off.
+- `quantize::KeyHasher::write_u32` folds the product's high half into the low bits: hashbrown picks buckets by the
+  low bits, which of `key * odd` alone depend only on the key's low byte (alpha). `KeyMap` is crate-visible; the GIF
+  writer's `exact` and `few_colours` use it in place of `std`'s SipHash.
+- `vp8::coeffs` copies the `Bool` reader into a local for the block (`coeffs_in`, `large` inlined), so its state
+  stays in registers; `transform` code 2 (positions up to 2: coefficients 0, 1 and 4) runs `idct::<true>`, the
+  same arithmetic with the other coefficients known zero (shared with the encoder, whose `block_code` follows the
+  same rule). The decoder's coefficient buffer stays all zeros between macroblocks: after `reconstruct` only the
+  blocks with a non-zero code are cleared (a debug assertion in `residuals` checks).
+- Tried and dropped (no gain on the sandbox): libwebp's per-position probability table (`bands_ptr`) in place of
+  `BANDS[n]`.

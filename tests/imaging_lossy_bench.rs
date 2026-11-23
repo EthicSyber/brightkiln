@@ -1,6 +1,7 @@
 //! Speed and size of the lossy encoders on a 6 MP photo-like image (gradients, waves, hard edges and noise): each
 //! row is the encode time (best of 3, ms) on one thread and on one per core, the file size and the PSNR of our
-//! decoding against the source.
+//! decoding against the source (for the alpha row, as the tests measure it: of the colour times alpha, with the
+//! alpha; then the alpha's own PSNR, `inf` when it is kept exactly).
 //!
 //! `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture`
 
@@ -116,10 +117,29 @@ fn lossy_webp() {
         let (one, all) = (run(1), run(0));
         let file = webp::encode(r, &ImageMeta::default(), &o).unwrap();
         let back = webp::decode(&file, &Default::default()).unwrap().raster;
-        // PSNR of the colour (alpha rows: of the colour where it is visible, over black)
-        let back = back.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
-        let want = r.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
         let _ = &src;
-        println!("{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2}", file.len(), psnr(&want, &back));
+        if r.format() == PixelFormat::RGBA8 {
+            // as the tests measure it: the visible colour (times alpha) with the alpha, and the alpha alone
+            let back = back.convert(PixelFormat::RGBA8, &Default::default()).unwrap().to_bytes();
+            let want = r.to_bytes();
+            let alpha = |b: &[u8]| b.chunks(4).map(|p| p[3]).collect::<Vec<u8>>();
+            println!(
+                "{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2} (alpha {:.2})",
+                file.len(),
+                psnr(&visible(&want), &visible(&back)),
+                psnr(&alpha(&want), &alpha(&back))
+            );
+        } else {
+            let back = back.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
+            let want = r.convert(PixelFormat::RGB8, &Default::default()).unwrap().to_bytes();
+            println!("{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2}", file.len(), psnr(&want, &back));
+        }
     }
+}
+
+/// The visible colour (premultiplied) and the alpha of RGBA bytes, as the lossy WebP tests compare them.
+fn visible(px: &[u8]) -> Vec<u8> {
+    px.chunks(4)
+        .flat_map(|p| [0, 1, 2].map(|c| (p[c] as u32 * p[3] as u32 / 255) as u8).into_iter().chain([p[3]]))
+        .collect()
 }

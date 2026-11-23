@@ -258,6 +258,11 @@ impl Rows {
                 break;
             }
         }
+        // an error found after the bytes just used (the rows they completed were checked first) is reported now,
+        // before anything later in the file, as when the data comes in smaller pieces
+        if let Some(e) = self.z.error() {
+            return Err(zerr(e.clone()));
+        }
         Ok(extra)
     }
 

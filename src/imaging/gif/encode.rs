@@ -2,13 +2,12 @@
 
 use super::super::anim::frame_rgba8;
 use super::super::lzw;
-use super::super::quantize::quantize_with;
+use super::super::quantize::{quantize_with, KeyMap};
 use super::super::{
     AnimFrame, AnimatedRaster, Blend, ConvertOptions, Delay, Depth, Dispose, Dither, ImageMeta, ImagingError, Mode,
     PixelFormat, QuantizeOptions, Raster,
 };
 use super::{COMMENT_KEY, XMP_KEY};
-use std::collections::HashMap;
 
 /// Which colour tables [`encode_animated`] writes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -227,7 +226,7 @@ fn key(c: [u8; 4]) -> u32 {
 
 /// The indices of `rgba` in `pal` when every colour is in it exactly.
 fn exact(rgba: &[u8], pal: &[[u8; 4]]) -> Option<Vec<u8>> {
-    let mut at: HashMap<u32, u8> = HashMap::new();
+    let mut at: KeyMap<u8> = KeyMap::default();
     for (k, &c) in pal.iter().enumerate().rev() {
         at.insert(key(c), k as u8);
     }
@@ -236,7 +235,7 @@ fn exact(rgba: &[u8], pal: &[[u8; 4]]) -> Option<Vec<u8>> {
 
 /// Whether `rgba` has at most 256 distinct colours.
 fn few_colours(rgba: &[u8]) -> bool {
-    let mut seen: HashMap<u32, ()> = HashMap::new();
+    let mut seen: KeyMap<()> = KeyMap::default();
     for &c in rgba.as_chunks::<4>().0 {
         seen.insert(key(c), ());
         if seen.len() > 256 {

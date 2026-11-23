@@ -897,3 +897,108 @@ fn probe_and_reader() {
     assert!(dec.feed(&bad).is_err());
     assert!(dec.feed(b"more").is_err(), "errors are sticky");
 }
+
+/// Bits written least significant first, as DEFLATE packs them.
+#[derive(Default)]
+struct Bits {
+    out: Vec<u8>,
+    acc: u64,
+    n: u32,
+}
+
+impl Bits {
+    fn put(&mut self, v: u32, n: u32) {
+        self.acc |= (v as u64) << self.n;
+        self.n += n;
+        while self.n >= 8 {
+            self.out.push(self.acc as u8);
+            self.acc >>= 8;
+            self.n -= 8;
+        }
+    }
+
+    /// A Huffman code, most significant bit first.
+    fn code(&mut self, v: u32, n: u32) {
+        self.put(v.reverse_bits() >> (32 - n), n);
+    }
+
+    fn done(mut self) -> Vec<u8> {
+        if self.n > 0 {
+            self.out.push(self.acc as u8);
+        }
+        self.out
+    }
+}
+
+/// A zlib stream of `raw` in one stored block, followed by a fixed block copying from too far back.
+fn zlib_then_far_copy(raw: &[u8]) -> Vec<u8> {
+    let mut z = vec![0x78, 0x01, 0x00];
+    z.extend((raw.len() as u16).to_le_bytes());
+    z.extend((!(raw.len() as u16)).to_le_bytes());
+    z.extend(raw);
+    let mut b = Bits::default();
+    b.put(1, 1);
+    b.put(1, 2);
+    b.code(1, 7); // length 3
+    b.code(20, 5); // distance 1025 ..
+    b.put(0, 9);
+    b.code(0, 7); // end of block
+    z.extend(b.done());
+    z.extend([0, 0, 0, 0]);
+    z
+}
+
+#[test]
+fn a_bad_row_before_a_later_stream_error_is_reported_however_the_data_is_fed() {
+    // found by the decode_png fuzz target: fed whole, the inflater reported the stream error first and the
+    // bytes of the last rows were lost, so the bad row was never seen
+    let rgb = gen_img(6, 5, 2, 8, 4, false);
+    let mut pal = gen_img(6, 5, 3, 8, 5, false);
+    pal.palette.truncate(4);
+    for (i, p) in pal.px.iter_mut().enumerate() {
+        p[0] = if i == 29 { 9 } else { (i % 4) as u16 };
+    }
+    let d = DecodeOptions::default();
+    for (img, row) in [(&rgb, "bad filter type 7"), (&pal, "palette index 9 is past the end of the palette")] {
+        let mut raw = raw_data(img, false, 0);
+        if img.ct == 2 {
+            let last = raw.len() - (1 + 6 * 3);
+            raw[last] = 7;
+        }
+        let mut bad_sum = zlib(&raw);
+        *bad_sum.last_mut().unwrap() ^= 1;
+        for z in [bad_sum, zlib_then_far_copy(&raw)] {
+            let mut c = chunks(img, false, 0, 1 << 20, vec![], vec![], vec![]);
+            let at = c.iter().position(|x| &x.0 == b"IDAT").unwrap();
+            c[at].1 = z;
+            let f = assemble(&c).0;
+            let whole = err_of(&f, &d);
+            assert!(whole.starts_with(row), "{whole}");
+            for size in 1..=97 {
+                let e = in_pieces(&f, size, &d).map(|_| ()).unwrap_err().to_string();
+                assert_eq!(e, whole, "pieces of {size}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stream_error_comes_before_a_later_bad_crc() {
+    // found by the decode_png fuzz target after the inflater began returning bytes before an error: a bad zlib
+    // checksum in an IDAT chunk whose own CRC is bad too gives the checksum error however the file is fed
+    let f = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+        0x00, 0x10, 0x00, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x00, 0x00, 0xbf, 0xda, 0xd0, 0x88, 0x00, 0x00, 0x00,
+        0x3e, 0x49, 0x44, 0x41, 0x54, 0x78, 0x5e, 0x01, 0x33, 0x00, 0xcc, 0xff, 0x01, 0x10, 0x82, 0xe3, 0x22, 0x09,
+        0xc5, 0x60, 0xbc, 0x16, 0xe0, 0xe9, 0x2f, 0xf5, 0x21, 0x00, 0x22, 0x02, 0xd4, 0x2a, 0xe0, 0xf4, 0x05, 0x4a,
+        0x90, 0x01, 0xea, 0xfd, 0x13, 0x29, 0xe6, 0x0d, 0x1a, 0xce, 0x01, 0x95, 0xfd, 0x1c, 0x14, 0x88, 0x49, 0x44,
+        0xf2, 0xf2, 0x8a, 0x14, 0x10, 0xe5, 0x08, 0x8c, 0xba, 0x2b, 0xa1, 0x16, 0x13, 0x8e, 0xc8, 0x32, 0x1b, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let d = DecodeOptions::default();
+    let whole = err_of(&f, &d);
+    assert!(whole.starts_with("bad image data: the zlib checksum does not match"), "{whole}");
+    for size in 1..=f.len() {
+        assert_eq!(in_pieces(&f, size, &d).map(|_| ()).unwrap_err().to_string(), whole, "pieces of {size}");
+    }
+}

@@ -28,7 +28,7 @@ impl Default for QuantizeOptions {
 
 /// A hasher for packed RGBA keys (deterministic, in-house).
 #[derive(Default)]
-struct KeyHasher(u64);
+pub(crate) struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
     fn finish(&self) -> u64 {
@@ -40,11 +40,15 @@ impl Hasher for KeyHasher {
         }
     }
     fn write_u32(&mut self, n: u32) {
-        self.0 = (n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        // the high half folded down: the table picks buckets by the low bits, which of the product alone depend
+        // only on the key's low byte (alpha, 255 for every opaque colour)
+        let h = (n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = h ^ (h >> 32);
     }
 }
 
-type KeyMap<V> = HashMap<u32, V, BuildHasherDefault<KeyHasher>>;
+/// A map keyed by a colour's bytes as a `u32`, with a quick hash (also the GIF writer's colour lookups).
+pub(crate) type KeyMap<V> = HashMap<u32, V, BuildHasherDefault<KeyHasher>>;
 
 /// A colour in the quantizer's space: premultiplied red, green, blue (x alpha, 0..=65025) and alpha x 255, the
 /// space in which palette distances are measured.

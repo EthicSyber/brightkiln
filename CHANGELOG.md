@@ -621,6 +621,47 @@
   frame coding (chunks per frame, canvases, the wrong length), the text form's samples and errors, the
   `webp_lossy_roundtrip` fuzz target with targets and two-frame animations, and the Pillow cross-check composing
   our lossy animations exactly as we do.
+- Piece 4j1, two bug fixes and the profiling kit. `compress::Inflater::decompress` no longer loses the bytes it wrote
+  before an error: such a call returns them with `Status::OutputFull` and the next call (or `finish`) returns the
+  error, so a PNG with a bad row (a bad filter type, a palette index past the palette) followed by a later DEFLATE
+  error (a bad checksum, a distance too far back) gives the row error however it is fed (it gave the DEFLATE error
+  when fed whole; `inflate` / `inflate_with` results are unchanged), and the PNG decoder reports such a held error at
+  the end of each piece it feeds, so it still comes before a later bad chunk CRC. `webp::encode_animated` composes as
+  libwebp does (`OverMath::Libwebp`) where it builds frames from composed canvases (the composed path, and the pixels
+  added to a widened `Source` frame), so a file plays the same in libwebp whichever way it was written (they were off
+  by a level, up to 17 for nearly clear pixels, where partly clear pixels were drawn over others); and when frames
+  have alpha, the frames as they would be written (widened, Previous on the first frame written as Background) are
+  composed as libwebp plays them and compared with the animation's canvases, the composed path taken where they
+  differ (libwebp draws some frames after a cleared one without blending: a frame widened to cover the canvas and
+  cleared, or a first frame with Previous, made the next frame one level off). Two round-trip tests and the
+  `animation_roundtrip` fuzz target's WebP case now compare canvases composed as libwebp does. A PNM (or PAM, PFM)
+  with a width or height of 0 is an error ("PNM image has no pixels", as QOI; it decoded to an empty image, and
+  `decode_animated` gave an animation its own `validate` refused; found by `decode_animation`). The lossy bench's
+  alpha row measures as the tests do (colour times alpha, with the alpha; the alpha's own PSNR beside it).
+  `tests/imaging_profile.rs` (ignored workloads for Instruments) and `scripts/profile_top.py` (top functions of an
+  `xctrace` export). Tests: the PNG files fed whole and in pieces of 1 to 97 bytes (and a fuzz-found file with a bad
+  zlib checksum and a bad IDAT CRC), PNM files without pixels, the inflater's bytes before an error for every piece
+  and output size, and the writer composing as libwebp (a Previous frame, a widened Source frame, the covering
+  cleared frame, Previous on the first frame, found by `animation_roundtrip`); cross-checked with `anim_dump` and
+  Pillow on 28 animations (174 frames).
+- Piece 4j2a, speed with every result bit-identical: the GIF quantizer, the nearest-colour search and lossy WebP
+  decoding. The quantizer's colour hash folds its high bits down (buckets were picked by bits that depend only on
+  alpha, so opaque colours collided), and 8-bit RGB to RGBA conversion copies bytes where the per-pixel path is
+  checked to give just that. Indexed conversion (`convert`, `to_indexed`, the GIF writer) finds the nearest colour
+  through cells (32 levels of red, green and blue by five bands of alpha), each keeping in palette order the entries
+  that can be nearest to some colour in it, so lookups measure a few entries and still find the full scan's (the
+  first on a tie); the cells are made only past 1 024 lookups, so small images keep the plain scan; without
+  dithering, 8-bit RGB or RGBA pixels are looked up as their bytes where that is checked to match. The GIF writer's
+  colour lookups use the quantizer's hash. Lossy WebP decoding reads tokens with the bit reader in locals, uses
+  libwebp's shortcut transform for blocks with only coefficients 0, 1 and 4, and clears only the coefficient blocks
+  it used. On the sandbox, per 6 MP picture (one thread): quantize 1 090 to 90 ms, the mapping 2 868 to 127 ms, the
+  bench's 8-frame photo GIF 10.4 to 0.72 s; lossy decoding 3 to 6% fewer instructions. Checked by 161 lossy decodes
+  (84 cwebp files at 15 settings, 77 of ours), 768 palettes and indexed conversions (8 pictures in 8- and 16-bit RGB,
+  RGBA and grey, 5 palettes including one of repeated entries, 7 dithers, 1 and 2 threads) and 212 GIF files, all
+  byte for byte against 4j1, and by lib tests of the cell search against the full scan and of the byte shortcuts
+  against the per-pixel path. `tests/imaging_profile.rs` workloads run `BK_PROFILE_SECS` seconds (10 by default);
+  `dev/checks.md` profiles with macOS's `sample` (Instruments' `xctrace` needs the full Xcode), so
+  `scripts/profile_top.py` is gone.
 
 ## 0.32.0 (2026-11-11)
 

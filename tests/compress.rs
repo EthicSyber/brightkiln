@@ -548,6 +548,32 @@ fn limits_and_sticky_errors() {
     inf.reset();
     let p = inf.decompress(&[0x01, 0x01, 0x00, 0xFE, 0xFF, b'q'], &mut buf).unwrap();
     assert_eq!((p.status, &buf[..p.written]), (Status::Done, &b"q"[..]));
+    // bytes written before an error come first, the error with the next call, however the input is cut
+    let s2 = [0x00, 0x05, 0x00, 0xFA, 0xFF, b'h', b'e', b'l', b'l', b'o', 0x07];
+    let mut inf = Inflater::new(&InflateOptions::new(Format::Raw));
+    let mut big = [0u8; 64];
+    let p = inf.decompress(&s2, &mut big).unwrap();
+    assert_eq!((p.consumed, p.written, p.status, &big[..5]), (11, 5, Status::OutputFull, &b"hello"[..]));
+    let e = inf.decompress(&[], &mut big).unwrap_err();
+    assert_eq!((e.kind, e.message.as_str(), e.offset), (ErrorKind::Format, "invalid block type", 11));
+    assert_eq!(inf.finish().unwrap_err(), e);
+    assert_eq!(inflate(&s2, Format::Raw).unwrap_err(), e);
+    for size in 1..=s2.len() {
+        for room in [1, 2, 3, 64] {
+            let mut inf = Inflater::new(&InflateOptions::new(Format::Raw));
+            let (mut got, mut at, mut buf) = (Vec::new(), 0, vec![0u8; room]);
+            let err = loop {
+                match inf.decompress(&s2[at..(at + size).min(s2.len())], &mut buf) {
+                    Ok(p) => {
+                        at += p.consumed;
+                        got.extend_from_slice(&buf[..p.written]);
+                    }
+                    Err(e) => break e,
+                }
+            };
+            assert_eq!((got.as_slice(), &err), (&b"hello"[..], &e), "pieces of {size}, room {room}");
+        }
+    }
     // an unfinished stream
     let mut inf = Inflater::new(&InflateOptions::new(Format::Zlib));
     inf.decompress(&s[..10], &mut vec![0u8; 9000]).unwrap();

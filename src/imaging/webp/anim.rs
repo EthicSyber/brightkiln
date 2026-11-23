@@ -8,7 +8,7 @@ use super::{
     image_info, is_image, le24, lossless, lossy, metadata, parse, soft, DecodeOptions, File, WebpHeader, ALPHA_FLAG,
     ANIMATION_FLAG, EXIF_FLAG, ICC_FLAG, XMP_FLAG,
 };
-use crate::imaging::anim::{changed, frame_rgba8};
+use crate::imaging::anim::{changed, frame_rgba8, has_alpha};
 use crate::imaging::{
     AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Dispose, ErrorKind, ImagingError, PixelFormat, Raster,
 };
@@ -308,6 +308,11 @@ fn ms(d: Delay) -> u32 {
     d.ms_rounded().min(0xFF_FFFF) as u32
 }
 
+/// How the writer composes canvases: as libwebp does, so a file plays the same whichever way it was written.
+fn libwebp() -> ComposeOptions {
+    ComposeOptions { over: crate::imaging::OverMath::Libwebp, ..ComposeOptions::default() }
+}
+
 /// The frames as they are, widened where their offsets are odd; `None` when the animation must be written from
 /// its composed canvases instead.
 fn direct(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<Vec<Out>>, ImagingError> {
@@ -315,22 +320,22 @@ fn direct(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<Vec<Out>
         return Ok(None);
     }
     let odd = anim.frames.iter().any(|f| (f.x | f.y) & 1 == 1);
-    let mut pics = if odd { Some(anim.canvases(&ComposeOptions::default())?) } else { None };
+    let mut pics = if odd { Some(anim.canvases(&libwebp())?) } else { None };
     let mut before: Option<Raster> = None;
-    let mut out = Vec::with_capacity(anim.frames.len());
-    for (i, f) in anim.frames.iter().enumerate() {
+    // the frames as they will be written
+    let mut written = AnimatedRaster::new(anim.width, anim.height);
+    for f in &anim.frames {
         let clear = f.dispose != Dispose::None;
         let (raster, x, y) = if (f.x | f.y) & 1 == 1 {
             match widen(&f.raster, (f.x, f.y), f.blend == Blend::Source, clear, before.as_ref())? {
-                Some((r, x, y)) => (std::borrow::Cow::Owned(r), x, y),
+                Some(w) => w,
                 None => return Ok(None),
             }
         } else {
-            (std::borrow::Cow::Borrowed(&f.raster), f.x, f.y)
+            (f.raster.clone(), f.x, f.y)
         };
-        let (w, h) = (raster.width(), raster.height());
-        let (stream, alpha) = encode_frame(i, &raster, opts)?;
-        out.push(Out { stream, x, y, w, h, ms: ms(f.delay), source: f.blend == Blend::Source, clear, alpha });
+        let dispose = if clear { Dispose::Background } else { Dispose::None };
+        written.frames.push(AnimFrame { raster, x, y, dispose, ..f.clone() });
         if let Some(p) = pics.as_mut() {
             let mut pic = p.next().unwrap_or_else(|| Err(ImagingError::invalid("no canvas")))?;
             if clear {
@@ -341,7 +346,33 @@ fn direct(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<Vec<Out>
             before = Some(pic);
         }
     }
+    // libwebp decides from the frames as written which ones it draws without blending (key frames, and pixels
+    // inside a cleared frame): a widened frame, or Previous on the first frame written as Background, can change
+    // that where pixels are not opaque, so then the frames must play as the animation does
+    if anim.frames.iter().any(|f| has_alpha(&f.raster)) && !plays_the_same(anim, &written)? {
+        return Ok(None);
+    }
+    let mut out = Vec::with_capacity(written.frames.len());
+    for (i, (f, g)) in written.frames.iter().zip(&anim.frames).enumerate() {
+        let (w, h) = (f.raster.width(), f.raster.height());
+        let (stream, alpha) = encode_frame(i, &f.raster, opts)?;
+        let (source, clear) = (g.blend == Blend::Source, f.dispose != Dispose::None);
+        out.push(Out { stream, x: f.x, y: f.y, w, h, ms: ms(g.delay), source, clear, alpha });
+    }
     Ok(Some(out))
+}
+
+/// Whether two animations on one canvas give the same canvases composed as libwebp does (colour under clear pixels
+/// not counted).
+fn plays_the_same(a: &AnimatedRaster, b: &AnimatedRaster) -> Result<bool, ImagingError> {
+    for (p, q) in a.canvases(&libwebp())?.zip(b.canvases(&libwebp())?) {
+        let (p, q) = (p?.to_bytes(), q?.to_bytes());
+        let same = |u: &[u8; 4], v: &[u8; 4]| u == v || (u[3] == 0 && v[3] == 0);
+        if !p.as_chunks::<4>().0.iter().zip(q.as_chunks::<4>().0).all(|(u, v)| same(u, v)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The animation from its composed canvases: each frame the rectangle that changed, drawn with
@@ -349,7 +380,7 @@ fn direct(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<Vec<Out>
 fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, ImagingError> {
     let mut prev: Option<Raster> = None;
     let mut out = Vec::with_capacity(anim.frames.len());
-    for (i, (pic, f)) in anim.canvases(&ComposeOptions::default())?.zip(&anim.frames).enumerate() {
+    for (i, (pic, f)) in anim.canvases(&libwebp())?.zip(&anim.frames).enumerate() {
         let pic = pic?;
         let (r, x, y) = match &prev {
             None => (pic.clone(), 0, 0),
@@ -377,11 +408,18 @@ fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, Ima
 ///   is written as [`Dispose::Background`], the same on a clear canvas). WebP frames start at even offsets: a
 ///   frame at an odd one is widened by a pixel left or up, the pixels added clear for a [`Blend::Over`] frame and
 ///   taken from the canvas before it for a [`Blend::Source`] frame, so the canvases are unchanged.
-/// - Animations WebP cannot say that way (a [`Dispose::Previous`] frame after the first, or a widened frame
-///   cleared afterwards over pixels that were not clear) are written from their composed canvases (composed with
-///   [`OverMath::Exact`](crate::imaging::OverMath::Exact)): each frame the rectangle that changed, replacing what
-///   was there. Composing a file of lossless frames gives the same canvases; lossy frames give canvases close to
-///   them, not the same (and, with [`EncodeOptions::exact`] off, other colours under clear pixels).
+/// - Animations WebP cannot say that way are written from their composed canvases: each frame the rectangle that
+///   changed, replacing what was there. That is a [`Dispose::Previous`] frame after the first, a widened frame
+///   cleared afterwards over pixels that were not clear, and frames that, as written (widened, or Previous on the
+///   first frame written as Background), libwebp would draw differently: it draws some frames after a cleared one
+///   without blending, which matters where pixels are not opaque.
+/// - Where the writer composes (those canvases, and the pixels added to a widened [`Blend::Source`] frame), it
+///   composes as libwebp does ([`OverMath::Libwebp`](crate::imaging::OverMath::Libwebp)), the rounding players
+///   use for frames written as they are, so a file plays the same whichever way it was written. Composing a file
+///   of lossless frames with [`OverMath::Libwebp`](crate::imaging::OverMath::Libwebp) gives the animation's own
+///   canvases composed that way (with [`OverMath::Exact`](crate::imaging::OverMath::Exact) too where frames were
+///   written as they are); lossy frames give canvases close to them, not the same (and, with
+///   [`EncodeOptions::exact`] off, other colours under clear pixels).
 /// - Durations are rounded to milliseconds (at most 16 777 215); [`AnimatedRaster::plays`] becomes the loop count
 ///   (at most 65 535) and [`AnimatedRaster::background`] the background colour (transparent black when unset).
 /// - Errors: a canvas over 16 777 216 pixels on a side, a frame (after widening) over 16 384 (16 383 for a lossy

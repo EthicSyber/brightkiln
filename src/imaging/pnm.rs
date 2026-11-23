@@ -70,6 +70,14 @@ impl Cursor<'_> {
 }
 
 /// The size, channels and bytes per sample of a PNM or PFM file, from its header alone.
+/// An image with no pixels (a width or height of 0) is an error, as in the other formats.
+fn no_pixels(w: u64, h: u64) -> Result<(), ImagingError> {
+    if w == 0 || h == 0 {
+        return Err(ImagingError::format("PNM image has no pixels"));
+    }
+    Ok(())
+}
+
 pub(crate) fn header(bytes: &[u8]) -> Result<(u64, u64, usize, usize), ImagingError> {
     if bytes.len() < 2 || bytes[0] != b'P' {
         return Err(ImagingError::format("not a PNM file"));
@@ -84,6 +92,7 @@ pub(crate) fn header(bytes: &[u8]) -> Result<(u64, u64, usize, usize), ImagingEr
             let bitmap = kind == b'1' || kind == b'4';
             let maxval = if bitmap { 1 } else { c.number()? };
             let channels = if matches!(kind, b'3' | b'6') { 3 } else { 1 };
+            no_pixels(w, h)?;
             Ok((w, h, channels, size(maxval)))
         }
         b'7' => {
@@ -109,11 +118,13 @@ pub(crate) fn header(bytes: &[u8]) -> Result<(u64, u64, usize, usize), ImagingEr
             if !(1..=4).contains(&depth) {
                 return Err(ImagingError::format("unsupported PAM depth"));
             }
+            no_pixels(w, h)?;
             Ok((w, h, depth as usize, size(maxval)))
         }
         b'f' | b'F' => {
             let w = c.number()?;
             let h = c.number()?;
+            no_pixels(w, h)?;
             Ok((w, h, if kind == b'F' { 3 } else { 1 }, 4))
         }
         _ => Err(ImagingError::format("not a PNM file")),
@@ -186,6 +197,7 @@ fn decode_samples(
     if !(1..=65535).contains(&maxval) {
         return Err(ImagingError::format("PNM maximum value must be 1 to 65535"));
     }
+    no_pixels(w, h)?;
     limits.check(w, h)?;
     let n = w * h * channels as u64;
     let wide = maxval > 255;
@@ -271,6 +283,7 @@ fn decode_pfm(c: &mut Cursor<'_>, color: bool, limits: &Limits) -> Result<Raster
         .filter(|v: &f64| v.is_finite() && *v != 0.0)
         .ok_or_else(|| ImagingError::format("PFM header has a bad scale"))?;
     c.end_header()?;
+    no_pixels(w, h)?;
     limits.check(w, h)?;
     let ch = if color { 3 } else { 1 };
     let n = (w * h * ch) as usize;
