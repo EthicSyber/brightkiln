@@ -1,5 +1,4 @@
-# pieces 4k3a + 4k3b (one tarball): arithmetic coding, scan scripts, extended XMP. Existing JPEG rows keep their
-# FNV-1a; the two arithmetic rows' are the sandbox's (integer arithmetic only, the same everywhere).
+# piece 4k3c: docs only (the arithmetic coding docs, the reference-decoder findings); a short check.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   test <file>                  integration tests (release, together)
@@ -8,24 +7,4 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 lib jpeg
-lib md5
-lib batch::text
 test imaging_jpeg_arith_encode
-test imaging_jpeg_scripts
-test imaging_jpeg_precision
-test imaging_jpeg_encode
-test imaging_jpeg
-test imaging_tiff_jpeg_encode
-test imaging_batch_text
-pytest test_encode_reference.py
-bench imaging_lossy_bench lossy_encoders
-fnv quality 50, 4:2:0|156ced128ce74110
-fnv quality 75, 4:2:0|0478ae924d910858
-fnv quality 90, 4:2:0|6734d57485cf8888
-fnv quality 75, standard tables|687e1707c6f6edee
-fnv quality 75, progressive|8ab9f9b224639436
-fnv quality 90, 4:4:4|d6f80a1798ad003c
-fnv quality 75, 4:2:0, 12-bit|0c92c065a9904f6d
-fnv quality 90, 4:4:4, 12-bit|eb7614f011336c59
-fnv quality 75, 4:2:0, arithmetic|4f1ce1cc3b3101ce
-fnv quality 75, prog., arithmetic|8b9ae2522f8b21f4

@@ -338,6 +338,14 @@ module others will reuse.
   chunks of up to 65 458 bytes under a `minimal_xmp` main packet; an extended entry is written as given with the
   main packet's GUID set to its MD5. Raw extended chunks in `jpeg_segments` are skipped when extended XMP is written.
 - `md5::digest` / `hex_upper`: RFC 1321 with its table as literals (no floating point at run time).
+- Reference behaviour (4k3c): Thomas Richter's libjpeg, the JPEG committee's reference implementation (pip
+  `pylibjpeg-libjpeg` 2.5.0), decodes every arithmetic-coded lossless file of a sweep (all predictors, point
+  transforms 0 to 3, precisions 2 to 16, grey, RGB and CMYK, every restart setting, 16-bit noise; 315 files) to
+  exactly the samples it gives for the Huffman twin, and every arithmetic DCT file (24, 8 and 12-bit, sequential
+  and progressive, restarts) to the twin's pixels; libjpeg-turbo gives exactly the expected samples for all 315
+  Huffman files. With a point transform the reference starts each prediction from 2^(P - 1), not the standard's
+  2^(P - Pt - 1) (H.1.2.1), which libjpeg-turbo and our decoder use: its output differs for such files in either
+  coding alike, so the comparison is twin against twin.
 - Reference behaviour (4k3b): `jpegtran -scans` with the same script gives our scan data byte for byte (Huffman
   with `-optimize`, and arithmetic); exiftool reads our extended XMP whole (`-validate` OK, 3 000 keywords).
 

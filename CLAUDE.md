@@ -21,7 +21,8 @@ A piece's prompt says what is new (goal, scope, anything that overrides these fi
   prompt asks for one, and write code only after it is approved.
 - Lean mode: short messages, no restating, long work in background jobs, few polls.
 - Deliver one tarball of changed and new files against the base commit (say which files are deleted), applied with
-  `cd ~/Downloads/bk/brightkiln-0.4.1 && tar xf ~/Downloads/<name>.tar.gz`, plus one CHANGELOG bullet for the piece.
+  `cd ~/Downloads/bk/brightkiln-0.4.1 && tar xmf ~/Downloads/<name>.tar.gz` (`m`: files get the time they are
+  unpacked, so cargo rebuilds them), plus one CHANGELOG bullet for the piece.
 - The maintainer runs `scripts/test_all.sh` and the benches on an M4 Pro Mac, then commits.
 - Add what a piece teaches to `dev/sandbox.md` (or the other `dev/` files) in the same delivery.
 

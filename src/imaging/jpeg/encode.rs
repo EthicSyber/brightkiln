@@ -112,7 +112,8 @@ pub struct EncodeOptions {
     /// The entropy coding (default [`Coding::Huffman`]). [`Coding::Arithmetic`] codes every process (sequential,
     /// progressive and lossless, at any precision) with the standard's adaptive binary arithmetic coder and its
     /// default conditioning (no DAC segment): a smaller file with the same pixels; `optimize` is not used. Fewer
-    /// programs read arithmetic-coded files (libjpeg-turbo does).
+    /// programs read arithmetic-coded files: libjpeg-turbo does (but not lossless ones in every build), while
+    /// Pillow cannot read any over about 64 KB, and many viewers none at all.
     pub coding: Coding,
     /// A progressive file's scans, in order, in place of the built-in progression (default `None`; with
     /// `progressive` only, an error otherwise). The script must be one the standard allows (its G.1.1.1), and

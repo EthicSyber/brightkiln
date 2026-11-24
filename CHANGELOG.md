@@ -785,6 +785,12 @@
   given with the main packet's GUID set; exiftool reads ours whole. Existing files unchanged (2 191 checked).
   `jpeg_roundtrip` also writes both codings and random scripts (55 700 runs in 10 minutes), `decode_jpeg` ran on
   extended XMP seeds (14 400 runs in 7 minutes), no crash. 4k (TIFF JPEG and the JPEG writer) done but for speed.
+- Piece 4k3c, the last cross-check: the JPEG committee's reference decoder (Thomas Richter's libjpeg) reads all 315
+  arithmetic-coded lossless files of a sweep (every predictor, point transforms, precisions 2 to 16, grey, RGB,
+  CMYK, restarts, 16-bit noise) exactly as their Huffman twins, and 24 arithmetic DCT files as theirs;
+  libjpeg-turbo gives the expected samples for all the Huffman files. `jpeg::EncodeOptions::coding`'s docs now say
+  which readers take arithmetic-coded files (Pillow none over about 64 KB). No code changed. Tarballs are now applied
+  with `tar xmf` (CLAUDE.md): `xf` kept the sandbox's file times, and cargo then reused older builds.
 
 ## 0.32.0 (2026-11-11)
 

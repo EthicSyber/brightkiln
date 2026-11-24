@@ -379,3 +379,23 @@ GitHub). None of this applies on the maintainer's Mac.
 - `jpegtran -scans file` takes the cjpeg script syntax (`0,1,2: 0-0, 0, 2;` per scan) and with `-optimize` writes
   Huffman tables built as ours are, so the scan data can be compared byte for byte too.
 - exiftool stops at 1 000 list items with a minor warning; `-m` reads them all. `exiftool -v2` shows the GUID.
+
+## The reference decoder (4k3c)
+
+- `pip install --break-system-packages pylibjpeg pylibjpeg-libjpeg` gives Thomas Richter's libjpeg (the JPEG
+  committee's reference implementation): `libjpeg.decode(bytes)` reads every process, arithmetic lossless included
+  (which imagecodecs' libjpeg-turbo build refuses). Pass the file's bytes, not a numpy array. It returns the coded
+  samples (CMYK as stored, inverted with an Adobe segment); with a point transform its first-sample prediction is
+  2^(P - 1) rather than the standard's 2^(P - Pt - 1), so compare such files against their Huffman twins through
+  it, and against libjpeg-turbo for the samples.
+- The sweep: a temporary example (not kept) wrote 630 lossless files (predictors 1 to 7, point transforms 0, 1
+  and 3, precisions 2 to 16, grey / RGB / CMYK, restarts none, rows of 1 and 3, two rows of MCUs; both codings) and
+  24 DCT pairs with a list of their settings; `/home/claude/scripts/xcref.py` and two short scripts compared them.
+
+## Applying tarballs (found in 4k)
+
+- `tar xf` restores the sandbox's modification times. When a tarball is applied after a build on the Mac that is
+  newer than its files, cargo's mtime check keeps the old build: 4k2a, 4k2b and 4k3's focused checks compiled
+  their tests against the 4k1 library ("no field named `precision`") while the release benches had rebuilt. The
+  apply command is `tar xmf` (CLAUDE.md); after an `xf`, `touch` the sources (`find src tests fuzz/fuzz_targets
+  -name '*.rs' -exec touch {} +`) or `cargo clean`.

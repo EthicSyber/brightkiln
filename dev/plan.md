@@ -62,6 +62,8 @@ it did.
 - 4k3b progressive scan scripts (`jpeg::EncodeOptions::scans`, `ScanScript` of up to 32 `Scan`s, text form
   `"scans"`) and extended XMP, written (a long packet, or the `XML:com.adobe.xmp.extended` entry) and read (that
   entry, after its GUID and MD5 check out) (4k3a and 4k3b came as one tarball; 4k3 done)
+- 4k3c cross-check gap closed: the JPEG committee's reference decoder reads our arithmetic-coded lossless files
+  (as their Huffman twins), and the `coding` docs say which readers take arithmetic-coded files
 
 ## Next, in order
 
@@ -99,7 +101,9 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing: no DAC segment is written (the default conditioning only); scan scripts hold up to 32 scans; a
   long XMP packet goes whole into extended XMP (properties are not split between the main and extended packets).
-  Pillow cannot read arithmetic-coded files over about 64 KB (its own limit, jpegtran's files too).
+  Pillow cannot read arithmetic-coded files over about 64 KB (its own limit, jpegtran's files too); the reference
+  decoder (pylibjpeg-libjpeg) predicts the first sample differently from the standard when there is a point
+  transform (its issue, noted in `dev/internals.md`).
 
 - Lossy WebP token decoding is about half of a decode with many tokens; 4j2a took 3 to 6% of the instructions (the
   bit reader is libwebp's own scalar form); the loop filter and the YUV conversion are next.
