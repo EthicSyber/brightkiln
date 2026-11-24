@@ -287,6 +287,21 @@ module others will reuse.
   of 4 095 of our decoder; at the same quality and subsampling with optimized tables our files are 0.997 to 1.003
   times its size with the same PSNR (within 0.02 dB).
 
+## Lossless JPEG writing (`jpeg/encode_ll.rs`, 4k2b)
+
+- `encode` (called from `encode::encode` when `lossless` is set): the colour (grey, CMYK or RGB by default), the
+  precision (the raster's 8 or 16 bits by default), `planes` (the samples through `encode::source`, 8 or 16-bit,
+  rounded to the precision by `reduce`, which gives back exactly the samples the decoder widens, at every precision
+  from 2 to 16; CMYK inverted as with an Adobe segment; shifted by the point transform), then `walk` twice (counts,
+  then the data): the prediction exactly as `decode::ll_mcu` (half the range for the first sample of the scan and of
+  each interval, the left sample for the rest of that row, the sample above for the first column), differences
+  modulo 2^16 in -32 768..=32 767 (size 16 for -32 768, no extra bits). One optimized table per component (DHT ids
+  0 to 3), components 'R' 'G' 'B' for RGB, 1.. otherwise, Tq 0. Restart intervals must be whole rows (the standard's
+  rule; libjpeg-turbo refuses others; our decoder reads both).
+- Reference behaviour (4k2b): libjpeg-turbo 3.2.1 (imagecodecs' `jpeg8`) decodes every file exactly as our decoder,
+  as does `jpegsof3` (which reads no restart markers); sizes 0.99 to 1.01 times libjpeg-turbo's with the same
+  predictor.
+
 ## TIFF JPEG writing (`tiff/encode.rs`, `jpeg::Page`, 4k1)
 
 - `jpeg/encode.rs`: `coefficients` takes a `Region` (a rectangle of the source raster, repeated past its right and

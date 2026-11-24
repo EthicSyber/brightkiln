@@ -350,6 +350,13 @@ impl Text for jpeg::QuantTables {
     }
 }
 
+fn jpeg_lossless(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::Lossless) {
+    let d = jpeg::Lossless::default();
+    o.opt("predictor", &mut v.predictor, &d.predictor);
+    o.opt("point_transform", &mut v.point_transform, &d.point_transform);
+}
+super::io::text_struct!(jpeg::Lossless, jpeg_lossless);
+
 fn jpeg_options(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::EncodeOptions) {
     let d = jpeg::EncodeOptions::default();
     o.opt("quality", &mut v.quality, &d.quality);
@@ -368,6 +375,7 @@ fn jpeg_options(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::EncodeOptions) {
     o.opt("write_comments", &mut v.write_comments, &d.write_comments);
     o.opt("write_segments", &mut v.write_segments, &d.write_segments);
     o.opt("precision", &mut v.precision, &d.precision);
+    o.some("lossless", &mut v.lossless);
     if let Err(e) = jpeg::check_options(v) {
         o.check_all(false, &e.message);
     }

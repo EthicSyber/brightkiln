@@ -1,9 +1,10 @@
 #![no_main]
 //! The JPEG encoder: any raster (every mode, depth and space, palettes short or long, any alpha) with any options
 //! never panics; whatever encodes decodes strictly with our decoder at the same size, without warnings, and the
-//! progressive file decodes to the same pixels as the baseline one, at 8 and 12 bits. JPEG files that decode are written again too.
+//! progressive file decodes to the same pixels as the baseline one, at 8 and 12 bits; lossless files decode to the
+//! raster's own samples where they hold them unchanged. JPEG files that decode are written again too.
 use brightkiln::imaging::jpeg::{
-    self, AlphaFill, DecodeOptions, EncodeOptions, JpegColor, QuantTables, Restart, Subsampling,
+    self, AlphaFill, DecodeOptions, EncodeOptions, JpegColor, Lossless, QuantTables, Restart, Subsampling,
 };
 use brightkiln::imaging::{ColorSpace, Depth, ImageMeta, Limits, Mode, PixelFormat, Raster};
 use libfuzzer_sys::fuzz_target;
@@ -14,7 +15,11 @@ fn check(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
         // the errors the options or the image can cause; anything else is a failure
         Err(e) => {
             let m = &e.message;
-            assert!(m.contains("not opaque") || m.contains("restart interval") || m.contains("does not fit"), "{m}");
+            let lossless = m.contains("lossless") || m.contains("point transform");
+            assert!(
+                m.contains("not opaque") || m.contains("restart interval") || m.contains("does not fit") || lossless,
+                "{m}"
+            );
             return;
         }
     };
@@ -22,6 +27,19 @@ fn check(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
     let d = jpeg::decode(&file, &opts).unwrap();
     assert!(d.warnings.is_empty(), "{:?}", d.warnings);
     assert_eq!((d.raster.width(), d.raster.height()), (r.width(), r.height()));
+    if o.lossless.is_some() {
+        // exact when the samples are the raster's own: its depth, no point transform, no alpha changed
+        let f = r.format();
+        let plain = matches!(f.mode, Mode::Grey | Mode::Rgb | Mode::Cmyk)
+            && f.depth != Depth::F32
+            && f.space == ColorSpace::Srgb
+            && o.precision == 0
+            && o.color.is_none();
+        if plain && o.lossless.is_some_and(|l| l.point_transform == 0) {
+            assert_eq!(d.raster.to_bytes(), r.to_bytes());
+        }
+        return;
+    }
     assert_eq!(d.header.precision, if o.precision == 12 { 12 } else { 8 });
     let other = EncodeOptions { progressive: !o.progressive, ..o.clone() };
     match jpeg::encode(r, meta, &other) {
@@ -69,6 +87,19 @@ fuzz_target!(|data: &[u8]| {
         threads: 1 + (head[7] >> 6) as usize,
         precision: if head[2] & 0x40 == 0x40 { 12 } else { 0 },
         ..EncodeOptions::default()
+    };
+    // lossless files: any predictor and point transform, precisions 2 to 16 or the raster's
+    let o = if head[2] & 0x20 == 0x20 {
+        let p = head[5] % 20;
+        EncodeOptions {
+            lossless: Some(Lossless { predictor: 1 + head[9] % 7, point_transform: (head[9] >> 3) % 4 }),
+            precision: if p > 16 || p == 1 { 0 } else { p },
+            progressive: false,
+            color: o.color.filter(|c| !matches!(c, JpegColor::YCbCr | JpegColor::Ycck)),
+            ..o
+        }
+    } else {
+        o
     };
     if head[0] & 1 == 1 {
         // a JPEG file: whatever decodes is written back (with its metadata)

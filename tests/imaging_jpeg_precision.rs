@@ -178,3 +178,179 @@ fn precision_errors() {
     let a = jpeg::encode(&r, &m, &EncodeOptions { precision: 8, ..EncodeOptions::default() }).unwrap();
     assert_eq!(a, jpeg::encode(&r, &m, &EncodeOptions::default()).unwrap());
 }
+
+fn ll(predictor: u8, point_transform: u8) -> EncodeOptions {
+    EncodeOptions { lossless: Some(jpeg::Lossless { predictor, point_transform }), ..EncodeOptions::default() }
+}
+
+/// A noisy picture with flat areas and sharp edges, in `f` (8 or 16-bit).
+fn rough(f: PixelFormat, w: u32, h: u32, seed: u32) -> Raster {
+    let mut s = seed.wrapping_mul(747_796_405).wrapping_add(3);
+    let ch = f.mode.channels();
+    let wide = f.depth == Depth::U16;
+    let mut px = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..ch {
+                s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                let flat = (x / 9 + y / 7 + c as u32).is_multiple_of(3);
+                let v = if flat { (x * 31 + c as u32 * 1000) & 0xFFFF } else { s >> 8 };
+                if wide {
+                    px.extend_from_slice(&(v as u16).to_ne_bytes());
+                } else {
+                    px.push((v >> 8) as u8);
+                }
+            }
+        }
+    }
+    Raster::from_bytes(w, h, f, &px).unwrap()
+}
+
+#[test]
+fn lossless_files_decode_exactly() {
+    let m = ImageMeta::default();
+    let formats = [
+        PixelFormat::GREY8,
+        PixelFormat::RGB8,
+        PixelFormat::new(Mode::Cmyk, Depth::U8),
+        PixelFormat::new(Mode::Grey, Depth::U16),
+        PixelFormat::new(Mode::Rgb, Depth::U16),
+        PixelFormat::new(Mode::Cmyk, Depth::U16),
+    ];
+    for (i, f) in formats.into_iter().enumerate() {
+        let r = rough(f, 37, 23, i as u32);
+        for predictor in 1..=7 {
+            for restart in [Restart::None, Restart::Mcus(37), Restart::Mcus(74), Restart::Rows(2)] {
+                let o = EncodeOptions { restart, ..ll(predictor, 0) };
+                let file = jpeg::encode(&r, &m, &o).unwrap();
+                let d = dec(&file);
+                assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+                assert_eq!(d.header.process, Process::Lossless);
+                assert_eq!(d.header.precision, if f.depth == Depth::U8 { 8 } else { 16 });
+                assert_eq!(d.raster.format(), f, "{f:?}");
+                assert_eq!(d.raster.to_bytes(), r.to_bytes(), "{f:?} predictor {predictor} {restart:?}");
+            }
+        }
+    }
+    // a smooth picture is much smaller than its samples; the predictors differ
+    let smooth = photo16(Mode::Rgb, 64, 64, 9).convert(PixelFormat::RGB8, &ConvertOptions::default()).unwrap();
+    let sizes: Vec<usize> = (1..=7).map(|p| jpeg::encode(&smooth, &m, &ll(p, 0)).unwrap().len()).collect();
+    assert!(sizes.iter().all(|&n| n < 64 * 64 * 3), "{sizes:?}");
+    assert!(sizes.iter().any(|&n| n != sizes[0]), "{sizes:?}");
+}
+
+/// The decoder's widening of a `p`-bit sample to `to` bits.
+fn widen(v: u32, p: u32, to: u32) -> u32 {
+    let (mut o, mut have) = (0u32, 0u32);
+    while have < to {
+        o = (o << p) | v;
+        have += p;
+    }
+    o >> (have - to)
+}
+
+#[test]
+fn lossless_precision_and_point_transform() {
+    let m = ImageMeta::default();
+    for p in 2..=16u32 {
+        let (depth, to) = if p <= 8 { (Depth::U8, 8) } else { (Depth::U16, 16) };
+        let f = PixelFormat::new(Mode::Rgb, depth);
+        let mut s = p * 77;
+        let mut vals = Vec::new();
+        for _ in 0..(19 * 11 * 3) {
+            s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            vals.push((s >> 7) & ((1 << p) - 1));
+        }
+        for pt in [0, 1, p - 1] {
+            let o = EncodeOptions { precision: p as u8, ..ll(1 + (p % 7) as u8, pt as u8) };
+            // samples the decoder widens from p bits come back exactly; with a point transform, their top bits
+            let px: Vec<u8> = vals
+                .iter()
+                .flat_map(|&v| {
+                    let w = widen(v, p, to);
+                    if to == 8 {
+                        vec![w as u8]
+                    } else {
+                        (w as u16).to_ne_bytes().to_vec()
+                    }
+                })
+                .collect();
+            let r = Raster::from_bytes(19, 11, f, &px).unwrap();
+            let d = dec(&jpeg::encode(&r, &m, &o).unwrap());
+            assert_eq!(d.header.precision as u32, p);
+            let want: Vec<u8> = vals
+                .iter()
+                .flat_map(|&v| {
+                    let w = widen((v >> pt) << pt, p, to);
+                    if to == 8 {
+                        vec![w as u8]
+                    } else {
+                        (w as u16).to_ne_bytes().to_vec()
+                    }
+                })
+                .collect();
+            assert_eq!(d.raster.to_bytes(), want, "precision {p}, point transform {pt}");
+        }
+    }
+}
+
+#[test]
+fn lossless_colours_and_inputs() {
+    let m = ImageMeta::default();
+    // an opaque palette: RGB, exactly
+    let mut ix = Raster::new(20, 10, PixelFormat::new(Mode::Indexed, Depth::U8)).unwrap();
+    ix.set_palette(vec![[10, 20, 30, 255], [200, 100, 0, 255]]).unwrap();
+    let d = dec(&jpeg::encode(&ix, &m, &ll(1, 0)).unwrap());
+    assert_eq!(d.raster, ix.convert(PixelFormat::RGB8, &ConvertOptions::default()).unwrap());
+    // alpha dropped keeps the colour exactly; flattened over the fill colour by default
+    let rgba = rough(PixelFormat::RGBA8, 15, 15, 4);
+    let o = EncodeOptions { alpha: AlphaFill::Ignore, ..ll(4, 0) };
+    let d = dec(&jpeg::encode(&rgba, &m, &o).unwrap());
+    assert_eq!(d.raster, rgba.convert(PixelFormat::RGB8, &ConvertOptions::default()).unwrap());
+    assert_eq!(dec(&jpeg::encode(&rgba, &m, &ll(4, 0)).unwrap()).raster.format(), PixelFormat::RGB8);
+    // grey from a colour raster is its luma
+    let rgb = rough(PixelFormat::RGB8, 15, 15, 5);
+    let o = EncodeOptions { color: Some(JpegColor::Grey), ..ll(7, 0) };
+    let d = dec(&jpeg::encode(&rgb, &m, &o).unwrap());
+    let grey = jpeg::encode(&rgb, &m, &EncodeOptions { color: Some(JpegColor::Grey), ..o12(100) }).unwrap();
+    assert_eq!(d.raster.format(), PixelFormat::GREY8);
+    assert_eq!(dec(&grey).raster.format(), PixelFormat::new(Mode::Grey, Depth::U16));
+    // floats: 16 bits
+    let fl =
+        rough(PixelFormat::RGB8, 9, 9, 6).convert(PixelFormat::new(Mode::Rgb, Depth::F32), &ConvertOptions::default());
+    let d = dec(&jpeg::encode(&fl.unwrap(), &m, &ll(1, 0)).unwrap());
+    assert_eq!(d.header.precision, 16);
+    // the same file for any thread count
+    let a = jpeg::encode(&rgb, &m, &EncodeOptions { threads: 1, ..ll(5, 0) }).unwrap();
+    assert_eq!(a, jpeg::encode(&rgb, &m, &EncodeOptions { threads: 4, ..ll(5, 0) }).unwrap());
+}
+
+#[test]
+fn lossless_errors() {
+    let m = ImageMeta::default();
+    let r = rough(PixelFormat::RGB8, 8, 8, 7);
+    let bad = [
+        ll(0, 0),
+        ll(8, 0),
+        EncodeOptions { precision: 1, ..ll(1, 0) },
+        EncodeOptions { precision: 17, ..ll(1, 0) },
+        EncodeOptions { precision: 4, ..ll(1, 4) },
+        ll(1, 8), // the raster's depth is 8
+        EncodeOptions { progressive: true, ..ll(1, 0) },
+        EncodeOptions { color: Some(JpegColor::YCbCr), ..ll(1, 0) },
+        EncodeOptions { color: Some(JpegColor::Ycck), ..ll(1, 0) },
+    ];
+    for o in bad {
+        assert_eq!(jpeg::encode(&r, &m, &o).unwrap_err().kind, ErrorKind::Invalid, "{o:?}");
+    }
+    // a restart interval of rows that passes 65 535 samples
+    let wide = rough(PixelFormat::GREY8, 9000, 2, 8);
+    let o = EncodeOptions { restart: Restart::Rows(8), ..ll(1, 0) };
+    assert_eq!(jpeg::encode(&wide, &m, &o).unwrap_err().kind, ErrorKind::Invalid);
+    // restart intervals of whole rows only
+    let o = EncodeOptions { restart: Restart::Mcus(7), ..ll(1, 0) };
+    assert_eq!(jpeg::encode(&r, &m, &o).unwrap_err().kind, ErrorKind::Invalid);
+    assert!(jpeg::encode(&r, &m, &EncodeOptions { restart: Restart::Mcus(16), ..ll(1, 0) }).is_ok());
+    // lossless precisions the DCT files do not take are fine here
+    assert!(jpeg::encode(&r, &m, &EncodeOptions { precision: 5, ..ll(1, 0) }).is_ok());
+}

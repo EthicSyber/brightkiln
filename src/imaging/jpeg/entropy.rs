@@ -224,7 +224,7 @@ pub(crate) fn category(v: u32) -> u32 {
 }
 
 /// A coefficient's extra bits: the value for positive ones, its ones' complement for negative ones.
-fn extra(v: i32, size: u32) -> u32 {
+pub(crate) fn extra(v: i32, size: u32) -> u32 {
     if v >= 0 {
         v as u32
     } else {

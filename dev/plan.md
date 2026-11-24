@@ -54,6 +54,9 @@ it did.
   YCbCr with its subsampling tags, RGB, grey and CMYK ink as stored
 - 4k2a JPEG writes 12-bit files (`jpeg::EncodeOptions::precision`, text form `"precision"`): extended (SOF1) and
   progressive, 16-bit tables where a value passes 255, Huffman tables always optimized
+- 4k2b JPEG writes lossless files (`jpeg::EncodeOptions::lossless`, `jpeg::Lossless`, text form `"lossless"`): SOF3,
+  2 to 16 bits, the seven predictors and the point transform, grey, RGB and CMYK coded exactly, a Huffman table per
+  component, restarts of whole rows
 
 ## Next, in order
 
@@ -61,9 +64,6 @@ Piece 4 is pushed (f5890de). Piece 4k finishes imaging before pieces 5 and 6; ea
 top of the one before), checked on the Mac with `scripts/test_quick.sh` and committed locally; `scripts/test_all.sh`
 once after 4k4, then push. Planned chats: 4k1 to 4k3 in one, 4k4 in the next, then piece 5, then piece 6.
 
-- **4k2b** JPEG writes lossless files (`lossless: Option<Lossless { predictor, point_transform }>`, SOF3, precision
-  2 to 16, the raster's depth by default; grey, RGB and CMYK as given, never YCbCr), exact when the precision is the
-  raster's depth and the point transform 0. Cross-check: imagecodecs' `jpeg8` (libjpeg-turbo 3).
 - **4k3a** arithmetic coding (`coding: Coding`, Huffman by default): a QM encoder for the four DCT scan kinds and
   lossless (SOF9 / SOF10 / SOF11, 8 and 12 bits, restarts), default conditioning (no DAC); the scan data checked
   byte for byte against `jpegtran -arithmetic` on our own Huffman file.
@@ -100,8 +100,7 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
 
 - TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
-- JPEG writing has no arithmetic-coded or lossless files, no extended XMP and no custom progressive scripts (4k2b,
-  4k3).
+- JPEG writing has no arithmetic-coded files, no extended XMP and no custom progressive scripts (4k3).
 
 - Lossy WebP token decoding is about half of a decode with many tokens; 4j2a took 3 to 6% of the instructions (the
   bit reader is libwebp's own scalar form); the loop filter and the YUV conversion are next.

@@ -757,6 +757,16 @@
   `jpeg_roundtrip` writes 12-bit files too (105 000 runs in 10 minutes, no crash). The lossy bench gained two
   12-bit rows and every JPEG row its file's FNV-1a (sandbox: quality 75 4:2:0 at 12 bits 347 ms, 3.2 MB, against
   216 ms and 0.41 MB at 8).
+- Piece 4k2b, lossless JPEG files: `jpeg::EncodeOptions::lossless` with `jpeg::Lossless` (predictor 1 to 7, point
+  transform; text form `"lossless"`) writes process 14 (SOF3) at 2 to 16 bits (`precision`, the raster's 8 or 16
+  by default): grey, RGB or CMYK coded exactly (YCbCr and YCCK are errors), the prediction and its restart rules as
+  the standard gives them (restart intervals of whole rows), a Huffman table per component built for the image.
+  Files decode to exactly the raster when the precision is its depth and the point transform 0, and to exactly the
+  decoder's widening of the coded samples otherwise (every precision and predictor tested). libjpeg-turbo 3.2.1
+  decodes all 35 cross-check files exactly as we do (`jpegsof3` too, where it reads restarts), at 0.99 to 1.01
+  times its size. DCT-based files unchanged (2 191 checked). `jpeg_roundtrip` writes lossless files too (133 000
+  runs in 10 minutes, no crash); the codec bench gained three lossless rows (sandbox, 6 MP photo: encode 307 to
+  367 ms, 49 to 58% of the raw size).
 
 ## 0.32.0 (2026-11-11)
 

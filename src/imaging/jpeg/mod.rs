@@ -126,13 +126,15 @@
 //! # Writing
 //!
 //! [`encode`] writes sequential or progressive files with Huffman coding ([`EncodeOptions`]), 8 bits per sample
-//! (baseline) or 12 ([`EncodeOptions::precision`], the extended process): grey, YCbCr (with [`Subsampling`] of the
-//! chroma), RGB, CMYK or YCCK ([`JpegColor`]), the quantization from a quality or from [`QuantTables`], optimized or
-//! standard Huffman tables, and [`Restart`] markers. Rasters of other depths, float samples or linear light are
-//! converted to 8-bit sRGB first (16-bit for 12-bit files); palettes are expanded; alpha is flattened, dropped or
-//! refused ([`AlphaFill`]). The colour conversion, chroma reduction, forward DCT and quantization use integers only
-//! and are cut into fixed bands, so the file is the same on every machine and for any number of threads. The
-//! metadata written: JFIF density, EXIF (with the orientation), XMP, the
+//! (baseline) or 12 ([`EncodeOptions::precision`], the extended process), and lossless files of 2 to 16 bits
+//! ([`EncodeOptions::lossless`], [`Lossless`]: any of the seven predictors and a point transform, grey, RGB or CMYK
+//! coded exactly). DCT-based files are grey, YCbCr (with [`Subsampling`] of the chroma), RGB, CMYK or YCCK
+//! ([`JpegColor`]), the quantization from a quality or from [`QuantTables`], optimized or standard Huffman tables,
+//! and [`Restart`] markers. Rasters of other depths, float samples or linear light are converted to 8-bit sRGB
+//! first (16-bit for 12-bit files and lossless files over 8 bits); palettes are expanded; alpha is flattened,
+//! dropped or refused ([`AlphaFill`]). The colour conversion, chroma reduction, forward DCT and quantization use
+//! integers only and are cut into fixed bands, so the file is the same on every machine and for any number of
+//! threads. The metadata written: JFIF density, EXIF (with the orientation), XMP, the
 //! ICC profile (split over APP2 segments), comments, and the other application segments kept from a JPEG file.
 //!
 //! ```
@@ -199,6 +201,7 @@ mod arith;
 mod bits;
 mod decode;
 mod encode;
+mod encode_ll;
 mod entropy;
 mod huffman;
 mod idct;
@@ -207,7 +210,7 @@ mod render;
 
 pub use decode::JpegDecoder;
 pub(crate) use encode::{check_options, Page};
-pub use encode::{AlphaFill, EncodeOptions, QuantTables, Restart, Subsampling};
+pub use encode::{AlphaFill, EncodeOptions, Lossless, QuantTables, Restart, Subsampling};
 
 use super::{ImageMeta, ImagingError, Limits, Raster};
 use std::io::Read;

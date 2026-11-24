@@ -30,8 +30,8 @@ mod webp_fix;
 mod webp_vp8_fix;
 
 use brightkiln::imaging::{
-    self, bmp, gif, png, qoi, tiff, webp, AnimFrame, AnimatedRaster, ComposeOptions, Delay, Depth, FrameLayout, Mode,
-    OpenOptions, PixelFormat, Raster,
+    self, bmp, gif, jpeg, png, qoi, tiff, webp, AnimFrame, AnimatedRaster, ComposeOptions, Delay, Depth, FrameLayout,
+    Mode, OpenOptions, PixelFormat, Raster,
 };
 use std::time::Instant;
 
@@ -446,6 +446,23 @@ fn codecs_speed_and_size() {
             || tiff::encode(&rgb, &Default::default(), &eo).unwrap(),
             |f| {
                 tiff::decode(f, &to).unwrap();
+            },
+        );
+    }
+    println!("JPEG lossless (ours, 4k2b)");
+    let jd = jpeg::DecodeOptions::default();
+    for (name, predictor) in [("predictor 1 (left)", 1), ("predictor 4 (a + b - c)", 4), ("predictor 7 (mean)", 7)] {
+        let o = jpeg::EncodeOptions {
+            lossless: Some(jpeg::Lossless { predictor, point_transform: 0 }),
+            ..jpeg::EncodeOptions::default()
+        };
+        assert_eq!(jpeg::decode(&jpeg::encode(&rgb, &Default::default(), &o).unwrap(), &jd).unwrap().raster, rgb);
+        row(
+            name,
+            &rgb,
+            |r| jpeg::encode(r, &Default::default(), &o).unwrap(),
+            |f| {
+                jpeg::decode(f, &jd).unwrap();
             },
         );
     }

@@ -28,7 +28,7 @@ const SEGMENT: usize = 65533;
 /// assert_eq!((o.subsampling, o.color, o.restart), (Subsampling::S420, None, Restart::None));
 /// assert!(!o.progressive && o.optimize && o.alpha == AlphaFill::Flatten([255, 255, 255]));
 /// assert!(o.write_jfif && o.write_icc && o.write_exif && o.write_xmp && o.write_comments && o.write_segments);
-/// assert_eq!((o.threads, o.precision), (0, 0));
+/// assert_eq!((o.threads, o.precision, o.lossless), (0, 0, None));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodeOptions {
@@ -86,7 +86,44 @@ pub struct EncodeOptions {
     /// gives 12-bit files back as 16-bit rasters. Quality-scaled tables keep values up to 32 767 at 12 bits (as
     /// libjpeg does when baseline is not forced), stored as 16-bit tables where any is over 255, and Huffman tables
     /// are always optimized (the standard's example tables do not cover 12-bit values). Other values are errors.
+    ///
+    /// Lossless files take 2 to 16, or 0 (the default) for the raster's depth: 8 for 8-bit and indexed rasters, 16
+    /// for the others.
     pub precision: u8,
+    /// Write a lossless file (process 14, SOF3) with these settings instead of a DCT-based one (default `None`).
+    /// The samples are coded exactly: grey, RGB or CMYK ink as stored (the colour, when `None`: grey for grey
+    /// rasters, CMYK for CMYK rasters, RGB for the others; YCbCr and YCCK are errors, since their conversion would
+    /// lose detail), every component at full size in one scan, at [`precision`](Self::precision) bits from the
+    /// raster's 8 or 16-bit form, rounded. [`decode`](super::decode) gives back the raster exactly when the
+    /// precision is its depth and the point transform 0 (alpha still flattened, dropped or refused as
+    /// [`alpha`](Self::alpha) says). The quality, tables, subsampling and `optimize` are not used (the Huffman
+    /// tables are always built for the image, one per component); progressive is an error; [`Restart::Rows`]
+    /// counts rows of samples, and [`Restart::Mcus`] must be a whole number of rows (as the standard asks).
+    pub lossless: Option<Lossless>,
+}
+
+/// The settings of a lossless file, for [`EncodeOptions::lossless`].
+///
+/// ```
+/// use brightkiln::imaging::jpeg::Lossless;
+/// let l = Lossless::default();
+/// assert_eq!((l.predictor, l.point_transform), (1, 0));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Lossless {
+    /// The predictor, 1 to 7 (default 1), from the sample to the left (a), above (b) and above left (c): 1 a, 2 b,
+    /// 3 c, 4 a + b - c, 5 a + (b - c) / 2, 6 b + (a - c) / 2, 7 (a + b) / 2. The first row of the image and of
+    /// each restart interval is predicted from the left, the first column from above.
+    pub predictor: u8,
+    /// The point transform: each sample is shifted right by this many bits before coding (default 0; less than
+    /// the precision), so the file holds only the top bits, decoded shifted back left.
+    pub point_transform: u8,
+}
+
+impl Default for Lossless {
+    fn default() -> Self {
+        Lossless { predictor: 1, point_transform: 0 }
+    }
 }
 
 impl Default for EncodeOptions {
@@ -109,6 +146,7 @@ impl Default for EncodeOptions {
             write_segments: true,
             threads: 0,
             precision: 0,
+            lossless: None,
         }
     }
 }
@@ -251,7 +289,31 @@ pub(crate) fn check_options(o: &EncodeOptions) -> Result<(), ImagingError> {
     if matches!(o.restart, Restart::Rows(0) | Restart::Mcus(0)) {
         return Err(ImagingError::invalid("a JPEG restart interval of 0 is not allowed (Restart::None has none)"));
     }
-    if !matches!(o.precision, 0 | 8 | 12) {
+    if let Some(l) = o.lossless {
+        if !(1..=7).contains(&l.predictor) {
+            return Err(ImagingError::invalid(format!("JPEG lossless predictor {} is not 1 to 7", l.predictor)));
+        }
+        if o.precision == 1 || o.precision > 16 {
+            return Err(ImagingError::invalid(format!(
+                "JPEG lossless precision {} is not 2 to 16 bits (0 for the raster's depth)",
+                o.precision
+            )));
+        }
+        if o.precision != 0 && l.point_transform >= o.precision {
+            return Err(ImagingError::invalid(format!(
+                "JPEG lossless point transform {} is not less than the precision ({})",
+                l.point_transform, o.precision
+            )));
+        }
+        if o.progressive {
+            return Err(ImagingError::invalid("a lossless JPEG file cannot be progressive"));
+        }
+        if matches!(o.color, Some(JpegColor::YCbCr | JpegColor::Ycck)) {
+            return Err(ImagingError::invalid(
+                "a lossless JPEG file is stored as grey, RGB or CMYK (YCbCr and YCCK lose detail)",
+            ));
+        }
+    } else if !matches!(o.precision, 0 | 8 | 12) {
         return Err(ImagingError::invalid(format!("JPEG precision {} is not 8 or 12 bits (0 for 8)", o.precision)));
     }
     Ok(())
@@ -316,7 +378,7 @@ fn cr(r: u8, g: u8, b: u8) -> u8 {
 }
 
 /// Luma of samples of any precision up to 16 bits.
-fn luma_w(r: u32, g: u32, b: u32) -> u32 {
+pub(super) fn luma_w(r: u32, g: u32, b: u32) -> u32 {
     ((19595 * r as u64 + 38470 * g as u64 + 7471 * b as u64 + 32768) >> 16) as u32
 }
 
@@ -341,7 +403,7 @@ fn over16(c: u16, bg: u16, a: u16) -> u16 {
 }
 
 /// The raster as grey, RGB or CMYK samples for `color`, 8-bit or (`wide`) 16-bit, alpha handled as the options say.
-fn source(r: &Raster, color: JpegColor, fill: AlphaFill, wide: bool) -> Result<Raster, ImagingError> {
+pub(super) fn source(r: &Raster, color: JpegColor, fill: AlphaFill, wide: bool) -> Result<Raster, ImagingError> {
     if wide {
         return source16(r, color, fill);
     }
@@ -890,7 +952,7 @@ fn walk<S: Sink>(frame: &Frame, scan: &Scan, ri: u32, s: &mut S) {
     st.end_interval(ac, s);
 }
 
-fn segment(out: &mut Vec<u8>, marker: u8, body: &[u8]) {
+pub(super) fn segment(out: &mut Vec<u8>, marker: u8, body: &[u8]) {
     out.extend_from_slice(&[0xFF, marker]);
     out.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
     out.extend_from_slice(body);
@@ -905,7 +967,12 @@ fn minimal_exif(o: Orientation) -> Vec<u8> {
 }
 
 /// The metadata segments, in file order, after SOI.
-fn metadata(meta: &ImageMeta, color: JpegColor, o: &EncodeOptions, out: &mut Vec<u8>) -> Result<(), ImagingError> {
+pub(super) fn metadata(
+    meta: &ImageMeta,
+    color: JpegColor,
+    o: &EncodeOptions,
+    out: &mut Vec<u8>,
+) -> Result<(), ImagingError> {
     let too_long = |what: &str, n: usize, max: usize| {
         ImagingError::invalid(format!("{what} of {n} bytes does not fit in a JPEG segment ({max} at most)"))
     };
@@ -1027,6 +1094,9 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
         return Err(ImagingError::invalid(format!(
             "a JPEG image is at most 65 535 x 65 535 pixels; this one is {w} x {h}"
         )));
+    }
+    if let Some(l) = o.lossless {
+        return super::encode_ll::encode(r, meta, o, l);
     }
     let color = color_for(r, o);
     let twelve = o.precision == 12;

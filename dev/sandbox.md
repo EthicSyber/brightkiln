@@ -346,3 +346,11 @@ GitHub). None of this applies on the maintainer's Mac.
 - Disk: the work tree's `target/debug` grew to 25 GB (16 GB of deps, 6.5 GB incremental) and the disk filled
   during the checks (pytest's batch reference build failed with "No space left on device"). Remove
   `target/debug/incremental` before the checks, and run them with `CARGO_INCREMENTAL=0`.
+
+## Lossless JPEG (4k2b)
+
+- libjpeg-turbo refuses lossless files whose restart interval is not a whole number of MCU rows ("must be an
+  integer multiple of the number of MCUs in an MCU row"); `imagecodecs.jpegsof3_decode` reads no restart markers
+  at all. Our decoder reads both.
+- The cross-check kit: `/home/claude/golden/xcll.rs` (the 4k2a photos at 8, 12 and 16 bits, seven option sets) and
+  `/home/claude/scripts/xcll.py` (both decoders, the source, sizes against `jpeg8_encode(lossless=True)`).

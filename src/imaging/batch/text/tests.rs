@@ -1059,6 +1059,13 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         precision: pick(&[0, 8, 12], i),
         ..jpeg::EncodeOptions::default()
     };
+    let jpeg_lossless = jpeg::EncodeOptions {
+        lossless: Some(jpeg::Lossless { predictor: 1 + (i % 7) as u8, point_transform: (i % 3) as u8 }),
+        precision: pick(&[0, 2, 16], i),
+        color: pick(&[None, Some(jpeg::JpegColor::Rgb), Some(jpeg::JpegColor::Cmyk)], i),
+        restart: pick(&[jpeg::Restart::None, jpeg::Restart::Rows(2)], i),
+        ..jpeg::EncodeOptions::default()
+    };
     let gif_full = gif::EncodeOptions {
         quantize: QuantizeOptions { colors: 17, dither: dither(i), ..QuantizeOptions::default() },
         tables: pick(&[gif::Tables::Auto, gif::Tables::Global, gif::Tables::Local], i),
@@ -1072,6 +1079,7 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         EncodeOptions::Png(png_full),
         EncodeOptions::Jpeg(Default::default()),
         EncodeOptions::Jpeg(jpeg_full),
+        EncodeOptions::Jpeg(jpeg_lossless),
         EncodeOptions::Bmp(bmp::EncodeOptions {
             bits: pick(&[bmp::BmpBits::Auto, bmp::BmpBits::Palette, bmp::BmpBits::Rgb, bmp::BmpBits::Rgba], i),
         }),
