@@ -433,6 +433,22 @@ fn codecs_speed_and_size() {
     drow("JPEG YCbCr 2x2, strips", &rgb, &jt, |f| {
         tiff::decode(f, &to).unwrap();
     });
+    // ours with JPEG compression (4k1): quality 75, 4:2:0, the tables shared by the page
+    for (name, layout) in [("JPEG q75, strips (ours)", strips), ("JPEG q75, tiles (ours)", tiles)] {
+        let eo = EncodeOptions { compression: Compression::Jpeg, layout, ..EncodeOptions::default() };
+        let ours = tiff::encode(&rgb, &Default::default(), &eo).unwrap();
+        assert_eq!(tiff::decode(&ours, &to).unwrap().raster.format(), rgb.format());
+        trow(
+            name,
+            &rgb,
+            &ours,
+            &ours,
+            || tiff::encode(&rgb, &Default::default(), &eo).unwrap(),
+            |f| {
+                tiff::decode(f, &to).unwrap();
+            },
+        );
+    }
     println!("WebP lossless");
     let wo = webp::DecodeOptions::default();
     let lz = webp_fix::Lz::Greedy { window: 1 << 16, tries: 4, min: 3 };

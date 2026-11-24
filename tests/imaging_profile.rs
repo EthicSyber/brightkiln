@@ -176,6 +176,32 @@ fn lossy_encode_q75e4_all() {
     });
 }
 
+/// The lossy bench's alpha picture: the photo inside a soft-edged disc, clear outside.
+fn photo_alpha(img: &Raster) -> Raster {
+    let src = img.to_bytes();
+    let mut b = Vec::with_capacity((W * H * 4) as usize);
+    let (cx, cy, r) = (W as i64 / 2, H as i64 / 2, H as i64 * 9 / 20);
+    for y in 0..H as i64 {
+        for x in 0..W as i64 {
+            let i = ((y * W as i64 + x) * 3) as usize;
+            let d = ((x - cx).pow(2) + (y - cy).pow(2)) as f64;
+            let a = ((r as f64 - d.sqrt()) * 4.0).clamp(0.0, 255.0) as u8;
+            b.extend_from_slice(&[src[i], src[i + 1], src[i + 2], a]);
+        }
+    }
+    Raster::from_bytes(W, H, PixelFormat::RGBA8, &b).unwrap()
+}
+
+#[test]
+#[ignore]
+fn lossy_encode_alpha_q75e4_all() {
+    let r = photo_alpha(&lossy_photo());
+    let o = webp::EncodeOptions { threads: 0, ..lossy(75.0, 4) };
+    spin("lossy encode with alpha q75 e4, all threads", || {
+        webp::encode(&r, &ImageMeta::default(), &o).unwrap();
+    });
+}
+
 #[test]
 #[ignore]
 fn lossy_encode_q75e6() {

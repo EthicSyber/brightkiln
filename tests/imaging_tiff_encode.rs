@@ -618,7 +618,7 @@ fn option_errors() {
     let r = image(PixelFormat::RGB8, 8, 8, 1);
     let m = ImageMeta::default();
     let bad = [
-        EncodeOptions { compression: Compression::Jpeg, ..EncodeOptions::default() },
+        EncodeOptions { compression: Compression::OldJpeg, ..EncodeOptions::default() },
         EncodeOptions { compression: Compression::Group3, ..EncodeOptions::default() },
         EncodeOptions { compression: Compression::Ccitt1D, ..EncodeOptions::default() },
         EncodeOptions { compression: Compression::Other(9), ..EncodeOptions::default() },

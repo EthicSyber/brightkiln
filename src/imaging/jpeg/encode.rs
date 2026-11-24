@@ -449,16 +449,36 @@ fn quantize(f: &[i32; 64], div: &[i32; 64]) -> [i16; 64] {
     q
 }
 
+/// Where a frame's samples come from: a rectangle of a source raster (repeated past its right and bottom edges to
+/// fill the frame), and how CMYK is stored.
+#[derive(Clone, Copy)]
+struct Region<'a> {
+    raster: &'a Raster,
+    x0: u32,
+    y0: u32,
+    w: usize,
+    h: usize,
+    /// CMYK ink stored inverted, as files with an Adobe segment hold it (TIFF stores it as it is).
+    inverted: bool,
+}
+
+impl<'a> Region<'a> {
+    fn whole(raster: &'a Raster) -> Region<'a> {
+        Region { raster, x0: 0, y0: 0, w: raster.width() as usize, h: raster.height() as usize, inverted: true }
+    }
+}
+
 /// The quantized coefficients of every component, band by band of MCU rows (the bands depend only on the
 /// image's size, so the result is the same for any number of threads).
 fn coefficients(
-    src: &Raster,
+    reg: Region,
     color: JpegColor,
     frame: &mut Frame,
     q: &[[u16; 64]; 2],
     runner: &Runner,
 ) -> Result<(), ImagingError> {
-    let (w, h) = (frame.width, frame.height);
+    let src = reg.raster;
+    let (w, h) = (reg.w, reg.h);
     let (hmax, vmax, mcux, mcuy) = (frame.hmax, frame.vmax, frame.mcux, frame.mcuy);
     let nc = frame.comps.len();
     let px_w = mcux * 8 * hmax;
@@ -475,7 +495,7 @@ fn coefficients(
         let mut row = vec![0u8; w * src_ch];
         for yy in 0..band_h {
             let y = (my0 * 8 * vmax + yy).min(h - 1);
-            src.raw_row(0, y as u32, &mut row);
+            src.raw_row(reg.x0, reg.y0 + y as u32, &mut row);
             for x in 0..px_w {
                 let p = &row[x.min(w - 1) * src_ch..][..src_ch];
                 let at = yy * px_w + x;
@@ -492,10 +512,15 @@ fn coefficients(
                             plane[at] = p[c];
                         }
                     }
-                    (JpegColor::Cmyk, _) => {
+                    (JpegColor::Cmyk, _) if reg.inverted => {
                         // stored inverted, as files with an Adobe segment store ink
                         for (c, plane) in full.iter_mut().enumerate() {
                             plane[at] = 255 - p[c];
+                        }
+                    }
+                    (JpegColor::Cmyk, _) => {
+                        for (c, plane) in full.iter_mut().enumerate() {
+                            plane[at] = p[c];
                         }
                     }
                     (JpegColor::Ycck, _) => {
@@ -813,7 +838,7 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
     let src = source(r, color, o.alpha)?;
     let mut frame = layout(w as usize, h as usize, color, o.subsampling);
     let q = tables(o);
-    coefficients(&src, color, &mut frame, &q, &Runner::new(o.threads))?;
+    coefficients(Region::whole(&src), color, &mut frame, &q, &Runner::new(o.threads))?;
     drop(src);
     let scans = scans(&frame, color, o.progressive);
     let optimize = o.optimize || o.progressive;
@@ -821,21 +846,8 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
     let mut out = Vec::new();
     out.extend_from_slice(&[0xFF, 0xD8]);
     metadata(meta, color, o, &mut out)?;
-    let chroma = frame.comps.iter().any(|c| c.tab == 1);
-    let mut dqt = Vec::new();
-    for (i, t) in q.iter().enumerate().take(if chroma { 2 } else { 1 }) {
-        dqt.push(i as u8);
-        dqt.extend(ZIGZAG.iter().map(|&n| t[n as usize] as u8));
-    }
-    segment(&mut out, 0xDB, &dqt);
-    let mut sof = vec![8];
-    sof.extend_from_slice(&(h as u16).to_be_bytes());
-    sof.extend_from_slice(&(w as u16).to_be_bytes());
-    sof.push(frame.comps.len() as u8);
-    for c in &frame.comps {
-        sof.extend_from_slice(&[c.id, ((c.h as u8) << 4) | c.v as u8, c.tab as u8]);
-    }
-    segment(&mut out, if o.progressive { 0xC2 } else { 0xC0 }, &sof);
+    dqt(&frame, &q, &mut out);
+    sof(&frame, if o.progressive { 0xC2 } else { 0xC0 }, &mut out);
 
     let standard =
         [Table::standard(false, 0), Table::standard(false, 1), Table::standard(true, 0), Table::standard(true, 1)];
@@ -853,44 +865,190 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
         };
         let tabs: [Option<&Table>; 4] =
             [0, 1, 2, 3].map(|t| if !used[t] { None } else { built[t].as_ref().or(Some(&standard[t])) });
-        if tabs.iter().any(Option::is_some) {
-            let mut dht = Vec::new();
-            for (t, tb) in tabs.iter().enumerate() {
-                if let Some(tb) = tb {
-                    tb.dht((t / 2) as u8, (t % 2) as u8, &mut dht);
-                }
-            }
-            segment(&mut out, 0xC4, &dht);
-        }
+        dht(&tabs, &mut out);
         if ri != last_ri {
             segment(&mut out, 0xDD, &(ri as u16).to_be_bytes());
             last_ri = ri;
         }
-        let (ss, se, ah, al) = match scan.kind {
-            Kind::Sequential => (0, 63, 0, 0),
-            Kind::DcFirst(al) => (0, 0, 0, al),
-            Kind::DcRefine(al) => (0, 0, al + 1, al),
-            Kind::AcFirst(ss, se, al) => (ss, se, 0, al),
-            Kind::AcRefine(ss, se, al) => (ss, se, al + 1, al),
-        };
-        let mut sos = vec![scan.comps.len() as u8];
-        for &ci in &scan.comps {
-            let c = &frame.comps[ci];
-            let (td, ta) = match scan.kind {
-                Kind::Sequential => (c.tab, c.tab),
-                Kind::DcFirst(_) | Kind::DcRefine(_) => (c.tab, 0),
-                _ => (0, c.tab),
-            };
-            sos.extend_from_slice(&[c.id, ((td as u8) << 4) | ta as u8]);
-        }
-        sos.extend_from_slice(&[ss, se, (ah << 4) | al]);
-        segment(&mut out, 0xDA, &sos);
+        sos(&frame, scan, &mut out);
         let mut wr = Writer::new(&mut out, tabs);
         walk(&frame, scan, ri, &mut wr);
         wr.flush();
     }
     out.extend_from_slice(&[0xFF, 0xD9]);
     Ok(out)
+}
+
+/// The DQT segment: table 0, and table 1 when a component uses it.
+fn dqt(frame: &Frame, q: &[[u16; 64]; 2], out: &mut Vec<u8>) {
+    let chroma = frame.comps.iter().any(|c| c.tab == 1);
+    let mut b = Vec::new();
+    for (i, t) in q.iter().enumerate().take(if chroma { 2 } else { 1 }) {
+        b.push(i as u8);
+        b.extend(ZIGZAG.iter().map(|&n| t[n as usize] as u8));
+    }
+    segment(out, 0xDB, &b);
+}
+
+/// The frame header with marker `marker` (SOF0, SOF2, ...).
+fn sof(frame: &Frame, marker: u8, out: &mut Vec<u8>) {
+    let mut b = vec![8];
+    b.extend_from_slice(&(frame.height as u16).to_be_bytes());
+    b.extend_from_slice(&(frame.width as u16).to_be_bytes());
+    b.push(frame.comps.len() as u8);
+    for c in &frame.comps {
+        b.extend_from_slice(&[c.id, ((c.h as u8) << 4) | c.v as u8, c.tab as u8]);
+    }
+    segment(out, marker, &b);
+}
+
+/// One DHT segment with the tables given (DC 0, DC 1, AC 0, AC 1), or nothing when there are none.
+fn dht(tabs: &[Option<&Table>; 4], out: &mut Vec<u8>) {
+    if tabs.iter().any(Option::is_some) {
+        let mut b = Vec::new();
+        for (t, tb) in tabs.iter().enumerate() {
+            if let Some(tb) = tb {
+                tb.dht((t / 2) as u8, (t % 2) as u8, &mut b);
+            }
+        }
+        segment(out, 0xC4, &b);
+    }
+}
+
+/// The scan header.
+fn sos(frame: &Frame, scan: &Scan, out: &mut Vec<u8>) {
+    let (ss, se, ah, al) = match scan.kind {
+        Kind::Sequential => (0, 63, 0, 0),
+        Kind::DcFirst(al) => (0, 0, 0, al),
+        Kind::DcRefine(al) => (0, 0, al + 1, al),
+        Kind::AcFirst(ss, se, al) => (ss, se, 0, al),
+        Kind::AcRefine(ss, se, al) => (ss, se, al + 1, al),
+    };
+    let mut sos = vec![scan.comps.len() as u8];
+    for &ci in &scan.comps {
+        let c = &frame.comps[ci];
+        let (td, ta) = match scan.kind {
+            Kind::Sequential => (c.tab, c.tab),
+            Kind::DcFirst(_) | Kind::DcRefine(_) => (c.tab, 0),
+            _ => (0, c.tab),
+        };
+        sos.extend_from_slice(&[c.id, ((td as u8) << 4) | ta as u8]);
+    }
+    sos.extend_from_slice(&[ss, se, (ah << 4) | al]);
+    segment(out, 0xDA, &sos);
+}
+
+/// A page of JPEG data cut into units with shared tables, as TIFF stores it (compression 7): each strip or tile is
+/// an abbreviated stream (no tables), the tables go in one stream of their own (the JPEGTables tag). Baseline,
+/// one interleaved scan, no restarts, no metadata; CMYK ink stored as it is (no Adobe segment).
+pub(crate) struct Page {
+    src: Raster,
+    color: JpegColor,
+    q: [[u16; 64]; 2],
+    sub: Subsampling,
+    optimize: bool,
+    /// A frame of the page's components (for the tables and the scan header).
+    shape: Frame,
+}
+
+/// One unit's quantized coefficients.
+pub(crate) struct Unit(Frame);
+
+/// Symbol counts for the four Huffman table slots (DC 0, DC 1, AC 0, AC 1).
+pub(crate) struct Counts(Counter);
+
+impl Page {
+    /// The page's samples for `color` (never YCCK), with the options' tables, subsampling, alpha and `optimize`
+    /// (the other options are not used).
+    pub(crate) fn new(r: &Raster, color: JpegColor, o: &EncodeOptions) -> Result<Page, ImagingError> {
+        check_options(o)?;
+        let src = source(r, color, o.alpha)?;
+        let shape = layout(1, 1, color, o.subsampling);
+        Ok(Page { src, color, q: tables(o), sub: o.subsampling, optimize: o.optimize || o.progressive, shape })
+    }
+
+    /// The width and height of an MCU in pixels.
+    pub(crate) fn mcu(&self) -> (u32, u32) {
+        (8 * self.shape.hmax as u32, 8 * self.shape.vmax as u32)
+    }
+
+    /// Whether the tables are built from the units' counts.
+    pub(crate) fn optimizes(&self) -> bool {
+        self.optimize
+    }
+
+    /// The number of components.
+    pub(crate) fn components(&self) -> usize {
+        self.shape.comps.len()
+    }
+
+    /// The coefficients of a unit whose frame is `fw` x `fh` pixels from (`x0`, `y0`); pixels past the page's
+    /// right and bottom edges repeat its last column and row.
+    pub(crate) fn unit(&self, x0: u32, y0: u32, fw: u32, fh: u32) -> Result<Unit, ImagingError> {
+        let (w, h) = (self.src.width(), self.src.height());
+        let reg = Region {
+            raster: &self.src,
+            x0,
+            y0,
+            w: fw.min(w - x0) as usize,
+            h: fh.min(h - y0) as usize,
+            inverted: false,
+        };
+        let mut frame = layout(fw as usize, fh as usize, self.color, self.sub);
+        coefficients(reg, self.color, &mut frame, &self.q, &Runner::new(1))?;
+        Ok(Unit(frame))
+    }
+
+    /// The unit's symbol counts.
+    pub(crate) fn count(&self, u: &Unit) -> Counts {
+        let mut c = Counter::new();
+        walk(&u.0, &self.scan(), 0, &mut c);
+        Counts(c)
+    }
+
+    fn scan(&self) -> Scan {
+        Scan { comps: (0..self.shape.comps.len()).collect(), kind: Kind::Sequential }
+    }
+
+    /// The Huffman tables of every unit: built from the summed counts when optimizing, else the standard's.
+    pub(crate) fn tables<'c>(&self, counts: impl Iterator<Item = &'c Counts>) -> [Option<Table>; 4] {
+        let used = slots(&self.shape, &self.scan());
+        if self.optimize {
+            let mut f = [[0u64; 256]; 4];
+            for c in counts {
+                for (a, b) in f.iter_mut().zip(&c.0.freq) {
+                    for (x, y) in a.iter_mut().zip(b) {
+                        *x += y;
+                    }
+                }
+            }
+            [0, 1, 2, 3].map(|t| used[t].then(|| Table::optimal(&f[t])))
+        } else {
+            [0, 1, 2, 3].map(|t| used[t].then(|| Table::standard(t >= 2, t % 2)))
+        }
+    }
+
+    /// The tables stream: SOI, DQT, DHT, EOI.
+    pub(crate) fn tables_stream(&self, tabs: &[Option<Table>; 4]) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8];
+        dqt(&self.shape, &self.q, &mut out);
+        dht(&[0, 1, 2, 3].map(|t| tabs[t].as_ref()), &mut out);
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    }
+
+    /// A unit's abbreviated stream: SOI, SOF0, SOS, the coded data, EOI.
+    pub(crate) fn stream(&self, u: &Unit, tabs: &[Option<Table>; 4]) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8];
+        sof(&u.0, 0xC0, &mut out);
+        let scan = self.scan();
+        sos(&u.0, &scan, &mut out);
+        let mut wr = Writer::new(&mut out, [0, 1, 2, 3].map(|t| tabs[t].as_ref()));
+        walk(&u.0, &scan, 0, &mut wr);
+        wr.flush();
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    }
 }
 
 #[cfg(test)]

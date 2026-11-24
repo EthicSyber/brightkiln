@@ -49,23 +49,57 @@ it did.
   Previous, frame 0 cropped, candidates drawn as libwebp draws them (key frames, unblended pixels in a cleared
   frame), lossless or lossy effort 0 estimates, the rebuilt animation compared once more before writing (4j3
   done, and with it piece 4)
+- 4k1 TIFF writes JPEG compression (`tiff::JpegOptions` on `tiff::EncodeOptions::jpeg`, text form `"jpeg"`):
+  baseline strips and tiles of whole MCUs, the page's tables (optimized from every unit's counts) in JPEGTables,
+  YCbCr with its subsampling tags, RGB, grey and CMYK ink as stored
 
 ## Next, in order
 
-Piece 4 is complete: the Mac runs `scripts/test_all.sh` once on the 4j3b commit, then the local commits
-(4j2b, 4j3a, 4j3b) are pushed (see `dev/checks.md`).
+Piece 4 is pushed (f5890de). Piece 4k finishes imaging before pieces 5 and 6; each sub-piece is one tarball (each on
+top of the one before), checked on the Mac with `scripts/test_quick.sh` and committed locally; `scripts/test_all.sh`
+once after 4k4, then push. Planned chats: 4k1 to 4k3 in one, 4k4 in the next, then piece 5, then piece 6.
 
-- **Pieces 5 and 6** in one chat at the end, delivered in stages 5a, 5b, ... then 6, each tested and committed
-  before the next:
-  - **Piece 5**: the C API and Python for all of imaging.
-  - **Piece 6**: docs, an image_lab demo, the 0.33.0 release.
+- **4k2a** JPEG writes 12-bit DCT files (`jpeg::EncodeOptions::precision`: 0 for 8 as today, or 12; SOF1 / SOF2,
+  16-bit quantization values where needed, tables always optimized).
+- **4k2b** JPEG writes lossless files (`lossless: Option<Lossless { predictor, point_transform }>`, SOF3, precision
+  2 to 16, the raster's depth by default; grey, RGB and CMYK as given, never YCbCr), exact when the precision is the
+  raster's depth and the point transform 0. Cross-check: imagecodecs' `jpeg8` (libjpeg-turbo 3).
+- **4k3a** arithmetic coding (`coding: Coding`, Huffman by default): a QM encoder for the four DCT scan kinds and
+  lossless (SOF9 / SOF10 / SOF11, 8 and 12 bits, restarts), default conditioning (no DAC); the scan data checked
+  byte for byte against `jpegtran -arithmetic` on our own Huffman file.
+- **4k3b** custom progressive scripts (`scans: Option<Vec<Scan>>`, checked against G.1.1.1, text form `"scans"`;
+  cross-check `jpegtran -scans`) and extended XMP: XMP over 65 504 bytes written as a minimal main packet with
+  `xmpNote:HasExtendedXMP` and the packet (without its wrapper) as extended XMP (GUID: our MD5); the decoder reads
+  extended XMP into `XML:com.adobe.xmp.extended` after checking its MD5 (approved: those segments no longer come
+  back as `jpeg_segments`), re-encoding writes it as given (GUID recomputed). Cross-check: exiftool.
+- **4k4a** lossy WebP decode speed: a pipeline on `DecodeOptions::threads` (modes and tokens, then reconstruction,
+  loop filter and YUV conversion behind), then the filter and the conversion in lanes, then the token reader.
+- **4k4b** the lossy encoder's serial parts: the alpha plane's encode on the Runner's threads (its filter trials
+  in parallel), token partitions written in parallel, no RGBA copy for RGB8 / RGBA8, a tighter boolean writer.
+- **4k4c** `FrameLayout::Optimized` on animations already small: the diff and candidates only inside the frame's
+  and the disposal's rectangles, and no second encode when every frame comes out as given.
+- 4k1's `dev/quick.txt` also records the "before" profiles and bench rows for 4k4 (4k1 touches no WebP code).
+
+- **Pieces 5 and 6**, delivered in stages, each tested and committed before the next; `test_all.sh` after 5d and
+  after 6c. Option sets go through the text form (strict, with ranges, one schema everywhere); Python keyword
+  arguments build it.
+  - **5a** rasters (create, from bytes, formats, pixels, convert), the metadata handle, errors (kind, message,
+    offset), limits and threads, `decode` / `encode` / `probe` / `Format` with options as text; Python
+    `brightkiln.imaging` with buffer and numpy views.
+  - **5b** animations (frames, compose, decode / encode animated), TIFF pages, metadata entries.
+  - **5c** operations: filters, resampling, transforms, adjustments and histograms, compositing, convert /
+    quantize / dither, orientation.
+  - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports).
+  - **6a** docs (`docs/imaging.md`, reference, C API, tutorial); **6b** the image_lab demo (Python, our window and
+    UI: open, pipeline, compare, save); **6c** the 0.33.0 release.
 
 All Rust and in-house from the published format descriptions (RFC 9649 for WebP, RFC 6386 for VP8, and so on);
 `image` is a dev-dependency for cross-checks only.
 
 ## Left open
 
-- TIFF still writes no JPEG compression (`tiff::Compression::Jpeg`); the JPEG encoder could now provide it.
+- TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
+  read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing has no 12-bit, arithmetic-coded or lossless files, no extended XMP and no custom progressive scripts.
 
 - Lossy WebP token decoding is about half of a decode with many tokens; 4j2a took 3 to 6% of the instructions (the

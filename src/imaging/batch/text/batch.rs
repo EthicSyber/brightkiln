@@ -372,6 +372,21 @@ fn jpeg_options(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::EncodeOptions) {
     }
 }
 
+fn tiff_jpeg(o: &mut Obj<'_, '_, '_>, v: &mut tiff::JpegOptions) {
+    let d = tiff::JpegOptions::default();
+    o.opt("quality", &mut v.quality, &d.quality);
+    o.some("chroma_quality", &mut v.chroma_quality);
+    o.some("tables", &mut v.tables);
+    o.opt("subsampling", &mut v.subsampling, &d.subsampling);
+    o.some("color", &mut v.color);
+    o.opt("optimize", &mut v.optimize, &d.optimize);
+    o.opt("alpha", &mut v.alpha, &d.alpha);
+    if let Err(e) = jpeg::check_options(&v.jpeg()) {
+        o.check_all(false, &e.message);
+    }
+}
+super::io::text_struct!(tiff::JpegOptions, tiff_jpeg);
+
 const TIFF_COMPRESSIONS: &[(&str, tiff::Compression)] = &[
     ("none", tiff::Compression::None),
     ("ccitt1d", tiff::Compression::Ccitt1D),
@@ -468,6 +483,7 @@ fn tiff_options(o: &mut Obj<'_, '_, '_>, v: &mut tiff::EncodeOptions) {
     o.opt("big_endian", &mut v.big_endian, &d.big_endian);
     o.opt("big_tiff", &mut v.big_tiff, &d.big_tiff);
     o.opt("reduce", &mut v.reduce, &d.reduce);
+    o.opt("jpeg", &mut v.jpeg, &d.jpeg);
     if let Err(e) = tiff::check_options(v) {
         o.check_all(false, &e.message);
     }

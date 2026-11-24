@@ -947,6 +947,23 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         reduce: false,
         ..tiff::EncodeOptions::default()
     };
+    let tiff_jpeg = tiff::EncodeOptions {
+        compression: tiff::Compression::Jpeg,
+        layout: pick(&[tiff::EncodeLayout::Strips, tiff::EncodeLayout::Tiles { width: 32, height: 64 }], i),
+        jpeg: tiff::JpegOptions {
+            quality: 1 + (i * 37 % 100) as u8,
+            chroma_quality: pick(&[None, Some(40)], i),
+            tables: pick(&[None, Some(jpeg::QuantTables { luma: [3; 64], chroma: [200; 64] })], i),
+            subsampling: pick(&[jpeg::Subsampling::S444, jpeg::Subsampling::S422, jpeg::Subsampling::S411], i),
+            color: pick(
+                &[None, Some(jpeg::JpegColor::Rgb), Some(jpeg::JpegColor::Grey), Some(jpeg::JpegColor::Cmyk)],
+                i,
+            ),
+            optimize: i.is_multiple_of(2),
+            alpha: pick(&[jpeg::AlphaFill::Ignore, jpeg::AlphaFill::Error, jpeg::AlphaFill::Flatten([1, 2, 3])], i),
+        },
+        ..tiff::EncodeOptions::default()
+    };
     let tiff_pred = tiff::EncodeOptions {
         predictor: Some(pick(&[tiff::Predictor::None, tiff::Predictor::Horizontal, tiff::Predictor::Float], i)),
         ..tiff::EncodeOptions::default()
@@ -1060,6 +1077,7 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         EncodeOptions::Tiff(Default::default()),
         EncodeOptions::Tiff(tiff_full),
         EncodeOptions::Tiff(tiff_pred),
+        EncodeOptions::Tiff(tiff_jpeg),
         EncodeOptions::WebP(Default::default()),
         EncodeOptions::WebP(webp_full),
         EncodeOptions::WebP(webp_lossy),
@@ -1224,7 +1242,9 @@ fn batch_errors_name_the_place() {
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"target\": {{\"bytes\": 9}}}}}}}}}}}}"), "line 1, column 136: output_format.fixed.webp.lossy.target: unknown WebP target \"bytes\" (expected none, size or psnr)"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"lossy\": {{\"passes\": 0}}}}}}}}}}"), "line 1, column 136: output_format.fixed.webp.lossy.passes: lossy WebP passes 0 is not 1 to 10"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"webp\": {{\"frames\": {{\"each\": [\"lossless\", \"vp8\"]}}}}}}}}}}"), "line 1, column 148: output_format.fixed.webp.frames.each[1]: unknown WebP frame kind \"vp8\" (expected lossless or lossy)"),
-        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"tiff\": {{\"compression\": \"jpeg\"}}}}}}}}"), "line 1, column 115: output_format.fixed.tiff: TIFF compression 7 cannot be written (none, PackBits, LZW, Deflate and Group 4 can)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"tiff\": {{\"compression\": \"old_jpeg\"}}}}}}}}"), "line 1, column 115: output_format.fixed.tiff: TIFF compression 6 cannot be written (none, PackBits, LZW, Deflate, Group 4 and JPEG can)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"tiff\": {{\"compression\": \"jpeg\", \"jpeg\": {{\"color\": \"ycck\"}}}}}}}}}}"), "line 1, column 115: output_format.fixed.tiff: TIFF JPEG data cannot be stored as YCCK (use CMYK)"),
+        (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"tiff\": {{\"jpeg\": {{\"quality\": 0}}}}}}}}}}"), "line 1, column 124: output_format.fixed.tiff.jpeg: JPEG quality 0 is not 1 to 100"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"fixed\": {{\"png\": {{\"compression\": {{\"custom\": {{\"level\": 10, \"strategy\": \"rle\"}}}}}}}}}}}}"), "line 1, column 151: output_format.fixed.png.compression.custom.level: the level must be 0 to 9"),
         (format!("{head}\"output\": \"memory\", \"output_format\": {{\"by_input\": {{\"map\": {{\"heic\": \"png\"}}}}}}}}"), "line 1, column 126: output_format.by_input.map: unknown format \"heic\" (expected pnm, png, jpeg, bmp, tiff, qoi, webp or gif)"),
         (format!("{head}\"output\": \"memory\", \"existing\": \"overwrite\"}}"), "line 1, column 91: existing: unknown existing-file rule \"overwrite\" (expected error, skip, replace or skip_up_to_date)"),
@@ -1273,13 +1293,37 @@ fn batches_held_in_memory_have_no_text_form() {
         "output_format.by_input.map: the format \"png\" is given twice"
     );
     b.format = OutputFormat::Fixed(EncodeOptions::Tiff(tiff::EncodeOptions {
-        compression: tiff::Compression::Jpeg,
+        compression: tiff::Compression::OldJpeg,
         ..Default::default()
     }));
     assert_eq!(
         b.to_text("".as_ref()).unwrap_err().to_string(),
-        "output_format.fixed.tiff: TIFF compression 7 cannot be written (none, PackBits, LZW, Deflate and Group 4 can)"
+        "output_format.fixed.tiff: TIFF compression 6 cannot be written (none, PackBits, LZW, Deflate, Group 4 and \
+         JPEG can)"
     );
+    b.format = OutputFormat::Fixed(EncodeOptions::Tiff(tiff::EncodeOptions {
+        compression: tiff::Compression::Jpeg,
+        jpeg: tiff::JpegOptions { subsampling: jpeg::Subsampling::S440, ..Default::default() },
+        ..Default::default()
+    }));
+    assert_eq!(
+        b.to_text("".as_ref()).unwrap_err().to_string(),
+        "output_format.fixed.tiff: TIFF JPEG data cannot have 4:4:0 chroma (TIFF's vertical subsampling is never \
+         above the horizontal)"
+    );
+    // the JPEG options are written only when they are not the defaults
+    let mut jpeg_tiff = |jpeg| {
+        b.format = OutputFormat::Fixed(EncodeOptions::Tiff(tiff::EncodeOptions {
+            compression: tiff::Compression::Jpeg,
+            jpeg,
+            ..Default::default()
+        }));
+        b.to_text("".as_ref()).unwrap()
+    };
+    let t = jpeg_tiff(tiff::JpegOptions::default());
+    assert!(t.contains("\"compression\": \"jpeg\"") && !t.contains("\"jpeg\": {"), "{t}");
+    let t = jpeg_tiff(tiff::JpegOptions { quality: 90, ..Default::default() });
+    assert!(t.contains("\"jpeg\": {\"quality\": 90}"), "{t}");
 }
 
 #[test]

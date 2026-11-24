@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use super::super::jpeg::{self, JpegColor, Subsampling};
 use super::super::{
     ColorSpace, ConvertOptions, Density, DensityUnit, Depth, ImageMeta, ImagingError, Mode, Orientation, PixelFormat,
     Raster, Runner,
@@ -15,6 +16,8 @@ const XMP_KEY: &str = "XML:com.adobe.xmp";
 const STRIP_TARGET: usize = 64 * 1024;
 /// The largest tile side accepted.
 const MAX_TILE: u32 = 65536;
+/// The largest JPEG frame side, and so of a JPEG strip or tile.
+const MAX_JPEG: u32 = 65535;
 
 /// How a page's samples are written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +48,17 @@ struct Prepared<'a> {
     unit_w: u32,
     unit_h: u32,
     tiled: bool,
+    /// JPEG pages: the coder, and the tables stream once the units are written.
+    jpeg: Option<JpegPage>,
+}
+
+/// A JPEG page being written.
+struct JpegPage {
+    page: jpeg::Page,
+    /// YCbCr pages: the YCbCrSubsampling tag's factors.
+    ycbcr: Option<(u16, u16)>,
+    /// The JPEGTables stream.
+    tables: Vec<u8>,
 }
 
 impl Prepared<'_> {
@@ -58,9 +72,21 @@ impl Prepared<'_> {
 pub(crate) fn check_options(o: &EncodeOptions) -> Result<(), ImagingError> {
     match o.compression {
         Compression::None | Compression::PackBits | Compression::Lzw | Compression::Deflate | Compression::Group4 => {}
+        Compression::Jpeg => {
+            jpeg::check_options(&o.jpeg.jpeg())?;
+            if o.jpeg.color == Some(JpegColor::Ycck) {
+                return Err(ImagingError::invalid("TIFF JPEG data cannot be stored as YCCK (use CMYK)"));
+            }
+            if o.jpeg.subsampling == Subsampling::S440 {
+                return Err(ImagingError::invalid(
+                    "TIFF JPEG data cannot have 4:4:0 chroma (TIFF's vertical subsampling is never above the \
+                     horizontal)",
+                ));
+            }
+        }
         c => {
             return Err(ImagingError::invalid(format!(
-                "TIFF compression {} cannot be written (none, PackBits, LZW, Deflate and Group 4 can)",
+                "TIFF compression {} cannot be written (none, PackBits, LZW, Deflate, Group 4 and JPEG can)",
                 c.code()
             )))
         }
@@ -111,6 +137,9 @@ fn prepare<'a>(r: &'a Raster, o: &EncodeOptions) -> Result<Prepared<'a>, Imaging
     let (w, h) = (r.width(), r.height());
     if w == 0 || h == 0 {
         return Err(ImagingError::invalid(format!("a TIFF page cannot be empty ({w} x {h})")));
+    }
+    if o.compression == Compression::Jpeg {
+        return prepare_jpeg(r, o);
     }
     let fmt = r.format();
     let conv = |f: PixelFormat| -> Result<Cow<'a, Raster>, ImagingError> {
@@ -210,11 +239,106 @@ fn prepare<'a>(r: &'a Raster, o: &EncodeOptions) -> Result<Prepared<'a>, Imaging
             (width.min(w.next_multiple_of(16)), height.min(h.next_multiple_of(16)), true)
         }
     };
-    let p = Prepared { raster, samples, spp, bits, photometric, alpha, colormap, predictor, unit_w, unit_h, tiled };
+    let p = Prepared {
+        raster,
+        samples,
+        spp,
+        bits,
+        photometric,
+        alpha,
+        colormap,
+        predictor,
+        unit_w,
+        unit_h,
+        tiled,
+        jpeg: None,
+    };
     if tiled && (p.row_bytes() as u64) * unit_h as u64 > u32::MAX as u64 {
         return Err(ImagingError::limit("a TIFF tile of that size holds more than 4 GiB"));
     }
     Ok(p)
+}
+
+/// Decides how a JPEG page is written: its colour, its samples and its strips or tiles (whole MCUs).
+fn prepare_jpeg<'a>(r: &'a Raster, o: &EncodeOptions) -> Result<Prepared<'a>, ImagingError> {
+    let (w, h) = (r.width(), r.height());
+    let color = o.jpeg.color.unwrap_or(match r.format().mode {
+        Mode::Grey | Mode::GreyAlpha => JpegColor::Grey,
+        Mode::Cmyk => JpegColor::Cmyk,
+        _ => JpegColor::YCbCr,
+    });
+    let photometric = match color {
+        JpegColor::Grey => Photometric::BlackIsZero,
+        JpegColor::Rgb => Photometric::Rgb,
+        JpegColor::Cmyk => Photometric::Separated,
+        _ => Photometric::YCbCr,
+    };
+    let page = jpeg::Page::new(r, color, &o.jpeg.jpeg())?;
+    let (mw, mh) = page.mcu();
+    let (unit_w, unit_h, tiled) = match o.layout {
+        EncodeLayout::Tiles { width, height } => {
+            if !width.is_multiple_of(mw) {
+                return Err(ImagingError::invalid(format!(
+                    "TIFF JPEG tiles must be a whole number of MCUs wide ({mw} pixels with this chroma); {width} is not"
+                )));
+            }
+            (width.min(w.next_multiple_of(mw.max(16))), height.min(h.next_multiple_of(16)), true)
+        }
+        layout => {
+            let rows = match layout {
+                EncodeLayout::StripRows(n) => n,
+                _ => (STRIP_TARGET / (w as usize * page.components()).max(1)).max(1) as u32,
+            };
+            // whole MCU rows, at most one frame's height
+            let rows = if rows >= h { h } else { rows.next_multiple_of(mh).min(h) };
+            (w, rows.min(MAX_JPEG / mh * mh), false)
+        }
+    };
+    if unit_w > MAX_JPEG || unit_h > MAX_JPEG {
+        return Err(ImagingError::invalid(format!(
+            "TIFF JPEG {} of {unit_w} x {unit_h} pixels is over JPEG's 65 535 a side",
+            if tiled { "tiles" } else { "strips" }
+        )));
+    }
+    let ycbcr = (color == JpegColor::YCbCr).then(|| {
+        let (a, b) = o.jpeg.subsampling.factors();
+        (a as u16, b as u16)
+    });
+    Ok(Prepared {
+        raster: Cow::Borrowed(r),
+        samples: Samples::Eight,
+        spp: page.components(),
+        bits: 8,
+        photometric,
+        alpha: false,
+        colormap: None,
+        predictor: Predictor::None,
+        unit_w,
+        unit_h,
+        tiled,
+        jpeg: Some(JpegPage { page, ycbcr, tables: Vec::new() }),
+    })
+}
+
+/// A JPEG page's strips or tiles: the coefficients of every unit, then (when optimizing) the counts of every unit
+/// summed into one set of tables, then each unit's stream. Each step runs on the runner; the bytes do not depend
+/// on the thread count.
+fn jpeg_units(p: &mut Prepared, n: usize, runner: &Runner) -> Result<Vec<Vec<u8>>, ImagingError> {
+    let (w, h) = (p.raster.width(), p.raster.height());
+    let (uw, uh, tiled) = (p.unit_w, p.unit_h, p.tiled);
+    let Some(jp) = p.jpeg.as_mut() else { return Ok(Vec::new()) };
+    let page = &jp.page;
+    let across = w.div_ceil(uw) as usize;
+    let units = runner.items(n, |u| {
+        let (x0, y0) = ((u % across) as u32 * uw, (u / across) as u32 * uh);
+        let fh = if tiled { uh } else { uh.min(h - y0) };
+        page.unit(x0, y0, uw, fh)
+    })?;
+    let counts = if page.optimizes() { runner.items(n, |u| Ok(page.count(&units[u])))? } else { Vec::new() };
+    let tabs = page.tables(counts.iter());
+    let streams = runner.items(n, |u| Ok(page.stream(&units[u], &tabs)))?;
+    jp.tables = page.tables_stream(&tabs);
+    Ok(streams)
 }
 
 /// The fewest bits (1, 2, 4 or 8) an 8-bit grey raster's values allow.
@@ -559,6 +683,17 @@ fn directory(
         let v: Vec<u8> = (0..p.spp).flat_map(|_| o.u16(3)).collect();
         d.add(tag::SAMPLE_FORMAT, 3, p.spp as u64, v);
     }
+    if let Some(j) = &p.jpeg {
+        d.add(tag::JPEG_TABLES, 7, j.tables.len() as u64, j.tables.clone());
+        if let Some((a, b)) = j.ycbcr {
+            let mut v = short(a);
+            v.extend_from_slice(&o.u16(b));
+            d.add(tag::YCBCR_SUBSAMPLING, 3, 2, v);
+            d.add(tag::YCBCR_POSITIONING, 3, 1, short(1));
+            let v: Vec<u8> = [0, 255, 128, 255, 128, 255].iter().flat_map(|&n| rational(o, n, 1)).collect();
+            d.add(tag::REFERENCE_BLACK_WHITE, 5, 6, v);
+        }
+    }
 
     // metadata
     let ascii = |s: &str| {
@@ -807,9 +942,10 @@ pub(super) fn encode_pages_with(
     let mut prepared = Vec::with_capacity(pages.len());
     let mut chunks = Vec::with_capacity(pages.len());
     for (r, _) in pages {
-        let p = prepare(r, opts)?;
+        let mut p = prepare(r, opts)?;
         let n = (r.width().div_ceil(p.unit_w) as u64 * r.height().div_ceil(p.unit_h) as u64) as usize;
-        let c = runner.items(n, |u| unit(&p, u, opts))?;
+        let c =
+            if p.jpeg.is_some() { jpeg_units(&mut p, n, &runner)? } else { runner.items(n, |u| unit(&p, u, opts))? };
         chunks.push(c);
         prepared.push(p);
     }

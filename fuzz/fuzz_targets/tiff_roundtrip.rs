@@ -1,5 +1,8 @@
 #![no_main]
-use brightkiln::imaging::tiff::{self, BigTiff, Compression, DecodeOptions, EncodeLayout, EncodeOptions, Predictor};
+use brightkiln::imaging::jpeg::{AlphaFill, JpegColor, Subsampling};
+use brightkiln::imaging::tiff::{
+    self, BigTiff, Compression, DecodeOptions, EncodeLayout, EncodeOptions, JpegOptions, Predictor,
+};
 use brightkiln::imaging::{
     ColorSpace, ConvertOptions, Density, DensityUnit, Depth, ErrorKind, ImageMeta, Limits, Mode, Orientation,
     PixelFormat, Raster, TextEntry,
@@ -23,8 +26,14 @@ fn expected(r: &Raster) -> Raster {
 
 fn options(b: &[u8]) -> EncodeOptions {
     let g = |i: usize| b.get(i).copied().unwrap_or(0);
-    let compressions =
-        [Compression::Lzw, Compression::None, Compression::PackBits, Compression::Deflate, Compression::Group4];
+    let compressions = [
+        Compression::Lzw,
+        Compression::None,
+        Compression::PackBits,
+        Compression::Deflate,
+        Compression::Group4,
+        Compression::Jpeg,
+    ];
     let predictor = match g(1) % 5 {
         0 | 1 => None,
         2 => Some(Predictor::None),
@@ -37,7 +46,7 @@ fn options(b: &[u8]) -> EncodeOptions {
         _ => EncodeLayout::Tiles { width: 16 * (1 + g(3) as u32 % 4), height: 16 * (1 + g(4) as u32 % 4) },
     };
     EncodeOptions {
-        compression: compressions[g(0) as usize % 5],
+        compression: compressions[g(0) as usize % 6],
         deflate_level: g(5) % 10,
         predictor,
         layout,
@@ -45,11 +54,42 @@ fn options(b: &[u8]) -> EncodeOptions {
         big_tiff: if g(6) & 2 == 2 { BigTiff::Always } else { BigTiff::Auto },
         reduce: g(6) & 4 == 0,
         threads: 1 + (g(6) >> 3) as usize % 3,
+        jpeg: JpegOptions {
+            quality: 1 + g(7) % 100,
+            subsampling: [Subsampling::S444, Subsampling::S422, Subsampling::S420, Subsampling::S411][g(5) as usize % 4],
+            color: [None, None, Some(JpegColor::Rgb), Some(JpegColor::Grey), Some(JpegColor::Cmyk)][g(1) as usize % 5],
+            optimize: g(7) & 0x80 == 0,
+            alpha: if g(4) & 0x80 == 0 { AlphaFill::default() } else { AlphaFill::Ignore },
+            ..JpegOptions::default()
+        },
     }
+}
+
+/// JPEG pages: every strip or tile must decode strictly, without warnings, at the raster's size.
+fn check_jpeg(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
+    let file = match tiff::encode(r, meta, o) {
+        Ok(f) => f,
+        Err(e) => {
+            assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
+            // a predictor, or tiles not a whole number of MCUs wide
+            assert!(o.predictor.is_some_and(|p| p != Predictor::None) || matches!(o.layout, EncodeLayout::Tiles { .. }), "{e}");
+            return;
+        }
+    };
+    let opts = DecodeOptions { apply_orientation: false, strict: true, ..DecodeOptions::default() };
+    let back = tiff::decode(&file, &opts).unwrap();
+    assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+    assert_eq!((back.raster.width(), back.raster.height()), (r.width(), r.height()));
+    // what decodes writes again
+    let again = tiff::encode(&back.raster, &back.meta, o).unwrap();
+    assert!(tiff::decode(&again, &opts).is_ok());
 }
 
 /// Writes, reads back and compares; option errors must be `Invalid` and only where the rules allow them.
 fn check(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
+    if o.compression == Compression::Jpeg {
+        return check_jpeg(r, meta, o);
+    }
     let file = match tiff::encode(r, meta, o) {
         Ok(f) => f,
         Err(e) => {

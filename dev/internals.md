@@ -273,6 +273,29 @@ module others will reuse.
   with optimized tables, our files are 0.99 to 1.03 times the size with the same PSNR (within 0.06 dB); Pillow
   decodes them within 3 levels of our decoder (4:1:1 differs more: libjpeg-turbo repeats chroma samples there).
 
+## TIFF JPEG writing (`tiff/encode.rs`, `jpeg::Page`, 4k1)
+
+- `jpeg/encode.rs`: `coefficients` takes a `Region` (a rectangle of the source raster, repeated past its right and
+  bottom edges to fill the frame, and whether CMYK ink is stored inverted); the standalone encoder uses
+  `Region::whole` (inverted, Adobe style), so its bytes are unchanged. The segment writers are split out (`dqt`,
+  `sof`, `dht`, `sos`). `jpeg::Page` (crate-private): `new(raster, colour, &jpeg::EncodeOptions)` (the samples
+  through `source`, the tables, a 1 x 1 `Frame` as the shape), `mcu`, `components`, `optimizes`, `unit(x0, y0, fw,
+  fh)` (coefficients on one thread), `count`, `tables(counts)` (summed counts, or the standard tables),
+  `tables_stream` (SOI DQT DHT EOI) and `stream` (SOI SOF0 SOS data EOI). Baseline, one interleaved scan, no
+  restarts, no metadata; CMYK not inverted and no APP14 (our TIFF reader turns ink back only with APP14).
+- `tiff/encode.rs`: `prepare_jpeg` (colour: grey, CMYK ink or `JpegOptions::color`, YCbCr by default; strips of
+  whole MCU rows, at most 65 520 rows; tiles a whole number of MCUs wide, cut to the image rounded to `max(16,
+  mcu)`), `jpeg_units` (every unit's coefficients on the Runner, then every unit's counts, one set of tables,
+  every unit's stream; the coefficients of the whole page are held between the passes, about twice the 8-bit
+  samples), the JPEGTables, YCbCrSubsampling, YCbCrPositioning (1) and ReferenceBlackWhite (0 255 128 255 128 255)
+  tags. Strip frames are the strip's rows; tile frames are the whole tile.
+- `tiff::JpegOptions::jpeg()` gives the `jpeg::EncodeOptions` it stands for; `check_options` refuses YCCK and 4:4:0
+  (TIFF's vertical subsampling is never above the horizontal).
+- Reference behaviour (4k1): libtiff (`tiff2rgba`), tifffile + imagecodecs and Pillow decode our files alike, within
+  1 to 4 levels of our decoder (more for 4:1:1, where libjpeg repeats chroma samples); against `tiffcp -c jpeg:75`
+  with the same strips our files are 0.95 to 0.98 times the size at the same PSNR (one optimized table set per
+  page).
+
 ## WebP
 
 - `webp/mod.rs`: `parse` sorts the chunks into a `File` (image chunk, the last `ALPH` before a `VP8 ` image, first

@@ -318,3 +318,17 @@ GitHub). None of this applies on the maintainer's Mac.
   pixels only when the frames as given set the flag anyway.
 - The bench rows' names must be unique for `test_quick.sh`'s FNV check (it greps the row name): prefix them with
   the format.
+
+## TIFF JPEG writing (4k1)
+
+- `tiffcp -c none` on a YCbCr JPEG page keeps the subsampled YCbCr samples (tifffile cannot read them); libtiff's
+  own colour conversion is `tiff2rgba -c none in.tif out.tif` (RGBA, uncompressed).
+- Our PNG writer reduces equal channels to grey by default, so a reference PNG of a grey picture stored as RGB comes
+  back with another shape: compare channels after broadcasting, or save with `reduce: false`.
+- The golden check for "existing encoders unchanged": a temporary example (`/home/claude/golden/golden.rs`, copied
+  into `examples/` of the work tree and of a `git worktree` of the base) prints the FNV-1a of `jpeg::encode` over
+  formats, qualities, subsamplings, progression, tables, colours and restarts, and of `tiff::encode` over every
+  other compression and layout: 2 191 lines, about 6 minutes for both builds on the two cores.
+- A strong test of abbreviated streams: each strip or tile decodes to exactly the pixels of a standalone JPEG file
+  of the same rectangle (padded as the tile is) with the same tables, decoded with linear upsampling as the TIFF
+  reader does (not for CMYK, which the standalone file stores inverted).

@@ -205,7 +205,7 @@ pub(crate) mod meta;
 mod render;
 
 pub use decode::JpegDecoder;
-pub(crate) use encode::check_options;
+pub(crate) use encode::{check_options, Page};
 pub use encode::{AlphaFill, EncodeOptions, QuantTables, Restart, Subsampling};
 
 use super::{ImageMeta, ImagingError, Limits, Raster};

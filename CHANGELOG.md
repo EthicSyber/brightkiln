@@ -733,6 +733,19 @@
   as whole canvases 24.9 MB to 8.1 MB lossless (19.6 to 14.1 s) and 219 KB to 59 KB lossy (2.4 to 2.8 s), each the
   file of its tiles; animations already small keep their bytes, at 11 to 13% more time lossless and twice the time
   lossy (0.59 to 1.25 s). Piece 4 is done.
+- Piece 4k1, TIFF writes JPEG compression: `tiff::Compression::Jpeg` with `tiff::JpegOptions` (on the new
+  `tiff::EncodeOptions::jpeg`; text form `"jpeg"`, written only when not the defaults): quality, chroma quality,
+  tables, subsampling, colour (YCbCr by default, RGB, grey, CMYK ink as stored; YCCK and 4:4:0 are errors),
+  optimized tables and alpha as `jpeg::EncodeOptions` has them. Each strip or tile is an abbreviated baseline
+  stream, the tables shared by the page in JPEGTables (optimized from the counts of every unit), with the
+  YCbCrSubsampling, YCbCrPositioning and ReferenceBlackWhite tags; strips are whole MCU rows (rows per strip
+  rounded up), tiles a whole number of MCUs wide. The file is the same for any thread count. Every existing JPEG
+  and TIFF file is byte for byte as before (2 191 checked against f5890de). Each unit decodes to exactly the pixels
+  of a standalone JPEG file of its rectangle; libtiff (`tiff2rgba`), tifffile and Pillow decode our files within
+  1 to 4 levels of our decoder (more at 4:1:1, where libjpeg repeats chroma), at 0.95 to 0.98 times the size of
+  `tiffcp -c jpeg:75` with the same PSNR. Bench (sandbox, 6 MP photo): strips encode 65 ms and decode 61 ms,
+  tiles 69 / 71 ms, 1.1% of the raw size. `tiff_roundtrip` writes JPEG pages too (45 000 runs in 10 minutes, no
+  crash). The profile kit gained `lossy_encode_alpha_q75e4_all` for 4k4.
 
 ## 0.32.0 (2026-11-11)
 

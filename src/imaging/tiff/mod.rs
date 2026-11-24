@@ -62,6 +62,9 @@
 //!   and 255: bilevel), 2 bits (multiples of 85) or 4 bits (multiples of 17);
 //! - compression none, PackBits, LZW (the default) and Deflate, with the horizontal or floating-point predictor,
 //!   and CCITT Group 4 for bilevel pages;
+//! - JPEG (compression 7, [`JpegOptions`]): baseline strips and tiles of whole MCUs sharing the tables in the
+//!   JPEGTables tag, as YCbCr (with its subsampling), RGB, grey or CMYK ink; these read back near the raster, not
+//!   as the same one;
 //! - strips or tiles, chunky samples, either byte order, classic TIFF or BigTIFF (chosen when the file would pass
 //!   4 GiB);
 //! - the metadata [`decode`] reads: the ICC profile, XMP, the resolution, the orientation, the Description,
@@ -511,6 +514,73 @@ pub enum BigTiff {
     Never,
 }
 
+/// How [`encode`] writes JPEG data ([`Compression::Jpeg`], TIFF's compression 7), the tables shared by every strip
+/// or tile in the JPEGTables tag.
+///
+/// The fields mean what they mean in [`jpeg::EncodeOptions`](super::jpeg::EncodeOptions); the data is baseline
+/// (one scan, no restart markers). The colour, when `None`: grey for grey rasters, CMYK ink (Separated, stored as it
+/// is) for CMYK rasters, YCbCr for the others. [`JpegColor::Ycck`](super::jpeg::JpegColor::Ycck) and
+/// [`Subsampling::S440`](super::jpeg::Subsampling::S440) cannot be stored in TIFF (errors). Samples are written at
+/// 8 bits, as [`jpeg::encode`](super::jpeg::encode) stores them.
+///
+/// ```
+/// use brightkiln::imaging::jpeg::{AlphaFill, Subsampling};
+/// use brightkiln::imaging::tiff::JpegOptions;
+/// let o = JpegOptions::default();
+/// assert_eq!((o.quality, o.chroma_quality, o.tables, o.color), (75, None, None, None));
+/// assert_eq!((o.subsampling, o.alpha), (Subsampling::S420, AlphaFill::Flatten([255, 255, 255])));
+/// assert!(o.optimize);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JpegOptions {
+    /// Quality, 1 to 100 (default 75).
+    pub quality: u8,
+    /// The chroma table's quality, when it should differ (default `None`).
+    pub chroma_quality: Option<u8>,
+    /// Quantization tables to use as they are (default `None`).
+    pub tables: Option<super::jpeg::QuantTables>,
+    /// How much YCbCr chroma is reduced (default 4:2:0; written to the YCbCrSubsampling tag).
+    pub subsampling: super::jpeg::Subsampling,
+    /// How the colour is stored (default `None`, see above).
+    pub color: Option<super::jpeg::JpegColor>,
+    /// Build Huffman tables for the page (default true: one set for all its strips or tiles, from their
+    /// symbols); false uses the standard's example tables.
+    pub optimize: bool,
+    /// What happens to alpha (default flattened over white).
+    pub alpha: super::jpeg::AlphaFill,
+}
+
+impl Default for JpegOptions {
+    fn default() -> Self {
+        let d = super::jpeg::EncodeOptions::default();
+        JpegOptions {
+            quality: d.quality,
+            chroma_quality: d.chroma_quality,
+            tables: d.tables,
+            subsampling: d.subsampling,
+            color: d.color,
+            optimize: d.optimize,
+            alpha: d.alpha,
+        }
+    }
+}
+
+impl JpegOptions {
+    /// The JPEG encoder's options these stand for.
+    pub(crate) fn jpeg(&self) -> super::jpeg::EncodeOptions {
+        super::jpeg::EncodeOptions {
+            quality: self.quality,
+            chroma_quality: self.chroma_quality,
+            tables: self.tables,
+            subsampling: self.subsampling,
+            color: self.color,
+            optimize: self.optimize,
+            alpha: self.alpha,
+            ..super::jpeg::EncodeOptions::default()
+        }
+    }
+}
+
 /// Options for writing TIFF files.
 ///
 /// What is written for each raster (each reads back through [`decode`] as the same raster unless said
@@ -528,8 +598,15 @@ pub enum BigTiff {
 ///   any colour that is not opaque cannot be a TIFF palette: such a raster is written as 8-bit RGBA, and reads
 ///   back as RGBA with the same pixels.
 ///
+/// With [`Compression::Jpeg`], every raster is written as [`JpegOptions`] says (alpha flattened by default,
+/// indexed rasters as colour, at 8 bits): it reads back as a near copy, not the same raster. Strips are a whole
+/// number of MCU rows (8 rows, 16 with 4:2:0 chroma): rows per strip are rounded up to one, the last
+/// strip excepted.
+///
 /// Errors ([`Invalid`](super::ErrorKind::Invalid) unless said otherwise): a compression other than none,
-/// PackBits, LZW, Deflate and Group 4; a Deflate level above 9; [`Predictor::Other`]; a horizontal or
+/// PackBits, LZW, Deflate, Group 4 and JPEG; JPEG options [`jpeg::encode`](super::jpeg::encode) refuses, YCCK,
+/// 4:4:0 chroma, tiles not a whole number of MCUs wide (32 pixels with 4:1:1 chroma) and strips or tiles over
+/// 65 535 pixels on a side; a Deflate level above 9; [`Predictor::Other`]; a horizontal or
 /// floating-point predictor without LZW or Deflate, the floating-point predictor on samples other than 32-bit
 /// floats, or the horizontal predictor on 1, 2 or 4-bit samples; Group 4 on a page that is not 1-bit grey;
 /// [`EncodeLayout::StripRows`] of 0 or tiles of a size [`EncodeLayout::Tiles`] does not allow (a tile of more
@@ -537,16 +614,18 @@ pub enum BigTiff {
 /// [`BigTiff::Never`], a file past 4 GiB ([`Limit`](super::ErrorKind::Limit)).
 ///
 /// ```
-/// use brightkiln::imaging::tiff::{BigTiff, Compression, EncodeLayout, EncodeOptions};
+/// use brightkiln::imaging::tiff::{self, BigTiff, Compression, EncodeLayout, EncodeOptions};
 /// let o = EncodeOptions::default();
 /// assert_eq!((o.compression, o.deflate_level, o.predictor), (Compression::Lzw, 6, None));
 /// assert_eq!((o.layout, o.big_tiff), (EncodeLayout::Strips, BigTiff::Auto));
 /// assert!(o.reduce && !o.big_endian && o.threads == 0);
+/// assert_eq!(o.jpeg, tiff::JpegOptions::default());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncodeOptions {
     /// The compression (default [`Compression::Lzw`]): [`Compression::None`], [`Compression::PackBits`],
-    /// [`Compression::Lzw`], [`Compression::Deflate`] or, for bilevel pages, [`Compression::Group4`].
+    /// [`Compression::Lzw`], [`Compression::Deflate`], [`Compression::Jpeg`] or, for bilevel pages,
+    /// [`Compression::Group4`].
     pub compression: Compression,
     /// The Deflate level, 0 to 9 (default 6).
     pub deflate_level: u8,
@@ -567,6 +646,8 @@ pub struct EncodeOptions {
     /// Threads to compress strips and tiles on (0, the default, for one per core). The file is the same for every
     /// thread count.
     pub threads: usize,
+    /// How JPEG data is written (with [`Compression::Jpeg`] only).
+    pub jpeg: JpegOptions,
 }
 
 impl Default for EncodeOptions {
@@ -580,6 +661,7 @@ impl Default for EncodeOptions {
             big_tiff: BigTiff::Auto,
             reduce: true,
             threads: 0,
+            jpeg: JpegOptions::default(),
         }
     }
 }
