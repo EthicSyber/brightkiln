@@ -883,7 +883,7 @@ use crate::imaging::batch::{
     AnimationIn, AnimationOut, Batch, Existing, FolderInput, Input, Output, OutputFolder, OutputFormat, Select,
     Template,
 };
-use crate::imaging::{bmp, gif, jpeg, png, tiff, webp, Format, Limits, OpenOptions};
+use crate::imaging::{bmp, gif, jpeg, png, tiff, webp, Format, FrameLayout, Limits, OpenOptions};
 
 fn encoders(i: usize) -> Vec<EncodeOptions> {
     let png_full = png::EncodeOptions {
@@ -919,6 +919,7 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         keep_unsafe_chunks: true,
         write_color_tag: false,
         default_image: pick(&[png::DefaultImage::Auto, png::DefaultImage::FirstFrame], i),
+        frame_layout: pick(&[FrameLayout::AsGiven, FrameLayout::Optimized], i),
     };
     let tiff_full = tiff::EncodeOptions {
         compression: pick(

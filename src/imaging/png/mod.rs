@@ -494,6 +494,17 @@ pub fn encode_with(r: &Raster, meta: &ImageMeta, opts: &EncodeOptions) -> Result
 ///   written as [`Dispose::Background`] (the same on a clear canvas). `num_plays` is [`AnimatedRaster::plays`].
 /// - [`Compression::Small`] picks each frame's filter and matching for the smallest data, and the palette or
 ///   non-palette form with the smaller total.
+/// - With [`EncodeOptions::frame_layout`] at [`FrameLayout::Optimized`](crate::imaging::FrameLayout::Optimized)
+///   (the default), the frames (in their one format, a shared palette kept) are rebuilt from the composed
+///   canvases: each frame after the first is the frame as given or the rectangle that changed, drawn with
+///   [`Blend::Source`](crate::imaging::Blend::Source) or with [`Blend::Over`](crate::imaging::Blend::Over) and
+///   its unchanged pixels clear (only where every changed pixel is opaque and the format has a clear value),
+///   after the frame before it is left, cleared or put back ([`Dispose::Previous`]), whichever is smallest by a
+///   quick estimate (DEFLATE level 1); a frame that changes nothing becomes 1 x 1. The file shows the same
+///   canvases (the colour under clear pixels aside), keeps the frame count, the delays and `num_plays`, and is
+///   never larger than with [`FrameLayout::AsGiven`](crate::imaging::FrameLayout::AsGiven): that file is
+///   written instead when it is smaller. Animations not in sRGB, and those the rebuild cannot write (in a
+///   format without alpha, clear pixels only a larger frame's clearing could make), are written as given.
 ///
 /// ```
 /// use brightkiln::imaging::{png, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, PixelFormat, Raster};

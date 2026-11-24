@@ -9,7 +9,9 @@ use crate::imaging::batch::{
     AnimationIn, AnimationOut, Batch, Existing, FolderInput, Input, Output, OutputFolder, OutputFormat, Pipeline,
     Select, Template,
 };
-use crate::imaging::{bmp, gif, jpeg, png, tiff, webp, ColorSpace, EncodeOptions, Format, Limits, OpenOptions};
+use crate::imaging::{
+    bmp, gif, jpeg, png, tiff, webp, ColorSpace, EncodeOptions, Format, FrameLayout, Limits, OpenOptions,
+};
 use std::path::Path;
 
 text_names!(Existing, "existing-file rule", {
@@ -40,6 +42,10 @@ text_names!(png::Filter, "PNG filter", {
 text_names!(png::DefaultImage, "PNG default image", {
     png::DefaultImage::Auto => "auto",
     png::DefaultImage::FirstFrame => "first_frame",
+});
+text_names!(FrameLayout, "frame layout", {
+    FrameLayout::Optimized => "optimized",
+    FrameLayout::AsGiven => "as_given",
 });
 text_names!(Strategy, "DEFLATE strategy", {
     Strategy::Default => "default",
@@ -256,6 +262,7 @@ fn png_options(o: &mut Obj<'_, '_, '_>, v: &mut png::EncodeOptions) {
     o.opt("keep_unsafe_chunks", &mut v.keep_unsafe_chunks, &d.keep_unsafe_chunks);
     o.opt("write_color_tag", &mut v.write_color_tag, &d.write_color_tag);
     o.opt("default_image", &mut v.default_image, &d.default_image);
+    o.opt("frame_layout", &mut v.frame_layout, &d.frame_layout);
 }
 
 fn bmp_options(o: &mut Obj<'_, '_, '_>, v: &mut bmp::EncodeOptions) {

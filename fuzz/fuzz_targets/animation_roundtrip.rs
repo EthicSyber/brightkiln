@@ -1,7 +1,7 @@
 #![no_main]
 use brightkiln::imaging::{
-    gif, png, webp, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, Mode, OverMath,
-    PixelFormat, Raster,
+    gif, png, webp, AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, FrameLayout, Mode,
+    OverMath, PixelFormat, Raster,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -30,9 +30,10 @@ fn canvases(a: &AnimatedRaster, over: OverMath) -> Vec<Vec<u8>> {
     out
 }
 
-// An animation from the bytes, written as GIF, APNG or WebP and read back. GIF: the same transparency
-// everywhere, and the same colours when they are few (frames of at most 64 colours on a grid of four levels a
-// channel). APNG and WebP (lossless, with partly clear pixels too): the same canvases.
+// An animation from the bytes (or its whole canvases), written as GIF, APNG or WebP and read back. GIF: the
+// same transparency everywhere, and the same colours when they are few (frames of at most 64 colours on a grid of
+// four levels a channel). APNG and WebP (lossless, with partly clear pixels too): the same canvases; APNG with
+// both frame layouts, the optimized file never larger.
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data, 0);
     let flags = b.byte();
@@ -77,20 +78,42 @@ fuzz_target!(|data: &[u8]| {
         let delay = Delay { num: b.byte() as u32, den: 1 + b.byte() as u32 % 200 };
         a.frames.push(AnimFrame { raster, x, y, delay, dispose, blend });
     }
+    if b.byte() & 1 == 1 {
+        // the same animation given as whole canvases
+        let pics: Vec<(Raster, Delay)> = a
+            .canvases(&ComposeOptions::default())
+            .unwrap()
+            .zip(&a.frames)
+            .map(|(c, f)| (c.unwrap(), f.delay))
+            .collect();
+        let plays = a.plays;
+        a = AnimatedRaster::from_canvases(pics, false).unwrap();
+        a.plays = plays;
+    }
     if format == 1 {
-        let o = png::EncodeOptions {
-            reduce: flags & 2 == 0,
-            interlace: flags & 4 == 4,
-            compression: if flags & 8 == 8 { png::Compression::Fast } else { png::Compression::Default },
-            idat_size: 1 + (flags as u32 >> 4) * 13,
-            ..png::EncodeOptions::default()
-        };
-        let file = png::encode_animated(&a, &o).unwrap();
-        let back = png::decode_animated(&file, &png::DecodeOptions { strict: true, ..Default::default() }).unwrap();
-        assert!(back.warnings.is_empty());
-        let got = &back.animation;
-        assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
-        assert_eq!(canvases(&a, OverMath::Exact), canvases(got, OverMath::Exact));
+        // both frame layouts: the same canvases, frame count and delays; the optimized file never larger
+        let mut sizes = Vec::new();
+        for frame_layout in [FrameLayout::AsGiven, FrameLayout::Optimized] {
+            let o = png::EncodeOptions {
+                reduce: flags & 2 == 0,
+                interlace: flags & 4 == 4,
+                compression: if flags & 8 == 8 { png::Compression::Fast } else { png::Compression::Default },
+                idat_size: 1 + (flags as u32 >> 4) * 13,
+                frame_layout,
+                ..png::EncodeOptions::default()
+            };
+            let file = png::encode_animated(&a, &o).unwrap();
+            let back = png::decode_animated(&file, &png::DecodeOptions { strict: true, ..Default::default() }).unwrap();
+            assert!(back.warnings.is_empty());
+            let got = &back.animation;
+            assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
+            assert_eq!(canvases(&a, OverMath::Exact), canvases(got, OverMath::Exact));
+            for (f, g) in got.frames.iter().zip(&a.frames) {
+                assert_eq!(f.delay.ms_rounded(), g.delay.ms_rounded());
+            }
+            sizes.push(file.len());
+        }
+        assert!(sizes[1] <= sizes[0], "{sizes:?}");
         return;
     }
     if format == 2 {

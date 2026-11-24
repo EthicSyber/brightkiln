@@ -8,6 +8,8 @@ use brightkiln::imaging::{
 };
 
 const INDEXED: PixelFormat = PixelFormat::new(Mode::Indexed, Depth::U8);
+const AS_GIVEN: imaging::FrameLayout = imaging::FrameLayout::AsGiven;
+const OPTIMIZED: imaging::FrameLayout = imaging::FrameLayout::Optimized;
 
 // ---- a PNG writer of its own, chunk by chunk ----
 
@@ -532,13 +534,16 @@ fn every_kind_of_frame_round_trips() {
                 })
                 .collect();
             let a = sample(frames, 12, 9);
-            for reduce in [true, false] {
-                let o = png::EncodeOptions { reduce, ..Default::default() };
+            for (reduce, frame_layout) in [true, false].into_iter().flat_map(|r| [(r, AS_GIVEN), (r, OPTIMIZED)]) {
+                let o = png::EncodeOptions { reduce, frame_layout, ..Default::default() };
                 let (b, h) = round_trip(&a, &o);
                 assert_eq!(b.frames.len(), n, "{name}");
                 assert_eq!(b.plays, 3);
                 for (p, q) in a.frames.iter().zip(&b.frames) {
-                    assert_eq!((p.x, p.y, p.delay, p.blend), (q.x, q.y, q.delay, q.blend), "{name}");
+                    assert_eq!(p.delay, q.delay, "{name}");
+                    if frame_layout == AS_GIVEN {
+                        assert_eq!((p.x, p.y, p.blend), (q.x, q.y, q.blend), "{name}");
+                    }
                 }
                 let wide = name == "grey16" || name == "mixed" || name == "linear";
                 let fmt = if wide { PixelFormat::RGBA16 } else { PixelFormat::RGBA8 };
@@ -546,7 +551,7 @@ fn every_kind_of_frame_round_trips() {
                 if name == "linear" {
                     assert_eq!(b.frames[0].raster.format().space, imaging::ColorSpace::Linear);
                 }
-                if let (true, Some(m)) = (reduce, mode) {
+                if let (true, Some(m), AS_GIVEN) = (reduce, mode, frame_layout) {
                     let want = match m {
                         Mode::Indexed => png::ColorType::Indexed,
                         Mode::Rgb => png::ColorType::Rgb,

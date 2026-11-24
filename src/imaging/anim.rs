@@ -591,7 +591,7 @@ thread_local! {
 }
 
 /// A frame's pixels as 8-bit or 16-bit RGBA bytes, row after row.
-fn frame_pixels(r: &Raster, fmt: PixelFormat) -> Result<Vec<u8>, ImagingError> {
+pub(crate) fn frame_pixels(r: &Raster, fmt: PixelFormat) -> Result<Vec<u8>, ImagingError> {
     let (w, h) = (r.width() as usize, r.height() as usize);
     let bpp = fmt.bytes_per_pixel();
     let mut out = alloc_zeroed(w * h * bpp)?;
@@ -677,7 +677,7 @@ pub(crate) fn over8_libwebp(s: [u8; 4], d: [u8; 4]) -> [u8; 4] {
 
 /// Straight-alpha "over" of native-order 16-bit RGBA, rounded to nearest.
 #[inline]
-fn over16(s: &[u8; 8], d: &[u8; 8]) -> [u8; 8] {
+pub(crate) fn over16(s: &[u8; 8], d: &[u8; 8]) -> [u8; 8] {
     let g = |p: &[u8; 8], k: usize| u16::from_ne_bytes([p[2 * k], p[2 * k + 1]]) as u64;
     let sa = g(s, 3);
     if sa == 65535 {

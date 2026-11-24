@@ -181,6 +181,39 @@ module others will reuse.
   webpmux-assembled files with mixed lossless and lossy frames, offsets, dispose and blend bits) and of our
   encoder's output.
 
+## Frame layout (`imaging/layout.rs`, 4j3)
+
+- `FrameLayout` (`Optimized`, the default; `AsGiven`) on `png::EncodeOptions` (4j3a) and, from 4j3b,
+  `webp::EncodeOptions`; text form `"frame_layout": "optimized" | "as_given"`.
+- `rebuild(p, &Rules, &mut impl Target)`: `p` is the animation as the writer would write it (one format; APNG:
+  after `prepare` and `unify`, frame 0 already widened). It composes `p`'s canvases once (`Exact`, 8- or 16-bit)
+  and keeps two canvases besides the target: the canvas after the last frame chosen (`cur`) and before it was
+  drawn (`before`, for Previous). For each frame after the first: the states after each disposal of the frame
+  before (None, Background, Previous when `Rules::previous` and not after frame 0), then candidates in tie order:
+  the frame as given (drawn on a state, compared with the target; the frame's own disposal tried first), then per
+  state the rectangle that differs (`Canvas::diff`, both-clear pixels equal; snapped to even offsets with
+  `Rules::even`) as `Source`, and as `Over` with unchanged pixels clear (`Rules::over`, every changed pixel
+  opaque). `Target::fit` makes canvas pixels into the format (or refuses), `Target::estimate` ranks them; identical
+  rasters are estimated once; strict `<` keeps the first on a tie. A frame with no candidate (a dead end) or every
+  frame chosen as given gives `None`: the writer writes the frames as given. The last frame keeps its disposal.
+- Test switches (lib tests only): `CHOSEN` (kinds: as given, Source, Over, 1 x 1), `WORST` (largest estimate,
+  never the frame as given), `DEAD_ENDS`, `ALL_GIVEN`.
+- APNG (`apng_enc.rs`): `prepared` (checks, images in the order written, `prepare`, `unify`) and `write(anim,
+  &Prepared, o, cap)` (the old body, bytes unchanged; `None` once the output passes `cap`) split the old writer.
+  `optimized` builds the rebuild's input from the prepared images (sRGB only: other spaces compose converted) with
+  `Apng` as the `Target` (exact lookups into the shared palette through `Lookup`, an open-addressing table of
+  1 024 slots, since a `HashMap` per pixel cost the art bench 0.3 s; a clear pixel to the first clear entry;
+  `Rgb` / `Grey` refuse clear pixels, grey modes need equal channels; estimate: `stream` with `direct_plan`,
+  `Filter::Adaptive`, DEFLATE level 1). `encode_animated` writes the rebuilt file, then the frames as given with
+  the cap at its length, and keeps the as-given file only when strictly smaller (test counters `STOPPED`,
+  `AS_GIVEN_SMALLER`).
+- Cross-checks (4j3a corpus, 41 inputs and each as whole canvases, 7 option sets): as given byte for byte the same
+  as 4j2b2 (588 files); optimized 40.8% of the as-given bytes in total, canvases equal to the as-given file's on
+  every file; apngdis and Pillow show the input's canvases, or exactly what they show for the as-given file
+  where their own blending differs (apngdis within 1 for partly clear pixels drawn over, Pillow's squared alpha
+  and black disposal in files without alpha). Rebuilt `Over` frames blend only opaque pixels, so every player
+  agrees on them.
+
 ## GIF (`imaging/gif/`, 4f1)
 
 - `mod.rs`: `parse(bytes, opts, Pass)` walks the blocks once (`Count`: count images; `First`: decode the first,

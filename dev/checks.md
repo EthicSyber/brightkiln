@@ -54,6 +54,9 @@ and ends with `QUICK OK` or what failed. Each tarball rewrites `dev/quick.txt` f
 `cargo test --release --no-default-features --test imaging_codecs_bench -- --ignored --nocapture` prints the codec
 rows (6 MP, best of 3, ms). Sandbox ms run about 1.8 to 2.1x the M4's for WebP (2.4x for QOI) and are noisy.
 
+`-- --ignored --nocapture animation_layouts` (same test file) prints only the animation rows: each animation written
+with `FrameLayout::AsGiven` and `Optimized` (4j3), with sizes in bytes and each file's FNV-1a.
+
 `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture` prints the lossy
 encoders' rows (6 MP, ms on one thread and on all, bytes, PSNR; the WebP rows also each file's FNV-1a, to compare
 files across machines and versions) and `lossy_webp_threads` (quality 75 at efforts 4 and 6 on 1, 2, 4, 8 and all

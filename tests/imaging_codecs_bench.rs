@@ -10,7 +10,10 @@
 //! `gif::decode_animated` and written with `gif::encode_animated` (sizes against the frames' raw pixels); the
 //! compose row makes all 8 canvases of the art animation. The APNG and animated WebP rows write and read the same
 //! two animations with `png::encode_animated` / `decode_animated` and `webp::encode_animated` / `decode_animated`
-//! (default options: PNG reduced and DEFLATE level 3, WebP lossless at effort 6).
+//! (default options: PNG reduced and DEFLATE level 3, WebP lossless at effort 6); the APNG rows (also run alone by
+//! `animation_layouts`) write each animation, and the photo one given as its 8 whole canvases, with the frames as
+//! given and then optimized (`FrameLayout`), with the file's size in bytes, against the as-given file, and its
+//! FNV-1a.
 //!
 //! `batch_speed` (its own test, run by the same command): a folder of 64 images of 2 to 4 MP (PNG, JPEG from the
 //! tests' JPEG writer and lossless WebP in turn, made untimed) through AutoOrient, Resize LongEdge 1600 and
@@ -27,8 +30,8 @@ mod webp_fix;
 mod webp_vp8_fix;
 
 use brightkiln::imaging::{
-    self, bmp, gif, png, qoi, tiff, webp, AnimFrame, AnimatedRaster, ComposeOptions, Delay, Depth, Mode, OpenOptions,
-    PixelFormat, Raster,
+    self, bmp, gif, png, qoi, tiff, webp, AnimFrame, AnimatedRaster, ComposeOptions, Delay, Depth, FrameLayout, Mode,
+    OpenOptions, PixelFormat, Raster,
 };
 use std::time::Instant;
 
@@ -127,6 +130,65 @@ fn anim_row(name: &str, a: &AnimatedRaster, enc: impl Fn(&AnimatedRaster) -> Vec
     let raw: u64 = a.frames.iter().map(|f| f.raster.byte_size()).sum();
     let pct = file.len() as f64 / raw as f64 * 100.0;
     println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%");
+}
+
+/// The same animation given as its 8 whole composed canvases.
+fn whole(a: &AnimatedRaster) -> AnimatedRaster {
+    let pics: Vec<(Raster, Delay)> =
+        a.canvases(&ComposeOptions::default()).unwrap().map(|c| (c.unwrap(), Delay::from_ms(100))).collect();
+    AnimatedRaster::from_canvases(pics, false).unwrap()
+}
+
+/// Rows for one animation written with each frame layout: as given (the bytes before 4j3), then optimized
+/// (sizes in bytes too, against the as-given size, and each file's FNV-1a).
+fn layout_rows(
+    name: &str,
+    a: &AnimatedRaster,
+    enc: impl Fn(&AnimatedRaster, FrameLayout) -> Vec<u8>,
+    dec: impl Fn(&[u8]),
+) {
+    let raw: u64 = a.frames.iter().map(|f| f.raster.byte_size()).sum();
+    let mut given = 0;
+    for (l, what) in [(FrameLayout::AsGiven, "as given"), (FrameLayout::Optimized, "optimized")] {
+        let file = enc(a, l);
+        let e = best(|| {
+            enc(a, l);
+        });
+        let d = best(|| dec(&file));
+        if l == FrameLayout::AsGiven {
+            given = file.len();
+        }
+        let pct = file.len() as f64 / raw as f64 * 100.0;
+        let vs = file.len() as f64 / given as f64 * 100.0;
+        let h = file.iter().fold(0xcbf29ce484222325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3));
+        println!(
+            "  {:32} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%  {:>9} bytes ({vs:5.1}%)  {h:016x}",
+            format!("{name}, {what}"),
+            file.len()
+        );
+    }
+}
+
+/// The APNG rows: each animation, and the photo one given as whole canvases, with both frame layouts.
+fn apng_layouts(art_anim: &AnimatedRaster, photo_anim: &AnimatedRaster) {
+    let pe = png::EncodeOptions::default();
+    let pd = png::DecodeOptions::default();
+    let pdec = |f: &[u8]| {
+        png::decode_animated(f, &pd).unwrap();
+    };
+    let co = ComposeOptions::default();
+    let last = |a: &AnimatedRaster| a.compose_frame(7, &co).unwrap();
+    println!("APNG (frames as given, then optimized)");
+    let pl = |a: &AnimatedRaster, frame_layout| {
+        png::encode_animated(a, &png::EncodeOptions { frame_layout, ..pe.clone() }).unwrap()
+    };
+    let photo_whole = whole(photo_anim);
+    for (name, a) in [("anim, palette art", art_anim), ("anim, photo", photo_anim), ("photo, 8 canvases", &photo_whole)]
+    {
+        layout_rows(name, a, pl, pdec);
+        let f = pl(a, FrameLayout::Optimized);
+        assert_eq!(last(&png::decode_animated(&f, &pd).unwrap().animation), last(a));
+    }
 }
 
 /// The best of three runs, in milliseconds.
@@ -231,6 +293,14 @@ fn drow(name: &str, r: &Raster, file: &[u8], dec: impl Fn(&[u8])) {
     let d = best(|| dec(file));
     let pct = file.len() as f64 / r.byte_size() as f64 * 100.0;
     println!("  {name:28} decode {d:8.1}  {:15}  size {pct:6.1}%", "");
+}
+
+/// The animation rows alone: `-- --ignored --nocapture animation_layouts`.
+#[test]
+#[ignore]
+fn animation_layouts() {
+    let (rgb, ix) = (photo(false), art());
+    apng_layouts(&animation(&ix), &animation(&rgb));
 }
 
 #[test]
@@ -446,17 +516,7 @@ fn codecs_speed_and_size() {
     });
     println!("  {:28} {c:8.1}", "compose 8 canvases (art)");
     let photo_anim = animation(&rgb);
-    let pe = png::EncodeOptions::default();
-    let pd = png::DecodeOptions::default();
-    let penc = |a: &AnimatedRaster| png::encode_animated(a, &pe).unwrap();
-    let pdec = |f: &[u8]| {
-        png::decode_animated(f, &pd).unwrap();
-    };
-    let f = penc(&art_anim);
-    assert_eq!(last(&png::decode_animated(&f, &pd).unwrap().animation), last(&art_anim));
-    println!("APNG");
-    anim_row("anim, palette art", &art_anim, penc, pdec);
-    anim_row("anim, photo", &photo_anim, penc, pdec);
+    apng_layouts(&art_anim, &photo_anim);
     let we = webp::EncodeOptions::default();
     let wd = webp::DecodeOptions::default();
     let wenc = |a: &AnimatedRaster| webp::encode_animated(a, &we).unwrap();

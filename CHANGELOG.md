@@ -693,6 +693,27 @@
   threads, 6 MP, against 4j2a): quality 75 effort 4 325 to 56 ms, quality 90 785 to 121, effort 6 839 to 100,
   effort 0 68 to 31; quality 75 effort 4 takes 322, 177, 103, 65 and 57 ms on 1, 2, 4, 8 and all threads. With
   alpha 229 to 198 ms: the alpha plane's lossless encode now sets the time.
+- Piece 4j3a, smaller animations, APNG: `imaging::FrameLayout` (`Optimized`, the default; `AsGiven`) as
+  `png::EncodeOptions::frame_layout`, text form `"frame_layout": "optimized" | "as_given"`. With `Optimized`,
+  `png::encode_animated` rebuilds the frames from the composed canvases (`imaging::layout`), in the one format they
+  are written in (a shared palette kept): frame 0 as before, then each frame the frame as given or the rectangle
+  that changed, drawn with `Source` or with `Over` and its unchanged pixels clear (only where every changed pixel
+  is opaque and the format has a clear value, so no player blends partly clear pixels), after the frame before it
+  is left, cleared or put back, whichever a quick estimate finds smallest (DEFLATE level 1 over at most about
+  65 000 pixels, in bands of rows), ties to the frame as given; a frame that changes nothing becomes 1 x 1. Frame
+  count, delays and plays are kept, and the file is never larger than with `AsGiven`: the frames as given are
+  written after it, stopping once they pass its size, and kept only when smaller. Written as given at once:
+  animations not in sRGB, rebuilds that choose every frame as given, and rebuilds that reach a frame they cannot
+  write (a format without a clear value). `AsGiven` gives the bytes of 4j2b2 (588 files: 41 animations and their
+  whole canvases under 7 option sets, and the bench's three files); `Optimized` gives 40.8% of their bytes in total,
+  with the same canvases in our decoder and, in apngdis and Pillow, the input's canvases or exactly what they show
+  for the as-given file. Tests: each candidate kind (a test counter), ties, Previous, dead ends, the fallback and its
+  early stop (a switch choosing the largest estimate), the palette lookup, every mode and depth, the still image;
+  `every_kind_of_frame_round_trips` checks frame positions with `AsGiven` and canvases with both; the
+  `animation_roundtrip` fuzz target writes APNG both ways, also from whole canvases. Bench: `animation_layouts`
+  (in `imaging_codecs_bench`, with each file's FNV-1a). On the sandbox (6 MP, 8 frames): the photo animation given
+  as whole canvases 40.8 MB to 11.6 MB (the file of its tiles), 4.8 s to 4.3 s; the tile animations keep their
+  bytes, at 0.57 to 1.03 s (palette art) and 1.32 to 1.85 s (photo) for the rebuild's canvas work.
 
 ## 0.32.0 (2026-11-11)
 

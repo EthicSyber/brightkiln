@@ -41,6 +41,10 @@ it did.
   wavefront, token counting in row bands, the auto filter's levels and the colour conversion on the Runner
   (4j2b done; on the M4 Pro, all threads against 4j2a: quality 75 effort 4 325 to 56 ms, effort 6 839 to 100,
   quality 90 785 to 121)
+- 4j3a smaller animations, APNG: `imaging::FrameLayout` (`Optimized`, the default; `AsGiven`, today's bytes) on
+  `png::EncodeOptions`, text form `"frame_layout"`; frames rebuilt from the composed canvases (`layout::rebuild`:
+  the frame as given or the changed rectangle, `Source` or `Over` with clear unchanged pixels, after each disposal
+  of the frame before, chosen by a DEFLATE level 1 estimate), the as-given file kept when smaller
 
 ## Next, in order
 
@@ -48,18 +52,15 @@ Each sub-piece until piece 4 is complete: the Mac runs `scripts/test_quick.sh` (
 commits locally; `scripts/test_all.sh` runs once after 4j3, then the commits are pushed (see `dev/checks.md`).
 
 - **4j** open issues (4j1 and 4j2 done):
-  - **4j3** smaller animations, agreed design: `png::EncodeOptions::frame_layout` and
-    `webp::EncodeOptions::frame_layout` (a shared `imaging::FrameLayout`: `Optimized`, the default, rebuilds frames
-    from the composed canvases, `Libwebp` rounding for WebP and `Exact` for APNG; `AsGiven` keeps today's bytes),
-    text form `"frame_layout"`. Each frame after the first tries the previous frame's disposal (None, Background, and
-    Previous for APNG) by its own blending (`Source`, or `Over` with unchanged pixels clear, only where every changed
-    pixel is opaque and the colour type already has a clear value) and the frame as given; candidates are ranked by a
-    quick estimate (fast deflate, lossless WebP effort 0) and only the winner is encoded at the requested settings (a
-    fixed order on ties); a shared indexed palette is kept; an unchanged frame becomes a minimal one (frame count and
-    delays kept). Lossy frames get the same candidates. Existing tests that inspect the written frames get `AsGiven`.
-    Text form `"optimized" | "as_given"` (not `Smaller`: webp's `FrameCoding` has one). Cross-checks: Pillow,
-    anim_dump and apngdis give the input's canvases; bench rows of size and time, plus an animation given as whole
-    canvases.
+  - **4j3b** smaller animations, WebP (4j3a did the shared core and APNG): `webp::EncodeOptions::frame_layout`
+    and its text form; the same candidates through `layout::rebuild` with even offsets, no Previous, `Libwebp`
+    composition (libwebp's key frames and its unblended pixels inside a cleared frame followed when drawing a
+    candidate), estimates by lossless effort 0 (lossy frames: lossy effort 0 at their quality; `Smaller`: the
+    smaller of both), `Over` for lossy frames only with lossless alpha (alpha quality 100); frame 0 cropped to
+    its non-clear box; the existing `plays_the_same` check as the last guard; the as-given file kept when smaller.
+    Existing tests that inspect the written frames get `AsGiven`. Cross-checks: anim_dump and Pillow give the
+    input's canvases; bench rows of size and time (lossless and lossy, and the photo animation as whole
+    canvases). Then `scripts/test_all.sh` (piece 4 done) and the push.
 - **Pieces 5 and 6** in one chat at the end, delivered in stages 5a, 5b, ... then 6, each tested and committed
   before the next:
   - **Piece 5**: the C API and Python for all of imaging.
@@ -84,6 +85,8 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
 - 4e2's instruction counts (callgrind, x86) fell 15 to 28%, but the M4 times only 1 to 16%: speed work is judged
   by the Mac's `sample` profiles and bench (`dev/checks.md`); the sandbox cannot build for aarch64. See
   `dev/sandbox.md`.
-- The APNG and WebP animation writers keep frames as given (no cropping to what changed, no choice of blending or
-  disposal for size, as apngasm and libwebp's encoder do); `AnimatedRaster::from_canvases(.., true)` crops before
-  writing (4j3).
+- The animated WebP writer keeps frames as given (no cropping to what changed, no choice of blending or disposal
+  for size, as libwebp's encoder does); 4j3b. APNG got `FrameLayout::Optimized` in 4j3a: it chooses frame by
+  frame (greedy), can reach a dead end in formats without a clear value (then writes the frames as given), writes
+  animations not in sRGB as given, and spends the estimates plus, when the rebuilt file is not much smaller,
+  part or all of a second (as-given) encode.

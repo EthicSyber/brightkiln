@@ -289,3 +289,20 @@ GitHub). None of this applies on the maintainer's Mac.
   error, then "No space left on device"). Build every extra target dir with `CARGO_INCREMENTAL=0`, and remove
   callgrind and micro-bench target dirs once read.
 
+
+## Smaller animations (4j3a)
+
+- Editing files with Python's `str.replace`: an empty search string inserts the replacement between every
+  character (a slice that came out empty did this to a whole test file). Assert the search text occurs exactly
+  once before replacing.
+- `: (cd dir && cmd)` is a syntax error in bash; comment a script line out with `#`.
+- The golden check for "as given is unchanged": a temporary example (kept outside the repo) decodes a corpus of
+  Pillow, apngasm, img2webp and gif2webp animations (and each as whole canvases) and prints the FNV-1a of every
+  `png::encode_animated` file under 7 option sets; the base build (a `git worktree` of the base commit) gets the
+  same source with the new field removed by `sed` (and the new modes cut between marker lines). Its `opt` mode
+  writes both layouts, checks canvases, frame counts, delays and sizes, and dumps the optimized and as-given files
+  with the input's canvases for a Python script (apngdis and Pillow on both files).
+- External readers have their own blending quirks (see 4f2), so the cross-check asks: does the tool show the
+  input's canvas, or exactly what it shows for the as-given file? apngdis also gives the default image as a frame
+  when it is not part of the animation.
+- `cargo test --no-default-features --no-fail-fast` took about 10 minutes here (1 802 tests).

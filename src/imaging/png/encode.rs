@@ -4,7 +4,9 @@ use super::encode_meta::{self, BgCtx, Fixed};
 use super::filter::paeth;
 use super::{ColorType, PNG_SIGNATURE};
 use crate::compress::{crc32_update, DeflateOptions, Deflater, Flush, Format, Status, Strategy};
-use crate::imaging::{ColorSpace, ConvertOptions, Depth, Dither, ErrorKind, ImageMeta, ImagingError, Mode, Raster};
+use crate::imaging::{
+    ColorSpace, ConvertOptions, Depth, Dither, ErrorKind, FrameLayout, ImageMeta, ImagingError, Mode, Raster,
+};
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -144,6 +146,9 @@ pub struct EncodeOptions {
     pub write_color_tag: bool,
     /// For animations: the image readers that do not animate show (default [`DefaultImage::Auto`]).
     pub default_image: DefaultImage,
+    /// For animations: how the frames are laid out (default [`FrameLayout::Optimized`]: rebuilt from the
+    /// composed canvases for a smaller file; [`FrameLayout::AsGiven`] writes them as they are).
+    pub frame_layout: FrameLayout,
 }
 
 impl Default for EncodeOptions {
@@ -160,6 +165,7 @@ impl Default for EncodeOptions {
             keep_unsafe_chunks: false,
             write_color_tag: true,
             default_image: DefaultImage::Auto,
+            frame_layout: FrameLayout::Optimized,
         }
     }
 }

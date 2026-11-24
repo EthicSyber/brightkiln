@@ -53,6 +53,7 @@ mod file;
 pub mod filter;
 pub mod gif;
 pub mod jpeg;
+mod layout;
 mod lzw;
 mod math;
 mod meta;
@@ -78,6 +79,7 @@ pub use file::{
     decode, decode_animated, encode, encode_animated, open, open_animated, save, save_animated, EncodeOptions, Format,
     OpenOptions, Opened, OpenedAnimation,
 };
+pub use layout::FrameLayout;
 pub use math::{linear_to_srgb, srgb_to_linear};
 pub use meta::{
     Background, Chromaticities, ChunkPlace, Density, DensityUnit, IccProfile, ImageMeta, Orientation, RawChunk,
