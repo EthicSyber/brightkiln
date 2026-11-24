@@ -183,8 +183,9 @@ module others will reuse.
 
 ## Frame layout (`imaging/layout.rs`, 4j3)
 
-- `FrameLayout` (`Optimized`, the default; `AsGiven`) on `png::EncodeOptions` (4j3a) and, from 4j3b,
-  `webp::EncodeOptions`; text form `"frame_layout": "optimized" | "as_given"`.
+- `FrameLayout` (`Optimized`, the default; `AsGiven`) on `png::EncodeOptions` (4j3a) and
+  `webp::EncodeOptions` (4j3b); text form `"frame_layout": "optimized" | "as_given"`. `Lookup` (layout.rs): RGBA
+  to palette index in an open-addressing table of 1 024 slots.
 - `rebuild(p, &Rules, &mut impl Target)`: `p` is the animation as the writer would write it (one format; APNG:
   after `prepare` and `unify`, frame 0 already widened). It composes `p`'s canvases once (`Exact`, 8- or 16-bit)
   and keeps two canvases besides the target: the canvas after the last frame chosen (`cur`) and before it was
@@ -207,12 +208,28 @@ module others will reuse.
   `Filter::Adaptive`, DEFLATE level 1). `encode_animated` writes the rebuilt file, then the frames as given with
   the cap at its length, and keeps the as-given file only when strictly smaller (test counters `STOPPED`,
   `AS_GIVEN_SMALLER`).
+- WebP (`webp/anim.rs`, 4j3b): `Rules { even, libwebp, crop_first }`, no Previous. `rebuild` then draws every
+  candidate as libwebp does (`how`: a key frame, the first or a whole-canvas frame without alpha or replacing, or
+  one after a cleared frame that covered the canvas or was a key frame itself, is drawn without blending; after
+  a cleared frame, pixels inside its rectangle are not blended) and keeps it only when it gives the canvas; frame 0
+  is rebuilt too (cropped); a frame as given at an odd offset is not a candidate. `Webp` as the `Target`: indices
+  into the frames' one shared palette when every pixel is there, else RGB (all opaque) or RGBA; refuses frames
+  over 16 383 on a side; estimates by `vp8l_stream` at effort 0 or `vp8_stream` at lossy effort 0, the smaller of
+  the frame's kinds; `over_ok` is false for lossy frames whose alpha quality is under 100. `optimized` allows
+  `Over` only when the frames as given already set the file's alpha flag (a pixel not opaque, or frame 0 not
+  covering the canvas), then compares the rebuilt animation with `plays_the_same` (test counter `GUARD`).
+  `encode_animated`: `direct` / `composed` take a `Cap` (stream bytes plus 24 per frame) and stop once past it;
+  `container` writes the file. The rebuilt animation goes through `direct`.
 - Cross-checks (4j3a corpus, 41 inputs and each as whole canvases, 7 option sets): as given byte for byte the same
   as 4j2b2 (588 files); optimized 40.8% of the as-given bytes in total, canvases equal to the as-given file's on
   every file; apngdis and Pillow show the input's canvases, or exactly what they show for the as-given file
   where their own blending differs (apngdis within 1 for partly clear pixels drawn over, Pillow's squared alpha
   and black disposal in files without alpha). Rebuilt `Over` frames blend only opaque pixels, so every player
   agrees on them.
+- 4j3b corpus (the same inputs, 6 WebP option sets: effort 6, 0, 3 exact, lossy q75, `Smaller`, lossy with alpha
+  quality 50): WebP as given and APNG optimized byte for byte as in 4j3a (1 092 files); optimized WebP 40% of the
+  as-given bytes for lossless frames, 60% for lossy; anim_dump and Pillow give exactly the input's canvases on all
+  920 lossless frames.
 
 ## GIF (`imaging/gif/`, 4f1)
 

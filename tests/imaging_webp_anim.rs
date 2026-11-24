@@ -294,6 +294,14 @@ fn sample(frames: Vec<(Raster, u32, u32, Dispose, Blend)>, w: u32, h: u32) -> An
     a
 }
 
+const AS_GIVEN: imaging::FrameLayout = imaging::FrameLayout::AsGiven;
+const OPTIMIZED: imaging::FrameLayout = imaging::FrameLayout::Optimized;
+
+/// Options that write the frames as given (for tests of how frames are written).
+fn as_given() -> webp::EncodeOptions {
+    webp::EncodeOptions { frame_layout: AS_GIVEN, ..Default::default() }
+}
+
 fn round_trip(a: &AnimatedRaster, o: &webp::EncodeOptions) -> AnimatedRaster {
     let f = webp::encode_animated(a, o).unwrap();
     let d = webp::decode_animated(&f, &strict()).unwrap();
@@ -346,8 +354,10 @@ fn every_kind_of_frame_round_trips() {
                     })
                     .collect();
                 let a = sample(frames, 13, 9);
-                for exact in [false, true] {
-                    let o = webp::EncodeOptions { exact, effort: 1, ..Default::default() };
+                for (exact, frame_layout) in
+                    [(false, AS_GIVEN), (true, AS_GIVEN), (false, OPTIMIZED), (true, OPTIMIZED)]
+                {
+                    let o = webp::EncodeOptions { exact, effort: 1, frame_layout, ..Default::default() };
                     let b = round_trip(&a, &o);
                     assert_eq!(b.frames.len(), a.frames.len());
                     assert_eq!((b.plays, b.background), (2, Some([1, 2, 3, 4])));
@@ -375,7 +385,7 @@ fn every_kind_of_frame_round_trips() {
                     let composed = b.frames.iter().all(|f| f.blend == Blend::Source && f.dispose == Dispose::None)
                         && a.frames.iter().any(|f| f.blend == Blend::Over || f.dispose != Dispose::None);
                     let filled = a.frames.iter().skip(1).any(|f| f.blend == Blend::Source && (f.x | f.y) & 1 == 1);
-                    if !composed && !filled {
+                    if !composed && !filled && frame_layout == AS_GIVEN {
                         assert_eq!(
                             pictures(&b, OverMath::Exact),
                             pictures(&a8, OverMath::Exact),
@@ -398,7 +408,7 @@ fn odd_offsets_and_what_webp_cannot_say() {
         8,
         8,
     );
-    let b = round_trip(&a, &Default::default());
+    let b = round_trip(&a, &as_given());
     let f = &b.frames[1];
     assert_eq!((f.x, f.y, f.raster.width(), f.raster.height(), f.blend), (2, 0, 4, 4, Blend::Over));
     assert_eq!(px(&f.raster, 0, 0), [0, 0, 0, 0]);
@@ -410,7 +420,7 @@ fn odd_offsets_and_what_webp_cannot_say() {
         8,
         8,
     );
-    let b = round_trip(&a, &Default::default());
+    let b = round_trip(&a, &as_given());
     assert_eq!((b.frames[1].blend, px(&b.frames[1].raster, 0, 0)), (Blend::Source, px(&bg, 2, 0)));
     assert_eq!(pictures(&b, OverMath::Exact), pictures(&a, OverMath::Exact));
     // cleared afterwards over pixels that are not clear, and Previous: written from the composed canvases
@@ -425,7 +435,7 @@ fn odd_offsets_and_what_webp_cannot_say() {
     for frames in cases {
         let mut a = sample(frames, 8, 8);
         a.frames.push(AnimFrame::new(solid(1, 1, PixelFormat::RGB8, [0.0; 4]), Delay::from_ms(7)));
-        let b = round_trip(&a, &Default::default());
+        let b = round_trip(&a, &as_given());
         assert!(b.frames.iter().all(|f| f.blend == Blend::Source && f.dispose == Dispose::None));
         assert!(b.frames.iter().all(|f| (f.x | f.y) & 1 == 0));
         // composed as libwebp does (4j1)
@@ -440,13 +450,13 @@ fn odd_offsets_and_what_webp_cannot_say() {
         8,
         8,
     );
-    let b = round_trip(&a, &Default::default());
+    let b = round_trip(&a, &as_given());
     assert_eq!((b.frames[1].x, b.frames[1].dispose), (4, Dispose::Background));
     assert_eq!(pictures(&b, OverMath::Exact), pictures(&a, OverMath::Exact));
     // Previous on the first frame is Background
     let mut a = sample(vec![(bg, 1, 1, Dispose::Previous, Blend::Over)], 9, 9);
     a.frames.push(AnimFrame::new(solid(1, 1, PixelFormat::RGB8, [0.0; 4]), Delay::from_ms(7)));
-    let b = round_trip(&a, &Default::default());
+    let b = round_trip(&a, &as_given());
     assert_eq!((b.frames[0].x, b.frames[0].dispose), (0, Dispose::Background));
     assert_eq!(pictures(&b, OverMath::Exact), pictures(&a, OverMath::Exact));
 }
@@ -553,7 +563,7 @@ fn the_writer_composes_as_libwebp() {
     for frames in cases {
         let a = sample(frames, 12, 10);
         assert_ne!(pictures(&a, OverMath::Exact), pictures(&a, OverMath::Libwebp), "a case where it matters");
-        let b = round_trip(&a, &Default::default());
+        let b = round_trip(&a, &as_given());
         assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&a, OverMath::Libwebp));
     }
     // a frame after the first widened to cover the canvas and cleared: libwebp would not blend the frame after
@@ -576,7 +586,7 @@ fn the_writer_composes_as_libwebp() {
         9,
         9,
     );
-    let b = round_trip(&covering, &Default::default());
+    let b = round_trip(&covering, &as_given());
     assert!(b.frames.iter().all(|f| f.blend == Blend::Source && f.dispose == Dispose::None));
     assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&covering, OverMath::Libwebp));
     // Previous on the first frame is written as Background, after which libwebp draws the next frame without
@@ -589,13 +599,13 @@ fn the_writer_composes_as_libwebp() {
         14,
         4,
     );
-    let b = round_trip(&a, &Default::default());
+    let b = round_trip(&a, &as_given());
     assert!(b.frames.iter().all(|f| f.blend == Blend::Source));
     assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&a, OverMath::Libwebp));
     // the same as the last frame: nothing follows the cleared frame, so the frames are kept
     let mut a2 = covering.clone();
     a2.frames.pop();
-    let b = round_trip(&a2, &Default::default());
+    let b = round_trip(&a2, &as_given());
     assert_eq!((b.frames[1].x, b.frames[1].raster.width(), b.frames[1].dispose), (0, 9, Dispose::Background));
     assert_eq!(pictures(&b, OverMath::Libwebp), pictures(&a2, OverMath::Libwebp));
 }

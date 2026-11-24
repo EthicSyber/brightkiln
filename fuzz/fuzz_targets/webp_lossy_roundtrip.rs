@@ -7,7 +7,8 @@ use brightkiln::imaging::webp::{
     self, AlphaFilter, AlphaOptions, DecodeOptions, EncodeOptions, FrameCoding, FrameKind, LossyOptions, Target,
 };
 use brightkiln::imaging::{
-    AnimFrame, AnimatedRaster, Blend, ColorSpace, ConvertOptions, Delay, Depth, ImageMeta, Mode, PixelFormat, Raster,
+    AnimFrame, AnimatedRaster, Blend, ColorSpace, ConvertOptions, Delay, Depth, FrameLayout, ImageMeta, Mode,
+    PixelFormat, Raster,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -93,9 +94,18 @@ fuzz_target!(|data: &[u8]| {
             2 => FrameCoding::Each(vec![FrameKind::Lossy, FrameKind::Lossless]),
             _ => FrameCoding::Each(vec![FrameKind::Lossless, FrameKind::Lossy]),
         };
-        let file = webp::encode_animated(&anim, &EncodeOptions { frames, ..o }).unwrap();
-        let back = webp::decode_animated(&file, &DecodeOptions { strict: true, ..DecodeOptions::default() }).unwrap();
-        assert_eq!(back.animation.frames.len(), 2);
-        assert_eq!((back.animation.width, back.animation.height), (w + 3, h + 1));
+        // both frame layouts: the optimized file never larger
+        let mut sizes = Vec::new();
+        for frame_layout in [FrameLayout::AsGiven, FrameLayout::Optimized] {
+            let file =
+                webp::encode_animated(&anim, &EncodeOptions { frames: frames.clone(), frame_layout, ..o.clone() })
+                    .unwrap();
+            let back =
+                webp::decode_animated(&file, &DecodeOptions { strict: true, ..DecodeOptions::default() }).unwrap();
+            assert_eq!(back.animation.frames.len(), 2);
+            assert_eq!((back.animation.width, back.animation.height), (w + 3, h + 1));
+            sizes.push(file.len());
+        }
+        assert!(sizes[1] <= sizes[0], "{sizes:?}");
     }
 });

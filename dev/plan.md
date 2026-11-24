@@ -45,22 +45,16 @@ it did.
   `png::EncodeOptions`, text form `"frame_layout"`; frames rebuilt from the composed canvases (`layout::rebuild`:
   the frame as given or the changed rectangle, `Source` or `Over` with clear unchanged pixels, after each disposal
   of the frame before, chosen by a DEFLATE level 1 estimate), the as-given file kept when smaller
+- 4j3b smaller animations, WebP: `webp::EncodeOptions::frame_layout`; the same rebuild with even offsets, no
+  Previous, frame 0 cropped, candidates drawn as libwebp draws them (key frames, unblended pixels in a cleared
+  frame), lossless or lossy effort 0 estimates, the rebuilt animation compared once more before writing (4j3
+  done, and with it piece 4)
 
 ## Next, in order
 
-Each sub-piece until piece 4 is complete: the Mac runs `scripts/test_quick.sh` (what `dev/quick.txt` lists) and
-commits locally; `scripts/test_all.sh` runs once after 4j3, then the commits are pushed (see `dev/checks.md`).
+Piece 4 is complete: the Mac runs `scripts/test_all.sh` once on the 4j3b commit, then the local commits
+(4j2b, 4j3a, 4j3b) are pushed (see `dev/checks.md`).
 
-- **4j** open issues (4j1 and 4j2 done):
-  - **4j3b** smaller animations, WebP (4j3a did the shared core and APNG): `webp::EncodeOptions::frame_layout`
-    and its text form; the same candidates through `layout::rebuild` with even offsets, no Previous, `Libwebp`
-    composition (libwebp's key frames and its unblended pixels inside a cleared frame followed when drawing a
-    candidate), estimates by lossless effort 0 (lossy frames: lossy effort 0 at their quality; `Smaller`: the
-    smaller of both), `Over` for lossy frames only with lossless alpha (alpha quality 100); frame 0 cropped to
-    its non-clear box; the existing `plays_the_same` check as the last guard; the as-given file kept when smaller.
-    Existing tests that inspect the written frames get `AsGiven`. Cross-checks: anim_dump and Pillow give the
-    input's canvases; bench rows of size and time (lossless and lossy, and the photo animation as whole
-    canvases). Then `scripts/test_all.sh` (piece 4 done) and the push.
 - **Pieces 5 and 6** in one chat at the end, delivered in stages 5a, 5b, ... then 6, each tested and committed
   before the next:
   - **Piece 5**: the C API and Python for all of imaging.
@@ -85,8 +79,11 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
 - 4e2's instruction counts (callgrind, x86) fell 15 to 28%, but the M4 times only 1 to 16%: speed work is judged
   by the Mac's `sample` profiles and bench (`dev/checks.md`); the sandbox cannot build for aarch64. See
   `dev/sandbox.md`.
-- The animated WebP writer keeps frames as given (no cropping to what changed, no choice of blending or disposal
-  for size, as libwebp's encoder does); 4j3b. APNG got `FrameLayout::Optimized` in 4j3a: it chooses frame by
-  frame (greedy), can reach a dead end in formats without a clear value (then writes the frames as given), writes
-  animations not in sRGB as given, and spends the estimates plus, when the rebuilt file is not much smaller,
-  part or all of a second (as-given) encode.
+- `FrameLayout::Optimized` (4j3) chooses frame by frame (greedy, no look-ahead: a choice that helps one frame can
+  cost the next), from a quick estimate (sampled rows, DEFLATE level 1 or effort 0), and keeps exact equality of
+  pixels (no near-equal pixels as libwebp's lossy `-min_size` tolerates, no merging of frames that change nothing:
+  the frame count is kept). APNG writes animations not in sRGB as given, and can reach a dead end in formats
+  without a clear value (then writes the frames as given). The rebuild is whole-canvas work per frame: on the M4
+  Pro, frames already small cost 28 to 54% more to write for the same bytes (APNG); a second, as-given encode
+  runs until it passes the rebuilt file's size. WebP `Over` frames need the frames as given to already make the
+  file say it has alpha. GIF keeps its own writer (its frames are cropped by `needs_canvases` only).

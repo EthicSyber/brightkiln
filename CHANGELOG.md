@@ -714,6 +714,25 @@
   (in `imaging_codecs_bench`, with each file's FNV-1a). On the sandbox (6 MP, 8 frames): the photo animation given
   as whole canvases 40.8 MB to 11.6 MB (the file of its tiles), 4.8 s to 4.3 s; the tile animations keep their
   bytes, at 0.57 to 1.03 s (palette art) and 1.32 to 1.85 s (photo) for the rebuild's canvas work.
+- Piece 4j3b, smaller animations, WebP: `webp::EncodeOptions::frame_layout` (`FrameLayout::Optimized` by default)
+  and its text form. `webp::encode_animated` rebuilds the frames through the same `imaging::layout` core, with the
+  canvases composed as libwebp does: frame 0 cropped to what is not clear, frames at even offsets, no Previous,
+  every candidate drawn as libwebp draws it (its key frames, its unblended pixels inside a cleared frame) and kept
+  only when it gives the canvas, estimates by the lossless encoder at effort 0 (lossy frames: the lossy one at
+  effort 0; `Smaller`: the smaller), `Over` frames only where the frames as given already make the file say it
+  has alpha and, for lossy frames, with lossless alpha; frames keep their kinds, count and durations. The rebuilt
+  animation is compared once more before it is written, and the frames as given (with an early stop) are written
+  instead when smaller. The shared core gained libwebp drawing, the first frame, odd frames as given left out, and
+  `Lookup` moved there; APNG's choices and bytes are those of 4j3a. As given, every file is byte for byte that of
+  4j2b2 (1 092 corpus files under 6 WebP option sets, and the bench's 16 rows); optimized, lossless frames come to
+  40% of the as-given bytes and lossy ones to 60%, and anim_dump and Pillow give exactly the input's canvases on
+  all 920 lossless frames. Tests: lib tests of the candidates, cropping, odd offsets, palettes, lossy alpha, the
+  fallback and its early stop, libwebp's key frames; `imaging_webp_anim` writes frames as given where it checks
+  them and both ways where it checks canvases; `animation_roundtrip` and `webp_lossy_roundtrip` write WebP both
+  ways (never larger). Bench (`animation_layouts`, rows named by format): on the sandbox the photo animation given
+  as whole canvases 24.9 MB to 8.1 MB lossless (19.6 to 14.1 s) and 219 KB to 59 KB lossy (2.4 to 2.8 s), each the
+  file of its tiles; animations already small keep their bytes, at 11 to 13% more time lossless and twice the time
+  lossy (0.59 to 1.25 s). Piece 4 is done.
 
 ## 0.32.0 (2026-11-11)
 

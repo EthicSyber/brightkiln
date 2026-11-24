@@ -1,7 +1,8 @@
 //! Animated WebP: reading every `ANMF` frame and writing animations with the lossless and lossy encoders.
 
 use super::encode::{
-    chunk, meta_chunks, vp8_stream, vp8l_stream, EncodeOptions, Force, FrameCoding, FrameKind, MAX_LOSSY_SIDE, MAX_SIDE,
+    chunk, meta_chunks, vp8_stream, vp8l_stream, EncodeOptions, Force, FrameCoding, FrameKind, LossyOptions,
+    MAX_LOSSY_SIDE, MAX_SIDE,
 };
 use super::riff::{self, Chunk};
 use super::{
@@ -9,8 +10,10 @@ use super::{
     ANIMATION_FLAG, EXIF_FLAG, ICC_FLAG, XMP_FLAG,
 };
 use crate::imaging::anim::{changed, frame_rgba8, has_alpha};
+use crate::imaging::layout;
 use crate::imaging::{
-    AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Dispose, ErrorKind, ImagingError, PixelFormat, Raster,
+    AnimFrame, AnimatedRaster, Blend, ComposeOptions, Delay, Depth, Dispose, ErrorKind, FrameLayout, ImagingError,
+    Mode, PixelFormat, Raster,
 };
 
 /// A decoded animated WebP file, from [`decode_animated`].
@@ -246,6 +249,31 @@ fn widen(
     Ok(Some((Raster::from_bytes(w as u32, h as u32, PixelFormat::RGBA8, &buf)?, x0, y0)))
 }
 
+/// A budget of bytes for writing frames: once their streams pass it, writing stops ([`Cap::stopped`]).
+struct Cap {
+    left: Option<usize>,
+    stopped: bool,
+}
+
+impl Cap {
+    fn new(cap: Option<usize>) -> Cap {
+        Cap { left: cap, stopped: false }
+    }
+
+    /// Takes a frame's stream (and its `ANMF` header) from the budget; true when that passes it.
+    fn take(&mut self, stream: usize) -> bool {
+        if let Some(l) = self.left.as_mut() {
+            let n = stream + 24;
+            if n > *l {
+                self.stopped = true;
+                return true;
+            }
+            *l -= n;
+        }
+        false
+    }
+}
+
 fn check_side(i: usize, w: u32, h: u32, max: u32) -> Result<(), ImagingError> {
     if w > max || h > max {
         let what = if max == MAX_SIDE { "a WebP frame" } else { "a lossy WebP frame" };
@@ -315,7 +343,7 @@ fn libwebp() -> ComposeOptions {
 
 /// The frames as they are, widened where their offsets are odd; `None` when the animation must be written from
 /// its composed canvases instead.
-fn direct(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<Vec<Out>>, ImagingError> {
+fn direct(anim: &AnimatedRaster, opts: &EncodeOptions, cap: &mut Cap) -> Result<Option<Vec<Out>>, ImagingError> {
     if anim.frames.iter().skip(1).any(|f| f.dispose == Dispose::Previous) {
         return Ok(None);
     }
@@ -356,10 +384,118 @@ fn direct(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<Vec<Out>
     for (i, (f, g)) in written.frames.iter().zip(&anim.frames).enumerate() {
         let (w, h) = (f.raster.width(), f.raster.height());
         let (stream, alpha) = encode_frame(i, &f.raster, opts)?;
+        if cap.take(stream.len()) {
+            return Ok(Some(out));
+        }
         let (source, clear) = (g.blend == Blend::Source, f.dispose != Dispose::None);
         out.push(Out { stream, x: f.x, y: f.y, w, h, ms: ms(g.delay), source, clear, alpha });
     }
     Ok(Some(out))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times writing the frames as given stopped early, and how many times it was smaller.
+    static STOPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static AS_GIVEN_SMALLER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The WebP side of [`layout::rebuild`]: 8-bit RGB or RGBA frames (or indices into the frames' one palette), estimated by
+/// the lossless encoder at effort 0 (lossy frames: the lossy one at effort 0), over a sample of rows.
+struct Webp<'a> {
+    opts: &'a EncodeOptions,
+    palette: Option<(Vec<[u8; 4]>, layout::Lookup, Option<u8>)>,
+}
+
+impl layout::Target for Webp<'_> {
+    fn fit(&self, px: &[u8], w: u32, h: u32) -> Result<Option<Raster>, ImagingError> {
+        if w > MAX_LOSSY_SIDE || h > MAX_LOSSY_SIDE {
+            return Ok(None);
+        }
+        if let Some((pal, index, clear)) = &self.palette {
+            let idx: Option<Vec<u8>> =
+                px.as_chunks::<4>().0.iter().map(|p| index.get(*p).or(if p[3] == 0 { *clear } else { None })).collect();
+            if let Some(idx) = idx {
+                let mut r = Raster::from_bytes(w, h, PixelFormat::new(Mode::Indexed, Depth::U8), &idx)?;
+                r.set_palette(pal.clone())?;
+                return Ok(Some(r));
+            }
+        }
+        // opaque pixels without alpha, so the file says no more alpha than the frames as given
+        let quads = px.as_chunks::<4>().0;
+        if quads.iter().all(|p| p[3] == 255) {
+            let rgb: Vec<u8> = quads.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+            return Raster::from_bytes(w, h, PixelFormat::RGB8, &rgb).map(Some);
+        }
+        Raster::from_bytes(w, h, PixelFormat::RGBA8, px).map(Some)
+    }
+
+    fn estimate(&mut self, i: usize, r: &Raster) -> Result<u64, ImagingError> {
+        let (part, all, taken) = layout::sampled(r)?;
+        let r = part.as_ref().unwrap_or(r);
+        let mut best = u64::MAX;
+        for k in kinds(i, self.opts) {
+            let n = match k {
+                FrameKind::Lossless => {
+                    let o = EncodeOptions { effort: 0, ..self.opts.clone() };
+                    vp8l_stream(r, &o, &Force::default())?.0.len()
+                }
+                FrameKind::Lossy => {
+                    let l = self.opts.lossy.clone().unwrap_or_default();
+                    let (vp8, alph) = vp8_stream(r, self.opts, &LossyOptions { effort: 0, ..l })?;
+                    vp8.len() + alph.map_or(0, |a| a.len())
+                }
+            };
+            best = best.min(n as u64);
+        }
+        Ok(best.saturating_mul(all) / taken)
+    }
+
+    fn over_ok(&self, i: usize) -> bool {
+        // a lossy frame keeps its clear pixels clear only when its alpha is lossless
+        let lossy_alpha = self.opts.lossy.as_ref().map_or(100, |l| l.alpha.quality);
+        lossy_alpha == 100 || !kinds(i, self.opts).contains(&FrameKind::Lossy)
+    }
+}
+
+/// The animation with its frames rebuilt (see [`FrameLayout::Optimized`]), or `None` when it is best written as
+/// given.
+fn optimized(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Option<AnimatedRaster>, ImagingError> {
+    let pal = anim.frames[0].raster.palette();
+    let shared = anim.frames.iter().all(|f| f.raster.format().mode == Mode::Indexed && f.raster.palette() == pal);
+    let palette = (shared && !pal.is_empty()).then(|| {
+        let clear = pal.iter().position(|c| c[3] == 0).map(|k| k as u8);
+        (pal.to_vec(), layout::Lookup::new(pal), clear)
+    });
+    // Over frames with clear pixels only where the file says it has alpha anyway (a frame with a pixel not
+    // opaque, or a first frame not covering the canvas), so readers see no more alpha than in the frames as given
+    let f0 = &anim.frames[0];
+    let mut over = (f0.x, f0.y, f0.raster.width(), f0.raster.height()) != (0, 0, anim.width, anim.height);
+    for f in &anim.frames {
+        if over {
+            break;
+        }
+        over = has_alpha(&f.raster) && frame_rgba8(&f.raster)?.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
+    }
+    let rules = layout::Rules { wide: false, previous: false, even: true, over, libwebp: true, crop_first: true };
+    let Some(frames) = layout::rebuild(anim, &rules, &mut Webp { opts, palette })? else {
+        return Ok(None);
+    };
+    let rebuilt = AnimatedRaster { frames, still: None, ..AnimatedRaster::new(anim.width, anim.height) };
+    let rebuilt = AnimatedRaster { plays: anim.plays, background: anim.background, meta: anim.meta.clone(), ..rebuilt };
+    // the last guard: the rebuilt frames play as the animation does in libwebp (else they are written as given)
+    if !plays_the_same(anim, &rebuilt)? {
+        #[cfg(test)]
+        GUARD.with(|n| n.set(n.get() + 1));
+        return Ok(None);
+    }
+    Ok(Some(rebuilt))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many rebuilt animations the last guard sent back to the frames as given.
+    static GUARD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether two animations on one canvas give the same canvases composed as libwebp does (colour under clear pixels
@@ -377,7 +513,7 @@ fn plays_the_same(a: &AnimatedRaster, b: &AnimatedRaster) -> Result<bool, Imagin
 
 /// The animation from its composed canvases: each frame the rectangle that changed, drawn with
 /// [`Blend::Source`] and left in place, widened from the canvas before it where its offsets are odd.
-fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, ImagingError> {
+fn composed(anim: &AnimatedRaster, opts: &EncodeOptions, cap: &mut Cap) -> Result<Vec<Out>, ImagingError> {
     let mut prev: Option<Raster> = None;
     let mut out = Vec::with_capacity(anim.frames.len());
     for (i, (pic, f)) in anim.canvases(&libwebp())?.zip(&anim.frames).enumerate() {
@@ -393,6 +529,9 @@ fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, Ima
         };
         let (w, h) = (r.width(), r.height());
         let (stream, alpha) = encode_frame(i, &r, opts)?;
+        if cap.take(stream.len()) {
+            return Ok(out);
+        }
         out.push(Out { stream, x, y, w, h, ms: ms(f.delay), source: true, clear: false, alpha });
         prev = Some(pic);
     }
@@ -420,6 +559,20 @@ fn composed(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Vec<Out>, Ima
 ///   canvases composed that way (with [`OverMath::Exact`](crate::imaging::OverMath::Exact) too where frames were
 ///   written as they are); lossy frames give canvases close to them, not the same (and, with
 ///   [`EncodeOptions::exact`] off, other colours under clear pixels).
+/// - With [`EncodeOptions::frame_layout`] at [`FrameLayout::Optimized`] (the default), the frames are rebuilt
+///   from the canvases composed as libwebp does: the first frame cropped to what is not clear, then each frame
+///   the frame as given (at even offsets) or the rectangle that changed (widened to even offsets), drawn with
+///   [`Blend::Source`] or with [`Blend::Over`] and its unchanged pixels clear (only where every changed pixel is
+///   opaque, the frames as given already make the file say it has alpha, and, for a lossy frame, its alpha is
+///   lossless: `alpha.quality` 100), after the frame before it is left or cleared, whichever is smallest by a
+///   quick estimate (the lossless encoder at effort 0, or the lossy one at effort 0 for lossy frames, over a
+///   sample of rows); a frame that changes nothing becomes 1 x 1. Every candidate is drawn as libwebp would draw
+///   it (its key frames, and its unblended pixels inside a cleared frame) and kept only when it gives the
+///   canvas, and the rebuilt frames are composed once more and compared before they are written. Frames keep
+///   their kinds ([`FrameCoding`]), the frame count and their durations; the file shows the same canvases in
+///   libwebp (lossless frames; the colour under clear pixels aside) and is never larger than with
+///   [`FrameLayout::AsGiven`], whose file is written instead when it is smaller. [`FrameLayout::AsGiven`] writes
+///   the frames as the rest of this list says.
 /// - Durations are rounded to milliseconds (at most 16 777 215); [`AnimatedRaster::plays`] becomes the loop count
 ///   (at most 65 535) and [`AnimatedRaster::background`] the background colour (transparent black when unset).
 /// - Errors: a canvas over 16 777 216 pixels on a side, a frame (after widening) over 16 384 (16 383 for a lossy
@@ -465,10 +618,42 @@ pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Ve
             )));
         }
     }
-    let frames = match direct(anim, opts)? {
-        Some(f) => f,
-        None => composed(anim, opts)?,
+    let given = |cap: Option<usize>| -> Result<Option<Vec<u8>>, ImagingError> {
+        let mut c = Cap::new(cap);
+        let frames = match direct(anim, opts, &mut c)? {
+            Some(f) => f,
+            None => composed(anim, opts, &mut c)?,
+        };
+        if c.stopped {
+            #[cfg(test)]
+            STOPPED.with(|n| n.set(n.get() + 1));
+            return Ok(None);
+        }
+        container(anim, &frames, opts).map(Some)
     };
+    if opts.frame_layout == FrameLayout::AsGiven || anim.frames.len() < 2 {
+        return Ok(given(None)?.expect("no cap"));
+    }
+    let Some(rebuilt) = optimized(anim, opts)? else {
+        return Ok(given(None)?.expect("no cap"));
+    };
+    let small = match direct(&rebuilt, opts, &mut Cap::new(None))? {
+        Some(f) => container(&rebuilt, &f, opts)?,
+        None => return Ok(given(None)?.expect("no cap")),
+    };
+    match given(Some(small.len()))? {
+        Some(f) if f.len() < small.len() => {
+            #[cfg(test)]
+            AS_GIVEN_SMALLER.with(|n| n.set(n.get() + 1));
+            Ok(f)
+        }
+        _ => Ok(small),
+    }
+}
+
+/// The file of frames ready to write, with the animation's canvas, loop count, background and metadata.
+fn container(anim: &AnimatedRaster, frames: &[Out], opts: &EncodeOptions) -> Result<Vec<u8>, ImagingError> {
+    let (cw, ch) = (anim.width, anim.height);
     let (icc, exif, xmp) = meta_chunks(&anim.meta, opts);
     let f0 = &frames[0];
     let mut flags = ANIMATION_FLAG;
@@ -492,7 +677,7 @@ pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Ve
     let mut a = vec![bg[2], bg[1], bg[0], bg[3]];
     a.extend_from_slice(&(anim.plays.min(0xFFFF) as u16).to_le_bytes());
     chunk(&mut body, b"ANIM", &a);
-    for f in &frames {
+    for f in frames {
         let mut d = Vec::with_capacity(f.stream.len() + 26);
         for v in [f.x / 2, f.y / 2, f.w - 1, f.h - 1, f.ms] {
             d.extend_from_slice(&v.to_le_bytes()[..3]);
@@ -520,4 +705,252 @@ pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Ve
     out.extend_from_slice(b"WEBP");
     out.extend_from_slice(&body);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imaging::layout::{ALL_GIVEN, CHOSEN, WORST};
+    use crate::imaging::webp::{AlphaOptions, LossyOptions};
+    use crate::imaging::OverMath;
+
+    fn noise(w: u32, h: u32, fmt: PixelFormat, seed: u32) -> Raster {
+        let mut s = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        let n = w as usize * h as usize * fmt.bytes_per_pixel();
+        let b: Vec<u8> = (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                (s >> 7) as u8
+            })
+            .collect();
+        Raster::from_bytes(w, h, fmt, &b).unwrap()
+    }
+
+    fn solid(w: u32, h: u32, fmt: PixelFormat, c: [f32; 4]) -> Raster {
+        let mut r = Raster::new(w, h, fmt).unwrap();
+        r.fill(c);
+        r
+    }
+
+    fn frame(r: Raster, x: u32, y: u32) -> AnimFrame {
+        AnimFrame { x, y, ..AnimFrame::new(r, Delay::from_ms(40)) }
+    }
+
+    fn pictures(a: &AnimatedRaster) -> Vec<Vec<u8>> {
+        a.canvases(&ComposeOptions { over: OverMath::Libwebp, ..ComposeOptions::default() })
+            .unwrap()
+            .map(|c| {
+                let mut b = c.unwrap().to_bytes();
+                for p in b.chunks_mut(4) {
+                    if p[3] == 0 {
+                        p.fill(0);
+                    }
+                }
+                b
+            })
+            .collect()
+    }
+
+    fn back(f: &[u8]) -> AnimatedRaster {
+        super::decode_animated(f, &DecodeOptions::default()).unwrap().animation
+    }
+
+    fn given(o: &EncodeOptions) -> EncodeOptions {
+        EncodeOptions { frame_layout: FrameLayout::AsGiven, ..o.clone() }
+    }
+
+    /// Writes both ways and checks the rules: the same canvases (lossless), frame count, delays and plays, never
+    /// larger, and the last guard never needed. Returns (as given, optimized) and the kinds chosen.
+    fn both(a: &AnimatedRaster, o: &EncodeOptions) -> (Vec<u8>, Vec<u8>, [usize; 4]) {
+        let g = encode_animated(a, &given(o)).unwrap();
+        CHOSEN.with(|c| c.set([0; 4]));
+        GUARD.with(|n| n.set(0));
+        let p = encode_animated(a, o).unwrap();
+        let kinds = CHOSEN.with(|c| c.get());
+        assert_eq!(GUARD.with(|n| n.get()), 0);
+        assert!(p.len() <= g.len(), "{} > {}", p.len(), g.len());
+        let (bg, bp) = (back(&g), back(&p));
+        if o.lossy.is_none() && o.frames == FrameCoding::AsStill {
+            assert_eq!(pictures(&bg), pictures(&bp));
+            assert_eq!(pictures(&bp), pictures(a));
+        }
+        assert_eq!(bp.frames.len(), a.frames.len());
+        assert_eq!(bp.plays, a.plays);
+        for (f, h) in bp.frames.iter().zip(&a.frames) {
+            assert_eq!(f.delay.ms_rounded(), h.delay.ms_rounded());
+            assert_eq!((f.x | f.y) & 1, 0);
+        }
+        (g, p, kinds)
+    }
+
+    /// A noisy background and an opaque square at each (x, y) in turn, as whole canvases.
+    fn moving(fmt: PixelFormat, places: &[(u32, u32)]) -> AnimatedRaster {
+        let bg = noise(64, 48, fmt, 3);
+        let mut a = AnimatedRaster::new(64, 48);
+        a.frames.push(frame(bg.clone(), 0, 0));
+        for (k, &(x, y)) in places.iter().enumerate() {
+            let mut c = bg.clone();
+            let sq = solid(8, 8, fmt, [1.0, k as f32 / 8.0, 0.0, 1.0]);
+            let px = sq.to_bytes();
+            c.write_rect(crate::Rect { x: x as i32, y: y as i32, w: 8, h: 8 }, fmt, &px, 8 * fmt.bytes_per_pixel())
+                .unwrap();
+            a.frames.push(frame(c, 0, 0));
+        }
+        a
+    }
+
+    fn fast() -> EncodeOptions {
+        EncodeOptions { effort: 2, ..EncodeOptions::default() }
+    }
+
+    #[test]
+    fn whole_canvases_become_what_changed_at_even_offsets() {
+        let a = moving(PixelFormat::RGB8, &[(5, 3), (21, 11), (41, 31)]);
+        let (g, p, kinds) = both(&a, &fast());
+        assert!(p.len() * 2 < g.len(), "{} {}", p.len(), g.len());
+        assert_eq!(kinds[0], 1); // frame 0, whole and opaque, stays as given
+        for f in &back(&p).frames[1..] {
+            assert!(f.raster.width() <= 30 && f.raster.height() <= 30);
+        }
+    }
+
+    #[test]
+    fn over_with_clear_pixels_when_it_is_smallest() {
+        let bg = noise(64, 48, PixelFormat::RGBA8, 5);
+        let mut c = bg.clone();
+        c.set_pixel(2, 2, [1.0, 1.0, 1.0, 1.0]);
+        c.set_pixel(60, 44, [1.0, 1.0, 1.0, 1.0]);
+        let mut a = AnimatedRaster::new(64, 48);
+        a.frames.push(frame(bg, 0, 0));
+        a.frames.push(frame(c, 0, 0));
+        let (_, p, kinds) = both(&a, &fast());
+        assert_eq!(kinds[2], 1);
+        let f = &back(&p).frames[1];
+        assert_eq!((f.blend, f.x, f.y, f.raster.width(), f.raster.height()), (Blend::Over, 2, 2, 59, 43));
+    }
+
+    #[test]
+    fn frame_zero_is_cropped_and_odd_frames_are_rebuilt() {
+        // frame 0: a dot on a clear canvas; frame 1 given at an odd offset
+        let mut a = AnimatedRaster::new(40, 30);
+        let mut f0 = Raster::new(40, 30, PixelFormat::RGBA8).unwrap();
+        for y in 10..14 {
+            for x in 11..17 {
+                f0.set_pixel(x, y, [0.2, 0.4, 0.6, 1.0]);
+            }
+        }
+        a.frames.push(frame(f0, 0, 0));
+        a.frames.push(AnimFrame { blend: Blend::Over, ..frame(noise(5, 5, PixelFormat::RGB8, 2), 21, 7) });
+        let (_, p, kinds) = both(&a, &fast());
+        assert_eq!(kinds[0], 0);
+        let b = back(&p);
+        let f = &b.frames[0];
+        assert_eq!((f.x, f.y, f.raster.width(), f.raster.height()), (10, 10, 7, 4));
+        assert_eq!((b.frames[1].x, b.frames[1].y), (20, 6));
+    }
+
+    #[test]
+    fn unchanged_frames_and_the_shortcut() {
+        let mut a = moving(PixelFormat::RGBA8, &[(4, 4)]);
+        a.frames.push(a.frames[1].clone());
+        let (_, p, kinds) = both(&a, &fast());
+        assert_eq!(kinds[3], 1);
+        let f = &back(&p).frames[2];
+        assert_eq!((f.x, f.y, f.raster.width(), f.raster.height()), (0, 0, 1, 1));
+        // frames already as small as they get: every frame chosen as given, the file written once as given
+        let pics: Vec<(Raster, Delay)> =
+            moving(PixelFormat::RGB8, &[(4, 4)]).frames.iter().map(|f| (f.raster.clone(), f.delay)).collect();
+        let c = AnimatedRaster::from_canvases(pics, true).unwrap();
+        ALL_GIVEN.with(|n| n.set(0));
+        let (g, p, _) = both(&c, &fast());
+        assert_eq!(ALL_GIVEN.with(|n| n.get()), 1);
+        assert_eq!(g, p);
+    }
+
+    #[test]
+    fn the_frames_as_given_when_they_are_smaller() {
+        let m = moving(PixelFormat::RGBA8, &[(4, 4), (20, 10), (40, 30)]);
+        let pics: Vec<(Raster, Delay)> = m.frames.iter().map(|f| (f.raster.clone(), f.delay)).collect();
+        let a = AnimatedRaster::from_canvases(pics, true).unwrap();
+        let o = fast();
+        let g = encode_animated(&a, &given(&o)).unwrap();
+        WORST.with(|w| w.set(true));
+        AS_GIVEN_SMALLER.with(|n| n.set(0));
+        let p = encode_animated(&a, &o);
+        WORST.with(|w| w.set(false));
+        assert_eq!(p.unwrap(), g);
+        assert_eq!(AS_GIVEN_SMALLER.with(|n| n.get()), 1);
+        STOPPED.with(|n| n.set(0));
+        let p = encode_animated(&m, &o).unwrap();
+        assert!(p.len() < encode_animated(&m, &given(&o)).unwrap().len());
+        assert_eq!(STOPPED.with(|n| n.get()), 1);
+    }
+
+    #[test]
+    fn a_shared_palette_is_kept() {
+        let fmt = PixelFormat::new(Mode::Indexed, Depth::U8);
+        let pal: Vec<[u8; 4]> = (0..40u8).map(|k| [k * 6, 255 - k * 5, k * 3, if k == 7 { 0 } else { 255 }]).collect();
+        let idx = |seed: u32| {
+            let n = noise(50, 30, PixelFormat::GREY8, seed).to_bytes();
+            let b: Vec<u8> = n.iter().map(|v| v % 40).collect();
+            Raster::from_bytes(50, 30, fmt, &b).unwrap().with_palette(pal.clone())
+        };
+        let mut a = AnimatedRaster::new(50, 30);
+        let base = idx(1);
+        a.frames.push(frame(base.clone(), 0, 0));
+        let mut b = base.to_bytes();
+        for v in &mut b[300..340] {
+            *v = 3;
+        }
+        a.frames.push(frame(Raster::from_bytes(50, 30, fmt, &b).unwrap().with_palette(pal.clone()), 0, 0));
+        let r = optimized(&a, &fast()).unwrap().unwrap();
+        assert!(r.frames.iter().all(|f| f.raster.palette() == pal.as_slice()));
+        both(&a, &fast());
+    }
+
+    #[test]
+    fn lossy_frames_draw_over_only_with_lossless_alpha() {
+        let bg = noise(64, 48, PixelFormat::RGBA8, 5);
+        let mut c = bg.clone();
+        c.set_pixel(2, 2, [1.0, 1.0, 1.0, 1.0]);
+        c.set_pixel(60, 44, [1.0, 1.0, 1.0, 1.0]);
+        let mut a = AnimatedRaster::new(64, 48);
+        a.frames.push(frame(bg, 0, 0));
+        a.frames.push(frame(c, 0, 0));
+        for (q, over) in [(100u8, true), (50, false)] {
+            let alpha = AlphaOptions { quality: q, ..AlphaOptions::default() };
+            let o = EncodeOptions { lossy: Some(LossyOptions { alpha, ..LossyOptions::default() }), ..fast() };
+            let (_, _, kinds) = both(&a, &o);
+            assert_eq!(kinds[2] > 0, over, "alpha quality {q}");
+        }
+        // mixed and per-frame kinds keep their lists
+        let m = moving(PixelFormat::RGB8, &[(5, 3), (21, 11)]);
+        both(&m, &EncodeOptions { frames: FrameCoding::Smaller, ..fast() });
+        let each = FrameCoding::Each(vec![FrameKind::Lossy, FrameKind::Lossless, FrameKind::Lossy]);
+        both(&m, &EncodeOptions { frames: each, ..fast() });
+    }
+
+    #[test]
+    fn libwebp_key_frames_and_cleared_frames_play_the_same() {
+        // partly clear pixels over a frame cleared to the background: libwebp draws them without blending
+        let mut a = AnimatedRaster::new(32, 24);
+        a.frames.push(AnimFrame { dispose: Dispose::Background, ..frame(noise(16, 12, PixelFormat::RGBA8, 1), 4, 4) });
+        a.frames.push(AnimFrame { blend: Blend::Over, ..frame(noise(20, 14, PixelFormat::RGBA8, 2), 2, 2) });
+        a.frames.push(AnimFrame { blend: Blend::Over, ..frame(noise(32, 24, PixelFormat::RGBA8, 3), 0, 0) });
+        a.frames.push(AnimFrame {
+            blend: Blend::Over,
+            dispose: Dispose::Previous,
+            ..frame(solid(6, 6, PixelFormat::RGBA8, [1.0, 0.0, 0.0, 0.5]), 11, 9)
+        });
+        a.frames.push(frame(solid(4, 4, PixelFormat::RGB8, [0.0, 1.0, 0.0, 1.0]), 3, 5));
+        both(&a, &fast());
+        a.frames[0].dispose = Dispose::None;
+        a.frames[2].dispose = Dispose::Background;
+        both(&a, &fast());
+        let pics: Vec<(Raster, Delay)> =
+            a.canvases(&libwebp()).unwrap().zip(&a.frames).map(|(c, f)| (c.unwrap(), f.delay)).collect();
+        both(&AnimatedRaster::from_canvases(pics, false).unwrap(), &fast());
+    }
 }

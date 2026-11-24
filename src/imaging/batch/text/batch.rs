@@ -484,6 +484,7 @@ fn webp_options(o: &mut Obj<'_, '_, '_>, v: &mut webp::EncodeOptions) {
     o.opt("write_xmp", &mut v.write_xmp, &d.write_xmp);
     o.some("lossy", &mut v.lossy);
     o.opt("frames", &mut v.frames, &d.frames);
+    o.opt("frame_layout", &mut v.frame_layout, &d.frame_layout);
 }
 
 text_names!(webp::FrameKind, "WebP frame kind", {

@@ -958,6 +958,7 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         write_icc: false,
         write_exif: i.is_multiple_of(2),
         write_xmp: false,
+        frame_layout: pick(&[FrameLayout::Optimized, FrameLayout::AsGiven], i),
         ..webp::EncodeOptions::default()
     };
     let webp_lossy = webp::EncodeOptions {

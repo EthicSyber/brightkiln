@@ -391,60 +391,12 @@ thread_local! {
     static AS_GIVEN_SMALLER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// RGBA colours to palette indices: an open-addressing table of 1 024 slots (at most 256 keys), each slot the
-/// colour in the high bits, the index in the low byte and bit 40 set when used.
-struct Lookup(Vec<u64>);
-
-impl Lookup {
-    const MASK: usize = 1023;
-
-    fn slot(c: u32) -> usize {
-        let h = c.wrapping_mul(0x9E37_79B1);
-        ((h ^ (h >> 15)) >> 7) as usize & Self::MASK
-    }
-
-    /// The table of `palette`, the first index of equal entries kept.
-    fn new(palette: &[[u8; 4]]) -> Lookup {
-        let mut t = vec![0u64; Self::MASK + 1];
-        for (k, c) in palette.iter().enumerate() {
-            let c = u32::from_le_bytes(*c);
-            let mut at = Self::slot(c);
-            loop {
-                if t[at] == 0 {
-                    t[at] = (1 << 40) | ((c as u64) << 8) | k as u64;
-                    break;
-                }
-                if (t[at] >> 8) as u32 == c {
-                    break;
-                }
-                at = (at + 1) & Self::MASK;
-            }
-        }
-        Lookup(t)
-    }
-
-    fn get(&self, c: [u8; 4]) -> Option<u8> {
-        let c = u32::from_le_bytes(c);
-        let mut at = Self::slot(c);
-        loop {
-            let v = self.0[at];
-            if v == 0 {
-                return None;
-            }
-            if (v >> 8) as u32 == c {
-                return Some(v as u8);
-            }
-            at = (at + 1) & Self::MASK;
-        }
-    }
-}
-
 /// The APNG side of [`layout::rebuild`]: frames in the prepared images' format, estimated by a fast deflate.
 struct Apng {
     fmt: PixelFormat,
     palette: Vec<[u8; 4]>,
     /// RGBA to palette index (the first of equal entries), and the first clear entry.
-    index: Lookup,
+    index: layout::Lookup,
     clear: Option<u8>,
     deflate: DeflateOptions,
 }
@@ -513,7 +465,7 @@ fn optimized(anim: &AnimatedRaster, p: &Prepared) -> Result<Option<Prepared>, Im
             AnimFrame { raster: img.clone(), x: op.x, y: op.y, delay: op.delay, dispose: op.dispose, blend: op.blend };
         a.frames.push(f);
     }
-    let index = Lookup::new(&palette);
+    let index = layout::Lookup::new(&palette);
     let clear = palette.iter().position(|c| c[3] == 0).map(|k| k as u8);
     let mut deflate = DeflateOptions::new(Format::Zlib);
     deflate.level = 1;
@@ -521,7 +473,14 @@ fn optimized(anim: &AnimatedRaster, p: &Prepared) -> Result<Option<Prepared>, Im
         Mode::Indexed => clear.is_some(),
         m => m.has_alpha(),
     };
-    let rules = layout::Rules { wide: fmt.depth == Depth::U16, previous: true, even: false, over };
+    let rules = layout::Rules {
+        wide: fmt.depth == Depth::U16,
+        previous: true,
+        even: false,
+        over,
+        libwebp: false,
+        crop_first: false,
+    };
     let mut t = Apng { fmt, palette, index, clear, deflate };
     let Some(frames) = layout::rebuild(&a, &rules, &mut t)? else {
         return Ok(None);
@@ -569,7 +528,7 @@ pub(crate) fn encode_animated(anim: &AnimatedRaster, o: &EncodeOptions) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::imaging::layout::{Target, ALL_GIVEN, CHOSEN, DEAD_ENDS, WORST};
+    use crate::imaging::layout::{Lookup, Target, ALL_GIVEN, CHOSEN, DEAD_ENDS, WORST};
     use crate::imaging::Blend;
 
     fn noise(w: u32, h: u32, fmt: PixelFormat, seed: u32) -> Raster {
@@ -810,7 +769,7 @@ mod tests {
     #[test]
     fn fit_refuses_what_the_format_cannot_hold() {
         let mk = |fmt: PixelFormat, palette: Vec<[u8; 4]>| {
-            let index = Lookup::new(&palette);
+            let index = layout::Lookup::new(&palette);
             let clear = palette.iter().position(|c| c[3] == 0).map(|k| k as u8);
             Apng { fmt, palette, index, clear, deflate: DeflateOptions::new(Format::Zlib) }
         };

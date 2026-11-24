@@ -10,10 +10,10 @@
 //! `gif::decode_animated` and written with `gif::encode_animated` (sizes against the frames' raw pixels); the
 //! compose row makes all 8 canvases of the art animation. The APNG and animated WebP rows write and read the same
 //! two animations with `png::encode_animated` / `decode_animated` and `webp::encode_animated` / `decode_animated`
-//! (default options: PNG reduced and DEFLATE level 3, WebP lossless at effort 6); the APNG rows (also run alone by
-//! `animation_layouts`) write each animation, and the photo one given as its 8 whole canvases, with the frames as
-//! given and then optimized (`FrameLayout`), with the file's size in bytes, against the as-given file, and its
-//! FNV-1a.
+//! (default options: PNG reduced and DEFLATE level 3, WebP lossless at effort 6, and WebP lossy at quality 75);
+//! these rows (also run alone by `animation_layouts`) write each animation, and the photo one given as its 8 whole
+//! canvases, with the frames as given and then optimized (`FrameLayout`), with the file's size in bytes, against
+//! the as-given file, and its FNV-1a.
 //!
 //! `batch_speed` (its own test, run by the same command): a folder of 64 images of 2 to 4 MP (PNG, JPEG from the
 //! tests' JPEG writer and lossless WebP in turn, made untimed) through AutoOrient, Resize LongEdge 1600 and
@@ -120,18 +120,6 @@ fn arow(name: &str, a: &AnimatedRaster, o: &gif::EncodeOptions) {
     println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%");
 }
 
-/// An animation row: encode and decode times, and the size against the frames' raw pixels.
-fn anim_row(name: &str, a: &AnimatedRaster, enc: impl Fn(&AnimatedRaster) -> Vec<u8>, dec: impl Fn(&[u8])) {
-    let file = enc(a);
-    let e = best(|| {
-        enc(a);
-    });
-    let d = best(|| dec(&file));
-    let raw: u64 = a.frames.iter().map(|f| f.raster.byte_size()).sum();
-    let pct = file.len() as f64 / raw as f64 * 100.0;
-    println!("  {name:28} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%");
-}
-
 /// The same animation given as its 8 whole composed canvases.
 fn whole(a: &AnimatedRaster) -> AnimatedRaster {
     let pics: Vec<(Raster, Delay)> =
@@ -162,7 +150,7 @@ fn layout_rows(
         let vs = file.len() as f64 / given as f64 * 100.0;
         let h = file.iter().fold(0xcbf29ce484222325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3));
         println!(
-            "  {:32} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%  {:>9} bytes ({vs:5.1}%)  {h:016x}",
+            "  {:38} decode {d:8.1}  encode {e:8.1}  size {pct:6.1}%  {:>9} bytes ({vs:5.1}%)  {h:016x}",
             format!("{name}, {what}"),
             file.len()
         );
@@ -185,9 +173,39 @@ fn apng_layouts(art_anim: &AnimatedRaster, photo_anim: &AnimatedRaster) {
     let photo_whole = whole(photo_anim);
     for (name, a) in [("anim, palette art", art_anim), ("anim, photo", photo_anim), ("photo, 8 canvases", &photo_whole)]
     {
-        layout_rows(name, a, pl, pdec);
+        layout_rows(&format!("apng, {name}"), a, pl, pdec);
         let f = pl(a, FrameLayout::Optimized);
         assert_eq!(last(&png::decode_animated(&f, &pd).unwrap().animation), last(a));
+    }
+}
+
+/// The animated WebP rows: lossless (each animation, and the photo one as whole canvases) and lossy (quality 75:
+/// the photo one, and as whole canvases), with both frame layouts.
+fn webp_layouts(art_anim: &AnimatedRaster, photo_anim: &AnimatedRaster) {
+    let wd = webp::DecodeOptions::default();
+    let wdec = |f: &[u8]| {
+        webp::decode_animated(f, &wd).unwrap();
+    };
+    let co = ComposeOptions { over: imaging::OverMath::Libwebp, ..ComposeOptions::default() };
+    let last = |a: &AnimatedRaster| a.compose_frame(7, &co).unwrap();
+    let photo_whole = whole(photo_anim);
+    println!("WebP animated, lossless (frames as given, then optimized)");
+    let wl = |a: &AnimatedRaster, frame_layout| {
+        webp::encode_animated(a, &webp::EncodeOptions { frame_layout, ..Default::default() }).unwrap()
+    };
+    for (name, a) in [("anim, palette art", art_anim), ("anim, photo", photo_anim), ("photo, 8 canvases", &photo_whole)]
+    {
+        layout_rows(&format!("webp, {name}"), a, wl, wdec);
+        let f = wl(a, FrameLayout::Optimized);
+        assert_eq!(last(&webp::decode_animated(&f, &wd).unwrap().animation), last(a));
+    }
+    println!("WebP animated, lossy quality 75 (frames as given, then optimized)");
+    let wy = |a: &AnimatedRaster, frame_layout| {
+        let o = webp::EncodeOptions { lossy: Some(webp::LossyOptions::default()), frame_layout, ..Default::default() };
+        webp::encode_animated(a, &o).unwrap()
+    };
+    for (name, a) in [("anim, photo", photo_anim), ("photo, 8 canvases", &photo_whole)] {
+        layout_rows(&format!("lossy, {name}"), a, wy, wdec);
     }
 }
 
@@ -300,7 +318,9 @@ fn drow(name: &str, r: &Raster, file: &[u8], dec: impl Fn(&[u8])) {
 #[ignore]
 fn animation_layouts() {
     let (rgb, ix) = (photo(false), art());
-    apng_layouts(&animation(&ix), &animation(&rgb));
+    let (art_anim, photo_anim) = (animation(&ix), animation(&rgb));
+    apng_layouts(&art_anim, &photo_anim);
+    webp_layouts(&art_anim, &photo_anim);
 }
 
 #[test]
@@ -517,17 +537,7 @@ fn codecs_speed_and_size() {
     println!("  {:28} {c:8.1}", "compose 8 canvases (art)");
     let photo_anim = animation(&rgb);
     apng_layouts(&art_anim, &photo_anim);
-    let we = webp::EncodeOptions::default();
-    let wd = webp::DecodeOptions::default();
-    let wenc = |a: &AnimatedRaster| webp::encode_animated(a, &we).unwrap();
-    let wdec = |f: &[u8]| {
-        webp::decode_animated(f, &wd).unwrap();
-    };
-    let f = wenc(&art_anim);
-    assert_eq!(last(&webp::decode_animated(&f, &wd).unwrap().animation), last(&art_anim));
-    println!("WebP animated (lossless)");
-    anim_row("anim, palette art", &art_anim, wenc, wdec);
-    anim_row("anim, photo", &photo_anim, wenc, wdec);
+    webp_layouts(&art_anim, &photo_anim);
     println!("PNG default, for comparison");
     let pe = png::EncodeOptions::default();
     let po = png::DecodeOptions::default();

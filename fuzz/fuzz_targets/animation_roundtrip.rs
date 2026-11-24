@@ -32,8 +32,8 @@ fn canvases(a: &AnimatedRaster, over: OverMath) -> Vec<Vec<u8>> {
 
 // An animation from the bytes (or its whole canvases), written as GIF, APNG or WebP and read back. GIF: the
 // same transparency everywhere, and the same colours when they are few (frames of at most 64 colours on a grid of
-// four levels a channel). APNG and WebP (lossless, with partly clear pixels too): the same canvases; APNG with
-// both frame layouts, the optimized file never larger.
+// four levels a channel). APNG and WebP (lossless, with partly clear pixels too): the same canvases, with both
+// frame layouts, the optimized file never larger.
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data, 0);
     let flags = b.byte();
@@ -117,14 +117,29 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     if format == 2 {
-        let o = webp::EncodeOptions { effort: flags % 10, exact: flags & 16 == 16, ..webp::EncodeOptions::default() };
-        let file = webp::encode_animated(&a, &o).unwrap();
-        let back = webp::decode_animated(&file, &webp::DecodeOptions { strict: true, ..Default::default() }).unwrap();
-        assert!(back.warnings.is_empty());
-        let got = &back.animation;
-        assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
-        // the writer composes as libwebp does (4j1)
-        assert_eq!(canvases(&a, OverMath::Libwebp), canvases(got, OverMath::Libwebp));
+        // both frame layouts: the same canvases, frame count and delays; the optimized file never larger
+        let mut sizes = Vec::new();
+        for frame_layout in [FrameLayout::AsGiven, FrameLayout::Optimized] {
+            let o = webp::EncodeOptions {
+                effort: flags % 10,
+                exact: flags & 16 == 16,
+                frame_layout,
+                ..webp::EncodeOptions::default()
+            };
+            let file = webp::encode_animated(&a, &o).unwrap();
+            let back =
+                webp::decode_animated(&file, &webp::DecodeOptions { strict: true, ..Default::default() }).unwrap();
+            assert!(back.warnings.is_empty());
+            let got = &back.animation;
+            assert_eq!((got.width, got.height, got.frames.len(), got.plays), (cw, ch, n, a.plays));
+            // the writer composes as libwebp does (4j1)
+            assert_eq!(canvases(&a, OverMath::Libwebp), canvases(got, OverMath::Libwebp));
+            for (f, g) in got.frames.iter().zip(&a.frames) {
+                assert_eq!(f.delay.ms_rounded(), g.delay.ms_rounded().min(0xFF_FFFF));
+            }
+            sizes.push(file.len());
+        }
+        assert!(sizes[1] <= sizes[0], "{sizes:?}");
         return;
     }
     let opts = gif::EncodeOptions {

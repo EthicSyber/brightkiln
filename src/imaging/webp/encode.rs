@@ -7,7 +7,9 @@ use super::vp8_enc::{self, Params};
 use super::vp8l_enc::{self, Pixels, Settings};
 use super::{csp, XMP_KEY};
 use crate::imaging::meta::{exif_orientation, exif_set_orientation};
-use crate::imaging::{ColorSpace, Depth, ImageMeta, ImagingError, Mode, Orientation, PixelFormat, Raster, Runner};
+use crate::imaging::{
+    ColorSpace, Depth, FrameLayout, ImageMeta, ImagingError, Mode, Orientation, PixelFormat, Raster, Runner,
+};
 
 /// The largest width or height a WebP image can have.
 pub(crate) const MAX_SIDE: u32 = 16384;
@@ -66,6 +68,9 @@ pub struct EncodeOptions {
     /// How [`encode_animated`](super::encode_animated) writes each frame (default [`FrameCoding::AsStill`]: as a
     /// still would be, lossy when [`lossy`](Self::lossy) is set).
     pub frames: FrameCoding,
+    /// How [`encode_animated`](super::encode_animated) lays out the frames (default [`FrameLayout::Optimized`]:
+    /// rebuilt from the composed canvases for a smaller file; [`FrameLayout::AsGiven`] writes them as they are).
+    pub frame_layout: FrameLayout,
 }
 
 /// How the frames of an animation are written.
@@ -232,6 +237,7 @@ impl Default for EncodeOptions {
             threads: 0,
             lossy: None,
             frames: FrameCoding::AsStill,
+            frame_layout: FrameLayout::Optimized,
         }
     }
 }

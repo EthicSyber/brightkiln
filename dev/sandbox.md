@@ -306,3 +306,15 @@ GitHub). None of this applies on the maintainer's Mac.
   input's canvas, or exactly what it shows for the as-given file? apngdis also gives the default image as a frame
   when it is not part of the animation.
 - `cargo test --no-default-features --no-fail-fast` took about 10 minutes here (1 802 tests).
+
+## Smaller animations, WebP (4j3b)
+
+- The golden check for a sub-piece on top of another: build the previous sub-piece's sandbox commit in its own
+  `git worktree` and compare all its outputs (here APNG optimized and WebP as given) with the new code's.
+- `anim_dump -pam` writes RGB PAMs (depth 3) for frames without alpha and RGBA ones (depth 4) otherwise: read the
+  `DEPTH` header.
+- Rebuilt frames that are always RGBA set the WebP file's alpha flag, and a reader then gives every VP8L frame as
+  RGBA (a test of the probed header caught it): write opaque rebuilt frames as RGB, and allow `Over` with clear
+  pixels only when the frames as given set the flag anyway.
+- The bench rows' names must be unique for `test_quick.sh`'s FNV check (it greps the row name): prefix them with
+  the format.

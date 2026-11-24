@@ -16,8 +16,8 @@
 //! without a clear value; colours made by blending that are not in the palette): the frames are then kept as
 //! given.
 
-use super::anim::{frame_pixels, over8};
-use super::{AnimFrame, AnimatedRaster, Blend, ComposeOptions, Dispose, ImagingError, PixelFormat, Raster};
+use super::anim::{frame_pixels, has_alpha, over8, over8_libwebp};
+use super::{AnimFrame, AnimatedRaster, Blend, ComposeOptions, Dispose, ImagingError, OverMath, PixelFormat, Raster};
 
 /// How an animation writer lays out the frames it writes.
 ///
@@ -49,6 +49,11 @@ pub(crate) struct Rules {
     pub even: bool,
     /// The frames' format can hold a clear pixel (for [`Blend::Over`] candidates).
     pub over: bool,
+    /// Canvases composed as libwebp does ([`OverMath::Libwebp`](super::OverMath::Libwebp): its rounding, its key
+    /// frames and its unblended pixels inside a cleared frame), else exactly.
+    pub libwebp: bool,
+    /// Frame 0 may be rebuilt too (cropped to what is not clear), else it is kept as given.
+    pub crop_first: bool,
 }
 
 /// A format's side of rebuilding: making frames in its format, and estimating their size.
@@ -58,6 +63,58 @@ pub(crate) trait Target {
     fn fit(&self, px: &[u8], w: u32, h: u32) -> Result<Option<Raster>, ImagingError>;
     /// A quick estimate of frame `i`'s size written as `r`.
     fn estimate(&mut self, i: usize, r: &Raster) -> Result<u64, ImagingError>;
+    /// Whether frame `i` may be an [`Blend::Over`] frame with clear pixels (default: yes).
+    fn over_ok(&self, _i: usize) -> bool {
+        true
+    }
+}
+
+/// RGBA colours to palette indices: an open-addressing table of 1 024 slots (at most 256 keys), each slot the
+/// colour in the high bits, the index in the low byte and bit 40 set when used.
+pub(crate) struct Lookup(Vec<u64>);
+
+impl Lookup {
+    const MASK: usize = 1023;
+
+    fn slot(c: u32) -> usize {
+        let h = c.wrapping_mul(0x9E37_79B1);
+        ((h ^ (h >> 15)) >> 7) as usize & Self::MASK
+    }
+
+    /// The table of `palette` (at most 256 entries), the first index of equal entries kept.
+    pub(crate) fn new(palette: &[[u8; 4]]) -> Lookup {
+        let mut t = vec![0u64; Self::MASK + 1];
+        for (k, c) in palette.iter().enumerate().take(256) {
+            let c = u32::from_le_bytes(*c);
+            let mut at = Self::slot(c);
+            loop {
+                if t[at] == 0 {
+                    t[at] = (1 << 40) | ((c as u64) << 8) | k as u64;
+                    break;
+                }
+                if (t[at] >> 8) as u32 == c {
+                    break;
+                }
+                at = (at + 1) & Self::MASK;
+            }
+        }
+        Lookup(t)
+    }
+
+    pub(crate) fn get(&self, c: [u8; 4]) -> Option<u8> {
+        let c = u32::from_le_bytes(c);
+        let mut at = Self::slot(c);
+        loop {
+            let v = self.0[at];
+            if v == 0 {
+                return None;
+            }
+            if (v >> 8) as u32 == c {
+                return Some(v as u8);
+            }
+            at = (at + 1) & Self::MASK;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -165,14 +222,24 @@ impl Board {
         out
     }
 
-    /// Draws frame pixels `src` (the canvas's layout) into the area, replacing or "over" (exact rounding).
-    fn draw(&mut self, src: &[u8], (x, y, w, h): Area, over: bool) {
+    /// Draws frame pixels `src` (the canvas's layout) into the area, replacing or "over" (exact rounding, or
+    /// libwebp's with `raw`: the pixels inside its area replace the canvas, as libwebp draws them inside a cleared
+    /// frame).
+    fn draw(&mut self, src: &[u8], (x, y, w, h): Area, over: bool, libwebp: Option<Option<Area>>) {
         let (bpp, st) = (self.bpp, self.stride());
         for (j, s) in src.chunks_exact(w * bpp).take(h).enumerate() {
             let at = (y + j) * st + x * bpp;
             let d = &mut self.px[at..at + w * bpp];
             if !over {
                 d.copy_from_slice(s);
+            } else if let Some(raw) = libwebp {
+                let row = y + j;
+                for (k, (d, s)) in d.as_chunks_mut::<4>().0.iter_mut().zip(s.as_chunks::<4>().0).enumerate() {
+                    let inside = raw.is_some_and(|(rx, ry, rw, rh)| {
+                        (ry..ry + rh).contains(&row) && (rx..rx + rw).contains(&(x + k))
+                    });
+                    *d = if inside { *s } else { over8_libwebp(*s, *d) };
+                }
             } else if bpp == 4 {
                 for (d, s) in d.as_chunks_mut::<4>().0.iter_mut().zip(s.as_chunks::<4>().0) {
                     *d = over8(*s, *d);
@@ -225,8 +292,8 @@ struct Cand {
 }
 
 /// The frames of `p` rebuilt as [`Rules`] and the [`Target`] allow (see the module notes), or `None` when the
-/// frames are to be written as given: every frame was chosen as given, or a frame has no candidate. `p`'s frames must all be in the target's
-/// format, frame 0 as it is to be written.
+/// frames are to be written as given: every frame was chosen as given, or a frame has no candidate. `p`'s frames
+/// must all be in the target's format when frame 0 is kept as given (it is then as it is to be written).
 pub(crate) fn rebuild(
     p: &AnimatedRaster,
     rules: &Rules,
@@ -236,49 +303,81 @@ pub(crate) fn rebuild(
     let bpp = fmt.bytes_per_pixel();
     let (w, h) = (p.width as usize, p.height as usize);
     let canvas = |px: Vec<u8>| Board { w, h, bpp, px };
-    let mut pics = p.canvases(&ComposeOptions { format: fmt, ..ComposeOptions::default() })?;
-    let first = pics.next().unwrap_or_else(|| Err(ImagingError::invalid("no frames")))?;
-    let mut out = vec![p.frames[0].clone()];
-    // the canvas after the last frame chosen was drawn, and before it was drawn
-    let mut cur = canvas(first.to_bytes());
+    let over_math = if rules.libwebp { OverMath::Libwebp } else { OverMath::Exact };
+    let pics = p.canvases(&ComposeOptions { format: fmt, over: over_math, ..ComposeOptions::default() })?;
+    let mut out: Vec<AnimFrame> = Vec::with_capacity(p.frames.len());
+    // the canvas after the last frame chosen was drawn, and before it was drawn; whether it was a key frame to
+    // libwebp (drawn without blending)
+    let mut cur = canvas(vec![0; w * h * bpp]);
     let mut before = canvas(vec![0; w * h * bpp]);
+    let mut prev_key = false;
     let mut all_given = true;
-    for (i, pic) in pics.enumerate().map(|(k, c)| (k + 1, c)) {
+    let full = |a: Area| a == (0, 0, w, h);
+    let area_of = |f: &AnimFrame| (f.x as usize, f.y as usize, f.raster.width() as usize, f.raster.height() as usize);
+    for (i, pic) in pics.enumerate() {
         let target = canvas(pic?.to_bytes());
-        let prev = &out[i - 1];
-        let parea = (prev.x as usize, prev.y as usize, prev.raster.width() as usize, prev.raster.height() as usize);
-        // the canvas after each disposal of the frame before
-        let mut disposals = vec![Dispose::None, Dispose::Background];
-        if rules.previous && i > 1 {
-            disposals.push(Dispose::Previous);
+        let given = &p.frames[i];
+        if i == 0 && !rules.crop_first {
+            // frame 0 kept: drawn on the clear canvas, it is its canvas
+            out.push(given.clone());
+            cur = target;
+            prev_key = true;
+            continue;
+        }
+        let parea = out.last().map(area_of);
+        // the canvas after each disposal of the frame before (frame 0: the clear canvas)
+        let mut disposals = vec![Dispose::None];
+        if i > 0 {
+            disposals.push(Dispose::Background);
+            if rules.previous && i > 1 {
+                disposals.push(Dispose::Previous);
+            }
         }
         let states: Vec<Board> = disposals
             .iter()
             .map(|d| {
                 let mut s = canvas(cur.px.clone());
-                match d {
-                    Dispose::None => {}
-                    Dispose::Background => s.clear_area(parea),
-                    Dispose::Previous => s.copy_area(&before, parea),
+                match (d, parea) {
+                    (Dispose::Background, Some(a)) => s.clear_area(a),
+                    (Dispose::Previous, Some(a)) => s.copy_area(&before, a),
+                    _ => {}
                 }
                 s
             })
             .collect();
-        let given = &p.frames[i];
+        // how a frame is drawn after disposal `k`: replacing or over, and (libwebp) the area drawn without
+        // blending; libwebp draws a key frame (the first; a whole-canvas frame without alpha or replacing what is
+        // there; one after a frame cleared that covered the canvas or was a key frame) without blending
+        let how = |k: usize, r: &Raster, area: Area, blend: Blend| -> (bool, Option<Option<Area>>, bool) {
+            let cleared = disposals[k] == Dispose::Background;
+            if !rules.libwebp {
+                return (blend == Blend::Over, None, false);
+            }
+            let key = i == 0
+                || ((!has_alpha(r) || blend == Blend::Source) && full(area))
+                || (cleared && (parea.is_some_and(full) || prev_key));
+            (blend == Blend::Over && !key, Some(parea.filter(|_| cleared)), key)
+        };
         let mut cands: Vec<Cand> = Vec::new();
-        // the frame as given, after the first disposal that makes it right (its own first)
-        let garea = (given.x as usize, given.y as usize, given.raster.width() as usize, given.raster.height() as usize);
-        let gpx = frame_pixels(&given.raster, fmt)?;
-        let own = disposals.iter().position(|&d| d == prev.dispose).unwrap_or(0);
-        let order = std::iter::once(own).chain((0..disposals.len()).filter(|&k| k != own));
-        for k in order {
-            let mut s = canvas(states[k].px.clone());
-            s.draw(&gpx, garea, given.blend == Blend::Over);
-            if s.equal(&target) {
-                cands.push(Cand { raster: given.raster.clone(), area: garea, blend: given.blend, d: k, kind: 0 });
-                break;
+        // the frame as given, after the first disposal that makes it right (its own first); at even offsets only
+        // where frames must start there
+        let garea = area_of(given);
+        let odd = rules.even && (given.x | given.y) & 1 == 1;
+        if !odd {
+            let gpx = frame_pixels(&given.raster, fmt)?;
+            let own = disposals.iter().position(|&d| Some(d) == out.last().map(|f| f.dispose)).unwrap_or(0);
+            let order = std::iter::once(own).chain((0..disposals.len()).filter(|&k| k != own));
+            for k in order {
+                let mut s = canvas(states[k].px.clone());
+                let (over, lw, _) = how(k, &given.raster, garea, given.blend);
+                s.draw(&gpx, garea, over, lw);
+                if s.equal(&target) {
+                    cands.push(Cand { raster: given.raster.clone(), area: garea, blend: given.blend, d: k, kind: 0 });
+                    break;
+                }
             }
         }
+        let over_ok = rules.over && t.over_ok(i) && i > 0;
         for (k, s) in states.iter().enumerate() {
             let d = s.diff(&target);
             let none = d.is_none();
@@ -288,13 +387,27 @@ pub(crate) fn rebuild(
                 None => (0, 0, 1, 1),
             };
             let kind = if none { 3 } else { 1 };
+            let mut push = |r: Raster, blend: Blend, kind: usize| -> Result<(), ImagingError> {
+                if rules.libwebp {
+                    // libwebp may draw it without blending, or not blend pixels inside a cleared frame: keep it
+                    // only when it gives the canvas
+                    let (over, lw, _) = how(k, &r, area, blend);
+                    let mut c = canvas(s.px.clone());
+                    c.draw(&frame_pixels(&r, fmt)?, area, over, lw);
+                    if !c.equal(&target) {
+                        return Ok(());
+                    }
+                }
+                cands.push(Cand { raster: r, area, blend, d: k, kind });
+                Ok(())
+            };
             if let Some(r) = t.fit(&target.crop(area), area.2 as u32, area.3 as u32)? {
-                cands.push(Cand { raster: r, area, blend: Blend::Source, d: k, kind });
+                push(r, Blend::Source, kind)?;
             }
-            if rules.over {
+            if over_ok {
                 if let Some(px) = over_pixels(s, &target, area) {
                     if let Some(r) = t.fit(&px, area.2 as u32, area.3 as u32)? {
-                        cands.push(Cand { raster: r, area, blend: Blend::Over, d: k, kind: if none { 3 } else { 2 } });
+                        push(r, Blend::Over, if none { 3 } else { 2 })?;
                     }
                 }
             }
@@ -337,12 +450,17 @@ pub(crate) fn rebuild(
             v[c.kind] += 1;
             n.set(v);
         });
-        let own = p.frames[i - 1].dispose;
-        let own = if i == 1 && own == Dispose::Previous { Dispose::Background } else { own };
-        all_given &= c.kind == 0 && disposals[c.d] == own;
-        out[i - 1].dispose = disposals[c.d];
+        all_given &= c.kind == 0;
+        if i > 0 {
+            let own = p.frames[i - 1].dispose;
+            let own = if i == 1 && own == Dispose::Previous { Dispose::Background } else { own };
+            all_given &= disposals[c.d] == own;
+            out[i - 1].dispose = disposals[c.d];
+        }
+        let (over, lw, key) = how(c.d, &c.raster, c.area, c.blend);
         let mut next = canvas(states[c.d].px.clone());
-        next.draw(&frame_pixels(&c.raster, fmt)?, c.area, c.blend == Blend::Over);
+        next.draw(&frame_pixels(&c.raster, fmt)?, c.area, over, lw);
+        prev_key = key;
         before = states.into_iter().nth(c.d).expect("a state");
         cur = next;
         let (x, y) = (c.area.0 as u32, c.area.1 as u32);
@@ -352,6 +470,10 @@ pub(crate) fn rebuild(
         #[cfg(test)]
         ALL_GIVEN.with(|n| n.set(n.get() + 1));
         return Ok(None);
+    }
+    if let Some(last) = out.last_mut().filter(|f| f.dispose == Dispose::Previous && !rules.previous) {
+        // nothing follows the last frame: its disposal changes no canvas
+        last.dispose = Dispose::Background;
     }
     Ok(Some(out))
 }
