@@ -332,3 +332,17 @@ GitHub). None of this applies on the maintainer's Mac.
 - A strong test of abbreviated streams: each strip or tile decodes to exactly the pixels of a standalone JPEG file
   of the same rectangle (padded as the tile is) with the same tables, decoded with linear upsampling as the TIFF
   reader does (not for CMYK, which the standalone file stores inverted).
+
+## 12-bit JPEG (4k2a)
+
+- apt's libjpeg-turbo is 2.1.5 (no 12-bit or lossless programs); pip's imagecodecs bundles libjpeg-turbo 3.2.1:
+  `imagecodecs.jpeg8_decode` reads 12-bit and lossless files (12-bit samples as `uint16` 0 to 4095) and
+  `jpeg8_encode(a, level=q, bitspersample=12, optimize=True, subsampling='420')` (and `lossless=True,
+  predictor=k`) writes the reference files. `imagecodecs.jpegsof3_decode` is a second lossless reader.
+- The cross-check kit (outside the repo): `/home/claude/golden/xc12.rs` (skimage photos widened to 16 bits with a
+  light blur, six option sets, our decode saved raw) and `/home/claude/scripts/xc12.py`.
+- `jpeg::DecodeOptions::default()` gives CMYK files as RGB (`CmykOutput::Rgb`): tests of CMYK or YCCK pixels need
+  `cmyk: CmykOutput::Keep`.
+- Disk: the work tree's `target/debug` grew to 25 GB (16 GB of deps, 6.5 GB incremental) and the disk filled
+  during the checks (pytest's batch reference build failed with "No space left on device"). Remove
+  `target/debug/incremental` before the checks, and run them with `CARGO_INCREMENTAL=0`.

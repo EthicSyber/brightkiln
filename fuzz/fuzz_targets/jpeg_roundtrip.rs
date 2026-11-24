@@ -1,7 +1,7 @@
 #![no_main]
 //! The JPEG encoder: any raster (every mode, depth and space, palettes short or long, any alpha) with any options
 //! never panics; whatever encodes decodes strictly with our decoder at the same size, without warnings, and the
-//! progressive file decodes to the same pixels as the baseline one. JPEG files that decode are written again too.
+//! progressive file decodes to the same pixels as the baseline one, at 8 and 12 bits. JPEG files that decode are written again too.
 use brightkiln::imaging::jpeg::{
     self, AlphaFill, DecodeOptions, EncodeOptions, JpegColor, QuantTables, Restart, Subsampling,
 };
@@ -22,6 +22,7 @@ fn check(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
     let d = jpeg::decode(&file, &opts).unwrap();
     assert!(d.warnings.is_empty(), "{:?}", d.warnings);
     assert_eq!((d.raster.width(), d.raster.height()), (r.width(), r.height()));
+    assert_eq!(d.header.precision, if o.precision == 12 { 12 } else { 8 });
     let other = EncodeOptions { progressive: !o.progressive, ..o.clone() };
     match jpeg::encode(r, meta, &other) {
         Ok(f) => assert_eq!(jpeg::decode(&f, &opts).unwrap().raster, d.raster),
@@ -66,6 +67,7 @@ fuzz_target!(|data: &[u8]| {
         restart,
         alpha,
         threads: 1 + (head[7] >> 6) as usize,
+        precision: if head[2] & 0x40 == 0x40 { 12 } else { 0 },
         ..EncodeOptions::default()
     };
     if head[0] & 1 == 1 {

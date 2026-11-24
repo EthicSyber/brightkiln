@@ -273,6 +273,20 @@ module others will reuse.
   with optimized tables, our files are 0.99 to 1.03 times the size with the same PSNR (within 0.06 dB); Pillow
   decodes them within 3 levels of our decoder (4:1:1 differs more: libjpeg-turbo repeats chroma samples there).
 
+## 12-bit JPEG writing (`jpeg/encode.rs`, 4k2a)
+
+- `coefficients::<T: Sample>`: `u8` for 8-bit frames, `u16` for 12-bit ones (`Sample::read` rounds the 16-bit
+  source channel to 12 bits, `(v * 4095 + 32767) / 65535`, which gives back the decoder's widened values exactly);
+  the colour conversion runs on `u32` samples with the precision's mid value (`luma_w`, `cb_w`, `cr_w`; the same
+  arithmetic as before at 8 bits, so 8-bit files are unchanged). `source16` is `source` at 16 bits (alpha flattened
+  with 16-bit rounding over the fill colour times 257). 12-bit blocks go through `fdct_wide` (the rows as `fdct`,
+  the columns in `i64`, since `8 * 128 K * 4017` passes `i32`) and `quantize_wide` (AC kept to 16 383, DC to
+  16 384). `Frame::precision` goes into SOF; 12-bit sequential files are SOF1. `scaled` keeps values up to
+  32 767 at 12 bits; `dqt` writes a table with a value over 255 as 16-bit (Pq 1). `optimize` is forced at 12 bits.
+- Reference behaviour (4k2a): libjpeg-turbo 3.2.1 (imagecodecs' `jpeg8`) decodes our 12-bit files within 1 to 4
+  of 4 095 of our decoder; at the same quality and subsampling with optimized tables our files are 0.997 to 1.003
+  times its size with the same PSNR (within 0.02 dB).
+
 ## TIFF JPEG writing (`tiff/encode.rs`, `jpeg::Page`, 4k1)
 
 - `jpeg/encode.rs`: `coefficients` takes a `Region` (a rectangle of the source raster, repeated past its right and

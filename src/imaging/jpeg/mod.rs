@@ -125,13 +125,14 @@
 //!
 //! # Writing
 //!
-//! [`encode`] writes baseline sequential or progressive files with Huffman coding, 8 bits per sample
-//! ([`EncodeOptions`]): grey, YCbCr (with [`Subsampling`] of the chroma), RGB, CMYK or YCCK ([`JpegColor`]), the
-//! quantization from a quality or from [`QuantTables`], optimized or standard Huffman tables, and [`Restart`]
-//! markers. Rasters of 16 bits, float samples or linear light are converted to 8-bit sRGB first; palettes are
-//! expanded; alpha is flattened, dropped or refused ([`AlphaFill`]). The colour conversion, chroma reduction,
-//! forward DCT and quantization use integers only and are cut into fixed bands, so the file is the same on every
-//! machine and for any number of threads. The metadata written: JFIF density, EXIF (with the orientation), XMP, the
+//! [`encode`] writes sequential or progressive files with Huffman coding ([`EncodeOptions`]), 8 bits per sample
+//! (baseline) or 12 ([`EncodeOptions::precision`], the extended process): grey, YCbCr (with [`Subsampling`] of the
+//! chroma), RGB, CMYK or YCCK ([`JpegColor`]), the quantization from a quality or from [`QuantTables`], optimized or
+//! standard Huffman tables, and [`Restart`] markers. Rasters of other depths, float samples or linear light are
+//! converted to 8-bit sRGB first (16-bit for 12-bit files); palettes are expanded; alpha is flattened, dropped or
+//! refused ([`AlphaFill`]). The colour conversion, chroma reduction, forward DCT and quantization use integers only
+//! and are cut into fixed bands, so the file is the same on every machine and for any number of threads. The
+//! metadata written: JFIF density, EXIF (with the orientation), XMP, the
 //! ICC profile (split over APP2 segments), comments, and the other application segments kept from a JPEG file.
 //!
 //! ```

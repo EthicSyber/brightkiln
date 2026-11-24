@@ -1,14 +1,14 @@
 //! Speed and size of the lossy encoders on a 6 MP photo-like image (gradients, waves, hard edges and noise): each
 //! row is the encode time (best of 3, ms) on one thread and on one per core, the file size and the PSNR of our
 //! decoding against the source (for the alpha row, as the tests measure it: of the colour times alpha, with the
-//! alpha; then the alpha's own PSNR, `inf` when it is kept exactly). The WebP rows end with the file's FNV-1a, so
-//! runs on different machines or versions can be compared byte for byte; `lossy_webp_threads` times one setting
-//! on 1, 2, 4, 8 and all threads (the same file every time).
+//! alpha; then the alpha's own PSNR, `inf` when it is kept exactly; 12-bit JPEG files against the 8-bit source). The
+//! JPEG and WebP rows end with the file's FNV-1a, so runs on different machines or versions can be compared byte for
+//! byte; `lossy_webp_threads` times one setting on 1, 2, 4, 8 and all threads (the same file every time).
 //!
 //! `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture`
 
 use brightkiln::imaging::jpeg::{self, EncodeOptions, Subsampling};
-use brightkiln::imaging::{webp, ImageMeta, PixelFormat, Raster};
+use brightkiln::imaging::{webp, ConvertOptions, ImageMeta, PixelFormat, Raster};
 use std::time::Instant;
 
 const W: u32 = 3000;
@@ -59,6 +59,11 @@ fn lossy_encoders() {
         ("quality 75, standard tables", EncodeOptions { optimize: false, ..Default::default() }),
         ("quality 75, progressive", EncodeOptions { progressive: true, ..Default::default() }),
         ("quality 90, 4:4:4", EncodeOptions { quality: 90, subsampling: Subsampling::S444, ..Default::default() }),
+        ("quality 75, 4:2:0, 12-bit", EncodeOptions { precision: 12, ..Default::default() }),
+        (
+            "quality 90, 4:4:4, 12-bit",
+            EncodeOptions { quality: 90, subsampling: Subsampling::S444, precision: 12, ..Default::default() },
+        ),
     ];
     for (name, o) in rows {
         let run = |threads: usize| {
@@ -69,8 +74,9 @@ fn lossy_encoders() {
         };
         let (one, all) = (run(1), run(0));
         let file = jpeg::encode(&img, &ImageMeta::default(), &o).unwrap();
-        let back = jpeg::decode(&file, &Default::default()).unwrap().raster.to_bytes();
-        println!("{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2}", file.len(), psnr(&src, &back));
+        let back = jpeg::decode(&file, &Default::default()).unwrap().raster;
+        let back = back.convert(PixelFormat::RGB8, &ConvertOptions::default()).unwrap().to_bytes();
+        println!("{name:<34} {one:>9.1} {all:>9.1} {:>10} {:>7.2} {:016x}", file.len(), psnr(&src, &back), fnv(&file));
     }
 }
 

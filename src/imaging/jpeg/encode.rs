@@ -28,7 +28,7 @@ const SEGMENT: usize = 65533;
 /// assert_eq!((o.subsampling, o.color, o.restart), (Subsampling::S420, None, Restart::None));
 /// assert!(!o.progressive && o.optimize && o.alpha == AlphaFill::Flatten([255, 255, 255]));
 /// assert!(o.write_jfif && o.write_icc && o.write_exif && o.write_xmp && o.write_comments && o.write_segments);
-/// assert_eq!(o.threads, 0);
+/// assert_eq!((o.threads, o.precision), (0, 0));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodeOptions {
@@ -81,6 +81,12 @@ pub struct EncodeOptions {
     /// Threads for the colour conversion and the DCT (0, the default, for one per core). The file is the same for
     /// any count.
     pub threads: usize,
+    /// Bits per sample: 0 (the default) or 8 for 8-bit files, 12 for 12-bit ones (the extended process, SOF1, or
+    /// progressive, SOF2). 12-bit samples come from the raster's 16-bit form, rounded; [`decode`](super::decode)
+    /// gives 12-bit files back as 16-bit rasters. Quality-scaled tables keep values up to 32 767 at 12 bits (as
+    /// libjpeg does when baseline is not forced), stored as 16-bit tables where any is over 255, and Huffman tables
+    /// are always optimized (the standard's example tables do not cover 12-bit values). Other values are errors.
+    pub precision: u8,
 }
 
 impl Default for EncodeOptions {
@@ -102,6 +108,7 @@ impl Default for EncodeOptions {
             write_comments: true,
             write_segments: true,
             threads: 0,
+            precision: 0,
         }
     }
 }
@@ -209,18 +216,19 @@ const CHROMA: [u16; 64] = [
     99, 99, 99, 99, 99, 99,
 ];
 
-/// A base table scaled for a quality of 1 to 100.
-fn scaled(base: &[u16; 64], quality: u8) -> [u16; 64] {
+/// A base table scaled for a quality of 1 to 100, each value kept to 1..=`max`.
+fn scaled(base: &[u16; 64], quality: u8, max: u32) -> [u16; 64] {
     let q = quality.clamp(1, 100) as u32;
     let s = if q < 50 { 5000 / q } else { 200 - 2 * q };
-    base.map(|b| ((b as u32 * s + 50) / 100).clamp(1, 255) as u16)
+    base.map(|b| ((b as u32 * s + 50) / 100).clamp(1, max) as u16)
 }
 
 /// The quantization tables (row order) the options give: luma, then chroma.
 pub(crate) fn tables(o: &EncodeOptions) -> [[u16; 64]; 2] {
+    let max = if o.precision == 12 { 32767 } else { 255 };
     match &o.tables {
         Some(t) => [t.luma.map(u16::from), t.chroma.map(u16::from)],
-        None => [scaled(&LUMA, o.quality), scaled(&CHROMA, o.chroma_quality.unwrap_or(o.quality))],
+        None => [scaled(&LUMA, o.quality, max), scaled(&CHROMA, o.chroma_quality.unwrap_or(o.quality), max)],
     }
 }
 
@@ -243,6 +251,9 @@ pub(crate) fn check_options(o: &EncodeOptions) -> Result<(), ImagingError> {
     if matches!(o.restart, Restart::Rows(0) | Restart::Mcus(0)) {
         return Err(ImagingError::invalid("a JPEG restart interval of 0 is not allowed (Restart::None has none)"));
     }
+    if !matches!(o.precision, 0 | 8 | 12) {
+        return Err(ImagingError::invalid(format!("JPEG precision {} is not 8 or 12 bits (0 for 8)", o.precision)));
+    }
     Ok(())
 }
 
@@ -264,6 +275,8 @@ struct Comp {
 }
 
 struct Frame {
+    /// Bits per sample (8 or 12).
+    precision: u8,
     width: usize,
     height: usize,
     hmax: usize,
@@ -289,15 +302,32 @@ fn color_for(r: &Raster, o: &EncodeOptions) -> JpegColor {
 }
 
 fn luma(r: u8, g: u8, b: u8) -> u8 {
-    ((19595 * r as u32 + 38470 * g as u32 + 7471 * b as u32 + 32768) >> 16) as u8
+    luma_w(r as u32, g as u32, b as u32) as u8
 }
 
+#[cfg(test)]
 fn cb(r: u8, g: u8, b: u8) -> u8 {
-    ((-11059 * r as i32 - 21709 * g as i32 + 32768 * b as i32 + (128 << 16) + 32767) >> 16) as u8
+    cb_w(r as u32, g as u32, b as u32, 128) as u8
 }
 
+#[cfg(test)]
 fn cr(r: u8, g: u8, b: u8) -> u8 {
-    ((32768 * r as i32 - 27439 * g as i32 - 5329 * b as i32 + (128 << 16) + 32767) >> 16) as u8
+    cr_w(r as u32, g as u32, b as u32, 128) as u8
+}
+
+/// Luma of samples of any precision up to 16 bits.
+fn luma_w(r: u32, g: u32, b: u32) -> u32 {
+    ((19595 * r as u64 + 38470 * g as u64 + 7471 * b as u64 + 32768) >> 16) as u32
+}
+
+/// Cb of samples of any precision up to 12 bits, `half` the precision's mid value.
+fn cb_w(r: u32, g: u32, b: u32, half: i32) -> u32 {
+    ((-11059 * r as i32 - 21709 * g as i32 + 32768 * b as i32 + (half << 16) + 32767) >> 16) as u32
+}
+
+/// Cr of samples of any precision up to 12 bits.
+fn cr_w(r: u32, g: u32, b: u32, half: i32) -> u32 {
+    ((32768 * r as i32 - 27439 * g as i32 - 5329 * b as i32 + (half << 16) + 32767) >> 16) as u32
 }
 
 /// `c` drawn over `bg` with alpha `a` (8-bit, rounded).
@@ -305,8 +335,16 @@ fn over(c: u8, bg: u8, a: u8) -> u8 {
     ((c as u32 * a as u32 + bg as u32 * (255 - a as u32) + 127) / 255) as u8
 }
 
-/// The raster as 8-bit grey, RGB or CMYK samples for `color`, alpha handled as the options say.
-fn source(r: &Raster, color: JpegColor, fill: AlphaFill) -> Result<Raster, ImagingError> {
+/// `c` drawn over `bg` with alpha `a` (16-bit, rounded).
+fn over16(c: u16, bg: u16, a: u16) -> u16 {
+    ((c as u32 * a as u32 + bg as u32 * (65535 - a as u32) + 32767) / 65535) as u16
+}
+
+/// The raster as grey, RGB or CMYK samples for `color`, 8-bit or (`wide`) 16-bit, alpha handled as the options say.
+fn source(r: &Raster, color: JpegColor, fill: AlphaFill, wide: bool) -> Result<Raster, ImagingError> {
+    if wide {
+        return source16(r, color, fill);
+    }
     let fmt = r.format();
     let (w, h) = (r.width(), r.height());
     let grey_in = matches!(fmt.mode, Mode::Grey | Mode::GreyAlpha);
@@ -364,6 +402,77 @@ fn source(r: &Raster, color: JpegColor, fill: AlphaFill) -> Result<Raster, Imagi
     }
 }
 
+/// [`source`] at 16 bits.
+fn source16(r: &Raster, color: JpegColor, fill: AlphaFill) -> Result<Raster, ImagingError> {
+    let fmt = r.format();
+    let (w, h) = (r.width(), r.height());
+    let grey_in = matches!(fmt.mode, Mode::Grey | Mode::GreyAlpha);
+    let alpha = match fmt.mode {
+        Mode::GreyAlpha | Mode::Rgba => true,
+        Mode::Indexed => r.palette().iter().any(|p| p[3] != 255),
+        _ => false,
+    };
+    let opaque;
+    let base = if alpha {
+        let (with, ch) = if grey_in {
+            (PixelFormat::new(Mode::GreyAlpha, Depth::U16), 2)
+        } else {
+            (PixelFormat::new(Mode::Rgba, Depth::U16), 4)
+        };
+        let src = if fmt == with { r.clone() } else { r.convert(with, &ConvertOptions::default())? };
+        let n = ch - 1;
+        let mut out = Vec::new();
+        out.try_reserve_exact(w as usize * h as usize * n * 2)
+            .map_err(|_| ImagingError::limit("not enough memory to encode the image"))?;
+        let mut row = vec![0u8; w as usize * ch * 2];
+        let bg: [u16; 3] = match fill {
+            AlphaFill::Flatten(c) if grey_in => [luma(c[0], c[1], c[2]) as u16 * 257; 3],
+            AlphaFill::Flatten(c) => c.map(|v| v as u16 * 257),
+            _ => [0; 3],
+        };
+        for y in 0..h {
+            src.raw_row(0, y, &mut row);
+            for (x, px) in row.as_chunks::<2>().0.chunks(ch).enumerate() {
+                let v = |i: usize| u16::from_ne_bytes(px[i]);
+                let a = v(n);
+                match fill {
+                    AlphaFill::Error if a != 65535 => {
+                        return Err(ImagingError::invalid(format!(
+                            "pixel ({x}, {y}) is not opaque, and JPEG cannot hold alpha (AlphaFill::Error)"
+                        )))
+                    }
+                    AlphaFill::Flatten(_) => {
+                        for (i, &b) in bg.iter().enumerate().take(n) {
+                            out.extend_from_slice(&over16(v(i), b, a).to_ne_bytes());
+                        }
+                    }
+                    _ => {
+                        for c in &px[..n] {
+                            out.extend_from_slice(c);
+                        }
+                    }
+                }
+            }
+        }
+        let m = if grey_in { Mode::Grey } else { Mode::Rgb };
+        opaque = Raster::from_bytes(w, h, PixelFormat::new(m, Depth::U16), &out)?;
+        &opaque
+    } else {
+        r
+    };
+    let want = match color {
+        JpegColor::Grey if matches!(base.format().mode, Mode::Grey | Mode::GreyAlpha) => Mode::Grey,
+        JpegColor::Cmyk | JpegColor::Ycck => Mode::Cmyk,
+        _ => Mode::Rgb,
+    };
+    let want = PixelFormat::new(want, Depth::U16);
+    if base.format() == want {
+        Ok(base.clone())
+    } else {
+        base.convert(want, &ConvertOptions::default())
+    }
+}
+
 /// The frame's components for a colour and subsampling (coefficients still empty).
 fn layout(width: usize, height: usize, color: JpegColor, sub: Subsampling) -> Frame {
     let (sh, sv) = match color {
@@ -398,7 +507,7 @@ fn layout(width: usize, height: usize, color: JpegColor, sub: Subsampling) -> Fr
             coef: Vec::new(),
         })
         .collect();
-    Frame { width, height, hmax, vmax, mcux, mcuy, comps }
+    Frame { precision: 8, width, height, hmax, vmax, mcux, mcuy, comps }
 }
 
 /// `round(c(u) / 2 * cos((2x + 1) u pi / 16) * 8192)`: the DCT's basis, by frequency then position.
@@ -435,6 +544,81 @@ pub(crate) fn fdct(px: &[i32; 64]) -> [i32; 64] {
     out
 }
 
+/// [`fdct`] for 12-bit samples: the same rows, the columns in 64 bits.
+fn fdct_wide(px: &[i32; 64]) -> [i64; 64] {
+    let mut t = [0i64; 64];
+    for (prow, trow) in px.as_chunks::<8>().0.iter().zip(t.as_chunks_mut::<8>().0.iter_mut()) {
+        for (tu, basis) in trow.iter_mut().zip(&BASIS) {
+            let s: i32 = prow.iter().zip(basis).map(|(&p, &c)| p * c).sum();
+            *tu = ((s + (1 << 8)) >> 9) as i64;
+        }
+    }
+    let mut out = [0i64; 64];
+    for (v, basis) in BASIS.iter().enumerate() {
+        for u in 0..8 {
+            let mut s = 0i64;
+            for (y, &c) in basis.iter().enumerate() {
+                s += t[y * 8 + u] * c as i64;
+            }
+            out[v * 8 + u] = s;
+        }
+    }
+    out
+}
+
+/// [`quantize`] for 12-bit files: AC coefficients kept to 16 383 (size category 14), DC to 16 384.
+fn quantize_wide(f: &[i64; 64], div: &[i64; 64]) -> [i16; 64] {
+    let mut q = [0i16; 64];
+    for (k, out) in q.iter_mut().enumerate() {
+        let n = ZIGZAG[k] as usize;
+        let d = div[n];
+        let a = f[n].unsigned_abs() as i64;
+        let m = ((a + d / 2) / d).min(if k == 0 { 16384 } else { 16383 });
+        *out = if f[n] < 0 { -m as i16 } else { m as i16 };
+    }
+    q
+}
+
+/// A component sample as the frame stores it: 8-bit in a `u8`, or 12-bit in a `u16` (from a 16-bit raster).
+trait Sample: Copy + Default + Send + Sync {
+    /// Bytes per channel of the source raster.
+    const BYTES: usize;
+    /// Bits per sample in the frame.
+    const BITS: u32;
+    /// The source channel at `b`, at the frame's precision.
+    fn read(b: &[u8]) -> u32;
+    fn of(v: u32) -> Self;
+    fn get(self) -> u32;
+}
+
+impl Sample for u8 {
+    const BYTES: usize = 1;
+    const BITS: u32 = 8;
+    fn read(b: &[u8]) -> u32 {
+        b[0] as u32
+    }
+    fn of(v: u32) -> u8 {
+        v as u8
+    }
+    fn get(self) -> u32 {
+        self as u32
+    }
+}
+
+impl Sample for u16 {
+    const BYTES: usize = 2;
+    const BITS: u32 = 12;
+    fn read(b: &[u8]) -> u32 {
+        (u16::from_ne_bytes([b[0], b[1]]) as u32 * 4095 + 32767) / 65535
+    }
+    fn of(v: u32) -> u16 {
+        v as u16
+    }
+    fn get(self) -> u32 {
+        self as u32
+    }
+}
+
 /// Quantizes DCT output (times 2^17, row order) into zigzag order: rounded to nearest, kept within what baseline
 /// files can code.
 fn quantize(f: &[i32; 64], div: &[i32; 64]) -> [i16; 64] {
@@ -469,8 +653,8 @@ impl<'a> Region<'a> {
 }
 
 /// The quantized coefficients of every component, band by band of MCU rows (the bands depend only on the
-/// image's size, so the result is the same for any number of threads).
-fn coefficients(
+/// image's size, so the result is the same for any number of threads), from samples of type `T`.
+fn coefficients<T: Sample>(
     reg: Region,
     color: JpegColor,
     frame: &mut Frame,
@@ -485,51 +669,57 @@ fn coefficients(
     let band_mcus = (64 / (8 * vmax)).max(1);
     let bands = mcuy.div_ceil(band_mcus);
     let div: [[i32; 64]; 2] = [q[0].map(|v| (v as i32) << 17), q[1].map(|v| (v as i32) << 17)];
+    let divw: [[i64; 64]; 2] = [q[0].map(|v| (v as i64) << 17), q[1].map(|v| (v as i64) << 17)];
     let src_ch = src.format().bytes_per_pixel();
+    let chans = src_ch / T::BYTES;
+    let half = 1i32 << (T::BITS - 1);
+    let maxv = (1u32 << T::BITS) - 1;
     let geo: Vec<(usize, usize, usize, usize)> = frame.comps.iter().map(|c| (c.h, c.v, c.tab, c.bw)).collect();
     let parts = runner.items(bands, |b| {
         let my0 = b * band_mcus;
         let nm = band_mcus.min(mcuy - my0);
         let band_h = nm * 8 * vmax;
-        let mut full: Vec<Vec<u8>> = vec![vec![0u8; px_w * band_h]; nc];
+        let mut full: Vec<Vec<T>> = vec![vec![T::default(); px_w * band_h]; nc];
         let mut row = vec![0u8; w * src_ch];
         for yy in 0..band_h {
             let y = (my0 * 8 * vmax + yy).min(h - 1);
             src.raw_row(reg.x0, reg.y0 + y as u32, &mut row);
             for x in 0..px_w {
                 let p = &row[x.min(w - 1) * src_ch..][..src_ch];
+                let c = |i: usize| T::read(&p[i * T::BYTES..]);
                 let at = yy * px_w + x;
-                match (color, src_ch) {
-                    (JpegColor::Grey, 1) => full[0][at] = p[0],
-                    (JpegColor::Grey, _) => full[0][at] = luma(p[0], p[1], p[2]),
+                match (color, chans) {
+                    (JpegColor::Grey, 1) => full[0][at] = T::of(c(0)),
+                    (JpegColor::Grey, _) => full[0][at] = T::of(luma_w(c(0), c(1), c(2))),
                     (JpegColor::YCbCr, _) => {
-                        full[0][at] = luma(p[0], p[1], p[2]);
-                        full[1][at] = cb(p[0], p[1], p[2]);
-                        full[2][at] = cr(p[0], p[1], p[2]);
+                        let (r, g, b) = (c(0), c(1), c(2));
+                        full[0][at] = T::of(luma_w(r, g, b));
+                        full[1][at] = T::of(cb_w(r, g, b, half));
+                        full[2][at] = T::of(cr_w(r, g, b, half));
                     }
                     (JpegColor::Rgb, _) => {
-                        for (c, plane) in full.iter_mut().enumerate() {
-                            plane[at] = p[c];
+                        for (i, plane) in full.iter_mut().enumerate() {
+                            plane[at] = T::of(c(i));
                         }
                     }
                     (JpegColor::Cmyk, _) if reg.inverted => {
                         // stored inverted, as files with an Adobe segment store ink
-                        for (c, plane) in full.iter_mut().enumerate() {
-                            plane[at] = 255 - p[c];
+                        for (i, plane) in full.iter_mut().enumerate() {
+                            plane[at] = T::of(maxv - c(i));
                         }
                     }
                     (JpegColor::Cmyk, _) => {
-                        for (c, plane) in full.iter_mut().enumerate() {
-                            plane[at] = p[c];
+                        for (i, plane) in full.iter_mut().enumerate() {
+                            plane[at] = T::of(c(i));
                         }
                     }
                     (JpegColor::Ycck, _) => {
                         // the complement of the stored (inverted) samples, which is the ink, as RGB
-                        let (r, g, bl) = (p[0], p[1], p[2]);
-                        full[0][at] = luma(r, g, bl);
-                        full[1][at] = cb(r, g, bl);
-                        full[2][at] = cr(r, g, bl);
-                        full[3][at] = 255 - p[3];
+                        let (r, g, b) = (c(0), c(1), c(2));
+                        full[0][at] = T::of(luma_w(r, g, b));
+                        full[1][at] = T::of(cb_w(r, g, b, half));
+                        full[2][at] = T::of(cr_w(r, g, b, half));
+                        full[3][at] = T::of(maxv - c(3));
                     }
                 }
             }
@@ -539,19 +729,19 @@ fn coefficients(
             let (fx, fy) = (hmax / ch, vmax / cv);
             let (pw, ph) = (px_w / fx, band_h / fy);
             let reduced;
-            let samples: &[u8] = if fx == 1 && fy == 1 {
+            let samples: &[T] = if fx == 1 && fy == 1 {
                 plane
             } else {
                 let n = (fx * fy) as u32;
-                let mut s = vec![0u8; pw * ph];
+                let mut s = vec![T::default(); pw * ph];
                 for (y, srow) in s.chunks_mut(pw).enumerate() {
                     for (x, v) in srow.iter_mut().enumerate() {
                         let mut sum = 0u32;
                         for dy in 0..fy {
                             let base = (y * fy + dy) * px_w + x * fx;
-                            sum += plane[base..base + fx].iter().map(|&b| b as u32).sum::<u32>();
+                            sum += plane[base..base + fx].iter().map(|b| b.get()).sum::<u32>();
                         }
-                        *v = ((sum + n / 2) / n) as u8;
+                        *v = T::of((sum + n / 2) / n);
                     }
                 }
                 reduced = s;
@@ -564,9 +754,13 @@ fn coefficients(
             for by in 0..rows {
                 for bx in 0..bw {
                     for (i, p) in px.iter_mut().enumerate() {
-                        *p = samples[(by * 8 + i / 8) * pw + bx * 8 + i % 8] as i32 - 128;
+                        *p = samples[(by * 8 + i / 8) * pw + bx * 8 + i % 8].get() as i32 - half;
                     }
-                    blocks.push(quantize(&fdct(&px), &div[tab]));
+                    blocks.push(if T::BITS == 8 {
+                        quantize(&fdct(&px), &div[tab])
+                    } else {
+                        quantize_wide(&fdct_wide(&px), &divw[tab])
+                    });
                 }
             }
             out.push(blocks);
@@ -835,19 +1029,31 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
         )));
     }
     let color = color_for(r, o);
-    let src = source(r, color, o.alpha)?;
+    let twelve = o.precision == 12;
+    let src = source(r, color, o.alpha, twelve)?;
     let mut frame = layout(w as usize, h as usize, color, o.subsampling);
     let q = tables(o);
-    coefficients(Region::whole(&src), color, &mut frame, &q, &Runner::new(o.threads))?;
+    let runner = Runner::new(o.threads);
+    if twelve {
+        frame.precision = 12;
+        coefficients::<u16>(Region::whole(&src), color, &mut frame, &q, &runner)?;
+    } else {
+        coefficients::<u8>(Region::whole(&src), color, &mut frame, &q, &runner)?;
+    }
     drop(src);
     let scans = scans(&frame, color, o.progressive);
-    let optimize = o.optimize || o.progressive;
+    let optimize = o.optimize || o.progressive || twelve;
 
     let mut out = Vec::new();
     out.extend_from_slice(&[0xFF, 0xD8]);
     metadata(meta, color, o, &mut out)?;
     dqt(&frame, &q, &mut out);
-    sof(&frame, if o.progressive { 0xC2 } else { 0xC0 }, &mut out);
+    let marker = match (o.progressive, twelve) {
+        (true, _) => 0xC2,
+        (false, true) => 0xC1,
+        (false, false) => 0xC0,
+    };
+    sof(&frame, marker, &mut out);
 
     let standard =
         [Table::standard(false, 0), Table::standard(false, 1), Table::standard(true, 0), Table::standard(true, 1)];
@@ -879,20 +1085,25 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
     Ok(out)
 }
 
-/// The DQT segment: table 0, and table 1 when a component uses it.
+/// The DQT segment: table 0, and table 1 when a component uses it; a table with a value over 255 in 16 bits.
 fn dqt(frame: &Frame, q: &[[u16; 64]; 2], out: &mut Vec<u8>) {
     let chroma = frame.comps.iter().any(|c| c.tab == 1);
     let mut b = Vec::new();
     for (i, t) in q.iter().enumerate().take(if chroma { 2 } else { 1 }) {
-        b.push(i as u8);
-        b.extend(ZIGZAG.iter().map(|&n| t[n as usize] as u8));
+        if t.iter().any(|&v| v > 255) {
+            b.push(0x10 | i as u8);
+            b.extend(ZIGZAG.iter().flat_map(|&n| t[n as usize].to_be_bytes()));
+        } else {
+            b.push(i as u8);
+            b.extend(ZIGZAG.iter().map(|&n| t[n as usize] as u8));
+        }
     }
     segment(out, 0xDB, &b);
 }
 
 /// The frame header with marker `marker` (SOF0, SOF2, ...).
 fn sof(frame: &Frame, marker: u8, out: &mut Vec<u8>) {
-    let mut b = vec![8];
+    let mut b = vec![frame.precision];
     b.extend_from_slice(&(frame.height as u16).to_be_bytes());
     b.extend_from_slice(&(frame.width as u16).to_be_bytes());
     b.push(frame.comps.len() as u8);
@@ -962,7 +1173,7 @@ impl Page {
     /// (the other options are not used).
     pub(crate) fn new(r: &Raster, color: JpegColor, o: &EncodeOptions) -> Result<Page, ImagingError> {
         check_options(o)?;
-        let src = source(r, color, o.alpha)?;
+        let src = source(r, color, o.alpha, false)?;
         let shape = layout(1, 1, color, o.subsampling);
         Ok(Page { src, color, q: tables(o), sub: o.subsampling, optimize: o.optimize || o.progressive, shape })
     }
@@ -995,7 +1206,7 @@ impl Page {
             inverted: false,
         };
         let mut frame = layout(fw as usize, fh as usize, self.color, self.sub);
-        coefficients(reg, self.color, &mut frame, &self.q, &Runner::new(1))?;
+        coefficients::<u8>(reg, self.color, &mut frame, &self.q, &Runner::new(1))?;
         Ok(Unit(frame))
     }
 
@@ -1122,9 +1333,11 @@ mod tests {
 
     #[test]
     fn quality_scaling() {
-        assert_eq!(scaled(&LUMA, 50), LUMA);
-        assert_eq!(scaled(&LUMA, 100), [1; 64]);
-        assert!(scaled(&CHROMA, 1).iter().all(|&v| v == 255));
-        assert_eq!(scaled(&LUMA, 75)[0], 8);
+        assert_eq!(scaled(&LUMA, 50, 255), LUMA);
+        assert_eq!(scaled(&LUMA, 100, 255), [1; 64]);
+        assert!(scaled(&CHROMA, 1, 255).iter().all(|&v| v == 255));
+        assert_eq!(scaled(&LUMA, 75, 255)[0], 8);
+        // 12-bit files keep the larger values, as libjpeg does without forced baseline
+        assert_eq!(scaled(&CHROMA, 1, 32767)[63], 4950);
     }
 }

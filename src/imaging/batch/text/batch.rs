@@ -367,6 +367,7 @@ fn jpeg_options(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::EncodeOptions) {
     o.opt("write_xmp", &mut v.write_xmp, &d.write_xmp);
     o.opt("write_comments", &mut v.write_comments, &d.write_comments);
     o.opt("write_segments", &mut v.write_segments, &d.write_segments);
+    o.opt("precision", &mut v.precision, &d.precision);
     if let Err(e) = jpeg::check_options(v) {
         o.check_all(false, &e.message);
     }

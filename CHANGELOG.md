@@ -746,6 +746,17 @@
   `tiffcp -c jpeg:75` with the same PSNR. Bench (sandbox, 6 MP photo): strips encode 65 ms and decode 61 ms,
   tiles 69 / 71 ms, 1.1% of the raw size. `tiff_roundtrip` writes JPEG pages too (45 000 runs in 10 minutes, no
   crash). The profile kit gained `lossy_encode_alpha_q75e4_all` for 4k4.
+- Piece 4k2a, 12-bit JPEG files: `jpeg::EncodeOptions::precision` (0 or 8 as before, or 12; text form
+  `"precision"`) writes the extended process (SOF1) or progressive (SOF2) at 12 bits, from the raster's 16-bit form
+  (alpha flattened in 16 bits), every colour and subsampling, with restarts. Quality-scaled tables keep values up
+  to 32 767 (16-bit DQT where a value passes 255, as libjpeg without forced baseline), Huffman tables are always
+  optimized, the DCT's columns run in 64 bits. 8-bit files are byte for byte as before (2 191 checked against
+  f5890de). libjpeg-turbo 3.2.1 (imagecodecs) decodes our 12-bit files within 4 levels of 4 095 of our decoder, and
+  ours are 0.997 to 1.003 times its size at the same PSNR. Tests: `imaging_jpeg_precision` (every subsampling,
+  progressive equal to sequential, threads, 16-bit tables, flat and extreme samples, alpha, YCCK, errors);
+  `jpeg_roundtrip` writes 12-bit files too (105 000 runs in 10 minutes, no crash). The lossy bench gained two
+  12-bit rows and every JPEG row its file's FNV-1a (sandbox: quality 75 4:2:0 at 12 bits 347 ms, 3.2 MB, against
+  216 ms and 0.41 MB at 8).
 
 ## 0.32.0 (2026-11-11)
 

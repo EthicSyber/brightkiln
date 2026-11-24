@@ -1056,6 +1056,7 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         write_xmp: false,
         write_comments: false,
         write_segments: false,
+        precision: pick(&[0, 8, 12], i),
         ..jpeg::EncodeOptions::default()
     };
     let gif_full = gif::EncodeOptions {
