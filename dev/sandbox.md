@@ -354,3 +354,28 @@ GitHub). None of this applies on the maintainer's Mac.
   at all. Our decoder reads both.
 - The cross-check kit: `/home/claude/golden/xcll.rs` (the 4k2a photos at 8, 12 and 16 bits, seven option sets) and
   `/home/claude/scripts/xcll.py` (both decoders, the source, sizes against `jpeg8_encode(lossless=True)`).
+
+## Arithmetic-coded JPEG (4k3a)
+
+- jpegtran (and libjpeg's transcoder generally) replaces the padding blocks past the right and bottom edges with
+  blocks of the last block's DC and no AC, even Huffman to Huffman: compare scan data byte for byte only for
+  pictures of whole MCUs (crop to multiples of 16).
+- `jpegtran -arithmetic` writes sequential output unless given `-progressive` (libjpeg's simple progression, the
+  one our encoder uses for YCbCr and grey) and keeps no restart interval unless given `-restart nB`.
+- Pillow 12.3 cannot decode arithmetic-coded files of more than about 64 KB, jpegtran's own included ("broken data
+  stream"): its data source suspends, which libjpeg's arithmetic decoder does not allow. djpeg and imagecodecs read
+  them.
+- imagecodecs' libjpeg-turbo 3.2.1 is built without arithmetic-coded lossless decoding ("Requested feature was
+  omitted at compile time"); only our decoder reads those files here.
+- The kit: `/home/claude/golden/xcar.rs` (11 option sets per photo, cropped to whole MCUs) and
+  `/home/claude/scripts/xcar.py`. The safety check refuses `rm` of a glob in the working directory; write a new
+  folder instead of clearing one.
+
+## Scan scripts and extended XMP (4k3b)
+
+- A `Vec` field in an options struct that has `Default` breaks callers' struct update syntax (`..o` moves it, and
+  a later `o` fails to compile): our own tests did this. Keep option structs' fields `Copy` (a fixed array and a
+  length for lists).
+- `jpegtran -scans file` takes the cjpeg script syntax (`0,1,2: 0-0, 0, 2;` per scan) and with `-optimize` writes
+  Huffman tables built as ours are, so the scan data can be compared byte for byte too.
+- exiftool stops at 1 000 list items with a minor warning; `-m` reads them all. `exiftool -v2` shows the GUID.

@@ -451,9 +451,16 @@ fn codecs_speed_and_size() {
     }
     println!("JPEG lossless (ours, 4k2b)");
     let jd = jpeg::DecodeOptions::default();
-    for (name, predictor) in [("predictor 1 (left)", 1), ("predictor 4 (a + b - c)", 4), ("predictor 7 (mean)", 7)] {
+    let rows = [
+        ("predictor 1 (left)", 1, jpeg::Coding::Huffman),
+        ("predictor 4 (a + b - c)", 4, jpeg::Coding::Huffman),
+        ("predictor 7 (mean)", 7, jpeg::Coding::Huffman),
+        ("predictor 1, arithmetic", 1, jpeg::Coding::Arithmetic),
+    ];
+    for (name, predictor, coding) in rows {
         let o = jpeg::EncodeOptions {
             lossless: Some(jpeg::Lossless { predictor, point_transform: 0 }),
+            coding,
             ..jpeg::EncodeOptions::default()
         };
         assert_eq!(jpeg::decode(&jpeg::encode(&rgb, &Default::default(), &o).unwrap(), &jd).unwrap().raster, rgb);

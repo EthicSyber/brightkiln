@@ -1057,6 +1057,20 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         write_comments: false,
         write_segments: false,
         precision: pick(&[0, 8, 12], i),
+        coding: pick(&[jpeg::Coding::Arithmetic, jpeg::Coding::Huffman], i),
+        scans: pick(
+            &[
+                None,
+                jpeg::ScanScript::new(&[
+                    jpeg::Scan { components: 0b111, ..Default::default() },
+                    jpeg::Scan { components: 0b1, start: 1, end: 63, ..Default::default() },
+                    jpeg::Scan { components: 0b10, start: 1, end: 63, high: 0, low: 0 },
+                    jpeg::Scan { components: 0b100, start: 1, end: 9, high: 3, low: 2 },
+                ])
+                .ok(),
+            ],
+            i,
+        ),
         ..jpeg::EncodeOptions::default()
     };
     let jpeg_lossless = jpeg::EncodeOptions {
@@ -1064,6 +1078,7 @@ fn encoders(i: usize) -> Vec<EncodeOptions> {
         precision: pick(&[0, 2, 16], i),
         color: pick(&[None, Some(jpeg::JpegColor::Rgb), Some(jpeg::JpegColor::Cmyk)], i),
         restart: pick(&[jpeg::Restart::None, jpeg::Restart::Rows(2)], i),
+        coding: pick(&[jpeg::Coding::Huffman, jpeg::Coding::Arithmetic], i),
         ..jpeg::EncodeOptions::default()
     };
     let gif_full = gif::EncodeOptions {

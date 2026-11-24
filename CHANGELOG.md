@@ -767,6 +767,24 @@
   times its size. DCT-based files unchanged (2 191 checked). `jpeg_roundtrip` writes lossless files too (133 000
   runs in 10 minutes, no crash); the codec bench gained three lossless rows (sandbox, 6 MP photo: encode 307 to
   367 ms, 49 to 58% of the raw size).
+- Piece 4k3a, arithmetic-coded JPEG files: `jpeg::EncodeOptions::coding` (`jpeg::Coding`, now with
+  `Default`; text form `"coding"`) writes every process with the standard's adaptive binary arithmetic coder:
+  sequential (SOF9), progressive (SOF10) and lossless (SOF11), at 8 and 12 bits and every lossless precision, with
+  restarts and the default conditioning (no DAC). Every file decodes to exactly the pixels of its Huffman-coded
+  twin. For pictures of whole MCUs the scan data is byte for byte what `jpegtran -arithmetic` writes from our
+  Huffman file (45 files: sequential, progressive, restarts, YCCK, quality 100); djpeg and Pillow decode them as
+  the twins, libjpeg-turbo 3 the 12-bit ones. 4 to 9% smaller than optimized Huffman at 8 bits, 22 to 33% for
+  16-bit lossless (sandbox bench: quality 75 4:2:0 at 159 ms and 358 KB against 139 ms and 412 KB).
+- Piece 4k3b, progressive scan scripts and extended XMP: `jpeg::EncodeOptions::scans` takes a `jpeg::ScanScript`
+  (up to 32 `jpeg::Scan`s: components as a bit mask, Ss, Se, Ah, Al; text form `"scans"`), checked against the
+  standard's rules and for completeness, errors naming the scan; files decode to the sequential file's pixels, and
+  `jpegtran -scans` gives the same scan data byte for byte (Huffman and arithmetic). A XMP packet over 65 504 bytes
+  is written as extended XMP (XMP part 3: chunks with the MD5 GUID, a minimal main packet with
+  `xmpNote:HasExtendedXMP`, an in-house MD5), and the decoder reads extended XMP that checks out into the text
+  entry `XML:com.adobe.xmp.extended` (those segments no longer come back raw), which the encoder writes again as
+  given with the main packet's GUID set; exiftool reads ours whole. Existing files unchanged (2 191 checked).
+  `jpeg_roundtrip` also writes both codings and random scripts (55 700 runs in 10 minutes), `decode_jpeg` ran on
+  extended XMP seeds (14 400 runs in 7 minutes), no crash. 4k (TIFF JPEG and the JPEG writer) done but for speed.
 
 ## 0.32.0 (2026-11-11)
 

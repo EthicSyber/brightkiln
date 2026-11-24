@@ -276,6 +276,10 @@ text_names!(jpeg::JpegColor, "JPEG colour", {
     jpeg::JpegColor::Cmyk => "cmyk",
     jpeg::JpegColor::Ycck => "ycck",
 });
+text_names!(jpeg::Coding, "JPEG coding", {
+    jpeg::Coding::Huffman => "huffman",
+    jpeg::Coding::Arithmetic => "arithmetic",
+});
 text_names!(jpeg::Subsampling, "JPEG chroma subsampling", {
     jpeg::Subsampling::S444 => "4:4:4",
     jpeg::Subsampling::S422 => "4:2:2",
@@ -357,6 +361,38 @@ fn jpeg_lossless(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::Lossless) {
 }
 super::io::text_struct!(jpeg::Lossless, jpeg_lossless);
 
+fn jpeg_scan(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::Scan) {
+    // the components as a list of indices
+    let mut comps: Vec<u8> = (0..8).filter(|&c| v.components & (1 << c) != 0).collect();
+    o.req("components", &mut comps);
+    o.check("components", comps.iter().all(|&c| c < 4), "JPEG scan components are 0 to 3");
+    v.components = comps.iter().filter(|&&c| c < 8).fold(0, |m, &c| m | (1 << c));
+    o.opt("start", &mut v.start, &0);
+    o.opt("end", &mut v.end, &0);
+    o.opt("high", &mut v.high, &0);
+    o.opt("low", &mut v.low, &0);
+}
+super::io::text_struct!(jpeg::Scan, jpeg_scan);
+
+impl Text for jpeg::ScanScript {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<jpeg::ScanScript> {
+        let v: Vec<jpeg::Scan> = Text::get(c, n)?;
+        match jpeg::ScanScript::new(&v) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                c.fail(n, e.message);
+                None
+            }
+        }
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        self.scans().to_vec().put(c)
+    }
+    fn same(&self, o: &jpeg::ScanScript) -> bool {
+        self == o
+    }
+}
+
 fn jpeg_options(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::EncodeOptions) {
     let d = jpeg::EncodeOptions::default();
     o.opt("quality", &mut v.quality, &d.quality);
@@ -376,6 +412,8 @@ fn jpeg_options(o: &mut Obj<'_, '_, '_>, v: &mut jpeg::EncodeOptions) {
     o.opt("write_segments", &mut v.write_segments, &d.write_segments);
     o.opt("precision", &mut v.precision, &d.precision);
     o.some("lossless", &mut v.lossless);
+    o.opt("coding", &mut v.coding, &d.coding);
+    o.some("scans", &mut v.scans);
     if let Err(e) = jpeg::check_options(v) {
         o.check_all(false, &e.message);
     }

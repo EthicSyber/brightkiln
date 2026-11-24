@@ -1,13 +1,17 @@
 //! Writing JPEG files: the options, the raster to component samples (colour conversion, alpha, chroma
 //! reduction), the forward DCT and quantization (integers only), the scans and the metadata segments.
 
+use super::arith::{ac_base, dc_base};
+use super::arith_enc::ArithWriter;
 use super::decode::ZIGZAG;
 use super::entropy::{Counter, Kind, Sink, State, Table, Writer};
-use super::JpegColor;
+use super::meta::{extended_guid, XMP_EXT_HEAD, XMP_EXT_ID, XMP_EXT_KEY};
+use super::{Coding, JpegColor};
 use crate::imaging::meta::{exif_orientation, exif_set_orientation};
 use crate::imaging::{
     ConvertOptions, DensityUnit, Depth, ImageMeta, ImagingError, Mode, Orientation, PixelFormat, Raster, Runner,
 };
+use std::borrow::Cow;
 
 /// The XMP namespace that starts an APP1 XMP segment.
 const XMP_ID: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
@@ -22,13 +26,14 @@ const SEGMENT: usize = 65533;
 /// kind of metadata the raster's [`ImageMeta`] holds:
 ///
 /// ```
-/// use brightkiln::imaging::jpeg::{AlphaFill, EncodeOptions, Restart, Subsampling};
+/// use brightkiln::imaging::jpeg::{self, AlphaFill, EncodeOptions, Restart, Subsampling};
 /// let o = EncodeOptions::default();
 /// assert_eq!((o.quality, o.chroma_quality, o.tables), (75, None, None));
 /// assert_eq!((o.subsampling, o.color, o.restart), (Subsampling::S420, None, Restart::None));
 /// assert!(!o.progressive && o.optimize && o.alpha == AlphaFill::Flatten([255, 255, 255]));
 /// assert!(o.write_jfif && o.write_icc && o.write_exif && o.write_xmp && o.write_comments && o.write_segments);
 /// assert_eq!((o.threads, o.precision, o.lossless), (0, 0, None));
+/// assert_eq!((o.coding, o.scans), (jpeg::Coding::Huffman, None));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodeOptions {
@@ -70,8 +75,12 @@ pub struct EncodeOptions {
     /// Write [`ImageMeta::exif`] in an APP1 segment, with [`ImageMeta::orientation`] set in it as the PNG and WebP
     /// encoders do (default true; EXIF data over 65 527 bytes is an error).
     pub write_exif: bool,
-    /// Write the `XML:com.adobe.xmp` text entry in an APP1 segment (default true; over 65 504 bytes is an error,
-    /// extended XMP is not written).
+    /// Write the `XML:com.adobe.xmp` text entry in an APP1 segment, and the `XML:com.adobe.xmp.extended` entry
+    /// (what [`decode`](super::decode) gives for extended XMP) as extended XMP chunks (default true). A packet over
+    /// 65 504 bytes with no extended entry goes whole (without its `<?xpacket ...?>` wrapper) into extended XMP,
+    /// with a minimal main packet whose `xmpNote:HasExtendedXMP` gives its GUID (the MD5 of the extended data, as
+    /// XMP part 3 asks); with an extended entry, the main packet's GUID is set to the entry's (a main packet without
+    /// the note is then an error).
     pub write_xmp: bool,
     /// Write every `Comment` text entry as a COM segment, long ones split (default true).
     pub write_comments: bool,
@@ -100,6 +109,79 @@ pub struct EncodeOptions {
     /// tables are always built for the image, one per component); progressive is an error; [`Restart::Rows`]
     /// counts rows of samples, and [`Restart::Mcus`] must be a whole number of rows (as the standard asks).
     pub lossless: Option<Lossless>,
+    /// The entropy coding (default [`Coding::Huffman`]). [`Coding::Arithmetic`] codes every process (sequential,
+    /// progressive and lossless, at any precision) with the standard's adaptive binary arithmetic coder and its
+    /// default conditioning (no DAC segment): a smaller file with the same pixels; `optimize` is not used. Fewer
+    /// programs read arithmetic-coded files (libjpeg-turbo does).
+    pub coding: Coding,
+    /// A progressive file's scans, in order, in place of the built-in progression (default `None`; with
+    /// `progressive` only, an error otherwise). The script must be one the standard allows (its G.1.1.1), and
+    /// complete. DC scans (`start` and `end` 0) code up to four components, at most ten blocks per MCU; AC scans
+    /// (`start` 1 to `end` 63) code one component, after that component's first DC scan. A band's first scan
+    /// (`high` 0) codes coefficients not yet sent, from bit `low` up; a refinement, with `high` equal to `low` plus
+    /// one, adds one bit to coefficients sent down to bit `high`; `low` is at most 13. At the end every bit of
+    /// every coefficient has been sent once. An error names the scan at fault. The file decodes to the pixels of
+    /// the sequential file.
+    pub scans: Option<ScanScript>,
+}
+
+/// One scan of a progressive script, for [`ScanScript`] (the fields of the standard's SOS header: the components,
+/// Ss, Se, Ah, Al).
+///
+/// ```
+/// use brightkiln::imaging::jpeg::Scan;
+/// // the DC coefficients of components 0, 1 and 2, all but the lowest bit
+/// let s = Scan { components: 0b111, start: 0, end: 0, high: 0, low: 1 };
+/// assert_eq!(s.components.count_ones(), 3);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Scan {
+    /// The components coded: bit `i` for the frame's component `i` (0 for luma, grey or the first colour), coded in
+    /// that order.
+    pub components: u8,
+    /// The first coefficient of the band (in zigzag order, 0 for DC).
+    pub start: u8,
+    /// The last coefficient of the band (0 for DC scans, else `start` to 63).
+    pub end: u8,
+    /// The bit position sent down to by the scans before (0 for a band's first scan).
+    pub high: u8,
+    /// The lowest bit position this scan sends.
+    pub low: u8,
+}
+
+/// A progressive file's scans in order, up to 32, for [`EncodeOptions::scans`] (a plain value, so the options stay
+/// cheap to copy into others).
+///
+/// ```
+/// use brightkiln::imaging::jpeg::{Scan, ScanScript};
+/// let dc = Scan { components: 0b1, ..Scan::default() };
+/// let ac = Scan { components: 0b1, start: 1, end: 63, ..Scan::default() };
+/// let s = ScanScript::new(&[dc, ac]).unwrap();
+/// assert_eq!(s.scans(), &[dc, ac]);
+/// assert!(ScanScript::new(&[dc; 33]).is_err());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ScanScript {
+    scans: [Scan; 32],
+    len: u8,
+}
+
+impl ScanScript {
+    /// The script of these scans: up to 32 ([`Invalid`](crate::imaging::ErrorKind::Invalid) past that). Whether the
+    /// scans make a valid script for a given image is checked when it is written.
+    pub fn new(scans: &[Scan]) -> Result<ScanScript, ImagingError> {
+        if scans.len() > 32 {
+            return Err(ImagingError::invalid(format!("a JPEG scan script of {} scans (32 at most)", scans.len())));
+        }
+        let mut s = ScanScript { scans: [Scan::default(); 32], len: scans.len() as u8 };
+        s.scans[..scans.len()].copy_from_slice(scans);
+        Ok(s)
+    }
+
+    /// The scans, in order.
+    pub fn scans(&self) -> &[Scan] {
+        &self.scans[..self.len as usize]
+    }
 }
 
 /// The settings of a lossless file, for [`EncodeOptions::lossless`].
@@ -147,6 +229,8 @@ impl Default for EncodeOptions {
             threads: 0,
             precision: 0,
             lossless: None,
+            coding: Coding::Huffman,
+            scans: None,
         }
     }
 }
@@ -305,7 +389,7 @@ pub(crate) fn check_options(o: &EncodeOptions) -> Result<(), ImagingError> {
                 l.point_transform, o.precision
             )));
         }
-        if o.progressive {
+        if o.progressive || o.scans.is_some() {
             return Err(ImagingError::invalid("a lossless JPEG file cannot be progressive"));
         }
         if matches!(o.color, Some(JpegColor::YCbCr | JpegColor::Ycck)) {
@@ -315,6 +399,9 @@ pub(crate) fn check_options(o: &EncodeOptions) -> Result<(), ImagingError> {
         }
     } else if !matches!(o.precision, 0 | 8 | 12) {
         return Err(ImagingError::invalid(format!("JPEG precision {} is not 8 or 12 bits (0 for 8)", o.precision)));
+    }
+    if o.scans.is_some() && !o.progressive {
+        return Err(ImagingError::invalid("a JPEG scan script needs progressive: true"));
     }
     Ok(())
 }
@@ -349,7 +436,7 @@ struct Frame {
 }
 
 /// One scan: the components it covers (indices into the frame) and what it codes.
-struct Scan {
+struct ScanJob {
     comps: Vec<usize>,
     kind: Kind,
 }
@@ -840,21 +927,96 @@ fn coefficients<T: Sample>(
     Ok(())
 }
 
+/// A script's scans, checked against the frame (G.1.1.1) and for completeness.
+fn script(frame: &Frame, given: &[Scan]) -> Result<Vec<ScanJob>, ImagingError> {
+    let nc = frame.comps.len();
+    let bad = |i: usize, why: String| ImagingError::invalid(format!("JPEG scan script, scan {i}: {why}"));
+    // per component and coefficient: the lowest bit sent so far (None before its first scan)
+    let mut sent = vec![[None::<u8>; 64]; nc];
+    let mut out = Vec::with_capacity(given.len());
+    if given.is_empty() {
+        return Err(ImagingError::invalid("a JPEG scan script needs at least one scan"));
+    }
+    for (i, s) in given.iter().enumerate() {
+        let (ss, se, ah, al) = (s.start, s.end, s.high, s.low);
+        if s.components == 0 {
+            return Err(bad(i, "no components".into()));
+        }
+        if let Some(c) = (0..8).find(|&c| s.components & (1 << c) != 0 && c >= nc) {
+            return Err(bad(i, format!("component {c} is not in the frame ({nc} components)")));
+        }
+        let comps: Vec<usize> = (0..nc).filter(|&c| s.components & (1 << c) != 0).collect();
+        if se > 63 || ss > se || (ss == 0 && se != 0) {
+            return Err(bad(i, format!("the band {ss} to {se} is not 0 to 0 or within 1 to 63")));
+        }
+        if ss > 0 && comps.len() != 1 {
+            return Err(bad(i, "an AC scan codes one component".into()));
+        }
+        let blocks: usize = comps.iter().map(|&c| frame.comps[c].h * frame.comps[c].v).sum();
+        if comps.len() > 1 && blocks > 10 {
+            return Err(bad(i, format!("{blocks} blocks per MCU (10 at most)")));
+        }
+        if al > 13 || ah > 13 {
+            return Err(bad(i, format!("bit positions {ah} and {al} (13 at most)")));
+        }
+        if ah != 0 && al + 1 != ah {
+            return Err(bad(i, format!("a refinement sends one bit: low must be high - 1 ({ah} - 1), not {al}")));
+        }
+        for &c in &comps {
+            let st = &mut sent[c];
+            if ss > 0 && st[0].is_none() {
+                return Err(bad(i, format!("component {c}'s AC scan comes before its first DC scan")));
+            }
+            for (k, v) in st.iter_mut().enumerate().take(se as usize + 1).skip(ss as usize) {
+                match (ah, *v) {
+                    (0, None) => *v = Some(al),
+                    (0, Some(_)) => {
+                        return Err(bad(i, format!("component {c}'s coefficient {k} was already sent")));
+                    }
+                    (_, Some(l)) if l == ah => *v = Some(al),
+                    (_, prev) => {
+                        let had = prev.map_or("nothing was".to_string(), |l| format!("bits down to {l} were"));
+                        return Err(bad(
+                            i,
+                            format!("component {c}'s coefficient {k} refines bit {al}, but {had} sent"),
+                        ));
+                    }
+                }
+            }
+        }
+        let kind = match (ss, ah) {
+            (0, 0) => Kind::DcFirst(al),
+            (0, _) => Kind::DcRefine(al),
+            (_, 0) => Kind::AcFirst(ss, se, al),
+            _ => Kind::AcRefine(ss, se, al),
+        };
+        out.push(ScanJob { comps, kind });
+    }
+    for (c, st) in sent.iter().enumerate() {
+        if let Some(k) = st.iter().position(|v| *v != Some(0)) {
+            return Err(ImagingError::invalid(format!(
+                "JPEG scan script: component {c}'s coefficient {k} is not sent down to bit 0"
+            )));
+        }
+    }
+    Ok(out)
+}
+
 /// The scans of the file.
-fn scans(frame: &Frame, color: JpegColor, progressive: bool) -> Vec<Scan> {
+fn scans(frame: &Frame, color: JpegColor, progressive: bool) -> Vec<ScanJob> {
     let all: Vec<usize> = (0..frame.comps.len()).collect();
     if !progressive {
-        return vec![Scan { comps: all, kind: Kind::Sequential }];
+        return vec![ScanJob { comps: all, kind: Kind::Sequential }];
     }
-    let one = |c: usize, kind: Kind| Scan { comps: vec![c], kind };
-    let mut s = vec![Scan { comps: all.clone(), kind: Kind::DcFirst(1) }];
+    let one = |c: usize, kind: Kind| ScanJob { comps: vec![c], kind };
+    let mut s = vec![ScanJob { comps: all.clone(), kind: Kind::DcFirst(1) }];
     if color == JpegColor::YCbCr {
         s.push(one(0, Kind::AcFirst(1, 5, 2)));
         s.push(one(2, Kind::AcFirst(1, 63, 1)));
         s.push(one(1, Kind::AcFirst(1, 63, 1)));
         s.push(one(0, Kind::AcFirst(6, 63, 2)));
         s.push(one(0, Kind::AcRefine(1, 63, 1)));
-        s.push(Scan { comps: all, kind: Kind::DcRefine(0) });
+        s.push(ScanJob { comps: all, kind: Kind::DcRefine(0) });
         s.push(one(2, Kind::AcRefine(1, 63, 0)));
         s.push(one(1, Kind::AcRefine(1, 63, 0)));
         s.push(one(0, Kind::AcRefine(1, 63, 0)));
@@ -868,7 +1030,7 @@ fn scans(frame: &Frame, color: JpegColor, progressive: bool) -> Vec<Scan> {
         for &c in &all {
             s.push(one(c, Kind::AcRefine(1, 63, 1)));
         }
-        s.push(Scan { comps: all.clone(), kind: Kind::DcRefine(0) });
+        s.push(ScanJob { comps: all.clone(), kind: Kind::DcRefine(0) });
         for &c in &all {
             s.push(one(c, Kind::AcRefine(1, 63, 0)));
         }
@@ -877,7 +1039,7 @@ fn scans(frame: &Frame, color: JpegColor, progressive: bool) -> Vec<Scan> {
 }
 
 /// The scan's restart interval in its units (MCUs, or blocks for a scan of one component).
-fn interval(frame: &Frame, scan: &Scan, r: Restart) -> Result<u32, ImagingError> {
+fn interval(frame: &Frame, scan: &ScanJob, r: Restart) -> Result<u32, ImagingError> {
     let per_row = if scan.comps.len() == 1 { frame.comps[scan.comps[0]].cw } else { frame.mcux };
     let ri = match r {
         Restart::None => 0,
@@ -893,7 +1055,7 @@ fn interval(frame: &Frame, scan: &Scan, r: Restart) -> Result<u32, ImagingError>
 }
 
 /// Which of the four table slots (DC 0, DC 1, AC 0, AC 1) a scan uses.
-fn slots(frame: &Frame, scan: &Scan) -> [bool; 4] {
+fn slots(frame: &Frame, scan: &ScanJob) -> [bool; 4] {
     let mut u = [false; 4];
     for &ci in &scan.comps {
         let t = frame.comps[ci].tab;
@@ -911,7 +1073,7 @@ fn slots(frame: &Frame, scan: &Scan) -> [bool; 4] {
 }
 
 /// Walks a scan's blocks in order into `s`, with restart markers every `ri` units.
-fn walk<S: Sink>(frame: &Frame, scan: &Scan, ri: u32, s: &mut S) {
+fn walk<S: Sink>(frame: &Frame, scan: &ScanJob, ri: u32, s: &mut S) {
     let mut st = State::new();
     let ac = 2 + frame.comps[scan.comps[0]].tab;
     let ri = ri as usize;
@@ -956,6 +1118,26 @@ pub(super) fn segment(out: &mut Vec<u8>, marker: u8, body: &[u8]) {
     out.extend_from_slice(&[0xFF, marker]);
     out.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
     out.extend_from_slice(body);
+}
+
+/// A packet without its `<?xpacket ...?>` wrapper (as extended XMP holds it), or the packet as it is.
+fn unwrapped(x: &str) -> &str {
+    let t = x.trim();
+    let Some(rest) = t.strip_prefix("<?xpacket") else { return x };
+    let Some(open) = rest.find("?>") else { return x };
+    let body = &rest[open + 2..];
+    let Some(close) = body.rfind("<?xpacket") else { return x };
+    body[..close].trim()
+}
+
+/// A main XMP packet holding only the note that points to extended XMP with this GUID.
+fn minimal_xmp(guid: &str) -> String {
+    format!(
+        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+         <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \
+         xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" xmpNote:HasExtendedXMP=\"{guid}\"/></rdf:RDF>\
+         </x:xmpmeta><?xpacket end=\"w\"?>"
+    )
 }
 
 /// EXIF data holding only an orientation tag.
@@ -1013,12 +1195,52 @@ pub(super) fn metadata(
         }
     }
     let xmp = meta.text.iter().find(|t| t.key == XMP_KEY).filter(|_| o.write_xmp);
-    if let Some(t) = xmp {
-        let max = SEGMENT - XMP_ID.len();
-        if t.value.len() > max {
-            return Err(too_long("XMP", t.value.len(), max));
+    let ext_entry = meta.text.iter().find(|t| t.key == XMP_EXT_KEY).filter(|_| o.write_xmp);
+    let max = SEGMENT - XMP_ID.len();
+    // the main packet and the extended XMP, when there is any
+    let (main, ext): (Option<Cow<str>>, Option<Cow<str>>) = match (xmp, ext_entry) {
+        (Some(t), None) if t.value.len() <= max => (Some(Cow::Borrowed(t.value.as_str())), None),
+        // too long for one segment: the packet goes into extended XMP, a minimal main packet points to it
+        (Some(t), None) => {
+            let ext = unwrapped(&t.value);
+            (Some(Cow::Owned(minimal_xmp(&super::super::md5::hex_upper(ext.as_bytes())))), Some(Cow::Borrowed(ext)))
         }
-        segment(out, 0xE1, &[XMP_ID, t.value.as_bytes()].concat());
+        (m, Some(e)) => {
+            let guid = super::super::md5::hex_upper(e.value.as_bytes());
+            let main = match m {
+                None => minimal_xmp(&guid),
+                Some(t) => match extended_guid(&t.value) {
+                    Some((at, _)) => format!("{}{guid}{}", &t.value[..at], &t.value[at + 32..]),
+                    None => {
+                        return Err(ImagingError::invalid(
+                            "extended XMP needs the main XMP packet's xmpNote:HasExtendedXMP (or no main packet)",
+                        ))
+                    }
+                },
+            };
+            (Some(Cow::Owned(main)), Some(Cow::Borrowed(e.value.as_str())))
+        }
+        (None, None) => (None, None),
+    };
+    if let Some(m) = &main {
+        if m.len() > max {
+            return Err(too_long("the main XMP packet", m.len(), max));
+        }
+        segment(out, 0xE1, &[XMP_ID, m.as_bytes()].concat());
+    }
+    if let Some(e) = &ext {
+        let guid = super::super::md5::hex_upper(e.as_bytes());
+        let full = u32::try_from(e.len())
+            .map_err(|_| ImagingError::invalid(format!("extended XMP of {} bytes is over 4 GiB", e.len())))?;
+        for (i, part) in e.as_bytes().chunks(SEGMENT - XMP_EXT_HEAD).enumerate() {
+            let mut b = Vec::with_capacity(XMP_EXT_HEAD + part.len());
+            b.extend_from_slice(XMP_EXT_ID);
+            b.extend_from_slice(guid.as_bytes());
+            b.extend_from_slice(&full.to_be_bytes());
+            b.extend_from_slice(&((i * (SEGMENT - XMP_EXT_HEAD)) as u32).to_be_bytes());
+            b.extend_from_slice(part);
+            segment(out, 0xE1, &b);
+        }
     }
     if let Some(p) = meta.icc.as_ref().filter(|p| o.write_icc && !p.data.is_empty()) {
         let max = SEGMENT - 14;
@@ -1049,7 +1271,11 @@ pub(super) fn metadata(
             let d = &s.data;
             let ours = match s.marker {
                 0xE0 => d.starts_with(b"JFIF\0") || d.starts_with(b"JFXX\0"),
-                0xE1 => d.starts_with(b"Exif\0") || (xmp.is_some() && d.starts_with(XMP_ID)),
+                0xE1 => {
+                    d.starts_with(b"Exif\0")
+                        || (main.is_some() && d.starts_with(XMP_ID))
+                        || (ext.is_some() && d.starts_with(XMP_EXT_ID))
+                }
                 0xE2 => d.starts_with(b"ICC_PROFILE\0"),
                 0xEE => d.starts_with(b"Adobe"),
                 0xE3..=0xED | 0xEF => false,
@@ -1111,19 +1337,39 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
         coefficients::<u8>(Region::whole(&src), color, &mut frame, &q, &runner)?;
     }
     drop(src);
-    let scans = scans(&frame, color, o.progressive);
+    let scans = match &o.scans {
+        Some(given) => script(&frame, given.scans())?,
+        None => scans(&frame, color, o.progressive),
+    };
     let optimize = o.optimize || o.progressive || twelve;
 
     let mut out = Vec::new();
     out.extend_from_slice(&[0xFF, 0xD8]);
     metadata(meta, color, o, &mut out)?;
     dqt(&frame, &q, &mut out);
-    let marker = match (o.progressive, twelve) {
-        (true, _) => 0xC2,
-        (false, true) => 0xC1,
-        (false, false) => 0xC0,
+    let arith = o.coding == Coding::Arithmetic;
+    let marker = match (arith, o.progressive, twelve) {
+        (true, true, _) => 0xCA,
+        (true, false, _) => 0xC9,
+        (false, true, _) => 0xC2,
+        (false, false, true) => 0xC1,
+        (false, false, false) => 0xC0,
     };
     sof(&frame, marker, &mut out);
+    if arith {
+        let mut last_ri = 0u32;
+        for scan in &scans {
+            let ri = interval(&frame, scan, o.restart)?;
+            if ri != last_ri {
+                segment(&mut out, 0xDD, &(ri as u16).to_be_bytes());
+                last_ri = ri;
+            }
+            sos(&frame, scan, &mut out);
+            walk_arith(&frame, scan, ri, &mut out);
+        }
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        return Ok(out);
+    }
 
     let standard =
         [Table::standard(false, 0), Table::standard(false, 1), Table::standard(true, 0), Table::standard(true, 1)];
@@ -1153,6 +1399,80 @@ pub(crate) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) -> Result<
     }
     out.extend_from_slice(&[0xFF, 0xD9]);
     Ok(out)
+}
+
+/// Arithmetic-codes a scan's blocks in order into `out`, with restart markers every `ri` units (the coder flushed
+/// and its statistics reset before each, as the decoder expects).
+fn walk_arith(frame: &Frame, scan: &ScanJob, ri: u32, out: &mut Vec<u8>) {
+    let mut w = ArithWriter::new(out);
+    let mut pred = [0i32; 4];
+    let mut ctx = [0u8; 4];
+    let ri = ri as usize;
+    let mut unit = 0usize;
+    let mut marker = 0u8;
+    let mut next = |w: &mut ArithWriter, pred: &mut [i32; 4], ctx: &mut [u8; 4]| {
+        if ri > 0 && unit > 0 && unit.is_multiple_of(ri) {
+            w.finish();
+            w.out().extend_from_slice(&[0xFF, 0xD0 + (marker & 7)]);
+            marker = marker.wrapping_add(1);
+            *pred = [0; 4];
+            *ctx = [0; 4];
+        }
+        unit += 1;
+    };
+    let block =
+        |w: &mut ArithWriter, b: &[i16; 64], slot: usize, tab: usize, pred: &mut [i32; 4], ctx: &mut [u8; 4]| {
+            let (dcb, acb) = (dc_base(tab), ac_base(tab));
+            let shifted = |c: i16, al: u8| {
+                let m = (c.unsigned_abs() >> al) as i32;
+                if c < 0 {
+                    -m
+                } else {
+                    m
+                }
+            };
+            match scan.kind {
+                Kind::Sequential => {
+                    let v = b[0] as i32;
+                    w.dc_diff(dcb, &mut ctx[slot], v - pred[slot]);
+                    pred[slot] = v;
+                    w.ac_first(acb, (1, 63), |k| b[k] as i32);
+                }
+                Kind::DcFirst(al) => {
+                    let v = (b[0] as i32) >> al;
+                    w.dc_diff(dcb, &mut ctx[slot], v - pred[slot]);
+                    pred[slot] = v;
+                }
+                Kind::DcRefine(al) => w.fixed(((b[0] as i32) >> al) & 1 == 1),
+                Kind::AcFirst(ss, se, al) => w.ac_first(acb, (ss, se), |k| shifted(b[k], al)),
+                Kind::AcRefine(ss, se, al) => w.ac_refine(acb, b, (ss, se, al)),
+            }
+        };
+    if let [ci] = scan.comps[..] {
+        let c = &frame.comps[ci];
+        for by in 0..c.ch {
+            for bx in 0..c.cw {
+                next(&mut w, &mut pred, &mut ctx);
+                block(&mut w, &c.coef[by * c.bw + bx], 0, c.tab, &mut pred, &mut ctx);
+            }
+        }
+    } else {
+        for my in 0..frame.mcuy {
+            for mx in 0..frame.mcux {
+                next(&mut w, &mut pred, &mut ctx);
+                for (slot, &ci) in scan.comps.iter().enumerate() {
+                    let c = &frame.comps[ci];
+                    for yy in 0..c.v {
+                        for xx in 0..c.h {
+                            let b = &c.coef[(my * c.v + yy) * c.bw + mx * c.h + xx];
+                            block(&mut w, b, slot, c.tab, &mut pred, &mut ctx);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    w.finish();
 }
 
 /// The DQT segment: table 0, and table 1 when a component uses it; a table with a value over 255 in 16 bits.
@@ -1197,7 +1517,7 @@ fn dht(tabs: &[Option<&Table>; 4], out: &mut Vec<u8>) {
 }
 
 /// The scan header.
-fn sos(frame: &Frame, scan: &Scan, out: &mut Vec<u8>) {
+fn sos(frame: &Frame, scan: &ScanJob, out: &mut Vec<u8>) {
     let (ss, se, ah, al) = match scan.kind {
         Kind::Sequential => (0, 63, 0, 0),
         Kind::DcFirst(al) => (0, 0, 0, al),
@@ -1287,8 +1607,8 @@ impl Page {
         Counts(c)
     }
 
-    fn scan(&self) -> Scan {
-        Scan { comps: (0..self.shape.comps.len()).collect(), kind: Kind::Sequential }
+    fn scan(&self) -> ScanJob {
+        ScanJob { comps: (0..self.shape.comps.len()).collect(), kind: Kind::Sequential }
     }
 
     /// The Huffman tables of every unit: built from the summed counts when optimizing, else the standard's.

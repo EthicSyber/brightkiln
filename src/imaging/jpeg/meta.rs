@@ -71,3 +71,60 @@ pub(crate) fn text(b: &[u8]) -> String {
         Err(_) => b.iter().map(|&c| c as char).collect(),
     }
 }
+
+/// The namespace that starts an extended XMP chunk (an APP1 segment).
+pub(crate) const XMP_EXT_ID: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
+/// The text key extended XMP is kept under.
+pub(crate) const XMP_EXT_KEY: &str = "XML:com.adobe.xmp.extended";
+/// The bytes before an extended XMP chunk's data: the namespace, the 32-digit GUID, the full length and the
+/// chunk's offset (both 32-bit big-endian).
+pub(crate) const XMP_EXT_HEAD: usize = 35 + 32 + 8;
+
+/// The GUID a main XMP packet's `xmpNote:HasExtendedXMP` gives (as an attribute or an element), and where it is.
+pub(crate) fn extended_guid(xmp: &str) -> Option<(usize, &str)> {
+    let at = xmp.find("HasExtendedXMP")? + "HasExtendedXMP".len();
+    let rest = &xmp[at..];
+    let skip = rest.find(|c: char| c.is_ascii_hexdigit())?;
+    // only an `=` with a quote, or the end of an element's start tag, between the name and the value
+    if !rest[..skip].chars().all(|c| matches!(c, '=' | '"' | '\'' | '>' | ' ' | '\t' | '\n' | '\r')) {
+        return None;
+    }
+    let start = at + skip;
+    let guid = xmp.get(start..start + 32)?;
+    guid.bytes().all(|b| b.is_ascii_hexdigit()).then_some((start, guid))
+}
+
+/// Puts extended XMP back together (XMP part 3): the APP1 chunks among `segments` whose GUID is the main packet's
+/// `xmpNote:HasExtendedXMP`, of one full length, covering it exactly once, whose MD5 is the GUID and which is
+/// UTF-8. Returns the text and the indices of the segments used; `None` leaves everything as it is.
+pub(crate) fn assemble_extended(main: &str, segments: &[crate::imaging::RawSegment]) -> Option<(String, Vec<usize>)> {
+    let (_, guid) = extended_guid(main)?;
+    let mut parts: Vec<(usize, u32, u32)> = Vec::new();
+    for (i, s) in segments.iter().enumerate() {
+        let d = &s.data;
+        if s.marker == 0xE1 && d.len() >= XMP_EXT_HEAD && d.starts_with(XMP_EXT_ID) && &d[35..67] == guid.as_bytes() {
+            let full = u32::from_be_bytes([d[67], d[68], d[69], d[70]]);
+            let off = u32::from_be_bytes([d[71], d[72], d[73], d[74]]);
+            parts.push((i, full, off));
+        }
+    }
+    let full = parts.first()?.1;
+    if parts.iter().any(|p| p.1 != full) {
+        return None;
+    }
+    let mut order = parts.clone();
+    order.sort_by_key(|p| p.2);
+    let mut data = Vec::new();
+    data.try_reserve_exact(full as usize).ok()?;
+    for &(i, _, off) in &order {
+        if off as usize != data.len() {
+            return None;
+        }
+        data.extend_from_slice(&segments[i].data[XMP_EXT_HEAD..]);
+    }
+    if data.len() != full as usize || !super::super::md5::hex_upper(&data).eq_ignore_ascii_case(guid) {
+        return None;
+    }
+    let text = String::from_utf8(data).ok()?;
+    Some((text, parts.into_iter().map(|p| p.0).collect()))
+}

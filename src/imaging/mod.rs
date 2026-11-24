@@ -56,6 +56,7 @@ pub mod jpeg;
 mod layout;
 mod lzw;
 mod math;
+mod md5;
 mod meta;
 mod orient;
 pub mod png;

@@ -2,9 +2,11 @@
 //! The JPEG encoder: any raster (every mode, depth and space, palettes short or long, any alpha) with any options
 //! never panics; whatever encodes decodes strictly with our decoder at the same size, without warnings, and the
 //! progressive file decodes to the same pixels as the baseline one, at 8 and 12 bits; lossless files decode to the
-//! raster's own samples where they hold them unchanged. JPEG files that decode are written again too.
+//! raster's own samples where they hold them unchanged; arithmetic-coded files decode to the pixels of their
+//! Huffman-coded twins. JPEG files that decode are written again too.
 use brightkiln::imaging::jpeg::{
-    self, AlphaFill, DecodeOptions, EncodeOptions, JpegColor, Lossless, QuantTables, Restart, Subsampling,
+    self, AlphaFill, Coding, DecodeOptions, EncodeOptions, JpegColor, Lossless, QuantTables, Restart, Scan,
+    ScanScript, Subsampling,
 };
 use brightkiln::imaging::{ColorSpace, Depth, ImageMeta, Limits, Mode, PixelFormat, Raster};
 use libfuzzer_sys::fuzz_target;
@@ -15,7 +17,7 @@ fn check(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
         // the errors the options or the image can cause; anything else is a failure
         Err(e) => {
             let m = &e.message;
-            let lossless = m.contains("lossless") || m.contains("point transform");
+            let lossless = m.contains("lossless") || m.contains("point transform") || m.contains("scan script");
             assert!(
                 m.contains("not opaque") || m.contains("restart interval") || m.contains("does not fit") || lossless,
                 "{m}"
@@ -38,10 +40,22 @@ fn check(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
         if plain && o.lossless.is_some_and(|l| l.point_transform == 0) {
             assert_eq!(d.raster.to_bytes(), r.to_bytes());
         }
+        let coded = if o.coding == Coding::Huffman { Coding::Arithmetic } else { Coding::Huffman };
+        let twin = jpeg::encode(r, meta, &EncodeOptions { coding: coded, ..o.clone() }).unwrap();
+        assert_eq!(jpeg::decode(&twin, &opts).unwrap().raster, d.raster);
         return;
     }
     assert_eq!(d.header.precision, if o.precision == 12 { 12 } else { 8 });
-    let other = EncodeOptions { progressive: !o.progressive, ..o.clone() };
+    assert_eq!(d.header.coding, o.coding);
+    // the other coding gives the same pixels
+    let coded = if o.coding == Coding::Huffman { Coding::Arithmetic } else { Coding::Huffman };
+    let twin = jpeg::encode(r, meta, &EncodeOptions { coding: coded, ..o.clone() }).unwrap();
+    assert_eq!(jpeg::decode(&twin, &opts).unwrap().raster, d.raster);
+    let other = if o.scans.is_some() {
+        EncodeOptions { scans: None, progressive: false, ..o.clone() }
+    } else {
+        EncodeOptions { progressive: !o.progressive, ..o.clone() }
+    };
     match jpeg::encode(r, meta, &other) {
         Ok(f) => assert_eq!(jpeg::decode(&f, &opts).unwrap().raster, d.raster),
         // a progressive file's scans of one component count restart rows in blocks, not MCUs
@@ -86,7 +100,24 @@ fuzz_target!(|data: &[u8]| {
         alpha,
         threads: 1 + (head[7] >> 6) as usize,
         precision: if head[2] & 0x40 == 0x40 { 12 } else { 0 },
+        coding: if head[3] & 0x80 == 0x80 { Coding::Arithmetic } else { Coding::Huffman },
         ..EncodeOptions::default()
+    };
+    // a scan script from the data: mostly refused, and those that pass decode as the sequential file
+    let o = if head[8] & 0x80 == 0x80 && rest.len() >= 10 {
+        let n = 1 + rest[0] as usize % 12;
+        let scans: Vec<Scan> = rest[1..]
+            .chunks_exact(4)
+            .take(n)
+            .map(|b| {
+                let start = if b[1] & 0x80 == 0 { 0 } else { 1 + b[1] % 63 };
+                let end = if start == 0 { 0 } else { (start + b[2] % 64).min(63) };
+                Scan { components: 1 + b[0] % 15, start, end, high: (b[3] >> 4) % 4, low: (b[3] & 15) % 4 }
+            })
+            .collect();
+        EncodeOptions { progressive: true, scans: ScanScript::new(&scans).ok(), lossless: None, ..o }
+    } else {
+        o
     };
     // lossless files: any predictor and point transform, precisions 2 to 16 or the raster's
     let o = if head[2] & 0x20 == 0x20 {

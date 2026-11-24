@@ -7,7 +7,7 @@
 //!
 //! `cargo test --release --no-default-features --test imaging_lossy_bench -- --ignored --nocapture`
 
-use brightkiln::imaging::jpeg::{self, EncodeOptions, Subsampling};
+use brightkiln::imaging::jpeg::{self, Coding, EncodeOptions, Subsampling};
 use brightkiln::imaging::{webp, ConvertOptions, ImageMeta, PixelFormat, Raster};
 use std::time::Instant;
 
@@ -63,6 +63,11 @@ fn lossy_encoders() {
         (
             "quality 90, 4:4:4, 12-bit",
             EncodeOptions { quality: 90, subsampling: Subsampling::S444, precision: 12, ..Default::default() },
+        ),
+        ("quality 75, 4:2:0, arithmetic", EncodeOptions { coding: Coding::Arithmetic, ..Default::default() }),
+        (
+            "quality 75, prog., arithmetic",
+            EncodeOptions { coding: Coding::Arithmetic, progressive: true, ..Default::default() },
         ),
     ];
     for (name, o) in rows {

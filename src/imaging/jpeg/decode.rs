@@ -2307,6 +2307,17 @@ impl JpegDecoder {
                 self.soft("the ICC profile's chunks are incomplete or inconsistent; the profile was dropped", at)?;
             }
         }
+        // extended XMP that belongs to the main packet becomes a text entry of its own
+        if let Some(main) = self.meta.text.iter().find(|t| t.key == XMP_KEY).map(|t| t.value.clone()) {
+            if let Some((text, used)) = super::meta::assemble_extended(&main, &self.meta.jpeg_segments) {
+                let segs = std::mem::take(&mut self.meta.jpeg_segments);
+                self.meta.jpeg_segments =
+                    segs.into_iter().enumerate().filter(|(i, _)| !used.contains(i)).map(|(_, s)| s).collect();
+                let mut t = TextEntry::new(super::meta::XMP_EXT_KEY, text);
+                t.kind = crate::imaging::TextKind::Utf8;
+                self.meta.text.push(t);
+            }
+        }
         if self.junk > 0 {
             let (n, at) = (self.junk, self.junk_at);
             self.soft(format!("{n} junk bytes at the end of the file"), at)?;

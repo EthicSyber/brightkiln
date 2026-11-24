@@ -2,9 +2,11 @@
 //! sample predicted from its neighbours as the decoder predicts it, the differences Huffman-coded with a table per
 //! component built for the image.
 
+use super::arith::dc_base;
+use super::arith_enc::ArithWriter;
 use super::encode::{luma_w, metadata, segment, source, EncodeOptions, Lossless, Restart};
 use super::entropy::{category, extra, Counter, Sink, Table, Writer};
-use super::JpegColor;
+use super::{Coding, JpegColor};
 use crate::imaging::{Depth, ImageMeta, ImagingError, Mode, Raster};
 
 /// The samples of a lossless frame, already shifted right by the point transform.
@@ -89,18 +91,26 @@ fn planes(r: &Raster, color: JpegColor, o: &EncodeOptions, precision: u32, pt: u
     Ok(Planes { w, h, planes, bits: precision - pt })
 }
 
-/// Codes every sample of the scan into `s`, with restart markers every `ri` MCUs (one sample of each component),
+/// What [`diffs`] reports, in coding order.
+enum Step {
+    /// The end of a restart interval (before the next one).
+    Restart,
+    /// A sample's difference: its component, its index in the plane and whether its left and upper neighbours
+    /// are in the current restart interval.
+    Diff { ci: usize, idx: usize, left: bool, up: bool, d: i32 },
+}
+
+/// Walks every sample of the scan, with restart intervals every `ri` MCUs (one sample of each component),
 /// predicting as the decoder does: the first sample of the scan and of each restart interval from half the range,
 /// the rest of that interval's first row from the left, the first column from above, the rest by `predictor`.
-fn walk<S: Sink>(p: &Planes, predictor: u8, ri: usize, s: &mut S) {
+/// Differences are modulo 2^16, from -32 768 to 32 767.
+fn diffs(p: &Planes, predictor: u8, ri: usize, mut f: impl FnMut(Step)) {
     let (w, n) = (p.w, p.w * p.h);
     let init = 1i32 << (p.bits - 1);
     let mut start = 0usize;
-    let mut marker = 0u8;
     for idx in 0..n {
         if ri > 0 && idx > 0 && idx.is_multiple_of(ri) {
-            s.restart(marker);
-            marker = marker.wrapping_add(1);
+            f(Step::Restart);
             start = idx;
         }
         let (x, y) = (idx % w, idx / w);
@@ -125,11 +135,26 @@ fn walk<S: Sink>(p: &Planes, predictor: u8, ri: usize, s: &mut S) {
                     _ => (ra + rb) >> 1,
                 }
             };
-            // the difference modulo 2^16, from -32 768 to 32 767; -32 768 is size 16, with no extra bits
             let mut d = (at(idx) - px).rem_euclid(65536);
             if d >= 32768 {
                 d -= 65536;
             }
+            let left = x > 0 && idx > start;
+            let up = y > 0 && idx - w >= start;
+            f(Step::Diff { ci, idx, left, up, d });
+        }
+    }
+}
+
+/// Huffman-codes the scan into `s`: each difference's size (16 for -32 768, with no extra bits), then its bits.
+fn walk<S: Sink>(p: &Planes, predictor: u8, ri: usize, s: &mut S) {
+    let mut marker = 0u8;
+    diffs(p, predictor, ri, |st| match st {
+        Step::Restart => {
+            s.restart(marker);
+            marker = marker.wrapping_add(1);
+        }
+        Step::Diff { ci, d, .. } => {
             if d == -32768 {
                 s.sym(ci, 16);
             } else {
@@ -138,7 +163,30 @@ fn walk<S: Sink>(p: &Planes, predictor: u8, ri: usize, s: &mut S) {
                 s.bits(extra(d, size), size);
             }
         }
-    }
+    });
+}
+
+/// Arithmetic-codes the scan into `out`: each difference in the context of the classes of the differences to its
+/// left and above (when they are in the same restart interval), component `i` with conditioning table `i`.
+fn walk_arith(p: &Planes, predictor: u8, ri: usize, out: &mut Vec<u8>) {
+    let mut w = ArithWriter::new(out);
+    let mut classes: Vec<Vec<u8>> = p.planes.iter().map(|pl| vec![0u8; pl.len()]).collect();
+    let mut marker = 0u8;
+    let width = p.w;
+    diffs(p, predictor, ri, |st| match st {
+        Step::Restart => {
+            w.finish();
+            w.out().extend_from_slice(&[0xFF, 0xD0 + (marker & 7)]);
+            marker = marker.wrapping_add(1);
+        }
+        Step::Diff { ci, idx, left, up, d } => {
+            let cl = &mut classes[ci];
+            let ca = if left { cl[idx - 1] } else { 0 };
+            let cb = if up { cl[idx - width] } else { 0 };
+            cl[idx] = w.ll_diff(dc_base(ci), (ca, cb), d);
+        }
+    });
+    w.finish();
 }
 
 /// Writes a lossless JPEG file (see [`EncodeOptions::lossless`]); the options are already checked.
@@ -187,16 +235,20 @@ pub(super) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions, l: Lossles
     for &id in &ids {
         sof.extend_from_slice(&[id, 0x11, 0]);
     }
-    segment(&mut out, 0xC3, &sof);
-    // one table per component, built from its differences
-    let mut c = Counter::new();
-    walk(&p, l.predictor, ri as usize, &mut c);
-    let tables: Vec<Table> = c.freq[..nc].iter().map(Table::optimal).collect();
-    let mut dht = Vec::new();
-    for (i, t) in tables.iter().enumerate() {
-        t.dht(0, i as u8, &mut dht);
+    let arith = o.coding == Coding::Arithmetic;
+    segment(&mut out, if arith { 0xCB } else { 0xC3 }, &sof);
+    // Huffman: one table per component, built from its differences
+    let mut tables = Vec::new();
+    if !arith {
+        let mut c = Counter::new();
+        walk(&p, l.predictor, ri as usize, &mut c);
+        tables = c.freq[..nc].iter().map(Table::optimal).collect();
+        let mut dht = Vec::new();
+        for (i, t) in tables.iter().enumerate() {
+            t.dht(0, i as u8, &mut dht);
+        }
+        segment(&mut out, 0xC4, &dht);
     }
-    segment(&mut out, 0xC4, &dht);
     if ri > 0 {
         segment(&mut out, 0xDD, &(ri as u16).to_be_bytes());
     }
@@ -206,10 +258,14 @@ pub(super) fn encode(r: &Raster, meta: &ImageMeta, o: &EncodeOptions, l: Lossles
     }
     sos.extend_from_slice(&[l.predictor, 0, l.point_transform]);
     segment(&mut out, 0xDA, &sos);
-    let slots: [Option<&Table>; 4] = std::array::from_fn(|i| tables.get(i));
-    let mut wr = Writer::new(&mut out, slots);
-    walk(&p, l.predictor, ri as usize, &mut wr);
-    wr.flush();
+    if arith {
+        walk_arith(&p, l.predictor, ri as usize, &mut out);
+    } else {
+        let slots: [Option<&Table>; 4] = std::array::from_fn(|i| tables.get(i));
+        let mut wr = Writer::new(&mut out, slots);
+        walk(&p, l.predictor, ri as usize, &mut wr);
+        wr.flush();
+    }
     out.extend_from_slice(&[0xFF, 0xD9]);
     Ok(out)
 }

@@ -57,8 +57,10 @@
 //! ([`Scale`]); lossless files always come out at full size. The EXIF orientation is applied unless
 //! [`DecodeOptions::apply_orientation`] is off.
 //!
-//! The metadata kept: JFIF or EXIF density, EXIF, an ICC profile reassembled from its chunks, XMP as text,
-//! comments, and other application segments in [`ImageMeta::jpeg_segments`].
+//! The metadata kept: JFIF or EXIF density, EXIF, an ICC profile reassembled from its chunks, XMP as text, extended
+//! XMP (XMP part 3: the chunks whose GUID the main packet's `xmpNote:HasExtendedXMP` gives, complete and with that
+//! MD5) as the text entry `XML:com.adobe.xmp.extended`, comments, and other application segments (extended XMP
+//! that does not check out included) in [`ImageMeta::jpeg_segments`].
 //!
 //! # Processes
 //!
@@ -125,10 +127,11 @@
 //!
 //! # Writing
 //!
-//! [`encode`] writes sequential or progressive files with Huffman coding ([`EncodeOptions`]), 8 bits per sample
-//! (baseline) or 12 ([`EncodeOptions::precision`], the extended process), and lossless files of 2 to 16 bits
+//! [`encode`] writes sequential or progressive files ([`EncodeOptions`]), 8 bits per sample (baseline) or 12
+//! ([`EncodeOptions::precision`], the extended process), and lossless files of 2 to 16 bits
 //! ([`EncodeOptions::lossless`], [`Lossless`]: any of the seven predictors and a point transform, grey, RGB or CMYK
-//! coded exactly). DCT-based files are grey, YCbCr (with [`Subsampling`] of the chroma), RGB, CMYK or YCCK
+//! coded exactly), each with Huffman or arithmetic coding ([`EncodeOptions::coding`]); progressive files follow a
+//! built-in script or one of the caller's ([`ScanScript`]). DCT-based files are grey, YCbCr (with [`Subsampling`] of the chroma), RGB, CMYK or YCCK
 //! ([`JpegColor`]), the quantization from a quality or from [`QuantTables`], optimized or standard Huffman tables,
 //! and [`Restart`] markers. Rasters of other depths, float samples or linear light are converted to 8-bit sRGB
 //! first (16-bit for 12-bit files and lossless files over 8 bits); palettes are expanded; alpha is flattened,
@@ -198,6 +201,7 @@
 //! ```
 
 mod arith;
+mod arith_enc;
 mod bits;
 mod decode;
 mod encode;
@@ -210,7 +214,7 @@ mod render;
 
 pub use decode::JpegDecoder;
 pub(crate) use encode::{check_options, Page};
-pub use encode::{AlphaFill, EncodeOptions, Lossless, QuantTables, Restart, Subsampling};
+pub use encode::{AlphaFill, EncodeOptions, Lossless, QuantTables, Restart, Scan, ScanScript, Subsampling};
 
 use super::{ImageMeta, ImagingError, Limits, Raster};
 use std::io::Read;
@@ -239,9 +243,10 @@ pub enum Process {
 /// use brightkiln::imaging::jpeg::Coding;
 /// assert_ne!(Coding::Huffman, Coding::Arithmetic);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Coding {
     /// Huffman coding.
+    #[default]
     Huffman,
     /// Arithmetic coding.
     Arithmetic,

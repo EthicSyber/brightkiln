@@ -43,7 +43,7 @@ const FIXED: u8 = 113;
 
 /// Per estimate byte (state in the low 7 bits, MPS in the top bit): the state's Qe, the estimate after an MPS and the
 /// estimate after an LPS (with the MPS swapped where the state says so). Bytes whose state is past 113 never occur.
-const TRANS: [(u16, u8, u8); 256] = {
+pub(crate) const TRANS: [(u16, u8, u8); 256] = {
     let mut t = [(0u16, 0u8, 0u8); 256];
     let mut sv = 0;
     while sv < 256 {

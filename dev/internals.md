@@ -302,6 +302,45 @@ module others will reuse.
   as does `jpegsof3` (which reads no restart markers); sizes 0.99 to 1.01 times libjpeg-turbo's with the same
   predictor.
 
+## Arithmetic-coded JPEG writing (`jpeg/arith_enc.rs`, 4k3a)
+
+- `ArithWriter`: the encoder registers of the standard's annex D (`c` a 28-bit window with the byte forming above
+  bit 19 and its carry at bit 27, `a` the interval, `ct` 11 at the start), the decoder's `TRANS` table
+  (`arith::TRANS`, now crate-visible), conditional exchange for both decisions, byte output that holds the last
+  byte and any 0xFF bytes after it for a carry and holds zero bytes until something else follows (so trailing
+  zeros before a marker are dropped), `finish` (the value in the final interval with the most trailing zeros, the
+  last bytes unless zero; then a fresh coder and every bin at 0, for the next scan or restart interval). The models
+  mirror `arith.rs` / `decode.rs` call for call: `dc_diff` (S0 + context, sign, magnitude in X / M bins from 20),
+  `ac_first` (EOB, zero run, fixed sign, the AC magnitude's extra decision at the same bin, X bins at 189 up to Kx
+  5 and 217 past it), `ac_refine` (EOB only past the last coefficient already non-zero from index 1, as the decoder
+  finds it; correction bits at +2), `ll_diff` (contexts from the left and upper classes in the same interval).
+- `encode::walk_arith` codes a scan's units as `walk` orders them (restart markers after `finish`, predictions and
+  contexts reset); `encode_ll::diffs` gives the lossless differences once for both `walk` (Huffman) and
+  `walk_arith`. SOF9 / SOF10 / SOF11, no DHT, no DAC; `optimize` is not used.
+- Reference behaviour (4k3a): for pictures of whole MCUs, the scan data of every 8-bit file (sequential,
+  progressive, restarts, YCCK, quality 100; 45 files) is byte for byte that of `jpegtran -arithmetic` (with
+  `-progressive`, `-restart nB`) on our Huffman file; djpeg and Pillow decode them as the Huffman twins, and
+  libjpeg-turbo 3 the 12-bit ones. 4 to 9% smaller than optimized Huffman files at 8 bits (restart intervals of a
+  few MCUs cost 6 to 8% more), 22 to 33% smaller for 16-bit lossless.
+
+## Scan scripts and extended XMP (`jpeg/encode.rs`, `jpeg/meta.rs`, `imaging/md5.rs`, 4k3b)
+
+- `ScanScript` is `Copy` (32 `Scan`s and a length: more would make `imaging::EncodeOptions::Jpeg` trip clippy's
+  `large_enum_variant`, 488 bytes against TIFF's 176 at 64) so `EncodeOptions` keeps working with struct update syntax
+  (`..o`) in callers that reuse `o`; `Scan::components` is a bit mask. `encode::script` checks a script against
+  the frame (G.1.1.1, per component and coefficient the lowest bit sent so far) and for completeness, and turns it
+  into the encoder's own `ScanJob`s (the internal `Scan` struct was renamed); errors say `scan N`.
+- `jpeg::meta`: `XMP_EXT_ID` / `XMP_EXT_KEY` / `XMP_EXT_HEAD`, `extended_guid` (attribute or element form of
+  `xmpNote:HasExtendedXMP`, 32 hex digits), `assemble_extended` (chunks of one GUID and full length, sorted by
+  offset, covering it exactly, MD5 equal, UTF-8). The decoder runs it in `finish` and drops the segments it used
+  from `jpeg_segments`; anything else leaves the segments raw, as before. The writer (`metadata`): a packet that
+  fits is one segment as before; a longer one goes whole (`unwrapped`: without its `<?xpacket ...?>` lines) into
+  chunks of up to 65 458 bytes under a `minimal_xmp` main packet; an extended entry is written as given with the
+  main packet's GUID set to its MD5. Raw extended chunks in `jpeg_segments` are skipped when extended XMP is written.
+- `md5::digest` / `hex_upper`: RFC 1321 with its table as literals (no floating point at run time).
+- Reference behaviour (4k3b): `jpegtran -scans` with the same script gives our scan data byte for byte (Huffman
+  with `-optimize`, and arithmetic); exiftool reads our extended XMP whole (`-validate` OK, 3 000 keywords).
+
 ## TIFF JPEG writing (`tiff/encode.rs`, `jpeg::Page`, 4k1)
 
 - `jpeg/encode.rs`: `coefficients` takes a `Region` (a rectangle of the source raster, repeated past its right and

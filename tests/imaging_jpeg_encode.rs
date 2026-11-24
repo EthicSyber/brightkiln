@@ -409,7 +409,17 @@ fn errors() {
     assert_eq!(err(&r, &big_exif, d()), "EXIF data of 70000 bytes does not fit in a JPEG segment (65527 at most)");
     let big_xmp =
         ImageMeta { text: vec![TextEntry::new("XML:com.adobe.xmp", "x".repeat(65_505))], ..ImageMeta::default() };
-    assert_eq!(err(&r, &big_xmp, d()), "XMP of 65505 bytes does not fit in a JPEG segment (65504 at most)");
+    // since 4k3b a long packet is written as extended XMP; a main packet too long beside an extended entry is not
+    assert!(jpeg::encode(&r, &big_xmp, &d()).is_ok());
+    let note = format!("HasExtendedXMP=\"{}\"{}", "0".repeat(32), "x".repeat(65_505));
+    let both = ImageMeta {
+        text: vec![TextEntry::new("XML:com.adobe.xmp", note), TextEntry::new("XML:com.adobe.xmp.extended", "y")],
+        ..ImageMeta::default()
+    };
+    assert_eq!(
+        err(&r, &both, d()),
+        "the main XMP packet of 65554 bytes does not fit in a JPEG segment (65504 at most)"
+    );
     let big_icc = ImageMeta {
         icc: Some(IccProfile { name: "p".into(), data: vec![0; 255 * 65519 + 1] }),
         ..ImageMeta::default()
