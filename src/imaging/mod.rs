@@ -88,6 +88,7 @@ pub use meta::{
 };
 pub use orient::auto_orient;
 pub use probe::{probe, Probe};
+pub(crate) use quantize::quantize_on;
 pub use quantize::{grey_palette, quantize, uniform_palette, QuantizeOptions};
 pub use raster::{Raster, TILE};
 pub use runner::Runner;

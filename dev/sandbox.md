@@ -481,3 +481,19 @@ GitHub). None of this applies on the maintainer's Mac.
 - `tests/ffi_imaging_anim.rs` builds every animation through C field by field (`c_anim`) and reads it back
   (`rust_anim`), so the round trip itself is checked before any encode.
 
+
+## Operations from C and Python (5c1)
+
+- Fuzz targets that run what they read (`options_text` applies a step to a tiny picture) can sit on one input for
+  minutes when a value only costs time (an unsharp mask with sigma 1110 on a 5 x 3 image): skip such values in the
+  harness (blur sigmas over 32, box radii over 64, large pads and resizes), and run fuzzers with `-timeout=20` so a
+  slow input is reported as a `timeout-*` artifact instead of holding the job past `-max_total_time`.
+- `cargo run --example adjust_reference` (and the other reference examples) write into an existing folder: create
+  it first. The reference pytests run them with default features (`cargo run --example`), which builds the whole
+  default-feature examples set once (several minutes on the sandbox).
+- The `tests/ffi_imaging_ops.rs` cancel test sets the flag 30 ms after the call starts; its steps are sized to run
+  for well over that in release builds on the M4 (a 1200 x 1200 exact blur of sigma 60, Stucki diffusion and a
+  200-colour quantize with 50 passes on 3000 x 3000).
+- `docs/c-api.md`'s reference list is checked by `scripts/check_c_docs.py`, which expands a short `_name` with the
+  prefix of the full name before it up to that name's last `_`: after `` `bk_img_histogram` `` a `` `_free` `` means
+  `bk_img_free`. Start such a list with a name that has the shared prefix (`` `bk_img_histogram_free`, `_info` ``).

@@ -1,6 +1,7 @@
 #![no_main]
 //! The pipeline and batch text forms: reading never panics, and whatever reads writes back, reads back equal and
-//! writes the same text again (also through the binary form). The first byte picks the document kind (bit 0)
+//! writes the same text again (also through the binary form); every step, the 5c ones (transform, resize_by,
+//! crop_subpixel, alpha_to_grey, alpha_from_grey) included. The first byte picks the document kind (bit 0)
 //! and the data form (bit 1: the rest is the binary form, else JSON). Files the documents name are served from
 //! memory: a tiny QOI image for any path, except paths holding `missing`, which are not found.
 use brightkiln::data::{Document, ReadOptions, WriteOptions};

@@ -441,3 +441,29 @@ fn crop_and_pad() {
     assert_eq!(empty.pad(1, 1, 1, 1, Edge::Clamp).unwrap_err().kind, ErrorKind::Invalid);
     assert_eq!(empty.pad(1, 1, 1, 1, Edge::Transparent).unwrap().get_pixel(1, 1), Some([0.0; 4]));
 }
+
+/// A large upscale of a tiny image (the options_text fuzz target's 5 x 3 picture by 205 vertically): an output
+/// row's source rows can start before those of the row before it (the kernel's window clamped at the edges), which
+/// the vertical pass took for the start of its block and indexed past (a panic, found in 5c2). Now it runs, and an
+/// image of one colour stays that colour.
+#[test]
+fn large_upscales_of_tiny_images_do_not_panic() {
+    let mut img = Raster::new(5, 3, PixelFormat::RGBA8).unwrap();
+    img.fill([0.25, 0.5, 0.75, 0.5]);
+    let mut spot = img.clone();
+    spot.set_pixel(1, 1, [1.0, 0.0, 0.0, 1.0]);
+    for (sx, sy) in [(0.3, 205.0), (205.0, 0.3), (1.0, 600.0), (0.5, 97.5)] {
+        for sampler in [Sampler::Lanczos3, Sampler::CatmullRom, Sampler::Mitchell, Sampler::Bilinear, Sampler::Box] {
+            let o = Resize { sampler, ..Default::default() };
+            resize_by(&spot, sx, sy, &o).unwrap();
+            let flat = resize_by(&img, sx, sy, &o).unwrap();
+            let want = flat.get_pixel(0, 0).unwrap();
+            for y in 0..flat.height() {
+                for x in 0..flat.width() {
+                    assert_eq!(flat.get_pixel(x, y).unwrap(), want, "{sx} x {sy} {sampler:?} at {x}, {y}");
+                }
+            }
+            assert_eq!(want, img.get_pixel(0, 0).unwrap());
+        }
+    }
+}

@@ -2841,6 +2841,36 @@
 #define BK_IMG_OPTIONS_COMPOSE 3
 
 /**
+ * Blending options (`bk_img_blend`).
+ */
+#define BK_IMG_OPTIONS_BLEND 4
+
+/**
+ * Compositing options (`bk_img_composite`; a mask names a picture, which this kind's normal form cannot look up).
+ */
+#define BK_IMG_OPTIONS_COMPOSITE 5
+
+/**
+ * Histogram options (`bk_img_histogram`).
+ */
+#define BK_IMG_OPTIONS_HISTOGRAM 6
+
+/**
+ * Edge detection options (`bk_img_edges`).
+ */
+#define BK_IMG_OPTIONS_EDGES 7
+
+/**
+ * Auto levels and auto contrast options (`bk_img_auto_levels_settings`, `bk_img_auto_contrast_settings`).
+ */
+#define BK_IMG_OPTIONS_AUTO_LEVELS 8
+
+/**
+ * Palette options (`bk_img_quantize`).
+ */
+#define BK_IMG_OPTIONS_QUANTIZE 9
+
+/**
  * sRGB rendering intent (`BkImgMetaFields.srgb_intent`): perceptual.
  */
 #define BK_IMG_INTENT_PERCEPTUAL 0
@@ -2964,6 +2994,11 @@
  * After the image data.
  */
 #define BK_IMG_CHUNK_AFTER_IDAT 2
+
+/**
+ * The luma counts of a histogram (`bk_img_histogram_bins`, `bk_img_histogram_channel`), when it has them.
+ */
+#define BK_IMG_HIST_LUMA 4294967295
 
 /**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
@@ -3604,6 +3639,12 @@ typedef struct BkImgAnim BkImgAnim;
 typedef struct BkImgControl BkImgControl;
 
 /**
+ * A histogram: counts per bin for each stored channel and, when asked, the luma. Free with
+ * `bk_img_histogram_free`.
+ */
+typedef struct BkImgHistogram BkImgHistogram;
+
+/**
  * An image's metadata (orientation, density, colour information, ICC profile, EXIF, ...). Free with
  * `bk_img_meta_free`.
  */
@@ -3614,6 +3655,12 @@ typedef struct BkImgMeta BkImgMeta;
  * `bk_img_raster_free`.
  */
 typedef struct BkImgRaster BkImgRaster;
+
+/**
+ * Named pictures and data for step text: a step naming `"logo"` (an overlay's image, a mask, a grey image, an ICC
+ * profile's file) takes the raster or bytes added under that name. Free with `bk_img_sources_free`.
+ */
+typedef struct BkImgSources BkImgSources;
 
 #if defined(BK_AUDIO)
 /**
@@ -6639,6 +6686,73 @@ typedef struct {
    */
   uint8_t compressed;
 } BkImgText;
+
+/**
+ * An image a call made (`bk_img_apply`, `bk_img_auto_orient`): two new handles; the caller frees both.
+ */
+typedef struct {
+  /**
+   * The pixels.
+   */
+  BkImgRaster *raster;
+  /**
+   * The metadata.
+   */
+  BkImgMeta *meta;
+} BkImgImage;
+
+/**
+ * What a histogram holds (`bk_img_histogram_info`).
+ */
+typedef struct {
+  /**
+   * The depth counted at (`BK_IMG_DEPTH_*`; indexed images: 8 bits).
+   */
+  uint32_t depth;
+  /**
+   * Bins per channel: 256 for 8 bits, 65 536 for 16 bits, the `bins` asked for floats.
+   */
+  size_t bins;
+  /**
+   * Stored channels (grey; grey, alpha; red, green, blue (, alpha); cyan, magenta, yellow, black; indexed
+   * images count their palette colours as red, green, blue and alpha).
+   */
+  uint32_t channels;
+  /**
+   * 1 if the luma was counted (`BK_IMG_HIST_LUMA`).
+   */
+  uint8_t has_luma;
+  /**
+   * The range float images were binned over.
+   */
+  float range[2];
+  /**
+   * Pixels counted.
+   */
+  uint64_t pixels;
+} BkImgHistogramInfo;
+
+/**
+ * The counts of a channel outside its bins (`bk_img_histogram_channel`).
+ */
+typedef struct {
+  /**
+   * Float values below the range.
+   */
+  uint64_t below;
+  /**
+   * Float values above the range.
+   */
+  uint64_t above;
+  /**
+   * Float NaN values.
+   */
+  uint64_t nan;
+  /**
+   * Every value counted, NaN included.
+   */
+  uint64_t total;
+} BkImgChannelCounts;
 
 #if defined(BK_WINDOW)
 /**
@@ -13624,7 +13738,7 @@ int32_t bk_img_warning(size_t index,
                        size_t *len);
 
 /**
- * The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for decoding, conversion and canvases; for
+ * The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for every kind but encoding; for
  * encoding, the defaults of `format` (`BK_IMG_FORMAT_*`, ignored for the other kinds) written in full, such as
  * `{"png": {}}` or `"qoi"`. Written as `bk_img_warning`'s message.
  */
@@ -13855,7 +13969,8 @@ int32_t bk_img_raster_set_palette(BkImgRaster *raster, const uint8_t *colors, si
 /**
  * A new raster: a copy in `format`, converted with conversion options as text (`BK_IMG_OPTIONS_CONVERT`;
  * empty text: the defaults) on the control's threads (null control: all cores). Converting to indexed pixels
- * needs `"palette"` in the options unless the raster is already indexed.
+ * needs `"palette"` in the options unless the raster is already indexed. The control's cancel flag stops the
+ * conversion while it runs (`BK_ERR_CANCELLED`).
  */
 int32_t bk_img_raster_convert(const BkImgRaster *raster,
                               const BkImgPixelFormat *format,
@@ -14325,6 +14440,243 @@ int32_t bk_img_meta_insert_segment(BkImgMeta *meta,
  * Removes raw JPEG segment `index`.
  */
 int32_t bk_img_meta_remove_segment(BkImgMeta *meta, size_t index);
+
+/**
+ * Makes an empty set of sources. Free with `bk_img_sources_free`.
+ */
+int32_t bk_img_sources_new(BkImgSources **sources);
+
+/**
+ * Frees the handle (null is fine). Steps and pipelines read with it keep their own copies of its pictures.
+ */
+int32_t bk_img_sources_free(BkImgSources *sources);
+
+/**
+ * How many sources handles are live (for leak checks).
+ */
+size_t bk_img_sources_live_handles(void);
+
+/**
+ * Adds a copy of the raster (tiles shared) under `name` (UTF-8, not empty), replacing what the name held.
+ */
+int32_t bk_img_sources_add_image(BkImgSources *sources,
+                                 const char *name,
+                                 size_t name_len,
+                                 const BkImgRaster *raster);
+
+/**
+ * Adds a copy of `len` bytes (an ICC profile's file) under `name`, replacing what the name held.
+ */
+int32_t bk_img_sources_add_bytes(BkImgSources *sources,
+                                 const char *name,
+                                 size_t name_len,
+                                 const uint8_t *data,
+                                 size_t len);
+
+/**
+ * How many names the sources hold.
+ */
+int32_t bk_img_sources_count(const BkImgSources *sources, size_t *count);
+
+/**
+ * Removes every name.
+ */
+int32_t bk_img_sources_clear(BkImgSources *sources);
+
+/**
+ * How many step names there are (`bk_img_step_name`).
+ */
+size_t bk_img_step_count(void);
+
+/**
+ * The name of step `index` (`"auto_orient"`, `"gaussian_blur"`, ...), in the order of the Rust `Step`
+ * variants, copied into `buf` (at most `cap` bytes; `*len` gets the full length).
+ */
+int32_t bk_img_step_name(size_t index,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *len);
+
+/**
+ * Reads step text as `bk_img_apply` does (pictures from the sources, null: none) and writes it back in its
+ * normal form, on one line, values equal to their defaults left out, pictures by their names. An error in the
+ * text is `BK_ERR_INVALID` of kind `BK_IMG_E_TEXT` (see `bk_data_error_position`).
+ */
+int32_t bk_img_step_normalize(const char *text,
+                              size_t text_len,
+                              const BkImgSources *sources,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
+
+/**
+ * Applies one step, given as its text (`{"resize": {"long_edge": 1200}}`; see the pipeline document's steps), to
+ * a raster and its metadata (null: none), on the control's threads; the control's cancel flag stops it while it
+ * runs (`BK_ERR_CANCELLED`). Pictures the step names come from `sources` (null: none). The result is two new
+ * handles in `*result` (only `auto_orient` and `meta` change the metadata). The inputs are unchanged; on any
+ * error no handle is made. An error in the text is `BK_ERR_INVALID` of kind `BK_IMG_E_TEXT`; the step's own
+ * errors are those of its operation.
+ */
+int32_t bk_img_apply(const BkImgRaster *raster,
+                     const BkImgMeta *meta,
+                     const char *step,
+                     size_t step_len,
+                     const BkImgSources *sources,
+                     const BkImgControl *control,
+                     BkImgImage *result);
+
+/**
+ * A lossless quarter turn, half turn or mirror: `orientation` is the EXIF value (1 normal, 2 mirrored
+ * horizontally, 3 turned 180°, 4 mirrored vertically, 5 transposed, 6 turned 90° clockwise, 7 transversed,
+ * 8 turned 270°). The result is a new raster in `*result`.
+ */
+int32_t bk_img_orient(const BkImgRaster *raster,
+                      uint32_t orientation,
+                      BkImgRaster **result);
+
+/**
+ * Turns the raster as its metadata's orientation says (null metadata: normal) and gives the turned raster and
+ * metadata with orientation normal and the EXIF tag set to 1, as the decoders do on load: two new handles in
+ * `*result`.
+ */
+int32_t bk_img_auto_orient(const BkImgRaster *raster,
+                           const BkImgMeta *meta,
+                           BkImgImage *result);
+
+/**
+ * Blends `src` over `dst` (the same size) with a blend mode: options as text, `{"mode": "multiply"}` (`mode`:
+ * `"normal"` by default, or any blend mode of the overlay step; `light`, `dither`), on the control's threads,
+ * its cancel flag checked while it runs. The result is a new raster in `*result`.
+ */
+int32_t bk_img_blend(const BkImgRaster *dst,
+                     const BkImgRaster *src,
+                     const char *options,
+                     size_t options_len,
+                     const BkImgControl *control,
+                     BkImgRaster **result);
+
+/**
+ * Composites `src` onto `dst` (any sizes): options as text with the overlay step's compositing keys (`x`, `y`,
+ * `op`, `blend`, `opacity`, `mask`, `luma_weights`, `light`, `dither`; `{"op": "over", "x": 4, "mask": {"image":
+ * "m"}}`), the mask's image taken by name from `sources` (null: none), on the control's threads, its cancel flag
+ * checked while it runs. The result, the destination's size, is a new raster in `*result`.
+ */
+int32_t bk_img_composite(const BkImgRaster *dst,
+                         const BkImgRaster *src,
+                         const char *options,
+                         size_t options_len,
+                         const BkImgSources *sources,
+                         const BkImgControl *control,
+                         BkImgRaster **result);
+
+/**
+ * Counts the raster's stored values: options as text (`bins` 4096 and `range` `[0, 1]` for float images,
+ * `skip_transparent`, `luma`), on the control's threads. The counts are a new histogram handle in `*result`.
+ */
+int32_t bk_img_histogram(const BkImgRaster *raster,
+                         const char *options,
+                         size_t options_len,
+                         const BkImgControl *control,
+                         BkImgHistogram **result);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_histogram_free(BkImgHistogram *histogram);
+
+/**
+ * How many histogram handles are live (for leak checks).
+ */
+size_t bk_img_histogram_live_handles(void);
+
+/**
+ * What the histogram holds.
+ */
+int32_t bk_img_histogram_info(const BkImgHistogram *histogram, BkImgHistogramInfo *info);
+
+/**
+ * The bin counts of channel `channel` (0 to channels - 1, or `BK_IMG_HIST_LUMA`): up to `cap` of them into
+ * `bins`, and their number into `*count` (call with `cap` 0 to learn it).
+ */
+int32_t bk_img_histogram_bins(const BkImgHistogram *histogram,
+                              uint32_t channel,
+                              uint64_t *bins,
+                              size_t cap,
+                              size_t *count);
+
+/**
+ * The counts of channel `channel` outside its bins, and its total.
+ */
+int32_t bk_img_histogram_channel(const BkImgHistogram *histogram,
+                                 uint32_t channel,
+                                 BkImgChannelCounts *counts);
+
+/**
+ * The levels auto levels would apply (options as text: the auto_levels step's `clip`, `light`, `dither`), as
+ * levels step text (`{"levels": {...}}`) for `bk_img_apply`, in `*data` and `*len` (free with
+ * `bk_buffer_free`). Applying it with `bk_img_apply` gives the auto_levels step's result, except for CMYK
+ * images (auto levels measures and applies them as RGB).
+ */
+int32_t bk_img_auto_levels_settings(const BkImgRaster *raster,
+                                    const char *options,
+                                    size_t options_len,
+                                    const BkImgControl *control,
+                                    uint8_t **data,
+                                    size_t *len);
+
+/**
+ * As `bk_img_auto_levels_settings`, for auto contrast (one master range for all colour channels).
+ */
+int32_t bk_img_auto_contrast_settings(const BkImgRaster *raster,
+                                      const char *options,
+                                      size_t options_len,
+                                      const BkImgControl *control,
+                                      uint8_t **data,
+                                      size_t *len);
+
+/**
+ * Edge detection with the detect_edges step's options as text (`operator`, `scale`, `direction`, `edge`,
+ * `light`, `dither`), on the control's threads: the edge strength is a new raster in `*magnitude` and, when the
+ * options ask for `"direction": true`, the gradient direction (radians, grey floats) in `*direction` (null
+ * otherwise; `direction` itself may be null when not wanted).
+ */
+int32_t bk_img_edges(const BkImgRaster *raster,
+                     const char *options,
+                     size_t options_len,
+                     const BkImgControl *control,
+                     BkImgRaster **magnitude,
+                     BkImgRaster **direction);
+
+/**
+ * Chooses one palette for `count` rasters together (the frames of an animation; one raster: the quantize step's
+ * palette) with the quantize step's options as text (`colors`, `refine`, `reserve`; `dither` is for mapping and
+ * not used here), on the control's threads, its cancel flag checked between images and passes. The palette goes
+ * into `colors` (room for 256 entries: 1 024 bytes, RGBA) and its length into `*palette_count`.
+ */
+int32_t bk_img_quantize(const BkImgRaster *const *rasters,
+                        size_t count,
+                        const char *options,
+                        size_t options_len,
+                        const BkImgControl *control,
+                        uint8_t *colors,
+                        size_t *palette_count);
+
+/**
+ * `r` x `g` x `b` evenly spaced opaque colours (at most 256), red changing slowest, into `colors` (1 024 bytes).
+ */
+int32_t bk_img_uniform_palette(uint8_t r,
+                               uint8_t g,
+                               uint8_t b,
+                               uint8_t *colors,
+                               size_t *count);
+
+/**
+ * `n` (1 to 256) evenly spaced opaque greys from black to white (one grey is black), into `colors` (1 024
+ * bytes).
+ */
+int32_t bk_img_grey_palette(uint32_t n,
+                            uint8_t *colors,
+                            size_t *count);
 
 #if defined(BK_GPU)
 /**

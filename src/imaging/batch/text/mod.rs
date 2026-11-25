@@ -3,18 +3,19 @@
 
 mod batch;
 pub(crate) mod io;
-mod options;
+pub(crate) mod options;
 mod steps;
 #[cfg(test)]
 mod tests;
 
-use super::{Batch, Pipeline};
+use super::{Batch, Pipeline, Step};
 use crate::data::{self, DataError, Document, NodeId, ReadOptions, Value, WriteOptions};
 use crate::imaging::{ImagingError, OpenOptions, Raster};
 use io::{Ctx, Dir, Obj, ReadEnv, WriteEnv};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub(crate) use steps::STEP_NAMES;
 
 /// Reads a file a document names, for [`LoadOptions::files`].
 pub type FileFn = dyn Fn(&Path) -> std::io::Result<Vec<u8>> + Send + Sync;
@@ -325,7 +326,7 @@ impl Pipeline {
 
     /// The pipeline as a `brightkiln_pipeline` document, in JSON text: keys in their order, values equal to their
     /// defaults left out, short values on one line. Paths inside `base` are written relative to it. Steps that
-    /// have no text form ([`Step::Custom`](super::Step::Custom)), pictures with no recorded path
+    /// have no text form ([`Step::Custom`]), pictures with no recorded path
     /// ([`Pipeline::sources`]) and values a reader would refuse are errors naming the step and value.
     pub fn to_text(&self, base: &Path) -> Result<String, DataError> {
         Ok(layout(&self.to_value(base)?))
@@ -345,6 +346,63 @@ impl Pipeline {
 
     fn to_value(&self, base: &Path) -> Result<Value, DataError> {
         write_with(self, base, &self.sources, pipeline_doc)
+    }
+}
+
+impl Step {
+    /// Reads one step from JSON text, as a pipeline document's `steps` holds it: an object with one key, the
+    /// step's name, holding its options (`{"gaussian_blur": {"sigma_x": 2}}`). Every problem is an error with
+    /// its line, column and path, as in [`Pipeline::from_text`].
+    ///
+    /// The pictures and files the step names (an overlay's image, a mask, a grey image, an ICC profile) are
+    /// looked up in `sources` first, by their path joined to [`LoadOptions::base`]; the others are read through
+    /// [`LoadOptions::files`] (from disk by default) and recorded in `sources`.
+    ///
+    /// ```
+    /// use brightkiln::imaging::batch::{Sources, Step};
+    /// use brightkiln::imaging::{PixelFormat, Raster};
+    ///
+    /// let s = Step::from_text(r#"{"resize_by": {"sx": 0.5, "sy": 0.5}}"#, &Default::default(), &mut Sources::default()).unwrap();
+    /// assert!(matches!(s, Step::ResizeBy { sx: 0.5, sy: 0.5, .. }));
+    ///
+    /// let grey = Raster::new(4, 4, PixelFormat::GREY8).unwrap();
+    /// let mut src = Sources::default();
+    /// src.image("g", &grey);
+    /// let s = Step::from_text(r#"{"alpha_from_grey": {"grey": "g"}}"#, &Default::default(), &mut src).unwrap();
+    /// assert_eq!(s.to_text("".as_ref(), &src).unwrap(), r#"{"alpha_from_grey": {"grey": "g"}}"#);
+    /// ```
+    pub fn from_text(text: &str, o: &LoadOptions, sources: &mut Sources) -> Result<Step, DataError> {
+        let doc = Document::read_json(text.as_bytes(), &o.read)?;
+        let n = doc.node(doc.root()).ok_or_else(|| DataError::new(data::Pos::default(), "the text holds no value"))?;
+        let disk = |p: &Path| std::fs::read(p);
+        let files: &dyn Fn(&Path) -> std::io::Result<Vec<u8>> = match &o.files {
+            Some(f) => &**f,
+            None => &disk,
+        };
+        let env = ReadEnv { base: o.base.clone(), files, open: o.open, sources: std::mem::take(sources) };
+        let mut c = Ctx::new(Dir::Read(env));
+        let st = <Step as io::Text>::get(&mut c, n);
+        if let Dir::Read(r) = &mut c.dir {
+            *sources = std::mem::take(&mut r.sources);
+        }
+        match (c.err, st) {
+            (Some(e), _) => Err(e),
+            (None, Some(st)) => Ok(st),
+            (None, None) => Err(DataError::new(data::Pos::default(), "the step could not be read")),
+        }
+    }
+
+    /// The step as JSON text on one line (`{"name": {...}}`, values equal to their defaults left out), pictures
+    /// and files written as their paths in `sources` (relative to `base` when inside it). A
+    /// [`Step::Custom`], a picture with no recorded path and values a reader would refuse are errors.
+    pub fn to_text(&self, base: &Path, sources: &Sources) -> Result<String, DataError> {
+        let mut c = Ctx::new(Dir::Write(WriteEnv { base: base.to_path_buf(), sources: Some(sources) }));
+        let v = io::Text::put(self, &mut c);
+        match (c.err, v) {
+            (Some(e), _) => Err(e),
+            (None, Some(v)) => Ok(inline(&v)),
+            (None, None) => Err(DataError::new(data::Pos::default(), "the step could not be written")),
+        }
     }
 }
 

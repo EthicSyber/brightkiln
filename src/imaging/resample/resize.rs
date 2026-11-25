@@ -404,15 +404,18 @@ fn vertical(
     let first = outs.start;
     let mut i = outs.start;
     while i < outs.end {
-        // the most output rows whose source rows fit one block of full width, at least one
-        let (k0, mut k1) = t.span(i, i + 1);
+        // the most output rows whose source rows fit one block of full width, at least one; a later row's window
+        // can start before an earlier one's (windows clamped at the edges of a large upscale), so the block starts
+        // at the lowest
+        let (mut k0, mut k1) = t.span(i, i + 1);
         let mut j = i + 1;
         while j < outs.end {
-            let (_, e) = t.span(j, j + 1);
-            if (e.max(k1) - k0) as usize * w * nc > BLOCK {
+            let (b, e) = t.span(j, j + 1);
+            let (n0, n1) = (b.min(k0), e.max(k1));
+            if (n1 - n0) as usize * w * nc > BLOCK {
                 break;
             }
-            k1 = e.max(k1);
+            (k0, k1) = (n0, n1);
             j += 1;
         }
         let rows = (k1 - k0) as usize;

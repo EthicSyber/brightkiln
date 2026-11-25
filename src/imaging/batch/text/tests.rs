@@ -7,13 +7,15 @@ use crate::imaging::adjust::{
     AdjustOptions, AutoLevels, BrightnessContrast, ChannelMixer, ColorBalance, Curve, Curves, Equalize, EqualizeBy,
     Exposure, Gamma, Greyscale, Hsl, Level, Levels, Posterize, Threshold, Vibrance, WhiteBalance,
 };
-use crate::imaging::batch::{Anchor, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Region, Size, Step};
+use crate::imaging::batch::{
+    Anchor, ApplyOptions, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Region, Size, Step,
+};
 use crate::imaging::composite::{BlendMode, Composite, Mask, MaskChannel, PorterDuff};
 use crate::imaging::filter::{
     AddNoise, BlurMethod, BoxBlur, Channels, Convolve, EdgeDetect, EdgeOperator, FilterOptions, GaussianBlur, Kernel,
     Light, Median, MorphOp, Morphology, NoiseKind, Shape, Sharpen, UnsharpMask,
 };
-use crate::imaging::resample::{Frame, Sampler, Transform};
+use crate::imaging::resample::{Affine, Frame, Sampler, Transform};
 use crate::imaging::{
     self, ColorSpace, ConvertOptions, Density, DensityUnit, Depth, DiffusionKernel, Dither, Edge, EncodeOptions,
     IccProfile, ImageMeta, Mode, Orientation, PixelFormat, QuantizeOptions, Raster, Timestamp,
@@ -255,8 +257,13 @@ fn variant_index(s: &Step) -> usize {
         Step::Overlay(_) => 35,
         Step::Convert { .. } => 36,
         Step::Quantize(_) => 37,
-        Step::Meta(_) => 38,
-        Step::Custom(_) => 39,
+        Step::Transform { .. } => 38,
+        Step::ResizeBy { .. } => 39,
+        Step::CropSubpixel { .. } => 40,
+        Step::AlphaToGrey => 41,
+        Step::AlphaFromGrey { .. } => 42,
+        Step::Meta(_) => 43,
+        Step::Custom(_) => 44,
     }
 }
 
@@ -535,6 +542,44 @@ fn samples(i: usize, f: &Files) -> Vec<Step> {
             },
         },
         Step::Quantize(if def { QuantizeOptions::default() } else { qo(i) }),
+        Step::Transform {
+            matrix: if def {
+                Affine::IDENTITY
+            } else {
+                pick(&[Affine::rotate(33.0), Affine::shear(0.25, -1e-300).then(&Affine::translate(-0.5, 7.0))], i)
+            },
+            transform: if def {
+                Transform::default()
+            } else {
+                Transform { sampler: sampler(i), frame: pick(&frames, i), base: fo(i) }
+            },
+        },
+        Step::ResizeBy {
+            sx: pick(&[1.0, 0.5, 1e-300, 3.75], i),
+            sy: pick(&[2.0, 1.0, 0.1], i),
+            options: if def {
+                Default::default()
+            } else {
+                crate::imaging::resample::Resize {
+                    sampler: sampler(i),
+                    src: i.is_multiple_of(2).then_some([0.5, -1.0, 10.0, 0.25]),
+                    base: fo(i),
+                }
+            },
+        },
+        Step::CropSubpixel {
+            x: pick(&[0.0, -0.5, 1e9], i),
+            y: pick(&[0.25, -0.0], i),
+            width: pick(&[1, 7, 0], i),
+            height: pick(&[3, 1], i),
+            options: if def {
+                Default::default()
+            } else {
+                crate::imaging::resample::Resize { sampler: sampler(i), src: None, base: fo(i) }
+            },
+        },
+        Step::AlphaToGrey,
+        Step::AlphaFromGrey { grey: f.mask.clone(), base: if def { AdjustOptions::default() } else { ao(i) } },
         Step::Meta(pick(&meta, i)),
     ];
     steps
@@ -569,8 +614,8 @@ fn round_trip(p: &Pipeline, o: &LoadOptions) -> String {
 fn every_step_and_option_round_trips() {
     let f = files();
     let o = load_options(&f);
-    let mut seen = [false; 40];
-    seen[39] = true; // custom: no text form (see custom_steps_have_no_text_form)
+    let mut seen = [false; 45];
+    seen[44] = true; // custom: no text form (see custom_steps_have_no_text_form)
     for i in 0..24 {
         let steps = samples(i, &f);
         for s in &steps {
@@ -580,7 +625,7 @@ fn every_step_and_option_round_trips() {
         round_trip(&pipeline(steps, &f), &o);
     }
     assert!(seen.iter().all(|&s| s), "a step variant has no sample");
-    assert_eq!(STEP_NAMES.len(), 39);
+    assert_eq!(STEP_NAMES.len(), 44);
 }
 
 #[test]
@@ -599,6 +644,10 @@ fn default_steps_are_empty_objects() {
             "multiply_alpha",
             "overlay",
             "convert",
+            "transform",
+            "resize_by",
+            "crop_subpixel",
+            "alpha_from_grey",
             "meta",
         ];
         if !required.contains(&name.as_str()) {
@@ -820,6 +869,17 @@ fn refused_values_fail_when_run_too() {
         Step::Quantize(QuantizeOptions { colors: 0, ..QuantizeOptions::default() }),
         Step::Quantize(QuantizeOptions { colors: 1, reserve: vec![[0; 4], [1; 4]], ..QuantizeOptions::default() }),
         Step::Convert { format: PixelFormat::new(Mode::Indexed, Depth::F32), options: ConvertOptions::default() },
+        Step::Transform { matrix: Affine { a: f64::NAN, ..Affine::IDENTITY }, transform: Transform::default() },
+        Step::Transform { matrix: Affine { f: f64::INFINITY, ..Affine::IDENTITY }, transform: Transform::default() },
+        Step::ResizeBy { sx: 0.0, sy: 1.0, options: Default::default() },
+        Step::ResizeBy { sx: 1.0, sy: -2.0, options: Default::default() },
+        Step::ResizeBy {
+            sx: 1.0,
+            sy: 1.0,
+            options: crate::imaging::resample::Resize { src: Some([0.0, 0.0, 1.0, -1.0]), ..Default::default() },
+        },
+        Step::CropSubpixel { x: 2e9, y: 0.0, width: 1, height: 1, options: Default::default() },
+        Step::CropSubpixel { x: 0.0, y: f64::NAN, width: 2, height: 1, options: Default::default() },
     ];
     let mut img = Raster::new(6, 5, PixelFormat::RGBA8).unwrap();
     img.fill([0.3, 0.5, 0.7, 1.0]);
@@ -867,7 +927,7 @@ fn accepted_edge_values_run() {
                 || matches!(&s, Step::Morphology(m) if m.radius > 8)
                 || matches!(&s, Step::Pad { .. } | Step::PadTo { .. } | Step::Resize { .. } | Step::Rotate { .. });
             // these depend on the image (sizes, formats and palettes) and are checked by the round trips
-            if heavy || matches!(&s, Step::Convert { .. } | Step::Crop(_)) {
+            if heavy || matches!(&s, Step::Convert { .. } | Step::Crop(_) | Step::AlphaFromGrey { .. }) {
                 continue;
             }
             let p = Pipeline::new().then(s.clone());
@@ -1363,4 +1423,150 @@ fn relative_paths_by_their_parts() {
     assert_eq!(r("/a", "").as_deref(), None);
     assert_eq!(r("a", "/b").as_deref(), None);
     assert_eq!(r("/a/c", "/a/../b").as_deref(), None);
+}
+
+// ---- steps added for the C and Python APIs (5c) ----
+
+/// Each new step does what its operation does by hand.
+#[test]
+fn new_steps_are_their_operations() {
+    use crate::imaging::{adjust, resample};
+    let f = files();
+    let mut img = Raster::new(9, 7, PixelFormat::RGBA8).unwrap();
+    for y in 0..7 {
+        for x in 0..9 {
+            img.set_pixel(x, y, [x as f32 / 9.0, y as f32 / 7.0, 0.5, (x + y) as f32 / 16.0]);
+        }
+    }
+    let run = |s: Step| Pipeline::new().then(s).apply(&img, &ImageMeta::default(), &Default::default()).unwrap().raster;
+    let m = Affine::rotate(20.0).then(&Affine::scale(1.5, 0.75));
+    let t = Transform { sampler: Sampler::Bilinear, ..Transform::default() };
+    assert_eq!(run(Step::Transform { matrix: m, transform: t.clone() }), resample::transform(&img, &m, &t).unwrap());
+    let o = resample::Resize { sampler: Sampler::Mitchell, ..Default::default() };
+    assert_eq!(
+        run(Step::ResizeBy { sx: 0.5, sy: 1.25, options: o.clone() }),
+        resample::resize_by(&img, 0.5, 1.25, &o).unwrap()
+    );
+    assert_eq!(
+        run(Step::CropSubpixel { x: 1.5, y: 0.25, width: 4, height: 3, options: o.clone() }),
+        resample::crop_subpixel(&img, 1.5, 0.25, 4, 3, &o).unwrap()
+    );
+    assert_eq!(run(Step::AlphaToGrey), adjust::alpha_to_grey(&img).unwrap());
+    let mut grey = Raster::new(9, 7, PixelFormat::GREY8).unwrap();
+    grey.fill([0.25, 0.25, 0.25, 1.0]);
+    let b = AdjustOptions::default();
+    assert_eq!(
+        run(Step::AlphaFromGrey { grey: grey.clone(), base: b.clone() }),
+        adjust::alpha_from_grey(&img, &grey, &b).unwrap()
+    );
+    let _ = f;
+}
+
+/// `"moves"` give the map `Affine::then` gives, and are written back as its matrix.
+#[test]
+fn transform_moves_are_combined_in_order() {
+    let text = r#"{"transform": {"moves": [{"rotate": 30}, {"translate": [4, -1.5]}, {"scale": [2, 0.5]},
+        {"rotate_about": [-12.5, 3, 4]}, {"shear": [0.1, 0]}, {"flip_h": 10}, {"flip_v": 6}], "sampler": "bilinear"}}"#;
+    let s = Step::from_text(text, &LoadOptions::default(), &mut Sources::default()).unwrap();
+    let want = Affine::rotate(30.0)
+        .then(&Affine::translate(4.0, -1.5))
+        .then(&Affine::scale(2.0, 0.5))
+        .then(&Affine::rotate_about(-12.5, 3.0, 4.0))
+        .then(&Affine::shear(0.1, 0.0))
+        .then(&Affine::flip_h(10.0))
+        .then(&Affine::flip_v(6.0));
+    let Step::Transform { matrix, .. } = &s else { panic!("{s:?}") };
+    assert_eq!(*matrix, want);
+    // the matrix keeps every bit through its text
+    let t = s.to_text("".as_ref(), &Sources::default()).unwrap();
+    assert!(t.starts_with(r#"{"transform": {"matrix": ["#) && t.ends_with(r#""sampler": "bilinear"}}"#), "{t}");
+    let back = Step::from_text(&t, &LoadOptions::default(), &mut Sources::default()).unwrap();
+    let Step::Transform { matrix: m2, .. } = &back else { panic!() };
+    for (a, b) in [(m2.a, want.a), (m2.b, want.b), (m2.c, want.c), (m2.d, want.d), (m2.e, want.e), (m2.f, want.f)] {
+        assert_eq!(a.to_bits(), b.to_bits(), "{t}");
+    }
+    // turns that are not multiples of 90 degrees, one at a time
+    for deg in [0.1, 1.0 / 3.0, 33.333333333333336, -179.99, 1e-7] {
+        let s = Step::Transform { matrix: Affine::rotate(deg), transform: Transform::default() };
+        let t = s.to_text("".as_ref(), &Sources::default()).unwrap();
+        assert_eq!(Step::from_text(&t, &LoadOptions::default(), &mut Sources::default()).unwrap(), s, "{t}");
+    }
+    for (bad, msg) in [
+        (r#"{"transform": {}}"#, "matrix"),
+        (r#"{"transform": {"matrix": [1, 0, 0, 0, 1, 0], "moves": []}}"#, "matrix"),
+        (r#"{"transform": {"moves": [{"spin": 3}]}}"#, "unknown move \"spin\""),
+        (r#"{"transform": {"moves": ["rotate"]}}"#, "move"),
+        (r#"{"transform": {"matrix": [1, 0, 0, 0, 1]}}"#, "an array of 6"),
+        (r#"{"transform": {"moves": [{"scale": [1e300, 1]}, {"scale": [1e300, 1]}]}}"#, "the transform must be finite"),
+    ] {
+        let e = Step::from_text(bad, &LoadOptions::default(), &mut Sources::default()).unwrap_err().to_string();
+        assert!(e.contains(msg), "{bad}: {e}");
+    }
+}
+
+/// One step's text: pictures from the sources first, recorded when read; written by their recorded paths.
+#[test]
+fn one_step_text_uses_sources() {
+    let f = files();
+    let o = load_options(&f);
+    let mut src = Sources::default();
+    let s = Step::from_text(r#"{"alpha_from_grey": {"grey": "pics/mask.qoi"}}"#, &o, &mut src).unwrap();
+    assert_eq!(s, Step::AlphaFromGrey { grey: f.mask.clone(), base: AdjustOptions::default() });
+    assert_eq!(src.len(), 1);
+    assert_eq!(s.to_text("".as_ref(), &src).unwrap(), r#"{"alpha_from_grey": {"grey": "pics/mask.qoi"}}"#);
+    // a name already in the sources is never read
+    let mut grey = Raster::new(2, 2, PixelFormat::GREY8).unwrap();
+    grey.fill([1.0; 4]);
+    let mut mine = Sources::default();
+    mine.image("pics/mask.qoi", &grey);
+    let s = Step::from_text(r#"{"alpha_from_grey": {"grey": "pics/mask.qoi"}}"#, &o, &mut mine).unwrap();
+    assert_eq!(s, Step::AlphaFromGrey { grey: grey.clone(), base: AdjustOptions::default() });
+    // a picture with no recorded path cannot be written
+    let e = s.to_text("".as_ref(), &Sources::default()).unwrap_err().to_string();
+    assert!(e.contains("was not read from a file"), "{e}");
+    let e = Step::Custom(CustomStep::new("x", |r, m| Ok((r, m)))).to_text("".as_ref(), &src).unwrap_err();
+    assert!(e.to_string().contains("no text form"), "{e}");
+    let e = Step::from_text(r#"{"blur": {}}"#, &o, &mut src).unwrap_err().to_string();
+    assert!(e.contains("unknown step \"blur\""), "{e}");
+    // every step written alone reads back as itself
+    for i in 0..6 {
+        for st in samples(i, &f) {
+            let p = pipeline(vec![], &f);
+            let t = st.to_text("".as_ref(), &p.sources).unwrap_or_else(|e| panic!("{st:?}: {e}"));
+            let mut s2 = p.sources.clone();
+            assert_eq!(Step::from_text(&t, &o, &mut s2).unwrap(), st, "{t}");
+            assert!(!t.contains('\n'), "{t}");
+        }
+    }
+}
+
+/// Cancelling stops a convert or quantize step part way (the crate-private runner paths), and a run without a
+/// flag gives the same bytes as the operations.
+#[test]
+fn convert_and_quantize_steps_stop_when_cancelled() {
+    use std::sync::atomic::AtomicBool;
+    let mut img = Raster::new(300, 300, PixelFormat::RGBA8).unwrap();
+    for y in 0..300 {
+        for x in 0..300 {
+            img.set_pixel(x, y, [x as f32 / 300.0, y as f32 / 300.0, ((x * y) % 7) as f32 / 7.0, 1.0]);
+        }
+    }
+    let q = QuantizeOptions { colors: 16, ..QuantizeOptions::default() };
+    let co = ConvertOptions {
+        dither: Dither::Diffusion { kernel: DiffusionKernel::FloydSteinberg, serpentine: true },
+        palette: Some(vec![[0, 0, 0, 255], [255, 255, 255, 255]]),
+        ..ConvertOptions::default()
+    };
+    let ix = PixelFormat::new(Mode::Indexed, Depth::U8);
+    let steps = [Step::Quantize(q.clone()), Step::Convert { format: ix, options: co.clone() }];
+    let want = [img.to_indexed(&q).unwrap(), img.convert(ix, &co).unwrap()];
+    let flag = Arc::new(AtomicBool::new(false));
+    for (s, w) in steps.iter().zip(&want) {
+        let run = |o: &ApplyOptions| crate::imaging::batch::step::run(s, img.clone(), ImageMeta::default(), o);
+        let o = ApplyOptions { cancel: Some(flag.clone()), threads: 2, ..Default::default() };
+        assert_eq!(&run(&o).unwrap().0, w);
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(run(&o).unwrap_err().kind, crate::imaging::ErrorKind::Cancelled, "{s:?}");
+        flag.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }

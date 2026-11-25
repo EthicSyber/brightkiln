@@ -176,6 +176,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "imaging_ffi_calls"
+path = "fuzz_targets/imaging_ffi_calls.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "jpeg_roundtrip"
 path = "fuzz_targets/jpeg_roundtrip.rs"
 test = false

@@ -16,7 +16,7 @@ use crate::imaging::filter::{
     Light, Median, MorphOp, Morphology, NoiseKind, Shape, Sharpen, UnsharpMask, MEDIAN_MAX_RADIUS,
     MORPHOLOGY_MAX_RADIUS,
 };
-use crate::imaging::resample::{self, Frame, Sampler, Transform};
+use crate::imaging::resample::{self, Affine, Frame, Sampler, Transform};
 use crate::imaging::{
     ColorSpace, ConvertOptions, Density, DensityUnit, Depth, DiffusionKernel, Dither, Edge, IccProfile, Mode,
     Orientation, PixelFormat, QuantizeOptions, Raster, Timestamp,
@@ -63,6 +63,11 @@ pub(crate) const STEP_NAMES: &[&str] = &[
     "overlay",
     "convert",
     "quantize",
+    "transform",
+    "resize_by",
+    "crop_subpixel",
+    "alpha_to_grey",
+    "alpha_from_grey",
     "meta",
 ];
 
@@ -447,6 +452,85 @@ fn region(o: &mut Obj<'_, '_, '_>, v: &mut Region) {
     }
 }
 
+/// A [`resample::Resize`] written inside a step: `sampler`, `src`, `edge`, `light`, `dither`.
+fn resize_options(o: &mut Obj<'_, '_, '_>, options: &mut resample::Resize, d: &resample::Resize) {
+    o.opt("sampler", &mut options.sampler, &d.sampler);
+    o.some("src", &mut options.src);
+    let src_ok = options.src.is_none_or(|[x, y, w, h]| {
+        let near = |v: f64| v.is_finite() && v.abs() <= (1u64 << 30) as f64;
+        near(x) && near(y) && near(x + w) && near(y + h) && w > 0.0 && h > 0.0
+    });
+    o.check("src", src_ok, "the source window must be finite, near the image and of a positive size");
+    filter_base(o, &mut options.base, &d.base);
+}
+
+/// The names of the moves an affine map can be written as, in a step's `"moves"`.
+const MOVES: &[&str] = &["translate", "scale", "rotate", "rotate_about", "shear", "flip_h", "flip_v"];
+
+/// One move of a `"moves"` list, as its map.
+#[derive(Clone)]
+struct Move(Affine);
+
+impl Text for Move {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<Move> {
+        let (k, p) = variant(c, n, "move", &[], MOVES)?;
+        Some(Move(match k {
+            "translate" => {
+                let [x, y]: [f64; 2] = payload(c, k, p)?;
+                Affine::translate(x, y)
+            }
+            "scale" => {
+                let [x, y]: [f64; 2] = payload(c, k, p)?;
+                Affine::scale(x, y)
+            }
+            "rotate" => Affine::rotate(payload(c, k, p)?),
+            "rotate_about" => {
+                let [deg, x, y]: [f64; 3] = payload(c, k, p)?;
+                Affine::rotate_about(deg, x, y)
+            }
+            "shear" => {
+                let [x, y]: [f64; 2] = payload(c, k, p)?;
+                Affine::shear(x, y)
+            }
+            "flip_h" => Affine::flip_h(payload(c, k, p)?),
+            _ => Affine::flip_v(payload(c, k, p)?),
+        }))
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        // maps are written as their matrix; a move is never written on its own
+        c.fail_plain("a move is written as part of a matrix");
+        None
+    }
+    fn same(&self, o: &Move) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// The map of a [`Step::Transform`]: `"matrix"` (`[a, b, c, d, e, f]`: x' = a·x + b·y + c, y' = d·x + e·y + f)
+/// or `"moves"` (maps applied in order, combined with [`Affine::then`]); always written as the matrix.
+fn affine(o: &mut Obj<'_, '_, '_>, m: &mut Affine) {
+    const FINITE: &str = "the transform must be finite";
+    if o.reading() {
+        let Some(k) = o.pick(&["matrix", "moves"], "map") else { return };
+        if k == "matrix" {
+            let mut v = [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0];
+            o.req(k, &mut v);
+            let [a, b, c, d, e, f] = v;
+            *m = Affine { a, b, c, d, e, f };
+        } else {
+            let mut moves: Vec<Move> = Vec::new();
+            o.req(k, &mut moves);
+            *m = moves.iter().fold(Affine::IDENTITY, |acc, x| acc.then(&x.0));
+        }
+        o.check(k, m.is_finite(), FINITE);
+    } else {
+        o.know(&["matrix", "moves"]);
+        o.check("matrix", m.is_finite(), FINITE);
+        let mut v = [m.a, m.b, m.c, m.d, m.e, m.f];
+        o.req("matrix", &mut v);
+    }
+}
+
 // ---- filters ----
 
 fn gaussian(o: &mut Obj<'_, '_, '_>, v: &mut GaussianBlur) {
@@ -718,7 +802,7 @@ fn add_noise(o: &mut Obj<'_, '_, '_>, v: &mut AddNoise) {
     filter_base(o, &mut v.base, &d.base);
 }
 
-fn detect_edges(o: &mut Obj<'_, '_, '_>, v: &mut EdgeDetect) {
+pub(crate) fn detect_edges(o: &mut Obj<'_, '_, '_>, v: &mut EdgeDetect) {
     let d = EdgeDetect::default();
     o.opt("operator", &mut v.operator, &d.operator);
     o.opt("scale", &mut v.scale, &d.scale);
@@ -879,7 +963,7 @@ fn channel_mixer(o: &mut Obj<'_, '_, '_>, v: &mut ChannelMixer) {
     adjust_base(o, &mut v.base);
 }
 
-fn auto_levels(o: &mut Obj<'_, '_, '_>, v: &mut AutoLevels) {
+pub(crate) fn auto_levels(o: &mut Obj<'_, '_, '_>, v: &mut AutoLevels) {
     let d = AutoLevels::default();
     o.opt("clip", &mut v.clip, &d.clip);
     o.check("clip", (0.0..0.5).contains(&v.clip), "the clip share is 0..0.5");
@@ -982,7 +1066,7 @@ fn unreachable_raster() -> Raster {
 }
 
 /// [`Composite`] written inside the overlay step.
-fn composite(o: &mut Obj<'_, '_, '_>, v: &mut Composite) {
+pub(crate) fn composite(o: &mut Obj<'_, '_, '_>, v: &mut Composite) {
     let d = Composite::default();
     o.opt("x", &mut v.x, &d.x);
     o.opt("y", &mut v.y, &d.y);
@@ -1063,7 +1147,7 @@ pub(crate) fn quantize(o: &mut Obj<'_, '_, '_>, v: &mut QuantizeOptions, def: &Q
     o.opt("dither", &mut v.dither, &def.dither);
 }
 
-fn quantize_step(o: &mut Obj<'_, '_, '_>, v: &mut QuantizeOptions) {
+pub(crate) fn quantize_step(o: &mut Obj<'_, '_, '_>, v: &mut QuantizeOptions) {
     quantize(o, v, &QuantizeOptions::default());
 }
 text_struct!(QuantizeOptions, quantize_step);
@@ -1271,6 +1355,13 @@ fn blank(name: &str) -> Option<Step> {
         "overlay" => Step::Overlay(Box::new(Overlay::new(placeholder(), Anchor::default()))),
         "convert" => Step::Convert { format: PixelFormat::RGBA8, options: ConvertOptions::default() },
         "quantize" => Step::Quantize(QuantizeOptions::default()),
+        "transform" => Step::Transform { matrix: Affine::IDENTITY, transform: Transform::default() },
+        "resize_by" => Step::ResizeBy { sx: 1.0, sy: 1.0, options: resample::Resize::default() },
+        "crop_subpixel" => {
+            Step::CropSubpixel { x: 0.0, y: 0.0, width: 1, height: 1, options: resample::Resize::default() }
+        }
+        "alpha_to_grey" => Step::AlphaToGrey,
+        "alpha_from_grey" => Step::AlphaFromGrey { grey: placeholder(), base: AdjustOptions::default() },
         _ => return None,
     })
 }
@@ -1306,14 +1397,7 @@ fn step_fields(o: &mut Obj<'_, '_, '_>, st: &mut Step) {
             let d = resample::Resize::default();
             size(o, sz);
             o.opt("only_shrink", only_shrink, &false);
-            o.opt("sampler", &mut options.sampler, &d.sampler);
-            o.some("src", &mut options.src);
-            let src_ok = options.src.is_none_or(|[x, y, w, h]| {
-                let near = |v: f64| v.is_finite() && v.abs() <= (1u64 << 30) as f64;
-                near(x) && near(y) && near(x + w) && near(y + h) && w > 0.0 && h > 0.0
-            });
-            o.check("src", src_ok, "the source window must be finite, near the image and of a positive size");
-            filter_base(o, &mut options.base, &d.base);
+            resize_options(o, options, &d);
         }
         Step::GaussianBlur(v) => gaussian(o, v),
         Step::BoxBlur(v) => box_blur(o, v),
@@ -1354,6 +1438,41 @@ fn step_fields(o: &mut Obj<'_, '_, '_>, st: &mut Step) {
             convert_options(o, options);
         }
         Step::Quantize(v) => quantize_step(o, v),
+        Step::Transform { matrix, transform } => {
+            let d = Transform::default();
+            affine(o, matrix);
+            o.opt("sampler", &mut transform.sampler, &d.sampler);
+            o.opt("frame", &mut transform.frame, &d.frame);
+            filter_base(o, &mut transform.base, &d.base);
+        }
+        Step::ResizeBy { sx, sy, options } => {
+            const MSG: &str = "scale factors must be finite and positive";
+            o.req("sx", sx);
+            o.check("sx", *sx > 0.0, MSG);
+            o.req("sy", sy);
+            o.check("sy", *sy > 0.0, MSG);
+            resize_options(o, options, &resample::Resize::default());
+        }
+        Step::CropSubpixel { x, y, width, height, options } => {
+            let d = resample::Resize::default();
+            o.req("x", x);
+            o.req("y", y);
+            o.req("width", width);
+            o.req("height", height);
+            let near = |v: f64| v.is_finite() && v.abs() <= (1u64 << 30) as f64;
+            let (w, h) = (*width as f64, *height as f64);
+            let ok = *width == 0 || *height == 0 || (near(*x) && near(*y) && near(*x + w) && near(*y + h));
+            o.check_all(ok, "the source window must be finite and near the image");
+            o.opt("sampler", &mut options.sampler, &d.sampler);
+            filter_base(o, &mut options.base, &d.base);
+        }
+        Step::AlphaToGrey => {}
+        Step::AlphaFromGrey { grey, base } => {
+            let mut pic = Picture(grey.clone());
+            o.req("grey", &mut pic);
+            *grey = pic.0;
+            adjust_base(o, base);
+        }
         Step::Meta(_) | Step::Custom(_) => {}
     }
 }

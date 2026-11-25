@@ -1,10 +1,11 @@
 //! Writes the Rust imaging results for python/tests/test_imaging_rust.py to compare with the same calls made from
 //! Python (through the C API): source rasters, files encoded with a list of option texts, those files decoded with
 //! a list of decoding option texts, conversions and probes; animations encoded, decoded and composed, TIFF pages,
-//! and metadata entries written to files. Usage: `cargo run --example imaging_ffi_reference --
+//! and metadata entries written to files; every step applied to every source (5c). Usage: `cargo run --example imaging_ffi_reference --
 //! OUT_DIR` (writes OUT_DIR/cases.json and one raw file per raster or encoded file). Each case holds the option
 //! text exactly as written here; Python builds its keyword arguments from it.
 
+use brightkiln::imaging::batch::{LoadOptions, Pipeline, Sources, Step};
 use brightkiln::imaging::{
     self, tiff, AnimFrame, AnimatedRaster, Blend, ChunkPlace, ColorSpace, ComposeOptions, ConvertOptions, Delay, Depth,
     Dispose, EncodeOptions, ErrorKind, ImageMeta, ImagingError, Mode, OpenOptions, PixelFormat, Raster, RawChunk,
@@ -305,6 +306,8 @@ fn main() {
     j.push_str("\n],\n");
     animations(out, &mut j);
     pages_and_entries(out, &mut j);
+    j.push_str(",\n");
+    operations(out, &srcs, &mut j);
     j.push_str("}\n");
     std::fs::write(out.join("cases.json"), j).unwrap();
 }
@@ -519,4 +522,144 @@ fn pages_and_entries(out: &Path, j: &mut String) {
         raster_json(&r, "entries_src.raw"),
         enc.join(", ")
     );
+}
+
+/// One text for every step (two for `meta`), naming the pictures `logo`, `mask`, `grey` (the source's size) and the
+/// bytes `icc`; tests/ffi_imaging_ops.rs runs the same list through C.
+const STEPS: &[&str] = &[
+    r#"{"auto_orient": {}}"#,
+    r#"{"orient": {"orientation": "rotate90"}}"#,
+    r#"{"rotate": {"degrees": 17.5, "sampler": "bilinear"}}"#,
+    r#"{"crop": {"rect": [2, 3, 10, 8]}}"#,
+    r#"{"pad": {"left": 1, "top": 2, "right": 3, "bottom": 4, "edge": {"constant": [1, 0, 0, 1]}}}"#,
+    r#"{"pad_to": {"width": 40, "height": 30, "anchor": "top_left", "edge": "mirror"}}"#,
+    r#"{"resize": {"long_edge": 20, "sampler": "mitchell"}}"#,
+    r#"{"gaussian_blur": {"sigma_x": 1.5, "sigma_y": 0.5}}"#,
+    r#"{"box_blur": {"radius_x": 2}}"#,
+    r#"{"sharpen": {"amount": 0.7}}"#,
+    r#"{"unsharp_mask": {"amount": 1.2, "sigma": 1.5, "threshold": 0.01}}"#,
+    r#"{"convolve": {"kernel": {"width": 3, "height": 1, "weights": [0.25, 0.5, 0.25]}}}"#,
+    r#"{"median": {"radius": 1, "shape": "disk"}}"#,
+    r#"{"morphology": {"op": "erode", "radius": 2}}"#,
+    r#"{"add_noise": {"kind": {"gaussian": {"sigma": 0.1}}, "seed": 7}}"#,
+    r#"{"detect_edges": {"operator": "scharr"}}"#,
+    r#"{"brightness_contrast": {"brightness": 0.1, "contrast": 1.3}}"#,
+    r#"{"exposure": {"stops": 0.5}}"#,
+    r#"{"gamma": {"gamma": 2.2}}"#,
+    r#"{"levels": {"master": {"in_black": 0.1, "in_white": 0.9, "gamma": 1.2}}}"#,
+    r#"{"curves": {"red": [[0, 0], [0.5, 0.6], [1, 1]]}}"#,
+    r#"{"invert": {}}"#,
+    r#"{"posterize": {"levels": 3}}"#,
+    r#"{"threshold": {"level": 0.4}}"#,
+    r#"{"hsl": {"hue": 30, "saturation": 1.2}}"#,
+    r#"{"vibrance": {"amount": 0.5}}"#,
+    r#"{"color_balance": {"midtones": [0.1, 0, -0.1]}}"#,
+    r#"{"white_balance": {"temperature": 4500}}"#,
+    r#"{"greyscale": {}}"#,
+    r#"{"channel_mixer": {"matrix": [[0, 1, 0, 0, 0], [1, 0, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0]]}}"#,
+    r#"{"auto_levels": {"clip": 0.01}}"#,
+    r#"{"auto_contrast": {}}"#,
+    r#"{"equalize": {"by": "luma"}}"#,
+    r#"{"set_alpha": {"value": 0.5}}"#,
+    r#"{"multiply_alpha": {"factor": 0.5}}"#,
+    r#"{"overlay": {"image": "logo", "anchor": "bottom_right", "margin": [1, 1], "opacity": 0.7, "mask": {"image": "mask"}}}"#,
+    r#"{"convert": {"format": {"mode": "grey", "depth": "u16"}}}"#,
+    r#"{"quantize": {"colors": 8, "dither": {"diffusion": {"kernel": "atkinson", "serpentine": true}}}}"#,
+    r#"{"transform": {"moves": [{"rotate": 15}, {"scale": [1.2, 0.8]}], "sampler": "catmull_rom"}}"#,
+    r#"{"resize_by": {"sx": 0.6, "sy": 1.4}}"#,
+    r#"{"crop_subpixel": {"x": 1.25, "y": 0.5, "width": 12, "height": 9}}"#,
+    r#"{"alpha_to_grey": {}}"#,
+    r#"{"alpha_from_grey": {"grey": "grey"}}"#,
+    r#"{"meta": {"set_text": {"key": "Title", "value": "x"}}}"#,
+    r#"{"meta": {"set_icc": {"file": "icc", "name": "mine"}}}"#,
+    r#"{"resize_by": {"sx": 0, "sy": 1}}"#,
+    r#"{"crop": {"rect": [500, 0, 5, 5]}}"#,
+];
+
+/// The pictures the steps name: a logo, a mask, a grey image of `w` x `h` and ICC bytes.
+fn step_pictures(w: u32, h: u32) -> (Raster, Raster, Raster, Vec<u8>) {
+    let mut logo = Raster::new(5, 3, PixelFormat::RGBA8).unwrap();
+    logo.fill([0.2, 0.4, 0.6, 0.8]);
+    let mut mask = Raster::new(5, 3, PixelFormat::GREY8).unwrap();
+    mask.set_pixel(1, 1, [1.0; 4]);
+    let mut grey = Raster::new(w, h, PixelFormat::GREY8).unwrap();
+    for y in 0..h {
+        for x in 0..w {
+            grey.set_pixel(x, y, [((x + y) % 4) as f32 / 3.0; 4]);
+        }
+    }
+    let icc = (0..300u32).map(|v| (v * 13 % 256) as u8).collect();
+    (logo, mask, grey, icc)
+}
+
+/// Every step on every source, with metadata holding an orientation and a title: the result's raster (or error),
+/// and its metadata fields and text entries.
+fn operations(out: &Path, srcs: &[(&str, Raster)], j: &mut String) {
+    let mut meta = ImageMeta { orientation: imaging::Orientation::Rotate90, ..ImageMeta::default() };
+    meta.text.push(TextEntry::new("Title", "old"));
+    j.push_str("\"operations\": [\n");
+    let mut first = true;
+    for (name, r) in srcs {
+        let (logo, mask, grey, icc) = step_pictures(r.width(), r.height());
+        let mut sources = Sources::default();
+        sources.image("logo", &logo);
+        sources.image("mask", &mask);
+        sources.image("grey", &grey);
+        sources.bytes("icc", &icc);
+        let pics = [("logo", &logo), ("mask", &mask), ("grey", &grey)];
+        for (k, p) in pics {
+            std::fs::write(out.join(format!("pic_{name}_{k}.raw")), p.to_bytes()).unwrap();
+        }
+        let pic_json: Vec<String> =
+            pics.iter().map(|(k, p)| format!("{}: {}", q(k), raster_json(p, &format!("pic_{name}_{k}.raw")))).collect();
+        for (i, text) in STEPS.iter().enumerate() {
+            let mut src = sources.clone();
+            let st = match Step::from_text(text, &LoadOptions::default(), &mut src) {
+                Ok(st) => st,
+                Err(e) => {
+                    let _ = write!(
+                        j,
+                        "{}{{\"source\": {}, \"step\": {}, \"text_error\": {}}}",
+                        if first { "" } else { ",\n" },
+                        q(name),
+                        q(text),
+                        q(&e.to_string())
+                    );
+                    first = false;
+                    continue;
+                }
+            };
+            let sname = st.name().to_string();
+            let res = match Pipeline::new().then(st).apply(r, &meta, &Default::default()) {
+                Ok(a) => {
+                    let file = format!("op_{name}_{i}.raw");
+                    std::fs::write(out.join(&file), a.raster.to_bytes()).unwrap();
+                    let text: Vec<String> =
+                        a.meta.text.iter().map(|t| format!("[{}, {}]", q(&t.key), q(&t.value))).collect();
+                    format!(
+                        "\"raster\": {}, \"meta\": {}, \"text\": [{}]",
+                        raster_json(&a.raster, &file),
+                        meta_json(&a.meta),
+                        text.join(", ")
+                    )
+                }
+                Err(e) => {
+                    let prefix = format!("step 0 ({sname}): ");
+                    let e = ImagingError { message: e.message.strip_prefix(&prefix).unwrap_or(&e.message).into(), ..e };
+                    format!("\"error\": {}", error_json(&e))
+                }
+            };
+            let _ = write!(
+                j,
+                "{}{{\"source\": {}, \"step\": {}, \"pictures\": {{{}}}, \"icc\": [{}], {res}}}",
+                if first { "" } else { ",\n" },
+                q(name),
+                q(text),
+                pic_json.join(", "),
+                icc.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(", ")
+            );
+            first = false;
+        }
+    }
+    j.push_str("\n]\n");
 }

@@ -113,7 +113,9 @@ module others will reuse.
 - `mod.rs`: the public API, `Sources` (matched by `Raster::same_storage`: every tile `Arc::ptr_eq`), the header
   check, and the layout (`inline` when it fits in 100 columns, arrays directly under the root always broken).
 - Adding a `Step` variant fails to compile in `variant_index` (lib tests) until it has samples there and a name
-  in `STEP_NAMES`, `blank` and `step_fields`.
+  in `STEP_NAMES`, `blank` and `step_fields`. `STEP_NAMES` follows the variants' order (5c1 added its steps after
+  `quantize`, before `meta`); C and Python list the steps from it, so a new step also needs a case in the 5c
+  `STEPS` lists and in Python's `_STEPS`.
 
 ## The imaging C API (`src/ffi_imaging.rs`, 5a1)
 
@@ -157,6 +159,41 @@ module others will reuse.
 - Later sub-pieces add their classes to this module (or `imaging_*.py` beside it) and their tests beside
   `test_imaging.py`; `examples/imaging_ffi_reference.rs` grows a section per sub-piece for `test_imaging_rust.py`.
 
+## Operations in C and Python (`src/ffi_imaging_ops.rs`, 5c1)
+
+- `bk_img_apply` reads one step with `Step::from_text` (pictures from a copy of the `BkImgSources` handle; files
+  through `sources_only()`, whose file function always fails with the name, so one-off calls never read disk) and
+  runs it with `batch::run_step` (`step::run`, re-exported crate-private) and an `ApplyOptions` of the control's
+  threads and flag: no `step 0 (name): ` prefix (that is `Pipeline::apply`'s), so the error is the operation's.
+  Results come as `BkImgImage { raster, meta }` (two new handles), which keeps `bk_img_apply` at 7 arguments.
+- `SOURCES` holds `batch::Sources`; `ffi_imaging_ops::sources(h)` (null: none) and `step_text` are for 5c2 and 5d.
+  `Sources::image` replaces what a name held, so adding twice keeps one entry.
+- Cancelling inside convert and quantize: `Raster::convert_on(fmt, opts, &Runner)` (tiles through `Runner::items`,
+  which checks the flag; error diffusion checks it per row), `Raster::to_indexed_on`, `quantize::quantize_raster_on`
+  and `quantize_on` (between images, refinement passes and before the ordering); the public calls go through them
+  with `Runner::new(threads)` (no flag), so their bytes are unchanged. `ApplyOptions::runner()` gives the run's
+  runner; step and animated-quantize paths use it.
+- Python: `_STEPS` (checked against `bk_img_step_name` by `test_imaging_ops.py`) makes a `Raster` method per step
+  but `convert` (5a's) and `meta`; `_Pictures.walk` turns every `Raster` / bytes value in the options into a
+  source named `@0`, `@1`, ... (a sources handle made only when needed, freed after the call).
+- `tests/ffi_imaging_ops.rs` and `examples/imaging_ffi_reference.rs` (`operations`) hold the same `STEPS` list (one
+  text per step name, pictures `logo`, `mask`, `grey`, bytes `icc`); add a case to both for a new step.
+
+## Two images and data out in C and Python (`src/ffi_imaging_data.rs`, 5c2)
+
+- Option text through crate-private `batch::text_options` functions (`blend_from_text`, `composite_from_text(text,
+  &mut Sources)`, `histogram_from_text`, `edges_from_text`, `auto_levels_from_text`, `quantize_from_text` and their
+  `_to_text`), each over the step visitor of the same keys (`steps::composite`, `detect_edges`, `auto_levels`,
+  `quantize_step`, made `pub(crate)`); `options::read_in` / `write_in` read and write pictures through `Sources`,
+  and `no_files` names the missing picture (one-off calls never read files).
+- `HISTS` holds `adjust::Histogram`s; `bk_img_histogram_bins` uses `ffi_collide::list` (count with `cap` 0).
+  Auto settings and other text out come back as `bk_buffer` bytes (one computation, no second call for the
+  length). `bk_img_quantize` is `quantize_on` over the rasters converted to RGBA8 on the control's runner, which is
+  `quantize` for one raster and the quantize step's palette for an animation's frames.
+- `fuzz/fuzz_targets/imaging_ffi_calls.rs`: a byte picks a call on a pool of at most 8 rasters (results over 4 096
+  pixels are freed at once); each result is compared with the public Rust call (steps through `Pipeline::apply`
+  with its `step 0 (name): ` prefix taken off).
+
 ## Option text on its own (`imaging/batch/text/options.rs`, 5a1)
 
 - `read(text, f)` / `write(f)` run a `Text` value or an object visitor at the root, with no files (a visitor that
@@ -165,7 +202,7 @@ module others will reuse.
 - `EncodeOptions` uses its `Text` impl (the `output_format` value). `ComposeOptions` (5b) is an object visitor with
   `text_names!` for `ComposeBackground` (`transparent`, `file_colour`) and `OverMath` (`exact`, `libwebp`). Later
   option types (steps, run options) are added the same way, and to the `options_text` fuzz target (kind = first
-  byte modulo the number of kinds).
+  byte modulo the number of kinds; 5c1 added kind 4, one step).
 
 ## Animations (`imaging/anim.rs`, 4f1)
 

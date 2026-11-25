@@ -5,14 +5,19 @@
 use super::io::{text_names, Ctx, Dir, Obj, ReadEnv, Text, WriteEnv};
 use super::{inline, Sources};
 use crate::data::{self, DataError, Document, ReadOptions, Value};
-use crate::imaging::{ComposeBackground, ComposeOptions, ConvertOptions, EncodeOptions, OpenOptions, OverMath};
+use crate::imaging::adjust::{AdjustOptions, AutoLevels, HistogramOptions};
+use crate::imaging::composite::{BlendMode, Composite};
+use crate::imaging::filter::EdgeDetect;
+use crate::imaging::{
+    ComposeBackground, ComposeOptions, ConvertOptions, EncodeOptions, OpenOptions, OverMath, QuantizeOptions,
+};
 use std::path::{Path, PathBuf};
 
-/// Option text names no files: a visitor asking for one gets this error.
+/// Option text names no files: a visitor asking for a picture not in the sources gets this error.
 fn no_files(p: &Path) -> std::io::Result<Vec<u8>> {
     Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        format!("option text cannot name files ({})", p.display()),
+        std::io::ErrorKind::NotFound,
+        format!("no picture or data named \"{}\" was given (bk_img_sources_add_image)", p.display()),
     ))
 }
 
@@ -180,4 +185,134 @@ impl ComposeOptions {
     pub fn to_text(&self) -> Result<String, DataError> {
         write_obj(self, compose_fields)
     }
+}
+
+// ---- option sets of the C and Python operations (5c2) ----
+
+/// Reads option text whose visitor may name pictures: they are taken from `sources` (a name not there is an
+/// error naming it); files are never read.
+fn read_in<T>(
+    text: &str,
+    sources: &mut Sources,
+    f: impl FnOnce(&mut Ctx<'_>, data::Node<'_>) -> Option<T>,
+) -> Result<T, DataError> {
+    let doc = Document::read_json(text.as_bytes(), &ReadOptions::default())?;
+    let root =
+        doc.node(doc.root()).ok_or_else(|| DataError::new(data::Pos::default(), "the option text holds no value"))?;
+    let env = ReadEnv {
+        base: PathBuf::new(),
+        files: &no_files,
+        open: OpenOptions::default(),
+        sources: std::mem::take(sources),
+    };
+    let mut c = Ctx::new(Dir::Read(env));
+    let out = f(&mut c, root);
+    if let Dir::Read(r) = &mut c.dir {
+        *sources = std::mem::take(&mut r.sources);
+    }
+    match (c.err, out) {
+        (Some(e), _) => Err(e),
+        (None, Some(v)) => Ok(v),
+        (None, None) => Err(DataError::new(data::Pos::default(), "the option text could not be read")),
+    }
+}
+
+/// Writes options whose visitor may hold pictures, written as their names in `sources`.
+fn write_in(sources: &Sources, f: impl FnOnce(&mut Ctx<'_>) -> Option<Value>) -> Result<String, DataError> {
+    let mut c = Ctx::new(Dir::Write(WriteEnv { base: PathBuf::new(), sources: Some(sources) }));
+    let out = f(&mut c);
+    match (c.err, out) {
+        (Some(e), _) => Err(e),
+        (None, Some(v)) => Ok(inline(&v)),
+        (None, None) => Err(DataError::new(data::Pos::default(), "the options could not be written")),
+    }
+}
+
+/// [`blend`](crate::imaging::composite::blend)'s settings as text: `mode` (`"normal"`), `light`, `dither`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct BlendText {
+    pub(crate) mode: BlendMode,
+    pub(crate) base: AdjustOptions,
+}
+
+fn blend_fields(o: &mut Obj<'_, '_, '_>, v: &mut BlendText) {
+    o.opt("mode", &mut v.mode, &BlendMode::Normal);
+    super::steps::adjust_base(o, &mut v.base);
+}
+
+pub(crate) fn blend_from_text(text: &str) -> Result<BlendText, DataError> {
+    read_obj(text, BlendText::default(), blend_fields)
+}
+
+pub(crate) fn blend_to_text(v: &BlendText) -> Result<String, DataError> {
+    write_obj(v, blend_fields)
+}
+
+/// [`composite`](crate::imaging::composite::composite)'s settings as text: the overlay step's compositing keys
+/// (`x`, `y`, `op`, `blend`, `opacity`, `mask`, `luma_weights`, `light`, `dither`), the mask's image from `sources`.
+pub(crate) fn composite_from_text(text: &str, sources: &mut Sources) -> Result<Composite, DataError> {
+    read_in(text, sources, |c, n| {
+        let mut v = Composite::default();
+        let mut o = Obj::new(c, Some(n))?;
+        super::steps::composite(&mut o, &mut v);
+        o.finish()?;
+        Some(v)
+    })
+}
+
+pub(crate) fn composite_to_text(v: &Composite, sources: &Sources) -> Result<String, DataError> {
+    let mut w = v.clone();
+    write_in(sources, |c| {
+        let mut o = Obj::new(c, None)?;
+        super::steps::composite(&mut o, &mut w);
+        o.finish()
+    })
+}
+
+fn histogram_fields(o: &mut Obj<'_, '_, '_>, v: &mut HistogramOptions) {
+    const MSG: &str = "a histogram has 1..=16777216 bins over a finite range";
+    let d = HistogramOptions::default();
+    o.opt("bins", &mut v.bins, &d.bins);
+    o.check("bins", (1..=1 << 24).contains(&v.bins), MSG);
+    o.opt("range", &mut v.range, &d.range);
+    o.check("range", v.range[0].is_finite() && v.range[1].is_finite() && v.range[0] < v.range[1], MSG);
+    o.opt("skip_transparent", &mut v.skip_transparent, &d.skip_transparent);
+    o.opt("luma", &mut v.luma, &d.luma);
+}
+
+/// [`histogram`](crate::imaging::adjust::histogram)'s options as text: `bins` (4096), `range` (`[0, 1]`),
+/// `skip_transparent`, `luma` (false); threads and the cancel flag are the caller's.
+pub(crate) fn histogram_from_text(text: &str) -> Result<HistogramOptions, DataError> {
+    read_obj(text, HistogramOptions::default(), histogram_fields)
+}
+
+pub(crate) fn histogram_to_text(v: &HistogramOptions) -> Result<String, DataError> {
+    write_obj(v, histogram_fields)
+}
+
+/// The detect_edges step's keys (`operator`, `scale`, `direction`, `edge`, `light`, `dither`).
+pub(crate) fn edges_from_text(text: &str) -> Result<EdgeDetect, DataError> {
+    read_obj(text, EdgeDetect::default(), super::steps::detect_edges)
+}
+
+pub(crate) fn edges_to_text(v: &EdgeDetect) -> Result<String, DataError> {
+    write_obj(v, super::steps::detect_edges)
+}
+
+/// The auto_levels step's keys (`clip`, `light`, `dither`).
+pub(crate) fn auto_levels_from_text(text: &str) -> Result<AutoLevels, DataError> {
+    read_obj(text, AutoLevels::default(), super::steps::auto_levels)
+}
+
+pub(crate) fn auto_levels_to_text(v: &AutoLevels) -> Result<String, DataError> {
+    write_obj(v, super::steps::auto_levels)
+}
+
+/// The quantize step's keys (`colors`, `refine`, `reserve`, `dither`).
+pub(crate) fn quantize_from_text(text: &str) -> Result<QuantizeOptions, DataError> {
+    read_obj(text, QuantizeOptions::default(), super::steps::quantize_step)
+}
+
+pub(crate) fn quantize_to_text(v: &QuantizeOptions) -> Result<String, DataError> {
+    write_obj(v, super::steps::quantize_step)
 }

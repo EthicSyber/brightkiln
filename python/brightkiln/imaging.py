@@ -40,7 +40,8 @@ __all__ = [
     "Decoded", "ImagingWarning", "Probe", "decode", "open", "encode", "save", "probe", "default_options",
     "normalize_options", "ImagingError", "LimitError", "FormatError", "ImagingIOError", "InvalidError", "Cancelled",
     "Animation", "Frame", "DecodedAnimation", "decode_animated", "open_animated", "encode_animated", "save_animated",
-    "TiffPage", "tiff_pages", "encode_pages", "TextEntry", "Chunk", "Segment",
+    "TiffPage", "tiff_pages", "encode_pages", "TextEntry", "Chunk", "Segment", "INDEXED8", "step_names",
+    "normalize_step",
 ]
 
 # ------------------------------------------------------------------ the C side
@@ -108,6 +109,10 @@ class _Text(Structure):
     _fields_ = [("key", c_char_p), ("key_len", c_size_t), ("value", c_char_p), ("value_len", c_size_t),
                 ("language", c_char_p), ("language_len", c_size_t), ("translated_key", c_char_p),
                 ("translated_key_len", c_size_t), ("kind", c_uint32), ("compressed", c_uint8)]
+
+
+class _Image(Structure):
+    _fields_ = [("raster", c_void_p), ("meta", c_void_p)]
 
 
 _P, _S, _U, _B = c_void_p, c_size_t, c_uint32, c_char_p
@@ -204,12 +209,24 @@ _sig = {
     "bk_img_meta_segment": [_P, _S, POINTER(c_uint8), _P, _S, _PS],
     "bk_img_meta_insert_segment": [_P, _S, c_uint8, _B, _S],
     "bk_img_meta_remove_segment": [_P, _S],
+    "bk_img_sources_new": [_PP],
+    "bk_img_sources_free": [_P],
+    "bk_img_sources_add_image": [_P, _B, _S, _P],
+    "bk_img_sources_add_bytes": [_P, _B, _S, _B, _S],
+    "bk_img_sources_count": [_P, _PS],
+    "bk_img_sources_clear": [_P],
+    "bk_img_step_name": [_S, _P, _S, _PS],
+    "bk_img_step_normalize": [_B, _S, _P, _P, _S, _PS],
+    "bk_img_apply": [_P, _P, _B, _S, _P, _P, POINTER(_Image)],
+    "bk_img_orient": [_P, _U, _PP],
+    "bk_img_auto_orient": [_P, _P, POINTER(_Image)],
 }
 for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
 for _n in ("bk_img_warning_count", "bk_img_raster_live_handles", "bk_img_meta_live_handles",
-           "bk_img_control_live_handles", "bk_img_anim_live_handles"):
+           "bk_img_control_live_handles", "bk_img_anim_live_handles", "bk_img_sources_live_handles",
+           "bk_img_step_count"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 # ------------------------------------------------------------------ errors
@@ -1301,15 +1318,17 @@ def probe(data):
                  out.frames if out.has_frames else None)
 
 
-_OPTION_KINDS = {"open": 0, "encode": 1, "convert": 2, "compose": 3}
+_OPTION_KINDS = {"open": 0, "encode": 1, "convert": 2, "compose": 3, "blend": 4, "composite": 5, "histogram": 6,
+                 "edges": 7, "auto_levels": 8, "quantize": 9}
 
 
 def default_options(kind, format=None):
-    """The default options of `kind` (``"open"``, ``"encode"``, ``"convert"`` or ``"compose"``) as text; for
-    ``"encode"``, the defaults of `format`."""
+    """The default options of `kind` (``"open"``, ``"encode"``, ``"convert"``, ``"compose"``, ``"blend"``,
+    ``"composite"``, ``"histogram"``, ``"edges"``, ``"auto_levels"`` or ``"quantize"``) as text; for ``"encode"``, the
+    defaults of `format`."""
     k = _OPTION_KINDS.get(kind)
     if k is None:
-        raise ValueError(f"unknown option kind {kind!r} (expected open, encode, convert or compose)")
+        raise ValueError(f"unknown option kind {kind!r} (expected {', '.join(_OPTION_KINDS)})")
     f = Format.get(format).number if format is not None else 0
     if k == 1 and format is None:
         raise ValueError("encoding options need a format")
@@ -1321,7 +1340,7 @@ def normalize_options(kind, text):
     written as text first."""
     k = _OPTION_KINDS.get(kind)
     if k is None:
-        raise ValueError(f"unknown option kind {kind!r} (expected open, encode, convert or compose)")
+        raise ValueError(f"unknown option kind {kind!r} (expected {', '.join(_OPTION_KINDS)})")
     t = text.encode("utf-8") if isinstance(text, str) else _text(text)
     return _out(_L.bk_img_options_normalize, k, t, len(t)).decode()
 
@@ -1692,3 +1711,325 @@ def encode_pages(pages, control=None, **options):
         return ctypes.string_at(d, n.value)
     finally:
         _L.bk_buffer_free(d, n.value)
+
+
+# ------------------------------------------------------------------ operations
+
+INDEXED8 = PixelFormat("indexed", "u8")
+
+# Every step name, in the library's order (bk_img_step_name; the tests check it). Each becomes a Raster method
+# taking the step's keys as keyword arguments, except these: `convert` is Raster.convert already (the same
+# operation), and `meta` changes only metadata (use Raster.apply with meta=).
+_STEPS = (
+    "auto_orient", "orient", "rotate", "crop", "pad", "pad_to", "resize", "gaussian_blur", "box_blur", "sharpen",
+    "unsharp_mask", "convolve", "median", "morphology", "add_noise", "detect_edges", "brightness_contrast",
+    "exposure", "gamma", "levels", "curves", "invert", "posterize", "threshold", "hsl", "vibrance", "color_balance",
+    "white_balance", "greyscale", "channel_mixer", "auto_levels", "auto_contrast", "equalize", "set_alpha",
+    "multiply_alpha", "overlay", "convert", "quantize", "transform", "resize_by", "crop_subpixel", "alpha_to_grey",
+    "alpha_from_grey", "meta",
+)
+_NO_METHOD = ("convert", "meta")
+
+
+class _Pictures:
+    """The pictures (rasters) and data (bytes) in a step's options, given to the library as named sources: each
+    Raster or bytes value anywhere in the options becomes a name (``"@0"``, ``"@1"``, ...)."""
+
+    def __init__(self):
+        self._h = None
+        self._n = 0
+
+    def _name(self):
+        if self._h is None:
+            h = c_void_p()
+            _check(_L.bk_img_sources_new(ctypes.byref(h)))
+            self._h = h.value
+        name = f"@{self._n}".encode()
+        self._n += 1
+        return name
+
+    def walk(self, v):
+        if isinstance(v, Raster):
+            name = self._name()
+            _check(_L.bk_img_sources_add_image(self._h, name, len(name), v._handle))
+            return name.decode()
+        if isinstance(v, (bytes, bytearray, memoryview)):
+            name, b = self._name(), bytes(v)
+            _check(_L.bk_img_sources_add_bytes(self._h, name, len(name), b, len(b)))
+            return name.decode()
+        if isinstance(v, dict):
+            return {k: self.walk(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [self.walk(x) for x in v]
+        return v
+
+    @property
+    def handle(self):
+        return self._h
+
+    def close(self):
+        h, self._h = self._h, None
+        if h:
+            _L.bk_img_sources_free(h)
+
+
+def _step_text(step, pics):
+    if isinstance(step, str):
+        return step.encode("utf-8")
+    if isinstance(step, bytes):
+        return step
+    if not isinstance(step, dict) or len(step) != 1:
+        raise TypeError("a step is a dict with one key, the step's name ({\"invert\": {}}), or its JSON text")
+    return _text(pics.walk(step))
+
+
+def _apply(raster, step, meta, control):
+    if meta is not None and not isinstance(meta, Meta):
+        raise TypeError(f"meta must be an imaging.Meta, not {type(meta).__name__}")
+    pics = _Pictures()
+    try:
+        t = _step_text(step, pics)
+        out = _Image()
+        _check(_L.bk_img_apply(raster._handle, meta._h if meta is not None else None, t, len(t), pics.handle,
+                               _ctl(control), ctypes.byref(out)))
+    finally:
+        pics.close()
+    r, m = Raster._adopt(out.raster), Meta._adopt(out.meta)
+    return (r, m) if meta is not None else r
+
+
+def _raster_apply(self, step, meta=None, control=None):
+    """Applies one step: `step` is a dict with one key, the step's name, holding its options as the pipeline
+    document writes them (``{"resize": {"long_edge": 1200, "only_shrink": True}}``), or that JSON text. Rasters
+    and bytes anywhere in the options are the step's pictures and data (an overlay's ``image``, a mask's
+    ``image``, ``alpha_from_grey``'s ``grey``, ``set_icc``'s ``file``). Gives a new Raster, or ``(Raster, Meta)``
+    when `meta` is given (only ``auto_orient`` and ``meta`` change it); `control` gives the threads and a cancel
+    flag checked while the step runs. Option errors raise `brightkiln.data.DataError`; the step's own errors its
+    `ImagingError`."""
+    return _apply(self, step, meta, control)
+
+
+def _raster_index(self, palette, dither="none", control=None):
+    """An indexed copy mapped onto `palette` (a list of (r, g, b[, a]) byte tuples, at most 256; nearest colour,
+    first on a tie), with `dither` (``"none"``, ``{"ordered": {"size": 4}}``, ``{"diffusion": {"kernel":
+    "floyd_steinberg", "serpentine": True}}``): the convert step to `INDEXED8`."""
+    pal = [list(c) + [255] if len(c) == 3 else list(c) for c in (tuple(c) for c in palette)]
+    return self.convert(INDEXED8, control=control, palette=pal, dither=dither)
+
+
+def _raster_dither(self, format, dither, control=None, **options):
+    """A copy in `format` with `dither` where precision shrinks (``{"ordered": {"size": 8}}``, ``{"diffusion":
+    {"kernel": "atkinson", "serpentine": False}}``): the convert step with that dither."""
+    return self.convert(format, control=control, dither=dither, **options)
+
+
+def _step_method(name):
+    def method(self, meta=None, control=None, **options):
+        return _apply(self, {name: options}, meta, control)
+
+    method.__name__ = name
+    method.__qualname__ = f"Raster.{name}"
+    method.__doc__ = (f"The ``{name}`` step with its keys as keyword arguments (as the pipeline document writes "
+                      f"them; Rasters and bytes are its pictures and data): a new Raster, or ``(Raster, Meta)`` "
+                      f"when `meta` is given. See `Raster.apply`.")
+    return method
+
+
+Raster.apply = _raster_apply
+Raster.index = _raster_index
+Raster.dither = _raster_dither
+for _n in _STEPS:
+    if _n not in _NO_METHOD:
+        setattr(Raster, _n, _step_method(_n))
+
+
+def step_names():
+    """Every step name the library knows, in its order (``"auto_orient"``, ``"orient"``, ...)."""
+    return tuple(_out(_L.bk_img_step_name, i, guess=32).decode() for i in range(_L.bk_img_step_count()))
+
+
+def normalize_step(step):
+    """A step (a dict or JSON text) read and written back in its normal form: one line, values equal to their
+    defaults left out (pictures given as Rasters come back as their names, ``"@0"``, ...)."""
+    pics = _Pictures()
+    try:
+        t = _step_text(step, pics)
+        return _out(_L.bk_img_step_normalize, t, len(t), pics.handle).decode()
+    finally:
+        pics.close()
+
+
+# ------------------------------------------------------------------ two images and data out (5c2)
+
+class _HistInfo(Structure):
+    _fields_ = [("depth", c_uint32), ("bins", c_size_t), ("channels", c_uint32), ("has_luma", c_uint8),
+                ("range", c_float * 2), ("pixels", c_uint64)]
+
+
+class _ChannelCounts(Structure):
+    _fields_ = [("below", c_uint64), ("above", c_uint64), ("nan", c_uint64), ("total", c_uint64)]
+
+
+_HIST_LUMA = 0xFFFFFFFF
+_sig2 = {
+    "bk_img_blend": [_P, _P, _B, _S, _P, _PP],
+    "bk_img_composite": [_P, _P, _B, _S, _P, _P, _PP],
+    "bk_img_histogram": [_P, _B, _S, _P, _PP],
+    "bk_img_histogram_free": [_P],
+    "bk_img_histogram_info": [_P, POINTER(_HistInfo)],
+    "bk_img_histogram_bins": [_P, _U, POINTER(c_uint64), _S, _PS],
+    "bk_img_histogram_channel": [_P, _U, POINTER(_ChannelCounts)],
+    "bk_img_auto_levels_settings": [_P, _B, _S, _P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_auto_contrast_settings": [_P, _B, _S, _P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_edges": [_P, _B, _S, _P, _PP, _PP],
+    "bk_img_quantize": [POINTER(c_void_p), _S, _B, _S, _P, _P, _PS],
+    "bk_img_uniform_palette": [c_uint8, c_uint8, c_uint8, _P, _PS],
+    "bk_img_grey_palette": [_U, _P, _PS],
+}
+for _n, _a in _sig2.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+_L.bk_img_histogram_live_handles.restype, _L.bk_img_histogram_live_handles.argtypes = c_size_t, []
+
+
+def _raster_arg(r, name):
+    if not isinstance(r, Raster):
+        raise TypeError(f"{name} must be an imaging.Raster, not {type(r).__name__}")
+    return r._handle
+
+
+def blend(dst, src, mode="normal", control=None, **options):
+    """`src` blended over `dst` (the same size) with `mode` (``"normal"``, ``"multiply"``, ``"screen"``, ...; the
+    overlay step's blend modes), and ``light`` / ``dither`` keyword arguments: a new Raster."""
+    t = _text(dict(mode=mode, **options))
+    h = c_void_p()
+    _check(_L.bk_img_blend(_raster_arg(dst, "dst"), _raster_arg(src, "src"), t, len(t), _ctl(control),
+                           ctypes.byref(h)))
+    return Raster._adopt(h.value)
+
+
+def composite(dst, src, mask=None, control=None, **options):
+    """`src` composited onto `dst` (any sizes) with the overlay step's compositing keys as keyword arguments
+    (``x``, ``y``, ``op="over"``, ``blend="normal"``, ``opacity``, ``luma_weights``, ``light``, ``dither``); `mask`
+    is a Raster (coverage from it, placed at the source's offset) or a dict ``{"image": raster, "offset": (x, y),
+    "channel": "alpha"}``. A new Raster the destination's size."""
+    if mask is not None:
+        options["mask"] = {"image": mask} if isinstance(mask, Raster) else mask
+    pics = _Pictures()
+    try:
+        t = _text(pics.walk(options))
+        h = c_void_p()
+        _check(_L.bk_img_composite(_raster_arg(dst, "dst"), _raster_arg(src, "src"), t, len(t), pics.handle,
+                                   _ctl(control), ctypes.byref(h)))
+    finally:
+        pics.close()
+    return Raster._adopt(h.value)
+
+
+ChannelCounts = _namedtuple("ChannelCounts", "bins below above nan total")
+ChannelCounts.__doc__ = """One channel's counts: `bins` (a list, or a numpy uint64 array), the float values `below`
+and `above` the range, the NaNs, and the `total`."""
+
+
+class Histogram(_namedtuple("Histogram", "depth range pixels channels luma")):
+    """A histogram (`histogram`): the `depth` counted at (``"u8"``, ``"u16"``, ``"f32"``), the float `range`, the
+    `pixels` counted, one `ChannelCounts` per stored channel in `channels`, and `luma` (or None)."""
+
+    __slots__ = ()
+
+
+def histogram(raster, numpy=None, control=None, **options):
+    """Counts `raster`'s stored values (keyword arguments ``bins=4096`` and ``range=(0, 1)`` for float images,
+    ``skip_transparent``, ``luma``): a `Histogram`. Bins are numpy arrays when `numpy` is true, or by default when
+    numpy can be imported; else lists."""
+    if numpy is None:
+        try:
+            import numpy as np
+        except ImportError:
+            np = None
+    else:
+        np = _numpy() if numpy else None
+    t = _text(options)
+    h = c_void_p()
+    _check(_L.bk_img_histogram(_raster_arg(raster, "raster"), t, len(t), _ctl(control), ctypes.byref(h)))
+    try:
+        info = _HistInfo()
+        _check(_L.bk_img_histogram_info(h, ctypes.byref(info)))
+
+        def one(ch):
+            arr = (c_uint64 * max(info.bins, 1))()
+            n = c_size_t()
+            _check(_L.bk_img_histogram_bins(h, ch, arr, info.bins, ctypes.byref(n)))
+            cc = _ChannelCounts()
+            _check(_L.bk_img_histogram_channel(h, ch, ctypes.byref(cc)))
+            bins = np.ctypeslib.as_array(arr)[:n.value].copy() if np is not None else list(arr[:n.value])
+            return ChannelCounts(bins, cc.below, cc.above, cc.nan, cc.total)
+
+        chans = [one(i) for i in range(info.channels)]
+        luma = one(_HIST_LUMA) if info.has_luma else None
+        return Histogram(_DEPTHS[info.depth], (info.range[0], info.range[1]), info.pixels, chans, luma)
+    finally:
+        _L.bk_img_histogram_free(h)
+
+
+def _settings(fn, raster, control, options):
+    t = _text(options)
+    d, n = POINTER(c_uint8)(), c_size_t()
+    _check(fn(_raster_arg(raster, "raster"), t, len(t), _ctl(control), ctypes.byref(d), ctypes.byref(n)))
+    try:
+        return _json.loads(ctypes.string_at(d, n.value).decode("utf-8"))
+    finally:
+        _L.bk_buffer_free(d, n.value)
+
+
+def auto_levels_settings(raster, control=None, **options):
+    """The levels the auto_levels step would apply to `raster` (keyword arguments ``clip``, ``light``,
+    ``dither``), as a levels step (``{"levels": {...}}``) for `Raster.apply`."""
+    return _settings(_L.bk_img_auto_levels_settings, raster, control, options)
+
+
+def auto_contrast_settings(raster, control=None, **options):
+    """As `auto_levels_settings`, for the auto_contrast step (one master range for every colour channel)."""
+    return _settings(_L.bk_img_auto_contrast_settings, raster, control, options)
+
+
+def edges(raster, control=None, **options):
+    """Edge detection with the detect_edges step's keyword arguments (``operator``, ``scale``, ``direction``,
+    ``edge``, ``light``, ``dither``): ``(magnitude, direction)``, `direction` a grey float Raster of radians when
+    ``direction=True``, else None."""
+    t = _text(options)
+    m, d = c_void_p(), c_void_p()
+    _check(_L.bk_img_edges(_raster_arg(raster, "raster"), t, len(t), _ctl(control), ctypes.byref(m),
+                           ctypes.byref(d)))
+    return Raster._adopt(m.value), (Raster._adopt(d.value) if d.value else None)
+
+
+def _palette(fn, *args):
+    buf = ctypes.create_string_buffer(1024)
+    n = c_size_t()
+    _check(fn(*args, buf, ctypes.byref(n)))
+    raw = buf.raw[:n.value * 4]
+    return [tuple(raw[i:i + 4]) for i in range(0, len(raw), 4)]
+
+
+def quantize(rasters, control=None, **options):
+    """One palette (a list of (r, g, b, a) byte tuples) for a Raster or a list of them together, with the
+    quantize step's keyword arguments (``colors=256``, ``refine=3``, ``reserve=[...]``)."""
+    rs = [rasters] if isinstance(rasters, Raster) else list(rasters)
+    arr = (c_void_p * max(len(rs), 1))(*[_raster_arg(r, "rasters") for r in rs])
+    t = _text(options)
+    return _palette(_L.bk_img_quantize, arr, len(rs), t, len(t), _ctl(control))
+
+
+def uniform_palette(r, g, b):
+    """`r` x `g` x `b` evenly spaced opaque colours (at most 256), red changing slowest."""
+    return _palette(_L.bk_img_uniform_palette, _uint(r, "r", 8), _uint(g, "g", 8), _uint(b, "b", 8))
+
+
+def grey_palette(n):
+    """`n` (1 to 256) evenly spaced opaque greys from black to white (one grey is black)."""
+    return _palette(_L.bk_img_grey_palette, _uint(n, "n"))
+
+
+__all__ += ["blend", "composite", "histogram", "Histogram", "ChannelCounts", "auto_levels_settings",
+            "auto_contrast_settings", "edges", "quantize", "uniform_palette", "grey_palette"]

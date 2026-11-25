@@ -11,6 +11,7 @@ use crate::data::DataError;
 use crate::ffi_collide::{fail, lock, out, put, yes};
 use crate::ffi_data::{clear_err, derr};
 use crate::ffi_ecs::{add, find, free, table, Table};
+use crate::imaging::batch::text_options as topt;
 use crate::imaging::{
     self, Background, Chromaticities, ColorSpace, ConvertOptions, Density, DensityUnit, Depth, EncodeOptions,
     ErrorKind, Format, IccProfile, ImageMeta, ImagingError, Mode, OpenOptions, Orientation, PixelFormat, Raster,
@@ -94,6 +95,18 @@ pub const BK_IMG_OPTIONS_ENCODE: u32 = 1;
 pub const BK_IMG_OPTIONS_CONVERT: u32 = 2;
 /// Canvas options (`bk_img_anim_compose`, `bk_img_anim_canvases`).
 pub const BK_IMG_OPTIONS_COMPOSE: u32 = 3;
+/// Blending options (`bk_img_blend`).
+pub const BK_IMG_OPTIONS_BLEND: u32 = 4;
+/// Compositing options (`bk_img_composite`; a mask names a picture, which this kind's normal form cannot look up).
+pub const BK_IMG_OPTIONS_COMPOSITE: u32 = 5;
+/// Histogram options (`bk_img_histogram`).
+pub const BK_IMG_OPTIONS_HISTOGRAM: u32 = 6;
+/// Edge detection options (`bk_img_edges`).
+pub const BK_IMG_OPTIONS_EDGES: u32 = 7;
+/// Auto levels and auto contrast options (`bk_img_auto_levels_settings`, `bk_img_auto_contrast_settings`).
+pub const BK_IMG_OPTIONS_AUTO_LEVELS: u32 = 8;
+/// Palette options (`bk_img_quantize`).
+pub const BK_IMG_OPTIONS_QUANTIZE: u32 = 9;
 
 /// sRGB rendering intent (`BkImgMetaFields.srgb_intent`): perceptual.
 pub const BK_IMG_INTENT_PERCEPTUAL: u32 = 0;
@@ -761,7 +774,7 @@ pub unsafe extern "C" fn bk_img_warning(
 
 // ------------------------------------------------------------------ option text
 
-/// The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for decoding, conversion and canvases; for
+/// The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for every kind but encoding; for
 /// encoding, the defaults of `format` (`BK_IMG_FORMAT_*`, ignored for the other kinds) written in full, such as
 /// `{"png": {}}` or `"qoi"`. Written as `bk_img_warning`'s message.
 #[no_mangle]
@@ -778,6 +791,12 @@ pub unsafe extern "C" fn bk_img_options_default(
             BK_IMG_OPTIONS_ENCODE => EncodeOptions::for_format(format_in(format)?).map_err(ierr)?.to_text(),
             BK_IMG_OPTIONS_CONVERT => ConvertOptions::default().to_text(),
             BK_IMG_OPTIONS_COMPOSE => imaging::ComposeOptions::default().to_text(),
+            BK_IMG_OPTIONS_BLEND => topt::blend_to_text(&Default::default()),
+            BK_IMG_OPTIONS_COMPOSITE => topt::composite_to_text(&Default::default(), &Default::default()),
+            BK_IMG_OPTIONS_HISTOGRAM => topt::histogram_to_text(&Default::default()),
+            BK_IMG_OPTIONS_EDGES => topt::edges_to_text(&Default::default()),
+            BK_IMG_OPTIONS_AUTO_LEVELS => topt::auto_levels_to_text(&Default::default()),
+            BK_IMG_OPTIONS_QUANTIZE => topt::quantize_to_text(&Default::default()),
             k => return Err(bad(format!("unknown option kind {k} (BK_IMG_OPTIONS_*)"))),
         }
         .map_err(terr)?;
@@ -808,6 +827,22 @@ pub unsafe extern "C" fn bk_img_options_normalize(
             },
             BK_IMG_OPTIONS_CONVERT => convert_text(text, text_len)?.to_text(),
             BK_IMG_OPTIONS_COMPOSE => crate::ffi_imaging_anim::compose_text(text, text_len)?.to_text(),
+            k @ BK_IMG_OPTIONS_BLEND..=BK_IMG_OPTIONS_QUANTIZE => {
+                let t = opt_text(text, text_len, "option text")?.unwrap_or("{}");
+                match k {
+                    BK_IMG_OPTIONS_BLEND => topt::blend_from_text(t).and_then(|v| topt::blend_to_text(&v)),
+                    BK_IMG_OPTIONS_COMPOSITE => {
+                        let mut src = Default::default();
+                        topt::composite_from_text(t, &mut src).and_then(|v| topt::composite_to_text(&v, &src))
+                    }
+                    BK_IMG_OPTIONS_HISTOGRAM => topt::histogram_from_text(t).and_then(|v| topt::histogram_to_text(&v)),
+                    BK_IMG_OPTIONS_EDGES => topt::edges_from_text(t).and_then(|v| topt::edges_to_text(&v)),
+                    BK_IMG_OPTIONS_AUTO_LEVELS => {
+                        topt::auto_levels_from_text(t).and_then(|v| topt::auto_levels_to_text(&v))
+                    }
+                    _ => topt::quantize_from_text(t).and_then(|v| topt::quantize_to_text(&v)),
+                }
+            }
             k => return Err(bad(format!("unknown option kind {k} (BK_IMG_OPTIONS_*)"))),
         }
         .map_err(terr)?;
@@ -1184,7 +1219,8 @@ pub unsafe extern "C" fn bk_img_raster_set_palette(raster: *mut BkImgRaster, col
 
 /// A new raster: a copy in `format`, converted with conversion options as text (`BK_IMG_OPTIONS_CONVERT`;
 /// empty text: the defaults) on the control's threads (null control: all cores). Converting to indexed pixels
-/// needs `"palette"` in the options unless the raster is already indexed.
+/// needs `"palette"` in the options unless the raster is already indexed. The control's cancel flag stops the
+/// conversion while it runs (`BK_ERR_CANCELLED`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_raster_convert(
     raster: *const BkImgRaster,
@@ -1199,8 +1235,14 @@ pub unsafe extern "C" fn bk_img_raster_convert(
         let r = self::raster(raster)?;
         let f = pixel_format(format)?;
         let mut opts = convert_text(options, options_len)?;
-        opts.threads = ctl(control)?.0;
-        *o = new_raster(r.convert(f, &opts).map_err(ierr)?);
+        let (threads, cancel) = ctl(control)?;
+        opts.threads = threads;
+        let run = imaging::Runner::new(threads);
+        let run = match cancel {
+            Some(c) => run.with_cancel(c),
+            None => run,
+        };
+        *o = new_raster(r.convert_on(f, &opts, &run).map_err(ierr)?);
         Ok(BK_OK)
     })
 }

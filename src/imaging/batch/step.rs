@@ -11,7 +11,7 @@ use crate::imaging::filter::{
     self, AddNoise, BoxBlur, Convolve, EdgeDetect, FilterOptions, GaussianBlur, Median, Morphology, Sharpen,
     UnsharpMask,
 };
-use crate::imaging::resample::{self, crop::copy_region, Transform};
+use crate::imaging::resample::{self, crop::copy_region, Affine, Transform};
 use crate::imaging::{
     auto_orient, ConvertOptions, Density, Edge, IccProfile, ImageMeta, ImagingError, Orientation, PixelFormat,
     QuantizeOptions, Raster, Runner, TextEntry, Timestamp,
@@ -154,6 +154,45 @@ pub enum Step {
     },
     /// Makes the image indexed: [`Raster::to_indexed`] (on an animation, one palette for every frame).
     Quantize(QuantizeOptions),
+    /// Maps the image through an affine map (moves, scales, turns, shears; source to output):
+    /// [`resample::transform`].
+    Transform {
+        /// The map.
+        matrix: Affine,
+        /// The sampler, output frame, edge and light.
+        transform: Transform,
+    },
+    /// Scales the image by factors, the size rounded to whole pixels: [`resample::resize_by`].
+    ResizeBy {
+        /// The horizontal factor (finite, above 0).
+        sx: f64,
+        /// The vertical factor (finite, above 0).
+        sy: f64,
+        /// The sampler, source window, edge and light.
+        options: resample::Resize,
+    },
+    /// A region at a sub-pixel position, resampled: [`resample::crop_subpixel`].
+    CropSubpixel {
+        /// The region's left edge, in source pixels.
+        x: f64,
+        /// The region's top edge, in source pixels.
+        y: f64,
+        /// The width.
+        width: u32,
+        /// The height.
+        height: u32,
+        /// The sampler, edge and light (the source window is the region).
+        options: resample::Resize,
+    },
+    /// The image's alpha as a grey image: [`adjust::alpha_to_grey`].
+    AlphaToGrey,
+    /// Takes alpha from a grey image of the same size: [`adjust::alpha_from_grey`].
+    AlphaFromGrey {
+        /// The grey image (cloning a raster shares its tiles).
+        grey: Raster,
+        /// Light, dither, threads and cancel flag.
+        base: AdjustOptions,
+    },
     /// Changes the metadata: see [`MetaEdit`].
     Meta(MetaEdit),
     /// Code of your own: see [`CustomStep`].
@@ -207,6 +246,11 @@ impl Step {
             Step::Overlay(_) => "overlay",
             Step::Convert { .. } => "convert",
             Step::Quantize(_) => "quantize",
+            Step::Transform { .. } => "transform",
+            Step::ResizeBy { .. } => "resize_by",
+            Step::CropSubpixel { .. } => "crop_subpixel",
+            Step::AlphaToGrey => "alpha_to_grey",
+            Step::AlphaFromGrey { .. } => "alpha_from_grey",
             Step::Meta(_) => "meta",
             Step::Custom(c) => &c.name,
         }
@@ -590,9 +634,23 @@ pub(crate) fn run(
             composite::composite(&r, &img, &c)?
         }
         Step::Convert { format, options } => {
-            r.convert(*format, &ConvertOptions { threads: o.threads, ..options.clone() })?
+            r.convert_on(*format, &ConvertOptions { threads: o.threads, ..options.clone() }, &o.runner())?
         }
-        Step::Quantize(q) => r.to_indexed(&QuantizeOptions { threads: o.threads, ..q.clone() })?,
+        Step::Quantize(q) => r.to_indexed_on(&QuantizeOptions { threads: o.threads, ..q.clone() }, &o.runner())?,
+        Step::Transform { matrix, transform } => {
+            let t = Transform { base: fo(&transform.base, o), ..transform.clone() };
+            resample::transform(&r, matrix, &t)?
+        }
+        Step::ResizeBy { sx, sy, options } => {
+            let opts = resample::Resize { base: fo(&options.base, o), ..options.clone() };
+            resample::resize_by(&r, *sx, *sy, &opts)?
+        }
+        Step::CropSubpixel { x, y, width, height, options } => {
+            let opts = resample::Resize { base: fo(&options.base, o), ..options.clone() };
+            resample::crop_subpixel(&r, *x, *y, *width, *height, &opts)?
+        }
+        Step::AlphaToGrey => adjust::alpha_to_grey(&r)?,
+        Step::AlphaFromGrey { grey, base } => adjust::alpha_from_grey(&r, grey, &ao(base, o))?,
         Step::Meta(e) => {
             e.apply(&mut meta);
             r

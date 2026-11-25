@@ -713,7 +713,7 @@ fn option_text_normalizes_and_reports_its_place() {
     );
     assert_eq!(norm(BK_IMG_OPTIONS_CONVERT, r#"{"luma_linear": false}"#).unwrap(), "{}");
     assert_eq!(norm(BK_IMG_OPTIONS_ENCODE, ""), Err(BK_ERR_INVALID));
-    assert_eq!(norm(9, "{}"), Err(BK_ERR_INVALID));
+    assert_eq!(norm(99, "{}"), Err(BK_ERR_INVALID));
     // errors carry line, column and path, as in Rust
     for (kind, text) in [
         (BK_IMG_OPTIONS_ENCODE, "{\"jpeg\": {\n  \"quality\": 101}}"),

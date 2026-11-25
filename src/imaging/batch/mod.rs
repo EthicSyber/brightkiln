@@ -176,6 +176,11 @@
 //! | `overlay` | `image` **required** (a path), `anchor` (`"centre"`), `margin` (`[0, 0]`), `scale` (`"none"`, `{"width": fraction}` or `{"fixed": [w, h]}`), `x`, `y` (0), `op` (`"over"`; `"clear"`, `"source"`, `"destination"`, `"destination_over"`, `"in"`, `"destination_in"`, `"out"`, `"destination_out"`, `"atop"`, `"destination_atop"`, `"xor"`, `"lighter"`), `blend` (`"normal"`; `"multiply"`, `"screen"`, `"overlay"`, `"darken"`, `"lighten"`, `"color_dodge"`, `"color_burn"`, `"hard_light"`, `"soft_light"`, `"difference"`, `"exclusion"`, `"add"`, `"subtract"`, `"divide"`, `"hue"`, `"saturation"`, `"color"`, `"luminosity"`), `opacity` (1), `mask` (`{"image" required, "offset": [x, y], "channel": "auto"/"grey"/"alpha"/"luma"}`, none), `luma_weights` (Rec. 709) |
 //! | `convert` | `format` **required** (a pixel format), `background` (colour, none), `luma_weights` (Rec. 709), `luma_linear` (false), `palette` (entries, none), `dither` (`"none"`) |
 //! | `quantize` | `colors` (256), `refine` (3), `reserve` (`[]`), `dither` (`"none"`) |
+//! | `transform` | one map: `matrix` (`[a, b, c, d, e, f]`: x' = a·x + b·y + c, y' = d·x + e·y + f) or `moves` (a list of `{"translate": [x, y]}`, `{"scale": [x, y]}`, `{"rotate": degrees}`, `{"rotate_about": [degrees, x, y]}`, `{"shear": [x, y]}`, `{"flip_h": width}`, `{"flip_v": height}`, applied in order and written back as the matrix); then `sampler` (`"lanczos3"`), `frame` (`"fit"`), `edge` (`"transparent"`) |
+//! | `resize_by` | `sx`, `sy` **required**, `sampler` (`"lanczos3"`), `src` (`[x, y, w, h]`, none) |
+//! | `crop_subpixel` | `x`, `y`, `width`, `height` **required**, `sampler` (`"lanczos3"`) |
+//! | `alpha_to_grey` | none |
+//! | `alpha_from_grey` | `grey` **required** (a path: an image of the same size) |
 //! | `meta` | not an object of options but one edit: `"strip_all"`, `{"strip": groups}`, `{"keep_only": groups}`, `{"set_text": {"key", "value"}}`, `{"remove_text": key}`, `{"set_density": {"x", "y", "unit": "unknown"/"meter"/"inch"}}`, `{"set_icc": {"file" required (a path), "name" ("")}}`, `{"set_modified": "YYYY-MM-DDTHH:MM:SS"}`; groups are a list of `"icc"`, `"exif"`, `"text"`, `"density"`, `"modified"`, `"colour"`, `"raw"`, `"other"` |
 //!
 //! **A batch document** has `format` and `version`, then:
@@ -218,15 +223,18 @@ pub use run::{
     AnimationIn, AnimationOut, Batch, DryRun, Existing, OnItemFn, Output, OutputFolder, OutputFormat, Progress,
     ProgressSnapshot, RunOptions, SinkFn,
 };
+pub(crate) use step::run as run_step;
 pub use step::{CustomFn, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Step};
 pub use template::{Template, TemplateError};
+pub(crate) use text::options as text_options;
+pub(crate) use text::STEP_NAMES;
 pub use text::{FileFn, LoadOptions, Sources};
 
 use super::adjust::histogram::{apply_auto, auto_many, equalize_many};
-use super::quantize::quantize_with;
+use super::quantize::quantize_on;
 use super::{
     AnimatedRaster, ComposeOptions, ConvertOptions, Depth, ErrorKind, ImageMeta, ImagingError, Limits, Mode,
-    PixelFormat, QuantizeOptions, Raster,
+    PixelFormat, QuantizeOptions, Raster, Runner,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -249,6 +257,15 @@ pub struct ApplyOptions {
 impl ApplyOptions {
     fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+
+    /// A runner on the run's threads, stopping when its cancel flag is set.
+    pub(crate) fn runner(&self) -> Runner {
+        let r = Runner::new(self.threads);
+        match &self.cancel {
+            Some(c) => r.with_cancel(c.clone()),
+            None => r,
+        }
     }
 }
 
@@ -419,9 +436,9 @@ impl Pipeline {
                 Step::Quantize(q) => {
                     let q = QuantizeOptions { threads: o.threads, ..q.clone() };
                     let rgba = ConvertOptions { threads: o.threads, ..ConvertOptions::default() };
-                    let pal =
-                        quantize_with(canv.len(), |k| Ok(canv[k].convert(PixelFormat::RGBA8, &rgba)?.to_bytes()), &q)
-                            .map_err(joint)?;
+                    let run = o.runner();
+                    let pixels = |k: usize| Ok(canv[k].convert_on(PixelFormat::RGBA8, &rgba, &run)?.to_bytes());
+                    let pal = quantize_on(canv.len(), pixels, &q, &run).map_err(joint)?;
                     let co = ConvertOptions {
                         palette: Some(pal),
                         dither: q.dither,
@@ -430,7 +447,7 @@ impl Pipeline {
                     };
                     let ix = PixelFormat::new(Mode::Indexed, Depth::U8);
                     for (k, c) in canv.iter_mut().enumerate() {
-                        *c = c.convert(ix, &co).map_err(|e| (i, Some(k), e))?;
+                        *c = c.convert_on(ix, &co, &run).map_err(|e| (i, Some(k), e))?;
                     }
                 }
                 _ => {

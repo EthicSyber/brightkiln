@@ -14,6 +14,7 @@ import subprocess
 import pytest
 
 from brightkiln import imaging
+from brightkiln.data import DataError
 from brightkiln.imaging import Format, Meta, PixelFormat, Raster
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
@@ -204,3 +205,52 @@ def test_pages_and_entries_match_rust(ref):
         key, opts = kwargs(e["options"])
         with open(folder / e["file"], "rb") as f:
             assert imaging.encode(r, key, meta=m, **opts) == f.read(), e["options"]
+
+
+def _with_pictures(v, pics):
+    """The step's options with the picture names replaced by the rasters (and the ICC name by its bytes)."""
+    if isinstance(v, dict):
+        return {k: (pics[x] if isinstance(x, str) and x in pics and k in ("image", "grey", "file")
+                    else _with_pictures(x, pics)) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_with_pictures(x, pics) for x in v]
+    return v
+
+
+def test_operations_match_rust(ref):
+    """Every step on every source (5c): Raster.apply and the step's method give Rust's pixels, metadata and
+    errors."""
+    folder, cases = ref
+    sources = {s["name"]: raster_of(folder, s["raster"]) for s in cases["sources"]}
+    ran = 0
+    for c in cases["operations"]:
+        r = sources[c["source"]]
+        step = json.loads(c["step"])
+        (name, opts), = step.items()
+        if "text_error" in c:
+            with pytest.raises(DataError) as e:
+                r.apply(step)
+            assert str(e.value) == c["text_error"]
+            continue
+        pics = {k: raster_of(folder, v) for k, v in c["pictures"].items()}
+        pics["icc"] = bytes(c["icc"])
+        step = _with_pictures(step, pics)
+        m = Meta()
+        m.orientation = 6
+        m.text = [imaging.TextEntry("Title", "old")]
+        if "error" in c:
+            with pytest.raises(imaging.ImagingError) as e:
+                r.apply(step, meta=m)
+            check_error(e.value, c["error"])
+            continue
+        got, gm = r.apply(step, meta=m)
+        assert got == raster_of(folder, c["raster"]), c["step"] + " on " + c["source"]
+        want = c["meta"]
+        assert gm.orientation == want["orientation"], c["step"]
+        icc = gm.icc
+        assert (len(icc[1]) if icc else None) == want["icc"], c["step"]
+        assert [[t.key, t.value] for t in gm.text] == c["text"], c["step"]
+        if name not in ("convert", "meta"):
+            assert getattr(r, name)(meta=m, **step[name])[0] == got, c["step"]
+        ran += 1
+    assert ran > 200

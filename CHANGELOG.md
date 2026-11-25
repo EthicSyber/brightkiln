@@ -851,6 +851,39 @@
   `Meta.text` / `png_chunks` / `jpeg_segments` with `add_text`, `remove_text`, `find_text`.
   `tests/ffi_imaging_anim.rs`, the C smoke test, `test_imaging_anim.py` and new `test_imaging_rust.py` sections
   check them against Rust; `options_text` fuzzes the canvas options too.
+- Piece 5c1, single-image operations from C and Python: five new `Step`s, so pipelines gain them too (the pipeline
+  document stays version 1, every existing step's bytes unchanged): `Transform` (`resample::transform`; text
+  `"matrix"` as six numbers or `"moves"`, a list of `translate` / `scale` / `rotate` / `rotate_about` / `shear` /
+  `flip_h` / `flip_v` combined in order with `Affine::then` and written back as the matrix), `ResizeBy`,
+  `CropSubpixel`, `AlphaToGrey` and `AlphaFromGrey` (a picture). `Step::from_text` / `to_text` read and write one
+  step, pictures looked up in a `Sources` first. Convert and quantize steps, and `bk_img_raster_convert`, now stop
+  part way when cancelled (crate-private runner paths: `Raster::convert_on`, `to_indexed_on`, `quantize_on`;
+  results unchanged). C: `bk_img_apply` (any step as text, results in `BkImgImage`), a sources handle
+  (`bk_img_sources_*`: named rasters and bytes, the only place step text takes pictures from in one-off calls),
+  `bk_img_step_count` / `_name` / `_normalize`, `bk_img_orient`, `bk_img_auto_orient`. Python: a `Raster` method
+  per step from one table (`r.gaussian_blur(sigma_x=2)`, `r.resize(long_edge=1200, only_shrink=True)`,
+  `r.transform(moves=[{"rotate": 30}])`; rasters and bytes in the keyword arguments are the step's pictures and
+  data), `Raster.apply`, `index` and `dither` (the convert step), `step_names`, `normalize_step`, `INDEXED8`.
+  `tests/ffi_imaging_ops.rs` (every step on three formats against Rust, cancel while running, hostile arguments),
+  `tests/c/imaging_ops_smoke.c`, `test_imaging_ops.py`, `test_imaging_ops_reference.py` and a `test_imaging_rust.py`
+  section check them; `options_text` fuzzes one step's text.
+- Piece 5c2, two images and data out from C and Python: `bk_img_blend` (`{"mode": ...}`), `bk_img_composite` (the
+  overlay step's compositing keys, the mask by name from a sources handle), histograms (`bk_img_histogram`: a
+  handle with `_info`, `_bins`, `_channel`, `BK_IMG_HIST_LUMA`), `bk_img_auto_levels_settings` /
+  `_auto_contrast_settings` (levels step text, which `bk_img_apply` turns into the auto step's result),
+  `bk_img_edges` (magnitude and direction), `bk_img_quantize` (one palette for one raster or several together, the
+  quantize step's palette), `bk_img_uniform_palette`, `bk_img_grey_palette`; option kinds `BK_IMG_OPTIONS_BLEND`,
+  `_COMPOSITE`, `_HISTOGRAM`, `_EDGES`, `_AUTO_LEVELS`, `_QUANTIZE` for `bk_img_options_default` / `_normalize`.
+  Python: `blend`, `composite` (`mask=` a raster or a dict), `histogram` (`Histogram`, `ChannelCounts`; numpy
+  arrays when numpy is there), `auto_levels_settings`, `auto_contrast_settings`, `edges`, `quantize`,
+  `uniform_palette`, `grey_palette`. `tests/ffi_imaging_data.rs`, the C smoke test, `test_imaging_ops.py` and the
+  compositing reference cases through Python check them; the new `imaging_ffi_calls` fuzz target drives the C
+  calls from bytes on a pool of handles, every result against Rust and the live handle counts back where they
+  started. Fixed on the way: resizing panicked on a large upscale of a tiny image (an output row's kernel window
+  starting before the previous row's, at the clamped edges; found by `options_text` through `resize_by`); results
+  that did not panic are unchanged. The 5c1 Python cancel test now cancels a single-threaded error diffusion (a
+  blur on every core could finish before the flag was set), and `tests/ffi_imaging.rs` asks for option kind 99 as
+  the unknown one (9 is now `BK_IMG_OPTIONS_QUANTIZE`).
 
 ## 0.32.0 (2026-11-11)
 

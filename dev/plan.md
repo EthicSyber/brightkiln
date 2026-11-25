@@ -84,13 +84,44 @@ it did.
 - 5b animations, TIFF pages and metadata entries from C and Python (`bk_img_anim_*`, animated files, `bk_img_tiff_*`,
   text entries, raw PNG chunks and JPEG segments; `ComposeOptions` text; Python `Animation`, `Frame`,
   `tiff_pages`, `encode_pages`, `Meta.text` / `png_chunks` / `jpeg_segments`)
+- 5c1 single-image operations from C and Python: new steps `transform`, `resize_by`, `crop_subpixel`,
+  `alpha_to_grey`, `alpha_from_grey`; `Step::from_text` / `to_text`; cancel inside convert and quantize;
+  `bk_img_apply`, `bk_img_sources_*`, `bk_img_step_*`, `bk_img_orient`, `bk_img_auto_orient`; Python step methods
+  from one table, `Raster.apply`, `index`, `dither`
+- 5c2 two images and data out from C and Python: `bk_img_blend`, `bk_img_composite`, `bk_img_histogram*`,
+  `bk_img_auto_levels_settings` / `_auto_contrast_settings`, `bk_img_edges`, `bk_img_quantize`, fixed palettes; the
+  `imaging_ffi_calls` fuzz target; resizing no longer panics on large upscales of tiny images (5c done)
 
 ## Next, in order
 
 Piece 4k is pushed (d6ef6f5). Piece 5 is the C API and Python for all of imaging, delivered as one tarball per
-sub-piece (5a1, 5a2, 5b, 5c1, 5c2, 5d; each on top of the one before), each checked on the Mac with
-`scripts/test_quick.sh` and committed locally; `scripts/test_all.sh` once after 5d, then push. Planned chats: 5a and
-5b in one, 5c and 5d in the next, then piece 6.
+sub-piece (5a1, 5a2, 5b, 5c1, 5c2, 5d1, 5d2; each on top of the one before), each checked on the Mac with
+`scripts/test_quick.sh` and committed locally; `scripts/test_all.sh` once after 5d2, then push. Planned chats: 5a
+and 5b in one, 5c and 5d in the next (5d2 in a fresh chat if that one runs long), then piece 6.
+
+The 5c / 5d proposal (agreed):
+
+- 5c1 single-image steps (done, see "Done"). No `grow` step (`grow` is a `Rect` helper; `pad` grows an image with
+  any edge); indexing and dithering with a palette given are the `convert` step (`palette`, `dither`), with Python
+  shortcuts `index` / `dither`. One-off calls take pictures only from a sources handle (a name not there is an
+  error naming it), never from files; pipeline and batch documents still read files.
+- 5c2 two images and data out (done): `bk_img_blend`, `bk_img_composite` (mask through sources), `bk_img_histogram`
+  (`BkImgHistogram` handle: bins, channels, pixels, counts, `BK_IMG_HIST_LUMA`), `bk_img_auto_levels_settings` /
+  `_auto_contrast_settings` (`{"levels": ...}` step text out), `bk_img_edges` (magnitude and direction),
+  `bk_img_quantize` (one palette over n rasters), `bk_img_uniform_palette`, `bk_img_grey_palette`; Python
+  `blend`, `composite`, `histogram`, `auto_levels_settings`, `edges`, `quantize`, palettes; the
+  `imaging_ffi_calls` fuzz target (bytes as a sequence of C calls on a pool of small handles, results equal to
+  Rust, live handle counts back where they started).
+- 5d1 from C: `RunOptions` text (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`; threads, cancel and
+  progress from the control), `ApplyOptions` text (`limits`, `compose`), `Report::to_text` / `save` (a
+  `brightkiln_report` version 1 document: header, `to_data`'s fields, `error_kind`; `to_data` unchanged);
+  `BkImgPipeline`, `BkImgBatch`, `BkImgReport`; custom steps as a `BkImgCustomStep { run, release, user }` struct
+  (inputs live only during the call, outputs taken over, `bk_img_set_error`, run on worker threads in batch
+  runs); `on_item` in item order on the calling thread (non-zero return cancels); `bk_img_control_progress`;
+  `bk_img_report_take_output_bytes` beside the copying call. `Output::Sink` stays Rust-only.
+- 5d2 Python: `Pipeline`, `Batch`, `Report`, custom steps (each call on worker threads takes the GIL; the ctypes
+  callback objects kept alive by every pipeline, batch and clone holding them; an exception fails the step), an
+  exception in `on_item` cancels the run and is raised again with `.report`; `Control.progress`.
 
 Piece 5's agreed shape (the 5a proposal):
 
@@ -122,8 +153,8 @@ Piece 5's agreed shape (the 5a proposal):
   - **5b** animations (frames, compose, decode / encode animated), TIFF pages, metadata entries. Done (see
     "Done").
   - **5c** operations: filters, resampling, transforms, adjustments and histograms, compositing, convert /
-    quantize / dither, orientation.
-  - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports).
+    quantize / dither, orientation. Done (5c1, 5c2: see "Done").
+  - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports): 5d1 C, 5d2 Python.
   - **6a** docs (`docs/imaging.md`, reference, C API, tutorial); **6b** the image_lab demo (Python, our window and
     UI: open, pipeline, compare, save); **6c** the 0.33.0 release.
 
@@ -138,7 +169,15 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
   fields and write them back, so two threads setting fields of one `Meta` at once can lose one change (the same
   for `Animation`'s `plays`, `background` and canvas size). 5b: `bk_img_anim_compose` checks the cancel flag only
   before it starts (`bk_img_anim_canvases` checks it before each canvas); Python's `Meta.text`, `png_chunks` and
-  `jpeg_segments` setters replace every entry, one call each.
+  `jpeg_segments` setters replace every entry, one call each. 5c1: orient, crop, pad, `alpha_to_grey` and metadata
+  steps check the cancel flag only before they start (tile copies); quantizing counts an image's colours without
+  checking it (between images and refinement passes it does). A newer pipeline document using the 5c steps read by
+  an older brightkiln gives "unknown step", not a version error (the document stays version 1). Python step methods
+  take keyword arguments only (every step's text is an object), and their signatures are generic
+  (`**options`). 5c2: `bk_img_auto_levels_settings` applied with the levels step differs from auto levels on CMYK
+  images (auto levels measures and applies them as RGB); `BK_IMG_OPTIONS_COMPOSITE`'s normal form cannot read a mask
+  (no sources there); `imaging_ffi_calls` compares quantizing one raster only (several have no public Rust call;
+  `tests/ffi_imaging_data.rs` checks them against the quantize step on an animation).
 - TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing: no DAC segment is written (the default conditioning only); scan scripts hold up to 32 scans; a

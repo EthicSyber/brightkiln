@@ -1,7 +1,7 @@
 //! Choosing palettes: the colour quantizer and fixed palettes.
 
 use super::convert::ConvertOptions;
-use super::{Depth, Dither, ImagingError, Mode, PixelFormat, Raster};
+use super::{Depth, Dither, ImagingError, Mode, PixelFormat, Raster, Runner};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -188,17 +188,38 @@ const MERGE_ABOVE: usize = 32768;
 /// assert_eq!(pal, vec![[0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 255, 255]]);
 /// ```
 pub fn quantize(img: &Raster, opts: &QuantizeOptions) -> Result<Vec<[u8; 4]>, ImagingError> {
+    quantize_raster_on(img, opts, &Runner::new(opts.threads))
+}
+
+/// [`quantize`] on `run`'s threads, stopping when its cancel flag is set.
+pub(crate) fn quantize_raster_on(
+    img: &Raster,
+    opts: &QuantizeOptions,
+    run: &Runner,
+) -> Result<Vec<[u8; 4]>, ImagingError> {
     let co = ConvertOptions { threads: opts.threads, ..ConvertOptions::default() };
-    quantize_with(1, |_| Ok(img.convert(PixelFormat::RGBA8, &co)?.to_bytes()), opts)
+    quantize_on(1, |_| Ok(img.convert_on(PixelFormat::RGBA8, &co, run)?.to_bytes()), opts, run)
 }
 
 /// [`quantize`] over the pixels of several images together (one palette for all of them, as for the frames of an
 /// animation): `pixels(i)` gives image `i` as 8-bit RGBA bytes, so only one is held at a time.
 pub(crate) fn quantize_with(
     count: usize,
-    mut pixels: impl FnMut(usize) -> Result<Vec<u8>, ImagingError>,
+    pixels: impl FnMut(usize) -> Result<Vec<u8>, ImagingError>,
     opts: &QuantizeOptions,
 ) -> Result<Vec<[u8; 4]>, ImagingError> {
+    quantize_on(count, pixels, opts, &Runner::new(1))
+}
+
+/// [`quantize_with`], stopping with [`ImagingError::cancelled`] between images and refinement passes when
+/// `run`'s cancel flag is set (the palette is the same as without a flag).
+pub(crate) fn quantize_on(
+    count: usize,
+    mut pixels: impl FnMut(usize) -> Result<Vec<u8>, ImagingError>,
+    opts: &QuantizeOptions,
+    run: &Runner,
+) -> Result<Vec<[u8; 4]>, ImagingError> {
+    let stop = || if run.cancelled() { Err(ImagingError::cancelled()) } else { Ok(()) };
     let limit = opts.colors as usize;
     if !(1..=256).contains(&limit) {
         return Err(ImagingError::invalid("a palette holds 1 to 256 colours"));
@@ -210,6 +231,7 @@ pub(crate) fn quantize_with(
     let mut index: KeyMap<usize> = KeyMap::default();
     let mut seen: Vec<([u8; 4], u64)> = Vec::new();
     for i in 0..count {
+        stop()?;
         let px = pixels(i)?;
         for &c in px.as_chunks::<4>().0 {
             let c = if c[3] == 0 { [0; 4] } else { c };
@@ -241,6 +263,7 @@ pub(crate) fn quantize_with(
     }
     let mut found: Vec<[u8; 4]> = median_cut(&mut samples, k).into_iter().map(colour).collect();
     for _ in 0..opts.refine {
+        stop()?;
         let all: Vec<Point> = fixed.iter().copied().chain(found.iter().map(|&c| point(c))).collect();
         let mut sums = vec![(0.0f64, [0.0f64; 4]); found.len()];
         for s in &samples {
@@ -259,6 +282,7 @@ pub(crate) fn quantize_with(
             }
         }
     }
+    stop()?;
     // Drop duplicates of earlier entries, then order by use.
     let mut taken: Vec<[u8; 4]> = fixed.iter().map(|&p| colour(p)).collect();
     taken.truncate(reserve.len());
@@ -328,14 +352,19 @@ impl Raster {
     /// assert_eq!(ix.palette(), &[[200, 10, 10, 255], [10, 200, 10, 255]]);
     /// ```
     pub fn to_indexed(&self, opts: &QuantizeOptions) -> Result<Raster, ImagingError> {
-        let pal = quantize(self, opts)?;
+        self.to_indexed_on(opts, &Runner::new(opts.threads))
+    }
+
+    /// [`Raster::to_indexed`] on `run`'s threads, stopping when its cancel flag is set.
+    pub(crate) fn to_indexed_on(&self, opts: &QuantizeOptions, run: &Runner) -> Result<Raster, ImagingError> {
+        let pal = quantize_raster_on(self, opts, run)?;
         let co = ConvertOptions {
             palette: Some(pal),
             dither: opts.dither,
             threads: opts.threads,
             ..ConvertOptions::default()
         };
-        self.convert(PixelFormat::new(Mode::Indexed, Depth::U8), &co)
+        self.convert_on(PixelFormat::new(Mode::Indexed, Depth::U8), &co, run)
     }
 }
 

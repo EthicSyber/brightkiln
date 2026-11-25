@@ -323,6 +323,18 @@ impl Raster {
     /// A copy in another format. Converting to an indexed format needs [`ConvertOptions::palette`] unless the
     /// raster is already indexed (then its palette is kept).
     pub fn convert(&self, fmt: PixelFormat, opts: &ConvertOptions) -> Result<Raster, ImagingError> {
+        self.convert_on(fmt, opts, &Runner::new(opts.threads))
+    }
+
+    /// [`Raster::convert`] on `run`'s threads (`opts.threads` is not used), stopping with
+    /// [`ImagingError::cancelled`] when its cancel flag is set: between tiles, or between rows for error
+    /// diffusion. The result is the same as [`Raster::convert`]'s.
+    pub(crate) fn convert_on(
+        &self,
+        fmt: PixelFormat,
+        opts: &ConvertOptions,
+        run: &Runner,
+    ) -> Result<Raster, ImagingError> {
         fmt.validate()?;
         if fmt == self.fmt && (fmt.mode != Mode::Indexed || opts.palette.is_none()) {
             return Ok(self.clone());
@@ -344,6 +356,9 @@ impl Raster {
             let mut out = Raster::new(self.w, self.h, fmt)?.with_palette(palette);
             let (mut src, mut dst) = (vec![0u8; self.w as usize * sbpp], vec![0u8; self.w as usize * dbpp]);
             for y in 0..self.h {
+                if run.cancelled() {
+                    return Err(ImagingError::cancelled());
+                }
                 self.raw_row(0, y, &mut src);
                 conv.diffuse_row(&mut st, &src, &mut dst);
                 out.put_row(0, y, &dst);
@@ -351,7 +366,7 @@ impl Raster {
             return Ok(out);
         }
         let shell = Raster::shell(self.w, self.h, fmt)?;
-        let tiles = Runner::new(opts.threads).items(self.tiles.len(), |t| {
+        let tiles = run.items(self.tiles.len(), |t| {
             let r = shell.tile_rect(t);
             let (rw, s) = (r.w as usize, &self.tiles[t]);
             let mut d = alloc_zeroed(rw * r.h as usize * dbpp)?;
