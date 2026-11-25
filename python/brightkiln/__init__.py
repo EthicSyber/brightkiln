@@ -102,6 +102,8 @@ _ERRORS = {
     -8: "sound device error",
     -9: "file error",
     -10: "not supported",
+    -11: "limit exceeded",
+    -12: "cancelled",
 }
 _I32_MIN, _I32_MAX = -(2**31), 2**31 - 1
 

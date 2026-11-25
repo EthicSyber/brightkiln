@@ -871,7 +871,7 @@ fn limits(o: &mut Obj<'_, '_, '_>, v: &mut Limits) {
 super::io::text_struct!(Limits, limits);
 
 /// [`OpenOptions`] without `apply_orientation` and `threads` (the run sets them).
-fn open_options(o: &mut Obj<'_, '_, '_>, v: &mut OpenOptions) {
+pub(super) fn open_options(o: &mut Obj<'_, '_, '_>, v: &mut OpenOptions) {
     let d = OpenOptions::default();
     o.opt("limits", &mut v.limits, &d.limits);
     o.opt("keep_metadata", &mut v.keep_metadata, &d.keep_metadata);

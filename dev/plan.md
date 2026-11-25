@@ -75,29 +75,47 @@ it did.
 - 4k4c `FrameLayout::Optimized` on animations already small (files unchanged): the rebuild's diffs and comparisons
   only inside the rectangles that change, states and candidates drawn on one scratch canvas and taken back, the
   composed canvas lent rather than copied, and no estimate when every candidate is one raster (4k4 done)
+- 5a1 imaging from C: rasters, metadata, decode / open / encode / save / probe, formats, controls, option text
+  (`OpenOptions`, `EncodeOptions`, `ConvertOptions` `from_text` / `to_text`), `BK_ERR_LIMIT` / `BK_ERR_CANCELLED`,
+  `tests/ffi_imaging.rs`, `tests/c/imaging_smoke.c`, the `options_text` fuzz target
+- 5a2 imaging from Python: `brightkiln.imaging` (`Raster`, `PixelFormat`, `Meta`, `Format`, `Control`, `decode` /
+  `open` / `encode` / `save` / `probe`, keyword arguments as option text, numpy copies), `test_imaging.py`,
+  `test_imaging_rust.py` with `examples/imaging_ffi_reference.rs` (5a done)
 
 ## Next, in order
 
-Piece 4 is pushed (f5890de). Piece 4k finishes imaging before pieces 5 and 6; each sub-piece is one tarball (each on
-top of the one before), checked on the Mac with `scripts/test_quick.sh` and committed locally; `scripts/test_all.sh`
-once after 4k4, then push. Planned chats: 4k1 to 4k3 in one, 4k4 in the next, then piece 5, then piece 6.
+Piece 4k is pushed (d6ef6f5). Piece 5 is the C API and Python for all of imaging, delivered as one tarball per
+sub-piece (5a1, 5a2, 5b, 5c1, 5c2, 5d; each on top of the one before), each checked on the Mac with
+`scripts/test_quick.sh` and committed locally; `scripts/test_all.sh` once after 5d, then push. Planned chats: 5a and
+5b in one, 5c and 5d in the next, then piece 6.
 
-- **4k4a** lossy WebP decode speed: a pipeline on `DecodeOptions::threads` (modes and tokens, then reconstruction,
-  loop filter and YUV conversion behind), then the filter and the conversion in lanes, then the token reader.
-  Done (4k4a1, 4k4a2: see "Done"). Tarballs: 4k4a1, 4k4a2, 4k4b1 (alpha and VP8L threads, no RGBA copy), 4k4b2
-  (boolean writer, token walk and partitions), 4k4c.
-- **4k4b** the lossy encoder's serial parts: the alpha plane's encode on the Runner's threads (its filter trials
-  in parallel), token partitions written in parallel, no RGBA copy for RGB8 / RGBA8, a tighter boolean writer.
-  Done (4k4b1, 4k4b2: see "Done").
-- **4k4c** done (see "Done"); after it, `scripts/test_all.sh`, then push 4k1 to 4k4.
-- 4k1's `dev/quick.txt` also records the "before" profiles and bench rows for 4k4 (4k1 touches no WebP code).
+Piece 5's agreed shape (the 5a proposal):
+
+- C: `bk_img_*`, types `BkImg*`; handles are checked table entries (`*_free`, `*_live_handles`), operations give
+  new handles, encoded bytes are freed with `bk_buffer_free`. Errors: `BK_ERR_LIMIT` (-11) and `BK_ERR_CANCELLED`
+  (-12) are new; `bk_img_error` gives the kind (`BK_IMG_E_*`) and byte; option text errors are `BK_IMG_E_TEXT`,
+  placed through `bk_data_error_*`. `BkImgControl` carries the threads and a cancel flag (threads are not in the
+  option text, which keeps the batch documents' schema).
+- Option text is the text form's own schema; standalone option sets add only what a batch run sets itself
+  (`apply_orientation` in the open options).
+- Python `brightkiln.imaging` over ctypes: keyword arguments build the option text; pixel views are copies into
+  memory Python owns (`to_numpy`, `from_numpy`, `with raster.edit() as a:`), as rasters are copy-on-write tiles.
+  Exceptions: `ImagingError(BrightkilnError)` with `LimitError`, `FormatError`, `ImagingIOError` (an `OSError`),
+  `InvalidError` (a `ValueError`) and `Cancelled`; option errors are `brightkiln.data.DataError`.
+- 5c adds the single-image operations missing from `Step` as new steps (affine transform, `resize_by`,
+  `crop_subpixel`, alpha to and from grey, `grow`, dithering and indexing with a palette given); two-image
+  operations (blend, composite with a mask) and data out (histograms, palettes) get their own calls.
+- 5d: custom steps from C and Python (run on worker threads in batch runs), `RunOptions` text, a written
+  `brightkiln_report` document.
+- Each tarball adds its functions to the reference list in `docs/c-api.md` (`test_docs.py` checks every `bk_`
+  name); the guide is 6a.
 
 - **Pieces 5 and 6**, delivered in stages, each tested and committed before the next; `test_all.sh` after 5d and
   after 6c. Option sets go through the text form (strict, with ranges, one schema everywhere); Python keyword
   arguments build it.
   - **5a** rasters (create, from bytes, formats, pixels, convert), the metadata handle, errors (kind, message,
     offset), limits and threads, `decode` / `encode` / `probe` / `Format` with options as text; Python
-    `brightkiln.imaging` with buffer and numpy views.
+    `brightkiln.imaging` with buffer and numpy views. Done (5a1, 5a2: see "Done").
   - **5b** animations (frames, compose, decode / encode animated), TIFF pages, metadata entries.
   - **5c** operations: filters, resampling, transforms, adjustments and histograms, compositing, convert /
     quantize / dither, orientation.
@@ -110,6 +128,10 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
 
 ## Left open
 
+- The C API (5a1): decoding and encoding check a control's cancel flag only before they start (the codecs take no
+  cancel flag); conversion likewise. Reading and writing pixels converts with the default conversion options only
+  (convert first for dithering or a background). Paths are UTF-8. Python: `Meta` property setters read the
+  fields and write them back, so two threads setting fields of one `Meta` at once can lose one change.
 - TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing: no DAC segment is written (the default conditioning only); scan scripts hold up to 32 scans; a

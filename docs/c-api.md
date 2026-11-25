@@ -25,12 +25,13 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
   handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` (bad image, sound or
   data input), `BK_ERR_GPU`, `BK_ERR_HANDLE` (a freed, never-made or wrong-kind handle: see below),
-  `BK_ERR_DEVICE` (the sound card), `BK_ERR_IO` (a file) and `BK_ERR_UNSUPPORTED` (a device that cannot do that,
-  such as a pad that cannot rumble). After a failure, `bk_last_error_message` copies a human-readable explanation
+  `BK_ERR_DEVICE` (the sound card), `BK_ERR_IO` (a file), `BK_ERR_UNSUPPORTED` (a device that cannot do that,
+  such as a pad that cannot rumble), `BK_ERR_LIMIT` (a size or memory limit, such as an image larger than the
+  limits given) and `BK_ERR_CANCELLED` (work stopped through a control handle). After a failure, `bk_last_error_message` copies a human-readable explanation
   into your buffer.
 - **Checked handles.** Audio objects, gamepads, actions, collision grids, physics worlds, cameras, tile layers and
   tile colliders, emitters and particle sets, UIs, the ECS's worlds, schedules, commands, syncs, inspectors and entity
-  maps, and data documents, readers and writers are numbers in a table, never reused, so a freed or made-up handle is
+  maps, data documents, readers and writers, and imaging rasters, metadata and controls are numbers in a table, never reused, so a freed or made-up handle is
   `BK_ERR_HANDLE` rather than a crash, and freeing one twice is an error. Each area has `*_live_handles()` calls
   counting those not yet freed, for finding leaks. Surfaces, fonts, images, animations, sheets, GPU objects and
   windows are plain pointers: use them only while they are alive.
@@ -3218,6 +3219,30 @@ int main(void) {
 }
 ```
 
+## Imaging
+
+The imaging calls (`bk_img_*`) reach `brightkiln::imaging`: rasters in any pixel format, metadata, every codec and
+probing, with the same results byte for byte as the Rust calls. This is the reference list; the guide is
+`docs/imaging.md` (0.33). Options are JSON text in the schema batch documents use (`{"jpeg": {"quality": 90}}`,
+`{"limits": {"max_width": 4096}}`); an error in it is `BK_ERR_INVALID` of kind `BK_IMG_E_TEXT`, placed by
+`bk_data_error_position`, `_path` and `_text`. Other errors give their kind (`BK_IMG_E_*`) and, for a damaged file, the
+byte, through `bk_img_error`; a decode's warnings are `bk_img_warning_count` and `bk_img_warning`.
+
+- Option text: `bk_img_options_default` (`BK_IMG_OPTIONS_OPEN`, `_ENCODE`, `_CONVERT`), `bk_img_options_normalize`.
+- Formats (`BK_IMG_FORMAT_*`): `bk_img_format_detect`, `_from_extension`, `_name`, `_key` (the option text key),
+  `_extension`, `_can_decode`, `_can_encode`, `_can_animate`.
+- Controls (threads and a cancel flag shared between threads): `bk_img_control_new`, `_free`, `_live_handles`,
+  `_set_threads`, `_threads`, `_cancel`, `_reset`, `_cancelled`.
+- Rasters (`BkImgPixelFormat`: a `BK_IMG_MODE_*`, `BK_IMG_DEPTH_*` and `BK_IMG_SPACE_*`; `BkImgRect`):
+  `bk_img_raster_new`, `_from_bytes`, `_clone`, `_free`, `_live_handles`, `_info`, `_byte_size`, `_read`,
+  `_write`, `_get_pixel`, `_set_pixel`, `_fill`, `_palette`, `_set_palette`, `_convert`, `_equal`,
+  `_from_surface`, `_to_surface`.
+- Metadata (`BkImgMetaFields`, `BkImgTimestamp`, `BK_IMG_INTENT_*`, `BK_IMG_DENSITY_*`, `BK_IMG_BACKGROUND_*`):
+  `bk_img_meta_new`, `_clone`, `_free`, `_live_handles`, `_equal`, `_fields`, `_set_fields`, `_icc`, `_set_icc`,
+  `_exif`, `_set_exif`.
+- Files (`BkImgDecoded`, `BkImgProbe`): `bk_img_decode`, `bk_img_open`, `bk_img_encode` (free the bytes with
+  `bk_buffer_free`), `bk_img_save`, `bk_img_probe`.
+
 ## Complete examples
 
 These are compiled and run by the test suite on every change:
@@ -3254,6 +3279,9 @@ These are compiled and run by the test suite on every change:
   text.
 - `tests/c/ecs_sync_smoke.c`: the ECS built-ins: typed components, every sync as a system in one schedule, sprite
   drawing compared with blitting by hand, and the inspector and outliner in a Ui.
+- `tests/c/imaging_smoke.c`: imaging: a raster from pixels encoded to PNG, QOI and JPEG with the Rust encoders'
+  bytes, decoded and probed back, read as linear floats and converted, metadata fields, option text and its errors,
+  a damaged file, and a control's threads and cancel flag.
 - `tests/c/data_smoke.c`: data formats: parsing and navigating, building and writing, an error's position, a
   streaming reader fed a byte at a time, one document per CSV row, a streaming writer, and a component to data and
   back.

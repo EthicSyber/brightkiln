@@ -327,11 +327,11 @@ thread_local! {
     static DATA_ERR: RefCell<Option<DataError>> = const { RefCell::new(None) };
 }
 
-fn clear_err() {
+pub(crate) fn clear_err() {
     DATA_ERR.with(|d| *d.borrow_mut() = None);
 }
 
-fn derr(code: i32, e: DataError) -> i32 {
+pub(crate) fn derr(code: i32, e: DataError) -> i32 {
     set_last_error(e.to_string());
     DATA_ERR.with(|d| *d.borrow_mut() = Some(e));
     code

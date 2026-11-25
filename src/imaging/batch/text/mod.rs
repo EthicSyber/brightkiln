@@ -3,6 +3,7 @@
 
 mod batch;
 pub(crate) mod io;
+mod options;
 mod steps;
 #[cfg(test)]
 mod tests;

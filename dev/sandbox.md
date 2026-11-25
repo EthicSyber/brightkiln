@@ -451,3 +451,26 @@ GitHub). None of this applies on the maintainer's Mac.
   optimized against as given) showed WebP writing every frame twice (`direct` for the rebuilt and the as-given
   animation, each a full encode) and APNG spending its extra third in `fit` and the estimates. Profile the
   whole operation, old against new, before choosing what to speed up.
+
+## The imaging C API (5a1)
+
+- Option text error columns: an option set checked as a whole (`jpeg::check_options`, `tiff::check_options`, ...)
+  places its error at the object's `{` with the format as the path (`jpeg`), not at the key; a bad name sits at
+  the value (`png.filter`). Read the column off a first run, as in 4g3.
+- The C smoke test builds against the debug library in the sandbox (`cargo build --no-default-features --lib`,
+  then `cc ... -Ltarget/debug`, `LD_LIBRARY_PATH=target/debug`): the release build with LTO takes many minutes.
+- `tests/ffi_imaging.rs` takes one mutex in every test (`serial()`), so the live handle counts it checks are its
+  own while the tests run on parallel threads.
+- `options_text` fuzz seeds: one file per option text, its first byte the kind (0 open, 1 encode, 2 convert). It did
+  about 5 500 runs/s on 23 seeds (`-max_len=4096`): 3.3 M runs in 10 minutes, no crash.
+
+## Python imaging (5a2)
+
+- A pytest fixture that runs a Rust example must not use `--release` with `--no-default-features`: it rebuilds
+  `target/release/libbrightkiln` without the default features, and later pytest runs load that library (no window,
+  no audio). `test_imaging_rust.py` runs the example in the debug profile.
+- `Raster.get_pixel` gives float32 values widened to Python floats: compare pixels as bytes (`tobytes`), not with
+  `128 / 255`.
+- Formats keep a density differently (some give back metres or an unknown unit for inches set): compare densities
+  with what the Rust decoder gives, not with what was set.
+

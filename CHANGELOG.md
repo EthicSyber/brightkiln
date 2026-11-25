@@ -816,6 +816,30 @@
   frames' chunks where a frame is the same (frames at odd offsets came out of the rebuild as the widened frames
   written as given and were encoded twice), and `scripts/test_quick.sh` touches the profile workloads before
   building them. 4k4 (speed) done.
+- Piece 5a1, imaging from C: `bk_img_*` rasters (`BkImgPixelFormat`; made empty or from bytes with a stride,
+  cloned, read and written by rectangle in any format, pixels, fill, palette, converted, compared, to and from
+  surfaces), metadata handles (`BkImgMetaFields` for the single fields, the ICC profile and EXIF), `bk_img_decode` /
+  `_open` / `_encode` / `_save` / `_probe`, formats (`BK_IMG_FORMAT_*`), and control handles (threads and a cancel
+  flag any thread may set). Options are text in the batch documents' schema: new `OpenOptions::from_text` /
+  `to_text` (the batch `open` keys and `apply_orientation`), `EncodeOptions::from_text` / `to_text` (an
+  `output_format` value) and `ConvertOptions::from_text` / `to_text` (a convert step's keys); threads are not part
+  of the text. Errors: new codes `BK_ERR_LIMIT` and `BK_ERR_CANCELLED`, the kind and byte through `bk_img_error`,
+  text errors placed through `bk_data_error_position` / `_path` / `_text`, a decode's warnings through
+  `bk_img_warning`. Handles are checked table entries, locked only while copied or changed. `tests/ffi_imaging.rs`
+  checks every call against Rust (bytes, pixels, metadata, warnings and errors; hostile rectangles, strides and
+  files by proptest), `tests/c/imaging_smoke.c` the header from C, and the new `options_text` fuzz target the
+  option text; `scripts/test_quick.sh` runs C tests (`c <file>` in `dev/quick.txt`).
+- Piece 5a2, imaging from Python: `brightkiln.imaging` over the C API: `PixelFormat` (with `GREY8` ... `RGBA_F32`),
+  `Raster` (`new`, `from_bytes` with a stride reading any bytes-like object in place, `from_numpy`, `from_surface`,
+  `tobytes` / `write` by rectangle in any format, `to_numpy` and `with raster.edit() as a:` as copies Python owns,
+  pixels by `raster[x, y]`, `fill`, `palette`, `convert`, `copy`, `to_surface`, equality), `Meta` (every single field
+  as a property, the ICC profile and EXIF), `decode` / `open` / `encode` / `save` / `probe` with keyword arguments
+  built into the option text (`encode(r, "jpeg", quality=90)`, `decode(b, limits={"max_width": 4096})`), `Format`,
+  `Control` (threads, cancel from any thread), `default_options` / `normalize_options`; errors as `ImagingError`
+  (`LimitError`, `FormatError`, `ImagingIOError`, `InvalidError`, `Cancelled`, with kind and byte) and option errors
+  as `brightkiln.data.DataError`. `python/tests/test_imaging.py` covers the API and its argument checks;
+  `test_imaging_rust.py` compares 252 encodes, 1 275 decodes and probes and 126 conversions with Rust's
+  (`examples/imaging_ffi_reference.rs`) byte for byte.
 
 ## 0.32.0 (2026-11-11)
 

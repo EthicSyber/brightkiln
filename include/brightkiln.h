@@ -60,6 +60,16 @@
 #define BK_ERR_UNSUPPORTED -10
 
 /**
+ * A size or memory limit was exceeded (an image too large for the limits given, say).
+ */
+#define BK_ERR_LIMIT -11
+
+/**
+ * The work was cancelled (see `bk_img_control_cancel`).
+ */
+#define BK_ERR_CANCELLED -12
+
+/**
  * Maximum polygon vertex count accepted over the C ABI.
  */
 #define BK_MAX_POLY_POINTS (1 << 20)
@@ -2680,6 +2690,207 @@
 #define BK_DATA_UNKNOWN_ERROR 1
 
 /**
+ * Pixel mode (`BkImgPixelFormat.mode`): one grey channel.
+ */
+#define BK_IMG_MODE_GREY 0
+
+/**
+ * Grey and alpha.
+ */
+#define BK_IMG_MODE_GREY_ALPHA 1
+
+/**
+ * Red, green and blue.
+ */
+#define BK_IMG_MODE_RGB 2
+
+/**
+ * Red, green, blue and alpha.
+ */
+#define BK_IMG_MODE_RGBA 3
+
+/**
+ * One 8-bit index into the raster's palette.
+ */
+#define BK_IMG_MODE_INDEXED 4
+
+/**
+ * Cyan, magenta, yellow and black ink.
+ */
+#define BK_IMG_MODE_CMYK 5
+
+/**
+ * Sample depth (`BkImgPixelFormat.depth`): 8 bits.
+ */
+#define BK_IMG_DEPTH_U8 0
+
+/**
+ * 16 bits, in the machine's byte order.
+ */
+#define BK_IMG_DEPTH_U16 1
+
+/**
+ * 32-bit float, in the machine's byte order.
+ */
+#define BK_IMG_DEPTH_F32 2
+
+/**
+ * Colour space (`BkImgPixelFormat.space`): the sRGB curve.
+ */
+#define BK_IMG_SPACE_SRGB 0
+
+/**
+ * Linear light.
+ */
+#define BK_IMG_SPACE_LINEAR 1
+
+/**
+ * File format numbers; 0 is no format. PGM, PPM, PAM and PFM.
+ */
+#define BK_IMG_FORMAT_PNM 1
+
+/**
+ * PNG (and APNG).
+ */
+#define BK_IMG_FORMAT_PNG 2
+
+/**
+ * JPEG.
+ */
+#define BK_IMG_FORMAT_JPEG 3
+
+/**
+ * BMP.
+ */
+#define BK_IMG_FORMAT_BMP 4
+
+/**
+ * TIFF.
+ */
+#define BK_IMG_FORMAT_TIFF 5
+
+/**
+ * QOI.
+ */
+#define BK_IMG_FORMAT_QOI 6
+
+/**
+ * WebP.
+ */
+#define BK_IMG_FORMAT_WEBP 7
+
+/**
+ * GIF.
+ */
+#define BK_IMG_FORMAT_GIF 8
+
+/**
+ * Error kind (`bk_img_error`, `bk_img_warning`): none (the call succeeded, or failed on its arguments: the
+ * return code says how).
+ */
+#define BK_IMG_E_NONE 0
+
+/**
+ * A size or memory limit was exceeded (`BK_ERR_LIMIT`).
+ */
+#define BK_IMG_E_LIMIT 1
+
+/**
+ * A file is malformed or uses something not supported (`BK_ERR_DECODE`).
+ */
+#define BK_IMG_E_FORMAT 2
+
+/**
+ * Reading or writing a file failed (`BK_ERR_IO`).
+ */
+#define BK_IMG_E_IO 3
+
+/**
+ * The arguments do not fit (`BK_ERR_INVALID`).
+ */
+#define BK_IMG_E_INVALID 4
+
+/**
+ * The work was cancelled (`BK_ERR_CANCELLED`).
+ */
+#define BK_IMG_E_CANCELLED 5
+
+/**
+ * The option text could not be read (`BK_ERR_INVALID`; `bk_data_error_position`, `_path` and `_text` say where).
+ */
+#define BK_IMG_E_TEXT 6
+
+/**
+ * Option kinds (`bk_img_options_default`, `_normalize`): decoding options (`bk_img_decode`, `bk_img_open`).
+ */
+#define BK_IMG_OPTIONS_OPEN 0
+
+/**
+ * Encoding options (`bk_img_encode`, `bk_img_save`).
+ */
+#define BK_IMG_OPTIONS_ENCODE 1
+
+/**
+ * Conversion options (`bk_img_raster_convert`, `bk_img_raster_to_surface`).
+ */
+#define BK_IMG_OPTIONS_CONVERT 2
+
+/**
+ * sRGB rendering intent (`BkImgMetaFields.srgb_intent`): perceptual.
+ */
+#define BK_IMG_INTENT_PERCEPTUAL 0
+
+/**
+ * Relative colorimetric.
+ */
+#define BK_IMG_INTENT_RELATIVE 1
+
+/**
+ * Saturation.
+ */
+#define BK_IMG_INTENT_SATURATION 2
+
+/**
+ * Absolute colorimetric.
+ */
+#define BK_IMG_INTENT_ABSOLUTE 3
+
+/**
+ * Density unit (`BkImgMetaFields.density_unit`): unknown (only the aspect ratio is meant).
+ */
+#define BK_IMG_DENSITY_UNKNOWN 0
+
+/**
+ * Pixels per metre.
+ */
+#define BK_IMG_DENSITY_METER 1
+
+/**
+ * Pixels per inch.
+ */
+#define BK_IMG_DENSITY_INCH 2
+
+/**
+ * Background kind (`BkImgMetaFields.background_kind`): none.
+ */
+#define BK_IMG_BACKGROUND_NONE 0
+
+/**
+ * A palette index (`background[0]`, 0 to 255).
+ */
+#define BK_IMG_BACKGROUND_INDEX 1
+
+/**
+ * A grey level (`background[0]`).
+ */
+#define BK_IMG_BACKGROUND_GREY 2
+
+/**
+ * An RGB colour (`background[0..3]`).
+ */
+#define BK_IMG_BACKGROUND_RGB 3
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -3303,6 +3514,24 @@ typedef struct BkEmitter BkEmitter;
  * A set of gamepads: the system's (where the platform has a backend) and the program's virtual pads.
  */
 typedef struct BkGamepads BkGamepads;
+
+/**
+ * The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
+ * may set. Free with `bk_img_control_free`.
+ */
+typedef struct BkImgControl BkImgControl;
+
+/**
+ * An image's metadata (orientation, density, colour information, ICC profile, EXIF, ...). Free with
+ * `bk_img_meta_free`.
+ */
+typedef struct BkImgMeta BkImgMeta;
+
+/**
+ * A raster: an image in any pixel format, stored as shared tiles (copying one is cheap). Free with
+ * `bk_img_raster_free`.
+ */
+typedef struct BkImgRaster BkImgRaster;
 
 #if defined(BK_AUDIO)
 /**
@@ -5906,6 +6135,203 @@ typedef struct {
    */
   uint8_t from_text;
 } BkDataMapOptions;
+
+/**
+ * A pixel layout: a `BK_IMG_MODE_*`, a `BK_IMG_DEPTH_*` and a `BK_IMG_SPACE_*`. Indexed pixels are 8-bit.
+ */
+typedef struct {
+  /**
+   * The channels (`BK_IMG_MODE_*`).
+   */
+  uint32_t mode;
+  /**
+   * The sample depth (`BK_IMG_DEPTH_*`).
+   */
+  uint32_t depth;
+  /**
+   * The colour space (`BK_IMG_SPACE_*`).
+   */
+  uint32_t space;
+} BkImgPixelFormat;
+
+/**
+ * A rectangle of pixels.
+ */
+typedef struct {
+  /**
+   * Left edge.
+   */
+  uint32_t x;
+  /**
+   * Top edge.
+   */
+  uint32_t y;
+  /**
+   * Width.
+   */
+  uint32_t w;
+  /**
+   * Height.
+   */
+  uint32_t h;
+} BkImgRect;
+
+/**
+ * A moment in UTC.
+ */
+typedef struct {
+  /**
+   * The year.
+   */
+  uint16_t year;
+  /**
+   * The month, 1 to 12.
+   */
+  uint8_t month;
+  /**
+   * The day of the month, 1 to 31.
+   */
+  uint8_t day;
+  /**
+   * The hour, 0 to 23.
+   */
+  uint8_t hour;
+  /**
+   * The minute.
+   */
+  uint8_t minute;
+  /**
+   * The second.
+   */
+  uint8_t second;
+} BkImgTimestamp;
+
+/**
+ * The single-valued metadata fields (`bk_img_meta_fields`, `bk_img_meta_set_fields`). Each `has_*` is 0 or 1;
+ * the value beside it is used only when it is 1.
+ */
+typedef struct {
+  /**
+   * The EXIF orientation, 1 (normal) to 8.
+   */
+  uint32_t orientation;
+  /**
+   * 1 if `gamma` is set.
+   */
+  uint8_t has_gamma;
+  /**
+   * Gamma times 100 000 (PNG's gAMA).
+   */
+  uint32_t gamma;
+  /**
+   * 1 if `chromaticities` is set.
+   */
+  uint8_t has_chromaticities;
+  /**
+   * White, red, green and blue points as x, y pairs, each times 100 000 (PNG's cHRM).
+   */
+  uint32_t chromaticities[8];
+  /**
+   * 1 if `srgb_intent` is set.
+   */
+  uint8_t has_srgb_intent;
+  /**
+   * The sRGB rendering intent (`BK_IMG_INTENT_*`).
+   */
+  uint32_t srgb_intent;
+  /**
+   * 1 if the density is set.
+   */
+  uint8_t has_density;
+  /**
+   * Horizontal pixels per unit.
+   */
+  uint32_t density_x;
+  /**
+   * Vertical pixels per unit.
+   */
+  uint32_t density_y;
+  /**
+   * The unit (`BK_IMG_DENSITY_*`).
+   */
+  uint32_t density_unit;
+  /**
+   * 1 if `modified` is set.
+   */
+  uint8_t has_modified;
+  /**
+   * When the image was last changed.
+   */
+  BkImgTimestamp modified;
+  /**
+   * 1 if `significant_bits` is set.
+   */
+  uint8_t has_significant_bits;
+  /**
+   * Significant bits per channel (PNG's sBIT).
+   */
+  uint8_t significant_bits[4];
+  /**
+   * The background colour's kind (`BK_IMG_BACKGROUND_*`).
+   */
+  uint32_t background_kind;
+  /**
+   * The background colour (see `BK_IMG_BACKGROUND_*`).
+   */
+  uint16_t background[3];
+} BkImgMetaFields;
+
+/**
+ * What `bk_img_decode` and `bk_img_open` give: two new handles (the caller frees both) and the file's format.
+ */
+typedef struct {
+  /**
+   * The image.
+   */
+  BkImgRaster *raster;
+  /**
+   * Its metadata.
+   */
+  BkImgMeta *meta;
+  /**
+   * The file's format (`BK_IMG_FORMAT_*`).
+   */
+  uint32_t format;
+} BkImgDecoded;
+
+/**
+ * What `bk_img_probe` finds in a file's header.
+ */
+typedef struct {
+  /**
+   * The format (`BK_IMG_FORMAT_*`).
+   */
+  uint32_t format;
+  /**
+   * Width in pixels.
+   */
+  uint32_t width;
+  /**
+   * Height in pixels.
+   */
+  uint32_t height;
+  /**
+   * Bytes per pixel of the decoded image with the default options (an upper bound).
+   */
+  uint32_t bytes_per_pixel;
+  /**
+   * 1 if the file holds an animation.
+   */
+  uint8_t animated;
+  /**
+   * 1 if the header gives the frame count (`frames`).
+   */
+  uint8_t has_frames;
+  /**
+   * The frame count, when `has_frames` is 1.
+   */
+  uint32_t frames;
+} BkImgProbe;
 
 #if defined(BK_WINDOW)
 /**
@@ -12860,6 +13286,421 @@ int32_t bk_ecs_world_load_data_file(BkEcsWorld *world,
                                     uint64_t *roots,
                                     size_t cap,
                                     size_t *count);
+
+/**
+ * The kind of the last imaging call's error on this thread: 1 with `*kind` a `BK_IMG_E_*` and, when the error
+ * names a byte of the file, `*has_offset` 1 and `*offset`; 0 (kind `BK_IMG_E_NONE`) when that call succeeded or
+ * failed on its arguments (a null pointer, a dead handle: the return code says). The message is
+ * `bk_last_error_message`. Null pointers are skipped.
+ */
+int32_t bk_img_error(uint32_t *kind,
+                     uint8_t *has_offset,
+                     uint64_t *offset);
+
+/**
+ * How many warnings the last `bk_img_decode` or `bk_img_open` on this thread gave (recoverable damage, data cut
+ * short with `allow_partial`, ...). Other calls leave them as they are.
+ */
+size_t bk_img_warning_count(void);
+
+/**
+ * Warning `index` of the last decode: its kind (`BK_IMG_E_*`), byte offset (with `*has_offset` 1 when there is
+ * one) and message (up to `cap` bytes, not zero-terminated; the full length in `*len`). `BK_ERR_INVALID` past
+ * the last warning.
+ */
+int32_t bk_img_warning(size_t index,
+                       uint32_t *kind,
+                       uint8_t *has_offset,
+                       uint64_t *offset,
+                       uint8_t *buf,
+                       size_t cap,
+                       size_t *len);
+
+/**
+ * The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for decoding and conversion; for encoding,
+ * the defaults of `format` (`BK_IMG_FORMAT_*`, ignored for the other kinds) written in full, such as
+ * `{"png": {}}` or `"qoi"`. Written as `bk_img_warning`'s message.
+ */
+int32_t bk_img_options_default(uint32_t kind,
+                               uint32_t format,
+                               uint8_t *buf,
+                               size_t cap,
+                               size_t *len);
+
+/**
+ * Reads option text of a kind (`BK_IMG_OPTIONS_*`) as the calls taking it do, and writes it back in its
+ * normal form: one line, keys in order, values equal to their defaults left out. An error in the text is
+ * `BK_ERR_INVALID` of kind `BK_IMG_E_TEXT` (see `bk_data_error_position`). Empty text is the defaults (for
+ * encoding, an error: encoding options name the format).
+ */
+int32_t bk_img_options_normalize(uint32_t kind,
+                                 const char *text,
+                                 size_t text_len,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+
+/**
+ * The format of a file from its first bytes (16 are enough): 1 with `*format` set, 0 when no format matches.
+ */
+int32_t bk_img_format_detect(const uint8_t *bytes,
+                             size_t len,
+                             uint32_t *format);
+
+/**
+ * The format a file name extension stands for (`"png"`, `"JPG"`, without the dot; any case): 1 with `*format`
+ * set, 0 when none does.
+ */
+int32_t bk_img_format_from_extension(const char *ext,
+                                     size_t len,
+                                     uint32_t *format);
+
+/**
+ * The format's name (`"PNG"`, `"WebP"`), written as `bk_img_warning`'s message.
+ */
+int32_t bk_img_format_name(uint32_t format, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The format's key in option text (`"png"`, `"jpeg"`, `"webp"`: `{"png": {}}`), written as `bk_img_warning`'s
+ * message.
+ */
+int32_t bk_img_format_key(uint32_t format,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * The format's usual file name extension, without the dot (`"png"`, `"jpg"`), written as `bk_img_warning`'s
+ * message.
+ */
+int32_t bk_img_format_extension(uint32_t format,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *len);
+
+/**
+ * 1 if brightkiln reads the format, 0 if not; `BK_ERR_INVALID` for an unknown number.
+ */
+int32_t bk_img_format_can_decode(uint32_t format);
+
+/**
+ * 1 if brightkiln writes the format, 0 if not; `BK_ERR_INVALID` for an unknown number.
+ */
+int32_t bk_img_format_can_encode(uint32_t format);
+
+/**
+ * 1 if the format holds animations, 0 if not; `BK_ERR_INVALID` for an unknown number.
+ */
+int32_t bk_img_format_can_animate(uint32_t format);
+
+/**
+ * Makes a control handle: all cores (threads 0), not cancelled. Free with `bk_img_control_free`.
+ */
+int32_t bk_img_control_new(BkImgControl **control);
+
+/**
+ * Frees the handle (null is fine). A call already running with it keeps its own reference to the cancel flag.
+ */
+int32_t bk_img_control_free(BkImgControl *control);
+
+/**
+ * How many control handles are live (for finding leaks).
+ */
+size_t bk_img_control_live_handles(void);
+
+/**
+ * Sets the threads calls with this control use (0: one per core). Results never depend on it.
+ */
+int32_t bk_img_control_set_threads(BkImgControl *control, size_t threads);
+
+/**
+ * The threads calls with this control use (0: one per core).
+ */
+int32_t bk_img_control_threads(const BkImgControl *control, size_t *threads);
+
+/**
+ * Sets the cancel flag (from any thread): calls given this control stop as soon as they can with
+ * `BK_ERR_CANCELLED`, and new calls given it fail at once until `bk_img_control_reset`.
+ */
+int32_t bk_img_control_cancel(BkImgControl *control);
+
+/**
+ * Clears the cancel flag.
+ */
+int32_t bk_img_control_reset(BkImgControl *control);
+
+/**
+ * 1 if the cancel flag is set, 0 if not.
+ */
+int32_t bk_img_control_cancelled(const BkImgControl *control);
+
+/**
+ * Makes a `w` x `h` raster in `format`, every pixel zero (transparent black, or index 0). Free with
+ * `bk_img_raster_free`. Too large is `BK_ERR_LIMIT`.
+ */
+int32_t bk_img_raster_new(uint32_t w,
+                          uint32_t h,
+                          const BkImgPixelFormat *format,
+                          BkImgRaster **raster);
+
+/**
+ * Makes a `w` x `h` raster in `format` from pixels in that format: row `i` starts at byte `i * stride` of `data`
+ * (stride 0: rows packed one after another). 16-bit and float samples are in the machine's byte order. An
+ * indexed raster starts with an empty palette (`bk_img_raster_set_palette`).
+ */
+int32_t bk_img_raster_from_bytes(uint32_t w,
+                                 uint32_t h,
+                                 const BkImgPixelFormat *format,
+                                 const uint8_t *data,
+                                 size_t len,
+                                 size_t stride,
+                                 BkImgRaster **raster);
+
+/**
+ * A new handle to a copy of the raster (cheap: the copies share their tiles until one is changed).
+ */
+int32_t bk_img_raster_clone(const BkImgRaster *src, BkImgRaster **raster);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_raster_free(BkImgRaster *raster);
+
+/**
+ * How many raster handles are live (for finding leaks).
+ */
+size_t bk_img_raster_live_handles(void);
+
+/**
+ * The raster's width, height and pixel format (null pointers are skipped).
+ */
+int32_t bk_img_raster_info(const BkImgRaster *raster,
+                           uint32_t *w,
+                           uint32_t *h,
+                           BkImgPixelFormat *format);
+
+/**
+ * The bytes the raster's pixels take, tightly packed in its own format.
+ */
+int32_t bk_img_raster_byte_size(const BkImgRaster *raster, uint64_t *size);
+
+/**
+ * Copies a rectangle (null: the whole raster) out in `format`, converted with the default conversion options;
+ * row `i` starts at byte `i * stride` of `buf` (stride 0: rows packed), which holds `len` bytes. Reading indices
+ * needs an indexed raster.
+ */
+int32_t bk_img_raster_read(const BkImgRaster *raster,
+                           const BkImgRect *rect,
+                           const BkImgPixelFormat *format,
+                           uint8_t *buf,
+                           size_t len,
+                           size_t stride);
+
+/**
+ * Copies pixels in `format` into a rectangle of the raster (null: all of it), converted with the default
+ * conversion options (into an indexed raster, colours take the nearest palette entry; indices are copied as they
+ * are). Row `i` starts at byte `i * stride` of `data` (stride 0: rows packed).
+ */
+int32_t bk_img_raster_write(BkImgRaster *raster,
+                            const BkImgRect *rect,
+                            const BkImgPixelFormat *format,
+                            const uint8_t *data,
+                            size_t len,
+                            size_t stride);
+
+/**
+ * One pixel as normalized RGBA into `rgba[4]` (0 to 1 for 8 and 16 bits, floats as stored, grey copied to red,
+ * green and blue, alpha 1 where there is none, an indexed pixel's palette colour). `BK_ERR_INVALID` outside the
+ * raster.
+ */
+int32_t bk_img_raster_get_pixel(const BkImgRaster *raster,
+                                uint32_t x,
+                                uint32_t y,
+                                float *rgba);
+
+/**
+ * Sets one pixel from normalized RGBA `rgba[4]` in the raster's colour space (grey rasters take Rec. 709 luma,
+ * indexed ones the nearest palette entry). `BK_ERR_INVALID` outside the raster.
+ */
+int32_t bk_img_raster_set_pixel(BkImgRaster *raster,
+                                uint32_t x,
+                                uint32_t y,
+                                const float *rgba);
+
+/**
+ * Sets every pixel to one colour, normalized RGBA `rgba[4]` (as `bk_img_raster_set_pixel`).
+ */
+int32_t bk_img_raster_fill(BkImgRaster *raster, const float *rgba);
+
+/**
+ * The palette as RGBA bytes: up to `cap` colours (4 bytes each) into `buf`, the palette's length in `*count`.
+ */
+int32_t bk_img_raster_palette(const BkImgRaster *raster,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *count);
+
+/**
+ * Sets the palette from `count` RGBA colours (`4 * count` bytes; up to 256).
+ */
+int32_t bk_img_raster_set_palette(BkImgRaster *raster, const uint8_t *colors, size_t count);
+
+/**
+ * A new raster: a copy in `format`, converted with conversion options as text (`BK_IMG_OPTIONS_CONVERT`;
+ * empty text: the defaults) on the control's threads (null control: all cores). Converting to indexed pixels
+ * needs `"palette"` in the options unless the raster is already indexed.
+ */
+int32_t bk_img_raster_convert(const BkImgRaster *raster,
+                              const BkImgPixelFormat *format,
+                              const char *options,
+                              size_t options_len,
+                              const BkImgControl *control,
+                              BkImgRaster **result);
+
+/**
+ * 1 if two rasters are equal (size, format, palette and every byte of every pixel), 0 if not.
+ */
+int32_t bk_img_raster_equal(const BkImgRaster *a, const BkImgRaster *b);
+
+/**
+ * A new raster holding a copy of a software surface (8-bit sRGB RGBA).
+ */
+int32_t bk_img_raster_from_surface(const BkSurface *surface, BkImgRaster **raster);
+
+/**
+ * A new software surface (free with `bk_surface_free`) of the raster converted to 8-bit sRGB RGBA, with
+ * conversion options as text (empty: the defaults).
+ */
+int32_t bk_img_raster_to_surface(const BkImgRaster *raster,
+                                 const char *options,
+                                 size_t options_len,
+                                 BkSurface **surface);
+
+/**
+ * Makes empty metadata (orientation normal, nothing else). Free with `bk_img_meta_free`.
+ */
+int32_t bk_img_meta_new(BkImgMeta **meta);
+
+/**
+ * A new handle to a copy of the metadata.
+ */
+int32_t bk_img_meta_clone(const BkImgMeta *src, BkImgMeta **meta);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_meta_free(BkImgMeta *meta);
+
+/**
+ * How many metadata handles are live (for finding leaks).
+ */
+size_t bk_img_meta_live_handles(void);
+
+/**
+ * 1 if two metadata handles hold equal metadata, 0 if not.
+ */
+int32_t bk_img_meta_equal(const BkImgMeta *a, const BkImgMeta *b);
+
+/**
+ * The single-valued fields into `*fields`.
+ */
+int32_t bk_img_meta_fields(const BkImgMeta *meta, BkImgMetaFields *fields);
+
+/**
+ * Sets the single-valued fields from `*fields`; every field is checked before any is set.
+ */
+int32_t bk_img_meta_set_fields(BkImgMeta *meta, const BkImgMetaFields *fields);
+
+/**
+ * The ICC profile: 1 with its name (`name_cap` bytes into `name`, the full length in `*name_len`) and data
+ * (`data_cap` bytes into `data`, the full length in `*data_len`), 0 when there is none.
+ */
+int32_t bk_img_meta_icc(const BkImgMeta *meta,
+                        uint8_t *name,
+                        size_t name_cap,
+                        size_t *name_len,
+                        uint8_t *data,
+                        size_t data_cap,
+                        size_t *data_len);
+
+/**
+ * Sets the ICC profile (a UTF-8 name, may be empty, and the profile's bytes); null data removes it.
+ */
+int32_t bk_img_meta_set_icc(BkImgMeta *meta,
+                            const char *name,
+                            size_t name_len,
+                            const uint8_t *data,
+                            size_t data_len);
+
+/**
+ * The raw EXIF block (TIFF header first): 1 with up to `cap` bytes into `buf` and the full length in `*len`, 0
+ * when there is none.
+ */
+int32_t bk_img_meta_exif(const BkImgMeta *meta,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *len);
+
+/**
+ * Sets the raw EXIF block; null data removes it (non-null with length 0 is an empty block).
+ */
+int32_t bk_img_meta_set_exif(BkImgMeta *meta, const uint8_t *data, size_t len);
+
+/**
+ * Decodes a file's bytes into `*result` (two new handles and the format), with decoding options as text
+ * (`BK_IMG_OPTIONS_OPEN`; empty: the defaults) on the control's threads. Errors: `BK_ERR_DECODE` (a malformed
+ * or unsupported file, `bk_img_error` gives the byte), `BK_ERR_LIMIT`, `BK_ERR_INVALID`; warnings in
+ * `bk_img_warning`.
+ */
+int32_t bk_img_decode(const uint8_t *data,
+                      size_t len,
+                      const char *options,
+                      size_t options_len,
+                      const BkImgControl *control,
+                      BkImgDecoded *result);
+
+/**
+ * Reads and decodes the file at `path` (UTF-8) as `bk_img_decode`; a file that cannot be read is `BK_ERR_IO`.
+ */
+int32_t bk_img_open(const char *path,
+                    size_t path_len,
+                    const char *options,
+                    size_t options_len,
+                    const BkImgControl *control,
+                    BkImgDecoded *result);
+
+/**
+ * Encodes a raster and its metadata (null: none) with encoding options as text (`BK_IMG_OPTIONS_ENCODE`, which
+ * names the format: `{"png": {}}`, `"qoi"`) on the control's threads. The bytes come back in `*data` and
+ * `*len`; free them with `bk_buffer_free(*data, *len)`. A raster the format cannot hold is `BK_ERR_INVALID`.
+ */
+int32_t bk_img_encode(const BkImgRaster *raster,
+                      const BkImgMeta *meta,
+                      const char *options,
+                      size_t options_len,
+                      const BkImgControl *control,
+                      uint8_t **data,
+                      size_t *len);
+
+/**
+ * Encodes as `bk_img_encode` and writes the file at `path` (UTF-8); empty options take the format and its
+ * defaults from the path's extension.
+ */
+int32_t bk_img_save(const char *path,
+                    size_t path_len,
+                    const BkImgRaster *raster,
+                    const BkImgMeta *meta,
+                    const char *options,
+                    size_t options_len,
+                    const BkImgControl *control);
+
+/**
+ * Reads a file's header without decoding it: format, size, bytes per pixel, whether it is animated and, when
+ * the header says, its frame count.
+ */
+int32_t bk_img_probe(const uint8_t *data,
+                     size_t len,
+                     BkImgProbe *probe);
 
 #if defined(BK_GPU)
 /**

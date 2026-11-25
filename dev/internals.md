@@ -115,6 +115,43 @@ module others will reuse.
 - Adding a `Step` variant fails to compile in `variant_index` (lib tests) until it has samples there and a name
   in `STEP_NAMES`, `blank` and `step_fields`.
 
+## The imaging C API (`src/ffi_imaging.rs`, 5a1)
+
+- Handles are `ffi_ecs::add` / `find` / `free` table entries (`RASTERS`, `METAS`, `CONTROLS`). A call clones a
+  raster out under its lock (`raster(h)`: tiles shared, so a moment) and works on the clone; only the mutating calls
+  (`write`, `set_pixel`, `fill`, `set_palette`) hold the lock while they work (`with_raster`).
+- `irun` wraps every body: it clears the data error (`ffi_data::clear_err`) and the imaging error, and catches
+  panics. `ierr(ImagingError)` maps the kind to the return code and records kind and offset for `bk_img_error`;
+  `terr(DataError)` records `BK_IMG_E_TEXT` and the data error (`ffi_data::derr`), so `bk_data_error_*` place it;
+  `bad(msg)` is an `ImagingError::invalid` (kind `BK_IMG_E_INVALID`). Argument errors through `fail` (null, dead
+  handles) leave the kind `BK_IMG_E_NONE`.
+- `ctl(h)` gives the control's threads and flag, and fails with `Cancelled` when the flag is already set. Threads go
+  to `OpenOptions::threads`, `EncodeOptions::with_threads` and `ConvertOptions::threads`, never through the text.
+- `format_num` / `format_in`: `BK_IMG_FORMAT_*` is the index in `Format::all()` plus 1 (0 is no format).
+- Later sub-pieces reuse `pixel_format`, `pixel_format_c`, `format_num`, `format_in`, `ierr`, `terr` (crate-private)
+  from their own `src/ffi_imaging_*.rs` files.
+
+## Python imaging (`python/brightkiln/imaging.py`, 5a2)
+
+- `_sig` sets every `bk_img_*` signature; `_check` turns codes into exceptions: kind `BK_IMG_E_TEXT` becomes
+  `data.DataError` (from `bk_data_error_*`), the other kinds the `ImagingError` subclass with `offset`.
+- `_text(options)` is `json.dumps` with `allow_nan=False`: keyword arguments are the text's keys as given, so new
+  option keys need no Python change. `_encode_text` writes `"qoi"` / `"pnm"` / `"pfm"` as names when no options
+  are given, else `{key: options}`.
+- `_buffer(data)` gives a pointer without copying for `bytes`, writable buffers (`from_buffer`) and contiguous numpy
+  arrays; read-only or strided memoryviews are copied once. Rasters, metas and controls free their handle in
+  `__del__` (`Raster.close` frees early).
+- Later sub-pieces add their classes to this module (or `imaging_*.py` beside it) and their tests beside
+  `test_imaging.py`; `examples/imaging_ffi_reference.rs` grows a section per sub-piece for `test_imaging_rust.py`.
+
+## Option text on its own (`imaging/batch/text/options.rs`, 5a1)
+
+- `read(text, f)` / `write(f)` run a `Text` value or an object visitor at the root, with no files (a visitor that
+  asks for one gets an error) and no base folder; `write` gives `inline` JSON (one line). `read_obj` / `write_obj`
+  take a field visitor (`batch::open_options` plus `apply_orientation`, `steps::convert_options`).
+- `EncodeOptions` uses its `Text` impl (the `output_format` value). Later option types (compose, steps, run options)
+  are added the same way, and to the `options_text` fuzz target.
+
 ## Animations (`imaging/anim.rs`, 4f1)
 
 - `AnimatedRaster` (canvas, `frames: Vec<AnimFrame>`, `plays` with 0 forever, `background`, `still`, `meta`);

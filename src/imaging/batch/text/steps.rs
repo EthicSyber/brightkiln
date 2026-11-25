@@ -1044,7 +1044,7 @@ impl Text for PixelFormat {
 }
 
 /// [`ConvertOptions`] written inside a convert step.
-fn convert_options(o: &mut Obj<'_, '_, '_>, v: &mut ConvertOptions) {
+pub(super) fn convert_options(o: &mut Obj<'_, '_, '_>, v: &mut ConvertOptions) {
     let d = ConvertOptions::default();
     o.some("background", &mut v.background);
     o.opt("luma_weights", &mut v.luma_weights, &d.luma_weights);

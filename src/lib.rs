@@ -141,6 +141,8 @@ mod ffi_ecs_sync;
 pub use ffi_ecs_sync::*;
 mod ffi_data;
 pub use ffi_data::*;
+mod ffi_imaging;
+pub use ffi_imaging::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;
@@ -219,6 +221,10 @@ pub const BK_ERR_HANDLE: i32 = -7;
 pub const BK_ERR_IO: i32 = -9;
 /// The device cannot do that (for example, a gamepad that cannot rumble).
 pub const BK_ERR_UNSUPPORTED: i32 = -10;
+/// A size or memory limit was exceeded (an image too large for the limits given, say).
+pub const BK_ERR_LIMIT: i32 = -11;
+/// The work was cancelled (see `bk_img_control_cancel`).
+pub const BK_ERR_CANCELLED: i32 = -12;
 
 /// Maximum polygon vertex count accepted over the C ABI.
 pub const BK_MAX_POLY_POINTS: usize = 1 << 20;

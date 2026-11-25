@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The focused check of one sub-piece (see dev/checks.md): format, one clippy configuration, then what
 # dev/quick.txt lists for the sub-piece (lib test filters, integration tests, bench rows with the FNV-1a each file
-# must have, profile workloads sampled with macOS's `sample`). Everything goes into one report to send back:
+# must have, profile workloads sampled with macOS's `sample`, C tests and pytest files). Everything goes into one report to send back:
 # ~/prof/quick.txt (or the folder in BK_PROF). Runs every step even after a failure; ends with QUICK OK or the
 # list of what failed. Plain bash 3.2 (macOS's own).
 cd "$(dirname "$0")/.." || exit 1
@@ -32,7 +32,7 @@ grep '^# piece' "$LIST" | sed 's/^# //' | tee -a "$OUT"
 run "format" cargo fmt --check
 run "clippy (no default features)" cargo clippy --all-targets --no-default-features -- -D warnings
 
-LIBS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""
+LIBS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""; CTESTS=""
 while IFS= read -r line; do
     case "$line" in
         lib\ *) LIBS="$LIBS ${line#lib }" ;;
@@ -41,6 +41,8 @@ while IFS= read -r line; do
 ${line#bench }" ;;
         profile\ *) PROFILES="$PROFILES ${line#profile }" ;;
         pytest\ *) PYTESTS="$PYTESTS python/tests/${line#pytest }" ;;
+        c\ *) CTESTS="$CTESTS
+${line#c }" ;;
     esac
 done < "$LIST"
 
@@ -52,8 +54,29 @@ if [ -n "$TESTS" ]; then
     run "integration tests:$TESTS" cargo test --release --no-default-features $TESTS
 fi
 
+if [ -n "$PYTESTS" ] || [ -n "$CTESTS" ]; then
+    run "release library (for pytest and C tests)" cargo build --release
+fi
+# C tests: "c <file in tests/c> [-D defines]", built against the release library and run
+echo "$CTESTS" | while read -r file defs; do
+    [ -z "$file" ] && continue
+    # shellcheck disable=SC2086
+    if cc -Wall -Wextra -Werror $defs -Iinclude "tests/c/$file" -Ltarget/release -lbrightkiln -lm -o "$PROF/c_test" \
+        > "$PROF/step.txt" 2>&1 && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release "$PROF/c_test" \
+        >> "$PROF/step.txt" 2>&1; then
+        log ""; log "== C test $file"; log "ok"
+    else
+        log ""; log "== C test $file"; tail -40 "$PROF/step.txt" | tee -a "$OUT"; log "FAILED: C test $file"
+        echo "  C test $file" >> "$PROF/c_failed.txt"
+    fi
+done
+if [ -s "$PROF/c_failed.txt" ]; then
+    FAILED="$FAILED
+$(cat "$PROF/c_failed.txt")"
+fi
+rm -f "$PROF/c_failed.txt" "$PROF/c_test"
+
 if [ -n "$PYTESTS" ]; then
-    run "release library (for pytest)" cargo build --release
     # shellcheck disable=SC2086
     run "pytest:$PYTESTS" python3 -m pytest -q $PYTESTS
 fi
