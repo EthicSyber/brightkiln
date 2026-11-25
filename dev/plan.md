@@ -91,10 +91,15 @@ it did.
 - 5c2 two images and data out from C and Python: `bk_img_blend`, `bk_img_composite`, `bk_img_histogram*`,
   `bk_img_auto_levels_settings` / `_auto_contrast_settings`, `bk_img_edges`, `bk_img_quantize`, fixed palettes; the
   `imaging_ffi_calls` fuzz target; resizing no longer panics on large upscales of tiny images (5c done)
+- 5d1 pipelines and batch runs from C: run, apply and report text (`brightkiln_report`); `bk_img_pipeline_*`,
+  custom steps (`BkImgCustomStep`), `bk_img_batch_*`, `bk_img_report_*`, `bk_img_control_progress`
+- 5d2 pipelines and batch runs from Python: `Pipeline`, `Batch`, `Report`, `Item`, `Output`, custom steps of Python
+  code, `Control.progress` (5d done, and with it piece 5)
 
 ## Next, in order
 
-Piece 4k is pushed (d6ef6f5). Piece 5 is the C API and Python for all of imaging, delivered as one tarball per
+Piece 4k is pushed (d6ef6f5). Piece 5 (all its sub-pieces done; `scripts/test_all.sh`, then push 5a1 to 5d2) is the
+C API and Python for all of imaging, delivered as one tarball per
 sub-piece (5a1, 5a2, 5b, 5c1, 5c2, 5d1, 5d2; each on top of the one before), each checked on the Mac with
 `scripts/test_quick.sh` and committed locally; `scripts/test_all.sh` once after 5d2, then push. Planned chats: 5a
 and 5b in one, 5c and 5d in the next (5d2 in a fresh chat if that one runs long), then piece 6.
@@ -112,14 +117,14 @@ The 5c / 5d proposal (agreed):
   `blend`, `composite`, `histogram`, `auto_levels_settings`, `edges`, `quantize`, palettes; the
   `imaging_ffi_calls` fuzz target (bytes as a sequence of C calls on a pool of small handles, results equal to
   Rust, live handle counts back where they started).
-- 5d1 from C: `RunOptions` text (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`; threads, cancel and
+- 5d1 from C (done): `RunOptions` text (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`; threads, cancel and
   progress from the control), `ApplyOptions` text (`limits`, `compose`), `Report::to_text` / `save` (a
   `brightkiln_report` version 1 document: header, `to_data`'s fields, `error_kind`; `to_data` unchanged);
   `BkImgPipeline`, `BkImgBatch`, `BkImgReport`; custom steps as a `BkImgCustomStep { run, release, user }` struct
   (inputs live only during the call, outputs taken over, `bk_img_set_error`, run on worker threads in batch
   runs); `on_item` in item order on the calling thread (non-zero return cancels); `bk_img_control_progress`;
   `bk_img_report_take_output_bytes` beside the copying call. `Output::Sink` stays Rust-only.
-- 5d2 Python: `Pipeline`, `Batch`, `Report`, custom steps (each call on worker threads takes the GIL; the ctypes
+- 5d2 Python (done): `Pipeline`, `Batch`, `Report`, custom steps (each call on worker threads takes the GIL; the ctypes
   callback objects kept alive by every pipeline, batch and clone holding them; an exception fails the step), an
   exception in `on_item` cancels the run and is raised again with `.report`; `Control.progress`.
 
@@ -154,7 +159,8 @@ Piece 5's agreed shape (the 5a proposal):
     "Done").
   - **5c** operations: filters, resampling, transforms, adjustments and histograms, compositing, convert /
     quantize / dither, orientation. Done (5c1, 5c2: see "Done").
-  - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports): 5d1 C, 5d2 Python.
+  - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports). Done (5d1, 5d2: see
+    "Done").
   - **6a** docs (`docs/imaging.md`, reference, C API, tutorial); **6b** the image_lab demo (Python, our window and
     UI: open, pipeline, compare, save); **6c** the 0.33.0 release.
 
@@ -177,7 +183,14 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
   (`**options`). 5c2: `bk_img_auto_levels_settings` applied with the levels step differs from auto levels on CMYK
   images (auto levels measures and applies them as RGB); `BK_IMG_OPTIONS_COMPOSITE`'s normal form cannot read a mask
   (no sources there); `imaging_ffi_calls` compares quantizing one raster only (several have no public Rust call;
-  `tests/ffi_imaging_data.rs` checks them against the quantize step on an animation).
+  `tests/ffi_imaging_data.rs` checks them against the quantize step on an animation). 5d1: `on_item` cancels
+  through the control's flag (or the run's own without a control), which stays set after the run (reset the
+  control to use it again); a report's text pointers (`BkImgItem`, `BkImgOutput`) live as long as the report; the
+  output sink stays Rust-only; a custom step's `run` gets fresh handles for every call (a copy of the image, tiles
+  shared). 5d2: Python custom steps run one at a time (each call takes the GIL), and the library keeps their
+  ctypes callbacks in `imaging._HELD` until it calls `release`; `on_item` gets each `Item` with the counts of its
+  outputs and warnings (the report has the lists); memory outputs' bytes are moved into `Output.data` when the
+  `Report` is made.
 - TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing: no DAC segment is written (the default conditioning only); scan scripts hold up to 32 scans; a

@@ -1,5 +1,5 @@
-# piece 5c2: two images and data out from C and Python (blend, composite, histograms, auto settings, edges,
-# palettes). What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
+# piece 5d2: pipelines and batch runs from Python (Pipeline, Batch, Report, custom steps of Python code).
+# What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   test <file>                  integration tests (release, together)
 #   bench <file> <filter>        an ignored bench, output into the report
@@ -7,15 +7,10 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib batch::text
-test ffi_imaging
-test ffi_imaging_ops
-test ffi_imaging_data
-test imaging_resample
-c imaging_ops_smoke.c
-pytest test_imaging_ops.py
-pytest test_imaging_ops_reference.py
-pytest test_composite_reference.py
-pytest test_resample_reference.py
+test ffi_imaging_batch
+c imaging_batch_smoke.c
+pytest test_imaging_batch.py
 pytest test_imaging_rust.py
+pytest test_imaging_ops.py
+pytest test_imaging.py
 pytest test_docs.py

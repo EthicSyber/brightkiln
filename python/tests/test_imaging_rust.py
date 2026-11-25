@@ -254,3 +254,40 @@ def test_operations_match_rust(ref):
             assert getattr(r, name)(meta=m, **step[name])[0] == got, c["step"]
         ran += 1
     assert ran > 200
+
+
+def test_batches_match_rust(ref):
+    """The golden batch document run from Python (5d): the same report text and output bytes as Rust's run; and a
+    memory batch through the same steps."""
+    folder, cases = ref
+    c = cases["batches"]
+    job = folder / "py_job"
+    batch = imaging.Batch.load(job / "job.json")
+    rep = batch.run(control=imaging.Control(threads=2), in_flight=2)
+    with open(folder / c["report"]) as f:
+        assert rep.to_text(base=str(job)) == f.read()
+    for rel in c["outputs"]:
+        with open(folder / "rust_job" / rel, "rb") as a, open(job / rel, "rb") as b:
+            assert a.read() == b.read(), rel
+    mem = imaging.Batch(batch.pipeline)
+    names = [n for n in mem.pipeline.names()]
+    del_at = names.index("overlay")
+    p = mem.pipeline
+    del p[del_at]
+    mem.pipeline = p
+
+    def picture(w, h, seed):
+        px = bytearray()
+        for y in range(h):
+            for x in range(w):
+                v = lambda k: round(((x * 37 + y * 11 + seed * k) % 255) / 255 * 255)
+                px += bytes((v(3), v(5), v(7), 255))
+        return Raster.from_bytes(w, h, imaging.RGBA8, bytes(px))
+
+    for k in range(3):
+        mem.add_input(picture(30 + k, 20, k), name=f"m{k}.png")
+    mr = mem.run()
+    assert mr.summary == c["memory_summary"]
+    for it, f in zip(mr.items, c["memory"]):
+        with open(folder / f, "rb") as fh:
+            assert it.outputs[0].data == fh.read()

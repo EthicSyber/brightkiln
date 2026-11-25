@@ -1,7 +1,8 @@
 //! Writes the Rust imaging results for python/tests/test_imaging_rust.py to compare with the same calls made from
 //! Python (through the C API): source rasters, files encoded with a list of option texts, those files decoded with
 //! a list of decoding option texts, conversions and probes; animations encoded, decoded and composed, TIFF pages,
-//! and metadata entries written to files; every step applied to every source (5c). Usage: `cargo run --example imaging_ffi_reference --
+//! and metadata entries written to files; every step applied to every source (5c); the golden batch document run
+//! and a memory batch (5d). Usage: `cargo run --example imaging_ffi_reference --
 //! OUT_DIR` (writes OUT_DIR/cases.json and one raw file per raster or encoded file). Each case holds the option
 //! text exactly as written here; Python builds its keyword arguments from it.
 
@@ -308,6 +309,8 @@ fn main() {
     pages_and_entries(out, &mut j);
     j.push_str(",\n");
     operations(out, &srcs, &mut j);
+    j.push_str(",\n");
+    batches(out, &mut j);
     j.push_str("}\n");
     std::fs::write(out.join("cases.json"), j).unwrap();
 }
@@ -662,4 +665,87 @@ fn operations(out: &Path, srcs: &[(&str, Raster)], j: &mut String) {
         }
     }
     j.push_str("\n]\n");
+}
+
+/// The golden batch document's job folder (tests/batch_text/full.json and the files it names) written twice,
+/// `rust_job` and `py_job`; the Rust run in `rust_job` (2 threads, 2 in flight) gives the report text and each
+/// output's bytes, which python/tests/test_imaging_rust.py compares with its run in `py_job`. A memory batch of
+/// three rasters through the same steps gives the memory outputs' bytes.
+fn batches(out: &Path, j: &mut String) {
+    use brightkiln::imaging::batch::{Batch, Input, Output, Pipeline, RunOptions};
+    let picture = |w: u32, h: u32, seed: u32| {
+        let mut r = Raster::new(w, h, PixelFormat::RGBA8).unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                let v = |k: u32| ((x * 37 + y * 11 + seed * k) % 255) as f32 / 255.0;
+                r.set_pixel(x, y, [v(3), v(5), v(7), 1.0]);
+            }
+        }
+        r
+    };
+    let enc = |r: &Raster, o: &EncodeOptions| imaging::encode(r, &ImageMeta::default(), o).unwrap();
+    let png = || EncodeOptions::from_text(r#"{"png": {}}"#).unwrap();
+    let mut files: Vec<(&str, Vec<u8>)> = vec![
+        ("job.json", include_bytes!("../tests/batch_text/full.json").to_vec()),
+        ("single.bmp", enc(&picture(40, 30, 1), &EncodeOptions::from_text(r#"{"bmp": {}}"#).unwrap())),
+        ("loose/one.png", enc(&picture(20, 50, 2), &png())),
+        ("loose/two.qoi", enc(&picture(16, 16, 3), &EncodeOptions::Qoi)),
+        ("photos/a.png", enc(&picture(64, 48, 4), &png())),
+        ("photos/skipped.qoi", enc(&picture(8, 8, 5), &EncodeOptions::Qoi)),
+        ("art/logo.png", enc(&picture(12, 6, 20), &png())),
+    ];
+    let mut anim = AnimatedRaster::new(30, 20);
+    for k in 0..3 {
+        anim.frames.push(AnimFrame::new(picture(30, 20, 10 + k), Delay::from_ms(100)));
+    }
+    files.push((
+        "photos/deep/moving.gif",
+        imaging::encode_animated(&anim, &EncodeOptions::from_text(r#"{"gif": {}}"#).unwrap()).unwrap(),
+    ));
+    let mut mask = Raster::new(12, 6, PixelFormat::GREY8).unwrap();
+    mask.fill([0.5, 0.5, 0.5, 1.0]);
+    files.push(("art/mask.png", enc(&mask, &png())));
+    files.push(("art/profile.icc", (0..300u32).map(|v| (v % 253) as u8).collect()));
+    for job in ["rust_job", "py_job"] {
+        for (name, b) in &files {
+            let p = out.join(job).join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b).unwrap();
+        }
+    }
+    let root = out.join("rust_job");
+    let batch = Batch::load(root.join("job.json"), &Default::default()).unwrap();
+    let report = batch.run(&RunOptions { threads: 2, in_flight: 2, ..RunOptions::default() });
+    std::fs::write(out.join("batch_report.json"), report.to_text(&root)).unwrap();
+    let outs: Vec<String> = report
+        .items
+        .iter()
+        .flat_map(|i| i.outputs.iter())
+        .map(|o| q(o.path.as_ref().unwrap().strip_prefix(&root).unwrap().to_str().unwrap()))
+        .collect();
+    // memory: three rasters through the golden steps but the overlay (its picture would be a file)
+    let mut mem = Batch::new(Pipeline::new(), Output::Memory);
+    mem.pipeline.steps = batch.pipeline.steps.iter().filter(|s| s.name() != "overlay").cloned().collect();
+    mem.pipeline.sources = batch.pipeline.sources.clone();
+    for k in 0..3u32 {
+        mem.inputs.push(Input::Image {
+            name: format!("m{k}.png"),
+            raster: picture(30 + k, 20, k),
+            meta: ImageMeta::default(),
+        });
+    }
+    let mr = mem.run(&Default::default());
+    let mut mfiles = Vec::new();
+    for (k, it) in mr.items.iter().enumerate() {
+        let f = format!("mem_{k}.bin");
+        std::fs::write(out.join(&f), it.outputs[0].bytes.as_ref().unwrap()).unwrap();
+        mfiles.push(q(&f));
+    }
+    let _ = writeln!(
+        j,
+        "\"batches\": {{\"report\": \"batch_report.json\", \"outputs\": [{}], \"memory\": [{}], \"memory_summary\": {}}}",
+        outs.join(", "),
+        mfiles.join(", "),
+        q(&mr.summary())
+    );
 }

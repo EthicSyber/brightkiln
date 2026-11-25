@@ -607,3 +607,34 @@ fn the_c_smoke_test_values() {
     let want: Vec<u64> = SMOKE.iter().map(|(_, h)| *h).collect();
     assert_eq!(got, want, "{:016x?}", got);
 }
+
+/// A handle freed between a failing call and the reading of its error (Python's garbage collector runs `__del__`
+/// at any allocation) leaves the error as it was: frees do not clear the thread's error record.
+#[test]
+fn frees_keep_the_last_error() {
+    let _g = serial();
+    let cr = c_raster(&photo(5, 4));
+    let mut spare = null_mut();
+    ok(unsafe { bk_img_raster_clone(cr, &mut spare) });
+    let mut m = null_mut();
+    ok(unsafe { bk_img_meta_new(&mut m) });
+    let mut src = null_mut();
+    ok(unsafe { bk_img_sources_new(&mut src) });
+    let mut c = null_mut();
+    ok(unsafe { bk_img_control_new(&mut c) });
+    let (code, msg) = c_apply(cr, null(), r#"{"gaussian_blur": {"sigma": 2}}"#, null()).unwrap_err();
+    assert_eq!(code, BK_ERR_INVALID);
+    ok(unsafe { bk_img_raster_free(spare) });
+    ok(unsafe { bk_img_meta_free(m) });
+    ok(unsafe { bk_img_sources_free(src) });
+    ok(unsafe { bk_img_control_free(c) });
+    assert_eq!(error_kind(), BK_IMG_E_TEXT);
+    assert_eq!(message(), msg);
+    let (mut line, mut col) = (0u32, 0u32);
+    assert!(unsafe { bk_data_error_position(&mut line, &mut col, null_mut()) } >= 0);
+    assert_eq!((line, col), (1, 29));
+    // a failing free sets the error as before
+    assert_eq!(unsafe { bk_img_raster_free(spare) }, BK_ERR_HANDLE);
+    assert!(message().contains("freed twice"), "{}", message());
+    ok(unsafe { bk_img_raster_free(cr) });
+}

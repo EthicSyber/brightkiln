@@ -2,7 +2,7 @@
 
 use super::io::{one, payload, put_one, same_by_value, text_names, variant, Ctx, Obj, Text};
 use super::steps::{quantize, s, sub};
-use super::{header, read_with, write_with, LoadOptions};
+use super::{header, read_with, write_with, LoadOptions, Sources};
 use crate::compress::Strategy;
 use crate::data::{DataError, Document, Kind, Node, NodeId, Value};
 use crate::imaging::batch::{
@@ -914,9 +914,9 @@ fn batch_doc(o: &mut Obj<'_, '_, '_>, b: &mut Batch) {
 }
 
 /// Reads a batch document.
-pub(super) fn read(doc: &Document, node: NodeId, o: &LoadOptions) -> Result<Batch, DataError> {
+pub(super) fn read(doc: &Document, node: NodeId, o: &LoadOptions, sources: Sources) -> Result<Batch, DataError> {
     let blank = Batch::new(Pipeline::new(), Output::Memory);
-    let (mut b, sources) = read_with(doc, node, o, OpenOptions::default(), blank, batch_doc)?;
+    let (mut b, sources) = read_with(doc, node, o, (OpenOptions::default(), sources), blank, batch_doc)?;
     b.pipeline.sources = sources;
     Ok(b)
 }

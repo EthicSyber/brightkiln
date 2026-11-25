@@ -123,7 +123,8 @@ module others will reuse.
   raster out under its lock (`raster(h)`: tiles shared, so a moment) and works on the clone; only the mutating calls
   (`write`, `set_pixel`, `fill`, `set_palette`) hold the lock while they work (`with_raster`).
 - `irun` wraps every body: it clears the data error (`ffi_data::clear_err`) and the imaging error, and catches
-  panics. `ierr(ImagingError)` maps the kind to the return code and records kind and offset for `bk_img_error`;
+  panics. Frees use `free_keep` instead (no clearing; 5d1), as Python's `__del__` may free between a failing call
+  and the reading of its error. `ierr(ImagingError)` maps the kind to the return code and records kind and offset for `bk_img_error`;
   `terr(DataError)` records `BK_IMG_E_TEXT` and the data error (`ffi_data::derr`), so `bk_data_error_*` place it;
   `bad(msg)` is an `ImagingError::invalid` (kind `BK_IMG_E_INVALID`). Argument errors through `fail` (null, dead
   handles) leave the kind `BK_IMG_E_NONE`.
@@ -193,6 +194,36 @@ module others will reuse.
 - `fuzz/fuzz_targets/imaging_ffi_calls.rs`: a byte picks a call on a pool of at most 8 rasters (results over 4 096
   pixels are freed at once); each result is compared with the public Rust call (steps through `Pipeline::apply`
   with its `step 0 (name): ` prefix taken off).
+
+## Pipelines and batch runs in C (`src/ffi_imaging_batch.rs`, 5d1)
+
+- `PIPES`, `BATCHES`, `REPORTS` (a `Held`: the report and its error and path texts made once, so the pointers in
+  `BkImgItem` / `BkImgOutput` stay put while the handle lives). Every call clones its pipeline or batch out of the
+  table first, so a batch run holds no lock while it runs and callbacks may call any `bk_` function.
+- Reading with sources: `read_with` takes `(OpenOptions, Sources)`; `Pipeline::from_text_in` / `load_in` and
+  `Batch::from_text_in` / `load_in` (crate-private) seed the sources (pictures by name first, then files).
+  `Sources::take_from` copies one entry (`bk_img_pipeline_insert_step` records the names its step used).
+- Custom steps: `CStep` (the C `run`, `release` and `user`; `Send` + `Sync` by the caller's contract; `Drop` calls
+  `release`, so it runs once when the last `Arc` held by a pipeline, batch or clone goes). Each call makes a
+  raster and metadata handle, calls `run`, takes the result's handles out of the tables (null: the inputs), frees
+  what is left, and turns a non-zero return into the error `bk_img_set_error` left in `STEP_ERR` (thread-local)
+  or "the custom step returned N".
+- `bk_img_batch_run`: `RunOptions` from text, threads and the cancel flag and `Progress` from the control
+  (`ffi_imaging::ctl_progress`; a control now holds an `Arc<Progress>`); `on_item` wraps the C function (`User`
+  carries the pointer; the closure calls `u.ptr()` so it captures the `Send` wrapper, not the bare pointer).
+- `Report::value(base)` builds `to_data`'s tree (no base) or the `brightkiln_report` document (header,
+  `error_kind`, paths through `io::relative`), laid out with `text::layout`.
+
+## Pipelines and batch runs in Python (`python/brightkiln/imaging.py`, 5d2)
+
+- `_custom(fn, name)` makes the `BkImgCustomStep`: ctypes `run` and `release` callbacks kept in `_HELD` (a key per
+  step) until the library calls `release`, so clones in other pipelines and batches keep them alive. `run` clones
+  the input handles into its own `Raster` / `Meta` (the library frees its handles after the call) and clones the
+  results' handles into the out struct; any exception goes to `bk_img_set_error` (an `ImagingError` keeps its kind,
+  others are invalid with `Type: message`).
+- `Batch.run` passes `on_item` as a `_ON_ITEM_FN` (null `_ON_ITEM_FN()` for none); an exception in it is kept and
+  the run cancelled through the return value, then raised with `.report`. `Report._adopt` reads everything once
+  (taking memory outputs' bytes), so the Python objects need no further C calls.
 
 ## Option text on its own (`imaging/batch/text/options.rs`, 5a1)
 

@@ -2,7 +2,7 @@
 
 use super::super::{Format, ImagingError};
 use crate::data::{Document, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Why an item was skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +223,56 @@ impl Report {
     /// assert_eq!(root.get("cancelled").unwrap().as_bool(), Some(false));
     /// ```
     pub fn to_data(&self) -> Document {
+        Document::from_value(&self.value(None)).unwrap_or_default()
+    }
+
+    /// The report as a `brightkiln_report` document in JSON text: `format`, `version` (1), then what
+    /// [`Report::to_data`] holds, each error followed by its kind (`error_kind`: `"limit"`, `"format"`, `"io"`,
+    /// `"invalid"`, `"cancelled"` or null), paths inside `base` written relative to it. It is written only: no
+    /// brightkiln reads it.
+    ///
+    /// ```
+    /// use brightkiln::imaging::batch::Report;
+    /// let t = Report::default().to_text("".as_ref());
+    /// assert!(t.starts_with("{\n  \"format\": \"brightkiln_report\",\n  \"version\": 1,\n  \"items\": [],"), "{t}");
+    /// ```
+    pub fn to_text(&self, base: &Path) -> String {
+        super::text::layout(&self.value(Some(base)))
+    }
+
+    /// Writes [`Report::to_text`] to a file, paths relative to its folder.
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), crate::data::DataError> {
+        let path = path.as_ref();
+        let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        std::fs::write(path, self.to_text(&base)).map_err(|e| {
+            crate::data::DataError::new(crate::data::Pos::default(), format!("could not write {}: {e}", path.display()))
+        })
+    }
+
+    /// The tree: `to_data`'s with no base, the document (header, kinds, relative paths) with one.
+    fn value(&self, base: Option<&Path>) -> Value {
+        let path = |p: &Option<PathBuf>| match (p, base) {
+            (Some(p), Some(b)) => {
+                let shown = super::text::io::relative(p, b).unwrap_or_else(|| p.clone());
+                Value::String(shown.to_string_lossy().into_owned())
+            }
+            _ => path(p),
+        };
+        let doc = base.is_some();
+        let kind = |e: Option<&ImagingError>| {
+            opt(e, |e| {
+                Value::String(
+                    match e.kind {
+                        crate::imaging::ErrorKind::Limit => "limit",
+                        crate::imaging::ErrorKind::Format => "format",
+                        crate::imaging::ErrorKind::Io => "io",
+                        crate::imaging::ErrorKind::Invalid => "invalid",
+                        crate::imaging::ErrorKind::Cancelled => "cancelled",
+                    }
+                    .into(),
+                )
+            })
+        };
         let items = self.items.iter().map(|i| {
             let outputs = i.outputs.iter().map(|o| {
                 Value::Object(vec![
@@ -235,7 +285,7 @@ impl Report {
                     ("size".into(), int(o.size)),
                 ])
             });
-            Value::Object(vec![
+            let mut f = vec![
                 ("index".into(), int(i.index as u64)),
                 ("name".into(), Value::String(i.name.clone())),
                 ("path".into(), path(&i.path)),
@@ -261,7 +311,15 @@ impl Report {
                 ("frame".into(), opt(i.frame, |f| int(f as u64))),
                 ("warnings".into(), messages(&i.warnings)),
                 ("outputs".into(), Value::Array(outputs.collect())),
-            ])
+            ];
+            if doc {
+                let e = match &i.status {
+                    ItemStatus::Failed(e) => Some(e),
+                    _ => None,
+                };
+                f.insert(8, ("error_kind".into(), kind(e)));
+            }
+            Value::Object(f)
         });
         let t = &self.totals;
         let totals = [
@@ -276,14 +334,19 @@ impl Report {
             ("bytes", t.bytes),
             ("warnings", t.warnings as u64),
         ];
-        let v = Value::Object(vec![
+        let mut v = vec![
             ("items".into(), Value::Array(items.collect())),
             ("totals".into(), Value::Object(totals.iter().map(|(k, v)| ((*k).into(), int(*v))).collect())),
             ("warnings".into(), messages(&self.warnings)),
             ("error".into(), opt(self.error.as_ref(), |e| Value::String(e.to_string()))),
             ("ignored".into(), int(self.ignored as u64)),
             ("cancelled".into(), Value::Bool(self.cancelled)),
-        ]);
-        Document::from_value(&v).unwrap_or_default()
+        ];
+        if doc {
+            v.insert(4, ("error_kind".into(), kind(self.error.as_ref())));
+            v.insert(0, ("version".into(), Value::Int(1)));
+            v.insert(0, ("format".into(), Value::String("brightkiln_report".into())));
+        }
+        Value::Object(v)
     }
 }

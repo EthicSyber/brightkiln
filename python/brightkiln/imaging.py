@@ -2033,3 +2033,587 @@ def grey_palette(n):
 
 __all__ += ["blend", "composite", "histogram", "Histogram", "ChannelCounts", "auto_levels_settings",
             "auto_contrast_settings", "edges", "quantize", "uniform_palette", "grey_palette"]
+
+
+# ------------------------------------------------------------------ pipelines and batch runs (5d)
+
+class _CustomStep(Structure):
+    _fields_ = [("run", c_void_p), ("release", c_void_p), ("user", c_void_p)]
+
+
+class _Item(Structure):
+    _fields_ = [("index", c_size_t), ("status", c_uint32), ("skip", c_uint32), ("error_kind", c_uint32),
+                ("format", c_uint32), ("step", ctypes.c_int64), ("frame", ctypes.c_int64), ("outputs", c_size_t),
+                ("warnings", c_size_t), ("name", c_void_p), ("name_len", c_size_t), ("error", c_void_p),
+                ("error_len", c_size_t)]
+
+
+class _Output(Structure):
+    _fields_ = [("format", c_uint32), ("width", c_uint32), ("height", c_uint32), ("frame", ctypes.c_int64),
+                ("size", c_uint64), ("has_bytes", c_uint8), ("name", c_void_p), ("name_len", c_size_t),
+                ("path", c_void_p), ("path_len", c_size_t)]
+
+
+class _Totals(Structure):
+    _fields_ = [("items", c_size_t), ("done", c_size_t), ("planned", c_size_t), ("processed", c_size_t),
+                ("skipped", c_size_t), ("failed", c_size_t), ("not_run", c_size_t), ("outputs", c_size_t),
+                ("bytes", c_uint64), ("warnings", c_size_t), ("run_warnings", c_size_t), ("ignored", c_size_t),
+                ("cancelled", c_uint8), ("has_error", c_uint8), ("error_kind", c_uint32)]
+
+
+class _Progress(Structure):
+    _fields_ = [("total", c_size_t), ("finished", c_size_t), ("done", c_size_t), ("skipped", c_size_t),
+                ("failed", c_size_t), ("in_flight", c_size_t), ("bytes_in_flight", c_uint64)]
+
+
+_RUN_FN = ctypes.CFUNCTYPE(c_int32, c_void_p, c_void_p, c_void_p, POINTER(_Image))
+_RELEASE_FN = ctypes.CFUNCTYPE(None, c_void_p)
+_ON_ITEM_FN = ctypes.CFUNCTYPE(c_int32, c_void_p, POINTER(_Item))
+_PB = POINTER(POINTER(c_uint8))
+_sig3 = {
+    "bk_img_set_error": [_U, _B, _S],
+    "bk_img_pipeline_new": [_PP],
+    "bk_img_pipeline_from_text": [_B, _S, _B, _S, _P, _PP],
+    "bk_img_pipeline_load": [_B, _S, _P, _PP],
+    "bk_img_pipeline_to_text": [_P, _B, _S, _PB, _PS],
+    "bk_img_pipeline_save": [_P, _B, _S],
+    "bk_img_pipeline_clone": [_P, _PP],
+    "bk_img_pipeline_free": [_P],
+    "bk_img_pipeline_step_count": [_P, _PS],
+    "bk_img_pipeline_step_name": [_P, _S, _P, _S, _PS],
+    "bk_img_pipeline_step_text": [_P, _S, _PB, _PS],
+    "bk_img_pipeline_insert_step": [_P, _S, _B, _S, _P],
+    "bk_img_pipeline_insert_custom": [_P, _S, _B, _S, POINTER(_CustomStep)],
+    "bk_img_pipeline_remove_step": [_P, _S],
+    "bk_img_pipeline_apply": [_P, _P, _P, _B, _S, _P, POINTER(_Image)],
+    "bk_img_pipeline_apply_animated": [_P, _P, _B, _S, _P, _PP],
+    "bk_img_batch_new": [_P, _PP],
+    "bk_img_batch_from_text": [_B, _S, _B, _S, _P, _PP],
+    "bk_img_batch_load": [_B, _S, _P, _PP],
+    "bk_img_batch_to_text": [_P, _B, _S, _PB, _PS],
+    "bk_img_batch_save": [_P, _B, _S],
+    "bk_img_batch_clone": [_P, _PP],
+    "bk_img_batch_free": [_P],
+    "bk_img_batch_pipeline": [_P, _PP],
+    "bk_img_batch_set_pipeline": [_P, _P],
+    "bk_img_batch_input_count": [_P, _PS],
+    "bk_img_batch_add_input": [_P, _B, _S, _B, _S],
+    "bk_img_batch_add_input_bytes": [_P, _B, _S, _B, _S],
+    "bk_img_batch_add_input_raster": [_P, _B, _S, _P, _P],
+    "bk_img_batch_add_input_anim": [_P, _B, _S, _P],
+    "bk_img_batch_clear_inputs": [_P],
+    "bk_img_batch_set_output": [_P, _B, _S, _B, _S],
+    "bk_img_batch_run": [_P, _B, _S, _P, _ON_ITEM_FN, _P, _PP],
+    "bk_img_report_free": [_P],
+    "bk_img_report_totals": [_P, POINTER(_Totals)],
+    "bk_img_report_error": [_P, _P, _S, _PS],
+    "bk_img_report_warning": [_P, _S, _P, _S, _PS],
+    "bk_img_report_summary": [_P, _P, _S, _PS],
+    "bk_img_report_item_count": [_P, _PS],
+    "bk_img_report_item": [_P, _S, POINTER(_Item)],
+    "bk_img_report_item_path": [_P, _S, _P, _S, _PS],
+    "bk_img_report_item_warning": [_P, _S, _S, _P, _S, _PS],
+    "bk_img_report_item_output": [_P, _S, _S, POINTER(_Output)],
+    "bk_img_report_take_output_bytes": [_P, _S, _S, _PB, _PS],
+    "bk_img_report_to_text": [_P, _B, _S, _PB, _PS],
+    "bk_img_report_save": [_P, _B, _S],
+    "bk_img_control_progress": [_P, POINTER(_Progress)],
+}
+for _n, _a in _sig3.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+for _n in ("bk_img_pipeline_live_handles", "bk_img_batch_live_handles", "bk_img_report_live_handles"):
+    getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
+
+
+def _bytes_out(fn, *args):
+    d, n = POINTER(c_uint8)(), c_size_t()
+    _check(fn(*args, ctypes.byref(d), ctypes.byref(n)))
+    try:
+        return ctypes.string_at(d, n.value)
+    finally:
+        _L.bk_buffer_free(d, n.value)
+
+
+def _str_arg(s, name):
+    if isinstance(s, _os.PathLike):
+        s = _os.fspath(s)
+    if not isinstance(s, str):
+        raise TypeError(f"{name} must be a str or path, not {type(s).__name__}")
+    return s.encode("utf-8")
+
+
+def _pictures(pictures):
+    """A sources handle holding `pictures` (a dict of name to Raster or bytes), or None."""
+    if not pictures:
+        return None
+    p = _Pictures()
+    for name, v in pictures.items():
+        n = _str_arg(name, "picture name")
+        if isinstance(v, Raster):
+            p._name()
+            _check(_L.bk_img_sources_add_image(p._h, n, len(n), v._handle))
+        elif isinstance(v, (bytes, bytearray, memoryview)):
+            p._name()
+            b = bytes(v)
+            _check(_L.bk_img_sources_add_bytes(p._h, n, len(n), b, len(b)))
+        else:
+            raise TypeError(f"picture {name!r} must be a Raster or bytes, not {type(v).__name__}")
+    return p
+
+
+def _apply_text(options):
+    return _text(options) if options else b""
+
+
+_ERROR_KINDS = {"limit": 1, "format": 2, "io": 3, "invalid": 4, "cancelled": 5}
+# The library's own step objects, kept alive while the library holds the step (it calls release when it lets go).
+_HELD = {}
+_HELD_NEXT = [1]
+
+
+def _custom(fn, name):
+    """A BkImgCustomStep calling `fn(raster, meta)` (on the library's threads, holding the GIL)."""
+    key = _HELD_NEXT[0]
+    _HELD_NEXT[0] += 1
+
+    def run(user, r, m, out):
+        try:
+            rh, mh = c_void_p(), c_void_p()
+            _check(_L.bk_img_raster_clone(r, ctypes.byref(rh)))
+            _check(_L.bk_img_meta_clone(m, ctypes.byref(mh)))
+            got = fn(Raster._adopt(rh.value), Meta._adopt(mh.value))
+            if got is None:
+                return 0
+            if isinstance(got, Raster):
+                raster, meta = got, None
+            elif isinstance(got, tuple) and len(got) == 2 and isinstance(got[0], Raster) and isinstance(got[1], Meta):
+                raster, meta = got
+            else:
+                raise TypeError(f"custom step {name!r} must return a Raster, (Raster, Meta) or None, "
+                                f"not {type(got).__name__}")
+            h = c_void_p()
+            _check(_L.bk_img_raster_clone(raster._handle, ctypes.byref(h)))
+            out.contents.raster = h.value
+            if meta is not None:
+                h = c_void_p()
+                _check(_L.bk_img_meta_clone(meta._h, ctypes.byref(h)))
+                out.contents.meta = h.value
+            return 0
+        except BaseException as e:  # noqa: BLE001 - every failure becomes the step's error
+            kind = _ERROR_KINDS.get(getattr(e, "kind", None), 4) if isinstance(e, ImagingError) else 4
+            msg = (str(e) if isinstance(e, ImagingError) else f"{type(e).__name__}: {e}").encode("utf-8")
+            _L.bk_img_set_error(kind, msg, len(msg))
+            return -4
+
+    def release(user):
+        _HELD.pop(key, None)
+
+    run_cb, release_cb = _RUN_FN(run), _RELEASE_FN(release)
+    _HELD[key] = (run_cb, release_cb, fn)
+    return _CustomStep(ctypes.cast(run_cb, c_void_p), ctypes.cast(release_cb, c_void_p), None)
+
+
+class Pipeline:
+    """Steps applied in order: `Pipeline()` is empty, `Pipeline([{"resize": {"long_edge": 1200}}, ...])` holds
+    steps given as dicts (or their JSON text), Rasters and bytes in them being their pictures and data. Build it
+    with `append`, `then`, `insert` and `custom` (a step of Python code), read it with `from_text` / `load`, write it
+    with `to_text` / `save`, and run it with `apply` / `apply_animated`."""
+
+    def __init__(self, steps=()):
+        h = c_void_p()
+        _check(_L.bk_img_pipeline_new(ctypes.byref(h)))
+        self._h = h.value
+        for st in steps:
+            self.append(st)
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = object.__new__(cls)
+        self._h = handle
+        return self
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_pipeline_free(h)
+
+    @classmethod
+    def from_text(cls, text, base="", pictures=None):
+        """A pipeline read from a `brightkiln_pipeline` document's JSON text, relative paths joined to `base`;
+        `pictures` (a dict of name to Raster or bytes) are taken for the names the steps give before files are
+        read."""
+        t = text.encode("utf-8") if isinstance(text, str) else bytes(text)
+        b = _str_arg(base, "base")
+        src = _pictures(pictures)
+        h = c_void_p()
+        try:
+            _check(_L.bk_img_pipeline_from_text(t, len(t), b, len(b), src.handle if src else None, ctypes.byref(h)))
+        finally:
+            if src:
+                src.close()
+        return cls._adopt(h.value)
+
+    @classmethod
+    def load(cls, path, pictures=None):
+        """A pipeline read from a file (JSON or the binary form), relative paths taken from its folder."""
+        p = _str_arg(path, "path")
+        src = _pictures(pictures)
+        h = c_void_p()
+        try:
+            _check(_L.bk_img_pipeline_load(p, len(p), src.handle if src else None, ctypes.byref(h)))
+        finally:
+            if src:
+                src.close()
+        return cls._adopt(h.value)
+
+    def to_text(self, base=""):
+        """The `brightkiln_pipeline` document as JSON text, paths inside `base` relative to it (pictures given as
+        Rasters are written as their names, ``"@0"``, ...). Custom steps have no text form."""
+        b = _str_arg(base, "base")
+        return _bytes_out(_L.bk_img_pipeline_to_text, self._h, b, len(b)).decode("utf-8")
+
+    def save(self, path):
+        """Writes `to_text` to a file, paths relative to its folder."""
+        p = _str_arg(path, "path")
+        _check(_L.bk_img_pipeline_save(self._h, p, len(p)))
+
+    def copy(self):
+        """A copy (custom steps shared)."""
+        h = c_void_p()
+        _check(_L.bk_img_pipeline_clone(self._h, ctypes.byref(h)))
+        return Pipeline._adopt(h.value)
+
+    def __len__(self):
+        n = c_size_t()
+        _check(_L.bk_img_pipeline_step_count(self._h, ctypes.byref(n)))
+        return n.value
+
+    def names(self):
+        """Every step's name (a custom step's own name), in order."""
+        return [_out(_L.bk_img_pipeline_step_name, self._h, i, guess=32).decode() for i in range(len(self))]
+
+    def __getitem__(self, i):
+        """Step `i` as a dict (a custom step has none: an error)."""
+        n = len(self)
+        if not -n <= i < n:
+            raise IndexError(f"the pipeline has {n} steps")
+        return _json.loads(_bytes_out(_L.bk_img_pipeline_step_text, self._h, i % n))
+
+    def insert(self, i, step):
+        """Inserts a step (a dict or JSON text) before step `i`."""
+        pics = _Pictures()
+        try:
+            t = _step_text(step, pics)
+            _check(_L.bk_img_pipeline_insert_step(self._h, _uint(i, "index", 64), t, len(t), pics.handle))
+        finally:
+            pics.close()
+
+    def append(self, step):
+        """Adds a step (a dict or JSON text) at the end."""
+        self.insert(len(self), step)
+        return self
+
+    def then(self, name, **options):
+        """Adds the step `name` with keyword arguments as its keys; gives the pipeline, to chain."""
+        return self.append({name: options})
+
+    def custom(self, fn, name="custom", index=None):
+        """Adds a step of Python code: ``fn(raster, meta)`` returns a Raster, ``(Raster, Meta)`` or None (keep the
+        image). A batch run may call it on several threads (each call holds the GIL, so calls run one at a time);
+        an exception becomes the step's error. It has no text form."""
+        if not callable(fn):
+            raise TypeError("fn must be callable")
+        n = _str_arg(name, "name")
+        st = _custom(fn, name)
+        _check(_L.bk_img_pipeline_insert_custom(self._h, len(self) if index is None else _uint(index, "index", 64),
+                                                n, len(n), ctypes.byref(st)))
+        return self
+
+    def __delitem__(self, i):
+        n = len(self)
+        if not -n <= i < n:
+            raise IndexError(f"the pipeline has {n} steps")
+        _check(_L.bk_img_pipeline_remove_step(self._h, i % n))
+
+    def apply(self, raster, meta=None, control=None, **options):
+        """Runs every step on `raster` (and `meta`): a new Raster, or ``(Raster, Meta)`` when `meta` is given.
+        Keyword arguments are the apply options (``limits``, ``compose``)."""
+        if meta is not None and not isinstance(meta, Meta):
+            raise TypeError(f"meta must be an imaging.Meta, not {type(meta).__name__}")
+        t = _apply_text(options)
+        out = _Image()
+        _check(_L.bk_img_pipeline_apply(self._h, _raster_arg(raster, "raster"),
+                                        meta._h if meta is not None else None, t, len(t), _ctl(control),
+                                        ctypes.byref(out)))
+        r, m = Raster._adopt(out.raster), Meta._adopt(out.meta)
+        return (r, m) if meta is not None else r
+
+    def apply_animated(self, anim, control=None, **options):
+        """Runs every step on an animation's composed canvases and rebuilds its frames: a new `Animation`."""
+        if not isinstance(anim, Animation):
+            raise TypeError(f"anim must be an imaging.Animation, not {type(anim).__name__}")
+        t = _apply_text(options)
+        h = c_void_p()
+        _check(_L.bk_img_pipeline_apply_animated(self._h, anim._h, t, len(t), _ctl(control), ctypes.byref(h)))
+        return Animation._adopt(h.value)
+
+
+_STATUS = ("done", "planned", "processed", "skipped", "failed", "not_run")
+_SKIP = (None, "exists", "up_to_date")
+
+
+def _text_at(p, n):
+    return ctypes.string_at(p, n).decode("utf-8", "replace") if p else None
+
+
+Item = _namedtuple("Item", "index name status skip error error_kind format step frame outputs warnings path")
+Item.__doc__ = """One item of a batch run: `index`, `name`, `status` (``"done"``, ``"planned"``, ``"processed"``,
+``"skipped"``, ``"failed"``, ``"not_run"``), `skip` (``"exists"``, ``"up_to_date"`` or None), `error` and `error_kind`
+(None unless failed), the input's `format` (a `Format` or None), the failing `step` and `frame` (or None), `outputs`
+(a list of `Output`; in an `on_item` call, their number), `warnings` (a list of texts; in an `on_item` call, their
+number) and the input's `path` (or None)."""
+
+Output = _namedtuple("Output", "name path format width height frame size data")
+Output.__doc__ = """One output of an item: file `name` and `path` (or None), `format`, `width`, `height`, `frame`
+(or None), `size` in bytes, and `data` (the bytes of a memory output, else None)."""
+
+Totals = _namedtuple("Totals", "items done planned processed skipped failed not_run outputs bytes warnings ignored")
+Progress = _namedtuple("Progress", "total finished done skipped failed in_flight bytes_in_flight")
+
+
+def _item(it, outputs, warnings, path):
+    kind = _KIND_NAMES.get(it.error_kind)
+    return Item(it.index, _text_at(it.name, it.name_len) or "", _STATUS[it.status], _SKIP[it.skip],
+                _text_at(it.error, it.error_len), kind, Format._all[it.format - 1] if it.format else None,
+                None if it.step < 0 else it.step, None if it.frame < 0 else it.frame, outputs, warnings, path)
+
+
+class Report:
+    """What a batch run did: `items` (a list of `Item`), `totals`, `summary`, `cancelled`, `error` (why the run
+    could not start, or None), `warnings` (the run's own), `to_text` and `save` (a `brightkiln_report` document).
+    Memory outputs' bytes are in each `Output.data`."""
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError("a Report comes from Batch.run")
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = object.__new__(cls)
+        self._h = handle
+        t = _Totals()
+        _check(_L.bk_img_report_totals(handle, ctypes.byref(t)))
+        self.totals = Totals(t.items, t.done, t.planned, t.processed, t.skipped, t.failed, t.not_run, t.outputs,
+                             t.bytes, t.warnings, t.ignored)
+        self.cancelled = bool(t.cancelled)
+        self.error = _out(_L.bk_img_report_error, handle).decode() if t.has_error else None
+        self.error_kind = _KIND_NAMES.get(t.error_kind)
+        self.warnings = [_out(_L.bk_img_report_warning, handle, i).decode() for i in range(t.run_warnings)]
+        self.summary = _out(_L.bk_img_report_summary, handle).decode()
+        n = c_size_t()
+        _check(_L.bk_img_report_item_count(handle, ctypes.byref(n)))
+        items = []
+        for i in range(n.value):
+            it = _Item()
+            _check(_L.bk_img_report_item(handle, i, ctypes.byref(it)))
+            outs = []
+            for k in range(it.outputs):
+                o = _Output()
+                _check(_L.bk_img_report_item_output(handle, i, k, ctypes.byref(o)))
+                data = _bytes_out(_L.bk_img_report_take_output_bytes, handle, i, k) if o.has_bytes else None
+                outs.append(Output(_text_at(o.name, o.name_len), _text_at(o.path, o.path_len),
+                                   Format._all[o.format - 1], o.width, o.height, None if o.frame < 0 else o.frame,
+                                   o.size, data))
+            ws = [_out(_L.bk_img_report_item_warning, handle, i, w).decode() for w in range(it.warnings)]
+            path = _out(_L.bk_img_report_item_path, handle, i).decode() or None
+            items.append(_item(it, outs, ws, path))
+        self.items = items
+        return self
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_report_free(h)
+
+    def __repr__(self):
+        return f"<imaging.Report {self.summary}>"
+
+    def to_text(self, base=""):
+        """The `brightkiln_report` document as JSON text, paths inside `base` relative to it."""
+        b = _str_arg(base, "base")
+        return _bytes_out(_L.bk_img_report_to_text, self._h, b, len(b)).decode("utf-8")
+
+    def save(self, path):
+        """Writes `to_text` to a file, paths relative to its folder."""
+        p = _str_arg(path, "path")
+        _check(_L.bk_img_report_save(self._h, p, len(p)))
+
+
+class Batch:
+    """A batch job: inputs, a `Pipeline` and where the results go. ``Batch(pipeline, output="memory")`` starts
+    one (`output` is ``"memory"`` or the batch document's output, ``{"folder": {"path": "out", "template":
+    "{stem}.webp"}}``); `from_text` / `load` read a `brightkiln_batch` document; `add_input` adds files, folders,
+    bytes, rasters and animations; `run` runs it."""
+
+    def __init__(self, pipeline=None, output="memory", inputs=(), base=""):
+        if pipeline is not None and not isinstance(pipeline, Pipeline):
+            pipeline = Pipeline(pipeline)
+        h = c_void_p()
+        _check(_L.bk_img_batch_new(pipeline._h if pipeline is not None else None, ctypes.byref(h)))
+        self._h = h.value
+        self.set_output(output, base)
+        for i in inputs:
+            self.add_input(i, base=base)
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = object.__new__(cls)
+        self._h = handle
+        return self
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_batch_free(h)
+
+    @classmethod
+    def from_text(cls, text, base="", pictures=None):
+        """A batch read from a `brightkiln_batch` document's JSON text (as `Pipeline.from_text`)."""
+        t = text.encode("utf-8") if isinstance(text, str) else bytes(text)
+        b = _str_arg(base, "base")
+        src = _pictures(pictures)
+        h = c_void_p()
+        try:
+            _check(_L.bk_img_batch_from_text(t, len(t), b, len(b), src.handle if src else None, ctypes.byref(h)))
+        finally:
+            if src:
+                src.close()
+        return cls._adopt(h.value)
+
+    @classmethod
+    def load(cls, path, pictures=None):
+        """A batch read from a file, relative paths taken from its folder."""
+        p = _str_arg(path, "path")
+        src = _pictures(pictures)
+        h = c_void_p()
+        try:
+            _check(_L.bk_img_batch_load(p, len(p), src.handle if src else None, ctypes.byref(h)))
+        finally:
+            if src:
+                src.close()
+        return cls._adopt(h.value)
+
+    def to_text(self, base=""):
+        """The `brightkiln_batch` document as JSON text (inputs in memory have none: an error)."""
+        b = _str_arg(base, "base")
+        return _bytes_out(_L.bk_img_batch_to_text, self._h, b, len(b)).decode("utf-8")
+
+    def save(self, path):
+        """Writes `to_text` to a file, paths relative to its folder."""
+        p = _str_arg(path, "path")
+        _check(_L.bk_img_batch_save(self._h, p, len(p)))
+
+    def copy(self):
+        """A copy."""
+        h = c_void_p()
+        _check(_L.bk_img_batch_clone(self._h, ctypes.byref(h)))
+        return Batch._adopt(h.value)
+
+    @property
+    def pipeline(self):
+        """A copy of the batch's pipeline; set it to a `Pipeline` (or a list of steps)."""
+        h = c_void_p()
+        _check(_L.bk_img_batch_pipeline(self._h, ctypes.byref(h)))
+        return Pipeline._adopt(h.value)
+
+    @pipeline.setter
+    def pipeline(self, p):
+        if not isinstance(p, Pipeline):
+            p = Pipeline(p)
+        _check(_L.bk_img_batch_set_pipeline(self._h, p._h))
+
+    @property
+    def input_count(self):
+        """How many inputs the batch has (a folder is one)."""
+        n = c_size_t()
+        _check(_L.bk_img_batch_input_count(self._h, ctypes.byref(n)))
+        return n.value
+
+    def add_input(self, source, name=None, meta=None, base=""):
+        """Adds an input: a path (str or path-like: a file), a dict as the batch document writes inputs
+        (``{"folder": {"path": "in"}}``), bytes (a file's contents, `name` needed), a `Raster` (with `meta`, `name`
+        needed) or an `Animation` (`name` needed). Relative paths are joined to `base`."""
+        b = _str_arg(base, "base")
+        if isinstance(source, (str, _os.PathLike)):
+            source = {"file": _os.fspath(source)}
+        if isinstance(source, dict):
+            t = _text(source)
+            _check(_L.bk_img_batch_add_input(self._h, t, len(t), b, len(b)))
+            return
+        if name is None:
+            raise TypeError("an input in memory needs a name (what the output template sees)")
+        n = _str_arg(name, "name")
+        if isinstance(source, Raster):
+            if meta is not None and not isinstance(meta, Meta):
+                raise TypeError(f"meta must be an imaging.Meta, not {type(meta).__name__}")
+            _check(_L.bk_img_batch_add_input_raster(self._h, n, len(n), source._handle,
+                                                    meta._h if meta is not None else None))
+        elif isinstance(source, Animation):
+            _check(_L.bk_img_batch_add_input_anim(self._h, n, len(n), source._h))
+        elif isinstance(source, (bytes, bytearray, memoryview)):
+            d = bytes(source)
+            _check(_L.bk_img_batch_add_input_bytes(self._h, n, len(n), d, len(d)))
+        else:
+            raise TypeError(f"an input is a path, a dict, bytes, a Raster or an Animation, not {type(source).__name__}")
+
+    def clear_inputs(self):
+        """Removes every input."""
+        _check(_L.bk_img_batch_clear_inputs(self._h))
+
+    def set_output(self, output, base=""):
+        """Sets where the results go: ``"memory"`` or ``{"folder": {...}}`` (relative paths joined to `base`)."""
+        t = _text(output)
+        b = _str_arg(base, "base")
+        _check(_L.bk_img_batch_set_output(self._h, t, len(t), b, len(b)))
+
+    def run(self, control=None, on_item=None, **options):
+        """Runs the batch: a `Report`. Keyword arguments are the run options (``in_flight``,
+        ``max_in_flight_bytes``, ``stop_on_error``, ``dry_run``); `control` gives the threads, the cancel flag and
+        the progress counts (`Control.progress`). `on_item(item)` is called with each `Item`, in item order, on
+        this thread; a true return cancels the run, and an exception cancels it and is raised again when it has
+        stopped (with the report as its ``report``)."""
+        t = _apply_text(options)
+        raised = []
+        cb = None
+        if on_item is not None:
+            def call(user, p):
+                if raised:
+                    return 1
+                it = p.contents
+                try:
+                    return 1 if on_item(_item(it, it.outputs, it.warnings, None)) else 0
+                except BaseException as e:  # noqa: BLE001 - raised again after the run
+                    raised.append(e)
+                    return 1
+            cb = _ON_ITEM_FN(call)
+        h = c_void_p()
+        _check(_L.bk_img_batch_run(self._h, t, len(t), _ctl(control), cb if cb is not None else _ON_ITEM_FN(),
+                                   None, ctypes.byref(h)))
+        report = Report._adopt(h.value)
+        if raised:
+            raised[0].report = report
+            raise raised[0]
+        return report
+
+
+def _control_progress(self):
+    """The counts of the latest batch run given this control (`Progress`: total, finished, done, skipped, failed,
+    in_flight, bytes_in_flight)."""
+    p = _Progress()
+    _check(_L.bk_img_control_progress(self._h, ctypes.byref(p)))
+    return Progress(p.total, p.finished, p.done, p.skipped, p.failed, p.in_flight, p.bytes_in_flight)
+
+
+Control.progress = property(_control_progress)
+
+__all__ += ["Pipeline", "Batch", "Report", "Item", "Output", "Totals", "Progress"]

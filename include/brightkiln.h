@@ -3001,6 +3001,51 @@
 #define BK_IMG_HIST_LUMA 4294967295
 
 /**
+ * An item's status (`BkImgItem.status`): read, processed and written.
+ */
+#define BK_IMG_ITEM_DONE 0
+
+/**
+ * Planned only (a dry run that plans).
+ */
+#define BK_IMG_ITEM_PLANNED 1
+
+/**
+ * Processed but not written (a dry run that processes).
+ */
+#define BK_IMG_ITEM_PROCESSED 2
+
+/**
+ * Skipped (`BkImgItem.skip` says why).
+ */
+#define BK_IMG_ITEM_SKIPPED 3
+
+/**
+ * Failed (`BkImgItem.error_kind`, `bk_img_report_item_error`).
+ */
+#define BK_IMG_ITEM_FAILED 4
+
+/**
+ * Not run: the run stopped before it (stop on error, or cancelled).
+ */
+#define BK_IMG_ITEM_NOT_RUN 5
+
+/**
+ * Why an item was skipped (`BkImgItem.skip`): not skipped.
+ */
+#define BK_IMG_SKIP_NONE 0
+
+/**
+ * Its output exists.
+ */
+#define BK_IMG_SKIP_EXISTS 1
+
+/**
+ * Its output is newer than its input.
+ */
+#define BK_IMG_SKIP_UP_TO_DATE 2
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -3633,6 +3678,11 @@ typedef struct BkGamepads BkGamepads;
 typedef struct BkImgAnim BkImgAnim;
 
 /**
+ * A batch job: inputs, a pipeline and where the results go. Free with `bk_img_batch_free`.
+ */
+typedef struct BkImgBatch BkImgBatch;
+
+/**
  * The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
  * may set. Free with `bk_img_control_free`.
  */
@@ -3651,10 +3701,20 @@ typedef struct BkImgHistogram BkImgHistogram;
 typedef struct BkImgMeta BkImgMeta;
 
 /**
+ * A pipeline: steps applied in order. Free with `bk_img_pipeline_free`.
+ */
+typedef struct BkImgPipeline BkImgPipeline;
+
+/**
  * A raster: an image in any pixel format, stored as shared tiles (copying one is cheap). Free with
  * `bk_img_raster_free`.
  */
 typedef struct BkImgRaster BkImgRaster;
+
+/**
+ * What a batch run did. Free with `bk_img_report_free`.
+ */
+typedef struct BkImgReport BkImgReport;
 
 /**
  * Named pictures and data for step text: a step naming `"logo"` (an overlay's image, a mask, a grey image, an ICC
@@ -6753,6 +6813,243 @@ typedef struct {
    */
   uint64_t total;
 } BkImgChannelCounts;
+
+/**
+ * A step of the caller's own code (`bk_img_pipeline_insert_custom`).
+ *
+ * `run` is called with the image (a raster and metadata handle that live only during the call; do not free
+ * them) and fills `result` with new handles, which the library takes over (a null raster or metadata keeps the
+ * input's). It returns `BK_OK` or a negative code; `bk_img_set_error` (on the same thread, during the call) gives
+ * the error its kind and message. A batch run may call `run` on several threads at once, for different images,
+ * so it and `user` must be safe to use that way. `release` (may be null) is called once with `user` when the last
+ * pipeline or batch holding the step is freed.
+ */
+typedef struct {
+  /**
+   * The code.
+   */
+  int32_t (*run)(void *user, const BkImgRaster *raster, const BkImgMeta *meta, BkImgImage *result);
+  /**
+   * Called once when the step is no longer held (may be null).
+   */
+  void (*release)(void *user);
+  /**
+   * Given to both.
+   */
+  void *user;
+} BkImgCustomStep;
+
+/**
+ * One item of a batch run (`bk_img_report_item`, and the `on_item` callback of `bk_img_batch_run`). The text
+ * pointers are UTF-8, not NUL-terminated: in a report, valid until the report is freed; in the callback, during
+ * the call.
+ */
+typedef struct {
+  /**
+   * Its place among the run's items, from 0.
+   */
+  size_t index;
+  /**
+   * `BK_IMG_ITEM_*`.
+   */
+  uint32_t status;
+  /**
+   * `BK_IMG_SKIP_*`.
+   */
+  uint32_t skip;
+  /**
+   * The error's kind (`BK_IMG_E_*`; `BK_IMG_E_NONE` unless failed).
+   */
+  uint32_t error_kind;
+  /**
+   * The input's format (`BK_IMG_FORMAT_*`; 0 when not known).
+   */
+  uint32_t format;
+  /**
+   * The step that failed, or -1.
+   */
+  int64_t step;
+  /**
+   * The frame that failed, or -1.
+   */
+  int64_t frame;
+  /**
+   * Outputs written (or made, in memory).
+   */
+  size_t outputs;
+  /**
+   * Warnings (`bk_img_report_item_warning`).
+   */
+  size_t warnings;
+  /**
+   * The item's name.
+   */
+  const uint8_t *name;
+  /**
+   * Its length.
+   */
+  size_t name_len;
+  /**
+   * The error (null unless failed).
+   */
+  const uint8_t *error;
+  /**
+   * Its length.
+   */
+  size_t error_len;
+} BkImgItem;
+
+/**
+ * Called with each item of a batch run, in item order, on the calling thread; a non-zero return cancels the run
+ * (sets the control's cancel flag).
+ */
+typedef int32_t (*BkImgOnItem)(void *user, const BkImgItem *item);
+
+/**
+ * A report's totals (`bk_img_report_totals`).
+ */
+typedef struct {
+  /**
+   * Items.
+   */
+  size_t items;
+  /**
+   * Done.
+   */
+  size_t done;
+  /**
+   * Planned.
+   */
+  size_t planned;
+  /**
+   * Processed.
+   */
+  size_t processed;
+  /**
+   * Skipped.
+   */
+  size_t skipped;
+  /**
+   * Failed.
+   */
+  size_t failed;
+  /**
+   * Not run.
+   */
+  size_t not_run;
+  /**
+   * Outputs.
+   */
+  size_t outputs;
+  /**
+   * Bytes of output.
+   */
+  uint64_t bytes;
+  /**
+   * Warnings, the items' and the run's.
+   */
+  size_t warnings;
+  /**
+   * The run's own warnings (`bk_img_report_warning`).
+   */
+  size_t run_warnings;
+  /**
+   * Files in folder inputs not selected.
+   */
+  size_t ignored;
+  /**
+   * 1 if the run was cancelled.
+   */
+  uint8_t cancelled;
+  /**
+   * 1 if the run could not start (`bk_img_report_error`).
+   */
+  uint8_t has_error;
+  /**
+   * That error's kind (`BK_IMG_E_*`).
+   */
+  uint32_t error_kind;
+} BkImgTotals;
+
+/**
+ * One output of an item (`bk_img_report_item_output`).
+ */
+typedef struct {
+  /**
+   * `BK_IMG_FORMAT_*`.
+   */
+  uint32_t format;
+  /**
+   * The width.
+   */
+  uint32_t width;
+  /**
+   * The height.
+   */
+  uint32_t height;
+  /**
+   * The frame of an animation written frame by frame, or -1.
+   */
+  int64_t frame;
+  /**
+   * Bytes written.
+   */
+  uint64_t size;
+  /**
+   * 1 if the report holds the bytes (a memory output not yet taken).
+   */
+  uint8_t has_bytes;
+  /**
+   * The file name (null for none).
+   */
+  const uint8_t *name;
+  /**
+   * Its length.
+   */
+  size_t name_len;
+  /**
+   * The file's path (null for none).
+   */
+  const uint8_t *path;
+  /**
+   * Its length.
+   */
+  size_t path_len;
+} BkImgOutput;
+
+/**
+ * A batch run's counts so far (`bk_img_control_progress`).
+ */
+typedef struct {
+  /**
+   * Items in the run.
+   */
+  size_t total;
+  /**
+   * Items finished.
+   */
+  size_t finished;
+  /**
+   * Done (or planned, or processed).
+   */
+  size_t done;
+  /**
+   * Skipped.
+   */
+  size_t skipped;
+  /**
+   * Failed.
+   */
+  size_t failed;
+  /**
+   * Being worked on.
+   */
+  size_t in_flight;
+  /**
+   * Their memory estimate.
+   */
+  uint64_t bytes_in_flight;
+} BkImgProgress;
 
 #if defined(BK_WINDOW)
 /**
@@ -14677,6 +14974,390 @@ int32_t bk_img_uniform_palette(uint8_t r,
 int32_t bk_img_grey_palette(uint32_t n,
                             uint8_t *colors,
                             size_t *count);
+
+/**
+ * Sets the error a custom step's `run` reports (call it during `run`, on the thread running it, then return a
+ * negative code): `kind` is `BK_IMG_E_LIMIT`, `_FORMAT`, `_IO`, `_INVALID` or `_CANCELLED` (anything else:
+ * invalid), `message` UTF-8.
+ */
+int32_t bk_img_set_error(uint32_t kind,
+                         const char *message,
+                         size_t len);
+
+/**
+ * Makes an empty pipeline. Free with `bk_img_pipeline_free`.
+ */
+int32_t bk_img_pipeline_new(BkImgPipeline **pipeline);
+
+/**
+ * Reads a `brightkiln_pipeline` document from JSON text; relative paths are joined to `base` (empty: the current
+ * folder). Pictures and files the steps name are taken from `sources` (null: none) by their path first, then read
+ * from disk. An error in the text is `BK_ERR_INVALID` of kind `BK_IMG_E_TEXT`.
+ */
+int32_t bk_img_pipeline_from_text(const char *text,
+                                  size_t text_len,
+                                  const char *base,
+                                  size_t base_len,
+                                  const BkImgSources *sources,
+                                  BkImgPipeline **pipeline);
+
+/**
+ * Reads a `brightkiln_pipeline` document from a file (JSON, or the binary form), relative paths taken from its
+ * folder, pictures from `sources` first as `bk_img_pipeline_from_text`.
+ */
+int32_t bk_img_pipeline_load(const char *path,
+                             size_t path_len,
+                             const BkImgSources *sources,
+                             BkImgPipeline **pipeline);
+
+/**
+ * The pipeline as a `brightkiln_pipeline` document in JSON text, paths inside `base` written relative to it, in
+ * `*data` and `*len` (free with `bk_buffer_free`). Custom steps and pictures with no recorded name are errors.
+ */
+int32_t bk_img_pipeline_to_text(const BkImgPipeline *pipeline,
+                                const char *base,
+                                size_t base_len,
+                                uint8_t **data,
+                                size_t *len);
+
+/**
+ * Writes the pipeline's document to a file, paths relative to its folder.
+ */
+int32_t bk_img_pipeline_save(const BkImgPipeline *pipeline, const char *path, size_t len);
+
+/**
+ * A copy (custom steps shared, pictures' tiles shared).
+ */
+int32_t bk_img_pipeline_clone(const BkImgPipeline *src, BkImgPipeline **pipeline);
+
+/**
+ * Frees the handle (null is fine). Batches given the pipeline keep their own copies.
+ */
+int32_t bk_img_pipeline_free(BkImgPipeline *pipeline);
+
+/**
+ * How many pipeline handles are live (for leak checks).
+ */
+size_t bk_img_pipeline_live_handles(void);
+
+/**
+ * How many steps the pipeline has.
+ */
+int32_t bk_img_pipeline_step_count(const BkImgPipeline *pipeline, size_t *count);
+
+/**
+ * Step `index`'s name (a custom step's own name), copied into `buf` (at most `cap` bytes; `*len` the length).
+ */
+int32_t bk_img_pipeline_step_name(const BkImgPipeline *pipeline,
+                                  size_t index,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
+
+/**
+ * Step `index` as text on one line (pictures by their recorded names), in `*data` and `*len` (free with
+ * `bk_buffer_free`); a custom step is an error.
+ */
+int32_t bk_img_pipeline_step_text(const BkImgPipeline *pipeline,
+                                  size_t index,
+                                  uint8_t **data,
+                                  size_t *len);
+
+/**
+ * Inserts a step given as text before step `index` (the step count: at the end), its pictures from `sources`
+ * (null: none; never from files), recorded so the pipeline's text names them.
+ */
+int32_t bk_img_pipeline_insert_step(BkImgPipeline *pipeline,
+                                    size_t index,
+                                    const char *text,
+                                    size_t text_len,
+                                    const BkImgSources *sources);
+
+/**
+ * Inserts a step of the caller's own code (see `BkImgCustomStep`) named `name` before step `index`. The step has
+ * no text form. If this call fails, `release` is called at once.
+ */
+int32_t bk_img_pipeline_insert_custom(BkImgPipeline *pipeline,
+                                      size_t index,
+                                      const char *name,
+                                      size_t name_len,
+                                      const BkImgCustomStep *step);
+
+/**
+ * Removes step `index`.
+ */
+int32_t bk_img_pipeline_remove_step(BkImgPipeline *pipeline, size_t index);
+
+/**
+ * Runs every step on a raster and its metadata (null: none), with apply options as text (`limits`, `compose`;
+ * empty: the defaults), on the control's threads (its cancel flag stops it between and inside steps). An error
+ * names the step: `step 2 (resize): ...`. The result is two new handles in `*result`.
+ */
+int32_t bk_img_pipeline_apply(const BkImgPipeline *pipeline,
+                              const BkImgRaster *raster,
+                              const BkImgMeta *meta,
+                              const char *options,
+                              size_t options_len,
+                              const BkImgControl *control,
+                              BkImgImage *result);
+
+/**
+ * Runs every step on an animation's composed canvases and rebuilds its frames (apply options as for
+ * `bk_img_pipeline_apply`; `compose` sets how the canvases are made). The result is a new animation in
+ * `*result`.
+ */
+int32_t bk_img_pipeline_apply_animated(const BkImgPipeline *pipeline,
+                                       const BkImgAnim *anim,
+                                       const char *options,
+                                       size_t options_len,
+                                       const BkImgControl *control,
+                                       BkImgAnim **result);
+
+/**
+ * Makes a batch with no inputs, a copy of `pipeline`'s steps (null: none), a memory output and the defaults.
+ */
+int32_t bk_img_batch_new(const BkImgPipeline *pipeline,
+                         BkImgBatch **batch);
+
+/**
+ * Reads a `brightkiln_batch` document from JSON text, relative paths joined to `base`, step pictures from
+ * `sources` first (as `bk_img_pipeline_from_text`).
+ */
+int32_t bk_img_batch_from_text(const char *text,
+                               size_t text_len,
+                               const char *base,
+                               size_t base_len,
+                               const BkImgSources *sources,
+                               BkImgBatch **batch);
+
+/**
+ * Reads a `brightkiln_batch` document from a file, relative paths from its folder.
+ */
+int32_t bk_img_batch_load(const char *path,
+                          size_t path_len,
+                          const BkImgSources *sources,
+                          BkImgBatch **batch);
+
+/**
+ * The batch as a `brightkiln_batch` document (as `bk_img_pipeline_to_text`); inputs in memory are errors.
+ */
+int32_t bk_img_batch_to_text(const BkImgBatch *batch,
+                             const char *base,
+                             size_t base_len,
+                             uint8_t **data,
+                             size_t *len);
+
+/**
+ * Writes the batch's document to a file, paths relative to its folder.
+ */
+int32_t bk_img_batch_save(const BkImgBatch *batch, const char *path, size_t len);
+
+/**
+ * A copy (inputs in memory share their pixels).
+ */
+int32_t bk_img_batch_clone(const BkImgBatch *src, BkImgBatch **batch);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_batch_free(BkImgBatch *batch);
+
+/**
+ * How many batch handles are live (for leak checks).
+ */
+size_t bk_img_batch_live_handles(void);
+
+/**
+ * A copy of the batch's pipeline, as a new pipeline handle.
+ */
+int32_t bk_img_batch_pipeline(const BkImgBatch *batch, BkImgPipeline **pipeline);
+
+/**
+ * Gives the batch a copy of `pipeline` (custom steps shared).
+ */
+int32_t bk_img_batch_set_pipeline(BkImgBatch *batch, const BkImgPipeline *pipeline);
+
+/**
+ * How many inputs the batch has (an input may stand for many items: a folder).
+ */
+int32_t bk_img_batch_input_count(const BkImgBatch *batch, size_t *count);
+
+/**
+ * Adds an input given as the batch document writes one (`{"file": "a.png"}`, `{"files": [...]}`, `{"folder":
+ * {"path": "in", "recursive": false}}`), relative paths joined to `base`.
+ */
+int32_t bk_img_batch_add_input(BkImgBatch *batch,
+                               const char *text,
+                               size_t text_len,
+                               const char *base,
+                               size_t base_len);
+
+/**
+ * Adds a file's bytes (copied) as an input named `name` (what the output template sees).
+ */
+int32_t bk_img_batch_add_input_bytes(BkImgBatch *batch,
+                                     const char *name,
+                                     size_t name_len,
+                                     const uint8_t *data,
+                                     size_t len);
+
+/**
+ * Adds a copy of a raster and its metadata (null: none) as an input named `name`.
+ */
+int32_t bk_img_batch_add_input_raster(BkImgBatch *batch,
+                                      const char *name,
+                                      size_t name_len,
+                                      const BkImgRaster *raster,
+                                      const BkImgMeta *meta);
+
+/**
+ * Adds a copy of an animation as an input named `name`.
+ */
+int32_t bk_img_batch_add_input_anim(BkImgBatch *batch,
+                                    const char *name,
+                                    size_t name_len,
+                                    const BkImgAnim *anim);
+
+/**
+ * Removes every input.
+ */
+int32_t bk_img_batch_clear_inputs(BkImgBatch *batch);
+
+/**
+ * Sets where the results go, as the batch document writes it: `"memory"` (kept in the report) or `{"folder":
+ * {"path": "out", "template": "{stem}.webp"}}`, relative paths joined to `base`.
+ */
+int32_t bk_img_batch_set_output(BkImgBatch *batch,
+                                const char *text,
+                                size_t text_len,
+                                const char *base,
+                                size_t base_len);
+
+/**
+ * Runs the batch with run options as text (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`; empty:
+ * the defaults) on the control's threads. The control's cancel flag stops the run (items not yet written are
+ * not written) and its progress counts (`bk_img_control_progress`) can be read from any thread while it goes.
+ * `on_item` (may be null) is called with each item's result, in item order, on this thread; a non-zero return
+ * cancels the run (it sets the control's flag, or the run's own flag with no control). The report is a new handle
+ * in `*report`; the run's own problems are in it, so this returns `BK_OK` whenever a report is made.
+ */
+int32_t bk_img_batch_run(const BkImgBatch *batch,
+                         const char *options,
+                         size_t options_len,
+                         const BkImgControl *control,
+                         BkImgOnItem on_item,
+                         void *user,
+                         BkImgReport **report);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_report_free(BkImgReport *report);
+
+/**
+ * How many report handles are live (for leak checks).
+ */
+size_t bk_img_report_live_handles(void);
+
+/**
+ * The report's totals.
+ */
+int32_t bk_img_report_totals(const BkImgReport *report, BkImgTotals *totals);
+
+/**
+ * The run's error (why it could not start; empty when none), copied into `buf`.
+ */
+int32_t bk_img_report_error(const BkImgReport *report, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The run's warning `index` (problems listing the inputs), copied into `buf`.
+ */
+int32_t bk_img_report_warning(const BkImgReport *report,
+                              size_t index,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
+
+/**
+ * One line: the counts that are not zero, then whether it was cancelled or could not start.
+ */
+int32_t bk_img_report_summary(const BkImgReport *report, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * How many items the report holds.
+ */
+int32_t bk_img_report_item_count(const BkImgReport *report, size_t *count);
+
+/**
+ * Item `index` (its text pointers valid until the report is freed).
+ */
+int32_t bk_img_report_item(const BkImgReport *report, size_t index, BkImgItem *item);
+
+/**
+ * The path item `index` was read from (empty for inputs in memory), copied into `buf`.
+ */
+int32_t bk_img_report_item_path(const BkImgReport *report,
+                                size_t index,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *len);
+
+/**
+ * Item `index`'s warning `warning`, copied into `buf`.
+ */
+int32_t bk_img_report_item_warning(const BkImgReport *report,
+                                   size_t index,
+                                   size_t warning,
+                                   uint8_t *buf,
+                                   size_t cap,
+                                   size_t *len);
+
+/**
+ * Item `index`'s output `output` (its text pointers valid until the report is freed).
+ */
+int32_t bk_img_report_item_output(const BkImgReport *report,
+                                  size_t index,
+                                  size_t output,
+                                  BkImgOutput *result);
+
+/**
+ * A copy of a memory output's bytes, in `*data` and `*len` (free with `bk_buffer_free`).
+ */
+int32_t bk_img_report_item_output_bytes(const BkImgReport *report,
+                                        size_t index,
+                                        size_t output,
+                                        uint8_t **data,
+                                        size_t *len);
+
+/**
+ * A memory output's bytes moved out of the report (no copy), in `*data` and `*len` (free with `bk_buffer_free`);
+ * the report no longer holds them.
+ */
+int32_t bk_img_report_take_output_bytes(BkImgReport *report,
+                                        size_t index,
+                                        size_t output,
+                                        uint8_t **data,
+                                        size_t *len);
+
+/**
+ * The report as a `brightkiln_report` document in JSON text (paths inside `base` relative to it), in `*data` and
+ * `*len` (free with `bk_buffer_free`).
+ */
+int32_t bk_img_report_to_text(const BkImgReport *report,
+                              const char *base,
+                              size_t base_len,
+                              uint8_t **data,
+                              size_t *len);
+
+/**
+ * Writes the report's document to a file, paths relative to its folder.
+ */
+int32_t bk_img_report_save(const BkImgReport *report, const char *path, size_t len);
+
+/**
+ * A batch run's counts so far, for runs given this control (all zero before the first).
+ */
+int32_t bk_img_control_progress(const BkImgControl *control, BkImgProgress *progress);
 
 #if defined(BK_GPU)
 /**

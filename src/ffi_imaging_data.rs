@@ -5,10 +5,10 @@
 #![allow(clippy::missing_safety_doc)]
 
 use crate::ffi_collide::{fail, list, lock, out, put};
-use crate::ffi_ecs::{add, find, free, table, Table};
+use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
-    bad, ctl, ierr, irun, new_raster, opt_text, output, raster, terr, BkImgControl, BkImgRaster, BK_IMG_DEPTH_F32,
-    BK_IMG_DEPTH_U16, BK_IMG_DEPTH_U8,
+    bad, ctl, free_keep, ierr, irun, new_raster, opt_text, output, raster, terr, BkImgControl, BkImgRaster,
+    BK_IMG_DEPTH_F32, BK_IMG_DEPTH_U16, BK_IMG_DEPTH_U8,
 };
 use crate::ffi_imaging_ops::{sources, BkImgSources};
 use crate::imaging::adjust::{self, AdjustOptions, AutoLevels, Histogram, HistogramOptions};
@@ -200,7 +200,7 @@ pub unsafe extern "C" fn bk_img_histogram_free(histogram: *mut BkImgHistogram) -
     if histogram.is_null() {
         return BK_OK;
     }
-    irun(|| free(&HISTS, histogram as usize, "histogram"))
+    free_keep(&HISTS, histogram as usize, "histogram")
 }
 
 /// How many histogram handles are live (for leak checks).

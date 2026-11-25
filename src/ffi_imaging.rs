@@ -277,6 +277,8 @@ pub struct BkImgMetaFields {
 struct Control {
     threads: usize,
     cancel: Arc<AtomicBool>,
+    /// The counters of batch runs given this control.
+    progress: Arc<crate::imaging::batch::Progress>,
 }
 
 pub(crate) static RASTERS: Mutex<Option<Table<Raster>>> = Mutex::new(None);
@@ -335,6 +337,18 @@ pub(crate) fn irun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
         Ok(Ok(v)) | Ok(Err(v)) => v,
         Err(_) => {
             fail(BK_ERR_PANIC, "internal error: brightkiln's imaging code panicked (this is a bug; please report it)")
+        }
+    }
+}
+
+/// Frees a handle without clearing the thread's error record, unlike every other call: a free run by a garbage
+/// collector (Python's `__del__`) between a failing call and the reading of its error must not wipe that error.
+/// Only a failure to free (a dead handle) sets it. The data API's frees use it too (they share the record).
+pub(crate) fn free_keep<T>(t: &Mutex<Option<Table<T>>>, h: usize, what: &str) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| free(t, h, what))) {
+        Ok(Ok(v)) | Ok(Err(v)) => v,
+        Err(_) => {
+            fail(BK_ERR_PANIC, "internal error: brightkiln panicked freeing a handle (this is a bug; please report it)")
         }
     }
 }
@@ -445,6 +459,30 @@ pub(crate) fn ctl(h: *const BkImgControl) -> Result<(usize, Option<Arc<AtomicBoo
         return Err(ierr(ImagingError::cancelled()));
     }
     Ok((c.threads, Some(c.cancel.clone())))
+}
+
+/// Progress counters shared with a batch run.
+pub(crate) type Counters = Arc<crate::imaging::batch::Progress>;
+
+/// A control's threads, cancel flag and progress counters.
+pub(crate) type ControlParts = (usize, Option<Arc<AtomicBool>>, Option<Counters>);
+
+/// [`ctl`] with the control's progress counters (null control: none).
+pub(crate) fn ctl_progress(h: *const BkImgControl) -> Result<ControlParts, i32> {
+    if h.is_null() {
+        return Ok((0, None, None));
+    }
+    let (threads, cancel) = ctl(h)?;
+    let s = find(&CONTROLS, h as usize, "control")?;
+    let p = lock(&s).progress.clone();
+    Ok((threads, cancel, Some(p)))
+}
+
+/// A control's progress counters (the handle must be live; a set cancel flag is fine).
+pub(crate) fn control_progress(h: *const BkImgControl) -> Result<Counters, i32> {
+    let s = find(&CONTROLS, h as usize, "control")?;
+    let p = lock(&s).progress.clone();
+    Ok(p)
 }
 
 fn with_control(h: *const BkImgControl, f: impl FnOnce(&mut Control) -> Result<i32, i32>) -> i32 {
@@ -929,7 +967,12 @@ pub extern "C" fn bk_img_format_can_animate(format: u32) -> i32 {
 pub unsafe extern "C" fn bk_img_control_new(control: *mut *mut BkImgControl) -> i32 {
     irun(|| {
         let o = out(control, "the new control")?;
-        *o = add(&CONTROLS, Control { threads: 0, cancel: Arc::new(AtomicBool::new(false)) }) as *mut BkImgControl;
+        let c = Control {
+            threads: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: Arc::new(crate::imaging::batch::Progress::new()),
+        };
+        *o = add(&CONTROLS, c) as *mut BkImgControl;
         Ok(BK_OK)
     })
 }
@@ -940,7 +983,7 @@ pub unsafe extern "C" fn bk_img_control_free(control: *mut BkImgControl) -> i32 
     if control.is_null() {
         return BK_OK;
     }
-    irun(|| free(&CONTROLS, control as usize, "control"))
+    free_keep(&CONTROLS, control as usize, "control")
 }
 
 /// How many control handles are live (for finding leaks).
@@ -1067,7 +1110,7 @@ pub unsafe extern "C" fn bk_img_raster_free(raster: *mut BkImgRaster) -> i32 {
     if raster.is_null() {
         return BK_OK;
     }
-    irun(|| free(&RASTERS, raster as usize, "raster"))
+    free_keep(&RASTERS, raster as usize, "raster")
 }
 
 /// How many raster handles are live (for finding leaks).
@@ -1316,7 +1359,7 @@ pub unsafe extern "C" fn bk_img_meta_free(meta: *mut BkImgMeta) -> i32 {
     if meta.is_null() {
         return BK_OK;
     }
-    irun(|| free(&METAS, meta as usize, "metadata"))
+    free_keep(&METAS, meta as usize, "metadata")
 }
 
 /// How many metadata handles are live (for finding leaks).

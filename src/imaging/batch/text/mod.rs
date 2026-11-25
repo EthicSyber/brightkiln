@@ -154,6 +154,13 @@ impl Sources {
         self.entries.clear();
     }
 
+    /// Copies what `other` holds for `path` (if anything) into these sources.
+    pub(crate) fn take_from(&mut self, other: &Sources, path: &Path) {
+        if let Some((p, h)) = other.entries.iter().find(|(p, _)| p == path) {
+            self.set(p.clone(), h.clone());
+        }
+    }
+
     pub(crate) fn image_of(&self, path: &Path) -> Option<&Raster> {
         self.entries.iter().find_map(|(p, h)| match h {
             Held::Image(r) if p == path => Some(r),
@@ -206,7 +213,7 @@ pub(crate) fn read_with<T>(
     doc: &Document,
     node: NodeId,
     o: &LoadOptions,
-    open: OpenOptions,
+    (open, sources): (OpenOptions, Sources),
     mut v: T,
     f: impl FnOnce(&mut Obj<'_, '_, '_>, &mut T),
 ) -> Result<(T, Sources), DataError> {
@@ -218,7 +225,7 @@ pub(crate) fn read_with<T>(
         Some(f) => &**f,
         None => &disk,
     };
-    let env = ReadEnv { base: o.base.clone(), files, open, sources: Sources::default() };
+    let env = ReadEnv { base: o.base.clone(), files, open, sources };
     let mut c = Ctx::new(Dir::Read(env));
     if let Some(mut ob) = Obj::new(&mut c, Some(n)) {
         f(&mut ob, &mut v);
@@ -312,9 +319,31 @@ impl Pipeline {
     /// Reads a `brightkiln_pipeline` document from a node of a tree read from any data format that gives this
     /// shape (JSON, the binary form).
     pub fn from_data(doc: &Document, node: NodeId, o: &LoadOptions) -> Result<Pipeline, DataError> {
-        let (mut p, sources) = read_with(doc, node, o, o.open, Pipeline::new(), pipeline_doc)?;
+        Pipeline::from_data_in(doc, node, o, Sources::default())
+    }
+
+    /// [`Pipeline::from_data`] with pictures and files looked up in `sources` first.
+    pub(crate) fn from_data_in(
+        doc: &Document,
+        node: NodeId,
+        o: &LoadOptions,
+        sources: Sources,
+    ) -> Result<Pipeline, DataError> {
+        let (mut p, sources) = read_with(doc, node, o, (o.open, sources), Pipeline::new(), pipeline_doc)?;
         p.sources = sources;
         Ok(p)
+    }
+
+    /// [`Pipeline::from_text`] with pictures and files looked up in `sources` first.
+    pub(crate) fn from_text_in(text: &str, o: &LoadOptions, sources: Sources) -> Result<Pipeline, DataError> {
+        let doc = Document::read_json(text.as_bytes(), &o.read)?;
+        Pipeline::from_data_in(&doc, doc.root(), o, sources)
+    }
+
+    /// [`Pipeline::load`] with pictures and files looked up in `sources` first.
+    pub(crate) fn load_in(path: &Path, o: &LoadOptions, sources: Sources) -> Result<Pipeline, DataError> {
+        let (doc, o) = read_file(path, o)?;
+        Pipeline::from_data_in(&doc, doc.root(), &o, sources)
     }
 
     /// Reads a `brightkiln_pipeline` document from a file: the binary form when it starts with `BKDT`, else JSON.
@@ -417,7 +446,19 @@ impl Batch {
 
     /// Reads a `brightkiln_batch` document from a node of a tree (JSON, the binary form).
     pub fn from_data(doc: &Document, node: NodeId, o: &LoadOptions) -> Result<Batch, DataError> {
-        batch::read(doc, node, o)
+        batch::read(doc, node, o, Sources::default())
+    }
+
+    /// [`Batch::from_text`] with the steps' pictures and files looked up in `sources` first.
+    pub(crate) fn from_text_in(text: &str, o: &LoadOptions, sources: Sources) -> Result<Batch, DataError> {
+        let doc = Document::read_json(text.as_bytes(), &o.read)?;
+        batch::read(&doc, doc.root(), o, sources)
+    }
+
+    /// [`Batch::load`] with the steps' pictures and files looked up in `sources` first.
+    pub(crate) fn load_in(path: &Path, o: &LoadOptions, sources: Sources) -> Result<Batch, DataError> {
+        let (doc, o) = read_file(path, o)?;
+        batch::read(&doc, doc.root(), &o, sources)
     }
 
     /// Reads a `brightkiln_batch` document from a file (JSON or the binary form); with an empty
@@ -452,7 +493,7 @@ const WIDTH: usize = 100;
 
 /// JSON text with each value on one line when it fits in [`WIDTH`] columns, else one entry per line, two spaces
 /// per level; ends with a newline.
-fn layout(v: &Value) -> String {
+pub(crate) fn layout(v: &Value) -> String {
     let mut out = String::new();
     block(v, 0, 0, &mut out);
     out.push('\n');

@@ -497,3 +497,6 @@ GitHub). None of this applies on the maintainer's Mac.
 - `docs/c-api.md`'s reference list is checked by `scripts/check_c_docs.py`, which expands a short `_name` with the
   prefix of the full name before it up to that name's last `_`: after `` `bk_img_histogram` `` a `` `_free` `` means
   `bk_img_free`. Start such a list with a name that has the shared prefix (`` `bk_img_histogram_free`, `_info` ``).
+- Python's garbage collector runs `__del__` at any allocation, between any two ctypes calls: a C call that clears
+  the thread's error record (every `irun` body) must not run while Python is still reading an error. Frees keep
+  the record (`free_keep`, 5d1); the Mac's collector timing showed the bug, the sandbox's did not.

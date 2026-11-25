@@ -3226,7 +3226,9 @@ probing, with the same results byte for byte as the Rust calls. This is the refe
 `docs/imaging.md` (0.33). Options are JSON text in the schema batch documents use (`{"jpeg": {"quality": 90}}`,
 `{"limits": {"max_width": 4096}}`); an error in it is `BK_ERR_INVALID` of kind `BK_IMG_E_TEXT`, placed by
 `bk_data_error_position`, `_path` and `_text`. Other errors give their kind (`BK_IMG_E_*`) and, for a damaged file, the
-byte, through `bk_img_error`; a decode's warnings are `bk_img_warning_count` and `bk_img_warning`.
+byte, through `bk_img_error`; a decode's warnings are `bk_img_warning_count` and `bk_img_warning`. Freeing a
+handle (any `*_free`, the data API's too) leaves that record alone, so a free between a failing call and the
+reading of its error (a garbage collector's, say) keeps the error.
 
 - Option text: `bk_img_options_default` (`BK_IMG_OPTIONS_OPEN`, `_ENCODE`, `_CONVERT`), `bk_img_options_normalize`.
 - Formats (`BK_IMG_FORMAT_*`): `bk_img_format_detect`, `_from_extension`, `_name`, `_key` (the option text key),
@@ -3265,6 +3267,20 @@ byte, through `bk_img_error`; a decode's warnings are `bk_img_warning_count` and
   (levels step text for `bk_img_apply`, freed with `bk_buffer_free`); `bk_img_edges` (magnitude and direction);
   palettes into 1 024 bytes: `bk_img_quantize` (one palette for several rasters), `bk_img_uniform_palette`,
   `bk_img_grey_palette`.
+- Pipelines (5d1; apply options as text: `limits`, `compose`): `bk_img_pipeline_new`, `_from_text`, `_load`,
+  `_to_text`, `_save`, `_clone`, `_free`, `_live_handles`, `_step_count`, `_step_name`, `_step_text`,
+  `_insert_step`, `_remove_step`, `_apply`, `_apply_animated`, `_insert_custom` (code of your own:
+  `BkImgCustomStep` with `run`, `release` and `user`; its errors through `bk_img_set_error`).
+- Batch runs (`BkImgOnItem`, called in item order on the calling thread; run options as text: `in_flight`,
+  `max_in_flight_bytes`, `stop_on_error`, `dry_run`; the control's threads, cancel flag and progress, read with
+  `bk_img_control_progress` and `BkImgProgress`): `bk_img_batch_new`, `_from_text`, `_load`, `_to_text`, `_save`,
+  `_clone`, `_free`, `_live_handles`, `_pipeline`, `_set_pipeline`, `_input_count`, `_add_input` (a document
+  input as text), `_add_input_bytes`, `_add_input_raster`, `_add_input_anim`, `_clear_inputs`, `_set_output`,
+  `_run`.
+- Reports (`BkImgTotals`, `BkImgItem` with `BK_IMG_ITEM_*` and `BK_IMG_SKIP_*`, `BkImgOutput`; a written
+  `brightkiln_report` document): `bk_img_report_free`, `_live_handles`, `_totals`, `_error`, `_warning`,
+  `_summary`, `_item_count`, `_item`, `_item_path`, `_item_warning`, `_item_output`, `_item_output_bytes`,
+  `_take_output_bytes`, `_to_text`, `_save`.
 
 ## Complete examples
 

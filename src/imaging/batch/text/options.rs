@@ -6,10 +6,11 @@ use super::io::{text_names, Ctx, Dir, Obj, ReadEnv, Text, WriteEnv};
 use super::{inline, Sources};
 use crate::data::{self, DataError, Document, ReadOptions, Value};
 use crate::imaging::adjust::{AdjustOptions, AutoLevels, HistogramOptions};
+use crate::imaging::batch::{ApplyOptions, DryRun, Input, Output, RunOptions};
 use crate::imaging::composite::{BlendMode, Composite};
 use crate::imaging::filter::EdgeDetect;
 use crate::imaging::{
-    ComposeBackground, ComposeOptions, ConvertOptions, EncodeOptions, OpenOptions, OverMath, QuantizeOptions,
+    ComposeBackground, ComposeOptions, ConvertOptions, EncodeOptions, Limits, OpenOptions, OverMath, QuantizeOptions,
 };
 use std::path::{Path, PathBuf};
 
@@ -164,6 +165,8 @@ fn compose_fields(o: &mut Obj<'_, '_, '_>, v: &mut ComposeOptions) {
     o.opt("over", &mut v.over, &d.over);
 }
 
+super::io::text_struct!(ComposeOptions, compose_fields);
+
 impl ComposeOptions {
     /// Reads canvas options ([`AnimatedRaster::canvases`](crate::imaging::AnimatedRaster::canvases)) from JSON
     /// text: `format` (a pixel format object, `{"mode": "rgba", "depth": "u8"}` or `"u16"`), `background`
@@ -315,4 +318,97 @@ pub(crate) fn quantize_from_text(text: &str) -> Result<QuantizeOptions, DataErro
 
 pub(crate) fn quantize_to_text(v: &QuantizeOptions) -> Result<String, DataError> {
     write_obj(v, super::steps::quantize_step)
+}
+
+// ---- run and apply options, inputs and outputs (5d) ----
+
+text_names!(DryRun, "dry run", { DryRun::Off => "off", DryRun::Plan => "plan", DryRun::Process => "process" });
+
+fn run_fields(o: &mut Obj<'_, '_, '_>, v: &mut RunOptions) {
+    let d = RunOptions::default();
+    o.opt("in_flight", &mut v.in_flight, &d.in_flight);
+    o.opt("max_in_flight_bytes", &mut v.max_in_flight_bytes, &d.max_in_flight_bytes);
+    o.opt("stop_on_error", &mut v.stop_on_error, &d.stop_on_error);
+    o.opt("dry_run", &mut v.dry_run, &d.dry_run);
+}
+
+impl RunOptions {
+    /// Reads run options from JSON text: `in_flight` (0), `max_in_flight_bytes` (2 GiB), `stop_on_error` (false)
+    /// and `dry_run` (`"off"`, `"plan"` or `"process"`). The threads, cancel flag, progress counters and item
+    /// callback are not part of the text (the caller sets them; from C and Python, the control handle).
+    ///
+    /// ```
+    /// use brightkiln::imaging::batch::{DryRun, RunOptions};
+    /// let o = RunOptions::from_text(r#"{"in_flight": 2, "dry_run": "plan"}"#).unwrap();
+    /// assert_eq!((o.in_flight, o.dry_run, o.stop_on_error), (2, DryRun::Plan, false));
+    /// assert_eq!(o.to_text().unwrap(), r#"{"in_flight": 2, "dry_run": "plan"}"#);
+    /// assert!(RunOptions::from_text(r#"{"threads": 4}"#).is_err());
+    /// ```
+    pub fn from_text(text: &str) -> Result<RunOptions, DataError> {
+        read_obj(text, RunOptions::default(), run_fields)
+    }
+
+    /// The options as one line of JSON, values equal to their defaults left out.
+    pub fn to_text(&self) -> Result<String, DataError> {
+        write_obj(self, run_fields)
+    }
+}
+
+fn apply_fields(o: &mut Obj<'_, '_, '_>, v: &mut ApplyOptions) {
+    o.opt("limits", &mut v.limits, &Limits::default());
+    o.some("compose", &mut v.compose);
+}
+
+impl ApplyOptions {
+    /// Reads apply options from JSON text: `limits` (the keys of a batch document's `open.limits`) and `compose`
+    /// (canvas options for animations, as [`ComposeOptions::from_text`]; none: RGBA8, or RGBA16 when a frame is
+    /// deeper). The threads and cancel flag are not part of the text.
+    ///
+    /// ```
+    /// use brightkiln::imaging::batch::ApplyOptions;
+    /// let o = ApplyOptions::from_text(r#"{"limits": {"max_animation_bytes": 1000}}"#).unwrap();
+    /// assert_eq!(o.limits.max_animation_bytes, 1000);
+    /// assert_eq!(o.to_text().unwrap(), r#"{"limits": {"max_animation_bytes": 1000}}"#);
+    /// ```
+    pub fn from_text(text: &str) -> Result<ApplyOptions, DataError> {
+        read_obj(text, ApplyOptions::default(), apply_fields)
+    }
+
+    /// The options as one line of JSON, values equal to their defaults left out.
+    pub fn to_text(&self) -> Result<String, DataError> {
+        write_obj(self, apply_fields)
+    }
+}
+
+/// Reads text with relative paths joined to `base`, files never read.
+fn read_based<T>(
+    text: &str,
+    base: &Path,
+    f: impl FnOnce(&mut Ctx<'_>, data::Node<'_>) -> Option<T>,
+) -> Result<T, DataError> {
+    let doc = Document::read_json(text.as_bytes(), &ReadOptions::default())?;
+    let root = doc.node(doc.root()).ok_or_else(|| DataError::new(data::Pos::default(), "the text holds no value"))?;
+    let env = ReadEnv {
+        base: base.to_path_buf(),
+        files: &no_files,
+        open: OpenOptions::default(),
+        sources: Sources::default(),
+    };
+    let mut c = Ctx::new(Dir::Read(env));
+    let out = f(&mut c, root);
+    match (c.err, out) {
+        (Some(e), _) => Err(e),
+        (None, Some(v)) => Ok(v),
+        (None, None) => Err(DataError::new(data::Pos::default(), "the text could not be read")),
+    }
+}
+
+/// One input as a batch document's `inputs` holds it (`{"file": ...}`, `{"files": [...]}`, `{"folder": {...}}`).
+pub(crate) fn input_from_text(text: &str, base: &Path) -> Result<Input, DataError> {
+    read_based(text, base, Input::get)
+}
+
+/// An output as a batch document's `output` holds it (`"memory"` or `{"folder": {...}}`).
+pub(crate) fn output_from_text(text: &str, base: &Path) -> Result<Output, DataError> {
+    read_based(text, base, Output::get)
 }

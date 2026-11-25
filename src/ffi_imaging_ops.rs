@@ -7,10 +7,10 @@
 #![allow(clippy::missing_safety_doc)]
 
 use crate::ffi_collide::{lock, out};
-use crate::ffi_ecs::{add, find, free, table, Table};
+use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
-    bad, copy_out, ctl, ierr, input, irun, meta_or_default, new_meta, new_raster, opt_text, raster, terr, BkImgControl,
-    BkImgMeta, BkImgRaster,
+    bad, copy_out, ctl, free_keep, ierr, input, irun, meta_or_default, new_meta, new_raster, opt_text, raster, terr,
+    BkImgControl, BkImgMeta, BkImgRaster,
 };
 use crate::imaging::batch::{run_step, ApplyOptions, LoadOptions, Sources, Step, STEP_NAMES};
 use crate::imaging::{auto_orient, ImageMeta, Orientation, Raster};
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn bk_img_sources_free(sources: *mut BkImgSources) -> i32 
     if sources.is_null() {
         return BK_OK;
     }
-    irun(|| free(&SOURCES, sources as usize, "sources"))
+    free_keep(&SOURCES, sources as usize, "sources")
 }
 
 /// How many sources handles are live (for leak checks).

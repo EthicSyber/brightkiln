@@ -3,7 +3,8 @@
 //! whatever reads writes back and reads back to the same text. The first byte picks the kind (0 decoding, 1
 //! encoding, 2 conversion, 3 canvases, 4 one pipeline step, whose pictures are `p` and data `b` from sources, 5 the C
 //! option kinds of the operations (`BK_IMG_OPTIONS_BLEND` to `_QUANTIZE`, by the second byte) through
-//! `bk_img_options_normalize`, whose normal form must read back to itself); the rest is the text. Options that read are also used on a tiny image (a step is applied to it), which must never panic
+//! `bk_img_options_normalize`, whose normal form must read back to itself, 6 run options, 7 apply options); the rest
+//! is the text. Options that read are also used on a tiny image (a step is applied to it), which must never panic
 //! either.
 use brightkiln::imaging::batch::{LoadOptions, Pipeline, Sources, Step};
 use brightkiln::imaging::{
@@ -32,7 +33,7 @@ fn file() -> &'static [u8] {
 fuzz_target!(|input: &[u8]| {
     let Some((&first, data)) = input.split_first() else { return };
     let Ok(text) = std::str::from_utf8(data) else { return };
-    match first % 6 {
+    match first % 8 {
         0 => {
             let Ok(o) = OpenOptions::from_text(text) else { return };
             let t = o.to_text().expect("read options write");
@@ -129,6 +130,18 @@ fuzz_target!(|input: &[u8]| {
             };
             let Some(once) = norm(text) else { return };
             assert_eq!(norm(&once).as_deref(), Some(once.as_str()), "{text}");
+        }
+        6 => {
+            let Ok(o) = brightkiln::imaging::batch::RunOptions::from_text(text) else { return };
+            let t = o.to_text().expect("read options write");
+            let back = brightkiln::imaging::batch::RunOptions::from_text(&t).expect("written options read");
+            assert_eq!(back.to_text().unwrap(), t);
+        }
+        7 => {
+            let Ok(o) = brightkiln::imaging::batch::ApplyOptions::from_text(text) else { return };
+            let t = o.to_text().expect("read options write");
+            let back = brightkiln::imaging::batch::ApplyOptions::from_text(&t).expect("written options read");
+            assert_eq!(back.to_text().unwrap(), t);
         }
         _ => {
             let Ok(o) = ConvertOptions::from_text(text) else { return };

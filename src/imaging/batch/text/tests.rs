@@ -1570,3 +1570,79 @@ fn convert_and_quantize_steps_stop_when_cancelled() {
         flag.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+// ---- run options, apply options and the report document (5d1) ----
+
+#[test]
+fn run_and_apply_options_round_trip() {
+    use crate::imaging::batch::{DryRun, RunOptions};
+    for t in [
+        "{}",
+        r#"{"in_flight": 3}"#,
+        r#"{"max_in_flight_bytes": 1048576, "stop_on_error": true, "dry_run": "process"}"#,
+        r#"{"dry_run": "plan"}"#,
+    ] {
+        let o = RunOptions::from_text(t).unwrap();
+        assert_eq!(o.to_text().unwrap(), t);
+    }
+    let o = RunOptions::from_text(r#"{"dry_run": "off", "in_flight": 0}"#).unwrap();
+    assert_eq!((o.dry_run, o.to_text().unwrap()), (DryRun::Off, "{}".to_string()));
+    for (bad, msg) in [
+        (r#"{"threads": 1}"#, "unknown key \"threads\""),
+        (r#"{"dry_run": true}"#, "dry run"),
+        (r#"{"in_flight": 1.5}"#, "whole number"),
+    ] {
+        let e = RunOptions::from_text(bad).unwrap_err().to_string();
+        assert!(e.contains(msg), "{bad}: {e}");
+    }
+    let t =
+        r#"{"limits": {"max_frames": 9}, "compose": {"format": {"mode": "rgba", "depth": "u16"}, "over": "libwebp"}}"#;
+    let a = ApplyOptions::from_text(t).unwrap();
+    assert_eq!(a.limits.max_frames, 9);
+    assert_eq!(a.compose.unwrap().format, PixelFormat::RGBA16);
+    assert_eq!(a.to_text().unwrap(), t);
+    assert_eq!(ApplyOptions::default().to_text().unwrap(), "{}");
+    assert!(ApplyOptions::from_text(r#"{"compose": {"over": "fast"}}"#).is_err());
+}
+
+#[test]
+fn the_report_document() {
+    use crate::imaging::batch::{Input, Output, Report};
+    use crate::imaging::ErrorKind;
+    let dir = std::env::temp_dir().join(format!("bk_report_doc_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    let img = Raster::new(4, 3, PixelFormat::RGBA8).unwrap();
+    std::fs::write(dir.join("in/a.qoi"), imaging::encode(&img, &ImageMeta::default(), &EncodeOptions::Qoi).unwrap())
+        .unwrap();
+    std::fs::write(dir.join("in/b.qoi"), b"not a picture").unwrap();
+    let mut b = Batch::new(Pipeline::new(), Output::Memory);
+    b.inputs.push(Input::File(dir.join("in/a.qoi")));
+    b.inputs.push(Input::File(dir.join("in/b.qoi")));
+    let r = b.run(&Default::default());
+    let t = r.to_text(&dir);
+    let doc = Document::read_json(t.as_bytes(), &ReadOptions::default()).unwrap();
+    let root = doc.node(doc.root()).unwrap();
+    assert_eq!(root.get("format").unwrap().as_str(), Some("brightkiln_report"));
+    assert_eq!(root.get("version").unwrap().as_i64(), Some(1));
+    let items = root.get("items").unwrap();
+    let (a, bad) = (items.at(0).unwrap(), items.at(1).unwrap());
+    assert_eq!(a.get("path").unwrap().as_str(), Some(Path::new("in").join("a.qoi").to_str().unwrap()));
+    assert_eq!(a.get("error_kind").unwrap().kind(), crate::data::Kind::Null);
+    let crate::imaging::batch::ItemStatus::Failed(e) = &r.items[1].status else { panic!("{:?}", r.items[1].status) };
+    assert_eq!(e.kind, ErrorKind::Format);
+    assert_eq!(bad.get("error_kind").unwrap().as_str(), Some("format"));
+    assert_eq!(bad.get("error").unwrap().as_str(), Some(e.to_string().as_str()));
+    assert_eq!(root.get("error_kind").unwrap().kind(), crate::data::Kind::Null);
+    // the data tree is as before: no header, no kinds, paths as given
+    let d = r.to_data();
+    let dr = d.node(d.root()).unwrap();
+    assert!(dr.get("format").is_none() && dr.get("error_kind").is_none());
+    let di = dr.get("items").unwrap().at(1).unwrap();
+    assert!(di.get("error_kind").is_none());
+    assert_eq!(di.get("path").unwrap().as_str(), Some(dir.join("in/b.qoi").to_str().unwrap()));
+    // saved: paths relative to the file's folder
+    r.save(dir.join("report.json")).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("report.json")).unwrap(), t);
+    assert!(Report::default().to_text("".as_ref()).contains("\"error_kind\": null"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

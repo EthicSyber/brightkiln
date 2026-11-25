@@ -884,6 +884,34 @@
   that did not panic are unchanged. The 5c1 Python cancel test now cancels a single-threaded error diffusion (a
   blur on every core could finish before the flag was set), and `tests/ffi_imaging.rs` asks for option kind 99 as
   the unknown one (9 is now `BK_IMG_OPTIONS_QUANTIZE`).
+- Piece 5d1, pipelines and batch runs from C: `RunOptions::from_text` / `to_text` (`in_flight`,
+  `max_in_flight_bytes`, `stop_on_error`, `dry_run`; threads, cancelling, progress and the item callback stay the
+  caller's), `ApplyOptions::from_text` / `to_text` (`limits`, `compose`), and `Report::to_text` / `save`, a written
+  `brightkiln_report` version 1 document (`format`, `version`, what `to_data` holds with each error's
+  `error_kind`, paths relative to the base; `to_data` unchanged). C: `bk_img_pipeline_*` (from and to text, steps
+  inserted as text with pictures from a sources handle, custom steps of C code through `BkImgCustomStep`, run on
+  the batch run's worker threads, with `bk_img_set_error` and `release` called once when the last holder is
+  freed; applied to rasters and animations), `bk_img_batch_*` (documents, inputs as text, bytes, rasters and
+  animations, outputs as text, the run with `on_item` in item order on the calling thread, a non-zero return
+  cancelling it), `bk_img_report_*` (totals, items, outputs, memory output bytes copied or taken, warnings, the
+  document) and `bk_img_control_progress` (a control now carries a run's progress counters).
+  `tests/ffi_imaging_batch.rs` (the golden batch document through C against Rust: files, bytes and report text;
+  memory runs, callbacks, cancelling, custom steps on worker threads, option text, hostile arguments) and
+  `tests/c/imaging_batch_smoke.c` check them. Fixed: freeing a handle (every imaging `*_free`, and the data API's
+  document, reader, writer and entity map frees) no longer clears the thread's error record, so a free run by
+  Python's garbage collector between a failing call and the reading of its error keeps the error (5c2's
+  `test_errors` saw an empty `DataError` on the Mac).
+- Piece 5d2, pipelines and batch runs from Python: `Pipeline` (from a list of step dicts, `then`, `append`,
+  `insert`, `del`, indexing as dicts, `names`, `from_text` / `load` with `pictures=`, `to_text` / `save`, `apply`
+  with `meta=` and the apply options as keyword arguments, `apply_animated`, `copy`) and `Pipeline.custom(fn)`: a
+  step of Python code (`fn(raster, meta)` gives a Raster, `(Raster, Meta)` or None), called on the batch run's
+  worker threads holding the GIL, an exception becoming the step's error; `Batch` (output `"memory"` or a folder,
+  `add_input` for paths, document inputs, bytes, rasters and animations, `from_text` / `load`, `to_text` / `save`,
+  the `pipeline` property, `run(control=, on_item=, **run_options)`: `on_item` in item order, a true return or an
+  exception cancelling the run, the exception raised again with its `report`); `Report` (`items` of `Item` with
+  their `Output`s, memory outputs' bytes in `Output.data`, `totals`, `summary`, `cancelled`, `error`, `warnings`,
+  `to_text`, `save`); `Control.progress`. `test_imaging_batch.py` and a `test_imaging_rust.py` section (the golden
+  batch document run from Python gives Rust's report text and every output's bytes) check them (piece 5 done).
 
 ## 0.32.0 (2026-11-11)
 

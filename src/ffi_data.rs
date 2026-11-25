@@ -10,7 +10,7 @@ use crate::data::{
 };
 use crate::ecs::{ComponentId, EntityMap, World};
 use crate::ffi_collide::{fail, invalid, list, lock, out, put, yes};
-use crate::ffi_ecs::{add, ecs, ent, find, free, slice, table, with, BkEcsWorld, Table};
+use crate::ffi_ecs::{add, ecs, ent, find, slice, table, with, BkEcsWorld, Table};
 use crate::ffi_tiles::text;
 use crate::{set_last_error, BK_ERR_DECODE, BK_ERR_INVALID, BK_ERR_IO, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
 use std::cell::RefCell;
@@ -763,7 +763,7 @@ pub unsafe extern "C" fn bk_data_doc_free(doc: *mut BkDataDoc) -> i32 {
     if doc.is_null() {
         return BK_OK;
     }
-    drun(|| free(&DOCS, doc as usize, "document"))
+    crate::ffi_imaging::free_keep(&DOCS, doc as usize, "document")
 }
 
 /// How many document handles are live (for finding leaks).
@@ -1657,7 +1657,7 @@ pub unsafe extern "C" fn bk_data_reader_free(reader: *mut BkDataReader) -> i32 {
     if reader.is_null() {
         return BK_OK;
     }
-    drun(|| free(&READERS, reader as usize, "reader"))
+    crate::ffi_imaging::free_keep(&READERS, reader as usize, "reader")
 }
 
 /// How many reader handles are live (for finding leaks).
@@ -1958,7 +1958,7 @@ pub unsafe extern "C" fn bk_data_writer_free(writer: *mut BkDataWriter) -> i32 {
     if writer.is_null() {
         return BK_OK;
     }
-    drun(|| free(&WRITERS, writer as usize, "writer"))
+    crate::ffi_imaging::free_keep(&WRITERS, writer as usize, "writer")
 }
 
 /// How many writer handles are live (for finding leaks).
@@ -2145,7 +2145,7 @@ pub unsafe extern "C" fn bk_ecs_entity_map_free(map: *mut BkEcsEntityMap) -> i32
     if map.is_null() {
         return BK_OK;
     }
-    drun(|| free(&MAPS, map as usize, "entity map"))
+    crate::ffi_imaging::free_keep(&MAPS, map as usize, "entity map")
 }
 
 /// How many entity map handles are live (for finding leaks).

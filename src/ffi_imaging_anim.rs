@@ -3,10 +3,10 @@
 #![allow(clippy::missing_safety_doc)]
 
 use crate::ffi_collide::{fail, lock, out, put, yes};
-use crate::ffi_ecs::{add, find, free, table, Table};
+use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
-    bad, copy_out, ctl, encode_text, format_num, ierr, input, irun, meta_or_default, new_meta, new_raster, open_text,
-    opt_text, path_arg, raster, terr, with_meta, BkImgControl, BkImgMeta, BkImgRaster, WARNINGS,
+    bad, copy_out, ctl, encode_text, format_num, free_keep, ierr, input, irun, meta_or_default, new_meta, new_raster,
+    open_text, opt_text, path_arg, raster, terr, with_meta, BkImgControl, BkImgMeta, BkImgRaster, WARNINGS,
 };
 use crate::imaging::{
     self, tiff, AnimFrame, AnimatedRaster, Blend, ChunkPlace, ComposeOptions, Delay, Dispose, EncodeOptions,
@@ -205,12 +205,12 @@ pub(crate) fn compose_text(p: *const c_char, len: usize) -> Result<ComposeOption
     }
 }
 
-fn new_anim(a: AnimatedRaster) -> *mut BkImgAnim {
+pub(crate) fn new_anim(a: AnimatedRaster) -> *mut BkImgAnim {
     add(&ANIMS, a) as *mut BkImgAnim
 }
 
 /// A copy of the animation (its frames' tiles shared).
-fn anim(h: *const BkImgAnim) -> Result<AnimatedRaster, i32> {
+pub(crate) fn anim(h: *const BkImgAnim) -> Result<AnimatedRaster, i32> {
     let s = find(&ANIMS, h as usize, "animation")?;
     let a = lock(&s).clone();
     Ok(a)
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn bk_img_anim_free(anim: *mut BkImgAnim) -> i32 {
     if anim.is_null() {
         return BK_OK;
     }
-    irun(|| free(&ANIMS, anim as usize, "animation"))
+    free_keep(&ANIMS, anim as usize, "animation")
 }
 
 /// How many animation handles are live (for finding leaks).
