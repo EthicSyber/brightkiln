@@ -840,6 +840,17 @@
   as `brightkiln.data.DataError`. `python/tests/test_imaging.py` covers the API and its argument checks;
   `test_imaging_rust.py` compares 252 encodes, 1 275 decodes and probes and 126 conversions with Rust's
   (`examples/imaging_ffi_reference.rs`) byte for byte.
+- Piece 5b, animations, TIFF pages and metadata entries from C and Python: `bk_img_anim_*` (an animation handle:
+  canvas, play count, background, still image, metadata, frames read, set, inserted and removed with
+  `BkImgFrame`; built from canvases or one raster; validated; one canvas or all of them, with canvas options as
+  text), `bk_img_decode_animated` / `_open_animated` / `_encode_animated` / `_save_animated`,
+  `bk_img_tiff_pages` and `bk_img_tiff_encode_pages`, and text entries, raw PNG chunks and raw JPEG segments on
+  metadata handles. New `ComposeOptions::from_text` / `to_text` (`format`, `background`, `over`). Python:
+  `Animation` (frames as a list of `Frame`, `compose`, `canvases`, `from_canvases`, `from_raster`),
+  `decode_animated` / `open_animated` / `encode_animated` / `save_animated`, `tiff_pages`, `encode_pages`, and
+  `Meta.text` / `png_chunks` / `jpeg_segments` with `add_text`, `remove_text`, `find_text`.
+  `tests/ffi_imaging_anim.rs`, the C smoke test, `test_imaging_anim.py` and new `test_imaging_rust.py` sections
+  check them against Rust; `options_text` fuzzes the canvas options too.
 
 ## 0.32.0 (2026-11-11)
 

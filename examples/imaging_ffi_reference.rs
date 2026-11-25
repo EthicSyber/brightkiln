@@ -1,12 +1,14 @@
 //! Writes the Rust imaging results for python/tests/test_imaging_rust.py to compare with the same calls made from
 //! Python (through the C API): source rasters, files encoded with a list of option texts, those files decoded with
-//! a list of decoding option texts, conversions and probes. Usage: `cargo run --example imaging_ffi_reference --
+//! a list of decoding option texts, conversions and probes; animations encoded, decoded and composed, TIFF pages,
+//! and metadata entries written to files. Usage: `cargo run --example imaging_ffi_reference --
 //! OUT_DIR` (writes OUT_DIR/cases.json and one raw file per raster or encoded file). Each case holds the option
 //! text exactly as written here; Python builds its keyword arguments from it.
 
 use brightkiln::imaging::{
-    self, ColorSpace, ConvertOptions, Depth, EncodeOptions, ErrorKind, ImageMeta, ImagingError, Mode, OpenOptions,
-    PixelFormat, Raster,
+    self, tiff, AnimFrame, AnimatedRaster, Blend, ChunkPlace, ColorSpace, ComposeOptions, ConvertOptions, Delay, Depth,
+    Dispose, EncodeOptions, ErrorKind, ImageMeta, ImagingError, Mode, OpenOptions, PixelFormat, Raster, RawChunk,
+    RawSegment, TextEntry, TextKind,
 };
 use std::fmt::Write as _;
 use std::path::Path;
@@ -300,6 +302,221 @@ fn main() {
             }
         }
     }
-    j.push_str("\n]\n}\n");
+    j.push_str("\n],\n");
+    animations(out, &mut j);
+    pages_and_entries(out, &mut j);
+    j.push_str("}\n");
     std::fs::write(out.join("cases.json"), j).unwrap();
+}
+
+/// Animation encoding option texts.
+const ANIM_ENCODE: &[&str] = &[
+    r#"{"gif": {}}"#,
+    r#"{"gif": {"interlace": true}}"#,
+    r#"{"png": {}}"#,
+    r#"{"png": {"frame_layout": "as_given"}}"#,
+    r#"{"webp": {}}"#,
+    r#"{"webp": {"frame_layout": "as_given", "effort": 1}}"#,
+    r#"{"webp": {"lossy": {"quality": 70}}}"#,
+    r#""qoi""#,
+];
+
+/// Canvas option texts.
+const COMPOSE: &[&str] =
+    &["{}", r#"{"format": {"mode": "rgba", "depth": "u16"}}"#, r#"{"background": "file_colour", "over": "libwebp"}"#];
+
+fn tile(w: u32, h: u32, k: u32) -> Raster {
+    let mut v = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let a = if (x + y + k).is_multiple_of(7) { 0 } else { 255 };
+            v.extend_from_slice(&[(x * 9 + k * 40) as u8, (y * 13 + k) as u8, (k * 70) as u8, a]);
+        }
+    }
+    Raster::from_bytes(w, h, PixelFormat::RGBA8, &v).unwrap()
+}
+
+fn sample_animations() -> Vec<(&'static str, AnimatedRaster)> {
+    let mut a = AnimatedRaster::new(24, 18);
+    a.plays = 3;
+    a.background = Some([10, 20, 30, 255]);
+    a.frames.push(AnimFrame::new(tile(24, 18, 0), Delay::from_ms(100)));
+    a.frames.push(AnimFrame {
+        x: 4,
+        y: 3,
+        dispose: Dispose::Background,
+        blend: Blend::Over,
+        ..AnimFrame::new(tile(10, 9, 1), Delay::from_ms(40))
+    });
+    a.frames.push(AnimFrame {
+        x: 9,
+        y: 5,
+        dispose: Dispose::Previous,
+        blend: Blend::Over,
+        ..AnimFrame::new(tile(12, 11, 2), Delay { num: 7, den: 0 })
+    });
+    let b = AnimatedRaster::from_canvases((0..4).map(|k| (tile(16, 12, k / 2), Delay::from_ms(50 + k * 10))), true)
+        .unwrap();
+    vec![("moving", a), ("cropped", b)]
+}
+
+fn anim_json(out: &Path, name: &str, a: &AnimatedRaster) -> String {
+    let mut frames = Vec::new();
+    for (i, f) in a.frames.iter().enumerate() {
+        let file = format!("{name}_f{i}.raw");
+        std::fs::write(out.join(&file), f.raster.to_bytes()).unwrap();
+        let dispose = ["none", "background", "previous"]
+            [[Dispose::None, Dispose::Background, Dispose::Previous].iter().position(|&d| d == f.dispose).unwrap()];
+        let blend = if f.blend == Blend::Over { "over" } else { "source" };
+        frames.push(format!(
+            "{{\"raster\": {}, \"x\": {}, \"y\": {}, \"delay\": [{}, {}], \"dispose\": {}, \"blend\": {}}}",
+            raster_json(&f.raster, &file),
+            f.x,
+            f.y,
+            f.delay.num,
+            f.delay.den,
+            q(dispose),
+            q(blend)
+        ));
+    }
+    let bg = a.background.map_or("null".to_string(), |c| format!("[{}, {}, {}, {}]", c[0], c[1], c[2], c[3]));
+    format!(
+        "{{\"width\": {}, \"height\": {}, \"plays\": {}, \"background\": {bg}, \"frames\": [{}]}}",
+        a.width,
+        a.height,
+        a.plays,
+        frames.join(", ")
+    )
+}
+
+fn animations(out: &Path, j: &mut String) {
+    j.push_str("\"animations\": [\n");
+    let anims = sample_animations();
+    let mut files = Vec::new();
+    for (i, (name, a)) in anims.iter().enumerate() {
+        let mut enc = Vec::new();
+        for (k, text) in ANIM_ENCODE.iter().enumerate() {
+            let res = match imaging::encode_animated(a, &EncodeOptions::from_text(text).unwrap()) {
+                Ok(b) => {
+                    let file = format!("anim_{name}_{k}.bin");
+                    std::fs::write(out.join(&file), &b).unwrap();
+                    files.push(file.clone());
+                    format!("\"file\": {}", q(&file))
+                }
+                Err(e) => format!("\"error\": {}", error_json(&e)),
+            };
+            enc.push(format!("{{\"options\": {}, {res}}}", q(text)));
+        }
+        let mut canv = Vec::new();
+        for (k, text) in COMPOSE.iter().enumerate() {
+            let o = ComposeOptions::from_text(text).unwrap();
+            let mut list = Vec::new();
+            for (f, c) in a.canvases(&o).unwrap().enumerate() {
+                let c = c.unwrap();
+                let file = format!("canvas_{name}_{k}_{f}.raw");
+                std::fs::write(out.join(&file), c.to_bytes()).unwrap();
+                list.push(raster_json(&c, &file));
+            }
+            canv.push(format!("{{\"options\": {}, \"canvases\": [{}]}}", q(text), list.join(", ")));
+        }
+        let _ = writeln!(
+            j,
+            "{{\"name\": {}, \"animation\": {}, \"encode\": [{}], \"compose\": [{}]}}{}",
+            q(name),
+            anim_json(out, name, a),
+            enc.join(", "),
+            canv.join(", "),
+            if i + 1 < anims.len() { "," } else { "" }
+        );
+    }
+    j.push_str("],\n\"anim_decode\": [\n");
+    let mut first = true;
+    for f in &files {
+        let b = std::fs::read(out.join(f)).unwrap();
+        for (k, text) in ["{}", r#"{"limits": {"max_frames": 2}}"#].iter().enumerate() {
+            let res = match imaging::decode_animated(&b, &OpenOptions::from_text(text).unwrap()) {
+                Ok(d) => format!(
+                    "\"animation\": {}, \"format\": {}, \"warnings\": {}",
+                    anim_json(out, &format!("dec_{}_{k}", f.trim_end_matches(".bin")), &d.animation),
+                    q(&d.format.name().to_ascii_lowercase()),
+                    d.warnings.len()
+                ),
+                Err(e) => format!("\"error\": {}", error_json(&e)),
+            };
+            let _ =
+                write!(j, "{}{{\"file\": {}, \"options\": {}, {res}}}", if first { "" } else { ",\n" }, q(f), q(text));
+            first = false;
+        }
+    }
+    j.push_str("\n],\n");
+}
+
+fn entries_meta() -> ImageMeta {
+    let mut m = ImageMeta::default();
+    m.text.push(TextEntry::new("Title", "A test"));
+    m.text.push(TextEntry { compressed: true, ..TextEntry::new("Description", "long words ".repeat(20).as_str()) });
+    m.text.push(TextEntry {
+        language: "fr".into(),
+        translated_key: "Auteur".into(),
+        kind: TextKind::Utf8,
+        ..TextEntry::new("Author", "Élodie")
+    });
+    m.png_chunks.push(RawChunk { name: *b"teSt", data: vec![1, 2, 3], place: ChunkPlace::BeforeIdat });
+    m.jpeg_segments.push(RawSegment { marker: 0xE5, data: b"app five".to_vec() });
+    m
+}
+
+fn pages_and_entries(out: &Path, j: &mut String) {
+    let pics = [
+        tile(9, 7, 0),
+        tile(5, 4, 1).convert(PixelFormat::GREY16, &ConvertOptions::default()).unwrap(),
+        tile(12, 3, 2),
+    ];
+    let mut list = Vec::new();
+    for (i, p) in pics.iter().enumerate() {
+        let file = format!("page_{i}.raw");
+        std::fs::write(out.join(&file), p.to_bytes()).unwrap();
+        list.push(raster_json(p, &file));
+    }
+    let meta = ImageMeta::default();
+    let mut enc = Vec::new();
+    for (k, text) in [r#"{"tiff": {}}"#, r#"{"tiff": {"compression": "lzw", "big_endian": true}}"#].iter().enumerate() {
+        let EncodeOptions::Tiff(o) = EncodeOptions::from_text(text).unwrap() else { unreachable!() };
+        let refs: Vec<_> = pics.iter().map(|p| (p, &meta)).collect();
+        let b = tiff::encode_pages(&refs, &o).unwrap();
+        let file = format!("pages_{k}.tif");
+        std::fs::write(out.join(&file), &b).unwrap();
+        let info: Vec<String> = tiff::pages(&b)
+            .unwrap()
+            .iter()
+            .map(|p| {
+                format!(
+                    "[{}, {}, {}, {}, {}]",
+                    p.width,
+                    p.height,
+                    p.bits_per_sample,
+                    p.compression.code(),
+                    p.ifd_offset
+                )
+            })
+            .collect();
+        enc.push(format!("{{\"options\": {}, \"file\": {}, \"pages\": [{}]}}", q(text), q(&file), info.join(", ")));
+    }
+    let _ = writeln!(j, "\"pages\": {{\"sources\": [{}], \"encode\": [{}]}},", list.join(", "), enc.join(", "));
+    let m = entries_meta();
+    let r = tile(11, 7, 0);
+    std::fs::write(out.join("entries_src.raw"), r.to_bytes()).unwrap();
+    let mut enc = Vec::new();
+    for (k, text) in [r#"{"png": {}}"#, r#"{"jpeg": {}}"#, r#"{"webp": {}}"#].iter().enumerate() {
+        let b = imaging::encode(&r, &m, &EncodeOptions::from_text(text).unwrap()).unwrap();
+        let file = format!("entries_{k}.bin");
+        std::fs::write(out.join(&file), &b).unwrap();
+        enc.push(format!("{{\"options\": {}, \"file\": {}}}", q(text), q(&file)));
+    }
+    let _ = writeln!(
+        j,
+        "\"entries\": {{\"source\": {}, \"encode\": [{}]}}",
+        raster_json(&r, "entries_src.raw"),
+        enc.join(", ")
+    );
 }

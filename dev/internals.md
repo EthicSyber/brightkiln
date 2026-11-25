@@ -131,6 +131,19 @@ module others will reuse.
 - Later sub-pieces reuse `pixel_format`, `pixel_format_c`, `format_num`, `format_in`, `ierr`, `terr` (crate-private)
   from their own `src/ffi_imaging_*.rs` files.
 
+## Animations, pages and entries in C (`src/ffi_imaging_anim.rs`, 5b)
+
+- `ANIMS` holds `AnimatedRaster`s; `anim(h)` clones one out (frames share tiles). Frame calls copy the raster
+  handle's raster in and give new raster handles out; `bk_img_anim_set_frame` with a null raster keeps the frame's
+  pixels.
+- `bk_img_anim_canvases` makes every canvas before it hands out any handle, so an error or a cancel leaves none;
+  it checks `cap` first. `bk_img_anim_compose` is `compose_frame` (replays from frame 0).
+- `bk_img_tiff_encode_pages` takes only `{"tiff": ...}` encoding text (or none: the TIFF defaults) and applies the
+  control's threads through `EncodeOptions::with_threads`.
+- Entries are inserted at an index (the count appends), so C and Python can rebuild a list in order.
+  `bk_img_meta_insert_chunk` wants four ASCII letters; `bk_img_meta_insert_segment` wants APP0 to APP15 and at most
+  65 533 bytes; everything else (Latin-1 range, key length) is the encoders' to check, as in Rust.
+
 ## Python imaging (`python/brightkiln/imaging.py`, 5a2)
 
 - `_sig` sets every `bk_img_*` signature; `_check` turns codes into exceptions: kind `BK_IMG_E_TEXT` becomes
@@ -149,8 +162,10 @@ module others will reuse.
 - `read(text, f)` / `write(f)` run a `Text` value or an object visitor at the root, with no files (a visitor that
   asks for one gets an error) and no base folder; `write` gives `inline` JSON (one line). `read_obj` / `write_obj`
   take a field visitor (`batch::open_options` plus `apply_orientation`, `steps::convert_options`).
-- `EncodeOptions` uses its `Text` impl (the `output_format` value). Later option types (compose, steps, run options)
-  are added the same way, and to the `options_text` fuzz target.
+- `EncodeOptions` uses its `Text` impl (the `output_format` value). `ComposeOptions` (5b) is an object visitor with
+  `text_names!` for `ComposeBackground` (`transparent`, `file_colour`) and `OverMath` (`exact`, `libwebp`). Later
+  option types (steps, run options) are added the same way, and to the `options_text` fuzz target (kind = first
+  byte modulo the number of kinds).
 
 ## Animations (`imaging/anim.rs`, 4f1)
 

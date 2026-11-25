@@ -139,3 +139,68 @@ def test_numpy_reads_match_rust(ref):
             raw = f.read()
         assert r.to_numpy().tobytes() == raw
         assert Raster.from_numpy(r.to_numpy(), mode=r.format.mode, space=r.format.space).tobytes() == raw
+
+
+def anim_of(folder, a):
+    anim = imaging.Animation(a["width"], a["height"])
+    anim.plays = a["plays"]
+    anim.background = tuple(a["background"]) if a["background"] else None
+    for f in a["frames"]:
+        anim.append(imaging.Frame(raster_of(folder, f["raster"]), f["x"], f["y"], tuple(f["delay"]), f["dispose"],
+                                  f["blend"]))
+    return anim
+
+
+def test_animations_match_rust(ref):
+    folder, cases = ref
+    for c in cases["animations"]:
+        anim = anim_of(folder, c["animation"])
+        for e in c["encode"]:
+            key, opts = kwargs(e["options"])
+            if "error" in e:
+                with pytest.raises(imaging.ImagingError) as err:
+                    imaging.encode_animated(anim, key, **opts)
+                check_error(err.value, e["error"])
+                continue
+            with open(folder / e["file"], "rb") as f:
+                assert imaging.encode_animated(anim, key, **opts) == f.read(), f"{c['name']} {e['options']}"
+        for k in c["compose"]:
+            got = anim.canvases(**json.loads(k["options"]))
+            assert got == [raster_of(folder, r) for r in k["canvases"]], f"{c['name']} {k['options']}"
+    for d in cases["anim_decode"]:
+        with open(folder / d["file"], "rb") as f:
+            data = f.read()
+        opts = json.loads(d["options"])
+        if "error" in d:
+            with pytest.raises(imaging.ImagingError) as err:
+                imaging.decode_animated(data, **opts)
+            check_error(err.value, d["error"])
+            continue
+        got = imaging.decode_animated(data, **opts)
+        want = anim_of(folder, d["animation"])
+        assert got.format is Format.get(d["format"]) and len(got.warnings) == d["warnings"]
+        assert list(got.animation) == list(want), f"{d['file']} {d['options']}"
+        assert (got.animation.plays, got.animation.background) == (want.plays, want.background)
+
+
+def test_pages_and_entries_match_rust(ref):
+    folder, cases = ref
+    pics = [raster_of(folder, r) for r in cases["pages"]["sources"]]
+    for e in cases["pages"]["encode"]:
+        _, opts = kwargs(e["options"])
+        got = imaging.encode_pages(pics, **opts)
+        with open(folder / e["file"], "rb") as f:
+            assert got == f.read(), e["options"]
+        info = [[p.width, p.height, p.bits_per_sample, p.compression, p.ifd_offset] for p in imaging.tiff_pages(got)]
+        assert info == e["pages"]
+    m = Meta()
+    m.add_text("Title", "A test")
+    m.add_text("Description", "long words " * 20, compressed=True)
+    m.add_text("Author", "Élodie", language="fr", translated_key="Auteur")
+    m.png_chunks = [("teSt", b"\x01\x02\x03", "before_idat")]
+    m.jpeg_segments = [(0xE5, b"app five")]
+    r = raster_of(folder, cases["entries"]["source"])
+    for e in cases["entries"]["encode"]:
+        key, opts = kwargs(e["options"])
+        with open(folder / e["file"], "rb") as f:
+            assert imaging.encode(r, key, meta=m, **opts) == f.read(), e["options"]

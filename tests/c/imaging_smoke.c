@@ -1,6 +1,8 @@
 /* Imaging C API smoke test: a raster made from pixels, encoded to PNG, QOI and JPEG (the bytes' FNV-1a are the
  * values tests/ffi_imaging.rs checks against the Rust encoders), decoded back, probed, converted and read; metadata
- * fields; option text and its errors; a control's threads and cancel flag; and no handle left behind. */
+ * fields; option text and its errors; a control's threads and cancel flag; an animation built frame by frame,
+ * encoded as GIF and APNG (values also checked by tests/ffi_imaging_anim.rs), decoded and composed; a text entry
+ * through PNG; and no handle left behind. */
 #include "brightkiln.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,12 +160,83 @@ int main(void) {
     EXPECT(bk_img_raster_info(r, &w, &h, &f) == BK_OK);
     EXPECT(bk_img_control_set_threads(c, 1) == BK_ERR_HANDLE);
 
+    /* an animation: a red canvas, then a blue 2 x 2 frame at (2, 1) */
+    {
+        BkImgRaster *red = NULL, *blue = NULL;
+        CHECK(bk_img_raster_new(6, 4, &rgba, &red));
+        CHECK(bk_img_raster_new(2, 2, &rgba, &blue));
+        float rc[4] = {1, 0, 0, 1}, bc[4] = {0, 0, 1, 1};
+        CHECK(bk_img_raster_fill(red, rc));
+        CHECK(bk_img_raster_fill(blue, bc));
+        BkImgAnim *a = NULL;
+        CHECK(bk_img_anim_new(6, 4, &a));
+        BkImgFrame f0 = {0, 0, 1, 10, BK_IMG_DISPOSE_NONE, BK_IMG_BLEND_SOURCE};
+        BkImgFrame f1 = {2, 1, 1, 10, BK_IMG_DISPOSE_BACKGROUND, BK_IMG_BLEND_SOURCE};
+        CHECK(bk_img_anim_insert_frame(a, 0, &f0, red));
+        CHECK(bk_img_anim_insert_frame(a, 1, &f1, blue));
+        CHECK(bk_img_anim_validate(a));
+        uint8_t *gif = NULL;
+        size_t gif_len = 0;
+        const char *go = "{\"gif\": {}}", *po = "{\"png\": {}}";
+        CHECK(bk_img_encode_animated(a, go, strlen(go), NULL, &gif, &gif_len));
+        EXPECT(fnv(gif, gif_len) == 0x3704839e312d54ebull);
+        uint8_t *apng = NULL;
+        size_t apng_len = 0;
+        CHECK(bk_img_encode_animated(a, po, strlen(po), NULL, &apng, &apng_len));
+        EXPECT(fnv(apng, apng_len) == 0x2777cfb47ecaf3b1ull);
+        bk_buffer_free(apng, apng_len);
+        BkImgDecodedAnim da;
+        CHECK(bk_img_decode_animated(gif, gif_len, NULL, 0, NULL, &da));
+        bk_buffer_free(gif, gif_len);
+        BkImgAnimInfo ai;
+        CHECK(bk_img_anim_info(da.anim, &ai));
+        EXPECT(da.format == BK_IMG_FORMAT_GIF && ai.frames == 2 && ai.width == 6);
+        BkImgRaster *canv[2] = {NULL, NULL};
+        size_t nc = 0;
+        CHECK(bk_img_anim_canvases(da.anim, NULL, 0, NULL, canv, 2, &nc));
+        EXPECT(nc == 2);
+        float px2[4];
+        CHECK(bk_img_raster_get_pixel(canv[1], 2, 1, px2));
+        EXPECT(px2[2] == 1.0f && px2[0] == 0.0f);
+        CHECK(bk_img_raster_get_pixel(canv[1], 0, 0, px2));
+        EXPECT(px2[0] == 1.0f);
+        CHECK(bk_img_raster_free(canv[0]));
+        CHECK(bk_img_raster_free(canv[1]));
+        CHECK(bk_img_anim_free(da.anim));
+        CHECK(bk_img_anim_free(a));
+        CHECK(bk_img_raster_free(red));
+        CHECK(bk_img_raster_free(blue));
+    }
+
+    /* a text entry through PNG */
+    {
+        BkImgMeta *m = NULL;
+        CHECK(bk_img_meta_new(&m));
+        BkImgText t = {"Title", 5, "smoke", 5, NULL, 0, NULL, 0, BK_IMG_TEXT_LATIN1, 0};
+        CHECK(bk_img_meta_insert_text(m, 0, &t));
+        uint8_t *p2 = NULL;
+        size_t p2_len = 0;
+        const char *po = "{\"png\": {}}";
+        CHECK(bk_img_encode(r, m, po, strlen(po), NULL, &p2, &p2_len));
+        BkImgDecoded d2;
+        CHECK(bk_img_decode(p2, p2_len, NULL, 0, NULL, &d2));
+        bk_buffer_free(p2, p2_len);
+        size_t at = 9, tl = 0;
+        EXPECT(bk_img_meta_find_text(d2.meta, "Title", 5, &at) == 1 && at == 0);
+        char tv[16];
+        CHECK(bk_img_meta_text(d2.meta, 0, BK_IMG_TEXT_VALUE, (uint8_t *)tv, sizeof tv, &tl));
+        EXPECT(tl == 5 && memcmp(tv, "smoke", 5) == 0);
+        CHECK(bk_img_raster_free(d2.raster));
+        CHECK(bk_img_meta_free(d2.meta));
+        CHECK(bk_img_meta_free(m));
+    }
+
     CHECK(bk_img_raster_free(g));
     CHECK(bk_img_raster_free(d.raster));
     CHECK(bk_img_meta_free(d.meta));
     CHECK(bk_img_raster_free(r));
     EXPECT(bk_img_raster_live_handles() == 0 && bk_img_meta_live_handles() == 0);
-    EXPECT(bk_img_control_live_handles() == 0);
+    EXPECT(bk_img_control_live_handles() == 0 && bk_img_anim_live_handles() == 0);
     printf("imaging smoke ok\n");
     return 0;
 }

@@ -2,10 +2,10 @@
 //! [`ConvertOptions`] read from and written as one JSON object, with the same keys, ranges and messages as inside
 //! a batch or pipeline document.
 
-use super::io::{Ctx, Dir, Obj, ReadEnv, Text, WriteEnv};
+use super::io::{text_names, Ctx, Dir, Obj, ReadEnv, Text, WriteEnv};
 use super::{inline, Sources};
 use crate::data::{self, DataError, Document, ReadOptions, Value};
-use crate::imaging::{ConvertOptions, EncodeOptions, OpenOptions};
+use crate::imaging::{ComposeBackground, ComposeOptions, ConvertOptions, EncodeOptions, OpenOptions, OverMath};
 use std::path::{Path, PathBuf};
 
 /// Option text names no files: a visitor asking for one gets this error.
@@ -140,5 +140,44 @@ impl ConvertOptions {
     /// The options as one line of JSON, values equal to their defaults left out; `threads` is not written.
     pub fn to_text(&self) -> Result<String, DataError> {
         write_obj(self, super::steps::convert_options)
+    }
+}
+
+text_names!(ComposeBackground, "compose background", {
+    ComposeBackground::Transparent => "transparent",
+    ComposeBackground::FileColour => "file_colour",
+});
+text_names!(OverMath, "over arithmetic", {
+    OverMath::Exact => "exact",
+    OverMath::Libwebp => "libwebp",
+});
+
+fn compose_fields(o: &mut Obj<'_, '_, '_>, v: &mut ComposeOptions) {
+    let d = ComposeOptions::default();
+    o.opt("format", &mut v.format, &d.format);
+    o.opt("background", &mut v.background, &d.background);
+    o.opt("over", &mut v.over, &d.over);
+}
+
+impl ComposeOptions {
+    /// Reads canvas options ([`AnimatedRaster::canvases`](crate::imaging::AnimatedRaster::canvases)) from JSON
+    /// text: `format` (a pixel format object, `{"mode": "rgba", "depth": "u8"}` or `"u16"`), `background`
+    /// (`"transparent"` or `"file_colour"`) and `over` (`"exact"` or `"libwebp"`).
+    ///
+    /// ```
+    /// use brightkiln::imaging::{ComposeBackground, ComposeOptions, OverMath, PixelFormat};
+    /// let o = ComposeOptions::from_text(r#"{"format": {"mode": "rgba", "depth": "u16"}, "over": "libwebp"}"#)
+    ///     .unwrap();
+    /// assert_eq!((o.format, o.background, o.over), (PixelFormat::RGBA16, ComposeBackground::Transparent, OverMath::Libwebp));
+    /// assert_eq!(o.to_text().unwrap(), r#"{"format": {"mode": "rgba", "depth": "u16"}, "over": "libwebp"}"#);
+    /// assert!(ComposeOptions::from_text(r#"{"background": "white"}"#).is_err());
+    /// ```
+    pub fn from_text(text: &str) -> Result<ComposeOptions, DataError> {
+        read_obj(text, ComposeOptions::default(), compose_fields)
+    }
+
+    /// The options as one line of JSON, values equal to their defaults left out.
+    pub fn to_text(&self) -> Result<String, DataError> {
+        write_obj(self, compose_fields)
     }
 }

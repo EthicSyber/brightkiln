@@ -92,6 +92,8 @@ pub const BK_IMG_OPTIONS_OPEN: u32 = 0;
 pub const BK_IMG_OPTIONS_ENCODE: u32 = 1;
 /// Conversion options (`bk_img_raster_convert`, `bk_img_raster_to_surface`).
 pub const BK_IMG_OPTIONS_CONVERT: u32 = 2;
+/// Canvas options (`bk_img_anim_compose`, `bk_img_anim_canvases`).
+pub const BK_IMG_OPTIONS_COMPOSE: u32 = 3;
 
 /// sRGB rendering intent (`BkImgMetaFields.srgb_intent`): perceptual.
 pub const BK_IMG_INTENT_PERCEPTUAL: u32 = 0;
@@ -264,15 +266,15 @@ struct Control {
     cancel: Arc<AtomicBool>,
 }
 
-static RASTERS: Mutex<Option<Table<Raster>>> = Mutex::new(None);
-static METAS: Mutex<Option<Table<ImageMeta>>> = Mutex::new(None);
+pub(crate) static RASTERS: Mutex<Option<Table<Raster>>> = Mutex::new(None);
+pub(crate) static METAS: Mutex<Option<Table<ImageMeta>>> = Mutex::new(None);
 static CONTROLS: Mutex<Option<Table<Control>>> = Mutex::new(None);
 
 thread_local! {
     /// The kind and byte offset of the last imaging call's error on this thread.
     static IMG_ERR: RefCell<Option<(u32, Option<u64>)>> = const { RefCell::new(None) };
     /// The warnings of the last decode on this thread.
-    static WARNINGS: RefCell<Vec<ImagingError>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static WARNINGS: RefCell<Vec<ImagingError>> = const { RefCell::new(Vec::new()) };
 }
 
 // ------------------------------------------------------------------ helpers
@@ -308,12 +310,12 @@ pub(crate) fn terr(e: DataError) -> i32 {
 }
 
 /// An invalid-argument error of kind `BK_IMG_E_INVALID`.
-fn bad(msg: impl Into<String>) -> i32 {
+pub(crate) fn bad(msg: impl Into<String>) -> i32 {
     ierr(ImagingError::invalid(msg))
 }
 
 /// Runs the body of a C function: errors are codes (message set), a panic is `BK_ERR_PANIC`.
-fn irun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
+pub(crate) fn irun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
     clear_err();
     IMG_ERR.with(|x| *x.borrow_mut() = None);
     match catch_unwind(AssertUnwindSafe(f)) {
@@ -324,7 +326,7 @@ fn irun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
     }
 }
 
-fn input<'a>(p: *const u8, len: usize, what: &str) -> Result<&'a [u8], i32> {
+pub(crate) fn input<'a>(p: *const u8, len: usize, what: &str) -> Result<&'a [u8], i32> {
     if len == 0 {
         return Ok(&[]);
     }
@@ -338,7 +340,7 @@ fn input<'a>(p: *const u8, len: usize, what: &str) -> Result<&'a [u8], i32> {
     Ok(unsafe { std::slice::from_raw_parts(p, len) })
 }
 
-fn output<'a>(p: *mut u8, len: usize, what: &str) -> Result<&'a mut [u8], i32> {
+pub(crate) fn output<'a>(p: *mut u8, len: usize, what: &str) -> Result<&'a mut [u8], i32> {
     if len == 0 {
         return Ok(&mut []);
     }
@@ -353,7 +355,7 @@ fn output<'a>(p: *mut u8, len: usize, what: &str) -> Result<&'a mut [u8], i32> {
 }
 
 /// UTF-8 text; null with length 0 is `None`, and so is the empty text.
-fn opt_text<'a>(p: *const c_char, len: usize, what: &str) -> Result<Option<&'a str>, i32> {
+pub(crate) fn opt_text<'a>(p: *const c_char, len: usize, what: &str) -> Result<Option<&'a str>, i32> {
     if len == 0 {
         return Ok(None);
     }
@@ -361,7 +363,7 @@ fn opt_text<'a>(p: *const c_char, len: usize, what: &str) -> Result<Option<&'a s
     std::str::from_utf8(b).map(Some).map_err(|_| bad(format!("the {what} is not UTF-8")))
 }
 
-fn path_arg(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
+pub(crate) fn path_arg(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
     match opt_text(p, len, "path")? {
         Some(s) => Ok(PathBuf::from(s)),
         None => Err(bad("the path is empty")),
@@ -369,7 +371,7 @@ fn path_arg(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
 }
 
 /// Copies `b` into `buf` (at most `cap` bytes) and writes its full length to `*len`.
-fn copy_out(b: &[u8], buf: *mut u8, cap: usize, len: *mut usize) {
+pub(crate) fn copy_out(b: &[u8], buf: *mut u8, cap: usize, len: *mut usize) {
     if !buf.is_null() && cap > 0 {
         // SAFETY: the caller promises `cap` writable bytes at a non-null `buf`.
         unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), buf, b.len().min(cap)) };
@@ -377,16 +379,16 @@ fn copy_out(b: &[u8], buf: *mut u8, cap: usize, len: *mut usize) {
     put(len, b.len());
 }
 
-fn new_raster(r: Raster) -> *mut BkImgRaster {
+pub(crate) fn new_raster(r: Raster) -> *mut BkImgRaster {
     add(&RASTERS, r) as *mut BkImgRaster
 }
 
-fn new_meta(m: ImageMeta) -> *mut BkImgMeta {
+pub(crate) fn new_meta(m: ImageMeta) -> *mut BkImgMeta {
     add(&METAS, m) as *mut BkImgMeta
 }
 
 /// A copy of the raster (its tiles shared).
-fn raster(h: *const BkImgRaster) -> Result<Raster, i32> {
+pub(crate) fn raster(h: *const BkImgRaster) -> Result<Raster, i32> {
     let s = find(&RASTERS, h as usize, "raster")?;
     let r = lock(&s).clone();
     Ok(r)
@@ -401,7 +403,7 @@ fn with_raster(h: *const BkImgRaster, f: impl FnOnce(&mut Raster) -> Result<i32,
 }
 
 /// A copy of the metadata; null is empty metadata.
-fn meta_or_default(h: *const BkImgMeta) -> Result<ImageMeta, i32> {
+pub(crate) fn meta_or_default(h: *const BkImgMeta) -> Result<ImageMeta, i32> {
     if h.is_null() {
         return Ok(ImageMeta::default());
     }
@@ -410,7 +412,7 @@ fn meta_or_default(h: *const BkImgMeta) -> Result<ImageMeta, i32> {
     Ok(m)
 }
 
-fn with_meta(h: *const BkImgMeta, f: impl FnOnce(&mut ImageMeta) -> Result<i32, i32>) -> i32 {
+pub(crate) fn with_meta(h: *const BkImgMeta, f: impl FnOnce(&mut ImageMeta) -> Result<i32, i32>) -> i32 {
     irun(|| {
         let s = find(&METAS, h as usize, "metadata")?;
         let mut m = lock(&s);
@@ -420,7 +422,7 @@ fn with_meta(h: *const BkImgMeta, f: impl FnOnce(&mut ImageMeta) -> Result<i32, 
 
 /// The threads and cancel flag of a control handle; null is all cores and no flag. A set flag stops the call
 /// before it starts.
-fn ctl(h: *const BkImgControl) -> Result<(usize, Option<Arc<AtomicBool>>), i32> {
+pub(crate) fn ctl(h: *const BkImgControl) -> Result<(usize, Option<Arc<AtomicBool>>), i32> {
     if h.is_null() {
         return Ok((0, None));
     }
@@ -544,21 +546,21 @@ fn rgba_in(p: *const f32) -> Result<[f32; 4], i32> {
     Ok([s[0], s[1], s[2], s[3]])
 }
 
-fn convert_text(p: *const c_char, len: usize) -> Result<ConvertOptions, i32> {
+pub(crate) fn convert_text(p: *const c_char, len: usize) -> Result<ConvertOptions, i32> {
     match opt_text(p, len, "option text")? {
         Some(t) => ConvertOptions::from_text(t).map_err(terr),
         None => Ok(ConvertOptions::default()),
     }
 }
 
-fn open_text(p: *const c_char, len: usize) -> Result<OpenOptions, i32> {
+pub(crate) fn open_text(p: *const c_char, len: usize) -> Result<OpenOptions, i32> {
     match opt_text(p, len, "option text")? {
         Some(t) => OpenOptions::from_text(t).map_err(terr),
         None => Ok(OpenOptions::default()),
     }
 }
 
-fn encode_text(p: *const c_char, len: usize) -> Result<Option<EncodeOptions>, i32> {
+pub(crate) fn encode_text(p: *const c_char, len: usize) -> Result<Option<EncodeOptions>, i32> {
     match opt_text(p, len, "option text")? {
         Some(t) => EncodeOptions::from_text(t).map(Some).map_err(terr),
         None => Ok(None),
@@ -759,8 +761,8 @@ pub unsafe extern "C" fn bk_img_warning(
 
 // ------------------------------------------------------------------ option text
 
-/// The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for decoding and conversion; for encoding,
-/// the defaults of `format` (`BK_IMG_FORMAT_*`, ignored for the other kinds) written in full, such as
+/// The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for decoding, conversion and canvases; for
+/// encoding, the defaults of `format` (`BK_IMG_FORMAT_*`, ignored for the other kinds) written in full, such as
 /// `{"png": {}}` or `"qoi"`. Written as `bk_img_warning`'s message.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_options_default(
@@ -775,6 +777,7 @@ pub unsafe extern "C" fn bk_img_options_default(
             BK_IMG_OPTIONS_OPEN => OpenOptions::default().to_text(),
             BK_IMG_OPTIONS_ENCODE => EncodeOptions::for_format(format_in(format)?).map_err(ierr)?.to_text(),
             BK_IMG_OPTIONS_CONVERT => ConvertOptions::default().to_text(),
+            BK_IMG_OPTIONS_COMPOSE => imaging::ComposeOptions::default().to_text(),
             k => return Err(bad(format!("unknown option kind {k} (BK_IMG_OPTIONS_*)"))),
         }
         .map_err(terr)?;
@@ -804,6 +807,7 @@ pub unsafe extern "C" fn bk_img_options_normalize(
                 None => return Err(bad("encoding options are needed: they name the format")),
             },
             BK_IMG_OPTIONS_CONVERT => convert_text(text, text_len)?.to_text(),
+            BK_IMG_OPTIONS_COMPOSE => crate::ffi_imaging_anim::compose_text(text, text_len)?.to_text(),
             k => return Err(bad(format!("unknown option kind {k} (BK_IMG_OPTIONS_*)"))),
         }
         .map_err(terr)?;

@@ -1,4 +1,4 @@
-# piece 5a2: imaging from Python (brightkiln.imaging over the C API; compared with Rust byte for byte).
+# piece 5b: animations, TIFF pages and metadata entries from C and Python.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   test <file>                  integration tests (release, together)
@@ -7,10 +7,11 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
+lib batch::text
 test ffi_imaging
+test ffi_imaging_anim
 c imaging_smoke.c
 pytest test_imaging.py
+pytest test_imaging_anim.py
 pytest test_imaging_rust.py
 pytest test_docs.py
-pytest test_core.py
-pytest test_data.py

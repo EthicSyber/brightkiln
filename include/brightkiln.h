@@ -2836,6 +2836,11 @@
 #define BK_IMG_OPTIONS_CONVERT 2
 
 /**
+ * Canvas options (`bk_img_anim_compose`, `bk_img_anim_canvases`).
+ */
+#define BK_IMG_OPTIONS_COMPOSE 3
+
+/**
  * sRGB rendering intent (`BkImgMetaFields.srgb_intent`): perceptual.
  */
 #define BK_IMG_INTENT_PERCEPTUAL 0
@@ -2889,6 +2894,76 @@
  * An RGB colour (`background[0..3]`).
  */
 #define BK_IMG_BACKGROUND_RGB 3
+
+/**
+ * Frame disposal (`BkImgFrame.dispose`): leave the frame on the canvas.
+ */
+#define BK_IMG_DISPOSE_NONE 0
+
+/**
+ * Clear the frame's rectangle to the background.
+ */
+#define BK_IMG_DISPOSE_BACKGROUND 1
+
+/**
+ * Put the frame's rectangle back as it was before the frame.
+ */
+#define BK_IMG_DISPOSE_PREVIOUS 2
+
+/**
+ * Frame blending (`BkImgFrame.blend`): replace the pixels, alpha included.
+ */
+#define BK_IMG_BLEND_SOURCE 0
+
+/**
+ * Draw over them.
+ */
+#define BK_IMG_BLEND_OVER 1
+
+/**
+ * Text entry kind (`BkImgText.kind`): Latin-1 (PNG tEXt and zTXt).
+ */
+#define BK_IMG_TEXT_LATIN1 0
+
+/**
+ * UTF-8 with a language and translated key (PNG iTXt).
+ */
+#define BK_IMG_TEXT_UTF8 1
+
+/**
+ * A text entry's part (`bk_img_meta_text`): the key.
+ */
+#define BK_IMG_TEXT_KEY 0
+
+/**
+ * The value.
+ */
+#define BK_IMG_TEXT_VALUE 1
+
+/**
+ * The language tag.
+ */
+#define BK_IMG_TEXT_LANGUAGE 2
+
+/**
+ * The translated key.
+ */
+#define BK_IMG_TEXT_TRANSLATED_KEY 3
+
+/**
+ * Where a raw PNG chunk sits (`bk_img_meta_chunk`): before the palette.
+ */
+#define BK_IMG_CHUNK_BEFORE_PLTE 0
+
+/**
+ * After the palette, before the image data.
+ */
+#define BK_IMG_CHUNK_BEFORE_IDAT 1
+
+/**
+ * After the image data.
+ */
+#define BK_IMG_CHUNK_AFTER_IDAT 2
 
 /**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
@@ -3514,6 +3589,13 @@ typedef struct BkEmitter BkEmitter;
  * A set of gamepads: the system's (where the platform has a backend) and the program's virtual pads.
  */
 typedef struct BkGamepads BkGamepads;
+
+/**
+ * An animation: a canvas size, frames (each a raster at a place on the canvas, with a delay, disposal and
+ * blending), a play count, a suggested background, an optional still image and metadata. Free with
+ * `bk_img_anim_free`.
+ */
+typedef struct BkImgAnim BkImgAnim;
 
 /**
  * The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
@@ -6332,6 +6414,231 @@ typedef struct {
    */
   uint32_t frames;
 } BkImgProbe;
+
+/**
+ * A frame's place and timing (its pixels are a raster handle beside it).
+ */
+typedef struct {
+  /**
+   * The frame's left edge on the canvas.
+   */
+  uint32_t x;
+  /**
+   * Its top edge.
+   */
+  uint32_t y;
+  /**
+   * The delay's numerator, in seconds.
+   */
+  uint32_t delay_num;
+  /**
+   * The delay's denominator (0 means 100).
+   */
+  uint32_t delay_den;
+  /**
+   * What happens after it is shown (`BK_IMG_DISPOSE_*`).
+   */
+  uint32_t dispose;
+  /**
+   * How it is drawn (`BK_IMG_BLEND_*`).
+   */
+  uint32_t blend;
+} BkImgFrame;
+
+/**
+ * An animation's own fields (`bk_img_anim_info`, `bk_img_anim_set_info`).
+ */
+typedef struct {
+  /**
+   * The canvas width.
+   */
+  uint32_t width;
+  /**
+   * The canvas height.
+   */
+  uint32_t height;
+  /**
+   * How many frames there are (read only: `bk_img_anim_set_info` ignores it).
+   */
+  uint32_t frames;
+  /**
+   * How many times it plays (0: forever).
+   */
+  uint32_t plays;
+  /**
+   * 1 if the file suggests a background colour.
+   */
+  uint8_t has_background;
+  /**
+   * The background, 8-bit straight RGBA.
+   */
+  uint8_t background[4];
+  /**
+   * 1 if there is a still image for readers that do not animate (read only: see `bk_img_anim_set_still`).
+   */
+  uint8_t has_still;
+} BkImgAnimInfo;
+
+/**
+ * What `bk_img_decode_animated` and `bk_img_open_animated` give: a new animation handle and the file's format.
+ */
+typedef struct {
+  /**
+   * The animation (one frame for a still file).
+   */
+  BkImgAnim *anim;
+  /**
+   * The file's format (`BK_IMG_FORMAT_*`).
+   */
+  uint32_t format;
+} BkImgDecodedAnim;
+
+/**
+ * A TIFF page as `bk_img_tiff_pages` finds it. Codes are the TIFF tag values.
+ */
+typedef struct {
+  /**
+   * Where the page's directory is in the file.
+   */
+  uint64_t ifd_offset;
+  /**
+   * Width in pixels.
+   */
+  uint32_t width;
+  /**
+   * Height in pixels.
+   */
+  uint32_t height;
+  /**
+   * Bits per sample (the first sample's).
+   */
+  uint16_t bits_per_sample;
+  /**
+   * Samples per pixel, extra samples included.
+   */
+  uint16_t samples_per_pixel;
+  /**
+   * SampleFormat (1 unsigned, 2 signed, 3 float).
+   */
+  uint16_t sample_format;
+  /**
+   * PhotometricInterpretation.
+   */
+  uint16_t photometric;
+  /**
+   * Compression.
+   */
+  uint16_t compression;
+  /**
+   * Predictor (1 none, 2 horizontal, 3 floating point).
+   */
+  uint16_t predictor;
+  /**
+   * 1 if each sample is stored in its own plane.
+   */
+  uint8_t planar;
+  /**
+   * 1 if the file is big-endian.
+   */
+  uint8_t big_endian;
+  /**
+   * 1 if the file is a BigTIFF.
+   */
+  uint8_t big_tiff;
+  /**
+   * 1 if the page is stored in tiles (`tile_width` and `tile_height`), 0 in strips (`rows_per_strip`).
+   */
+  uint8_t tiled;
+  /**
+   * Rows per strip, for strips.
+   */
+  uint32_t rows_per_strip;
+  /**
+   * Tile width, for tiles.
+   */
+  uint32_t tile_width;
+  /**
+   * Tile height, for tiles.
+   */
+  uint32_t tile_height;
+  /**
+   * NewSubfileType (1 reduced resolution, 2 one page of many, 4 transparency mask).
+   */
+  uint32_t subfile_type;
+  /**
+   * 1 if the page has a PageNumber tag.
+   */
+  uint8_t has_page_number;
+  /**
+   * The page's number (from 0).
+   */
+  uint16_t page_number;
+  /**
+   * The number of pages (0 when unknown).
+   */
+  uint16_t page_count;
+} BkImgTiffPage;
+
+/**
+ * One page for `bk_img_tiff_encode_pages`: a raster and its metadata (null: none).
+ */
+typedef struct {
+  /**
+   * The page's pixels.
+   */
+  const BkImgRaster *raster;
+  /**
+   * Its metadata, or null.
+   */
+  const BkImgMeta *meta;
+} BkImgPage;
+
+/**
+ * A text entry to insert (`bk_img_meta_insert_text`): UTF-8 strings as pointer and length (null with length 0 is
+ * empty).
+ */
+typedef struct {
+  /**
+   * The key.
+   */
+  const char *key;
+  /**
+   * Its length in bytes.
+   */
+  size_t key_len;
+  /**
+   * The value.
+   */
+  const char *value;
+  /**
+   * Its length in bytes.
+   */
+  size_t value_len;
+  /**
+   * The language tag (UTF-8 entries).
+   */
+  const char *language;
+  /**
+   * Its length in bytes.
+   */
+  size_t language_len;
+  /**
+   * The translated key (UTF-8 entries).
+   */
+  const char *translated_key;
+  /**
+   * Its length in bytes.
+   */
+  size_t translated_key_len;
+  /**
+   * How it is stored (`BK_IMG_TEXT_LATIN1` or `_UTF8`).
+   */
+  uint32_t kind;
+  /**
+   * 1 to store the value compressed.
+   */
+  uint8_t compressed;
+} BkImgText;
 
 #if defined(BK_WINDOW)
 /**
@@ -13317,8 +13624,8 @@ int32_t bk_img_warning(size_t index,
                        size_t *len);
 
 /**
- * The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for decoding and conversion; for encoding,
- * the defaults of `format` (`BK_IMG_FORMAT_*`, ignored for the other kinds) written in full, such as
+ * The default options of a kind (`BK_IMG_OPTIONS_*`) as text: `{}` for decoding, conversion and canvases; for
+ * encoding, the defaults of `format` (`BK_IMG_FORMAT_*`, ignored for the other kinds) written in full, such as
  * `{"png": {}}` or `"qoi"`. Written as `bk_img_warning`'s message.
  */
 int32_t bk_img_options_default(uint32_t kind,
@@ -13701,6 +14008,323 @@ int32_t bk_img_save(const char *path,
 int32_t bk_img_probe(const uint8_t *data,
                      size_t len,
                      BkImgProbe *probe);
+
+/**
+ * Makes an animation with a `w` x `h` canvas, no frames yet, playing forever. Free with `bk_img_anim_free`.
+ */
+int32_t bk_img_anim_new(uint32_t w,
+                        uint32_t h,
+                        BkImgAnim **anim);
+
+/**
+ * Makes an animation of one frame: a copy of the raster filling the canvas, played once, with a copy of the
+ * metadata (null: none).
+ */
+int32_t bk_img_anim_from_raster(const BkImgRaster *raster,
+                                const BkImgMeta *meta,
+                                BkImgAnim **anim);
+
+/**
+ * Makes an animation from whole pictures of one size and format, shown for `delays[i]` (`BkImgFrame`'s
+ * `delay_num` and `delay_den`; its other fields are ignored). With `crop` 1, each frame after the first keeps only
+ * the rectangle that changed.
+ */
+int32_t bk_img_anim_from_canvases(const BkImgRaster *const *rasters,
+                                  const BkImgFrame *delays,
+                                  size_t count,
+                                  uint8_t crop,
+                                  BkImgAnim **anim);
+
+/**
+ * A new handle to a copy of the animation (cheap: frames share their tiles).
+ */
+int32_t bk_img_anim_clone(const BkImgAnim *src, BkImgAnim **anim);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_anim_free(BkImgAnim *anim);
+
+/**
+ * How many animation handles are live (for finding leaks).
+ */
+size_t bk_img_anim_live_handles(void);
+
+/**
+ * 1 if two animations are equal (canvas, frames, timing, play count, background, still image and metadata), 0
+ * if not.
+ */
+int32_t bk_img_anim_equal(const BkImgAnim *a,
+                          const BkImgAnim *b);
+
+/**
+ * The animation's own fields into `*info`.
+ */
+int32_t bk_img_anim_info(const BkImgAnim *anim, BkImgAnimInfo *info);
+
+/**
+ * Sets the canvas size, play count and background from `*info` (`frames` and `has_still` are ignored).
+ */
+int32_t bk_img_anim_set_info(BkImgAnim *anim,
+                             const BkImgAnimInfo *info);
+
+/**
+ * Frame `index`: its fields into `*frame` and, when `raster` is not null, a new handle to a copy of its pixels.
+ */
+int32_t bk_img_anim_frame(const BkImgAnim *anim,
+                          size_t index,
+                          BkImgFrame *frame,
+                          BkImgRaster **raster);
+
+/**
+ * Sets frame `index`'s fields from `*frame` and, when `raster` is not null, its pixels to a copy of that raster.
+ */
+int32_t bk_img_anim_set_frame(BkImgAnim *anim,
+                              size_t index,
+                              const BkImgFrame *frame,
+                              const BkImgRaster *raster);
+
+/**
+ * Inserts a frame (fields from `*frame`, pixels a copy of `raster`) before frame `index`; `index` equal to the
+ * frame count appends it.
+ */
+int32_t bk_img_anim_insert_frame(BkImgAnim *anim,
+                                 size_t index,
+                                 const BkImgFrame *frame,
+                                 const BkImgRaster *raster);
+
+/**
+ * Removes frame `index`.
+ */
+int32_t bk_img_anim_remove_frame(BkImgAnim *anim, size_t index);
+
+/**
+ * The still image for readers that do not animate: 1 with a new handle to a copy in `*raster`, 0 when there is
+ * none.
+ */
+int32_t bk_img_anim_still(const BkImgAnim *anim,
+                          BkImgRaster **raster);
+
+/**
+ * Sets the still image to a copy of `raster`; null removes it.
+ */
+int32_t bk_img_anim_set_still(BkImgAnim *anim, const BkImgRaster *raster);
+
+/**
+ * A new metadata handle holding a copy of the animation's metadata.
+ */
+int32_t bk_img_anim_meta(const BkImgAnim *anim, BkImgMeta **meta);
+
+/**
+ * Sets the animation's metadata to a copy of `meta` (null: empty metadata).
+ */
+int32_t bk_img_anim_set_meta(BkImgAnim *anim, const BkImgMeta *meta);
+
+/**
+ * `BK_OK` if the animation can be composed and written (a canvas with pixels, frames that fit on it), else
+ * `BK_ERR_INVALID` (or `BK_ERR_LIMIT` for a canvas too large) saying why.
+ */
+int32_t bk_img_anim_validate(const BkImgAnim *anim);
+
+/**
+ * The canvas after frame `index` has been drawn (a new raster), with canvas options as text
+ * (`BK_IMG_OPTIONS_COMPOSE`; empty: 8-bit RGBA on a transparent background). Drawing frame `index` replays the
+ * frames before it; for every canvas, `bk_img_anim_canvases` is quicker.
+ */
+int32_t bk_img_anim_compose(const BkImgAnim *anim,
+                            size_t index,
+                            const char *options,
+                            size_t options_len,
+                            const BkImgControl *control,
+                            BkImgRaster **raster);
+
+/**
+ * Every canvas, one per frame in order, as new raster handles into `rasters` (room for `cap`; `*count` is set to
+ * the frame count first, and a `cap` below it is `BK_ERR_INVALID` before any work). The control's cancel flag is
+ * checked before each canvas; on an error no handle is left behind.
+ */
+int32_t bk_img_anim_canvases(const BkImgAnim *anim,
+                             const char *options,
+                             size_t options_len,
+                             const BkImgControl *control,
+                             BkImgRaster **rasters,
+                             size_t cap,
+                             size_t *count);
+
+/**
+ * Decodes a file's bytes as an animation (a still file gives one frame), with decoding options as text and the
+ * control's threads, into `*result`. Warnings as `bk_img_decode`.
+ */
+int32_t bk_img_decode_animated(const uint8_t *data,
+                               size_t len,
+                               const char *options,
+                               size_t options_len,
+                               const BkImgControl *control,
+                               BkImgDecodedAnim *result);
+
+/**
+ * Reads and decodes the file at `path` (UTF-8) as `bk_img_decode_animated`.
+ */
+int32_t bk_img_open_animated(const char *path,
+                             size_t path_len,
+                             const char *options,
+                             size_t options_len,
+                             const BkImgControl *control,
+                             BkImgDecodedAnim *result);
+
+/**
+ * Encodes an animation with encoding options as text (GIF, PNG as APNG and WebP animate; other formats take one
+ * frame) on the control's threads; the bytes as `bk_img_encode` gives them.
+ */
+int32_t bk_img_encode_animated(const BkImgAnim *anim,
+                               const char *options,
+                               size_t options_len,
+                               const BkImgControl *control,
+                               uint8_t **data,
+                               size_t *len);
+
+/**
+ * Encodes as `bk_img_encode_animated` and writes the file at `path` (UTF-8); empty options take the format from
+ * the extension.
+ */
+int32_t bk_img_save_animated(const char *path,
+                             size_t path_len,
+                             const BkImgAnim *anim,
+                             const char *options,
+                             size_t options_len,
+                             const BkImgControl *control);
+
+/**
+ * The pages of a TIFF file, in order: up to `cap` into `pages`, the page count in `*count`. Decode a page with
+ * `"page"` in the decoding options.
+ */
+int32_t bk_img_tiff_pages(const uint8_t *data,
+                          size_t len,
+                          BkImgTiffPage *pages,
+                          size_t cap,
+                          size_t *count);
+
+/**
+ * Encodes `count` pages into one TIFF file with encoding options as text (`{"tiff": {...}}`; empty: the TIFF
+ * defaults) on the control's threads; the bytes as `bk_img_encode` gives them.
+ */
+int32_t bk_img_tiff_encode_pages(const BkImgPage *pages,
+                                 size_t count,
+                                 const char *options,
+                                 size_t options_len,
+                                 const BkImgControl *control,
+                                 uint8_t **data,
+                                 size_t *len);
+
+/**
+ * The number of text entries into `*count`.
+ */
+int32_t bk_img_meta_text_count(const BkImgMeta *meta, size_t *count);
+
+/**
+ * One part (`BK_IMG_TEXT_KEY`, `_VALUE`, `_LANGUAGE`, `_TRANSLATED_KEY`) of text entry `index`, as UTF-8 (up to
+ * `cap` bytes into `buf`, the full length in `*len`).
+ */
+int32_t bk_img_meta_text(const BkImgMeta *meta,
+                         size_t index,
+                         uint32_t part,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *len);
+
+/**
+ * Text entry `index`'s kind (`BK_IMG_TEXT_LATIN1` or `_UTF8`) and whether it is stored compressed (null pointers
+ * are skipped).
+ */
+int32_t bk_img_meta_text_info(const BkImgMeta *meta,
+                              size_t index,
+                              uint32_t *kind,
+                              uint8_t *compressed);
+
+/**
+ * Inserts a text entry before entry `index` (the count appends it). The key may not be empty; formats check the
+ * rest when writing (a Latin-1 entry with other characters, a key too long for PNG).
+ */
+int32_t bk_img_meta_insert_text(BkImgMeta *meta,
+                                size_t index,
+                                const BkImgText *text);
+
+/**
+ * Removes text entry `index`.
+ */
+int32_t bk_img_meta_remove_text(BkImgMeta *meta, size_t index);
+
+/**
+ * The first text entry with this key (exact match): 1 with its index in `*index`, 0 when there is none.
+ */
+int32_t bk_img_meta_find_text(const BkImgMeta *meta,
+                              const char *key,
+                              size_t key_len,
+                              size_t *index);
+
+/**
+ * The number of raw PNG chunks into `*count`.
+ */
+int32_t bk_img_meta_chunk_count(const BkImgMeta *meta, size_t *count);
+
+/**
+ * Raw PNG chunk `index`: its four-letter name into `name[4]`, its place (`BK_IMG_CHUNK_*`) and its data (up to
+ * `cap` bytes into `buf`, the full length in `*len`); null pointers are skipped.
+ */
+int32_t bk_img_meta_chunk(const BkImgMeta *meta,
+                          size_t index,
+                          uint8_t *name,
+                          uint32_t *place,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * Inserts a raw PNG chunk (a four-letter name, ASCII letters; its place, `BK_IMG_CHUNK_*`; its data) before
+ * chunk `index` (the count appends it). PNG writes chunks it does not know only when they are ancillary.
+ */
+int32_t bk_img_meta_insert_chunk(BkImgMeta *meta,
+                                 size_t index,
+                                 const uint8_t *name,
+                                 uint32_t place,
+                                 const uint8_t *data,
+                                 size_t len);
+
+/**
+ * Removes raw PNG chunk `index`.
+ */
+int32_t bk_img_meta_remove_chunk(BkImgMeta *meta, size_t index);
+
+/**
+ * The number of raw JPEG application segments into `*count`.
+ */
+int32_t bk_img_meta_segment_count(const BkImgMeta *meta, size_t *count);
+
+/**
+ * Raw JPEG segment `index`: its marker's second byte (0xE0 to 0xEF for APP0 to APP15) and its contents (up to
+ * `cap` bytes into `buf`, the full length in `*len`).
+ */
+int32_t bk_img_meta_segment(const BkImgMeta *meta,
+                            size_t index,
+                            uint8_t *marker,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *len);
+
+/**
+ * Inserts a raw JPEG application segment (marker 0xE0 to 0xEF, contents up to 65 533 bytes) before segment
+ * `index` (the count appends it).
+ */
+int32_t bk_img_meta_insert_segment(BkImgMeta *meta,
+                                   size_t index,
+                                   uint8_t marker,
+                                   const uint8_t *data,
+                                   size_t len);
+
+/**
+ * Removes raw JPEG segment `index`.
+ */
+int32_t bk_img_meta_remove_segment(BkImgMeta *meta, size_t index);
 
 #if defined(BK_GPU)
 /**

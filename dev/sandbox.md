@@ -474,3 +474,10 @@ GitHub). None of this applies on the maintainer's Mac.
 - Formats keep a density differently (some give back metres or an unknown unit for inches set): compare densities
   with what the Rust decoder gives, not with what was set.
 
+## Animations from C and Python (5b)
+
+- GIF has no `frame_layout` key (only APNG and WebP do), and PNG's `default_image` is a name (`auto`,
+  `first_frame`), not a bool: check option texts against the visitors in `text/batch.rs` before using them.
+- `tests/ffi_imaging_anim.rs` builds every animation through C field by field (`c_anim`) and reads it back
+  (`rust_anim`), so the round trip itself is checked before any encode.
+

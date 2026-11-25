@@ -81,6 +81,9 @@ it did.
 - 5a2 imaging from Python: `brightkiln.imaging` (`Raster`, `PixelFormat`, `Meta`, `Format`, `Control`, `decode` /
   `open` / `encode` / `save` / `probe`, keyword arguments as option text, numpy copies), `test_imaging.py`,
   `test_imaging_rust.py` with `examples/imaging_ffi_reference.rs` (5a done)
+- 5b animations, TIFF pages and metadata entries from C and Python (`bk_img_anim_*`, animated files, `bk_img_tiff_*`,
+  text entries, raw PNG chunks and JPEG segments; `ComposeOptions` text; Python `Animation`, `Frame`,
+  `tiff_pages`, `encode_pages`, `Meta.text` / `png_chunks` / `jpeg_segments`)
 
 ## Next, in order
 
@@ -116,7 +119,8 @@ Piece 5's agreed shape (the 5a proposal):
   - **5a** rasters (create, from bytes, formats, pixels, convert), the metadata handle, errors (kind, message,
     offset), limits and threads, `decode` / `encode` / `probe` / `Format` with options as text; Python
     `brightkiln.imaging` with buffer and numpy views. Done (5a1, 5a2: see "Done").
-  - **5b** animations (frames, compose, decode / encode animated), TIFF pages, metadata entries.
+  - **5b** animations (frames, compose, decode / encode animated), TIFF pages, metadata entries. Done (see
+    "Done").
   - **5c** operations: filters, resampling, transforms, adjustments and histograms, compositing, convert /
     quantize / dither, orientation.
   - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports).
@@ -131,7 +135,10 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
 - The C API (5a1): decoding and encoding check a control's cancel flag only before they start (the codecs take no
   cancel flag); conversion likewise. Reading and writing pixels converts with the default conversion options only
   (convert first for dithering or a background). Paths are UTF-8. Python: `Meta` property setters read the
-  fields and write them back, so two threads setting fields of one `Meta` at once can lose one change.
+  fields and write them back, so two threads setting fields of one `Meta` at once can lose one change (the same
+  for `Animation`'s `plays`, `background` and canvas size). 5b: `bk_img_anim_compose` checks the cancel flag only
+  before it starts (`bk_img_anim_canvases` checks it before each canvas); Python's `Meta.text`, `png_chunks` and
+  `jpeg_segments` setters replace every entry, one call each.
 - TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing: no DAC segment is written (the default conditioning only); scan scripts hold up to 32 scans; a

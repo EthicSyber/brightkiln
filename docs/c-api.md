@@ -3242,6 +3242,17 @@ byte, through `bk_img_error`; a decode's warnings are `bk_img_warning_count` and
   `_exif`, `_set_exif`.
 - Files (`BkImgDecoded`, `BkImgProbe`): `bk_img_decode`, `bk_img_open`, `bk_img_encode` (free the bytes with
   `bk_buffer_free`), `bk_img_save`, `bk_img_probe`.
+- Animations (`BkImgAnimInfo`, `BkImgFrame`, `BK_IMG_DISPOSE_*`, `BK_IMG_BLEND_*`, `BkImgDecodedAnim`;
+  canvas options are `BK_IMG_OPTIONS_COMPOSE`): `bk_img_anim_new`, `_from_raster`, `_from_canvases`, `_clone`,
+  `_free`, `_live_handles`, `_equal`, `_info`, `_set_info`, `_frame`, `_set_frame`, `_insert_frame`,
+  `_remove_frame`, `_still`, `_set_still`, `_meta`, `_set_meta`, `_validate`, `_compose`, `_canvases`;
+  `bk_img_decode_animated`, `bk_img_open_animated`, `bk_img_encode_animated`, `bk_img_save_animated`.
+- TIFF pages (`BkImgTiffPage`, `BkImgPage`; decode page `i` with `{"page": i}`): `bk_img_tiff_pages`,
+  `bk_img_tiff_encode_pages`.
+- Metadata entries: text (`BkImgText`, `BK_IMG_TEXT_LATIN1` / `_UTF8`, parts `BK_IMG_TEXT_KEY` ...)
+  `bk_img_meta_text_count`, `_text`, `_text_info`, `_insert_text`, `_remove_text`, `_find_text`; raw PNG chunks
+  (`BK_IMG_CHUNK_*`) `bk_img_meta_chunk_count`, `_chunk`, `_insert_chunk`, `_remove_chunk`; raw JPEG segments
+  `bk_img_meta_segment_count`, `_segment`, `_insert_segment`, `_remove_segment`.
 
 ## Complete examples
 
@@ -3281,7 +3292,8 @@ These are compiled and run by the test suite on every change:
   drawing compared with blitting by hand, and the inspector and outliner in a Ui.
 - `tests/c/imaging_smoke.c`: imaging: a raster from pixels encoded to PNG, QOI and JPEG with the Rust encoders'
   bytes, decoded and probed back, read as linear floats and converted, metadata fields, option text and its errors,
-  a damaged file, and a control's threads and cancel flag.
+  a damaged file, a control's threads and cancel flag, an animation built frame by frame, encoded as GIF and APNG
+  with the Rust bytes, decoded and composed, and a text entry through PNG.
 - `tests/c/data_smoke.c`: data formats: parsing and navigating, building and writing, an error's position, a
   streaming reader fed a byte at a time, one document per CSV row, a streaming writer, and a component to data and
   back.

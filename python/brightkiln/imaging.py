@@ -39,6 +39,8 @@ __all__ = [
     "PixelFormat", "GREY8", "GREY16", "RGB8", "RGBA8", "RGBA16", "RGBA_F32", "Format", "Raster", "Meta", "Control",
     "Decoded", "ImagingWarning", "Probe", "decode", "open", "encode", "save", "probe", "default_options",
     "normalize_options", "ImagingError", "LimitError", "FormatError", "ImagingIOError", "InvalidError", "Cancelled",
+    "Animation", "Frame", "DecodedAnimation", "decode_animated", "open_animated", "encode_animated", "save_animated",
+    "TiffPage", "tiff_pages", "encode_pages", "TextEntry", "Chunk", "Segment",
 ]
 
 # ------------------------------------------------------------------ the C side
@@ -73,6 +75,39 @@ class _Fields(Structure):
                 ("density_y", c_uint32), ("density_unit", c_uint32), ("has_modified", c_uint8),
                 ("modified", _Timestamp), ("has_significant_bits", c_uint8), ("significant_bits", c_uint8 * 4),
                 ("background_kind", c_uint32), ("background", c_uint16 * 3)]
+
+
+class _AnimInfo(Structure):
+    _fields_ = [("width", c_uint32), ("height", c_uint32), ("frames", c_uint32), ("plays", c_uint32),
+                ("has_background", c_uint8), ("background", c_uint8 * 4), ("has_still", c_uint8)]
+
+
+class _Frame(Structure):
+    _fields_ = [("x", c_uint32), ("y", c_uint32), ("delay_num", c_uint32), ("delay_den", c_uint32),
+                ("dispose", c_uint32), ("blend", c_uint32)]
+
+
+class _DecodedAnim(Structure):
+    _fields_ = [("anim", c_void_p), ("format", c_uint32)]
+
+
+class _TiffPage(Structure):
+    _fields_ = [("ifd_offset", c_uint64), ("width", c_uint32), ("height", c_uint32),
+                ("bits_per_sample", c_uint16), ("samples_per_pixel", c_uint16), ("sample_format", c_uint16),
+                ("photometric", c_uint16), ("compression", c_uint16), ("predictor", c_uint16), ("planar", c_uint8),
+                ("big_endian", c_uint8), ("big_tiff", c_uint8), ("tiled", c_uint8), ("rows_per_strip", c_uint32),
+                ("tile_width", c_uint32), ("tile_height", c_uint32), ("subfile_type", c_uint32),
+                ("has_page_number", c_uint8), ("page_number", c_uint16), ("page_count", c_uint16)]
+
+
+class _Page(Structure):
+    _fields_ = [("raster", c_void_p), ("meta", c_void_p)]
+
+
+class _Text(Structure):
+    _fields_ = [("key", c_char_p), ("key_len", c_size_t), ("value", c_char_p), ("value_len", c_size_t),
+                ("language", c_char_p), ("language_len", c_size_t), ("translated_key", c_char_p),
+                ("translated_key_len", c_size_t), ("kind", c_uint32), ("compressed", c_uint8)]
 
 
 _P, _S, _U, _B = c_void_p, c_size_t, c_uint32, c_char_p
@@ -130,12 +165,51 @@ _sig = {
     "bk_img_encode": [_P, _P, _B, _S, _P, POINTER(POINTER(c_uint8)), _PS],
     "bk_img_save": [_B, _S, _P, _P, _B, _S, _P],
     "bk_img_probe": [_B, _S, POINTER(_Probe)],
+    "bk_img_anim_new": [_U, _U, _PP],
+    "bk_img_anim_from_raster": [_P, _P, _PP],
+    "bk_img_anim_from_canvases": [POINTER(c_void_p), POINTER(_Frame), _S, c_uint8, _PP],
+    "bk_img_anim_clone": [_P, _PP],
+    "bk_img_anim_free": [_P],
+    "bk_img_anim_equal": [_P, _P],
+    "bk_img_anim_info": [_P, POINTER(_AnimInfo)],
+    "bk_img_anim_set_info": [_P, POINTER(_AnimInfo)],
+    "bk_img_anim_frame": [_P, _S, POINTER(_Frame), _PP],
+    "bk_img_anim_set_frame": [_P, _S, POINTER(_Frame), _P],
+    "bk_img_anim_insert_frame": [_P, _S, POINTER(_Frame), _P],
+    "bk_img_anim_remove_frame": [_P, _S],
+    "bk_img_anim_still": [_P, _PP],
+    "bk_img_anim_set_still": [_P, _P],
+    "bk_img_anim_meta": [_P, _PP],
+    "bk_img_anim_set_meta": [_P, _P],
+    "bk_img_anim_validate": [_P],
+    "bk_img_anim_compose": [_P, _S, _B, _S, _P, _PP],
+    "bk_img_anim_canvases": [_P, _B, _S, _P, POINTER(c_void_p), _S, _PS],
+    "bk_img_decode_animated": [_B, _S, _B, _S, _P, POINTER(_DecodedAnim)],
+    "bk_img_open_animated": [_B, _S, _B, _S, _P, POINTER(_DecodedAnim)],
+    "bk_img_encode_animated": [_P, _B, _S, _P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_save_animated": [_B, _S, _P, _B, _S, _P],
+    "bk_img_tiff_pages": [_B, _S, POINTER(_TiffPage), _S, _PS],
+    "bk_img_tiff_encode_pages": [POINTER(_Page), _S, _B, _S, _P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_meta_text_count": [_P, _PS],
+    "bk_img_meta_text": [_P, _S, _U, _P, _S, _PS],
+    "bk_img_meta_text_info": [_P, _S, _PU, POINTER(c_uint8)],
+    "bk_img_meta_insert_text": [_P, _S, POINTER(_Text)],
+    "bk_img_meta_remove_text": [_P, _S],
+    "bk_img_meta_find_text": [_P, _B, _S, _PS],
+    "bk_img_meta_chunk_count": [_P, _PS],
+    "bk_img_meta_chunk": [_P, _S, _P, _PU, _P, _S, _PS],
+    "bk_img_meta_insert_chunk": [_P, _S, _B, _U, _B, _S],
+    "bk_img_meta_remove_chunk": [_P, _S],
+    "bk_img_meta_segment_count": [_P, _PS],
+    "bk_img_meta_segment": [_P, _S, POINTER(c_uint8), _P, _S, _PS],
+    "bk_img_meta_insert_segment": [_P, _S, c_uint8, _B, _S],
+    "bk_img_meta_remove_segment": [_P, _S],
 }
 for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
 for _n in ("bk_img_warning_count", "bk_img_raster_live_handles", "bk_img_meta_live_handles",
-           "bk_img_control_live_handles"):
+           "bk_img_control_live_handles", "bk_img_anim_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 # ------------------------------------------------------------------ errors
@@ -980,6 +1054,144 @@ class Meta:
         d = bytes(v)
         _check(_L.bk_img_meta_set_exif(self._h, d if d else b"\0", len(d)))
 
+    # -------------------------------------------------------------- entries
+
+    @property
+    def text(self):
+        """The text entries in file order, as a list of `TextEntry` (a copy: set the property, or use `add_text`
+        and `remove_text`, to change them). XMP is the entry ``"XML:com.adobe.xmp"``."""
+        n = c_size_t()
+        _check(_L.bk_img_meta_text_count(self._h, ctypes.byref(n)))
+        out = []
+        for i in range(n.value):
+            parts = [_out(_L.bk_img_meta_text, self._h, i, p).decode("utf-8") for p in range(4)]
+            kind, comp = c_uint32(), c_uint8()
+            _check(_L.bk_img_meta_text_info(self._h, i, ctypes.byref(kind), ctypes.byref(comp)))
+            out.append(TextEntry(parts[0], parts[1], parts[2], parts[3], ("latin1", "utf8")[kind.value],
+                                 bool(comp.value)))
+        return out
+
+    @text.setter
+    def text(self, entries):
+        entries = [e if isinstance(e, TextEntry) else TextEntry(*e) for e in entries]
+        for e in entries:
+            e._c()
+        n = c_size_t()
+        _check(_L.bk_img_meta_text_count(self._h, ctypes.byref(n)))
+        for _ in range(n.value):
+            _check(_L.bk_img_meta_remove_text(self._h, 0))
+        for i, e in enumerate(entries):
+            c, keep = e._c()
+            _check(_L.bk_img_meta_insert_text(self._h, i, ctypes.byref(c)))
+
+    def add_text(self, key, value, language="", translated_key="", kind=None, compressed=False, index=None):
+        """Adds a text entry (at the end, or before entry `index`). `kind` is ``"latin1"`` or ``"utf8"``; by
+        default Latin-1 when every character fits, else UTF-8 (UTF-8 always when a language or translated key is
+        given)."""
+        if kind is None:
+            fits = all(ord(ch) < 256 for ch in key + value)
+            kind = "latin1" if fits and not language and not translated_key else "utf8"
+        e = TextEntry(key, value, language, translated_key, kind, compressed)
+        c, keep = e._c()
+        if index is None:
+            n = c_size_t()
+            _check(_L.bk_img_meta_text_count(self._h, ctypes.byref(n)))
+            index = n.value
+        _check(_L.bk_img_meta_insert_text(self._h, _uint(index, "index", 64), ctypes.byref(c)))
+
+    def remove_text(self, index):
+        """Removes text entry `index`."""
+        _check(_L.bk_img_meta_remove_text(self._h, _uint(index, "index", 64)))
+
+    def find_text(self, key):
+        """The index of the first text entry with this key, or None."""
+        b = str(key).encode("utf-8")
+        i = c_size_t()
+        return i.value if _check(_L.bk_img_meta_find_text(self._h, b, len(b), ctypes.byref(i))) else None
+
+    @property
+    def png_chunks(self):
+        """Raw PNG chunks the decoder did not know, in file order, as a list of `Chunk` (a copy; set the property
+        to change them)."""
+        n = c_size_t()
+        _check(_L.bk_img_meta_chunk_count(self._h, ctypes.byref(n)))
+        out = []
+        for i in range(n.value):
+            name = ctypes.create_string_buffer(4)
+            place = c_uint32()
+            data = _out(_L.bk_img_meta_chunk, self._h, i, name, ctypes.byref(place))
+            out.append(Chunk(name.raw.decode("ascii"), data, _PLACES[place.value]))
+        return out
+
+    @png_chunks.setter
+    def png_chunks(self, chunks):
+        chunks = [c if isinstance(c, Chunk) else Chunk(*c) for c in chunks]
+        for c in chunks:
+            if c.place not in _PLACES:
+                raise ValueError(f"unknown chunk place {c.place!r} (expected one of {', '.join(_PLACES)})")
+            if len(str(c.name)) != 4:
+                raise ValueError(f"a chunk name is four letters, not {c.name!r}")
+        n = c_size_t()
+        _check(_L.bk_img_meta_chunk_count(self._h, ctypes.byref(n)))
+        for _ in range(n.value):
+            _check(_L.bk_img_meta_remove_chunk(self._h, 0))
+        for i, c in enumerate(chunks):
+            d = bytes(c.data)
+            _check(_L.bk_img_meta_insert_chunk(self._h, i, str(c.name).encode("ascii", "replace"),
+                                               _PLACES.index(c.place), d, len(d)))
+
+    @property
+    def jpeg_segments(self):
+        """Raw JPEG application segments (APP0 to APP15) the decoder did not know, in file order, as a list of
+        `Segment` (a copy; set the property to change them)."""
+        n = c_size_t()
+        _check(_L.bk_img_meta_segment_count(self._h, ctypes.byref(n)))
+        out = []
+        for i in range(n.value):
+            marker = c_uint8()
+            data = _out(_L.bk_img_meta_segment, self._h, i, ctypes.byref(marker))
+            out.append(Segment(marker.value, data))
+        return out
+
+    @jpeg_segments.setter
+    def jpeg_segments(self, segments):
+        segments = [x if isinstance(x, Segment) else Segment(*x) for x in segments]
+        for x in segments:
+            _uint(x.marker, "marker", 8)
+        n = c_size_t()
+        _check(_L.bk_img_meta_segment_count(self._h, ctypes.byref(n)))
+        for _ in range(n.value):
+            _check(_L.bk_img_meta_remove_segment(self._h, 0))
+        for i, x in enumerate(segments):
+            d = bytes(x.data)
+            _check(_L.bk_img_meta_insert_segment(self._h, i, x.marker, d, len(d)))
+
+
+class TextEntry(_namedtuple("TextEntry", "key value language translated_key kind compressed")):
+    """A text entry: `key`, `value`, `language` and `translated_key` (UTF-8 entries; empty when none), `kind`
+    (``"latin1"`` or ``"utf8"``) and `compressed`."""
+
+    __slots__ = ()
+
+    def __new__(cls, key, value, language="", translated_key="", kind="latin1", compressed=False):
+        return super().__new__(cls, key, value, language, translated_key, kind, compressed)
+
+    def _c(self):
+        if self.kind not in ("latin1", "utf8"):
+            raise ValueError(f"unknown text kind {self.kind!r} (expected latin1 or utf8)")
+        parts = [str(p).encode("utf-8") for p in (self.key, self.value, self.language, self.translated_key)]
+        c = _Text(parts[0], len(parts[0]), parts[1], len(parts[1]), parts[2], len(parts[2]), parts[3],
+                  len(parts[3]), ("latin1", "utf8").index(self.kind), int(bool(self.compressed)))
+        return c, parts
+
+
+_PLACES = ("before_plte", "before_idat", "after_idat")
+Chunk = _namedtuple("Chunk", "name data place")
+Chunk.__doc__ = """A raw PNG chunk: its four-letter `name`, `data` bytes and `place` (``"before_plte"``,
+``"before_idat"`` or ``"after_idat"``)."""
+Segment = _namedtuple("Segment", "marker data")
+Segment.__doc__ = """A raw JPEG application segment: its `marker`'s second byte (0xE0 to 0xEF) and `data`."""
+
 
 def _meta(m):
     if m is None:
@@ -995,13 +1207,19 @@ Decoded = _namedtuple("Decoded", "raster meta format warnings")
 Decoded.__doc__ = """What `decode` and `open` give: the `Raster`, its `Meta`, the file's `Format` and a list of
 `ImagingWarning` (recoverable damage, data cut short with ``allow_partial=True``, ...)."""
 ImagingWarning = _namedtuple("ImagingWarning", "kind message offset")
-ImagingWarning.__doc__ = """A decoding warning: `kind` (as `ImagingError.kind`), `message` and the byte `offset` or None."""
+ImagingWarning.__doc__ = """A decoding warning: `kind` (as `ImagingError.kind`), `message` and the byte `offset`, or
+None."""
 Probe = _namedtuple("Probe", "format width height bytes_per_pixel animated frames")
 Probe.__doc__ = """What `probe` finds in a file's header: the `Format`, size, bytes per pixel of the decoded image (an
 upper bound), whether it is animated and the frame count when the header gives it (else None)."""
 
 
 def _decoded(out):
+    return Decoded(Raster._adopt(out.raster), Meta._adopt(out.meta), Format._all[out.format - 1],
+                   _decoded_warnings())
+
+
+def _decoded_warnings():
     warnings = []
     for i in range(_L.bk_img_warning_count()):
         k, has, off = c_uint32(), c_uint8(), c_uint64()
@@ -1010,9 +1228,9 @@ def _decoded(out):
         buf = ctypes.create_string_buffer(max(n.value, 1))
         _check(_L.bk_img_warning(i, ctypes.byref(k), ctypes.byref(has), ctypes.byref(off), buf, n.value,
                                  ctypes.byref(n)))
-        warnings.append(ImagingWarning(_KIND_NAMES.get(k.value, "invalid"), buf.raw[:n.value].decode("utf-8", "replace"),
-                                off.value if has.value else None))
-    return Decoded(Raster._adopt(out.raster), Meta._adopt(out.meta), Format._all[out.format - 1], warnings)
+        msg = buf.raw[:n.value].decode("utf-8", "replace")
+        warnings.append(ImagingWarning(_KIND_NAMES.get(k.value, "invalid"), msg, off.value if has.value else None))
+    return warnings
 
 
 def decode(data, control=None, **options):
@@ -1083,15 +1301,15 @@ def probe(data):
                  out.frames if out.has_frames else None)
 
 
-_OPTION_KINDS = {"open": 0, "encode": 1, "convert": 2}
+_OPTION_KINDS = {"open": 0, "encode": 1, "convert": 2, "compose": 3}
 
 
 def default_options(kind, format=None):
-    """The default options of `kind` (``"open"``, ``"encode"`` or ``"convert"``) as text; for ``"encode"``, the
-    defaults of `format`."""
+    """The default options of `kind` (``"open"``, ``"encode"``, ``"convert"`` or ``"compose"``) as text; for
+    ``"encode"``, the defaults of `format`."""
     k = _OPTION_KINDS.get(kind)
     if k is None:
-        raise ValueError(f"unknown option kind {kind!r} (expected open, encode or convert)")
+        raise ValueError(f"unknown option kind {kind!r} (expected open, encode, convert or compose)")
     f = Format.get(format).number if format is not None else 0
     if k == 1 and format is None:
         raise ValueError("encoding options need a format")
@@ -1103,6 +1321,374 @@ def normalize_options(kind, text):
     written as text first."""
     k = _OPTION_KINDS.get(kind)
     if k is None:
-        raise ValueError(f"unknown option kind {kind!r} (expected open, encode or convert)")
+        raise ValueError(f"unknown option kind {kind!r} (expected open, encode, convert or compose)")
     t = text.encode("utf-8") if isinstance(text, str) else _text(text)
     return _out(_L.bk_img_options_normalize, k, t, len(t)).decode()
+
+
+# ------------------------------------------------------------------ animations
+
+_DISPOSE = ("none", "background", "previous")
+_BLEND = ("source", "over")
+
+
+class Frame(_namedtuple("Frame", "raster x y delay dispose blend")):
+    """One frame of an `Animation`: its `raster`, its place on the canvas (`x`, `y`), its `delay` as ``(num,
+    den)`` seconds (den 0 means 100; ``(1, 10)`` is 100 ms), `dispose` (``"none"``, ``"background"`` or
+    ``"previous"``: what happens to its rectangle after it is shown) and `blend` (``"source"``: replace the pixels,
+    or ``"over"``: draw over them). `Frame(raster, delay_ms=40)` gives the delay in milliseconds."""
+
+    __slots__ = ()
+
+    def __new__(cls, raster, x=0, y=0, delay=(1, 10), dispose="none", blend="source", delay_ms=None):
+        if delay_ms is not None:
+            delay = (_uint(delay_ms, "delay_ms"), 1000)
+        return super().__new__(cls, raster, x, y, tuple(delay), dispose, blend)
+
+    def _c(self):
+        if not isinstance(self.raster, Raster):
+            raise TypeError(f"a frame's raster must be an imaging.Raster, not {type(self.raster).__name__}")
+        if self.dispose not in _DISPOSE:
+            raise ValueError(f"unknown disposal {self.dispose!r} (expected none, background or previous)")
+        if self.blend not in _BLEND:
+            raise ValueError(f"unknown blending {self.blend!r} (expected source or over)")
+        try:
+            num, den = self.delay
+        except (TypeError, ValueError):
+            raise TypeError("a delay is (num, den) seconds") from None
+        return _Frame(_uint(self.x, "x"), _uint(self.y, "y"), _uint(num, "delay num"), _uint(den, "delay den"),
+                      _DISPOSE.index(self.dispose), _BLEND.index(self.blend))
+
+
+class Animation:
+    """An animation: a canvas (`width` x `height`), frames (`Frame`: ``len(anim)``, ``anim[i]``, ``anim[i] =
+    frame``, ``del anim[i]``, `append`, `insert`, iteration), `plays` (0: forever), a suggested `background`
+    (RGBA bytes or None), an optional `still` image for readers that do not animate, and `meta`. Frames are
+    copies: change one by setting it back. `compose` and `canvases` draw the frames onto the canvas.
+
+        anim = imaging.Animation(64, 64)
+        anim.append(imaging.Frame(red, delay_ms=100))
+        anim.append(imaging.Frame(dot, x=10, y=10, delay_ms=100, dispose="background"))
+        imaging.save_animated("dot.gif", anim)
+    """
+
+    def __init__(self, width, height):
+        h = c_void_p()
+        _check(_L.bk_img_anim_new(_uint(width, "width"), _uint(height, "height"), ctypes.byref(h)))
+        self._h = h.value
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = object.__new__(cls)
+        self._h = handle
+        return self
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_anim_free(h)
+
+    @classmethod
+    def from_raster(cls, raster, meta=None):
+        """An animation of one frame: `raster` filling the canvas, played once, with `meta`."""
+        if not isinstance(raster, Raster):
+            raise TypeError(f"raster must be an imaging.Raster, not {type(raster).__name__}")
+        h = c_void_p()
+        _check(_L.bk_img_anim_from_raster(raster._handle, _meta(meta), ctypes.byref(h)))
+        return cls._adopt(h.value)
+
+    @classmethod
+    def from_canvases(cls, pictures, delays, crop=False):
+        """An animation from whole pictures of one size and format, each shown for its delay (``(num, den)``
+        seconds, or milliseconds as an int). With `crop`, each frame after the first keeps only the rectangle that
+        changed."""
+        pictures, delays = list(pictures), list(delays)
+        if len(pictures) != len(delays):
+            raise ValueError(f"{len(pictures)} pictures and {len(delays)} delays")
+        for p in pictures:
+            if not isinstance(p, Raster):
+                raise TypeError(f"pictures must be imaging.Raster, not {type(p).__name__}")
+        n = len(pictures)
+        hs = (c_void_p * max(n, 1))(*[p._handle for p in pictures])
+        fs = (_Frame * max(n, 1))()
+        for i, d in enumerate(delays):
+            num, den = (d, 1000) if isinstance(d, int) else d
+            fs[i].delay_num, fs[i].delay_den = _uint(num, "delay num"), _uint(den, "delay den")
+        h = c_void_p()
+        _check(_L.bk_img_anim_from_canvases(hs, fs, n, int(bool(crop)), ctypes.byref(h)))
+        return cls._adopt(h.value)
+
+    def copy(self):
+        """A copy (cheap: frames share their tiles)."""
+        h = c_void_p()
+        _check(_L.bk_img_anim_clone(self._h, ctypes.byref(h)))
+        return Animation._adopt(h.value)
+
+    def __eq__(self, other):
+        if not isinstance(other, Animation):
+            return NotImplemented
+        return bool(_check(_L.bk_img_anim_equal(self._h, other._h)))
+
+    __hash__ = None
+
+    def _info(self):
+        i = _AnimInfo()
+        _check(_L.bk_img_anim_info(self._h, ctypes.byref(i)))
+        return i
+
+    def _set(self, change):
+        i = self._info()
+        change(i)
+        _check(_L.bk_img_anim_set_info(self._h, ctypes.byref(i)))
+
+    def __repr__(self):
+        i = self._info()
+        return f"<imaging.Animation {i.width}x{i.height} {i.frames} frames plays={i.plays}>"
+
+    @property
+    def width(self):
+        """The canvas width."""
+        return self._info().width
+
+    @width.setter
+    def width(self, v):
+        v = _uint(v, "width")
+        self._set(lambda i: setattr(i, "width", v))
+
+    @property
+    def height(self):
+        """The canvas height."""
+        return self._info().height
+
+    @height.setter
+    def height(self, v):
+        v = _uint(v, "height")
+        self._set(lambda i: setattr(i, "height", v))
+
+    @property
+    def size(self):
+        """(width, height) of the canvas."""
+        i = self._info()
+        return i.width, i.height
+
+    @property
+    def plays(self):
+        """How many times it plays (0: forever)."""
+        return self._info().plays
+
+    @plays.setter
+    def plays(self, v):
+        v = _uint(v, "plays")
+        self._set(lambda i: setattr(i, "plays", v))
+
+    @property
+    def background(self):
+        """A background colour the file suggests, (r, g, b, a) bytes, or None."""
+        i = self._info()
+        return tuple(i.background) if i.has_background else None
+
+    @background.setter
+    def background(self, v):
+        vals = (0, 0, 0, 0) if v is None else tuple(_uint(x, "background", 8) for x in v)
+        if len(vals) != 4:
+            raise ValueError("a background is (r, g, b, a)")
+
+        def change(i):
+            i.has_background = int(v is not None)
+            i.background[:] = vals
+        self._set(change)
+
+    @property
+    def still(self):
+        """A still image for readers that do not animate (APNG), or None."""
+        h = c_void_p()
+        return Raster._adopt(h.value) if _check(_L.bk_img_anim_still(self._h, ctypes.byref(h))) else None
+
+    @still.setter
+    def still(self, r):
+        if r is not None and not isinstance(r, Raster):
+            raise TypeError(f"still must be an imaging.Raster or None, not {type(r).__name__}")
+        _check(_L.bk_img_anim_set_still(self._h, r._handle if r is not None else None))
+
+    @property
+    def meta(self):
+        """A copy of the animation's `Meta` (set it to change it)."""
+        h = c_void_p()
+        _check(_L.bk_img_anim_meta(self._h, ctypes.byref(h)))
+        return Meta._adopt(h.value)
+
+    @meta.setter
+    def meta(self, m):
+        _check(_L.bk_img_anim_set_meta(self._h, _meta(m)))
+
+    def __len__(self):
+        return self._info().frames
+
+    def _index(self, i, insert=False):
+        n = len(self)
+        if isinstance(i, bool) or not isinstance(i, int):
+            raise TypeError(f"frame indices are ints, not {type(i).__name__}")
+        if i < 0:
+            i += n
+        if not (0 <= i <= n if insert else 0 <= i < n):
+            raise IndexError(f"no frame {i} (there are {n})")
+        return i
+
+    def __getitem__(self, i):
+        f = _Frame()
+        h = c_void_p()
+        _check(_L.bk_img_anim_frame(self._h, self._index(i), ctypes.byref(f), ctypes.byref(h)))
+        return Frame(Raster._adopt(h.value), f.x, f.y, (f.delay_num, f.delay_den), _DISPOSE[f.dispose],
+                     _BLEND[f.blend])
+
+    def __setitem__(self, i, frame):
+        frame = frame if isinstance(frame, Frame) else Frame(*frame)
+        c = frame._c()
+        _check(_L.bk_img_anim_set_frame(self._h, self._index(i), ctypes.byref(c), frame.raster._handle))
+
+    def __delitem__(self, i):
+        _check(_L.bk_img_anim_remove_frame(self._h, self._index(i)))
+
+    def __iter__(self):
+        for i in range(len(self)):
+            yield self[i]
+
+    def insert(self, i, frame):
+        """Inserts a `Frame` before frame `i` (``len(anim)`` appends)."""
+        frame = frame if isinstance(frame, Frame) else Frame(*frame)
+        c = frame._c()
+        _check(_L.bk_img_anim_insert_frame(self._h, self._index(i, insert=True), ctypes.byref(c),
+                                           frame.raster._handle))
+
+    def append(self, frame):
+        """Adds a `Frame` at the end."""
+        self.insert(len(self), frame)
+
+    def validate(self):
+        """Raises `InvalidError` (or `LimitError`) when the animation cannot be composed or written (a canvas
+        without pixels, no frames, a frame that does not fit)."""
+        _check(_L.bk_img_anim_validate(self._h))
+
+    def compose(self, index, control=None, **options):
+        """The canvas after frame `index` is drawn (a new `Raster`). Options: ``format`` (``{"mode": "rgba",
+        "depth": "u8"}``, the default, or ``"u16"``), ``background`` (``"transparent"`` or ``"file_colour"``),
+        ``over`` (``"exact"`` or ``"libwebp"``). For every canvas, `canvases` is quicker."""
+        t = _text(options) if options else b""
+        h = c_void_p()
+        _check(_L.bk_img_anim_compose(self._h, self._index(index), t, len(t), _ctl(control), ctypes.byref(h)))
+        return Raster._adopt(h.value)
+
+    def canvases(self, control=None, **options):
+        """Every canvas, one per frame in order, as a list of `Raster` (options as `compose`)."""
+        t = _text(options) if options else b""
+        n = len(self)
+        arr = (c_void_p * max(n, 1))()
+        count = c_size_t()
+        _check(_L.bk_img_anim_canvases(self._h, t, len(t), _ctl(control), arr, n, ctypes.byref(count)))
+        return [Raster._adopt(arr[i]) for i in range(count.value)]
+
+
+DecodedAnimation = _namedtuple("DecodedAnimation", "animation format warnings")
+DecodedAnimation.__doc__ = """What `decode_animated` and `open_animated` give: the `Animation` (one frame for a still
+file), the file's `Format` and a list of `ImagingWarning`."""
+
+
+def _decoded_anim(out):
+    warnings = _decoded_warnings()
+    return DecodedAnimation(Animation._adopt(out.anim), Format._all[out.format - 1], warnings)
+
+
+def decode_animated(data, control=None, **options):
+    """Decodes a file's bytes as an `Animation` (GIF, APNG and WebP animate; other files give one frame); options
+    as `decode`."""
+    p, n, keep = _buffer(data)
+    t = _text(options) if options else b""
+    out = _DecodedAnim()
+    _check(_L.bk_img_decode_animated(ctypes.cast(p, c_char_p), n, t, len(t), _ctl(control), ctypes.byref(out)))
+    del keep
+    return _decoded_anim(out)
+
+
+def open_animated(path, control=None, **options):
+    """Reads and decodes the file at `path` as `decode_animated`."""
+    b = _os.fsdecode(path).encode("utf-8")
+    t = _text(options) if options else b""
+    out = _DecodedAnim()
+    _check(_L.bk_img_open_animated(b, len(b), t, len(t), _ctl(control), ctypes.byref(out)))
+    return _decoded_anim(out)
+
+
+def encode_animated(anim, format, control=None, **options):
+    """Encodes an `Animation` as `format` (``"gif"``, ``"png"`` for APNG, ``"webp"``; other formats take a single
+    frame) with that format's options, and returns the bytes."""
+    if not isinstance(anim, Animation):
+        raise TypeError(f"anim must be an imaging.Animation, not {type(anim).__name__}")
+    t = _encode_text(format, options)
+    d, n = POINTER(c_uint8)(), c_size_t()
+    _check(_L.bk_img_encode_animated(anim._h, t, len(t), _ctl(control), ctypes.byref(d), ctypes.byref(n)))
+    try:
+        return ctypes.string_at(d, n.value)
+    finally:
+        _L.bk_buffer_free(d, n.value)
+
+
+def save_animated(path, anim, format=None, control=None, **options):
+    """Encodes as `encode_animated` and writes the file at `path` (the format from the extension when not given)."""
+    if not isinstance(anim, Animation):
+        raise TypeError(f"anim must be an imaging.Animation, not {type(anim).__name__}")
+    p = _os.fsdecode(path)
+    if format is None and options:
+        format = Format.from_extension(_os.path.splitext(p)[1])
+        if format is None:
+            raise ValueError(f"cannot tell the format of {p!r} from its extension: give format=")
+    t = _encode_text(format, options) if format is not None else b""
+    b = p.encode("utf-8")
+    _check(_L.bk_img_save_animated(b, len(b), anim._h, t, len(t), _ctl(control)))
+
+
+# ------------------------------------------------------------------ TIFF pages
+
+TiffPage = _namedtuple("TiffPage", "ifd_offset width height bits_per_sample samples_per_pixel sample_format "
+                       "photometric compression predictor planar big_endian big_tiff tiled rows_per_strip "
+                       "tile_width tile_height subfile_type page_number page_count")
+TiffPage.__doc__ = """A page of a TIFF file as `tiff_pages` lists it; `sample_format`, `photometric`, `compression` and
+`predictor` are the TIFF tag values; `page_number` and `page_count` are None without a PageNumber tag."""
+
+
+def tiff_pages(data):
+    """The pages of a TIFF file, in order, as a list of `TiffPage`. Decode page `i` with ``decode(data,
+    page=i)``."""
+    p, n, keep = _buffer(data)
+    count = c_size_t()
+    src = ctypes.cast(p, c_char_p)
+    _check(_L.bk_img_tiff_pages(src, n, None, 0, ctypes.byref(count)))
+    arr = (_TiffPage * max(count.value, 1))()
+    _check(_L.bk_img_tiff_pages(src, n, arr, count.value, ctypes.byref(count)))
+    del keep
+    out = []
+    for c in arr[:count.value]:
+        num = (c.page_number, c.page_count) if c.has_page_number else (None, None)
+        out.append(TiffPage(c.ifd_offset, c.width, c.height, c.bits_per_sample, c.samples_per_pixel,
+                            c.sample_format, c.photometric, c.compression, c.predictor, bool(c.planar),
+                            bool(c.big_endian), bool(c.big_tiff), bool(c.tiled), c.rows_per_strip, c.tile_width,
+                            c.tile_height, c.subfile_type, *num))
+    return out
+
+
+def encode_pages(pages, control=None, **options):
+    """Encodes several pages into one TIFF file: `pages` is a list of `Raster` or ``(raster, meta)`` pairs;
+    options are TIFF's (``compression="lzw"``, ...)."""
+    items = []
+    for pg in pages:
+        r, m = (pg, None) if isinstance(pg, Raster) else pg
+        if not isinstance(r, Raster):
+            raise TypeError(f"pages are imaging.Raster or (raster, meta), not {type(r).__name__}")
+        items.append((r, m))
+    arr = (_Page * max(len(items), 1))(*[_Page(r._handle, _meta(m)) for r, m in items])
+    t = _text({"tiff": options})
+    d, n = POINTER(c_uint8)(), c_size_t()
+    _check(_L.bk_img_tiff_encode_pages(arr, len(items), t, len(t), _ctl(control), ctypes.byref(d), ctypes.byref(n)))
+    try:
+        return ctypes.string_at(d, n.value)
+    finally:
+        _L.bk_buffer_free(d, n.value)
