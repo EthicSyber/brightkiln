@@ -152,7 +152,10 @@ impl BoolEnc {
         }
     }
 
-    #[inline]
+    /// One bit at probability `prob` / 256 of a zero. The renormalization shifts all its bits at once: the bits
+    /// that leave the top of `bottom` are carries into the bytes written (one `carry` each, as RFC 6386's loop
+    /// does bit by bit), and a byte goes out when `bit_count` runs out (4k4b2).
+    #[inline(always)]
     pub(crate) fn put(&mut self, prob: u8, bit: bool) {
         let split = 1 + (((self.range - 1) * prob as u32) >> 8);
         if bit {
@@ -161,20 +164,36 @@ impl BoolEnc {
         } else {
             self.range = split;
         }
-        let shift = self.range.leading_zeros().saturating_sub(24);
-        for _ in 0..shift {
-            if self.bottom & (1 << 31) != 0 {
-                self.carry();
-            }
-            self.bottom <<= 1;
-            self.bit_count -= 1;
-            if self.bit_count == 0 {
-                self.out.push((self.bottom >> 24) as u8);
-                self.bottom &= (1 << 24) - 1;
-                self.bit_count = 8;
-            }
+        let shift = self.range.leading_zeros().saturating_sub(24) as i32;
+        if shift == 0 {
+            return;
         }
         self.range <<= shift;
+        let mut left = shift;
+        if left >= self.bit_count {
+            let k = self.bit_count;
+            self.shift_out(k);
+            self.out.push((self.bottom >> 24) as u8);
+            self.bottom &= (1 << 24) - 1;
+            left -= k;
+            self.bit_count = 8;
+        }
+        if left > 0 {
+            self.shift_out(left);
+            self.bit_count -= left;
+        }
+    }
+
+    /// Shifts `bottom` left by `k` (1 to 8) bits, carrying once for each bit set that leaves its top.
+    #[inline(always)]
+    fn shift_out(&mut self, k: i32) {
+        let gone = self.bottom >> (32 - k);
+        if gone != 0 {
+            for _ in 0..gone.count_ones() {
+                self.carry();
+            }
+        }
+        self.bottom = ((self.bottom as u64) << k) as u32;
     }
 
     fn flag(&mut self, b: bool) {
@@ -2176,8 +2195,8 @@ impl<'a> Enc<'a> {
         skip: Option<u8>,
         probs: &Probs,
         upd: &[[[[bool; 11]; 3]; 8]; 4],
-        filter_type: u8,
-        level: i32,
+        (filter_type, level): (u8, i32),
+        runner: &Runner,
     ) -> Result<Vec<u8>, ImagingError> {
         let (mbw, mbh) = (self.src.mbw, self.src.mbh);
         let mut h = BoolEnc::new();
@@ -2325,13 +2344,17 @@ impl<'a> Enc<'a> {
         }
         // the tokens, by macroblock rows into the partitions
         let np = 1usize << self.p.partitions;
-        let mut parts: Vec<BoolEnc> = (0..np).map(|_| BoolEnc::new()).collect();
-        self.walk(skip.is_some(), |i, t, ctx, first, lv| {
-            let mby = i / mbw;
-            let e = &mut parts[mby & (np - 1)];
-            tokens(&mut Writer { e, p: &probs[t] }, ctx, first, lv);
-        });
-        let parts: Vec<Vec<u8>> = parts.into_iter().map(BoolEnc::finish).collect();
+        let parts: Vec<Vec<u8>> = if runner.threads() > 1 && mbh > 1 {
+            self.write_tokens_on_threads(skip.is_some(), probs, np, runner)?
+        } else {
+            let mut parts: Vec<BoolEnc> = (0..np).map(|_| BoolEnc::new()).collect();
+            self.walk(skip.is_some(), |i, t, ctx, first, lv| {
+                let mby = i / mbw;
+                let e = &mut parts[mby & (np - 1)];
+                tokens(&mut Writer { e, p: &probs[t] }, ctx, first, lv);
+            });
+            parts.into_iter().map(BoolEnc::finish).collect()
+        };
         let mut out = Vec::with_capacity(10 + first.len() + parts.iter().map(Vec::len).sum::<usize>() + 3 * np);
         let profile = match filter_type {
             0 => 2,
@@ -2355,6 +2378,99 @@ impl<'a> Enc<'a> {
         }
         Ok(out)
     }
+}
+
+impl Enc<'_> {
+    /// The token partitions on threads: the rows' tokens are walked on the runner (from each row's top contexts,
+    /// found by a pass without tokens) into lists of (probability, bit), a group of rows at a time, and each
+    /// partition's boolean coder, on a thread of its own, codes its rows' lists in order. The same bits as walking
+    /// and coding in one go.
+    fn write_tokens_on_threads(
+        &self,
+        skip: bool,
+        probs: &Probs,
+        np: usize,
+        runner: &Runner,
+    ) -> Result<Vec<Vec<u8>>, ImagingError> {
+        #[cfg(test)]
+        TOKENS_ON_THREADS.with(|n| n.set(n.get() + 1));
+        let (mbw, mbh) = (self.src.mbw, self.src.mbh);
+        // each row's top contexts
+        let mut tops: Vec<Vec<Nz>> = Vec::with_capacity(mbh);
+        let mut nz = vec![[false; 9]; mbw];
+        for mby in 0..mbh {
+            tops.push(nz.clone());
+            if mby + 1 < mbh {
+                self.walk_rows(skip, mby..mby + 1, &mut nz, |_, _, _, _, _| {});
+            }
+        }
+        let walkers = runner.with_threads(runner.threads().saturating_sub(np).max(1));
+        let group = 4 * walkers.threads();
+        std::thread::scope(|s| {
+            let mut senders = Vec::with_capacity(np);
+            let mut coders = Vec::with_capacity(np);
+            for _ in 0..np {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u16>>(2 * group);
+                senders.push(tx);
+                coders.push(s.spawn(move || {
+                    let mut e = BoolEnc::new();
+                    for list in rx {
+                        for &v in &list {
+                            e.put((v >> 1) as u8, v & 1 == 1);
+                        }
+                    }
+                    e.finish()
+                }));
+            }
+            let run = || -> Result<(), ImagingError> {
+                for g0 in (0..mbh).step_by(group) {
+                    let rows = g0..(g0 + group).min(mbh);
+                    let lists = walkers.items(rows.len(), |k| {
+                        let mby = g0 + k;
+                        let mut nz = tops[mby].clone();
+                        let mut list = Vec::new();
+                        self.walk_rows(skip, mby..mby + 1, &mut nz, |_, t, ctx, first, lv| {
+                            tokens(&mut Record { out: &mut list, p: &probs[t] }, ctx, first, lv);
+                        });
+                        Ok(list)
+                    })?;
+                    for (k, list) in lists.into_iter().enumerate() {
+                        // a coder that stopped has panicked: its join below says so
+                        let _ = senders[(g0 + k) & (np - 1)].send(list);
+                    }
+                }
+                Ok(())
+            };
+            let r = run();
+            drop(senders);
+            let parts: Vec<Vec<u8>> =
+                coders.into_iter().map(|c| c.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect();
+            r.map(|_| parts)
+        })
+    }
+}
+
+/// Records the bits as (probability, bit) pairs, `prob << 1 | bit`, for a coder elsewhere.
+struct Record<'a> {
+    out: &'a mut Vec<u16>,
+    p: &'a [[[u8; 11]; 3]; 8],
+}
+
+impl Sink for Record<'_> {
+    #[inline(always)]
+    fn coded(&mut self, band: usize, ctx: usize, i: usize, bit: bool) {
+        self.out.push(((self.p[band][ctx][i] as u16) << 1) | bit as u16);
+    }
+    #[inline(always)]
+    fn fixed(&mut self, p: u8, bit: bool) {
+        self.out.push(((p as u16) << 1) | bit as u16);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many frames wrote their tokens on threads.
+    pub(crate) static TOKENS_ON_THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The encoded frame; the reconstruction before loop filtering (padded planes) for tests.
@@ -2463,7 +2579,7 @@ pub(crate) fn encode(src: &Source, p: &Params, runner: &Runner) -> Result<Encode
     let filter_type = if level == 0 { 0 } else { filter_type };
     let skip = e.skip_prob();
     let (probs, upd) = e.fit_probs(skip.is_some(), runner)?;
-    let data = e.write(skip, &probs, &upd, filter_type, level)?;
+    let data = e.write(skip, &probs, &upd, (filter_type, level), runner)?;
     Ok(Encoded {
         data,
         #[cfg(test)]
@@ -2674,9 +2790,96 @@ mod tests {
         }
     }
 
+    /// Tokens walked on threads and coded per partition give the one-thread frame, for every partition count.
+    #[test]
+    fn tokens_on_threads_give_the_one_thread_frame() {
+        let src = source(150, 110, 9);
+        for partitions in 0..4u8 {
+            for effort in [0u8, 4] {
+                let p = Params {
+                    quality: 75 * 256,
+                    effort,
+                    filter_strength: 50,
+                    strong: true,
+                    sharpness: 0,
+                    auto_filter: false,
+                    segments: 4,
+                    sns: 50,
+                    partitions,
+                };
+                let one = encode(&src, &p, &Runner::new(1)).unwrap().data;
+                let before = TOKENS_ON_THREADS.with(|n| n.get());
+                for threads in [2, 3, 6] {
+                    assert!(encode(&src, &p, &Runner::new(threads)).unwrap().data == one, "{partitions} {threads}");
+                }
+                assert_eq!(TOKENS_ON_THREADS.with(|n| n.get()), before + 3);
+            }
+        }
+    }
+
+    /// RFC 6386's boolean encoder as it was written before 4k4b2, one shift at a time.
+    struct BoolRef(BoolEnc);
+
+    impl BoolRef {
+        fn put(&mut self, prob: u8, bit: bool) {
+            let e = &mut self.0;
+            let split = 1 + (((e.range - 1) * prob as u32) >> 8);
+            if bit {
+                e.bottom = e.bottom.wrapping_add(split);
+                e.range -= split;
+            } else {
+                e.range = split;
+            }
+            let shift = e.range.leading_zeros().saturating_sub(24);
+            for _ in 0..shift {
+                if e.bottom & (1 << 31) != 0 {
+                    e.carry();
+                }
+                e.bottom <<= 1;
+                e.bit_count -= 1;
+                if e.bit_count == 0 {
+                    e.out.push((e.bottom >> 24) as u8);
+                    e.bottom &= (1 << 24) - 1;
+                    e.bit_count = 8;
+                }
+            }
+            e.range <<= shift;
+        }
+    }
+
+    /// The bulk renormalization writes what the bit-by-bit one wrote, on streams of every kind: skewed and even
+    /// probabilities, runs of unlikely bits (carries through runs of 0xFF), short and long.
+    #[test]
+    fn the_boolean_writer_matches_the_bit_by_bit_one() {
+        let mut rng = Rng(11);
+        for case in 0..400u32 {
+            let n = [1, 2, 7, 100, 5000, 60_000][case as usize % 6];
+            let (mut a, mut b) = (BoolEnc::new(), BoolRef(BoolEnc::new()));
+            for i in 0..n {
+                let prob = match case % 5 {
+                    0 => 1 + (rng.next_u32() % 255) as u8,
+                    1 => [1u8, 255, 128, 2, 254][i % 5],
+                    2 => 255,
+                    3 => 1,
+                    _ => 200,
+                };
+                let bit = match case % 4 {
+                    0 => rng.next_u32() & 1 == 1,
+                    1 => prob < 128,
+                    2 => !rng.next_u32().is_multiple_of(16),
+                    _ => i % 3 == 0,
+                };
+                a.put(prob, bit);
+                b.put(prob, bit);
+            }
+            assert_eq!(a.finish(), b.0.finish(), "case {case}");
+        }
+    }
+
     fn source(w: u32, h: u32, seed: u64) -> Source {
         let img = photo(w, h, false, seed);
-        crate::imaging::webp::csp::convert(&img.rgba(), w, h, false, &Runner::new(1)).unwrap().0
+        let r = crate::imaging::Raster::from_bytes(w, h, crate::imaging::PixelFormat::RGBA8, &img.rgba()).unwrap();
+        crate::imaging::webp::csp::convert(&r, false, &Runner::new(1)).unwrap().0
     }
 
     #[test]
@@ -2740,13 +2943,22 @@ mod tests {
 
     #[test]
     fn colour_conversion_is_the_same_in_bands() {
-        for (w, h, alpha) in [(300, 270, false), (77, 65, true), (5, 200, true), (1, 1, false)] {
+        use crate::imaging::webp::csp::convert;
+        use crate::imaging::{PixelFormat, Raster};
+        for (w, h, alpha) in [(300, 270, false), (77, 65, true), (5, 200, true), (1, 1, false), (530, 40, true)] {
             let img = photo(w, h, alpha, w as u64);
-            let px = img.rgba();
-            let (a, pa) = crate::imaging::webp::csp::convert(&px, w, h, false, &Runner::new(1)).unwrap();
+            let r = Raster::from_bytes(w, h, PixelFormat::RGBA8, &img.rgba()).unwrap();
+            let (a, pa) = convert(&r, false, &Runner::new(1)).unwrap();
+            assert_eq!(pa.is_some(), alpha);
             for threads in [2, 3, 8] {
-                let (b, pb) = crate::imaging::webp::csp::convert(&px, w, h, false, &Runner::new(threads)).unwrap();
+                let (b, pb) = convert(&r, false, &Runner::new(threads)).unwrap();
                 assert!(a.y == b.y && a.u == b.u && a.v == b.v && pa == pb, "{w} x {h}, {threads} threads");
+            }
+            // an RGB raster is read as opaque RGBA
+            if !alpha {
+                let rgb = Raster::from_bytes(w, h, PixelFormat::RGB8, &img.rgb()).unwrap();
+                let (b, pb) = convert(&rgb, false, &Runner::new(3)).unwrap();
+                assert!(a.y == b.y && a.u == b.u && a.v == b.v && pb.is_none(), "{w} x {h} RGB");
             }
         }
     }

@@ -5,7 +5,8 @@
 
 use super::vp8_enc::Source;
 use super::vp8_tables::{GAMMA_TO_LINEAR, LINEAR_TO_GAMMA};
-use crate::imaging::{ImagingError, Runner};
+use crate::imaging::{ImagingError, Raster, Runner};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const YUV_FIX: u32 = 16;
 
@@ -49,17 +50,14 @@ fn weighted(v: [u8; 4], a: [u8; 4], total: u32) -> i32 {
     gamma(((sum as u64 * ((1u64 << 19) / total as u64)) >> 17) as u32, 0)
 }
 
-/// The source planes of an RGBA image (`px`, 4 bytes per pixel): padded YUV, and the alpha plane when a pixel is
-/// not opaque.
-pub(crate) fn convert(
-    px: &[u8],
-    w: u32,
-    h: u32,
-    exact: bool,
-    runner: &Runner,
-) -> Result<(Source, Option<Vec<u8>>), ImagingError> {
+/// The source planes of an 8-bit sRGB RGB or RGBA raster (other formats are converted to RGBA first by the
+/// caller): padded YUV, and the alpha plane when a pixel is not opaque. Rows are read from the raster's tiles
+/// inside the bands (no copy of the whole image).
+pub(crate) fn convert(r: &Raster, exact: bool, runner: &Runner) -> Result<(Source, Option<Vec<u8>>), ImagingError> {
+    let (w, h) = (r.width(), r.height());
     let (wu, hu) = (w as usize, h as usize);
-    let alpha = px.chunks_exact(4).any(|p| p[3] != 255);
+    let bpp = r.format().bytes_per_pixel();
+    debug_assert!(bpp == 3 || bpp == 4);
     let mbw = wu.div_ceil(16);
     let mbh = hu.div_ceil(16);
     let (ys, uvs) = (mbw * 16, mbw * 8);
@@ -72,25 +70,53 @@ pub(crate) fn convert(
     let mut y = alloc(ys * mbh * 16)?;
     let mut u = alloc(uvs * mbh * 8)?;
     let mut v = alloc(uvs * mbh * 8)?;
+    // the alpha plane, while it may be needed
+    let mut a = if bpp == 4 { alloc(wu * hu)? } else { Vec::new() };
     let (cw, ch) = (wu.div_ceil(2), hu.div_ceil(2));
+    // one row as RGBA (opaque for RGB)
+    let read = |row: usize, out: &mut [u8], raw: &mut [u8]| {
+        if bpp == 4 {
+            r.raw_row(0, row as u32, out);
+        } else {
+            r.raw_row(0, row as u32, raw);
+            for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(raw.as_chunks::<3>().0) {
+                *o = [p[0], p[1], p[2], 255];
+            }
+        }
+    };
     // in bands of rows on the runner's threads (each value depends only on its own pixels)
     const BAND: usize = 32;
-    let bands: Vec<&mut [u8]> = y.chunks_mut(ys * BAND).collect();
-    runner.each(bands, |i, band| {
+    let not_opaque = AtomicBool::new(false);
+    let abands: Vec<&mut [u8]> = if bpp == 4 { a.chunks_mut(wu * BAND).collect() } else { Vec::new() };
+    let mut abands = abands.into_iter();
+    let bands: Vec<(&mut [u8], Option<&mut [u8]>)> = y.chunks_mut(ys * BAND).map(|b| (b, abands.next())).collect();
+    runner.each(bands, |i, (band, mut ab)| {
+        let (mut px, mut raw) = (vec![0u8; wu * 4], vec![0u8; wu * 3]);
+        let mut seen = false;
         for (k, ln) in band.chunks_exact_mut(ys).enumerate() {
             let row = i * BAND + k;
             if row >= hu {
                 break;
             }
-            for (x, o) in ln.iter_mut().take(wu).enumerate() {
-                let p = &px[(row * wu + x) * 4..];
+            read(row, &mut px, &mut raw);
+            for (o, p) in ln.iter_mut().zip(px.as_chunks::<4>().0) {
                 *o = to_y(p[0], p[1], p[2]);
             }
+            if let Some(ab) = ab.as_deref_mut() {
+                for (o, p) in ab[k * wu..(k + 1) * wu].iter_mut().zip(px.as_chunks::<4>().0) {
+                    *o = p[3];
+                    seen |= p[3] != 255;
+                }
+            }
+        }
+        if seen {
+            not_opaque.store(true, Ordering::Relaxed);
         }
         Ok(())
     })?;
     let bands: Vec<(&mut [u8], &mut [u8])> = u.chunks_mut(uvs * BAND).zip(v.chunks_mut(uvs * BAND)).collect();
     runner.each(bands, |i, (ub, vb)| {
+        let (mut r0, mut r1, mut raw) = (vec![0u8; wu * 4], vec![0u8; wu * 4], vec![0u8; wu * 3]);
         for (k, (ul, vl)) in ub.chunks_exact_mut(uvs).zip(vb.chunks_exact_mut(uvs)).enumerate() {
             let cy = i * BAND + k;
             if cy >= ch {
@@ -98,12 +124,14 @@ pub(crate) fn convert(
             }
             let y0 = 2 * cy;
             let y1 = (2 * cy + 1).min(hu - 1);
+            read(y0, &mut r0, &mut raw);
+            read(y1, &mut r1, &mut raw);
             for cx in 0..cw {
                 let x0 = 2 * cx;
                 let x1 = (2 * cx + 1).min(wu - 1);
-                let at = |yy: usize, xx: usize| &px[(yy * wu + xx) * 4..(yy * wu + xx) * 4 + 4];
+                let at = |row: &[u8], xx: usize| -> [u8; 4] { row[xx * 4..xx * 4 + 4].try_into().unwrap() };
                 // the block's pixels (a lone column or row counts twice, as libwebp sums it)
-                let q = [at(y0, x0), at(y0, x1), at(y1, x0), at(y1, x1)];
+                let q = [at(&r0, x0), at(&r0, x1), at(&r1, x0), at(&r1, x1)];
                 let a: u32 = q.iter().map(|p| p[3] as u32).sum();
                 let mut c = [0i32; 3];
                 for (k, ck) in c.iter_mut().enumerate() {
@@ -121,11 +149,7 @@ pub(crate) fn convert(
         }
         Ok(())
     })?;
-    let plane = if alpha {
-        let mut a = alloc(wu * hu)?;
-        for (o, p) in a.iter_mut().zip(px.chunks_exact(4)) {
-            *o = p[3];
-        }
+    let plane = if not_opaque.load(Ordering::Relaxed) {
         if !exact {
             cleanup((&mut y, &mut u, &mut v), (ys, uvs), &a, (wu, hu));
         }

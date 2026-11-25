@@ -66,7 +66,12 @@ impl Runner {
 
     /// The same runner on one thread (keeping its cancel flag).
     pub(crate) fn single(&self) -> Runner {
-        Runner { threads: 1, cancel: self.cancel.clone() }
+        self.with_threads(1)
+    }
+
+    /// The same runner on `n` threads (at least 1; keeping its cancel flag).
+    pub(crate) fn with_threads(&self, n: usize) -> Runner {
+        Runner { threads: n.max(1), cancel: self.cancel.clone() }
     }
 
     pub(crate) fn cancelled(&self) -> bool {

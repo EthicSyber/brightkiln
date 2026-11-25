@@ -274,6 +274,56 @@ impl Cap {
     }
 }
 
+/// Frames already encoded, by index (4k4c2): the rebuilt animation's frames, kept so that writing the frames as
+/// given encodes again only those that differ. A frame's stream depends only on its index, its raster and the
+/// options, so a frame with the same index and raster gets the same bytes.
+#[derive(Default)]
+struct Memo {
+    record: bool,
+    frames: Vec<Option<(Raster, Vec<u8>, bool)>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Frames whose stream was taken from the rebuilt animation's instead of being encoded again.
+    static REUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Memo {
+    /// Frame `i`'s chunks ([`encode_frame`]), from the memo when it holds frame `i` with this raster.
+    fn frame(&mut self, i: usize, r: &Raster, opts: &EncodeOptions) -> Result<(Vec<u8>, bool), ImagingError> {
+        if let Some(Some((raster, stream, alpha))) = self.frames.get(i) {
+            if same_frame(raster, r)? {
+                #[cfg(test)]
+                REUSED.with(|n| n.set(n.get() + 1));
+                return Ok((stream.clone(), *alpha));
+            }
+        }
+        let (stream, alpha) = encode_frame(i, r, opts)?;
+        if self.record {
+            if self.frames.len() <= i {
+                self.frames.resize_with(i + 1, || None);
+            }
+            self.frames[i] = Some((r.clone(), stream.clone(), alpha));
+        }
+        Ok((stream, alpha))
+    }
+}
+
+/// Whether two frames are encoded to the same chunks: the same raster, or two 8-bit sRGB RGB or RGBA rasters of the
+/// same pixels (the encoders read both as the same RGBA, opaque RGBA with no alpha plane and no alpha flag, as RGB:
+/// the rebuild gives opaque frames as RGB, writing a widened frame gives RGBA).
+fn same_frame(a: &Raster, b: &Raster) -> Result<bool, ImagingError> {
+    if a == b {
+        return Ok(true);
+    }
+    let plain = |f: PixelFormat| f == PixelFormat::RGB8 || f == PixelFormat::RGBA8;
+    if !plain(a.format()) || !plain(b.format()) || (a.width(), a.height()) != (b.width(), b.height()) {
+        return Ok(false);
+    }
+    Ok(frame_rgba8(a)? == frame_rgba8(b)?)
+}
+
 fn check_side(i: usize, w: u32, h: u32, max: u32) -> Result<(), ImagingError> {
     if w > max || h > max {
         let what = if max == MAX_SIDE { "a WebP frame" } else { "a lossy WebP frame" };
@@ -343,7 +393,12 @@ fn libwebp() -> ComposeOptions {
 
 /// The frames as they are, widened where their offsets are odd; `None` when the animation must be written from
 /// its composed canvases instead.
-fn direct(anim: &AnimatedRaster, opts: &EncodeOptions, cap: &mut Cap) -> Result<Option<Vec<Out>>, ImagingError> {
+fn direct(
+    anim: &AnimatedRaster,
+    opts: &EncodeOptions,
+    cap: &mut Cap,
+    memo: &mut Memo,
+) -> Result<Option<Vec<Out>>, ImagingError> {
     if anim.frames.iter().skip(1).any(|f| f.dispose == Dispose::Previous) {
         return Ok(None);
     }
@@ -383,7 +438,7 @@ fn direct(anim: &AnimatedRaster, opts: &EncodeOptions, cap: &mut Cap) -> Result<
     let mut out = Vec::with_capacity(written.frames.len());
     for (i, (f, g)) in written.frames.iter().zip(&anim.frames).enumerate() {
         let (w, h) = (f.raster.width(), f.raster.height());
-        let (stream, alpha) = encode_frame(i, &f.raster, opts)?;
+        let (stream, alpha) = memo.frame(i, &f.raster, opts)?;
         if cap.take(stream.len()) {
             return Ok(Some(out));
         }
@@ -513,7 +568,12 @@ fn plays_the_same(a: &AnimatedRaster, b: &AnimatedRaster) -> Result<bool, Imagin
 
 /// The animation from its composed canvases: each frame the rectangle that changed, drawn with
 /// [`Blend::Source`] and left in place, widened from the canvas before it where its offsets are odd.
-fn composed(anim: &AnimatedRaster, opts: &EncodeOptions, cap: &mut Cap) -> Result<Vec<Out>, ImagingError> {
+fn composed(
+    anim: &AnimatedRaster,
+    opts: &EncodeOptions,
+    cap: &mut Cap,
+    memo: &mut Memo,
+) -> Result<Vec<Out>, ImagingError> {
     let mut prev: Option<Raster> = None;
     let mut out = Vec::with_capacity(anim.frames.len());
     for (i, (pic, f)) in anim.canvases(&libwebp())?.zip(&anim.frames).enumerate() {
@@ -528,7 +588,7 @@ fn composed(anim: &AnimatedRaster, opts: &EncodeOptions, cap: &mut Cap) -> Resul
             (r, x, y)
         };
         let (w, h) = (r.width(), r.height());
-        let (stream, alpha) = encode_frame(i, &r, opts)?;
+        let (stream, alpha) = memo.frame(i, &r, opts)?;
         if cap.take(stream.len()) {
             return Ok(out);
         }
@@ -618,11 +678,11 @@ pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Ve
             )));
         }
     }
-    let given = |cap: Option<usize>| -> Result<Option<Vec<u8>>, ImagingError> {
+    let given = |cap: Option<usize>, memo: &mut Memo| -> Result<Option<Vec<u8>>, ImagingError> {
         let mut c = Cap::new(cap);
-        let frames = match direct(anim, opts, &mut c)? {
+        let frames = match direct(anim, opts, &mut c, memo)? {
             Some(f) => f,
-            None => composed(anim, opts, &mut c)?,
+            None => composed(anim, opts, &mut c, memo)?,
         };
         if c.stopped {
             #[cfg(test)]
@@ -632,16 +692,19 @@ pub fn encode_animated(anim: &AnimatedRaster, opts: &EncodeOptions) -> Result<Ve
         container(anim, &frames, opts).map(Some)
     };
     if opts.frame_layout == FrameLayout::AsGiven || anim.frames.len() < 2 {
-        return Ok(given(None)?.expect("no cap"));
+        return Ok(given(None, &mut Memo::default())?.expect("no cap"));
     }
     let Some(rebuilt) = optimized(anim, opts)? else {
-        return Ok(given(None)?.expect("no cap"));
+        return Ok(given(None, &mut Memo::default())?.expect("no cap"));
     };
-    let small = match direct(&rebuilt, opts, &mut Cap::new(None))? {
+    // the rebuilt frames' streams are kept: the frames as given that are the same are not encoded again
+    let mut memo = Memo { record: true, ..Memo::default() };
+    let small = match direct(&rebuilt, opts, &mut Cap::new(None), &mut memo)? {
         Some(f) => container(&rebuilt, &f, opts)?,
-        None => return Ok(given(None)?.expect("no cap")),
+        None => return Ok(given(None, &mut Memo::default())?.expect("no cap")),
     };
-    match given(Some(small.len()))? {
+    memo.record = false;
+    match given(Some(small.len()), &mut memo)? {
         Some(f) if f.len() < small.len() => {
             #[cfg(test)]
             AS_GIVEN_SMALLER.with(|n| n.set(n.get() + 1));
@@ -849,6 +912,36 @@ mod tests {
         let f = &b.frames[0];
         assert_eq!((f.x, f.y, f.raster.width(), f.raster.height()), (10, 10, 7, 4));
         assert_eq!((b.frames[1].x, b.frames[1].y), (20, 6));
+    }
+
+    /// Opaque tiles at odd offsets, as the codec bench's animation: the rebuild gives what writing them as given
+    /// gives (each widened by a pixel), and the as-given pass takes the rebuilt frames' streams instead of encoding
+    /// them again (4k4c2): the same file, every frame after the first reused.
+    #[test]
+    fn frames_written_twice_are_encoded_once() {
+        let bg = noise(64, 48, PixelFormat::RGB8, 7);
+        let mut a = AnimatedRaster::new(64, 48);
+        a.frames.push(frame(bg, 0, 0));
+        for k in 0..4u32 {
+            a.frames.push(frame(noise(12, 10, PixelFormat::RGB8, 20 + k), 40 - 9 * k, 1 + 9 * k));
+        }
+        // what `same_frame` rests on: an RGB frame and the same pixels as opaque RGBA give the same chunks
+        let rgb = noise(37, 23, PixelFormat::RGB8, 9);
+        let rgba = rgb.convert(PixelFormat::RGBA8, &Default::default()).unwrap();
+        assert!(same_frame(&rgb, &rgba).unwrap());
+        let lossy = EncodeOptions { lossy: Some(Default::default()), ..fast() };
+        let mixed = EncodeOptions { frames: FrameCoding::Smaller, ..fast() };
+        for o in [fast(), lossy.clone(), mixed, EncodeOptions { exact: true, ..lossy.clone() }] {
+            for i in 0..2 {
+                assert_eq!(encode_frame(i, &rgb, &o).unwrap(), encode_frame(i, &rgba, &o).unwrap());
+            }
+        }
+        for o in [fast(), lossy] {
+            let before = REUSED.with(|n| n.get());
+            let (g, p, _) = both(&a, &o);
+            assert_eq!(g, p);
+            assert!(REUSED.with(|n| n.get()) >= before + 4, "reused {}", REUSED.with(|n| n.get()) - before);
+        }
     }
 
     #[test]

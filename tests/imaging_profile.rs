@@ -12,7 +12,7 @@ mod webp_fix;
 mod webp_vp8_fix;
 
 use brightkiln::imaging::{
-    gif, webp, AnimFrame, AnimatedRaster, ConvertOptions, Delay, ImageMeta, PixelFormat, Raster,
+    gif, png, webp, AnimFrame, AnimatedRaster, ConvertOptions, Delay, ImageMeta, PixelFormat, Raster,
 };
 use brightkiln::imaging::{quantize, Depth, Mode, QuantizeOptions};
 use std::time::Instant;
@@ -117,6 +117,27 @@ fn lossy_decode_ours() {
 
 #[test]
 #[ignore]
+fn lossy_decode_ours_1t() {
+    // the same file on one thread (no pipeline: the kernels alone)
+    let f = webp::encode(&lossy_photo(), &ImageMeta::default(), &lossy(75.0, 4)).unwrap();
+    let o = webp::DecodeOptions { threads: 1, ..Default::default() };
+    spin("lossy decode (ours, q75), one thread", || {
+        webp::decode(&f, &o).unwrap();
+    });
+}
+
+#[test]
+#[ignore]
+fn lossy_decode_alpha() {
+    // our encoder's file of the alpha picture (quality 75, effort 4): the ALPH plane decodes beside the frame
+    let f = webp::encode(&photo_alpha(&lossy_photo()), &ImageMeta::default(), &lossy(75.0, 4)).unwrap();
+    spin("lossy decode with alpha (ours, q75)", || {
+        webp::decode(&f, &Default::default()).unwrap();
+    });
+}
+
+#[test]
+#[ignore]
 fn gif_quantize() {
     let r = codec_photo();
     let o = QuantizeOptions { threads: 1, ..Default::default() };
@@ -208,5 +229,26 @@ fn lossy_encode_q75e6() {
     let r = lossy_photo();
     spin("lossy encode q75 e6", || {
         webp::encode(&r, &ImageMeta::default(), &lossy(75.0, 6)).unwrap();
+    });
+}
+
+#[test]
+#[ignore]
+fn apng_layout_photo() {
+    // the codec bench's photo animation written as APNG with the default (optimized) frame layout
+    let a = animation(&codec_photo());
+    spin("APNG photo animation, optimized", || {
+        png::encode_animated(&a, &png::EncodeOptions::default()).unwrap();
+    });
+}
+
+#[test]
+#[ignore]
+fn webp_lossy_layout_photo() {
+    // the same as lossy WebP (quality 75), optimized
+    let a = animation(&codec_photo());
+    let o = webp::EncodeOptions { lossy: Some(webp::LossyOptions::default()), ..Default::default() };
+    spin("lossy WebP photo animation, optimized", || {
+        webp::encode_animated(&a, &o).unwrap();
     });
 }

@@ -127,6 +127,10 @@ thread_local! {
     /// How many rebuilds reached a frame with no candidate, and how many chose every frame as given.
     pub(crate) static DEAD_ENDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static ALL_GIVEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Frames whose diffs and comparisons looked inside a part of the canvas, and frames chosen without an
+    /// estimate (one raster among the candidates).
+    pub(crate) static NARROW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static UNESTIMATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A canvas: `w` x `h` pixels of `bpp` bytes.
@@ -167,7 +171,9 @@ impl Board {
         a == b || (self.clear(a) && self.clear(b))
     }
 
-    /// The bounding box of the pixels where `self` and `o` differ, or `None` when none do.
+    /// The bounding box of the pixels where `self` and `o` differ, or `None` when none do (the whole canvas: the
+    /// tests check [`Board::diff_in`] against it).
+    #[cfg(test)]
     fn diff(&self, o: &Board) -> Option<Area> {
         let (bpp, st) = (self.bpp, self.stride());
         let (mut x0, mut x1, mut y0, mut y1) = (usize::MAX, 0, usize::MAX, 0);
@@ -191,8 +197,56 @@ impl Board {
     }
 
     /// Whether the canvases look the same.
+    #[cfg(test)]
     fn equal(&self, o: &Board) -> bool {
         self.diff(o).is_none()
+    }
+
+    /// [`Board::diff`] looking inside `r` only (the same answer when nothing differs outside it).
+    fn diff_in(&self, o: &Board, (rx, ry, rw, rh): Area) -> Option<Area> {
+        let (bpp, st) = (self.bpp, self.stride());
+        let (rx, ry) = (rx.min(self.w), ry.min(self.h));
+        let (rw, rh) = (rw.min(self.w - rx), rh.min(self.h - ry));
+        let (mut x0, mut x1, mut y0, mut y1) = (usize::MAX, 0, usize::MAX, 0);
+        for y in ry..ry + rh {
+            let span = y * st + rx * bpp..y * st + (rx + rw) * bpp;
+            let (a, b) = (&self.px[span.clone()], &o.px[span]);
+            if a == b {
+                continue;
+            }
+            let mut px = a.chunks_exact(bpp).zip(b.chunks_exact(bpp));
+            if let Some(f) = px.position(|(p, q)| !self.same(p, q)) {
+                let tail = a.chunks_exact(bpp).rev().zip(b.chunks_exact(bpp).rev());
+                let last = rw - 1 - tail.take(rw - f).position(|(p, q)| !self.same(p, q)).unwrap_or(0);
+                x0 = x0.min(rx + f);
+                x1 = x1.max(rx + last);
+                y0 = y0.min(y);
+                y1 = y;
+            }
+        }
+        (y0 != usize::MAX).then(|| (x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+    }
+
+    /// Whether the canvases look the same inside `r`.
+    fn equal_in(&self, o: &Board, r: Area) -> bool {
+        self.diff_in(o, r).is_none()
+    }
+
+    /// The area of `px` (a whole canvas of this size, row after row) copied in.
+    fn copy_area_from(&mut self, px: &[u8], (x, y, w, h): Area) {
+        let (bpp, st) = (self.bpp, self.stride());
+        for j in y..y + h {
+            let r = j * st + x * bpp..j * st + (x + w) * bpp;
+            self.px[r.clone()].copy_from_slice(&px[r]);
+        }
+    }
+
+    /// `src` (the area's pixels, row after row) put into the area.
+    fn put_area(&mut self, src: &[u8], (x, y, w, h): Area) {
+        let (bpp, st) = (self.bpp, self.stride());
+        for (j, row) in (y..y + h).zip(src.chunks_exact(w * bpp)) {
+            self.px[j * st + x * bpp..j * st + (x + w) * bpp].copy_from_slice(row);
+        }
     }
 
     /// Clears the area to transparent black.
@@ -302,30 +356,48 @@ pub(crate) fn rebuild(
     let fmt = if rules.wide { PixelFormat::RGBA16 } else { PixelFormat::RGBA8 };
     let bpp = fmt.bytes_per_pixel();
     let (w, h) = (p.width as usize, p.height as usize);
-    let canvas = |px: Vec<u8>| Board { w, h, bpp, px };
+    let canvas = || Board { w, h, bpp, px: vec![0; w * h * bpp] };
     let over_math = if rules.libwebp { OverMath::Libwebp } else { OverMath::Exact };
-    let pics = p.canvases(&ComposeOptions { format: fmt, over: over_math, ..ComposeOptions::default() })?;
+    let mut comp = p.canvases(&ComposeOptions { format: fmt, over: over_math, ..ComposeOptions::default() })?;
     let mut out: Vec<AnimFrame> = Vec::with_capacity(p.frames.len());
-    // the canvas after the last frame chosen was drawn, and before it was drawn; whether it was a key frame to
-    // libwebp (drawn without blending)
-    let mut cur = canvas(vec![0; w * h * bpp]);
-    let mut before = canvas(vec![0; w * h * bpp]);
+    // The canvas after the last frame chosen was drawn (`cur`), the composed canvas (`target`, kept up to date
+    // within the rectangles that change), and a scratch canvas equal to `cur` between uses, on which each state
+    // and candidate is drawn and taken back. `cur` shows the canvas before (equal under "both clear"), so the
+    // states and the target differ from it only inside `r`: the previous frame chosen (its disposal) and the
+    // rectangles the given frames change; diffs and comparisons look there only (4k4c).
+    let (mut cur, mut target, mut scratch) = (canvas(), canvas(), canvas());
+    // the pixels of the last frame chosen's rectangle before it was drawn (for Previous)
+    let mut before: Vec<u8> = Vec::new();
     let mut prev_key = false;
     let mut all_given = true;
-    let full = |a: Area| a == (0, 0, w, h);
+    let whole: Area = (0, 0, w, h);
+    let full = |a: Area| a == whole;
     let area_of = |f: &AnimFrame| (f.x as usize, f.y as usize, f.raster.width() as usize, f.raster.height() as usize);
-    for (i, pic) in pics.enumerate() {
-        let target = canvas(pic?.to_bytes());
+    for i in 0..p.frames.len() {
         let given = &p.frames[i];
+        let garea = area_of(given);
+        let dirty = if i == 0 { whole } else { union(area_of(&p.frames[i - 1]), garea) };
+        match comp.step() {
+            Some(Ok(px)) => target.copy_area_from(px, dirty),
+            Some(Err(e)) => return Err(e),
+            None => break,
+        }
         if i == 0 && !rules.crop_first {
-            // frame 0 kept: drawn on the clear canvas, it is its canvas
             out.push(given.clone());
-            cur = target;
+            cur.copy_area(&target, whole);
+            scratch.copy_area(&target, whole);
             prev_key = true;
             continue;
         }
         let parea = out.last().map(area_of);
-        // the canvas after each disposal of the frame before (frame 0: the clear canvas)
+        let r = match parea {
+            Some(a) => union(a, dirty),
+            None => dirty,
+        };
+        #[cfg(test)]
+        if r != whole {
+            NARROW.with(|n| n.set(n.get() + 1));
+        }
         let mut disposals = vec![Dispose::None];
         if i > 0 {
             disposals.push(Dispose::Background);
@@ -333,21 +405,19 @@ pub(crate) fn rebuild(
                 disposals.push(Dispose::Previous);
             }
         }
-        let states: Vec<Board> = disposals
-            .iter()
-            .map(|d| {
-                let mut s = canvas(cur.px.clone());
-                match (d, parea) {
-                    (Dispose::Background, Some(a)) => s.clear_area(a),
-                    (Dispose::Previous, Some(a)) => s.copy_area(&before, a),
-                    _ => {}
-                }
-                s
-            })
-            .collect();
-        // how a frame is drawn after disposal `k`: replacing or over, and (libwebp) the area drawn without
-        // blending; libwebp draws a key frame (the first; a whole-canvas frame without alpha or replacing what is
-        // there; one after a frame cleared that covered the canvas or was a key frame) without blending
+        // the state after disposal `k` of the frame before, drawn on the scratch canvas (equal to `cur` before)
+        let apply = |s: &mut Board, k: usize| match (disposals[k], parea) {
+            (Dispose::Background, Some(a)) => s.clear_area(a),
+            (Dispose::Previous, Some(a)) => s.put_area(&before, a),
+            _ => {}
+        };
+        // the scratch canvas back to `cur` in `a` and the previous frame's rectangle
+        let reset = |s: &mut Board, cur: &Board, a: Area| {
+            s.copy_area(cur, a);
+            if let Some(pa) = parea {
+                s.copy_area(cur, pa);
+            }
+        };
         let how = |k: usize, r: &Raster, area: Area, blend: Blend| -> (bool, Option<Option<Area>>, bool) {
             let cleared = disposals[k] == Dispose::Background;
             if !rules.libwebp {
@@ -359,27 +429,33 @@ pub(crate) fn rebuild(
             (blend == Blend::Over && !key, Some(parea.filter(|_| cleared)), key)
         };
         let mut cands: Vec<Cand> = Vec::new();
-        // the frame as given, after the first disposal that makes it right (its own first); at even offsets only
-        // where frames must start there
-        let garea = area_of(given);
+        // the frame as given, with each disposal of the frame before (its own first), when it gives the canvas
         let odd = rules.even && (given.x | given.y) & 1 == 1;
         if !odd {
             let gpx = frame_pixels(&given.raster, fmt)?;
             let own = disposals.iter().position(|&d| Some(d) == out.last().map(|f| f.dispose)).unwrap_or(0);
             let order = std::iter::once(own).chain((0..disposals.len()).filter(|&k| k != own));
             for k in order {
-                let mut s = canvas(states[k].px.clone());
+                apply(&mut scratch, k);
                 let (over, lw, _) = how(k, &given.raster, garea, given.blend);
-                s.draw(&gpx, garea, over, lw);
-                if s.equal(&target) {
+                scratch.draw(&gpx, garea, over, lw);
+                let same = scratch.equal_in(&target, union(r, garea));
+                #[cfg(test)]
+                assert_eq!(same, scratch.equal(&target), "the narrow comparison");
+                reset(&mut scratch, &cur, garea);
+                if same {
                     cands.push(Cand { raster: given.raster.clone(), area: garea, blend: given.blend, d: k, kind: 0 });
                     break;
                 }
             }
         }
+        // per state: the rectangle that differs, as Source, and as Over with unchanged pixels clear
         let over_ok = rules.over && t.over_ok(i) && i > 0;
-        for (k, s) in states.iter().enumerate() {
-            let d = s.diff(&target);
+        for k in 0..disposals.len() {
+            apply(&mut scratch, k);
+            let d = scratch.diff_in(&target, r);
+            #[cfg(test)]
+            assert_eq!(d, scratch.diff(&target), "the narrow diff");
             let none = d.is_none();
             let area = match d {
                 Some((x, y, aw, ah)) if rules.even => (x & !1, y & !1, aw + (x & 1), ah + (y & 1)),
@@ -387,37 +463,52 @@ pub(crate) fn rebuild(
                 None => (0, 0, 1, 1),
             };
             let kind = if none { 3 } else { 1 };
-            let mut push = |r: Raster, blend: Blend, kind: usize| -> Result<(), ImagingError> {
+            // libwebp may draw a candidate differently (no blending): kept only when it gives the canvas
+            let mut push = |s: &mut Board, r_: Raster, blend: Blend, kind: usize| -> Result<(), ImagingError> {
                 if rules.libwebp {
-                    // libwebp may draw it without blending, or not blend pixels inside a cleared frame: keep it
-                    // only when it gives the canvas
-                    let (over, lw, _) = how(k, &r, area, blend);
-                    let mut c = canvas(s.px.clone());
-                    c.draw(&frame_pixels(&r, fmt)?, area, over, lw);
-                    if !c.equal(&target) {
+                    let (over, lw, _) = how(k, &r_, area, blend);
+                    s.draw(&frame_pixels(&r_, fmt)?, area, over, lw);
+                    let same = s.equal_in(&target, union(r, area));
+                    #[cfg(test)]
+                    assert_eq!(same, s.equal(&target), "the narrow comparison");
+                    reset(s, &cur, area);
+                    apply(s, k);
+                    if !same {
                         return Ok(());
                     }
                 }
-                cands.push(Cand { raster: r, area, blend, d: k, kind });
+                cands.push(Cand { raster: r_, area, blend, d: k, kind });
                 Ok(())
             };
-            if let Some(r) = t.fit(&target.crop(area), area.2 as u32, area.3 as u32)? {
-                push(r, Blend::Source, kind)?;
+            if let Some(fr) = t.fit(&target.crop(area), area.2 as u32, area.3 as u32)? {
+                push(&mut scratch, fr, Blend::Source, kind)?;
             }
             if over_ok {
-                if let Some(px) = over_pixels(s, &target, area) {
-                    if let Some(r) = t.fit(&px, area.2 as u32, area.3 as u32)? {
-                        push(r, Blend::Over, if none { 3 } else { 2 })?;
+                if let Some(px) = over_pixels(&scratch, &target, area) {
+                    if let Some(fr) = t.fit(&px, area.2 as u32, area.3 as u32)? {
+                        push(&mut scratch, fr, Blend::Over, if none { 3 } else { 2 })?;
                     }
                 }
             }
+            reset(&mut scratch, &cur, area);
         }
-        // the smallest by the estimate, the first on a tie (identical rasters estimated once)
+        // the smallest by the estimate, the first on a tie (identical rasters estimated once; with one raster
+        // among the candidates, no estimate)
         let mut best: Option<(usize, u64)> = None;
         let mut seen: Vec<(usize, u64)> = Vec::new();
+        #[cfg(test)]
+        let worst = WORST.with(|w| w.get());
+        #[cfg(not(test))]
+        let worst = false;
+        let one = !worst && cands.iter().all(|c| c.raster == cands[0].raster);
         for (j, c) in cands.iter().enumerate() {
-            #[cfg(test)]
-            if c.kind == 0 && WORST.with(|w| w.get()) {
+            if one {
+                #[cfg(test)]
+                UNESTIMATED.with(|n| n.set(n.get() + 1));
+                best = Some((0, 0));
+                break;
+            }
+            if c.kind == 0 && worst {
                 continue;
             }
             let known = seen.iter().find(|&&(k, _)| cands[k].raster == c.raster).map(|&(_, e)| e);
@@ -429,8 +520,7 @@ pub(crate) fn rebuild(
                     e
                 }
             };
-            #[cfg(test)]
-            let e = if WORST.with(|w| w.get()) { u64::MAX - e } else { e };
+            let e = if worst { u64::MAX - e } else { e };
             if best.is_none_or(|(_, b)| e < b) {
                 best = Some((j, e));
             }
@@ -457,12 +547,17 @@ pub(crate) fn rebuild(
             all_given &= disposals[c.d] == own;
             out[i - 1].dispose = disposals[c.d];
         }
+        // the chosen frame drawn: `cur` changes inside the previous frame's rectangle and the frame's
         let (over, lw, key) = how(c.d, &c.raster, c.area, c.blend);
-        let mut next = canvas(states[c.d].px.clone());
-        next.draw(&frame_pixels(&c.raster, fmt)?, c.area, over, lw);
+        apply(&mut scratch, c.d);
+        before = scratch.crop(c.area);
+        scratch.draw(&frame_pixels(&c.raster, fmt)?, c.area, over, lw);
+        let changed = match parea {
+            Some(a) => union(a, c.area),
+            None => c.area,
+        };
+        cur.copy_area(&scratch, changed);
         prev_key = key;
-        before = states.into_iter().nth(c.d).expect("a state");
-        cur = next;
         let (x, y) = (c.area.0 as u32, c.area.1 as u32);
         out.push(AnimFrame { raster: c.raster, x, y, delay: given.delay, dispose: given.dispose, blend: c.blend });
     }
@@ -476,6 +571,13 @@ pub(crate) fn rebuild(
         last.dispose = Dispose::Background;
     }
     Ok(Some(out))
+}
+
+/// The bounding box of two rectangles.
+fn union(a: Area, b: Area) -> Area {
+    let (x0, y0) = (a.0.min(b.0), a.1.min(b.1));
+    let (x1, y1) = ((a.0 + a.2).max(b.0 + b.2), (a.1 + a.3).max(b.1 + b.3));
+    (x0, y0, x1 - x0, y1 - y0)
 }
 
 /// The area's pixels for an [`Blend::Over`] frame drawn on `s` to give `target`: unchanged pixels clear, changed

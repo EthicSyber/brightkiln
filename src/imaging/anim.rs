@@ -549,6 +549,19 @@ impl Canvases<'_> {
         Ok(())
     }
 
+    /// Composes the next frame and lends its canvas (8- or 16-bit RGBA, row after row), without making a raster
+    /// of it; `None` after the last frame.
+    pub(crate) fn step(&mut self) -> Option<Result<&[u8], ImagingError>> {
+        if self.next >= self.anim.frames.len() {
+            return None;
+        }
+        if let Err(e) = self.draw() {
+            self.next = self.anim.frames.len();
+            return Some(Err(e));
+        }
+        Some(Ok(&self.canvas))
+    }
+
     /// Composes the next frame without making a raster of it.
     pub(crate) fn advance(&mut self) -> Result<(), ImagingError> {
         if self.next < self.anim.frames.len() {

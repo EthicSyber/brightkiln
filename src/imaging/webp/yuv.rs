@@ -1,10 +1,10 @@
 //! YUV 4:2:0 to RGB as libwebp converts it: its "fancy" upsampling (each output row from the two nearest chroma
 //! rows, weighted 3:1, and the same across, as one 9-3-3-1 filter) or point sampling, then its integer
-//! conversion. Rows go straight into the raster's tiles, by bands through the [`Runner`].
+//! conversion. Rows go straight into the raster's tiles, by bands of [`TILE`] rows.
 
-use super::vp8::Planes;
-use crate::imaging::{ImagingError, PixelFormat, Raster, Runner, TILE};
-use std::sync::Arc;
+use super::vp8::MbRow;
+use crate::imaging::{ImagingError, PixelFormat, Raster, TILE};
+use std::sync::{Arc, OnceLock};
 
 /// libwebp's terms of the conversion, per sample value (`(v * c) >> 8` plus the constants), with 6 fraction bits.
 struct Terms {
@@ -101,95 +101,140 @@ fn convert16(y: &[u8; 16], uv: &[u32; 16]) -> [[u8; 16]; 3] {
     o
 }
 
-/// Converts one row from Y and packed chroma.
-fn convert(y: &[u8], uv: &[u32], out: &mut [u8], bpp: usize) {
+/// Converts one row (or part of one) from Y and packed chroma into pixels of `B` bytes (3 or 4; the fourth is left
+/// alone).
+#[inline(always)]
+fn convert<const B: usize>(y: &[u8], uv: &[u32], out: &mut [u8]) {
     let (yc, yt) = y.as_chunks::<16>();
     let (uc, ut) = uv.as_chunks::<16>();
-    let mut o = out.chunks_exact_mut(16 * bpp);
-    for ((yb, ub), ob) in yc.iter().zip(uc).zip(&mut o) {
+    let (oc, ot) = out.as_chunks_mut::<B>();
+    let (oc16, oc_rest) = oc.split_at_mut(yc.len() * 16);
+    for ((yb, ub), ob) in yc.iter().zip(uc).zip(oc16.chunks_exact_mut(16)) {
         let [r, g, b] = convert16(yb, ub);
-        for (j, px) in ob.chunks_exact_mut(bpp).enumerate() {
+        for (j, px) in ob.iter_mut().enumerate() {
             px[0] = r[j];
             px[1] = g[j];
             px[2] = b[j];
         }
     }
-    let n = yc.len() * 16;
-    for ((px, &yv), &c) in out[n * bpp..].chunks_exact_mut(bpp).zip(yt).zip(ut) {
+    debug_assert!(ot.is_empty());
+    for ((px, &yv), &c) in oc_rest.iter_mut().zip(yt).zip(ut) {
         put(px, yv, c);
     }
 }
 
-/// Converts the planes into an RGB raster, or RGBA with `alpha` (opaque without a plane). Rows past
-/// [`Planes::rows`] are zero; the rows before them are upsampled as if the image ended there.
-pub(crate) fn render(
-    p: &Planes,
-    alpha: Option<&[u8]>,
-    rgba: bool,
-    fancy_upsampling: bool,
-    runner: &Runner,
-) -> Result<Raster, ImagingError> {
-    let fmt = if rgba { PixelFormat::RGBA8 } else { PixelFormat::RGB8 };
-    let bpp = fmt.bytes_per_pixel();
-    let (width, height) = (p.width, p.height);
-    let shell = Raster::shell(width, height, fmt)?;
-    let (w, tile) = (width as usize, TILE as usize);
-    let tiles_x = w.div_ceil(tile);
-    let rows = p.rows as usize;
-    let uw = w.div_ceil(2);
-    let bands = runner.bands(height, TILE, |y0, bh| {
-        let bh = bh as usize;
-        let mut tiles: Vec<Vec<u8>> = Vec::with_capacity(tiles_x);
-        for tx in 0..tiles_x {
-            tiles.push(crate::imaging::raster::alloc_zeroed(tile.min(w - tx * tile) * bh * bpp)?);
+/// Where the planes' rows come from: the frame's macroblock rows (see [`MbRow`]).
+pub(crate) trait Rows: Sync {
+    /// Macroblock row `i` (only rows already decoded and filtered are asked for).
+    fn mb(&self, i: usize) -> &MbRow;
+}
+
+impl Rows for [MbRow] {
+    fn mb(&self, i: usize) -> &MbRow {
+        &self[i]
+    }
+}
+
+impl Rows for [OnceLock<MbRow>] {
+    fn mb(&self, i: usize) -> &MbRow {
+        self[i].get().expect("a band reads only finished rows")
+    }
+}
+
+/// What the conversion makes: the image's size, the planes' strides, RGBA or RGB, the upsampling.
+#[derive(Clone, Copy)]
+pub(crate) struct Layout {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) ys: usize,
+    pub(crate) uvs: usize,
+    pub(crate) rgba: bool,
+    pub(crate) fancy: bool,
+}
+
+impl Layout {
+    fn format(&self) -> PixelFormat {
+        if self.rgba {
+            PixelFormat::RGBA8
+        } else {
+            PixelFormat::RGB8
         }
-        let mut line = vec![0u8; w * bpp];
-        let mut c0 = vec![0u32; uw];
-        let mut c1 = vec![0u32; uw];
-        let mut uvl = vec![0u32; w];
-        let chroma = |k: usize, c: &mut [u32]| {
-            let (u, v) = (&p.u[k * p.uvs..k * p.uvs + uw], &p.v[k * p.uvs..k * p.uvs + uw]);
-            for ((d, &a), &b) in c.iter_mut().zip(u).zip(v) {
-                *d = a as u32 | (b as u32) << 16;
-            }
-        };
-        for r in 0..bh {
-            let yr = y0 as usize + r;
-            if yr >= rows {
-                break;
-            }
-            let ysrc = &p.y[yr * p.ys..yr * p.ys + w];
-            if fancy_upsampling {
-                let (near, far) = if yr == 0 || (yr & 1 == 1 && yr + 1 == rows) {
-                    let k = yr.saturating_sub(1) >> 1;
-                    (k, k)
-                } else if yr & 1 == 1 {
-                    (yr >> 1, (yr + 1) >> 1)
-                } else {
-                    (yr >> 1, (yr >> 1) - 1)
-                };
-                chroma(near, &mut c0);
-                chroma(far, &mut c1);
-                fancy(&c0, &c1, &mut uvl);
+    }
+}
+
+/// The tiles of the band of `bh` rows from row `y0` (a multiple of [`TILE`]), converted from `src`: RGB, or RGBA
+/// with `alpha` (opaque without a plane). Only the first `rows` pixel rows were decoded: rows past them are zero,
+/// and the rows before them are upsampled as if the image ended there.
+pub(crate) fn band<R: Rows + ?Sized>(
+    src: &R,
+    l: &Layout,
+    rows: usize,
+    alpha: Option<&[u8]>,
+    (y0, bh): (u32, u32),
+) -> Result<Vec<Vec<u8>>, ImagingError> {
+    let bpp = l.format().bytes_per_pixel();
+    let (w, tile) = (l.width as usize, TILE as usize);
+    let tiles_x = w.div_ceil(tile);
+    let uw = w.div_ceil(2);
+    let bh = bh as usize;
+    let mut tiles: Vec<Vec<u8>> = Vec::with_capacity(tiles_x);
+    for tx in 0..tiles_x {
+        tiles.push(crate::imaging::raster::alloc_zeroed(tile.min(w - tx * tile) * bh * bpp)?);
+    }
+    let mut c0 = vec![0u32; uw];
+    let mut c1 = vec![0u32; uw];
+    let mut uvl = vec![0u32; w];
+    let chroma = |k: usize, c: &mut [u32]| {
+        let (m, o) = (src.mb(k / 8), (k % 8) * l.uvs);
+        for ((d, &a), &b) in c.iter_mut().zip(&m.u[o..o + uw]).zip(&m.v[o..o + uw]) {
+            *d = a as u32 | (b as u32) << 16;
+        }
+    };
+    for r in 0..bh {
+        let yr = y0 as usize + r;
+        if yr >= rows {
+            break;
+        }
+        let ysrc = &src.mb(yr / 16).y[(yr % 16) * l.ys..(yr % 16) * l.ys + w];
+        if l.fancy {
+            let (near, far) = if yr == 0 || (yr & 1 == 1 && yr + 1 == rows) {
+                let k = yr.saturating_sub(1) >> 1;
+                (k, k)
+            } else if yr & 1 == 1 {
+                (yr >> 1, (yr + 1) >> 1)
             } else {
-                chroma(yr >> 1, &mut c0);
-                point(&c0, &mut uvl);
-            }
-            convert(ysrc, &uvl, &mut line, bpp);
-            if rgba {
-                let a = alpha.map(|a| &a[yr * w..(yr + 1) * w]);
-                for (x, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                (yr >> 1, (yr >> 1) - 1)
+            };
+            chroma(near, &mut c0);
+            chroma(far, &mut c1);
+            fancy(&c0, &c1, &mut uvl);
+        } else {
+            chroma(yr >> 1, &mut c0);
+            point(&c0, &mut uvl);
+        }
+        // straight into each tile's row
+        for (tx, t) in tiles.iter_mut().enumerate() {
+            let x0 = tx * tile;
+            let tw = tile.min(w - x0);
+            let out = &mut t[r * tw * bpp..(r + 1) * tw * bpp];
+            let (ys, uvs) = (&ysrc[x0..x0 + tw], &uvl[x0..x0 + tw]);
+            if l.rgba {
+                convert::<4>(ys, uvs, out);
+                let a = alpha.map(|a| &a[yr * w + x0..yr * w + x0 + tw]);
+                for (x, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     px[3] = a.map_or(255, |a| a[x]);
                 }
-            }
-            for (tx, t) in tiles.iter_mut().enumerate() {
-                let x0 = tx * tile;
-                let tw = tile.min(w - x0);
-                t[r * tw * bpp..(r + 1) * tw * bpp].copy_from_slice(&line[x0 * bpp..(x0 + tw) * bpp]);
+            } else {
+                convert::<3>(ys, uvs, out);
             }
         }
-        Ok(tiles)
-    })?;
+    }
+    Ok(tiles)
+}
+
+/// The raster from its bands' tiles, in order.
+pub(crate) fn assemble(l: &Layout, bands: Vec<Vec<Vec<u8>>>) -> Result<Raster, ImagingError> {
+    let shell = Raster::shell(l.width, l.height, l.format())?;
     let mut all = Vec::with_capacity(shell.tile_count());
     for tiles in bands {
         all.extend(tiles.into_iter().map(Arc::new));

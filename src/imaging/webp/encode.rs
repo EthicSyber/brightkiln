@@ -553,6 +553,16 @@ pub(crate) fn encode_file(
 /// The largest width or height of a lossy (VP8) image.
 pub(crate) const MAX_LOSSY_SIDE: u32 = 16383;
 
+/// The raster as the colour conversion reads it: itself when it is 8-bit sRGB RGB or RGBA, else converted to
+/// RGBA (`own` holds the converted raster).
+fn csp_source<'a>(r: &'a Raster, own: &'a mut Option<Raster>) -> Result<&'a Raster, ImagingError> {
+    let fmt = r.format();
+    if (fmt == PixelFormat::RGBA8 || fmt == PixelFormat::RGB8) && fmt.space == ColorSpace::Srgb {
+        return Ok(r);
+    }
+    Ok(own.insert(r.convert(PixelFormat::RGBA8, &Default::default())?))
+}
+
 /// The raster as 8-bit sRGB RGBA bytes.
 fn rgba(r: &Raster) -> Result<Vec<u8>, ImagingError> {
     let fmt = r.format();
@@ -633,10 +643,10 @@ pub(crate) fn vp8_stream(
     opts: &EncodeOptions,
     l: &LossyOptions,
 ) -> Result<(Vec<u8>, Option<Vec<u8>>), ImagingError> {
-    let px = rgba(r)?;
     let runner = Runner::new(opts.threads);
-    let (src, plane) = csp::convert(&px, r.width(), r.height(), opts.exact, &runner)?;
-    drop(px);
+    let mut own = None;
+    let (src, plane) = csp::convert(csp_source(r, &mut own)?, opts.exact, &runner)?;
+    drop(own);
     let (vp8, alph) = frame_and_alpha(&src, plane.as_deref(), (&params(l, quality256(l)), &alpha_params(l)), &runner)?;
     Ok((vp8.data, alph))
 }
@@ -741,11 +751,12 @@ fn lossy_file(
             "a lossy WebP image is at most {MAX_LOSSY_SIDE} x {MAX_LOSSY_SIDE} pixels; this one is {w} x {h}"
         )));
     }
-    let px = rgba(r)?;
     let runner = Runner::new(opts.threads);
-    let (src, plane) = csp::convert(&px, w, h, opts.exact, &runner)?;
-    let keep_px = matches!(l.target, Target::Psnr(_));
-    let px = if keep_px { px } else { Vec::new() };
+    let mut own = None;
+    let (src, plane) = csp::convert(csp_source(r, &mut own)?, opts.exact, &runner)?;
+    drop(own);
+    // the source's pixels only for a PSNR target
+    let px = if matches!(l.target, Target::Psnr(_)) { rgba(r)? } else { Vec::new() };
     let chunks = meta_chunks(meta, opts);
     let ap = alpha_params(l);
     let q0 = quality256(l);

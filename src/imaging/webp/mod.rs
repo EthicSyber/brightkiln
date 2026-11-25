@@ -77,6 +77,7 @@ mod anim;
 mod csp;
 mod encode;
 mod lanes;
+mod lossy_dec;
 mod riff;
 mod transform;
 mod vp8;
@@ -166,7 +167,9 @@ pub struct DecodeOptions {
     /// samples (default true); false takes each chroma sample for its 2 x 2 pixels, as `dwebp -nofancy` does.
     pub fancy_upsampling: bool,
     /// Threads to undo the lossless transforms, convert lossy images to RGB and fill the tiles on (0, the
-    /// default, for one per core). The result is the same for every thread count.
+    /// default, for one per core); a lossy image of 1 024 macroblocks or more (about 0.26 MP) decodes as a
+    /// pipeline on them: its tokens read on the calling thread, the reconstruction, the loop filter and the
+    /// conversion behind it, the alpha plane beside. The result is the same for every thread count.
     pub threads: usize,
 }
 
@@ -601,16 +604,7 @@ fn lossy(
     opts: &DecodeOptions,
     warnings: &mut Vec<ImagingError>,
 ) -> Result<Raster, ImagingError> {
-    let c = f.image;
-    let mut planes = vp8::decode(c.data, c.data_at(), &opts.limits, opts.strict, warnings)?;
-    damaged(planes.damage.take(), &c, opts, warnings)?;
-    let mut plane = None;
-    if let (true, Some(a)) = (alpha, f.alph) {
-        let mut ad = alpha::decode(&a, planes.width, planes.height, &opts.limits, opts.strict, warnings)?;
-        damaged(ad.damage.take(), &a, opts, warnings)?;
-        plane = Some(ad.plane);
-    }
-    yuv::render(&planes, plane.as_deref(), alpha, opts.fancy_upsampling, &Runner::new(opts.threads))
+    lossy_dec::decode(&f.image, f.alph.as_ref(), alpha, opts, warnings)
 }
 
 /// Reads the metadata chunks, turning the raster as the EXIF orientation says when asked to.

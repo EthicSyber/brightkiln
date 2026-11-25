@@ -902,12 +902,25 @@ fn apply_cache(refs: &mut [Ref], px: &[u32], bits: u32) {
     }
 }
 
-/// The cache size (0 for none) that makes `refs` smallest under one group, up to `max` bits.
-fn choose_cache(refs: &[Ref], px: &[u32], max: u32) -> (u32, f32) {
+/// The cache size (0 for none) that makes `refs` smallest under one group, up to `max` bits. On several threads
+/// each size is counted on its own ([`cache_histo`], the same histograms); on one, all sizes in one pass.
+fn choose_cache(refs: &[Ref], px: &[u32], max: u32, runner: &Runner) -> Result<(u32, f32), ImagingError> {
     if max == 0 {
-        return (0, cache_cost(refs, px, 0));
+        return Ok((0, cache_cost(refs, px, 0)));
     }
     let t = flog_table();
+    if runner.threads() > 1 {
+        #[cfg(test)]
+        CACHE_BY_SIZE.with(|n| n.set(n.get() + 1));
+        let costs = runner.items(max as usize + 1, |b| Ok(cache_histo(refs, px, b as u32).est(t)))?;
+        let mut best = (f32::INFINITY, 0);
+        for (b, &c) in costs.iter().enumerate() {
+            if c < best.0 {
+                best = (c, b as u32);
+            }
+        }
+        return Ok((best.1, best.0));
+    }
     // the symbols no cache changes, counted once
     let mut base = Histo::new(0);
     for r in refs {
@@ -960,7 +973,52 @@ fn choose_cache(refs: &[Ref], px: &[u32], max: u32) -> (u32, f32) {
             best = (c, b as u32);
         }
     }
-    (best.1, best.0)
+    Ok((best.1, best.0))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many cache choices counted each size on its own.
+    pub(crate) static CACHE_BY_SIZE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many images wrote their symbols in pieces on threads.
+    pub(crate) static SYMBOLS_IN_PIECES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The histogram of `refs` with a `b`-bit cache (0 for none), counted as [`choose_cache`] counts all sizes at once:
+/// the symbols no cache changes, then each literal as a cache hit or a literal.
+fn cache_histo(refs: &[Ref], px: &[u32], b: u32) -> Histo {
+    let mut h = Histo::new(b);
+    let mut cache = vec![0u32; if b > 0 { 1 << b } else { 0 }];
+    let mut p = 0;
+    for r in refs {
+        match r.len {
+            0 | CACHE => {
+                let v = px[p];
+                if b > 0 {
+                    let k = cache_key(v, b) as usize;
+                    if cache[k] == v {
+                        h.g[LITERALS + LENGTH_CODES + k] += 1;
+                    } else {
+                        h.add(&Ref { len: 0, v });
+                        cache[k] = v;
+                    }
+                } else {
+                    h.add(&Ref { len: 0, v });
+                }
+                p += 1;
+            }
+            n => {
+                h.add(r);
+                if b > 0 {
+                    for &v in &px[p..p + n as usize] {
+                        cache[cache_key(v, b) as usize] = v;
+                    }
+                }
+                p += n as usize;
+            }
+        }
+    }
+    h
 }
 
 /// The estimated bits of `refs` under one group with a `bits`-bit cache.
@@ -1129,14 +1187,16 @@ fn references(
     refs: &mut Vec<Ref>,
     runner: &Runner,
 ) -> Result<u32, ImagingError> {
-    let choose = |refs: &[Ref]| match force_cache {
-        Some(b) => b.min(11) as u32,
-        None => choose_cache(refs, px, cfg.cache).0,
+    let choose = |refs: &[Ref]| -> Result<u32, ImagingError> {
+        Ok(match force_cache {
+            Some(b) => b.min(11) as u32,
+            None => choose_cache(refs, px, cfg.cache, runner)?.0,
+        })
     };
     refs.clear();
     refs.extend(px.iter().map(|&v| Ref { len: 0, v }));
     if cfg.off {
-        let bits = choose(refs);
+        let bits = choose(refs)?;
         apply_cache(refs, px, bits);
         return Ok(bits);
     }
@@ -1149,21 +1209,24 @@ fn references(
         Some(m) => greedy(&f, |i| (m.dist[i] as usize, m.len[i] as usize), &mut alt),
         None => greedy(&f, |i| f.find(i), &mut alt),
     }
-    let bits = choose(&alt);
-    let mut cost = cache_cost(refs, px, bits);
-    let c = cache_cost(&alt, px, bits);
-    if c < cost {
-        cost = c;
+    let bits = choose(&alt)?;
+    // literals only, the matches, and runs (the pixel to the left or above), compared in that order
+    let mut runs = Vec::new();
+    if cfg.depth > 0 {
+        let rf = Finder { cfg: LzCfg { depth: 0, ..*cfg }, ..f.clone_shallow() };
+        greedy(&rf, |i| rf.find(i), &mut runs);
+    }
+    let sets: [&[Ref]; 3] = [refs, &alt, &runs];
+    let n = if cfg.depth > 0 { 3 } else { 2 };
+    let costs = runner.items(n, |k| Ok(cache_cost(sets[k], px, bits)))?;
+    let mut cost = costs[0];
+    if costs[1] < cost {
+        cost = costs[1];
         std::mem::swap(refs, &mut alt);
     }
-    if cfg.depth > 0 {
-        let runs = Finder { cfg: LzCfg { depth: 0, ..*cfg }, ..f.clone_shallow() };
-        greedy(&runs, |i| runs.find(i), &mut alt);
-        let c = cache_cost(&alt, px, bits);
-        if c < cost {
-            cost = c;
-            std::mem::swap(refs, &mut alt);
-        }
+    if n == 3 && costs[2] < cost {
+        cost = costs[2];
+        std::mem::swap(refs, &mut runs);
     }
     drop(f);
     if let Some(m) = m {
@@ -1184,7 +1247,7 @@ fn references(
             }
         }
     }
-    let bits = choose(refs);
+    let bits = choose(refs)?;
     apply_cache(refs, px, bits);
     Ok(bits)
 }
@@ -1578,44 +1641,73 @@ fn entropy_image(
             write_code(bw, c);
         }
     }
-    let mut p = 0usize;
-    for r in &refs {
-        let (x, y) = (p % xs, p / xs);
-        let g = if mbits == 31 { &codes[0] } else { &codes[assign[(y >> mbits) * tw + (x >> mbits)] as usize] };
-        let [cg, cr, cb, ca, cd] = &g.c;
-        match r.len {
-            0 => {
-                let v = r.v;
-                let gs = ((v >> 8) & 0xFF) as usize;
-                let rs = ((v >> 16) & 0xFF) as usize;
-                let bs = (v & 0xFF) as usize;
-                let a = (v >> 24) as usize;
-                bw.put(cg.codes[gs] as u32, cg.lens[gs] as u32);
-                bw.put(cr.codes[rs] as u32, cr.lens[rs] as u32);
-                bw.put(cb.codes[bs] as u32, cb.lens[bs] as u32);
-                bw.put(ca.codes[a] as u32, ca.lens[a] as u32);
-                st.literals += 1;
-            }
-            CACHE => {
-                let s = LITERALS + LENGTH_CODES + r.v as usize;
-                bw.put(cg.codes[s] as u32, cg.lens[s] as u32);
-                st.cache_hits += 1;
-            }
-            len => {
-                let (s, e, ev) = prefix(len);
-                let s = LITERALS + s as usize;
-                bw.put(cg.codes[s] as u32, cg.lens[s] as u32);
-                bw.put(ev, e);
-                let (s, e, ev) = prefix(r.v);
-                bw.put(cd.codes[s as usize] as u32, cd.lens[s as usize] as u32);
-                bw.put(ev, e);
-                st.backrefs += 1;
-                if r.v <= 120 {
-                    st.short_distances += 1;
+    // the symbols: in pieces on several threads (each into its own writer, appended in order), else in one go
+    let emit = |rs: &[Ref], mut p: usize, bw: &mut BitW, st: &mut ImgStats| {
+        for r in rs {
+            let (x, y) = (p % xs, p / xs);
+            let g = if mbits == 31 { &codes[0] } else { &codes[assign[(y >> mbits) * tw + (x >> mbits)] as usize] };
+            let [cg, cr, cb, ca, cd] = &g.c;
+            match r.len {
+                0 => {
+                    let v = r.v;
+                    let gs = ((v >> 8) & 0xFF) as usize;
+                    let rs = ((v >> 16) & 0xFF) as usize;
+                    let bs = (v & 0xFF) as usize;
+                    let a = (v >> 24) as usize;
+                    bw.put(cg.codes[gs] as u32, cg.lens[gs] as u32);
+                    bw.put(cr.codes[rs] as u32, cr.lens[rs] as u32);
+                    bw.put(cb.codes[bs] as u32, cb.lens[bs] as u32);
+                    bw.put(ca.codes[a] as u32, ca.lens[a] as u32);
+                    st.literals += 1;
+                }
+                CACHE => {
+                    let s = LITERALS + LENGTH_CODES + r.v as usize;
+                    bw.put(cg.codes[s] as u32, cg.lens[s] as u32);
+                    st.cache_hits += 1;
+                }
+                len => {
+                    let (s, e, ev) = prefix(len);
+                    let s = LITERALS + s as usize;
+                    bw.put(cg.codes[s] as u32, cg.lens[s] as u32);
+                    bw.put(ev, e);
+                    let (s, e, ev) = prefix(r.v);
+                    bw.put(cd.codes[s as usize] as u32, cd.lens[s as usize] as u32);
+                    bw.put(ev, e);
+                    st.backrefs += 1;
+                    if r.v <= 120 {
+                        st.short_distances += 1;
+                    }
                 }
             }
+            p += r.pixels();
         }
-        p += r.pixels();
+    };
+    const PIECE: usize = 1 << 16;
+    if coder.runner.threads() > 1 && refs.len() > 2 * PIECE {
+        #[cfg(test)]
+        SYMBOLS_IN_PIECES.with(|n| n.set(n.get() + 1));
+        let mut starts = Vec::with_capacity(refs.len().div_ceil(PIECE));
+        let mut p = 0;
+        for (k, r) in refs.iter().enumerate() {
+            if k.is_multiple_of(PIECE) {
+                starts.push(p);
+            }
+            p += r.pixels();
+        }
+        let parts = coder.runner.items(starts.len(), |k| {
+            let (mut b, mut s) = (BitW::new(), ImgStats::default());
+            emit(&refs[k * PIECE..((k + 1) * PIECE).min(refs.len())], starts[k], &mut b, &mut s);
+            Ok((b, s))
+        })?;
+        for (b, s) in parts {
+            bw.append(&b);
+            st.literals += s.literals;
+            st.cache_hits += s.cache_hits;
+            st.backrefs += s.backrefs;
+            st.short_distances += s.short_distances;
+        }
+    } else {
+        emit(&refs, 0, bw, &mut st);
     }
     Ok(st)
 }
@@ -2314,7 +2406,8 @@ pub(crate) fn stream(
     let kinds = candidates(argb, wu, s, palette, indexed);
     let mut best: Option<Encoded> = None;
     let tries: Vec<Encoded> = if kinds.len() > 1 {
-        runner.items(kinds.len(), |k| encode_kind(kinds[k], wu, hu, argb, palette, s, &runner.single()))?
+        let each = runner.with_threads(runner.threads() / kinds.len());
+        runner.items(kinds.len(), |k| encode_kind(kinds[k], wu, hu, argb, palette, s, &each))?
     } else {
         vec![encode_kind(kinds[0], wu, hu, argb, palette, s, runner)?]
     };
@@ -2332,4 +2425,34 @@ pub(crate) fn stream(
     let mut stats = best.stats;
     stats.bytes = out.len() as u64;
     Ok((out, stats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imaging::webp::webp_fix::photo;
+
+    /// The parts that run on threads (cache sizes one by one, the symbols in pieces, the candidate costs) give the
+    /// one-thread stream, and were taken.
+    #[test]
+    fn threads_give_the_one_thread_stream() {
+        let img = photo(640, 480, false, 5);
+        let noisy: Vec<u32> =
+            img.px.iter().enumerate().map(|(i, &p)| p ^ ((i as u32).wrapping_mul(2_654_435_761) >> 29)).collect();
+        for px in [&img.px, &noisy] {
+            for effort in [1u8, 3, 5] {
+                let s = Settings { effort, exact: false, reduce: true, alpha: false, force: Force::default() };
+                let (one, _) = stream(640, 480, Pixels::Argb(px), &s, &Runner::new(1)).unwrap();
+                let (c0, s0) = (CACHE_BY_SIZE.with(|n| n.get()), SYMBOLS_IN_PIECES.with(|n| n.get()));
+                for threads in [2, 4] {
+                    let (many, _) = stream(640, 480, Pixels::Argb(px), &s, &Runner::new(threads)).unwrap();
+                    assert!(one == many, "effort {effort}, {threads} threads");
+                }
+                assert!(CACHE_BY_SIZE.with(|n| n.get()) > c0, "cache sizes on threads");
+                if effort == 1 && std::ptr::eq(px, &noisy) {
+                    assert!(SYMBOLS_IN_PIECES.with(|n| n.get()) > s0, "symbols in pieces");
+                }
+            }
+        }
+    }
 }

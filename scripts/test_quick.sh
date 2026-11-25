@@ -81,6 +81,8 @@ done < "$LIST"
 # profiles: one thread unless the workload says otherwise; `sample` takes 6 seconds of a 12-second run
 if [ -n "$PROFILES" ]; then
     if command -v sample > /dev/null; then
+        # a fresh build of the workloads (4k4c: cargo once kept an older one after a tarball was applied)
+        touch tests/imaging_profile.rs
         cargo test --release --no-default-features --test imaging_profile --no-run > /dev/null 2>&1
         B="$(ls -t target/release/deps/imaging_profile-* | grep -v '\.d$' | head -1)"
         for t in $PROFILES; do

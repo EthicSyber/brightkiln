@@ -64,10 +64,15 @@ threads, each run checked to give the one-thread file).
 
 ## Profiling on the Mac (`sample`)
 
-`tests/imaging_profile.rs` holds ignored workloads (an untimed setup, then about `BK_PROFILE_SECS` seconds of
-work, 10 by default; one thread where the operation has a thread option): `lossy_decode` (the codec bench's lossy
-file), `lossy_decode_ours` (our encoder's, quality 75), `gif_quantize`, `to_indexed_mapping` (the mapping alone),
-`gif_animation` (the bench's 8-frame photo GIF), `lossy_encode_q75e4`, `lossy_encode_q90e4`, `lossy_encode_q75e6`.
+`tests/imaging_profile.rs` holds ignored workloads (an untimed setup, then about `BK_PROFILE_SECS` seconds of work,
+10 by default; one thread where the operation has a thread option, unless the name says otherwise): `lossy_decode`
+(the codec bench's lossy file) and `lossy_decode_ours` (our encoder's, quality 75), both on all threads (the
+decoder's default), `lossy_decode_ours_1t` (one thread), `lossy_decode_alpha` (our file of the alpha picture, all
+threads), `gif_quantize`, `to_indexed_mapping` (the mapping alone), `gif_animation` (the bench's 8-frame photo GIF),
+`lossy_encode_q75e4`, `lossy_encode_q90e4`, `lossy_encode_q75e6`, and on all threads `lossy_encode_q75e4_all` and
+`lossy_encode_alpha_q75e4_all`; `apng_layout_photo` and `webp_lossy_layout_photo` (the codec bench's photo animation
+written with the optimized frame layout, APNG and lossy WebP). `scripts/test_quick.sh` samples the ones
+`dev/quick.txt` lists.
 `xctrace` needs the full Xcode; macOS's own `sample` needs nothing, and must finish before the program does (else
 it writes nothing), so it starts after the setup and stops well before the end:
 

@@ -1,27 +1,46 @@
 //! VP8 key frames, as RFC 6386 describes them and libwebp decodes them: the frame header, the boolean decoder,
 //! intra modes, tokens, dequantization, the inverse transforms and intra prediction, into Y, U and V planes. Each
-//! macroblock row is filtered ([`vp8_filter`](super::vp8_filter)) right after it is reconstructed; prediction
-//! only ever reads the unfiltered samples kept aside.
+//! macroblock row goes into its own [`MbRow`] and is filtered ([`vp8_filter`](super::vp8_filter)) once it is
+//! reconstructed, with the row above it; prediction only ever reads the unfiltered samples kept aside, so the
+//! filter can run behind the reconstruction on another thread ([`lossy_dec`](super::lossy_dec)).
 
 use super::vp8_filter::{self, FInfo};
 use crate::imaging::tiff::soft;
 use crate::imaging::{ImagingError, Limits};
 
-/// The decoded planes of a frame, padded to whole macroblocks.
+/// The decoded planes of a frame, padded to whole macroblocks (the lib tests compare them with the encoder's
+/// reconstruction).
+#[cfg(test)]
 pub(crate) struct Planes {
     pub(crate) width: u32,
     pub(crate) height: u32,
-    /// Luma, `ys` bytes per row (the macroblock rows decoded, at least `rows` pixel rows).
+    /// Luma, `ys` bytes per row (the macroblock rows decoded).
     pub(crate) y: Vec<u8>,
     pub(crate) u: Vec<u8>,
     pub(crate) v: Vec<u8>,
-    pub(crate) ys: usize,
-    /// The chroma planes' stride.
-    pub(crate) uvs: usize,
-    /// Pixel rows decoded in full (all of them unless the data was damaged).
-    pub(crate) rows: u32,
     /// The damage that stopped decoding, if any.
     pub(crate) damage: Option<ImagingError>,
+}
+
+impl MbRow {
+    /// A row of `mbw` macroblocks, all zeros (an allocation failure reported at byte `at`).
+    pub(crate) fn alloc(mbw: usize, at: u64) -> Result<MbRow, ImagingError> {
+        Ok(MbRow {
+            y: alloc(16 * 16 * mbw, at)?,
+            u: alloc(8 * 8 * mbw, at)?,
+            v: alloc(8 * 8 * mbw, at)?,
+            finfo: vec![FInfo::default(); mbw],
+        })
+    }
+}
+
+/// One macroblock row of the planes: 16 rows of luma (`ys` bytes each), 8 of each chroma plane (`uvs`), and the
+/// row's filter parameters, one per macroblock.
+pub(crate) struct MbRow {
+    pub(crate) y: Vec<u8>,
+    pub(crate) u: Vec<u8>,
+    pub(crate) v: Vec<u8>,
+    pub(crate) finfo: Vec<FInfo>,
 }
 
 /// The planes being decoded, with their strides (luma `ys`, chroma `uvs`).
@@ -409,8 +428,122 @@ pub(crate) fn alloc(n: usize, at: u64) -> Result<Vec<u8>, ImagingError> {
     Ok(v)
 }
 
-/// Decodes a VP8 key frame (the payload of a `VP8 ` chunk, starting at byte `at` of the file). Damage in the
-/// macroblock data is returned in [`Planes::damage`] with the rows before it.
+/// A VP8 key frame being decoded macroblock row by macroblock row (the payload of a `VP8 ` chunk, starting at
+/// byte `at` of the file).
+pub(crate) struct Frame<'a> {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) mbw: usize,
+    pub(crate) mbh: usize,
+    /// The luma and chroma strides.
+    pub(crate) ys: usize,
+    pub(crate) uvs: usize,
+    /// 0 no loop filter, 1 simple, 2 normal.
+    pub(crate) filter_type: u8,
+    at: u64,
+    br: Bool<'a>,
+    parts: Vec<Bool<'a>>,
+    dec: Dec,
+    /// The reconstruction's state, when the frame reconstructs its own rows ([`Frame::row`]).
+    rec: Recon,
+}
+
+impl<'a> Frame<'a> {
+    /// Reads the frame's headers and checks its size against `limits`.
+    pub(crate) fn open(
+        d: &'a [u8],
+        at: u64,
+        limits: &Limits,
+        strict: bool,
+        warnings: &mut Vec<ImagingError>,
+    ) -> Result<Frame<'a>, ImagingError> {
+        let (hd, br, parts) = headers(d, at, strict, warnings)?;
+        let (width, height) = (hd.width, hd.height);
+        if width == 0 || height == 0 {
+            return Err(ImagingError::format("VP8 image has no pixels").at(at + 6));
+        }
+        limits.check(width as u64, height as u64).map_err(|e| e.at(at + 6))?;
+        let mbw = width.div_ceil(16) as usize;
+        let mbh = height.div_ceil(16) as usize;
+        let (ys, uvs) = (mbw * 16, mbw * 8);
+        let filter_type = hd.filter_type;
+        let dec = Dec { hd, intra_t: vec![DC_PRED; 4 * mbw], nz_t: vec![Nz::default(); mbw] };
+        let rec = Recon::new(mbw);
+        Ok(Frame { width, height, mbw, mbh, ys, uvs, filter_type, at, br, parts, dec, rec })
+    }
+
+    /// The reconstruction's state for a frame whose rows are reconstructed elsewhere ([`Recon::row`]).
+    pub(crate) fn recon(&self) -> Recon {
+        Recon::new(self.mbw)
+    }
+
+    /// A buffer for one row's modes and coefficients ([`Frame::read`]).
+    pub(crate) fn new_tokens(&self) -> Result<Tokens, ImagingError> {
+        let mut coeffs = Vec::new();
+        coeffs
+            .try_reserve_exact(self.mbw)
+            .map_err(|_| ImagingError::limit("not enough memory for the image").at(self.at))?;
+        coeffs.resize(self.mbw, [0i16; 384]);
+        Ok(Tokens {
+            mbs: vec![Mb::default(); self.mbw],
+            codes: vec![(0, 0); self.mbw],
+            coeffs,
+            finfo: vec![FInfo::default(); self.mbw],
+        })
+    }
+
+    /// Reads the modes and tokens of macroblock row `mby` (rows are read in order) into `t`, whose coefficients
+    /// must be all zero ([`Recon::row`] leaves them so). On damage it returns the error that stopped it; the rows
+    /// before are whole.
+    pub(crate) fn read(&mut self, mby: usize, t: &mut Tokens) -> Result<(), ImagingError> {
+        self.dec.modes_row(&mut self.br, &mut t.mbs);
+        if self.br.eof {
+            return Err(ImagingError::format("VP8 first partition ends early").at(self.br.offset()));
+        }
+        let n = self.parts.len();
+        let tb = &mut self.parts[mby & (n - 1)];
+        if !self.dec.tokens_row(tb, t) {
+            return Err(ImagingError::format("VP8 token partition ends early").at(tb.offset()));
+        }
+        Ok(())
+    }
+
+    /// A row buffer for [`Frame::row`] (all zeros).
+    pub(crate) fn new_row(&self) -> Result<MbRow, ImagingError> {
+        MbRow::alloc(self.mbw, self.at)
+    }
+
+    /// Reads and reconstructs macroblock row `mby` (rows in order) into `out`, not filtered, with `t` as the
+    /// tokens' buffer ([`Frame::read`], then [`Recon::row`]).
+    pub(crate) fn row(&mut self, mby: usize, t: &mut Tokens, out: &mut MbRow) -> Result<(), ImagingError> {
+        self.read(mby, t)?;
+        self.rec.row(mby, t, out);
+        Ok(())
+    }
+}
+
+/// One macroblock row's modes, coefficients (dequantized, with the transform codes of its blocks) and filter
+/// parameters, read ahead of its reconstruction.
+pub(crate) struct Tokens {
+    mbs: Vec<Mb>,
+    /// The luma and chroma transform codes ([`Dec::residuals`]).
+    codes: Vec<(u32, u32)>,
+    coeffs: Vec<[i16; 384]>,
+    finfo: Vec<FInfo>,
+}
+
+/// Loop-filters a reconstructed macroblock row `cur` of a frame with filter type `filter_type`, together with the
+/// bottom of `prev`, the row above it (none for the first row). Rows are filtered in order: the row above must be
+/// filtered already, and its bottom rows are final only once `cur` is.
+pub(crate) fn filter(filter_type: u8, (ys, uvs): (usize, usize), prev: Option<&mut MbRow>, cur: &mut MbRow) {
+    if filter_type > 0 {
+        vp8_filter::mb_row(filter_type, (ys, uvs), prev, cur);
+    }
+}
+
+/// Decodes a VP8 key frame into whole planes, one thread. Damage in the macroblock data is returned in
+/// [`Planes::damage`] with the rows before it.
+#[cfg(test)]
 pub(crate) fn decode(
     d: &[u8],
     at: u64,
@@ -418,61 +551,30 @@ pub(crate) fn decode(
     strict: bool,
     warnings: &mut Vec<ImagingError>,
 ) -> Result<Planes, ImagingError> {
-    let (hd, mut br, mut parts) = headers(d, at, strict, warnings)?;
-    let (width, height) = (hd.width, hd.height);
-    if width == 0 || height == 0 {
-        return Err(ImagingError::format("VP8 image has no pixels").at(at + 6));
-    }
-    limits.check(width as u64, height as u64).map_err(|e| e.at(at + 6))?;
-    let mbw = width.div_ceil(16) as usize;
-    let mbh = height.div_ceil(16) as usize;
-    let (ys, uvs) = (mbw * 16, mbw * 8);
-    // reserved whole, filled row by row (a frame cut short touches only what it decodes)
-    let reserve = |n: usize| -> Result<Vec<u8>, ImagingError> {
-        let mut v = Vec::new();
-        v.try_reserve_exact(n).map_err(|_| ImagingError::limit("not enough memory for the image").at(at))?;
-        Ok(v)
-    };
-    let mut out = Yuv { y: reserve(ys * mbh * 16)?, u: reserve(uvs * mbh * 8)?, v: reserve(uvs * mbh * 8)?, ys, uvs };
-    let mut dec = Dec {
-        hd: &hd,
-        mbw,
-        mbs: vec![Mb::default(); mbw],
-        intra_t: vec![DC_PRED; 4 * mbw],
-        nz_t: vec![Nz::default(); mbw],
-        top_y: vec![0; ys],
-        top_u: vec![0; uvs],
-        top_v: vec![0; uvs],
-        finfo: vec![FInfo::default(); mbw],
-        wy: [0; BPS * 17],
-        wu: [0; BPS * 9],
-        wv: [0; BPS * 9],
-    };
+    let mut f = Frame::open(d, at, limits, strict, warnings)?;
+    let (mut y, mut u, mut v) = (Vec::new(), Vec::new(), Vec::new());
+    let mut prev: Option<MbRow> = None;
     let mut damage = None;
-    let mut done = 0;
-    for mby in 0..mbh {
-        out.y.resize((mby + 1) * 16 * ys, 0);
-        out.u.resize((mby + 1) * 8 * uvs, 0);
-        out.v.resize((mby + 1) * 8 * uvs, 0);
-        dec.modes_row(&mut br);
-        if br.eof {
-            damage = Some(ImagingError::format("VP8 first partition ends early").at(br.offset()));
+    let mut t = f.new_tokens()?;
+    for mby in 0..f.mbh {
+        let mut r = f.new_row()?;
+        if let Err(e) = f.row(mby, &mut t, &mut r) {
+            damage = Some(e);
             break;
         }
-        let n = parts.len();
-        let tb = &mut parts[mby & (n - 1)];
-        if !dec.row(tb, mby, &mut out) {
-            damage = Some(ImagingError::format("VP8 token partition ends early").at(tb.offset()));
-            break;
+        filter(f.filter_type, (f.ys, f.uvs), prev.as_mut(), &mut r);
+        if let Some(p) = prev.replace(r) {
+            y.extend_from_slice(&p.y);
+            u.extend_from_slice(&p.u);
+            v.extend_from_slice(&p.v);
         }
-        if hd.filter_type > 0 {
-            vp8_filter::row(hd.filter_type, &dec.finfo, mby, &mut out);
-        }
-        done = mby + 1;
     }
-    let rows = (done as u32 * 16).min(height);
-    let Yuv { y, u, v, .. } = out;
-    Ok(Planes { width, height, y, u, v, ys, uvs, rows, damage })
+    if let Some(p) = prev {
+        y.extend_from_slice(&p.y);
+        u.extend_from_slice(&p.u);
+        v.extend_from_slice(&p.v);
+    }
+    Ok(Planes { width: f.width, height: f.height, y, u, v, damage })
 }
 
 /// The work buffers' stride.
@@ -480,31 +582,32 @@ pub(crate) const BPS: usize = 32;
 /// Where the work buffers' (0, 0) is: one row and eight columns in.
 pub(crate) const ORG: usize = BPS + 8;
 
-/// The decoder's state between macroblocks.
-struct Dec<'h> {
-    hd: &'h Header,
-    mbw: usize,
-    /// The modes of the current row.
-    mbs: Vec<Mb>,
+/// The reader's state between macroblocks: the headers and the contexts along the row above.
+struct Dec {
+    hd: Header,
     /// The 4x4 modes along the bottom of the row above (16x16 modes count as their 4x4 twins).
     intra_t: Vec<u8>,
     nz_t: Vec<Nz>,
+}
+
+/// The reconstruction's state between macroblocks.
+pub(crate) struct Recon {
+    mbw: usize,
     /// The unfiltered bottom rows of the macroblock row above.
     top_y: Vec<u8>,
     top_u: Vec<u8>,
     top_v: Vec<u8>,
-    finfo: Vec<FInfo>,
     /// Work buffers: a macroblock with the row above and four columns left of it.
     wy: [u8; BPS * 17],
     wu: [u8; BPS * 9],
     wv: [u8; BPS * 9],
 }
 
-impl Dec<'_> {
+impl Dec {
     /// Reads the modes of one macroblock row from partition 0.
-    fn modes_row(&mut self, br: &mut Bool) {
+    fn modes_row(&mut self, br: &mut Bool, mbs: &mut [Mb]) {
         let mut left = [DC_PRED; 4];
-        for (x, mb) in self.mbs.iter_mut().enumerate() {
+        for (x, mb) in mbs.iter_mut().enumerate() {
             let top = &mut self.intra_t[4 * x..4 * x + 4];
             mb.seg = match self.hd.map {
                 Some(p) => {
@@ -582,37 +685,19 @@ impl Dec<'_> {
         }
     }
 
-    /// Reads the tokens of one macroblock row and reconstructs it into the planes; false when the partition
-    /// ran out.
-    fn row(&mut self, tb: &mut Bool, mby: usize, out: &mut Yuv) -> bool {
-        let (ys, uvs) = (out.ys, out.uvs);
+    /// Reads the tokens of one macroblock row into `t` (its modes read already); false when the partition ran out.
+    fn tokens_row(&mut self, tb: &mut Bool, t: &mut Tokens) -> bool {
         let mut nz_l = Nz::default();
-        let mut coeffs = [0i16; 384];
-        // the left edge of the row
-        for j in 0..16 {
-            self.wy[ORG + j * BPS - 1] = 129;
-        }
-        for j in 0..8 {
-            self.wu[ORG + j * BPS - 1] = 129;
-            self.wv[ORG + j * BPS - 1] = 129;
-        }
-        if mby > 0 {
-            self.wy[ORG - BPS - 1] = 129;
-            self.wu[ORG - BPS - 1] = 129;
-            self.wv[ORG - BPS - 1] = 129;
-        } else {
-            self.wy[ORG - BPS - 1..ORG - BPS + 20].fill(127);
-            self.wu[ORG - BPS - 1..ORG - BPS + 8].fill(127);
-            self.wv[ORG - BPS - 1..ORG - BPS + 8].fill(127);
-        }
-        for mbx in 0..self.mbw {
-            let mb = self.mbs[mbx];
+        let Tokens { mbs, codes, coeffs, finfo } = t;
+        for (mbx, ((mb, code), (c, fi))) in
+            mbs.iter().zip(codes.iter_mut()).zip(coeffs.iter_mut().zip(finfo)).enumerate()
+        {
             let skip = match self.hd.skip_prob {
                 Some(_) => mb.skip,
                 None => false,
             };
             let (nzy, nzuv) = if !skip {
-                self.residuals(tb, &mb, mbx, &mut nz_l, &mut coeffs)
+                self.residuals(tb, mb, mbx, &mut nz_l, c)
             } else {
                 nz_l.y = [false; 4];
                 nz_l.u = [false; 2];
@@ -630,32 +715,11 @@ impl Dec<'_> {
             if tb.eof {
                 return false;
             }
+            *code = (nzy, nzuv);
             if self.hd.filter_type > 0 {
                 let mut f = self.hd.filter[mb.seg as usize][mb.i4 as usize];
                 f.inner |= (nzy | nzuv) != 0;
-                self.finfo[mbx] = f;
-            }
-            self.reconstruct(&mb, mbx, mby, nzy, nzuv, &coeffs);
-            // back to all zeros for the next macroblock: only blocks with a code hold anything
-            for n in 0..16 {
-                if code_at(nzy, n) != 0 {
-                    coeffs[n * 16..n * 16 + 16].fill(0);
-                }
-            }
-            for n in 0..8 {
-                if code_at(nzuv << 16, n) != 0 {
-                    coeffs[(16 + n) * 16..(17 + n) * 16].fill(0);
-                }
-            }
-            // out to the planes
-            for j in 0..16 {
-                let o = (mby * 16 + j) * ys + mbx * 16;
-                out.y[o..o + 16].copy_from_slice(&self.wy[ORG + j * BPS..ORG + j * BPS + 16]);
-            }
-            for j in 0..8 {
-                let o = (mby * 8 + j) * uvs + mbx * 8;
-                out.u[o..o + 8].copy_from_slice(&self.wu[ORG + j * BPS..ORG + j * BPS + 8]);
-                out.v[o..o + 8].copy_from_slice(&self.wv[ORG + j * BPS..ORG + j * BPS + 8]);
+                *fi = f;
             }
         }
         true
@@ -718,6 +782,69 @@ impl Dec<'_> {
             }
         }
         (nzy, nzuv)
+    }
+}
+
+impl Recon {
+    fn new(mbw: usize) -> Recon {
+        Recon {
+            mbw,
+            top_y: vec![0; mbw * 16],
+            top_u: vec![0; mbw * 8],
+            top_v: vec![0; mbw * 8],
+            wy: [0; BPS * 17],
+            wu: [0; BPS * 9],
+            wv: [0; BPS * 9],
+        }
+    }
+
+    /// Reconstructs macroblock row `mby` (rows in order) from its tokens `t` into `out` (not filtered), and leaves
+    /// `t`'s coefficients all zero again.
+    pub(crate) fn row(&mut self, mby: usize, t: &mut Tokens, out: &mut MbRow) {
+        let (ys, uvs) = (16 * self.mbw, 8 * self.mbw);
+        // the left edge of the row
+        for j in 0..16 {
+            self.wy[ORG + j * BPS - 1] = 129;
+        }
+        for j in 0..8 {
+            self.wu[ORG + j * BPS - 1] = 129;
+            self.wv[ORG + j * BPS - 1] = 129;
+        }
+        if mby > 0 {
+            self.wy[ORG - BPS - 1] = 129;
+            self.wu[ORG - BPS - 1] = 129;
+            self.wv[ORG - BPS - 1] = 129;
+        } else {
+            self.wy[ORG - BPS - 1..ORG - BPS + 20].fill(127);
+            self.wu[ORG - BPS - 1..ORG - BPS + 8].fill(127);
+            self.wv[ORG - BPS - 1..ORG - BPS + 8].fill(127);
+        }
+        out.finfo.copy_from_slice(&t.finfo);
+        for (mbx, (mb, (&(nzy, nzuv), coeffs))) in t.mbs.iter().zip(t.codes.iter().zip(t.coeffs.iter_mut())).enumerate()
+        {
+            self.reconstruct(mb, mbx, mby, nzy, nzuv, coeffs);
+            // back to all zeros for the next row: only blocks with a code hold anything
+            for n in 0..16 {
+                if code_at(nzy, n) != 0 {
+                    coeffs[n * 16..n * 16 + 16].fill(0);
+                }
+            }
+            for n in 0..8 {
+                if code_at(nzuv << 16, n) != 0 {
+                    coeffs[(16 + n) * 16..(17 + n) * 16].fill(0);
+                }
+            }
+            // out to the planes
+            for j in 0..16 {
+                let o = j * ys + mbx * 16;
+                out.y[o..o + 16].copy_from_slice(&self.wy[ORG + j * BPS..ORG + j * BPS + 16]);
+            }
+            for j in 0..8 {
+                let o = j * uvs + mbx * 8;
+                out.u[o..o + 8].copy_from_slice(&self.wu[ORG + j * BPS..ORG + j * BPS + 8]);
+                out.v[o..o + 8].copy_from_slice(&self.wv[ORG + j * BPS..ORG + j * BPS + 8]);
+            }
+        }
     }
 
     /// Predicts and reconstructs one macroblock into the work buffers, then keeps its bottom rows for the row

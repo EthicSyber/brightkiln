@@ -198,7 +198,18 @@ module others will reuse.
   rasters are estimated once; strict `<` keeps the first on a tie. A frame with no candidate (a dead end) or every
   frame chosen as given gives `None`: the writer writes the frames as given. The last frame keeps its disposal.
 - Test switches (lib tests only): `CHOSEN` (kinds: as given, Source, Over, 1 x 1), `WORST` (largest estimate,
-  never the frame as given), `DEAD_ENDS`, `ALL_GIVEN`.
+  never the frame as given), `DEAD_ENDS`, `ALL_GIVEN`, `NARROW`, `UNESTIMATED`.
+- 4k4c: the rebuild works inside rectangles. `Canvases::step` lends the composed canvas (no raster made); `target`
+  copies only the rectangles the given frames change (the frame before's, for its disposal, and this one's).
+  `cur` always shows the canvas before (equal under "both clear"), so every state and the target differ from it
+  only inside `r` (that rectangle and the previous chosen frame's): `Board::diff_in` / `equal_in` look there, and
+  give the whole-canvas answer (lib tests assert it on every call). States and candidates are drawn on one
+  scratch canvas and taken back (`apply`: the disposal; `reset`: copy back from `cur`); `before` keeps only the
+  chosen frame's rectangle. A frame whose candidates are all one raster is chosen without an estimate.
+- 4k4c2 (WebP): writing the frames as given after the rebuilt animation reuses the rebuilt frames' chunks
+  (`Memo`, by frame index) where `same_frame` holds: the same raster, or 8-bit sRGB RGB and RGBA of the same
+  pixels (the encoders read both alike; a lib test checks it). Frames at odd offsets come out of the rebuild as
+  the widened frames written as given, so this second pass no longer encodes them again (test counter `REUSED`).
 - APNG (`apng_enc.rs`): `prepared` (checks, images in the order written, `prepare`, `unify`) and `write(anim,
   &Prepared, o, cap)` (the old body, bytes unchanged; `None` once the output passes `cap`) split the old writer.
   `optimized` builds the rebuild's input from the prepared images (sRGB only: other spaces compose converted) with
@@ -469,6 +480,57 @@ module others will reuse.
   (`VP8L`, or `ALPH` + `VP8 `), the smaller of its kinds, and checks its side (16 383 when lossy); `Out::stream`
   holds those chunks, copied into `ANMF` as they are. Lossy frames use `lossy` or the default `LossyOptions`, never
   a target.
+
+## The lossy decode pipeline (`webp/lossy_dec.rs`, 4k4a)
+
+- `vp8::Frame::open` reads the headers (and checks the limits). `Frame::read(mby, &mut Tokens)` reads one
+  macroblock row's modes and tokens (`Tokens`: modes, transform codes, dequantized coefficients, `FInfo`s; its
+  coefficients must be all zero, and `Recon::row` leaves them so); `Recon::row(mby, &mut Tokens, &mut MbRow)`
+  reconstructs it into its own `MbRow` (16 luma rows, 8 of each chroma plane, the `FInfo`s); `Frame::row` does
+  both with the frame's own `Recon`. `vp8::filter(type, strides, prev, cur)` loop-filters a row with the bottom 4
+  rows of the row above (`vp8_filter::mb_row`; the macroblock top edge gathers its lines from both buffers,
+  `top_edge` / `top_edge_uv`). A row is final once the row below it is filtered. `vp8_filter::row` (whole planes,
+  the encoder's auto filter) splits the planes and runs the same code. `vp8::decode` (whole `Planes`) is test-only.
+- `yuv::band(&impl Rows, &Layout, rows, alpha, (y0, bh))` converts one band of `TILE` rows straight into its tiles
+  (`Rows` for `[MbRow]` and `[OnceLock<MbRow>]`; `convert::<3>` / `convert::<4>` per tile row), `yuv::assemble`
+  makes the raster.
+- `lossy_dec::decode`: frames under 1 024 macroblocks, or one thread, decode row after row and convert on the
+  Runner (as before). Otherwise `pipelined`: the calling thread reads rows into a channel (4 ahead; spent `Tokens`
+  come back on another channel); one thread reconstructs (`recon_stage`) and one filters (`Filt`), the same thread
+  with fewer than 4; final rows go into `Vec<OnceLock<MbRow>>`, signalled by `State { done, ended, alpha, abandon }`
+  through a mutex and condvar; the `ALPH` plane decodes on its own thread when one is left (else on the calling
+  thread after its rows); the other threads, and the calling thread when done, take bands in order and wait until
+  row `y0 + bh` is known (its chroma and whether it exists): `done * 16 > y0 + bh`, or the filter ended. `rows` is
+  then `min(done * 16, height)`, the same answer for every row the band converts. Errors keep the one-thread order:
+  a row's allocation (the reader's `Tokens` or the reconstruction's `MbRow`, by row), that row's damage, the alpha
+  plane's warnings, error and damage, then the bands. When the result will be an error (`damaged` says so for the
+  frame's or the plane's damage, or an allocation failed), `abandon` stops the bands from being converted, as one
+  thread never converts them (a 16 383 x 16 383 header with no data took over a second without this). `Finish`
+  guards mark a stage ended when it returns or panics, so no thread waits for ever.
+- The filter's chroma: U and V of a macroblock go through one 16-lane kernel (`normal_uv`, `top_edge_uv`: U in
+  lanes 0 to 7, V in 8 to 15); `map` and `lane` are plain loops (`array::from_fn` showed as a call in the profile).
+- Test switch: `lossy_dec::PIPELINED` (thread-local count); the lib test compares 1 to 8 threads on whole, cut and
+  alpha-damaged files; `vp8_filter`'s test compares the fused chroma with each plane alone.
+
+## The lossy encoder's serial parts (4k4b)
+
+- `csp::convert(&Raster, exact, runner)` reads 8-bit sRGB RGB or RGBA rows from the raster's tiles inside its bands
+  (`raw_row`, RGB widened to opaque RGBA per row); the alpha plane comes out of the luma bands, and is kept only
+  when a pixel is not opaque. Other formats are converted to RGBA8 first (`encode::csp_source`); the whole RGBA
+  copy (`rgba`) is made only for a PSNR target.
+- `alpha_enc::encode` runs its filter tries at once with the Runner's threads shared among them
+  (`Runner::with_threads(threads / tries)`); `vp8l_enc::stream` shares them among its transform kinds the same
+  way. Inside the VP8L encoder, on more than one thread: `choose_cache` counts each cache size on its own
+  (`cache_histo`, the same histograms as the one-pass count; test counter `CACHE_BY_SIZE`), `references` costs its
+  literal, match and run candidates at once, and `entropy_image` writes its symbols in pieces of 65 536 references,
+  each into its own `BitW`, appended in order (`SYMBOLS_IN_PIECES`). One thread keeps the one-pass forms.
+- `BoolEnc::put` renormalizes in one shift (`shift_out`: one `carry` per bit set that leaves the top of `bottom`,
+  as RFC 6386's loop carries bit by bit; a byte out when `bit_count` runs out); a lib test compares it with the
+  bit-by-bit writer (`BoolRef`, test-only) on streams of every kind, `finish` included.
+- On more than one thread, `Enc::write_tokens_on_threads` walks the tokens of a group of rows (4 per walking
+  thread) at once, each row from its top contexts (found by a walk without tokens), into lists of
+  `prob << 1 | bit` (`Record`), and each partition's coder runs on a thread of its own over its rows' lists in
+  order (test counter `TOKENS_ON_THREADS`). One thread walks and codes in one go as before.
 
 ## Reference material
 

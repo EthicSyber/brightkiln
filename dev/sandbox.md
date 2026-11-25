@@ -399,3 +399,55 @@ GitHub). None of this applies on the maintainer's Mac.
   their tests against the 4k1 library ("no field named `precision`") while the release benches had rebuilt. The
   apply command is `tar xmf` (CLAUDE.md); after an `xf`, `touch` the sources (`find src tests fuzz/fuzz_targets
   -name '*.rs' -exec touch {} +`) or `cargo clean`.
+
+## The lossy decode pipeline (4k4a1)
+
+- The golden decode kit: `/home/claude/scripts/mkcorpus.py` (skimage photos at several sizes, odd and tiny sizes,
+  noise, an alpha disc with garbage under clear pixels, a gradient alpha; 10 cwebp settings each, and 3 img2webp
+  animations: 123 files) and `/home/claude/golden/gdec.rs` (every file whole and cut at 30, 60 and 90%, fancy and
+  point upsampling, partial or not, on 1, 2, 3, 4 and 8 threads, flagging any thread count that differs; plus our
+  encoder's files with 0 to 3 partitions): 2 064 lines, the same for the base and the new build.
+- On the sandbox's 2 cores the pipeline gave 130 to 99 ms (test writer's file) and 78 to 64 ms (ours, q75): the
+  Mac's cores decide the real gain.
+- A closure returning two `&mut` parts of its argument hits lifetime errors (`split_at_mut` inside a closure): use
+  a small `fn` instead.
+- The full `cargo test` caught what the golden check could not: `decode_robust`'s huge-header test (a
+  16 383 x 16 383 frame with no data) timed out, because the pipeline converted every band before the damage
+  error came back. Speed tests of error paths matter as much as the bytes.
+- 4k4a fuzz rates (no crash): `decode_webp` (now decoding on 1 and 3 threads and comparing everything) about 10
+  runs/s on 101 corpus seeds under 64 KB (6 173 in 10 minutes); `decode_animation` about 28 runs/s; `decode_image`
+  about 11 500 runs/s.
+- The golden encode kit for 4k4b: `/home/claude/golden/genc.rs` (the corpus sources cropped to 400 x 300, the full
+  disc, the astronaut as grey, RGB16, RGBA16 and RGBA8: every quality 5 to 100 at efforts 0 to 6, 20 option sets
+  (segments, SNS, filter strengths, sharpness, simple filter, auto filter, partitions, alpha quality, filter and
+  effort, size and PSNR targets), exact, and lossless efforts 0 to 9 (7 to 9 on small sources only), each on 1 and
+  3 threads): 848 lines.
+
+## The encoder's serial parts (4k4b1)
+
+- The golden encode kit (`/home/claude/golden/genc.rs`, 848 lines) gave the same lines for c0c3fa0 and 4k4b1 on 1
+  and 3 threads; lossless efforts 7 to 9 only on sources under 20 000 pixels (our VP8L encoder is slow there).
+- Thread-sharing inside nested `Runner::items` calls is fine (each call starts its own scoped threads), but a
+  runner given to tries as `single()` hid all the encoder's parallel parts: profile the threads' call trees, not
+  only the totals (`__ulock_wait` was 40% of the alpha profile: idle threads joining).
+
+## Frame layout inside rectangles (4k4c)
+
+- The golden animation kit: `/home/claude/golden/gani.rs` (made animations in RGB8, RGBA8 and RGB16: sprites cut
+  from another picture with every disposal and blend, whole canvases and the same cropped by `from_canvases`,
+  noise frames, odd offsets and a first frame not covering the canvas; a palette animation; three img2webp files)
+  written as APNG and as WebP (efforts 6 and 0, lossy, lossy with alpha quality 50, `Smaller`) with both layouts.
+- A narrow comparison that must give the whole-canvas answer is best checked by asserting it inside the code under
+  `cfg(test)`: every lib test that writes an animation then checks it, at no cost to release builds.
+- The shortcut "one raster among the candidates, no estimate" rarely fires for APNG and WebP frames already
+  small (the Background state's diff is another raster); it fires for frames that change everywhere.
+- 4k4 fuzz rates (no crash): `webp_lossy_roundtrip` 5 458 runs in 10 minutes from 240 random seeds,
+  `webp_roundtrip` 18 159 in 10 minutes, `animation_roundtrip` 11 120 in 10 minutes (120 seeds each),
+  `decode_animation` 13 757 in 5 minutes, `decode_webp` 3 565 in 5 minutes.
+- A test's own arithmetic overflows in debug builds too: 4k4b1's `threads_give_the_one_thread_stream` multiplied a
+  `u32` index by a large odd constant and passed the release QUICK check, then failed the debug `cargo test`. Use
+  `wrapping_mul` in test-data generators.
+- 4k4c gave nothing on the Mac: callgrind of the bench's animation scaled down (`/home/claude/golden/glay.rs`,
+  optimized against as given) showed WebP writing every frame twice (`direct` for the rebuilt and the as-given
+  animation, each a full encode) and APNG spending its extra third in `fit` and the estimates. Profile the
+  whole operation, old against new, before choosing what to speed up.

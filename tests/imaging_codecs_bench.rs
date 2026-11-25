@@ -5,7 +5,8 @@
 //! the test-made file's size in brackets; the JPEG row is decode only; the first two WebP lossless rows decode
 //! files made by the tests' own VP8L writer, the "enc" rows encode with `webp::encode` at its default effort and
 //! decode that file; the lossy rows decode files made by the tests' own VP8 writer, the second with a
-//! VP8L-compressed ALPH chunk). The GIF rows: one 6-megapixel frame, and animations on a 6-megapixel canvas of 8
+//! VP8L-compressed ALPH chunk, then our encoder's at quality 75, on all threads and on one, with the FNV-1a of
+//! the decoded pixels). The GIF rows: one 6-megapixel frame, and animations on a 6-megapixel canvas of 8
 //! frames (the whole picture, then 7 tiles of 1000 x 1000 from it moving across the canvas), decoded with
 //! `gif::decode_animated` and written with `gif::encode_animated` (sizes against the frames' raw pixels); the
 //! compose row makes all 8 canvases of the art animation. The APNG and animated WebP rows write and read the same
@@ -313,6 +314,23 @@ fn drow(name: &str, r: &Raster, file: &[u8], dec: impl Fn(&[u8])) {
     println!("  {name:28} decode {d:8.1}  {:15}  size {pct:6.1}%", "");
 }
 
+/// A lossy WebP decode row: all threads (the default), one thread, and the FNV-1a of the decoded pixels (the
+/// same on every thread count, checked).
+fn lrow(name: &str, r: &Raster, file: &[u8]) {
+    let o1 = webp::DecodeOptions { threads: 1, ..Default::default() };
+    let px = webp::decode(file, &o1).unwrap().raster.to_bytes();
+    assert_eq!(webp::decode(file, &Default::default()).unwrap().raster.to_bytes(), px);
+    let h = px.iter().fold(0xcbf29ce484222325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3));
+    let d = best(|| {
+        webp::decode(file, &Default::default()).unwrap();
+    });
+    let d1 = best(|| {
+        webp::decode(file, &o1).unwrap();
+    });
+    let pct = file.len() as f64 / r.byte_size() as f64 * 100.0;
+    println!("  {name:28} decode {d:8.1}  1 thread {d1:7.1}  size {pct:6.1}%  {h:016x}");
+}
+
 /// The animation rows alone: `-- --ignored --nocapture animation_layouts`.
 #[test]
 #[ignore]
@@ -535,16 +553,18 @@ fn codecs_speed_and_size() {
     let want = webp_vp8_fix::rgb(&rec, true);
     let f = webp_vp8_fix::lossy(&payload);
     assert_eq!(webp::decode(&f, &wo).unwrap().raster.to_bytes(), want);
-    drow("lossy, photo (RGB)", &rgb, &f, |f| {
-        webp::decode(f, &wo).unwrap();
-    });
+    lrow("lossy, photo (RGB)", &rgb, &f);
     let a: Vec<u8> = rgba.to_bytes().iter().skip(3).step_by(4).copied().collect();
     let al = webp_vp8_fix::alph(&a, W, H, 1, 1, 0, &webp_fix::Opts::default());
     let f = webp_vp8_fix::lossy_alpha(&payload, &al, W, H);
     assert_eq!(webp::decode(&f, &wo).unwrap().raster.to_bytes(), webp_vp8_fix::with_alpha(&want, &a));
-    drow("lossy + ALPH, photo (RGBA)", &rgba, &f, |f| {
-        webp::decode(f, &wo).unwrap();
-    });
+    lrow("lossy + ALPH, photo (RGBA)", &rgba, &f);
+    // our encoder's files (quality 75, effort 4), the profile's `lossy_decode_ours`
+    let lo = webp::EncodeOptions { lossy: Some(webp::LossyOptions::default()), ..Default::default() };
+    let f = webp::encode(&rgb, &ImageMeta::default(), &lo).unwrap();
+    lrow("lossy, ours q75 (RGB)", &rgb, &f);
+    let f = webp::encode(&rgba, &ImageMeta::default(), &lo).unwrap();
+    lrow("lossy, ours q75 (RGBA)", &rgba, &f);
     println!("GIF");
     let go = gif::EncodeOptions::default();
     let gd = gif::DecodeOptions::default();

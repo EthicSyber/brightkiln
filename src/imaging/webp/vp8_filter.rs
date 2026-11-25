@@ -2,7 +2,7 @@
 //! filter on luma and chroma, each macroblock's left edge, inner vertical edges, top edge and inner horizontal
 //! edges in that order, macroblock by macroblock.
 
-use super::vp8::Yuv;
+use super::vp8::{MbRow, Yuv};
 
 /// A macroblock's filter parameters.
 #[derive(Clone, Copy, Debug, Default)]
@@ -26,12 +26,21 @@ type L = [i16; 16];
 
 #[inline(always)]
 fn lane(r: &Lines, k: usize) -> L {
-    std::array::from_fn(|j| r[k][j] as i16)
+    let mut o = [0i16; 16];
+    for (o, &v) in o.iter_mut().zip(&r[k]) {
+        *o = v as i16;
+    }
+    o
 }
 
+/// `f` over the 16 lanes, as a plain loop (`array::from_fn` was left as a call: 4j2b1).
 #[inline(always)]
 fn map(f: impl Fn(usize) -> i16) -> L {
-    std::array::from_fn(f)
+    let mut o = [0i16; 16];
+    for (j, v) in o.iter_mut().enumerate() {
+        *v = f(j);
+    }
+    o
 }
 
 /// Whether any lane of the mask `m` is set.
@@ -81,7 +90,7 @@ fn simple_k(r: &mut Lines, t2: i32) -> bool {
 /// pixel can have changed.
 #[inline(always)]
 fn normal_k(r: &mut Lines, t2: i32, it: i32, hev: i32, mb: bool) -> bool {
-    let x: [L; 8] = std::array::from_fn(|k| lane(r, k));
+    let x: [L; 8] = [lane(r, 0), lane(r, 1), lane(r, 2), lane(r, 3), lane(r, 4), lane(r, 5), lane(r, 6), lane(r, 7)];
     let [p3, p2, p1, p0, q0, q1, q2, q3] = &x;
     let (it, hev) = (it as i16, hev as i16);
     let e = edge_mask(p1, p0, q0, q1, t2 as i16);
@@ -140,11 +149,47 @@ fn normal_k(r: &mut Lines, t2: i32, it: i32, hev: i32, mb: bool) -> bool {
     true
 }
 
+/// A filter kernel over gathered lines; true when a pixel may have changed. The two kernels are plain structs
+/// with an always-inlined `run`, so they inline into the gathering code (closures there were left as calls).
+trait Kernel: Copy {
+    fn run(self, r: &mut Lines) -> bool;
+}
+
+/// The simple filter at twice-the-limit-plus-one `t2`.
+#[derive(Clone, Copy)]
+struct Simple(i32);
+
+impl Kernel for Simple {
+    #[inline(always)]
+    fn run(self, r: &mut Lines) -> bool {
+        simple_k(r, self.0)
+    }
+}
+
+/// The normal filter: `t2`, the interior limit, the high edge variance threshold, and whether it is a macroblock
+/// edge.
+#[derive(Clone, Copy)]
+struct Normal(i32, i32, i32, bool);
+
+impl Kernel for Normal {
+    #[inline(always)]
+    fn run(self, r: &mut Lines) -> bool {
+        normal_k(r, self.0, self.1, self.2, self.3)
+    }
+}
+
+#[cfg(test)]
+impl<F: Fn(&mut Lines) -> bool + Copy> Kernel for F {
+    fn run(self, r: &mut Lines) -> bool {
+        self(r)
+    }
+}
+
 /// Gathers the `n` (at most 16) lines across the edge whose first q0 pixel is `i`: a vertical edge (between
 /// columns, lines `s` apart) or a horizontal one (between rows `s` apart); runs `f` and puts them back unless it
 /// says nothing changed.
 #[inline(always)]
-fn edge(p: &mut [u8], i: usize, s: usize, vertical: bool, n: usize, f: impl FnOnce(&mut Lines) -> bool) {
+fn edge(p: &mut [u8], i: usize, s: usize, vertical: bool, n: usize, f: impl Kernel) {
     let mut r: Lines = [[0; 16]; 8];
     if vertical {
         // each line's 8 bytes as a word, two 8 x 8 byte transposes, then the rows of `r` (lines past `n` zero)
@@ -160,7 +205,7 @@ fn edge(p: &mut [u8], i: usize, s: usize, vertical: bool, n: usize, f: impl FnOn
             row[..8].copy_from_slice(&w[0][k].to_le_bytes());
             row[8..].copy_from_slice(&w[1][k].to_le_bytes());
         }
-        if !f(&mut r) {
+        if !f.run(&mut r) {
             return;
         }
         for (k, row) in r.iter().enumerate() {
@@ -178,7 +223,7 @@ fn edge(p: &mut [u8], i: usize, s: usize, vertical: bool, n: usize, f: impl FnOn
         for (k, row) in r.iter_mut().enumerate() {
             row[..n].copy_from_slice(&p[base + k * s..base + k * s + n]);
         }
-        if !f(&mut r) {
+        if !f.run(&mut r) {
             return;
         }
         for (k, row) in r.iter().enumerate().take(7).skip(1) {
@@ -204,13 +249,13 @@ fn transpose8(w: &mut [u64; 8]) {
 
 /// The simple filter along one edge of `n` pixels at `i`: `vertical` for an edge between columns.
 fn simple(p: &mut [u8], i: usize, stride: usize, vertical: bool, n: usize, thresh: i32) {
-    edge(p, i, stride, vertical, n, |r| simple_k(r, 2 * thresh + 1));
+    edge(p, i, stride, vertical, n, Simple(2 * thresh + 1));
 }
 
 /// The normal filter along one edge (`mb`: a macroblock edge, else an inner one).
 fn normal(p: &mut [u8], i: usize, stride: usize, vertical: bool, n: usize, f: &Params, mb: bool) {
     let thresh = if mb { f.limit + 4 } else { f.limit };
-    edge(p, i, stride, vertical, n, |r| normal_k(r, 2 * thresh + 1, f.ilevel, f.hev, mb));
+    edge(p, i, stride, vertical, n, Normal(2 * thresh + 1, f.ilevel, f.hev, mb));
 }
 
 struct Params {
@@ -219,15 +264,57 @@ struct Params {
     hev: i32,
 }
 
-/// Filters macroblock row `mby` (already reconstructed) of the planes, `filter_type` 1 (simple) or 2 (normal).
+/// Filters macroblock row `mby` (already reconstructed, the rows above filtered) of whole planes, `filter_type`
+/// 1 (simple) or 2 (normal); the encoder's auto filter uses it (chroma planes may be empty for the simple filter).
 pub(crate) fn row(filter_type: u8, finfo: &[FInfo], mby: usize, out: &mut Yuv) {
     let Yuv { y, u, v, ys, uvs } = out;
     let (ys, uvs) = (*ys, *uvs);
+    fn split(p: &mut [u8], mby: usize, rows: usize, s: usize) -> (Option<&mut [u8]>, &mut [u8]) {
+        let n = p.len();
+        let (head, tail) = p.split_at_mut((mby * rows * s).min(n));
+        let m = tail.len();
+        let cur = &mut tail[..(rows * s).min(m)];
+        if mby == 0 {
+            (None, cur)
+        } else {
+            let at = head.len().saturating_sub(4 * s);
+            (Some(&mut head[at..]), cur)
+        }
+    }
+    let (ty, cy) = split(y, mby, 16, ys);
+    let (tu, cu) = split(u, mby, 8, uvs);
+    let (tv, cv) = split(v, mby, 8, uvs);
+    let top = ty.map(|ty| [ty, tu.unwrap_or_default(), tv.unwrap_or_default()]);
+    filter_mbs(filter_type, finfo, top, [cy, cu, cv], (ys, uvs));
+}
+
+/// Filters one decoded macroblock row with the bottom of the row above it (see [`super::vp8::filter`]).
+pub(crate) fn mb_row(filter_type: u8, strides: (usize, usize), prev: Option<&mut MbRow>, cur: &mut MbRow) {
+    let (ys, uvs) = strides;
+    let top = prev.map(|p| {
+        let (ly, lu, lv) = (p.y.len(), p.u.len(), p.v.len());
+        [&mut p.y[ly - 4 * ys..], &mut p.u[lu - 4 * uvs..], &mut p.v[lv - 4 * uvs..]]
+    });
+    let MbRow { y, u, v, finfo } = cur;
+    filter_mbs(filter_type, finfo, top, [y, u, v], strides);
+}
+
+/// The filter over one macroblock row: `top` holds the 4 rows just above it (luma, U, V), `cur` the row itself
+/// (16 luma rows, 8 chroma rows).
+fn filter_mbs(
+    filter_type: u8,
+    finfo: &[FInfo],
+    mut top: Option<[&mut [u8]; 3]>,
+    cur: [&mut [u8]; 3],
+    strides: (usize, usize),
+) {
+    let (ys, uvs) = strides;
+    let [y, u, v] = cur;
     for (mbx, f) in finfo.iter().enumerate() {
         if f.limit == 0 {
             continue;
         }
-        let yo = mby * 16 * ys + mbx * 16;
+        let yo = mbx * 16;
         let limit = f.limit as i32;
         if filter_type == 1 {
             if mbx > 0 {
@@ -238,8 +325,9 @@ pub(crate) fn row(filter_type: u8, finfo: &[FInfo], mby: usize, out: &mut Yuv) {
                     simple(y, yo + 4 * k, ys, true, 16, limit);
                 }
             }
-            if mby > 0 {
-                simple(y, yo, ys, false, 16, limit + 4);
+            if let Some([ty, _, _]) = top.as_mut() {
+                let t2 = 2 * (limit + 4) + 1;
+                top_edge(ty, y, yo, ys, 16, Simple(t2));
             }
             if f.inner {
                 for k in 1..4 {
@@ -248,32 +336,125 @@ pub(crate) fn row(filter_type: u8, finfo: &[FInfo], mby: usize, out: &mut Yuv) {
             }
         } else {
             let pr = Params { limit, ilevel: f.ilevel as i32, hev: f.hev as i32 };
-            let uo = mby * 8 * uvs + mbx * 8;
+            let uo = mbx * 8;
+            // U and V share the parameters: their 8 lines go through one 16-lane kernel
             if mbx > 0 {
                 normal(y, yo, ys, true, 16, &pr, true);
-                normal(u, uo, uvs, true, 8, &pr, true);
-                normal(v, uo, uvs, true, 8, &pr, true);
+                normal_uv((u, v), uo, uvs, true, &pr, true);
             }
             if f.inner {
                 for k in 1..4 {
                     normal(y, yo + 4 * k, ys, true, 16, &pr, false);
                 }
-                normal(u, uo + 4, uvs, true, 8, &pr, false);
-                normal(v, uo + 4, uvs, true, 8, &pr, false);
+                normal_uv((u, v), uo + 4, uvs, true, &pr, false);
             }
-            if mby > 0 {
-                normal(y, yo, ys, false, 16, &pr, true);
-                normal(u, uo, uvs, false, 8, &pr, true);
-                normal(v, uo, uvs, false, 8, &pr, true);
+            if let Some([ty, tu, tv]) = top.as_mut() {
+                let t2 = 2 * (pr.limit + 4) + 1;
+                let k = Normal(t2, pr.ilevel, pr.hev, true);
+                top_edge(ty, y, yo, ys, 16, k);
+                top_edge_uv((tu, tv), (u, v), uo, uvs, k);
             }
             if f.inner {
                 for k in 1..4 {
                     normal(y, yo + 4 * k * ys, ys, false, 16, &pr, false);
                 }
-                normal(u, uo + 4 * uvs, uvs, false, 8, &pr, false);
-                normal(v, uo + 4 * uvs, uvs, false, 8, &pr, false);
+                normal_uv((u, v), uo + 4 * uvs, uvs, false, &pr, false);
             }
         }
+    }
+}
+
+/// The normal filter along one edge of 8 pixels at `i` in both chroma planes, U in lanes 0 to 7 and V in 8 to 15
+/// (the same pixels as two 8-lane calls: the planes are independent).
+fn normal_uv((u, v): (&mut [u8], &mut [u8]), i: usize, s: usize, vertical: bool, f: &Params, mb: bool) {
+    let thresh = if mb { f.limit + 4 } else { f.limit };
+    let k = Normal(2 * thresh + 1, f.ilevel, f.hev, mb);
+    let mut r: Lines = [[0; 16]; 8];
+    if vertical {
+        let line = |j: usize| i + j * s - 4;
+        let mut w = [[0u64; 8]; 2];
+        let [w0, w1] = &mut w;
+        for (j, (a, b)) in w0.iter_mut().zip(w1.iter_mut()).enumerate() {
+            let at = line(j);
+            *a = u64::from_le_bytes(u[at..at + 8].try_into().unwrap());
+            *b = u64::from_le_bytes(v[at..at + 8].try_into().unwrap());
+        }
+        transpose8(&mut w[0]);
+        transpose8(&mut w[1]);
+        for (k, row) in r.iter_mut().enumerate() {
+            row[..8].copy_from_slice(&w[0][k].to_le_bytes());
+            row[8..].copy_from_slice(&w[1][k].to_le_bytes());
+        }
+        if !k.run(&mut r) {
+            return;
+        }
+        for (k, row) in r.iter().enumerate() {
+            w[0][k] = u64::from_le_bytes(row[..8].try_into().unwrap());
+            w[1][k] = u64::from_le_bytes(row[8..].try_into().unwrap());
+        }
+        transpose8(&mut w[0]);
+        transpose8(&mut w[1]);
+        for (j, (a, b)) in w[0].iter().zip(&w[1]).enumerate() {
+            let at = line(j);
+            u[at..at + 8].copy_from_slice(&a.to_le_bytes());
+            v[at..at + 8].copy_from_slice(&b.to_le_bytes());
+        }
+    } else {
+        let base = i - 4 * s;
+        for (k, row) in r.iter_mut().enumerate() {
+            row[..8].copy_from_slice(&u[base + k * s..base + k * s + 8]);
+            row[8..].copy_from_slice(&v[base + k * s..base + k * s + 8]);
+        }
+        if !k.run(&mut r) {
+            return;
+        }
+        for (k, row) in r.iter().enumerate().take(7).skip(1) {
+            u[base + k * s..base + k * s + 8].copy_from_slice(&row[..8]);
+            v[base + k * s..base + k * s + 8].copy_from_slice(&row[8..]);
+        }
+    }
+}
+
+/// The chroma planes' top edge at column `x` in one 16-lane kernel (see [`top_edge`] and [`normal_uv`]).
+#[inline(always)]
+fn top_edge_uv((tu, tv): (&mut [u8], &mut [u8]), (u, v): (&mut [u8], &mut [u8]), x: usize, s: usize, f: impl Kernel) {
+    let mut r: Lines = [[0; 16]; 8];
+    for (k, row) in r.iter_mut().enumerate() {
+        let (a, b) =
+            if k < 4 { (&tu[k * s + x..], &tv[k * s + x..]) } else { (&u[(k - 4) * s + x..], &v[(k - 4) * s + x..]) };
+        row[..8].copy_from_slice(&a[..8]);
+        row[8..].copy_from_slice(&b[..8]);
+    }
+    if !f.run(&mut r) {
+        return;
+    }
+    for (k, row) in r.iter().enumerate().take(7).skip(1) {
+        let (a, b) = if k < 4 {
+            (&mut tu[k * s + x..], &mut tv[k * s + x..])
+        } else {
+            (&mut u[(k - 4) * s + x..], &mut v[(k - 4) * s + x..])
+        };
+        a[..8].copy_from_slice(&row[..8]);
+        b[..8].copy_from_slice(&row[8..]);
+    }
+}
+
+/// A macroblock's top edge, `n` pixels from column `x`: p3 to p0 are the 4 rows of `top` (the bottom of the row
+/// above), q0 to q3 the first 4 rows of `cur`; runs `f` on the gathered lines and puts them back unless it says
+/// nothing changed (as [`edge`] does for a horizontal edge inside one buffer).
+#[inline(always)]
+fn top_edge(top: &mut [u8], cur: &mut [u8], x: usize, s: usize, n: usize, f: impl Kernel) {
+    let mut r: Lines = [[0; 16]; 8];
+    for (k, row) in r.iter_mut().enumerate() {
+        let src = if k < 4 { &top[k * s + x..] } else { &cur[(k - 4) * s + x..] };
+        row[..n].copy_from_slice(&src[..n]);
+    }
+    if !f.run(&mut r) {
+        return;
+    }
+    for (k, row) in r.iter().enumerate().take(7).skip(1) {
+        let dst = if k < 4 { &mut top[k * s + x..] } else { &mut cur[(k - 4) * s + x..] };
+        dst[..n].copy_from_slice(&row[..n]);
     }
 }
 
@@ -290,6 +471,53 @@ mod tests {
         }
     }
 
+    /// U and V filtered together in 16 lanes give what two 8-line calls give, on every edge kind and at levels
+    /// from light to strong, inside a plane and across the top edge.
+    #[test]
+    fn chroma_in_one_kernel_matches_each_plane_alone() {
+        let s = 24;
+        let mut seed = 99u32;
+        let mut plane = |smooth: bool| -> Vec<u8> {
+            (0..s * 12)
+                .map(|i| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    let base = if smooth { 100 + (i % s) as u32 * 3 } else { 0 };
+                    (base + (seed >> 27)) as u8
+                })
+                .collect()
+        };
+        let mut changed = 0;
+        for (limit, ilevel, hev) in [(5, 2, 0), (30, 6, 1), (90, 9, 2), (127, 63, 2)] {
+            let pr = Params { limit, ilevel, hev };
+            for smooth in [true, false] {
+                for (vertical, mb) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let (u0, v0) = (plane(smooth), plane(!smooth));
+                    let i = 4 * s + 8;
+                    let (mut u1, mut v1) = (u0.clone(), v0.clone());
+                    normal(&mut u1, i, s, vertical, 8, &pr, mb);
+                    normal(&mut v1, i, s, vertical, 8, &pr, mb);
+                    let (mut u2, mut v2) = (u0.clone(), v0.clone());
+                    normal_uv((&mut u2, &mut v2), i, s, vertical, &pr, mb);
+                    assert_eq!((&u2, &v2), (&u1, &v1), "{limit} {vertical} {mb} {smooth}");
+                    changed += (u1 != u0) as usize;
+                }
+                // the top edge: 4 rows above in their own buffers
+                let (tu0, tv0, u0, v0) = (plane(smooth), plane(smooth), plane(smooth), plane(!smooth));
+                let t2 = 2 * (pr.limit + 4) + 1;
+                let k = Normal(t2, pr.ilevel, pr.hev, true);
+                let (mut tu1, mut tv1, mut u1, mut v1) = (tu0.clone(), tv0.clone(), u0.clone(), v0.clone());
+                top_edge(&mut tu1[8 * s..], &mut u1, 8, s, 8, k);
+                top_edge(&mut tv1[8 * s..], &mut v1, 8, s, 8, k);
+                let (mut tu2, mut tv2, mut u2, mut v2) = (tu0.clone(), tv0.clone(), u0.clone(), v0.clone());
+                top_edge_uv((&mut tu2[8 * s..], &mut tv2[8 * s..]), (&mut u2, &mut v2), 8, s, k);
+                assert_eq!((tu2, tv2, u2, v2), (tu1, tv1, u1, v1));
+            }
+        }
+        assert!(changed > 4, "the filters changed pixels");
+    }
+
     /// The gather and scatter of a vertical edge match byte-by-byte ones, for 16 and 8 lines.
     #[test]
     fn vertical_edges_gather_and_scatter_each_line() {
@@ -297,10 +525,10 @@ mod tests {
             let s = 40;
             let p: Vec<u8> = (0..s * 20).map(|i| (i * 37 % 251) as u8).collect();
             let i = 2 * s + 12;
-            let mut seen = None;
+            let seen = std::cell::Cell::new(None);
             let mut q = p.clone();
-            edge(&mut q, i, s, true, n, |r| {
-                seen = Some(*r);
+            edge(&mut q, i, s, true, n, |r: &mut Lines| {
+                seen.set(Some(*r));
                 for row in r.iter_mut().take(7).skip(1) {
                     for b in row.iter_mut() {
                         *b = b.wrapping_add(1);
@@ -308,7 +536,7 @@ mod tests {
                 }
                 true
             });
-            let seen = seen.unwrap();
+            let seen = seen.get().unwrap();
             let mut want = p.clone();
             for j in 0..16 {
                 for k in 0..8 {

@@ -64,6 +64,17 @@ it did.
   entry, after its GUID and MD5 check out) (4k3a and 4k3b came as one tarball; 4k3 done)
 - 4k3c cross-check gap closed: the JPEG committee's reference decoder reads our arithmetic-coded lossless files
   (as their Huffman twins), and the `coding` docs say which readers take arithmetic-coded files
+- 4k4a lossy WebP decode speed (pixels unchanged): a pipeline on `DecodeOptions::threads` for frames of 1 024
+  macroblocks or more (tokens on the calling thread, reconstruction, loop filter and conversion behind it, the
+  `ALPH` plane beside; 4k4a1 the pipeline, 4k4a2 the reconstruction as its own stage), U and V filtered in one
+  16-lane kernel, the conversion straight into the tiles
+- 4k4b the lossy encoder's serial parts (files unchanged): the alpha plane's filter tries and the VP8L encoder's
+  cache choice, candidate costs and symbol writing on the Runner's threads, the colour conversion reading the
+  raster's rows (no RGBA copy) (4k4b1); the boolean writer renormalizing in one shift, the tokens walked on
+  threads and each partition coded on its own thread (4k4b2)
+- 4k4c `FrameLayout::Optimized` on animations already small (files unchanged): the rebuild's diffs and comparisons
+  only inside the rectangles that change, states and candidates drawn on one scratch canvas and taken back, the
+  composed canvas lent rather than copied, and no estimate when every candidate is one raster (4k4 done)
 
 ## Next, in order
 
@@ -73,10 +84,12 @@ once after 4k4, then push. Planned chats: 4k1 to 4k3 in one, 4k4 in the next, th
 
 - **4k4a** lossy WebP decode speed: a pipeline on `DecodeOptions::threads` (modes and tokens, then reconstruction,
   loop filter and YUV conversion behind), then the filter and the conversion in lanes, then the token reader.
+  Done (4k4a1, 4k4a2: see "Done"). Tarballs: 4k4a1, 4k4a2, 4k4b1 (alpha and VP8L threads, no RGBA copy), 4k4b2
+  (boolean writer, token walk and partitions), 4k4c.
 - **4k4b** the lossy encoder's serial parts: the alpha plane's encode on the Runner's threads (its filter trials
   in parallel), token partitions written in parallel, no RGBA copy for RGB8 / RGBA8, a tighter boolean writer.
-- **4k4c** `FrameLayout::Optimized` on animations already small: the diff and candidates only inside the frame's
-  and the disposal's rectangles, and no second encode when every frame comes out as given.
+  Done (4k4b1, 4k4b2: see "Done").
+- **4k4c** done (see "Done"); after it, `scripts/test_all.sh`, then push 4k1 to 4k4.
 - 4k1's `dev/quick.txt` also records the "before" profiles and bench rows for 4k4 (4k1 touches no WebP code).
 
 - **Pieces 5 and 6**, delivered in stages, each tested and committed before the next; `test_all.sh` after 5d and
@@ -105,14 +118,13 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
   decoder (pylibjpeg-libjpeg) predicts the first sample differently from the standard when there is a point
   transform (its issue, noted in `dev/internals.md`).
 
-- Lossy WebP token decoding is about half of a decode with many tokens; 4j2a took 3 to 6% of the instructions (the
-  bit reader is libwebp's own scalar form); the loop filter and the YUV conversion are next.
-- The lossy encoder's serial parts after 4j2b: writing the tokens (one partition by default; a file with
-  partitions could write them in parallel), the RGBA copy, the alpha cleanup and padding, and the alpha plane's
-  VP8L encode (beside the frame, on its own thread) for pictures with alpha: on the M4 the quality 75 effort 4
-  alpha row is 198 ms against 56 without alpha, so the alpha encode is the next thing to speed up there. In the
-  all-thread profile the serial parts are the token writing (about 5% of the samples), the RGBA copy (2%) and
-  the probability fitting's context pass.
+- Lossy WebP token decoding: with the 4k4a pipeline the token reader alone sets the decode's time on files with
+  many tokens (the bit reader is libwebp's own scalar form; 4k4a left it as it is). Files with several token
+  partitions could be read in a wavefront of rows (each row needs only the contexts above it); not done, as
+  cwebp and our encoder write one partition by default. Small frames (under 1 024 macroblocks) decode on one
+  thread.
+- The lossy encoder's serial parts after 4k4b: the boolean coder of each partition (one by default) still codes
+  every token in order; the walk and the alpha plane run on threads. The alpha cleanup and padding stay serial.
 - 4e2's instruction counts (callgrind, x86) fell 15 to 28%, but the M4 times only 1 to 16%: speed work is judged
   by the Mac's `sample` profiles and bench (`dev/checks.md`); the sandbox cannot build for aarch64. See
   `dev/sandbox.md`.
@@ -120,7 +132,9 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
   cost the next), from a quick estimate (sampled rows, DEFLATE level 1 or effort 0), and keeps exact equality of
   pixels (no near-equal pixels as libwebp's lossy `-min_size` tolerates, no merging of frames that change nothing:
   the frame count is kept). APNG writes animations not in sRGB as given, and can reach a dead end in formats
-  without a clear value (then writes the frames as given). The rebuild is whole-canvas work per frame: on the M4
-  Pro, frames already small cost 28 to 54% more to write for the same bytes (APNG); a second, as-given encode
-  runs until it passes the rebuilt file's size. WebP `Over` frames need the frames as given to already make the
+  without a clear value (then writes the frames as given). Since 4k4c the rebuild works inside the rectangles
+  that change, and WebP's as-given pass reuses the rebuilt frames' chunks (4k4c2); APNG's as-given pass still
+  encodes again whenever a frame was rebuilt. What Optimized still costs over as given on frames already small is
+  the candidates themselves (APNG: palette lookups in `fit` and the sampled DEFLATE estimates, about a third of
+  the write on the sandbox). WebP `Over` frames need the frames as given to already make the
   file say it has alpha. GIF keeps its own writer (its frames are cropped by `needs_canvases` only).

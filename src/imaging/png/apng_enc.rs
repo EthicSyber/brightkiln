@@ -671,6 +671,30 @@ mod tests {
         assert_eq!(g, p);
     }
 
+    /// Frames after the second are compared inside the rectangles that change (the tests check every narrow diff
+    /// and comparison against the whole canvas), and a frame whose candidates are all one raster is not
+    /// estimated.
+    #[test]
+    fn small_frames_are_looked_at_inside_their_rectangles() {
+        use crate::imaging::layout::{NARROW, UNESTIMATED};
+        let m = moving(PixelFormat::RGB8, &[(4, 4), (20, 10), (40, 30)]);
+        let pics: Vec<(Raster, Delay)> = m.frames.iter().map(|f| (f.raster.clone(), f.delay)).collect();
+        let a = AnimatedRaster::from_canvases(pics, true).unwrap();
+        let (n0, u0) = (NARROW.with(|n| n.get()), UNESTIMATED.with(|n| n.get()));
+        both(&a, &EncodeOptions::default());
+        assert!(NARROW.with(|n| n.get()) >= n0 + 2);
+        // whole canvases, rebuilt
+        let (_, _, kinds) = both(&m, &EncodeOptions::default());
+        assert!(kinds[1] > 0);
+        // canvases that change everywhere: every candidate is the whole canvas, so none is estimated
+        let mut n = AnimatedRaster::new(64, 48);
+        for k in 0..3 {
+            n.frames.push(frame(noise(64, 48, PixelFormat::RGB8, 10 + k), 0, 0));
+        }
+        both(&n, &EncodeOptions::default());
+        assert!(UNESTIMATED.with(|n| n.get()) >= u0 + 2);
+    }
+
     #[test]
     fn unchanged_frames_become_one_pixel() {
         let mut a = moving(PixelFormat::RGBA8, &[(4, 4)]);

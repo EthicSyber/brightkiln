@@ -218,7 +218,9 @@ pub(crate) fn encode(plane: &[u8], w: u32, h: u32, p: &AlphaParams, runner: &Run
         Ok(out)
     };
     let tries = if tries.len() > 1 {
-        runner.items(tries.len(), |k| one(tries[k], &runner.single()))?
+        // the tries at once, the runner's threads shared among them
+        let each = runner.with_threads(runner.threads() / tries.len());
+        runner.items(tries.len(), |k| one(tries[k], &each))?
     } else {
         vec![one(tries[0], runner)?]
     };
@@ -229,4 +231,33 @@ pub(crate) fn encode(plane: &[u8], w: u32, h: u32, p: &AlphaParams, runner: &Run
         }
     }
     Ok(best.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every filter and effort gives the one-thread data on several threads (the tries share them).
+    #[test]
+    fn the_alpha_data_is_the_same_on_any_thread_count() {
+        let (w, h) = (520u32, 330u32);
+        let plane: Vec<u8> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as i32, (i / w) as i32);
+                let d = ((x - 260).pow(2) + (y - 165).pow(2)) as f64;
+                ((150.0 - d.sqrt()) * 3.0).clamp(0.0, 255.0) as u8 ^ ((i % 7 == 0) as u8)
+            })
+            .collect();
+        for (quality, filter, effort) in [(100, 1, 4), (100, 2, 6), (50, 1, 5), (100, 0, 1)] {
+            let p = AlphaParams { quality, filter, method: 1, effort };
+            let one = encode(&plane, w, h, &p, &Runner::new(1)).unwrap();
+            for threads in [2, 3, 8] {
+                assert_eq!(
+                    encode(&plane, w, h, &p, &Runner::new(threads)).unwrap(),
+                    one,
+                    "{quality} {filter} {effort}"
+                );
+            }
+        }
+    }
 }

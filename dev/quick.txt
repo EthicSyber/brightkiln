@@ -1,4 +1,5 @@
-# piece 4k3c: docs only (the arithmetic coding docs, the reference-decoder findings); a short check.
+# piece 4k4c2: WebP's as-given pass reuses the rebuilt frames' chunks (files unchanged; before 4k4, optimized against
+# as given: APNG art 492 / 315 ms, photo 1033 / 796; WebP lossless art 1220 / 1017, photo 1644 / 1479; lossy 230 / 84).
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   test <file>                  integration tests (release, together)
@@ -6,5 +7,28 @@
 #   fnv <row>|<hash>             a bench row must show this FNV-1a (the same bytes as before)
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
-lib jpeg
-test imaging_jpeg_arith_encode
+lib webp::anim
+lib layout
+test imaging_apng
+test imaging_webp_anim
+test imaging_anim
+test imaging_batch_run
+bench imaging_codecs_bench animation_layouts
+fnv apng, anim, palette art, as given|4b2cc2d5aecc5ebb
+fnv apng, anim, palette art, optimized|4b2cc2d5aecc5ebb
+fnv apng, anim, photo, as given|22f481e3855ecea6
+fnv apng, anim, photo, optimized|22f481e3855ecea6
+fnv apng, photo, 8 canvases, as given|d7dfda43d54d5d36
+fnv apng, photo, 8 canvases, optimized|22f481e3855ecea6
+fnv webp, anim, palette art, as given|9b8467e0edbcd473
+fnv webp, anim, palette art, optimized|9b8467e0edbcd473
+fnv webp, anim, photo, as given|bb36eece7c52adec
+fnv webp, anim, photo, optimized|bb36eece7c52adec
+fnv webp, photo, 8 canvases, as given|403dd15cbb6ffffe
+fnv webp, photo, 8 canvases, optimized|bb36eece7c52adec
+fnv lossy, anim, photo, as given|07001ce408385f72
+fnv lossy, anim, photo, optimized|07001ce408385f72
+fnv lossy, photo, 8 canvases, as given|fb5ce814b4f20391
+fnv lossy, photo, 8 canvases, optimized|07001ce408385f72
+profile apng_layout_photo
+profile webp_lossy_layout_photo

@@ -16,13 +16,22 @@ fuzz_target!(|data: &[u8]| {
         ..webp::DecodeOptions::default()
     };
     let probed = webp::probe(data);
-    if let Ok(d) = webp::decode(data, &opts) {
-        // what was read agrees with the header, and with another thread count
+    let got = webp::decode(data, &opts);
+    // another thread count (the lossy pipeline for large frames) gives the same pixels, warnings or error
+    let more = webp::decode(data, &webp::DecodeOptions { threads: 3, ..opts });
+    match (&got, &more) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.raster, b.raster);
+            assert_eq!(format!("{:?}", a.warnings), format!("{:?}", b.warnings));
+        }
+        (Err(a), Err(b)) => assert_eq!(format!("{a:?}"), format!("{b:?}")),
+        _ => panic!("one and three threads disagree"),
+    }
+    if let Ok(d) = got {
+        // what was read agrees with the header
         let h = probed.expect("probe fails where decode works");
         assert_eq!(d.header, h);
         assert_eq!((d.raster.width(), d.raster.height()), (h.width, h.height));
-        let more = webp::decode(data, &webp::DecodeOptions { threads: 3, ..opts }).unwrap();
-        assert_eq!(more.raster, d.raster);
     }
     // every frame: a valid animation (a still file: its image as one frame)
     let ao = webp::DecodeOptions { limits: Limits { max_animation_bytes: 1 << 24, ..limits }, ..opts };

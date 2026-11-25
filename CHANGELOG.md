@@ -791,6 +791,31 @@
   libjpeg-turbo gives the expected samples for all the Huffman files. `jpeg::EncodeOptions::coding`'s docs now say
   which readers take arithmetic-coded files (Pillow none over about 64 KB). No code changed. Tarballs are now applied
   with `tar xmf` (CLAUDE.md): `xf` kept the sandbox's file times, and cargo then reused older builds.
+- Piece 4k4a, lossy WebP decoding on threads (pixels unchanged): frames of 1 024 macroblocks or more decode as a
+  pipeline on `DecodeOptions::threads`: the calling thread reads each macroblock row's modes and tokens, one thread
+  reconstructs the rows behind it and one loop-filters them (the same one under 4 threads), the others convert
+  bands of tiles to RGB as their rows become final, and the `ALPH` plane decodes beside them; pixels, warnings and
+  errors are the same on every thread count, and a decode that will fail converts nothing. The loop filter takes U
+  and V through one 16-lane kernel, and the conversion writes straight into the tiles. The codec bench's lossy rows
+  give one-thread times and the decoded pixels' FNV-1a; new profile workloads `lossy_decode_ours_1t` and
+  `lossy_decode_alpha`; `decode_webp` compares 1 and 3 threads. Sandbox (2 cores): 130 to 99 ms (test writer's
+  file), 78 to 64 ms (ours, q75) after 4k4a1; the Mac's numbers are in the 4k4a2 report.
+- Piece 4k4b, the lossy encoder's serial parts on threads (files unchanged): the alpha plane's filter tries share
+  the Runner's threads, and inside the VP8L encoder the cache size is chosen size by size, the literal, match and
+  run candidates are costed at once and the symbols are written in pieces, on the threads; the colour conversion
+  reads the raster's rows in its bands (no RGBA copy for RGB8 / RGBA8); the boolean writer renormalizes in one
+  shift; the tokens are walked on threads, a group of rows at a time, and each partition's coder runs on a thread
+  of its own. One-thread encodes run as before; a golden check of 848 encodes (lossy and lossless, 1 and 3
+  threads) matches c0c3fa0.
+- Piece 4k4c, `FrameLayout::Optimized` on frames already small (files unchanged): the rebuild compares states and
+  candidates with the composed canvas only inside the rectangles that change (the frame before's and this
+  frame's), draws them on one scratch canvas and takes them back instead of cloning whole canvases, reads the
+  composed canvas without copying it (`Canvases::step`, crate-private), and chooses without an estimate when every
+  candidate is one raster. Lib tests check every narrow diff and comparison against the whole canvas. New profile
+  workloads `apng_layout_photo` and `webp_lossy_layout_photo`. 4k4c2: WebP's as-given pass reuses the rebuilt
+  frames' chunks where a frame is the same (frames at odd offsets came out of the rebuild as the widened frames
+  written as given and were encoded twice), and `scripts/test_quick.sh` touches the profile workloads before
+  building them. 4k4 (speed) done.
 
 ## 0.32.0 (2026-11-11)
 
