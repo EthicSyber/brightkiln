@@ -8,14 +8,19 @@
 //! Pixels move in and out in bulk with [`Raster::read_rect`] / [`Raster::write_rect`] (any format, converted on
 //! the way), one at a time with [`Raster::get_pixel`] / [`Raster::set_pixel`], and whole images change format with
 //! [`Raster::convert`]. [`pnm`] reads and writes the PNM family (PBM, PGM, PPM, PAM and the float PFM);
-//! [`png`] reads and writes PNG files, [`jpeg`] reads JPEG files of every kind and writes baseline and progressive
-//! ones, [`bmp`] reads and writes BMP files, [`qoi`] QOI files and [`tiff`] TIFF files, [`webp`] reads lossless and
-//! lossy WebP files and writes lossless ones, and [`gif`] reads and writes still and animated GIF files, each with
-//! its metadata ([`ImageMeta`]).
+//! [`png`] reads and writes PNG files, [`jpeg`] reads and writes JPEG files of every kind (baseline, extended,
+//! progressive, lossless, arithmetic-coded), [`bmp`] reads and writes BMP files, [`qoi`] QOI files and [`tiff`] TIFF
+//! files, [`webp`] reads and writes lossless and lossy WebP files, and [`gif`] reads and writes still and animated GIF
+//! files, each with its metadata ([`ImageMeta`]).
 //! [`decode`] / [`open`] read any of them, the format found from the content ([`Format::detect`]), and [`encode`] /
 //! [`save`] write any of them by [`EncodeOptions`]. Animations are [`AnimatedRaster`]s: frames placed on a canvas
 //! with their timing, disposal and blending, composed into full canvases by [`AnimatedRaster::canvases`], read by
 //! [`decode_animated`] / [`open_animated`] and written by [`encode_animated`] / [`save_animated`].
+//!
+//! Operations live in [`filter`], [`resample`], [`adjust`] and [`composite`]; [`batch`] runs them as pipelines of
+//! steps over one image or many files, and reads and writes them as documents. The same library is reached from C
+//! (`bk_img_*`) and Python (`brightkiln.imaging`) with the same results; `docs/imaging.md` in the repository is the
+//! guide to all of it, with examples in the three languages.
 //!
 //! Results are deterministic: the same inputs give bit-identical results on the same machine. Work that runs on
 //! threads ([`Runner`], and the `threads` fields of the options) is always cut the same way, whatever the thread

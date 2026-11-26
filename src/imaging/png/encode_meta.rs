@@ -106,10 +106,16 @@ pub(super) fn fixed(meta: &ImageMeta, space: ColorSpace, o: &EncodeOptions) -> R
         }
     }
     if let Some(d) = meta.density {
+        // pHYs holds pixels per metre or an aspect ratio: inches are converted to metres, as BMP does.
+        let (x, y, unit) = match d.unit {
+            DensityUnit::Meter => (d.x, d.y, 1),
+            DensityUnit::Inch => ((d.x as f64 / 0.0254).round() as u32, (d.y as f64 / 0.0254).round() as u32, 1),
+            DensityUnit::Unknown => (d.x, d.y, 0),
+        };
         let mut v = Vec::with_capacity(9);
-        v.extend_from_slice(&d.x.to_be_bytes());
-        v.extend_from_slice(&d.y.to_be_bytes());
-        v.push(if d.unit == DensityUnit::Meter { 1 } else { 0 });
+        v.extend_from_slice(&x.to_be_bytes());
+        v.extend_from_slice(&y.to_be_bytes());
+        v.push(unit);
         f.mid.push((*b"pHYs", v));
     }
     let mut exif = meta.exif.clone();

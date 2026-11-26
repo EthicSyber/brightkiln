@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The focused check of one sub-piece (see dev/checks.md): format, one clippy configuration, then what
-# dev/quick.txt lists for the sub-piece (lib test filters, integration tests, bench rows with the FNV-1a each file
+# dev/quick.txt lists for the sub-piece (lib test filters, integration tests, doc test filters, bench rows with the FNV-1a each file
 # must have, profile workloads sampled with macOS's `sample`, C tests and pytest files). Everything goes into one report to send back:
 # ~/prof/quick.txt (or the folder in BK_PROF). Runs every step even after a failure; ends with QUICK OK or the
 # list of what failed. Plain bash 3.2 (macOS's own).
@@ -32,10 +32,11 @@ grep '^# piece' "$LIST" | sed 's/^# //' | tee -a "$OUT"
 run "format" cargo fmt --check
 run "clippy (no default features)" cargo clippy --all-targets --no-default-features -- -D warnings
 
-LIBS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""; CTESTS=""
+LIBS=""; DOCS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""; CTESTS=""
 while IFS= read -r line; do
     case "$line" in
         lib\ *) LIBS="$LIBS ${line#lib }" ;;
+        doc\ *) DOCS="$DOCS ${line#doc }" ;;
         test\ *) TESTS="$TESTS --test ${line#test }" ;;
         bench\ *) BENCHES="$BENCHES
 ${line#bench }" ;;
@@ -48,6 +49,9 @@ done < "$LIST"
 
 for f in $LIBS; do
     run "lib tests: $f" cargo test --release --no-default-features --lib "$f"
+done
+for f in $DOCS; do
+    run "doc tests: $f" cargo test --release --no-default-features --doc "$f"
 done
 if [ -n "$TESTS" ]; then
     # shellcheck disable=SC2086

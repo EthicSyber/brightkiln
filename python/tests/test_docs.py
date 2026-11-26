@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, camera, collide, data, ecs, gamepad, gpu, particles, tiles, ui
+from brightkiln import actions, audio, camera, collide, data, ecs, gamepad, gpu, imaging, particles, tiles, ui
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -157,6 +157,9 @@ PUBLIC = [
     ("ecs.EntityMap", ecs.EntityMap),
     ("data.Document", data.Document), ("data.Node", data.Node), ("data.Reader", data.Reader),
     ("data.Writer", data.Writer),
+    ("imaging.Format", imaging.Format), ("imaging.Control", imaging.Control), ("imaging.Raster", imaging.Raster),
+    ("imaging.Meta", imaging.Meta), ("imaging.Animation", imaging.Animation), ("imaging.Pipeline", imaging.Pipeline),
+    ("imaging.Batch", imaging.Batch), ("imaging.Report", imaging.Report),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -230,6 +233,10 @@ def test_the_reference_describes_every_public_name():
                                                        "Reader", "Writer"] if f"data.{n}" not in reference]
     missing += [f"data.{n}" for n in dir(data) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"data.{n}" not in reference]
+    # imaging: every exported name (classes, records, functions, presets) and PixelFormat's own properties
+    missing += [f"imaging.{n}" for n in imaging.__all__ if f"imaging.{n}" not in reference]
+    missing += [f"imaging.PixelFormat.{n}" for n in own_members(imaging.PixelFormat)
+                if f"imaging.PixelFormat.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"tiles.{n}" not in reference]
     for name in dir(bk):
@@ -250,4 +257,9 @@ def test_every_public_api_member_has_a_docstring():
     undocumented = [f"{label}.{n}" for label, obj in PUBLIC for n in public_members(obj) if not inspect.getdoc(getattr(obj, n))]
     undocumented += [f"{label}.{n}" for label, cls in COLLIDE_SHAPES for n in own_members(cls)
                      if not inspect.getdoc(getattr(cls, n))]
+    # imaging's records are namedtuples: their docstring must be written, not the generated "Name(fields)"
+    for n in imaging.__all__:
+        doc = getattr(imaging, n).__doc__ if not isinstance(getattr(imaging, n), tuple) else "a preset"
+        if not doc or doc.startswith(f"{n}("):
+            undocumented.append(f"imaging.{n}")
     assert not undocumented, f"missing docstrings: {undocumented}"

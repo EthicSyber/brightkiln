@@ -202,7 +202,8 @@ def test_metadata():
     # through a PNG: what PNG keeps comes back
     b = imaging.encode(photo(), "png", meta=m)
     d = imaging.decode(b, apply_orientation=False)
-    assert d.meta.density[:2] == (300, 150) and d.meta.modified == (2026, 11, 24, 9, 5, 7)
+    # 300 x 150 per inch: PNG keeps pixels per metre (6a)
+    assert d.meta.density == (11811, 5906, "meter") and d.meta.modified == (2026, 11, 24, 9, 5, 7)
     assert d.meta.orientation == 6 and d.raster.size == (37, 23)
     up = imaging.decode(b)
     assert up.raster.size == (23, 37) and up.meta.orientation == 1

@@ -95,14 +95,19 @@ it did.
   custom steps (`BkImgCustomStep`), `bk_img_batch_*`, `bk_img_report_*`, `bk_img_control_progress`
 - 5d2 pipelines and batch runs from Python: `Pipeline`, `Batch`, `Report`, `Item`, `Output`, custom steps of Python
   code, `Control.progress` (5d done, and with it piece 5)
+- 6a the imaging docs: `docs/imaging.md` (Rust, C and Python side by side; its Rust examples are the
+  `ImagingGuide` doctests), the C part of `docs/c-api.md`'s imaging section, `docs/reference.md`'s `imaging`
+  section (checked by `test_docs.py`), tutorial chapter 20; fixed on the way: PNG writes inch densities as pixels
+  per metre
 
 ## Next, in order
 
-Piece 4k is pushed (d6ef6f5). Piece 5 (all its sub-pieces done; `scripts/test_all.sh`, then push 5a1 to 5d2) is the
-C API and Python for all of imaging, delivered as one tarball per
-sub-piece (5a1, 5a2, 5b, 5c1, 5c2, 5d1, 5d2; each on top of the one before), each checked on the Mac with
-`scripts/test_quick.sh` and committed locally; `scripts/test_all.sh` once after 5d2, then push. Planned chats: 5a
-and 5b in one, 5c and 5d in the next (5d2 in a fresh chat if that one runs long), then piece 6.
+Piece 5 is pushed (3ab2150). Piece 6 (docs, the image_lab demo, the 0.33.0 release) comes as one tarball per
+sub-piece (6a, 6b, 6c; each on top of the one before), each checked on the Mac with `scripts/test_quick.sh` and
+committed locally; after 6c, `scripts/test_all.sh` once, then push and tag v0.33.0. Rules agreed for piece 6: the
+Rust results stay byte for byte as they are (a bug found on the way is fixed with a test and its own CHANGELOG
+bullet); docs and demos change no library behaviour; tests use temporary folders only, and no two names differ only
+in case.
 
 The 5c / 5d proposal (agreed):
 
@@ -161,8 +166,14 @@ Piece 5's agreed shape (the 5a proposal):
     quantize / dither, orientation. Done (5c1, 5c2: see "Done").
   - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports). Done (5d1, 5d2: see
     "Done").
-  - **6a** docs (`docs/imaging.md`, reference, C API, tutorial); **6b** the image_lab demo (Python, our window and
-    UI: open, pipeline, compare, save); **6c** the 0.33.0 release.
+  - **6a** docs (`docs/imaging.md`, reference, C API, tutorial). Done (see "Done").
+  - **6b** the image_lab demo, agreed (the prompt replaces the windowed Python app planned earlier): headless,
+    in Rust (`examples/image_lab.rs`), C (`examples/image_lab.c`) and Python (`python/image_lab.py`), the same work
+    in each (pictures made from a formula, decode / encode in every format, operations, a pipeline document, a batch
+    run with progress and one cancelled from `on_item`) into a folder given; the tests run all three in temporary
+    folders and compare their files byte for byte. A windowed image browser is left to 0.34's image editor.
+  - **6c** the 0.33.0 release: version, CHANGELOG section (dated the day 6c is delivered), ROADMAP, README, docs,
+    this plan closed with "Left open" carried into 0.34's notes.
 
 All Rust and in-house from the published format descriptions (RFC 9649 for WebP, RFC 6386 for VP8, and so on);
 `image` is a dev-dependency for cross-checks only.
@@ -191,6 +202,10 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
   ctypes callbacks in `imaging._HELD` until it calls `release`; `on_item` gets each `Item` with the counts of its
   outputs and warnings (the report has the lists); memory outputs' bytes are moved into `Output.data` when the
   `Report` is made.
+- Docs (6a): batch documents are the only way to set a batch's `output_format`, `existing` and `open` options
+  from C and Python (no setters; inputs in memory are added after `bk_img_batch_from_text` / `Batch.from_text`).
+  The guide's examples show the calls, not every option: the Rust documentation of `imaging::batch` is the full
+  list of steps and keys.
 - TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing: no DAC segment is written (the default conditioning only); scan scripts hold up to 32 scans; a

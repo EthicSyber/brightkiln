@@ -32,8 +32,8 @@ and the commits are pushed after it passes. The sandbox still runs every check a
 focused check covers what only the Mac shows (NEON code, Metal, timings).
 
 `scripts/test_quick.sh` runs `cargo fmt --check`, clippy without default features, and what `dev/quick.txt` lists
-for the sub-piece: lib test filters, integration tests, bench rows with the FNV-1a each file must show, and
-`tests/imaging_profile.rs` workloads sampled with `sample`. It writes one report, `~/prof/quick.txt` (to send back),
+for the sub-piece: lib test filters, doc test filters (`doc ImagingGuide`), integration tests, C tests, pytest
+files, bench rows with the FNV-1a each file must show, and `tests/imaging_profile.rs` workloads sampled with `sample`. It writes one report, `~/prof/quick.txt` (to send back),
 and ends with `QUICK OK` or what failed. Each tarball rewrites `dev/quick.txt` for its own changes.
 
 ## Setup job (background, rerunnable)

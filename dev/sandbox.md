@@ -500,3 +500,17 @@ GitHub). None of this applies on the maintainer's Mac.
 - Python's garbage collector runs `__del__` at any allocation, between any two ctypes calls: a C call that clears
   the thread's error record (every `irun` body) must not run while Python is still reading an error. Frees keep
   the record (`free_keep`, 5d1); the Mac's collector timing showed the bug, the sandbox's did not.
+
+## The imaging docs (6a)
+
+- `docs/imaging.md`'s Rust blocks are doctests (`ImagingGuide` in `src/lib.rs`, `#[cfg(doctest)]`): run them with
+  `cargo test --no-default-features --doc ImagingGuide` (a debug build, about two minutes on the sandbox). The
+  Python and C blocks run in `test_docs.py`, the C ones against `target/release` (build it first, or they skip).
+  `-k imaging.md` runs only that file's.
+- To see what an example prints, extract the block and run it by hand (a scratch script outside the repo): the
+  comments in the guide give real output (`print(back.density)` showed the PNG inch bug).
+- Option text found while writing them: an encode text with options is an object (`{"png": {}}`); only `"qoi"`,
+  `"pnm"` and `"pfm"` are names. A batch document needs `"output"` (`"memory"` is one). `existing` is `error`,
+  `skip`, `replace` or `skip_up_to_date`; `output_format` is `{"fixed": format}`, `same_as_input` or `by_input`;
+  `levels` keys sit under `master` / `red` / ...; a key left out takes the options struct's `Default`
+  (`gaussian_blur`'s `sigma_y` is 1, not "the same as `sigma_x`"). Error columns: read them off a run.

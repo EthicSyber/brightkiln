@@ -225,6 +225,15 @@ module others will reuse.
   the run cancelled through the return value, then raised with `.report`. `Report._adopt` reads everything once
   (taking memory outputs' bytes), so the Python objects need no further C calls.
 
+## The imaging docs (6a)
+
+- `docs/imaging.md` is the guide for all three languages (as `docs/audio.md` is for sound): each section explains
+  an idea once and shows it in Rust, Python and C; `docs/c-api.md`'s imaging section keeps only what is C's own
+  (handles, bytes, text out, the error record, controls, callbacks, report lifetimes) above the reference list;
+  `docs/reference.md`'s `imaging` section names every Python name. A new public Python name needs a line there
+  (`test_docs.py` checks `imaging.__all__`, the classes' members and that records have written docstrings), a new
+  `bk_img_` function a name in the reference list.
+
 ## Option text on its own (`imaging/batch/text/options.rs`, 5a1)
 
 - `read(text, f)` / `write(f)` run a `Text` value or an object visitor at the root, with no files (a visitor that

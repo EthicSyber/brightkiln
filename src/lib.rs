@@ -106,6 +106,11 @@ pub mod audio;
 #[doc = include_str!("../docs/audio.md")]
 #[allow(dead_code)]
 struct AudioGuide;
+// The imaging guide's Rust examples are doctests too.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/imaging.md")]
+#[allow(dead_code)]
+struct ImagingGuide;
 #[cfg(feature = "audio")]
 mod ffi_audio;
 #[cfg(feature = "audio")]

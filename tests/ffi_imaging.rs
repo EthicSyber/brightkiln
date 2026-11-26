@@ -494,7 +494,8 @@ fn metadata_written_through_c_reads_back() {
     };
     // the decoded metadata equals Rust's, and the PNG kept what PNG holds
     check_meta(d.meta, &rust_meta);
-    assert_eq!((g.density_x, g.density_y), (300, 150));
+    // 300 x 150 per inch, which PNG keeps as pixels per metre (6a)
+    assert_eq!((g.density_x, g.density_y, g.density_unit), (11_811, 5_906, BK_IMG_DENSITY_METER));
     assert_eq!(rust_meta.modified.map(|t| t.year), Some(2026));
 
     // removing

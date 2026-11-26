@@ -1,16 +1,18 @@
-# piece 5d2: pipelines and batch runs from Python (Pipeline, Batch, Report, custom steps of Python code).
+# piece 6a: the imaging guide (docs/imaging.md, its Rust examples as doctests), the C part of docs/c-api.md, the Python reference and tutorial chapter; PNG writes inch densities as pixels per metre.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
+#   doc <filter>                 doc tests whose name holds the filter (release)
 #   test <file>                  integration tests (release, together)
 #   bench <file> <filter>        an ignored bench, output into the report
 #   fnv <row>|<hash>             a bench row must show this FNV-1a (the same bytes as before)
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-test ffi_imaging_batch
-c imaging_batch_smoke.c
-pytest test_imaging_batch.py
-pytest test_imaging_rust.py
-pytest test_imaging_ops.py
-pytest test_imaging.py
+doc ImagingGuide
+test imaging_png_encode
+test imaging_png
+test imaging_batch
+test ffi_imaging
 pytest test_docs.py
+pytest test_imaging.py
+pytest test_imaging_rust.py

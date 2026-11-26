@@ -2379,7 +2379,13 @@ Output.__doc__ = """One output of an item: file `name` and `path` (or None), `fo
 (or None), `size` in bytes, and `data` (the bytes of a memory output, else None)."""
 
 Totals = _namedtuple("Totals", "items done planned processed skipped failed not_run outputs bytes warnings ignored")
+Totals.__doc__ = """A batch run's counts (`Report.totals`): `items`, then how many were `done`, `planned` and
+`processed` (dry runs), `skipped`, `failed` and `not_run`, the `outputs` written and their `bytes`, the
+`warnings`, and the files a folder input `ignored` (not selected)."""
 Progress = _namedtuple("Progress", "total finished done skipped failed in_flight bytes_in_flight")
+Progress.__doc__ = """A running batch's counts (`Control.progress`): items in the run (`total`), whose result is
+final (`finished`: `done`, `skipped` or `failed`), being worked on (`in_flight`) and their memory estimate in bytes
+(`bytes_in_flight`)."""
 
 
 def _item(it, outputs, warnings, path):

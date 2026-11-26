@@ -493,6 +493,40 @@ fn decode_strict(file: &[u8]) -> png::Decoded {
 }
 
 #[test]
+fn inch_densities_are_written_as_pixels_per_metre() {
+    // pHYs has no inch unit: 300 dpi is 11 811 pixels per metre (300 / 0.0254, rounded), as BMP writes it;
+    // before 0.33 the inch figures were written as an aspect ratio only, and the size was lost
+    let r = gen(8, 8, Mode::Rgb, Depth::U8, 0, 1);
+    let density = |x, y, unit| ImageMeta { density: Some(Density { x, y, unit }), ..ImageMeta::default() };
+    for (given, read) in [
+        (
+            Density { x: 300, y: 150, unit: DensityUnit::Inch },
+            Density { x: 11_811, y: 5_906, unit: DensityUnit::Meter },
+        ),
+        (Density { x: 72, y: 72, unit: DensityUnit::Inch }, Density { x: 2_835, y: 2_835, unit: DensityUnit::Meter }),
+        (Density { x: 3, y: 2, unit: DensityUnit::Unknown }, Density { x: 3, y: 2, unit: DensityUnit::Unknown }),
+        (
+            Density { x: 3780, y: 3780, unit: DensityUnit::Meter },
+            Density { x: 3780, y: 3780, unit: DensityUnit::Meter },
+        ),
+    ] {
+        let file = png::encode_with(&r, &density(given.x, given.y, given.unit), &EncodeOptions::default()).unwrap();
+        let d = decode_strict(&file);
+        assert_eq!(d.meta.density, Some(read), "{given:?}");
+        let i = file.windows(4).position(|w| w == b"pHYs").unwrap() + 4;
+        assert_eq!(file[i + 8], if read.unit == DensityUnit::Meter { 1 } else { 0 });
+    }
+    let dpi =
+        decode_strict(&png::encode_with(&r, &density(300, 300, DensityUnit::Inch), &EncodeOptions::default()).unwrap())
+            .meta
+            .density
+            .unwrap()
+            .dpi()
+            .unwrap();
+    assert_eq!((dpi.0.round(), dpi.1.round()), (300.0, 300.0));
+}
+
+#[test]
 fn metadata_round_trips() {
     let r = gen(20, 20, Mode::Rgb, Depth::U8, 0, 4);
     for srgb in [true, false] {

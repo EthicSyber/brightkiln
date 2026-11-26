@@ -3222,13 +3222,157 @@ int main(void) {
 ## Imaging
 
 The imaging calls (`bk_img_*`) reach `brightkiln::imaging`: rasters in any pixel format, metadata, every codec and
-probing, with the same results byte for byte as the Rust calls. This is the reference list; the guide is
-`docs/imaging.md` (0.33). Options are JSON text in the schema batch documents use (`{"jpeg": {"quality": 90}}`,
-`{"limits": {"max_width": 4096}}`); an error in it is `BK_ERR_INVALID` of kind `BK_IMG_E_TEXT`, placed by
-`bk_data_error_position`, `_path` and `_text`. Other errors give their kind (`BK_IMG_E_*`) and, for a damaged file, the
-byte, through `bk_img_error`; a decode's warnings are `bk_img_warning_count` and `bk_img_warning`. Freeing a
-handle (any `*_free`, the data API's too) leaves that record alone, so a free between a failing call and the
+probing, operations, pipelines and batch runs, with the same results byte for byte as the Rust calls. How the parts
+fit together, with examples from C, Rust and Python side by side, is in the [imaging guide](imaging.md); this
+section is what is particular to C, then the reference list.
+
+**Handles and bytes.** Rasters, metadata, animations, controls, sources, histograms, pipelines, batches and reports
+are handles (`BkImgRaster *`, ...): checked entries in a table, so a freed or made-up handle is `BK_ERR_INVALID`,
+never a crash. Every call that makes one gives a new handle the caller frees with its `*_free` (null is fine);
+calls never take over the handles they are given, so free those too (`bk_img_batch_add_input_raster` and the
+sources keep their own copies). Copies are cheap: a raster's tiles are shared until one is written. Handles may be
+used from any thread; each call takes the handle's lock only for a moment. Each kind has a `*_live_handles` count,
+handy in tests for leaks. Bytes a call makes (`bk_img_encode`, `bk_img_pipeline_to_text`, ...) are freed with
+`bk_buffer_free(data, len)`. Text a call gives into your buffer (`bk_img_format_name`, `bk_img_report_summary`,
+error messages) is written up to `cap` bytes, not zero-terminated, with the full length in `*len`: call with `cap`
+0 to learn it.
+
+**Options are text.** Every options argument is JSON text (pointer and length; null or empty means the defaults)
+in the schema of pipeline and batch documents: `{"jpeg": {"quality": 90}}` to encode, `{"limits": {"max_width":
+4096}}` to open, `{"gaussian_blur": {"sigma_x": 2}}` as a step. `bk_img_options_default` gives an option kind's
+defaults and `bk_img_options_normalize` a text's normal form; the Rust documentation of `brightkiln::imaging::batch`
+lists every key. Threads are never in the text: they come from the control.
+
+**Errors.** A call returns `BK_OK` (0) or a negative code: `BK_ERR_DECODE` (a malformed file), `BK_ERR_LIMIT`,
+`BK_ERR_IO`, `BK_ERR_INVALID`, `BK_ERR_CANCELLED`. `bk_last_error_message` says why, and `bk_img_error` gives the
+kind (`BK_IMG_E_*`) and, for a damaged file, the byte. An error in option text is `BK_ERR_INVALID` of kind
+`BK_IMG_E_TEXT`, placed by `bk_data_error_position`, `_path` and `_text`. A decode's warnings are
+`bk_img_warning_count` and `bk_img_warning`. The record is the thread's own and lasts until its next imaging call;
+freeing a handle (any `*_free`, the data API's too) leaves it alone, so a free between a failing call and the
 reading of its error (a garbage collector's, say) keeps the error.
+
+**Controls.** A `BkImgControl` holds the threads to use (0, the default: one per core), a cancel flag and a batch
+run's progress counts; it may be shared by any number of threads and calls, and any thread may set the flag
+(`bk_img_control_cancel`) or read the counts (`bk_img_control_progress`) at any time. A call given a control whose
+flag is set fails with `BK_ERR_CANCELLED` without starting, and the flag stays set until `bk_img_control_reset`.
+Pass null for the defaults and no cancelling. Results never depend on the thread count.
+
+**Callbacks.** Two kinds of your code run inside the library:
+
+- A custom step (`BkImgCustomStep`: `run`, `release`, `user`; `bk_img_pipeline_insert_custom`) is called with the
+  image as a raster and metadata handle that live only during the call (do not free them, nor keep them), and
+  gives its result as new handles in `*result` (a null raster or meta keeps the input's), which the library takes
+  over. It returns `BK_OK` or a negative code; `bk_img_set_error`, called during `run` on its thread, gives the
+  failure its kind and message. In a batch run, `run` is called on worker threads, several at once for different
+  images, so it and `user` must be safe to use that way. `release` is called once, with `user`, when the last
+  pipeline, batch or copy holding the step is freed. A pipeline with a custom step has no text form.
+- `on_item` (`BkImgOnItem`, given to `bk_img_batch_run`) is called with each item's final result, in item order,
+  on the thread that called `bk_img_batch_run`; a non-zero return cancels the run (through the control's flag,
+  which then stays set). The `BkImgItem` and its text live only during the call.
+
+Both may call any `bk_` function, including other imaging calls (the library holds no lock while they run).
+
+**Reports.** `bk_img_batch_run` returns `BK_OK` whenever a report is made: the run's own problems are in it
+(`BkImgTotals.has_error`, `bk_img_report_error`). The text pointers in `BkImgItem` and `BkImgOutput` read from a
+report live as long as the report handle. A memory output's bytes are copied out with
+`bk_img_report_item_output_bytes`, or moved out without a copy with `bk_img_report_take_output_bytes` (then freed
+with `bk_buffer_free`).
+
+A custom step in a batch run, with a progress line per item:
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+typedef struct {
+    int calls; /* run may be called on several threads at once */
+    int released;
+} Counter;
+
+/* inverts the image through bk_img_apply, and refuses images narrower than 8 pixels */
+static int32_t invert(void *user, const BkImgRaster *raster, const BkImgMeta *meta, BkImgImage *result) {
+    Counter *c = user;
+    __atomic_fetch_add(&c->calls, 1, __ATOMIC_SEQ_CST);
+    uint32_t w, h;
+    BkImgPixelFormat f;
+    if (bk_img_raster_info(raster, &w, &h, &f) != BK_OK) return BK_ERR_INVALID;
+    if (w < 8) {
+        const char *why = "too narrow to invert";
+        bk_img_set_error(BK_IMG_E_INVALID, why, strlen(why));
+        return BK_ERR_INVALID;
+    }
+    const char *step = "{\"invert\": {}}";
+    return bk_img_apply(raster, meta, step, strlen(step), NULL, NULL, result);
+}
+
+static void release(void *user) {
+    ((Counter *)user)->released++;
+}
+
+static int32_t on_item(void *user, const BkImgItem *item) {
+    BkImgProgress p;
+    bk_img_control_progress((const BkImgControl *)user, &p);
+    printf("item %zu of %zu, %.*s: %s\n", item->index + 1, p.total, (int)item->name_len, item->name,
+           item->status == BK_IMG_ITEM_DONE ? "done" : item->status == BK_IMG_ITEM_FAILED ? "failed" : "other");
+    if (item->status == BK_IMG_ITEM_FAILED) printf("  %.*s\n", (int)item->error_len, item->error);
+    return 0; /* non-zero would cancel the run */
+}
+
+int main(void) {
+    const char *doc = "{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": [{\"resize\": {\"long_edge\": 16}}]}";
+    BkImgPipeline *p = NULL;
+    if (bk_img_pipeline_from_text(doc, strlen(doc), NULL, 0, NULL, &p) != BK_OK) return 1;
+    Counter counter = {0, 0};
+    BkImgCustomStep step = {invert, release, &counter};
+    if (bk_img_pipeline_insert_custom(p, 1, "invert_c", 8, &step) != BK_OK) return 1;
+
+    BkImgBatch *b = NULL;
+    if (bk_img_batch_new(p, &b) != BK_OK) return 1; /* "memory" output by default */
+    bk_img_pipeline_free(p);                         /* the batch holds the step now */
+    BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    uint32_t widths[3] = {64, 160, 4};
+    for (int i = 0; i < 3; i++) {
+        BkImgRaster *r = NULL;
+        char name[8];
+        int n = snprintf(name, sizeof name, "p%d.png", i);
+        if (bk_img_raster_new(widths[i], 32, &rgb, &r) != BK_OK) return 1;
+        if (bk_img_batch_add_input_raster(b, name, (size_t)n, r, NULL) != BK_OK) return 1;
+        bk_img_raster_free(r);
+    }
+
+    BkImgControl *ctl = NULL;
+    bk_img_control_new(&ctl);
+    bk_img_control_set_threads(ctl, 2);
+    BkImgReport *rep = NULL;
+    if (bk_img_batch_run(b, NULL, 0, ctl, on_item, ctl, &rep) != BK_OK) return 1;
+    char summary[64];
+    size_t len = 0;
+    bk_img_report_summary(rep, (uint8_t *)summary, sizeof summary, &len);
+    printf("%.*s\n", (int)len, summary); /* 3 items: 2 done, 1 failed */
+    BkImgTotals t;
+    bk_img_report_totals(rep, &t);
+    uint8_t *png = NULL;
+    size_t png_len = 0;
+    if (bk_img_report_take_output_bytes(rep, 1, 0, &png, &png_len) != BK_OK) return 1;
+    BkImgProbe probe;
+    bk_img_probe(png, png_len, &probe);
+    bk_buffer_free(png, png_len);
+    int ok = t.done == 2 && t.failed == 1 && counter.calls == 3 && probe.width == 16 && probe.height == 3;
+
+    bk_img_report_free(rep);
+    bk_img_control_free(ctl);
+    bk_img_batch_free(b);
+    ok = ok && counter.released == 1;
+    return ok ? 0 : 1;
+}
+```
+
+The other C examples are in the [guide](imaging.md): the first example, rasters, options, controls, sources,
+pipelines and batch runs.
+
+The reference list (every `bk_img_` function, grouped):
 
 - Option text: `bk_img_options_default` (`BK_IMG_OPTIONS_OPEN`, `_ENCODE`, `_CONVERT`), `bk_img_options_normalize`.
 - Formats (`BK_IMG_FORMAT_*`): `bk_img_format_detect`, `_from_extension`, `_name`, `_key` (the option text key),

@@ -19,6 +19,7 @@ Contents, in the tutorial's order:
 - User interface: [ui](#ui)
 - Entities: [ecs](#ecs)
 - Data formats: [data](#data)
+- Images: [imaging](#imaging)
 - Sound: [audio](#audio), [AudioBuffer](#audiobuffer), [Mixer](#mixer), [Effects](#effects),
   [Soundboard](#soundboard), [Pad](#pad), [AudioStream](#audiostream), [AudioOutput](#audiooutput)
 - [Limits](#limits)
@@ -6544,6 +6545,265 @@ A type marker: a 2D vector read from `[x, y]` or `{"x": .., "y": ..}` (or x/y at
 
 A type marker: a color read from `"#rrggbbaa"`, `"#rrggbb"`, `[r, g, b]` or `[r, g, b, a]` as an `(r, g, b, a)`
 tuple of 0-255 ints, written as `"#rrggbbaa"`. It cannot be instantiated.
+
+## imaging
+
+`from brightkiln import imaging`: rasters in any pixel format, their metadata, every codec brightkiln has (PNG and
+APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and the PNM family), operations, pipelines and batch runs, the Python face of
+`brightkiln::imaging` (the C `bk_img_*` API underneath), with the same results byte for byte as the Rust library.
+[docs/imaging.md](imaging.md) explains how the parts fit together, with examples in Python, Rust and C.
+
+```python
+from brightkiln import imaging
+
+r = imaging.Raster.new(64, 48, imaging.RGBA8)
+r.fill((1.0, 0.5, 0.0, 1.0))
+png = imaging.encode(r, "png")
+pic = imaging.decode(png)                                 # upright, as its EXIF orientation says
+small = pic.raster.resize(long_edge=32).sharpen()
+webp = imaging.encode(small, "webp", lossy={"quality": 80}, meta=pic.meta)
+assert imaging.probe(webp).width == 32
+```
+
+Options are keyword arguments named as the keys of brightkiln's option text, the schema batch documents use
+(`quality=90`, `limits={"max_width": 4096}`, `lossy={"quality": 75}`); the Rust documentation of
+`brightkiln::imaging::batch` lists every key. A key or value the library refuses raises `brightkiln.data.DataError`
+with its line, column and path; other failures raise `imaging.ImagingError`. Long calls take `control=`, an
+`imaging.Control` (threads, cancelling, progress). Pixels: a raster is stored in shared tiles, so `to_numpy`,
+`tobytes` and `edit` give copies, and `from_numpy` and `from_bytes` copy in; 16-bit and float samples are in the
+machine's byte order. numpy is needed only by the numpy methods.
+
+### Pixel formats
+
+`imaging.PixelFormat(mode, depth, space=None)`: `mode` (`"grey"`, `"grey_alpha"`, `"rgb"`, `"rgba"`, `"indexed"`,
+`"cmyk"`), `depth` (`"u8"`, `"u16"`, `"f32"`) and `space` (`"srgb"` or `"linear"`; by default sRGB for 8 and 16
+bits, linear for floats); indexed pixels are 8-bit. `imaging.PixelFormat.channels` is the samples per pixel (1 for
+indexed) and `imaging.PixelFormat.bytes_per_pixel` the bytes. Presets: `imaging.GREY8`, `imaging.GREY16`,
+`imaging.RGB8`, `imaging.RGBA8`, `imaging.RGBA16`, `imaging.RGBA_F32`, `imaging.INDEXED8`.
+
+### Formats
+
+`imaging.Format`: `Format.PNG`, `Format.JPEG`, `Format.WEBP`, `Format.TIFF`, `Format.GIF`, `Format.BMP`,
+`Format.QOI`, `Format.PNM`, `Format.PFM`, ... each with `name` (`"PNG"`), `key` (the option text key, `"png"`) and
+`extension` (`"png"`, `"jpg"`). Wherever a format is taken, its key or name works too.
+
+- `imaging.Format.all()`: every format, in a fixed order.
+- `imaging.Format.get(f)`: a `Format` from itself, its key or name.
+- `imaging.Format.detect(data)`: the format of a file from its first bytes (16 are enough), or None.
+- `imaging.Format.from_extension(ext)`: the format a file name extension stands for (`"png"`, `".JPG"`), or None.
+- `imaging.Format.can_decode`, `imaging.Format.can_encode`, `imaging.Format.can_animate`: what brightkiln does with
+  it.
+
+### imaging.Control(threads=0)
+
+The settings of long calls, safe to share between threads.
+
+- `imaging.Control.threads`: threads used by calls given this control (0: one per core); settable. Results never
+  depend on it.
+- `imaging.Control.cancel()`: sets the cancel flag (any thread, any time). Calls given a cancelled control raise
+  `imaging.Cancelled`, and running ones stop soon.
+- `imaging.Control.reset()`: clears the flag (it stays set until then, also after a run it cancelled).
+- `imaging.Control.cancelled`: whether the flag is set.
+- `imaging.Control.progress`: the counts of the latest batch run given this control, readable while it runs: an
+  `imaging.Progress` (`total`, `finished`, `done`, `skipped`, `failed`, `in_flight`, `bytes_in_flight`).
+
+### imaging.Raster
+
+An image in any pixel format. Copies are cheap (tiles are shared until one is changed); two rasters are equal when
+their size, format, palette and every pixel byte are.
+
+- `imaging.Raster.new(width, height, format=RGBA8)`: all zero (transparent black, or index 0).
+- `imaging.Raster.from_bytes(width, height, format, data, stride=0)`: from pixels in `format`, row `i` at byte
+  `i * stride` (0: packed). Any bytes-like object is read in place.
+- `imaging.Raster.from_numpy(array, mode=None, space=None)`: from an array of shape (height, width) or (height,
+  width, channels), dtype uint8, uint16 or float32; the mode follows the channels (give `mode` for `"cmyk"` or
+  `"indexed"`).
+- `imaging.Raster.from_surface(surface)`: a copy of a `Surface`; `imaging.Raster.to_surface(**options)` gives one
+  (converted to 8-bit sRGB RGBA with `convert`'s options).
+- `imaging.Raster.width`, `imaging.Raster.height`, `imaging.Raster.size`, `imaging.Raster.format` (its
+  `PixelFormat`), `imaging.Raster.byte_size` (the bytes its pixels take, packed).
+- `imaging.Raster.tobytes(format=None, rect=None)`: the pixels of `rect` (`(x, y, width, height)`; default all),
+  rows packed, in `format` (default its own).
+- `imaging.Raster.write(data, format=None, rect=None, stride=0)`: copies pixels in; colours written to an indexed
+  raster take the nearest palette entry.
+- `imaging.Raster.to_numpy(format=None, rect=None)`: a numpy copy; `imaging.Raster.edit(format=None, rect=None)`:
+  `with r.edit() as a:` gives one and writes it back when the block ends without an exception.
+- `imaging.Raster.get_pixel(x, y)` / `imaging.Raster.set_pixel(x, y, color)` (also `r[x, y]`): one pixel as
+  normalized RGBA floats.
+- `imaging.Raster.fill(color)`: every pixel set to one normalized RGB or RGBA colour.
+- `imaging.Raster.palette`: the palette as (r, g, b, a) byte tuples (empty unless indexed); settable.
+- `imaging.Raster.convert(format, control=None, **options)`: a copy in another format, with the convert step's
+  options (`background`, `luma_weights`, `luma_linear`, `palette`, `dither`).
+- `imaging.Raster.index(palette, dither="none", control=None)`: an indexed copy mapped onto `palette`;
+  `imaging.Raster.dither(format, dither, control=None, **options)`: a copy in `format`, dithered where precision
+  shrinks (`{"ordered": {"size": 8}}`, `{"diffusion": {"kernel": "atkinson", "serpentine": False}}`).
+- `imaging.Raster.copy()`; `imaging.Raster.close()` frees it now (else when collected).
+- `imaging.Raster.apply(step, meta=None, control=None)`: one step, a dict with one key (the step's name) holding
+  its options as the pipeline document writes them, or that JSON text: a new Raster, or `(Raster, Meta)` when `meta`
+  is given. Rasters and bytes anywhere in the options are the step's pictures and data (an overlay's `image`, a
+  mask, an ICC profile).
+
+Every step is also a method, with the step's keys as keyword arguments, `meta=` and `control=`, giving what
+`apply` gives: `imaging.Raster.auto_orient`, `imaging.Raster.orient`, `imaging.Raster.rotate`,
+`imaging.Raster.crop`, `imaging.Raster.pad`, `imaging.Raster.pad_to`, `imaging.Raster.resize`,
+`imaging.Raster.resize_by`, `imaging.Raster.crop_subpixel`, `imaging.Raster.transform`,
+`imaging.Raster.gaussian_blur`, `imaging.Raster.box_blur`, `imaging.Raster.sharpen`, `imaging.Raster.unsharp_mask`,
+`imaging.Raster.convolve`, `imaging.Raster.median`, `imaging.Raster.morphology`, `imaging.Raster.add_noise`,
+`imaging.Raster.detect_edges`, `imaging.Raster.brightness_contrast`, `imaging.Raster.exposure`,
+`imaging.Raster.gamma`, `imaging.Raster.levels`, `imaging.Raster.curves`, `imaging.Raster.invert`,
+`imaging.Raster.posterize`, `imaging.Raster.threshold`, `imaging.Raster.hsl`, `imaging.Raster.vibrance`,
+`imaging.Raster.color_balance`, `imaging.Raster.white_balance`, `imaging.Raster.greyscale`,
+`imaging.Raster.channel_mixer`, `imaging.Raster.auto_levels`, `imaging.Raster.auto_contrast`,
+`imaging.Raster.equalize`, `imaging.Raster.set_alpha`, `imaging.Raster.multiply_alpha`,
+`imaging.Raster.alpha_to_grey`, `imaging.Raster.alpha_from_grey`, `imaging.Raster.overlay`,
+`imaging.Raster.quantize` (`r.resize(long_edge=1200, only_shrink=True)`). `imaging.step_names()` lists every step
+name in order and `imaging.normalize_step(step)` gives a step's normal form (one line, defaults left out).
+
+### imaging.Meta
+
+An image's metadata; `imaging.Meta()` is empty, `imaging.Meta.copy()` copies. Each field is a property that reads
+and writes the library's copy:
+
+- `imaging.Meta.orientation`: EXIF 1 (normal) to 8.
+- `imaging.Meta.gamma`: times 100 000 (PNG's gAMA), or None.
+- `imaging.Meta.chromaticities`: white, red, green and blue points `(wx, wy, rx, ry, gx, gy, bx, by)`, each times
+  100 000, or None.
+- `imaging.Meta.srgb_intent`: `"perceptual"`, `"relative"`, `"saturation"`, `"absolute"` or None.
+- `imaging.Meta.density`: `(x, y, unit)`, the unit `"unknown"` (aspect only), `"meter"` or `"inch"`, or None. Each
+  format stores what it can: PNG and BMP store pixels per metre (300 dpi reads back as 11 811 per metre).
+- `imaging.Meta.modified`: `(year, month, day, hour, minute, second)` in UTC, or None.
+- `imaging.Meta.significant_bits`: 4 ints (PNG's sBIT), or None.
+- `imaging.Meta.background`: `("index", i)`, `("grey", g)`, `("rgb", (r, g, b))` or None.
+- `imaging.Meta.icc`: `(name, bytes)` or None; `imaging.Meta.exif`: the raw EXIF block, or None.
+- `imaging.Meta.text`: the text entries in file order, a list of `imaging.TextEntry` (`key`, `value`, `language`,
+  `translated_key`, `kind` `"latin1"` or `"utf8"`, `compressed`); a copy, so set the property, or use
+  `imaging.Meta.add_text(key, value, language="", translated_key="", kind=None, compressed=False, index=None)`,
+  `imaging.Meta.remove_text(index)` and `imaging.Meta.find_text(key)` (an index or None). XMP is the entry
+  `"XML:com.adobe.xmp"`.
+- `imaging.Meta.png_chunks`: raw PNG chunks the decoder did not know, as `imaging.Chunk` (`name`, `data`, `place`
+  `"before_plte"`, `"before_idat"` or `"after_idat"`); `imaging.Meta.jpeg_segments`: raw JPEG APP segments as
+  `imaging.Segment` (`marker`, 0xE0 to 0xEF, and `data`). Copies: set the property to change them.
+
+### Reading and writing files
+
+- `imaging.decode(data, control=None, **options)`: a file's bytes decoded into an `imaging.Decoded` (`raster`,
+  `meta`, `format`, `warnings`: a list of `imaging.ImagingWarning` with `kind`, `message` and `offset`). Options are
+  the open keys: `limits`, `keep_metadata`, `strict`, `allow_partial`, `expand_palette`, `max_file_bytes`, `page`,
+  and `apply_orientation` (default True: turned upright).
+- `imaging.open(path, control=None, **options)`: the same from a file.
+- `imaging.encode(raster, format, meta=None, control=None, **options)`: the bytes, with that format's keys as
+  keyword arguments (`quality=90, progressive=True` for JPEG; `lossy={"quality": 75}` for WebP).
+- `imaging.save(path, raster, meta=None, format=None, control=None, **options)`: encoded and written; with no
+  `format` the path's extension names it.
+- `imaging.probe(data)`: the header only, an `imaging.Probe` (`format`, `width`, `height`, `bytes_per_pixel` of the
+  decoded image, `animated`, `frames` or None).
+- `imaging.default_options(kind, format=None)`: the defaults of an option kind (`"open"`, `"encode"` with a
+  format, `"convert"`, `"compose"`, `"blend"`, `"composite"`, `"histogram"`, `"edges"`, `"auto_levels"`,
+  `"quantize"`) as text; `imaging.normalize_options(kind, text)`: a text (or dict) in its normal form.
+
+### Animations and TIFF pages
+
+`imaging.Animation(width, height)`: a canvas with frames (`len(anim)`, `anim[i]`, `anim[i] = frame`, `del
+anim[i]`, iteration; frames are copies, so change one by setting it back). An `imaging.Frame(raster, x=0, y=0,
+delay=(1, 10), dispose="none", blend="source")` (or `delay_ms=`) places a raster on the canvas: `dispose`
+(`"none"`, `"background"`, `"previous"`) says what happens to its rectangle after it is shown, `blend`
+(`"source"` or `"over"`) how it is drawn.
+
+- `imaging.Animation.from_raster(raster, meta=None)`: one frame filling the canvas.
+- `imaging.Animation.from_canvases(pictures, delays, crop=False)`: from whole pictures of one size, each shown for
+  its delay (`(num, den)` seconds or milliseconds); with `crop`, each frame after the first keeps only what changed.
+- `imaging.Animation.width`, `imaging.Animation.height`, `imaging.Animation.size`, `imaging.Animation.plays`
+  (0: forever), `imaging.Animation.background` (RGBA bytes or None), `imaging.Animation.still` (an image for
+  readers that do not animate, or None), `imaging.Animation.meta` (a copy; set it to change it).
+- `imaging.Animation.append(frame)`, `imaging.Animation.insert(i, frame)`, `imaging.Animation.copy()`.
+- `imaging.Animation.validate()`: raises `InvalidError` (or `LimitError`) when it cannot be composed or written.
+- `imaging.Animation.compose(index, control=None, **options)`: the canvas after frame `index` (options `format`,
+  `background` `"transparent"` or `"file_colour"`, `over` `"exact"` or `"libwebp"`);
+  `imaging.Animation.canvases(control=None, **options)`: every canvas, quicker than one at a time.
+- `imaging.decode_animated(data, control=None, **options)` / `imaging.open_animated(path, ...)`: an
+  `imaging.DecodedAnimation` (`animation`, `format`, `warnings`); a still file gives one frame.
+- `imaging.encode_animated(anim, format, control=None, **options)` / `imaging.save_animated(path, anim,
+  format=None, ...)`: GIF, APNG (`"png"`) or WebP; other formats take the first image.
+- `imaging.tiff_pages(data)`: a TIFF file's pages as `imaging.TiffPage` (size, samples, tag values); decode page
+  `i` with `decode(data, page=i)`. `imaging.encode_pages(pages, control=None, **options)`: several rasters (or
+  `(raster, meta)` pairs) in one TIFF file.
+
+### Two images and data out
+
+- `imaging.blend(dst, src, mode="normal", control=None, **options)`: `src` blended over `dst` (the same size) with
+  a blend mode (`"multiply"`, `"screen"`, ...).
+- `imaging.composite(dst, src, mask=None, control=None, **options)`: `src` composited onto `dst` (any sizes) with
+  the overlay step's compositing keys (`x`, `y`, `op`, `blend`, `opacity`, ...); `mask` a Raster or `{"image":
+  raster, "offset": (x, y), "channel": "alpha"}`.
+- `imaging.histogram(raster, numpy=None, control=None, **options)`: an `imaging.Histogram` (`depth`, `range`,
+  `pixels`, `channels`: one `imaging.ChannelCounts` per channel with `bins`, `below`, `above`, `nan`, `total`; and
+  `luma`); keys `bins`, `range`, `skip_transparent`, `luma`. Bins are numpy arrays when numpy is there (or
+  `numpy=True`).
+- `imaging.auto_levels_settings(raster, control=None, **options)` / `imaging.auto_contrast_settings(...)`: the
+  levels auto levels (or auto contrast) would apply, as a levels step for `Raster.apply`.
+- `imaging.edges(raster, control=None, **options)`: `(magnitude, direction)` with the detect_edges step's keys
+  (`direction` a float Raster of radians with `direction=True`, else None).
+- `imaging.quantize(rasters, control=None, **options)`: one palette for a raster or a list of them (`colors`,
+  `refine`, `reserve`, ...); `imaging.uniform_palette(r, g, b)` and `imaging.grey_palette(n)`: fixed palettes.
+
+### imaging.Pipeline(steps=())
+
+Steps applied in order; `steps` are dicts (or JSON text) as the pipeline document writes them, Rasters and bytes in
+them being their pictures and data.
+
+- `imaging.Pipeline.then(name, **options)`: adds a step and gives the pipeline, to chain;
+  `imaging.Pipeline.append(step)`, `imaging.Pipeline.insert(i, step)`.
+- `imaging.Pipeline.custom(fn, name="custom", index=None)`: a step of Python code, `fn(raster, meta)` giving a
+  Raster, `(Raster, Meta)` or None (keep the image); an exception fails the step. Batch runs may call it from
+  worker threads (one at a time: each call takes the interpreter lock). It has no text form.
+- `imaging.Pipeline.names()`: every step's name, in order; `imaging.Pipeline.copy()` (custom steps shared).
+- `imaging.Pipeline.apply(raster, meta=None, control=None, **options)`: a new Raster, or `(Raster, Meta)` when
+  `meta` is given (apply options `limits`, `compose`); an error names the step (`step 2 (resize): ...`).
+- `imaging.Pipeline.apply_animated(anim, control=None, **options)`: every step on the composed canvases, the
+  frames rebuilt: a new `Animation`.
+- `imaging.Pipeline.from_text(text, base="", pictures=None)` / `imaging.Pipeline.load(path, pictures=None)`: from
+  a `brightkiln_pipeline` document, relative paths joined to `base` (or the file's folder), `pictures` (a dict of
+  name to Raster or bytes) taken for the names the steps give before files are read.
+- `imaging.Pipeline.to_text(base="")` / `imaging.Pipeline.save(path)`: the document, paths relative to `base`
+  (pictures given as Rasters are written as `"@0"`, ...).
+
+### imaging.Batch(pipeline=None, output="memory", inputs=(), base="")
+
+A pipeline run over many inputs. `output` is `"memory"` (the bytes stay in the report) or the batch document's
+output (`{"folder": {"path": "out", "template": "{stem}_{width}.{ext}"}}`). A document
+(`imaging.Batch.from_text(text, base="", pictures=None)`, `imaging.Batch.load(path, pictures=None)`) also sets the
+output format, what to do with files already there and the open options; `imaging.Batch.to_text(base="")` and
+`imaging.Batch.save(path)` write it (inputs in memory have no text form).
+
+- `imaging.Batch.add_input(source, name=None, meta=None, base="")`: a path, a dict as the document writes inputs
+  (`{"folder": {"path": "in", "select": {"extensions": ["jpg"]}}}`), bytes, a Raster (with `meta`) or an
+  Animation (bytes, rasters and animations need a `name`, which the output template sees);
+  `imaging.Batch.clear_inputs()`, `imaging.Batch.input_count`.
+- `imaging.Batch.pipeline`: a copy of its pipeline; settable. `imaging.Batch.set_output(output, base="")`;
+  `imaging.Batch.copy()`.
+- `imaging.Batch.run(control=None, on_item=None, **options)`: runs it and gives an `imaging.Report`. Keyword
+  arguments are the run options (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`); the control
+  gives threads, cancelling and `progress`. `on_item(item)` is called with each `imaging.Item`, in item order, on
+  this thread (its `outputs` and `warnings` are counts there); a true return cancels the run, and an exception
+  cancels it and is raised again when it has stopped, with the report as its `report`.
+
+### imaging.Report
+
+What a batch run did (made by `Batch.run`): `items` (a list of `imaging.Item`), `totals` (an `imaging.Totals`:
+`items`, `done`, `planned`, `processed`, `skipped`, `failed`, `not_run`, `outputs`, `bytes`, `warnings`,
+`ignored`), `summary` (`"3 items: 2 done, 1 failed"`), `cancelled`, `error` and `error_kind` (why the run could not
+start, or None) and `warnings` (the run's own). An `imaging.Item` has `index`, `name`, `status` (`"done"`,
+`"planned"`, `"processed"`, `"skipped"`, `"failed"`, `"not_run"`), `skip` (`"exists"`, `"up_to_date"` or None),
+`error`, `error_kind`, `format`, the failing `step` and `frame`, `outputs` (a list of `imaging.Output`: `name`,
+`path`, `format`, `width`, `height`, `frame`, `size`, and `data`, a memory output's bytes), `warnings` and `path`.
+`imaging.Report.to_text(base="")` and `imaging.Report.save(path)` write the `brightkiln_report` document.
+
+### Errors
+
+`imaging.ImagingError` (a `BrightkilnError`): `kind` (`"limit"`, `"format"`, `"io"`, `"invalid"`, `"cancelled"`),
+`message` and `offset` (the byte in a file, or None). Its subclasses: `imaging.LimitError`, `imaging.FormatError`,
+`imaging.ImagingIOError` (also an `OSError`), `imaging.InvalidError` (also a `ValueError`) and `imaging.Cancelled`.
+Option and document text errors are `brightkiln.data.DataError`.
 
 ## audio
 

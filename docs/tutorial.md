@@ -4,7 +4,7 @@ This walks you from your first picture to a small game, then shows how to open w
 fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
 input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
 effects, how to build a user interface, how to keep a game in an entity world, how to read and write data files
-(JSON, XML, CSV and a binary form), and how to play sound and music. Every example is a complete program: copy it into a file and run it.
+(JSON, XML, CSV and a binary form), how to play sound and music, and how to work with photos and image files. Every example is a complete program: copy it into a file and run it.
 They are all run by the test suite (`python/tests/test_docs.py`), so they work as written.
 
 ## Before you start
@@ -3950,7 +3950,78 @@ It runs on a fixed step driven by input actions, so its tests render its mixer b
 - A `Pad`'s `pitch` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
 - AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
 
-## 20. When something goes wrong
+## 20. Images and photos
+
+`bk.Surface` is for drawing a game. For photos and image files of every kind there is `brightkiln.imaging`: rasters
+in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
+brightkiln reads and writes (PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI, PNM), filters, resizing, colour
+adjustments and batch runs over whole folders. `docs/imaging.md` is the full guide.
+
+### Open, change, save
+
+`imaging.open` reads any image file, turned upright as its camera said. Every operation is a method that gives a new
+raster, with its settings as keyword arguments, so they chain:
+
+```python
+from brightkiln import imaging
+
+# make a "photo" to work on: sky blue with a bright square
+photo = imaging.Raster.new(400, 300, imaging.RGB8)
+photo.fill((0.25, 0.45, 0.7))
+photo.write(bytes([250, 240, 200]) * (100 * 100), rect=(150, 100, 100, 100))
+imaging.save("photo.jpg", photo, quality=92)
+
+pic = imaging.open("photo.jpg")
+print(pic.format, pic.raster.size)             # jpeg (400, 300)
+thumb = pic.raster.resize(long_edge=160).sharpen().brightness_contrast(contrast=0.1)
+imaging.save("thumb.png", thumb)
+imaging.save("thumb.webp", thumb, lossy={"quality": 80})
+print(imaging.probe(open("thumb.webp", "rb").read()))
+```
+
+The keyword arguments are the step's settings exactly as a pipeline file writes them; a wrong one says where it is:
+`photo.resize(long_edge=-1)` raises `DataError: line 1, column 26: resize.long_edge: expected a whole number ...`.
+
+### The same steps for many files
+
+A `Pipeline` keeps steps in order, and a `Batch` runs one over many files, on all cores, writing the results under
+names you choose. Nothing half-written is ever left behind, and the report says what happened to each file:
+
+```python
+import os
+from brightkiln import imaging
+
+os.makedirs("holiday")
+for i in range(5):
+    r = imaging.Raster.new(300 + 40 * i, 200, imaging.RGB8)
+    r.fill((0.2 * i, 0.6, 0.9))
+    imaging.save(f"holiday/day{i}.png", r)
+
+steps = imaging.Pipeline().then("resize", long_edge=120).then("auto_levels")
+batch = imaging.Batch(steps, output={"folder": {"path": "small", "template": "{stem}_{width}.{ext}"}})
+batch.add_input({"folder": {"path": "holiday"}})
+
+ctl = imaging.Control()
+report = batch.run(control=ctl, on_item=lambda item: print(item.name, item.status))
+print(report.summary)                          # 5 items: 5 done
+print(sorted(os.listdir("small")))
+steps.save("thumbs.json")                      # the steps as a file, to use again (from C or Rust too)
+```
+
+`ctl.cancel()` from another thread (a Cancel button, say) stops a run: files already written stay, the rest are not
+written. `on_item` may return True to stop it too.
+
+### Pitfalls
+
+- Operations give **new** rasters; the one you called them on is unchanged. Copies are cheap.
+- Pixels are copied in and out (`tobytes`, `to_numpy`, `edit`): change them through `edit` or `write`, not an
+  array you keep.
+- `quality` and other options belong to the format: `imaging.save("a.png", r, quality=90)` is an error (PNG has no
+  `quality`).
+- A `Surface` and a `Raster` are different things: `imaging.Raster.from_surface(s)` and `raster.to_surface()` move
+  pictures between the game side and imaging.
+
+## 21. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -3974,11 +4045,15 @@ It runs on a fixed step driven by input actions, so its tests render its mixer b
 | `BrightkilnError` from `AudioOutput.default()` | There is no sound output here; use `AudioOutput.silent()` instead, and the game runs without sound (section 19). |
 | A sound is not heard, or stops early | The output was closed or garbage collected, the program ended, or the bus is muted (section 19). |
 | A sound plays forever, or only once | `loops=0` means until stopped; the default, `loops=1`, plays it once (section 19). |
+| `DataError: line 1, column 26: resize.long_edge: ...` | An imaging setting is wrong at that place; the keyword arguments are the step's or format's keys (section 20). |
+| `imaging.FormatError: ... at byte N` | The image file is damaged or of a kind brightkiln does not read; `e.offset` is the byte (section 20). |
 
 ## Where next
 
 - `docs/reference.md` lists every function, class and constant; `docs/keys.md` lists every key.
 - `docs/c-api.md` explains using the library from C and other languages.
+- `docs/imaging.md` is the full guide to images: rasters, every format, operations, pipelines and batch runs,
+  from Rust, C and Python.
 - `docs/audio.md` is the full guide to sound: the formats, everything an `AudioBuffer` can do, the mixer, its
   effects, the soundboard, output and streaming, from Rust, C and Python.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and

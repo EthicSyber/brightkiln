@@ -912,6 +912,19 @@
   their `Output`s, memory outputs' bytes in `Output.data`, `totals`, `summary`, `cancelled`, `error`, `warnings`,
   `to_text`, `save`); `Control.progress`. `test_imaging_batch.py` and a `test_imaging_rust.py` section (the golden
   batch document run from Python gives Rust's report text and every output's bytes) check them (piece 5 done).
+- Piece 6a, the imaging docs: `docs/imaging.md`, one guide for Rust, C and Python (the shape of the API side by
+  side; rasters, files and their options, metadata, controls, operations and sources, animations and pages,
+  pipelines and custom steps, batch runs with progress and cancelling, reports, errors and limits), each idea with
+  examples in the three languages, the Rust ones run as doctests (`ImagingGuide`) and the C and Python ones by
+  `test_docs.py`; the C part of `docs/c-api.md`'s imaging section (handles and bytes, option text, the error record,
+  controls, custom steps and `on_item`, report lifetimes, a custom step in a batch run); an `imaging` section in
+  `docs/reference.md` naming every public Python name, which `test_docs.py` now checks, with the docstrings of the
+  exported records; a tutorial chapter (20, images and photos); `brightkiln::imaging`'s module docs brought up to
+  date. `scripts/test_quick.sh` takes `doc <filter>` lines.
+- Fixed in 6a: PNG wrote a density given in inches as a bare aspect ratio (pHYs unit 0 with the inch figures), so
+  300 dpi read back as 300 per unknown unit; it now writes pixels per metre, as BMP does (300 dpi is 11 811 per
+  metre). Other densities write the same bytes as before; `tests/ffi_imaging.rs`'s and `test_imaging.py`'s PNG round
+  trips of 300 x 150 dpi now expect 11 811 x 5 906 per metre.
 
 ## 0.32.0 (2026-11-11)
 
