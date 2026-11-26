@@ -16,6 +16,9 @@ shorter introduction in Python, and the image_lab demo is a complete program in 
 picture in every format and reads it back, makes an animation, runs operations, a pipeline document and a batch run
 with progress and a cancel, and the three write the same files byte for byte.
 
+Layered documents (layers, groups, masks, adjustment layers), the image editor's model, have a guide of their own:
+[the image editor](editor.md).
+
 Every example below is run by the test suite: the Rust ones as doctests, the C ones compiled against the built
 library, the Python ones in a temporary folder.
 

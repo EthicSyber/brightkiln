@@ -1,4 +1,29 @@
 # Changelog
+## 0.34.0 (unreleased)
+
+- **Image editor**, piece 1a: layered documents, from Rust, C and Python. `imaging::doc::Document` is a canvas of
+  8 or 16 bits (sRGB RGBA) holding a stack of `Layer`s: pixels at any offset, groups (isolated, or passing
+  through), and adjustment layers applying one of 0.33's colour adjustment steps to what is below; each with a name,
+  visibility, a lock flag, opacity, any of the 19 blend modes, an optional grey `LayerMask` (its own offset, shown
+  or hidden outside, turned off without removing) and clipping to the base below. Layers get ids unique in the
+  document and never reused, and change only through the document (`insert`, `push`, `edit`, `edit_pixels`,
+  `remove`, `move_layer`, `duplicate`, `set_depth`), which converts pixels and masks to its formats and refuses
+  bad values without changing anything (opacity outside 0..=1, a step that is not a colour adjustment or that
+  dithers, groups nested over 64 deep, ...). Drawing is defined by `composite` calls: a document of pixel layers
+  flattens to exactly the bytes of compositing its layers in turn, and the other kinds have their rules in the
+  module documentation (checked against a whole-canvas reference of the rules on random documents). `render`
+  draws any rectangle (the same bytes as that rectangle of `flatten`), cut by canvas tiles on threads with a
+  cancel flag (`RenderOptions`); each change records the canvas tiles it touched (`stamp`, `changed_since`), and a
+  `Renderer` keeps the tiles it drew and draws again only those that changed, across a document's copies too. C:
+  `bk_img_doc_*` (a `BkImgDoc` handle, layers by `uint64_t` id; `BkImgNewLayer`, `BkImgLayerInfo`,
+  `BkImgLayerMask`, `BK_IMG_LAYER_*` and `BK_IMG_LAYER_BLEND_*`; adjustment steps as text) and `bk_img_renderer_*`.
+  Python: `imaging.Document`, `Layer` (a view by id, settings as properties, blend modes by name from
+  `imaging.BLEND_MODES`), `LayerMask` and `Renderer`. A new guide, `docs/editor.md`, shows it all in the three
+  languages, and a new demo, editor_lab (`examples/editor_lab.rs`, `examples/editor_lab.c`,
+  `python/editor_lab.py`), builds a document of every kind of layer and writes the same files byte for byte from
+  each. ROADMAP: 0.34's pieces as agreed; a consolidation version after Type I becomes 0.36, and compression,
+  encryption and signatures 0.46 (later versions move up).
+
 ## 0.33.0 (2026-11-25)
 
 Image processing. `brightkiln::imaging` holds images as `Raster`s in any pixel format (grey, grey and alpha, RGB,

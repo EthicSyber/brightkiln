@@ -53,6 +53,7 @@ pub mod bmp;
 pub mod composite;
 mod convert;
 mod dither;
+pub mod doc;
 mod edge;
 mod file;
 pub mod filter;

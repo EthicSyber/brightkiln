@@ -160,6 +160,7 @@ PUBLIC = [
     ("imaging.Format", imaging.Format), ("imaging.Control", imaging.Control), ("imaging.Raster", imaging.Raster),
     ("imaging.Meta", imaging.Meta), ("imaging.Animation", imaging.Animation), ("imaging.Pipeline", imaging.Pipeline),
     ("imaging.Batch", imaging.Batch), ("imaging.Report", imaging.Report),
+    ("imaging.Document", imaging.Document), ("imaging.Layer", imaging.Layer), ("imaging.Renderer", imaging.Renderer),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),

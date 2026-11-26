@@ -1,0 +1,600 @@
+"""Layered documents: `imaging.Document`, `imaging.Layer`, `imaging.LayerMask` and `imaging.Renderer` (the C API's
+`bk_img_doc_*` and `bk_img_renderer_*`; Rust's `brightkiln::imaging::doc`). Imported into `brightkiln.imaging`."""
+import ctypes
+import json as _json
+from collections import namedtuple as _namedtuple
+from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
+
+from . import _L
+from .imaging import RGBA8, Meta, Raster, _buffer, _check, _ctl, _fmt, _out, _PixFmt, _Rect, _rect, _text, _uint
+
+_P, _S, _U, _B = c_void_p, c_size_t, c_uint32, c_char_p
+_PS, _PU, _PP, _PQ = POINTER(c_size_t), POINTER(c_uint32), POINTER(c_void_p), POINTER(c_uint64)
+
+
+class _NewLayer(Structure):
+    _fields_ = [("parent", c_uint64), ("index", c_size_t), ("name", c_char_p), ("name_len", c_size_t)]
+
+
+class _LayerInfo(Structure):
+    _fields_ = [("kind", c_uint32), ("visible", c_uint8), ("locked", c_uint8), ("clip", c_uint8),
+                ("pass_through", c_uint8), ("blend", c_uint32), ("opacity", c_float), ("x", c_int32),
+                ("y", c_int32), ("width", c_uint32), ("height", c_uint32), ("children", c_size_t),
+                ("has_mask", c_uint8)]
+
+
+class _MaskInfo(Structure):
+    _fields_ = [("x", c_int32), ("y", c_int32), ("reveal_outside", c_uint8), ("enabled", c_uint8)]
+
+
+_N, _I, _M = POINTER(_NewLayer), POINTER(_LayerInfo), POINTER(_MaskInfo)
+_sig = {
+    "bk_img_doc_new": [_U, _U, _U, _PP],
+    "bk_img_doc_clone": [_P, _PP],
+    "bk_img_doc_free": [_P],
+    "bk_img_doc_equal": [_P, _P],
+    "bk_img_doc_info": [_P, _PU, _PU, _PU],
+    "bk_img_doc_set_depth": [_P, _U],
+    "bk_img_doc_meta": [_P, _PP],
+    "bk_img_doc_set_meta": [_P, _P],
+    "bk_img_doc_layer_count": [_P, c_uint64, _PS],
+    "bk_img_doc_layer_at": [_P, c_uint64, _S, _PQ],
+    "bk_img_doc_layer_location": [_P, c_uint64, _PQ, _PS],
+    "bk_img_doc_ids": [_P, _PQ, _S, _PS],
+    "bk_img_doc_add_pixels": [_P, _N, _P, c_int32, c_int32, _PQ],
+    "bk_img_doc_add_group": [_P, _N, c_uint8, _PQ],
+    "bk_img_doc_add_adjustment": [_P, _N, _B, _S, _PQ],
+    "bk_img_doc_remove": [_P, c_uint64],
+    "bk_img_doc_move": [_P, c_uint64, c_uint64, _S],
+    "bk_img_doc_duplicate": [_P, c_uint64, _PQ],
+    "bk_img_doc_layer_info": [_P, c_uint64, _I],
+    "bk_img_doc_layer_set_info": [_P, c_uint64, _I],
+    "bk_img_doc_layer_name": [_P, c_uint64, _P, _S, _PS],
+    "bk_img_doc_layer_set_name": [_P, c_uint64, _B, _S],
+    "bk_img_doc_layer_pixels": [_P, c_uint64, _PP],
+    "bk_img_doc_layer_set_pixels": [_P, c_uint64, _P],
+    "bk_img_doc_layer_write": [_P, c_uint64, POINTER(_Rect), POINTER(_PixFmt), _P, _S, _S],
+    "bk_img_doc_layer_step": [_P, c_uint64, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_doc_layer_set_step": [_P, c_uint64, _B, _S],
+    "bk_img_doc_layer_mask": [_P, c_uint64, _M, _PP],
+    "bk_img_doc_layer_set_mask": [_P, c_uint64, _M, _P],
+    "bk_img_doc_layer_remove_mask": [_P, c_uint64],
+    "bk_img_doc_render": [_P, POINTER(_Rect), _P, _PP],
+    "bk_img_doc_flatten": [_P, _P, _PP],
+    "bk_img_doc_stamp": [_P, _PQ],
+    "bk_img_doc_changed_since": [_P, c_uint64, POINTER(_Rect), _S, _PS],
+    "bk_img_renderer_new": [_PP],
+    "bk_img_renderer_free": [_P],
+    "bk_img_renderer_render": [_P, _P, POINTER(_Rect), _P, _PP],
+    "bk_img_renderer_clear": [_P],
+    "bk_img_renderer_stats": [_P, _PQ, _PS],
+}
+for _n, _a in _sig.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+for _n in ("bk_img_doc_live_handles", "bk_img_renderer_live_handles"):
+    getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
+
+BLEND_MODES = ("normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn",
+               "hard_light", "soft_light", "difference", "exclusion", "add", "subtract", "divide", "hue",
+               "saturation", "color", "luminosity")
+_KINDS = {1: "pixels", 2: "group", 3: "adjustment"}
+_DEPTHS = {8: 0, 16: 1}
+
+
+class LayerMask(_namedtuple("LayerMask", "raster x y reveal_outside enabled")):
+    """A layer's grey mask: its `Raster` (grey at the document's depth once stored; other formats are converted),
+    its top-left corner `x`, `y` on the canvas, whether the layer shows outside it (`reveal_outside`, default
+    False: hidden there) and whether it is `enabled` (default True)."""
+
+    def __new__(cls, raster, x=0, y=0, reveal_outside=False, enabled=True):
+        return super().__new__(cls, raster, x, y, reveal_outside, enabled)
+
+
+def _step_text(step):
+    if isinstance(step, str):
+        return step.encode("utf-8")
+    if isinstance(step, bytes):
+        return step
+    if not isinstance(step, dict) or len(step) != 1:
+        raise TypeError("a step is a dict with one key, the step's name ({\"invert\": {}}), or its JSON text")
+    return _text(step)
+
+
+def _name(name):
+    if not isinstance(name, str):
+        raise TypeError(f"name must be a str, not {type(name).__name__}")
+    return name.encode("utf-8")
+
+
+def _rect_out(r):
+    return (r.x, r.y, r.w, r.h)
+
+
+class Document:
+    """A layered image: a canvas of `width` x `height` pixels at 8 or 16 bits (`depth`), holding a stack of
+    `Layer`s drawn bottom up onto a transparent canvas. Make one with `Document.new`. `layers` is the document's
+    own stack (bottom first); `render` and `flatten` draw it into a `Raster` (sRGB RGBA at the document's depth).
+    Copies (`copy`) are cheap: their rasters share tiles. Two documents are equal when their size, depth,
+    metadata and layers (ids included) are."""
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError("make a Document with Document.new(width, height, depth=8)")
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = object.__new__(cls)
+        self._h = handle
+        return self
+
+    @classmethod
+    def new(cls, width, height, depth=8):
+        """An empty `width` x `height` canvas, `depth` 8 or 16 bits per sample."""
+        if depth not in _DEPTHS:
+            raise ValueError(f"depth must be 8 or 16, not {depth!r}")
+        h = c_void_p()
+        _check(_L.bk_img_doc_new(_uint(width, "width"), _uint(height, "height"), _DEPTHS[depth], ctypes.byref(h)))
+        return cls._adopt(h.value)
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_doc_free(h)
+
+    @property
+    def _handle(self):
+        if not self._h:
+            raise ValueError("the document is closed")
+        return self._h
+
+    def close(self):
+        """Frees the document now (it is freed when collected otherwise). Its `Layer` objects stop working."""
+        h, self._h = self._h, None
+        if h:
+            _L.bk_img_doc_free(h)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def copy(self):
+        """A copy (its layers keep their ids)."""
+        h = c_void_p()
+        _check(_L.bk_img_doc_clone(self._handle, ctypes.byref(h)))
+        return Document._adopt(h.value)
+
+    def __eq__(self, other):
+        if not isinstance(other, Document):
+            return NotImplemented
+        return _check(_L.bk_img_doc_equal(self._handle, other._handle)) == 1
+
+    __hash__ = None
+
+    def _info(self):
+        w, h, d = c_uint32(), c_uint32(), c_uint32()
+        _check(_L.bk_img_doc_info(self._handle, ctypes.byref(w), ctypes.byref(h), ctypes.byref(d)))
+        return w.value, h.value, 16 if d.value == 1 else 8
+
+    @property
+    def width(self):
+        """The canvas width in pixels."""
+        return self._info()[0]
+
+    @property
+    def height(self):
+        """The canvas height in pixels."""
+        return self._info()[1]
+
+    @property
+    def size(self):
+        """``(width, height)``."""
+        return self._info()[:2]
+
+    @property
+    def depth(self):
+        """8 or 16 (bits per sample). Setting it converts every layer's pixels and masks."""
+        return self._info()[2]
+
+    @depth.setter
+    def depth(self, depth):
+        if depth not in _DEPTHS:
+            raise ValueError(f"depth must be 8 or 16, not {depth!r}")
+        _check(_L.bk_img_doc_set_depth(self._handle, _DEPTHS[depth]))
+
+    @property
+    def meta(self):
+        """A copy of the metadata kept for export (`Meta`); set a `Meta` (or None for empty metadata)."""
+        h = c_void_p()
+        _check(_L.bk_img_doc_meta(self._handle, ctypes.byref(h)))
+        return Meta._adopt(h.value)
+
+    @meta.setter
+    def meta(self, meta):
+        if meta is not None and not isinstance(meta, Meta):
+            raise TypeError(f"meta must be an imaging.Meta, not {type(meta).__name__}")
+        _check(_L.bk_img_doc_set_meta(self._handle, meta._h if meta is not None else None))
+
+    def _stack(self, parent):
+        n = c_size_t()
+        _check(_L.bk_img_doc_layer_count(self._handle, parent, ctypes.byref(n)))
+        out = []
+        for i in range(n.value):
+            id_ = c_uint64()
+            _check(_L.bk_img_doc_layer_at(self._handle, parent, i, ctypes.byref(id_)))
+            out.append(Layer(self, id_.value))
+        return out
+
+    @property
+    def layers(self):
+        """The document's own layers, bottom to top."""
+        return self._stack(0)
+
+    def layer(self, id):  # noqa: A002 - the layer's id
+        """The `Layer` with this id (a KeyError when there is none)."""
+        if not isinstance(id, int) or id <= 0:
+            raise KeyError(id)
+        info = _LayerInfo()
+        if _L.bk_img_doc_layer_info(self._handle, id, ctypes.byref(info)) < 0:
+            raise KeyError(id)
+        return Layer(self, id)
+
+    def all_layers(self):
+        """Every layer, depth first: each stack bottom up, a group before the layers in it."""
+        n = c_size_t()
+        _check(_L.bk_img_doc_ids(self._handle, None, 0, ctypes.byref(n)))
+        ids = (c_uint64 * max(n.value, 1))()
+        _check(_L.bk_img_doc_ids(self._handle, ids, n.value, ctypes.byref(n)))
+        return [Layer(self, ids[i]) for i in range(n.value)]
+
+    def _place(self, parent, index, name):
+        if parent is None:
+            p = 0
+        elif isinstance(parent, Layer):
+            p = parent._id
+        else:
+            raise TypeError(f"parent must be a group Layer or None, not {type(parent).__name__}")
+        if index is None:
+            n = c_size_t()
+            _check(_L.bk_img_doc_layer_count(self._handle, p, ctypes.byref(n)))
+            index = n.value
+        b = _name(name)
+        return _NewLayer(p, _uint(index, "index", 64), b, len(b))
+
+    def add_pixels(self, raster, name="", x=0, y=0, parent=None, index=None):
+        """Adds a layer of pixels (a copy of `raster`, converted to the document's format) with its top-left pixel
+        at (`x`, `y`): at `index` (0 the bottom; None, the default, the top) of `parent`'s stack (a group
+        `Layer`; None: the document's own). Returns the new `Layer`."""
+        if not isinstance(raster, Raster):
+            raise TypeError(f"raster must be an imaging.Raster, not {type(raster).__name__}")
+        n = self._place(parent, index, name)
+        id_ = c_uint64()
+        _check(_L.bk_img_doc_add_pixels(self._handle, ctypes.byref(n), raster._handle, int(x), int(y),
+                                        ctypes.byref(id_)))
+        return Layer(self, id_.value)
+
+    def add_group(self, name="", pass_through=False, parent=None, index=None):
+        """Adds an empty group (isolated, or drawn straight onto what is below with `pass_through`)."""
+        n = self._place(parent, index, name)
+        id_ = c_uint64()
+        _check(_L.bk_img_doc_add_group(self._handle, ctypes.byref(n), 1 if pass_through else 0, ctypes.byref(id_)))
+        return Layer(self, id_.value)
+
+    def add_adjustment(self, step, name="", parent=None, index=None):
+        """Adds an adjustment layer applying a colour adjustment step to what is below it: a dict such as
+        ``{"levels": {"master": {"gamma": 1.2}}}`` (a pipeline document's step) or its JSON text. The steps that
+        change each pixel on its own are allowed (brightness_contrast, exposure, gamma, levels, curves, invert,
+        posterize, threshold, hsl, vibrance, color_balance, white_balance, greyscale, channel_mixer), without a
+        dither."""
+        n = self._place(parent, index, name)
+        t = _step_text(step)
+        id_ = c_uint64()
+        _check(_L.bk_img_doc_add_adjustment(self._handle, ctypes.byref(n), t, len(t), ctypes.byref(id_)))
+        return Layer(self, id_.value)
+
+    def render(self, rect=None, control=None):
+        """A rectangle ``(x, y, width, height)`` of the canvas (None: all of it), drawn into a new `Raster`."""
+        w, h, _ = self._info()
+        r, _size = _rect(rect, (w, h))
+        out = c_void_p()
+        _check(_L.bk_img_doc_render(self._handle, ctypes.byref(r) if r is not None else None, _ctl(control),
+                                    ctypes.byref(out)))
+        return Raster._adopt(out.value)
+
+    def flatten(self, control=None):
+        """The whole canvas, drawn into a new `Raster`."""
+        out = c_void_p()
+        _check(_L.bk_img_doc_flatten(self._handle, _ctl(control), ctypes.byref(out)))
+        return Raster._adopt(out.value)
+
+    @property
+    def stamp(self):
+        """The stamp of the latest change (later changes, in any document, have larger stamps)."""
+        s = c_uint64()
+        _check(_L.bk_img_doc_stamp(self._handle, ctypes.byref(s)))
+        return s.value
+
+    def changed_since(self, stamp):
+        """The canvas tiles (256 pixels square) changed after the change of `stamp`, as ``(x, y, w, h)``."""
+        n = c_size_t()
+        s = _uint(stamp, "stamp", 64)
+        _check(_L.bk_img_doc_changed_since(self._handle, s, None, 0, ctypes.byref(n)))
+        rects = (_Rect * max(n.value, 1))()
+        _check(_L.bk_img_doc_changed_since(self._handle, s, rects, n.value, ctypes.byref(n)))
+        return [_rect_out(rects[i]) for i in range(n.value)]
+
+    def __repr__(self):
+        w, h, d = self._info()
+        return f"<imaging.Document {w}x{h}, {d}-bit, {len(self.layers)} layers>"
+
+
+class Layer:
+    """A layer of a `Document`, by its id: reading a property asks the document, setting one changes it there.
+    Two `Layer` objects are equal when they name the same layer of the same document."""
+
+    def __init__(self, doc, id):  # noqa: A002 - the layer's id
+        self._doc, self._id = doc, id
+
+    def __eq__(self, other):
+        return isinstance(other, Layer) and other._doc is self._doc and other._id == self._id
+
+    def __hash__(self):
+        return hash((id(self._doc), self._id))
+
+    def __repr__(self):
+        return f"<imaging.Layer {self._id} {self.kind} {self.name!r}>"
+
+    @property
+    def id(self):
+        """The layer's id in its document (unique there, never reused)."""
+        return self._id
+
+    @property
+    def document(self):
+        """The `Document` holding the layer."""
+        return self._doc
+
+    def _info(self):
+        i = _LayerInfo()
+        _check(_L.bk_img_doc_layer_info(self._doc._handle, self._id, ctypes.byref(i)))
+        return i
+
+    def _set(self, **fields):
+        i = self._info()
+        for k, v in fields.items():
+            setattr(i, k, v)
+        _check(_L.bk_img_doc_layer_set_info(self._doc._handle, self._id, ctypes.byref(i)))
+
+    @property
+    def kind(self):
+        """``"pixels"``, ``"group"`` or ``"adjustment"``."""
+        return _KINDS.get(self._info().kind, "other")
+
+    @property
+    def name(self):
+        """The name shown to the user."""
+        return _out(_L.bk_img_doc_layer_name, self._doc._handle, self._id).decode("utf-8")
+
+    @name.setter
+    def name(self, name):
+        b = _name(name)
+        _check(_L.bk_img_doc_layer_set_name(self._doc._handle, self._id, b, len(b)))
+
+    @property
+    def visible(self):
+        """Whether it is drawn."""
+        return bool(self._info().visible)
+
+    @visible.setter
+    def visible(self, v):
+        self._set(visible=1 if v else 0)
+
+    @property
+    def locked(self):
+        """For editors: a locked layer should not be painted or moved (the document does not check it)."""
+        return bool(self._info().locked)
+
+    @locked.setter
+    def locked(self, v):
+        self._set(locked=1 if v else 0)
+
+    @property
+    def clip(self):
+        """Whether it is clipped to the base below it."""
+        return bool(self._info().clip)
+
+    @clip.setter
+    def clip(self, v):
+        self._set(clip=1 if v else 0)
+
+    @property
+    def pass_through(self):
+        """Groups: drawn straight onto what is below (True) or isolated (False). Ignored for other kinds."""
+        return bool(self._info().pass_through)
+
+    @pass_through.setter
+    def pass_through(self, v):
+        self._set(pass_through=1 if v else 0)
+
+    @property
+    def blend(self):
+        """The blend mode's name: one of `imaging.BLEND_MODES` (``"normal"``, ``"multiply"``, ...)."""
+        return BLEND_MODES[self._info().blend]
+
+    @blend.setter
+    def blend(self, mode):
+        if mode not in BLEND_MODES:
+            raise ValueError(f"unknown blend mode {mode!r}: one of {', '.join(BLEND_MODES)}")
+        self._set(blend=BLEND_MODES.index(mode))
+
+    @property
+    def opacity(self):
+        """From 0 to 1."""
+        return self._info().opacity
+
+    @opacity.setter
+    def opacity(self, v):
+        self._set(opacity=float(v))
+
+    @property
+    def offset(self):
+        """Pixel layers: ``(x, y)`` of the top-left pixel on the canvas."""
+        i = self._info()
+        return (i.x, i.y)
+
+    @offset.setter
+    def offset(self, xy):
+        x, y = xy
+        self._set(x=int(x), y=int(y))
+
+    @property
+    def size(self):
+        """Pixel layers: the size of the pixels (``(0, 0)`` for other kinds)."""
+        i = self._info()
+        return (i.width, i.height)
+
+    @property
+    def parent(self):
+        """The group holding the layer, or None for the document's own stack."""
+        p, i = c_uint64(), c_size_t()
+        _check(_L.bk_img_doc_layer_location(self._doc._handle, self._id, ctypes.byref(p), ctypes.byref(i)))
+        return Layer(self._doc, p.value) if p.value else None
+
+    @property
+    def index(self):
+        """Its place in its stack (0: the bottom)."""
+        p, i = c_uint64(), c_size_t()
+        _check(_L.bk_img_doc_layer_location(self._doc._handle, self._id, ctypes.byref(p), ctypes.byref(i)))
+        return i.value
+
+    @property
+    def children(self):
+        """Groups: the layers in it, bottom to top (empty for other kinds)."""
+        return self._doc._stack(self._id) if self.kind == "group" else []
+
+    @property
+    def pixels(self):
+        """Pixel layers: a copy of the `Raster` (tiles shared); set a `Raster` to replace it."""
+        h = c_void_p()
+        _check(_L.bk_img_doc_layer_pixels(self._doc._handle, self._id, ctypes.byref(h)))
+        return Raster._adopt(h.value)
+
+    @pixels.setter
+    def pixels(self, raster):
+        if not isinstance(raster, Raster):
+            raise TypeError(f"pixels must be an imaging.Raster, not {type(raster).__name__}")
+        _check(_L.bk_img_doc_layer_set_pixels(self._doc._handle, self._id, raster._handle))
+
+    def write(self, data, format=RGBA8, rect=None, stride=0):
+        """Pixel layers: writes `data` (pixels in `format`) into `rect` ``(x, y, width, height)`` of the layer's
+        own pixels (None: all of them), marking only that part of the canvas changed."""
+        f = _fmt(format)._c()
+        r, _size = _rect(rect, self.size)
+        p, n, keep = _buffer(data)
+        _check(_L.bk_img_doc_layer_write(self._doc._handle, self._id, ctypes.byref(r) if r is not None else None,
+                                         ctypes.byref(f), p, n, _uint(stride, "stride", 64)))
+        del keep
+
+    @property
+    def step(self):
+        """Adjustment layers: the step as a dict (``{"levels": {...}}``); set a dict or JSON text to replace it."""
+        d, n = POINTER(c_uint8)(), c_size_t()
+        _check(_L.bk_img_doc_layer_step(self._doc._handle, self._id, ctypes.byref(d), ctypes.byref(n)))
+        try:
+            return _json.loads(ctypes.string_at(d, n.value).decode("utf-8"))
+        finally:
+            _L.bk_buffer_free(d, n.value)
+
+    @step.setter
+    def step(self, step):
+        t = _step_text(step)
+        _check(_L.bk_img_doc_layer_set_step(self._doc._handle, self._id, t, len(t)))
+
+    @property
+    def mask(self):
+        """The `LayerMask`, or None; set a `LayerMask` (or a `Raster`: a mask at the canvas origin) or None."""
+        if not self._info().has_mask:
+            return None
+        m, h = _MaskInfo(), c_void_p()
+        _check(_L.bk_img_doc_layer_mask(self._doc._handle, self._id, ctypes.byref(m), ctypes.byref(h)))
+        return LayerMask(Raster._adopt(h.value), m.x, m.y, bool(m.reveal_outside), bool(m.enabled))
+
+    @mask.setter
+    def mask(self, mask):
+        if mask is None:
+            _check(_L.bk_img_doc_layer_remove_mask(self._doc._handle, self._id))
+            return
+        if isinstance(mask, Raster):
+            mask = LayerMask(mask)
+        if not isinstance(mask, LayerMask) or not isinstance(mask.raster, Raster):
+            raise TypeError("mask must be an imaging.LayerMask, a Raster or None")
+        m = _MaskInfo(int(mask.x), int(mask.y), 1 if mask.reveal_outside else 0, 1 if mask.enabled else 0)
+        _check(_L.bk_img_doc_layer_set_mask(self._doc._handle, self._id, ctypes.byref(m), mask.raster._handle))
+
+    def remove(self):
+        """Removes the layer, with everything in it."""
+        _check(_L.bk_img_doc_remove(self._doc._handle, self._id))
+
+    def move(self, parent=None, index=None):
+        """Moves the layer to `index` of `parent`'s stack (a group `Layer`; None: the document's own), counted
+        once it has left its place (None: the top)."""
+        if parent is not None and not isinstance(parent, Layer):
+            raise TypeError(f"parent must be a group Layer or None, not {type(parent).__name__}")
+        p = parent._id if parent is not None else 0
+        if index is None:
+            n = c_size_t()
+            _check(_L.bk_img_doc_layer_count(self._doc._handle, p, ctypes.byref(n)))
+            here = self.parent
+            index = n.value - (1 if (here._id if here is not None else 0) == p else 0)
+        _check(_L.bk_img_doc_move(self._doc._handle, self._id, p, _uint(index, "index", 64)))
+
+    def duplicate(self):
+        """Adds a copy of the layer right above it (everything in it with new ids) and returns the copy."""
+        id_ = c_uint64()
+        _check(_L.bk_img_doc_duplicate(self._doc._handle, self._id, ctypes.byref(id_)))
+        return Layer(self._doc, id_.value)
+
+
+class Renderer:
+    """Draws documents and keeps the canvas tiles it drew: drawing again redraws only the tiles that changed.
+    One renderer is for one document and its copies."""
+
+    def __init__(self):
+        h = c_void_p()
+        _check(_L.bk_img_renderer_new(ctypes.byref(h)))
+        self._h = h.value
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_renderer_free(h)
+
+    def render(self, doc, rect=None, control=None):
+        """As `Document.render`, taking unchanged tiles from what it kept."""
+        if not isinstance(doc, Document):
+            raise TypeError(f"doc must be an imaging.Document, not {type(doc).__name__}")
+        r, _size = _rect(rect, doc.size)
+        out = c_void_p()
+        _check(_L.bk_img_renderer_render(self._h, doc._handle, ctypes.byref(r) if r is not None else None,
+                                         _ctl(control), ctypes.byref(out)))
+        return Raster._adopt(out.value)
+
+    def clear(self):
+        """Forgets every tile."""
+        _check(_L.bk_img_renderer_clear(self._h))
+
+    def _stats(self):
+        d, k = c_uint64(), c_size_t()
+        _check(_L.bk_img_renderer_stats(self._h, ctypes.byref(d), ctypes.byref(k)))
+        return d.value, k.value
+
+    @property
+    def tiles_drawn(self):
+        """How many canvas tiles it has drawn in all."""
+        return self._stats()[0]
+
+    @property
+    def tiles_kept(self):
+        """How many canvas tiles it keeps."""
+        return self._stats()[1]

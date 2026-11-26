@@ -530,3 +530,15 @@ GitHub). None of this applies on the maintainer's Mac.
 - `bk_version()` is written by hand in `src/lib.rs` (`0x00MMmmpp`): bump it with `Cargo.toml`, `Cargo.lock` and
   `python/brightkiln/__init__.py`'s `__version__` (`tests/ffi.rs` and `test_core.py` check they agree). The
   header has no version in it, so `scripts/check_header.sh` is unchanged by a release.
+
+## Layered documents (0.34, 1a)
+
+- The sandbox had no Python test packages or cbindgen at first: the setup job (`dev/checks.md`) with only the
+  packages 1a needs (pytest, numpy, scipy, pillow; apt `libasound2-dev libx11-xcb-dev libxcb1-dev xvfb`) took about
+  6 minutes. Build the release library (default features) before pytest, and run pytest before any
+  `cargo test --release --no-default-features`, which rebuilds the library without the window and audio.
+- A new Python module that needs `imaging`'s private helpers is imported at the end of `imaging.py`, not from
+  `__init__.py` (a circular import otherwise).
+- Checking a definition: a reference that applies the documented rules to the whole canvas with plain public calls,
+  compared with the real code on random inputs, found nothing in 1a but is cheap to keep for later pieces.
+

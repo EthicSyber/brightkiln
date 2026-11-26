@@ -3425,6 +3425,17 @@ The reference list (every `bk_img_` function, grouped):
   `brightkiln_report` document): `bk_img_report_free`, `_live_handles`, `_totals`, `_error`, `_warning`,
   `_summary`, `_item_count`, `_item`, `_item_path`, `_item_warning`, `_item_output`, `_item_output_bytes`,
   `_take_output_bytes`, `_to_text`, `_save`.
+- Layered documents (0.34; the [editor guide](editor.md) shows them from C, Rust and Python): a `BkImgDoc *` holds
+  layers named by `uint64_t` ids (parent 0 is the document's own stack); depths `BK_IMG_DEPTH_U8` and `_U16`;
+  `BkImgNewLayer` (where a new layer goes, and its name), `BkImgLayerInfo` (kinds `BK_IMG_LAYER_PIXELS`, `_GROUP`,
+  `_ADJUSTMENT`; blend modes `BK_IMG_LAYER_BLEND_NORMAL` to `BK_IMG_LAYER_BLEND_LUMINOSITY`), `BkImgLayerMask`:
+  `bk_img_doc_new`, `_clone`, `_free`, `_live_handles`, `_equal`, `_info`, `_set_depth`, `_meta`, `_set_meta`,
+  `_layer_count`, `_layer_at`, `_layer_location`, `_ids`, `_add_pixels`, `_add_group`, `_add_adjustment` (a colour
+  adjustment step as text), `_remove`, `_move`, `_duplicate`, `_layer_info`, `_layer_set_info`, `_layer_name`,
+  `_layer_set_name`, `_layer_pixels`, `_layer_set_pixels`, `_layer_write`, `_layer_step` (text),
+  `_layer_set_step`, `_layer_mask`, `_layer_set_mask`, `_layer_remove_mask`, `_render`,
+  `_flatten`, `_stamp`, `_changed_since`; a renderer keeping the canvas tiles it drew: `bk_img_renderer_new`,
+  `_free`, `_live_handles`, `_render`, `_clear`, `_stats`. A step's text is freed with `bk_buffer_free`.
 
 ## Complete examples
 

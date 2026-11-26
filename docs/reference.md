@@ -6798,6 +6798,60 @@ start, or None) and `warnings` (the run's own). An `imaging.Item` has `index`, `
 `path`, `format`, `width`, `height`, `frame`, `size`, and `data`, a memory output's bytes), `warnings` and `path`.
 `imaging.Report.to_text(base="")` and `imaging.Report.save(path)` write the `brightkiln_report` document.
 
+### imaging.Document
+
+A layered image (0.34; [the editor guide](editor.md) shows it from Rust, C and Python): a canvas of a fixed size at
+8 or 16 bits, holding a stack of layers drawn bottom up onto a transparent canvas. The rules for drawing are in the
+guide and the Rust documentation of `brightkiln::imaging::doc`; every result is the Rust one, byte for byte.
+
+- `imaging.Document.new(width, height, depth=8)`: an empty canvas (`depth` 8 or 16).
+- `imaging.Document.width`, `imaging.Document.height`, `imaging.Document.size`; `imaging.Document.depth` (setting
+  it converts every layer's pixels and masks); `imaging.Document.meta` (a copy of the `Meta` kept for export; set a
+  `Meta` or None).
+- `imaging.Document.layers`: the document's own layers, bottom first (`imaging.Layer` objects);
+  `imaging.Document.layer(id)` (a KeyError when there is none); `imaging.Document.all_layers()`: every layer,
+  depth first (a group before the layers in it).
+- `imaging.Document.add_pixels(raster, name="", x=0, y=0, parent=None, index=None)`: a layer of pixels (a copy of
+  the raster, converted to sRGB RGBA at the document's depth) with its top-left pixel at (`x`, `y`), at `index` (0
+  the bottom; None the top) of `parent`'s stack (a group `Layer`; None the document's own); gives the `Layer`.
+  `imaging.Document.add_group(name="", pass_through=False, parent=None, index=None)`;
+  `imaging.Document.add_adjustment(step, name="", parent=None, index=None)`: a colour adjustment step (a dict such
+  as `{"levels": {...}}`, or its JSON text) applied to what is below.
+- `imaging.Document.render(rect=None, control=None)`: a rectangle `(x, y, width, height)` of the canvas (None: all
+  of it) drawn into a new `Raster`; `imaging.Document.flatten(control=None)`: all of it.
+- `imaging.Document.stamp`: the stamp of the latest change; `imaging.Document.changed_since(stamp)`: the canvas
+  tiles (256 pixels square) changed since, as `(x, y, w, h)`.
+- `imaging.Document.copy()` (cheap: tiles are shared), `imaging.Document.close()` (or a `with` block); `==`
+  compares size, depth, metadata and layers.
+
+### imaging.Layer
+
+A layer of a document, by its id: reading a property asks the document, setting one changes it there (a value the
+document refuses raises `imaging.InvalidError`, changing nothing).
+
+- `imaging.Layer.id`, `imaging.Layer.document`, `imaging.Layer.kind` (`"pixels"`, `"group"`, `"adjustment"`),
+  `imaging.Layer.parent` (the group holding it, or None), `imaging.Layer.index`, `imaging.Layer.children` (a
+  group's layers, bottom first).
+- Settings: `imaging.Layer.name`, `imaging.Layer.visible`, `imaging.Layer.locked` (for editors; the document does
+  not check it), `imaging.Layer.opacity` (0 to 1), `imaging.Layer.blend` (a name from `imaging.BLEND_MODES`:
+  `"normal"`, `"multiply"`, `"screen"`, ...), `imaging.Layer.clip` (clipped to the base below),
+  `imaging.Layer.pass_through` (groups).
+- Pixel layers: `imaging.Layer.offset` (`(x, y)` on the canvas), `imaging.Layer.size`, `imaging.Layer.pixels` (a
+  copy of the `Raster`; set one to replace it), `imaging.Layer.write(data, format=RGBA8, rect=None, stride=0)`
+  (pixels into a rectangle of the layer, marking only that part of the canvas changed).
+- Adjustment layers: `imaging.Layer.step` (the step as a dict; set a dict or JSON text).
+- `imaging.Layer.mask`: an `imaging.LayerMask(raster, x=0, y=0, reveal_outside=False, enabled=True)` or None (set
+  one, a `Raster` for a mask at the canvas origin, or None to remove it). The mask is stored as grey at the
+  document's depth; outside its rectangle the layer is hidden, or shown with `reveal_outside`.
+- `imaging.Layer.remove()`, `imaging.Layer.move(parent=None, index=None)` (index counted once the layer has left
+  its place; None: the top), `imaging.Layer.duplicate()` (a copy right above, with new ids).
+
+### imaging.Renderer
+
+`imaging.Renderer()` draws documents and keeps the canvas tiles it drew: `imaging.Renderer.render(doc, rect=None,
+control=None)` is `Document.render`, drawing again only the tiles that changed since. `imaging.Renderer.clear()`,
+`imaging.Renderer.tiles_drawn` (in all) and `imaging.Renderer.tiles_kept`.
+
 ### Errors
 
 `imaging.ImagingError` (a `BrightkilnError`): `kind` (`"limit"`, `"format"`, `"io"`, `"invalid"`, `"cancelled"`),

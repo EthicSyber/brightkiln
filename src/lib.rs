@@ -111,6 +111,11 @@ struct AudioGuide;
 #[doc = include_str!("../docs/imaging.md")]
 #[allow(dead_code)]
 struct ImagingGuide;
+// So are the image editor guide's.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/editor.md")]
+#[allow(dead_code)]
+struct EditorGuide;
 #[cfg(feature = "audio")]
 mod ffi_audio;
 #[cfg(feature = "audio")]
@@ -156,6 +161,8 @@ mod ffi_imaging_data;
 pub use ffi_imaging_data::*;
 mod ffi_imaging_batch;
 pub use ffi_imaging_batch::*;
+mod ffi_imaging_doc;
+pub use ffi_imaging_doc::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

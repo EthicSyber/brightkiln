@@ -3046,6 +3046,116 @@
 #define BK_IMG_SKIP_UP_TO_DATE 2
 
 /**
+ * Layer kind (`BkImgLayerInfo.kind`): pixels.
+ */
+#define BK_IMG_LAYER_PIXELS 1
+
+/**
+ * A group of layers.
+ */
+#define BK_IMG_LAYER_GROUP 2
+
+/**
+ * A colour adjustment applied to what is below.
+ */
+#define BK_IMG_LAYER_ADJUSTMENT 3
+
+/**
+ * Layer blend mode (`BkImgLayerInfo.blend`): normal.
+ */
+#define BK_IMG_LAYER_BLEND_NORMAL 0
+
+/**
+ * Multiply.
+ */
+#define BK_IMG_LAYER_BLEND_MULTIPLY 1
+
+/**
+ * Screen.
+ */
+#define BK_IMG_LAYER_BLEND_SCREEN 2
+
+/**
+ * Overlay.
+ */
+#define BK_IMG_LAYER_BLEND_OVERLAY 3
+
+/**
+ * Darken.
+ */
+#define BK_IMG_LAYER_BLEND_DARKEN 4
+
+/**
+ * Lighten.
+ */
+#define BK_IMG_LAYER_BLEND_LIGHTEN 5
+
+/**
+ * Colour dodge.
+ */
+#define BK_IMG_LAYER_BLEND_COLOR_DODGE 6
+
+/**
+ * Colour burn.
+ */
+#define BK_IMG_LAYER_BLEND_COLOR_BURN 7
+
+/**
+ * Hard light.
+ */
+#define BK_IMG_LAYER_BLEND_HARD_LIGHT 8
+
+/**
+ * Soft light.
+ */
+#define BK_IMG_LAYER_BLEND_SOFT_LIGHT 9
+
+/**
+ * Difference.
+ */
+#define BK_IMG_LAYER_BLEND_DIFFERENCE 10
+
+/**
+ * Exclusion.
+ */
+#define BK_IMG_LAYER_BLEND_EXCLUSION 11
+
+/**
+ * Add.
+ */
+#define BK_IMG_LAYER_BLEND_ADD 12
+
+/**
+ * Subtract.
+ */
+#define BK_IMG_LAYER_BLEND_SUBTRACT 13
+
+/**
+ * Divide.
+ */
+#define BK_IMG_LAYER_BLEND_DIVIDE 14
+
+/**
+ * Hue.
+ */
+#define BK_IMG_LAYER_BLEND_HUE 15
+
+/**
+ * Saturation.
+ */
+#define BK_IMG_LAYER_BLEND_SATURATION 16
+
+/**
+ * Colour.
+ */
+#define BK_IMG_LAYER_BLEND_COLOR 17
+
+/**
+ * Luminosity.
+ */
+#define BK_IMG_LAYER_BLEND_LUMINOSITY 18
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -3689,6 +3799,11 @@ typedef struct BkImgBatch BkImgBatch;
 typedef struct BkImgControl BkImgControl;
 
 /**
+ * A layered document. Free with `bk_img_doc_free`.
+ */
+typedef struct BkImgDoc BkImgDoc;
+
+/**
  * A histogram: counts per bin for each stored channel and, when asked, the luma. Free with
  * `bk_img_histogram_free`.
  */
@@ -3710,6 +3825,11 @@ typedef struct BkImgPipeline BkImgPipeline;
  * `bk_img_raster_free`.
  */
 typedef struct BkImgRaster BkImgRaster;
+
+/**
+ * Draws documents, keeping the canvas tiles it drew. Free with `bk_img_renderer_free`.
+ */
+typedef struct BkImgRenderer BkImgRenderer;
 
 /**
  * What a batch run did. Free with `bk_img_report_free`.
@@ -7050,6 +7170,108 @@ typedef struct {
    */
   uint64_t bytes_in_flight;
 } BkImgProgress;
+
+/**
+ * Where a new layer goes and its name (`bk_img_doc_add_pixels`, `_add_group`, `_add_adjustment`).
+ */
+typedef struct {
+  /**
+   * The group to add it to (0: the document's own stack).
+   */
+  uint64_t parent;
+  /**
+   * Its place in that stack: 0 is the bottom, the stack's length the top.
+   */
+  size_t index;
+  /**
+   * The name (UTF-8, `name_len` bytes; null with 0: no name).
+   */
+  const char *name;
+  /**
+   * See `name`.
+   */
+  size_t name_len;
+} BkImgNewLayer;
+
+/**
+ * A layer's settings (`bk_img_doc_layer_info`, `bk_img_doc_layer_set_info`).
+ */
+typedef struct {
+  /**
+   * `BK_IMG_LAYER_*` (read only).
+   */
+  uint32_t kind;
+  /**
+   * Non-zero: drawn.
+   */
+  uint8_t visible;
+  /**
+   * Non-zero: locked (for editors; the document does not check it).
+   */
+  uint8_t locked;
+  /**
+   * Non-zero: clipped to the base below.
+   */
+  uint8_t clip;
+  /**
+   * Groups: non-zero draws the group straight onto what is below (ignored for other kinds).
+   */
+  uint8_t pass_through;
+  /**
+   * `BK_IMG_LAYER_BLEND_*`.
+   */
+  uint32_t blend;
+  /**
+   * From 0 to 1.
+   */
+  float opacity;
+  /**
+   * Pixel layers: the left edge on the canvas (ignored for other kinds).
+   */
+  int32_t x;
+  /**
+   * Pixel layers: the top edge.
+   */
+  int32_t y;
+  /**
+   * Pixel layers: the size of the pixels (read only; 0 for other kinds).
+   */
+  uint32_t width;
+  /**
+   * See `width`.
+   */
+  uint32_t height;
+  /**
+   * Groups: how many layers are in it (read only).
+   */
+  size_t children;
+  /**
+   * Non-zero when the layer has a mask (read only).
+   */
+  uint8_t has_mask;
+} BkImgLayerInfo;
+
+/**
+ * Where a layer's mask is and how it applies (`bk_img_doc_layer_mask`, `bk_img_doc_layer_set_mask`).
+ */
+typedef struct {
+  /**
+   * The mask's left edge on the canvas.
+   */
+  int32_t x;
+  /**
+   * Its top edge.
+   */
+  int32_t y;
+  /**
+   * Non-zero: outside its rectangle the layer shows (zero: it is hidden there).
+   */
+  uint8_t reveal_outside;
+  /**
+   * Zero turns the mask off without removing it.
+   */
+  uint8_t enabled;
+} BkImgLayerMask;
 
 #if defined(BK_WINDOW)
 /**
@@ -15358,6 +15580,274 @@ int32_t bk_img_report_save(const BkImgReport *report, const char *path, size_t l
  * A batch run's counts so far, for runs given this control (all zero before the first).
  */
 int32_t bk_img_control_progress(const BkImgControl *control, BkImgProgress *progress);
+
+/**
+ * Makes an empty `w` x `h` document at `depth` (`BK_IMG_DEPTH_U8` or `BK_IMG_DEPTH_U16`). Free with
+ * `bk_img_doc_free`.
+ */
+int32_t bk_img_doc_new(uint32_t w, uint32_t h, uint32_t depth, BkImgDoc **doc);
+
+/**
+ * Makes a copy of a document (cheap: its rasters share their tiles). Free with `bk_img_doc_free`.
+ */
+int32_t bk_img_doc_clone(const BkImgDoc *src, BkImgDoc **doc);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_doc_free(BkImgDoc *doc);
+
+/**
+ * How many document handles are live (for leak checks).
+ */
+size_t bk_img_doc_live_handles(void);
+
+/**
+ * 1 when the two documents have the same size, depth, metadata and layers (ids included), 0 when not.
+ */
+int32_t bk_img_doc_equal(const BkImgDoc *a,
+                         const BkImgDoc *b);
+
+/**
+ * The canvas size and depth (`BK_IMG_DEPTH_*`); null pointers are skipped.
+ */
+int32_t bk_img_doc_info(const BkImgDoc *doc, uint32_t *w, uint32_t *h, uint32_t *depth);
+
+/**
+ * Changes the depth, converting every layer's pixels and masks.
+ */
+int32_t bk_img_doc_set_depth(BkImgDoc *doc, uint32_t depth);
+
+/**
+ * A copy of the document's metadata, as a new handle (free with `bk_img_meta_free`).
+ */
+int32_t bk_img_doc_meta(const BkImgDoc *doc, BkImgMeta **meta);
+
+/**
+ * Replaces the document's metadata with a copy of `meta` (null: empty metadata).
+ */
+int32_t bk_img_doc_set_meta(BkImgDoc *doc, const BkImgMeta *meta);
+
+/**
+ * How many layers are in the stack of `parent` (0: the document's own; else a group's id).
+ */
+int32_t bk_img_doc_layer_count(const BkImgDoc *doc, uint64_t parent, size_t *count);
+
+/**
+ * The id of layer `index` (0: the bottom) of the stack of `parent` (0: the document's own).
+ */
+int32_t bk_img_doc_layer_at(const BkImgDoc *doc, uint64_t parent, size_t index, uint64_t *id);
+
+/**
+ * Where a layer is: the group holding it (0: the document's own stack) and its index there.
+ */
+int32_t bk_img_doc_layer_location(const BkImgDoc *doc,
+                                  uint64_t id,
+                                  uint64_t *parent,
+                                  size_t *index);
+
+/**
+ * Every layer's id, depth first (each stack bottom up, a group before the layers in it), into `(ids, cap)`;
+ * `*count` is how many there are.
+ */
+int32_t bk_img_doc_ids(const BkImgDoc *doc,
+                       uint64_t *ids,
+                       size_t cap,
+                       size_t *count);
+
+/**
+ * Adds a layer of pixels (a copy of `raster`, converted to the document's format) with its top-left pixel at
+ * `(x, y)`, where and as `*new` says; `*id` is its id.
+ */
+int32_t bk_img_doc_add_pixels(BkImgDoc *doc,
+                              const BkImgNewLayer *new_,
+                              const BkImgRaster *raster,
+                              int32_t x,
+                              int32_t y,
+                              uint64_t *id);
+
+/**
+ * Adds an empty group (`pass_through` non-zero: drawn straight onto what is below).
+ */
+int32_t bk_img_doc_add_group(BkImgDoc *doc,
+                             const BkImgNewLayer *new_,
+                             uint8_t pass_through,
+                             uint64_t *id);
+
+/**
+ * Adds an adjustment layer applying a colour adjustment step given as text (`{"hsl": {"hue": 30}}`).
+ */
+int32_t bk_img_doc_add_adjustment(BkImgDoc *doc,
+                                  const BkImgNewLayer *new_,
+                                  const char *step,
+                                  size_t step_len,
+                                  uint64_t *id);
+
+/**
+ * Removes a layer, with everything in it.
+ */
+int32_t bk_img_doc_remove(BkImgDoc *doc, uint64_t id);
+
+/**
+ * Moves a layer to `index` of the stack of `parent` (0: the document's own), counted once it has left its place.
+ */
+int32_t bk_img_doc_move(BkImgDoc *doc,
+                        uint64_t id,
+                        uint64_t parent,
+                        size_t index);
+
+/**
+ * Adds a copy of a layer (everything in it with new ids) right above it; `*copy` is the copy's id.
+ */
+int32_t bk_img_doc_duplicate(BkImgDoc *doc, uint64_t id, uint64_t *copy);
+
+/**
+ * A layer's settings.
+ */
+int32_t bk_img_doc_layer_info(const BkImgDoc *doc, uint64_t id, BkImgLayerInfo *info);
+
+/**
+ * Sets a layer's visibility, lock, clipping, blend mode and opacity, and the offset of a pixel layer or how a
+ * group draws; the read-only fields are not used. Nothing changes when a value is out of range.
+ */
+int32_t bk_img_doc_layer_set_info(BkImgDoc *doc,
+                                  uint64_t id,
+                                  const BkImgLayerInfo *info);
+
+/**
+ * The layer's name (UTF-8, not terminated) into `(buf, cap)`; `*len` is its full length.
+ */
+int32_t bk_img_doc_layer_name(const BkImgDoc *doc,
+                              uint64_t id,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
+
+/**
+ * Renames a layer (`len` 0: no name).
+ */
+int32_t bk_img_doc_layer_set_name(BkImgDoc *doc, uint64_t id, const char *name, size_t len);
+
+/**
+ * A copy of a pixel layer's raster (its tiles shared), as a new handle.
+ */
+int32_t bk_img_doc_layer_pixels(const BkImgDoc *doc, uint64_t id, BkImgRaster **raster);
+
+/**
+ * Replaces a pixel layer's raster with a copy of `raster` (converted to the document's format).
+ */
+int32_t bk_img_doc_layer_set_pixels(BkImgDoc *doc, uint64_t id, const BkImgRaster *raster);
+
+/**
+ * Writes pixels in `format` into a rectangle of a pixel layer (in the layer's own coordinates; null: all of it),
+ * as `bk_img_raster_write` does; only that part of the canvas is marked changed.
+ */
+int32_t bk_img_doc_layer_write(BkImgDoc *doc,
+                               uint64_t id,
+                               const BkImgRect *rect,
+                               const BkImgPixelFormat *format,
+                               const uint8_t *data,
+                               size_t len,
+                               size_t stride);
+
+/**
+ * An adjustment layer's step as text (free with `bk_buffer_free`).
+ */
+int32_t bk_img_doc_layer_step(const BkImgDoc *doc, uint64_t id, uint8_t **data, size_t *len);
+
+/**
+ * Replaces an adjustment layer's step (text, checked as `bk_img_doc_add_adjustment` checks it).
+ */
+int32_t bk_img_doc_layer_set_step(BkImgDoc *doc, uint64_t id, const char *text, size_t len);
+
+/**
+ * A layer's mask: where it is into `*mask`, and a copy of its raster as a new handle into `*raster` (null:
+ * not wanted). Fails for a layer without a mask.
+ */
+int32_t bk_img_doc_layer_mask(const BkImgDoc *doc,
+                              uint64_t id,
+                              BkImgLayerMask *mask,
+                              BkImgRaster **raster);
+
+/**
+ * Gives a layer a mask: a copy of `raster` (converted to grey at the document's depth) placed and applied as
+ * `*mask` says (null: at the canvas origin, enabled, hiding the layer outside it).
+ */
+int32_t bk_img_doc_layer_set_mask(BkImgDoc *doc,
+                                  uint64_t id,
+                                  const BkImgLayerMask *mask,
+                                  const BkImgRaster *raster);
+
+/**
+ * Removes a layer's mask (a layer without one is left as it is).
+ */
+int32_t bk_img_doc_layer_remove_mask(BkImgDoc *doc, uint64_t id);
+
+/**
+ * Draws a rectangle of the canvas (null: all of it) into a new raster in the document's format (sRGB RGBA at its
+ * depth); the control's threads and cancel flag apply.
+ */
+int32_t bk_img_doc_render(const BkImgDoc *doc,
+                          const BkImgRect *rect,
+                          const BkImgControl *control,
+                          BkImgRaster **raster);
+
+/**
+ * Draws the whole canvas (`bk_img_doc_render` with a null rectangle).
+ */
+int32_t bk_img_doc_flatten(const BkImgDoc *doc, const BkImgControl *control, BkImgRaster **raster);
+
+/**
+ * The stamp of the document's latest change (a number from a counter of the whole process).
+ */
+int32_t bk_img_doc_stamp(const BkImgDoc *doc, uint64_t *stamp);
+
+/**
+ * The canvas tiles (256 pixels square, cut to the canvas) changed after the change of stamp `since`, into
+ * `(rects, cap)`; `*count` is how many there are.
+ */
+int32_t bk_img_doc_changed_since(const BkImgDoc *doc,
+                                 uint64_t since,
+                                 BkImgRect *rects,
+                                 size_t cap,
+                                 size_t *count);
+
+/**
+ * Makes a renderer holding no tiles. Free with `bk_img_renderer_free`.
+ */
+int32_t bk_img_renderer_new(BkImgRenderer **renderer);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_renderer_free(BkImgRenderer *renderer);
+
+/**
+ * How many renderer handles are live (for leak checks).
+ */
+size_t bk_img_renderer_live_handles(void);
+
+/**
+ * Draws a rectangle of a document's canvas (null: all of it) as `bk_img_doc_render` does, redrawing only the
+ * tiles that changed since the renderer last drew them.
+ */
+int32_t bk_img_renderer_render(BkImgRenderer *renderer,
+                               const BkImgDoc *doc,
+                               const BkImgRect *rect,
+                               const BkImgControl *control,
+                               BkImgRaster **raster);
+
+/**
+ * Forgets every tile the renderer kept.
+ */
+int32_t bk_img_renderer_clear(BkImgRenderer *renderer);
+
+/**
+ * How many canvas tiles the renderer has drawn in all, and how many it keeps (null pointers are skipped).
+ */
+int32_t bk_img_renderer_stats(const BkImgRenderer *renderer,
+                              uint64_t *drawn,
+                              size_t *kept);
 
 #if defined(BK_GPU)
 /**

@@ -3,15 +3,47 @@
 The versions after this one are in [ROADMAP.md](../ROADMAP.md). Each piece is one chat; its CHANGELOG bullet says what
 it did.
 
-0.33.0 (image processing) is released: its pieces are in the CHANGELOG's 0.33.0 section, and it is tagged v0.33.0
-once 6c passes `scripts/test_all.sh` and is pushed.
+0.33.0 (image processing) is released and tagged v0.33.0 (2de85dd); its pieces are in the CHANGELOG's 0.33.0
+section.
 
 ## Pieces
 
-To be agreed in 0.34's first chat, from the ROADMAP: an image editing app in its own window, built on the UI
-(layers, selections, brushes and shapes, the filters of 0.33, history, export). Start with a proposal of about five
-pieces and their sub-pieces, and write code only after it is approved. The windowed image browser that 0.33's plan
-once gave image_lab is left to this editor.
+Agreed in 0.34's first chat (from 2de85dd). Every sub-piece ships its own Rust, C and Python API with tests and
+docs (`docs/editor.md` grows with each), and the demo grows with them: editor_lab (Rust, C, Python, byte for byte)
+until piece 5 makes the windowed app. Choices made: documents are 8 or 16 bits (sRGB RGBA); the native file is
+`.bkimage` (one chunked binary file with a text manifest, deflated tiles, CRCs and a flattened PNG preview);
+OpenRaster and PSD in and out, PSD's flattened image also through `imaging::decode` (read only); colour management
+applies ICC matrix/TRC profiles; text layers now (one font, size and colour, several lines; redrawn with whatever
+text engine brightkiln has, so 0.35 changes their pixels on purpose); adjustment layers and clipping masks in 1a;
+pen pressure in the library and scripts only (winit 0.29 gives none); encryption of zip archives is for 0.46.
+
+1. **The document** (library, no window)
+   - 1a model and render: layers (pixels, groups isolated or passing through, adjustments), blend modes, opacity,
+     masks, clipping, drawing any rectangle by `composite` calls, change records by canvas tile, a renderer
+     keeping tiles. **Done.**
+   - 1b1 the native file format (`.bkimage`), import (any codec, auto-oriented; animation frames or TIFF pages as
+     layers) and export (flattened through every codec, or each layer to a file).
+   - 1b2 zip reading and writing (`compress::zip`: stored and deflated, ZIP64, UTF-8 names; methods and encryption
+     flags kept for later) and OpenRaster in and out.
+   - 1b3 PSD in and out (pixel layers, names, offsets, opacity, visibility, blend modes, masks, groups, clipping;
+     8 and 16 bits, RGB and grey; what we cannot edit comes in as pixels with a warning), and `Format::Psd`
+     decoding the flattened image.
+2. **The editing core** (library, no window): 2a commands and history (layer nodes cloned, tiles shared; limits in
+   bytes and steps; strokes coalesced) and session scripts (text with `format`/`version`); 2b selections; 2c
+   painting (brush engine, eraser, fill, gradients, clone, shapes with an in-house coverage rasterizer, colour
+   picking); 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and text layers; 2e
+   0.33's filters on layers inside the selection, previews on a thread with cancel and progress.
+3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
+   overlays; per-group caches of composed tiles); 3b menus, context menus, shortcuts, modal dialogs, a colour
+   picker, a thumbnail grid; 3c the tool controller (events to commands, headless).
+4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
+   0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
+   a cache, open and save dialogs).
+5. **The app and the release**: 5a the editor app (dock, panels, menus, documents in tabs, layout saved); 5b entry
+   points (`editor::run`, `bk_editor_run`, `brightkiln.editor.run`), the demo windowed and scripted, docs and a
+   tutorial chapter; 5c 0.34.0.
+
+Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
 
 ## How pieces go (from 0.33)
 
@@ -26,7 +58,8 @@ once gave image_lab is left to this editor.
 
 Carried as they were at the release; the imaging points are where the editor may run into them.
 
-- Colour management stops at tags (0.33): ICC profiles, gamma and chromaticities are kept and written, not applied.
+- Colour management stops at tags (0.33): ICC profiles, gamma and chromaticities are kept and written, not applied
+  (taken up in 0.34's 4a).
 
 - The C API (5a1): decoding and encoding check a control's cancel flag only before they start (the codecs take no
   cancel flag); conversion likewise. Reading and writing pixels converts with the default conversion options only
@@ -85,3 +118,15 @@ Carried as they were at the release; the imaging points are where the editor may
   the candidates themselves (APNG: palette lookups in `fit` and the sampled DEFLATE estimates, about a third of
   the write on the sandbox). WebP `Over` frames need the frames as given to already make the
   file say it has alpha. GIF keeps its own writer (its frames are cropped by `needs_canvases` only).
+
+## Left open from 0.34
+
+- 1a: the drawing rules are brightkiln's own (`imaging::doc`), close to the usual editors' but not copies of any:
+  clipped layers blend with their base only (not with what is under the base), a pass-through group's opacity and
+  mask mix inside the rectangle its layers cover, an adjustment layer is never a clipping base, and documents work
+  on the stored sRGB values (no linear light). A group's extent is the bounding box of its layers' rectangles, so a
+  change inside a group marks no more than that box; an adjustment layer marks the whole canvas. The renderer keeps
+  only finished canvas tiles (no per-group caches yet: 3a). The C API's layer setters read the settings and write
+  them back (`bk_img_doc_layer_info` / `_set_info`), so two threads setting fields of one layer at once can lose one
+  change (Python's `Layer` properties likewise).
+

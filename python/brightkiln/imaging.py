@@ -2623,3 +2623,8 @@ def _control_progress(self):
 Control.progress = property(_control_progress)
 
 __all__ += ["Pipeline", "Batch", "Report", "Item", "Output", "Totals", "Progress"]
+
+# Layered documents (0.34): in their own file, imported here.
+from ._imaging_doc import BLEND_MODES, Document, Layer, LayerMask, Renderer  # noqa: E402
+
+__all__ += ["Document", "Layer", "LayerMask", "Renderer", "BLEND_MODES"]

@@ -26,6 +26,29 @@ module others will reuse.
 - `quantize::quantize_with(count, pixels, opts)`: one palette over several images (frames), given one at a time as
   8-bit RGBA; `quantize` is the one-image case (results unchanged).
 
+## Layered documents (`imaging/doc/`, 0.34 1a)
+
+- `Document` (mod.rs): the layer tree, ids (`next_id`, never reused; `normalize` gives new ids to every layer
+  added, and in `edit` keeps those of the layer's own subtree, each once), format conversion on the way in, and the
+  change records: one stamp per change from a process-wide counter (`STAMPS`), written into `tile_rev` for every
+  canvas tile (`TILE` square) the change touches. Because stamps are unique across documents, a clone and its
+  original never give one tile the same stamp for different pixels, which is what lets one `Renderer` serve every
+  state of a history. What a change touches is `affected`: the layer's extent (a pixel layer's rectangle, a group's
+  bounding box of its layers, an adjustment the whole canvas) plus the clipped run above it, before and after.
+- render.rs: `Ctx` draws one region (a canvas tile, or its part inside the rectangle asked for): every layer is cut
+  to the region (`crop` copies, `mask` builds the region's coverage with the outside value), composited at region
+  coordinates with one thread and no dither, so a region's bytes are that region of the whole. `Document::render`
+  runs one region per canvas tile on a `Runner`; `assemble` takes the regions' tiles as they are when they are the
+  result's own tiles (a rectangle starting on tile boundaries), else copies. `Renderer` keeps whole canvas tiles
+  with their stamps.
+- Opacity times mask (pass-through mixes, adjustments) is a float grey coverage raster (`coverage`), linear-tagged
+  so composite reads it as stored.
+- Tests: `tests/imaging_doc.rs` holds a whole-canvas reference of the rules (`Ref`) checked against `flatten` on
+  random documents of every kind of layer, and region renders against the whole.
+- C (`src/ffi_imaging_doc.rs`): documents in a handle table, drawn on a copy (cheap) so the handle is locked only
+  to copy it; adding a layer takes a `BkImgNewLayer` (place and name) to stay under clippy's seven arguments.
+  Python (`python/brightkiln/_imaging_doc.py`): imported at the end of `imaging.py` (it needs `imaging`'s names).
+
 ## Pipelines (`imaging/batch/`, 4g1)
 
 - `step.rs`: `Step` and `run(step, raster, meta, &ApplyOptions)`, one arm per variant calling the public operation;
