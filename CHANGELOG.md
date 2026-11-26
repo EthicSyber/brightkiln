@@ -925,6 +925,19 @@
   300 dpi read back as 300 per unknown unit; it now writes pixels per metre, as BMP does (300 dpi is 11 811 per
   metre). Other densities write the same bytes as before; `tests/ffi_imaging.rs`'s and `test_imaging.py`'s PNG round
   trips of 300 x 150 dpi now expect 11 811 x 5 906 per metre.
+- Piece 6b, the image_lab demo, the same program in Rust (`examples/image_lab.rs`), C (`examples/image_lab.c`) and
+  Python (`python/image_lab.py`), run with no window into a folder given: a scene and a logo made from integer
+  formulas, metadata (a text entry, a density), the scene written in every format brightkiln writes (PNG, JPEG and
+  progressive JPEG, lossless and lossy WebP, TIFF with LZW, GIF, BMP, QOI) and read and probed back, an animation of
+  the logo moving across it written as GIF, APNG and WebP and composed back, six operations (the Rust one as
+  functions and a step built in code, C through `bk_img_apply` with the logo from a sources handle, Python as
+  `Raster.apply` with the logo as a Raster), a pipeline document loaded with its logo from the file it names, run
+  and written back in its normal form, a batch document over the files written with a progress line per item and a
+  saved report, and the same batch cancelled from its callback after the second item (each demo checks that only
+  finished files are left). `tests/image_lab.rs` runs the Rust one (one thread against all, and twice into one
+  folder); `python/tests/test_image_lab.py` runs the Python one (and with one thread), builds and runs the C one and
+  runs the Rust one, and every file the three write is the same byte for byte (the cancelled run's folder aside,
+  which timing decides).
 
 ## 0.32.0 (2026-11-11)
 

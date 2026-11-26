@@ -11,7 +11,10 @@ This guide explains how the parts fit together, with each idea shown from Rust, 
 step is listed in the Rust documentation of `brightkiln::imaging` (`cargo doc --open`), which this guide links to
 by name; [the C API's reference list](c-api.md#imaging) names every `bk_img_` function, and the
 [Python reference](reference.md#imaging) every Python name. The [tutorial](tutorial.md#20-images-and-photos) has a
-shorter introduction in Python.
+shorter introduction in Python, and the image_lab demo is a complete program in each language
+([Rust](../examples/image_lab.rs), [C](../examples/image_lab.c), [Python](../python/image_lab.py)): it writes a
+picture in every format and reads it back, makes an animation, runs operations, a pipeline document and a batch run
+with progress and a cancel, and the three write the same files byte for byte.
 
 Every example below is run by the test suite: the Rust ones as doctests, the C ones compiled against the built
 library, the Python ones in a temporary folder.

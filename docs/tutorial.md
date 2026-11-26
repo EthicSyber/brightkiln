@@ -4053,7 +4053,8 @@ written. `on_item` may return True to stop it too.
 - `docs/reference.md` lists every function, class and constant; `docs/keys.md` lists every key.
 - `docs/c-api.md` explains using the library from C and other languages.
 - `docs/imaging.md` is the full guide to images: rasters, every format, operations, pipelines and batch runs,
-  from Rust, C and Python.
+  from Rust, C and Python. `python/image_lab.py OUT_FOLDER` runs all of it end to end with no window (the same
+  program is `examples/image_lab.rs` in Rust and `examples/image_lab.c` in C).
 - `docs/audio.md` is the full guide to sound: the formats, everything an `AudioBuffer` can do, the mixer, its
   effects, the soundboard, output and streaming, from Rust, C and Python.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and

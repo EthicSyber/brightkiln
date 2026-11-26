@@ -514,3 +514,13 @@ GitHub). None of this applies on the maintainer's Mac.
   `skip`, `replace` or `skip_up_to_date`; `output_format` is `{"fixed": format}`, `same_as_input` or `by_input`;
   `levels` keys sit under `master` / `red` / ...; a key left out takes the options struct's `Default`
   (`gaussian_blur`'s `sigma_y` is 1, not "the same as `sigma_x`"). Error columns: read them off a run.
+
+## The image_lab demo (6b)
+
+- The three demos write the same files byte for byte only if every option matches its text form: the Rust one
+  builds structs (`GaussianBlur::new(1.5)` is `{"sigma_x": 1.5, "sigma_y": 1.5}`; `Resize { sampler: Lanczos3 }`
+  with `resample::resize(48, 32)` is `{"long_edge": 48, "sampler": "lanczos3"}` on 96 x 64), and
+  `test_image_lab.py` names the file that differs. Run a demo into a scratch folder and `diff -r` two of them
+  while changing one.
+- `test_image_lab.py` runs the Rust demo with `cargo run --no-default-features` in the debug profile (as
+  `test_imaging_rust.py` does), about a minute and a half on the sandbox with the build.

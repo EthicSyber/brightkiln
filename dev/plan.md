@@ -99,6 +99,8 @@ it did.
   `ImagingGuide` doctests), the C part of `docs/c-api.md`'s imaging section, `docs/reference.md`'s `imaging`
   section (checked by `test_docs.py`), tutorial chapter 20; fixed on the way: PNG writes inch densities as pixels
   per metre
+- 6b the image_lab demo: `examples/image_lab.rs`, `examples/image_lab.c`, `python/image_lab.py`, the same files
+  from all three (`tests/image_lab.rs`, `python/tests/test_image_lab.py`)
 
 ## Next, in order
 
@@ -167,11 +169,9 @@ Piece 5's agreed shape (the 5a proposal):
   - **5d** pipelines and batch runs (text in and out, progress callback, cancel, reports). Done (5d1, 5d2: see
     "Done").
   - **6a** docs (`docs/imaging.md`, reference, C API, tutorial). Done (see "Done").
-  - **6b** the image_lab demo, agreed (the prompt replaces the windowed Python app planned earlier): headless,
-    in Rust (`examples/image_lab.rs`), C (`examples/image_lab.c`) and Python (`python/image_lab.py`), the same work
-    in each (pictures made from a formula, decode / encode in every format, operations, a pipeline document, a batch
-    run with progress and one cancelled from `on_item`) into a folder given; the tests run all three in temporary
-    folders and compare their files byte for byte. A windowed image browser is left to 0.34's image editor.
+  - **6b** the image_lab demo (the prompt replaced the windowed Python app planned earlier): headless, in Rust,
+    C and Python, the same files from all three. Done (see "Done"). A windowed image browser is left to 0.34's
+    image editor.
   - **6c** the 0.33.0 release: version, CHANGELOG section (dated the day 6c is delivered), ROADMAP, README, docs,
     this plan closed with "Left open" carried into 0.34's notes.
 
@@ -202,6 +202,9 @@ All Rust and in-house from the published format descriptions (RFC 9649 for WebP,
   ctypes callbacks in `imaging._HELD` until it calls `release`; `on_item` gets each `Item` with the counts of its
   outputs and warnings (the report has the lists); memory outputs' bytes are moved into `Output.data` when the
   `Report` is made.
+- image_lab (6b): the C demo is POSIX only (`mkdir`, `opendir`); `EncodeOptions::with_threads` is crate-private,
+  so the Rust demo sets each format's `threads` itself (`threaded`). The demos are run by the tests, not by
+  `scripts/test_all.sh` on their own (`test_image_lab.py` builds and runs the C one).
 - Docs (6a): batch documents are the only way to set a batch's `output_format`, `existing` and `open` options
   from C and Python (no setters; inputs in memory are added after `bk_img_batch_from_text` / `Batch.from_text`).
   The guide's examples show the calls, not every option: the Rust documentation of `imaging::batch` is the full

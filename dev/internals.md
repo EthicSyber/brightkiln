@@ -234,6 +234,13 @@ module others will reuse.
   (`test_docs.py` checks `imaging.__all__`, the classes' members and that records have written docstrings), a new
   `bk_img_` function a name in the reference list.
 
+## The image_lab demo (6b)
+
+- `examples/image_lab.rs` has `pub fn run(out, threads) -> Result<Vec<String>, String>` beside `main`, so
+  `tests/image_lab.rs` includes it with `#[path]` (`#[allow(dead_code)]` on the module for `main` and `usage`).
+  A change to what one demo does must be made in all three: `test_image_lab.py` compares every file (but
+  `cancelled/`) and the file list (`FILES`).
+
 ## Option text on its own (`imaging/batch/text/options.rs`, 5a1)
 
 - `read(text, f)` / `write(f)` run a `Text` value or an object visitor at the root, with no files (a visitor that
