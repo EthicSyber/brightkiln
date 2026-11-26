@@ -20,10 +20,13 @@ What is in today:
 - **Entities**: an ECS with systems, events, a transform hierarchy, prefabs, and syncs to physics, particles and
   the camera.
 - **Data**: JSON, XML, CSV and a binary form in one value tree, streamed or mapped to your own types.
+- **Images**: rasters in any pixel format with their metadata; PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and
+  PNM read and written; filters, resampling, colour adjustments, compositing, animations, pipelines and batch runs
+  over folders.
 - **Sound**: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3, synthesis, a mixer with buses and effects,
   streaming, a soundboard, and output on macOS, Linux and Windows.
 
-Image processing, an image editor, 3D, animation, modeling, video and more come next: see the
+An image editor, a text engine, 3D, animation, modeling, video and more come next: see the
 [roadmap](ROADMAP.md).
 
 ## Quick start
@@ -438,6 +441,38 @@ The same from Rust (`brightkiln::data`) and C (`bk_data_*`). Try `python3 python
 browser). See the [tutorial](docs/tutorial.md#18-data-formats), the [Python reference](docs/reference.md#data) and
 the [C API](docs/c-api.md#data-formats).
 
+## Images
+
+`brightkiln.imaging` reads, changes and writes images: rasters in any pixel format (grey, RGB, RGBA, a palette or
+CMYK; 8 or 16 bits or floats; sRGB or linear) with their metadata, and every format brightkiln has, all written
+in-house: PNG and APNG, JPEG (baseline, 12-bit, progressive, lossless, arithmetic), WebP (lossless and lossy,
+animated), TIFF, GIF, BMP, QOI and PNM. On them: filters, resizing and transforms, colour adjustments, compositing,
+dithering and palettes, animations, pipelines of steps saved as documents, and batch runs over whole folders on
+every core, with progress, cancelling and a report. Hostile files give errors, never crashes, and results are the
+same bytes whatever the thread count.
+
+```python
+from brightkiln import imaging
+
+photo = imaging.Raster.new(400, 300, imaging.RGB8)
+photo.fill((0.25, 0.45, 0.7))
+imaging.save("photo.jpg", photo, quality=92)
+
+pic = imaging.open("photo.jpg")                       # upright, as its EXIF orientation says
+thumb = pic.raster.resize(long_edge=160).sharpen()
+imaging.save("thumb.webp", thumb, lossy={"quality": 80})
+
+steps = imaging.Pipeline().then("resize", long_edge=120).then("auto_levels")
+batch = imaging.Batch(steps, output={"folder": {"path": "small"}})
+batch.add_input("photo.jpg")
+print(batch.run().summary)                            # 1 item: 1 done
+```
+
+The same from Rust (`brightkiln::imaging`) and C (`bk_img_*`), with the same bytes. Try
+`python3 python/image_lab.py out` (every format, operations, a pipeline and a batch run; also in Rust and C). See
+the [imaging guide](docs/imaging.md), the [tutorial](docs/tutorial.md#20-images-and-photos), the
+[Python reference](docs/reference.md#imaging) and the [C API](docs/c-api.md#imaging).
+
 ## Documentation
 
 - [Roadmap](ROADMAP.md): what comes next, version by version.
@@ -445,10 +480,13 @@ the [C API](docs/c-api.md#data-formats).
   suite: 1 a first picture, 2 colours, alpha and shapes, 3 images, 4 text, 5 opening a window (and several), 6
   keyboard, mouse and focus, 7 the callback loop, 8 a small game, 9 timers, 10 the GPU, 11 sprites and transforms,
   12 input actions (and gamepads), 13 collision (and physics), 14 camera and tile maps, 15 particles, 16 user
-  interface, 17 entities and systems, 18 data formats, 19 sound and music, 20 when something goes wrong.
+  interface, 17 entities and systems, 18 data formats, 19 sound and music, 20 images and photos, 21 when
+  something goes wrong.
 - [Reference](docs/reference.md): every function, class and constant of the Python package, in the tutorial's order.
 - [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
 - [C API](docs/c-api.md): using the library from C and other languages, with every function described.
+- [Imaging](docs/imaging.md): rasters, metadata, every image format, operations, pipelines and batch runs, from
+  Rust, C and Python side by side, with examples that the tests run.
 - [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
   effects, the soundboard, sound output and streaming, from Rust, C and Python, with examples that the tests run.
 - The Rust API: `cargo doc --open` (the crate root gives an overview; every public item is documented, many with
@@ -510,6 +548,10 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Effects | filters against scipy (`butter`, `iirpeak`, `iirnotch`, `bilinear`; impulse, step and magnitude) and against their transfer functions computed separately; exact echoes, chorus delays, compressor curve and time constants, waveshaper values; reverb decay measured by Schroeder integration; extreme settings and random changes stay finite; no clicks on any change; identical sound in any block size; deliberate breakages | `src/audio/effects.rs`, `effects_tests.rs`, `scripts/gen_filter_reference.py` |
 | Mixer and soundboard | exact numbers: a bit-exact copy at unit settings, the pan law, pitch measured and compared with the ideal sine, fades and ramps sample by sample, identical sound however the blocks are sized, voice stealing, buses, the limiter; layouts written, read, refused and loaded from real files; random call sequences; more than 50 deliberate breakages | `src/audio/mixer.rs`, `soundboard.rs`, `json.rs` |
 | Audio guide | every Rust example in `docs/audio.md` is compiled and run as a doctest, so the guide cannot go stale | `cargo test` |
+| Image codecs | every decoder against reference tools on corpora made by them (libpng and Pillow, libjpeg-turbo and the JPEG committee's reference decoder, libwebp's `dwebp`, libtiff, giflib, gifsicle, apngdis): pixels and metadata equal; every encoder read back exactly by brightkiln and by the reference readers; lossy WebP sizes and PSNR beside cwebp's; damaged, truncated and hostile files; limits; the same bytes for any thread count, with fast paths checked against the slow ones | `tests/imaging_*.rs`, `src/imaging/`, `tests/support/` |
+| Image operations | filters, resampling, adjustments, compositing and whole pipelines against Pillow, scipy and scikit-image; operations as steps equal to the functions; batch runs (planning, names, existing files, parallel admission, ordered writes, cancelling, panics caught) and their documents read strictly and written back the same; the golden batch document | `tests/imaging_*.rs`, `python/tests/test_*_reference.py` |
+| Imaging from C and Python | every call against the Rust one, byte for byte (files, pixels, metadata, errors with their byte and text place); handles freed, forged and wrong-kind; custom steps on worker threads; cancelling; the image_lab demo in Rust, C and Python writing the same files | `tests/ffi_imaging*.rs`, `tests/c/imaging*_smoke.c`, `python/tests/test_imaging*.py`, `test_image_lab.py`, `tests/image_lab.rs` |
+| Imaging guide | every Rust example in `docs/imaging.md` runs as a doctest, and its C and Python ones run in `test_docs.py` | `cargo test`, `python/tests/test_docs.py` |
 | Rust API docs | every public item documented (`missing_docs`), the docs built with warnings as errors in every feature set, and their examples run as doctests | `cargo doc`, `cargo test --doc` |
 | Timers | the scheduler against a plain model for any sequence of adds, cancels, clock advances and polls; one-shot and repeating timers, late timers skipping missed ticks, ordering, cancelling, limits, huge delays; the Python side with a manual clock (callbacks, events, exceptions, timers made inside callbacks) and the default timer inside `event.get()` and `run()` loops with real windows; C checks | `src/timers.rs`, `tests/properties.rs`, `python/tests/test_timers.py`, `python/tests/test_timer_loops.py`, `tests/c/abi_smoke.c` |
 | Keyboard, mouse and focus input | the key table (every window-system key mapped once, unique codes and names, classic codes unchanged, Python and docs generated from it); typed text, repeats, modifiers, state, relative motion, wheel, enter/leave, drops and focus loss in unit tests; real synthetic key, mouse, wheel, text and focus input on both the software and GPU windows (every key group, held and released); state is current inside `run()` callbacks; C key table and state queries | `src/keys.rs`, `src/display.rs`, `python/tests/test_keys.py`, `python/tests/test_input.py`, `tests/c/abi_smoke.c`, `tests/c/run_smoke.c` |
@@ -520,7 +562,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | GPU window | window opens, presents and reopens (smoke test); the captured X screen matches the software renderer at 1:1, 2x, downscaled and odd sizes | `tests/gpu_window.rs`, `python/tests/test_gpu_screen.py` |
 | Screen pixels | real X-screen readback after `flip()` at 1:1, 2x and downscaled window sizes (Linux/Xvfb) | `python/tests/test_screen.py` |
 | Windows and displays | follow sizes and scale math, size limits, window and vsync modes, video-mode sorting (unit); C display and GPU display smoke tests (follow, modes, monitors, several windows, one `run()` for all, cursors, drops, fast mode changes); several windows polled and run, routing, close buttons, GPU context sharing, cursors, real XDND drops, held mode changes, the window demo and its tour (Linux/Xvfb) | `src/window_size.rs`, `src/display.rs`, `src/cursor.rs`, `tests/c/display_smoke.c`, `tests/c/gpu_display_smoke.c`, `python/tests/test_window.py`, `test_run_many.py`, `test_cursor_drop.py`, `test_mode_change.py`, `test_window_demo.py` |
-| Fuzzing (CI, nightly) | libFuzzer on image decode, audio decode (every format), font load, draw ops, and JSON, XML, CSV and binary data reading | `fuzz/` |
+| Fuzzing (CI, nightly) | libFuzzer on image decode (every format, animations, probing), image round trips (PNG, JPEG, WebP, TIFF, animations), batch documents, imaging option text and C call sequences, audio decode (every format), font load, draw ops, and JSON, XML, CSV and binary data reading | `fuzz/` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
 
 `cargo run --release --no-default-features --example bench` prints software-renderer timings,
@@ -576,6 +618,12 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
 - Image files load into surfaces (`bk.image.load`, `bk_surface_load`, `imageio::decode`) through brightkiln's own PNG
   and JPEG codecs as 8-bit sRGB RGBA: 16-bit and 12-bit samples are rounded to 8 bits, CMYK is converted to RGB
   and a PNG tagged as linear keeps its stored values. The `imaging` API keeps all of these as they are.
+- Imaging: hierarchical JPEG is not read. TIFF pages are written with JPEG compression at 8 bits and baseline only;
+  JPEG files get no DAC segment (default arithmetic conditioning) and scan scripts of at most 32 scans. Decoders and
+  encoders check a cancel flag only before they start. Smaller animation frames are chosen one frame at a time from a
+  quick estimate, keeping every pixel exact. From C and Python a batch's output format, existing-file rule and open
+  options are set through a batch document; paths are UTF-8; the C demo is POSIX only. Colour management stops at
+  tags: ICC profiles are kept and written, not applied.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
 - On macOS, borderless fullscreen is the instant kind on the current desktop (menu bar and dock hidden), not a

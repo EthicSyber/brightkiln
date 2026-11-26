@@ -1,6 +1,25 @@
 # Changelog
-## 0.33.0 (unreleased)
+## 0.33.0 (2026-11-25)
 
+Image processing. `brightkiln::imaging` holds images as `Raster`s in any pixel format (grey, grey and alpha, RGB,
+RGBA, indexed with a palette, CMYK ink; 8 or 16 bits or 32-bit floats; sRGB or linear), stored in copy-on-write
+tiles, with their metadata (`ImageMeta`: orientation, density, colour tags, ICC, EXIF, XMP and text, unknown chunks
+and segments). Every codec is written in-house from the published format descriptions: PNG and APNG, JPEG (every
+process but hierarchical, read and written: baseline, 12-bit, progressive, lossless and arithmetic-coded, with scan
+scripts), WebP (lossless and lossy with alpha, animated, near libwebp's sizes and quality), TIFF (strips, tiles,
+pages, deflate, LZW, PackBits, CCITT and JPEG), GIF with its own quantizer, BMP, QOI and the PNM family, behind one
+way in and out (`Format`, `decode`, `encode`, `probe`) that never panics on hostile input. On them: filters,
+resampling and transforms, colour adjustments and histograms, blend modes and compositing with masks, dithering
+and quantizing, animations composed and rebuilt into their smallest frames, pipelines of steps and batch runs over
+folders on every core (planned first, admitted under a memory budget, written in order, nothing half-written left
+on failure or cancel), all as `brightkiln_pipeline` and `brightkiln_batch` documents. Results are the same bytes
+for any thread count, and checked against libpng, libjpeg-turbo, libwebp, libtiff, giflib, gifsicle, Pillow, scipy
+and scikit-image. All of it from Rust, C (`bk_img_*`) and Python (`brightkiln.imaging`) with the same bytes, with a
+guide for the three languages (`docs/imaging.md`), a tutorial chapter, and the image_lab demo in each language.
+
+- Piece 6c, the release: this summary, ROADMAP (0.33.0 done), README (images: what is in, a section with an
+  example, the guide, the tests, the known limits), version 0.33.0 (`bk_version()` 0x002100), and `dev/plan.md`
+  turned to 0.34.0 with 0.33's open points carried into it.
 - Piece 1a, the raster core: `brightkiln::imaging` with `Raster`, an image in grey, grey + alpha, RGB, RGBA or
   indexed (palette) mode at 8 or 16 bits or as 32-bit floats, tagged sRGB or linear, straight alpha, stored in
   copy-on-write tiles of 256 pixels (clones share tiles until written; `shared_tiles`); bulk access by rectangle in

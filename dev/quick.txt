@@ -1,4 +1,4 @@
-# piece 6b: the image_lab demo in Rust, C and Python (examples/image_lab.rs, examples/image_lab.c, python/image_lab.py), the same files from all three.
+# piece 6c: the 0.33.0 release (version, CHANGELOG section, ROADMAP, README, plan turned to 0.34).
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -8,6 +8,6 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-test image_lab
-pytest test_image_lab.py
+test ffi
+pytest test_core.py
 pytest test_docs.py

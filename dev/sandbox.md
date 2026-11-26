@@ -524,3 +524,9 @@ GitHub). None of this applies on the maintainer's Mac.
   while changing one.
 - `test_image_lab.py` runs the Rust demo with `cargo run --no-default-features` in the debug profile (as
   `test_imaging_rust.py` does), about a minute and a half on the sandbox with the build.
+
+## The release (6c)
+
+- `bk_version()` is written by hand in `src/lib.rs` (`0x00MMmmpp`): bump it with `Cargo.toml`, `Cargo.lock` and
+  `python/brightkiln/__init__.py`'s `__version__` (`tests/ffi.rs` and `test_core.py` check they agree). The
+  header has no version in it, so `scripts/check_header.sh` is unchanged by a release.

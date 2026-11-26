@@ -47,15 +47,19 @@ docs and a demo.
   hierarchy depth in linear time, a level-data browser demo, and every guide brought up to date (data and
   sound-and-music tutorial chapters with an audio demo, a complete C API guide, the whole crate documented, the
   README rewritten).
+- **0.33.0, image processing** (done): 1 the raster (every mode and depth, sRGB or linear, copy-on-write tiles),
+  threads that never change a result, edges, dithering and quantizing; 2 in-house inflate and deflate, PNG, and JPEG
+  decoding of every non-hierarchical process; 3 filters, resampling and transforms, colour adjustments and
+  histograms, blend modes and compositing; 4 one way in and out (`Format`) with BMP, QOI, TIFF, lossless and lossy
+  WebP, GIF and APNG, one animation type, pipelines and batch runs over folders with their documents, JPEG and lossy
+  WebP writing, smaller animations, and speed work; then TIFF with JPEG, 12-bit, lossless and arithmetic-coded JPEG
+  and scan scripts; 5 C (`bk_img_*`) and Python (`brightkiln.imaging`) for all of it, byte for byte; 6 a guide for
+  the three languages, a tutorial chapter and the image_lab demo in each.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.33.0, image processing**: filters (blur, sharpen, convolution, edge and noise), quality resampling, colour
-  adjustment (levels, curves, hue and saturation), colour modes and bit depths, blend modes and masks, more file
-  formats with metadata (BMP, QOI, TIFF with LZW, Deflate and fax compression, lossless WebP, GIF and animated PNG
-  sharing one animation type, JPEG writing) behind one way in and out, and batch pipelines over folders.
 - **0.34.0, image editor**: an image editing app in its own window, built on the UI: layers, selections, brushes and
   shapes, the filters of 0.33, history, export.
 - **0.35.0, Type I**: brightkiln's own text engine: an in-house TrueType/OpenType reader and rasterizer replacing the
