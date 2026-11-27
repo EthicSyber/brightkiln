@@ -473,7 +473,7 @@ class Format:
         raise TypeError(f"format must be a Format or its key, not {type(f).__name__}")
 
 
-for _i in range(1, 9):
+for _i in range(1, 10):
     Format._all.append(Format(_i))
 for _f in Format._all:
     setattr(Format, _f.key.upper(), _f)

@@ -71,6 +71,7 @@
 mod bkimage;
 mod files;
 mod ora;
+mod psd;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -81,6 +82,7 @@ pub use files::{
     Preview, SaveOptions,
 };
 pub use ora::{OraFile, OraOptions};
+pub(crate) use psd::flatten as psd_flatten;
 pub use render::{RenderOptions, Renderer};
 
 use super::batch::Step;
@@ -846,7 +848,7 @@ pub(crate) fn adjust_base(step: &Step) -> Option<&super::adjust::AdjustOptions> 
     })
 }
 
-fn check_step(step: &Step) -> Result<(), ImagingError> {
+pub(crate) fn check_step(step: &Step) -> Result<(), ImagingError> {
     match adjust_base(step) {
         None => Err(ImagingError::invalid(format!(
             "an adjustment layer takes a colour adjustment step (brightness_contrast, exposure, gamma, levels, curves, \

@@ -3,6 +3,8 @@
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
+#[path = "support/psd_fix.rs"]
+mod psd_fix;
 
 use brightkiln::imaging::doc::{self, Document, ExportOptions, LayerExportOptions, SaveOptions};
 use brightkiln::imaging::{self, Depth, EncodeOptions, PixelFormat, Raster};
@@ -270,4 +272,18 @@ fn openraster_through_c() {
         ok(bk_img_doc_free(h));
     }
     assert_eq!(bk_img_doc_live_handles(), 0);
+}
+
+#[test]
+fn psd_files_load_through_c() {
+    let _g = serial();
+    let mut f = psd_fix::PFile::new(3, 2, 8, 3, vec![vec![10; 6], vec![20; 6], vec![30; 6]]);
+    f.layers = vec![psd_fix::PLayer::rgba8("a", 1, 0, 2, 2, &[1, 2, 3, 255].repeat(4), 1).block(b"hue2", vec![0; 8])];
+    let file = psd_fix::build(&f);
+    let mut l = BkImgLoaded { doc: null_mut(), kind: 0, image_format: 0 };
+    ok(unsafe { bk_img_doc_load(file.as_ptr(), file.len(), null(), 0, null(), &mut l) });
+    assert_eq!((l.kind, l.image_format), (BK_IMG_DOC_PSD, 0));
+    let back = doc::load(&file, &Default::default()).unwrap();
+    assert_eq!(unsafe { warning_messages() }, back.warnings.iter().map(|w| w.message.clone()).collect::<Vec<_>>());
+    ok(unsafe { bk_img_doc_free(l.doc) });
 }

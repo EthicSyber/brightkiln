@@ -111,6 +111,10 @@ pub fn probe(bytes: &[u8]) -> Result<Probe, ImagingError> {
             let h = qoi::probe(bytes)?;
             still(h.width, h.height, h.channels as u32)
         }
+        Format::Psd => {
+            let (w, h, n) = super::psd::probe(bytes)?;
+            still(w, h, n)
+        }
         Format::Pnm => {
             let (w, h, ch, b) = pnm::header(bytes)?;
             still(dim(w)?, dim(h)?, (ch * b) as u32)

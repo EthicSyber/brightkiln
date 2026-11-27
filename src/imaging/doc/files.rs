@@ -1,7 +1,7 @@
 //! A document's files: the native `.bkimage` format, importing any image file as a document, and exporting a
 //! document flattened or layer by layer through the codecs.
 
-use super::{bkimage, ora, Content, Document, Layer, LayerId, Rect64, RenderOptions};
+use super::{bkimage, ora, psd, Content, Document, Layer, LayerId, Rect64, RenderOptions};
 use crate::compress::zip::ZipLimits;
 use crate::imaging::composite::{composite, BlendMode, Composite};
 use crate::imaging::file::{read_file, write_file};
@@ -61,8 +61,8 @@ pub struct LoadOptions {
     /// warnings), `allow_partial` (a damaged tile or a file cut short gives the tiles it holds, the rest clear,
     /// with a warning), `max_file_bytes` and `threads`.
     pub open: OpenOptions,
-    /// The most layers a `.bkimage` or OpenRaster file may hold, groups and the layers in them all counted
-    /// (default 65 536).
+    /// The most layers a `.bkimage`, OpenRaster or PSD file may hold, groups and the layers in them all counted
+    /// (default 65 536; a PSD file's records, the ends of groups included).
     pub max_layers: usize,
     /// The most bytes of pixels and masks a document may hold once read (default 4 GiB).
     pub max_document_bytes: u64,
@@ -97,6 +97,8 @@ pub enum DocFormat {
     BkImage,
     /// An OpenRaster file (`.ora`).
     OpenRaster,
+    /// A Photoshop file (`.psd`, or `.psb`).
+    Psd,
     /// An image file of one of the codecs, imported.
     Image(Format),
 }
@@ -107,6 +109,7 @@ impl DocFormat {
         match self {
             DocFormat::BkImage => "brightkiln image",
             DocFormat::OpenRaster => "OpenRaster",
+            DocFormat::Psd => "PSD",
             DocFormat::Image(f) => f.name(),
         }
     }
@@ -125,8 +128,8 @@ pub struct Loaded {
 
 /// Reads a document from a file in memory, its kind found from its content: a `.bkimage` file is read whole (it
 /// gives back the document that was saved, equal to it); an OpenRaster file (a zip archive whose `mimetype` entry
-/// is `image/openraster`) gives its layers (see `docs/editor.md`, "OpenRaster"); an image file of any codec is
-/// imported (see [`Document::import`]).
+/// is `image/openraster`) gives its layers (see `docs/editor.md`, "OpenRaster"); a PSD or PSB file gives its layers
+/// (see `docs/editor.md`, "PSD"); an image file of any codec is imported (see [`Document::import`]).
 ///
 /// ```
 /// use brightkiln::imaging::doc::{self, DocFormat, Document, Layer};
@@ -149,6 +152,9 @@ pub fn load(bytes: &[u8], o: &LoadOptions) -> Result<Loaded, ImagingError> {
     }
     if ora::detect(bytes, o)? {
         return ora::load(bytes, o);
+    }
+    if Format::detect(bytes) == Some(Format::Psd) {
+        return psd::load(bytes, o);
     }
     if Format::detect(bytes).is_none() {
         return Err(ImagingError::format("not a .bkimage file or an image file of a known format").at(0));

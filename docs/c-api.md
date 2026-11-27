@@ -3400,7 +3400,7 @@ pipelines and batch runs.
 The reference list (every `bk_img_` function, grouped):
 
 - Option text: `bk_img_options_default` (`BK_IMG_OPTIONS_OPEN`, `_ENCODE`, `_CONVERT`), `bk_img_options_normalize`.
-- Formats (`BK_IMG_FORMAT_*`): `bk_img_format_detect`, `_from_extension`, `_name`, `_key` (the option text key),
+- Formats (`BK_IMG_FORMAT_*`, `BK_IMG_FORMAT_PSD` read only): `bk_img_format_detect`, `_from_extension`, `_name`, `_key` (the option text key),
   `_extension`, `_can_decode`, `_can_encode`, `_can_animate`.
 - Controls (threads and a cancel flag shared between threads): `bk_img_control_new`, `_free`, `_live_handles`,
   `_set_threads`, `_threads`, `_cancel`, `_reset`, `_cancelled`.
@@ -3462,8 +3462,9 @@ The reference list (every `bk_img_` function, grouped):
   `_flatten`, `_stamp`, `_changed_since`; a renderer keeping the canvas tiles it drew: `bk_img_renderer_new`,
   `_free`, `_live_handles`, `_render`, `_clear`, `_stats`. A step's text is freed with `bk_buffer_free`.
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
-  `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER` or `BK_IMG_DOC_IMAGE` and
-  the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`, `_open`, `_from_image`,
+  `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
+  `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,
+  `_open`, `_from_image`,
   `_to_bkimage`, `_save`, `_to_ora`, `_save_ora` (OpenRaster, what it cannot hold baked into pixels with a
   warning each), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
   `_export_layers`, `_export_layers_to`; the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name,

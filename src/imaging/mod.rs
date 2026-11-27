@@ -68,6 +68,7 @@ mod orient;
 pub mod png;
 pub mod pnm;
 mod probe;
+pub(crate) mod psd;
 pub mod qoi;
 mod quantize;
 mod raster;

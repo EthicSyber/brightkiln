@@ -126,6 +126,34 @@ module others will reuse.
   document's flattened pixels, hand-made archives, limits, byte flips); `python/tests/test_imaging_ora.py`
   (`zipfile`, `ElementTree`, pyora). Fuzz: `decode_ora`, `ora_roundtrip`.
 
+## PSD (`imaging/psd/`, `imaging/doc/psd/`, 0.34 1b3)
+
+- `psd/parse.rs`: the layout as slices of the file with their offsets (`Span`): `header`, the colour mode data,
+  `resources` (signature, id, padded Pascal name, padded data), the layer and mask section (`layer_info`: count,
+  `Record`s with their channels' ids and lengths, the mask data block read as psd-tools does: rectangle, default,
+  flags, then the real user mask's fields only when a -3 channel exists, then the parameters; the blending ranges,
+  the name padded to 4, the tagged blocks), the global mask info and the global blocks (`Lr16` / `Lr32` hold the
+  layer info in 16- and 32-bit files), and the flattened image's data. `Cur` never reads past its end. Tagged
+  block lengths take 8 bytes in PSB for `long_key`s; after a block the reader skips up to 3 bytes of padding
+  until a signature (layer blocks carry their padding in their length, global ones are aligned to 4). With
+  `layers: false` (the flattened image) only the layer count and the global blocks are read (`File::layer_count`).
+- `psd/pixels.rs`: `decode` one channel (or the first planes of the flattened image's stack, `(rows, total)`)
+  to big-endian planes: raw, run-length (TIFF's `packbits` decoder, crate-shared; `fits` checks a row uses exactly
+  its bytes), ZIP and ZIP with prediction (an `Inflater` into an exact buffer, then 8- or 16-bit row sums). A
+  `Plane` carries `damage` (samples lost: an error unless `allow_partial`) and `soft` (data past the pixels: a
+  warning unless `strict`) apart from hard errors.
+- `psd/mod.rs`: `decode` (`Format::Psd`), `composite` (every colour mode; the white matte undone for RGB and
+  grey), `transparency` (the layer count's sign, the merged-transparency blocks, the alpha identifiers, a file
+  without layers), `meta` (ICC, resolution, EXIF, XMP; IPTC warned), `has_merged` (resource 1057).
+- `doc/psd/read.rs`: records bottom up into a stack of frames (`lsct` 3 opens a group, 1 or 2 closes it with the
+  group's own settings), `adjustment` maps `nvrt`, `post`, `thrs`, `levl`, `curv` (the `Crv ` extra section when
+  present, it names each curve's channel) and `mixr`; `settings` takes the shared fields and the warnings;
+  channels are decoded on a `Runner` (`Ctx::decode`, one record per item). `doc/psd/mod.rs` holds the blend key
+  tables (both ways) and `flatten` (a file without a flattened image, for `imaging::decode`).
+- Tests: `tests/support/psd_fix.rs` writes files part by part (compressions, PSB, `Lr16`, masks with real masks and
+  parameters, tagged blocks, cuts); `tests/imaging_psd.rs`; `python/tests/test_imaging_psd.py` (psd-tools);
+  fuzz `decode_psd`.
+
 ## Pipelines (`imaging/batch/`, 4g1)
 
 - `step.rs`: `Step` and `run(step, raster, meta, &ApplyOptions)`, one arm per variant calling the public operation;

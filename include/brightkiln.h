@@ -2860,6 +2860,11 @@
 #define BK_IMG_FORMAT_GIF 8
 
 /**
+ * PSD and PSB (read only: `bk_img_decode` gives the flattened image; documents read the layers).
+ */
+#define BK_IMG_FORMAT_PSD 9
+
+/**
  * Error kind (`bk_img_error`, `bk_img_warning`): none (the call succeeded, or failed on its arguments: the
  * return code says how).
  */
@@ -3244,6 +3249,11 @@
  * An OpenRaster file (`.ora`).
  */
 #define BK_IMG_DOC_OPENRASTER 3
+
+/**
+ * A Photoshop file (`.psd`, or `.psb`).
+ */
+#define BK_IMG_DOC_PSD 4
 
 /**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).

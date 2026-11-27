@@ -104,6 +104,7 @@
 
 mod ccitt;
 mod decode;
+pub(crate) use decode::packbits;
 mod encode;
 pub(crate) use encode::check_options;
 mod ifd;

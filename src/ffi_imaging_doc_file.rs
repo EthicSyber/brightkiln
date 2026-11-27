@@ -26,6 +26,8 @@ pub const BK_IMG_DOC_BKIMAGE: u32 = 1;
 pub const BK_IMG_DOC_IMAGE: u32 = 2;
 /// An OpenRaster file (`.ora`).
 pub const BK_IMG_DOC_OPENRASTER: u32 = 3;
+/// A Photoshop file (`.psd`, or `.psb`).
+pub const BK_IMG_DOC_PSD: u32 = 4;
 
 /// A document read by `bk_img_doc_load` or `bk_img_doc_open`.
 #[repr(C)]
@@ -117,6 +119,7 @@ fn loaded(l: Loaded, o: &mut BkImgLoaded) {
     let (kind, image_format) = match l.format {
         DocFormat::Image(f) => (BK_IMG_DOC_IMAGE, format_num(f)),
         DocFormat::OpenRaster => (BK_IMG_DOC_OPENRASTER, 0),
+        DocFormat::Psd => (BK_IMG_DOC_PSD, 0),
         _ => (BK_IMG_DOC_BKIMAGE, 0),
     };
     *o = BkImgLoaded { doc: add(&DOCS, l.document) as *mut BkImgDoc, kind, image_format };

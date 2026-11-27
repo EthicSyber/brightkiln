@@ -277,7 +277,8 @@ int main(void) {
 A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,
 masks, clipping, adjustment steps, ids and the metadata. Loading it gives back a document equal to the one saved
 (and saving that again gives the same bytes, whatever the thread count). It is also saved and read as
-**OpenRaster** (below), the layered format other editors share. Any image file the codecs read can be
+**OpenRaster** (below), the layered format other editors share, and **PSD** files (Photoshop's) are read with
+their layers. Any image file the codecs read can be
 **imported** as a document: `load` tells them apart by their content, so one call opens any of them. A document is
 **exported** through any codec, flattened, or each layer to its own file.
 
@@ -463,6 +464,50 @@ int main(void) {
     return ok ? 0 : 1;
 }
 ```
+
+### PSD
+
+**PSD** files (and **PSB**, Photoshop's large form) are read with their layers: `load` and `open` tell them by
+their content (`DocFormat::Psd`, `BK_IMG_DOC_PSD`, `"psd"`). RGB and greyscale files at 8 and 16 bits give a
+document at their depth; the layers of other files (CMYK, indexed, bitmap, duotone, 1-bit) are not read, and their
+flattened image comes in as one layer with a warning (Lab, multichannel and 32-bit files are refused). A file
+without layers is one layer, "Background". Reading `.psd` files as documents was added in 0.34 1b3a; writing them
+comes in 1b3b.
+
+What a PSD file holds comes in as the document's own parts where the meaning is the same:
+
+| In the file | In the document |
+|---|---|
+| pixel layers (raw, run-length, ZIP and ZIP with prediction; `Lr16` in 16-bit files) | pixel layers at their offsets (outside the canvas too), greyscale as RGB |
+| the Unicode name (`luni`), else the Pascal name | the name (Pascal names as MacRoman) |
+| opacity, visibility, clipping, the lock-all and pixel-and-position locks | opacity (code / 255), visibility, clip, locked |
+| groups (`lsct`), pass-through and blend modes of groups | groups: isolated, or passing through |
+| the 19 blend modes brightkiln draws (normal, multiply, ..., linear dodge as Add, subtract, divide, hue, ...) | the same blend mode |
+| a user mask; the real user mask (`-3`, the user and vector masks drawn together by Photoshop) when there is one | a mask, its colour outside it as `reveal_outside`, disabled as `enabled = false`; "invert when blending" and a density applied to its values |
+| invert, levels, curves, posterize, threshold and channel mixer adjustment layers | adjustment layers with the matching step |
+
+The rest is read with a warning: blend modes brightkiln does not draw (dissolve, linear burn, vivid light, linear
+light, pin light, hard mix, darker and lighter colour) as normal; fill opacity folded into the opacity; text
+layers, smart objects and fill layers as their stored pixels; layer effects, vector masks without a real user
+mask, vector strokes, blend-if ranges, knockout, a mask's feather and the other adjustment layers (hue/saturation,
+colour balance, exposure, ...) left out. Curves of more than two points, posterize above 2 levels and threshold
+on colour images are kept with a warning: Photoshop draws them by its own formulas (a natural spline through the
+points, equal bands, its own luma weights), so the document can differ a little from what Photoshop shows.
+Saved selections (alpha and spot channels) are not kept. The metadata comes from the image resources: the ICC
+profile, the resolution (pixels per inch), EXIF (kept as stored; its orientation is not applied, as Photoshop
+stores pixels as they are shown) and XMP; IPTC data is left out with a warning.
+
+Blocks that change nothing drawn and have no place in a document (layer ids, sheet colours, the layer's
+selection and timeline settings, guides, slices, print settings, ...) are skipped without a warning. `strict`
+makes damage an error (lengths, padding, run-length rows, data after the end), while what is not kept stays a
+warning; `allow_partial` gives a file cut short or a damaged channel with the samples it holds (the rest 0),
+with a warning. `max_layers` counts every record (the ends of groups too) and `max_document_bytes` the pixels and
+masks before they are decoded.
+
+The flattened image (what `imaging::decode` gives for `Format::Psd`) is read for greyscale, RGB, CMYK, indexed and
+bitmap files at 1, 8 and 16 bits. Photoshop stores the flattened colour of a transparent RGB or greyscale image
+composited onto white; that is undone. A file saved without it (Photoshop's "maximize compatibility" off) is drawn
+from its layers by brightkiln's rules, with a warning.
 
 ### The native file
 

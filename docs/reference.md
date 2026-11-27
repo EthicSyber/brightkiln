@@ -6698,7 +6698,7 @@ indexed) and `imaging.PixelFormat.bytes_per_pixel` the bytes. Presets: `imaging.
 ### Formats
 
 `imaging.Format`: `Format.PNG`, `Format.JPEG`, `Format.WEBP`, `Format.TIFF`, `Format.GIF`, `Format.BMP`,
-`Format.QOI`, `Format.PNM`, `Format.PFM`, ... each with `name` (`"PNG"`), `key` (the option text key, `"png"`) and
+`Format.QOI`, `Format.PNM`, `Format.PSD` (read only: the flattened image), ... each with `name` (`"PNG"`), `key` (the option text key, `"png"`) and
 `extension` (`"png"`, `"jpg"`). Wherever a format is taken, its key or name works too.
 
 - `imaging.Format.all()`: every format, in a fixed order.
@@ -6949,8 +6949,8 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   names=None, trim=False, groups=False, hidden=True, control=None, **options)` (a list of `imaging.LayerFile`:
   `id`, `name`, `data`) and `imaging.Document.export_layers_to(folder, ...)` (how many files it wrote).
 - `imaging.load_document(data, control=None, **options)` and `imaging.open_document(path, control=None,
-  **options)`: a `.bkimage` file read whole, an OpenRaster file read, or an image file imported, as an
-  `imaging.LoadedDocument` (`document`, `format`: `"bkimage"`, `"openraster"` or the image's `Format`,
+  **options)`: a `.bkimage` file read whole, an OpenRaster or PSD file read, or an image file imported, as an
+  `imaging.LoadedDocument` (`document`, `format`: `"bkimage"`, `"openraster"`, `"psd"` or the image's `Format`,
   `warnings`); options are `decode`'s, then `max_layers`, `max_document_bytes`, `frames_as_layers`, `zip` (the
   archive limits of an OpenRaster file). `imaging.read_preview(data, **options)`: a `.bkimage`
   file's preview as an 8-bit RGBA `Raster`, or None.

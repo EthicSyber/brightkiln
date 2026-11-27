@@ -51,7 +51,7 @@ fn detect_by_content() {
     // the name never decides
     let bmp_file = bmp::encode(&img, &Default::default()).unwrap();
     assert_eq!(imaging::decode(&bmp_file, &OpenOptions::default()).unwrap().format, Format::Bmp);
-    for f in Format::all() {
+    for &f in Format::all() {
         assert_eq!(Format::from_extension(f.extension()), Some(f));
         assert_eq!(f.can_encode(), EncodeOptions::for_format(f).is_ok(), "{}", f.name());
     }

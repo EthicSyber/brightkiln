@@ -45,7 +45,21 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
      with U+FFFD. 1b3 (PSD) next, in its own chat.
    - 1b3 PSD in and out (pixel layers, names, offsets, opacity, visibility, blend modes, masks, groups, clipping;
      8 and 16 bits, RGB and grey; what we cannot edit comes in as pixels with a warning), and `Format::Psd`
-     decoding the flattened image.
+     decoding the flattened image. In two tarballs, both in one chat (from 1f66aee): 1b3a reading (documents and
+     `Format::Psd`): **Done**; 1b3b writing (`to_psd` / `save_psd`, the demo) next. Choices made (from 1f66aee):
+     curves of more than two points, posterize above 2 levels and threshold on colour images map both ways by
+     their parameters with a warning that Photoshop's formulas differ (its natural spline, equal bands, its own
+     luma weights); the channel mixer maps too (integer percents, alpha untouched); blend modes map by name as
+     OpenRaster's do, Photoshop's others read as normal with a warning; fill opacity is folded into opacity;
+     effects, blend-if, knockout and vector masks (without a real user mask, which is used when there is one) are
+     left out with a warning (rasterizing paths waits for 2c's rasterizer); a mask's density is applied, its
+     feather left out; documents read RGB and grey at 8 and 16 bits, other files come in as their flattened image
+     (Lab, multichannel and 32-bit refused); `Format::Psd` decodes grey, RGB, CMYK, indexed and bitmap, and draws
+     a file without a flattened image from its layers; writing gets `compression` (RLE by default, raw, ZIP with
+     prediction), `grey` (rgb by default, auto, grey), 16-bit layers in `Lr16`, opacity rounded to 1/255 with a
+     warning, no JPEG thumbnail; ICC, resolution, EXIF (orientation not applied) and XMP both ways, the rest left
+     out with a warning; only what changes the look warns, and `strict` makes damage (not what is left out) an
+     error. Errors use `ErrorKind::Format` for what is not supported (imaging's `ErrorKind` has no `Unsupported`).
 2. **The editing core** (library, no window): 2a commands and history (layer nodes cloned, tiles shared; limits in
    bytes and steps; strokes coalesced) and session scripts (text with `format`/`version`); 2b selections; 2c
    painting (brush engine, eraser, fill, gradients, clone, shapes with an in-house coverage rasterizer, colour
@@ -172,3 +186,13 @@ Carried as they were at the release; the imaging points are where the editor may
   `selected` are not kept; a stack's `x` / `y` (gone in 0.0.6) are ignored. The density read from `xres` /
   `yres` alone is in pixels per inch, which PNG writes as pixels per metre: saving such a document as OpenRaster
   again reads back in metres (the same within rounding).
+- 1b3a: PSD files are read whole into memory, and every layer's channels are decoded before the document is
+  built (on threads, one layer per item). Pascal names are read as MacRoman (Windows' Photoshop writes its own
+  code page there, but also writes `luni`). A mask's "position relative to layer" flag is not used (psd-tools
+  reads the rectangle as the canvas's too). The flattened image's white matte is undone in integers, so colour
+  under small alpha is approximate (as in every reader). Only the main `Lr16` / `Lr32` layer info is read (one per
+  file); `Layr` and the 32-bit layers are not. Adjustment layers' own pixels are ignored. ZIP with prediction at
+  32 bits is refused (32-bit files are). IPTC, alpha channel names and saved selections have no place in
+  `ImageMeta` or a document. Fill layers come in as their stored pixels (no fill is drawn from the `SoCo` /
+  `GdFl` / `PtFl` settings), and Photoshop's own blend formulas are not matched (soft light, the hue modes' luma
+  weights): blend modes map by name.

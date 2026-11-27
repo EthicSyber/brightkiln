@@ -94,6 +94,30 @@
   document's pixels (masks within one level), Python's `zipfile` and `ElementTree` check the layout, `pyora` reads
   our files and writes files we read, and two fuzz targets (`decode_ora`, `ora_roundtrip`) run; `docs/editor.md`
   gains "OpenRaster"; editor_lab saves an `.ora`, reopens it and prints the warnings, in all three languages.
+- **Image editor**, piece 1b3a: PSD and PSB files read, as documents and as images, from Rust, C and Python, on an
+  in-house reader (`imaging::psd`: the layout, then raw, run-length, ZIP and ZIP-with-prediction channels through
+  `compress`, TIFF's PackBits decoder shared). `doc::load` / `open` recognise them (`DocFormat::Psd`,
+  `BK_IMG_DOC_PSD = 4`, Python `"psd"`): RGB and greyscale files at 8 and 16 bits (`Lr16` included) give their
+  pixel layers at their offsets, Unicode names (`luni`; Pascal names as MacRoman), opacity, visibility, clipping,
+  locks, groups (isolated and pass-through, with their masks), the 19 blend modes brightkiln draws, user masks (the
+  real user mask when there is one; disabled, reveal-outside, invert and density applied) and invert, levels,
+  curves, posterize, threshold and channel mixer adjustment layers; what a document cannot hold comes in with a
+  warning (other blend modes as normal, fill opacity folded into opacity, text layers, smart objects and fill
+  layers as their pixels, effects, vector masks, blend-if, knockout, feather and the other adjustments left out;
+  curves of more than two points, posterize above 2 levels and threshold on colour kept with a note that
+  Photoshop's formulas differ); other colour modes come in as their flattened image, Lab, multichannel and 32-bit
+  files are refused. `Format::Psd` (`BK_IMG_FORMAT_PSD`, `Format.PSD`) decodes the flattened image of greyscale,
+  RGB, CMYK, indexed and bitmap files through `imaging::decode` (read only: `can_encode` false; the white matte
+  of transparent RGB and grey images undone; a file saved without it drawn from its layers with a warning), with
+  ICC, resolution, EXIF and XMP from the image resources, and `probe` reads its header; `Format::all()` is now
+  `&'static [Format]` (tests over it changed accordingly, and `bk_img_format_can_decode(9)` is PSD's now).
+  Limits from `LoadOptions` (`max_layers` counts every record, `max_document_bytes` is checked before decoding)
+  and the codecs', with `allow_partial` (cut files and damaged channels keep what they hold) and `strict` (damage
+  an error, what is not kept still a warning). Hand-made files of every part (`tests/support/psd_fix.rs`), every
+  cut and byte flip of a layered file, hostile headers and limits are tested; psd-tools writes files we read
+  (layers, groups, clipping, 16 bits) and its flattened image matches ours; a fuzz target (`decode_psd`) runs;
+  `docs/editor.md` gains "PSD", `docs/imaging.md` and `docs/reference.md` name `Format::Psd` (and the reference
+  no longer names a `Format.PFM` that does not exist).
 
 ## 0.33.0 (2026-11-25)
 

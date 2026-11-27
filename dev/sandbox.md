@@ -602,3 +602,21 @@ GitHub). None of this applies on the maintainer's Mac.
   one from pyora; `-max_len=65536`): 472 000 runs in 10 minutes, no crash. `ora_roundtrip` (an OpenRaster-exact
   document or any document baked, from 12 bytes, canvases up to 96 pixels, 1 and 3 threads) about 12 runs/s:
   7 300 runs in 10 minutes, no failure. Both ran at once, one core each.
+
+## PSD (0.34, 1b3a)
+
+- psd-tools (pip) writes layered files (`PixelLayer.frompil`, `Group.new`, `clipping`, `blend_mode`, 16 bits)
+  and is a good reference for the format's corners: its sources (`psd_tools/psd/layer_and_mask.py`,
+  `api/utils.py` `has_transparency`, `api/numpy_io.py` the white matte, `composite/adjustments.py` its reading of
+  levels, curves, posterize and threshold) were read for the facts, not copied. It encodes Pascal names as
+  MacRoman and refuses characters outside it, so test names written through it must be MacRoman.
+- A cut test must cut where the reader looks: a document reads the layer section and never needs the flattened
+  image's data at the end, so cutting there loads fine.
+- Fuzzing 1b3a (`cargo fuzz build -O` of all targets took about 9 minutes, run alone): `decode_psd` did about
+  230 runs/s on 28 psd-tools seeds (RGB, RGBA, grey, grey and alpha, CMYK; 8 and 16 bits; every compression;
+  layers and a group; `-max_len=65536`): 137 000 runs in 10 minutes, no crash. `probe_image` on the same seeds
+  hit libFuzzer's 2 GB memory limit on a GIF whose 13 312 x 18 754 screen the default limits allow (a 1 GB
+  canvas, older than 1b3a, not a leak: it runs in 2 s under `-rss_limit_mb=8000`); run it with
+  `-fork=1 -ignore_ooms=1` to go on (1 million runs in 5 minutes, no crash). `decode_image` on the PSD corpus:
+  4.2 million runs in 5 minutes, no crash.
+

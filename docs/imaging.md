@@ -1,7 +1,7 @@
 # Imaging
 
 brightkiln reads, changes and writes images: rasters in any pixel format, their metadata, every codec it has
-(PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and the PNM family), filters, resampling, colour adjustments,
+(PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and the PNM family, and PSD's flattened image), filters, resampling, colour adjustments,
 compositing, pipelines of steps and batch runs over many files. All of it is written in brightkiln itself, and it
 is the same library from every language: Rust (`brightkiln::imaging`), C (`bk_img_*`, [C API](c-api.md#imaging))
 and Python (`brightkiln.imaging`, [reference](reference.md#imaging)). The C and Python calls run the Rust code, so
@@ -236,6 +236,7 @@ on, covered [below](#animations-and-pages).
 | TIFF | strips and tiles, deflate, LZW, PackBits, CCITT and JPEG, several pages | strips and tiles, deflate, LZW, PackBits, CCITT Group 4 (bilevel) and JPEG, several pages |
 | GIF | still and animated | still and animated, with an in-house quantizer |
 | BMP, QOI, PNM (PBM, PGM, PPM, PAM, PFM) | all | all |
+| PSD, PSB (`Format::Psd`) | the flattened image: greyscale, RGB, CMYK, indexed and bitmap at 1, 8 and 16 bits | no (documents read and write the layers: see the [editor guide](editor.md#psd)) |
 
 Decoding is safe on any input: a damaged or hostile file gives an error, never a crash, and `limits` caps the
 size and memory a file may ask for.

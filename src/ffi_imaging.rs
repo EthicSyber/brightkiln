@@ -70,6 +70,8 @@ pub const BK_IMG_FORMAT_QOI: u32 = 6;
 pub const BK_IMG_FORMAT_WEBP: u32 = 7;
 /// GIF.
 pub const BK_IMG_FORMAT_GIF: u32 = 8;
+/// PSD and PSB (read only: `bk_img_decode` gives the flattened image; documents read the layers).
+pub const BK_IMG_FORMAT_PSD: u32 = 9;
 
 /// Error kind (`bk_img_error`, `bk_img_warning`): none (the call succeeded, or failed on its arguments: the
 /// return code says how).

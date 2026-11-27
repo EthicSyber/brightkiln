@@ -37,12 +37,25 @@ pub enum Format {
     WebP,
     /// GIF (still and animated).
     Gif,
+    /// Photoshop's PSD and PSB, read only: [`decode`] gives the flattened image (the layers are read by
+    /// [`doc::load`](crate::imaging::doc::load)).
+    Psd,
 }
 
 impl Format {
-    /// Every format, in a fixed order.
-    pub fn all() -> [Format; 8] {
-        [Format::Pnm, Format::Png, Format::Jpeg, Format::Bmp, Format::Tiff, Format::Qoi, Format::WebP, Format::Gif]
+    /// Every format, in a fixed order (new formats are added at the end).
+    pub fn all() -> &'static [Format] {
+        &[
+            Format::Pnm,
+            Format::Png,
+            Format::Jpeg,
+            Format::Bmp,
+            Format::Tiff,
+            Format::Qoi,
+            Format::WebP,
+            Format::Gif,
+            Format::Psd,
+        ]
     }
 
     /// The format of a file, from its first bytes (never from its name). Sixteen bytes are enough for every format.
@@ -66,6 +79,9 @@ impl Format {
         }
         if b.starts_with(b"qoif") {
             return Some(Format::Qoi);
+        }
+        if super::psd::parse::detect(b) {
+            return Some(Format::Psd);
         }
         if b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
             return Some(Format::WebP);
@@ -96,6 +112,7 @@ impl Format {
             "qoi" => Format::Qoi,
             "webp" => Format::WebP,
             "gif" => Format::Gif,
+            "psd" | "psb" => Format::Psd,
             _ => return None,
         })
     }
@@ -116,6 +133,7 @@ impl Format {
             Format::Qoi => "qoi",
             Format::WebP => "webp",
             Format::Gif => "gif",
+            Format::Psd => "psd",
         }
     }
 
@@ -130,6 +148,7 @@ impl Format {
             Format::Qoi => "QOI",
             Format::WebP => "WebP",
             Format::Gif => "GIF",
+            Format::Psd => "PSD",
         }
     }
 
@@ -145,6 +164,7 @@ impl Format {
                 | Format::Tiff
                 | Format::WebP
                 | Format::Gif
+                | Format::Psd
         )
     }
 
@@ -338,6 +358,7 @@ pub fn decode(bytes: &[u8], opts: &OpenOptions) -> Result<Opened, ImagingError> 
             let d = gif::decode(bytes, &gif_options(o))?;
             (d.raster, d.meta, d.warnings)
         }
+        Format::Psd => super::psd::decode(bytes, o)?,
     };
     Ok(Opened { raster, meta, format, warnings })
 }
@@ -525,6 +546,11 @@ impl EncodeOptions {
             Format::Tiff => EncodeOptions::Tiff(tiff::EncodeOptions::default()),
             Format::WebP => EncodeOptions::WebP(webp::EncodeOptions::default()),
             Format::Gif => EncodeOptions::Gif(gif::EncodeOptions::default()),
+            Format::Psd => {
+                return Err(ImagingError::invalid(
+                    "PSD files are not written as images (a document is: imaging::doc, Document::to_psd)",
+                ))
+            }
         })
     }
 

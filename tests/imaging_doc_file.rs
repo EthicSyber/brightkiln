@@ -478,7 +478,7 @@ fn export_through_every_codec() {
     for depth in [Depth::U8, Depth::U16] {
         let d = random_doc(11, 40, 30, depth, 4);
         let flat = d.flatten(&Default::default()).unwrap();
-        for f in Format::all() {
+        for &f in Format::all() {
             if !f.can_encode() {
                 continue;
             }

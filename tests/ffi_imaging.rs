@@ -237,7 +237,7 @@ fn encoding_matches_rust_for_every_format_and_option_text() {
     for r in rasters() {
         let h = c_raster(&r);
         let mut cases: Vec<String> = ENCODE_CASES.iter().map(|s| s.to_string()).collect();
-        for fm in Format::all() {
+        for &fm in Format::all() {
             if let Ok(o) = EncodeOptions::for_format(fm) {
                 cases.push(o.to_text().unwrap());
             }
@@ -664,7 +664,7 @@ fn probe_and_formats_match_rust() {
     let mut f = 9;
     assert_eq!(unsafe { bk_img_format_detect(junk.as_ptr(), junk.len(), &mut f) }, 0);
     assert_eq!(f, 0);
-    for (i, fm) in Format::all().into_iter().enumerate() {
+    for (i, &fm) in Format::all().iter().enumerate() {
         let n = i as u32 + 1;
         assert_eq!(grab(|b, c, l| unsafe { bk_img_format_name(n, b, c, l) }), fm.name());
         assert_eq!(grab(|b, c, l| unsafe { bk_img_format_key(n, b, c, l) }), fm.name().to_ascii_lowercase());
@@ -688,7 +688,7 @@ fn probe_and_formats_match_rust() {
     assert_eq!(unsafe { bk_img_format_from_extension(p, l, &mut f) }, 1);
     let (p, l) = s("docx");
     assert_eq!(unsafe { bk_img_format_from_extension(p, l, &mut f) }, 0);
-    for n in [0, 9, u32::MAX] {
+    for n in [0, Format::all().len() as u32 + 1, u32::MAX] {
         assert_eq!(bk_img_format_can_decode(n), BK_ERR_INVALID);
         assert_eq!(error_kind().0, BK_IMG_E_INVALID);
     }

@@ -734,7 +734,8 @@ unique in the export, even ignoring case) and its bytes, `data`."""
 
 LoadedDocument = _namedtuple("LoadedDocument", "document format warnings")
 LoadedDocument.__doc__ = """What `load_document` and `open_document` read: the `Document`, what it was read from
-(``"bkimage"``, ``"openraster"``, or the `Format` of an imported image file) and a list of `ImagingWarning`."""
+(``"bkimage"``, ``"openraster"``, ``"psd"``, or the `Format` of an imported image file) and a list of
+`ImagingWarning`."""
 
 OraFile = _namedtuple("OraFile", "data warnings")
 OraFile.__doc__ = """What `Document.to_ora` makes: the file's bytes, `data`, and a list of `ImagingWarning` (what
@@ -763,7 +764,7 @@ def _layers_text(format, background, names, trim, groups, hidden, options):
 
 
 def _loaded(out):
-    fmt = {1: "bkimage", 3: "openraster"}.get(out.kind) or Format._all[out.image_format - 1]
+    fmt = {1: "bkimage", 3: "openraster", 4: "psd"}.get(out.kind) or Format._all[out.image_format - 1]
     return LoadedDocument(Document._adopt(out.doc), fmt, _decoded_warnings())
 
 

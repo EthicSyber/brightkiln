@@ -79,6 +79,7 @@ const FORMATS: &[(&str, Format)] = &[
     ("qoi", Format::Qoi),
     ("webp", Format::WebP),
     ("gif", Format::Gif),
+    ("psd", Format::Psd),
 ];
 
 fn format_name(f: Format) -> &'static str {

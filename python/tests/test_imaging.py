@@ -263,7 +263,7 @@ def test_errors_carry_kind_offset_and_place():
 
 
 def test_formats():
-    assert [f.key for f in Format.all()] == ["pnm", "png", "jpeg", "bmp", "tiff", "qoi", "webp", "gif"]
+    assert [f.key for f in Format.all()] == ["pnm", "png", "jpeg", "bmp", "tiff", "qoi", "webp", "gif", "psd"]
     assert Format.PNG.name == "PNG" and Format.JPEG.extension == "jpg" and str(Format.WEBP) == "webp"
     assert Format.GIF.can_animate and Format.PNG.can_encode and Format.TIFF.can_decode
     assert Format.from_extension(".JPEG") is Format.JPEG and Format.from_extension("docx") is None
