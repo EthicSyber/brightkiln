@@ -70,6 +70,8 @@ fn entry_fields(o: &mut Obj<'_, '_, '_>, v: &mut EntryOptions) {
     o.opt("comment", &mut v.comment, &d.comment);
 }
 
+super::io::text_struct!(ZipLimits, limit_fields);
+
 fn limit_fields(o: &mut Obj<'_, '_, '_>, v: &mut ZipLimits) {
     let d = ZipLimits::default();
     o.opt("max_entries", &mut v.max_entries, &d.max_entries);

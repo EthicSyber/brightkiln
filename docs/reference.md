@@ -6940,15 +6940,19 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
 - Files (the [editor guide](editor.md#files) has the options): `imaging.Document.from_image(raster, meta=None)`
   (one layer, `Background`); `imaging.Document.to_bkimage(control=None, **options)` (the `.bkimage` file's bytes;
   `preview`, `level`) and `imaging.Document.save(path, control=None, **options)`;
+  `imaging.Document.to_ora(control=None, **options)` (an OpenRaster file as an `imaging.OraFile`: `data` and
+  `warnings`, one for each thing baked into pixels or left out; `level`) and `imaging.Document.save_ora(path,
+  control=None, **options)` (the warnings);
   `imaging.Document.export(format="png", background=None, control=None, **options)` (flattened, through a codec
   with that format's options) and `imaging.Document.export_to(path, format=None, background=None, control=None,
   **options)` (no format: from the extension); `imaging.Document.export_layers(format="png", background=None,
   names=None, trim=False, groups=False, hidden=True, control=None, **options)` (a list of `imaging.LayerFile`:
   `id`, `name`, `data`) and `imaging.Document.export_layers_to(folder, ...)` (how many files it wrote).
 - `imaging.load_document(data, control=None, **options)` and `imaging.open_document(path, control=None,
-  **options)`: a `.bkimage` file read whole or an image file imported, as an `imaging.LoadedDocument`
-  (`document`, `format`: `"bkimage"` or the image's `Format`, `warnings`); options are `decode`'s, then
-  `max_layers`, `max_document_bytes`, `frames_as_layers`. `imaging.read_preview(data, **options)`: a `.bkimage`
+  **options)`: a `.bkimage` file read whole, an OpenRaster file read, or an image file imported, as an
+  `imaging.LoadedDocument` (`document`, `format`: `"bkimage"`, `"openraster"` or the image's `Format`,
+  `warnings`); options are `decode`'s, then `max_layers`, `max_document_bytes`, `frames_as_layers`, `zip` (the
+  archive limits of an OpenRaster file). `imaging.read_preview(data, **options)`: a `.bkimage`
   file's preview as an 8-bit RGBA `Raster`, or None.
 
 ### imaging.Layer

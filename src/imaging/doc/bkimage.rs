@@ -206,22 +206,28 @@ fn preview(doc: &Document, o: &SaveOptions) -> Result<Option<Raster>, ImagingErr
         Preview::Thumbnail(s) => Some(s.max(1)),
     };
     let ro = super::RenderOptions { threads: o.threads, cancel: o.cancel.clone() };
-    let mut flat = doc.flatten(&ro)?;
+    let flat = doc.flatten(&ro)?;
+    Ok(Some(shrink(flat, side, o.threads)?))
+}
+
+/// A flattened document as 8-bit RGBA, shrunk (never grown) to fit `side` pixels on its longest side when given,
+/// averaging the pixels each one covers.
+pub(super) fn shrink(mut flat: Raster, side: Option<u32>, threads: usize) -> Result<Raster, ImagingError> {
     if let Some(s) = side {
-        let (w, h) = (doc.width() as u64, doc.height() as u64);
+        let (w, h) = (flat.width() as u64, flat.height() as u64);
         let long = w.max(h);
         if long > s as u64 {
             let tw = ((w * s as u64 + long / 2) / long).max(1) as u32;
             let th = ((h * s as u64 + long / 2) / long).max(1) as u32;
             let mut rs = Resize { sampler: Sampler::Box, ..Resize::default() };
-            rs.base.threads = o.threads;
+            rs.base.threads = threads;
             flat = resample::resize(&flat, tw, th, &rs)?;
         }
     }
     if flat.format() != PixelFormat::RGBA8 {
         flat = flat.convert(PixelFormat::RGBA8, &Default::default())?;
     }
-    Ok(Some(flat))
+    Ok(flat)
 }
 
 /// The document as a `.bkimage` file.

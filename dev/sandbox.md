@@ -578,3 +578,27 @@ GitHub). None of this applies on the maintainer's Mac.
   runs/s from 40 random seeds (`-max_len=4096`): 245 000 runs, no failure. Both ran at once, one core each.
 - macOS's `unzip` prints non-ASCII entry names in bytes that are not UTF-8 (the Japanese test name failed
   `text=True` decoding on the Mac, not on Linux): read a tool's output as bytes and decode it with `"replace"`.
+
+## OpenRaster (0.34, 1b2b)
+
+- The sandbox lacked the window and audio packages at first (`cargo build --release` failed on `x11-xcb.pc`):
+  `apt-get update` first, then `libasound2-dev libx11-xcb-dev libxcb1-dev`. The apt Rust 1.91 toolchain
+  (`rustc-1.91 cargo-1.91 rust-1.91-clippy`) is under `/usr/lib/rust-1.91/bin`: run its clippy with
+  `env PATH=/usr/lib/rust-1.91/bin:$PATH` and its own `CARGO_TARGET_DIR` rather than linking it into
+  `/usr/local/bin`. `pyora` installs from pip; its `Project.iter_layers` is a property (a generator), not a
+  method.
+- Never print `scripts/gen_header.sh`'s output: cbindgen writes some 30 KB of skip warnings; read
+  `git diff include/` instead.
+- `doc_fix::random_doc`'s `full_meta` is not what PNG keeps (the sRGB intent hides the ICC profile, the profile's
+  name is not Latin-1, the background does not fit 8 bits, the EXIF of odd seeds has no orientation tag, JPEG
+  segments): `png_meta` is the version that round-trips through `mergedimage.png`. A PNG written with reduction
+  changes the form of significant bits and the background, so `mergedimage.png` is written RGBA unreduced, and
+  without an added sRGB chunk (it would read back as an sRGB intent the document never had).
+- Python builds documents layer by layer, so a group added before its layers has a smaller id than they do;
+  OpenRaster reading gives ids in `push` order (the layers inside a group first): compare Python documents by
+  their layers' settings and pixels, not with `==`.
+- Fuzzing 1b2b (`cargo fuzz build -O` of all targets took about 7 minutes, run alone): `decode_ora` did about
+  790 runs/s on 15 seeds (our files from Python at every level, two `zipfile` archives with warnings to give,
+  one from pyora; `-max_len=65536`): 472 000 runs in 10 minutes, no crash. `ora_roundtrip` (an OpenRaster-exact
+  document or any document baked, from 12 bytes, canvases up to 96 pixels, 1 and 3 threads) about 12 runs/s:
+  7 300 runs in 10 minutes, no failure. Both ran at once, one core each.

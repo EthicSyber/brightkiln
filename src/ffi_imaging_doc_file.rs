@@ -12,7 +12,8 @@ use crate::ffi_imaging::{
 };
 use crate::ffi_imaging_doc::{doc, BkImgDoc, DOCS};
 use crate::imaging::doc::{
-    self, DocFormat, Document, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded, SaveOptions,
+    self, DocFormat, Document, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded, OraOptions,
+    SaveOptions,
 };
 use crate::imaging::EncodeOptions;
 use crate::{BK_ERR_INVALID, BK_OK};
@@ -23,6 +24,8 @@ use std::sync::Mutex;
 pub const BK_IMG_DOC_BKIMAGE: u32 = 1;
 /// An image file of one of the codecs, imported (`BkImgLoaded.image_format` says which).
 pub const BK_IMG_DOC_IMAGE: u32 = 2;
+/// An OpenRaster file (`.ora`).
+pub const BK_IMG_DOC_OPENRASTER: u32 = 3;
 
 /// A document read by `bk_img_doc_load` or `bk_img_doc_open`.
 #[repr(C)]
@@ -84,6 +87,15 @@ fn save_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Resu
     Ok(o)
 }
 
+fn ora_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<OraOptions, i32> {
+    let mut o = match opt_text(p, len, "option text")? {
+        Some(t) => OraOptions::from_text(t).map_err(terr)?,
+        None => OraOptions::default(),
+    };
+    (o.threads, o.cancel) = ctl(control)?;
+    Ok(o)
+}
+
 fn export_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<Option<ExportOptions>, i32> {
     let Some(t) = opt_text(p, len, "option text")? else { return Ok(None) };
     let mut o = ExportOptions::from_text(t).map_err(terr)?;
@@ -104,6 +116,7 @@ fn loaded(l: Loaded, o: &mut BkImgLoaded) {
     WARNINGS.with(|w| *w.borrow_mut() = l.warnings);
     let (kind, image_format) = match l.format {
         DocFormat::Image(f) => (BK_IMG_DOC_IMAGE, format_num(f)),
+        DocFormat::OpenRaster => (BK_IMG_DOC_OPENRASTER, 0),
         _ => (BK_IMG_DOC_BKIMAGE, 0),
     };
     *o = BkImgLoaded { doc: add(&DOCS, l.document) as *mut BkImgDoc, kind, image_format };
@@ -210,6 +223,48 @@ pub unsafe extern "C" fn bk_img_doc_save(
         let o = save_opts(options, options_len, control)?;
         let d = self::doc(doc)?;
         d.save(&p, &o).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// The document as an OpenRaster file, with options as `OraOptions` text (`level`, the DEFLATE level 0 to 9;
+/// empty: the defaults). What OpenRaster cannot hold is baked into pixels, each change a warning as
+/// `bk_img_warning` gives them. Free the bytes with `bk_buffer_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_to_ora(
+    doc: *const BkImgDoc,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    data: *mut *mut u8,
+    len: *mut usize,
+) -> i32 {
+    irun(|| {
+        let o = ora_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        let f = d.to_ora(&o).map_err(ierr)?;
+        WARNINGS.with(|w| *w.borrow_mut() = f.warnings);
+        bytes_out(f.data, data, len)
+    })
+}
+
+/// Writes the document as an OpenRaster file at `path` (UTF-8; written beside it, then renamed onto it), with
+/// options and warnings as `bk_img_doc_to_ora`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_save_ora(
+    doc: *const BkImgDoc,
+    path: *const c_char,
+    path_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+) -> i32 {
+    irun(|| {
+        let p = path_arg(path, path_len)?;
+        let o = ora_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        let w = d.save_ora(&p, &o).map_err(ierr)?;
+        WARNINGS.with(|x| *x.borrow_mut() = w);
         Ok(BK_OK)
     })
 }

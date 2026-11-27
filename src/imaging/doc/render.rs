@@ -250,6 +250,13 @@ fn draw_clipped(base: &Layer, run: &[Layer], b: Raster, cx: &Ctx) -> Result<Rast
     if !cx.reaches(base) {
         return Ok(b);
     }
+    let r = clip_result(base, run, cx)?;
+    let o = Composite { blend: base.blend, opacity: base.opacity, ..cx.settings(0, 0) };
+    composite(&b, &r, &o)
+}
+
+/// A base and the layers clipped to it drawn onto a transparent backdrop (`R`), before it is blended down.
+fn clip_result(base: &Layer, run: &[Layer], cx: &Ctx) -> Result<Raster, ImagingError> {
     let alone = Layer { opacity: 1.0, blend: BlendMode::Normal, ..base.clone() };
     let alone = match &alone.content {
         Content::Group { children, .. } => {
@@ -261,8 +268,7 @@ fn draw_clipped(base: &Layer, run: &[Layer], b: Raster, cx: &Ctx) -> Result<Rast
     for c in run.iter().filter(|c| c.visible) {
         r = draw_one(c, r, cx, PorterDuff::Atop)?;
     }
-    let o = Composite { blend: base.blend, opacity: base.opacity, ..cx.settings(0, 0) };
-    composite(&b, &r, &o)
+    Ok(r)
 }
 
 impl Document {
@@ -320,14 +326,40 @@ impl Document {
     /// ```
     pub fn render(&self, rect: Rect, o: &RenderOptions) -> Result<Raster, ImagingError> {
         self.check_rect(rect)?;
+        self.draw_with(rect, o, |cx| draw_stack(&self.layers, cx.blank()?, cx))
+    }
+
+    /// A rectangle drawn by `f` region by region (canvas tiles on `o.threads` threads), assembled.
+    fn draw_with(
+        &self,
+        rect: Rect,
+        o: &RenderOptions,
+        f: impl Fn(&Ctx) -> Result<Raster, ImagingError> + Sync,
+    ) -> Result<Raster, ImagingError> {
         let fmt = self.format();
         let tiles = self.tiles_in(rect);
         let tx = self.w.div_ceil(TILE) as usize;
         let want = Rect64::of(rect);
         let pieces: Vec<Rect64> = tiles.iter().map(|&t| Rect64::of(self.tile_rect(t, tx)).meet(&want)).collect();
         let runner = Runner::new(o.threads);
-        let drawn = runner.items(pieces.len(), |k| self.draw_region(pieces[k], o))?;
+        let drawn = runner.items(pieces.len(), |k| {
+            let cx = self.ctx(pieces[k], o);
+            cx.check()?;
+            f(&cx)
+        })?;
         assemble(rect, fmt, &pieces, &drawn)
+    }
+
+    /// The whole canvas with only the layers of `s` drawn onto a transparent backdrop, as a stack of this
+    /// document (for OpenRaster's baking: what a group or the part of a stack below a layer draws).
+    pub(super) fn draw_layers(&self, s: &[Layer], o: &RenderOptions) -> Result<Raster, ImagingError> {
+        self.draw_with(self.bounds(), o, |cx| draw_stack(s, cx.blank()?, cx))
+    }
+
+    /// The whole canvas with a base and the layers clipped to it drawn onto a transparent backdrop, before the
+    /// result is blended down (the base drawn whether it is visible or not).
+    pub(super) fn draw_clip_run(&self, base: &Layer, run: &[Layer], o: &RenderOptions) -> Result<Raster, ImagingError> {
+        self.draw_with(self.bounds(), o, |cx| clip_result(base, run, cx))
     }
 
     /// The whole canvas, drawn ([`Document::render`] of [`Document::bounds`]).

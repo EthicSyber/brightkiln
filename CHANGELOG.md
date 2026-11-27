@@ -70,6 +70,30 @@
   data descriptors, bzip2 entries copied raw), Info-ZIP's `unzip -t` and `zip -fz`, hand-made damaged archives and
   two fuzz targets (`zip_read`, `zip_roundtrip`); a new guide (`docs/compress.md`); editor_lab packs its files into
   an archive, reads it back and copies it raw, in all three languages.
+- **Image editor**, piece 1b2b: OpenRaster (`.ora`, spec 0.0.6) in and out, from Rust, C and Python, on
+  `compress::zip`. `Document::to_ora` / `save_ora` (`OraOptions`: DEFLATE `level`, threads, cancel; the bytes never
+  depend on the thread count) write `mimetype` stored first, `stack.xml` (through `data::xml`), each layer as a PNG
+  in `data/` at the document's depth (16-bit kept), `mergedimage.png` with the document's metadata (ICC, EXIF,
+  text, density, ...) and a 256-pixel thumbnail; names, offsets, opacity, visibility, the edit lock
+  (`edit-locked`), isolated and pass-through groups (`isolation`), `xres` / `yres` and the `svg:` blend modes are
+  mapped. What OpenRaster cannot hold is baked into pixels with a warning each, keeping the look: masks
+  multiplied into their layer's alpha (a masked group drawn into one layer first), a clipped run drawn into one
+  layer, an adjustment layer, a pass-through group with a mask or an opacity below 1 and the blend modes OpenRaster
+  lacks (exclusion, subtract, divide) drawn with everything below them in their isolated stack into one layer, Add
+  written as `svg:plus` only where exact; hidden layers caught in a baking are kept, hidden, above the baked layer;
+  hidden adjustments and disabled masks are left out; metadata PNG cannot hold is renamed or left out with a
+  warning. No private attributes: `.bkimage` stays the lossless format. `doc::load` / `open` recognise OpenRaster
+  files (`DocFormat::OpenRaster`; an `auto` stack's opacity multiplied into its layers, `svg:plus` read as Add
+  and the Porter-Duff and unknown operations as normal with warnings, unknown elements warned about, layer files
+  of any codec decoded, SVG and unknown ones skipped, a missing one an error or, under `allow_partial`, an empty
+  layer; 16 bits when any layer file or `mergedimage.png` is; limits from `LoadOptions`, its new `zip` field
+  (`ZipLimits`) and the codecs'). C: `bk_img_doc_to_ora`, `bk_img_doc_save_ora` (warnings through
+  `bk_img_warning`) and `BK_IMG_DOC_OPENRASTER`; Python: `Document.to_ora` (an `OraFile` of data and warnings),
+  `save_ora` and the `"openraster"` kind; the option text gains `OraOptions` and `LoadOptions`' `zip`. Documents
+  OpenRaster holds round-trip equal (ids given again in reading order), every kind of baking flattens to the
+  document's pixels (masks within one level), Python's `zipfile` and `ElementTree` check the layout, `pyora` reads
+  our files and writes files we read, and two fuzz targets (`decode_ora`, `ora_roundtrip`) run; `docs/editor.md`
+  gains "OpenRaster"; editor_lab saves an `.ora`, reopens it and prints the warnings, in all three languages.
 
 ## 0.33.0 (2026-11-25)
 

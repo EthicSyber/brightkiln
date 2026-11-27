@@ -8,7 +8,7 @@ use super::Sources;
 use crate::data::{self, DataError, Document, Kind, Node, ReadOptions, Value};
 use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
-use crate::imaging::doc::{ExportOptions, LayerExportOptions, LoadOptions, Preview, SaveOptions};
+use crate::imaging::doc::{ExportOptions, LayerExportOptions, LoadOptions, OraOptions, Preview, SaveOptions};
 use crate::imaging::meta::{ChunkPlace, RenderingIntent, TextKind};
 use crate::imaging::{DensityUnit, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -428,6 +428,13 @@ fn load_fields(o: &mut Obj<'_, '_, '_>, v: &mut LoadOptions) {
     o.opt("max_layers", &mut v.max_layers, &d.max_layers);
     o.opt("max_document_bytes", &mut v.max_document_bytes, &d.max_document_bytes);
     o.opt("frames_as_layers", &mut v.frames_as_layers, &d.frames_as_layers);
+    o.opt("zip", &mut v.zip, &d.zip);
+}
+
+fn ora_fields(o: &mut Obj<'_, '_, '_>, v: &mut OraOptions) {
+    let d = OraOptions::default();
+    o.opt("level", &mut v.level, &d.level);
+    o.check("level", v.level <= 9, "the DEFLATE level is 0 to 9");
 }
 
 fn export_fields(o: &mut Obj<'_, '_, '_>, v: &mut ExportOptions) {
@@ -493,14 +500,18 @@ impl SaveOptions {
 
 impl LoadOptions {
     /// Reads loading options from JSON text: [`OpenOptions::from_text`]'s keys (for the codecs, and the limits
-    /// and `strict` / `allow_partial` rules of `.bkimage` files too), then `max_layers`, `max_document_bytes` and
-    /// `frames_as_layers`. `threads` and `cancel` are not part of the text.
+    /// and `strict` / `allow_partial` rules of `.bkimage` files too), then `max_layers`, `max_document_bytes`,
+    /// `frames_as_layers` and `zip` (an OpenRaster file's [`ZipLimits`](crate::compress::zip::ZipLimits), as
+    /// [`ZipLimits::from_text`](crate::compress::zip::ZipLimits::from_text) reads them). `threads` and `cancel`
+    /// are not part of the text.
     ///
     /// ```
     /// use brightkiln::imaging::doc::LoadOptions;
     /// let o = LoadOptions::from_text(r#"{"strict": true, "max_layers": 100, "frames_as_layers": false}"#).unwrap();
     /// assert!(o.open.strict && o.max_layers == 100 && !o.frames_as_layers);
     /// assert_eq!(o.to_text().unwrap(), r#"{"strict": true, "max_layers": 100, "frames_as_layers": false}"#);
+    /// let z = LoadOptions::from_text(r#"{"zip": {"max_entries": 10}}"#).unwrap();
+    /// assert_eq!((z.zip.max_entries, z.zip.max_total), (10, 4 << 30));
     /// ```
     pub fn from_text(text: &str) -> Result<LoadOptions, DataError> {
         read_obj(text, LoadOptions::default(), load_fields)
@@ -509,6 +520,26 @@ impl LoadOptions {
     /// The options as one line of JSON, values equal to their defaults left out.
     pub fn to_text(&self) -> Result<String, DataError> {
         write_obj(self, load_fields)
+    }
+}
+
+impl OraOptions {
+    /// Reads OpenRaster writing options from JSON text: `level` (DEFLATE, 0 to 9, default 6). `threads` and
+    /// `cancel` are not part of the text.
+    ///
+    /// ```
+    /// use brightkiln::imaging::doc::OraOptions;
+    /// assert_eq!(OraOptions::from_text(r#"{"level": 9}"#).unwrap().level, 9);
+    /// assert!(OraOptions::from_text(r#"{"level": 10}"#).is_err());
+    /// assert_eq!(OraOptions::default().to_text().unwrap(), "{}");
+    /// ```
+    pub fn from_text(text: &str) -> Result<OraOptions, DataError> {
+        read_obj(text, OraOptions::default(), ora_fields)
+    }
+
+    /// The options as one line of JSON, values equal to their defaults left out.
+    pub fn to_text(&self) -> Result<String, DataError> {
+        write_obj(self, ora_fields)
     }
 }
 

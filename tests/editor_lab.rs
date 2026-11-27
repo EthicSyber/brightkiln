@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, and OpenRaster, 1b2b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -77,9 +77,12 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "files/preview.png",
             "files/scene.bkimage",
             "files/scene.jpg",
+            "openraster/flat.png",
+            "openraster/scene.ora",
         ]
     );
-    let n = lines.len();
+    // the lines up to the archive's, then OpenRaster's (1b2b)
+    let n = lines.iter().position(|l| l.starts_with("copy.zip: ")).unwrap() + 1;
     assert!(lines[n - 8].starts_with("scene.bkimage: ") && lines[n - 8].ends_with(" bytes, read back equal"));
     assert_eq!(
         lines[n - 7..n - 4],
@@ -88,6 +91,23 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     assert!(lines[n - 4].starts_with("lab.zip: 10 entries, "), "{lines:?}");
     assert_eq!(lines[n - 3..n - 1], ["read back: 8 files match", "safe paths: 10 of 10"]);
     assert!(lines[n - 1].starts_with("copy.zip: 9 entries, "), "{lines:?}");
+    assert_eq!(
+        lines[n..],
+        [
+            lines[n].clone(),
+            "  layer \"sun\": a clipping base: it and the layers clipped to it were merged into one layer".into(),
+            "  layer \"warm\": a hidden adjustment layer: left out".into(),
+            "  layer \"far hill\": its mask was multiplied into its pixels".into(),
+            "reopened: OpenRaster, 5 layers, 16-bit, 0 warnings".into(),
+            "  1 pixels \"sky\" normal 1.000".into(),
+            "  2 pixels \"sun\" screen 1.000".into(),
+            "  5 group \"hills\" normal 0.875".into(),
+            "    3 pixels \"far hill\" normal 1.000".into(),
+            "    4 pixels \"near hill\" normal 1.000".into(),
+            "flattened: the same pixels".into(),
+        ]
+    );
+    assert!(lines[n].starts_with("scene.ora: ") && lines[n].ends_with(" bytes, 3 warnings"), "{lines:?}");
     assert!(ta == tb, "the files differ between one thread and all");
     // the files are what the library gives
     let doc = editor_lab::build().unwrap();

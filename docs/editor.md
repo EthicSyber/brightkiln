@@ -276,8 +276,9 @@ int main(void) {
 
 A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,
 masks, clipping, adjustment steps, ids and the metadata. Loading it gives back a document equal to the one saved
-(and saving that again gives the same bytes, whatever the thread count). Any image file the codecs read can be
-**imported** as a document: `load` tells the two apart by their content, so one call opens either. A document is
+(and saving that again gives the same bytes, whatever the thread count). It is also saved and read as
+**OpenRaster** (below), the layered format other editors share. Any image file the codecs read can be
+**imported** as a document: `load` tells them apart by their content, so one call opens any of them. A document is
 **exported** through any codec, flattened, or each layer to its own file.
 
 ```rust
@@ -375,8 +376,93 @@ later one gets `-2`, `-3`, ... `export_layers_to` writes the files into a folder
 **Options as text.** C and Python give the options as JSON (Python as keyword arguments): `SaveOptions` with
 `preview` (`"none"`, `"full"` or a thumbnail's longest side, default 256) and `level` (DEFLATE, 0 to 9, default
 6); `LoadOptions` with the decoding options' keys (`limits`, `strict`, `allow_partial`, ...), `max_layers`,
-`max_document_bytes` and `frames_as_layers`; `ExportOptions` with `format` (an encoding text, `{"jpeg":
+`max_document_bytes`, `frames_as_layers` and `zip` (`max_entries`, `max_entry_size`, `max_total`); `OraOptions`
+with `level` (DEFLATE, 0 to 9, default 6); `ExportOptions` with `format` (an encoding text, `{"jpeg":
 {"quality": 90}}` or `"qoi"`) and `background`; `LayerExportOptions` with those and the table's keys.
+
+### OpenRaster
+
+**OpenRaster** (`.ora`, spec 0.0.6) is the layered format other editors share (Krita, MyPaint, GIMP, ...): a zip
+archive holding `mimetype` (stored first, `image/openraster`), `stack.xml` (the layer tree), each layer as a PNG
+in `data/` at the document's depth (16-bit documents stay 16-bit), `mergedimage.png` (the flattened document,
+holding the document's metadata: ICC profile, EXIF, text, density, ...) and a thumbnail of at most 256 pixels
+(`Thumbnails/thumbnail.png`). `to_ora` makes one and `save_ora` writes one to disk, each with warnings; `load` and
+`open` read one (`DocFormat::OpenRaster`, `BK_IMG_DOC_OPENRASTER`, `"openraster"`).
+
+OpenRaster holds a layer's name, offset, opacity, visibility and edit lock, groups (isolated as
+`isolation="isolate"`; passing through at opacity 1 without a mask as `isolation="auto"`), the density (`xres`
+and `yres`, in pixels per inch) and the blend modes with an `svg:` operation (all but exclusion, subtract and
+divide). What it cannot hold is **baked into pixels** with a warning, so the file draws as the document does:
+
+| In the document | In the file |
+|---|---|
+| a mask | multiplied into its layer's alpha (rounded, so drawn pixels may differ by one level); a group with a mask is drawn into one layer first |
+| a clipped run | the base and the layers clipped to it drawn into one layer, with the base's blend mode and opacity |
+| an adjustment layer, a pass-through group with a mask or an opacity below 1, a blend mode OpenRaster lacks | the layer and everything below it in its isolated stack drawn into one layer at the bottom of that stack |
+| Add | `svg:plus` where that is exact (the layer at opacity 1, fully opaque, over pixels fully opaque); else baked as the row above |
+| a hidden layer caught in one of these | kept, hidden, just above the layer baked |
+| a hidden adjustment layer, a disabled mask, clipping that changes nothing | left out |
+
+There are no private attributes: `.bkimage` is the format that keeps everything. Reading, an `auto` stack's
+opacity is multiplied into its layers (the group then passes through at opacity 1, which is how OpenRaster draws
+it); `svg:plus` reads as Add with a warning (partly transparent pixels may differ); the Porter-Duff operations
+(`svg:dst-in`, `svg:dst-out`, `svg:src-atop`, `svg:dst-atop`) and unknown ones read as normal with a warning.
+Unknown elements (`text` included) are skipped with a warning; unknown attributes and zip entries are skipped
+quietly. A layer file of any format the codecs read is decoded; SVG and unknown files are skipped with a warning;
+a missing one is an error, or an empty layer with a warning under `allow_partial`. The document is 16 bits deep
+when any layer file or `mergedimage.png` is deeper than 8 bits; the metadata comes from `mergedimage.png`, its
+density unless `stack.xml`'s `xres` and `yres` say otherwise. `max_layers`, `max_document_bytes`, the codecs'
+`limits` (`max_metadata` for `stack.xml`) and `zip` (the archive's `ZipLimits`) bound what a file may make.
+
+```rust
+use brightkiln::imaging::doc::{self, DocFormat, Document, Layer, LayerMask, OraOptions};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let mut d = Document::new(16, 16, Depth::U16).unwrap();
+let mut px = Raster::new(8, 8, PixelFormat::RGBA16).unwrap();
+px.fill([0.9, 0.4, 0.1, 1.0]);
+let mut l = Layer::pixels_at("Patch", px, 4, 4);
+l.mask = Some(LayerMask::new(Raster::new(8, 8, d.mask_format()).unwrap(), 4, 4));
+d.push(l).unwrap();
+let ora = d.to_ora(&OraOptions::default()).unwrap();
+assert!(ora.warnings[0].message.contains("its mask was multiplied into its pixels"));
+let back = doc::load(&ora.data, &Default::default()).unwrap();
+assert_eq!((back.format, back.document.depth()), (DocFormat::OpenRaster, Depth::U16));
+assert!(back.document.layers()[0].mask.is_none());
+```
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(16, 16)
+doc.add_pixels(imaging.Raster.new(8, 8), "Patch", x=4, y=4)
+doc.add_adjustment({"invert": {}}, "Invert")
+ora = doc.to_ora(level=9)
+assert "an adjustment layer" in ora.warnings[0].message
+back = imaging.load_document(ora.data)
+assert back.format == "openraster" and [l.name for l in back.document.layers] == ["Invert"]
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(16, 16, BK_IMG_DEPTH_U8, &doc);
+    uint8_t *file = NULL;
+    size_t len = 0;
+    const char *opts = "{\"level\": 9}";
+    int ok = bk_img_doc_to_ora(doc, opts, strlen(opts), NULL, &file, &len) == BK_OK;
+    ok = ok && bk_img_warning_count() == 0;
+    BkImgLoaded back;
+    ok = ok && bk_img_doc_load(file, len, NULL, 0, NULL, &back) == BK_OK && back.kind == BK_IMG_DOC_OPENRASTER;
+    if (ok) bk_img_doc_free(back.doc);
+    bk_buffer_free(file, len);
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
 
 ### The native file
 
@@ -421,4 +507,6 @@ match, a tile given twice, a raster no layer owns, ids repeated) is a `Format` e
 found; with `allow_partial`, damaged tiles and a file cut short give the tiles that survived, the rest clear, with
 warnings. The `limits` bound the canvas and every raster (`max_width`, `max_height`, `max_pixels`), each chunk
 (`max_chunk`) and the manifest and metadata (`max_metadata`); `max_layers` and `max_document_bytes` bound the
-layers and the bytes of pixels. Exporting refuses a bad name template (an unknown field, a `/`) as `Invalid`.
+layers and the bytes of pixels. A broken OpenRaster file (no `stack.xml`, XML that does not parse, an `<image>`
+without its size, a layer file missing, a damaged zip archive) is a `Format` error, and one past the limits a
+`Limit` error. Exporting refuses a bad name template (an unknown field, a `/`) as `Invalid`.

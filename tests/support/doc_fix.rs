@@ -205,3 +205,81 @@ pub fn full_meta(seed: u64) -> ImageMeta {
         jpeg_segments: vec![RawSegment { marker: 0xE5, data: vec![9; 40] }],
     }
 }
+
+/// The blend modes OpenRaster holds exactly (Add only where it is exact, so not in random documents).
+pub const ORA_BLENDS: [BlendMode; 15] = [
+    BlendMode::Normal,
+    BlendMode::Multiply,
+    BlendMode::Screen,
+    BlendMode::Overlay,
+    BlendMode::Darken,
+    BlendMode::Lighten,
+    BlendMode::ColorDodge,
+    BlendMode::ColorBurn,
+    BlendMode::HardLight,
+    BlendMode::SoftLight,
+    BlendMode::Difference,
+    BlendMode::Hue,
+    BlendMode::Saturation,
+    BlendMode::Color,
+    BlendMode::Luminosity,
+];
+
+/// A random layer OpenRaster holds exactly: pixels or groups (isolated, or passing through at opacity 1), no
+/// masks, clipping or adjustments.
+pub fn ora_layer(rng: &mut Lcg, w: u32, h: u32, d: Depth, depth: u32) -> Layer {
+    let kind = rng.below(if depth == 0 { 4 } else { 6 });
+    let name = NAMES[rng.below(NAMES.len() as u32) as usize];
+    let mut l = match kind {
+        0..=3 => {
+            let (lw, lh) = (1 + rng.below(w), 1 + rng.below(h));
+            let (x, y) = (rng.below(w + 20) as i32 - 10, rng.below(h + 20) as i32 - 10);
+            let sparse = rng.below(3) == 0;
+            Layer::pixels_at(name, picture(rng, lw, lh, d, sparse), x, y)
+        }
+        _ => {
+            let mut g = Layer::group(name);
+            let n = rng.below(4);
+            let kids = (0..n).map(|_| ora_layer(rng, w, h, d, depth - 1)).collect();
+            g.content = Content::Group { children: kids, pass_through: rng.below(2) == 0 };
+            g
+        }
+    };
+    l.blend = ORA_BLENDS[rng.below(15) as usize];
+    let pass = matches!(l.content, Content::Group { pass_through: true, .. });
+    l.opacity = if pass || rng.below(2) == 0 { 1.0 } else { rng.unit() * 0.999 };
+    l.visible = rng.below(8) != 0;
+    l.locked = rng.below(5) == 0;
+    l
+}
+
+/// A random document OpenRaster holds exactly, with metadata a PNG file keeps when `meta`.
+pub fn ora_doc(seed: u64, w: u32, h: u32, d: Depth, layers: u32) -> Document {
+    let mut rng = Lcg(seed);
+    let mut doc = Document::new(w, h, d).unwrap();
+    for _ in 0..layers {
+        doc.push(ora_layer(&mut rng, w, h, d, 2)).unwrap();
+    }
+    if rng.below(2) == 0 {
+        doc.set_meta(png_meta(seed));
+    }
+    doc
+}
+
+/// Metadata a PNG file keeps whole (`full_meta` without JPEG segments, the sRGB intent that would hide the
+/// profile, a profile name outside Latin-1, a background that fits 8 bits, and the orientation still to apply,
+/// which PNG keeps only inside EXIF data that has the tag).
+pub fn png_meta(seed: u64) -> ImageMeta {
+    let mut icc = full_meta(seed).icc;
+    if let Some(i) = icc.as_mut() {
+        i.name = "Display P3".into();
+    }
+    ImageMeta {
+        srgb_intent: None,
+        icc,
+        background: Some(Background::Rgb([1, 2, 255])),
+        orientation: Orientation::Normal,
+        jpeg_segments: Vec::new(),
+        ..full_meta(seed)
+    }
+}

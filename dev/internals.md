@@ -62,7 +62,8 @@ module others will reuse.
   checks sizes against the limits before allocating (`Raster::shell`), inflates tiles on a `Runner`, shares one
   zero buffer per tile size for tiles left out, and builds the document with `Document::assemble` (ids kept and
   checked, then `check` as `insert` does).
-- `files.rs`: the option types, `load` (signature, else `Format::detect` and `Document::import`), import
+- `files.rs`: the option types, `load` (signature, then OpenRaster's `ora::detect`, else `Format::detect` and
+  `Document::import`), import
   (`probe` first: `decode_animated` + `canvases` for animations, `tiff::pages` + `decode` per page), export
   (`flatten`, `encode_flat`: a background composite, PFM onto white, `EncodeOptions::with_threads`), layer export
   (`pick` the layers, `alone` draws a copy of one as visible, normal, unclipped and isolated in a fresh document,
@@ -103,6 +104,27 @@ module others will reuse.
 - Tests: `tests/compress_zip.rs` has a hand builder of archives (`build`: entries with their own flags, methods,
   CRCs, sizes, extra fields, descriptors and local names, and offsets to override) for damaged and hostile cases;
   `python/tests/test_compress.py` checks against `zipfile`, `zip` and `unzip`.
+
+## OpenRaster (`imaging/doc/ora/`, 0.34 1b2b)
+
+- `bake.rs`: four passes over a copy of the tree (`Baker`): clipping runs drawn into one layer with
+  `Document::draw_clip_run` (render.rs's `clip_result`, the `R` that `draw_clipped` blends down, so exact), tidying
+  (hidden adjustments, disabled masks), masks (`multiply`, rounding; masked isolated groups drawn with
+  `Document::draw_layers` first), backdrops (per isolated stack: `items` lists visible layers by path through
+  pass-through groups at opacity 1 without a mask, the topmost that `needs` one decides, `below` / `above` cut the
+  tree at a path, the prefix is drawn with `draw_layers` and `trim`med to its alpha's box). Baked layers drawn
+  onto a transparent backdrop give back their own bytes (composite's over of an opaque or straight source onto
+  nothing), which is why baking with a backdrop is exact. `hidden_in` keeps hidden layers swallowed by a bake.
+- render.rs: `draw_with` (one closure per canvas region, assembled) serves `render`, `draw_layers` and
+  `draw_clip_run`.
+- `write.rs`: the baked tree to `data::Value` elements (top first), PNGs on a `Runner` (`OutputDepth::Sixteen` for
+  16-bit documents), `mergedimage.png` RGBA unreduced without an added colour tag (so the metadata reads back
+  equal), the thumbnail through `bkimage::shrink` (the `.bkimage` preview's code). `read.rs`: `stack.xml` to
+  `Item`s, then the files (`Reader::file`, cached by name), then `Build` makes the layers in the document's
+  format. `mod.rs`: `detect` (the spec's layout by its bytes, else the archive opened), `zerr`.
+- Tests: `tests/imaging_doc_ora.rs` (round trips with `doc_fix::ora_doc` / `png_meta`, every baking against the
+  document's flattened pixels, hand-made archives, limits, byte flips); `python/tests/test_imaging_ora.py`
+  (`zipfile`, `ElementTree`, pyora). Fuzz: `decode_ora`, `ora_roundtrip`.
 
 ## Pipelines (`imaging/batch/`, 4g1)
 

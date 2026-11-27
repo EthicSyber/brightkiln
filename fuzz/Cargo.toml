@@ -200,6 +200,18 @@ test = false
 doc = false
 
 [[bin]]
+name = "decode_ora"
+path = "fuzz_targets/decode_ora.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "ora_roundtrip"
+path = "fuzz_targets/ora_roundtrip.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "zip_read"
 path = "fuzz_targets/zip_read.rs"
 test = false

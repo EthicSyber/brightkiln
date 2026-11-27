@@ -3241,6 +3241,11 @@
 #define BK_IMG_DOC_IMAGE 2
 
 /**
+ * An OpenRaster file (`.ora`).
+ */
+#define BK_IMG_DOC_OPENRASTER 3
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -16369,6 +16374,29 @@ int32_t bk_img_doc_save(const BkImgDoc *doc,
                         const char *options,
                         size_t options_len,
                         const BkImgControl *control);
+
+/**
+ * The document as an OpenRaster file, with options as `OraOptions` text (`level`, the DEFLATE level 0 to 9;
+ * empty: the defaults). What OpenRaster cannot hold is baked into pixels, each change a warning as
+ * `bk_img_warning` gives them. Free the bytes with `bk_buffer_free`.
+ */
+int32_t bk_img_doc_to_ora(const BkImgDoc *doc,
+                          const char *options,
+                          size_t options_len,
+                          const BkImgControl *control,
+                          uint8_t **data,
+                          size_t *len);
+
+/**
+ * Writes the document as an OpenRaster file at `path` (UTF-8; written beside it, then renamed onto it), with
+ * options and warnings as `bk_img_doc_to_ora`.
+ */
+int32_t bk_img_doc_save_ora(const BkImgDoc *doc,
+                            const char *path,
+                            size_t path_len,
+                            const char *options,
+                            size_t options_len,
+                            const BkImgControl *control);
 
 /**
  * The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*raster` (null when the file has

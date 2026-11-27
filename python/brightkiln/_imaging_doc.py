@@ -91,6 +91,8 @@ _sig.update({
     "bk_img_doc_from_image": [_P, _P, _PP],
     "bk_img_doc_to_bkimage": [_P, _B, _S, _P, _PB, _PS],
     "bk_img_doc_save": [_P, _B, _S, _B, _S, _P],
+    "bk_img_doc_to_ora": [_P, _B, _S, _P, _PB, _PS],
+    "bk_img_doc_save_ora": [_P, _B, _S, _B, _S, _P],
     "bk_img_doc_read_preview": [_B, _S, _B, _S, _PP],
     "bk_img_doc_export": [_P, _B, _S, _P, _PB, _PS],
     "bk_img_doc_export_to": [_P, _B, _S, _B, _S, _P],
@@ -379,6 +381,22 @@ class Document:
         b = _os.fsdecode(path).encode("utf-8")
         t = _text(options) if options else b""
         _check(_L.bk_img_doc_save(self._handle, b, len(b), t, len(t), _ctl(control)))
+
+    def to_ora(self, control=None, **options):
+        """The document as an OpenRaster file: an `OraFile` with its bytes (``data``) and ``warnings``, one for each
+        thing OpenRaster cannot hold, baked into pixels so the file draws as the document does (masks multiplied
+        into their layers, clipped runs merged, adjustments and blend modes OpenRaster lacks merged with what is
+        below them). Options: ``level`` (DEFLATE, 0 to 9, default 6)."""
+        t = _text(options) if options else b""
+        data = _bytes_out(_L.bk_img_doc_to_ora, self._handle, t, len(t), _ctl(control))
+        return OraFile(data, _decoded_warnings())
+
+    def save_ora(self, path, control=None, **options):
+        """Writes the document to `path` as an OpenRaster file (as `to_ora`) and returns the warnings."""
+        b = _os.fsdecode(path).encode("utf-8")
+        t = _text(options) if options else b""
+        _check(_L.bk_img_doc_save_ora(self._handle, b, len(b), t, len(t), _ctl(control)))
+        return _decoded_warnings()
 
     def export(self, format="png", background=None, control=None, **options):
         """The document flattened and encoded as `format` (a `Format` or its key; also ``"pfm"``) with that
@@ -716,7 +734,11 @@ unique in the export, even ignoring case) and its bytes, `data`."""
 
 LoadedDocument = _namedtuple("LoadedDocument", "document format warnings")
 LoadedDocument.__doc__ = """What `load_document` and `open_document` read: the `Document`, what it was read from
-(``"bkimage"``, or the `Format` of an imported image file) and a list of `ImagingWarning`."""
+(``"bkimage"``, ``"openraster"``, or the `Format` of an imported image file) and a list of `ImagingWarning`."""
+
+OraFile = _namedtuple("OraFile", "data warnings")
+OraFile.__doc__ = """What `Document.to_ora` makes: the file's bytes, `data`, and a list of `ImagingWarning` (what
+OpenRaster could not hold, and how it was kept)."""
 
 
 def _format_value(format, options):
@@ -741,15 +763,17 @@ def _layers_text(format, background, names, trim, groups, hidden, options):
 
 
 def _loaded(out):
-    fmt = "bkimage" if out.kind == 1 else Format._all[out.image_format - 1]
+    fmt = {1: "bkimage", 3: "openraster"}.get(out.kind) or Format._all[out.image_format - 1]
     return LoadedDocument(Document._adopt(out.doc), fmt, _decoded_warnings())
 
 
 def load_document(data, control=None, **options):
-    """Reads a document from a file's bytes: a ``.bkimage`` file whole (equal to the document saved), or an image
-    file of any codec imported (one layer, ``Background``; an animation's frames or a TIFF file's pages one layer
-    each, only the first visible). Options: `decode`'s, then ``max_layers``, ``max_document_bytes`` and
-    ``frames_as_layers`` (default True). Returns a `LoadedDocument`."""
+    """Reads a document from a file's bytes: a ``.bkimage`` file whole (equal to the document saved), an OpenRaster
+    file (its layers, with warnings for what brightkiln reads differently), or an image file of any codec imported
+    (one layer, ``Background``; an animation's frames or a TIFF file's pages one layer each, only the first
+    visible). Options: `decode`'s, then ``max_layers``, ``max_document_bytes``, ``frames_as_layers`` (default
+    True) and ``zip`` (an OpenRaster file's archive limits: ``max_entries``, ``max_entry_size``, ``max_total``).
+    Returns a `LoadedDocument`."""
     p, n, keep = _buffer(data)
     t = _text(options) if options else b""
     out = _Loaded()

@@ -1,7 +1,8 @@
 //! A document's files: the native `.bkimage` format, importing any image file as a document, and exporting a
 //! document flattened or layer by layer through the codecs.
 
-use super::{bkimage, Content, Document, Layer, LayerId, Rect64, RenderOptions};
+use super::{bkimage, ora, Content, Document, Layer, LayerId, Rect64, RenderOptions};
+use crate::compress::zip::ZipLimits;
 use crate::imaging::composite::{composite, BlendMode, Composite};
 use crate::imaging::file::{read_file, write_file};
 use crate::imaging::{
@@ -60,13 +61,16 @@ pub struct LoadOptions {
     /// warnings), `allow_partial` (a damaged tile or a file cut short gives the tiles it holds, the rest clear,
     /// with a warning), `max_file_bytes` and `threads`.
     pub open: OpenOptions,
-    /// The most layers a `.bkimage` file may hold, groups and the layers in them all counted (default 65 536).
+    /// The most layers a `.bkimage` or OpenRaster file may hold, groups and the layers in them all counted
+    /// (default 65 536).
     pub max_layers: usize,
     /// The most bytes of pixels and masks a document may hold once read (default 4 GiB).
     pub max_document_bytes: u64,
     /// Importing: an animation's frames or a TIFF file's pages become one layer each (default `true`); `false`
     /// reads only the first frame or page ([`OpenOptions::page`] picks another page).
     pub frames_as_layers: bool,
+    /// The limits of an OpenRaster file's zip archive (default [`ZipLimits::default`]).
+    pub zip: ZipLimits,
     /// Checked between tiles and frames: once set, reading stops with
     /// [`ErrorKind::Cancelled`](crate::imaging::ErrorKind).
     pub cancel: Option<Arc<AtomicBool>>,
@@ -79,6 +83,7 @@ impl Default for LoadOptions {
             max_layers: 1 << 16,
             max_document_bytes: 4 << 30,
             frames_as_layers: true,
+            zip: ZipLimits::default(),
             cancel: None,
         }
     }
@@ -90,6 +95,8 @@ impl Default for LoadOptions {
 pub enum DocFormat {
     /// brightkiln's own `.bkimage`.
     BkImage,
+    /// An OpenRaster file (`.ora`).
+    OpenRaster,
     /// An image file of one of the codecs, imported.
     Image(Format),
 }
@@ -99,6 +106,7 @@ impl DocFormat {
     pub fn name(self) -> &'static str {
         match self {
             DocFormat::BkImage => "brightkiln image",
+            DocFormat::OpenRaster => "OpenRaster",
             DocFormat::Image(f) => f.name(),
         }
     }
@@ -116,8 +124,9 @@ pub struct Loaded {
 }
 
 /// Reads a document from a file in memory, its kind found from its content: a `.bkimage` file is read whole (it
-/// gives back the document that was saved, equal to it); an image file of any codec is imported (see
-/// [`Document::import`]).
+/// gives back the document that was saved, equal to it); an OpenRaster file (a zip archive whose `mimetype` entry
+/// is `image/openraster`) gives its layers (see `docs/editor.md`, "OpenRaster"); an image file of any codec is
+/// imported (see [`Document::import`]).
 ///
 /// ```
 /// use brightkiln::imaging::doc::{self, DocFormat, Document, Layer};
@@ -137,6 +146,9 @@ pub fn load(bytes: &[u8], o: &LoadOptions) -> Result<Loaded, ImagingError> {
     if bytes.starts_with(&bkimage::SIGNATURE) {
         let (document, warnings) = bkimage::read(bytes, o)?;
         return Ok(Loaded { document, format: DocFormat::BkImage, warnings });
+    }
+    if ora::detect(bytes, o)? {
+        return ora::load(bytes, o);
     }
     if Format::detect(bytes).is_none() {
         return Err(ImagingError::format("not a .bkimage file or an image file of a known format").at(0));

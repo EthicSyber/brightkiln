@@ -217,3 +217,57 @@ fn errors() {
     }
     assert_eq!(bk_img_doc_live_handles(), 0);
 }
+
+/// The messages of the last call's warnings.
+unsafe fn warning_messages() -> Vec<String> {
+    (0..bk_img_warning_count())
+        .map(|i| {
+            let (mut k, mut has, mut off, mut n) = (0u32, 0u8, 0u64, 0usize);
+            let mut buf = vec![0u8; 4096];
+            ok(bk_img_warning(i, &mut k, &mut has, &mut off, buf.as_mut_ptr(), buf.len(), &mut n));
+            String::from_utf8_lossy(&buf[..n.min(buf.len())]).into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn openraster_through_c() {
+    let _g = serial();
+    let d = sample();
+    unsafe {
+        let h = c_doc(&d);
+        for opts in ["", r#"{"level": 1}"#] {
+            let (p, n) = text(opts);
+            let (mut data, mut len) = (null_mut(), 0);
+            ok(bk_img_doc_to_ora(h, p, n, null(), &mut data, &mut len));
+            let got_warnings = warning_messages();
+            let o =
+                if opts.is_empty() { doc::OraOptions::default() } else { doc::OraOptions::from_text(opts).unwrap() };
+            let want = d.to_ora(&o).unwrap();
+            let msgs: Vec<String> = want.warnings.iter().map(|w| w.message.clone()).collect();
+            assert!(!msgs.is_empty());
+            assert_eq!(got_warnings, msgs, "{opts}");
+            let file = take(data, len);
+            assert_eq!(file, want.data, "{opts}");
+            let mut l = BkImgLoaded { doc: null_mut(), kind: 0, image_format: 0 };
+            ok(bk_img_doc_load(file.as_ptr(), file.len(), null(), 0, null(), &mut l));
+            assert_eq!((l.kind, l.image_format), (BK_IMG_DOC_OPENRASTER, 0));
+            let back = doc::load(&file, &Default::default()).unwrap();
+            assert_eq!(warning_messages().len(), back.warnings.len());
+            ok(bk_img_doc_free(l.doc));
+        }
+        let dir = std::env::temp_dir().join(format!("bk_ffi_doc_ora_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.ora").to_str().unwrap().to_string();
+        let (pp, pn) = text(&path);
+        ok(bk_img_doc_save_ora(h, pp, pn, null(), 0, null()));
+        assert!(!warning_messages().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), d.to_ora(&Default::default()).unwrap().data);
+        let (p, n) = text(r#"{"level": 12}"#);
+        assert_ne!(bk_img_doc_save_ora(h, pp, pn, p, n, null()), BK_OK);
+        assert!(message().contains("level"), "{}", message());
+        std::fs::remove_dir_all(&dir).unwrap();
+        ok(bk_img_doc_free(h));
+    }
+    assert_eq!(bk_img_doc_live_handles(), 0);
+}

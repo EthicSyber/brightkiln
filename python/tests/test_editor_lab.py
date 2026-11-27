@@ -13,7 +13,8 @@ LIB = os.path.join(ROOT, "target", "release")
 FILES = {"document/flat.png", "document/part.png", "document/plain.png", "document/deep.png", "document/summary.txt",
          "files/scene.bkimage", "files/preview.png", "files/scene.jpg", "files/layers/01-sky.png",
          "files/layers/02-sun.png", "files/layers/03-stripes.png", "files/layers/04-far hill.png",
-         "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip"}
+         "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip", "openraster/scene.ora",
+         "openraster/flat.png"}
 
 
 def tree(folder):
@@ -48,6 +49,8 @@ def test_the_python_demo_writes_every_file(python_files):
     assert summary[0] == "canvas 320x200, 8-bit, 7 layers"
     assert '3 pixels "stripes" multiply 0.500 clipped' in summary
     assert "renderer: 4 tiles drawn, 2 kept" in summary
+    ora = summary.index("reopened: OpenRaster, 5 layers, 16-bit, 0 warnings")  # OpenRaster's lines follow (1b2b)
+    tail, summary = summary[ora - 4:], summary[:ora - 4]
     assert summary[-9] == "deep: 16-bit"
     assert summary[-8].startswith("scene.bkimage: ") and summary[-8].endswith(" bytes, read back equal")
     assert summary[-7:-4] == ["preview: 256x160", 'imported flat.png: 1 layer "Background", 320x200, 8-bit',
@@ -55,6 +58,20 @@ def test_the_python_demo_writes_every_file(python_files):
     assert summary[-4].startswith("lab.zip: 10 entries, ")
     assert summary[-3:-1] == ["read back: 8 files match", "safe paths: 10 of 10"]
     assert summary[-1].startswith("copy.zip: 9 entries, ")
+    assert tail[0].startswith("scene.ora: ") and tail[0].endswith(" bytes, 3 warnings")
+    assert tail[-1] == "flattened: the same pixels"
+    # Python's zipfile reads the OpenRaster file: mimetype first and stored, every file stack.xml names there
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(files["openraster/scene.ora"])) as z:
+        assert z.testzip() is None
+        first = z.infolist()[0]
+        assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
+        assert z.read("mimetype") == b"image/openraster"
+        root = ET.fromstring(z.read("stack.xml"))
+        assert (root.tag, root.get("w"), root.get("h")) == ("image", "320", "200")
+        assert all(l.get("src") in z.namelist() for l in root.iter("layer"))
     # Python's zipfile reads the archive and its copy (1b2a)
     import io
     import zipfile

@@ -13,7 +13,9 @@
 //! layer to its own file, trimmed, in `layers/`. Then (1b2a) a zip archive, in OUT_FOLDER/archive: `lab.zip` packs
 //! the flattened PNG and the `.bkimage` file (stored, and deflated), the layer files and a note with a Unicode name,
 //! is read back and checked against the files, and its entries are copied as they are into `copy.zip`, one
-//! renamed. `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
+//! renamed. Then (1b2b) OpenRaster, in OUT_FOLDER/openraster: the document saved as `scene.ora` (what OpenRaster
+//! cannot hold baked into pixels, each change a warning, printed), opened again, its layers listed and flattened
+//! into `flat.png` (the same picture as the document's). `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
@@ -22,7 +24,8 @@ use brightkiln::imaging::adjust::Hsl;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    self, Content, Document, ExportOptions, Layer, LayerExportOptions, LayerMask, RenderOptions, Renderer, SaveOptions,
+    self, Content, Document, ExportOptions, Layer, LayerExportOptions, LayerMask, OraOptions, RenderOptions, Renderer,
+    SaveOptions,
 };
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
@@ -197,6 +200,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
 
     files(&doc, out, threads, &mut lines)?;
     archive(out, &mut lines)?;
+    openraster(&doc, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -306,6 +310,36 @@ fn archive(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
     fs::write(dir.join("copy.zip"), &copy).map_err(|e| e.to_string())?;
     lines.push(format!("copy.zip: {} entries, {} bytes", entries.len() - 1, copy.len()));
     Ok(())
+}
+
+/// OpenRaster (1b2b): saved with its warnings, opened again and compared.
+fn openraster(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("openraster");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join("scene.ora");
+    let warnings = doc.save_ora(&path, &OraOptions { threads, ..Default::default() }).map_err(e)?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("scene.ora: {size} bytes, {} warnings", warnings.len()));
+    for w in &warnings {
+        lines.push(format!("  {}", w.message));
+    }
+    let lo = doc::LoadOptions { open: imaging::OpenOptions { threads, ..Default::default() }, ..Default::default() };
+    let back = doc::open(&path, &lo).map_err(e)?;
+    let d = &back.document;
+    let bits = if d.depth() == Depth::U16 { 16 } else { 8 };
+    lines.push(format!(
+        "reopened: {}, {} layers, {bits}-bit, {} warnings",
+        back.format.name(),
+        d.ids().len(),
+        back.warnings.len()
+    ));
+    describe(d.layers(), 1, lines);
+    let o = RenderOptions { threads, ..Default::default() };
+    let flat = d.flatten(&o).map_err(e)?;
+    let same = if flat.to_bytes() == doc.flatten(&o).map_err(e)?.to_bytes() { "the same" } else { "different" };
+    lines.push(format!("flattened: {same} pixels"));
+    save(&dir.join("flat.png"), &flat)
 }
 
 fn main() {

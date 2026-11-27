@@ -153,6 +153,15 @@ int main(void) {
     EXPECT(bk_img_layer_files_get(files, 3, &f) == BK_ERR_INVALID);
     bk_img_layer_files_free(files);
 
+    /* as OpenRaster: the clipped run and the adjustment are baked (warnings), and it reads back as OpenRaster */
+    const char *oo = "{\"level\": 1}";
+    CHECK(bk_img_doc_to_ora(doc, oo, strlen(oo), NULL, &file, &file_len));
+    EXPECT(bk_img_warning_count() > 0 && file_len > 54 && memcmp(file + 30, "mimetypeimage/openraster", 24) == 0);
+    CHECK(bk_img_doc_load(file, file_len, NULL, 0, NULL, &back));
+    EXPECT(back.kind == BK_IMG_DOC_OPENRASTER && back.image_format == 0);
+    bk_img_doc_free(back.doc);
+    bk_buffer_free(file, file_len);
+
     /* an unknown layer is an error with a message */
     EXPECT(bk_img_doc_remove(doc, 999) == BK_ERR_INVALID);
     char m[128];

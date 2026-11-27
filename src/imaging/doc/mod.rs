@@ -70,6 +70,7 @@
 
 mod bkimage;
 mod files;
+mod ora;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -79,6 +80,7 @@ pub use files::{
     load, open, read_preview, DocFormat, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded,
     Preview, SaveOptions,
 };
+pub use ora::{OraFile, OraOptions};
 pub use render::{RenderOptions, Renderer};
 
 use super::batch::Step;

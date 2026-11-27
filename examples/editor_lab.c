@@ -11,7 +11,10 @@
  * and its preview, exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file,
  * trimmed, in layers/. Then (1b2a) a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the
  * .bkimage file (stored, and deflated), the layer files and a note with a Unicode name, is read back and checked
- * against the files, and its entries are copied as they are into copy.zip, one renamed. examples/editor_lab.rs
+ * against the files, and its entries are copied as they are into copy.zip, one renamed. Then (1b2b) OpenRaster, in
+ * OUT_FOLDER/openraster: the document saved as scene.ora (what OpenRaster cannot hold baked into pixels, each change
+ * a warning, printed), opened again, its layers listed and flattened into flat.png (the same picture as the
+ * document's). examples/editor_lab.rs
  * (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -354,6 +357,67 @@ static void archive(void) {
     }
 }
 
+/* A raster's pixels in its own format (free them). */
+static uint8_t *pixels(BkImgRaster *r, size_t *len) {
+    uint64_t n = 0;
+    BkImgPixelFormat pf;
+    check(bk_img_raster_byte_size(r, &n), "size");
+    check(bk_img_raster_info(r, NULL, NULL, &pf), "info");
+    uint8_t *buf = malloc((size_t)n + 1);
+    if (!buf) check(BK_ERR_INVALID, "memory");
+    check(bk_img_raster_read(r, NULL, &pf, buf, (size_t)n, 0), "read");
+    *len = (size_t)n;
+    return buf;
+}
+
+/* The warnings of the last call, one line each. */
+static size_t warning_lines(int print) {
+    size_t n = bk_img_warning_count();
+    for (size_t i = 0; print && i < n; i++) {
+        uint32_t kind = 0;
+        uint8_t has = 0;
+        uint64_t off = 0;
+        char m[1024];
+        size_t len = 0;
+        check(bk_img_warning(i, &kind, &has, &off, (uint8_t *)m, sizeof m, &len), "warning");
+        line("  %.*s", (int)(len < sizeof m ? len : sizeof m), m);
+    }
+    return n;
+}
+
+/* OpenRaster (1b2b): saved with its warnings, opened again and compared. */
+static void openraster(BkImgDoc *doc) {
+    make_dir(at("openraster"));
+    char path[4096];
+    snprintf(path, sizeof path, "%s", at("openraster/scene.ora"));
+    check(bk_img_doc_save_ora(doc, path, strlen(path), NULL, 0, ctl), "save_ora");
+    size_t size = 0;
+    free(slurp("openraster/scene.ora", &size));
+    line("scene.ora: %zu bytes, %zu warnings", size, bk_img_warning_count());
+    warning_lines(1);
+    BkImgLoaded back;
+    check(bk_img_doc_open(path, strlen(path), NULL, 0, ctl, &back), "open scene.ora");
+    size_t nw = warning_lines(0);
+    size_t count = 0;
+    check(bk_img_doc_ids(back.doc, NULL, 0, &count), "ids");
+    uint32_t w = 0, h = 0, depth = 0;
+    check(bk_img_doc_info(back.doc, &w, &h, &depth), "info");
+    line("reopened: %s, %zu layers, %d-bit, %zu warnings", back.kind == BK_IMG_DOC_OPENRASTER ? "OpenRaster" : "?",
+         count, depth == BK_IMG_DEPTH_U16 ? 16 : 8, nw);
+    describe(back.doc, 0, 1);
+    BkImgRaster *a = NULL, *b = NULL;
+    check(bk_img_doc_flatten(back.doc, ctl, &a), "flatten");
+    check(bk_img_doc_flatten(doc, ctl, &b), "flatten");
+    size_t la = 0, lb = 0;
+    uint8_t *pa = pixels(a, &la), *pb = pixels(b, &lb);
+    line("flattened: %s pixels", la == lb && memcmp(pa, pb, la) == 0 ? "the same" : "different");
+    free(pa);
+    free(pb);
+    bk_img_raster_free(b);
+    save("openraster/flat.png", a);
+    bk_img_doc_free(back.doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -416,6 +480,7 @@ int main(int argc, char **argv) {
 
     files(doc);
     archive();
+    openraster(doc);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

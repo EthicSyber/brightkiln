@@ -34,10 +34,15 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
      layers) and export (flattened through every codec, or each layer to a file). **Done.**
    - 1b2 zip reading and writing (`compress::zip`: stored and deflated, ZIP64, UTF-8 names; methods and encryption
      flags kept for later) and OpenRaster in and out. 1b2a (zip, with whole-buffer DEFLATE in C and Python):
-     **Done.** 1b2b (OpenRaster) next; its choices: what OpenRaster cannot hold is baked into pixels with a
+     **Done.** 1b2b (OpenRaster): **Done**; its choices: what OpenRaster cannot hold is baked into pixels with a
      warning; Add is written as `svg:plus` only where that is exact (the layer, and the backdrop under its
      rectangle, fully opaque; else baked), and `svg:plus` reads as Add with a warning; the document's metadata goes
-     into `mergedimage.png` and is read back from there.
+     into `mergedimage.png` and is read back from there. Choices made in 1b2b (from 5d38e38): masks multiplied
+     into alpha are rounded (drawn pixels may differ by one level; every other baking is exact); hidden layers
+     caught in a baking are kept, hidden, above the baked layer; the document is 16-bit when any layer file or
+     `mergedimage.png` is; `LoadOptions::zip` holds the archive's `ZipLimits`; `mergedimage.png`'s density wins
+     unless `stack.xml`'s `xres` / `yres` (rounded pixels per inch) disagree; names XML cannot hold are written
+     with U+FFFD. 1b3 (PSD) next, in its own chat.
    - 1b3 PSD in and out (pixel layers, names, offsets, opacity, visibility, blend modes, masks, groups, clipping;
      8 and 16 bits, RGB and grey; what we cannot edit comes in as pixels with a warning), and `Format::Psd`
      decoding the flattened image.
@@ -157,3 +162,13 @@ Carried as they were at the release; the imaging points are where the editor may
   entry options have no raw extra fields; a C reader made from bytes copies them. Methods besides stored and
   deflated, and encryption, are for 0.46 (entries keep what they need). The option text of `EntryOptions` and
   `ZipLimits` lives in `imaging::batch::text::zip`, with the other option sets' text machinery.
+- 1b2b: masks baked into alpha round once (the renderer multiplies coverage unrounded), so a file can draw one
+  level away where a mask was; each baking with a backdrop merges everything below in its isolated stack, so an
+  adjustment near the top of a big document becomes one layer (the topmost one decides; nothing finer is tried).
+  Layers outside the canvas lose their outside parts only when baked. An empty (0 x 0) layer is written as one
+  transparent pixel. Reading decodes `mergedimage.png` whole for its metadata and depth, and every layer file
+  before building (each once, even if named twice); layer files are decoded on one thread each in turn (the
+  codecs' own threads only). `strict` changes nothing for OpenRaster files. The ORA text element and
+  `selected` are not kept; a stack's `x` / `y` (gone in 0.0.6) are ignored. The density read from `xres` /
+  `yres` alone is in pixels per inch, which PNG writes as pixels per metre: saving such a document as OpenRaster
+  again reads back in metres (the same within rounding).

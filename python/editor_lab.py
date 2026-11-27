@@ -10,7 +10,9 @@ turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing),
 exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file, trimmed, in layers/.
 Then (1b2a) a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the .bkimage file (stored,
 and deflated), the layer files and a note with a Unicode name, is read back and checked against the files, and its
-entries are copied as they are into copy.zip, one renamed.
+entries are copied as they are into copy.zip, one renamed. Then (1b2b) OpenRaster, in OUT_FOLDER/openraster: the
+document saved as scene.ora (what OpenRaster cannot hold baked into pixels, each change a warning, printed), opened
+again, its layers listed and flattened into flat.png (the same picture as the document's).
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -108,6 +110,7 @@ def run(out, threads=0):
 
     files(doc, out, control, lines)
     archive(out, lines)
+    openraster(doc, out, control, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -187,6 +190,27 @@ def archive(out, lines):
         with open(os.path.join(folder, "copy.zip"), "wb") as f:
             f.write(copy)
         lines.append("copy.zip: %d entries, %d bytes" % (len(r) - 1, len(copy)))
+
+
+def openraster(doc, out, control, lines):
+    """OpenRaster (1b2b): saved with its warnings, opened again and compared."""
+    folder = os.path.join(out, "openraster")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "scene.ora")
+    warnings = doc.save_ora(path, control=control)
+    lines.append("scene.ora: %d bytes, %d warnings" % (os.path.getsize(path), len(warnings)))
+    for w in warnings:
+        lines.append("  " + w.message)
+    back = imaging.open_document(path, control=control)
+    d = back.document
+    name = {"openraster": "OpenRaster"}[back.format]
+    lines.append("reopened: %s, %d layers, %d-bit, %d warnings"
+                 % (name, len(d.all_layers()), d.depth, len(back.warnings)))
+    describe(d.layers, 1, lines)
+    flat = d.flatten(control=control)
+    same = "the same" if flat.tobytes() == doc.flatten(control=control).tobytes() else "different"
+    lines.append("flattened: %s pixels" % same)
+    imaging.save(os.path.join(folder, "flat.png"), flat)
 
 
 def main():
