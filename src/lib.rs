@@ -172,6 +172,8 @@ mod ffi_imaging_doc;
 pub use ffi_imaging_doc::*;
 mod ffi_imaging_doc_file;
 pub use ffi_imaging_doc_file::*;
+mod ffi_imaging_doc_script;
+pub use ffi_imaging_doc_script::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

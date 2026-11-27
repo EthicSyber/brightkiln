@@ -3458,9 +3458,21 @@ The reference list (every `bk_img_` function, grouped):
   `_layer_count`, `_layer_at`, `_layer_location`, `_ids`, `_add_pixels`, `_add_group`, `_add_adjustment` (a colour
   adjustment step as text), `_remove`, `_move`, `_duplicate`, `_layer_info`, `_layer_set_info`, `_layer_name`,
   `_layer_set_name`, `_layer_pixels`, `_layer_set_pixels`, `_layer_write`, `_layer_step` (text),
-  `_layer_set_step`, `_layer_mask`, `_layer_set_mask`, `_layer_remove_mask`, `_render`,
-  `_flatten`, `_stamp`, `_changed_since`; a renderer keeping the canvas tiles it drew: `bk_img_renderer_new`,
-  `_free`, `_live_handles`, `_render`, `_clear`, `_stats`. A step's text is freed with `bk_buffer_free`.
+  `_layer_set_step`, `_layer_mask`, `_layer_set_mask`, `_layer_remove_mask`, `_layer_write_mask`,
+  `_render`, `_flatten`, `_stamp`, `_changed_since`; a renderer keeping the canvas tiles it drew:
+  `bk_img_renderer_new`, `_free`, `_live_handles`, `_render`, `_clear`, `_stats`. A step's text is freed with
+  `bk_buffer_free`.
+- A document's history (0.34 2a; off until turned on, then every change above is a command in a step that can be
+  undone and redone; `BkImgHistoryLimits`, `BkImgHistoryInfo`): `bk_img_doc_history_on`, `_history_off`,
+  `_history_info`, `_history_step` (a step's name and bytes), `_history_clear`, `bk_img_doc_undo`, `_redo` (1
+  when done, 0 when there was nothing), `bk_img_doc_step_begin` (a name and an optional merge key),
+  `_step_end`, `_step_cancel`.
+- Session scripts (0.34 2a; a `BkImgScript *`, a document's changes recorded and played back; text as
+  `brightkiln_session` JSON, errors with their position through `bk_data_error_position`):
+  `bk_img_doc_record_start`, `bk_img_doc_recording`, `bk_img_doc_record_take`, `bk_img_script_from_text`,
+  `_load`, `_to_text`, `_save` (pictures inline, or as files beside it), `_play` (the control's cancel flag
+  between entries), `_info` (canvas and entries), `_new_document`, `_free`, `_live_handles`; the text of
+  `bk_img_script_to_text` is freed with `bk_buffer_free`.
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

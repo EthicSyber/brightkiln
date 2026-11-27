@@ -1,13 +1,15 @@
-"""Layered documents: `imaging.Document`, `imaging.Layer`, `imaging.LayerMask` and `imaging.Renderer` (the C API's
-`bk_img_doc_*` and `bk_img_renderer_*`; Rust's `brightkiln::imaging::doc`). Imported into `brightkiln.imaging`."""
+"""Layered documents: `imaging.Document`, `imaging.Layer`, `imaging.LayerMask`, `imaging.Renderer` and
+`imaging.Script` (the C API's `bk_img_doc_*`, `bk_img_renderer_*` and `bk_img_script_*`; Rust's
+`brightkiln::imaging::doc`). Imported into `brightkiln.imaging`."""
 import ctypes
 import json as _json
 import os as _os
 from collections import namedtuple as _namedtuple
+from contextlib import contextmanager as _contextmanager
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L
-from .imaging import (RGBA8, Format, Meta, Raster, _buffer, _bytes_out, _check, _ctl, _decoded_warnings,
+from .imaging import (GREY8, RGBA8, Format, Meta, Raster, _buffer, _bytes_out, _check, _ctl, _decoded_warnings,
                       _encode_text, _fmt, _meta, _out, _PixFmt, _Rect, _rect, _text, _uint)
 
 _P, _S, _U, _B = c_void_p, c_size_t, c_uint32, c_char_p
@@ -27,6 +29,15 @@ class _LayerInfo(Structure):
 
 class _MaskInfo(Structure):
     _fields_ = [("x", c_int32), ("y", c_int32), ("reveal_outside", c_uint8), ("enabled", c_uint8)]
+
+
+class _HistLimits(Structure):
+    _fields_ = [("max_bytes", c_uint64), ("max_steps", c_size_t)]
+
+
+class _HistInfo(Structure):
+    _fields_ = [("on", c_uint8), ("in_step", c_uint8), ("undo_steps", c_size_t), ("redo_steps", c_size_t),
+                ("bytes", c_uint64), ("max_bytes", c_uint64), ("max_steps", c_size_t), ("oversize", c_uint64)]
 
 
 _N, _I, _M = POINTER(_NewLayer), POINTER(_LayerInfo), POINTER(_MaskInfo)
@@ -61,6 +72,17 @@ _sig = {
     "bk_img_doc_layer_mask": [_P, c_uint64, _M, _PP],
     "bk_img_doc_layer_set_mask": [_P, c_uint64, _M, _P],
     "bk_img_doc_layer_remove_mask": [_P, c_uint64],
+    "bk_img_doc_layer_write_mask": [_P, c_uint64, POINTER(_Rect), POINTER(_PixFmt), _P, _S, _S],
+    "bk_img_doc_history_on": [_P, POINTER(_HistLimits)],
+    "bk_img_doc_history_off": [_P],
+    "bk_img_doc_history_info": [_P, POINTER(_HistInfo)],
+    "bk_img_doc_history_step": [_P, _S, _P, _S, _PS, _PQ],
+    "bk_img_doc_history_clear": [_P],
+    "bk_img_doc_undo": [_P],
+    "bk_img_doc_redo": [_P],
+    "bk_img_doc_step_begin": [_P, _B, _S, _B, _S],
+    "bk_img_doc_step_end": [_P],
+    "bk_img_doc_step_cancel": [_P],
     "bk_img_doc_render": [_P, POINTER(_Rect), _P, _PP],
     "bk_img_doc_flatten": [_P, _P, _PP],
     "bk_img_doc_stamp": [_P, _PQ],
@@ -104,10 +126,24 @@ _sig.update({
     "bk_img_layer_files_get": [_P, _S, POINTER(_LayerFile)],
     "bk_img_layer_files_free": [_P],
 })
+_sig.update({
+    "bk_img_doc_record_start": [_P],
+    "bk_img_doc_recording": [_P],
+    "bk_img_doc_record_take": [_P, _PP],
+    "bk_img_script_from_text": [_B, _S, _B, _S, _PP],
+    "bk_img_script_load": [_B, _S, _PP],
+    "bk_img_script_to_text": [_P, _PB, _PS],
+    "bk_img_script_save": [_P, _B, _S, c_uint8],
+    "bk_img_script_play": [_P, _P, _P],
+    "bk_img_script_info": [_P, _PU, _PU, _PU, _PS],
+    "bk_img_script_new_document": [_P, _PP],
+    "bk_img_script_free": [_P],
+})
 for _n in _sig:
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _sig[_n]
-for _n in ("bk_img_doc_live_handles", "bk_img_renderer_live_handles", "bk_img_layer_files_live_handles"):
+for _n in ("bk_img_doc_live_handles", "bk_img_renderer_live_handles", "bk_img_layer_files_live_handles",
+           "bk_img_script_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 BLEND_MODES = ("normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn",
@@ -115,6 +151,30 @@ BLEND_MODES = ("normal", "multiply", "screen", "overlay", "darken", "lighten", "
                "saturation", "color", "luminosity")
 _KINDS = {1: "pixels", 2: "group", 3: "adjustment"}
 _DEPTHS = {8: 0, 16: 1}
+
+
+HistoryStep = _namedtuple("HistoryStep", "name bytes")
+HistoryStep.__doc__ = "A step of a document's history: its name and the bytes counted for it."
+
+
+class HistoryInfo(_namedtuple("HistoryInfo", "on in_step undo_steps redo_steps bytes max_bytes max_steps oversize "
+                                             "steps")):
+    """Where a document's history stands (`Document.history`): whether it is `on`, whether a step is open
+    (`in_step`), how many steps there are to undo and to redo, the `bytes` counted for them and the limits
+    (`max_bytes`, `max_steps`), how many steps were dropped because each alone held more than `max_bytes`
+    (`oversize`), and the `steps` as `HistoryStep`s in the order they were made: the `undo_steps` to undo first
+    (oldest first), then those to redo (the next first)."""
+    __slots__ = ()
+
+    @property
+    def undo_name(self):
+        """The name of the step `Document.undo` would undo (None: nothing to undo)."""
+        return self.steps[self.undo_steps - 1].name if self.undo_steps else None
+
+    @property
+    def redo_name(self):
+        """The name of the step `Document.redo` would redo (None: nothing to redo)."""
+        return self.steps[self.undo_steps].name if self.redo_steps else None
 
 
 class LayerMask(_namedtuple("LayerMask", "raster x y reveal_outside enabled")):
@@ -358,6 +418,100 @@ class Document:
         rects = (_Rect * max(n.value, 1))()
         _check(_L.bk_img_doc_changed_since(self._handle, s, rects, n.value, ctypes.byref(n)))
         return [_rect_out(rects[i]) for i in range(n.value)]
+
+    # ---------------------------------------------------------------- history (2a1)
+
+    def history_on(self, max_bytes=1 << 30, max_steps=100):
+        """Turns the history on (or, when it is on, changes its limits): from now on every change is a step of its
+        own, or part of the step `step` (or `begin_step`) opened, and can be undone and redone. The oldest steps
+        are dropped when the steps keep more than `max_bytes` or number more than `max_steps`."""
+        lim = _HistLimits(_uint(max_bytes, "max_bytes", 64), _uint(max_steps, "max_steps", 64))
+        _check(_L.bk_img_doc_history_on(self._handle, ctypes.byref(lim)))
+
+    def history_off(self):
+        """Turns the history off, dropping every step (the document stays as it is)."""
+        _check(_L.bk_img_doc_history_off(self._handle))
+
+    def clear_history(self):
+        """Drops every step to undo and redo."""
+        _check(_L.bk_img_doc_history_clear(self._handle))
+
+    @property
+    def history(self):
+        """A `HistoryInfo`: where the history stands, with its steps."""
+        i = _HistInfo()
+        _check(_L.bk_img_doc_history_info(self._handle, ctypes.byref(i)))
+        steps = []
+        for k in range(i.undo_steps + i.redo_steps):
+            b = c_uint64()
+            name = _out(lambda buf, cap, n, k=k, b=b: _L.bk_img_doc_history_step(self._handle, k, buf, cap, n,
+                                                                                ctypes.byref(b)))
+            steps.append(HistoryStep(name.decode("utf-8"), b.value))
+        return HistoryInfo(bool(i.on), bool(i.in_step), i.undo_steps, i.redo_steps, i.bytes, i.max_bytes,
+                           i.max_steps, i.oversize, steps)
+
+    def undo(self):
+        """Ends the open step if there is one, then undoes the newest step: False when there was none."""
+        return _check(_L.bk_img_doc_undo(self._handle)) == 1
+
+    def redo(self):
+        """Redoes the step undone last: False when there was none."""
+        return _check(_L.bk_img_doc_redo(self._handle)) == 1
+
+    def begin_step(self, name, merge=None):
+        """Opens a step named `name`: the changes until `end_step` go into it (inside an open step, it only counts
+        one more `end_step` to come). With a `merge` key, the newest step is continued when it has the same key
+        and nothing is left to redo (a slider dragged in many changes, say)."""
+        b = _name(name)
+        k = _name(merge) if merge is not None else b""
+        _check(_L.bk_img_doc_step_begin(self._handle, b, len(b), k or None, len(k)))
+
+    def end_step(self):
+        """Ends the open step (one per `begin_step`)."""
+        _check(_L.bk_img_doc_step_end(self._handle))
+
+    def cancel_step(self):
+        """Undoes the changes of the open step and closes it."""
+        _check(_L.bk_img_doc_step_cancel(self._handle))
+
+    @_contextmanager
+    def step(self, name, merge=None):
+        """``with doc.step("name"):`` puts the changes in the block into one step; an exception cancels it."""
+        self.begin_step(name, merge)
+        try:
+            yield self
+        except BaseException:
+            self.cancel_step()
+            raise
+        self.end_step()
+
+    # ---------------------------------------------------------------- session scripts (2a2)
+
+    def start_recording(self):
+        """Starts recording the document's changes as a `Script` (until `take_script`). The history's steps so far
+        are dropped (a script undoes only its own); a recording already going starts again."""
+        _check(_L.bk_img_doc_record_start(self._handle))
+
+    @property
+    def recording(self):
+        """Whether a recording is going."""
+        return _check(_L.bk_img_doc_recording(self._handle)) == 1
+
+    def take_script(self):
+        """Stops recording and gives the `Script` (a step still open is left out)."""
+        h = c_void_p()
+        _check(_L.bk_img_doc_record_take(self._handle, ctypes.byref(h)))
+        return Script._adopt(h.value)
+
+    @_contextmanager
+    def record(self):
+        """``with doc.record() as rec:`` records the block's changes; ``rec.script`` is the `Script` afterwards."""
+        rec = _Recording()
+        self.start_recording()
+        try:
+            yield rec
+        finally:
+            rec.script = self.take_script()
 
     # ---------------------------------------------------------------- files (1b1)
 
@@ -676,6 +830,20 @@ class Layer:
         m = _MaskInfo(int(mask.x), int(mask.y), 1 if mask.reveal_outside else 0, 1 if mask.enabled else 0)
         _check(_L.bk_img_doc_layer_set_mask(self._doc._handle, self._id, ctypes.byref(m), mask.raster._handle))
 
+    def write_mask(self, data, format=GREY8, rect=None, stride=0):
+        """Writes `data` (values in `format`, grey 8-bit by default) into `rect` ``(x, y, width, height)`` of the
+        layer's mask (None: all of it), marking only that part of the canvas changed."""
+        m = self.mask
+        if m is None:
+            raise ValueError(f"layer {self._id} has no mask")
+        f = _fmt(format)._c()
+        r, _size = _rect(rect, m.raster.size)
+        p, n, keep = _buffer(data)
+        _check(_L.bk_img_doc_layer_write_mask(self._doc._handle, self._id,
+                                              ctypes.byref(r) if r is not None else None, ctypes.byref(f), p, n,
+                                              _uint(stride, "stride", 64)))
+        del keep
+
     def remove(self):
         """Removes the layer, with everything in it."""
         _check(_L.bk_img_doc_remove(self._doc._handle, self._id))
@@ -698,6 +866,87 @@ class Layer:
         id_ = c_uint64()
         _check(_L.bk_img_doc_duplicate(self._doc._handle, self._id, ctypes.byref(id_)))
         return Layer(self._doc, id_.value)
+
+
+class _Recording:
+    """What `Document.record` gives: `script` is the `Script` once the block ends."""
+    script = None
+
+
+class Script:
+    """A recorded session (`brightkiln_session`): a document's commands in their steps, with the steps undone and
+    redone, as `Document.take_script` (or `Document.record`) gives it, written as text and played back onto a
+    document of the same canvas. Pixels are PNG files, inline or beside the script (`save(path, files=True)`)."""
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError("make a Script with Document.take_script, Script.from_text or Script.load")
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = object.__new__(cls)
+        self._h = handle
+        return self
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_script_free(h)
+
+    @classmethod
+    def from_text(cls, text, base=None):
+        """Reads a script from JSON text; pictures given as files are read from the folder `base` (None: the
+        current folder). Errors are `brightkiln.data.DataError`s with their line, column and path."""
+        t = text.encode("utf-8") if isinstance(text, str) else bytes(text)
+        b = _os.fsdecode(base).encode("utf-8") if base is not None else b""
+        h = c_void_p()
+        _check(_L.bk_img_script_from_text(t, len(t), b or None, len(b), ctypes.byref(h)))
+        return cls._adopt(h.value)
+
+    @classmethod
+    def load(cls, path):
+        """Reads a script from a file (JSON or the binary form; pictures given as files from its folder)."""
+        b = _os.fsdecode(path).encode("utf-8")
+        h = c_void_p()
+        _check(_L.bk_img_script_load(b, len(b), ctypes.byref(h)))
+        return cls._adopt(h.value)
+
+    def to_text(self):
+        """The script as JSON text, every picture inline."""
+        return _bytes_out(_L.bk_img_script_to_text, self._h).decode("utf-8")
+
+    def save(self, path, files=False):
+        """Writes the script to `path` as JSON: pictures inline, or with `files` each in ``pixels/NNNN.png``
+        beside it."""
+        b = _os.fsdecode(path).encode("utf-8")
+        _check(_L.bk_img_script_save(self._h, b, len(b), 1 if files else 0))
+
+    def play(self, doc, control=None):
+        """Plays the script onto `doc` (a `Document` of the canvas it was recorded on): its steps are made as
+        recorded and join the document's history when that is on. A failing script changes nothing; the
+        control's cancel flag is checked between entries."""
+        if not isinstance(doc, Document):
+            raise TypeError(f"doc must be an imaging.Document, not {type(doc).__name__}")
+        _check(_L.bk_img_script_play(self._h, doc._handle, _ctl(control)))
+
+    def _info(self):
+        w, h, d, n = c_uint32(), c_uint32(), c_uint32(), c_size_t()
+        _check(_L.bk_img_script_info(self._h, ctypes.byref(w), ctypes.byref(h), ctypes.byref(d), ctypes.byref(n)))
+        return w.value, h.value, 16 if d.value == 1 else 8, n.value
+
+    @property
+    def canvas(self):
+        """``(width, height, depth)`` of the canvas it was recorded on."""
+        return self._info()[:3]
+
+    def __len__(self):
+        """How many entries it has (steps, undos, redos, changes of the limits)."""
+        return self._info()[3]
+
+    def new_document(self):
+        """A new empty `Document` of the script's canvas."""
+        h = c_void_p()
+        _check(_L.bk_img_script_new_document(self._h, ctypes.byref(h)))
+        return Document._adopt(h.value)
 
 
 class Renderer:

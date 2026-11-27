@@ -14,7 +14,11 @@ entries are copied as they are into copy.zip, one renamed. Then (1b2b) OpenRaste
 document saved as scene.ora (what OpenRaster cannot hold baked into pixels, each change a warning, printed), opened
 again, its layers listed and flattened into flat.png (the same picture as the document's). Then (1b3b) PSD, in
 OUT_FOLDER/psd: the document saved as scene.psd (the warnings printed), opened again with its warnings, its layers
-listed and flattened, and the file's flattened image decoded through imaging.open into composite.png.
+listed and flattened, and the file's flattened image decoded through imaging.open into composite.png. Then (2a1) the history, in OUT_FOLDER/history: the 8-bit document edited in five named steps
+(a brush stroke of twelve dabs, the sun moved, an opacity slider merged into one step, the warm layer hidden, the
+near hill removed), each step's bytes listed, then two steps undone and one redone, each with the canvas tiles it
+changed, drawn by one renderer. Then (2a2) the session recorded as it went is saved as session.json, read back
+and played onto the document as it was, giving the same document (flattened into played.png).
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -97,6 +101,8 @@ def run(out, threads=0):
     imaging.save(os.path.join(folder, "flat.png"), doc.flatten(control=control))
     imaging.save(os.path.join(folder, "part.png"), doc.render((150, 20, 160, 120), control=control))
 
+    history(doc, out, control, lines)
+
     view = imaging.Renderer()
     view.render(doc, control=control)
     before = doc.stamp
@@ -118,6 +124,58 @@ def run(out, threads=0):
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
     return lines
+
+
+def history(src, out, control, lines):
+    """The history (2a1): five named steps, two undone and one redone, drawn by one renderer."""
+    folder = os.path.join(out, "history")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.start_recording()
+    sky, sun, stripes, near, warm = (doc.layer(i) for i in (1, 2, 3, 6, 7))
+    dab = bytes([250, 240, 220, 255]) * 36
+    with doc.step("brush"):
+        for k in range(12):
+            sky.write(dab, rect=(20 + 10 * k, 20 + (k * k) % 15, 6, 6))
+    with doc.step("move sun"):
+        x, y = sun.offset
+        sun.offset = (x + 40, y)
+    for v in (0.625, 0.75, 0.875):
+        with doc.step("opacity", merge="stripes opacity"):
+            stripes.opacity = v
+    with doc.step("hide warm"):
+        warm.visible = False
+    with doc.step("remove near hill"):
+        near.remove()
+    h = doc.history
+    lines.append("history: %d steps, %d bytes" % (len(h.steps), h.bytes))
+    for s in h.steps:
+        lines.append("  %s: %d bytes" % (s.name, s.bytes))
+    view = imaging.Renderer()
+    imaging.save(os.path.join(folder, "edited.png"), view.render(doc, control=control))
+    for redo in (False, False, True):
+        h = doc.history
+        name = h.redo_name if redo else h.undo_name
+        before = doc.stamp
+        doc.redo() if redo else doc.undo()
+        lines.append('%s "%s": %d tiles changed' % ("redo" if redo else "undo", name, len(doc.changed_since(before))))
+        r = view.render(doc, control=control)
+        if not redo and doc.history.redo_steps == 2:
+            imaging.save(os.path.join(folder, "undone.png"), r)
+    imaging.save(os.path.join(folder, "redone.png"), view.render(doc, control=control))
+    lines.append("renderer: %d tiles drawn" % view.tiles_drawn)
+    h = doc.history
+    lines.append("history: %d to undo, %d to redo" % (h.undo_steps, h.redo_steps))
+    # the session as a script (2a2), played back onto the document as it was
+    script = doc.take_script()
+    path = os.path.join(folder, "session.json")
+    script.save(path)
+    lines.append("session.json: %d bytes, %d entries" % (os.path.getsize(path), len(script)))
+    played = src.copy()
+    imaging.Script.load(path).play(played, control=control)
+    lines.append("played back: %s document" % ("the same" if played == doc else "another"))
+    imaging.save(os.path.join(folder, "played.png"), played.flatten(control=control))
 
 
 def files(doc, out, control, lines):

@@ -49,3 +49,29 @@ fn edit_keeps_child_ids_and_renumbers_copies() {
     assert!(kids[1] != c && kids[1] != g);
     assert_eq!(d.ids().len(), 3);
 }
+
+#[test]
+fn clipping_a_layer_marks_its_base() {
+    // a pass-through group draws isolated while a layer is clipped to it: (un)clipping the layer changes the whole
+    // group, far from the clipped layer (found by the history tests in 0.34 2a1)
+    let mut d = Document::new(600, 300, Depth::U8).unwrap();
+    let fill = |w, h, c: [f32; 4]| {
+        let mut r = Raster::new(w, h, PixelFormat::RGBA8).unwrap();
+        r.fill(c);
+        r
+    };
+    d.push(Layer::pixels("paper", fill(600, 300, [0.8, 0.7, 0.2, 1.0]))).unwrap();
+    let mut g = Layer::group("g");
+    let mut shade = Layer::pixels("shade", fill(600, 300, [0.5, 0.5, 0.9, 1.0]));
+    shade.blend = BlendMode::Multiply;
+    g.content = Content::Group { children: vec![shade], pass_through: true };
+    d.push(g).unwrap();
+    let id = d.push(Layer::pixels_at("dot", fill(4, 4, [0.0, 1.0, 0.0, 1.0]), 500, 250)).unwrap();
+    for clip in [true, false] {
+        let a = d.flatten(&Default::default()).unwrap().to_bytes();
+        let s = d.stamp();
+        d.edit(id, |l| l.clip = clip).unwrap();
+        assert_ne!(a[..4], d.flatten(&Default::default()).unwrap().to_bytes()[..4]);
+        assert!(d.changed_since(s).iter().any(|t| t.x == 0 && t.y == 0), "clip {clip}: the base is not marked");
+    }
+}

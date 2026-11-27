@@ -70,21 +70,27 @@
 
 mod bkimage;
 mod files;
+mod history;
 mod ora;
 mod psd;
 mod render;
+mod script;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use bkimage::{meta_of, meta_rec};
 pub(crate) use files::check_template;
 pub use files::{
     load, open, read_preview, DocFormat, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded,
     Preview, SaveOptions,
 };
+pub use history::{Command, History, HistoryLimits, LayerSettings, StepInfo};
 pub use ora::{OraFile, OraOptions};
 pub(crate) use psd::flatten as psd_flatten;
 pub use psd::{PsdCompression, PsdFile, PsdGrey, PsdOptions};
 pub use render::{RenderOptions, Renderer};
+pub(crate) use script::{Entry as ScriptEntry, Recorded};
+pub use script::{PlayOptions, Script, ScriptSaveOptions};
 
 use super::batch::Step;
 use super::composite::BlendMode;
@@ -587,6 +593,46 @@ impl Document {
         Ok(())
     }
 
+    /// Changes a layer's mask raster through `f`, marking only `rect` (in the mask's own coordinates) as changed:
+    /// what painting a mask uses. If `f` changes the mask's size the whole layer is marked, and if it changes its
+    /// format the mask is converted back (to grey at the document's depth). Fails for a layer without a mask, or
+    /// with `f`'s error (the mask then stays as it was).
+    pub fn edit_mask(
+        &mut self,
+        id: LayerId,
+        rect: Rect,
+        f: impl FnOnce(&mut Raster) -> Result<(), ImagingError>,
+    ) -> Result<(), ImagingError> {
+        let (parent, i) = self.find(id)?;
+        let fmt = self.mask_format();
+        let (mut r, x, y) = match &self.stack(parent).expect("the layer's stack")[i].mask {
+            Some(m) => (m.raster.clone(), m.x, m.y),
+            None => return Err(ImagingError::invalid(format!("layer {} has no mask", id.0))),
+        };
+        let size = (r.width(), r.height());
+        f(&mut r)?;
+        if r.format() != fmt {
+            r = r.convert(fmt, &ConvertOptions::default())?;
+        }
+        let resized = (r.width(), r.height()) != size;
+        let before = if resized { self.affected(parent, i, Some(i)) } else { Vec::new() };
+        if let Some(m) = &mut self.stack_mut(parent)[i].mask {
+            m.raster = r;
+        }
+        if resized {
+            let after = self.affected(parent, i, Some(i));
+            self.mark([before, after].concat());
+        } else {
+            self.mark(vec![Some(Rect64::new(
+                x as i64 + rect.x as i64,
+                y as i64 + rect.y as i64,
+                rect.w as i64,
+                rect.h as i64,
+            ))]);
+        }
+        Ok(())
+    }
+
     /// The stamp of the latest change (a number from a counter of the whole process: later changes, in any
     /// document, have larger stamps).
     pub fn stamp(&self) -> u64 {
@@ -673,9 +719,20 @@ impl Document {
 
     /// The canvas a layer at `index` of a stack affects, with the clipped layers above it (whose base may be it):
     /// from `first` (the layer itself, when given) up to the end of the clipped run after `index`.
+    ///
+    /// When the layer at `index` (the layer itself, or the one now in its place) is clipped, the base below it is
+    /// affected too: a base draws through its clipping result (a group as base isolated) only while layers are
+    /// clipped to it.
     fn affected(&self, parent: Option<LayerId>, index: usize, first: Option<usize>) -> Vec<Option<Rect64>> {
         let s = self.stack(parent).unwrap_or(&[]);
         let mut r = Vec::new();
+        if s.get(index).is_some_and(|l| l.clip) {
+            if let Some(b) = s[..index].iter().rev().find(|l| !l.clip) {
+                if !matches!(b.content, Content::Adjustment(_)) {
+                    r.push(b.extent());
+                }
+            }
+        }
         let mut i = first.unwrap_or(index);
         if first.is_some() {
             if let Some(l) = s.get(i) {

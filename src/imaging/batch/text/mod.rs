@@ -5,6 +5,7 @@ mod batch;
 pub(crate) mod doc;
 pub(crate) mod io;
 pub(crate) mod options;
+mod session;
 mod steps;
 #[cfg(test)]
 mod tests;

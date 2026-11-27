@@ -6956,6 +6956,21 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `warnings`); options are `decode`'s, then `max_layers`, `max_document_bytes`, `frames_as_layers`, `zip` (the
   archive limits of an OpenRaster file). `imaging.read_preview(data, **options)`: a `.bkimage`
   file's preview as an 8-bit RGBA `Raster`, or None.
+- History (the [editor guide](editor.md#history)): `imaging.Document.history_on(max_bytes=1 << 30,
+  max_steps=100)` turns it on (or changes its limits), after which every change is a step of its own, or part of
+  the open step, and can be undone; `imaging.Document.history_off()` drops it, `imaging.Document.clear_history()`
+  drops its steps. `imaging.Document.undo()` and `imaging.Document.redo()` (False when there was nothing to
+  undo or redo). `with imaging.Document.step(name, merge=None):` puts the block's changes into one step named
+  `name` (an exception cancels it; a `merge` key continues the newest step when it has the same key), and
+  `imaging.Document.begin_step(name, merge=None)`, `imaging.Document.end_step()`,
+  `imaging.Document.cancel_step()` do it by hand. `imaging.Document.history` is an `imaging.HistoryInfo`: `on`,
+  `in_step`, `undo_steps`, `redo_steps`, `bytes`, `max_bytes`, `max_steps`, `oversize` (steps dropped because each
+  alone held more than `max_bytes`), `undo_name`, `redo_name` and `steps` (`imaging.HistoryStep`: `name`,
+  `bytes`; those to undo first, oldest first, then those to redo, the next first).
+- Session scripts (the [editor guide](editor.md#session-scripts)): `imaging.Document.start_recording()` starts
+  recording the changes (dropping the history's steps so far), `imaging.Document.recording`,
+  `imaging.Document.take_script()` stops and gives the `imaging.Script`, and `with imaging.Document.record() as
+  rec:` records the block (`rec.script` afterwards).
 
 ### imaging.Layer
 
@@ -6976,8 +6991,20 @@ document refuses raises `imaging.InvalidError`, changing nothing).
 - `imaging.Layer.mask`: an `imaging.LayerMask(raster, x=0, y=0, reveal_outside=False, enabled=True)` or None (set
   one, a `Raster` for a mask at the canvas origin, or None to remove it). The mask is stored as grey at the
   document's depth; outside its rectangle the layer is hidden, or shown with `reveal_outside`.
+  `imaging.Layer.write_mask(data, format=GREY8, rect=None, stride=0)` writes values into a rectangle of the mask,
+  marking only that part of the canvas changed.
 - `imaging.Layer.remove()`, `imaging.Layer.move(parent=None, index=None)` (index counted once the layer has left
   its place; None: the top), `imaging.Layer.duplicate()` (a copy right above, with new ids).
+
+### imaging.Script
+
+A recorded session (`brightkiln_session`): `imaging.Script.from_text(text, base=None)` (pictures given as files read
+from the folder `base`) and `imaging.Script.load(path)` read one (errors are `brightkiln.data.DataError`s with
+their position); `imaging.Script.to_text()` (every picture inline), `imaging.Script.save(path, files=False)`
+(with `files`, pictures in `pixels/NNNN.png` beside it); `imaging.Script.play(doc, control=None)` plays it onto a
+`Document` of its canvas (its steps join the document's history when that is on; a failing script changes
+nothing); `imaging.Script.canvas` (`(width, height, depth)`), `len(script)` (its entries) and
+`imaging.Script.new_document()`.
 
 ### imaging.Renderer
 

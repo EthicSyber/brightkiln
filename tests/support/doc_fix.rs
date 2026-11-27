@@ -9,7 +9,7 @@ use brightkiln::imaging::adjust::{
 };
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
-use brightkiln::imaging::doc::{Content, Document, Layer, LayerMask};
+use brightkiln::imaging::doc::{Command, Content, Document, Layer, LayerId, LayerMask, LayerSettings};
 use brightkiln::imaging::{
     Background, Chromaticities, ChunkPlace, ColorSpace, Density, DensityUnit, Depth, IccProfile, ImageMeta, Mode,
     Orientation, PixelFormat, Raster, RawChunk, RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
@@ -409,5 +409,108 @@ pub fn psd_meta(seed: u64) -> ImageMeta {
             ..TextEntry::new("XML:com.adobe.xmp", "<x:xmpmeta>é</x:xmpmeta>")
         }],
         ..ImageMeta::default()
+    }
+}
+
+fn pick(rng: &mut Lcg, v: &[LayerId]) -> Option<LayerId> {
+    (!v.is_empty()).then(|| v[rng.below(v.len() as u32) as usize])
+}
+
+fn of_kind(d: &Document, f: impl Fn(&Content) -> bool) -> Vec<LayerId> {
+    d.ids().into_iter().filter(|&i| f(&d.layer(i).unwrap().content)).collect()
+}
+
+/// A random command for the document as it is: every kind of [`Command`], most of them valid (some fail, which
+/// must change nothing).
+pub fn command(rng: &mut Lcg, d: &Document) -> Command {
+    let (w, h, depth) = (d.width(), d.height(), d.depth());
+    let ids = d.ids();
+    let px = of_kind(d, |c| matches!(c, Content::Pixels { .. }));
+    let groups = of_kind(d, |c| matches!(c, Content::Group { .. }));
+    let adj = of_kind(d, |c| matches!(c, Content::Adjustment(_)));
+    let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
+    let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
+    loop {
+        return match rng.below(16) {
+            0 | 1 => {
+                let parent = if rng.below(3) == 0 { pick(rng, &groups) } else { None };
+                let n = parent.map_or(d.layers().len(), |p| d.layer(p).unwrap().children().len());
+                Command::Insert { parent, index: rng.below(n as u32 + 1) as usize, layer: layer(rng, w, h, depth, 1) }
+            }
+            2 => Command::Remove(any(rng)),
+            3 => {
+                let parent = if rng.below(2) == 0 { pick(rng, &groups) } else { None };
+                Command::Move { id: any(rng), parent, index: rng.below(3) as usize }
+            }
+            4 => Command::Duplicate(any(rng)),
+            5 | 6 => {
+                let id = any(rng);
+                let Some(l) = d.layer(id) else { continue };
+                let mut s = LayerSettings::of(l);
+                match rng.below(7) {
+                    0 => s.visible = !s.visible,
+                    1 => s.opacity = rng.unit(),
+                    2 => s.blend = BlendMode::ALL[rng.below(19) as usize],
+                    3 => s.clip = !s.clip,
+                    4 => s.pass_through = !s.pass_through,
+                    5 => s.locked = !s.locked,
+                    _ => s.name = NAMES[rng.below(NAMES.len() as u32) as usize].to_string(),
+                }
+                Command::SetSettings { id, settings: s }
+            }
+            7 => match pick(rng, &px) {
+                Some(id) => Command::SetOffset { id, x: rng.below(w) as i32 - 10, y: rng.below(h) as i32 - 10 },
+                None => continue,
+            },
+            8 => match pick(rng, &px) {
+                Some(id) => {
+                    let (lw, lh) = (1 + rng.below(w), 1 + rng.below(h));
+                    let sparse = rng.below(2) == 0;
+                    Command::SetPixels { id, raster: picture(rng, lw, lh, depth, sparse) }
+                }
+                None => continue,
+            },
+            9 | 10 => match pick(rng, &px) {
+                Some(id) => {
+                    let Content::Pixels { raster, .. } = &d.layer(id).unwrap().content else { unreachable!() };
+                    let (rw, rh) = (raster.width(), raster.height());
+                    let (x, y) = (rng.below(rw), rng.below(rh));
+                    let (pw, ph) = (1 + rng.below((rw - x).min(48)), 1 + rng.below((rh - y).min(48)));
+                    let pixels = picture(rng, pw, ph, depth, false);
+                    Command::WritePixels { id, x: x as i32, y: y as i32, pixels }
+                }
+                None => continue,
+            },
+            11 => {
+                let m = (rng.below(4) != 0).then(|| {
+                    let (mw, mh) = (1 + rng.below(w), 1 + rng.below(h));
+                    let g = grey(rng, mw, mh, depth);
+                    let mut m = LayerMask::new(g, rng.below(w) as i32 - 5, rng.below(h) as i32 - 5);
+                    m.reveal_outside = rng.below(2) == 0;
+                    m
+                });
+                Command::SetMask { id: any(rng), mask: m }
+            }
+            12 => match pick(rng, &masked) {
+                Some(id) => {
+                    let r = &d.layer(id).unwrap().mask.as_ref().unwrap().raster;
+                    let (rw, rh) = (r.width(), r.height());
+                    let (x, y) = (rng.below(rw), rng.below(rh));
+                    let (pw, ph) = (1 + rng.below((rw - x).min(32)), 1 + rng.below((rh - y).min(32)));
+                    Command::WriteMask { id, x: x as i32, y: y as i32, pixels: grey(rng, pw, ph, depth) }
+                }
+                None => continue,
+            },
+            13 => match pick(rng, &adj) {
+                Some(id) => Command::SetStep { id, step: adjustment(rng) },
+                None => continue,
+            },
+            14 => Command::Replace { id: any(rng), layer: layer(rng, w, h, depth, 1) },
+            _ => match rng.below(3) {
+                0 => Command::SetDepth(if depth == Depth::U8 { Depth::U16 } else { Depth::U8 }),
+                1 => Command::SetMeta(full_meta(rng.next_u32() as u64)),
+                _ => Command::SetMeta(ImageMeta::default()),
+            },
+        };
     }
 }

@@ -1,0 +1,1471 @@
+//! Commands and history: every change to a document as a command that can be undone and redone.
+//!
+//! A [`History`] owns a [`Document`] and changes it only through [`Command`]s, grouped into named steps. Each step
+//! keeps what its commands replaced: the layer nodes they touched (cloned, their rasters sharing tiles with the
+//! document's), so a step costs about what it changed. Undoing a step puts back what it replaced, redoing it puts
+//! back what it made; both mark the canvas tiles they change ([`Document::changed_since`]), so a [`Renderer`]
+//! redraws only those.
+
+use super::script::{Entry as Entry2, Logged, Recorder};
+use super::*;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+/// Bytes counted for each record a step keeps, besides its tiles.
+const REC_BYTES: u64 = 64;
+/// Bytes counted for each layer node a record keeps (besides its name and tiles).
+const NODE_BYTES: u64 = 256;
+
+/// The settings of a layer that are not its content: what [`Command::SetSettings`] sets.
+///
+/// Make one from a layer with [`LayerSettings::of`] and change its fields.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct LayerSettings {
+    /// The name.
+    pub name: String,
+    /// Drawn or hidden.
+    pub visible: bool,
+    /// Locked (for editors).
+    pub locked: bool,
+    /// From 0 to 1.
+    pub opacity: f32,
+    /// The blend mode.
+    pub blend: BlendMode,
+    /// Clipped to the base below.
+    pub clip: bool,
+    /// Groups: drawn straight onto what is below (ignored for other kinds).
+    pub pass_through: bool,
+}
+
+impl LayerSettings {
+    /// A layer's settings.
+    pub fn of(l: &Layer) -> LayerSettings {
+        LayerSettings {
+            name: l.name.clone(),
+            visible: l.visible,
+            locked: l.locked,
+            opacity: l.opacity,
+            blend: l.blend,
+            clip: l.clip,
+            pass_through: matches!(l.content, Content::Group { pass_through: true, .. }),
+        }
+    }
+
+    fn apply(&self, l: &mut Layer) {
+        l.name.clone_from(&self.name);
+        (l.visible, l.locked, l.opacity, l.blend, l.clip) =
+            (self.visible, self.locked, self.opacity, self.blend, self.clip);
+        if let Content::Group { pass_through, .. } = &mut l.content {
+            *pass_through = self.pass_through;
+        }
+    }
+
+    /// Equal settings for this kind of layer (`pass_through` counts for groups only; opacities bit for bit).
+    fn same(&self, o: &LayerSettings, group: bool) -> bool {
+        self.name == o.name
+            && self.visible == o.visible
+            && self.locked == o.locked
+            && self.opacity.to_bits() == o.opacity.to_bits()
+            && self.blend == o.blend
+            && self.clip == o.clip
+            && (!group || self.pass_through == o.pass_through)
+    }
+}
+
+/// One change to a document, as [`History::apply`] takes it. Each does what the [`Document`] method of the same
+/// meaning does, and fails as it fails, changing nothing.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Command {
+    /// Adds a layer (and everything in it) at `index` of the stack of `parent` ([`Document::insert`]).
+    Insert {
+        /// The group to add it to (`None`: the document's own stack).
+        parent: Option<LayerId>,
+        /// Its place there (0: the bottom).
+        index: usize,
+        /// The layer.
+        layer: Layer,
+    },
+    /// Removes a layer with everything in it ([`Document::remove`]).
+    Remove(LayerId),
+    /// Moves a layer ([`Document::move_layer`]).
+    Move {
+        /// The layer.
+        id: LayerId,
+        /// The stack it goes to (`None`: the document's own).
+        parent: Option<LayerId>,
+        /// Its place there, counted once it has left its old place.
+        index: usize,
+    },
+    /// Adds a copy of a layer right above it ([`Document::duplicate`]).
+    Duplicate(LayerId),
+    /// Sets a layer's name, visibility, lock, opacity, blend mode, clipping and (groups) pass-through.
+    SetSettings {
+        /// The layer.
+        id: LayerId,
+        /// The new settings.
+        settings: LayerSettings,
+    },
+    /// Moves a pixel layer's pixels to `(x, y)` on the canvas.
+    SetOffset {
+        /// The layer.
+        id: LayerId,
+        /// The new left edge.
+        x: i32,
+        /// The new top edge.
+        y: i32,
+    },
+    /// Replaces a pixel layer's raster (converted to the document's format).
+    SetPixels {
+        /// The layer.
+        id: LayerId,
+        /// The new pixels.
+        raster: Raster,
+    },
+    /// Copies `pixels` (converted to the document's format) into a pixel layer's raster with their top-left pixel
+    /// at `(x, y)` in the raster's own coordinates; they must fit inside it. What painting gives.
+    WritePixels {
+        /// The layer.
+        id: LayerId,
+        /// The left edge in the raster.
+        x: i32,
+        /// The top edge.
+        y: i32,
+        /// The pixels written.
+        pixels: Raster,
+    },
+    /// Gives a layer a mask (its raster converted to the mask format), or removes it (`None`).
+    SetMask {
+        /// The layer.
+        id: LayerId,
+        /// The new mask.
+        mask: Option<LayerMask>,
+    },
+    /// Copies grey `pixels` into a layer's mask raster at `(x, y)` in the mask's own coordinates (they must fit).
+    WriteMask {
+        /// The layer.
+        id: LayerId,
+        /// The left edge in the mask.
+        x: i32,
+        /// The top edge.
+        y: i32,
+        /// The values written.
+        pixels: Raster,
+    },
+    /// Replaces an adjustment layer's step.
+    SetStep {
+        /// The layer.
+        id: LayerId,
+        /// The new step.
+        step: Step,
+    },
+    /// Replaces a layer with everything in it ([`Document::edit`] with the result given): what a change of a
+    /// layer's kind, or of the layers in a group, becomes.
+    Replace {
+        /// The layer (its id is kept).
+        id: LayerId,
+        /// What it becomes.
+        layer: Layer,
+    },
+    /// Replaces the document's metadata.
+    SetMeta(ImageMeta),
+    /// Changes the depth, converting every layer ([`Document::set_depth`]).
+    SetDepth(Depth),
+}
+
+impl Command {
+    /// The name of a step holding this command alone (`"add layer"`, `"paint"`, ...).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Insert { .. } => "add layer",
+            Command::Remove(_) => "remove layer",
+            Command::Move { .. } => "move layer",
+            Command::Duplicate(_) => "duplicate layer",
+            Command::SetSettings { .. } => "layer settings",
+            Command::SetOffset { .. } => "layer offset",
+            Command::SetPixels { .. } => "layer pixels",
+            Command::WritePixels { .. } => "paint",
+            Command::SetMask { .. } => "layer mask",
+            Command::WriteMask { .. } => "paint mask",
+            Command::SetStep { .. } => "adjustment",
+            Command::Replace { .. } => "edit layer",
+            Command::SetMeta(_) => "metadata",
+            Command::SetDepth(_) => "depth",
+        }
+    }
+}
+
+/// How much a [`History`] keeps: the oldest steps are dropped first when either limit is passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryLimits {
+    /// The most bytes its steps may keep (default 1 GiB): tiles the document no longer holds, and the layer
+    /// records. A step that alone holds more is dropped too, once it ends ([`History::oversize`] counts them).
+    pub max_bytes: u64,
+    /// The most steps kept, to undo and to redo (default 100).
+    pub max_steps: usize,
+}
+
+impl Default for HistoryLimits {
+    fn default() -> HistoryLimits {
+        HistoryLimits { max_bytes: 1 << 30, max_steps: 100 }
+    }
+}
+
+/// A step as [`History::steps`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepInfo {
+    /// Its name.
+    pub name: String,
+    /// The bytes counted for it.
+    pub bytes: u64,
+}
+
+/// What a record puts back: each is applied by swapping, giving the record that undoes it.
+#[derive(Clone, Debug)]
+enum Rec {
+    /// A layer to put back at a place (ids kept).
+    Put {
+        parent: Option<LayerId>,
+        index: usize,
+        layer: Layer,
+    },
+    /// A layer to take out.
+    Take(LayerId),
+    /// A layer to move back.
+    Move {
+        id: LayerId,
+        parent: Option<LayerId>,
+        index: usize,
+    },
+    Settings {
+        id: LayerId,
+        s: LayerSettings,
+    },
+    Offset {
+        id: LayerId,
+        x: i32,
+        y: i32,
+    },
+    /// A raster to swap in; `rect` (in its own coordinates) is the part that differs (`None`: all of it).
+    Raster {
+        id: LayerId,
+        raster: Raster,
+        rect: Option<Rect>,
+    },
+    /// A mask to swap in; with `rect`, only its raster differs, in that part.
+    Mask {
+        id: LayerId,
+        mask: Option<LayerMask>,
+        rect: Option<Rect>,
+    },
+    Step {
+        id: LayerId,
+        step: Step,
+    },
+    Replace {
+        id: LayerId,
+        layer: Layer,
+    },
+    Meta(ImageMeta),
+    /// The whole tree at a depth.
+    All {
+        depth: Depth,
+        layers: Vec<Layer>,
+    },
+}
+
+impl Rec {
+    /// Folds a later record of the same layer into this earlier one (both made by consecutive changes), keeping
+    /// what this one puts back: true when it could.
+    fn absorb(&mut self, later: &Rec) -> bool {
+        fn grow(a: &mut Option<Rect>, b: &Option<Rect>) {
+            *a = match (*a, b) {
+                (Some(x), Some(y)) => Some(bbox(x, *y)),
+                _ => None,
+            };
+        }
+        match (self, later) {
+            (Rec::Settings { id: a, .. }, Rec::Settings { id: b, .. })
+            | (Rec::Offset { id: a, .. }, Rec::Offset { id: b, .. })
+            | (Rec::Step { id: a, .. }, Rec::Step { id: b, .. }) => *a == *b,
+            (Rec::Meta(_), Rec::Meta(_)) => true,
+            (Rec::Raster { id: a, raster, rect }, Rec::Raster { id: b, raster: r2, rect: q }) if *a == *b => {
+                // a size change in between must mark the whole layer when undone
+                if (raster.width(), raster.height()) != (r2.width(), r2.height()) {
+                    *rect = None;
+                }
+                grow(rect, q);
+                true
+            }
+            (Rec::Mask { id: a, mask, rect }, Rec::Mask { id: b, mask: m2, rect: q }) if *a == *b => {
+                let same_shape = match (mask.as_ref(), m2.as_ref()) {
+                    (Some(x), Some(y)) => {
+                        (x.raster.width(), x.raster.height(), x.x, x.y, x.reveal_outside, x.enabled)
+                            == (y.raster.width(), y.raster.height(), y.x, y.y, y.reveal_outside, y.enabled)
+                    }
+                    _ => false,
+                };
+                if !same_shape {
+                    *rect = None;
+                }
+                grow(rect, q);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Every raster the record keeps.
+    fn rasters<'a>(&'a self, out: &mut Vec<&'a Raster>) {
+        fn layer<'a>(l: &'a Layer, out: &mut Vec<&'a Raster>) {
+            if let Content::Pixels { raster, .. } = &l.content {
+                out.push(raster);
+            }
+            if let Some(m) = &l.mask {
+                out.push(&m.raster);
+            }
+            for c in l.children() {
+                layer(c, out);
+            }
+        }
+        match self {
+            Rec::Put { layer: l, .. } | Rec::Replace { layer: l, .. } => layer(l, out),
+            Rec::All { layers, .. } => layers.iter().for_each(|l| layer(l, out)),
+            Rec::Raster { raster, .. } => out.push(raster),
+            Rec::Mask { mask: Some(m), .. } => out.push(&m.raster),
+            _ => {}
+        }
+    }
+
+    /// The bytes counted for the record besides its tiles.
+    fn overhead(&self) -> u64 {
+        fn layer(l: &Layer) -> u64 {
+            NODE_BYTES + l.name.len() as u64 + l.children().iter().map(layer).sum::<u64>()
+        }
+        REC_BYTES
+            + match self {
+                Rec::Put { layer: l, .. } | Rec::Replace { layer: l, .. } => layer(l),
+                Rec::All { layers, .. } => layers.iter().map(layer).sum(),
+                Rec::Settings { s, .. } => s.name.len() as u64,
+                Rec::Meta(m) => meta_bytes(m),
+                _ => 0,
+            }
+    }
+}
+
+/// The bytes of a metadata's variable parts.
+fn meta_bytes(m: &ImageMeta) -> u64 {
+    let icc = m.icc.as_ref().map_or(0, |p| p.name.len() + p.data.len());
+    let text: usize =
+        m.text.iter().map(|t| t.key.len() + t.value.len() + t.language.len() + t.translated_key.len() + 16).sum();
+    let chunks: usize = m.png_chunks.iter().map(|c| c.data.len() + 16).sum();
+    let segs: usize = m.jpeg_segments.iter().map(|c| c.data.len() + 16).sum();
+    (icc + text + chunks + segs + m.exif.as_ref().map_or(0, Vec::len)) as u64
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Entry {
+    name: String,
+    merge: Option<String>,
+    recs: Vec<Rec>,
+    bytes: u64,
+}
+
+/// A document with its history of changes (see the [module documentation](super) and the editor guide).
+///
+/// Every change goes through the history: the methods named as [`Document`]'s ([`push`](History::push),
+/// [`insert`](History::insert), [`edit`](History::edit), [`edit_pixels`](History::edit_pixels), ...) or
+/// [`apply`](History::apply) with a [`Command`]. A change made outside a step is a step of its own, named after
+/// it; [`begin`](History::begin) and [`end`](History::end) put several changes into one named step. Undo and redo
+/// go step by step, and mark the canvas tiles they change, so a [`Renderer`] redraws only those. Changes that
+/// change nothing (settings set to what they are) make no step.
+///
+/// Inside a step, a layer's raster (or mask) is kept once, as it was before the step's first change to it: a
+/// stroke of many small writes ([`Command::WritePixels`]) costs the tiles it touched, once. A step begun with
+/// [`begin_merging`](History::begin_merging) continues the newest step when that has the same merge key (for a
+/// slider dragged in many changes, say).
+///
+/// ```
+/// use brightkiln::imaging::doc::{Document, History, Layer};
+/// use brightkiln::imaging::{Depth, PixelFormat, Raster};
+///
+/// let doc = Document::new(4, 4, Depth::U8).unwrap();
+/// let mut h = History::new(doc.clone(), Default::default());
+/// let red = Raster::from_bytes(2, 2, PixelFormat::RGBA8, &[255, 0, 0, 255].repeat(4)).unwrap();
+/// let id = h.push(Layer::pixels("red", red)).unwrap();
+/// h.begin("fade");
+/// h.edit(id, |l| l.opacity = 0.5).unwrap();
+/// h.edit(id, |l| l.name = "faded".into()).unwrap();
+/// h.end().unwrap();
+/// assert_eq!(h.undo_name(), Some("fade"));
+/// assert!(h.undo().unwrap() && h.undo().unwrap());
+/// assert_eq!(*h.document(), doc);
+/// assert!(h.redo().unwrap());
+/// assert_eq!(h.document().layer(id).unwrap().name, "red");
+/// ```
+#[derive(Clone, Debug)]
+pub struct History {
+    pub(super) doc: Document,
+    limits: HistoryLimits,
+    pub(super) tracking: bool,
+    pub(super) undo: VecDeque<Entry>,
+    /// The next step to redo is the last.
+    pub(super) redo: Vec<Entry>,
+    open: Option<Entry>,
+    /// What was left to redo when the open step first changed something: dropped when the step ends, put back
+    /// when it is cancelled.
+    stash: Option<Vec<Entry>>,
+    /// How many records of the open step come from before it was opened (a merged step reopened).
+    open_from: usize,
+    nest: usize,
+    oversize: u64,
+    /// The script being recorded.
+    pub(super) rec: Option<Recorder>,
+}
+
+type Done = (Vec<Rec>, Option<LayerId>);
+
+impl History {
+    /// A history of `doc`, holding no steps yet.
+    pub fn new(doc: Document, limits: HistoryLimits) -> History {
+        History {
+            doc,
+            limits,
+            tracking: true,
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+            open: None,
+            stash: None,
+            open_from: 0,
+            nest: 0,
+            oversize: 0,
+            rec: None,
+        }
+    }
+
+    /// A document changed through the history's calls but keeping no steps (the C and Python documents with their
+    /// history off).
+    pub(crate) fn untracked(doc: Document) -> History {
+        let mut h = History::new(doc, HistoryLimits::default());
+        h.tracking = false;
+        h
+    }
+
+    /// Starts keeping steps with these limits (when already, only changes the limits).
+    pub(crate) fn track(&mut self, limits: HistoryLimits) {
+        self.tracking = true;
+        self.set_limits(limits);
+    }
+
+    /// Stops keeping steps, dropping every step (the open one too; its changes stay).
+    pub(crate) fn untrack(&mut self) {
+        self.clear();
+        self.stash = None;
+        self.open = None;
+        self.nest = 0;
+        self.tracking = false;
+    }
+
+    /// Whether steps are kept.
+    pub(crate) fn tracking(&self) -> bool {
+        self.tracking
+    }
+
+    /// The document as it is now.
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
+
+    /// The document, the history dropped.
+    pub fn into_document(self) -> Document {
+        self.doc
+    }
+
+    /// The limits.
+    pub fn limits(&self) -> HistoryLimits {
+        self.limits
+    }
+
+    /// Changes the limits, dropping the oldest steps until the history fits them.
+    pub fn set_limits(&mut self, limits: HistoryLimits) {
+        self.flush(None);
+        self.limits = limits;
+        self.log_entry(Entry2::Limits(limits));
+        self.account();
+    }
+
+    /// Drops every step to undo and redo (an open step stays open).
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    // ------------------------------------------------------------------ changes
+
+    /// Applies a command, as a step of its own unless a step is open; gives the id of the layer it added
+    /// ([`Command::Insert`], [`Command::Duplicate`]). Fails, changing nothing, as the document's method fails.
+    pub fn apply(&mut self, cmd: Command) -> Result<Option<LayerId>, ImagingError> {
+        self.flush(write_key(&cmd));
+        let before = self.doc.next_id;
+        let name = cmd.name();
+        let logged = self.rec.is_some().then(|| cmd.clone());
+        let (recs, id) = self.exec(cmd)?;
+        let changed = !recs.is_empty();
+        self.keep(name, recs);
+        if let (true, Some(c)) = (changed, logged) {
+            self.log(name, before, vec![logged_of(c, id)]);
+        }
+        Ok(id)
+    }
+
+    /// Applies commands in order as one step named `name` (or as part of the open step), giving each one's
+    /// result; when one fails, those before it are undone and nothing is kept.
+    pub fn apply_all(&mut self, name: &str, cmds: Vec<Command>) -> Result<Vec<Option<LayerId>>, ImagingError> {
+        self.flush(None);
+        let before = self.doc.next_id;
+        let mut all = Vec::new();
+        let mut ids = Vec::with_capacity(cmds.len());
+        let mut logged = Vec::new();
+        for c in cmds {
+            let copy = self.rec.is_some().then(|| c.clone());
+            match self.exec(c) {
+                Ok((recs, id)) => {
+                    if let (false, Some(c)) = (recs.is_empty(), copy) {
+                        logged.push(logged_of(c, id));
+                    }
+                    all.extend(recs);
+                    ids.push(id);
+                }
+                Err(e) => {
+                    self.revert(all)?;
+                    return Err(e);
+                }
+            }
+        }
+        self.keep(name, all);
+        self.log(name, before, logged);
+        Ok(ids)
+    }
+
+    /// [`Document::push`] as a command.
+    pub fn push(&mut self, layer: Layer) -> Result<LayerId, ImagingError> {
+        let index = self.doc.layers().len();
+        self.insert(None, index, layer)
+    }
+
+    /// [`Document::insert`] as a command.
+    pub fn insert(&mut self, parent: Option<LayerId>, index: usize, layer: Layer) -> Result<LayerId, ImagingError> {
+        Ok(self.apply(Command::Insert { parent, index, layer })?.expect("an added layer"))
+    }
+
+    /// [`Document::remove`] as a command.
+    pub fn remove(&mut self, id: LayerId) -> Result<(), ImagingError> {
+        self.apply(Command::Remove(id)).map(|_| ())
+    }
+
+    /// [`Document::move_layer`] as a command.
+    pub fn move_layer(&mut self, id: LayerId, parent: Option<LayerId>, index: usize) -> Result<(), ImagingError> {
+        self.apply(Command::Move { id, parent, index }).map(|_| ())
+    }
+
+    /// [`Document::duplicate`] as a command.
+    pub fn duplicate(&mut self, id: LayerId) -> Result<LayerId, ImagingError> {
+        Ok(self.apply(Command::Duplicate(id))?.expect("an added layer"))
+    }
+
+    /// [`Document::set_meta`] as a command.
+    pub fn set_meta(&mut self, meta: ImageMeta) -> Result<(), ImagingError> {
+        self.apply(Command::SetMeta(meta)).map(|_| ())
+    }
+
+    /// [`Document::set_depth`] as a command.
+    pub fn set_depth(&mut self, depth: Depth) -> Result<(), ImagingError> {
+        self.apply(Command::SetDepth(depth)).map(|_| ())
+    }
+
+    /// [`Document::edit`] through commands: what `f` changed becomes [`Command::SetSettings`],
+    /// [`Command::SetOffset`], [`Command::WritePixels`] (the tiles of the raster that changed), [`Command::SetMask`]
+    /// or [`Command::WriteMask`], and [`Command::SetStep`]; a change of kind or of the layers in a group becomes
+    /// [`Command::Replace`]. One step named `"edit layer"` unless a step is open.
+    pub fn edit(&mut self, id: LayerId, f: impl FnOnce(&mut Layer)) -> Result<(), ImagingError> {
+        let old = self.doc.layer(id).ok_or_else(|| no_layer(id))?;
+        let mut new = old.clone();
+        f(&mut new);
+        new.id = id;
+        let cmds = self.diff(old, new)?;
+        self.apply_all("edit layer", cmds).map(|_| ())
+    }
+
+    /// [`Document::edit_pixels`] as a command (one step named `"paint"` unless a step is open).
+    pub fn edit_pixels(
+        &mut self,
+        id: LayerId,
+        rect: Rect,
+        f: impl FnOnce(&mut Raster) -> Result<(), ImagingError>,
+    ) -> Result<(), ImagingError> {
+        self.flush(Some((id, false)));
+        let old = match self.doc.layer(id).map(|l| &l.content) {
+            Some(Content::Pixels { raster, .. }) => raster.clone(),
+            Some(_) => return Err(ImagingError::invalid("the layer holds no pixels")),
+            None => return Err(no_layer(id)),
+        };
+        self.doc.edit_pixels(id, rect, f)?;
+        if self.rec.is_some() {
+            if let Ok(new) = pixels_of(&self.doc, id) {
+                let l = written(&old, new, id, false);
+                let next = self.doc.next_id;
+                self.log("paint", next, l);
+            }
+        }
+        self.keep("paint", vec![Rec::Raster { id, raster: old, rect: Some(rect) }]);
+        Ok(())
+    }
+
+    /// [`Document::edit_mask`] as a command (one step named `"paint mask"` unless a step is open).
+    pub fn edit_mask(
+        &mut self,
+        id: LayerId,
+        rect: Rect,
+        f: impl FnOnce(&mut Raster) -> Result<(), ImagingError>,
+    ) -> Result<(), ImagingError> {
+        self.flush(Some((id, true)));
+        let old = self.doc.layer(id).ok_or_else(|| no_layer(id))?.mask.clone();
+        let Some(om) = &old else {
+            return Err(ImagingError::invalid(format!("layer {} has no mask", id.0)));
+        };
+        self.doc.edit_mask(id, rect, f)?;
+        if self.rec.is_some() {
+            if let Some(m) = self.doc.layer(id).and_then(|l| l.mask.as_ref()) {
+                let l = written(&om.raster, &m.raster, id, true);
+                let next = self.doc.next_id;
+                self.log("paint mask", next, l);
+            }
+        }
+        self.keep("paint mask", vec![Rec::Mask { id, mask: old, rect: Some(rect) }]);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ steps
+
+    /// Opens a step named `name`: every change until [`end`](History::end) goes into it. Inside an open step it
+    /// only counts one more `end` to come (the outer step's name is kept).
+    pub fn begin(&mut self, name: &str) {
+        self.open_step(name, None);
+    }
+
+    /// [`begin`](History::begin), but when no step is open, nothing is left to redo and the newest step has the
+    /// same merge key, that step is opened again and continued (its name becomes `name`).
+    pub fn begin_merging(&mut self, name: &str, key: &str) {
+        self.open_step(name, Some(key));
+    }
+
+    fn open_step(&mut self, name: &str, key: Option<&str>) {
+        self.nest += 1;
+        if self.nest > 1 {
+            return;
+        }
+        let again = key.is_some()
+            && self.redo.is_empty()
+            && self.undo.back().is_some_and(|s| s.merge.as_deref() == key && self.tracking);
+        let mut e = if again {
+            self.undo.pop_back().expect("checked")
+        } else {
+            Entry { name: String::new(), merge: key.map(str::to_string), recs: Vec::new(), bytes: 0 }
+        };
+        e.name = name.to_string();
+        self.open_from = e.recs.len();
+        self.open = Some(e);
+        self.log_open(name, key);
+    }
+
+    /// Ends the open step (one `end` per [`begin`](History::begin)). A step that changed nothing is not kept.
+    /// Fails when no step is open.
+    pub fn end(&mut self) -> Result<(), ImagingError> {
+        if self.nest == 0 {
+            return Err(ImagingError::invalid("no step is open"));
+        }
+        self.nest -= 1;
+        if self.nest == 0 {
+            self.close_open();
+        }
+        Ok(())
+    }
+
+    /// Undoes the changes of the open step (all of it, however many `begin`s opened it) and closes it, leaving
+    /// the history as it was before the step (a merged step opened again keeps what it had before, and what was
+    /// left to redo is there again). Fails when no step is open.
+    pub fn cancel(&mut self) -> Result<(), ImagingError> {
+        if self.nest == 0 {
+            return Err(ImagingError::invalid("no step is open"));
+        }
+        self.nest = 0;
+        self.log_close(false);
+        let mut e = self.open.take().expect("an open step");
+        let new = e.recs.split_off(self.open_from);
+        let r = self.revert(new);
+        if !e.recs.is_empty() {
+            self.undo.push_back(e);
+        }
+        if let Some(redo) = self.stash.take() {
+            self.redo = redo;
+        }
+        self.account();
+        r
+    }
+
+    /// Whether a step is open.
+    pub fn in_step(&self) -> bool {
+        self.nest > 0
+    }
+
+    /// Ends the open step if there is one, then undoes the newest step: false when there was none.
+    pub fn undo(&mut self) -> Result<bool, ImagingError> {
+        self.end_all();
+        let Some(mut e) = self.undo.pop_back() else { return Ok(false) };
+        let mut inv = Vec::with_capacity(e.recs.len());
+        for r in std::mem::take(&mut e.recs).into_iter().rev() {
+            match self.swap(r) {
+                Ok(i) => inv.push(i),
+                Err(err) => return Err(self.broken(err)),
+            }
+        }
+        inv.reverse();
+        e.recs = inv;
+        self.redo.push(e);
+        self.account();
+        self.log_entry(Entry2::Undo);
+        Ok(true)
+    }
+
+    /// Ends the open step if there is one (which leaves nothing to redo when it changed anything), then redoes the
+    /// step undone last: false when there was none.
+    pub fn redo(&mut self) -> Result<bool, ImagingError> {
+        self.end_all();
+        let Some(mut e) = self.redo.pop() else { return Ok(false) };
+        let mut inv = Vec::with_capacity(e.recs.len());
+        for r in std::mem::take(&mut e.recs) {
+            match self.swap(r) {
+                Ok(i) => inv.push(i),
+                Err(err) => return Err(self.broken(err)),
+            }
+        }
+        e.recs = inv;
+        self.undo.push_back(e);
+        self.account();
+        self.log_entry(Entry2::Redo);
+        Ok(true)
+    }
+
+    /// Whether there is a step to undo (an open step counts once it changed something).
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.open.as_ref().is_some_and(|e| !e.recs.is_empty())
+    }
+
+    /// Whether there is a step to redo.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// The name of the step [`undo`](History::undo) would undo (the open step's, when it changed something).
+    pub fn undo_name(&self) -> Option<&str> {
+        match &self.open {
+            Some(e) if !e.recs.is_empty() => Some(&e.name),
+            _ => self.undo.back().map(|e| e.name.as_str()),
+        }
+    }
+
+    /// The name of the step [`redo`](History::redo) would redo.
+    pub fn redo_name(&self) -> Option<&str> {
+        self.redo.last().map(|e| e.name.as_str())
+    }
+
+    /// The steps kept, in the order they were made: those to undo (oldest first), then those to redo (the next
+    /// first). The first [`undo_count`](History::undo_count) are the ones to undo. An open step is not listed.
+    pub fn steps(&self) -> Vec<StepInfo> {
+        self.undo
+            .iter()
+            .chain(self.redo.iter().rev())
+            .map(|e| StepInfo { name: e.name.clone(), bytes: e.bytes })
+            .collect()
+    }
+
+    /// How many steps there are to undo (an open step not counted).
+    pub fn undo_count(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// How many steps there are to redo.
+    pub fn redo_count(&self) -> usize {
+        self.redo.len()
+    }
+
+    /// The bytes counted for the steps kept (an open step is counted once it ends).
+    pub fn bytes(&self) -> u64 {
+        self.undo.iter().chain(&self.redo).map(|e| e.bytes).sum()
+    }
+
+    /// How many steps were dropped because each alone held more than [`HistoryLimits::max_bytes`].
+    pub fn oversize(&self) -> u64 {
+        self.oversize
+    }
+
+    // ------------------------------------------------------------------ internals
+
+    fn end_all(&mut self) {
+        if self.nest > 0 {
+            self.nest = 0;
+            self.close_open();
+        }
+    }
+
+    fn close_open(&mut self) {
+        self.log_close(true);
+        self.stash = None;
+        let Some(e) = self.open.take() else { return };
+        if !e.recs.is_empty() {
+            self.undo.push_back(e);
+            self.account();
+        }
+    }
+
+    /// Keeps the records of a change: into the open step, else as a step of its own.
+    fn keep(&mut self, name: &str, recs: Vec<Rec>) {
+        if !self.tracking || recs.is_empty() {
+            return;
+        }
+        if self.open.is_some() {
+            if self.stash.is_none() {
+                self.stash = Some(std::mem::take(&mut self.redo));
+            }
+        } else {
+            self.redo.clear();
+        }
+        let from = self.open_from;
+        match &mut self.open {
+            Some(e) => {
+                for r in recs {
+                    let merged = e.recs.len() > from && e.recs.last_mut().is_some_and(|last| last.absorb(&r));
+                    if !merged {
+                        e.recs.push(r);
+                    }
+                }
+            }
+            None => {
+                let mut e = Entry { name: name.to_string(), merge: None, recs: Vec::new(), bytes: 0 };
+                for r in recs {
+                    if !e.recs.last_mut().is_some_and(|last| last.absorb(&r)) {
+                        e.recs.push(r);
+                    }
+                }
+                self.undo.push_back(e);
+                self.account();
+            }
+        }
+    }
+
+    /// Undoes records (newest last) of changes not kept.
+    fn revert(&mut self, recs: Vec<Rec>) -> Result<(), ImagingError> {
+        for r in recs.into_iter().rev() {
+            if let Err(e) = self.swap(r) {
+                return Err(self.broken(e));
+            }
+        }
+        Ok(())
+    }
+
+    /// A record could not be put back (only running out of memory can do that): the history is dropped.
+    fn broken(&mut self, e: ImagingError) -> ImagingError {
+        self.clear();
+        self.stash = None;
+        self.open = None;
+        self.nest = 0;
+        e
+    }
+
+    /// Counts each step's bytes and drops the oldest steps (then the farthest to redo) until the limits hold.
+    ///
+    /// A tile counts once, for the newest step holding it in dropping order, and only when the document does not
+    /// hold it: dropping steps in that order then frees exactly what they count.
+    pub(super) fn account(&mut self) {
+        let mut held = HashMap::new();
+        for r in self.doc.rasters() {
+            for t in 0..r.tile_count() {
+                held.insert(Arc::as_ptr(r.tile(t)) as usize, usize::MAX);
+            }
+        }
+        let n = self.undo.len() + self.redo.len();
+        let mut bytes = vec![0u64; n];
+        let mut sizes: Vec<(usize, u64)> = Vec::new();
+        {
+            let order = self.undo.iter().chain(&self.redo);
+            for (k, e) in order.enumerate() {
+                let mut rs = Vec::new();
+                for r in &e.recs {
+                    bytes[k] += r.overhead();
+                    r.rasters(&mut rs);
+                }
+                for r in rs {
+                    for t in 0..r.tile_count() {
+                        let a = r.tile(t);
+                        let p = Arc::as_ptr(a) as usize;
+                        match held.get_mut(&p) {
+                            Some(o) if *o == usize::MAX => {}
+                            Some(o) => *o = k,
+                            None => {
+                                held.insert(p, k);
+                                sizes.push((p, a.len() as u64));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (p, s) in sizes {
+            bytes[held[&p]] += s;
+        }
+        for (e, b) in self.undo.iter_mut().chain(self.redo.iter_mut()).zip(bytes) {
+            e.bytes = b;
+        }
+        let mut total: u64 = self.bytes();
+        while total > self.limits.max_bytes || self.undo.len() + self.redo.len() > self.limits.max_steps {
+            let gone = if let Some(e) = self.undo.pop_front() {
+                e
+            } else if !self.redo.is_empty() {
+                self.redo.remove(0)
+            } else {
+                break;
+            };
+            if self.undo.is_empty() && self.redo.is_empty() && gone.bytes > self.limits.max_bytes {
+                self.oversize += 1;
+            }
+            total -= gone.bytes;
+        }
+    }
+
+    /// Applies a command to the document: the records that undo it (none when it changed nothing) and the id of a
+    /// layer it added.
+    fn exec(&mut self, cmd: Command) -> Result<Done, ImagingError> {
+        let d = &mut self.doc;
+        Ok(match cmd {
+            Command::Insert { parent, index, layer } => {
+                let id = d.insert(parent, index, layer)?;
+                (vec![Rec::Take(id)], Some(id))
+            }
+            Command::Remove(id) => {
+                let (parent, index) = d.find(id)?;
+                let layer = d.remove(id)?;
+                (vec![Rec::Put { parent, index, layer }], None)
+            }
+            Command::Move { id, parent, index } => {
+                let (p0, i0) = d.find(id)?;
+                if (p0, i0) == (parent, index) {
+                    d.check_parent(parent)?;
+                    return Ok((Vec::new(), None));
+                }
+                d.move_layer(id, parent, index)?;
+                (vec![Rec::Move { id, parent: p0, index: i0 }], None)
+            }
+            Command::Duplicate(id) => {
+                let c = d.duplicate(id)?;
+                (vec![Rec::Take(c)], Some(c))
+            }
+            Command::SetSettings { id, settings } => {
+                let l = d.layer(id).ok_or_else(|| no_layer(id))?;
+                let old = LayerSettings::of(l);
+                if old.same(&settings, matches!(l.content, Content::Group { .. })) {
+                    return Ok((Vec::new(), None));
+                }
+                d.edit(id, |l| settings.apply(l))?;
+                (vec![Rec::Settings { id, s: old }], None)
+            }
+            Command::SetOffset { id, x, y } => {
+                let (x0, y0) = match &d.layer(id).ok_or_else(|| no_layer(id))?.content {
+                    Content::Pixels { x, y, .. } => (*x, *y),
+                    _ => return Err(ImagingError::invalid("the layer holds no pixels")),
+                };
+                if (x0, y0) == (x, y) {
+                    return Ok((Vec::new(), None));
+                }
+                d.edit(id, |l| {
+                    if let Content::Pixels { x: a, y: b, .. } = &mut l.content {
+                        (*a, *b) = (x, y);
+                    }
+                })?;
+                (vec![Rec::Offset { id, x: x0, y: y0 }], None)
+            }
+            Command::SetPixels { id, raster } => {
+                let old = pixels_of(d, id)?.clone();
+                let new = if raster.format() == d.format() {
+                    raster
+                } else {
+                    raster.convert(d.format(), &ConvertOptions::default())?
+                };
+                let rect = if (old.width(), old.height()) == (new.width(), new.height()) {
+                    match diff_rect(&old, &new) {
+                        None => return Ok((Vec::new(), None)),
+                        r => r,
+                    }
+                } else {
+                    None
+                };
+                let mark = rect.unwrap_or(old.bounds());
+                d.edit_pixels(id, mark, |r| {
+                    *r = new;
+                    Ok(())
+                })?;
+                (vec![Rec::Raster { id, raster: old, rect }], None)
+            }
+            Command::WritePixels { id, x, y, pixels } => {
+                let old = pixels_of(d, id)?.clone();
+                let fmt = d.format();
+                let rect = Rect { x, y, w: pixels.width() as i32, h: pixels.height() as i32 };
+                inside(rect, &old, "the pixels")?;
+                let px =
+                    if pixels.format() == fmt { pixels } else { pixels.convert(fmt, &ConvertOptions::default())? };
+                let stride = rect.w as usize * fmt.bytes_per_pixel();
+                d.edit_pixels(id, rect, |r| r.write_rect(rect, fmt, &px.to_bytes(), stride))?;
+                (vec![Rec::Raster { id, raster: old, rect: Some(rect) }], None)
+            }
+            Command::SetMask { id, mask } => {
+                let l = d.layer(id).ok_or_else(|| no_layer(id))?;
+                if l.mask == mask {
+                    return Ok((Vec::new(), None));
+                }
+                let old = l.mask.clone();
+                d.edit(id, |l| l.mask = mask)?;
+                (vec![Rec::Mask { id, mask: old, rect: None }], None)
+            }
+            Command::WriteMask { id, x, y, pixels } => {
+                let old = d.layer(id).ok_or_else(|| no_layer(id))?.mask.clone();
+                let Some(m) = &old else {
+                    return Err(ImagingError::invalid(format!("layer {} has no mask", id.0)));
+                };
+                let fmt = d.mask_format();
+                let rect = Rect { x, y, w: pixels.width() as i32, h: pixels.height() as i32 };
+                inside(rect, &m.raster, "the mask values")?;
+                let px =
+                    if pixels.format() == fmt { pixels } else { pixels.convert(fmt, &ConvertOptions::default())? };
+                let stride = rect.w as usize * fmt.bytes_per_pixel();
+                d.edit_mask(id, rect, |r| r.write_rect(rect, fmt, &px.to_bytes(), stride))?;
+                (vec![Rec::Mask { id, mask: old, rect: Some(rect) }], None)
+            }
+            Command::SetStep { id, step } => {
+                let old = match &d.layer(id).ok_or_else(|| no_layer(id))?.content {
+                    Content::Adjustment(s) => s.clone(),
+                    _ => return Err(ImagingError::invalid(format!("layer {} is not an adjustment", id.0))),
+                };
+                if old == step {
+                    return Ok((Vec::new(), None));
+                }
+                d.edit(id, |l| l.content = Content::Adjustment(step))?;
+                (vec![Rec::Step { id, step: old }], None)
+            }
+            Command::Replace { id, layer } => {
+                let old = d.replace(id, layer)?;
+                (vec![Rec::Replace { id, layer: old }], None)
+            }
+            Command::SetMeta(m) => {
+                if *d.meta() == m {
+                    return Ok((Vec::new(), None));
+                }
+                let old = std::mem::replace(&mut d.meta, m);
+                (vec![Rec::Meta(old)], None)
+            }
+            Command::SetDepth(depth) => {
+                if depth == d.depth() {
+                    return Ok((Vec::new(), None));
+                }
+                let old = (d.depth(), d.layers.clone());
+                d.set_depth(depth)?;
+                (vec![Rec::All { depth: old.0, layers: old.1 }], None)
+            }
+        })
+    }
+
+    /// Applies a record (what it puts back), giving the record that undoes that.
+    fn swap(&mut self, rec: Rec) -> Result<Rec, ImagingError> {
+        let d = &mut self.doc;
+        Ok(match rec {
+            Rec::Put { parent, index, layer } => Rec::Take(d.put_back(parent, index, layer)?),
+            Rec::Take(id) => {
+                let (parent, index) = d.find(id)?;
+                Rec::Put { parent, index, layer: d.remove(id)? }
+            }
+            Rec::Move { id, parent, index } => {
+                let (p0, i0) = d.find(id)?;
+                d.move_layer(id, parent, index)?;
+                Rec::Move { id, parent: p0, index: i0 }
+            }
+            Rec::Settings { id, s } => {
+                let old = LayerSettings::of(d.layer(id).ok_or_else(|| no_layer(id))?);
+                d.edit(id, |l| s.apply(l))?;
+                Rec::Settings { id, s: old }
+            }
+            Rec::Offset { id, x, y } => {
+                let mut old = (0, 0);
+                d.edit(id, |l| {
+                    if let Content::Pixels { x: a, y: b, .. } = &mut l.content {
+                        old = (*a, *b);
+                        (*a, *b) = (x, y);
+                    }
+                })?;
+                Rec::Offset { id, x: old.0, y: old.1 }
+            }
+            Rec::Raster { id, raster, rect } => {
+                let mut old = None;
+                let mark = rect.unwrap_or(raster.bounds());
+                let resize = pixels_of(d, id)?.bounds() != raster.bounds();
+                if rect.is_none() && !resize {
+                    // the whole layer differs: mark all of it (edit_pixels marks the rectangle given)
+                    d.edit(id, |l| {
+                        if let Content::Pixels { raster: r, .. } = &mut l.content {
+                            old = Some(std::mem::replace(r, raster));
+                        }
+                    })?;
+                } else {
+                    d.edit_pixels(id, mark, |r| {
+                        old = Some(std::mem::replace(r, raster));
+                        Ok(())
+                    })?;
+                }
+                Rec::Raster { id, raster: old.expect("a pixel layer"), rect }
+            }
+            Rec::Mask { id, mask, rect } => match (rect, mask) {
+                (Some(rc), Some(m)) => {
+                    let mut old = None;
+                    let LayerMask { raster: mr, x, y, reveal_outside, enabled } = m;
+                    d.edit_mask(id, rc, |r| {
+                        old = Some(std::mem::replace(r, mr));
+                        Ok(())
+                    })?;
+                    let raster = old.expect("a mask");
+                    Rec::Mask { id, mask: Some(LayerMask { raster, x, y, reveal_outside, enabled }), rect }
+                }
+                (_, mask) => {
+                    let mut old = None;
+                    d.edit(id, |l| old = Some(std::mem::replace(&mut l.mask, mask)))?;
+                    Rec::Mask { id, mask: old.expect("edited"), rect: None }
+                }
+            },
+            Rec::Step { id, step } => {
+                let mut old = None;
+                d.edit(id, |l| {
+                    if let Content::Adjustment(s) = &mut l.content {
+                        old = Some(std::mem::replace(s, step));
+                    }
+                })?;
+                Rec::Step { id, step: old.ok_or_else(|| ImagingError::invalid("not an adjustment"))? }
+            }
+            Rec::Replace { id, layer } => Rec::Replace { id, layer: d.replace(id, layer)? },
+            Rec::Meta(m) => Rec::Meta(std::mem::replace(&mut d.meta, m)),
+            Rec::All { depth, layers } => {
+                let (depth, layers) = d.swap_all(depth, layers);
+                Rec::All { depth, layers }
+            }
+        })
+    }
+
+    /// What `f` changed in a layer, as commands.
+    fn diff(&self, old: &Layer, mut new: Layer) -> Result<Vec<Command>, ImagingError> {
+        let id = old.id;
+        let (fmt, mfmt) = (self.doc.format(), self.doc.mask_format());
+        if let Content::Pixels { raster, .. } = &mut new.content {
+            if raster.format() != fmt {
+                *raster = raster.convert(fmt, &ConvertOptions::default())?;
+            }
+        }
+        if let Some(m) = &mut new.mask {
+            if m.raster.format() != mfmt {
+                m.raster = m.raster.convert(mfmt, &ConvertOptions::default())?;
+            }
+        }
+        let content = match (&old.content, &new.content) {
+            (Content::Pixels { .. }, Content::Pixels { .. }) | (Content::Adjustment(_), Content::Adjustment(_)) => true,
+            (Content::Group { children: a, .. }, Content::Group { children: b, .. }) => a == b,
+            _ => false,
+        };
+        if !content {
+            return Ok(vec![Command::Replace { id, layer: new }]);
+        }
+        let mut out = Vec::new();
+        let s = LayerSettings::of(&new);
+        if !LayerSettings::of(old).same(&s, matches!(old.content, Content::Group { .. })) {
+            out.push(Command::SetSettings { id, settings: s });
+        }
+        match (&old.content, new.content) {
+            (Content::Pixels { raster: a, x: x0, y: y0 }, Content::Pixels { raster: b, x, y }) => {
+                if (*x0, *y0) != (x, y) {
+                    out.push(Command::SetOffset { id, x, y });
+                }
+                out.extend(pixel_change(
+                    a,
+                    b,
+                    |pixels, x, y| Command::WritePixels { id, x, y, pixels },
+                    |raster| Command::SetPixels { id, raster },
+                )?);
+            }
+            (Content::Adjustment(a), Content::Adjustment(b)) if *a != b => out.push(Command::SetStep { id, step: b }),
+            _ => {}
+        }
+        match (&old.mask, new.mask) {
+            (a, b) if *a == b => {}
+            (Some(a), Some(b))
+                if (a.x, a.y, a.reveal_outside, a.enabled, a.raster.bounds())
+                    == (b.x, b.y, b.reveal_outside, b.enabled, b.raster.bounds()) =>
+            {
+                let LayerMask { raster: br, x, y, reveal_outside, enabled } = b;
+                out.extend(pixel_change(
+                    &a.raster,
+                    br,
+                    |pixels, x, y| Command::WriteMask { id, x, y, pixels },
+                    |raster| Command::SetMask { id, mask: Some(LayerMask { raster, x, y, reveal_outside, enabled }) },
+                )?);
+            }
+            (_, b) => out.push(Command::SetMask { id, mask: b }),
+        }
+        Ok(out)
+    }
+
+    /// For tests: the bytes of the tiles the steps keep that the document does not hold, each counted once.
+    #[cfg(test)]
+    pub(crate) fn held_exact(&self) -> u64 {
+        let mut doc = std::collections::HashSet::new();
+        for r in self.doc.rasters() {
+            for t in 0..r.tile_count() {
+                doc.insert(Arc::as_ptr(r.tile(t)) as usize);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut total = 0;
+        for e in self.undo.iter().chain(&self.redo) {
+            let mut rs = Vec::new();
+            e.recs.iter().for_each(|r| r.rasters(&mut rs));
+            for r in rs {
+                for t in 0..r.tile_count() {
+                    let p = Arc::as_ptr(r.tile(t)) as usize;
+                    if !doc.contains(&p) && seen.insert(p) {
+                        total += r.tile(t).len() as u64;
+                    }
+                }
+            }
+        }
+        total
+    }
+}
+
+/// The name and merge key of the open step.
+impl History {
+    pub(super) fn open_name(&self) -> Option<(String, Option<String>)> {
+        self.open.as_ref().filter(|_| self.nest > 0).map(|e| (e.name.clone(), e.merge.clone()))
+    }
+}
+
+/// The raster a write command goes to: a layer's pixels (`false`) or mask (`true`).
+fn write_key(c: &Command) -> Option<(LayerId, bool)> {
+    match c {
+        Command::WritePixels { id, .. } => Some((*id, false)),
+        Command::WriteMask { id, .. } => Some((*id, true)),
+        _ => None,
+    }
+}
+
+/// A command applied, as the recorder takes it (writes by their rectangle).
+fn logged_of(c: Command, made: Option<LayerId>) -> Logged {
+    match c {
+        Command::WritePixels { id, x, y, pixels } => {
+            Logged::Write(id, Rect { x, y, w: pixels.width() as i32, h: pixels.height() as i32 }, false)
+        }
+        Command::WriteMask { id, x, y, pixels } => {
+            Logged::Write(id, Rect { x, y, w: pixels.width() as i32, h: pixels.height() as i32 }, true)
+        }
+        c => Logged::Cmd(Box::new(c), made),
+    }
+}
+
+/// What a change of a raster through a closure records: a write of the pixels that differ, or (another size)
+/// the raster as it is now.
+fn written(old: &Raster, new: &Raster, id: LayerId, mask: bool) -> Vec<Logged> {
+    if old.bounds() != new.bounds() || old.format() != new.format() {
+        // another size: the raster (for a mask, the mask as the document holds it: the recorder looks it up)
+        let cmd =
+            if mask { Command::SetMask { id, mask: None } } else { Command::SetPixels { id, raster: new.clone() } };
+        return vec![Logged::Cmd(Box::new(cmd), None)];
+    }
+    match pixel_bbox(old, new) {
+        Some(r) => vec![Logged::Write(id, r, mask)],
+        None => Vec::new(),
+    }
+}
+
+/// The bounding box of the pixels where two rasters of one size and format differ (`None`: equal).
+fn pixel_bbox(a: &Raster, b: &Raster) -> Option<Rect> {
+    let bpp = a.format().bytes_per_pixel();
+    let mut r: Option<Rect> = None;
+    for t in 0..a.tile_count() {
+        let (x, y) = (a.tile(t), b.tile(t));
+        if Arc::ptr_eq(x, y) || x == y {
+            continue;
+        }
+        let tr = a.tile_rect(t);
+        let row = tr.w as usize * bpp;
+        for j in 0..tr.h as usize {
+            let (p, q) = (&x[j * row..(j + 1) * row], &y[j * row..(j + 1) * row]);
+            if p == q {
+                continue;
+            }
+            let first = p.iter().zip(q).position(|(u, v)| u != v).unwrap_or(0) / bpp;
+            let last = row / bpp - 1 - p.iter().rev().zip(q.iter().rev()).position(|(u, v)| u != v).unwrap_or(0) / bpp;
+            let pr = Rect { x: tr.x + first as i32, y: tr.y + j as i32, w: (last - first + 1) as i32, h: 1 };
+            r = Some(r.map_or(pr, |q| bbox(q, pr)));
+        }
+    }
+    r
+}
+
+/// A raster's change as one write of the tiles that differ (sizes equal) or a replacement; none when equal.
+fn pixel_change(
+    a: &Raster,
+    b: Raster,
+    write: impl FnOnce(Raster, i32, i32) -> Command,
+    set: impl FnOnce(Raster) -> Command,
+) -> Result<Option<Command>, ImagingError> {
+    if a.bounds() != b.bounds() || a.format() != b.format() {
+        return Ok(Some(set(b)));
+    }
+    let Some(rc) = diff_rect(a, &b) else { return Ok(None) };
+    if rc == b.bounds() {
+        return Ok(Some(set(b)));
+    }
+    Ok(Some(write(crop(&b, rc)?, rc.x, rc.y)))
+}
+
+/// The bounding box of the tiles where two rasters of one size and format differ (`None`: equal).
+pub(super) fn diff_rect(a: &Raster, b: &Raster) -> Option<Rect> {
+    let mut r: Option<Rect> = None;
+    for t in 0..a.tile_count() {
+        let (x, y) = (a.tile(t), b.tile(t));
+        if !(Arc::ptr_eq(x, y) || x == y) {
+            let tr = a.tile_rect(t);
+            r = Some(r.map_or(tr, |q| bbox(q, tr)));
+        }
+    }
+    r
+}
+
+pub(super) fn bbox(a: Rect, b: Rect) -> Rect {
+    let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+    let (x1, y1) = ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h));
+    Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+/// A rectangle of a raster as a raster of its own.
+pub(super) fn crop(r: &Raster, rc: Rect) -> Result<Raster, ImagingError> {
+    let fmt = r.format();
+    let stride = rc.w as usize * fmt.bytes_per_pixel();
+    let mut buf = crate::imaging::raster::alloc_zeroed(stride * rc.h as usize)?;
+    r.read_rect(rc, fmt, &mut buf, stride)?;
+    Raster::from_bytes(rc.w as u32, rc.h as u32, fmt, &buf)
+}
+
+fn inside(rc: Rect, r: &Raster, what: &str) -> Result<(), ImagingError> {
+    let fits = rc.x >= 0
+        && rc.y >= 0
+        && rc.x as i64 + rc.w as i64 <= r.width() as i64
+        && rc.y as i64 + rc.h as i64 <= r.height() as i64;
+    if fits {
+        Ok(())
+    } else {
+        Err(ImagingError::invalid(format!(
+            "{what} ({} x {} at {}, {}) do not fit in the {} x {} raster",
+            rc.w,
+            rc.h,
+            rc.x,
+            rc.y,
+            r.width(),
+            r.height()
+        )))
+    }
+}
+
+fn pixels_of(d: &Document, id: LayerId) -> Result<&Raster, ImagingError> {
+    match &d.layer(id).ok_or_else(|| no_layer(id))?.content {
+        Content::Pixels { raster, .. } => Ok(raster),
+        _ => Err(ImagingError::invalid(format!("layer {} holds no pixels", id.0))),
+    }
+}
+
+impl Document {
+    /// Every raster of the document (pixels and masks).
+    fn rasters(&self) -> Vec<&Raster> {
+        let mut out = Vec::new();
+        fn walk<'a>(s: &'a [Layer], out: &mut Vec<&'a Raster>) {
+            for l in s {
+                if let Content::Pixels { raster, .. } = &l.content {
+                    out.push(raster);
+                }
+                if let Some(m) = &l.mask {
+                    out.push(&m.raster);
+                }
+                walk(l.children(), out);
+            }
+        }
+        walk(&self.layers, &mut out);
+        out
+    }
+
+    /// Puts a layer taken out back at a place, its ids kept (they are not in the document).
+    fn put_back(&mut self, parent: Option<LayerId>, index: usize, mut layer: Layer) -> Result<LayerId, ImagingError> {
+        let depth = self.check_parent(parent)?;
+        let len = self.stack(parent).map_or(0, <[Layer]>::len);
+        if index > len {
+            return Err(ImagingError::invalid(format!("the stack has {len} layers: no place {index}")));
+        }
+        let mut keep = HashSet::new();
+        subtree_ids(&layer, &mut keep);
+        self.normalize(&mut layer, depth + 1, &keep)?;
+        let id = layer.id;
+        let before = self.affected(parent, index, None);
+        self.stack_mut(parent).insert(index, layer);
+        let after = self.affected(parent, index, Some(index));
+        self.mark([before, after].concat());
+        Ok(id)
+    }
+
+    /// Replaces a layer with `layer` (given the layer's id), keeping the ids in `layer` that no other layer of the
+    /// document has and that the document has given before (below `next_id`); gives the layer replaced.
+    fn replace(&mut self, id: LayerId, mut layer: Layer) -> Result<Layer, ImagingError> {
+        let (parent, i) = self.find(id)?;
+        let depth = self.check_parent(parent)?;
+        let mut old_ids = HashSet::new();
+        subtree_ids(&self.stack(parent).expect("the layer's stack")[i], &mut old_ids);
+        layer.id = id;
+        let mut keep = HashSet::new();
+        subtree_ids(&layer, &mut keep);
+        let next = self.next_id;
+        keep.retain(|i| i.0 != 0 && i.0 < next);
+        for other in self.ids() {
+            if !old_ids.contains(&other) {
+                keep.remove(&other);
+            }
+        }
+        self.normalize(&mut layer, depth + 1, &keep)?;
+        let before = self.affected(parent, i, Some(i));
+        let old = std::mem::replace(&mut self.stack_mut(parent)[i], layer);
+        let after = self.affected(parent, i, Some(i));
+        self.mark([before, after].concat());
+        Ok(old)
+    }
+
+    /// Swaps the whole tree and depth (both already in that depth's formats), marking the whole canvas.
+    fn swap_all(&mut self, depth: Depth, layers: Vec<Layer>) -> (Depth, Vec<Layer>) {
+        let old = (self.depth, std::mem::replace(&mut self.layers, layers));
+        self.depth = depth;
+        self.mark(vec![None]);
+        old
+    }
+}
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

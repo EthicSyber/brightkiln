@@ -15,7 +15,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "files/scene.bkimage", "files/preview.png", "files/scene.jpg", "files/layers/01-sky.png",
          "files/layers/02-sun.png", "files/layers/03-stripes.png", "files/layers/04-far hill.png",
          "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip", "openraster/scene.ora",
-         "openraster/flat.png", "psd/scene.psd", "psd/composite.png"}
+         "openraster/flat.png", "psd/scene.psd", "psd/composite.png", "history/edited.png", "history/undone.png",
+         "history/redone.png", "history/session.json", "history/played.png"}
 
 
 def tree(folder):

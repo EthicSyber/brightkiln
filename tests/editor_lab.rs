@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, and OpenRaster, 1b2b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, and its script, 2a2). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -56,6 +56,33 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     assert!(lines.contains(&"3 pixels \"stripes\" multiply 0.500 clipped".to_string()), "{lines:?}");
     assert!(lines.contains(&"  5 pixels \"far hill\" normal 1.000 masked".to_string()), "{lines:?}");
     assert!(lines.contains(&"hiding warm changed 2 tiles".to_string()));
+    // the history (2a1)
+    let k = lines.iter().position(|l| l.starts_with("history: 5 steps")).unwrap();
+    assert_eq!(
+        lines[k..k + 11],
+        [
+            "history: 5 steps, 282338 bytes",
+            "  brush: 204864 bytes",
+            "  move sun: 64 bytes",
+            "  opacity: 213 bytes",
+            "  hide warm: 68 bytes",
+            "  remove near hill: 77129 bytes",
+            "undo \"remove near hill\": 2 tiles changed",
+            "undo \"hide warm\": 2 tiles changed",
+            "redo \"hide warm\": 2 tiles changed",
+            "renderer: 8 tiles drawn",
+            "history: 4 to undo, 1 to redo",
+        ]
+    );
+    // the session as a script (2a2)
+    assert!(lines[k + 11].starts_with("session.json: ") && lines[k + 11].ends_with(" bytes, 10 entries"), "{lines:?}");
+    assert_eq!(lines[k + 12..k + 14], ["played back: the same document", "hiding warm changed 2 tiles"]);
+    let played = fs::read(a.0.join("history/played.png")).unwrap();
+    assert_eq!(played, fs::read(a.0.join("history/redone.png")).unwrap());
+    let undone = brightkiln::imaging::open(a.0.join("history/undone.png"), &Default::default()).unwrap().raster;
+    let edited = brightkiln::imaging::open(a.0.join("history/edited.png"), &Default::default()).unwrap().raster;
+    assert_eq!(undone.width(), 320);
+    assert_ne!(undone.to_bytes(), edited.to_bytes());
     assert!(lines.contains(&"renderer: 4 tiles drawn, 2 kept".to_string()));
     editor_lab::run(&b.0, 0).unwrap();
     let (ta, tb) = (tree(&a.0), tree(&b.0));
@@ -77,6 +104,11 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "files/preview.png",
             "files/scene.bkimage",
             "files/scene.jpg",
+            "history/edited.png",
+            "history/played.png",
+            "history/redone.png",
+            "history/session.json",
+            "history/undone.png",
             "openraster/flat.png",
             "openraster/scene.ora",
             "psd/composite.png",

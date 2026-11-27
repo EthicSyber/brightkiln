@@ -1,0 +1,766 @@
+//! The text form of session scripts (`brightkiln_session`, 0.34 2a2): a script's canvas, limits and entries (steps
+//! of commands, undos, redos), read and written with the field visitors of the other text forms, so every error
+//! carries a line, a column and a key path. Pixels are PNG files, inline as base64 or beside the script.
+
+use super::io::{one, payload, text_struct, variant, Ctx, Obj, Picture, Text};
+use super::{folder_of, header, layout, read_bytes, read_with, save_file, write_with, LoadOptions, Sources};
+use crate::data::{base64_decode, base64_encode, DataError, Document as DataDoc, Node, NodeId, Value};
+use crate::imaging::batch::Step;
+use crate::imaging::composite::BlendMode;
+use crate::imaging::doc::{
+    meta_of, meta_rec, Command, Content, HistoryLimits, Layer, LayerId, LayerMask, LayerSettings, Recorded, Script,
+    ScriptEntry as Entry, ScriptSaveOptions,
+};
+use crate::imaging::{Depth, EncodeOptions, ImageMeta, Raster};
+use std::collections::HashMap;
+use std::path::Path;
+
+// ------------------------------------------------------------------ values
+
+/// Bytes as a base64 string.
+#[derive(Clone, Debug, Default)]
+struct B64(Vec<u8>);
+
+impl Text for B64 {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<B64> {
+        let s = String::get(c, n)?;
+        match base64_decode(&s) {
+            Ok(b) => Some(B64(b)),
+            Err(e) => {
+                c.fail(n, e.message);
+                None
+            }
+        }
+    }
+    fn put(&self, _: &mut Ctx<'_>) -> Option<Value> {
+        Some(Value::String(base64_encode(&self.0)))
+    }
+    fn same(&self, o: &B64) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// Pixels: `{"png": base64}` (a PNG file inline) or `{"file": path}` (an image file beside the script, written
+/// so when [`Sources`] holds the raster's path).
+#[derive(Clone, Debug)]
+struct Pix(Raster);
+
+impl Default for Pix {
+    fn default() -> Pix {
+        Pix(Raster::new(1, 1, crate::imaging::PixelFormat::RGBA8).expect("one pixel"))
+    }
+}
+
+impl Text for Pix {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<Pix> {
+        let mut o = Obj::new(c, Some(n))?;
+        let k = o.pick(&["png", "file"], "pixels");
+        let raster = match k {
+            Some("png") => {
+                let mut b = B64::default();
+                o.req("png", &mut b);
+                let open = o.c.read_env().map(|e| e.open).unwrap_or_default();
+                if o.c.failed() {
+                    return None;
+                }
+                match crate::imaging::decode(&b.0, &open) {
+                    Ok(d) => Some(d.raster),
+                    Err(e) => {
+                        let at = n.get("png").unwrap_or(n);
+                        o.c.key("png", |c| c.fail(at, format!("the PNG data: {}", e.message)));
+                        None
+                    }
+                }
+            }
+            Some(_) => {
+                let at = n.get("file")?;
+                o.know(&["file"]);
+                o.c.key("file", |c| Picture::get(c, at)).map(|p| p.0)
+            }
+            None => None,
+        };
+        o.finish()?;
+        raster.map(Pix)
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        let path = c.write_env().and_then(|w| w.sources).and_then(|s| s.image_path(&self.0)).map(Path::to_path_buf);
+        if let Some(p) = path {
+            let v = c.key("file", |c| p.put(c))?;
+            return Some(one("file", v));
+        }
+        match png_bytes(&self.0) {
+            Ok(b) => Some(one("png", Value::String(base64_encode(&b)))),
+            Err(e) => {
+                c.fail_plain(format!("the pixels could not be written as PNG: {}", e.message));
+                None
+            }
+        }
+    }
+    fn same(&self, o: &Pix) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// A raster as a PNG file, every sample kept (no reduction, no colour tag).
+fn png_bytes(r: &Raster) -> Result<Vec<u8>, crate::imaging::ImagingError> {
+    let o = crate::imaging::png::EncodeOptions { reduce: false, write_color_tag: false, ..Default::default() };
+    crate::imaging::encode(r, &ImageMeta::default(), &EncodeOptions::Png(o))
+}
+
+/// 8 or 16 bits.
+#[derive(Clone, Copy, Debug)]
+struct Bits(Depth);
+
+impl Default for Bits {
+    fn default() -> Bits {
+        Bits(Depth::U8)
+    }
+}
+
+impl Text for Bits {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<Bits> {
+        match u8::get(c, n)? {
+            8 => Some(Bits(Depth::U8)),
+            16 => Some(Bits(Depth::U16)),
+            v => {
+                c.fail(n, format!("a depth is 8 or 16, not {v}"));
+                None
+            }
+        }
+    }
+    fn put(&self, _: &mut Ctx<'_>) -> Option<Value> {
+        Some(Value::Int(if self.0 == Depth::U16 { 16 } else { 8 }))
+    }
+    fn same(&self, o: &Bits) -> bool {
+        self.0 == o.0
+    }
+}
+
+// ------------------------------------------------------------------ layers and masks
+
+#[derive(Clone, Debug)]
+struct MaskT {
+    data: Pix,
+    x: i32,
+    y: i32,
+    reveal_outside: bool,
+    enabled: bool,
+}
+
+/// Read from this: the defaults the text leaves out.
+impl Default for MaskT {
+    fn default() -> MaskT {
+        MaskT { data: Pix::default(), x: 0, y: 0, reveal_outside: false, enabled: true }
+    }
+}
+
+fn mask_fields(o: &mut Obj<'_, '_, '_>, v: &mut MaskT) {
+    o.req("x", &mut v.x);
+    o.req("y", &mut v.y);
+    o.opt("reveal_outside", &mut v.reveal_outside, &false);
+    o.opt("enabled", &mut v.enabled, &true);
+    o.req("data", &mut v.data);
+}
+
+impl MaskT {
+    fn of(m: &LayerMask) -> MaskT {
+        MaskT { data: Pix(m.raster.clone()), x: m.x, y: m.y, reveal_outside: m.reveal_outside, enabled: m.enabled }
+    }
+    fn mask(self) -> LayerMask {
+        LayerMask {
+            raster: self.data.0,
+            x: self.x,
+            y: self.y,
+            reveal_outside: self.reveal_outside,
+            enabled: self.enabled,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct PixelsT {
+    x: i32,
+    y: i32,
+    data: Pix,
+}
+
+fn pixels_fields(o: &mut Obj<'_, '_, '_>, v: &mut PixelsT) {
+    o.opt("x", &mut v.x, &0);
+    o.opt("y", &mut v.y, &0);
+    o.req("data", &mut v.data);
+}
+
+#[derive(Clone, Debug, Default)]
+struct GroupT {
+    pass_through: bool,
+    layers: Vec<LayerT>,
+}
+
+fn group_fields(o: &mut Obj<'_, '_, '_>, v: &mut GroupT) {
+    o.opt("pass_through", &mut v.pass_through, &false);
+    o.opt("layers", &mut v.layers, &Vec::new());
+}
+
+/// A layer as a command gives it (no id: the document gives them).
+#[derive(Clone, Debug)]
+struct LayerT(Layer);
+
+impl Default for LayerT {
+    fn default() -> LayerT {
+        LayerT(Layer::group(""))
+    }
+}
+
+fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerT) {
+    let l = &mut v.0;
+    o.opt("name", &mut l.name, &String::new());
+    o.opt("visible", &mut l.visible, &true);
+    o.opt("locked", &mut l.locked, &false);
+    o.opt("opacity", &mut l.opacity, &1.0);
+    o.opt("blend", &mut l.blend, &BlendMode::Normal);
+    o.opt("clip", &mut l.clip, &false);
+    let mut m = l.mask.as_ref().map(MaskT::of);
+    o.some("mask", &mut m);
+    if o.reading() {
+        l.mask = m.map(MaskT::mask);
+        match o.pick(&["pixels", "group", "adjustment"], "layer kind") {
+            Some("pixels") => {
+                let mut p = PixelsT::default();
+                o.req("pixels", &mut p);
+                l.content = Content::Pixels { raster: p.data.0, x: p.x, y: p.y };
+            }
+            Some("group") => {
+                let mut g = GroupT::default();
+                o.req("group", &mut g);
+                let children = g.layers.into_iter().map(|t| t.0).collect();
+                l.content = Content::Group { children, pass_through: g.pass_through };
+            }
+            Some(_) => {
+                let mut s = Step::Invert(Default::default());
+                o.req("adjustment", &mut s);
+                l.content = Content::Adjustment(s);
+            }
+            None => {}
+        }
+    } else {
+        match &l.content {
+            Content::Pixels { raster, x, y } => o.put("pixels", &PixelsT { x: *x, y: *y, data: Pix(raster.clone()) }),
+            Content::Group { children, pass_through } => o.put(
+                "group",
+                &GroupT { pass_through: *pass_through, layers: children.iter().cloned().map(LayerT).collect() },
+            ),
+            Content::Adjustment(s) => o.put("adjustment", s),
+        }
+    }
+}
+
+text_struct!(MaskT, mask_fields);
+text_struct!(PixelsT, pixels_fields);
+text_struct!(GroupT, group_fields);
+text_struct!(LayerT, layer_fields);
+
+// ------------------------------------------------------------------ metadata
+
+/// Metadata as the `.bkimage` manifest records it, its byte strings in `blobs`.
+fn meta_parts(m: &ImageMeta) -> (super::doc::MetaRec, Vec<B64>) {
+    let mut blobs = Vec::new();
+    let fields = meta_rec(m, &mut blobs);
+    (fields, blobs.into_iter().map(B64).collect())
+}
+
+fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, String> {
+    let blobs: HashMap<u32, &[u8]> = blobs.iter().enumerate().map(|(i, b)| (i as u32, &b.0[..])).collect();
+    meta_of(fields, &blobs).map_err(|e| e.message)
+}
+
+// ------------------------------------------------------------------ commands
+
+const CMDS: [&str; 14] = [
+    "insert",
+    "remove",
+    "move",
+    "duplicate",
+    "settings",
+    "offset",
+    "pixels",
+    "write_pixels",
+    "mask",
+    "write_mask",
+    "adjustment",
+    "replace",
+    "meta",
+    "depth",
+];
+
+/// Every field a command may have; each command visits its own.
+#[derive(Clone, Debug, Default)]
+struct F {
+    id: u64,
+    parent: u64,
+    index: usize,
+    ids: Vec<u64>,
+    x: i32,
+    y: i32,
+    data: Option<Pix>,
+    layer: Option<LayerT>,
+    mask: Option<MaskT>,
+    step: Option<Step>,
+    name: String,
+    visible: bool,
+    locked: bool,
+    opacity: f32,
+    blend: BlendMode,
+    clip: bool,
+    pass_through: bool,
+    fields: super::doc::MetaRec,
+    blobs: Vec<B64>,
+    bits: Bits,
+    skip: u64,
+}
+
+fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
+    let id_ok = |id: u64| id != 0;
+    match k {
+        "insert" => {
+            o.opt("parent", &mut f.parent, &0);
+            o.req("index", &mut f.index);
+            o.some("layer", &mut f.layer);
+            if f.layer.is_none() && o.reading() {
+                o.check_all(false, "missing key \"layer\"");
+            }
+            o.req("ids", &mut f.ids);
+        }
+        "move" => {
+            o.req("id", &mut f.id);
+            o.opt("parent", &mut f.parent, &0);
+            o.req("index", &mut f.index);
+        }
+        "duplicate" => {
+            o.req("id", &mut f.id);
+            o.req("ids", &mut f.ids);
+        }
+        "replace" => {
+            o.req("id", &mut f.id);
+            o.some("layer", &mut f.layer);
+            if f.layer.is_none() && o.reading() {
+                o.check_all(false, "missing key \"layer\"");
+            }
+            o.req("ids", &mut f.ids);
+        }
+        "settings" => {
+            o.req("id", &mut f.id);
+            o.req("name", &mut f.name);
+            o.req("visible", &mut f.visible);
+            o.req("locked", &mut f.locked);
+            o.req("opacity", &mut f.opacity);
+            o.req("blend", &mut f.blend);
+            o.req("clip", &mut f.clip);
+            o.req("pass_through", &mut f.pass_through);
+        }
+        "offset" => {
+            o.req("id", &mut f.id);
+            o.req("x", &mut f.x);
+            o.req("y", &mut f.y);
+        }
+        "pixels" => {
+            o.req("id", &mut f.id);
+            req_some(o, "data", &mut f.data);
+        }
+        "write_pixels" | "write_mask" => {
+            o.req("id", &mut f.id);
+            o.req("x", &mut f.x);
+            o.req("y", &mut f.y);
+            req_some(o, "data", &mut f.data);
+        }
+        "mask" => {
+            o.req("id", &mut f.id);
+            o.some("mask", &mut f.mask);
+        }
+        "adjustment" => {
+            o.req("id", &mut f.id);
+            req_some(o, "step", &mut f.step);
+        }
+        "remove" => o.req("id", &mut f.id),
+        "meta" => {
+            o.opt("fields", &mut f.fields, &super::doc::MetaRec::default());
+            o.opt("blobs", &mut f.blobs, &Vec::new());
+        }
+        _ => o.req("bits", &mut f.bits),
+    }
+    o.opt("skip_ids", &mut f.skip, &0);
+    if !matches!(k, "insert" | "meta" | "depth") {
+        o.check("id", id_ok(f.id), "a layer id is at least 1");
+    }
+    let ids_ok = f.ids.iter().all(|&i| i != 0);
+    o.check("ids", ids_ok, "a layer id is at least 1");
+    if matches!(k, "insert" | "duplicate" | "replace") {
+        let n = f.ids.len();
+        o.check("ids", n > 0, "the ids of the layers made: at least one");
+    }
+}
+
+/// A field that must be there, kept in an `Option` (its type has no default worth writing).
+fn req_some<T: Text>(o: &mut Obj<'_, '_, '_>, key: &'static str, v: &mut Option<T>) {
+    o.some(key, v);
+    if v.is_none() && o.reading() && !o.c.failed() {
+        o.check_all(false, &format!("missing key \"{key}\""));
+    }
+}
+
+fn lid(v: u64) -> LayerId {
+    LayerId::from_u64(v)
+}
+
+fn parent(v: u64) -> Option<LayerId> {
+    (v != 0).then(|| lid(v))
+}
+
+/// The command a command's fields make.
+fn build(k: &str, f: F) -> Command {
+    let id = lid(f.id);
+    let px = || f.data.clone().unwrap_or_default().0;
+    match k {
+        "insert" => Command::Insert {
+            parent: parent(f.parent),
+            index: f.index,
+            layer: f.layer.clone().map(|l| l.0).unwrap_or_else(|| Layer::group("")),
+        },
+        "remove" => Command::Remove(id),
+        "move" => Command::Move { id, parent: parent(f.parent), index: f.index },
+        "duplicate" => Command::Duplicate(id),
+        "settings" => {
+            let mut l = Layer::group(&f.name);
+            (l.visible, l.locked, l.opacity, l.blend, l.clip) = (f.visible, f.locked, f.opacity, f.blend, f.clip);
+            l.content = Content::Group { children: Vec::new(), pass_through: f.pass_through };
+            Command::SetSettings { id, settings: LayerSettings::of(&l) }
+        }
+        "offset" => Command::SetOffset { id, x: f.x, y: f.y },
+        "pixels" => Command::SetPixels { id, raster: px() },
+        "write_pixels" => Command::WritePixels { id, x: f.x, y: f.y, pixels: px() },
+        "write_mask" => Command::WriteMask { id, x: f.x, y: f.y, pixels: px() },
+        "mask" => Command::SetMask { id, mask: f.mask.clone().map(MaskT::mask) },
+        "depth" => Command::SetDepth(f.bits.0),
+        "meta" => Command::SetMeta(ImageMeta::default()),
+        "adjustment" => Command::SetStep { id, step: f.step.clone().unwrap_or(Step::Invert(Default::default())) },
+        _ => Command::Replace { id, layer: f.layer.clone().map(|l| l.0).unwrap_or_else(|| Layer::group("")) },
+    }
+}
+
+/// A command's name and fields.
+fn split(r: &Recorded) -> (&'static str, F) {
+    let mut f = F { ids: r.ids.clone(), ..Default::default() };
+    let k = match &r.cmd {
+        Command::Insert { parent, index, layer } => {
+            (f.parent, f.index, f.layer) = (parent.map_or(0, LayerId::get), *index, Some(LayerT(layer.clone())));
+            "insert"
+        }
+        Command::Remove(id) => {
+            f.id = id.get();
+            "remove"
+        }
+        Command::Move { id, parent, index } => {
+            (f.id, f.parent, f.index) = (id.get(), parent.map_or(0, LayerId::get), *index);
+            "move"
+        }
+        Command::Duplicate(id) => {
+            f.id = id.get();
+            "duplicate"
+        }
+        Command::SetSettings { id, settings: s } => {
+            f.id = id.get();
+            (f.name, f.visible, f.locked, f.opacity) = (s.name.clone(), s.visible, s.locked, s.opacity);
+            (f.blend, f.clip, f.pass_through) = (s.blend, s.clip, s.pass_through);
+            "settings"
+        }
+        Command::SetOffset { id, x, y } => {
+            (f.id, f.x, f.y) = (id.get(), *x, *y);
+            "offset"
+        }
+        Command::SetPixels { id, raster } => {
+            (f.id, f.data) = (id.get(), Some(Pix(raster.clone())));
+            "pixels"
+        }
+        Command::WritePixels { id, x, y, pixels } => {
+            (f.id, f.x, f.y, f.data) = (id.get(), *x, *y, Some(Pix(pixels.clone())));
+            "write_pixels"
+        }
+        Command::WriteMask { id, x, y, pixels } => {
+            (f.id, f.x, f.y, f.data) = (id.get(), *x, *y, Some(Pix(pixels.clone())));
+            "write_mask"
+        }
+        Command::SetMask { id, mask } => {
+            (f.id, f.mask) = (id.get(), mask.as_ref().map(MaskT::of));
+            "mask"
+        }
+        Command::SetStep { id, step } => {
+            (f.id, f.step) = (id.get(), Some(step.clone()));
+            "adjustment"
+        }
+        Command::Replace { id, layer } => {
+            (f.id, f.layer) = (id.get(), Some(LayerT(layer.clone())));
+            "replace"
+        }
+        Command::SetMeta(m) => {
+            (f.fields, f.blobs) = meta_parts(m);
+            "meta"
+        }
+        Command::SetDepth(d) => {
+            f.bits = Bits(*d);
+            "depth"
+        }
+    };
+    f.skip = r.skip;
+    (k, f)
+}
+
+/// One command: an object with one key, the command's name, holding its fields.
+#[derive(Clone, Debug)]
+struct CmdT(Recorded);
+
+impl Text for CmdT {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<CmdT> {
+        let (k, v) = variant(c, n, "command", &[], &CMDS)?;
+        let v = v?;
+        let at = Some(n.pos());
+        let mut f = F::default();
+        c.key(k, |c| {
+            let mut o = Obj::new(c, Some(v))?;
+            visit(&mut o, k, &mut f);
+            o.finish()
+        })?;
+        let (ids, skip) = (f.ids.clone(), f.skip);
+        let cmd = if k == "meta" {
+            match meta_from(&f.fields, &f.blobs) {
+                Ok(m) => Command::SetMeta(m),
+                Err(e) => {
+                    c.key(k, |c| c.fail(v, e));
+                    return None;
+                }
+            }
+        } else {
+            build(k, f)
+        };
+        Some(CmdT(Recorded { cmd, ids, skip, at }))
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        let (k, mut f) = split(&self.0);
+        let x = c.key(k, |c| {
+            let mut o = Obj::new(c, None)?;
+            visit(&mut o, k, &mut f);
+            o.finish()
+        })?;
+        Some(one(k, x))
+    }
+    fn same(&self, _: &CmdT) -> bool {
+        false
+    }
+}
+
+// ------------------------------------------------------------------ entries
+
+#[derive(Clone, Debug, Default)]
+struct StepT {
+    name: String,
+    merge: Option<String>,
+    commands: Vec<CmdT>,
+}
+
+fn step_fields(o: &mut Obj<'_, '_, '_>, v: &mut StepT) {
+    o.req("name", &mut v.name);
+    o.some("merge", &mut v.merge);
+    o.opt("commands", &mut v.commands, &Vec::new());
+}
+
+#[derive(Clone, Debug, Default)]
+struct LimitsT {
+    max_bytes: u64,
+    max_steps: u64,
+}
+
+fn limits_fields(o: &mut Obj<'_, '_, '_>, v: &mut LimitsT) {
+    o.req("max_bytes", &mut v.max_bytes);
+    o.req("max_steps", &mut v.max_steps);
+}
+
+impl LimitsT {
+    fn of(l: HistoryLimits) -> LimitsT {
+        LimitsT { max_bytes: l.max_bytes, max_steps: l.max_steps as u64 }
+    }
+    fn limits(&self) -> HistoryLimits {
+        HistoryLimits { max_bytes: self.max_bytes, max_steps: usize::try_from(self.max_steps).unwrap_or(usize::MAX) }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct CanvasT {
+    width: u32,
+    height: u32,
+    depth: Bits,
+}
+
+fn canvas_fields(o: &mut Obj<'_, '_, '_>, v: &mut CanvasT) {
+    o.req("width", &mut v.width);
+    o.req("height", &mut v.height);
+    o.req("depth", &mut v.depth);
+    let ok = v.width > 0 && v.height > 0 && v.width as u64 * v.height as u64 <= crate::BK_MAX_PIXELS;
+    o.check_all(ok, "a canvas has at least one pixel and at most BK_MAX_PIXELS");
+}
+
+text_struct!(StepT, step_fields);
+text_struct!(LimitsT, limits_fields);
+text_struct!(CanvasT, canvas_fields);
+
+/// One entry: `"undo"`, `"redo"`, `{"step": ...}` or `{"limits": ...}`.
+#[derive(Clone, Debug)]
+struct EntryT(Entry, Option<crate::data::Pos>);
+
+impl Text for EntryT {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<EntryT> {
+        let at = Some(n.pos());
+        let (k, v) = variant(c, n, "entry", &["undo", "redo"], &["step", "limits"])?;
+        let e = match k {
+            "undo" => Entry::Undo,
+            "redo" => Entry::Redo,
+            "limits" => Entry::Limits(payload::<LimitsT>(c, k, v)?.limits()),
+            _ => {
+                let s = payload::<StepT>(c, k, v)?;
+                Entry::Step { name: s.name, merge: s.merge, commands: s.commands.into_iter().map(|t| t.0).collect() }
+            }
+        };
+        Some(EntryT(e, at))
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        match &self.0 {
+            Entry::Undo => Some(Value::String("undo".into())),
+            Entry::Redo => Some(Value::String("redo".into())),
+            Entry::Limits(l) => Some(one("limits", c.key("limits", |c| LimitsT::of(*l).put(c))?)),
+            Entry::Step { name, merge, commands } => {
+                let s = StepT {
+                    name: name.clone(),
+                    merge: merge.clone(),
+                    commands: commands.iter().cloned().map(CmdT).collect(),
+                };
+                Some(one("step", c.key("step", |c| s.put(c))?))
+            }
+        }
+    }
+    fn same(&self, _: &EntryT) -> bool {
+        false
+    }
+}
+
+/// A session document's keys.
+fn session_doc(o: &mut Obj<'_, '_, '_>, s: &mut Script) {
+    header(o, "brightkiln_session");
+    let (width, height, depth) = s.canvas;
+    let mut canvas = CanvasT { width, height, depth: Bits(depth) };
+    o.req("canvas", &mut canvas);
+    let mut lim = LimitsT::of(s.limits);
+    o.opt("limits", &mut lim, &LimitsT::of(HistoryLimits::default()));
+    let mut entries: Vec<EntryT> = s.entries.iter().map(|(e, p)| EntryT(e.clone(), *p)).collect();
+    o.opt("entries", &mut entries, &Vec::new());
+    if o.reading() {
+        s.canvas = (canvas.width, canvas.height, canvas.depth.0);
+        s.limits = lim.limits();
+        s.entries = entries.into_iter().map(|e| (e.0, e.1)).collect();
+    }
+}
+
+// ------------------------------------------------------------------ the public calls
+
+impl Script {
+    /// Reads a `brightkiln_session` script from JSON text. Every problem is an error with its line, column and the
+    /// path to the value; pixels given as files are read now, through [`LoadOptions::files`] (relative paths
+    /// joined to [`LoadOptions::base`]), and every picture is decoded with [`LoadOptions::open`]'s limits.
+    pub fn from_text(text: &str, o: &LoadOptions) -> Result<Script, DataError> {
+        let doc = DataDoc::read_json(text.as_bytes(), &o.read)?;
+        Script::from_data(&doc, doc.root(), o)
+    }
+
+    /// Reads a script from a node of a tree read from any data format that gives this shape (JSON, the binary
+    /// form).
+    pub fn from_data(doc: &DataDoc, node: NodeId, o: &LoadOptions) -> Result<Script, DataError> {
+        read_with(doc, node, o, (o.open, Sources::default()), Script::default(), session_doc).map(|(s, _)| s)
+    }
+
+    /// Reads a script from a file: the binary form when it starts with `BKDT`, else JSON. With an empty
+    /// [`LoadOptions::base`], pixel files are taken from the script's folder.
+    pub fn load(path: impl AsRef<Path>, o: &LoadOptions) -> Result<Script, DataError> {
+        let path = path.as_ref();
+        let bytes = std::fs::read(path).map_err(|e| {
+            DataError::new(crate::data::Pos::default(), format!("could not read {}: {e}", path.display()))
+        })?;
+        let doc = read_bytes(&bytes, &o.read)?;
+        let mut o = o.clone();
+        if o.base.as_os_str().is_empty() {
+            o.base = folder_of(path);
+        }
+        Script::from_data(&doc, doc.root(), &o)
+    }
+
+    /// The script as JSON text, every picture inline (a PNG file in base64), laid out as the other documents are.
+    pub fn to_text(&self) -> Result<String, DataError> {
+        Ok(layout(&write_with(self, "".as_ref(), &Sources::default(), session_doc)?))
+    }
+
+    /// The script as a document tree (pictures inline), to write in another data format.
+    pub fn to_data(&self) -> Result<DataDoc, DataError> {
+        DataDoc::from_value(&write_with(self, "".as_ref(), &Sources::default(), session_doc)?)
+    }
+
+    /// Writes the script to a file as JSON: pictures inline, or with [`ScriptSaveOptions::files`] each in
+    /// `pixels/NNNN.png` beside it (numbered from 1 in the order they come; the same raster once).
+    pub fn save(&self, path: impl AsRef<Path>, o: &ScriptSaveOptions) -> Result<(), DataError> {
+        let path = path.as_ref();
+        let folder = folder_of(path);
+        let mut sources = Sources::default();
+        if o.files {
+            let err = |m: String| DataError::new(crate::data::Pos::default(), m);
+            let dir = folder.join("pixels");
+            let mut n = 0usize;
+            for r in self.rasters() {
+                if sources.image_path(r).is_some() {
+                    continue;
+                }
+                if n == 0 {
+                    std::fs::create_dir_all(&dir).map_err(|e| err(format!("could not make {}: {e}", dir.display())))?;
+                }
+                n += 1;
+                let p = dir.join(format!("{n:04}.png"));
+                let b = png_bytes(r).map_err(|e| err(format!("{}: {}", p.display(), e.message)))?;
+                crate::imaging::file::write_file(&p, &b).map_err(|e| err(format!("{}: {}", p.display(), e.message)))?;
+                sources.image(p, r);
+            }
+        }
+        let v = write_with(self, &folder, &sources, session_doc)?;
+        save_file(path, &layout(&v))
+    }
+
+    /// Every raster the script holds, in the order the text gives them.
+    fn rasters(&self) -> Vec<&Raster> {
+        fn layer<'a>(l: &'a Layer, out: &mut Vec<&'a Raster>) {
+            if let Some(m) = &l.mask {
+                out.push(&m.raster);
+            }
+            match &l.content {
+                Content::Pixels { raster, .. } => out.push(raster),
+                Content::Group { children, .. } => children.iter().for_each(|c| layer(c, out)),
+                Content::Adjustment(_) => {}
+            }
+        }
+        let mut out = Vec::new();
+        for (e, _) in &self.entries {
+            let Entry::Step { commands, .. } = e else { continue };
+            for r in commands {
+                match &r.cmd {
+                    Command::Insert { layer: l, .. } | Command::Replace { layer: l, .. } => layer(l, &mut out),
+                    Command::SetPixels { raster, .. } => out.push(raster),
+                    Command::WritePixels { pixels, .. } | Command::WriteMask { pixels, .. } => out.push(pixels),
+                    Command::SetMask { mask: Some(m), .. } => out.push(&m.raster),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+}

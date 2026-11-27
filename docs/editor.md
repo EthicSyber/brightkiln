@@ -5,7 +5,9 @@ library you can use without any window, from Rust (`brightkiln::imaging::doc`), 
 [C API](c-api.md#imaging)) and Python (`brightkiln.imaging.Document`, [reference](reference.md#imagingdocument)),
 with the same results in all three. This guide covers that library as it grows; so far, **layered documents**:
 layers, groups, masks, clipping, adjustment layers, and drawing them (all of it, a part, or only what changed),
-and their **files**: brightkiln's own `.bkimage` format, image files imported as documents, and exports.
+their **files**: brightkiln's own `.bkimage` format, image files imported as documents, and exports; and their
+**history**: every change as a command that can be undone and redone, in named steps, recorded as **session
+scripts** that play back onto a document.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
@@ -13,7 +15,8 @@ The editor_lab demo is a complete program in each language ([Rust](../examples/e
 [C](../examples/editor_lab.c), [Python](../python/editor_lab.py)): it builds a document of every kind of layer,
 draws it whole and in part, hides a layer and counts the tiles that changed, and turns it to 16 bits; then it saves
 it as a `.bkimage` file and reads it back, imports an image file, and exports the document flattened and layer by
-layer. The three write the same files byte for byte. Every example below is run by the test suite.
+layer; and it edits a copy in named steps, then undoes and redoes some of them, recording the session as a script
+that it saves and plays back. The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -32,6 +35,12 @@ layer. The three write the same files byte for byte. Every example below is run 
 | its preview | `doc::read_preview` | `bk_img_doc_read_preview` | `read_preview` |
 | exporting | `export`, `export_to` | `bk_img_doc_export`, `_export_to` | `export`, `export_to` |
 | each layer to a file | `export_layers`, `export_layers_to` | `bk_img_doc_export_layers`, `_export_layers_to` | `export_layers`, `export_layers_to` |
+| a history of changes | `History` (owns the document) | `bk_img_doc_history_on` (on the document) | `history_on` |
+| a change | `Command`, `History::apply` | the `bk_img_doc_*` calls | the `Document` and `Layer` calls |
+| a named step | `begin`, `end`, `cancel` | `bk_img_doc_step_begin`, `_end`, `_cancel` | `with doc.step(name):` |
+| undo and redo | `undo`, `redo` | `bk_img_doc_undo`, `_redo` | `undo`, `redo` |
+| a session script | `Script` (`History::record`, `take_script`) | `BkImgScript *` (`bk_img_doc_record_start`, `_take`) | `Script` (`start_recording`, `take_script`, `record`) |
+| playing one | `Script::play`, `play_document` | `bk_img_script_play` | `Script.play` |
 
 ## Documents and layers
 
@@ -269,6 +278,313 @@ int main(void) {
     bk_img_renderer_free(view);
     bk_img_doc_free(doc);
     return n == 1 && changed[0].x == 256 && drawn == 7 ? 0 : 1;
+}
+```
+
+## History
+
+Every change to a document can be a **command** that is undone and redone. In Rust a `History` owns the document
+and makes every change through commands: its methods are named as the document's (`push`, `insert`, `remove`,
+`move_layer`, `duplicate`, `edit`, `edit_pixels`, `edit_mask`, `set_meta`, `set_depth`), and `apply` takes a
+`Command` (adding, removing, moving and duplicating layers; a layer's settings, offset, pixels, mask and step;
+writing pixels or mask values into a rectangle; replacing a layer; the metadata and the depth). In C and Python the
+history is part of the document: once `bk_img_doc_history_on` (`history_on`) has turned it on, every `bk_img_doc_*`
+call (every `Document` and `Layer` change) is a command.
+
+Commands go into named **steps**. A change made outside a step is a step of its own, named after it (`"add layer"`,
+`"edit layer"`, `"paint"`, ...); `begin` and `end` put several into one step (inside an open step, a `begin` only
+counts one more `end`), and `cancel` undoes the open step's changes. `undo` undoes the newest step (ending an open
+step first) and `redo` redoes the step undone last; a new change drops what was left to redo. A change that changes
+nothing (an opacity set to what it is) makes no step.
+
+What a step keeps is what its commands replaced: the layer nodes they touched, cloned, their pixels sharing tiles
+with the document's. A step therefore costs what it changed: painting one corner of a large layer keeps that
+corner's tiles. Inside a step a layer's pixels are kept once, as they were before the step changed them, so a
+**stroke** of many small writes costs each tile it touched once. A step begun with a **merge key**
+(`begin_merging`, or a key given to `bk_img_doc_step_begin` and `step`) continues the newest step when that has the
+same key, so a slider dragged through many values is one step. Undo and redo mark the canvas tiles they change, as
+every change does: a renderer then redraws only those.
+
+The history has two **limits** (`HistoryLimits`, 1 GiB and 100 steps by default): the bytes its steps keep (tiles
+the document no longer holds, and the layer records, each tile counted once) and the number of steps. When either
+is passed, the oldest steps are dropped first, then the farthest ones to redo. A step that alone keeps more than
+the byte limit is dropped too when it ends (`oversize` counts them), so the limit always holds.
+
+```rust
+use brightkiln::imaging::doc::{Command, Document, History, HistoryLimits, Layer, Renderer};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let doc = Document::new(600, 300, Depth::U8).unwrap();
+let mut h = History::new(doc.clone(), HistoryLimits::default());
+let canvas = Raster::new(600, 300, PixelFormat::RGBA8).unwrap();
+let paint = h.push(Layer::pixels("paint", canvas)).unwrap();
+
+// a stroke: many small writes, one step, each tile kept once
+h.begin("stroke");
+for k in 0..20 {
+    let dab = Raster::from_bytes(4, 4, PixelFormat::RGBA8, &[255; 64]).unwrap();
+    h.apply(Command::WritePixels { id: paint, x: 300 + 4 * k, y: 10, pixels: dab }).unwrap();
+}
+h.end().unwrap();
+// a slider: three changes merged into one step
+for o in [0.75, 0.5, 0.25] {
+    h.begin_merging("opacity", "paint opacity");
+    h.edit(paint, |l| l.opacity = o).unwrap();
+    h.end().unwrap();
+}
+let names: Vec<String> = h.steps().into_iter().map(|s| s.name).collect();
+assert_eq!(names, ["add layer", "stroke", "opacity"]);
+assert_eq!(h.steps()[1].bytes, 256 * 256 * 4 + 64); // one tile, and the record
+
+let mut view = Renderer::new();
+let all = h.document().bounds();
+view.render(h.document(), all, &Default::default()).unwrap();
+assert!(h.undo().unwrap()); // the opacity: the whole layer changes
+let before = h.document().stamp();
+assert!(h.undo().unwrap()); // the stroke: only its tile changes
+assert_eq!(h.document().changed_since(before).len(), 1);
+view.render(h.document(), all, &Default::default()).unwrap();
+assert_eq!(view.tiles_drawn(), 6 + 6);
+assert_eq!(h.redo_name(), Some("stroke"));
+assert!(h.undo().unwrap());
+assert_eq!(*h.document(), doc);
+```
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(600, 300)
+doc.history_on(max_bytes=1 << 30, max_steps=100)
+paint = doc.add_pixels(imaging.Raster.new(600, 300), "paint")
+with doc.step("stroke"):
+    for k in range(20):
+        paint.write(bytes([255]) * 64, rect=(300 + 4 * k, 10, 4, 4))
+for o in (0.75, 0.5, 0.25):
+    with doc.step("opacity", merge="paint opacity"):
+        paint.opacity = o
+h = doc.history
+assert [s.name for s in h.steps] == ["add layer", "stroke", "opacity"]
+assert h.steps[1].bytes == 256 * 256 * 4 + 64
+
+assert doc.undo()  # the opacity
+before = doc.stamp
+assert doc.undo()  # the stroke: one tile
+assert len(doc.changed_since(before)) == 1
+assert doc.history.redo_name == "stroke"
+assert doc.undo() and doc.layers == []
+```
+
+```c
+#include <stdint.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(600, 300, BK_IMG_DEPTH_U8, &doc);
+    bk_img_doc_history_on(doc, NULL); /* 1 GiB, 100 steps */
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *canvas = NULL;
+    bk_img_raster_new(600, 300, &rgba, &canvas);
+    uint64_t paint = 0;
+    BkImgNewLayer at = {0, 0, "paint", 5};
+    bk_img_doc_add_pixels(doc, &at, canvas, 0, 0, &paint);
+    bk_img_raster_free(canvas);
+
+    uint8_t white[64];
+    for (int i = 0; i < 64; i++) white[i] = 255;
+    bk_img_doc_step_begin(doc, "stroke", 6, NULL, 0);
+    for (uint32_t k = 0; k < 20; k++) {
+        BkImgRect dab = {300 + 4 * k, 10, 4, 4};
+        bk_img_doc_layer_write(doc, paint, &dab, &rgba, white, sizeof white, 0);
+    }
+    bk_img_doc_step_end(doc);
+
+    BkImgHistoryInfo info;
+    bk_img_doc_history_info(doc, &info);
+    uint8_t name[32];
+    size_t len = 0;
+    uint64_t bytes = 0;
+    bk_img_doc_history_step(doc, 1, name, sizeof name, &len, &bytes);
+
+    uint64_t before = 0;
+    bk_img_doc_stamp(doc, &before);
+    int undone = bk_img_doc_undo(doc); /* 1: the stroke undone */
+    size_t changed = 0;
+    bk_img_doc_changed_since(doc, before, NULL, 0, &changed);
+    bk_img_doc_free(doc);
+    return info.undo_steps == 2 && len == 6 && bytes == 256 * 256 * 4 + 64 && undone == 1 && changed == 1 ? 0 : 1;
+}
+```
+
+## Session scripts
+
+A **session script** records a document's commands as they are made, in their steps, with the steps undone and
+redone, and plays them back onto a document. `History::record` (`bk_img_doc_record_start`, `start_recording`)
+starts a recording and drops the steps kept so far (a script undoes only its own); `take_script`
+(`bk_img_doc_record_take`) stops it and gives the `Script`. A step still open is left out, and a cancelled step
+leaves nothing in the script.
+
+A script is text, a `brightkiln_session` document (JSON, or the binary form like the other brightkiln documents):
+the canvas it was recorded on, the history limits it was recorded with, and its entries, each a step (its name,
+its merge key and its commands, each an object with one key, the command's name), `"undo"`, `"redo"` or new
+`limits`. Pixels are PNG files of the pixels as they were (every sample kept: 16-bit documents stay exact),
+inline as base64 or, saved with `files`, in a `pixels` folder beside the script (`{"file": "pixels/0001.png"}`).
+Writes to one raster inside a step are joined: a stroke of a hundred dabs is one `write_pixels` of the rectangle
+it painted. Layers a command makes carry the ids they were given (`ids`); a later command names layers by those.
+
+```json
+{
+  "format": "brightkiln_session",
+  "version": 1,
+  "canvas": {"width": 64, "height": 64, "depth": 8},
+  "entries": [
+    {
+      "step": {
+        "name": "add layer",
+        "commands": [{"insert": {"index": 0, "layer": {"name": "hills", "group": {}}, "ids": [1]}}]
+      }
+    },
+    {
+      "step": {
+        "name": "fade",
+        "commands": [
+          {
+            "settings": {
+              "id": 1,
+              "name": "hills",
+              "visible": true,
+              "locked": false,
+              "opacity": 0.5,
+              "blend": "normal",
+              "clip": false,
+              "pass_through": false
+            }
+          }
+        ]
+      }
+    },
+    "undo"
+  ]
+}
+```
+
+The commands are `insert`, `remove`, `move`, `duplicate`, `settings`, `offset`, `pixels`, `write_pixels`,
+`mask`, `write_mask`, `adjustment` (an adjustment layer's step, as a pipeline writes it), `replace`, `meta` (the
+metadata as a `.bkimage` file records it, its byte strings in `blobs`) and `depth` (`{"bits": 16}`); a command
+may say how many ids the recorded document gave before it that the script makes no layer with (`skip_ids`, the
+layers of a cancelled step), so the layers get the ids they were recorded with.
+
+**Playing** a script (`Script::play` onto a history, `play_document` onto a document, `bk_img_script_play`,
+`Script.play`) makes its steps as recorded, in a history of the script's own limits, then gives the document and
+those steps to the target: with its history on they join it (what was left to redo there is dropped), so they
+can be undone. Played onto the document the session started from, it gives the document the session ended with,
+the same pixels and ids, whatever the thread count. Layers the script made are named by the ids the document gives
+them, the others by the ids recorded, so a script also plays onto another document holding those layers. A
+script plays only onto a canvas of its size and depth, never while a step is open, and a failing script changes
+nothing: its error names the entry and the command, with the line and column of a script read from text.
+
+```rust
+use brightkiln::imaging::doc::{Document, History, Layer, Script, ScriptSaveOptions};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+use brightkiln::Rect;
+
+let start = Document::new(64, 64, Depth::U8).unwrap();
+let mut h = History::new(start.clone(), Default::default());
+h.record();
+let paper = Raster::new(64, 64, PixelFormat::RGBA8).unwrap();
+let id = h.push(Layer::pixels("paper", paper)).unwrap();
+h.begin("stroke");
+for k in 0..30 {
+    let dab = Rect { x: 10 + k, y: 20, w: 2, h: 2 };
+    h.edit_pixels(id, dab, |r| r.write_rect(dab, PixelFormat::RGBA8, &[255; 16], 8)).unwrap();
+}
+h.end().unwrap();
+h.edit(id, |l| l.opacity = 0.5).unwrap();
+h.undo().unwrap();
+let script = h.take_script().unwrap();
+assert_eq!(script.len(), 4); // two steps and a third, then the undo
+
+let text = script.to_text().unwrap();
+assert_eq!(text.matches("write_pixels").count(), 1); // the stroke is one write
+let back = Script::from_text(&text, &Default::default()).unwrap();
+let mut doc = start.clone();
+back.play_document(&mut doc, &Default::default()).unwrap();
+assert_eq!(doc, *h.document());
+
+let dir = std::env::temp_dir().join(format!("bk_editor_guide_script_{}", std::process::id()));
+std::fs::create_dir_all(&dir).unwrap();
+script.save(dir.join("session.json"), &ScriptSaveOptions { files: true }).unwrap();
+assert!(dir.join("pixels/0001.png").exists());
+let again = Script::load(dir.join("session.json"), &Default::default()).unwrap();
+let mut doc = start.clone();
+again.play_document(&mut doc, &Default::default()).unwrap();
+assert_eq!(doc, *h.document());
+std::fs::remove_dir_all(&dir).unwrap();
+
+let e = Script::from_text(r#"{"format": "brightkiln_session", "version": 1,
+    "canvas": {"width": 64, "height": 64, "depth": 8}, "entries": ["undo"]}"#, &Default::default())
+    .unwrap()
+    .play_document(&mut doc, &Default::default())
+    .unwrap_err();
+assert_eq!(e.to_string(), "line 2, column 68: entries[0]: undo: there is no step to undo");
+```
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(64, 64)
+start = doc.copy()
+doc.history_on()
+with doc.record() as rec:
+    paper = doc.add_pixels(imaging.Raster.new(64, 64), "paper")
+    with doc.step("stroke"):
+        for k in range(30):
+            paper.write(bytes([255]) * 16, rect=(10 + k, 20, 2, 2))
+    paper.opacity = 0.5
+    doc.undo()
+script = rec.script
+assert len(script) == 4 and script.canvas == (64, 64, 8)
+text = script.to_text()
+assert text.count("write_pixels") == 1
+played = start.copy()
+imaging.Script.from_text(text).play(played)
+assert played == doc
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL, *played = NULL;
+    bk_img_doc_new(64, 64, BK_IMG_DEPTH_U8, &doc);
+    bk_img_doc_clone(doc, &played);
+    bk_img_doc_history_on(doc, NULL);
+    bk_img_doc_record_start(doc);
+    uint64_t g = 0;
+    BkImgNewLayer at = {0, 0, "hills", 5};
+    bk_img_doc_add_group(doc, &at, 0, &g);
+    bk_img_doc_undo(doc);
+    bk_img_doc_redo(doc);
+    BkImgScript *script = NULL;
+    bk_img_doc_record_take(doc, &script);
+
+    uint8_t *text = NULL;
+    size_t len = 0;
+    bk_img_script_to_text(script, &text, &len);
+    BkImgScript *back = NULL;
+    bk_img_script_from_text((const char *)text, len, NULL, 0, &back);
+    bk_buffer_free(text, len);
+    int32_t played_ok = bk_img_script_play(back, played, NULL);
+    int32_t same = bk_img_doc_equal(played, doc);
+    size_t entries = 0;
+    bk_img_script_info(back, NULL, NULL, NULL, &entries);
+    bk_img_script_free(script);
+    bk_img_script_free(back);
+    bk_img_doc_free(played);
+    bk_img_doc_free(doc);
+    return played_ok == BK_OK && same == 1 && entries == 3 ? 0 : 1;
 }
 ```
 

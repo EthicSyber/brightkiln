@@ -15,7 +15,9 @@ use crate::ffi_imaging::{
 use crate::ffi_imaging_ops::sources_only;
 use crate::imaging::batch::{Sources, Step};
 use crate::imaging::composite::BlendMode;
-use crate::imaging::doc::{Content, Document, Layer, LayerId, LayerMask, RenderOptions, Renderer};
+use crate::imaging::doc::{
+    Content, Document, History, HistoryLimits, Layer, LayerId, LayerMask, RenderOptions, Renderer,
+};
 use crate::imaging::{Depth, Raster};
 use crate::surface::Rect;
 use crate::{BK_ERR_NULL, BK_OK};
@@ -144,18 +146,65 @@ pub struct BkImgLayerMask {
     pub enabled: u8,
 }
 
-pub(crate) static DOCS: Mutex<Option<Table<Document>>> = Mutex::new(None);
+/// How much a document's history keeps (`bk_img_doc_history_on`); the oldest steps go first.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkImgHistoryLimits {
+    /// The most bytes the steps may keep (tiles the document no longer holds, and layer records).
+    pub max_bytes: u64,
+    /// The most steps kept, to undo and to redo.
+    pub max_steps: usize,
+}
+
+/// Where a document's history stands (`bk_img_doc_history_info`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BkImgHistoryInfo {
+    /// Non-zero when the history is on.
+    pub on: u8,
+    /// Non-zero while a step is open.
+    pub in_step: u8,
+    /// Steps there are to undo (an open step not counted).
+    pub undo_steps: usize,
+    /// Steps there are to redo.
+    pub redo_steps: usize,
+    /// The bytes counted for the steps kept.
+    pub bytes: u64,
+    /// The limits.
+    pub max_bytes: u64,
+    /// See `max_bytes`.
+    pub max_steps: usize,
+    /// Steps dropped because each alone held more than `max_bytes`.
+    pub oversize: u64,
+}
+
+/// Documents with their history (untracked until `bk_img_doc_history_on`).
+pub(crate) static DOCS: Mutex<Option<Table<History>>> = Mutex::new(None);
 static RENDERERS: Mutex<Option<Table<Renderer>>> = Mutex::new(None);
 
 // ------------------------------------------------------------------ helpers
 
 pub(crate) fn doc(h: *const BkImgDoc) -> Result<Document, i32> {
     let s = find(&DOCS, h as usize, "document")?;
-    let d = lock(&s).clone();
+    let d = lock(&s).document().clone();
     Ok(d)
 }
 
-fn with_doc(h: *const BkImgDoc, f: impl FnOnce(&mut Document) -> Result<i32, i32>) -> i32 {
+/// A new handle for a document (its history off).
+pub(crate) fn new_doc(d: Document) -> *mut BkImgDoc {
+    add(&DOCS, History::untracked(d)) as *mut BkImgDoc
+}
+
+fn with_doc(h: *const BkImgDoc, f: impl FnOnce(&Document) -> Result<i32, i32>) -> i32 {
+    irun(|| {
+        let s = find(&DOCS, h as usize, "document")?;
+        let d = lock(&s);
+        f(d.document())
+    })
+}
+
+/// Changes go through the history (which keeps no steps while it is off).
+pub(crate) fn with_hist(h: *const BkImgDoc, f: impl FnOnce(&mut History) -> Result<i32, i32>) -> i32 {
     irun(|| {
         let s = find(&DOCS, h as usize, "document")?;
         let mut d = lock(&s);
@@ -221,7 +270,7 @@ fn add_layer(
     layer: impl FnOnce(String) -> Result<Layer, i32>,
     id: *mut u64,
 ) -> i32 {
-    with_doc(doc, |d| {
+    with_hist(doc, |d| {
         let o = out(id, "the new layer's id")?;
         // SAFETY: the caller promises a non-null pointer is valid for reads.
         let n = (unsafe { new.as_ref() }).copied().ok_or_else(|| fail(BK_ERR_NULL, "the new layer's place is null"))?;
@@ -232,8 +281,8 @@ fn add_layer(
 }
 
 fn edit(doc: *mut BkImgDoc, id: u64, f: impl FnOnce(&mut Layer) -> Result<(), i32>) -> i32 {
-    with_doc(doc, |d| {
-        layer_of(d, id)?;
+    with_hist(doc, |d| {
+        layer_of(d.document(), id)?;
         let mut err = None;
         d.edit(LayerId::from_u64(id), |l| err = f(l).err()).map_err(ierr)?;
         match err {
@@ -262,18 +311,19 @@ pub unsafe extern "C" fn bk_img_doc_new(w: u32, h: u32, depth: u32, doc: *mut *m
     irun(|| {
         let o = out(doc, "the new document")?;
         let d = Document::new(w, h, depth_in(depth)?).map_err(ierr)?;
-        *o = add(&DOCS, d) as *mut BkImgDoc;
+        *o = new_doc(d);
         Ok(BK_OK)
     })
 }
 
-/// Makes a copy of a document (cheap: its rasters share their tiles). Free with `bk_img_doc_free`.
+/// Makes a copy of a document as it is now (cheap: its rasters share their tiles), with its history off. Free
+/// with `bk_img_doc_free`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_clone(src: *const BkImgDoc, doc: *mut *mut BkImgDoc) -> i32 {
     irun(|| {
         let o = out(doc, "the new document")?;
         let d = self::doc(src)?;
-        *o = add(&DOCS, d) as *mut BkImgDoc;
+        *o = new_doc(d);
         Ok(BK_OK)
     })
 }
@@ -316,7 +366,7 @@ pub unsafe extern "C" fn bk_img_doc_info(doc: *const BkImgDoc, w: *mut u32, h: *
 /// Changes the depth, converting every layer's pixels and masks.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_set_depth(doc: *mut BkImgDoc, depth: u32) -> i32 {
-    with_doc(doc, |d| {
+    with_hist(doc, |d| {
         d.set_depth(depth_in(depth)?).map_err(ierr)?;
         Ok(BK_OK)
     })
@@ -337,7 +387,7 @@ pub unsafe extern "C" fn bk_img_doc_set_meta(doc: *mut BkImgDoc, meta: *const Bk
     irun(|| {
         let m = meta_or_default(meta)?;
         let s = find(&DOCS, doc as usize, "document")?;
-        lock(&s).set_meta(m);
+        lock(&s).set_meta(m).map_err(ierr)?;
         Ok(BK_OK)
     })
 }
@@ -445,8 +495,8 @@ pub unsafe extern "C" fn bk_img_doc_add_adjustment(
 /// Removes a layer, with everything in it.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_remove(doc: *mut BkImgDoc, id: u64) -> i32 {
-    with_doc(doc, |d| {
-        layer_of(d, id)?;
+    with_hist(doc, |d| {
+        layer_of(d.document(), id)?;
         d.remove(LayerId::from_u64(id)).map_err(ierr)?;
         Ok(BK_OK)
     })
@@ -455,8 +505,8 @@ pub unsafe extern "C" fn bk_img_doc_remove(doc: *mut BkImgDoc, id: u64) -> i32 {
 /// Moves a layer to `index` of the stack of `parent` (0: the document's own), counted once it has left its place.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_move(doc: *mut BkImgDoc, id: u64, parent: u64, index: usize) -> i32 {
-    with_doc(doc, |d| {
-        layer_of(d, id)?;
+    with_hist(doc, |d| {
+        layer_of(d.document(), id)?;
         d.move_layer(LayerId::from_u64(id), parent_in(parent), index).map_err(ierr)?;
         Ok(BK_OK)
     })
@@ -465,9 +515,9 @@ pub unsafe extern "C" fn bk_img_doc_move(doc: *mut BkImgDoc, id: u64, parent: u6
 /// Adds a copy of a layer (everything in it with new ids) right above it; `*copy` is the copy's id.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_duplicate(doc: *mut BkImgDoc, id: u64, copy: *mut u64) -> i32 {
-    with_doc(doc, |d| {
+    with_hist(doc, |d| {
         let o = out(copy, "the copy's id")?;
-        layer_of(d, id)?;
+        layer_of(d.document(), id)?;
         *o = d.duplicate(LayerId::from_u64(id)).map_err(ierr)?.get();
         Ok(BK_OK)
     })
@@ -587,9 +637,9 @@ pub unsafe extern "C" fn bk_img_doc_layer_write(
     len: usize,
     stride: usize,
 ) -> i32 {
-    with_doc(doc, |d| {
+    with_hist(doc, |d| {
         let f = pixel_format(format)?;
-        let (w, h) = match &layer_of(d, id)?.content {
+        let (w, h) = match &layer_of(d.document(), id)?.content {
             Content::Pixels { raster, .. } => (raster.width(), raster.height()),
             _ => return Err(bad(format!("layer {id} holds no pixels"))),
         };
@@ -750,6 +800,157 @@ pub unsafe extern "C" fn bk_img_doc_changed_since(
             .map(|r| BkImgRect { x: r.x as u32, y: r.y as u32, w: r.w as u32, h: r.h as u32 })
             .collect();
         list(&v, rects, cap, count)
+    })
+}
+
+/// Writes grey values in `format` into a rectangle of a layer's mask (in the mask's own coordinates; null: all of
+/// it), as `bk_img_raster_write` does; only that part of the canvas is marked changed. Fails for a layer without a
+/// mask.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_layer_write_mask(
+    doc: *mut BkImgDoc,
+    id: u64,
+    rect: *const BkImgRect,
+    format: *const BkImgPixelFormat,
+    data: *const u8,
+    len: usize,
+    stride: usize,
+) -> i32 {
+    with_hist(doc, |d| {
+        let f = pixel_format(format)?;
+        let m = layer_of(d.document(), id)?.mask.as_ref().ok_or_else(|| bad(format!("layer {id} has no mask")))?;
+        let rc = rect_in(rect, m.raster.width(), m.raster.height())?;
+        let px = input(data, len, "mask data")?;
+        let stride = if stride == 0 { rc.w as usize * f.bytes_per_pixel() } else { stride };
+        d.edit_mask(LayerId::from_u64(id), rc, |r| r.write_rect(rc, f, px, stride)).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+// ------------------------------------------------------------------ history
+
+/// Turns the document's history on with these limits (null: 1 GiB and 100 steps); when it is on already, only
+/// the limits change (the oldest steps are dropped until they hold). Every change through `bk_img_doc_*` is then
+/// a step of its own, or part of the step `bk_img_doc_step_begin` opened.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_history_on(doc: *mut BkImgDoc, limits: *const BkImgHistoryLimits) -> i32 {
+    with_hist(doc, |d| {
+        // SAFETY: the caller promises a non-null pointer is valid for reads.
+        let l = (unsafe { limits.as_ref() })
+            .map_or_else(HistoryLimits::default, |l| HistoryLimits { max_bytes: l.max_bytes, max_steps: l.max_steps });
+        d.track(l);
+        Ok(BK_OK)
+    })
+}
+
+/// Turns the history off, dropping every step (an open step is closed; its changes stay).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_history_off(doc: *mut BkImgDoc) -> i32 {
+    with_hist(doc, |d| {
+        d.untrack();
+        Ok(BK_OK)
+    })
+}
+
+/// Where the history stands.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_history_info(doc: *const BkImgDoc, info: *mut BkImgHistoryInfo) -> i32 {
+    with_hist(doc, |d| {
+        let o = out(info, "the history info")?;
+        let l = d.limits();
+        *o = BkImgHistoryInfo {
+            on: d.tracking() as u8,
+            in_step: d.in_step() as u8,
+            undo_steps: d.undo_count(),
+            redo_steps: d.redo_count(),
+            bytes: d.bytes(),
+            max_bytes: l.max_bytes,
+            max_steps: l.max_steps,
+            oversize: d.oversize(),
+        };
+        Ok(BK_OK)
+    })
+}
+
+/// Step `index` of the history, in the order the steps were made: the `undo_steps` to undo first (oldest first),
+/// then those to redo (the next first). Its name (UTF-8, not terminated) into `(name, cap)` with `*len` its full
+/// length, and its bytes into `*bytes` (null pointers are skipped).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_history_step(
+    doc: *const BkImgDoc,
+    index: usize,
+    name: *mut u8,
+    cap: usize,
+    len: *mut usize,
+    bytes: *mut u64,
+) -> i32 {
+    with_hist(doc, |d| {
+        let steps = d.steps();
+        let s =
+            steps.get(index).ok_or_else(|| bad(format!("the history has {} steps: no step {index}", steps.len())))?;
+        copy_out(s.name.as_bytes(), name, cap, len);
+        put(bytes, s.bytes);
+        Ok(BK_OK)
+    })
+}
+
+/// Drops every step to undo and redo (an open step stays open).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_history_clear(doc: *mut BkImgDoc) -> i32 {
+    with_hist(doc, |d| {
+        d.clear();
+        Ok(BK_OK)
+    })
+}
+
+/// Ends the open step if there is one, then undoes the newest step: 1 when it did, 0 when there was none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_undo(doc: *mut BkImgDoc) -> i32 {
+    with_hist(doc, |d| Ok(yes(d.undo().map_err(ierr)?)))
+}
+
+/// Redoes the step undone last: 1 when it did, 0 when there was none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_redo(doc: *mut BkImgDoc) -> i32 {
+    with_hist(doc, |d| Ok(yes(d.redo().map_err(ierr)?)))
+}
+
+/// Opens a step named `name` (UTF-8, `len` bytes): the changes until `bk_img_doc_step_end` go into it (inside an
+/// open step, only one more end is expected). With a merge key (`merge`, `merge_len` bytes; null with 0: none),
+/// the newest step is continued when it has the same key and nothing is left to redo.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_step_begin(
+    doc: *mut BkImgDoc,
+    name: *const c_char,
+    len: usize,
+    merge: *const c_char,
+    merge_len: usize,
+) -> i32 {
+    with_hist(doc, |d| {
+        let n = name_in(name, len)?;
+        match opt_text(merge, merge_len, "merge key")? {
+            Some(k) => d.begin_merging(&n, k),
+            None => d.begin(&n),
+        }
+        Ok(BK_OK)
+    })
+}
+
+/// Ends the open step (one end per begin). Fails when no step is open.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_step_end(doc: *mut BkImgDoc) -> i32 {
+    with_hist(doc, |d| {
+        d.end().map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Undoes the changes of the open step and closes it. Fails when no step is open.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_step_cancel(doc: *mut BkImgDoc) -> i32 {
+    with_hist(doc, |d| {
+        d.cancel().map_err(ierr)?;
+        Ok(BK_OK)
     })
 }
 

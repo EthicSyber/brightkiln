@@ -3942,6 +3942,11 @@ typedef struct BkImgRenderer BkImgRenderer;
 typedef struct BkImgReport BkImgReport;
 
 /**
+ * A recorded session. Free with `bk_img_script_free`.
+ */
+typedef struct BkImgScript BkImgScript;
+
+/**
  * Named pictures and data for step text: a step naming `"logo"` (an overlay's image, a mask, a grey image, an ICC
  * profile's file) takes the raster or bytes added under that name. Free with `bk_img_sources_free`.
  */
@@ -7527,6 +7532,58 @@ typedef struct {
    */
   uint8_t enabled;
 } BkImgLayerMask;
+
+/**
+ * How much a document's history keeps (`bk_img_doc_history_on`); the oldest steps go first.
+ */
+typedef struct {
+  /**
+   * The most bytes the steps may keep (tiles the document no longer holds, and layer records).
+   */
+  uint64_t max_bytes;
+  /**
+   * The most steps kept, to undo and to redo.
+   */
+  size_t max_steps;
+} BkImgHistoryLimits;
+
+/**
+ * Where a document's history stands (`bk_img_doc_history_info`).
+ */
+typedef struct {
+  /**
+   * Non-zero when the history is on.
+   */
+  uint8_t on;
+  /**
+   * Non-zero while a step is open.
+   */
+  uint8_t in_step;
+  /**
+   * Steps there are to undo (an open step not counted).
+   */
+  size_t undo_steps;
+  /**
+   * Steps there are to redo.
+   */
+  size_t redo_steps;
+  /**
+   * The bytes counted for the steps kept.
+   */
+  uint64_t bytes;
+  /**
+   * The limits.
+   */
+  uint64_t max_bytes;
+  /**
+   * See `max_bytes`.
+   */
+  size_t max_steps;
+  /**
+   * Steps dropped because each alone held more than `max_bytes`.
+   */
+  uint64_t oversize;
+} BkImgHistoryInfo;
 
 /**
  * A document read by `bk_img_doc_load` or `bk_img_doc_open`.
@@ -16072,9 +16129,11 @@ int32_t bk_img_control_progress(const BkImgControl *control, BkImgProgress *prog
 int32_t bk_img_doc_new(uint32_t w, uint32_t h, uint32_t depth, BkImgDoc **doc);
 
 /**
- * Makes a copy of a document (cheap: its rasters share their tiles). Free with `bk_img_doc_free`.
+ * Makes a copy of a document as it is now (cheap: its rasters share their tiles), with its history off. Free
+ * with `bk_img_doc_free`.
  */
-int32_t bk_img_doc_clone(const BkImgDoc *src, BkImgDoc **doc);
+int32_t bk_img_doc_clone(const BkImgDoc *src,
+                         BkImgDoc **doc);
 
 /**
  * Frees the handle (null is fine).
@@ -16297,6 +16356,85 @@ int32_t bk_img_doc_changed_since(const BkImgDoc *doc,
                                  size_t *count);
 
 /**
+ * Writes grey values in `format` into a rectangle of a layer's mask (in the mask's own coordinates; null: all of
+ * it), as `bk_img_raster_write` does; only that part of the canvas is marked changed. Fails for a layer without a
+ * mask.
+ */
+int32_t bk_img_doc_layer_write_mask(BkImgDoc *doc,
+                                    uint64_t id,
+                                    const BkImgRect *rect,
+                                    const BkImgPixelFormat *format,
+                                    const uint8_t *data,
+                                    size_t len,
+                                    size_t stride);
+
+/**
+ * Turns the document's history on with these limits (null: 1 GiB and 100 steps); when it is on already, only
+ * the limits change (the oldest steps are dropped until they hold). Every change through `bk_img_doc_*` is then
+ * a step of its own, or part of the step `bk_img_doc_step_begin` opened.
+ */
+int32_t bk_img_doc_history_on(BkImgDoc *doc,
+                              const BkImgHistoryLimits *limits);
+
+/**
+ * Turns the history off, dropping every step (an open step is closed; its changes stay).
+ */
+int32_t bk_img_doc_history_off(BkImgDoc *doc);
+
+/**
+ * Where the history stands.
+ */
+int32_t bk_img_doc_history_info(const BkImgDoc *doc, BkImgHistoryInfo *info);
+
+/**
+ * Step `index` of the history, in the order the steps were made: the `undo_steps` to undo first (oldest first),
+ * then those to redo (the next first). Its name (UTF-8, not terminated) into `(name, cap)` with `*len` its full
+ * length, and its bytes into `*bytes` (null pointers are skipped).
+ */
+int32_t bk_img_doc_history_step(const BkImgDoc *doc,
+                                size_t index,
+                                uint8_t *name,
+                                size_t cap,
+                                size_t *len,
+                                uint64_t *bytes);
+
+/**
+ * Drops every step to undo and redo (an open step stays open).
+ */
+int32_t bk_img_doc_history_clear(BkImgDoc *doc);
+
+/**
+ * Ends the open step if there is one, then undoes the newest step: 1 when it did, 0 when there was none.
+ */
+int32_t bk_img_doc_undo(BkImgDoc *doc);
+
+/**
+ * Redoes the step undone last: 1 when it did, 0 when there was none.
+ */
+int32_t bk_img_doc_redo(BkImgDoc *doc);
+
+/**
+ * Opens a step named `name` (UTF-8, `len` bytes): the changes until `bk_img_doc_step_end` go into it (inside an
+ * open step, only one more end is expected). With a merge key (`merge`, `merge_len` bytes; null with 0: none),
+ * the newest step is continued when it has the same key and nothing is left to redo.
+ */
+int32_t bk_img_doc_step_begin(BkImgDoc *doc,
+                              const char *name,
+                              size_t len,
+                              const char *merge,
+                              size_t merge_len);
+
+/**
+ * Ends the open step (one end per begin). Fails when no step is open.
+ */
+int32_t bk_img_doc_step_end(BkImgDoc *doc);
+
+/**
+ * Undoes the changes of the open step and closes it. Fails when no step is open.
+ */
+int32_t bk_img_doc_step_cancel(BkImgDoc *doc);
+
+/**
  * Makes a renderer holding no tiles. Free with `bk_img_renderer_free`.
  */
 int32_t bk_img_renderer_new(BkImgRenderer **renderer);
@@ -16507,6 +16645,91 @@ int32_t bk_img_layer_files_free(BkImgLayerFiles *files);
  * How many layer files handles are live (for leak checks).
  */
 size_t bk_img_layer_files_live_handles(void);
+
+/**
+ * Starts recording the document's changes as a script (until `bk_img_doc_record_take`); its history's steps
+ * so far are dropped (a script undoes only its own), and a recording already going starts again.
+ */
+int32_t bk_img_doc_record_start(BkImgDoc *doc);
+
+/**
+ * 1 while the document is recording, 0 when not.
+ */
+int32_t bk_img_doc_recording(const BkImgDoc *doc);
+
+/**
+ * Stops recording and gives the script as a new handle (a step still open is left out). Fails when the
+ * document is not recording.
+ */
+int32_t bk_img_doc_record_take(BkImgDoc *doc,
+                               BkImgScript **script);
+
+/**
+ * Reads a script from JSON text (`len` bytes); pictures given as files are read from `base` (UTF-8, `base_len`
+ * bytes; null with 0: the current folder). Text errors carry their line, column and path
+ * (`bk_data_error_position`).
+ */
+int32_t bk_img_script_from_text(const char *text,
+                                size_t len,
+                                const char *base,
+                                size_t base_len,
+                                BkImgScript **script);
+
+/**
+ * Reads a script from a file (JSON or the binary form; pictures given as files are read from its folder).
+ */
+int32_t bk_img_script_load(const char *path,
+                           size_t len,
+                           BkImgScript **script);
+
+/**
+ * The script as JSON text, every picture inline (free with `bk_buffer_free`).
+ */
+int32_t bk_img_script_to_text(const BkImgScript *script, uint8_t **data, size_t *len);
+
+/**
+ * Writes the script to a file as JSON: pictures inline, or (`files` non-zero) each in `pixels/NNNN.png` beside
+ * it.
+ */
+int32_t bk_img_script_save(const BkImgScript *script,
+                           const char *path,
+                           size_t len,
+                           uint8_t files);
+
+/**
+ * Plays the script onto a document: its steps (and undos and redos) are made as recorded and join the
+ * document's history (when it is on); the control's cancel flag is checked between entries. Fails, changing
+ * nothing, when the canvas differs, a step is open, an entry fails (the error names it, with its line and
+ * column) or the play is cancelled.
+ */
+int32_t bk_img_script_play(const BkImgScript *script,
+                           BkImgDoc *doc,
+                           const BkImgControl *control);
+
+/**
+ * The canvas the script was recorded on (`BK_IMG_DEPTH_*`) and how many entries it has; null pointers are
+ * skipped.
+ */
+int32_t bk_img_script_info(const BkImgScript *script,
+                           uint32_t *w,
+                           uint32_t *h,
+                           uint32_t *depth,
+                           size_t *entries);
+
+/**
+ * A new empty document of the script's canvas (its history off).
+ */
+int32_t bk_img_script_new_document(const BkImgScript *script, BkImgDoc **doc);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_img_script_free(BkImgScript *script);
+
+/**
+ * How many script handles are live (for leak checks).
+ */
+size_t bk_img_script_live_handles(void);
 
 #if defined(BK_GPU)
 /**

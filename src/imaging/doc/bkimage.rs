@@ -71,7 +71,7 @@ struct Held<'d> {
 }
 
 /// Writes the metadata's fields as records and its byte strings as blobs.
-fn meta_rec(m: &ImageMeta, blobs: &mut Vec<Vec<u8>>) -> MetaRec {
+pub(crate) fn meta_rec(m: &ImageMeta, blobs: &mut Vec<Vec<u8>>) -> MetaRec {
     let ImageMeta {
         gamma,
         chromaticities,
@@ -773,7 +773,7 @@ fn layer_of(l: &LayerRec, rasters: &mut [Option<Raster>]) -> Result<Layer, Imagi
     Ok(layer)
 }
 
-fn meta_of(m: &MetaRec, blobs: &HashMap<u32, &[u8]>) -> Result<ImageMeta, ImagingError> {
+pub(crate) fn meta_of(m: &MetaRec, blobs: &HashMap<u32, &[u8]>) -> Result<ImageMeta, ImagingError> {
     let blob = |i: u32| -> Result<Vec<u8>, ImagingError> {
         blobs.get(&i).map(|b| b.to_vec()).ok_or_else(|| ImagingError::format(format!("blob {i} is missing")))
     };

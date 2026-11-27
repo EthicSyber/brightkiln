@@ -138,6 +138,60 @@
   (`psd_roundtrip`), and `decode_psd` writes what it reads. editor_lab saves `scene.psd`, reopens it, prints the
   warnings and decodes its flattened image, in all three languages; `docs/editor.md` "PSD" covers writing.
   Piece 1 is done.
+- **Image editor**, piece 2a1: commands and history. `imaging::doc::History` owns a document and changes it only
+  through `Command`s (adding, removing, moving and duplicating layers; a layer's settings as `LayerSettings`, its
+  offset, pixels, mask and step; pixels or mask values written into a rectangle; a layer replaced; the metadata
+  and the depth), with the document's own method names (`push`, `insert`, `remove`, `move_layer`, `duplicate`,
+  `edit`, `edit_pixels`, `edit_mask`, `set_meta`, `set_depth`) and `apply` / `apply_all`; `edit` turns what its
+  closure changed into those commands (only the tiles of a raster that changed are written). Commands go into
+  named steps (`begin` / `begin_merging` / `end` / `cancel`, nesting counted; a change outside a step is a step
+  named after it, one that changes nothing makes none), `undo` (ending an open step first) and `redo`, a new
+  change dropping what was left to redo. A step keeps only what its commands replaced (layer nodes cloned, their
+  tiles shared), a layer's pixels once per step (a stroke of many writes costs each tile once), and a merge key
+  continues the newest step (a slider); a cancelled step leaves the history as it was (what was left to redo
+  too). Undo and redo mark the canvas tiles they change. `HistoryLimits` (1 GiB
+  and 100 steps by default) drop the oldest steps first, counting each tile the document does not hold once
+  (`bytes`, `steps`, `oversize` for steps over the limit alone, which are dropped too). `Document::edit_mask`
+  (mask painting marking only its rectangle) is new. C: the document handle holds the history, off until
+  `bk_img_doc_history_on` (`BkImgHistoryLimits`), after which every `bk_img_doc_*` change is a command;
+  `bk_img_doc_history_off`, `_history_info` (`BkImgHistoryInfo`), `_history_step`, `_history_clear`,
+  `bk_img_doc_undo`, `_redo`, `bk_img_doc_step_begin` (with a merge key), `_step_end`, `_step_cancel`,
+  `bk_img_doc_layer_write_mask`. Python: `Document.history_on`, `history_off`, `clear_history`, `history`
+  (`HistoryInfo`, `HistoryStep`), `undo`, `redo`, `with doc.step(name, merge=None):` (cancelled by an exception),
+  `begin_step`, `end_step`, `cancel_step`, `Layer.write_mask`. Tests: random edit sequences of every command on
+  `doc_fix` documents undone all the way give the original document and redone the final one, with every changed
+  tile marked and a renderer matching the flattened document after each step; the counted bytes cover what the
+  history really holds and stay within the limit; steps, merging, cancelling, failures, C against Rust and Python.
+  `docs/editor.md` gains "History"; editor_lab edits a copy in five named steps, undoes two and redoes one, in all
+  three languages.
+- **Fixed** (found by 2a1's tests): a change to a clipped layer (clipping or unclipping it, hiding it, removing,
+  moving or adding one) did not mark its base's canvas tiles, though the base draws differently while layers are
+  clipped to it (a pass-through group as base is drawn isolated); a renderer could keep stale tiles there. The
+  base's extent is now marked too.
+- **Image editor**, piece 2a2: session scripts. `History::record` starts recording a `Script` of what follows
+  (dropping the steps kept so far: a script undoes only its own) and `take_script` gives it: every command in its
+  step (name and merge key), undos, redos and new limits, with the canvas and the history's limits. Writes to one
+  raster inside a step are joined into one write of the rectangle they painted; layers a command makes carry the
+  ids they were given; ids the document gave to layers the script does not make (a cancelled step's) are skipped
+  on playing (`skip_ids`). The text form is a `brightkiln_session` document (JSON or the binary form, through the
+  pipelines' field visitors, so every error has its line, column and key path): commands as one-key objects
+  (`insert`, `remove`, `move`, `duplicate`, `settings`, `offset`, `pixels`, `write_pixels`, `mask`, `write_mask`,
+  `adjustment`, `replace`, `meta`, `depth`), pixels as PNG files (every sample kept) inline in base64 or, with
+  `ScriptSaveOptions::files`, in `pixels/NNNN.png` beside the script; `Script::from_text`, `from_data`, `load`,
+  `to_text`, `to_data`, `save`, `canvas`, `limits`, `len`, `new_document`. `Script::play` (and `play_document`)
+  makes the steps in a history of the script's own limits, then gives the document and steps to the target (its
+  redo dropped; its history off: the document only); layers made are named by the ids the document gives them;
+  a canvas of another size or depth, an open step, a failing entry (named, with its position) or the cancel flag
+  (`PlayOptions`) change nothing. C: `bk_img_doc_record_start`, `bk_img_doc_recording`, `bk_img_doc_record_take`,
+  `BkImgScript` with `bk_img_script_from_text`, `_load`, `_to_text`, `_save`, `_play`, `_info`, `_new_document`,
+  `_free`, `_live_handles`. Python: `Document.start_recording`, `recording`, `take_script`, `with doc.record() as
+  rec:`, `imaging.Script` (`from_text`, `load`, `to_text`, `save`, `play`, `canvas`, `len`, `new_document`).
+  Tests: random sessions on random documents (every command, steps, strokes, merges, cancels, undos, redos)
+  recorded and played back give the same document and the same steps, through the text on 1 and 3 threads, the
+  binary form and pixel files; a C session writes the Rust script byte for byte; cut, flipped and hostile scripts
+  (pictures over the limits, groups nested too deep, unknown entries, ids 0) fail cleanly with their position; a
+  fuzz target (`session_script`). `docs/editor.md` gains "Session scripts"; editor_lab records its history part,
+  saves `session.json`, reads it back and plays it onto the document as it was, in all three languages.
 
 ## 0.33.0 (2026-11-25)
 

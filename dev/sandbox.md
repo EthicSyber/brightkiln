@@ -625,3 +625,28 @@ GitHub). None of this applies on the maintainer's Mac.
   minutes found nothing. `decode_psd`, which now writes what it reads as PSD again, ran 11 000 runs in 7 minutes
   with no crash.
 
+## History (0.34, 2a1)
+
+- A whole-canvas check of the marks (flatten before and after a change, every tile whose bytes differ must be in
+  `changed_since`) found a 1a bug within minutes of the history tests: run it over random documents for any piece
+  that changes how layers mark the canvas (`document_changes_mark_every_tile_they_change`).
+- The random undo and redo test flattens the document around every step: about 140 s in a debug build on the
+  sandbox for 12 seeds of 24 steps. Keep such counts small; a failing seed is easiest to find with a temporary
+  environment variable choosing it and the commands printed (removed before delivery).
+- Never `git stash` a file to try a test without a fix: it stashes every change in the file (1a's history wiring
+  went with it, popped back at once). Copy the file aside, change the one line, run, copy it back.
+
+## Session scripts (0.34, 2a2)
+
+- Recording and playing back random sessions found two bugs of 2a1's history before delivery (a cancelled step
+  lost what was left to redo; `replace` could keep an id the document had not given): compare the steps (names,
+  counts to undo and redo), not only the documents, and run a few hundred seeds once (300 seeds took about 70 s).
+- Text structs are read from their `Default`: a field left out when it equals a default other than the type's
+  (`enabled: true`) reads back wrong unless `Default` gives that value.
+- The sandbox has 7 GB: a test build next to a check job's build was killed (SIGKILL). Build with `-j 1` while a
+  job compiles, or wait. A check job started twice wrote one log: kill a job by the PGID of its own `bash`.
+- Fuzzing 2a2 (`cargo fuzz build -O` of all targets took about 7 minutes, run alone): `session_script` did about
+  31 runs/s on 32 seeds (12 scripts recorded from Python sessions behind a 0 byte, 20 random session seeds behind
+  a 1 byte; `-max_len=65536`): 18 845 runs in 10 minutes, no failure. `bkimage_roundtrip` (`doc_fix` grew):
+  1 747 runs in 2 minutes, no failure.
+

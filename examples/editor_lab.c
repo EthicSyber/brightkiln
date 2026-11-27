@@ -16,7 +16,12 @@
  * a warning, printed), opened again, its layers listed and flattened into flat.png (the same picture as the
  * document's). Then (1b3b) PSD, in OUT_FOLDER/psd: the document saved as scene.psd (the warnings printed), opened
  * again with its warnings, its layers listed and flattened, and the file's flattened image decoded through
- * bk_img_open into composite.png. examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * bk_img_open into composite.png. Then (2a1) the history, in OUT_FOLDER/history: the 8-bit document edited in five
+ * named steps (a brush stroke of twelve dabs, the sun moved, an opacity slider merged into one step, the warm layer
+ * hidden, the near hill removed), each step's bytes listed, then two steps undone and one redone, each with the
+ * canvas tiles it changed, drawn by one renderer. Then (2a2) the session recorded as it went is saved as
+ * session.json, read back and played onto the document as it was, giving the same document (flattened into
+ * played.png). examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
 #include <errno.h>
@@ -33,7 +38,7 @@
 
 static const char *out_dir;
 static BkImgControl *ctl;
-static char summary[8192];
+static char summary[16384];
 static size_t summary_len;
 
 static const char *BLEND_NAMES[19] = {"normal",     "multiply",   "screen",     "overlay",  "darken",
@@ -461,6 +466,131 @@ static void psd(BkImgDoc *doc) {
     save("psd/composite.png", c.raster);
 }
 
+static void dab(int x, int y, uint8_t *p) {
+    (void)x, (void)y;
+    put4(p, 250, 240, 220, 255);
+}
+
+/* The name of step i of a document's history. */
+static const char *step_name(BkImgDoc *doc, size_t i, uint64_t *bytes) {
+    static char buf[256];
+    size_t n = 0;
+    check(bk_img_doc_history_step(doc, i, (uint8_t *)buf, sizeof buf - 1, &n, bytes), "a step");
+    buf[n < sizeof buf - 1 ? n : sizeof buf - 1] = 0;
+    return buf;
+}
+
+static void begin(BkImgDoc *doc, const char *name, const char *merge) {
+    check(bk_img_doc_step_begin(doc, name, strlen(name), merge, merge ? strlen(merge) : 0), name);
+}
+
+/* The history (2a1): five named steps, two undone and one redone, drawn by one renderer. */
+static void history(BkImgDoc *src) {
+    make_dir(at("history"));
+    BkImgDoc *doc = NULL;
+    check(bk_img_doc_clone(src, &doc), "a copy");
+    check(bk_img_doc_history_on(doc, NULL), "history");
+    check(bk_img_doc_record_start(doc), "recording");
+    const uint64_t sky = 1, sun = 2, stripes = 3, near = 6, warm = 7;
+    begin(doc, "brush", NULL);
+    BkImgRaster *d = picture(6, 6, dab);
+    uint8_t px[6 * 6 * 4];
+    check(bk_img_raster_read(d, NULL, &RGBA8, px, sizeof px, 0), "a dab");
+    bk_img_raster_free(d);
+    for (uint32_t k = 0; k < 12; k++) {
+        BkImgRect rc = {20 + 10 * k, 20 + (k * k) % 15, 6, 6};
+        check(bk_img_doc_layer_write(doc, sky, &rc, &RGBA8, px, sizeof px, 0), "a dab");
+    }
+    check(bk_img_doc_step_end(doc), "brush");
+    BkImgLayerInfo li;
+    begin(doc, "move sun", NULL);
+    check(bk_img_doc_layer_info(doc, sun, &li), "sun");
+    li.x += 40;
+    check(bk_img_doc_layer_set_info(doc, sun, &li), "move sun");
+    check(bk_img_doc_step_end(doc), "move sun");
+    const float op[3] = {0.625f, 0.75f, 0.875f};
+    for (int k = 0; k < 3; k++) {
+        begin(doc, "opacity", "stripes opacity");
+        check(bk_img_doc_layer_info(doc, stripes, &li), "stripes");
+        li.opacity = op[k];
+        check(bk_img_doc_layer_set_info(doc, stripes, &li), "opacity");
+        check(bk_img_doc_step_end(doc), "opacity");
+    }
+    begin(doc, "hide warm", NULL);
+    check(bk_img_doc_layer_info(doc, warm, &li), "warm");
+    li.visible = 0;
+    check(bk_img_doc_layer_set_info(doc, warm, &li), "hide warm");
+    check(bk_img_doc_step_end(doc), "hide warm");
+    begin(doc, "remove near hill", NULL);
+    check(bk_img_doc_remove(doc, near), "remove near hill");
+    check(bk_img_doc_step_end(doc), "remove near hill");
+
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    size_t n = hi.undo_steps + hi.redo_steps;
+    line("history: %zu steps, %llu bytes", n, (unsigned long long)hi.bytes);
+    for (size_t i = 0; i < n; i++) {
+        uint64_t b = 0;
+        const char *name = step_name(doc, i, &b);
+        line("  %s: %llu bytes", name, (unsigned long long)b);
+    }
+    BkImgRenderer *view = NULL;
+    check(bk_img_renderer_new(&view), "renderer");
+    BkImgRaster *r = NULL;
+    check(bk_img_renderer_render(view, doc, NULL, ctl, &r), "render");
+    save("history/edited.png", r);
+    const int redo[3] = {0, 0, 1};
+    for (int k = 0; k < 3; k++) {
+        check(bk_img_doc_history_info(doc, &hi), "history");
+        char name[256];
+        snprintf(name, sizeof name, "%s", step_name(doc, redo[k] ? hi.undo_steps : hi.undo_steps - 1, NULL));
+        uint64_t before = 0;
+        check(bk_img_doc_stamp(doc, &before), "stamp");
+        int32_t done = redo[k] ? bk_img_doc_redo(doc) : bk_img_doc_undo(doc);
+        if (done < 0) check(done, redo[k] ? "redo" : "undo");
+        size_t changed = 0;
+        check(bk_img_doc_changed_since(doc, before, NULL, 0, &changed), "changes");
+        line("%s \"%s\": %zu tiles changed", redo[k] ? "redo" : "undo", name, changed);
+        check(bk_img_renderer_render(view, doc, NULL, ctl, &r), "render");
+        check(bk_img_doc_history_info(doc, &hi), "history");
+        if (!redo[k] && hi.redo_steps == 2) {
+            save("history/undone.png", r);
+        } else {
+            bk_img_raster_free(r);
+        }
+    }
+    check(bk_img_renderer_render(view, doc, NULL, ctl, &r), "render");
+    save("history/redone.png", r);
+    uint64_t drawn = 0;
+    check(bk_img_renderer_stats(view, &drawn, NULL), "stats");
+    line("renderer: %llu tiles drawn", (unsigned long long)drawn);
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    line("history: %zu to undo, %zu to redo", hi.undo_steps, hi.redo_steps);
+    /* the session as a script (2a2), played back onto the document as it was */
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(doc, &script), "the script");
+    const char *p = at("history/session.json");
+    check(bk_img_script_save(script, p, strlen(p), 0), "session.json");
+    size_t entries = 0;
+    check(bk_img_script_info(script, NULL, NULL, NULL, &entries), "the script");
+    struct stat st;
+    if (stat(p, &st) != 0) check(BK_ERR_IO, "session.json");
+    line("session.json: %lld bytes, %zu entries", (long long)st.st_size, entries);
+    bk_img_script_free(script);
+    check(bk_img_script_load(p, strlen(p), &script), "session.json");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    int32_t same = bk_img_doc_equal(played, doc);
+    line("played back: %s document", same == 1 ? "the same" : "another");
+    check(bk_img_doc_flatten(played, ctl, &r), "flatten");
+    save("history/played.png", r);
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_renderer_free(view);
+    bk_img_doc_free(doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -494,6 +624,8 @@ int main(int argc, char **argv) {
     BkImgRect part = {150, 20, 160, 120};
     check(bk_img_doc_render(doc, &part, ctl, &r), "render");
     save("document/part.png", r);
+
+    history(doc);
 
     BkImgRenderer *view = NULL;
     check(bk_img_renderer_new(&view), "renderer");

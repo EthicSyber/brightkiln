@@ -234,3 +234,9 @@ name = "psd_roundtrip"
 path = "fuzz_targets/psd_roundtrip.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "session_script"
+path = "fuzz_targets/session_script.rs"
+test = false
+doc = false

@@ -77,6 +77,52 @@ module others will reuse.
   names and full metadata (`tests/imaging_doc_file.rs`, `tests/ffi_imaging_doc_file.rs` and the
   `bkimage_roundtrip` fuzz target include it).
 
+## History (`imaging/doc/history.rs`, 0.34 2a1)
+
+- A child module of `doc` (as `script.rs` is, which reaches its `pub(super)` fields), so it uses the document's
+  private fields and helpers (`find`, `affected`, `mark`,
+  `normalize`, `stack_mut`) and adds three crate-private `Document` calls of its own: `put_back` (insert keeping the
+  layer's ids), `replace` (a whole layer, keeping the ids no other layer has) and `swap_all` (tree and depth).
+- `exec` applies a `Command` through the document's own methods and gives the `Rec`s that undo it (none when it
+  changed nothing); a `Rec` is applied by `swap`, which gives the `Rec` that undoes that: undo runs a step's
+  records backwards and keeps the results in order as the redo records, redo runs them forwards. Every swap goes
+  through `edit`, `edit_pixels`, `edit_mask`, `insert`-like calls, so the marks are the document's own.
+- `Rec::absorb` folds a later record of the same layer into the earlier one (rectangles grown, `None` once a size
+  or mask shape changed): what keeps a stroke's raster once. `record` only absorbs records made since the step was
+  (re)opened (`open_from`).
+- `account` counts bytes: every tile pointer the document holds, then each step's (undo oldest first, then redo
+  farthest first) tiles not in the document, each owned by the last step holding it; dropping steps in that order
+  frees exactly their count. `held_exact` (tests only) is the true count.
+- `History::edit` diffs the layer `f` gave against the old one (`diff`, `pixel_change`, `diff_rect` by tile
+  pointer then bytes) into commands, applied as one step by `apply_all` (undone again if one fails).
+- C (`ffi_imaging_doc.rs`): `DOCS` holds `History` (`History::untracked` for a document whose history is off;
+  `track` / `untrack`); `with_doc` reads, `with_hist` changes; `new_doc` makes a handle (also for loaded files).
+- Tests: `doc_fix::command` makes a random command of every kind for a document as it is (also for 2a2's scripts);
+  `tests/imaging_doc_history.rs` checks undo and redo against kept states, the marks (`covered`: every tile whose
+  flattened pixels differ is marked) and a renderer; `history_tests.rs` (lib) compares the count with
+  `held_exact`.
+
+## Session scripts (`imaging/doc/script.rs`, `imaging/batch/text/session.rs`, 0.34 2a2)
+
+- `script.rs`: `Script` (canvas, limits, `Entry`s with their read positions), `Recorder` (the open step's
+  commands, `pending` writes joined by bounding box, `next` / `open_next`: the `next_id` the script plays to, for
+  `skip_ids`), and the history's recording calls: every change calls `flush` first (so a pending write is cropped
+  from the raster as the last write left it), then `log` with `Logged` items (commands as the document now holds
+  their results: inserted and replaced layers read back with their ids, `ids` depth first; writes by rectangle,
+  from `pixel_bbox` for closures); `log_open` / `log_close` / `log_entry` mirror steps, undos and redos. `play`
+  runs the entries in a private `History` of the script's limits (`remap` turns recorded ids into the document's
+  through the map filled from each made layer's ids), then `adopt` moves its document and steps into the target.
+- `session.rs`: the text form with `io`'s machinery (`header`, `read_with`, `write_with`, `variant`): `Pix`
+  (`{"png": base64}` decoded with the open options, or `{"file": path}` through `Picture`; written as a file when
+  the write `Sources` hold the raster's path, which `save` fills when writing `pixels/NNNN.png`), `LayerT` /
+  `MaskT` / `PixelsT` / `GroupT` (a struct read from its `Default`, so defaults left out must be the `Default`'s:
+  `MaskT::enabled` is true), commands through one field set `F` and `visit(o, kind, f)`, metadata through the
+  `.bkimage` manifest's `MetaRec` (`bkimage::meta_rec` / `meta_of`) with `blobs`.
+- C: `src/ffi_imaging_doc_script.rs` (`SCRIPTS`; play through `ffi_imaging_doc::with_hist`). Python: `Script` and
+  the recording calls at the end of `_imaging_doc.py`.
+- Tests: `tests/imaging_doc_script.rs` (random sessions on `doc_fix` documents, files, hostile text),
+  `tests/ffi_imaging_doc_script.rs`, `python/tests/test_imaging_doc_script.py`; fuzz `session_script`.
+
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 
 - `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte

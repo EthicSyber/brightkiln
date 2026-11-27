@@ -17,7 +17,12 @@
 //! cannot hold baked into pixels, each change a warning, printed), opened again, its layers listed and flattened
 //! into `flat.png` (the same picture as the document's). Then (1b3b) PSD, in OUT_FOLDER/psd: the document saved
 //! as `scene.psd` (the warnings printed), opened again with its warnings, its layers listed and flattened, and the
-//! file's flattened image decoded through `imaging::open` into `composite.png`. `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
+//! file's flattened image decoded through `imaging::open` into `composite.png`. Then (2a1) the history, in
+//! OUT_FOLDER/history: the 8-bit document edited in five named steps (a brush stroke of twelve dabs, the sun moved,
+//! an opacity slider merged into one step, the warm layer hidden, the near hill removed), each step's bytes listed,
+//! then two steps undone and one redone, each with the canvas tiles it changed, drawn by one renderer. Then (2a2)
+//! the session recorded as it went is saved as `session.json`, read back and played onto the document as it was,
+//! giving the same document (flattened into `played.png`). `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
@@ -26,8 +31,8 @@ use brightkiln::imaging::adjust::Hsl;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    self, Content, Document, ExportOptions, Layer, LayerExportOptions, LayerMask, OraOptions, PsdOptions,
-    RenderOptions, Renderer, SaveOptions,
+    self, Command, Content, Document, ExportOptions, History, Layer, LayerExportOptions, LayerId, LayerMask,
+    OraOptions, PsdOptions, RenderOptions, Renderer, SaveOptions, Script,
 };
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
@@ -185,6 +190,8 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
 
     save(&dir.join("flat.png"), &doc.flatten(&o).map_err(e)?)?;
     save(&dir.join("part.png"), &doc.render(Rect { x: 150, y: 20, w: 160, h: 120 }, &o).map_err(e)?)?;
+
+    history(&doc, out, threads, &mut lines)?;
 
     let mut view = Renderer::new();
     view.render(&doc, doc.bounds(), &o).map_err(e)?;
@@ -379,6 +386,76 @@ fn psd(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> R
     let (w, h) = (c.raster.width(), c.raster.height());
     lines.push(format!("composite: {}, {w}x{h}, {} warnings", c.format.name(), c.warnings.len()));
     save(&dir.join("composite.png"), &c.raster)
+}
+
+/// The history (2a1): five named steps, two undone and one redone, drawn by one renderer.
+fn history(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("history");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let id = LayerId::from_u64;
+    let (sky, sun, stripes, near, warm) = (id(1), id(2), id(3), id(6), id(7));
+    let mut h = History::new(doc.clone(), Default::default());
+    h.record();
+    h.begin("brush");
+    for k in 0..12 {
+        let dab = picture(6, 6, |_, _| [250, 240, 220, 255]);
+        h.apply(Command::WritePixels { id: sky, x: 20 + 10 * k, y: 20 + (k * k) % 15, pixels: dab }).map_err(e)?;
+    }
+    h.end().map_err(e)?;
+    h.begin("move sun");
+    h.edit(sun, |l| {
+        if let Content::Pixels { x, .. } = &mut l.content {
+            *x += 40;
+        }
+    })
+    .map_err(e)?;
+    h.end().map_err(e)?;
+    for v in [0.625f32, 0.75, 0.875] {
+        h.begin_merging("opacity", "stripes opacity");
+        h.edit(stripes, |l| l.opacity = v).map_err(e)?;
+        h.end().map_err(e)?;
+    }
+    h.begin("hide warm");
+    h.edit(warm, |l| l.visible = false).map_err(e)?;
+    h.end().map_err(e)?;
+    h.begin("remove near hill");
+    h.remove(near).map_err(e)?;
+    h.end().map_err(e)?;
+    let steps = h.steps();
+    lines.push(format!("history: {} steps, {} bytes", steps.len(), h.bytes()));
+    for s in &steps {
+        lines.push(format!("  {}: {} bytes", s.name, s.bytes));
+    }
+    let mut view = Renderer::new();
+    save(&dir.join("edited.png"), &view.render(h.document(), h.document().bounds(), &o).map_err(e)?)?;
+    for redo in [false, false, true] {
+        let name = if redo { h.redo_name() } else { h.undo_name() }.unwrap_or("").to_string();
+        let before = h.document().stamp();
+        if redo { h.redo() } else { h.undo() }.map_err(e)?;
+        let what = if redo { "redo" } else { "undo" };
+        lines.push(format!("{what} \"{name}\": {} tiles changed", h.document().changed_since(before).len()));
+        let r = view.render(h.document(), h.document().bounds(), &o).map_err(e)?;
+        if !redo && h.redo_count() == 2 {
+            save(&dir.join("undone.png"), &r)?;
+        }
+    }
+    save(&dir.join("redone.png"), &view.render(h.document(), h.document().bounds(), &o).map_err(e)?)?;
+    lines.push(format!("renderer: {} tiles drawn", view.tiles_drawn()));
+    lines.push(format!("history: {} to undo, {} to redo", h.undo_count(), h.redo_count()));
+    // the session as a script (2a2), played back onto the document as it was
+    let script = h.take_script().ok_or("not recording")?;
+    let path = dir.join("session.json");
+    script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("session.json: {size} bytes, {} entries", script.len()));
+    let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let mut played = doc.clone();
+    back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if played == *h.document() { "the same" } else { "another" };
+    lines.push(format!("played back: {same} document"));
+    save(&dir.join("played.png"), &played.flatten(&o).map_err(e)?)
 }
 
 fn main() {

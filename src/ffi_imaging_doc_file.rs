@@ -10,7 +10,7 @@ use crate::ffi_imaging::{
     ctl, format_num, free_keep, ierr, input, irun, meta_or_default, new_raster, opt_text, path_arg, raster, terr,
     BkImgControl, BkImgMeta, BkImgRaster, WARNINGS,
 };
-use crate::ffi_imaging_doc::{doc, BkImgDoc, DOCS};
+use crate::ffi_imaging_doc::{doc, new_doc, BkImgDoc};
 use crate::imaging::doc::{
     self, DocFormat, Document, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded, OraOptions,
     PsdOptions, SaveOptions,
@@ -131,7 +131,7 @@ fn loaded(l: Loaded, o: &mut BkImgLoaded) {
         DocFormat::Psd => (BK_IMG_DOC_PSD, 0),
         _ => (BK_IMG_DOC_BKIMAGE, 0),
     };
-    *o = BkImgLoaded { doc: add(&DOCS, l.document) as *mut BkImgDoc, kind, image_format };
+    *o = BkImgLoaded { doc: new_doc(l.document), kind, image_format };
 }
 
 fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn bk_img_doc_from_image(
         let r = self::raster(raster)?;
         let m = meta_or_default(meta)?;
         let d = Document::from_image(&r, m).map_err(ierr)?;
-        *o = add(&DOCS, d) as *mut BkImgDoc;
+        *o = new_doc(d);
         Ok(BK_OK)
     })
 }

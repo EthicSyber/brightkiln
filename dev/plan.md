@@ -67,7 +67,18 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
      pass-through groups otherwise stay as they are; an empty document is written with a layer info of no records
      (and reads back empty). **Piece 1 is done.**
 2. **The editing core** (library, no window): 2a commands and history (layer nodes cloned, tiles shared; limits in
-   bytes and steps; strokes coalesced) and session scripts (text with `format`/`version`); 2b selections; 2c
+   bytes and steps; strokes coalesced) and session scripts (text with `format`/`version`), in two tarballs, both
+   in one chat (from 5ba3d5a): 2a1 commands and history: **Done**; 2a2 session scripts: **Done**. Choices made (from
+   5ba3d5a): in Rust a `History` owns the document (the document's method names, plus `apply` of a `Command`); in
+   C and Python the history is on the document handle, off until turned on, and every existing change call is then
+   a command; the byte limit always holds (a step over it alone is dropped too, `oversize` counts them); 1 GiB and
+   100 steps by default; undo with a step open ends it first, then undoes it. For 2a2: pixels in scripts as base64
+   PNG inline (RGBA unreduced), or as `pixels/NNNN.png` beside the script with a `files` option; undo and redo
+   recorded as entries. Made in 2a2: starting a recording drops the history's steps (a script undoes only its
+   own); a script carries the limits it was recorded with, and playing makes its steps in a history of those
+   limits, then hands the document and steps to the target, so the result is the recorded one exactly; ids a
+   cancelled step used are skipped on playing (`skip_ids`); a script plays only onto its canvas; `depth` is
+   written `{"bits": 16}` (every command an object). 2b selections; 2c
    painting (brush engine, eraser, fill, gradients, clone, shapes with an in-house coverage rasterizer, colour
    picking); 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and text layers; 2e
    0.33's filters on layers inside the selection, previews on a thread with cancel and progress.
@@ -82,7 +93,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2a** (commands and history, session scripts), in a fresh chat from piece 1's last commit.
+Next: **2b** (selections) and 2c (painting), in a fresh chat from 2a2's commit; each sub-piece checked with
+`scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push.
 
 ## How pieces go (from 0.33)
 
@@ -218,3 +230,22 @@ Carried as they were at the release; the imaging points are where the editor may
   `psd_roundtrip` found that case, and that the bake test must leave out pixels transparent in both (a baked layer
   is trimmed); `probe_image`'s 2 GB limit on a large GIF (older code, default limits) is noted in
   `dev/sandbox.md`.
+- 2a1: a settings change of a group goes through `Document::edit`, which clones the group's subtree (nodes only,
+  tiles shared): a change costs the layers in it, not their pixels. The bytes counted are the tiles the steps keep
+  that the document does not hold (each once, for the newest step holding it in dropping order, so dropping frees
+  exactly what is counted) plus fixed sizes for records (64 bytes) and layer nodes (256 bytes and the name), not
+  their real sizes; an open step is counted when it ends, so it can pass the limit while open. Undo does not roll
+  back the document's `next_id` (ids are never reused; documents still compare equal). A record that cannot be put
+  back (only running out of memory can do that) drops the history. Inside a merged step opened again, the records
+  from before it are not merged with the new ones (so `cancel` can give the step back as it was). A change of a
+  layer's kind or of the layers in a group is kept as the whole layer (`Command::Replace`). Canvas commands
+  (crop, canvas and image size, ...) come with 2d. C: `bk_img_doc_clone` copies the document without its history;
+  Python `Layer` setters are a step each unless inside `with doc.step(...)`.
+- 2a2: a script plays a session exactly onto the document it was recorded from; onto another document it names
+  the layers it did not make by their recorded ids (an id that is free there keeps its layer, as when recorded),
+  and the layers it makes get the document's ids. Its pictures are PNG files decoded whole when read (each under
+  the open options' limits), and a whole raster is written for a `pixels` command, so a script of large layers is
+  large: brush strokes (2c) are written as the pixels they changed, not as the stroke's points. Playing goes
+  through a private history and copies the steps over (two passes over the steps' records, no pixels copied).
+  Scripts record `apply` and the document-named calls; a history's `set_limits` is an entry, `clear` is not (a
+  script plays its steps whatever the history held). C and Python scripts give no access to the entries one by one.
