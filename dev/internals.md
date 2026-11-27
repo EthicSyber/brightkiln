@@ -5,7 +5,7 @@ module others will reuse.
 
 ## Shared pieces
 
-- `compress`: inflate / deflate, zlib and gzip, Huffman tables (`compress::huffman::canon` is the shared
+- `compress`: inflate / deflate, zlib and gzip, zip archives (`compress::zip`, below), Huffman tables (`compress::huffman::canon` is the shared
   canonical-code count, used by `Table::build` and VP8L), `Limits`. `Inflater::decompress` never drops output:
   a call that wrote bytes and then hit an error returns them (`Status::OutputFull`) and keeps the error in
   `failed` for the next call and `finish` (4j1); `inflate_with` checks `failed` before growing its buffer. A
@@ -75,6 +75,34 @@ module others will reuse.
 - Tests: `tests/support/doc_fix.rs` makes random documents of every kind of layer, all 14 adjustment steps, Unicode
   names and full metadata (`tests/imaging_doc_file.rs`, `tests/ffi_imaging_doc_file.rs` and the
   `bkimage_roundtrip` fuzz target include it).
+
+## Zip archives (`compress/zip/`, 0.34 1b2a)
+
+- `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte
+  helpers shared by reading and writing (`fields` splits extra fields, `without` drops some by id, `decode_text`:
+  UTF-8 flag, else a Unicode path/comment field with a matching CRC, else `cp437::decode`). The signatures and
+  field ids are `pub(crate) const` (not exported to the header).
+- `read.rs`: `ZipReader::new` finds the end record in the last 64 KiB + 22 bytes (from the end, the first whose
+  comment fits), the ZIP64 locator and record (just before it, else at the locator's offset), computes how many
+  bytes come before the archive (`shift`: where the central directory ends minus its size minus its recorded
+  offset), parses the central directory, then reads every local header (`local`): a problem there is stored in the
+  entry and given when its data is read; the spans (header to end of data) are sorted and checked for overlaps
+  and against the central directory. `EntryReader` inflates in 64 KiB pieces with `max_output` set to the
+  recorded size (a `Limit` from the inflater becomes "more data than its recorded size"), counts every byte into
+  `max_total`, and checks size, CRC and a data descriptor's CRC at the end. `read` grows its buffer as data comes
+  (a recorded size is only a claim).
+- `write.rs`: `ZipWriter` keeps a `Rec` per entry for the central directory; the local header's ZIP64 field
+  comes first among the extra fields (so `add_from` can seek to it), central ZIP64 fields hold size, compressed
+  size and offset together (all three set to 0xFFFFFFFF in the fixed fields). `add_raw` drops 0x0001 (and 0x7075
+  when renaming) and writes ZIP64 again as needed; it keeps a data descriptor only for encrypted entries.
+  `add_from` streams through a `Deflater` (the same bytes as `deflate_with`, so the same archive as `add`).
+- Text forms: `imaging/batch/text/zip.rs` (`EntryOptions::from_text`, `ZipLimits::from_text`, using the
+  `read_obj` / `write_obj` of `doc.rs`). C: `src/ffi_compress.rs` (readers over `Box<dyn Read + Seek + Send>`
+  with NUL-terminated names and comments; writers as `Option<ZipWriter<Vec<u8>>>`, taken by `finish`; errors
+  recorded in `ZERR` for `bk_compress_error`). Python: `python/brightkiln/compress.py`.
+- Tests: `tests/compress_zip.rs` has a hand builder of archives (`build`: entries with their own flags, methods,
+  CRCs, sizes, extra fields, descriptors and local names, and offsets to override) for damaged and hostile cases;
+  `python/tests/test_compress.py` checks against `zipfile`, `zip` and `unzip`.
 
 ## Pipelines (`imaging/batch/`, 4g1)
 

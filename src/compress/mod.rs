@@ -14,6 +14,8 @@
 //! or a [`DeflateWriter`]. The compressed bytes depend only on the data, the options and the flush points: the same
 //! on every machine, and the same whether the input arrives at once or in pieces of any size.
 //!
+//! Zip archives are read and written by [`zip`]: stored and deflated entries, ZIP64, UTF-8 names.
+//!
 //! ```
 //! use brightkiln::compress::{inflate, Format};
 //!
@@ -35,6 +37,7 @@ mod deflate;
 pub(crate) mod huffman;
 mod inflate;
 mod io;
+pub mod zip;
 
 pub use checksum::{adler32_update, crc32_update};
 pub use deflate::{deflate, deflate_with, Deflater};
@@ -57,6 +60,7 @@ pub enum Format {
 
 /// What kind of problem a [`CompressError`] reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ErrorKind {
     /// The data is malformed: a bad header, block type, code or distance.
     Format,
@@ -72,6 +76,9 @@ pub enum ErrorKind {
     Invalid,
     /// Reading or writing the underlying stream failed.
     Io,
+    /// Something valid that is not supported: a zip entry's compression method or its encryption, or an archive
+    /// split over several disks.
+    Unsupported,
 }
 
 /// An error from the compress module.

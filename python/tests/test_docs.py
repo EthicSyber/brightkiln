@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, camera, collide, data, ecs, gamepad, gpu, imaging, particles, tiles, ui
+from brightkiln import actions, audio, camera, collide, compress, data, ecs, gamepad, gpu, imaging, particles, tiles, ui
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -157,6 +157,7 @@ PUBLIC = [
     ("ecs.EntityMap", ecs.EntityMap),
     ("data.Document", data.Document), ("data.Node", data.Node), ("data.Reader", data.Reader),
     ("data.Writer", data.Writer),
+    ("compress.ZipReader", compress.ZipReader), ("compress.ZipWriter", compress.ZipWriter),
     ("imaging.Format", imaging.Format), ("imaging.Control", imaging.Control), ("imaging.Raster", imaging.Raster),
     ("imaging.Meta", imaging.Meta), ("imaging.Animation", imaging.Animation), ("imaging.Pipeline", imaging.Pipeline),
     ("imaging.Batch", imaging.Batch), ("imaging.Report", imaging.Report),
@@ -234,6 +235,10 @@ def test_the_reference_describes_every_public_name():
                                                        "Reader", "Writer"] if f"data.{n}" not in reference]
     missing += [f"data.{n}" for n in dir(data) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"data.{n}" not in reference]
+    compress_functions = [n for n, f in vars(compress).items() if inspect.isfunction(f) and not n.startswith("_")
+                          and f.__module__ == compress.__name__]
+    missing += [f"compress.{n}" for n in compress_functions + ["CompressError", "ZipEntry", "ZipReader", "ZipWriter"]
+                if f"compress.{n}" not in reference]
     # imaging: every exported name (classes, records, functions, presets) and PixelFormat's own properties
     missing += [f"imaging.{n}" for n in imaging.__all__ if f"imaging.{n}" not in reference]
     missing += [f"imaging.PixelFormat.{n}" for n in own_members(imaging.PixelFormat)

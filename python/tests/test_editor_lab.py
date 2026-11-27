@@ -13,7 +13,7 @@ LIB = os.path.join(ROOT, "target", "release")
 FILES = {"document/flat.png", "document/part.png", "document/plain.png", "document/deep.png", "document/summary.txt",
          "files/scene.bkimage", "files/preview.png", "files/scene.jpg", "files/layers/01-sky.png",
          "files/layers/02-sun.png", "files/layers/03-stripes.png", "files/layers/04-far hill.png",
-         "files/layers/05-near hill.png"}
+         "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip"}
 
 
 def tree(folder):
@@ -48,10 +48,22 @@ def test_the_python_demo_writes_every_file(python_files):
     assert summary[0] == "canvas 320x200, 8-bit, 7 layers"
     assert '3 pixels "stripes" multiply 0.500 clipped' in summary
     assert "renderer: 4 tiles drawn, 2 kept" in summary
-    assert summary[-5] == "deep: 16-bit"
-    assert summary[-4].startswith("scene.bkimage: ") and summary[-4].endswith(" bytes, read back equal")
-    assert summary[-3:] == ["preview: 256x160", 'imported flat.png: 1 layer "Background", 320x200, 8-bit',
-                            "layers: 5 files"]
+    assert summary[-9] == "deep: 16-bit"
+    assert summary[-8].startswith("scene.bkimage: ") and summary[-8].endswith(" bytes, read back equal")
+    assert summary[-7:-4] == ["preview: 256x160", 'imported flat.png: 1 layer "Background", 320x200, 8-bit',
+                              "layers: 5 files"]
+    assert summary[-4].startswith("lab.zip: 10 entries, ")
+    assert summary[-3:-1] == ["read back: 8 files match", "safe paths: 10 of 10"]
+    assert summary[-1].startswith("copy.zip: 9 entries, ")
+    # Python's zipfile reads the archive and its copy (1b2a)
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(files["archive/lab.zip"])) as z:
+        assert z.testzip() is None
+        assert z.read("files/scene.bkimage") == files["files/scene.bkimage"]
+        assert z.getinfo("notes/über.txt").comment == b"a note"
+    with zipfile.ZipFile(io.BytesIO(files["archive/copy.zip"])) as z:
+        assert z.testzip() is None and "notes/uber.txt" in z.namelist()
     assert "editor_lab: done" in stdout
 
 

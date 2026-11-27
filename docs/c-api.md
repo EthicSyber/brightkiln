@@ -3219,6 +3219,31 @@ int main(void) {
 }
 ```
 
+## Compression and zip archives
+
+The compress calls reach `brightkiln::compress`: DEFLATE in the raw, zlib and gzip wrappers, CRC-32 and Adler-32,
+and zip archives, with the same bytes as the Rust calls. The [compression guide](compress.md) shows them from C,
+Rust and Python side by side.
+
+- Whole buffers (formats `BK_COMPRESS_RAW`, `_ZLIB`, `_GZIP`, and `_AUTO` for inflating; bytes freed with
+  `bk_buffer_free`): `bk_deflate` (level 0 to 9), `bk_inflate` (a size limit, 0 for 1 GiB), `bk_crc32` (from 0),
+  `bk_adler32` (from 1).
+- Errors: codes `BK_ERR_DECODE` (malformed, a checksum, cut short), `BK_ERR_LIMIT`, `BK_ERR_UNSUPPORTED` (a zip
+  method, encryption, a split archive), `BK_ERR_INVALID`, `BK_ERR_IO`, with `bk_last_error_message`;
+  `bk_compress_error` gives the kind (`BK_COMPRESS_E_FORMAT`, `_CHECKSUM`, `_TRUNCATED`, `_LIMIT`, `_DICTIONARY`,
+  `_INVALID`, `_IO`, `_UNSUPPORTED`, `_TEXT` for option text, placed by `bk_data_error_position`) and the byte.
+- Reading an archive (limits as JSON text: `max_entries`, `max_entry_size`, `max_total`): `bk_zip_reader_from_bytes`
+  (the bytes are copied), `bk_zip_reader_open` (a path; data read from the file when asked for), `_info`
+  (`BkZipArchive`: count, ZIP64, bytes before the archive, comment), `_entry` (`BkZipEntry`: names decoded and
+  raw, method `BK_ZIP_STORED` / `BK_ZIP_DEFLATED` or another, flags, versions, DOS time, extended timestamp, CRC,
+  sizes, offset, attributes, raw extra fields, comment; pointers valid while the reader lives), `_find` (1 and the
+  index, or 0), `_read` (checked data), `_raw` (as stored), `_free`, `_live_handles`.
+- Writing an archive in memory (entry options as JSON text: `method` `"stored"` or `"deflated"`, `level`, `zip64`
+  `"auto"` or `"always"`, `time` `[y, m, d, h, min, s]`, `modified`, `attributes`, `comment`):
+  `bk_zip_writer_new`, `_add`, `_add_dir`, `_add_raw` (an entry of a reader copied as stored, optionally renamed),
+  `_set_comment`, `_finish` (the bytes) or `_save` (a file), `_free`, `_live_handles`; `bk_zip_safe_path` makes an
+  entry's name a relative path that stays inside the folder it is extracted to.
+
 ## Imaging
 
 The imaging calls (`bk_img_*`) reach `brightkiln::imaging`: rasters in any pixel format, metadata, every codec and
@@ -3483,6 +3508,9 @@ These are compiled and run by the test suite on every change:
   bytes, decoded and probed back, read as linear floats and converted, metadata fields, option text and its errors,
   a damaged file, a control's threads and cancel flag, an animation built frame by frame, encoded as GIF and APNG
   with the Rust bytes, decoded and composed, and a text entry through PNG.
+- `tests/c/compress_smoke.c`: compression and zip archives: DEFLATE in three wrappers and the checksums, an archive
+  with a stored mimetype first, options, a directory and a comment, read back, a raw copy renamed, a damaged CRC
+  with its kind, a safe path.
 - `tests/c/data_smoke.c`: data formats: parsing and navigating, building and writing, an error's position, a
   streaming reader fed a byte at a time, one document per CSV row, a streaming writer, and a component to data and
   back.

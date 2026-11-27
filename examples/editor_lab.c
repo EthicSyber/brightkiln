@@ -9,8 +9,12 @@
  * tiles, and turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a summary of the
  * layers. Then (1b1) its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal)
  * and its preview, exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file,
- * trimmed, in layers/. examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files,
- * byte for byte (python/tests/test_editor_lab.py checks it). POSIX only (mkdir). */
+ * trimmed, in layers/. Then (1b2a) a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the
+ * .bkimage file (stored, and deflated), the layer files and a note with a Unicode name, is read back and checked
+ * against the files, and its entries are copied as they are into copy.zip, one renamed. examples/editor_lab.rs
+ * (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
+#include <dirent.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -231,6 +235,125 @@ static void files(BkImgDoc *doc) {
     line("layers: %zu files", written);
 }
 
+/* A file under the output folder, whole (free it). */
+static uint8_t *slurp(const char *rel, size_t *len) {
+    FILE *f = fopen(at(rel), "rb");
+    if (!f) check(BK_ERR_IO, rel);
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *b = malloc(n > 0 ? (size_t)n : 1);
+    if (!b || fread(b, 1, (size_t)n, f) != (size_t)n) check(BK_ERR_IO, rel);
+    fclose(f);
+    *len = (size_t)n;
+    return b;
+}
+
+static int by_name(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void zadd(BkZipWriter *w, const char *name, const uint8_t *data, size_t len, const char *opts) {
+    check(bk_zip_writer_add(w, name, strlen(name), data, len, opts, opts ? strlen(opts) : 0), name);
+}
+
+/* A zip archive of the files (1b2a): written, read back and checked, its names made safe, and copied raw. */
+static void archive(void) {
+    make_dir(at("archive"));
+    enum { MAX = 64 };
+    const char *names[MAX];
+    char *own[MAX];
+    uint8_t *data[MAX];
+    size_t lens[MAX];
+    int stored[MAX];
+    size_t n = 0;
+    names[n] = "document/flat.png", own[n] = NULL, stored[n] = 1, data[n] = slurp(names[n], &lens[n]), n++;
+    names[n] = "files/scene.bkimage", own[n] = NULL, stored[n] = 0, data[n] = slurp(names[n], &lens[n]), n++;
+    char *layer_files[MAX];
+    size_t count = 0;
+    DIR *d = opendir(at("files/layers"));
+    if (!d) check(BK_ERR_IO, "files/layers");
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && count < MAX - 4) {
+        if (de->d_name[0] != '.') layer_files[count++] = strdup(de->d_name);
+    }
+    closedir(d);
+    qsort(layer_files, count, sizeof layer_files[0], by_name);
+    for (size_t i = 0; i < count; i++) {
+        char rel[512];
+        snprintf(rel, sizeof rel, "files/layers/%s", layer_files[i]);
+        own[n] = strdup(rel);
+        names[n] = own[n], stored[n] = 0, data[n] = slurp(rel, &lens[n]), n++;
+        free(layer_files[i]);
+    }
+    const char *note = "brightkiln editor_lab, 1b2a\n";
+
+    BkZipWriter *w = NULL;
+    check(bk_zip_writer_new(&w), "zip writer");
+    zadd(w, "mimetype", (const uint8_t *)"application/x-brightkiln-lab", 28, "{\"method\": \"stored\"}");
+    for (size_t i = 0; i < n; i++) {
+        if (i == 2) check(bk_zip_writer_add_dir(w, "files/layers", 12, NULL, 0), "dir");
+        zadd(w, names[i], data[i], lens[i], stored[i] ? "{\"method\": \"stored\"}" : "{\"level\": 9}");
+    }
+    zadd(w, "notes/\xc3\xbc" "ber.txt", (const uint8_t *)note, strlen(note),
+         "{\"time\": [2026, 11, 26, 12, 0, 0], \"modified\": 1764158400, \"comment\": \"a note\"}");
+    check(bk_zip_writer_set_comment(w, (const uint8_t *)"editor_lab", 10), "comment");
+    char path[4096];
+    snprintf(path, sizeof path, "%s", at("archive/lab.zip"));
+    check(bk_zip_writer_save(w, path, strlen(path)), "lab.zip");
+    bk_zip_writer_free(w);
+
+    BkZipReader *r = NULL;
+    check(bk_zip_reader_open(path, strlen(path), NULL, 0, &r), "open lab.zip");
+    BkZipArchive a;
+    check(bk_zip_reader_info(r, &a), "info");
+    size_t zip_len = 0;
+    free(slurp("archive/lab.zip", &zip_len));
+    line("lab.zip: %zu entries, %zu bytes", a.count, zip_len);
+    size_t matching = 0;
+    for (size_t i = 0; i <= n; i++) {
+        const char *nm = i < n ? names[i] : "notes/\xc3\xbc" "ber.txt";
+        const uint8_t *want = i < n ? data[i] : (const uint8_t *)note;
+        size_t want_len = i < n ? lens[i] : strlen(note);
+        size_t at_i = 0;
+        if (bk_zip_reader_find(r, nm, strlen(nm), &at_i) != 1) check(BK_ERR_INVALID, nm);
+        uint8_t *got = NULL;
+        size_t got_len = 0;
+        check(bk_zip_reader_read(r, at_i, &got, &got_len), nm);
+        matching += got_len == want_len && memcmp(got, want, got_len) == 0;
+        bk_buffer_free(got, got_len);
+    }
+    line("read back: %zu files match", matching);
+    size_t safe = 0;
+    for (size_t i = 0; i < a.count; i++) {
+        BkZipEntry e;
+        check(bk_zip_reader_entry(r, i, &e), "entry");
+        char buf[512];
+        size_t len = 0;
+        safe += bk_zip_safe_path(e.name, e.name_len, (uint8_t *)buf, sizeof buf, &len) == BK_OK;
+    }
+    line("safe paths: %zu of %zu", safe, a.count);
+
+    check(bk_zip_writer_new(&w), "zip writer");
+    for (size_t i = 1; i < a.count; i++) {
+        BkZipEntry e;
+        check(bk_zip_reader_entry(r, i, &e), "entry");
+        const char *rename = strcmp(e.name, "notes/\xc3\xbc" "ber.txt") == 0 ? "notes/uber.txt" : NULL;
+        check(bk_zip_writer_add_raw(w, r, i, rename, rename ? strlen(rename) : 0), "copy");
+    }
+    snprintf(path, sizeof path, "%s", at("archive/copy.zip"));
+    check(bk_zip_writer_save(w, path, strlen(path)), "copy.zip");
+    bk_zip_writer_free(w);
+    size_t copy_len = 0;
+    free(slurp("archive/copy.zip", &copy_len));
+    line("copy.zip: %zu entries, %zu bytes", a.count - 1, copy_len);
+    bk_zip_reader_free(r);
+    for (size_t i = 0; i < n; i++) {
+        free(data[i]);
+        free(own[i]);
+    }
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -292,6 +415,7 @@ int main(int argc, char **argv) {
     line("deep: 16-bit");
 
     files(doc);
+    archive();
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

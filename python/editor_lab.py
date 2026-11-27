@@ -8,6 +8,9 @@ hides the adjustment (and counts the canvas tiles that changed), draws it with a
 turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a summary of the layers. Then
 (1b1) its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal) and its preview,
 exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file, trimmed, in layers/.
+Then (1b2a) a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the .bkimage file (stored,
+and deflated), the layer files and a note with a Unicode name, is read back and checked against the files, and its
+entries are copied as they are into copy.zip, one renamed.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -16,7 +19,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from brightkiln import imaging  # noqa: E402
+from brightkiln import compress, imaging  # noqa: E402
 
 W, H = 320, 200
 
@@ -104,6 +107,7 @@ def run(out, threads=0):
     lines.append("deep: 16-bit")
 
     files(doc, out, control, lines)
+    archive(out, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -132,6 +136,57 @@ def files(doc, out, control, lines):
 
     n = doc.export_layers_to(os.path.join(folder, "layers"), names="{index:2}-{name}", trim=True, control=control)
     lines.append("layers: %d files" % n)
+
+
+def archive(out, lines):
+    """A zip archive of the files (1b2a): written, read back and checked, its names made safe, and copied raw."""
+    folder = os.path.join(out, "archive")
+    os.makedirs(folder, exist_ok=True)
+
+    def read(rel):
+        with open(os.path.join(out, rel), "rb") as f:
+            return f.read()
+
+    parts = [("document/flat.png", read("document/flat.png"), True),
+             ("files/scene.bkimage", read("files/scene.bkimage"), False)]
+    for n in sorted(os.listdir(os.path.join(out, "files", "layers")), key=lambda n: n.encode("utf-8")):
+        parts.append(("files/layers/" + n, read(os.path.join("files", "layers", n)), False))
+    note = b"brightkiln editor_lab, 1b2a\n"
+
+    w = compress.ZipWriter()
+    w.add("mimetype", b"application/x-brightkiln-lab", method="stored")
+    for i, (name, data, stored) in enumerate(parts):
+        if i == 2:
+            w.add_dir("files/layers")
+        if stored:
+            w.add(name, data, method="stored")
+        else:
+            w.add(name, data, level=9)
+    w.add("notes/über.txt", note, time=(2026, 11, 26, 12, 0, 0), modified=1_764_158_400, comment="a note")
+    w.set_comment(b"editor_lab")
+    path = os.path.join(folder, "lab.zip")
+    with open(path, "wb") as f:
+        f.write(w.finish())
+
+    with compress.ZipReader(path) as r:
+        lines.append("lab.zip: %d entries, %d bytes" % (len(r), os.path.getsize(path)))
+        matching = sum(r.read(name) == data for name, data, _ in parts) + (r.read("notes/über.txt") == note)
+        lines.append("read back: %d files match" % matching)
+        safe = 0
+        for e in r.entries:
+            try:
+                compress.safe_path(e.name)
+                safe += 1
+            except ValueError:
+                pass
+        lines.append("safe paths: %d of %d" % (safe, len(r)))
+        c = compress.ZipWriter()
+        for i, e in enumerate(r.entries[1:], 1):
+            c.add_raw(r, i, name="notes/uber.txt" if e.name == "notes/über.txt" else None)
+        copy = c.finish()
+        with open(os.path.join(folder, "copy.zip"), "wb") as f:
+            f.write(copy)
+        lines.append("copy.zip: %d entries, %d bytes" % (len(r) - 1, len(copy)))
 
 
 def main():

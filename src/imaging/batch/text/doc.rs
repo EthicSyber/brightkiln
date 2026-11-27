@@ -449,7 +449,7 @@ fn layer_export_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerExportOptions) {
 }
 
 /// Reads an option object with a field visitor, over `v` as the defaults.
-fn read_obj<T>(text: &str, v: T, visit: fn(&mut Obj<'_, '_, '_>, &mut T)) -> Result<T, DataError> {
+pub(crate) fn read_obj<T>(text: &str, v: T, visit: fn(&mut Obj<'_, '_, '_>, &mut T)) -> Result<T, DataError> {
     read_root(text.as_bytes(), |c, n| {
         let mut v = v;
         let mut o = Obj::new(c, Some(n))?;
@@ -460,7 +460,7 @@ fn read_obj<T>(text: &str, v: T, visit: fn(&mut Obj<'_, '_, '_>, &mut T)) -> Res
 }
 
 /// Writes an option object on one line.
-fn write_obj<T: Clone>(v: &T, visit: fn(&mut Obj<'_, '_, '_>, &mut T)) -> Result<String, DataError> {
+pub(crate) fn write_obj<T: Clone>(v: &T, visit: fn(&mut Obj<'_, '_, '_>, &mut T)) -> Result<String, DataError> {
     let mut w = v.clone();
     let v = write_root(|c| {
         let mut o = Obj::new(c, None)?;
@@ -513,7 +513,7 @@ impl LoadOptions {
 }
 
 impl ExportOptions {
-    /// Reads export options from JSON text: `format` (an [`EncodeOptions`] text: `{"jpeg": {"quality": 90}}`,
+    /// Reads export options from JSON text: `format` (an [`EncodeOptions`](crate::imaging::EncodeOptions) text: `{"jpeg": {"quality": 90}}`,
     /// `"qoi"`; PNG by default) and `background` (`[r, g, b]`, 8-bit sRGB). `threads` and `cancel` are not part
     /// of the text.
     ///

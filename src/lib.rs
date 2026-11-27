@@ -116,6 +116,11 @@ struct ImagingGuide;
 #[doc = include_str!("../docs/editor.md")]
 #[allow(dead_code)]
 struct EditorGuide;
+// And the compression guide's.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/compress.md")]
+#[allow(dead_code)]
+struct CompressGuide;
 #[cfg(feature = "audio")]
 mod ffi_audio;
 #[cfg(feature = "audio")]
@@ -151,6 +156,8 @@ mod ffi_ecs_sync;
 pub use ffi_ecs_sync::*;
 mod ffi_data;
 pub use ffi_data::*;
+mod ffi_compress;
+pub use ffi_compress::*;
 mod ffi_imaging;
 pub use ffi_imaging::*;
 mod ffi_imaging_anim;

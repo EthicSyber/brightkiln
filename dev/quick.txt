@@ -1,4 +1,4 @@
-# piece 1b1 (0.34): the .bkimage file, importing and exporting documents, their C API and Python, docs, the demo.
+# piece 1b2a (0.34): zip archives (compress::zip), whole-buffer DEFLATE and zip from C and Python, docs, the demo.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -8,18 +8,17 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib imaging::doc
+lib compress
 lib imaging::batch::text
+doc compress
+doc batch/text/zip
+doc CompressGuide
 doc EditorGuide
-doc imaging::doc
-test imaging_doc_file
-test ffi_imaging_doc_file
-test imaging_doc
-test ffi_imaging_doc
+test compress_zip
+test ffi_compress
+test compress
 test editor_lab
-pytest test_imaging_doc_file.py
-pytest test_imaging_doc.py
+pytest test_compress.py
 pytest test_editor_lab.py
 pytest test_docs.py
-pytest test_imaging.py
-c imaging_doc_smoke.c
+c compress_smoke.c

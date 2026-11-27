@@ -10,10 +10,14 @@
 //! keeps its tiles, and turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a
 //! summary of the layers. Then (1b1) its files, in OUT_FOLDER/files: it saves the document as `scene.bkimage`,
 //! reads it back (equal) and its preview, exports it as a JPEG, imports `flat.png` as a document, and writes each
-//! layer to its own file, trimmed, in `layers/`. `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
+//! layer to its own file, trimmed, in `layers/`. Then (1b2a) a zip archive, in OUT_FOLDER/archive: `lab.zip` packs
+//! the flattened PNG and the `.bkimage` file (stored, and deflated), the layer files and a note with a Unicode name,
+//! is read back and checked against the files, and its entries are copied as they are into `copy.zip`, one
+//! renamed. `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
+use brightkiln::compress::zip::{self, DosTime, EntryOptions, ZipLimits, ZipReader, ZipWriter};
 use brightkiln::imaging::adjust::Hsl;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
@@ -192,6 +196,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     lines.push("deep: 16-bit".to_string());
 
     files(&doc, out, threads, &mut lines)?;
+    archive(out, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -232,6 +237,74 @@ fn files(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) ->
     let lo = LayerExportOptions { names: "{index:2}-{name}".into(), trim: true, threads, ..Default::default() };
     let written = doc.export_layers_to(dir.join("layers"), &lo).map_err(e)?;
     lines.push(format!("layers: {} files", written.len()));
+    Ok(())
+}
+
+/// A zip archive of the files (1b2a): written, read back and checked, its names made safe, and copied raw.
+fn archive(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
+    let z = |e: brightkiln::compress::CompressError| e.to_string();
+    let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let dir = out.join("archive");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // what goes in: (name, the file's bytes, stored?)
+    let mut parts = vec![
+        ("document/flat.png".to_string(), read(&out.join("document/flat.png"))?, true),
+        ("files/scene.bkimage".to_string(), read(&out.join("files/scene.bkimage"))?, false),
+    ];
+    let mut names: Vec<String> = fs::read_dir(out.join("files/layers"))
+        .map_err(|e| e.to_string())?
+        .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    names.sort();
+    for n in names {
+        let b = read(&out.join("files/layers").join(&n))?;
+        parts.push((format!("files/layers/{n}"), b, false));
+    }
+    let note = b"brightkiln editor_lab, 1b2a\n";
+
+    let mut w = ZipWriter::new(Vec::new());
+    w.add("mimetype", b"application/x-brightkiln-lab", &EntryOptions::stored()).map_err(z)?;
+    for (i, (name, bytes, stored)) in parts.iter().enumerate() {
+        if i == 2 {
+            w.add_dir("files/layers", &EntryOptions::default()).map_err(z)?;
+        }
+        let o = if *stored { EntryOptions::stored() } else { EntryOptions { level: 9, ..EntryOptions::default() } };
+        w.add(name, bytes, &o).map_err(z)?;
+    }
+    let o = EntryOptions {
+        time: DosTime::new(2026, 11, 26, 12, 0, 0).ok_or("time")?,
+        modified: Some(1_764_158_400),
+        comment: "a note".into(),
+        ..EntryOptions::default()
+    };
+    w.add("notes/über.txt", note, &o).map_err(z)?;
+    w.set_comment(b"editor_lab").map_err(z)?;
+    let path = dir.join("lab.zip");
+    fs::write(&path, w.finish().map_err(z)?).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+
+    let mut r = ZipReader::open(&path, &ZipLimits::default()).map_err(z)?;
+    lines.push(format!("lab.zip: {} entries, {size} bytes", r.len()));
+    let mut matching = 0;
+    for (name, bytes, _) in &parts {
+        let i = r.index_of(name).ok_or("an entry is missing")?;
+        matching += (r.read(i).map_err(z)? == *bytes) as usize;
+    }
+    matching += (r.read_name("notes/über.txt").map_err(z)? == note) as usize;
+    lines.push(format!("read back: {matching} files match"));
+    let safe = r.entries().iter().filter(|e| zip::safe_path(&e.name).is_ok()).count();
+    lines.push(format!("safe paths: {safe} of {}", r.len()));
+
+    let mut c = ZipWriter::new(Vec::new());
+    let entries = r.entries().to_vec();
+    for (i, e) in entries.iter().enumerate().skip(1) {
+        let raw = r.raw_data(i).map_err(z)?;
+        let name = (e.name == "notes/über.txt").then_some("notes/uber.txt");
+        c.add_raw(e, &raw, name).map_err(z)?;
+    }
+    let copy = c.finish().map_err(z)?;
+    fs::write(dir.join("copy.zip"), &copy).map_err(|e| e.to_string())?;
+    lines.push(format!("copy.zip: {} entries, {} bytes", entries.len() - 1, copy.len()));
     Ok(())
 }
 

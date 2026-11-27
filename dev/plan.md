@@ -33,7 +33,11 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    - 1b1 the native file format (`.bkimage`), import (any codec, auto-oriented; animation frames or TIFF pages as
      layers) and export (flattened through every codec, or each layer to a file). **Done.**
    - 1b2 zip reading and writing (`compress::zip`: stored and deflated, ZIP64, UTF-8 names; methods and encryption
-     flags kept for later) and OpenRaster in and out.
+     flags kept for later) and OpenRaster in and out. 1b2a (zip, with whole-buffer DEFLATE in C and Python):
+     **Done.** 1b2b (OpenRaster) next; its choices: what OpenRaster cannot hold is baked into pixels with a
+     warning; Add is written as `svg:plus` only where that is exact (the layer, and the backdrop under its
+     rectangle, fully opaque; else baked), and `svg:plus` reads as Add with a warning; the document's metadata goes
+     into `mergedimage.png` and is read back from there.
    - 1b3 PSD in and out (pixel layers, names, offsets, opacity, visibility, blend modes, masks, groups, clipping;
      8 and 16 bits, RGB and grey; what we cannot edit comes in as pixels with a warning), and `Format::Psd`
      decoding the flattened image.
@@ -145,4 +149,11 @@ Carried as they were at the release; the imaging points are where the editor may
   yet. Layer export names come from brightkiln's own template (not `batch::Template`), with no `{ext}` or folders.
   The preview is drawn by flattening the whole document again at save (no reuse of a renderer's tiles). Python's
   `export_layers_to` gives how many files it wrote (the C call gives no paths); Rust's gives the paths.
-
+- 1b2a: reading checks a data descriptor's CRC only (not its sizes), and does not compare a local header's CRC and
+  sizes with the central directory's (the central ones are used, as other readers do). Names differing only in
+  case are not caught by `safe_path`. The archive comment is raw bytes (no encoding is defined for it). Archives
+  are not changed in place: copy entries with `add_raw` into a new one. C and Python write archives in memory only
+  (`bk_zip_writer_save` writes the finished bytes; no streaming entries, which are Rust's `add_from`), and their
+  entry options have no raw extra fields; a C reader made from bytes copies them. Methods besides stored and
+  deflated, and encryption, are for 0.46 (entries keep what they need). The option text of `EntryOptions` and
+  `ZipLimits` lives in `imaging::batch::text::zip`, with the other option sets' text machinery.

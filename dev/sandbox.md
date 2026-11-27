@@ -559,3 +559,22 @@ GitHub). None of this applies on the maintainer's Mac.
   `bkimage_roundtrip` builds a random document from 12 bytes and saves it on 1 and 3 threads: about 6 runs/s
   (3 900 in 10 minutes, no failure) with canvases up to 160 pixels; at up to 511 pixels a run took over 20 s
   (a `timeout-*` artifact, not a bug).
+
+## Zip archives (0.34, 1b2a)
+
+- apt `zip unzip` give Info-ZIP's tools for the interop tests (`unzip -t`, `zip -fz`); `python/tests/test_compress.py`
+  skips them when missing. Python's `zipfile` writes data descriptors when its file cannot seek (a `RawIOBase`
+  with only `write`), and `force_zip64=True` puts the ZIP64 field in the local header only (the central sizes are
+  small), so a test of "ZIP64 forced" must look at `local_extra`, not the central `zip64` flag.
+- Byte-for-byte checks between C and Rust found a wrong test value at once (external attributes given as the mode
+  instead of the mode shifted 16 bits): build the expected archive with the Rust writer and compare whole files,
+  then print the first differing byte.
+- The test of an entry past 4 GiB (`zip64_past_4_gib`, ignored) deflates about 4.3 GB of zeros at level 1 into
+  memory (a few MB of output) and inflates it back.
+- Fuzzing 1b2a (`cargo fuzz build -O` of the two targets took about 8 minutes, then seconds each): `zip_read` did
+  about 2 400 runs/s on 20 seeds (`zipfile` archives stored, deflated, bzip2 and LZMA, ZIP64 forced, with and
+  without data descriptors, and Info-ZIP's, `-max_len=65536`): 1.46 million runs in 10 minutes, no crash.
+  `zip_roundtrip` (entries built from the input, written whole and streamed, read back, copied raw) about 400
+  runs/s from 40 random seeds (`-max_len=4096`): 245 000 runs, no failure. Both ran at once, one core each.
+- macOS's `unzip` prints non-ASCII entry names in bytes that are not UTF-8 (the Japanese test name failed
+  `text=True` decoding on the Mac, not on Linux): read a tool's output as bytes and decode it with `"replace"`.

@@ -62,6 +62,8 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     assert_eq!(
         ta.keys().collect::<Vec<_>>(),
         [
+            "archive/copy.zip",
+            "archive/lab.zip",
             "document/deep.png",
             "document/flat.png",
             "document/part.png",
@@ -78,15 +80,27 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         ]
     );
     let n = lines.len();
-    assert!(lines[n - 4].starts_with("scene.bkimage: ") && lines[n - 4].ends_with(" bytes, read back equal"));
+    assert!(lines[n - 8].starts_with("scene.bkimage: ") && lines[n - 8].ends_with(" bytes, read back equal"));
     assert_eq!(
-        lines[n - 3..],
+        lines[n - 7..n - 4],
         ["preview: 256x160", "imported flat.png: 1 layer \"Background\", 320x200, 8-bit", "layers: 5 files"]
     );
+    assert!(lines[n - 4].starts_with("lab.zip: 10 entries, "), "{lines:?}");
+    assert_eq!(lines[n - 3..n - 1], ["read back: 8 files match", "safe paths: 10 of 10"]);
+    assert!(lines[n - 1].starts_with("copy.zip: 9 entries, "), "{lines:?}");
     assert!(ta == tb, "the files differ between one thread and all");
     // the files are what the library gives
     let doc = editor_lab::build().unwrap();
     let flat = brightkiln::imaging::open(a.0.join("document/flat.png"), &Default::default()).unwrap().raster;
     let want = doc.flatten(&Default::default()).unwrap();
     assert_eq!(flat.convert(want.format(), &Default::default()).unwrap().to_bytes(), want.to_bytes());
+    // the archive holds the files, and its copy the same data with one name changed (1b2a)
+    use brightkiln::compress::zip::{ZipLimits, ZipReader};
+    let lab = &ta["archive/lab.zip"];
+    let mut r = ZipReader::from_bytes(lab, &ZipLimits::default()).unwrap();
+    assert_eq!(r.read_name("files/scene.bkimage").unwrap(), ta["files/scene.bkimage"]);
+    assert_eq!(r.read_name("files/layers/04-far hill.png").unwrap(), ta["files/layers/04-far hill.png"]);
+    let mut c = ZipReader::from_bytes(&ta["archive/copy.zip"], &ZipLimits::default()).unwrap();
+    assert_eq!(c.entries()[8].name, "notes/uber.txt");
+    assert_eq!(c.read(8).unwrap(), r.read_name("notes/über.txt").unwrap());
 }

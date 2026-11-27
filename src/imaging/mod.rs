@@ -55,7 +55,7 @@ mod convert;
 mod dither;
 pub mod doc;
 mod edge;
-mod file;
+pub(crate) mod file;
 pub mod filter;
 pub mod gif;
 pub mod jpeg;

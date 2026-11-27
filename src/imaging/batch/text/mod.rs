@@ -8,6 +8,7 @@ pub(crate) mod options;
 mod steps;
 #[cfg(test)]
 mod tests;
+mod zip;
 
 use super::{Batch, Pipeline, Step};
 use crate::data::{self, DataError, Document, NodeId, ReadOptions, Value, WriteOptions};

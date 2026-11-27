@@ -2690,6 +2690,81 @@
 #define BK_DATA_UNKNOWN_ERROR 1
 
 /**
+ * Bare DEFLATE data (`bk_deflate` / `bk_inflate`'s `format`).
+ */
+#define BK_COMPRESS_RAW 1
+
+/**
+ * The zlib wrapper.
+ */
+#define BK_COMPRESS_ZLIB 2
+
+/**
+ * The gzip wrapper.
+ */
+#define BK_COMPRESS_GZIP 3
+
+/**
+ * Inflating only: gzip or zlib, from the first byte.
+ */
+#define BK_COMPRESS_AUTO 4
+
+/**
+ * The kind of the last compress or zip error (`bk_compress_error`): malformed data.
+ */
+#define BK_COMPRESS_E_FORMAT 1
+
+/**
+ * A checksum (CRC-32, Adler-32) or recorded size does not match.
+ */
+#define BK_COMPRESS_E_CHECKSUM 2
+
+/**
+ * The data ends early.
+ */
+#define BK_COMPRESS_E_TRUNCATED 3
+
+/**
+ * Larger than the limits allow.
+ */
+#define BK_COMPRESS_E_LIMIT 4
+
+/**
+ * A zlib preset dictionary is needed.
+ */
+#define BK_COMPRESS_E_DICTIONARY 5
+
+/**
+ * An argument out of range.
+ */
+#define BK_COMPRESS_E_INVALID 6
+
+/**
+ * Reading or writing a file failed.
+ */
+#define BK_COMPRESS_E_IO 7
+
+/**
+ * Valid but not supported: a zip method, encryption, a split archive.
+ */
+#define BK_COMPRESS_E_UNSUPPORTED 8
+
+/**
+ * An error in option text (placed by `bk_data_error_position`).
+ */
+#define BK_COMPRESS_E_TEXT 9
+
+/**
+ * A zip entry's method number: stored (`BkZipEntry.method`).
+ */
+#define BK_ZIP_STORED 0
+
+/**
+ * Deflated.
+ */
+#define BK_ZIP_DEFLATED 8
+
+/**
  * Pixel mode (`BkImgPixelFormat.mode`): one grey channel.
  */
 #define BK_IMG_MODE_GREY 0
@@ -3907,6 +3982,16 @@ typedef struct BkUiProperty BkUiProperty;
  * One row of a view while a `BkUiRowSource` fills it (only valid inside that call): set it with `bk_ui_row_*`.
  */
 typedef struct BkUiRow BkUiRow;
+
+/**
+ * An archive open for reading. Free with `bk_zip_reader_free`.
+ */
+typedef struct BkZipReader BkZipReader;
+
+/**
+ * An archive being written in memory. Free with `bk_zip_writer_free`.
+ */
+typedef struct BkZipWriter BkZipWriter;
 
 #if defined(BK_AUDIO)
 /**
@@ -6459,6 +6544,146 @@ typedef struct {
    */
   uint8_t from_text;
 } BkDataMapOptions;
+
+/**
+ * An archive as a whole (`bk_zip_reader_info`). The comment pointer lives as long as the reader.
+ */
+typedef struct {
+  /**
+   * How many entries there are.
+   */
+  size_t count;
+  /**
+   * 1 when the archive has ZIP64 end records.
+   */
+  uint8_t zip64;
+  /**
+   * How many bytes come before the archive (a self-extracting program, say).
+   */
+  uint64_t prefix_len;
+  /**
+   * The archive's comment, raw (`comment_len` bytes).
+   */
+  const uint8_t *comment;
+  /**
+   * See `comment`.
+   */
+  size_t comment_len;
+} BkZipArchive;
+
+/**
+ * One entry (`bk_zip_reader_entry`). The pointers live as long as the reader.
+ */
+typedef struct {
+  /**
+   * The decoded name (UTF-8, `name_len` bytes, followed by a NUL); directories end with `/`.
+   */
+  const char *name;
+  /**
+   * See `name`.
+   */
+  size_t name_len;
+  /**
+   * The name's bytes as stored.
+   */
+  const uint8_t *raw_name;
+  /**
+   * See `raw_name`.
+   */
+  size_t raw_name_len;
+  /**
+   * The method number (`BK_ZIP_STORED`, `BK_ZIP_DEFLATED`, or another that cannot be read).
+   */
+  uint32_t method;
+  /**
+   * The general-purpose flags (bit 0 encrypted, 3 data descriptor, 11 UTF-8).
+   */
+  uint32_t flags;
+  /**
+   * "Version made by" (system in the high byte).
+   */
+  uint32_t version_made_by;
+  /**
+   * "Version needed to extract".
+   */
+  uint32_t version_needed;
+  /**
+   * The DOS date field.
+   */
+  uint32_t dos_date;
+  /**
+   * The DOS time field.
+   */
+  uint32_t dos_time;
+  /**
+   * 1 when there is an extended timestamp (`modified`).
+   */
+  uint8_t has_modified;
+  /**
+   * Its modification time, seconds since 1970 UTC.
+   */
+  int64_t modified;
+  /**
+   * The CRC-32 of the data.
+   */
+  uint32_t crc32;
+  /**
+   * The size of the data as stored.
+   */
+  uint64_t compressed_size;
+  /**
+   * The size of the data once read.
+   */
+  uint64_t size;
+  /**
+   * Where the local header starts.
+   */
+  uint64_t offset;
+  /**
+   * The internal attributes.
+   */
+  uint32_t internal_attributes;
+  /**
+   * The external attributes (Unix mode in the high 16 bits when made on Unix).
+   */
+  uint32_t external_attributes;
+  /**
+   * The local header's extra fields, raw.
+   */
+  const uint8_t *local_extra;
+  /**
+   * See `local_extra`.
+   */
+  size_t local_extra_len;
+  /**
+   * The central directory's extra fields, raw.
+   */
+  const uint8_t *central_extra;
+  /**
+   * See `central_extra`.
+   */
+  size_t central_extra_len;
+  /**
+   * The decoded comment (UTF-8, `comment_len` bytes, followed by a NUL).
+   */
+  const char *comment;
+  /**
+   * See `comment`.
+   */
+  size_t comment_len;
+  /**
+   * 1 for a directory.
+   */
+  uint8_t is_dir;
+  /**
+   * 1 when encrypted (its data cannot be read, only copied).
+   */
+  uint8_t encrypted;
+  /**
+   * 1 when the central directory used ZIP64 fields for it.
+   */
+  uint8_t zip64;
+} BkZipEntry;
 
 /**
  * A pixel layout: a `BK_IMG_MODE_*`, a `BK_IMG_DEPTH_*` and a `BK_IMG_SPACE_*`. Indexed pixels are 8-bit.
@@ -14286,6 +14511,190 @@ int32_t bk_ecs_world_load_data_file(BkEcsWorld *world,
                                     uint64_t *roots,
                                     size_t cap,
                                     size_t *count);
+
+/**
+ * The CRC-32 of `len` bytes at `data`, continuing from `crc` (0 to start). Null data counts as no bytes.
+ */
+uint32_t bk_crc32(uint32_t crc,
+                  const uint8_t *data,
+                  size_t len);
+
+/**
+ * The Adler-32 of `len` bytes at `data`, continuing from `adler` (1 to start). Null data counts as no bytes.
+ */
+uint32_t bk_adler32(uint32_t adler,
+                    const uint8_t *data,
+                    size_t len);
+
+/**
+ * Compresses `len` bytes at `data` in `format` (`BK_COMPRESS_RAW`, `_ZLIB` or `_GZIP`) at `level` 0 to 9 (6 is
+ * the usual). The same bytes as Rust's `compress::deflate`. Free the result with `bk_buffer_free`.
+ */
+int32_t bk_deflate(const uint8_t *data,
+                   size_t len,
+                   uint32_t format,
+                   uint32_t level,
+                   uint8_t **out_data,
+                   size_t *out_len);
+
+/**
+ * Inflates `len` bytes at `data` in `format` (`BK_COMPRESS_RAW`, `_ZLIB`, `_GZIP` or `_AUTO`), giving at most
+ * `max_output` bytes (0: 1 GiB) or a `BK_ERR_LIMIT`. Free the result with `bk_buffer_free`.
+ */
+int32_t bk_inflate(const uint8_t *data,
+                   size_t len,
+                   uint32_t format,
+                   uint64_t max_output,
+                   uint8_t **out_data,
+                   size_t *out_len);
+
+/**
+ * The kind (`BK_COMPRESS_E_*`) and byte offset of this thread's last compress or zip error: `BK_OK` with them
+ * when the last `bk_deflate`, `bk_inflate`, `bk_zip_*` call failed with one, else `BK_ERR_INVALID` (kind 0).
+ */
+int32_t bk_compress_error(uint32_t *kind,
+                          uint64_t *offset);
+
+/**
+ * Opens an archive from `len` bytes at `data` (copied). Options as `ZipLimits` text (`max_entries`,
+ * `max_entry_size`, `max_total`; empty: the defaults).
+ */
+int32_t bk_zip_reader_from_bytes(const uint8_t *data,
+                                 size_t len,
+                                 const char *options,
+                                 size_t options_len,
+                                 BkZipReader **reader);
+
+/**
+ * Opens the archive at `path` (UTF-8); its entries' data is read from the file when asked for. Options as
+ * `bk_zip_reader_from_bytes`'s.
+ */
+int32_t bk_zip_reader_open(const char *path,
+                           size_t path_len,
+                           const char *options,
+                           size_t options_len,
+                           BkZipReader **reader);
+
+/**
+ * The archive as a whole.
+ */
+int32_t bk_zip_reader_info(const BkZipReader *reader, BkZipArchive *info);
+
+/**
+ * Entry `index` (from 0).
+ */
+int32_t bk_zip_reader_entry(const BkZipReader *reader, size_t index, BkZipEntry *entry);
+
+/**
+ * Finds the last entry named `name` (UTF-8, its decoded name): returns 1 with its index in `*index`, or 0 when
+ * there is none.
+ */
+int32_t bk_zip_reader_find(const BkZipReader *reader,
+                           const char *name,
+                           size_t name_len,
+                           size_t *index);
+
+/**
+ * Entry `index`'s data, inflated and checked (size and CRC-32). Free it with `bk_buffer_free`. Other methods
+ * and encrypted entries fail with `BK_ERR_UNSUPPORTED`.
+ */
+int32_t bk_zip_reader_read(const BkZipReader *reader,
+                           size_t index,
+                           uint8_t **data,
+                           size_t *len);
+
+/**
+ * Entry `index`'s data as stored (compressed, perhaps encrypted), for `bk_zip_writer_add_raw`. Free it with
+ * `bk_buffer_free`.
+ */
+int32_t bk_zip_reader_raw(const BkZipReader *reader,
+                          size_t index,
+                          uint8_t **data,
+                          size_t *len);
+
+/**
+ * Frees the reader (null is fine); the pointers its entries gave become invalid.
+ */
+int32_t bk_zip_reader_free(BkZipReader *reader);
+
+/**
+ * How many zip readers are live (for leak checks).
+ */
+size_t bk_zip_reader_live_handles(void);
+
+/**
+ * A new archive written in memory.
+ */
+int32_t bk_zip_writer_new(BkZipWriter **writer);
+
+/**
+ * Adds an entry named `name` (UTF-8, unique) holding `len` bytes at `data`. Options as `EntryOptions` text
+ * (`method` `"stored"` or `"deflated"`, `level`, `zip64` `"auto"` or `"always"`, `time` `[y, m, d, h, min, s]`,
+ * `modified`, `attributes`, `comment`; empty: deflated at level 6).
+ */
+int32_t bk_zip_writer_add(const BkZipWriter *writer,
+                          const char *name,
+                          size_t name_len,
+                          const uint8_t *data,
+                          size_t len,
+                          const char *options,
+                          size_t options_len);
+
+/**
+ * Adds a directory (a `/` is added to the name when missing). Options as `bk_zip_writer_add`'s.
+ */
+int32_t bk_zip_writer_add_dir(const BkZipWriter *writer,
+                              const char *name,
+                              size_t name_len,
+                              const char *options,
+                              size_t options_len);
+
+/**
+ * Copies entry `index` of `reader` without recompressing it, everything about it kept; with a name
+ * (`name_len` > 0) it is renamed.
+ */
+int32_t bk_zip_writer_add_raw(const BkZipWriter *writer,
+                              const BkZipReader *reader,
+                              size_t index,
+                              const char *name,
+                              size_t name_len);
+
+/**
+ * Sets the archive's comment (`len` bytes at `data`, at most 65 535).
+ */
+int32_t bk_zip_writer_set_comment(const BkZipWriter *writer, const uint8_t *data, size_t len);
+
+/**
+ * Finishes the archive (central directory and end records) and gives its bytes; free them with
+ * `bk_buffer_free`. The writer can then only be freed.
+ */
+int32_t bk_zip_writer_finish(const BkZipWriter *writer, uint8_t **data, size_t *len);
+
+/**
+ * Finishes the archive and writes it at `path` (UTF-8; written beside it, then renamed onto it).
+ */
+int32_t bk_zip_writer_save(const BkZipWriter *writer, const char *path, size_t path_len);
+
+/**
+ * Frees the writer (null is fine), finished or not.
+ */
+int32_t bk_zip_writer_free(BkZipWriter *writer);
+
+/**
+ * How many zip writers are live (for leak checks).
+ */
+size_t bk_zip_writer_live_handles(void);
+
+/**
+ * An entry's name as a relative path that stays inside the folder it is extracted to (`/` between parts, empty
+ * and `.` parts dropped), into `buf` (up to `cap` bytes, not NUL-terminated; the full length in `*len`); names
+ * with `..`, a leading `/`, a drive letter, a backslash or a control character fail with `BK_ERR_INVALID`.
+ */
+int32_t bk_zip_safe_path(const char *name,
+                         size_t name_len,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *len);
 
 /**
  * The kind of the last imaging call's error on this thread: 1 with `*kind` a `BK_IMG_E_*` and, when the error

@@ -551,7 +551,7 @@ macro_rules! text_int {
         }
     )*};
 }
-text_int!(u8, u16, u32, u64, i32, usize);
+text_int!(u8, u16, u32, u64, i32, i64, usize);
 
 impl Text for f64 {
     fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<f64> {

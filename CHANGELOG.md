@@ -50,6 +50,26 @@
 - Fix (1a): a document took an adjustment layer whose step's values the step refuses (a white balance of 0.3 K,
   say), and could then be neither drawn nor saved; `insert` and `edit` now check the values as the step does (on
   one pixel) and refuse it, changing nothing.
+- **Image editor**, piece 1b2a: zip archives, from Rust, C and Python (`compress::zip`). `ZipReader` opens an
+  archive from memory, a file or any `Read + Seek` (data before it allowed), reading the end records (ZIP64 too),
+  the central directory and every local header; each `Entry` keeps its method number, flags, version fields, DOS
+  time and extended timestamp, attributes, raw local and central extra fields and comment, and its name decoded as
+  UTF-8 under the flag, from an Info-ZIP Unicode path field whose CRC matches, or as code page 437. `read`,
+  `reader` (a piece at a time) and `raw_data` give an entry's data, checked against its size and CRC-32 (and its
+  data descriptor's); other methods and encrypted entries list, and reading them fails with the new
+  `ErrorKind::Unsupported` ("unsupported method 12", "entry 3 is encrypted"; `compress::ErrorKind` is now
+  `#[non_exhaustive]`). Hostile archives are refused: entries that share bytes or reach into the central
+  directory, entries inflating past their recorded size, and `ZipLimits` (entries, the largest entry, all reads
+  together). `ZipWriter` adds stored and deflated entries with their sizes in the local header (no data
+  descriptors, so a stored `mimetype` comes first as OpenRaster and EPUB need), directories, raw copies of any entry
+  (`add_raw`, renaming allowed), and streams from any `Read` (`add_from`, seeking back; the same bytes as `add`);
+  ZIP64 when needed or forced (`Zip64::Always`), UTF-8 names, deterministic bytes. `zip::safe_path` turns a name
+  into a relative path that stays in its folder. The C API (`bk_zip_reader_*`, `bk_zip_writer_*`,
+  `bk_zip_safe_path`, `bk_compress_error`; options as JSON text) and the new `brightkiln.compress` module also give
+  whole-buffer `deflate` / `inflate` and the checksums. Checked against Python's `zipfile` both ways (ZIP64 forced,
+  data descriptors, bzip2 entries copied raw), Info-ZIP's `unzip -t` and `zip -fz`, hand-made damaged archives and
+  two fuzz targets (`zip_read`, `zip_roundtrip`); a new guide (`docs/compress.md`); editor_lab packs its files into
+  an archive, reads it back and copies it raw, in all three languages.
 
 ## 0.33.0 (2026-11-25)
 

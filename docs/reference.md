@@ -19,6 +19,7 @@ Contents, in the tutorial's order:
 - User interface: [ui](#ui)
 - Entities: [ecs](#ecs)
 - Data formats: [data](#data)
+- Compression and zip archives: [compress](#compress)
 - Images: [imaging](#imaging)
 - Sound: [audio](#audio), [AudioBuffer](#audiobuffer), [Mixer](#mixer), [Effects](#effects),
   [Soundboard](#soundboard), [Pad](#pad), [AudioStream](#audiostream), [AudioOutput](#audiooutput)
@@ -6545,6 +6546,119 @@ A type marker: a 2D vector read from `[x, y]` or `{"x": .., "y": ..}` (or x/y at
 
 A type marker: a color read from `"#rrggbbaa"`, `"#rrggbb"`, `[r, g, b]` or `[r, g, b, a]` as an `(r, g, b, a)`
 tuple of 0-255 ints, written as `"#rrggbbaa"`. It cannot be instantiated.
+
+## compress
+
+`from brightkiln import compress`: DEFLATE in the raw, zlib and gzip wrappers, CRC-32 and Adler-32, and zip
+archives read and written, the Python face of `brightkiln::compress` (the C `bk_deflate` and `bk_zip_*` API
+underneath), with the Rust library's bytes. The [compression guide](compress.md) has the whole story.
+
+```python
+from brightkiln import compress
+
+w = compress.ZipWriter()
+w.add("mimetype", b"image/openraster", method="stored")
+w.add("data/a.txt", b"hello " * 100)
+r = compress.ZipReader(w.finish())
+assert r.names() == ["mimetype", "data/a.txt"] and r.read("data/a.txt") == b"hello " * 100
+assert compress.inflate(compress.deflate(b"abc" * 50, "gzip")) == b"abc" * 50
+```
+
+### compress.deflate(data, format="zlib", level=6)
+
+`data` (bytes-like) compressed: `format` `"raw"`, `"zlib"` or `"gzip"`, `level` 0 (stored) to 9.
+
+### compress.inflate(data, format="auto", max_output=None)
+
+`data` decompressed: `format` `"raw"`, `"zlib"`, `"gzip"` or `"auto"` (gzip or zlib, from the first byte); at most
+`max_output` bytes (default 1 GiB), else `CompressError` of kind `"limit"`.
+
+### compress.crc32(data, crc=0)
+
+The CRC-32 of `data`, continuing from `crc`, as `zlib.crc32`.
+
+### compress.adler32(data, adler=1)
+
+The Adler-32 of `data`, continuing from `adler`, as `zlib.adler32`.
+
+### compress.safe_path(name)
+
+An entry's name as a relative path (parts joined by `/`, empty and `.` parts dropped) that stays inside the folder
+it is extracted to; `ValueError` for `..`, absolute paths, drive letters, backslashes and control characters.
+
+### compress.CompressError
+
+A `ValueError` for data or an archive that cannot be read: `kind` (`"format"`, `"checksum"`, `"truncated"`,
+`"limit"`, `"dictionary"`, `"unsupported"`) and `offset` (the byte where it was found). Bad arguments raise
+`ValueError`, file problems `OSError`.
+
+### compress.ZipEntry
+
+One entry (a named tuple): `name` (decoded) and `raw_name` (bytes as stored), `method` (`"stored"`, `"deflated"`
+or another method's number), `flags`, `version_made_by`, `version_needed`, `time` (the DOS time as `(year, month,
+day, hour, minute, second)`), `modified` (the extended timestamp, seconds since 1970, or `None`), `crc32`,
+`compressed_size`, `size`, `offset`, `internal_attributes`, `external_attributes`, `local_extra` and
+`central_extra` (bytes), `comment`, `is_dir`, `encrypted`, `zip64`.
+
+### compress.ZipReader(source, max_entries=None, max_entry_size=None, max_total=None)
+
+An archive open for reading from bytes (copied) or a path (data read from the file when asked for). `entries` is
+the list of `ZipEntry` in the central directory's order, `comment` the archive's comment (bytes), `zip64` whether
+it has ZIP64 end records, `prefix_len` the bytes before it. Limits: `max_entries` (65 536), `max_entry_size`
+(1 GiB), `max_total` (all reads together, 4 GiB). `len(r)` and iterating give the entries; it is a context
+manager.
+
+### compress.ZipReader.read(which)
+
+An entry's data, by name (the last entry of that name) or index, inflated and checked against its size and CRC.
+Other methods and encrypted entries raise `CompressError` of kind `"unsupported"`.
+
+### compress.ZipReader.raw(which)
+
+An entry's data as stored (compressed, perhaps encrypted).
+
+### compress.ZipReader.index(name)
+
+The index of the last entry named `name`, or `None`.
+
+### compress.ZipReader.names()
+
+The entries' names.
+
+### compress.ZipReader.close()
+
+Frees the archive and closes its file; later reads raise `ValueError`.
+
+### compress.ZipWriter()
+
+An archive written in memory. Names are unique and stored as UTF-8.
+
+### compress.ZipWriter.add(name, data, method="deflated", level=6, zip64="auto", time=None, modified=None, attributes=None, comment="")
+
+Adds an entry holding `data`: `method` `"deflated"` or `"stored"`, `level` 0 to 9, `zip64` `"auto"` or
+`"always"`, `time` `(year, month, day, hour, minute, second)` (default 1980-01-01), `modified` (seconds since 1970,
+for an extended timestamp), `attributes` (the external attributes; default Unix mode 0o100644), `comment`.
+
+### compress.ZipWriter.add_dir(name, zip64="auto", time=None, modified=None, attributes=None, comment="")
+
+Adds a directory (`/` is added to the name when missing).
+
+### compress.ZipWriter.add_raw(reader, which, name=None)
+
+Copies an entry of a `ZipReader` without recompressing it, everything about it kept (so entries of other methods
+and encrypted ones can be carried over); with `name`, renamed.
+
+### compress.ZipWriter.set_comment(comment)
+
+Sets the archive's comment (bytes or str, at most 65 535 bytes).
+
+### compress.ZipWriter.finish()
+
+Ends the archive and gives its bytes; the writer takes nothing more.
+
+### compress.ZipWriter.save(path)
+
+Ends the archive and writes it at `path` (beside it first, then renamed onto it).
 
 ## imaging
 

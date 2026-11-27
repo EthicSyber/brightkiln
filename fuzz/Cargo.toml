@@ -198,3 +198,15 @@ name = "bkimage_roundtrip"
 path = "fuzz_targets/bkimage_roundtrip.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "zip_read"
+path = "fuzz_targets/zip_read.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "zip_roundtrip"
+path = "fuzz_targets/zip_roundtrip.rs"
+test = false
+doc = false
