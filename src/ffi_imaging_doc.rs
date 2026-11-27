@@ -144,12 +144,12 @@ pub struct BkImgLayerMask {
     pub enabled: u8,
 }
 
-static DOCS: Mutex<Option<Table<Document>>> = Mutex::new(None);
+pub(crate) static DOCS: Mutex<Option<Table<Document>>> = Mutex::new(None);
 static RENDERERS: Mutex<Option<Table<Renderer>>> = Mutex::new(None);
 
 // ------------------------------------------------------------------ helpers
 
-fn doc(h: *const BkImgDoc) -> Result<Document, i32> {
+pub(crate) fn doc(h: *const BkImgDoc) -> Result<Document, i32> {
     let s = find(&DOCS, h as usize, "document")?;
     let d = lock(&s).clone();
     Ok(d)

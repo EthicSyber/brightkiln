@@ -1,0 +1,837 @@
+//! The native file format, `.bkimage`: one chunked binary file holding every part of a [`Document`].
+//!
+//! The layout is described in `docs/editor.md` ("The native file"); in short: an 8-byte signature, then chunks of
+//! `type[4] flags[1] reserved[3] length[u32] body crc[u32]` (little-endian; the CRC-32 covers everything from the
+//! type to the end of the body). Flags bit 0 says a reader that does not know the type must refuse the file.
+//! Chunks: `HEAD` (first: version, size, depth), `MANI` (the JSON manifest: layer tree, metadata fields, raster
+//! sizes), `PREV` (optional: a flattened PNG), `BLOB` (byte strings of the metadata, by index), `TILE` (one
+//! 256-pixel tile of one raster: PNG row filters, then raw DEFLATE; tiles all zero are left out) and `END ` (last).
+
+use super::{Content, Document, Layer, LayerId, LayerMask, LoadOptions, Preview, SaveOptions};
+use crate::compress::{self, crc32_update, InflateOptions};
+use crate::imaging::batch::text_doc::{
+    self as rec, BackgroundRec, ChunkRec, DensityRec, GroupRec, IccRec, KindRec, LayerRec, Manifest, MaskRec, MetaRec,
+    PixelsRec, SegmentRec, TextRec,
+};
+use crate::imaging::meta::{
+    Background, Chromaticities, Density, IccProfile, RawChunk, RawSegment, TextEntry, Timestamp,
+};
+use crate::imaging::png::filter::{filter_row, unfilter};
+use crate::imaging::resample::{self, Resize, Sampler};
+use crate::imaging::{png, Depth, ImageMeta, ImagingError, OpenOptions, PixelFormat, Raster, Runner};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The file's first bytes.
+pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'B', b'K', b'I', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// The format version this brightkiln writes and the newest it reads.
+const VERSION: u16 = 1;
+
+/// The manifest's `format` value.
+const FORMAT_NAME: &str = "brightkiln_image";
+
+const REQUIRED: u8 = 1;
+
+/// Filtered rows (a PNG filter byte before each row), then DEFLATE.
+const SCHEME_FILTERED: u8 = 1;
+
+/// A chunk found in a file.
+#[derive(Clone, Copy, Debug)]
+struct Chunk<'a> {
+    kind: [u8; 4],
+    flags: u8,
+    body: &'a [u8],
+    /// The body's offset in the file.
+    at: u64,
+    crc_ok: bool,
+}
+
+fn name(kind: &[u8; 4]) -> String {
+    kind.iter().map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '?' }).collect()
+}
+
+// ------------------------------------------------------------------ writing
+
+fn put_chunk(out: &mut Vec<u8>, kind: &[u8; 4], flags: u8, body: &[u8]) -> Result<(), ImagingError> {
+    let len = u32::try_from(body.len()).map_err(|_| ImagingError::limit("a chunk is larger than 4 GiB"))?;
+    let start = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(&[flags, 0, 0, 0]);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(body);
+    let crc = crc32_update(0, &out[start..]);
+    out.extend_from_slice(&crc.to_le_bytes());
+    Ok(())
+}
+
+/// A raster the file holds, as the manifest numbers them.
+struct Held<'d> {
+    raster: &'d Raster,
+}
+
+/// Writes the metadata's fields as records and its byte strings as blobs.
+fn meta_rec(m: &ImageMeta, blobs: &mut Vec<Vec<u8>>) -> MetaRec {
+    let ImageMeta {
+        gamma,
+        chromaticities,
+        srgb_intent,
+        icc,
+        text,
+        density,
+        modified,
+        exif,
+        orientation,
+        significant_bits,
+        background,
+        png_chunks,
+        jpeg_segments,
+    } = m;
+    let mut blob = |b: &[u8]| {
+        blobs.push(b.to_vec());
+        (blobs.len() - 1) as u32
+    };
+    MetaRec {
+        gamma: *gamma,
+        chromaticities: chromaticities.map(|c| [c.white, c.red, c.green, c.blue]),
+        srgb_intent: *srgb_intent,
+        icc: icc.as_ref().map(|p| IccRec { name: p.name.clone(), blob: blob(&p.data) }),
+        text: text
+            .iter()
+            .map(|t| TextRec {
+                key: t.key.clone(),
+                value: t.value.clone(),
+                language: t.language.clone(),
+                translated_key: t.translated_key.clone(),
+                kind: t.kind,
+                compressed: t.compressed,
+            })
+            .collect(),
+        density: density.map(|d| DensityRec { x: d.x, y: d.y, unit: d.unit }),
+        modified: modified
+            .map(|t| [t.year, t.month as u16, t.day as u16, t.hour as u16, t.minute as u16, t.second as u16]),
+        exif: exif.as_ref().map(|e| blob(e)),
+        orientation: *orientation,
+        significant_bits: *significant_bits,
+        background: background.map(|b| match b {
+            Background::Index(i) => BackgroundRec { index: Some(i), ..Default::default() },
+            Background::Grey(g) => BackgroundRec { grey: Some(g), ..Default::default() },
+            Background::Rgb(c) => BackgroundRec { rgb: Some(c), ..Default::default() },
+        }),
+        png_chunks: png_chunks.iter().map(|c| ChunkRec { name: c.name, place: c.place, blob: blob(&c.data) }).collect(),
+        jpeg_segments: jpeg_segments.iter().map(|s| SegmentRec { marker: s.marker, blob: blob(&s.data) }).collect(),
+    }
+}
+
+fn layer_rec<'d>(l: &'d Layer, held: &mut Vec<Held<'d>>) -> LayerRec {
+    let mut add = |r: &'d Raster| {
+        held.push(Held { raster: r });
+        (held.len() - 1) as u32
+    };
+    let kind = match &l.content {
+        Content::Pixels { raster, x, y } => KindRec::Pixels(PixelsRec { raster: add(raster), x: *x, y: *y }),
+        Content::Group { pass_through, .. } => KindRec::Group(GroupRec { pass_through: *pass_through, layers: vec![] }),
+        Content::Adjustment(s) => KindRec::Adjustment(s.clone()),
+    };
+    let mask = l.mask.as_ref().map(|m| MaskRec {
+        raster: add(&m.raster),
+        x: m.x,
+        y: m.y,
+        reveal_outside: m.reveal_outside,
+        enabled: m.enabled,
+    });
+    let mut r = LayerRec {
+        id: l.id.0,
+        name: l.name.clone(),
+        visible: l.visible,
+        locked: l.locked,
+        opacity: l.opacity,
+        blend: l.blend,
+        clip: l.clip,
+        mask,
+        kind,
+    };
+    if let (KindRec::Group(g), Content::Group { children, .. }) = (&mut r.kind, &l.content) {
+        g.layers = children.iter().map(|c| layer_rec(c, held)).collect();
+    }
+    r
+}
+
+/// The stored bytes of a tile in the file's byte order (little-endian samples).
+fn le_bytes(tile: &[u8], depth: Depth) -> std::borrow::Cow<'_, [u8]> {
+    if cfg!(target_endian = "big") && depth == Depth::U16 {
+        let mut v = tile.to_vec();
+        for p in v.as_chunks_mut::<2>().0 {
+            p.swap(0, 1);
+        }
+        std::borrow::Cow::Owned(v)
+    } else {
+        std::borrow::Cow::Borrowed(tile)
+    }
+}
+
+/// Filters a tile's rows (each prefixed with its filter byte; the filter with the smallest sum of absolute
+/// signed bytes, as libpng chooses).
+fn filter_tile(data: &[u8], row: usize, bpp: usize) -> Vec<u8> {
+    let rows = data.len().checked_div(row).unwrap_or(0);
+    let mut out = Vec::with_capacity(rows * (row + 1));
+    let zero = vec![0u8; row];
+    let mut cand = vec![0u8; row];
+    let mut best = vec![0u8; row];
+    for y in 0..rows {
+        let cur = &data[y * row..(y + 1) * row];
+        let prev = if y == 0 { &zero[..] } else { &data[(y - 1) * row..y * row] };
+        let mut best_ft = 0u8;
+        let mut best_cost = u64::MAX;
+        for ft in 0..5u8 {
+            filter_row(ft, bpp, cur, prev, &mut cand);
+            let cost: u64 = cand.iter().map(|&b| (b as i8).unsigned_abs() as u64).sum();
+            if cost < best_cost {
+                best_cost = cost;
+                best_ft = ft;
+                std::mem::swap(&mut best, &mut cand);
+            }
+        }
+        out.push(best_ft);
+        out.extend_from_slice(&best);
+    }
+    out
+}
+
+/// The preview's raster: the flattened document as 8-bit RGBA, shrunk to fit a thumbnail when asked.
+fn preview(doc: &Document, o: &SaveOptions) -> Result<Option<Raster>, ImagingError> {
+    let side = match o.preview {
+        Preview::None => return Ok(None),
+        Preview::Full => None,
+        Preview::Thumbnail(s) => Some(s.max(1)),
+    };
+    let ro = super::RenderOptions { threads: o.threads, cancel: o.cancel.clone() };
+    let mut flat = doc.flatten(&ro)?;
+    if let Some(s) = side {
+        let (w, h) = (doc.width() as u64, doc.height() as u64);
+        let long = w.max(h);
+        if long > s as u64 {
+            let tw = ((w * s as u64 + long / 2) / long).max(1) as u32;
+            let th = ((h * s as u64 + long / 2) / long).max(1) as u32;
+            let mut rs = Resize { sampler: Sampler::Box, ..Resize::default() };
+            rs.base.threads = o.threads;
+            flat = resample::resize(&flat, tw, th, &rs)?;
+        }
+    }
+    if flat.format() != PixelFormat::RGBA8 {
+        flat = flat.convert(PixelFormat::RGBA8, &Default::default())?;
+    }
+    Ok(Some(flat))
+}
+
+/// The document as a `.bkimage` file.
+pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingError> {
+    if o.level > 9 {
+        return Err(ImagingError::invalid("the DEFLATE level is 0 to 9"));
+    }
+    let mut held = Vec::new();
+    let layers: Vec<LayerRec> = doc.layers.iter().map(|l| layer_rec(l, &mut held)).collect();
+    let mut blobs = Vec::new();
+    let meta = meta_rec(&doc.meta, &mut blobs);
+    let m = Manifest {
+        format: FORMAT_NAME.to_string(),
+        version: VERSION as u32,
+        width: doc.w,
+        height: doc.h,
+        depth: if doc.depth == Depth::U16 { 16 } else { 8 },
+        next_id: doc.next_id,
+        meta,
+        rasters: held.iter().map(|h| [h.raster.width(), h.raster.height()]).collect(),
+        layers,
+    };
+    let text = rec::write_manifest(&m).map_err(|e| ImagingError::invalid(format!("the manifest: {e}")))?;
+
+    let runner = match &o.cancel {
+        Some(c) => Runner::new(o.threads).with_cancel(c.clone()),
+        None => Runner::new(o.threads),
+    };
+    // every (raster, tile) holding a byte that is not zero, then each compressed on the runner
+    let mut jobs: Vec<(u32, u32)> = Vec::new();
+    for (ri, h) in held.iter().enumerate() {
+        for t in 0..h.raster.tile_count() {
+            if h.raster.tile(t).iter().any(|&b| b != 0) {
+                jobs.push((ri as u32, t as u32));
+            }
+        }
+    }
+    let depth = doc.depth;
+    let bodies = runner.items(jobs.len(), |i| {
+        let (ri, t) = jobs[i];
+        let r = held[ri as usize].raster;
+        let rect = r.tile_rect(t as usize);
+        let bpp = r.format().bytes_per_pixel();
+        let data = le_bytes(r.tile(t as usize), depth);
+        let filtered = filter_tile(&data, rect.w as usize * bpp, bpp);
+        let z = compress::deflate(&filtered, compress::Format::Raw, o.level)
+            .map_err(|e| ImagingError::invalid(format!("compressing a tile: {e}")))?;
+        let mut body = Vec::with_capacity(z.len() + 12);
+        body.extend_from_slice(&ri.to_le_bytes());
+        body.extend_from_slice(&t.to_le_bytes());
+        body.extend_from_slice(&[SCHEME_FILTERED, 0, 0, 0]);
+        body.extend_from_slice(&z);
+        Ok(body)
+    })?;
+    let prev = match preview(doc, o)? {
+        Some(r) => Some(png::encode(&r, &png::EncodeOptions::default())?),
+        None => None,
+    };
+
+    let mut out = Vec::new();
+    out.extend_from_slice(&SIGNATURE);
+    let mut head = Vec::with_capacity(16);
+    head.extend_from_slice(&VERSION.to_le_bytes());
+    head.extend_from_slice(&[0, 0]);
+    head.extend_from_slice(&doc.w.to_le_bytes());
+    head.extend_from_slice(&doc.h.to_le_bytes());
+    head.extend_from_slice(&[m.depth, 0, 0, 0]);
+    put_chunk(&mut out, b"HEAD", REQUIRED, &head)?;
+    put_chunk(&mut out, b"MANI", REQUIRED, text.as_bytes())?;
+    if let Some(p) = prev {
+        put_chunk(&mut out, b"PREV", 0, &p)?;
+    }
+    for (i, b) in blobs.iter().enumerate() {
+        let mut body = Vec::with_capacity(b.len() + 4);
+        body.extend_from_slice(&(i as u32).to_le_bytes());
+        body.extend_from_slice(b);
+        put_chunk(&mut out, b"BLOB", REQUIRED, &body)?;
+    }
+    for b in &bodies {
+        put_chunk(&mut out, b"TILE", REQUIRED, b)?;
+    }
+    put_chunk(&mut out, b"END ", REQUIRED, &[])?;
+    Ok(out)
+}
+
+// ------------------------------------------------------------------ reading
+
+fn u32_at(b: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+/// Every chunk of the file, in order, framing and CRCs checked. A file cut short or framed wrongly after its
+/// first chunks gives the chunks before the damage and a warning (with `allow_partial`) or an error.
+fn chunks<'a>(
+    bytes: &'a [u8],
+    o: &OpenOptions,
+    warnings: &mut Vec<ImagingError>,
+) -> Result<Vec<Chunk<'a>>, ImagingError> {
+    if !bytes.starts_with(&SIGNATURE) {
+        return Err(ImagingError::format("not a .bkimage file").at(0));
+    }
+    let mut at = SIGNATURE.len();
+    let mut out = Vec::new();
+    let mut ended = false;
+    while at < bytes.len() {
+        if ended {
+            let e = ImagingError::format("data after the END chunk").at(at as u64);
+            if o.strict {
+                return Err(e);
+            }
+            warnings.push(e);
+            break;
+        }
+        let damaged = |msg: &str, at: usize| ImagingError::format(msg.to_string()).at(at as u64);
+        if bytes.len() - at < 12 {
+            return cut(out, damaged("the file ends inside a chunk header", at), o, warnings);
+        }
+        let mut kind = [0u8; 4];
+        kind.copy_from_slice(&bytes[at..at + 4]);
+        let flags = bytes[at + 4];
+        let len = u32_at(bytes, at + 8);
+        if len > o.limits.max_chunk {
+            return Err(
+                ImagingError::limit(format!("chunk {} is larger than the limits allow", name(&kind))).at(at as u64)
+            );
+        }
+        let len = len as usize;
+        if bytes.len() - at - 12 < len.saturating_add(4) {
+            return cut(out, damaged("the file ends inside a chunk", at), o, warnings);
+        }
+        let body = &bytes[at + 12..at + 12 + len];
+        let stored = u32_at(bytes, at + 12 + len);
+        let crc_ok = crc32_update(0, &bytes[at..at + 12 + len]) == stored;
+        if &kind == b"END " {
+            ended = true;
+        }
+        out.push(Chunk { kind, flags, body, at: (at + 12) as u64, crc_ok });
+        at += 16 + len;
+    }
+    if !ended {
+        return cut(out, ImagingError::format("the file has no END chunk").at(bytes.len() as u64), o, warnings);
+    }
+    Ok(out)
+}
+
+fn cut<'a>(
+    out: Vec<Chunk<'a>>,
+    e: ImagingError,
+    o: &OpenOptions,
+    warnings: &mut Vec<ImagingError>,
+) -> Result<Vec<Chunk<'a>>, ImagingError> {
+    if o.allow_partial && !o.strict && !out.is_empty() {
+        warnings.push(e);
+        Ok(out)
+    } else {
+        Err(e)
+    }
+}
+
+/// A chunk's CRC: damage in a tile or the preview is a warning with `allow_partial` (the tile is left clear),
+/// else an error.
+fn crc_check(c: &Chunk<'_>, o: &OpenOptions, warnings: &mut Vec<ImagingError>) -> Result<bool, ImagingError> {
+    if c.crc_ok {
+        return Ok(true);
+    }
+    let e = ImagingError::format(format!("chunk {} is damaged (its CRC does not match)", name(&c.kind))).at(c.at);
+    let soft = matches!(&c.kind, b"TILE" | b"PREV");
+    if soft && o.allow_partial && !o.strict {
+        warnings.push(e);
+        Ok(false)
+    } else {
+        Err(e)
+    }
+}
+
+/// The header: version, width, height, depth.
+fn head(c: &Chunk<'_>) -> Result<(u32, u32, Depth), ImagingError> {
+    let b = c.body;
+    if &c.kind != b"HEAD" {
+        return Err(ImagingError::format("the file does not start with a HEAD chunk").at(c.at));
+    }
+    if b.len() < 16 {
+        return Err(ImagingError::format("the HEAD chunk is too short").at(c.at));
+    }
+    let v = u16::from_le_bytes([b[0], b[1]]);
+    if v > VERSION {
+        return Err(newer(&format!("version {v}")).at(c.at));
+    }
+    if v == 0 {
+        return Err(ImagingError::format("the file's version is 0").at(c.at));
+    }
+    let depth = match b[12] {
+        8 => Depth::U8,
+        16 => Depth::U16,
+        d => return Err(ImagingError::format(format!("a document is 8 or 16 bits deep, not {d}")).at(c.at)),
+    };
+    Ok((u32_at(b, 4), u32_at(b, 8), depth))
+}
+
+fn newer(what: &str) -> ImagingError {
+    ImagingError::format(format!("the file was made by a newer brightkiln ({what}): it cannot be read here"))
+}
+
+/// Reads the preview only (`None` when the file has none).
+pub(crate) fn read_preview(bytes: &[u8], o: &OpenOptions) -> Result<Option<Raster>, ImagingError> {
+    let mut warnings = Vec::new();
+    let all = chunks(bytes, &OpenOptions { allow_partial: true, strict: false, ..*o }, &mut warnings)?;
+    let Some(first) = all.first() else { return Err(ImagingError::format("the file holds no chunks").at(8)) };
+    head(first)?;
+    for c in &all {
+        if &c.kind == b"PREV" {
+            if !c.crc_ok {
+                return Err(ImagingError::format("chunk PREV is damaged (its CRC does not match)").at(c.at));
+            }
+            let po = png::DecodeOptions { limits: o.limits, ..Default::default() };
+            let d = png::decode(c.body, &po).map_err(|e| shift(e, c.at))?;
+            // the PNG encoder may have written a palette or grey: give 8-bit RGBA whatever it chose
+            return Ok(Some(d.raster.convert(PixelFormat::RGBA8, &Default::default())?));
+        }
+    }
+    Ok(None)
+}
+
+/// An error inside a chunk's body, its offset moved to the file's.
+fn shift(mut e: ImagingError, base: u64) -> ImagingError {
+    e.offset = Some(base + e.offset.unwrap_or(0));
+    e
+}
+
+/// A raster being read: its size and role, and its tiles as they arrive.
+struct Slot {
+    w: u32,
+    h: u32,
+    /// `Some(true)`: a mask; `Some(false)`: pixels; `None`: not referenced yet.
+    mask: Option<bool>,
+}
+
+/// Reads a `.bkimage` file.
+pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<ImagingError>), ImagingError> {
+    let o = &lo.open;
+    let mut warnings = Vec::new();
+    let all = chunks(bytes, o, &mut warnings)?;
+    let Some(first) = all.first() else { return Err(ImagingError::format("the file holds no chunks").at(8)) };
+    let (w, h, depth) = head(first)?;
+    crc_check(first, o, &mut warnings)?;
+    o.limits.check(w as u64, h as u64)?;
+
+    let mut manifest: Option<&Chunk<'_>> = None;
+    let mut blobs: HashMap<u32, &[u8]> = HashMap::new();
+    let mut blob_bytes = 0u64;
+    let mut tiles: Vec<&Chunk<'_>> = Vec::new();
+    for c in &all[1..] {
+        match &c.kind {
+            b"HEAD" => return Err(ImagingError::format("a second HEAD chunk").at(c.at)),
+            b"MANI" => {
+                crc_check(c, o, &mut warnings)?;
+                if manifest.is_some() {
+                    return Err(ImagingError::format("a second MANI chunk").at(c.at));
+                }
+                if c.body.len() as u64 > o.limits.max_metadata {
+                    return Err(ImagingError::limit("the manifest is larger than the limits allow").at(c.at));
+                }
+                manifest = Some(c);
+            }
+            b"BLOB" => {
+                crc_check(c, o, &mut warnings)?;
+                if c.body.len() < 4 {
+                    return Err(ImagingError::format("a BLOB chunk is too short").at(c.at));
+                }
+                blob_bytes += c.body.len() as u64 - 4;
+                if blob_bytes > o.limits.max_metadata {
+                    return Err(ImagingError::limit("the metadata is larger than the limits allow").at(c.at));
+                }
+                if blobs.insert(u32_at(c.body, 0), &c.body[4..]).is_some() {
+                    return Err(ImagingError::format(format!("blob {} is given twice", u32_at(c.body, 0))).at(c.at));
+                }
+            }
+            b"TILE" => {
+                if crc_check(c, o, &mut warnings)? {
+                    tiles.push(c);
+                }
+            }
+            b"PREV" => {
+                if !c.crc_ok {
+                    let e = ImagingError::format("chunk PREV is damaged (its CRC does not match)").at(c.at);
+                    if o.strict {
+                        return Err(e);
+                    }
+                    warnings.push(e);
+                }
+            }
+            b"END " => {
+                crc_check(c, o, &mut warnings)?;
+            }
+            k => {
+                if c.flags & REQUIRED != 0 {
+                    return Err(newer(&format!("chunk {}", name(k))).at(c.at - 12));
+                }
+                let e = ImagingError::format(format!("unknown chunk {} skipped", name(k))).at(c.at - 12);
+                if o.strict {
+                    return Err(e);
+                }
+                warnings.push(e);
+            }
+        }
+    }
+    let Some(mc) = manifest else { return Err(ImagingError::format("the file has no MANI chunk").at(8)) };
+    let m = manifest_of(mc)?;
+    if (m.width, m.height) != (w, h) || m.depth != if depth == Depth::U16 { 16 } else { 8 } {
+        return Err(ImagingError::format("the manifest's size or depth differs from the header's").at(mc.at));
+    }
+
+    // the rasters: sizes checked against the limits before anything is allocated
+    let bpp = if depth == Depth::U16 { 2 } else { 1 };
+    let mut slots = Vec::with_capacity(m.rasters.len().min(1 << 16));
+    for [rw, rh] in &m.rasters {
+        o.limits.check(*rw as u64, *rh as u64).map_err(|e| e.at(mc.at))?;
+        slots.push(Slot { w: *rw, h: *rh, mask: None });
+    }
+    let mut count = 0usize;
+    let mut ids = Vec::new();
+    for l in &m.layers {
+        claim(l, &mut slots, &mut count, &mut ids, 1, lo, mc.at)?;
+    }
+    for (i, s) in slots.iter().enumerate() {
+        if s.mask.is_none() {
+            return Err(ImagingError::format(format!("raster {i} belongs to no layer")).at(mc.at));
+        }
+    }
+    let total: u64 = slots
+        .iter()
+        .map(|s| s.w as u64 * s.h as u64 * bpp * if s.mask == Some(true) { 1 } else { 4 })
+        .fold(0u64, u64::saturating_add);
+    if total > lo.max_document_bytes {
+        return Err(ImagingError::limit("the document's pixels are more than the limits allow").at(mc.at));
+    }
+    ids.sort_unstable();
+    if ids.windows(2).any(|p| p[0] == p[1]) {
+        return Err(ImagingError::format("two layers have the same id").at(mc.at));
+    }
+    if ids.first() == Some(&0) || ids.last().is_some_and(|&l| l >= m.next_id) {
+        return Err(ImagingError::format("a layer id is 0 or not below next_id").at(mc.at));
+    }
+
+    // the tiles, decompressed on the runner
+    let fmt_of = |mask: bool| if mask { doc_mask_format(depth) } else { doc_format(depth) };
+    let shells: Vec<Raster> =
+        slots.iter().map(|s| Raster::shell(s.w, s.h, fmt_of(s.mask == Some(true)))).collect::<Result<_, _>>()?;
+    let mut seen: HashMap<(u32, u32), ()> = HashMap::new();
+    let mut jobs: Vec<(u32, u32, &Chunk<'_>)> = Vec::with_capacity(tiles.len());
+    for c in &tiles {
+        if c.body.len() < 12 {
+            return Err(ImagingError::format("a TILE chunk is too short").at(c.at));
+        }
+        let (ri, t) = (u32_at(c.body, 0), u32_at(c.body, 4));
+        let Some(s) = shells.get(ri as usize) else {
+            return Err(
+                ImagingError::format(format!("a tile of raster {ri}, which the manifest does not list")).at(c.at)
+            );
+        };
+        if t as usize >= s.tile_count() {
+            return Err(ImagingError::format(format!("raster {ri} has no tile {t}")).at(c.at));
+        }
+        if seen.insert((ri, t), ()).is_some() {
+            return Err(ImagingError::format(format!("tile {t} of raster {ri} is given twice")).at(c.at));
+        }
+        if c.body[8] != SCHEME_FILTERED {
+            return Err(newer(&format!("tile scheme {}", c.body[8])).at(c.at));
+        }
+        jobs.push((ri, t, c));
+    }
+    let runner = match &lo.cancel {
+        Some(f) => Runner::new(o.threads).with_cancel(f.clone()),
+        None => Runner::new(o.threads),
+    };
+    let decoded = runner.items(jobs.len(), |i| {
+        let (ri, t, c) = jobs[i];
+        let s = &shells[ri as usize];
+        let rect = s.tile_rect(t as usize);
+        let bpp = s.format().bytes_per_pixel();
+        let row = rect.w as usize * bpp;
+        let want = rect.h as usize * (row + 1);
+        let io = InflateOptions {
+            limits: compress::Limits { max_output: want as u64, ..compress::Limits::default() },
+            ..InflateOptions::new(compress::Format::Raw)
+        };
+        let bad = |msg: String| ImagingError::format(format!("tile {t} of raster {ri}: {msg}")).at(c.at);
+        let data = compress::inflate_with(&c.body[12..], &io).map_err(|e| bad(e.to_string()))?;
+        if data.len() != want {
+            return Err(bad(format!("{} bytes where {want} were expected", data.len())));
+        }
+        let mut px = Vec::new();
+        px.try_reserve_exact(rect.h as usize * row).map_err(|_| ImagingError::limit("not enough memory"))?;
+        let mut prev = vec![0u8; row];
+        for y in 0..rect.h as usize {
+            let line = &data[y * (row + 1)..(y + 1) * (row + 1)];
+            let mut cur = line[1..].to_vec();
+            if !unfilter(line[0], bpp, &mut cur, &prev) {
+                return Err(bad(format!("unknown row filter {}", line[0])));
+            }
+            px.extend_from_slice(&cur);
+            prev = cur;
+        }
+        if cfg!(target_endian = "big") && depth == Depth::U16 {
+            for p in px.as_chunks_mut::<2>().0 {
+                p.swap(0, 1);
+            }
+        }
+        Ok(px)
+    })?;
+    let mut tile_data: Vec<Vec<Option<Vec<u8>>>> = shells.iter().map(|s| vec![None; s.tile_count()]).collect();
+    for ((ri, t, _), px) in jobs.iter().zip(decoded) {
+        tile_data[*ri as usize][*t as usize] = Some(px);
+    }
+    // tiles left out are zero; equal sizes share one buffer (copy on write)
+    let mut zeros: HashMap<usize, Arc<Vec<u8>>> = HashMap::new();
+    let mut rasters: Vec<Option<Raster>> = Vec::with_capacity(shells.len());
+    for (shell, data) in shells.into_iter().zip(tile_data) {
+        let bpp = shell.format().bytes_per_pixel();
+        let mut ts = Vec::with_capacity(data.len());
+        for (t, d) in data.into_iter().enumerate() {
+            ts.push(match d {
+                Some(px) => Arc::new(px),
+                None => {
+                    let r = shell.tile_rect(t);
+                    let n = r.w as usize * r.h as usize * bpp;
+                    match zeros.get(&n) {
+                        Some(z) => z.clone(),
+                        None => {
+                            let z = Arc::new(crate::imaging::raster::alloc_zeroed(n)?);
+                            zeros.insert(n, z.clone());
+                            z
+                        }
+                    }
+                }
+            });
+        }
+        rasters.push(Some(shell.with_tiles(ts)));
+    }
+
+    let meta = meta_of(&m.meta, &blobs).map_err(|e| e.at(mc.at))?;
+    let mut layers = Vec::with_capacity(m.layers.len());
+    for l in &m.layers {
+        layers.push(layer_of(l, &mut rasters)?);
+    }
+    let doc = Document::assemble(w, h, depth, meta, layers, m.next_id).map_err(|e| e.at(mc.at))?;
+    Ok((doc, warnings))
+}
+
+fn doc_format(depth: Depth) -> PixelFormat {
+    PixelFormat::new(crate::imaging::Mode::Rgba, depth)
+}
+
+fn doc_mask_format(depth: Depth) -> PixelFormat {
+    PixelFormat::new(crate::imaging::Mode::Grey, depth)
+}
+
+/// Reads the manifest: its format name and version first, so a newer file says so instead of naming a key.
+fn manifest_of(c: &Chunk<'_>) -> Result<Manifest, ImagingError> {
+    match rec::manifest_version(c.body) {
+        Some((f, _)) if f != FORMAT_NAME => {
+            return Err(ImagingError::format(format!("the manifest's format is \"{f}\", not {FORMAT_NAME}")).at(c.at))
+        }
+        Some((_, v)) if v > VERSION as i64 => return Err(newer(&format!("manifest version {v}")).at(c.at)),
+        Some((_, v)) if v < 1 => {
+            return Err(ImagingError::format(format!("the manifest's version is {v}")).at(c.at));
+        }
+        _ => {}
+    }
+    rec::read_manifest(c.body).map_err(|e| ImagingError::format(format!("the manifest: {e}")).at(c.at))
+}
+
+/// Walks the layer records: counts layers, checks nesting, collects ids and gives each raster its role (each raster
+/// belongs to exactly one layer).
+fn claim(
+    l: &LayerRec,
+    slots: &mut [Slot],
+    count: &mut usize,
+    ids: &mut Vec<u64>,
+    depth: usize,
+    lo: &LoadOptions,
+    at: u64,
+) -> Result<(), ImagingError> {
+    *count += 1;
+    if *count > lo.max_layers {
+        return Err(ImagingError::limit("the document has more layers than the limits allow").at(at));
+    }
+    if depth > super::MAX_DEPTH {
+        return Err(ImagingError::format(format!("groups nest more than {} deep", super::MAX_DEPTH)).at(at));
+    }
+    ids.push(l.id);
+    let mut take = |r: u32, mask: bool| -> Result<(), ImagingError> {
+        let s = slots.get_mut(r as usize).ok_or_else(|| {
+            ImagingError::format(format!("layer {} names raster {r}, which is not listed", l.id)).at(at)
+        })?;
+        if s.mask.is_some() {
+            return Err(ImagingError::format(format!("raster {r} belongs to two layers")).at(at));
+        }
+        s.mask = Some(mask);
+        Ok(())
+    };
+    if let KindRec::Pixels(p) = &l.kind {
+        take(p.raster, false)?;
+    }
+    if let Some(m) = &l.mask {
+        take(m.raster, true)?;
+    }
+    if let KindRec::Group(g) = &l.kind {
+        for c in &g.layers {
+            claim(c, slots, count, ids, depth + 1, lo, at)?;
+        }
+    }
+    Ok(())
+}
+
+fn layer_of(l: &LayerRec, rasters: &mut [Option<Raster>]) -> Result<Layer, ImagingError> {
+    let mut take = |r: u32| rasters[r as usize].take().expect("each raster claimed once");
+    let content = match &l.kind {
+        KindRec::Pixels(p) => Content::Pixels { raster: take(p.raster), x: p.x, y: p.y },
+        KindRec::Group(g) => Content::Group { children: Vec::new(), pass_through: g.pass_through },
+        KindRec::Adjustment(s) => Content::Adjustment(s.clone()),
+    };
+    let mask = l.mask.as_ref().map(|m| LayerMask {
+        raster: take(m.raster),
+        x: m.x,
+        y: m.y,
+        reveal_outside: m.reveal_outside,
+        enabled: m.enabled,
+    });
+    let mut layer = Layer::with(&l.name, content);
+    layer.id = LayerId(l.id);
+    layer.visible = l.visible;
+    layer.locked = l.locked;
+    layer.opacity = l.opacity;
+    layer.blend = l.blend;
+    layer.clip = l.clip;
+    layer.mask = mask;
+    if let (KindRec::Group(g), Content::Group { children, .. }) = (&l.kind, &mut layer.content) {
+        for c in &g.layers {
+            children.push(layer_of(c, rasters)?);
+        }
+    }
+    Ok(layer)
+}
+
+fn meta_of(m: &MetaRec, blobs: &HashMap<u32, &[u8]>) -> Result<ImageMeta, ImagingError> {
+    let blob = |i: u32| -> Result<Vec<u8>, ImagingError> {
+        blobs.get(&i).map(|b| b.to_vec()).ok_or_else(|| ImagingError::format(format!("blob {i} is missing")))
+    };
+    let modified = match m.modified {
+        Some([y, mo, d, h, mi, s]) => {
+            let small = |v: u16| u8::try_from(v).map_err(|_| ImagingError::format("a date field is out of range"));
+            Some(Timestamp {
+                year: y,
+                month: small(mo)?,
+                day: small(d)?,
+                hour: small(h)?,
+                minute: small(mi)?,
+                second: small(s)?,
+            })
+        }
+        None => None,
+    };
+    let background = match &m.background {
+        Some(b) => Some(match (b.index, b.grey, b.rgb) {
+            (Some(i), None, None) => Background::Index(i),
+            (None, Some(g), None) => Background::Grey(g),
+            (None, None, Some(c)) => Background::Rgb(c),
+            _ => return Err(ImagingError::format("a background is one of an index, a grey level or an RGB colour")),
+        }),
+        None => None,
+    };
+    Ok(ImageMeta {
+        gamma: m.gamma,
+        chromaticities: m.chromaticities.map(|[white, red, green, blue]| Chromaticities { white, red, green, blue }),
+        srgb_intent: m.srgb_intent,
+        icc: match &m.icc {
+            Some(p) => Some(IccProfile { name: p.name.clone(), data: blob(p.blob)? }),
+            None => None,
+        },
+        text: m
+            .text
+            .iter()
+            .map(|t| TextEntry {
+                key: t.key.clone(),
+                value: t.value.clone(),
+                language: t.language.clone(),
+                translated_key: t.translated_key.clone(),
+                kind: t.kind,
+                compressed: t.compressed,
+            })
+            .collect(),
+        density: m.density.as_ref().map(|d| Density { x: d.x, y: d.y, unit: d.unit }),
+        modified,
+        exif: match m.exif {
+            Some(i) => Some(blob(i)?),
+            None => None,
+        },
+        orientation: m.orientation,
+        significant_bits: m.significant_bits,
+        background,
+        png_chunks: m
+            .png_chunks
+            .iter()
+            .map(|c| Ok(RawChunk { name: c.name, data: blob(c.blob)?, place: c.place }))
+            .collect::<Result<_, ImagingError>>()?,
+        jpeg_segments: m
+            .jpeg_segments
+            .iter()
+            .map(|s| Ok(RawSegment { marker: s.marker, data: blob(s.blob)? }))
+            .collect::<Result<_, ImagingError>>()?,
+    })
+}

@@ -163,6 +163,8 @@ mod ffi_imaging_batch;
 pub use ffi_imaging_batch::*;
 mod ffi_imaging_doc;
 pub use ffi_imaging_doc::*;
+mod ffi_imaging_doc_file;
+pub use ffi_imaging_doc_file::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

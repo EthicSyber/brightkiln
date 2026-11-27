@@ -68,10 +68,17 @@
 //! assert_eq!(doc.flatten(&Default::default()).unwrap().to_bytes()[8..12], [200, 0, 0, 255]);
 //! ```
 
+mod bkimage;
+mod files;
 mod render;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use files::check_template;
+pub use files::{
+    load, open, read_preview, DocFormat, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded,
+    Preview, SaveOptions,
+};
 pub use render::{RenderOptions, Renderer};
 
 use super::batch::Step;
@@ -593,6 +600,44 @@ impl Document {
         Rect { x: x as i32, y: y as i32, w: (self.w - x).min(TILE) as i32, h: (self.h - y).min(TILE) as i32 }
     }
 
+    /// A document read from a file: its layers as given, ids kept (checked: none 0, none twice, all below
+    /// `next_id`), then checked and converted as [`Document::insert`] does.
+    pub(crate) fn assemble(
+        w: u32,
+        h: u32,
+        depth: Depth,
+        meta: ImageMeta,
+        mut layers: Vec<Layer>,
+        next_id: u64,
+    ) -> Result<Document, ImagingError> {
+        let mut d = Document::new(w, h, depth)?;
+        let mut seen = HashSet::new();
+        fn ids(s: &[Layer], seen: &mut HashSet<LayerId>, next: u64) -> Result<(), ImagingError> {
+            for l in s {
+                if l.id.0 == 0 || l.id.0 >= next || !seen.insert(l.id) {
+                    return Err(ImagingError::format(format!(
+                        "layer id {} is 0, repeated or not below next_id",
+                        l.id.0
+                    )));
+                }
+                ids(l.children(), seen, next)?;
+            }
+            Ok(())
+        }
+        ids(&layers, &mut seen, next_id)?;
+        let (fmt, mask_fmt) = (d.format(), d.mask_format());
+        for l in &mut layers {
+            if nesting(l) > MAX_DEPTH {
+                return Err(ImagingError::format(format!("groups nest more than {MAX_DEPTH} deep")));
+            }
+            check(l, &fmt, &mask_fmt, &mut |id| id)?;
+        }
+        d.layers = layers;
+        d.meta = meta;
+        d.next_id = next_id;
+        Ok(d)
+    }
+
     /// The stamp of each canvas tile's last change.
     pub(crate) fn tile_stamps(&self) -> &[u64] {
         &self.tile_rev
@@ -810,6 +855,11 @@ fn check_step(step: &Step) -> Result<(), ImagingError> {
         Some(b) if b.dither != super::Dither::None => {
             Err(ImagingError::invalid("an adjustment layer's step does not dither"))
         }
-        Some(_) => Ok(()),
+        Some(_) => {
+            // the step's own checks of its values, on one pixel, so a document never holds a step it cannot draw
+            let px = Raster::new(1, 1, PixelFormat::RGBA8)?;
+            let o = super::batch::ApplyOptions { threads: 1, ..Default::default() };
+            super::batch::run_step(step, px, ImageMeta::default(), &o).map(|_| ())
+        }
     }
 }

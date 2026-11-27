@@ -1,6 +1,7 @@
-/* Layered documents C API smoke test (0.34, 1a): a document of a pixel layer, a group with a clipped layer and an
- * adjustment, drawn whole and in part (the part is that rectangle of the whole), a renderer keeping its tiles,
- * change records, layer settings in and out, an error with its message, and no handle left behind. */
+/* Layered documents C API smoke test (0.34, 1a and 1b1): a document of a pixel layer, a group with a clipped layer
+ * and an adjustment, drawn whole and in part (the part is that rectangle of the whole), a renderer keeping its
+ * tiles, change records, layer settings in and out, its .bkimage file read back equal, its preview, an export and
+ * its layers' files, an image imported, an error with its message, and no handle left behind. */
 #include "brightkiln.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,6 +110,49 @@ int main(void) {
     CHECK(bk_img_renderer_stats(view, &drawn, NULL));
     EXPECT(drawn == 4);
 
+    /* the .bkimage file reads back equal; its preview is a 64-pixel thumbnail */
+    uint8_t *file = NULL;
+    size_t file_len = 0;
+    const char *so = "{\"preview\": 64}";
+    CHECK(bk_img_doc_to_bkimage(doc, so, strlen(so), NULL, &file, &file_len));
+    BkImgLoaded back;
+    CHECK(bk_img_doc_load(file, file_len, NULL, 0, NULL, &back));
+    EXPECT(back.kind == BK_IMG_DOC_BKIMAGE && back.image_format == 0);
+    EXPECT(bk_img_doc_equal(doc, back.doc) == 1 && bk_img_warning_count() == 0);
+    BkImgRaster *prev = NULL;
+    CHECK(bk_img_doc_read_preview(file, file_len, NULL, 0, &prev));
+    uint32_t pw = 0, ph = 0;
+    BkImgPixelFormat pf;
+    CHECK(bk_img_raster_info(prev, &pw, &ph, &pf));
+    EXPECT(pw == 64 && ph == 21);
+    bk_img_raster_free(prev);
+    bk_img_doc_free(back.doc);
+    bk_buffer_free(file, file_len);
+
+    /* exported as QOI onto white, it imports as a one-layer document */
+    const char *eo = "{\"format\": \"qoi\", \"background\": [255, 255, 255]}";
+    CHECK(bk_img_doc_export(doc, eo, strlen(eo), NULL, &file, &file_len));
+    CHECK(bk_img_doc_load(file, file_len, NULL, 0, NULL, &back));
+    EXPECT(back.kind == BK_IMG_DOC_IMAGE && back.image_format == BK_IMG_FORMAT_QOI);
+    size_t layers = 0;
+    CHECK(bk_img_doc_layer_count(back.doc, 0, &layers));
+    EXPECT(layers == 1);
+    bk_img_doc_free(back.doc);
+    bk_buffer_free(file, file_len);
+
+    /* each layer to its own file: paper, base and clipped (the adjustment draws nothing alone) */
+    BkImgLayerFiles *files = NULL;
+    const char *lo = "{\"names\": \"{name}\", \"trim\": true}";
+    CHECK(bk_img_doc_export_layers(doc, lo, strlen(lo), NULL, &files));
+    size_t nf = 0;
+    CHECK(bk_img_layer_files_count(files, &nf));
+    EXPECT(nf == 3);
+    BkImgLayerFile f;
+    CHECK(bk_img_layer_files_get(files, 1, &f));
+    EXPECT(f.id == base && strcmp(f.name, "base.png") == 0 && f.name_len == 8 && f.len > 0);
+    EXPECT(bk_img_layer_files_get(files, 3, &f) == BK_ERR_INVALID);
+    bk_img_layer_files_free(files);
+
     /* an unknown layer is an error with a message */
     EXPECT(bk_img_doc_remove(doc, 999) == BK_ERR_INVALID);
     char m[128];
@@ -120,6 +164,7 @@ int main(void) {
     bk_img_renderer_free(view);
     bk_img_doc_free(doc);
     EXPECT(bk_img_doc_live_handles() == 0 && bk_img_renderer_live_handles() == 0 && bk_img_raster_live_handles() == 0);
+    EXPECT(bk_img_layer_files_live_handles() == 0);
     printf("imaging doc smoke ok\n");
     return 0;
 }

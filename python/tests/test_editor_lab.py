@@ -10,7 +10,10 @@ import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LIB = os.path.join(ROOT, "target", "release")
-FILES = {"document/flat.png", "document/part.png", "document/plain.png", "document/deep.png", "document/summary.txt"}
+FILES = {"document/flat.png", "document/part.png", "document/plain.png", "document/deep.png", "document/summary.txt",
+         "files/scene.bkimage", "files/preview.png", "files/scene.jpg", "files/layers/01-sky.png",
+         "files/layers/02-sun.png", "files/layers/03-stripes.png", "files/layers/04-far hill.png",
+         "files/layers/05-near hill.png"}
 
 
 def tree(folder):
@@ -45,6 +48,10 @@ def test_the_python_demo_writes_every_file(python_files):
     assert summary[0] == "canvas 320x200, 8-bit, 7 layers"
     assert '3 pixels "stripes" multiply 0.500 clipped' in summary
     assert "renderer: 4 tiles drawn, 2 kept" in summary
+    assert summary[-5] == "deep: 16-bit"
+    assert summary[-4].startswith("scene.bkimage: ") and summary[-4].endswith(" bytes, read back equal")
+    assert summary[-3:] == ["preview: 256x160", 'imported flat.png: 1 layer "Background", 320x200, 8-bit',
+                            "layers: 5 files"]
     assert "editor_lab: done" in stdout
 
 

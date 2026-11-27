@@ -23,6 +23,33 @@
   `python/editor_lab.py`), builds a document of every kind of layer and writes the same files byte for byte from
   each. ROADMAP: 0.34's pieces as agreed; a consolidation version after Type I becomes 0.36, and compression,
   encryption and signatures 0.46 (later versions move up).
+- **Image editor**, piece 1b1: a document's files, from Rust, C and Python. The native format, `.bkimage`
+  (`Document::to_bkimage`, `save`; `imaging::doc::load`, `open`): one chunked binary file (CRC-32 per chunk, a
+  `HEAD` chunk, a JSON manifest of the layer tree and every metadata field in the text form's style, the metadata's
+  byte strings as `BLOB` chunks, an optional flattened PNG preview right after the manifest, read alone by
+  `read_preview`, and one `TILE` chunk per 256-pixel tile, PNG-filtered and deflated, tiles all zero left out)
+  that keeps every part of a document, ids and `next_id` included, and reads back equal; the bytes never depend on
+  the thread count (tiles are compressed and read on threads). It is versioned (a newer version, a required chunk
+  or manifest key it does not know is "made by a newer brightkiln"; unknown optional chunks are skipped with a
+  warning), never panics on hostile files (a damaged chunk, a tile given twice, a raster no layer owns, repeated
+  ids are format errors with their byte; `allow_partial` keeps the tiles that survive), and has limits
+  (`imaging::Limits` for the canvas, rasters, chunks and metadata, plus `max_layers` and `max_document_bytes`).
+  Importing (`Document::import`, through `load` / `open`; `Document::from_image`): any codec's file as a one-layer
+  document, turned upright, an animation's frames (composed) or a TIFF file's pages as layers, the first visible.
+  Exporting: `export` / `export_to` flattened through any codec's options, onto an optional background colour
+  (PFM onto white), and `export_layers` / `export_layers_to` each layer drawn alone to its own file (a name
+  template with `{index}`, `{name}`, `{id}`, names made safe and never two differing only in case, trimmed to the
+  layer or the canvas size, groups as one file or their layers, hidden layers or not). The option sets have a text
+  form (`SaveOptions`, `LoadOptions`, `ExportOptions`, `LayerExportOptions`). C: `bk_img_doc_load`, `_open`,
+  `_from_image`, `_to_bkimage`, `_save`, `_read_preview`, `_export`, `_export_to`, `_export_layers`,
+  `_export_layers_to` and `bk_img_layer_files_*`. Python: `imaging.load_document`, `open_document`,
+  `read_preview`, `Document.from_image`, `to_bkimage`, `save`, `export`, `export_to`, `export_layers`,
+  `export_layers_to`. Fuzz targets `decode_bkimage` and `bkimage_roundtrip`; `docs/editor.md` gains "Files" and
+  the file's layout; editor_lab saves, reads back, exports, imports and writes each layer, in all three
+  languages.
+- Fix (1a): a document took an adjustment layer whose step's values the step refuses (a white balance of 0.3 K,
+  say), and could then be neither drawn nor saved; `insert` and `edit` now check the values as the step does (on
+  one pixel) and refuse it, changing nothing.
 
 ## 0.33.0 (2026-11-25)
 

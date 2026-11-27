@@ -45,3 +45,4 @@ pub(crate) fn unfilter(ft: u8, bpp: usize, row: &mut [u8], prev: &[u8]) -> bool 
     }
     true
 }
+pub(crate) use super::encode::filter_row;

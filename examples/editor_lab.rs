@@ -8,14 +8,18 @@
 //! far one through a mask) and a warming adjustment over everything. Then it flattens the document, draws a
 //! rectangle of it, hides the adjustment (and counts the canvas tiles that changed), draws it with a renderer that
 //! keeps its tiles, and turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a
-//! summary of the layers. `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
+//! summary of the layers. Then (1b1) its files, in OUT_FOLDER/files: it saves the document as `scene.bkimage`,
+//! reads it back (equal) and its preview, exports it as a JPEG, imports `flat.png` as a document, and writes each
+//! layer to its own file, trimmed, in `layers/`. `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
 use brightkiln::imaging::adjust::Hsl;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
-use brightkiln::imaging::doc::{Content, Document, Layer, LayerMask, RenderOptions, Renderer};
+use brightkiln::imaging::doc::{
+    self, Content, Document, ExportOptions, Layer, LayerExportOptions, LayerMask, RenderOptions, Renderer, SaveOptions,
+};
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
 use std::fs;
@@ -187,9 +191,48 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     save(&dir.join("deep.png"), &doc.flatten(&o).map_err(e)?)?;
     lines.push("deep: 16-bit".to_string());
 
+    files(&doc, out, threads, &mut lines)?;
+
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
     Ok(lines)
+}
+
+/// The document's files (1b1): saved, read back, exported, imported, and layer by layer.
+fn files(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("files");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join("scene.bkimage");
+    doc.save(&path, &SaveOptions { threads, ..Default::default() }).map_err(e)?;
+    let lo = doc::LoadOptions { open: imaging::OpenOptions { threads, ..Default::default() }, ..Default::default() };
+    let back = doc::open(&path, &lo).map_err(e)?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    let same = if back.document == *doc { "equal" } else { "different" };
+    lines.push(format!("scene.bkimage: {size} bytes, read back {same}"));
+    let file = fs::read(&path).map_err(|e| e.to_string())?;
+    let preview = doc::read_preview(&file, &Default::default()).map_err(e)?.ok_or("no preview")?;
+    lines.push(format!("preview: {}x{}", preview.width(), preview.height()));
+    save(&dir.join("preview.png"), &preview)?;
+
+    let jpeg = EncodeOptions::from_text(r#"{"jpeg": {"quality": 90}}"#).map_err(|e| e.to_string())?;
+    doc.export_to(dir.join("scene.jpg"), &ExportOptions { encode: jpeg, threads, ..Default::default() }).map_err(e)?;
+
+    let flat = doc::open(out.join("document").join("flat.png"), &lo).map_err(e)?;
+    let d = &flat.document;
+    lines.push(format!(
+        "imported flat.png: {} layer \"{}\", {}x{}, {}-bit",
+        d.layers().len(),
+        d.layers()[0].name,
+        d.width(),
+        d.height(),
+        if d.depth() == Depth::U16 { 16 } else { 8 }
+    ));
+
+    let lo = LayerExportOptions { names: "{index:2}-{name}".into(), trim: true, threads, ..Default::default() };
+    let written = doc.export_layers_to(dir.join("layers"), &lo).map_err(e)?;
+    lines.push(format!("layers: {} files", written.len()));
+    Ok(())
 }
 
 fn main() {

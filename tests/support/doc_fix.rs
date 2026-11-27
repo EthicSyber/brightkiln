@@ -1,0 +1,207 @@
+//! Random layered documents for the file tests and fuzz targets: every kind of layer, mask, clipping, blend mode,
+//! adjustment step, name (Unicode included) and a full set of metadata. Included with `#[path]`.
+
+#![allow(dead_code)]
+
+use brightkiln::imaging::adjust::{
+    BrightnessContrast, ChannelMixer, ColorBalance, Curve, Curves, Exposure, Gamma, Greyscale, Hsl, Level, Levels,
+    Posterize, Threshold, Vibrance, WhiteBalance,
+};
+use brightkiln::imaging::batch::Step;
+use brightkiln::imaging::composite::BlendMode;
+use brightkiln::imaging::doc::{Content, Document, Layer, LayerMask};
+use brightkiln::imaging::{
+    Background, Chromaticities, ChunkPlace, ColorSpace, Density, DensityUnit, Depth, IccProfile, ImageMeta, Mode,
+    Orientation, PixelFormat, Raster, RawChunk, RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
+};
+
+/// A small deterministic generator (an LCG; the same numbers on every machine).
+pub struct Lcg(pub u64);
+
+impl Lcg {
+    pub fn next_u32(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+
+    pub fn below(&mut self, n: u32) -> u32 {
+        self.next_u32() % n.max(1)
+    }
+
+    pub fn unit(&mut self) -> f32 {
+        self.below(1001) as f32 / 1000.0
+    }
+}
+
+pub fn fmt_of(depth: Depth) -> PixelFormat {
+    PixelFormat { mode: Mode::Rgba, depth, space: ColorSpace::Srgb }
+}
+
+/// A `w` x `h` picture of noisy colour with alpha from 0 to opaque; with `sparse`, most of it all zero (whole
+/// tiles of nothing, which files leave out).
+pub fn picture(rng: &mut Lcg, w: u32, h: u32, depth: Depth, sparse: bool) -> Raster {
+    let mut r = Raster::new(w, h, fmt_of(depth)).unwrap();
+    let (a, b) = (rng.below(5), rng.below(7));
+    for y in 0..h {
+        for x in 0..w {
+            if sparse && (x / 64 + y / 64) % 3 != 0 {
+                continue;
+            }
+            let alpha = match (x * 7 + y * 3 + a) % 5 {
+                0 => 0.0,
+                1 | 2 => 1.0,
+                _ => rng.unit(),
+            };
+            let v = ((x + y * b) % 17) as f32 / 16.0;
+            r.set_pixel(x, y, [v, rng.unit(), 1.0 - v, alpha]);
+        }
+    }
+    r
+}
+
+pub fn grey(rng: &mut Lcg, w: u32, h: u32, depth: Depth) -> Raster {
+    let f = PixelFormat { mode: Mode::Grey, depth, space: ColorSpace::Srgb };
+    let mut r = Raster::new(w, h, f).unwrap();
+    for y in 0..h {
+        for x in 0..w {
+            let v = match (x + 2 * y) % 4 {
+                0 => 0.0,
+                1 => 1.0,
+                _ => rng.unit(),
+            };
+            r.set_pixel(x, y, [v, v, v, 1.0]);
+        }
+    }
+    r
+}
+
+/// Every adjustment step an adjustment layer may hold, with values that are not the defaults.
+pub fn adjustment(rng: &mut Lcg) -> Step {
+    match rng.below(14) {
+        0 => Step::Hsl(Hsl { hue: 40.0, saturation: 1.4, ..Default::default() }),
+        1 => Step::Levels(Levels {
+            master: Level { in_black: 0.1, gamma: 1.3, ..Default::default() },
+            ..Default::default()
+        }),
+        2 => Step::Curves(Curves { red: Curve::new(vec![[0.0, 0.2], [0.4, 0.5], [1.0, 0.8]]), ..Default::default() }),
+        3 => Step::Invert(Default::default()),
+        4 => Step::BrightnessContrast(BrightnessContrast { brightness: 0.1, contrast: -0.2, ..Default::default() }),
+        5 => Step::Exposure(Exposure { stops: 0.7, ..Default::default() }),
+        6 => Step::Gamma(Gamma { gamma: 1.7, ..Default::default() }),
+        7 => Step::Posterize(Posterize { levels: 5, ..Default::default() }),
+        8 => Step::Threshold(Threshold { level: 0.3, ..Default::default() }),
+        9 => Step::Vibrance(Vibrance { amount: 0.6, ..Default::default() }),
+        10 => Step::ColorBalance(ColorBalance { midtones: [0.1, -0.05, 0.02], ..Default::default() }),
+        11 => Step::WhiteBalance(WhiteBalance { temperature: 5000.0, tint: 0.1, ..Default::default() }),
+        12 => Step::Greyscale(Greyscale::default()),
+        _ => Step::ChannelMixer(ChannelMixer {
+            matrix: [
+                [0.5, 0.3, 0.2, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0, 0.1],
+                [0.0, 0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0, 0.0],
+            ],
+            ..Default::default()
+        }),
+    }
+}
+
+const NAMES: [&str; 6] = ["p", "Sky layer", "émoji 🌄", "", "a\"quote\\and\nnewline", "日本語"];
+
+/// A random layer (groups up to `depth` levels more).
+pub fn layer(rng: &mut Lcg, w: u32, h: u32, d: Depth, depth: u32) -> Layer {
+    let kind = rng.below(if depth == 0 { 5 } else { 7 });
+    let name = NAMES[rng.below(NAMES.len() as u32) as usize];
+    let mut l = match kind {
+        0..=3 => {
+            let (lw, lh) = (1 + rng.below(w), 1 + rng.below(h));
+            let (x, y) = (rng.below(w + 20) as i32 - 10, rng.below(h + 20) as i32 - 10);
+            let sparse = rng.below(3) == 0;
+            Layer::pixels_at(name, picture(rng, lw, lh, d, sparse), x, y)
+        }
+        4 => Layer::adjustment(name, adjustment(rng)),
+        _ => {
+            let mut g = Layer::group(name);
+            let n = rng.below(4);
+            let kids = (0..n).map(|_| layer(rng, w, h, d, depth - 1)).collect();
+            g.content = Content::Group { children: kids, pass_through: rng.below(2) == 0 };
+            g
+        }
+    };
+    l.blend = BlendMode::ALL[rng.below(19) as usize];
+    l.opacity = if rng.below(2) == 0 { 1.0 } else { rng.unit() * 0.999 };
+    l.clip = rng.below(4) == 0;
+    l.visible = rng.below(8) != 0;
+    l.locked = rng.below(5) == 0;
+    if rng.below(3) == 0 {
+        let (mw, mh) = (1 + rng.below(w), 1 + rng.below(h));
+        let mut m = LayerMask::new(grey(rng, mw, mh, d), rng.below(w) as i32 - 5, rng.below(h) as i32 - 5);
+        m.reveal_outside = rng.below(2) == 0;
+        m.enabled = rng.below(6) != 0;
+        l.mask = Some(m);
+    }
+    l
+}
+
+/// A random document of `layers` layers at the top (groups two levels deep), some layers removed afterwards so
+/// that ids have gaps.
+pub fn random_doc(seed: u64, w: u32, h: u32, d: Depth, layers: u32) -> Document {
+    let mut rng = Lcg(seed);
+    let mut doc = Document::new(w, h, d).unwrap();
+    for _ in 0..layers {
+        doc.push(layer(&mut rng, w, h, d, 2)).unwrap();
+    }
+    if layers > 2 && rng.below(2) == 0 {
+        let id = doc.layers()[1].id();
+        doc.remove(id).unwrap();
+    }
+    if rng.below(2) == 0 {
+        doc.set_meta(full_meta(seed));
+    }
+    doc
+}
+
+/// Metadata with every field set.
+pub fn full_meta(seed: u64) -> ImageMeta {
+    let s = seed as u8;
+    ImageMeta {
+        gamma: Some(45455),
+        chromaticities: Some(Chromaticities {
+            white: [31270, 32900],
+            red: [64000, 33000],
+            green: [30000, 60000],
+            blue: [15000, 6000],
+        }),
+        srgb_intent: Some(RenderingIntent::RelativeColorimetric),
+        icc: Some(IccProfile { name: "Display P3 ✓".into(), data: (0..300u32).map(|i| (i * 7) as u8 ^ s).collect() }),
+        text: vec![
+            TextEntry {
+                key: "Title".into(),
+                value: "A \"test\"\nwith lines".into(),
+                language: String::new(),
+                translated_key: String::new(),
+                kind: TextKind::Latin1,
+                compressed: false,
+            },
+            TextEntry {
+                key: "Comment".into(),
+                value: "日本語のテキスト".into(),
+                language: "ja".into(),
+                translated_key: "コメント".into(),
+                kind: TextKind::Utf8,
+                compressed: true,
+            },
+        ],
+        density: Some(Density { x: 2835, y: 2835, unit: DensityUnit::Meter }),
+        modified: Some(Timestamp { year: 2026, month: 11, day: 26, hour: 23, minute: 59, second: 60 }),
+        exif: Some(b"Exif\0\0MM\0*\0\0\0\x08\0\0".iter().map(|b| b ^ (s & 1)).collect()),
+        orientation: Orientation::Rotate90,
+        significant_bits: Some([5, 6, 5, 8]),
+        background: Some(Background::Rgb([1, 2, 65535])),
+        png_chunks: vec![
+            RawChunk { name: *b"prVt", data: vec![1, 2, 3], place: ChunkPlace::BeforePlte },
+            RawChunk { name: *b"zzZz", data: vec![], place: ChunkPlace::AfterIdat },
+        ],
+        jpeg_segments: vec![RawSegment { marker: 0xE5, data: vec![9; 40] }],
+    }
+}

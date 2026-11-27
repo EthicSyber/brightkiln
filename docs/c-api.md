@@ -3436,6 +3436,12 @@ The reference list (every `bk_img_` function, grouped):
   `_layer_set_step`, `_layer_mask`, `_layer_set_mask`, `_layer_remove_mask`, `_render`,
   `_flatten`, `_stamp`, `_changed_since`; a renderer keeping the canvas tiles it drew: `bk_img_renderer_new`,
   `_free`, `_live_handles`, `_render`, `_clear`, `_stats`. A step's text is freed with `bk_buffer_free`.
+- A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
+  `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE` or `BK_IMG_DOC_IMAGE` and the image's
+  `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`, `_open`, `_from_image`,
+  `_to_bkimage`, `_save`, `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
+  `_export_layers`, `_export_layers_to`; the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name,
+  bytes, valid while the handle lives): `bk_img_layer_files_count`, `_get`, `_free`, `_live_handles`.
 
 ## Complete examples
 

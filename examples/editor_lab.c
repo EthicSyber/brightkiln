@@ -7,7 +7,9 @@
  * one through a mask) and a warming adjustment over everything. Then it flattens the document, draws a rectangle of
  * it, hides the adjustment (and counts the canvas tiles that changed), draws it with a renderer that keeps its
  * tiles, and turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a summary of the
- * layers. examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files,
+ * layers. Then (1b1) its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal)
+ * and its preview, exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file,
+ * trimmed, in layers/. examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files,
  * byte for byte (python/tests/test_editor_lab.py checks it). POSIX only (mkdir). */
 #include <errno.h>
 #include <stdarg.h>
@@ -175,6 +177,60 @@ static void describe(BkImgDoc *doc, uint64_t parent, int depth) {
     }
 }
 
+/* The document's files (1b1): saved, read back, exported, imported, and layer by layer. */
+static void files(BkImgDoc *doc) {
+    make_dir(at("files"));
+    char path[4096];
+    snprintf(path, sizeof path, "%s", at("files/scene.bkimage"));
+    check(bk_img_doc_save(doc, path, strlen(path), NULL, 0, ctl), "save");
+    BkImgLoaded back;
+    check(bk_img_doc_open(path, strlen(path), NULL, 0, ctl, &back), "open");
+    FILE *f = fopen(path, "rb");
+    if (!f) check(BK_ERR_IO, "read scene.bkimage");
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *file = malloc((size_t)size);
+    if (!file || fread(file, 1, (size_t)size, f) != (size_t)size) check(BK_ERR_IO, "read scene.bkimage");
+    fclose(f);
+    line("scene.bkimage: %ld bytes, read back %s", size, bk_img_doc_equal(doc, back.doc) == 1 ? "equal" : "different");
+    bk_img_doc_free(back.doc);
+    BkImgRaster *prev = NULL;
+    check(bk_img_doc_read_preview(file, (size_t)size, NULL, 0, &prev), "preview");
+    free(file);
+    uint32_t pw = 0, ph = 0;
+    BkImgPixelFormat pf;
+    check(bk_img_raster_info(prev, &pw, &ph, &pf), "preview");
+    line("preview: %ux%u", pw, ph);
+    save("files/preview.png", prev);
+
+    const char *jpeg = "{\"format\": {\"jpeg\": {\"quality\": 90}}}";
+    snprintf(path, sizeof path, "%s", at("files/scene.jpg"));
+    check(bk_img_doc_export_to(doc, path, strlen(path), jpeg, strlen(jpeg), ctl), "export");
+
+    snprintf(path, sizeof path, "%s", at("document/flat.png"));
+    BkImgLoaded flat;
+    check(bk_img_doc_open(path, strlen(path), NULL, 0, ctl, &flat), "import");
+    size_t n = 0;
+    uint64_t first = 0;
+    check(bk_img_doc_layer_count(flat.doc, 0, &n), "count");
+    check(bk_img_doc_layer_at(flat.doc, 0, 0, &first), "layer");
+    char name[64];
+    size_t len = 0;
+    check(bk_img_doc_layer_name(flat.doc, first, (uint8_t *)name, sizeof name, &len), "name");
+    uint32_t w = 0, h = 0, depth = 0;
+    check(bk_img_doc_info(flat.doc, &w, &h, &depth), "info");
+    line("imported flat.png: %zu layer \"%.*s\", %ux%u, %d-bit", n, (int)len, name, w, h,
+         depth == BK_IMG_DEPTH_U16 ? 16 : 8);
+    bk_img_doc_free(flat.doc);
+
+    const char *lo = "{\"names\": \"{index:2}-{name}\", \"trim\": true}";
+    snprintf(path, sizeof path, "%s", at("files/layers"));
+    size_t written = 0;
+    check(bk_img_doc_export_layers_to(doc, path, strlen(path), lo, strlen(lo), ctl, &written), "layers");
+    line("layers: %zu files", written);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -234,6 +290,8 @@ int main(int argc, char **argv) {
     check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
     save("document/deep.png", r);
     line("deep: 16-bit");
+
+    files(doc);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

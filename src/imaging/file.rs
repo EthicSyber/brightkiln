@@ -441,7 +441,7 @@ pub fn open(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<Opened, Imagin
 }
 
 /// Reads a whole file, up to the size limit.
-fn read_file(path: &Path, opts: &OpenOptions) -> Result<Vec<u8>, ImagingError> {
+pub(crate) fn read_file(path: &Path, opts: &OpenOptions) -> Result<Vec<u8>, ImagingError> {
     let f = std::fs::File::open(path).map_err(|e| io_error(path, "cannot open", e))?;
     let mut bytes = Vec::new();
     f.take(opts.max_file_bytes.saturating_add(1))

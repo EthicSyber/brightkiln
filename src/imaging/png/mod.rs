@@ -39,7 +39,7 @@
 mod decode;
 mod encode;
 mod encode_meta;
-mod filter;
+pub(crate) mod filter;
 
 pub use decode::PngDecoder;
 pub use encode::{Compression, DefaultImage, EncodeOptions, Filter, OutputDepth};

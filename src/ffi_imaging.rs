@@ -779,8 +779,8 @@ pub unsafe extern "C" fn bk_img_error(kind: *mut u32, has_offset: *mut u8, offse
     yes(e.is_some())
 }
 
-/// How many warnings the last `bk_img_decode` or `bk_img_open` on this thread gave (recoverable damage, data cut
-/// short with `allow_partial`, ...). Other calls leave them as they are.
+/// How many warnings the last `bk_img_decode`, `bk_img_open`, `bk_img_doc_load` or `bk_img_doc_open` on this
+/// thread gave (recoverable damage, data cut short with `allow_partial`, ...). Other calls leave them as they are.
 #[no_mangle]
 pub extern "C" fn bk_img_warning_count() -> usize {
     WARNINGS.with(|w| w.borrow().len())

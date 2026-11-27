@@ -542,3 +542,20 @@ GitHub). None of this applies on the maintainer's Mac.
 - Checking a definition: a reference that applies the documented rules to the whole canvas with plain public calls,
   compared with the real code on random inputs, found nothing in 1a but is cheap to keep for later pieces.
 
+## A document's files (0.34, 1b1)
+
+- The sandbox's setup job (apt, pip, cbindgen, cargo-fuzz, `cargo check`) took about 2 minutes this time: much was
+  already installed. `psd-tools` and `pyora` install from pip (for 1b2 and 1b3).
+- The PNG encoder reduces a preview of few colours to a palette: `read_preview` converts to RGBA8 (a Python test
+  of a flat colour document showed it; the Rust tests' noisy pictures did not).
+- A test that flips every byte of a file must expect either an error, a different document or a warning: a byte
+  of an optional chunk (the preview) only warns. The `END` chunk's CRC needs checking too (the byte-flip test
+  found it unchecked).
+- Random documents need valid step values: a step's own checks (white balance temperatures, say) are not the
+  document's, and 1a let a bad step in (fixed: `check_step` runs the step on one pixel).
+
+- Fuzzing 1b1 (`cargo fuzz build -O` for all targets took about 8.5 minutes): `decode_bkimage` did about 500 runs/s
+  on 30 Python-made `.bkimage` seeds (`-max_len=65536`): 302 000 runs in 10 minutes, no crash.
+  `bkimage_roundtrip` builds a random document from 12 bytes and saves it on 1 and 3 threads: about 6 runs/s
+  (3 900 in 10 minutes, no failure) with canvases up to 160 pixels; at up to 511 pixels a run took over 20 s
+  (a `timeout-*` artifact, not a bug).

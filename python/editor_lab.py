@@ -5,7 +5,9 @@
 It builds a layered document from formulas: a sky, a sun with stripes clipped to it, a group of two hills (the far
 one through a mask) and a warming adjustment over everything. Then it flattens the document, draws a rectangle of it,
 hides the adjustment (and counts the canvas tiles that changed), draws it with a renderer that keeps its tiles, and
-turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a summary of the layers.
+turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a summary of the layers. Then
+(1b1) its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal) and its preview,
+exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file, trimmed, in layers/.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -101,9 +103,35 @@ def run(out, threads=0):
     imaging.save(os.path.join(folder, "deep.png"), doc.flatten(control=control))
     lines.append("deep: 16-bit")
 
+    files(doc, out, control, lines)
+
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
     return lines
+
+
+def files(doc, out, control, lines):
+    """The document's files (1b1): saved, read back, exported, imported, and layer by layer."""
+    folder = os.path.join(out, "files")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "scene.bkimage")
+    doc.save(path, control=control)
+    back = imaging.open_document(path, control=control)
+    same = "equal" if back.document == doc else "different"
+    lines.append("scene.bkimage: %d bytes, read back %s" % (os.path.getsize(path), same))
+    with open(path, "rb") as f:
+        preview = imaging.read_preview(f.read())
+    lines.append("preview: %dx%d" % preview.size)
+    imaging.save(os.path.join(folder, "preview.png"), preview)
+
+    doc.export_to(os.path.join(folder, "scene.jpg"), "jpeg", quality=90, control=control)
+
+    d = imaging.open_document(os.path.join(out, "document", "flat.png"), control=control).document
+    lines.append('imported flat.png: %d layer "%s", %dx%d, %d-bit'
+                 % (len(d.layers), d.layers[0].name, d.width, d.height, d.depth))
+
+    n = doc.export_layers_to(os.path.join(folder, "layers"), names="{index:2}-{name}", trim=True, control=control)
+    lines.append("layers: %d files" % n)
 
 
 def main():

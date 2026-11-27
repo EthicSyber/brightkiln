@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them. `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -30,12 +30,21 @@ impl Drop for Tmp {
     }
 }
 
+/// Every file under `root`, by its path relative to it (with `/`).
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut out = BTreeMap::new();
-    for e in fs::read_dir(root.join("document")).unwrap() {
-        let p = e.unwrap().path();
-        out.insert(p.file_name().unwrap().to_string_lossy().into_owned(), fs::read(&p).unwrap());
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                out.insert(rel, fs::read(&p).unwrap());
+            }
+        }
     }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
     out
 }
 
@@ -50,7 +59,30 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     assert!(lines.contains(&"renderer: 4 tiles drawn, 2 kept".to_string()));
     editor_lab::run(&b.0, 0).unwrap();
     let (ta, tb) = (tree(&a.0), tree(&b.0));
-    assert_eq!(ta.keys().collect::<Vec<_>>(), ["deep.png", "flat.png", "part.png", "plain.png", "summary.txt"]);
+    assert_eq!(
+        ta.keys().collect::<Vec<_>>(),
+        [
+            "document/deep.png",
+            "document/flat.png",
+            "document/part.png",
+            "document/plain.png",
+            "document/summary.txt",
+            "files/layers/01-sky.png",
+            "files/layers/02-sun.png",
+            "files/layers/03-stripes.png",
+            "files/layers/04-far hill.png",
+            "files/layers/05-near hill.png",
+            "files/preview.png",
+            "files/scene.bkimage",
+            "files/scene.jpg",
+        ]
+    );
+    let n = lines.len();
+    assert!(lines[n - 4].starts_with("scene.bkimage: ") && lines[n - 4].ends_with(" bytes, read back equal"));
+    assert_eq!(
+        lines[n - 3..],
+        ["preview: 256x160", "imported flat.png: 1 layer \"Background\", 320x200, 8-bit", "layers: 5 files"]
+    );
     assert!(ta == tb, "the files differ between one thread and all");
     // the files are what the library gives
     let doc = editor_lab::build().unwrap();

@@ -2,11 +2,13 @@
 `bk_img_doc_*` and `bk_img_renderer_*`; Rust's `brightkiln::imaging::doc`). Imported into `brightkiln.imaging`."""
 import ctypes
 import json as _json
+import os as _os
 from collections import namedtuple as _namedtuple
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L
-from .imaging import RGBA8, Meta, Raster, _buffer, _check, _ctl, _fmt, _out, _PixFmt, _Rect, _rect, _text, _uint
+from .imaging import (RGBA8, Format, Meta, Raster, _buffer, _bytes_out, _check, _ctl, _decoded_warnings,
+                      _encode_text, _fmt, _meta, _out, _PixFmt, _Rect, _rect, _text, _uint)
 
 _P, _S, _U, _B = c_void_p, c_size_t, c_uint32, c_char_p
 _PS, _PU, _PP, _PQ = POINTER(c_size_t), POINTER(c_uint32), POINTER(c_void_p), POINTER(c_uint64)
@@ -72,7 +74,36 @@ _sig = {
 for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
-for _n in ("bk_img_doc_live_handles", "bk_img_renderer_live_handles"):
+
+
+class _Loaded(Structure):
+    _fields_ = [("doc", c_void_p), ("kind", c_uint32), ("image_format", c_uint32)]
+
+
+class _LayerFile(Structure):
+    _fields_ = [("id", c_uint64), ("name", c_void_p), ("name_len", c_size_t), ("data", c_void_p), ("len", c_size_t)]
+
+
+_PB = POINTER(POINTER(c_uint8))
+_sig.update({
+    "bk_img_doc_load": [_B, _S, _B, _S, _P, POINTER(_Loaded)],
+    "bk_img_doc_open": [_B, _S, _B, _S, _P, POINTER(_Loaded)],
+    "bk_img_doc_from_image": [_P, _P, _PP],
+    "bk_img_doc_to_bkimage": [_P, _B, _S, _P, _PB, _PS],
+    "bk_img_doc_save": [_P, _B, _S, _B, _S, _P],
+    "bk_img_doc_read_preview": [_B, _S, _B, _S, _PP],
+    "bk_img_doc_export": [_P, _B, _S, _P, _PB, _PS],
+    "bk_img_doc_export_to": [_P, _B, _S, _B, _S, _P],
+    "bk_img_doc_export_layers": [_P, _B, _S, _P, _PP],
+    "bk_img_doc_export_layers_to": [_P, _B, _S, _B, _S, _P, _PS],
+    "bk_img_layer_files_count": [_P, _PS],
+    "bk_img_layer_files_get": [_P, _S, POINTER(_LayerFile)],
+    "bk_img_layer_files_free": [_P],
+})
+for _n in _sig:
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _sig[_n]
+for _n in ("bk_img_doc_live_handles", "bk_img_renderer_live_handles", "bk_img_layer_files_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 BLEND_MODES = ("normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn",
@@ -323,6 +354,83 @@ class Document:
         rects = (_Rect * max(n.value, 1))()
         _check(_L.bk_img_doc_changed_since(self._handle, s, rects, n.value, ctypes.byref(n)))
         return [_rect_out(rects[i]) for i in range(n.value)]
+
+    # ---------------------------------------------------------------- files (1b1)
+
+    @classmethod
+    def from_image(cls, raster, meta=None):
+        """A document of one layer, ``Background``, holding a copy of `raster` (8 bits deep for rasters of 8 bits
+        or fewer, else 16), with `meta` (a `Meta`, or None)."""
+        if not isinstance(raster, Raster):
+            raise TypeError(f"raster must be an imaging.Raster, not {type(raster).__name__}")
+        h = c_void_p()
+        _check(_L.bk_img_doc_from_image(raster._handle, _meta(meta), ctypes.byref(h)))
+        return cls._adopt(h.value)
+
+    def to_bkimage(self, control=None, **options):
+        """The document as a ``.bkimage`` file (bytes): every layer, group, mask, adjustment, id and the metadata,
+        read back equal by `load_document`. Options: ``preview`` (``"none"``, ``"full"`` or a thumbnail's longest
+        side, default 256) and ``level`` (DEFLATE, 0 to 9, default 6)."""
+        t = _text(options) if options else b""
+        return _bytes_out(_L.bk_img_doc_to_bkimage, self._handle, t, len(t), _ctl(control))
+
+    def save(self, path, control=None, **options):
+        """Writes the document to `path` as a ``.bkimage`` file (options as `to_bkimage`)."""
+        b = _os.fsdecode(path).encode("utf-8")
+        t = _text(options) if options else b""
+        _check(_L.bk_img_doc_save(self._handle, b, len(b), t, len(t), _ctl(control)))
+
+    def export(self, format="png", background=None, control=None, **options):
+        """The document flattened and encoded as `format` (a `Format` or its key; also ``"pfm"``) with that
+        format's `options`, as `imaging.encode` takes them. `background` ``(r, g, b)`` (8-bit) flattens the image
+        onto that colour; with None, formats with alpha keep it, JPEG fills it as its ``alpha`` option says (white)
+        and PFM is flattened onto white."""
+        t = _export_text(format, background, options)
+        return _bytes_out(_L.bk_img_doc_export, self._handle, t, len(t), _ctl(control))
+
+    def export_to(self, path, format=None, background=None, control=None, **options):
+        """Exports as `export` into the file at `path`; with no `format`, it comes from the path's extension."""
+        b = _os.fsdecode(path).encode("utf-8")
+        if format is None and not options and background is None:
+            t = b""
+        else:
+            if format is None:
+                format = _os.path.splitext(_os.fsdecode(path))[1].lstrip(".")
+            t = _export_text(format, background, options)
+        _check(_L.bk_img_doc_export_to(self._handle, b, len(b), t, len(t), _ctl(control)))
+
+    def export_layers(self, format="png", background=None, names=None, trim=False, groups=False, hidden=True,
+                      control=None, **options):
+        """Each layer drawn alone (visible, normal, not clipped, with its opacity and mask; adjustment layers left
+        out) and encoded as `export` does, in the order of `all_layers`; a list of `LayerFile`. `names` is the
+        file name template (``{index}``, ``{index:N}``, ``{name}``, ``{id}``; default ``"{index:3}-{name}"``),
+        `trim` gives each file the layer's own rectangle instead of the canvas, `groups` writes each group of the
+        document's own stack as one file, and `hidden=False` leaves out hidden layers."""
+        t = _layers_text(format, background, names, trim, groups, hidden, options)
+        h = c_void_p()
+        _check(_L.bk_img_doc_export_layers(self._handle, t, len(t), _ctl(control), ctypes.byref(h)))
+        try:
+            n = c_size_t()
+            _check(_L.bk_img_layer_files_count(h, ctypes.byref(n)))
+            files = []
+            for i in range(n.value):
+                f = _LayerFile()
+                _check(_L.bk_img_layer_files_get(h, i, ctypes.byref(f)))
+                name = ctypes.string_at(f.name, f.name_len).decode("utf-8")
+                files.append(LayerFile(f.id, name, ctypes.string_at(f.data, f.len) if f.len else b""))
+            return files
+        finally:
+            _L.bk_img_layer_files_free(h)
+
+    def export_layers_to(self, folder, format="png", background=None, names=None, trim=False, groups=False,
+                         hidden=True, control=None, **options):
+        """Writes `export_layers`' files into `folder` (made if missing; files of the same names are replaced)
+        and returns how many it wrote."""
+        b = _os.fsdecode(folder).encode("utf-8")
+        t = _layers_text(format, background, names, trim, groups, hidden, options)
+        n = c_size_t()
+        _check(_L.bk_img_doc_export_layers_to(self._handle, b, len(b), t, len(t), _ctl(control), ctypes.byref(n)))
+        return n.value
 
     def __repr__(self):
         w, h, d = self._info()
@@ -598,3 +706,73 @@ class Renderer:
     def tiles_kept(self):
         """How many canvas tiles it keeps."""
         return self._stats()[1]
+
+
+# ------------------------------------------------------------------ files (1b1)
+
+LayerFile = _namedtuple("LayerFile", "id name data")
+LayerFile.__doc__ = """One file of `Document.export_layers`: the layer's `id`, the file `name` (extension included;
+unique in the export, even ignoring case) and its bytes, `data`."""
+
+LoadedDocument = _namedtuple("LoadedDocument", "document format warnings")
+LoadedDocument.__doc__ = """What `load_document` and `open_document` read: the `Document`, what it was read from
+(``"bkimage"``, or the `Format` of an imported image file) and a list of `ImagingWarning`."""
+
+
+def _format_value(format, options):
+    return _json.loads(_encode_text(format, options).decode("utf-8"))
+
+
+def _export_text(format, background, options):
+    o = {"format": _format_value(format, options)}
+    if background is not None:
+        o["background"] = [int(v) for v in background]
+    return _text(o)
+
+
+def _layers_text(format, background, names, trim, groups, hidden, options):
+    o = {"format": _format_value(format, options)}
+    if background is not None:
+        o["background"] = [int(v) for v in background]
+    if names is not None:
+        o["names"] = names
+    o.update(trim=bool(trim), groups=bool(groups), hidden=bool(hidden))
+    return _text(o)
+
+
+def _loaded(out):
+    fmt = "bkimage" if out.kind == 1 else Format._all[out.image_format - 1]
+    return LoadedDocument(Document._adopt(out.doc), fmt, _decoded_warnings())
+
+
+def load_document(data, control=None, **options):
+    """Reads a document from a file's bytes: a ``.bkimage`` file whole (equal to the document saved), or an image
+    file of any codec imported (one layer, ``Background``; an animation's frames or a TIFF file's pages one layer
+    each, only the first visible). Options: `decode`'s, then ``max_layers``, ``max_document_bytes`` and
+    ``frames_as_layers`` (default True). Returns a `LoadedDocument`."""
+    p, n, keep = _buffer(data)
+    t = _text(options) if options else b""
+    out = _Loaded()
+    _check(_L.bk_img_doc_load(ctypes.cast(p, c_char_p), n, t, len(t), _ctl(control), ctypes.byref(out)))
+    del keep
+    return _loaded(out)
+
+
+def open_document(path, control=None, **options):
+    """Reads the file at `path` as `load_document` does."""
+    b = _os.fsdecode(path).encode("utf-8")
+    t = _text(options) if options else b""
+    out = _Loaded()
+    _check(_L.bk_img_doc_open(b, len(b), t, len(t), _ctl(control), ctypes.byref(out)))
+    return _loaded(out)
+
+
+def read_preview(data, **options):
+    """The preview of a ``.bkimage`` file's bytes as an 8-bit RGBA `Raster` (None when it has none), reading
+    nothing else of the file. Options: `decode`'s ``limits``."""
+    p, n, keep = _buffer(data)
+    t = _text(options) if options else b""
+    out = c_void_p()
+    _check(_L.bk_img_doc_read_preview(ctypes.cast(p, c_char_p), n, t, len(t), ctypes.byref(out)))
+    del keep
+    return Raster._adopt(out.value) if out.value else None

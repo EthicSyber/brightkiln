@@ -16,13 +16,22 @@ OpenRaster and PSD in and out, PSD's flattened image also through `imaging::deco
 applies ICC matrix/TRC profiles; text layers now (one font, size and colour, several lines; redrawn with whatever
 text engine brightkiln has, so 0.35 changes their pixels on purpose); adjustment layers and clipping masks in 1a;
 pen pressure in the library and scripts only (winit 0.29 gives none); encryption of zip archives is for 0.46.
+Choices made for 1b (from f8cc856): `.bkimage` previews are a 256-pixel thumbnail by default (`none` and `full` as
+options); exports to formats without alpha flatten onto a background option (white by default: JPEG's own `alpha`
+option, PFM onto white); each layer to its own file is canvas-sized by default (`trim` for its own rectangle),
+drawn alone with its mask and opacity, groups as their layers (`groups` for one file each); OpenRaster bakes what
+it cannot hold into pixels with a warning (no private `brightkiln:` attributes); PSD adjustment layers map both
+ways only where the meaning matches exactly (invert, posterize, threshold, levels, curves), others dropped with a
+warning on reading and merged into pixels on writing; PSB read, PSD written (a too-large write refused);
+`Format::all()` becomes `&'static [Format]` with `Format::Psd`; psd-tools and pyora as test-only references; 1b2
+in two tarballs (1b2a zip, 1b2b OpenRaster).
 
 1. **The document** (library, no window)
    - 1a model and render: layers (pixels, groups isolated or passing through, adjustments), blend modes, opacity,
      masks, clipping, drawing any rectangle by `composite` calls, change records by canvas tile, a renderer
      keeping tiles. **Done.**
    - 1b1 the native file format (`.bkimage`), import (any codec, auto-oriented; animation frames or TIFF pages as
-     layers) and export (flattened through every codec, or each layer to a file).
+     layers) and export (flattened through every codec, or each layer to a file). **Done.**
    - 1b2 zip reading and writing (`compress::zip`: stored and deflated, ZIP64, UTF-8 names; methods and encryption
      flags kept for later) and OpenRaster in and out.
    - 1b3 PSD in and out (pixel layers, names, offsets, opacity, visibility, blend modes, masks, groups, clipping;
@@ -129,4 +138,11 @@ Carried as they were at the release; the imaging points are where the editor may
   only finished canvas tiles (no per-group caches yet: 3a). The C API's layer setters read the settings and write
   them back (`bk_img_doc_layer_info` / `_set_info`), so two threads setting fields of one layer at once can lose one
   change (Python's `Layer` properties likewise).
+- 1b1: `.bkimage` files are read whole into memory (`open` reads the file, then parses it); tiles load all at once
+  (no lazy loading of layers yet). A manifest key a newer version adds needs a version bump (version 1 readers
+  refuse unknown keys, as made by a newer brightkiln). Importing an animation keeps each frame's composed canvas,
+  not the frames as stored (their offsets, disposal and blending): exporting back to an animation is not done
+  yet. Layer export names come from brightkiln's own template (not `batch::Template`), with no `{ext}` or folders.
+  The preview is drawn by flattening the whole document again at save (no reuse of a renderer's tiles). Python's
+  `export_layers_to` gives how many files it wrote (the C call gives no paths); Rust's gives the paths.
 

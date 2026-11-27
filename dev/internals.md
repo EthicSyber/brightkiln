@@ -49,6 +49,33 @@ module others will reuse.
   to copy it; adding a layer takes a `BkImgNewLayer` (place and name) to stay under clippy's seven arguments.
   Python (`python/brightkiln/_imaging_doc.py`): imported at the end of `imaging.py` (it needs `imaging`'s names).
 
+## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
+
+- `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the
+  manifest from records (`batch::text_doc`: `Manifest`, `LayerRec`, `MetaRec`, ... read and written by the text
+  form's `Obj` visitors, so manifest errors carry line, column and key; `ImageMeta` is destructured whole, so a
+  new field fails to compile until it is written), the metadata's byte strings as `BLOB`s, the preview, and one
+  `TILE` per raster tile that is not all zero (the raster's own tile storage, rows filtered with
+  `png::filter::filter_row` by the smallest sum of absolute signed bytes, raw DEFLATE), compressed on a `Runner`
+  in tile order. `read` frames every chunk first (`chunks`: CRCs, `max_chunk`, cut files), checks `HEAD`, the
+  manifest's format and version before its keys (`manifest_version`), claims every raster for exactly one layer,
+  checks sizes against the limits before allocating (`Raster::shell`), inflates tiles on a `Runner`, shares one
+  zero buffer per tile size for tiles left out, and builds the document with `Document::assemble` (ids kept and
+  checked, then `check` as `insert` does).
+- `files.rs`: the option types, `load` (signature, else `Format::detect` and `Document::import`), import
+  (`probe` first: `decode_animated` + `canvases` for animations, `tiff::pages` + `decode` per page), export
+  (`flatten`, `encode_flat`: a background composite, PFM onto white, `EncodeOptions::with_threads`), layer export
+  (`pick` the layers, `alone` draws a copy of one as visible, normal, unclipped and isolated in a fresh document,
+  shifted by `shift` when trimmed; names from `parse_template` / `fill` / `safe` / `unique`, case folded with
+  `to_lowercase`). `file::write_file` (temporary, then rename) for every file written.
+- The option sets' text forms are in `batch/text/doc.rs` (`LoadOptions` reuses `batch::open_options`, so its keys
+  are `OpenOptions::from_text`'s plus three). C: `src/ffi_imaging_doc_file.rs` (uses `ffi_imaging_doc::DOCS` and
+  `doc`, `ffi_imaging::WARNINGS`; `FILES` holds exported layer files with NUL-terminated names). Python: the end of
+  `_imaging_doc.py`.
+- Tests: `tests/support/doc_fix.rs` makes random documents of every kind of layer, all 14 adjustment steps, Unicode
+  names and full metadata (`tests/imaging_doc_file.rs`, `tests/ffi_imaging_doc_file.rs` and the
+  `bkimage_roundtrip` fuzz target include it).
+
 ## Pipelines (`imaging/batch/`, 4g1)
 
 - `step.rs`: `Step` and `run(step, raster, meta, &ApplyOptions)`, one arm per variant calling the public operation;

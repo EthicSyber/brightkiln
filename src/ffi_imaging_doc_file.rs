@@ -1,0 +1,391 @@
+//! The C API for a document's files (`bk_img_doc_load`, `_save`, `_export`, ...): the native `.bkimage` format,
+//! importing image files as documents and exporting documents flattened or layer by layer. Options are JSON
+//! text, as `LoadOptions::from_text`, `SaveOptions::from_text`, `ExportOptions::from_text` and
+//! `LayerExportOptions::from_text` read them; threads and the cancel flag come from the control.
+#![allow(clippy::missing_safety_doc)]
+
+use crate::ffi_collide::{fail, lock, out, put};
+use crate::ffi_ecs::{add, find, table, Table};
+use crate::ffi_imaging::{
+    ctl, format_num, free_keep, ierr, input, irun, meta_or_default, new_raster, opt_text, path_arg, raster, terr,
+    BkImgControl, BkImgMeta, BkImgRaster, WARNINGS,
+};
+use crate::ffi_imaging_doc::{doc, BkImgDoc, DOCS};
+use crate::imaging::doc::{
+    self, DocFormat, Document, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded, SaveOptions,
+};
+use crate::imaging::EncodeOptions;
+use crate::{BK_ERR_INVALID, BK_OK};
+use std::os::raw::c_char;
+use std::sync::Mutex;
+
+/// What a document was read from (`BkImgLoaded.kind`): a `.bkimage` file.
+pub const BK_IMG_DOC_BKIMAGE: u32 = 1;
+/// An image file of one of the codecs, imported (`BkImgLoaded.image_format` says which).
+pub const BK_IMG_DOC_IMAGE: u32 = 2;
+
+/// A document read by `bk_img_doc_load` or `bk_img_doc_open`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkImgLoaded {
+    /// The document (free with `bk_img_doc_free`).
+    pub doc: *mut BkImgDoc,
+    /// `BK_IMG_DOC_*`.
+    pub kind: u32,
+    /// For `BK_IMG_DOC_IMAGE`, the file's format (`BK_IMG_FORMAT_*`); else 0.
+    pub image_format: u32,
+}
+
+/// Files made by `bk_img_doc_export_layers`. Free with `bk_img_layer_files_free`.
+#[allow(dead_code)]
+pub struct BkImgLayerFiles {
+    _private: [u8; 0],
+}
+
+/// One file of a `BkImgLayerFiles` (`bk_img_layer_files_get`). The pointers stay valid until the files handle is
+/// freed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkImgLayerFile {
+    /// The layer (or group) written.
+    pub id: u64,
+    /// The file name with its extension (UTF-8, `name_len` bytes, followed by a NUL).
+    pub name: *const c_char,
+    /// See `name`.
+    pub name_len: usize,
+    /// The file's bytes.
+    pub data: *const u8,
+    /// See `data`.
+    pub len: usize,
+}
+
+/// Exported files with their names NUL-terminated for C.
+struct Files(Vec<(ExportedLayer, Vec<u8>)>);
+
+static FILES: Mutex<Option<Table<Files>>> = Mutex::new(None);
+
+fn load_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<LoadOptions, i32> {
+    let mut o = match opt_text(p, len, "option text")? {
+        Some(t) => LoadOptions::from_text(t).map_err(terr)?,
+        None => LoadOptions::default(),
+    };
+    let (threads, cancel) = ctl(control)?;
+    o.open.threads = threads;
+    o.cancel = cancel;
+    Ok(o)
+}
+
+fn save_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<SaveOptions, i32> {
+    let mut o = match opt_text(p, len, "option text")? {
+        Some(t) => SaveOptions::from_text(t).map_err(terr)?,
+        None => SaveOptions::default(),
+    };
+    (o.threads, o.cancel) = ctl(control)?;
+    Ok(o)
+}
+
+fn export_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<Option<ExportOptions>, i32> {
+    let Some(t) = opt_text(p, len, "option text")? else { return Ok(None) };
+    let mut o = ExportOptions::from_text(t).map_err(terr)?;
+    (o.threads, o.cancel) = ctl(control)?;
+    Ok(Some(o))
+}
+
+fn layer_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<LayerExportOptions, i32> {
+    let mut o = match opt_text(p, len, "option text")? {
+        Some(t) => LayerExportOptions::from_text(t).map_err(terr)?,
+        None => LayerExportOptions::default(),
+    };
+    (o.threads, o.cancel) = ctl(control)?;
+    Ok(o)
+}
+
+fn loaded(l: Loaded, o: &mut BkImgLoaded) {
+    WARNINGS.with(|w| *w.borrow_mut() = l.warnings);
+    let (kind, image_format) = match l.format {
+        DocFormat::Image(f) => (BK_IMG_DOC_IMAGE, format_num(f)),
+        _ => (BK_IMG_DOC_BKIMAGE, 0),
+    };
+    *o = BkImgLoaded { doc: add(&DOCS, l.document) as *mut BkImgDoc, kind, image_format };
+}
+
+fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
+    let od = out(data, "the data")?;
+    let ol = out(len, "the length")?;
+    let b = b.into_boxed_slice();
+    *ol = b.len();
+    *od = Box::into_raw(b) as *mut u8;
+    Ok(BK_OK)
+}
+
+/// Reads a document from a file in memory: a `.bkimage` file whole, or an image file of any codec imported
+/// (one layer; animations' frames and TIFF pages as layers unless `frames_as_layers` is false). Options as
+/// `LoadOptions` text (`bk_img_decode`'s keys, then `max_layers`, `max_document_bytes`, `frames_as_layers`;
+/// empty: the defaults). Warnings as `bk_img_warning` gives them.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_load(
+    data: *const u8,
+    len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    result: *mut BkImgLoaded,
+) -> i32 {
+    irun(|| {
+        let o = out(result, "the result")?;
+        let d = input(data, len, "data")?;
+        let opts = load_opts(options, options_len, control)?;
+        loaded(doc::load(d, &opts).map_err(ierr)?, o);
+        Ok(BK_OK)
+    })
+}
+
+/// Reads the file at `path` (UTF-8) as `bk_img_doc_load` does; a file that cannot be read is `BK_ERR_IO`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_open(
+    path: *const c_char,
+    path_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    result: *mut BkImgLoaded,
+) -> i32 {
+    irun(|| {
+        let o = out(result, "the result")?;
+        let p = path_arg(path, path_len)?;
+        let opts = load_opts(options, options_len, control)?;
+        loaded(doc::open(&p, &opts).map_err(ierr)?, o);
+        Ok(BK_OK)
+    })
+}
+
+/// Makes a document of one layer, `Background`, holding a copy of the raster (8 bits deep for rasters of 8 bits
+/// or fewer, else 16), with the metadata (null: none).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_from_image(
+    raster: *const BkImgRaster,
+    meta: *const BkImgMeta,
+    doc: *mut *mut BkImgDoc,
+) -> i32 {
+    irun(|| {
+        let o = out(doc, "the new document")?;
+        let r = self::raster(raster)?;
+        let m = meta_or_default(meta)?;
+        let d = Document::from_image(&r, m).map_err(ierr)?;
+        *o = add(&DOCS, d) as *mut BkImgDoc;
+        Ok(BK_OK)
+    })
+}
+
+/// The document as a `.bkimage` file, with options as `SaveOptions` text (`preview`: `"none"`, `"full"` or a
+/// thumbnail's longest side; `level`; empty: the defaults). Free the bytes with `bk_buffer_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_to_bkimage(
+    doc: *const BkImgDoc,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    data: *mut *mut u8,
+    len: *mut usize,
+) -> i32 {
+    irun(|| {
+        let o = save_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        bytes_out(d.to_bkimage(&o).map_err(ierr)?, data, len)
+    })
+}
+
+/// Writes the document as a `.bkimage` file at `path` (UTF-8; written beside it, then renamed onto it).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_save(
+    doc: *const BkImgDoc,
+    path: *const c_char,
+    path_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+) -> i32 {
+    irun(|| {
+        let p = path_arg(path, path_len)?;
+        let o = save_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        d.save(&p, &o).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*raster` (null when the file has
+/// none), reading nothing else of the file. Options as `bk_img_decode`'s (the limits).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_read_preview(
+    data: *const u8,
+    len: usize,
+    options: *const c_char,
+    options_len: usize,
+    raster: *mut *mut BkImgRaster,
+) -> i32 {
+    irun(|| {
+        let o = out(raster, "the raster")?;
+        let d = input(data, len, "data")?;
+        let opts = crate::ffi_imaging::open_text(options, options_len)?;
+        *o = match doc::read_preview(d, &opts).map_err(ierr)? {
+            Some(r) => new_raster(r),
+            None => std::ptr::null_mut(),
+        };
+        Ok(BK_OK)
+    })
+}
+
+/// The document flattened and encoded, with options as `ExportOptions` text: `format` (an encoding text,
+/// `{"jpeg": {"quality": 90}}` or `"qoi"`; PNG by default) and `background` (`[r, g, b]`, 8-bit). Free the bytes
+/// with `bk_buffer_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_export(
+    doc: *const BkImgDoc,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    data: *mut *mut u8,
+    len: *mut usize,
+) -> i32 {
+    irun(|| {
+        let o = match export_opts(options, options_len, control)? {
+            Some(o) => o,
+            None => {
+                let (threads, cancel) = ctl(control)?;
+                ExportOptions { threads, cancel, ..ExportOptions::default() }
+            }
+        };
+        let d = self::doc(doc)?;
+        bytes_out(d.export(&o).map_err(ierr)?, data, len)
+    })
+}
+
+/// Exports as `bk_img_doc_export` into the file at `path` (UTF-8); empty options take the format and its
+/// defaults from the path's extension.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_export_to(
+    doc: *const BkImgDoc,
+    path: *const c_char,
+    path_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+) -> i32 {
+    irun(|| {
+        let p = path_arg(path, path_len)?;
+        let o = match export_opts(options, options_len, control)? {
+            Some(o) => o,
+            None => {
+                let (threads, cancel) = ctl(control)?;
+                let encode = EncodeOptions::for_path(&p).map_err(ierr)?;
+                ExportOptions { encode, threads, cancel, ..ExportOptions::default() }
+            }
+        };
+        let d = self::doc(doc)?;
+        d.export_to(&p, &o).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Writes each layer to its own file in memory, with options as `LayerExportOptions` text (the keys of
+/// `bk_img_doc_export`, then `names`, `trim`, `groups`, `hidden`). Read the files with `bk_img_layer_files_count`
+/// and `bk_img_layer_files_get`; free them with `bk_img_layer_files_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_export_layers(
+    doc: *const BkImgDoc,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    files: *mut *mut BkImgLayerFiles,
+) -> i32 {
+    irun(|| {
+        let of = out(files, "the files")?;
+        let o = layer_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        let fs = d.export_layers(&o).map_err(ierr)?;
+        let held = fs
+            .into_iter()
+            .map(|f| {
+                let mut n = f.name.clone().into_bytes();
+                n.push(0);
+                (f, n)
+            })
+            .collect();
+        *of = add(&FILES, Files(held)) as *mut BkImgLayerFiles;
+        Ok(BK_OK)
+    })
+}
+
+/// Writes each layer to its own file in the folder `dir` (UTF-8; made if missing, files of the same names
+/// replaced), as `bk_img_doc_export_layers` makes them; `*count` (null: not wanted) gets how many.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_export_layers_to(
+    doc: *const BkImgDoc,
+    dir: *const c_char,
+    dir_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    count: *mut usize,
+) -> i32 {
+    irun(|| {
+        let p = path_arg(dir, dir_len)?;
+        let o = layer_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        let paths = d.export_layers_to(&p, &o).map_err(ierr)?;
+        put(count, paths.len());
+        Ok(BK_OK)
+    })
+}
+
+/// How many files the handle holds.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_layer_files_count(files: *const BkImgLayerFiles, count: *mut usize) -> i32 {
+    irun(|| {
+        let o = out(count, "the count")?;
+        let s = find(&FILES, files as usize, "layer files")?;
+        *o = lock(&s).0.len();
+        Ok(BK_OK)
+    })
+}
+
+/// File `index` (from 0) of the handle.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_layer_files_get(
+    files: *const BkImgLayerFiles,
+    index: usize,
+    file: *mut BkImgLayerFile,
+) -> i32 {
+    irun(|| {
+        let o = out(file, "the file")?;
+        let s = find(&FILES, files as usize, "layer files")?;
+        let g = lock(&s);
+        let Some((f, n)) = g.0.get(index) else {
+            return Err(fail(BK_ERR_INVALID, format!("no file {index} (there are {})", g.0.len())));
+        };
+        *o = BkImgLayerFile {
+            id: f.id.get(),
+            name: n.as_ptr() as *const c_char,
+            name_len: n.len() - 1,
+            data: f.data.as_ptr(),
+            len: f.data.len(),
+        };
+        Ok(BK_OK)
+    })
+}
+
+/// Frees the handle (null is fine); the pointers `bk_img_layer_files_get` gave become invalid.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_layer_files_free(files: *mut BkImgLayerFiles) -> i32 {
+    if files.is_null() {
+        return BK_OK;
+    }
+    free_keep(&FILES, files as usize, "layer files")
+}
+
+/// How many layer files handles are live (for leak checks).
+#[no_mangle]
+pub extern "C" fn bk_img_layer_files_live_handles() -> usize {
+    table(&FILES, |t| t.len())
+}

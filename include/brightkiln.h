@@ -3156,6 +3156,16 @@
 #define BK_IMG_LAYER_BLEND_LUMINOSITY 18
 
 /**
+ * What a document was read from (`BkImgLoaded.kind`): a `.bkimage` file.
+ */
+#define BK_IMG_DOC_BKIMAGE 1
+
+/**
+ * An image file of one of the codecs, imported (`BkImgLoaded.image_format` says which).
+ */
+#define BK_IMG_DOC_IMAGE 2
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -3808,6 +3818,11 @@ typedef struct BkImgDoc BkImgDoc;
  * `bk_img_histogram_free`.
  */
 typedef struct BkImgHistogram BkImgHistogram;
+
+/**
+ * Files made by `bk_img_doc_export_layers`. Free with `bk_img_layer_files_free`.
+ */
+typedef struct BkImgLayerFiles BkImgLayerFiles;
 
 /**
  * An image's metadata (orientation, density, colour information, ICC profile, EXIF, ...). Free with
@@ -7272,6 +7287,51 @@ typedef struct {
    */
   uint8_t enabled;
 } BkImgLayerMask;
+
+/**
+ * A document read by `bk_img_doc_load` or `bk_img_doc_open`.
+ */
+typedef struct {
+  /**
+   * The document (free with `bk_img_doc_free`).
+   */
+  BkImgDoc *doc;
+  /**
+   * `BK_IMG_DOC_*`.
+   */
+  uint32_t kind;
+  /**
+   * For `BK_IMG_DOC_IMAGE`, the file's format (`BK_IMG_FORMAT_*`); else 0.
+   */
+  uint32_t image_format;
+} BkImgLoaded;
+
+/**
+ * One file of a `BkImgLayerFiles` (`bk_img_layer_files_get`). The pointers stay valid until the files handle is
+ * freed.
+ */
+typedef struct {
+  /**
+   * The layer (or group) written.
+   */
+  uint64_t id;
+  /**
+   * The file name with its extension (UTF-8, `name_len` bytes, followed by a NUL).
+   */
+  const char *name;
+  /**
+   * See `name`.
+   */
+  size_t name_len;
+  /**
+   * The file's bytes.
+   */
+  const uint8_t *data;
+  /**
+   * See `data`.
+   */
+  size_t len;
+} BkImgLayerFile;
 
 #if defined(BK_WINDOW)
 /**
@@ -14238,8 +14298,8 @@ int32_t bk_img_error(uint32_t *kind,
                      uint64_t *offset);
 
 /**
- * How many warnings the last `bk_img_decode` or `bk_img_open` on this thread gave (recoverable damage, data cut
- * short with `allow_partial`, ...). Other calls leave them as they are.
+ * How many warnings the last `bk_img_decode`, `bk_img_open`, `bk_img_doc_load` or `bk_img_doc_open` on this
+ * thread gave (recoverable damage, data cut short with `allow_partial`, ...). Other calls leave them as they are.
  */
 size_t bk_img_warning_count(void);
 
@@ -15848,6 +15908,134 @@ int32_t bk_img_renderer_clear(BkImgRenderer *renderer);
 int32_t bk_img_renderer_stats(const BkImgRenderer *renderer,
                               uint64_t *drawn,
                               size_t *kept);
+
+/**
+ * Reads a document from a file in memory: a `.bkimage` file whole, or an image file of any codec imported
+ * (one layer; animations' frames and TIFF pages as layers unless `frames_as_layers` is false). Options as
+ * `LoadOptions` text (`bk_img_decode`'s keys, then `max_layers`, `max_document_bytes`, `frames_as_layers`;
+ * empty: the defaults). Warnings as `bk_img_warning` gives them.
+ */
+int32_t bk_img_doc_load(const uint8_t *data,
+                        size_t len,
+                        const char *options,
+                        size_t options_len,
+                        const BkImgControl *control,
+                        BkImgLoaded *result);
+
+/**
+ * Reads the file at `path` (UTF-8) as `bk_img_doc_load` does; a file that cannot be read is `BK_ERR_IO`.
+ */
+int32_t bk_img_doc_open(const char *path,
+                        size_t path_len,
+                        const char *options,
+                        size_t options_len,
+                        const BkImgControl *control,
+                        BkImgLoaded *result);
+
+/**
+ * Makes a document of one layer, `Background`, holding a copy of the raster (8 bits deep for rasters of 8 bits
+ * or fewer, else 16), with the metadata (null: none).
+ */
+int32_t bk_img_doc_from_image(const BkImgRaster *raster,
+                              const BkImgMeta *meta,
+                              BkImgDoc **doc);
+
+/**
+ * The document as a `.bkimage` file, with options as `SaveOptions` text (`preview`: `"none"`, `"full"` or a
+ * thumbnail's longest side; `level`; empty: the defaults). Free the bytes with `bk_buffer_free`.
+ */
+int32_t bk_img_doc_to_bkimage(const BkImgDoc *doc,
+                              const char *options,
+                              size_t options_len,
+                              const BkImgControl *control,
+                              uint8_t **data,
+                              size_t *len);
+
+/**
+ * Writes the document as a `.bkimage` file at `path` (UTF-8; written beside it, then renamed onto it).
+ */
+int32_t bk_img_doc_save(const BkImgDoc *doc,
+                        const char *path,
+                        size_t path_len,
+                        const char *options,
+                        size_t options_len,
+                        const BkImgControl *control);
+
+/**
+ * The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*raster` (null when the file has
+ * none), reading nothing else of the file. Options as `bk_img_decode`'s (the limits).
+ */
+int32_t bk_img_doc_read_preview(const uint8_t *data,
+                                size_t len,
+                                const char *options,
+                                size_t options_len,
+                                BkImgRaster **raster);
+
+/**
+ * The document flattened and encoded, with options as `ExportOptions` text: `format` (an encoding text,
+ * `{"jpeg": {"quality": 90}}` or `"qoi"`; PNG by default) and `background` (`[r, g, b]`, 8-bit). Free the bytes
+ * with `bk_buffer_free`.
+ */
+int32_t bk_img_doc_export(const BkImgDoc *doc,
+                          const char *options,
+                          size_t options_len,
+                          const BkImgControl *control,
+                          uint8_t **data,
+                          size_t *len);
+
+/**
+ * Exports as `bk_img_doc_export` into the file at `path` (UTF-8); empty options take the format and its
+ * defaults from the path's extension.
+ */
+int32_t bk_img_doc_export_to(const BkImgDoc *doc,
+                             const char *path,
+                             size_t path_len,
+                             const char *options,
+                             size_t options_len,
+                             const BkImgControl *control);
+
+/**
+ * Writes each layer to its own file in memory, with options as `LayerExportOptions` text (the keys of
+ * `bk_img_doc_export`, then `names`, `trim`, `groups`, `hidden`). Read the files with `bk_img_layer_files_count`
+ * and `bk_img_layer_files_get`; free them with `bk_img_layer_files_free`.
+ */
+int32_t bk_img_doc_export_layers(const BkImgDoc *doc,
+                                 const char *options,
+                                 size_t options_len,
+                                 const BkImgControl *control,
+                                 BkImgLayerFiles **files);
+
+/**
+ * Writes each layer to its own file in the folder `dir` (UTF-8; made if missing, files of the same names
+ * replaced), as `bk_img_doc_export_layers` makes them; `*count` (null: not wanted) gets how many.
+ */
+int32_t bk_img_doc_export_layers_to(const BkImgDoc *doc,
+                                    const char *dir,
+                                    size_t dir_len,
+                                    const char *options,
+                                    size_t options_len,
+                                    const BkImgControl *control,
+                                    size_t *count);
+
+/**
+ * How many files the handle holds.
+ */
+int32_t bk_img_layer_files_count(const BkImgLayerFiles *files, size_t *count);
+
+/**
+ * File `index` (from 0) of the handle.
+ */
+int32_t bk_img_layer_files_get(const BkImgLayerFiles *files, size_t index, BkImgLayerFile *file);
+
+/**
+ * Frees the handle (null is fine); the pointers `bk_img_layer_files_get` gave become invalid.
+ */
+int32_t bk_img_layer_files_free(BkImgLayerFiles *files);
+
+/**
+ * How many layer files handles are live (for leak checks).
+ */
+size_t bk_img_layer_files_live_handles(void);
 
 #if defined(BK_GPU)
 /**

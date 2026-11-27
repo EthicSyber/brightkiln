@@ -4,14 +4,16 @@ brightkiln 0.34 is an image editor: an app in its own window, built on brightkil
 library you can use without any window, from Rust (`brightkiln::imaging::doc`), C (`bk_img_doc_*`,
 [C API](c-api.md#imaging)) and Python (`brightkiln.imaging.Document`, [reference](reference.md#imagingdocument)),
 with the same results in all three. This guide covers that library as it grows; so far, **layered documents**:
-layers, groups, masks, clipping, adjustment layers, and drawing them (all of it, a part, or only what changed).
+layers, groups, masks, clipping, adjustment layers, and drawing them (all of it, a part, or only what changed),
+and their **files**: brightkiln's own `.bkimage` format, image files imported as documents, and exports.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
 The editor_lab demo is a complete program in each language ([Rust](../examples/editor_lab.rs),
 [C](../examples/editor_lab.c), [Python](../python/editor_lab.py)): it builds a document of every kind of layer,
-draws it whole and in part, hides a layer and counts the tiles that changed, and turns it to 16 bits; the three
-write the same files byte for byte. Every example below is run by the test suite.
+draws it whole and in part, hides a layer and counts the tiles that changed, and turns it to 16 bits; then it saves
+it as a `.bkimage` file and reads it back, imports an image file, and exports the document flattened and layer by
+layer. The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -25,6 +27,11 @@ write the same files byte for byte. Every example below is run by the test suite
 | drawing | `render`, `flatten` | `bk_img_doc_render`, `_flatten` | `render`, `flatten` |
 | drawing only what changed | `Renderer` | `BkImgRenderer *` | `Renderer` |
 | what changed | `stamp`, `changed_since` | `bk_img_doc_stamp`, `_changed_since` | `stamp`, `changed_since` |
+| reading a file | `doc::load`, `doc::open` (`Loaded`) | `bk_img_doc_load`, `_open` (`BkImgLoaded`) | `load_document`, `open_document` |
+| a `.bkimage` file | `to_bkimage`, `save` | `bk_img_doc_to_bkimage`, `_save` | `to_bkimage`, `save` |
+| its preview | `doc::read_preview` | `bk_img_doc_read_preview` | `read_preview` |
+| exporting | `export`, `export_to` | `bk_img_doc_export`, `_export_to` | `export`, `export_to` |
+| each layer to a file | `export_layers`, `export_layers_to` | `bk_img_doc_export_layers`, `_export_layers_to` | `export_layers`, `export_layers_to` |
 
 ## Documents and layers
 
@@ -265,6 +272,139 @@ int main(void) {
 }
 ```
 
+## Files
+
+A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,
+masks, clipping, adjustment steps, ids and the metadata. Loading it gives back a document equal to the one saved
+(and saving that again gives the same bytes, whatever the thread count). Any image file the codecs read can be
+**imported** as a document: `load` tells the two apart by their content, so one call opens either. A document is
+**exported** through any codec, flattened, or each layer to its own file.
+
+```rust
+use brightkiln::imaging::doc::{self, DocFormat, Document, ExportOptions, Layer, LayerExportOptions};
+use brightkiln::imaging::{self, Depth, EncodeOptions, Format, PixelFormat, Raster};
+
+let mut d = Document::new(64, 32, Depth::U8).unwrap();
+let mut sky = Raster::new(64, 32, PixelFormat::RGBA8).unwrap();
+sky.fill([0.3, 0.5, 0.9, 1.0]);
+d.push(Layer::pixels("Sky", sky)).unwrap();
+let mut sun = Raster::new(10, 10, PixelFormat::RGBA8).unwrap();
+sun.fill([1.0, 0.8, 0.2, 1.0]);
+d.push(Layer::pixels_at("Sun", sun, 40, 4)).unwrap();
+
+let file = d.to_bkimage(&Default::default()).unwrap();
+let back = doc::load(&file, &Default::default()).unwrap();
+assert!(back.document == d && back.format == DocFormat::BkImage);
+let thumb = doc::read_preview(&file, &Default::default()).unwrap().unwrap();
+assert_eq!((thumb.width(), thumb.height()), (64, 32)); // small documents keep their size
+
+let jpeg = d.export(&ExportOptions { encode: EncodeOptions::for_format(Format::Jpeg).unwrap(), ..Default::default() });
+let imported = doc::load(&jpeg.unwrap(), &Default::default()).unwrap();
+assert_eq!(imported.format, DocFormat::Image(Format::Jpeg));
+assert_eq!(imported.document.layers()[0].name, "Background");
+
+let o = LayerExportOptions { names: "{name}".into(), trim: true, ..Default::default() };
+let files = d.export_layers(&o).unwrap();
+assert_eq!((files[1].name.as_str(), imaging::probe(&files[1].data).unwrap().width), ("Sun.png", 10));
+```
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(64, 32)
+doc.add_pixels(imaging.Raster.new(64, 32), "Sky")
+doc.add_pixels(imaging.Raster.new(10, 10), "Sun", x=40, y=4)
+file = doc.to_bkimage(preview=32)
+back = imaging.load_document(file)
+assert back.document == doc and back.format == "bkimage"
+assert imaging.read_preview(file).size == (32, 16)
+png = doc.export("png")
+assert imaging.load_document(png).format == imaging.Format.PNG
+assert [f.name for f in doc.export_layers(names="{name}", trim=True)] == ["Sky.png", "Sun.png"]
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(64, 32, BK_IMG_DEPTH_U8, &doc);
+    uint8_t *file = NULL;
+    size_t len = 0;
+    const char *opts = "{\"preview\": \"none\"}";
+    bk_img_doc_to_bkimage(doc, opts, strlen(opts), NULL, &file, &len);
+    BkImgLoaded back;
+    int ok = bk_img_doc_load(file, len, NULL, 0, NULL, &back) == BK_OK;
+    ok = ok && back.kind == BK_IMG_DOC_BKIMAGE && bk_img_doc_equal(doc, back.doc) == 1;
+    bk_img_doc_free(back.doc);
+    bk_buffer_free(file, len);
+    const char *jpeg = "{\"format\": {\"jpeg\": {\"quality\": 90}}}";
+    ok = ok && bk_img_doc_export(doc, jpeg, strlen(jpeg), NULL, &file, &len) == BK_OK;
+    bk_buffer_free(file, len);
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
+
+**Importing.** A still image becomes one layer, `Background`, turned upright by its EXIF orientation (unless
+`apply_orientation` is off) with its metadata kept. An animation (GIF, APNG, WebP) gives one layer per frame, each
+the whole canvas as composed at that frame and named with its delay (`Frame 1 (100 ms)`); a TIFF file of several
+pages gives one layer per page (`Page 1`) at the corner of page 0's canvas. Frames and pages go from the bottom
+up and only the first is visible, so the document looks like the first frame; `frames_as_layers: false` reads only
+the first frame (or the page `page` names). Documents are 8 bits deep, or 16 when any frame or page is deeper; float
+images come in clamped to 16 bits with a warning.
+
+**Exporting.** `export` flattens the document and encodes it with the codec's options; metadata goes wherever the
+format can hold it. With a `background` colour (8-bit RGB) the image is flattened onto it first. Without one,
+formats with alpha keep it, JPEG fills it as its own `alpha` option says (white by default) and PFM, which has no
+alpha, is flattened onto white. `export_layers` draws each layer alone (visible, normal, not clipped, with its
+opacity and mask; adjustment layers draw nothing alone and are left out) in the order of `Document::ids`:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `names` | `{index:3}-{name}` | the file names: `{index}` (from 1), `{index:N}` (zero-padded), `{name}`, `{id}`; the extension is added |
+| `trim` | false | each file the layer's own rectangle (parts outside the canvas included) instead of the canvas |
+| `groups` | false | each group of the document's own stack as one file (drawn alone, isolated) instead of its layers |
+| `hidden` | true | hidden layers too (false: no hidden layers, nothing in hidden groups) |
+
+Names are made safe for any file system (`/ \ : * ? " < > |` and control characters become `_`, at most 120
+characters, Windows device names get a `_` in front), and no two names of one export differ only in case: a
+later one gets `-2`, `-3`, ... `export_layers_to` writes the files into a folder.
+
+**Options as text.** C and Python give the options as JSON (Python as keyword arguments): `SaveOptions` with
+`preview` (`"none"`, `"full"` or a thumbnail's longest side, default 256) and `level` (DEFLATE, 0 to 9, default
+6); `LoadOptions` with the decoding options' keys (`limits`, `strict`, `allow_partial`, ...), `max_layers`,
+`max_document_bytes` and `frames_as_layers`; `ExportOptions` with `format` (an encoding text, `{"jpeg":
+{"quality": 90}}` or `"qoi"`) and `background`; `LayerExportOptions` with those and the table's keys.
+
+### The native file
+
+A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks, little-endian throughout:
+
+| Bytes | Field |
+|---|---|
+| 4 | type (`HEAD`, `MANI`, ...) |
+| 1 | flags: bit 0 set means a reader that does not know the type must refuse the file |
+| 3 | zero |
+| 4 | body length |
+| n | body |
+| 4 | CRC-32 of everything from the type to the end of the body |
+
+| Chunk | Body |
+|---|---|
+| `HEAD` | first: format version (`u16`, 1), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
+| `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group` or `adjustment`, the step in the pipeline text form) |
+| `PREV` | optional: the flattened document as an 8-bit RGBA PNG, kept right after the manifest so browsers read nothing more |
+| `BLOB` | a metadata byte string (ICC profile, EXIF, kept PNG chunks and JPEG segments): its number (`u32`), then the bytes |
+| `TILE` | one 256-pixel tile of one raster: the raster's number and the tile's (`u32`, row by row), the scheme (1), 3 zero bytes, then the tile's rows, each after a PNG filter byte, compressed with raw DEFLATE; samples are little-endian; tiles all zero are left out |
+| `END ` | last, empty |
+
+Rasters are numbered as the manifest meets them, depth first: a pixel layer's pixels (RGBA at the document's
+depth), then its mask (grey). A reader refuses a newer version, a required chunk it does not know, or a manifest
+with keys it does not know, saying the file was made by a newer brightkiln; it skips optional chunks it does not
+know with a warning. A file whose manifest is wrong gives an error with the line, column and key.
+
 ## Errors and limits
 
 A change the document refuses leaves it as it was: an opacity outside 0 to 1, a step that is not a colour
@@ -275,3 +415,10 @@ too large) in Rust, `BK_ERR_INVALID` (`BK_ERR_LIMIT`) with a message in C, and `
 (`imaging.LimitError`) in Python; an unknown layer id is `BK_ERR_INVALID` in C and a `KeyError` from Python's
 `Document.layer`. Drawing takes threads and a cancel flag (`RenderOptions`, a `BkImgControl`, an
 `imaging.Control`): once the flag is set it stops with `Cancelled`.
+
+Reading a file never panics, whatever its bytes. A damaged or inconsistent `.bkimage` file (a CRC that does not
+match, a tile given twice, a raster no layer owns, ids repeated) is a `Format` error with the byte where it was
+found; with `allow_partial`, damaged tiles and a file cut short give the tiles that survived, the rest clear, with
+warnings. The `limits` bound the canvas and every raster (`max_width`, `max_height`, `max_pixels`), each chunk
+(`max_chunk`) and the manifest and metadata (`max_metadata`); `max_layers` and `max_document_bytes` bound the
+layers and the bytes of pixels. Exporting refuses a bad name template (an unknown field, a `/`) as `Invalid`.

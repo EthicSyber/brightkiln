@@ -666,7 +666,7 @@ fn make_row(src: &Raster, plan: &Plan, y: u32, x0: u32, dx: u32, raw: &mut [u8],
 }
 
 /// Applies filter type `ft` to `row` (given the previous row of the pass, zeros for the first) into `out`.
-fn filter_row(ft: u8, bpp: usize, row: &[u8], prev: &[u8], out: &mut [u8]) {
+pub(crate) fn filter_row(ft: u8, bpp: usize, row: &[u8], prev: &[u8], out: &mut [u8]) {
     for i in 0..row.len() {
         let a = if i >= bpp { row[i - bpp] } else { 0 };
         let c = if i >= bpp { prev[i - bpp] } else { 0 };

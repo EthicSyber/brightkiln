@@ -186,3 +186,15 @@ name = "jpeg_roundtrip"
 path = "fuzz_targets/jpeg_roundtrip.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "decode_bkimage"
+path = "fuzz_targets/decode_bkimage.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "bkimage_roundtrip"
+path = "fuzz_targets/bkimage_roundtrip.rs"
+test = false
+doc = false

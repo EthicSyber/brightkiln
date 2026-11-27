@@ -226,6 +226,7 @@ pub use run::{
 pub(crate) use step::run as run_step;
 pub use step::{CustomFn, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Step};
 pub use template::{Template, TemplateError};
+pub(crate) use text::doc as text_doc;
 pub(crate) use text::options as text_options;
 pub(crate) use text::STEP_NAMES;
 pub use text::{FileFn, LoadOptions, Sources};
