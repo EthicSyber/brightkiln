@@ -3466,7 +3466,8 @@ The reference list (every `bk_img_` function, grouped):
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,
   `_open`, `_from_image`,
   `_to_bkimage`, `_save`, `_to_ora`, `_save_ora` (OpenRaster, what it cannot hold baked into pixels with a
-  warning each), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
+  warning each), `_to_psd`, `_save_psd` (PSD, options as `PsdOptions` text: `compression`, `grey`; what it cannot
+  hold baked or left out with a warning each), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
   `_export_layers`, `_export_layers_to`; the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name,
   bytes, valid while the handle lives): `bk_img_layer_files_count`, `_get`, `_free`, `_live_handles`.
 

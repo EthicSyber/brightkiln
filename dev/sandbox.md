@@ -619,4 +619,9 @@ GitHub). None of this applies on the maintainer's Mac.
   canvas, older than 1b3a, not a leak: it runs in 2 s under `-rss_limit_mb=8000`); run it with
   `-fork=1 -ignore_ooms=1` to go on (1 million runs in 5 minutes, no crash). `decode_image` on the PSD corpus:
   4.2 million runs in 5 minutes, no crash.
+- Fuzzing 1b3b: `psd_roundtrip` is slow (8 to 10 runs/s: each run builds, writes, reads and flattens documents up
+  to 96 x 96, and bakes): 11 000 runs in 7 minutes found a clipped pass-through group's lost blend mode, then
+  transparent pixels compared by colour (fixed in the target); with both inputs as seeds, 3 700 more runs in 10
+  minutes found nothing. `decode_psd`, which now writes what it reads as PSD again, ran 11 000 runs in 7 minutes
+  with no crash.
 

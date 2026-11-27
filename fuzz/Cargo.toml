@@ -228,3 +228,9 @@ name = "decode_psd"
 path = "fuzz_targets/decode_psd.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "psd_roundtrip"
+path = "fuzz_targets/psd_roundtrip.rs"
+test = false
+doc = false

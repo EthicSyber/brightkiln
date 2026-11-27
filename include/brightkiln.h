@@ -16409,6 +16409,30 @@ int32_t bk_img_doc_save_ora(const BkImgDoc *doc,
                             const BkImgControl *control);
 
 /**
+ * The document as a PSD file, with options as `PsdOptions` text (`compression`: `"rle"`, `"raw"` or `"zip"`;
+ * `grey`: `"rgb"`, `"auto"` or `"grey"`; empty: the defaults). What PSD cannot hold is baked into pixels or left
+ * out, each change a warning as `bk_img_warning` gives them; a document wider or taller than 30 000 pixels is
+ * `BK_ERR_LIMIT`. Free the bytes with `bk_buffer_free`.
+ */
+int32_t bk_img_doc_to_psd(const BkImgDoc *doc,
+                          const char *options,
+                          size_t options_len,
+                          const BkImgControl *control,
+                          uint8_t **data,
+                          size_t *len);
+
+/**
+ * Writes the document as a PSD file at `path` (UTF-8; written beside it, then renamed onto it), with options and
+ * warnings as `bk_img_doc_to_psd`.
+ */
+int32_t bk_img_doc_save_psd(const BkImgDoc *doc,
+                            const char *path,
+                            size_t path_len,
+                            const char *options,
+                            size_t options_len,
+                            const BkImgControl *control);
+
+/**
  * The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*raster` (null when the file has
  * none), reading nothing else of the file. Options as `bk_img_decode`'s (the limits).
  */

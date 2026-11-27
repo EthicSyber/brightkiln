@@ -13,7 +13,7 @@ use crate::ffi_imaging::{
 use crate::ffi_imaging_doc::{doc, BkImgDoc, DOCS};
 use crate::imaging::doc::{
     self, DocFormat, Document, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded, OraOptions,
-    SaveOptions,
+    PsdOptions, SaveOptions,
 };
 use crate::imaging::EncodeOptions;
 use crate::{BK_ERR_INVALID, BK_OK};
@@ -93,6 +93,15 @@ fn ora_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Resul
     let mut o = match opt_text(p, len, "option text")? {
         Some(t) => OraOptions::from_text(t).map_err(terr)?,
         None => OraOptions::default(),
+    };
+    (o.threads, o.cancel) = ctl(control)?;
+    Ok(o)
+}
+
+fn psd_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<PsdOptions, i32> {
+    let mut o = match opt_text(p, len, "option text")? {
+        Some(t) => PsdOptions::from_text(t).map_err(terr)?,
+        None => PsdOptions::default(),
     };
     (o.threads, o.cancel) = ctl(control)?;
     Ok(o)
@@ -267,6 +276,49 @@ pub unsafe extern "C" fn bk_img_doc_save_ora(
         let o = ora_opts(options, options_len, control)?;
         let d = self::doc(doc)?;
         let w = d.save_ora(&p, &o).map_err(ierr)?;
+        WARNINGS.with(|x| *x.borrow_mut() = w);
+        Ok(BK_OK)
+    })
+}
+
+/// The document as a PSD file, with options as `PsdOptions` text (`compression`: `"rle"`, `"raw"` or `"zip"`;
+/// `grey`: `"rgb"`, `"auto"` or `"grey"`; empty: the defaults). What PSD cannot hold is baked into pixels or left
+/// out, each change a warning as `bk_img_warning` gives them; a document wider or taller than 30 000 pixels is
+/// `BK_ERR_LIMIT`. Free the bytes with `bk_buffer_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_to_psd(
+    doc: *const BkImgDoc,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+    data: *mut *mut u8,
+    len: *mut usize,
+) -> i32 {
+    irun(|| {
+        let o = psd_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        let f = d.to_psd(&o).map_err(ierr)?;
+        WARNINGS.with(|w| *w.borrow_mut() = f.warnings);
+        bytes_out(f.data, data, len)
+    })
+}
+
+/// Writes the document as a PSD file at `path` (UTF-8; written beside it, then renamed onto it), with options and
+/// warnings as `bk_img_doc_to_psd`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_save_psd(
+    doc: *const BkImgDoc,
+    path: *const c_char,
+    path_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkImgControl,
+) -> i32 {
+    irun(|| {
+        let p = path_arg(path, path_len)?;
+        let o = psd_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        let w = d.save_psd(&p, &o).map_err(ierr)?;
         WARNINGS.with(|x| *x.borrow_mut() = w);
         Ok(BK_OK)
     })

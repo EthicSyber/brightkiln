@@ -46,7 +46,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    - 1b3 PSD in and out (pixel layers, names, offsets, opacity, visibility, blend modes, masks, groups, clipping;
      8 and 16 bits, RGB and grey; what we cannot edit comes in as pixels with a warning), and `Format::Psd`
      decoding the flattened image. In two tarballs, both in one chat (from 1f66aee): 1b3a reading (documents and
-     `Format::Psd`): **Done**; 1b3b writing (`to_psd` / `save_psd`, the demo) next. Choices made (from 1f66aee):
+     `Format::Psd`): **Done**; 1b3b writing (`to_psd` / `save_psd`, the demo): **Done**. Choices made (from 1f66aee):
      curves of more than two points, posterize above 2 levels and threshold on colour images map both ways by
      their parameters with a warning that Photoshop's formulas differ (its natural spline, equal bands, its own
      luma weights); the channel mixer maps too (integer percents, alpha untouched); blend modes map by name as
@@ -60,6 +60,12 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
      warning, no JPEG thumbnail; ICC, resolution, EXIF (orientation not applied) and XMP both ways, the rest left
      out with a warning; only what changes the look warns, and `strict` makes damage (not what is left out) an
      error. Errors use `ErrorKind::Format` for what is not supported (imaging's `ErrorKind` has no `Unsupported`).
+     Made in 1b3b: adjustments whose values are off PSD's grid (levels' 0-255 codes and hundredths of gamma,
+     curves' codes, the mixer's integer percents, threshold's code), or that use linear light, dithering or the
+     alpha channel, are baked like the kinds PSD lacks (not rounded); a clipping run is merged only when its base or
+     a layer clipped to it is such an adjustment (or a pass-through group holding one), so clipping, masks and
+     pass-through groups otherwise stay as they are; an empty document is written with a layer info of no records
+     (and reads back empty). **Piece 1 is done.**
 2. **The editing core** (library, no window): 2a commands and history (layer nodes cloned, tiles shared; limits in
    bytes and steps; strokes coalesced) and session scripts (text with `format`/`version`); 2b selections; 2c
    painting (brush engine, eraser, fill, gradients, clone, shapes with an in-house coverage rasterizer, colour
@@ -76,6 +82,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
+Next: **2a** (commands and history, session scripts), in a fresh chat from piece 1's last commit.
 
 ## How pieces go (from 0.33)
 
@@ -196,3 +203,18 @@ Carried as they were at the release; the imaging points are where the editor may
   `ImageMeta` or a document. Fill layers come in as their stored pixels (no fill is drawn from the `SoCo` /
   `GdFl` / `PtFl` settings), and Photoshop's own blend formulas are not matched (soft light, the hue modes' luma
   weights): blend modes map by name.
+- 1b3b: PSD files are written in memory whole (as every brightkiln file), PSD only (no PSB: a side over 30 000
+  pixels is refused). Photoshop's own reading of what is written could not be tried here: psd-tools reads every
+  file, and Photoshop's formulas for curves, posterize, threshold and some blend modes differ from brightkiln's
+  (each written with a note). Opacity is rounded to 1/255 (a warning when that changes it), so a document reads
+  back a little different where its opacities were off the grid. The composite is stored over white, as
+  Photoshop does, so its colour under small alpha is approximate when read back as an image (the layers are
+  exact). A greyscale file (`grey`) holds grey layers only: colour pixels are made grey by luma, and a document's
+  adjustments with parts per colour channel are baked first. No JPEG thumbnail, no layer ids (`lyid`), sheet
+  colours or the other blocks Photoshop adds, and the blending ranges are the defaults. Masks are written at the
+  document's depth with their colour outside them; disabled masks and hidden adjustments PSD holds are kept.
+  A pass-through group that is clipped or a clipping base (drawn isolated, with its blend mode) is written
+  isolated when its blend mode is not normal (a warning; PSD's pass-through key has no blend mode). Fuzzing
+  `psd_roundtrip` found that case, and that the bake test must leave out pixels transparent in both (a baked layer
+  is trimmed); `probe_image`'s 2 GB limit on a large GIF (older code, default limits) is noted in
+  `dev/sandbox.md`.

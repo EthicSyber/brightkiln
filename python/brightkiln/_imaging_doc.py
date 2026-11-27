@@ -93,6 +93,8 @@ _sig.update({
     "bk_img_doc_save": [_P, _B, _S, _B, _S, _P],
     "bk_img_doc_to_ora": [_P, _B, _S, _P, _PB, _PS],
     "bk_img_doc_save_ora": [_P, _B, _S, _B, _S, _P],
+    "bk_img_doc_to_psd": [_P, _B, _S, _P, _PB, _PS],
+    "bk_img_doc_save_psd": [_P, _B, _S, _B, _S, _P],
     "bk_img_doc_read_preview": [_B, _S, _B, _S, _PP],
     "bk_img_doc_export": [_P, _B, _S, _P, _PB, _PS],
     "bk_img_doc_export_to": [_P, _B, _S, _B, _S, _P],
@@ -396,6 +398,22 @@ class Document:
         b = _os.fsdecode(path).encode("utf-8")
         t = _text(options) if options else b""
         _check(_L.bk_img_doc_save_ora(self._handle, b, len(b), t, len(t), _ctl(control)))
+        return _decoded_warnings()
+
+    def to_psd(self, control=None, **options):
+        """The document as a PSD file: a `PsdFile` with its bytes (``data``) and ``warnings``, one for each thing
+        PSD cannot hold (adjustments it lacks baked with what is below them, opacity rounded to 1/255, metadata it
+        has no place for left out). Options: ``compression`` (``"rle"``, the default, ``"raw"`` or ``"zip"``) and
+        ``grey`` (``"rgb"``, the default, ``"auto"``: greyscale when exact, or ``"grey"``)."""
+        t = _text(options) if options else b""
+        data = _bytes_out(_L.bk_img_doc_to_psd, self._handle, t, len(t), _ctl(control))
+        return PsdFile(data, _decoded_warnings())
+
+    def save_psd(self, path, control=None, **options):
+        """Writes the document to `path` as a PSD file (as `to_psd`) and returns the warnings."""
+        b = _os.fsdecode(path).encode("utf-8")
+        t = _text(options) if options else b""
+        _check(_L.bk_img_doc_save_psd(self._handle, b, len(b), t, len(t), _ctl(control)))
         return _decoded_warnings()
 
     def export(self, format="png", background=None, control=None, **options):
@@ -740,6 +758,10 @@ LoadedDocument.__doc__ = """What `load_document` and `open_document` read: the `
 OraFile = _namedtuple("OraFile", "data warnings")
 OraFile.__doc__ = """What `Document.to_ora` makes: the file's bytes, `data`, and a list of `ImagingWarning` (what
 OpenRaster could not hold, and how it was kept)."""
+
+PsdFile = _namedtuple("PsdFile", "data warnings")
+PsdFile.__doc__ = """What `Document.to_psd` makes: the file's bytes, `data`, and a list of `ImagingWarning` (what PSD
+could not hold, and how it was kept)."""
 
 
 def _format_value(format, options):

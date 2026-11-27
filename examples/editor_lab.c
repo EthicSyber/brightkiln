@@ -14,8 +14,9 @@
  * against the files, and its entries are copied as they are into copy.zip, one renamed. Then (1b2b) OpenRaster, in
  * OUT_FOLDER/openraster: the document saved as scene.ora (what OpenRaster cannot hold baked into pixels, each change
  * a warning, printed), opened again, its layers listed and flattened into flat.png (the same picture as the
- * document's). examples/editor_lab.rs
- * (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * document's). Then (1b3b) PSD, in OUT_FOLDER/psd: the document saved as scene.psd (the warnings printed), opened
+ * again with its warnings, its layers listed and flattened, and the file's flattened image decoded through
+ * bk_img_open into composite.png. examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
 #include <errno.h>
@@ -418,6 +419,48 @@ static void openraster(BkImgDoc *doc) {
     bk_img_doc_free(back.doc);
 }
 
+/* PSD (1b3b): saved with its warnings, opened again with its warnings, and its flattened image decoded. */
+static void psd(BkImgDoc *doc) {
+    make_dir(at("psd"));
+    char path[4096];
+    snprintf(path, sizeof path, "%s", at("psd/scene.psd"));
+    check(bk_img_doc_save_psd(doc, path, strlen(path), NULL, 0, ctl), "save_psd");
+    size_t size = 0;
+    free(slurp("psd/scene.psd", &size));
+    line("scene.psd: %zu bytes, %zu warnings", size, bk_img_warning_count());
+    warning_lines(1);
+    BkImgLoaded back;
+    check(bk_img_doc_open(path, strlen(path), NULL, 0, ctl, &back), "open scene.psd");
+    size_t nw = bk_img_warning_count();
+    size_t count = 0;
+    check(bk_img_doc_ids(back.doc, NULL, 0, &count), "ids");
+    uint32_t w = 0, h = 0, depth = 0;
+    check(bk_img_doc_info(back.doc, &w, &h, &depth), "info");
+    line("reopened: %s, %zu layers, %d-bit, %zu warnings", back.kind == BK_IMG_DOC_PSD ? "PSD" : "?", count,
+         depth == BK_IMG_DEPTH_U16 ? 16 : 8, nw);
+    warning_lines(1);
+    describe(back.doc, 0, 1);
+    BkImgRaster *a = NULL, *b = NULL;
+    check(bk_img_doc_flatten(back.doc, ctl, &a), "flatten");
+    check(bk_img_doc_flatten(doc, ctl, &b), "flatten");
+    size_t la = 0, lb = 0;
+    uint8_t *pa = pixels(a, &la), *pb = pixels(b, &lb);
+    line("flattened: %s pixels", la == lb && memcmp(pa, pb, la) == 0 ? "the same" : "different");
+    free(pa);
+    free(pb);
+    bk_img_raster_free(a);
+    bk_img_raster_free(b);
+    bk_img_doc_free(back.doc);
+    BkImgDecoded c;
+    check(bk_img_open(path, strlen(path), NULL, 0, ctl, &c), "open scene.psd as an image");
+    uint32_t cw = 0, ch = 0;
+    check(bk_img_raster_info(c.raster, &cw, &ch, NULL), "raster info");
+    line("composite: %s, %ux%u, %zu warnings", c.format == BK_IMG_FORMAT_PSD ? "PSD" : "?", cw, ch,
+         bk_img_warning_count());
+    bk_img_meta_free(c.meta);
+    save("psd/composite.png", c.raster);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -481,6 +524,7 @@ int main(int argc, char **argv) {
     files(doc);
     archive();
     openraster(doc);
+    psd(doc);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

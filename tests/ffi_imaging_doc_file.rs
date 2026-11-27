@@ -275,6 +275,44 @@ fn openraster_through_c() {
 }
 
 #[test]
+fn psd_through_c() {
+    let _g = serial();
+    let d = sample();
+    unsafe {
+        let h = c_doc(&d);
+        for opts in ["", r#"{"compression": "zip", "grey": "auto"}"#] {
+            let (p, n) = text(opts);
+            let (mut data, mut len) = (null_mut(), 0);
+            ok(bk_img_doc_to_psd(h, p, n, null(), &mut data, &mut len));
+            let got_warnings = warning_messages();
+            let o =
+                if opts.is_empty() { doc::PsdOptions::default() } else { doc::PsdOptions::from_text(opts).unwrap() };
+            let want = d.to_psd(&o).unwrap();
+            let msgs: Vec<String> = want.warnings.iter().map(|w| w.message.clone()).collect();
+            assert_eq!(got_warnings, msgs, "{opts}");
+            let file = take(data, len);
+            assert_eq!(file, want.data, "{opts}");
+            let mut l = BkImgLoaded { doc: null_mut(), kind: 0, image_format: 0 };
+            ok(bk_img_doc_load(file.as_ptr(), file.len(), null(), 0, null(), &mut l));
+            assert_eq!((l.kind, l.image_format), (BK_IMG_DOC_PSD, 0));
+            ok(bk_img_doc_free(l.doc));
+        }
+        let dir = std::env::temp_dir().join(format!("bk_ffi_doc_psd_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.psd").to_str().unwrap().to_string();
+        let (pp, pn) = text(&path);
+        ok(bk_img_doc_save_psd(h, pp, pn, null(), 0, null()));
+        assert_eq!(std::fs::read(&path).unwrap(), d.to_psd(&Default::default()).unwrap().data);
+        let (p, n) = text(r#"{"compression": "lzw"}"#);
+        assert_ne!(bk_img_doc_save_psd(h, pp, pn, p, n, null()), BK_OK);
+        assert!(message().contains("compression"), "{}", message());
+        std::fs::remove_dir_all(&dir).unwrap();
+        ok(bk_img_doc_free(h));
+    }
+    assert_eq!(bk_img_doc_live_handles(), 0);
+}
+
+#[test]
 fn psd_files_load_through_c() {
     let _g = serial();
     let mut f = psd_fix::PFile::new(3, 2, 8, 3, vec![vec![10; 6], vec![20; 6], vec![30; 6]]);

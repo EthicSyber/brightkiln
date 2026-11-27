@@ -5,7 +5,7 @@
 //! pass-through stacks, the `svg:` blend modes that match, the density) and bakes the rest into pixels with a
 //! warning, keeping the look ([`bake`]); `write` lays out the archive. `read` reads one back.
 
-mod bake;
+pub(crate) mod bake;
 mod read;
 mod write;
 

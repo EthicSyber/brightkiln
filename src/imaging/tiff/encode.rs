@@ -877,7 +877,7 @@ fn predict(p: &Prepared, row: &mut [u8], be: bool) {
 }
 
 /// PackBits, each row on its own.
-fn packbits(data: &[u8], rb: usize, out: &mut Vec<u8>) {
+pub(crate) fn packbits(data: &[u8], rb: usize, out: &mut Vec<u8>) {
     for row in data.chunks(rb.max(1)) {
         let n = row.len();
         let mut i = 0;

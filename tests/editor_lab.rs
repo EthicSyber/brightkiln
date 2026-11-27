@@ -79,6 +79,8 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "files/scene.jpg",
             "openraster/flat.png",
             "openraster/scene.ora",
+            "psd/composite.png",
+            "psd/scene.psd",
         ]
     );
     // the lines up to the archive's, then OpenRaster's (1b2b)
@@ -105,8 +107,22 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "    3 pixels \"far hill\" normal 1.000".into(),
             "    4 pixels \"near hill\" normal 1.000".into(),
             "flattened: the same pixels".into(),
+            lines[n + 11].clone(),
+            "  layer \"warm\": a hidden adjustment layer: left out".into(),
+            "  layer \"stripes\": opacity 0.5 rounded to 128/255".into(),
+            "  layer \"hills\": opacity 0.875 rounded to 223/255".into(),
+            "reopened: PSD, 6 layers, 16-bit, 0 warnings".into(),
+            "  1 pixels \"sky\" normal 1.000".into(),
+            "  2 pixels \"sun\" screen 1.000".into(),
+            "  3 pixels \"stripes\" multiply 0.502 clipped".into(),
+            "  6 group \"hills\" normal 0.875".into(),
+            "    4 pixels \"far hill\" normal 1.000 masked".into(),
+            "    5 pixels \"near hill\" normal 1.000".into(),
+            "flattened: different pixels".into(),
+            "composite: PSD, 320x200, 0 warnings".into(),
         ]
     );
+    assert!(lines[n + 11].starts_with("scene.psd: ") && lines[n + 11].ends_with(" bytes, 3 warnings"));
     assert!(lines[n].starts_with("scene.ora: ") && lines[n].ends_with(" bytes, 3 warnings"), "{lines:?}");
     assert!(ta == tb, "the files differ between one thread and all");
     // the files are what the library gives

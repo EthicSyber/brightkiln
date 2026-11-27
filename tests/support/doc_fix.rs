@@ -283,3 +283,131 @@ pub fn png_meta(seed: u64) -> ImageMeta {
         ..full_meta(seed)
     }
 }
+
+/// A random adjustment PSD holds exactly (its values on PSD's grid).
+pub fn psd_adjustment(rng: &mut Lcg) -> Step {
+    let k = |rng: &mut Lcg, lo: u32, hi: u32| (lo + rng.below(hi - lo + 1)) as f32 / 255.0;
+    match rng.below(6) {
+        0 => Step::Invert(Default::default()),
+        1 => Step::Posterize(Posterize { levels: 2 + rng.below(254), ..Default::default() }),
+        2 => Step::Threshold(Threshold { level: k(rng, 1, 255), ..Default::default() }),
+        3 => {
+            let lv = |rng: &mut Lcg| Level {
+                in_black: k(rng, 0, 100),
+                in_white: k(rng, 150, 255),
+                out_black: k(rng, 0, 255),
+                out_white: k(rng, 0, 255),
+                gamma: (10 + rng.below(990)) as f32 / 100.0,
+            };
+            Step::Levels(Levels {
+                master: lv(rng),
+                red: lv(rng),
+                green: Level::default(),
+                blue: lv(rng),
+                ..Default::default()
+            })
+        }
+        4 => {
+            let c = |rng: &mut Lcg| {
+                let n = 2 + rng.below(4);
+                let pts = (0..n).map(|i| [(i * 255 / (n - 1)) as f32 / 255.0, k(rng, 0, 255)]).collect();
+                Curve::new(pts)
+            };
+            Step::Curves(Curves {
+                master: c(rng),
+                red: c(rng),
+                green: Curve::default(),
+                blue: c(rng),
+                ..Default::default()
+            })
+        }
+        _ => {
+            let v = |rng: &mut Lcg| (rng.below(401) as i32 - 200) as f32 / 100.0;
+            let row = |rng: &mut Lcg| [v(rng), v(rng), v(rng), 0.0, v(rng)];
+            Step::ChannelMixer(ChannelMixer {
+                matrix: [row(rng), row(rng), row(rng), [0.0, 0.0, 0.0, 1.0, 0.0]],
+                ..Default::default()
+            })
+        }
+    }
+}
+
+/// A random layer PSD holds exactly: pixels, adjustments PSD holds and groups, with masks and clipping, every
+/// blend mode, opacity on PSD's 1/255 grid (pass-through groups keep the normal blend mode they do not use).
+pub fn psd_layer(rng: &mut Lcg, w: u32, h: u32, d: Depth, depth: u32) -> Layer {
+    let kind = rng.below(if depth == 0 { 5 } else { 7 });
+    let name = NAMES[rng.below(NAMES.len() as u32) as usize];
+    let mut l = match kind {
+        0..=3 => {
+            let (lw, lh) = (1 + rng.below(w), 1 + rng.below(h));
+            let (x, y) = (rng.below(w + 20) as i32 - 10, rng.below(h + 20) as i32 - 10);
+            let sparse = rng.below(3) == 0;
+            Layer::pixels_at(name, picture(rng, lw, lh, d, sparse), x, y)
+        }
+        4 => Layer::adjustment(name, psd_adjustment(rng)),
+        _ => {
+            let mut g = Layer::group(name);
+            let n = rng.below(4);
+            let kids = psd_stack((0..n).map(|_| psd_layer(rng, w, h, d, depth - 1)).collect());
+            g.content = Content::Group { children: kids, pass_through: rng.below(2) == 0 };
+            g
+        }
+    };
+    let pass = matches!(l.content, Content::Group { pass_through: true, .. });
+    l.blend = if pass { BlendMode::Normal } else { BlendMode::ALL[rng.below(19) as usize] };
+    l.opacity = if rng.below(2) == 0 { 1.0 } else { rng.below(256) as f32 / 255.0 };
+    l.clip = rng.below(4) == 0;
+    l.visible = rng.below(8) != 0;
+    l.locked = rng.below(5) == 0;
+    if rng.below(3) == 0 {
+        let (mw, mh) = (1 + rng.below(w), 1 + rng.below(h));
+        let mut m = LayerMask::new(grey(rng, mw, mh, d), rng.below(w) as i32 - 5, rng.below(h) as i32 - 5);
+        m.reveal_outside = rng.below(2) == 0;
+        m.enabled = rng.below(6) != 0;
+        l.mask = Some(m);
+    }
+    l
+}
+
+/// A stack with clipping only where it clips something (not at the bottom, not onto an adjustment layer).
+pub fn psd_stack(mut s: Vec<Layer>) -> Vec<Layer> {
+    let mut base_adj = true;
+    for l in &mut s {
+        if l.clip && base_adj {
+            l.clip = false;
+        }
+        if !l.clip {
+            base_adj = matches!(l.content, Content::Adjustment(_));
+        }
+    }
+    s
+}
+
+/// A random document PSD holds exactly, with metadata PSD keeps when the seed says so.
+pub fn psd_doc(seed: u64, w: u32, h: u32, d: Depth, layers: u32) -> Document {
+    let mut rng = Lcg(seed);
+    let mut doc = Document::new(w, h, d).unwrap();
+    let s = psd_stack((0..layers).map(|_| psd_layer(&mut rng, w, h, d, 2)).collect());
+    for l in s {
+        doc.push(l).unwrap();
+    }
+    if rng.below(2) == 0 {
+        doc.set_meta(psd_meta(seed));
+    }
+    doc
+}
+
+/// Metadata PSD keeps whole: an ICC profile (PSD has no name for it), the density in pixels per inch, EXIF and XMP.
+pub fn psd_meta(seed: u64) -> ImageMeta {
+    let full = full_meta(seed);
+    ImageMeta {
+        icc: full.icc.map(|i| IccProfile { name: String::new(), ..i }),
+        density: Some(Density { x: 72 + (seed % 500) as u32, y: 300, unit: DensityUnit::Inch }),
+        exif: full.exif,
+        text: vec![TextEntry {
+            kind: TextKind::Utf8,
+            ..TextEntry::new("XML:com.adobe.xmp", "<x:xmpmeta>é</x:xmpmeta>")
+        }],
+        ..ImageMeta::default()
+    }
+}

@@ -83,6 +83,7 @@ pub use files::{
 };
 pub use ora::{OraFile, OraOptions};
 pub(crate) use psd::flatten as psd_flatten;
+pub use psd::{PsdCompression, PsdFile, PsdGrey, PsdOptions};
 pub use render::{RenderOptions, Renderer};
 
 use super::batch::Step;

@@ -1,6 +1,7 @@
 """The editor_lab demo: python/editor_lab.py, examples/editor_lab.c and examples/editor_lab.rs do the same work and
 write the same files, byte for byte, whatever the thread count. Each runs in its own temporary folder (removed
 after)."""
+import io
 import os
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "files/scene.bkimage", "files/preview.png", "files/scene.jpg", "files/layers/01-sky.png",
          "files/layers/02-sun.png", "files/layers/03-stripes.png", "files/layers/04-far hill.png",
          "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip", "openraster/scene.ora",
-         "openraster/flat.png"}
+         "openraster/flat.png", "psd/scene.psd", "psd/composite.png"}
 
 
 def tree(folder):
@@ -59,9 +60,22 @@ def test_the_python_demo_writes_every_file(python_files):
     assert summary[-3:-1] == ["read back: 8 files match", "safe paths: 10 of 10"]
     assert summary[-1].startswith("copy.zip: 9 entries, ")
     assert tail[0].startswith("scene.ora: ") and tail[0].endswith(" bytes, 3 warnings")
+    psd = tail.index("reopened: PSD, 6 layers, 16-bit, 0 warnings")  # PSD's lines follow (1b3b)
+    tail, psd_lines = tail[:psd - 4], tail[psd - 4:]
     assert tail[-1] == "flattened: the same pixels"
+    assert psd_lines[0].startswith("scene.psd: ") and psd_lines[0].endswith(" bytes, 3 warnings")
+    assert psd_lines[-2:] == ["flattened: different pixels", "composite: PSD, 320x200, 0 warnings"]
+    # psd-tools (a test-only reference) reads the PSD file and its layers
+    try:
+        from psd_tools import PSDImage
+    except ImportError:
+        PSDImage = None
+    if PSDImage is not None:
+        p = PSDImage.open(io.BytesIO(files["psd/scene.psd"]))
+        assert p.size == (320, 200) and p.depth == 16
+        assert [l.name for l in p] == ["sky", "sun", "stripes", "hills"]
+        assert p.topil() is not None
     # Python's zipfile reads the OpenRaster file: mimetype first and stored, every file stack.xml names there
-    import io
     import xml.etree.ElementTree as ET
     import zipfile
     with zipfile.ZipFile(io.BytesIO(files["openraster/scene.ora"])) as z:
@@ -73,7 +87,6 @@ def test_the_python_demo_writes_every_file(python_files):
         assert (root.tag, root.get("w"), root.get("h")) == ("image", "320", "200")
         assert all(l.get("src") in z.namelist() for l in root.iter("layer"))
     # Python's zipfile reads the archive and its copy (1b2a)
-    import io
     import zipfile
     with zipfile.ZipFile(io.BytesIO(files["archive/lab.zip"])) as z:
         assert z.testzip() is None

@@ -162,6 +162,20 @@ int main(void) {
     bk_img_doc_free(back.doc);
     bk_buffer_free(file, file_len);
 
+    /* as PSD: it reads back as PSD, and its flattened image decodes as an image */
+    const char *po = "{\"compression\": \"zip\"}";
+    CHECK(bk_img_doc_to_psd(doc, po, strlen(po), NULL, &file, &file_len));
+    EXPECT(file_len > 26 && memcmp(file, "8BPS\0\1", 6) == 0);
+    CHECK(bk_img_doc_load(file, file_len, NULL, 0, NULL, &back));
+    EXPECT(back.kind == BK_IMG_DOC_PSD && back.image_format == 0);
+    bk_img_doc_free(back.doc);
+    BkImgDecoded dec;
+    CHECK(bk_img_decode(file, file_len, NULL, 0, NULL, &dec));
+    EXPECT(dec.format == BK_IMG_FORMAT_PSD);
+    bk_img_raster_free(dec.raster);
+    bk_img_meta_free(dec.meta);
+    bk_buffer_free(file, file_len);
+
     /* an unknown layer is an error with a message */
     EXPECT(bk_img_doc_remove(doc, 999) == BK_ERR_INVALID);
     char m[128];

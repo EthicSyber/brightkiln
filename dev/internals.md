@@ -150,6 +150,16 @@ module others will reuse.
   present, it names each curve's channel) and `mixr`; `settings` takes the shared fields and the warnings;
   channels are decoded on a `Runner` (`Ctx::decode`, one record per item). `doc/psd/mod.rs` holds the blend key
   tables (both ways) and `flatten` (a file without a flattened image, for `imaging::decode`).
+- `doc/psd/write.rs` (1b3b): `holds` (which steps PSD holds exactly, `grey` asking that they act on grey alike)
+  is given to `ora::bake::Baker::for_psd`, whose passes then merge only clipping runs that see an unheld
+  adjustment, leave out only hidden unheld ones, keep masks, and find backdrops only for unheld adjustments (and
+  pass-through groups with a mask or opacity holding one); `Ctx::records` lays out records bottom first (a group:
+  its `</Layer group>` divider, its layers, its own record with `lsct` 1 and its key); channels are compressed on
+  a `Runner` (`encode`; run-length rows by TIFF's `pack_rows`, raw when a row's count would pass 65 535);
+  `layer_info` writes the count negative (the composite's extra channel is its transparency), the records (mask
+  data of 20 bytes, the default blending ranges, the Pascal name padded to 4, `luni` and the other blocks padded
+  to 2) and the channels' data. 16-bit files put the layer info in `Lr16` after an empty one. `resources` writes
+  version info (a real composite), resolution, ICC, EXIF, XMP and warns for the rest.
 - Tests: `tests/support/psd_fix.rs` writes files part by part (compressions, PSB, `Lr16`, masks with real masks and
   parameters, tagged blocks, cuts); `tests/imaging_psd.rs`; `python/tests/test_imaging_psd.py` (psd-tools);
   fuzz `decode_psd`.

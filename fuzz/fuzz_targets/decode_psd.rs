@@ -1,6 +1,7 @@
 #![no_main]
 //! Any input either fails cleanly or reads: as a document that draws (its layers' pixels in the document's format),
-//! and as a flattened image through `imaging::decode` (with and without `allow_partial` and `strict`).
+//! and as a flattened image through `imaging::decode` (with and without `allow_partial` and `strict`); a document
+//! read writes as PSD again, and that file reads.
 use brightkiln::imaging::doc::{self, LoadOptions};
 use brightkiln::imaging::{self, Limits, OpenOptions};
 use libfuzzer_sys::fuzz_target;
@@ -28,5 +29,9 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(l.format, doc::DocFormat::Psd);
         let r = l.document.flatten(&Default::default()).expect("a document read from a file draws");
         assert_eq!((r.width(), r.height()), (l.document.width(), l.document.height()));
+        // and it writes as PSD, which reads back
+        if let Ok(f) = l.document.to_psd(&Default::default()) {
+            doc::load(&f.data, &LoadOptions::default()).expect("a PSD file brightkiln wrote reads");
+        }
     }
 });

@@ -471,8 +471,8 @@ int main(void) {
 their content (`DocFormat::Psd`, `BK_IMG_DOC_PSD`, `"psd"`). RGB and greyscale files at 8 and 16 bits give a
 document at their depth; the layers of other files (CMYK, indexed, bitmap, duotone, 1-bit) are not read, and their
 flattened image comes in as one layer with a warning (Lab, multichannel and 32-bit files are refused). A file
-without layers is one layer, "Background". Reading `.psd` files as documents was added in 0.34 1b3a; writing them
-comes in 1b3b.
+without layers is one layer, "Background" (a file brightkiln wrote from an empty document reads back empty).
+`to_psd` makes a PSD file and `save_psd` writes one to disk, each with warnings (below).
 
 What a PSD file holds comes in as the document's own parts where the meaning is the same:
 
@@ -508,6 +508,88 @@ The flattened image (what `imaging::decode` gives for `Format::Psd`) is read for
 bitmap files at 1, 8 and 16 bits. Photoshop stores the flattened colour of a transparent RGB or greyscale image
 composited onto white; that is undone. A file saved without it (Photoshop's "maximize compatibility" off) is drawn
 from its layers by brightkiln's rules, with a warning.
+
+Writing (`to_psd`, `save_psd`; `bk_img_doc_to_psd`, `bk_img_doc_save_psd`; `Document.to_psd`, `save_psd`)
+makes a PSD file (version 1) at the document's depth: the layers with what the table above maps, written the same
+way back (Unicode and MacRoman names, the lock-all flag, masks with their colour outside them, disabled masks and
+hidden layers kept), and the flattened document as the file's composite, stored over white as Photoshop stores
+it, with the ICC profile, the resolution, EXIF and XMP as image resources. What PSD cannot hold is **baked** or
+left out, with a warning:
+
+| In the document | In the file |
+|---|---|
+| an adjustment PSD lacks (hue/saturation, exposure, ...), or one whose values are off PSD's grid (levels in 0-255 codes and hundredths of gamma, curves in codes, the mixer in whole percents, threshold in codes) or that uses linear light, dithering or the alpha channel | the layer and everything below it in its isolated stack drawn into one layer, as OpenRaster bakes; a clipped run holding one is drawn into one layer first |
+| a hidden adjustment of that kind | left out |
+| an opacity off the 1/255 grid | rounded |
+| curves of more than two points, posterize above 2 levels, threshold on colour | kept, with a note that Photoshop draws them by its own formulas |
+| gamma, chromaticities, the sRGB intent, text other than XMP, the time, significant bits, the background colour, PNG chunks and JPEG segments | left out |
+| a side over 30 000 pixels | refused (`ErrorKind::Limit`; PSB is read, not written) |
+
+`PsdOptions` has `compression` (`rle`, the default: run-length rows, as Photoshop writes 8-bit files; `raw`; or
+`zip`: ZIP with each row's differences, as Photoshop writes 16-bit files, the composite staying run-length) and
+`grey` (`rgb`, the default; `auto`: a greyscale file when every pixel is grey and every adjustment acts on grey
+alike; `grey`: colour pixels made grey by Rec. 709 luma, with a warning). As text:
+`{"compression": "zip", "grey": "auto"}`. 16-bit layers go in an `Lr16` block, as Photoshop writes them. The
+bytes do not depend on the thread count.
+
+```rust
+use brightkiln::imaging::adjust::Hsl;
+use brightkiln::imaging::batch::Step;
+use brightkiln::imaging::doc::{self, DocFormat, Document, Layer, PsdOptions};
+use brightkiln::imaging::{self, Depth, Format, PixelFormat, Raster};
+
+let mut d = Document::new(16, 16, Depth::U16).unwrap();
+let mut px = Raster::new(8, 8, PixelFormat::RGBA16).unwrap();
+px.fill([0.9, 0.4, 0.1, 1.0]);
+d.push(Layer::pixels_at("Patch", px, 4, 4)).unwrap();
+d.push(Layer::adjustment("Invert", Step::Invert(Default::default()))).unwrap();
+let psd = d.to_psd(&PsdOptions::default()).unwrap();
+assert!(psd.warnings.is_empty());
+let back = doc::load(&psd.data, &Default::default()).unwrap();
+assert_eq!((back.format, back.document.depth()), (DocFormat::Psd, Depth::U16));
+assert_eq!(back.document, d);
+// the flattened image, as an image
+let flat = imaging::decode(&psd.data, &Default::default()).unwrap();
+assert_eq!((flat.format, flat.raster.width()), (Format::Psd, 16));
+// an adjustment PSD lacks is baked
+d.push(Layer::adjustment("Hue", Step::Hsl(Hsl { hue: 30.0, ..Default::default() }))).unwrap();
+let baked = d.to_psd(&PsdOptions::default()).unwrap();
+assert!(baked.warnings[0].message.contains("an adjustment PSD cannot hold exactly"));
+```
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(16, 16)
+doc.add_pixels(imaging.Raster.new(8, 8), "Patch", x=4, y=4)
+doc.add_adjustment({"invert": {}}, "Invert")
+psd = doc.to_psd(compression="zip")
+assert psd.warnings == [] and psd.data.startswith(b"8BPS")
+back = imaging.load_document(psd.data)
+assert back.format == "psd" and [l.name for l in back.document.layers] == ["Patch", "Invert"]
+assert imaging.decode(psd.data).format is imaging.Format.PSD
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(16, 16, BK_IMG_DEPTH_U8, &doc);
+    uint8_t *file = NULL;
+    size_t len = 0;
+    const char *opts = "{\"compression\": \"zip\"}";
+    int ok = bk_img_doc_to_psd(doc, opts, strlen(opts), NULL, &file, &len) == BK_OK;
+    ok = ok && bk_img_warning_count() == 0;
+    BkImgLoaded back;
+    ok = ok && bk_img_doc_load(file, len, NULL, 0, NULL, &back) == BK_OK && back.kind == BK_IMG_DOC_PSD;
+    if (ok) bk_img_doc_free(back.doc);
+    bk_buffer_free(file, len);
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
 
 ### The native file
 

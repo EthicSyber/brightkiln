@@ -6942,7 +6942,9 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `preview`, `level`) and `imaging.Document.save(path, control=None, **options)`;
   `imaging.Document.to_ora(control=None, **options)` (an OpenRaster file as an `imaging.OraFile`: `data` and
   `warnings`, one for each thing baked into pixels or left out; `level`) and `imaging.Document.save_ora(path,
-  control=None, **options)` (the warnings);
+  control=None, **options)` (the warnings); `imaging.Document.to_psd(control=None, **options)` (a PSD file as an
+  `imaging.PsdFile`: `data` and `warnings`; `compression`: `"rle"`, `"raw"` or `"zip"`; `grey`: `"rgb"`,
+  `"auto"` or `"grey"`) and `imaging.Document.save_psd(path, control=None, **options)` (the warnings);
   `imaging.Document.export(format="png", background=None, control=None, **options)` (flattened, through a codec
   with that format's options) and `imaging.Document.export_to(path, format=None, background=None, control=None,
   **options)` (no format: from the extension); `imaging.Document.export_layers(format="png", background=None,

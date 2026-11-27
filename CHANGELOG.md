@@ -118,6 +118,26 @@
   (layers, groups, clipping, 16 bits) and its flattened image matches ours; a fuzz target (`decode_psd`) runs;
   `docs/editor.md` gains "PSD", `docs/imaging.md` and `docs/reference.md` name `Format::Psd` (and the reference
   no longer names a `Format.PFM` that does not exist).
+- **Image editor**, piece 1b3b: documents written as PSD files, from Rust (`Document::to_psd` / `save_psd`,
+  `PsdOptions`, `PsdFile`, `PsdCompression`, `PsdGrey`; the options' text form `{"compression": "rle" | "raw" |
+  "zip", "grey": "rgb" | "auto" | "grey"}`), C (`bk_img_doc_to_psd`, `bk_img_doc_save_psd`, options as text) and
+  Python (`Document.to_psd`, `save_psd`, `PsdFile`). The layers are written at the document's depth (16-bit layer
+  info in `Lr16`), each channel run-length (a row too long for its count raw), raw, or ZIP with prediction, with
+  Unicode and MacRoman names, offsets, opacity (rounded to 1/255, with a warning when that changes it),
+  visibility, locks, all 19 blend modes, masks (disabled and reveal-outside kept), clipping, isolated and
+  pass-through groups (written isolated, with a warning, where one clipped or a clipping base has a blend mode
+  other than normal: it is drawn isolated then), and invert, levels, curves (with the `Crv ` section), posterize, threshold and channel
+  mixer adjustment layers where their values are on PSD's grid (notes where Photoshop's formulas differ). Other
+  adjustments are baked into pixels with what is below them, by OpenRaster's `Baker` given a PSD mode (OpenRaster's
+  files are byte for byte as before). The composite is the flattened document over white, as Photoshop stores it;
+  ICC, resolution, EXIF and XMP go into image resources, the rest of the metadata is left out with a warning;
+  `grey: "auto"` writes a greyscale file when that is exact. A document over 30 000 pixels a side is refused, an
+  empty document reads back empty. Tests: random documents PSD holds round-trip equal (the same bytes on 1 and 3
+  threads, and written again), everything else bakes and flattens within one level, the composite decodes as the
+  flattened document, greyscale, options, metadata, C and Python; psd-tools reads our files; a fuzz target
+  (`psd_roundtrip`), and `decode_psd` writes what it reads. editor_lab saves `scene.psd`, reopens it, prints the
+  warnings and decodes its flattened image, in all three languages; `docs/editor.md` "PSD" covers writing.
+  Piece 1 is done.
 
 ## 0.33.0 (2026-11-25)
 

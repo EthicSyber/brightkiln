@@ -12,7 +12,9 @@ Then (1b2a) a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PN
 and deflated), the layer files and a note with a Unicode name, is read back and checked against the files, and its
 entries are copied as they are into copy.zip, one renamed. Then (1b2b) OpenRaster, in OUT_FOLDER/openraster: the
 document saved as scene.ora (what OpenRaster cannot hold baked into pixels, each change a warning, printed), opened
-again, its layers listed and flattened into flat.png (the same picture as the document's).
+again, its layers listed and flattened into flat.png (the same picture as the document's). Then (1b3b) PSD, in
+OUT_FOLDER/psd: the document saved as scene.psd (the warnings printed), opened again with its warnings, its layers
+listed and flattened, and the file's flattened image decoded through imaging.open into composite.png.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -111,6 +113,7 @@ def run(out, threads=0):
     files(doc, out, control, lines)
     archive(out, lines)
     openraster(doc, out, control, lines)
+    psd(doc, out, control, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -211,6 +214,31 @@ def openraster(doc, out, control, lines):
     same = "the same" if flat.tobytes() == doc.flatten(control=control).tobytes() else "different"
     lines.append("flattened: %s pixels" % same)
     imaging.save(os.path.join(folder, "flat.png"), flat)
+
+
+def psd(doc, out, control, lines):
+    """PSD (1b3b): saved with its warnings, opened again with its warnings, and its flattened image decoded."""
+    folder = os.path.join(out, "psd")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "scene.psd")
+    warnings = doc.save_psd(path, control=control)
+    lines.append("scene.psd: %d bytes, %d warnings" % (os.path.getsize(path), len(warnings)))
+    for w in warnings:
+        lines.append("  " + w.message)
+    back = imaging.open_document(path, control=control)
+    d = back.document
+    lines.append("reopened: %s, %d layers, %d-bit, %d warnings"
+                 % ({"psd": "PSD"}[back.format], len(d.all_layers()), d.depth, len(back.warnings)))
+    for w in back.warnings:
+        lines.append("  " + w.message)
+    describe(d.layers, 1, lines)
+    flat = d.flatten(control=control)
+    same = "the same" if flat.tobytes() == doc.flatten(control=control).tobytes() else "different"
+    lines.append("flattened: %s pixels" % same)
+    c = imaging.open(path, control=control)
+    lines.append("composite: %s, %dx%d, %d warnings" % (c.format.name, c.raster.width, c.raster.height,
+                                                         len(c.warnings)))
+    imaging.save(os.path.join(folder, "composite.png"), c.raster)
 
 
 def main():

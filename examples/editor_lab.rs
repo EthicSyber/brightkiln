@@ -15,7 +15,9 @@
 //! is read back and checked against the files, and its entries are copied as they are into `copy.zip`, one
 //! renamed. Then (1b2b) OpenRaster, in OUT_FOLDER/openraster: the document saved as `scene.ora` (what OpenRaster
 //! cannot hold baked into pixels, each change a warning, printed), opened again, its layers listed and flattened
-//! into `flat.png` (the same picture as the document's). `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
+//! into `flat.png` (the same picture as the document's). Then (1b3b) PSD, in OUT_FOLDER/psd: the document saved
+//! as `scene.psd` (the warnings printed), opened again with its warnings, its layers listed and flattened, and the
+//! file's flattened image decoded through `imaging::open` into `composite.png`. `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
@@ -24,8 +26,8 @@ use brightkiln::imaging::adjust::Hsl;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    self, Content, Document, ExportOptions, Layer, LayerExportOptions, LayerMask, OraOptions, RenderOptions, Renderer,
-    SaveOptions,
+    self, Content, Document, ExportOptions, Layer, LayerExportOptions, LayerMask, OraOptions, PsdOptions,
+    RenderOptions, Renderer, SaveOptions,
 };
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
@@ -201,6 +203,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     files(&doc, out, threads, &mut lines)?;
     archive(out, &mut lines)?;
     openraster(&doc, out, threads, &mut lines)?;
+    psd(&doc, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -340,6 +343,42 @@ fn openraster(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String
     let same = if flat.to_bytes() == doc.flatten(&o).map_err(e)?.to_bytes() { "the same" } else { "different" };
     lines.push(format!("flattened: {same} pixels"));
     save(&dir.join("flat.png"), &flat)
+}
+
+/// PSD (1b3b): saved with its warnings, opened again with its warnings, and its flattened image decoded.
+fn psd(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("psd");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join("scene.psd");
+    let warnings = doc.save_psd(&path, &PsdOptions { threads, ..Default::default() }).map_err(e)?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("scene.psd: {size} bytes, {} warnings", warnings.len()));
+    for w in &warnings {
+        lines.push(format!("  {}", w.message));
+    }
+    let lo = doc::LoadOptions { open: imaging::OpenOptions { threads, ..Default::default() }, ..Default::default() };
+    let back = doc::open(&path, &lo).map_err(e)?;
+    let d = &back.document;
+    let bits = if d.depth() == Depth::U16 { 16 } else { 8 };
+    lines.push(format!(
+        "reopened: {}, {} layers, {bits}-bit, {} warnings",
+        back.format.name(),
+        d.ids().len(),
+        back.warnings.len()
+    ));
+    for w in &back.warnings {
+        lines.push(format!("  {}", w.message));
+    }
+    describe(d.layers(), 1, lines);
+    let o = RenderOptions { threads, ..Default::default() };
+    let flat = d.flatten(&o).map_err(e)?;
+    let same = if flat.to_bytes() == doc.flatten(&o).map_err(e)?.to_bytes() { "the same" } else { "different" };
+    lines.push(format!("flattened: {same} pixels"));
+    let c = imaging::open(&path, &imaging::OpenOptions { threads, ..Default::default() }).map_err(e)?;
+    let (w, h) = (c.raster.width(), c.raster.height());
+    lines.push(format!("composite: {}, {w}x{h}, {} warnings", c.format.name(), c.warnings.len()));
+    save(&dir.join("composite.png"), &c.raster)
 }
 
 fn main() {

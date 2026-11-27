@@ -95,3 +95,87 @@ def test_sixteen_bit_from_psd_tools():
     doc = imaging.load_document(data).document
     assert doc.depth == 16
     assert [l.name for l in doc.layers] == ["first é", "grp", "clip"]
+
+
+# ------------------------------------------------------------------ writing (1b3b)
+
+def solid(w, h, rgba):
+    return imaging.Raster.from_bytes(w, h, imaging.RGBA8, bytes(rgba) * (w * h))
+
+
+def plain():
+    """A document PSD holds exactly: groups, a mask, clipping, an adjustment, blend modes, opacity on 1/255."""
+    doc = imaging.Document.new(60, 40)
+    doc.add_pixels(solid(60, 40, (40, 90, 200, 255)), "Sky")
+    g = doc.add_group("Hills")
+    g.opacity = 128 / 255
+    hill = doc.add_pixels(solid(30, 10, (30, 160, 60, 200)), "hill ✓", x=-5, y=30, parent=g)
+    hill.blend = "multiply"
+    hill.mask = imaging.LayerMask(imaging.Raster.from_bytes(2, 1, imaging.GREY8, bytes([0, 255])), 1, 31)
+    stripe = doc.add_pixels(solid(8, 2, (255, 255, 255, 255)), "stripe", x=0, y=32, parent=g)
+    stripe.clip = True
+    p = doc.add_group("Pass", pass_through=True)
+    doc.add_pixels(solid(4, 4, (250, 10, 10, 255)), "dot", x=50, y=2, parent=p).locked = True
+    doc.add_adjustment({"invert": {}}, "inverted").visible = False
+    return doc
+
+
+def same(a, b):
+    """Equal documents but for layer ids (PSD keeps none: they are given again in reading order)."""
+    keys = ("name", "kind", "visible", "locked", "opacity", "blend", "clip", "pass_through", "offset", "size")
+    la, lb = a.all_layers(), b.all_layers()
+    return (a.size, a.depth) == (b.size, b.depth) and len(la) == len(lb) and all(
+        all(getattr(x, k) == getattr(y, k) for k in keys) for x, y in zip(la, lb)) and \
+        a.flatten().tobytes() == b.flatten().tobytes()
+
+
+def test_a_document_comes_back_equal(tmp_path):
+    doc = plain()
+    f = doc.to_psd()
+    assert f.warnings == [] and f.data.startswith(b"8BPS\x00\x01")
+    back = imaging.load_document(f.data)
+    assert back.format == "psd" and back.warnings == []
+    assert same(back.document, doc)
+    assert back.document.to_psd().data == f.data
+    p = tmp_path / "scene.psd"
+    assert doc.save_psd(p, compression="zip") == []
+    assert same(imaging.open_document(p).document, doc)
+    assert p.read_bytes() != f.data
+    from brightkiln import data
+    with pytest.raises(data.DataError, match="compression"):
+        doc.to_psd(compression="lzw")
+    g = doc.to_psd(grey="grey")
+    assert any("colour pixels made grey" in w.message for w in g.warnings)
+
+
+def test_what_psd_cannot_hold_is_baked_with_warnings():
+    doc = plain()
+    doc.add_adjustment({"hsl": {"hue": 30}}, "hue")
+    f = doc.to_psd()
+    messages = [w.message for w in f.warnings]
+    assert any("an adjustment PSD cannot hold exactly" in m for m in messages), messages
+    back = imaging.load_document(f.data).document
+    assert [l.name for l in back.layers][-2:] == ["hue", "inverted"]
+    a, b = back.flatten().tobytes(), doc.flatten().tobytes()
+    assert max(abs(x - y) for x, y in zip(a, b)) <= 1
+
+
+def test_psd_tools_reads_ours():
+    np, Image, PSDImage, *_ = _psd_tools()
+    doc = plain()
+    p = PSDImage.open(io.BytesIO(doc.to_psd().data))
+    assert p.size == (60, 40) and p.depth == 8
+    top = list(p)
+    assert [l.name for l in top] == ["Sky", "Hills", "Pass", "inverted"]
+    sky, hills, pas, inv = top
+    assert hills.is_group() and hills.opacity == 128 and pas.blend_mode.name == "PASS_THROUGH"
+    hill, stripe = list(hills)
+    assert hill.name == "hill ✓" and hill.offset == (-5, 30) and hill.blend_mode.name == "MULTIPLY"
+    assert hill.has_mask() and stripe.clipping
+    assert not inv.visible and inv.kind == "invert"
+    got = np.asarray(hill.topil())
+    assert got.shape == (10, 30, 4) and tuple(got[0, 0]) == (30, 160, 60, 200)
+    # its composite is ours, drawn over white and undone
+    ref = np.asarray(p.topil().convert("RGBA"))
+    ours = np.frombuffer(doc.flatten().tobytes(), np.uint8).reshape(ref.shape)
+    assert np.abs(ref.astype(int) - ours.astype(int)).max() <= 2

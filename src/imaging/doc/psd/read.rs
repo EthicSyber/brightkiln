@@ -20,7 +20,7 @@ fn about(name: &str, what: impl AsRef<str>) -> ImagingError {
 }
 
 /// MacRoman's upper half (0x80 to 0xFF), the encoding of Pascal layer names on the Mac and in psd-tools.
-const MAC_ROMAN: [char; 128] = [
+pub(super) const MAC_ROMAN: [char; 128] = [
     'Ä', 'Å', 'Ç', 'É', 'Ñ', 'Ö', 'Ü', 'á', 'à', 'â', 'ä', 'ã', 'å', 'ç', 'é', 'è', 'ê', 'ë', 'í', 'ì', 'î', 'ï', 'ñ',
     'ó', 'ò', 'ô', 'ö', 'õ', 'ú', 'ù', 'û', 'ü', '†', '°', '¢', '£', '§', '•', '¶', 'ß', '®', '©', '™', '´', '¨', '≠',
     'Æ', 'Ø', '∞', '±', '≤', '≥', '¥', 'µ', '∂', '∑', '∏', 'π', '∫', 'ª', 'º', 'Ω', 'æ', 'ø', '¿', '¡', '¬', '√', 'ƒ',
@@ -546,6 +546,12 @@ pub(super) fn read(bytes: &[u8], o: &LoadOptions) -> Result<Loaded, ImagingError
     let meta = codec::meta(&f, &o.open, &mut w)?;
     let fmt = DocFormat::Psd;
 
+    // layer info with no records (as brightkiln writes an empty document): an empty document
+    if codec::layered(&h) && f.layers.is_some() && !f.has_layers() {
+        let mut doc = Document::new(h.width, h.height, ctx.depth())?;
+        doc.set_meta(meta);
+        return Ok(Loaded { document: doc, format: fmt, warnings: w });
+    }
     // files whose layers are not read: the flattened image as one layer
     if !codec::layered(&h) || !f.has_layers() {
         if !codec::layered(&h) && f.has_layers() {

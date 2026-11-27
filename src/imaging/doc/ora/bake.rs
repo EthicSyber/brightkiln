@@ -14,8 +14,14 @@
 //!    one pixel layer at the bottom of the stack.
 //!
 //! Hidden layers inside what a pass bakes are kept, hidden, above the baked layer (in their order).
+//!
+//! For PSD ([`Baker::for_psd`]), which holds masks, clipping, pass-through groups and every blend mode, only the
+//! adjustment layers PSD cannot hold exactly need baking: a clipping run is merged only when its base or a layer
+//! clipped to it is such an adjustment (or a pass-through group holding one), tidying leaves out only hidden ones, masks are kept, and a backdrop is needed by
+//! such an adjustment, or by a pass-through group with a mask or an opacity below 1 that holds one.
 
 use super::about;
+use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{Content, Document, Layer, LayerMask, RenderOptions};
 use crate::imaging::{Depth, ImagingError, Raster};
@@ -26,10 +32,12 @@ fn lacking(b: BlendMode) -> bool {
     matches!(b, BlendMode::Exclusion | BlendMode::Subtract | BlendMode::Divide)
 }
 
-pub(super) struct Baker<'d> {
+pub(crate) struct Baker<'d> {
     doc: &'d Document,
     ro: RenderOptions,
-    pub(super) warnings: Vec<ImagingError>,
+    pub(crate) warnings: Vec<ImagingError>,
+    /// For PSD: whether an adjustment step is one PSD holds (`None` for OpenRaster).
+    psd: Option<&'d dyn Fn(&Step) -> bool>,
 }
 
 /// A pass-through group seen through when looking for what needs a backdrop.
@@ -39,6 +47,18 @@ fn clean_pass(l: &Layer) -> bool {
 
 fn is_adjustment(l: &Layer) -> bool {
     matches!(l.content, Content::Adjustment(_))
+}
+
+/// Whether a visible layer of `s`, or inside its groups seen through, is an adjustment `held` refuses.
+fn holds_unheld(s: &[Layer], held: &dyn Fn(&Step) -> bool) -> bool {
+    s.iter().any(|l| {
+        l.visible
+            && match &l.content {
+                Content::Adjustment(st) => !held(st),
+                Content::Group { children, pass_through: true } => holds_unheld(children, held),
+                _ => false,
+            }
+    })
 }
 
 fn children_mut(l: &mut Layer) -> Option<&mut Vec<Layer>> {
@@ -225,18 +245,30 @@ fn multiply(r: &Raster, x: i32, y: i32, m: &LayerMask) -> Result<Raster, Imaging
 
 impl<'d> Baker<'d> {
     pub(super) fn new(doc: &'d Document, ro: RenderOptions) -> Baker<'d> {
-        Baker { doc, ro, warnings: Vec::new() }
+        Baker { doc, ro, warnings: Vec::new(), psd: None }
+    }
+
+    /// A baker for PSD, `held` saying which adjustment steps PSD holds.
+    pub(crate) fn for_psd(doc: &'d Document, ro: RenderOptions, held: &'d dyn Fn(&Step) -> bool) -> Baker<'d> {
+        Baker { doc, ro, warnings: Vec::new(), psd: Some(held) }
+    }
+
+    fn unheld(&self, l: &Layer) -> bool {
+        match (&l.content, self.psd) {
+            (Content::Adjustment(s), Some(h)) => !h(s),
+            _ => false,
+        }
     }
 
     fn warn(&mut self, name: &str, what: &str) {
         self.warnings.push(about(name, what));
     }
 
-    /// The document's layers as OpenRaster can hold them.
-    pub(super) fn bake(&mut self) -> Result<Vec<Layer>, ImagingError> {
+    /// The document's layers as OpenRaster (or PSD) can hold them.
+    pub(crate) fn bake(&mut self) -> Result<Vec<Layer>, ImagingError> {
         let s = self.clips(&self.doc.layers.clone())?;
         let s = self.tidy(s);
-        let s = self.masks(s)?;
+        let s = if self.psd.is_some() { s } else { self.masks(s)? };
         self.backdrops(s)
     }
 
@@ -281,6 +313,11 @@ impl<'d> Baker<'d> {
                 }
             } else if run.is_empty() {
                 out.push(b);
+            } else if self.psd.is_some_and(|h| !holds_unheld(&s[i..j], h)) {
+                // PSD holds clipping: kept as it is, unless the base or a layer clipped to it is (or sees through
+                // to) an adjustment that needs baking with what is below it
+                out.push(b);
+                out.extend(run.iter().cloned());
             } else if !run.iter().any(|c| c.visible) {
                 out.push(b);
                 for c in run {
@@ -321,11 +358,11 @@ impl<'d> Baker<'d> {
     fn tidy(&mut self, s: Vec<Layer>) -> Vec<Layer> {
         let mut out = Vec::with_capacity(s.len());
         for mut l in s {
-            if is_adjustment(&l) && !l.visible {
+            if is_adjustment(&l) && !l.visible && (self.psd.is_none() || self.unheld(&l)) {
                 self.warn(&l.name, "a hidden adjustment layer: left out");
                 continue;
             }
-            if l.mask.as_ref().is_some_and(|m| !m.enabled) {
+            if self.psd.is_none() && l.mask.as_ref().is_some_and(|m| !m.enabled) {
                 self.warn(&l.name, "a disabled mask: left out");
                 l.mask = None;
             }
@@ -392,6 +429,18 @@ impl<'d> Baker<'d> {
     /// What makes a visible layer need what is below it, if anything.
     fn needs(&self, s: &[Layer], path: &[usize]) -> Result<Option<&'static str>, ImagingError> {
         let l = at(s, path);
+        if let Some(held) = self.psd {
+            return Ok(match &l.content {
+                Content::Adjustment(st) if !held(st) => {
+                    Some("an adjustment PSD cannot hold exactly: it and everything below it in its stack")
+                }
+                Content::Group { children, pass_through: true } if holds_unheld(children, held) => Some(
+                    "a pass-through group with a mask or an opacity below 1 holding an adjustment PSD cannot \
+                     hold exactly: it and everything below it in its stack",
+                ),
+                _ => None,
+            });
+        }
         Ok(match &l.content {
             Content::Adjustment(_) => Some("an adjustment layer: it and everything below it in its stack"),
             Content::Group { pass_through: true, .. } => {

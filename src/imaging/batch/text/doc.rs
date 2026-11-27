@@ -8,7 +8,10 @@ use super::Sources;
 use crate::data::{self, DataError, Document, Kind, Node, ReadOptions, Value};
 use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
-use crate::imaging::doc::{ExportOptions, LayerExportOptions, LoadOptions, OraOptions, Preview, SaveOptions};
+use crate::imaging::doc::{
+    ExportOptions, LayerExportOptions, LoadOptions, OraOptions, Preview, PsdCompression, PsdGrey, PsdOptions,
+    SaveOptions,
+};
 use crate::imaging::meta::{ChunkPlace, RenderingIntent, TextKind};
 use crate::imaging::{DensityUnit, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -414,6 +417,50 @@ impl Text for Preview {
     }
 }
 
+/// The names of a small enum's variants, both ways.
+fn named<T: Copy + PartialEq>(c: &mut Ctx<'_>, n: Node<'_>, what: &str, all: &[(&str, T)]) -> Option<T> {
+    if let Some(v) = n.as_str().and_then(|k| all.iter().find(|(name, _)| *name == k)) {
+        return Some(v.1);
+    }
+    let names: Vec<String> = all.iter().map(|(k, _)| format!("\"{k}\"")).collect();
+    c.fail(n, format!("{what} is {}", names.join(", ")));
+    None
+}
+
+const PSD_COMPRESSIONS: [(&str, PsdCompression); 3] =
+    [("rle", PsdCompression::Rle), ("raw", PsdCompression::Raw), ("zip", PsdCompression::Zip)];
+const PSD_GREYS: [(&str, PsdGrey); 3] = [("rgb", PsdGrey::Rgb), ("auto", PsdGrey::Auto), ("grey", PsdGrey::Grey)];
+
+impl Text for PsdCompression {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<PsdCompression> {
+        named(c, n, "a PSD compression", &PSD_COMPRESSIONS)
+    }
+    fn put(&self, _c: &mut Ctx<'_>) -> Option<Value> {
+        PSD_COMPRESSIONS.iter().find(|(_, v)| v == self).map(|(k, _)| Value::String((*k).into()))
+    }
+    fn same(&self, o: &PsdCompression) -> bool {
+        self == o
+    }
+}
+
+impl Text for PsdGrey {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<PsdGrey> {
+        named(c, n, "a PSD colour mode", &PSD_GREYS)
+    }
+    fn put(&self, _c: &mut Ctx<'_>) -> Option<Value> {
+        PSD_GREYS.iter().find(|(_, v)| v == self).map(|(k, _)| Value::String((*k).into()))
+    }
+    fn same(&self, o: &PsdGrey) -> bool {
+        self == o
+    }
+}
+
+fn psd_fields(o: &mut Obj<'_, '_, '_>, v: &mut PsdOptions) {
+    let d = PsdOptions::default();
+    o.opt("compression", &mut v.compression, &d.compression);
+    o.opt("grey", &mut v.grey, &d.grey);
+}
+
 fn save_fields(o: &mut Obj<'_, '_, '_>, v: &mut SaveOptions) {
     let d = SaveOptions::default();
     o.opt("preview", &mut v.preview, &d.preview);
@@ -582,5 +629,27 @@ impl LayerExportOptions {
     /// The options as one line of JSON, values equal to their defaults left out.
     pub fn to_text(&self) -> Result<String, DataError> {
         write_obj(self, layer_export_fields)
+    }
+}
+
+impl PsdOptions {
+    /// Reads PSD writing options from JSON text: `compression` (`"rle"`, the default, `"raw"` or `"zip"`) and
+    /// `grey` (`"rgb"`, the default, `"auto"` or `"grey"`). `threads` and `cancel` are not part of the text.
+    ///
+    /// ```
+    /// use brightkiln::imaging::doc::{PsdCompression, PsdGrey, PsdOptions};
+    /// let o = PsdOptions::from_text(r#"{"compression": "zip", "grey": "auto"}"#).unwrap();
+    /// assert_eq!((o.compression, o.grey), (PsdCompression::Zip, PsdGrey::Auto));
+    /// assert_eq!(o.to_text().unwrap(), r#"{"compression": "zip", "grey": "auto"}"#);
+    /// assert!(PsdOptions::from_text(r#"{"compression": "lzw"}"#).is_err());
+    /// assert_eq!(PsdOptions::default().to_text().unwrap(), "{}");
+    /// ```
+    pub fn from_text(text: &str) -> Result<PsdOptions, DataError> {
+        read_obj(text, PsdOptions::default(), psd_fields)
+    }
+
+    /// The options as one line of JSON, values equal to their defaults left out.
+    pub fn to_text(&self) -> Result<String, DataError> {
+        write_obj(self, psd_fields)
     }
 }

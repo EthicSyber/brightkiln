@@ -105,6 +105,7 @@
 mod ccitt;
 mod decode;
 pub(crate) use decode::packbits;
+pub(crate) use encode::packbits as pack_rows;
 mod encode;
 pub(crate) use encode::check_options;
 mod ifd;
