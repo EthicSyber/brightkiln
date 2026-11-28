@@ -556,7 +556,7 @@ fn sessions_with_the_tools_undo_redo_and_play_back() {
             let n = hst.undo_count();
             if hst.apply(c).is_ok() && hst.undo_count() > n {
                 let after = hst.document().flatten(&Default::default()).unwrap();
-                if after.format() == before.format() {
+                if after.format() == before.format() && after.bounds() == before.bounds() {
                     marked(&before, &after, &hst.document().changed_since(st));
                 }
             }

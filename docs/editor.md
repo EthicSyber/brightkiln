@@ -9,7 +9,8 @@ their **files**: brightkiln's own `.bkimage` format, image files imported as doc
 **history**: every change as a command that can be undone and redone, in named steps, recorded as **session
 scripts** that play back onto a document; and **selections**: a grey mask over the canvas, made from shapes,
 colours and layers, that the editing tools work inside; and **painting**: the brush, the eraser and the clone
-stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients and shapes.
+stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients and shapes; and
+the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
@@ -21,8 +22,9 @@ layer; and it edits a copy in named steps, then undoes and redoes some of them, 
 that it saves and plays back; and it makes a selection in named steps (an ellipse, a rectangle added, a lasso
 taken out, the magic wand, grown and feathered), masks a layer with it and plays that session back too; and it
 paints inside a selection (a stroke with pen pressure, a live eraser, a clone, a mask, a picked colour with an image
-tip, a bucket fill, a gradient and four shapes), recorded with hashes and played back. The three write the same
-files byte for byte. Every example below is run by the test suite.
+tip, a bucket fill, a gradient and four shapes), recorded with hashes and played back; and it crops, grows, turns,
+mirrors, rotates and resamples the canvas, undoing and redoing some of it, and plays that back too. The three
+write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -54,6 +56,7 @@ files byte for byte. Every example below is run by the test suite.
 | a bucket fill | `Fill`, `Command::Fill` | `bk_img_doc_fill` | `fill` |
 | a gradient | `Gradient`, `Command::Gradient` | `bk_img_doc_gradient` | `gradient` |
 | a shape | `Shape` (`ShapeKind`, `LineStyle`), `Command::Shape` | `bk_img_doc_shape` | `draw_rect`, `draw_ellipse`, `draw_polygon`, `draw_line` |
+| the canvas's geometry | `crop`, `canvas_size`, `image_size` (`Resampling`), `orient`, `rotate` | `bk_img_doc_crop`, `_canvas_size`, `_image_size`, `_orient`, `_rotate` | `crop`, `canvas_size`, `image_size`, `orient`, `rotate` |
 
 ## Documents and layers
 
@@ -987,6 +990,116 @@ counted). Playing the script checks every hash it holds, so a step that comes ou
 paints differently, say) is an error naming it. The hashes count the whole document: play such a script onto the
 document it was recorded from, or drop them first (`Script::without_hashes`, `bk_img_script_drop_hashes`,
 `drop_hashes`).
+
+## Geometry
+
+The canvas itself can be cropped, resized and turned. Each of these operations changes every layer, mask and the
+selection with the canvas, and is one step. Adjustment layers have no pixels and are left as they are, apart from
+their masks. Locked layers are moved too: the lock is for tools, and these operations change the canvas.
+
+- **Crop** (`Document::crop`, a step named `"crop"`) keeps a rectangle of the canvas. The rectangle may reach outside
+  the canvas, which then grows there. The canvas becomes the rectangle's size, and every layer and mask moves by minus
+  the rectangle's corner. The selection is cut to the new canvas, or padded with unselected pixels.
+  `crop_to_selection` crops to `selection_bounds`, the smallest rectangle holding every pixel selected above 0; it
+  fails when nothing is selected.
+- **Canvas size** (`canvas_size`, `"canvas size"`) gives the canvas a new width and height, and places the old canvas
+  in it by an `Anchor`. The anchor is one of the nine of the `pad` step, and a middle is rounded down, as in
+  `Anchor::place`.
+- **Orient** (`orient`) turns and mirrors the whole document as an EXIF `Orientation` says, the way `Raster::orient`
+  turns an image. The step is named `"rotate canvas 90"`, `"rotate canvas 180"`, `"rotate canvas 270"`, `"flip canvas
+  horizontal"`, `"flip canvas vertical"`, `"transpose canvas"` or `"transverse canvas"`. Every raster is turned and
+  moved by whole pixels. For example, with a quarter turn clockwise, a raster at `(x, y)` of `w × h` on a `W × H`
+  canvas goes to `(H − y − h, x)` on an `H × W` canvas. The inverse orientation gives the document back exactly.
+- **Image size** (`image_size`, `"image size"`) resamples to a new canvas size. Every raster at `(x, y)` is mapped
+  through the scale `(W′/W, H′/H)` about the canvas's top-left corner, as `resample::transform` maps it, into its
+  fitted bounds (`Affine::bounds`), so a canvas-sized layer stays canvas-sized. The metadata (its density too) is left
+  as it is.
+- **Rotate** (`rotate`, `"rotate canvas"`) turns the document by any angle clockwise about the canvas's centre. The
+  canvas grows to the turned canvas's fitted bounds, and every raster is mapped into its own fitted bounds. The
+  corners the old canvas leaves are transparent. Multiples of 90° are `orient`, which is exact. Angles that are not
+  finite fail.
+
+Resampling (`Resampling`, default Lanczos 3) works on the stored values, as every document operation does: no linear
+light and no dither. Layers have transparent edges, and masks have their outside value as the edge. The selection is
+resampled bilinearly, or with the nearest pixel when `Sampler::Nearest` is chosen, so it never rings.
+
+Crops and canvas sizes keep the parts of rasters outside the new canvas by default, so no pixel changes. With
+`delete`, those parts are dropped. Whatever is kept outside the canvas shows again if the canvas later grows there.
+
+**What the history keeps.** Crops and canvas sizes that drop nothing, orientations and quarter turns keep no pixels.
+Undoing one moves the layers back, or turns the document back, so a rotation of a large document can always be undone.
+A crop or canvas size keeps the old selection, because cutting it may lose part of it. The steps that resample, and
+those that delete, keep the old layers. Their tiles are shared, so only the rasters that changed count against the
+byte limit. A new canvas size marks every tile. Scripts record these operations by their values and play them again.
+
+```rust
+use brightkiln::imaging::batch::Anchor;
+use brightkiln::imaging::doc::{Content, Document, History, Layer, Resampling};
+use brightkiln::imaging::resample::Sampler;
+use brightkiln::imaging::{Depth, Orientation, PixelFormat, Raster};
+use brightkiln::Rect;
+
+let mut doc = Document::new(4, 2, Depth::U8).unwrap();
+let red = Raster::from_bytes(2, 1, PixelFormat::RGBA8, &[255, 0, 0, 255].repeat(2)).unwrap();
+let id = doc.push(Layer::pixels_at("red", red, 1, 0)).unwrap();
+let mut h = History::new(doc.clone(), Default::default());
+h.crop(Rect { x: 1, y: 0, w: 3, h: 2 }, false).unwrap(); // 3 x 2, the layer at (0, 0)
+h.orient(Orientation::Rotate90).unwrap(); // 2 x 3, the layer turned to 1 x 2 at (1, 0)
+h.canvas_size(4, 5, Anchor::TopLeft, false).unwrap();
+h.image_size(8, 10, &Resampling::with(Sampler::Nearest)).unwrap();
+let d = h.document();
+assert_eq!((d.width(), d.height()), (8, 10));
+let Content::Pixels { raster, x, y } = &d.layer(id).unwrap().content else { unreachable!() };
+assert_eq!((raster.width(), raster.height(), *x, *y), (2, 4, 2, 0));
+let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+assert_eq!(names, ["crop", "rotate canvas 90", "canvas size", "image size"]);
+assert!(h.steps()[1].bytes < 1024); // the turn keeps no pixels
+while h.can_undo() {
+    h.undo().unwrap();
+}
+assert!(*h.document() == doc);
+```
+
+From Python they are `Document` methods. Orientations are named as the batch steps name them, and `flip_horizontal`
+and `flip_vertical` are short for two of them:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(4, 2)
+red = doc.add_pixels(imaging.Raster.from_bytes(2, 1, imaging.RGBA8, bytes([255, 0, 0, 255]) * 2), "red", x=1)
+doc.history_on()
+doc.crop(1, 0, 3, 2)
+doc.orient("rotate90")
+doc.canvas_size(4, 5, anchor="top_left")
+doc.image_size(8, 10, sampler="nearest")
+assert doc.size == (8, 10) and red.offset == (2, 0) and red.size == (2, 4)
+doc.rotate(30)  # the canvas grows to fit
+assert [s.name for s in doc.history.steps][-1] == "rotate canvas"
+```
+
+In C, orientations are their EXIF numbers. The canvas size's and the resampling's settings are JSON text, as a script
+writes them:
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(4, 2, BK_IMG_DEPTH_U8, &doc);
+    bk_img_doc_crop(doc, 1, 0, 3, 2, 0);
+    bk_img_doc_orient(doc, 6); /* a quarter turn clockwise: 2 x 3 */
+    const char *c = "{\"anchor\": \"top_left\"}";
+    bk_img_doc_canvas_size(doc, 4, 5, c, strlen(c));
+    const char *s = "{\"sampler\": \"nearest\"}";
+    bk_img_doc_image_size(doc, 8, 10, s, strlen(s));
+    uint32_t w = 0, h = 0, depth = 0;
+    bk_img_doc_info(doc, &w, &h, &depth);
+    bk_img_doc_free(doc);
+    return w == 8 && h == 10 ? 0 : 1;
+}
+```
 
 ## Files
 

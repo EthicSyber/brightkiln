@@ -219,6 +219,29 @@ module others will reuse.
   `tests/ffi_imaging_doc_paint.rs`, `python/tests/test_imaging_doc_fill.py`; `doc_fix::fill` / `gradient` /
   `shape` (and `command` uses them); fuzz `stroke_outline`.
 
+## Geometry (`imaging/doc/geom.rs`, 0.34 2d1)
+
+- A child module of `doc`: `Resampling`, `check_canvas`, `quarter` (an angle that is a quarter turn), `inverse`
+  (the orientation undoing one), `mapped` (a raster at `(x, y)` through an `Affine` into its fitted bounds, with
+  `resample::transform` on stored values; empty rasters stay empty at the origin), `mask_edge` (a mask's outside
+  value as the edge); for 2d2's layer transforms to reuse. `Document::reframe` (crop and canvas size: a `w` x `h`
+  canvas holding the old one at `(dx, dy)`, layers shifted and with `delete` cut), `shifted_selection`
+  (`copy_region` with a transparent edge), `set_canvas` (size, layers, selection, every tile stamped),
+  `shift_to` (the undo of a shift), `orient` (`turn_layers`: each raster `Raster::orient`ed, its place from
+  `turned_rect`), `image_size_with` / `rotate_with` / `remap` (every raster `mapped`, the selection into the new
+  canvas's frame).
+- History: `Rec::Shift` (size, offset, old selection: a crop or canvas size that dropped nothing), `Rec::Orient`
+  (applied, gives its inverse), `Rec::All` now carries the canvas size (`swap_all` resizes `tile_rev`);
+  `history::reframed`, `oriented`, `whole` build them. Scripts: `crop`, `canvas_size`, `image_size`, `orient`,
+  `rotate` in `session.rs` (fields `w`, `h`, `delete`, `selection`, `anchor`, `sampler`, `orientation`,
+  `degrees` in `F`); C's option text in `batch/text/edit.rs` (`canvas_from_text`, `resampling_from_text`).
+- C: `src/ffi_imaging_doc_geom.rs` (through `ffi_imaging_doc::with_hist`, `with_doc`). Python: the "geometry
+  (2d1)" part of `Document` in `_imaging_doc.py`.
+- Tests: `tests/imaging_doc_geom.rs` (`ref_crop`, `ref_orient` with maps built from `Affine` turns and mirrors,
+  `ref_map` through `transform` into `Affine::bounds`; flattenings turned and cut; sessions with `marked`, which
+  takes a new canvas size as every tile marked), `tests/ffi_imaging_doc_geom.rs`,
+  `python/tests/test_imaging_doc_geom.py`; `doc_fix::geometry` (and `command` uses it).
+
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 
 - `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte

@@ -31,21 +31,29 @@
 //! counted), a clone of the sun, the far hill's mask painted, a colour picked and painted with an image tip, then
 //! (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and stroked, an ellipse, a polygon
 //! with round joins, a line with round caps); each step's changed tiles listed, the result flattened into
-//! `painted.png`, and the session saved as `session.json` and played back (its hashes checked).
+//! `painted.png`, and the session saved as `session.json` and played back (its hashes checked). Then (2d1)
+//! geometry, in OUT_FOLDER/geometry, recorded with hashes: an ellipse selected and its bounds, the canvas cropped
+//! with a margin around it, cropped to the selection (what is outside dropped), grown with the old canvas at the
+//! bottom right, turned a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and resampled;
+//! each step's canvas and bytes kept listed, the result saved as `turned.png`, three steps undone and one redone
+//! (`redone.png`), and the session saved as `session.json` and played back.
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
 use brightkiln::compress::zip::{self, DosTime, EntryOptions, ZipLimits, ZipReader, ZipWriter};
 use brightkiln::imaging::adjust::Hsl;
+use brightkiln::imaging::batch::Anchor;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
     self, Brush, Combine, Command, Content, Document, ExportOptions, Fill, Gradient, GradientKind, History, Layer,
-    LayerExportOptions, LayerId, LayerMask, OraOptions, PsdOptions, RenderOptions, Renderer, Sample, SaveOptions,
-    Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, Tip, Wand,
+    LayerExportOptions, LayerId, LayerMask, OraOptions, PsdOptions, RenderOptions, Renderer, Resampling, Sample,
+    SaveOptions, Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, Tip, Wand,
 };
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
+use brightkiln::imaging::resample::Sampler;
+use brightkiln::imaging::Orientation;
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
 use std::fs;
@@ -225,6 +233,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     psd(&doc, out, threads, &mut lines)?;
     selections(&build().map_err(e)?, out, threads, &mut lines)?;
     painting(&build().map_err(e)?, out, threads, &mut lines)?;
+    geometry(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -653,6 +662,64 @@ fn painting(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>)
     let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
     let hashed = if script.has_hashes() { "with hashes" } else { "without hashes" };
     lines.push(format!("session.json: {size} bytes, {} entries, {hashed}", script.len()));
+    let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let mut played = doc.clone();
+    back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if played == *h.document() { "the same" } else { "another" };
+    lines.push(format!("played back: {same} document"));
+    Ok(())
+}
+
+/// The canvas's size and what the newest step keeps.
+fn canvas_line(what: &str, h: &History) -> String {
+    let d = h.document();
+    let bytes = h.steps().last().map_or(0, |s| s.bytes);
+    format!("{what}: {}x{}, {bytes} bytes kept", d.width(), d.height())
+}
+
+fn geometry(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("geometry");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.record_hashed();
+    h.select(SelectOp::Ellipse { x: 60.0, y: 20.0, w: 160.0, h: 120.5, antialias: true }, Combine::Replace)
+        .map_err(e)?;
+    let b = h.document().selection_bounds().ok_or("nothing selected")?;
+    lines.push(format!("selection bounds: {}x{} at {},{}", b.w, b.h, b.x, b.y));
+    // a margin around the canvas, then the selection's bounds with what is outside dropped
+    h.crop(Rect { x: -10, y: -6, w: W as i32 + 20, h: H as i32 + 12 }, false).map_err(e)?;
+    lines.push(canvas_line("crop with a margin", &h));
+    h.crop_to_selection(true).map_err(e)?;
+    lines.push(canvas_line("crop to the selection", &h));
+    let (w, ht) = (h.document().width(), h.document().height());
+    h.canvas_size(w + 40, ht + 20, Anchor::BottomRight, false).map_err(e)?;
+    lines.push(canvas_line("canvas size", &h));
+    h.orient(Orientation::Rotate90).map_err(e)?;
+    lines.push(canvas_line("rotate 90", &h));
+    h.orient(Orientation::MirrorHorizontal).map_err(e)?;
+    lines.push(canvas_line("flip horizontal", &h));
+    h.rotate(15.0, &Resampling::with(Sampler::Bilinear)).map_err(e)?;
+    lines.push(canvas_line("rotate 15", &h));
+    h.image_size(150, 160, &Resampling::default()).map_err(e)?;
+    lines.push(canvas_line("image size", &h));
+    save(&dir.join("turned.png"), &h.document().flatten(&o).map_err(e)?)?;
+    let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+    lines.push(format!("steps: {}", names.join(", ")));
+    for _ in 0..3 {
+        h.undo().map_err(e)?;
+    }
+    h.redo().map_err(e)?;
+    let d = h.document();
+    lines.push(format!("undone three times, redone once: {}x{}", d.width(), d.height()));
+    save(&dir.join("redone.png"), &d.flatten(&o).map_err(e)?)?;
+    let script = h.take_script().ok_or("not recording")?;
+    let path = dir.join("session.json");
+    script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("session.json: {size} bytes, {} entries", script.len()));
     let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
     let mut played = doc.clone();
     back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;

@@ -176,6 +176,8 @@ mod ffi_imaging_doc_paint;
 pub use ffi_imaging_doc_paint::*;
 mod ffi_imaging_doc_script;
 pub use ffi_imaging_doc_script::*;
+mod ffi_imaging_doc_geom;
+pub use ffi_imaging_doc_geom::*;
 mod ffi_imaging_doc_select;
 pub use ffi_imaging_doc_select::*;
 pub mod gamepad;

@@ -192,6 +192,42 @@ pub enum Command {
     Gradient(Gradient),
     /// A shape filled and stroked ([`Shape`]).
     Shape(Shape),
+    /// Crops the canvas ([`Document::crop`]; `None`: to the selection's bounds, [`Document::crop_to_selection`]).
+    Crop {
+        /// The rectangle kept (`None`: the selection's bounds).
+        rect: Option<Rect>,
+        /// Drops the parts of rasters outside the new canvas.
+        delete: bool,
+    },
+    /// Changes the canvas size ([`Document::canvas_size`]).
+    CanvasSize {
+        /// The new width.
+        w: u32,
+        /// The new height.
+        h: u32,
+        /// Where the old canvas goes in the new one.
+        anchor: Anchor,
+        /// Drops the parts of rasters outside the new canvas.
+        delete: bool,
+    },
+    /// Resamples the document to a new size ([`Document::image_size`]).
+    ImageSize {
+        /// The new width.
+        w: u32,
+        /// The new height.
+        h: u32,
+        /// How.
+        how: Resampling,
+    },
+    /// Turns and mirrors the document ([`Document::orient`]).
+    Orient(Orientation),
+    /// Turns the document by any angle ([`Document::rotate`]).
+    Rotate {
+        /// Degrees clockwise.
+        degrees: f64,
+        /// How.
+        how: Resampling,
+    },
 }
 
 impl Command {
@@ -219,7 +255,26 @@ impl Command {
             Command::Fill(_) => "fill",
             Command::Gradient(_) => "gradient",
             Command::Shape(s) => s.name(),
+            Command::Crop { .. } => "crop",
+            Command::CanvasSize { .. } => "canvas size",
+            Command::ImageSize { .. } => "image size",
+            Command::Orient(o) => orient_name(*o),
+            Command::Rotate { .. } => "rotate canvas",
         }
+    }
+}
+
+/// The name of a step turning the canvas as `o` says.
+fn orient_name(o: Orientation) -> &'static str {
+    match o {
+        Orientation::Normal => "orient canvas",
+        Orientation::MirrorHorizontal => "flip canvas horizontal",
+        Orientation::Rotate180 => "rotate canvas 180",
+        Orientation::MirrorVertical => "flip canvas vertical",
+        Orientation::Transpose => "transpose canvas",
+        Orientation::Rotate90 => "rotate canvas 90",
+        Orientation::Transverse => "transverse canvas",
+        Orientation::Rotate270 => "rotate canvas 270",
     }
 }
 
@@ -295,14 +350,26 @@ enum Rec {
         layer: Layer,
     },
     Meta(ImageMeta),
-    /// The whole tree and the selection at a depth.
+    /// The whole tree and the selection at a canvas size and depth.
     All {
+        size: (u32, u32),
         depth: Depth,
         layers: Vec<Layer>,
         sel: Option<Raster>,
     },
     /// A selection to put back.
     Selection(Option<Raster>),
+    /// Every layer and mask to move by `(dx, dy)` onto a `w` x `h` canvas holding `sel` (a crop or canvas size
+    /// that dropped no pixels).
+    Shift {
+        w: u32,
+        h: u32,
+        dx: i64,
+        dy: i64,
+        sel: Option<Raster>,
+    },
+    /// An orientation to apply to the whole document (exact: undoes one).
+    Orient(Orientation),
     /// A painted raster (or mask) to put back with its offset; only `marks` (canvas rectangles) differ.
     Paint {
         id: LayerId,
@@ -384,7 +451,7 @@ impl Rec {
                 layers.iter().for_each(|l| layer(l, out));
                 out.extend(sel);
             }
-            Rec::Selection(Some(s)) => out.push(s),
+            Rec::Selection(Some(s)) | Rec::Shift { sel: Some(s), .. } => out.push(s),
             Rec::Raster { raster, .. } | Rec::Paint { raster, .. } => out.push(raster),
             Rec::Mask { mask: Some(m), .. } => out.push(&m.raster),
             _ => {}
@@ -672,6 +739,38 @@ impl History {
         self.apply(Command::SelectionToAlpha(id)).map(|_| ())
     }
 
+    /// [`Document::crop`] as a command (a step named `"crop"`). Without `delete` the step keeps no pixels.
+    pub fn crop(&mut self, rect: Rect, delete: bool) -> Result<(), ImagingError> {
+        self.apply(Command::Crop { rect: Some(rect), delete }).map(|_| ())
+    }
+
+    /// [`Document::crop_to_selection`] as a command (a step named `"crop"`).
+    pub fn crop_to_selection(&mut self, delete: bool) -> Result<(), ImagingError> {
+        self.apply(Command::Crop { rect: None, delete }).map(|_| ())
+    }
+
+    /// [`Document::canvas_size`] as a command (a step named `"canvas size"`).
+    pub fn canvas_size(&mut self, w: u32, h: u32, anchor: Anchor, delete: bool) -> Result<(), ImagingError> {
+        self.apply(Command::CanvasSize { w, h, anchor, delete }).map(|_| ())
+    }
+
+    /// [`Document::image_size`] as a command (a step named `"image size"`), on the history's threads.
+    pub fn image_size(&mut self, w: u32, h: u32, how: &Resampling) -> Result<(), ImagingError> {
+        self.apply(Command::ImageSize { w, h, how: *how }).map(|_| ())
+    }
+
+    /// [`Document::orient`] as a command (a step named `"rotate canvas 90"`, `"flip canvas horizontal"`, ...),
+    /// which keeps no pixels: undoing it turns the document back.
+    pub fn orient(&mut self, o: Orientation) -> Result<(), ImagingError> {
+        self.apply(Command::Orient(o)).map(|_| ())
+    }
+
+    /// [`Document::rotate`] as a command (a step named `"rotate canvas"`), on the history's threads; a multiple of
+    /// 90° keeps no pixels, as [`History::orient`].
+    pub fn rotate(&mut self, degrees: f64, how: &Resampling) -> Result<(), ImagingError> {
+        self.apply(Command::Rotate { degrees, how: *how }).map(|_| ())
+    }
+
     /// [`Document::edit`] through commands: what `f` changed becomes [`Command::SetSettings`],
     /// [`Command::SetOffset`], [`Command::WritePixels`] (the tiles of the raster that changed), [`Command::SetMask`]
     /// or [`Command::WriteMask`], and [`Command::SetStep`]; a change of kind or of the layers in a group becomes
@@ -701,6 +800,10 @@ impl History {
             None => return Err(no_layer(id)),
         };
         self.doc.edit_pixels(id, rect, f)?;
+        if pixels_of(&self.doc, id).is_ok_and(|new| *new == old) {
+            // nothing changed: no step (as a script would play it)
+            return Ok(());
+        }
         if self.rec.is_some() {
             if let Ok(new) = pixels_of(&self.doc, id) {
                 let l = written(&old, new, id, false);
@@ -726,6 +829,9 @@ impl History {
             return Err(ImagingError::invalid(format!("layer {} has no mask", id.0)));
         };
         self.doc.edit_mask(id, rect, f)?;
+        if self.doc.layer(id).and_then(|l| l.mask.as_ref()).is_some_and(|m| m.raster == om.raster) {
+            return Ok(());
+        }
         if self.rec.is_some() {
             if let Some(m) = self.doc.layer(id).and_then(|l| l.mask.as_ref()) {
                 let l = written(&om.raster, &m.raster, id, true);
@@ -1263,7 +1369,7 @@ impl History {
                 }
                 let old = (d.depth(), d.layers.clone(), d.sel.clone());
                 d.set_depth(depth)?;
-                (vec![Rec::All { depth: old.0, layers: old.1, sel: old.2 }], None)
+                (vec![Rec::All { size: (d.w, d.h), depth: old.0, layers: old.1, sel: old.2 }], None)
             }
             Command::Select { op, combine } => {
                 let old = d.sel.clone();
@@ -1297,6 +1403,37 @@ impl History {
             Command::Fill(f) => painted(d, f.id, f.mask, super::fill::fill(d, &f, self.threads)?)?,
             Command::Gradient(g) => painted(d, g.id, g.mask, super::fill::gradient(d, &g, self.threads)?)?,
             Command::Shape(s) => painted(d, s.id, s.mask, super::fill::shape(d, &s, self.threads)?)?,
+            Command::Crop { rect, delete } => {
+                let r = match rect {
+                    Some(r) => r,
+                    None => d.selection_bounds().ok_or_else(|| ImagingError::invalid("nothing is selected"))?,
+                };
+                if r.w <= 0 || r.h <= 0 {
+                    return Err(ImagingError::invalid("a crop keeps at least one pixel"));
+                }
+                reframed(d, r.w as u32, r.h as u32, -(r.x as i64), -(r.y as i64), delete)?
+            }
+            Command::CanvasSize { w, h, anchor, delete } => {
+                super::geom::check_canvas(w, h)?;
+                let (dx, dy) = anchor.place((w, h), (d.w, d.h));
+                reframed(d, w, h, dx as i64, dy as i64, delete)?
+            }
+            Command::Orient(o) => oriented(d, o)?,
+            Command::ImageSize { w, h, how } => {
+                let old = whole(d);
+                if !d.image_size_with(w, h, &how, self.threads)? {
+                    return Ok((Vec::new(), None));
+                }
+                (vec![old], None)
+            }
+            Command::Rotate { degrees, how } => {
+                if let Some(o) = super::geom::quarter(degrees)? {
+                    return oriented(d, o);
+                }
+                let old = whole(d);
+                d.rotate_with(degrees, &how, self.threads)?;
+                (vec![old], None)
+            }
         })
     }
 
@@ -1376,9 +1513,18 @@ impl History {
             }
             Rec::Replace { id, layer } => Rec::Replace { id, layer: d.replace(id, layer)? },
             Rec::Meta(m) => Rec::Meta(std::mem::replace(&mut d.meta, m)),
-            Rec::All { depth, layers, sel } => {
-                let (depth, layers, sel) = d.swap_all(depth, layers, sel);
-                Rec::All { depth, layers, sel }
+            Rec::All { size, depth, layers, sel } => {
+                let (size, depth, layers, sel) = d.swap_all(size, depth, layers, sel);
+                Rec::All { size, depth, layers, sel }
+            }
+            Rec::Shift { w, h, dx, dy, sel } => {
+                let (w0, h0, s0) = (d.w, d.h, d.sel.clone());
+                d.shift_to(w, h, dx, dy, sel)?;
+                Rec::Shift { w: w0, h: h0, dx: -dx, dy: -dy, sel: s0 }
+            }
+            Rec::Orient(o) => {
+                d.orient(o)?;
+                Rec::Orient(super::geom::inverse(o))
             }
             Rec::Selection(s) => Rec::Selection(d.set_selection(s)),
             Rec::Paint { id, mask, raster, x, y, marks } => {
@@ -1695,19 +1841,53 @@ impl Document {
     /// Swaps the whole tree, selection and depth (all already in that depth's formats), marking the whole canvas.
     fn swap_all(
         &mut self,
+        size: (u32, u32),
         depth: Depth,
         layers: Vec<Layer>,
         sel: Option<Raster>,
-    ) -> (Depth, Vec<Layer>, Option<Raster>) {
+    ) -> ((u32, u32), Depth, Vec<Layer>, Option<Raster>) {
         let same = self.sel == sel;
-        let old = (self.depth, std::mem::replace(&mut self.layers, layers), std::mem::replace(&mut self.sel, sel));
+        let old = (
+            (self.w, self.h),
+            self.depth,
+            std::mem::replace(&mut self.layers, layers),
+            std::mem::replace(&mut self.sel, sel),
+        );
         if !same {
             self.sel_stamp = new_stamp();
         }
         self.depth = depth;
+        if size != (self.w, self.h) {
+            (self.w, self.h) = size;
+            self.tile_rev = vec![0; size.0.div_ceil(TILE) as usize * size.1.div_ceil(TILE) as usize];
+        }
         self.mark(vec![None]);
         old
     }
+}
+
+/// The whole document as a record that puts it back.
+fn whole(d: &Document) -> Rec {
+    Rec::All { size: (d.w, d.h), depth: d.depth, layers: d.layers.clone(), sel: d.sel.clone() }
+}
+
+/// A crop or canvas size: kept as a shift when no pixel is dropped.
+fn reframed(d: &mut Document, w: u32, h: u32, dx: i64, dy: i64, delete: bool) -> Result<Done, ImagingError> {
+    let old = whole(d);
+    let (w0, h0, sel) = (d.w, d.h, d.sel.clone());
+    if !d.reframe(w, h, dx, dy, delete)? {
+        return Ok((Vec::new(), None));
+    }
+    Ok((vec![if delete { old } else { Rec::Shift { w: w0, h: h0, dx: -dx, dy: -dy, sel } }], None))
+}
+
+/// An orientation, kept as the one that undoes it.
+fn oriented(d: &mut Document, o: Orientation) -> Result<Done, ImagingError> {
+    if o == Orientation::Normal {
+        return Ok((Vec::new(), None));
+    }
+    d.orient(o)?;
+    Ok((vec![Rec::Orient(super::geom::inverse(o))], None))
 }
 
 #[cfg(test)]

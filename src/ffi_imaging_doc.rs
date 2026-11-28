@@ -195,7 +195,7 @@ pub(crate) fn new_doc(d: Document) -> *mut BkImgDoc {
     add(&DOCS, History::untracked(d)) as *mut BkImgDoc
 }
 
-fn with_doc(h: *const BkImgDoc, f: impl FnOnce(&Document) -> Result<i32, i32>) -> i32 {
+pub(crate) fn with_doc(h: *const BkImgDoc, f: impl FnOnce(&Document) -> Result<i32, i32>) -> i32 {
     irun(|| {
         let s = find(&DOCS, h as usize, "document")?;
         let d = lock(&s);

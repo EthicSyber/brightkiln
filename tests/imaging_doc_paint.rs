@@ -551,7 +551,7 @@ fn strokes_mixed_into_sessions_undo_and_redo_with_marks() {
             let n = hst.undo_count();
             if hst.apply(c).is_ok() && hst.undo_count() > n {
                 let after = hst.document().flatten(&Default::default()).unwrap();
-                if after.format() == before.format() {
+                if after.format() == before.format() && after.bounds() == before.bounds() {
                     assert_changes_marked(&before, &after, &hst.document().changed_since(st), "apply");
                 }
                 states.push(hst.document().clone());
@@ -563,7 +563,7 @@ fn strokes_mixed_into_sessions_undo_and_redo_with_marks() {
             let st = hst.document().stamp();
             hst.undo().unwrap();
             let after = hst.document().flatten(&Default::default()).unwrap();
-            if after.format() == before.format() {
+            if after.format() == before.format() && after.bounds() == before.bounds() {
                 assert_changes_marked(&before, &after, &hst.document().changed_since(st), "undo");
             }
         }

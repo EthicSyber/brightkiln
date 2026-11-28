@@ -6,14 +6,17 @@ use super::edit::{fill_fields, gradient_fields, shape_fields, stroke_fields, Sha
 use super::io::{one, payload, put_one, text_struct, variant, Ctx, Obj, Picture, Text};
 use super::{folder_of, header, layout, read_bytes, read_with, save_file, write_with, LoadOptions, Sources};
 use crate::data::{base64_decode, base64_encode, DataError, Document as DataDoc, Node, NodeId, Value};
+use crate::imaging::batch::Anchor;
 use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask, LayerSettings,
     LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke, StrokePoint, Tip, Wand,
 };
-use crate::imaging::doc::{Fill, Gradient, GradientKind, Shape, ShapeKind};
-use crate::imaging::{Depth, EncodeOptions, ImageMeta, Raster};
+use crate::imaging::doc::{Fill, Gradient, GradientKind, Resampling, Shape, ShapeKind};
+use crate::imaging::resample::Sampler;
+use crate::imaging::{Depth, EncodeOptions, ImageMeta, Orientation, Raster};
+use crate::surface::Rect;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -291,7 +294,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 21] = [
+const CMDS: [&str; 26] = [
     "insert",
     "remove",
     "move",
@@ -313,6 +316,11 @@ const CMDS: [&str; 21] = [
     "fill",
     "gradient",
     "shape",
+    "crop",
+    "canvas_size",
+    "image_size",
+    "orient",
+    "rotate",
 ];
 
 /// Every field a command may have; each command visits its own.
@@ -347,6 +355,14 @@ struct F {
     fill: Option<Fill>,
     gradient: Option<Gradient>,
     shape: Option<Shape>,
+    w: u32,
+    h: u32,
+    delete: bool,
+    selection: bool,
+    anchor: Anchor,
+    sampler: Sampler,
+    orientation: Orientation,
+    degrees: f64,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -452,10 +468,41 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
             o.opt("fields", &mut f.fields, &super::doc::MetaRec::default());
             o.opt("blobs", &mut f.blobs, &Vec::new());
         }
+        "crop" => {
+            o.opt("selection", &mut f.selection, &false);
+            if !f.selection {
+                o.req("x", &mut f.x);
+                o.req("y", &mut f.y);
+                o.req("w", &mut f.w);
+                o.req("h", &mut f.h);
+                let ok = f.w > 0 && f.h > 0 && f.w <= i32::MAX as u32 && f.h <= i32::MAX as u32;
+                o.check_all(ok, "a crop keeps at least one pixel");
+            }
+            o.opt("delete", &mut f.delete, &false);
+        }
+        "canvas_size" => {
+            o.req("w", &mut f.w);
+            o.req("h", &mut f.h);
+            o.opt("anchor", &mut f.anchor, &Anchor::Centre);
+            o.opt("delete", &mut f.delete, &false);
+        }
+        "image_size" => {
+            o.req("w", &mut f.w);
+            o.req("h", &mut f.h);
+            o.opt("sampler", &mut f.sampler, &Sampler::Lanczos3);
+        }
+        "orient" => o.req("orientation", &mut f.orientation),
+        "rotate" => {
+            o.req("degrees", &mut f.degrees);
+            o.opt("sampler", &mut f.sampler, &Sampler::Lanczos3);
+            let ok = f.degrees.is_finite();
+            o.check("degrees", ok, "an angle is a finite number");
+        }
         _ => o.req("bits", &mut f.bits),
     }
     o.opt("skip_ids", &mut f.skip, &0);
-    if !matches!(k, "insert" | "meta" | "depth" | "select") {
+    let canvas = matches!(k, "crop" | "canvas_size" | "image_size" | "orient" | "rotate");
+    if !canvas && !matches!(k, "insert" | "meta" | "depth" | "select") {
         o.check("id", id_ok(f.id), "a layer id is at least 1");
     }
     let ids_ok = f.ids.iter().all(|&i| i != 0);
@@ -540,6 +587,14 @@ fn build(k: &str, f: F) -> Command {
             s.mask = mask;
             Command::Stroke(s)
         }
+        "crop" => Command::Crop {
+            rect: (!f.selection).then_some(Rect { x: f.x, y: f.y, w: f.w as i32, h: f.h as i32 }),
+            delete: f.delete,
+        },
+        "canvas_size" => Command::CanvasSize { w: f.w, h: f.h, anchor: f.anchor, delete: f.delete },
+        "image_size" => Command::ImageSize { w: f.w, h: f.h, how: Resampling::with(f.sampler) },
+        "orient" => Command::Orient(f.orientation),
+        "rotate" => Command::Rotate { degrees: f.degrees, how: Resampling::with(f.sampler) },
         _ => Command::Replace { id, layer: f.layer.clone().map(|l| l.0).unwrap_or_else(|| Layer::group("")) },
     }
 }
@@ -639,6 +694,30 @@ fn split(r: &Recorded) -> (&'static str, F) {
         Command::Shape(v) => {
             (f.id, f.shape) = (v.id.get(), Some(v.clone()));
             "shape"
+        }
+        Command::Crop { rect, delete } => {
+            match rect {
+                Some(r) => (f.x, f.y, f.w, f.h) = (r.x, r.y, r.w.max(0) as u32, r.h.max(0) as u32),
+                None => f.selection = true,
+            }
+            f.delete = *delete;
+            "crop"
+        }
+        Command::CanvasSize { w, h, anchor, delete } => {
+            (f.w, f.h, f.anchor, f.delete) = (*w, *h, *anchor, *delete);
+            "canvas_size"
+        }
+        Command::ImageSize { w, h, how } => {
+            (f.w, f.h, f.sampler) = (*w, *h, how.sampler);
+            "image_size"
+        }
+        Command::Orient(o) => {
+            f.orientation = *o;
+            "orient"
+        }
+        Command::Rotate { degrees, how } => {
+            (f.degrees, f.sampler) = (*degrees, how.sampler);
+            "rotate"
         }
     };
     f.skip = r.skip;

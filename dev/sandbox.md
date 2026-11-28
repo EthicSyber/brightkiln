@@ -717,3 +717,26 @@ GitHub). None of this applies on the maintainer's Mac.
   allows it crate-wide (`src/lib.rs`), but every test file is its own crate. New tests use `as_chunks::<N>()` for a
   constant N (as `dev/rules.md` says), never `chunks_exact(N)`.
 
+## Geometry (0.34, 2d1)
+
+- The setup job (git, apt, pip, cbindgen, cargo-fuzz, `cargo check`) took about 6 minutes from a fresh sandbox.
+- `bool::then_some(x)` evaluates `x` first: `(x1 > x0).then_some(Rect { w: x1 - x0, .. })` overflowed in a debug
+  build when nothing was found (clippy's `unnecessary_lazy_evaluations` pushes towards it). Use `if` when the value
+  is only valid under the condition.
+- "A crop shows the old canvas's part" holds only for a rectangle inside the old canvas: layers kept outside it
+  (or reaching past it) show where the new canvas grows. Write a reference's extra checks for the case they hold.
+- cbindgen renames a parameter named `delete` to `delete_` (a C++ keyword): name it otherwise
+  (`delete_outside`).
+- Mixing geometry into `doc_fix::command` changed every older random session; they found a 2a bug (an
+  `edit_pixels` changing nothing kept a step a script lacked) through an empty raster a deleting crop made. The
+  older tests' mark checks compared flattenings of one format only: they now also need one size.
+- Debug-build timings: `imaging_doc_geom` about 65 s (the random sessions most of it), the history tests about
+  150 s, the paint and fill tests about 150 s each.
+- New Python methods need a line in `docs/reference.md`
+  (`test_docs.py::test_the_reference_describes_every_public_name`): run the whole of `test_docs.py`, not
+  `-k editor` (2d1's first tarball missed it).
+- Fuzzing 2d1 (`cargo fuzz build -O` of all targets took about 8 minutes, run alone): `session_script`, its
+  sessions now crossed with crops, canvas and image sizes, orientations and rotations, did about 4 runs/s on 27
+  seeds (24 random sessions behind a 1 byte, the demo's geometry, painting and selection scripts behind a 0 byte;
+  `-max_len=65536`): 2 497 runs in 10 minutes, no failure.
+

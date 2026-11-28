@@ -44,8 +44,12 @@ fn step_back(h: &mut History, view: &mut Renderer, redo: bool, what: &str) {
     assert!(done.unwrap(), "{what}");
     let d = h.document();
     let after = d.flatten(&Default::default()).unwrap();
-    if after.format() == before.format() {
+    if after.format() == before.format() && after.bounds() == before.bounds() {
         covered(&before, &after, &d.changed_since(s), what);
+    } else if after.bounds() != before.bounds() {
+        // a new canvas size marks every tile
+        let tiles = (d.width().div_ceil(TILE as u32) * d.height().div_ceil(TILE as u32)) as usize;
+        assert_eq!(d.changed_since(s).len(), tiles, "{what}: a new canvas size marks every tile");
     }
     let seen = view.render(d, d.bounds(), &Default::default()).unwrap();
     assert!(seen == after, "{what}: the renderer's tiles differ from the flattened document");
@@ -331,4 +335,41 @@ fn replacing_keeps_only_ids_the_document_gave() {
     let next = h.push(Layer::group("next")).unwrap();
     assert_eq!(next.get(), 3);
     assert_eq!(h.document().ids().len(), 3);
+}
+
+#[test]
+fn pixel_edits_that_change_nothing_make_no_step() {
+    // a fix (2d1): an `edit_pixels` or `edit_mask` whose closure changed no pixel kept a step, which a script of
+    // the session (recording only what changed) then lacked
+    let mut doc = Document::new(8, 8, Depth::U8).unwrap();
+    let id = doc.push(Layer::pixels("p", red(4, 4))).unwrap();
+    let empty = doc.push(Layer::pixels("empty", Raster::new(0, 0, PixelFormat::RGBA8).unwrap())).unwrap();
+    let m = brightkiln::imaging::doc::LayerMask::new(Raster::new(4, 4, PixelFormat::GREY8).unwrap(), 0, 0);
+    doc.edit(id, |l| l.mask = Some(m)).unwrap();
+    let mut h = History::new(doc.clone(), Default::default());
+    h.record();
+    let r = Rect { x: 0, y: 0, w: 1, h: 1 };
+    h.edit_pixels(id, r, |p| {
+        let same = p.get_pixel(0, 0).unwrap();
+        p.set_pixel(0, 0, same);
+        Ok(())
+    })
+    .unwrap();
+    h.edit_pixels(empty, r, |p| {
+        p.set_pixel(0, 0, [1.0, 0.0, 0.0, 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    h.edit_mask(id, r, |_| Ok(())).unwrap();
+    assert_eq!(h.undo_count(), 0);
+    h.edit_pixels(id, r, |p| {
+        p.set_pixel(0, 0, [0.0, 1.0, 0.0, 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(h.undo_count(), 1);
+    let script = h.take_script().unwrap();
+    let mut p = History::new(doc, Default::default());
+    script.play(&mut p, &Default::default()).unwrap();
+    assert_eq!(p.steps(), h.steps());
 }

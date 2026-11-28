@@ -7007,6 +7007,16 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   miter_limit=4, cap="butt", antialias=True)`, `imaging.Document.draw_ellipse(...)` (the same arguments),
   `imaging.Document.draw_polygon(layer, points, fill=None, stroke=None, ...)` and
   `imaging.Document.draw_line(layer, points, stroke=(0, 0, 0, 1), ...)`.
+- Geometry (0.34 2d1; each a step, changing every layer, mask and the selection with the canvas):
+  `imaging.Document.selection_bounds` (`(x, y, width, height)` holding every selected pixel, or None),
+  `imaging.Document.crop(x, y, width, height, delete=False)` (the rectangle may reach outside the canvas; with
+  `delete` the parts of rasters outside the new canvas are dropped),
+  `imaging.Document.crop_to_selection(delete=False)`, `imaging.Document.canvas_size(width, height, anchor="centre", delete=False)` (`anchor` one of `"top_left"`,
+  `"top"`, `"top_right"`, `"left"`, `"centre"`, `"right"`, `"bottom_left"`, `"bottom"`, `"bottom_right"`),
+  `imaging.Document.image_size(width, height, sampler="lanczos3")`, `imaging.Document.orient(orientation)`
+  (`"rotate90"`, `"rotate180"`, `"rotate270"`, `"mirror_horizontal"`, `"mirror_vertical"`, `"transpose"`,
+  `"transverse"`, `"normal"`; exact), `imaging.Document.rotate(degrees, sampler="lanczos3")` (clockwise, the
+  canvas growing to fit), `imaging.Document.flip_horizontal()` and `imaging.Document.flip_vertical()`.
 
 ### imaging.Layer
 

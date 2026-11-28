@@ -3490,6 +3490,11 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_fill` (from a pixel, by tolerance), `bk_img_doc_gradient` (linear or radial, stops, spread) and
   `bk_img_doc_shape` (a rectangle, an ellipse, a polygon or a line, filled and stroked with joins and caps; a
   polygon's or line's points as `x, y` float pairs).
+- Geometry (0.34 2d1; the canvas with every layer, mask and the selection, a step of the history each; settings
+  as JSON text): `bk_img_doc_selection_bounds`, `bk_img_doc_crop`, `_crop_to_selection` (pixels outside the new
+  canvas kept or dropped), `bk_img_doc_canvas_size` (`anchor`, `delete`), `bk_img_doc_image_size` (`sampler`),
+  `bk_img_doc_orient` (EXIF orientation 1 to 8, exact) and `bk_img_doc_rotate` (any angle, the canvas growing
+  to fit).
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

@@ -17,7 +17,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip", "openraster/scene.ora",
          "openraster/flat.png", "psd/scene.psd", "psd/composite.png", "history/edited.png", "history/undone.png",
          "history/redone.png", "history/session.json", "history/played.png", "selection/selection.png",
-         "selection/masked.png", "selection/session.json", "painting/painted.png", "painting/session.json"}
+         "selection/masked.png", "selection/session.json", "painting/painted.png", "painting/session.json",
+         "geometry/turned.png", "geometry/redone.png", "geometry/session.json"}
 
 
 def tree(folder):
@@ -68,6 +69,17 @@ def test_the_python_demo_writes_every_file(python_files):
     psd_lines, sel_lines = psd_lines[:sel], psd_lines[sel:]
     paint = next(i for i, l in enumerate(sel_lines) if l.startswith("brush: "))  # painting's lines (2c1)
     sel_lines, paint_lines = sel_lines[:paint], sel_lines[paint:]
+    geom = next(i for i, l in enumerate(paint_lines) if l.startswith("selection bounds: "))  # geometry's (2d1)
+    paint_lines, geom_lines = paint_lines[:geom], paint_lines[geom:]
+    assert geom_lines[:8] == ["selection bounds: 160x121 at 60,20", "crop with a margin: 340x212, 64064 bytes kept",
+                              "crop to the selection: 160x121, 602103 bytes kept",
+                              "canvas size: 200x141, 19424 bytes kept", "rotate 90: 141x200, 64 bytes kept",
+                              "flip horizontal: 141x200, 64 bytes kept", "rotate 15: 189x230, 137135 bytes kept",
+                              "image size: 150x160, 275357 bytes kept"]
+    assert geom_lines[8] == ("steps: select ellipse, crop, crop, canvas size, rotate canvas 90, "
+                             "flip canvas horizontal, rotate canvas, image size")
+    assert geom_lines[9] == "undone three times, redone once: 141x200"
+    assert geom_lines[10].endswith(" bytes, 12 entries") and geom_lines[11] == "played back: the same document"
     assert paint_lines[0] == "brush: 2 tiles, the layer now 512x512 at -192,-224"
     assert paint_lines[1:4] == ["eraser, 2 points: 1 tiles", "eraser, 3 points: 1 tiles", "eraser, 2 points: 2 tiles"]
     assert paint_lines[8:11] == ["fill: 1 tiles", "gradient: 2 tiles", "shapes: 2 tiles"]

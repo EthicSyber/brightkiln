@@ -333,7 +333,13 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
                 *id = f(id);
             }
         }
-        Command::SetMeta(_) | Command::SetDepth(_) => {}
+        Command::SetMeta(_)
+        | Command::SetDepth(_)
+        | Command::Crop { .. }
+        | Command::CanvasSize { .. }
+        | Command::ImageSize { .. }
+        | Command::Orient(_)
+        | Command::Rotate { .. } => {}
     }
     c
 }

@@ -4,12 +4,14 @@
 use super::io::{text_names, Obj};
 use super::options::read_obj;
 use crate::data::DataError;
+use crate::imaging::batch::Anchor;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
-    check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Sample, Shape,
-    ShapeKind, Spread, StrokeTool, Wand,
+    check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Resampling, Sample,
+    Shape, ShapeKind, Spread, StrokeTool, Wand,
 };
 use crate::imaging::path::{Cap, Join, LineStyle};
+use crate::imaging::resample::Sampler;
 
 text_names!(Combine, "combine", {
     Combine::Replace => "replace",
@@ -383,4 +385,32 @@ pub(crate) fn shape_from_text(text: &str, id: LayerId, points: Option<Vec<[f32; 
     let kind = ShapeKind::Polygon(points.unwrap_or_default());
     let v = read_obj(text, ShapeSet { shape: Shape::new(id, kind), points_given: given }, shape_fields)?;
     Ok(v.shape)
+}
+
+// ------------------------------------------------------------------ geometry (2d1)
+
+/// A canvas size's settings: where the old canvas goes, and whether pixels outside are dropped.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CanvasSet {
+    pub(crate) anchor: Anchor,
+    pub(crate) delete: bool,
+}
+
+fn canvas_fields(o: &mut Obj<'_, '_, '_>, v: &mut CanvasSet) {
+    o.opt("anchor", &mut v.anchor, &Anchor::Centre);
+    o.opt("delete", &mut v.delete, &false);
+}
+
+/// A canvas size's settings from option text (`{"anchor": "top_left", "delete": true}`).
+pub(crate) fn canvas_from_text(text: &str) -> Result<CanvasSet, DataError> {
+    read_obj(text, CanvasSet::default(), canvas_fields)
+}
+
+fn resampling_fields(o: &mut Obj<'_, '_, '_>, v: &mut Resampling) {
+    o.opt("sampler", &mut v.sampler, &Sampler::Lanczos3);
+}
+
+/// How a geometry operation resamples, from option text (`{"sampler": "bilinear"}`).
+pub(crate) fn resampling_from_text(text: &str) -> Result<Resampling, DataError> {
+    read_obj(text, Resampling::default(), resampling_fields)
 }

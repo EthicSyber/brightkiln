@@ -27,7 +27,12 @@ with hashes: a brush stroke with pen pressure on a new layer (it grows), an eras
 parts (each part's tiles counted), a clone of the sun, the far hill's mask painted, a colour picked and painted with
 an image tip, then (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and stroked, an
 ellipse, a polygon with round joins, a line with round caps); each step's changed tiles listed, the result flattened
-into painted.png, and the session saved as session.json and played back (its hashes checked).
+into painted.png, and the session saved as session.json and played back (its hashes checked). Then (2d1) geometry,
+in OUT_FOLDER/geometry, recorded with hashes: an ellipse selected and its bounds, the canvas cropped with a margin
+around it, cropped to the selection (what is outside dropped), grown with the old canvas at the bottom right, turned
+a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and resampled; each step's canvas and
+bytes kept listed, the result saved as turned.png, three steps undone and one redone (redone.png), and the session
+saved as session.json and played back.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -132,6 +137,7 @@ def run(out, threads=0):
     psd(doc, out, control, lines)
     selections(build(), out, control, threads, lines)
     painting(build(), out, control, threads, lines)
+    geometry(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -307,6 +313,55 @@ def painting(src, out, control, threads, lines):
     script.save(path)
     hashed = "with hashes" if script.has_hashes else "without hashes"
     lines.append("session.json: %d bytes, %d entries, %s" % (os.path.getsize(path), len(script), hashed))
+    played = src.copy()
+    imaging.Script.load(path).play(played, control=control)
+    lines.append("played back: %s document" % ("the same" if played == doc else "another"))
+
+
+def canvas_line(what, doc):
+    """The canvas's size and what the newest step keeps."""
+    w, h = doc.size
+    return "%s: %dx%d, %d bytes kept" % (what, w, h, doc.history.steps[-1].bytes)
+
+
+def geometry(src, out, control, threads, lines):
+    """Geometry (2d1): the canvas cropped, resized and turned, undone and redone, played back."""
+    folder = os.path.join(out, "geometry")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.start_recording(hashes=True)
+    doc.select_ellipse(60, 20, 160, 120.5)
+    x, y, w, h = doc.selection_bounds
+    lines.append("selection bounds: %dx%d at %d,%d" % (w, h, x, y))
+    # a margin around the canvas, then the selection's bounds with what is outside dropped
+    doc.crop(-10, -6, W + 20, H + 12)
+    lines.append(canvas_line("crop with a margin", doc))
+    doc.crop_to_selection(delete=True)
+    lines.append(canvas_line("crop to the selection", doc))
+    w, h = doc.size
+    doc.canvas_size(w + 40, h + 20, anchor="bottom_right")
+    lines.append(canvas_line("canvas size", doc))
+    doc.orient("rotate90")
+    lines.append(canvas_line("rotate 90", doc))
+    doc.flip_horizontal()
+    lines.append(canvas_line("flip horizontal", doc))
+    doc.rotate(15, sampler="bilinear")
+    lines.append(canvas_line("rotate 15", doc))
+    doc.image_size(150, 160)
+    lines.append(canvas_line("image size", doc))
+    imaging.save(os.path.join(folder, "turned.png"), doc.flatten(control=control))
+    lines.append("steps: " + ", ".join(s.name for s in doc.history.steps))
+    for _ in range(3):
+        doc.undo()
+    doc.redo()
+    lines.append("undone three times, redone once: %dx%d" % doc.size)
+    imaging.save(os.path.join(folder, "redone.png"), doc.flatten(control=control))
+    script = doc.take_script()
+    path = os.path.join(folder, "session.json")
+    script.save(path)
+    lines.append("session.json: %d bytes, %d entries" % (os.path.getsize(path), len(script)))
     played = src.copy()
     imaging.Script.load(path).play(played, control=control)
     lines.append("played back: %s document" % ("the same" if played == doc else "another"))

@@ -7,17 +7,21 @@ use brightkiln::imaging::adjust::{
     BrightnessContrast, ChannelMixer, ColorBalance, Curve, Curves, Exposure, Gamma, Greyscale, Hsl, Level, Levels,
     Posterize, Threshold, Vibrance, WhiteBalance,
 };
+use brightkiln::imaging::batch::Anchor;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
     Brush, ColorRange, Combine, Command, Content, Document, Fill, Gradient, GradientKind, Layer, LayerId, LayerMask,
-    LayerSettings, LayerSource, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, Tip, Wand,
+    LayerSettings, LayerSource, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint,
+    StrokeTool, Tip, Wand,
 };
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
+use brightkiln::imaging::resample::Sampler;
 use brightkiln::imaging::{
     Background, Chromaticities, ChunkPlace, ColorSpace, Density, DensityUnit, Depth, IccProfile, ImageMeta, Mode,
     Orientation, PixelFormat, Raster, RawChunk, RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
 };
+use brightkiln::Rect;
 
 /// A small deterministic generator (an LCG; the same numbers on every machine).
 pub struct Lcg(pub u64);
@@ -435,7 +439,8 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
     let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
     let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
     loop {
-        return match rng.below(25) {
+        return match rng.below(27) {
+            25 | 26 => geometry(rng, d),
             20 | 21 => match stroke(rng, d) {
                 Some(s) => Command::Stroke(s),
                 None => continue,
@@ -543,6 +548,46 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
                 _ => Command::SetMeta(ImageMeta::default()),
             },
         };
+    }
+}
+
+pub const ANCHORS: [Anchor; 9] = [
+    Anchor::TopLeft,
+    Anchor::Top,
+    Anchor::TopRight,
+    Anchor::Left,
+    Anchor::Centre,
+    Anchor::Right,
+    Anchor::BottomLeft,
+    Anchor::Bottom,
+    Anchor::BottomRight,
+];
+
+pub const SAMPLERS: [Sampler; 6] =
+    [Sampler::Nearest, Sampler::Bilinear, Sampler::CatmullRom, Sampler::Mitchell, Sampler::Lanczos3, Sampler::Box];
+
+/// A random geometry command (2d1) for the document as it is: crops (some to the selection, which may fail),
+/// canvas and image sizes, orientations and rotations, keeping canvases small (only shrinking past 200 x 150).
+pub fn geometry(rng: &mut Lcg, d: &Document) -> Command {
+    let (w, h) = (d.width(), d.height());
+    let big = w * h > 200 * 150;
+    let grow = |rng: &mut Lcg, n: u32| 1 + if big { rng.below(n) } else { rng.below(n + n / 2 + 8) };
+    let delete = rng.below(2) == 0;
+    let how = Resampling::with(SAMPLERS[rng.below(6) as usize]);
+    match rng.below(if big { 5 } else { 6 }) {
+        0 => {
+            let (cw, ch) = (grow(rng, w), grow(rng, h));
+            let (x, y) = (rng.below(w + 8) as i32 - 4, rng.below(h + 8) as i32 - 4);
+            Command::Crop { rect: Some(Rect { x, y, w: cw as i32, h: ch as i32 }), delete }
+        }
+        1 => Command::Crop { rect: None, delete },
+        2 => Command::CanvasSize { w: grow(rng, w), h: grow(rng, h), anchor: ANCHORS[rng.below(9) as usize], delete },
+        3 => Command::Orient(Orientation::from_exif(1 + rng.below(8) as u16).unwrap()),
+        4 => Command::ImageSize { w: grow(rng, w), h: grow(rng, h), how },
+        _ => {
+            let degrees = [-30.5, 12.0, 45.0, 90.0, 180.0, -90.0, 7.25, 360.0][rng.below(8) as usize];
+            Command::Rotate { degrees, how }
+        }
     }
 }
 

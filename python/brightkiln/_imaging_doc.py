@@ -263,6 +263,15 @@ _sig.update({
     "bk_img_doc_gradient": [_P, c_uint64, _B, _S],
     "bk_img_doc_shape": [_P, c_uint64, _B, _S, _PF, _S],
 })
+_sig.update({
+    "bk_img_doc_selection_bounds": [_P, POINTER(_Rect)],
+    "bk_img_doc_crop": [_P, c_int32, c_int32, _U, _U, c_uint8],
+    "bk_img_doc_crop_to_selection": [_P, c_uint8],
+    "bk_img_doc_canvas_size": [_P, _U, _U, _B, _S],
+    "bk_img_doc_image_size": [_P, _U, _U, _B, _S],
+    "bk_img_doc_orient": [_P, _U],
+    "bk_img_doc_rotate": [_P, ctypes.c_double, _B, _S],
+})
 for _n in _sig:
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _sig[_n]
@@ -274,6 +283,8 @@ BLEND_MODES = ("normal", "multiply", "screen", "overlay", "darken", "lighten", "
                "hard_light", "soft_light", "difference", "exclusion", "add", "subtract", "divide", "hue",
                "saturation", "color", "luminosity")
 _KINDS = {1: "pixels", 2: "group", 3: "adjustment"}
+_ORIENTATIONS = {"normal": 1, "mirror_horizontal": 2, "rotate180": 3, "mirror_vertical": 4, "transpose": 5,
+                 "rotate90": 6, "transverse": 7, "rotate270": 8}
 _DEPTHS = {8: 0, 16: 1}
 
 
@@ -878,6 +889,63 @@ class Document:
         c = (c_float * 4)()
         _check(_L.bk_img_doc_pick(self._handle, int(x), int(y), t, len(t), c))
         return tuple(c)
+
+    # ---------------------------------------------------------------- geometry (2d1)
+
+    @property
+    def selection_bounds(self):
+        """The smallest ``(x, y, width, height)`` holding every selected pixel, or None when nothing is."""
+        r = _Rect()
+        _check(_L.bk_img_doc_selection_bounds(self._handle, ctypes.byref(r)))
+        return (r.x, r.y, r.w, r.h) if r.w else None
+
+    def crop(self, x, y, width, height, delete=False):
+        """Crops the canvas to the `width` x `height` rectangle at (`x`, `y`) (it may reach outside the canvas,
+        which then grows there): every layer and mask moves by (-`x`, -`y`), the selection is cut to the new
+        canvas. With `delete`, the parts of rasters outside the new canvas are dropped; without, they are kept
+        outside it. One step named "crop"."""
+        _check(_L.bk_img_doc_crop(self._handle, int(x), int(y), _uint(width, "width"), _uint(height, "height"),
+                                  1 if delete else 0))
+
+    def crop_to_selection(self, delete=False):
+        """Crops the canvas to `selection_bounds` (as `crop`)."""
+        _check(_L.bk_img_doc_crop_to_selection(self._handle, 1 if delete else 0))
+
+    def canvas_size(self, width, height, anchor="centre", delete=False):
+        """Makes the canvas `width` x `height`, the old canvas placed in it by `anchor` ("top_left", "top",
+        "top_right", "left", "centre", "right", "bottom_left", "bottom", "bottom_right"; a middle rounded down),
+        as `crop` does. One step named "canvas size"."""
+        t = _text({"anchor": anchor, "delete": bool(delete)})
+        _check(_L.bk_img_doc_canvas_size(self._handle, _uint(width, "width"), _uint(height, "height"), t, len(t)))
+
+    def image_size(self, width, height, sampler="lanczos3"):
+        """Resamples the document to `width` x `height`: every layer and mask scaled about the canvas's top-left
+        corner with `sampler` ("nearest", "bilinear", "catmull_rom", "mitchell", "lanczos3", "box") on the stored
+        values, the selection with it (bilinear). One step named "image size"."""
+        t = _text({"sampler": sampler})
+        _check(_L.bk_img_doc_image_size(self._handle, _uint(width, "width"), _uint(height, "height"), t, len(t)))
+
+    def orient(self, orientation):
+        """Turns and mirrors the whole document exactly: "rotate90" (clockwise), "rotate180", "rotate270",
+        "mirror_horizontal", "mirror_vertical", "transpose", "transverse" (or "normal": nothing)."""
+        v = _ORIENTATIONS.get(orientation)
+        if v is None:
+            raise ValueError(f"unknown orientation {orientation!r} (expected one of {', '.join(_ORIENTATIONS)})")
+        _check(_L.bk_img_doc_orient(self._handle, v))
+
+    def rotate(self, degrees, sampler="lanczos3"):
+        """Turns the document by `degrees` clockwise about the canvas's centre, the canvas growing to fit (its new
+        corners transparent); multiples of 90 are exact (`orient`). One step named "rotate canvas"."""
+        t = _text({"sampler": sampler})
+        _check(_L.bk_img_doc_rotate(self._handle, float(degrees), t, len(t)))
+
+    def flip_horizontal(self):
+        """Mirrors the whole document left to right (`orient("mirror_horizontal")`)."""
+        self.orient("mirror_horizontal")
+
+    def flip_vertical(self):
+        """Mirrors the whole document top to bottom (`orient("mirror_vertical")`)."""
+        self.orient("mirror_vertical")
 
     # ---------------------------------------------------------------- files (1b1)
 

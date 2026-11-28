@@ -71,6 +71,7 @@
 mod bkimage;
 mod files;
 mod fill;
+mod geom;
 mod history;
 mod ora;
 mod paint;
@@ -88,6 +89,7 @@ pub use files::{
     Preview, SaveOptions,
 };
 pub use fill::{Fill, Gradient, GradientKind, Shape, ShapeKind, Spread};
+pub use geom::Resampling;
 pub use history::{Command, History, HistoryLimits, LayerSettings, StepInfo};
 pub use ora::{OraFile, OraOptions};
 pub(crate) use paint::check_brush;
@@ -99,12 +101,12 @@ pub(crate) use script::{Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
 pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};
 
-use super::batch::Step;
+use super::batch::{Anchor, Step};
 use super::composite::BlendMode;
 #[allow(unused_imports)] // named in the documentation
 use super::composite::PorterDuff;
 use super::convert::ConvertOptions;
-use super::{Depth, ImageMeta, ImagingError, Mode, PixelFormat, Raster, TILE};
+use super::{Depth, ImageMeta, ImagingError, Mode, Orientation, PixelFormat, Raster, TILE};
 use crate::surface::Rect;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -117,8 +117,25 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    (the pivot), a closed back-and-forth of two points is the line with its joins as caps, a lone point is a dot
    for round and square caps; tools touch: the fill the tiles of matching pixels, a gradient the tiles where
    something is selected, a shape the tiles its coverage reaches; opacity is `Composite::opacity`; Python names a
-   stroke's width `line_width`. 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and text layers; 2e
-   0.33's filters on layers inside the selection, previews on a thread with cancel and progress.
+   stroke's width `line_width`. 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and
+   text layers, in three tarballs (from d2b8fea): 2d1 the document's geometry (crop, crop to the selection, canvas
+   size, image size, orientations, rotation by any angle): **Done**; 2d2 layer transforms (free transform with
+   perspective through a new `resample::project`, move, layer flips and turns, the selection's contents, the
+   selection itself moved and transformed); 2d3 text layers. Choices made for 2d (from d2b8fea): crops and canvas
+   sizes keep what falls outside the new canvas unless `delete`; one default sampler, Lanczos 3, for layers and
+   masks, the selection bilinear (nearest when nearest is chosen); stored values (linear light with 4a); lossless
+   operations kept in the history as their parameters (undone by the inverse); masks linked by default (`parts`);
+   rotation by any angle grows the canvas to fit; image size leaves the density alone; layer flips and turns pivot
+   on the content's bounds, rounded down; text drawn from swash's outlines through the in-house rasterizer (0.35
+   replaces only where the outlines come from); fonts built in or embedded (`.bkimage` version 2 only with text
+   layers); perspective, lifting the selection's contents and painting refuse text layers until rasterized; text
+   last (2d3). Made in 2d1: `Resampling` (non-exhaustive, `Resampling::with`); a crop's rectangle may reach outside
+   the canvas (which grows there); `selection_bounds` is public (every pixel above 0); a crop or canvas size kept
+   as a shift still keeps the old selection (cutting it may lose part of it); resampled rasters go into their
+   fitted bounds (`Affine::bounds`), empty rasters stay empty at the origin; locked layers move with the canvas;
+   scripts write the five commands as objects (`{"orient": {"orientation": "rotate90"}}`); C names the drop flag
+   `delete_outside` (cbindgen renames `delete`). 2e 0.33's filters on layers inside the selection, previews on a
+   thread with cancel and progress.
 3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
    overlays; per-group caches of composed tiles); 3b menus, context menus, shortcuts, modal dialogs, a colour
    picker, a thumbnail grid; 3c the tool controller (events to commands, headless).
@@ -130,9 +147,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2d** (geometry: crop, canvas and image size, rotate, flip, free transform, move; text layers), in a fresh
-chat from 2c2's commit; each sub-piece checked with `scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole
-of piece 2 is done (after 2e), then push.
+Next: **2d2** (layer transforms: free transform with perspective, move, layer flips and turns, the selection's
+contents and the selection itself), in a fresh chat from 2d1's commit, then 2d3 (text layers); each sub-piece checked
+with `scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push.
 
 ## How pieces go (from 0.33)
 
@@ -316,4 +333,13 @@ Carried as they were at the release; the imaging points are where the editor may
   difference only (no anti-aliased edge, no gap closing), and reads the merged image by flattening the document
   (no renderer reuse: 3a). A gradient without a selection touches every canvas tile, so it grows a layer to the
   whole canvas.
-
+- 2d1: a crop or canvas size without `delete` keeps every raster whole (a later crop that grows the canvas shows
+  what was kept outside), so layers can lie far outside the canvas; resampled steps keep the old rasters (a large
+  document's image size or rotation can pass the byte limit and be dropped as oversize). The per-step hash does
+  not count the canvas size (as in 2c1: a crop of a document without layers or selection hashes the same). The
+  selection after a resample is bilinear whatever the sampler but nearest. `doc_fix::command` now makes geometry
+  commands too (two in 27), so the 2a to 2c random sessions run other sequences than before (still passing);
+  their whole-canvas mark checks skip steps that change the canvas size (which mark every tile, checked in
+  `imaging_doc_geom`). Image size scales about the canvas's corner, so layers off the canvas scale away from it.
+  C and Python pass orientations as EXIF numbers and names; there is no C call for a canvas size by an offset
+  (only an anchor; a crop takes any offset).

@@ -16884,6 +16884,72 @@ int32_t bk_img_script_free(BkImgScript *script);
 size_t bk_img_script_live_handles(void);
 
 /**
+ * The smallest rectangle holding every selected pixel into `*rect` (`w` and `h` 0 when nothing is selected).
+ */
+int32_t bk_img_doc_selection_bounds(const BkImgDoc *doc,
+                                    BkImgRect *rect);
+
+/**
+ * Crops the canvas to the `w` x `h` rectangle at `(x, y)` (canvas pixels; it may reach outside the canvas,
+ * which then grows there): every layer and mask moves by `(-x, -y)` and the selection is cut to the new canvas.
+ * With `delete_outside` not 0, the parts of rasters outside the new canvas are dropped; with 0 they are kept
+ * outside it. Fails for an empty rectangle and a canvas past `BK_MAX_PIXELS`.
+ */
+int32_t bk_img_doc_crop(BkImgDoc *doc,
+                        int32_t x,
+                        int32_t y,
+                        uint32_t w,
+                        uint32_t h,
+                        uint8_t delete_outside);
+
+/**
+ * Crops the canvas to the selection's bounds (`bk_img_doc_selection_bounds`), as `bk_img_doc_crop` does; fails
+ * when nothing is selected.
+ */
+int32_t bk_img_doc_crop_to_selection(BkImgDoc *doc,
+                                     uint8_t delete_outside);
+
+/**
+ * Makes the canvas `w` x `h`. `options` (UTF-8, `len` bytes; empty for the defaults) holds `anchor` (where the
+ * old canvas goes: `top_left`, `top`, `top_right`, `left`, `centre` (the default, a middle rounded down),
+ * `right`, `bottom_left`, `bottom`, `bottom_right`) and `delete` (drop the parts of rasters outside the new
+ * canvas, default false).
+ */
+int32_t bk_img_doc_canvas_size(BkImgDoc *doc,
+                               uint32_t w,
+                               uint32_t h,
+                               const char *options,
+                               size_t len);
+
+/**
+ * Resamples the document to a `w` x `h` canvas: every layer and mask is scaled about the canvas's top-left
+ * corner, the selection with it. `options` (UTF-8, `len` bytes; empty for the defaults) holds `sampler`
+ * (`nearest`, `bilinear`, `catmull_rom`, `mitchell`, `lanczos3`, the default, or `box`).
+ */
+int32_t bk_img_doc_image_size(BkImgDoc *doc,
+                              uint32_t w,
+                              uint32_t h,
+                              const char *options,
+                              size_t len);
+
+/**
+ * Turns and mirrors the whole document as EXIF `orientation` 1 to 8 says (6: a quarter turn clockwise, 2: a
+ * mirror left to right, ...), exactly: every layer and mask moves by whole pixels, the selection with them.
+ */
+int32_t bk_img_doc_orient(BkImgDoc *doc,
+                          uint32_t orientation);
+
+/**
+ * Turns the document by `degrees` clockwise about the canvas's centre, the canvas growing to fit; the corners
+ * the old canvas leaves are transparent. Multiples of 90 are exact (`bk_img_doc_orient`). `options` as for
+ * `bk_img_doc_image_size`.
+ */
+int32_t bk_img_doc_rotate(BkImgDoc *doc,
+                          double degrees,
+                          const char *options,
+                          size_t len);
+
+/**
  * A copy of the selection as a new grey raster handle at the document's depth into `*raster`, or null when
  * nothing is selected.
  */

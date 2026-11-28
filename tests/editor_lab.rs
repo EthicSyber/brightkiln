@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, and painting, 2c1 and 2c2). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, and geometry, 2d1). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -104,6 +104,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "files/preview.png",
             "files/scene.bkimage",
             "files/scene.jpg",
+            "geometry/redone.png",
+            "geometry/session.json",
+            "geometry/turned.png",
             "history/edited.png",
             "history/played.png",
             "history/redone.png",
@@ -200,7 +203,26 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         ]
     );
     assert!(lines[n + 48].starts_with("session.json: ") && lines[n + 48].ends_with(" bytes, 13 entries, with hashes"));
-    assert_eq!(lines[n + 49..], ["played back: the same document"]);
+    assert_eq!(lines[n + 49], "played back: the same document");
+    // geometry (2d1)
+    assert_eq!(
+        lines[n + 50..n + 60],
+        [
+            "selection bounds: 160x121 at 60,20",
+            "crop with a margin: 340x212, 64064 bytes kept",
+            "crop to the selection: 160x121, 602103 bytes kept",
+            "canvas size: 200x141, 19424 bytes kept",
+            "rotate 90: 141x200, 64 bytes kept",
+            "flip horizontal: 141x200, 64 bytes kept",
+            "rotate 15: 189x230, 137135 bytes kept",
+            "image size: 150x160, 275357 bytes kept",
+            "steps: select ellipse, crop, crop, canvas size, rotate canvas 90, flip canvas horizontal, rotate canvas, \
+             image size",
+            "undone three times, redone once: 141x200",
+        ]
+    );
+    assert!(lines[n + 60].starts_with("session.json: ") && lines[n + 60].ends_with(" bytes, 12 entries"));
+    assert_eq!(lines[n + 61..], ["played back: the same document"]);
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;
     assert_eq!((sel.width(), sel.height(), sel.format()), (320, 200, brightkiln::imaging::PixelFormat::GREY8));
     assert!(ta == tb, "the files differ between one thread and all");

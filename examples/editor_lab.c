@@ -29,7 +29,13 @@
  * three parts (each part's tiles counted), a clone of the sun, the far hill's mask painted, a colour picked and
  * painted with an image tip, then (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and
  * stroked, an ellipse, a polygon with round joins, a line with round caps); each step's changed tiles listed, the
- * result flattened into painted.png, and the session saved as session.json and played back (its hashes checked). examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * result flattened into painted.png, and the session saved as session.json and played back (its hashes checked).
+ * Then (2d1) geometry, in OUT_FOLDER/geometry, recorded with hashes: an ellipse selected and its bounds, the canvas
+ * cropped with a margin around it, cropped to the selection (what is outside dropped), grown with the old canvas at
+ * the bottom right, turned a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and
+ * resampled; each step's canvas and bytes kept listed, the result saved as turned.png, three steps undone and one
+ * redone (redone.png), and the session saved as session.json and played back. examples/editor_lab.rs (Rust) and
+ * python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
 #include <errno.h>
@@ -837,6 +843,86 @@ static void painting(BkImgDoc *src, size_t threads) {
     bk_img_doc_free(doc);
 }
 
+/* The canvas's size and what the newest step keeps. */
+static void canvas_line(BkImgDoc *doc, const char *what) {
+    uint32_t w = 0, h = 0, depth = 0;
+    check(bk_img_doc_info(doc, &w, &h, &depth), "info");
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    uint64_t bytes = 0;
+    step_name(doc, hi.undo_steps - 1, &bytes);
+    line("%s: %ux%u, %llu bytes kept", what, w, h, (unsigned long long)bytes);
+}
+
+static void geometry(BkImgDoc *src, size_t threads) {
+    make_dir(at("geometry"));
+    BkImgDoc *doc = NULL;
+    check(bk_img_doc_clone(src, &doc), "a copy");
+    check(bk_img_doc_history_on(doc, NULL), "history");
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    check(bk_img_doc_record_start_hashed(doc), "recording");
+    check(bk_img_doc_select_ellipse(doc, 60, 20, 160, 120.5f, BK_IMG_SELECT_REPLACE, 1), "ellipse");
+    BkImgRect b;
+    check(bk_img_doc_selection_bounds(doc, &b), "bounds");
+    line("selection bounds: %ux%u at %u,%u", b.w, b.h, b.x, b.y);
+    /* a margin around the canvas, then the selection's bounds with what is outside dropped */
+    check(bk_img_doc_crop(doc, -10, -6, W + 20, H + 12, 0), "crop");
+    canvas_line(doc, "crop with a margin");
+    check(bk_img_doc_crop_to_selection(doc, 1), "crop to the selection");
+    canvas_line(doc, "crop to the selection");
+    uint32_t w = 0, h = 0, depth = 0;
+    check(bk_img_doc_info(doc, &w, &h, &depth), "info");
+    const char *corner = "{\"anchor\": \"bottom_right\"}";
+    check(bk_img_doc_canvas_size(doc, w + 40, h + 20, corner, strlen(corner)), "canvas size");
+    canvas_line(doc, "canvas size");
+    check(bk_img_doc_orient(doc, 6), "rotate 90");
+    canvas_line(doc, "rotate 90");
+    check(bk_img_doc_orient(doc, 2), "flip");
+    canvas_line(doc, "flip horizontal");
+    const char *bilinear = "{\"sampler\": \"bilinear\"}";
+    check(bk_img_doc_rotate(doc, 15, bilinear, strlen(bilinear)), "rotate 15");
+    canvas_line(doc, "rotate 15");
+    check(bk_img_doc_image_size(doc, 150, 160, NULL, 0), "image size");
+    canvas_line(doc, "image size");
+    BkImgRaster *r = NULL;
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("geometry/turned.png", r);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    char steps[1024] = "steps: ";
+    for (size_t i = 0; i < hi.undo_steps + hi.redo_steps; i++) {
+        if (i) strncat(steps, ", ", sizeof steps - strlen(steps) - 1);
+        strncat(steps, step_name(doc, i, NULL), sizeof steps - strlen(steps) - 1);
+    }
+    line("%s", steps);
+    for (int k = 0; k < 3; k++) {
+        if (bk_img_doc_undo(doc) < 0) check(-1, "undo");
+    }
+    if (bk_img_doc_redo(doc) < 0) check(-1, "redo");
+    check(bk_img_doc_info(doc, &w, &h, &depth), "info");
+    line("undone three times, redone once: %ux%u", w, h);
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("geometry/redone.png", r);
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(doc, &script), "the script");
+    const char *path = at("geometry/session.json");
+    check(bk_img_script_save(script, path, strlen(path), 0), "session.json");
+    size_t entries = 0;
+    check(bk_img_script_info(script, NULL, NULL, NULL, &entries), "the script");
+    struct stat sb;
+    if (stat(path, &sb) != 0) check(BK_ERR_IO, "session.json");
+    line("session.json: %lld bytes, %zu entries", (long long)sb.st_size, entries);
+    bk_img_script_free(script);
+    check(bk_img_script_load(path, strlen(path), &script), "session.json");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    line("played back: %s document", bk_img_doc_equal(played, doc) == 1 ? "the same" : "another");
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_doc_free(doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -908,6 +994,9 @@ int main(int argc, char **argv) {
     bk_img_doc_free(fresh);
     fresh = build();
     painting(fresh, threads);
+    bk_img_doc_free(fresh);
+    fresh = build();
+    geometry(fresh, threads);
     bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");

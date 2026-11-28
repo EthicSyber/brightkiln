@@ -280,6 +280,32 @@
   points, 257 stops, bad styles); C and Python against Rust; a fuzz target (`stroke_outline`). `docs/editor.md`
   gains "Fills, gradients and shapes"; editor_lab adds a fill, a gradient and four shapes to its painting, in all
   three languages.
+- **Image editor**, piece 2d1: the document's geometry. `Document::crop` (a rectangle, which may reach outside the
+  canvas), `crop_to_selection` (`selection_bounds`: every pixel selected above 0), `canvas_size` (an `Anchor`, a
+  middle rounded down), `image_size` and `rotate` (any angle about the centre, the canvas growing to its fitted
+  bounds; multiples of 90° exact) resample every layer and mask through `resample::transform` into its fitted
+  bounds (`Resampling`: Lanczos 3 by default, stored values, no dither; transparent edges, masks' outside value;
+  the selection bilinear), and `orient` turns and mirrors the whole document by any EXIF `Orientation`, exactly
+  (whole pixels). Every layer, mask and the selection change with the canvas; adjustments and the metadata stay.
+  Crops and canvas sizes keep what falls outside the new canvas unless asked to `delete` it. Each is a step
+  (`crop`, `canvas size`, `image size`, `rotate canvas 90` / `180` / `270`, `flip canvas horizontal` /
+  `vertical`, `transpose canvas`, `transverse canvas`, `rotate canvas`); orientations, quarter turns and crops or
+  canvas sizes that drop nothing keep no pixels (undone by moving or turning back), the others the old layers
+  (tiles shared); a new canvas size marks every tile. Scripts record `crop`, `canvas_size`, `image_size`, `orient`
+  and `rotate` by their values. C: `bk_img_doc_selection_bounds`, `bk_img_doc_crop`, `_crop_to_selection`,
+  `bk_img_doc_canvas_size`, `bk_img_doc_image_size`, `bk_img_doc_orient` (EXIF 1 to 8), `bk_img_doc_rotate`
+  (settings as JSON text). Python: `Document.selection_bounds`, `crop`, `crop_to_selection`, `canvas_size`,
+  `image_size`, `orient`, `rotate`, `flip_horizontal`, `flip_vertical`. Tests: each operation against a
+  whole-canvas reference of its rule (rasters placed by maps built from turns, mirrors and moves, and resampled
+  through `transform`) on `doc_fix` documents of both depths with and without a selection, orientations also
+  against the turned flattening and their inverses; `doc_fix::command` makes them, so the random undo/redo
+  (every changed tile marked), script and fuzz sessions cover them; hashed scripts on 1 and 3 threads; hostile
+  values (empty and huge sizes, NaN and infinite angles, offsets past `i32`); C and Python against Rust.
+  `docs/editor.md` gains "Geometry"; editor_lab crops, grows, turns, mirrors, rotates and resamples a document and
+  plays the hashed session back, in all three languages.
+- **Fixed** (found by 2d1's sessions): `History::edit_pixels` and `edit_mask` kept a step when their closure
+  changed no pixel (an empty raster written outside, say), which a script of the session, recording only what
+  changed, then lacked; such an edit now makes no step, as every other change of nothing.
 
 ## 0.33.0 (2026-11-25)
 
