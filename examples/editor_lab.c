@@ -34,8 +34,13 @@
  * cropped with a margin around it, cropped to the selection (what is outside dropped), grown with the old canvas at
  * the bottom right, turned a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and
  * resampled; each step's canvas and bytes kept listed, the result saved as turned.png, three steps undone and one
- * redone (redone.png), and the session saved as session.json and played back. examples/editor_lab.rs (Rust) and
- * python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * redone (redone.png), and the session saved as session.json and played back. Then (2d2) layer transforms, in
+ * OUT_FOLDER/transforms, recorded with hashes: the sun and its stripes moved, the stripes turned a quarter turn, the
+ * hills flipped, the far hill's mask moved on its own, the sky tilted (a parallelogram) and the near hill put in
+ * perspective (a quad), a rectangle of the sky moved and squeezed into a quad, the selection moved and scaled; what
+ * each layer shows listed, the result saved as transformed.png, each step's bytes kept listed, three steps undone
+ * and one redone (redone.png), and the session saved as session.json and played back. examples/editor_lab.rs (Rust)
+ * and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
 #include <errno.h>
@@ -923,6 +928,125 @@ static void geometry(BkImgDoc *src, size_t threads) {
     bk_img_doc_free(doc);
 }
 
+/* What a layer's parts show ("both", "content" or "mask"), as a line. */
+static void shows(BkImgDoc *doc, const char *what, uint64_t id, const char *parts) {
+    char opts[64];
+    snprintf(opts, sizeof opts, "{\"parts\": \"%s\"}", parts);
+    int32_t b[4];
+    check(bk_img_doc_content_bounds(doc, id, opts, strlen(opts), b), "bounds");
+    if (b[2] == 0) {
+        line("%s: shows nothing", what);
+    } else {
+        line("%s: shows %dx%d at %d,%d", what, b[2], b[3], b[0], b[1]);
+    }
+}
+
+/* The selection's bounds, as a line. */
+static void selection_line(BkImgDoc *doc, const char *what) {
+    BkImgRect b;
+    check(bk_img_doc_selection_bounds(doc, &b), "bounds");
+    if (b.w == 0) {
+        line("%s: nothing selected", what);
+    } else {
+        line("%s: selection %ux%u at %u,%u", what, b.w, b.h, b.x, b.y);
+    }
+}
+
+/* The map taking the rectangle (x, y, w, h) onto four corners. */
+static void quad(double x, double y, double w, double h, const double corners[8], double map[9]) {
+    const double rect[4] = {x, y, w, h};
+    check(bk_img_projective_quad(rect, corners, map), "a quad");
+}
+
+static void transforms(BkImgDoc *src, size_t threads) {
+    make_dir(at("transforms"));
+    BkImgDoc *doc = NULL;
+    check(bk_img_doc_clone(src, &doc), "a copy");
+    check(bk_img_doc_history_on(doc, NULL), "history");
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    check(bk_img_doc_record_start_hashed(doc), "recording");
+    const uint64_t sky = 1, sun = 2, stripes = 3, hills = 4, far = 5, near = 6;
+    check(bk_img_doc_translate(doc, sun, -40, 25, NULL, 0), "move");
+    shows(doc, "move the sun", sun, "both");
+    check(bk_img_doc_translate(doc, stripes, -40, 25, NULL, 0), "move");
+    shows(doc, "move the stripes with it", stripes, "both");
+    check(bk_img_doc_orient_layer(doc, stripes, 6, NULL, 0), "turn");
+    shows(doc, "turn the stripes", stripes, "both");
+    check(bk_img_doc_orient_layer(doc, hills, 2, NULL, 0), "flip");
+    shows(doc, "flip the hills", hills, "both");
+    const char *mask = "{\"parts\": \"mask\"}";
+    check(bk_img_doc_translate(doc, far, 40, 0, mask, strlen(mask)), "move the mask");
+    shows(doc, "move the far hill's mask", far, "mask");
+    double map[9];
+    const double tilt[8] = {16, -8, 336, 8, 320, 216, 0, 200};
+    quad(0, 0, 320, 200, tilt, map);
+    const char *bilinear = "{\"sampler\": \"bilinear\"}";
+    check(bk_img_doc_transform(doc, sky, map, bilinear, strlen(bilinear)), "tilt");
+    shows(doc, "tilt the sky", sky, "both");
+    const double keystone[8] = {40, 140, 280, 140, 320, 200, 0, 200};
+    quad(0, 140, 320, 60, keystone, map);
+    check(bk_img_doc_transform(doc, near, map, NULL, 0), "perspective");
+    shows(doc, "near hill in perspective", near, "both");
+    check(bk_img_doc_select_rect(doc, 20, 20, 80, 50, BK_IMG_SELECT_REPLACE, 0), "rectangle");
+    check(bk_img_doc_move_selected(doc, sky, 0, 30, 10), "move the contents");
+    selection_line(doc, "move a part of the sky");
+    const double squeeze[8] = {60, 30, 120, 35, 130, 80, 50, 80};
+    quad(50, 30, 80, 50, squeeze, map);
+    check(bk_img_doc_transform_selected(doc, sky, 0, map, NULL, 0), "squeeze");
+    selection_line(doc, "squeeze it");
+    check(bk_img_doc_select_translate(doc, -10, 5), "move the selection");
+    selection_line(doc, "move the selection");
+    const double grow[6] = {1.5, 0, 0, 0, 1.5, 0};
+    check(bk_img_projective_from_affine(grow, map), "a scale");
+    check(bk_img_doc_select_transform(doc, map, 1), "scale the selection");
+    selection_line(doc, "scale the selection");
+    BkImgRaster *r = NULL;
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("transforms/transformed.png", r);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    char steps[1024] = "steps: ", kept[1024] = "kept: ";
+    for (size_t i = 0; i < hi.undo_steps + hi.redo_steps; i++) {
+        uint64_t bytes = 0;
+        if (i) {
+            strncat(steps, ", ", sizeof steps - strlen(steps) - 1);
+            strncat(kept, ", ", sizeof kept - strlen(kept) - 1);
+        }
+        strncat(steps, step_name(doc, i, &bytes), sizeof steps - strlen(steps) - 1);
+        char n[32];
+        snprintf(n, sizeof n, "%llu", (unsigned long long)bytes);
+        strncat(kept, n, sizeof kept - strlen(kept) - 1);
+    }
+    line("%s", steps);
+    line("%s", kept);
+    for (int k = 0; k < 3; k++) {
+        if (bk_img_doc_undo(doc) < 0) check(-1, "undo");
+    }
+    if (bk_img_doc_redo(doc) < 0) check(-1, "redo");
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    line("undone three times, redone once: %zu to undo", (size_t)hi.undo_steps);
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("transforms/redone.png", r);
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(doc, &script), "the script");
+    const char *path = at("transforms/session.json");
+    check(bk_img_script_save(script, path, strlen(path), 0), "session.json");
+    size_t entries = 0;
+    check(bk_img_script_info(script, NULL, NULL, NULL, &entries), "the script");
+    struct stat sb;
+    if (stat(path, &sb) != 0) check(BK_ERR_IO, "session.json");
+    line("session.json: %lld bytes, %zu entries", (long long)sb.st_size, entries);
+    bk_img_script_free(script);
+    check(bk_img_script_load(path, strlen(path), &script), "session.json");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    line("played back: %s document", bk_img_doc_equal(played, doc) == 1 ? "the same" : "another");
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_doc_free(doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -997,6 +1121,9 @@ int main(int argc, char **argv) {
     bk_img_doc_free(fresh);
     fresh = build();
     geometry(fresh, threads);
+    bk_img_doc_free(fresh);
+    fresh = build();
+    transforms(fresh, threads);
     bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");

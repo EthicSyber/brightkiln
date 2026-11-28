@@ -740,3 +740,40 @@ GitHub). None of this applies on the maintainer's Mac.
   seeds (24 random sessions behind a 1 byte, the demo's geometry, painting and selection scripts behind a 0 byte;
   `-max_len=65536`): 2 497 runs in 10 minutes, no failure.
 
+
+## Layer transforms (0.34, 2d2)
+
+- The setup job (git, apt, pip, cbindgen, cargo-fuzz, `cargo check`) took about 2 minutes from a fresh sandbox
+  (packages cached).
+- The perspective sampler's first form (the Jacobian's window, capped) failed the reference example at once: near
+  the horizon a pixel a few pixels outside a steep quad got a window thousands of source pixels wide, which both
+  reaches the image and passes the window cap. A numeric probe in Python (the window's size and the singular values
+  per pixel of the failing frame) showed it in a minute: write one before changing the rule. Two rules fixed it: the
+  window mapped back to the output (the linear model's own picture of the pixel) tested against the quad of mapped
+  pixel centres, and singular values held at 1/128.
+- numpy's SVD of a map that shrinks nothing gives `V·I·Vᵀ` a rounding away from the identity, which flipped a box
+  kernel's half-way tap in the reference: a footprint whose clamped values are all 1 is the identity exactly.
+- The whole-canvas references and the random sessions (moves, transforms, turns, the selection's contents mixed into
+  every other command) passed on their first run; the hand-written cases caught wrong expectations only (a turn back
+  lands a pixel away when the box's sides differ by an odd number; floats in script text are written `0.0`).
+- Mixing the new commands into `doc_fix::command` and `select_op` broke two older tests that were not about 2d2:
+  `imaging_doc_select`'s reference panics on ops it does not know (it needs every new `SelectOp`), and
+  `hostile_scripts_fail_cleanly` counted a cut of only the closing newline as a damaged script. Adding a batch step
+  breaks `ffi_imaging_ops::every_step_through_c_is_the_rust_step` (every step needs a sample text) and the step
+  counts in `batch/text/tests.rs`; grep for `STEP_NAMES` and `bk_img_step_count` when adding one.
+- A test file edited while a check job compiles runs as it was (`ffi_imaging_ops` failed on the old list): finish
+  edits, then start the job, and run `rustfmt --check` before starting it, not after.
+- Clippy 1.97 and 1.91 flag `!(w > 0.0)` (`neg_cmp_op_on_partial_ord`): a small `front(w)` reads better anyway;
+  `bool::then(|| (a as i32, b as i32))` is `unnecessary_lazy_evaluations` (casts are cheap: `then_some`), and an
+  enum holding a `Layer` next to small variants is `large_enum_variant` (box it).
+- Fuzzing 2d2 (`cargo fuzz build -O` of all targets took about 6.5 minutes, run alone): `projective_transform` did
+  about 84 runs/s on 32 random seeds of 80 to 160 bytes: 54 288 runs in 11 minutes, no failure; its two slow units
+  (up to 61 s) were affine maps (the `transform` route) shrinking a 1 x 1 image some 6 000 times with a clamped
+  edge, so every pixel reads a window near the 2²² cap: `transform`'s own cost, unchanged, not the perspective
+  sampler's. `session_script`, its sessions now crossed with moves, free transforms, turns and the selection's
+  contents, did about 4.5 runs/s on 27 seeds (24 random sessions behind a 1 byte, the demo's transform, geometry and
+  painting scripts behind a 0 byte): 2 707 runs in 10 minutes, no failure.
+- The Mac's `test_quick.sh` found that the nearest-pick reference of `project` was too strict: with whole-number quad
+  corners some mapped centres land on a pixel border, and numpy's inverse (Accelerate's LAPACK on the Mac) rounds
+  apart from the library's, so `floor` picks the neighbour. The x86 sandbox happened to agree. Picks whose centre
+  lies within 1e-7 of a border may take either side; compare exactly everywhere else.

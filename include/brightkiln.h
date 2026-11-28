@@ -4099,6 +4099,31 @@ typedef struct BkGpuImage BkGpuImage;
 typedef struct Mods Mods;
 
 /**
+ * A projective map from source to output coordinates (a perspective): `x' = (a·x + b·y + c) / w`,
+ * `y' = (d·x + e·y + f) / w`, with `w = g·x + h·y + i`.
+ *
+ * Coordinates are pixel-area coordinates, as for [`Affine`]. A point is mapped only where `w > 0` (in front of the
+ * horizon, the line `w = 0`); a matrix and its negative are therefore different maps here. With `g = h = 0` and
+ * `i > 0` the map is affine ([`Projective::to_affine`]).
+ *
+ * ```
+ * use brightkiln::imaging::resample::{Affine, Projective};
+ *
+ * // the 4 x 2 rectangle onto a quad whose top edge is shorter
+ * let m = Projective::quad([0.0, 0.0, 4.0, 2.0], [[1.0, 0.0], [3.0, 0.0], [4.0, 2.0], [0.0, 2.0]]).unwrap();
+ * let (x, y) = m.apply(4.0, 0.0).unwrap();
+ * assert!((x - 3.0).abs() < 1e-12 && y.abs() < 1e-12);
+ * assert!(m.to_affine().is_none());
+ * let back = m.inverse().unwrap().apply(x, y).unwrap();
+ * assert!((back.0 - 4.0).abs() < 1e-12 && back.1.abs() < 1e-12);
+ * // a parallelogram gives an affine map exactly
+ * let p = Projective::quad([0.0, 0.0, 4.0, 2.0], [[1.0, 0.0], [5.0, 0.0], [4.0, 2.0], [0.0, 2.0]]).unwrap();
+ * assert_eq!(p.to_affine(), Some(Affine { a: 1.0, b: -0.5, c: 1.0, d: 0.0, e: 1.0, f: 0.0 }));
+ * ```
+ */
+typedef struct Projective Projective;
+
+/**
  * An RGBA image in memory that the software renderer draws on, with a clip rectangle.
  */
 typedef struct BkSurface BkSurface;
@@ -7811,6 +7836,8 @@ typedef struct {
   void (*release)(void *user);
 } BkDisplayFrameFn;
 #endif
+
+
 
 
 
@@ -17096,6 +17123,115 @@ int32_t bk_img_doc_selection_to_alpha(BkImgDoc *doc,
  */
 int32_t bk_img_doc_set_threads(BkImgDoc *doc,
                                uint32_t threads);
+
+/**
+ * The map of the affine `[a, b, c, d, e, f]` (x' = a·x + b·y + c, y' = d·x + e·y + f) into `out[9]`.
+ */
+int32_t bk_img_projective_from_affine(const double *affine,
+                                      double *out);
+
+/**
+ * The map taking the rectangle `rect[4]` (`x, y, w, h`) onto the quad `corners[8]` (`x, y` of the corners the
+ * rectangle's top-left, top-right, bottom-right and bottom-left go to) into `out[9]`; affine exactly when the quad
+ * is a parallelogram. Fails for a rectangle without area, numbers that are not finite, three corners on a line
+ * and quads that fold over.
+ */
+int32_t bk_img_projective_quad(const double *rect,
+                               const double *corners,
+                               double *out);
+
+/**
+ * The map `first` followed by `next` into `out[9]` (which may be either of them).
+ */
+int32_t bk_img_projective_then(const double *first, const double *next, double *out);
+
+/**
+ * The map undoing `map` into `out[9]` (which may be `map`); fails for a singular or non-finite map.
+ */
+int32_t bk_img_projective_inverse(const double *map, double *out);
+
+/**
+ * Where `map` takes the point `(x, y)`, into `out[2]`; fails behind the horizon (w ≤ 0).
+ */
+int32_t bk_img_projective_apply(const double *map, double x, double y, double *out);
+
+/**
+ * The smallest rectangle holding what parts of layer `id` show (pixels with alpha above 0, mask values other than
+ * the mask's outside value) into `rect[4]` (`x, y, w, h`; `w` and `h` 0 when nothing shows). `options` (UTF-8,
+ * `len` bytes; empty for the default) holds `parts`: `both` (the default), `content` or `mask`.
+ */
+int32_t bk_img_doc_content_bounds(const BkImgDoc *doc,
+                                  uint64_t id,
+                                  const char *options,
+                                  size_t len,
+                                  int32_t *rect);
+
+/**
+ * Moves parts of layer `id` by `(dx, dy)` whole pixels (a group every layer in it, an adjustment its mask).
+ * `options` as for `bk_img_doc_content_bounds`. Fails for a locked layer (or one holding a locked layer) and
+ * parts it lacks.
+ */
+int32_t bk_img_doc_translate(BkImgDoc *doc,
+                             uint64_t id,
+                             int32_t dx,
+                             int32_t dy,
+                             const char *options,
+                             size_t len);
+
+/**
+ * Maps parts of layer `id` through `map[9]` (canvas to canvas), every raster resampled into its fitted bounds.
+ * `options` holds `sampler` (`nearest`, `bilinear`, `catmull_rom`, `mitchell`, `lanczos3`, the default, or
+ * `box`) and `parts`. A map moving by whole pixels is `bk_img_doc_translate`.
+ */
+int32_t bk_img_doc_transform(BkImgDoc *doc,
+                             uint64_t id,
+                             const double *map,
+                             const char *options,
+                             size_t len);
+
+/**
+ * Turns and mirrors parts of layer `id` as EXIF `orientation` 1 to 8 says, exactly, about the box of what it
+ * shows (the turned box keeps its centre, rounded down). `options` holds `parts`.
+ */
+int32_t bk_img_doc_orient_layer(BkImgDoc *doc,
+                                uint64_t id,
+                                uint32_t orientation,
+                                const char *options,
+                                size_t len);
+
+/**
+ * Moves the selected part of layer `id`'s pixels (its mask with `mask` not 0) by `(dx, dy)` whole pixels, the
+ * selection with it; fails when nothing is selected.
+ */
+int32_t bk_img_doc_move_selected(BkImgDoc *doc,
+                                 uint64_t id,
+                                 uint8_t mask,
+                                 int32_t dx,
+                                 int32_t dy);
+
+/**
+ * Lifts the selected part of layer `id`'s pixels (its mask with `mask` not 0), maps it through `map[9]` and
+ * composites it over what is left, the selection mapped with it. `options` holds `sampler`.
+ */
+int32_t bk_img_doc_transform_selected(BkImgDoc *doc,
+                                      uint64_t id,
+                                      uint8_t mask,
+                                      const double *map,
+                                      const char *options,
+                                      size_t len);
+
+/**
+ * Moves the selection by `(dx, dy)` whole pixels.
+ */
+int32_t bk_img_doc_select_translate(BkImgDoc *doc, int32_t dx, int32_t dy);
+
+/**
+ * Maps the selection through `map[9]` onto the canvas, bilinearly (with the nearest pixel when `nearest` is not
+ * 0).
+ */
+int32_t bk_img_doc_select_transform(BkImgDoc *doc,
+                                    const double *map,
+                                    uint8_t nearest);
 
 #if defined(BK_GPU)
 /**

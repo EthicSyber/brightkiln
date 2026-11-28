@@ -242,6 +242,47 @@ module others will reuse.
   takes a new canvas size as every tile marked), `tests/ffi_imaging_doc_geom.rs`,
   `python/tests/test_imaging_doc_geom.py`; `doc_fix::geometry` (and `command` uses it).
 
+## Layer transforms and perspective (`imaging/doc/xform.rs`, `imaging/resample/project.rs`, 0.34 2d2)
+
+- `resample/project.rs`: `Projective` (public fields `a`..`i`; `quad` by Heckbert's square-to-quad after the
+  rectangle onto the unit square, a parallelogram built as an `Affine` exactly; `inverse` is the adjugate over the
+  determinant, so its third coordinate at a mapped point is one over the forward `w`; `apply3` / `in_front` crate
+  helpers) and `project`: affine maps go to `transform` (so they are its bytes); else `perspective` (crate-private,
+  also run on affine maps by a lib test) with its own `nearest` (a closure-free copy of transform's pick) and
+  `Sampling`: per tile, every pixel's `Px` first (edge, or the window: centre, `Footprint::of_at_least(J, 1/128)`,
+  first and last rows and columns), then blocks read the union of their pixels' windows (split past `BLOCK` as
+  transform's), weights as transform's 2D sampler (same order of sums). Wholly outside: transform's box test, or
+  `misses` (the window's parallelogram mapped by `J` around the output centre against `pixel_quad`, by
+  `separated`'s eight edge normals). transform.rs shares `empty_frame`, `pick_index` and its constants.
+- `Footprint::of_at_least` (affine.rs) is `of` with the singular values held at a floor (a copy, so `transform`'s
+  path is untouched). The `project` batch step (`Step::Project`, `steps::projective` reading `matrix` or `quad`);
+  `text::header_up_to` and `steps_version` write a pipeline or batch holding it as version 2.
+- `doc/xform.rs` (a child module of `doc`): `Parts`, the walk over a layer's rasters (`visit`: a pixel layer's
+  pixels or a group's every raster, then the layer's own mask), `check_parts`, `check_unlocked`, `visible` (the box
+  of what a raster shows, all-zero (or all-0xff for revealing masks) tiles skipped), `content_bounds`,
+  `translate` / `shift_layer` (no checks, the undo), `transform_with` (a whole-pixel map becomes `shift_layer`,
+  `Moved::Shifted`; else every raster `geom::mapped_by`, `Moved::Replaced(old)`), `orient_layer_with` /
+  `turn_layer` (rasters turned inside a box `from`, the turned box's corner at `to`: what both doing and undoing
+  use), `lifted` (lift and remainder by `select::sub_code`, the remainder written where the target is, the lifted
+  part `mapped_by`, `paint::grow_to` only when it reaches outside, one `composite`), `mapped_selection` (the
+  selection's bounds cropped and mapped onto the canvas). `geom::mapped_by` is `mapped` for affine maps, else
+  `project` into `Projective::bounds`. `paint::grow_to` is `Painter::grow`'s body, shared.
+- History: `Command::Translate`, `Transform`, `OrientLayer`, `MoveSelected` (run as `TransformSelected` with the
+  move), `TransformSelected`; `Rec::Translate` and `Rec::OrientLayer` (values only), `Rec::Replace` for free
+  transforms, `Rec::Paint` plus `Rec::Selection` for the contents. `SelectOp::Translate` (`shifted_selection`) and
+  `SelectOp::Transform` go through `select`'s `selected`. Script text: `translate`, `transform`, `orient_layer`,
+  `move_selected`, `transform_selected` in `session.rs` (fields `dx`, `dy`, `parts`, `matrix`, `on_mask` written as
+  `mask`), selection ops `translate` / `transform` (`SelXformT`); `Parts`' names and `xform_from_text` (C's
+  settings) in `batch/text/edit.rs`.
+- C: `src/ffi_imaging_doc_xform.rs` (maps as nine doubles through `doubles` / `put`). Python: `imaging.Projective`
+  in `imaging.py` (the step methods turn one into its nine numbers), the "layer transforms (2d2)" part of
+  `Document` in `_imaging_doc.py`.
+- Tests: `tests/imaging_doc_xform.rs` (`ref_translate`, `ref_transform`, `ref_orient`, `ref_lifted`: the rules with
+  public calls; sessions; scripts; hostile values), `tests/imaging_project.rs`, `tests/ffi_imaging_doc_xform.rs`,
+  `python/tests/test_imaging_doc_xform.py`, the per-pixel reference in `python/tests/test_resample_reference.py`
+  (`project.json` from `examples/resample_reference.rs`); `doc_fix::projective`, `parts`, `layer_transform` (and
+  `command` and `select_op` use them); fuzz `projective_transform`.
+
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 
 - `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte

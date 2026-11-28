@@ -182,8 +182,13 @@ impl Sources {
 
 /// The first two keys of a document: its kind and version.
 fn header(o: &mut Obj<'_, '_, '_>, kind: &'static str) {
+    header_up_to(o, kind, 1, 1);
+}
+
+/// [`header`] for a kind read up to version `max`, written as version `write`.
+pub(super) fn header_up_to(o: &mut Obj<'_, '_, '_>, kind: &'static str, max: u32, write: u32) {
     let mut f = kind.to_string();
-    let mut v = 1u32;
+    let mut v = write;
     if o.reading() {
         o.know(&["format", "version"]);
         let doc = o.node_of("format");
@@ -193,22 +198,42 @@ fn header(o: &mut Obj<'_, '_, '_>, kind: &'static str) {
         };
         o.req("format", &mut f);
         o.check("format", f == kind, &format!("expected format \"{kind}\", found \"{f}\""));
+        let reads = if max == 1 { "version 1".to_string() } else { format!("versions 1 to {max}") };
         if o.node_of("version").is_none() {
-            o.check_all(false, &format!("missing key \"version\" (this brightkiln reads {kind} version 1)"));
+            o.check_all(false, &format!("missing key \"version\" (this brightkiln reads {kind} {reads})"));
             return;
         }
         let _ = fnode;
         o.req("version", &mut v);
-        o.check("version", v == 1, &format!("unknown {kind} version {v} (this brightkiln reads version 1)"));
+        let msg = if max == 1 {
+            format!("unknown {kind} version {v} (this brightkiln reads version 1)")
+        } else {
+            format!("unknown {kind} version {v} (made by a newer brightkiln? this one reads {reads})")
+        };
+        o.check("version", (1..=max).contains(&v), &msg);
     } else {
         o.req("format", &mut f);
         o.req("version", &mut v);
     }
 }
 
+/// The newest pipeline version: 2 holds the `project` step (0.34 2d2).
+pub(super) const PIPELINE_VERSION: u32 = 2;
+
+/// The version a list of steps is written as: 1 unless a step needs a newer one, so older readers read every
+/// document they can.
+pub(super) fn steps_version(steps: &[Step]) -> u32 {
+    if steps.iter().any(|s| matches!(s, Step::Project { .. })) {
+        2
+    } else {
+        1
+    }
+}
+
 /// A pipeline document's keys.
 fn pipeline_doc(o: &mut Obj<'_, '_, '_>, p: &mut Pipeline) {
-    header(o, "brightkiln_pipeline");
+    let write = steps_version(&p.steps);
+    header_up_to(o, "brightkiln_pipeline", PIPELINE_VERSION, write);
     o.req("steps", &mut p.steps);
 }
 

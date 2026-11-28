@@ -184,6 +184,7 @@ const STEPS: &[&str] = &[
     r#"{"alpha_from_grey": {"grey": "grey"}}"#,
     r#"{"meta": {"set_text": {"key": "Title", "value": "x"}}}"#,
     r#"{"meta": {"set_icc": {"file": "icc", "name": "mine"}}}"#,
+    r#"{"project": {"matrix": [1, 0.1, 0, 0, 1, 0, 0.002, 0.001, 1], "sampler": "mitchell"}}"#,
 ];
 
 struct Pics {

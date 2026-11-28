@@ -7,8 +7,8 @@ use crate::data::DataError;
 use crate::imaging::batch::Anchor;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
-    check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Resampling, Sample,
-    Shape, ShapeKind, Spread, StrokeTool, Wand,
+    check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Parts, Resampling,
+    Sample, Shape, ShapeKind, Spread, StrokeTool, Wand,
 };
 use crate::imaging::path::{Cap, Join, LineStyle};
 use crate::imaging::resample::Sampler;
@@ -413,4 +413,23 @@ fn resampling_fields(o: &mut Obj<'_, '_, '_>, v: &mut Resampling) {
 /// How a geometry operation resamples, from option text (`{"sampler": "bilinear"}`).
 pub(crate) fn resampling_from_text(text: &str) -> Result<Resampling, DataError> {
     read_obj(text, Resampling::default(), resampling_fields)
+}
+
+text_names!(Parts, "parts", { Parts::Both => "both", Parts::Content => "content", Parts::Mask => "mask" });
+
+/// A layer transform's settings: the sampler and the parts it changes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct XformSet {
+    pub(crate) how: Resampling,
+    pub(crate) parts: Parts,
+}
+
+fn xform_fields(o: &mut Obj<'_, '_, '_>, v: &mut XformSet) {
+    o.opt("sampler", &mut v.how.sampler, &Sampler::Lanczos3);
+    o.opt("parts", &mut v.parts, &Parts::Both);
+}
+
+/// A layer transform's settings from option text (`{"sampler": "bilinear", "parts": "mask"}`; both optional).
+pub(crate) fn xform_from_text(text: &str) -> Result<XformSet, DataError> {
+    read_obj(text, XformSet::default(), xform_fields)
 }

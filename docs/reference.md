@@ -6770,8 +6770,21 @@ Every step is also a method, with the step's keys as keyword arguments, `meta=` 
 `imaging.Raster.channel_mixer`, `imaging.Raster.auto_levels`, `imaging.Raster.auto_contrast`,
 `imaging.Raster.equalize`, `imaging.Raster.set_alpha`, `imaging.Raster.multiply_alpha`,
 `imaging.Raster.alpha_to_grey`, `imaging.Raster.alpha_from_grey`, `imaging.Raster.overlay`,
-`imaging.Raster.quantize` (`r.resize(long_edge=1200, only_shrink=True)`). `imaging.step_names()` lists every step
+`imaging.Raster.quantize`, `imaging.Raster.project` (0.34 2d2: a perspective, `matrix=` an `imaging.Projective` or
+nine numbers, or `quad=`) (`r.resize(long_edge=1200, only_shrink=True)`). `imaging.step_names()` lists every step
 name in order and `imaging.normalize_step(step)` gives a step's normal form (one line, defaults left out).
+
+### imaging.Projective
+
+A projective map (a perspective) from source to output coordinates (0.34 2d2), immutable: nine numbers `(a, b, c,
+d, e, f, g, h, i)` row by row, x' = (a·x + b·y + c) / w, y' = (d·x + e·y + f) / w, w = g·x + h·y + i, mapping only
+points where w > 0 (in front of the horizon). `imaging.Projective(matrix=identity)` from the nine numbers,
+`imaging.Projective.matrix` gives them back; `imaging.Projective.from_affine(a, b, c, d, e, f)`;
+`imaging.Projective.quad(rect, corners)` takes the rectangle `(x, y, width, height)` onto four `(x, y)` corners
+(top left, top right, bottom right, bottom left; affine exactly for a parallelogram; raises for a rectangle
+without area, three corners on a line or a quad that folds over); `imaging.Projective.then(other)` (this map, then
+`other`), `imaging.Projective.inverse()` (raises when singular), `imaging.Projective.apply(x, y)` (raises behind
+the horizon). Maps compare equal by their numbers.
 
 ### imaging.Meta
 
@@ -7017,6 +7030,18 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   (`"rotate90"`, `"rotate180"`, `"rotate270"`, `"mirror_horizontal"`, `"mirror_vertical"`, `"transpose"`,
   `"transverse"`, `"normal"`; exact), `imaging.Document.rotate(degrees, sampler="lanczos3")` (clockwise, the
   canvas growing to fit), `imaging.Document.flip_horizontal()` and `imaging.Document.flip_vertical()`.
+- Layer transforms (0.34 2d2; each a step; `parts` `"both"` (the default: a mask moves with its layer),
+  `"content"` or `"mask"`; groups move every layer in them, adjustment layers only their mask; maps are
+  `imaging.Projective`s or nine numbers, canvas to canvas): `imaging.Document.content_bounds(layer, parts="both")`
+  (`(x, y, width, height)` of what the layer shows, or None), `imaging.Document.translate_layer(layer, dx, dy,
+  parts="both")` (whole pixels), `imaging.Document.transform_layer(layer, projective, sampler="lanczos3",
+  parts="both")` (every raster resampled into its fitted bounds), `imaging.Document.orient_layer(layer,
+  orientation, parts="both")` (exact, about `content_bounds`, the turned box's corner rounded down),
+  `imaging.Document.flip_layer_horizontal(layer, parts="both")`, `imaging.Document.flip_layer_vertical(layer,
+  parts="both")`, `imaging.Document.move_selected(layer, dx, dy, mask=False)` and
+  `imaging.Document.transform_selected(layer, projective, sampler="lanczos3", mask=False)` (the selected part
+  lifted, mapped and composited over what is left, the selection with it), `imaging.Document.move_selection(dx,
+  dy)` and `imaging.Document.transform_selection(projective, nearest=False)` (the selection itself).
 
 ### imaging.Layer
 

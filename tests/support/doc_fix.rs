@@ -12,11 +12,11 @@ use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
     Brush, ColorRange, Combine, Command, Content, Document, Fill, Gradient, GradientKind, Layer, LayerId, LayerMask,
-    LayerSettings, LayerSource, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint,
+    LayerSettings, LayerSource, Parts, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint,
     StrokeTool, Tip, Wand,
 };
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
-use brightkiln::imaging::resample::Sampler;
+use brightkiln::imaging::resample::{Affine, Projective, Sampler};
 use brightkiln::imaging::{
     Background, Chromaticities, ChunkPlace, ColorSpace, Density, DensityUnit, Depth, IccProfile, ImageMeta, Mode,
     Orientation, PixelFormat, Raster, RawChunk, RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
@@ -439,7 +439,11 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
     let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
     let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
     loop {
-        return match rng.below(27) {
+        return match rng.below(29) {
+            27 | 28 => match layer_transform(rng, d) {
+                Some(c) => c,
+                None => continue,
+            },
             25 | 26 => geometry(rng, d),
             20 | 21 => match stroke(rng, d) {
                 Some(s) => Command::Stroke(s),
@@ -608,7 +612,7 @@ pub fn select_op(rng: &mut Lcg, d: &Document) -> (SelectOp, Combine) {
         Some(id) if rng.below(2) == 0 => Sample::Layer(id),
         _ => Sample::Merged,
     };
-    let op = match rng.below(15) {
+    let op = match rng.below(17) {
         0 | 1 => {
             let [x, y] = point(rng, w, h);
             let (rw, rh) = (rng.below(w * 4) as f32 / 4.0, rng.below(h * 4) as f32 / 4.0);
@@ -648,6 +652,8 @@ pub fn select_op(rng: &mut Lcg, d: &Document) -> (SelectOp, Combine) {
         11 => SelectOp::Grow(rng.below(7)),
         12 => SelectOp::Shrink(rng.below(7)),
         13 => SelectOp::Feather(rng.below(9) as f32 / 2.0),
+        15 => SelectOp::Translate { dx: rng.below(21) as i32 - 10, dy: rng.below(21) as i32 - 10 },
+        16 => SelectOp::Transform { map: projective(rng, w, h), nearest: rng.below(3) == 0 },
         _ => SelectOp::Border(1 + rng.below(6)),
     };
     let combine = if op.combines() { combine } else { Combine::Replace };
@@ -821,4 +827,80 @@ pub fn shape(rng: &mut Lcg, d: &Document) -> Option<Shape> {
     s.antialias = rng.below(4) != 0;
     (s.opacity, s.blend) = (opacity_of(rng), blend_of(rng));
     Some(s)
+}
+
+/// A random map (canvas to canvas) for a document of `w` x `h`: whole-pixel moves, turns, scales and shears about
+/// the canvas's middle, perspectives (the canvas onto a quad near it), and some that fail (singular, folding).
+pub fn projective(rng: &mut Lcg, w: u32, h: u32) -> Projective {
+    let (fw, fh) = (w as f64, h as f64);
+    let (cx, cy) = (fw / 2.0, fh / 2.0);
+    match rng.below(9) {
+        0 => Projective::from(Affine::translate(rng.below(31) as f64 - 15.0, rng.below(31) as f64 - 15.0)),
+        1 => Projective::from(Affine::translate(rng.below(40) as f64 / 4.0 - 5.0, rng.below(40) as f64 / 4.0 - 5.0)),
+        2 => {
+            let deg = [12.0, -33.5, 90.0, 180.0, 7.25, -90.0][rng.below(6) as usize];
+            Projective::from(Affine::rotate_about(deg, cx, cy))
+        }
+        3 => {
+            let (sx, sy) = (0.5 + rng.below(12) as f64 / 8.0, 0.5 + rng.below(12) as f64 / 8.0);
+            let m = Affine::translate(-cx, -cy).then(&Affine::scale(sx, sy)).then(&Affine::translate(cx, cy));
+            let k = rng.below(5) as f64 / 10.0 - 0.2;
+            Projective::from(m.then(&Affine::shear(k, 0.0)))
+        }
+        4 => Projective::from(Affine::flip_h(fw)),
+        5..=7 => {
+            let j = |rng: &mut Lcg, s: f64| (rng.below(41) as f64 - 20.0) / 80.0 * s;
+            let to = [
+                [j(rng, fw), j(rng, fh)],
+                [fw + j(rng, fw), j(rng, fh)],
+                [fw + j(rng, fw), fh + j(rng, fh)],
+                [j(rng, fw), fh + j(rng, fh)],
+            ];
+            Projective::quad([0.0, 0.0, fw, fh], to).unwrap_or(Projective::IDENTITY)
+        }
+        _ => match rng.below(3) {
+            0 => Projective { a: 0.0, b: 0.0, d: 0.0, e: 0.0, ..Projective::IDENTITY },
+            1 => Projective { g: -2.0 / fw, ..Projective::IDENTITY },
+            _ => Projective { c: f64::NAN, ..Projective::IDENTITY },
+        },
+    }
+}
+
+/// Which parts of a layer a layer transform changes.
+pub fn parts(rng: &mut Lcg) -> Parts {
+    [Parts::Both, Parts::Both, Parts::Content, Parts::Mask][rng.below(4) as usize]
+}
+
+pub const ORIENTS: [Orientation; 8] = [
+    Orientation::Normal,
+    Orientation::MirrorHorizontal,
+    Orientation::Rotate180,
+    Orientation::MirrorVertical,
+    Orientation::Transpose,
+    Orientation::Rotate90,
+    Orientation::Transverse,
+    Orientation::Rotate270,
+];
+
+/// A random layer transform (2d2) for the document as it is: moves, free transforms and turns of any layer (some
+/// locked, or naming a part it lacks: those fail), and moves and transforms of the selection's contents.
+pub fn layer_transform(rng: &mut Lcg, d: &Document) -> Option<Command> {
+    let (w, h) = (d.width(), d.height());
+    let ids = d.ids();
+    let id = pick(rng, &ids)?;
+    let how = Resampling::with(SAMPLERS[rng.below(6) as usize]);
+    let (dx, dy) = (rng.below(41) as i32 - 20, rng.below(41) as i32 - 20);
+    Some(match rng.below(6) {
+        0 => Command::Translate { id, dx, dy, parts: parts(rng) },
+        1 | 2 => Command::Transform { id, map: projective(rng, w, h), how, parts: parts(rng) },
+        3 => Command::OrientLayer { id, orientation: ORIENTS[rng.below(8) as usize], parts: parts(rng) },
+        4 => {
+            let (id, mask) = target(rng, d)?;
+            Command::MoveSelected { id, mask, dx, dy }
+        }
+        _ => {
+            let (id, mask) = target(rng, d)?;
+            Command::TransformSelected { id, mask, map: projective(rng, w, h), how }
+        }
+    })
 }

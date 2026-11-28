@@ -1101,6 +1101,139 @@ int main(void) {
 }
 ```
 
+### Layer transforms
+
+A single layer, or the selected part of one, can be moved, flipped, turned and transformed freely (scale,
+rotation, skew and perspective) without touching the rest of the document. Each operation is one step. A locked
+layer is refused, and so is a group holding one.
+
+- **Move** (`Document::translate`, a step named `"move"`) shifts a layer by whole pixels; no pixel is resampled.
+- **Free transform** (`transform`, `"free transform"`) maps a layer through a `Projective`, canvas to canvas.
+  Every raster is resampled into its fitted bounds, as `resample::project` maps it, with `Resampling`'s sampler on
+  the stored values. Pixels have a transparent edge, and masks have their outside value as the edge. A map is an
+  `Affine` turned into one with `.into()` (a scale, a turn, a skew), or a perspective from `Projective::quad`,
+  which takes a rectangle's corners onto four points. A map that only moves by whole pixels is a move.
+- **Flips and turns** (`orient_layer`: `"flip layer horizontal"`, `"rotate layer 90"`, ...) are exact. They pivot on
+  the box of what the layer shows, `content_bounds`: pixels with alpha above 0, and mask values other than the
+  mask's outside value. The turned box keeps the old box's centre, with its corner rounded down: a `w × h` box at
+  `(x, y)` turned a quarter becomes `h × w` at `(x + ⌊(w − h)/2⌋, y + ⌊(h − w)/2⌋)`. Turning back can therefore land
+  a pixel away when the sides differ by an odd number; undoing the turn is always exact.
+
+`Parts` says what moves: `Both` by default (a mask is linked to its layer), `Content` (the pixels, or a group's
+layers) or `Mask`. A group moves every layer in it, each with its own mask, and its own mask too. An adjustment
+layer has no pixels, so only its mask moves. A part the layer lacks is an error, as is an adjustment without a
+mask. Layer transforms leave the selection as it is.
+
+**The selection's contents.** `move_selected` (`"move selection contents"`, whole pixels) and `transform_selected`
+(`"transform selection contents"`) work on a pixel layer or a mask, through the selection `s` (0 to 1):
+
+- the lifted part is the pixels with alpha `α·s`, and what is left keeps alpha `α·(1 − s)`, each rounded to the
+  nearest code. On a mask with outside value `o`, the lifted part is grey `v` with alpha `s`, and what is left is
+  `v·(1 − s) + o·s`, so the part the contents leave takes the outside value;
+- the lifted part is mapped as a layer is, then composited with normal blending over what is left. The layer grows
+  by whole tiles of its own grid when the mapped part reaches outside it, wherever that is, off the canvas too;
+- the selection is mapped with it, bilinearly (with the nearest pixel when that is the sampler). A hard selection
+  moved by whole pixels moves bytes.
+
+Both fail when nothing is selected. **The selection itself** moves with `SelectOp::Translate` (`"move
+selection"`, whole pixels) and `SelectOp::Transform` (`"transform selection"`, bilinear or nearest).
+
+**Perspective.** `resample::project` is `resample::transform` exactly wherever the map is affine. Otherwise each
+output pixel's centre is mapped back through the inverse matrix. Where `w ≤ 0` it lies behind the horizon and gets
+the edge colour. Elsewhere it is weighed as `transform`'s 2D sampler weighs it, for the map's Jacobian at that
+point: the window stretches along the directions the map shrinks, so detail far off in the perspective does not
+alias. A window is stretched at most 128 times. A pixel whose window misses the image (in the source, or mapped
+to the output around the pixel) is the edge colour exactly. The image's corners must lie in front of the
+horizon, so a quad that folds over is refused.
+
+**What the history keeps.** Moves and flips and turns keep their values, so undoing them moves the layer back. Free
+transforms keep the layer as it was. Moving the selection's contents keeps the tiles it changed and the old
+selection. Scripts record each operation by its values (a map as its nine numbers) and play it again.
+
+```rust
+use brightkiln::imaging::doc::{Combine, Document, History, Layer, Parts, Resampling, SelectOp};
+use brightkiln::imaging::resample::Projective;
+use brightkiln::imaging::{Depth, Orientation, PixelFormat, Raster};
+use brightkiln::Rect;
+
+let mut doc = Document::new(40, 30, Depth::U8).unwrap();
+let mut card = Raster::new(10, 6, PixelFormat::RGBA8).unwrap();
+card.fill([1.0, 0.5, 0.0, 1.0]);
+let id = doc.push(Layer::pixels_at("card", card, 5, 4)).unwrap();
+let mut h = History::new(doc.clone(), Default::default());
+h.translate(id, 3, 2, Parts::Both).unwrap(); // at (8, 6)
+h.orient_layer(id, Orientation::Rotate90, Parts::Both).unwrap(); // 6 x 10, the centre kept
+let shown = h.document().content_bounds(id, Parts::Both).unwrap();
+assert_eq!(shown, Some(Rect { x: 10, y: 4, w: 6, h: 10 }));
+// the top edge drawn in: a perspective
+let q = Projective::quad([10.0, 4.0, 6.0, 10.0], [[11.0, 4.0], [15.0, 4.0], [16.0, 14.0], [10.0, 14.0]]).unwrap();
+h.transform(id, &q, &Resampling::default(), Parts::Both).unwrap();
+// the lower part moved right, the selection with it
+h.select(SelectOp::Rect { x: 10.0, y: 9.0, w: 6.0, h: 5.0, antialias: false }, Combine::Replace).unwrap();
+h.move_selected(id, false, 12, 0).unwrap();
+assert_eq!(h.document().selection_bounds(), Some(Rect { x: 22, y: 9, w: 6, h: 5 }));
+let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+assert_eq!(names, ["move", "rotate layer 90", "free transform", "select rectangle", "move selection contents"]);
+assert!(h.steps()[0].bytes < 1024 && h.steps()[1].bytes < 1024); // moves and turns keep no pixels
+while h.can_undo() {
+    h.undo().unwrap();
+}
+assert!(*h.document() == doc);
+```
+
+From Python, maps are `imaging.Projective`s (or nine numbers). Images go through one with the `project` step:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(40, 30)
+card = doc.add_pixels(imaging.Raster.from_bytes(10, 6, imaging.RGBA8, bytes([255, 128, 0, 255]) * 60), "card",
+                      x=5, y=4)
+doc.history_on()
+doc.translate_layer(card, 3, 2)
+doc.orient_layer(card, "rotate90")
+assert doc.content_bounds(card) == (10, 4, 6, 10)
+q = imaging.Projective.quad((10, 4, 6, 10), [(11, 4), (15, 4), (16, 14), (10, 14)])
+doc.transform_layer(card, q)
+doc.select_rect(10, 9, 6, 5, antialias=False)
+doc.move_selected(card, 12, 0)
+assert doc.selection_bounds == (22, 9, 6, 5)
+flat = doc.flatten().project(matrix=imaging.Projective.quad((0, 0, 40, 30), [(5, 0), (35, 0), (40, 30), (0, 30)]))
+assert flat.size == (40, 30)
+```
+
+In C, a map is nine doubles, row by row; `bk_img_projective_quad` makes one from a rectangle and four corners:
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(40, 30, BK_IMG_DEPTH_U8, &doc);
+    BkImgRaster *card = NULL;
+    bk_img_raster_new(10, 6, &(BkImgPixelFormat){BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB}, &card);
+    const float orange[4] = {1, 0.5f, 0, 1};
+    bk_img_raster_fill(card, orange);
+    BkImgNewLayer place = {0, 0, "card", 4};
+    uint64_t id = 0;
+    bk_img_doc_add_pixels(doc, &place, card, 5, 4, &id);
+    bk_img_raster_free(card);
+    bk_img_doc_history_on(doc, NULL);
+    bk_img_doc_translate(doc, id, 3, 2, NULL, 0);
+    bk_img_doc_orient_layer(doc, id, 6, NULL, 0); /* a quarter turn clockwise */
+    int32_t box[4] = {0};
+    bk_img_doc_content_bounds(doc, id, NULL, 0, box);
+    const double rect[4] = {10, 4, 6, 10}, corners[8] = {11, 4, 15, 4, 16, 14, 10, 14};
+    double map[9];
+    bk_img_projective_quad(rect, corners, map);
+    const char *o = "{\"sampler\": \"bilinear\"}";
+    bk_img_doc_transform(doc, id, map, o, strlen(o));
+    bk_img_doc_free(doc);
+    return box[0] == 10 && box[1] == 4 && box[2] == 6 && box[3] == 10 ? 0 : 1;
+}
+```
+
 ## Files
 
 A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,

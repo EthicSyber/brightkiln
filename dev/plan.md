@@ -121,7 +121,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    text layers, in three tarballs (from d2b8fea): 2d1 the document's geometry (crop, crop to the selection, canvas
    size, image size, orientations, rotation by any angle): **Done**; 2d2 layer transforms (free transform with
    perspective through a new `resample::project`, move, layer flips and turns, the selection's contents, the
-   selection itself moved and transformed); 2d3 text layers. Choices made for 2d (from d2b8fea): crops and canvas
+   selection itself moved and transformed): **Done** (from aea2a1f); 2d3 text layers. Choices made for 2d (from d2b8fea): crops and canvas
    sizes keep what falls outside the new canvas unless `delete`; one default sampler, Lanczos 3, for layers and
    masks, the selection bilinear (nearest when nearest is chosen); stored values (linear light with 4a); lossless
    operations kept in the history as their parameters (undone by the inverse); masks linked by default (`parts`);
@@ -134,8 +134,24 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    as a shift still keeps the old selection (cutting it may lose part of it); resampled rasters go into their
    fitted bounds (`Affine::bounds`), empty rasters stay empty at the origin; locked layers move with the canvas;
    scripts write the five commands as objects (`{"orient": {"orientation": "rotate90"}}`); C names the drop flag
-   `delete_outside` (cbindgen renames `delete`). 2e 0.33's filters on layers inside the selection, previews on a
-   thread with cancel and progress.
+   `delete_outside` (cbindgen renames `delete`). Choices made for 2d2 (from aea2a1f): `resample::project` reaches
+   C and Python as a `project` batch step (`matrix` or `quad`), a pipeline or batch holding it written as version
+   2 (others stay version 1); layer flips and turns pivot on what shows (`content_bounds`: alpha above 0, mask
+   values unlike the outside value); the selection's contents need a selection (else "nothing is selected"); a
+   layer holding a locked layer is refused too; moved contents grow the layer by whole tiles wherever they go (off
+   the canvas too, past painting's 255-pixel bound); `parts` naming nothing (an adjustment without a mask) is an
+   error; C and Python build maps from an affine's six numbers, `quad`, `then`, `inverse` and `apply` only (no
+   angles). Made in 2d2: near the horizon a window built from the Jacobian can stretch across the image though the
+   pixel lies just outside the quad, so a window is stretched at most 128 times (singular values held at 1/128 or
+   above), and a pixel is the edge colour when its box misses the image or its window, mapped to the output by
+   the Jacobian around the pixel, misses the quad of the image's mapped pixel centres; the image's corners must
+   lie in front of the horizon, and a repeating edge refuses a frame reaching behind it; the selection is mapped
+   from its bounds only (so only their corners need lie in front of the horizon); a whole-pixel map is a move
+   (kept as values, step still named `"free transform"`); the remainder grows only when the mapped part reaches
+   outside the target; `SelectOp::Transform` takes `nearest` (bilinear otherwise); session text keys `dx`, `dy`,
+   `parts` (left out when `both`), `matrix` (nine numbers), `mask` (for the contents), and `{"translate": [dx,
+   dy]}` / `{"transform": {"matrix", "nearest"}}` in `select`. 2e 0.33's filters on layers inside the selection,
+   previews on a thread with cancel and progress.
 3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
    overlays; per-group caches of composed tiles); 3b menus, context menus, shortcuts, modal dialogs, a colour
    picker, a thumbnail grid; 3c the tool controller (events to commands, headless).
@@ -147,9 +163,11 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2d2** (layer transforms: free transform with perspective, move, layer flips and turns, the selection's
-contents and the selection itself), in a fresh chat from 2d1's commit, then 2d3 (text layers); each sub-piece checked
-with `scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push.
+Next: **2d3** (text layers, built from scratch: one font, size and colour, several lines, from swash's outlines
+through the in-house rasterizer), in a fresh chat from 2d2's commit, then 2e; each sub-piece checked with
+`scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push. 2d3's
+layer transforms: a move shifts the text's origin; flips, turns and affine maps compose into its placement (redrawn,
+not resampled); perspective, lifting the selection's contents and painting refuse text layers until rasterized.
 
 ## How pieces go (from 0.33)
 
@@ -311,7 +329,8 @@ Carried as they were at the release; the imaging points are where the editor may
   selections only; soft ones cost the canvas times the radius (max 500). The wand and colour range read the merged
   image by flattening the document each time (no renderer reuse yet: 3a), and their tolerances are 8-bit units at
   16 bits too. A selection is always a whole-canvas raster (tiles all zero or all selected share one buffer).
-  The canvas commands of 2d must crop, grow and transform the selection with the layers. A `.bkimage` file with
+  The canvas commands crop, grow and transform the selection with the layers (2d1), and moving or transforming the
+  selection's contents moves the selection with them (2d2). A `.bkimage` file with
   a selection read by a 0.34 build from before 2b warns that `SELN` was skipped. The tools' thread count is not
   recorded in scripts.
 - 2c1: dabs go along straight lines between the points (no smoothing of the pen's path: the tool controller, 3c,
@@ -343,3 +362,17 @@ Carried as they were at the release; the imaging points are where the editor may
   `imaging_doc_geom`). Image size scales about the canvas's corner, so layers off the canvas scale away from it.
   C and Python pass orientations as EXIF numbers and names; there is no C call for a canvas size by an offset
   (only an anchor; a crop takes any offset).
+- 2d2: a perspective's window is stretched at most 128 times, so a part shrunk more than 128:1 (near the horizon)
+  aliases; a pixel just outside a steep quad may still weigh the image through its stretched window. Each raster of
+  a group is mapped on its own (edges where layers meet may soften differently than a flattened image would). The
+  lifted part uses the document's sampler and the selection moved with it bilinear, so at soft edges the new
+  selection and the moved alpha can differ slightly; the lifted and remaining alpha each round, so together they
+  can be a code away from the original. Every transform commits at once (no floating selection: moving contents
+  twice resamples twice; a live preview can come with the tool controller, 3c), and free transforms keep the old
+  layer (a few of a big layer fill the byte limit). `content_bounds` scans the layer's tiles (all-transparent tiles
+  skipped). Moved contents can grow a layer far off the canvas. Turning a layer back can land a pixel away when the
+  box's sides differ by an odd number (undoing is exact). C and Python have no angle constructors for
+  `Projective` (a turn by an angle is built in Rust, or as a quad), and reach `project` only through the `project`
+  step. Noticed, not changed: painting (2c) grows a raster to its tile grid whenever the canvas tiles it touches
+  reach past the raster's own grid line, even when the painted pixels lie inside the raster. Builds before 2d2
+  refuse a version 2 pipeline as an unknown version (not "unknown step").

@@ -16,7 +16,7 @@ use crate::imaging::filter::{
     Light, Median, MorphOp, Morphology, NoiseKind, Shape, Sharpen, UnsharpMask, MEDIAN_MAX_RADIUS,
     MORPHOLOGY_MAX_RADIUS,
 };
-use crate::imaging::resample::{self, Affine, Frame, Sampler, Transform};
+use crate::imaging::resample::{self, Affine, Frame, Projective, Sampler, Transform};
 use crate::imaging::{
     ColorSpace, ConvertOptions, Density, DensityUnit, Depth, DiffusionKernel, Dither, Edge, IccProfile, Mode,
     Orientation, PixelFormat, QuantizeOptions, Raster, Timestamp,
@@ -69,6 +69,7 @@ pub(crate) const STEP_NAMES: &[&str] = &[
     "alpha_to_grey",
     "alpha_from_grey",
     "meta",
+    "project",
 ];
 
 // ---- names ----
@@ -527,6 +528,47 @@ fn affine(o: &mut Obj<'_, '_, '_>, m: &mut Affine) {
         o.know(&["matrix", "moves"]);
         o.check("matrix", m.is_finite(), FINITE);
         let mut v = [m.a, m.b, m.c, m.d, m.e, m.f];
+        o.req("matrix", &mut v);
+    }
+}
+
+/// A [`Step::Project`]'s quad: a rectangle and the four points its corners go to.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct QuadT {
+    rect: [f64; 4],
+    to: [[f64; 2]; 4],
+}
+
+fn quad_fields(o: &mut Obj<'_, '_, '_>, q: &mut QuadT) {
+    o.req("rect", &mut q.rect);
+    o.req("to", &mut q.to);
+}
+text_struct!(QuadT, quad_fields);
+
+/// The map of a [`Step::Project`]: `"matrix"` (`[a, b, c, d, e, f, g, h, i]`) or `"quad"` (`{"rect": [x, y, w, h],
+/// "to": [[x, y] x 4]}`, [`Projective::quad`]); always written as the matrix.
+pub(crate) fn projective(o: &mut Obj<'_, '_, '_>, m: &mut Projective) {
+    const FINITE: &str = "the map must be finite";
+    if o.reading() {
+        let Some(k) = o.pick(&["matrix", "quad"], "map") else { return };
+        if k == "matrix" {
+            let mut v = [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+            o.req(k, &mut v);
+            let [a, b, c, d, e, f, g, h, i] = v;
+            *m = Projective { a, b, c, d, e, f, g, h, i };
+            o.check(k, m.is_finite(), FINITE);
+        } else {
+            let mut q = QuadT::default();
+            o.req(k, &mut q);
+            match Projective::quad(q.rect, q.to) {
+                Ok(p) => *m = p,
+                Err(e) => o.check(k, false, &e.message),
+            }
+        }
+    } else {
+        o.know(&["matrix", "quad"]);
+        o.check("matrix", m.is_finite(), FINITE);
+        let mut v = [m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i];
         o.req("matrix", &mut v);
     }
 }
@@ -1362,6 +1404,7 @@ fn blank(name: &str) -> Option<Step> {
         }
         "alpha_to_grey" => Step::AlphaToGrey,
         "alpha_from_grey" => Step::AlphaFromGrey { grey: placeholder(), base: AdjustOptions::default() },
+        "project" => Step::Project { matrix: Projective::IDENTITY, transform: Transform::default() },
         _ => return None,
     })
 }
@@ -1441,6 +1484,13 @@ fn step_fields(o: &mut Obj<'_, '_, '_>, st: &mut Step) {
         Step::Transform { matrix, transform } => {
             let d = Transform::default();
             affine(o, matrix);
+            o.opt("sampler", &mut transform.sampler, &d.sampler);
+            o.opt("frame", &mut transform.frame, &d.frame);
+            filter_base(o, &mut transform.base, &d.base);
+        }
+        Step::Project { matrix, transform } => {
+            let d = Transform::default();
+            projective(o, matrix);
             o.opt("sampler", &mut transform.sampler, &d.sampler);
             o.opt("frame", &mut transform.frame, &d.frame);
             filter_base(o, &mut transform.base, &d.base);

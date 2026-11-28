@@ -15,7 +15,7 @@ use crate::imaging::filter::{
     AddNoise, BlurMethod, BoxBlur, Channels, Convolve, EdgeDetect, EdgeOperator, FilterOptions, GaussianBlur, Kernel,
     Light, Median, MorphOp, Morphology, NoiseKind, Shape, Sharpen, UnsharpMask,
 };
-use crate::imaging::resample::{Affine, Frame, Sampler, Transform};
+use crate::imaging::resample::{Affine, Frame, Projective, Sampler, Transform};
 use crate::imaging::{
     self, ColorSpace, ConvertOptions, Density, DensityUnit, Depth, DiffusionKernel, Dither, Edge, EncodeOptions,
     IccProfile, ImageMeta, Mode, Orientation, PixelFormat, QuantizeOptions, Raster, Timestamp,
@@ -264,6 +264,7 @@ fn variant_index(s: &Step) -> usize {
         Step::AlphaFromGrey { .. } => 42,
         Step::Meta(_) => 43,
         Step::Custom(_) => 44,
+        Step::Project { .. } => 45,
     }
 }
 
@@ -581,6 +582,25 @@ fn samples(i: usize, f: &Files) -> Vec<Step> {
         Step::AlphaToGrey,
         Step::AlphaFromGrey { grey: f.mask.clone(), base: if def { AdjustOptions::default() } else { ao(i) } },
         Step::Meta(pick(&meta, i)),
+        Step::Project {
+            matrix: if def {
+                Projective::IDENTITY
+            } else {
+                pick(
+                    &[
+                        Projective::quad([0.0, 0.0, 7.0, 5.0], [[1.0, 0.5], [6.0, 0.0], [7.5, 5.0], [-0.25, 4.0]])
+                            .unwrap(),
+                        Projective { g: 1e-300, i: 2.0, ..Projective::from(Affine::rotate(10.0)) },
+                    ],
+                    i,
+                )
+            },
+            transform: if def {
+                Transform::default()
+            } else {
+                Transform { sampler: sampler(i), frame: pick(&frames, i), base: fo(i) }
+            },
+        },
     ];
     steps
 }
@@ -614,7 +634,7 @@ fn round_trip(p: &Pipeline, o: &LoadOptions) -> String {
 fn every_step_and_option_round_trips() {
     let f = files();
     let o = load_options(&f);
-    let mut seen = [false; 45];
+    let mut seen = [false; 46];
     seen[44] = true; // custom: no text form (see custom_steps_have_no_text_form)
     for i in 0..24 {
         let steps = samples(i, &f);
@@ -625,7 +645,7 @@ fn every_step_and_option_round_trips() {
         round_trip(&pipeline(steps, &f), &o);
     }
     assert!(seen.iter().all(|&s| s), "a step variant has no sample");
-    assert_eq!(STEP_NAMES.len(), 44);
+    assert_eq!(STEP_NAMES.len(), 45);
 }
 
 #[test]
@@ -649,6 +669,7 @@ fn default_steps_are_empty_objects() {
             "crop_subpixel",
             "alpha_from_grey",
             "meta",
+            "project",
         ];
         if !required.contains(&name.as_str()) {
             assert!(t.contains(&format!("{{\"{name}\": {{}}}}")), "{t}");
@@ -754,7 +775,7 @@ fn reading_errors_name_the_place() {
         ("[]", "line 1, column 1: expected an object, found an array"),
         ("{\"format\": \"brightkiln_pipeline\", \"version\": 1}", "line 1, column 1: missing key \"steps\""),
         ("{\"format\": \"x\", \"version\": 1, \"steps\": []}", "line 1, column 12: format: expected format \"brightkiln_pipeline\", found \"x\""),
-        ("{\"format\": \"brightkiln_pipeline\", \"steps\": []}", "line 1, column 1: missing key \"version\" (this brightkiln reads brightkiln_pipeline version 1)"),
+        ("{\"format\": \"brightkiln_pipeline\", \"steps\": []}", "line 1, column 1: missing key \"version\" (this brightkiln reads brightkiln_pipeline versions 1 to 2)"),
         ("{\"format\": \"brightkiln_pipeline\", \"version\": \"1\", \"steps\": []}", "line 1, column 46: version: expected a whole number from 0 to 4294967295, found a string"),
         ("{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": [], \"extra\": 1}", "line 1, column 71: unknown key \"extra\" (known: format, version, steps)"),
         (&doc("\"auto_orient\""), "line 1, column 59: steps[0]: expected a step: an object with one key, the step's name, found a string"),
@@ -1459,7 +1480,47 @@ fn new_steps_are_their_operations() {
         run(Step::AlphaFromGrey { grey: grey.clone(), base: b.clone() }),
         adjust::alpha_from_grey(&img, &grey, &b).unwrap()
     );
+    let q = Projective::quad([0.0, 0.0, 9.0, 7.0], [[2.0, 0.0], [8.0, 1.0], [9.0, 7.0], [0.0, 6.0]]).unwrap();
+    assert_eq!(run(Step::Project { matrix: q, transform: t.clone() }), resample::project(&img, &q, &t).unwrap());
     let _ = f;
+}
+
+/// A pipeline (or batch) holding a `project` step is written as version 2, others as version 1; a newer version
+/// is refused as made by a newer brightkiln. A quad is read and written back as its matrix.
+#[test]
+fn project_steps_mark_the_version() {
+    let q = Projective::quad([0.0, 0.0, 4.0, 2.0], [[1.0, 0.0], [3.0, 0.0], [4.0, 2.0], [0.0, 2.0]]).unwrap();
+    let mut p = Pipeline::new().then(Step::Invert(AdjustOptions::default()));
+    let one = p.to_text("".as_ref()).unwrap();
+    assert!(one.contains("\"version\": 1"), "{one}");
+    p.steps.push(Step::Project { matrix: q, transform: Transform::default() });
+    let two = p.to_text("".as_ref()).unwrap();
+    assert!(two.contains("\"version\": 2"), "{two}");
+    assert_eq!(Pipeline::from_text(&two, &LoadOptions::default()).unwrap(), p);
+    // a version 2 document of version 1 steps reads too
+    let p1 = Pipeline::from_text(&one.replace("\"version\": 1", "\"version\": 2"), &LoadOptions::default()).unwrap();
+    assert_eq!(p1.steps.len(), 1);
+    let e = Pipeline::from_text(&one.replace("\"version\": 1", "\"version\": 3"), &LoadOptions::default()).unwrap_err();
+    assert!(e.to_string().contains("version 3 (made by a newer brightkiln? this one reads versions 1 to 2)"), "{e}");
+    let b = crate::imaging::batch::Batch::new(p.clone(), crate::imaging::batch::Output::Memory);
+    assert!(b.to_text("".as_ref()).unwrap().contains("\"version\": 2"));
+    let text = r#"{"project": {"quad": {"rect": [0, 0, 4, 2], "to": [[1, 0], [3, 0], [4, 2], [0, 2]]}}}"#;
+    let s = Step::from_text(text, &LoadOptions::default(), &mut Sources::default()).unwrap();
+    assert_eq!(s, Step::Project { matrix: q, transform: Transform::default() });
+    let t = s.to_text("".as_ref(), &Sources::default()).unwrap();
+    assert!(t.starts_with(r#"{"project": {"matrix": ["#), "{t}");
+    assert_eq!(Step::from_text(&t, &LoadOptions::default(), &mut Sources::default()).unwrap(), s);
+    for (bad, msg) in [
+        (r#"{"project": {}}"#, "matrix"),
+        (r#"{"project": {"quad": {"rect": [0, 0, 1, 1], "to": [[0, 0], [1, 1], [1, 0], [0, 1]]}}}"#, "folds"),
+        (r#"{"project": {"quad": {"rect": [0, 0, 1, 1], "to": [[0, 0], [1, 0], [2, 0], [0, 1]]}}}"#, "one line"),
+        (r#"{"project": {"quad": {"rect": [0, 0, 0, 1], "to": [[0, 0], [1, 0], [1, 1], [0, 1]]}}}"#, "rectangle"),
+        (r#"{"project": {"matrix": [1, 0, 0, 0, 1, 0, 0, 0]}}"#, "9"),
+        (r#"{"project": {"matrix": [1, 0, 0, 0, 1, 0, 0, 0, 1], "quad": {}}}"#, "matrix"),
+    ] {
+        let e = Step::from_text(bad, &LoadOptions::default(), &mut Sources::default()).unwrap_err();
+        assert!(e.to_string().contains(msg), "{bad}: {e}");
+    }
 }
 
 /// `"moves"` give the map `Affine::then` gives, and are written back as its matrix.

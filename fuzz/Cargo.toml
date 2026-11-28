@@ -252,3 +252,9 @@ name = "stroke_outline"
 path = "fuzz_targets/stroke_outline.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "projective_transform"
+path = "fuzz_targets/projective_transform.rs"
+test = false
+doc = false

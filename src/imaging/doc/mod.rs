@@ -81,6 +81,7 @@ mod script;
 mod select;
 #[cfg(test)]
 mod tests;
+mod xform;
 
 pub(crate) use bkimage::{meta_of, meta_rec};
 pub(crate) use files::check_template;
@@ -100,6 +101,7 @@ pub use render::{RenderOptions, Renderer};
 pub(crate) use script::{Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
 pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};
+pub use xform::Parts;
 
 use super::batch::{Anchor, Step};
 use super::composite::BlendMode;

@@ -18,7 +18,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "openraster/flat.png", "psd/scene.psd", "psd/composite.png", "history/edited.png", "history/undone.png",
          "history/redone.png", "history/session.json", "history/played.png", "selection/selection.png",
          "selection/masked.png", "selection/session.json", "painting/painted.png", "painting/session.json",
-         "geometry/turned.png", "geometry/redone.png", "geometry/session.json"}
+         "geometry/turned.png", "geometry/redone.png", "geometry/session.json", "transforms/transformed.png",
+         "transforms/redone.png", "transforms/session.json"}
 
 
 def tree(folder):
@@ -71,6 +72,21 @@ def test_the_python_demo_writes_every_file(python_files):
     sel_lines, paint_lines = sel_lines[:paint], sel_lines[paint:]
     geom = next(i for i, l in enumerate(paint_lines) if l.startswith("selection bounds: "))  # geometry's (2d1)
     paint_lines, geom_lines = paint_lines[:geom], paint_lines[geom:]
+    xf = next(i for i, l in enumerate(geom_lines) if l.startswith("move the sun: "))  # layer transforms' (2d2)
+    geom_lines, xf_lines = geom_lines[:xf], geom_lines[xf:]
+    assert xf_lines[:11] == ["move the sun: shows 94x94 at 161,56", "move the stripes with it: shows 96x96 at 160,55",
+                             "turn the stripes: shows 96x96 at 160,55", "flip the hills: shows 320x60 at 0,140",
+                             "move the far hill's mask: shows 319x60 at 41,140", "tilt the sky: shows 336x224 at 0,-8",
+                             "near hill in perspective: shows 320x55 at 0,145",
+                             "move a part of the sky: selection 80x50 at 50,30", "squeeze it: selection 82x52 at 49,29",
+                             "move the selection: selection 82x52 at 39,34",
+                             "scale the selection: selection 123x78 at 58,51"]
+    assert xf_lines[11] == ("steps: move, move, rotate layer 90, flip layer horizontal, move, free transform, "
+                            "free transform, select rectangle, move selection contents, transform selection contents, "
+                            "move selection, transform selection")
+    assert xf_lines[12] == "kept: 64, 64, 64, 64, 64, 256323, 77129, 64, 293536, 293536, 64064, 64064"
+    assert xf_lines[13] == "undone three times, redone once: 10 to undo"
+    assert xf_lines[14].endswith(" bytes, 16 entries") and xf_lines[15] == "played back: the same document"
     assert geom_lines[:8] == ["selection bounds: 160x121 at 60,20", "crop with a margin: 340x212, 64064 bytes kept",
                               "crop to the selection: 160x121, 602103 bytes kept",
                               "canvas size: 200x141, 19424 bytes kept", "rotate 90: 141x200, 64 bytes kept",

@@ -9,8 +9,9 @@ from contextlib import contextmanager as _contextmanager
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L
-from .imaging import (GREY8, RGBA8, Format, Meta, Raster, _buffer, _bytes_out, _check, _ctl, _decoded_warnings,
-                      _encode_text, _fmt, _meta, _out, _PixFmt, _Rect, _rect, _text, _uint)
+from .imaging import (GREY8, RGBA8, Format, Meta, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
+                      _decoded_warnings, _doubles, _encode_text, _fmt, _meta, _out, _PixFmt, _Rect, _rect, _text,
+                      _uint)
 
 _P, _S, _U, _B = c_void_p, c_size_t, c_uint32, c_char_p
 _PS, _PU, _PP, _PQ = POINTER(c_size_t), POINTER(c_uint32), POINTER(c_void_p), POINTER(c_uint64)
@@ -182,6 +183,27 @@ _sig = {
 for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
+
+_PD = POINTER(ctypes.c_double)
+for _n, _a in {
+    "bk_img_doc_content_bounds": [_P, c_uint64, _B, _S, POINTER(c_int32)],
+    "bk_img_doc_translate": [_P, c_uint64, c_int32, c_int32, _B, _S],
+    "bk_img_doc_transform": [_P, c_uint64, _PD, _B, _S],
+    "bk_img_doc_orient_layer": [_P, c_uint64, _U, _B, _S],
+    "bk_img_doc_move_selected": [_P, c_uint64, c_uint8, c_int32, c_int32],
+    "bk_img_doc_transform_selected": [_P, c_uint64, c_uint8, _PD, _B, _S],
+    "bk_img_doc_select_translate": [_P, c_int32, c_int32],
+    "bk_img_doc_select_transform": [_P, _PD, c_uint8],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+
+
+def _matrix(projective):
+    """A map's nine numbers: an `imaging.Projective` or nine numbers."""
+    if isinstance(projective, Projective):
+        return projective.matrix
+    return tuple(projective)
 
 
 class _Loaded(Structure):
@@ -946,6 +968,73 @@ class Document:
     def flip_vertical(self):
         """Mirrors the whole document top to bottom (`orient("mirror_vertical")`)."""
         self.orient("mirror_vertical")
+
+    # ---------------------------------------------------------------- layer transforms (2d2)
+
+    def content_bounds(self, layer, parts="both"):
+        """The smallest ``(x, y, width, height)`` holding what `parts` ("both", "content" or "mask") of `layer`
+        show: pixels with alpha above 0, mask values other than the mask's outside value; None when nothing shows.
+        Layer flips and turns pivot on it."""
+        r = (c_int32 * 4)()
+        t = _text({"parts": parts})
+        _check(_L.bk_img_doc_content_bounds(self._handle, _layer_id(layer), t, len(t), r))
+        return (r[0], r[1], r[2], r[3]) if r[2] else None
+
+    def translate_layer(self, layer, dx, dy, parts="both"):
+        """Moves `parts` of `layer` by (`dx`, `dy`) whole pixels: a pixel layer's pixels, a group's every layer,
+        and the layer's own mask ("both", the default: masks are linked; "content"; "mask"). An adjustment moves
+        only its mask. One step named "move"."""
+        t = _text({"parts": parts})
+        _check(_L.bk_img_doc_translate(self._handle, _layer_id(layer), int(dx), int(dy), t, len(t)))
+
+    def transform_layer(self, layer, projective, sampler="lanczos3", parts="both"):
+        """Maps `parts` of `layer` through `projective` (an `imaging.Projective`, canvas to canvas), every raster
+        resampled with `sampler` into its fitted bounds (pixels with a transparent edge, masks their outside
+        value). A map moving by whole pixels is `translate_layer`. One step named "free transform"."""
+        t = _text({"sampler": sampler, "parts": parts})
+        m = _doubles(_matrix(projective), 9, "a projective map")
+        _check(_L.bk_img_doc_transform(self._handle, _layer_id(layer), m, t, len(t)))
+
+    def orient_layer(self, layer, orientation, parts="both"):
+        """Turns and mirrors `parts` of `layer` exactly, as `orient` names orientations, about the box of what it
+        shows (`content_bounds`; the turned box keeps its centre, rounded down). One step named "rotate layer 90",
+        "flip layer horizontal", ..."""
+        v = _ORIENTATIONS.get(orientation)
+        if v is None:
+            raise ValueError(f"unknown orientation {orientation!r} (expected one of {', '.join(_ORIENTATIONS)})")
+        t = _text({"parts": parts})
+        _check(_L.bk_img_doc_orient_layer(self._handle, _layer_id(layer), v, t, len(t)))
+
+    def flip_layer_horizontal(self, layer, parts="both"):
+        """Mirrors `layer` left to right about what it shows (`orient_layer(layer, "mirror_horizontal")`)."""
+        self.orient_layer(layer, "mirror_horizontal", parts)
+
+    def flip_layer_vertical(self, layer, parts="both"):
+        """Mirrors `layer` top to bottom about what it shows (`orient_layer(layer, "mirror_vertical")`)."""
+        self.orient_layer(layer, "mirror_vertical", parts)
+
+    def move_selected(self, layer, dx, dy, mask=False):
+        """Moves the selected part of `layer`'s pixels (its mask with `mask`) by (`dx`, `dy`) whole pixels, the
+        selection with it. One step named "move selection contents"."""
+        _check(_L.bk_img_doc_move_selected(self._handle, _layer_id(layer), 1 if mask else 0, int(dx), int(dy)))
+
+    def transform_selected(self, layer, projective, sampler="lanczos3", mask=False):
+        """Lifts the selected part of `layer`'s pixels (its mask with `mask`), maps it through `projective` and
+        composites it over what is left (a mask's vacated part takes its outside value), the selection mapped
+        with it. One step named "transform selection contents"."""
+        t = _text({"sampler": sampler})
+        m = _doubles(_matrix(projective), 9, "a projective map")
+        _check(_L.bk_img_doc_transform_selected(self._handle, _layer_id(layer), 1 if mask else 0, m, t, len(t)))
+
+    def move_selection(self, dx, dy):
+        """Moves the selection itself by (`dx`, `dy`) whole pixels. One step named "move selection"."""
+        _check(_L.bk_img_doc_select_translate(self._handle, int(dx), int(dy)))
+
+    def transform_selection(self, projective, nearest=False):
+        """Maps the selection itself through `projective` onto the canvas, bilinearly (the nearest pixel with
+        `nearest`). One step named "transform selection"."""
+        m = _doubles(_matrix(projective), 9, "a projective map")
+        _check(_L.bk_img_doc_select_transform(self._handle, m, 1 if nearest else 0))
 
     # ---------------------------------------------------------------- files (1b1)
 

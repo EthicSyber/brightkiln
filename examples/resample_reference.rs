@@ -1,9 +1,12 @@
 //! Writes brightkiln's resampling results for fixed small cases, for python/tests/test_resample_reference.py to
 //! compare with numpy and scipy. Usage: `cargo run --example resample_reference -- OUT_DIR` (writes
-//! OUT_DIR/resample.json with resizes and OUT_DIR/affine.json with affine transforms).
+//! OUT_DIR/resample.json with resizes, OUT_DIR/affine.json with affine transforms and OUT_DIR/project.json with
+//! perspectives).
 
 use brightkiln::imaging::filter::Light;
-use brightkiln::imaging::resample::{resize, transform, Affine, Frame, Resize, Sampler, Transform};
+use brightkiln::imaging::resample::{
+    project, resize, transform, Affine, Frame, Projective, Resize, Sampler, Transform,
+};
 use brightkiln::imaging::{ColorSpace, Depth, Edge, Mode, PixelFormat, Raster};
 use std::fmt::Write as _;
 
@@ -134,6 +137,7 @@ fn main() {
     s.push_str("]\n");
     std::fs::write(std::path::Path::new(&dir).join("resample.json"), s).unwrap();
     affine(&dir, &samplers, &edges);
+    perspective(&dir, &samplers, &edges);
 }
 
 fn edge_json(e: Edge) -> String {
@@ -237,4 +241,92 @@ fn affine(dir: &str, samplers: &[(&str, Sampler)], edges: &[(&str, Edge)]) {
     }
     s.push_str("]\n");
     std::fs::write(std::path::Path::new(dir).join("affine.json"), s).unwrap();
+}
+
+/// Perspective cases (0.34 2d2): rectangles onto quads that shrink towards one side or a corner (the footprint
+/// changing across the image), one that grows, one whose horizon crosses the frame, every kernel, with and without
+/// alpha; the colour edges with frames reaching past the image; 8-bit sRGB in linear and stored light.
+fn perspective(dir: &str, samplers: &[(&str, Sampler)], edges: &[(&str, Edge)]) {
+    let lin = PixelFormat { mode: Mode::Rgba, depth: Depth::F32, space: ColorSpace::Linear };
+    let r = [0.0, 0.0, 12.0, 9.0];
+    let q = |to: [[f64; 2]; 4]| Projective::quad(r, to).unwrap();
+    let maps = [
+        ("keystone", q([[3.0, 0.0], [9.0, 0.0], [12.0, 9.0], [0.0, 9.0]])),
+        ("corner", q([[0.0, 0.0], [7.0, 1.5], [6.0, 5.0], [0.5, 8.0]])),
+        ("tilt", q([[-1.0, 2.0], [14.0, -1.0], [13.0, 11.0], [1.0, 8.5]])),
+        ("grow", q([[0.0, 0.0], [30.0, 4.0], [26.0, 22.0], [2.0, 18.0]])),
+        ("far", q([[4.5, 0.0], [7.5, 0.0], [12.0, 9.0], [0.0, 9.0]])),
+    ];
+    let mut cases = Vec::new();
+    let opts = |s: Sampler, e: Edge, frame: Option<brightkiln::Rect>, light: Light| {
+        let mut t = Transform { sampler: s, ..Default::default() };
+        t.base.edge = e;
+        t.base.light = light;
+        if let Some(f) = frame {
+            t.frame = Frame::Rect(f);
+        }
+        t
+    };
+    for &(sn, s) in samplers {
+        for (mn, m) in maps {
+            for alpha in [false, true] {
+                let name = format!("{sn}_{mn}{}", if alpha { "_alpha" } else { "" });
+                let img = image(12, 9, lin, alpha);
+                cases.push((name, img, m, None, opts(s, Edge::Transparent, None, Light::Auto)));
+            }
+        }
+        for (mn, m) in [maps[0], maps[1], maps[4]] {
+            for &(en, e) in edges.iter().filter(|(_, e)| matches!(e, Edge::Transparent | Edge::Constant(_))) {
+                let img = image(12, 9, lin, true);
+                let b = m.bounds(12, 9).unwrap();
+                let f = brightkiln::Rect { x: b.x - 5, y: b.y - 4, w: b.w + 9, h: b.h + 7 };
+                let name = format!("{sn}_{mn}_{en}");
+                cases.push((name, img, m, Some(f), opts(s, e, Some(f), Light::Auto)));
+            }
+        }
+        for &(en, e) in edges.iter().filter(|(_, e)| !matches!(e, Edge::Transparent | Edge::Constant(_))) {
+            let img = image(12, 9, lin, true);
+            let name = format!("{sn}_keystone_{en}");
+            cases.push((name, img, maps[0].1, None, opts(s, e, None, Light::Auto)));
+        }
+        for (ln, light) in [("linear", Light::Auto), ("stored", Light::Stored)] {
+            let m =
+                Projective::quad([0.0, 0.0, 13.0, 10.0], [[2.0, 1.0], [11.0, 0.0], [13.0, 10.0], [0.0, 9.0]]).unwrap();
+            let img = image(13, 10, PixelFormat::RGBA8, true);
+            let name = format!("{sn}_srgb8_{ln}");
+            cases.push((name, img, m, None, opts(s, Edge::Transparent, None, light)));
+        }
+    }
+    let mut s = String::from("[\n");
+    for (i, (name, img, m, frame, t)) in cases.iter().enumerate() {
+        let r = project(img, m, t).unwrap();
+        let fr = frame.unwrap_or_else(|| m.bounds(img.width(), img.height()).unwrap());
+        assert_eq!((r.width(), r.height()), (fr.w as u32, fr.h as u32));
+        let f = img.format();
+        let sampler = samplers.iter().find(|p| p.1 == t.sampler).unwrap().0;
+        let mm = [m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i];
+        write!(
+            s,
+            "{{\"name\":\"{name}\",\"sampler\":\"{sampler}\",\"edge\":{},\"m\":{mm:?},\"frame\":[{},{},{},{}],\
+             \"w\":{},\"h\":{},\"depth\":\"{}\",\"srgb\":{},\"stored\":{},\"input\":",
+            edge_json(t.base.edge),
+            fr.x,
+            fr.y,
+            fr.w,
+            fr.h,
+            img.width(),
+            img.height(),
+            if f.depth == Depth::U8 { "u8" } else { "f32" },
+            f.space == ColorSpace::Srgb,
+            t.base.light == Light::Stored,
+        )
+        .unwrap();
+        floats(img, &mut s);
+        s.push_str(",\"output\":");
+        floats(&r, &mut s);
+        s.push('}');
+        s.push_str(if i + 1 < cases.len() { ",\n" } else { "\n" });
+    }
+    s.push_str("]\n");
+    std::fs::write(std::path::Path::new(dir).join("project.json"), s).unwrap();
 }

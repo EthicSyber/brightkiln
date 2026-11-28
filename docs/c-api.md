@@ -3495,6 +3495,15 @@ The reference list (every `bk_img_` function, grouped):
   canvas kept or dropped), `bk_img_doc_canvas_size` (`anchor`, `delete`), `bk_img_doc_image_size` (`sampler`),
   `bk_img_doc_orient` (EXIF orientation 1 to 8, exact) and `bk_img_doc_rotate` (any angle, the canvas growing
   to fit).
+- Layer transforms (0.34 2d2; a step of the history each; settings as JSON text: `sampler`, and `parts` (`both`,
+  `content`, `mask`)). Projective maps are nine doubles, row by row (`x' = (a·x + b·y + c) / w`, `y' = (d·x + e·y
+  + f) / w`, `w = g·x + h·y + i`): `bk_img_projective_from_affine` (six doubles), `bk_img_projective_quad` (a
+  rectangle onto four corners), `bk_img_projective_then`, `bk_img_projective_inverse`, `bk_img_projective_apply`;
+  images go through one with the `project` step of `bk_img_apply`. `bk_img_doc_content_bounds` (the box of what a
+  layer shows, which flips and turns pivot on), `bk_img_doc_translate` (whole pixels), `bk_img_doc_transform`
+  (resampled), `bk_img_doc_orient_layer` (EXIF orientation 1 to 8, exact), `bk_img_doc_move_selected` and
+  `bk_img_doc_transform_selected` (the selection's contents, the selection with them), `bk_img_doc_select_translate`
+  and `bk_img_doc_select_transform` (the selection itself).
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

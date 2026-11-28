@@ -8,7 +8,9 @@
 
 use super::paint::Engine;
 use super::script::{Entry as Entry2, Logged, Recorder};
+use super::xform::Moved;
 use super::*;
+use crate::imaging::resample::Projective;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -228,6 +230,59 @@ pub enum Command {
         /// How.
         how: Resampling,
     },
+    /// Moves parts of a layer by whole pixels ([`Document::translate`]).
+    Translate {
+        /// The layer.
+        id: LayerId,
+        /// Pixels to the right.
+        dx: i32,
+        /// Pixels down.
+        dy: i32,
+        /// What moves.
+        parts: Parts,
+    },
+    /// Maps parts of a layer through a projective map ([`Document::transform`]).
+    Transform {
+        /// The layer.
+        id: LayerId,
+        /// The map (canvas to canvas).
+        map: Projective,
+        /// How.
+        how: Resampling,
+        /// What is mapped.
+        parts: Parts,
+    },
+    /// Turns and mirrors parts of a layer about what it shows ([`Document::orient_layer`]).
+    OrientLayer {
+        /// The layer.
+        id: LayerId,
+        /// How.
+        orientation: Orientation,
+        /// What turns.
+        parts: Parts,
+    },
+    /// Moves the selection's contents by whole pixels ([`Document::move_selected`]).
+    MoveSelected {
+        /// The layer.
+        id: LayerId,
+        /// Its mask instead of its pixels.
+        mask: bool,
+        /// Pixels to the right.
+        dx: i32,
+        /// Pixels down.
+        dy: i32,
+    },
+    /// Maps the selection's contents through a projective map ([`Document::transform_selected`]).
+    TransformSelected {
+        /// The layer.
+        id: LayerId,
+        /// Its mask instead of its pixels.
+        mask: bool,
+        /// The map (canvas to canvas).
+        map: Projective,
+        /// How.
+        how: Resampling,
+    },
 }
 
 impl Command {
@@ -260,7 +315,26 @@ impl Command {
             Command::ImageSize { .. } => "image size",
             Command::Orient(o) => orient_name(*o),
             Command::Rotate { .. } => "rotate canvas",
+            Command::Translate { .. } => "move",
+            Command::Transform { .. } => "free transform",
+            Command::OrientLayer { orientation, .. } => orient_layer_name(*orientation),
+            Command::MoveSelected { .. } => "move selection contents",
+            Command::TransformSelected { .. } => "transform selection contents",
         }
+    }
+}
+
+/// The name of a step turning a layer as `o` says.
+fn orient_layer_name(o: Orientation) -> &'static str {
+    match o {
+        Orientation::Normal => "orient layer",
+        Orientation::MirrorHorizontal => "flip layer horizontal",
+        Orientation::Rotate180 => "rotate layer 180",
+        Orientation::MirrorVertical => "flip layer vertical",
+        Orientation::Transpose => "transpose layer",
+        Orientation::Rotate90 => "rotate layer 90",
+        Orientation::Transverse => "transverse layer",
+        Orientation::Rotate270 => "rotate layer 270",
     }
 }
 
@@ -370,6 +444,21 @@ enum Rec {
     },
     /// An orientation to apply to the whole document (exact: undoes one).
     Orient(Orientation),
+    /// Parts of a layer to move by whole pixels.
+    Translate {
+        id: LayerId,
+        dx: i32,
+        dy: i32,
+        parts: Parts,
+    },
+    /// Parts of a layer to turn inside a box, the turned box's corner going to `to` (exact: undoes a turn).
+    OrientLayer {
+        id: LayerId,
+        parts: Parts,
+        o: Orientation,
+        from: Rect,
+        to: (i32, i32),
+    },
     /// A painted raster (or mask) to put back with its offset; only `marks` (canvas rectangles) differ.
     Paint {
         id: LayerId,
@@ -769,6 +858,47 @@ impl History {
     /// 90° keeps no pixels, as [`History::orient`].
     pub fn rotate(&mut self, degrees: f64, how: &Resampling) -> Result<(), ImagingError> {
         self.apply(Command::Rotate { degrees, how: *how }).map(|_| ())
+    }
+
+    /// [`Document::translate`] as a command (a step named `"move"`), which keeps no pixels.
+    pub fn translate(&mut self, id: LayerId, dx: i32, dy: i32, parts: Parts) -> Result<(), ImagingError> {
+        self.apply(Command::Translate { id, dx, dy, parts }).map(|_| ())
+    }
+
+    /// [`Document::transform`] as a command (a step named `"free transform"`), on the history's threads; the
+    /// step keeps the layer as it was (a whole-pixel move keeps no pixels, as [`History::translate`]).
+    pub fn transform(
+        &mut self,
+        id: LayerId,
+        map: &Projective,
+        how: &Resampling,
+        parts: Parts,
+    ) -> Result<(), ImagingError> {
+        self.apply(Command::Transform { id, map: *map, how: *how, parts }).map(|_| ())
+    }
+
+    /// [`Document::orient_layer`] as a command (a step named `"flip layer horizontal"`, `"rotate layer 90"`, ...),
+    /// which keeps no pixels.
+    pub fn orient_layer(&mut self, id: LayerId, orientation: Orientation, parts: Parts) -> Result<(), ImagingError> {
+        self.apply(Command::OrientLayer { id, orientation, parts }).map(|_| ())
+    }
+
+    /// [`Document::move_selected`] as a command (a step named `"move selection contents"`), on the history's
+    /// threads; the step keeps the tiles it changed and the old selection.
+    pub fn move_selected(&mut self, id: LayerId, mask: bool, dx: i32, dy: i32) -> Result<(), ImagingError> {
+        self.apply(Command::MoveSelected { id, mask, dx, dy }).map(|_| ())
+    }
+
+    /// [`Document::transform_selected`] as a command (a step named `"transform selection contents"`), on the
+    /// history's threads; the step keeps the tiles it changed and the old selection.
+    pub fn transform_selected(
+        &mut self,
+        id: LayerId,
+        mask: bool,
+        map: &Projective,
+        how: &Resampling,
+    ) -> Result<(), ImagingError> {
+        self.apply(Command::TransformSelected { id, mask, map: *map, how: *how }).map(|_| ())
     }
 
     /// [`Document::edit`] through commands: what `f` changed becomes [`Command::SetSettings`],
@@ -1434,6 +1564,39 @@ impl History {
                 d.rotate_with(degrees, &how, self.threads)?;
                 (vec![old], None)
             }
+            Command::Translate { id, dx, dy, parts } => {
+                d.translate(id, dx, dy, parts)?;
+                if (dx, dy) == (0, 0) {
+                    return Ok((Vec::new(), None));
+                }
+                (vec![Rec::Translate { id, dx: -dx, dy: -dy, parts }], None)
+            }
+            Command::Transform { id, map, how, parts } => {
+                match d.transform_with(id, &map, &how, parts, self.threads)? {
+                    Moved::Nothing => return Ok((Vec::new(), None)),
+                    Moved::Shifted(dx, dy) => (vec![Rec::Translate { id, dx: -dx, dy: -dy, parts }], None),
+                    Moved::Replaced(old) => (vec![Rec::Replace { id, layer: *old }], None),
+                }
+            }
+            Command::OrientLayer { id, orientation: o, parts } => match d.orient_layer_with(id, o, parts)? {
+                None => return Ok((Vec::new(), None)),
+                Some((from, to)) => (vec![Rec::OrientLayer { id, parts, o: super::geom::inverse(o), from, to }], None),
+            },
+            Command::MoveSelected { id, mask, dx, dy } => {
+                let m = Projective::from(crate::imaging::resample::Affine::translate(dx as f64, dy as f64));
+                return self.exec(Command::TransformSelected { id, mask, map: m, how: Resampling::default() });
+            }
+            Command::TransformSelected { id, mask, map, how } => {
+                let Some((cur, marks, sel)) = d.lifted(id, mask, &map, &how, self.threads)? else {
+                    return Ok((Vec::new(), None));
+                };
+                let (raster, x, y) = d.put_target(id, mask, cur, &marks)?;
+                let mut recs = vec![Rec::Paint { id, mask, raster, x, y, marks }];
+                if sel != d.sel {
+                    recs.push(Rec::Selection(d.set_selection(sel)));
+                }
+                (recs, None)
+            }
         })
     }
 
@@ -1525,6 +1688,16 @@ impl History {
             Rec::Orient(o) => {
                 d.orient(o)?;
                 Rec::Orient(super::geom::inverse(o))
+            }
+            Rec::Translate { id, dx, dy, parts } => {
+                d.shift_layer(id, dx, dy, parts)?;
+                Rec::Translate { id, dx: -dx, dy: -dy, parts }
+            }
+            Rec::OrientLayer { id, parts, o, from, to } => {
+                d.turn_layer(id, parts, o, from, to)?;
+                let (w, h) = if o.swaps_size() { (from.h, from.w) } else { (from.w, from.h) };
+                let back = Rect { x: to.0, y: to.1, w, h };
+                Rec::OrientLayer { id, parts, o: super::geom::inverse(o), from: back, to: (from.x, from.y) }
             }
             Rec::Selection(s) => Rec::Selection(d.set_selection(s)),
             Rec::Paint { id, mask, raster, x, y, marks } => {

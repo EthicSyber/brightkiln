@@ -13,8 +13,8 @@ use crate::imaging::doc::{
     meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask, LayerSettings,
     LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke, StrokePoint, Tip, Wand,
 };
-use crate::imaging::doc::{Fill, Gradient, GradientKind, Resampling, Shape, ShapeKind};
-use crate::imaging::resample::Sampler;
+use crate::imaging::doc::{Fill, Gradient, GradientKind, Parts, Resampling, Shape, ShapeKind};
+use crate::imaging::resample::{Projective, Sampler};
 use crate::imaging::{Depth, EncodeOptions, ImageMeta, Orientation, Raster};
 use crate::surface::Rect;
 use std::collections::HashMap;
@@ -294,7 +294,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 26] = [
+const CMDS: [&str; 31] = [
     "insert",
     "remove",
     "move",
@@ -321,6 +321,11 @@ const CMDS: [&str; 26] = [
     "image_size",
     "orient",
     "rotate",
+    "translate",
+    "transform",
+    "orient_layer",
+    "move_selected",
+    "transform_selected",
 ];
 
 /// Every field a command may have; each command visits its own.
@@ -363,6 +368,11 @@ struct F {
     sampler: Sampler,
     orientation: Orientation,
     degrees: f64,
+    dx: i32,
+    dy: i32,
+    parts: Parts,
+    matrix: [f64; 9],
+    on_mask: bool,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -498,6 +508,35 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
             let ok = f.degrees.is_finite();
             o.check("degrees", ok, "an angle is a finite number");
         }
+        "translate" | "move_selected" => {
+            o.req("id", &mut f.id);
+            if k == "move_selected" {
+                o.opt("mask", &mut f.on_mask, &false);
+            }
+            o.req("dx", &mut f.dx);
+            o.req("dy", &mut f.dy);
+            if k == "translate" {
+                o.opt("parts", &mut f.parts, &Parts::Both);
+            }
+        }
+        "transform" | "transform_selected" => {
+            o.req("id", &mut f.id);
+            if k == "transform_selected" {
+                o.opt("mask", &mut f.on_mask, &false);
+            }
+            o.req("matrix", &mut f.matrix);
+            let ok = f.matrix.iter().all(|v| v.is_finite());
+            o.check("matrix", ok, "a map is finite");
+            o.opt("sampler", &mut f.sampler, &Sampler::Lanczos3);
+            if k == "transform" {
+                o.opt("parts", &mut f.parts, &Parts::Both);
+            }
+        }
+        "orient_layer" => {
+            o.req("id", &mut f.id);
+            o.req("orientation", &mut f.orientation);
+            o.opt("parts", &mut f.parts, &Parts::Both);
+        }
         _ => o.req("bits", &mut f.bits),
     }
     o.opt("skip_ids", &mut f.skip, &0);
@@ -595,8 +634,28 @@ fn build(k: &str, f: F) -> Command {
         "image_size" => Command::ImageSize { w: f.w, h: f.h, how: Resampling::with(f.sampler) },
         "orient" => Command::Orient(f.orientation),
         "rotate" => Command::Rotate { degrees: f.degrees, how: Resampling::with(f.sampler) },
+        "translate" => Command::Translate { id, dx: f.dx, dy: f.dy, parts: f.parts },
+        "transform" => {
+            Command::Transform { id, map: matrix(&f.matrix), how: Resampling::with(f.sampler), parts: f.parts }
+        }
+        "orient_layer" => Command::OrientLayer { id, orientation: f.orientation, parts: f.parts },
+        "move_selected" => Command::MoveSelected { id, mask: f.on_mask, dx: f.dx, dy: f.dy },
+        "transform_selected" => {
+            Command::TransformSelected { id, mask: f.on_mask, map: matrix(&f.matrix), how: Resampling::with(f.sampler) }
+        }
         _ => Command::Replace { id, layer: f.layer.clone().map(|l| l.0).unwrap_or_else(|| Layer::group("")) },
     }
+}
+
+/// A map from its nine numbers, row by row.
+fn matrix(v: &[f64; 9]) -> Projective {
+    let [a, b, c, d, e, f, g, h, i] = *v;
+    Projective { a, b, c, d, e, f, g, h, i }
+}
+
+/// A map's nine numbers, row by row.
+fn nine(m: &Projective) -> [f64; 9] {
+    [m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i]
 }
 
 /// A command's name and fields.
@@ -719,6 +778,26 @@ fn split(r: &Recorded) -> (&'static str, F) {
             (f.degrees, f.sampler) = (*degrees, how.sampler);
             "rotate"
         }
+        Command::Translate { id, dx, dy, parts } => {
+            (f.id, f.dx, f.dy, f.parts) = (id.get(), *dx, *dy, *parts);
+            "translate"
+        }
+        Command::Transform { id, map, how, parts } => {
+            (f.id, f.matrix, f.sampler, f.parts) = (id.get(), nine(map), how.sampler, *parts);
+            "transform"
+        }
+        Command::OrientLayer { id, orientation, parts } => {
+            (f.id, f.orientation, f.parts) = (id.get(), *orientation, *parts);
+            "orient_layer"
+        }
+        Command::MoveSelected { id, mask, dx, dy } => {
+            (f.id, f.on_mask, f.dx, f.dy) = (id.get(), *mask, *dx, *dy);
+            "move_selected"
+        }
+        Command::TransformSelected { id, mask, map, how } => {
+            (f.id, f.on_mask, f.matrix, f.sampler) = (id.get(), *mask, nine(map), how.sampler);
+            "transform_selected"
+        }
     };
     f.skip = r.skip;
     (k, f)
@@ -794,8 +873,29 @@ fn from_fields(o: &mut Obj<'_, '_, '_>, v: &mut FromT) {
 }
 text_struct!(FromT, from_fields);
 
+/// A selection's transform: the map's nine numbers and the sampler.
+#[derive(Clone, Debug)]
+struct SelXformT {
+    matrix: [f64; 9],
+    nearest: bool,
+}
+
+impl Default for SelXformT {
+    fn default() -> SelXformT {
+        SelXformT { matrix: nine(&Projective::IDENTITY), nearest: false }
+    }
+}
+
+fn sel_xform_fields(o: &mut Obj<'_, '_, '_>, v: &mut SelXformT) {
+    o.req("matrix", &mut v.matrix);
+    let ok = v.matrix.iter().all(|x| x.is_finite());
+    o.check("matrix", ok, "a map is finite");
+    o.opt("nearest", &mut v.nearest, &false);
+}
+text_struct!(SelXformT, sel_xform_fields);
+
 const SEL_UNITS: [&str; 3] = ["all", "none", "invert"];
-const SEL_DATAS: [&str; 12] = [
+const SEL_DATAS: [&str; 14] = [
     "rect",
     "ellipse",
     "polygon",
@@ -808,6 +908,8 @@ const SEL_DATAS: [&str; 12] = [
     "shrink",
     "feather",
     "border",
+    "translate",
+    "transform",
 ];
 
 impl Text for SelectOp {
@@ -845,6 +947,14 @@ impl Text for SelectOp {
             "grow" => SelectOp::Grow(payload::<u32>(c, k, v)?),
             "shrink" => SelectOp::Shrink(payload::<u32>(c, k, v)?),
             "border" => SelectOp::Border(payload::<u32>(c, k, v)?),
+            "translate" => {
+                let [dx, dy] = payload::<[i32; 2]>(c, k, v)?;
+                SelectOp::Translate { dx, dy }
+            }
+            "transform" => {
+                let t = payload::<SelXformT>(c, k, v)?;
+                SelectOp::Transform { map: matrix(&t.matrix), nearest: t.nearest }
+            }
             _ => SelectOp::Feather(payload::<f32>(c, k, v)?),
         })
     }
@@ -870,6 +980,10 @@ impl Text for SelectOp {
             SelectOp::Shrink(r) => put_one(c, "shrink", r),
             SelectOp::Border(r) => put_one(c, "border", r),
             SelectOp::Feather(r) => put_one(c, "feather", r),
+            SelectOp::Translate { dx, dy } => put_one(c, "translate", &[*dx, *dy]),
+            SelectOp::Transform { map, nearest } => {
+                put_one(c, "transform", &SelXformT { matrix: nine(map), nearest: *nearest })
+            }
         }
     }
     fn same(&self, _: &SelectOp) -> bool {

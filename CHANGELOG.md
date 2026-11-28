@@ -306,6 +306,42 @@
 - **Fixed** (found by 2d1's sessions): `History::edit_pixels` and `edit_mask` kept a step when their closure
   changed no pixel (an empty raster written outside, say), which a script of the session, recording only what
   changed, then lacked; such an edit now makes no step, as every other change of nothing.
+- **Image editor**, piece 2d2: layer transforms and perspective. `resample::Projective` (nine numbers, `x' = (a·x
+  + b·y + c) / w`, mapped where `w > 0`; `From<Affine>`, `quad` (a rectangle onto four corners, affine exactly for
+  a parallelogram; folds refused), `then`, `inverse`, `apply`, `to_affine`, `bounds`) and `resample::project`:
+  `transform` exactly for affine maps, else each output centre mapped back, the edge colour behind the horizon,
+  and `transform`'s 2D sampler with the footprint from the forward map's Jacobian there (stretched at most 128
+  times; a window missing the image, in the source or mapped around the pixel, gives the edge colour); a repeating
+  edge with a frame reaching behind the horizon, and an image corner behind it, refused. The `project` batch step
+  (`matrix` or `quad`) reaches it from C and Python; a pipeline or batch holding it is written as version 2 (others
+  stay version 1, so older readers read them), and versions past 2 are refused as made by a newer brightkiln.
+  Documents: `Document::translate` (`"move"`, whole pixels), `transform` (`"free transform"`, every raster into
+  its fitted bounds through `project`; a whole-pixel move is a move), `orient_layer` (`"flip layer horizontal"`,
+  `"rotate layer 90"`, ...: exact, about `content_bounds`, the box of what shows, the turned box's corner rounded
+  down) with `Parts` (`Both` by default, `Content`, `Mask`): groups move every layer and their own mask,
+  adjustments only their mask; locked layers (or groups holding one) and missing parts refused. The selection's
+  contents: `move_selected` and `transform_selected` lift `α·s`, leave `α·(1 − s)` (a mask's vacated part its
+  outside value), map the lifted part and composite it over the rest, grown by whole tiles when it reaches outside,
+  the selection mapped with it (a hard selection moved by whole pixels moves bytes); `SelectOp::Translate` and
+  `SelectOp::Transform` move and map the selection itself. Moves and turns keep their values in the history, free
+  transforms the old layer, the contents the tiles they changed and the old selection; scripts record
+  `translate`, `transform`, `orient_layer`, `move_selected`, `transform_selected` and the two selection ops by
+  their values. C: `bk_img_projective_from_affine`, `_quad`, `_then`, `_inverse`, `_apply`,
+  `bk_img_doc_content_bounds`, `bk_img_doc_translate`, `_transform`, `_orient_layer`, `_move_selected`,
+  `_transform_selected`, `bk_img_doc_select_translate`, `_select_transform` (settings as JSON text). Python:
+  `imaging.Projective`, `Raster.project`, `Document.content_bounds`, `translate_layer`, `transform_layer`,
+  `orient_layer`, `flip_layer_horizontal`, `flip_layer_vertical`, `move_selected`, `transform_selected`,
+  `move_selection`, `transform_selection`. Tests: every operation against a whole-canvas reference of its rule on
+  `doc_fix` documents (both depths, every kind of layer, masks, soft, hard and no selection); `project` against a
+  per-pixel numpy reference of its definition (project.json, nearest exact) and equal to `transform` for affine
+  maps, on any thread count; `doc_fix::command` makes the new commands (the older random sessions run new
+  sequences, still passing; `imaging_doc_select`'s reference learned the two new ops, and a script test no longer
+  takes a cut of only the closing newline for a damaged script); random sessions undone and redone with every
+  changed tile marked and played as hashed scripts on 1 and 3 threads; hostile maps, offsets and sizes; C and
+  Python against Rust; fuzz `projective_transform`, and `session_script` with the new commands. The batch text
+  tests count one more step (45 names). `docs/editor.md`'s "Geometry" gains "Layer transforms"; editor_lab
+  moves, turns, flips, tilts and puts layers in perspective, moves and squeezes the selection's contents and the
+  selection, and plays the hashed session back, in all three languages.
 
 ## 0.33.0 (2026-11-25)
 

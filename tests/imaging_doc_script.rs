@@ -277,6 +277,9 @@ fn hostile_scripts_fail_cleanly() {
     let b = text.as_bytes();
     let step = (b.len() / 300).max(1);
     for cut in (0..b.len()).step_by(step) {
+        if b[cut..].iter().all(|c| c.is_ascii_whitespace()) {
+            continue; // only the closing newline cut away: still the whole script
+        }
         let t = String::from_utf8_lossy(&b[..cut]);
         assert!(Script::from_text(&t, &Default::default()).is_err(), "cut at {cut} was read");
     }

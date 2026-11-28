@@ -11,6 +11,7 @@ use brightkiln::imaging::doc::{
 };
 use brightkiln::imaging::filter::{gaussian_blur, FilterOptions, GaussianBlur, Light};
 use brightkiln::imaging::path::{coverage, Path};
+use brightkiln::imaging::resample::{project, Affine, Frame, Projective, Sampler, Transform};
 use brightkiln::imaging::{Depth, PixelFormat, Raster};
 use brightkiln::Rect;
 use doc_fix::{grey, picture, random_doc, select_op, Lcg};
@@ -231,6 +232,35 @@ fn reference(d: &Document, op: &SelectOp, how: Combine) -> Option<Vec<u32>> {
             let g = disc(&o, w, h, bw.div_ceil(2), true, m);
             let s = disc(&o, w, h, bw / 2, false, m);
             return Some(g.iter().zip(&s).map(|(a, b)| sub(*a, *b, m)).collect());
+        }
+        // 2d2: moved by whole pixels, or the selected bounds mapped onto the canvas
+        SelectOp::Translate { dx, dy } => {
+            let o = old?;
+            let mut v = vec![0; w * h];
+            for y in 0..h as i64 {
+                for x in 0..w as i64 {
+                    let (sx, sy) = (x - *dx as i64, y - *dy as i64);
+                    if sx >= 0 && sy >= 0 && sx < w as i64 && sy < h as i64 {
+                        v[y as usize * w + x as usize] = o[sy as usize * w + sx as usize];
+                    }
+                }
+            }
+            return Some(v);
+        }
+        SelectOp::Transform { map, nearest } => {
+            let s = d.selection()?;
+            let Some(b) = d.selection_bounds() else { return Some(codes(s)) };
+            let local = Projective::from(Affine::translate(b.x as f64, b.y as f64)).then(map);
+            let t = Transform {
+                sampler: if *nearest { Sampler::Nearest } else { Sampler::Bilinear },
+                frame: Frame::Rect(d.bounds()),
+                base: FilterOptions {
+                    edge: brightkiln::imaging::Edge::Transparent,
+                    light: Light::Stored,
+                    ..FilterOptions::default()
+                },
+            };
+            return project(&s.crop(b).unwrap(), &local, &t).ok().map(|r| codes(&r));
         }
         _ => unreachable!(),
     };

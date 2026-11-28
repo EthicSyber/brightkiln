@@ -4,6 +4,7 @@
 use super::*;
 use crate::imaging::filter::{gaussian_blur, FilterOptions, GaussianBlur, Light};
 use crate::imaging::path::{self, Path};
+use crate::imaging::resample::{Projective, Sampler};
 
 /// The largest radius of [`SelectOp::Grow`] and [`SelectOp::Shrink`].
 const MAX_GROW: u32 = 500;
@@ -184,6 +185,23 @@ pub enum SelectOp {
     /// A band `w` pixels wide along the edges: grown by `ceil(w / 2)`, minus shrunk by `floor(w / 2)` (w up to
     /// 200).
     Border(u32),
+    /// Moves the selection by whole pixels (what leaves the canvas is lost; what comes in is unselected).
+    Translate {
+        /// Pixels to the right.
+        dx: i32,
+        /// Pixels down.
+        dy: i32,
+    },
+    /// Maps the selection through `map` (canvas to canvas) onto the canvas, bilinearly (or with the nearest pixel),
+    /// as [`resample::project`](crate::imaging::resample::project) maps it (an affine map as
+    /// [`resample::transform`](crate::imaging::resample::transform) does); fails for a map that is not finite, is
+    /// singular, or puts a corner of the selection's bounds behind the horizon.
+    Transform {
+        /// The map.
+        map: Projective,
+        /// The nearest pixel instead of bilinear.
+        nearest: bool,
+    },
 }
 
 impl SelectOp {
@@ -220,6 +238,8 @@ impl SelectOp {
             SelectOp::Shrink(_) => "shrink selection",
             SelectOp::Feather(_) => "feather selection",
             SelectOp::Border(_) => "border selection",
+            SelectOp::Translate { .. } => "move selection",
+            SelectOp::Transform { .. } => "transform selection",
         }
     }
 }
@@ -339,7 +359,7 @@ fn code(c: f32, m: u32) -> u16 {
 }
 
 /// `a` times one minus `b`, rounded to the nearest code (half up).
-fn sub_code(a: u16, b: u16, m: u32) -> u16 {
+pub(super) fn sub_code(a: u16, b: u16, m: u32) -> u16 {
     let p = a as u64 * (m - b as u32) as u64;
     ((2 * p + m as u64) / (2 * m as u64)) as u16
 }
@@ -538,6 +558,17 @@ impl Document {
                     *a = sub_code(*a, *b, m);
                 }
                 return Ok(Some(out.raster(fmt)?));
+            }
+            SelectOp::Translate { dx, dy } => {
+                if old.is_none() {
+                    return Ok(None);
+                }
+                return self.shifted_selection(w, h, *dx as i64, *dy as i64);
+            }
+            SelectOp::Transform { map, nearest } => {
+                let Some(s) = old else { return Ok(None) };
+                let sampler = if *nearest { Sampler::Nearest } else { Sampler::Bilinear };
+                return super::xform::mapped_selection(s, self.selection_bounds(), map, sampler, threads).map(Some);
             }
         };
         Ok(Some(combine(old, made, how, m)))

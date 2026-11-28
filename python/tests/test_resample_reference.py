@@ -16,6 +16,13 @@ table does (the nearest of 4096 steps per pixel for the cubics and Lanczos 3), a
 outside a colour edge set to that colour. Where nothing shrinks, nearest and bilinear are also checked against
 ``scipy.ndimage.affine_transform`` (order 0 and 1). Tolerances: float images 2e-5 on premultiplied values (windows
 of up to a few hundred taps summed in float32), 8-bit images one code.
+
+Perspectives (``resample::project``, 0.34 2d2; project.json) against the same reference made per pixel: each output
+centre ``(x', y')`` mapped back through numpy's inverse of the 3 x 3 matrix to ``(X, Y, W)``, the edge colour where
+``W <= 0`` (behind the horizon), else the source point ``(X / W, Y / W)`` and the footprint from the SVD of the forward
+map's Jacobian there, ``J = W·[[a − g·x', b − h·x'], [d − g·y', e − h·y']]``, its singular values held between
+1/128 and 1; a pixel is the edge colour when its window's box misses the image or the window mapped by ``J`` around
+the output centre misses the quad of the image's mapped pixel centres; the same tolerances.
 """
 import json
 import os
@@ -45,6 +52,12 @@ def reference_dir(tmp_path_factory):
 @pytest.fixture(scope="module")
 def cases(reference_dir):
     with open(reference_dir / "resample.json") as f:
+        return {c["name"]: c for c in json.load(f)}
+
+
+@pytest.fixture(scope="module")
+def project_cases(reference_dir):
+    with open(reference_dir / "project.json") as f:
         return {c["name"]: c for c in json.load(f)}
 
 
@@ -264,9 +277,29 @@ def table_kernel(sampler, x):
 
 def footprint(m):
     """B = V·min(S, 1)·Vᵀ for the linear part of matrix m (source to output)."""
-    lin = np.array([[m[0], m[1]], [m[3], m[4]]])
+    return footprint_of(np.array([[m[0], m[1]], [m[3], m[4]]]))
+
+
+def footprint_of(lin, lo=0.0):
+    """B = V·min(max(S, lo), 1)·Vᵀ for a 2 x 2 linear map (source to output)."""
     _, s, vt = np.linalg.svd(lin)
-    return vt.T @ np.diag(np.minimum(s, 1.0)) @ vt
+    s = np.minimum(np.maximum(s, lo), 1.0)
+    if (s == 1.0).all():
+        return np.eye(2)  # V·I·Vᵀ, exactly
+    return vt.T @ np.diag(s) @ vt
+
+
+def convex_apart(p, q):
+    """Whether two convex quads (corners in order) are apart: some edge's normal separates them."""
+    def along(a, b):
+        for k in range(4):
+            (x0, y0), (x1, y1) = a[k], a[(k + 1) % 4]
+            n = np.array([y1 - y0, x0 - x1])
+            pa, pb = np.array(a) @ n, np.array(b) @ n
+            if pa.max() < pb.min() or pb.max() < pa.min():
+                return True
+        return False
+    return along(p, q) or along(q, p)
 
 
 def inverse(m):
@@ -432,3 +465,123 @@ def test_affine_matches_scipy_where_nothing_shrinks(affine_cases, sampler, order
         else:
             got = np.array(c["output"], dtype=np.float64).reshape(c["frame"][3], c["frame"][2], 4)
             assert np.array_equal(got, scipy_affine(c, order)), name
+
+
+# ---- perspectives (0.34 2d2) ----
+
+
+def projective_reference(c):
+    """The perspective in float64 per pixel: straight RGBA in the working space (and whether that is linear)."""
+    w, h = c["w"], c["h"]
+    fx, fy, fw, fh = c["frame"]
+    px, stored, colour, linear = affine_source(c)
+    edge = c["edge"]
+    pm = premultiplied(px)
+    a, b, cc, d, e, f, g, hh, i = c["m"]
+    m3 = np.array([[a, b, cc], [d, e, f], [g, hh, i]])
+    inv = np.linalg.inv(m3)
+    out = np.zeros((fh, fw, 4))
+    alt = out if c["sampler"] != "nearest" else np.zeros((fh, fw, 4))
+    alt2 = out if c["sampler"] != "nearest" else np.zeros((fh, fw, 4))
+    pc = None if colour is None else premultiplied(colour[None, :])[0]
+    c_stored = None if colour is None else (np.zeros(4) if edge == "transparent" else np.array(edge, float))
+
+    def read(ky, kx):
+        iy, ix = edge_index(ky, h, edge), edge_index(kx, w, edge)
+        return pc if iy is None or ix is None else pm[iy, ix]
+
+    r = 0.5 if c["sampler"] in ("box", "nearest") else RADIUS[c["sampler"]]
+
+    def mapped(x, y):
+        p = m3 @ np.array([x, y, 1.0])
+        return p[:2] / p[2]
+
+    quad = [mapped(0.5, 0.5), mapped(w - 0.5, 0.5), mapped(w - 0.5, h - 0.5), mapped(0.5, h - 0.5)]
+    for j in range(fh):
+        for k in range(fw):
+            ox, oy = fx + k + 0.5, fy + j + 0.5
+            x, y, ww = inv @ np.array([ox, oy, 1.0])
+            if ww <= 0:
+                out[j, k] = colour if c["sampler"] != "nearest" else c_stored
+                alt[j, k] = alt2[j, k] = out[j, k]
+                continue
+            sx, sy = x / ww, y / ww
+            if c["sampler"] == "nearest":
+                def pick(px_, py_):
+                    iy, ix = edge_index(int(np.floor(py_)), h, edge), edge_index(int(np.floor(px_)), w, edge)
+                    return c_stored if iy is None or ix is None else stored[iy, ix]
+                out[j, k] = pick(sx, sy)
+                # a centre within rounding of a pixel border may pick either side (the inverses round apart)
+                near = lambda v, d: v + d if abs(v - round(v)) < 1e-7 else v
+                alt[j, k] = pick(near(sx, -1e-7), near(sy, -1e-7))
+                alt2[j, k] = pick(near(sx, 1e-7), near(sy, 1e-7))
+                continue
+            jac = ww * np.array([[a - g * ox, b - hh * ox], [d - g * oy, e - hh * oy]])
+            bb = footprint_of(jac, 1.0 / 128)
+            bi = np.linalg.inv(bb)
+            rx, ry = r * (abs(bi[0, 0]) + abs(bi[0, 1])), r * (abs(bi[1, 0]) + abs(bi[1, 1]))
+            cx, cy = sx - 0.5, sy - 0.5
+            kx0, kx1 = int(np.ceil(cx - rx)), int(np.floor(cx + rx))
+            ky0, ky1 = int(np.ceil(cy - ry)), int(np.floor(cy + ry))
+            if colour is not None:
+                win = [np.array([ox, oy]) + jac @ (bi @ np.array(u)) for u in ((r, r), (r, -r), (-r, -r), (-r, r))]
+                if kx1 < 0 or ky1 < 0 or kx0 >= w or ky0 >= h or convex_apart(win, quad):
+                    out[j, k] = colour
+                    continue
+            ks, ls = np.arange(kx0, kx1 + 1), np.arange(ky0, ky1 + 1)
+            dx, dy = np.meshgrid(ks - cx, ls - cy)
+            wts = table_kernel(c["sampler"], bb[0, 0] * dx + bb[0, 1] * dy) * table_kernel(
+                c["sampler"], bb[1, 0] * dx + bb[1, 1] * dy
+            )
+            if wts.sum() <= 0:
+                v = read(int(np.floor(sy)), int(np.floor(sx)))
+            else:
+                src = np.array([[read(l, q) for q in ks] for l in ls])
+                v = np.einsum("lk,lkc->c", wts, src) / wts.sum()
+            al = v[3]
+            out[j, k, :3] = v[:3] / al if al > 1e-7 else 0.0
+            out[j, k, 3] = al
+    if c["sampler"] == "nearest":
+        return (out, alt, alt2), False
+    return out, linear
+
+
+def test_every_projective_case_matches_the_reference(project_cases):
+    assert len(project_cases) >= 6 * (10 + 6 + 4 + 2)
+    for c in project_cases.values():
+        ref, linear = projective_reference(c)
+        if c["sampler"] == "nearest":
+            ref, alt, alt2 = ref
+            got = np.array(c["output"], dtype=np.float64).reshape(ref.shape)
+            same = (got == ref).all(axis=2) | (got == alt).all(axis=2) | (got == alt2).all(axis=2)
+            assert same.all(), f"{c['name']}: {(~same).sum()} picks differ"
+        else:
+            affine_compare(c, ref, linear)
+
+
+def test_the_projective_cases_cover_what_they_claim(project_cases):
+    # the footprint changes across the image; the far quad's frame reaches behind its horizon; near the corner
+    # quad's far corner a window is held at the stretch bound
+    c = project_cases["lanczos3_keystone"]
+    a, b, cc, d, e, f, g, hh, i = c["m"]
+    assert abs(g) + abs(hh) > 1e-3
+    c = project_cases["lanczos3_far_transparent"]
+    inv = np.linalg.inv(np.array(c["m"]).reshape(3, 3))
+    fx, fy, fw, fh = c["frame"]
+    behind = sum((inv @ np.array([fx + k + 0.5, fy + j + 0.5, 1.0]))[2] <= 0 for j in range(fh) for k in range(fw))
+    assert behind > 0
+    out = np.array(c["output"]).reshape(-1, 4)
+    assert (out[:, 3] == 0).sum() > behind
+    c = project_cases["lanczos3_corner_transparent"]
+    a, b, cc, d, e, f, g, hh, i = c["m"]
+    inv = np.linalg.inv(np.array(c["m"]).reshape(3, 3))
+    fx, fy, fw, fh = c["frame"]
+    held = 0
+    for j in range(fh):
+        for k in range(fw):
+            ox, oy = fx + k + 0.5, fy + j + 0.5
+            ww = (inv @ np.array([ox, oy, 1.0]))[2]
+            if ww > 0:
+                jac = ww * np.array([[a - g * ox, b - hh * ox], [d - g * oy, e - hh * oy]])
+                held += np.linalg.svd(jac)[1].min() < 1.0 / 128
+    assert held > 0

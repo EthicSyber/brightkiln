@@ -177,6 +177,7 @@
 //! | `convert` | `format` **required** (a pixel format), `background` (colour, none), `luma_weights` (Rec. 709), `luma_linear` (false), `palette` (entries, none), `dither` (`"none"`) |
 //! | `quantize` | `colors` (256), `refine` (3), `reserve` (`[]`), `dither` (`"none"`) |
 //! | `transform` | one map: `matrix` (`[a, b, c, d, e, f]`: x' = a·x + b·y + c, y' = d·x + e·y + f) or `moves` (a list of `{"translate": [x, y]}`, `{"scale": [x, y]}`, `{"rotate": degrees}`, `{"rotate_about": [degrees, x, y]}`, `{"shear": [x, y]}`, `{"flip_h": width}`, `{"flip_v": height}`, applied in order and written back as the matrix); then `sampler` (`"lanczos3"`), `frame` (`"fit"`), `edge` (`"transparent"`) |
+//! | `project` | one map: `matrix` (`[a, b, c, d, e, f, g, h, i]`: x' = (a·x + b·y + c) / w, y' = (d·x + e·y + f) / w, w = g·x + h·y + i) or `quad` (`{"rect": [x, y, w, h], "to": [[x, y], ...]}`: the rectangle's top-left, top-right, bottom-right and bottom-left corners onto four points, written back as the matrix); then `sampler` (`"lanczos3"`), `frame` (`"fit"`), `edge` (`"transparent"`). A pipeline holding it is written as version 2 |
 //! | `resize_by` | `sx`, `sy` **required**, `sampler` (`"lanczos3"`), `src` (`[x, y, w, h]`, none) |
 //! | `crop_subpixel` | `x`, `y`, `width`, `height` **required**, `sampler` (`"lanczos3"`) |
 //! | `alpha_to_grey` | none |

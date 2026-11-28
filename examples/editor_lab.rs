@@ -36,7 +36,12 @@
 //! with a margin around it, cropped to the selection (what is outside dropped), grown with the old canvas at the
 //! bottom right, turned a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and resampled;
 //! each step's canvas and bytes kept listed, the result saved as `turned.png`, three steps undone and one redone
-//! (`redone.png`), and the session saved as `session.json` and played back.
+//! (`redone.png`), and the session saved as `session.json` and played back. Then (2d2) layer transforms, in
+//! OUT_FOLDER/transforms, recorded with hashes: the sun and its stripes moved, the stripes turned a quarter turn,
+//! the hills flipped, the far hill's mask moved on its own, the sky tilted (a parallelogram) and the near hill put
+//! in perspective (a quad), a rectangle of the sky moved and squeezed into a quad, the selection moved and scaled;
+//! what each layer shows listed, the result saved as `transformed.png`, each step's bytes kept listed, three steps
+//! undone and one redone (`redone.png`), and the session saved as `session.json` and played back.
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -48,11 +53,11 @@ use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
     self, Brush, Combine, Command, Content, Document, ExportOptions, Fill, Gradient, GradientKind, History, Layer,
-    LayerExportOptions, LayerId, LayerMask, OraOptions, PsdOptions, RenderOptions, Renderer, Resampling, Sample,
+    LayerExportOptions, LayerId, LayerMask, OraOptions, Parts, PsdOptions, RenderOptions, Renderer, Resampling, Sample,
     SaveOptions, Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, Tip, Wand,
 };
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
-use brightkiln::imaging::resample::Sampler;
+use brightkiln::imaging::resample::{Affine, Projective, Sampler};
 use brightkiln::imaging::Orientation;
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
@@ -234,6 +239,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     selections(&build().map_err(e)?, out, threads, &mut lines)?;
     painting(&build().map_err(e)?, out, threads, &mut lines)?;
     geometry(&build().map_err(e)?, out, threads, &mut lines)?;
+    transforms(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -715,6 +721,87 @@ fn geometry(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>)
     let d = h.document();
     lines.push(format!("undone three times, redone once: {}x{}", d.width(), d.height()));
     save(&dir.join("redone.png"), &d.flatten(&o).map_err(e)?)?;
+    let script = h.take_script().ok_or("not recording")?;
+    let path = dir.join("session.json");
+    script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("session.json: {size} bytes, {} entries", script.len()));
+    let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let mut played = doc.clone();
+    back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if played == *h.document() { "the same" } else { "another" };
+    lines.push(format!("played back: {same} document"));
+    Ok(())
+}
+
+/// What a layer's parts show, as a line.
+fn shows(what: &str, h: &History, id: LayerId, parts: Parts) -> Result<String, String> {
+    Ok(match h.document().content_bounds(id, parts).map_err(|e| e.to_string())? {
+        Some(b) => format!("{what}: shows {}x{} at {},{}", b.w, b.h, b.x, b.y),
+        None => format!("{what}: shows nothing"),
+    })
+}
+
+/// The selection's bounds, as a line.
+fn selected(what: &str, h: &History) -> String {
+    match h.document().selection_bounds() {
+        Some(b) => format!("{what}: selection {}x{} at {},{}", b.w, b.h, b.x, b.y),
+        None => format!("{what}: nothing selected"),
+    }
+}
+
+/// Layer transforms (2d2): layers moved, turned, flipped and transformed, the selection's contents moved and
+/// transformed, the selection itself, undone and redone, played back.
+fn transforms(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("transforms");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.record_hashed();
+    let id = LayerId::from_u64;
+    let (sky, sun, stripes, hills, far, near) = (id(1), id(2), id(3), id(4), id(5), id(6));
+    let both = Parts::Both;
+    h.translate(sun, -40, 25, both).map_err(e)?;
+    lines.push(shows("move the sun", &h, sun, both)?);
+    h.translate(stripes, -40, 25, both).map_err(e)?;
+    lines.push(shows("move the stripes with it", &h, stripes, both)?);
+    h.orient_layer(stripes, Orientation::Rotate90, both).map_err(e)?;
+    lines.push(shows("turn the stripes", &h, stripes, both)?);
+    h.orient_layer(hills, Orientation::MirrorHorizontal, both).map_err(e)?;
+    lines.push(shows("flip the hills", &h, hills, both)?);
+    h.translate(far, 40, 0, Parts::Mask).map_err(e)?;
+    lines.push(shows("move the far hill's mask", &h, far, Parts::Mask)?);
+    let q = |r: [f64; 4], to: [[f64; 2]; 4]| Projective::quad(r, to).map_err(e);
+    let tilt = q([0.0, 0.0, 320.0, 200.0], [[16.0, -8.0], [336.0, 8.0], [320.0, 216.0], [0.0, 200.0]])?;
+    h.transform(sky, &tilt, &Resampling::with(Sampler::Bilinear), both).map_err(e)?;
+    lines.push(shows("tilt the sky", &h, sky, both)?);
+    let keystone = q([0.0, 140.0, 320.0, 60.0], [[40.0, 140.0], [280.0, 140.0], [320.0, 200.0], [0.0, 200.0]])?;
+    h.transform(near, &keystone, &Resampling::default(), both).map_err(e)?;
+    lines.push(shows("near hill in perspective", &h, near, both)?);
+    h.select(SelectOp::Rect { x: 20.0, y: 20.0, w: 80.0, h: 50.0, antialias: false }, Combine::Replace).map_err(e)?;
+    h.move_selected(sky, false, 30, 10).map_err(e)?;
+    lines.push(selected("move a part of the sky", &h));
+    let squeeze = q([50.0, 30.0, 80.0, 50.0], [[60.0, 30.0], [120.0, 35.0], [130.0, 80.0], [50.0, 80.0]])?;
+    h.transform_selected(sky, false, &squeeze, &Resampling::default()).map_err(e)?;
+    lines.push(selected("squeeze it", &h));
+    h.select(SelectOp::Translate { dx: -10, dy: 5 }, Combine::Replace).map_err(e)?;
+    lines.push(selected("move the selection", &h));
+    let grow = Projective::from(Affine { a: 1.5, b: 0.0, c: 0.0, d: 0.0, e: 1.5, f: 0.0 });
+    h.select(SelectOp::Transform { map: grow, nearest: true }, Combine::Replace).map_err(e)?;
+    lines.push(selected("scale the selection", &h));
+    save(&dir.join("transformed.png"), &h.document().flatten(&o).map_err(e)?)?;
+    let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+    lines.push(format!("steps: {}", names.join(", ")));
+    let kept: Vec<String> = h.steps().iter().map(|s| s.bytes.to_string()).collect();
+    lines.push(format!("kept: {}", kept.join(", ")));
+    for _ in 0..3 {
+        h.undo().map_err(e)?;
+    }
+    h.redo().map_err(e)?;
+    lines.push(format!("undone three times, redone once: {} to undo", h.undo_count()));
+    save(&dir.join("redone.png"), &h.document().flatten(&o).map_err(e)?)?;
     let script = h.take_script().ok_or("not recording")?;
     let path = dir.join("session.json");
     script.save(&path, &Default::default()).map_err(|e| e.to_string())?;

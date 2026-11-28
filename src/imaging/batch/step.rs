@@ -11,7 +11,7 @@ use crate::imaging::filter::{
     self, AddNoise, BoxBlur, Convolve, EdgeDetect, FilterOptions, GaussianBlur, Median, Morphology, Sharpen,
     UnsharpMask,
 };
-use crate::imaging::resample::{self, crop::copy_region, Affine, Transform};
+use crate::imaging::resample::{self, crop::copy_region, Affine, Projective, Transform};
 use crate::imaging::{
     auto_orient, ConvertOptions, Density, Edge, IccProfile, ImageMeta, ImagingError, Orientation, PixelFormat,
     QuantizeOptions, Raster, Runner, TextEntry, Timestamp,
@@ -195,6 +195,14 @@ pub enum Step {
     },
     /// Changes the metadata: see [`MetaEdit`].
     Meta(MetaEdit),
+    /// Maps the image through a projective map (a perspective; source to output): [`resample::project`]. A
+    /// pipeline holding it is written as version 2 (0.34 2d2).
+    Project {
+        /// The map.
+        matrix: Projective,
+        /// The sampler, output frame, edge and light.
+        transform: Transform,
+    },
     /// Code of your own: see [`CustomStep`].
     Custom(CustomStep),
 }
@@ -252,6 +260,7 @@ impl Step {
             Step::AlphaToGrey => "alpha_to_grey",
             Step::AlphaFromGrey { .. } => "alpha_from_grey",
             Step::Meta(_) => "meta",
+            Step::Project { .. } => "project",
             Step::Custom(c) => &c.name,
         }
     }
@@ -654,6 +663,10 @@ pub(crate) fn run(
         Step::Meta(e) => {
             e.apply(&mut meta);
             r
+        }
+        Step::Project { matrix, transform } => {
+            let t = Transform { base: fo(&transform.base, o), ..transform.clone() };
+            resample::project(&r, matrix, &t)?
         }
         Step::Custom(c) => {
             // Code of the caller's own: a panic in it is the step's error, so a batch run never panics.

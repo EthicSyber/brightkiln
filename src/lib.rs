@@ -180,6 +180,8 @@ mod ffi_imaging_doc_geom;
 pub use ffi_imaging_doc_geom::*;
 mod ffi_imaging_doc_select;
 pub use ffi_imaging_doc_select::*;
+mod ffi_imaging_doc_xform;
+pub use ffi_imaging_doc_xform::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

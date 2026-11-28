@@ -308,7 +308,12 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
         | Command::WritePixels { id, .. }
         | Command::SetMask { id, .. }
         | Command::WriteMask { id, .. }
-        | Command::SetStep { id, .. } => *id = f(id),
+        | Command::SetStep { id, .. }
+        | Command::Translate { id, .. }
+        | Command::Transform { id, .. }
+        | Command::OrientLayer { id, .. }
+        | Command::MoveSelected { id, .. }
+        | Command::TransformSelected { id, .. } => *id = f(id),
         Command::Replace { id, layer } => {
             *id = f(id);
             remap_layer(layer, map);

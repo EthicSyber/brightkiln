@@ -12,14 +12,14 @@ use crate::imaging::{ConvertOptions, Edge, ImagingError, Orientation, Raster, Ru
 use crate::surface::Rect;
 
 /// The most working floats one source read of the 2D sampler holds before its block of outputs is split.
-const BLOCK: usize = 1 << 20;
+pub(super) const BLOCK: usize = 1 << 20;
 /// The most source pixels one output pixel's window may cover.
-const MAX_WINDOW: f64 = (1u64 << 22) as f64;
+pub(super) const MAX_WINDOW: f64 = (1u64 << 22) as f64;
 /// The farthest a source read may lie from the image.
-const MAX_COORD: f64 = (1u64 << 30) as f64;
+pub(super) const MAX_COORD: f64 = (1u64 << 30) as f64;
 /// How close (in source pixels) a mapped corner centre may come to the image's border before a pick counts as
 /// possibly reading outside it.
-const MARGIN: f64 = 1e-6;
+pub(super) const MARGIN: f64 = 1e-6;
 
 /// The output rectangle of a [`transform`], in output coordinates (where the map puts the source).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -229,21 +229,7 @@ fn run(img: &Raster, m: &Affine, frame: Rect, t: &Transform) -> Result<Raster, I
     let picks = t.sampler == Sampler::Nearest;
     let r = route(m, (iw, ih), frame, t.sampler);
     if fw == 0 || fh == 0 || iw == 0 || ih == 0 {
-        let keeps = picks || matches!(r, Route::Lossless { .. });
-        let src = if keeps && fw > 0 && fh > 0 { for_edge(img, edge)? } else { img.clone() };
-        let fmt = if keeps { src.format() } else { result_format(img) };
-        let mut out = Raster::new(fw, fh, fmt)?;
-        if fmt == img.format() && !img.palette().is_empty() {
-            out.set_palette(img.palette().to_vec())?;
-        }
-        if fw > 0 && fh > 0 {
-            match edge {
-                Edge::Transparent => {}
-                Edge::Constant(c) => out.fill(c),
-                _ => return Err(ImagingError::invalid("an empty image has no edge pixels to repeat")),
-            }
-        }
-        return Ok(out);
+        return empty_frame(img, edge, picks || matches!(r, Route::Lossless { .. }), (fw, fh));
     }
     let mut runner = Runner::new(t.base.threads);
     if let Some(c) = &t.base.cancel {
@@ -272,6 +258,25 @@ fn run(img: &Raster, m: &Affine, frame: Rect, t: &Transform) -> Result<Raster, I
     }
 }
 
+/// The result when the image or the frame has no pixels: `fw` x `fh` of the edge, in the source's format when
+/// `keeps` (picks and byte moves), else in the resampled format.
+pub(super) fn empty_frame(img: &Raster, edge: Edge, keeps: bool, (fw, fh): (u32, u32)) -> Result<Raster, ImagingError> {
+    let src = if keeps && fw > 0 && fh > 0 { for_edge(img, edge)? } else { img.clone() };
+    let fmt = if keeps { src.format() } else { result_format(img) };
+    let mut out = Raster::new(fw, fh, fmt)?;
+    if fmt == img.format() && !img.palette().is_empty() {
+        out.set_palette(img.palette().to_vec())?;
+    }
+    if fw > 0 && fh > 0 {
+        match edge {
+            Edge::Transparent => {}
+            Edge::Constant(c) => out.fill(c),
+            _ => return Err(ImagingError::invalid("an empty image has no edge pixels to repeat")),
+        }
+    }
+    Ok(out)
+}
+
 /// Whether the centre of some pixel of `frame` maps (through `inv`) outside a `w` x `h` source, or within
 /// [`MARGIN`] of its border: the corners decide, as the mapped centres lie in their convex hull.
 fn reaches_outside(inv: &Affine, frame: Rect, (w, h): (u32, u32)) -> bool {
@@ -284,7 +289,7 @@ fn reaches_outside(inv: &Affine, frame: Rect, (w, h): (u32, u32)) -> bool {
 }
 
 /// The source index `v` (any `f64`) as an `i64` index along an axis of `n`, through `edge`.
-fn pick_index(v: f64, n: u32, edge: Edge) -> Option<u32> {
+pub(super) fn pick_index(v: f64, n: u32, edge: Edge) -> Option<u32> {
     let k = v.floor().clamp(-MAX_COORD * 4.0, MAX_COORD * 4.0) as i64;
     edge.map(k, n as i64).map(|k| k as u32)
 }

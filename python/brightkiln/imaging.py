@@ -41,7 +41,7 @@ __all__ = [
     "normalize_options", "ImagingError", "LimitError", "FormatError", "ImagingIOError", "InvalidError", "Cancelled",
     "Animation", "Frame", "DecodedAnimation", "decode_animated", "open_animated", "encode_animated", "save_animated",
     "TiffPage", "tiff_pages", "encode_pages", "TextEntry", "Chunk", "Segment", "INDEXED8", "step_names",
-    "normalize_step",
+    "normalize_step", "Projective",
 ]
 
 # ------------------------------------------------------------------ the C side
@@ -1726,7 +1726,7 @@ _STEPS = (
     "exposure", "gamma", "levels", "curves", "invert", "posterize", "threshold", "hsl", "vibrance", "color_balance",
     "white_balance", "greyscale", "channel_mixer", "auto_levels", "auto_contrast", "equalize", "set_alpha",
     "multiply_alpha", "overlay", "convert", "quantize", "transform", "resize_by", "crop_subpixel", "alpha_to_grey",
-    "alpha_from_grey", "meta",
+    "alpha_from_grey", "meta", "project",
 )
 _NO_METHOD = ("convert", "meta")
 
@@ -1761,6 +1761,8 @@ class _Pictures:
             return {k: self.walk(x) for k, x in v.items()}
         if isinstance(v, (list, tuple)):
             return [self.walk(x) for x in v]
+        if isinstance(v, Projective):
+            return list(v.matrix)
         return v
 
     @property
@@ -1857,6 +1859,89 @@ def normalize_step(step):
         return _out(_L.bk_img_step_normalize, t, len(t), pics.handle).decode()
     finally:
         pics.close()
+
+
+# ------------------------------------------------------------------ projective maps (0.34 2d2)
+
+_D = ctypes.c_double
+_PD = POINTER(ctypes.c_double)
+for _n, _a in {
+    "bk_img_projective_from_affine": [_PD, _PD],
+    "bk_img_projective_quad": [_PD, _PD, _PD],
+    "bk_img_projective_then": [_PD, _PD, _PD],
+    "bk_img_projective_inverse": [_PD, _PD],
+    "bk_img_projective_apply": [_PD, _D, _D, _PD],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+
+
+def _doubles(values, n, what):
+    v = [float(x) for x in values]
+    if len(v) != n:
+        raise ValueError(f"{what} is {n} numbers, not {len(v)}")
+    return (_D * n)(*v)
+
+
+class Projective:
+    """A projective map (a perspective) from source to output coordinates, as nine numbers ``(a, b, c, d, e, f, g,
+    h, i)`` row by row: x' = (a·x + b·y + c) / w, y' = (d·x + e·y + f) / w, w = g·x + h·y + i. Points are mapped
+    only where w > 0 (in front of the horizon). Immutable; the identity by default. Images go through one with
+    `Raster.project` (the ``project`` step); layers with `Document.transform_layer`."""
+
+    __slots__ = ("_m",)
+
+    def __init__(self, matrix=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)):
+        self._m = tuple(_doubles(matrix, 9, "a projective map"))
+
+    @property
+    def matrix(self):
+        """The nine numbers, row by row."""
+        return self._m
+
+    @classmethod
+    def from_affine(cls, a, b, c, d, e, f):
+        """The affine map x' = a·x + b·y + c, y' = d·x + e·y + f."""
+        out = (_D * 9)()
+        _check(_L.bk_img_projective_from_affine(_doubles((a, b, c, d, e, f), 6, "an affine map"), out))
+        return cls(out)
+
+    @classmethod
+    def quad(cls, rect, corners):
+        """The map taking the rectangle `rect` ``(x, y, width, height)`` onto the quad `corners`: four ``(x, y)``
+        points its top-left, top-right, bottom-right and bottom-left corners go to (affine exactly for a
+        parallelogram). Raises for a rectangle without area, three corners on a line and quads that fold over."""
+        pts = [float(v) for p in corners for v in p]
+        out = (_D * 9)()
+        _check(_L.bk_img_projective_quad(_doubles(rect, 4, "a rectangle"), _doubles(pts, 8, "four corners"), out))
+        return cls(out)
+
+    def then(self, other):
+        """This map followed by `other`."""
+        out = (_D * 9)()
+        _check(_L.bk_img_projective_then(_doubles(self._m, 9, ""), _doubles(other.matrix, 9, ""), out))
+        return Projective(out)
+
+    def inverse(self):
+        """The map undoing this one; raises for a singular map."""
+        out = (_D * 9)()
+        _check(_L.bk_img_projective_inverse(_doubles(self._m, 9, ""), out))
+        return Projective(out)
+
+    def apply(self, x, y):
+        """Where the map takes ``(x, y)``; raises behind the horizon."""
+        out = (_D * 2)()
+        _check(_L.bk_img_projective_apply(_doubles(self._m, 9, ""), float(x), float(y), out))
+        return (out[0], out[1])
+
+    def __eq__(self, other):
+        return isinstance(other, Projective) and self._m == other._m
+
+    def __hash__(self):
+        return hash(self._m)
+
+    def __repr__(self):
+        return f"Projective({list(self._m)!r})"
 
 
 # ------------------------------------------------------------------ two images and data out (5c2)

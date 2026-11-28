@@ -41,7 +41,7 @@ impl Default for Affine {
 }
 
 /// Snaps a bound within 1e-9 of a whole number to it (so turns by 90° fit exactly).
-fn snap(v: f64) -> f64 {
+pub(super) fn snap(v: f64) -> f64 {
     let r = v.round();
     if (v - r).abs() <= 1e-9 {
         r
@@ -209,6 +209,33 @@ impl Footprint {
         let n = (vx * vx + vy * vy).sqrt();
         let (vx, vy) = (vx / n, vy / n);
         // B = s1 v vᵀ + s2 v⊥ v⊥ᵀ
+        let b11 = s1 * vx * vx + s2 * vy * vy;
+        let b12 = (s1 - s2) * vx * vy;
+        let b22 = s1 * vy * vy + s2 * vx * vx;
+        Footprint::General([[b11, b12], [b12, b22]])
+    }
+
+    /// [`Footprint::of`] with the singular values held between `lo` and 1 (`min(max(σ, lo), 1)`): the window is
+    /// stretched at most `1 / lo` times (the perspective sampler's bound).
+    pub(crate) fn of_at_least(l: [[f64; 2]; 2], lo: f64) -> Footprint {
+        let [[a, b], [d, e]] = l;
+        let p = a * a + d * d;
+        let q = a * b + d * e;
+        let r = b * b + e * e;
+        let clamp = |v: f64| v.max(lo).min(1.0);
+        if q == 0.0 {
+            return Footprint::Axes { bx: clamp(p.sqrt()), by: clamp(r.sqrt()) };
+        }
+        let mid = 0.5 * (p + r);
+        let rad = (0.25 * (p - r) * (p - r) + q * q).sqrt();
+        let (l1, l2) = (mid + rad, (mid - rad).max(0.0));
+        let (s1, s2) = (clamp(l1.sqrt()), clamp(l2.sqrt()));
+        if s1 == 1.0 && s2 == 1.0 {
+            return Footprint::Axes { bx: 1.0, by: 1.0 };
+        }
+        let (vx, vy) = if (l1 - r).abs() >= (l1 - p).abs() { (l1 - r, q) } else { (q, l1 - p) };
+        let n = (vx * vx + vy * vy).sqrt();
+        let (vx, vy) = (vx / n, vy / n);
         let b11 = s1 * vx * vx + s2 * vy * vy;
         let b12 = (s1 - s2) * vx * vy;
         let b22 = s1 * vy * vy + s2 * vx * vx;

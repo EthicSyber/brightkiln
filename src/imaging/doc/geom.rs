@@ -4,7 +4,7 @@
 use super::{new_stamp, Content, Document, Layer, LayerMask};
 use crate::imaging::batch::Anchor;
 use crate::imaging::filter::{FilterOptions, Light};
-use crate::imaging::resample::{transform, Affine, Frame, Sampler, Transform};
+use crate::imaging::resample::{project, transform, Affine, Frame, Projective, Sampler, Transform};
 use crate::imaging::{Edge, ImagingError, Orientation, Raster, Runner, TILE};
 use crate::surface::Rect;
 
@@ -73,7 +73,7 @@ pub(super) fn inverse(o: Orientation) -> Orientation {
 }
 
 /// An offset moved by `d`, or an error past the `i32` range.
-fn moved(v: i32, d: i64) -> Result<i32, ImagingError> {
+pub(super) fn moved(v: i32, d: i64) -> Result<i32, ImagingError> {
     i32::try_from(v as i64 + d).map_err(|_| ImagingError::limit("a layer would move past the offset range"))
 }
 
@@ -130,7 +130,7 @@ fn cut_layers(s: &[Layer], w: u32, h: u32) -> Result<Vec<Layer>, ImagingError> {
 }
 
 /// A raster's rectangle `[x0, x1) x [y0, y1)` on a `w` x `h` canvas after `o`.
-fn turned_rect(o: Orientation, (w, h): (i64, i64), (x0, y0, x1, y1): (i64, i64, i64, i64)) -> (i64, i64) {
+pub(super) fn turned_rect(o: Orientation, (w, h): (i64, i64), (x0, y0, x1, y1): (i64, i64, i64, i64)) -> (i64, i64) {
     match o {
         Orientation::Normal => (x0, y0),
         Orientation::MirrorHorizontal => (w - x1, y0),
@@ -170,7 +170,7 @@ fn turn_layers(s: &[Layer], o: Orientation, canvas: (u32, u32)) -> Result<Vec<La
 }
 
 /// The options every layer and mask is resampled with.
-fn options(sampler: Sampler, edge: Edge, frame: Frame, threads: usize) -> Transform {
+pub(super) fn options(sampler: Sampler, edge: Edge, frame: Frame, threads: usize) -> Transform {
     Transform {
         sampler,
         frame,
@@ -195,6 +195,33 @@ pub(super) fn mapped(
     let local = Affine::translate(x as f64, y as f64).then(m);
     let b = local.bounds(r.width(), r.height()).ok_or_else(|| ImagingError::limit("the layer would be too large"))?;
     let out = transform(r, &local, &options(sampler, edge, Frame::Fit, threads))?;
+    Ok((out, b.x, b.y))
+}
+
+/// A raster at `(x, y)` mapped through the projective map `m` (canvas to canvas) into its fitted bounds
+/// ([`Projective::bounds`]), and their corner: [`mapped`] for an affine map (the same bytes), else
+/// [`resample::project`](project). An empty raster stays empty, at the origin.
+pub(super) fn mapped_by(
+    r: &Raster,
+    x: i32,
+    y: i32,
+    m: &Projective,
+    sampler: Sampler,
+    edge: Edge,
+    threads: usize,
+) -> Result<(Raster, i32, i32), ImagingError> {
+    if let Some(a) = m.to_affine() {
+        return mapped(r, x, y, &a, sampler, edge, threads);
+    }
+    if r.width() == 0 || r.height() == 0 {
+        return Ok((r.clone(), 0, 0));
+    }
+    let local = Projective::from(Affine::translate(x as f64, y as f64)).then(m);
+    if !local.in_front(r.width(), r.height()) {
+        return Err(ImagingError::invalid("a layer's corner would lie behind the horizon"));
+    }
+    let b = local.bounds(r.width(), r.height()).ok_or_else(|| ImagingError::limit("the layer would be too large"))?;
+    let out = project(r, &local, &options(sampler, edge, Frame::Fit, threads))?;
     Ok((out, b.x, b.y))
 }
 

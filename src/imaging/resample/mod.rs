@@ -78,10 +78,12 @@
 mod affine;
 pub(crate) mod crop;
 mod kernel;
+mod project;
 mod resize;
 mod transform;
 
 pub use affine::Affine;
+pub use project::{project, Projective};
 pub use resize::{crop_subpixel, resize, resize_by};
 pub use transform::{rotate, transform, Frame, Transform};
 

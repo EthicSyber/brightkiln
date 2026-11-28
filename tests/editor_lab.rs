@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, and geometry, 2d1). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, and layer transforms, 2d2). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -121,6 +121,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "selection/masked.png",
             "selection/selection.png",
             "selection/session.json",
+            "transforms/redone.png",
+            "transforms/session.json",
+            "transforms/transformed.png",
         ]
     );
     // the lines up to the archive's, then OpenRaster's (1b2b)
@@ -222,7 +225,31 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         ]
     );
     assert!(lines[n + 60].starts_with("session.json: ") && lines[n + 60].ends_with(" bytes, 12 entries"));
-    assert_eq!(lines[n + 61..], ["played back: the same document"]);
+    assert_eq!(lines[n + 61], "played back: the same document");
+    // layer transforms (2d2)
+    assert_eq!(
+        lines[n + 62..n + 77],
+        [
+            "move the sun: shows 94x94 at 161,56",
+            "move the stripes with it: shows 96x96 at 160,55",
+            "turn the stripes: shows 96x96 at 160,55",
+            "flip the hills: shows 320x60 at 0,140",
+            "move the far hill's mask: shows 319x60 at 41,140",
+            "tilt the sky: shows 336x224 at 0,-8",
+            "near hill in perspective: shows 320x55 at 0,145",
+            "move a part of the sky: selection 80x50 at 50,30",
+            "squeeze it: selection 82x52 at 49,29",
+            "move the selection: selection 82x52 at 39,34",
+            "scale the selection: selection 123x78 at 58,51",
+            "steps: move, move, rotate layer 90, flip layer horizontal, move, free transform, free transform, select \
+             rectangle, move selection contents, transform selection contents, move selection, transform selection",
+            "kept: 64, 64, 64, 64, 64, 256323, 77129, 64, 293536, 293536, 64064, 64064",
+            "undone three times, redone once: 10 to undo",
+            lines[n + 76].as_str(),
+        ]
+    );
+    assert!(lines[n + 76].starts_with("session.json: ") && lines[n + 76].ends_with(" bytes, 16 entries"));
+    assert_eq!(lines[n + 77..], ["played back: the same document"]);
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;
     assert_eq!((sel.width(), sel.height(), sel.format()), (320, 200, brightkiln::imaging::PixelFormat::GREY8));
     assert!(ta == tb, "the files differ between one thread and all");

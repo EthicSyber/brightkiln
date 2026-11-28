@@ -32,6 +32,11 @@ in OUT_FOLDER/geometry, recorded with hashes: an ellipse selected and its bounds
 around it, cropped to the selection (what is outside dropped), grown with the old canvas at the bottom right, turned
 a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and resampled; each step's canvas and
 bytes kept listed, the result saved as turned.png, three steps undone and one redone (redone.png), and the session
+saved as session.json and played back. Then (2d2) layer transforms, in OUT_FOLDER/transforms, recorded with hashes:
+the sun and its stripes moved, the stripes turned a quarter turn, the hills flipped, the far hill's mask moved on its
+own, the sky tilted (a parallelogram) and the near hill put in perspective (a quad), a rectangle of the sky moved and
+squeezed into a quad, the selection moved and scaled; what each layer shows listed, the result saved as
+transformed.png, each step's bytes kept listed, three steps undone and one redone (redone.png), and the session
 saved as session.json and played back.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
@@ -138,6 +143,7 @@ def run(out, threads=0):
     selections(build(), out, control, threads, lines)
     painting(build(), out, control, threads, lines)
     geometry(build(), out, control, threads, lines)
+    transforms(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -357,6 +363,72 @@ def geometry(src, out, control, threads, lines):
         doc.undo()
     doc.redo()
     lines.append("undone three times, redone once: %dx%d" % doc.size)
+    imaging.save(os.path.join(folder, "redone.png"), doc.flatten(control=control))
+    script = doc.take_script()
+    path = os.path.join(folder, "session.json")
+    script.save(path)
+    lines.append("session.json: %d bytes, %d entries" % (os.path.getsize(path), len(script)))
+    played = src.copy()
+    imaging.Script.load(path).play(played, control=control)
+    lines.append("played back: %s document" % ("the same" if played == doc else "another"))
+
+
+def shows(what, doc, layer, parts="both"):
+    """What a layer's parts show, as a line."""
+    b = doc.content_bounds(layer, parts)
+    return "%s: shows nothing" % what if b is None else "%s: shows %dx%d at %d,%d" % (what, b[2], b[3], b[0], b[1])
+
+
+def selected(what, doc):
+    """The selection's bounds, as a line."""
+    b = doc.selection_bounds
+    return "%s: nothing selected" % what if b is None else "%s: selection %dx%d at %d,%d" % (what, b[2], b[3], b[0], b[1])
+
+
+def transforms(src, out, control, threads, lines):
+    """Layer transforms (2d2): layers moved, turned, flipped and transformed, the selection's contents moved and
+    transformed, the selection itself, undone and redone, played back."""
+    folder = os.path.join(out, "transforms")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.start_recording(hashes=True)
+    sky, sun, stripes, hills, far, near = 1, 2, 3, 4, 5, 6
+    doc.translate_layer(sun, -40, 25)
+    lines.append(shows("move the sun", doc, sun))
+    doc.translate_layer(stripes, -40, 25)
+    lines.append(shows("move the stripes with it", doc, stripes))
+    doc.orient_layer(stripes, "rotate90")
+    lines.append(shows("turn the stripes", doc, stripes))
+    doc.flip_layer_horizontal(hills)
+    lines.append(shows("flip the hills", doc, hills))
+    doc.translate_layer(far, 40, 0, parts="mask")
+    lines.append(shows("move the far hill's mask", doc, far, "mask"))
+    tilt = imaging.Projective.quad((0, 0, 320, 200), [(16, -8), (336, 8), (320, 216), (0, 200)])
+    doc.transform_layer(sky, tilt, sampler="bilinear")
+    lines.append(shows("tilt the sky", doc, sky))
+    keystone = imaging.Projective.quad((0, 140, 320, 60), [(40, 140), (280, 140), (320, 200), (0, 200)])
+    doc.transform_layer(near, keystone)
+    lines.append(shows("near hill in perspective", doc, near))
+    doc.select_rect(20, 20, 80, 50, antialias=False)
+    doc.move_selected(sky, 30, 10)
+    lines.append(selected("move a part of the sky", doc))
+    squeeze = imaging.Projective.quad((50, 30, 80, 50), [(60, 30), (120, 35), (130, 80), (50, 80)])
+    doc.transform_selected(sky, squeeze)
+    lines.append(selected("squeeze it", doc))
+    doc.move_selection(-10, 5)
+    lines.append(selected("move the selection", doc))
+    doc.transform_selection(imaging.Projective.from_affine(1.5, 0, 0, 0, 1.5, 0), nearest=True)
+    lines.append(selected("scale the selection", doc))
+    imaging.save(os.path.join(folder, "transformed.png"), doc.flatten(control=control))
+    steps = doc.history.steps
+    lines.append("steps: " + ", ".join(s.name for s in steps))
+    lines.append("kept: " + ", ".join(str(s.bytes) for s in steps))
+    for _ in range(3):
+        doc.undo()
+    doc.redo()
+    lines.append("undone three times, redone once: %d to undo" % doc.history.undo_steps)
     imaging.save(os.path.join(folder, "redone.png"), doc.flatten(control=control))
     script = doc.take_script()
     path = os.path.join(folder, "session.json")

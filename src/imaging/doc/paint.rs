@@ -504,10 +504,6 @@ impl Painter {
 
     /// Grows the target to take in tiles `tiles` of the canvas (cut to it), by whole tiles of its own grid.
     pub(crate) fn grow(&self, target: &mut Placed, tiles: &[usize]) -> Result<(), ImagingError> {
-        let (r, rx, ry) = (&target.0, target.1 as i64, target.2 as i64);
-        let (rw, rh) = (r.width() as i64, r.height() as i64);
-        let (mut x0, mut y0, mut x1, mut y1) = (rx, ry, rx + rw, ry + rh);
-        let empty = rw == 0 || rh == 0;
         let mut need: Option<(i64, i64, i64, i64)> = None;
         for &k in tiles {
             let a = self.tile_rect(k);
@@ -518,104 +514,7 @@ impl Painter {
             });
         }
         let Some(n) = need else { return Ok(()) };
-        let t = TILE as i64;
-        // grid lines of the raster's own tiles at or below, and at or above, a coordinate
-        let down = |anchor: i64, v: i64| anchor + (v - anchor).div_euclid(t) * t;
-        let up = |anchor: i64, v: i64| anchor + (v - anchor + t - 1).div_euclid(t) * t;
-        if empty {
-            (x0, y0, x1, y1) = (down(rx, n.0), down(ry, n.1), up(rx, n.2), up(ry, n.3));
-        } else {
-            (x0, y0) = (x0.min(down(rx, n.0)), y0.min(down(ry, n.1)));
-            (x1, y1) = (x1.max(up(rx, n.2)), y1.max(up(ry, n.3)));
-        }
-        if (x0, y0, x1, y1) == (rx, ry, rx + rw, ry + rh) {
-            return Ok(());
-        }
-        let (nw, nh) = (x1 - x0, y1 - y0);
-        if nw > u32::MAX as i64 || nh > u32::MAX as i64 || x0 < i32::MIN as i64 || y0 < i32::MIN as i64 {
-            return Err(ImagingError::limit("the layer would grow too large"));
-        }
-        let shell = Raster::shell(nw as u32, nh as u32, self.fmt)?;
-        let bpp = self.fmt.bytes_per_pixel();
-        let (sx, sy) = ((rx - x0) as u32, (ry - y0) as u32);
-        let aligned = sx.is_multiple_of(TILE) && sy.is_multiple_of(TILE);
-        let old_tx = (rw as u32).div_ceil(TILE);
-        let mut fills: BTreeMap<(i32, i32), Arc<Vec<u8>>> = BTreeMap::new();
-        let mut tiles_out = Vec::new();
-        tiles_out
-            .try_reserve_exact(shell.tile_count())
-            .map_err(|_| ImagingError::limit("not enough memory for the layer"))?;
-        for t in 0..shell.tile_count() {
-            let tr = shell.tile_rect(t);
-            // the same tile of the old raster, when the grids meet
-            let old = if aligned && !empty {
-                let (ox, oy) = (tr.x as i64 - sx as i64, tr.y as i64 - sy as i64);
-                if ox >= 0 && oy >= 0 && ox < rw && oy < rh {
-                    let ot = (oy as u32 / TILE * old_tx + ox as u32 / TILE) as usize;
-                    let orc = r.tile_rect(ot);
-                    (orc.w == tr.w && orc.h == tr.h && orc.x as i64 == ox && orc.y as i64 == oy)
-                        .then(|| r.tile(ot).clone())
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(o) = old {
-                tiles_out.push(o);
-                continue;
-            }
-            let ov = if empty {
-                None
-            } else {
-                meet(
-                    Rect { x: tr.x, y: tr.y, w: tr.w, h: tr.h },
-                    Rect { x: sx as i32, y: sy as i32, w: rw as i32, h: rh as i32 },
-                )
-            };
-            match ov {
-                None => {
-                    let f = match fills.get(&(tr.w, tr.h)) {
-                        Some(f) => f.clone(),
-                        None => {
-                            let n = tr.w as usize * tr.h as usize;
-                            let mut v = crate::imaging::raster::alloc_zeroed(n * bpp)?;
-                            if self.fill.iter().any(|&b| b != 0) {
-                                for c in v.chunks_mut(bpp) {
-                                    c.copy_from_slice(&self.fill);
-                                }
-                            }
-                            let f = Arc::new(v);
-                            fills.insert((tr.w, tr.h), f.clone());
-                            f
-                        }
-                    };
-                    tiles_out.push(f);
-                }
-                Some(o) => {
-                    let n = tr.w as usize * tr.h as usize;
-                    let mut v = crate::imaging::raster::alloc_zeroed(n * bpp)?;
-                    if self.fill.iter().any(|&b| b != 0) {
-                        for c in v.chunks_mut(bpp) {
-                            c.copy_from_slice(&self.fill);
-                        }
-                    }
-                    let src = Rect { x: o.x - sx as i32, y: o.y - sy as i32, w: o.w, h: o.h };
-                    let mut buf = crate::imaging::raster::alloc_zeroed(o.w as usize * o.h as usize * bpp)?;
-                    r.read_rect(src, self.fmt, &mut buf, o.w as usize * bpp)?;
-                    let row = tr.w as usize * bpp;
-                    for j in 0..o.h as usize {
-                        let dy = (o.y - tr.y) as usize + j;
-                        let dx = (o.x - tr.x) as usize;
-                        v[dy * row + dx * bpp..dy * row + (dx + o.w as usize) * bpp]
-                            .copy_from_slice(&buf[j * o.w as usize * bpp..(j + 1) * o.w as usize * bpp]);
-                    }
-                    tiles_out.push(Arc::new(v));
-                }
-            }
-        }
-        *target = (shell.with_tiles(tiles_out), x0 as i32, y0 as i32);
-        Ok(())
+        grow_to(target, self.fmt, &self.fill, n)
     }
 
     /// Whether `cur` differs from the target as it was.
@@ -1130,7 +1029,14 @@ pub(crate) fn solid(w: u32, h: u32, fmt: PixelFormat, px: &[u8]) -> Result<Raste
 }
 
 /// Canvas area `a` of a raster placed at `(x, y)`, `out` where it has no pixels.
-fn region(r: &Raster, x: i32, y: i32, a: Rect, out: &[u8], fmt: PixelFormat) -> Result<Raster, ImagingError> {
+pub(super) fn region(
+    r: &Raster,
+    x: i32,
+    y: i32,
+    a: Rect,
+    out: &[u8],
+    fmt: PixelFormat,
+) -> Result<Raster, ImagingError> {
     let mut dst = solid(a.w as u32, a.h as u32, fmt, out)?;
     let own = Rect { x, y, w: r.width() as i32, h: r.height() as i32 };
     if let Some(o) = meet(a, own) {
@@ -1156,7 +1062,7 @@ fn merged_region(d: &Document, a: Rect, dx: i32, dy: i32, fmt: PixelFormat) -> R
 }
 
 /// The selection's codes over canvas area `a`.
-fn sel_codes(s: &Raster, a: Rect) -> Result<Vec<u16>, ImagingError> {
+pub(super) fn sel_codes(s: &Raster, a: Rect) -> Result<Vec<u16>, ImagingError> {
     let fmt = s.format();
     let n = a.w as usize * a.h as usize;
     let mut buf = crate::imaging::raster::alloc_zeroed(n * fmt.bytes_per_pixel())?;
@@ -1166,6 +1072,118 @@ fn sel_codes(s: &Raster, a: Rect) -> Result<Vec<u16>, ImagingError> {
     } else {
         buf.iter().map(|&b| b as u16).collect()
     })
+}
+
+/// Grows `target` (in format `fmt`, `fill` outside it) by whole tiles of its own grid to take in the canvas
+/// rectangle `n` (`x0, y0, x1, y1`); old tiles are reused where the grids meet, new ones share one fill buffer per
+/// size.
+pub(crate) fn grow_to(
+    target: &mut Placed,
+    fmt: PixelFormat,
+    fill: &[u8],
+    n: (i64, i64, i64, i64),
+) -> Result<(), ImagingError> {
+    let (r, rx, ry) = (&target.0, target.1 as i64, target.2 as i64);
+    let (rw, rh) = (r.width() as i64, r.height() as i64);
+    let (mut x0, mut y0, mut x1, mut y1) = (rx, ry, rx + rw, ry + rh);
+    let empty = rw == 0 || rh == 0;
+    let t = TILE as i64;
+    // grid lines of the raster's own tiles at or below, and at or above, a coordinate
+    let down = |anchor: i64, v: i64| anchor + (v - anchor).div_euclid(t) * t;
+    let up = |anchor: i64, v: i64| anchor + (v - anchor + t - 1).div_euclid(t) * t;
+    if empty {
+        (x0, y0, x1, y1) = (down(rx, n.0), down(ry, n.1), up(rx, n.2), up(ry, n.3));
+    } else {
+        (x0, y0) = (x0.min(down(rx, n.0)), y0.min(down(ry, n.1)));
+        (x1, y1) = (x1.max(up(rx, n.2)), y1.max(up(ry, n.3)));
+    }
+    if (x0, y0, x1, y1) == (rx, ry, rx + rw, ry + rh) {
+        return Ok(());
+    }
+    let (nw, nh) = (x1 - x0, y1 - y0);
+    if nw > u32::MAX as i64 || nh > u32::MAX as i64 || x0 < i32::MIN as i64 || y0 < i32::MIN as i64 {
+        return Err(ImagingError::limit("the layer would grow too large"));
+    }
+    let shell = Raster::shell(nw as u32, nh as u32, fmt)?;
+    let bpp = fmt.bytes_per_pixel();
+    let (sx, sy) = ((rx - x0) as u32, (ry - y0) as u32);
+    let aligned = sx.is_multiple_of(TILE) && sy.is_multiple_of(TILE);
+    let old_tx = (rw as u32).div_ceil(TILE);
+    let mut fills: BTreeMap<(i32, i32), Arc<Vec<u8>>> = BTreeMap::new();
+    let mut tiles_out = Vec::new();
+    tiles_out
+        .try_reserve_exact(shell.tile_count())
+        .map_err(|_| ImagingError::limit("not enough memory for the layer"))?;
+    for t in 0..shell.tile_count() {
+        let tr = shell.tile_rect(t);
+        // the same tile of the old raster, when the grids meet
+        let old = if aligned && !empty {
+            let (ox, oy) = (tr.x as i64 - sx as i64, tr.y as i64 - sy as i64);
+            if ox >= 0 && oy >= 0 && ox < rw && oy < rh {
+                let ot = (oy as u32 / TILE * old_tx + ox as u32 / TILE) as usize;
+                let orc = r.tile_rect(ot);
+                (orc.w == tr.w && orc.h == tr.h && orc.x as i64 == ox && orc.y as i64 == oy).then(|| r.tile(ot).clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(o) = old {
+            tiles_out.push(o);
+            continue;
+        }
+        let ov = if empty {
+            None
+        } else {
+            meet(
+                Rect { x: tr.x, y: tr.y, w: tr.w, h: tr.h },
+                Rect { x: sx as i32, y: sy as i32, w: rw as i32, h: rh as i32 },
+            )
+        };
+        match ov {
+            None => {
+                let f = match fills.get(&(tr.w, tr.h)) {
+                    Some(f) => f.clone(),
+                    None => {
+                        let n = tr.w as usize * tr.h as usize;
+                        let mut v = crate::imaging::raster::alloc_zeroed(n * bpp)?;
+                        if fill.iter().any(|&b| b != 0) {
+                            for c in v.chunks_mut(bpp) {
+                                c.copy_from_slice(fill);
+                            }
+                        }
+                        let f = Arc::new(v);
+                        fills.insert((tr.w, tr.h), f.clone());
+                        f
+                    }
+                };
+                tiles_out.push(f);
+            }
+            Some(o) => {
+                let n = tr.w as usize * tr.h as usize;
+                let mut v = crate::imaging::raster::alloc_zeroed(n * bpp)?;
+                if fill.iter().any(|&b| b != 0) {
+                    for c in v.chunks_mut(bpp) {
+                        c.copy_from_slice(fill);
+                    }
+                }
+                let src = Rect { x: o.x - sx as i32, y: o.y - sy as i32, w: o.w, h: o.h };
+                let mut buf = crate::imaging::raster::alloc_zeroed(o.w as usize * o.h as usize * bpp)?;
+                r.read_rect(src, fmt, &mut buf, o.w as usize * bpp)?;
+                let row = tr.w as usize * bpp;
+                for j in 0..o.h as usize {
+                    let dy = (o.y - tr.y) as usize + j;
+                    let dx = (o.x - tr.x) as usize;
+                    v[dy * row + dx * bpp..dy * row + (dx + o.w as usize) * bpp]
+                        .copy_from_slice(&buf[j * o.w as usize * bpp..(j + 1) * o.w as usize * bpp]);
+                }
+                tiles_out.push(Arc::new(v));
+            }
+        }
+    }
+    *target = (shell.with_tiles(tiles_out), x0 as i32, y0 as i32);
+    Ok(())
 }
 
 // ------------------------------------------------------------------ the document's side

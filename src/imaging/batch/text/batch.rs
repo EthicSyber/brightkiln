@@ -2,7 +2,7 @@
 
 use super::io::{one, payload, put_one, same_by_value, text_names, variant, Ctx, Obj, Text};
 use super::steps::{quantize, s, sub};
-use super::{header, read_with, write_with, LoadOptions, Sources};
+use super::{read_with, write_with, LoadOptions, Sources};
 use crate::compress::Strategy;
 use crate::data::{DataError, Document, Kind, Node, NodeId, Value};
 use crate::imaging::batch::{
@@ -888,7 +888,8 @@ super::io::text_struct!(OpenOptions, open_options);
 
 /// The batch document's keys, in order.
 fn batch_doc(o: &mut Obj<'_, '_, '_>, b: &mut Batch) {
-    header(o, "brightkiln_batch");
+    let write = super::steps_version(&b.pipeline.steps);
+    super::header_up_to(o, "brightkiln_batch", super::PIPELINE_VERSION, write);
     if o.c.failed() {
         return;
     }
