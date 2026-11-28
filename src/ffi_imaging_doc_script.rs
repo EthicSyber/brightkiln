@@ -42,6 +42,17 @@ pub unsafe extern "C" fn bk_img_doc_record_start(doc: *mut BkImgDoc) -> i32 {
     })
 }
 
+/// `bk_img_doc_record_start`, each step of the script carrying a hash of the document's tiles after it: playing
+/// the script checks them, so a step that comes out otherwise is an error naming it (play such a script onto the
+/// document it was recorded from, or drop the hashes with `bk_img_script_drop_hashes`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_record_start_hashed(doc: *mut BkImgDoc) -> i32 {
+    with_hist(doc, |d| {
+        d.record_hashed();
+        Ok(BK_OK)
+    })
+}
+
 /// 1 while the document is recording, 0 when not.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_recording(doc: *const BkImgDoc) -> i32 {
@@ -136,6 +147,23 @@ pub unsafe extern "C" fn bk_img_script_play(
             s.play(d, &PlayOptions { cancel }).map_err(terr)?;
             Ok(BK_OK)
         }))
+    })
+}
+
+/// 1 when the script's steps carry hashes (recorded with `bk_img_doc_record_start_hashed`), 0 when not.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_script_has_hashes(script: *const BkImgScript) -> i32 {
+    irun(|| Ok(yes(self::script(script)?.has_hashes())))
+}
+
+/// Drops the hashes of the script's steps (to play it onto another document than the one it was recorded from).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_script_drop_hashes(script: *mut BkImgScript) -> i32 {
+    irun(|| {
+        let s = find(&SCRIPTS, script as usize, "script")?;
+        let mut v = lock(&s);
+        *v = v.without_hashes();
+        Ok(BK_OK)
     })
 }
 

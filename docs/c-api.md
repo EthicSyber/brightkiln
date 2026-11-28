@@ -3472,7 +3472,9 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_record_start`, `bk_img_doc_recording`, `bk_img_doc_record_take`, `bk_img_script_from_text`,
   `_load`, `_to_text`, `_save` (pictures inline, or as files beside it), `_play` (the control's cancel flag
   between entries), `_info` (canvas and entries), `_new_document`, `_free`, `_live_handles`; the text of
-  `bk_img_script_to_text` is freed with `bk_buffer_free`.
+  `bk_img_script_to_text` is freed with `bk_buffer_free`. Recording with a hash of the document's tiles after
+  each step, checked when playing (0.34 2c1): `bk_img_doc_record_start_hashed`, `bk_img_script_has_hashes`,
+  `bk_img_script_drop_hashes`.
 - Selections (0.34 2b; a grey mask at the document's depth, a step of the history each; combines
   `BK_IMG_SELECT_REPLACE`, `_ADD`, `_SUBTRACT`, `_INTERSECT`; the wand's and colour range's settings as JSON text):
   `bk_img_doc_selection` (a null raster when nothing is selected), `bk_img_doc_selection_stamp`,
@@ -3480,6 +3482,14 @@ The reference list (every `bk_img_` function, grouped):
   pairs), `_wand`, `_color_range`, `_from_layer` (`BK_IMG_SELECT_FROM_ALPHA` or `_MASK`), `_all`, `_none`,
   `_invert`, `_grow`, `_shrink`, `_feather`, `_border`, `bk_img_doc_selection_to_mask`, `_to_alpha`, and
   `bk_img_doc_set_threads` (the tools' threads; results never depend on it).
+- Painting (0.34 2c1; inside the selection, on pixel layers and masks, a step of the history each; a stroke's
+  settings as JSON text, its points as `x, y, pressure` float triples, an image tip as an optional raster):
+  `bk_img_doc_stroke` (brush, eraser or clone stamp, whole), a live stroke: `bk_img_doc_stroke_begin`,
+  `_stroke_add`, `_stroke_end`, `_stroke_cancel`, `_stroke_active`; and `bk_img_doc_pick` (a pixel or a square's
+  mean, from a layer or the merged image). Fills, gradients and shapes (0.34 2c2; settings as JSON text):
+  `bk_img_doc_fill` (from a pixel, by tolerance), `bk_img_doc_gradient` (linear or radial, stops, spread) and
+  `bk_img_doc_shape` (a rectangle, an ellipse, a polygon or a line, filled and stroked with joins and caps; a
+  polygon's or line's points as `x, y` float pairs).
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

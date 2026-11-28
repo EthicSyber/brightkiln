@@ -34,6 +34,64 @@ def _points(points):
     return (c_float * len(flat))(*flat), len(flat) // 2
 
 
+_BRUSH_KEYS = ("size", "hardness", "opacity", "flow", "spacing", "size_pressure", "opacity_pressure")
+
+
+def _stroke_points(points):
+    """Points as ``x, y, pressure`` floats: ``(x, y)`` (full pressure) or ``(x, y, pressure)`` each."""
+    flat = []
+    for p in points:
+        if len(p) == 2:
+            flat += [float(p[0]), float(p[1]), 1.0]
+        elif len(p) == 3:
+            flat += [float(p[0]), float(p[1]), float(p[2])]
+        else:
+            raise ValueError("a stroke's point is (x, y) or (x, y, pressure)")
+    return (c_float * len(flat))(*flat), len(flat) // 3
+
+
+def _stroke_settings(tool, mask, brush, color=None, blend="normal", source=None, offset=(0, 0)):
+    """A stroke's option text and checks of the brush's keys."""
+    for k in brush:
+        if k not in _BRUSH_KEYS:
+            raise TypeError(f"unknown brush setting {k!r} (expected one of {', '.join(_BRUSH_KEYS)})")
+    o = {"mask": bool(mask), "tool": tool, "brush": {k: float(v) for k, v in brush.items()}}
+    if tool == "brush":
+        o["color"] = [float(c) for c in (color if color is not None else (0, 0, 0, 1))]
+        o["blend"] = blend
+    elif tool == "clone":
+        dx, dy = offset
+        o.update({"layer": _layer_id(source), "dx": int(dx), "dy": int(dy), "blend": blend})
+    elif tool != "eraser":
+        raise ValueError(f"a stroke's tool is \"brush\", \"eraser\" or \"clone\", not {tool!r}")
+    return _text(o)
+
+
+class LiveStroke:
+    """A stroke being painted (`Document.live_stroke`): `add` points, then `end` (one step) or `cancel`."""
+
+    def __init__(self, doc):
+        self._doc = doc
+        self.live = True
+
+    def add(self, points):
+        """Adds points (``(x, y)`` or ``(x, y, pressure)``) and paints them at once."""
+        a, n = _stroke_points(points)
+        _check(_L.bk_img_doc_stroke_add(self._doc._handle, a, n))
+
+    def end(self):
+        """Ends the stroke: one step (none when it changed nothing)."""
+        if self.live:
+            self.live = False
+            _check(_L.bk_img_doc_stroke_end(self._doc._handle))
+
+    def cancel(self):
+        """Ends the stroke leaving the layer as it was."""
+        if self.live:
+            self.live = False
+            _check(_L.bk_img_doc_stroke_cancel(self._doc._handle))
+
+
 def _layer_id(layer):
     """A layer's id: 0 for None, a `Layer`'s own, or a number."""
     if layer is None:
@@ -189,6 +247,21 @@ _sig.update({
     "bk_img_doc_selection_to_mask": [_P, c_uint64],
     "bk_img_doc_selection_to_alpha": [_P, c_uint64],
     "bk_img_doc_set_threads": [_P, _U],
+})
+_sig.update({
+    "bk_img_doc_stroke": [_P, c_uint64, _B, _S, _P, _PF, _S],
+    "bk_img_doc_stroke_begin": [_P, c_uint64, _B, _S, _P],
+    "bk_img_doc_stroke_add": [_P, _PF, _S],
+    "bk_img_doc_stroke_end": [_P],
+    "bk_img_doc_stroke_cancel": [_P],
+    "bk_img_doc_stroke_active": [_P],
+    "bk_img_doc_pick": [_P, c_int32, c_int32, _B, _S, _PF],
+    "bk_img_doc_record_start_hashed": [_P],
+    "bk_img_script_has_hashes": [_P],
+    "bk_img_script_drop_hashes": [_P],
+    "bk_img_doc_fill": [_P, c_uint64, c_int32, c_int32, _B, _S],
+    "bk_img_doc_gradient": [_P, c_uint64, _B, _S],
+    "bk_img_doc_shape": [_P, c_uint64, _B, _S, _PF, _S],
 })
 for _n in _sig:
     _fn = getattr(_L, _n)
@@ -538,10 +611,15 @@ class Document:
 
     # ---------------------------------------------------------------- session scripts (2a2)
 
-    def start_recording(self):
+    def start_recording(self, hashes=False):
         """Starts recording the document's changes as a `Script` (until `take_script`). The history's steps so far
-        are dropped (a script undoes only its own); a recording already going starts again."""
-        _check(_L.bk_img_doc_record_start(self._handle))
+        are dropped (a script undoes only its own); a recording already going starts again. With `hashes` each
+        step carries a hash of the document's tiles after it, checked when the script is played (onto the
+        document it was recorded from)."""
+        if hashes:
+            _check(_L.bk_img_doc_record_start_hashed(self._handle))
+        else:
+            _check(_L.bk_img_doc_record_start(self._handle))
 
     @property
     def recording(self):
@@ -555,10 +633,11 @@ class Document:
         return Script._adopt(h.value)
 
     @_contextmanager
-    def record(self):
-        """``with doc.record() as rec:`` records the block's changes; ``rec.script`` is the `Script` afterwards."""
+    def record(self, hashes=False):
+        """``with doc.record() as rec:`` records the block's changes; ``rec.script`` is the `Script` afterwards
+        (`hashes` as for `start_recording`)."""
         rec = _Recording()
-        self.start_recording()
+        self.start_recording(hashes)
         try:
             yield rec
         finally:
@@ -674,6 +753,131 @@ class Document:
     def set_threads(self, threads):
         """How many threads the selection and painting tools use (0: one per core); results never depend on it."""
         _check(_L.bk_img_doc_set_threads(self._handle, _uint(threads, "threads")))
+
+    # ---------------------------------------------------------------- painting (2c1)
+
+    def stroke(self, layer, points, color=(0, 0, 0, 1), blend="normal", tip=None, mask=False, **brush):
+        """Paints a brush stroke on `layer` (its mask with `mask`) through `points` (``(x, y)`` or ``(x, y,
+        pressure)``): `color` straight RGBA 0 to 1 with a blend mode; `tip` an image tip `Raster` (its alpha, else
+        its grey) or None for a round one; `brush` settings `size` (0 to 4096, default 10), `hardness`,
+        `opacity`, `flow` (0 to 1, default 1), `spacing` (0.01 to 10, default 0.25), `size_pressure` and
+        `opacity_pressure` (0 to 1, default 0). One step named "brush"."""
+        self._stroke(layer, points, tip, _stroke_settings("brush", mask, brush, color, blend))
+
+    def erase(self, layer, points, tip=None, mask=False, **brush):
+        """Erases along `points` (alpha taken away; 0 painted on a mask), with the brush settings of `stroke`."""
+        self._stroke(layer, points, tip, _stroke_settings("eraser", mask, brush))
+
+    def clone_stamp(self, layer, points, offset, source=None, blend="normal", tip=None, mask=False, **brush):
+        """The clone stamp: paints at each point the pixels at ``point + offset`` (whole pixels) of `source` (a
+        pixel `Layer`, or None: the merged image) as it was before the stroke (on a mask: that mask)."""
+        self._stroke(layer, points, tip, _stroke_settings("clone", mask, brush, None, blend, source, offset))
+
+    def _stroke(self, layer, points, tip, t):
+        a, n = _stroke_points(points)
+        _check(_L.bk_img_doc_stroke(self._handle, _layer_id(layer), t, len(t), tip._handle if tip is not None
+                                    else None, a, n))
+
+    @_contextmanager
+    def live_stroke(self, layer, tool="brush", color=(0, 0, 0, 1), blend="normal", source=None, offset=(0, 0),
+                    tip=None, mask=False, **brush):
+        """``with doc.live_stroke(layer, "brush", color=..., size=...) as s: s.add(points)`` paints as the points
+        come; the stroke ends as one step when the block ends (cancelled when it raises), exactly as one `stroke`
+        call with every point would. Every other change fails while it is live."""
+        t = _stroke_settings(tool, mask, brush, color if tool == "brush" else None, blend, source, offset)
+        _check(_L.bk_img_doc_stroke_begin(self._handle, _layer_id(layer), t, len(t),
+                                          tip._handle if tip is not None else None))
+        s = LiveStroke(self)
+        try:
+            yield s
+        except BaseException:
+            s.cancel()
+            raise
+        s.end()
+
+    def fill(self, layer, x, y, color, tolerance=32, contiguous=True, diagonal=False, sample=None, opacity=1,
+             blend="normal", mask=False):
+        """The bucket fill from canvas pixel (`x`, `y`) of `layer` (its mask with `mask`): the pixels whose four
+        samples are each within `tolerance` (0 to 255 in 8-bit units) of its colour, joined to it (`contiguous`;
+        through corners too with `diagonal`) or anywhere, painted with `color` (straight RGBA 0 to 1). Colours are
+        matched in `sample`: None, the layer itself; "merged", the merged image; or a pixel `Layer`. One step named
+        "fill"."""
+        o = {"mask": bool(mask), "color": [float(c) for c in color], "tolerance": float(tolerance),
+             "contiguous": bool(contiguous), "diagonal": bool(diagonal), "opacity": float(opacity), "blend": blend}
+        if sample == "merged":
+            o["sample"] = "merged"
+        elif sample is not None:
+            o.update({"sample": "layer", "layer": _layer_id(sample)})
+        t = _text(o)
+        _check(_L.bk_img_doc_fill(self._handle, _layer_id(layer), int(x), int(y), t, len(t)))
+
+    def gradient(self, layer, start, end, stops, kind="linear", spread="pad", opacity=1, blend="normal",
+                 mask=False):
+        """Paints a gradient on `layer` (its mask with `mask`) under the selection: "linear" from `start` to `end`
+        or "radial" around `start` out to `end` (``(x, y)`` each), through `stops` (``(position, color)`` pairs,
+        positions 0 to 1 in order), past its ends by `spread` ("pad", "repeat" or "reflect"). One step named
+        "gradient"."""
+        t = _text({"mask": bool(mask), "kind": kind, "start": [float(v) for v in start],
+                   "end": [float(v) for v in end],
+                   "stops": [[float(p), [float(c) for c in col]] for p, col in stops], "spread": spread,
+                   "opacity": float(opacity), "blend": blend})
+        _check(_L.bk_img_doc_gradient(self._handle, _layer_id(layer), t, len(t)))
+
+    def _shape(self, layer, o, points, fill, stroke, line_width, join, miter_limit, cap, antialias, opacity, blend,
+               mask):
+        o.update({"mask": bool(mask), "width": float(line_width), "join": join, "cap": cap,
+                  "antialias": bool(antialias), "opacity": float(opacity), "blend": blend})
+        if join == "miter":
+            o["miter_limit"] = float(miter_limit)
+        if fill is not None:
+            o["fill"] = [float(c) for c in fill]
+        if stroke is not None:
+            o["stroke"] = [float(c) for c in stroke]
+        t = _text(o)
+        a, n = _points(points) if points is not None else (None, 0)
+        _check(_L.bk_img_doc_shape(self._handle, _layer_id(layer), t, len(t), a, n))
+
+    def draw_rect(self, layer, x, y, width, height, fill=None, stroke=None, line_width=1, join="miter",
+                  miter_limit=4, cap="butt", antialias=True, opacity=1, blend="normal", mask=False):
+        """Draws a rectangle on `layer` (its mask with `mask`): filled with `fill` and/or stroked with `stroke`
+        (straight RGBA colours; None: not), the outline `line_width` wide (0 to 4096) with `join` ("miter", with
+        `miter_limit` 1 to 100; "round"; "bevel") and `cap` ("butt", "round", "square"; open lines only),
+        antialiased or not. One step named "rectangle"."""
+        self._shape(layer, {"shape": "rect", "x": float(x), "y": float(y), "w": float(width), "h": float(height)},
+                    None, fill, stroke, line_width, join, miter_limit, cap, antialias, opacity, blend, mask)
+
+    def draw_ellipse(self, layer, x, y, width, height, fill=None, stroke=None, line_width=1, join="miter",
+                     miter_limit=4, cap="butt", antialias=True, opacity=1, blend="normal", mask=False):
+        """Draws the ellipse filling the rectangle ``(x, y, width, height)``, as `draw_rect` does."""
+        self._shape(layer, {"shape": "ellipse", "x": float(x), "y": float(y), "w": float(width),
+                            "h": float(height)},
+                    None, fill, stroke, line_width, join, miter_limit, cap, antialias, opacity, blend, mask)
+
+    def draw_polygon(self, layer, points, fill=None, stroke=None, line_width=1, join="miter", miter_limit=4,
+                     cap="butt", antialias=True, opacity=1, blend="normal", mask=False):
+        """Draws the closed polygon through `points` (``(x, y)`` pairs; filled by the nonzero rule)."""
+        self._shape(layer, {"shape": "polygon"}, points, fill, stroke, line_width, join, miter_limit, cap,
+                    antialias, opacity, blend, mask)
+
+    def draw_line(self, layer, points, stroke=(0, 0, 0, 1), line_width=1, join="miter", miter_limit=4, cap="butt",
+                  antialias=True, opacity=1, blend="normal", mask=False):
+        """Strokes the open line through `points` (``(x, y)`` pairs)."""
+        self._shape(layer, {"shape": "line"}, points, None, stroke, line_width, join, miter_limit, cap, antialias,
+                    opacity, blend, mask)
+
+    @property
+    def stroke_active(self):
+        """Whether a stroke is live."""
+        return _check(_L.bk_img_doc_stroke_active(self._handle)) == 1
+
+    def pick(self, x, y, radius=0, layer=None):
+        """The colour at canvas pixel (`x`, `y`) as straight RGBA floats 0 to 1: one pixel, or the mean of the
+        square of side ``2 * radius + 1`` around it (weighted by alpha); read from `layer`'s own pixels or, None,
+        the merged image."""
+        t = _text({"radius": _uint(radius, "radius"), "layer": _layer_id(layer)})
+        c = (c_float * 4)()
+        _check(_L.bk_img_doc_pick(self._handle, int(x), int(y), t, len(t), c))
+        return tuple(c)
 
     # ---------------------------------------------------------------- files (1b1)
 
@@ -1089,6 +1293,15 @@ class Script:
         if not isinstance(doc, Document):
             raise TypeError(f"doc must be an imaging.Document, not {type(doc).__name__}")
         _check(_L.bk_img_script_play(self._h, doc._handle, _ctl(control)))
+
+    @property
+    def has_hashes(self):
+        """Whether its steps carry hashes (recorded with ``hashes=True``): playing then checks them."""
+        return _check(_L.bk_img_script_has_hashes(self._h)) == 1
+
+    def drop_hashes(self):
+        """Drops the steps' hashes (to play the script onto another document than the one it was recorded from)."""
+        _check(_L.bk_img_script_drop_hashes(self._h))
 
     def _info(self):
         w, h, d, n = c_uint32(), c_uint32(), c_uint32(), c_size_t()

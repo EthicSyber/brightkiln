@@ -246,3 +246,9 @@ name = "path_coverage"
 path = "fuzz_targets/path_coverage.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "stroke_outline"
+path = "fuzz_targets/stroke_outline.rs"
+test = false
+doc = false

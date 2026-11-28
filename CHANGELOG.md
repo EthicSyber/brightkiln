@@ -224,6 +224,62 @@
   and 3 threads; files; hostile values; C and Python against Rust; fuzz targets `path_coverage` and
   `session_script` (with the new commands). `docs/editor.md` gains "Selections"; editor_lab makes a selection
   in six steps, masks the warming layer with it and plays the session back, in all three languages.
+- **Image editor**, piece 2c1: the brush engine. `Command::Stroke` (`History::stroke`) paints a `Stroke` on a
+  pixel layer or a layer's mask, inside the selection, refusing locked layers: the brush (`StrokeTool::Paint`: a
+  straight RGBA colour and any blend mode; luma on masks), the eraser (destination-out; 0 on masks) and the clone
+  stamp (a pixel layer or the merged image as it was before the stroke, at a whole-pixel offset; a mask reads
+  itself). A `Brush` has a size (0 to 4096), hardness, opacity, flow, spacing (0.01 to 10 of the diameter, at
+  least 1/4 pixel), a round or image `Tip` (bilinear, from halved copies so it is never shrunk more than twice)
+  and pen pressure on size and opacity (`size_pressure`, `opacity_pressure`, off by default). Dabs add up in a
+  float coverage, `m = max(m, min(c, m + flow·v·(1 − m)))`, sparse by canvas tile and filled on the history's
+  threads; the layer as it was is then composited once per touched tile under the coverage times the selection,
+  so only those tiles are composited and marked. Painting outside a raster grows it by whole tiles of its own
+  grid (its tiles stay shared; masks grow with their outside value; the eraser does not grow pixels). Live
+  strokes (`stroke_begin`, `stroke_add`, `stroke_end`, `stroke_cancel`, `stroke_active`) paint as points come and
+  end as one step equal to one call; every other change fails meanwhile. `Document::pick` reads a pixel or an
+  alpha-weighted square mean from a pixel layer or the merged image. Hostile values fail cleanly (2²⁰ points,
+  2²⁴ dabs, 2³⁴ pixels of dabs, NaN and infinite values, buffers allocated fallibly). Scripts record `stroke`
+  (the tool's values and points, an image tip as a picture), painted again when played; `History::record_hashed`
+  gives each step a 64-bit FNV-1a hash of the document's tiles after it, checked by `Script::play` (a differing
+  step is an error naming it; `Script::has_hashes`, `without_hashes`). C: `bk_img_doc_stroke`, `_stroke_begin`,
+  `_stroke_add`, `_stroke_end`, `_stroke_cancel`, `_stroke_active`, `bk_img_doc_pick` (settings as JSON text,
+  points as float triples), `bk_img_doc_record_start_hashed`, `bk_img_script_has_hashes`, `_drop_hashes`.
+  Python: `Document.stroke`, `erase`, `clone_stamp`, `with doc.live_stroke(...) as s:` (`imaging.LiveStroke`),
+  `stroke_active`, `pick`, `start_recording(hashes=True)` / `record(hashes=True)`, `Script.has_hashes`,
+  `drop_hashes`. Tests: strokes (every tool, pixels and masks, image tips, pressure, both depths, with and
+  without a selection) against a whole-canvas reference of the documented rule on `doc_fix` documents; live
+  strokes split at random equal one call, with every changed tile marked and a renderer kept right meanwhile;
+  `doc_fix::command` makes strokes, so the random undo/redo, marks, script and fuzz sessions cover them (the
+  `session_script` target also paints live strokes and records with hashes); scripts
+  with strokes played on 1, 2 and 5 threads; the hash check catching a changed stroke; hostile values; C and
+  Python against Rust. `docs/editor.md` gains "Painting"; editor_lab paints inside a selection (a pressure
+  stroke, a live eraser, a clone, a mask, a picked colour with an image tip) and plays the hashed session back,
+  in all three languages.
+- **Fixed** (found by 2c1's demo): a session script holding a raster of no pixels (an empty pixel layer, say)
+  could not be written, as PNG needs at least one pixel; such a raster is now written `{"empty": [width,
+  height]}` (and read back).
+- **Image editor**, piece 2c2: bucket fills, gradients and shapes. `Command::Fill` (`Fill`: from a pixel, matched
+  as the magic wand matches, by a tolerance in 8-bit units, contiguous by sides or corners or anywhere, in the
+  layer itself (its pixels or mask), the merged image or another pixel layer), `Command::Gradient` (`Gradient`:
+  linear or radial, 1 to 256 stops mixed premultiplied, `Spread` pad, repeat or reflect) and `Command::Shape`
+  (`Shape`: a rectangle, an ellipse, a polygon or a line, filled then stroked, antialiased or not), each a step
+  (`fill`, `gradient`, `rectangle`, `ellipse`, `polygon`, `line`), inside the selection on pixel layers and masks,
+  composited once per touched tile with an opacity and a blend mode (luma on masks), rasters grown by whole tiles,
+  locked layers refused. `imaging::path` gains stroking: `Path::stroked` with a `LineStyle` (width 0 to 4096;
+  `Join::Miter(limit)`, `Round`, `Bevel` on the outer side of corners, the inner side through the corner;
+  `Cap::Butt`, `Round`, `Square`; arcs through points on them within 1/64 pixel; every outline wound the same
+  way, so overlapping parts add up; outlines overlapping themselves by the capped-sum rule). The painting tools share a `Painter` (target, growth, compositing) with the brush
+  engine, and the wand's region search with the fill (selections unchanged). Scripts record `fill`, `gradient`
+  and `shape` by their values, painted again when played. C: `bk_img_doc_fill`, `bk_img_doc_gradient`,
+  `bk_img_doc_shape` (settings as JSON text). Python: `Document.fill`, `gradient`, `draw_rect`, `draw_ellipse`,
+  `draw_polygon`, `draw_line`. Tests: each tool against a whole-canvas reference of its rule on `doc_fix`
+  documents (both depths, with and without a selection, pixel layers and masks); stroke outlines against exact
+  areas (mitered rectangles, rotated lines with every cap) and a supersampled distance reference (round joins and
+  caps); `doc_fix::command` makes the three, so the random undo/redo, marks, script and fuzz sessions cover them;
+  scripts with hashes on 1 and 3 threads; hostile values (degenerate polygons, NaN and huge coordinates, 2²⁰ + 1
+  points, 257 stops, bad styles); C and Python against Rust; a fuzz target (`stroke_outline`). `docs/editor.md`
+  gains "Fills, gradients and shapes"; editor_lab adds a fill, a gradient and four shapes to its painting, in all
+  three languages.
 
 ## 0.33.0 (2026-11-25)
 

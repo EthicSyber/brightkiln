@@ -1,7 +1,7 @@
 #![no_main]
 //! Session scripts: any input read as a script fails cleanly or plays without panicking (and is written back the
-//! same way); with the first byte odd, a random session made from the input is recorded, and its script read back
-//! plays to the same document.
+//! same way); with the first byte odd, a random session made from the input is recorded (with per-step hashes when
+//! its ninth byte says so; strokes whole and live, 2c1), and its script read back plays to the same document.
 #[path = "../../tests/support/doc_fix.rs"]
 mod doc_fix;
 
@@ -34,7 +34,11 @@ fuzz_target!(|data: &[u8]| {
     let depth = if rest[8] & 1 == 1 { Depth::U16 } else { Depth::U8 };
     let start = doc_fix::random_doc(seed, 40, 30, depth, 1 + (rest[9] % 4) as u32);
     let mut h = History::new(start.clone(), HistoryLimits { max_bytes: u64::MAX, max_steps: 1000 });
-    h.record();
+    if rest[8] & 2 == 2 {
+        h.record_hashed();
+    } else {
+        h.record();
+    }
     let mut rng = doc_fix::Lcg(seed ^ 0x5eed);
     for &b in &rest[10..rest.len().min(40)] {
         match b % 8 {
@@ -43,6 +47,21 @@ fuzz_target!(|data: &[u8]| {
             2 => h.begin("step"),
             3 => drop(h.end()),
             4 => drop(h.cancel()),
+            7 => {
+                // a live stroke in two parts, ended or cancelled
+                if let Some(s) = doc_fix::stroke(&mut rng, h.document()) {
+                    if h.stroke_begin(s.id, s.mask, s.tool.clone(), s.brush.clone()).is_ok() {
+                        let k = s.points.len() / 2;
+                        let _ = h.stroke_add(&s.points[..k]);
+                        let _ = h.stroke_add(&s.points[k..]);
+                        if b & 8 == 0 {
+                            h.stroke_end().unwrap();
+                        } else {
+                            h.stroke_cancel().unwrap();
+                        }
+                    }
+                }
+            }
             _ => {
                 let c = doc_fix::command(&mut rng, h.document());
                 let _ = h.apply(c);

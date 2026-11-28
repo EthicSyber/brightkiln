@@ -22,11 +22,17 @@ and played onto the document as it was, giving the same document (flattened into
 selections, in OUT_FOLDER/selection: an ellipse, a rectangle added, a lasso taken out, the magic wand met with it,
 grown and feathered, each step's selected pixels counted (no canvas tile changes), the result saved as
 selection.png, the warming layer masked by it (masked.png), undone and redone, and the session saved as
-session.json and played back.
+session.json and played back. Then (2c1) painting, in OUT_FOLDER/painting, inside an ellipse selected, recorded
+with hashes: a brush stroke with pen pressure on a new layer (it grows), an eraser stroke painted live in three
+parts (each part's tiles counted), a clone of the sun, the far hill's mask painted, a colour picked and painted with
+an image tip, then (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and stroked, an
+ellipse, a polygon with round joins, a line with round caps); each step's changed tiles listed, the result flattened
+into painted.png, and the session saved as session.json and played back (its hashes checked).
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
 import argparse
+import math
 import os
 import sys
 
@@ -125,6 +131,7 @@ def run(out, threads=0):
     openraster(doc, out, control, lines)
     psd(doc, out, control, lines)
     selections(build(), out, control, threads, lines)
+    painting(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -222,6 +229,84 @@ def selections(src, out, control, threads, lines):
     path = os.path.join(folder, "session.json")
     script.save(path)
     lines.append("session.json: %d bytes, %d entries" % (os.path.getsize(path), len(script)))
+    played = src.copy()
+    imaging.Script.load(path).play(played, control=control)
+    lines.append("played back: %s document" % ("the same" if played == doc else "another"))
+
+
+def wave(n, x0, dx, y0):
+    """A wave of points with pressures in eighths (exact in every language)."""
+    return [(x0 + dx * i, y0 - (i % 3) * 12, ((i % 8) + 1) / 8) for i in range(n)]
+
+
+def diamond():
+    """The image tip: a 7 x 7 grey diamond."""
+    v = bytes(max(255 - 60 * (abs(i % 7 - 3) + abs(i // 7 - 3)), 0) for i in range(49))
+    return imaging.Raster.from_bytes(7, 7, imaging.GREY8, v)
+
+
+def painting(src, out, control, threads, lines):
+    """Painting (2c1): strokes inside a selection, live and whole, recorded with hashes and played back."""
+    folder = os.path.join(out, "painting")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.start_recording(hashes=True)
+    doc.select_ellipse(20, 10, 280, 180)
+    paint = doc.add_pixels(imaging.Raster.from_bytes(0, 0, imaging.RGBA8, b""), "paint", 64, 32)
+    # a brush stroke with pen pressure on size and opacity
+    st = doc.stamp
+    doc.stroke(paint, wave(9, 40, 30, 150), color=(1, 0.5, 0.125, 1), size=18, hardness=0.5, flow=0.75,
+               size_pressure=1, opacity_pressure=0.5)
+    (w, h), (x, y) = paint.size, paint.offset
+    lines.append("brush: %d tiles, the layer now %dx%d at %d,%d" % (len(doc.changed_since(st)), w, h, x, y))
+    # an eraser stroke, live in three parts
+    pts = wave(7, 70, 35, 140)
+    with doc.live_stroke(paint, "eraser", size=10, spacing=0.5) as s:
+        for part in (pts[:2], pts[2:5], pts[5:]):
+            st = doc.stamp
+            s.add(part)
+            lines.append("eraser, %d points: %d tiles" % (len(part), len(doc.changed_since(st))))
+    # the sun cloned onto the paint layer, 120 pixels left
+    st = doc.stamp
+    doc.clone_stamp(paint, wave(4, 90, 20, 90), (120, 0), source=doc.layer(2), size=40)
+    lines.append("clone: %d tiles" % len(doc.changed_since(st)))
+    # the far hill's mask painted black (hidden there)
+    st = doc.stamp
+    doc.stroke(doc.layer(5), wave(5, 30, 60, 175), color=(0, 0, 0, 1), size=24, mask=True)
+    lines.append("mask: %d tiles" % len(doc.changed_since(st)))
+    # a colour picked from the merged image, painted with an image tip
+    c = doc.pick(230, 70, radius=2)
+    lines.append("picked at 230,70: " + " ".join(str(math.floor(v * 255 + 0.5)) for v in c))
+    st = doc.stamp
+    doc.stroke(paint, wave(6, 150, 25, 60), color=c, size=14, spacing=0.75, tip=diamond())
+    lines.append("tip: %d tiles" % len(doc.changed_since(st)))
+    # a bucket fill of the merged image's colours near the middle, half opaque
+    st = doc.stamp
+    doc.fill(paint, 160, 100, (0.25, 0.5, 1, 1), tolerance=40, sample="merged", opacity=0.5)
+    lines.append("fill: %d tiles" % len(doc.changed_since(st)))
+    # a gradient over the sky, multiplied
+    st = doc.stamp
+    doc.gradient(doc.layer(1), (0, 0), (160, 50), [(0, (1, 0.75, 0.5, 1)), (0.5, (1, 1, 1, 1)), (1, (0.5, 0.75, 1, 1))],
+                 spread="reflect", blend="multiply", opacity=0.75)
+    lines.append("gradient: %d tiles" % len(doc.changed_since(st)))
+    # shapes
+    st = doc.stamp
+    doc.draw_rect(paint, 40.5, 30, 60, 40, fill=(1, 1, 0.5, 0.75), stroke=(0.25, 0.125, 0, 1), line_width=4)
+    doc.draw_ellipse(paint, 200, 120, 70, 36, fill=(0.5, 0, 0.5, 1), antialias=False)
+    doc.draw_polygon(paint, [(120, 150), (180, 110), (150, 175)], stroke=(0, 0.5, 0.25, 1), line_width=6,
+                     join="round")
+    doc.draw_line(paint, [(60, 170), (100, 140), (130, 165)], stroke=(1, 0.25, 0.25, 1), line_width=5, cap="round",
+                  join="bevel")
+    lines.append("shapes: %d tiles" % len(doc.changed_since(st)))
+    imaging.save(os.path.join(folder, "painted.png"), doc.flatten(control=control))
+    lines.append("steps: " + ", ".join(s.name for s in doc.history.steps))
+    script = doc.take_script()
+    path = os.path.join(folder, "session.json")
+    script.save(path)
+    hashed = "with hashes" if script.has_hashes else "without hashes"
+    lines.append("session.json: %d bytes, %d entries, %s" % (os.path.getsize(path), len(script), hashed))
     played = src.copy()
     imaging.Script.load(path).play(played, control=control)
     lines.append("played back: %s document" % ("the same" if played == doc else "another"))

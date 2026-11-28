@@ -6967,10 +6967,11 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `in_step`, `undo_steps`, `redo_steps`, `bytes`, `max_bytes`, `max_steps`, `oversize` (steps dropped because each
   alone held more than `max_bytes`), `undo_name`, `redo_name` and `steps` (`imaging.HistoryStep`: `name`,
   `bytes`; those to undo first, oldest first, then those to redo, the next first).
-- Session scripts (the [editor guide](editor.md#session-scripts)): `imaging.Document.start_recording()` starts
-  recording the changes (dropping the history's steps so far), `imaging.Document.recording`,
-  `imaging.Document.take_script()` stops and gives the `imaging.Script`, and `with imaging.Document.record() as
-  rec:` records the block (`rec.script` afterwards).
+- Session scripts (the [editor guide](editor.md#session-scripts)): `imaging.Document.start_recording(hashes=False)`
+  starts recording the changes (dropping the history's steps so far; with `hashes`, each step carries a hash of
+  the document's tiles after it, checked when played), `imaging.Document.recording`,
+  `imaging.Document.take_script()` stops and gives the `imaging.Script`, and `with imaging.Document.record(hashes=False)
+  as rec:` records the block (`rec.script` afterwards).
 - Selections (the [editor guide](editor.md#selections); each change a step when the history is on; `combine` is
   `"replace"`, `"add"`, `"subtract"` or `"intersect"`, `layer` a pixel `imaging.Layer` or its id, None for the
   merged image): `imaging.Document.selection` (a grey `imaging.Raster` at the document's depth, or None; set a
@@ -6986,6 +6987,26 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `imaging.Document.border_selection(width)`, `imaging.Document.selection_to_mask(layer)`,
   `imaging.Document.selection_to_alpha(layer)`, and `imaging.Document.set_threads(threads)` (the tools' threads;
   results never depend on it).
+- Painting (the [editor guide](editor.md#painting); inside the selection, a step each when the history is on;
+  points are `(x, y)` or `(x, y, pressure)`; `**brush` is `size` (0 to 4096, default 10), `hardness`, `opacity`,
+  `flow` (0 to 1, default 1), `spacing` (0.01 to 10, default 0.25), `size_pressure`, `opacity_pressure` (0 to 1,
+  default 0); `tip` an image tip `imaging.Raster` or None; `mask` paints the layer's mask):
+  `imaging.Document.stroke(layer, points, color=(0, 0, 0, 1), blend="normal", tip=None, mask=False, **brush)`,
+  `imaging.Document.erase(layer, points, tip=None, mask=False, **brush)`,
+  `imaging.Document.clone_stamp(layer, points, offset, source=None, blend="normal", tip=None, mask=False,
+  **brush)` (`source` a pixel layer, None for the merged image), `with imaging.Document.live_stroke(layer,
+  tool="brush", color=..., blend=..., source=None, offset=(0, 0), tip=None, mask=False, **brush) as s:` (an
+  `imaging.LiveStroke`: `s.add(points)`, `s.end()`, `s.cancel()`; ended when the block ends, cancelled when it
+  raises), `imaging.Document.stroke_active`, and `imaging.Document.pick(x, y, radius=0, layer=None)` (straight
+  RGBA floats). Fills, gradients and shapes (each a step; `mask`, `opacity=1` and `blend="normal"` as above):
+  `imaging.Document.fill(layer, x, y, color, tolerance=32, contiguous=True, diagonal=False, sample=None)`
+  (`sample` None for the layer itself, `"merged"`, or a pixel `imaging.Layer`),
+  `imaging.Document.gradient(layer, start, end, stops, kind="linear", spread="pad")` (`stops` as `(position,
+  color)` pairs; `kind` `"linear"` or `"radial"`; `spread` `"pad"`, `"repeat"` or `"reflect"`),
+  `imaging.Document.draw_rect(layer, x, y, width, height, fill=None, stroke=None, line_width=1, join="miter",
+  miter_limit=4, cap="butt", antialias=True)`, `imaging.Document.draw_ellipse(...)` (the same arguments),
+  `imaging.Document.draw_polygon(layer, points, fill=None, stroke=None, ...)` and
+  `imaging.Document.draw_line(layer, points, stroke=(0, 0, 0, 1), ...)`.
 
 ### imaging.Layer
 
@@ -7018,8 +7039,9 @@ from the folder `base`) and `imaging.Script.load(path)` read one (errors are `br
 their position); `imaging.Script.to_text()` (every picture inline), `imaging.Script.save(path, files=False)`
 (with `files`, pictures in `pixels/NNNN.png` beside it); `imaging.Script.play(doc, control=None)` plays it onto a
 `Document` of its canvas (its steps join the document's history when that is on; a failing script changes
-nothing); `imaging.Script.canvas` (`(width, height, depth)`), `len(script)` (its entries) and
-`imaging.Script.new_document()`.
+nothing; a step whose hash differs from the recording is an error); `imaging.Script.canvas` (`(width, height,
+depth)`), `len(script)` (its entries), `imaging.Script.new_document()`, `imaging.Script.has_hashes` and
+`imaging.Script.drop_hashes()`.
 
 ### imaging.Renderer
 

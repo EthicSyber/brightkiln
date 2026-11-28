@@ -4,7 +4,12 @@
 use super::io::{text_names, Obj};
 use super::options::read_obj;
 use crate::data::DataError;
-use crate::imaging::doc::{ColorRange, Combine, LayerId, LayerSource, Sample, Wand};
+use crate::imaging::composite::BlendMode;
+use crate::imaging::doc::{
+    check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Sample, Shape,
+    ShapeKind, Spread, StrokeTool, Wand,
+};
+use crate::imaging::path::{Cap, Join, LineStyle};
 
 text_names!(Combine, "combine", {
     Combine::Replace => "replace",
@@ -71,4 +76,311 @@ pub(crate) fn wand_from_text(text: &str, x: i32, y: i32) -> Result<Wand, DataErr
 /// A colour range from option text.
 pub(crate) fn range_from_text(text: &str) -> Result<ColorRange, DataError> {
     read_obj(text, ColorRange::default(), range_fields)
+}
+
+// ------------------------------------------------------------------ painting (2c1)
+
+/// A stroke's tool, by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ToolK {
+    #[default]
+    Brush,
+    Eraser,
+    Clone,
+}
+
+text_names!(ToolK, "tool", {
+    ToolK::Brush => "brush",
+    ToolK::Eraser => "eraser",
+    ToolK::Clone => "clone",
+});
+
+/// A brush's values (its tip apart: scripts write it beside them, C and Python give it as a raster).
+pub(crate) fn brush_fields(o: &mut Obj<'_, '_, '_>, b: &mut Brush) {
+    let d = Brush::default();
+    o.opt("size", &mut b.size, &d.size);
+    o.opt("hardness", &mut b.hardness, &d.hardness);
+    o.opt("opacity", &mut b.opacity, &d.opacity);
+    o.opt("flow", &mut b.flow, &d.flow);
+    o.opt("spacing", &mut b.spacing, &d.spacing);
+    o.opt("size_pressure", &mut b.size_pressure, &d.size_pressure);
+    o.opt("opacity_pressure", &mut b.opacity_pressure, &d.opacity_pressure);
+    if o.reading() {
+        let e = check_brush(b).err().map(|e| e.message).unwrap_or_default();
+        o.check_all(e.is_empty(), &e);
+    }
+}
+
+super::io::text_struct!(Brush, brush_fields);
+
+/// A stroke's settings besides its layer, points and tip.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct StrokeSet {
+    pub(crate) mask: bool,
+    pub(crate) tool: StrokeTool,
+    pub(crate) brush: Brush,
+}
+
+fn color_ok(c: &[f32; 4]) -> bool {
+    c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+}
+
+/// A stroke's settings: `mask`, `tool` (`brush`, `eraser`, `clone`), the brush's `color` and `blend`, the clone's
+/// `layer` (0 or left out: the merged image), `dx`, `dy` and `blend`, and `brush` (an object of the brush's values).
+pub(crate) fn stroke_fields(o: &mut Obj<'_, '_, '_>, v: &mut StrokeSet) {
+    o.opt("mask", &mut v.mask, &false);
+    let black = [0.0, 0.0, 0.0, 1.0];
+    let (mut k, mut color, mut blend, mut sample, mut dx, mut dy) = match &v.tool {
+        StrokeTool::Paint { color, blend } => (ToolK::Brush, *color, *blend, Sample::Merged, 0, 0),
+        StrokeTool::Erase => (ToolK::Eraser, black, BlendMode::Normal, Sample::Merged, 0, 0),
+        StrokeTool::Clone { source, dx, dy, blend } => (ToolK::Clone, black, *blend, *source, *dx, *dy),
+    };
+    o.opt("tool", &mut k, &ToolK::Brush);
+    match k {
+        ToolK::Brush => {
+            o.opt("color", &mut color, &black);
+            o.opt("blend", &mut blend, &BlendMode::Normal);
+            o.check("color", color_ok(&color), "a colour's samples are 0 to 1");
+        }
+        ToolK::Eraser => {}
+        ToolK::Clone => {
+            sample_field(o, &mut sample);
+            o.opt("dx", &mut dx, &0);
+            o.opt("dy", &mut dy, &0);
+            o.opt("blend", &mut blend, &BlendMode::Normal);
+        }
+    }
+    o.opt("brush", &mut v.brush, &Brush::default());
+    v.tool = match k {
+        ToolK::Brush => StrokeTool::Paint { color, blend },
+        ToolK::Eraser => StrokeTool::Erase,
+        ToolK::Clone => StrokeTool::Clone { source: sample, dx, dy, blend },
+    };
+}
+
+/// A stroke's settings from option text.
+pub(crate) fn stroke_from_text(text: &str) -> Result<StrokeSet, DataError> {
+    read_obj(text, StrokeSet::default(), stroke_fields)
+}
+
+/// A pick's settings: `radius` (default 0) and `layer` (0 or left out: the merged image).
+pub(crate) fn pick_from_text(text: &str) -> Result<(u32, Sample), DataError> {
+    fn fields(o: &mut Obj<'_, '_, '_>, v: &mut (u32, Sample)) {
+        o.opt("radius", &mut v.0, &0);
+        sample_field(o, &mut v.1);
+        o.check("radius", v.0 <= 500, "a pick's radius is at most 500");
+    }
+    read_obj(text, (0, Sample::Merged), fields)
+}
+
+// ------------------------------------------------------------------ fills, gradients and shapes (2c2)
+
+/// Where a fill matches colours, by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SampleK {
+    #[default]
+    Target,
+    Merged,
+    Layer,
+}
+
+text_names!(SampleK, "sample", {
+    SampleK::Target => "target",
+    SampleK::Merged => "merged",
+    SampleK::Layer => "layer",
+});
+
+text_names!(GradientKind, "gradient kind", {
+    GradientKind::Linear => "linear",
+    GradientKind::Radial => "radial",
+});
+
+text_names!(Spread, "spread", {
+    Spread::Pad => "pad",
+    Spread::Repeat => "repeat",
+    Spread::Reflect => "reflect",
+});
+
+text_names!(Cap, "cap", {
+    Cap::Butt => "butt",
+    Cap::Round => "round",
+    Cap::Square => "square",
+});
+
+/// A join, by name (its miter limit apart).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum JoinK {
+    #[default]
+    Miter,
+    Round,
+    Bevel,
+}
+
+text_names!(JoinK, "join", {
+    JoinK::Miter => "miter",
+    JoinK::Round => "round",
+    JoinK::Bevel => "bevel",
+});
+
+/// A shape's kind, by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ShapeK {
+    #[default]
+    Rect,
+    Ellipse,
+    Polygon,
+    Line,
+}
+
+text_names!(ShapeK, "shape", {
+    ShapeK::Rect => "rect",
+    ShapeK::Ellipse => "ellipse",
+    ShapeK::Polygon => "polygon",
+    ShapeK::Line => "line",
+});
+
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+fn opacity_field(o: &mut Obj<'_, '_, '_>, v: &mut f32) {
+    o.opt("opacity", v, &1.0);
+    let ok = v.is_finite() && (0.0..=1.0).contains(v);
+    o.check("opacity", ok, "an opacity is 0 to 1");
+}
+
+/// A fill's settings besides its layer and pixel: `mask`, `color`, `tolerance`, `contiguous`, `diagonal`, `sample`
+/// (`target`, the default; `merged`; `layer`, with `layer` its id), `opacity` and `blend`.
+pub(crate) fn fill_fields(o: &mut Obj<'_, '_, '_>, v: &mut Fill) {
+    let d = Fill::new(LayerId::from_u64(1), 0, 0, BLACK);
+    o.opt("mask", &mut v.mask, &false);
+    o.opt("color", &mut v.color, &BLACK);
+    o.check("color", color_ok(&v.color), "a colour's samples are 0 to 1");
+    o.opt("tolerance", &mut v.tolerance, &d.tolerance);
+    let t = v.tolerance;
+    o.check("tolerance", t.is_finite() && (0.0..=255.0).contains(&t), "a tolerance is 0 to 255");
+    o.opt("contiguous", &mut v.contiguous, &d.contiguous);
+    o.opt("diagonal", &mut v.diagonal, &d.diagonal);
+    let (mut k, mut layer) = match v.sample {
+        None => (SampleK::Target, 0u64),
+        Some(Sample::Layer(id)) => (SampleK::Layer, id.get()),
+        Some(_) => (SampleK::Merged, 0),
+    };
+    o.opt("sample", &mut k, &SampleK::Target);
+    if k == SampleK::Layer {
+        o.req("layer", &mut layer);
+        o.check("layer", layer != 0, "a layer id is at least 1");
+    }
+    v.sample = match k {
+        SampleK::Target => None,
+        SampleK::Merged => Some(Sample::Merged),
+        SampleK::Layer => Some(Sample::Layer(LayerId::from_u64(layer))),
+    };
+    opacity_field(o, &mut v.opacity);
+    o.opt("blend", &mut v.blend, &BlendMode::Normal);
+}
+
+/// A fill from option text (its layer and pixel given apart).
+pub(crate) fn fill_from_text(text: &str, id: LayerId, x: i32, y: i32) -> Result<Fill, DataError> {
+    read_obj(text, Fill::new(id, x, y, BLACK), fill_fields)
+}
+
+/// A gradient's settings besides its layer: `mask`, `kind` (`linear`, `radial`), `start`, `end` (`[x, y]`),
+/// `stops` (`[[position, [r, g, b, a]], ...]`), `spread` (`pad`, `repeat`, `reflect`), `opacity` and `blend`.
+pub(crate) fn gradient_fields(o: &mut Obj<'_, '_, '_>, v: &mut Gradient) {
+    o.opt("mask", &mut v.mask, &false);
+    o.opt("kind", &mut v.kind, &GradientKind::Linear);
+    o.req("start", &mut v.start);
+    o.req("end", &mut v.end);
+    o.req("stops", &mut v.stops);
+    let n = v.stops.len();
+    o.check("stops", (1..=256).contains(&n), "a gradient has 1 to 256 stops");
+    let mut last = 0.0f32;
+    let mut ok = true;
+    for (p, c) in &v.stops {
+        ok &= p.is_finite() && (0.0..=1.0).contains(p) && *p >= last && color_ok(c);
+        last = *p;
+    }
+    o.check("stops", ok, "a gradient's stops are positions 0 to 1, in order, with colours of samples 0 to 1");
+    o.opt("spread", &mut v.spread, &Spread::Pad);
+    opacity_field(o, &mut v.opacity);
+    o.opt("blend", &mut v.blend, &BlendMode::Normal);
+}
+
+/// A gradient from option text (its layer given apart).
+pub(crate) fn gradient_from_text(text: &str, id: LayerId) -> Result<Gradient, DataError> {
+    read_obj(text, Gradient::new(id, GradientKind::Linear, [0.0; 2], [0.0; 2], Vec::new()), gradient_fields)
+}
+
+/// A shape's settings, with whether its points come from elsewhere (C's point array).
+#[derive(Clone, Debug)]
+pub(crate) struct ShapeSet {
+    pub(crate) shape: Shape,
+    pub(crate) points_given: bool,
+}
+
+/// A shape's settings besides its layer: `mask`, `shape` (`rect`, `ellipse` with `x`, `y`, `w`, `h`; `polygon`,
+/// `line` with `points`, `[[x, y], ...]`), `fill`, `stroke` (colours; left out: none), `width` (default 1), `join`
+/// (`miter`, the default; `round`; `bevel`), `miter_limit` (default 4), `cap` (`butt`, the default; `round`;
+/// `square`), `antialias` (default true), `opacity` and `blend`.
+pub(crate) fn shape_fields(o: &mut Obj<'_, '_, '_>, v: &mut ShapeSet) {
+    let s = &mut v.shape;
+    o.opt("mask", &mut s.mask, &false);
+    let (mut k, mut r, mut pts) = match &s.kind {
+        ShapeKind::Rect { x, y, w, h } => (ShapeK::Rect, [*x, *y, *w, *h], Vec::new()),
+        ShapeKind::Ellipse { x, y, w, h } => (ShapeK::Ellipse, [*x, *y, *w, *h], Vec::new()),
+        ShapeKind::Polygon(p) => (ShapeK::Polygon, [0.0; 4], p.clone()),
+        ShapeKind::Line(p) => (ShapeK::Line, [0.0; 4], p.clone()),
+    };
+    o.req("shape", &mut k);
+    match k {
+        ShapeK::Rect | ShapeK::Ellipse => {
+            o.req("x", &mut r[0]);
+            o.req("y", &mut r[1]);
+            o.req("w", &mut r[2]);
+            o.req("h", &mut r[3]);
+        }
+        _ if v.points_given => {}
+        _ => o.req("points", &mut pts),
+    }
+    s.kind = match k {
+        ShapeK::Rect => ShapeKind::Rect { x: r[0], y: r[1], w: r[2], h: r[3] },
+        ShapeK::Ellipse => ShapeKind::Ellipse { x: r[0], y: r[1], w: r[2], h: r[3] },
+        ShapeK::Polygon => ShapeKind::Polygon(pts),
+        ShapeK::Line => ShapeKind::Line(pts),
+    };
+    o.some("fill", &mut s.fill);
+    o.some("stroke", &mut s.stroke);
+    let ok = s.fill.iter().chain(s.stroke.iter()).all(color_ok);
+    o.check_all(ok, "a colour's samples are 0 to 1");
+    let d = LineStyle::default();
+    let mut l = s.line;
+    o.opt("width", &mut l.width, &d.width);
+    let (mut jk, mut limit) = match l.join {
+        Join::Round => (JoinK::Round, 4.0),
+        Join::Bevel => (JoinK::Bevel, 4.0),
+        Join::Miter(m) => (JoinK::Miter, m),
+    };
+    o.opt("join", &mut jk, &JoinK::Miter);
+    if jk == JoinK::Miter {
+        o.opt("miter_limit", &mut limit, &4.0);
+    }
+    l.join = match jk {
+        JoinK::Miter => Join::Miter(limit),
+        JoinK::Round => Join::Round,
+        JoinK::Bevel => Join::Bevel,
+    };
+    o.opt("cap", &mut l.cap, &Cap::Butt);
+    let e = l.check().err().map(|e| e.message).unwrap_or_default();
+    o.check_all(e.is_empty(), &e);
+    s.line = l;
+    o.opt("antialias", &mut s.antialias, &true);
+    opacity_field(o, &mut s.opacity);
+    o.opt("blend", &mut s.blend, &BlendMode::Normal);
+}
+
+/// A shape from option text (its layer given apart; with `points`, those are a polygon's or a line's points).
+pub(crate) fn shape_from_text(text: &str, id: LayerId, points: Option<Vec<[f32; 2]>>) -> Result<Shape, DataError> {
+    let given = points.is_some();
+    let kind = ShapeKind::Polygon(points.unwrap_or_default());
+    let v = read_obj(text, ShapeSet { shape: Shape::new(id, kind), points_given: given }, shape_fields)?;
+    Ok(v.shape)
 }

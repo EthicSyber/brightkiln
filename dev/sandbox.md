@@ -666,3 +666,54 @@ GitHub). None of this applies on the maintainer's Mac.
 - The whole-canvas reference test of every op (40 documents x 12 ops at both depths) passed on its first run,
   as did the random sessions mixing selections with every other command: the checks are cheap, keep them for
   painting.
+
+## Painting (0.34, 2c1)
+
+- The whole-canvas reference of the stroke rule (dab placing, tip values and coverage written again from the
+  documented definition, then one `composite` over the canvas) passed on its first run, as did the random sessions
+  with strokes (undo all the way, redo, marks): keep writing the reference before the tests that use it.
+- Keeping every dab of a stroke in a `Vec` would cost up to 400 MB at the 2²⁴-dab limit: dabs are counted in one
+  pass (checking the limits), then placed in batches by a resumable generator; the 2²⁴-dab test takes about a
+  second in a debug build.
+- The demo found a 2a2 bug the random tests did not: a script holding a 0 x 0 raster (an empty layer pushed, the
+  natural start of a paint layer) could not be written. Random documents never make empty rasters: try one by hand
+  when a piece adds layers.
+- Python's option text errors (a brush's size out of range) come as `brightkiln.data.DataError`, not
+  `ImagingError`: a test of bad values through text must accept either.
+- A layer's lock toggled with `History::edit` is a step of its own: count steps by name, not by number, around it.
+- Debug-build timings on the sandbox: `imaging_doc_paint` about 90 s (24 live-stroke seeds, 8 sessions), the history
+  tests about 115 s.
+- Fuzzing 2c1 (`cargo fuzz build -O` of all targets took about 7 minutes, run alone): `session_script`, now also
+  painting live strokes and recording with hashes, did about 6 runs/s on 27 seeds (24 random sessions behind a 1
+  byte, the demo's three scripts behind a 0 byte; `-max_len=65536`): 3 872 runs in 10 minutes, no failure (2a2's
+  sessions ran 31 runs/s: strokes composite tiles). Clippy 1.91 flags `!(a && !b)` (`nonminimal_bool`) where 1.97
+  does not: run both toolchains.
+
+## Fills, gradients and shapes (0.34, 2c2)
+
+- The stroker passed its exact-area tests (mitered rectangles as rings, rotated lines with every cap) and the
+  distance reference (round joins and caps) on its first run, and the whole-canvas references of the fill, the
+  gradient and the shapes did too: the shared `Painter` meant only the coverage and the source were new.
+- A reference of a shape's coverage must take it tile by tile, as the tool does: the rasterizer works in a
+  rectangle's own coordinates, so a whole-canvas coverage can differ in the last bit and flip a rounded code.
+- A raster grows by tiles of its own grid: a small layer at (2, 2) painted over a 16 x 8 canvas becomes 512 x 512
+  (from -254 to 258), not 256 x 256. Tests that read a grown layer's rows must use its width.
+- `#[non_exhaustive]` structs (`Fill`, `Gradient`, `Shape`) cannot take struct update syntax in `tests/`: a small
+  `with(value, |v| ...)` helper keeps the tests short.
+- Fuzzing `stroke_outline` found within a minute that a lone point's dot and a line's round cap over it wound
+  opposite ways and cancelled (a hole well inside the stroke): every outline loop is now turned to wind positively
+  (a closed path's two loops kept opposite). A fuzz target that checks "well inside is fully covered" against the
+  stroke's own definition (distance to the lines) is what caught it; the hand-written tests had one subpath each.
+- Fuzzing 2c2 (`cargo fuzz build -O` of all targets took about 6 minutes, run alone; one target alone a few once the
+  library is built): `stroke_outline` did about 1 700 runs/s on 34 seeds (random bytes of 16 to 160, and its two
+  findings): 1 013 175 runs in 10 minutes, no failure after the fix above and a second finding that was only
+  rounding (a coverage of 5.6e-17 outside the stroke's reach, which the target now ignores below 1e-6).
+  `session_script` with fills, gradients and shapes in its sessions did about 6 runs/s: 3 718 runs in 10
+  minutes, no failure.
+- `pkill -g $(pgrep -f 'bash job.sh')` fails ("only one pattern") when the job was started twice, and a check job
+  started again while the first still ran left two of them building the fuzz targets at once (one was killed for
+  memory): list them with `ps -eo pid,pgid,cmd` and `kill -- -PGID` each.
+- Clippy 1.99 (the Mac's) adds `chunks_exact_to_as_chunks`, unknown to the sandbox's 1.91 and 1.97: the library
+  allows it crate-wide (`src/lib.rs`), but every test file is its own crate. New tests use `as_chunks::<N>()` for a
+  constant N (as `dev/rules.md` says), never `chunks_exact(N)`.
+

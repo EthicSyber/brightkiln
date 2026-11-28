@@ -2,6 +2,7 @@
 //! of commands, undos, redos), read and written with the field visitors of the other text forms, so every error
 //! carries a line, a column and a key path. Pixels are PNG files, inline as base64 or beside the script.
 
+use super::edit::{fill_fields, gradient_fields, shape_fields, stroke_fields, ShapeSet, StrokeSet};
 use super::io::{one, payload, put_one, text_struct, variant, Ctx, Obj, Picture, Text};
 use super::{folder_of, header, layout, read_bytes, read_with, save_file, write_with, LoadOptions, Sources};
 use crate::data::{base64_decode, base64_encode, DataError, Document as DataDoc, Node, NodeId, Value};
@@ -9,8 +10,9 @@ use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask, LayerSettings,
-    LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Wand,
+    LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke, StrokePoint, Tip, Wand,
 };
+use crate::imaging::doc::{Fill, Gradient, GradientKind, Shape, ShapeKind};
 use crate::imaging::{Depth, EncodeOptions, ImageMeta, Raster};
 use std::collections::HashMap;
 use std::path::Path;
@@ -40,8 +42,8 @@ impl Text for B64 {
     }
 }
 
-/// Pixels: `{"png": base64}` (a PNG file inline) or `{"file": path}` (an image file beside the script, written
-/// so when [`Sources`] holds the raster's path).
+/// Pixels: `{"png": base64}` (a PNG file inline), `{"file": path}` (an image file beside the script, written
+/// so when [`Sources`] holds the raster's path), or `{"empty": [width, height]}` for a raster without pixels.
 #[derive(Clone, Debug)]
 struct Pix(Raster);
 
@@ -54,8 +56,18 @@ impl Default for Pix {
 impl Text for Pix {
     fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<Pix> {
         let mut o = Obj::new(c, Some(n))?;
-        let k = o.pick(&["png", "file"], "pixels");
+        let k = o.pick(&["png", "file", "empty"], "pixels");
         let raster = match k {
+            Some("empty") => {
+                // a raster without pixels, which PNG cannot hold: its width and height
+                let mut size = [0u32; 2];
+                o.req("empty", &mut size);
+                o.check("empty", size[0] == 0 || size[1] == 0, "an empty picture is 0 pixels wide or high");
+                if o.c.failed() {
+                    return None;
+                }
+                Raster::new(size[0], size[1], crate::imaging::PixelFormat::RGBA8).ok()
+            }
             Some("png") => {
                 let mut b = B64::default();
                 o.req("png", &mut b);
@@ -83,6 +95,10 @@ impl Text for Pix {
         raster.map(Pix)
     }
     fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        if self.0.width() == 0 || self.0.height() == 0 {
+            let v = c.key("empty", |c| [self.0.width(), self.0.height()].put(c))?;
+            return Some(one("empty", v));
+        }
         let path = c.write_env().and_then(|w| w.sources).and_then(|s| s.image_path(&self.0)).map(Path::to_path_buf);
         if let Some(p) = path {
             let v = c.key("file", |c| p.put(c))?;
@@ -275,7 +291,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 17] = [
+const CMDS: [&str; 21] = [
     "insert",
     "remove",
     "move",
@@ -293,6 +309,10 @@ const CMDS: [&str; 17] = [
     "select",
     "selection_to_mask",
     "selection_to_alpha",
+    "stroke",
+    "fill",
+    "gradient",
+    "shape",
 ];
 
 /// Every field a command may have; each command visits its own.
@@ -321,6 +341,12 @@ struct F {
     skip: u64,
     op: Option<SelectOp>,
     combine: Combine,
+    stroke: StrokeSet,
+    tip: Option<Pix>,
+    points: Vec<[f32; 3]>,
+    fill: Option<Fill>,
+    gradient: Option<Gradient>,
+    shape: Option<Shape>,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -390,6 +416,38 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
             req_some(o, "op", &mut f.op);
             o.opt("combine", &mut f.combine, &Combine::Replace);
         }
+        "fill" => {
+            o.req("id", &mut f.id);
+            o.req("x", &mut f.x);
+            o.req("y", &mut f.y);
+            let mut v = f.fill.take().unwrap_or_else(|| Fill::new(lid(1), 0, 0, [0.0, 0.0, 0.0, 1.0]));
+            fill_fields(o, &mut v);
+            f.fill = Some(v);
+        }
+        "gradient" => {
+            o.req("id", &mut f.id);
+            let mut v = f
+                .gradient
+                .take()
+                .unwrap_or_else(|| Gradient::new(lid(1), GradientKind::Linear, [0.0; 2], [0.0; 2], Vec::new()));
+            gradient_fields(o, &mut v);
+            f.gradient = Some(v);
+        }
+        "shape" => {
+            o.req("id", &mut f.id);
+            let shape = f.shape.take().unwrap_or_else(|| Shape::new(lid(1), ShapeKind::Polygon(Vec::new())));
+            let mut v = ShapeSet { shape, points_given: false };
+            shape_fields(o, &mut v);
+            f.shape = Some(v.shape);
+        }
+        "stroke" => {
+            o.req("id", &mut f.id);
+            stroke_fields(o, &mut f.stroke);
+            o.some("tip", &mut f.tip);
+            o.req("points", &mut f.points);
+            let n = f.points.len();
+            o.check("points", n > 0, "a stroke has at least one point");
+        }
         "meta" => {
             o.opt("fields", &mut f.fields, &super::doc::MetaRec::default());
             o.opt("blobs", &mut f.blobs, &Vec::new());
@@ -454,6 +512,34 @@ fn build(k: &str, f: F) -> Command {
         "select" => Command::Select { op: f.op.clone().unwrap_or(SelectOp::None), combine: f.combine },
         "selection_to_mask" => Command::SelectionToMask(id),
         "selection_to_alpha" => Command::SelectionToAlpha(id),
+        "fill" => {
+            let mut v = f.fill.clone().unwrap_or_else(|| Fill::new(id, 0, 0, [0.0, 0.0, 0.0, 1.0]));
+            (v.id, v.x, v.y) = (id, f.x, f.y);
+            Command::Fill(v)
+        }
+        "gradient" => {
+            let mut v = f
+                .gradient
+                .clone()
+                .unwrap_or_else(|| Gradient::new(id, GradientKind::Linear, [0.0; 2], [0.0; 2], Vec::new()));
+            v.id = id;
+            Command::Gradient(v)
+        }
+        "shape" => {
+            let mut v = f.shape.clone().unwrap_or_else(|| Shape::new(id, ShapeKind::Polygon(Vec::new())));
+            v.id = id;
+            Command::Shape(v)
+        }
+        "stroke" => {
+            let StrokeSet { mask, tool, mut brush } = f.stroke.clone();
+            if let Some(t) = &f.tip {
+                brush.tip = Tip::Image(t.0.clone());
+            }
+            let points = f.points.iter().map(|p| StrokePoint::with_pressure(p[0], p[1], p[2])).collect();
+            let mut s = Stroke::new(id, tool, brush, points);
+            s.mask = mask;
+            Command::Stroke(s)
+        }
         _ => Command::Replace { id, layer: f.layer.clone().map(|l| l.0).unwrap_or_else(|| Layer::group("")) },
     }
 }
@@ -531,6 +617,28 @@ fn split(r: &Recorded) -> (&'static str, F) {
         Command::SelectionToAlpha(id) => {
             f.id = id.get();
             "selection_to_alpha"
+        }
+        Command::Stroke(s) => {
+            f.id = s.id.get();
+            let mut brush = s.brush.clone();
+            if let Tip::Image(r) = std::mem::take(&mut brush.tip) {
+                f.tip = Some(Pix(r));
+            }
+            f.stroke = StrokeSet { mask: s.mask, tool: s.tool.clone(), brush };
+            f.points = s.points.iter().map(|p| [p.x, p.y, p.pressure]).collect();
+            "stroke"
+        }
+        Command::Fill(v) => {
+            (f.id, f.x, f.y, f.fill) = (v.id.get(), v.x, v.y, Some(v.clone()));
+            "fill"
+        }
+        Command::Gradient(v) => {
+            (f.id, f.gradient) = (v.id.get(), Some(v.clone()));
+            "gradient"
+        }
+        Command::Shape(v) => {
+            (f.id, f.shape) = (v.id.get(), Some(v.clone()));
+            "shape"
         }
     };
     f.skip = r.skip;
@@ -740,12 +848,21 @@ struct StepT {
     name: String,
     merge: Option<String>,
     commands: Vec<CmdT>,
+    hash: Option<String>,
 }
 
 fn step_fields(o: &mut Obj<'_, '_, '_>, v: &mut StepT) {
     o.req("name", &mut v.name);
     o.some("merge", &mut v.merge);
     o.opt("commands", &mut v.commands, &Vec::new());
+    o.some("hash", &mut v.hash);
+    let ok = v.hash.as_deref().is_none_or(|h| hash_of(h).is_some());
+    o.check("hash", ok, "a step's hash is 16 hexadecimal digits");
+}
+
+/// A hash written as 16 hexadecimal digits.
+fn hash_of(h: &str) -> Option<u64> {
+    (h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| u64::from_str_radix(h, 16).ok()).flatten()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -801,7 +918,12 @@ impl Text for EntryT {
             "limits" => Entry::Limits(payload::<LimitsT>(c, k, v)?.limits()),
             _ => {
                 let s = payload::<StepT>(c, k, v)?;
-                Entry::Step { name: s.name, merge: s.merge, commands: s.commands.into_iter().map(|t| t.0).collect() }
+                Entry::Step {
+                    name: s.name,
+                    merge: s.merge,
+                    commands: s.commands.into_iter().map(|t| t.0).collect(),
+                    hash: s.hash.as_deref().and_then(hash_of),
+                }
             }
         };
         Some(EntryT(e, at))
@@ -811,11 +933,12 @@ impl Text for EntryT {
             Entry::Undo => Some(Value::String("undo".into())),
             Entry::Redo => Some(Value::String("redo".into())),
             Entry::Limits(l) => Some(one("limits", c.key("limits", |c| LimitsT::of(*l).put(c))?)),
-            Entry::Step { name, merge, commands } => {
+            Entry::Step { name, merge, commands, hash } => {
                 let s = StepT {
                     name: name.clone(),
                     merge: merge.clone(),
                     commands: commands.iter().cloned().map(CmdT).collect(),
+                    hash: hash.map(|h| format!("{h:016x}")),
                 };
                 Some(one("step", c.key("step", |c| s.put(c))?))
             }
@@ -896,7 +1019,7 @@ impl Script {
             let dir = folder.join("pixels");
             let mut n = 0usize;
             for r in self.rasters() {
-                if sources.image_path(r).is_some() {
+                if sources.image_path(r).is_some() || r.width() == 0 || r.height() == 0 {
                     continue;
                 }
                 if n == 0 {
@@ -934,6 +1057,11 @@ impl Script {
                     Command::SetPixels { raster, .. } => out.push(raster),
                     Command::WritePixels { pixels, .. } | Command::WriteMask { pixels, .. } => out.push(pixels),
                     Command::SetMask { mask: Some(m), .. } => out.push(&m.raster),
+                    Command::Stroke(Stroke { brush, .. }) => {
+                        if let Tip::Image(r) = &brush.tip {
+                            out.push(r);
+                        }
+                    }
                     _ => {}
                 }
             }

@@ -17,7 +17,7 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip", "openraster/scene.ora",
          "openraster/flat.png", "psd/scene.psd", "psd/composite.png", "history/edited.png", "history/undone.png",
          "history/redone.png", "history/session.json", "history/played.png", "selection/selection.png",
-         "selection/masked.png", "selection/session.json"}
+         "selection/masked.png", "selection/session.json", "painting/painted.png", "painting/session.json"}
 
 
 def tree(folder):
@@ -66,6 +66,15 @@ def test_the_python_demo_writes_every_file(python_files):
     tail, psd_lines = tail[:psd - 4], tail[psd - 4:]
     sel = next(i for i, l in enumerate(psd_lines) if l.startswith("ellipse: "))  # the selections' lines (2b)
     psd_lines, sel_lines = psd_lines[:sel], psd_lines[sel:]
+    paint = next(i for i, l in enumerate(sel_lines) if l.startswith("brush: "))  # painting's lines (2c1)
+    sel_lines, paint_lines = sel_lines[:paint], sel_lines[paint:]
+    assert paint_lines[0] == "brush: 2 tiles, the layer now 512x512 at -192,-224"
+    assert paint_lines[1:4] == ["eraser, 2 points: 1 tiles", "eraser, 3 points: 1 tiles", "eraser, 2 points: 2 tiles"]
+    assert paint_lines[8:11] == ["fill: 1 tiles", "gradient: 2 tiles", "shapes: 2 tiles"]
+    assert paint_lines[11] == ("steps: select ellipse, add layer, brush, eraser, clone stamp, brush, brush, fill, "
+                               "gradient, rectangle, ellipse, polygon, line")
+    assert paint_lines[12].endswith(" bytes, 13 entries, with hashes")
+    assert paint_lines[-1] == "played back: the same document"
     assert [l.split(":")[0] for l in sel_lines[:6]] == ["ellipse", "add rectangle", "subtract lasso", "add wand",
                                                         "grow 4", "feather 3"]
     assert sel_lines[6:8] == ["selecting changed 0 tiles", "warm masked by the selection: 2 tiles changed"]

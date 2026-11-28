@@ -172,6 +172,8 @@ mod ffi_imaging_doc;
 pub use ffi_imaging_doc::*;
 mod ffi_imaging_doc_file;
 pub use ffi_imaging_doc_file::*;
+mod ffi_imaging_doc_paint;
+pub use ffi_imaging_doc_paint::*;
 mod ffi_imaging_doc_script;
 pub use ffi_imaging_doc_script::*;
 mod ffi_imaging_doc_select;

@@ -52,11 +52,13 @@ impl Default for Script {
 /// One entry of a script.
 #[derive(Clone, Debug)]
 pub(crate) enum Entry {
-    /// A step: its name, its merge key and its commands.
+    /// A step: its name, its merge key, its commands and (recorded with hashes) the hash of the document's tiles
+    /// after it.
     Step {
         name: String,
         merge: Option<String>,
         commands: Vec<Recorded>,
+        hash: Option<u64>,
     },
     Undo,
     Redo,
@@ -112,6 +114,23 @@ impl Script {
         self.entries.is_empty()
     }
 
+    /// Whether its steps carry hashes ([`History::record_hashed`]): playing then checks each step's.
+    pub fn has_hashes(&self) -> bool {
+        self.entries.iter().any(|(e, _)| matches!(e, Entry::Step { hash: Some(_), .. }))
+    }
+
+    /// The script without its steps' hashes (to play it onto another document than the one it was recorded
+    /// from, whose other layers the hashes would count).
+    pub fn without_hashes(&self) -> Script {
+        let mut s = self.clone();
+        for (e, _) in &mut s.entries {
+            if let Entry::Step { hash, .. } = e {
+                *hash = None;
+            }
+        }
+        s
+    }
+
     /// A new empty document of the script's canvas (what a session recorded from an empty document starts from).
     pub fn new_document(&self) -> Result<Document, ImagingError> {
         Document::new(self.canvas.0, self.canvas.1, self.canvas.2)
@@ -126,6 +145,9 @@ impl Script {
     pub fn play(&self, h: &mut History, o: &PlayOptions) -> Result<(), DataError> {
         if h.in_step() {
             return Err(DataError::new(data::Pos::default(), "a step is open: end it before playing a script"));
+        }
+        if h.stroke_active() {
+            return Err(DataError::new(data::Pos::default(), "a stroke is live: end it before playing a script"));
         }
         let d = h.document();
         let (w, ht, depth) = self.canvas;
@@ -146,8 +168,12 @@ impl Script {
         p.set_threads(h.threads());
         if h.recording() {
             p.record();
+            if h.rec.as_ref().is_some_and(|r| r.hashes.is_some()) {
+                p.record_hashed();
+            }
         }
         let mut map: HashMap<u64, LayerId> = HashMap::new();
+        let mut tiles = TileHashes::default();
         for (i, (e, pos)) in self.entries.iter().enumerate() {
             let at = |msg: String| DataError::new(pos.unwrap_or_default(), msg).in_index(i).in_key("entries");
             if o.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
@@ -165,7 +191,7 @@ impl Script {
                         return Err(at("redo: there is no step to redo".into()));
                     }
                 }
-                Entry::Step { name, merge, commands } => {
+                Entry::Step { name, merge, commands, hash } => {
                     match merge {
                         Some(k) => p.begin_merging(name, k),
                         None => p.begin(name),
@@ -207,6 +233,15 @@ impl Script {
                         }
                     }
                     p.end().map_err(|e| at(e.message))?;
+                    if let Some(want) = hash {
+                        let got = state_hash(&p.doc, &mut tiles);
+                        if got != *want {
+                            return Err(at(format!(
+                                "step \"{name}\": the document's tiles differ from the recording (hash {got:016x}, \
+                                 recorded {want:016x})"
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -284,6 +319,20 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
             | SelectOp::FromLayer { id, .. } => *id = f(id),
             _ => {}
         },
+        Command::Fill(x) => {
+            x.id = f(&x.id);
+            if let Some(Sample::Layer(id)) = &mut x.sample {
+                *id = f(id);
+            }
+        }
+        Command::Gradient(g) => g.id = f(&g.id),
+        Command::Shape(x) => x.id = f(&x.id),
+        Command::Stroke(s) => {
+            s.id = f(&s.id);
+            if let StrokeTool::Clone { source: Sample::Layer(id), .. } = &mut s.tool {
+                *id = f(id);
+            }
+        }
         Command::SetMeta(_) | Command::SetDepth(_) => {}
     }
     c
@@ -301,6 +350,8 @@ pub(crate) struct Recorder {
     /// The document's `next_id` as the script plays to here, and as it was when the open step began.
     pub(crate) next: u64,
     pub(crate) open_next: u64,
+    /// Recording with hashes: the tiles hashed so far.
+    pub(crate) hashes: Option<TileHashes>,
 }
 
 /// A change to record: a command (with the layer it made) or a write to a layer's pixels (`false`) or mask (`true`).
@@ -317,9 +368,10 @@ impl Recorder {
         }
         match &mut self.open {
             Some((_, _, v)) => v.extend(cmds),
-            None => {
-                self.script.entries.push((Entry::Step { name: name.to_string(), merge: None, commands: cmds }, None))
-            }
+            None => self
+                .script
+                .entries
+                .push((Entry::Step { name: name.to_string(), merge: None, commands: cmds, hash: None }, None)),
         }
     }
 }
@@ -329,12 +381,28 @@ impl History {
     /// [`take_script`](History::take_script). The steps kept so far are dropped (a script undoes only its own),
     /// and a recording already going is started again.
     pub fn record(&mut self) {
+        if self.stroke_active() {
+            let _ = self.stroke_end();
+        }
         self.clear();
         let d = self.document();
         let script = Script { canvas: (d.width(), d.height(), d.depth()), limits: self.limits(), entries: Vec::new() };
         let open = self.open_name().map(|(n, k)| (n, k, Vec::new()));
         let next = self.doc.next_id;
-        self.rec = Some(Recorder { script, open, pending: None, next, open_next: next });
+        self.rec = Some(Recorder { script, open, pending: None, next, open_next: next, hashes: None });
+    }
+
+    /// [`record`](History::record), each step of the script carrying a hash of the document's tiles after it (a
+    /// 64-bit FNV-1a over every layer's place, size and tiles, depth first, and the selection's; layer ids,
+    /// names and settings are not counted). Playing the script checks every hash it holds, so a step that comes
+    /// out otherwise (another brightkiln's painting, say) is an error naming it. The hashes count the whole
+    /// document: play such a script onto the document it was recorded from (or drop them,
+    /// [`Script::without_hashes`]).
+    pub fn record_hashed(&mut self) {
+        self.record();
+        if let Some(r) = &mut self.rec {
+            r.hashes = Some(TileHashes::default());
+        }
     }
 
     /// Whether a recording is going.
@@ -367,6 +435,7 @@ impl History {
         if let Some(r) = &mut self.rec {
             r.log("paint", vec![Recorded { cmd, ids: Vec::new(), skip: 0, at: None }]);
         }
+        self.hash_last();
     }
 
     /// Records changes that were made (each changed something), as the document now holds their results: in the
@@ -448,6 +517,7 @@ impl History {
                     r.log(&n, cmds);
                 }
             }
+            self.hash_last();
         }
     }
 
@@ -473,9 +543,19 @@ impl History {
             }
             if let Some((n, k, cmds)) = r.open.take() {
                 if keep && !cmds.is_empty() {
-                    r.script.entries.push((Entry::Step { name: n, merge: k, commands: cmds }, None));
+                    r.script.entries.push((Entry::Step { name: n, merge: k, commands: cmds, hash: None }, None));
                 }
             }
+        }
+        self.hash_last();
+    }
+
+    /// Gives the newest step of the script its hash, when recording with hashes and it has none yet.
+    fn hash_last(&mut self) {
+        let Some(r) = &mut self.rec else { return };
+        let Some(cache) = &mut r.hashes else { return };
+        if let Some((Entry::Step { hash: h @ None, .. }, _)) = r.script.entries.last_mut() {
+            *h = Some(state_hash(&self.doc, cache));
         }
     }
 
@@ -519,4 +599,99 @@ impl History {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ hashes
+
+/// Tile hashes kept by tile, so each tile is hashed once while it lives.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TileHashes(HashMap<usize, (std::sync::Weak<Vec<u8>>, u64)>);
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn fnv(h: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *h ^= b as u64;
+        *h = h.wrapping_mul(FNV_PRIME);
+    }
+}
+
+impl TileHashes {
+    fn tile(&mut self, t: &Arc<Vec<u8>>, wide: bool) -> u64 {
+        let p = Arc::as_ptr(t) as usize;
+        if let Some((w, v)) = self.0.get(&p) {
+            if w.upgrade().is_some_and(|a| Arc::ptr_eq(&a, t)) {
+                return *v;
+            }
+        }
+        let mut h = FNV_OFFSET;
+        if wide && cfg!(target_endian = "big") {
+            for c in t.as_chunks::<2>().0 {
+                fnv(&mut h, &[c[1], c[0]]);
+            }
+        } else {
+            fnv(&mut h, t);
+        }
+        if self.0.len() > 1 << 16 {
+            self.0.retain(|_, (w, _)| w.strong_count() > 0);
+        }
+        self.0.insert(p, (Arc::downgrade(t), h));
+        h
+    }
+
+    fn raster(&mut self, h: &mut u64, r: &Raster) {
+        fnv(h, &r.width().to_le_bytes());
+        fnv(h, &r.height().to_le_bytes());
+        let wide = r.format().depth == Depth::U16;
+        for t in 0..r.tile_count() {
+            let v = self.tile(r.tile(t), wide);
+            fnv(h, &v.to_le_bytes());
+        }
+    }
+}
+
+/// The hash of a document's tiles: every layer's kind, place, size and tiles (and its mask's), depth first, then
+/// the selection's.
+pub(crate) fn state_hash(d: &Document, c: &mut TileHashes) -> u64 {
+    fn walk(s: &[Layer], h: &mut u64, c: &mut TileHashes) {
+        for l in s {
+            match &l.content {
+                Content::Pixels { raster, x, y } => {
+                    fnv(h, &[0]);
+                    fnv(h, &x.to_le_bytes());
+                    fnv(h, &y.to_le_bytes());
+                    c.raster(h, raster);
+                }
+                Content::Group { children, .. } => {
+                    fnv(h, &[1]);
+                    fnv(h, &(children.len() as u64).to_le_bytes());
+                }
+                Content::Adjustment(_) => fnv(h, &[2]),
+            }
+            match &l.mask {
+                Some(m) => {
+                    fnv(h, &[1, m.reveal_outside as u8, m.enabled as u8]);
+                    fnv(h, &m.x.to_le_bytes());
+                    fnv(h, &m.y.to_le_bytes());
+                    c.raster(h, &m.raster);
+                }
+                None => fnv(h, &[0]),
+            }
+            walk(l.children(), h, c);
+        }
+    }
+    let mut h = FNV_OFFSET;
+    fnv(&mut h, &d.width().to_le_bytes());
+    fnv(&mut h, &d.height().to_le_bytes());
+    fnv(&mut h, &[if d.depth() == Depth::U16 { 16 } else { 8 }]);
+    walk(d.layers(), &mut h, c);
+    match d.selection() {
+        Some(s) => {
+            fnv(&mut h, &[1]);
+            c.raster(&mut h, s);
+        }
+        None => fnv(&mut h, &[0]),
+    }
+    h
 }

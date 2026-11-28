@@ -6,6 +6,7 @@
 //! back what it made; both mark the canvas tiles they change ([`Document::changed_since`]), so a [`Renderer`]
 //! redraws only those.
 
+use super::paint::Engine;
 use super::script::{Entry as Entry2, Logged, Recorder};
 use super::*;
 use std::collections::{HashMap, VecDeque};
@@ -183,6 +184,14 @@ pub enum Command {
     SelectionToMask(LayerId),
     /// Replaces a pixel layer's alpha with the selection ([`Document::selection_to_alpha`]).
     SelectionToAlpha(LayerId),
+    /// A brush, eraser or clone stamp stroke ([`Stroke`]).
+    Stroke(Stroke),
+    /// A bucket fill ([`Fill`]).
+    Fill(Fill),
+    /// A gradient ([`Gradient`]).
+    Gradient(Gradient),
+    /// A shape filled and stroked ([`Shape`]).
+    Shape(Shape),
 }
 
 impl Command {
@@ -206,6 +215,10 @@ impl Command {
             Command::Select { op, .. } => op.name(),
             Command::SelectionToMask(_) => "selection to mask",
             Command::SelectionToAlpha(_) => "selection to alpha",
+            Command::Stroke(s) => s.name(),
+            Command::Fill(_) => "fill",
+            Command::Gradient(_) => "gradient",
+            Command::Shape(s) => s.name(),
         }
     }
 }
@@ -290,6 +303,15 @@ enum Rec {
     },
     /// A selection to put back.
     Selection(Option<Raster>),
+    /// A painted raster (or mask) to put back with its offset; only `marks` (canvas rectangles) differ.
+    Paint {
+        id: LayerId,
+        mask: bool,
+        raster: Raster,
+        x: i32,
+        y: i32,
+        marks: Vec<Rect>,
+    },
 }
 
 impl Rec {
@@ -307,6 +329,16 @@ impl Rec {
             | (Rec::Offset { id: a, .. }, Rec::Offset { id: b, .. })
             | (Rec::Step { id: a, .. }, Rec::Step { id: b, .. }) => *a == *b,
             (Rec::Meta(_), Rec::Meta(_)) | (Rec::Selection(_), Rec::Selection(_)) => true,
+            (Rec::Paint { id: a, mask: m, marks, .. }, Rec::Paint { id: b, mask: n, marks: more, .. })
+                if *a == *b && *m == *n =>
+            {
+                for r in more {
+                    if !marks.contains(r) {
+                        marks.push(*r);
+                    }
+                }
+                true
+            }
             (Rec::Raster { id: a, raster, rect }, Rec::Raster { id: b, raster: r2, rect: q }) if *a == *b => {
                 // a size change in between must mark the whole layer when undone
                 if (raster.width(), raster.height()) != (r2.width(), r2.height()) {
@@ -353,7 +385,7 @@ impl Rec {
                 out.extend(sel);
             }
             Rec::Selection(Some(s)) => out.push(s),
-            Rec::Raster { raster, .. } => out.push(raster),
+            Rec::Raster { raster, .. } | Rec::Paint { raster, .. } => out.push(raster),
             Rec::Mask { mask: Some(m), .. } => out.push(&m.raster),
             _ => {}
         }
@@ -370,6 +402,7 @@ impl Rec {
                 Rec::All { layers, .. } => layers.iter().map(layer).sum(),
                 Rec::Settings { s, .. } => s.name.len() as u64,
                 Rec::Meta(m) => meta_bytes(m),
+                Rec::Paint { marks, .. } => 16 * marks.len() as u64,
                 _ => 0,
             }
     }
@@ -445,6 +478,8 @@ pub struct History {
     pub(super) rec: Option<Recorder>,
     /// Threads the tools use (0: one per core).
     threads: usize,
+    /// The live stroke.
+    live: Option<Box<Engine>>,
 }
 
 type Done = (Vec<Rec>, Option<LayerId>);
@@ -465,6 +500,7 @@ impl History {
             oversize: 0,
             rec: None,
             threads: 0,
+            live: None,
         }
     }
 
@@ -541,6 +577,7 @@ impl History {
     /// Applies a command, as a step of its own unless a step is open; gives the id of the layer it added
     /// ([`Command::Insert`], [`Command::Duplicate`]). Fails, changing nothing, as the document's method fails.
     pub fn apply(&mut self, cmd: Command) -> Result<Option<LayerId>, ImagingError> {
+        self.idle()?;
         self.flush(write_key(&cmd));
         let before = self.doc.next_id;
         let name = cmd.name();
@@ -557,6 +594,7 @@ impl History {
     /// Applies commands in order as one step named `name` (or as part of the open step), giving each one's
     /// result; when one fails, those before it are undone and nothing is kept.
     pub fn apply_all(&mut self, name: &str, cmds: Vec<Command>) -> Result<Vec<Option<LayerId>>, ImagingError> {
+        self.idle()?;
         self.flush(None);
         let before = self.doc.next_id;
         let mut all = Vec::new();
@@ -639,6 +677,7 @@ impl History {
     /// or [`Command::WriteMask`], and [`Command::SetStep`]; a change of kind or of the layers in a group becomes
     /// [`Command::Replace`]. One step named `"edit layer"` unless a step is open.
     pub fn edit(&mut self, id: LayerId, f: impl FnOnce(&mut Layer)) -> Result<(), ImagingError> {
+        self.idle()?;
         let old = self.doc.layer(id).ok_or_else(|| no_layer(id))?;
         let mut new = old.clone();
         f(&mut new);
@@ -654,6 +693,7 @@ impl History {
         rect: Rect,
         f: impl FnOnce(&mut Raster) -> Result<(), ImagingError>,
     ) -> Result<(), ImagingError> {
+        self.idle()?;
         self.flush(Some((id, false)));
         let old = match self.doc.layer(id).map(|l| &l.content) {
             Some(Content::Pixels { raster, .. }) => raster.clone(),
@@ -679,6 +719,7 @@ impl History {
         rect: Rect,
         f: impl FnOnce(&mut Raster) -> Result<(), ImagingError>,
     ) -> Result<(), ImagingError> {
+        self.idle()?;
         self.flush(Some((id, true)));
         let old = self.doc.layer(id).ok_or_else(|| no_layer(id))?.mask.clone();
         let Some(om) = &old else {
@@ -694,6 +735,96 @@ impl History {
         }
         self.keep("paint mask", vec![Rec::Mask { id, mask: old, rect: Some(rect) }]);
         Ok(())
+    }
+
+    // ------------------------------------------------------------------ strokes
+
+    /// Paints a stroke ([`Command::Stroke`]): one step named after its tool unless a step is open.
+    pub fn stroke(&mut self, s: Stroke) -> Result<(), ImagingError> {
+        self.apply(Command::Stroke(s)).map(|_| ())
+    }
+
+    /// Starts a live stroke on layer `id` (its pixels, or its mask): the points come with
+    /// [`stroke_add`](History::stroke_add), each call painting at once (only the canvas tiles it touches are
+    /// composited and marked), and [`stroke_end`](History::stroke_end) makes the stroke one step, exactly as
+    /// [`stroke`](History::stroke) with every point given would (a script records it so). While a stroke is live,
+    /// every other change, undo and redo fails; [`begin`](History::begin), [`set_limits`](History::set_limits) and
+    /// [`clear`](History::clear) work, and [`record`](History::record) ends the stroke first. Fails when a stroke is
+    /// already live, for a locked layer, a layer without pixels (or mask) and bad brush values.
+    pub fn stroke_begin(
+        &mut self,
+        id: LayerId,
+        mask: bool,
+        tool: StrokeTool,
+        brush: Brush,
+    ) -> Result<(), ImagingError> {
+        self.idle()?;
+        let e = Engine::new(&self.doc, id, mask, &tool, &brush, self.threads)?;
+        self.flush(None);
+        self.live = Some(Box::new(e));
+        Ok(())
+    }
+
+    /// Adds points to the live stroke and paints them. Fails, changing nothing, when no stroke is live, for bad
+    /// points (coordinates not finite or past 2²⁴, a pressure outside 0 to 1) and past the limits (2²⁰ points,
+    /// 2²⁴ dabs, 2³⁴ pixels of dabs in all); the stroke stays live.
+    pub fn stroke_add(&mut self, points: &[StrokePoint]) -> Result<(), ImagingError> {
+        let Some(e) = self.live.as_mut() else {
+            return Err(ImagingError::invalid("no stroke is live"));
+        };
+        let fmt = if e.p.mask { self.doc.mask_format() } else { self.doc.format() };
+        // the document gives its raster up while it is painted (so its tiles are not copied again)
+        let placeholder = (Raster::shell(0, 0, fmt)?.with_tiles(Vec::new()), 0, 0);
+        let mut cur = self.doc.put_target(e.p.id, e.p.mask, placeholder, &[])?;
+        let r = e.add(points, &mut cur);
+        let marks = r.as_deref().unwrap_or(&[]);
+        self.doc.put_target(e.p.id, e.p.mask, cur, marks)?;
+        r.map(|_| ())
+    }
+
+    /// Ends the live stroke: one step named after its tool (`"brush"`, `"eraser"`, `"clone stamp"`) unless a step is
+    /// open, none when it changed nothing. Fails when no stroke is live.
+    pub fn stroke_end(&mut self) -> Result<(), ImagingError> {
+        let Some(e) = self.live.take() else {
+            return Err(ImagingError::invalid("no stroke is live"));
+        };
+        let cur = self.doc.target(e.p.id, e.p.mask)?;
+        if !e.changed(&cur) {
+            // nothing painted: the layer gets its own tiles back
+            self.doc.put_target(e.p.id, e.p.mask, e.p.base.clone(), &[])?;
+            return Ok(());
+        }
+        let name = e.name();
+        let before = self.doc.next_id;
+        let (raster, x, y) = e.p.base.clone();
+        self.keep(name, vec![Rec::Paint { id: e.p.id, mask: e.p.mask, raster, x, y, marks: e.marks() }]);
+        if self.rec.is_some() {
+            self.log(name, before, vec![Logged::Cmd(Box::new(Command::Stroke(e.stroke())), None)]);
+        }
+        Ok(())
+    }
+
+    /// Ends the live stroke leaving the layer as it was before it. Fails when no stroke is live.
+    pub fn stroke_cancel(&mut self) -> Result<(), ImagingError> {
+        let Some(e) = self.live.take() else {
+            return Err(ImagingError::invalid("no stroke is live"));
+        };
+        self.doc.put_target(e.p.id, e.p.mask, e.p.base.clone(), &e.marks())?;
+        Ok(())
+    }
+
+    /// Whether a stroke is live.
+    pub fn stroke_active(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Fails while a stroke is live.
+    fn idle(&self) -> Result<(), ImagingError> {
+        if self.live.is_some() {
+            Err(ImagingError::invalid("a stroke is live: end or cancel it first"))
+        } else {
+            Ok(())
+        }
     }
 
     // ------------------------------------------------------------------ steps
@@ -732,6 +863,7 @@ impl History {
     /// Ends the open step (one `end` per [`begin`](History::begin)). A step that changed nothing is not kept.
     /// Fails when no step is open.
     pub fn end(&mut self) -> Result<(), ImagingError> {
+        self.idle()?;
         if self.nest == 0 {
             return Err(ImagingError::invalid("no step is open"));
         }
@@ -746,6 +878,7 @@ impl History {
     /// the history as it was before the step (a merged step opened again keeps what it had before, and what was
     /// left to redo is there again). Fails when no step is open.
     pub fn cancel(&mut self) -> Result<(), ImagingError> {
+        self.idle()?;
         if self.nest == 0 {
             return Err(ImagingError::invalid("no step is open"));
         }
@@ -771,6 +904,7 @@ impl History {
 
     /// Ends the open step if there is one, then undoes the newest step: false when there was none.
     pub fn undo(&mut self) -> Result<bool, ImagingError> {
+        self.idle()?;
         self.end_all();
         let Some(mut e) = self.undo.pop_back() else { return Ok(false) };
         let mut inv = Vec::with_capacity(e.recs.len());
@@ -791,6 +925,7 @@ impl History {
     /// Ends the open step if there is one (which leaves nothing to redo when it changed anything), then redoes the
     /// step undone last: false when there was none.
     pub fn redo(&mut self) -> Result<bool, ImagingError> {
+        self.idle()?;
         self.end_all();
         let Some(mut e) = self.redo.pop() else { return Ok(false) };
         let mut inv = Vec::with_capacity(e.recs.len());
@@ -1145,6 +1280,23 @@ impl History {
                 let r = d.alpha_from_selection(id)?;
                 return self.exec(Command::SetPixels { id, raster: r });
             }
+            Command::Stroke(s) => {
+                let mut e = Engine::new(d, s.id, s.mask, &s.tool, &s.brush, self.threads)?;
+                if s.points.is_empty() {
+                    return Err(ImagingError::invalid("a stroke has at least one point"));
+                }
+                let mut cur = d.target(s.id, s.mask)?;
+                e.add(&s.points, &mut cur)?;
+                if !e.changed(&cur) {
+                    return Ok((Vec::new(), None));
+                }
+                let marks = e.marks();
+                let (raster, x, y) = d.put_target(s.id, s.mask, cur, &marks)?;
+                (vec![Rec::Paint { id: s.id, mask: s.mask, raster, x, y, marks }], None)
+            }
+            Command::Fill(f) => painted(d, f.id, f.mask, super::fill::fill(d, &f, self.threads)?)?,
+            Command::Gradient(g) => painted(d, g.id, g.mask, super::fill::gradient(d, &g, self.threads)?)?,
+            Command::Shape(s) => painted(d, s.id, s.mask, super::fill::shape(d, &s, self.threads)?)?,
         })
     }
 
@@ -1229,6 +1381,10 @@ impl History {
                 Rec::All { depth, layers, sel }
             }
             Rec::Selection(s) => Rec::Selection(d.set_selection(s)),
+            Rec::Paint { id, mask, raster, x, y, marks } => {
+                let (raster, x, y) = d.put_target(id, mask, (raster, x, y), &marks)?;
+                Rec::Paint { id, mask, raster, x, y, marks }
+            }
         })
     }
 
@@ -1318,6 +1474,18 @@ impl History {
         }
         total
     }
+}
+
+/// What a tool painted, put into the document: its record (none when it changed nothing).
+fn painted(
+    d: &mut Document,
+    id: LayerId,
+    mask: bool,
+    done: Option<(super::paint::Placed, Vec<Rect>)>,
+) -> Result<Done, ImagingError> {
+    let Some((cur, marks)) = done else { return Ok((Vec::new(), None)) };
+    let (raster, x, y) = d.put_target(id, mask, cur, &marks)?;
+    Ok((vec![Rec::Paint { id, mask, raster, x, y, marks }], None))
 }
 
 /// The name and merge key of the open step.

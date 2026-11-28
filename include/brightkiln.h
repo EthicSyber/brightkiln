@@ -16677,10 +16677,122 @@ int32_t bk_img_layer_files_free(BkImgLayerFiles *files);
 size_t bk_img_layer_files_live_handles(void);
 
 /**
+ * Paints a whole stroke on layer `id`: `count` points at `points` (`x, y, pressure` triples of floats;
+ * pressure 0 to 1). `options` (UTF-8, `len` bytes; empty for the defaults) holds `mask` (paint the layer's mask,
+ * default false), `tool` (`brush`, the default; `eraser`; `clone`), the brush's `color` (straight RGBA 0 to 1,
+ * default opaque black) and `blend` (a blend mode's name), the clone's `layer` (the pixel layer read; 0 or left
+ * out: the merged image), `dx`, `dy` (the offset to the source) and `blend`, and `brush`: `size` (0 to 4096,
+ * default 10), `hardness`, `opacity`, `flow` (0 to 1, default 1), `spacing` (0.01 to 10, default 0.25),
+ * `size_pressure` and `opacity_pressure` (0 to 1, default 0). `tip` is an image tip (its alpha, else its grey),
+ * or null for a round one. Fails for a locked layer, a layer without pixels (or mask) and bad values; a stroke
+ * that changes nothing makes no step.
+ */
+int32_t bk_img_doc_stroke(BkImgDoc *doc,
+                          uint64_t id,
+                          const char *options,
+                          size_t len,
+                          const BkImgRaster *tip,
+                          const float *points,
+                          size_t count);
+
+/**
+ * Starts a live stroke on layer `id` with the settings of `bk_img_doc_stroke`: points come with
+ * `bk_img_doc_stroke_add` (each call painting at once) and `bk_img_doc_stroke_end` makes it one step, as one
+ * `bk_img_doc_stroke` call with every point would. While a stroke is live every other change fails.
+ */
+int32_t bk_img_doc_stroke_begin(BkImgDoc *doc,
+                                uint64_t id,
+                                const char *options,
+                                size_t len,
+                                const BkImgRaster *tip);
+
+/**
+ * Adds `count` points (`x, y, pressure` triples) to the live stroke and paints them; a failure (bad points, a
+ * stroke past its limits) changes nothing and the stroke stays live.
+ */
+int32_t bk_img_doc_stroke_add(BkImgDoc *doc,
+                              const float *points,
+                              size_t count);
+
+/**
+ * Ends the live stroke: one step (none when it changed nothing).
+ */
+int32_t bk_img_doc_stroke_end(BkImgDoc *doc);
+
+/**
+ * Ends the live stroke leaving the layer as it was before it.
+ */
+int32_t bk_img_doc_stroke_cancel(BkImgDoc *doc);
+
+/**
+ * 1 while a stroke is live, 0 when not.
+ */
+int32_t bk_img_doc_stroke_active(const BkImgDoc *doc);
+
+/**
+ * The colour at canvas pixel `(x, y)` into `rgba` (four floats, straight RGBA 0 to 1). `options` holds `radius`
+ * (0, the default: the pixel; up to 500: the mean of the square of side `2 * radius + 1`, weighted by alpha)
+ * and `layer` (a pixel layer's own pixels; 0 or left out: the merged image). Fails outside the canvas.
+ */
+int32_t bk_img_doc_pick(const BkImgDoc *doc,
+                        int32_t x,
+                        int32_t y,
+                        const char *options,
+                        size_t len,
+                        float *rgba);
+
+/**
+ * Fills from canvas pixel `(x, y)` on layer `id`: the pixels whose colour is within the tolerance of its colour,
+ * joined to it or anywhere, painted with a colour. `options` holds `mask` (fill the layer's mask), `color`
+ * (straight RGBA 0 to 1, default opaque black), `tolerance` (0 to 255 in 8-bit units, default 32),
+ * `contiguous` (default true), `diagonal` (default false), `sample` (`target`, the default: the layer's own
+ * pixels or mask; `merged`; `layer` with `layer` a pixel layer's id), `opacity` (0 to 1) and `blend`. A fill that
+ * changes nothing makes no step.
+ */
+int32_t bk_img_doc_fill(BkImgDoc *doc,
+                        uint64_t id,
+                        int32_t x,
+                        int32_t y,
+                        const char *options,
+                        size_t len);
+
+/**
+ * Paints a gradient on layer `id` under the selection: `options` holds `mask`, `kind` (`linear`, the default;
+ * `radial`), `start` and `end` (`[x, y]`, required), `stops` (`[[position, [r, g, b, a]], ...]`, 1 to 256,
+ * positions 0 to 1 in order, required), `spread` (`pad`, the default; `repeat`; `reflect`), `opacity` and
+ * `blend`.
+ */
+int32_t bk_img_doc_gradient(BkImgDoc *doc,
+                            uint64_t id,
+                            const char *options,
+                            size_t len);
+
+/**
+ * Draws a shape on layer `id`, filled and stroked by the in-house rasterizer: `options` holds `mask`, `shape`
+ * (`rect` or `ellipse` with `x`, `y`, `w`, `h`; `polygon` or `line`, whose `count` points come at `points` as
+ * `x, y` float pairs), `fill` and `stroke` (colours; left out: none; a line is not filled), `width` (0 to 4096,
+ * default 1), `join` (`miter`, the default, with `miter_limit` 1 to 100, default 4; `round`; `bevel`), `cap`
+ * (`butt`, the default; `round`; `square`), `antialias` (default true), `opacity` and `blend`.
+ */
+int32_t bk_img_doc_shape(BkImgDoc *doc,
+                         uint64_t id,
+                         const char *options,
+                         size_t len,
+                         const float *points,
+                         size_t count);
+
+/**
  * Starts recording the document's changes as a script (until `bk_img_doc_record_take`); its history's steps
  * so far are dropped (a script undoes only its own), and a recording already going starts again.
  */
 int32_t bk_img_doc_record_start(BkImgDoc *doc);
+
+/**
+ * `bk_img_doc_record_start`, each step of the script carrying a hash of the document's tiles after it: playing
+ * the script checks them, so a step that comes out otherwise is an error naming it (play such a script onto the
+ * document it was recorded from, or drop the hashes with `bk_img_script_drop_hashes`).
+ */
+int32_t bk_img_doc_record_start_hashed(BkImgDoc *doc);
 
 /**
  * 1 while the document is recording, 0 when not.
@@ -16735,6 +16847,16 @@ int32_t bk_img_script_save(const BkImgScript *script,
 int32_t bk_img_script_play(const BkImgScript *script,
                            BkImgDoc *doc,
                            const BkImgControl *control);
+
+/**
+ * 1 when the script's steps carry hashes (recorded with `bk_img_doc_record_start_hashed`), 0 when not.
+ */
+int32_t bk_img_script_has_hashes(const BkImgScript *script);
+
+/**
+ * Drops the hashes of the script's steps (to play it onto another document than the one it was recorded from).
+ */
+int32_t bk_img_script_drop_hashes(BkImgScript *script);
 
 /**
  * The canvas the script was recorded on (`BK_IMG_DEPTH_*`) and how many entries it has; null pointers are

@@ -10,9 +10,10 @@ use brightkiln::imaging::adjust::{
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    ColorRange, Combine, Command, Content, Document, Layer, LayerId, LayerMask, LayerSettings, LayerSource, Sample,
-    SelectOp, Wand,
+    Brush, ColorRange, Combine, Command, Content, Document, Fill, Gradient, GradientKind, Layer, LayerId, LayerMask,
+    LayerSettings, LayerSource, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, Tip, Wand,
 };
+use brightkiln::imaging::path::{Cap, Join, LineStyle};
 use brightkiln::imaging::{
     Background, Chromaticities, ChunkPlace, ColorSpace, Density, DensityUnit, Depth, IccProfile, ImageMeta, Mode,
     Orientation, PixelFormat, Raster, RawChunk, RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
@@ -434,7 +435,23 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
     let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
     let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
     loop {
-        return match rng.below(20) {
+        return match rng.below(25) {
+            20 | 21 => match stroke(rng, d) {
+                Some(s) => Command::Stroke(s),
+                None => continue,
+            },
+            22 => match fill(rng, d) {
+                Some(f) => Command::Fill(f),
+                None => continue,
+            },
+            23 => match gradient(rng, d) {
+                Some(g) => Command::Gradient(g),
+                None => continue,
+            },
+            24 => match shape(rng, d) {
+                Some(s) => Command::Shape(s),
+                None => continue,
+            },
             16..=18 => {
                 let (op, combine) = select_op(rng, d);
                 Command::Select { op, combine }
@@ -590,4 +607,173 @@ pub fn select_op(rng: &mut Lcg, d: &Document) -> (SelectOp, Combine) {
     };
     let combine = if op.combines() { combine } else { Combine::Replace };
     (op, combine)
+}
+
+/// A random brush: any size (some under a pixel), hardness, opacity, flow, spacing and pressure use, sometimes an
+/// image tip.
+pub fn brush(rng: &mut Lcg, depth: Depth) -> Brush {
+    let mut b = Brush::default();
+    b.size = match rng.below(5) {
+        0 => rng.below(100) as f32 / 100.0,
+        1 => 20.0 + rng.below(40) as f32,
+        _ => 1.0 + rng.below(80) as f32 / 4.0,
+    };
+    b.hardness = rng.unit();
+    b.opacity = if rng.below(3) == 0 { 1.0 } else { rng.unit() };
+    b.flow = if rng.below(3) == 0 { 1.0 } else { rng.unit() };
+    b.spacing = [0.05, 0.1, 0.25, 0.5, 1.0, 1.5][rng.below(6) as usize];
+    if rng.below(2) == 0 {
+        b.size_pressure = rng.unit();
+        b.opacity_pressure = rng.unit();
+    }
+    if rng.below(4) == 0 {
+        let (tw, th) = (1 + rng.below(16), 1 + rng.below(16));
+        b.tip =
+            Tip::Image(if rng.below(2) == 0 { grey(rng, tw, th, depth) } else { picture(rng, tw, th, depth, false) });
+    }
+    b
+}
+
+/// Random points of a stroke near the canvas, with pressures.
+pub fn stroke_points(rng: &mut Lcg, w: u32, h: u32, n: u32) -> Vec<StrokePoint> {
+    (0..n)
+        .map(|_| {
+            let [x, y] = point(rng, w, h);
+            StrokePoint::with_pressure(x, y, rng.unit())
+        })
+        .collect()
+}
+
+/// A random stroke for the document as it is: the brush, the eraser or the clone stamp on a pixel layer or a
+/// mask (`None` when it has neither).
+pub fn stroke(rng: &mut Lcg, d: &Document) -> Option<Stroke> {
+    let (w, h, depth) = (d.width(), d.height(), d.depth());
+    let px = of_kind(d, |c| matches!(c, Content::Pixels { .. }));
+    let masked: Vec<LayerId> = d.ids().into_iter().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
+    let (id, mask) = match (rng.below(4), pick(rng, &px), pick(rng, &masked)) {
+        (0, _, Some(m)) => (m, true),
+        (_, Some(p), _) => (p, false),
+        (_, None, Some(m)) => (m, true),
+        _ => return None,
+    };
+    let blend = if rng.below(3) == 0 { BlendMode::ALL[rng.below(19) as usize] } else { BlendMode::Normal };
+    let tool = match rng.below(5) {
+        0 => StrokeTool::Erase,
+        1 => {
+            let source = match pick(rng, &px) {
+                Some(s) if rng.below(2) == 0 => Sample::Layer(s),
+                _ => Sample::Merged,
+            };
+            StrokeTool::Clone { source, dx: rng.below(41) as i32 - 20, dy: rng.below(41) as i32 - 20, blend }
+        }
+        _ => StrokeTool::Paint { color: [rng.unit(), rng.unit(), rng.unit(), rng.unit()], blend },
+    };
+    let n = 1 + rng.below(8);
+    let mut s = Stroke::new(id, tool, brush(rng, depth), stroke_points(rng, w, h, n));
+    s.mask = mask;
+    Some(s)
+}
+
+/// A paint target of the document as it is: a pixel layer, or a layer's mask (`None` when it has neither).
+fn target(rng: &mut Lcg, d: &Document) -> Option<(LayerId, bool)> {
+    let px = of_kind(d, |c| matches!(c, Content::Pixels { .. }));
+    let masked: Vec<LayerId> = d.ids().into_iter().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
+    match (rng.below(4), pick(rng, &px), pick(rng, &masked)) {
+        (0, _, Some(m)) => Some((m, true)),
+        (_, Some(p), _) => Some((p, false)),
+        (_, None, Some(m)) => Some((m, true)),
+        _ => None,
+    }
+}
+
+fn color(rng: &mut Lcg) -> [f32; 4] {
+    [rng.unit(), rng.unit(), rng.unit(), if rng.below(3) == 0 { rng.unit() } else { 1.0 }]
+}
+
+fn blend_of(rng: &mut Lcg) -> BlendMode {
+    if rng.below(3) == 0 {
+        BlendMode::ALL[rng.below(19) as usize]
+    } else {
+        BlendMode::Normal
+    }
+}
+
+fn opacity_of(rng: &mut Lcg) -> f32 {
+    if rng.below(2) == 0 {
+        1.0
+    } else {
+        rng.unit()
+    }
+}
+
+/// A random bucket fill for the document as it is.
+pub fn fill(rng: &mut Lcg, d: &Document) -> Option<Fill> {
+    let (id, mask) = target(rng, d)?;
+    let px = of_kind(d, |c| matches!(c, Content::Pixels { .. }));
+    let mut f = Fill::new(id, rng.below(d.width()) as i32, rng.below(d.height()) as i32, color(rng));
+    f.mask = mask;
+    f.tolerance = [0.0, 8.0, 32.0, 100.0, 255.0][rng.below(5) as usize];
+    f.contiguous = rng.below(4) != 0;
+    f.diagonal = rng.below(2) == 0;
+    f.sample = match rng.below(4) {
+        0 => Some(Sample::Merged),
+        1 => pick(rng, &px).map(Sample::Layer),
+        _ => None,
+    };
+    (f.opacity, f.blend) = (opacity_of(rng), blend_of(rng));
+    Some(f)
+}
+
+/// A random gradient for the document as it is: every kind and spread, one to five stops (some at one place).
+pub fn gradient(rng: &mut Lcg, d: &Document) -> Option<Gradient> {
+    let (id, mask) = target(rng, d)?;
+    let (w, h) = (d.width(), d.height());
+    let start = point(rng, w, h);
+    let end = if rng.below(8) == 0 { start } else { point(rng, w, h) };
+    let n = 1 + rng.below(5);
+    let mut pos: Vec<f32> = (0..n).map(|_| [0.0, 0.25, 0.5, 0.75, 1.0, rng.unit()][rng.below(6) as usize]).collect();
+    pos.sort_by(f32::total_cmp);
+    let stops = pos.into_iter().map(|p| (p, color(rng))).collect();
+    let kind = if rng.below(2) == 0 { GradientKind::Linear } else { GradientKind::Radial };
+    let mut g = Gradient::new(id, kind, start, end, stops);
+    g.mask = mask;
+    g.spread = [Spread::Pad, Spread::Repeat, Spread::Reflect][rng.below(3) as usize];
+    (g.opacity, g.blend) = (opacity_of(rng), blend_of(rng));
+    Some(g)
+}
+
+/// A random shape for the document as it is: every kind, filled, stroked or both, every join and cap.
+pub fn shape(rng: &mut Lcg, d: &Document) -> Option<Shape> {
+    let (id, mask) = target(rng, d)?;
+    let (w, h) = (d.width(), d.height());
+    let [x, y] = point(rng, w, h);
+    let (bw, bh) = (rng.below(w * 4) as f32 / 4.0, rng.below(h * 4) as f32 / 4.0);
+    let kind = match rng.below(4) {
+        0 => ShapeKind::Rect { x, y, w: bw, h: bh },
+        1 => ShapeKind::Ellipse { x, y, w: bw, h: bh },
+        2 => ShapeKind::Polygon((0..1 + rng.below(7)).map(|_| point(rng, w, h)).collect()),
+        _ => ShapeKind::Line((0..1 + rng.below(6)).map(|_| point(rng, w, h)).collect()),
+    };
+    let line = matches!(kind, ShapeKind::Line(_));
+    let mut s = Shape::new(id, kind);
+    s.mask = mask;
+    match rng.below(3) {
+        0 if !line => s.fill = Some(color(rng)),
+        1 if !line => {
+            s.fill = Some(color(rng));
+            s.stroke = Some(color(rng));
+        }
+        _ => s.stroke = Some(color(rng)),
+    }
+    let mut l = LineStyle::new(rng.below(48) as f32 / 4.0);
+    l.join = match rng.below(3) {
+        0 => Join::Miter(1.0 + rng.below(10) as f32),
+        1 => Join::Round,
+        _ => Join::Bevel,
+    };
+    l.cap = [Cap::Butt, Cap::Round, Cap::Square][rng.below(3) as usize];
+    s.line = l;
+    s.antialias = rng.below(4) != 0;
+    (s.opacity, s.blend) = (opacity_of(rng), blend_of(rng));
+    Some(s)
 }

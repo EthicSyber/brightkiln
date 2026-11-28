@@ -24,7 +24,12 @@
  * played.png). Then (2b) selections, in OUT_FOLDER/selection: an ellipse, a rectangle added, a lasso taken out, the
  * magic wand met with it, grown and feathered, each step's selected pixels counted (no canvas tile changes), the
  * result saved as selection.png, the warming layer masked by it (masked.png), undone and redone, and the session
- * saved as session.json and played back. examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * saved as session.json and played back. Then (2c1) painting, in OUT_FOLDER/painting, inside an ellipse selected,
+ * recorded with hashes: a brush stroke with pen pressure on a new layer (it grows), an eraser stroke painted live in
+ * three parts (each part's tiles counted), a clone of the sun, the far hill's mask painted, a colour picked and
+ * painted with an image tip, then (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and
+ * stroked, an ellipse, a polygon with round joins, a line with round caps); each step's changed tiles listed, the
+ * result flattened into painted.png, and the session saved as session.json and played back (its hashes checked). examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
 #include <errno.h>
@@ -684,6 +689,154 @@ static void selections(BkImgDoc *src, size_t threads) {
     bk_img_doc_free(doc);
 }
 
+/* A wave of n points with pressures in eighths (exact in every language), as x, y, pressure triples. */
+static void wave(float *p, int n, int x0, int dx, int y0) {
+    for (int i = 0; i < n; i++) {
+        p[i * 3] = (float)(x0 + dx * i);
+        p[i * 3 + 1] = (float)(y0 - (i % 3) * 12);
+        p[i * 3 + 2] = (float)((i % 8) + 1) / 8.0f;
+    }
+}
+
+static size_t tiles_since(BkImgDoc *doc, uint64_t since) {
+    size_t n = 0;
+    check(bk_img_doc_changed_since(doc, since, NULL, 0, &n), "changes");
+    return n;
+}
+
+static uint64_t stamp_of(BkImgDoc *doc) {
+    uint64_t s = 0;
+    check(bk_img_doc_stamp(doc, &s), "stamp");
+    return s;
+}
+
+/* Painting (2c1): strokes inside a selection, live and whole, recorded with hashes and played back. */
+static void painting(BkImgDoc *src, size_t threads) {
+    make_dir(at("painting"));
+    BkImgDoc *doc = NULL;
+    check(bk_img_doc_clone(src, &doc), "a copy");
+    check(bk_img_doc_history_on(doc, NULL), "history");
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    check(bk_img_doc_record_start_hashed(doc), "recording");
+    check(bk_img_doc_select_ellipse(doc, 20, 10, 280, 180, BK_IMG_SELECT_REPLACE, 1), "ellipse");
+    BkImgRaster *empty = NULL;
+    check(bk_img_raster_from_bytes(0, 0, &RGBA8, NULL, 0, 0, &empty), "an empty raster");
+    uint64_t paint = add_pixels(doc, 0, 5, "paint", empty, 64, 32);
+    float p[27];
+    /* a brush stroke with pen pressure on size and opacity */
+    uint64_t st = stamp_of(doc);
+    const char *orange = "{\"color\": [1, 0.5, 0.125, 1], \"brush\": {\"size\": 18, \"hardness\": 0.5, \"flow\": 0.75, "
+                         "\"size_pressure\": 1, \"opacity_pressure\": 0.5}}";
+    wave(p, 9, 40, 30, 150);
+    check(bk_img_doc_stroke(doc, paint, orange, strlen(orange), NULL, p, 9), "brush");
+    BkImgLayerInfo li;
+    check(bk_img_doc_layer_info(doc, paint, &li), "paint");
+    line("brush: %zu tiles, the layer now %ux%u at %d,%d", tiles_since(doc, st), li.width, li.height, li.x, li.y);
+    /* an eraser stroke, live in three parts */
+    const char *rubber = "{\"tool\": \"eraser\", \"brush\": {\"size\": 10, \"spacing\": 0.5}}";
+    check(bk_img_doc_stroke_begin(doc, paint, rubber, strlen(rubber), NULL), "eraser");
+    wave(p, 7, 70, 35, 140);
+    const size_t from[3] = {0, 2, 5}, count[3] = {2, 3, 2};
+    for (int k = 0; k < 3; k++) {
+        st = stamp_of(doc);
+        check(bk_img_doc_stroke_add(doc, p + from[k] * 3, count[k]), "eraser");
+        line("eraser, %zu points: %zu tiles", count[k], tiles_since(doc, st));
+    }
+    check(bk_img_doc_stroke_end(doc), "eraser");
+    /* the sun cloned onto the paint layer, 120 pixels left */
+    st = stamp_of(doc);
+    const char *clone = "{\"tool\": \"clone\", \"layer\": 2, \"dx\": 120, \"brush\": {\"size\": 40}}";
+    wave(p, 4, 90, 20, 90);
+    check(bk_img_doc_stroke(doc, paint, clone, strlen(clone), NULL, p, 4), "clone");
+    line("clone: %zu tiles", tiles_since(doc, st));
+    /* the far hill's mask painted black (hidden there) */
+    st = stamp_of(doc);
+    const char *black = "{\"mask\": true, \"color\": [0, 0, 0, 1], \"brush\": {\"size\": 24}}";
+    wave(p, 5, 30, 60, 175);
+    check(bk_img_doc_stroke(doc, 5, black, strlen(black), NULL, p, 5), "mask");
+    line("mask: %zu tiles", tiles_since(doc, st));
+    /* a colour picked from the merged image, painted with an image tip */
+    float c[4];
+    const char *square = "{\"radius\": 2}";
+    check(bk_img_doc_pick(doc, 230, 70, square, strlen(square), c), "pick");
+    unsigned codes[4];
+    for (int k = 0; k < 4; k++) codes[k] = (unsigned)((double)c[k] * 255.0 + 0.5);
+    line("picked at 230,70: %u %u %u %u", codes[0], codes[1], codes[2], codes[3]);
+    uint8_t dv[49];
+    for (int i = 0; i < 49; i++) {
+        int v = 255 - 60 * (abs(i % 7 - 3) + abs(i / 7 - 3));
+        dv[i] = (uint8_t)(v < 0 ? 0 : v);
+    }
+    BkImgPixelFormat grey = {BK_IMG_MODE_GREY, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *tip = NULL;
+    check(bk_img_raster_from_bytes(7, 7, &grey, dv, sizeof dv, 0, &tip), "the tip");
+    char tipped[256];
+    snprintf(tipped, sizeof tipped, "{\"color\": [%.9g, %.9g, %.9g, %.9g], \"brush\": {\"size\": 14, \"spacing\": 0.75}}",
+             (double)c[0], (double)c[1], (double)c[2], (double)c[3]);
+    st = stamp_of(doc);
+    wave(p, 6, 150, 25, 60);
+    check(bk_img_doc_stroke(doc, paint, tipped, strlen(tipped), tip, p, 6), "tip");
+    bk_img_raster_free(tip);
+    line("tip: %zu tiles", tiles_since(doc, st));
+    /* a bucket fill of the merged image's colours near the middle, half opaque */
+    st = stamp_of(doc);
+    const char *fill = "{\"color\": [0.25, 0.5, 1, 1], \"tolerance\": 40, \"sample\": \"merged\", \"opacity\": 0.5}";
+    check(bk_img_doc_fill(doc, paint, 160, 100, fill, strlen(fill)), "fill");
+    line("fill: %zu tiles", tiles_since(doc, st));
+    /* a gradient over the sky, multiplied */
+    st = stamp_of(doc);
+    const char *grad = "{\"start\": [0, 0], \"end\": [160, 50], \"stops\": [[0, [1, 0.75, 0.5, 1]], [0.5, [1, 1, 1, 1]], "
+                       "[1, [0.5, 0.75, 1, 1]]], \"spread\": \"reflect\", \"blend\": \"multiply\", \"opacity\": 0.75}";
+    check(bk_img_doc_gradient(doc, 1, grad, strlen(grad)), "gradient");
+    line("gradient: %zu tiles", tiles_since(doc, st));
+    /* shapes */
+    st = stamp_of(doc);
+    const char *rect = "{\"shape\": \"rect\", \"x\": 40.5, \"y\": 30, \"w\": 60, \"h\": 40, \"fill\": [1, 1, 0.5, 0.75], "
+                       "\"stroke\": [0.25, 0.125, 0, 1], \"width\": 4}";
+    check(bk_img_doc_shape(doc, paint, rect, strlen(rect), NULL, 0), "rectangle");
+    const char *ell = "{\"shape\": \"ellipse\", \"x\": 200, \"y\": 120, \"w\": 70, \"h\": 36, \"fill\": [0.5, 0, 0.5, 1], "
+                      "\"antialias\": false}";
+    check(bk_img_doc_shape(doc, paint, ell, strlen(ell), NULL, 0), "ellipse");
+    const float tri[] = {120, 150, 180, 110, 150, 175};
+    const char *poly = "{\"shape\": \"polygon\", \"stroke\": [0, 0.5, 0.25, 1], \"width\": 6, \"join\": \"round\"}";
+    check(bk_img_doc_shape(doc, paint, poly, strlen(poly), tri, 3), "polygon");
+    const float bent[] = {60, 170, 100, 140, 130, 165};
+    const char *ln = "{\"shape\": \"line\", \"stroke\": [1, 0.25, 0.25, 1], \"width\": 5, \"cap\": \"round\", "
+                     "\"join\": \"bevel\"}";
+    check(bk_img_doc_shape(doc, paint, ln, strlen(ln), bent, 3), "line");
+    line("shapes: %zu tiles", tiles_since(doc, st));
+    BkImgRaster *r = NULL;
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("painting/painted.png", r);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    char steps[1024] = "steps: ";
+    for (size_t i = 0; i < hi.undo_steps + hi.redo_steps; i++) {
+        if (i) strncat(steps, ", ", sizeof steps - strlen(steps) - 1);
+        strncat(steps, step_name(doc, i, NULL), sizeof steps - strlen(steps) - 1);
+    }
+    line("%s", steps);
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(doc, &script), "the script");
+    const char *path = at("painting/session.json");
+    check(bk_img_script_save(script, path, strlen(path), 0), "session.json");
+    size_t entries = 0;
+    check(bk_img_script_info(script, NULL, NULL, NULL, &entries), "the script");
+    struct stat sb;
+    if (stat(path, &sb) != 0) check(BK_ERR_IO, "session.json");
+    line("session.json: %lld bytes, %zu entries, %s", (long long)sb.st_size, entries,
+         bk_img_script_has_hashes(script) == 1 ? "with hashes" : "without hashes");
+    bk_img_script_free(script);
+    check(bk_img_script_load(path, strlen(path), &script), "session.json");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    line("played back: %s document", bk_img_doc_equal(played, doc) == 1 ? "the same" : "another");
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_doc_free(doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -752,6 +905,9 @@ int main(int argc, char **argv) {
     psd(doc);
     BkImgDoc *fresh = build();
     selections(fresh, threads);
+    bk_img_doc_free(fresh);
+    fresh = build();
+    painting(fresh, threads);
     bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");

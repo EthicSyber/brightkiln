@@ -70,8 +70,10 @@
 
 mod bkimage;
 mod files;
+mod fill;
 mod history;
 mod ora;
+mod paint;
 mod psd;
 mod render;
 mod script;
@@ -85,8 +87,11 @@ pub use files::{
     load, open, read_preview, DocFormat, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded,
     Preview, SaveOptions,
 };
+pub use fill::{Fill, Gradient, GradientKind, Shape, ShapeKind, Spread};
 pub use history::{Command, History, HistoryLimits, LayerSettings, StepInfo};
 pub use ora::{OraFile, OraOptions};
+pub(crate) use paint::check_brush;
+pub use paint::{Brush, Stroke, StrokePoint, StrokeTool, Tip};
 pub(crate) use psd::flatten as psd_flatten;
 pub use psd::{PsdCompression, PsdFile, PsdGrey, PsdOptions};
 pub use render::{RenderOptions, Renderer};

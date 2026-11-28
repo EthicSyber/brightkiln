@@ -1,5 +1,5 @@
-# piece 2b (0.34): selections (SelectOp, Combine, Wand, ColorRange: made, combined, changed, through the history and
-# scripts, kept in .bkimage) and the coverage rasterizer (imaging::path), from Rust, C and Python; the demo.
+# piece 2c2 (0.34): bucket fills, gradients and shapes (Fill, Gradient, Shape; Path::stroked with LineStyle, Join,
+# Cap), on the brush engine's Painter, from Rust, C and Python; the demo.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -16,6 +16,10 @@ doc imaging/path
 doc imaging/doc
 doc EditorGuide
 test imaging_path
+test imaging_path_stroke
+test imaging_doc_fill
+test imaging_doc_paint
+test ffi_imaging_doc_paint
 test imaging_doc_select
 test ffi_imaging_doc_select
 test imaging_doc_script
@@ -27,6 +31,8 @@ test imaging_doc_file
 test ffi_imaging_doc
 test ffi_imaging_doc_file
 test editor_lab
+pytest test_imaging_doc_fill.py
+pytest test_imaging_doc_paint.py
 pytest test_imaging_doc_select.py
 pytest test_imaging_doc_script.py
 pytest test_imaging_doc_history.py

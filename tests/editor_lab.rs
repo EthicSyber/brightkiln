@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, and selections, 2b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, and painting, 2c1 and 2c2). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -111,6 +111,8 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "history/undone.png",
             "openraster/flat.png",
             "openraster/scene.ora",
+            "painting/painted.png",
+            "painting/session.json",
             "psd/composite.png",
             "psd/scene.psd",
             "selection/masked.png",
@@ -177,7 +179,28 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         ]
     );
     assert!(lines[n + 34].starts_with("session.json: ") && lines[n + 34].ends_with(" bytes, 10 entries"));
-    assert_eq!(lines[n + 35..], ["played back: the same document"]);
+    assert_eq!(lines[n + 35], "played back: the same document");
+    // painting (2c1, 2c2)
+    assert_eq!(
+        lines[n + 36..n + 48],
+        [
+            "brush: 2 tiles, the layer now 512x512 at -192,-224",
+            "eraser, 2 points: 1 tiles",
+            "eraser, 3 points: 1 tiles",
+            "eraser, 2 points: 2 tiles",
+            "clone: 1 tiles",
+            "mask: 2 tiles",
+            "picked at 230,70: 236 195 164 255",
+            "tip: 2 tiles",
+            "fill: 1 tiles",
+            "gradient: 2 tiles",
+            "shapes: 2 tiles",
+            "steps: select ellipse, add layer, brush, eraser, clone stamp, brush, brush, fill, gradient, rectangle, \
+             ellipse, polygon, line",
+        ]
+    );
+    assert!(lines[n + 48].starts_with("session.json: ") && lines[n + 48].ends_with(" bytes, 13 entries, with hashes"));
+    assert_eq!(lines[n + 49..], ["played back: the same document"]);
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;
     assert_eq!((sel.width(), sel.height(), sel.format()), (320, 200, brightkiln::imaging::PixelFormat::GREY8));
     assert!(ta == tb, "the files differ between one thread and all");

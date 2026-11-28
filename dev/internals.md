@@ -161,6 +161,64 @@ module others will reuse.
   calls; `disc` is the slow grow and shrink), `tests/ffi_imaging_doc_select.rs`,
   `python/tests/test_imaging_doc_select.py`; `doc_fix::select_op` makes random ops (and `command` uses it).
 
+## Painting (`imaging/doc/paint.rs`, 0.34 2c1)
+
+- A child module of `doc`: `Brush`, `Tip`, `StrokeTool`, `StrokePoint`, `Stroke`, and the crate-private `Engine`
+  that both `Command::Stroke` (in `history.rs`'s `exec`) and the live calls use. `Engine::new` checks the layer
+  (`select::locked`), brush and colour, keeps the target as it was (`base`, with its offset) and the source
+  (`Source::Solid` one pixel, `Raster` a layer or mask as it was with its outside value, `Merged` a clone of the
+  document, rendered per tile into `sources`). `add` first counts the dabs (`next_dab` over a `Gen`: the next
+  point, the line being walked, the distance left; the same arithmetic however the points are split), checking
+  the limits, then places them in batches of 2¹⁶ (`cover`: dabs binned by the canvas tiles their footprints touch,
+  each tile's `f32` coverage updated in dab order on a `Runner`), grows the target (`grow`: by whole tiles of its
+  own grid, old tiles reused when the grids meet, new ones sharing one fill buffer per size), and composites each
+  touched tile from `base` (`composite_area`: one `composite` per area, coverage times the selection's codes as a
+  linear-tagged float grey mask).
+- The document's side: `Document::target` and `put_target` (raster and offset swapped, marks given as canvas
+  rectangles, so growth marks nothing). History: `Rec::Paint` (raster, offset, marks; absorbs a later one of the
+  same layer and target, keeping the first raster), the live engine in `History::live` (the document gives its
+  raster up while `stroke_add` paints, so tiles are not copied twice), `idle` refusing changes while live;
+  `stroke_end` keeps one `Rec::Paint` and logs one `Command::Stroke` (the points so far, `Engine::stroke`).
+- Scripts: `Entry::Step::hash`, `Recorder::hashes` (a `TileHashes` cache by tile pointer, checked by `Weak`), set
+  by `hash_last` when a step entry is pushed; `state_hash` hashes every raster's tiles (cached) and places;
+  `Script::play` checks after each step. Text: `stroke` in `session.rs` (`F::stroke` / `tip` / `points`), the
+  stroke's settings (`stroke_fields`, `brush_fields`, `ToolK`) and a pick's in `batch/text/edit.rs` (also C's
+  option text); a raster of no pixels is `{"empty": [w, h]}` in `Pix`.
+- C: `src/ffi_imaging_doc_paint.rs` (through `ffi_imaging_doc::with_hist`); hashed recording in
+  `ffi_imaging_doc_script.rs`. Python: the "painting (2c1)" part of `Document` and `LiveStroke` in
+  `_imaging_doc.py`.
+- Tests: `tests/imaging_doc_paint.rs` (`check_stroke` applies the documented rule to the whole canvas with public
+  calls: dab placing, tip values, coverage, one `composite`, the grown rectangle; live against one call with a
+  renderer; sessions; hashes), `tests/ffi_imaging_doc_paint.rs`, `python/tests/test_imaging_doc_paint.py`;
+  `doc_fix::stroke` / `brush` / `stroke_points` make random strokes (and `command` uses them).
+
+## Fills, gradients and shapes (`imaging/doc/fill.rs`, `imaging/path.rs`, 0.34 2c2)
+
+- `paint.rs`'s `Painter` is what every painting tool shares: the target as it was (`base`, `fmt`, `fill` its
+  outside value), the selection and the canvas; `paint(target, cov, tiles, grows, src, how)` grows the target
+  (`grow`) and composites each touched tile's area (`composite_area`: the base under `src(tile, area)` by the
+  coverage times the selection, `how` = operator, blend mode, opacity) on the history's threads; `changed`,
+  `mask_codes` (a mask as grey RGBA codes for the fill), `selected_tiles`, `path_cov` (a path's coverage by tile,
+  for the tiles it reaches). `Engine` (strokes) holds a `Painter` (`e.p`) and calls `paint` with its own coverage.
+- `fill.rs`: `Fill`, `Gradient` (`GradientKind`, `Spread`), `Shape` (`ShapeKind`) and the three `pub(super)`
+  functions `history.rs`'s `exec` calls (`fill`, `gradient`, `shape`, each giving the painted target and marks, or
+  none); `history::painted` turns that into a `Rec::Paint`. The fill's region is `select::region` (the wand's
+  search, now shared); `gradient_color` is the documented rule.
+- `path.rs`: `Path` now records which subpaths were closed (`closed`; filling still closes every subpath); the
+  stroker (`stroked`, `corner`, `cap`, `arc`) builds one closed outline per open subpath (left side, end cap, right
+  side back, start cap) and two loops per closed one (left forwards, right backwards), in f64, through `add_raw`;
+  arcs are halved until their sagitta is at most `TOLERANCE` (only additions, multiplications, divisions and square
+  roots). `LineStyle`, `Join`, `Cap` are public there.
+- Text: `fill`, `gradient` and `shape` in `session.rs` (`F::fill`, `gradient`, `shape`), their fields in
+  `batch/text/edit.rs` (`fill_fields`, `gradient_fields`, `shape_fields` with `ShapeSet::points_given` for C's
+  point array; `*_from_text` for C). C: the end of `src/ffi_imaging_doc_paint.rs`. Python: `Document.fill`,
+  `gradient`, `draw_*` in `_imaging_doc.py`.
+- Tests: `tests/imaging_doc_fill.rs` (`check` applies a tool's passes, each a coverage over the canvas, its tiles,
+  source and how, to the whole canvas with public calls; the fill's region, the gradient's colours and the shapes'
+  coverage by tile written again), `tests/imaging_path_stroke.rs` (exact areas, the distance reference),
+  `tests/ffi_imaging_doc_paint.rs`, `python/tests/test_imaging_doc_fill.py`; `doc_fix::fill` / `gradient` /
+  `shape` (and `command` uses them); fuzz `stroke_outline`.
+
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 
 - `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte

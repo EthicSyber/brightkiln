@@ -362,3 +362,37 @@ fn a_script_played_while_recording_is_recorded() {
         assert!(d == *h.document(), "seed {seed}");
     }
 }
+
+#[test]
+fn scripts_hold_layers_without_pixels() {
+    // 0.34 2c1 fix: a raster of no pixels could not be written (PNG needs one); it is now {"empty": [w, h]}
+    let start = Document::new(8, 8, Depth::U8).unwrap();
+    let mut h = History::new(start.clone(), Default::default());
+    h.record();
+    let id = h.push(Layer::pixels_at("empty", Raster::new(0, 3, PixelFormat::RGBA8).unwrap(), 2, 2)).unwrap();
+    h.apply(Command::SetPixels { id, raster: Raster::new(5, 0, PixelFormat::RGBA8).unwrap() }).unwrap();
+    let s = h.take_script().unwrap();
+    let text = s.to_text().unwrap();
+    assert!(text.contains("\"empty\": [\n") || text.contains("\"empty\": ["), "{text}");
+    let back = Script::from_text(&text, &Default::default()).unwrap();
+    let mut doc = start.clone();
+    back.play_document(&mut doc, &Default::default()).unwrap();
+    assert_eq!(doc, *h.document());
+    let dir = std::env::temp_dir().join(format!("bk_empty_script_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    s.save(dir.join("s.json"), &ScriptSaveOptions { files: true }).unwrap();
+    let mut doc = start.clone();
+    Script::load(dir.join("s.json"), &Default::default())
+        .unwrap()
+        .play_document(&mut doc, &Default::default())
+        .unwrap();
+    assert_eq!(doc, *h.document());
+    std::fs::remove_dir_all(&dir).unwrap();
+    // a picture that says it is empty must be
+    let at = text.find("\"empty\": ").unwrap();
+    let end = at + text[at..].find(']').unwrap() + 1;
+    for bad in ["\"empty\": [2, 2]", "\"empty\": [0]", "\"empty\": [0, 1], \"png\": \"\""] {
+        let t = format!("{}{bad}{}", &text[..at], &text[end..]);
+        assert!(Script::from_text(&t, &Default::default()).is_err(), "{bad}");
+    }
+}

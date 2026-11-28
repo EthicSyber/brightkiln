@@ -8,7 +8,8 @@ layers, groups, masks, clipping, adjustment layers, and drawing them (all of it,
 their **files**: brightkiln's own `.bkimage` format, image files imported as documents, and exports; and their
 **history**: every change as a command that can be undone and redone, in named steps, recorded as **session
 scripts** that play back onto a document; and **selections**: a grey mask over the canvas, made from shapes,
-colours and layers, that the editing tools work inside.
+colours and layers, that the editing tools work inside; and **painting**: the brush, the eraser and the clone
+stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients and shapes.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
@@ -18,8 +19,10 @@ draws it whole and in part, hides a layer and counts the tiles that changed, and
 it as a `.bkimage` file and reads it back, imports an image file, and exports the document flattened and layer by
 layer; and it edits a copy in named steps, then undoes and redoes some of them, recording the session as a script
 that it saves and plays back; and it makes a selection in named steps (an ellipse, a rectangle added, a lasso
-taken out, the magic wand, grown and feathered), masks a layer with it and plays that session back too. The three
-write the same files byte for byte. Every example below is run by the test suite.
+taken out, the magic wand, grown and feathered), masks a layer with it and plays that session back too; and it
+paints inside a selection (a stroke with pen pressure, a live eraser, a clone, a mask, a picked colour with an image
+tip, a bucket fill, a gradient and four shapes), recorded with hashes and played back. The three write the same
+files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -45,6 +48,12 @@ write the same files byte for byte. Every example below is run by the test suite
 | a session script | `Script` (`History::record`, `take_script`) | `BkImgScript *` (`bk_img_doc_record_start`, `_take`) | `Script` (`start_recording`, `take_script`, `record`) |
 | playing one | `Script::play`, `play_document` | `bk_img_script_play` | `Script.play` |
 | the selection | `selection`, `select` (`SelectOp`, `Combine`) | `bk_img_doc_selection`, `bk_img_doc_select_*` | `selection`, `select_*` |
+| a stroke | `Stroke` (`StrokeTool`, `Brush`), `History::stroke` | `bk_img_doc_stroke` | `stroke`, `erase`, `clone_stamp` |
+| a live stroke | `stroke_begin`, `stroke_add`, `stroke_end`, `stroke_cancel` | `bk_img_doc_stroke_begin`, `_add`, `_end`, `_cancel` | `with doc.live_stroke(...) as s:` |
+| a colour picked | `Document::pick` | `bk_img_doc_pick` | `pick` |
+| a bucket fill | `Fill`, `Command::Fill` | `bk_img_doc_fill` | `fill` |
+| a gradient | `Gradient`, `Command::Gradient` | `bk_img_doc_gradient` | `gradient` |
+| a shape | `Shape` (`ShapeKind`, `LineStyle`), `Command::Shape` | `bk_img_doc_shape` | `draw_rect`, `draw_ellipse`, `draw_polygon`, `draw_line` |
 
 ## Documents and layers
 
@@ -432,9 +441,13 @@ A script is text, a `brightkiln_session` document (JSON, or the binary form like
 the canvas it was recorded on, the history limits it was recorded with, and its entries, each a step (its name,
 its merge key and its commands, each an object with one key, the command's name), `"undo"`, `"redo"` or new
 `limits`. Pixels are PNG files of the pixels as they were (every sample kept: 16-bit documents stay exact),
-inline as base64 or, saved with `files`, in a `pixels` folder beside the script (`{"file": "pixels/0001.png"}`).
-Writes to one raster inside a step are joined: a stroke of a hundred dabs is one `write_pixels` of the rectangle
-it painted. Layers a command makes carry the ids they were given (`ids`); a later command names layers by those.
+inline as base64 or, saved with `files`, in a `pixels` folder beside the script (`{"file": "pixels/0001.png"}`);
+a raster without pixels (0 wide or high), which PNG cannot hold, is written `{"empty": [width, height]}`.
+Writes to one raster inside a step are joined: a hundred small writes are one `write_pixels` of the rectangle
+they changed. A brush, eraser or clone stamp stroke ([Painting](#painting)) is a `stroke` command of its tool's
+values and points (`"points": [[x, y, pressure], ...]`), painted again when played. Layers a command makes carry
+the ids they were given (`ids`); a later command names layers by those. A script recorded with hashes gives each
+step a `"hash"` (16 hexadecimal digits; see [Painting](#painting)).
 
 ```json
 {
@@ -719,8 +732,261 @@ inside it, each part counted by its winding number and the total's magnitude cap
 outline does not cross itself), or without antialiasing 1 where the winding number at the pixel's centre is not 0.
 Curves become lines at most 1/64 pixel from them, and ellipses go through points exactly on them (no
 trigonometry); only additions, multiplications, divisions and square roots are used, so the results are the same
-on every machine. A path takes at most 2²⁰ points, coordinates up to 2²⁴, and edges crossing at most 2³¹ pixel
+on every machine. `Path::stroked` gives a path's outline stroked with a `LineStyle` (width, joins, caps; see
+[Painting](#painting)) as another path to fill; its arcs (round joins and caps) go through points exactly on
+them, at most 1/64 pixel from the arcs between. A path takes at most 2²⁰ points, coordinates up to 2²⁴, and edges crossing at most 2³¹ pixel
 rows in all; beyond that it fails cleanly.
+
+## Painting
+
+A **stroke** paints one layer: a pixel layer's pixels, or any layer's mask, inside the selection (the whole canvas
+when nothing is selected). A locked layer is refused. It is one step of the history, named after its tool, and a
+session script records it as its tool's values and points, played by the engine again (so a later change to how
+brightkiln paints would need a new script version). The tools (`StrokeTool`):
+
+- the **brush**: a colour (straight RGBA from 0 to 1) with any of the blend modes; on a mask, the colour's Rec. 709
+  luma;
+- the **eraser**: takes alpha away (destination-out); on a mask it paints 0;
+- the **clone stamp**: the pixels at `(x + dx, y + dy)` (a whole-pixel offset) of a pixel layer, or of the merged
+  image, as they were before the stroke, with a blend mode; on a mask it reads that mask.
+
+A stroke's **brush** (`Brush`) sets its dabs: a **size** (diameter, 0 to 4096 pixels), a round tip's **hardness**
+(0 to 1) or an image **tip** (its alpha, else its grey, the larger side scaled to the diameter), an **opacity** and
+a **flow** (0 to 1), a **spacing** (0.01 to 10 times the diameter, at least a quarter of a pixel), and how much
+the **pen pressure** of its points (0 to 1) changes the size and the opacity (`size_pressure`, `opacity_pressure`,
+0 by default: not at all). Pressure comes from the library and scripts only (the window gives none yet).
+
+How a stroke paints, exactly (the same on every machine and thread count):
+
+- dabs go at the first point, then every `max(spacing · d, 1/4)` pixels along the lines between the points, the
+  pressure taken linearly along each line; a dab's diameter is `size · (1 − k + k·p)` (`k` the size pressure) and
+  its cap `c` is `opacity · (1 − k + k·p)` (`k` the opacity pressure);
+- a round dab of diameter `d` (`R = d / 2`) gives a pixel whose centre is `r` from its centre the value
+  `v = S(clamp((R + ½ − r) / (1 + (1 − hardness) · R), 0, 1))`, `S(t) = t²(3 − 2t)`: hardness 1 is a disc with a
+  one-pixel antialiased edge, hardness 0 a falloff over the whole radius. An image tip is sampled bilinearly, from
+  a copy halved in size as often as needed so that it is never shrunk more than twice. Diameters under one pixel
+  multiply the values by `d²`, so a tiny brush fades instead of vanishing;
+- the dabs add up in a float **coverage** `m`, 0 at first: each dab makes `m = max(m, min(c, m + flow · v ·
+  (1 − m)))`, so a stroke never covers more than its opacity, however often it crosses itself;
+- then the layer as it was before the stroke is composited once with the tool's source under the coverage `m`
+  times the selection (`composite` with the stored values, as everywhere in documents; colours rounded to the
+  document's codes first). Only the canvas tiles the dabs touch are composited and marked changed.
+
+Painting outside a layer's raster (or mask) **grows** it to take in the canvas tiles the dabs touch, by whole tiles
+of its own grid (256 pixels), so its tiles stay shared with the history; a grown raster may reach up to 255 pixels
+past the canvas's edge. What it grows by is transparent (a mask: its outside value), so the growth changes nothing
+drawn. The eraser does not grow a pixel layer.
+
+A **live stroke** paints as the pen moves: `stroke_begin` with the tool and brush, `stroke_add` with each batch of
+points (each call paints at once, marking only the tiles it touched, so a view redraws them), and `stroke_end`,
+which makes it one step exactly as one `stroke` call with every point would be (a script records it so), or
+`stroke_cancel`, which leaves the layer as it was. While a stroke is live every other change, undo and redo fails.
+
+**Picking** (`pick`) reads the colour at a pixel, straight RGBA from 0 to 1, from the merged image or a pixel
+layer's own pixels: one pixel, or the mean of the square of side `2r + 1` around it (r up to 500, inside the
+canvas), weighted by alpha.
+
+Limits: a stroke has at most 2²⁰ points, 2²⁴ dabs and 2³⁴ pixels of dabs in all; coordinates that are not finite
+or past 2²⁴, pressures outside 0 to 1 and values out of range are refused, changing nothing (a live stroke stays
+live).
+
+```rust
+use brightkiln::imaging::doc::{Brush, Document, History, Layer, Sample, Stroke, StrokePoint, StrokeTool};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let mut doc = Document::new(16, 16, Depth::U8).unwrap();
+let paper = Raster::from_bytes(16, 16, PixelFormat::RGBA8, &[255, 255, 255, 255].repeat(256)).unwrap();
+let id = doc.push(Layer::pixels("paper", paper)).unwrap();
+let mut h = History::new(doc, Default::default());
+// a hard red dab of diameter 6 at the centre of pixel (8, 8)
+let red = StrokeTool::paint([1.0, 0.0, 0.0, 1.0]);
+h.stroke(Stroke::new(id, red, Brush::round(6.0), vec![StrokePoint::new(8.5, 8.5)])).unwrap();
+assert_eq!(h.document().pick(8, 8, 0, Sample::Merged).unwrap(), [1.0, 0.0, 0.0, 1.0]);
+assert_eq!(h.document().pick(1, 1, 0, Sample::Merged).unwrap(), [1.0, 1.0, 1.0, 1.0]);
+// a live eraser stroke, point by point: one step, as one call would be
+h.stroke_begin(id, false, StrokeTool::Erase, Brush::round(4.0)).unwrap();
+h.stroke_add(&[StrokePoint::new(2.0, 2.0)]).unwrap();
+h.stroke_add(&[StrokePoint::with_pressure(14.0, 2.0, 0.5)]).unwrap();
+h.stroke_end().unwrap();
+assert_eq!(h.document().pick(8, 2, 0, Sample::Merged).unwrap()[3], 0.0);
+let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+assert_eq!(names, ["brush", "eraser"]);
+```
+
+From Python, `stroke`, `erase` and `clone_stamp` take the points as `(x, y)` or `(x, y, pressure)` and the brush's
+values as keywords, and `live_stroke` is a `with` block (ended when it ends, cancelled when it raises):
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(16, 16)
+paper = doc.add_pixels(imaging.Raster.from_bytes(16, 16, imaging.RGBA8, bytes([255] * 4) * 256), "paper")
+doc.history_on()
+doc.stroke(paper, [(8.5, 8.5)], color=(1, 0, 0, 1), size=6)
+assert doc.pick(8, 8) == (1.0, 0.0, 0.0, 1.0)
+with doc.live_stroke(paper, "eraser", size=4) as s:
+    s.add([(2, 2)])
+    s.add([(14, 2, 0.5)])
+assert doc.pick(8, 2)[3] == 0.0
+assert [step.name for step in doc.history.steps] == ["brush", "eraser"]
+```
+
+In C a stroke's settings are JSON text as a script writes them (`tool`, `color`, `blend`, `mask`, the clone's
+`layer`, `dx`, `dy`, and `brush`: `size`, `hardness`, `opacity`, `flow`, `spacing`, `size_pressure`,
+`opacity_pressure`), the points `x, y, pressure` float triples and an image tip an optional raster:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(16, 16, BK_IMG_DEPTH_U8, &doc);
+    uint8_t white[16 * 16 * 4];
+    memset(white, 255, sizeof white);
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *paper = NULL;
+    bk_img_raster_from_bytes(16, 16, &rgba, white, sizeof white, 0, &paper);
+    BkImgNewLayer at = {0, 0, "paper", 5};
+    uint64_t id = 0;
+    bk_img_doc_add_pixels(doc, &at, paper, 0, 0, &id);
+    bk_img_raster_free(paper);
+    bk_img_doc_history_on(doc, NULL);
+    const char *red = "{\"color\": [1, 0, 0, 1], \"brush\": {\"size\": 6}}";
+    const float dab[] = {8.5f, 8.5f, 1};
+    bk_img_doc_stroke(doc, id, red, strlen(red), NULL, dab, 1);
+    const char *eraser = "{\"tool\": \"eraser\", \"brush\": {\"size\": 4}}";
+    bk_img_doc_stroke_begin(doc, id, eraser, strlen(eraser), NULL);
+    const float a[] = {2, 2, 1}, b[] = {14, 2, 0.5f};
+    bk_img_doc_stroke_add(doc, a, 1);
+    bk_img_doc_stroke_add(doc, b, 1);
+    bk_img_doc_stroke_end(doc);
+    float c[4], e[4];
+    bk_img_doc_pick(doc, 8, 8, NULL, 0, c);
+    bk_img_doc_pick(doc, 8, 2, NULL, 0, e);
+    bk_img_doc_free(doc);
+    return c[0] == 1 && c[1] == 0 && e[3] == 0 ? 0 : 1;
+}
+```
+
+### Fills, gradients and shapes
+
+Three more tools paint a pixel layer or a mask inside the selection, each one step, recorded in scripts by its
+values and painted again when played. Like strokes they composite the layer as it was once per canvas tile they
+touch (with their opacity and blend mode, colours rounded to the document's codes, on masks the colour's Rec. 709
+luma), grow a raster by whole tiles of its own grid where they reach past it, and refuse locked layers.
+
+- The **bucket fill** (`Fill`) paints the pixels that match the colour at a pixel, as the magic wand matches them:
+  none of the four samples further than the **tolerance** (8-bit units at both depths), joined to it by sides (or
+  also corners, `diagonal`) when **contiguous**, else anywhere. Colours are matched in the layer itself (its pixels,
+  or its mask's values as grey) by default, or in the merged image or another pixel layer. It touches the tiles
+  holding matching pixels.
+- A **gradient** (`Gradient`) gives each pixel centre `p` a position `t`: **linear**, `(p − start)·(end − start) /
+  |end − start|²`; **radial**, `|p − start| / |end − start|`; then its **spread**: `pad` clamps `t` to 0..1,
+  `repeat` takes `t − ⌊t⌋`, `reflect` folds it back and forth. Its **stops** (1 to 256, positions 0 to 1 in order;
+  two at one position make a hard edge) give the colour: before the first and after the last, theirs; between two,
+  the premultiplied colours mixed linearly, divided by the mixed alpha (so a fade to a transparent stop keeps its
+  colour). `start` equal to `end` gives the last stop's colour everywhere. It touches every tile where something
+  is selected.
+- A **shape** (`Shape`): a rectangle, an ellipse, a closed polygon (filled by the nonzero rule) or an open line,
+  filled (not lines) and then stroked, antialiased or not. The stroke (`imaging::path::LineStyle`) has a **width**
+  (0 to 4096), **joins** (`Join::Miter` with a limit of 1 to 100 times the width, past which it bevels; `Round`;
+  `Bevel`) on the outer side of corners, the inner side going through the corner itself, and **caps** for open
+  lines (`Cap::Butt`, `Round`, `Square`); a single point is a dot with round or square caps. The outline is a path
+  (`Path::stroked`) filled by the rasterizer, so where it overlaps itself (inner corners of sharp turns, lines
+  crossing or shorter than the width) its coverage is the parts' sum capped at 1, as for any path. It touches the
+  tiles its coverage reaches.
+
+```rust
+use brightkiln::imaging::doc::{Command, Document, Fill, Gradient, GradientKind, History, Layer, Shape, ShapeKind};
+use brightkiln::imaging::path::LineStyle;
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let mut doc = Document::new(8, 1, Depth::U8).unwrap();
+let id = doc.push(Layer::pixels("p", Raster::new(8, 1, PixelFormat::RGBA8).unwrap())).unwrap();
+let mut h = History::new(doc, Default::default());
+// black at pixel 0's centre to white at pixel 7's
+let stops = vec![(0.0, [0.0, 0.0, 0.0, 1.0]), (1.0, [1.0, 1.0, 1.0, 1.0])];
+h.apply(Command::Gradient(Gradient::new(id, GradientKind::Linear, [0.5, 0.5], [7.5, 0.5], stops))).unwrap();
+// only pixel 3 has its colour: it alone is filled
+let mut f = Fill::new(id, 3, 0, [1.0, 0.0, 0.0, 1.0]);
+f.tolerance = 0.0;
+h.apply(Command::Fill(f)).unwrap();
+// a rectangle over pixels 1.5 to 3.5 filled, then a line along the row stroked 1 pixel wide
+let mut r = Shape::new(id, ShapeKind::Rect { x: 1.5, y: 0.0, w: 2.0, h: 1.0 });
+r.fill = Some([0.0, 0.0, 1.0, 1.0]);
+h.apply(Command::Shape(r)).unwrap();
+let mut l = Shape::new(id, ShapeKind::Line(vec![[6.0, 0.5], [8.0, 0.5]]));
+(l.stroke, l.line) = (Some([0.0, 1.0, 0.0, 1.0]), LineStyle::new(1.0));
+h.apply(Command::Shape(l)).unwrap();
+let px = h.document().flatten(&Default::default()).unwrap().to_bytes();
+// pixel 1 half blue over the gradient's 36, pixel 2 blue, pixel 3 half blue over the fill's red
+assert_eq!(px[..16], [0, 0, 0, 255, 18, 18, 146, 255, 0, 0, 255, 255, 128, 0, 128, 255]);
+assert_eq!(px[24..32], [0, 255, 0, 255, 0, 255, 0, 255]);
+let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+assert_eq!(names, ["gradient", "fill", "rectangle", "line"]);
+```
+
+From Python they are `Document` methods, colours straight RGBA and settings as keywords; a stroke's width is
+`line_width` (beside a rectangle's `width`):
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(8, 1)
+lay = doc.add_pixels(imaging.Raster.from_bytes(8, 1, imaging.RGBA8, bytes(32)), "p")
+doc.history_on()
+doc.gradient(lay, (0.5, 0.5), (7.5, 0.5), [(0, (0, 0, 0, 1)), (1, (1, 1, 1, 1))])
+doc.fill(lay, 3, 0, (1, 0, 0, 1), tolerance=0)
+doc.draw_rect(lay, 1.5, 0, 2, 1, fill=(0, 0, 1, 1))
+doc.draw_line(lay, [(6, 0.5), (8, 0.5)], stroke=(0, 1, 0, 1), line_width=1)
+assert doc.pick(7, 0) == (0.0, 1.0, 0.0, 1.0)
+assert [s.name for s in doc.history.steps] == ["gradient", "fill", "rectangle", "line"]
+```
+
+In C the settings are JSON text, as a script writes them; a polygon's or a line's points come as `x, y` float
+pairs:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(8, 1, BK_IMG_DEPTH_U8, &doc);
+    uint8_t clear[32] = {0};
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    bk_img_raster_from_bytes(8, 1, &rgba, clear, sizeof clear, 0, &r);
+    BkImgNewLayer at = {0, 0, "p", 1};
+    uint64_t id = 0;
+    bk_img_doc_add_pixels(doc, &at, r, 0, 0, &id);
+    bk_img_raster_free(r);
+    const char *g = "{\"start\": [0.5, 0.5], \"end\": [7.5, 0.5], \"stops\": [[0, [0, 0, 0, 1]], [1, [1, 1, 1, 1]]]}";
+    bk_img_doc_gradient(doc, id, g, strlen(g));
+    const char *f = "{\"color\": [1, 0, 0, 1], \"tolerance\": 0}";
+    bk_img_doc_fill(doc, id, 3, 0, f, strlen(f));
+    const char *rect = "{\"shape\": \"rect\", \"x\": 1.5, \"y\": 0, \"w\": 2, \"h\": 1, \"fill\": [0, 0, 1, 1]}";
+    bk_img_doc_shape(doc, id, rect, strlen(rect), NULL, 0);
+    const float pts[] = {6, 0.5f, 8, 0.5f};
+    const char *line = "{\"shape\": \"line\", \"stroke\": [0, 1, 0, 1], \"width\": 1}";
+    bk_img_doc_shape(doc, id, line, strlen(line), pts, 2);
+    float c[4];
+    bk_img_doc_pick(doc, 7, 0, NULL, 0, c);
+    bk_img_doc_free(doc);
+    return c[0] == 0 && c[1] == 1 && c[3] == 1 ? 0 : 1;
+}
+```
+
+**Checking a script's steps.** Recording with hashes (`History::record_hashed`, `bk_img_doc_record_start_hashed`,
+`record(hashes=True)` in Python) gives each step of the script a hash of the document's tiles after it (a 64-bit
+FNV-1a over every layer's place, size and tiles, depth first, and the selection's; ids, names and settings not
+counted). Playing the script checks every hash it holds, so a step that comes out otherwise (a brightkiln that
+paints differently, say) is an error naming it. The hashes count the whole document: play such a script onto the
+document it was recorded from, or drop them first (`Script::without_hashes`, `bk_img_script_drop_hashes`,
+`drop_hashes`).
 
 ## Files
 

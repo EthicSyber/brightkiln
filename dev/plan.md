@@ -95,8 +95,29 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    masks; the clone source is read as it was before the stroke; stroke buffers sparse by tile (only touched tiles
    composited and marked); painting on stored values (linear light later, with 4a). Made in 2b: the tools' thread
    count is the history's (`History::set_threads`, `bk_img_doc_set_threads`, `Document.set_threads`; results
-   never depend on it), and playing a script uses the target history's. 2c painting (brush engine, eraser, fill,
-   gradients, clone, shapes with the in-house coverage rasterizer, colour picking); 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and text layers; 2e
+   never depend on it), and playing a script uses the target history's. 2c1 the brush engine (brush, eraser, clone
+   stamp, live strokes, pen pressure, colour picking): **Done** (from f0179c4). Choices made for 2c1 and 2c2 (from
+   f0179c4): the per-step hash check is opted into when recording (`History::record_hashed`) and checked whenever
+   a script holds hashes (no new `PlayOptions` field); stroke outlines that overlap themselves keep 2b's
+   capped-sum rule (exact areas tested where outlines do not overlap); gradients interpolate premultiplied
+   colours; pen pressure changes nothing unless asked (`size_pressure`, `opacity_pressure` 0 by default); while
+   a stroke is live every other change, undo and redo fails; a grown raster may reach up to 255 pixels past the
+   canvas's edge, its tiles kept whole. Made in 2c1: a round dab's value is `S(clamp((R + ½ − r) / (1 + (1 −
+   hardness) · R), 0, 1))` with `S` the smoothstep, times `d²` under one pixel; image tips are their alpha (else
+   luma), sampled bilinearly from halved copies (never shrunk more than twice); dabs are at least 1/4 pixel apart;
+   colours are rounded to the document's codes before compositing; on masks the brush paints the colour's luma
+   and the clone reads the mask itself; the eraser does not grow pixel layers; a step's hash is a 64-bit FNV-1a
+   of every layer's place, size and tiles and the selection (no ids, names or settings); picking averages
+   alpha-weighted; `History::record` ends a live stroke first; scripts write a raster of no pixels as `{"empty":
+   [w, h]}` (a fix: 2a2 could not write one). 2c2 the other tools (bucket fill, gradients, shapes with joins and
+   caps through the in-house rasterizer): **Done**. Made in 2c2: the fill matches as the wand does (its region
+   search shared), in the layer itself by default (a mask's values as grey), the merged image or a pixel layer; a
+   gradient's position is computed in 64-bit floats at pixel centres, its stops in order (equal positions a hard
+   edge), equal start and end giving the last stop's colour; strokes' inner corners go through the corner itself
+   (the pivot), a closed back-and-forth of two points is the line with its joins as caps, a lone point is a dot
+   for round and square caps; tools touch: the fill the tiles of matching pixels, a gradient the tiles where
+   something is selected, a shape the tiles its coverage reaches; opacity is `Composite::opacity`; Python names a
+   stroke's width `line_width`. 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and text layers; 2e
    0.33's filters on layers inside the selection, previews on a thread with cancel and progress.
 3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
    overlays; per-group caches of composed tiles); 3b menus, context menus, shortcuts, modal dialogs, a colour
@@ -109,9 +130,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2c1** (the brush engine), then 2c2, in the same chat as 2b (or a fresh one from 2b's commit); each
-sub-piece checked with `scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done
-(after 2e), then push.
+Next: **2d** (geometry: crop, canvas and image size, rotate, flip, free transform, move; text layers), in a fresh
+chat from 2c2's commit; each sub-piece checked with `scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole
+of piece 2 is done (after 2e), then push.
 
 ## How pieces go (from 0.33)
 
@@ -276,3 +297,23 @@ Carried as they were at the release; the imaging points are where the editor may
   The canvas commands of 2d must crop, grow and transform the selection with the layers. A `.bkimage` file with
   a selection read by a 0.34 build from before 2b warns that `SELN` was skipped. The tools' thread count is not
   recorded in scripts.
+- 2c1: dabs go along straight lines between the points (no smoothing of the pen's path: the tool controller, 3c,
+  may smooth); image tips do not rotate or follow the stroke, and have no scatter, jitter or texture; pressure
+  changes only the size and the opacity (not flow or hardness), and tilt and speed are not read. Painting works on
+  the stored values (linear light with 4a). Scripts hold a stroke's points (a long stroke makes a long script). Each
+  `stroke_add` composites again every canvas tile it touches, from the layer as it was; a live stroke keeps a float
+  coverage per canvas tile touched (256 KB each) until it ends. The clone stamp's merged source and picking from
+  the merged image render the document as it was, tile by tile (no renderer reuse: 3a). A hashed script's hashes
+  count the whole document, so they hold only when it is played onto the document it was recorded from. An image
+  tip is read whole once per stroke (up to 4096 x 4096).
+- 2c2: shapes are rectangles, ellipses, polygons and lines (no rounded rectangles, curves or text yet; `Path` can
+  stroke curves, the tools take none); strokes have no dashes, and a stroke's alignment is centred only. A stroke
+  outline that overlaps itself (inner corners of sharp turns, a line crossing itself or shorter than its width)
+  counts the parts' sum capped at 1 in pixels holding an overlap's edge (2b's rule), so such pixels can come out
+  a little darker than the exact area; a closed polygon doubling back on itself can cancel its two sides there.
+  Gradients have no dither (8-bit gradients band), no conical or diamond kinds, no colour spaces other than the
+  stored one (linear light with 4a) and no hue interpolation. The fill matches colours by their largest sample
+  difference only (no anti-aliased edge, no gap closing), and reads the merged image by flattening the document
+  (no renderer reuse: 3a). A gradient without a selection touches every canvas tile, so it grows a layer to the
+  whole canvas.
+

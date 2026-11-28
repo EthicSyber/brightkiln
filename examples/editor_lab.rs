@@ -26,6 +26,12 @@
 //! ellipse, a rectangle added, a lasso taken out, the magic wand met with it, grown and feathered, each step's
 //! selected pixels counted (no canvas tile changes), the result saved as `selection.png`, the warming layer
 //! masked by it (`masked.png`), undone and redone, and the session saved as `session.json` and played back.
+//! Then (2c1) painting, in OUT_FOLDER/painting, inside an ellipse selected, recorded with hashes: a brush stroke
+//! with pen pressure on a new layer (it grows), an eraser stroke painted live in three parts (each part's tiles
+//! counted), a clone of the sun, the far hill's mask painted, a colour picked and painted with an image tip, then
+//! (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and stroked, an ellipse, a polygon
+//! with round joins, a line with round caps); each step's changed tiles listed, the result flattened into
+//! `painted.png`, and the session saved as `session.json` and played back (its hashes checked).
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -35,9 +41,11 @@ use brightkiln::imaging::adjust::Hsl;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    self, Combine, Command, Content, Document, ExportOptions, History, Layer, LayerExportOptions, LayerId, LayerMask,
-    OraOptions, PsdOptions, RenderOptions, Renderer, SaveOptions, Script, SelectOp, Wand,
+    self, Brush, Combine, Command, Content, Document, ExportOptions, Fill, Gradient, GradientKind, History, Layer,
+    LayerExportOptions, LayerId, LayerMask, OraOptions, PsdOptions, RenderOptions, Renderer, Sample, SaveOptions,
+    Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, Tip, Wand,
 };
+use brightkiln::imaging::path::{Cap, Join, LineStyle};
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
 use std::fs;
@@ -216,6 +224,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     openraster(&doc, out, threads, &mut lines)?;
     psd(&doc, out, threads, &mut lines)?;
     selections(&build().map_err(e)?, out, threads, &mut lines)?;
+    painting(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -509,6 +518,141 @@ fn selections(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String
     script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
     let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
     lines.push(format!("session.json: {size} bytes, {} entries", script.len()));
+    let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let mut played = doc.clone();
+    back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if played == *h.document() { "the same" } else { "another" };
+    lines.push(format!("played back: {same} document"));
+    Ok(())
+}
+
+/// A wave of points with pressures in eighths (exact in every language).
+fn wave(n: i32, x0: i32, dx: i32, y0: i32) -> Vec<StrokePoint> {
+    (0..n)
+        .map(|i| {
+            StrokePoint::with_pressure((x0 + dx * i) as f32, (y0 - (i % 3) * 12) as f32, ((i % 8) + 1) as f32 / 8.0)
+        })
+        .collect()
+}
+
+/// The image tip: a 7 x 7 grey diamond.
+fn diamond() -> Raster {
+    let v: Vec<u8> = (0..49).map(|i| (255 - 60 * ((i % 7 - 3i32).abs() + (i / 7 - 3i32).abs())).max(0) as u8).collect();
+    Raster::from_bytes(7, 7, PixelFormat::GREY8, &v).expect("7 x 7")
+}
+
+/// Painting (2c1): strokes inside a selection, live and whole, recorded with hashes and played back.
+fn painting(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("painting");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.record_hashed();
+    h.select(SelectOp::Ellipse { x: 20.0, y: 10.0, w: 280.0, h: 180.0, antialias: true }, Combine::Replace)
+        .map_err(e)?;
+    let paint =
+        h.push(Layer::pixels_at("paint", Raster::new(0, 0, PixelFormat::RGBA8).map_err(e)?, 64, 32)).map_err(e)?;
+    let tiles = |h: &History, since: u64| h.document().changed_since(since).len();
+    // a brush stroke with pen pressure on size and opacity
+    let mut brush = Brush::round(18.0);
+    (brush.hardness, brush.flow, brush.size_pressure, brush.opacity_pressure) = (0.5, 0.75, 1.0, 0.5);
+    let st = h.document().stamp();
+    let orange = StrokeTool::paint([1.0, 0.5, 0.125, 1.0]);
+    h.stroke(Stroke::new(paint, orange, brush, wave(9, 40, 30, 150))).map_err(e)?;
+    let Some(Content::Pixels { raster, x, y }) = h.document().layer(paint).map(|l| &l.content) else {
+        return Err("no paint layer".into());
+    };
+    lines.push(format!(
+        "brush: {} tiles, the layer now {}x{} at {x},{y}",
+        tiles(&h, st),
+        raster.width(),
+        raster.height()
+    ));
+    // an eraser stroke, live in three parts
+    let mut rubber = Brush::round(10.0);
+    rubber.spacing = 0.5;
+    h.stroke_begin(paint, false, StrokeTool::Erase, rubber).map_err(e)?;
+    let pts = wave(7, 70, 35, 140);
+    for part in [&pts[..2], &pts[2..5], &pts[5..]] {
+        let st = h.document().stamp();
+        h.stroke_add(part).map_err(e)?;
+        lines.push(format!("eraser, {} points: {} tiles", part.len(), tiles(&h, st)));
+    }
+    h.stroke_end().map_err(e)?;
+    // the sun cloned onto the paint layer, 120 pixels left
+    let st = h.document().stamp();
+    let sun = LayerId::from_u64(2);
+    h.stroke(Stroke::new(
+        paint,
+        StrokeTool::clone_from(Sample::Layer(sun), 120, 0),
+        Brush::round(40.0),
+        wave(4, 90, 20, 90),
+    ))
+    .map_err(e)?;
+    lines.push(format!("clone: {} tiles", tiles(&h, st)));
+    // the far hill's mask painted black (hidden there)
+    let st = h.document().stamp();
+    let mut m = Stroke::new(
+        LayerId::from_u64(5),
+        StrokeTool::paint([0.0, 0.0, 0.0, 1.0]),
+        Brush::round(24.0),
+        wave(5, 30, 60, 175),
+    );
+    m.mask = true;
+    h.stroke(m).map_err(e)?;
+    lines.push(format!("mask: {} tiles", tiles(&h, st)));
+    // a colour picked from the merged image, painted with an image tip
+    let c = h.document().pick(230, 70, 2, Sample::Merged).map_err(e)?;
+    let codes: Vec<String> = c.iter().map(|v| ((*v as f64 * 255.0 + 0.5).floor() as u32).to_string()).collect();
+    lines.push(format!("picked at 230,70: {}", codes.join(" ")));
+    let mut tipped = Brush::round(14.0);
+    (tipped.tip, tipped.spacing) = (Tip::Image(diamond()), 0.75);
+    let st = h.document().stamp();
+    h.stroke(Stroke::new(paint, StrokeTool::paint(c), tipped, wave(6, 150, 25, 60))).map_err(e)?;
+    lines.push(format!("tip: {} tiles", tiles(&h, st)));
+    // a bucket fill of the merged image's colours near the middle, half opaque
+    let st = h.document().stamp();
+    let mut f = Fill::new(paint, 160, 100, [0.25, 0.5, 1.0, 1.0]);
+    (f.tolerance, f.sample, f.opacity) = (40.0, Some(Sample::Merged), 0.5);
+    h.apply(Command::Fill(f)).map_err(e)?;
+    lines.push(format!("fill: {} tiles", tiles(&h, st)));
+    // a gradient over the sky, multiplied
+    let st = h.document().stamp();
+    let stops = vec![(0.0, [1.0, 0.75, 0.5, 1.0]), (0.5, [1.0, 1.0, 1.0, 1.0]), (1.0, [0.5, 0.75, 1.0, 1.0])];
+    let mut g = Gradient::new(LayerId::from_u64(1), GradientKind::Linear, [0.0, 0.0], [160.0, 50.0], stops);
+    (g.spread, g.blend, g.opacity) = (Spread::Reflect, BlendMode::Multiply, 0.75);
+    h.apply(Command::Gradient(g)).map_err(e)?;
+    lines.push(format!("gradient: {} tiles", tiles(&h, st)));
+    // shapes
+    let st = h.document().stamp();
+    let mut rect = Shape::new(paint, ShapeKind::Rect { x: 40.5, y: 30.0, w: 60.0, h: 40.0 });
+    (rect.fill, rect.stroke, rect.line) =
+        (Some([1.0, 1.0, 0.5, 0.75]), Some([0.25, 0.125, 0.0, 1.0]), LineStyle::new(4.0));
+    let mut ellipse = Shape::new(paint, ShapeKind::Ellipse { x: 200.0, y: 120.0, w: 70.0, h: 36.0 });
+    (ellipse.fill, ellipse.antialias) = (Some([0.5, 0.0, 0.5, 1.0]), false);
+    let mut poly = Shape::new(paint, ShapeKind::Polygon(vec![[120.0, 150.0], [180.0, 110.0], [150.0, 175.0]]));
+    let mut l = LineStyle::new(6.0);
+    l.join = Join::Round;
+    (poly.stroke, poly.line) = (Some([0.0, 0.5, 0.25, 1.0]), l);
+    let mut line = Shape::new(paint, ShapeKind::Line(vec![[60.0, 170.0], [100.0, 140.0], [130.0, 165.0]]));
+    let mut l = LineStyle::new(5.0);
+    (l.cap, l.join) = (Cap::Round, Join::Bevel);
+    (line.stroke, line.line) = (Some([1.0, 0.25, 0.25, 1.0]), l);
+    for s in [rect, ellipse, poly, line] {
+        h.apply(Command::Shape(s)).map_err(e)?;
+    }
+    lines.push(format!("shapes: {} tiles", tiles(&h, st)));
+    save(&dir.join("painted.png"), &h.document().flatten(&o).map_err(e)?)?;
+    let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+    lines.push(format!("steps: {}", names.join(", ")));
+    let script = h.take_script().ok_or("not recording")?;
+    let path = dir.join("session.json");
+    script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    let hashed = if script.has_hashes() { "with hashes" } else { "without hashes" };
+    lines.push(format!("session.json: {size} bytes, {} entries, {hashed}", script.len()));
     let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
     let mut played = doc.clone();
     back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;

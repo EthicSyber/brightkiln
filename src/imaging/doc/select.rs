@@ -630,49 +630,8 @@ impl Document {
         let px = self.sampled(wd.sample, threads)?;
         let fmt = self.mask_format();
         let m = top(fmt);
-        let seed = px[wd.y as usize * w + wd.x as usize];
-        let unit = if m == 255 { 1.0 } else { 257.0 };
-        let near = |p: &[u16; 4]| distance(p, &seed, unit) <= wd.tolerance;
-        let mut c = Codes::zero(w, h)?;
-        if !wd.contiguous {
-            for (o, p) in c.v.iter_mut().zip(&px) {
-                if near(p) {
-                    *o = m as u16;
-                }
-            }
-            return c.raster(fmt);
-        }
-        // a fill from the seed, row runs at a time
-        let mut todo = vec![(wd.x as usize, wd.y as usize)];
-        while let Some((x, y)) = todo.pop() {
-            let row = y * w;
-            if c.v[row + x] != 0 || !near(&px[row + x]) {
-                continue;
-            }
-            let (mut a, mut b) = (x, x);
-            while a > 0 && c.v[row + a - 1] == 0 && near(&px[row + a - 1]) {
-                a -= 1;
-            }
-            while b + 1 < w && c.v[row + b + 1] == 0 && near(&px[row + b + 1]) {
-                b += 1;
-            }
-            c.v[row + a..=row + b].iter_mut().for_each(|v| *v = m as u16);
-            let (lo, hi) = if wd.diagonal { (a.saturating_sub(1), (b + 1).min(w - 1)) } else { (a, b) };
-            for ny in [y.wrapping_sub(1), y + 1] {
-                if ny >= h {
-                    continue;
-                }
-                let nrow = ny * w;
-                let mut inside = false;
-                for nx in lo..=hi {
-                    let ok = c.v[nrow + nx] == 0 && near(&px[nrow + nx]);
-                    if ok && !inside {
-                        todo.push((nx, ny));
-                    }
-                    inside = ok;
-                }
-            }
-        }
+        let how = (wd.tolerance, wd.contiguous, wd.diagonal);
+        let c = region(&px, (w, h), (wd.x as usize, wd.y as usize), how, m)?;
         c.raster(fmt)
     }
 
@@ -848,6 +807,64 @@ fn check_tolerance(v: f32, what: &str) -> Result<(), ImagingError> {
     } else {
         Err(ImagingError::invalid(format!("a {what} is 0 to 255")))
     }
+}
+
+/// The pixels of `px` (RGBA codes of a `w` x `h` canvas) whose colour is within `tolerance` (8-bit units) of the
+/// colour at `seed`: joined to it by sides (or also corners, `diagonal`) when `contiguous`, else anywhere; codes of
+/// `m` where they are, 0 elsewhere. What the magic wand and the bucket fill select; `how` is the tolerance,
+/// `contiguous` and `diagonal`.
+pub(super) fn region(
+    px: &[[u16; 4]],
+    (w, h): (usize, usize),
+    seed: (usize, usize),
+    how: (f32, bool, bool),
+    m: u32,
+) -> Result<Codes, ImagingError> {
+    let (tolerance, contiguous, diagonal) = how;
+    let s = px[seed.1 * w + seed.0];
+    let unit = if m == 255 { 1.0 } else { 257.0 };
+    let near = |p: &[u16; 4]| distance(p, &s, unit) <= tolerance;
+    let mut c = Codes::zero(w, h)?;
+    if !contiguous {
+        for (o, p) in c.v.iter_mut().zip(px) {
+            if near(p) {
+                *o = m as u16;
+            }
+        }
+        return Ok(c);
+    }
+    // a fill from the seed, row runs at a time
+    let mut todo = vec![seed];
+    while let Some((x, y)) = todo.pop() {
+        let row = y * w;
+        if c.v[row + x] != 0 || !near(&px[row + x]) {
+            continue;
+        }
+        let (mut a, mut b) = (x, x);
+        while a > 0 && c.v[row + a - 1] == 0 && near(&px[row + a - 1]) {
+            a -= 1;
+        }
+        while b + 1 < w && c.v[row + b + 1] == 0 && near(&px[row + b + 1]) {
+            b += 1;
+        }
+        c.v[row + a..=row + b].iter_mut().for_each(|v| *v = m as u16);
+        let (lo, hi) = if diagonal { (a.saturating_sub(1), (b + 1).min(w - 1)) } else { (a, b) };
+        for ny in [y.wrapping_sub(1), y + 1] {
+            if ny >= h {
+                continue;
+            }
+            let nrow = ny * w;
+            let mut inside = false;
+            for nx in lo..=hi {
+                let ok = c.v[nrow + nx] == 0 && near(&px[nrow + nx]);
+                if ok && !inside {
+                    todo.push((nx, ny));
+                }
+                inside = ok;
+            }
+        }
+    }
+    Ok(c)
 }
 
 /// The largest sample difference in 8-bit units.

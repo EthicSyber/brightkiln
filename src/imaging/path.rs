@@ -1,4 +1,5 @@
-//! Paths and their coverage: the shapes selections and painting draw, filled with brightkiln's own rasterizer.
+//! Paths and their coverage: the shapes selections and painting draw, filled with brightkiln's own rasterizer, and
+//! their outlines stroked ([`Path::stroked`] with a [`LineStyle`]: width, [`Join`]s and [`Cap`]s).
 //!
 //! A [`Path`] is a set of subpaths made of lines and quadratic and cubic Bézier curves, plus rectangles, ellipses
 //! and polygons. For filling every subpath counts as closed. [`coverage`] gives, for each pixel of a rectangle,
@@ -51,6 +52,9 @@ const BAND: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Path {
     subs: Vec<Vec<[f64; 2]>>,
+    /// Whether each subpath was closed ([`Path::close`]): filling counts every subpath as closed, stroking only
+    /// these.
+    closed: Vec<bool>,
     /// The current subpath is open (lines go on from its last point).
     open: bool,
     /// The point the next subpath starts from after `close` (the closed subpath's first point).
@@ -96,6 +100,7 @@ impl Path {
             s.push(p);
         } else {
             self.subs.push(vec![p]);
+            self.closed.push(false);
             self.open = true;
         }
     }
@@ -179,6 +184,9 @@ impl Path {
     /// Closes the current subpath (a line back to its first point); the next line starts from that point.
     pub fn close(&mut self) {
         if self.open {
+            if let Some(c) = self.closed.last_mut() {
+                *c = true;
+            }
             self.open = false;
             self.start = self.subs.last().and_then(|s| s.first().copied());
         }
@@ -290,6 +298,326 @@ impl Path {
     /// Every edge (closing ones included), in path order.
     fn edges(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
         self.subs.iter().filter(|s| s.len() > 1).flat_map(|s| (0..s.len()).map(move |i| (s[i], s[(i + 1) % s.len()])))
+    }
+}
+
+// ------------------------------------------------------------------ stroking (0.34 2c2)
+
+/// The widest stroke.
+const MAX_WIDTH: f32 = 4096.0;
+
+/// How the outline of a stroke turns at a corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Join {
+    /// The two edges extended until they meet, unless the miter would be longer than `limit` times the width
+    /// (`1 / sin(φ / 2)` for an angle `φ` between the lines; 1 to 100): then [`Join::Bevel`].
+    Miter(f32),
+    /// An arc around the corner.
+    Round,
+    /// The two edges' ends joined by a straight line.
+    Bevel,
+}
+
+/// How an open line of a stroke ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Cap {
+    /// Square at the end point.
+    #[default]
+    Butt,
+    /// A half disc around the end point.
+    Round,
+    /// Square, half the width past the end point.
+    Square,
+}
+
+/// How a path is stroked ([`Path::stroked`]): its width and how it turns and ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct LineStyle {
+    /// The width in pixels, 0 to 4096 (default 1).
+    pub width: f32,
+    /// The joins (default a miter of limit 4).
+    pub join: Join,
+    /// The caps of open lines (default butt).
+    pub cap: Cap,
+}
+
+impl Default for LineStyle {
+    fn default() -> LineStyle {
+        LineStyle { width: 1.0, join: Join::Miter(4.0), cap: Cap::Butt }
+    }
+}
+
+impl LineStyle {
+    /// A style of this width, mitered joins (limit 4) and butt caps.
+    pub fn new(width: f32) -> LineStyle {
+        LineStyle { width, ..LineStyle::default() }
+    }
+
+    /// Checks the values: a width of 0 to 4096, a miter limit of 1 to 100.
+    pub fn check(&self) -> Result<(), ImagingError> {
+        if !(self.width.is_finite() && (0.0..=MAX_WIDTH).contains(&self.width)) {
+            return Err(ImagingError::invalid("a line's width is 0 to 4096 pixels"));
+        }
+        if let Join::Miter(l) = self.join {
+            if !(l.is_finite() && (1.0..=100.0).contains(&l)) {
+                return Err(ImagingError::invalid("a miter limit is 1 to 100"));
+            }
+        }
+        Ok(())
+    }
+}
+
+type P = [f64; 2];
+
+fn add(a: P, b: P) -> P {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+fn sub(a: P, b: P) -> P {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn mul(a: P, k: f64) -> P {
+    [a[0] * k, a[1] * k]
+}
+
+fn dot(a: P, b: P) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+fn cross(a: P, b: P) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn unit(a: P) -> P {
+    let l = dot(a, a).sqrt();
+    [a[0] / l, a[1] / l]
+}
+
+/// `a` turned a quarter (`(x, y)` to `(−y, x)`): the left normal of a direction.
+fn left(a: P) -> P {
+    [-a[1], a[0]]
+}
+
+/// The arc around `c` of radius `h` from direction `u` to `v` (unit vectors less than half a turn apart, the arc
+/// the shorter way), as points after its start, at most [`TOLERANCE`] from the arc (halved until then).
+fn arc(out: &mut Vec<P>, c: P, h: f64, u: P, v: P, depth: u32) {
+    let m = add(u, v);
+    let l = dot(m, m).sqrt();
+    if depth >= 24 || h * (1.0 - l / 2.0) <= TOLERANCE || l == 0.0 {
+        out.push(add(c, mul(v, h)));
+        return;
+    }
+    let m = [m[0] / l, m[1] / l];
+    arc(out, c, h, u, m, depth + 1);
+    arc(out, c, h, m, v, depth + 1);
+}
+
+/// The corner at `p` of a side of a stroke walked from direction `a` to direction `b` (its offset `h` along each
+/// direction's left normal), as points after the offset end of the line before it.
+fn corner(out: &mut Vec<P>, p: P, a: P, b: P, h: f64, join: Join) {
+    let (na, nb) = (left(a), left(b));
+    let (c, d) = (cross(a, b), dot(a, b));
+    if c == 0.0 && d > 0.0 {
+        out.push(add(p, mul(nb, h)));
+        return;
+    }
+    if c > 0.0 {
+        // the inner side: through the corner itself, so the outline never cuts into the stroke
+        out.push(p);
+        out.push(add(p, mul(nb, h)));
+        return;
+    }
+    match join {
+        Join::Bevel => out.push(add(p, mul(nb, h))),
+        Join::Miter(limit) => {
+            let k = 1.0 + dot(na, nb);
+            // the miter's length over the width is 1 / cos(θ / 2) = sqrt(2 / (1 + na·nb))
+            if k > 0.0 && 2.0 <= (limit as f64) * (limit as f64) * k {
+                out.push(add(p, mul(add(na, nb), h / k)));
+            }
+            out.push(add(p, mul(nb, h)));
+        }
+        Join::Round => {
+            if d < 0.0 {
+                // more than a quarter turn: through the direction of travel first
+                let m = if dot(add(na, nb), add(na, nb)) > 0.0 { unit(add(na, nb)) } else { a };
+                arc(out, p, h, na, m, 0);
+                arc(out, p, h, m, nb, 0);
+            } else {
+                arc(out, p, h, na, nb, 0);
+            }
+        }
+    }
+}
+
+/// The cap at end point `p` of a line going in direction `d`: from its left offset (already given) to its right.
+fn cap(out: &mut Vec<P>, p: P, d: P, h: f64, cap: Cap) {
+    let n = left(d);
+    match cap {
+        Cap::Butt => out.push(sub(p, mul(n, h))),
+        Cap::Square => {
+            let e = add(p, mul(d, h));
+            out.push(add(e, mul(n, h)));
+            out.push(sub(e, mul(n, h)));
+            out.push(sub(p, mul(n, h)));
+        }
+        Cap::Round => {
+            arc(out, p, h, n, d, 0);
+            arc(out, p, h, d, mul(n, -1.0), 0);
+        }
+    }
+}
+
+/// Twice a loop's signed area (the shoelace sum).
+fn twice_area(v: &[P]) -> f64 {
+    (0..v.len()).map(|i| cross(v[i], v[(i + 1) % v.len()])).sum()
+}
+
+/// A loop turned to wind positively (so that every part of an outline adds up under the nonzero rule, overlapping
+/// parts included).
+fn positive(mut v: Vec<P>) -> Vec<P> {
+    if twice_area(&v) < 0.0 {
+        v.reverse();
+    }
+    v
+}
+
+impl Path {
+    /// Adds a closed subpath of points already checked (no conversion).
+    fn add_raw(&mut self, pts: &[P]) {
+        if pts.len() < 3 || self.err.is_some() {
+            return;
+        }
+        if self.points + pts.len() > MAX_POINTS {
+            self.err = Some(format!("a path holds more than {MAX_POINTS} points"));
+            return;
+        }
+        self.open = false;
+        self.start = None;
+        for &p in pts {
+            self.push(p);
+        }
+        self.close();
+    }
+
+    /// The outline of the path stroked with `style`, as a path to fill (the nonzero rule): each subpath's lines
+    /// widened to `style.width`, centred on them, turning at corners by `style.join` (on the outer side; the inner
+    /// side goes through the corner) and, for subpaths not closed, ending in `style.cap`. A subpath of one point
+    /// (or of points all the same) is a dot for round and square caps (a disc, or a square on the axes) and nothing
+    /// for butt caps. Where the outline overlaps itself (inner corners of sharp turns, lines crossing or shorter than
+    /// the width) coverage counts the parts' sum, capped at 1, as for any path; every part winds the same way, so parts
+    /// of different subpaths add up rather than cancel. The path's own error, a bad style
+    /// or an outline of more than 2²⁰ points is kept as the result's error.
+    pub fn stroked(&self, style: &LineStyle) -> Path {
+        let mut out = Path::new();
+        if let Some(e) = &self.err {
+            out.err = Some(e.clone());
+            return out;
+        }
+        if let Err(e) = style.check() {
+            out.err = Some(e.message);
+            return out;
+        }
+        let h = style.width as f64 / 2.0;
+        if h == 0.0 {
+            return out;
+        }
+        for (s, &closed) in self.subs.iter().zip(&self.closed) {
+            // consecutive points the same count once (and the last when it is the first again, closed)
+            let mut pts: Vec<P> = Vec::with_capacity(s.len());
+            for &p in s {
+                if pts.last() != Some(&p) {
+                    pts.push(p);
+                }
+            }
+            if closed && pts.len() > 1 && pts.first() == pts.last() {
+                pts.pop();
+            }
+            // a closed back-and-forth is the line with its joins as caps
+            let (closed, end) = match (closed && pts.len() == 2, style.join) {
+                (true, Join::Round) => (false, Cap::Round),
+                (true, _) => (false, Cap::Butt),
+                _ => (closed, style.cap),
+            };
+            match pts.len() {
+                0 => {}
+                1 => {
+                    let p = pts[0];
+                    match end {
+                        Cap::Butt => {}
+                        Cap::Square => out.add_raw(&positive(vec![
+                            [p[0] - h, p[1] - h],
+                            [p[0] + h, p[1] - h],
+                            [p[0] + h, p[1] + h],
+                            [p[0] - h, p[1] + h],
+                        ])),
+                        Cap::Round => {
+                            let mut v = vec![[p[0] + h, p[1]]];
+                            let q = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]];
+                            for w in q.windows(2) {
+                                arc(&mut v, p, h, w[0], w[1], 0);
+                            }
+                            v.pop();
+                            out.add_raw(&positive(v));
+                        }
+                    }
+                }
+                n => {
+                    let segs = if closed { n } else { n - 1 };
+                    let dirs: Vec<P> = (0..segs).map(|i| unit(sub(pts[(i + 1) % n], pts[i]))).collect();
+                    if closed {
+                        // two loops: the left side forwards, the right side backwards
+                        let mut l = Vec::new();
+                        for i in 0..n {
+                            let (a, b) = (dirs[(i + segs - 1) % segs], dirs[i]);
+                            l.push(add(pts[i], mul(left(a), h)));
+                            corner(&mut l, pts[i], a, b, h, style.join);
+                        }
+                        let mut r = Vec::new();
+                        for i in (0..n).rev() {
+                            let (a, b) = (mul(dirs[i], -1.0), mul(dirs[(i + segs - 1) % segs], -1.0));
+                            r.push(add(pts[i], mul(left(a), h)));
+                            corner(&mut r, pts[i], a, b, h, style.join);
+                        }
+                        // the two loops wind opposite ways (a ring): the larger one positively
+                        let (al, ar) = (twice_area(&l), twice_area(&r));
+                        if (if al.abs() >= ar.abs() { al } else { ar }) < 0.0 {
+                            l.reverse();
+                            r.reverse();
+                        }
+                        out.add_raw(&l);
+                        out.add_raw(&r);
+                    } else {
+                        // one loop: the left side, the end cap, the right side back, the start cap
+                        let mut v = vec![add(pts[0], mul(left(dirs[0]), h))];
+                        for i in 1..n - 1 {
+                            v.push(add(pts[i], mul(left(dirs[i - 1]), h)));
+                            corner(&mut v, pts[i], dirs[i - 1], dirs[i], h, style.join);
+                        }
+                        let last = dirs[segs - 1];
+                        v.push(add(pts[n - 1], mul(left(last), h)));
+                        cap(&mut v, pts[n - 1], last, h, end);
+                        for i in (1..n - 1).rev() {
+                            let (a, b) = (mul(dirs[i], -1.0), mul(dirs[i - 1], -1.0));
+                            v.push(add(pts[i], mul(left(a), h)));
+                            corner(&mut v, pts[i], a, b, h, style.join);
+                        }
+                        v.push(sub(pts[0], mul(left(dirs[0]), h)));
+                        cap(&mut v, pts[0], mul(dirs[0], -1.0), h, end);
+                        v.pop();
+                        out.add_raw(&positive(v));
+                    }
+                }
+            }
+            if out.err.is_some() {
+                break;
+            }
+        }
+        out
     }
 }
 
