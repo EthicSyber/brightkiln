@@ -240,3 +240,9 @@ name = "session_script"
 path = "fuzz_targets/session_script.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "path_coverage"
+path = "fuzz_targets/path_coverage.rs"
+test = false
+doc = false

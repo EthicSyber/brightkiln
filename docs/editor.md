@@ -7,7 +7,8 @@ with the same results in all three. This guide covers that library as it grows; 
 layers, groups, masks, clipping, adjustment layers, and drawing them (all of it, a part, or only what changed),
 their **files**: brightkiln's own `.bkimage` format, image files imported as documents, and exports; and their
 **history**: every change as a command that can be undone and redone, in named steps, recorded as **session
-scripts** that play back onto a document.
+scripts** that play back onto a document; and **selections**: a grey mask over the canvas, made from shapes,
+colours and layers, that the editing tools work inside.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
@@ -16,7 +17,9 @@ The editor_lab demo is a complete program in each language ([Rust](../examples/e
 draws it whole and in part, hides a layer and counts the tiles that changed, and turns it to 16 bits; then it saves
 it as a `.bkimage` file and reads it back, imports an image file, and exports the document flattened and layer by
 layer; and it edits a copy in named steps, then undoes and redoes some of them, recording the session as a script
-that it saves and plays back. The three write the same files byte for byte. Every example below is run by the test suite.
+that it saves and plays back; and it makes a selection in named steps (an ellipse, a rectangle added, a lasso
+taken out, the magic wand, grown and feathered), masks a layer with it and plays that session back too. The three
+write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -41,6 +44,7 @@ that it saves and plays back. The three write the same files byte for byte. Ever
 | undo and redo | `undo`, `redo` | `bk_img_doc_undo`, `_redo` | `undo`, `redo` |
 | a session script | `Script` (`History::record`, `take_script`) | `BkImgScript *` (`bk_img_doc_record_start`, `_take`) | `Script` (`start_recording`, `take_script`, `record`) |
 | playing one | `Script::play`, `play_document` | `bk_img_script_play` | `Script.play` |
+| the selection | `selection`, `select` (`SelectOp`, `Combine`) | `bk_img_doc_selection`, `bk_img_doc_select_*` | `selection`, `select_*` |
 
 ## Documents and layers
 
@@ -588,6 +592,136 @@ int main(void) {
 }
 ```
 
+## Selections
+
+The **selection** is a grey mask over the whole canvas at the document's depth: its value at a pixel says how
+much of that pixel the editing tools change (the largest code: all of it). A document holds one selection, or
+none (`Document::selection` gives `None`), and then the tools work on the whole canvas. Changing the selection
+changes no pixels, so it marks no canvas tiles; `selection_stamp` tells a view when to draw its outline again. It
+goes through the history like every change (a step of its own, named after what was done), is recorded in
+session scripts, is converted when the document's depth changes, and is kept in `.bkimage` files (OpenRaster and
+PSD files leave it out).
+
+A selection is made, then met with the one there is by a **combine**: `replace` (the default), `add` (the larger
+value of the two), `subtract` (the old value times one minus the new, rounded to the nearest code) or `intersect`
+(the smaller value). With nothing selected, adding is making and subtracting or intersecting gives nothing. The
+ways to make one, all from Rust's `SelectOp`:
+
+- **rectangles, ellipses, polygons and the lasso**, in canvas pixels with any fraction, antialiased (a pixel's
+  value is the area of the shape inside it) or not (by the pixel's centre). Shapes are filled by brightkiln's own
+  rasterizer ([`imaging::path`](#the-coverage-rasterizer)) with the nonzero rule: a lasso drawn in a figure eight
+  selects both loops, and a loop drawn over itself counts once.
+- the **magic wand** at a pixel: the pixels none of whose four samples differs from that pixel's by more than the
+  **tolerance** (0 to 255 in 8-bit units at both depths, 32 by default; pixels of alpha 0 count as all zero),
+  joined to it through such pixels (`contiguous`, the default: by their sides, or also their corners with
+  `diagonal`) or anywhere on the canvas. Colours are read from the merged image (the document as drawn) or from
+  one pixel layer's own pixels (`Sample::Layer`: transparent where it has none).
+- a **colour range**: every pixel whose largest sample difference `d` from a colour is at most the tolerance is
+  selected fully, and beyond it the value falls linearly to 0 at `tolerance + softness`.
+- a pixel layer's **alpha**, or a layer's **mask** (its outside value outside it), at their places on the canvas;
+  or any canvas-sized raster given as the mask (`SelectOp::Set`; colour turned to grey by luma).
+
+And the ways to change the selection there is (they take no combine):
+
+- **select all**, **deselect**, **invert** (one minus the selection; with none, everything);
+- **grow** and **shrink** by a radius (0 to 500): the largest or smallest value within a disc of that radius
+  (`dx² + dy² ≤ r²`), counting only pixels on the canvas, so shrinking does not wear away the canvas's edge;
+- **feather** by a radius (0 to 1000): a Gaussian blur of standard deviation `r / 2` on the stored values, the
+  canvas's edge pixels extended;
+- **border** of a width (1 to 200): grown by `ceil(w / 2)`, minus shrunk by `floor(w / 2)`.
+
+A selection also becomes a layer's **mask** (`selection_to_mask`: canvas-sized at the origin) or a pixel layer's
+**alpha** (`selection_to_alpha`: the colour kept, 0 outside the canvas). Both refuse a locked layer, as every
+editing tool does (the document's own calls do not check the lock).
+
+```rust
+use brightkiln::imaging::doc::{Combine, Document, History, Layer, SelectOp, Wand};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let mut doc = Document::new(8, 4, Depth::U8).unwrap();
+let blue = Raster::from_bytes(8, 4, PixelFormat::RGBA8, &[0, 0, 255, 255].repeat(32)).unwrap();
+let id = doc.push(Layer::pixels("blue", blue)).unwrap();
+let mut h = History::new(doc, Default::default());
+// half of pixel 0, all of pixels 1 and 2, half of pixel 3, on row 0
+h.select(SelectOp::Rect { x: 0.5, y: 0.0, w: 3.0, h: 1.0, antialias: true }, Combine::Replace).unwrap();
+assert_eq!(h.document().selection().unwrap().to_bytes()[..5], [128, 255, 255, 128, 0]);
+h.select(SelectOp::Rect { x: 2.0, y: 0.0, w: 6.0, h: 1.0, antialias: true }, Combine::Subtract).unwrap();
+assert_eq!(h.document().selection().unwrap().to_bytes()[..5], [128, 255, 0, 0, 0]);
+// the wand on the blue canvas selects all of it
+h.select(SelectOp::Wand(Wand::at(5, 2)), Combine::Add).unwrap();
+assert!(h.document().selection().unwrap().to_bytes().iter().all(|&v| v == 255));
+h.select(SelectOp::Shrink(1), Combine::Replace).unwrap(); // the canvas's edge stays
+h.selection_to_mask(id).unwrap();
+let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+assert_eq!(names, ["select rectangle", "select rectangle", "magic wand", "selection to mask"]);
+```
+
+From Python the same calls are `Document` methods, with combines by name:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(8, 4)
+doc.add_pixels(imaging.Raster.from_bytes(8, 4, imaging.RGBA8, bytes([0, 0, 255, 255]) * 32), "blue")
+doc.history_on()
+doc.select_rect(0.5, 0, 3, 1)
+assert list(doc.selection.tobytes()[:5]) == [128, 255, 255, 128, 0]
+doc.select_rect(2, 0, 6, 1, combine="subtract")
+doc.feather_selection(2)
+doc.select_wand(5, 2, tolerance=10, combine="add")  # the canvas is one colour
+assert set(doc.selection.tobytes()) == {255}
+doc.undo()
+doc.deselect()
+assert doc.selection is None
+assert [s.name for s in doc.history.steps] == ["select rectangle", "select rectangle", "feather selection",
+                                               "deselect"]
+```
+
+In C every change is a call of its own (`bk_img_doc_select_rect`, `_ellipse`, `_polygon`, `_lasso`, `_wand`,
+`_color_range`, `_from_layer`, `_all`, `_none`, `_invert`, `_grow`, `_shrink`, `_feather`, `_border`), combines are
+`BK_IMG_SELECT_REPLACE`, `_ADD`, `_SUBTRACT` and `_INTERSECT`, and the wand's and colour range's settings are JSON
+text as a session script writes them:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(8, 4, BK_IMG_DEPTH_U8, &doc);
+    bk_img_doc_history_on(doc, NULL);
+    bk_img_doc_select_ellipse(doc, 0, 0, 8, 4, BK_IMG_SELECT_REPLACE, 1);
+    const float tri[] = {0, 0, 8, 0, 0, 4};
+    bk_img_doc_select_polygon(doc, tri, 3, BK_IMG_SELECT_INTERSECT, 0);
+    const char *wand = "{\"tolerance\": 0, \"contiguous\": false}";
+    bk_img_doc_select_wand(doc, 0, 0, wand, strlen(wand), BK_IMG_SELECT_ADD);
+    BkImgRaster *mask = NULL;
+    bk_img_doc_selection(doc, &mask);
+    uint8_t v[32];
+    BkImgPixelFormat grey = {BK_IMG_MODE_GREY, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    bk_img_raster_read(mask, NULL, &grey, v, sizeof v, 8);
+    bk_img_raster_free(mask);
+    bk_img_doc_select_none(doc);
+    BkImgRaster *none = NULL;
+    bk_img_doc_selection(doc, &none);
+    bk_img_doc_free(doc);
+    /* the canvas is one colour (transparent): the wand added everything */
+    return v[0] == 255 && v[31] == 255 && none == NULL ? 0 : 1;
+}
+```
+
+### The coverage rasterizer
+
+Shapes are filled by `imaging::path` (Rust only for now): a `Path` of lines, quadratic and cubic curves,
+rectangles, ellipses and polygons, and `coverage`, which gives each pixel of a rectangle the area of the path
+inside it, each part counted by its winding number and the total's magnitude capped at 1 (exact for a shape whose
+outline does not cross itself), or without antialiasing 1 where the winding number at the pixel's centre is not 0.
+Curves become lines at most 1/64 pixel from them, and ellipses go through points exactly on them (no
+trigonometry); only additions, multiplications, divisions and square roots are used, so the results are the same
+on every machine. A path takes at most 2²⁰ points, coordinates up to 2²⁴, and edges crossing at most 2³¹ pixel
+rows in all; beyond that it fails cleanly.
+
 ## Files
 
 A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,
@@ -927,6 +1061,7 @@ A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks
 | `PREV` | optional: the flattened document as an 8-bit RGBA PNG, kept right after the manifest so browsers read nothing more |
 | `BLOB` | a metadata byte string (ICC profile, EXIF, kept PNG chunks and JPEG segments): its number (`u32`), then the bytes |
 | `TILE` | one 256-pixel tile of one raster: the raster's number and the tile's (`u32`, row by row), the scheme (1), 3 zero bytes, then the tile's rows, each after a PNG filter byte, compressed with raw DEFLATE; samples are little-endian; tiles all zero are left out |
+| `SELN` | optional, only when the document has a selection (even an empty one): for each of its tiles that is not all zero, the tile's number and its length (`u32`), then the tile as a `TILE` holds it from the scheme byte on; a reader that does not know it skips it with a warning |
 | `END ` | last, empty |
 
 Rasters are numbered as the manifest meets them, depth first: a pixel layer's pixels (RGBA at the document's

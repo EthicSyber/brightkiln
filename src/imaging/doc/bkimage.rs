@@ -5,7 +5,9 @@
 //! type to the end of the body). Flags bit 0 says a reader that does not know the type must refuse the file.
 //! Chunks: `HEAD` (first: version, size, depth), `MANI` (the JSON manifest: layer tree, metadata fields, raster
 //! sizes), `PREV` (optional: a flattened PNG), `BLOB` (byte strings of the metadata, by index), `TILE` (one
-//! 256-pixel tile of one raster: PNG row filters, then raw DEFLATE; tiles all zero are left out) and `END ` (last).
+//! 256-pixel tile of one raster: PNG row filters, then raw DEFLATE; tiles all zero are left out), `SELN` (optional,
+//! only when the document has a selection: its tiles that are not all zero, each `tile[u32] length[u32]` and the
+//! tile as a `TILE` holds it, scheme byte first) and `END ` (last).
 
 use super::{Content, Document, Layer, LayerId, LayerMask, LoadOptions, Preview, SaveOptions};
 use crate::compress::{self, crc32_update, InflateOptions};
@@ -269,18 +271,21 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
     let bodies = runner.items(jobs.len(), |i| {
         let (ri, t) = jobs[i];
         let r = held[ri as usize].raster;
-        let rect = r.tile_rect(t as usize);
-        let bpp = r.format().bytes_per_pixel();
-        let data = le_bytes(r.tile(t as usize), depth);
-        let filtered = filter_tile(&data, rect.w as usize * bpp, bpp);
-        let z = compress::deflate(&filtered, compress::Format::Raw, o.level)
-            .map_err(|e| ImagingError::invalid(format!("compressing a tile: {e}")))?;
-        let mut body = Vec::with_capacity(z.len() + 12);
+        let z = pack(r, t as usize, depth, o.level)?;
+        let mut body = Vec::with_capacity(z.len() + 8);
         body.extend_from_slice(&ri.to_le_bytes());
         body.extend_from_slice(&t.to_le_bytes());
-        body.extend_from_slice(&[SCHEME_FILTERED, 0, 0, 0]);
         body.extend_from_slice(&z);
         Ok(body)
+    })?;
+    // the selection's tiles, the same way
+    let sel_jobs: Vec<u32> = match &doc.sel {
+        Some(r) => (0..r.tile_count()).filter(|&t| r.tile(t).iter().any(|&b| b != 0)).map(|t| t as u32).collect(),
+        None => Vec::new(),
+    };
+    let sel_bodies = runner.items(sel_jobs.len(), |i| {
+        let r = doc.sel.as_ref().expect("a selection");
+        pack(r, sel_jobs[i] as usize, depth, o.level)
     })?;
     let prev = match preview(doc, o)? {
         Some(r) => Some(png::encode(&r, &png::EncodeOptions::default())?),
@@ -309,8 +314,127 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
     for b in &bodies {
         put_chunk(&mut out, b"TILE", REQUIRED, b)?;
     }
+    if doc.sel.is_some() {
+        let mut body = Vec::new();
+        for (t, b) in sel_jobs.iter().zip(&sel_bodies) {
+            body.extend_from_slice(&t.to_le_bytes());
+            body.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            body.extend_from_slice(b);
+        }
+        put_chunk(&mut out, b"SELN", 0, &body)?;
+    }
     put_chunk(&mut out, b"END ", REQUIRED, &[])?;
     Ok(out)
+}
+
+/// A tile as `TILE` and `SELN` hold it: the scheme byte (and three zeros), then its filtered rows deflated.
+fn pack(r: &Raster, t: usize, depth: Depth, level: u8) -> Result<Vec<u8>, ImagingError> {
+    let rect = r.tile_rect(t);
+    let bpp = r.format().bytes_per_pixel();
+    let data = le_bytes(r.tile(t), depth);
+    let filtered = filter_tile(&data, rect.w as usize * bpp, bpp);
+    let z = compress::deflate(&filtered, compress::Format::Raw, level)
+        .map_err(|e| ImagingError::invalid(format!("compressing a tile: {e}")))?;
+    let mut body = Vec::with_capacity(z.len() + 4);
+    body.extend_from_slice(&[SCHEME_FILTERED, 0, 0, 0]);
+    body.extend_from_slice(&z);
+    Ok(body)
+}
+
+/// A tile's pixels from what [`pack`] made (`what` names it in errors).
+fn unpack(shell: &Raster, t: usize, body: &[u8], depth: Depth, what: &str, at: u64) -> Result<Vec<u8>, ImagingError> {
+    let bad = |msg: String| ImagingError::format(msg).at(at);
+    if body.len() < 4 {
+        return Err(bad(format!("{what} is too short")));
+    }
+    if body[0] != SCHEME_FILTERED {
+        return Err(bad(format!("{what}: tile scheme {} is for a newer brightkiln", body[0])));
+    }
+    let rect = shell.tile_rect(t);
+    let bpp = shell.format().bytes_per_pixel();
+    let row = rect.w as usize * bpp;
+    let want = rect.h as usize * (row + 1);
+    let io = InflateOptions {
+        limits: compress::Limits { max_output: want as u64, ..compress::Limits::default() },
+        ..InflateOptions::new(compress::Format::Raw)
+    };
+    let data = compress::inflate_with(&body[4..], &io).map_err(|e| bad(format!("{what}: {e}")))?;
+    if data.len() != want {
+        return Err(bad(format!("{what}: {} bytes where {want} were expected", data.len())));
+    }
+    let mut px = Vec::new();
+    px.try_reserve_exact(rect.h as usize * row).map_err(|_| ImagingError::limit("not enough memory"))?;
+    let mut prev = vec![0u8; row];
+    for y in 0..rect.h as usize {
+        let line = &data[y * (row + 1)..(y + 1) * (row + 1)];
+        let mut cur = line[1..].to_vec();
+        if !unfilter(line[0], bpp, &mut cur, &prev) {
+            return Err(bad(format!("{what}: unknown row filter {}", line[0])));
+        }
+        px.extend_from_slice(&cur);
+        prev = cur;
+    }
+    if cfg!(target_endian = "big") && depth == Depth::U16 {
+        for p in px.as_chunks_mut::<2>().0 {
+            p.swap(0, 1);
+        }
+    }
+    Ok(px)
+}
+
+/// The selection a `SELN` chunk holds.
+fn selection_of(c: &Chunk<'_>, w: u32, h: u32, depth: Depth, threads: usize) -> Result<Raster, ImagingError> {
+    let shell = Raster::shell(w, h, doc_mask_format(depth))?;
+    let b = c.body;
+    let mut recs: Vec<(usize, &[u8])> = Vec::new();
+    let mut seen = vec![false; shell.tile_count()];
+    let mut i = 0usize;
+    while i < b.len() {
+        if b.len() - i < 8 {
+            return Err(ImagingError::format("the SELN chunk is cut short").at(c.at + i as u64));
+        }
+        let (t, n) = (u32_at(b, i) as usize, u32_at(b, i + 4) as usize);
+        if t >= seen.len() || seen[t] {
+            return Err(
+                ImagingError::format(format!("the selection has no tile {t}, or holds it twice")).at(c.at + i as u64)
+            );
+        }
+        seen[t] = true;
+        if b.len() - i - 8 < n {
+            return Err(ImagingError::format("the SELN chunk is cut short").at(c.at + i as u64));
+        }
+        recs.push((t, &b[i + 8..i + 8 + n]));
+        i += 8 + n;
+    }
+    let decoded = Runner::new(threads).items(recs.len(), |k| {
+        let (t, body) = recs[k];
+        unpack(&shell, t, body, depth, &format!("tile {t} of the selection"), c.at)
+    })?;
+    let mut data: Vec<Option<Vec<u8>>> = vec![None; shell.tile_count()];
+    for ((t, _), px) in recs.iter().zip(decoded) {
+        data[*t] = Some(px);
+    }
+    let bpp = shell.format().bytes_per_pixel();
+    let mut zeros: HashMap<usize, Arc<Vec<u8>>> = HashMap::new();
+    let mut ts = Vec::with_capacity(data.len());
+    for (t, d) in data.into_iter().enumerate() {
+        ts.push(match d {
+            Some(px) => Arc::new(px),
+            None => {
+                let r = shell.tile_rect(t);
+                let n = r.w as usize * r.h as usize * bpp;
+                match zeros.get(&n) {
+                    Some(z) => z.clone(),
+                    None => {
+                        let z = Arc::new(crate::imaging::raster::alloc_zeroed(n)?);
+                        zeros.insert(n, z.clone());
+                        z
+                    }
+                }
+            }
+        });
+    }
+    Ok(shell.with_tiles(ts))
 }
 
 // ------------------------------------------------------------------ reading
@@ -394,7 +518,7 @@ fn crc_check(c: &Chunk<'_>, o: &OpenOptions, warnings: &mut Vec<ImagingError>) -
         return Ok(true);
     }
     let e = ImagingError::format(format!("chunk {} is damaged (its CRC does not match)", name(&c.kind))).at(c.at);
-    let soft = matches!(&c.kind, b"TILE" | b"PREV");
+    let soft = matches!(&c.kind, b"TILE" | b"PREV" | b"SELN");
     if soft && o.allow_partial && !o.strict {
         warnings.push(e);
         Ok(false)
@@ -479,6 +603,7 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
     let mut blobs: HashMap<u32, &[u8]> = HashMap::new();
     let mut blob_bytes = 0u64;
     let mut tiles: Vec<&Chunk<'_>> = Vec::new();
+    let mut sel: Option<&Chunk<'_>> = None;
     for c in &all[1..] {
         match &c.kind {
             b"HEAD" => return Err(ImagingError::format("a second HEAD chunk").at(c.at)),
@@ -521,6 +646,14 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
             }
             b"END " => {
                 crc_check(c, o, &mut warnings)?;
+            }
+            b"SELN" => {
+                if sel.is_some() {
+                    return Err(ImagingError::format("a second SELN chunk").at(c.at));
+                }
+                if crc_check(c, o, &mut warnings)? {
+                    sel = Some(c);
+                }
             }
             k => {
                 if c.flags & REQUIRED != 0 {
@@ -606,37 +739,7 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
     let decoded = runner.items(jobs.len(), |i| {
         let (ri, t, c) = jobs[i];
         let s = &shells[ri as usize];
-        let rect = s.tile_rect(t as usize);
-        let bpp = s.format().bytes_per_pixel();
-        let row = rect.w as usize * bpp;
-        let want = rect.h as usize * (row + 1);
-        let io = InflateOptions {
-            limits: compress::Limits { max_output: want as u64, ..compress::Limits::default() },
-            ..InflateOptions::new(compress::Format::Raw)
-        };
-        let bad = |msg: String| ImagingError::format(format!("tile {t} of raster {ri}: {msg}")).at(c.at);
-        let data = compress::inflate_with(&c.body[12..], &io).map_err(|e| bad(e.to_string()))?;
-        if data.len() != want {
-            return Err(bad(format!("{} bytes where {want} were expected", data.len())));
-        }
-        let mut px = Vec::new();
-        px.try_reserve_exact(rect.h as usize * row).map_err(|_| ImagingError::limit("not enough memory"))?;
-        let mut prev = vec![0u8; row];
-        for y in 0..rect.h as usize {
-            let line = &data[y * (row + 1)..(y + 1) * (row + 1)];
-            let mut cur = line[1..].to_vec();
-            if !unfilter(line[0], bpp, &mut cur, &prev) {
-                return Err(bad(format!("unknown row filter {}", line[0])));
-            }
-            px.extend_from_slice(&cur);
-            prev = cur;
-        }
-        if cfg!(target_endian = "big") && depth == Depth::U16 {
-            for p in px.as_chunks_mut::<2>().0 {
-                p.swap(0, 1);
-            }
-        }
-        Ok(px)
+        unpack(s, t as usize, &c.body[8..], depth, &format!("tile {t} of raster {ri}"), c.at)
     })?;
     let mut tile_data: Vec<Vec<Option<Vec<u8>>>> = shells.iter().map(|s| vec![None; s.tile_count()]).collect();
     for ((ri, t, _), px) in jobs.iter().zip(decoded) {
@@ -673,7 +776,10 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
     for l in &m.layers {
         layers.push(layer_of(l, &mut rasters)?);
     }
-    let doc = Document::assemble(w, h, depth, meta, layers, m.next_id).map_err(|e| e.at(mc.at))?;
+    let mut doc = Document::assemble(w, h, depth, meta, layers, m.next_id).map_err(|e| e.at(mc.at))?;
+    if let Some(c) = sel {
+        doc.set_selection(Some(selection_of(c, w, h, depth, o.threads)?));
+    }
     Ok((doc, warnings))
 }
 

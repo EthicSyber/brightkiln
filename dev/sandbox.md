@@ -650,3 +650,19 @@ GitHub). None of this applies on the maintainer's Mac.
   a 1 byte; `-max_len=65536`): 18 845 runs in 10 minutes, no failure. `bkimage_roundtrip` (`doc_fix` grew):
   1 747 runs in 2 minutes, no failure.
 
+
+## Selections (0.34, 2b)
+
+- The setup job (apt, pip, cbindgen, cargo-fuzz, `cargo check`) took about 5 minutes from a fresh sandbox.
+- A `pub` field added to a struct the tests build with a literal (`PlayOptions { cancel }`) breaks those tests
+  (`missing field`): settings that may grow belong elsewhere (the tools' threads went on `History`). Likewise a
+  `#[non_exhaustive]` struct cannot be built with a literal from `tests/` or the fuzz targets: start from its
+  `Default` and set fields.
+- Python: a `Raster`'s bytes are `tobytes()`; option text from a dict is `imaging._text` (`_encode_text` is the
+  codecs' own, keyed by format).
+- Demo and example steps that change nothing make no step (a wand intersected with a canvas of one colour, a
+  feather of an all-selected mask with its edges extended): check the step names an example lists by running it.
+- `rustfmt` given `src/lib.rs` formats every module under it: give it only the files the piece changed.
+- The whole-canvas reference test of every op (40 documents x 12 ops at both depths) passed on its first run,
+  as did the random sessions mixing selections with every other command: the checks are cheap, keep them for
+  painting.

@@ -16,6 +16,34 @@ _P, _S, _U, _B = c_void_p, c_size_t, c_uint32, c_char_p
 _PS, _PU, _PP, _PQ = POINTER(c_size_t), POINTER(c_uint32), POINTER(c_void_p), POINTER(c_uint64)
 
 
+_COMBINES = {"replace": 0, "add": 1, "subtract": 2, "intersect": 3}
+
+
+def _combine(c):
+    v = _COMBINES.get(c)
+    if v is None:
+        raise ValueError(f"combine is \"replace\", \"add\", \"subtract\" or \"intersect\", not {c!r}")
+    return v
+
+
+def _points(points):
+    flat = []
+    for p in points:
+        x, y = p
+        flat += [float(x), float(y)]
+    return (c_float * len(flat))(*flat), len(flat) // 2
+
+
+def _layer_id(layer):
+    """A layer's id: 0 for None, a `Layer`'s own, or a number."""
+    if layer is None:
+        return 0
+    i = getattr(layer, "id", layer)
+    if not isinstance(i, int) or i < 0:
+        raise TypeError("a layer is an imaging.Layer, its id or None")
+    return i
+
+
 class _NewLayer(Structure):
     _fields_ = [("parent", c_uint64), ("index", c_size_t), ("name", c_char_p), ("name_len", c_size_t)]
 
@@ -138,6 +166,29 @@ _sig.update({
     "bk_img_script_info": [_P, _PU, _PU, _PU, _PS],
     "bk_img_script_new_document": [_P, _PP],
     "bk_img_script_free": [_P],
+})
+_PF = POINTER(c_float)
+_sig.update({
+    "bk_img_doc_selection": [_P, _PP],
+    "bk_img_doc_selection_stamp": [_P, _PQ],
+    "bk_img_doc_set_selection": [_P, _P, _U],
+    "bk_img_doc_select_rect": [_P, c_float, c_float, c_float, c_float, _U, c_uint8],
+    "bk_img_doc_select_ellipse": [_P, c_float, c_float, c_float, c_float, _U, c_uint8],
+    "bk_img_doc_select_polygon": [_P, _PF, _S, _U, c_uint8],
+    "bk_img_doc_select_lasso": [_P, _PF, _S, _U, c_uint8],
+    "bk_img_doc_select_wand": [_P, c_int32, c_int32, _B, _S, _U],
+    "bk_img_doc_select_color_range": [_P, _B, _S, _U],
+    "bk_img_doc_select_from_layer": [_P, c_uint64, _U, _U],
+    "bk_img_doc_select_all": [_P],
+    "bk_img_doc_select_none": [_P],
+    "bk_img_doc_select_invert": [_P],
+    "bk_img_doc_select_grow": [_P, _U],
+    "bk_img_doc_select_shrink": [_P, _U],
+    "bk_img_doc_select_feather": [_P, c_float],
+    "bk_img_doc_select_border": [_P, _U],
+    "bk_img_doc_selection_to_mask": [_P, c_uint64],
+    "bk_img_doc_selection_to_alpha": [_P, c_uint64],
+    "bk_img_doc_set_threads": [_P, _U],
 })
 for _n in _sig:
     _fn = getattr(_L, _n)
@@ -512,6 +563,117 @@ class Document:
             yield rec
         finally:
             rec.script = self.take_script()
+
+    # ---------------------------------------------------------------- selections (2b)
+
+    @property
+    def selection(self):
+        """The selection: a canvas-sized grey `Raster` at the document's depth (a copy), or None when nothing is
+        selected. Set a `Raster` (converted to grey) or None (deselect)."""
+        h = c_void_p()
+        _check(_L.bk_img_doc_selection(self._handle, ctypes.byref(h)))
+        return Raster._adopt(h.value) if h.value else None
+
+    @selection.setter
+    def selection(self, mask):
+        self.set_selection(mask)
+
+    @property
+    def selection_stamp(self):
+        """The stamp of the selection's latest change (a selection change marks no canvas tiles)."""
+        s = c_uint64()
+        _check(_L.bk_img_doc_selection_stamp(self._handle, ctypes.byref(s)))
+        return s.value
+
+    def set_selection(self, mask, combine="replace"):
+        """Sets the selection to a canvas-sized `Raster` mask met with the one there is by `combine` ("replace",
+        "add", "subtract" or "intersect"); None deselects."""
+        if mask is not None and not isinstance(mask, Raster):
+            raise TypeError("a selection is an imaging.Raster or None")
+        _check(_L.bk_img_doc_set_selection(self._handle, mask._handle if mask is not None else None,
+                                           _combine(combine)))
+
+    def select_rect(self, x, y, width, height, combine="replace", antialias=True):
+        """Selects a rectangle (canvas pixels, any fraction), antialiased (edges by covered area) or not."""
+        _check(_L.bk_img_doc_select_rect(self._handle, float(x), float(y), float(width), float(height),
+                                         _combine(combine), 1 if antialias else 0))
+
+    def select_ellipse(self, x, y, width, height, combine="replace", antialias=True):
+        """Selects the ellipse filling the rectangle ``(x, y, width, height)``."""
+        _check(_L.bk_img_doc_select_ellipse(self._handle, float(x), float(y), float(width), float(height),
+                                            _combine(combine), 1 if antialias else 0))
+
+    def select_polygon(self, points, combine="replace", antialias=True):
+        """Selects the closed polygon through `points` (``(x, y)`` pairs; the nonzero rule)."""
+        a, n = _points(points)
+        _check(_L.bk_img_doc_select_polygon(self._handle, a, n, _combine(combine), 1 if antialias else 0))
+
+    def select_lasso(self, points, combine="replace", antialias=True):
+        """The lasso: `select_polygon` through the points drawn, as a step named "lasso"."""
+        a, n = _points(points)
+        _check(_L.bk_img_doc_select_lasso(self._handle, a, n, _combine(combine), 1 if antialias else 0))
+
+    def select_wand(self, x, y, tolerance=32, contiguous=True, diagonal=False, layer=None, combine="replace"):
+        """The magic wand at canvas pixel (`x`, `y`): the pixels whose four samples are each within `tolerance`
+        (0 to 255 in 8-bit units) of its colour, joined to it (`contiguous`; through corners too with `diagonal`)
+        or anywhere; colours read from `layer` (a pixel `Layer`) or, None, the merged image."""
+        t = _text({"tolerance": tolerance, "contiguous": bool(contiguous), "diagonal": bool(diagonal),
+                   "layer": _layer_id(layer)})
+        _check(_L.bk_img_doc_select_wand(self._handle, int(x), int(y), t, len(t), _combine(combine)))
+
+    def select_color_range(self, color, tolerance=32, softness=0, layer=None, combine="replace"):
+        """Selects every pixel by how near its colour is to `color` (straight RGBA from 0 to 1): fully within
+        `tolerance`, falling to nothing over `softness` beyond it (both 0 to 255)."""
+        t = _text({"color": [float(c) for c in color], "tolerance": tolerance, "softness": softness,
+                   "layer": _layer_id(layer)})
+        _check(_L.bk_img_doc_select_color_range(self._handle, t, len(t), _combine(combine)))
+
+    def select_from_layer(self, layer, source="alpha", combine="replace"):
+        """Selects a layer's alpha ("alpha", pixel layers) or mask ("mask")."""
+        src = {"alpha": 0, "mask": 1}.get(source)
+        if src is None:
+            raise ValueError(f"source is \"alpha\" or \"mask\", not {source!r}")
+        _check(_L.bk_img_doc_select_from_layer(self._handle, _layer_id(layer), src, _combine(combine)))
+
+    def select_all(self):
+        """Selects everything."""
+        _check(_L.bk_img_doc_select_all(self._handle))
+
+    def deselect(self):
+        """Deselects (tools then work on the whole canvas)."""
+        _check(_L.bk_img_doc_select_none(self._handle))
+
+    def invert_selection(self):
+        """Inverts the selection (with none, selects everything)."""
+        _check(_L.bk_img_doc_select_invert(self._handle))
+
+    def grow_selection(self, radius):
+        """Grows the selection by `radius` pixels (0 to 500)."""
+        _check(_L.bk_img_doc_select_grow(self._handle, _uint(radius, "radius")))
+
+    def shrink_selection(self, radius):
+        """Shrinks the selection by `radius` pixels (0 to 500; the canvas's edge does not wear it away)."""
+        _check(_L.bk_img_doc_select_shrink(self._handle, _uint(radius, "radius")))
+
+    def feather_selection(self, radius):
+        """Softens the selection's edges: a Gaussian blur of standard deviation ``radius / 2`` (0 to 1000)."""
+        _check(_L.bk_img_doc_select_feather(self._handle, float(radius)))
+
+    def border_selection(self, width):
+        """Makes the selection a band `width` pixels wide along its edges (1 to 200)."""
+        _check(_L.bk_img_doc_select_border(self._handle, _uint(width, "width")))
+
+    def selection_to_mask(self, layer):
+        """Sets `layer`'s mask to the selection (canvas-sized at the origin)."""
+        _check(_L.bk_img_doc_selection_to_mask(self._handle, _layer_id(layer)))
+
+    def selection_to_alpha(self, layer):
+        """Replaces a pixel layer's alpha with the selection, its colour kept."""
+        _check(_L.bk_img_doc_selection_to_alpha(self._handle, _layer_id(layer)))
+
+    def set_threads(self, threads):
+        """How many threads the selection and painting tools use (0: one per core); results never depend on it."""
+        _check(_L.bk_img_doc_set_threads(self._handle, _uint(threads, "threads")))
 
     # ---------------------------------------------------------------- files (1b1)
 

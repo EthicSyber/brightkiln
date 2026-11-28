@@ -3473,6 +3473,13 @@ The reference list (every `bk_img_` function, grouped):
   `_load`, `_to_text`, `_save` (pictures inline, or as files beside it), `_play` (the control's cancel flag
   between entries), `_info` (canvas and entries), `_new_document`, `_free`, `_live_handles`; the text of
   `bk_img_script_to_text` is freed with `bk_buffer_free`.
+- Selections (0.34 2b; a grey mask at the document's depth, a step of the history each; combines
+  `BK_IMG_SELECT_REPLACE`, `_ADD`, `_SUBTRACT`, `_INTERSECT`; the wand's and colour range's settings as JSON text):
+  `bk_img_doc_selection` (a null raster when nothing is selected), `bk_img_doc_selection_stamp`,
+  `bk_img_doc_set_selection`, `bk_img_doc_select_rect`, `_ellipse`, `_polygon`, `_lasso` (points as `x, y` float
+  pairs), `_wand`, `_color_range`, `_from_layer` (`BK_IMG_SELECT_FROM_ALPHA` or `_MASK`), `_all`, `_none`,
+  `_invert`, `_grow`, `_shrink`, `_feather`, `_border`, `bk_img_doc_selection_to_mask`, `_to_alpha`, and
+  `bk_img_doc_set_threads` (the tools' threads; results never depend on it).
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

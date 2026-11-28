@@ -16,7 +16,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "files/layers/02-sun.png", "files/layers/03-stripes.png", "files/layers/04-far hill.png",
          "files/layers/05-near hill.png", "archive/lab.zip", "archive/copy.zip", "openraster/scene.ora",
          "openraster/flat.png", "psd/scene.psd", "psd/composite.png", "history/edited.png", "history/undone.png",
-         "history/redone.png", "history/session.json", "history/played.png"}
+         "history/redone.png", "history/session.json", "history/played.png", "selection/selection.png",
+         "selection/masked.png", "selection/session.json"}
 
 
 def tree(folder):
@@ -63,6 +64,14 @@ def test_the_python_demo_writes_every_file(python_files):
     assert tail[0].startswith("scene.ora: ") and tail[0].endswith(" bytes, 3 warnings")
     psd = tail.index("reopened: PSD, 6 layers, 16-bit, 0 warnings")  # PSD's lines follow (1b3b)
     tail, psd_lines = tail[:psd - 4], tail[psd - 4:]
+    sel = next(i for i, l in enumerate(psd_lines) if l.startswith("ellipse: "))  # the selections' lines (2b)
+    psd_lines, sel_lines = psd_lines[:sel], psd_lines[sel:]
+    assert [l.split(":")[0] for l in sel_lines[:6]] == ["ellipse", "add rectangle", "subtract lasso", "add wand",
+                                                        "grow 4", "feather 3"]
+    assert sel_lines[6:8] == ["selecting changed 0 tiles", "warm masked by the selection: 2 tiles changed"]
+    assert sel_lines[8] == ("steps: select ellipse, select rectangle, lasso, magic wand, grow selection, "
+                            "feather selection, selection to mask")
+    assert sel_lines[-1] == "played back: the same document"
     assert tail[-1] == "flattened: the same pixels"
     assert psd_lines[0].startswith("scene.psd: ") and psd_lines[0].endswith(" bytes, 3 warnings")
     assert psd_lines[-2:] == ["flattened: different pixels", "composite: PSD, 320x200, 0 warnings"]

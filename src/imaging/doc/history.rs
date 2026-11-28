@@ -172,6 +172,17 @@ pub enum Command {
     SetMeta(ImageMeta),
     /// Changes the depth, converting every layer ([`Document::set_depth`]).
     SetDepth(Depth),
+    /// Changes the selection ([`Document::select`]).
+    Select {
+        /// What to do.
+        op: SelectOp,
+        /// How a selection made meets the one there is.
+        combine: Combine,
+    },
+    /// Sets a layer's mask to the selection ([`Document::selection_to_mask`]).
+    SelectionToMask(LayerId),
+    /// Replaces a pixel layer's alpha with the selection ([`Document::selection_to_alpha`]).
+    SelectionToAlpha(LayerId),
 }
 
 impl Command {
@@ -192,6 +203,9 @@ impl Command {
             Command::Replace { .. } => "edit layer",
             Command::SetMeta(_) => "metadata",
             Command::SetDepth(_) => "depth",
+            Command::Select { op, .. } => op.name(),
+            Command::SelectionToMask(_) => "selection to mask",
+            Command::SelectionToAlpha(_) => "selection to alpha",
         }
     }
 }
@@ -268,11 +282,14 @@ enum Rec {
         layer: Layer,
     },
     Meta(ImageMeta),
-    /// The whole tree at a depth.
+    /// The whole tree and the selection at a depth.
     All {
         depth: Depth,
         layers: Vec<Layer>,
+        sel: Option<Raster>,
     },
+    /// A selection to put back.
+    Selection(Option<Raster>),
 }
 
 impl Rec {
@@ -289,7 +306,7 @@ impl Rec {
             (Rec::Settings { id: a, .. }, Rec::Settings { id: b, .. })
             | (Rec::Offset { id: a, .. }, Rec::Offset { id: b, .. })
             | (Rec::Step { id: a, .. }, Rec::Step { id: b, .. }) => *a == *b,
-            (Rec::Meta(_), Rec::Meta(_)) => true,
+            (Rec::Meta(_), Rec::Meta(_)) | (Rec::Selection(_), Rec::Selection(_)) => true,
             (Rec::Raster { id: a, raster, rect }, Rec::Raster { id: b, raster: r2, rect: q }) if *a == *b => {
                 // a size change in between must mark the whole layer when undone
                 if (raster.width(), raster.height()) != (r2.width(), r2.height()) {
@@ -331,7 +348,11 @@ impl Rec {
         }
         match self {
             Rec::Put { layer: l, .. } | Rec::Replace { layer: l, .. } => layer(l, out),
-            Rec::All { layers, .. } => layers.iter().for_each(|l| layer(l, out)),
+            Rec::All { layers, sel, .. } => {
+                layers.iter().for_each(|l| layer(l, out));
+                out.extend(sel);
+            }
+            Rec::Selection(Some(s)) => out.push(s),
             Rec::Raster { raster, .. } => out.push(raster),
             Rec::Mask { mask: Some(m), .. } => out.push(&m.raster),
             _ => {}
@@ -422,6 +443,8 @@ pub struct History {
     oversize: u64,
     /// The script being recorded.
     pub(super) rec: Option<Recorder>,
+    /// Threads the tools use (0: one per core).
+    threads: usize,
 }
 
 type Done = (Vec<Rec>, Option<LayerId>);
@@ -441,7 +464,19 @@ impl History {
             nest: 0,
             oversize: 0,
             rec: None,
+            threads: 0,
         }
+    }
+
+    /// Sets how many threads the selection and painting tools use (0, the default: one per core). Results never
+    /// depend on it.
+    pub fn set_threads(&mut self, threads: usize) {
+        self.threads = threads;
+    }
+
+    /// The tools' thread count ([`History::set_threads`]).
+    pub fn threads(&self) -> usize {
+        self.threads
     }
 
     /// A document changed through the history's calls but keeping no steps (the C and Python documents with their
@@ -582,6 +617,21 @@ impl History {
     /// [`Document::set_depth`] as a command.
     pub fn set_depth(&mut self, depth: Depth) -> Result<(), ImagingError> {
         self.apply(Command::SetDepth(depth)).map(|_| ())
+    }
+
+    /// [`Document::select`] as a command (a step named after the op: `"select rectangle"`, `"magic wand"`, ...).
+    pub fn select(&mut self, op: SelectOp, combine: Combine) -> Result<(), ImagingError> {
+        self.apply(Command::Select { op, combine }).map(|_| ())
+    }
+
+    /// [`Document::selection_to_mask`] as a command.
+    pub fn selection_to_mask(&mut self, id: LayerId) -> Result<(), ImagingError> {
+        self.apply(Command::SelectionToMask(id)).map(|_| ())
+    }
+
+    /// [`Document::selection_to_alpha`] as a command.
+    pub fn selection_to_alpha(&mut self, id: LayerId) -> Result<(), ImagingError> {
+        self.apply(Command::SelectionToAlpha(id)).map(|_| ())
     }
 
     /// [`Document::edit`] through commands: what `f` changed becomes [`Command::SetSettings`],
@@ -1076,9 +1126,24 @@ impl History {
                 if depth == d.depth() {
                     return Ok((Vec::new(), None));
                 }
-                let old = (d.depth(), d.layers.clone());
+                let old = (d.depth(), d.layers.clone(), d.sel.clone());
                 d.set_depth(depth)?;
-                (vec![Rec::All { depth: old.0, layers: old.1 }], None)
+                (vec![Rec::All { depth: old.0, layers: old.1, sel: old.2 }], None)
+            }
+            Command::Select { op, combine } => {
+                let old = d.sel.clone();
+                if !d.select_changed(&op, combine, self.threads)? {
+                    return Ok((Vec::new(), None));
+                }
+                (vec![Rec::Selection(old)], None)
+            }
+            Command::SelectionToMask(id) => {
+                let m = d.mask_from_selection(id)?;
+                return self.exec(Command::SetMask { id, mask: Some(m) });
+            }
+            Command::SelectionToAlpha(id) => {
+                let r = d.alpha_from_selection(id)?;
+                return self.exec(Command::SetPixels { id, raster: r });
             }
         })
     }
@@ -1159,10 +1224,11 @@ impl History {
             }
             Rec::Replace { id, layer } => Rec::Replace { id, layer: d.replace(id, layer)? },
             Rec::Meta(m) => Rec::Meta(std::mem::replace(&mut d.meta, m)),
-            Rec::All { depth, layers } => {
-                let (depth, layers) = d.swap_all(depth, layers);
-                Rec::All { depth, layers }
+            Rec::All { depth, layers, sel } => {
+                let (depth, layers, sel) = d.swap_all(depth, layers, sel);
+                Rec::All { depth, layers, sel }
             }
+            Rec::Selection(s) => Rec::Selection(d.set_selection(s)),
         })
     }
 
@@ -1411,6 +1477,7 @@ impl Document {
             }
         }
         walk(&self.layers, &mut out);
+        out.extend(&self.sel);
         out
     }
 
@@ -1457,9 +1524,18 @@ impl Document {
         Ok(old)
     }
 
-    /// Swaps the whole tree and depth (both already in that depth's formats), marking the whole canvas.
-    fn swap_all(&mut self, depth: Depth, layers: Vec<Layer>) -> (Depth, Vec<Layer>) {
-        let old = (self.depth, std::mem::replace(&mut self.layers, layers));
+    /// Swaps the whole tree, selection and depth (all already in that depth's formats), marking the whole canvas.
+    fn swap_all(
+        &mut self,
+        depth: Depth,
+        layers: Vec<Layer>,
+        sel: Option<Raster>,
+    ) -> (Depth, Vec<Layer>, Option<Raster>) {
+        let same = self.sel == sel;
+        let old = (self.depth, std::mem::replace(&mut self.layers, layers), std::mem::replace(&mut self.sel, sel));
+        if !same {
+            self.sel_stamp = new_stamp();
+        }
         self.depth = depth;
         self.mark(vec![None]);
         old

@@ -3256,6 +3256,36 @@
 #define BK_IMG_DOC_PSD 4
 
 /**
+ * How a new selection meets the one there is: it replaces it.
+ */
+#define BK_IMG_SELECT_REPLACE 0
+
+/**
+ * Selected where either is (the larger value).
+ */
+#define BK_IMG_SELECT_ADD 1
+
+/**
+ * The old one with the new one taken out (old times one minus new).
+ */
+#define BK_IMG_SELECT_SUBTRACT 2
+
+/**
+ * Selected where both are (the smaller value).
+ */
+#define BK_IMG_SELECT_INTERSECT 3
+
+/**
+ * What `bk_img_doc_select_from_layer` reads: a pixel layer's alpha.
+ */
+#define BK_IMG_SELECT_FROM_ALPHA 0
+
+/**
+ * The layer's mask.
+ */
+#define BK_IMG_SELECT_FROM_MASK 1
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -16730,6 +16760,154 @@ int32_t bk_img_script_free(BkImgScript *script);
  * How many script handles are live (for leak checks).
  */
 size_t bk_img_script_live_handles(void);
+
+/**
+ * A copy of the selection as a new grey raster handle at the document's depth into `*raster`, or null when
+ * nothing is selected.
+ */
+int32_t bk_img_doc_selection(const BkImgDoc *doc,
+                             BkImgRaster **raster);
+
+/**
+ * The stamp of the selection's latest change into `*stamp` (a change of the selection marks no canvas tiles).
+ */
+int32_t bk_img_doc_selection_stamp(const BkImgDoc *doc,
+                                   uint64_t *stamp);
+
+/**
+ * Sets the selection to a canvas-sized mask (converted to grey at the document's depth), met with the one there
+ * is by `combine` (`BK_IMG_SELECT_*`); a null `mask` deselects.
+ */
+int32_t bk_img_doc_set_selection(BkImgDoc *doc,
+                                 const BkImgRaster *mask,
+                                 uint32_t combine);
+
+/**
+ * Selects the rectangle `(x, y, w, h)` (canvas pixels, any fraction), antialiased (`antialias` not 0: edges
+ * by covered area) or not (by pixel centre).
+ */
+int32_t bk_img_doc_select_rect(BkImgDoc *doc,
+                               float x,
+                               float y,
+                               float w,
+                               float h,
+                               uint32_t combine,
+                               uint8_t antialias);
+
+/**
+ * Selects the ellipse filling the rectangle `(x, y, w, h)`.
+ */
+int32_t bk_img_doc_select_ellipse(BkImgDoc *doc,
+                                  float x,
+                                  float y,
+                                  float w,
+                                  float h,
+                                  uint32_t combine,
+                                  uint8_t antialias);
+
+/**
+ * Selects the closed polygon through `count` points (`points` holds `x, y` pairs, `2 * count` floats; the
+ * nonzero rule).
+ */
+int32_t bk_img_doc_select_polygon(BkImgDoc *doc,
+                                  const float *points,
+                                  size_t count,
+                                  uint32_t combine,
+                                  uint8_t antialias);
+
+/**
+ * The lasso: `bk_img_doc_select_polygon` through the points drawn, as a step named "lasso".
+ */
+int32_t bk_img_doc_select_lasso(BkImgDoc *doc,
+                                const float *points,
+                                size_t count,
+                                uint32_t combine,
+                                uint8_t antialias);
+
+/**
+ * The magic wand at canvas pixel `(x, y)`; `options` (UTF-8, `len` bytes; empty for the defaults) holds
+ * `tolerance` (0 to 255 in 8-bit units, default 32), `contiguous` (default true), `diagonal` (default false)
+ * and `layer` (the pixel layer read; 0 or left out: the merged image).
+ */
+int32_t bk_img_doc_select_wand(BkImgDoc *doc,
+                               int32_t x,
+                               int32_t y,
+                               const char *options,
+                               size_t len,
+                               uint32_t combine);
+
+/**
+ * Selects a colour range: `options` holds `color` (straight RGBA from 0 to 1, required), `tolerance` (0 to 255,
+ * default 32), `softness` (0 to 255, default 0) and `layer` (as for the wand).
+ */
+int32_t bk_img_doc_select_color_range(BkImgDoc *doc,
+                                      const char *options,
+                                      size_t len,
+                                      uint32_t combine);
+
+/**
+ * Selects a layer's alpha (`BK_IMG_SELECT_FROM_ALPHA`, pixel layers) or mask (`BK_IMG_SELECT_FROM_MASK`).
+ */
+int32_t bk_img_doc_select_from_layer(BkImgDoc *doc,
+                                     uint64_t id,
+                                     uint32_t source,
+                                     uint32_t combine);
+
+/**
+ * Selects everything.
+ */
+int32_t bk_img_doc_select_all(BkImgDoc *doc);
+
+/**
+ * Deselects (no selection: tools work on the whole canvas).
+ */
+int32_t bk_img_doc_select_none(BkImgDoc *doc);
+
+/**
+ * Inverts the selection (with none, selects everything).
+ */
+int32_t bk_img_doc_select_invert(BkImgDoc *doc);
+
+/**
+ * Grows the selection by `radius` pixels (0 to 500).
+ */
+int32_t bk_img_doc_select_grow(BkImgDoc *doc, uint32_t radius);
+
+/**
+ * Shrinks the selection by `radius` pixels (0 to 500; the canvas's edge does not wear it away).
+ */
+int32_t bk_img_doc_select_shrink(BkImgDoc *doc, uint32_t radius);
+
+/**
+ * Feathers the selection: a Gaussian blur of standard deviation `radius / 2` (`radius` 0 to 1000).
+ */
+int32_t bk_img_doc_select_feather(BkImgDoc *doc, float radius);
+
+/**
+ * Makes the selection a band `width` pixels wide along its edges (1 to 200).
+ */
+int32_t bk_img_doc_select_border(BkImgDoc *doc, uint32_t width);
+
+/**
+ * Sets a layer's mask to the selection (canvas-sized at the origin); fails when nothing is selected or the layer
+ * is locked.
+ */
+int32_t bk_img_doc_selection_to_mask(BkImgDoc *doc,
+                                     uint64_t id);
+
+/**
+ * Replaces a pixel layer's alpha with the selection, its colour kept; fails when nothing is selected or the
+ * layer is locked.
+ */
+int32_t bk_img_doc_selection_to_alpha(BkImgDoc *doc,
+                                      uint64_t id);
+
+/**
+ * Sets how many threads the selection and painting tools use (0, the default: one per core); results never
+ * depend on it.
+ */
+int32_t bk_img_doc_set_threads(BkImgDoc *doc,
+                               uint32_t threads);
 
 #if defined(BK_GPU)
 /**

@@ -22,7 +22,11 @@
 //! an opacity slider merged into one step, the warm layer hidden, the near hill removed), each step's bytes listed,
 //! then two steps undone and one redone, each with the canvas tiles it changed, drawn by one renderer. Then (2a2)
 //! the session recorded as it went is saved as `session.json`, read back and played onto the document as it was,
-//! giving the same document (flattened into `played.png`). `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
+//! giving the same document (flattened into `played.png`). Then (2b) selections, in OUT_FOLDER/selection: an
+//! ellipse, a rectangle added, a lasso taken out, the magic wand met with it, grown and feathered, each step's
+//! selected pixels counted (no canvas tile changes), the result saved as `selection.png`, the warming layer
+//! masked by it (`masked.png`), undone and redone, and the session saved as `session.json` and played back.
+//! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
@@ -31,8 +35,8 @@ use brightkiln::imaging::adjust::Hsl;
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    self, Command, Content, Document, ExportOptions, History, Layer, LayerExportOptions, LayerId, LayerMask,
-    OraOptions, PsdOptions, RenderOptions, Renderer, SaveOptions, Script,
+    self, Combine, Command, Content, Document, ExportOptions, History, Layer, LayerExportOptions, LayerId, LayerMask,
+    OraOptions, PsdOptions, RenderOptions, Renderer, SaveOptions, Script, SelectOp, Wand,
 };
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
 use brightkiln::Rect;
@@ -211,6 +215,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     archive(out, &mut lines)?;
     openraster(&doc, out, threads, &mut lines)?;
     psd(&doc, out, threads, &mut lines)?;
+    selections(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -456,6 +461,60 @@ fn history(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) 
     let same = if played == *h.document() { "the same" } else { "another" };
     lines.push(format!("played back: {same} document"));
     save(&dir.join("played.png"), &played.flatten(&o).map_err(e)?)
+}
+
+/// Selections (2b): made and changed in named steps, a layer masked by one, the session played back.
+fn selections(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("selection");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.record();
+    let stamp = h.document().stamp();
+    let lasso = vec![[60.0, 40.0], [120.0, 30.0], [140.0, 90.0], [90.0, 70.5], [50.0, 100.0]];
+    let mut wand = Wand::at(5, 5);
+    wand.tolerance = 24.0;
+    let ops = [
+        ("ellipse", SelectOp::Ellipse { x: 30.0, y: 15.0, w: 140.0, h: 100.0, antialias: true }, Combine::Replace),
+        ("add rectangle", SelectOp::Rect { x: 150.5, y: 60.0, w: 90.0, h: 40.25, antialias: false }, Combine::Add),
+        ("subtract lasso", SelectOp::Lasso { points: lasso, antialias: true }, Combine::Subtract),
+        ("add wand", SelectOp::Wand(wand), Combine::Add),
+        ("grow 4", SelectOp::Grow(4), Combine::Replace),
+        ("feather 3", SelectOp::Feather(3.0), Combine::Replace),
+    ];
+    for (what, op, c) in ops {
+        h.select(op, c).map_err(e)?;
+        let v = h.document().selection().ok_or("no selection")?.to_bytes();
+        let (n, sum) = (v.iter().filter(|&&b| b != 0).count(), v.iter().map(|&b| b as u64).sum::<u64>());
+        lines.push(format!("{what}: {n} pixels selected, {sum} in all"));
+    }
+    lines.push(format!("selecting changed {} tiles", h.document().changed_since(stamp).len()));
+    save(&dir.join("selection.png"), h.document().selection().ok_or("no selection")?)?;
+    let warm = LayerId::from_u64(7);
+    let before = h.document().stamp();
+    h.selection_to_mask(warm).map_err(e)?;
+    lines.push(format!("warm masked by the selection: {} tiles changed", h.document().changed_since(before).len()));
+    save(&dir.join("masked.png"), &h.document().flatten(&o).map_err(e)?)?;
+    let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+    lines.push(format!("steps: {}", names.join(", ")));
+    h.undo().map_err(e)?;
+    h.undo().map_err(e)?;
+    h.redo().map_err(e)?;
+    let n = h.document().selection().map_or(0, |s| s.to_bytes().iter().filter(|&&b| b != 0).count());
+    lines.push(format!("undone twice, redone once: {n} pixels selected"));
+    let script = h.take_script().ok_or("not recording")?;
+    let path = dir.join("session.json");
+    script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("session.json: {size} bytes, {} entries", script.len()));
+    let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let mut played = doc.clone();
+    back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if played == *h.document() { "the same" } else { "another" };
+    lines.push(format!("played back: {same} document"));
+    Ok(())
 }
 
 fn main() {

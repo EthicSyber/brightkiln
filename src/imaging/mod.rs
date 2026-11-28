@@ -65,6 +65,7 @@ mod math;
 mod md5;
 mod meta;
 mod orient;
+pub mod path;
 pub mod png;
 pub mod pnm;
 mod probe;

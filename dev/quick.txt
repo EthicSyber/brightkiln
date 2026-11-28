@@ -1,5 +1,5 @@
-# piece 2a2 (0.34): session scripts (Script: recorded from a History, text and pixel files, played back), from
-# Rust, C and Python; the demo.
+# piece 2b (0.34): selections (SelectOp, Combine, Wand, ColorRange: made, combined, changed, through the history and
+# scripts, kept in .bkimage) and the coverage rasterizer (imaging::path), from Rust, C and Python; the demo.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -9,10 +9,15 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
+lib imaging::path
 lib imaging::doc
 lib imaging::batch::text
+doc imaging/path
 doc imaging/doc
 doc EditorGuide
+test imaging_path
+test imaging_doc_select
+test ffi_imaging_doc_select
 test imaging_doc_script
 test ffi_imaging_doc_script
 test imaging_doc_history
@@ -22,6 +27,7 @@ test imaging_doc_file
 test ffi_imaging_doc
 test ffi_imaging_doc_file
 test editor_lab
+pytest test_imaging_doc_select.py
 pytest test_imaging_doc_script.py
 pytest test_imaging_doc_history.py
 pytest test_imaging_doc.py

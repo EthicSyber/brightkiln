@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, and its script, 2a2). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, and selections, 2b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -113,6 +113,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "openraster/scene.ora",
             "psd/composite.png",
             "psd/scene.psd",
+            "selection/masked.png",
+            "selection/selection.png",
+            "selection/session.json",
         ]
     );
     // the lines up to the archive's, then OpenRaster's (1b2b)
@@ -126,7 +129,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     assert_eq!(lines[n - 3..n - 1], ["read back: 8 files match", "safe paths: 10 of 10"]);
     assert!(lines[n - 1].starts_with("copy.zip: 9 entries, "), "{lines:?}");
     assert_eq!(
-        lines[n..],
+        lines[n..n + 24],
         [
             lines[n].clone(),
             "  layer \"sun\": a clipping base: it and the layers clipped to it were merged into one layer".into(),
@@ -156,6 +159,27 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     assert!(lines[n + 11].starts_with("scene.psd: ") && lines[n + 11].ends_with(" bytes, 3 warnings"));
     assert!(lines[n].starts_with("scene.ora: ") && lines[n].ends_with(" bytes, 3 warnings"), "{lines:?}");
+    // the selections (2b)
+    assert_eq!(
+        lines[n + 24..n + 34],
+        [
+            "ellipse: 11192 pixels selected, 2803712 in all",
+            "add rectangle: 14228 pixels selected, 3583636 in all",
+            "subtract lasso: 10960 pixels selected, 2710887 in all",
+            "add wand: 12985 pixels selected, 3229721 in all",
+            "grow 4: 16230 pixels selected, 4063994 in all",
+            "feather 3: 19318 pixels selected, 4063939 in all",
+            "selecting changed 0 tiles",
+            "warm masked by the selection: 2 tiles changed",
+            "steps: select ellipse, select rectangle, lasso, magic wand, grow selection, feather selection, \
+             selection to mask",
+            "undone twice, redone once: 19318 pixels selected",
+        ]
+    );
+    assert!(lines[n + 34].starts_with("session.json: ") && lines[n + 34].ends_with(" bytes, 10 entries"));
+    assert_eq!(lines[n + 35..], ["played back: the same document"]);
+    let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;
+    assert_eq!((sel.width(), sel.height(), sel.format()), (320, 200, brightkiln::imaging::PixelFormat::GREY8));
     assert!(ta == tb, "the files differ between one thread and all");
     // the files are what the library gives
     let doc = editor_lab::build().unwrap();

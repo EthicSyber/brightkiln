@@ -143,6 +143,7 @@ impl Script {
             .in_key("canvas"));
         }
         let mut p = History::new(d.clone(), self.limits);
+        p.set_threads(h.threads());
         if h.recording() {
             p.record();
         }
@@ -262,7 +263,9 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
     let mut c = cmd.clone();
     match &mut c {
         Command::Insert { parent, .. } => *parent = fp(parent),
-        Command::Remove(id) | Command::Duplicate(id) => *id = f(id),
+        Command::Remove(id) | Command::Duplicate(id) | Command::SelectionToMask(id) | Command::SelectionToAlpha(id) => {
+            *id = f(id)
+        }
         Command::Move { id, parent, .. } => (*id, *parent) = (f(id), fp(parent)),
         Command::SetSettings { id, .. }
         | Command::SetOffset { id, .. }
@@ -275,6 +278,12 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
             *id = f(id);
             remap_layer(layer, map);
         }
+        Command::Select { op, .. } => match op {
+            SelectOp::Wand(Wand { sample: Sample::Layer(id), .. })
+            | SelectOp::ColorRange(ColorRange { sample: Sample::Layer(id), .. })
+            | SelectOp::FromLayer { id, .. } => *id = f(id),
+            _ => {}
+        },
         Command::SetMeta(_) | Command::SetDepth(_) => {}
     }
     c

@@ -123,6 +123,44 @@ module others will reuse.
 - Tests: `tests/imaging_doc_script.rs` (random sessions on `doc_fix` documents, files, hostile text),
   `tests/ffi_imaging_doc_script.rs`, `python/tests/test_imaging_doc_script.py`; fuzz `session_script`.
 
+## The coverage rasterizer (`imaging/path.rs`, 0.34 2b)
+
+- `Path` flattens as it is built (f64 points, subpaths closed for filling; errors kept and given by `check`):
+  quadratics and cubics by uniform steps from their second differences, ellipses through the rational
+  parametrization of the circle (four quarters of `n` points, `n` from the sagitta bound). `rows(path, rect, aa,
+  f)` (crate-private) gives a rectangle's coverage row by row: edges in the rectangle's coordinates, sorted by
+  their tops and kept in an active list per band of 64 rows; antialiased, each edge cut at `x = 0` and `x = w`
+  (left parts vertical at 0, right parts dropped) and its signed areas accumulated per row (the font-rs scheme),
+  then a running sum, magnitude capped at 1; without, each edge's crossing of the pixel centres' row added at the
+  first centre right of it, then a running sum. The work (rows crossed, summed) is checked first. `coverage` is
+  the public form (a grey f32 raster).
+- Tests: `tests/imaging_path.rs` (exact areas by Sutherland–Hodgman per pixel; a supersampled reference of the
+  rule from sorted crossings per sample row, cheap enough at 128 x 128 samples); fuzz `path_coverage`.
+
+## Selections (`imaging/doc/select.rs`, 0.34 2b)
+
+- A child module of `doc` (private fields `sel`, `sel_stamp`): `SelectOp`, `Combine`, `Wand`, `ColorRange`,
+  `Sample` (also for 2c's tools), `LayerSource`. `selected` computes the new selection (codes in `Codes`, a
+  whole-canvas `u16` array, or straight from the rasterizer's rows into a `blank` raster whose tiles share one
+  zero buffer); `combine` meets it with the old tile by tile, reusing tiles that do not change (so history records
+  share them). `select_changed` puts it in when it differs (`set_selection`: a new stamp, no tile marks).
+  `sampled(sample, threads)` reads a sample as RGBA codes (alpha 0 all zero). Grow and shrink: `spread` (shrink
+  grows the complement), `grow_binary` (Felzenszwalb–Huttenlocher squared distances, only the finite points in
+  the envelope) for values of 0 and the top only, else `grow_grey` (row maxima of each chord by van Herk / Gil–
+  Werman `window_max`, inside the bounding box of what is above 0, grown by `r`). `locked` is the tools' lock
+  check (2c reuses it).
+- History: `Rec::Selection` (absorbs a later one), `Rec::All` carries the selection for depth changes,
+  `Document::rasters` includes it (so its tiles count as held); `Command::SelectionToMask` / `ToAlpha` run
+  `SetMask` / `SetPixels` through `exec`. Script text: `select` with `SelectOp`'s `Text` in `session.rs` (a
+  variant: units `all`, `none`, `invert`, data ops as one-key objects; `set` holds a `Pix`); the wand's and
+  colour range's fields in `batch/text/edit.rs` (also C's option text). `.bkimage`: `SELN` after the tiles, tiles
+  through `pack` / `unpack` (shared with `TILE`).
+- C: `src/ffi_imaging_doc_select.rs` (through `ffi_imaging_doc::with_hist`); Python: the "selections (2b)" part
+  of `Document` in `_imaging_doc.py`.
+- Tests: `tests/imaging_doc_select.rs` (`reference` applies each documented rule to the whole canvas with public
+  calls; `disc` is the slow grow and shrink), `tests/ffi_imaging_doc_select.rs`,
+  `python/tests/test_imaging_doc_select.py`; `doc_fix::select_op` makes random ops (and `command` uses it).
+
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 
 - `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte

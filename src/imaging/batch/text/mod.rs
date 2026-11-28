@@ -3,6 +3,7 @@
 
 mod batch;
 pub(crate) mod doc;
+pub(crate) mod edit;
 pub(crate) mod io;
 pub(crate) mod options;
 mod session;

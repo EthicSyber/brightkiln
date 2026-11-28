@@ -18,7 +18,11 @@ listed and flattened, and the file's flattened image decoded through imaging.ope
 (a brush stroke of twelve dabs, the sun moved, an opacity slider merged into one step, the warm layer hidden, the
 near hill removed), each step's bytes listed, then two steps undone and one redone, each with the canvas tiles it
 changed, drawn by one renderer. Then (2a2) the session recorded as it went is saved as session.json, read back
-and played onto the document as it was, giving the same document (flattened into played.png).
+and played onto the document as it was, giving the same document (flattened into played.png). Then (2b)
+selections, in OUT_FOLDER/selection: an ellipse, a rectangle added, a lasso taken out, the magic wand met with it,
+grown and feathered, each step's selected pixels counted (no canvas tile changes), the result saved as
+selection.png, the warming layer masked by it (masked.png), undone and redone, and the session saved as
+session.json and played back.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -120,6 +124,7 @@ def run(out, threads=0):
     archive(out, lines)
     openraster(doc, out, control, lines)
     psd(doc, out, control, lines)
+    selections(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -176,6 +181,50 @@ def history(src, out, control, lines):
     imaging.Script.load(path).play(played, control=control)
     lines.append("played back: %s document" % ("the same" if played == doc else "another"))
     imaging.save(os.path.join(folder, "played.png"), played.flatten(control=control))
+
+
+def selections(src, out, control, threads, lines):
+    """Selections (2b): made and changed in named steps, a layer masked by one, the session played back."""
+    folder = os.path.join(out, "selection")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.start_recording()
+    stamp = doc.stamp
+    ops = [
+        ("ellipse", lambda: doc.select_ellipse(30, 15, 140, 100)),
+        ("add rectangle", lambda: doc.select_rect(150.5, 60, 90, 40.25, combine="add", antialias=False)),
+        ("subtract lasso", lambda: doc.select_lasso([(60, 40), (120, 30), (140, 90), (90, 70.5), (50, 100)],
+                                                    combine="subtract")),
+        ("add wand", lambda: doc.select_wand(5, 5, tolerance=24, combine="add")),
+        ("grow 4", lambda: doc.grow_selection(4)),
+        ("feather 3", lambda: doc.feather_selection(3)),
+    ]
+    for what, op in ops:
+        op()
+        v = doc.selection.tobytes()
+        lines.append("%s: %d pixels selected, %d in all" % (what, sum(1 for b in v if b), sum(v)))
+    lines.append("selecting changed %d tiles" % len(doc.changed_since(stamp)))
+    imaging.save(os.path.join(folder, "selection.png"), doc.selection)
+    before = doc.stamp
+    doc.selection_to_mask(doc.layer(7))
+    lines.append("warm masked by the selection: %d tiles changed" % len(doc.changed_since(before)))
+    imaging.save(os.path.join(folder, "masked.png"), doc.flatten(control=control))
+    lines.append("steps: " + ", ".join(s.name for s in doc.history.steps))
+    doc.undo()
+    doc.undo()
+    doc.redo()
+    s = doc.selection
+    lines.append("undone twice, redone once: %d pixels selected" % (0 if s is None else
+                                                                    sum(1 for b in s.tobytes() if b)))
+    script = doc.take_script()
+    path = os.path.join(folder, "session.json")
+    script.save(path)
+    lines.append("session.json: %d bytes, %d entries" % (os.path.getsize(path), len(script)))
+    played = src.copy()
+    imaging.Script.load(path).play(played, control=control)
+    lines.append("played back: %s document" % ("the same" if played == doc else "another"))
 
 
 def files(doc, out, control, lines):

@@ -21,7 +21,10 @@
  * hidden, the near hill removed), each step's bytes listed, then two steps undone and one redone, each with the
  * canvas tiles it changed, drawn by one renderer. Then (2a2) the session recorded as it went is saved as
  * session.json, read back and played onto the document as it was, giving the same document (flattened into
- * played.png). examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * played.png). Then (2b) selections, in OUT_FOLDER/selection: an ellipse, a rectangle added, a lasso taken out, the
+ * magic wand met with it, grown and feathered, each step's selected pixels counted (no canvas tile changes), the
+ * result saved as selection.png, the warming layer masked by it (masked.png), undone and redone, and the session
+ * saved as session.json and played back. examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
 #include <errno.h>
@@ -591,6 +594,96 @@ static void history(BkImgDoc *src) {
     bk_img_doc_free(doc);
 }
 
+/* The pixels a selection holds (its codes above 0) and their sum; 0 for none. */
+static void selected(BkImgDoc *doc, size_t *n, unsigned long long *sum) {
+    BkImgRaster *s = NULL;
+    *n = 0;
+    *sum = 0;
+    check(bk_img_doc_selection(doc, &s), "the selection");
+    if (!s) return;
+    size_t len = 0;
+    uint8_t *v = pixels(s, &len);
+    for (size_t i = 0; i < len; i++) {
+        *n += v[i] != 0;
+        *sum += v[i];
+    }
+    free(v);
+    bk_img_raster_free(s);
+}
+
+/* Selections (2b): made and changed in named steps, a layer masked by one, the session played back. */
+static void selections(BkImgDoc *src, size_t threads) {
+    make_dir(at("selection"));
+    BkImgDoc *doc = NULL;
+    check(bk_img_doc_clone(src, &doc), "a copy");
+    check(bk_img_doc_history_on(doc, NULL), "history");
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    check(bk_img_doc_record_start(doc), "recording");
+    uint64_t stamp = 0;
+    check(bk_img_doc_stamp(doc, &stamp), "stamp");
+    const float lasso[] = {60, 40, 120, 30, 140, 90, 90, 70.5f, 50, 100};
+    const char *wand = "{\"tolerance\": 24}";
+    const char *names[6] = {"ellipse", "add rectangle", "subtract lasso", "add wand", "grow 4", "feather 3"};
+    for (int k = 0; k < 6; k++) {
+        switch (k) {
+        case 0: check(bk_img_doc_select_ellipse(doc, 30, 15, 140, 100, BK_IMG_SELECT_REPLACE, 1), names[k]); break;
+        case 1: check(bk_img_doc_select_rect(doc, 150.5f, 60, 90, 40.25f, BK_IMG_SELECT_ADD, 0), names[k]); break;
+        case 2: check(bk_img_doc_select_lasso(doc, lasso, 5, BK_IMG_SELECT_SUBTRACT, 1), names[k]); break;
+        case 3: check(bk_img_doc_select_wand(doc, 5, 5, wand, strlen(wand), BK_IMG_SELECT_ADD), names[k]); break;
+        case 4: check(bk_img_doc_select_grow(doc, 4), names[k]); break;
+        default: check(bk_img_doc_select_feather(doc, 3), names[k]); break;
+        }
+        size_t n = 0;
+        unsigned long long sum = 0;
+        selected(doc, &n, &sum);
+        line("%s: %zu pixels selected, %llu in all", names[k], n, sum);
+    }
+    size_t changed = 0;
+    check(bk_img_doc_changed_since(doc, stamp, NULL, 0, &changed), "changes");
+    line("selecting changed %zu tiles", changed);
+    BkImgRaster *r = NULL;
+    check(bk_img_doc_selection(doc, &r), "the selection");
+    save("selection/selection.png", r);
+    uint64_t before = 0;
+    check(bk_img_doc_stamp(doc, &before), "stamp");
+    check(bk_img_doc_selection_to_mask(doc, 7), "the mask");
+    check(bk_img_doc_changed_since(doc, before, NULL, 0, &changed), "changes");
+    line("warm masked by the selection: %zu tiles changed", changed);
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("selection/masked.png", r);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    char steps[1024] = "steps: ";
+    for (size_t i = 0; i < hi.undo_steps + hi.redo_steps; i++) {
+        if (i) strncat(steps, ", ", sizeof steps - strlen(steps) - 1);
+        strncat(steps, step_name(doc, i, NULL), sizeof steps - strlen(steps) - 1);
+    }
+    line("%s", steps);
+    if (bk_img_doc_undo(doc) < 0 || bk_img_doc_undo(doc) < 0 || bk_img_doc_redo(doc) < 0) check(-1, "undo");
+    size_t n = 0;
+    unsigned long long sum = 0;
+    selected(doc, &n, &sum);
+    line("undone twice, redone once: %zu pixels selected", n);
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(doc, &script), "the script");
+    const char *p = at("selection/session.json");
+    check(bk_img_script_save(script, p, strlen(p), 0), "session.json");
+    size_t entries = 0;
+    check(bk_img_script_info(script, NULL, NULL, NULL, &entries), "the script");
+    struct stat st;
+    if (stat(p, &st) != 0) check(BK_ERR_IO, "session.json");
+    line("session.json: %lld bytes, %zu entries", (long long)st.st_size, entries);
+    bk_img_script_free(script);
+    check(bk_img_script_load(p, strlen(p), &script), "session.json");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    line("played back: %s document", bk_img_doc_equal(played, doc) == 1 ? "the same" : "another");
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_doc_free(doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -657,6 +750,9 @@ int main(int argc, char **argv) {
     archive();
     openraster(doc);
     psd(doc);
+    BkImgDoc *fresh = build();
+    selections(fresh, threads);
+    bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

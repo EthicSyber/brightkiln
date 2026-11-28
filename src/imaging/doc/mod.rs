@@ -75,6 +75,7 @@ mod ora;
 mod psd;
 mod render;
 mod script;
+mod select;
 #[cfg(test)]
 mod tests;
 
@@ -91,6 +92,7 @@ pub use psd::{PsdCompression, PsdFile, PsdGrey, PsdOptions};
 pub use render::{RenderOptions, Renderer};
 pub(crate) use script::{Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
+pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};
 
 use super::batch::Step;
 use super::composite::BlendMode;
@@ -99,8 +101,9 @@ use super::composite::PorterDuff;
 use super::convert::ConvertOptions;
 use super::{Depth, ImageMeta, ImagingError, Mode, PixelFormat, Raster, TILE};
 use crate::surface::Rect;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Groups nest at most this deep (the root's layers are at depth 1).
 const MAX_DEPTH: usize = 64;
@@ -329,12 +332,20 @@ pub struct Document {
     /// The stamp of the last change to each canvas tile (tiles of [`TILE`] pixels, row by row).
     tile_rev: Vec<u64>,
     stamp: u64,
+    /// The selection (grey at the depth, canvas-sized; `None`: nothing selected).
+    sel: Option<Raster>,
+    sel_stamp: u64,
 }
 
-/// Equal when the size, depth, metadata and layers (ids included) are; change records are left out.
+/// Equal when the size, depth, metadata, layers (ids included) and selection are; change records are left out.
 impl PartialEq for Document {
     fn eq(&self, o: &Document) -> bool {
-        self.w == o.w && self.h == o.h && self.depth == o.depth && self.meta == o.meta && self.layers == o.layers
+        self.w == o.w
+            && self.h == o.h
+            && self.depth == o.depth
+            && self.meta == o.meta
+            && self.layers == o.layers
+            && self.sel == o.sel
     }
 }
 
@@ -365,6 +376,8 @@ impl Document {
             meta: ImageMeta::default(),
             tile_rev: vec![stamp; tiles],
             stamp,
+            sel: None,
+            sel_stamp: stamp,
         })
     }
 
@@ -408,7 +421,8 @@ impl Document {
         self.meta = meta;
     }
 
-    /// Changes the depth, converting every layer's pixels and masks (16 to 8 bits rounds to the nearest code).
+    /// Changes the depth, converting every layer's pixels and masks and the selection (16 to 8 bits rounds to the
+    /// nearest code).
     pub fn set_depth(&mut self, depth: Depth) -> Result<(), ImagingError> {
         if depth == Depth::F32 {
             return Err(ImagingError::invalid("a document is 8 or 16 bits deep"));
@@ -425,6 +439,16 @@ impl Document {
                 self.depth = old;
                 return Err(e);
             }
+        }
+        if let Some(s) = &self.sel {
+            match s.convert(self.mask_format(), &ConvertOptions::default()) {
+                Ok(s) => self.sel = Some(s),
+                Err(e) => {
+                    self.depth = old;
+                    return Err(e);
+                }
+            }
+            self.sel_stamp = new_stamp();
         }
         self.layers = layers;
         self.mark(vec![None]);

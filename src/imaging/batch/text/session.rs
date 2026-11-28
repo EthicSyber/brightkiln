@@ -2,14 +2,14 @@
 //! of commands, undos, redos), read and written with the field visitors of the other text forms, so every error
 //! carries a line, a column and a key path. Pixels are PNG files, inline as base64 or beside the script.
 
-use super::io::{one, payload, text_struct, variant, Ctx, Obj, Picture, Text};
+use super::io::{one, payload, put_one, text_struct, variant, Ctx, Obj, Picture, Text};
 use super::{folder_of, header, layout, read_bytes, read_with, save_file, write_with, LoadOptions, Sources};
 use crate::data::{base64_decode, base64_encode, DataError, Document as DataDoc, Node, NodeId, Value};
 use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
-    meta_of, meta_rec, Command, Content, HistoryLimits, Layer, LayerId, LayerMask, LayerSettings, Recorded, Script,
-    ScriptEntry as Entry, ScriptSaveOptions,
+    meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask, LayerSettings,
+    LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Wand,
 };
 use crate::imaging::{Depth, EncodeOptions, ImageMeta, Raster};
 use std::collections::HashMap;
@@ -275,7 +275,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 14] = [
+const CMDS: [&str; 17] = [
     "insert",
     "remove",
     "move",
@@ -290,6 +290,9 @@ const CMDS: [&str; 14] = [
     "replace",
     "meta",
     "depth",
+    "select",
+    "selection_to_mask",
+    "selection_to_alpha",
 ];
 
 /// Every field a command may have; each command visits its own.
@@ -316,6 +319,8 @@ struct F {
     blobs: Vec<B64>,
     bits: Bits,
     skip: u64,
+    op: Option<SelectOp>,
+    combine: Combine,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -380,7 +385,11 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
             o.req("id", &mut f.id);
             req_some(o, "step", &mut f.step);
         }
-        "remove" => o.req("id", &mut f.id),
+        "remove" | "selection_to_mask" | "selection_to_alpha" => o.req("id", &mut f.id),
+        "select" => {
+            req_some(o, "op", &mut f.op);
+            o.opt("combine", &mut f.combine, &Combine::Replace);
+        }
         "meta" => {
             o.opt("fields", &mut f.fields, &super::doc::MetaRec::default());
             o.opt("blobs", &mut f.blobs, &Vec::new());
@@ -388,7 +397,7 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
         _ => o.req("bits", &mut f.bits),
     }
     o.opt("skip_ids", &mut f.skip, &0);
-    if !matches!(k, "insert" | "meta" | "depth") {
+    if !matches!(k, "insert" | "meta" | "depth" | "select") {
         o.check("id", id_ok(f.id), "a layer id is at least 1");
     }
     let ids_ok = f.ids.iter().all(|&i| i != 0);
@@ -442,6 +451,9 @@ fn build(k: &str, f: F) -> Command {
         "depth" => Command::SetDepth(f.bits.0),
         "meta" => Command::SetMeta(ImageMeta::default()),
         "adjustment" => Command::SetStep { id, step: f.step.clone().unwrap_or(Step::Invert(Default::default())) },
+        "select" => Command::Select { op: f.op.clone().unwrap_or(SelectOp::None), combine: f.combine },
+        "selection_to_mask" => Command::SelectionToMask(id),
+        "selection_to_alpha" => Command::SelectionToAlpha(id),
         _ => Command::Replace { id, layer: f.layer.clone().map(|l| l.0).unwrap_or_else(|| Layer::group("")) },
     }
 }
@@ -508,9 +520,174 @@ fn split(r: &Recorded) -> (&'static str, F) {
             f.bits = Bits(*d);
             "depth"
         }
+        Command::Select { op, combine } => {
+            (f.op, f.combine) = (Some(op.clone()), *combine);
+            "select"
+        }
+        Command::SelectionToMask(id) => {
+            f.id = id.get();
+            "selection_to_mask"
+        }
+        Command::SelectionToAlpha(id) => {
+            f.id = id.get();
+            "selection_to_alpha"
+        }
     };
     f.skip = r.skip;
     (k, f)
+}
+
+// ------------------------------------------------------------------ selections
+
+/// A rectangle or an ellipse's box.
+#[derive(Clone, Debug)]
+struct BoxT {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    antialias: bool,
+}
+
+impl Default for BoxT {
+    fn default() -> BoxT {
+        BoxT { x: 0.0, y: 0.0, w: 0.0, h: 0.0, antialias: true }
+    }
+}
+
+fn box_fields(o: &mut Obj<'_, '_, '_>, v: &mut BoxT) {
+    o.req("x", &mut v.x);
+    o.req("y", &mut v.y);
+    o.req("w", &mut v.w);
+    o.req("h", &mut v.h);
+    o.opt("antialias", &mut v.antialias, &true);
+}
+text_struct!(BoxT, box_fields);
+
+/// A polygon's corners, `[x0, y0, x1, y1, ...]`.
+#[derive(Clone, Debug)]
+struct PointsT {
+    points: Vec<f32>,
+    antialias: bool,
+}
+
+impl Default for PointsT {
+    fn default() -> PointsT {
+        PointsT { points: Vec::new(), antialias: true }
+    }
+}
+
+fn points_fields(o: &mut Obj<'_, '_, '_>, v: &mut PointsT) {
+    o.req("points", &mut v.points);
+    o.opt("antialias", &mut v.antialias, &true);
+    let even = v.points.len().is_multiple_of(2);
+    o.check("points", even, "points are pairs of numbers: x, y, x, y, ...");
+}
+text_struct!(PointsT, points_fields);
+
+impl PointsT {
+    fn of(p: &[[f32; 2]], antialias: bool) -> PointsT {
+        PointsT { points: p.iter().flatten().copied().collect(), antialias }
+    }
+    fn pairs(&self) -> Vec<[f32; 2]> {
+        self.points.as_chunks::<2>().0.to_vec()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct FromT {
+    id: u64,
+    source: LayerSource,
+}
+
+fn from_fields(o: &mut Obj<'_, '_, '_>, v: &mut FromT) {
+    o.req("id", &mut v.id);
+    o.opt("source", &mut v.source, &LayerSource::Alpha);
+    o.check("id", v.id != 0, "a layer id is at least 1");
+}
+text_struct!(FromT, from_fields);
+
+const SEL_UNITS: [&str; 3] = ["all", "none", "invert"];
+const SEL_DATAS: [&str; 12] = [
+    "rect",
+    "ellipse",
+    "polygon",
+    "lasso",
+    "wand",
+    "color_range",
+    "from_layer",
+    "set",
+    "grow",
+    "shrink",
+    "feather",
+    "border",
+];
+
+impl Text for SelectOp {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<SelectOp> {
+        let (k, v) = variant(c, n, "selection op", &SEL_UNITS, &SEL_DATAS)?;
+        Some(match k {
+            "all" => SelectOp::All,
+            "none" => SelectOp::None,
+            "invert" => SelectOp::Invert,
+            "rect" | "ellipse" => {
+                let b = payload::<BoxT>(c, k, v)?;
+                let (x, y, w, h, antialias) = (b.x, b.y, b.w, b.h, b.antialias);
+                if k == "rect" {
+                    SelectOp::Rect { x, y, w, h, antialias }
+                } else {
+                    SelectOp::Ellipse { x, y, w, h, antialias }
+                }
+            }
+            "polygon" | "lasso" => {
+                let p = payload::<PointsT>(c, k, v)?;
+                let (points, antialias) = (p.pairs(), p.antialias);
+                if k == "polygon" {
+                    SelectOp::Polygon { points, antialias }
+                } else {
+                    SelectOp::Lasso { points, antialias }
+                }
+            }
+            "wand" => SelectOp::Wand(payload::<Wand>(c, k, v)?),
+            "color_range" => SelectOp::ColorRange(payload::<ColorRange>(c, k, v)?),
+            "from_layer" => {
+                let f = payload::<FromT>(c, k, v)?;
+                SelectOp::FromLayer { id: LayerId::from_u64(f.id), source: f.source }
+            }
+            "set" => SelectOp::Set(Some(payload::<Pix>(c, k, v)?.0)),
+            "grow" => SelectOp::Grow(payload::<u32>(c, k, v)?),
+            "shrink" => SelectOp::Shrink(payload::<u32>(c, k, v)?),
+            "border" => SelectOp::Border(payload::<u32>(c, k, v)?),
+            _ => SelectOp::Feather(payload::<f32>(c, k, v)?),
+        })
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        let unit = |s: &str| Some(Value::String(s.to_string()));
+        match self {
+            SelectOp::All => unit("all"),
+            SelectOp::None | SelectOp::Set(None) => unit("none"),
+            SelectOp::Invert => unit("invert"),
+            SelectOp::Rect { x, y, w, h, antialias } => {
+                put_one(c, "rect", &BoxT { x: *x, y: *y, w: *w, h: *h, antialias: *antialias })
+            }
+            SelectOp::Ellipse { x, y, w, h, antialias } => {
+                put_one(c, "ellipse", &BoxT { x: *x, y: *y, w: *w, h: *h, antialias: *antialias })
+            }
+            SelectOp::Polygon { points, antialias } => put_one(c, "polygon", &PointsT::of(points, *antialias)),
+            SelectOp::Lasso { points, antialias } => put_one(c, "lasso", &PointsT::of(points, *antialias)),
+            SelectOp::Wand(w) => put_one(c, "wand", w),
+            SelectOp::ColorRange(r) => put_one(c, "color_range", r),
+            SelectOp::FromLayer { id, source } => put_one(c, "from_layer", &FromT { id: id.get(), source: *source }),
+            SelectOp::Set(Some(r)) => put_one(c, "set", &Pix(r.clone())),
+            SelectOp::Grow(r) => put_one(c, "grow", r),
+            SelectOp::Shrink(r) => put_one(c, "shrink", r),
+            SelectOp::Border(r) => put_one(c, "border", r),
+            SelectOp::Feather(r) => put_one(c, "feather", r),
+        }
+    }
+    fn same(&self, _: &SelectOp) -> bool {
+        false
+    }
 }
 
 /// One command: an object with one key, the command's name, holding its fields.

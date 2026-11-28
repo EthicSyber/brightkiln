@@ -6971,6 +6971,21 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   recording the changes (dropping the history's steps so far), `imaging.Document.recording`,
   `imaging.Document.take_script()` stops and gives the `imaging.Script`, and `with imaging.Document.record() as
   rec:` records the block (`rec.script` afterwards).
+- Selections (the [editor guide](editor.md#selections); each change a step when the history is on; `combine` is
+  `"replace"`, `"add"`, `"subtract"` or `"intersect"`, `layer` a pixel `imaging.Layer` or its id, None for the
+  merged image): `imaging.Document.selection` (a grey `imaging.Raster` at the document's depth, or None; set a
+  raster or None), `imaging.Document.selection_stamp`, `imaging.Document.set_selection(mask, combine)`,
+  `imaging.Document.select_rect(x, y, width, height, combine, antialias)`, `imaging.Document.select_ellipse(...)`
+  (the same arguments), `imaging.Document.select_polygon(points, combine, antialias)`,
+  `imaging.Document.select_lasso(points, combine, antialias)`, `imaging.Document.select_wand(x, y, tolerance=32,
+  contiguous=True, diagonal=False, layer=None, combine)`, `imaging.Document.select_color_range(color,
+  tolerance=32, softness=0, layer=None, combine)`, `imaging.Document.select_from_layer(layer, source="alpha",
+  combine)` (`"alpha"` or `"mask"`), `imaging.Document.select_all()`, `imaging.Document.deselect()`,
+  `imaging.Document.invert_selection()`, `imaging.Document.grow_selection(radius)`,
+  `imaging.Document.shrink_selection(radius)`, `imaging.Document.feather_selection(radius)`,
+  `imaging.Document.border_selection(width)`, `imaging.Document.selection_to_mask(layer)`,
+  `imaging.Document.selection_to_alpha(layer)`, and `imaging.Document.set_threads(threads)` (the tools' threads;
+  results never depend on it).
 
 ### imaging.Layer
 

@@ -50,7 +50,7 @@ fn write(f: impl FnOnce(&mut Ctx<'_>) -> Option<Value>) -> Result<String, DataEr
 }
 
 /// Reads an object with a field visitor.
-fn read_obj<T>(text: &str, v: T, visit: fn(&mut Obj<'_, '_, '_>, &mut T)) -> Result<T, DataError> {
+pub(super) fn read_obj<T>(text: &str, v: T, visit: fn(&mut Obj<'_, '_, '_>, &mut T)) -> Result<T, DataError> {
     read(text, |c, n| {
         let mut v = v;
         let mut o = Obj::new(c, Some(n))?;

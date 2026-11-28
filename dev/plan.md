@@ -78,9 +78,25 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    own); a script carries the limits it was recorded with, and playing makes its steps in a history of those
    limits, then hands the document and steps to the target, so the result is the recorded one exactly; ids a
    cancelled step used are skipped on playing (`skip_ids`); a script plays only onto its canvas; `depth` is
-   written `{"bits": 16}` (every command an object). 2b selections; 2c
-   painting (brush engine, eraser, fill, gradients, clone, shapes with an in-house coverage rasterizer, colour
-   picking); 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and text layers; 2e
+   written `{"bits": 16}` (every command an object). 2b selections and the coverage rasterizer: **Done**
+   (from f1b0eb0). Choices made for 2b and 2c (from f1b0eb0): 2b, 2c1 (brush engine: brush, eraser, clone
+   stamp, live strokes, pen pressure, colour picking) and 2c2 (bucket fill, gradients, shapes) as three
+   tarballs; a selection is a canvas-sized grey mask at the document's depth or none (tools then work on the
+   whole canvas), stored on the document (compared, converted with the depth, kept in `.bkimage` as an optional
+   `SELN` chunk, left out of OpenRaster and PSD), its changes steps that mark no tiles (`selection_stamp`);
+   combines replace, add (max), subtract (old times one minus new, rounded) and intersect (min); the nonzero rule
+   only, coverage the winding-weighted area capped at 1; wand and colour range tolerances in 8-bit units at both
+   depths, the wand 4-connected by default; grow and shrink by a disc inside the canvas (the canvas's edge does
+   not wear away), feather a Gaussian of `r / 2`, border grow `ceil(w/2)` minus shrink `floor(w/2)`; "to alpha"
+   replaces a pixel layer's alpha keeping its colour; tools refuse locked layers; scripts record the tools'
+   parameters, played by the engine again (a later change to their results needs a script version), with an
+   opt-in per-step hash check to come with 2c1; painting outside a layer's raster grows it
+   by whole tiles of its own grid within the canvas (masks with their outside value); the eraser paints 0 on
+   masks; the clone source is read as it was before the stroke; stroke buffers sparse by tile (only touched tiles
+   composited and marked); painting on stored values (linear light later, with 4a). Made in 2b: the tools' thread
+   count is the history's (`History::set_threads`, `bk_img_doc_set_threads`, `Document.set_threads`; results
+   never depend on it), and playing a script uses the target history's. 2c painting (brush engine, eraser, fill,
+   gradients, clone, shapes with the in-house coverage rasterizer, colour picking); 2d geometry (crop, canvas and image size, rotate, flip, free transform, move) and text layers; 2e
    0.33's filters on layers inside the selection, previews on a thread with cancel and progress.
 3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
    overlays; per-group caches of composed tiles); 3b menus, context menus, shortcuts, modal dialogs, a colour
@@ -93,8 +109,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2b** (selections) and 2c (painting), in a fresh chat from 2a2's commit; each sub-piece checked with
-`scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push.
+Next: **2c1** (the brush engine), then 2c2, in the same chat as 2b (or a fresh one from 2b's commit); each
+sub-piece checked with `scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done
+(after 2e), then push.
 
 ## How pieces go (from 0.33)
 
@@ -249,3 +266,13 @@ Carried as they were at the release; the imaging points are where the editor may
   through a private history and copies the steps over (two passes over the steps' records, no pixels copied).
   Scripts record `apply` and the document-named calls; a history's `set_limits` is an entry, `clear` is not (a
   script plays its steps whatever the history held). C and Python scripts give no access to the entries one by one.
+- 2b: the rasterizer has the nonzero rule only (no even-odd), and a pixel holding a crossing of a self-crossing
+  outline gets the capped sum of its parts, not the area of their union. C and Python reach it only through the
+  selection calls (a direct `bk_img_path_coverage` can come with 0.35's text engine, which can reuse it; PSD
+  vector masks could now be rasterized too). Grow and shrink are exact and fast (a distance transform) for hard
+  selections only; soft ones cost the canvas times the radius (max 500). The wand and colour range read the merged
+  image by flattening the document each time (no renderer reuse yet: 3a), and their tolerances are 8-bit units at
+  16 bits too. A selection is always a whole-canvas raster (tiles all zero or all selected share one buffer).
+  The canvas commands of 2d must crop, grow and transform the selection with the layers. A `.bkimage` file with
+  a selection read by a 0.34 build from before 2b warns that `SELN` was skipped. The tools' thread count is not
+  recorded in scripts.

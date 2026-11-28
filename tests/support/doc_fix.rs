@@ -9,7 +9,10 @@ use brightkiln::imaging::adjust::{
 };
 use brightkiln::imaging::batch::Step;
 use brightkiln::imaging::composite::BlendMode;
-use brightkiln::imaging::doc::{Command, Content, Document, Layer, LayerId, LayerMask, LayerSettings};
+use brightkiln::imaging::doc::{
+    ColorRange, Combine, Command, Content, Document, Layer, LayerId, LayerMask, LayerSettings, LayerSource, Sample,
+    SelectOp, Wand,
+};
 use brightkiln::imaging::{
     Background, Chromaticities, ChunkPlace, ColorSpace, Density, DensityUnit, Depth, IccProfile, ImageMeta, Mode,
     Orientation, PixelFormat, Raster, RawChunk, RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
@@ -431,7 +434,18 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
     let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
     let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
     loop {
-        return match rng.below(16) {
+        return match rng.below(20) {
+            16..=18 => {
+                let (op, combine) = select_op(rng, d);
+                Command::Select { op, combine }
+            }
+            19 => match rng.below(2) {
+                0 => Command::SelectionToMask(any(rng)),
+                _ => match pick(rng, &px) {
+                    Some(id) => Command::SelectionToAlpha(id),
+                    None => continue,
+                },
+            },
             0 | 1 => {
                 let parent = if rng.below(3) == 0 { pick(rng, &groups) } else { None };
                 let n = parent.map_or(d.layers().len(), |p| d.layer(p).unwrap().children().len());
@@ -513,4 +527,67 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
             },
         };
     }
+}
+
+/// A random point near the canvas (some outside it), in quarters of a pixel.
+fn point(rng: &mut Lcg, w: u32, h: u32) -> [f32; 2] {
+    [(rng.below(w * 4 + 40) as f32 - 20.0) / 4.0, (rng.below(h * 4 + 40) as f32 - 20.0) / 4.0]
+}
+
+/// A random selection op for the document as it is, every kind, most of them valid.
+pub fn select_op(rng: &mut Lcg, d: &Document) -> (SelectOp, Combine) {
+    let (w, h, depth) = (d.width(), d.height(), d.depth());
+    let px = of_kind(d, |c| matches!(c, Content::Pixels { .. }));
+    let ids = d.ids();
+    let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
+    let combine = [Combine::Replace, Combine::Add, Combine::Subtract, Combine::Intersect][rng.below(4) as usize];
+    let aa = rng.below(3) != 0;
+    let sample = |rng: &mut Lcg| match pick(rng, &px) {
+        Some(id) if rng.below(2) == 0 => Sample::Layer(id),
+        _ => Sample::Merged,
+    };
+    let op = match rng.below(15) {
+        0 | 1 => {
+            let [x, y] = point(rng, w, h);
+            let (rw, rh) = (rng.below(w * 4) as f32 / 4.0, rng.below(h * 4) as f32 / 4.0);
+            if rng.below(2) == 0 {
+                SelectOp::Rect { x, y, w: rw, h: rh, antialias: aa }
+            } else {
+                SelectOp::Ellipse { x, y, w: rw, h: rh, antialias: aa }
+            }
+        }
+        2 => SelectOp::Polygon { points: (0..3 + rng.below(5)).map(|_| point(rng, w, h)).collect(), antialias: aa },
+        3 => SelectOp::Lasso { points: (0..10 + rng.below(20)).map(|_| point(rng, w, h)).collect(), antialias: aa },
+        4 => {
+            let mut wd = Wand::at(rng.below(w) as i32, rng.below(h) as i32);
+            wd.tolerance = rng.below(120) as f32;
+            wd.contiguous = rng.below(3) != 0;
+            wd.diagonal = rng.below(2) == 0;
+            wd.sample = sample(rng);
+            SelectOp::Wand(wd)
+        }
+        5 => {
+            let mut cr = ColorRange::default();
+            cr.color = [rng.unit(), rng.unit(), rng.unit(), rng.unit()];
+            cr.tolerance = rng.below(100) as f32;
+            cr.softness = rng.below(80) as f32;
+            cr.sample = sample(rng);
+            SelectOp::ColorRange(cr)
+        }
+        6 => match (rng.below(2), pick(rng, &px), pick(rng, &masked)) {
+            (0, Some(id), _) => SelectOp::FromLayer { id, source: LayerSource::Alpha },
+            (_, _, Some(id)) => SelectOp::FromLayer { id, source: LayerSource::Mask },
+            _ => SelectOp::All,
+        },
+        7 => SelectOp::Set(Some(grey(rng, w, h, depth))),
+        8 => SelectOp::All,
+        9 => SelectOp::None,
+        10 => SelectOp::Invert,
+        11 => SelectOp::Grow(rng.below(7)),
+        12 => SelectOp::Shrink(rng.below(7)),
+        13 => SelectOp::Feather(rng.below(9) as f32 / 2.0),
+        _ => SelectOp::Border(1 + rng.below(6)),
+    };
+    let combine = if op.combines() { combine } else { Combine::Replace };
+    (op, combine)
 }

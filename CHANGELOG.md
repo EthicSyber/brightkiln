@@ -192,6 +192,38 @@
   (pictures over the limits, groups nested too deep, unknown entries, ids 0) fail cleanly with their position; a
   fuzz target (`session_script`). `docs/editor.md` gains "Session scripts"; editor_lab records its history part,
   saves `session.json`, reads it back and plays it onto the document as it was, in all three languages.
+- **Image editor**, piece 2b: selections, and an in-house coverage rasterizer. `imaging::path` holds `Path`
+  (lines, quadratic and cubic curves, rectangles, ellipses, polygons; flattened to 1/64 pixel, ellipses through
+  points exactly on them, no trigonometry) and `coverage`: each pixel's area of the path, counted by winding
+  number and capped at 1 (exact for outlines that do not cross themselves), or by pixel centre (the nonzero rule);
+  2²⁰ points, coordinates up to 2²⁴ and 2³¹ rows of edges at most, beyond which it fails cleanly. A `Document`
+  now holds a selection (`selection`, `selection_stamp`): a canvas-sized grey mask at its depth, or none, changed
+  through `Document::select` / `History::select` and `Command::Select` with a `SelectOp` and a `Combine`
+  (replace, add as the larger value, subtract as old times one minus new, intersect as the smaller): rectangles,
+  ellipses, polygons and the lasso (antialiased or not), the magic wand (`Wand`: tolerance in 8-bit units,
+  contiguous by sides or corners, or global; `Sample::Merged` or a pixel layer), colour ranges (`ColorRange`:
+  tolerance and a linear softness), a layer's alpha or mask (`LayerSource`), a mask given, all, none, invert,
+  grow and shrink by a disc inside the canvas (exact distances for hard selections), feather (a Gaussian of
+  `r / 2`), border; and `Command::SelectionToMask` / `SelectionToAlpha` (refused on locked layers). Each change
+  is a step named after it that marks no canvas tiles; depth changes convert the selection; documents compare
+  equal with it; `.bkimage` files keep it in an optional `SELN` chunk (only when there is one, so other files
+  are as before); session scripts record `select` (its op as text: `{"ellipse": {...}}`, `"invert"`, `{"grow":
+  4}`, ...), `selection_to_mask` and `selection_to_alpha`, played by the tools again. `History::set_threads` sets
+  the tools' threads (results never depend on it; playing a script uses the target's). C: `bk_img_doc_selection`,
+  `_selection_stamp`, `bk_img_doc_set_selection`, `bk_img_doc_select_rect`, `_ellipse`, `_polygon`, `_lasso`,
+  `_wand`, `_color_range` (settings as JSON text), `_from_layer`, `_all`, `_none`, `_invert`, `_grow`, `_shrink`,
+  `_feather`, `_border`, `bk_img_doc_selection_to_mask`, `_to_alpha`, `bk_img_doc_set_threads`, with
+  `BK_IMG_SELECT_*`. Python: `Document.selection`, `selection_stamp`, `set_selection`, `select_rect`,
+  `select_ellipse`, `select_polygon`, `select_lasso`, `select_wand`, `select_color_range`, `select_from_layer`,
+  `select_all`, `deselect`, `invert_selection`, `grow_selection`, `shrink_selection`, `feather_selection`,
+  `border_selection`, `selection_to_mask`, `selection_to_alpha`, `set_threads`. Tests: the rasterizer against
+  exact areas (rectangles, simple polygons cut to each pixel, ellipses, curves) and random shapes against a
+  128 x 128 supersampled reference (within 1/32 a pixel, 1/1000 on average), pixel centres exactly; every op
+  against a whole-canvas reference of its rule on random `doc_fix` documents at both depths; `doc_fix::command`
+  makes selection commands too, so the random undo/redo, marks and script tests cover them; scripts played on 1
+  and 3 threads; files; hostile values; C and Python against Rust; fuzz targets `path_coverage` and
+  `session_script` (with the new commands). `docs/editor.md` gains "Selections"; editor_lab makes a selection
+  in six steps, masks the warming layer with it and plays the session back, in all three languages.
 
 ## 0.33.0 (2026-11-25)
 
