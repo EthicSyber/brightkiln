@@ -2712,8 +2712,10 @@ __all__ += ["Pipeline", "Batch", "Report", "Item", "Output", "Totals", "Progress
 # Layered documents (0.34): in their own file, imported here.
 from ._imaging_doc import (BLEND_MODES, Document, FilterPreview, HistoryInfo, HistoryStep, Layer,  # noqa: E402
                            LayerFile, LayerMask, LiveStroke, LoadedDocument, OraFile, PsdFile, Renderer, Script,
-                           load_document, open_document, read_preview)
+                           load_document, open_document, read_preview, View, RenderCache, CacheStats,
+                           VIEW_DEFAULTS, CACHE_DEFAULT_BUDGET)
 
 __all__ += ["Document", "Layer", "LayerMask", "Renderer", "BLEND_MODES", "LayerFile", "LoadedDocument",
             "OraFile", "PsdFile", "load_document", "open_document", "read_preview", "HistoryInfo", "HistoryStep", "Script",
-            "LiveStroke", "FilterPreview"]
+            "LiveStroke", "FilterPreview", "View", "RenderCache", "CacheStats", "VIEW_DEFAULTS",
+            "CACHE_DEFAULT_BUDGET"]

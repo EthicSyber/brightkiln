@@ -282,3 +282,9 @@ name = "canvas_view"
 path = "fuzz_targets/canvas_view.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "view_ffi_calls"
+path = "fuzz_targets/view_ffi_calls.rs"
+test = false
+doc = false

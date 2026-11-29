@@ -230,6 +230,7 @@ pub use template::{Template, TemplateError};
 pub(crate) use text::doc as text_doc;
 pub(crate) use text::edit as text_edit;
 pub(crate) use text::options as text_options;
+pub(crate) use text::view as text_view;
 pub(crate) use text::STEP_NAMES;
 pub use text::{FileFn, LoadOptions, Sources};
 

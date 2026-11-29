@@ -291,3 +291,24 @@ def test_batches_match_rust(ref):
     for it, f in zip(mr.items, c["memory"]):
         with open(folder / f, "rb") as fh:
             assert it.outputs[0].data == fh.read()
+
+
+def test_views_match_rust(ref):
+    """Canvas views (0.34 3a3): the same documents, settings, zooms, anchors and pans give Rust's pixels."""
+    folder, cases = ref
+    docs = {}
+    for c in cases["views"]:
+        if c["doc"] not in docs:
+            with open(folder / c["doc"], "rb") as f:
+                docs[c["doc"]] = imaging.load_document(f.read()).document
+        doc = docs[c["doc"]]
+        with imaging.View(*c["size"], scale=c["scale"]) as v:
+            v.settings = json.loads(c["settings"])
+            v.ants_phase = c["phase"]
+            v.set_zoom(c["zoom"], anchor=tuple(c["anchor"]))
+            v.update(doc)
+            v.pan_by(*c["pan"])
+            got = v.render(doc)
+            assert list(v.origin) == c["origin"], c
+        with open(folder / c["pixels"], "rb") as f:
+            assert got.tobytes() == f.read(), c

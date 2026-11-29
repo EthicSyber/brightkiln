@@ -182,7 +182,7 @@ pub struct BkImgHistoryInfo {
 
 /// Documents with their history (untracked until `bk_img_doc_history_on`).
 pub(crate) static DOCS: Mutex<Option<Table<History>>> = Mutex::new(None);
-static RENDERERS: Mutex<Option<Table<Renderer>>> = Mutex::new(None);
+pub(crate) static RENDERERS: Mutex<Option<Table<Renderer>>> = Mutex::new(None);
 
 // ------------------------------------------------------------------ helpers
 

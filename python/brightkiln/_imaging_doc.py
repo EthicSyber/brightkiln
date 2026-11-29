@@ -1,6 +1,7 @@
-"""Layered documents: `imaging.Document`, `imaging.Layer`, `imaging.LayerMask`, `imaging.Renderer` and
-`imaging.Script` (the C API's `bk_img_doc_*`, `bk_img_renderer_*` and `bk_img_script_*`; Rust's
-`brightkiln::imaging::doc`). Imported into `brightkiln.imaging`."""
+"""Layered documents: `imaging.Document`, `imaging.Layer`, `imaging.LayerMask`, `imaging.Renderer`,
+`imaging.Script`, `imaging.View` and `imaging.RenderCache` (the C API's `bk_img_doc_*`, `bk_img_renderer_*`,
+`bk_img_script_*`, `bk_img_view_*` and `bk_img_cache_*`; Rust's `brightkiln::imaging::doc`). Imported into
+`brightkiln.imaging`."""
 import ctypes
 import json as _json
 import os as _os
@@ -9,7 +10,8 @@ from contextlib import contextmanager as _contextmanager
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L
-from .imaging import (GREY8, RGBA8, Format, Meta, Pipeline, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
+from .data import DataError
+from .imaging import (ImagingError, GREY8, RGBA8, Format, Meta, Pipeline, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
                       _decoded_warnings, _doubles, _encode_text, _fmt, _meta, _out, _PixFmt, _Rect, _rect, _text,
                       _uint)
 
@@ -1852,3 +1854,559 @@ def read_preview(data, **options):
     _check(_L.bk_img_doc_read_preview(ctypes.cast(p, c_char_p), n, t, len(t), ctypes.byref(out)))
     del keep
     return Raster._adopt(out.value) if out.value else None
+
+
+# ------------------------------------------------------------------ canvas views and render caches (3a3)
+
+_D = ctypes.c_double
+_PD, _PI64 = POINTER(ctypes.c_double), POINTER(ctypes.c_int64)
+
+
+class _CacheStats(Structure):
+    _fields_ = [("budget", c_uint64), ("bytes", c_uint64), ("tiles", c_size_t), ("level_tiles", c_size_t),
+                ("groups", c_size_t), ("tiles_drawn", c_uint64), ("tiles_reused", c_uint64),
+                ("levels_drawn", c_uint64), ("levels_reused", c_uint64), ("groups_drawn", c_uint64),
+                ("groups_reused", c_uint64)]
+
+
+_view_sig = {
+    "bk_img_view_new": [_U, _U, _D, _PP],
+    "bk_img_view_free": [_P],
+    "bk_img_view_size": [_P, _PU, _PU, _PD],
+    "bk_img_view_set_size": [_P, _U, _U, _D],
+    "bk_img_view_set_threads": [_P, _U],
+    "bk_img_view_zoom": [_P, _PD],
+    "bk_img_view_set_zoom": [_P, _D, _PD],
+    "bk_img_view_zoom_step": [_P, c_int32, _PD],
+    "bk_img_view_actual_size": [_P, _PD],
+    "bk_img_view_actual_pixels": [_P, _PD],
+    "bk_img_view_zoom_steps": [_PD, _S, _PS],
+    "bk_img_view_fit": [_P, _P],
+    "bk_img_view_fit_rect": [_P, _P, POINTER(_Rect)],
+    "bk_img_view_fit_selection": [_P, _P, POINTER(c_int32)],
+    "bk_img_view_origin": [_P, _PI64, _PI64],
+    "bk_img_view_set_origin": [_P, ctypes.c_int64, ctypes.c_int64],
+    "bk_img_view_pan_by": [_P, _D, _D],
+    "bk_img_view_to_canvas": [_P, _D, _D, _PD, _PD],
+    "bk_img_view_to_screen": [_P, _D, _D, _PD, _PD],
+    "bk_img_view_to_canvas_px": [_P, _D, _D, _PD, _PD],
+    "bk_img_view_to_screen_px": [_P, _D, _D, _PD, _PD],
+    "bk_img_view_pixel_at": [_P, ctypes.c_int64, ctypes.c_int64, _PI64, _PI64],
+    "bk_img_view_settings": [_P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_view_set_settings": [_P, _B, _S],
+    "bk_img_view_ants_phase": [_P, POINTER(c_uint8)],
+    "bk_img_view_set_ants_phase": [_P, c_uint8],
+    "bk_img_view_cache": [_P, _PP],
+    "bk_img_view_set_cache": [_P, _P],
+    "bk_img_view_update": [_P, _P],
+    "bk_img_view_state": [_P, _PU],
+    "bk_img_view_progress": [_P, _PQ, _PQ],
+    "bk_img_view_wait": [_P, ctypes.c_int64, _PU],
+    "bk_img_view_cancel": [_P],
+    "bk_img_view_error": [_P],
+    "bk_img_view_render": [_P, _P, _PP],
+    "bk_img_view_pixels": [_P, _PP],
+    "bk_img_view_draw": [_P, _P],
+    "bk_img_view_show": [_P, _P, _U],
+    "bk_img_cache_new": [c_uint64, _PP],
+    "bk_img_cache_free": [_P],
+    "bk_img_cache_stats": [_P, POINTER(_CacheStats)],
+    "bk_img_cache_budget": [_P, _PQ],
+    "bk_img_cache_set_budget": [_P, c_uint64],
+    "bk_img_cache_clear": [_P],
+    "bk_img_cache_same": [_P, _P, POINTER(c_int32)],
+    "bk_img_doc_cache": [_P, _PP],
+    "bk_img_doc_set_cache": [_P, _P],
+    "bk_img_doc_level_count": [_P, _PU],
+    "bk_img_doc_level_size": [_P, _U, _PU, _PU],
+    "bk_img_renderer_new_cached": [_P, _PP],
+    "bk_img_renderer_render_level": [_P, _P, _U, POINTER(_Rect), _P, _PP],
+}
+for _n, _a in _view_sig.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+_HAS_VIEW_GPU = hasattr(_L, "bk_img_view_draw_gpu")
+if _HAS_VIEW_GPU:
+    _L.bk_img_view_draw_gpu.restype, _L.bk_img_view_draw_gpu.argtypes = c_int32, [_P, _P, c_int32, c_int32]
+for _n in ("bk_img_view_live_handles", "bk_img_view_live_threads", "bk_img_cache_live_handles"):
+    getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
+
+CACHE_DEFAULT_BUDGET = 512 << 20
+
+CacheStats = _namedtuple("CacheStats", "budget bytes tiles level_tiles groups tiles_drawn tiles_reused levels_drawn "
+                                       "levels_reused groups_drawn groups_reused")
+CacheStats.__doc__ = """What a `RenderCache` holds and has done: its `budget` and the `bytes` it keeps now (pixels
+only); the canvas `tiles`, `level_tiles` (the pyramid's levels 1 and up) and composed `groups` tiles kept; and
+counts of tiles drawn and reused (`tiles_drawn`, `tiles_reused`, `levels_drawn`, `levels_reused`, `groups_drawn`,
+`groups_reused`)."""
+
+
+class RenderCache:
+    """A cache of drawn tiles (canvas tiles, the levels of the tile pyramid and composed groups) that documents
+    (`Document.render_cache`), `Renderer`s and `View`s share: the tiles one drew, the others reuse. It keeps at most
+    `budget` bytes of pixels (default `CACHE_DEFAULT_BUDGET`, 512 MiB), dropping the least recently used."""
+
+    def __init__(self, budget=CACHE_DEFAULT_BUDGET):
+        h = c_void_p()
+        _check(_L.bk_img_cache_new(_uint(budget, "budget", 64), ctypes.byref(h)))
+        self._h = h.value
+
+    @classmethod
+    def _adopt(cls, handle):
+        self = object.__new__(cls)
+        self._h = handle
+        return self
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_cache_free(h)
+
+    @property
+    def stats(self):
+        """What it holds and has done, a `CacheStats`."""
+        s = _CacheStats()
+        _check(_L.bk_img_cache_stats(self._h, ctypes.byref(s)))
+        return CacheStats(*(getattr(s, f) for f, _t in _CacheStats._fields_))
+
+    @property
+    def budget(self):
+        """The most bytes it keeps; setting it drops the least recently used tiles past it."""
+        b = c_uint64()
+        _check(_L.bk_img_cache_budget(self._h, ctypes.byref(b)))
+        return b.value
+
+    @budget.setter
+    def budget(self, value):
+        _check(_L.bk_img_cache_set_budget(self._h, _uint(value, "budget", 64)))
+
+    def clear(self):
+        """Forgets every tile it keeps (its counts stay)."""
+        _check(_L.bk_img_cache_clear(self._h))
+
+    def same(self, other):
+        """Whether `other` is this same cache (two objects can share one)."""
+        if not isinstance(other, RenderCache):
+            raise TypeError(f"other must be an imaging.RenderCache, not {type(other).__name__}")
+        v = c_int32()
+        _check(_L.bk_img_cache_same(self._h, other._h, ctypes.byref(v)))
+        return bool(v.value)
+
+
+def _doc_render_cache(self):
+    out = c_void_p()
+    _check(_L.bk_img_doc_cache(self._handle, ctypes.byref(out)))
+    return RenderCache._adopt(out.value)
+
+
+def _doc_set_render_cache(self, cache):
+    if not isinstance(cache, RenderCache):
+        raise TypeError(f"the cache must be an imaging.RenderCache, not {type(cache).__name__}")
+    _check(_L.bk_img_doc_set_cache(self._handle, cache._h))
+
+
+Document.render_cache = property(_doc_render_cache, _doc_set_render_cache, doc="""The `RenderCache` the document's
+tools read the merged image through (the magic wand, colour range, fills sampling the merged image, the clone stamp,
+picking): give it to a `View` or a `Renderer` to share its tiles. A copy of the document gets a cache of its own.
+Setting it makes the tools read through another cache (their results never depend on it).""")
+
+
+def _doc_level_count(self):
+    n = c_uint32()
+    _check(_L.bk_img_doc_level_count(self._handle, ctypes.byref(n)))
+    return n.value
+
+
+def _doc_level_size(self, level):
+    """The ``(width, height)`` of a level of the document's tile pyramid (``ceil(w / 2**level)`` by
+    ``ceil(h / 2**level)``); fails past its last level."""
+    w, h = c_uint32(), c_uint32()
+    _check(_L.bk_img_doc_level_size(self._handle, _uint(level, "level"), ctypes.byref(w), ctypes.byref(h)))
+    return w.value, h.value
+
+
+Document.level_count = property(_doc_level_count, doc="""How many levels the document's tile pyramid has: level 0
+(the canvas) up to the first that is 1 x 1.""")
+Document.level_size = _doc_level_size
+
+
+def _renderer_init(self, cache=None):
+    h = c_void_p()
+    if cache is None:
+        _check(_L.bk_img_renderer_new(ctypes.byref(h)))
+    elif isinstance(cache, RenderCache):
+        _check(_L.bk_img_renderer_new_cached(cache._h, ctypes.byref(h)))
+    else:
+        raise TypeError(f"cache must be an imaging.RenderCache or None, not {type(cache).__name__}")
+    self._h = h.value
+
+
+def _renderer_render_level(self, doc, level, rect=None, control=None):
+    """A rectangle ``(x, y, width, height)`` (None: all of it) of level `level` of `doc`'s tile pyramid, in that
+    level's pixels, as a new `Raster` in the document's format: each level is the one below halved (level 0 is
+    `render`). The level tiles are kept in the renderer's cache, so after a change only those over changed canvas
+    tiles are made again."""
+    if not isinstance(doc, Document):
+        raise TypeError(f"doc must be an imaging.Document, not {type(doc).__name__}")
+    r, _size = _rect(rect, None)
+    out = c_void_p()
+    _check(_L.bk_img_renderer_render_level(self._h, doc._handle, _uint(level, "level"),
+                                           ctypes.byref(r) if r is not None else None, _ctl(control),
+                                           ctypes.byref(out)))
+    return Raster._adopt(out.value)
+
+
+Renderer.__init__ = _renderer_init
+Renderer.__init__.__doc__ = """A renderer keeping its canvas tiles itself, or in `cache` (a `RenderCache`) when
+one is given, where it shares them with whatever else draws through it."""
+Renderer.render_level = _renderer_render_level
+Renderer.__doc__ = """Draws documents and keeps the canvas tiles it drew: drawing again redraws only the tiles that
+changed. One renderer is for one document and its copies. `Renderer(cache)` keeps its tiles in a `RenderCache`;
+`render_level` draws the levels of the tile pyramid."""
+
+_VIEW_STATES = {1: "current", 2: "working", 3: "failed"}
+
+VIEW_DEFAULTS = {
+    "checker_size": 8, "checker_light": [255, 255, 255], "checker_dark": [204, 204, 204],
+    "background": [40, 40, 40], "edge": [16, 16, 16], "pixel_grid": 8, "pixel_grid_color": [128, 128, 128, 96],
+    "grid": None, "outline": "ants", "bounds": None, "bounds_color": [0, 160, 255], "guide_color": [0, 255, 255],
+    "guides": [],
+}
+
+
+def _anchor(anchor):
+    if anchor is None:
+        return None
+    try:
+        x, y = anchor
+    except (TypeError, ValueError):
+        raise TypeError("an anchor is an (x, y) pair of logical pixels, or None for the view's centre") from None
+    return (ctypes.c_double * 2)(float(x), float(y))
+
+
+def _layer_or_id(v):
+    if isinstance(v, Layer):
+        return v.id
+    return v
+
+
+class View:
+    """A document shown zoomed and panned on a screen of `width` x `height` physical pixels at a device `scale`
+    (0.25 to 16): at 100% with the canvas's corner at the view's to start with, drawing through a `RenderCache` of
+    its own (share a document's with ``view.cache = doc.render_cache``). A view holds no document: `update`,
+    `render` and the fits take one, and copy it (cheaply) as it is then.
+
+    `update(doc)` starts drawing on a thread of its own and returns at once; poll `state` (``"current"``,
+    ``"working"`` or ``"failed"``) and `progress`, `wait`, `cancel`; `pixels` gives what is in now, `render(doc)`
+    the exact view. `show` puts it into a UI image (a viewport's), `draw_gpu` onto a GPU canvas. `settings` is a
+    dict (see `VIEW_DEFAULTS`). `close` (or leaving a ``with`` block, or collection) stops the drawing and waits
+    for its thread."""
+
+    def __init__(self, width, height, scale=1.0):
+        h = c_void_p()
+        _check(_L.bk_img_view_new(_uint(width, "width"), _uint(height, "height"), float(scale), ctypes.byref(h)))
+        self._h = h.value
+
+    def __del__(self):
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        """Stops the drawing and frees the view (waiting for its thread); later calls fail."""
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_view_free(h)
+
+    def _live(self):
+        if not self._h:
+            raise ValueError("the view is closed")
+        return self._h
+
+    @staticmethod
+    def _doc(doc):
+        if not isinstance(doc, Document):
+            raise TypeError(f"doc must be an imaging.Document, not {type(doc).__name__}")
+        return doc._handle
+
+    def _size3(self):
+        w, h, s = c_uint32(), c_uint32(), ctypes.c_double()
+        _check(_L.bk_img_view_size(self._live(), ctypes.byref(w), ctypes.byref(h), ctypes.byref(s)))
+        return w.value, h.value, s.value
+
+    @property
+    def size(self):
+        """``(width, height)`` in physical pixels."""
+        return self._size3()[:2]
+
+    @property
+    def scale(self):
+        """The device scale: physical pixels per logical pixel."""
+        return self._size3()[2]
+
+    def set_size(self, width, height, scale=None):
+        """Resizes the view (its origin kept, then clamped); a new `scale` (None: the same) keeps the zoom."""
+        s = self.scale if scale is None else float(scale)
+        _check(_L.bk_img_view_set_size(self._live(), _uint(width, "width"), _uint(height, "height"), s))
+
+    def _set_threads(self, n):
+        _check(_L.bk_img_view_set_threads(self._live(), _uint(n, "threads")))
+
+    threads = property(None, _set_threads, doc="Threads for drawing (write only; 0, the default: one per core). "
+                                               "The pixels never depend on it.")
+
+    @property
+    def zoom(self):
+        """Logical pixels per canvas pixel (1 is 100%). Setting it is `set_zoom` about the view's centre."""
+        z = ctypes.c_double()
+        _check(_L.bk_img_view_zoom(self._live(), ctypes.byref(z)))
+        return z.value
+
+    @zoom.setter
+    def zoom(self, value):
+        self.set_zoom(value)
+
+    def set_zoom(self, zoom, anchor=None):
+        """Sets the zoom (clamped to 1/128 to 128), keeping the canvas point under logical point `anchor` (None:
+        the view's centre) where it is. Fails for a zoom that is not finite and above 0."""
+        _check(_L.bk_img_view_set_zoom(self._live(), float(zoom), _anchor(anchor)))
+
+    def zoom_step(self, n, anchor=None):
+        """Zooms `n` steps in (negative: out) along `zoom_steps`, keeping the point under `anchor`."""
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise TypeError("n must be an int")
+        if not -(2**31) <= n < 2**31:
+            raise ValueError("n must fit in a 32-bit int")
+        _check(_L.bk_img_view_zoom_step(self._live(), n, _anchor(anchor)))
+
+    def actual_size(self, anchor=None):
+        """100%: one canvas pixel per logical pixel."""
+        _check(_L.bk_img_view_actual_size(self._live(), _anchor(anchor)))
+
+    def actual_pixels(self, anchor=None):
+        """One canvas pixel per physical pixel (zoom ``1 / scale``, clamped)."""
+        _check(_L.bk_img_view_actual_pixels(self._live(), _anchor(anchor)))
+
+    @staticmethod
+    def zoom_steps():
+        """The zoom steps `zoom_step` goes through, from 1/128 to 128, as a tuple."""
+        n = c_size_t()
+        _check(_L.bk_img_view_zoom_steps(None, 0, ctypes.byref(n)))
+        arr = (ctypes.c_double * n.value)()
+        _check(_L.bk_img_view_zoom_steps(arr, n.value, ctypes.byref(n)))
+        return tuple(arr)
+
+    def fit(self, doc):
+        """The zoom fitting `doc`'s whole canvas in the view (clamped), the canvas centred."""
+        _check(_L.bk_img_view_fit(self._live(), self._doc(doc)))
+
+    def fit_rect(self, doc, rect):
+        """The zoom fitting canvas rectangle ``(x, y, width, height)`` (not empty) in the view, it centred."""
+        r, _size = _rect(rect, None)
+        if r is None:
+            raise TypeError("rect must be an (x, y, width, height) tuple")
+        _check(_L.bk_img_view_fit_rect(self._live(), self._doc(doc), ctypes.byref(r)))
+
+    def fit_selection(self, doc):
+        """The zoom fitting the selection's bounds: True, or False (and nothing changed) when nothing is
+        selected."""
+        v = c_int32()
+        _check(_L.bk_img_view_fit_selection(self._live(), self._doc(doc), ctypes.byref(v)))
+        return bool(v.value)
+
+    @property
+    def origin(self):
+        """Where canvas point (0, 0) falls, ``(x, y)`` in physical pixels from the view's corner. Setting it is
+        clamped so the view's centre stays over the canvas (once a document has been given)."""
+        x, y = ctypes.c_int64(), ctypes.c_int64()
+        _check(_L.bk_img_view_origin(self._live(), ctypes.byref(x), ctypes.byref(y)))
+        return x.value, y.value
+
+    @origin.setter
+    def origin(self, value):
+        try:
+            x, y = value
+        except (TypeError, ValueError):
+            raise TypeError("origin is an (x, y) pair of ints") from None
+        for v in (x, y):
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise TypeError("origin is an (x, y) pair of ints")
+            if not -(2**63) <= v < 2**63:
+                raise ValueError("the origin must fit in 64-bit ints")
+        _check(_L.bk_img_view_set_origin(self._live(), x, y))
+
+    def pan_by(self, dx, dy):
+        """Moves the canvas by ``(dx, dy)`` logical pixels (rounded to physical), clamped."""
+        _check(_L.bk_img_view_pan_by(self._live(), float(dx), float(dy)))
+
+    def _map(self, fn, x, y):
+        a, b = ctypes.c_double(), ctypes.c_double()
+        _check(fn(self._live(), float(x), float(y), ctypes.byref(a), ctypes.byref(b)))
+        return a.value, b.value
+
+    def to_canvas(self, x, y):
+        """The canvas point under logical point ``(x, y)`` of the view."""
+        return self._map(_L.bk_img_view_to_canvas, x, y)
+
+    def to_screen(self, x, y):
+        """The logical point of the view where canvas point ``(x, y)`` falls."""
+        return self._map(_L.bk_img_view_to_screen, x, y)
+
+    def to_canvas_px(self, x, y):
+        """The canvas point under physical point ``(x, y)`` of the view."""
+        return self._map(_L.bk_img_view_to_canvas_px, x, y)
+
+    def to_screen_px(self, x, y):
+        """The physical point of the view where canvas point ``(x, y)`` falls."""
+        return self._map(_L.bk_img_view_to_screen_px, x, y)
+
+    def pixel_at(self, x, y):
+        """The canvas pixel ``(x, y)`` physical pixel ``(x, y)`` of the view shows (under its centre; it may lie
+        off the canvas)."""
+        for v in (x, y):
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise TypeError("pixel_at takes ints")
+            if not -(2**63) <= v < 2**63:
+                raise ValueError("pixel_at takes 64-bit ints")
+        a, b = ctypes.c_int64(), ctypes.c_int64()
+        _check(_L.bk_img_view_pixel_at(self._live(), x, y, ctypes.byref(a), ctypes.byref(b)))
+        return a.value, b.value
+
+    @property
+    def settings(self):
+        """The settings and guides as a dict with every key of `VIEW_DEFAULTS`: ``checker_size`` (logical pixels, 1
+        to 256), ``checker_light``, ``checker_dark``, ``background`` (``[r, g, b]``), ``edge`` (``[r, g, b]`` or
+        None), ``pixel_grid`` (the zoom it shows from, or None), ``pixel_grid_color`` (``[r, g, b, a]``), ``grid``
+        (None or ``{"spacing", "subdivisions", "color"}``), ``outline`` (``"ants"``, ``"none"`` or
+        ``{"static": [r, g, b]}``), ``bounds`` (a layer id or None), ``bounds_color``, ``guide_color`` and
+        ``guides`` (a list of ``{"vertical": x}`` and ``{"horizontal": y}``, canvas pixels). Setting it takes a
+        dict: keys left out take their defaults (`configure` changes only the keys given)."""
+        t = _bytes_out(_L.bk_img_view_settings, self._live())
+        d = dict(VIEW_DEFAULTS)
+        d.update(_json.loads(t.decode("utf-8")))
+        return d
+
+    @settings.setter
+    def settings(self, value):
+        if not isinstance(value, dict):
+            raise TypeError(f"settings is a dict, not {type(value).__name__}")
+        v = dict(value)
+        if "bounds" in v:
+            v["bounds"] = _layer_or_id(v["bounds"])
+        t = _text(v)
+        _check(_L.bk_img_view_set_settings(self._live(), t, len(t)))
+
+    def configure(self, **changes):
+        """Changes only the settings given (as keyword arguments named as `settings`' keys); the rest stay."""
+        d = self.settings
+        for k in changes:
+            if k not in VIEW_DEFAULTS:
+                raise TypeError(f"unknown view setting {k!r} (expected one of {', '.join(VIEW_DEFAULTS)})")
+        d.update(changes)
+        self.settings = d
+
+    @property
+    def ants_phase(self):
+        """The ants' phase, 0 to 7 (set modulo 8): advance it by one about every 100 ms to march them."""
+        p = c_uint8()
+        _check(_L.bk_img_view_ants_phase(self._live(), ctypes.byref(p)))
+        return p.value
+
+    @ants_phase.setter
+    def ants_phase(self, value):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError("the phase is an int")
+        _check(_L.bk_img_view_set_ants_phase(self._live(), value % 8))
+
+    @property
+    def cache(self):
+        """The `RenderCache` it draws through; set another (a document's `render_cache`) to share its tiles."""
+        out = c_void_p()
+        _check(_L.bk_img_view_cache(self._live(), ctypes.byref(out)))
+        return RenderCache._adopt(out.value)
+
+    @cache.setter
+    def cache(self, value):
+        if not isinstance(value, RenderCache):
+            raise TypeError(f"the cache must be an imaging.RenderCache, not {type(value).__name__}")
+        _check(_L.bk_img_view_set_cache(self._live(), value._h))
+
+    def update(self, doc):
+        """Starts drawing what the view shows of `doc` (as it is now) on a thread of its own, cancelling the
+        earlier update's drawing; returns at once. Chunks already drawn for it are kept."""
+        _check(_L.bk_img_view_update(self._live(), self._doc(doc)))
+
+    @property
+    def state(self):
+        """``"current"`` (every chunk shown is drawn for the document last given), ``"working"`` or ``"failed"``
+        (`error` says why; `update` tries again)."""
+        s = c_uint32()
+        _check(_L.bk_img_view_state(self._live(), ctypes.byref(s)))
+        return _VIEW_STATES[s.value]
+
+    @property
+    def progress(self):
+        """``(done, total)``: chunks drawn and to draw for the last update."""
+        d, t = c_uint64(), c_uint64()
+        _check(_L.bk_img_view_progress(self._live(), ctypes.byref(d), ctypes.byref(t)))
+        return d.value, t.value
+
+    def wait(self, timeout=None):
+        """Waits until the drawing under way ends (or is replaced by a newer update's), or at most `timeout`
+        seconds, and gives the `state` then. Other calls on the view work meanwhile (from other threads)."""
+        ms = -1 if timeout is None else max(0, int(round(float(timeout) * 1000)))
+        s = c_uint32()
+        _check(_L.bk_img_view_wait(self._live(), ms, ctypes.byref(s)))
+        return _VIEW_STATES[s.value]
+
+    def cancel(self):
+        """Stops the drawing (what has finished is kept); `update` starts again."""
+        _check(_L.bk_img_view_cancel(self._live()))
+
+    @property
+    def error(self):
+        """The error (an `ImagingError`) that stopped the last update's drawing, or None."""
+        try:
+            _check(_L.bk_img_view_error(self._live()))
+        except (ImagingError, DataError) as e:
+            return e
+        return None
+
+    def render(self, doc):
+        """What the view shows of `doc`, exactly, as a new 8-bit RGBA `Raster` of its physical size: `update`,
+        `wait`, then `pixels`. Fails with the drawing's error, and as `Cancelled` when another thread cancelled or
+        replaced the drawing meanwhile."""
+        out = c_void_p()
+        _check(_L.bk_img_view_render(self._live(), self._doc(doc), ctypes.byref(out)))
+        return Raster._adopt(out.value)
+
+    def pixels(self):
+        """The view's pixels as they are now, a new 8-bit RGBA `Raster`: exact when `state` is ``"current"``,
+        else with older chunks or the background where chunks are missing."""
+        out = c_void_p()
+        _check(_L.bk_img_view_pixels(self._live(), ctypes.byref(out)))
+        return Raster._adopt(out.value)
+
+    def draw(self, surface):
+        """Draws the view into a `brightkiln.Surface` (resized to the view's size), as `pixels`."""
+        from . import Surface
+        if not isinstance(surface, Surface):
+            raise TypeError(f"surface must be a brightkiln.Surface, not {type(surface).__name__}")
+        _check(_L.bk_img_view_draw(self._live(), surface._handle))
+
+    def show(self, ui, image):
+        """Shows the view in registered image `image` of `ui` (a `brightkiln.ui.Ui`; a viewport's image, say),
+        replacing its pixels with `pixels`'."""
+        _check(_L.bk_img_view_show(self._live(), ui._handle, _uint(image, "image")))
+
+    def draw_gpu(self, canvas, pos=(0, 0)):
+        """Draws the view onto a `brightkiln.gpu.Canvas` with its top-left corner at `pos`: each chunk a texture
+        uploaded once, the same pixels as `pixels`. Needs a library built with the ``gpu`` feature."""
+        if not _HAS_VIEW_GPU:
+            raise RuntimeError("this brightkiln library was built without the gpu feature")
+        x, y = pos
+        _check(_L.bk_img_view_draw_gpu(self._live(), canvas._h, int(x), int(y)))

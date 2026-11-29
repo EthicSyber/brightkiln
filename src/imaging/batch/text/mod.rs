@@ -10,6 +10,7 @@ mod session;
 mod steps;
 #[cfg(test)]
 mod tests;
+pub(crate) mod view;
 mod zip;
 
 use super::{Batch, Pipeline, Step};

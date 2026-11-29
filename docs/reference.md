@@ -7104,7 +7104,58 @@ depth)`), `len(script)` (its entries), `imaging.Script.new_document()`, `imaging
 
 `imaging.Renderer()` draws documents and keeps the canvas tiles it drew: `imaging.Renderer.render(doc, rect=None,
 control=None)` is `Document.render`, drawing again only the tiles that changed since. `imaging.Renderer.clear()`,
-`imaging.Renderer.tiles_drawn` (in all) and `imaging.Renderer.tiles_kept`.
+`imaging.Renderer.tiles_drawn` (in all) and `imaging.Renderer.tiles_kept`. `imaging.Renderer(cache)` keeps its tiles
+in an `imaging.RenderCache` instead (0.34 3a3), and `imaging.Renderer.render_level(doc, level, rect=None,
+control=None)` draws a rectangle of a level of the document's tile pyramid (each level the one below halved, in the
+document's format; level 0 is `render`).
+
+### imaging.View
+
+A canvas view (0.34 3a3): `imaging.View(width, height, scale=1.0)` shows a document zoomed and panned on a screen of
+`width` x `height` physical pixels at a device `scale` (0.25 to 16). It holds no document: `update`, `render` and
+the fits take one, copying it as it is then.
+
+- Size: `imaging.View.size`, `imaging.View.scale`, `imaging.View.set_size(width, height, scale=None)`,
+  `imaging.View.threads` (write only; 0 is one per core; the pixels never depend on it).
+- Zoom and pan: `imaging.View.zoom` (logical pixels per canvas pixel; setting it zooms about the centre),
+  `imaging.View.set_zoom(zoom, anchor=None)` (clamped to 1/128 to 128, the canvas point under logical point `anchor`
+  kept), `imaging.View.zoom_step(n, anchor=None)`, `imaging.View.zoom_steps()` (1/128 to 128),
+  `imaging.View.actual_size(anchor=None)` (100%), `imaging.View.actual_pixels(anchor=None)` (one canvas pixel per
+  physical pixel), `imaging.View.fit(doc)`, `imaging.View.fit_rect(doc, rect)`, `imaging.View.fit_selection(doc)`
+  (False when nothing is selected), `imaging.View.origin` (where canvas point (0, 0) falls, in physical pixels; set
+  it to move there, clamped so the view's centre stays over the canvas), `imaging.View.pan_by(dx, dy)` (logical
+  pixels).
+- The mapping: `imaging.View.to_canvas(x, y)` and `imaging.View.to_screen(x, y)` (logical pixels),
+  `imaging.View.to_canvas_px(x, y)` and `imaging.View.to_screen_px(x, y)` (physical pixels),
+  `imaging.View.pixel_at(x, y)` (the canvas pixel a physical pixel shows).
+- Settings: `imaging.View.settings` (a dict with the keys of `imaging.VIEW_DEFAULTS`: `checker_size`,
+  `checker_light`, `checker_dark`, `background`, `edge` (or None), `pixel_grid` (the zoom it shows from, or None),
+  `pixel_grid_color`, `grid` (None or `{"spacing", "subdivisions", "color"}`), `outline` (`"ants"`, `"none"` or
+  `{"static": [r, g, b]}`), `bounds` (a layer or its id, or None), `bounds_color`, `guide_color`, `guides` (a list of
+  `{"vertical": x}` and `{"horizontal": y}`); keys left out of a dict set take their defaults; bad values raise
+  `brightkiln.data.DataError`), `imaging.View.configure(**changes)` (only the keys given change),
+  `imaging.View.ants_phase` (0 to 7: advance it about every 100 ms to march the ants), `imaging.View.cache` (the
+  `imaging.RenderCache` it draws through; set a document's `render_cache` to share its tiles).
+- Drawing: `imaging.View.update(doc)` (starts drawing on a thread of its own, returns at once),
+  `imaging.View.state` (`"current"`, `"working"`, `"failed"`), `imaging.View.progress` (`(done, total)` chunks),
+  `imaging.View.wait(timeout=None)` (gives the state; other threads' calls on the view work meanwhile),
+  `imaging.View.cancel()`, `imaging.View.error` (the `ImagingError` that stopped it, or None),
+  `imaging.View.render(doc)` (the exact view, an 8-bit RGBA `Raster`), `imaging.View.pixels()` (what is in now),
+  `imaging.View.draw(surface)` (into a `brightkiln.Surface`), `imaging.View.show(ui, image)` (into a registered
+  image of a `brightkiln.ui.Ui`, a viewport's say), `imaging.View.draw_gpu(canvas, pos=(0, 0))` (onto a
+  `brightkiln.gpu.Canvas`, with a library built with the `gpu` feature), `imaging.View.close()` (stops the drawing
+  and waits for its thread; also at the end of a `with` block and when collected).
+
+### imaging.RenderCache
+
+`imaging.RenderCache(budget=imaging.CACHE_DEFAULT_BUDGET)` (0.34 3a3) is a cache of drawn tiles (canvas tiles, the
+tile pyramid's levels, composed groups) shared by documents, renderers and views, keeping at most `budget` bytes of
+pixels (512 MiB by default): `imaging.RenderCache.stats` (an `imaging.CacheStats`: `budget`, `bytes`, `tiles`,
+`level_tiles`, `groups`, `tiles_drawn`, `tiles_reused`, `levels_drawn`, `levels_reused`, `groups_drawn`,
+`groups_reused`), `imaging.RenderCache.budget` (set it to drop the least recently used past it),
+`imaging.RenderCache.clear()` and `imaging.RenderCache.same(other)`. A document's: `imaging.Document.render_cache`
+(the one its tools read the merged image through; set another to change it). The tile pyramid:
+`imaging.Document.level_count` and `imaging.Document.level_size(level)`.
 
 ### Errors
 

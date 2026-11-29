@@ -3311,6 +3311,26 @@
 #define BK_IMG_PREVIEW_CANCELLED 4
 
 /**
+ * Every chunk the view shows is drawn for the document it was last given (`bk_img_view_state`).
+ */
+#define BK_IMG_VIEW_CURRENT 1
+
+/**
+ * Chunks are being drawn; older or coarser ones (or the background) show where they are missing.
+ */
+#define BK_IMG_VIEW_WORKING 2
+
+/**
+ * Drawing failed (`bk_img_view_error` gives why); `bk_img_view_update` tries again.
+ */
+#define BK_IMG_VIEW_FAILED 3
+
+/**
+ * A render cache's default budget: 512 MiB of pixels.
+ */
+#define BK_IMG_CACHE_DEFAULT_BUDGET 536870912
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -3948,6 +3968,12 @@ typedef struct BkImgAnim BkImgAnim;
 typedef struct BkImgBatch BkImgBatch;
 
 /**
+ * A cache of drawn tiles (canvas tiles, the tile pyramid's levels and composed groups), shared by the documents,
+ * renderers and views given it. Free with `bk_img_cache_free` (the cache lives on while anything still uses it).
+ */
+typedef struct BkImgCache BkImgCache;
+
+/**
  * The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
  * may set. Free with `bk_img_control_free`.
  */
@@ -4012,6 +4038,11 @@ typedef struct BkImgScript BkImgScript;
  * profile's file) takes the raster or bytes added under that name. Free with `bk_img_sources_free`.
  */
 typedef struct BkImgSources BkImgSources;
+
+/**
+ * A canvas view. Free with `bk_img_view_free` (which stops its drawing and waits for its thread).
+ */
+typedef struct BkImgView BkImgView;
 
 #if defined(BK_AUDIO)
 /**
@@ -7734,6 +7765,56 @@ typedef struct {
    */
   uint32_t face;
 } BkImgTextFont;
+
+/**
+ * What a render cache holds and has done (`bk_img_cache_stats`).
+ */
+typedef struct {
+  /**
+   * The most bytes it keeps.
+   */
+  uint64_t budget;
+  /**
+   * The bytes it keeps now (pixels only).
+   */
+  uint64_t bytes;
+  /**
+   * Canvas tiles kept.
+   */
+  size_t tiles;
+  /**
+   * Tiles of the pyramid's levels (1 and up) kept.
+   */
+  size_t level_tiles;
+  /**
+   * Composed group tiles kept.
+   */
+  size_t groups;
+  /**
+   * Canvas tiles drawn (not found in the cache).
+   */
+  uint64_t tiles_drawn;
+  /**
+   * Canvas tiles found in the cache.
+   */
+  uint64_t tiles_reused;
+  /**
+   * Level tiles made by halving.
+   */
+  uint64_t levels_drawn;
+  /**
+   * Level tiles found in the cache.
+   */
+  uint64_t levels_reused;
+  /**
+   * Group tiles composed.
+   */
+  uint64_t groups_drawn;
+  /**
+   * Group tiles found in the cache.
+   */
+  uint64_t groups_reused;
+} BkImgCacheStats;
 
 #if defined(BK_WINDOW)
 /**
@@ -17437,6 +17518,369 @@ int32_t bk_img_preview_free(BkImgPreview *preview);
  * How many preview handles are live (for leak checks).
  */
 size_t bk_img_preview_live_handles(void);
+
+/**
+ * Makes a view of `width` x `height` physical pixels (0 for none; at most 32768 a side and 2^28 pixels) at device
+ * `scale` (0.25 to 16): at 100%, the canvas's corner at the view's, with a render cache of its own and the default
+ * settings. Free with `bk_img_view_free`.
+ */
+int32_t bk_img_view_new(uint32_t width,
+                        uint32_t height,
+                        double scale,
+                        BkImgView **view);
+
+/**
+ * Frees a view (null is fine): its drawing is stopped, and the call waits for its thread.
+ */
+int32_t bk_img_view_free(BkImgView *view);
+
+/**
+ * How many view handles are live (for leak checks).
+ */
+size_t bk_img_view_live_handles(void);
+
+/**
+ * How many views' drawing threads are running (for leak checks: 0 once every view is freed, or current).
+ */
+size_t bk_img_view_live_threads(void);
+
+/**
+ * The view's size in physical pixels and its device scale (null pointers are skipped).
+ */
+int32_t bk_img_view_size(const BkImgView *view, uint32_t *width, uint32_t *height, double *scale);
+
+/**
+ * Resizes the view (its origin kept, then clamped); a new scale keeps the zoom.
+ */
+int32_t bk_img_view_set_size(BkImgView *view, uint32_t width, uint32_t height, double scale);
+
+/**
+ * Threads for drawing (0: one per core). The pixels never depend on it.
+ */
+int32_t bk_img_view_set_threads(BkImgView *view, uint32_t threads);
+
+/**
+ * The zoom: logical pixels per canvas pixel (1 is 100%).
+ */
+int32_t bk_img_view_zoom(const BkImgView *view, double *zoom);
+
+/**
+ * Sets the zoom (clamped to 1/128 to 128), keeping the canvas point under logical point `anchor` (two doubles,
+ * `x` then `y`; null: the view's centre) where it is. Fails for a zoom that is not finite and above 0.
+ */
+int32_t bk_img_view_set_zoom(BkImgView *view,
+                             double zoom,
+                             const double *anchor);
+
+/**
+ * Zooms `n` steps in (negative: out) along `bk_img_view_zoom_steps`, keeping the point under `anchor` (as
+ * `bk_img_view_set_zoom`).
+ */
+int32_t bk_img_view_zoom_step(BkImgView *view,
+                              int32_t n,
+                              const double *anchor);
+
+/**
+ * 100%: one canvas pixel per logical pixel, keeping the point under `anchor`.
+ */
+int32_t bk_img_view_actual_size(BkImgView *view, const double *anchor);
+
+/**
+ * One canvas pixel per physical pixel (zoom `1 / scale`, clamped), keeping the point under `anchor`.
+ */
+int32_t bk_img_view_actual_pixels(BkImgView *view,
+                                  const double *anchor);
+
+/**
+ * The zoom steps `bk_img_view_zoom_step` goes through (1/128 up to 128), at most `cap` of them into `steps`, and
+ * how many there are in `count` (`cap` 0 to count them).
+ */
+int32_t bk_img_view_zoom_steps(double *steps,
+                               size_t cap,
+                               size_t *count);
+
+/**
+ * The zoom fitting the whole canvas of `doc` in the view (clamped), the canvas centred.
+ */
+int32_t bk_img_view_fit(BkImgView *view, const BkImgDoc *doc);
+
+/**
+ * The zoom fitting canvas rectangle `rect` (not empty) in the view (clamped), the rectangle centred.
+ */
+int32_t bk_img_view_fit_rect(BkImgView *view,
+                             const BkImgDoc *doc,
+                             const BkImgRect *rect);
+
+/**
+ * The zoom fitting the selection's bounds: 1 in `fitted`, or 0 (and nothing changed) when nothing is selected.
+ */
+int32_t bk_img_view_fit_selection(BkImgView *view,
+                                  const BkImgDoc *doc,
+                                  int32_t *fitted);
+
+/**
+ * Where canvas point (0, 0) falls, in physical pixels from the view's corner (null pointers are skipped).
+ */
+int32_t bk_img_view_origin(const BkImgView *view,
+                           int64_t *x,
+                           int64_t *y);
+
+/**
+ * Puts canvas point (0, 0) at physical point `(x, y)` of the view, clamped so the view's centre stays over the
+ * canvas (once a document has been given).
+ */
+int32_t bk_img_view_set_origin(BkImgView *view,
+                               int64_t x,
+                               int64_t y);
+
+/**
+ * Moves the canvas by `(dx, dy)` logical pixels (rounded to physical), clamped; they must be finite.
+ */
+int32_t bk_img_view_pan_by(BkImgView *view,
+                           double dx,
+                           double dy);
+
+/**
+ * The canvas point under logical point `(x, y)` of the view.
+ */
+int32_t bk_img_view_to_canvas(const BkImgView *view, double x, double y, double *cx, double *cy);
+
+/**
+ * The logical point of the view where canvas point `(x, y)` falls.
+ */
+int32_t bk_img_view_to_screen(const BkImgView *view, double x, double y, double *sx, double *sy);
+
+/**
+ * The canvas point under physical point `(x, y)` of the view.
+ */
+int32_t bk_img_view_to_canvas_px(const BkImgView *view, double x, double y, double *cx, double *cy);
+
+/**
+ * The physical point of the view where canvas point `(x, y)` falls.
+ */
+int32_t bk_img_view_to_screen_px(const BkImgView *view, double x, double y, double *sx, double *sy);
+
+/**
+ * The canvas pixel physical pixel `(x, y)` of the view shows (the one under its centre; it may lie off the
+ * canvas).
+ */
+int32_t bk_img_view_pixel_at(const BkImgView *view,
+                             int64_t x,
+                             int64_t y,
+                             int64_t *px,
+                             int64_t *py);
+
+/**
+ * The view's settings and guides as JSON text (keys at their defaults left out; `{}` for the defaults), in a
+ * buffer to free with `bk_buffer_free`.
+ */
+int32_t bk_img_view_settings(const BkImgView *view,
+                             uint8_t **data,
+                             size_t *len);
+
+/**
+ * Sets the view's settings and guides from JSON text (`len` bytes; null or empty: the defaults): `checker_size`
+ * (logical pixels, 1 to 256), `checker_light`, `checker_dark`, `background` (`[r, g, b]`), `edge` (`[r, g, b]` or
+ * `null`), `pixel_grid` (the zoom it shows from, or `null`), `pixel_grid_color` (`[r, g, b, a]`), `grid` (`null` or
+ * `{"spacing", "subdivisions", "color"}`), `outline` (`"ants"`, `"none"` or `{"static": [r, g, b]}`), `bounds` (a
+ * layer id or `null`), `bounds_color`, `guide_color` and `guides` (`[{"vertical": x}, {"horizontal": y}]`, canvas
+ * pixels). Keys left out take their defaults. Nothing changes on an error.
+ */
+int32_t bk_img_view_set_settings(BkImgView *view,
+                                 const char *text,
+                                 size_t len);
+
+/**
+ * The ants' phase, 0 to 7.
+ */
+int32_t bk_img_view_ants_phase(const BkImgView *view, uint8_t *phase);
+
+/**
+ * Sets the ants' phase (taken modulo 8): advance it by one about every 100 ms to march them.
+ */
+int32_t bk_img_view_set_ants_phase(BkImgView *view, uint8_t phase);
+
+/**
+ * A new handle on the cache the view draws through. Free it with `bk_img_cache_free`.
+ */
+int32_t bk_img_view_cache(const BkImgView *view, BkImgCache **cache);
+
+/**
+ * Draws through `cache` from now on (`bk_img_doc_cache`'s, say, so the document's tools and the view share tiles).
+ */
+int32_t bk_img_view_set_cache(BkImgView *view,
+                              const BkImgCache *cache);
+
+/**
+ * Starts drawing what the view shows of `doc` (as it is now) on a thread of its own, cancelling an earlier
+ * update's drawing; returns at once. Chunks already drawn for this document, zoom and settings are kept.
+ */
+int32_t bk_img_view_update(BkImgView *view,
+                           const BkImgDoc *doc);
+
+/**
+ * Where the view's drawing stands: `BK_IMG_VIEW_CURRENT`, `_WORKING` or `_FAILED`.
+ */
+int32_t bk_img_view_state(BkImgView *view, uint32_t *state);
+
+/**
+ * Chunks drawn (`done`) and to draw (`total`) for the last update (0 and 0 when nothing was to draw). Either
+ * pointer may be null.
+ */
+int32_t bk_img_view_progress(const BkImgView *view,
+                             uint64_t *done,
+                             uint64_t *total);
+
+/**
+ * Waits until the drawing under way ends (finished, failed, cancelled or replaced by a newer update's), or at most
+ * `timeout_ms` milliseconds (negative: as long as it takes), then gives the view's state in `state` (may be null).
+ * The view is not held while it waits, so other calls on it work meanwhile; a view freed meanwhile ends the wait
+ * with an error.
+ */
+int32_t bk_img_view_wait(BkImgView *view,
+                         int64_t timeout_ms,
+                         uint32_t *state);
+
+/**
+ * Stops the drawing (what has finished is kept); `bk_img_view_update` starts again.
+ */
+int32_t bk_img_view_cancel(BkImgView *view);
+
+/**
+ * The error that stopped the last update's drawing as this call's own (its code, message and kind), or `BK_OK`
+ * when it did not fail.
+ */
+int32_t bk_img_view_error(BkImgView *view);
+
+/**
+ * What the view shows of `doc`, exactly, into a new RGBA8 raster of the view's physical size: an update, a wait
+ * (the view not held meanwhile) and its pixels. Fails with the drawing's error, and as cancelled when another call
+ * cancelled or replaced the drawing while it waited.
+ */
+int32_t bk_img_view_render(BkImgView *view,
+                           const BkImgDoc *doc,
+                           BkImgRaster **raster);
+
+/**
+ * The view's pixels as they are now, into a new RGBA8 raster of its physical size: exact when the state is
+ * `BK_IMG_VIEW_CURRENT`, else with older chunks or the background where chunks are missing.
+ */
+int32_t bk_img_view_pixels(BkImgView *view,
+                           BkImgRaster **raster);
+
+/**
+ * Draws the view into surface `out` (resized to the view's size), as `bk_img_view_pixels`.
+ */
+int32_t bk_img_view_draw(BkImgView *view, BkSurface *surface);
+
+/**
+ * Shows the view in UI image `image` (a viewport's, say), replacing its pixels with `bk_img_view_pixels`'.
+ */
+int32_t bk_img_view_show(BkImgView *view,
+                         BkUi *ui,
+                         uint32_t image);
+
+#if defined(BK_GPU)
+/**
+ * Draws the view onto a GPU canvas with its top-left corner at `(x, y)`: each chunk a texture uploaded once (again
+ * only when drawn again), the same pixels as `bk_img_view_pixels`. The canvas's clip is kept.
+ */
+int32_t bk_img_view_draw_gpu(BkImgView *view,
+                             BkGpuCanvas *canvas,
+                             int32_t x,
+                             int32_t y);
+#endif
+
+/**
+ * Makes an empty render cache keeping at most `budget` bytes of pixels (`BK_IMG_CACHE_DEFAULT_BUDGET` is the
+ * default the others start with). Free with `bk_img_cache_free`.
+ */
+int32_t bk_img_cache_new(uint64_t budget,
+                         BkImgCache **cache);
+
+/**
+ * Frees the handle (null is fine); the cache lives on while a document, renderer or view still draws through it.
+ */
+int32_t bk_img_cache_free(BkImgCache *cache);
+
+/**
+ * How many cache handles are live (for leak checks).
+ */
+size_t bk_img_cache_live_handles(void);
+
+/**
+ * What the cache holds and has done.
+ */
+int32_t bk_img_cache_stats(const BkImgCache *cache, BkImgCacheStats *stats);
+
+/**
+ * The most bytes the cache keeps.
+ */
+int32_t bk_img_cache_budget(const BkImgCache *cache, uint64_t *budget);
+
+/**
+ * Sets the most bytes the cache keeps, dropping the least recently used past it.
+ */
+int32_t bk_img_cache_set_budget(BkImgCache *cache, uint64_t budget);
+
+/**
+ * Forgets every tile the cache keeps (its counts stay).
+ */
+int32_t bk_img_cache_clear(BkImgCache *cache);
+
+/**
+ * 1 in `same` when two handles name the same cache, else 0.
+ */
+int32_t bk_img_cache_same(const BkImgCache *a, const BkImgCache *b, int32_t *same);
+
+/**
+ * A new handle on the cache the document's tools read the merged image through (the magic wand, colour range,
+ * fills sampling the merged image, the clone stamp, picking): give it to a view or a renderer to share its tiles.
+ * A clone of the document (`bk_img_doc_clone`) gets a cache of its own. Free with `bk_img_cache_free`.
+ */
+int32_t bk_img_doc_cache(const BkImgDoc *doc,
+                         BkImgCache **cache);
+
+/**
+ * Makes the document's tools read the merged image through `cache` from now on (their results never depend on it).
+ */
+int32_t bk_img_doc_set_cache(BkImgDoc *doc,
+                             const BkImgCache *cache);
+
+/**
+ * How many levels the document's tile pyramid has: level 0 (the canvas) up to the first that is 1 x 1.
+ */
+int32_t bk_img_doc_level_count(const BkImgDoc *doc,
+                               uint32_t *count);
+
+/**
+ * The size of a level of the document's tile pyramid (`ceil(w / 2^level)` x `ceil(h / 2^level)`); fails past its
+ * last level.
+ */
+int32_t bk_img_doc_level_size(const BkImgDoc *doc,
+                              uint32_t level,
+                              uint32_t *width,
+                              uint32_t *height);
+
+/**
+ * Makes a renderer drawing through `cache` (its canvas tiles and levels kept there, shared with whatever else uses
+ * it). Free with `bk_img_renderer_free`.
+ */
+int32_t bk_img_renderer_new_cached(const BkImgCache *cache,
+                                   BkImgRenderer **renderer);
+
+/**
+ * Draws a rectangle (null: all of it) of level `level` of the document's tile pyramid, in that level's pixels, into
+ * a new raster in the document's format: each level is the one below halved. Level 0 is
+ * `bk_img_renderer_render`. The level tiles are kept in the renderer's cache (one of its own when it was made
+ * without one), so after a change only those over changed canvas tiles are made again.
+ */
+int32_t bk_img_renderer_render_level(BkImgRenderer *renderer,
+                                     const BkImgDoc *doc,
+                                     uint32_t level,
+                                     const BkImgRect *rect,
+                                     const BkImgControl *control,
+                                     BkImgRaster **raster);
 
 #if defined(BK_GPU)
 /**

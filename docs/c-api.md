@@ -3524,6 +3524,27 @@ The reference list (every `bk_img_` function, grouped):
   started from), `bk_img_preview_render` (a rectangle of the document showing the preview),
   `bk_img_doc_apply_preview` (the preview as the filter's step, computing only the tiles it lacks; refused for a
   changed document), `bk_img_preview_free` (cancels and waits for its thread) and `bk_img_preview_live_handles`.
+- Canvas views (0.34 3a3; a `BkImgView *` showing a document zoomed and panned on a screen of physical pixels at a
+  device scale; it holds no document: the calls that take one copy it as it is, so the handle may change or be
+  freed while the view draws; settings and guides as JSON text, bytes out freed with `bk_buffer_free`; an anchor is
+  two doubles in logical pixels, null for the view's centre): `bk_img_view_new`, `_free` (stops the drawing and
+  waits for its thread), `_live_handles`, `_live_threads` (views' drawing threads running, for leak checks),
+  `_size`, `_set_size`, `_set_threads`, `_zoom`, `_set_zoom`, `_zoom_step`, `_actual_size`, `_actual_pixels`,
+  `_zoom_steps`, `_fit`, `_fit_rect`, `_fit_selection`, `_origin`, `_set_origin`, `_pan_by`, `_to_canvas`,
+  `_to_screen`, `_to_canvas_px`, `_to_screen_px`, `_pixel_at`, `_settings`, `_set_settings`, `_ants_phase`,
+  `_set_ants_phase`, `_cache`, `_set_cache`, `_update` (starts drawing on a thread of its own and returns at once),
+  `_state` (`BK_IMG_VIEW_CURRENT`, `_WORKING`, `_FAILED`), `_progress` (chunks drawn of the chunks to draw),
+  `_wait` (a timeout in milliseconds, negative for none; the view is not held meanwhile, so a cancel from another
+  thread works), `_cancel`, `_error` (the failed drawing's error as the call's own), `_render` (the exact view as an
+  RGBA8 raster; cancelled when another call cancelled or replaced the drawing meanwhile), `_pixels` (what is in
+  now), `_draw` (into a `BkSurface`), `_show` (into a registered UI image) and, with the `gpu` feature,
+  `_draw_gpu` (onto a `BkGpuCanvas`).
+- Render caches (0.34 3a3; a `BkImgCache *` naming a cache of drawn tiles that documents, renderers and views
+  share; `BkImgCacheStats`; `BK_IMG_CACHE_DEFAULT_BUDGET`, 512 MiB): `bk_img_cache_new`, `_free` (the cache lives
+  on while anything draws through it), `_live_handles`, `_stats`, `_budget`, `_set_budget`, `_clear`, `_same`;
+  `bk_img_doc_cache` (the cache the document's tools read the merged image through), `bk_img_doc_set_cache`,
+  `bk_img_doc_level_count`, `bk_img_doc_level_size` (the tile pyramid's levels), `bk_img_renderer_new_cached`
+  and `bk_img_renderer_render_level` (a rectangle of a level of the pyramid).
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

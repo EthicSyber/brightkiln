@@ -95,6 +95,28 @@ module others will reuse.
 - Tests: `tests/imaging_doc_view.rs` (`Ref`: the rule pixel by pixel from the flattened document and
   `pyramid_ref::levels`), fuzz `canvas_view` (a fuzzed view against a fresh one at the same zoom and origin).
 
+## Canvas views and render caches in C and Python (`src/ffi_imaging_doc_view.rs`, 0.34 3a3a)
+
+- `VIEWS` holds `View`s, `CACHES` `RenderCache`s (an `Arc` inside, so a handle is a clone: freeing one never ends
+  the cache). Calls taking a document copy it with `ffi_imaging_doc::doc` before they lock the view.
+- Waiting without holding the view: `View::waiter` (crate-private) clones the job's `Shared` into a `ViewWaiter`;
+  `wait_then` takes it under the view's lock, lets go of the handle (the table's `Arc` too, so a free drops the view
+  and its job's `stop` wakes the wait), waits, then finds the handle again (a freed one is a handle error).
+  `bk_img_view_render` is update, `wait_then`, then `state`: anything but `Current` after the wait is a cut-off
+  render (`ImagingError::cancelled`). `view::live_threads` counts running drawing threads (incremented before the
+  spawn, decremented as the thread ends).
+- Settings text: `imaging/batch/text/view.rs` (`ViewText`: settings and guides; `Maybe<T>` reads `null` as `None`
+  for fields whose default is `Some`; `Outline` and `Guide` through `variant`). `view_to_text` leaves defaults out.
+- `bk_img_view_show` draws into a `Surface` under the view's lock, then calls `ffi_ui::with` (never both locks at
+  once); `bk_img_view_draw_gpu` maps errors with `ffi_gpu::failed` (crate-private now).
+- Python: the "canvas views and render caches (3a3)" part of `_imaging_doc.py` (`View`, `RenderCache`,
+  `VIEW_DEFAULTS`, which `View.settings` fills in: keep it equal to `ViewSettings::default()`; `Renderer.__init__` and
+  `render_level` and `Document.render_cache` / `level_count` / `level_size` are patched onto the classes there).
+  `_HAS_VIEW_GPU` says whether the library has `bk_img_view_draw_gpu`.
+- Tests: `tests/ffi_imaging_doc_view.rs` (C against Rust views, `case` gives settings as text and as structs),
+  `python/tests/test_imaging_doc_view.py`, `examples/imaging_ffi_reference.rs` `views` (documents as `.bkimage`,
+  expected renders) for `test_imaging_rust.py`; fuzz `view_ffi_calls`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

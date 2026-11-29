@@ -13,6 +13,9 @@ use brightkiln::imaging::{
     RawSegment, TextEntry, TextKind,
 };
 use std::fmt::Write as _;
+
+#[path = "../tests/support/doc_fix.rs"]
+mod doc_fix;
 use std::path::Path;
 
 /// Encoding option texts, tried on every source.
@@ -311,6 +314,8 @@ fn main() {
     operations(out, &srcs, &mut j);
     j.push_str(",\n");
     batches(out, &mut j);
+    j.push_str(",\n");
+    views(out, &mut j);
     j.push_str("}\n");
     std::fs::write(out.join("cases.json"), j).unwrap();
 }
@@ -748,4 +753,82 @@ fn batches(out: &Path, j: &mut String) {
         mfiles.join(", "),
         q(&mr.summary())
     );
+}
+
+/// Canvas views (0.34 3a3): `doc_fix` documents saved as `.bkimage` (a selection in some), and what views of them
+/// show at several zooms, pans, scales and settings.
+fn views(out: &Path, j: &mut String) {
+    use brightkiln::imaging::doc::{Combine, Grid, Guide, Outline, SelectOp, View, ViewSettings};
+    j.push_str("\"views\": [\n");
+    let mut first = true;
+    for seed in 0..4u64 {
+        let depth = if seed % 2 == 1 { imaging::Depth::U16 } else { imaging::Depth::U8 };
+        let mut doc = doc_fix::random_doc(seed + 40, 260 + seed as u32 * 20, 180, depth, 4);
+        if seed < 2 {
+            let op = SelectOp::Ellipse { x: 30.0, y: 20.0, w: 150.0, h: 110.0, antialias: true };
+            doc.select(op, Combine::Replace).unwrap();
+        }
+        let file = format!("view_doc_{seed}.bkimage");
+        std::fs::write(out.join(&file), doc.to_bkimage(&Default::default()).unwrap()).unwrap();
+        let scale = [1.0, 2.0, 1.5, 1.0][seed as usize];
+        let mut s = ViewSettings::default();
+        let mut guides = Vec::new();
+        let text = match seed {
+            0 => {
+                s.grid = Some(Grid::new(40.0, 4));
+                r#"{"grid": {"spacing": 40, "subdivisions": 4}}"#.to_string()
+            }
+            1 => {
+                s.outline = Outline::Static([250, 20, 20]);
+                s.edge = None;
+                guides = vec![Guide::Vertical(50.5), Guide::Horizontal(-4.0)];
+                r#"{"outline": {"static": [250, 20, 20]}, "edge": null, "guides": [{"vertical": 50.5}, {"horizontal": -4}]}"#
+                    .to_string()
+            }
+            2 => {
+                s.bounds = doc.ids().first().copied();
+                s.checker_size = 5.0;
+                s.pixel_grid = Some(3.0);
+                format!(r#"{{"bounds": {}, "checker_size": 5, "pixel_grid": 3}}"#, s.bounds.unwrap().get())
+            }
+            _ => String::from("{}"),
+        };
+        for (k, (zoom, pan)) in
+            [(0.3, (5.0, -7.0)), (0.5, (0.0, 0.0)), (1.0, (-60.0, 20.0)), (2.0, (33.0, 9.0)), (8.0, (-400.0, -300.0))]
+                .into_iter()
+                .enumerate()
+        {
+            let mut v = View::new(150, 100, scale).unwrap();
+            v.set_settings(s.clone()).unwrap();
+            v.set_guides(guides.clone()).unwrap();
+            let phase = (seed as u8 + k as u8) * 3;
+            v.set_ants_phase(phase);
+            let anchor = (20.0 + k as f64 * 9.0, 30.0);
+            v.set_zoom(zoom, Some(anchor)).unwrap();
+            v.update(&doc);
+            v.pan_by(pan.0, pan.1).unwrap();
+            let r = v.render(&doc).unwrap();
+            let shown = format!("view_{seed}_{k}.raw");
+            std::fs::write(out.join(&shown), r.to_bytes()).unwrap();
+            if !first {
+                j.push_str(",\n");
+            }
+            first = false;
+            let _ = write!(
+                j,
+                "{{\"doc\": {}, \"size\": [150, 100], \"scale\": {scale}, \"settings\": {}, \"phase\": {phase}, \
+                 \"zoom\": {zoom}, \"anchor\": [{}, {}], \"pan\": [{}, {}], \"origin\": [{}, {}], \"pixels\": {}}}",
+                q(&file),
+                q(&text),
+                anchor.0,
+                anchor.1,
+                pan.0,
+                pan.1,
+                v.origin().0,
+                v.origin().1,
+                q(&shown)
+            );
+        }
+    }
+    j.push_str("\n]");
 }

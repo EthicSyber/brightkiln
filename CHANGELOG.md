@@ -480,6 +480,37 @@
   coordinate round trips at every zoom step and scale; 1, 2 and 9 threads; cancelled and replaced updates; a
   document changed meanwhile; bad values, empty views, extreme zooms and scales; the GPU against the software
   pixels. Fuzz: `canvas_view`.
+- **Image editor**, piece 3a3a: the canvas view and render caches from C and Python (the guide and the demo come
+  with 3a3b). C: a `BkImgView` (`bk_img_view_new`, `_free`, `_live_handles`, `_live_threads`) with its size and
+  scale, threads, zoom (`_set_zoom` about an anchor, `_zoom_step`, `_zoom_steps`, `_actual_size`, `_actual_pixels`,
+  `_fit`, `_fit_rect`, `_fit_selection`), pan and origin, the mapping both ways (`_to_canvas`, `_to_screen`,
+  `_to_canvas_px`, `_to_screen_px`, `_pixel_at`), settings and guides as JSON text (`_settings`, `_set_settings`;
+  keys left out take their defaults, `null` turns off the edge, the pixel grid, the user grid and the bounds),
+  `_ants_phase`, `_update`, `_state` (`BK_IMG_VIEW_CURRENT`, `_WORKING`, `_FAILED`), `_progress`, `_wait` (with a
+  timeout; the view is not held meanwhile, so a cancel or a newer update from another thread works and ends the
+  wait), `_cancel`, `_error`, `_render` (exact, or cancelled when another call cancelled or replaced its drawing),
+  `_pixels`, `_draw` (a `BkSurface`), `_show` (a UI image) and `_draw_gpu` (feature `gpu`); the view copies the
+  documents it is given, so their handles may change or be freed while it draws. Render caches as handles of their
+  own (`bk_img_cache_new`, `_free`, `_stats` with `BkImgCacheStats`, `_budget`, `_set_budget`, `_clear`, `_same`),
+  a document's (`bk_img_doc_cache`, `bk_img_doc_set_cache`) and a view's (`bk_img_view_cache`, `_set_cache`)
+  shared by handle, renderers drawing through one (`bk_img_renderer_new_cached`) and the tile pyramid's levels
+  (`bk_img_doc_level_count`, `_level_size`, `bk_img_renderer_render_level`). Python: `imaging.View` (the same, with
+  `settings` as a dict over `imaging.VIEW_DEFAULTS` and `configure`, states as names, `error` as the exception, and
+  `close`, `with` and collection stopping the drawing and joining its thread), `imaging.RenderCache` with
+  `imaging.CacheStats`, `Document.render_cache`, `Document.level_count`, `Document.level_size`, `Renderer(cache)`
+  and `Renderer.render_level`. Tests: C views against Rust's pixels byte for byte at 12 zooms, pans, scales 1, 1.5
+  and 2 and four kinds of settings on six random documents of every kind of layer, at both depths, with and without
+  a selection; the mapping, zoom steps and fits; settings text round tripped and refused at its column; waits with
+  timeouts, cancels and newer updates from other threads, renders cut off, the document handle changed or freed
+  while a view draws, a view freed during a wait, no handles or threads left; caches shared by documents, views
+  and renderers, their counts against Rust's, levels against `Renderer::render_level`; surfaces, UI images and GPU
+  canvases; hostile values (NaN and infinite zooms, pans and anchors, empty, huge and badly scaled views, null and
+  freed handles). Python: the same calls, the settings dict, threads and closing, a UI viewport showing the view,
+  and Python views against Rust's pixels (`test_imaging_rust.py`). Fuzz: `view_ffi_calls` (C calls against a Rust
+  view); `scripts/test_all.sh` runs the C view's GPU test with the Rust one's.
+- Fix (found in 3a3a): `View::pixel_at` overflowed (a panic in debug builds) for a screen pixel far from the
+  origin, and `View::set_origin` kept an origin so far out that drawing overflowed: the subtraction now saturates and
+  the origin is clamped to 10^15 physical pixels, as panning and zooming already clamp it.
 
 ## 0.33.0 (2026-11-25)
 

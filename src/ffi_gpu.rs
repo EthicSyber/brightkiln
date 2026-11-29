@@ -20,7 +20,7 @@ use std::sync::Arc;
 /// A GPU device. Create canvases and images from it.
 pub struct GpuContextHandle(Arc<GpuContext>);
 
-fn failed(e: &GpuError) -> i32 {
+pub(crate) fn failed(e: &GpuError) -> i32 {
     set_last_error(e.to_string());
     match e {
         GpuError::InvalidSize { .. } => BK_ERR_INVALID,

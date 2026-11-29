@@ -867,3 +867,19 @@ GitHub). None of this applies on the maintainer's Mac.
 - `View`'s settings structs are `#[non_exhaustive]`: tests set fields on a default (`let mut s =
   ViewSettings::default(); s.x = ...`) and build grids with `Grid::new`; a `#[non_exhaustive]` enum of two
   complete kinds (`Guide`) would make every match need a wildcard, so it is not marked.
+
+## Canvas views from C and Python (0.34, 3a3a)
+
+- `bk_img_error` returns 1 when an error is recorded (0 when none): never wrap it in `ok(...)` in tests.
+- A view's `progress` after a render depends on how much the update before it had finished (its chunks are kept),
+  so tests compare `done == total`, not two views' counts. Views are compared by zoom bits, origin and pixels.
+- The option text writes floats with a fraction (`5.0`), so expected settings text in tests reads back what the
+  view wrote rather than spelling it by hand; error columns were read off a first run (an unknown key sits at its
+  value).
+- This chat's sandbox had 2 cores and 30 GB free: the default-features release library for pytest built in about
+  3 minutes with `CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`; `ffi_imaging_doc_view`
+  takes about 70 s in debug (debug 0), most of it the 2400 x 1800 16-bit document of the thread tests.
+- Fuzzing 3a3a (`cargo fuzz build -O` of all targets took about 7.5 minutes on 2 cores with the 8 GB swap file):
+  `view_ffi_calls` did about 0.6 runs/s on 32 random seeds of 16 to 64 bytes (`-max_len=96`, `-timeout=20`): 363
+  runs in 10 minutes, no failure (a few slow units: large views rendered twice under ASAN).
+

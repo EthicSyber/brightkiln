@@ -618,6 +618,15 @@ fn bad_values_fail_cleanly() {
     assert_eq!(v.render(&wide).unwrap().width(), 64);
     check(&mut v, &wide, &[], "the smallest zoom");
     assert!(View::new(10, 10, 1.0).unwrap().set_size(10, 10, f64::NAN).is_err());
+    // extreme origins and screen pixels (3a3: `pixel_at` overflowed, an origin far out overflowed drawing)
+    let mut v = View::new(64, 48, 1.0).unwrap();
+    v.set_origin(i64::MIN, i64::MAX);
+    assert_eq!(v.origin(), (-1_000_000_000_000_000, 1_000_000_000_000_000));
+    assert_eq!(v.pixel_at(i64::MAX, i64::MIN).0, i64::MAX);
+    assert_eq!(v.pixel_at(3, 4), (1_000_000_000_000_003, -1_000_000_000_000_000 + 4));
+    let px = v.pixels();
+    assert_eq!(px.len(), 64 * 48 * 4);
+    assert_eq!(v.render(&doc).unwrap().width(), 64);
 }
 
 #[test]

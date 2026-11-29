@@ -190,7 +190,15 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    overlays; per-group caches of composed tiles), in three tarballs in one chat (from 601c41f): 3a1 render caches
    (`RenderCache`, group tiles, the tile pyramid, the tools reading through a history's cache): **Done**; 3a2 the
    view in Rust (model, chunks, drawing, overlays, threads, headless, the Surface and GPU display): **Done**; 3a3 C, Python,
-   `docs/editor.md` "The canvas view", the UI guide's viewport part and the demo. Choices made for 3a (from
+   `docs/editor.md` "The canvas view", the UI guide's viewport part and the demo, in two tarballs in one chat (from
+   a718586): 3a3a the C and Python view and render caches (`BkImgView`, `BkImgCache`, `imaging.View`,
+   `imaging.RenderCache`, the pyramid's levels, tests, fuzz `view_ffi_calls`, the reference lists): **Done**; 3a3b
+   the guide's "The canvas view", the UI guide's viewport part and editor_lab in three languages. Choices made for
+   3a3 (from a718586): the cache a handle of its own, shared by handle between documents, renderers and views;
+   settings text the whole of `ViewSettings` plus `guides` (keys left out take their defaults, `null` turns off),
+   the phase its own call; Python's `View` takes a document in each call (`view.cache = doc.render_cache` to share);
+   C and Python waits and renders let go of the view while they wait (a render cut off by a cancel or a newer update
+   fails as cancelled); `bk_img_view_live_threads` for leak checks; `fit_rect` from C takes a `BkImgRect`. Choices made for 3a (from
    601c41f): 3b and 3c each in a fresh chat; below 100% an area (box) average from the level 1 to 2 times the
    screen (per-axis overlap weights scaled to 4096, the last tap taking the rest); no rotation (the mapping an
    affine inside, for later); guides held by the view (into the document, with a `.bkimage` chunk, in 5a); caches
@@ -218,7 +226,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3a3** (C, Python, the guide, the demo), in this chat; `scripts/test_all.sh` once piece 3 is done.
+Next: **3a3b** (the guide, the UI guide's viewport part, the demo), in this chat; then 3b in a fresh chat;
+`scripts/test_all.sh` once piece 3 is done.
 
 ## How pieces go (from 0.33)
 
@@ -477,3 +486,10 @@ Carried as they were at the release; the imaging points are where the editor may
   composes the whole view each call (no dirty rectangles). On a GPU error, `draw_gpu` returns early leaving the
   canvas's clip set to the view. The 16-bit colour of the box average is rounded to 8 bits from the exact sum
   (u128 per pixel), the 8-bit nearest path in integers.
+- 3a3a: a C or Python wait ends when the drawing it waited on ends, which a newer update also does (it then gives
+  `working`); a render whose drawing was cancelled or replaced meanwhile fails as cancelled rather than waiting for
+  the newer one. `bk_img_view_show` copies the view into the UI image under the UI's lock after letting go of the
+  view's; `draw_gpu` keeps the canvas's clip as Rust's does (left set to the view on a GPU error). A document
+  handle's clone (`bk_img_doc_clone`) gets a cache of its own. Views from C cannot fit a rectangle reaching past the
+  canvas's left or top edge (`BkImgRect` is unsigned). The view's settings text writes whole numbers given as
+  floats with a `.0` (`"checker_size": 5.0`).

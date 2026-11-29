@@ -250,6 +250,39 @@ struct Job {
     thread: Option<JoinHandle<()>>,
 }
 
+/// View threads running now (C and Python check none are left: `bk_img_view_live_threads`).
+static LIVE_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many view threads are running.
+pub(crate) fn live_threads() -> usize {
+    LIVE_THREADS.load(Ordering::SeqCst)
+}
+
+/// The end of the drawing an update started, waited on without holding the view (the C and Python views let go
+/// of their lock while they wait, so other calls on them work meanwhile).
+pub(crate) struct Waiter(Arc<Shared>);
+
+impl Waiter {
+    /// Waits until the drawing ends, or at most `timeout`; whether it has ended.
+    pub(crate) fn wait(&self, timeout: Option<Duration>) -> bool {
+        let end = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
+        match timeout {
+            None => {
+                let mut end = end;
+                while end.is_none() {
+                    end = self.0.ended.wait(end).unwrap_or_else(|e| e.into_inner());
+                }
+                true
+            }
+            Some(t) => {
+                let (end, _) =
+                    self.0.ended.wait_timeout_while(end, t, |e| e.is_none()).unwrap_or_else(|e| e.into_inner());
+                end.is_some()
+            }
+        }
+    }
+}
+
 impl Job {
     fn stop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -589,7 +622,7 @@ impl View {
     pub fn pixel_at(&self, x: i64, y: i64) -> (i64, i64) {
         let zs = self.zoom * self.scale;
         let f = |q: i64| ((q as f64 + 0.5) / zs).floor() as i64;
-        (f(x - self.origin.0), f(y - self.origin.1))
+        (f(x.saturating_sub(self.origin.0)), f(y.saturating_sub(self.origin.1)))
     }
 
     // ------------------------------------------------------------------ zoom and pan
@@ -699,7 +732,8 @@ impl View {
 
     /// Puts canvas point (0, 0) at physical point `(x, y)` of the view, clamped.
     pub fn set_origin(&mut self, x: i64, y: i64) {
-        self.origin = (x, y);
+        const FAR: i64 = 1_000_000_000_000_000;
+        self.origin = (x.clamp(-FAR, FAR), y.clamp(-FAR, FAR));
         self.clamp();
     }
 
@@ -822,6 +856,7 @@ impl View {
         let (d, cache, threads, s2, c2) =
             (doc.clone(), self.cache.clone(), self.threads, shared.clone(), cancel.clone());
         let settings = self.settings.clone();
+        LIVE_THREADS.fetch_add(1, Ordering::SeqCst);
         let thread = std::thread::Builder::new().name("bk view".into()).spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let w = Work { doc: &d, cache: &cache, g, s: &settings };
@@ -830,10 +865,14 @@ impl View {
             .unwrap_or_else(|_| Err(ImagingError::invalid("drawing the view failed")));
             *s2.end.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
             s2.ended.notify_all();
+            LIVE_THREADS.fetch_sub(1, Ordering::SeqCst);
         });
         match thread {
             Ok(t) => self.job = Some(Job { cancel, shared, thread: Some(t) }),
-            Err(_) => self.error = Some(ImagingError::invalid("could not start the view's thread")),
+            Err(_) => {
+                LIVE_THREADS.fetch_sub(1, Ordering::SeqCst);
+                self.error = Some(ImagingError::invalid("could not start the view's thread"))
+            }
         }
     }
 
@@ -927,6 +966,11 @@ impl View {
             let _ = j.shared.ended.wait_timeout_while(end, timeout, |e| e.is_none());
         }
         self.state()
+    }
+
+    /// The drawing under way, to wait on without holding the view.
+    pub(crate) fn waiter(&self) -> Option<Waiter> {
+        self.job.as_ref().map(|j| Waiter(j.shared.clone()))
     }
 
     /// Stops the drawing (what has finished is kept); [`View::update`] starts again.

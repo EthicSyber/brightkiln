@@ -111,6 +111,7 @@ pub(crate) use script::{give_ids, Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
 pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};
 pub use text::{TextAlign, TextFont, TextLayer, TextLayout, TextLine};
+pub(crate) use view::{live_threads as view_threads, Waiter as ViewWaiter};
 pub use view::{Grid, Guide, Outline, View, ViewSettings, ViewState};
 pub use xform::Parts;
 
