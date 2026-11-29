@@ -13,7 +13,8 @@ stamp, stroked whole or point by point as the pen moves, colour picking, bucket 
 the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors, and layer transforms; and **text
 layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable;
 and **filters**: the imaging guide's filters and adjustments applied to a layer inside the selection, with
-**previews** computed on a thread of their own while the settings change.
+**previews** computed on a thread of their own while the settings change; and the **canvas view**: a document
+shown zoomed and panned on a screen, drawn in the background and shown headless, in a UI viewport or on the GPU.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
@@ -31,7 +32,9 @@ turns, flips and transforms layers and the selection's contents; and it adds a t
 layers, edits, moves and flips them, turns the canvas with them, rasterizes one and saves them in a `.bkimage`
 file, playing that session back too; and it blurs, sharpens and adjusts a layer and a mask inside a soft
 selection, previews a blur on a thread (cancelling one preview for a newer one, polling the progress, drawing the
-preview) and applies it, playing that session back too. The three write the same files byte for byte. Every example below is run by the test suite.
+preview) and applies it, playing that session back too; and it shows the document in a canvas view, rendered
+headless at five zooms, on a high-DPI screen, with the selection's ants, grids, bounds and guides, and again after a
+change, which redraws only the chunks over it. The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -65,6 +68,9 @@ preview) and applies it, playing that session back too. The three write the same
 | a shape | `Shape` (`ShapeKind`, `LineStyle`), `Command::Shape` | `bk_img_doc_shape` | `draw_rect`, `draw_ellipse`, `draw_polygon`, `draw_line` |
 | a filter | `Filter`, `Command::Filter`, `History::filter` | `bk_img_doc_filter` | `filter` |
 | a preview | `FilterPreview` (`History::preview`, `apply_preview`) | `BkImgPreview *` (`bk_img_doc_preview`, `bk_img_preview_*`, `bk_img_doc_apply_preview`) | `FilterPreview` (`preview`, `apply_preview`) |
+| a canvas view | `View` (`ViewSettings`, `Grid`, `Guide`, `Outline`, `ViewState`) | `BkImgView *` (`bk_img_view_*`; settings as JSON text) | `View` (`settings` a dict) |
+| tiles kept for drawing | `RenderCache` (`History::render_cache`, `Renderer::with_cache`) | `BkImgCache *` (`bk_img_doc_cache`, `bk_img_cache_*`) | `RenderCache` (`Document.render_cache`) |
+| the tile pyramid | `Renderer::level_count`, `level_size`, `render_level` | `bk_img_doc_level_count`, `_level_size`, `bk_img_renderer_render_level` | `level_count`, `level_size`, `Renderer.render_level` |
 | the canvas's geometry | `crop`, `canvas_size`, `image_size` (`Resampling`), `orient`, `rotate` | `bk_img_doc_crop`, `_canvas_size`, `_image_size`, `_orient`, `_rotate` | `crop`, `canvas_size`, `image_size`, `orient`, `rotate` |
 
 ## Documents and layers
@@ -1553,6 +1559,177 @@ int main(void) {
     bk_img_preview_free(p);
     bk_img_pipeline_free(noise);
     bk_img_raster_free(px);
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
+
+## The canvas view
+
+A `View` shows a document on a screen: `width` x `height` physical pixels at a device `scale` (2 on most high-DPI
+screens). Its zoom counts logical pixels per canvas pixel (1 is 100%, from 1/128 to 128) and its `origin` says
+where the canvas's corner falls, in whole physical pixels. `set_zoom(zoom, anchor)` keeps the canvas point under
+the pointer where it is, `zoom_step` walks `zoom_steps` (1/128, ... 1/2, 2/3, 1, 2, 3, ... 128), `actual_size` is
+100% and `actual_pixels` one canvas pixel per screen pixel; `fit`, `fit_rect` and `fit_selection` centre the canvas,
+a rectangle or the selection; `pan_by` moves it, keeping the view's centre over the canvas. `to_canvas` and
+`to_screen` map points both ways in logical pixels (`to_canvas_px` and `to_screen_px` in physical ones), and
+`pixel_at` gives the canvas pixel a screen pixel shows.
+
+The view holds no document. `update(doc)` takes a copy (cheap: tiles are shared) and draws on a thread of its own,
+in chunks of 256 physical pixels of the zoomed canvas: what the view shows and one ring more, so a small pan finds
+them drawn. It returns at once; `state()` says `Current`, `Working` or `Failed`, `progress()` counts chunks,
+`wait()` and `wait_for(limit)` wait, `cancel()` stops, and a newer update replaces an older one. A chunk is drawn
+again only when the canvas tiles under it changed, so after an edit only the chunks over it are redrawn; until
+then `pixels()` shows the chunks drawn before (or the zoom before's, scaled), and `render(doc)` gives the exact
+view (update, wait, pixels). At 100% and above each screen pixel shows the canvas pixel under its centre; below,
+an area average of the tile pyramid's level that covers it once or twice, which `Renderer::render_level` draws and
+the view's `RenderCache` keeps. Give the view a history's cache (`set_cache(h.render_cache().clone())`) and the
+tools' tiles and the view's are the same tiles.
+
+`ViewSettings` holds what is drawn besides the canvas: the checkerboard under transparency, the background and an
+edge line around the canvas, the pixel grid (from 800% by default), a user `Grid` of major and minor lines, the
+selection's `Outline` (marching ants by default, moved along with `set_ants_phase`, or one colour), a layer's
+bounds; `set_guides` adds horizontal and vertical `Guide`s. `draw(&mut surface)` puts the pixels in a `Surface`,
+`show(&mut ui, image)` into a UI image (a viewport's: see the [UI guide](tutorial.md#a-document-in-a-viewport)),
+and, with the `gpu` feature, `draw_gpu(&mut canvas, x, y)` onto a GPU canvas, each chunk a texture uploaded once:
+the same pixels everywhere.
+
+```rust
+use brightkiln::imaging::doc::{
+    Document, Grid, Guide, History, Layer, Outline, Renderer, View, ViewSettings, ViewState,
+};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+use brightkiln::Rect;
+
+let mut doc = Document::new(600, 300, Depth::U8).unwrap();
+let mut red = Raster::new(300, 300, PixelFormat::RGBA8).unwrap();
+red.fill([1.0, 0.0, 0.0, 1.0]);
+let id = doc.push(Layer::pixels("red", red)).unwrap();
+let mut h = History::new(doc, Default::default());
+
+let mut view = View::new(400, 300, 2.0).unwrap(); // 200 x 150 logical pixels on a high-DPI screen
+view.set_cache(h.render_cache().clone()); // the tools' tiles and the view's are shared
+view.fit(h.document());
+assert_eq!((view.zoom(), view.origin()), (1.0 / 3.0, (0, 50)));
+let shown = view.render(h.document()).unwrap(); // the exact view: 400 x 300, RGBA8
+let px = shown.to_bytes();
+let at = |x: usize, y: usize| px[(y * 400 + x) * 4..][..4].to_vec();
+assert_eq!(at(100, 150), [255, 0, 0, 255]); // the red half
+assert_eq!(at(200, 20), [40, 40, 40, 255]); // the background around the canvas
+assert_eq!(view.pixel_at(200, 100), (300, 75)); // the canvas pixel a screen pixel shows
+
+// zoom about the pointer, pan, and what is drawn over the canvas
+view.set_zoom(4.0, Some((50.0, 50.0))).unwrap();
+view.pan_by(-20.0, 0.0).unwrap();
+let mut s = ViewSettings::default();
+s.grid = Some(Grid::new(16.0, 4));
+s.bounds = Some(id);
+s.outline = Outline::Static([255, 128, 0]);
+view.set_settings(s).unwrap();
+view.set_guides(vec![Guide::Vertical(300.0)]).unwrap();
+
+// an editor's loop: update after a change, show what is in while it draws
+h.edit(id, |l| l.opacity = 0.5).unwrap();
+view.update(h.document()); // returns at once
+while view.wait_for(std::time::Duration::from_millis(5)) == ViewState::Working {
+    let (done, total) = view.progress(); // chunks drawn of the chunks to draw
+    assert!(done <= total);
+    let _now = view.pixels(); // older chunks where new ones are missing
+}
+assert_eq!(view.state(), ViewState::Current);
+
+// the tile pyramid the view reads below 100%
+assert_eq!(Renderer::level_size(h.document(), 1), Some((300, 150)));
+let mut r = Renderer::with_cache(h.render_cache().clone());
+let half = r.render_level(h.document(), 1, Rect { x: 0, y: 0, w: 300, h: 150 }, &Default::default()).unwrap();
+assert_eq!((half.width(), half.height()), (300, 150));
+```
+
+From Python, `imaging.View(width, height, scale=1.0)` has the same calls; its `settings` is a dict (the keys of
+`imaging.VIEW_DEFAULTS`; `configure` changes only some), its `state` a name, and `close` (or a `with` block) stops
+its drawing and waits for its thread. `Document.render_cache` is the cache to share:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(600, 300)
+red = imaging.Raster.new(300, 300)
+red.fill((1, 0, 0, 1))
+layer = doc.add_pixels(red, name="red")
+with imaging.View(400, 300, scale=2) as view:
+    view.cache = doc.render_cache        # the tools' tiles and the view's are shared
+    view.fit(doc)
+    assert (view.zoom, view.origin) == (1 / 3, (0, 50))
+    shown = view.render(doc).tobytes()
+    assert shown[(150 * 400 + 100) * 4:][:4] == bytes([255, 0, 0, 255])   # the red half
+    assert shown[(20 * 400 + 200) * 4:][:4] == bytes([40, 40, 40, 255])   # the background
+    assert view.pixel_at(200, 100) == (300, 75)
+    view.set_zoom(4, anchor=(50, 50))
+    view.pan_by(-20, 0)
+    view.configure(grid={"spacing": 16, "subdivisions": 4}, bounds=layer, outline={"static": [255, 128, 0]},
+                   guides=[{"vertical": 300}])
+    layer.opacity = 0.5
+    view.update(doc)                     # returns at once
+    while view.wait(timeout=0.005) == "working":
+        done, total = view.progress
+        now = view.pixels()              # older chunks where new ones are missing
+    assert view.state == "current"
+assert doc.level_size(1) == (300, 150)
+half = imaging.Renderer(doc.render_cache).render_level(doc, 1)
+assert half.size == (300, 150)
+```
+
+In C a view is a `BkImgView` handle and a cache a `BkImgCache` handle; settings and guides are JSON text, as the
+Python dict writes them, and a wait lets go of the view while it waits, so another thread can cancel it:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(600, 300, BK_IMG_DEPTH_U8, &doc);
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *red = NULL;
+    bk_img_raster_new(300, 300, &rgba, &red);
+    float c[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    bk_img_raster_fill(red, c);
+    BkImgNewLayer place = {0, 0, "red", 3};
+    uint64_t id = 0;
+    bk_img_doc_add_pixels(doc, &place, red, 0, 0, &id);
+    BkImgCache *cache = NULL;
+    bk_img_doc_cache(doc, &cache); /* the document's tools' cache, shared with the view */
+    BkImgView *view = NULL;
+    int ok = bk_img_view_new(400, 300, 2.0, &view) == BK_OK;
+    bk_img_view_set_cache(view, cache);
+    bk_img_view_fit(view, doc);
+    double zoom = 0;
+    int64_t ox = 0, oy = 0;
+    bk_img_view_zoom(view, &zoom);
+    bk_img_view_origin(view, &ox, &oy);
+    ok = ok && zoom == 1.0 / 3.0 && ox == 0 && oy == 50;
+    BkImgRaster *shown = NULL;
+    ok = ok && bk_img_view_render(view, doc, &shown) == BK_OK;
+    uint8_t px[4] = {0};
+    BkImgRect one = {100, 150, 1, 1};
+    ok = ok && bk_img_raster_read(shown, &one, &rgba, px, 4, 4) == BK_OK;
+    ok = ok && px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255; /* the red half */
+    const double anchor[2] = {50, 50};
+    bk_img_view_set_zoom(view, 4, anchor);
+    const char *s = "{\"grid\": {\"spacing\": 16, \"subdivisions\": 4}, \"guides\": [{\"vertical\": 300}]}";
+    ok = ok && bk_img_view_set_settings(view, s, strlen(s)) == BK_OK;
+    ok = ok && bk_img_view_update(view, doc) == BK_OK; /* returns at once */
+    uint32_t state = BK_IMG_VIEW_WORKING;
+    while (state == BK_IMG_VIEW_WORKING && bk_img_view_wait(view, 5, &state) == BK_OK) {
+        uint64_t done = 0, total = 0;
+        bk_img_view_progress(view, &done, &total); /* chunks drawn of the chunks to draw */
+    }
+    ok = ok && state == BK_IMG_VIEW_CURRENT;
+    bk_img_raster_free(shown);
+    bk_img_view_free(view);
+    bk_img_cache_free(cache);
+    bk_img_raster_free(red);
     bk_img_doc_free(doc);
     return ok ? 0 : 1;
 }

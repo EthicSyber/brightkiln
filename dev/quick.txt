@@ -1,5 +1,5 @@
-# piece 3a3a (0.34): the canvas view and render caches from C and Python (BkImgView, BkImgCache, imaging.View,
-# imaging.RenderCache, the tile pyramid's levels), with 3a1's caches and 3a2's view in Rust.
+# piece 3a3b (0.34): the canvas view's guide (docs/editor.md "The canvas view", the UI guide's "A document in a
+# viewport") and the editor_lab demo's view section in Rust, Python and C; with 3a3a's C and Python view.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -16,14 +16,10 @@ doc EditorGuide
 test ffi_imaging_doc_view
 test imaging_doc_view
 test imaging_doc_cache
-test imaging_doc
 test ffi_imaging_doc
-test ffi_imaging_doc_filter
-test imaging_doc_preview
 test editor_lab
 pytest test_imaging_doc_view.py
-pytest test_imaging_doc.py
-pytest test_imaging_doc_filter.py
 pytest test_imaging_rust.py
+pytest test_editor_lab.py
 pytest test_resample_reference.py
 pytest test_docs.py

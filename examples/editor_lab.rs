@@ -48,7 +48,13 @@
 //! sharpened and brightened (two steps as one), a preview of the near hill's median replaced by a newer blur's
 //! preview of the view's lower half (its progress, saved as `preview.png`) and applied; each step's changed tiles
 //! listed, the result saved as `filtered.png`, two steps undone and one redone, and the session saved as
-//! `session.json` and played back.
+//! `session.json` and played back. Then (3a) the canvas view, in OUT_FOLDER/view: a view of 240 x 160 pixels
+//! sharing the history's render cache, an ellipse selected, fitted, then rendered headless at 1/3, 1/2, 100%, 200%
+//! and 800% (the pixel grid shows) about one point (`zoom_*.png`), at a device scale of 2 (`retina_200.png`), with
+//! the selection's ants at two phases (`ants_0.png`, `ants_3.png`), with a user grid, the sun's bounds, two guides
+//! and a static outline (`overlays.png`), and after the stripes are hidden, which redraws only the chunks over
+//! them (`changed.png`, the chunks counted); the canvas pixel under the view's centre, and level 2 of the tile
+//! pyramid (`level_2.png`).
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -62,7 +68,7 @@ use brightkiln::imaging::doc::{
     self, Brush, Combine, Command, Content, Document, ExportOptions, Fill, Filter, Gradient, GradientKind, History,
     Layer, LayerExportOptions, LayerId, LayerMask, OraOptions, Parts, PreviewState, PsdOptions, RenderOptions,
     Renderer, Resampling, Sample, SaveOptions, Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint,
-    StrokeTool, TextAlign, TextLayer, Tip, Wand,
+    StrokeTool, TextAlign, TextLayer, Tip, View, ViewSettings, Wand,
 };
 use brightkiln::imaging::filter::{GaussianBlur, Median, UnsharpMask};
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
@@ -252,6 +258,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     transforms(&build().map_err(e)?, out, threads, &mut lines)?;
     texts(&build().map_err(e)?, out, threads, &mut lines)?;
     filters(&build().map_err(e)?, out, threads, &mut lines)?;
+    canvas_view(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -965,6 +972,66 @@ fn filters(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) 
     let same = if played == *h.document() { "the same" } else { "another" };
     lines.push(format!("played back: {same} document"));
     Ok(())
+}
+
+/// The canvas view (3a): headless renders at several zooms, a device scale of 2, the ants at two phases, grids,
+/// bounds and guides, and a document change redrawing only its chunks.
+fn canvas_view(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::imaging::doc::{Grid, Guide, Outline};
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("view");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.select(SelectOp::Ellipse { x: 60.0, y: 40.0, w: 200.0, h: 120.0, antialias: true }, Combine::Replace)
+        .map_err(e)?;
+    let mut v = View::new(240, 160, 1.0).map_err(e)?;
+    v.set_cache(h.render_cache().clone());
+    v.set_threads(threads);
+    v.fit(h.document());
+    let (ox, oy) = v.origin();
+    lines.push(format!("view: fitted at {:.4}, origin {ox} {oy}", v.zoom()));
+    for (name, z) in [("33", 1.0 / 3.0), ("50", 0.5), ("100", 1.0), ("200", 2.0), ("800", 8.0)] {
+        v.set_zoom(z, Some((60.0, 40.0))).map_err(e)?;
+        save(&dir.join(format!("zoom_{name}.png")), &v.render(h.document()).map_err(e)?)?;
+        let (ox, oy) = v.origin();
+        lines.push(format!("view: zoom {:.4}, origin {ox} {oy}", v.zoom()));
+    }
+    let (cx, cy) = v.pixel_at(120, 80);
+    lines.push(format!("view: the centre shows canvas pixel {cx} {cy}"));
+    let mut hi = View::new(480, 320, 2.0).map_err(e)?;
+    hi.set_cache(h.render_cache().clone());
+    hi.set_threads(threads);
+    hi.set_zoom(2.0, Some((60.0, 40.0))).map_err(e)?;
+    let r = hi.render(h.document()).map_err(e)?;
+    lines.push(format!("view: scale 2, {}x{} pixels", r.width(), r.height()));
+    save(&dir.join("retina_200.png"), &r)?;
+    v.fit(h.document());
+    for phase in [0u8, 3] {
+        v.set_ants_phase(phase);
+        save(&dir.join(format!("ants_{phase}.png")), &v.render(h.document()).map_err(e)?)?;
+    }
+    let mut s = ViewSettings::default();
+    s.grid = Some(Grid::new(32.0, 4));
+    s.bounds = Some(LayerId::from_u64(2));
+    s.outline = Outline::Static([255, 64, 0]);
+    v.set_settings(s).map_err(e)?;
+    v.set_guides(vec![Guide::Vertical(160.0), Guide::Horizontal(100.5)]).map_err(e)?;
+    save(&dir.join("overlays.png"), &v.render(h.document()).map_err(e)?)?;
+    let (_, all) = v.progress();
+    h.edit(LayerId::from_u64(3), |l| l.visible = false).map_err(e)?;
+    v.update(h.document());
+    v.wait();
+    let (done, _) = v.progress();
+    lines.push(format!("view: hiding the stripes redrew {done} of {all} chunks"));
+    save(&dir.join("changed.png"), &v.render(h.document()).map_err(e)?)?;
+    let n = Renderer::level_count(h.document());
+    let (lw, lh) = Renderer::level_size(h.document(), 2).ok_or("no level 2")?;
+    lines.push(format!("pyramid: {n} levels, level 2 is {lw}x{lh}"));
+    let mut r = Renderer::with_cache(h.render_cache().clone());
+    let o = RenderOptions { threads, ..Default::default() };
+    let level = r.render_level(h.document(), 2, Rect { x: 0, y: 0, w: lw as i32, h: lh as i32 }, &o).map_err(e)?;
+    save(&dir.join("level_2.png"), &level)
 }
 
 fn main() {

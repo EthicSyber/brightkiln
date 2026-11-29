@@ -2666,6 +2666,50 @@ assert screen.get_at((vx + 30, vy + 30))[:3] == (240, 200, 80)
 With a viewport focused, as with nothing focused, the UI takes only Tab from the keyboard: the arrows and Escape go to
 the game.
 
+### A document in a viewport
+
+An image editor shows its canvas in a viewport too. An `imaging.View` ([editor guide](editor.md#the-canvas-view))
+as big as the viewport's rectangle draws a document zoomed and panned into it, one view pixel per screen pixel:
+`show` puts its pixels into the viewport's image, and `pixel_at` turns the position `viewport_point` gives into the
+canvas pixel under the pointer. Each frame, call `update` after the document changed and `show` again: the view
+draws in the background and shows what it has (`state` says when it is all there). When the viewport is resized,
+`set_size` the view to its new rectangle, with the UI's scale as the view's.
+
+```python
+import brightkiln as bk
+from brightkiln import imaging, ui
+
+doc = imaging.Document.new(640, 400)
+sky = imaging.Raster.new(640, 400)
+sky.fill((0.3, 0.5, 0.9, 1))
+doc.add_pixels(sky, name="sky")
+
+u = ui.Ui(480, 300)
+image = u.register_image(bk.Surface((1, 1)))
+port = u.add_viewport(u.root, image)
+u.set_size(port, ui.Size.fill(), ui.Size.fill())
+u.layout()
+vx, vy, vw, vh = u.rect(port)
+
+view = imaging.View(vw, vh)                # as big as the viewport
+view.fit(doc)
+view.update(doc)                           # draws in the background
+view.wait()
+view.show(u, image)                        # the viewport shows the document
+
+centre = (vx + vw // 2, vy + vh // 2)
+press = bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=centre)
+assert not u.handle_event(press)           # the click goes to the editor's tools
+x, y = u.viewport_point(port, press.pos)
+cx, cy = view.pixel_at(int(x), int(y))     # the canvas pixel under the pointer
+assert abs(cx - 320) <= 1 and abs(cy - 200) <= 1
+
+screen = bk.Surface((480, 300))
+u.draw(screen)
+assert screen.get_at(centre)[:3] == tuple(view.pixels().tobytes()[(vh // 2 * vw + vw // 2) * 4:][:3])
+view.close()
+```
+
 ### The cursor
 
 A UI knows which cursor its widgets want: an I-beam over text fields, resize arrows over split bars, table column

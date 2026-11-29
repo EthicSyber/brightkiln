@@ -43,7 +43,13 @@ Then (2e) filters, in OUT_FOLDER/filters, recorded with hashes: a soft ellipse s
 the far hill's mask smoothed, the sun sharpened and brightened (two steps as one), a preview of the near hill's
 median replaced by a newer blur's preview of the view's lower half (its progress, saved as preview.png) and
 applied; each step's changed tiles listed, the result saved as filtered.png, two steps undone and one redone, and
-the session saved as session.json and played back.
+the session saved as session.json and played back. Then (3a) the canvas view, in OUT_FOLDER/view: a view of 240 x
+160 pixels sharing the document's render cache, an ellipse selected, fitted, then rendered headless at 1/3, 1/2,
+100%, 200% and 800% (the pixel grid shows) about one point (zoom_*.png), at a device scale of 2 (retina_200.png),
+with the selection's ants at two phases (ants_0.png, ants_3.png), with a user grid, the sun's bounds, two guides and
+a static outline (overlays.png), and after the stripes are hidden, which redraws only the chunks over them
+(changed.png, the chunks counted); the canvas pixel under the view's centre, and level 2 of the tile pyramid
+(level_2.png).
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -152,6 +158,7 @@ def run(out, threads=0):
     transforms(build(), out, control, threads, lines)
     texts(build(), out, control, threads, lines)
     filters(build(), out, control, threads, lines)
+    canvas_view(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -552,6 +559,51 @@ def filters(src, out, control, threads, lines):
     played = src.copy()
     imaging.Script.load(path).play(played, control=control)
     lines.append("played back: %s document" % ("the same" if played == doc else "another"))
+
+
+def canvas_view(doc, out, control, threads, lines):
+    """The canvas view (3a): headless renders at several zooms, a device scale of 2, the ants at two phases, grids,
+    bounds and guides, and a document change redrawing only its chunks."""
+    folder = os.path.join(out, "view")
+    os.makedirs(folder, exist_ok=True)
+    doc.set_threads(threads)
+    doc.select_ellipse(60, 40, 200, 120)
+    v = imaging.View(240, 160)
+    v.cache = doc.render_cache
+    v.threads = threads
+    v.fit(doc)
+    lines.append("view: fitted at %.4f, origin %d %d" % ((v.zoom,) + v.origin))
+    for name, z in (("33", 1 / 3), ("50", 0.5), ("100", 1.0), ("200", 2.0), ("800", 8.0)):
+        v.set_zoom(z, anchor=(60, 40))
+        imaging.save(os.path.join(folder, "zoom_%s.png" % name), v.render(doc))
+        lines.append("view: zoom %.4f, origin %d %d" % ((v.zoom,) + v.origin))
+    lines.append("view: the centre shows canvas pixel %d %d" % v.pixel_at(120, 80))
+    with imaging.View(480, 320, scale=2) as hi:
+        hi.cache = doc.render_cache
+        hi.threads = threads
+        hi.set_zoom(2, anchor=(60, 40))
+        r = hi.render(doc)
+    lines.append("view: scale 2, %dx%d pixels" % r.size)
+    imaging.save(os.path.join(folder, "retina_200.png"), r)
+    v.fit(doc)
+    for phase in (0, 3):
+        v.ants_phase = phase
+        imaging.save(os.path.join(folder, "ants_%d.png" % phase), v.render(doc))
+    v.settings = {"grid": {"spacing": 32, "subdivisions": 4}, "bounds": 2, "outline": {"static": [255, 64, 0]},
+                  "guides": [{"vertical": 160}, {"horizontal": 100.5}]}
+    imaging.save(os.path.join(folder, "overlays.png"), v.render(doc))
+    _done, total = v.progress
+    doc.layer(3).visible = False
+    v.update(doc)
+    v.wait()
+    done, _total = v.progress
+    lines.append("view: hiding the stripes redrew %d of %d chunks" % (done, total))
+    imaging.save(os.path.join(folder, "changed.png"), v.render(doc))
+    v.close()
+    lw, lh = doc.level_size(2)
+    lines.append("pyramid: %d levels, level 2 is %dx%d" % (doc.level_count, lw, lh))
+    level = imaging.Renderer(doc.render_cache).render_level(doc, 2, control=control)
+    imaging.save(os.path.join(folder, "level_2.png"), level)
 
 
 def files(doc, out, control, lines):

@@ -511,6 +511,15 @@
 - Fix (found in 3a3a): `View::pixel_at` overflowed (a panic in debug builds) for a screen pixel far from the
   origin, and `View::set_origin` kept an origin so far out that drawing overflowed: the subtraction now saturates and
   the origin is clamped to 10^15 physical pixels, as panning and zooming already clamp it.
+- **Image editor**, piece 3a3b: the canvas view's guide and demo. `docs/editor.md` gains "The canvas view" (zoom,
+  fits, pan and the mapping; drawing in the background, chunks redrawn only over changes, polling and headless
+  renders; settings, grids, outlines, bounds and guides; sharing a history's render cache; the tile pyramid's levels;
+  in Rust, Python and C, each run by the test suite) and the UI guide "A document in a viewport" (a view as big as a
+  viewport, shown in it, a click turned into the canvas pixel under it). The editor_lab demo, in all three languages
+  and byte for byte, shows the document in a canvas view sharing its render cache (`view/`): headless renders at
+  1/3, 1/2, 100%, 200% and 800% about one point, at a device scale of 2, with the selection's ants at two phases,
+  with a user grid, a layer's bounds, two guides and a static outline, and after a layer is hidden (one chunk of
+  twelve redrawn), the canvas pixel under the view's centre, and level 2 of the tile pyramid.
 
 ## 0.33.0 (2026-11-25)
 

@@ -883,3 +883,12 @@ GitHub). None of this applies on the maintainer's Mac.
   `view_ffi_calls` did about 0.6 runs/s on 32 random seeds of 16 to 64 bytes (`-max_len=96`, `-timeout=20`): 363
   runs in 10 minutes, no failure (a few slow units: large views rendered twice under ASAN).
 
+## The canvas view's guide and demo (0.34, 3a3b)
+
+- `examples/editor_lab.rs`'s `run` has a local `view` (a `Renderer`): a section function named `view` is shadowed
+  there, hence `canvas_view`. The C demo is built by `test_editor_lab.py` with `-Wall -Wextra -Werror` and no `-std`
+  (with `-std=c11` `strdup` is undeclared); its summary buffer is now 32 KiB.
+- Running the three demos into scratch folders and `diff -r` found them byte for byte the same on the first run of
+  the view section; the doc blocks run with `pytest python/tests/test_docs.py -k "editor.md:16"` (block ids are the
+  file and line).
+

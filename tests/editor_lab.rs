@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, and text layers, 2d3). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, text layers, 2d3, filters, 2e, and the canvas view, 3a). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -130,6 +130,17 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "transforms/redone.png",
             "transforms/session.json",
             "transforms/transformed.png",
+            "view/ants_0.png",
+            "view/ants_3.png",
+            "view/changed.png",
+            "view/level_2.png",
+            "view/overlays.png",
+            "view/retina_200.png",
+            "view/zoom_100.png",
+            "view/zoom_200.png",
+            "view/zoom_33.png",
+            "view/zoom_50.png",
+            "view/zoom_800.png",
         ]
     );
     // the lines up to the archive's, then OpenRaster's (1b2b)
@@ -290,7 +301,23 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "session.json: 1591 bytes, 9 entries",
         ]
     );
-    assert_eq!(lines[n + 100..], ["played back: the same document"]);
+    assert_eq!(lines[n + 100], "played back: the same document");
+    // the canvas view (3a)
+    assert_eq!(
+        lines[n + 101..],
+        [
+            "view: fitted at 0.7500, origin 0 5",
+            "view: zoom 0.3333, origin 33 24",
+            "view: zoom 0.5000, origin 20 16",
+            "view: zoom 1.0000, origin -20 -8",
+            "view: zoom 2.0000, origin -100 -56",
+            "view: zoom 8.0000, origin -580 -344",
+            "view: the centre shows canvas pixel 87 53",
+            "view: scale 2, 480x320 pixels",
+            "view: hiding the stripes redrew 1 of 12 chunks",
+            "pyramid: 10 levels, level 2 is 80x50",
+        ]
+    );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;
     assert_eq!((sel.width(), sel.height(), sel.format()), (320, 200, brightkiln::imaging::PixelFormat::GREY8));
     assert!(ta == tb, "the files differ between one thread and all");

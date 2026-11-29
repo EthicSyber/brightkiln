@@ -113,6 +113,8 @@ module others will reuse.
   `VIEW_DEFAULTS`, which `View.settings` fills in: keep it equal to `ViewSettings::default()`; `Renderer.__init__` and
   `render_level` and `Document.render_cache` / `level_count` / `level_size` are patched onto the classes there).
   `_HAS_VIEW_GPU` says whether the library has `bk_img_view_draw_gpu`.
+- Docs and demo (3a3b): `docs/editor.md` "The canvas view", `docs/tutorial.md` "A document in a viewport", and
+  editor_lab's `canvas_view` in each language writing `view/`.
 - Tests: `tests/ffi_imaging_doc_view.rs` (C against Rust views, `case` gives settings as text and as structs),
   `python/tests/test_imaging_doc_view.py`, `examples/imaging_ffi_reference.rs` `views` (documents as `.bkimage`,
   expected renders) for `test_imaging_rust.py`; fuzz `view_ffi_calls`.

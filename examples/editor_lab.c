@@ -45,7 +45,13 @@
  * a soft ellipse selected, the sky blurred inside it, the far hill's mask smoothed, the sun sharpened and brightened
  * (two steps as one), a preview of the near hill's median replaced by a newer blur's preview of the view's lower half
  * (its progress, saved as preview.png) and applied; each step's changed tiles listed, the result saved as
- * filtered.png, two steps undone and one redone, and the session saved as session.json and played back.
+ * filtered.png, two steps undone and one redone, and the session saved as session.json and played back. Then (3a)
+ * the canvas view, in OUT_FOLDER/view: a view of 240 x 160 pixels sharing the document's render cache, an ellipse
+ * selected, fitted, then rendered headless at 1/3, 1/2, 100%, 200% and 800% (the pixel grid shows) about one point
+ * (zoom_*.png), at a device scale of 2 (retina_200.png), with the selection's ants at two phases (ants_0.png,
+ * ants_3.png), with a user grid, the sun's bounds, two guides and a static outline (overlays.png), and after the
+ * stripes are hidden, which redraws only the chunks over them (changed.png, the chunks counted); the canvas pixel
+ * under the view's centre, and level 2 of the tile pyramid (level_2.png).
  * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -63,7 +69,7 @@
 
 static const char *out_dir;
 static BkImgControl *ctl;
-static char summary[16384];
+static char summary[32768];
 static size_t summary_len;
 
 static const char *BLEND_NAMES[19] = {"normal",     "multiply",   "screen",     "overlay",  "darken",
@@ -1254,6 +1260,91 @@ static void filters(BkImgDoc *src, size_t threads) {
     bk_img_doc_free(doc);
 }
 
+static void view_line(BkImgView *v, const char *what) {
+    double z = 0;
+    int64_t ox = 0, oy = 0;
+    check(bk_img_view_zoom(v, &z), "zoom");
+    check(bk_img_view_origin(v, &ox, &oy), "origin");
+    line("view: %s %.4f, origin %lld %lld", what, z, (long long)ox, (long long)oy);
+}
+
+/* The canvas view (3a): headless renders at several zooms, a device scale of 2, the ants at two phases, grids,
+ * bounds and guides, and a document change redrawing only its chunks. */
+static void canvas_view(BkImgDoc *doc, size_t threads) {
+    make_dir(at("view"));
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    check(bk_img_doc_select_ellipse(doc, 60, 40, 200, 120, 0, 1), "ellipse");
+    BkImgCache *cache = NULL;
+    check(bk_img_doc_cache(doc, &cache), "the document's cache");
+    BkImgView *v = NULL;
+    check(bk_img_view_new(240, 160, 1.0, &v), "a view");
+    check(bk_img_view_set_cache(v, cache), "sharing the cache");
+    check(bk_img_view_set_threads(v, (uint32_t)threads), "threads");
+    check(bk_img_view_fit(v, doc), "fit");
+    view_line(v, "fitted at");
+    const char *names[5] = {"33", "50", "100", "200", "800"};
+    const double zooms[5] = {1.0 / 3.0, 0.5, 1.0, 2.0, 8.0};
+    const double anchor[2] = {60, 40};
+    char rel[64];
+    BkImgRaster *r = NULL;
+    for (int k = 0; k < 5; k++) {
+        check(bk_img_view_set_zoom(v, zooms[k], anchor), "zoom");
+        check(bk_img_view_render(v, doc, &r), "render");
+        snprintf(rel, sizeof rel, "view/zoom_%s.png", names[k]);
+        save(rel, r);
+        view_line(v, "zoom");
+    }
+    int64_t cx = 0, cy = 0;
+    check(bk_img_view_pixel_at(v, 120, 80, &cx, &cy), "pixel_at");
+    line("view: the centre shows canvas pixel %lld %lld", (long long)cx, (long long)cy);
+    BkImgView *hi = NULL;
+    check(bk_img_view_new(480, 320, 2.0, &hi), "a view");
+    check(bk_img_view_set_cache(hi, cache), "sharing the cache");
+    check(bk_img_view_set_threads(hi, (uint32_t)threads), "threads");
+    check(bk_img_view_set_zoom(hi, 2.0, anchor), "zoom");
+    check(bk_img_view_render(hi, doc, &r), "render");
+    uint32_t w = 0, h = 0;
+    check(bk_img_raster_info(r, &w, &h, NULL), "size");
+    line("view: scale 2, %ux%u pixels", w, h);
+    save("view/retina_200.png", r);
+    bk_img_view_free(hi);
+    check(bk_img_view_fit(v, doc), "fit");
+    for (int phase = 0; phase <= 3; phase += 3) {
+        check(bk_img_view_set_ants_phase(v, (uint8_t)phase), "ants");
+        check(bk_img_view_render(v, doc, &r), "render");
+        snprintf(rel, sizeof rel, "view/ants_%d.png", phase);
+        save(rel, r);
+    }
+    const char *s = "{\"grid\": {\"spacing\": 32, \"subdivisions\": 4}, \"bounds\": 2, "
+                    "\"outline\": {\"static\": [255, 64, 0]}, \"guides\": [{\"vertical\": 160}, {\"horizontal\": 100.5}]}";
+    check(bk_img_view_set_settings(v, s, strlen(s)), "settings");
+    check(bk_img_view_render(v, doc, &r), "render");
+    save("view/overlays.png", r);
+    uint64_t done = 0, all = 0;
+    check(bk_img_view_progress(v, NULL, &all), "progress");
+    BkImgLayerInfo li;
+    check(bk_img_doc_layer_info(doc, 3, &li), "stripes");
+    li.visible = 0;
+    check(bk_img_doc_layer_set_info(doc, 3, &li), "hide the stripes");
+    check(bk_img_view_update(v, doc), "update");
+    check(bk_img_view_wait(v, -1, NULL), "wait");
+    check(bk_img_view_progress(v, &done, NULL), "progress");
+    line("view: hiding the stripes redrew %llu of %llu chunks", (unsigned long long)done, (unsigned long long)all);
+    check(bk_img_view_render(v, doc, &r), "render");
+    save("view/changed.png", r);
+    bk_img_view_free(v);
+    uint32_t n = 0, lw = 0, lh = 0;
+    check(bk_img_doc_level_count(doc, &n), "levels");
+    check(bk_img_doc_level_size(doc, 2, &lw, &lh), "level 2");
+    line("pyramid: %u levels, level 2 is %ux%u", n, lw, lh);
+    BkImgRenderer *rend = NULL;
+    check(bk_img_renderer_new_cached(cache, &rend), "a renderer");
+    check(bk_img_renderer_render_level(rend, doc, 2, NULL, ctl, &r), "level 2");
+    save("view/level_2.png", r);
+    bk_img_renderer_free(rend);
+    bk_img_cache_free(cache);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1337,6 +1428,9 @@ int main(int argc, char **argv) {
     bk_img_doc_free(fresh);
     fresh = build();
     filters(fresh, threads);
+    bk_img_doc_free(fresh);
+    fresh = build();
+    canvas_view(fresh, threads);
     bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");

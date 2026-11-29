@@ -193,7 +193,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    `docs/editor.md` "The canvas view", the UI guide's viewport part and the demo, in two tarballs in one chat (from
    a718586): 3a3a the C and Python view and render caches (`BkImgView`, `BkImgCache`, `imaging.View`,
    `imaging.RenderCache`, the pyramid's levels, tests, fuzz `view_ffi_calls`, the reference lists): **Done**; 3a3b
-   the guide's "The canvas view", the UI guide's viewport part and editor_lab in three languages. Choices made for
+   the guide's "The canvas view", the UI guide's viewport part and editor_lab in three languages: **Done** (3a is
+   done; 3b and 3c are left of piece 3). Choices made for
    3a3 (from a718586): the cache a handle of its own, shared by handle between documents, renderers and views;
    settings text the whole of `ViewSettings` plus `guides` (keys left out take their defaults, `null` turns off),
    the phase its own call; Python's `View` takes a document in each call (`view.cache = doc.render_cache` to share);
@@ -226,8 +227,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3a3b** (the guide, the UI guide's viewport part, the demo), in this chat; then 3b in a fresh chat;
-`scripts/test_all.sh` once piece 3 is done.
+Next: **3b** (menus, context menus, shortcuts, modal dialogs, a colour picker, a thumbnail grid), in a fresh chat;
+then 3c (the tool controller); `scripts/test_all.sh` once piece 3 is done (after 3c).
 
 ## How pieces go (from 0.33)
 
@@ -493,3 +494,6 @@ Carried as they were at the release; the imaging points are where the editor may
   handle's clone (`bk_img_doc_clone`) gets a cache of its own. Views from C cannot fit a rectangle reaching past the
   canvas's left or top edge (`BkImgRect` is unsigned). The view's settings text writes whole numbers given as
   floats with a `.0` (`"checker_size": 5.0`).
+- 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
+  a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
+  waits rather than a frame loop.
