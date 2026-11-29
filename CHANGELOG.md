@@ -342,6 +342,41 @@
   tests count one more step (45 names). `docs/editor.md`'s "Geometry" gains "Layer transforms"; editor_lab
   moves, turns, flips, tilts and puts layers in perspective, moves and squeezes the selection's contents and the
   selection, and plays the hashed session back, in all three languages.
+- **Image editor**, piece 2d3a: text layers in Rust (C, Python and the demo come with 2d3b). `Content::Text`
+  holds a `TextLayer` (`Layer::text`): `text` (lines break at `\n` only, no other control character), `font`
+  (`TextFont::builtin()`, brightkiln's own bk_sans, or `TextFont::from_bytes` of a TrueType / OpenType face, up to
+  64 MiB, its bytes shared), `size` (0.5 to 4096 pixels per em), `color`, `line_spacing` (0 to 16), `align`
+  (`TextAlign::Left`, `Centre`, `Right` about the origin, the top of the first line), `placement` (an `Affine`,
+  text space to canvas) and `antialias`; `layout()` gives lines, widths, baselines and carets. The document draws a
+  text layer whenever its settings or depth change: unhinted outlines from swash in font units, advances only (no
+  kerning or shaping: 0.35), placed in f64 by the documented rule, each glyph a `Path` filled by the in-house
+  rasterizer tile by tile (the glyphs whose bounds reach each tile, `path::rows_of`), the colour's alpha times the
+  coverage, rounded; a layer then draws, clips, masks and blends as a pixel layer of those pixels (`drawn()`).
+  Damaged fonts are contained (a glyph swash cannot give draws nothing). Moves, flips, turns, affine free
+  transforms and every canvas geometry operation compose into the placement and draw it again; a perspective,
+  painting, fills, gradients, shapes, writing pixels, the selection to alpha and lifting the selection's contents
+  refuse a text layer; masks, selections from its alpha, the clone stamp, picking and fills read its pixels.
+  `Document::set_text` / `History::set_text` (`Command::SetText`, `"edit text"`, also from `History::edit`),
+  `rasterize` (`Command::Rasterize`, `"rasterize"`: a pixel layer of the same pixels); adding one is `"add text"`.
+  The history keeps the old settings and drawing, counts each font's bytes once, and a step that mapped text puts
+  its placement back exactly on undo (`Rec::Texts`). `.bkimage` is written as version 2 only when a text layer is
+  there (text records in the manifest, each font once as a `BLOB`, pixels drawn again on reading); without one it
+  is version 1, byte for byte as before. OpenRaster and PSD get the drawn pixels with a warning; layer export the
+  pixels. Scripts: a `text` layer kind (font `"bk_sans"`, `{"ttf": base64}` or `{"file": path}`, written to
+  `fonts/NNNN.ttf` with `files`), `set_text` and `rasterize`. C reports `BK_IMG_LAYER_TEXT` in a layer's info.
+  Tests: the drawing against a slow reference of the rule (outlines read with swash, flattened as `Path` does,
+  each contour clipped to each pixel, both fonts, both depths, every alignment, moves, turns, mirrors, scales and
+  skews, with and without antialiasing); text layers drawn as pixel layers of their drawing on `doc_fix` documents
+  (which now make text layers and text commands: older random sessions run new sequences, still passing; the
+  geometry and transform references learned text placements, a few hand-picked checks were made independent of
+  the random documents, and two flattening checks of a turned or cropped canvas allow text's redrawing two codes);
+  random sessions undone and redone with every tile marked, hashed scripts on 1 and 3 threads; files and versions;
+  hostile settings and fonts; fuzz `text_layer`, and `session_script` and `bkimage_roundtrip` with text.
+  `docs/editor.md` gains "Text layers".
+- **Fixed** (found by 2d3a's sessions): a session script read from text gave the layers a replace kept new ids
+  (the text holds them only in the command's `ids`), while the same script played from memory kept them, so a
+  script played while recording could read back to a document of other ids; reading a replace now gives its layers
+  their recorded ids.
 
 ## 0.33.0 (2026-11-25)
 

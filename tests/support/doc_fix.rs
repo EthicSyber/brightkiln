@@ -13,7 +13,7 @@ use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
     Brush, ColorRange, Combine, Command, Content, Document, Fill, Gradient, GradientKind, Layer, LayerId, LayerMask,
     LayerSettings, LayerSource, Parts, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint,
-    StrokeTool, Tip, Wand,
+    StrokeTool, TextAlign, TextFont, TextLayer, Tip, Wand,
 };
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
 use brightkiln::imaging::resample::{Affine, Projective, Sampler};
@@ -114,11 +114,56 @@ pub fn adjustment(rng: &mut Lcg) -> Step {
     }
 }
 
+/// A small font made in-house at test time (2048 units to the em, overlapping strokes, rings and dots), for
+/// text layers whose font is not the built-in one.
+pub fn test_font() -> TextFont {
+    static FONT: std::sync::OnceLock<TextFont> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        let src = "brightkiln font 1\nfamily DocFix\nunits 2048\nascent 1600\ndescent 500\nline_gap 200\n\
+                   stroke 160\n\
+                   glyph A 1300\nline 100 0 650 1500 1200 0\nline 300 500 1000 500\n\
+                   glyph o 1200\nring 600 520 420 470\n\
+                   glyph x 1100\nline 80 0 1020 1040\nline 80 1040 1020 0\n\
+                   glyph . 500\ndot 250 120 110\n\
+                   glyph W 1800\nwidth 220\nline 60 1500 450 0 900 1100 1350 0 1740 1500\n\
+                   glyph U+0020 600\n";
+        let ttf = brightkiln::fontgen::FontSource::parse(src).unwrap().to_ttf().unwrap();
+        TextFont::from_bytes(&ttf, 0).unwrap()
+    })
+    .clone()
+}
+
+const TEXTS: [&str; 7] = ["Hello", "two\nlines", "Ax.o Wx", "", "  a  ", "é → 日本", "W\n\nA"];
+
+/// Random text settings for a `w` x `h` canvas: either font, sizes 6 to 40, every alignment, and placements that
+/// move (by fractions), turn, mirror, scale and skew.
+pub fn text_layer(rng: &mut Lcg, w: u32, h: u32) -> TextLayer {
+    let mut t = TextLayer::new(TEXTS[rng.below(TEXTS.len() as u32) as usize]);
+    if rng.below(2) == 0 {
+        t.font = test_font();
+    }
+    t.size = 6.0 + rng.below(35) as f64;
+    t.color = [rng.unit(), rng.unit(), rng.unit(), if rng.below(3) == 0 { rng.unit() } else { 1.0 }];
+    t.line_spacing = [1.0, 0.8, 1.5, 0.0][rng.below(4) as usize];
+    t.align = [TextAlign::Left, TextAlign::Centre, TextAlign::Right][rng.below(3) as usize];
+    t.antialias = rng.below(5) != 0;
+    let (x, y) = (rng.below(w * 4) as f64 / 4.0 - 5.0, rng.below(h * 4) as f64 / 4.0 - 5.0);
+    let local = match rng.below(6) {
+        0 | 1 => Affine::IDENTITY,
+        2 => Affine::rotate([15.0, -40.0, 90.0, 180.0][rng.below(4) as usize]),
+        3 => Affine::flip_h(0.0),
+        4 => Affine::scale(0.5 + rng.below(6) as f64 / 4.0, 0.5 + rng.below(6) as f64 / 4.0),
+        _ => Affine::shear(rng.below(5) as f64 / 10.0 - 0.2, rng.below(3) as f64 / 10.0),
+    };
+    t.placement = local.then(&Affine::translate(x, y));
+    t
+}
+
 const NAMES: [&str; 6] = ["p", "Sky layer", "émoji 🌄", "", "a\"quote\\and\nnewline", "日本語"];
 
 /// A random layer (groups up to `depth` levels more).
 pub fn layer(rng: &mut Lcg, w: u32, h: u32, d: Depth, depth: u32) -> Layer {
-    let kind = rng.below(if depth == 0 { 5 } else { 7 });
+    let kind = rng.below(if depth == 0 { 6 } else { 8 });
     let name = NAMES[rng.below(NAMES.len() as u32) as usize];
     let mut l = match kind {
         0..=3 => {
@@ -128,6 +173,7 @@ pub fn layer(rng: &mut Lcg, w: u32, h: u32, d: Depth, depth: u32) -> Layer {
             Layer::pixels_at(name, picture(rng, lw, lh, d, sparse), x, y)
         }
         4 => Layer::adjustment(name, adjustment(rng)),
+        5 => Layer::text(name, text_layer(rng, w, h)),
         _ => {
             let mut g = Layer::group(name);
             let n = rng.below(4);
@@ -436,10 +482,29 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
     let px = of_kind(d, |c| matches!(c, Content::Pixels { .. }));
     let groups = of_kind(d, |c| matches!(c, Content::Group { .. }));
     let adj = of_kind(d, |c| matches!(c, Content::Adjustment(_)));
+    let texts = of_kind(d, |c| matches!(c, Content::Text(_)));
     let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
     let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
     loop {
-        return match rng.below(29) {
+        return match rng.below(31) {
+            29 => match pick(rng, &texts) {
+                Some(id) => {
+                    let Content::Text(old) = &d.layer(id).unwrap().content else { unreachable!() };
+                    let mut t = old.clone();
+                    match rng.below(4) {
+                        0 => t = text_layer(rng, w, h),
+                        1 => t.text = TEXTS[rng.below(TEXTS.len() as u32) as usize].to_string(),
+                        2 => t.size = 6.0 + rng.below(35) as f64,
+                        _ => t.align = [TextAlign::Left, TextAlign::Centre, TextAlign::Right][rng.below(3) as usize],
+                    }
+                    Command::SetText { id, text: t }
+                }
+                None => continue,
+            },
+            30 => match pick(rng, &texts) {
+                Some(id) => Command::Rasterize(id),
+                None => continue,
+            },
             27 | 28 => match layer_transform(rng, d) {
                 Some(c) => c,
                 None => continue,

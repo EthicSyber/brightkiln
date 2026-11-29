@@ -1,5 +1,6 @@
-# piece 2d2 (0.34): layer transforms (move, free transform with perspective, flips and turns, the selection's
-# contents and the selection itself; Projective, resample::project, the project step), from Rust, C and Python; the demo.
+# piece 2d3a (0.34): text layers in Rust (TextLayer, TextFont, drawing from swash's outlines through the in-house
+# rasterizer, the history, layer transforms and canvas geometry, tools refusing them, rasterize, .bkimage version 2,
+# OpenRaster and PSD baking, scripts), and a 2a2 fix (a replace's kept ids read from script text).
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -11,38 +12,36 @@
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
 lib imaging::doc
 lib imaging::batch::text
-lib imaging::resample
-lib ffi_imaging_doc_xform
+lib imaging::path
+lib text
 doc imaging/doc
 doc EditorGuide
+test imaging_doc_text
 test imaging_doc_xform
-test ffi_imaging_doc_xform
-test imaging_project
-test imaging_transform
-test ffi_imaging_ops
 test imaging_doc_geom
-test ffi_imaging_doc_geom
 test imaging_doc_fill
 test imaging_doc_paint
 test imaging_doc_select
 test imaging_doc_script
-test ffi_imaging_doc_script
 test imaging_doc_history
-test ffi_imaging_doc_history
 test imaging_doc
 test imaging_doc_file
+test imaging_doc_ora
+test imaging_doc_psd
+test imaging_path
+test imaging_path_stroke
 test ffi_imaging_doc
-test imaging_resample
+test ffi_imaging_doc_file
+test ffi_imaging_doc_xform
+test ffi_imaging_doc_geom
+test ffi_imaging_doc_script
+test ffi_imaging_doc_history
 test editor_lab
 pytest test_imaging_doc_xform.py
 pytest test_imaging_doc_geom.py
-pytest test_imaging_doc_fill.py
-pytest test_imaging_doc_select.py
 pytest test_imaging_doc_script.py
-pytest test_imaging_doc_history.py
 pytest test_imaging_doc.py
 pytest test_resample_reference.py
-pytest test_imaging_ops.py
 pytest test_docs.py
 pytest test_editor_lab.py
 c imaging_doc_smoke.c

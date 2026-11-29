@@ -389,6 +389,7 @@ impl Painter {
             let out = if m.reveal_outside { 1.0 } else { 0.0 };
             (f, (m.raster.clone(), m.x, m.y), pixel(f, &[out]))
         } else {
+            super::text::not_text(l)?;
             let Content::Pixels { raster, x, y } = &l.content else {
                 return Err(ImagingError::invalid(format!("layer {} holds no pixels", id.0)));
             };
@@ -621,9 +622,9 @@ impl Engine {
                 } else {
                     match source {
                         Sample::Merged => Source::Merged(Box::new(doc.clone())),
-                        Sample::Layer(sid) => match doc.layer(*sid).map(|l| &l.content) {
-                            Some(Content::Pixels { raster, x, y }) => {
-                                Source::Raster(raster.clone(), *x, *y, vec![0u8; fmt.bytes_per_pixel()])
+                        Sample::Layer(sid) => match doc.layer(*sid).map(|l| l.content.placed()) {
+                            Some(Some((raster, x, y))) => {
+                                Source::Raster(raster.clone(), x, y, vec![0u8; fmt.bytes_per_pixel()])
                             }
                             Some(_) => {
                                 return Err(ImagingError::invalid(format!("layer {} holds no pixels", sid.0)));
@@ -1196,6 +1197,7 @@ impl Document {
             let m = l.mask.as_ref().ok_or_else(|| ImagingError::invalid(format!("layer {} has no mask", id.0)))?;
             return Ok((m.raster.clone(), m.x, m.y));
         }
+        super::text::not_text(l)?;
         match &l.content {
             Content::Pixels { raster, x, y } => Ok((raster.clone(), *x, *y)),
             _ => Err(ImagingError::invalid(format!("layer {} holds no pixels", id.0))),
@@ -1250,10 +1252,8 @@ impl Document {
         let fmt = self.format();
         let px = match sample {
             Sample::Merged => self.render(a, &RenderOptions { threads: 1, cancel: None })?,
-            Sample::Layer(id) => match self.layer(id).map(|l| &l.content) {
-                Some(Content::Pixels { raster, x, y }) => {
-                    region(raster, *x, *y, a, &vec![0u8; fmt.bytes_per_pixel()], fmt)?
-                }
+            Sample::Layer(id) => match self.layer(id).map(|l| l.content.placed()) {
+                Some(Some((raster, x, y))) => region(raster, x, y, a, &vec![0u8; fmt.bytes_per_pixel()], fmt)?,
                 Some(_) => return Err(ImagingError::invalid(format!("layer {} holds no pixels", id.0))),
                 None => return Err(ImagingError::invalid(format!("no layer {}", id.0))),
             },

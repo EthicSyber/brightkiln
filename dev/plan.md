@@ -121,7 +121,18 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    text layers, in three tarballs (from d2b8fea): 2d1 the document's geometry (crop, crop to the selection, canvas
    size, image size, orientations, rotation by any angle): **Done**; 2d2 layer transforms (free transform with
    perspective through a new `resample::project`, move, layer flips and turns, the selection's contents, the
-   selection itself moved and transformed): **Done** (from aea2a1f); 2d3 text layers. Choices made for 2d (from d2b8fea): crops and canvas
+   selection itself moved and transformed): **Done** (from aea2a1f); 2d3 text layers, in two tarballs in one chat
+   (from ce7c3f6): 2d3a the Rust model, drawing, history, transforms, geometry, tools, files and scripts: **Done**;
+   2d3b C, Python, the docs' examples and the demo. Choices made for 2d3 (from ce7c3f6): lines break at `\n` only (no
+   box width: wrapping needs 0.35's line breaking); the placement's origin is the alignment point at the top of the
+   first line; bk_sans is the only built-in font (characters it lacks draw its glyph 0); `.bkimage` keeps the
+   settings and fonts, not the drawn pixels (drawn again on reading); control characters other than `\n` refused;
+   OpenRaster and PSD bake text into its pixels with a warning (no PSD type layer). Made in 2d3a: fonts are kept in
+   `.bkimage` as `BLOB`s (no new chunk); scripts hold a font inline (`ttf`) or as a file (`fonts/NNNN.ttf` with
+   `files`) at each use, not once per script (no `again`); a text-only `History::edit` is named `"edit text"`; a
+   crop with `delete` keeps text layers whole; a text layer's mask paints (only its pixels are refused);
+   undoing a step that mapped text puts the placements back exactly (`Rec::Texts`), while `Document::orient` and
+   its inverse outside a history may leave them a rounding apart. Choices made for 2d (from d2b8fea): crops and canvas
    sizes keep what falls outside the new canvas unless `delete`; one default sampler, Lanczos 3, for layers and
    masks, the selection bilinear (nearest when nearest is chosen); stored values (linear light with 4a); lossless
    operations kept in the history as their parameters (undone by the inverse); masks linked by default (`parts`);
@@ -163,11 +174,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2d3** (text layers, built from scratch: one font, size and colour, several lines, from swash's outlines
-through the in-house rasterizer), in a fresh chat from 2d2's commit, then 2e; each sub-piece checked with
-`scripts/test_quick.sh`, and `scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push. 2d3's
-layer transforms: a move shifts the text's origin; flips, turns and affine maps compose into its placement (redrawn,
-not resampled); perspective, lifting the selection's contents and painting refuse text layers until rasterized.
+Next: **2d3b** (text layers from C and Python, the guide's examples, editor_lab in all three languages), in this
+chat on top of 2d3a; then 2e in a fresh chat; each sub-piece checked with `scripts/test_quick.sh`, and
+`scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push.
 
 ## How pieces go (from 0.33)
 
@@ -376,3 +385,18 @@ Carried as they were at the release; the imaging points are where the editor may
   step. Noticed, not changed: painting (2c) grows a raster to its tile grid whenever the canvas tiles it touches
   reach past the raster's own grid line, even when the painted pixels lie inside the raster. Builds before 2d2
   refuse a version 2 pipeline as an unknown version (not "unknown step").
+- 2d3a: text is laid out by advances only (no kerning, ligatures, shaping or bidi), unhinted, from a font's default
+  instance (no variations), one font per layer, lines broken at `\n` only: 0.35's engine. Only bk_sans is built in
+  (printable ASCII and a few symbols); other characters draw its glyph 0. CFF (cubic) outlines are drawn by the
+  same rule but no CFF font was at hand to test with (bk_sans and the test font are TrueType). A glyph's flattened
+  points are rounded to f32 before filling (as `Path` takes them). Each tile fills only the glyphs whose bounds
+  reach it, so a pixel can differ by float noise (never past a rounding tie) from filling every glyph. A text
+  layer is drawn on every settings change (no partial redraw, no glyph bitmap cache: outlines and advances are
+  cached per font, 4096 each) on all cores; drawing a large text costs its area. A drawing is refused past 2²⁶
+  pixels, 2²² flattened points, or 2²⁶ points visited by the tiles' fills (each glyph's points once per tile its
+  bounds reach): limits found by fuzzing damaged fonts, whose glyphs can be huge and finely flattened. A redrawn turn or crop of the
+  canvas can round a few pixels a code apart from turning the old pixels (two flattening checks allow 2 codes).
+  `Document::orient` and other inverse maps outside a history may leave a placement a rounding (under 1e-9)
+  apart; the history puts it back exactly. Fonts in scripts are written at every use (inline or a file each time
+  the same file). The step hash counts a text layer's drawn tiles, so 0.35's redrawing will need a script version.
+  Python's `Layer.kind` reads a text layer as `"other"` until 2d3b.

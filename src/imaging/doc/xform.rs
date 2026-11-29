@@ -1,9 +1,10 @@
 //! Layer transforms (0.34 2d2): moving, turning, mirroring and freely transforming (scale, rotation, skew,
 //! perspective) a layer or the selection's contents, and the bounds of a layer's content.
 
-use super::geom::{mapped_by, moved, turned_rect, Resampling};
+use super::geom::{mapped_by, moved, orientation_map, turned_rect, Resampling};
 use super::paint::{grow_to, pixel, region, sel_codes, Placed};
 use super::select::{locked, sub_code};
+use super::text::each_text;
 use super::{Content, Document, Layer, LayerId};
 use crate::imaging::adjust::AdjustOptions;
 use crate::imaging::composite::{composite, Composite};
@@ -43,7 +44,7 @@ type Turned = Option<(Rect, (i32, i32))>;
 type Visit<'a> = dyn FnMut(&mut Raster, &mut i32, &mut i32, Of) -> Result<(), ImagingError> + 'a;
 
 /// Every raster of `l` that `parts` names: a pixel layer's pixels, or every raster of every layer in a group, and
-/// the layer's own mask.
+/// the layer's own mask (text layers' pixels are drawn from their settings: [`texts`] maps those).
 fn visit(l: &mut Layer, parts: Parts, f: &mut Visit<'_>) -> Result<(), ImagingError> {
     if parts != Parts::Mask {
         match &mut l.content {
@@ -63,6 +64,24 @@ fn visit(l: &mut Layer, parts: Parts, f: &mut Visit<'_>) -> Result<(), ImagingEr
         }
     }
     Ok(())
+}
+
+/// Maps every text layer that `parts` of `l` name by `m` (canvas to canvas).
+fn texts(l: &mut Layer, parts: Parts, m: &Affine) -> Result<(), ImagingError> {
+    if parts == Parts::Mask {
+        return Ok(());
+    }
+    each_text(l, &mut |t| {
+        t.map(m);
+        Ok(())
+    })
+}
+
+/// Whether `parts` of `l` name a text layer.
+fn has_text(l: &Layer, parts: Parts) -> bool {
+    let mut v = Vec::new();
+    super::text::texts_in(std::slice::from_ref(l), &mut v);
+    parts != Parts::Mask && !v.is_empty()
 }
 
 /// Fails when `parts` of `l` name nothing that exists: content of an adjustment layer, the mask of a layer
@@ -180,6 +199,14 @@ impl Document {
             }
             Ok(())
         })?;
+        if parts != Parts::Mask {
+            each_text(&mut l, &mut |t| {
+                if let Some(b) = t.drawn().and_then(|(r, x, y)| visible(r, x, y, Of::Pixels)) {
+                    u = Some(union(u, b));
+                }
+                Ok(())
+            })?;
+        }
         Ok(u)
     }
 
@@ -210,6 +237,7 @@ impl Document {
             (*x, *y) = (moved(*x, dx as i64)?, moved(*y, dy as i64)?);
             Ok(())
         })?;
+        texts(&mut l, parts, &Affine::translate(dx as f64, dy as f64))?;
         self.edit(id, |old| *old = l)
     }
 
@@ -242,6 +270,13 @@ impl Document {
         if !m.is_finite() || m.inverse().is_none() {
             return Err(ImagingError::invalid("a layer's transform must be finite and not singular"));
         }
+        let affine = m.to_affine();
+        if affine.is_none() && has_text(&old, parts) {
+            return Err(ImagingError::invalid(format!(
+                "layer {} is or holds a text layer: rasterize it before a perspective transform",
+                id.0
+            )));
+        }
         if let Some((dx, dy)) = whole_move(m) {
             if (dx, dy) == (0, 0) {
                 return Ok(Moved::Nothing);
@@ -250,6 +285,9 @@ impl Document {
             return Ok(Moved::Shifted(dx, dy));
         }
         let mut l = old.clone();
+        if let Some(a) = affine {
+            texts(&mut l, parts, &a)?;
+        }
         let sampler = how.sampler;
         visit(&mut l, parts, &mut |r, x, y, of| {
             let edge = match of {
@@ -314,6 +352,10 @@ impl Document {
             *r = r.orient(o)?;
             Ok(())
         })?;
+        let m = Affine::translate(-(from.x as f64), -(from.y as f64))
+            .then(&orientation_map(o, from.w as f64, from.h as f64))
+            .then(&Affine::translate(to.0 as f64, to.1 as f64));
+        texts(&mut l, parts, &m)?;
         self.edit(id, |old| *old = l)
     }
 

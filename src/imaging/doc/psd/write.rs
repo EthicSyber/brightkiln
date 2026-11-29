@@ -367,6 +367,8 @@ impl Ctx<'_> {
                     r.blocks.push((key, data));
                     out.push(r);
                 }
+                // baked into pixels first
+                Content::Text(_) => {}
                 Content::Pixels { raster, x, y } => {
                     let mut r = self.new_rec(&l.name);
                     r.rect = Ctx::rect(&l.name, *x, *y, raster.width(), raster.height())?;
@@ -438,6 +440,7 @@ fn all_grey(s: &[Layer], depth: Depth) -> Result<bool, ImagingError> {
             Content::Pixels { raster, .. } => !grey_plane(raster, depth)?.1,
             Content::Adjustment(st) => !holds(st, false) || holds(st, true),
             Content::Group { children, .. } => all_grey(children, depth)?,
+            Content::Text(t) => t.drawn().map_or(Ok(true), |(r, _, _)| grey_plane(r, depth).map(|g| !g.1))?,
         };
         if !ok {
             return Ok(false);

@@ -2,16 +2,19 @@
 //! of commands, undos, redos), read and written with the field visitors of the other text forms, so every error
 //! carries a line, a column and a key path. Pixels are PNG files, inline as base64 or beside the script.
 
-use super::edit::{fill_fields, gradient_fields, shape_fields, stroke_fields, ShapeSet, StrokeSet};
-use super::io::{one, payload, put_one, text_struct, variant, Ctx, Obj, Picture, Text};
+use super::edit::{
+    fill_fields, gradient_fields, shape_fields, stroke_fields, text_settings_fields, ShapeSet, StrokeSet,
+};
+use super::io::{one, payload, put_one, text_struct, variant, Ctx, FileBytes, Obj, Picture, Text};
 use super::{folder_of, header, layout, read_bytes, read_with, save_file, write_with, LoadOptions, Sources};
 use crate::data::{base64_decode, base64_encode, DataError, Document as DataDoc, Node, NodeId, Value};
 use crate::imaging::batch::Anchor;
 use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
-    meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask, LayerSettings,
-    LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke, StrokePoint, Tip, Wand,
+    give_ids, meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask,
+    LayerSettings, LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke,
+    StrokePoint, TextFont, TextLayer, Tip, Wand,
 };
 use crate::imaging::doc::{Fill, Gradient, GradientKind, Parts, Resampling, Shape, ShapeKind};
 use crate::imaging::resample::{Projective, Sampler};
@@ -209,6 +212,86 @@ fn pixels_fields(o: &mut Obj<'_, '_, '_>, v: &mut PixelsT) {
     o.req("data", &mut v.data);
 }
 
+/// A text layer's font: `"bk_sans"` (the built-in one), `{"ttf": base64, "face": n}` (a font file inline) or
+/// `{"file": path, "face": n}` (a font file beside the script, written so when [`Sources`] holds its bytes'
+/// path); `face` is left out when 0.
+#[derive(Clone, Debug)]
+struct FontT(TextFont);
+
+impl Text for FontT {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<FontT> {
+        if let Some(s) = n.as_str() {
+            if s == "bk_sans" {
+                return Some(FontT(TextFont::builtin()));
+            }
+            c.fail(n, format!("no built-in font \"{s}\" (the built-in font is \"bk_sans\")"));
+            return None;
+        }
+        let mut o = Obj::new(c, Some(n))?;
+        let k = o.pick(&["ttf", "file"], "font");
+        let mut face = 0u32;
+        o.opt("face", &mut face, &0);
+        let bytes = match k {
+            Some("ttf") => {
+                let mut b = B64::default();
+                o.req("ttf", &mut b);
+                Some(b.0)
+            }
+            Some(_) => {
+                let at = n.get("file")?;
+                o.know(&["file"]);
+                o.c.key("file", |c| FileBytes::get(c, at)).map(|b| b.0)
+            }
+            None => None,
+        };
+        o.finish()?;
+        let bytes = bytes?;
+        match TextFont::from_bytes(&bytes, face) {
+            Ok(f) => Some(FontT(f)),
+            Err(e) => {
+                c.fail(n, e.message);
+                None
+            }
+        }
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        let f = &self.0;
+        if f.is_builtin() {
+            return Some(Value::String("bk_sans".into()));
+        }
+        let path = c.write_env().and_then(|w| w.sources).and_then(|s| s.bytes_path(f.data())).map(Path::to_path_buf);
+        let mut fields = match path {
+            Some(p) => vec![("file".to_string(), c.key("file", |c| p.put(c))?)],
+            None => vec![("ttf".to_string(), Value::String(base64_encode(f.data())))],
+        };
+        if f.face() != 0 {
+            fields.push(("face".to_string(), c.key("face", |c| f.face().put(c))?));
+        }
+        Some(Value::Object(fields))
+    }
+    fn same(&self, o: &FontT) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// A text layer's text, font and settings.
+#[derive(Clone, Debug)]
+struct TextT(TextLayer);
+
+impl Default for TextT {
+    fn default() -> TextT {
+        TextT(TextLayer::new(""))
+    }
+}
+
+fn text_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextT) {
+    o.req("text", &mut v.0.text);
+    let mut font = FontT(v.0.font.clone());
+    o.opt("font", &mut font, &FontT(TextFont::builtin()));
+    v.0.font = font.0;
+    text_settings_fields(o, &mut v.0);
+}
+
 #[derive(Clone, Debug, Default)]
 struct GroupT {
     pass_through: bool,
@@ -242,7 +325,7 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerT) {
     o.some("mask", &mut m);
     if o.reading() {
         l.mask = m.map(MaskT::mask);
-        match o.pick(&["pixels", "group", "adjustment"], "layer kind") {
+        match o.pick(&["pixels", "group", "adjustment", "text"], "layer kind") {
             Some("pixels") => {
                 let mut p = PixelsT::default();
                 o.req("pixels", &mut p);
@@ -253,6 +336,11 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerT) {
                 o.req("group", &mut g);
                 let children = g.layers.into_iter().map(|t| t.0).collect();
                 l.content = Content::Group { children, pass_through: g.pass_through };
+            }
+            Some("text") => {
+                let mut t = TextT::default();
+                o.req("text", &mut t);
+                l.content = Content::Text(t.0);
             }
             Some(_) => {
                 let mut s = Step::Invert(Default::default());
@@ -269,6 +357,7 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerT) {
                 &GroupT { pass_through: *pass_through, layers: children.iter().cloned().map(LayerT).collect() },
             ),
             Content::Adjustment(s) => o.put("adjustment", s),
+            Content::Text(t) => o.put("text", &TextT(t.clone())),
         }
     }
 }
@@ -276,6 +365,7 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerT) {
 text_struct!(MaskT, mask_fields);
 text_struct!(PixelsT, pixels_fields);
 text_struct!(GroupT, group_fields);
+text_struct!(TextT, text_fields);
 text_struct!(LayerT, layer_fields);
 
 // ------------------------------------------------------------------ metadata
@@ -294,7 +384,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 31] = [
+const CMDS: [&str; 33] = [
     "insert",
     "remove",
     "move",
@@ -326,6 +416,8 @@ const CMDS: [&str; 31] = [
     "orient_layer",
     "move_selected",
     "transform_selected",
+    "set_text",
+    "rasterize",
 ];
 
 /// Every field a command may have; each command visits its own.
@@ -373,6 +465,7 @@ struct F {
     parts: Parts,
     matrix: [f64; 9],
     on_mask: bool,
+    text: Option<TextT>,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -437,7 +530,11 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
             o.req("id", &mut f.id);
             req_some(o, "step", &mut f.step);
         }
-        "remove" | "selection_to_mask" | "selection_to_alpha" => o.req("id", &mut f.id),
+        "remove" | "selection_to_mask" | "selection_to_alpha" | "rasterize" => o.req("id", &mut f.id),
+        "set_text" => {
+            o.req("id", &mut f.id);
+            req_some(o, "text", &mut f.text);
+        }
         "select" => {
             req_some(o, "op", &mut f.op);
             o.opt("combine", &mut f.combine, &Combine::Replace);
@@ -639,6 +736,8 @@ fn build(k: &str, f: F) -> Command {
             Command::Transform { id, map: matrix(&f.matrix), how: Resampling::with(f.sampler), parts: f.parts }
         }
         "orient_layer" => Command::OrientLayer { id, orientation: f.orientation, parts: f.parts },
+        "set_text" => Command::SetText { id, text: f.text.clone().unwrap_or_default().0 },
+        "rasterize" => Command::Rasterize(id),
         "move_selected" => Command::MoveSelected { id, mask: f.on_mask, dx: f.dx, dy: f.dy },
         "transform_selected" => {
             Command::TransformSelected { id, mask: f.on_mask, map: matrix(&f.matrix), how: Resampling::with(f.sampler) }
@@ -797,6 +896,14 @@ fn split(r: &Recorded) -> (&'static str, F) {
         Command::TransformSelected { id, mask, map, how } => {
             (f.id, f.on_mask, f.matrix, f.sampler) = (id.get(), *mask, nine(map), how.sampler);
             "transform_selected"
+        }
+        Command::SetText { id, text } => {
+            (f.id, f.text) = (id.get(), Some(TextT(text.clone())));
+            "set_text"
+        }
+        Command::Rasterize(id) => {
+            f.id = id.get();
+            "rasterize"
         }
     };
     f.skip = r.skip;
@@ -1018,6 +1125,11 @@ impl Text for CmdT {
         } else {
             build(k, f)
         };
+        let mut cmd = cmd;
+        if let Command::Replace { layer, .. } = &mut cmd {
+            // the ids the recording's replace held (the first is the layer replaced, kept by the replace anyway)
+            give_ids(layer, &mut ids.iter());
+        }
         Some(CmdT(Recorded { cmd, ids, skip, at }))
     }
     fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
@@ -1201,8 +1313,9 @@ impl Script {
         DataDoc::from_value(&write_with(self, "".as_ref(), &Sources::default(), session_doc)?)
     }
 
-    /// Writes the script to a file as JSON: pictures inline, or with [`ScriptSaveOptions::files`] each in
-    /// `pixels/NNNN.png` beside it (numbered from 1 in the order they come; the same raster once).
+    /// Writes the script to a file as JSON: pictures and fonts inline, or with [`ScriptSaveOptions::files`] each
+    /// in `pixels/NNNN.png` (or `fonts/NNNN.ttf`) beside it (numbered from 1 in the order they come; the same raster
+    /// or font once).
     pub fn save(&self, path: impl AsRef<Path>, o: &ScriptSaveOptions) -> Result<(), DataError> {
         let path = path.as_ref();
         let folder = folder_of(path);
@@ -1224,9 +1337,47 @@ impl Script {
                 crate::imaging::file::write_file(&p, &b).map_err(|e| err(format!("{}: {}", p.display(), e.message)))?;
                 sources.image(p, r);
             }
+            let dir = folder.join("fonts");
+            let mut n = 0usize;
+            for f in self.fonts() {
+                if f.is_builtin() || sources.bytes_path(f.data()).is_some() {
+                    continue;
+                }
+                if n == 0 {
+                    std::fs::create_dir_all(&dir).map_err(|e| err(format!("could not make {}: {e}", dir.display())))?;
+                }
+                n += 1;
+                let p = dir.join(format!("{n:04}.ttf"));
+                crate::imaging::file::write_file(&p, f.data())
+                    .map_err(|e| err(format!("{}: {}", p.display(), e.message)))?;
+                sources.bytes(p, f.data());
+            }
         }
         let v = write_with(self, &folder, &sources, session_doc)?;
         save_file(path, &layout(&v))
+    }
+
+    /// Every font the script's text layers use, in the order the text gives them.
+    fn fonts(&self) -> Vec<&TextFont> {
+        fn layer<'a>(l: &'a Layer, out: &mut Vec<&'a TextFont>) {
+            match &l.content {
+                Content::Text(t) => out.push(&t.font),
+                Content::Group { children, .. } => children.iter().for_each(|c| layer(c, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for (e, _) in &self.entries {
+            let Entry::Step { commands, .. } = e else { continue };
+            for r in commands {
+                match &r.cmd {
+                    Command::Insert { layer: l, .. } | Command::Replace { layer: l, .. } => layer(l, &mut out),
+                    Command::SetText { text, .. } => out.push(&text.font),
+                    _ => {}
+                }
+            }
+        }
+        out
     }
 
     /// Every raster the script holds, in the order the text gives them.
@@ -1238,7 +1389,7 @@ impl Script {
             match &l.content {
                 Content::Pixels { raster, .. } => out.push(raster),
                 Content::Group { children, .. } => children.iter().for_each(|c| layer(c, out)),
-                Content::Adjustment(_) => {}
+                Content::Adjustment(_) | Content::Text(_) => {}
             }
         }
         let mut out = Vec::new();

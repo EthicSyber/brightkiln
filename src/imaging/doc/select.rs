@@ -644,9 +644,9 @@ impl Document {
                 let flat = self.flatten(&RenderOptions { threads, ..RenderOptions::default() })?;
                 put(&mut out, &flat, 0, 0);
             }
-            Sample::Layer(id) => match &self.layer(id).ok_or_else(|| missing(id))?.content {
-                Content::Pixels { raster, x, y } => put(&mut out, raster, *x as i64, *y as i64),
-                _ => return Err(ImagingError::invalid(format!("layer {} holds no pixels to sample", id.0))),
+            Sample::Layer(id) => match self.layer(id).ok_or_else(|| missing(id))?.content.placed() {
+                Some((raster, x, y)) => put(&mut out, raster, x as i64, y as i64),
+                None => return Err(ImagingError::invalid(format!("layer {} holds no pixels to sample", id.0))),
             },
         }
         Ok(out)
@@ -704,17 +704,17 @@ impl Document {
         let canvas = Rect64::new(0, 0, w as i64, h as i64);
         match source {
             LayerSource::Alpha => {
-                let Content::Pixels { raster, x, y } = &l.content else {
+                let Some((raster, x, y)) = l.content.placed() else {
                     return Err(ImagingError::invalid(format!("layer {} holds no pixels (no alpha)", id.0)));
                 };
                 let mut c = Codes::zero(w, h)?;
-                let b = Rect64::new(*x as i64, *y as i64, raster.width() as i64, raster.height() as i64).meet(&canvas);
+                let b = Rect64::new(x as i64, y as i64, raster.width() as i64, raster.height() as i64).meet(&canvas);
                 if !b.is_empty() {
                     let bpp = raster.format().bytes_per_pixel();
                     let n = (b.x1 - b.x0) as usize;
                     let mut row = vec![0u8; n * bpp];
                     for yy in b.y0..b.y1 {
-                        raster.raw_row((b.x0 - *x as i64) as u32, (yy - *y as i64) as u32, &mut row);
+                        raster.raw_row((b.x0 - x as i64) as u32, (yy - y as i64) as u32, &mut row);
                         let dst = &mut c.v[yy as usize * w + b.x0 as usize..][..n];
                         for (i, d) in dst.iter_mut().enumerate() {
                             *d = if bpp == 8 {
@@ -765,6 +765,7 @@ impl Document {
         let l = self.layer(id).ok_or_else(|| missing(id))?;
         locked(l)?;
         let s = self.sel.as_ref().ok_or_else(|| ImagingError::invalid("nothing is selected"))?;
+        super::text::not_text(l)?;
         let Content::Pixels { raster, x, y } = &l.content else {
             return Err(ImagingError::invalid(format!("layer {} holds no pixels (no alpha)", id.0)));
         };

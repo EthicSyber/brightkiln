@@ -11,7 +11,7 @@ use brightkiln::imaging::adjust::AdjustOptions;
 use brightkiln::imaging::composite::{composite, Composite};
 use brightkiln::imaging::doc::{
     Combine, Command, Content, Document, History, HistoryLimits, Layer, LayerId, LayerMask, Parts, PlayOptions,
-    Renderer, Resampling, Script, SelectOp,
+    Renderer, Resampling, Script, SelectOp, TextLayer,
 };
 use brightkiln::imaging::filter::{FilterOptions, Light};
 use brightkiln::imaging::resample::{project, Affine, Frame, Projective, Sampler, Transform};
@@ -73,6 +73,24 @@ fn walk(l: &Layer, parts: Parts, f: &mut RasterFn<'_>) -> Result<Layer, String> 
     Ok(l)
 }
 
+/// The text layers of `l` that `parts` name (text is drawn again from its placement, not resampled), each
+/// changed by `f`.
+fn texts(l: &mut Layer, parts: Parts, f: &mut dyn FnMut(&mut TextLayer)) {
+    if parts == Parts::Mask {
+        return;
+    }
+    match &mut l.content {
+        Content::Text(t) => f(t),
+        Content::Group { children, .. } => children.iter_mut().for_each(|c| texts(c, Parts::Both, f)),
+        _ => {}
+    }
+}
+
+/// Text layers' placements followed by `m`.
+fn map_texts(l: &mut Layer, parts: Parts, m: &Affine) {
+    texts(l, parts, &mut |t| t.placement = t.placement.then(m));
+}
+
 /// Why a layer transform of `parts` of `l` must fail, if it must: locked (it or a layer in it), or naming a part
 /// it lacks.
 fn refused(l: &Layer, parts: Parts) -> bool {
@@ -120,7 +138,8 @@ fn ref_translate(d: &Document, id: LayerId, dx: i32, dy: i32, parts: Parts) -> R
         return Err("refused".into());
     }
     let mv = |v: i32, by: i32| i32::try_from(v as i64 + by as i64).map_err(|_| "past the range".to_string());
-    let l = walk(l, parts, &mut |r, x, y, _| Ok((r.clone(), mv(x, dx)?, mv(y, dy)?)))?;
+    let mut l = walk(l, parts, &mut |r, x, y, _| Ok((r.clone(), mv(x, dx)?, mv(y, dy)?)))?;
+    map_texts(&mut l, parts, &Affine::translate(dx as f64, dy as f64));
     Ok(with(d, id, l))
 }
 
@@ -133,10 +152,18 @@ fn ref_transform(d: &Document, id: LayerId, m: &Projective, s: Sampler, parts: P
     {
         return Err("refused".into());
     }
+    let mut has_text = false;
+    texts(&mut l.clone(), parts, &mut |_| has_text = true);
+    if has_text && m.to_affine().is_none() {
+        return Err("refused: a perspective of text".into());
+    }
     if let Some((dx, dy)) = whole_move(m) {
         return ref_translate(d, id, dx, dy, parts);
     }
-    let l = walk(l, parts, &mut |r, x, y, of| mapped(r, x, y, m, s, of))?;
+    let mut l = walk(l, parts, &mut |r, x, y, of| mapped(r, x, y, m, s, of))?;
+    if let Some(a) = m.to_affine() {
+        map_texts(&mut l, parts, &a);
+    }
     Ok(with(d, id, l))
 }
 
@@ -199,6 +226,19 @@ fn ref_orient(d: &Document, id: LayerId, o: Orientation, parts: Parts) -> Result
         }
         Ok((r.clone(), x, y))
     })?;
+    texts(&mut l.clone(), parts, &mut |t| {
+        if let Some(b) = t.drawn().and_then(|(r, x, y)| shown(r, x, y, None)) {
+            u = Some(match u {
+                None => b,
+                Some(a) => {
+                    let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+                    let x1 = (a.x + a.w).max(b.x + b.w);
+                    let y1 = (a.y + a.h).max(b.y + b.h);
+                    Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+                }
+            });
+        }
+    });
     let Some(u) = u else { return Ok(d.clone()) };
     if o == Orientation::Normal {
         return Ok(d.clone());
@@ -215,6 +255,9 @@ fn ref_orient(d: &Document, id: LayerId, o: Orientation, parts: Parts) -> Result
         let ny = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min) as i64 + cy;
         Ok((r.orient(o).unwrap(), nx as i32, ny as i32))
     })?;
+    let mut l = l;
+    let tm = Affine::translate(-(u.x as f64), -(u.y as f64)).then(&turn).then(&Affine::translate(cx as f64, cy as f64));
+    map_texts(&mut l, parts, &tm);
     Ok(with(d, id, l))
 }
 
@@ -775,8 +818,14 @@ fn hostile_values_fail_cleanly() {
             assert!(e.select(SelectOp::Transform { map: *m, nearest: false }, Combine::Replace).is_err(), "{m:?}");
         }
     }
-    assert!(e.translate(id, i32::MAX, 0, Parts::Both).is_err());
-    assert!(e.translate(id, 0, i32::MIN, Parts::Both).is_err());
+    // (one move may still fit, from the layer's place: a second cannot)
+    let far = |e: &Document, dx: i32, dy: i32| {
+        let mut x = e.clone();
+        let one = x.translate(id, dx, dy, Parts::Both);
+        one.is_err() || x.translate(id, dx, dy, Parts::Both).is_err()
+    };
+    assert!(far(&e, i32::MAX, 0));
+    assert!(far(&e, 0, i32::MIN));
     assert!(e.move_selected(id, false, i32::MAX, 0).is_err());
     assert!(
         e.transform_selected(id, true, &Projective::IDENTITY, &how).is_err() || d.layer(id).unwrap().mask.is_some()

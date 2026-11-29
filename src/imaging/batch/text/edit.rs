@@ -8,10 +8,10 @@ use crate::imaging::batch::Anchor;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Parts, Resampling,
-    Sample, Shape, ShapeKind, Spread, StrokeTool, Wand,
+    Sample, Shape, ShapeKind, Spread, StrokeTool, TextAlign, TextLayer, Wand,
 };
 use crate::imaging::path::{Cap, Join, LineStyle};
-use crate::imaging::resample::Sampler;
+use crate::imaging::resample::{Affine, Sampler};
 
 text_names!(Combine, "combine", {
     Combine::Replace => "replace",
@@ -432,4 +432,31 @@ fn xform_fields(o: &mut Obj<'_, '_, '_>, v: &mut XformSet) {
 /// A layer transform's settings from option text (`{"sampler": "bilinear", "parts": "mask"}`; both optional).
 pub(crate) fn xform_from_text(text: &str) -> Result<XformSet, DataError> {
     read_obj(text, XformSet::default(), xform_fields)
+}
+
+text_names!(TextAlign, "alignment", {
+    TextAlign::Left => "left",
+    TextAlign::Centre => "centre",
+    TextAlign::Right => "right",
+});
+
+/// A text layer's settings besides its text and font: `size`, `color`, `line_spacing`, `align` (`left`,
+/// `centre`, `right`), `placement` (`[a, b, c, d, e, f]`: x' = a·x + b·y + c, y' = d·x + e·y + f) and
+/// `antialias`, each optional (the value held stays).
+pub(crate) fn text_settings_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
+    let d = TextLayer::new("");
+    o.opt("size", &mut v.size, &d.size);
+    let z = v.size;
+    o.check("size", z.is_finite() && (0.5..=4096.0).contains(&z), "a text layer's size is 0.5 to 4096 pixels");
+    o.opt("color", &mut v.color, &d.color);
+    o.check("color", color_ok(&v.color), "a colour's samples are 0 to 1");
+    o.opt("line_spacing", &mut v.line_spacing, &d.line_spacing);
+    let l = v.line_spacing;
+    o.check("line_spacing", l.is_finite() && (0.0..=16.0).contains(&l), "a text layer's line spacing is 0 to 16");
+    o.opt("align", &mut v.align, &d.align);
+    let p = v.placement;
+    let mut m = [p.a, p.b, p.c, p.d, p.e, p.f];
+    o.opt("placement", &mut m, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    v.placement = Affine { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
+    o.opt("antialias", &mut v.antialias, &d.antialias);
 }

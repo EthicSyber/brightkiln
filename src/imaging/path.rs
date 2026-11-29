@@ -689,15 +689,27 @@ pub(crate) fn rows(
     path: &Path,
     rect: Rect,
     antialias: bool,
+    f: impl FnMut(usize, &[f32]) -> Result<(), ImagingError>,
+) -> Result<(), ImagingError> {
+    rows_of(&[path], rect, antialias, f)
+}
+
+/// [`rows`] of several paths drawn as one (their edges together, in order): what text layers draw glyphs with.
+pub(crate) fn rows_of(
+    paths: &[&Path],
+    rect: Rect,
+    antialias: bool,
     mut f: impl FnMut(usize, &[f32]) -> Result<(), ImagingError>,
 ) -> Result<(), ImagingError> {
-    path.check()?;
+    for p in paths {
+        p.check()?;
+    }
     let (w, h) = (rect.w.max(0) as usize, rect.h.max(0) as usize);
     let (ox, oy) = (rect.x as f64, rect.y as f64);
     let hf = h as f64;
     let mut edges = Vec::new();
     let mut work = 0u64;
-    for (a, b) in path.edges() {
+    for (a, b) in paths.iter().flat_map(|p| p.edges()) {
         if let Some(e) = Edge::of(a, b, ox, oy) {
             if e.y1 <= 0.0 || e.y0 >= hf {
                 continue;

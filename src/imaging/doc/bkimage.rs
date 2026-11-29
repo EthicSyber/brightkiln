@@ -9,11 +9,11 @@
 //! only when the document has a selection: its tiles that are not all zero, each `tile[u32] length[u32]` and the
 //! tile as a `TILE` holds it, scheme byte first) and `END ` (last).
 
-use super::{Content, Document, Layer, LayerId, LayerMask, LoadOptions, Preview, SaveOptions};
+use super::{Content, Document, Layer, LayerId, LayerMask, LoadOptions, Preview, SaveOptions, TextFont};
 use crate::compress::{self, crc32_update, InflateOptions};
 use crate::imaging::batch::text_doc::{
-    self as rec, BackgroundRec, ChunkRec, DensityRec, GroupRec, IccRec, KindRec, LayerRec, Manifest, MaskRec, MetaRec,
-    PixelsRec, SegmentRec, TextRec,
+    self as rec, BackgroundRec, ChunkRec, DensityRec, FontRec, GroupRec, IccRec, KindRec, LayerRec, Manifest, MaskRec,
+    MetaRec, PixelsRec, SegmentRec, TextKindRec, TextRec,
 };
 use crate::imaging::meta::{
     Background, Chromaticities, Density, IccProfile, RawChunk, RawSegment, TextEntry, Timestamp,
@@ -27,8 +27,11 @@ use std::sync::Arc;
 /// The file's first bytes.
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'B', b'K', b'I', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// The format version this brightkiln writes and the newest it reads.
-const VERSION: u16 = 1;
+/// The newest format version this brightkiln reads, and the one it writes for documents holding text layers.
+const VERSION: u16 = 2;
+
+/// The version of documents without text layers (what every brightkiln before 2d3 reads).
+const VERSION_1: u16 = 1;
 
 /// The manifest's `format` value.
 const FORMAT_NAME: &str = "brightkiln_image";
@@ -125,7 +128,10 @@ pub(crate) fn meta_rec(m: &ImageMeta, blobs: &mut Vec<Vec<u8>>) -> MetaRec {
     }
 }
 
-fn layer_rec<'d>(l: &'d Layer, held: &mut Vec<Held<'d>>) -> LayerRec {
+/// The fonts written as blobs: each font's blob, by its bytes' address.
+type Fonts = HashMap<usize, u32>;
+
+fn layer_rec<'d>(l: &'d Layer, held: &mut Vec<Held<'d>>, blobs: &mut Vec<Vec<u8>>, fonts: &mut Fonts) -> LayerRec {
     let mut add = |r: &'d Raster| {
         held.push(Held { raster: r });
         (held.len() - 1) as u32
@@ -134,6 +140,19 @@ fn layer_rec<'d>(l: &'d Layer, held: &mut Vec<Held<'d>>) -> LayerRec {
         Content::Pixels { raster, x, y } => KindRec::Pixels(PixelsRec { raster: add(raster), x: *x, y: *y }),
         Content::Group { pass_through, .. } => KindRec::Group(GroupRec { pass_through: *pass_through, layers: vec![] }),
         Content::Adjustment(s) => KindRec::Adjustment(s.clone()),
+        Content::Text(t) => {
+            let font = if t.font.is_builtin() {
+                FontRec { builtin: Some("bk_sans".into()), blob: None, face: 0 }
+            } else {
+                let key = Arc::as_ptr(t.font.shared()) as usize;
+                let b = *fonts.entry(key).or_insert_with(|| {
+                    blobs.push(t.font.data().to_vec());
+                    (blobs.len() - 1) as u32
+                });
+                FontRec { builtin: None, blob: Some(b), face: t.font.face() }
+            };
+            KindRec::Text(TextKindRec { layer: t.clone(), font })
+        }
     };
     let mask = l.mask.as_ref().map(|m| MaskRec {
         raster: add(&m.raster),
@@ -154,7 +173,7 @@ fn layer_rec<'d>(l: &'d Layer, held: &mut Vec<Held<'d>>) -> LayerRec {
         kind,
     };
     if let (KindRec::Group(g), Content::Group { children, .. }) = (&mut r.kind, &l.content) {
-        g.layers = children.iter().map(|c| layer_rec(c, held)).collect();
+        g.layers = children.iter().map(|c| layer_rec(c, held, blobs, fonts)).collect();
     }
     r
 }
@@ -238,12 +257,16 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
         return Err(ImagingError::invalid("the DEFLATE level is 0 to 9"));
     }
     let mut held = Vec::new();
-    let layers: Vec<LayerRec> = doc.layers.iter().map(|l| layer_rec(l, &mut held)).collect();
     let mut blobs = Vec::new();
     let meta = meta_rec(&doc.meta, &mut blobs);
+    let mut fonts = Fonts::new();
+    let layers: Vec<LayerRec> = doc.layers.iter().map(|l| layer_rec(l, &mut held, &mut blobs, &mut fonts)).collect();
+    let mut texts = Vec::new();
+    super::text::texts_in(&doc.layers, &mut texts);
+    let version = if texts.is_empty() { VERSION_1 } else { VERSION };
     let m = Manifest {
         format: FORMAT_NAME.to_string(),
-        version: VERSION as u32,
+        version: version as u32,
         width: doc.w,
         height: doc.h,
         depth: if doc.depth == Depth::U16 { 16 } else { 8 },
@@ -295,7 +318,7 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
     let mut out = Vec::new();
     out.extend_from_slice(&SIGNATURE);
     let mut head = Vec::with_capacity(16);
-    head.extend_from_slice(&VERSION.to_le_bytes());
+    head.extend_from_slice(&version.to_le_bytes());
     head.extend_from_slice(&[0, 0]);
     head.extend_from_slice(&doc.w.to_le_bytes());
     head.extend_from_slice(&doc.h.to_le_bytes());
@@ -773,8 +796,9 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
 
     let meta = meta_of(&m.meta, &blobs).map_err(|e| e.at(mc.at))?;
     let mut layers = Vec::with_capacity(m.layers.len());
+    let mut fonts = FontSource { blobs: &blobs, read: HashMap::new(), allowed: m.version >= 2 };
     for l in &m.layers {
-        layers.push(layer_of(l, &mut rasters)?);
+        layers.push(layer_of(l, &mut rasters, &mut fonts, mc.at)?);
     }
     let mut doc = Document::assemble(w, h, depth, meta, layers, m.next_id).map_err(|e| e.at(mc.at))?;
     if let Some(c) = sel {
@@ -849,12 +873,53 @@ fn claim(
     Ok(())
 }
 
-fn layer_of(l: &LayerRec, rasters: &mut [Option<Raster>]) -> Result<Layer, ImagingError> {
+/// What reading a file's text layers needs: its blobs, the fonts read from them (by blob and face), and whether
+/// the manifest's version holds text.
+struct FontSource<'a> {
+    blobs: &'a HashMap<u32, &'a [u8]>,
+    read: HashMap<(u32, u32), TextFont>,
+    allowed: bool,
+}
+
+impl FontSource<'_> {
+    fn font(&mut self, f: &FontRec, at: u64) -> Result<TextFont, ImagingError> {
+        if !self.allowed {
+            return Err(ImagingError::format("a text layer in a version 1 file").at(at));
+        }
+        match (&f.builtin, f.blob) {
+            (Some(n), None) if n == "bk_sans" => Ok(TextFont::builtin()),
+            (Some(n), None) => Err(ImagingError::format(format!("no built-in font \"{n}\"")).at(at)),
+            (None, Some(b)) => {
+                if let Some(t) = self.read.get(&(b, f.face)) {
+                    return Ok(t.clone());
+                }
+                let bytes = self.blobs.get(&b).ok_or_else(|| ImagingError::format(format!("blob {b} is missing")))?;
+                let t = TextFont::from_bytes(bytes, f.face)
+                    .map_err(|e| ImagingError::format(format!("the font of blob {b}: {}", e.message)).at(at))?;
+                self.read.insert((b, f.face), t.clone());
+                Ok(t)
+            }
+            _ => Err(ImagingError::format("a font is built in or a blob").at(at)),
+        }
+    }
+}
+
+fn layer_of(
+    l: &LayerRec,
+    rasters: &mut [Option<Raster>],
+    fonts: &mut FontSource<'_>,
+    at: u64,
+) -> Result<Layer, ImagingError> {
     let mut take = |r: u32| rasters[r as usize].take().expect("each raster claimed once");
     let content = match &l.kind {
         KindRec::Pixels(p) => Content::Pixels { raster: take(p.raster), x: p.x, y: p.y },
         KindRec::Group(g) => Content::Group { children: Vec::new(), pass_through: g.pass_through },
         KindRec::Adjustment(s) => Content::Adjustment(s.clone()),
+        KindRec::Text(t) => {
+            let mut layer = t.layer.clone();
+            layer.font = fonts.font(&t.font, at)?;
+            Content::Text(layer)
+        }
     };
     let mask = l.mask.as_ref().map(|m| LayerMask {
         raster: take(m.raster),
@@ -873,7 +938,7 @@ fn layer_of(l: &LayerRec, rasters: &mut [Option<Raster>]) -> Result<Layer, Imagi
     layer.mask = mask;
     if let (KindRec::Group(g), Content::Group { children, .. }) = (&l.kind, &mut layer.content) {
         for c in &g.layers {
-            children.push(layer_of(c, rasters)?);
+            children.push(layer_of(c, rasters, fonts, at)?);
         }
     }
     Ok(layer)

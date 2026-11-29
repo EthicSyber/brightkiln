@@ -283,12 +283,22 @@ pub enum Command {
         /// How.
         how: Resampling,
     },
+    /// Replaces a text layer's settings and text ([`Document::set_text`]).
+    SetText {
+        /// The layer.
+        id: LayerId,
+        /// The new settings.
+        text: TextLayer,
+    },
+    /// Turns a text layer into a pixel layer of what it draws ([`Document::rasterize`]).
+    Rasterize(LayerId),
 }
 
 impl Command {
     /// The name of a step holding this command alone (`"add layer"`, `"paint"`, ...).
     pub fn name(&self) -> &'static str {
         match self {
+            Command::Insert { layer, .. } if matches!(layer.content, Content::Text(_)) => "add text",
             Command::Insert { .. } => "add layer",
             Command::Remove(_) => "remove layer",
             Command::Move { .. } => "move layer",
@@ -320,6 +330,8 @@ impl Command {
             Command::OrientLayer { orientation, .. } => orient_layer_name(*orientation),
             Command::MoveSelected { .. } => "move selection contents",
             Command::TransformSelected { .. } => "transform selection contents",
+            Command::SetText { .. } => "edit text",
+            Command::Rasterize(_) => "rasterize",
         }
     }
 }
@@ -459,6 +471,13 @@ enum Rec {
         from: Rect,
         to: (i32, i32),
     },
+    /// A record whose change maps text layers' placements (a move, a turn, a crop or canvas size, an orientation),
+    /// with those text layers as they are to be once it is applied: put back exactly (an inverse map need not undo
+    /// a placement to the last bit).
+    Texts {
+        inner: Box<Rec>,
+        texts: Vec<(LayerId, TextLayer)>,
+    },
     /// A painted raster (or mask) to put back with its offset; only `marks` (canvas rectangles) differ.
     Paint {
         id: LayerId,
@@ -524,7 +543,7 @@ impl Rec {
     /// Every raster the record keeps.
     fn rasters<'a>(&'a self, out: &mut Vec<&'a Raster>) {
         fn layer<'a>(l: &'a Layer, out: &mut Vec<&'a Raster>) {
-            if let Content::Pixels { raster, .. } = &l.content {
+            if let Some((raster, _, _)) = l.content.placed() {
                 out.push(raster);
             }
             if let Some(m) = &l.mask {
@@ -543,6 +562,23 @@ impl Rec {
             Rec::Selection(Some(s)) | Rec::Shift { sel: Some(s), .. } => out.push(s),
             Rec::Raster { raster, .. } | Rec::Paint { raster, .. } => out.push(raster),
             Rec::Mask { mask: Some(m), .. } => out.push(&m.raster),
+            Rec::Texts { inner, texts } => {
+                inner.rasters(out);
+                out.extend(texts.iter().filter_map(|(_, t)| t.drawn().map(|d| d.0)));
+            }
+            _ => {}
+        }
+    }
+
+    /// The bytes of every font the record keeps.
+    fn fonts<'a>(&'a self, out: &mut Vec<&'a Arc<Vec<u8>>>) {
+        match self {
+            Rec::Put { layer: l, .. } | Rec::Replace { layer: l, .. } => layer_fonts(l, out),
+            Rec::All { layers, .. } => layers.iter().for_each(|l| layer_fonts(l, out)),
+            Rec::Texts { inner, texts } => {
+                inner.fonts(out);
+                out.extend(texts.iter().map(|(_, t)| t.font.shared()));
+            }
             _ => {}
         }
     }
@@ -550,7 +586,8 @@ impl Rec {
     /// The bytes counted for the record besides its tiles.
     fn overhead(&self) -> u64 {
         fn layer(l: &Layer) -> u64 {
-            NODE_BYTES + l.name.len() as u64 + l.children().iter().map(layer).sum::<u64>()
+            let text = if let Content::Text(t) = &l.content { t.text.len() as u64 } else { 0 };
+            NODE_BYTES + l.name.len() as u64 + text + l.children().iter().map(layer).sum::<u64>()
         }
         REC_BYTES
             + match self {
@@ -559,6 +596,9 @@ impl Rec {
                 Rec::Settings { s, .. } => s.name.len() as u64,
                 Rec::Meta(m) => meta_bytes(m),
                 Rec::Paint { marks, .. } => 16 * marks.len() as u64,
+                Rec::Texts { inner, texts } => {
+                    inner.overhead() + texts.iter().map(|(_, t)| NODE_BYTES + t.text.len() as u64).sum::<u64>()
+                }
                 _ => 0,
             }
     }
@@ -901,10 +941,21 @@ impl History {
         self.apply(Command::TransformSelected { id, mask, map: *map, how: *how }).map(|_| ())
     }
 
+    /// [`Document::set_text`] as a step (`"edit text"`).
+    pub fn set_text(&mut self, id: LayerId, text: TextLayer) -> Result<(), ImagingError> {
+        self.apply(Command::SetText { id, text }).map(|_| ())
+    }
+
+    /// [`Document::rasterize`] as a step (`"rasterize"`).
+    pub fn rasterize(&mut self, id: LayerId) -> Result<(), ImagingError> {
+        self.apply(Command::Rasterize(id)).map(|_| ())
+    }
+
     /// [`Document::edit`] through commands: what `f` changed becomes [`Command::SetSettings`],
     /// [`Command::SetOffset`], [`Command::WritePixels`] (the tiles of the raster that changed), [`Command::SetMask`]
-    /// or [`Command::WriteMask`], and [`Command::SetStep`]; a change of kind or of the layers in a group becomes
-    /// [`Command::Replace`]. One step named `"edit layer"` unless a step is open.
+    /// or [`Command::WriteMask`], [`Command::SetStep`] and [`Command::SetText`]; a change of kind or of the layers in
+    /// a group becomes [`Command::Replace`]. One step named `"edit layer"` (`"edit text"` when only a text layer's
+    /// text or settings changed) unless a step is open.
     pub fn edit(&mut self, id: LayerId, f: impl FnOnce(&mut Layer)) -> Result<(), ImagingError> {
         self.idle()?;
         let old = self.doc.layer(id).ok_or_else(|| no_layer(id))?;
@@ -912,7 +963,9 @@ impl History {
         f(&mut new);
         new.id = id;
         let cmds = self.diff(old, new)?;
-        self.apply_all("edit layer", cmds).map(|_| ())
+        // a change of a text layer's text or settings alone is the step set_text makes
+        let name = if matches!(cmds.as_slice(), [Command::SetText { .. }]) { "edit text" } else { "edit layer" };
+        self.apply_all(name, cmds).map(|_| ())
     }
 
     /// [`Document::edit_pixels`] as a command (one step named `"paint"` unless a step is open).
@@ -1315,6 +1368,9 @@ impl History {
                 held.insert(Arc::as_ptr(r.tile(t)) as usize, usize::MAX);
             }
         }
+        for f in self.doc.fonts() {
+            held.insert(Arc::as_ptr(f) as usize, usize::MAX);
+        }
         let n = self.undo.len() + self.redo.len();
         let mut bytes = vec![0u64; n];
         let mut sizes: Vec<(usize, u64)> = Vec::new();
@@ -1322,9 +1378,22 @@ impl History {
             let order = self.undo.iter().chain(&self.redo);
             for (k, e) in order.enumerate() {
                 let mut rs = Vec::new();
+                let mut fs = Vec::new();
                 for r in &e.recs {
                     bytes[k] += r.overhead();
                     r.rasters(&mut rs);
+                    r.fonts(&mut fs);
+                }
+                for f in fs {
+                    let p = Arc::as_ptr(f) as usize;
+                    match held.get_mut(&p) {
+                        Some(o) if *o == usize::MAX => {}
+                        Some(o) => *o = k,
+                        None => {
+                            held.insert(p, k);
+                            sizes.push((p, f.len() as u64));
+                        }
+                    }
                 }
                 for r in rs {
                     for t in 0..r.tile_count() {
@@ -1541,14 +1610,19 @@ impl History {
                 if r.w <= 0 || r.h <= 0 {
                     return Err(ImagingError::invalid("a crop keeps at least one pixel"));
                 }
-                reframed(d, r.w as u32, r.h as u32, -(r.x as i64), -(r.y as i64), delete)?
+                let texts = d.texts_of(None, Parts::Both);
+                texts_kept(reframed(d, r.w as u32, r.h as u32, -(r.x as i64), -(r.y as i64), delete)?, texts)
             }
             Command::CanvasSize { w, h, anchor, delete } => {
                 super::geom::check_canvas(w, h)?;
                 let (dx, dy) = anchor.place((w, h), (d.w, d.h));
-                reframed(d, w, h, dx as i64, dy as i64, delete)?
+                let texts = d.texts_of(None, Parts::Both);
+                texts_kept(reframed(d, w, h, dx as i64, dy as i64, delete)?, texts)
             }
-            Command::Orient(o) => oriented(d, o)?,
+            Command::Orient(o) => {
+                let texts = d.texts_of(None, Parts::Both);
+                texts_kept(oriented(d, o)?, texts)
+            }
             Command::ImageSize { w, h, how } => {
                 let old = whole(d);
                 if !d.image_size_with(w, h, &how, self.threads)? {
@@ -1558,30 +1632,66 @@ impl History {
             }
             Command::Rotate { degrees, how } => {
                 if let Some(o) = super::geom::quarter(degrees)? {
-                    return oriented(d, o);
+                    let texts = d.texts_of(None, Parts::Both);
+                    return Ok(texts_kept(oriented(d, o)?, texts));
                 }
                 let old = whole(d);
                 d.rotate_with(degrees, &how, self.threads)?;
                 (vec![old], None)
             }
             Command::Translate { id, dx, dy, parts } => {
+                let texts = d.texts_of(Some(id), parts);
                 d.translate(id, dx, dy, parts)?;
                 if (dx, dy) == (0, 0) {
                     return Ok((Vec::new(), None));
                 }
-                (vec![Rec::Translate { id, dx: -dx, dy: -dy, parts }], None)
+                (vec![with_texts(Rec::Translate { id, dx: -dx, dy: -dy, parts }, texts)], None)
             }
             Command::Transform { id, map, how, parts } => {
+                let texts = d.texts_of(Some(id), parts);
                 match d.transform_with(id, &map, &how, parts, self.threads)? {
                     Moved::Nothing => return Ok((Vec::new(), None)),
-                    Moved::Shifted(dx, dy) => (vec![Rec::Translate { id, dx: -dx, dy: -dy, parts }], None),
+                    Moved::Shifted(dx, dy) => {
+                        (vec![with_texts(Rec::Translate { id, dx: -dx, dy: -dy, parts }, texts)], None)
+                    }
                     Moved::Replaced(old) => (vec![Rec::Replace { id, layer: *old }], None),
                 }
             }
-            Command::OrientLayer { id, orientation: o, parts } => match d.orient_layer_with(id, o, parts)? {
-                None => return Ok((Vec::new(), None)),
-                Some((from, to)) => (vec![Rec::OrientLayer { id, parts, o: super::geom::inverse(o), from, to }], None),
-            },
+            Command::OrientLayer { id, orientation: o, parts } => {
+                let texts = d.texts_of(Some(id), parts);
+                match d.orient_layer_with(id, o, parts)? {
+                    None => return Ok((Vec::new(), None)),
+                    Some((from, to)) => {
+                        let r = Rec::OrientLayer { id, parts, o: super::geom::inverse(o), from, to };
+                        (vec![with_texts(r, texts)], None)
+                    }
+                }
+            }
+            Command::SetText { id, text } => {
+                let l = d.layer(id).ok_or_else(|| no_layer(id))?;
+                let Content::Text(old) = &l.content else {
+                    return Err(ImagingError::invalid(format!("layer {} is not a text layer", id.0)));
+                };
+                if *old == text {
+                    text.check()?;
+                    return Ok((Vec::new(), None));
+                }
+                let before = l.clone();
+                d.edit(id, |l| l.content = Content::Text(text))?;
+                (vec![Rec::Replace { id, layer: before }], None)
+            }
+            Command::Rasterize(id) => {
+                let l = d.layer(id).ok_or_else(|| no_layer(id))?;
+                let Some((raster, x, y)) = (match &l.content {
+                    Content::Text(t) => t.drawn().map(|(r, x, y)| (r.clone(), x, y)),
+                    _ => return Err(ImagingError::invalid(format!("layer {} is not a text layer", id.0))),
+                }) else {
+                    return Err(ImagingError::invalid(format!("layer {} is not drawn", id.0)));
+                };
+                let before = l.clone();
+                d.edit(id, |l| l.content = Content::Pixels { raster, x, y })?;
+                (vec![Rec::Replace { id, layer: before }], None)
+            }
             Command::MoveSelected { id, mask, dx, dy } => {
                 let m = Projective::from(crate::imaging::resample::Affine::translate(dx as f64, dy as f64));
                 return self.exec(Command::TransformSelected { id, mask, map: m, how: Resampling::default() });
@@ -1602,6 +1712,15 @@ impl History {
 
     /// Applies a record (what it puts back), giving the record that undoes that.
     fn swap(&mut self, rec: Rec) -> Result<Rec, ImagingError> {
+        if let Rec::Texts { inner, texts } = rec {
+            let ids: Vec<LayerId> = texts.iter().map(|(id, _)| *id).collect();
+            let now = self.doc.texts_by_id(&ids);
+            let back = self.swap(*inner)?;
+            for (id, t) in texts {
+                self.doc.put_text(id, t)?;
+            }
+            return Ok(Rec::Texts { inner: Box::new(back), texts: now });
+        }
         let d = &mut self.doc;
         Ok(match rec {
             Rec::Put { parent, index, layer } => Rec::Take(d.put_back(parent, index, layer)?),
@@ -1704,6 +1823,7 @@ impl History {
                 let (raster, x, y) = d.put_target(id, mask, (raster, x, y), &marks)?;
                 Rec::Paint { id, mask, raster, x, y, marks }
             }
+            Rec::Texts { .. } => unreachable!("handled above"),
         })
     }
 
@@ -1723,6 +1843,7 @@ impl History {
         }
         let content = match (&old.content, &new.content) {
             (Content::Pixels { .. }, Content::Pixels { .. }) | (Content::Adjustment(_), Content::Adjustment(_)) => true,
+            (Content::Text(_), Content::Text(_)) => true,
             (Content::Group { children: a, .. }, Content::Group { children: b, .. }) => a == b,
             _ => false,
         };
@@ -1747,6 +1868,7 @@ impl History {
                 )?);
             }
             (Content::Adjustment(a), Content::Adjustment(b)) if *a != b => out.push(Command::SetStep { id, step: b }),
+            (Content::Text(a), Content::Text(b)) if *a != b => out.push(Command::SetText { id, text: b }),
             _ => {}
         }
         match (&old.mask, new.mask) {
@@ -1942,7 +2064,9 @@ fn inside(rc: Rect, r: &Raster, what: &str) -> Result<(), ImagingError> {
 }
 
 fn pixels_of(d: &Document, id: LayerId) -> Result<&Raster, ImagingError> {
-    match &d.layer(id).ok_or_else(|| no_layer(id))?.content {
+    let l = d.layer(id).ok_or_else(|| no_layer(id))?;
+    super::text::not_text(l)?;
+    match &l.content {
         Content::Pixels { raster, .. } => Ok(raster),
         _ => Err(ImagingError::invalid(format!("layer {} holds no pixels", id.0))),
     }
@@ -1954,7 +2078,7 @@ impl Document {
         let mut out = Vec::new();
         fn walk<'a>(s: &'a [Layer], out: &mut Vec<&'a Raster>) {
             for l in s {
-                if let Content::Pixels { raster, .. } = &l.content {
+                if let Some((raster, _, _)) = l.content.placed() {
                     out.push(raster);
                 }
                 if let Some(m) = &l.mask {
@@ -1966,6 +2090,46 @@ impl Document {
         walk(&self.layers, &mut out);
         out.extend(&self.sel);
         out
+    }
+
+    /// The bytes of every font the document's text layers use.
+    fn fonts(&self) -> Vec<&Arc<Vec<u8>>> {
+        let mut out = Vec::new();
+        self.layers.iter().for_each(|l| layer_fonts(l, &mut out));
+        out
+    }
+
+    /// The text layers a change of `parts` of layer `id` (`None`: the whole document) maps, as they are.
+    fn texts_of(&self, id: Option<LayerId>, parts: Parts) -> Vec<(LayerId, TextLayer)> {
+        let mut out = Vec::new();
+        match id.and_then(|i| self.layer(i)) {
+            _ if parts == Parts::Mask => {}
+            Some(l) => super::text::texts_in(std::slice::from_ref(l), &mut out),
+            None if id.is_none() => super::text::texts_in(&self.layers, &mut out),
+            None => {}
+        }
+        out
+    }
+
+    /// The text layers with these ids, as they are.
+    fn texts_by_id(&self, ids: &[LayerId]) -> Vec<(LayerId, TextLayer)> {
+        ids.iter()
+            .filter_map(|&id| match &self.layer(id)?.content {
+                Content::Text(t) => Some((id, t.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Puts a text layer's settings (and the pixels they drew) back as they were.
+    fn put_text(&mut self, id: LayerId, mut t: TextLayer) -> Result<(), ImagingError> {
+        let (parent, i) = self.find(id)?;
+        t.sync(self.format())?;
+        let before = self.affected(parent, i, Some(i));
+        self.stack_mut(parent)[i].content = Content::Text(t);
+        let after = self.affected(parent, i, Some(i));
+        self.mark([before, after].concat());
+        Ok(())
     }
 
     /// Puts a layer taken out back at a place, its ids kept (they are not in the document).
@@ -2037,6 +2201,31 @@ impl Document {
         self.mark(vec![None]);
         old
     }
+}
+
+/// Every font a layer's text layers use.
+fn layer_fonts<'a>(l: &'a Layer, out: &mut Vec<&'a Arc<Vec<u8>>>) {
+    if let Content::Text(t) = &l.content {
+        out.push(t.font.shared());
+    }
+    l.children().iter().for_each(|c| layer_fonts(c, out));
+}
+
+/// A record wrapped with the text layers its change maps (when there are any).
+fn with_texts(r: Rec, texts: Vec<(LayerId, TextLayer)>) -> Rec {
+    if texts.is_empty() {
+        r
+    } else {
+        Rec::Texts { inner: Box::new(r), texts }
+    }
+}
+
+/// [`with_texts`] for each record a change gave, except those that put back the whole tree (which hold the text
+/// layers already).
+fn texts_kept((recs, id): Done, texts: Vec<(LayerId, TextLayer)>) -> Done {
+    let recs =
+        recs.into_iter().map(|r| if matches!(r, Rec::All { .. }) { r } else { with_texts(r, texts.clone()) }).collect();
+    (recs, id)
 }
 
 /// The whole document as a record that puts it back.

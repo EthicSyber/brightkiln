@@ -57,13 +57,15 @@ fn region(img: &Raster, x: i64, y: i64, w: u32, h: u32) -> Raster {
 /// A raster at its place.
 type Placed = (Raster, i32, i32);
 
-fn each(s: &[Layer], f: &mut dyn FnMut(&Raster, i32, i32, bool, bool) -> Placed) -> Vec<Layer> {
+/// Text layers' placements are followed by `text` (the canvas's map: text is drawn again, not resampled).
+fn each(s: &[Layer], f: &mut dyn FnMut(&Raster, i32, i32, bool, bool) -> Placed, text: &Affine) -> Vec<Layer> {
     s.iter()
         .map(|l| {
             let mut l = l.clone();
             match &mut l.content {
                 Content::Pixels { raster, x, y } => (*raster, *x, *y) = f(raster, *x, *y, false, false),
-                Content::Group { children, .. } => *children = each(children, f),
+                Content::Group { children, .. } => *children = each(children, f, text),
+                Content::Text(t) => t.placement = t.placement.then(text),
                 _ => {}
             }
             if let Some(m) = &mut l.mask {
@@ -77,22 +79,27 @@ fn each(s: &[Layer], f: &mut dyn FnMut(&Raster, i32, i32, bool, bool) -> Placed)
 /// The reference of a crop: everything moved by `(-x, -y)`, cut to the canvas with `delete`.
 fn ref_crop(d: &Document, r: Rect, delete: bool) -> (Vec<Layer>, Option<Raster>) {
     let (cw, ch) = (r.w as i64, r.h as i64);
-    let layers = each(d.layers(), &mut |ras, x, y, _, _| {
-        let (nx, ny) = (x as i64 - r.x as i64, y as i64 - r.y as i64);
-        if !delete {
-            return (ras.clone(), nx as i32, ny as i32);
-        }
-        let (x0, y0) = (nx.max(0), ny.max(0));
-        let (x1, y1) = ((nx + ras.width() as i64).min(cw), (ny + ras.height() as i64).min(ch));
-        if nx >= 0 && ny >= 0 && x1 == nx + ras.width() as i64 && y1 == ny + ras.height() as i64 {
-            (ras.clone(), nx as i32, ny as i32)
-        } else if x1 <= x0 || y1 <= y0 {
-            (Raster::new(0, 0, ras.format()).unwrap(), 0, 0)
-        } else {
-            let part = Rect { x: (x0 - nx) as i32, y: (y0 - ny) as i32, w: (x1 - x0) as i32, h: (y1 - y0) as i32 };
-            (ras.crop(part).unwrap(), x0 as i32, y0 as i32)
-        }
-    });
+    let shift = Affine::translate(-(r.x as i64) as f64, -(r.y as i64) as f64);
+    let layers = each(
+        d.layers(),
+        &mut |ras, x, y, _, _| {
+            let (nx, ny) = (x as i64 - r.x as i64, y as i64 - r.y as i64);
+            if !delete {
+                return (ras.clone(), nx as i32, ny as i32);
+            }
+            let (x0, y0) = (nx.max(0), ny.max(0));
+            let (x1, y1) = ((nx + ras.width() as i64).min(cw), (ny + ras.height() as i64).min(ch));
+            if nx >= 0 && ny >= 0 && x1 == nx + ras.width() as i64 && y1 == ny + ras.height() as i64 {
+                (ras.clone(), nx as i32, ny as i32)
+            } else if x1 <= x0 || y1 <= y0 {
+                (Raster::new(0, 0, ras.format()).unwrap(), 0, 0)
+            } else {
+                let part = Rect { x: (x0 - nx) as i32, y: (y0 - ny) as i32, w: (x1 - x0) as i32, h: (y1 - y0) as i32 };
+                (ras.crop(part).unwrap(), x0 as i32, y0 as i32)
+            }
+        },
+        &shift,
+    );
     let sel = d.selection().map(|s| region(s, r.x as i64, r.y as i64, r.w as u32, r.h as u32));
     (layers, sel)
 }
@@ -111,18 +118,37 @@ fn orient_map(o: Orientation, w: f64, h: f64) -> Affine {
     }
 }
 
+/// The same map with whole numbers only (what text placements are mapped by).
+fn exact_orient(o: Orientation, w: f64, h: f64) -> Affine {
+    let m = |a, b, c, d, e, f| Affine { a, b, c, d, e, f };
+    match o {
+        Orientation::Normal => Affine::IDENTITY,
+        Orientation::MirrorHorizontal => m(-1.0, 0.0, w, 0.0, 1.0, 0.0),
+        Orientation::Rotate180 => m(-1.0, 0.0, w, 0.0, -1.0, h),
+        Orientation::MirrorVertical => m(1.0, 0.0, 0.0, 0.0, -1.0, h),
+        Orientation::Transpose => m(0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+        Orientation::Rotate90 => m(0.0, -1.0, h, 1.0, 0.0, 0.0),
+        Orientation::Transverse => m(0.0, -1.0, h, -1.0, 0.0, w),
+        Orientation::Rotate270 => m(0.0, 1.0, 0.0, -1.0, 0.0, w),
+    }
+}
+
 /// The reference of an orientation: each raster turned, placed where the map puts its rectangle.
 fn ref_orient(d: &Document, o: Orientation) -> (Vec<Layer>, Option<Raster>) {
     let m = orient_map(o, d.width() as f64, d.height() as f64);
-    let layers = each(d.layers(), &mut |ras, x, y, _, _| {
-        if ras.width() == 0 || ras.height() == 0 {
-            // an empty raster has no rectangle: it goes where its corner goes
-            let (px, py) = m.apply(x as f64, y as f64);
-            return (ras.clone(), px as i32, py as i32);
-        }
-        let b = Affine::translate(x as f64, y as f64).then(&m).bounds(ras.width(), ras.height()).unwrap();
-        (ras.orient(o).unwrap(), b.x, b.y)
-    });
+    let layers = each(
+        d.layers(),
+        &mut |ras, x, y, _, _| {
+            if ras.width() == 0 || ras.height() == 0 {
+                // an empty raster has no rectangle: it goes where its corner goes
+                let (px, py) = m.apply(x as f64, y as f64);
+                return (ras.clone(), px as i32, py as i32);
+            }
+            let b = Affine::translate(x as f64, y as f64).then(&m).bounds(ras.width(), ras.height()).unwrap();
+            (ras.orient(o).unwrap(), b.x, b.y)
+        },
+        &exact_orient(o, d.width() as f64, d.height() as f64),
+    );
     (layers, d.selection().map(|s| s.orient(o).unwrap()))
 }
 
@@ -133,16 +159,20 @@ fn opts(sampler: Sampler, edge: Edge, frame: Frame) -> Transform {
 /// The reference of a resampling map `m` onto a `w` x `h` canvas: each raster through `transform` into the
 /// rectangle `Affine::bounds` gives, masks with their outside value as the edge, the selection bilinear.
 fn ref_map(d: &Document, m: &Affine, w: u32, h: u32, sampler: Sampler) -> (Vec<Layer>, Option<Raster>) {
-    let layers = each(d.layers(), &mut |ras, x, y, mask, reveal| {
-        if ras.width() == 0 || ras.height() == 0 {
-            return (ras.clone(), 0, 0);
-        }
-        let local = Affine::translate(x as f64, y as f64).then(m);
-        let b = local.bounds(ras.width(), ras.height()).unwrap();
-        let edge = if mask && reveal { Edge::Constant([1.0; 4]) } else { Edge::Transparent };
-        let t = transform(ras, &local, &opts(sampler, edge, Frame::Rect(Rect { x: b.x, y: b.y, ..b }))).unwrap();
-        (t, b.x, b.y)
-    });
+    let layers = each(
+        d.layers(),
+        &mut |ras, x, y, mask, reveal| {
+            if ras.width() == 0 || ras.height() == 0 {
+                return (ras.clone(), 0, 0);
+            }
+            let local = Affine::translate(x as f64, y as f64).then(m);
+            let b = local.bounds(ras.width(), ras.height()).unwrap();
+            let edge = if mask && reveal { Edge::Constant([1.0; 4]) } else { Edge::Transparent };
+            let t = transform(ras, &local, &opts(sampler, edge, Frame::Rect(Rect { x: b.x, y: b.y, ..b }))).unwrap();
+            (t, b.x, b.y)
+        },
+        m,
+    );
     let ss = if sampler == Sampler::Nearest { Sampler::Nearest } else { Sampler::Bilinear };
     let frame = Frame::Rect(Rect { x: 0, y: 0, w: w as i32, h: h as i32 });
     let sel = d.selection().map(|s| transform(s, m, &opts(ss, Edge::Transparent, frame)).unwrap());
@@ -157,6 +187,49 @@ fn same(d: &Document, w: u32, h: u32, (layers, sel): (Vec<Layer>, Option<Raster>
 
 fn flat(d: &Document) -> Raster {
     d.flatten(&Default::default()).unwrap()
+}
+
+fn has_text(d: &Document) -> bool {
+    d.ids().iter().any(|&i| matches!(d.layer(i).unwrap().content, Content::Text(_)))
+}
+
+/// Two flattenings: equal, but where text layers are drawn again (a turned placement need not round alike in
+/// every pixel), each sample within 2 codes.
+fn drawn_alike(a: &Raster, b: &Raster, text: bool) -> bool {
+    if !text || a.bounds() != b.bounds() {
+        return a == b;
+    }
+    let (x, y) = (a.to_bytes(), b.to_bytes());
+    if a.format().depth == Depth::U16 {
+        let s = |v: &[u8]| v.as_chunks::<2>().0.iter().map(|c| u16::from_ne_bytes(*c) as i32).collect::<Vec<_>>();
+        s(&x).iter().zip(s(&y)).all(|(p, q)| (p - q).abs() <= 2)
+    } else {
+        x.iter().zip(&y).all(|(p, q)| (*p as i32 - *q as i32).abs() <= 2)
+    }
+}
+
+/// Equal documents, but text placements may be a rounding apart (an inverse map undoes one to within 1e-9).
+fn alike(a: &Document, b: &Document) -> bool {
+    let mut b = b.clone();
+    for id in a.ids() {
+        if let (Content::Text(ta), Some(Content::Text(tb))) =
+            (&a.layer(id).unwrap().content, b.layer(id).map(|l| &l.content))
+        {
+            let (p, q) = (ta.placement, tb.placement);
+            let near =
+                [p.a - q.a, p.b - q.b, p.c - q.c, p.d - q.d, p.e - q.e, p.f - q.f].iter().all(|v| v.abs() < 1e-9);
+            if !near {
+                return false;
+            }
+            b.edit(id, |l| {
+                if let Content::Text(t) = &mut l.content {
+                    t.placement = p;
+                }
+            })
+            .unwrap();
+        }
+    }
+    *a == b
 }
 
 #[test]
@@ -178,7 +251,8 @@ fn crops_and_canvas_sizes_follow_their_rule() {
             same(&d, r.w as u32, r.h as u32, ref_crop(&d0, r, delete), &what);
             // inside the old canvas, the canvas seen is the old canvas's part
             if r.x >= 0 && r.y >= 0 && r.x + r.w <= 70 && r.y + r.h <= 50 {
-                assert!(flat(&d) == region(&flat(&d0), r.x as i64, r.y as i64, r.w as u32, r.h as u32), "{what}");
+                let part = region(&flat(&d0), r.x as i64, r.y as i64, r.w as u32, r.h as u32);
+                assert!(drawn_alike(&flat(&d), &part, has_text(&d0)), "{what}");
             }
 
             let (cw, ch) = (1 + rng.below(100), 1 + rng.below(80));
@@ -232,7 +306,7 @@ fn orientations_move_every_pixel_exactly() {
             let (w, h) = if o.swaps_size() { (41, 60 + seed as u32) } else { (60 + seed as u32, 41) };
             let what = format!("seed {seed} {o:?}");
             same(&d, w, h, ref_orient(&d0, o), &what);
-            assert!(flat(&d) == flat(&d0).orient(o).unwrap(), "{what}: drawn");
+            assert!(drawn_alike(&flat(&d), &flat(&d0).orient(o).unwrap(), has_text(&d0)), "{what}: drawn");
             let mut back = d.clone();
             let inv = match o {
                 Orientation::Rotate90 => Orientation::Rotate270,
@@ -240,7 +314,7 @@ fn orientations_move_every_pixel_exactly() {
                 o => o,
             };
             back.orient(inv).unwrap();
-            assert!(back == d0, "{what}: the inverse gives the document back");
+            assert!(alike(&d0, &back), "{what}: the inverse gives the document back");
         }
         for (deg, o) in
             [(90.0, Orientation::Rotate90), (-90.0, Orientation::Rotate270), (540.0, Orientation::Rotate180)]

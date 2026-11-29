@@ -266,7 +266,9 @@ impl<'d> Baker<'d> {
 
     /// The document's layers as OpenRaster (or PSD) can hold them.
     pub(crate) fn bake(&mut self) -> Result<Vec<Layer>, ImagingError> {
-        let s = self.clips(&self.doc.layers.clone())?;
+        let mut s = self.doc.layers.clone();
+        self.untext(&mut s);
+        let s = self.clips(&s)?;
         let s = self.tidy(s);
         let s = if self.psd.is_some() { s } else { self.masks(s)? };
         self.backdrops(s)
@@ -286,6 +288,24 @@ impl<'d> Baker<'d> {
             k.clip = false;
             self.warn(&k.name, "hidden, inside layers merged into one: kept above them, hidden");
             out.push(k);
+        }
+    }
+
+    // ------------------------------------------------------------------ 0. text
+
+    /// Every text layer made a pixel layer of what it draws (neither OpenRaster nor PSD holds text exactly).
+    fn untext(&mut self, s: &mut [Layer]) {
+        for l in s {
+            if let Content::Text(t) = &l.content {
+                let (raster, x, y) = match t.drawn() {
+                    Some((r, x, y)) => (r.clone(), x, y),
+                    None => continue,
+                };
+                l.content = Content::Pixels { raster, x, y };
+                self.warn(&l.name, "a text layer: written as the pixels it draws");
+            } else if let Content::Group { children, .. } = &mut l.content {
+                self.untext(children);
+            }
         }
     }
 
@@ -465,9 +485,11 @@ impl<'d> Baker<'d> {
         }
         let canvas = self.doc.bounds();
         let (src, x, y) = match &l.content {
-            Content::Pixels { raster, x, y } => (raster.clone(), *x as i64, *y as i64),
             Content::Group { children, .. } => (self.doc.draw_layers(children, &self.ro)?, 0, 0),
-            Content::Adjustment(_) => return Ok(false),
+            c => match c.placed() {
+                Some((raster, x, y)) => (raster.clone(), x as i64, y as i64),
+                None => return Ok(false),
+            },
         };
         if !opaque(&src, x, y, canvas)? {
             return Ok(false);

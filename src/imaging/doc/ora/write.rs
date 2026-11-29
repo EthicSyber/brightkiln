@@ -115,8 +115,8 @@ impl Out {
                 let kids = self.stack(children, depth);
                 Some(Value::Element { name: "stack".into(), attrs, children: kids })
             }
-            Content::Adjustment(_) => {
-                // baked or left out by now
+            Content::Adjustment(_) | Content::Text(_) => {
+                // baked or left out by now (text layers are baked first)
                 self.warnings.push(about(&l.name, "an adjustment layer: left out"));
                 None
             }

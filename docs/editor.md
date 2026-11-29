@@ -10,7 +10,8 @@ their **files**: brightkiln's own `.bkimage` format, image files imported as doc
 scripts** that play back onto a document; and **selections**: a grey mask over the canvas, made from shapes,
 colours and layers, that the editing tools work inside; and **painting**: the brush, the eraser and the clone
 stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients and shapes; and
-the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors.
+the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors, and layer transforms; and **text
+layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
@@ -1234,6 +1235,84 @@ int main(void) {
 }
 ```
 
+## Text layers
+
+A text layer holds text and its settings, not pixels: `TextLayer`'s `text` (lines break at `\n`; no other control
+character), `font` (`TextFont::builtin()`, brightkiln's own bk_sans, or `TextFont::from_bytes` of a TrueType or
+OpenType file and its face), `size` (pixels per em, 0.5 to 4096), `color` (straight RGBA, 0 to 1), `line_spacing`
+(a factor of the font's line height, 0 to 16), `align` (`Left`, `Centre`, `Right`), `placement` (an `Affine` from
+text space to the canvas) and `antialias`. Text space is in pixels, y down, its origin the alignment point at the
+top of the first line: a left-aligned line starts there, a centred one is centred on it, a right-aligned one ends
+there. The document draws a text layer whenever its settings change (and when the depth does), so it always shows
+exactly its settings' drawing, `TextLayer::drawn`; from then on it draws, clips, masks and blends as a pixel layer
+of those pixels. `TextLayer::layout` gives each line's start, width, baseline and carets, for an editor's cursor.
+
+**The drawing rule.** With `s = size / units_per_em` and the font's ascent `A`, descent `D` and line gap `G`, the
+line height is `L = (A + D + G)·s·line_spacing` and line `i` has its baseline at `A·s + i·L`. Each character takes
+its glyph from the font's character map (glyph 0 when there is none) and its advance from the font (no kerning or
+shaping yet); a line's width `W` and each glyph's pen offset are its advances times `s`, added in order. A line
+starts at `0`, `−W/2` or `−W`. A glyph's outline point `(u, v)` (font units, y up) goes to
+`placement(x₀ + pen + u·s, baseline − v·s)`, and its contours are filled by brightkiln's own rasterizer with the
+nonzero rule (`path::coverage`: antialiased by the area covered, or by pixel centres). The pixels cover the
+glyphs' bounds; a pixel of coverage `c` is the colour's codes with alpha `round(A·c)` (all zero where that is 0).
+0.35's text engine (shaping, kerning, more scripts) will draw the same settings again, so a text layer's pixels
+change then on purpose; nothing else about it does.
+
+**Fonts.** bk_sans covers printable ASCII, the arrows ← ↑ → ↓ and −; characters it lacks draw its glyph 0. Any
+TrueType or OpenType font file can be given (at most 64 MiB; it needs horizontal metrics, outlines and an em of
+16 to 16 384 units). Its bytes are shared by every layer and step using it, kept in `.bkimage` files once, and
+in scripts inline or beside them. A glyph the font cannot give (a damaged file) draws nothing.
+
+**Editing.** `Document::set_text` (`History::set_text`, a step named `"edit text"`) replaces the text and
+settings; changing a `TextLayer` through `History::edit` is the same step. Adding a text layer is `"add text"`.
+Settings out of their ranges, and a drawing past 32 768 pixels a side or 2²⁶ in all, are refused. The history
+keeps the settings as they were (and the pixels they drew, so undoing draws nothing).
+
+**What else does with a text layer.** Moves, flips, turns and affine free transforms compose into its placement and
+draw it again (sharp, never resampled); so do crops, canvas and image sizes, orientations and rotations of the
+canvas (a crop with `delete` keeps the text whole). A perspective, painting, fills, gradients, shapes, writing
+pixels, the selection to alpha and lifting the selection's contents refuse a text layer until it is rasterized:
+`Document::rasterize` (`"rasterize"`) turns it into a pixel layer of the same pixels. Its mask paints as any mask;
+selections from its alpha, the clone stamp, colour picking and fills reading it use its pixels. OpenRaster and PSD
+files get its pixels (a warning says so); `.bkimage` keeps it as text. Undoing a step that mapped text puts its
+placement back exactly.
+
+```rust
+use brightkiln::imaging::doc::{Content, Document, History, Layer, Parts, TextAlign, TextLayer};
+use brightkiln::imaging::resample::Affine;
+use brightkiln::imaging::{Depth, Orientation};
+
+let mut doc = Document::new(120, 60, Depth::U8).unwrap();
+let mut t = TextLayer::new("Hello,\nkiln!");
+t.size = 24.0;
+t.color = [0.9, 0.3, 0.1, 1.0];
+t.align = TextAlign::Centre;
+t.placement = Affine::translate(60.0, 4.0); // centred on x = 60, the first line's top at y = 4
+let mut h = History::new(doc.clone(), Default::default());
+let id = h.push(Layer::text("title", t)).unwrap();
+let layout = match &h.document().layer(id).unwrap().content {
+    Content::Text(t) => t.layout().unwrap(),
+    _ => unreachable!(),
+};
+assert_eq!(layout.lines.len(), 2);
+assert!((layout.lines[0].x + layout.lines[0].width / 2.0).abs() < 1e-9); // centred on the origin
+h.edit(id, |l| {
+    if let Content::Text(t) = &mut l.content {
+        t.text = "Hello,\nbrightkiln!".into();
+    }
+})
+.unwrap();
+h.orient_layer(id, Orientation::MirrorHorizontal, Parts::Both).unwrap(); // drawn again, mirrored
+h.rasterize(id).unwrap();
+assert!(matches!(h.document().layer(id).unwrap().content, Content::Pixels { .. }));
+let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+assert_eq!(names, ["add text", "edit text", "flip layer horizontal", "rasterize"]);
+while h.can_undo() {
+    h.undo().unwrap();
+}
+assert!(*h.document() == doc);
+```
+
 ## Files
 
 A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,
@@ -1568,16 +1647,17 @@ A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks
 
 | Chunk | Body |
 |---|---|
-| `HEAD` | first: format version (`u16`, 1), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
-| `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group` or `adjustment`, the step in the pipeline text form) |
+| `HEAD` | first: format version (`u16`: 1, or 2 when the document holds a text layer), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
+| `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group`, `adjustment` (the step in the pipeline text form) or `text` (its `text`, its `font`: `{"builtin": "bk_sans"}` or `{"blob": n, "face": f}`, and the settings that are not their defaults: `size`, `color`, `line_spacing`, `align`, `placement` as six numbers, `antialias`)) |
 | `PREV` | optional: the flattened document as an 8-bit RGBA PNG, kept right after the manifest so browsers read nothing more |
-| `BLOB` | a metadata byte string (ICC profile, EXIF, kept PNG chunks and JPEG segments): its number (`u32`), then the bytes |
+| `BLOB` | a byte string (ICC profile, EXIF, kept PNG chunks and JPEG segments, a text layer's font file, each font once): its number (`u32`), then the bytes |
 | `TILE` | one 256-pixel tile of one raster: the raster's number and the tile's (`u32`, row by row), the scheme (1), 3 zero bytes, then the tile's rows, each after a PNG filter byte, compressed with raw DEFLATE; samples are little-endian; tiles all zero are left out |
 | `SELN` | optional, only when the document has a selection (even an empty one): for each of its tiles that is not all zero, the tile's number and its length (`u32`), then the tile as a `TILE` holds it from the scheme byte on; a reader that does not know it skips it with a warning |
 | `END ` | last, empty |
 
 Rasters are numbered as the manifest meets them, depth first: a pixel layer's pixels (RGBA at the document's
-depth), then its mask (grey). A reader refuses a newer version, a required chunk it does not know, or a manifest
+depth), then its mask (grey); a text layer's pixels are not stored (they are drawn again on reading). A file is
+version 1, as every brightkiln of 0.34 before text layers reads it, unless it holds a text layer. A reader refuses a newer version, a required chunk it does not know, or a manifest
 with keys it does not know, saying the file was made by a newer brightkiln; it skips optional chunks it does not
 know with a warning. A file whose manifest is wrong gives an error with the line, column and key.
 

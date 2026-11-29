@@ -84,7 +84,7 @@ fn with_manifest(cs: &[Chunk], text: &str) -> Vec<u8> {
 }
 
 fn sample() -> Document {
-    random_doc(7, 300, 270, Depth::U8, 5)
+    random_doc(1, 300, 270, Depth::U8, 5)
 }
 
 // ------------------------------------------------------------------ round trips
@@ -278,13 +278,13 @@ fn newer_and_unknown_parts() {
     extra[2].1 = 1;
     let e = load(&join(&extra)).unwrap_err();
     assert!(e.message.contains("newer brightkiln (chunk XTRA)"), "{e}");
-    // a newer header or manifest version
-    let mut v2 = cs.clone();
-    v2[0].2[0] = 2;
-    assert!(load(&join(&v2)).unwrap_err().message.contains("newer brightkiln (version 2)"));
+    // a newer header or manifest version (2 is a document holding text layers, 2d3)
+    let mut v3 = cs.clone();
+    v3[0].2[0] = 3;
+    assert!(load(&join(&v3)).unwrap_err().message.contains("newer brightkiln (version 3)"));
     let m =
-        manifest(&cs).replace("\"version\": 1", "\"version\": 2").replace("\"next_id\"", "\"new_key\": 1, \"next_id\"");
-    assert!(load(&with_manifest(&cs, &m)).unwrap_err().message.contains("newer brightkiln (manifest version 2)"));
+        manifest(&cs).replace("\"version\": 1", "\"version\": 3").replace("\"next_id\"", "\"new_key\": 1, \"next_id\"");
+    assert!(load(&with_manifest(&cs, &m)).unwrap_err().message.contains("newer brightkiln (manifest version 3)"));
     // an unknown key in a version 1 manifest is an error with its place
     let m = manifest(&cs).replace("\"next_id\"", "\"new_key\": 1, \"next_id\"");
     let e = load(&with_manifest(&cs, &m)).unwrap_err();

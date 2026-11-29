@@ -3141,6 +3141,11 @@
 #define BK_IMG_LAYER_ADJUSTMENT 3
 
 /**
+ * A text layer (`x`, `y`, `width` and `height` give the pixels it draws).
+ */
+#define BK_IMG_LAYER_TEXT 4
+
+/**
  * Layer blend mode (`BkImgLayerInfo.blend`): normal.
  */
 #define BK_IMG_LAYER_BLEND_NORMAL 0

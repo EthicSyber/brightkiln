@@ -777,3 +777,32 @@ GitHub). None of this applies on the maintainer's Mac.
   corners some mapped centres land on a pixel border, and numpy's inverse (Accelerate's LAPACK on the Mac) rounds
   apart from the library's, so `floor` picks the neighbour. The x86 sandbox happened to agree. Picks whose centre
   lies within 1e-7 of a border may take either side; compare exactly everywhere else.
+
+## Text layers (0.34, 2d3a)
+
+- The slow reference of the drawing rule (swash's outlines flattened by `Path`'s formulas written again, each
+  contour clipped to each pixel, the colour's alpha times the capped sum) passed on its first run at both depths;
+  writing it before the tests that use it again paid off. Its tolerance: a code apart only where `A·c` lies within
+  `A·1e-7` of a rounding tie (the rasterizer's coverage is an f32).
+- Mixing text into `doc_fix` (a layer kind and two commands) changed every random document again: the 2a to 2d2
+  references needed text placements (`walk`/`each` learned a text map), a few hand-written checks that leaned on
+  one random document's ids or offsets needed another seed or a check that does not depend on them, and the
+  random sessions found a 2a2 bug (a replace's kept ids lost when a script is read from text). Run the doc suites
+  with `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true
+  CARGO_PROFILE_RELEASE_LTO=false cargo test --release` while working: minutes instead of the debug build's tens.
+- An inverse map does not undo a floating placement to the last bit, so a history must keep the text layers a
+  mapping step changed (`Rec::Texts`), and checks of `orient` then its inverse outside a history compare
+  placements within 1e-9. Text redrawn after a turn of the canvas can round a pixel a code apart from turning its
+  old pixels: compare flattenings of documents with text within two codes.
+- `.bkimage`'s header version is the first body byte of the first chunk: bytes 20 and 21 (signature 8, then type,
+  flags, length), not 12.
+- `cargo fuzz build -O` was killed for memory (SIGKILL, the library's one codegen unit with ASAN passing 7 GB) even
+  alone and with `CARGO_BUILD_JOBS=1`: an 8 GB swap file (`fallocate -l 8G /swapfile`, `mkswap`, `swapon`) let it
+  finish in about 8 minutes. Make one before the first fuzz build of a chat.
+- Fuzzing `text_layer` found within minutes that damaged fonts can give huge, finely flattened glyphs: one input
+  used 2 GB (a drawing of up to 2²⁸ pixels and 2²⁴ points was allowed) and two ran 115 s (every tile scanning a
+  glyph of a million points). The limits are now 2²⁶ pixels, 2²² points and 2²⁶ points visited by the tiles' fills;
+  the three inputs then take milliseconds. `text_layer` did about 4 runs/s on 32 seeds (random settings bytes, some
+  with ASCII text; `-max_len=512`): 2 574 runs in 10 minutes; `session_script`, with text layers and commands in its
+  sessions, about 3.7 runs/s (1 804 runs in 8 minutes), `bkimage_roundtrip` 1 719 runs in 3 minutes, no failure.
+

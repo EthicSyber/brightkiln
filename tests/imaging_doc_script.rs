@@ -8,7 +8,7 @@ mod doc_fix;
 use brightkiln::data::Document as DataDoc;
 use brightkiln::imaging::batch::LoadOptions;
 use brightkiln::imaging::doc::{
-    Command, Document, History, HistoryLimits, Layer, LayerMask, PlayOptions, Script, ScriptSaveOptions,
+    Command, Content, Document, History, HistoryLimits, Layer, LayerMask, PlayOptions, Script, ScriptSaveOptions,
 };
 use brightkiln::imaging::{Depth, Limits, OpenOptions, PixelFormat, Raster};
 use brightkiln::Rect;
@@ -340,6 +340,34 @@ fn hostile_scripts_fail_cleanly() {
     let mut d = Document::new(8, 8, Depth::U8).unwrap();
     s.play_document(&mut d, &Default::default()).unwrap();
     assert!(d == *h.document());
+}
+
+#[test]
+fn replaced_layers_keep_their_ids_when_played_from_text() {
+    // a replace keeps the ids of the layers it held (a group edited through History::edit); read back from text,
+    // the script plays them the same (a fix in 2d3: text gave them new ids, a script played from memory kept them)
+    let mut d = Document::new(8, 8, Depth::U8).unwrap();
+    let px = Raster::new(2, 2, PixelFormat::RGBA8).unwrap();
+    let mut g = Layer::group("g");
+    g.content = Content::Group { children: vec![Layer::pixels("a", px.clone())], pass_through: false };
+    let gid = d.push(g).unwrap();
+    d.push(Layer::group("gone")).unwrap();
+    let last = d.ids()[2];
+    d.remove(last).unwrap();
+    let mut h = History::new(d.clone(), Default::default());
+    h.record();
+    h.edit(gid, |l| {
+        if let Content::Group { children, .. } = &mut l.content {
+            children.push(Layer::pixels("b", px.clone()));
+        }
+    })
+    .unwrap();
+    let text = h.take_script().unwrap().to_text().unwrap();
+    assert!(text.contains("\"replace\""), "{text}");
+    let mut e = d.clone();
+    Script::from_text(&text, &Default::default()).unwrap().play_document(&mut e, &Default::default()).unwrap();
+    assert_eq!(e.ids(), h.document().ids());
+    assert!(e == *h.document());
 }
 
 #[test]

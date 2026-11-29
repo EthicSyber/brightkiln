@@ -283,6 +283,40 @@ module others will reuse.
   (`project.json` from `examples/resample_reference.rs`); `doc_fix::projective`, `parts`, `layer_transform` (and
   `command` and `select_op` use them); fuzz `projective_transform`.
 
+## Text layers (`imaging/doc/text.rs`, 0.34 2d3)
+
+- `TextFont` (an `Arc<Face>`: bytes, face, FNV hash, swash's offset and key, metrics in font units, and a
+  `Mutex<Cache>` of characters' glyphs and advances and glyphs' outlines as `Seg`s, 4096 each; every swash call under
+  `catch_unwind`, a failure drawing nothing), `TextLayer` (public settings plus a private `drawn: Option<Arc<Drawn>>`
+  holding the settings it drew, the format, the raster and its corner), `TextLayout` / `TextLine`.
+  `TextLayer::sync(fmt)` draws unless the drawing held is of these settings at that format: `doc::check` calls it,
+  so every `insert`, `edit`, `replace`, `put_back`, `assemble` and `set_depth` keeps text drawn; the geometry
+  operations build their layer trees and call `sync_texts` before `set_canvas`. `draw`: `lay_out` (glyphs placed in
+  text space), `paths` (one `Path` per glyph through the placement, f32 as `Path` takes them, with its `bounds`),
+  then per raster tile `path::rows_of` (several paths' edges as one) over the glyphs whose bounds meet the tile, on a
+  `Runner` of all cores; empty tiles share one zero buffer per size.
+- `Content::placed()` (pixels or a text layer's drawing) is what renders, selections from alpha, clone sources,
+  picking, `extent`, `rasters` (counting tiles) and layer export read; `text::not_text` is the tools' refusal.
+  `each_text`, `texts_in`, `sync_texts` walk text layers; `TextLayer::map` composes a canvas map after the
+  placement (layer transforms in `xform.rs`'s `texts`, the canvas in `geom.rs`, `geom::orientation_map` the exact
+  map of an orientation on a box).
+- History: `Command::SetText` and `Rasterize` keep `Rec::Replace` (the layer as it was, its drawing shared);
+  `Rec::Texts { inner, texts }` wraps a record whose change maps text (moves, turns, shifted crops and canvas
+  sizes, orientations) with the text layers as they are to be once it is applied: `swap` saves the current ones,
+  swaps the inner record, then `put_text`s the saved ones back (exact; marks old and new extents). `account`
+  counts each font's bytes once by `Arc` address, as tiles. `History::diff` turns a changed `TextLayer` into
+  `SetText`.
+- Files: `.bkimage` writes `VERSION` (2) only when `texts_in` finds a text layer, else `VERSION_1`; fonts are
+  `BLOB`s (each `Arc` once, after the metadata's), `KindRec::Text(TextKindRec { layer, font: FontRec })` in
+  `batch/text/doc.rs`; reading refuses text in a version 1 manifest and reads each blob's font once
+  (`FontSource`). OpenRaster and PSD: `Baker::untext` (pass 0) turns text into pixel layers with a warning. Scripts:
+  `TextT` / `FontT` in `session.rs` (`Sources::bytes` gives a font's file), `set_text` / `rasterize`;
+  `text_settings_fields` in `batch/text/edit.rs` is shared by manifests, scripts and (2d3b) C's option text.
+- Tests: `tests/imaging_doc_text.rs` (`ref_glyphs` / `ref_draw`: outlines from swash, a dev-dependency, flattened as
+  `Path` does, each contour clipped to each pixel by Sutherland–Hodgman; `mapped_by` for transforms and geometry;
+  `fresh` checks a layer holds its settings' drawing); `doc_fix::text_layer` and `test_font` (a `fontgen` font of
+  2048 units with overlapping strokes); fuzz `text_layer`.
+
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 
 - `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte

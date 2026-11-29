@@ -32,6 +32,8 @@ pub const BK_IMG_LAYER_PIXELS: u32 = 1;
 pub const BK_IMG_LAYER_GROUP: u32 = 2;
 /// A colour adjustment applied to what is below.
 pub const BK_IMG_LAYER_ADJUSTMENT: u32 = 3;
+/// A text layer (`x`, `y`, `width` and `height` give the pixels it draws).
+pub const BK_IMG_LAYER_TEXT: u32 = 4;
 
 /// Layer blend mode (`BkImgLayerInfo.blend`): normal.
 pub const BK_IMG_LAYER_BLEND_NORMAL: u32 = 0;
@@ -546,6 +548,10 @@ pub unsafe extern "C" fn bk_img_doc_layer_info(doc: *const BkImgDoc, id: u64, in
                 (i.kind, i.children, i.pass_through) = (BK_IMG_LAYER_GROUP, children.len(), *pass_through as u8);
             }
             Content::Adjustment(_) => i.kind = BK_IMG_LAYER_ADJUSTMENT,
+            Content::Text(t) => {
+                let (w, h, x, y) = t.drawn().map_or((0, 0, 0, 0), |(r, x, y)| (r.width(), r.height(), x, y));
+                (i.kind, i.x, i.y, i.width, i.height) = (BK_IMG_LAYER_TEXT, x, y, w, h);
+            }
         }
         *o = i;
         Ok(BK_OK)

@@ -270,6 +270,20 @@ fn find(map: &HashMap<u64, LayerId>, id: LayerId) -> LayerId {
     map.get(&id.get()).copied().unwrap_or(id)
 }
 
+/// Gives a layer read from a script's text the ids recorded for it (depth first, as [`depth_first`] lists them),
+/// as the recording's own command held them: a replace keeps the ids it kept when recorded (a script played from
+/// memory does the same). Ids past the list stay as they are.
+pub(crate) fn give_ids(l: &mut Layer, ids: &mut std::slice::Iter<'_, u64>) {
+    if let Some(&i) = ids.next() {
+        l.id = LayerId(i);
+    }
+    if let Content::Group { children, .. } = &mut l.content {
+        for c in children {
+            give_ids(c, ids);
+        }
+    }
+}
+
 /// A layer's id and those of the layers in it, depth first (as [`Document::ids`] lists them).
 pub(crate) fn depth_first(l: &Layer, out: &mut Vec<LayerId>) {
     out.push(l.id());
@@ -313,7 +327,9 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
         | Command::Transform { id, .. }
         | Command::OrientLayer { id, .. }
         | Command::MoveSelected { id, .. }
-        | Command::TransformSelected { id, .. } => *id = f(id),
+        | Command::TransformSelected { id, .. }
+        | Command::SetText { id, .. }
+        | Command::Rasterize(id) => *id = f(id),
         Command::Replace { id, layer } => {
             *id = f(id);
             remap_layer(layer, map);
@@ -679,6 +695,14 @@ pub(crate) fn state_hash(d: &Document, c: &mut TileHashes) -> u64 {
                     fnv(h, &(children.len() as u64).to_le_bytes());
                 }
                 Content::Adjustment(_) => fnv(h, &[2]),
+                Content::Text(t) => {
+                    fnv(h, &[3]);
+                    if let Some((raster, x, y)) = t.drawn() {
+                        fnv(h, &x.to_le_bytes());
+                        fnv(h, &y.to_le_bytes());
+                        c.raster(h, raster);
+                    }
+                }
             }
             match &l.mask {
                 Some(m) => {

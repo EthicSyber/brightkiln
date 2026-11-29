@@ -85,6 +85,7 @@ fn shift_layers(s: &[Layer], dx: i64, dy: i64) -> Result<Vec<Layer>, ImagingErro
             match &mut l.content {
                 Content::Pixels { x, y, .. } => (*x, *y) = (moved(*x, dx)?, moved(*y, dy)?),
                 Content::Group { children, .. } => *children = shift_layers(children, dx, dy)?,
+                Content::Text(t) => t.map(&Affine::translate(dx as f64, dy as f64)),
                 _ => {}
             }
             if let Some(m) = &mut l.mask {
@@ -143,6 +144,22 @@ pub(super) fn turned_rect(o: Orientation, (w, h): (i64, i64), (x0, y0, x1, y1): 
     }
 }
 
+/// The map turning and mirroring a `w` x `h` box at the origin as `o` says (what [`turned_rect`] does to whole
+/// pixels).
+pub(super) fn orientation_map(o: Orientation, w: f64, h: f64) -> Affine {
+    let m = |a, b, c, d, e, f| Affine { a, b, c, d, e, f };
+    match o {
+        Orientation::Normal => Affine::IDENTITY,
+        Orientation::MirrorHorizontal => m(-1.0, 0.0, w, 0.0, 1.0, 0.0),
+        Orientation::Rotate180 => m(-1.0, 0.0, w, 0.0, -1.0, h),
+        Orientation::MirrorVertical => m(1.0, 0.0, 0.0, 0.0, -1.0, h),
+        Orientation::Transpose => m(0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+        Orientation::Rotate90 => m(0.0, -1.0, h, 1.0, 0.0, 0.0),
+        Orientation::Transverse => m(0.0, -1.0, h, -1.0, 0.0, w),
+        Orientation::Rotate270 => m(0.0, 1.0, 0.0, -1.0, 0.0, w),
+    }
+}
+
 /// A raster at `(x, y)` turned with the `w` x `h` canvas, and its new place.
 fn turn(r: &Raster, x: i32, y: i32, o: Orientation, canvas: (u32, u32)) -> Result<(Raster, i32, i32), ImagingError> {
     let (x0, y0) = (x as i64, y as i64);
@@ -159,6 +176,7 @@ fn turn_layers(s: &[Layer], o: Orientation, canvas: (u32, u32)) -> Result<Vec<La
             match &mut l.content {
                 Content::Pixels { raster, x, y } => (*raster, *x, *y) = turn(raster, *x, *y, o, canvas)?,
                 Content::Group { children, .. } => *children = turn_layers(children, o, canvas)?,
+                Content::Text(t) => t.map(&orientation_map(o, canvas.0 as f64, canvas.1 as f64)),
                 _ => {}
             }
             if let Some(m) = &mut l.mask {
@@ -243,6 +261,7 @@ fn map_layers(s: &[Layer], m: &Affine, sampler: Sampler, threads: usize) -> Resu
                     (*raster, *x, *y) = mapped(raster, *x, *y, m, sampler, Edge::Transparent, threads)?
                 }
                 Content::Group { children, .. } => *children = map_layers(children, m, sampler, threads)?,
+                Content::Text(t) => t.map(m),
                 _ => {}
             }
             if let Some(k) = &mut l.mask {
@@ -293,8 +312,8 @@ impl Document {
     /// Crops the canvas to `r` (in canvas pixels; it may reach outside the canvas, which then grows there): the
     /// canvas becomes `r.w` x `r.h`, every layer and mask moves by `(-r.x, -r.y)`, and the selection is cut (or
     /// padded with unselected pixels) to the new canvas. With `delete`, the parts of rasters and masks outside
-    /// the new canvas are dropped; without, they are kept outside it (a crop then changes no pixel and can be
-    /// undone at no cost). Fails for an empty rectangle or a canvas past [`BK_MAX_PIXELS`](crate::BK_MAX_PIXELS).
+    /// the new canvas are dropped (text layers are kept whole, moved); without, they are kept outside it (a crop
+    /// then changes no pixel and can be undone at no cost). Fails for an empty rectangle or a canvas past [`BK_MAX_PIXELS`](crate::BK_MAX_PIXELS).
     pub fn crop(&mut self, r: Rect, delete: bool) -> Result<(), ImagingError> {
         if r.w <= 0 || r.h <= 0 {
             return Err(ImagingError::invalid("a crop keeps at least one pixel"));
@@ -328,6 +347,7 @@ impl Document {
         if delete {
             layers = cut_layers(&layers, w, h)?;
         }
+        super::text::sync_texts(&mut layers, self.format())?;
         let sel = self.shifted_selection(w, h, dx, dy)?;
         self.set_canvas(w, h, layers, sel);
         Ok(true)
@@ -366,20 +386,24 @@ impl Document {
         dy: i64,
         sel: Option<Raster>,
     ) -> Result<(), ImagingError> {
-        let layers = shift_layers(&self.layers, dx, dy)?;
+        let mut layers = shift_layers(&self.layers, dx, dy)?;
+        super::text::sync_texts(&mut layers, self.format())?;
         self.set_canvas(w, h, layers, sel);
         Ok(())
     }
 
     /// Turns and mirrors the whole document as `o` says (as [`Raster::orient`] turns an image): the canvas
     /// (whose size swaps for [`Orientation::swaps_size`]), every layer and mask (moved exactly, whole pixels) and
-    /// the selection. Nothing is resampled, so the inverse orientation gives the document back exactly.
+    /// the selection. Nothing is resampled, so the inverse orientation gives the document back exactly (text layers'
+    /// placements to within rounding: they are mapped and drawn again; undoing in a [`History`](super::History)
+    /// puts them back exactly).
     pub fn orient(&mut self, o: Orientation) -> Result<(), ImagingError> {
         if o == Orientation::Normal {
             return Ok(());
         }
         let canvas = (self.w, self.h);
-        let layers = turn_layers(&self.layers, o, canvas)?;
+        let mut layers = turn_layers(&self.layers, o, canvas)?;
+        super::text::sync_texts(&mut layers, self.format())?;
         let sel = match &self.sel {
             Some(s) => Some(s.orient(o)?),
             None => None,
@@ -440,7 +464,8 @@ impl Document {
 
     /// Every layer, mask and the selection mapped through `m` onto a `w` x `h` canvas.
     fn remap(&mut self, w: u32, h: u32, m: &Affine, how: &Resampling, threads: usize) -> Result<(), ImagingError> {
-        let layers = map_layers(&self.layers, m, how.sampler, threads)?;
+        let mut layers = map_layers(&self.layers, m, how.sampler, threads)?;
+        super::text::sync_texts(&mut layers, self.format())?;
         let sel = match &self.sel {
             Some(s) => {
                 let frame = Frame::Rect(Rect { x: 0, y: 0, w: w as i32, h: h as i32 });

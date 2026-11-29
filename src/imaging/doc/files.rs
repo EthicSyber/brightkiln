@@ -506,6 +506,7 @@ fn shift(l: &mut Layer, dx: i64, dy: i64) -> Result<(), ImagingError> {
             }
         }
         Content::Adjustment(_) => {}
+        Content::Text(t) => t.map(&crate::imaging::resample::Affine::translate(dx as f64, dy as f64)),
     }
     Ok(())
 }
@@ -517,7 +518,7 @@ fn pick<'d>(s: &'d [Layer], o: &LayerExportOptions, out: &mut Vec<&'d Layer>) {
             continue;
         }
         match &l.content {
-            Content::Pixels { .. } => out.push(l),
+            Content::Pixels { .. } | Content::Text(_) => out.push(l),
             Content::Group { children, .. } => {
                 if o.groups {
                     out.push(l);

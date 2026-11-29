@@ -10,7 +10,7 @@ use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     ExportOptions, LayerExportOptions, LoadOptions, OraOptions, Preview, PsdCompression, PsdGrey, PsdOptions,
-    SaveOptions,
+    SaveOptions, TextLayer,
 };
 use crate::imaging::meta::{ChunkPlace, RenderingIntent, TextKind};
 use crate::imaging::{DensityUnit, OpenOptions};
@@ -54,6 +54,28 @@ pub(crate) enum KindRec {
     Pixels(PixelsRec),
     Group(GroupRec),
     Adjustment(Step),
+    Text(TextKindRec),
+}
+
+/// A text layer: its settings (the font as a record) and text.
+#[derive(Clone, Debug)]
+pub(crate) struct TextKindRec {
+    pub(crate) layer: TextLayer,
+    pub(crate) font: FontRec,
+}
+
+impl Default for TextKindRec {
+    fn default() -> Self {
+        TextKindRec { layer: TextLayer::new(""), font: FontRec::default() }
+    }
+}
+
+/// A text layer's font: the built-in one by name, or a `BLOB` and the face in it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FontRec {
+    pub(crate) builtin: Option<String>,
+    pub(crate) blob: Option<u32>,
+    pub(crate) face: u32,
 }
 
 impl Default for KindRec {
@@ -209,7 +231,7 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerRec) {
     o.req("clip", &mut v.clip);
     o.some("mask", &mut v.mask);
     if o.reading() {
-        match o.pick(&["pixels", "group", "adjustment"], "layer kind") {
+        match o.pick(&["pixels", "group", "adjustment", "text"], "layer kind") {
             Some("pixels") => {
                 let mut p = PixelsRec::default();
                 o.req("pixels", &mut p);
@@ -219,6 +241,11 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerRec) {
                 let mut g = GroupRec::default();
                 o.req("group", &mut g);
                 v.kind = KindRec::Group(g);
+            }
+            Some("text") => {
+                let mut t = TextKindRec::default();
+                o.req("text", &mut t);
+                v.kind = KindRec::Text(t);
             }
             Some(_) => {
                 let mut s = Step::Invert(Default::default());
@@ -232,6 +259,7 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerRec) {
             KindRec::Pixels(p) => o.put("pixels", p),
             KindRec::Group(g) => o.put("group", g),
             KindRec::Adjustment(s) => o.put("adjustment", s),
+            KindRec::Text(t) => o.put("text", t),
         }
     }
 }
@@ -240,6 +268,21 @@ fn pixels_fields(o: &mut Obj<'_, '_, '_>, v: &mut PixelsRec) {
     o.req("raster", &mut v.raster);
     o.req("x", &mut v.x);
     o.req("y", &mut v.y);
+}
+
+fn text_kind_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextKindRec) {
+    o.req("text", &mut v.layer.text);
+    o.req("font", &mut v.font);
+    super::edit::text_settings_fields(o, &mut v.layer);
+}
+
+fn font_fields(o: &mut Obj<'_, '_, '_>, v: &mut FontRec) {
+    if o.reading() {
+        o.pick(&["builtin", "blob"], "font");
+    }
+    o.some("builtin", &mut v.builtin);
+    o.some("blob", &mut v.blob);
+    o.opt("face", &mut v.face, &0);
 }
 
 fn group_fields(o: &mut Obj<'_, '_, '_>, v: &mut GroupRec) {
@@ -316,6 +359,8 @@ text_struct!(Manifest, manifest_fields);
 text_struct!(LayerRec, layer_fields);
 text_struct!(PixelsRec, pixels_fields);
 text_struct!(GroupRec, group_fields);
+text_struct!(TextKindRec, text_kind_fields);
+text_struct!(FontRec, font_fields);
 text_struct!(MaskRec, mask_fields);
 text_struct!(MetaRec, meta_fields);
 text_struct!(IccRec, icc_fields);

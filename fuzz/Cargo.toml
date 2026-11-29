@@ -258,3 +258,9 @@ name = "projective_transform"
 path = "fuzz_targets/projective_transform.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "text_layer"
+path = "fuzz_targets/text_layer.rs"
+test = false
+doc = false

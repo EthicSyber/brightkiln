@@ -2,14 +2,17 @@
 //!
 //! A [`Document`] is a canvas of a fixed size in one working format, 8-bit or 16-bit sRGB RGBA
 //! ([`Document::format`]), holding a stack of [`Layer`]s drawn from the bottom up onto a transparent canvas. A layer
-//! is one of three kinds ([`Content`]):
+//! is one of four kinds ([`Content`]):
 //!
 //! - **pixels**: a [`Raster`] in the working format, placed at a whole-pixel offset (it may reach outside the
 //!   canvas);
 //! - **a group** of layers, drawn together: isolated (onto a transparent backdrop of their own, the result then
 //!   blended down like one layer) or passing through (drawn straight onto what is below, as if not grouped);
 //! - **an adjustment**: a colour adjustment [`Step`] (levels, curves, hue and saturation, ...) applied to everything
-//!   below it in its stack.
+//!   below it in its stack;
+//! - **text**: a [`TextLayer`] (text of one font, size and colour, several lines), drawn from the font's outlines
+//!   whenever its settings change and then shown as a pixel layer of what it drew (see [`TextLayer`] for the
+//!   rule). Tools that change pixels refuse a text layer until [`Command::Rasterize`] turns it into pixels.
 //!
 //! Every layer has a name, a visibility, a lock flag (for editors: the document itself never refuses a change on
 //! it), an opacity, a [`BlendMode`] (any of the 19 of [`composite`](super::composite)), an optional grey
@@ -81,6 +84,7 @@ mod script;
 mod select;
 #[cfg(test)]
 mod tests;
+mod text;
 mod xform;
 
 pub(crate) use bkimage::{meta_of, meta_rec};
@@ -98,9 +102,10 @@ pub use paint::{Brush, Stroke, StrokePoint, StrokeTool, Tip};
 pub(crate) use psd::flatten as psd_flatten;
 pub use psd::{PsdCompression, PsdFile, PsdGrey, PsdOptions};
 pub use render::{RenderOptions, Renderer};
-pub(crate) use script::{Entry as ScriptEntry, Recorded};
+pub(crate) use script::{give_ids, Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
 pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};
+pub use text::{TextAlign, TextFont, TextLayer, TextLayout, TextLine};
 pub use xform::Parts;
 
 use super::batch::{Anchor, Step};
@@ -188,11 +193,26 @@ pub enum Content {
     /// (`brightness_contrast`, `exposure`, `gamma`, `levels`, `curves`, `invert`, `posterize`, `threshold`, `hsl`,
     /// `vibrance`, `color_balance`, `white_balance`, `greyscale`, `channel_mixer`), without a dither.
     Adjustment(Step),
+    /// Text, drawn from its settings: shown as the pixels [`TextLayer::drawn`] gives.
+    Text(TextLayer),
+}
+
+impl Content {
+    /// The pixels a pixel or text layer shows and their top-left corner on the canvas (none for other kinds, and
+    /// for a text layer not drawn yet).
+    pub(crate) fn placed(&self) -> Option<(&Raster, i32, i32)> {
+        match self {
+            Content::Pixels { raster, x, y } => Some((raster, *x, *y)),
+            Content::Text(t) => t.drawn(),
+            _ => None,
+        }
+    }
 }
 
 /// One layer and, for a group, the layers in it.
 ///
-/// Make one with [`Layer::pixels`], [`Layer::pixels_at`], [`Layer::group`] or [`Layer::adjustment`], set its
+/// Make one with [`Layer::pixels`], [`Layer::pixels_at`], [`Layer::group`], [`Layer::adjustment`] or
+/// [`Layer::text`], set its
 /// fields, and add it with [`Document::insert`] (which gives it, and every layer in it, an id). A layer read from a
 /// document ([`Document::layer`]) is a view: change it with [`Document::edit`].
 #[derive(Clone, Debug, PartialEq)]
@@ -252,6 +272,11 @@ impl Layer {
         Layer::with(name, Content::Adjustment(step))
     }
 
+    /// A text layer (its settings checked, and drawn, when it is added).
+    pub fn text(name: &str, text: TextLayer) -> Layer {
+        Layer::with(name, Content::Text(text))
+    }
+
     /// The layer's id: 0 until it is added to a document.
     pub fn id(&self) -> LayerId {
         self.id
@@ -279,6 +304,9 @@ impl Layer {
                 r
             }
             Content::Adjustment(_) => None,
+            Content::Text(t) => Some(t.drawn().map_or(Rect64::EMPTY, |(r, x, y)| {
+                Rect64::new(x as i64, y as i64, r.width() as i64, r.height() as i64)
+            })),
         }
     }
 }
@@ -908,6 +936,7 @@ fn check(
             }
         }
         Content::Adjustment(step) => check_step(step)?,
+        Content::Text(t) => t.sync(*fmt)?,
     }
     if let Some(m) = &mut l.mask {
         if m.raster.format() != *mask_fmt {

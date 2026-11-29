@@ -210,8 +210,9 @@ fn draw_one(l: &Layer, b: Raster, cx: &Ctx, op: PorterDuff) -> Result<Raster, Im
         return Ok(b);
     }
     match &l.content {
-        Content::Pixels { raster, x, y } => {
-            let Some((part, px, py)) = cx.crop(raster, *x as i64, *y as i64, &cx.region)? else {
+        Content::Pixels { .. } | Content::Text(_) => {
+            let Some((raster, x, y)) = l.content.placed() else { return Ok(b) };
+            let Some((part, px, py)) = cx.crop(raster, x as i64, y as i64, &cx.region)? else {
                 return Ok(b);
             };
             let o =
