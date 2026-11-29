@@ -162,7 +162,30 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    outside the target; `SelectOp::Transform` takes `nearest` (bilinear otherwise); session text keys `dx`, `dy`,
    `parts` (left out when `both`), `matrix` (nine numbers), `mask` (for the contents), and `{"translate": [dx,
    dy]}` / `{"transform": {"matrix", "nearest"}}` in `select`. 2e 0.33's filters on layers inside the selection,
-   previews on a thread with cancel and progress.
+   previews on a thread with cancel and progress, in two tarballs in one chat (from e08872f): 2e1 the Rust filter
+   command, previews, history, scripts, tests and fuzzing: **Done**; 2e2 C, Python, `docs/editor.md` ("Filters",
+   "Previews") and the demo: **Done**; **piece 2 is done**. Choices made for 2e (from e08872f): the steps run on the layer's whole image `E`
+   (its rectangle united with the canvas, transparent or the mask's outside value where it has no pixels; the
+   step's own edge only past `E`), so neighbours are the old pixels inside the selection or not; the result is
+   mixed by the selection (`composite` with `Source` under its codes; top codes take the filtered bytes, 0 the old)
+   inside the canvas only, the target growing by whole tiles where it changes; the steps that keep the size and
+   read no pictures are taken (geometry, convert, quantize, metadata, overlay, alpha from grey and custom steps
+   refused); pixels only on pixel layers, masks on any layer having one, locked layers refused; auto levels,
+   auto contrast and equalize measure the whole of `E`; one step is named by its kind in words (`"gaussian
+   blur"`), several `"filter"`; previews compute the canvas tiles meeting a region on a thread of their own,
+   polled (no callbacks), one per history (a newer one cancels the older), shown as a copy of the document with the
+   target swapped in, refused when what they read changed (the target, the selection, the canvas; other layers do
+   not matter), applied keeping their tiles and computing the rest. Made in 2e1: masks are filtered as linear grey
+   (their values are coverage, so `Light::Auto` keeps them as stored); the work goes in bands of canvas tile rows,
+   each a crop of `E` on its own tile grid with the summed reach around it (whole for steps that measure the
+   image, diffusion dithers and wrapping edges); `FilterPreview` (`Preview` is `.bkimage`'s option) with
+   `PreviewState`, `History::preview`, `apply_preview(&preview)`, `Filter::step`; scripts write `{"filter":
+   {"id", "mask", "steps": [...]}}`. Made in 2e2: C takes the steps as a `BkImgPipeline` and gives previews as
+   `BkImgPreview` handles (polled: `_progress`, `_state`, `_wait` with a timeout, `_cancel`; `_render`,
+   `_is_current`, `bk_img_doc_apply_preview`), a preview held shared so a wait does not block other calls on it;
+   Python's `Document.filter` / `preview` take a `Pipeline`, a list of step dicts or one, and `FilterPreview` closes
+   (cancelling and joining) on `close`, `with` or collection; a filter grows a layer only where a changed tile
+   reaches past its raster.
 3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
    overlays; per-group caches of composed tiles); 3b menus, context menus, shortcuts, modal dialogs, a colour
    picker, a thumbnail grid; 3c the tool controller (events to commands, headless).
@@ -174,9 +197,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2e** (0.33's filters on layers inside the selection, previews on a thread with cancel and progress), in a
-fresh chat from 2d3b's commit; checked with `scripts/test_quick.sh`, then `scripts/test_all.sh` once (the whole of
-piece 2 is done), then push.
+Next: `scripts/test_all.sh` once on the Mac (the whole of piece 2 is done, 2e1 and 2e2 committed), then push; then
+**3a** (the canvas view: tile pyramid, zoom, pan, high-DPI, checkerboard, grid, overlays; per-group caches) in a
+fresh chat from that commit.
 
 ## How pieces go (from 0.33)
 
@@ -403,3 +426,17 @@ Carried as they were at the release; the imaging points are where the editor may
   (shared when the document already uses equal bytes and face; no font handles). `bk_img_doc_text` leaves out the
   font (`bk_img_doc_text_font` gives its bytes). Setting a text layer's offset through `bk_img_doc_layer_set_info`
   (Python's `Layer.offset`) changes nothing: its placement moves it (`bk_img_doc_translate`).
+- 2e1: a filter changes only the canvas (with nothing selected the whole canvas, never the layer's parts outside
+  it). Steps that measure the image (auto levels, auto contrast, equalize), diffusion dithers and wrapping edges
+  run on all of `E` at once, so their cost is the layer's whole image however small the selection; others run in
+  bands whose crops take the summed reach of the steps rounded out to `E`'s tile grid (up to about twice the band's
+  area for large reaches). The banded crops match the whole image because 0.33's filters cut their input into
+  tiles of the image's own grid; a filter that read across its tiles another way would need its reach rethought
+  (the lib test compares every local step). A preview shows nothing until it is finished (no partial results),
+  counts progress a band at a time, and runs on a thread of its own (no pool); it is stale once the target's tiles
+  are copied, even to the same bytes. There is no `Document::filter` (filters are history commands, as the other
+  tools are; C and Python use the handle's history). Scripts record filters as their steps, played by 0.33's code
+  again (a later change to a step's results needs a script version, as for the tools).
+- 2e2: C's `bk_img_doc_apply_preview` holds the document while it waits for the preview to finish (call
+  `bk_img_preview_wait` first to keep the document free). Python's `FilterPreview.wait` gives the state only (its
+  error comes when it is applied or drawn). A preview's progress is polled; there are no callbacks.

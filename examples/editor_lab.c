@@ -39,8 +39,14 @@
  * hills flipped, the far hill's mask moved on its own, the sky tilted (a parallelogram) and the near hill put in
  * perspective (a quad), a rectangle of the sky moved and squeezed into a quad, the selection moved and scaled; what
  * each layer shows listed, the result saved as transformed.png, each step's bytes kept listed, three steps undone
- * and one redone (redone.png), and the session saved as session.json and played back. examples/editor_lab.rs (Rust)
- * and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
+ * and one redone (redone.png), and the session saved as session.json and played back. Then (2d3) text layers, in
+ * OUT_FOLDER/text: a title and a skewed note added, edited, moved, flipped, turned with the canvas, one rasterized,
+ * saved as a version 2 text.bkimage and played back. Then (2e) filters, in OUT_FOLDER/filters, recorded with hashes:
+ * a soft ellipse selected, the sky blurred inside it, the far hill's mask smoothed, the sun sharpened and brightened
+ * (two steps as one), a preview of the near hill's median replaced by a newer blur's preview of the view's lower half
+ * (its progress, saved as preview.png) and applied; each step's changed tiles listed, the result saved as
+ * filtered.png, two steps undone and one redone, and the session saved as session.json and played back.
+ * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
 #include <errno.h>
@@ -1156,6 +1162,98 @@ static void texts(BkImgDoc *src, size_t threads) {
     bk_img_doc_free(doc);
 }
 
+static BkImgPipeline *pipeline(const char *steps) {
+    char t[512];
+    snprintf(t, sizeof t, "{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": %s}", steps);
+    BkImgPipeline *p = NULL;
+    check(bk_img_pipeline_from_text(t, strlen(t), "", 0, NULL, &p), "a pipeline");
+    return p;
+}
+
+static void filter(BkImgDoc *doc, const char *what, uint64_t id, uint8_t mask, const char *steps) {
+    BkImgPipeline *p = pipeline(steps);
+    uint64_t st = stamp_of(doc);
+    check(bk_img_doc_filter(doc, id, mask, p), what);
+    line("%s: %zu tiles", what, tiles_since(doc, st));
+    bk_img_pipeline_free(p);
+}
+
+/* Filters (2e): the sky blurred, a mask smoothed and the sun sharpened inside a soft selection, a preview replaced
+   by a newer one and applied, undone and redone, played back. */
+static void filters(BkImgDoc *src, size_t threads) {
+    make_dir(at("filters"));
+    BkImgDoc *doc = NULL;
+    check(bk_img_doc_clone(src, &doc), "a copy");
+    check(bk_img_doc_history_on(doc, NULL), "history");
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    check(bk_img_doc_record_start_hashed(doc), "recording");
+    const uint64_t sky = 1, sun = 2, far = 5, near = 6;
+    check(bk_img_doc_select_ellipse(doc, 40, 30, 240, 140, 0, 1), "ellipse");
+    check(bk_img_doc_select_feather(doc, 6), "feather");
+    selection_line(doc, "select a soft ellipse");
+    filter(doc, "blur the sky", sky, 0, "[{\"gaussian_blur\": {\"sigma_x\": 4, \"sigma_y\": 4}}]");
+    filter(doc, "smooth the far hill's mask", far, 1, "[{\"median\": {\"radius\": 3}}]");
+    filter(doc, "sharpen and brighten the sun", sun, 0,
+           "[{\"unsharp_mask\": {\"amount\": 1, \"sigma\": 1.5}}, {\"brightness_contrast\": {\"contrast\": 0.15}}]");
+    BkImgPipeline *median = pipeline("[{\"median\": {\"radius\": 6}}]");
+    BkImgPipeline *blur = pipeline("[{\"gaussian_blur\": {\"sigma_x\": 2.5, \"sigma_y\": 2.5}}]");
+    BkImgPreview *first = NULL, *p = NULL;
+    check(bk_img_doc_preview(doc, near, 0, median, NULL, &first), "a preview");
+    BkImgRect view = {0, 100, 320, 100};
+    check(bk_img_doc_preview(doc, near, 0, blur, &view, &p), "a newer preview");
+    check(bk_img_preview_free(first), "the first preview");
+    line("preview the near hill's median, then a blur instead");
+    uint32_t state = 0;
+    check(bk_img_preview_wait(p, -1, &state), "waiting");
+    if (state != BK_IMG_PREVIEW_DONE) check(-1, "the preview did not finish");
+    uint64_t done = 0, total = 0;
+    check(bk_img_preview_progress(p, &done, &total), "progress");
+    line("preview: done, %llu of %llu tiles", (unsigned long long)done, (unsigned long long)total);
+    BkImgRaster *r = NULL;
+    check(bk_img_preview_render(p, doc, &view, ctl, &r), "the preview");
+    save("filters/preview.png", r);
+    uint64_t st = stamp_of(doc);
+    check(bk_img_doc_apply_preview(doc, p), "apply the preview");
+    line("apply the preview: %zu tiles", tiles_since(doc, st));
+    bk_img_preview_free(p);
+    bk_img_pipeline_free(median);
+    bk_img_pipeline_free(blur);
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("filters/filtered.png", r);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    char steps[1024] = "steps: ";
+    for (size_t i = 0; i < hi.undo_steps + hi.redo_steps; i++) {
+        if (i) strncat(steps, ", ", sizeof steps - strlen(steps) - 1);
+        strncat(steps, step_name(doc, i, NULL), sizeof steps - strlen(steps) - 1);
+    }
+    line("%s", steps);
+    for (int k = 0; k < 2; k++) {
+        if (bk_img_doc_undo(doc) < 0) check(-1, "undo");
+    }
+    if (bk_img_doc_redo(doc) < 0) check(-1, "redo");
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    line("undone twice, redone once: %zu to undo", (size_t)hi.undo_steps);
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(doc, &script), "the script");
+    const char *path = at("filters/session.json");
+    check(bk_img_script_save(script, path, strlen(path), 0), "session.json");
+    size_t entries = 0;
+    check(bk_img_script_info(script, NULL, NULL, NULL, &entries), "the script");
+    struct stat sb;
+    if (stat(path, &sb) != 0) check(BK_ERR_IO, "session.json");
+    line("session.json: %lld bytes, %zu entries", (long long)sb.st_size, entries);
+    bk_img_script_free(script);
+    check(bk_img_script_load(path, strlen(path), &script), "session.json");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    line("played back: %s document", bk_img_doc_equal(played, doc) == 1 ? "the same" : "another");
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_doc_free(doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1236,6 +1334,9 @@ int main(int argc, char **argv) {
     bk_img_doc_free(fresh);
     fresh = build();
     texts(fresh, threads);
+    bk_img_doc_free(fresh);
+    fresh = build();
+    filters(fresh, threads);
     bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");

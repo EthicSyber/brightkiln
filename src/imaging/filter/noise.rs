@@ -92,6 +92,12 @@ pub(crate) fn uniform(seed: u64, x: u32, y: u32, channel: u32, draw: u32) -> f64
 /// assert_ne!(a.to_bytes(), img.to_bytes());
 /// ```
 pub fn add_noise(img: &Raster, o: &AddNoise) -> Result<Raster, ImagingError> {
+    add_noise_at(img, o, (0, 0))
+}
+
+/// [`add_noise`] as if the image's top-left pixel were at `origin` of a larger image (the noise of each pixel is
+/// that position's): what a filter run on part of a layer uses (0.34 2e). Origin `(0, 0)` is [`add_noise`].
+pub(crate) fn add_noise_at(img: &Raster, o: &AddNoise, origin: (u32, u32)) -> Result<Raster, ImagingError> {
     let ok = match o.kind {
         NoiseKind::Gaussian { sigma } => sigma.is_finite() && sigma >= 0.0,
         NoiseKind::Uniform { amount } => amount.is_finite() && amount >= 0.0,
@@ -111,6 +117,7 @@ pub fn add_noise(img: &Raster, o: &AddNoise) -> Result<Raster, ImagingError> {
         let mut v = wk.read_straight(Src::Image(img), r)?;
         for (i, px) in v.chunks_exact_mut(nc).enumerate() {
             let (x, y) = (r.x as u32 + (i % r.w as usize) as u32, r.y as u32 + (i / r.w as usize) as u32);
+            let (x, y) = (x.wrapping_add(origin.0), y.wrapping_add(origin.1));
             if alpha && px[nc - 1] == 0.0 {
                 continue;
             }

@@ -9,14 +9,14 @@ use super::io::{one, payload, put_one, text_struct, variant, Ctx, FileBytes, Obj
 use super::{folder_of, header, layout, read_bytes, read_with, save_file, write_with, LoadOptions, Sources};
 use crate::data::{base64_decode, base64_encode, DataError, Document as DataDoc, Node, NodeId, Value};
 use crate::imaging::batch::Anchor;
-use crate::imaging::batch::Step;
+use crate::imaging::batch::{Pipeline, Step};
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     give_ids, meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask,
     LayerSettings, LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke,
     StrokePoint, TextFont, TextLayer, Tip, Wand,
 };
-use crate::imaging::doc::{Fill, Gradient, GradientKind, Parts, Resampling, Shape, ShapeKind};
+use crate::imaging::doc::{Fill, Filter, Gradient, GradientKind, Parts, Resampling, Shape, ShapeKind};
 use crate::imaging::resample::{Projective, Sampler};
 use crate::imaging::{Depth, EncodeOptions, ImageMeta, Orientation, Raster};
 use crate::surface::Rect;
@@ -384,7 +384,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 33] = [
+const CMDS: [&str; 34] = [
     "insert",
     "remove",
     "move",
@@ -418,6 +418,7 @@ const CMDS: [&str; 33] = [
     "transform_selected",
     "set_text",
     "rasterize",
+    "filter",
 ];
 
 /// Every field a command may have; each command visits its own.
@@ -466,6 +467,7 @@ struct F {
     matrix: [f64; 9],
     on_mask: bool,
     text: Option<TextT>,
+    steps: Vec<Step>,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -534,6 +536,11 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
         "set_text" => {
             o.req("id", &mut f.id);
             req_some(o, "text", &mut f.text);
+        }
+        "filter" => {
+            o.req("id", &mut f.id);
+            o.opt("mask", &mut f.on_mask, &false);
+            o.req("steps", &mut f.steps);
         }
         "select" => {
             req_some(o, "op", &mut f.op);
@@ -738,6 +745,11 @@ fn build(k: &str, f: F) -> Command {
         "orient_layer" => Command::OrientLayer { id, orientation: f.orientation, parts: f.parts },
         "set_text" => Command::SetText { id, text: f.text.clone().unwrap_or_default().0 },
         "rasterize" => Command::Rasterize(id),
+        "filter" => {
+            let mut v = Filter::new(id, Pipeline { steps: f.steps.clone(), ..Pipeline::default() });
+            v.mask = f.on_mask;
+            Command::Filter(v)
+        }
         "move_selected" => Command::MoveSelected { id, mask: f.on_mask, dx: f.dx, dy: f.dy },
         "transform_selected" => {
             Command::TransformSelected { id, mask: f.on_mask, map: matrix(&f.matrix), how: Resampling::with(f.sampler) }
@@ -904,6 +916,10 @@ fn split(r: &Recorded) -> (&'static str, F) {
         Command::Rasterize(id) => {
             f.id = id.get();
             "rasterize"
+        }
+        Command::Filter(v) => {
+            (f.id, f.on_mask, f.steps) = (v.id.get(), v.mask, v.steps.steps.clone());
+            "filter"
         }
     };
     f.skip = r.skip;

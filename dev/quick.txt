@@ -1,6 +1,6 @@
-# piece 2d3b (0.34): text layers from C (bk_img_doc_add_text, _set_text, _set_text_font, _text, _text_font,
-# _text_layout, _rasterize) and Python (Document.add_text, ...), the guide's examples, editor_lab in all three
-# languages. With 2d3a's text layers in Rust (drawing, history, transforms, geometry, files, scripts).
+# piece 2e2 (0.34): filters and previews from C (bk_img_doc_filter, bk_img_doc_preview, bk_img_preview_*,
+# bk_img_doc_apply_preview) and Python (Document.filter, preview, apply_preview, FilterPreview), the guide's
+# "Filters" and "Previews", editor_lab in all three languages; with 2e1's Rust filters and previews.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -11,13 +11,16 @@
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
 lib imaging::doc
-lib imaging::batch::text
-lib imaging::path
-lib ffi_imaging_doc
+lib imaging::batch
+lib imaging::filter
+lib ffi_imaging
 doc imaging/doc
+doc imaging/filter
 doc EditorGuide
+test imaging_doc_filter
+test imaging_doc_preview
+test ffi_imaging_doc_filter
 test imaging_doc_text
-test ffi_imaging_doc_text
 test imaging_doc_xform
 test imaging_doc_geom
 test imaging_doc_fill
@@ -27,19 +30,16 @@ test imaging_doc_script
 test imaging_doc_history
 test imaging_doc
 test imaging_doc_file
-test imaging_doc_ora
-test imaging_doc_psd
-test imaging_path
+test imaging_filter
+test imaging_filter_more
+test imaging_batch
 test ffi_imaging_doc
-test ffi_imaging_doc_file
-test ffi_imaging_doc_xform
-test ffi_imaging_doc_geom
+test ffi_imaging_doc_text
 test ffi_imaging_doc_script
-test ffi_imaging_doc_history
+test ffi_imaging_batch
 test editor_lab
+pytest test_imaging_doc_filter.py
 pytest test_imaging_doc_text.py
-pytest test_imaging_doc_xform.py
-pytest test_imaging_doc_geom.py
 pytest test_imaging_doc_script.py
 pytest test_imaging_doc.py
 pytest test_resample_reference.py

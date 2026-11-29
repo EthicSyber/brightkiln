@@ -233,7 +233,7 @@ thread_local! {
 
 // ------------------------------------------------------------------ helpers
 
-fn pipe(h: *const BkImgPipeline) -> Result<Pipeline, i32> {
+pub(crate) fn pipe(h: *const BkImgPipeline) -> Result<Pipeline, i32> {
     let s = find(&PIPES, h as usize, "pipeline")?;
     let p = lock(&s).clone();
     Ok(p)

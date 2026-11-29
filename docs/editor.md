@@ -11,7 +11,9 @@ scripts** that play back onto a document; and **selections**: a grey mask over t
 colours and layers, that the editing tools work inside; and **painting**: the brush, the eraser and the clone
 stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients and shapes; and
 the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors, and layer transforms; and **text
-layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable.
+layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable;
+and **filters**: the imaging guide's filters and adjustments applied to a layer inside the selection, with
+**previews** computed on a thread of their own while the settings change.
 It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
@@ -27,7 +29,9 @@ tip, a bucket fill, a gradient and four shapes), recorded with hashes and played
 mirrors, rotates and resamples the canvas, undoing and redoing some of it, and plays that back too; and it moves,
 turns, flips and transforms layers and the selection's contents; and it adds a title and a skewed note as text
 layers, edits, moves and flips them, turns the canvas with them, rasterizes one and saves them in a `.bkimage`
-file, playing that session back too. The three write the same files byte for byte. Every example below is run by the test suite.
+file, playing that session back too; and it blurs, sharpens and adjusts a layer and a mask inside a soft
+selection, previews a blur on a thread (cancelling one preview for a newer one, polling the progress, drawing the
+preview) and applies it, playing that session back too. The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -59,6 +63,8 @@ file, playing that session back too. The three write the same files byte for byt
 | a bucket fill | `Fill`, `Command::Fill` | `bk_img_doc_fill` | `fill` |
 | a gradient | `Gradient`, `Command::Gradient` | `bk_img_doc_gradient` | `gradient` |
 | a shape | `Shape` (`ShapeKind`, `LineStyle`), `Command::Shape` | `bk_img_doc_shape` | `draw_rect`, `draw_ellipse`, `draw_polygon`, `draw_line` |
+| a filter | `Filter`, `Command::Filter`, `History::filter` | `bk_img_doc_filter` | `filter` |
+| a preview | `FilterPreview` (`History::preview`, `apply_preview`) | `BkImgPreview *` (`bk_img_doc_preview`, `bk_img_preview_*`, `bk_img_doc_apply_preview`) | `FilterPreview` (`preview`, `apply_preview`) |
 | the canvas's geometry | `crop`, `canvas_size`, `image_size` (`Resampling`), `orient`, `rotate` | `bk_img_doc_crop`, `_canvas_size`, `_image_size`, `_orient`, `_rotate` | `crop`, `canvas_size`, `image_size`, `orient`, `rotate` |
 
 ## Documents and layers
@@ -1359,6 +1365,194 @@ int main(void) {
     bk_img_doc_rasterize(doc, id);
     bk_img_doc_layer_info(doc, id, &info);
     ok = ok && info.kind == BK_IMG_LAYER_PIXELS;
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
+
+## Filters
+
+A filter applies the [imaging guide](imaging.md#pipelines)'s steps (a `Pipeline`: blurs, sharpening, the median
+and morphology, noise, edges, every colour adjustment) to one layer's pixels, or its mask, inside the selection: one
+step of the history named after the step (`"gaussian blur"`, `"filter"` for several), none when nothing changes.
+
+**The rule.** The steps run on the layer's whole image `E`: its pixels (or mask) over the canvas and the
+layer's own rectangle together, transparent where it has no pixels (a mask's outside value). So a blur or a median
+reads the old pixels around each pixel, inside the selection or not, and past the layer's own raster what the layer
+shows there; the step's own edge option applies only past `E`. A mask is filtered as linear grey values (its
+values are coverage, so blurs keep them as stored); pixels as the imaging guide filters any sRGB image (blurs in
+linear light by default). The result (converted back to the layer's format if a step changed it, as detect edges
+does) is mixed with the old pixels by the selection inside the canvas: where it is fully selected the filtered
+pixel is taken, where nothing is selected the old one stays, and between them they are mixed by the selection's
+value (`composite` with `PorterDuff::Source` under the selection as coverage: `m · new + (1 − m) · old`,
+premultiplied). With nothing selected the whole canvas is filtered; a layer's parts outside the canvas never
+change. The layer grows by whole tiles where the result spreads into transparency.
+
+**Steps.** Every step that keeps the image's size and reads no pictures. Auto levels, auto contrast and equalize
+measure the whole of `E` (with their own options: `skip_transparent` leaves out transparent pixels). Geometry
+steps, convert, quantize, metadata, overlay, alpha from grey and custom steps are refused, as are the pixels of
+groups and adjustment layers, text layers until rasterized, and locked layers; a mask can be filtered on any layer
+that has one. The work goes in bands of canvas tiles, each band's part of `E` with what the steps read around it,
+so a small selection on a large layer costs little; the pixels are those of running the steps on all of `E`, on
+every thread count (steps that measure the image, diffusion dithers and wrapping edges run on all of `E` at once).
+
+**History and scripts.** The history keeps the tiles the filter changed. A script records the filter's steps
+(`{"filter": {"id": 3, "mask": false, "steps": [{"gaussian_blur": {"sigma_x": 2, "sigma_y": 2}}]}}`) and plays
+them again.
+
+```rust
+use brightkiln::imaging::batch::{Pipeline, Step};
+use brightkiln::imaging::doc::{Combine, Document, Filter, History, Layer, SelectOp};
+use brightkiln::imaging::filter::{GaussianBlur, Sharpen};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let mut doc = Document::new(64, 32, Depth::U8).unwrap();
+let px: Vec<u8> = (0..64 * 32).flat_map(|i| if i % 64 < 32 { [230, 40, 30, 255] } else { [20, 60, 200, 255] }).collect();
+let id = doc.push(Layer::pixels("photo", Raster::from_bytes(64, 32, PixelFormat::RGBA8, &px).unwrap())).unwrap();
+let mut h = History::new(doc.clone(), Default::default());
+h.select(SelectOp::Ellipse { x: 16.0, y: 4.0, w: 32.0, h: 24.0, antialias: true }, Combine::Replace).unwrap();
+h.filter(Filter::step(id, Step::GaussianBlur(GaussianBlur::new(3.0)))).unwrap();
+let both = Pipeline { steps: vec![Step::Sharpen(Sharpen::default()), Step::Invert(Default::default())], ..Default::default() };
+h.filter(Filter::new(id, both)).unwrap();
+let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+assert_eq!(names, ["select ellipse", "gaussian blur", "filter"]);
+// outside the selection the pixels are the old ones
+let flat = h.document().flatten(&Default::default()).unwrap().to_bytes();
+assert_eq!(flat[..4], [230, 40, 30, 255]);
+while h.can_undo() {
+    h.undo().unwrap();
+}
+assert!(*h.document() == doc);
+```
+
+From Python, `Document.filter` takes the steps as a `Pipeline`, a list of step dicts or one dict:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(64, 32)
+px = bytes(b for i in range(64 * 32) for b in ((230, 40, 30, 255) if i % 64 < 32 else (20, 60, 200, 255)))
+photo = doc.add_pixels(imaging.Raster.from_bytes(64, 32, imaging.RGBA8, px), name="photo")
+doc.history_on()
+doc.select_ellipse(16, 4, 32, 24)
+doc.filter(photo, {"gaussian_blur": {"sigma_x": 3, "sigma_y": 3}})
+doc.filter(photo, [{"sharpen": {}}, {"invert": {}}])
+assert [s.name for s in doc.history.steps] == ["select ellipse", "gaussian blur", "filter"]
+assert doc.flatten().tobytes()[:4] == bytes([230, 40, 30, 255])
+```
+
+## Previews
+
+A preview computes a filter's pixels on a thread of its own, so a view can show them while the user moves a
+slider. `History::preview(filter, region)` (or `FilterPreview::start` for any document) checks the filter at once
+and starts computing the canvas tiles meeting `region` (the view; `None`: every tile the filter changes) from the
+document as it is; the steps run on the history's threads. Starting another preview from the same history cancels
+the one before. While it runs, `progress()` gives the canvas tiles done and the tiles to do (rising to the total),
+`state()` where it stands (`Running`, `Done`, `Failed`, `Cancelled`), and `cancel()` stops it at its next tile;
+`wait()` and `wait_for(limit)` wait for it.
+
+A finished preview holds the layer's pixels with the computed tiles filtered. `document(base)` gives a copy of the
+document showing them, only those tiles marked changed, so a `Renderer` draws again only them, with the layer's
+blend mode, mask and clipping as they will be. `History::apply_preview(&preview)` makes it the filter's step,
+keeping the tiles it computed and computing the others: the same pixels as `History::filter`, on any thread
+count. Both refuse a preview once what it read has changed: the layer's pixels (or mask) and place, the selection
+or the canvas (`is_current` tells); edits elsewhere (other layers, settings) do not matter. Dropping a preview
+cancels it and waits for its thread.
+
+```rust
+use brightkiln::imaging::batch::Step;
+use brightkiln::imaging::doc::{Document, Filter, History, Layer, PreviewState, Renderer};
+use brightkiln::imaging::filter::{GaussianBlur, Median};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+use brightkiln::Rect;
+
+let mut doc = Document::new(600, 300, Depth::U8).unwrap();
+let px: Vec<u8> = (0..600 * 300).flat_map(|i| [(i % 600 / 3) as u8, (i / 600) as u8, 90, 255]).collect();
+let id = doc.push(Layer::pixels("photo", Raster::from_bytes(600, 300, PixelFormat::RGBA8, &px).unwrap())).unwrap();
+let mut h = History::new(doc, Default::default());
+let mut view = Renderer::new();
+view.render(h.document(), h.document().bounds(), &Default::default()).unwrap();
+
+// the user drags a slider: each new value replaces the preview before it
+let first = h.preview(Filter::step(id, Step::Median(Median { radius: 8, ..Median::default() })), None).unwrap();
+let shown = Rect { x: 0, y: 0, w: 300, h: 300 };
+let p = h.preview(Filter::step(id, Step::GaussianBlur(GaussianBlur::new(4.0))), Some(shown)).unwrap();
+assert!(matches!(first.wait(), PreviewState::Cancelled | PreviewState::Done));
+while p.wait_for(std::time::Duration::from_millis(5)) == PreviewState::Running {
+    let (done, total) = p.progress(); // for a progress bar
+    assert!(done <= total || total == 0);
+}
+assert_eq!(p.progress(), (4, 4)); // the four canvas tiles meeting the view
+let preview = p.document(h.document()).unwrap();
+view.render(&preview, shown, &Default::default()).unwrap(); // draws only those tiles again
+h.apply_preview(&p).unwrap(); // computes the other two tiles
+assert_eq!(h.undo_name(), Some("gaussian blur"));
+```
+
+From Python, `Document.preview` gives a `FilterPreview` (`progress`, `state`, `cancel`, `wait`, `render`,
+`is_current`, closed by `close` or a `with` block) and `Document.apply_preview` makes it the step:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(600, 300)
+px = bytes(b for i in range(600 * 300) for b in (i % 600 // 3, i // 600 % 256, 90, 255))
+photo = doc.add_pixels(imaging.Raster.from_bytes(600, 300, imaging.RGBA8, px), name="photo")
+doc.history_on()
+with doc.preview(photo, {"median": {"radius": 8}}) as first:
+    p = doc.preview(photo, {"gaussian_blur": {"sigma_x": 4, "sigma_y": 4}}, region=(0, 0, 300, 300))
+    assert first.wait() in ("cancelled", "done")
+with p:
+    while p.wait(timeout=0.005) == "running":
+        done, total = p.progress
+    assert p.progress == (4, 4)
+    shown = p.render(doc, (0, 0, 300, 300))
+    assert p.is_current(doc)
+    doc.apply_preview(p)
+assert doc.history.steps[-1].name == "gaussian blur"
+```
+
+In C, a filter takes a `BkImgPipeline`; a preview is a `BkImgPreview` handle, polled with
+`bk_img_preview_progress`, `_state` and `_wait`, drawn with `bk_img_preview_render` and applied with
+`bk_img_doc_apply_preview`:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(300, 200, BK_IMG_DEPTH_U8, &doc);
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *px = NULL;
+    bk_img_raster_new(300, 200, &rgba, &px);
+    float c[4] = {0.8f, 0.3f, 0.1f, 1.0f};
+    bk_img_raster_fill(px, c);
+    BkImgNewLayer place = {0, 0, "photo", 5};
+    uint64_t id = 0;
+    bk_img_doc_add_pixels(doc, &place, px, 0, 0, &id);
+    bk_img_doc_history_on(doc, NULL);
+    bk_img_doc_select_ellipse(doc, 50, 20, 200, 160, 0, 1);
+    const char *t = "{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": "
+                    "[{\"add_noise\": {\"kind\": {\"gaussian\": {\"sigma\": 0.1}}}}]}";
+    BkImgPipeline *noise = NULL;
+    bk_img_pipeline_from_text(t, strlen(t), "", 0, NULL, &noise);
+    int ok = bk_img_doc_filter(doc, id, 0, noise) == BK_OK;
+    BkImgPreview *p = NULL;
+    ok = ok && bk_img_doc_preview(doc, id, 0, noise, NULL, &p) == BK_OK;
+    uint32_t state = 0;
+    bk_img_preview_wait(p, -1, &state);
+    uint64_t done = 0, total = 0;
+    bk_img_preview_progress(p, &done, &total);
+    ok = ok && state == BK_IMG_PREVIEW_DONE && done == total && total == 1; /* the one canvas tile the ellipse reaches */
+    BkImgRaster *shown = NULL;
+    ok = ok && bk_img_preview_render(p, doc, NULL, NULL, &shown) == BK_OK;
+    ok = ok && bk_img_doc_apply_preview(doc, p) == BK_OK;
+    bk_img_raster_free(shown);
+    bk_img_preview_free(p);
+    bk_img_pipeline_free(noise);
+    bk_img_raster_free(px);
     bk_img_doc_free(doc);
     return ok ? 0 : 1;
 }

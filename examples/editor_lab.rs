@@ -41,22 +41,30 @@
 //! the hills flipped, the far hill's mask moved on its own, the sky tilted (a parallelogram) and the near hill put
 //! in perspective (a quad), a rectangle of the sky moved and squeezed into a quad, the selection moved and scaled;
 //! what each layer shows listed, the result saved as `transformed.png`, each step's bytes kept listed, three steps
-//! undone and one redone (`redone.png`), and the session saved as `session.json` and played back.
+//! undone and one redone (`redone.png`), and the session saved as `session.json` and played back. Then (2d3) text
+//! layers, in OUT_FOLDER/text: a title and a skewed note added, edited, moved, flipped, turned with the canvas, one
+//! rasterized, saved as a version 2 `text.bkimage` and played back. Then (2e) filters, in OUT_FOLDER/filters,
+//! recorded with hashes: a soft ellipse selected, the sky blurred inside it, the far hill's mask smoothed, the sun
+//! sharpened and brightened (two steps as one), a preview of the near hill's median replaced by a newer blur's
+//! preview of the view's lower half (its progress, saved as `preview.png`) and applied; each step's changed tiles
+//! listed, the result saved as `filtered.png`, two steps undone and one redone, and the session saved as
+//! `session.json` and played back.
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
 
 use brightkiln::compress::zip::{self, DosTime, EntryOptions, ZipLimits, ZipReader, ZipWriter};
-use brightkiln::imaging::adjust::Hsl;
+use brightkiln::imaging::adjust::{BrightnessContrast, Hsl};
 use brightkiln::imaging::batch::Anchor;
-use brightkiln::imaging::batch::Step;
+use brightkiln::imaging::batch::{Pipeline, Step};
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    self, Brush, Combine, Command, Content, Document, ExportOptions, Fill, Gradient, GradientKind, History, Layer,
-    LayerExportOptions, LayerId, LayerMask, OraOptions, Parts, PsdOptions, RenderOptions, Renderer, Resampling, Sample,
-    SaveOptions, Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, TextAlign, TextLayer,
-    Tip, Wand,
+    self, Brush, Combine, Command, Content, Document, ExportOptions, Fill, Filter, Gradient, GradientKind, History,
+    Layer, LayerExportOptions, LayerId, LayerMask, OraOptions, Parts, PreviewState, PsdOptions, RenderOptions,
+    Renderer, Resampling, Sample, SaveOptions, Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint,
+    StrokeTool, TextAlign, TextLayer, Tip, Wand,
 };
+use brightkiln::imaging::filter::{GaussianBlur, Median, UnsharpMask};
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
 use brightkiln::imaging::resample::{Affine, Projective, Sampler};
 use brightkiln::imaging::Orientation;
@@ -243,6 +251,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     geometry(&build().map_err(e)?, out, threads, &mut lines)?;
     transforms(&build().map_err(e)?, out, threads, &mut lines)?;
     texts(&build().map_err(e)?, out, threads, &mut lines)?;
+    filters(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -878,6 +887,73 @@ fn texts(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) ->
     let back = doc::load(&file, &Default::default()).map_err(e)?.document;
     let same = if back == *h.document() { "the same" } else { "another" };
     lines.push(format!("text.bkimage: version {version}, reads back as {same} document"));
+    let script = h.take_script().ok_or("not recording")?;
+    let path = dir.join("session.json");
+    script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("session.json: {size} bytes, {} entries", script.len()));
+    let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let mut played = doc.clone();
+    back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if played == *h.document() { "the same" } else { "another" };
+    lines.push(format!("played back: {same} document"));
+    Ok(())
+}
+
+/// Filters (2e): the sky blurred, a mask smoothed and the sun sharpened inside a soft selection, a preview replaced
+/// by a newer one and applied, undone and redone, played back.
+fn filters(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("filters");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.record_hashed();
+    let id = LayerId::from_u64;
+    let (sky, sun, far, near) = (id(1), id(2), id(5), id(6));
+    h.select(SelectOp::Ellipse { x: 40.0, y: 30.0, w: 240.0, h: 140.0, antialias: true }, Combine::Replace)
+        .map_err(e)?;
+    h.select(SelectOp::Feather(6.0), Combine::Replace).map_err(e)?;
+    lines.push(selected("select a soft ellipse", &h));
+    let tiles =
+        |what: &str, h: &History, since: u64| format!("{what}: {} tiles", h.document().changed_since(since).len());
+    let st = h.document().stamp();
+    h.filter(Filter::step(sky, Step::GaussianBlur(GaussianBlur::new(4.0)))).map_err(e)?;
+    lines.push(tiles("blur the sky", &h, st));
+    let st = h.document().stamp();
+    let mut smooth = Filter::step(far, Step::Median(Median { radius: 3, ..Median::default() }));
+    smooth.mask = true;
+    h.filter(smooth).map_err(e)?;
+    lines.push(tiles("smooth the far hill's mask", &h, st));
+    let st = h.document().stamp();
+    let sharpen = Step::UnsharpMask(UnsharpMask { amount: 1.0, sigma: 1.5, ..UnsharpMask::default() });
+    let brighten = Step::BrightnessContrast(BrightnessContrast { contrast: 0.15, ..BrightnessContrast::default() });
+    h.filter(Filter::new(sun, Pipeline { steps: vec![sharpen, brighten], ..Pipeline::default() })).map_err(e)?;
+    lines.push(tiles("sharpen and brighten the sun", &h, st));
+    let first =
+        h.preview(Filter::step(near, Step::Median(Median { radius: 6, ..Median::default() })), None).map_err(e)?;
+    let view = Rect { x: 0, y: 100, w: 320, h: 100 };
+    let p = h.preview(Filter::step(near, Step::GaussianBlur(GaussianBlur::new(2.5))), Some(view)).map_err(e)?;
+    drop(first);
+    lines.push("preview the near hill's median, then a blur instead".to_string());
+    if p.wait() != PreviewState::Done {
+        return Err(format!("the preview did not finish: {:?}", p.error()));
+    }
+    let (done, total) = p.progress();
+    lines.push(format!("preview: done, {done} of {total} tiles"));
+    save(&dir.join("preview.png"), &p.document(h.document()).map_err(e)?.render(view, &o).map_err(e)?)?;
+    let st = h.document().stamp();
+    h.apply_preview(&p).map_err(e)?;
+    lines.push(tiles("apply the preview", &h, st));
+    save(&dir.join("filtered.png"), &h.document().flatten(&o).map_err(e)?)?;
+    let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+    lines.push(format!("steps: {}", names.join(", ")));
+    for _ in 0..2 {
+        h.undo().map_err(e)?;
+    }
+    h.redo().map_err(e)?;
+    lines.push(format!("undone twice, redone once: {} to undo", h.undo_count()));
     let script = h.take_script().ok_or("not recording")?;
     let path = dir.join("session.json");
     script.save(&path, &Default::default()).map_err(|e| e.to_string())?;

@@ -806,3 +806,40 @@ GitHub). None of this applies on the maintainer's Mac.
   with ASCII text; `-max_len=512`): 2 574 runs in 10 minutes; `session_script`, with text layers and commands in its
   sessions, about 3.7 runs/s (1 804 runs in 8 minutes), `bkimage_roundtrip` 1 719 runs in 3 minutes, no failure.
 
+## Filters and previews (0.34, 2e1)
+
+- The slow reference of the filter rule (the layer's whole image built with public calls, the pipeline run on it
+  by 0.33's `Pipeline::apply`, a `Source` composite under the selection over the canvas, top codes copied) passed
+  at both depths on its first run, as did the lib test comparing bands with the whole image for every local step:
+  0.33's filters cut their input into tiles of the image's own grid and restart their box sums per tile, so crops
+  whose corner lies on that grid give the same bytes. A crop off the grid would not (the f64 running sums start
+  elsewhere), which is why the crops are moved down onto it.
+- A box blur of radius 0 is not the identity on semi-transparent pixels (premultiplying and dividing again rounds
+  their colour), so a test of "a filter changing nothing makes no step" uses invert twice.
+- A preview's staleness check must not depend on it having finished: the key (target, selection, canvas) is taken
+  when it starts, so `is_current` answers while it runs.
+- Debug-free timings (release with overflow checks and debug assertions): `imaging_doc_filter` about 7 s (48
+  random documents, four filters each, plus 120 hand-picked steps), `imaging_doc_preview` about 2 s, the lib
+  band test about 10 s.
+
+## Filters and previews from C and Python (0.34, 2e2)
+
+- The 8 GB swap file the fuzz build needs (2d3a) and a full debug `cargo test` filled the sandbox's disk mid-run
+  (the tool's own temporary folder then failed too). Run the debug suite with `CARGO_PROFILE_DEV_DEBUG=0
+  CARGO_INCREMENTAL=0`, `cargo clean --profile dev` before the release builds, and make the swap file only for the
+  fuzz build. The Python tests need a default-features release build (`audio`): a `--no-default-features` one makes
+  `test_docs.py` fail at import.
+- The default-features clippy runs need `libx11-dev libx11-xcb-dev libxcb1-dev libasound2-dev pkg-config` (the
+  setup job's apt list): without them tiny-xlib's build script fails, which reads like a lint failure.
+- `paint::grow_to` rounds a raster's sides out to its own tile grid whenever it is called, so a filter calling it for
+  every changed tile grew a canvas-sized layer to 256 x 256 (the Python test compared raw layer bytes; the Rust
+  reference reads the layer over its whole image and could not see it). Deciding growth against the target as it
+  was (not as grown so far) keeps the result independent of the order tiles come in, which a region's preview
+  applied later needs: checking against the grown raster made `apply_preview` of a region differ from the filter.
+- Counts of canvas tiles in examples need the canvas's tile grid worked out (a 300-pixel-wide canvas is two tile
+  columns; an ellipse ending at x = 250 meets one).
+- Fuzzing 2e (`cargo fuzz build -O` of all targets took about 9 minutes with the swap file on): `filter_preview` did
+  about 2 runs/s on 32 random seeds of 14 to 40 bytes (`-max_len=64`): 1 131 runs in 10 minutes, no failure;
+  `session_script`, its sessions now with filters applied and previewed, did about 2 runs/s on 24 random sessions
+  behind a 1 byte: 1 117 runs in 10 minutes, no failure.
+

@@ -359,6 +359,24 @@ impl Pipeline {
         Ok(Applied { raster: r, meta: m })
     }
 
+    /// Runs the steps on one image without metadata (0.34 2e's filters): add-noise steps as if the image's
+    /// top-left pixel were at `origin` of a larger image, so a part of an image gets that part's noise. An error
+    /// names its step as [`Pipeline::apply`]'s do.
+    pub(crate) fn run_at(&self, r: &Raster, origin: (u32, u32), o: &ApplyOptions) -> Result<Raster, ImagingError> {
+        let mut r = r.clone();
+        for (i, s) in self.steps.iter().enumerate() {
+            if o.cancelled() {
+                return Err(ImagingError::cancelled());
+            }
+            let out = match s {
+                Step::AddNoise(v) => super::filter::add_noise_at(&r, &step::with_base!(v, o, fo), origin),
+                _ => step::run(s, r, ImageMeta::default(), o).map(|(r, _)| r),
+            };
+            r = out.map_err(|e| step_error(&self.steps, i, None, e))?;
+        }
+        Ok(r)
+    }
+
     /// Runs every step on an animation's composed canvases and rebuilds its frames (see the
     /// [module documentation](self)). The default image of an animated PNG that is not part of the animation
     /// ([`AnimatedRaster::still`]) goes through [`Pipeline::apply`] on its own. An error names the step and, for

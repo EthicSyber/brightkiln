@@ -7052,6 +7052,17 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   face, built_in)`), `imaging.Document.text_layout(layer)` (a dict of `ascent`, `descent`, `line_height` and `lines`
   with their `start`, `end`, `x`, `width`, `baseline` and `carets`) and `imaging.Document.rasterize(layer)` (a pixel
   layer of the same pixels).
+- Filters and previews (0.34 2e): `imaging.Document.filter(layer, steps, mask=False)` (0.33's steps, a `Pipeline`,
+  a list of step dicts or one, on the layer's pixels or mask inside the selection; one step named after the step,
+  `"filter"` for several), `imaging.Document.preview(layer, steps, mask=False, region=None)` (an
+  `imaging.FilterPreview` computed on a thread of its own, only the canvas tiles meeting `region`; a newer preview of
+  the document cancels the older) and `imaging.Document.apply_preview(preview)` (the preview as the filter's step;
+  refused once the layer's pixels or mask, the selection or the canvas changed). `imaging.FilterPreview`:
+  `imaging.FilterPreview.progress` (`(done, total)` canvas tiles), `imaging.FilterPreview.state` (`"running"`,
+  `"done"`, `"failed"`, `"cancelled"`), `imaging.FilterPreview.done`, `imaging.FilterPreview.cancel()`,
+  `imaging.FilterPreview.wait(timeout=None)` (gives the state), `imaging.FilterPreview.is_current(doc)`,
+  `imaging.FilterPreview.render(doc, rect=None, control=None)` (a `Raster` of the document showing it) and
+  `imaging.FilterPreview.close()` (cancels and waits for its thread; also at the end of a `with` block).
 
 ### imaging.Layer
 

@@ -1,7 +1,7 @@
 #![no_main]
 //! Session scripts: any input read as a script fails cleanly or plays without panicking (and is written back the
 //! same way); with the first byte odd, a random session made from the input is recorded (with per-step hashes when
-//! its ninth byte says so; strokes whole and live, 2c1), and its script read back plays to the same document.
+//! its ninth byte says so; strokes whole and live, 2c1; filters applied and previewed, 2e), and its script read back plays to the same document.
 #[path = "../../tests/support/doc_fix.rs"]
 mod doc_fix;
 
@@ -59,6 +59,16 @@ fuzz_target!(|data: &[u8]| {
                         } else {
                             h.stroke_cancel().unwrap();
                         }
+                    }
+                }
+            }
+            6 => {
+                // a filter (2e): applied, or previewed and the preview applied
+                if let Some(f) = doc_fix::filter(&mut rng, h.document()) {
+                    if b & 8 == 0 {
+                        let _ = h.filter(f);
+                    } else if let Ok(p) = h.preview(f, None) {
+                        let _ = h.apply_preview(&p);
                     }
                 }
             }

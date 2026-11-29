@@ -104,6 +104,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "files/preview.png",
             "files/scene.bkimage",
             "files/scene.jpg",
+            "filters/filtered.png",
+            "filters/preview.png",
+            "filters/session.json",
             "geometry/redone.png",
             "geometry/session.json",
             "geometry/turned.png",
@@ -270,7 +273,24 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         ]
     );
     assert!(lines[n + 88].starts_with("session.json: ") && lines[n + 88].ends_with(" bytes, 10 entries"));
-    assert_eq!(lines[n + 89..], ["played back: the same document"]);
+    assert_eq!(lines[n + 89], "played back: the same document");
+    // filters (2e)
+    assert_eq!(
+        lines[n + 90..n + 100],
+        [
+            "select a soft ellipse: selection 256x156 at 32,22",
+            "blur the sky: 2 tiles",
+            "smooth the far hill's mask: 2 tiles",
+            "sharpen and brighten the sun: 2 tiles",
+            "preview the near hill's median, then a blur instead",
+            "preview: done, 2 of 2 tiles",
+            "apply the preview: 2 tiles",
+            "steps: select ellipse, feather selection, gaussian blur, median, filter, gaussian blur",
+            "undone twice, redone once: 5 to undo",
+            "session.json: 1591 bytes, 9 entries",
+        ]
+    );
+    assert_eq!(lines[n + 100..], ["played back: the same document"]);
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;
     assert_eq!((sel.width(), sel.height(), sel.format()), (320, 200, brightkiln::imaging::PixelFormat::GREY8));
     assert!(ta == tb, "the files differ between one thread and all");

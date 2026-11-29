@@ -8,12 +8,16 @@ use brightkiln::imaging::adjust::{
     Posterize, Threshold, Vibrance, WhiteBalance,
 };
 use brightkiln::imaging::batch::Anchor;
-use brightkiln::imaging::batch::Step;
+use brightkiln::imaging::batch::{Pipeline, Step};
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    Brush, ColorRange, Combine, Command, Content, Document, Fill, Gradient, GradientKind, Layer, LayerId, LayerMask,
-    LayerSettings, LayerSource, Parts, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint,
-    StrokeTool, TextAlign, TextFont, TextLayer, Tip, Wand,
+    Brush, ColorRange, Combine, Command, Content, Document, Fill, Filter, Gradient, GradientKind, Layer, LayerId,
+    LayerMask, LayerSettings, LayerSource, Parts, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke,
+    StrokePoint, StrokeTool, TextAlign, TextFont, TextLayer, Tip, Wand,
+};
+use brightkiln::imaging::filter::{
+    AddNoise, BoxBlur, Convolve, EdgeDetect, FilterOptions, GaussianBlur, Kernel, Light, Median, MorphOp, Morphology,
+    NoiseKind, Sharpen, UnsharpMask,
 };
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
 use brightkiln::imaging::resample::{Affine, Projective, Sampler};
@@ -486,7 +490,11 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
     let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
     let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
     loop {
-        return match rng.below(31) {
+        return match rng.below(33) {
+            31 | 32 => match filter(rng, d) {
+                Some(f) => Command::Filter(f),
+                None => continue,
+            },
             29 => match pick(rng, &texts) {
                 Some(id) => {
                     let Content::Text(old) = &d.layer(id).unwrap().content else { unreachable!() };
@@ -968,4 +976,97 @@ pub fn layer_transform(rng: &mut Lcg, d: &Document) -> Option<Command> {
             Command::TransformSelected { id, mask, map: projective(rng, w, h), how }
         }
     })
+}
+
+/// Filter settings shared by the random filter steps: every edge (wrapping sometimes), light, and dithers.
+fn filter_base(rng: &mut Lcg) -> FilterOptions {
+    let edge = match rng.below(8) {
+        0 => brightkiln::imaging::Edge::Mirror,
+        1 => brightkiln::imaging::Edge::Reflect,
+        2 => brightkiln::imaging::Edge::Transparent,
+        3 => brightkiln::imaging::Edge::Wrap,
+        4 => brightkiln::imaging::Edge::Constant([0.2, 0.4, 0.6, 1.0]),
+        _ => brightkiln::imaging::Edge::Clamp,
+    };
+    let light = [Light::Auto, Light::Stored, Light::Linear][rng.below(3) as usize];
+    FilterOptions { edge, light, dither: dither_of(rng), ..FilterOptions::default() }
+}
+
+fn dither_of(rng: &mut Lcg) -> brightkiln::imaging::Dither {
+    match rng.below(10) {
+        0 => brightkiln::imaging::Dither::Ordered { size: [2, 4, 8, 16][rng.below(4) as usize], amount: None },
+        1 => brightkiln::imaging::Dither::Diffusion {
+            kernel: brightkiln::imaging::DiffusionKernel::FloydSteinberg,
+            serpentine: rng.below(2) == 0,
+        },
+        _ => brightkiln::imaging::Dither::None,
+    }
+}
+
+/// A random filter step of every kind a filter takes: small blurs and windows (local), seeded noise, adjustments,
+/// and the steps that measure the whole image.
+pub fn filter_step(rng: &mut Lcg) -> Step {
+    let base = filter_base(rng);
+    match rng.below(17) {
+        0 => {
+            let mut g = GaussianBlur::new(0.5 + rng.below(40) as f32 / 10.0);
+            g.sigma_y = [g.sigma_x, 0.0, 1.5][rng.below(3) as usize];
+            g.base = base;
+            Step::GaussianBlur(g)
+        }
+        1 => Step::BoxBlur(BoxBlur { radius_x: rng.below(4), radius_y: rng.below(4), base }),
+        2 => Step::Sharpen(Sharpen { amount: rng.unit() * 2.0, base }),
+        3 => Step::UnsharpMask(UnsharpMask {
+            amount: rng.unit() * 2.0,
+            sigma: 0.5 + rng.unit() * 2.0,
+            threshold: 0.0,
+            base,
+        }),
+        4 => {
+            let w: Vec<f32> = (0..9).map(|_| rng.below(5) as f32 - 1.0).collect();
+            let k = Kernel::new(3, 3, w).unwrap();
+            Step::Convolve(Convolve { kernel: k, bias: 0.0, base })
+        }
+        5 => Step::Median(Median { radius: 1 + rng.below(2), base, ..Median::default() }),
+        6 => Step::Morphology(Morphology {
+            op: [MorphOp::Dilate, MorphOp::Erode, MorphOp::Open, MorphOp::Close][rng.below(4) as usize],
+            radius: 1 + rng.below(2),
+            base,
+            ..Morphology::default()
+        }),
+        7 => Step::AddNoise(AddNoise {
+            kind: match rng.below(3) {
+                0 => NoiseKind::Gaussian { sigma: rng.unit() * 0.2 },
+                1 => NoiseKind::Uniform { amount: rng.unit() * 0.2 },
+                _ => NoiseKind::SaltAndPepper { density: rng.unit() * 0.1 },
+            },
+            seed: rng.below(1000) as u64,
+            alpha: rng.below(2) == 0,
+            base,
+            ..AddNoise::default()
+        }),
+        8 => Step::DetectEdges(EdgeDetect { base, ..EdgeDetect::default() }),
+        9 => Step::Invert(brightkiln::imaging::adjust::AdjustOptions { dither: dither_of(rng), ..Default::default() }),
+        10 => Step::AutoLevels(Default::default()),
+        11 => Step::Equalize(Default::default()),
+        12 => Step::SetAlpha { value: rng.unit(), base: Default::default() },
+        13 => Step::MultiplyAlpha { factor: rng.unit() * 1.5, base: Default::default() },
+        14 => Step::AlphaToGrey,
+        _ => adjustment(rng),
+    }
+}
+
+/// Random filter steps, one to three.
+pub fn filter_steps(rng: &mut Lcg) -> Pipeline {
+    let k = if rng.below(3) == 0 { 3 } else { 1 };
+    let n = 1 + rng.below(k);
+    Pipeline { steps: (0..n).map(|_| filter_step(rng)).collect(), ..Pipeline::default() }
+}
+
+/// A random filter for the document as it is: a pixel layer's pixels, or any layer's mask.
+pub fn filter(rng: &mut Lcg, d: &Document) -> Option<Filter> {
+    let (id, mask) = target(rng, d)?;
+    let mut f = Filter::new(id, filter_steps(rng));
+    f.mask = mask;
+    Some(f)
 }

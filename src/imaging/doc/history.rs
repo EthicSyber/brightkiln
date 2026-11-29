@@ -12,6 +12,7 @@ use super::xform::Moved;
 use super::*;
 use crate::imaging::resample::Projective;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 /// Bytes counted for each record a step keeps, besides its tiles.
@@ -194,6 +195,8 @@ pub enum Command {
     Gradient(Gradient),
     /// A shape filled and stroked ([`Shape`]).
     Shape(Shape),
+    /// 0.33's steps on a layer's pixels or mask inside the selection ([`Filter`]).
+    Filter(Filter),
     /// Crops the canvas ([`Document::crop`]; `None`: to the selection's bounds, [`Document::crop_to_selection`]).
     Crop {
         /// The rectangle kept (`None`: the selection's bounds).
@@ -320,6 +323,7 @@ impl Command {
             Command::Fill(_) => "fill",
             Command::Gradient(_) => "gradient",
             Command::Shape(s) => s.name(),
+            Command::Filter(f) => f.name(),
             Command::Crop { .. } => "crop",
             Command::CanvasSize { .. } => "canvas size",
             Command::ImageSize { .. } => "image size",
@@ -676,6 +680,10 @@ pub struct History {
     threads: usize,
     /// The live stroke.
     live: Option<Box<Engine>>,
+    /// The cancel flag of the newest preview started by [`History::preview`].
+    previewing: Option<Arc<AtomicBool>>,
+    /// A finished preview's pixels, while [`History::apply_preview`] applies its filter.
+    ready: Option<Box<super::filter::Ready>>,
 }
 
 type Done = (Vec<Rec>, Option<LayerId>);
@@ -697,6 +705,8 @@ impl History {
             rec: None,
             threads: 0,
             live: None,
+            previewing: None,
+            ready: None,
         }
     }
 
@@ -1024,6 +1034,40 @@ impl History {
         }
         self.keep("paint mask", vec![Rec::Mask { id, mask: old, rect: Some(rect) }]);
         Ok(())
+    }
+
+    // ------------------------------------------------------------------ filters
+
+    /// Applies a filter ([`Command::Filter`]): one step named after it ([`Filter::name`]) unless a step is open.
+    /// Changing nothing makes no step.
+    pub fn filter(&mut self, f: Filter) -> Result<(), ImagingError> {
+        self.apply(Command::Filter(f)).map(|_| ())
+    }
+
+    /// Starts a preview of a filter on the document as it is now ([`FilterPreview::start`] on the history's
+    /// threads), cancelling the previous preview this history started. Fails while a stroke is live, and for what
+    /// the filter refuses.
+    pub fn preview(&mut self, f: Filter, region: Option<Rect>) -> Result<FilterPreview, ImagingError> {
+        self.idle()?;
+        if let Some(c) = self.previewing.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let p = FilterPreview::start(&self.doc, &f, region, self.threads)?;
+        self.previewing = Some(p.cancel_flag());
+        Ok(p)
+    }
+
+    /// Makes a finished preview its filter's step ([`History::filter`]), keeping the tiles it computed and
+    /// computing the others (the same pixels as the filter alone). Waits for the preview; fails for one cancelled
+    /// or failed, and when the document's target, selection or canvas changed since it started.
+    pub fn apply_preview(&mut self, p: &FilterPreview) -> Result<(), ImagingError> {
+        self.idle()?;
+        let r = p.take(&self.doc)?;
+        let f = r.filter.clone();
+        self.ready = Some(r);
+        let out = self.apply(Command::Filter(f));
+        self.ready = None;
+        out.map(|_| ())
     }
 
     // ------------------------------------------------------------------ strokes
@@ -1602,6 +1646,10 @@ impl History {
             Command::Fill(f) => painted(d, f.id, f.mask, super::fill::fill(d, &f, self.threads)?)?,
             Command::Gradient(g) => painted(d, g.id, g.mask, super::fill::gradient(d, &g, self.threads)?)?,
             Command::Shape(s) => painted(d, s.id, s.mask, super::fill::shape(d, &s, self.threads)?)?,
+            Command::Filter(f) => {
+                let pre = self.ready.take();
+                painted(d, f.id, f.mask, super::filter::filter(d, &f, self.threads, pre)?)?
+            }
             Command::Crop { rect, delete } => {
                 let r = match rect {
                     Some(r) => r,

@@ -37,7 +37,13 @@ the sun and its stripes moved, the stripes turned a quarter turn, the hills flip
 own, the sky tilted (a parallelogram) and the near hill put in perspective (a quad), a rectangle of the sky moved and
 squeezed into a quad, the selection moved and scaled; what each layer shows listed, the result saved as
 transformed.png, each step's bytes kept listed, three steps undone and one redone (redone.png), and the session
-saved as session.json and played back.
+saved as session.json and played back. Then (2d3) text layers, in OUT_FOLDER/text: a title and a skewed note added,
+edited, moved, flipped, turned with the canvas, one rasterized, saved as a version 2 text.bkimage and played back.
+Then (2e) filters, in OUT_FOLDER/filters, recorded with hashes: a soft ellipse selected, the sky blurred inside it,
+the far hill's mask smoothed, the sun sharpened and brightened (two steps as one), a preview of the near hill's
+median replaced by a newer blur's preview of the view's lower half (its progress, saved as preview.png) and
+applied; each step's changed tiles listed, the result saved as filtered.png, two steps undone and one redone, and
+the session saved as session.json and played back.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -145,6 +151,7 @@ def run(out, threads=0):
     geometry(build(), out, control, threads, lines)
     transforms(build(), out, control, threads, lines)
     texts(build(), out, control, threads, lines)
+    filters(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -484,6 +491,60 @@ def texts(src, out, control, threads, lines):
     back = imaging.load_document(file, control=control).document
     lines.append("text.bkimage: version %d, reads back as %s document"
                  % (int.from_bytes(file[20:22], "little"), "the same" if back == doc else "another"))
+    script = doc.take_script()
+    path = os.path.join(folder, "session.json")
+    script.save(path)
+    lines.append("session.json: %d bytes, %d entries" % (os.path.getsize(path), len(script)))
+    played = src.copy()
+    imaging.Script.load(path).play(played, control=control)
+    lines.append("played back: %s document" % ("the same" if played == doc else "another"))
+
+
+def filters(src, out, control, threads, lines):
+    """Filters (2e): the sky blurred, a mask smoothed and the sun sharpened inside a soft selection, a preview
+    replaced by a newer one and applied, undone and redone, played back."""
+    folder = os.path.join(out, "filters")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.start_recording(hashes=True)
+    sky, sun, far, near = 1, 2, 5, 6
+    doc.select_ellipse(40, 30, 240, 140)
+    doc.feather_selection(6)
+    lines.append(selected("select a soft ellipse", doc))
+
+    def tiles(what, since):
+        return "%s: %d tiles" % (what, len(doc.changed_since(since)))
+
+    st = doc.stamp
+    doc.filter(sky, {"gaussian_blur": {"sigma_x": 4, "sigma_y": 4}})
+    lines.append(tiles("blur the sky", st))
+    st = doc.stamp
+    doc.filter(far, {"median": {"radius": 3}}, mask=True)
+    lines.append(tiles("smooth the far hill's mask", st))
+    st = doc.stamp
+    doc.filter(sun, [{"unsharp_mask": {"amount": 1, "sigma": 1.5}}, {"brightness_contrast": {"contrast": 0.15}}])
+    lines.append(tiles("sharpen and brighten the sun", st))
+    first = doc.preview(near, {"median": {"radius": 6}})
+    view = (0, 100, 320, 100)
+    p = doc.preview(near, {"gaussian_blur": {"sigma_x": 2.5, "sigma_y": 2.5}}, region=view)
+    first.close()
+    lines.append("preview the near hill's median, then a blur instead")
+    if p.wait() != "done":
+        raise RuntimeError("the preview did not finish")
+    lines.append("preview: done, %d of %d tiles" % p.progress)
+    imaging.save(os.path.join(folder, "preview.png"), p.render(doc, view, control=control))
+    st = doc.stamp
+    doc.apply_preview(p)
+    p.close()
+    lines.append(tiles("apply the preview", st))
+    imaging.save(os.path.join(folder, "filtered.png"), doc.flatten(control=control))
+    lines.append("steps: " + ", ".join(s.name for s in doc.history.steps))
+    for _ in range(2):
+        doc.undo()
+    doc.redo()
+    lines.append("undone twice, redone once: %d to undo" % doc.history.undo_steps)
     script = doc.take_script()
     path = os.path.join(folder, "session.json")
     script.save(path)

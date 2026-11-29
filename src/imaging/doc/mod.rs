@@ -74,6 +74,7 @@
 mod bkimage;
 mod files;
 mod fill;
+mod filter;
 mod geom;
 mod history;
 mod ora;
@@ -94,6 +95,7 @@ pub use files::{
     Preview, SaveOptions,
 };
 pub use fill::{Fill, Gradient, GradientKind, Shape, ShapeKind, Spread};
+pub use filter::{Filter, FilterPreview, PreviewState};
 pub use geom::Resampling;
 pub use history::{Command, History, HistoryLimits, LayerSettings, StepInfo};
 pub use ora::{OraFile, OraOptions};

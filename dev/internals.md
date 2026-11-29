@@ -322,6 +322,42 @@ module others will reuse.
   2048 units with overlapping strokes); fuzz `text_layer`; `tests/ffi_imaging_doc_text.rs`,
   `python/tests/test_imaging_doc_text.py`.
 
+## Filters and previews (`imaging/doc/filter.rs`, 0.34 2e)
+
+- `Filter` (layer, `mask`, a `Pipeline`), `FilterPreview`, `PreviewState`. `step_reach` gives each step's reach
+  (`filter::gaussian_reach` / `window_reach`, crate helpers over `Line::reach` and `Window`; a kernel's larger side;
+  1 for sharpen and edges; 0 for adjustments) or `Reach::Whole` (auto levels / contrast, equalize, diffusion dither,
+  `Edge::Wrap`, settings a step refuses); `reach_of` sums them. `Job` holds a `Painter` (checks, the target as it
+  was, its outside value, the tile grid), the selection, `E` (the target's rectangle united with the canvas) and the
+  format the steps run in (a mask's grey tagged linear by `retag`: same tiles, another format).
+- `Job::run` computes the canvas tiles `needed` (selected, meeting a region) that a `Done` lacks, in `bands` of
+  `2 · ceil(reach / 256)` canvas tile rows (one band when whole): `run_band` cuts `E` to the band's tiles plus the
+  reach, the crop's corner moved down onto `E`'s own 256-pixel tile grid so 0.33's filters cut it into the tiles
+  they cut `E` into (their box sums restart per tile, ordered dithers keep their phase), runs `Pipeline::run_at`
+  (add noise as if the crop sat at its place in `E`: `filter::add_noise_at`, origin 0 being `add_noise`), converts
+  back if a step changed the format, and cuts out each tile; `mix` mixes a tile by the selection (a `Source`
+  composite under the codes as a float grey mask, top codes then copied exactly) or gives none when nothing
+  selected changes; changed tiles grow the target (`paint::grow_to`) and are written and marked. `BANDED` (tests
+  only) counts crops smaller than `E`; the lib test compares bands with the whole image for every local step.
+- Previews: `FilterPreview::start` checks at once (`Job::new`), keeps the `Key` (target raster and place by
+  `Raster::same_storage`, selection, canvas, format) and runs `Job::run` on a thread of its own (`Shared`: cancel
+  flag, done and total counts, the result under a mutex with a condvar; panics caught). `document` puts the
+  computed target into a copy (`put_target`, so only those tiles are stamped); `take` gives a `Ready` that
+  `History::apply_preview` hands to `exec` through `History::ready`, where `filter::filter` starts from its `Done`
+  when the filter and key match, so only missing tiles are computed. `History::preview` keeps the newest preview's
+  cancel flag (`previewing`) and sets the older one's. Dropping a preview cancels and joins.
+- History: `Command::Filter` keeps a `Rec::Paint` (via `painted`); scripts: `filter` in `session.rs` (`id`, `mask`,
+  `steps` as 0.33's step text). `doc_fix::filter` / `filter_step` / `filter_steps` (and `command`, two in 33).
+- C: `src/ffi_imaging_doc_filter.rs` (`PREVIEWS` holds `Arc<FilterPreview>`, cloned out of the handle's lock so a
+  wait does not hold it; `ffi_imaging_batch::pipe` is crate-wide for the pipeline handle). Python: the "filters and
+  previews (2e)" part of `Document` and `FilterPreview` in `_imaging_doc.py` (`_pipeline_of`).
+- Growth: a changed tile grows the target only when it reaches past its raster (`paint::grow_to` rounds a raster's
+  sides out to its own tile grid whenever it is called, as painting does).
+- Tests: `tests/imaging_doc_filter.rs` (`reference`: `E` built with public calls, `Pipeline::apply`, a `Source`
+  composite by the selection over the canvas, top codes copied), `tests/imaging_doc_preview.rs`; the lib tests
+  `doc::filter::tests`; fuzz `filter_preview`, and `session_script` with filters applied and previewed;
+  `tests/ffi_imaging_doc_filter.rs`, `python/tests/test_imaging_doc_filter.py`.
+
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 
 - `mod.rs`: the public types (`Method`, `Zip64`, `DosTime`, `Entry`, `EntryOptions`, `ZipLimits`) and the byte

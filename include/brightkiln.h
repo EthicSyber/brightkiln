@@ -3291,6 +3291,26 @@
 #define BK_IMG_SELECT_FROM_MASK 1
 
 /**
+ * A preview still computing (`bk_img_preview_state`).
+ */
+#define BK_IMG_PREVIEW_RUNNING 1
+
+/**
+ * A finished preview: it can be shown and applied.
+ */
+#define BK_IMG_PREVIEW_DONE 2
+
+/**
+ * A preview stopped by an error (`bk_img_doc_apply_preview` gives it).
+ */
+#define BK_IMG_PREVIEW_FAILED 3
+
+/**
+ * A preview cancelled before it finished.
+ */
+#define BK_IMG_PREVIEW_CANCELLED 4
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -3959,6 +3979,12 @@ typedef struct BkImgMeta BkImgMeta;
  * A pipeline: steps applied in order. Free with `bk_img_pipeline_free`.
  */
 typedef struct BkImgPipeline BkImgPipeline;
+
+/**
+ * A filter's preview, computing on a thread of its own. Free with `bk_img_preview_free` (which cancels it and
+ * waits for its thread).
+ */
+typedef struct BkImgPreview BkImgPreview;
 
 /**
  * A raster: an image in any pixel format, stored as shared tiles (copying one is cheap). Free with
@@ -17322,6 +17348,95 @@ int32_t bk_img_doc_text_layout(const BkImgDoc *doc,
  */
 int32_t bk_img_doc_rasterize(BkImgDoc *doc,
                              uint64_t id);
+
+/**
+ * Applies the pipeline's steps to layer `id`'s pixels (its mask with `mask` not 0) inside the selection, as one
+ * step named after them (`"gaussian blur"`; `"filter"` for several). The steps run on the layer's whole image,
+ * so neighbours outside the selection are read, and the result is mixed with the old pixels by the selection.
+ * Steps that change the image's size or format or read pictures, groups' and adjustment layers' pixels, text
+ * layers and locked layers are refused. A filter that changes nothing makes no step.
+ */
+int32_t bk_img_doc_filter(BkImgDoc *doc,
+                          uint64_t id,
+                          uint8_t mask,
+                          const BkImgPipeline *pipeline);
+
+/**
+ * Starts a preview of `bk_img_doc_filter` on the document as it is now, on a thread of its own (the steps on the
+ * document's threads, `bk_img_doc_set_threads`): only the canvas tiles meeting `region` (null: every tile the
+ * filter changes). A newer preview of the same document cancels this one. Fails at once for what the filter
+ * refuses. Free with `bk_img_preview_free`.
+ */
+int32_t bk_img_doc_preview(BkImgDoc *doc,
+                           uint64_t id,
+                           uint8_t mask,
+                           const BkImgPipeline *pipeline,
+                           const BkImgRect *region,
+                           BkImgPreview **preview);
+
+/**
+ * Canvas tiles done (`done`) of the tiles to do (`total`, 0 until the thread has counted them). Either pointer
+ * may be null.
+ */
+int32_t bk_img_preview_progress(const BkImgPreview *preview,
+                                uint64_t *done,
+                                uint64_t *total);
+
+/**
+ * Where the preview stands: `BK_IMG_PREVIEW_RUNNING`, `_DONE`, `_FAILED` or `_CANCELLED`.
+ */
+int32_t bk_img_preview_state(const BkImgPreview *preview, uint32_t *state);
+
+/**
+ * Asks the preview's thread to stop; it ends `BK_IMG_PREVIEW_CANCELLED` unless it had finished.
+ */
+int32_t bk_img_preview_cancel(const BkImgPreview *preview);
+
+/**
+ * Waits until the preview ends, or at most `timeout_ms` milliseconds (negative: as long as it takes), and gives
+ * where it stands then in `state` (may be null). Other calls on the preview (a cancel from another thread) work
+ * while it waits.
+ */
+int32_t bk_img_preview_wait(const BkImgPreview *preview,
+                            int64_t timeout_ms,
+                            uint32_t *state);
+
+/**
+ * 1 in `current` when the preview's pixels still fit document `doc` (its target, selection and canvas are those it
+ * was started from), 0 when not.
+ */
+int32_t bk_img_preview_is_current(const BkImgPreview *preview,
+                                  const BkImgDoc *doc,
+                                  int32_t *current);
+
+/**
+ * Draws a rectangle (null: the whole canvas) of document `doc` showing the preview, into a new raster in the
+ * document's format; the control's threads and cancel flag apply to the drawing. Waits for the preview; fails for
+ * one cancelled or failed (with its error), and when the document no longer fits it.
+ */
+int32_t bk_img_preview_render(const BkImgPreview *preview,
+                              const BkImgDoc *doc,
+                              const BkImgRect *rect,
+                              const BkImgControl *control,
+                              BkImgRaster **raster);
+
+/**
+ * Makes a finished preview its filter's step on document `doc` (as `bk_img_doc_filter`, computing only the tiles
+ * it lacks). Waits for the preview (holding the document meanwhile); fails for one cancelled or failed (with its error), and when the document's
+ * target, selection or canvas changed since it started.
+ */
+int32_t bk_img_doc_apply_preview(BkImgDoc *doc,
+                                 const BkImgPreview *preview);
+
+/**
+ * Frees a preview (null is fine): it is cancelled, and the call waits for its thread.
+ */
+int32_t bk_img_preview_free(BkImgPreview *preview);
+
+/**
+ * How many preview handles are live (for leak checks).
+ */
+size_t bk_img_preview_live_handles(void);
 
 #if defined(BK_GPU)
 /**

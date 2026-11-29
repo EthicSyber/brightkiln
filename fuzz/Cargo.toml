@@ -264,3 +264,9 @@ name = "text_layer"
 path = "fuzz_targets/text_layer.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "filter_preview"
+path = "fuzz_targets/filter_preview.rs"
+test = false
+doc = false

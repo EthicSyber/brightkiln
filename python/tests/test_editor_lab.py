@@ -20,7 +20,15 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "selection/masked.png", "selection/session.json", "painting/painted.png", "painting/session.json",
          "geometry/turned.png", "geometry/redone.png", "geometry/session.json", "transforms/transformed.png",
          "transforms/redone.png", "transforms/session.json", "text/text.png", "text/text.bkimage",
-         "text/session.json"}
+         "text/session.json", "filters/filtered.png", "filters/preview.png", "filters/session.json"}
+
+
+FILTER_LINES = ["select a soft ellipse: selection 256x156 at 32,22", "blur the sky: 2 tiles",
+                "smooth the far hill's mask: 2 tiles", "sharpen and brighten the sun: 2 tiles",
+                "preview the near hill's median, then a blur instead", "preview: done, 2 of 2 tiles",
+                "apply the preview: 2 tiles",
+                "steps: select ellipse, feather selection, gaussian blur, median, filter, gaussian blur",
+                "undone twice, redone once: 5 to undo"]
 
 
 def tree(folder):
@@ -85,7 +93,11 @@ def test_the_python_demo_writes_every_file(python_files):
                                "rasterize",
                                "undone twice, redone once: 6 to undo",
                                "text.bkimage: version 2, reads back as the same document"]
+    fl = next(i for i, l in enumerate(text_lines) if l.startswith("select a soft ellipse: "))  # filters' (2e)
+    text_lines, filter_lines = text_lines[:fl], text_lines[fl:]
     assert text_lines[10].endswith(" bytes, 10 entries") and text_lines[11:] == ["played back: the same document"]
+    assert filter_lines[:-2] == FILTER_LINES, filter_lines
+    assert filter_lines[-2].endswith(" bytes, 9 entries") and filter_lines[-1] == "played back: the same document"
     assert xf_lines[:11] == ["move the sun: shows 94x94 at 161,56", "move the stripes with it: shows 96x96 at 160,55",
                              "turn the stripes: shows 96x96 at 160,55", "flip the hills: shows 320x60 at 0,140",
                              "move the far hill's mask: shows 319x60 at 41,140", "tilt the sky: shows 336x224 at 0,-8",

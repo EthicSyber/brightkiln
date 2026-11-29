@@ -390,6 +390,51 @@
   `docs/editor.md`'s "Text layers" gains Python and C examples, `docs/c-api.md` and `docs/reference.md` list the
   calls; editor_lab adds a title and a skewed note, edits, moves, flips, turns the canvas with them and rasterizes
   one, saves a version 2 `.bkimage` and plays the hashed session back, in all three languages.
+- **Image editor**, piece 2e1: filters on layers inside the selection, and previews on a thread, in Rust (C,
+  Python, the guide and the demo come with 2e2). `Command::Filter` (`History::filter`) applies a `Filter` (a layer,
+  its pixels or `mask`, and a 0.33 `Pipeline`; `Filter::step` for one step) as one step named after it (`"gaussian
+  blur"`, `"filter"` for several): the steps run on the layer's whole image (its rectangle united with the canvas,
+  transparent or the mask's outside value where it has no pixels, so neighbours are the old pixels inside the
+  selection or not; masks as linear grey), and the result is mixed with the old pixels by the selection inside the
+  canvas (`composite` with `Source` under the selection's codes; the top code takes the filtered bytes, 0 keeps the
+  old), the target growing by whole tiles where it changes. Every step keeping the size and reading no pictures is
+  taken (blurs, sharpen, unsharp mask, convolve, median, morphology, noise, edges, every adjustment, auto levels,
+  auto contrast and equalize over the whole image, alpha steps); geometry, convert, quantize, metadata, overlay,
+  alpha from grey and custom steps are refused, as are groups' and adjustment layers' pixels, text layers until
+  rasterized, and locked layers. The work goes in bands of canvas tile rows, each a crop of the layer's image on its
+  own tile grid with the steps' reach around it, so a small selection costs little and the pixels are the whole
+  image's (add noise takes a crop's place, `filter::add_noise_at`; 0.33's results unchanged). `FilterPreview`
+  (`History::preview`, which cancels the history's previous one, or `FilterPreview::start`) computes the canvas
+  tiles meeting a region on a thread of its own, with `progress` (tiles done of tiles to do), `state`
+  (`PreviewState`), `cancel`, `wait`, `wait_for`, `error`, `is_current` and `document` (a copy with the previewed
+  target in, only its tiles marked); `History::apply_preview` makes it the step, computing only the tiles it lacks;
+  both refuse a preview whose target, selection or canvas changed since it started. Scripts: `{"filter": {"id",
+  "mask", "steps"}}` with 0.33's step text. Tests: every kind of step on pixels and masks at both depths against a
+  slow reference of the rule (the pipeline run on the whole image by 0.33's code, then mixed by the selection per
+  pixel) with hard, soft, empty and no selections and selections past the layer's edges; bands against the whole
+  image for every local step (lib); refusals and growth; `doc_fix` sessions with filters (now also made by
+  `doc_fix::command`) undone and redone with every changed tile marked; hashed scripts on 1, 2 and 7 threads;
+  previews matching the step on 1, 2 and 9 threads, cancelled at random points, progress, stale documents, newer
+  previews cancelling older; hostile values; fuzz `filter_preview`, and `session_script` with filters applied and
+  previewed.
+- **Image editor**, piece 2e2: filters and previews from C and Python, the guide and the demo. C:
+  `bk_img_doc_filter` (a layer, `mask`, a `BkImgPipeline`), `bk_img_doc_preview` (an optional region; a
+  `BkImgPreview` handle, a newer preview of the document cancelling the older), `bk_img_preview_progress`,
+  `bk_img_preview_state` (`BK_IMG_PREVIEW_RUNNING`, `_DONE`, `_FAILED`, `_CANCELLED`), `bk_img_preview_cancel`,
+  `bk_img_preview_wait` (a timeout in milliseconds; other calls on the preview work while it waits),
+  `bk_img_preview_is_current`, `bk_img_preview_render`, `bk_img_doc_apply_preview`, `bk_img_preview_free` (cancels
+  and joins) and `bk_img_preview_live_handles`. Python: `Document.filter(layer, steps, mask=False)` (a `Pipeline`, a
+  list of step dicts or one), `Document.preview(layer, steps, mask=False, region=None)` giving an
+  `imaging.FilterPreview` (`progress`, `state`, `done`, `cancel`, `wait(timeout)`, `is_current`, `render`, `close`
+  and `with`), and `Document.apply_preview`. Tests: C and Rust filters give the same `.bkimage` bytes and steps,
+  undone to the start; C previews show and apply Rust's pixels, count progress, cancel, refuse a changed document
+  and free their threads; bad values and handles fail cleanly; Python's filters against `Pipeline.apply` on the
+  layer (with nothing and with a rectangle selected), masks, scripts, previews and bad values. `docs/editor.md` gains
+  "Filters" and "Previews" (Rust, Python and C examples), `docs/c-api.md` and `docs/reference.md` list the calls;
+  editor_lab blurs, smooths and sharpens inside a soft selection, replaces a preview by a newer one, saves the
+  preview's view and applies it, and plays the hashed session back, in all three languages. A filter no longer grows
+  a layer whose raster already covers the tiles it changes (found by the Python tests: a canvas-sized layer was
+  grown to its tile grid).
 
 ## 0.33.0 (2026-11-25)
 

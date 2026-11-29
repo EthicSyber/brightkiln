@@ -348,6 +348,7 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
         }
         Command::Gradient(g) => g.id = f(&g.id),
         Command::Shape(x) => x.id = f(&x.id),
+        Command::Filter(x) => x.id = f(&x.id),
         Command::Stroke(s) => {
             s.id = f(&s.id);
             if let StrokeTool::Clone { source: Sample::Layer(id), .. } = &mut s.tool {

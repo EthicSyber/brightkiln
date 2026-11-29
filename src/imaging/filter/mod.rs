@@ -57,7 +57,21 @@ pub use shape::Shape;
 pub(crate) fn window_check(shape: &Shape, radius: u32, max_radius: u32) -> Result<(), crate::imaging::ImagingError> {
     shape::Window::check(shape, radius, max_radius)
 }
+pub(crate) use noise::add_noise_at;
 pub use sharpen::{sharpen, unsharp_mask, Sharpen, UnsharpMask};
+
+/// How far a Gaussian blur's result reaches on one side of a pixel (none for settings it refuses).
+pub(crate) fn gaussian_reach(sigma: f32, method: BlurMethod) -> Option<usize> {
+    blur::gaussian_line(sigma, method).ok().map(|l| {
+        let (a, b) = l.reach();
+        a.max(b)
+    })
+}
+
+/// How far a median or morphology window reaches on one side of a pixel (none for settings it refuses).
+pub(crate) fn window_reach(shape: &Shape, radius: u32, max_radius: u32) -> Option<usize> {
+    shape::Window::new(shape, radius, max_radius).ok().map(|w| w.left.max(w.right).max(w.up).max(w.down))
+}
 
 use super::{Dither, Edge};
 use std::sync::atomic::AtomicBool;

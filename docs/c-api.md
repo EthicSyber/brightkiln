@@ -3513,6 +3513,17 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_text_layout` (lines, baselines and carets in text space) and `bk_img_doc_rasterize` (a pixel layer
   of the pixels it draws). A text layer's `BkImgLayerInfo.kind` is `BK_IMG_LAYER_TEXT`, with the place and size of
   the pixels it draws, and `bk_img_doc_layer_pixels` gives a copy of them.
+- Filters and previews (0.34 2e; a filter is a step of the history; steps as a `BkImgPipeline`): `bk_img_doc_filter`
+  (0.33's steps on a layer's pixels, or its mask with `mask` not 0, inside the selection; the steps run on the
+  layer's whole image and the result is mixed by the selection; steps that change the size or format or read
+  pictures refused), `bk_img_doc_preview` (computed on a thread of its own, only the canvas tiles meeting an optional
+  region; a newer preview of the document cancels the older; a `BkImgPreview` handle), `bk_img_preview_progress`
+  (canvas tiles done of the tiles to do), `bk_img_preview_state` (`BK_IMG_PREVIEW_RUNNING`, `_DONE`, `_FAILED`,
+  `_CANCELLED`), `bk_img_preview_cancel`, `bk_img_preview_wait` (a timeout in milliseconds, negative for none),
+  `bk_img_preview_is_current` (whether the layer's pixels or mask, the selection and the canvas are still those it
+  started from), `bk_img_preview_render` (a rectangle of the document showing the preview),
+  `bk_img_doc_apply_preview` (the preview as the filter's step, computing only the tiles it lacks; refused for a
+  changed document), `bk_img_preview_free` (cancels and waits for its thread) and `bk_img_preview_live_handles`.
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

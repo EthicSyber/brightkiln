@@ -9,7 +9,7 @@ from contextlib import contextmanager as _contextmanager
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L
-from .imaging import (GREY8, RGBA8, Format, Meta, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
+from .imaging import (GREY8, RGBA8, Format, Meta, Pipeline, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
                       _decoded_warnings, _doubles, _encode_text, _fmt, _meta, _out, _PixFmt, _Rect, _rect, _text,
                       _uint)
 
@@ -345,8 +345,25 @@ _sig.update({
 for _n in _sig:
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _sig[_n]
+_sig.update({
+    "bk_img_doc_filter": [_P, c_uint64, c_uint8, _P],
+    "bk_img_doc_preview": [_P, c_uint64, c_uint8, _P, POINTER(_Rect), _PP],
+    "bk_img_preview_progress": [_P, _PQ, _PQ],
+    "bk_img_preview_state": [_P, _PU],
+    "bk_img_preview_cancel": [_P],
+    "bk_img_preview_wait": [_P, ctypes.c_int64, _PU],
+    "bk_img_preview_is_current": [_P, _P, POINTER(c_int32)],
+    "bk_img_preview_render": [_P, _P, POINTER(_Rect), _P, _PP],
+    "bk_img_doc_apply_preview": [_P, _P],
+    "bk_img_preview_free": [_P],
+})
+for _n in ("bk_img_doc_filter", "bk_img_doc_preview", "bk_img_preview_progress", "bk_img_preview_state",
+           "bk_img_preview_cancel", "bk_img_preview_wait", "bk_img_preview_is_current", "bk_img_preview_render",
+           "bk_img_doc_apply_preview", "bk_img_preview_free"):
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _sig[_n]
 for _n in ("bk_img_doc_live_handles", "bk_img_renderer_live_handles", "bk_img_layer_files_live_handles",
-           "bk_img_script_live_handles"):
+           "bk_img_script_live_handles", "bk_img_preview_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 BLEND_MODES = ("normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn",
@@ -1141,6 +1158,37 @@ class Document:
         """Turns a text layer into a pixel layer of the pixels it draws. One step named "rasterize"."""
         _check(_L.bk_img_doc_rasterize(self._handle, _layer_id(layer)))
 
+    # ---------------------------------------------------------------- filters and previews (2e)
+
+    def filter(self, layer, steps, mask=False):
+        """Applies 0.33's `steps` (a `Pipeline`, a list of steps, or one step: ``{"gaussian_blur": {"sigma":
+        2}}``) to `layer`'s pixels (its mask with `mask`) inside the selection: the steps run on the layer's whole
+        image, so neighbours outside the selection are read, and the result is mixed with the old pixels by the
+        selection. One step named after the step ("gaussian blur"; "filter" for several); none when nothing
+        changes. Steps that change the size or format or read pictures, groups' and adjustment layers' pixels, text
+        layers and locked layers are refused."""
+        p = _pipeline_of(steps)
+        _check(_L.bk_img_doc_filter(self._handle, _layer_id(layer), 1 if mask else 0, p._h))
+
+    def preview(self, layer, steps, mask=False, region=None):
+        """Starts computing `filter(layer, steps, mask)` on a thread of its own, only the canvas tiles meeting
+        `region` (``(x, y, width, height)``; None: every tile the filter changes), and gives the `FilterPreview`. A
+        newer preview of this document cancels it. Fails at once for what the filter refuses."""
+        p = _pipeline_of(steps)
+        r, _size = _rect(region, self.size)
+        out = c_void_p()
+        _check(_L.bk_img_doc_preview(self._handle, _layer_id(layer), 1 if mask else 0, p._h,
+                                     ctypes.byref(r) if r is not None else None, ctypes.byref(out)))
+        return FilterPreview(out.value)
+
+    def apply_preview(self, preview):
+        """Makes a finished `FilterPreview` its filter's step (the same pixels as `filter`, computing only the
+        tiles it lacks). Waits for it; fails for one cancelled or failed, and when the layer's pixels (or mask),
+        the selection or the canvas changed since it started."""
+        if not isinstance(preview, FilterPreview):
+            raise TypeError(f"preview must be an imaging.FilterPreview, not {type(preview).__name__}")
+        _check(_L.bk_img_doc_apply_preview(self._handle, preview._live()))
+
     def _json_out(self, fn, layer):
         d, n = POINTER(c_uint8)(), c_size_t()
         _check(fn(self._handle, _layer_id(layer), ctypes.byref(d), ctypes.byref(n)))
@@ -1593,6 +1641,92 @@ class Script:
         h = c_void_p()
         _check(_L.bk_img_script_new_document(self._h, ctypes.byref(h)))
         return Document._adopt(h.value)
+
+
+def _pipeline_of(steps):
+    if isinstance(steps, Pipeline):
+        return steps
+    if isinstance(steps, (dict, str, bytes)):
+        steps = [steps]
+    return Pipeline(steps)
+
+
+_PREVIEW_STATES = {1: "running", 2: "done", 3: "failed", 4: "cancelled"}
+
+
+class FilterPreview:
+    """A filter's pixels computed on a thread of its own (`Document.preview`): poll `progress` and `state`,
+    `cancel`, `wait`, draw the document showing it with `render`, and make it the step with
+    `Document.apply_preview`. `close` (or leaving a ``with`` block) cancels it and waits for its thread."""
+
+    def __init__(self, handle):
+        self._h = handle
+
+    def __del__(self):
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        """Cancels the preview and frees it (waiting for its thread); later calls fail."""
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_preview_free(h)
+
+    def _live(self):
+        if not self._h:
+            raise ValueError("the preview is closed")
+        return self._h
+
+    @property
+    def progress(self):
+        """``(done, total)``: canvas tiles done of the tiles to do (total 0 until the thread has counted them)."""
+        d, t = c_uint64(), c_uint64()
+        _check(_L.bk_img_preview_progress(self._live(), ctypes.byref(d), ctypes.byref(t)))
+        return d.value, t.value
+
+    @property
+    def state(self):
+        """"running", "done", "failed" or "cancelled"."""
+        s = c_uint32()
+        _check(_L.bk_img_preview_state(self._live(), ctypes.byref(s)))
+        return _PREVIEW_STATES[s.value]
+
+    @property
+    def done(self):
+        """True once it has finished (not cancelled or failed)."""
+        return self.state == "done"
+
+    def cancel(self):
+        """Asks its thread to stop: it ends "cancelled" unless it had finished."""
+        _check(_L.bk_img_preview_cancel(self._live()))
+
+    def wait(self, timeout=None):
+        """Waits until it ends, or at most `timeout` seconds, and gives its `state` then."""
+        ms = -1 if timeout is None else max(0, int(round(float(timeout) * 1000)))
+        s = c_uint32()
+        _check(_L.bk_img_preview_wait(self._live(), ms, ctypes.byref(s)))
+        return _PREVIEW_STATES[s.value]
+
+    def is_current(self, doc):
+        """Whether its pixels still fit `doc` (the layer's pixels or mask, the selection and the canvas are those it
+        started from)."""
+        v = c_int32()
+        _check(_L.bk_img_preview_is_current(self._live(), doc._handle, ctypes.byref(v)))
+        return bool(v.value)
+
+    def render(self, doc, rect=None, control=None):
+        """A rectangle ``(x, y, width, height)`` (None: the whole canvas) of `doc` showing the preview, drawn into a
+        new `Raster`. Waits for it; fails for one cancelled or failed, and when `doc` no longer fits it."""
+        r, _size = _rect(rect, doc.size)
+        out = c_void_p()
+        _check(_L.bk_img_preview_render(self._live(), doc._handle, ctypes.byref(r) if r is not None else None,
+                                        _ctl(control), ctypes.byref(out)))
+        return Raster._adopt(out.value)
 
 
 class Renderer:
