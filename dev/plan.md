@@ -189,7 +189,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
 3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
    overlays; per-group caches of composed tiles), in three tarballs in one chat (from 601c41f): 3a1 render caches
    (`RenderCache`, group tiles, the tile pyramid, the tools reading through a history's cache): **Done**; 3a2 the
-   view in Rust (model, chunks, drawing, overlays, threads, headless, the Surface and GPU display); 3a3 C, Python,
+   view in Rust (model, chunks, drawing, overlays, threads, headless, the Surface and GPU display): **Done**; 3a3 C, Python,
    `docs/editor.md` "The canvas view", the UI guide's viewport part and the demo. Choices made for 3a (from
    601c41f): 3b and 3c each in a fresh chat; below 100% an area (box) average from the level 1 to 2 times the
    screen (per-axis overlap weights scaled to 4096, the last tap taking the rest); no rotation (the mapping an
@@ -203,7 +203,12 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    kept); group tiles are kept by a hash of what they were made from (several states of one group at once), the
    entry holding all of it to compare; the cache rides along with the document (clones of a history's document
    read through it too); `Renderer::new` keeps its own canvas tiles as before and makes a cache of its own only for
-   levels; 3b menus, context menus, shortcuts, modal dialogs, a colour
+   levels. Made in 3a2: a chunk is kept with the newest stamp of the canvas tiles under it (below 100% exactly the
+   canvas under the level pixels its footprints cover) and the look it was drawn with (zoom, scale, checkerboard,
+   background, edge, grids); outlines apart, by the selection's stamp; the edge, pixel grid and user grid are in the
+   chunks, the outline, bounds and guides drawn over them; the GPU shows chunks as textures of their own (no
+   `Ui::update_image_rect` or `GpuImage::write_rect`: `show` replaces the UI image's pixels, the GPU path uploads
+   only new chunks); `Guide` is exhaustive (two kinds), `Grid::new`; 3b menus, context menus, shortcuts, modal dialogs, a colour
    picker, a thumbnail grid; 3c the tool controller (events to commands, headless).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
@@ -213,7 +218,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3a2** (the view in Rust), in this chat, then 3a3; `scripts/test_all.sh` once piece 3 is done.
+Next: **3a3** (C, Python, the guide, the demo), in this chat; `scripts/test_all.sh` once piece 3 is done.
 
 ## How pieces go (from 0.33)
 
@@ -462,3 +467,13 @@ Carried as they were at the release; the imaging points are where the editor may
   (`Renderer::tiles_drawn` is the renderer's own). The `.bkimage` preview at save still flattens the document (no
   cache: 1b1). Levels are halved on the stored values (linear light with 4a), one thread per level tile; a level
   tile over many changed canvas tiles is made again whole.
+- 3a2: no rotation; guides belong to the view, not the document (5a); the bounds outline a layer's rectangle as
+  `extent` gives it (none for an adjustment, or a group holding one). The outline is found on the selection's value
+  under each pixel's centre, so below 100% parts thinner than a screen pixel can vanish from it; ants march only as
+  the caller moves the phase. Every `update` with something to draw starts a thread (no pool); chunks off the view
+  and its next two rings are dropped, the zoom before's kept only until the current is complete. While a chunk is
+  missing, the one before (another document) or the zoom before's scaled by nearest shows; a canvas size change
+  shows the old chunks until new ones come. `show` copies the whole view into the UI image; the software path
+  composes the whole view each call (no dirty rectangles). On a GPU error, `draw_gpu` returns early leaving the
+  canvas's clip set to the view. The 16-bit colour of the box average is rounded to 8 bits from the exact sum
+  (u128 per pixel), the 8-bit nearest path in integers.

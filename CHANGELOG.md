@@ -457,6 +457,29 @@
   reused across changes elsewhere and undo; 1, 2 and 9 threads; cancelling at random points; budgets of 0 to a few
   MiB held; long and huge canvases; bad levels and rectangles; the tools with and without a cache. Fuzz:
   `render_cache`.
+- **Image editor**, piece 3a2: the canvas view, in Rust (C, Python, the guide and the demo come with 3a3).
+  `imaging::doc::View` shows a document zoomed and panned on a screen of physical pixels at a device scale (0.25 to
+  16): the zoom logical (1/128 to 128; `set_zoom` about an anchor, `zoom_step` along `zoom_steps`, `actual_size`,
+  `actual_pixels`, `fit`, `fit_rect`, `fit_selection`), the origin in whole physical pixels (`pan_by`,
+  `set_origin`; the view's centre kept over the canvas), the mapping both ways in logical and physical pixels
+  (`to_canvas`, `to_screen`, `to_canvas_px`, `to_screen_px`, `pixel_at`). It draws the canvas in chunks of 256
+  physical pixels of the zoomed canvas, which panning only moves and a document change draws again only over the
+  changed canvas tiles: at 100% and above the canvas pixel under each pixel's centre, below that an area average
+  of the tile pyramid's level covering each pixel 1 to 2 times (weights in 4096ths), alpha-weighted, over a
+  checkerboard at the document's depth, rounded once to 8 bits; around it the background and an edge line; the
+  pixel grid from 800% and a user `Grid` (majors and minors); then the selection's outline (marching ants, or a
+  static colour: `Outline`, `set_ants_phase`), a layer's bounds and `Guide`s (`ViewSettings`). `update` draws on a
+  thread of its own (the view's thread count, through a `RenderCache` it can share with a history), a newer update
+  cancelling the older, polled with `state` (`ViewState`), `progress`, `wait`, `wait_for`, `cancel` and `error`;
+  until chunks are in, older ones (or the zoom before's, scaled) show. `render` gives the exact view as an RGBA8
+  raster, `pixels` and `draw` what is in now (a `Surface`), `show` a UI image (a viewport's), and `draw_gpu` (feature
+  `gpu`) draws onto a `Canvas` from one texture per chunk uploaded once, byte for byte the same. Tests: the view's
+  pixels at 14 zooms, pans, scales 1, 1.5 and 2 and fits against a slow per-pixel reference of the documented rule
+  (the document flattened, levels by the reference halving), at both depths with selections, grids, bounds and
+  guides; chunks drawn again only where documents changed after random sessions; panning drawing only new chunks;
+  coordinate round trips at every zoom step and scale; 1, 2 and 9 threads; cancelled and replaced updates; a
+  document changed meanwhile; bad values, empty views, extreme zooms and scales; the GPU against the software
+  pixels. Fuzz: `canvas_view`.
 
 ## 0.33.0 (2026-11-25)
 

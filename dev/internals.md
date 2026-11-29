@@ -74,6 +74,27 @@ module others will reuse.
 - Tests: `tests/imaging_doc_cache.rs` (`stamp_under` finds each tile's stamp through `changed_since` alone), the
   halving reference `tests/support/pyramid_ref.rs` (also the fuzz target's), fuzz `render_cache`.
 
+## The canvas view (`imaging/doc/view.rs`, 0.34 3a2)
+
+- `View` holds no document: `update(&doc)` clones it into a job (`Job`: cancel flag, `Shared` with the `Made` chunks
+  under a mutex, an end slot and a condvar; dropping or stopping joins), the tasks being every chunk of `visible(1)`
+  whose `BaseKey` (a `Look`: zoom, scale and the settings that are part of a chunk; size, depth, newest stamp of
+  `canvas_under`) or `OutKey` (zoom, scale, size, selection stamp or 0) differs from the one kept. `install` puts
+  finished chunks in whole; `complete` compares every wanted key.
+- `Geo` is the geometry of a job (`zs`, zoom, scale, canvas size): `extent` (plane pixels showing the canvas),
+  `pixel` (nearest), `plane` (first plane pixel at or past a canvas coordinate), `line` (one logical pixel), `level`
+  (the pyramid level below 100%: integer doubling, no logs, so the Mac and x86 agree). `taps` gives each plane
+  pixel's level pixels and 4096ths; `canvas_under` must name every canvas tile a chunk reads (the stamp key), so it
+  uses the same taps.
+- `base` draws a chunk: background and edge, then the canvas from `Renderer::render` (nearest) or
+  `render_level` (box) through the view's cache with one thread (the job's `Runner` spreads chunks), then `grids`;
+  `outline` gives a chunk's outline mask from the selection with a margin of the line width. `compose` copies
+  chunks, fills missing ones from `old_pixel` (the zoom before) or the background, then the outline colours and the
+  `rects` (bounds, guides). `draw_gpu` keeps a `GpuChunk` per shown chunk (keyed by the chunk buffer's `Arc`
+  address, the outline's with the phase).
+- Tests: `tests/imaging_doc_view.rs` (`Ref`: the rule pixel by pixel from the flattened document and
+  `pyramid_ref::levels`), fuzz `canvas_view` (a fuzzed view against a fresh one at the same zoom and origin).
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

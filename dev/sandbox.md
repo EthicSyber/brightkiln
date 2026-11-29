@@ -856,3 +856,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - Fuzzing 3a1 (`cargo fuzz build -O` of all targets took about 8 minutes with the swap file on): `render_cache` did
   about 0.4 runs/s on 32 random seeds of 14 to 40 bytes (`-max_len=64`; every run flattens the document and
   halves it by the slow reference after each check): 228 runs in 10 minutes, no failure (two slow units).
+
+## The canvas view (0.34, 3a2)
+
+- Fuzzing 3a2: `canvas_view` did about 2 runs/s on 32 random seeds of 14 to 40 bytes (`-max_len=64`): 1 329 runs in
+  10 minutes, no failure (one slow unit). Debug timings: `imaging_doc_view` about 95 s (the per-pixel reference at
+  14 zooms on six documents is most of it), 5 s in release.
+- The sandbox has no Vulkan driver (no `/usr/share/vulkan/icd.d`), so the view's GPU test skips here; it runs on
+  the Mac through the `test_all.sh` step added for it (`--features gpu --test imaging_doc_view the_gpu`).
+- `View`'s settings structs are `#[non_exhaustive]`: tests set fields on a default (`let mut s =
+  ViewSettings::default(); s.x = ...`) and build grids with `Grid::new`; a `#[non_exhaustive]` enum of two
+  complete kinds (`Guide`) would make every match need a wildcard, so it is not marked.

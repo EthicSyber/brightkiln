@@ -276,3 +276,9 @@ name = "render_cache"
 path = "fuzz_targets/render_cache.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "canvas_view"
+path = "fuzz_targets/canvas_view.rs"
+test = false
+doc = false

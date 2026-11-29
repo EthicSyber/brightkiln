@@ -87,6 +87,7 @@ mod select;
 #[cfg(test)]
 mod tests;
 mod text;
+mod view;
 mod xform;
 
 pub(crate) use bkimage::{meta_of, meta_rec};
@@ -110,6 +111,7 @@ pub(crate) use script::{give_ids, Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
 pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};
 pub use text::{TextAlign, TextFont, TextLayer, TextLayout, TextLine};
+pub use view::{Grid, Guide, Outline, View, ViewSettings, ViewState};
 pub use xform::Parts;
 
 use super::batch::{Anchor, Step};
