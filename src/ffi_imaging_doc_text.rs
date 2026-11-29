@@ -1,0 +1,175 @@
+//! The C API for text layers (0.34 2d3): `bk_img_doc_add_text` adds one, `bk_img_doc_set_text` and
+//! `bk_img_doc_set_text_font` change its text, settings and font, `bk_img_doc_text`, `bk_img_doc_text_font` and
+//! `bk_img_doc_text_layout` read them, and `bk_img_doc_rasterize` turns it into a pixel layer, each change a step of
+//! the document's history when it is on. Text and settings are given as text (`{"text": "Hello", "size": 24,
+//! "align": "centre", "placement": [1, 0, 10, 0, 1, 5]}`), as a session script writes them; a font as its file's
+//! bytes (`BkImgTextFont`; null: the built-in bk_sans).
+#![allow(clippy::missing_safety_doc)]
+
+use crate::ffi_collide::out;
+use crate::ffi_imaging::{bad, ierr, input, irun, opt_text, terr};
+use crate::ffi_imaging_doc::{with_doc, with_hist, BkImgDoc, BkImgNewLayer};
+use crate::imaging::batch::text_edit::{layout_to_text, text_from_text, text_to_text};
+use crate::imaging::doc::{Content, Document, Layer, LayerId, TextFont, TextLayer};
+use crate::BK_OK;
+use std::os::raw::c_char;
+
+/// A font file for a text layer: `len` bytes of a TrueType or OpenType file at `data`, and the face in it (0 for a
+/// single font).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkImgTextFont {
+    /// The file's bytes.
+    pub data: *const u8,
+    /// See `data`.
+    pub len: usize,
+    /// The face (0 for a file of one font).
+    pub face: u32,
+}
+
+/// The font a pointer gives (null: the built-in one), sharing the bytes of an equal font the document already uses.
+fn font_in(d: &Document, f: *const BkImgTextFont) -> Result<TextFont, i32> {
+    // SAFETY: the caller promises a non-null pointer is valid for reads.
+    let Some(f) = (unsafe { f.as_ref() }).copied() else { return Ok(TextFont::builtin()) };
+    let b = input(f.data, f.len, "font data")?;
+    for id in d.ids() {
+        if let Some(Content::Text(t)) = d.layer(id).map(|l| &l.content) {
+            if t.font.face() == f.face && t.font.data() == b {
+                return Ok(t.font.clone());
+            }
+        }
+    }
+    TextFont::from_bytes(b, f.face).map_err(ierr)
+}
+
+fn text_of(d: &Document, id: u64) -> Result<&TextLayer, i32> {
+    match d.layer(LayerId::from_u64(id)).map(|l| &l.content) {
+        Some(Content::Text(t)) => Ok(t),
+        Some(_) => Err(bad(format!("layer {id} is not a text layer"))),
+        None => Err(bad(format!("the document has no layer {id}"))),
+    }
+}
+
+/// Bytes handed out (free with `bk_buffer_free`).
+fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
+    let od = out(data, "the data")?;
+    let ol = out(len, "the length")?;
+    let b = b.into_boxed_slice();
+    *ol = b.len();
+    *od = Box::into_raw(b) as *mut u8;
+    Ok(BK_OK)
+}
+
+/// Adds a text layer at `new`'s place: its text and settings from `settings` (`text`, `size`, `color`, `line_spacing`,
+/// `align`, `placement`, `antialias`; each optional, null with 0 for all the defaults: the built-in font at 32
+/// pixels, opaque black, left aligned at the canvas's origin), in `font` (null: the built-in font). `*id` gets the
+/// new layer's id. A step named `"add text"` when the history is on.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_add_text(
+    doc: *mut BkImgDoc,
+    new: *const BkImgNewLayer,
+    settings: *const c_char,
+    len: usize,
+    font: *const BkImgTextFont,
+    id: *mut u64,
+) -> i32 {
+    irun(|| {
+        let f = with_doc_value(doc, |d| font_in(d, font))?;
+        let mut t = TextLayer::new("");
+        t.font = f;
+        if let Some(s) = opt_text(settings, len, "text settings")? {
+            t = text_from_text(s, t).map_err(terr)?;
+        }
+        Ok(crate::ffi_imaging_doc::add_layer(doc, new, |name| Ok(Layer::text(&name, t)), id))
+    })
+}
+
+/// A value read from a document.
+fn with_doc_value<T>(doc: *const BkImgDoc, f: impl FnOnce(&Document) -> Result<T, i32>) -> Result<T, i32> {
+    let mut v = None;
+    let r = with_doc(doc, |d| {
+        v = Some(f(d)?);
+        Ok(BK_OK)
+    });
+    v.ok_or(r)
+}
+
+/// Changes a text layer's text and settings: the keys `settings` gives (as `bk_img_doc_add_text` reads them) change,
+/// the others stay. A step named `"edit text"` when the history is on (none when nothing changes).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_set_text(doc: *mut BkImgDoc, id: u64, settings: *const c_char, len: usize) -> i32 {
+    with_hist(doc, |h| {
+        let t = text_of(h.document(), id)?.clone();
+        let t = match opt_text(settings, len, "text settings")? {
+            Some(s) => text_from_text(s, t).map_err(terr)?,
+            None => t,
+        };
+        h.set_text(LayerId::from_u64(id), t).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Changes a text layer's font (null: the built-in one). A step named `"edit text"` when the history is on.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_set_text_font(doc: *mut BkImgDoc, id: u64, font: *const BkImgTextFont) -> i32 {
+    with_hist(doc, |h| {
+        let mut t = text_of(h.document(), id)?.clone();
+        t.font = font_in(h.document(), font)?;
+        h.set_text(LayerId::from_u64(id), t).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// A text layer's text and settings as text (`{"text": ..., "size": ...}`, settings at their defaults left out;
+/// free with `bk_buffer_free`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_text(doc: *const BkImgDoc, id: u64, data: *mut *mut u8, len: *mut usize) -> i32 {
+    with_doc(doc, |d| {
+        let t = text_to_text(text_of(d, id)?).map_err(terr)?;
+        bytes_out(t.into_bytes(), data, len)
+    })
+}
+
+/// A text layer's font: a copy of its file's bytes (free with `bk_buffer_free`), its face into `*face` and into
+/// `*builtin` 1 for the built-in font (whose bytes are given too), else 0. `face` and `builtin` may be null.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_text_font(
+    doc: *const BkImgDoc,
+    id: u64,
+    data: *mut *mut u8,
+    len: *mut usize,
+    face: *mut u32,
+    builtin: *mut u8,
+) -> i32 {
+    with_doc(doc, |d| {
+        let f = &text_of(d, id)?.font;
+        crate::ffi_collide::put(face, f.face());
+        crate::ffi_collide::put(builtin, f.is_builtin() as u8);
+        bytes_out(f.data().to_vec(), data, len)
+    })
+}
+
+/// Where a text layer's lines go in text space, as text: `ascent`, `descent`, `line_height` and `lines` (each line's
+/// `start` and `end`, byte offsets in the text, `x`, `width`, `baseline` and `carets`); free with `bk_buffer_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_text_layout(
+    doc: *const BkImgDoc,
+    id: u64,
+    data: *mut *mut u8,
+    len: *mut usize,
+) -> i32 {
+    with_doc(doc, |d| {
+        let l = text_of(d, id)?.layout().map_err(ierr)?;
+        bytes_out(layout_to_text(&l).map_err(terr)?.into_bytes(), data, len)
+    })
+}
+
+/// Turns a text layer into a pixel layer of the pixels it draws. A step named `"rasterize"` when the history is on.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_rasterize(doc: *mut BkImgDoc, id: u64) -> i32 {
+    with_hist(doc, |h| {
+        text_of(h.document(), id)?;
+        h.rasterize(LayerId::from_u64(id)).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}

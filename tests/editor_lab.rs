@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, and layer transforms, 2d2). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, and text layers, 2d3). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -121,6 +121,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "selection/masked.png",
             "selection/selection.png",
             "selection/session.json",
+            "text/session.json",
+            "text/text.bkimage",
+            "text/text.png",
             "transforms/redone.png",
             "transforms/session.json",
             "transforms/transformed.png",
@@ -249,7 +252,25 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         ]
     );
     assert!(lines[n + 76].starts_with("session.json: ") && lines[n + 76].ends_with(" bytes, 16 entries"));
-    assert_eq!(lines[n + 77..], ["played back: the same document"]);
+    assert_eq!(lines[n + 77], "played back: the same document");
+    // text layers (2d3)
+    assert_eq!(
+        lines[n + 78..n + 88],
+        [
+            "add a title: shows 120x54 at 100,16",
+            "add a note, skewed: shows 78x15 at 221,158",
+            "edit the title: 2 lines, 24 carets",
+            "move the note: shows 78x15 at 215,162",
+            "flip the title: shows 155x68 at 83,16",
+            "turn the canvas: 200x320, 47516 bytes kept",
+            "rasterize the note: pixels",
+            "steps: add text, add text, edit text, move, flip layer horizontal, rotate canvas 90, rasterize",
+            "undone twice, redone once: 6 to undo",
+            "text.bkimage: version 2, reads back as the same document",
+        ]
+    );
+    assert!(lines[n + 88].starts_with("session.json: ") && lines[n + 88].ends_with(" bytes, 10 entries"));
+    assert_eq!(lines[n + 89..], ["played back: the same document"]);
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;
     assert_eq!((sel.width(), sel.height(), sel.format()), (320, 200, brightkiln::imaging::PixelFormat::GREY8));
     assert!(ta == tb, "the files differ between one thread and all");

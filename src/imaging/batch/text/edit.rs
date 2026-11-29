@@ -8,7 +8,7 @@ use crate::imaging::batch::Anchor;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Parts, Resampling,
-    Sample, Shape, ShapeKind, Spread, StrokeTool, TextAlign, TextLayer, Wand,
+    Sample, Shape, ShapeKind, Spread, StrokeTool, TextAlign, TextLayer, TextLayout, Wand,
 };
 use crate::imaging::path::{Cap, Join, LineStyle};
 use crate::imaging::resample::{Affine, Sampler};
@@ -459,4 +459,82 @@ pub(crate) fn text_settings_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
     o.opt("placement", &mut m, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     v.placement = Affine { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
     o.opt("antialias", &mut v.antialias, &d.antialias);
+}
+
+/// A text layer's text and settings: `text` and the settings of [`text_settings_fields`], each optional.
+fn text_all_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
+    o.opt("text", &mut v.text, &String::new());
+    text_settings_fields(o, v);
+}
+
+/// A text layer's text and settings from option text, starting from `v` (keys left out keep its values; the font
+/// stays).
+pub(crate) fn text_from_text(text: &str, v: TextLayer) -> Result<TextLayer, DataError> {
+    read_obj(text, v, text_all_fields)
+}
+
+/// A text layer's text and settings as option text (those at their defaults left out).
+pub(crate) fn text_to_text(v: &TextLayer) -> Result<String, DataError> {
+    super::doc::write_obj(v, text_all_fields)
+}
+
+/// A text layout's line, as text.
+#[derive(Clone, Debug, Default)]
+struct LineT {
+    start: u64,
+    end: u64,
+    x: f64,
+    width: f64,
+    baseline: f64,
+    carets: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct LayoutT {
+    ascent: f64,
+    descent: f64,
+    line_height: f64,
+    lines: Vec<LineT>,
+}
+
+fn line_fields(o: &mut Obj<'_, '_, '_>, v: &mut LineT) {
+    o.req("start", &mut v.start);
+    o.req("end", &mut v.end);
+    o.req("x", &mut v.x);
+    o.req("width", &mut v.width);
+    o.req("baseline", &mut v.baseline);
+    o.req("carets", &mut v.carets);
+}
+
+fn layout_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayoutT) {
+    o.req("ascent", &mut v.ascent);
+    o.req("descent", &mut v.descent);
+    o.req("line_height", &mut v.line_height);
+    o.req("lines", &mut v.lines);
+}
+
+super::io::text_struct!(LineT, line_fields);
+super::io::text_struct!(LayoutT, layout_fields);
+
+/// A text layout as text (`{"ascent", "descent", "line_height", "lines": [{"start", "end", "x", "width", "baseline",
+/// "carets"}]}`).
+pub(crate) fn layout_to_text(l: &TextLayout) -> Result<String, DataError> {
+    let v = LayoutT {
+        ascent: l.ascent,
+        descent: l.descent,
+        line_height: l.line_height,
+        lines: l
+            .lines
+            .iter()
+            .map(|n| LineT {
+                start: n.start as u64,
+                end: n.end as u64,
+                x: n.x,
+                width: n.width,
+                baseline: n.baseline,
+                carets: n.carets.clone(),
+            })
+            .collect(),
+    };
+    super::doc::write_obj(&v, layout_fields)
 }

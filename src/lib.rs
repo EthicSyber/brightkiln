@@ -182,6 +182,8 @@ mod ffi_imaging_doc_select;
 pub use ffi_imaging_doc_select::*;
 mod ffi_imaging_doc_xform;
 pub use ffi_imaging_doc_xform::*;
+mod ffi_imaging_doc_text;
+pub use ffi_imaging_doc_text::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

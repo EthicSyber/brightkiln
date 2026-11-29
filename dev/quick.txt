@@ -1,6 +1,6 @@
-# piece 2d3a (0.34): text layers in Rust (TextLayer, TextFont, drawing from swash's outlines through the in-house
-# rasterizer, the history, layer transforms and canvas geometry, tools refusing them, rasterize, .bkimage version 2,
-# OpenRaster and PSD baking, scripts), and a 2a2 fix (a replace's kept ids read from script text).
+# piece 2d3b (0.34): text layers from C (bk_img_doc_add_text, _set_text, _set_text_font, _text, _text_font,
+# _text_layout, _rasterize) and Python (Document.add_text, ...), the guide's examples, editor_lab in all three
+# languages. With 2d3a's text layers in Rust (drawing, history, transforms, geometry, files, scripts).
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -13,10 +13,11 @@
 lib imaging::doc
 lib imaging::batch::text
 lib imaging::path
-lib text
+lib ffi_imaging_doc
 doc imaging/doc
 doc EditorGuide
 test imaging_doc_text
+test ffi_imaging_doc_text
 test imaging_doc_xform
 test imaging_doc_geom
 test imaging_doc_fill
@@ -29,7 +30,6 @@ test imaging_doc_file
 test imaging_doc_ora
 test imaging_doc_psd
 test imaging_path
-test imaging_path_stroke
 test ffi_imaging_doc
 test ffi_imaging_doc_file
 test ffi_imaging_doc_xform
@@ -37,6 +37,7 @@ test ffi_imaging_doc_geom
 test ffi_imaging_doc_script
 test ffi_imaging_doc_history
 test editor_lab
+pytest test_imaging_doc_text.py
 pytest test_imaging_doc_xform.py
 pytest test_imaging_doc_geom.py
 pytest test_imaging_doc_script.py

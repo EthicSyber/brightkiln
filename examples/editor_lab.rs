@@ -54,7 +54,8 @@ use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
     self, Brush, Combine, Command, Content, Document, ExportOptions, Fill, Gradient, GradientKind, History, Layer,
     LayerExportOptions, LayerId, LayerMask, OraOptions, Parts, PsdOptions, RenderOptions, Renderer, Resampling, Sample,
-    SaveOptions, Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, Tip, Wand,
+    SaveOptions, Script, SelectOp, Shape, ShapeKind, Spread, Stroke, StrokePoint, StrokeTool, TextAlign, TextLayer,
+    Tip, Wand,
 };
 use brightkiln::imaging::path::{Cap, Join, LineStyle};
 use brightkiln::imaging::resample::{Affine, Projective, Sampler};
@@ -175,6 +176,7 @@ fn kind(l: &Layer) -> &'static str {
         Content::Pixels { .. } => "pixels",
         Content::Group { .. } => "group",
         Content::Adjustment(_) => "adjustment",
+        Content::Text(_) => "text",
         _ => "other",
     }
 }
@@ -240,6 +242,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     painting(&build().map_err(e)?, out, threads, &mut lines)?;
     geometry(&build().map_err(e)?, out, threads, &mut lines)?;
     transforms(&build().map_err(e)?, out, threads, &mut lines)?;
+    texts(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -802,6 +805,79 @@ fn transforms(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String
     h.redo().map_err(e)?;
     lines.push(format!("undone three times, redone once: {} to undo", h.undo_count()));
     save(&dir.join("redone.png"), &h.document().flatten(&o).map_err(e)?)?;
+    let script = h.take_script().ok_or("not recording")?;
+    let path = dir.join("session.json");
+    script.save(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    lines.push(format!("session.json: {size} bytes, {} entries", script.len()));
+    let back = Script::load(&path, &Default::default()).map_err(|e| e.to_string())?;
+    let mut played = doc.clone();
+    back.play_document(&mut played, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if played == *h.document() { "the same" } else { "another" };
+    lines.push(format!("played back: {same} document"));
+    Ok(())
+}
+
+/// The lines and carets of a text layer, as a line.
+fn laid_out(what: &str, h: &History, id: LayerId) -> Result<String, String> {
+    let Some(Content::Text(t)) = h.document().layer(id).map(|l| &l.content) else {
+        return Err(format!("{what}: not a text layer"));
+    };
+    let l = t.layout().map_err(|e| e.to_string())?;
+    let carets: usize = l.lines.iter().map(|n| n.carets.len()).sum();
+    Ok(format!("{what}: {} lines, {carets} carets", l.lines.len()))
+}
+
+/// Text layers (2d3): a title and a note added, edited, moved, flipped and turned with the canvas, one rasterized,
+/// undone and redone, saved as a version 2 `.bkimage`, played back.
+fn texts(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("text");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.record_hashed();
+    let both = Parts::Both;
+    let mut title = TextLayer::new("brightkiln\neditor lab");
+    (title.size, title.color, title.align) = (28.0, [1.0, 0.95, 0.8, 1.0], TextAlign::Centre);
+    title.placement = Affine::translate(160.0, 12.0);
+    let t = h.push(Layer::text("title", title)).map_err(e)?;
+    lines.push(shows("add a title", &h, t, both)?);
+    let mut note = TextLayer::new("Hills at dusk");
+    (note.size, note.color, note.align) = (14.0, [0.1, 0.1, 0.2, 0.85], TextAlign::Right);
+    note.placement = Affine { a: 1.0, b: -0.125, c: 300.0, d: 0.0625, e: 1.0, f: 160.0 };
+    let n = h.push(Layer::text("note", note)).map_err(e)?;
+    lines.push(shows("add a note, skewed", &h, n, both)?);
+    h.edit(t, |l| {
+        if let Content::Text(t) = &mut l.content {
+            (t.text, t.line_spacing) = ("brightkiln\nimage editor".into(), 1.25);
+        }
+    })
+    .map_err(e)?;
+    lines.push(laid_out("edit the title", &h, t)?);
+    h.translate(n, -6, 4, both).map_err(e)?;
+    lines.push(shows("move the note", &h, n, both)?);
+    h.orient_layer(t, Orientation::MirrorHorizontal, both).map_err(e)?;
+    lines.push(shows("flip the title", &h, t, both)?);
+    h.orient(Orientation::Rotate90).map_err(e)?;
+    lines.push(canvas_line("turn the canvas", &h));
+    h.rasterize(n).map_err(e)?;
+    lines.push(format!("rasterize the note: {}", kind(h.document().layer(n).ok_or("no note")?)));
+    save(&dir.join("text.png"), &h.document().flatten(&o).map_err(e)?)?;
+    let names: Vec<String> = h.steps().iter().map(|s| s.name.clone()).collect();
+    lines.push(format!("steps: {}", names.join(", ")));
+    for _ in 0..2 {
+        h.undo().map_err(e)?;
+    }
+    h.redo().map_err(e)?;
+    lines.push(format!("undone twice, redone once: {} to undo", h.undo_count()));
+    let file = h.document().to_bkimage(&SaveOptions { threads, ..Default::default() }).map_err(e)?;
+    fs::write(dir.join("text.bkimage"), &file).map_err(|e| e.to_string())?;
+    let version = u16::from_le_bytes([file[20], file[21]]);
+    let back = doc::load(&file, &Default::default()).map_err(e)?.document;
+    let same = if back == *h.document() { "the same" } else { "another" };
+    lines.push(format!("text.bkimage: version {version}, reads back as {same} document"));
     let script = h.take_script().ok_or("not recording")?;
     let path = dir.join("session.json");
     script.save(&path, &Default::default()).map_err(|e| e.to_string())?;

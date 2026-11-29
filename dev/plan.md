@@ -123,7 +123,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    perspective through a new `resample::project`, move, layer flips and turns, the selection's contents, the
    selection itself moved and transformed): **Done** (from aea2a1f); 2d3 text layers, in two tarballs in one chat
    (from ce7c3f6): 2d3a the Rust model, drawing, history, transforms, geometry, tools, files and scripts: **Done**;
-   2d3b C, Python, the docs' examples and the demo. Choices made for 2d3 (from ce7c3f6): lines break at `\n` only (no
+   2d3b C, Python, the docs' examples and the demo: **Done**. Choices made for 2d3 (from ce7c3f6): lines break at `\n` only (no
    box width: wrapping needs 0.35's line breaking); the placement's origin is the alignment point at the top of the
    first line; bk_sans is the only built-in font (characters it lacks draw its glyph 0); `.bkimage` keeps the
    settings and fonts, not the drawn pixels (drawn again on reading); control characters other than `\n` refused;
@@ -174,9 +174,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **2d3b** (text layers from C and Python, the guide's examples, editor_lab in all three languages), in this
-chat on top of 2d3a; then 2e in a fresh chat; each sub-piece checked with `scripts/test_quick.sh`, and
-`scripts/test_all.sh` once the whole of piece 2 is done (after 2e), then push.
+Next: **2e** (0.33's filters on layers inside the selection, previews on a thread with cancel and progress), in a
+fresh chat from 2d3b's commit; checked with `scripts/test_quick.sh`, then `scripts/test_all.sh` once (the whole of
+piece 2 is done), then push.
 
 ## How pieces go (from 0.33)
 
@@ -399,4 +399,7 @@ Carried as they were at the release; the imaging points are where the editor may
   `Document::orient` and other inverse maps outside a history may leave a placement a rounding (under 1e-9)
   apart; the history puts it back exactly. Fonts in scripts are written at every use (inline or a file each time
   the same file). The step hash counts a text layer's drawn tiles, so 0.35's redrawing will need a script version.
-  Python's `Layer.kind` reads a text layer as `"other"` until 2d3b.
+- 2d3b: C and Python give text and settings as JSON text (a dict in Python) and a font as a file's bytes each time
+  (shared when the document already uses equal bytes and face; no font handles). `bk_img_doc_text` leaves out the
+  font (`bk_img_doc_text_font` gives its bytes). Setting a text layer's offset through `bk_img_doc_layer_set_info`
+  (Python's `Layer.offset`) changes nothing: its placement moves it (`bk_img_doc_translate`).

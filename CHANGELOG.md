@@ -377,6 +377,19 @@
   (the text holds them only in the command's `ids`), while the same script played from memory kept them, so a
   script played while recording could read back to a document of other ids; reading a replace now gives its layers
   their recorded ids.
+- **Image editor**, piece 2d3b: text layers from C and Python, and the demo. C: `bk_img_doc_add_text` (text and
+  settings as JSON text, `{"text", "size", "color", "line_spacing", "align", "placement" (six numbers),
+  "antialias"}`; a font as `BkImgTextFont`, a file's bytes and face, null for bk_sans; a font the document already
+  uses is shared), `bk_img_doc_set_text` (the keys given change), `bk_img_doc_set_text_font`, `bk_img_doc_text`,
+  `bk_img_doc_text_font`, `bk_img_doc_text_layout` (lines, baselines and carets as JSON) and
+  `bk_img_doc_rasterize`; `bk_img_doc_layer_pixels` gives a text layer's drawn pixels. Python:
+  `Document.add_text`, `set_text`, `set_text_font` (a font file's bytes or path), `text`, `text_settings`,
+  `text_font`, `text_layout`, `rasterize`, and `Layer.kind` `"text"`. Tests: C and Rust sessions give the same
+  `.bkimage` bytes and steps at both depths, the text, font and layout read back, one font given twice kept once,
+  bad values and handles fail cleanly; the Python calls with the history, files, scripts and bad values.
+  `docs/editor.md`'s "Text layers" gains Python and C examples, `docs/c-api.md` and `docs/reference.md` list the
+  calls; editor_lab adds a title and a skewed note, edits, moves, flips, turns the canvas with them and rasterizes
+  one, saves a version 2 `.bkimage` and plays the hashed session back, in all three languages.
 
 ## 0.33.0 (2026-11-25)
 

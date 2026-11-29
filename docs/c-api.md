@@ -3504,6 +3504,15 @@ The reference list (every `bk_img_` function, grouped):
   (resampled), `bk_img_doc_orient_layer` (EXIF orientation 1 to 8, exact), `bk_img_doc_move_selected` and
   `bk_img_doc_transform_selected` (the selection's contents, the selection with them), `bk_img_doc_select_translate`
   and `bk_img_doc_select_transform` (the selection itself).
+- Text layers (0.34 2d3; a step of the history each; text and settings as JSON text: `text`, `size`, `color`,
+  `line_spacing`, `align` (`left`, `centre`, `right`), `placement` (six doubles `a, b, c, d, e, f`: `x' = a·x + b·y
+  + c`, `y' = d·x + e·y + f`, text space to canvas) and `antialias`; a font as `BkImgTextFont`, a TrueType or
+  OpenType file's bytes and face, null for the built-in bk_sans; bytes out freed with `bk_buffer_free`):
+  `bk_img_doc_add_text`, `bk_img_doc_set_text` (the keys given change), `bk_img_doc_set_text_font`,
+  `bk_img_doc_text` (text and settings), `bk_img_doc_text_font` (the file's bytes, face and whether it is built in),
+  `bk_img_doc_text_layout` (lines, baselines and carets in text space) and `bk_img_doc_rasterize` (a pixel layer
+  of the pixels it draws). A text layer's `BkImgLayerInfo.kind` is `BK_IMG_LAYER_TEXT`, with the place and size of
+  the pixels it draws, and `bk_img_doc_layer_pixels` gives a copy of them.
 - A document's files (0.34; options as JSON text, threads and the cancel flag from the control; bytes freed with
   `bk_buffer_free`; `BkImgLoaded` with `BK_IMG_DOC_BKIMAGE`, `BK_IMG_DOC_OPENRASTER`, `BK_IMG_DOC_PSD` or
   `BK_IMG_DOC_IMAGE` and the image's `BK_IMG_FORMAT_*`; warnings through `bk_img_warning`): `bk_img_doc_load`,

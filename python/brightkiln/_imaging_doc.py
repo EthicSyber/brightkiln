@@ -199,6 +199,54 @@ for _n, _a in {
     _fn.restype, _fn.argtypes = c_int32, _a
 
 
+class _TextFont(Structure):
+    _fields_ = [("data", c_void_p), ("len", c_size_t), ("face", c_uint32)]
+
+
+for _n, _a in {
+    "bk_img_doc_add_text": [_P, _N, _B, _S, POINTER(_TextFont), _PQ],
+    "bk_img_doc_set_text": [_P, c_uint64, _B, _S],
+    "bk_img_doc_set_text_font": [_P, c_uint64, POINTER(_TextFont)],
+    "bk_img_doc_text": [_P, c_uint64, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_doc_text_font": [_P, c_uint64, POINTER(POINTER(c_uint8)), _PS, POINTER(c_uint32), POINTER(c_uint8)],
+    "bk_img_doc_text_layout": [_P, c_uint64, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_doc_rasterize": [_P, c_uint64],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+
+
+def _font(font, face):
+    """A font for the C calls: None (the built-in one), or a font file's bytes or path; with what keeps its bytes
+    alive."""
+    if font is None:
+        return None, None
+    if isinstance(font, (str, _os.PathLike)):
+        with open(font, "rb") as f:
+            font = f.read()
+    b = bytes(font)
+    buf = ctypes.create_string_buffer(b, len(b))
+    return ctypes.byref(_TextFont(ctypes.cast(buf, c_void_p), len(b), int(face))), buf
+
+
+def _text_settings(text, size, color, align, line_spacing, placement, antialias):
+    """A text layer's settings as the C calls read them (None: left out)."""
+    s = {"text": text, "size": size, "line_spacing": line_spacing, "align": align, "antialias": antialias}
+    s = {k: v for k, v in s.items() if v is not None}
+    if color is not None:
+        s["color"] = [float(c) for c in color]
+    if placement is not None:
+        p = [float(v) for v in placement]
+        if len(p) != 6:
+            raise ValueError("a placement is six numbers (a, b, c, d, e, f)")
+        s["placement"] = p
+    if "size" in s:
+        s["size"] = float(s["size"])
+    if "line_spacing" in s:
+        s["line_spacing"] = float(s["line_spacing"])
+    return s
+
+
 def _matrix(projective):
     """A map's nine numbers: an `imaging.Projective` or nine numbers."""
     if isinstance(projective, Projective):
@@ -304,7 +352,7 @@ for _n in ("bk_img_doc_live_handles", "bk_img_renderer_live_handles", "bk_img_la
 BLEND_MODES = ("normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn",
                "hard_light", "soft_light", "difference", "exclusion", "add", "subtract", "divide", "hue",
                "saturation", "color", "luminosity")
-_KINDS = {1: "pixels", 2: "group", 3: "adjustment"}
+_KINDS = {1: "pixels", 2: "group", 3: "adjustment", 4: "text"}
 _ORIENTATIONS = {"normal": 1, "mirror_horizontal": 2, "rotate180": 3, "mirror_vertical": 4, "transpose": 5,
                  "rotate90": 6, "transverse": 7, "rotate270": 8}
 _DEPTHS = {8: 0, 16: 1}
@@ -1036,6 +1084,71 @@ class Document:
         m = _doubles(_matrix(projective), 9, "a projective map")
         _check(_L.bk_img_doc_select_transform(self._handle, m, 1 if nearest else 0))
 
+    # ------------------------------------------------------------------ text layers (2d3)
+
+    def add_text(self, text="", font=None, face=0, size=32.0, color=(0.0, 0.0, 0.0, 1.0), align="left",
+                 line_spacing=1.0, placement=None, antialias=True, name="", parent=None, index=None):
+        """Adds a text layer: `text` (lines break at "\\n"), in `font` (None: the built-in bk_sans; the bytes or the
+        path of a TrueType or OpenType file, with `face` for a collection) at `size` pixels per em, `color` (RGBA,
+        0 to 1), `align` ("left", "centre", "right" about the origin, the top of the first line), `line_spacing`
+        (a factor of the font's line height), `placement` (six numbers ``(a, b, c, d, e, f)``: x' = a·x + b·y + c,
+        y' = d·x + e·y + f, text space to canvas; None: the identity) and `antialias`. One step named "add text"."""
+        n = self._place(parent, index, name)
+        t = _text(_text_settings(text, size, color, align, line_spacing, placement, antialias))
+        f, _keep = _font(font, face)
+        id_ = c_uint64()
+        _check(_L.bk_img_doc_add_text(self._handle, ctypes.byref(n), t, len(t), f, ctypes.byref(id_)))
+        return Layer(self, id_.value)
+
+    def set_text(self, layer, text=None, size=None, color=None, align=None, line_spacing=None, placement=None,
+                 antialias=None):
+        """Changes a text layer's text and settings: those given change, the others stay. One step named
+        "edit text" (none when nothing changes)."""
+        t = _text(_text_settings(text, size, color, align, line_spacing, placement, antialias))
+        _check(_L.bk_img_doc_set_text(self._handle, _layer_id(layer), t, len(t)))
+
+    def set_text_font(self, layer, font=None, face=0):
+        """Changes a text layer's font (None: the built-in one; else the bytes or path of a font file)."""
+        f, _keep = _font(font, face)
+        _check(_L.bk_img_doc_set_text_font(self._handle, _layer_id(layer), f))
+
+    def text(self, layer):
+        """A text layer's text."""
+        return self.text_settings(layer).get("text", "")
+
+    def text_settings(self, layer):
+        """A text layer's text and settings as a dict (``{"text": ..., "size": ..., ...}``; settings at their
+        defaults left out)."""
+        return self._json_out(_L.bk_img_doc_text, layer)
+
+    def text_font(self, layer):
+        """A text layer's font: ``(bytes of its file, face, built in)``."""
+        d, n, face, builtin = POINTER(c_uint8)(), c_size_t(), c_uint32(), c_uint8()
+        _check(_L.bk_img_doc_text_font(self._handle, _layer_id(layer), ctypes.byref(d), ctypes.byref(n),
+                                       ctypes.byref(face), ctypes.byref(builtin)))
+        try:
+            return ctypes.string_at(d, n.value), face.value, bool(builtin.value)
+        finally:
+            _L.bk_buffer_free(d, n.value)
+
+    def text_layout(self, layer):
+        """Where a text layer's lines go in text space: a dict of ``ascent``, ``descent``, ``line_height`` and
+        ``lines`` (each with ``start`` and ``end``, byte offsets in the text's UTF-8, ``x``, ``width``,
+        ``baseline`` and ``carets``)."""
+        return self._json_out(_L.bk_img_doc_text_layout, layer)
+
+    def rasterize(self, layer):
+        """Turns a text layer into a pixel layer of the pixels it draws. One step named "rasterize"."""
+        _check(_L.bk_img_doc_rasterize(self._handle, _layer_id(layer)))
+
+    def _json_out(self, fn, layer):
+        d, n = POINTER(c_uint8)(), c_size_t()
+        _check(fn(self._handle, _layer_id(layer), ctypes.byref(d), ctypes.byref(n)))
+        try:
+            return _json.loads(ctypes.string_at(d, n.value).decode("utf-8"))
+        finally:
+            _L.bk_buffer_free(d, n.value)
+
     # ---------------------------------------------------------------- files (1b1)
 
     @classmethod
@@ -1189,7 +1302,7 @@ class Layer:
 
     @property
     def kind(self):
-        """``"pixels"``, ``"group"`` or ``"adjustment"``."""
+        """``"pixels"``, ``"group"``, ``"adjustment"`` or ``"text"``."""
         return _KINDS.get(self._info().kind, "other")
 
     @property
@@ -1260,7 +1373,7 @@ class Layer:
 
     @property
     def offset(self):
-        """Pixel layers: ``(x, y)`` of the top-left pixel on the canvas."""
+        """Pixel layers: ``(x, y)`` of the top-left pixel on the canvas (text layers: of the pixels they draw)."""
         i = self._info()
         return (i.x, i.y)
 
@@ -1271,7 +1384,7 @@ class Layer:
 
     @property
     def size(self):
-        """Pixel layers: the size of the pixels (``(0, 0)`` for other kinds)."""
+        """Pixel layers: the size of the pixels (text layers: of those they draw; ``(0, 0)`` for other kinds)."""
         i = self._info()
         return (i.width, i.height)
 
@@ -1296,7 +1409,8 @@ class Layer:
 
     @property
     def pixels(self):
-        """Pixel layers: a copy of the `Raster` (tiles shared); set a `Raster` to replace it."""
+        """Pixel layers: a copy of the `Raster` (tiles shared); set a `Raster` to replace it. Text layers: a copy of
+        the pixels they draw (read only)."""
         h = c_void_p()
         _check(_L.bk_img_doc_layer_pixels(self._doc._handle, self._id, ctypes.byref(h)))
         return Raster._adopt(h.value)

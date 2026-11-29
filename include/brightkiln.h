@@ -7690,6 +7690,25 @@ typedef struct {
   size_t len;
 } BkImgLayerFile;
 
+/**
+ * A font file for a text layer: `len` bytes of a TrueType or OpenType file at `data`, and the face in it (0 for a
+ * single font).
+ */
+typedef struct {
+  /**
+   * The file's bytes.
+   */
+  const uint8_t *data;
+  /**
+   * See `data`.
+   */
+  size_t len;
+  /**
+   * The face (0 for a file of one font).
+   */
+  uint32_t face;
+} BkImgTextFont;
+
 #if defined(BK_WINDOW)
 /**
  * Called for each input event (of the window running the loop and of every window with a frame callback; see
@@ -16334,9 +16353,11 @@ int32_t bk_img_doc_layer_name(const BkImgDoc *doc,
 int32_t bk_img_doc_layer_set_name(BkImgDoc *doc, uint64_t id, const char *name, size_t len);
 
 /**
- * A copy of a pixel layer's raster (its tiles shared), as a new handle.
+ * A copy of a pixel layer's raster, or of the pixels a text layer draws (its tiles shared), as a new handle.
  */
-int32_t bk_img_doc_layer_pixels(const BkImgDoc *doc, uint64_t id, BkImgRaster **raster);
+int32_t bk_img_doc_layer_pixels(const BkImgDoc *doc,
+                                uint64_t id,
+                                BkImgRaster **raster);
 
 /**
  * Replaces a pixel layer's raster with a copy of `raster` (converted to the document's format).
@@ -17237,6 +17258,70 @@ int32_t bk_img_doc_select_translate(BkImgDoc *doc, int32_t dx, int32_t dy);
 int32_t bk_img_doc_select_transform(BkImgDoc *doc,
                                     const double *map,
                                     uint8_t nearest);
+
+/**
+ * Adds a text layer at `new`'s place: its text and settings from `settings` (`text`, `size`, `color`, `line_spacing`,
+ * `align`, `placement`, `antialias`; each optional, null with 0 for all the defaults: the built-in font at 32
+ * pixels, opaque black, left aligned at the canvas's origin), in `font` (null: the built-in font). `*id` gets the
+ * new layer's id. A step named `"add text"` when the history is on.
+ */
+int32_t bk_img_doc_add_text(BkImgDoc *doc,
+                            const BkImgNewLayer *new_,
+                            const char *settings,
+                            size_t len,
+                            const BkImgTextFont *font,
+                            uint64_t *id);
+
+/**
+ * Changes a text layer's text and settings: the keys `settings` gives (as `bk_img_doc_add_text` reads them) change,
+ * the others stay. A step named `"edit text"` when the history is on (none when nothing changes).
+ */
+int32_t bk_img_doc_set_text(BkImgDoc *doc,
+                            uint64_t id,
+                            const char *settings,
+                            size_t len);
+
+/**
+ * Changes a text layer's font (null: the built-in one). A step named `"edit text"` when the history is on.
+ */
+int32_t bk_img_doc_set_text_font(BkImgDoc *doc,
+                                 uint64_t id,
+                                 const BkImgTextFont *font);
+
+/**
+ * A text layer's text and settings as text (`{"text": ..., "size": ...}`, settings at their defaults left out;
+ * free with `bk_buffer_free`).
+ */
+int32_t bk_img_doc_text(const BkImgDoc *doc,
+                        uint64_t id,
+                        uint8_t **data,
+                        size_t *len);
+
+/**
+ * A text layer's font: a copy of its file's bytes (free with `bk_buffer_free`), its face into `*face` and into
+ * `*builtin` 1 for the built-in font (whose bytes are given too), else 0. `face` and `builtin` may be null.
+ */
+int32_t bk_img_doc_text_font(const BkImgDoc *doc,
+                             uint64_t id,
+                             uint8_t **data,
+                             size_t *len,
+                             uint32_t *face,
+                             uint8_t *builtin);
+
+/**
+ * Where a text layer's lines go in text space, as text: `ascent`, `descent`, `line_height` and `lines` (each line's
+ * `start` and `end`, byte offsets in the text, `x`, `width`, `baseline` and `carets`); free with `bk_buffer_free`.
+ */
+int32_t bk_img_doc_text_layout(const BkImgDoc *doc,
+                               uint64_t id,
+                               uint8_t **data,
+                               size_t *len);
+
+/**
+ * Turns a text layer into a pixel layer of the pixels it draws. A step named `"rasterize"` when the history is on.
+ */
+int32_t bk_img_doc_rasterize(BkImgDoc *doc,
+                             uint64_t id);
 
 #if defined(BK_GPU)
 /**

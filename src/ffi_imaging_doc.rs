@@ -266,7 +266,7 @@ fn rect_in(p: *const BkImgRect, w: u32, h: u32) -> Result<Rect, i32> {
     Ok(Rect { x: c.x as i32, y: c.y as i32, w: c.w as i32, h: c.h as i32 })
 }
 
-fn add_layer(
+pub(crate) fn add_layer(
     doc: *mut BkImgDoc,
     new: *const BkImgNewLayer,
     layer: impl FnOnce(String) -> Result<Layer, i32>,
@@ -607,12 +607,12 @@ pub unsafe extern "C" fn bk_img_doc_layer_set_name(
     })
 }
 
-/// A copy of a pixel layer's raster (its tiles shared), as a new handle.
+/// A copy of a pixel layer's raster, or of the pixels a text layer draws (its tiles shared), as a new handle.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_layer_pixels(doc: *const BkImgDoc, id: u64, raster: *mut *mut BkImgRaster) -> i32 {
-    with_doc(doc, |d| match &layer_of(d, id)?.content {
-        Content::Pixels { raster: r, .. } => new_render(r.clone(), raster),
-        _ => Err(bad(format!("layer {id} holds no pixels"))),
+    with_doc(doc, |d| match layer_of(d, id)?.content.placed() {
+        Some((r, _, _)) => new_render(r.clone(), raster),
+        None => Err(bad(format!("layer {id} holds no pixels"))),
     })
 }
 

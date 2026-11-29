@@ -312,10 +312,15 @@ module others will reuse.
   (`FontSource`). OpenRaster and PSD: `Baker::untext` (pass 0) turns text into pixel layers with a warning. Scripts:
   `TextT` / `FontT` in `session.rs` (`Sources::bytes` gives a font's file), `set_text` / `rasterize`;
   `text_settings_fields` in `batch/text/edit.rs` is shared by manifests, scripts and (2d3b) C's option text.
+- C: `src/ffi_imaging_doc_text.rs` (`BkImgTextFont`; `font_in` shares a font the document already uses; settings
+  through `text_from_text` / `text_to_text` and the layout through `layout_to_text` in `batch/text/edit.rs`;
+  `ffi_imaging_doc::add_layer` is crate-wide). Python: the "text layers (2d3)" part of `Document` in
+  `_imaging_doc.py` (`_font`, `_text_settings`, `_TextFont`).
 - Tests: `tests/imaging_doc_text.rs` (`ref_glyphs` / `ref_draw`: outlines from swash, a dev-dependency, flattened as
   `Path` does, each contour clipped to each pixel by Sutherland–Hodgman; `mapped_by` for transforms and geometry;
   `fresh` checks a layer holds its settings' drawing); `doc_fix::text_layer` and `test_font` (a `fontgen` font of
-  2048 units with overlapping strokes); fuzz `text_layer`.
+  2048 units with overlapping strokes); fuzz `text_layer`; `tests/ffi_imaging_doc_text.rs`,
+  `python/tests/test_imaging_doc_text.py`.
 
 ## Zip archives (`compress/zip/`, 0.34 1b2a)
 

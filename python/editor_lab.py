@@ -144,6 +144,7 @@ def run(out, threads=0):
     painting(build(), out, control, threads, lines)
     geometry(build(), out, control, threads, lines)
     transforms(build(), out, control, threads, lines)
+    texts(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -430,6 +431,59 @@ def transforms(src, out, control, threads, lines):
     doc.redo()
     lines.append("undone three times, redone once: %d to undo" % doc.history.undo_steps)
     imaging.save(os.path.join(folder, "redone.png"), doc.flatten(control=control))
+    script = doc.take_script()
+    path = os.path.join(folder, "session.json")
+    script.save(path)
+    lines.append("session.json: %d bytes, %d entries" % (os.path.getsize(path), len(script)))
+    played = src.copy()
+    imaging.Script.load(path).play(played, control=control)
+    lines.append("played back: %s document" % ("the same" if played == doc else "another"))
+
+
+def laid_out(what, doc, layer):
+    """The lines and carets of a text layer's layout, as a line."""
+    layout = doc.text_layout(layer)
+    carets = sum(len(n["carets"]) for n in layout["lines"])
+    return "%s: %d lines, %d carets" % (what, len(layout["lines"]), carets)
+
+
+def texts(src, out, control, threads, lines):
+    """Text layers (2d3): a title and a note added, edited, moved, flipped and turned with the canvas, one
+    rasterized, undone and redone, saved as a version 2 .bkimage, played back."""
+    folder = os.path.join(out, "text")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.start_recording(hashes=True)
+    t = doc.add_text("brightkiln\neditor lab", size=28, color=(1, 0.95, 0.8, 1), align="centre",
+                     placement=(1, 0, 160, 0, 1, 12), name="title")
+    lines.append(shows("add a title", doc, t))
+    n = doc.add_text("Hills at dusk", size=14, color=(0.1, 0.1, 0.2, 0.85), align="right",
+                     placement=(1, -0.125, 300, 0.0625, 1, 160), name="note")
+    lines.append(shows("add a note, skewed", doc, n))
+    doc.set_text(t, text="brightkiln\nimage editor", line_spacing=1.25)
+    lines.append(laid_out("edit the title", doc, t))
+    doc.translate_layer(n, -6, 4)
+    lines.append(shows("move the note", doc, n))
+    doc.flip_layer_horizontal(t)
+    lines.append(shows("flip the title", doc, t))
+    doc.orient("rotate90")
+    lines.append(canvas_line("turn the canvas", doc))
+    doc.rasterize(n)
+    lines.append("rasterize the note: %s" % n.kind)
+    imaging.save(os.path.join(folder, "text.png"), doc.flatten(control=control))
+    lines.append("steps: " + ", ".join(s.name for s in doc.history.steps))
+    for _ in range(2):
+        doc.undo()
+    doc.redo()
+    lines.append("undone twice, redone once: %d to undo" % doc.history.undo_steps)
+    file = doc.to_bkimage(control=control)
+    with open(os.path.join(folder, "text.bkimage"), "wb") as f:
+        f.write(file)
+    back = imaging.load_document(file, control=control).document
+    lines.append("text.bkimage: version %d, reads back as %s document"
+                 % (int.from_bytes(file[20:22], "little"), "the same" if back == doc else "another"))
     script = doc.take_script()
     path = os.path.join(folder, "session.json")
     script.save(path)

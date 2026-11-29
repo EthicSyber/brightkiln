@@ -64,7 +64,7 @@ static const char *BLEND_NAMES[19] = {"normal",     "multiply",   "screen",     
                                       "lighten",    "color_dodge", "color_burn", "hard_light", "soft_light",
                                       "difference", "exclusion",  "add",        "subtract", "divide",
                                       "hue",        "saturation", "color",      "luminosity"};
-static const char *KINDS[4] = {"other", "pixels", "group", "adjustment"};
+static const char *KINDS[5] = {"other", "pixels", "group", "adjustment", "text"};
 
 /* Stops with the library's message when a call fails. */
 static void check(int32_t code, const char *what) {
@@ -1047,6 +1047,115 @@ static void transforms(BkImgDoc *src, size_t threads) {
     bk_img_doc_free(doc);
 }
 
+/* The lines and carets of a text layer's layout, as a line. */
+static void laid_out(BkImgDoc *doc, const char *what, uint64_t id) {
+    uint8_t *data = NULL;
+    size_t len = 0;
+    check(bk_img_doc_text_layout(doc, id, &data, &len), "layout");
+    size_t lines = 0, carets = 0;
+    const char *key = "\"carets\": [";
+    size_t k = strlen(key);
+    for (size_t i = 0; i + k <= len; i++) {
+        if (memcmp(data + i, key, k) != 0) continue;
+        lines++;
+        carets++;
+        for (size_t j = i + k; j < len && data[j] != ']'; j++) {
+            if (data[j] == ',') carets++;
+        }
+    }
+    bk_buffer_free(data, len);
+    line("%s: %zu lines, %zu carets", what, lines, carets);
+}
+
+static uint64_t add_text(BkImgDoc *doc, const char *name, const char *settings) {
+    BkImgNewLayer place = {0, 0, name, strlen(name)};
+    size_t n = 0;
+    check(bk_img_doc_layer_count(doc, 0, &n), "layers");
+    place.index = n;
+    uint64_t id = 0;
+    check(bk_img_doc_add_text(doc, &place, settings, strlen(settings), NULL, &id), name);
+    return id;
+}
+
+/* Text layers (2d3): a title and a note added, edited, moved, flipped and turned with the canvas, one rasterized,
+   undone and redone, saved as a version 2 .bkimage, played back. */
+static void texts(BkImgDoc *src, size_t threads) {
+    make_dir(at("text"));
+    BkImgDoc *doc = NULL;
+    check(bk_img_doc_clone(src, &doc), "a copy");
+    check(bk_img_doc_history_on(doc, NULL), "history");
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    check(bk_img_doc_record_start_hashed(doc), "recording");
+    uint64_t t = add_text(doc, "title",
+                          "{\"text\": \"brightkiln\\neditor lab\", \"size\": 28, \"color\": [1, 0.95, 0.8, 1], "
+                          "\"align\": \"centre\", \"placement\": [1, 0, 160, 0, 1, 12]}");
+    shows(doc, "add a title", t, "both");
+    uint64_t n = add_text(doc, "note",
+                          "{\"text\": \"Hills at dusk\", \"size\": 14, \"color\": [0.1, 0.1, 0.2, 0.85], "
+                          "\"align\": \"right\", \"placement\": [1, -0.125, 300, 0.0625, 1, 160]}");
+    shows(doc, "add a note, skewed", n, "both");
+    const char *edit = "{\"text\": \"brightkiln\\nimage editor\", \"line_spacing\": 1.25}";
+    check(bk_img_doc_set_text(doc, t, edit, strlen(edit)), "edit the title");
+    laid_out(doc, "edit the title", t);
+    check(bk_img_doc_translate(doc, n, -6, 4, NULL, 0), "move");
+    shows(doc, "move the note", n, "both");
+    check(bk_img_doc_orient_layer(doc, t, 2, NULL, 0), "flip");
+    shows(doc, "flip the title", t, "both");
+    check(bk_img_doc_orient(doc, 6), "turn");
+    canvas_line(doc, "turn the canvas");
+    check(bk_img_doc_rasterize(doc, n), "rasterize");
+    BkImgLayerInfo li;
+    check(bk_img_doc_layer_info(doc, n, &li), "the note");
+    line("rasterize the note: %s", KINDS[li.kind < 5 ? li.kind : 0]);
+    BkImgRaster *r = NULL;
+    check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+    save("text/text.png", r);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    char steps[1024] = "steps: ";
+    for (size_t i = 0; i < hi.undo_steps + hi.redo_steps; i++) {
+        if (i) strncat(steps, ", ", sizeof steps - strlen(steps) - 1);
+        strncat(steps, step_name(doc, i, NULL), sizeof steps - strlen(steps) - 1);
+    }
+    line("%s", steps);
+    for (int k = 0; k < 2; k++) {
+        if (bk_img_doc_undo(doc) < 0) check(-1, "undo");
+    }
+    if (bk_img_doc_redo(doc) < 0) check(-1, "redo");
+    check(bk_img_doc_history_info(doc, &hi), "history");
+    line("undone twice, redone once: %zu to undo", (size_t)hi.undo_steps);
+    uint8_t *file = NULL;
+    size_t len = 0;
+    check(bk_img_doc_to_bkimage(doc, NULL, 0, ctl, &file, &len), "text.bkimage");
+    FILE *f = fopen(at("text/text.bkimage"), "wb");
+    if (!f || fwrite(file, 1, len, f) != len || fclose(f) != 0) check(BK_ERR_IO, "text.bkimage");
+    unsigned version = len > 21 ? (unsigned)file[20] | (unsigned)file[21] << 8 : 0;
+    BkImgLoaded back = {0};
+    check(bk_img_doc_load(file, len, NULL, 0, ctl, &back), "text.bkimage");
+    line("text.bkimage: version %u, reads back as %s document", version,
+         bk_img_doc_equal(back.doc, doc) == 1 ? "the same" : "another");
+    bk_img_doc_free(back.doc);
+    bk_buffer_free(file, len);
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(doc, &script), "the script");
+    const char *path = at("text/session.json");
+    check(bk_img_script_save(script, path, strlen(path), 0), "session.json");
+    size_t entries = 0;
+    check(bk_img_script_info(script, NULL, NULL, NULL, &entries), "the script");
+    struct stat sb;
+    if (stat(path, &sb) != 0) check(BK_ERR_IO, "session.json");
+    line("session.json: %lld bytes, %zu entries", (long long)sb.st_size, entries);
+    bk_img_script_free(script);
+    check(bk_img_script_load(path, strlen(path), &script), "session.json");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    line("played back: %s document", bk_img_doc_equal(played, doc) == 1 ? "the same" : "another");
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_doc_free(doc);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1124,6 +1233,9 @@ int main(int argc, char **argv) {
     bk_img_doc_free(fresh);
     fresh = build();
     transforms(fresh, threads);
+    bk_img_doc_free(fresh);
+    fresh = build();
+    texts(fresh, threads);
     bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");

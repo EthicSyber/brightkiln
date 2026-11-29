@@ -7042,13 +7042,24 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `imaging.Document.transform_selected(layer, projective, sampler="lanczos3", mask=False)` (the selected part
   lifted, mapped and composited over what is left, the selection with it), `imaging.Document.move_selection(dx,
   dy)` and `imaging.Document.transform_selection(projective, nearest=False)` (the selection itself).
+- Text layers (0.34 2d3; each change a step): `imaging.Document.add_text(text="", font=None, face=0, size=32.0,
+  color=(0, 0, 0, 1), align="left", line_spacing=1.0, placement=None, antialias=True, name="", parent=None,
+  index=None)` (a `Layer` of kind `"text"`; `font` None for the built-in bk_sans, or a font file's bytes or path;
+  `placement` six numbers `(a, b, c, d, e, f)`, text space to canvas), `imaging.Document.set_text(layer, text=None,
+  size=None, color=None, align=None, line_spacing=None, placement=None, antialias=None)` (those given change),
+  `imaging.Document.set_text_font(layer, font=None, face=0)`, `imaging.Document.text(layer)`,
+  `imaging.Document.text_settings(layer)` (a dict, defaults left out), `imaging.Document.text_font(layer)` (`(bytes,
+  face, built_in)`), `imaging.Document.text_layout(layer)` (a dict of `ascent`, `descent`, `line_height` and `lines`
+  with their `start`, `end`, `x`, `width`, `baseline` and `carets`) and `imaging.Document.rasterize(layer)` (a pixel
+  layer of the same pixels).
 
 ### imaging.Layer
 
 A layer of a document, by its id: reading a property asks the document, setting one changes it there (a value the
 document refuses raises `imaging.InvalidError`, changing nothing).
 
-- `imaging.Layer.id`, `imaging.Layer.document`, `imaging.Layer.kind` (`"pixels"`, `"group"`, `"adjustment"`),
+- `imaging.Layer.id`, `imaging.Layer.document`, `imaging.Layer.kind` (`"pixels"`, `"group"`, `"adjustment"`,
+  `"text"`),
   `imaging.Layer.parent` (the group holding it, or None), `imaging.Layer.index`, `imaging.Layer.children` (a
   group's layers, bottom first).
 - Settings: `imaging.Layer.name`, `imaging.Layer.visible`, `imaging.Layer.locked` (for editors; the document does

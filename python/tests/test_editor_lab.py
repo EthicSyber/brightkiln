@@ -19,7 +19,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "history/redone.png", "history/session.json", "history/played.png", "selection/selection.png",
          "selection/masked.png", "selection/session.json", "painting/painted.png", "painting/session.json",
          "geometry/turned.png", "geometry/redone.png", "geometry/session.json", "transforms/transformed.png",
-         "transforms/redone.png", "transforms/session.json"}
+         "transforms/redone.png", "transforms/session.json", "text/text.png", "text/text.bkimage",
+         "text/session.json"}
 
 
 def tree(folder):
@@ -74,6 +75,17 @@ def test_the_python_demo_writes_every_file(python_files):
     paint_lines, geom_lines = paint_lines[:geom], paint_lines[geom:]
     xf = next(i for i, l in enumerate(geom_lines) if l.startswith("move the sun: "))  # layer transforms' (2d2)
     geom_lines, xf_lines = geom_lines[:xf], geom_lines[xf:]
+    tx = next(i for i, l in enumerate(xf_lines) if l.startswith("add a title: "))  # text layers' (2d3)
+    xf_lines, text_lines = xf_lines[:tx], xf_lines[tx:]
+    assert text_lines[:10] == ["add a title: shows 120x54 at 100,16", "add a note, skewed: shows 78x15 at 221,158",
+                               "edit the title: 2 lines, 24 carets", "move the note: shows 78x15 at 215,162",
+                               "flip the title: shows 155x68 at 83,16", "turn the canvas: 200x320, 47516 bytes kept",
+                               "rasterize the note: pixels",
+                               "steps: add text, add text, edit text, move, flip layer horizontal, rotate canvas 90, "
+                               "rasterize",
+                               "undone twice, redone once: 6 to undo",
+                               "text.bkimage: version 2, reads back as the same document"]
+    assert text_lines[10].endswith(" bytes, 10 entries") and text_lines[11:] == ["played back: the same document"]
     assert xf_lines[:11] == ["move the sun: shows 94x94 at 161,56", "move the stripes with it: shows 96x96 at 160,55",
                              "turn the stripes: shows 96x96 at 160,55", "flip the hills: shows 320x60 at 0,140",
                              "move the far hill's mask: shows 319x60 at 41,140", "tilt the sky: shows 336x224 at 0,-8",

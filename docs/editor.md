@@ -24,8 +24,10 @@ that it saves and plays back; and it makes a selection in named steps (an ellips
 taken out, the magic wand, grown and feathered), masks a layer with it and plays that session back too; and it
 paints inside a selection (a stroke with pen pressure, a live eraser, a clone, a mask, a picked colour with an image
 tip, a bucket fill, a gradient and four shapes), recorded with hashes and played back; and it crops, grows, turns,
-mirrors, rotates and resamples the canvas, undoing and redoing some of it, and plays that back too. The three
-write the same files byte for byte. Every example below is run by the test suite.
+mirrors, rotates and resamples the canvas, undoing and redoing some of it, and plays that back too; and it moves,
+turns, flips and transforms layers and the selection's contents; and it adds a title and a skewed note as text
+layers, edits, moves and flips them, turns the canvas with them, rasterizes one and saves them in a `.bkimage`
+file, playing that session back too. The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -1311,6 +1313,55 @@ while h.can_undo() {
     h.undo().unwrap();
 }
 assert!(*h.document() == doc);
+```
+
+From Python, `Document.add_text` takes the settings as keywords and gives the layer; `set_text` changes those
+given, `text_layout` reads the lines, and a font is given as a file's bytes or path:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(120, 60)
+doc.history_on()
+title = doc.add_text("Hello,\nkiln!", size=24, color=(0.9, 0.3, 0.1, 1), align="centre",
+                     placement=(1, 0, 60, 0, 1, 4), name="title")
+assert title.kind == "text"
+layout = doc.text_layout(title)
+assert len(layout["lines"]) == 2 and abs(layout["lines"][0]["x"] + layout["lines"][0]["width"] / 2) < 1e-9
+doc.set_text(title, text="Hello,\nbrightkiln!")
+doc.flip_layer_horizontal(title)
+doc.rasterize(title)
+assert title.kind == "pixels"
+assert [s.name for s in doc.history.steps] == ["add text", "edit text", "flip layer horizontal", "rasterize"]
+```
+
+In C, the text and settings are JSON text, and `BkImgTextFont` gives a font file's bytes (null: the built-in
+font):
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(120, 60, BK_IMG_DEPTH_U8, &doc);
+    bk_img_doc_history_on(doc, NULL);
+    BkImgNewLayer place = {0, 0, "title", 5};
+    const char *s = "{\"text\": \"Hello,\\nkiln!\", \"size\": 24, \"align\": \"centre\", "
+                    "\"placement\": [1, 0, 60, 0, 1, 4]}";
+    uint64_t id = 0;
+    bk_img_doc_add_text(doc, &place, s, strlen(s), NULL, &id);
+    const char *edit = "{\"text\": \"Hello,\\nbrightkiln!\"}";
+    bk_img_doc_set_text(doc, id, edit, strlen(edit));
+    BkImgLayerInfo info;
+    bk_img_doc_layer_info(doc, id, &info);
+    int ok = info.kind == BK_IMG_LAYER_TEXT && info.width > 0;
+    bk_img_doc_rasterize(doc, id);
+    bk_img_doc_layer_info(doc, id, &info);
+    ok = ok && info.kind == BK_IMG_LAYER_PIXELS;
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
 ```
 
 ## Files
