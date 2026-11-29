@@ -270,3 +270,9 @@ name = "filter_preview"
 path = "fuzz_targets/filter_preview.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "render_cache"
+path = "fuzz_targets/render_cache.rs"
+test = false
+doc = false

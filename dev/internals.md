@@ -49,6 +49,31 @@ module others will reuse.
   to copy it; adding a layer takes a `BkImgNewLayer` (place and name) to stay under clippy's seven arguments.
   Python (`python/brightkiln/_imaging_doc.py`): imported at the end of `imaging.py` (it needs `imaging`'s names).
 
+## Render caches and the tile pyramid (`imaging/doc/cache.rs`, `render.rs`, 0.34 3a1)
+
+- `RenderCache` (`Arc<Mutex<Inner>>`: a `HashMap<Key, Entry>` and a `BTreeMap` by last use, bytes counted as
+  `w · h · bpp`; the lock held only to look up and insert). `Key::Tile` is (canvas size, depth, level, column, row,
+  newest stamp under it): stamps come from one counter and every pixel change takes a new one, so any document whose
+  covered tiles have that newest stamp descends from the state right after that change with no later change there:
+  the key names the pixels exactly, across clones, undo and preview copies, and nothing needs invalidating.
+  `Key::Group` is (size, depth, group id, canvas tile, hash of the fingerprint); the entry keeps the whole `Fp` list
+  and is used only when it compares equal.
+- `Fp`: per layer of the subtree its settings and place (`LayerFp`), then for visible ones the raster, mask and
+  drawn-text tiles meeting the region as `Weak` (compared by `Weak::ptr_eq`; a held weak makes `Arc::make_mut` move
+  the data, so a changed tile always has a new address), `Up` after a group's children. Hidden layers name no tiles.
+- `render.rs`: `Ctx::groups` is set only by `Document::draw_tile` (a whole canvas tile for a cached renderer);
+  `Ctx::composed` is the isolated branch of `draw_one` (also the group a clipping base becomes in `clip_result`).
+  `Document::merged` is what the tools read the merged image with (`select.rs` wand and colour range, `paint.rs`
+  clone source and picking): through `Document::cache` (set by `History::new`, kept by `adopt`, dropped by
+  `into_document`) or `render`.
+- `Pyramid` (`cache.rs`): `tiles(list)` of one level gives the cached ones, draws the rest on the options' threads;
+  with fewer missing than threads it first makes the level below (the children of the missing ones, together),
+  recursively, so a coarse level of a huge canvas still uses every thread; `one` draws a tile on this thread
+  (children recursively), so memory is a few tiles per thread whatever the budget. `halve` is box_mean's rule
+  (alpha `(2a + n) / 2n`, colour `(2s + a) / 2a`, 0 where `a` is 0) with `n` the pixels present.
+- Tests: `tests/imaging_doc_cache.rs` (`stamp_under` finds each tile's stamp through `changed_since` alone), the
+  halving reference `tests/support/pyramid_ref.rs` (also the fuzz target's), fuzz `render_cache`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

@@ -72,6 +72,7 @@
 //! ```
 
 mod bkimage;
+mod cache;
 mod files;
 mod fill;
 mod filter;
@@ -89,6 +90,7 @@ mod text;
 mod xform;
 
 pub(crate) use bkimage::{meta_of, meta_rec};
+pub use cache::{CacheStats, RenderCache};
 pub(crate) use files::check_template;
 pub use files::{
     load, open, read_preview, DocFormat, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded,
@@ -374,6 +376,8 @@ pub struct Document {
     /// The selection (grey at the depth, canvas-sized; `None`: nothing selected).
     sel: Option<Raster>,
     sel_stamp: u64,
+    /// The cache the tools read the merged image through (a history's; not compared, not saved).
+    cache: Option<RenderCache>,
 }
 
 /// Equal when the size, depth, metadata, layers (ids included) and selection are; change records are left out.
@@ -417,6 +421,7 @@ impl Document {
             stamp,
             sel: None,
             sel_stamp: stamp,
+            cache: None,
         })
     }
 

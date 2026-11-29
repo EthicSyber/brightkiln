@@ -641,7 +641,7 @@ impl Document {
         };
         match sample {
             Sample::Merged => {
-                let flat = self.flatten(&RenderOptions { threads, ..RenderOptions::default() })?;
+                let flat = self.merged(self.bounds(), &RenderOptions { threads, ..RenderOptions::default() })?;
                 put(&mut out, &flat, 0, 0);
             }
             Sample::Layer(id) => match self.layer(id).ok_or_else(|| missing(id))?.content.placed() {

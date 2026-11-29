@@ -843,3 +843,16 @@ GitHub). None of this applies on the maintainer's Mac.
   `session_script`, its sessions now with filters applied and previewed, did about 2 runs/s on 24 random sessions
   behind a 1 byte: 1 117 runs in 10 minutes, no failure.
 
+## Render caches (0.34, 3a1)
+
+- A cache keeping one entry per (group, canvas tile) loses the earlier state on undo; keying group tiles by a hash
+  of their fingerprint keeps both (the undo test caught it). A 600 x 300 canvas is 3 x 2 tiles, not 3: work out the
+  grid before writing counts.
+- Tests reading a history's cache must not put a command between two reads they expect to share tiles: a command
+  can mark the whole canvas (an adjustment, a group's settings).
+- Debug timings (`--no-default-features`, debug 0): `imaging_doc_cache` about 100 s, most of it the random
+  sessions (every level checked after each step against the slow reference); the 2²⁸-pixel canvas test is
+  ignored in debug builds (it draws 4096 canvas tiles) and runs in release.
+- Fuzzing 3a1 (`cargo fuzz build -O` of all targets took about 8 minutes with the swap file on): `render_cache` did
+  about 0.4 runs/s on 32 random seeds of 14 to 40 bytes (`-max_len=64`; every run flattens the document and
+  halves it by the slow reference after each check): 228 runs in 10 minutes, no failure (two slow units).

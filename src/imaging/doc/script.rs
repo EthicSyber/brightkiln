@@ -600,7 +600,9 @@ impl History {
         let script = p.take_script();
         let base_next = self.doc.next_id;
         let changed = !p.undo.is_empty() || !p.redo.is_empty();
+        let cache = self.doc.cache.take();
         self.doc = std::mem::replace(&mut p.doc, Document::new(1, 1, Depth::U8).expect("one pixel"));
+        self.doc.cache = cache;
         if self.tracking {
             if changed {
                 self.redo.clear();

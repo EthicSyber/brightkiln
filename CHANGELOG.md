@@ -435,6 +435,28 @@
   preview's view and applies it, and plays the hashed session back, in all three languages. A filter no longer grows
   a layer whose raster already covers the tiles it changes (found by the Python tests: a canvas-sized layer was
   grown to its tile grid).
+- **Image editor**, piece 3a1: render caches and the tile pyramid, in Rust (C and Python with the view, 3a3).
+  `imaging::doc::RenderCache` (a shared handle, `Send + Sync`, 512 MiB by default; `new(budget)`, `budget`,
+  `set_budget`, `clear`, `stats` giving `CacheStats`, `same`) keeps canvas tiles, the tiles of a pyramid's levels and
+  the composed tiles of isolated groups under one byte budget, least recently used dropped first.
+  `Renderer::with_cache` draws through one (`Renderer::new` is unchanged; `cache`), composing an isolated group of
+  two or more layers once per canvas tile and taking it from the cache until something it was made from changes
+  (its layers' settings and places, and the identities of the pixel, mask and drawn-text tiles meeting the canvas
+  tile, held weakly), so a change inside one group, above it or of the group's own settings composes no other group
+  again, and undo or a preview's copy finds the earlier tiles. `Renderer::render_level` draws any rectangle of a
+  level of the tile pyramid (`level_count`, `level_size`: `ceil(w / 2^L)`): each level the one below halved, the
+  2 x 2 block's mean alpha and alpha-weighted mean colour rounded halves up (1 or 2 pixels at the edges), exactly
+  0.33's box resize by 2 on stored values where the block is whole; a level tile is kept with the newest stamp of
+  the canvas tiles under it, so after a change only the tiles over changed canvas tiles are made again; levels are
+  built tile by tile within the budget (a 2²⁸-pixel canvas through 16 MiB), on the options' threads, cancelled
+  cleanly. `History` has a cache (`render_cache`, `set_render_cache`) its tools read the merged image through (the
+  magic wand, colour range, merged fills, the clone stamp's merged source, picking), with the same results. The
+  whole-canvas renders stay byte for byte. Tests: cached renders and levels against fresh flattenings and a slow
+  reference of the halving rule after random sessions of every command with undo and redo, the canvas and level
+  tiles drawn counted against the stamps not seen before; levels against `resize` with `Sampler::Box`; group tiles
+  reused across changes elsewhere and undo; 1, 2 and 9 threads; cancelling at random points; budgets of 0 to a few
+  MiB held; long and huge canvases; bad levels and rectangles; the tools with and without a cache. Fuzz:
+  `render_cache`.
 
 ## 0.33.0 (2026-11-25)
 

@@ -187,7 +187,23 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    (cancelling and joining) on `close`, `with` or collection; a filter grows a layer only where a changed tile
    reaches past its raster.
 3. **The view and the UI it needs**: 3a canvas view (tile pyramid, zoom, pan, high-DPI, checkerboard, grid,
-   overlays; per-group caches of composed tiles); 3b menus, context menus, shortcuts, modal dialogs, a colour
+   overlays; per-group caches of composed tiles), in three tarballs in one chat (from 601c41f): 3a1 render caches
+   (`RenderCache`, group tiles, the tile pyramid, the tools reading through a history's cache): **Done**; 3a2 the
+   view in Rust (model, chunks, drawing, overlays, threads, headless, the Surface and GPU display); 3a3 C, Python,
+   `docs/editor.md` "The canvas view", the UI guide's viewport part and the demo. Choices made for 3a (from
+   601c41f): 3b and 3c each in a fresh chat; below 100% an area (box) average from the level 1 to 2 times the
+   screen (per-axis overlap weights scaled to 4096, the last tap taking the rest); no rotation (the mapping an
+   affine inside, for later); guides held by the view (into the document, with a `.bkimage` chunk, in 5a); caches
+   for isolated groups only (and groups drawn isolated as clipping bases); a history owns a `RenderCache` its tools
+   use, which a view can share; levels at the document's depth; the CPU composes chunks of the zoomed canvas and
+   the GPU shows them 1:1 (byte for byte the headless render); pan keeps the view's centre over the canvas;
+   checkerboard 8 logical pixels of #FFFFFF and #CCCCCC on #282828, the pixel grid from 800%, zoom 1/128 to 128,
+   the cache's budget 512 MiB, the view's chunks counted apart. Made in 3a1: a level tile (canvas tiles too) is kept
+   by the newest stamp of the canvas tiles under it (stamps name pixels exactly across clones, so no versions are
+   kept); group tiles are kept by a hash of what they were made from (several states of one group at once), the
+   entry holding all of it to compare; the cache rides along with the document (clones of a history's document
+   read through it too); `Renderer::new` keeps its own canvas tiles as before and makes a cache of its own only for
+   levels; 3b menus, context menus, shortcuts, modal dialogs, a colour
    picker, a thumbnail grid; 3c the tool controller (events to commands, headless).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
@@ -197,9 +213,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: `scripts/test_all.sh` once on the Mac (the whole of piece 2 is done, 2e1 and 2e2 committed), then push; then
-**3a** (the canvas view: tile pyramid, zoom, pan, high-DPI, checkerboard, grid, overlays; per-group caches) in a
-fresh chat from that commit.
+Next: **3a2** (the view in Rust), in this chat, then 3a3; `scripts/test_all.sh` once piece 3 is done.
 
 ## How pieces go (from 0.33)
 
@@ -282,7 +296,7 @@ Carried as they were at the release; the imaging points are where the editor may
   mask mix inside the rectangle its layers cover, an adjustment layer is never a clipping base, and documents work
   on the stored sRGB values (no linear light). A group's extent is the bounding box of its layers' rectangles, so a
   change inside a group marks no more than that box; an adjustment layer marks the whole canvas. The renderer keeps
-  only finished canvas tiles (no per-group caches yet: 3a). The C API's layer setters read the settings and write
+  only finished canvas tiles unless made with a `RenderCache` (3a1), which keeps isolated groups' tiles too. The C API's layer setters read the settings and write
   them back (`bk_img_doc_layer_info` / `_set_info`), so two threads setting fields of one layer at once can lose one
   change (Python's `Layer` properties likewise).
 - 1b1: `.bkimage` files are read whole into memory (`open` reads the file, then parses it); tiles load all at once
@@ -359,7 +373,7 @@ Carried as they were at the release; the imaging points are where the editor may
   selection calls (a direct `bk_img_path_coverage` can come with 0.35's text engine, which can reuse it; PSD
   vector masks could now be rasterized too). Grow and shrink are exact and fast (a distance transform) for hard
   selections only; soft ones cost the canvas times the radius (max 500). The wand and colour range read the merged
-  image by flattening the document each time (no renderer reuse yet: 3a), and their tolerances are 8-bit units at
+  image through the history's render cache (3a1; a document outside a history flattens it each time), and their tolerances are 8-bit units at
   16 bits too. A selection is always a whole-canvas raster (tiles all zero or all selected share one buffer).
   The canvas commands crop, grow and transform the selection with the layers (2d1), and moving or transforming the
   selection's contents moves the selection with them (2d2). A `.bkimage` file with
@@ -371,7 +385,7 @@ Carried as they were at the release; the imaging points are where the editor may
   the stored values (linear light with 4a). Scripts hold a stroke's points (a long stroke makes a long script). Each
   `stroke_add` composites again every canvas tile it touches, from the layer as it was; a live stroke keeps a float
   coverage per canvas tile touched (256 KB each) until it ends. The clone stamp's merged source and picking from
-  the merged image render the document as it was, tile by tile (no renderer reuse: 3a). A hashed script's hashes
+  the merged image render the document as it was through the history's render cache (3a1). A hashed script's hashes
   count the whole document, so they hold only when it is played onto the document it was recorded from. An image
   tip is read whole once per stroke (up to 4096 x 4096).
 - 2c2: shapes are rectangles, ellipses, polygons and lines (no rounded rectangles, curves or text yet; `Path` can
@@ -381,8 +395,8 @@ Carried as they were at the release; the imaging points are where the editor may
   a little darker than the exact area; a closed polygon doubling back on itself can cancel its two sides there.
   Gradients have no dither (8-bit gradients band), no conical or diamond kinds, no colour spaces other than the
   stored one (linear light with 4a) and no hue interpolation. The fill matches colours by their largest sample
-  difference only (no anti-aliased edge, no gap closing), and reads the merged image by flattening the document
-  (no renderer reuse: 3a). A gradient without a selection touches every canvas tile, so it grows a layer to the
+  difference only (no anti-aliased edge, no gap closing), and reads the merged image through the history's render
+  cache (3a1). A gradient without a selection touches every canvas tile, so it grows a layer to the
   whole canvas.
 - 2d1: a crop or canvas size without `delete` keeps every raster whole (a later crop that grows the canvas shows
   what was kept outside), so layers can lie far outside the canvas; resampled steps keep the old rasters (a large
@@ -440,3 +454,11 @@ Carried as they were at the release; the imaging points are where the editor may
 - 2e2: C's `bk_img_doc_apply_preview` holds the document while it waits for the preview to finish (call
   `bk_img_preview_wait` first to keep the document free). Python's `FilterPreview.wait` gives the state only (its
   error comes when it is applied or drawn). A preview's progress is polled; there are no callbacks.
+- 3a1: pass-through groups get no cached tiles (they draw onto what is below them), nor do groups of one layer;
+  a group's tiles are kept only for whole canvas tiles a `Renderer` with a cache draws (`Document::render` and
+  `flatten` keep nothing). The top stack is blended again on every changed canvas tile (only groups' insides are
+  kept). Fingerprints hold a weak reference to each raster tile they name (its few bytes stay allocated until the
+  entry goes) and compare an adjustment's step by value. `CacheStats` counts what the cache did, not per renderer
+  (`Renderer::tiles_drawn` is the renderer's own). The `.bkimage` preview at save still flattens the document (no
+  cache: 1b1). Levels are halved on the stored values (linear light with 4a), one thread per level tile; a level
+  tile over many changed canvas tiles is made again whole.

@@ -690,7 +690,8 @@ type Done = (Vec<Rec>, Option<LayerId>);
 
 impl History {
     /// A history of `doc`, holding no steps yet.
-    pub fn new(doc: Document, limits: HistoryLimits) -> History {
+    pub fn new(mut doc: Document, limits: HistoryLimits) -> History {
+        doc.cache = Some(super::RenderCache::default());
         History {
             doc,
             limits,
@@ -755,8 +756,22 @@ impl History {
     }
 
     /// The document, the history dropped.
-    pub fn into_document(self) -> Document {
+    pub fn into_document(mut self) -> Document {
+        self.doc.cache = None;
         self.doc
+    }
+
+    /// The cache the tools read the merged image through (the magic wand, colour range and the fill sampling the
+    /// merged image, the clone stamp's merged source, picking a colour): a [`RenderCache`](super::RenderCache) of the
+    /// default budget, made with the history. Give it to a [`Renderer`](super::Renderer) (or a view) to share its
+    /// tiles; the tools' results do not depend on it.
+    pub fn render_cache(&self) -> &super::RenderCache {
+        self.doc.cache.as_ref().expect("a history's document has a cache")
+    }
+
+    /// Makes the tools read the merged image through `cache` (shared with a renderer that draws the document, say).
+    pub fn set_render_cache(&mut self, cache: super::RenderCache) {
+        self.doc.cache = Some(cache);
     }
 
     /// The limits.

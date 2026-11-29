@@ -1055,7 +1055,7 @@ fn merged_region(d: &Document, a: Rect, dx: i32, dy: i32, fmt: PixelFormat) -> R
     let zero = vec![0u8; fmt.bytes_per_pixel()];
     let mut dst = solid(a.w as u32, a.h as u32, fmt, &zero)?;
     if let Some(o) = meet(s, d.bounds()) {
-        let part = d.render(o, &RenderOptions { threads: 1, cancel: None })?;
+        let part = d.merged(o, &RenderOptions { threads: 1, cancel: None })?;
         let stride = o.w as usize * fmt.bytes_per_pixel();
         dst.write_rect(Rect { x: o.x - s.x, y: o.y - s.y, w: o.w, h: o.h }, fmt, &part.to_bytes(), stride)?;
     }
@@ -1251,7 +1251,7 @@ impl Document {
         let a = Rect { x: x0 as i32, y: y0 as i32, w: (x1 - x0) as i32, h: (y1 - y0) as i32 };
         let fmt = self.format();
         let px = match sample {
-            Sample::Merged => self.render(a, &RenderOptions { threads: 1, cancel: None })?,
+            Sample::Merged => self.merged(a, &RenderOptions { threads: 1, cancel: None })?,
             Sample::Layer(id) => match self.layer(id).map(|l| l.content.placed()) {
                 Some(Some((raster, x, y))) => region(raster, x, y, a, &vec![0u8; fmt.bytes_per_pixel()], fmt)?,
                 Some(_) => return Err(ImagingError::invalid(format!("layer {} holds no pixels", id.0))),
