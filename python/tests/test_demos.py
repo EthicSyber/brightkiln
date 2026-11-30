@@ -1372,6 +1372,27 @@ def test_ui_demo_context_menu_and_shortcut():
         game.close()
 
 
+def test_ui_demo_reset_asks_in_a_dialog():
+    demo, game = _ui_game()
+    u = game.ui
+    try:
+        game.ui.layout()
+        game.speed = 300.0
+        _ui_click(game, _centre(game, game.reset_btn))
+        q = game.reset_question
+        assert u.dialogs() == [q] and u.text(q) == "Reset"
+        _ui_click(game, _centre(game, game.quit_btn))         # outside the dialog: taken
+        assert game.running and u.dialogs() == [q]
+        _ui_key(game, bk.K_ESCAPE)                            # No
+        assert u.dialogs() == [] and game.speed == 300.0 and game.log[-1].endswith("reset cancelled")
+        assert u.focused == game.reset_btn                    # the focus came back
+        _ui_click(game, _centre(game, game.reset_btn))
+        _ui_key(game, bk.K_RETURN)                            # Yes, the default
+        assert u.dialogs() == [] and game.speed == 140.0 and game.reset_question is None
+    finally:
+        game.close()
+
+
 def test_ui_demo_light_theme_file_reloads(tmp_path):
     demo, game = _ui_game()
     try:
@@ -1494,6 +1515,7 @@ def test_ui_demo_gamepad_navigates_the_panel_through_actions():
             tap(gamepad.BUTTON_WEST)
             assert u.scale == 1.25
             _ui_click(game, _centre(game, game.reset_btn))
+            tap(gamepad.BUTTON_SOUTH)                          # Reset asks first (3b2): accept presses Yes
             assert game.speed == 140 and game.trail_on and u.checked(game.trail_box)
     finally:
         game.close()

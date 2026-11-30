@@ -45,6 +45,10 @@ How it is built (see the tutorial's UI chapter):
   (`add_command`) shown as menu items, two of them checkable and kept in step with the panel's checkboxes, and Reset
   also on the shortcut Ctrl+R (Cmd+R on a Mac: ``primary+r``). Choosing an item or pressing the shortcut queues a
   ``"command"`` event with the command's id, handled once whichever way it came.
+- The Reset button asks first, in a modal dialog (`question_dialog`, Yes and No): while it is open it holds the
+  keyboard and the pointer, the game's keys do nothing and the focus comes back when it closes; its answer is a
+  ``"dialog_closed"`` event with `ui.ANSWER_YES` or `ui.ANSWER_NO` (Escape). The context menu's Reset and Ctrl+R
+  reset at once.
 - Results come back as `UiEvent`s from `poll`, read once per frame. Everything is on a fixed 1/60 s step, so the demo
   can be driven without a window (the tests do).
 """
@@ -197,6 +201,7 @@ class Game:
         self.reset_btn = u.add_button(more, "Reset")
         self.online_btn = u.add_button(more, "Online play")
         u.set_enabled(self.online_btn, False)
+        self.reset_question = None  # the open "Reset?" dialog, if any
         self.quit_btn = u.add_button(side, "Quit")
         u.set_size(self.quit_btn, ui.Size.fill(), ui.FIT)
         spacer = u.add_column(side)
@@ -364,7 +369,7 @@ class Game:
         panel = self.in_panel()
         if panel:
             u.handle_actions(c, NAV)  # pad navigation; the keyboard's came through handle_event
-        if c.pressed("menu"):
+        if c.pressed("menu") and not u.dialogs():  # a dialog keeps the focus inside it
             if panel:
                 u.focus(self.view)
             else:
@@ -402,7 +407,7 @@ class Game:
             elif w == self.scale_btn:
                 self.toggle_scale()
             elif w == self.reset_btn:
-                self.reset_settings()
+                self.reset_question = u.question_dialog("Reset", "Put every setting back as it was?", "yes_no")
             elif w == self.quit_btn:
                 self.say("quit clicked")
                 self.running = False
@@ -427,6 +432,12 @@ class Game:
             u.focus(self.view)
         elif kind == "command":
             self.on_command(ev.command)
+        elif kind == "dialog_closed" and w == self.reset_question:
+            self.reset_question = None
+            if ev.result == ui.ANSWER_YES:
+                self.reset_settings()
+            else:
+                self.say("reset cancelled")
         elif kind == "back" and w != self.view:
             u.focus(self.view)  # Esc or the pad's back button: from the panel back to the game
             self.say("back to the game")

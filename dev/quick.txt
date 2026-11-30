@@ -1,5 +1,4 @@
-# piece 3b1 (0.34): commands, menu bars, menus, context menus and shortcuts in the UI toolkit (Rust, C, Python),
-# their docs and the editor_lab demo's ui section.
+# piece 3b2a (0.34): modal dialogs in the UI toolkit (Rust, C, Python), their docs and the editor_lab demo's dialogs.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -10,8 +9,9 @@
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
 lib ui::
-lib actions::
 doc ui
+test ui_dialogs
+test ffi_ui_dialogs
 test ui_menus
 test ui_shortcuts
 test ffi_ui_menus
@@ -24,10 +24,13 @@ test ui_theme_text
 test ui_inspector
 test ui_imm
 test ui_anim
+test ui_cursor
 test ffi_ui
 test editor_lab
+c ui_dialogs_smoke.c
 c ui_menus_smoke.c
 c ui_smoke.c
+pytest test_ui_dialogs.py
 pytest test_ui_menus.py
 pytest test_ui.py
 pytest test_editor_lab.py

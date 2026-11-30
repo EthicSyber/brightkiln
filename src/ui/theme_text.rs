@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 
 const HEADER: &str = "brightkiln theme 1";
-const STYLES: [&str; 22] = [
+const STYLES: [&str; 24] = [
     "panel",
     "label",
     "button",
@@ -30,6 +30,8 @@ const STYLES: [&str; 22] = [
     "menu_bar",
     "menu",
     "menu_item",
+    "dialog",
+    "dialog_title",
 ];
 const STATES: [&str; 4] = ["normal", "hovered", "pressed", "disabled"];
 const PARTS: [&str; 3] = ["background", "border", "text"];
@@ -161,6 +163,8 @@ fn style_mut<'a>(t: &'a mut Theme, name: &str) -> Option<&'a mut WidgetStyle> {
         "menu_bar" => &mut t.menu_bar,
         "menu" => &mut t.menu,
         "menu_item" => &mut t.menu_item,
+        "dialog" => &mut t.dialog,
+        "dialog_title" => &mut t.dialog_title,
         _ => return None,
     })
 }
@@ -188,6 +192,8 @@ fn style_of<'a>(t: &'a Theme, name: &str) -> &'a WidgetStyle {
         "menu_bar" => &t.menu_bar,
         "menu" => &t.menu,
         "menu_item" => &t.menu_item,
+        "dialog" => &t.dialog,
+        "dialog_title" => &t.dialog_title,
         _ => &t.viewport,
     }
 }
@@ -212,6 +218,7 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "hover_fade" => t.hover_fade = one(name, args)?,
         "tab_slide" => t.tab_slide = one(name, args)?,
         "float_fade" => t.float_fade = one(name, args)?,
+        "dim" => t.dim = color_of(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -282,6 +289,7 @@ impl Theme {
         out += &format!("dock_target = {}\n", num(self.dock_target));
         out += &format!("tree_indent = {}\n", num(self.tree_indent));
         out += &format!("selection = {}\n", color_text(self.selection));
+        out += &format!("dim = {}\n", color_text(self.dim));
         out += &format!("hover_fade = {}\n", num(self.hover_fade));
         out += &format!("tab_slide = {}\n", num(self.tab_slide));
         out += &format!("float_fade = {}\n", num(self.float_fade));

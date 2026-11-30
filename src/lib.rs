@@ -152,6 +152,8 @@ mod ffi_ui_insp;
 pub use ffi_ui_insp::*;
 mod ffi_ui_menus;
 pub use ffi_ui_menus::*;
+mod ffi_ui_dialogs;
+pub use ffi_ui_dialogs::*;
 mod ffi_ecs;
 pub use ffi_ecs::*;
 mod ffi_ecs_sync;

@@ -95,171 +95,186 @@ pub(super) fn build(ui: &mut Ui) {
         Over(WidgetId),
         Effect(WidgetId, usize),
     }
-    let mut stack = vec![Visit::Enter(ROOT)];
-    while let Some(v) = stack.pop() {
-        let id = match v {
-            Visit::Enter(id) => id,
-            Visit::Exit => {
-                cmds.push(DrawCmd::PopClip);
-                continue;
-            }
-            Visit::Over(id) => {
-                if matches!(ui.node(id).map(|n| &n.content), Ok(Content::Dock(_))) {
-                    dock_drag(ui, &mut cmds, id);
-                } else {
-                    scrollbars(ui, &mut cmds, id);
-                }
-                continue;
-            }
-            Visit::Effect(id, start) => {
-                if let Some(fx) = ui.anim.fx(id) {
-                    let px = |v: f32| (v * ui.scale).round().clamp(-1e9, 1e9) as i32;
-                    let alpha = (fx.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
-                    super::anim::apply_fx(&mut cmds[start..], (px(fx.offset[0]), px(fx.offset[1])), alpha);
-                }
-                continue;
-            }
-        };
-        let start = cmds.len();
-        let n = ui.node(id).expect("the tree holds live widgets");
-        if !n.shown {
-            continue;
+    // The tree, then each open dialog (the top one over the dim).
+    let dialogs = ui.dialogs();
+    let tops: Vec<WidgetId> = std::iter::once(ROOT).chain(dialogs.iter().copied()).collect();
+    for (ti, &top) in tops.iter().enumerate() {
+        if ti > 0 && ti == tops.len() - 1 && ui.theme.dim.a > 0 && ui.node(top).is_ok_and(|n| n.shown) {
+            let (w, h) = ui.viewport;
+            let rect = Rect { x: 0, y: 0, w: w.min(i32::MAX as u32) as i32, h: h.min(i32::MAX as u32) as i32 };
+            cmds.push(DrawCmd::Rect { rect, color: ui.theme.dim });
         }
-        let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
-        // The topmost floating window of a dock is drawn in its pressed colours.
-        let (enabled, pressed, hovered) = (n.enabled, ui.is_pressed(id) || ui.is_top_float(id), ui.is_hovered(id));
-        let mut colors = *style.colors(enabled, pressed, hovered);
-        let is_view = matches!(n.content, Content::View(_));
-        let is_text = matches!(n.content, Content::Text(_));
-        // A view's rows and an editor's text are drawn from their state (not copied here).
-        let (rect, font, content) = (n.rect, n.font, if is_view || is_text { Content::Row } else { n.content.clone() });
-        if ui.theme.hover_fade > 0.0 {
-            let state = if !enabled {
-                3
-            } else if pressed {
-                2
-            } else {
-                hovered as u8
+        let mut stack = vec![Visit::Enter(top)];
+        while let Some(v) = stack.pop() {
+            let id = match v {
+                Visit::Enter(id) => id,
+                Visit::Exit => {
+                    cmds.push(DrawCmd::PopClip);
+                    continue;
+                }
+                Visit::Over(id) => {
+                    if matches!(ui.node(id).map(|n| &n.content), Ok(Content::Dock(_))) {
+                        dock_drag(ui, &mut cmds, id);
+                    } else {
+                        scrollbars(ui, &mut cmds, id);
+                    }
+                    continue;
+                }
+                Visit::Effect(id, start) => {
+                    if let Some(fx) = ui.anim.fx(id) {
+                        let px = |v: f32| (v * ui.scale).round().clamp(-1e9, 1e9) as i32;
+                        let alpha = (fx.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+                        super::anim::apply_fx(&mut cmds[start..], (px(fx.offset[0]), px(fx.offset[1])), alpha);
+                    }
+                    continue;
+                }
             };
-            colors = ui.anim_fade(id, state, colors);
-        }
-        let fx = ui.anim.fx(id);
-        if let Some(fx) = fx {
-            colors.background = super::anim::tinted(colors.background, fx.tint);
-        }
-        let thickness = ((style.border_width * ui.scale).round() as i32).max(1);
-        let border = style.border_width > 0.0 && colors.border.a > 0;
-        // Checkboxes and sliders draw the background and border on their parts, not over the whole widget; splits
-        // draw only their bars.
-        if !matches!(content, Content::Checkbox(..) | Content::Slider(_) | Content::Split(_)) {
-            if colors.background.a > 0 && rect.w > 0 && rect.h > 0 {
-                cmds.push(DrawCmd::Rect { rect, color: colors.background });
+            let start = cmds.len();
+            let n = ui.node(id).expect("the tree holds live widgets");
+            if !n.shown {
+                continue;
             }
-            if border {
-                cmds.push(DrawCmd::RectOutline { rect, thickness, color: colors.border });
+            let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
+            // The topmost floating window of a dock is drawn in its pressed colours.
+            let (enabled, pressed, hovered) = (n.enabled, ui.is_pressed(id) || ui.is_top_float(id), ui.is_hovered(id));
+            let mut colors = *style.colors(enabled, pressed, hovered);
+            let is_view = matches!(n.content, Content::View(_));
+            let is_text = matches!(n.content, Content::Text(_));
+            // A view's rows and an editor's text are drawn from their state (not copied here).
+            let (rect, font, content) =
+                (n.rect, n.font, if is_view || is_text { Content::Row } else { n.content.clone() });
+            if ui.theme.hover_fade > 0.0 {
+                let state = if !enabled {
+                    3
+                } else if pressed {
+                    2
+                } else {
+                    hovered as u8
+                };
+                colors = ui.anim_fade(id, state, colors);
             }
-        }
-        let px = style.text_px * ui.scale;
-        let centred = matches!(content, Content::Button(_));
-        match content {
-            Content::Label(text) | Content::Button(text) if !text.is_empty() && colors.text.a > 0 => {
-                let cb = content_box(ui, id);
-                let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&text, px);
-                // Centred in buttons; text too wide for its box starts at the left so its beginning shows.
-                let x = if centred && tw <= cb.w { cb.x + (cb.w - tw) / 2 } else { cb.x };
-                let y = if centred { cb.y + (cb.h - th).div_euclid(2) } else { cb.y };
-                let overflow = tw > cb.w || th > cb.h;
-                push_text(
-                    &mut cmds,
-                    overflow.then_some(rect),
-                    DrawCmd::Text { x, y, text, px, color: colors.text, font },
-                );
+            let fx = ui.anim.fx(id);
+            if let Some(fx) = fx {
+                colors.background = super::anim::tinted(colors.background, fx.tint);
             }
-            Content::Image(image, tint) => image_cmd(ui, &mut cmds, id, image, tint),
-            Content::Viewport(image) => image_cmd(ui, &mut cmds, id, image, crate::sprite::WHITE),
-            Content::Checkbox(text, checked) => {
-                let cb = content_box(ui, id);
-                let side = px.round().max(1.0) as i32;
-                let bx = Rect { x: cb.x, y: cb.y + (cb.h - side).div_euclid(2), w: side, h: side };
-                if colors.background.a > 0 {
-                    cmds.push(DrawCmd::Rect { rect: bx, color: colors.background });
+            let thickness = ((style.border_width * ui.scale).round() as i32).max(1);
+            let border = style.border_width > 0.0 && colors.border.a > 0;
+            // Checkboxes and sliders draw the background and border on their parts, not over the whole widget; splits
+            // draw only their bars.
+            if !matches!(content, Content::Checkbox(..) | Content::Slider(_) | Content::Split(_)) {
+                if colors.background.a > 0 && rect.w > 0 && rect.h > 0 {
+                    cmds.push(DrawCmd::Rect { rect, color: colors.background });
                 }
                 if border {
-                    cmds.push(DrawCmd::RectOutline { rect: bx, thickness, color: colors.border });
-                }
-                let inset = (side / 4).max(1);
-                if ui.insp_is_header(id) {
-                    expander_mark(&mut cmds, bx, checked, (ui.scale.round() as i32).max(1), colors.text);
-                } else if checked && colors.text.a > 0 && side > 2 * inset {
-                    let mark = Rect { x: bx.x + inset, y: bx.y + inset, w: side - 2 * inset, h: side - 2 * inset };
-                    cmds.push(DrawCmd::Rect { rect: mark, color: colors.text });
-                }
-                if !text.is_empty() && colors.text.a > 0 {
-                    let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&text, px);
-                    let x = cb.x + side + (px * 0.5).round() as i32;
-                    let y = cb.y + (cb.h - th).div_euclid(2);
-                    let overflow = x as i64 + tw as i64 > cb.x as i64 + cb.w as i64 || th > cb.h;
-                    let cmd = DrawCmd::Text { x, y, text, px, color: colors.text, font };
-                    push_text(&mut cmds, overflow.then_some(rect), cmd);
+                    cmds.push(DrawCmd::RectOutline { rect, thickness, color: colors.border });
                 }
             }
-            Content::Slider(s) => {
-                let cb = content_box(ui, id);
-                let (thumb, travel) = super::widgets::slider_geometry(cb);
-                if cb.w > 0 && cb.h > 0 {
-                    let track_h = (cb.h / 4).max(1);
-                    let ty = cb.y + (cb.h - track_h).div_euclid(2);
-                    let t = if s.max > s.min { ((s.value - s.min) / (s.max - s.min)).clamp(0.0, 1.0) } else { 0.0 };
-                    let tx = cb.x + (t * travel as f32).round() as i32;
+            let px = style.text_px * ui.scale;
+            let centred = matches!(content, Content::Button(_));
+            match content {
+                Content::Label(text) | Content::Button(text) if !text.is_empty() && colors.text.a > 0 => {
+                    let cb = content_box(ui, id);
+                    let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&text, px);
+                    // Centred in buttons; text too wide for its box starts at the left so its beginning shows.
+                    let x = if centred && tw <= cb.w { cb.x + (cb.w - tw) / 2 } else { cb.x };
+                    let y = if centred { cb.y + (cb.h - th).div_euclid(2) } else { cb.y };
+                    let overflow = tw > cb.w || th > cb.h;
+                    push_text(
+                        &mut cmds,
+                        overflow.then_some(rect),
+                        DrawCmd::Text { x, y, text, px, color: colors.text, font },
+                    );
+                }
+                Content::Image(image, tint) => image_cmd(ui, &mut cmds, id, image, tint),
+                Content::Viewport(image) => image_cmd(ui, &mut cmds, id, image, crate::sprite::WHITE),
+                Content::Checkbox(text, checked) => {
+                    let cb = content_box(ui, id);
+                    let side = px.round().max(1.0) as i32;
+                    let bx = Rect { x: cb.x, y: cb.y + (cb.h - side).div_euclid(2), w: side, h: side };
                     if colors.background.a > 0 {
-                        cmds.push(DrawCmd::Rect {
-                            rect: Rect { x: cb.x, y: ty, w: cb.w, h: track_h },
-                            color: colors.background,
-                        });
-                    }
-                    if colors.text.a > 0 {
-                        let filled = Rect { x: cb.x, y: ty, w: tx - cb.x + thumb / 2, h: track_h };
-                        if filled.w > 0 {
-                            cmds.push(DrawCmd::Rect { rect: filled, color: colors.text });
-                        }
-                        cmds.push(DrawCmd::Rect {
-                            rect: Rect { x: tx, y: cb.y, w: thumb, h: cb.h },
-                            color: colors.text,
-                        });
+                        cmds.push(DrawCmd::Rect { rect: bx, color: colors.background });
                     }
                     if border {
-                        let knob = Rect { x: tx, y: cb.y, w: thumb, h: cb.h };
-                        cmds.push(DrawCmd::RectOutline { rect: knob, thickness, color: colors.border });
+                        cmds.push(DrawCmd::RectOutline { rect: bx, thickness, color: colors.border });
+                    }
+                    let inset = (side / 4).max(1);
+                    if ui.insp_is_header(id) {
+                        expander_mark(&mut cmds, bx, checked, (ui.scale.round() as i32).max(1), colors.text);
+                    } else if checked && colors.text.a > 0 && side > 2 * inset {
+                        let mark = Rect { x: bx.x + inset, y: bx.y + inset, w: side - 2 * inset, h: side - 2 * inset };
+                        cmds.push(DrawCmd::Rect { rect: mark, color: colors.text });
+                    }
+                    if !text.is_empty() && colors.text.a > 0 {
+                        let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&text, px);
+                        let x = cb.x + side + (px * 0.5).round() as i32;
+                        let y = cb.y + (cb.h - th).div_euclid(2);
+                        let overflow = x as i64 + tw as i64 > cb.x as i64 + cb.w as i64 || th > cb.h;
+                        let cmd = DrawCmd::Text { x, y, text, px, color: colors.text, font };
+                        push_text(&mut cmds, overflow.then_some(rect), cmd);
                     }
                 }
+                Content::Slider(s) => {
+                    let cb = content_box(ui, id);
+                    let (thumb, travel) = super::widgets::slider_geometry(cb);
+                    if cb.w > 0 && cb.h > 0 {
+                        let track_h = (cb.h / 4).max(1);
+                        let ty = cb.y + (cb.h - track_h).div_euclid(2);
+                        let t = if s.max > s.min { ((s.value - s.min) / (s.max - s.min)).clamp(0.0, 1.0) } else { 0.0 };
+                        let tx = cb.x + (t * travel as f32).round() as i32;
+                        if colors.background.a > 0 {
+                            cmds.push(DrawCmd::Rect {
+                                rect: Rect { x: cb.x, y: ty, w: cb.w, h: track_h },
+                                color: colors.background,
+                            });
+                        }
+                        if colors.text.a > 0 {
+                            let filled = Rect { x: cb.x, y: ty, w: tx - cb.x + thumb / 2, h: track_h };
+                            if filled.w > 0 {
+                                cmds.push(DrawCmd::Rect { rect: filled, color: colors.text });
+                            }
+                            cmds.push(DrawCmd::Rect {
+                                rect: Rect { x: tx, y: cb.y, w: thumb, h: cb.h },
+                                color: colors.text,
+                            });
+                        }
+                        if border {
+                            let knob = Rect { x: tx, y: cb.y, w: thumb, h: cb.h };
+                            cmds.push(DrawCmd::RectOutline { rect: knob, thickness, color: colors.border });
+                        }
+                    }
+                }
+                _ if is_text => super::text_edit::draw(ui, &mut cmds, id, colors.text, px, font),
+                Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
+                Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
+                Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),
+                _ if is_view => super::views::draw(ui, &mut cmds, id),
+                Content::MenuBar(_) => ui.draw_menu_bar(&mut cmds, id),
+                Content::Dialog(_) => dialog_title(ui, &mut cmds, id),
+                _ => {}
             }
-            _ if is_text => super::text_edit::draw(ui, &mut cmds, id, colors.text, px, font),
-            Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
-            Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
-            Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),
-            _ if is_view => super::views::draw(ui, &mut cmds, id),
-            Content::MenuBar(_) => ui.draw_menu_bar(&mut cmds, id),
-            _ => {}
-        }
-        let focus_rect = ui.focus_rect(id);
-        if let Some(rect) = focus_rect.filter(|r| ui.focus == Some(id) && ui.theme.focus.a > 0 && r.w > 0 && r.h > 0) {
-            let thickness = ((2.0 * ui.scale).round() as i32).max(1);
-            cmds.push(DrawCmd::RectOutline { rect, thickness, color: ui.theme.focus });
-        }
-        if fx.is_some() {
-            stack.push(Visit::Effect(id, start));
-        }
-        let n = ui.node(id).expect("the tree holds live widgets");
-        if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_))
-            || matches!(&n.content, Content::Text(e) if e.multi)
-        {
-            stack.push(Visit::Over(id));
-        }
-        let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);
-        if n.content.kind().is_container() && n.children.iter().any(shown) {
-            cmds.push(DrawCmd::PushClip(n.child_clip));
-            stack.push(Visit::Exit);
-            stack.extend(n.children.iter().rev().map(|&c| Visit::Enter(c)));
+            let focus_rect = ui.focus_rect(id);
+            if let Some(rect) =
+                focus_rect.filter(|r| ui.focus == Some(id) && ui.theme.focus.a > 0 && r.w > 0 && r.h > 0)
+            {
+                let thickness = ((2.0 * ui.scale).round() as i32).max(1);
+                cmds.push(DrawCmd::RectOutline { rect, thickness, color: ui.theme.focus });
+            }
+            if fx.is_some() {
+                stack.push(Visit::Effect(id, start));
+            }
+            let n = ui.node(id).expect("the tree holds live widgets");
+            if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_))
+                || matches!(&n.content, Content::Text(e) if e.multi)
+            {
+                stack.push(Visit::Over(id));
+            }
+            let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);
+            let holds = n.content.kind().is_container() || matches!(n.content, Content::Dialog(_));
+            if holds && n.children.iter().any(shown) {
+                cmds.push(DrawCmd::PushClip(n.child_clip));
+                stack.push(Visit::Exit);
+                stack.extend(n.children.iter().rev().map(|&c| Visit::Enter(c)));
+            }
         }
     }
     ui.draw_popups(&mut cmds);
@@ -463,6 +478,34 @@ fn float_title(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, colors: &supe
     let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&title, px);
     let x = bar.x + (style.padding.left * s).round() as i32;
     let y = bar.y + (style.padding.top * s).round() as i32;
+    let overflow =
+        x as i64 + tw as i64 > bar.x as i64 + bar.w as i64 || y as i64 + th as i64 > bar.y as i64 + bar.h as i64;
+    push_text(cmds, overflow.then_some(bar), DrawCmd::Text { x, y, text: title, px, color: colors.text, font });
+}
+
+/// A dialog's title bar: a strip across its top (inside its border) in the `dialog_title` style, the title at the
+/// style's padding.
+fn dialog_title(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
+    let n = ui.node(id).expect("drawn widgets are live");
+    let (font, s, r, enabled) = (n.font, ui.scale, n.lrect, n.enabled);
+    let own = n.style.unwrap_or(ui.theme.dialog);
+    let title = ui.text(id).unwrap_or("").to_string();
+    let th = ui.dialog_title_h(id);
+    let style = ui.theme.dialog_title;
+    let colors = *style.colors(enabled, false, false);
+    let b = if own.border_width > 0.0 { ((own.border_width * s).round() as i32).max(1) } else { 0 };
+    let full = super::layout::prect(s, [r[0], r[1], r[2], r[1] + th]);
+    let bar = Rect { x: full.x + b, y: full.y + b, w: (full.w - 2 * b).max(0), h: (full.h - b).max(0) };
+    if colors.background.a > 0 && bar.w > 0 && bar.h > 0 {
+        cmds.push(DrawCmd::Rect { rect: bar, color: colors.background });
+    }
+    if title.is_empty() || colors.text.a == 0 {
+        return;
+    }
+    let px = style.text_px * s;
+    let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&title, px);
+    let x = full.x + (style.padding.left * s).round() as i32;
+    let y = full.y + (style.padding.top * s).round() as i32;
     let overflow =
         x as i64 + tw as i64 > bar.x as i64 + bar.w as i64 || y as i64 + th as i64 > bar.y as i64 + bar.h as i64;
     push_text(cmds, overflow.then_some(bar), DrawCmd::Text { x, y, text: title, px, color: colors.text, font });

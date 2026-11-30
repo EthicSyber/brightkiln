@@ -196,6 +196,48 @@
 //! assert_eq!(ui.shortcuts_text(), "brightkiln shortcuts 1\nfile.save = primary+s\n");
 //! ```
 //!
+//! **Modal dialogs**: a dialog ([`Ui::add_dialog`]) is a window over the UI that holds the keyboard and the pointer
+//! while open ([`Ui::open_dialog`]): a title bar, a body for your widgets ([`Ui::dialog_body`], a scroll box) and a
+//! row of buttons ([`Ui::add_dialog_button`]), each answering a `u32` result. Dialogs stack, centred, with the
+//! theme's `dim` drawn under the top one. Presses outside it reach nothing, Tab and the arrows stay inside, only
+//! shortcuts scoped inside it run and menu bars outside cannot be reached (its context menus work); the focus moves
+//! inside and comes back when it closes. A button, Enter (the default, [`Ui::set_dialog_default`]) or Escape (the
+//! cancel result, [`Ui::set_dialog_cancel`]) closes it, queuing [`UiEventKind::DialogClosed`] with the result; a
+//! holding dialog ([`Ui::set_dialog_hold`]) queues [`UiEventKind::DialogResponse`] instead and waits for
+//! [`Ui::close_dialog`]. [`Ui::message_dialog`] and [`Ui::question_dialog`] are built in.
+//!
+//! ```
+//! use brightkiln::actions::Mods;
+//! use brightkiln::keys::{BK_K_END, BK_K_RETURN};
+//! use brightkiln::ui::{Ui, UiEventKind};
+//!
+//! let mut ui = Ui::new(640, 400);
+//! let rename_button = ui.add_button(ui.root(), "Rename...").unwrap();
+//! let rename = ui.add_dialog("Rename layer").unwrap();
+//! let body = ui.dialog_body(rename).unwrap();
+//! let name = ui.add_text_input(body, "Layer 1").unwrap();
+//! let ok = ui.add_dialog_button(rename, "OK", 1).unwrap();
+//! ui.add_dialog_button(rename, "Cancel", 0).unwrap();
+//! ui.set_dialog_default(rename, Some(ok)).unwrap();
+//! ui.set_dialog_cancel(rename, Some(0)).unwrap();
+//!
+//! ui.focus(rename_button).unwrap();
+//! ui.open_dialog(rename).unwrap();
+//! assert_eq!(ui.focused(), Some(name)); // the first focusable widget inside
+//! ui.key(BK_K_END, true, Mods::NONE);
+//! ui.type_text(" copy");
+//! ui.key(BK_K_RETURN, true, Mods::NONE); // submits the input, then presses OK
+//! let closed: Vec<u32> = std::iter::from_fn(|| ui.poll())
+//!     .filter_map(|e| match e.kind {
+//!         UiEventKind::DialogClosed { result } if e.widget == rename => Some(result),
+//!         _ => None,
+//!     })
+//!     .collect();
+//! assert_eq!(closed, vec![1]);
+//! assert_eq!(ui.text(name), Some("Layer 1 copy"));
+//! assert_eq!(ui.focused(), Some(rename_button)); // given back
+//! ```
+//!
 //! **Themes as text**: [`Theme::to_text`] / [`Theme::from_text`] (and [`Theme::save`] / [`Theme::load`] for files)
 //! keep a look in a small text format of brightkiln's own, one `name = value` per line:
 //!
@@ -257,6 +299,7 @@
 
 mod anim;
 mod cursor;
+mod dialogs;
 mod dock;
 mod draw;
 mod focus;
@@ -275,6 +318,7 @@ mod views;
 mod widgets;
 
 pub use anim::{Anim, AnimId, AnimProp, Ease};
+pub use dialogs::{Answer, Buttons};
 pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
@@ -484,6 +528,8 @@ pub enum WidgetKind {
     MenuItem,
     /// A line between a menu's items ([`Ui::add_menu_separator`]).
     MenuSeparator,
+    /// A modal window over the UI: a title, a body and a row of buttons ([`Ui::add_dialog`]).
+    Dialog,
 }
 
 impl WidgetKind {
@@ -593,6 +639,17 @@ pub enum UiEventKind {
     MenuOpened,
     /// This menu closed (the user chose an item, pressed Escape or clicked elsewhere).
     MenuClosed,
+    /// The dialog closed with this result: a button's ([`Ui::add_dialog_button`]), the cancel result on Escape, or
+    /// the one given to [`Ui::close_dialog`]. A built-in dialog is gone by now.
+    DialogClosed {
+        /// The result.
+        result: u32,
+    },
+    /// The user answered a dialog that holds ([`Ui::set_dialog_hold`]): it stays open until you close it.
+    DialogResponse {
+        /// The result of the button pressed (or the cancel result on Escape).
+        result: u32,
+    },
 }
 
 /// Why a [`Ui`] call failed.
@@ -669,6 +726,7 @@ enum Content {
     Menu(String),
     MenuItem(Box<menus::ItemState>),
     MenuSeparator,
+    Dialog(Box<dialogs::DialogState>),
 }
 
 impl Content {
@@ -697,6 +755,7 @@ impl Content {
             Content::Menu(_) => WidgetKind::Menu,
             Content::MenuItem(_) => WidgetKind::MenuItem,
             Content::MenuSeparator => WidgetKind::MenuSeparator,
+            Content::Dialog(_) => WidgetKind::Dialog,
         }
     }
 }
@@ -862,6 +921,7 @@ pub struct Ui {
     cursors: std::collections::BTreeMap<WidgetId, u32>, // widgets' own cursor shapes
     anim: anim::AnimState,
     menus: menus::MenuSys,
+    dialogs: dialogs::DialogSys,
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -908,6 +968,7 @@ impl Ui {
             cursors: std::collections::BTreeMap::new(),
             anim: anim::AnimState::default(),
             menus: menus::MenuSys::default(),
+            dialogs: dialogs::DialogSys::default(),
         }
     }
 
@@ -1074,7 +1135,7 @@ impl Ui {
     /// dock (a panel, or a stack, split or floating window with its panels) the dock's tree is then normalized.
     pub fn remove(&mut self, id: WidgetId) -> Result<(), UiError> {
         let parent = self.node(id)?.parent.ok_or(UiError::Root)?;
-        if !self.inspectors.contains_key(&id) && self.in_inspector(id) {
+        if (!self.inspectors.contains_key(&id) && self.in_inspector(id)) || self.dialog_part(id) {
             return Err(UiError::WrongKind);
         }
         let dock = self.up_from(parent).find(|&w| self.kind(w) == Some(WidgetKind::Dock));
@@ -1098,6 +1159,7 @@ impl Ui {
             self.cursors.remove(&w);
             self.anim.forget(w);
             self.menus_forget(w);
+            self.dialogs_forget(w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
@@ -1114,6 +1176,7 @@ impl Ui {
         // (the cursor, say) never meet a removed one.
         let nodes = &self.nodes;
         self.order.retain(|w| nodes.get(w.0 as usize - 1).is_some_and(|n| n.is_some()));
+        self.dialogs_removed();
         self.layout_dirty = true;
         Ok(())
     }
@@ -1138,6 +1201,7 @@ impl Ui {
         match &self.node(id).ok()?.content {
             Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) | Content::Menu(t) => Some(t),
             Content::MenuItem(s) => Some(&s.text),
+            Content::Dialog(s) => Some(&s.title),
             Content::Text(e) => Some(e.text()),
             _ => None,
         }
@@ -1164,6 +1228,13 @@ impl Ui {
             Content::MenuItem(s) => {
                 if s.text != text {
                     s.text = text.to_string();
+                    self.layout_dirty = true;
+                }
+                Ok(())
+            }
+            Content::Dialog(s) => {
+                if s.title != text {
+                    s.title = text.to_string();
                     self.layout_dirty = true;
                 }
                 Ok(())
@@ -1422,7 +1493,7 @@ impl Ui {
     /// The topmost widget at (x, y) that takes the pointer: a button, checkbox, slider, text input or viewport, or any
     /// widget with a visible background. Viewports are found but do not consume the pointer.
     fn hit(&self, x: i32, y: i32) -> Option<WidgetId> {
-        self.order.iter().rev().copied().find(|&id| {
+        self.live_order().iter().rev().copied().find(|&id| {
             let n = self.node(id).expect("the order holds live widgets");
             let blocks = match n.content {
                 Content::Button(_)
@@ -1433,7 +1504,8 @@ impl Ui {
                 | Content::Scroll(_)
                 | Content::View(_)
                 | Content::MenuBar(_)
-                | Content::Float(_) => true,
+                | Content::Float(_)
+                | Content::Dialog(_) => true,
                 Content::Split(_) | Content::Tabs(_) if self.part_at(id, x, y).is_some() => true,
                 Content::Split(_) => false,
                 _ => id != ROOT && n.style.unwrap_or(*self.theme.for_kind(n.content.kind())).normal.background.a > 0,
@@ -1444,7 +1516,7 @@ impl Ui {
 
     /// Whether the pointer at a widget is the UI's (everything the pointer hits but a viewport).
     fn consumes(&self, hit: Option<WidgetId>) -> bool {
-        hit.is_some_and(|h| self.kind(h) != Some(WidgetKind::Viewport))
+        self.modal_top().is_some() || hit.is_some_and(|h| self.kind(h) != Some(WidgetKind::Viewport))
     }
 
     /// Buttons, checkboxes, sliders and text inputs: widgets that hover and press.
@@ -1514,6 +1586,10 @@ impl Ui {
                 self.layout();
                 return used;
             }
+        }
+        if down && self.capture.is_none() && self.drag.is_none() && self.modal_top().is_some() && !self.over_modal(x, y)
+        {
+            return true; // outside the open dialog: taken, and nothing under it hears of it
         }
         let hit = self.update_hover(x, y);
         if let Some(d) = self.drag.filter(|d| !down && d.button() == button) {

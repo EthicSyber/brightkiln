@@ -911,3 +911,19 @@ GitHub). None of this applies on the maintainer's Mac.
   in 10 minutes, no failure.
 - Debug timings (no default features, debug 0): the whole `cargo test` about 30 minutes on 2 cores; `ui_menus`,
   `ui_shortcuts` and `ffi_ui_menus` a few seconds each.
+
+## Modal dialogs (0.34, 3b2a)
+
+- An owned-image store with no caller yet fails `-D warnings` (dead code) in a tarball of its own: a crate-private
+  helper ships with its first user (here 3b2b's picker), not before it.
+- `bk_ui_focused` returns 1 when something has focus (0 when nothing does), not `BK_OK`: tests compare it with 1.
+- The three editor_lab demos were byte for byte the same on the first run of the dialogs section; the C summary
+  lines take a `%llu` for an event's `data` (a `uint64_t`).
+- A demo whose button now asks first (ui_demo's Reset) breaks older tests that clicked it: grep `tests/test_demos.py`
+  for the widget before changing what it does.
+- Fuzzing 3b2a (`cargo fuzz build -O` of all targets took about 10 minutes with the 8 GB swap file): `ui_events` with
+  the dialog ops did about 90 runs/s on 33 random seeds of 23 to 116 bytes (`-max_len=512`): 53 878 runs in 10
+  minutes, no failure. Debug timings: `ui_dialogs` and `ffi_ui_dialogs` a few seconds each; the whole `cargo test`
+  about 37 minutes on 2 cores (another build running beside it).
+- `tests/editor_lab.rs` slices the summary lines by position (`lines[n + 111..n + 129]` for 3b1's): a section added
+  after it needs the slice before it closed, or the earlier assertion sees the new lines.

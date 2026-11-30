@@ -112,6 +112,9 @@ impl Ui {
         if !self.focusable(id) {
             return Err(UiError::InvalidValue("hidden and disabled widgets cannot take focus"));
         }
+        if !self.in_modal(id) {
+            return Err(UiError::InvalidValue("only widgets inside the open dialog can take focus"));
+        }
         self.set_focus(Some(id));
         Ok(())
     }
@@ -126,7 +129,7 @@ impl Ui {
         self.set_focus(None);
     }
 
-    fn set_focus(&mut self, f: Option<WidgetId>) {
+    pub(super) fn set_focus(&mut self, f: Option<WidgetId>) {
         if self.focus != f {
             self.focus_changing();
             self.focus = f;
@@ -152,8 +155,8 @@ impl Ui {
     }
 
     /// The focusable widgets, in tree order.
-    fn focus_order(&self) -> Vec<WidgetId> {
-        self.order.iter().copied().filter(|&id| self.focusable(id)).collect()
+    pub(super) fn focus_order(&self) -> Vec<WidgetId> {
+        self.live_order().iter().copied().filter(|&id| self.focusable(id)).collect()
     }
 
     /// Move the focus to the next (or previous) focusable widget in tree order, wrapping around; from nothing, to
@@ -210,6 +213,9 @@ impl Ui {
     }
 
     fn back(&mut self) {
+        if self.dialog_back() {
+            return;
+        }
         let widget = self.focus.unwrap_or(ROOT);
         self.push_event(UiEvent { widget, kind: UiEventKind::Back });
     }
@@ -247,7 +253,12 @@ impl Ui {
         let menus = self.menu_key_down(code, mods);
         let used = match menus {
             Some(used) => used,
-            None => self.shortcut_key(code, mods) || self.menu_mnemonic(code, mods) || self.key_down(code, mods),
+            None => {
+                self.shortcut_key(code, mods)
+                    || self.dialog_key(code, mods)
+                    || self.menu_mnemonic(code, mods)
+                    || self.key_down(code, mods)
+            }
         };
         if used && !self.keys_held.contains(&code) {
             self.keys_held.push(code);
@@ -426,8 +437,11 @@ impl Ui {
         }
         if actions.pressed(nav.accept) {
             used = true;
-            if let Some(f) = self.focus {
-                self.activate(f);
+            // Inside a dialog, accept presses its default button unless the focused widget keeps Enter.
+            if !self.dialog_enter() {
+                if let Some(f) = self.focus {
+                    self.activate(f);
+                }
             }
         }
         if actions.pressed(nav.back) {

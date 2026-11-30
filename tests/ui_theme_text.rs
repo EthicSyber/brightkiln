@@ -18,15 +18,15 @@ fn default_round_trips_and_text_is_stable() {
     let text = t.to_text();
     assert_eq!(Theme::from_text(&text), Ok(t));
     assert_eq!(Theme::from_text(&text).unwrap().to_text(), text);
-    // 22 styles (the menus' three from 0.34 3b1) x (12 colours + padding + text_px + border_width) + 13 theme-wide
-    // + header
-    assert_eq!(text.lines().count(), 22 * 15 + 13 + 1);
+    // 24 styles (the menus' three from 0.34 3b1, the dialogs' two from 3b2a) x (12 colours + padding + text_px +
+    // border_width) + 14 theme-wide (`dim` from 3b2a) + header
+    assert_eq!(text.lines().count(), 24 * 15 + 14 + 1);
     assert!(text.starts_with("brightkiln theme 1\npanel.normal.background = 0 0 0 0\n"));
     assert!(text.contains("\nbutton.padding = 12 6\n"));
     assert!(text.ends_with(
         "focus = 255 196 64\nslider_length = 120\ntext_input_length = 160\nsplit_width = 6\nscrollbar_width = 10\n\
          dock_tear = 16\nfloat_border = 4\ndock_target = 32\ntree_indent = 16\nselection = 66 120 220 128\n\
-         hover_fade = 0\ntab_slide = 0\nfloat_fade = 0\n"
+         dim = 0 0 0 102\nhover_fade = 0\ntab_slide = 0\nfloat_fade = 0\n"
     ));
     // just the header: the default theme
     assert_eq!(Theme::from_text("  # hi\n\nbrightkiln   theme 1  # ok\n"), Ok(t));
@@ -115,17 +115,17 @@ fn length() -> impl Strategy<Value = f32> {
     prop_oneof![Just(0.0f32), Just(-0.0f32), Just(1e6f32), 0.0f32..=1e6, 0.0f32..=40.0]
 }
 
-/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 230 colours, 87 lengths, 19 text
-/// sizes, 19 border widths and 19 "symmetric padding" flags.
+/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 291 colours, 107 lengths, 24 text
+/// sizes, 24 border widths and 24 "symmetric padding" flags.
 type Flat = (Vec<[u8; 4]>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<bool>);
 
 fn flat() -> impl Strategy<Value = Flat> {
     (
-        prop::collection::vec(any::<[u8; 4]>(), 266),
-        prop::collection::vec(length(), 99),
-        prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 22),
-        prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 22),
-        prop::collection::vec(any::<bool>(), 22),
+        prop::collection::vec(any::<[u8; 4]>(), 291),
+        prop::collection::vec(length(), 107),
+        prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 24),
+        prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 24),
+        prop::collection::vec(any::<bool>(), 24),
     )
 }
 
@@ -170,19 +170,22 @@ fn build(f: &Flat) -> Theme {
         menu_bar: style(19),
         menu: style(20),
         menu_item: style(21),
-        focus: c(264),
-        slider_length: ls[88],
-        text_input_length: ls[89],
-        split_width: ls[90],
-        scrollbar_width: ls[91],
-        dock_tear: ls[92],
-        float_border: ls[93],
-        dock_target: ls[94],
-        tree_indent: ls[95],
-        selection: c(265),
-        hover_fade: ls[96],
-        tab_slide: ls[97],
-        float_fade: ls[98],
+        dialog: style(22),
+        dialog_title: style(23),
+        focus: c(288),
+        slider_length: ls[96],
+        text_input_length: ls[97],
+        split_width: ls[98],
+        scrollbar_width: ls[99],
+        dock_tear: ls[100],
+        float_border: ls[101],
+        dock_target: ls[102],
+        tree_indent: ls[103],
+        selection: c(289),
+        hover_fade: ls[104],
+        tab_slide: ls[105],
+        float_fade: ls[106],
+        dim: c(290),
     }
 }
 

@@ -58,7 +58,10 @@
 //! Edit, View with a Zoom submenu), a context menu on the canvas viewport and shortcuts (one only while the canvas
 //! has focus), driven headless from the keyboard and the pointer; the events listed, three frames drawn
 //! (`view_menu.png`, `context.png`, `file_menu.png`), the shortcuts written as `shortcuts.txt`, then changed from
-//! text and a colliding change refused.
+//! text and a colliding change refused. Then (3b2) a layer's properties in a modal dialog over the UI, in
+//! OUT_FOLDER/ui: the name typed, the visible box and the opacity slider changed from the keyboard, OK answered by a
+//! dialog that holds while a question stacked over it is answered (`dialog.png`), then a message of the result
+//! (`message.png`); the events listed.
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -264,6 +267,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     filters(&build().map_err(e)?, out, threads, &mut lines)?;
     canvas_view(&build().map_err(e)?, out, threads, &mut lines)?;
     editor_ui(out, &mut lines)?;
+    editor_dialogs(out, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1161,6 +1165,99 @@ fn editor_ui(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
     lines.push(format!("ui: save is now {label}"));
     let bad = ui.set_shortcuts_text("brightkiln shortcuts 1\nfile.open = f2\n").unwrap_err();
     lines.push(format!("ui: refused at line {}: {}", bad.line, bad.message));
+    Ok(())
+}
+
+/// The editor's dialogs (3b2): a layer's properties in a dialog that holds, a question stacked over it and a message,
+/// driven by keys headless; the events and two drawn frames.
+fn editor_dialogs(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::actions::Mods;
+    use brightkiln::keys::{BK_K_A, BK_K_ESCAPE, BK_K_LEFT, BK_K_RETURN, BK_K_SPACE, BK_K_TAB};
+    use brightkiln::ui::{Answer, Buttons, Platform, Ui, UiEventKind};
+    use brightkiln::{Color, Surface};
+    let dir = out.join("ui");
+    let u = |e: brightkiln::ui::UiError| e.to_string();
+    let mut ui = Ui::new(480, 300);
+    ui.set_platform(Platform::Other);
+    let col = ui.add_column(ui.root()).map_err(u)?;
+    ui.add_label(col, "Layers: Sun, Hills, Sky").map_err(u)?;
+    let props_button = ui.add_button(col, "Layer properties...").map_err(u)?;
+    let props = ui.add_dialog("Layer properties").map_err(u)?;
+    let body = ui.dialog_body(props).ok_or("no body")?;
+    ui.add_label(body, "Name:").map_err(u)?;
+    let name = ui.add_text_input(body, "Sun").map_err(u)?;
+    let visible = ui.add_checkbox(body, "Visible", true).map_err(u)?;
+    ui.add_label(body, "Opacity:").map_err(u)?;
+    let opacity = ui.add_slider(body, 0.0, 100.0, 100.0).map_err(u)?;
+    let ok = ui.add_dialog_button(props, "OK", 1).map_err(u)?;
+    ui.add_dialog_button(props, "Cancel", 0).map_err(u)?;
+    ui.set_dialog_default(props, Some(ok)).map_err(u)?;
+    ui.set_dialog_cancel(props, Some(0)).map_err(u)?;
+    ui.set_dialog_hold(props, true).map_err(u)?;
+    lines.push(format!("dialogs: properties {} (body {}), {} dialogs open", props.0, body.0, ui.dialogs().len()));
+
+    let shot = |ui: &mut Ui, name: &str| -> Result<(), String> {
+        let mut s = Surface::new(480, 300);
+        s.fill(Color::new(16, 18, 26, 255));
+        ui.draw(&mut s);
+        save(&dir.join(name), &Raster::from_surface(&s).map_err(|e| e.to_string())?)
+    };
+    let log = |ui: &mut Ui, lines: &mut Vec<String>| {
+        while let Some(ev) = ui.poll() {
+            let what = match ev.kind {
+                UiEventKind::Clicked => "clicked".to_string(),
+                UiEventKind::Changed => "changed".to_string(),
+                UiEventKind::Submitted => "submitted".to_string(),
+                UiEventKind::DialogClosed { result } => format!("dialog_closed {result}"),
+                UiEventKind::DialogResponse { result } => format!("dialog_response {result}"),
+                other => format!("{other:?}"),
+            };
+            lines.push(format!("dialogs: {what} (widget {})", ev.widget.0));
+        }
+    };
+    ui.focus(props_button).map_err(u)?;
+    ui.open_dialog(props).map_err(u)?;
+    lines.push(format!("dialogs: focus on {} inside {}", ui.focused().map_or(0, |w| w.0), props.0));
+    // The name replaced, the box unticked, the opacity three steps down; Enter answers OK, which holds.
+    ui.key(BK_K_A, true, Mods::CTRL);
+    ui.type_text("Morning sun");
+    ui.key(BK_K_TAB, true, Mods::NONE);
+    ui.key(BK_K_SPACE, true, Mods::NONE);
+    ui.key(BK_K_TAB, true, Mods::NONE);
+    for _ in 0..3 {
+        ui.key(BK_K_LEFT, true, Mods::NONE);
+    }
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+    log(&mut ui, lines);
+    let question = ui.question_dialog("Apply", "Apply the changes to Sun?\nThis can be undone.", Buttons::YesNoCancel);
+    let question = question.map_err(u)?;
+    lines.push(format!("dialogs: {} open, focus on {}", ui.dialogs().len(), ui.focused().map_or(0, |w| w.0)));
+    shot(&mut ui, "dialog.png")?;
+    ui.key(BK_K_RETURN, true, Mods::NONE); // Yes
+    log(&mut ui, lines);
+    lines.push(format!("dialogs: question gone {}", !ui.contains(question)));
+    ui.close_dialog(props, Answer::Yes.code()).map_err(u)?;
+    log(&mut ui, lines);
+    let word = |b: bool| if b { "true" } else { "false" };
+    let text = format!(
+        "Name: {}\nVisible: {}\nOpacity: {:.1}",
+        ui.text(name).unwrap_or(""),
+        word(ui.checked(visible) == Some(true)),
+        ui.value(opacity).unwrap_or(0.0)
+    );
+    let message = ui.message_dialog("Layer properties", &text).map_err(u)?;
+    shot(&mut ui, "message.png")?;
+    ui.key(BK_K_ESCAPE, true, Mods::NONE);
+    log(&mut ui, lines);
+    lines.push(format!(
+        "dialogs: message {} closed, focus back on {}, {} open",
+        message.0,
+        ui.focused().map_or(0, |w| w.0),
+        ui.dialogs().len()
+    ));
+    for l in text.lines() {
+        lines.push(format!("dialogs: {l}"));
+    }
     Ok(())
 }
 

@@ -144,6 +144,30 @@ module others will reuse.
   `tests/ui_shortcuts.rs`, `tests/ffi_ui_menus.rs` (the scene built through C against Rust, events and pixels),
   `tests/c/ui_menus_smoke.c`, `python/tests/test_ui_menus.py`; fuzz `shortcut_text`, `ui_events`.
 
+## Modal dialogs (`ui/dialogs.rs`, 0.34 3b2a)
+
+- `Content::Dialog(Box<DialogState>)`: title, `body` (a `Scroll`), `buttons` (a `Row`), `results` (button, result),
+  `default`, `cancel`, `hold`, `built_in`. The node's parent is `ROOT` but it is not in the root's `children`; its
+  `children` are `[body, buttons]`. `WidgetKind::Dialog` is not `is_container` (so `add` refuses it); layout and
+  drawing treat it as one by kind (`layout::arrange` and `draw::build` check `Content::Dialog`).
+- `DialogSys` (`Ui::dialogs`): `stack` of (dialog, saved focus), bottom first; `restore` carries the focus to give
+  back across a `remove_raw`. `modal_top` is the stack's last. `layout::preorder` lays out the tree, then each open
+  shown dialog's subtree; `run` sets a dialog's `lrect` from `dialog_place` (fit size capped to the viewport less
+  `DIALOG_MARGIN`, centred, floored to whole logical pixels) before arranging it, and `dialog_arrange` puts the
+  buttons bottom right and gives the body the rest. `draw::build` walks the root, then each dialog, pushing the dim
+  rectangle before the top one; popups are drawn last.
+- Input: `live_order` is `order` from the top dialog on (empty when it is hidden), used by `hit`, `focus_order`,
+  `deepest_at` and `first_bar`; `consumes` is true while a dialog is open; `pointer_button` returns early for a press
+  outside (`over_modal`); `pointer_wheel` takes a wheel that hits nothing. `key` runs `dialog_key` (Escape, Enter)
+  after `shortcut_key`; `back` (the actions' back) answers the cancel result; `activate` of a dialog button calls
+  `dialog_button_pressed` after queuing `Clicked`. `close_dialog` pops (a lower dialog's saved focus passes to the
+  one above), queues the event and removes a built-in dialog with `remove_raw`.
+- Theme: `dialog`, `dialog_title` styles and `dim` (theme text writes `dim` after `selection`; the C `BkUiTheme`
+  has the two styles after `menu_item` and `dim` last).
+- Tests: `tests/ui_dialogs.rs` (goldens `tests/golden/ui_dialogs*_*.png`, scene in `tests/support/ui_dialog_scene.rs`),
+  `tests/ffi_ui_dialogs.rs` (the scene built through C against Rust, random ops including dialogs opened, stacked and
+  closed), `tests/c/ui_dialogs_smoke.c`, `python/tests/test_ui_dialogs.py`; fuzz `ui_events`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

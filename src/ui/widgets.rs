@@ -202,6 +202,9 @@ impl Ui {
             _ => return,
         };
         self.push_event(UiEvent { widget: id, kind });
+        if kind == UiEventKind::Clicked {
+            self.dialog_button_pressed(id);
+        }
     }
 
     /// Add a viewport showing a registered image as a render target, stretched over its content box (its `Fit` size

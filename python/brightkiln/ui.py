@@ -52,9 +52,13 @@ ALIGNS = ("start", "center", "end", "stretch")
 ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right")
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
          "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector",
-         "menu_bar", "menu", "menu_item", "menu_separator")
+         "menu_bar", "menu", "menu_item", "menu_separator", "dialog")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
-               "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed")
+               "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
+               "dialog_closed", "dialog_response")
+BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
+# The results of the built-in dialogs' buttons (`Ui.question_dialog`): `UiEvent.result` of ``"dialog_closed"``.
+ANSWER_OK, ANSWER_CANCEL, ANSWER_YES, ANSWER_NO = 1, 2, 3, 4
 PLATFORMS = ("mac", "other")
 CHECK_KINDS = ("none", "check", "radio")
 PROP_KINDS = ("group", "bool", "number", "text", "choice", "color", "vector")
@@ -123,7 +127,7 @@ class _CStyle(Structure):
 
 _STYLE_NAMES = ("panel", "label", "button", "image", "checkbox", "slider", "text_input", "viewport", "split", "tabs",
                 "tab", "scroll", "scrollbar", "dock", "float", "dock_preview", "view", "row", "column_header",
-                "menu_bar", "menu", "menu_item")
+                "menu_bar", "menu", "menu_item", "dialog", "dialog_title")
 _LENGTHS = ("slider_length", "text_input_length", "split_width", "scrollbar_width", "dock_tear", "float_border",
             "dock_target", "tree_indent")
 _TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
@@ -131,7 +135,7 @@ _TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
 
 class _CTheme(Structure):
     _fields_ = [(n, _CStyle) for n in _STYLE_NAMES] + [("focus", c_uint32)] + [(n, c_float) for n in _LENGTHS] + [
-        ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS]
+        ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS] + [("dim", c_uint32)]
 
 
 class _CNav(Structure):
@@ -462,6 +466,17 @@ for _n, _a in {
     "bk_ui_menus_active": [_P],
     "bk_ui_menu_title_rect": [_P, _W, POINTER(_CRect)], "bk_ui_menu_popup_rect": [_P, _W, POINTER(_CRect)],
     "bk_ui_menu_row_rect": [_P, _W, POINTER(_CRect)],
+    "bk_ui_add_dialog": [_P] + _TEXT + [POINTER(_W)],
+    "bk_ui_dialog_body": [_P, _W, POINTER(_W)], "bk_ui_dialog_button_row": [_P, _W, POINTER(_W)],
+    "bk_ui_add_dialog_button": [_P, _W] + _TEXT + [c_uint32, POINTER(_W)],
+    "bk_ui_dialog_button_result": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_set_dialog_default": [_P, _W, _W], "bk_ui_dialog_default": [_P, _W, POINTER(_W)],
+    "bk_ui_set_dialog_cancel": [_P, _W, c_uint32, c_uint32], "bk_ui_dialog_cancel": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_set_dialog_hold": [_P, _W, c_uint32], "bk_ui_dialog_hold": [_P, _W],
+    "bk_ui_open_dialog": [_P, _W], "bk_ui_close_dialog": [_P, _W, c_uint32],
+    "bk_ui_dialogs": [_P, POINTER(_W)] + _LIST, "bk_ui_is_dialog_open": [_P, _W],
+    "bk_ui_message_dialog": [_P] + _TEXT + _TEXT + [POINTER(_W)],
+    "bk_ui_question_dialog": [_P] + _TEXT + _TEXT + [c_uint32, POINTER(_W)],
 }.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
@@ -520,6 +535,15 @@ def _id(v, what="widget id"):
         raise TypeError(f"a {what} is an int, not {type(v).__name__}")
     if not 0 <= v <= _U32_MAX:
         raise NoSuchWidget(f"no such widget: {v}") if what == "widget id" else ValueError(f"no such {what}: {v}")
+    return v
+
+
+def _u32(v, name):
+    """A whole number from 0 to 2**32 - 1."""
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise TypeError(f"{name} must be an int, not {type(v).__name__}")
+    if not 0 <= v <= _U32_MAX:
+        raise ValueError(f"{name} must be from 0 to {_U32_MAX}, not {v}")
     return v
 
 
@@ -1261,15 +1285,17 @@ class Theme:
     """One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and anchor boxes; `label`, `button`,
     `image`, `checkbox`, `slider`, `text_input` (text areas too), `viewport`) and part: `split` (bars), `tabs`, `tab`
     (headers), `scroll`, `scrollbar`, `dock`, `float` (floating windows), `dock_preview` (drop targets), `view`,
-    `row` (view rows) and `column_header`. Then the `focus` outline and text `selection` colours (transparent for
+    `row` (view rows), `column_header`, `menu_bar`, `menu`, `menu_item`, `dialog` and `dialog_title` (a dialog's
+    title bar). Then the `focus` outline and text `selection` colours (transparent for
     none) and the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding
     (`slider_length`, `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged
     out before it tears off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`.
     Last the transition times in seconds (0, the default, for none; they run on `Ui.step`): `hover_fade` (state
     colours blend), `tab_slide` (a newly shown tab page slides in) and `float_fade` (a new floating window fades in).
+    And `dim`, the colour drawn over everything under the top open dialog (transparent for none).
     `Theme()` is the default dark theme."""
 
-    __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS + _TRANSITIONS
+    __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS + _TRANSITIONS + ("dim",)
 
     def __init__(self):
         c = _CTheme()
@@ -1280,6 +1306,7 @@ class Theme:
         for n in _STYLE_NAMES:
             setattr(self, n, WidgetStyle._from_c(getattr(c, n)))
         self.focus, self.selection = _color_out(c.focus), _color_out(c.selection)
+        self.dim = _color_out(c.dim)
         for n in _LENGTHS + _TRANSITIONS:
             setattr(self, n, getattr(c, n))
 
@@ -1296,6 +1323,7 @@ class Theme:
                 raise TypeError(f"Theme.{n} must be a WidgetStyle")
             setattr(c, n, getattr(self, n)._to_c())
         c.focus, c.selection = _rgba(self.focus), _rgba(self.selection)
+        c.dim = _rgba(self.dim)
         for n in _LENGTHS + _TRANSITIONS:
             setattr(c, n, _num(getattr(self, n), n))
         return c
@@ -1367,13 +1395,14 @@ class UiEvent:
     property's, for ``"edited"`` and an inspector's groups), `column` (for ``"sorted"`` and ``"column_resized"``),
     `ascending` (for ``"sorted"``), `anim` (the animation's id, for ``"anim_done"``) and `command` (the command's id,
     for ``"command"``: a menu item chosen, the widget being the item, or a shortcut pressed, the widget being the
-    focused one or the root); None where they do not apply. ``"menu_opened"`` and ``"menu_closed"`` name a menu."""
+    focused one or the root) and `result` (a dialog's, for ``"dialog_closed"`` and ``"dialog_response"``); None where
+    they do not apply. ``"menu_opened"`` and ``"menu_closed"`` name a menu."""
 
-    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command")
+    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result")
 
-    def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None, command=None):
+    def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None, command=None, result=None):
         self.widget, self.kind, self.key, self.column, self.ascending = widget, kind, key, column, ascending
-        self.anim, self.command = anim, command
+        self.anim, self.command, self.result = anim, command, result
 
     def __eq__(self, other):
         return isinstance(other, UiEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
@@ -1974,6 +2003,8 @@ class Ui:
             return UiEvent(e.widget, kind, column=e.data)
         if kind == "command":
             return UiEvent(e.widget, kind, command=e.data)
+        if kind in ("dialog_closed", "dialog_response"):
+            return UiEvent(e.widget, kind, result=e.data)
         return UiEvent(e.widget, kind)
 
     def clicked(self, widget):
@@ -2899,6 +2930,108 @@ class Ui:
     def menus_active(self):
         """Whether menus hold the keyboard (one is open, or a menu bar was reached from the keyboard)."""
         return _check(_L.bk_ui_menus_active(self._handle)) == 1
+
+    # ---- dialogs
+
+    def add_dialog(self, title):
+        """Make a dialog titled `title`, closed (open it with `open_dialog`): fill its body (`dialog_body`) and give it
+        buttons (`add_dialog_button`). It stays until removed, and can be opened again after it closes."""
+        b = _text(title, "title")
+        out = c_uint32()
+        _check(_L.bk_ui_add_dialog(self._handle, b, len(b), ctypes.byref(out)))
+        return out.value
+
+    def dialog_body(self, dialog):
+        """The scroll box that holds a dialog's own widgets (add yours to it)."""
+        out = c_uint32()
+        _check(_L.bk_ui_dialog_body(self._handle, _id(dialog), ctypes.byref(out)))
+        return out.value
+
+    def dialog_button_row(self, dialog):
+        """The row a dialog's buttons are in."""
+        out = c_uint32()
+        _check(_L.bk_ui_dialog_button_row(self._handle, _id(dialog), ctypes.byref(out)))
+        return out.value
+
+    def add_dialog_button(self, dialog, text, result):
+        """Add a button to a dialog's row that answers `result` (an int): it closes the dialog with that result (or,
+        while the dialog holds, queues ``"dialog_response"``). It queues ``"clicked"`` first, as any button."""
+        b = _text(text)
+        return self._add(_L.bk_ui_add_dialog_button, dialog, b, len(b), _u32(result, "result"))
+
+    def dialog_button_result(self, button):
+        """The result a dialog button answers, or None for any other widget."""
+        out = c_uint32()
+        return out.value if _check(_L.bk_ui_dialog_button_result(self._handle, _id(button), ctypes.byref(out))) else None
+
+    def set_dialog_default(self, dialog, button):
+        """Set the button Enter presses (one of the dialog's buttons, or None)."""
+        _check(_L.bk_ui_set_dialog_default(self._handle, _id(dialog), 0 if button is None else _id(button)))
+
+    def dialog_default(self, dialog):
+        """The button Enter presses, or None."""
+        out = c_uint32()
+        _check(_L.bk_ui_dialog_default(self._handle, _id(dialog), ctypes.byref(out)))
+        return out.value or None
+
+    def set_dialog_cancel(self, dialog, result):
+        """Set the result Escape (or the back action) answers; None (the default for your own dialogs): Escape does
+        nothing."""
+        on = result is not None
+        _check(_L.bk_ui_set_dialog_cancel(self._handle, _id(dialog), int(on), _u32(result, "result") if on else 0))
+
+    def dialog_cancel(self, dialog):
+        """The result Escape answers, or None."""
+        out = c_uint32()
+        return out.value if _check(_L.bk_ui_dialog_cancel(self._handle, _id(dialog), ctypes.byref(out))) else None
+
+    def set_dialog_hold(self, dialog, hold):
+        """Make a dialog hold: its buttons, Enter and Escape queue ``"dialog_response"`` and leave it open until
+        `close_dialog`."""
+        _check(_L.bk_ui_set_dialog_hold(self._handle, _id(dialog), _bool(hold, "hold")))
+
+    def dialog_hold(self, dialog):
+        """Whether a dialog holds."""
+        return _check(_L.bk_ui_dialog_hold(self._handle, _id(dialog))) == 1
+
+    def open_dialog(self, dialog):
+        """Open a dialog over everything (on top of any open ones, centred): it takes the keyboard and the pointer
+        until it closes. The focus moves inside and comes back when it closes. Opening an open dialog does nothing."""
+        _check(_L.bk_ui_open_dialog(self._handle, _id(dialog)))
+
+    def close_dialog(self, dialog, result):
+        """Close an open dialog with `result`, queuing ``"dialog_closed"``; a built-in dialog is removed."""
+        _check(_L.bk_ui_close_dialog(self._handle, _id(dialog), _u32(result, "result")))
+
+    def dialogs(self):
+        """The open dialogs, bottom first (the last holds input)."""
+        n = c_size_t()
+        _check(_L.bk_ui_dialogs(self._handle, None, 0, ctypes.byref(n)))
+        arr = (c_uint32 * max(n.value, 1))()
+        _check(_L.bk_ui_dialogs(self._handle, arr, n.value, ctypes.byref(n)))
+        return list(arr[: n.value])
+
+    def is_dialog_open(self, dialog):
+        """Whether a dialog is open."""
+        return _check(_L.bk_ui_is_dialog_open(self._handle, _id(dialog))) == 1
+
+    def message_dialog(self, title, text):
+        """Open a message (`text`, one label per line, and OK; Enter and Escape answer `ANSWER_OK`) and return its
+        id; it is removed once closed."""
+        t, m = _text(title, "title"), _text(text)
+        out = c_uint32()
+        _check(_L.bk_ui_message_dialog(self._handle, t, len(t), m, len(m), ctypes.byref(out)))
+        return out.value
+
+    def question_dialog(self, title, text, buttons="ok_cancel"):
+        """Open a question with `buttons` (one of `BUTTONS`: ``"ok"``, ``"ok_cancel"``, ``"yes_no"``,
+        ``"yes_no_cancel"``; the first is the default, Escape answers the last; each answers its ``ANSWER_*``) and
+        return its id; it is removed once closed."""
+        kind = _choice(buttons, BUTTONS, "buttons")
+        t, q = _text(title, "title"), _text(text)
+        out = c_uint32()
+        _check(_L.bk_ui_question_dialog(self._handle, t, len(t), q, len(q), kind, ctypes.byref(out)))
+        return out.value
 
 
 class _ImmScope:

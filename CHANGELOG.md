@@ -547,6 +547,34 @@
   pointer and keyboard sequences, C and Python against Rust (events and pixels), hostile values; fuzz
   `shortcut_text` and `ui_events`. `tests/ui_theme_text.rs` changed with the theme (three more styles); a stray
   `arrows.png` in the repository's root is deleted.
+- **Image editor**, piece 3b2a: modal dialogs in the UI toolkit. A dialog (`Ui::add_dialog`, `WidgetKind::Dialog`)
+  is a title bar, a body for the app's widgets (`dialog_body`, a scroll box) and a row of buttons
+  (`add_dialog_button`, each answering a `u32` result), kept out of the root's children and laid out, drawn and hit
+  only while open (`open_dialog`): centred, at most the viewport less 16 logical pixels each side (taller content
+  scrolls), on a stack of open dialogs with the theme's new `dim` drawn under the top one. The top dialog holds the
+  keyboard and the pointer: presses, the wheel and motion outside it are taken and reach nothing, Tab and the arrows
+  stay inside, only shortcuts scoped inside it run (the 3b1 `modal_top` hook made real), menu bars outside cannot be
+  reached while its own context menus work, and the focus moves to its first focusable widget (or its default
+  button) and comes back when it closes, also through stacked dialogs and removals. Enter presses the default
+  (`set_dialog_default`; a focused text input is submitted first, a focused button, text area or view keeps Enter,
+  a disabled default takes it and does nothing), Escape and the back action answer the cancel result
+  (`set_dialog_cancel`), and each answer closes the dialog with `UiEventKind::DialogClosed { result }`, or queues
+  `DialogResponse` while it holds (`set_dialog_hold`) until `close_dialog`; removing an open dialog closes it with no
+  event. Built in: `message_dialog` and `question_dialog` (`Buttons`, `Answer` codes), removed once closed. Theme:
+  `dialog` and `dialog_title` styles and the `dim` colour (in theme text, and in the C `BkUiTheme`, which grows: C
+  callers rebuild). C: `bk_ui_add_dialog`, `bk_ui_dialog_body`, `bk_ui_dialog_button_row`, `bk_ui_add_dialog_button`,
+  `bk_ui_dialog_button_result`, `bk_ui_set_dialog_default` / `_default`, `bk_ui_set_dialog_cancel` / `_cancel`,
+  `bk_ui_set_dialog_hold` / `_hold`, `bk_ui_open_dialog`, `bk_ui_close_dialog`, `bk_ui_dialogs`,
+  `bk_ui_is_dialog_open`, `bk_ui_message_dialog`, `bk_ui_question_dialog`, `BK_UI_BUTTONS_*`, `BK_UI_ANSWER_*`,
+  `BK_UI_KIND_DIALOG`, `BK_UI_EVENT_DIALOG_CLOSED`, `_DIALOG_RESPONSE`. Python: the same on `ui.Ui`,
+  `UiEvent.result`, `ui.BUTTONS`, `ui.ANSWER_*`. The tutorial's UI chapter gains "Dialogs", the C API guide "Modal
+  dialogs" and the ui module's docs "Modal dialogs"; the editor_lab demo (three languages, byte for byte) fills a
+  layer's properties in a holding dialog with a question stacked over it and a message (`ui/dialog.png`,
+  `ui/message.png`), and `ui_demo.py`'s Reset button asks first. Tests: goldens at scales 1, 1.5 and 2 in the
+  default and a custom theme, keyboard and pointer sequences (focus, Enter, Escape, stacked, holding, shortcuts and
+  context menus inside, the gamepad's actions), C and Python against Rust (events and pixels), hostile values; fuzz
+  `ui_events` with dialogs. `tests/ui_theme_text.rs` changed with the theme (two more styles and `dim`), and
+  `test_demos.py`'s gamepad test answers the new Reset question.
 
 ## 0.33.0 (2026-11-25)
 

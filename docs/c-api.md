@@ -1748,8 +1748,8 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   read the size and scale.
 - **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
   padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind and part (panels, splits, tabs, scroll
-  boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers), the focus and
-  selection colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
+  boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers, menus, dialogs and
+  their title bars), the focus, selection and `dim` colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
   &theme)`, `bk_ui_set_style` (null goes back to the theme) / `bk_ui_style(ui, id, &style)` (its own style, or the
   theme's for its kind) and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours;
   the built-in font is `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a
@@ -2644,6 +2644,78 @@ int main(void) {
            strcmp(text, "brightkiln shortcuts 1\nfile.save = primary+s\nedit.undo = primary+z\nview.grid = none\n") == 0;
   bk_ui_free(ui);
   return ok ? 0 : 1;
+}
+```
+
+### Modal dialogs
+
+A dialog is a window over the UI that takes the keyboard and the pointer until it closes. `bk_ui_add_dialog(ui, title,
+len, &dialog)` makes one, closed; fill its body (`bk_ui_dialog_body`, a scroll box) with any widgets and give it
+buttons with `bk_ui_add_dialog_button(ui, dialog, text, len, result, &button)`, each answering its `result`.
+`bk_ui_dialog_button_row` gives the row they are in, `bk_ui_dialog_button_result` a button's result (1, or 0 for any
+other widget). `bk_ui_set_dialog_default` / `bk_ui_dialog_default` pick the button Enter presses (0: none), and
+`bk_ui_set_dialog_cancel(ui, dialog, on, result)` / `bk_ui_dialog_cancel` the result Escape answers (`on` 0: Escape
+does nothing). The kind is `BK_UI_KIND_DIALOG`, and `bk_ui_set_text` changes its title.
+
+- `bk_ui_open_dialog` opens it on top of any open ones, centred, with the theme's `dim` under it: presses, the wheel
+  and motion outside are taken and reach nothing, Tab and the arrows stay inside, only shortcuts scoped inside it run,
+  and menu bars outside cannot be reached (context menus inside work). The focus moves to its first focusable widget
+  (or the default button) and comes back when it closes. `bk_ui_dialogs` lists the open ones, bottom first, and
+  `bk_ui_is_dialog_open` asks about one.
+- A button, Enter (unless the focus is on another button, a text area or a view; a focused text input is submitted
+  first) or Escape closes it with its result: `BK_UI_EVENT_DIALOG_CLOSED`, the result in `data`. With
+  `bk_ui_set_dialog_hold(ui, dialog, 1)` (read with `bk_ui_dialog_hold`) they queue `BK_UI_EVENT_DIALOG_RESPONSE`
+  instead and it stays open until `bk_ui_close_dialog(ui, dialog, result)`, which closes any open dialog. Removing an
+  open dialog closes it with no event.
+- Built in: `bk_ui_message_dialog(ui, title, len, text, len, &dialog)` (one label per line of `text`, and OK) and
+  `bk_ui_question_dialog(ui, title, len, text, len, buttons, &dialog)` with `BK_UI_BUTTONS_OK`, `_OK_CANCEL`,
+  `_YES_NO` or `_YES_NO_CANCEL` (the first is the default, Escape answers the last); their buttons answer
+  `BK_UI_ANSWER_OK`, `_CANCEL`, `_YES` and `_NO`, and they are removed once closed.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t open_button, dialog, body, name, ok, cancel, q, w;
+  BkUiEvent e;
+  if (bk_ui_new(640, 400, &ui) != BK_OK) return 1;
+  bk_ui_add_button(ui, BK_UI_ROOT, S("Rename..."), &open_button);
+  bk_ui_add_dialog(ui, S("Rename layer"), &dialog);
+  bk_ui_dialog_body(ui, dialog, &body);
+  bk_ui_add_text_input(ui, body, S("Layer 1"), &name);
+  bk_ui_add_dialog_button(ui, dialog, S("OK"), 1, &ok);
+  bk_ui_add_dialog_button(ui, dialog, S("Cancel"), 0, &cancel);
+  bk_ui_set_dialog_default(ui, dialog, ok);
+  bk_ui_set_dialog_cancel(ui, dialog, 1, 0);
+
+  bk_ui_focus(ui, open_button);
+  bk_ui_open_dialog(ui, dialog);           /* the text input has the focus */
+  bk_ui_key(ui, BK_K_END, 1, 0);
+  bk_ui_type_text(ui, S(" copy"));
+  bk_ui_key(ui, BK_K_RETURN, 1, 0);        /* submits the input, then presses OK */
+  uint64_t result = 99;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_DIALOG_CLOSED && e.widget == dialog) result = e.data;
+  char text[64];
+  size_t len = 0;
+  bk_ui_text(ui, name, (uint8_t *)text, sizeof text - 1, &len);
+  text[len] = 0;
+  bk_ui_focused(ui, &w);                   /* back on the button */
+  printf("result %d, name \"%s\", focus back %d\n", (int)result, text, w == open_button);
+
+  bk_ui_question_dialog(ui, S("Delete"), S("Delete the layer?"), BK_UI_BUTTONS_YES_NO, &q);
+  bk_ui_key(ui, BK_K_ESCAPE, 1, 0);        /* Escape answers No */
+  bk_ui_poll(ui, &e);
+  int ok_all = result == 1 && strcmp(text, "Layer 1 copy") == 0 && w == open_button &&
+               e.kind == BK_UI_EVENT_DIALOG_CLOSED && e.data == BK_UI_ANSWER_NO;
+  bk_ui_free(ui);
+  return ok_all ? 0 : 1;
 }
 ```
 

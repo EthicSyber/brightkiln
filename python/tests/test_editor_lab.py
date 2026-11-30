@@ -23,7 +23,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "text/session.json", "filters/filtered.png", "filters/preview.png", "filters/session.json",
          "view/zoom_33.png", "view/zoom_50.png", "view/zoom_100.png", "view/zoom_200.png", "view/zoom_800.png",
          "view/retina_200.png", "view/ants_0.png", "view/ants_3.png", "view/overlays.png", "view/changed.png",
-         "view/level_2.png", "ui/view_menu.png", "ui/context.png", "ui/file_menu.png", "ui/shortcuts.txt"}
+         "view/level_2.png", "ui/view_menu.png", "ui/context.png", "ui/file_menu.png", "ui/shortcuts.txt",
+         "ui/dialog.png", "ui/message.png"}
 
 
 VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 33 24",
@@ -39,6 +40,27 @@ UI_LINES = ["ui: 10 commands, 5 menus", "ui: opened &View (widget 15)", "ui: ope
             "ui: opened &Recent (widget 9)", "ui: closed &Recent (widget 9)", "ui: closed &File (widget 5)",
             "ui: grid false, actual size true, fit false", "ui: save is now F2",
             "ui: refused at line 2: f2 collides with f2 of file.save in that scope"]
+DIALOG_LINES = [
+    "dialogs: properties 5 (body 6), 0 dialogs open",
+    "dialogs: focus on 9 inside 5",
+    "dialogs: changed (widget 9)",
+    "dialogs: changed (widget 10)",
+    "dialogs: changed (widget 12)",
+    "dialogs: changed (widget 12)",
+    "dialogs: changed (widget 12)",
+    "dialogs: clicked (widget 13)",
+    "dialogs: dialog_response 1 (widget 5)",
+    "dialogs: 2 open, focus on 20",
+    "dialogs: clicked (widget 20)",
+    "dialogs: dialog_closed 3 (widget 15)",
+    "dialogs: question gone true",
+    "dialogs: dialog_closed 3 (widget 5)",
+    "dialogs: dialog_closed 1 (widget 23)",
+    "dialogs: message 23 closed, focus back on 4, 0 open",
+    "dialogs: Name: Morning sun",
+    "dialogs: Visible: false",
+    "dialogs: Opacity: 85.0",
+]
 
 FILTER_LINES = ["select a soft ellipse: selection 256x156 at 32,22", "blur the sky: 2 tiles",
                 "smooth the far hill's mask: 2 tiles", "sharpen and brighten the sun: 2 tiles",
@@ -119,6 +141,9 @@ def test_the_python_demo_writes_every_file(python_files):
     assert filter_lines[-2].endswith(" bytes, 9 entries") and filter_lines[-1] == "played back: the same document"
     ul = next(i for i, l in enumerate(view_lines) if l.startswith("ui: "))  # the editor's UI's (3b)
     view_lines, ui_lines = view_lines[:ul], view_lines[ul:]
+    dl = next(i for i, l in enumerate(ui_lines) if l.startswith("dialogs: "))  # the editor's dialogs (3b2)
+    ui_lines, dialog_lines = ui_lines[:dl], ui_lines[dl:]
+    assert dialog_lines == DIALOG_LINES, dialog_lines
     assert view_lines == VIEW_LINES, view_lines
     assert ui_lines == UI_LINES, ui_lines
     assert xf_lines[:11] == ["move the sun: shows 94x94 at 161,56", "move the stripes with it: shows 96x96 at 160,55",

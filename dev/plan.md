@@ -220,7 +220,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    only new chunks); `Guide` is exhaustive (two kinds), `Grid::new`; 3b menus, context menus, shortcuts, modal dialogs, a colour
    picker, a thumbnail grid, in three tarballs in one chat (from 57ae764), each in Rust, C and Python with its docs,
    demo part and tests: 3b1 the popup layer, commands, menus, context menus and shortcuts: **Done**; 3b2 modal
-   dialogs and the colour picker; 3b3 the thumbnail grid, the `ui_events` fuzzing made whole and the demo finished.
+   dialogs and the colour picker, in two tarballs in one chat (from 6328334): 3b2a modal dialogs: **Done**; 3b2b the
+   colour picker and the images the UI owns; 3b3 the thumbnail grid, the `ui_events` fuzzing made whole and the demo
+   finished.
    Choices made for 3b (from 57ae764): menu items, separators and menus are widgets never laid out in their parent
    (open menus are popups the UI lays out, draws and gives input first); every item runs a command, and a
    command's state (enabled, checkable, radio group, checked) is shared by its items and shortcuts; on the Mac
@@ -235,8 +237,20 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    the bar titles' too); a right release never chooses (a release chooses only after a press since opening, or
    after a drag from the bar); a press outside open menus closes them and is taken; `menu_title_rect`,
    `menu_popup_rect`, `menu_row_rect` for tests and tools; context menus may be added to rows, columns, grids,
-   anchor boxes, scroll boxes and splits (not tabs, docks or inspectors). 3c the tool controller (events to
-   commands, headless).
+   anchor boxes, scroll boxes and splits (not tabs, docks or inspectors). Choices made for 3b2 and 3b3 (from
+   6328334): 3b2 split into 3b2a (dialogs) and 3b2b (the picker), all three in one chat; the dim under the top
+   dialog only (black at 40%); buttons close their dialog unless it holds; Escape does nothing without a cancel
+   result; built-in dialogs are removed once closed, the app's own stay; the picker holds exact codes at the
+   document's depth with `[f32; 4]` helpers; the grid reuses `RowSource` and the views' selection, asks for
+   thumbnails by event and keeps scaled copies under an LRU byte budget (64 MiB; shown copies kept past it); owned
+   image ids reuse the lowest free one, are read with `image_pixels` / `bk_ui_image_read` and refused by
+   `update_image`; Alt mnemonics on dialog buttons, moving dialogs and dragging grid items out are for later. Made
+   in 3b2a: a dialog's parent is the root but it is not among the root's children (so `children`, immediate-style
+   reconciliation and the tree walks never meet it); its body and button row are made with it and cannot be removed;
+   `hit`, the focus order, `deepest_at` and `first_bar` read `live_order` (the top dialog's part of the drawing
+   order); a press outside the top dialog returns early (taken) before hover or focus change; Enter is taken by
+   `dialog_key` after shortcuts and before mnemonics; the owned-image store moved to 3b2b, its first user. 3c the
+   tool controller (events to commands, headless).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -245,8 +259,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3b2** (modal dialogs, the colour picker), in this chat, then 3b3 (the thumbnail grid); then 3c (the tool
-controller) in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
+Next: **3b2b** (the colour picker, the images the UI owns), in this chat, then 3b3 (the thumbnail grid); then 3c (the
+tool controller) in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
 
 ## How pieces go (from 0.33)
 
@@ -521,6 +535,12 @@ Carried as they were at the release; the imaging points are where the editor may
   scopes and of unnamed commands are left out of the shortcuts text. Commands cannot be removed (a `Ui` holds up to
   2²⁰). The menus' popups are drawn after the tree, so an animation's offset or opacity on a widget does not move or
   fade its context menu. `Ui::text` of a menu is its title with its `&` marks.
+- 3b2a: dialogs are centred and not movable, without Alt mnemonics on their buttons; a dialog's buttons sit in one
+  right-aligned row (no other layouts) and its body is one scroll box (vertical). A hidden open dialog still holds
+  input (nothing can be pressed until it shows or closes). `Ui::focus` refuses widgets outside the top dialog. Text with line breaks in
+  built-in dialogs becomes one label per line (no wrapping). The dim is one colour over the whole viewport (no blur),
+  drawn under the top dialog only. Opening a dialog closes open menus and drops a press held on a widget (its release
+  clicks nothing).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

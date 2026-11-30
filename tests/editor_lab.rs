@@ -131,7 +131,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "transforms/session.json",
             "transforms/transformed.png",
             "ui/context.png",
+            "ui/dialog.png",
             "ui/file_menu.png",
+            "ui/message.png",
             "ui/shortcuts.txt",
             "ui/view_menu.png",
             "view/ants_0.png",
@@ -324,7 +326,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     // the editor's UI (3b)
     assert_eq!(
-        lines[n + 111..],
+        lines[n + 111..n + 129],
         [
             "ui: 10 commands, 5 menus",
             "ui: opened &View (widget 15)",
@@ -344,6 +346,31 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "ui: grid false, actual size true, fit false",
             "ui: save is now F2",
             "ui: refused at line 2: f2 collides with f2 of file.save in that scope",
+        ]
+    );
+    // the editor's dialogs (3b2)
+    assert_eq!(
+        lines[n + 129..],
+        [
+            "dialogs: properties 5 (body 6), 0 dialogs open",
+            "dialogs: focus on 9 inside 5",
+            "dialogs: changed (widget 9)",
+            "dialogs: changed (widget 10)",
+            "dialogs: changed (widget 12)",
+            "dialogs: changed (widget 12)",
+            "dialogs: changed (widget 12)",
+            "dialogs: clicked (widget 13)",
+            "dialogs: dialog_response 1 (widget 5)",
+            "dialogs: 2 open, focus on 20",
+            "dialogs: clicked (widget 20)",
+            "dialogs: dialog_closed 3 (widget 15)",
+            "dialogs: question gone true",
+            "dialogs: dialog_closed 3 (widget 5)",
+            "dialogs: dialog_closed 1 (widget 23)",
+            "dialogs: message 23 closed, focus back on 4, 0 open",
+            "dialogs: Name: Morning sun",
+            "dialogs: Visible: false",
+            "dialogs: Opacity: 85.0",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

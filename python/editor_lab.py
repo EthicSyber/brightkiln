@@ -52,7 +52,8 @@ a static outline (overlays.png), and after the stripes are hidden, which redraws
 (level_2.png). Then (3b) the editor's UI, in OUT_FOLDER/ui: a menu bar (File with a Recent submenu, Edit, View with a Zoom
 submenu), a context menu on the canvas viewport and shortcuts (one only while the canvas has focus), driven headless
 from the keyboard and the pointer; the events listed, three frames drawn (view_menu.png, context.png, file_menu.png),
-the shortcuts written as shortcuts.txt, then changed from text and a colliding change refused.
+the shortcuts written as shortcuts.txt, then changed from text and a colliding change refused. Then (3b2) a layer's
+properties in a modal dialog (dialog.png with a question stacked over it, message.png).
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -164,6 +165,7 @@ def run(out, threads=0):
     filters(build(), out, control, threads, lines)
     canvas_view(build(), out, control, threads, lines)
     editor_ui(out, lines)
+    editor_dialogs(out, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -834,6 +836,73 @@ def editor_ui(out, lines):
         u.set_shortcuts_text("brightkiln shortcuts 1\nfile.open = f2\n")
     except ui.ShortcutParseError as e:
         lines.append("ui: refused at line %d: %s" % (e.line, str(e).split(": ", 1)[1]))
+    u.close()
+
+
+def editor_dialogs(out, lines):
+    """The editor's dialogs (3b2): a layer's properties in a dialog that holds, a question stacked over it and a
+    message, driven by keys headless; the events and two drawn frames."""
+    folder = os.path.join(out, "ui")
+    u = ui.Ui(480, 300)
+    u.platform = "other"
+    col = u.add_column(u.root)
+    u.add_label(col, "Layers: Sun, Hills, Sky")
+    props_button = u.add_button(col, "Layer properties...")
+    props = u.add_dialog("Layer properties")
+    body = u.dialog_body(props)
+    u.add_label(body, "Name:")
+    name = u.add_text_input(body, "Sun")
+    visible = u.add_checkbox(body, "Visible", True)
+    u.add_label(body, "Opacity:")
+    opacity = u.add_slider(body, 0, 100, 100)
+    ok = u.add_dialog_button(props, "OK", 1)
+    u.add_dialog_button(props, "Cancel", 0)
+    u.set_dialog_default(props, ok)
+    u.set_dialog_cancel(props, 0)
+    u.set_dialog_hold(props, True)
+    lines.append("dialogs: properties %d (body %d), %d dialogs open" % (props, body, len(u.dialogs())))
+
+    def shot(file_name):
+        s = bk.Surface((480, 300))
+        s.fill((16, 18, 26))
+        u.draw(s)
+        imaging.save(os.path.join(folder, file_name), imaging.Raster.from_surface(s))
+
+    def log():
+        while (e := u.poll()) is not None:
+            what = "%s %d" % (e.kind, e.result) if e.result is not None else e.kind
+            lines.append("dialogs: %s (widget %d)" % (what, e.widget))
+
+    u.focus(props_button)
+    u.open_dialog(props)
+    lines.append("dialogs: focus on %d inside %d" % (u.focused or 0, props))
+    u.key(keys.K_a, True, bk.KMOD_CTRL)
+    u.type_text("Morning sun")
+    u.key(keys.K_TAB, True)
+    u.key(keys.K_SPACE, True)
+    u.key(keys.K_TAB, True)
+    for _ in range(3):
+        u.key(keys.K_LEFT, True)
+    u.key(keys.K_RETURN, True)
+    log()
+    question = u.question_dialog("Apply", "Apply the changes to Sun?\nThis can be undone.", "yes_no_cancel")
+    lines.append("dialogs: %d open, focus on %d" % (len(u.dialogs()), u.focused or 0))
+    shot("dialog.png")
+    u.key(keys.K_RETURN, True)
+    log()
+    lines.append("dialogs: question gone %s" % ("false" if u.contains(question) else "true"))
+    u.close_dialog(props, ui.ANSWER_YES)
+    log()
+    text = "Name: %s\nVisible: %s\nOpacity: %.1f" % (u.text(name), "true" if u.checked(visible) else "false",
+                                                       u.value(opacity))
+    message = u.message_dialog("Layer properties", text)
+    shot("message.png")
+    u.key(keys.K_ESCAPE, True)
+    log()
+    lines.append("dialogs: message %d closed, focus back on %d, %d open" % (message, u.focused or 0,
+                                                                            len(u.dialogs())))
+    for t in text.split("\n"):
+        lines.append("dialogs: " + t)
     u.close()
 
 

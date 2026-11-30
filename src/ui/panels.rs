@@ -700,10 +700,10 @@ impl Ui {
         }
         let hit = self.hit(x, y);
         if !(self.consumes(hit) && dx.is_finite() && dy.is_finite()) {
-            return false;
+            return self.modal_top().is_some();
         }
-        let scrolls: Vec<WidgetId> =
-            self.up_from(hit.expect("consumed")).filter(|&w| self.scrolls(w) && self.is_enabled(w)).collect();
+        let Some(hit) = hit else { return true }; // over nothing while a dialog is open: taken
+        let scrolls: Vec<WidgetId> = self.up_from(hit).filter(|&w| self.scrolls(w) && self.is_enabled(w)).collect();
         let delta = [dx * WHEEL_LINE, -dy * WHEEL_LINE];
         for (a, &d) in delta.iter().enumerate() {
             if d == 0.0 {

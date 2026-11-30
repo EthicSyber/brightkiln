@@ -133,6 +133,10 @@ pub struct Theme {
     /// Menu rows (and the padding of menu bar titles): `hovered` for the highlighted row, `disabled` for rows that
     /// cannot be chosen.
     pub menu_item: WidgetStyle,
+    /// Dialogs: their background, border and padding (around the body and buttons, under the title bar).
+    pub dialog: WidgetStyle,
+    /// A dialog's title bar: its background (`normal`, or `disabled` for a disabled dialog), text and padding.
+    pub dialog_title: WidgetStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: Color,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -160,6 +164,8 @@ pub struct Theme {
     pub tab_slide: f32,
     /// Seconds a new floating window takes to fade in; 0: none.
     pub float_fade: f32,
+    /// What is drawn over everything under the top open dialog (transparent: nothing).
+    pub dim: Color,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -369,6 +375,26 @@ impl Default for Theme {
             text_px: 16.0,
             border_width: 0.0,
         };
+        let dialog_colors = StateColors { background: rgba(28, 31, 46, 255), border: rgba(70, 80, 116, 255), text };
+        let dialog = WidgetStyle {
+            normal: dialog_colors,
+            hovered: dialog_colors,
+            pressed: dialog_colors,
+            disabled: dialog_colors,
+            padding: Edges::all(12.0),
+            text_px: 16.0,
+            border_width: 1.0,
+        };
+        let title_colors = StateColors { background: rgba(40, 45, 66, 255), border: CLEAR, text };
+        let dialog_title = WidgetStyle {
+            normal: title_colors,
+            hovered: title_colors,
+            pressed: title_colors,
+            disabled: StateColors { text: rgba(120, 124, 140, 255), ..title_colors },
+            padding: Edges::xy(12.0, 6.0),
+            text_px: 16.0,
+            border_width: 0.0,
+        };
         Self {
             panel: plain(text, Edges::ZERO),
             label: plain(text, Edges::xy(2.0, 2.0)),
@@ -392,6 +418,8 @@ impl Default for Theme {
             menu_bar,
             menu,
             menu_item,
+            dialog,
+            dialog_title,
             focus: rgba(255, 196, 64, 255),
             slider_length: 120.0,
             text_input_length: 160.0,
@@ -405,6 +433,7 @@ impl Default for Theme {
             hover_fade: 0.0,
             tab_slide: 0.0,
             float_fade: 0.0,
+            dim: rgba(0, 0, 0, 102),
         }
     }
 }
@@ -432,6 +461,7 @@ impl Theme {
             WidgetKind::MenuBar => &self.menu_bar,
             WidgetKind::Menu => &self.menu,
             WidgetKind::MenuItem | WidgetKind::MenuSeparator => &self.menu_item,
+            WidgetKind::Dialog => &self.dialog,
         }
     }
 
@@ -441,7 +471,7 @@ impl Theme {
         let panels = [&self.split, &self.tabs, &self.tab, &self.scroll, &self.scrollbar];
         let docks = [&self.dock, &self.float, &self.dock_preview];
         let views = [&self.view, &self.row, &self.column_header];
-        let menus = [&self.menu_bar, &self.menu, &self.menu_item];
+        let menus = [&self.menu_bar, &self.menu, &self.menu_item, &self.dialog, &self.dialog_title];
         for s in styles.into_iter().chain(more).chain(panels).chain(docks).chain(views).chain(menus) {
             s.check()?;
         }

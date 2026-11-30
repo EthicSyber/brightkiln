@@ -57,12 +57,16 @@ fn fix_tabs(nodes: &mut Nodes) {
 }
 
 /// Shown widgets, parents before children, in drawing order (no recursion, so deep trees are fine).
-fn preorder(nodes: &Nodes) -> Vec<WidgetId> {
+/// Open dialogs follow the tree, bottom first, each with its subtree.
+fn preorder(nodes: &Nodes, dialogs: &[WidgetId]) -> Vec<WidgetId> {
     let mut out = Vec::new();
-    let mut stack = vec![ROOT];
-    while let Some(id) = stack.pop() {
-        out.push(id);
-        stack.extend(kids(nodes, id).into_iter().rev());
+    let roots = std::iter::once(ROOT).chain(dialogs.iter().copied().filter(|&d| get(nodes, d).visible));
+    for top in roots {
+        let mut stack = vec![top];
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            stack.extend(kids(nodes, id).into_iter().rev());
+        }
     }
     out
 }
@@ -73,7 +77,8 @@ pub(super) fn run(ui: &mut Ui) {
         n.parts.clear();
     }
     fix_tabs(&mut ui.nodes);
-    let order = preorder(&ui.nodes);
+    let dialogs = ui.dialogs();
+    let order = preorder(&ui.nodes, &dialogs);
     for &id in order.iter().rev() {
         measure(ui, id);
     }
@@ -81,6 +86,10 @@ pub(super) fn run(ui: &mut Ui) {
     let root = get_mut(&mut ui.nodes, ROOT);
     root.lrect = [0.0, 0.0, ui.viewport.0 as f32 / s, ui.viewport.1 as f32 / s];
     for &id in &order {
+        if matches!(get(&ui.nodes, id).content, Content::Dialog(_)) {
+            let r = ui.dialog_place(id);
+            get_mut(&mut ui.nodes, id).lrect = r;
+        }
         arrange(ui, id);
     }
     // Physical rectangles: every edge rounded, so widgets that share a logical edge share a physical one.
@@ -132,6 +141,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
     let tabs = matches!(get(&ui.nodes, id).content, Content::Tabs(_)).then(|| tab_headers(ui, id));
     let title = matches!(get(&ui.nodes, id).content, Content::Float(_)).then(|| ui.float_title_h(id));
     let bar = matches!(get(&ui.nodes, id).content, Content::MenuBar(_)).then(|| ui.menu_bar_measure(id));
+    let dialog = matches!(get(&ui.nodes, id).content, Content::Dialog(_)).then(|| ui.dialog_measure(id));
     let view = match &get(&ui.nodes, id).content {
         Content::View(_) => {
             let size = get(&ui.nodes, id).props.size;
@@ -216,6 +226,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
         }
         Content::View(_) => view.expect("measured above"),
         Content::MenuBar(_) => bar.expect("measured above"),
+        Content::Dialog(_) => dialog.expect("measured above"),
         Content::Menu(_) | Content::MenuItem(_) | Content::MenuSeparator => [0.0; 2],
         Content::Scroll(_) => [
             ks.iter().map(|&k| want(k, 0)).fold(0.0, f32::max),
@@ -310,6 +321,10 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
     }
     if matches!(get(&ui.nodes, id).content, Content::MenuBar(_)) {
         ui.menu_bar_arrange(id);
+        return;
+    }
+    if matches!(get(&ui.nodes, id).content, Content::Dialog(_)) {
+        ui.dialog_arrange(id);
         return;
     }
     let n = get(&ui.nodes, id);

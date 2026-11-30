@@ -126,6 +126,8 @@ pub const BK_UI_KIND_MENU: u32 = 22;
 pub const BK_UI_KIND_MENU_ITEM: u32 = 23;
 /// A menu separator.
 pub const BK_UI_KIND_MENU_SEPARATOR: u32 = 24;
+/// A modal dialog (shown only while open).
+pub const BK_UI_KIND_DIALOG: u32 = 25;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -164,6 +166,10 @@ pub const BK_UI_EVENT_COMMAND: u32 = 14;
 pub const BK_UI_EVENT_MENU_OPENED: u32 = 15;
 /// This menu closed.
 pub const BK_UI_EVENT_MENU_CLOSED: u32 = 16;
+/// The dialog closed; `data` is its result (a built-in dialog is gone by now).
+pub const BK_UI_EVENT_DIALOG_CLOSED: u32 = 17;
+/// The user answered a dialog that holds; `data` is the result. It stays open until `bk_ui_close_dialog`.
+pub const BK_UI_EVENT_DIALOG_RESPONSE: u32 = 18;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -307,6 +313,10 @@ pub struct BkUiTheme {
     pub menu: BkUiStyle,
     /// Menu rows (`hovered` highlighted, `disabled` not choosable) and the padding of bar titles.
     pub menu_item: BkUiStyle,
+    /// Dialogs (around their body and buttons, under the title bar).
+    pub dialog: BkUiStyle,
+    /// A dialog's title bar.
+    pub dialog_title: BkUiStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: u32,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -333,6 +343,8 @@ pub struct BkUiTheme {
     pub tab_slide: f32,
     /// Seconds a new floating window takes to fade in; 0: none.
     pub float_fade: f32,
+    /// What is drawn over everything under the top open dialog (`0xRRGGBBAA`; transparent: nothing).
+    pub dim: u32,
 }
 
 /// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
@@ -604,6 +616,9 @@ fn theme(t: &BkUiTheme) -> Theme {
         menu_bar: style(&t.menu_bar),
         menu: style(&t.menu),
         menu_item: style(&t.menu_item),
+        dialog: style(&t.dialog),
+        dialog_title: style(&t.dialog_title),
+        dim: rgba(t.dim),
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
         dock_tear: t.dock_tear,
@@ -644,6 +659,9 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         menu_bar: c_style(&t.menu_bar),
         menu: c_style(&t.menu),
         menu_item: c_style(&t.menu_item),
+        dialog: c_style(&t.dialog),
+        dialog_title: c_style(&t.dialog_title),
+        dim: t.dim.to_u32(),
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
         dock_tear: t.dock_tear,
@@ -700,6 +718,7 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Menu => BK_UI_KIND_MENU,
         WidgetKind::MenuItem => BK_UI_KIND_MENU_ITEM,
         WidgetKind::MenuSeparator => BK_UI_KIND_MENU_SEPARATOR,
+        WidgetKind::Dialog => BK_UI_KIND_DIALOG,
     }
 }
 
@@ -722,6 +741,8 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Command { .. } => BK_UI_EVENT_COMMAND,
         UiEventKind::MenuOpened => BK_UI_EVENT_MENU_OPENED,
         UiEventKind::MenuClosed => BK_UI_EVENT_MENU_CLOSED,
+        UiEventKind::DialogClosed { .. } => BK_UI_EVENT_DIALOG_CLOSED,
+        UiEventKind::DialogResponse { .. } => BK_UI_EVENT_DIALOG_RESPONSE,
     }
 }
 
@@ -736,6 +757,7 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         UiEventKind::AnimDone { anim } => (anim.0 as u64, 0),
         UiEventKind::ColumnResized { column } => (column as u64, 0),
         UiEventKind::Command { command } => (command.0 as u64, 0),
+        UiEventKind::DialogClosed { result } | UiEventKind::DialogResponse { result } => (result as u64, 0),
         _ => (0, 0),
     };
     BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind), data, ascending }

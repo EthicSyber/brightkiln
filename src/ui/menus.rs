@@ -1302,7 +1302,7 @@ impl Ui {
 
     /// The deepest shown widget at a physical point (any kind), main tree only.
     fn deepest_at(&self, x: i32, y: i32) -> Option<WidgetId> {
-        self.order
+        self.live_order()
             .iter()
             .rev()
             .copied()
@@ -1328,7 +1328,7 @@ impl Ui {
 
     /// The first menu bar that shows, in tree order.
     fn first_bar(&self) -> Option<WidgetId> {
-        self.order.iter().copied().find(|&w| {
+        self.live_order().iter().copied().find(|&w| {
             self.kind(w) == Some(WidgetKind::MenuBar) && self.is_enabled(w) && !self.bar_titles(w).is_empty()
         })
     }
@@ -1612,12 +1612,5 @@ fn place_popup(
             let y0 = (top - pad_top).min(vh - h).max(0.0);
             (fit_x(x0), y0, h)
         }
-    }
-}
-
-impl Ui {
-    /// The innermost open modal dialog, which holds the keyboard and the pointer (3b2 adds dialogs).
-    pub(super) fn modal_top(&self) -> Option<WidgetId> {
-        None
     }
 }

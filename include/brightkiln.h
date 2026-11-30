@@ -2042,6 +2042,11 @@
 #define BK_UI_KIND_MENU_SEPARATOR 24
 
 /**
+ * A modal dialog (shown only while open).
+ */
+#define BK_UI_KIND_DIALOG 25
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -2128,6 +2133,16 @@
  * This menu closed.
  */
 #define BK_UI_EVENT_MENU_CLOSED 16
+
+/**
+ * The dialog closed; `data` is its result (a built-in dialog is gone by now).
+ */
+#define BK_UI_EVENT_DIALOG_CLOSED 17
+
+/**
+ * The user answered a dialog that holds; `data` is the result. It stays open until `bk_ui_close_dialog`.
+ */
+#define BK_UI_EVENT_DIALOG_RESPONSE 18
 
 /**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
@@ -2359,6 +2374,46 @@
  * One of a radio group (`group`): running it checks it and unchecks the others.
  */
 #define BK_UI_CHECK_RADIO 2
+
+/**
+ * `bk_ui_question_dialog`: an OK button.
+ */
+#define BK_UI_BUTTONS_OK 0
+
+/**
+ * OK and Cancel.
+ */
+#define BK_UI_BUTTONS_OK_CANCEL 1
+
+/**
+ * Yes and No.
+ */
+#define BK_UI_BUTTONS_YES_NO 2
+
+/**
+ * Yes, No and Cancel.
+ */
+#define BK_UI_BUTTONS_YES_NO_CANCEL 3
+
+/**
+ * The result of a built-in dialog's OK button.
+ */
+#define BK_UI_ANSWER_OK 1
+
+/**
+ * Cancel.
+ */
+#define BK_UI_ANSWER_CANCEL 2
+
+/**
+ * Yes.
+ */
+#define BK_UI_ANSWER_YES 3
+
+/**
+ * No.
+ */
+#define BK_UI_ANSWER_NO 4
 
 /**
  * `BkEcsValue.kind` and field kinds: a bool (`i`, 0 or 1).
@@ -5694,6 +5749,14 @@ typedef struct {
    */
   BkUiStyle menu_item;
   /**
+   * Dialogs (around their body and buttons, under the title bar).
+   */
+  BkUiStyle dialog;
+  /**
+   * A dialog's title bar.
+   */
+  BkUiStyle dialog_title;
+  /**
    * The outline drawn on the focused widget (transparent: none).
    */
   uint32_t focus;
@@ -5745,6 +5808,10 @@ typedef struct {
    * Seconds a new floating window takes to fade in; 0: none.
    */
   float float_fade;
+  /**
+   * What is drawn over everything under the top open dialog (`0xRRGGBBAA`; transparent: nothing).
+   */
+  uint32_t dim;
 } BkUiTheme;
 
 /**
@@ -13273,6 +13340,125 @@ int32_t bk_ui_menu_popup_rect(const BkUi *ui, uint32_t menu, BkUiRect *rect);
 int32_t bk_ui_menu_row_rect(const BkUi *ui,
                             uint32_t row,
                             BkUiRect *rect);
+
+/**
+ * Makes a dialog titled by `len` bytes of UTF-8, closed (open it with `bk_ui_open_dialog`); fill its body
+ * (`bk_ui_dialog_body`) and give it buttons (`bk_ui_add_dialog_button`). It stays until removed.
+ */
+int32_t bk_ui_add_dialog(BkUi *ui,
+                         const char *title,
+                         size_t len,
+                         uint32_t *id);
+
+/**
+ * The scroll box holding a dialog's own widgets (add yours to it).
+ */
+int32_t bk_ui_dialog_body(const BkUi *ui, uint32_t dialog_id, uint32_t *body);
+
+/**
+ * The row holding a dialog's buttons.
+ */
+int32_t bk_ui_dialog_button_row(const BkUi *ui, uint32_t dialog_id, uint32_t *row);
+
+/**
+ * Adds a button labelled by `len` bytes of UTF-8 to a dialog's row, answering `result` (it closes the dialog with
+ * that result, or queues `BK_UI_EVENT_DIALOG_RESPONSE` while the dialog holds), and gives its id.
+ */
+int32_t bk_ui_add_dialog_button(BkUi *ui,
+                                uint32_t dialog_id,
+                                const char *label,
+                                size_t len,
+                                uint32_t result,
+                                uint32_t *id);
+
+/**
+ * The result a dialog button answers: 1 with it in `*result`, or 0 if the widget is not a dialog button.
+ */
+int32_t bk_ui_dialog_button_result(const BkUi *ui,
+                                   uint32_t button,
+                                   uint32_t *result);
+
+/**
+ * Sets the button Enter presses (0: none); it must be one of the dialog's buttons.
+ */
+int32_t bk_ui_set_dialog_default(BkUi *ui, uint32_t dialog_id, uint32_t button);
+
+/**
+ * The button Enter presses (0: none).
+ */
+int32_t bk_ui_dialog_default(const BkUi *ui, uint32_t dialog_id, uint32_t *button);
+
+/**
+ * Sets the result Escape answers (`on` 1), or makes Escape do nothing (`on` 0, the default for your own dialogs).
+ */
+int32_t bk_ui_set_dialog_cancel(BkUi *ui,
+                                uint32_t dialog_id,
+                                uint32_t on,
+                                uint32_t result);
+
+/**
+ * The result Escape answers: 1 with it in `*result`, or 0 if Escape does nothing.
+ */
+int32_t bk_ui_dialog_cancel(const BkUi *ui, uint32_t dialog_id, uint32_t *result);
+
+/**
+ * Makes a dialog hold (`on` 1): its buttons, Enter and Escape queue `BK_UI_EVENT_DIALOG_RESPONSE` and leave it
+ * open until `bk_ui_close_dialog`.
+ */
+int32_t bk_ui_set_dialog_hold(BkUi *ui,
+                              uint32_t dialog_id,
+                              uint32_t on);
+
+/**
+ * 1 if a dialog holds, 0 if not.
+ */
+int32_t bk_ui_dialog_hold(const BkUi *ui, uint32_t dialog_id);
+
+/**
+ * Opens a dialog on top of any open ones (centred; it takes the keyboard and pointer until it closes). Opening an
+ * open dialog does nothing.
+ */
+int32_t bk_ui_open_dialog(BkUi *ui,
+                          uint32_t dialog_id);
+
+/**
+ * Closes an open dialog with `result`, queuing `BK_UI_EVENT_DIALOG_CLOSED`; a built-in dialog is removed.
+ */
+int32_t bk_ui_close_dialog(BkUi *ui,
+                           uint32_t dialog_id,
+                           uint32_t result);
+
+/**
+ * The open dialogs, bottom first, as `(arr, cap, *count)`.
+ */
+int32_t bk_ui_dialogs(const BkUi *ui, uint32_t *arr, size_t cap, size_t *count);
+
+/**
+ * 1 if a dialog is open, 0 if not.
+ */
+int32_t bk_ui_is_dialog_open(const BkUi *ui, uint32_t dialog_id);
+
+/**
+ * Opens a message (`text`, one label per line, and OK) and gives its id; it is removed once closed.
+ */
+int32_t bk_ui_message_dialog(BkUi *ui,
+                             const char *title,
+                             size_t title_len,
+                             const char *message,
+                             size_t len,
+                             uint32_t *id);
+
+/**
+ * Opens a question (`text` and the `BK_UI_BUTTONS_*` buttons: the first is the default, Escape answers the last;
+ * each answers its `BK_UI_ANSWER_*`) and gives its id; it is removed once closed.
+ */
+int32_t bk_ui_question_dialog(BkUi *ui,
+                              const char *title,
+                              size_t title_len,
+                              const char *question,
+                              size_t len,
+                              uint32_t kind,
+                              uint32_t *id);
 
 /**
  * Makes an empty world (with the built-in components and events). Free with `bk_ecs_world_free`.

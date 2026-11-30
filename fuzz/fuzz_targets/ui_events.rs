@@ -1,13 +1,15 @@
 #![no_main]
-//! Event sequences on the UI's menus (0.34 3b1; dialogs, the colour picker and the thumbnail grid join in 3b2 and
-//! 3b3): a menu bar with submenus, a context menu, commands and shortcuts, driven by fuzzed pointer moves, buttons,
-//! the wheel, keys with modifiers, typed text, and changes from code (opening menus, removing, hiding and disabling
-//! widgets and commands, the scale, the viewport, the platform). Nothing may panic, and after every step the open
-//! menus are live menus inside the viewport, the highlight is a row of the innermost one, and the focus is a live
-//! widget; the UI is drawn every few steps.
+//! Event sequences on the UI's menus (0.34 3b1) and modal dialogs (3b2a; the colour picker and the thumbnail grid
+//! join in 3b2b and 3b3): a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text
+//! input, a checkbox and a context menu of its own, and built-in questions stacked over it, driven by fuzzed pointer
+//! moves, buttons, the wheel, keys with modifiers, typed text, and changes from code (opening menus and dialogs,
+//! closing dialogs, removing, hiding and disabling widgets and commands, the scale, the viewport, the platform).
+//! Nothing may panic, and after every step the open menus are live menus inside the viewport, the highlight is a row
+//! of the innermost one, the open dialogs are live dialogs inside the viewport, and the focus is a live widget
+//! inside the top dialog (when one is open); the UI is drawn every few steps.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
-use brightkiln::ui::{Chord, CommandCheck, CommandId, Platform, Scope, Size, Ui, WidgetId, WidgetKind};
+use brightkiln::ui::{Buttons, Chord, CommandCheck, CommandId, Platform, Scope, Size, Ui, WidgetId, WidgetKind};
 use brightkiln::Surface;
 use libfuzzer_sys::fuzz_target;
 
@@ -34,7 +36,7 @@ const KEYS: [i32; 20] = [
     BK_K_F2,
 ];
 
-fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>) {
+fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId) {
     let mut ui = Ui::new(320, 240);
     ui.set_platform(Platform::Other);
     let col = ui.add_column(ui.root()).unwrap();
@@ -71,7 +73,19 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>) {
     menu(&mut ui, bar, "&Long", &long);
     let ctx = menu(&mut ui, col, "Context", &[("&Undo", Some(4)), ("&Grid", Some(1))]);
     ui.set_context_menu(port, Some(ctx)).unwrap();
-    (ui, ws, cmds)
+    let dialog = ui.add_dialog("Dialog").unwrap();
+    let body = ui.dialog_body(dialog).unwrap();
+    let field = ui.add_text_input(body, "name").unwrap();
+    let tick = ui.add_checkbox(body, "Tick", false).unwrap();
+    let ok = ui.add_dialog_button(dialog, "OK", 1).unwrap();
+    let cancel = ui.add_dialog_button(dialog, "Cancel", 2).unwrap();
+    ui.set_dialog_default(dialog, Some(ok)).unwrap();
+    ui.set_dialog_cancel(dialog, Some(2)).unwrap();
+    ui.bind_shortcut(cmds[4], Chord::parse("primary+d").unwrap(), Scope::Widget(dialog)).unwrap();
+    let dctx = menu(&mut ui, body, "Field", &[("&Grid", Some(1))]);
+    ui.set_context_menu(field, Some(dctx)).unwrap();
+    ws.extend([dialog, body, field, tick, ok, cancel]);
+    (ui, ws, cmds, dialog)
 }
 
 fn check(ui: &Ui) {
@@ -94,15 +108,30 @@ fn check(ui: &Ui) {
     if let Some(f) = ui.focused() {
         assert!(ui.contains(f));
     }
+    let dialogs = ui.dialogs();
+    for &d in &dialogs {
+        assert_eq!(ui.kind(d), Some(WidgetKind::Dialog));
+        if let (Some(r), true) = (ui.rect(d), vw > 0 && vh > 0) {
+            assert!(r.x >= 0 && r.y >= 0, "{r:?}");
+            assert!(r.x as i64 + r.w as i64 <= vw as i64 && r.y as i64 + r.h as i64 <= vh as i64, "{r:?} in {vw}x{vh}");
+        }
+    }
+    if let (Some(&top), Some(f)) = (dialogs.last(), ui.focused()) {
+        let mut w = Some(f);
+        while w.is_some_and(|x| x != top) {
+            w = ui.parent(w.unwrap());
+        }
+        assert_eq!(w, Some(top), "the focus is inside the top dialog");
+    }
 }
 
 fuzz_target!(|data: &[u8]| {
-    let (mut ui, ws, cmds) = build();
+    let (mut ui, ws, cmds, dialog) = build();
     let mut surface = Surface::new(64, 48);
     for (n, op) in data.chunks(4).enumerate() {
         let b = |i: usize| op.get(i).copied().unwrap_or(0);
         let (x, y) = (b(1) as i32 * 2 - 40, b(2) as i32 * 2 - 40);
-        match b(0) % 16 {
+        match b(0) % 20 {
             0..=2 => {
                 ui.pointer_moved(x, y);
             }
@@ -137,6 +166,21 @@ fuzz_target!(|data: &[u8]| {
             }
             14 => {
                 ui.set_viewport(b(1) as u32 * 3, b(2) as u32 * 2);
+            }
+            16 => {
+                let _ = ui.open_dialog(dialog);
+            }
+            17 if ui.dialogs().len() < 8 => {
+                let buttons = [Buttons::Ok, Buttons::OkCancel, Buttons::YesNo, Buttons::YesNoCancel];
+                let _ = ui.question_dialog("Q", "line\nline", buttons[b(1) as usize % 4]);
+            }
+            18 => {
+                if let Some(&top) = ui.dialogs().last() {
+                    let _ = ui.close_dialog(top, b(1) as u32);
+                }
+            }
+            19 => {
+                let _ = ui.set_dialog_hold(dialog, b(1) & 1 == 0);
             }
             _ => {
                 ui.set_platform(if b(1) & 1 == 0 { Platform::Mac } else { Platform::Other });

@@ -3642,13 +3642,13 @@ The anchor names: ``("top_left", "top", "top_right", "left", "center", "right", 
 The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
 ``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``, ``"tabs"``,
 ``"scroll"``, ``"dock"``, ``"float"`` (a dock's floating window), ``"list"``, ``"tree"``, ``"table"``,
-``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``.
+``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``, ``"dialog"``.
 
 ### ui.EVENT_KINDS
 
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
 "expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
-"menu_closed")``. ``"changed"`` comes only from the user (a checkbox
+"menu_closed", "dialog_closed", "dialog_response")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -3659,7 +3659,18 @@ check box) carry the row's `UiEvent.key`, ``"sorted"`` (a header clicked) its `c
 the property's `key`, and ``"anim_done"`` (an animation ended, not cancelled or replaced) its `UiEvent.anim` id.
 ``"command"`` (the user ran a command: chose a menu item, the widget being the item, or pressed a shortcut, the
 widget being the focused one or the root) carries its `UiEvent.command` id; ``"menu_opened"`` and ``"menu_closed"``
-name a menu the user opened or that closed.
+name a menu the user opened or that closed. ``"dialog_closed"`` (a dialog closed: by a button, Enter, Escape or
+`Ui.close_dialog`) and ``"dialog_response"`` (a holding dialog answered) carry its `UiEvent.result`.
+
+### ui.BUTTONS
+
+The buttons of a question dialog (`Ui.question_dialog`): ``("ok", "ok_cancel", "yes_no", "yes_no_cancel")``, shown
+left to right; the first is the default (Enter) and Escape answers the last.
+
+### ui.ANSWER_OK
+
+1: the result of a built-in dialog's OK button. `ui.ANSWER_CANCEL` (2), `ui.ANSWER_YES` (3) and `ui.ANSWER_NO` (4)
+are its Cancel, Yes and No.
 
 ### ui.PLATFORMS
 
@@ -4826,7 +4837,9 @@ One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and ancho
 (headers), `scroll`, `scrollbar`, `dock`, `float` (floating windows), `dock_preview` (drop targets), `view`, `row`
 (view rows), `column_header`, `menu_bar` (the bar and its titles: `hovered` under the pointer, `pressed` while
 open), `menu` (open menus; the border is also the separators' colour) and `menu_item` (rows: `hovered` the
-highlighted one, `disabled` those that cannot be chosen; its padding is also the bar titles'). Then the `focus` outline and text `selection` colours (transparent for none) and
+highlighted one, `disabled` those that cannot be chosen; its padding is also the bar titles'), `dialog` (a dialog's
+background, border and padding) and `dialog_title` (its title bar). Then the `focus` outline and text `selection`
+colours (transparent for none), `dim` (drawn over everything under the top open dialog; black at 40% by default) and
 the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding (`slider_length`,
 `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged out before it tears
 off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`. Last the transition
@@ -4877,12 +4890,13 @@ The actions (names or ids in an `actions.Actions`) that move focus and press wid
 `Ui.handle_actions`: `up`, `down`, `left`, `right`, `accept` (as Enter) and `back` (as Escape). Button actions bound
 to a pad's d-pad and face buttons (and its stick, as ``pad left_y-`` and so on) give gamepad navigation.
 
-### ui.UiEvent(widget, kind, key=None, column=None, ascending=None, anim=None, command=None)
+### ui.UiEvent(widget, kind, key=None, column=None, ascending=None, anim=None, command=None, result=None)
 
 Something that happened to a widget, from `Ui.poll`: `widget` (an id), `kind` (one of `EVENT_KINDS`) and its data:
 `key` (the row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``), `column` (for ``"sorted"`` and
-``"column_resized"``), `ascending` (for ``"sorted"``), `anim` (for ``"anim_done"``) and `command` (for
-``"command"``); None where they do not apply.
+``"column_resized"``), `ascending` (for ``"sorted"``), `anim` (for ``"anim_done"``), `command` (for
+``"command"``) and `result` (a dialog's, for ``"dialog_closed"`` and ``"dialog_response"``); None where they do not
+apply.
 
 ### ui.DrawCmd(kind)
 
@@ -5295,6 +5309,89 @@ Where an open menu is, ``(x, y, w, h)`` in physical pixels, or None.
 ### Ui.menu_row_rect(row)
 
 Where a row of an open menu is, ``(x, y, w, h)`` in physical pixels, or None when it does not show (scrolled out).
+
+### Ui.add_dialog(title)
+
+Make a modal dialog titled `title`, closed (open it with `Ui.open_dialog`), and return its id: a title bar over a
+body (`Ui.dialog_body`, a scroll box for your widgets) and a row of buttons (`Ui.add_dialog_button`). It is not among
+the root's children, and stays until removed; it can be opened again after it closes.
+
+### Ui.dialog_body(dialog)
+
+The scroll box holding a dialog's own widgets: add yours to it. It cannot be removed on its own.
+
+### Ui.dialog_button_row(dialog)
+
+The row a dialog's buttons are in (right-aligned under the body).
+
+### Ui.add_dialog_button(dialog, text, result)
+
+Add a button to a dialog's row answering `result` (an int from 0 to 2**32 - 1): clicking it, or Enter while it is the
+default, queues ``"clicked"`` and then closes the dialog with ``"dialog_closed"`` carrying `result` (or, while the
+dialog holds, queues ``"dialog_response"``).
+
+### Ui.dialog_button_result(button)
+
+The result a dialog button answers, or None for any other widget.
+
+### Ui.set_dialog_default(dialog, button)
+
+The button Enter presses (one of the dialog's buttons, or None). Enter presses it unless the focus is on another
+button, a text area, a list, a tree or a table; a focused text input is submitted first. A disabled default takes
+Enter and does nothing.
+
+### Ui.dialog_default(dialog)
+
+The button Enter presses, or None.
+
+### Ui.set_dialog_cancel(dialog, result)
+
+The result Escape (or the back action) answers; None (the default for your own dialogs): Escape does nothing.
+
+### Ui.dialog_cancel(dialog)
+
+The result Escape answers, or None.
+
+### Ui.set_dialog_hold(dialog, hold)
+
+Make a dialog hold: its buttons, Enter and Escape queue ``"dialog_response"`` and leave it open, so you can check its
+fields and close it yourself with `Ui.close_dialog`.
+
+### Ui.dialog_hold(dialog)
+
+Whether a dialog holds.
+
+### Ui.open_dialog(dialog)
+
+Open a dialog over everything, on top of any open ones, centred (at most the window less 16 logical pixels each side;
+taller content scrolls in its body), with the theme's `dim` drawn under it. It takes the keyboard and the pointer
+until it closes: presses, the wheel and motion outside it are taken and reach nothing, Tab and the arrows stay inside,
+shortcuts are its own scopes' (global ones do not run), menu bars outside cannot be reached, and context menus inside
+it work. Open menus close. The focus moves to its first focusable widget (or its default button) and comes back when
+it closes. Opening an open dialog does nothing.
+
+### Ui.close_dialog(dialog, result)
+
+Close an open dialog with `result`, queuing ``"dialog_closed"``; a built-in dialog is removed (its id is gone after
+the event). ``ValueError`` if it is not open. Removing an open dialog with `Ui.remove` closes it with no event.
+
+### Ui.dialogs()
+
+The open dialogs, bottom first (the last holds input).
+
+### Ui.is_dialog_open(dialog)
+
+Whether a dialog is open.
+
+### Ui.message_dialog(title, text)
+
+Open a message (`text`, one label per line, and an OK button; Enter and Escape answer `ANSWER_OK`) and return its id.
+It is removed once closed.
+
+### Ui.question_dialog(title, text, buttons="ok_cancel")
+
+Open a question with `buttons` (one of `BUTTONS`; the first is the default, Escape answers the last, each answers its
+``ANSWER_*``) and return its id. It is removed once closed.
 ### Imm.animate(anim)
 
 Animate the last call's widget, starting only when the target changes (so it can be called every frame): the target

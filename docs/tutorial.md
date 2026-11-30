@@ -3115,6 +3115,72 @@ edit.redo = primary+shift+z, primary+y
 view.grid = none
 ```
 
+### Dialogs
+
+A **dialog** is a window over everything that keeps the keyboard and the pointer until it closes: for a question, a
+message, or settings the user fills in before going on. `add_dialog(title)` makes one, closed; put your widgets in its
+body (`dialog_body`, a scroll box) and give it buttons with `add_dialog_button(dialog, text, result)`, each answering
+an int of your choosing. `set_dialog_default` picks the button Enter presses and `set_dialog_cancel` the result Escape
+answers. `open_dialog` shows it centred over a dim (the theme's `dim`), on top of any dialog already open.
+
+While it is open, presses outside it reach nothing, Tab and the arrow keys stay inside, only shortcuts scoped to it
+(or to something in it) run, and the menu bar is out of reach; its context menus still work. The focus moves to its
+first focusable widget and comes back where it was when it closes. A button (or Enter, or Escape) closes it and queues
+``"dialog_closed"`` with the button's `result`: handle that event, as you handle commands. Enter in a text input
+submits the input first and then presses the default, so typing a name and pressing Enter does what it should.
+
+`message_dialog` and `question_dialog` are ready-made: a few lines of text and the buttons in `ui.BUTTONS`
+(``"ok"``, ``"ok_cancel"``, ``"yes_no"``, ``"yes_no_cancel"``), answering `ui.ANSWER_OK`, `ANSWER_CANCEL`,
+`ANSWER_YES` and `ANSWER_NO`; they go away once closed. To check what the user typed before letting a dialog close,
+make it hold (`set_dialog_hold`): its buttons then queue ``"dialog_response"`` and you call `close_dialog` yourself.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+app = ui.Ui(640, 400)
+rename_button = app.add_button(app.root, "Rename...")
+
+rename = app.add_dialog("Rename layer")
+body = app.dialog_body(rename)
+app.add_label(body, "New name:")
+name = app.add_text_input(body, "Layer 1")
+ok = app.add_dialog_button(rename, "OK", 1)
+app.add_dialog_button(rename, "Cancel", 0)
+app.set_dialog_default(rename, ok)
+app.set_dialog_cancel(rename, 0)
+app.set_dialog_hold(rename, True)               # we check the name before closing
+
+def handle_events():
+    closed = []
+    for e in iter(app.poll, None):
+        if e.kind == "dialog_response" and e.widget == rename:
+            if e.result == 1 and app.text(name) == "":
+                app.message_dialog("Rename layer", "A layer needs a name.")
+            else:
+                app.close_dialog(rename, e.result)
+        elif e.kind == "dialog_closed" and e.widget == rename:
+            closed.append(e.result)
+    return closed
+
+
+app.focus(rename_button)
+app.open_dialog(rename)
+assert app.focused == name                      # the first focusable widget
+app.set_text(name, "")
+app.key(bk.K_RETURN, True)                      # an empty name...
+assert handle_events() == [] and len(app.dialogs()) == 2   # ...opens a message over the dialog
+app.key(bk.K_RETURN, True)                      # OK closes the message; the focus is back in the input
+app.type_text("Sky")
+app.key(bk.K_RETURN, True)
+assert handle_events() == [1] and app.text(name) == "Sky"
+assert app.dialogs() == [] and app.focused == rename_button
+
+answer = app.question_dialog("Delete", "Delete the layer?\nThis cannot be undone.", "yes_no")
+app.key(bk.K_ESCAPE, True)                      # Escape answers the last button: No
+assert [e.result for e in iter(app.poll, None) if e.kind == "dialog_closed"] == [ui.ANSWER_NO]
+```
+
 ### Property inspectors
 
 An editor shows the thing you picked as rows of names and editors: a **property inspector**. You do not build its

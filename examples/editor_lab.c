@@ -55,7 +55,9 @@
  * a menu bar (File with a Recent submenu, Edit, View with a Zoom submenu), a context menu on the canvas viewport and
  * shortcuts (one only while the canvas has focus), driven headless from the keyboard and the pointer; the events
  * listed, three frames drawn (view_menu.png, context.png, file_menu.png), the shortcuts written as shortcuts.txt,
- * then changed from text and a colliding change refused.
+ * then changed from text and a colliding change refused. Then (3b2) a layer's properties in a modal dialog: the
+ * name typed, the box and the slider changed from the keyboard, OK answered by a dialog that holds while a question
+ * stacked over it is answered (dialog.png), then a message of the result (message.png); the events listed.
  * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -1508,6 +1510,103 @@ static void editor_ui(void) {
     check(bk_ui_free(eu), "free");
 }
 
+/* The events so far, one line each (3b2's kinds by name). */
+static void ed_log(void) {
+    BkUiEvent e;
+    while (bk_ui_poll(eu, &e) == 1) {
+        if (e.kind == BK_UI_EVENT_CLICKED) {
+            line("dialogs: clicked (widget %u)", e.widget);
+        } else if (e.kind == BK_UI_EVENT_CHANGED) {
+            line("dialogs: changed (widget %u)", e.widget);
+        } else if (e.kind == BK_UI_EVENT_SUBMITTED) {
+            line("dialogs: submitted (widget %u)", e.widget);
+        } else if (e.kind == BK_UI_EVENT_DIALOG_CLOSED) {
+            line("dialogs: dialog_closed %llu (widget %u)", (unsigned long long)e.data, e.widget);
+        } else if (e.kind == BK_UI_EVENT_DIALOG_RESPONSE) {
+            line("dialogs: dialog_response %llu (widget %u)", (unsigned long long)e.data, e.widget);
+        } else {
+            line("dialogs: event %u (widget %u)", e.kind, e.widget);
+        }
+    }
+}
+
+static uint32_t ed_focused(void) {
+    uint32_t w = 0;
+    bk_ui_focused(eu, &w);
+    return w;
+}
+
+static size_t ed_open(void) {
+    size_t n = 0;
+    check(bk_ui_dialogs(eu, NULL, 0, &n), "dialogs");
+    return n;
+}
+
+/* The editor's dialogs (3b2): a layer's properties in a dialog that holds, a question stacked over it and a
+ * message, driven by keys headless; the events and two drawn frames. */
+static void editor_dialogs(void) {
+    uint32_t col, w, props_button, props, body, name, visible, opacity, ok, question, message;
+    check(bk_ui_new(480, 300, &eu), "ui");
+    check(bk_ui_set_platform(eu, BK_UI_PLATFORM_OTHER), "platform");
+    check(bk_ui_add_column(eu, BK_UI_ROOT, &col), "column");
+    check(bk_ui_add_label(eu, col, "Layers: Sun, Hills, Sky", 23, &w), "label");
+    check(bk_ui_add_button(eu, col, "Layer properties...", 19, &props_button), "button");
+    check(bk_ui_add_dialog(eu, "Layer properties", 16, &props), "dialog");
+    check(bk_ui_dialog_body(eu, props, &body), "body");
+    check(bk_ui_add_label(eu, body, "Name:", 5, &w), "label");
+    check(bk_ui_add_text_input(eu, body, "Sun", 3, &name), "input");
+    check(bk_ui_add_checkbox(eu, body, "Visible", 7, 1, &visible), "checkbox");
+    check(bk_ui_add_label(eu, body, "Opacity:", 8, &w), "label");
+    check(bk_ui_add_slider(eu, body, 0, 100, 100, &opacity), "slider");
+    check(bk_ui_add_dialog_button(eu, props, "OK", 2, 1, &ok), "OK");
+    check(bk_ui_add_dialog_button(eu, props, "Cancel", 6, 0, &w), "Cancel");
+    check(bk_ui_set_dialog_default(eu, props, ok), "default");
+    check(bk_ui_set_dialog_cancel(eu, props, 1, 0), "cancel");
+    check(bk_ui_set_dialog_hold(eu, props, 1), "hold");
+    line("dialogs: properties %u (body %u), %zu dialogs open", props, body, ed_open());
+
+    check(bk_ui_focus(eu, props_button), "focus");
+    check(bk_ui_open_dialog(eu, props), "open");
+    line("dialogs: focus on %u inside %u", ed_focused(), props);
+    bk_ui_key(eu, BK_K_A, 1, BK_UI_MOD_CTRL);
+    bk_ui_type_text(eu, "Morning sun", 11);
+    bk_ui_key(eu, BK_K_TAB, 1, 0);
+    bk_ui_key(eu, BK_K_SPACE, 1, 0);
+    bk_ui_key(eu, BK_K_TAB, 1, 0);
+    for (int i = 0; i < 3; i++) bk_ui_key(eu, BK_K_LEFT, 1, 0);
+    bk_ui_key(eu, BK_K_RETURN, 1, 0);
+    ed_log();
+    const char *q = "Apply the changes to Sun?\nThis can be undone.";
+    check(bk_ui_question_dialog(eu, "Apply", 5, q, strlen(q), BK_UI_BUTTONS_YES_NO_CANCEL, &question), "question");
+    line("dialogs: %zu open, focus on %u", ed_open(), ed_focused());
+    eu_shot("ui/dialog.png");
+    bk_ui_key(eu, BK_K_RETURN, 1, 0);
+    ed_log();
+    line("dialogs: question gone %s", bk_ui_contains(eu, question) == 0 ? "true" : "false");
+    check(bk_ui_close_dialog(eu, props, BK_UI_ANSWER_YES), "close");
+    ed_log();
+    char nm[128], text[256];
+    size_t n = 0;
+    float v = 0;
+    check(bk_ui_text(eu, name, (uint8_t *)nm, sizeof nm - 1, &n), "name");
+    nm[n < sizeof nm ? n : sizeof nm - 1] = 0;
+    check(bk_ui_value(eu, opacity, &v), "value");
+    snprintf(text, sizeof text, "Name: %s\nVisible: %s\nOpacity: %.1f", nm,
+             bk_ui_checked(eu, visible) == 1 ? "true" : "false", (double)v);
+    check(bk_ui_message_dialog(eu, "Layer properties", 16, text, strlen(text), &message), "message");
+    eu_shot("ui/message.png");
+    bk_ui_key(eu, BK_K_ESCAPE, 1, 0);
+    ed_log();
+    line("dialogs: message %u closed, focus back on %u, %zu open", message, ed_focused(), ed_open());
+    char *rest = text;
+    for (char *nl; (nl = strchr(rest, '\n')) != NULL; rest = nl + 1) {
+        *nl = 0;
+        line("dialogs: %s", rest);
+    }
+    line("dialogs: %s", rest);
+    check(bk_ui_free(eu), "free");
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1596,6 +1695,7 @@ int main(int argc, char **argv) {
     canvas_view(fresh, threads);
     bk_img_doc_free(fresh);
     editor_ui();
+    editor_dialogs();
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {
