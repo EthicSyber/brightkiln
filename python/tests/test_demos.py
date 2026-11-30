@@ -1348,6 +1348,30 @@ def test_ui_demo_mouse_buttons_theme_scale_and_viewport_clicks():
         game.close()
 
 
+def test_ui_demo_context_menu_and_shortcut():
+    demo, game = _ui_game()
+    u = game.ui
+    try:
+        u.platform = "other"
+        game.ui.layout()
+        x, y, w, h = u.rect(game.view)
+        pos = (x + w // 2, y + h // 2)
+        for t in (bk.MOUSEBUTTONDOWN, bk.MOUSEBUTTONUP):
+            game.handle(bk.Event(t, button=3, pos=pos))
+        game.step(1 / 60)
+        assert u.open_menus() == [game.game_menu] and u.menu_target(game.game_menu) == game.view
+        _ui_key(game, bk.K_t)                                 # the trail item, by its mnemonic
+        assert not game.trail_on and not u.checked(game.trail_box)
+        assert u.open_menus() == []
+        _ui_click(game, _centre(game, game.trail_box))        # the checkbox and the command stay in step
+        assert game.trail_on and u.command_checked(game.cmd_trail)
+        game.speed = 300.0
+        _ui_key(game, bk.K_r, bk.KMOD_CTRL)                   # the shortcut resets the settings
+        assert game.speed == 140.0 and "command game.reset" in game.log[-1]
+    finally:
+        game.close()
+
+
 def test_ui_demo_light_theme_file_reloads(tmp_path):
     demo, game = _ui_game()
     try:

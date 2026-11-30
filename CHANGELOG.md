@@ -520,6 +520,33 @@
   1/3, 1/2, 100%, 200% and 800% about one point, at a device scale of 2, with the selection's ants at two phases,
   with a user grid, a layer's bounds, two guides and a static outline, and after a layer is hidden (one chunk of
   twelve redrawn), the canvas pixel under the view's centre, and level 2 of the tile pyramid.
+- **Image editor**, piece 3b1: commands, menus, context menus and shortcuts in the UI toolkit. Commands
+  (`Ui::add_command`, named or not) are what menu items and shortcuts run, holding the state their items show:
+  enabled, checkable (`CommandCheck::Check`) or one of a radio group, checked; running one flips a checkable command
+  and queues `UiEventKind::Command`. Menu bars (`add_menu_bar`), menus and submenus (`add_menu`, `&` mnemonics),
+  items (`add_menu_item`, with a check mark or dot, an icon and the command's shortcut shown) and separators; a menu
+  added to any other container is a context menu, opened on its widget (`set_context_menu`) by a right click, the
+  Menu key or Shift+F10, or from code (`open_menu`). Open menus are popups over everything, kept inside the viewport
+  (flipped, moved, scrolled when too tall; only the rows that show are drawn), taking the pointer (a press outside
+  closes them and goes no further) and the keyboard: F10, a tap of Alt or Alt+letter reach the bar (Ctrl+F2 on a
+  Mac, no Alt there), arrows, Home, End, Enter, Space, mnemonic letters and Escape (one level at a time, the focus
+  given back); `MenuOpened` and `MenuClosed` events. Shortcuts (`bind_shortcut`) are `Chord`s with a platform-free
+  `primary` modifier (Cmd on a Mac, Ctrl elsewhere: `Ui::set_platform`) in a `Scope` (global, or a widget holding
+  the focus; inner ones win), refused when they collide in their scope on either platform; a focused text input
+  keeps the keys typing and editing need; menus show them ("Ctrl+S", "Shift+Cmd+S"); the shortcuts text
+  (`shortcuts_text`, `set_shortcuts_text`, `brightkiln shortcuts 1`, scopes named by `set_scope_name`) saves and
+  reads them for user settings. Three new theme styles (`menu_bar`, `menu`, `menu_item`; in theme text, and in the
+  C `BkUiTheme`, which grows: C callers rebuild); `UiError::Shortcut`. C: `bk_ui_command_*`, `bk_ui_shortcut_*`,
+  `bk_ui_shortcuts_text`, `bk_ui_set_shortcuts_text`, `bk_ui_set_scope_name`, `bk_ui_set_platform`,
+  `bk_ui_add_menu_bar`, `bk_ui_add_menu`, `bk_ui_add_menu_item`, `bk_ui_add_menu_separator`, the context and open
+  menu calls and their rectangles, `BK_UI_EVENT_COMMAND`, `_MENU_OPENED`, `_MENU_CLOSED`, four widget kinds. Python:
+  the same on `ui.Ui`, `UiEvent.command`, `ui.PLATFORMS`, `ui.CHECK_KINDS`, `ui.ShortcutParseError`. The tutorial's
+  UI chapter and the C API guide gain "Menus, context menus and shortcuts"; the editor_lab demo (three languages,
+  byte for byte) drives a menu bar, submenus, a context menu and shortcuts headless (`ui/`), and `ui_demo.py` gives
+  its game a context menu and a shortcut. Tests: goldens at scales 1, 1.5 and 2 in the default and a custom theme,
+  pointer and keyboard sequences, C and Python against Rust (events and pixels), hostile values; fuzz
+  `shortcut_text` and `ui_events`. `tests/ui_theme_text.rs` changed with the theme (three more styles); a stray
+  `arrows.png` in the repository's root is deleted.
 
 ## 0.33.0 (2026-11-25)
 

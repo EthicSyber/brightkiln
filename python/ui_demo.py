@@ -41,6 +41,10 @@ How it is built (see the tutorial's UI chapter):
   in call order, from the game's state (a label of live numbers, a checkbox and a slider bound to plain attributes,
   one row per gem with an ``id=``, a button and a cheat-code text input); the helper keeps the same widgets from frame
   to frame and removes the ones not called. Its style is set once, when `im.created` says a widget was just made.
+- A right click on the game (or the Menu key, or Shift+F10, with the game focused) opens its context menu: commands
+  (`add_command`) shown as menu items, two of them checkable and kept in step with the panel's checkboxes, and Reset
+  also on the shortcut Ctrl+R (Cmd+R on a Mac: ``primary+r``). Choosing an item or pressing the shortcut queues a
+  ``"command"`` event with the command's id, handled once whichever way it came.
 - Results come back as `UiEvent`s from `poll`, read once per frame. Everything is on a fixed 1/60 s step, so the demo
   can be driven without a window (the tests do).
 """
@@ -198,6 +202,23 @@ class Game:
         spacer = u.add_column(side)
         u.set_size(spacer, ui.FIT, ui.Size.fill())  # pushes the status to the bottom
         self.status = u.add_label(side, "")
+
+        # The game's context menu: commands as menu items, Reset also on a shortcut.
+        self.cmd_reset = u.add_command("game.reset")
+        self.cmd_trail = u.add_command("game.trail")
+        self.cmd_stars = u.add_command("game.stars")
+        self.cmd_quit = u.add_command("game.quit")
+        for c in (self.cmd_trail, self.cmd_stars):
+            u.set_command_check(c, "check")
+            u.set_command_checked(c, True)
+        u.bind_shortcut(self.cmd_reset, "primary+r")
+        self.game_menu = u.add_menu(u.root, "Game")
+        u.add_menu_item(self.game_menu, "&Reset settings", self.cmd_reset)
+        u.add_menu_item(self.game_menu, "Show the &trail", self.cmd_trail)
+        u.add_menu_item(self.game_menu, "Twinkling &stars", self.cmd_stars)
+        u.add_menu_separator(self.game_menu)
+        u.add_menu_item(self.game_menu, "&Quit", self.cmd_quit)
+        u.set_context_menu(self.view, self.game_menu)
         self.apply_theme()
         self.show_hud()
         self.fit_target()
@@ -300,6 +321,8 @@ class Game:
         u.set_value(self.volume_slider, self.volume)
         u.set_checked(self.trail_box, True)
         u.set_checked(self.stars_box, True)
+        u.set_command_checked(self.cmd_trail, True)
+        u.set_command_checked(self.cmd_stars, True)
         self.say("settings reset")  # set_* calls queue no events
 
     def show_hud(self):
@@ -390,9 +413,11 @@ class Game:
                 self.volume = u.value(w)
             elif w == self.trail_box:
                 self.trail_on = u.checked(w)
+                u.set_command_checked(self.cmd_trail, self.trail_on)
                 self.trail.clear()
             elif w == self.stars_box:
                 self.stars_on = u.checked(w)
+                u.set_command_checked(self.cmd_stars, self.stars_on)
             else:
                 return  # text typed: nothing to do until Enter
             self.say(f"{u.kind(w)} changed")
@@ -400,9 +425,27 @@ class Game:
             self.name = u.text(w).strip()
             self.say(f"name: {self.name!r}")
             u.focus(self.view)
+        elif kind == "command":
+            self.on_command(ev.command)
         elif kind == "back" and w != self.view:
             u.focus(self.view)  # Esc or the pad's back button: from the panel back to the game
             self.say("back to the game")
+
+    def on_command(self, cmd):
+        """A command from the game's context menu or a shortcut (a checkable one has already flipped)."""
+        u = self.ui
+        if cmd == self.cmd_reset:
+            self.reset_settings()
+        elif cmd == self.cmd_trail:
+            self.trail_on = u.command_checked(cmd)
+            u.set_checked(self.trail_box, self.trail_on)
+            self.trail.clear()
+        elif cmd == self.cmd_stars:
+            self.stars_on = u.command_checked(cmd)
+            u.set_checked(self.stars_box, self.stars_on)
+        elif cmd == self.cmd_quit:
+            self.running = False
+        self.say(f"command {u.command_name(cmd)}")
 
     # ---- the debug overlay, in the immediate style
 

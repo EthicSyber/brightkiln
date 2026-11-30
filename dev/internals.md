@@ -119,6 +119,31 @@ module others will reuse.
   `python/tests/test_imaging_doc_view.py`, `examples/imaging_ffi_reference.rs` `views` (documents as `.bkimage`,
   expected renders) for `test_imaging_rust.py`; fuzz `view_ffi_calls`.
 
+## Menus, commands and shortcuts (`ui/menus.rs`, `ui/shortcuts.rs`, 0.34 3b1)
+
+- Menus, items and separators are `Content::Menu` / `MenuItem` / `MenuSeparator` nodes, children of their bar,
+  menu or container (so `remove`, `set_text`, `set_enabled`, styles work), but `layout::kids` leaves `Menu` children
+  out everywhere and gives bars and menus no laid-out children: they are never in `order`, never hit by `hit`.
+  `is_container` is false for all four, so `add_*` refuses them as parents.
+- `MenuSys` (`Ui::menus`) holds the commands (index = id - 1; each with its `binds`), the popup stack (`Popup`: the
+  menu, its `Place` (`Point`, `Below` a bar title, `Side(row)` of the popup below it), the highlighted row, scroll,
+  rows with logical tops, column positions, `rect` and `view`), the bar reached from keys (`bar_kb`), context menus
+  by widget, scope names, the platform, and the Alt-tap and press bookkeeping. `layout::run` ends with
+  `layout_popups` (which also drops popups whose menu went away or hid); `draw::build` ends with `draw_popups`.
+- Input order: `pointer_moved` / `pointer_button` ask `menu_pointer_*` first unless a capture or drag is on (a press
+  on a bar title opens, a right press opens a context menu, and while popups are open everything is theirs);
+  `pointer_wheel` asks `menu_wheel`; `key` asks `menu_key_down` (open popups, the bar reached from keys, F10,
+  Shift+F10, the Menu key, Ctrl+F2 on a Mac), then `shortcut_key`, then `menu_mnemonic` (Alt+letter), then the
+  focus keys; a key's release goes through `menu_key_up` (the Alt tap). `type_text` goes nowhere while menus are
+  active. `remove_raw` calls `menus_forget` for each removed widget (context menus, scope names and the shortcuts in
+  that scope, popups, targets, saved focus).
+- `modal_top` (none until 3b2's dialogs) limits the active scopes to the top dialog.
+- The labels: `Chord::label` builds on `actions::label::key_label` (now `pub(crate)`); chord text on
+  `actions::text::key_of`, `key_name` and `MOD_NAMES`.
+- Tests: `tests/ui_menus.rs` (goldens `tests/golden/ui_menus*_*.png`, scene in `tests/support/ui_menu_scene.rs`),
+  `tests/ui_shortcuts.rs`, `tests/ffi_ui_menus.rs` (the scene built through C against Rust, events and pixels),
+  `tests/c/ui_menus_smoke.c`, `python/tests/test_ui_menus.py`; fuzz `shortcut_text`, `ui_events`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

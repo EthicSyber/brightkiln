@@ -288,3 +288,15 @@ name = "view_ffi_calls"
 path = "fuzz_targets/view_ffi_calls.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "shortcut_text"
+path = "fuzz_targets/shortcut_text.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "ui_events"
+path = "fuzz_targets/ui_events.rs"
+test = false
+doc = false

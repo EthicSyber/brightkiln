@@ -3036,6 +3036,85 @@ frame()
 print(len(u.children(outliner)), u.tab_title(props))  # 1 Properties
 ```
 
+### Menus, context menus and shortcuts
+
+An editor's commands live in **menus** and **shortcuts**. A menu bar (`add_menu_bar`) holds menus (`add_menu`),
+which hold items (`add_menu_item`), separators (`add_menu_separator`) and submenus (a menu added to a menu). A menu
+added to any other container is a **context menu**: `set_context_menu` gives it to a widget, and a right click, the
+Menu key or Shift+F10 opens it there (`open_menu` opens one from code). Open menus float over everything and stay
+inside the window: they flip, move, and scroll when they are taller than it.
+
+Every item runs a **command** (`add_command`), and the same command can run from shortcuts (`bind_shortcut`), so a
+menu and its keys never disagree: disable the command (`set_command_enabled`) and its items grey out and its keys do
+nothing; make it checkable (`set_command_check`, ``"check"`` or ``"radio"`` in a group) and its items show the mark.
+Running a command, from a menu or a key, flips a checkable one and queues a ``"command"`` event with its id: handle
+commands, not items.
+
+A shortcut is a key with modifiers, written as text: ``"primary+s"``, ``"ctrl+shift+z"``, ``"f5"``. ``primary`` is
+Cmd on a Mac and Ctrl elsewhere, so one table serves both (`platform` says which conventions the UI follows). A
+shortcut works everywhere unless given a scope: a widget, inside which it wins over the global one (a viewport's
+``b`` for the brush, say). A focused text input keeps the keys typing needs, so a plain ``b`` types a b there while
+``primary+s`` still saves. Binding keys already bound in the same scope raises ``ValueError`` naming the other command.
+
+The keyboard reaches the menus as on the desktop: F10 (or a tap of Alt) highlights the bar, Alt+F opens the menu whose
+title has ``&F``, the arrow keys move, Enter chooses, letters pick items by their mnemonics, and Escape closes one
+level, then gives the focus back.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+app = ui.Ui(640, 400)
+app.platform = "other"                          # Ctrl is primary; Alt+letter opens menus
+bar = app.add_menu_bar(app.root)
+app.set_size(bar, ui.Size.fill(), ui.FIT)
+canvas = app.add_viewport(app.root, app.register_image(bk.Surface((64, 64))))
+app.set_anchor(canvas, "bottom")
+
+save = app.add_command("file.save")
+grid = app.add_command("view.grid")
+brush = app.add_command("tool.brush")
+app.set_command_check(grid, "check")
+app.bind_shortcut(save, "primary+s")
+app.bind_shortcut(grid, "primary+quote")
+app.bind_shortcut(brush, "b", canvas)          # only while the canvas has focus
+
+file = app.add_menu(bar, "&File")
+app.add_menu_item(file, "&Save", save)          # shows "Ctrl+S"
+view = app.add_menu(bar, "&View")
+app.add_menu_item(view, "Show &grid", grid)
+context = app.add_menu(app.root, "Canvas")
+app.add_menu_item(context, "&Brush", brush)
+app.set_context_menu(canvas, context)
+
+app.key(bk.K_v, True, bk.KMOD_ALT)              # Alt+V opens View
+app.key(bk.K_RETURN, True)                      # Enter chooses Show grid
+app.focus(canvas)
+app.key(bk.K_b, True)                           # the canvas's shortcut
+app.key(bk.K_MENU, True)                        # the canvas's context menu
+assert app.open_menus() == [context]
+app.key(bk.K_ESCAPE, True)
+
+ran = [e.command for e in iter(app.poll, None) if e.kind == "command"]
+assert ran == [grid, brush] and app.command_checked(grid)
+```
+
+#### Shortcuts in files
+
+`shortcuts_text` writes the shortcuts of every named command, for a settings file the user can edit, and
+`set_shortcuts_text` reads them back: each command it lists gets exactly the shortcuts given, the others keep theirs.
+Scopes are named with `set_scope_name` and written in brackets. A wrong line raises `ShortcutParseError` with its line
+number, and nothing changes.
+
+```text
+brightkiln shortcuts 1
+# One line per command and scope: chords separated by commas, or none.
+file.save = primary+s
+edit.redo = primary+shift+z, primary+y
+[canvas] tool.brush = b
+view.grid = none
+```
+
 ### Property inspectors
 
 An editor shows the thing you picked as rows of names and editors: a **property inspector**. You do not build its

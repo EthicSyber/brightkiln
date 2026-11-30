@@ -49,7 +49,10 @@ the session saved as session.json and played back. Then (3a) the canvas view, in
 with the selection's ants at two phases (ants_0.png, ants_3.png), with a user grid, the sun's bounds, two guides and
 a static outline (overlays.png), and after the stripes are hidden, which redraws only the chunks over them
 (changed.png, the chunks counted); the canvas pixel under the view's centre, and level 2 of the tile pyramid
-(level_2.png).
+(level_2.png). Then (3b) the editor's UI, in OUT_FOLDER/ui: a menu bar (File with a Recent submenu, Edit, View with a Zoom
+submenu), a context menu on the canvas viewport and shortcuts (one only while the canvas has focus), driven headless
+from the keyboard and the pointer; the events listed, three frames drawn (view_menu.png, context.png, file_menu.png),
+the shortcuts written as shortcuts.txt, then changed from text and a colliding change refused.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -59,7 +62,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from brightkiln import compress, imaging  # noqa: E402
+import brightkiln as bk  # noqa: E402
+from brightkiln import compress, imaging, keys, ui  # noqa: E402
 
 W, H = 320, 200
 
@@ -159,6 +163,7 @@ def run(out, threads=0):
     texts(build(), out, control, threads, lines)
     filters(build(), out, control, threads, lines)
     canvas_view(build(), out, control, threads, lines)
+    editor_ui(out, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -725,6 +730,111 @@ def psd(doc, out, control, lines):
     lines.append("composite: %s, %dx%d, %d warnings" % (c.format.name, c.raster.width, c.raster.height,
                                                          len(c.warnings)))
     imaging.save(os.path.join(folder, "composite.png"), c.raster)
+
+
+def editor_ui(out, lines):
+    """The editor's UI (3b): a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys
+    and the pointer headless; the events, the shortcuts text and three drawn frames."""
+    folder = os.path.join(out, "ui")
+    os.makedirs(folder, exist_ok=True)
+    u = ui.Ui(480, 300)
+    u.platform = "other"
+    col = u.add_column(u.root)
+    u.set_size(col, ui.Size.fill(1), ui.Size.fill(1))
+    bar = u.add_menu_bar(col)
+    u.set_size(bar, ui.Size.fill(1), ui.FIT)
+    paper = bk.Surface((32, 32))
+    paper.fill((70, 96, 88))
+    canvas = u.add_viewport(col, u.register_image(paper))
+    u.set_size(canvas, ui.Size.fill(1), ui.Size.fill(1))
+    u.set_scope_name(canvas, "canvas")
+    open_c, save, undo, redo, grid, fit, actual, brush = (
+        u.add_command(n) for n in ("file.open", "file.save", "edit.undo", "edit.redo", "view.grid", "view.fit",
+                                   "view.actual", "tool.brush"))
+    u.set_command_check(grid, "check")
+    u.set_command_check(fit, "radio", 1)
+    u.set_command_check(actual, "radio", 1)
+    u.set_command_checked(fit, True)
+    u.set_command_enabled(redo, False)
+    for c, k, scope in ((open_c, "primary+o", None), (save, "primary+s", None), (undo, "primary+z", None),
+                        (redo, "primary+shift+z", None), (grid, "primary+quote", None), (brush, "b", canvas)):
+        u.bind_shortcut(c, k, scope)
+    file = u.add_menu(bar, "&File")
+    u.add_menu_item(file, "&Open...", open_c)
+    u.add_menu_item(file, "&Save", save)
+    u.add_menu_separator(file)
+    recent = u.add_menu(file, "&Recent")
+    u.add_menu_item(recent, "hills.bkimage")
+    u.add_menu_item(recent, "sky.bkimage")
+    edit = u.add_menu(bar, "&Edit")
+    u.add_menu_item(edit, "&Undo", undo)
+    u.add_menu_item(edit, "&Redo", redo)
+    view = u.add_menu(bar, "&View")
+    u.add_menu_item(view, "Show &grid", grid)
+    u.add_menu_separator(view)
+    zoom = u.add_menu(view, "&Zoom")
+    u.add_menu_item(zoom, "&Fit", fit)
+    u.add_menu_item(zoom, "&Actual size", actual)
+    context = u.add_menu(col, "Canvas")
+    u.add_menu_item(context, "&Undo", undo)
+    grid_row = u.add_menu_item(context, "Show &grid", grid)
+    u.set_context_menu(canvas, context)
+    lines.append("ui: %d commands, %d menus" % (u.command_count(), 5))
+
+    def shot(name):
+        s = bk.Surface((480, 300))
+        s.fill((16, 18, 26))
+        u.draw(s)
+        imaging.save(os.path.join(folder, name), imaging.Raster.from_surface(s))
+
+    def middle(r):
+        return (r[0] + r[2] // 2, r[1] + r[3] // 2)
+
+    u.key(keys.K_v, True, bk.KMOD_ALT)
+    u.key(keys.K_DOWN, True)
+    u.key(keys.K_RIGHT, True)
+    u.key(keys.K_DOWN, True)
+    shot("view_menu.png")
+    u.key(keys.K_RETURN, True)
+    u.key(keys.K_QUOTE, True, bk.KMOD_CTRL)
+    u.key(keys.K_b, True)
+    u.focus(canvas)
+    u.key(keys.K_b, True)
+    u.pointer_button(3, True, (300, 200))
+    u.pointer_button(3, False, (300, 200))
+    shot("context.png")
+    p = middle(u.menu_row_rect(grid_row))
+    u.pointer_moved(p)
+    u.pointer_button(1, True, p)
+    u.pointer_button(1, False, p)
+    t = u.menu_title_rect(file)
+    u.pointer_button(1, True, (t[0] + 4, t[1] + 4))
+    u.pointer_button(1, False, (t[0] + 4, t[1] + 4))
+    r = u.menu_row_rect(recent)
+    u.pointer_moved((r[0] + 4, r[1] + 4))
+    shot("file_menu.png")
+    u.key(keys.K_ESCAPE, True)
+    u.key(keys.K_ESCAPE, True)
+    while (e := u.poll()) is not None:
+        if e.kind == "command":
+            what = "command " + (u.command_name(e.command) or "(unnamed)")
+        elif e.kind in ("menu_opened", "menu_closed"):
+            what = ("opened " if e.kind == "menu_opened" else "closed ") + u.text(e.widget)
+        else:
+            what = e.kind
+        lines.append("ui: %s (widget %d)" % (what, e.widget))
+    word = {True: "true", False: "false"}
+    lines.append("ui: grid %s, actual size %s, fit %s" % (word[u.command_checked(grid)], word[u.command_checked(actual)],
+                                                          word[u.command_checked(fit)]))
+    with open(os.path.join(folder, "shortcuts.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(u.shortcuts_text())
+    u.set_shortcuts_text("brightkiln shortcuts 1\nfile.save = f2\n")
+    lines.append("ui: save is now " + u.shortcut_label(u.shortcuts(save)[0][0]))
+    try:
+        u.set_shortcuts_text("brightkiln shortcuts 1\nfile.open = f2\n")
+    except ui.ShortcutParseError as e:
+        lines.append("ui: refused at line %d: %s" % (e.line, str(e).split(": ", 1)[1]))
+    u.close()
 
 
 def main():

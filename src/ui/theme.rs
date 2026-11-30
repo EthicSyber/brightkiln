@@ -125,6 +125,14 @@ pub struct Theme {
     /// A table's column headers (the sorted column `pressed`), outlined in the border colour; padding is around
     /// each title.
     pub column_header: WidgetStyle,
+    /// Menu bars: the bar's background and border, and each title's colours (`hovered` under the pointer, `pressed`
+    /// while its menu is open or the keyboard is on it).
+    pub menu_bar: WidgetStyle,
+    /// Open menus: their background, border (also the separators' colour) and padding.
+    pub menu: WidgetStyle,
+    /// Menu rows (and the padding of menu bar titles): `hovered` for the highlighted row, `disabled` for rows that
+    /// cannot be chosen.
+    pub menu_item: WidgetStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: Color,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -332,6 +340,35 @@ impl Default for Theme {
             text_px: 16.0,
             border_width: 1.0,
         };
+        let menu_bar = WidgetStyle {
+            normal: StateColors { background: rgba(30, 34, 50, 255), border: CLEAR, text },
+            hovered: StateColors { background: rgba(52, 58, 82, 255), border: CLEAR, text },
+            pressed: StateColors { background: rgba(70, 80, 116, 255), border: CLEAR, text },
+            disabled: StateColors { background: rgba(30, 34, 50, 255), border: CLEAR, text: rgba(100, 104, 120, 255) },
+            padding: Edges::xy(4.0, 2.0),
+            text_px: 16.0,
+            border_width: 0.0,
+        };
+        let menu_colors = StateColors { background: rgba(28, 31, 46, 255), border: rgba(70, 80, 116, 255), text };
+        let menu = WidgetStyle {
+            normal: menu_colors,
+            hovered: menu_colors,
+            pressed: menu_colors,
+            disabled: menu_colors,
+            padding: Edges::all(4.0),
+            text_px: 16.0,
+            border_width: 1.0,
+        };
+        let hot = StateColors { background: rgba(58, 72, 120, 255), border: CLEAR, text };
+        let menu_item = WidgetStyle {
+            normal: StateColors { background: CLEAR, border: CLEAR, text },
+            hovered: hot,
+            pressed: hot,
+            disabled: StateColors { background: CLEAR, border: CLEAR, text: rgba(100, 104, 120, 255) },
+            padding: Edges::xy(8.0, 3.0),
+            text_px: 16.0,
+            border_width: 0.0,
+        };
         Self {
             panel: plain(text, Edges::ZERO),
             label: plain(text, Edges::xy(2.0, 2.0)),
@@ -352,6 +389,9 @@ impl Default for Theme {
             view,
             row,
             column_header,
+            menu_bar,
+            menu,
+            menu_item,
             focus: rgba(255, 196, 64, 255),
             slider_length: 120.0,
             text_input_length: 160.0,
@@ -389,6 +429,9 @@ impl Theme {
             WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox | WidgetKind::Inspector => {
                 &self.panel
             }
+            WidgetKind::MenuBar => &self.menu_bar,
+            WidgetKind::Menu => &self.menu,
+            WidgetKind::MenuItem | WidgetKind::MenuSeparator => &self.menu_item,
         }
     }
 
@@ -398,7 +441,8 @@ impl Theme {
         let panels = [&self.split, &self.tabs, &self.tab, &self.scroll, &self.scrollbar];
         let docks = [&self.dock, &self.float, &self.dock_preview];
         let views = [&self.view, &self.row, &self.column_header];
-        for s in styles.into_iter().chain(more).chain(panels).chain(docks).chain(views) {
+        let menus = [&self.menu_bar, &self.menu, &self.menu_item];
+        for s in styles.into_iter().chain(more).chain(panels).chain(docks).chain(views).chain(menus) {
             s.check()?;
         }
         let lengths = [

@@ -2559,6 +2559,94 @@ int main(void) {
 }
 ```
 
+### Menus, context menus and shortcuts
+
+Commands are what menu items and shortcuts run: `bk_ui_command_add(ui, name, len, &id)` adds one (a name of 1 to 64
+ASCII letters, digits, `.`, `_` or `-`, or null for none), `bk_ui_command_find` looks one up by name (1 and the id,
+or 0), `bk_ui_command_name` and `bk_ui_command_count` read them. `bk_ui_command_set_enabled` / `bk_ui_command_enabled`
+grey out a command's items and turn off its shortcuts; `bk_ui_command_set_check(ui, id, kind, group)` makes it plain
+(`BK_UI_CHECK_NONE`), checkable (`BK_UI_CHECK_CHECK`) or one of radio group `group` (`BK_UI_CHECK_RADIO`), read back
+with `bk_ui_command_check`; `bk_ui_command_set_checked` / `bk_ui_command_checked` set and read the mark. Running a
+command (choosing an item, pressing a shortcut) flips a checkable one and queues `BK_UI_EVENT_COMMAND` with the id in
+`data` (the widget is the item, or the focused widget or the root for a shortcut).
+
+- Menus: `bk_ui_add_menu_bar(ui, parent, &bar)`, then `bk_ui_add_menu(ui, parent, title, len, &menu)` into the bar,
+  into a menu (a submenu) or into another container (a context menu); `bk_ui_add_menu_item(ui, menu, text, len,
+  command, &item)` (command 0 makes a new unnamed one: `bk_ui_menu_item_command` gives it) and
+  `bk_ui_add_menu_separator`. `&` in a title or item marks its mnemonic. `bk_ui_set_menu_icon` / `bk_ui_menu_icon`
+  show a registered image before an item's text. Items are widgets: `bk_ui_set_text`, `bk_ui_set_enabled` and
+  `bk_ui_set_visible` work on them. Kinds: `BK_UI_KIND_MENU_BAR`, `_MENU`, `_MENU_ITEM`, `_MENU_SEPARATOR`.
+- Context menus: `bk_ui_set_context_menu(ui, widget, menu)` (0 takes it away; `bk_ui_context_menu` reads it); a
+  right click, the Menu key or Shift+F10 opens it, and `bk_ui_menu_target` says on which widget.
+  `bk_ui_open_menu(ui, menu, x, y)` opens one from code, `bk_ui_close_menus` closes all, `bk_ui_open_menus` lists the
+  open ones (outermost first), `bk_ui_menu_highlight` gives the highlighted row and `bk_ui_menus_active` says whether
+  menus hold the keyboard. `BK_UI_EVENT_MENU_OPENED` and `BK_UI_EVENT_MENU_CLOSED` follow the user's opening and
+  closing. `bk_ui_menu_title_rect`, `bk_ui_menu_popup_rect` and `bk_ui_menu_row_rect` give where a bar title, an open
+  menu and one of its rows are (1, or 0 when not shown).
+- Shortcuts are text: `"primary+s"`, `"ctrl+shift+z"`, `"f5"` (`primary` is Cmd on a Mac and Ctrl elsewhere).
+  `bk_ui_shortcut_bind(ui, command, text, len, scope)` binds one, `scope` 0 for global or a widget (while the focus
+  is inside it; inner scopes win); keys already bound in that scope on either platform are `BK_ERR_INVALID` naming
+  the other command. `bk_ui_shortcut_unbind` (1 if it was there), `bk_ui_shortcut_clear`, `bk_ui_shortcut_count` and
+  `bk_ui_shortcut_get` (its text and scope) manage them; `bk_ui_shortcut_label` gives a menu's label ("Ctrl+S").
+  A focused text input keeps the keys typing needs. `bk_ui_set_platform` (`BK_UI_PLATFORM_MAC`, `_OTHER`) and
+  `bk_ui_platform` set and read the conventions.
+- For settings files, `bk_ui_shortcuts_text` writes every named command's shortcuts as shortcuts text and
+  `bk_ui_set_shortcuts_text(ui, text, len, &line)` reads it back (`BK_ERR_INVALID` with the line on an error, nothing
+  changed); `bk_ui_set_scope_name` / `bk_ui_scope_name` name scopes for it. The format:
+
+```text
+brightkiln shortcuts 1
+file.save = primary+s
+edit.redo = primary+shift+z, primary+y
+[canvas] tool.brush = b
+view.grid = none
+```
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t bar, file, edit, item, save, undo, grid;
+  BkUiEvent e;
+  if (bk_ui_new(640, 400, &ui) != BK_OK) return 1;
+  bk_ui_set_platform(ui, BK_UI_PLATFORM_OTHER);
+  bk_ui_add_menu_bar(ui, BK_UI_ROOT, &bar);
+  bk_ui_command_add(ui, S("file.save"), &save);
+  bk_ui_command_add(ui, S("edit.undo"), &undo);
+  bk_ui_command_add(ui, S("view.grid"), &grid);
+  bk_ui_command_set_check(ui, grid, BK_UI_CHECK_CHECK, 0);
+  bk_ui_shortcut_bind(ui, save, S("primary+s"), 0);
+  bk_ui_shortcut_bind(ui, undo, S("primary+z"), 0);
+  bk_ui_add_menu(ui, bar, S("&File"), &file);
+  bk_ui_add_menu_item(ui, file, S("&Save"), save, &item); /* shows Ctrl+S */
+  bk_ui_add_menu_item(ui, file, S("Show &grid"), grid, &item);
+  bk_ui_add_menu(ui, bar, S("&Edit"), &edit);
+  bk_ui_add_menu_item(ui, edit, S("&Undo"), undo, &item);
+
+  bk_ui_key(ui, BK_K_F, 1, BK_UI_MOD_ALT); /* Alt+F opens File */
+  bk_ui_key(ui, BK_K_G, 1, 0);             /* G chooses Show grid */
+  bk_ui_key(ui, BK_K_Z, 1, BK_UI_MOD_CTRL); /* Ctrl+Z runs Undo */
+  int ran = 0;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_COMMAND) ran = ran * 10 + (int)e.data;
+  char text[256];
+  size_t len = 0;
+  bk_ui_shortcuts_text(ui, (uint8_t *)text, sizeof text - 1, &len);
+  text[len < sizeof text ? len : sizeof text - 1] = 0;
+  printf("ran %d, grid %d\n%s", ran, bk_ui_command_checked(ui, grid), text);
+  int ok = ran == 32 && bk_ui_command_checked(ui, grid) == 1 &&
+           strcmp(text, "brightkiln shortcuts 1\nfile.save = primary+s\nedit.undo = primary+z\nview.grid = none\n") == 0;
+  bk_ui_free(ui);
+  return ok ? 0 : 1;
+}
+```
+
 ## Entities and systems
 
 The ECS (`bk_ecs_*`) works on a `BkEcsWorld` handle. Entities are `uint64_t` (0 is none), component ids and event

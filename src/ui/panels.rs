@@ -695,6 +695,9 @@ impl Ui {
     /// sideways).
     pub fn pointer_wheel(&mut self, dx: f32, dy: f32, x: i32, y: i32) -> bool {
         self.layout();
+        if let Some(used) = self.menu_wheel(dy, x, y) {
+            return used;
+        }
         let hit = self.hit(x, y);
         if !(self.consumes(hit) && dx.is_finite() && dy.is_finite()) {
             return false;

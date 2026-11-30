@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 
 const HEADER: &str = "brightkiln theme 1";
-const STYLES: [&str; 19] = [
+const STYLES: [&str; 22] = [
     "panel",
     "label",
     "button",
@@ -27,6 +27,9 @@ const STYLES: [&str; 19] = [
     "view",
     "row",
     "column_header",
+    "menu_bar",
+    "menu",
+    "menu_item",
 ];
 const STATES: [&str; 4] = ["normal", "hovered", "pressed", "disabled"];
 const PARTS: [&str; 3] = ["background", "border", "text"];
@@ -155,6 +158,9 @@ fn style_mut<'a>(t: &'a mut Theme, name: &str) -> Option<&'a mut WidgetStyle> {
         "view" => &mut t.view,
         "row" => &mut t.row,
         "column_header" => &mut t.column_header,
+        "menu_bar" => &mut t.menu_bar,
+        "menu" => &mut t.menu,
+        "menu_item" => &mut t.menu_item,
         _ => return None,
     })
 }
@@ -179,6 +185,9 @@ fn style_of<'a>(t: &'a Theme, name: &str) -> &'a WidgetStyle {
         "view" => &t.view,
         "row" => &t.row,
         "column_header" => &t.column_header,
+        "menu_bar" => &t.menu_bar,
+        "menu" => &t.menu,
+        "menu_item" => &t.menu_item,
         _ => &t.viewport,
     }
 }

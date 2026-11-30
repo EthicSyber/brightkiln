@@ -959,6 +959,9 @@ impl Ui {
     /// dropped; a text area keeps line breaks). Returns whether one has focus (so the game should not take the
     /// text as input).
     pub fn type_text(&mut self, text: &str) -> bool {
+        if self.menus_active() {
+            return true; // keys drive the open menu; their text goes nowhere
+        }
         let Some(f) = self.focused_editor() else { return false };
         let now = self.time;
         let e = self.editor_mut(f).expect("a text widget");

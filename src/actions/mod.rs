@@ -51,7 +51,7 @@
 //! assert!(!actions.pressed(jump) && actions.down(jump));
 //! ```
 
-mod label;
+pub(crate) mod label;
 #[cfg(test)]
 mod tests;
 pub mod text;

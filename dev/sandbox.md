@@ -892,3 +892,22 @@ GitHub). None of this applies on the maintainer's Mac.
   the view section; the doc blocks run with `pytest python/tests/test_docs.py -k "editor.md:16"` (block ids are the
   file and line).
 
+
+## Menus and shortcuts (0.34, 3b1)
+
+- The Python key constants for letters are lower case (`keys.K_a`, `bk.K_v`); `Ui.focused` is a property.
+- `ui_demo.py`'s tests in `test_demos.py` skip without a display: run them with `xvfb-run -a python3 -m pytest`.
+- Tests that count live handles (`bk_ui_live_handles`) race with the other tests of their file creating handles:
+  `tests/ffi_ui_menus.rs` runs its tests one at a time behind a mutex.
+- Rectangles of menus (`menu_title_rect`) are as of the last layout: C tests call `bk_ui_layout` first;
+  `open_menu` lays its popup out at once.
+- The three editor_lab demos were byte for byte the same on the first run of the ui section (widget ids line up
+  when the UIs are built in the same order; commands made by items without one count too).
+- Fuzzing 3b1 (`cargo fuzz build -O` of all targets took about 10 minutes with the 8 GB swap file; one target
+  alone about 9): `ui_events` found within seconds two ways an open menu could end outside the viewport (a context
+  menu flipped left of a point that a new scale had put outside it, and a bar's menu at scale 16 with the bar taller
+  than the viewport); with the placement clamped, it did about 140 runs/s on 33 random seeds of 23 to 116 bytes
+  (`-max_len=512`): 83 029 runs in 10 minutes, no failure. `shortcut_text` did about 10 000 runs/s: 6.1 million runs
+  in 10 minutes, no failure.
+- Debug timings (no default features, debug 0): the whole `cargo test` about 30 minutes on 2 cores; `ui_menus`,
+  `ui_shortcuts` and `ffi_ui_menus` a few seconds each.

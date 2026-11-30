@@ -23,7 +23,7 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "text/session.json", "filters/filtered.png", "filters/preview.png", "filters/session.json",
          "view/zoom_33.png", "view/zoom_50.png", "view/zoom_100.png", "view/zoom_200.png", "view/zoom_800.png",
          "view/retina_200.png", "view/ants_0.png", "view/ants_3.png", "view/overlays.png", "view/changed.png",
-         "view/level_2.png"}
+         "view/level_2.png", "ui/view_menu.png", "ui/context.png", "ui/file_menu.png", "ui/shortcuts.txt"}
 
 
 VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 33 24",
@@ -31,6 +31,14 @@ VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 3
               "view: zoom 2.0000, origin -100 -56", "view: zoom 8.0000, origin -580 -344",
               "view: the centre shows canvas pixel 87 53", "view: scale 2, 480x320 pixels",
               "view: hiding the stripes redrew 1 of 12 chunks", "pyramid: 10 levels, level 2 is 80x50"]
+
+UI_LINES = ["ui: 10 commands, 5 menus", "ui: opened &View (widget 15)", "ui: opened &Zoom (widget 18)",
+            "ui: closed &Zoom (widget 18)", "ui: closed &View (widget 15)", "ui: command view.actual (widget 20)",
+            "ui: command view.grid (widget 1)", "ui: command tool.brush (widget 4)", "ui: opened Canvas (widget 21)",
+            "ui: closed Canvas (widget 21)", "ui: command view.grid (widget 23)", "ui: opened &File (widget 5)",
+            "ui: opened &Recent (widget 9)", "ui: closed &Recent (widget 9)", "ui: closed &File (widget 5)",
+            "ui: grid false, actual size true, fit false", "ui: save is now F2",
+            "ui: refused at line 2: f2 collides with f2 of file.save in that scope"]
 
 FILTER_LINES = ["select a soft ellipse: selection 256x156 at 32,22", "blur the sky: 2 tiles",
                 "smooth the far hill's mask: 2 tiles", "sharpen and brighten the sun: 2 tiles",
@@ -109,7 +117,10 @@ def test_the_python_demo_writes_every_file(python_files):
     filter_lines, view_lines = filter_lines[:vl], filter_lines[vl:]
     assert filter_lines[:-2] == FILTER_LINES, filter_lines
     assert filter_lines[-2].endswith(" bytes, 9 entries") and filter_lines[-1] == "played back: the same document"
+    ul = next(i for i, l in enumerate(view_lines) if l.startswith("ui: "))  # the editor's UI's (3b)
+    view_lines, ui_lines = view_lines[:ul], view_lines[ul:]
     assert view_lines == VIEW_LINES, view_lines
+    assert ui_lines == UI_LINES, ui_lines
     assert xf_lines[:11] == ["move the sun: shows 94x94 at 161,56", "move the stripes with it: shows 96x96 at 160,55",
                              "turn the stripes: shows 96x96 at 160,55", "flip the hills: shows 320x60 at 0,140",
                              "move the far hill's mask: shows 319x60 at 41,140", "tilt the sky: shows 336x224 at 0,-8",

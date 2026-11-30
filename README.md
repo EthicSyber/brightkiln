@@ -16,7 +16,7 @@ What is in today:
   players can rebind.
 - **2D game systems**: collision and rigid-body physics, a camera, tile maps, particles.
 - **UI**: brightkiln's own GUI toolkit, for game menus and HUDs as well as docked tool panels with lists, trees,
-  tables, text editing and inspectors.
+  tables, text editing, inspectors, menus and shortcuts.
 - **Entities**: an ECS with systems, events, a transform hierarchy, prefabs, and syncs to physics, particles and
   the camera.
 - **Data**: JSON, XML, CSV and a binary form in one value tree, streamed or mapped to your own types.
@@ -335,7 +335,8 @@ actions); themes and per-widget styles (also as text files); any font; a scale f
 per widget; and an immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame.
 For tools and editors it has splits, tabs and scroll boxes, docking with floating windows and saved layouts,
 virtualized lists, trees and tables fed from your own data, text areas with selection, undo, the clipboard and IME
-input, property inspectors and widget animation. It draws on a `Surface`, a GPU `Canvas`, or through your own
+input, property inspectors, widget animation, and menu bars, context menus and keyboard shortcuts running shared
+commands (saved as text for user settings). It draws on a `Surface`, a GPU `Canvas`, or through your own
 renderer from its draw list.
 
 ```python
@@ -539,7 +540,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Collision and physics | every pair of shapes (contacts, depths, normals), raycasts and swept casts against exact answers; the grid against checking every shape; move-and-slide on floors, walls and slopes; layers and masks; rigid bodies (resting, stacking, bouncing, friction, impulses, sensors, contact events, fast bodies against static ones); same-machine bit-identical replays; the C and Python APIs | `src/collide/`, `tests/collide.rs`, `tests/physics.rs`, `tests/c/collide_smoke.c`, `physics_smoke.c`, `python/tests/test_collide.py`, `test_physics.py` |
 | Camera and tiles | camera mapping both ways, bounds, follow with dead zone and speed, zoom about a point, shake, parallax; tile ids and flags, the tile text, seamless drawing on both renderers; tile colliders that merge cells and redo only changed chunks | `src/camera.rs`, `tests/camera.rs`, `tests/tiles.rs`, `tests/c/camera_smoke.c`, `tiles_smoke.c`, `tilecollide_smoke.c`, `python/tests/test_camera.py`, `test_tiles.py` |
 | Particles | emitters (rates, bursts, shapes, ranges, colours over life), seeded replays bit for bit, drawing on both renderers, presets as text, dying on or bouncing off grids, tile colliders and worlds | `tests/particles.rs`, `particle_draw.rs`, `particle_presets.rs`, `particle_collision.rs`, `ffi_particles.rs`, `tests/c/particles_smoke.c`, `python/tests/test_particles.py` |
-| UI | layout, every widget and its events, focus and navigation, themes and their text, immediate style, panels, docking and layouts as text, virtualized views, text editing (selection, undo, IME), inspectors, animation, cursors; golden images on the software renderer and the GPU within 2 of it; the C and Python APIs | `tests/ui*.rs`, `tests/ffi_ui.rs`, `tests/c/ui_smoke.c`, `python/tests/test_ui.py`, `test_ui_insp_anim.py` |
+| UI | layout, every widget and its events, focus and navigation, themes and their text, immediate style, panels, docking and layouts as text, virtualized views, text editing (selection, undo, IME), inspectors, animation, cursors, menus, context menus and shortcuts; golden images on the software renderer and the GPU within 2 of it; the C and Python APIs | `tests/ui*.rs`, `tests/ffi_ui*.rs`, `tests/c/ui_smoke.c`, `ui_menus_smoke.c`, `python/tests/test_ui.py`, `test_ui_insp_anim.py`, `test_ui_menus.py` |
 | ECS | storage, queries, change ticks, systems, commands, events, the hierarchy and transforms, the world text, the built-in components and syncs, prefabs (instances as differences, variants, redefinition), worlds 100 000 entities deep without recursion; the C and Python APIs | `tests/ecs*.rs`, `tests/ffi_ecs.rs`, `ffi_ecs_sync.rs`, `tests/c/ecs_smoke.c`, `ecs_sync_smoke.c`, `python/tests/test_ecs.py`, `test_ecs_sync.py` |
 | Data formats | JSON, XML, CSV and the binary form read, written and round-tripped, with the exact position of every error; limits; streaming readers and writers against whole reads; mapping to Rust and Python types; components and worlds as data; random documents and damaged input; the C and Python APIs | `tests/data_*.rs`, `tests/ecs_data.rs`, `ecs_worlddata.rs`, `ffi_data.rs`, `ffi_world_data.rs`, `tests/c/data_smoke.c`, `python/tests/test_data.py`, `test_data_map.py`, `test_world_data.py` |
 | Demos | every demo's game runs headless on a fixed step, through its input actions, and in both loops and both window kinds; software and GPU frames agree within 2 per channel | `python/tests/test_demos.py`, `test_window_demo.py` |

@@ -150,6 +150,52 @@
 //! [`Ui::imm_begin_tabs`] with [`Ui::imm_begin_tab`] pages, whose state (bar positions, scroll offsets, the shown
 //! page and the user's tab order) stays in the widgets; for docked tools, run one immediate frame per dock panel.
 //!
+//! **Menus, context menus and shortcuts**: a menu bar ([`Ui::add_menu_bar`]) holds menus ([`Ui::add_menu`]), which
+//! hold items ([`Ui::add_menu_item`]), separators and submenus; a menu added to any other container is a context
+//! menu, opened by a right click, the Menu key or Shift+F10 on the widget given it ([`Ui::set_context_menu`]) or from
+//! code ([`Ui::open_menu`]). Open menus are popups over everything, kept inside the viewport (flipped, moved, and
+//! scrolled when taller than it). Every item runs a **command** ([`Ui::add_command`]), whose state its items show:
+//! enabled, checkable ([`CommandCheck::Check`]) or one of a radio group, checked. The same command runs from
+//! **shortcuts** ([`Ui::bind_shortcut`], a [`Chord`] in a [`Scope`]: global, or while the focus is inside a widget),
+//! and an item shows its command's shortcut. Choosing an item or pressing a shortcut flips a checkable command and
+//! queues [`UiEventKind::Command`]. Menus work from the keyboard as desktop menus do: F10 (or a tap of Alt, or
+//! Alt+letter for a mnemonic, `&File`) reaches the bar, the arrow keys move, Enter chooses, Escape closes one level.
+//! [`Ui::set_platform`] picks the conventions: on a Mac the primary modifier is Cmd and Alt types characters. A
+//! focused text input keeps the keys it uses (letters, and Ctrl+C, Ctrl+Z and the like). Shortcuts are saved and
+//! read as text for user settings ([`Ui::shortcuts_text`], [`Ui::set_shortcuts_text`]).
+//!
+//! ```
+//! use brightkiln::actions::Mods;
+//! use brightkiln::keys::{BK_K_DOWN, BK_K_F, BK_K_RETURN, BK_K_S};
+//! use brightkiln::ui::{Chord, Platform, Scope, Size, Ui, UiEventKind};
+//!
+//! let mut ui = Ui::new(640, 400);
+//! ui.set_platform(Platform::Other); // Ctrl is primary, Alt+letter opens menus
+//! let bar = ui.add_menu_bar(ui.root()).unwrap();
+//! ui.set_size(bar, Size::Fill(1.0), Size::Fit).unwrap();
+//! let save = ui.add_command(Some("file.save")).unwrap();
+//! ui.bind_shortcut(save, Chord::primary(BK_K_S, Mods::NONE), Scope::Global).unwrap();
+//! let file = ui.add_menu(bar, "&File").unwrap();
+//! let open = ui.add_menu_item(file, "&Open...", None).unwrap(); // a command of its own
+//! ui.add_menu_item(file, "&Save", Some(save)).unwrap();        // shows "Ctrl+S"
+//!
+//! // Alt+F opens File with Open highlighted; Down and Enter choose Save.
+//! ui.key(BK_K_F, true, Mods::ALT);
+//! assert_eq!(ui.menu_highlight(), Some(open));
+//! ui.key(BK_K_DOWN, true, Mods::NONE);
+//! ui.key(BK_K_RETURN, true, Mods::NONE);
+//! // The shortcut runs the same command.
+//! ui.key(BK_K_S, true, Mods::CTRL);
+//! let ran: Vec<_> = std::iter::from_fn(|| ui.poll())
+//!     .filter_map(|e| match e.kind {
+//!         UiEventKind::Command { command } => Some(command),
+//!         _ => None,
+//!     })
+//!     .collect();
+//! assert_eq!(ran, vec![save, save]);
+//! assert_eq!(ui.shortcuts_text(), "brightkiln shortcuts 1\nfile.save = primary+s\n");
+//! ```
+//!
 //! **Themes as text**: [`Theme::to_text`] / [`Theme::from_text`] (and [`Theme::save`] / [`Theme::load`] for files)
 //! keep a look in a small text format of brightkiln's own, one `name = value` per line:
 //!
@@ -167,7 +213,7 @@
 //! The first line that is not blank or a comment is `brightkiln theme 1`; `#` starts a comment that runs to the end
 //! of the line. Each setting may come at most once, in any order. Styles are `panel`, `label`, `button`, `image`,
 //! `checkbox`, `slider`, `text_input`, `viewport`, `split`, `tabs`, `tab`, `scroll`, `scrollbar`, `dock`, `float`,
-//! `dock_preview`, `view`, `row` and `column_header`, each with
+//! `dock_preview`, `view`, `row`, `column_header`, `menu_bar`, `menu` and `menu_item`, each with
 //! `STYLE.STATE.PART` colours (states `normal`, `hovered`, `pressed`, `disabled`; parts `background`, `border`,
 //! `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`; theme-wide are `focus`, `slider_length`,
 //! `text_input_length`, `split_width`, `scrollbar_width`, `dock_tear`, `float_border`, `dock_target` and
@@ -217,7 +263,9 @@ mod focus;
 mod imm;
 mod inspector;
 mod layout;
+mod menus;
 mod panels;
+mod shortcuts;
 #[cfg(test)]
 mod tests;
 mod text_edit;
@@ -231,7 +279,9 @@ pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
 pub use inspector::{PropValue, Property, PropertySource};
+pub use menus::{CommandCheck, CommandId, Platform};
 pub use panels::Orientation;
+pub use shortcuts::{Chord, Scope, ShortcutError};
 pub use text_edit::Clipboard;
 pub use theme::{StateColors, Theme, WidgetStyle};
 pub use theme_text::ThemeError;
@@ -426,6 +476,14 @@ pub enum WidgetKind {
     TextArea,
     /// Named values from a [`PropertySource`], each with an editor for its type ([`Ui::add_inspector`]).
     Inspector,
+    /// A row of menu titles, each opening its menu ([`Ui::add_menu_bar`]).
+    MenuBar,
+    /// A menu: items, separators and submenus, shown only while open ([`Ui::add_menu`]).
+    Menu,
+    /// A menu's item, running a command ([`Ui::add_menu_item`]).
+    MenuItem,
+    /// A line between a menu's items ([`Ui::add_menu_separator`]).
+    MenuSeparator,
 }
 
 impl WidgetKind {
@@ -525,6 +583,16 @@ pub enum UiEventKind {
         /// The animation.
         anim: AnimId,
     },
+    /// The user ran a command: chose a menu item (the widget is the item) or pressed a shortcut (the widget is the
+    /// focused one, or the root). A checkable command has already flipped ([`Ui::command_checked`]).
+    Command {
+        /// The command.
+        command: CommandId,
+    },
+    /// The user opened this menu (from its bar, as a submenu or as a context menu: [`Ui::menu_target`]).
+    MenuOpened,
+    /// This menu closed (the user chose an item, pressed Escape or clicked elsewhere).
+    MenuClosed,
 }
 
 /// Why a [`Ui`] call failed.
@@ -550,6 +618,8 @@ pub enum UiError {
     Immediate(&'static str),
     /// A change a dock does not allow (named in the message), such as adding children to its splits or stacks.
     Dock(&'static str),
+    /// A shortcut that cannot be bound (named in the message): a bad key, or keys already bound in that scope.
+    Shortcut(String),
 }
 
 impl std::fmt::Display for UiError {
@@ -567,6 +637,7 @@ impl std::fmt::Display for UiError {
             UiError::NoSuchImage => write!(f, "no such image"),
             UiError::TooManyWidgets => write!(f, "no widget ids left"),
             UiError::Immediate(what) | UiError::Dock(what) => write!(f, "{what}"),
+            UiError::Shortcut(what) => write!(f, "{what}"),
         }
     }
 }
@@ -594,6 +665,10 @@ enum Content {
     Float(dock::FloatState),
     View(Box<views::ViewState>),
     Inspector(Vec<Size>),
+    MenuBar(Vec<(WidgetId, [f32; 4])>),
+    Menu(String),
+    MenuItem(Box<menus::ItemState>),
+    MenuSeparator,
 }
 
 impl Content {
@@ -618,6 +693,10 @@ impl Content {
             Content::Float(_) => WidgetKind::Float,
             Content::View(v) => v.kind,
             Content::Inspector(_) => WidgetKind::Inspector,
+            Content::MenuBar(_) => WidgetKind::MenuBar,
+            Content::Menu(_) => WidgetKind::Menu,
+            Content::MenuItem(_) => WidgetKind::MenuItem,
+            Content::MenuSeparator => WidgetKind::MenuSeparator,
         }
     }
 }
@@ -782,6 +861,7 @@ pub struct Ui {
     insp_focus: Option<WidgetId>, // the inspector text input that had focus when last checked
     cursors: std::collections::BTreeMap<WidgetId, u32>, // widgets' own cursor shapes
     anim: anim::AnimState,
+    menus: menus::MenuSys,
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -827,6 +907,7 @@ impl Ui {
             insp_focus: None,
             cursors: std::collections::BTreeMap::new(),
             anim: anim::AnimState::default(),
+            menus: menus::MenuSys::default(),
         }
     }
 
@@ -1016,6 +1097,7 @@ impl Ui {
             self.inspectors.remove(&w);
             self.cursors.remove(&w);
             self.anim.forget(w);
+            self.menus_forget(w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
@@ -1054,7 +1136,8 @@ impl Ui {
     /// The text of a label, button, checkbox, text input or text area (whose lines are joined with "\n").
     pub fn text(&self, id: WidgetId) -> Option<&str> {
         match &self.node(id).ok()?.content {
-            Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) => Some(t),
+            Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) | Content::Menu(t) => Some(t),
+            Content::MenuItem(s) => Some(&s.text),
             Content::Text(e) => Some(e.text()),
             _ => None,
         }
@@ -1065,7 +1148,7 @@ impl Ui {
     /// caret at the end and clears its undo history; no event is queued.
     pub fn set_text(&mut self, id: WidgetId, text: &str) -> Result<(), UiError> {
         match &mut self.node_mut(id)?.content {
-            Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) => {
+            Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) | Content::Menu(t) => {
                 if t != text {
                     *t = text.to_string();
                     self.layout_dirty = true;
@@ -1076,6 +1159,13 @@ impl Ui {
                 e.set(text);
                 self.layout_dirty |= e.multi;
                 self.draw_dirty = true;
+                Ok(())
+            }
+            Content::MenuItem(s) => {
+                if s.text != text {
+                    s.text = text.to_string();
+                    self.layout_dirty = true;
+                }
                 Ok(())
             }
             _ => Err(UiError::WrongKind),
@@ -1342,6 +1432,7 @@ impl Ui {
                 | Content::Viewport(_)
                 | Content::Scroll(_)
                 | Content::View(_)
+                | Content::MenuBar(_)
                 | Content::Float(_) => true,
                 Content::Split(_) | Content::Tabs(_) if self.part_at(id, x, y).is_some() => true,
                 Content::Split(_) => false,
@@ -1396,6 +1487,11 @@ impl Ui {
     pub fn pointer_moved(&mut self, x: i32, y: i32) -> bool {
         self.layout();
         self.pointer = Some((x, y));
+        if self.capture.is_none() && self.drag.is_none() {
+            if let Some(used) = self.menu_pointer_moved(x, y) {
+                return used;
+            }
+        }
         let hit = self.update_hover(x, y);
         if let Some(c) = self.capture.filter(|&c| self.kind(c) == Some(WidgetKind::Slider)) {
             self.slider_to_pointer(c, x);
@@ -1413,6 +1509,12 @@ impl Ui {
     pub fn pointer_button(&mut self, button: i32, down: bool, x: i32, y: i32) -> bool {
         self.layout();
         self.pointer = Some((x, y));
+        if self.capture.is_none() && self.drag.is_none() {
+            if let Some(used) = self.menu_pointer_button(button, down, x, y) {
+                self.layout();
+                return used;
+            }
+        }
         let hit = self.update_hover(x, y);
         if let Some(d) = self.drag.filter(|d| !down && d.button() == button) {
             self.drag = None;

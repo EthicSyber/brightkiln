@@ -98,7 +98,7 @@ fn pad_axis_label(a: i32, half: Half, kind: u32) -> String {
 }
 
 /// A key's name with each word capitalised: "space" → "Space", "page up" → "Page Up", "f2" → "F2".
-fn key_label(code: i32) -> String {
+pub(crate) fn key_label(code: i32) -> String {
     let Some(k) = KEYS.iter().find(|k| k.code == code) else { return format!("Key #{code}") };
     k.name
         .split(' ')

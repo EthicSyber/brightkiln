@@ -218,7 +218,25 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    chunks, the outline, bounds and guides drawn over them; the GPU shows chunks as textures of their own (no
    `Ui::update_image_rect` or `GpuImage::write_rect`: `show` replaces the UI image's pixels, the GPU path uploads
    only new chunks); `Guide` is exhaustive (two kinds), `Grid::new`; 3b menus, context menus, shortcuts, modal dialogs, a colour
-   picker, a thumbnail grid; 3c the tool controller (events to commands, headless).
+   picker, a thumbnail grid, in three tarballs in one chat (from 57ae764), each in Rust, C and Python with its docs,
+   demo part and tests: 3b1 the popup layer, commands, menus, context menus and shortcuts: **Done**; 3b2 modal
+   dialogs and the colour picker; 3b3 the thumbnail grid, the `ui_events` fuzzing made whole and the demo finished.
+   Choices made for 3b (from 57ae764): menu items, separators and menus are widgets never laid out in their parent
+   (open menus are popups the UI lays out, draws and gives input first); every item runs a command, and a
+   command's state (enabled, checkable, radio group, checked) is shared by its items and shortcuts; on the Mac
+   platform no Alt mnemonics or Alt tap (F10 and Ctrl+F2 reach the bar); dialogs centred, not movable (5a may add
+   it); the colour picker an HSV square only (no wheel); unknown scope names in shortcuts text are errors; images
+   the UI owns (the picker's, the grid's) take ids from `0x8000_0000` up, recycled with their widget, read through
+   the usual image calls. Made in 3b1: `Platform` (native by default; tests and demos set it), chords match their
+   modifiers exactly and collide when equal on either platform; a focused text editor keeps plain and Shift keys,
+   Ctrl/Cmd with A, C, X, V, Z, Y, the editing keys, and Alt keys on a Mac; shortcuts run before Alt mnemonics and
+   the focused widget's own keys, and not at all while a menu is open; Mac labels in
+   Apple's order ("Shift+Cmd+S"); the theme's `menu_bar`, `menu` and `menu_item` styles (`menu_item`'s padding is
+   the bar titles' too); a right release never chooses (a release chooses only after a press since opening, or
+   after a drag from the bar); a press outside open menus closes them and is taken; `menu_title_rect`,
+   `menu_popup_rect`, `menu_row_rect` for tests and tools; context menus may be added to rows, columns, grids,
+   anchor boxes, scroll boxes and splits (not tabs, docks or inspectors). 3c the tool controller (events to
+   commands, headless).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -227,8 +245,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3b** (menus, context menus, shortcuts, modal dialogs, a colour picker, a thumbnail grid), in a fresh chat;
-then 3c (the tool controller); `scripts/test_all.sh` once piece 3 is done (after 3c).
+Next: **3b2** (modal dialogs, the colour picker), in this chat, then 3b3 (the thumbnail grid); then 3c (the tool
+controller) in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
 
 ## How pieces go (from 0.33)
 
@@ -494,6 +512,15 @@ Carried as they were at the release; the imaging points are where the editor may
   handle's clone (`bk_img_doc_clone`) gets a cache of its own. Views from C cannot fit a rectangle reaching past the
   canvas's left or top edge (`BkImgRect` is unsigned). The view's settings text writes whole numbers given as
   floats with a `.0` (`"checker_size": 5.0`).
+- 3b1: menus draw with the toolkit's draw list only (rectangles, text, images): the check mark is a filled square
+  and the radio dot a square with its corners cut (bk_sans has no check or dot glyph), the submenu mark is "→".
+  Submenus open as soon as the pointer is on their row (no delay, as there is no wall time; a diagonal move to a
+  submenu over other rows switches it). A long menu scrolls by the wheel, the keys and presses on its arrow strips
+  (no autoscroll while hovering them). Shortcut labels are words ("Ctrl", "Cmd", "Option"), not symbols. A scope is a
+  widget the focus must be inside (a viewport under the pointer but not focused does not count); shortcuts in unnamed
+  scopes and of unnamed commands are left out of the shortcuts text. Commands cannot be removed (a `Ui` holds up to
+  2²⁰). The menus' popups are drawn after the tree, so an animation's offset or opacity on a widget does not move or
+  fade its context menu. `Ui::text` of a menu is its title with its `&` marks.
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

@@ -233,8 +233,9 @@ impl Ui {
     pub fn key(&mut self, code: i32, down: bool, mods: Mods) -> bool {
         self.mods = mods;
         if !down {
+            let tapped = self.menu_key_up(code);
             let held = self.keys_held.iter().position(|&k| k == code);
-            return held.map(|i| self.keys_held.swap_remove(i)).is_some();
+            return held.map(|i| self.keys_held.swap_remove(i)).is_some() || tapped;
         }
         if code == BK_K_ESCAPE && self.cancel_dock_drag() {
             if !self.keys_held.contains(&code) {
@@ -243,7 +244,11 @@ impl Ui {
             return true;
         }
         self.layout();
-        let used = self.key_down(code, mods);
+        let menus = self.menu_key_down(code, mods);
+        let used = match menus {
+            Some(used) => used,
+            None => self.shortcut_key(code, mods) || self.menu_mnemonic(code, mods) || self.key_down(code, mods),
+        };
         if used && !self.keys_held.contains(&code) {
             self.keys_held.push(code);
         }

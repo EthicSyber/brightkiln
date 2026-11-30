@@ -47,7 +47,7 @@ pub fn key_name(code: i32) -> Option<String> {
     KEYS.iter().find(|k| k.code == code).map(|k| k.constant.trim_start_matches("K_").to_ascii_lowercase())
 }
 
-fn key_of(name: &str) -> Result<i32, String> {
+pub(crate) fn key_of(name: &str) -> Result<i32, String> {
     KEYS.iter()
         .find(|k| k.constant.strip_prefix("K_").is_some_and(|c| c.to_ascii_lowercase() == name))
         .map(|k| k.code)

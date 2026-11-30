@@ -118,6 +118,14 @@ pub const BK_UI_KIND_TABLE: u32 = 18;
 pub const BK_UI_KIND_TEXT_AREA: u32 = 19;
 /// A property inspector.
 pub const BK_UI_KIND_INSPECTOR: u32 = 20;
+/// A menu bar.
+pub const BK_UI_KIND_MENU_BAR: u32 = 21;
+/// A menu (shown only while open).
+pub const BK_UI_KIND_MENU: u32 = 22;
+/// A menu item.
+pub const BK_UI_KIND_MENU_ITEM: u32 = 23;
+/// A menu separator.
+pub const BK_UI_KIND_MENU_SEPARATOR: u32 = 24;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -149,6 +157,13 @@ pub const BK_UI_EVENT_COLUMN_RESIZED: u32 = 11;
 pub const BK_UI_EVENT_EDITED: u32 = 12;
 /// An animation of the widget ended (`data` is its id; not when cancelled, replaced or removed).
 pub const BK_UI_EVENT_ANIM_DONE: u32 = 13;
+/// The user ran a command (`data` is its id): chose a menu item (the widget) or pressed a shortcut (the widget is the
+/// focused one, or the root).
+pub const BK_UI_EVENT_COMMAND: u32 = 14;
+/// The user opened this menu.
+pub const BK_UI_EVENT_MENU_OPENED: u32 = 15;
+/// This menu closed.
+pub const BK_UI_EVENT_MENU_CLOSED: u32 = 16;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -286,6 +301,12 @@ pub struct BkUiTheme {
     pub row: BkUiStyle,
     /// A table's column headers (the sorted one `pressed`).
     pub column_header: BkUiStyle,
+    /// Menu bars (a title `hovered` under the pointer, `pressed` while open).
+    pub menu_bar: BkUiStyle,
+    /// Open menus (the border also the separators' colour).
+    pub menu: BkUiStyle,
+    /// Menu rows (`hovered` highlighted, `disabled` not choosable) and the padding of bar titles.
+    pub menu_item: BkUiStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: u32,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -580,6 +601,9 @@ fn theme(t: &BkUiTheme) -> Theme {
         view: style(&t.view),
         row: style(&t.row),
         column_header: style(&t.column_header),
+        menu_bar: style(&t.menu_bar),
+        menu: style(&t.menu),
+        menu_item: style(&t.menu_item),
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
         dock_tear: t.dock_tear,
@@ -617,6 +641,9 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         view: c_style(&t.view),
         row: c_style(&t.row),
         column_header: c_style(&t.column_header),
+        menu_bar: c_style(&t.menu_bar),
+        menu: c_style(&t.menu),
+        menu_item: c_style(&t.menu_item),
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
         dock_tear: t.dock_tear,
@@ -669,6 +696,10 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Table => BK_UI_KIND_TABLE,
         WidgetKind::TextArea => BK_UI_KIND_TEXT_AREA,
         WidgetKind::Inspector => BK_UI_KIND_INSPECTOR,
+        WidgetKind::MenuBar => BK_UI_KIND_MENU_BAR,
+        WidgetKind::Menu => BK_UI_KIND_MENU,
+        WidgetKind::MenuItem => BK_UI_KIND_MENU_ITEM,
+        WidgetKind::MenuSeparator => BK_UI_KIND_MENU_SEPARATOR,
     }
 }
 
@@ -688,6 +719,9 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::ColumnResized { .. } => BK_UI_EVENT_COLUMN_RESIZED,
         UiEventKind::Edited { .. } => BK_UI_EVENT_EDITED,
         UiEventKind::AnimDone { .. } => BK_UI_EVENT_ANIM_DONE,
+        UiEventKind::Command { .. } => BK_UI_EVENT_COMMAND,
+        UiEventKind::MenuOpened => BK_UI_EVENT_MENU_OPENED,
+        UiEventKind::MenuClosed => BK_UI_EVENT_MENU_CLOSED,
     }
 }
 
@@ -701,6 +735,7 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
         UiEventKind::AnimDone { anim } => (anim.0 as u64, 0),
         UiEventKind::ColumnResized { column } => (column as u64, 0),
+        UiEventKind::Command { command } => (command.0 as u64, 0),
         _ => (0, 0),
     };
     BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind), data, ascending }

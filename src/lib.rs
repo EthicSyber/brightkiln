@@ -150,6 +150,8 @@ mod ffi_ui_adv;
 pub use ffi_ui_adv::*;
 mod ffi_ui_insp;
 pub use ffi_ui_insp::*;
+mod ffi_ui_menus;
+pub use ffi_ui_menus::*;
 mod ffi_ecs;
 pub use ffi_ecs::*;
 mod ffi_ecs_sync;

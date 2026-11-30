@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, text layers, 2d3, filters, 2e, and the canvas view, 3a). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, text layers, 2d3, filters, 2e, the canvas view, 3a, and the editor's UI, 3b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -130,6 +130,10 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "transforms/redone.png",
             "transforms/session.json",
             "transforms/transformed.png",
+            "ui/context.png",
+            "ui/file_menu.png",
+            "ui/shortcuts.txt",
+            "ui/view_menu.png",
             "view/ants_0.png",
             "view/ants_3.png",
             "view/changed.png",
@@ -304,7 +308,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     assert_eq!(lines[n + 100], "played back: the same document");
     // the canvas view (3a)
     assert_eq!(
-        lines[n + 101..],
+        lines[n + 101..n + 111],
         [
             "view: fitted at 0.7500, origin 0 5",
             "view: zoom 0.3333, origin 33 24",
@@ -316,6 +320,30 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "view: scale 2, 480x320 pixels",
             "view: hiding the stripes redrew 1 of 12 chunks",
             "pyramid: 10 levels, level 2 is 80x50",
+        ]
+    );
+    // the editor's UI (3b)
+    assert_eq!(
+        lines[n + 111..],
+        [
+            "ui: 10 commands, 5 menus",
+            "ui: opened &View (widget 15)",
+            "ui: opened &Zoom (widget 18)",
+            "ui: closed &Zoom (widget 18)",
+            "ui: closed &View (widget 15)",
+            "ui: command view.actual (widget 20)",
+            "ui: command view.grid (widget 1)",
+            "ui: command tool.brush (widget 4)",
+            "ui: opened Canvas (widget 21)",
+            "ui: closed Canvas (widget 21)",
+            "ui: command view.grid (widget 23)",
+            "ui: opened &File (widget 5)",
+            "ui: opened &Recent (widget 9)",
+            "ui: closed &Recent (widget 9)",
+            "ui: closed &File (widget 5)",
+            "ui: grid false, actual size true, fit false",
+            "ui: save is now F2",
+            "ui: refused at line 2: f2 collides with f2 of file.save in that scope",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

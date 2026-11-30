@@ -1,5 +1,5 @@
-# piece 3a3b (0.34): the canvas view's guide (docs/editor.md "The canvas view", the UI guide's "A document in a
-# viewport") and the editor_lab demo's view section in Rust, Python and C; with 3a3a's C and Python view.
+# piece 3b1 (0.34): commands, menu bars, menus, context menus and shortcuts in the UI toolkit (Rust, C, Python),
+# their docs and the editor_lab demo's ui section.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -9,17 +9,27 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib imaging::doc
-lib imaging::batch::text
-doc imaging/doc
-doc EditorGuide
-test ffi_imaging_doc_view
-test imaging_doc_view
-test imaging_doc_cache
-test ffi_imaging_doc
+lib ui::
+lib actions::
+doc ui
+test ui_menus
+test ui_shortcuts
+test ffi_ui_menus
+test ui
+test ui_panels
+test ui_views
+test ui_dock
+test ui_text
+test ui_theme_text
+test ui_inspector
+test ui_imm
+test ui_anim
+test ffi_ui
 test editor_lab
-pytest test_imaging_doc_view.py
-pytest test_imaging_rust.py
+c ui_menus_smoke.c
+c ui_smoke.c
+pytest test_ui_menus.py
+pytest test_ui.py
 pytest test_editor_lab.py
 pytest test_resample_reference.py
 pytest test_docs.py

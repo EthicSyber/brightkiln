@@ -2022,6 +2022,26 @@
 #define BK_UI_KIND_INSPECTOR 20
 
 /**
+ * A menu bar.
+ */
+#define BK_UI_KIND_MENU_BAR 21
+
+/**
+ * A menu (shown only while open).
+ */
+#define BK_UI_KIND_MENU 22
+
+/**
+ * A menu item.
+ */
+#define BK_UI_KIND_MENU_ITEM 23
+
+/**
+ * A menu separator.
+ */
+#define BK_UI_KIND_MENU_SEPARATOR 24
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -2092,6 +2112,22 @@
  * An animation of the widget ended (`data` is its id; not when cancelled, replaced or removed).
  */
 #define BK_UI_EVENT_ANIM_DONE 13
+
+/**
+ * The user ran a command (`data` is its id): chose a menu item (the widget) or pressed a shortcut (the widget is the
+ * focused one, or the root).
+ */
+#define BK_UI_EVENT_COMMAND 14
+
+/**
+ * The user opened this menu.
+ */
+#define BK_UI_EVENT_MENU_OPENED 15
+
+/**
+ * This menu closed.
+ */
+#define BK_UI_EVENT_MENU_CLOSED 16
 
 /**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
@@ -2298,6 +2334,31 @@
  * Easing: stays at the start, then jumps to the end.
  */
 #define BK_UI_EASE_STEP 5
+
+/**
+ * `bk_ui_set_platform`: macOS conventions (primary is Cmd; F10 or Ctrl+F2 reach the menu bar).
+ */
+#define BK_UI_PLATFORM_MAC 0
+
+/**
+ * Windows, Linux and the rest (primary is Ctrl; F10 or a tap of Alt reach the menu bar; Alt+letter mnemonics).
+ */
+#define BK_UI_PLATFORM_OTHER 1
+
+/**
+ * `bk_ui_command_set_check`: a plain command.
+ */
+#define BK_UI_CHECK_NONE 0
+
+/**
+ * A checkable command (running it flips it).
+ */
+#define BK_UI_CHECK_CHECK 1
+
+/**
+ * One of a radio group (`group`): running it checks it and unchecks the others.
+ */
+#define BK_UI_CHECK_RADIO 2
 
 /**
  * `BkEcsValue.kind` and field kinds: a bool (`i`, 0 or 1).
@@ -5620,6 +5681,18 @@ typedef struct {
    * A table's column headers (the sorted one `pressed`).
    */
   BkUiStyle column_header;
+  /**
+   * Menu bars (a title `hovered` under the pointer, `pressed` while open).
+   */
+  BkUiStyle menu_bar;
+  /**
+   * Open menus (the border also the separators' colour).
+   */
+  BkUiStyle menu;
+  /**
+   * Menu rows (`hovered` highlighted, `disabled` not choosable) and the padding of bar titles.
+   */
+  BkUiStyle menu_item;
   /**
    * The outline drawn on the focused widget (transparent: none).
    */
@@ -12928,6 +13001,278 @@ int32_t bk_ui_imm_animate(BkUi *ui,
                           float duration,
                           float delay,
                           uint32_t ease_);
+
+/**
+ * Adds a command, enabled and plain, named by `len` bytes of UTF-8 (null for an unnamed one; a name is 1 to 64
+ * ASCII letters, digits, `.`, `_` or `-`, unique), and gives its id.
+ */
+int32_t bk_ui_command_add(BkUi *ui,
+                          const char *name,
+                          size_t len,
+                          uint32_t *id);
+
+/**
+ * Finds the command named by `len` bytes of UTF-8: 1 with its id in `*id`, or 0 if there is none.
+ */
+int32_t bk_ui_command_find(const BkUi *ui, const char *name, size_t len, uint32_t *id);
+
+/**
+ * A command's name (UTF-8, not zero-terminated; empty for an unnamed one), as `bk_ui_text` gives text.
+ */
+int32_t bk_ui_command_name(const BkUi *ui,
+                           uint32_t id,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * How many commands there are (their ids run from 1 to it).
+ */
+int32_t bk_ui_command_count(const BkUi *ui, uint32_t *count);
+
+/**
+ * Enables (1) or disables (0) a command: its items grey out and its shortcuts do nothing.
+ */
+int32_t bk_ui_command_set_enabled(BkUi *ui, uint32_t id, uint32_t on);
+
+/**
+ * 1 if the command is enabled, else 0.
+ */
+int32_t bk_ui_command_enabled(const BkUi *ui, uint32_t id);
+
+/**
+ * Makes a command plain (`BK_UI_CHECK_NONE`), checkable (`BK_UI_CHECK_CHECK`) or one of radio group `group`
+ * (`BK_UI_CHECK_RADIO`), unchecked.
+ */
+int32_t bk_ui_command_set_check(BkUi *ui,
+                                uint32_t id,
+                                uint32_t kind,
+                                uint32_t group);
+
+/**
+ * A command's kind (`BK_UI_CHECK_*`) and radio group (0 for the other kinds); either pointer may be null.
+ */
+int32_t bk_ui_command_check(const BkUi *ui,
+                            uint32_t id,
+                            uint32_t *kind,
+                            uint32_t *group);
+
+/**
+ * Checks (1) or unchecks (0) a checkable command (checking a radio one unchecks its group's others).
+ */
+int32_t bk_ui_command_set_checked(BkUi *ui,
+                                  uint32_t id,
+                                  uint32_t on);
+
+/**
+ * 1 if the command is checked, else 0.
+ */
+int32_t bk_ui_command_checked(const BkUi *ui, uint32_t id);
+
+/**
+ * Sets the keyboard conventions (`BK_UI_PLATFORM_*`; by default those of the platform the library was built for).
+ */
+int32_t bk_ui_set_platform(BkUi *ui,
+                           uint32_t platform);
+
+/**
+ * The keyboard conventions followed (`BK_UI_PLATFORM_*`).
+ */
+int32_t bk_ui_platform(const BkUi *ui, uint32_t *platform);
+
+/**
+ * Binds a shortcut (its text, `len` bytes: `"primary+s"`, `"ctrl+shift+z"`, `"f5"`) to a command in a scope (a
+ * widget, 0 for global). `BK_ERR_INVALID` if the text is wrong or the keys are already bound in that scope on either
+ * platform (the message names the other command).
+ */
+int32_t bk_ui_shortcut_bind(BkUi *ui,
+                            uint32_t id,
+                            const char *chord_text,
+                            size_t len,
+                            uint32_t scope_widget);
+
+/**
+ * Removes a shortcut from a command: 1 if it had it, else 0.
+ */
+int32_t bk_ui_shortcut_unbind(BkUi *ui,
+                              uint32_t id,
+                              const char *chord_text,
+                              size_t len,
+                              uint32_t scope_widget);
+
+/**
+ * Removes every shortcut of a command.
+ */
+int32_t bk_ui_shortcut_clear(BkUi *ui, uint32_t id);
+
+/**
+ * How many shortcuts a command has.
+ */
+int32_t bk_ui_shortcut_count(const BkUi *ui, uint32_t id, uint32_t *count);
+
+/**
+ * Shortcut `index` of a command (in the order bound): its text as `bk_ui_text` gives text, and its scope's widget
+ * (0 for global) in `*scope_widget` (may be null).
+ */
+int32_t bk_ui_shortcut_get(const BkUi *ui,
+                           uint32_t id,
+                           uint32_t index,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len,
+                           uint32_t *scope_widget);
+
+/**
+ * How a menu shows a shortcut (its text, `len` bytes) on this Ui's platform: "Ctrl+S", or "Cmd+S" on a Mac.
+ */
+int32_t bk_ui_shortcut_label(const BkUi *ui,
+                             const char *chord_text,
+                             size_t len,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *out_len);
+
+/**
+ * Names a widget's scope for the shortcuts text (`len` bytes; null takes the name away).
+ */
+int32_t bk_ui_set_scope_name(BkUi *ui, uint32_t widget, const char *name, size_t len);
+
+/**
+ * A widget's scope name, as `bk_ui_text` gives text (empty if it has none).
+ */
+int32_t bk_ui_scope_name(const BkUi *ui, uint32_t widget, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The shortcuts of every named command as shortcuts text (the format is in the C API guide), as `bk_ui_text` gives
+ * text.
+ */
+int32_t bk_ui_shortcuts_text(const BkUi *ui,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * Reads shortcuts text (`len` bytes of UTF-8): every command it lists gets exactly the shortcuts it gives.
+ * `BK_ERR_INVALID` if the text is wrong, with the line (from 1; 0 for the text as a whole) in `*line` (may be null)
+ * and the problem in the message; nothing changes then.
+ */
+int32_t bk_ui_set_shortcuts_text(BkUi *ui,
+                                 const char *s,
+                                 size_t len,
+                                 uint32_t *line);
+
+/**
+ * Adds a menu bar (a row of menu titles) as the last child of `parent`.
+ */
+int32_t bk_ui_add_menu_bar(BkUi *ui, uint32_t parent, uint32_t *id);
+
+/**
+ * Adds a menu titled by `len` bytes of UTF-8 (`&` marks the mnemonic): to a menu bar, to a menu (a submenu), or to
+ * another container (a menu to open as a context menu). Menus show only while open.
+ */
+int32_t bk_ui_add_menu(BkUi *ui,
+                       uint32_t parent,
+                       const char *title,
+                       size_t len,
+                       uint32_t *id);
+
+/**
+ * Adds an item to a menu: its text (`len` bytes; `&` marks the mnemonic) and the command it runs (0 for a new
+ * unnamed one; read it with `bk_ui_menu_item_command`).
+ */
+int32_t bk_ui_add_menu_item(BkUi *ui,
+                            uint32_t menu,
+                            const char *s,
+                            size_t len,
+                            uint32_t command,
+                            uint32_t *id);
+
+/**
+ * Adds a separator line to a menu.
+ */
+int32_t bk_ui_add_menu_separator(BkUi *ui, uint32_t menu, uint32_t *id);
+
+/**
+ * The command a menu item runs.
+ */
+int32_t bk_ui_menu_item_command(const BkUi *ui, uint32_t item, uint32_t *command);
+
+/**
+ * Shows a registered image before a menu item's text (0: none).
+ */
+int32_t bk_ui_set_menu_icon(BkUi *ui, uint32_t item, uint32_t image);
+
+/**
+ * A menu item's icon (0: none).
+ */
+int32_t bk_ui_menu_icon(const BkUi *ui, uint32_t item, uint32_t *image);
+
+/**
+ * Opens `menu` as the context menu of `widget` and what it holds (right click, the Menu key, Shift+F10); 0 takes it
+ * away.
+ */
+int32_t bk_ui_set_context_menu(BkUi *ui,
+                               uint32_t widget,
+                               uint32_t menu);
+
+/**
+ * The context menu set on `widget` itself (0: none).
+ */
+int32_t bk_ui_context_menu(const BkUi *ui, uint32_t widget, uint32_t *menu);
+
+/**
+ * Opens a menu with its corner at (x, y) in physical pixels (moved to stay inside the viewport), closing any open
+ * one. Queues nothing.
+ */
+int32_t bk_ui_open_menu(BkUi *ui,
+                        uint32_t menu,
+                        int32_t x,
+                        int32_t y);
+
+/**
+ * Closes every open menu. Queues nothing.
+ */
+int32_t bk_ui_close_menus(BkUi *ui);
+
+/**
+ * The open menus, outermost first, as `(arr, cap, *count)`.
+ */
+int32_t bk_ui_open_menus(const BkUi *ui, uint32_t *arr, size_t cap, size_t *count);
+
+/**
+ * The widget an open context menu was opened on (0: none).
+ */
+int32_t bk_ui_menu_target(const BkUi *ui, uint32_t menu, uint32_t *widget);
+
+/**
+ * The highlighted row of the innermost open menu (0: none).
+ */
+int32_t bk_ui_menu_highlight(const BkUi *ui, uint32_t *widget);
+
+/**
+ * 1 if menus hold the keyboard (one is open, or a menu bar was reached from the keyboard), else 0.
+ */
+int32_t bk_ui_menus_active(const BkUi *ui);
+
+/**
+ * Where a menu bar's menu has its title, in physical pixels: 1 with it in `*rect`, or 0 if the menu is not in a
+ * shown bar.
+ */
+int32_t bk_ui_menu_title_rect(const BkUi *ui,
+                              uint32_t menu,
+                              BkUiRect *rect);
+
+/**
+ * Where an open menu is, in physical pixels: 1 with it in `*rect`, or 0 if it is not open.
+ */
+int32_t bk_ui_menu_popup_rect(const BkUi *ui, uint32_t menu, BkUiRect *rect);
+
+/**
+ * Where a row of an open menu is, in physical pixels: 1 with it in `*rect`, or 0 if it does not show.
+ */
+int32_t bk_ui_menu_row_rect(const BkUi *ui,
+                            uint32_t row,
+                            BkUiRect *rect);
 
 /**
  * Makes an empty world (with the built-in components and events). Free with `bk_ecs_world_free`.

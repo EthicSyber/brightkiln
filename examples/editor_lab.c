@@ -51,7 +51,11 @@
  * (zoom_*.png), at a device scale of 2 (retina_200.png), with the selection's ants at two phases (ants_0.png,
  * ants_3.png), with a user grid, the sun's bounds, two guides and a static outline (overlays.png), and after the
  * stripes are hidden, which redraws only the chunks over them (changed.png, the chunks counted); the canvas pixel
- * under the view's centre, and level 2 of the tile pyramid (level_2.png).
+ * under the view's centre, and level 2 of the tile pyramid (level_2.png). Then (3b) the editor's UI, in OUT_FOLDER/ui:
+ * a menu bar (File with a Recent submenu, Edit, View with a Zoom submenu), a context menu on the canvas viewport and
+ * shortcuts (one only while the canvas has focus), driven headless from the keyboard and the pointer; the events
+ * listed, three frames drawn (view_menu.png, context.png, file_menu.png), the shortcuts written as shortcuts.txt,
+ * then changed from text and a colliding change refused.
  * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -1345,6 +1349,165 @@ static void canvas_view(BkImgDoc *doc, size_t threads) {
     bk_img_cache_free(cache);
 }
 
+/* The editor's UI (3b): a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys
+ * and the pointer headless; the events, the shortcuts text and three drawn frames. */
+static BkUi *eu;
+
+static uint32_t eu_cmd(const char *name) {
+    uint32_t id = 0;
+    check(bk_ui_command_add(eu, name, strlen(name), &id), name);
+    return id;
+}
+
+static uint32_t eu_menu(uint32_t parent, const char *title) {
+    uint32_t id = 0;
+    check(bk_ui_add_menu(eu, parent, title, strlen(title), &id), title);
+    return id;
+}
+
+static uint32_t eu_item(uint32_t menu, const char *text, uint32_t command) {
+    uint32_t id = 0;
+    check(bk_ui_add_menu_item(eu, menu, text, strlen(text), command, &id), text);
+    return id;
+}
+
+static void eu_shot(const char *rel) {
+    BkSurface *s = bk_surface_new(480, 300);
+    BkImgRaster *r = NULL;
+    check(bk_surface_fill(s, 0x10121AFFu), "fill");
+    check(bk_ui_draw(eu, s), "draw");
+    check(bk_img_raster_from_surface(s, &r), "raster");
+    bk_surface_free(s);
+    save(rel, r);
+}
+
+static void eu_click(int button, int x, int y) {
+    bk_ui_pointer_button(eu, button, 1, x, y);
+    bk_ui_pointer_button(eu, button, 0, x, y);
+}
+
+static void editor_ui(void) {
+    uint32_t col, bar, canvas, paper, w;
+    make_dir(at("ui"));
+    check(bk_ui_new(480, 300, &eu), "ui");
+    check(bk_ui_set_platform(eu, BK_UI_PLATFORM_OTHER), "platform");
+    BkUiSize fill = {BK_UI_SIZE_FILL, 1}, fit = {BK_UI_SIZE_FIT, 0};
+    check(bk_ui_add_column(eu, BK_UI_ROOT, &col), "column");
+    check(bk_ui_set_size(eu, col, fill, fill), "size");
+    check(bk_ui_add_menu_bar(eu, col, &bar), "bar");
+    check(bk_ui_set_size(eu, bar, fill, fit), "size");
+    BkSurface *ps = bk_surface_new(32, 32);
+    check(bk_surface_fill(ps, 0x466058FFu), "fill");
+    check(bk_ui_register_image(eu, ps, &paper), "image");
+    bk_surface_free(ps);
+    check(bk_ui_add_viewport(eu, col, paper, &canvas), "viewport");
+    check(bk_ui_set_size(eu, canvas, fill, fill), "size");
+    check(bk_ui_set_scope_name(eu, canvas, "canvas", 6), "scope");
+    uint32_t open = eu_cmd("file.open"), save_c = eu_cmd("file.save"), undo = eu_cmd("edit.undo");
+    uint32_t redo = eu_cmd("edit.redo"), grid = eu_cmd("view.grid"), fitc = eu_cmd("view.fit");
+    uint32_t actual = eu_cmd("view.actual"), brush = eu_cmd("tool.brush");
+    check(bk_ui_command_set_check(eu, grid, BK_UI_CHECK_CHECK, 0), "check");
+    check(bk_ui_command_set_check(eu, fitc, BK_UI_CHECK_RADIO, 1), "radio");
+    check(bk_ui_command_set_check(eu, actual, BK_UI_CHECK_RADIO, 1), "radio");
+    check(bk_ui_command_set_checked(eu, fitc, 1), "checked");
+    check(bk_ui_command_set_enabled(eu, redo, 0), "enabled");
+    const struct {
+        uint32_t cmd;
+        const char *keys;
+        uint32_t scope;
+    } binds[6] = {{open, "primary+o", 0}, {save_c, "primary+s", 0}, {undo, "primary+z", 0},
+                  {redo, "primary+shift+z", 0}, {grid, "primary+quote", 0}, {brush, "b", canvas}};
+    for (int i = 0; i < 6; i++)
+        check(bk_ui_shortcut_bind(eu, binds[i].cmd, binds[i].keys, strlen(binds[i].keys), binds[i].scope), "bind");
+    uint32_t file = eu_menu(bar, "&File");
+    eu_item(file, "&Open...", open);
+    eu_item(file, "&Save", save_c);
+    check(bk_ui_add_menu_separator(eu, file, &w), "separator");
+    uint32_t recent = eu_menu(file, "&Recent");
+    eu_item(recent, "hills.bkimage", 0);
+    eu_item(recent, "sky.bkimage", 0);
+    uint32_t edit = eu_menu(bar, "&Edit");
+    eu_item(edit, "&Undo", undo);
+    eu_item(edit, "&Redo", redo);
+    uint32_t view = eu_menu(bar, "&View");
+    eu_item(view, "Show &grid", grid);
+    check(bk_ui_add_menu_separator(eu, view, &w), "separator");
+    uint32_t zoom = eu_menu(view, "&Zoom");
+    eu_item(zoom, "&Fit", fitc);
+    eu_item(zoom, "&Actual size", actual);
+    uint32_t context = eu_menu(col, "Canvas");
+    eu_item(context, "&Undo", undo);
+    uint32_t grid_row = eu_item(context, "Show &grid", grid);
+    check(bk_ui_set_context_menu(eu, canvas, context), "context");
+    uint32_t count = 0;
+    check(bk_ui_command_count(eu, &count), "count");
+    line("ui: %u commands, %d menus", count, 5);
+
+    bk_ui_key(eu, BK_K_V, 1, BK_UI_MOD_ALT);
+    bk_ui_key(eu, BK_K_DOWN, 1, 0);
+    bk_ui_key(eu, BK_K_RIGHT, 1, 0);
+    bk_ui_key(eu, BK_K_DOWN, 1, 0);
+    eu_shot("ui/view_menu.png");
+    bk_ui_key(eu, BK_K_RETURN, 1, 0);
+    bk_ui_key(eu, BK_K_QUOTE, 1, BK_UI_MOD_CTRL);
+    bk_ui_key(eu, BK_K_B, 1, 0);
+    check(bk_ui_focus(eu, canvas), "focus");
+    bk_ui_key(eu, BK_K_B, 1, 0);
+    eu_click(3, 300, 200);
+    eu_shot("ui/context.png");
+    BkUiRect r;
+    if (bk_ui_menu_row_rect(eu, grid_row, &r) != 1) check(BK_ERR_INVALID, "no grid row");
+    bk_ui_pointer_moved(eu, r.x + r.w / 2, r.y + r.h / 2);
+    eu_click(1, r.x + r.w / 2, r.y + r.h / 2);
+    if (bk_ui_menu_title_rect(eu, file, &r) != 1) check(BK_ERR_INVALID, "no File title");
+    eu_click(1, r.x + 4, r.y + 4);
+    if (bk_ui_menu_row_rect(eu, recent, &r) != 1) check(BK_ERR_INVALID, "no Recent row");
+    bk_ui_pointer_moved(eu, r.x + 4, r.y + 4);
+    eu_shot("ui/file_menu.png");
+    bk_ui_key(eu, BK_K_ESCAPE, 1, 0);
+    bk_ui_key(eu, BK_K_ESCAPE, 1, 0);
+    BkUiEvent e;
+    char text[256];
+    size_t n = 0;
+    while (bk_ui_poll(eu, &e) == 1) {
+        if (e.kind == BK_UI_EVENT_COMMAND) {
+            check(bk_ui_command_name(eu, (uint32_t)e.data, (uint8_t *)text, sizeof text - 1, &n), "name");
+            text[n < sizeof text ? n : sizeof text - 1] = 0;
+            line("ui: command %s (widget %u)", n ? text : "(unnamed)", e.widget);
+        } else if (e.kind == BK_UI_EVENT_MENU_OPENED || e.kind == BK_UI_EVENT_MENU_CLOSED) {
+            check(bk_ui_text(eu, e.widget, (uint8_t *)text, sizeof text - 1, &n), "title");
+            text[n < sizeof text ? n : sizeof text - 1] = 0;
+            line("ui: %s %s (widget %u)", e.kind == BK_UI_EVENT_MENU_OPENED ? "opened" : "closed", text, e.widget);
+        } else {
+            line("ui: event %u (widget %u)", e.kind, e.widget);
+        }
+    }
+    const char *tf[2] = {"false", "true"};
+    line("ui: grid %s, actual size %s, fit %s", tf[bk_ui_command_checked(eu, grid) == 1],
+         tf[bk_ui_command_checked(eu, actual) == 1], tf[bk_ui_command_checked(eu, fitc) == 1]);
+    char all[1024];
+    check(bk_ui_shortcuts_text(eu, (uint8_t *)all, sizeof all, &n), "shortcuts");
+    FILE *f = fopen(at("ui/shortcuts.txt"), "wb");
+    if (!f || fwrite(all, 1, n, f) != n || fclose(f) != 0) check(BK_ERR_IO, "shortcuts.txt");
+    const char *t1 = "brightkiln shortcuts 1\nfile.save = f2\n";
+    check(bk_ui_set_shortcuts_text(eu, t1, strlen(t1), NULL), "set shortcuts");
+    uint32_t scope = 0;
+    check(bk_ui_shortcut_get(eu, save_c, 0, (uint8_t *)text, sizeof text - 1, &n, &scope), "shortcut");
+    char label[64];
+    size_t ln = 0;
+    check(bk_ui_shortcut_label(eu, text, n, (uint8_t *)label, sizeof label - 1, &ln), "label");
+    label[ln < sizeof label ? ln : sizeof label - 1] = 0;
+    line("ui: save is now %s", label);
+    const char *t2 = "brightkiln shortcuts 1\nfile.open = f2\n";
+    uint32_t at_line = 0;
+    if (bk_ui_set_shortcuts_text(eu, t2, strlen(t2), &at_line) != BK_ERR_INVALID) check(BK_ERR_INVALID, "refused");
+    n = bk_last_error_message((uint8_t *)all, sizeof all - 1);
+    all[n < sizeof all ? n : sizeof all - 1] = 0;
+    const char *msg = strstr(all, ": ");
+    line("ui: refused at line %u: %s", at_line, msg ? msg + 2 : all);
+    check(bk_ui_free(eu), "free");
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1432,6 +1595,7 @@ int main(int argc, char **argv) {
     fresh = build();
     canvas_view(fresh, threads);
     bk_img_doc_free(fresh);
+    editor_ui();
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

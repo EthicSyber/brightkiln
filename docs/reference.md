@@ -3642,12 +3642,13 @@ The anchor names: ``("top_left", "top", "top_right", "left", "center", "right", 
 The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
 ``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``, ``"tabs"``,
 ``"scroll"``, ``"dock"``, ``"float"`` (a dock's floating window), ``"list"``, ``"tree"``, ``"table"``,
-``"text_area"``, ``"inspector"``.
+``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``.
 
 ### ui.EVENT_KINDS
 
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
-"expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done")``. ``"changed"`` comes only from the user (a checkbox
+"expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
+"menu_closed")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -3656,6 +3657,24 @@ rearranged; the widget is the dock) come from panels; ``"expanded"``, ``"collaps
 check box) carry the row's `UiEvent.key`, ``"sorted"`` (a header clicked) its `column` and `ascending`, and
 ``"column_resized"`` its `column`. ``"edited"`` (an inspector's property edited and accepted by its source) carries
 the property's `key`, and ``"anim_done"`` (an animation ended, not cancelled or replaced) its `UiEvent.anim` id.
+``"command"`` (the user ran a command: chose a menu item, the widget being the item, or pressed a shortcut, the
+widget being the focused one or the root) carries its `UiEvent.command` id; ``"menu_opened"`` and ``"menu_closed"``
+name a menu the user opened or that closed.
+
+### ui.PLATFORMS
+
+The keyboard conventions `Ui.platform` takes: ``("mac", "other")``. On ``"mac"`` the primary modifier is Cmd,
+labels say Cmd, Option and Control, and F10 or Ctrl+F2 reach the menu bar; on ``"other"`` primary is Ctrl, and F10,
+a tap of Alt or Alt+letter (a mnemonic) reach it.
+
+### ui.CHECK_KINDS
+
+What a command can be (`Ui.set_command_check`): ``("none", "check", "radio")``.
+
+### ui.ShortcutParseError
+
+Shortcuts text that could not be read (a ``ValueError``); its `line` attribute is the line number (from 1; 0 for the
+text as a whole) and the message says what is wrong.
 
 ### ui.PROP_KINDS
 
@@ -4805,7 +4824,9 @@ Get one with `Ui.style` or from a `Theme`, change it, and set it with `Ui.set_st
 One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and anchor boxes; `label`, `button`,
 `image`, `checkbox`, `slider`, `text_input` (text areas too), `viewport`) and part: `split` (bars), `tabs`, `tab`
 (headers), `scroll`, `scrollbar`, `dock`, `float` (floating windows), `dock_preview` (drop targets), `view`, `row`
-(view rows) and `column_header`. Then the `focus` outline and text `selection` colours (transparent for none) and
+(view rows), `column_header`, `menu_bar` (the bar and its titles: `hovered` under the pointer, `pressed` while
+open), `menu` (open menus; the border is also the separators' colour) and `menu_item` (rows: `hovered` the
+highlighted one, `disabled` those that cannot be chosen; its padding is also the bar titles'). Then the `focus` outline and text `selection` colours (transparent for none) and
 the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding (`slider_length`,
 `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged out before it tears
 off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`. Last the transition
@@ -4856,11 +4877,12 @@ The actions (names or ids in an `actions.Actions`) that move focus and press wid
 `Ui.handle_actions`: `up`, `down`, `left`, `right`, `accept` (as Enter) and `back` (as Escape). Button actions bound
 to a pad's d-pad and face buttons (and its stick, as ``pad left_y-`` and so on) give gamepad navigation.
 
-### ui.UiEvent(widget, kind, key=None, column=None, ascending=None)
+### ui.UiEvent(widget, kind, key=None, column=None, ascending=None, anim=None, command=None)
 
 Something that happened to a widget, from `Ui.poll`: `widget` (an id), `kind` (one of `EVENT_KINDS`) and its data:
 `key` (the row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``), `column` (for ``"sorted"`` and
-``"column_resized"``) and `ascending` (for ``"sorted"``); None where they do not apply.
+``"column_resized"``), `ascending` (for ``"sorted"``), `anim` (for ``"anim_done"``) and `command` (for
+``"command"``); None where they do not apply.
 
 ### ui.DrawCmd(kind)
 
@@ -5099,6 +5121,180 @@ The current value of `prop` as 4 floats, or None if the widget does not have it:
 ``"offset"``, ``(opacity, 0, 0, 0)``, ``(r, g, b, a)`` for ``"tint"``, ``(width, height, 0, 0)`` for ``"size"`` (the
 laid-out size of an axis that is not fixed), ``(x, y, 0, 0)`` for ``"scroll"`` and ``(value, 0, 0, 0)``.
 
+
+### Ui.add_command(name=None)
+
+Add a command, enabled and plain, and give its id (an int from 1). A `name` (1 to 64 ASCII letters, digits, ``.``,
+``_`` or ``-``, unique) lets shortcuts text name it. Menu items and shortcuts run commands; each run queues a
+``"command"`` event (a checkable command has already flipped).
+
+### Ui.command(name)
+
+The id of the command named `name`, or None.
+
+### Ui.command_name(command)
+
+A command's name, or None for an unnamed one.
+
+### Ui.command_count()
+
+How many commands there are; their ids run from 1 to it.
+
+### Ui.set_command_enabled(command, on)
+
+Enable or disable a command: its menu items grey out and its shortcuts do nothing (the key goes on to the focused
+widget).
+
+### Ui.command_enabled(command)
+
+Whether a command is enabled.
+
+### Ui.set_command_check(command, kind, group=0)
+
+Make a command ``"none"`` (plain), ``"check"`` (running it flips it; its items show a check mark) or ``"radio"``
+(one of radio group `group`: running it checks it and unchecks the group's others; its items show a dot), unchecked.
+
+### Ui.command_check(command)
+
+A command's kind and group: ``("none", 0)``, ``("check", 0)`` or ``("radio", group)``.
+
+### Ui.set_command_checked(command, on)
+
+Check or uncheck a checkable command (checking a radio command unchecks its group's others). Queues nothing.
+
+### Ui.command_checked(command)
+
+Whether a command is checked.
+
+### Ui.platform
+
+The keyboard conventions followed, one of `PLATFORMS`: by default those of the platform the library was built for.
+Set it in tests and demos that must draw the same everywhere.
+
+### Ui.bind_shortcut(command, chord, scope=None)
+
+Bind a shortcut to a command. `chord` is its text: modifiers and a key joined by ``+`` (``"primary+s"``,
+``"ctrl+shift+z"``, ``"f5"``), the modifiers ``primary`` (Cmd on a Mac, Ctrl elsewhere), ``ctrl``, ``shift``,
+``alt`` and ``super``, the key named as in bindings text (``s``, ``f10``, ``pageup``, ``quote``). `scope` is None
+(global) or a widget: the shortcut works while the focus is on it or inside it, and wins there over outer scopes.
+``ValueError`` (naming the other command) if the keys are already bound in that scope on either platform; a command
+has at most 32 shortcuts. A focused text input or text area keeps the keys it uses: plain and Shift keys, Ctrl+A, C,
+X, V, Z, Y and the editing keys (Alt keys too on a Mac).
+
+### Ui.unbind_shortcut(command, chord, scope=None)
+
+Remove a shortcut from a command; whether it had it.
+
+### Ui.clear_shortcuts(command)
+
+Remove every shortcut of a command.
+
+### Ui.shortcuts(command)
+
+A command's shortcuts in the order bound: ``(chord_text, scope)`` pairs, the scope a widget or None.
+
+### Ui.shortcut_label(chord)
+
+How a menu shows a shortcut on this Ui's platform: ``"Ctrl+Shift+Z"``, or ``"Shift+Cmd+Z"`` on a Mac.
+
+### Ui.set_scope_name(widget, name)
+
+Name a widget's scope for the shortcuts text (``[canvas] tool.brush = b``); None takes the name away. Names are as
+command names are, and unique.
+
+### Ui.scope_name(widget)
+
+A widget's scope name, or None.
+
+### Ui.shortcuts_text()
+
+The shortcuts of every named command as shortcuts text, for user settings: one line per command and scope, ``none``
+for a named command without shortcuts (the format is in the tutorial's section 16). Shortcuts in unnamed scopes and of
+unnamed commands are left out.
+
+### Ui.set_shortcuts_text(text)
+
+Read shortcuts text: every command it lists gets exactly the shortcuts it gives (in named scopes; those in unnamed
+scopes are kept), the others keep theirs. Wrong text raises `ui.ShortcutParseError` naming the line, and nothing
+changes.
+
+### Ui.add_menu_bar(parent)
+
+Add a menu bar, a row of menu titles, as the last child of `parent` (give it a `Fill` width to span it).
+
+### Ui.add_menu(parent, title)
+
+Add a menu titled `title` (``&`` marks the mnemonic, ``"&File"``; ``&&`` is a plain ``&``): to a menu bar, to a menu
+(a submenu: a row with an arrow) or to any other container but tabs, docks and inspectors (a menu to open as a
+context menu). Menus show only while open, as popups kept inside the viewport.
+
+### Ui.add_menu_item(menu, text, command=None)
+
+Add an item to a menu: its text (``&`` marks the mnemonic) and the command it runs (a new unnamed one if None). It
+shows the command's check mark or dot and its first shortcut, greyed out while the command or the item is disabled.
+
+### Ui.add_menu_separator(menu)
+
+Add a separator line to a menu (separators at its ends or next to each other are not shown).
+
+### Ui.menu_item_command(item)
+
+The command a menu item runs.
+
+### Ui.set_menu_icon(item, image)
+
+Show a registered image before a menu item's text, as tall as the text (None: none).
+
+### Ui.menu_icon(item)
+
+A menu item's icon, or None.
+
+### Ui.set_context_menu(widget, menu)
+
+Open `menu` as the context menu of `widget` and of whatever inside it has none of its own: a right click, the Menu
+key or Shift+F10 opens it (at the pointer, or under the focused widget). None takes it away.
+
+### Ui.context_menu(widget)
+
+The context menu set on `widget` itself, or None.
+
+### Ui.open_menu(menu, x, y)
+
+Open a menu with its corner at (x, y) in physical pixels (moved to stay inside the viewport), closing any open one.
+Queues nothing.
+
+### Ui.close_menus()
+
+Close every open menu. Queues nothing.
+
+### Ui.open_menus()
+
+The open menus, outermost first.
+
+### Ui.menu_target(menu)
+
+The widget an open context menu was opened on (by the user), or None.
+
+### Ui.menu_highlight()
+
+The highlighted row (an item or submenu) of the innermost open menu, or None.
+
+### Ui.menus_active()
+
+Whether menus hold the keyboard: a menu is open, or a menu bar was reached from the keyboard. Keys and typed text then
+go to the menus only.
+
+### Ui.menu_title_rect(menu)
+
+Where a menu bar's menu has its title, ``(x, y, w, h)`` in physical pixels as of the last layout, or None.
+
+### Ui.menu_popup_rect(menu)
+
+Where an open menu is, ``(x, y, w, h)`` in physical pixels, or None.
+
+### Ui.menu_row_rect(row)
+
+Where a row of an open menu is, ``(x, y, w, h)`` in physical pixels, or None when it does not show (scrolled out).
 ### Imm.animate(anim)
 
 Animate the last call's widget, starting only when the target changes (so it can be called every frame): the target

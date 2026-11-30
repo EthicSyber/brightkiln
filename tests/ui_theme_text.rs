@@ -18,8 +18,9 @@ fn default_round_trips_and_text_is_stable() {
     let text = t.to_text();
     assert_eq!(Theme::from_text(&text), Ok(t));
     assert_eq!(Theme::from_text(&text).unwrap().to_text(), text);
-    // 19 styles x (12 colours + padding + text_px + border_width) + 13 theme-wide + header
-    assert_eq!(text.lines().count(), 19 * 15 + 13 + 1);
+    // 22 styles (the menus' three from 0.34 3b1) x (12 colours + padding + text_px + border_width) + 13 theme-wide
+    // + header
+    assert_eq!(text.lines().count(), 22 * 15 + 13 + 1);
     assert!(text.starts_with("brightkiln theme 1\npanel.normal.background = 0 0 0 0\n"));
     assert!(text.contains("\nbutton.padding = 12 6\n"));
     assert!(text.ends_with(
@@ -120,11 +121,11 @@ type Flat = (Vec<[u8; 4]>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<bool>);
 
 fn flat() -> impl Strategy<Value = Flat> {
     (
-        prop::collection::vec(any::<[u8; 4]>(), 230),
-        prop::collection::vec(length(), 87),
-        prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 19),
-        prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 19),
-        prop::collection::vec(any::<bool>(), 19),
+        prop::collection::vec(any::<[u8; 4]>(), 266),
+        prop::collection::vec(length(), 99),
+        prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 22),
+        prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 22),
+        prop::collection::vec(any::<bool>(), 22),
     )
 }
 
@@ -166,19 +167,22 @@ fn build(f: &Flat) -> Theme {
         view: style(16),
         row: style(17),
         column_header: style(18),
-        focus: c(228),
-        slider_length: ls[76],
-        text_input_length: ls[77],
-        split_width: ls[78],
-        scrollbar_width: ls[79],
-        dock_tear: ls[80],
-        float_border: ls[81],
-        dock_target: ls[82],
-        tree_indent: ls[83],
-        selection: c(229),
-        hover_fade: ls[84],
-        tab_slide: ls[85],
-        float_fade: ls[86],
+        menu_bar: style(19),
+        menu: style(20),
+        menu_item: style(21),
+        focus: c(264),
+        slider_length: ls[88],
+        text_input_length: ls[89],
+        split_width: ls[90],
+        scrollbar_width: ls[91],
+        dock_tear: ls[92],
+        float_border: ls[93],
+        dock_target: ls[94],
+        tree_indent: ls[95],
+        selection: c(265),
+        hover_fade: ls[96],
+        tab_slide: ls[97],
+        float_fade: ls[98],
     }
 }
 

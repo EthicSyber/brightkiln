@@ -23,9 +23,15 @@ fn clamp_mm(v: f32, min: f32, max: f32) -> f32 {
 /// The shown children of a node (of tabs, just the selected page).
 fn kids(nodes: &Nodes, id: WidgetId) -> Vec<WidgetId> {
     let n = get(nodes, id);
-    let visible = n.children.iter().copied().filter(|&c| get(nodes, c).visible);
+    // Menus are never laid out in their parent (they show only while open, as popups).
+    let visible = n
+        .children
+        .iter()
+        .copied()
+        .filter(|&c| get(nodes, c).visible && !matches!(get(nodes, c).content, Content::Menu(_)));
     match &n.content {
         Content::Tabs(t) => visible.filter(|&c| Some(c) == t.selected).collect(),
+        Content::MenuBar(_) | Content::Menu(_) => Vec::new(),
         _ => visible.collect(),
     }
 }
@@ -98,6 +104,7 @@ pub(super) fn run(ui: &mut Ui) {
         get_mut(&mut ui.nodes, id).clip = clip;
     }
     ui.order = order;
+    ui.layout_popups();
 }
 
 /// The padding a node uses.
@@ -124,6 +131,7 @@ fn gaps(gap: f32, n: usize) -> f32 {
 fn measure(ui: &mut Ui, id: WidgetId) {
     let tabs = matches!(get(&ui.nodes, id).content, Content::Tabs(_)).then(|| tab_headers(ui, id));
     let title = matches!(get(&ui.nodes, id).content, Content::Float(_)).then(|| ui.float_title_h(id));
+    let bar = matches!(get(&ui.nodes, id).content, Content::MenuBar(_)).then(|| ui.menu_bar_measure(id));
     let view = match &get(&ui.nodes, id).content {
         Content::View(_) => {
             let size = get(&ui.nodes, id).props.size;
@@ -207,6 +215,8 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             ks.first().map_or([0.0, t], |&k| [want(k, 0), t + want(k, 1)])
         }
         Content::View(_) => view.expect("measured above"),
+        Content::MenuBar(_) => bar.expect("measured above"),
+        Content::Menu(_) | Content::MenuItem(_) | Content::MenuSeparator => [0.0; 2],
         Content::Scroll(_) => [
             ks.iter().map(|&k| want(k, 0)).fold(0.0, f32::max),
             ks.iter().map(|&k| want(k, 1)).sum::<f32>() + if fill[1] { 0.0 } else { gaps(gap, ks.len()) },
@@ -296,6 +306,10 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
     }
     if matches!(&get(&ui.nodes, id).content, Content::Text(e) if e.multi) {
         ui.text_arrange(id);
+        return;
+    }
+    if matches!(get(&ui.nodes, id).content, Content::MenuBar(_)) {
+        ui.menu_bar_arrange(id);
         return;
     }
     let n = get(&ui.nodes, id);

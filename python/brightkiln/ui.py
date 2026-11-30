@@ -51,9 +51,12 @@ _INF = float("inf")
 ALIGNS = ("start", "center", "end", "stretch")
 ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right")
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
-         "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector")
+         "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector",
+         "menu_bar", "menu", "menu_item", "menu_separator")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
-               "toggled", "sorted", "column_resized", "edited", "anim_done")
+               "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed")
+PLATFORMS = ("mac", "other")
+CHECK_KINDS = ("none", "check", "radio")
 PROP_KINDS = ("group", "bool", "number", "text", "choice", "color", "vector")
 ANIM_PROPS = ("offset", "opacity", "tint", "size", "scroll", "value")
 EASES = ("linear", "in_quad", "out_quad", "in_out_quad", "out_back", "step")
@@ -72,6 +75,14 @@ class NoSuchWidget(ValueError):
 
 class DockLayoutError(ValueError):
     """Dock layout text that could not be read; `line` is its line number (from 1)."""
+
+    def __init__(self, message, line):
+        super().__init__(message)
+        self.line = line
+
+
+class ShortcutParseError(ValueError):
+    """Shortcuts text that could not be read; `line` is its line number (from 1; 0 for the text as a whole)."""
 
     def __init__(self, message, line):
         super().__init__(message)
@@ -111,7 +122,8 @@ class _CStyle(Structure):
 
 
 _STYLE_NAMES = ("panel", "label", "button", "image", "checkbox", "slider", "text_input", "viewport", "split", "tabs",
-                "tab", "scroll", "scrollbar", "dock", "float", "dock_preview", "view", "row", "column_header")
+                "tab", "scroll", "scrollbar", "dock", "float", "dock_preview", "view", "row", "column_header",
+                "menu_bar", "menu", "menu_item")
 _LENGTHS = ("slider_length", "text_input_length", "split_width", "scrollbar_width", "dock_tear", "float_border",
             "dock_target", "tree_indent")
 _TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
@@ -415,6 +427,56 @@ for _n, _a in {
 }.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
+
+
+for _n, _a in {
+    "bk_ui_command_add": [_P, c_char_p, c_size_t, POINTER(c_uint32)],
+    "bk_ui_command_find": [_P, c_char_p, c_size_t, POINTER(c_uint32)],
+    "bk_ui_command_name": [_P, c_uint32, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_command_count": [_P, POINTER(c_uint32)],
+    "bk_ui_command_set_enabled": [_P, c_uint32, c_uint32], "bk_ui_command_enabled": [_P, c_uint32],
+    "bk_ui_command_set_check": [_P, c_uint32, c_uint32, c_uint32],
+    "bk_ui_command_check": [_P, c_uint32, POINTER(c_uint32), POINTER(c_uint32)],
+    "bk_ui_command_set_checked": [_P, c_uint32, c_uint32], "bk_ui_command_checked": [_P, c_uint32],
+    "bk_ui_set_platform": [_P, c_uint32], "bk_ui_platform": [_P, POINTER(c_uint32)],
+    "bk_ui_shortcut_bind": [_P, c_uint32] + _TEXT + [_W],
+    "bk_ui_shortcut_unbind": [_P, c_uint32] + _TEXT + [_W],
+    "bk_ui_shortcut_clear": [_P, c_uint32],
+    "bk_ui_shortcut_count": [_P, c_uint32, POINTER(c_uint32)],
+    "bk_ui_shortcut_get": [_P, c_uint32, c_uint32, c_void_p, c_size_t, POINTER(c_size_t), POINTER(_W)],
+    "bk_ui_shortcut_label": [_P] + _TEXT + [c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_set_scope_name": [_P, _W] + _TEXT,
+    "bk_ui_scope_name": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_shortcuts_text": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_set_shortcuts_text": [_P] + _TEXT + [POINTER(c_uint32)],
+    "bk_ui_add_menu_bar": [_P, _W, POINTER(_W)],
+    "bk_ui_add_menu": [_P, _W] + _TEXT + [POINTER(_W)],
+    "bk_ui_add_menu_item": [_P, _W] + _TEXT + [c_uint32, POINTER(_W)],
+    "bk_ui_add_menu_separator": [_P, _W, POINTER(_W)],
+    "bk_ui_menu_item_command": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_set_menu_icon": [_P, _W, c_uint32], "bk_ui_menu_icon": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_set_context_menu": [_P, _W, _W], "bk_ui_context_menu": [_P, _W, POINTER(_W)],
+    "bk_ui_open_menu": [_P, _W, c_int32, c_int32], "bk_ui_close_menus": [_P],
+    "bk_ui_open_menus": [_P, POINTER(_W)] + _LIST,
+    "bk_ui_menu_target": [_P, _W, POINTER(_W)], "bk_ui_menu_highlight": [_P, POINTER(_W)],
+    "bk_ui_menus_active": [_P],
+    "bk_ui_menu_title_rect": [_P, _W, POINTER(_CRect)], "bk_ui_menu_popup_rect": [_P, _W, POINTER(_CRect)],
+    "bk_ui_menu_row_rect": [_P, _W, POINTER(_CRect)],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+
+
+def _cmd(v):
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise TypeError(f"a command id is an int, not {type(v).__name__}")
+    if not 0 < v <= _U32_MAX:
+        raise ValueError(f"no such command: {v}")
+    return v
+
+
+def _scope(v):
+    return 0 if v is None else _id(v)
 
 
 def _check(code):
@@ -1303,14 +1365,15 @@ class UiEvent:
     ``"expanded"``, ``"collapsed"``, ``"toggled"``, ``"sorted"``, ``"column_resized"``, ``"edited"`` or
     ``"anim_done"``) and its data: `key` (the row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``; the
     property's, for ``"edited"`` and an inspector's groups), `column` (for ``"sorted"`` and ``"column_resized"``),
-    `ascending` (for ``"sorted"``) and `anim` (the animation's id, for ``"anim_done"``); None where they do not
-    apply."""
+    `ascending` (for ``"sorted"``), `anim` (the animation's id, for ``"anim_done"``) and `command` (the command's id,
+    for ``"command"``: a menu item chosen, the widget being the item, or a shortcut pressed, the widget being the
+    focused one or the root); None where they do not apply. ``"menu_opened"`` and ``"menu_closed"`` name a menu."""
 
-    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim")
+    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command")
 
-    def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None):
+    def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None, command=None):
         self.widget, self.kind, self.key, self.column, self.ascending = widget, kind, key, column, ascending
-        self.anim = anim
+        self.anim, self.command = anim, command
 
     def __eq__(self, other):
         return isinstance(other, UiEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
@@ -1909,6 +1972,8 @@ class Ui:
             return UiEvent(e.widget, kind, column=e.data, ascending=bool(e.ascending))
         if kind == "column_resized":
             return UiEvent(e.widget, kind, column=e.data)
+        if kind == "command":
+            return UiEvent(e.widget, kind, command=e.data)
         return UiEvent(e.widget, kind)
 
     def clicked(self, widget):
@@ -2604,6 +2669,236 @@ class Ui:
             else:
                 out.append(DrawCmd(kind))
         return out
+
+    # ---- commands, menus and shortcuts (0.34 3b1)
+
+    def add_command(self, name=None):
+        """Add a command (enabled and plain), optionally named (1 to 64 ASCII letters, digits, ``.``, ``_`` or ``-``,
+        unique) so shortcuts text can name it; gives its id (an int from 1). Menu items and shortcuts run commands;
+        each run queues a ``"command"`` event."""
+        out = c_uint32()
+        if name is None:
+            _check(_L.bk_ui_command_add(self._handle, None, 0, ctypes.byref(out)))
+        else:
+            b = _text(name, "name")
+            _check(_L.bk_ui_command_add(self._handle, b, len(b), ctypes.byref(out)))
+        return out.value
+
+    def command(self, name):
+        """The id of the command named `name`, or None."""
+        b, out = _text(name, "name"), c_uint32()
+        return out.value if _check(_L.bk_ui_command_find(self._handle, b, len(b), ctypes.byref(out))) else None
+
+    def command_name(self, command):
+        """A command's name, or None for an unnamed one."""
+        return _read_text(_L.bk_ui_command_name, self._handle, _cmd(command)) or None
+
+    def command_count(self):
+        """How many commands there are (their ids run from 1 to it)."""
+        out = c_uint32()
+        _check(_L.bk_ui_command_count(self._handle, ctypes.byref(out)))
+        return out.value
+
+    def set_command_enabled(self, command, on):
+        """Enable or disable a command: its menu items grey out and its shortcuts do nothing."""
+        _check(_L.bk_ui_command_set_enabled(self._handle, _cmd(command), _bool(on, "on")))
+
+    def command_enabled(self, command):
+        """Whether a command is enabled."""
+        return _check(_L.bk_ui_command_enabled(self._handle, _cmd(command))) == 1
+
+    def set_command_check(self, command, kind, group=0):
+        """Make a command ``"none"`` (plain), ``"check"`` (running it flips it) or ``"radio"`` (one of radio group
+        `group`: running it checks it and unchecks the others), unchecked."""
+        k = _choice(kind, CHECK_KINDS, "kind")
+        g = _u64(group, "group")
+        if g > _U32_MAX:
+            raise ValueError("group must be in 0..2^32-1")
+        _check(_L.bk_ui_command_set_check(self._handle, _cmd(command), k, g))
+
+    def command_check(self, command):
+        """A command's kind and radio group: ``("none", 0)``, ``("check", 0)`` or ``("radio", group)``."""
+        k, g = c_uint32(), c_uint32()
+        _check(_L.bk_ui_command_check(self._handle, _cmd(command), ctypes.byref(k), ctypes.byref(g)))
+        return (CHECK_KINDS[k.value], g.value)
+
+    def set_command_checked(self, command, on):
+        """Check or uncheck a checkable command (checking a radio one unchecks its group's others)."""
+        _check(_L.bk_ui_command_set_checked(self._handle, _cmd(command), _bool(on, "on")))
+
+    def command_checked(self, command):
+        """Whether a command is checked."""
+        return _check(_L.bk_ui_command_checked(self._handle, _cmd(command))) == 1
+
+    @property
+    def platform(self):
+        """The keyboard conventions followed: ``"mac"`` (primary is Cmd; F10 or Ctrl+F2 reach the menu bar) or
+        ``"other"`` (primary is Ctrl; F10 or a tap of Alt; Alt+letter mnemonics). By default the library's own."""
+        out = c_uint32()
+        _check(_L.bk_ui_platform(self._handle, ctypes.byref(out)))
+        return PLATFORMS[out.value]
+
+    @platform.setter
+    def platform(self, value):
+        _check(_L.bk_ui_set_platform(self._handle, _choice(value, PLATFORMS, "platform")))
+
+    def bind_shortcut(self, command, chord, scope=None):
+        """Bind a shortcut (``"primary+s"``, ``"ctrl+shift+z"``, ``"f5"``) to a command, in a scope (a widget: while
+        the focus is in it; None: global). Raises ``ValueError`` (naming the other command) if the keys are already
+        bound in that scope on either platform."""
+        b = _text(chord, "chord")
+        _check(_L.bk_ui_shortcut_bind(self._handle, _cmd(command), b, len(b), _scope(scope)))
+
+    def unbind_shortcut(self, command, chord, scope=None):
+        """Remove a shortcut from a command; whether it had it."""
+        b = _text(chord, "chord")
+        return _check(_L.bk_ui_shortcut_unbind(self._handle, _cmd(command), b, len(b), _scope(scope))) == 1
+
+    def clear_shortcuts(self, command):
+        """Remove every shortcut of a command."""
+        _check(_L.bk_ui_shortcut_clear(self._handle, _cmd(command)))
+
+    def shortcuts(self, command):
+        """A command's shortcuts in the order bound: ``(chord_text, scope)`` pairs, the scope a widget or None."""
+        n = c_uint32()
+        _check(_L.bk_ui_shortcut_count(self._handle, _cmd(command), ctypes.byref(n)))
+        out = []
+        for i in range(n.value):
+            w, ln = c_uint32(), c_size_t()
+            _check(_L.bk_ui_shortcut_get(self._handle, command, i, None, 0, ctypes.byref(ln), ctypes.byref(w)))
+            buf = ctypes.create_string_buffer(max(ln.value, 1))
+            _check(_L.bk_ui_shortcut_get(self._handle, command, i, buf, ln.value, ctypes.byref(ln), ctypes.byref(w)))
+            out.append((buf.raw[: ln.value].decode("utf-8"), w.value or None))
+        return out
+
+    def shortcut_label(self, chord):
+        """How a menu shows a shortcut on this Ui's platform: ``"Ctrl+S"``, or ``"Cmd+S"`` on a Mac."""
+        b = _text(chord, "chord")
+        return _read_text(_L.bk_ui_shortcut_label, self._handle, b, len(b))
+
+    def set_scope_name(self, widget, name):
+        """Name a widget's scope for the shortcuts text (``[canvas] tool.brush = b``), or take the name away (None)."""
+        if name is None:
+            _check(_L.bk_ui_set_scope_name(self._handle, _id(widget), None, 0))
+        else:
+            b = _text(name, "name")
+            _check(_L.bk_ui_set_scope_name(self._handle, _id(widget), b, len(b)))
+
+    def scope_name(self, widget):
+        """A widget's scope name, or None."""
+        return _read_text(_L.bk_ui_scope_name, self._handle, _id(widget)) or None
+
+    def shortcuts_text(self):
+        """The shortcuts of every named command as text (``brightkiln shortcuts 1``; the format is in the tutorial's
+        section 16), for user settings."""
+        return _read_text(_L.bk_ui_shortcuts_text, self._handle)
+
+    def set_shortcuts_text(self, text):
+        """Read shortcuts text: every command it lists gets exactly the shortcuts it gives. Wrong text raises
+        `ShortcutParseError` (a ``ValueError``) with its line; nothing changes then."""
+        b, at = _text(text), c_uint32()
+        code = _L.bk_ui_set_shortcuts_text(self._handle, b, len(b), ctypes.byref(at))
+        if code == _INVALID:
+            raise ShortcutParseError(_last_error(), at.value)
+        _check(code)
+
+    def add_menu_bar(self, parent):
+        """Add a menu bar (a row of menu titles) as the last child of `parent`."""
+        return self._add(_L.bk_ui_add_menu_bar, parent)
+
+    def add_menu(self, parent, title):
+        """Add a menu titled `title` (``&`` marks the mnemonic: ``"&File"``): to a menu bar, to a menu (a submenu), or
+        to another container (a menu to open as a context menu). Menus show only while open."""
+        b = _text(title, "title")
+        return self._add(_L.bk_ui_add_menu, parent, b, len(b))
+
+    def add_menu_item(self, menu, text, command=None):
+        """Add an item to a menu, running `command` (a new unnamed one if None; `menu_item_command` gives it)."""
+        b = _text(text)
+        return self._add(_L.bk_ui_add_menu_item, menu, b, len(b), 0 if command is None else _cmd(command))
+
+    def add_menu_separator(self, menu):
+        """Add a separator line to a menu."""
+        return self._add(_L.bk_ui_add_menu_separator, menu)
+
+    def menu_item_command(self, item):
+        """The command a menu item runs."""
+        out = c_uint32()
+        _check(_L.bk_ui_menu_item_command(self._handle, _id(item), ctypes.byref(out)))
+        return out.value
+
+    def set_menu_icon(self, item, image):
+        """Show a registered image before a menu item's text (None: none)."""
+        _check(_L.bk_ui_set_menu_icon(self._handle, _id(item), 0 if image is None else _id(image, "image id")))
+
+    def menu_icon(self, item):
+        """A menu item's icon, or None."""
+        out = c_uint32()
+        _check(_L.bk_ui_menu_icon(self._handle, _id(item), ctypes.byref(out)))
+        return out.value or None
+
+    def set_context_menu(self, widget, menu):
+        """Open `menu` as the context menu of `widget` and what it holds (right click, the Menu key, Shift+F10);
+        None takes it away."""
+        _check(_L.bk_ui_set_context_menu(self._handle, _id(widget), 0 if menu is None else _id(menu)))
+
+    def context_menu(self, widget):
+        """The context menu set on `widget` itself, or None."""
+        out = c_uint32()
+        _check(_L.bk_ui_context_menu(self._handle, _id(widget), ctypes.byref(out)))
+        return out.value or None
+
+    def open_menu(self, menu, x, y):
+        """Open a menu with its corner at (x, y) in physical pixels (moved to stay inside the viewport), closing any
+        open one. Queues nothing."""
+        for n, v in (("x", x), ("y", y)):
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise TypeError(f"{n} must be an int")
+        _check(_L.bk_ui_open_menu(self._handle, _id(menu), x, y))
+
+    def close_menus(self):
+        """Close every open menu. Queues nothing."""
+        _check(_L.bk_ui_close_menus(self._handle))
+
+    def open_menus(self):
+        """The open menus, outermost first."""
+        n = c_size_t()
+        _check(_L.bk_ui_open_menus(self._handle, None, 0, ctypes.byref(n)))
+        arr = (c_uint32 * max(n.value, 1))()
+        _check(_L.bk_ui_open_menus(self._handle, arr, n.value, ctypes.byref(n)))
+        return list(arr[: n.value])
+
+    def menu_target(self, menu):
+        """The widget an open context menu was opened on, or None."""
+        out = c_uint32()
+        _check(_L.bk_ui_menu_target(self._handle, _id(menu), ctypes.byref(out)))
+        return out.value or None
+
+    def menu_highlight(self):
+        """The highlighted row of the innermost open menu (an item or submenu), or None."""
+        out = c_uint32()
+        _check(_L.bk_ui_menu_highlight(self._handle, ctypes.byref(out)))
+        return out.value or None
+
+    def _menu_rect(self, fn, widget):
+        r = _CRect()
+        return _rect_out(r) if _check(fn(self._handle, _id(widget), ctypes.byref(r))) else None
+
+    def menu_title_rect(self, menu):
+        """Where a menu bar's menu has its title, ``(x, y, w, h)`` in physical pixels, or None."""
+        return self._menu_rect(_L.bk_ui_menu_title_rect, menu)
+
+    def menu_popup_rect(self, menu):
+        """Where an open menu is, ``(x, y, w, h)`` in physical pixels, or None."""
+        return self._menu_rect(_L.bk_ui_menu_popup_rect, menu)
+
+    def menu_row_rect(self, row):
+        """Where a row of an open menu is, ``(x, y, w, h)`` in physical pixels, or None if it does not show."""
+        return self._menu_rect(_L.bk_ui_menu_row_rect, row)
+
+    def menus_active(self):
+        """Whether menus hold the keyboard (one is open, or a menu bar was reached from the keyboard)."""
+        return _check(_L.bk_ui_menus_active(self._handle)) == 1
 
 
 class _ImmScope:

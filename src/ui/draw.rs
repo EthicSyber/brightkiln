@@ -238,6 +238,7 @@ pub(super) fn build(ui: &mut Ui) {
             Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
             Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),
             _ if is_view => super::views::draw(ui, &mut cmds, id),
+            Content::MenuBar(_) => ui.draw_menu_bar(&mut cmds, id),
             _ => {}
         }
         let focus_rect = ui.focus_rect(id);
@@ -261,6 +262,7 @@ pub(super) fn build(ui: &mut Ui) {
             stack.extend(n.children.iter().rev().map(|&c| Visit::Enter(c)));
         }
     }
+    ui.draw_popups(&mut cmds);
     ui.cmds = cmds;
 }
 

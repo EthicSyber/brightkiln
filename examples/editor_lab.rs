@@ -54,7 +54,11 @@
 //! the selection's ants at two phases (`ants_0.png`, `ants_3.png`), with a user grid, the sun's bounds, two guides
 //! and a static outline (`overlays.png`), and after the stripes are hidden, which redraws only the chunks over
 //! them (`changed.png`, the chunks counted); the canvas pixel under the view's centre, and level 2 of the tile
-//! pyramid (`level_2.png`).
+//! pyramid (`level_2.png`). Then (3b) the editor's UI, in OUT_FOLDER/ui: a menu bar (File with a Recent submenu,
+//! Edit, View with a Zoom submenu), a context menu on the canvas viewport and shortcuts (one only while the canvas
+//! has focus), driven headless from the keyboard and the pointer; the events listed, three frames drawn
+//! (`view_menu.png`, `context.png`, `file_menu.png`), the shortcuts written as `shortcuts.txt`, then changed from
+//! text and a colliding change refused.
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -259,6 +263,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     texts(&build().map_err(e)?, out, threads, &mut lines)?;
     filters(&build().map_err(e)?, out, threads, &mut lines)?;
     canvas_view(&build().map_err(e)?, out, threads, &mut lines)?;
+    editor_ui(out, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1032,6 +1037,131 @@ fn canvas_view(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<Strin
     let o = RenderOptions { threads, ..Default::default() };
     let level = r.render_level(h.document(), 2, Rect { x: 0, y: 0, w: lw as i32, h: lh as i32 }, &o).map_err(e)?;
     save(&dir.join("level_2.png"), &level)
+}
+
+/// The editor's UI (3b): a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys
+/// and the pointer headless; the events, the shortcuts text and three drawn frames.
+fn editor_ui(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::actions::Mods;
+    use brightkiln::keys::{BK_K_B, BK_K_DOWN, BK_K_ESCAPE, BK_K_QUOTE, BK_K_RETURN, BK_K_RIGHT, BK_K_V};
+    use brightkiln::ui::{Chord, CommandCheck, Platform, Scope, Size, Ui, UiEventKind};
+    use brightkiln::{Color, Surface};
+    let dir = out.join("ui");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let u = |e: brightkiln::ui::UiError| e.to_string();
+    let mut ui = Ui::new(480, 300);
+    ui.set_platform(Platform::Other);
+    let col = ui.add_column(ui.root()).map_err(u)?;
+    ui.set_size(col, Size::Fill(1.0), Size::Fill(1.0)).map_err(u)?;
+    let bar = ui.add_menu_bar(col).map_err(u)?;
+    ui.set_size(bar, Size::Fill(1.0), Size::Fit).map_err(u)?;
+    let mut paper = Surface::new(32, 32);
+    paper.fill(Color::new(70, 96, 88, 255));
+    let paper = ui.register_image(&paper).map_err(u)?;
+    let canvas = ui.add_viewport(col, paper).map_err(u)?;
+    ui.set_size(canvas, Size::Fill(1.0), Size::Fill(1.0)).map_err(u)?;
+    ui.set_scope_name(canvas, Some("canvas")).map_err(u)?;
+    let mut cmd = |name: &str| ui.add_command(Some(name));
+    let open = cmd("file.open").map_err(u)?;
+    let save_c = cmd("file.save").map_err(u)?;
+    let undo = cmd("edit.undo").map_err(u)?;
+    let redo = cmd("edit.redo").map_err(u)?;
+    let grid = cmd("view.grid").map_err(u)?;
+    let fit = cmd("view.fit").map_err(u)?;
+    let actual = cmd("view.actual").map_err(u)?;
+    let brush = cmd("tool.brush").map_err(u)?;
+    ui.set_command_check(grid, CommandCheck::Check).map_err(u)?;
+    ui.set_command_check(fit, CommandCheck::Radio(1)).map_err(u)?;
+    ui.set_command_check(actual, CommandCheck::Radio(1)).map_err(u)?;
+    ui.set_command_checked(fit, true).map_err(u)?;
+    ui.set_command_enabled(redo, false).map_err(u)?;
+    for (c, k, scope) in [
+        (open, "primary+o", Scope::Global),
+        (save_c, "primary+s", Scope::Global),
+        (undo, "primary+z", Scope::Global),
+        (redo, "primary+shift+z", Scope::Global),
+        (grid, "primary+quote", Scope::Global),
+        (brush, "b", Scope::Widget(canvas)),
+    ] {
+        ui.bind_shortcut(c, Chord::parse(k)?, scope).map_err(u)?;
+    }
+    let file = ui.add_menu(bar, "&File").map_err(u)?;
+    ui.add_menu_item(file, "&Open...", Some(open)).map_err(u)?;
+    ui.add_menu_item(file, "&Save", Some(save_c)).map_err(u)?;
+    ui.add_menu_separator(file).map_err(u)?;
+    let recent = ui.add_menu(file, "&Recent").map_err(u)?;
+    ui.add_menu_item(recent, "hills.bkimage", None).map_err(u)?;
+    ui.add_menu_item(recent, "sky.bkimage", None).map_err(u)?;
+    let edit = ui.add_menu(bar, "&Edit").map_err(u)?;
+    ui.add_menu_item(edit, "&Undo", Some(undo)).map_err(u)?;
+    ui.add_menu_item(edit, "&Redo", Some(redo)).map_err(u)?;
+    let view = ui.add_menu(bar, "&View").map_err(u)?;
+    ui.add_menu_item(view, "Show &grid", Some(grid)).map_err(u)?;
+    ui.add_menu_separator(view).map_err(u)?;
+    let zoom = ui.add_menu(view, "&Zoom").map_err(u)?;
+    ui.add_menu_item(zoom, "&Fit", Some(fit)).map_err(u)?;
+    ui.add_menu_item(zoom, "&Actual size", Some(actual)).map_err(u)?;
+    let context = ui.add_menu(col, "Canvas").map_err(u)?;
+    ui.add_menu_item(context, "&Undo", Some(undo)).map_err(u)?;
+    let grid_row = ui.add_menu_item(context, "Show &grid", Some(grid)).map_err(u)?;
+    ui.set_context_menu(canvas, Some(context)).map_err(u)?;
+    lines.push(format!("ui: {} commands, {} menus", ui.command_count(), 5));
+
+    let shot = |ui: &mut Ui, name: &str| -> Result<(), String> {
+        let mut s = Surface::new(480, 300);
+        s.fill(Color::new(16, 18, 26, 255));
+        ui.draw(&mut s);
+        save(&dir.join(name), &Raster::from_surface(&s).map_err(|e| e.to_string())?)
+    };
+    // From the keyboard: Alt+V, Down to Zoom, Right into it, Down to Actual size, then Enter.
+    ui.key(BK_K_V, true, Mods::ALT);
+    ui.key(BK_K_DOWN, true, Mods::NONE);
+    ui.key(BK_K_RIGHT, true, Mods::NONE);
+    ui.key(BK_K_DOWN, true, Mods::NONE);
+    shot(&mut ui, "view_menu.png")?;
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+    // Shortcuts: the grid (global), then the brush (only while the canvas has focus).
+    ui.key(BK_K_QUOTE, true, Mods::CTRL);
+    ui.key(BK_K_B, true, Mods::NONE);
+    ui.focus(canvas).map_err(u)?;
+    ui.key(BK_K_B, true, Mods::NONE);
+    // The pointer: a right click on the canvas, then Show grid in its context menu.
+    ui.pointer_button(3, true, 300, 200);
+    ui.pointer_button(3, false, 300, 200);
+    shot(&mut ui, "context.png")?;
+    let r = ui.menu_row_rect(grid_row).ok_or("no grid row")?;
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    ui.pointer_moved(x, y);
+    ui.pointer_button(1, true, x, y);
+    ui.pointer_button(1, false, x, y);
+    // File, by its title; the Recent submenu by hovering its row.
+    let t = ui.menu_title_rect(file).ok_or("no File title")?;
+    ui.pointer_button(1, true, t.x + 4, t.y + 4);
+    ui.pointer_button(1, false, t.x + 4, t.y + 4);
+    let r = ui.menu_row_rect(recent).ok_or("no Recent row")?;
+    ui.pointer_moved(r.x + 4, r.y + 4);
+    shot(&mut ui, "file_menu.png")?;
+    ui.key(BK_K_ESCAPE, true, Mods::NONE);
+    ui.key(BK_K_ESCAPE, true, Mods::NONE);
+    while let Some(ev) = ui.poll() {
+        let what = match ev.kind {
+            UiEventKind::Command { command } => format!("command {}", ui.command_name(command).unwrap_or("(unnamed)")),
+            UiEventKind::MenuOpened => format!("opened {}", ui.text(ev.widget).unwrap_or("")),
+            UiEventKind::MenuClosed => format!("closed {}", ui.text(ev.widget).unwrap_or("")),
+            other => format!("{other:?}"),
+        };
+        lines.push(format!("ui: {what} (widget {})", ev.widget.0));
+    }
+    let checked = |c| ui.command_checked(c).unwrap_or(false);
+    lines.push(format!("ui: grid {}, actual size {}, fit {}", checked(grid), checked(actual), checked(fit)));
+    let text = ui.shortcuts_text();
+    fs::write(dir.join("shortcuts.txt"), &text).map_err(|e| format!("shortcuts.txt: {e}"))?;
+    ui.set_shortcuts_text("brightkiln shortcuts 1\nfile.save = f2\n").map_err(|e| e.to_string())?;
+    let label = ui.shortcut_label(ui.shortcuts(save_c).map_err(u)?[0].0);
+    lines.push(format!("ui: save is now {label}"));
+    let bad = ui.set_shortcuts_text("brightkiln shortcuts 1\nfile.open = f2\n").unwrap_err();
+    lines.push(format!("ui: refused at line {}: {}", bad.line, bad.message));
+    Ok(())
 }
 
 fn main() {
