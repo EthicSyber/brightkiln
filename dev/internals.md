@@ -246,6 +246,12 @@ module others will reuse.
 - `nav.rs` (pan, zoom, rotate, wheel), `select.rs` (marquee, lassos, wand, the overlay each gesture shows),
   `moving.rs` (move: `what_moves`, `apply` in a step held open, cancelled and done again whenever the whole-pixel
   delta changes; guides; nudges; `pick_layer` walking visible layers top down by alpha and mask).
+- `xform.rs` (3c2): free transform (`Xf`: target, the box, the quad, pivot, angle, the drag with what it started
+  from, the preview) and crop (`Cropping`: centre, size, turn, the drag) as sessions; `hit_box` tests handles in
+  screen distance then the quad (convex) in canvas coordinates; corner drags solve the pointer in the box's axes
+  (`solve`) and rebuild every corner from its coefficients; `carry` moves the pivot with the box; `crop_commit` maps
+  the box's centre through the turn `rotate` makes (`Affine::rotate_about` then the bounds' shift) before cropping.
+  `drag_end` ends a session's drag only; `interrupt` puts it back (`session_undrag`).
 - `options.rs`: the option structs, `ToolSettings` and its text (`keys` writes a group, `set` reads one key with its
   limits; `ToolOptions::check` runs every value through `set`).
 - Tests: `tests/imaging_doc_tools.rs` (a `Rig` holds the controller, the history, a second history the expected

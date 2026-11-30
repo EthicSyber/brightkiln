@@ -667,6 +667,26 @@
   interruption; temporary tools; commands through a `Ui`; status and cursors; scripts recorded from gestures played
   back; options text; hostile values. Fuzz `tool_events` (event sequences through fuzzed views: no step left open,
   scripts play back, undoing every step gives the first document).
+- **Image editor**, piece 3c2: free transform and crop in the tool controller. `edit.free_transform` (primary+T)
+  opens a free transform of the current layer (what is selected of a pixel layer when something is), its box the
+  layer's content bounds or the selection's: corner handles scale about the opposite corner (Shift keeps the
+  proportions, Alt about the centre, the primary modifier moves a corner alone for a perspective), edge handles
+  stretch, a press inside moves, outside turns about a pivot that can be dragged (Shift snaps), arrows move; a
+  preview document (the layer transformed bilinearly) is what `Tools::shown` gives meanwhile, and Enter, a double
+  click inside, a tool chosen or `finish` commit it as one `"free transform"` step with the document's sampler
+  (`History::transform` / `transform_selected` from the box onto the quad); Escape and undo cancel it. The crop tool
+  (`Tool::Crop`, C) draws a box on whole pixels (Shift square, Alt from its centre), changed by its handles (Shift
+  keeps the proportions), moved, and turned from outside; the primary modifier draws a straightening line (the box
+  turns so the line becomes level or upright, the whole canvas when there was no box); the outside is shaded.
+  Committed (Enter, a double click inside, a tool chosen), it is one `"crop"` step: a turn of the canvas the other
+  way, then the crop (`CropOptions::delete`, default on, also in the options text as `crop.delete`). Sessions stay
+  open across clicks; an interruption puts back the drag under way and keeps the session. `Tools::transform_quad`,
+  `Tools::crop_box`; `ToolCursor::ResizeNwse` / `ResizeNesw` (handles by their direction on the screen). Every
+  change a controller makes of several commands is now one step (a crop's turn and cut). Tests: corners, edges,
+  Alt, Shift and the primary modifier changed midway, moves, turns about a moved pivot, perspectives, the preview,
+  Escape, interruptions, commits by tool and double click, the selection's contents, crop boxes drawn, resized,
+  moved, turned and straightened against the commands they should make, at every scale, zoom and turn; fuzz
+  `tool_events` with both.
 
 ## 0.33.0 (2026-11-25)
 

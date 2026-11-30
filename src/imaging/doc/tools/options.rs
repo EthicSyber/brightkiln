@@ -96,6 +96,20 @@ impl Default for ZoomOptions {
     }
 }
 
+/// The crop tool's options.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CropOptions {
+    /// Drop what falls outside the crop (default true); else layers keep it, outside the canvas.
+    pub delete: bool,
+}
+
+impl Default for CropOptions {
+    fn default() -> CropOptions {
+        CropOptions { delete: true }
+    }
+}
+
 /// Options every tool shares. Distances are in logical pixels, times in the seconds of the events' clock.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -150,6 +164,8 @@ pub struct ToolOptions {
     pub moving: MoveOptions,
     /// The zoom tool's.
     pub zoom: ZoomOptions,
+    /// The crop tool's.
+    pub crop: CropOptions,
     /// Every tool's.
     pub general: GeneralOptions,
 }
@@ -160,7 +176,7 @@ pub struct ToolOptions {
 pub struct Preset {
     /// Its name: 1 to 64 ASCII letters, digits, `_` or `-`, unique among the presets.
     pub name: String,
-    /// The tool it is for (one with options: the move tool, marquee, lasso, magic wand or zoom).
+    /// The tool it is for (one with options: the move tool, marquee, lasso, magic wand, zoom or crop).
     pub tool: Tool,
     /// The options; only the tool's own are used.
     pub options: ToolOptions,
@@ -193,12 +209,13 @@ pub(super) fn group(tool: Tool) -> Option<&'static str> {
         Tool::Lasso => Some("lasso"),
         Tool::Wand => Some("wand"),
         Tool::Zoom => Some("zoom"),
+        Tool::Crop => Some("crop"),
         _ => None,
     }
 }
 
 fn tool_of(group: &str) -> Option<Tool> {
-    [Tool::Move, Tool::Marquee, Tool::Lasso, Tool::Wand, Tool::Zoom]
+    [Tool::Move, Tool::Marquee, Tool::Lasso, Tool::Wand, Tool::Zoom, Tool::Crop]
         .into_iter()
         .find(|&t| self::group(t) == Some(group))
 }
@@ -228,6 +245,7 @@ fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
         ],
         "move" => vec![("auto_select", b(o.moving.auto_select)), ("groups", b(o.moving.groups))],
         "zoom" => vec![("scrubby", b(o.zoom.scrubby))],
+        "crop" => vec![("delete", b(o.crop.delete))],
         "general" => {
             let g = &o.general;
             vec![
@@ -246,7 +264,7 @@ fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
     }
 }
 
-const GROUPS: [&str; 6] = ["move", "marquee", "lasso", "wand", "zoom", "general"];
+const GROUPS: [&str; 7] = ["move", "marquee", "lasso", "wand", "zoom", "crop", "general"];
 
 fn boolean(v: &str) -> Result<bool, String> {
     match v {
@@ -292,6 +310,7 @@ fn set(o: &mut ToolOptions, g: &str, key: &str, v: &str) -> Result<(), String> {
         ("move", "auto_select") => o.moving.auto_select = boolean(v)?,
         ("move", "groups") => o.moving.groups = boolean(v)?,
         ("zoom", "scrubby") => o.zoom.scrubby = boolean(v)?,
+        ("crop", "delete") => o.crop.delete = boolean(v)?,
         ("general", "nudge") => o.general.nudge = whole(v, 1, 1000)?,
         ("general", "big_nudge") => o.general.big_nudge = whole(v, 1, 1000)?,
         ("general", "double_click_time") => o.general.double_click_time = number(v, 0.0, 10.0)?,

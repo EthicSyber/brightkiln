@@ -985,3 +985,21 @@ GitHub). None of this applies on the maintainer's Mac.
   swap file was on): `tool_events` did about 7 runs/s on 32 random seeds of 40 to 400 bytes (`-max_len=1024`,
   `-timeout=30`): 4 363 runs in 10 minutes, no failure, the corpus still growing (1 206 units); every run plays its
   script back and undoes every step, which is most of the time.
+
+## Free transform and crop (0.34, 3c2)
+
+- A free transform's pivot sits at the box's centre and is hit before "inside": a test's double click to commit
+  presses away from it (and from the edge handles), or it drags the pivot. The pivot is carried with the box when a
+  corner or edge scales it.
+- Crop expectations with Shift: the box keeps its proportions by the larger of the two factors, each side rounded
+  to whole pixels; work the numbers out from the box as it is, not from the drag's end.
+- Several commands of one gesture (a crop's turn and cut) make one step only inside `begin` / `end`: `change` wraps
+  every call it runs.
+- Debug timings: `imaging_doc_tools` about 34 s (27 tests); the whole `cargo test` about 38 minutes. pytest in a
+  worktree whose library is in another target dir skips the C demo and some doc blocks unless `target/release`
+  points at it (a symlink, removed before delivery).
+- Fuzzing 3c2 (`cargo fuzz build -O` of all targets about 9 minutes, reusing 3c1's fuzz target dir): `tool_events`
+  with crop and free transform did about 8 runs/s from 3c1's corpus (1 171 units) and the 32 seeds: 5 119 runs in 10
+  minutes, no failure (corpus 1 502 units).
+- The 8 GB swap file and two worktrees' build dirs filled the disk (252 GB shown, about 22 GB free at the start):
+  delete a finished tree's `target` before the next big build.

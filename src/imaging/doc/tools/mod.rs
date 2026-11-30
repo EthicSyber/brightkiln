@@ -5,23 +5,24 @@ mod moving;
 mod nav;
 mod options;
 mod select;
+mod xform;
 
 pub use options::{
-    GeneralOptions, LassoOptions, MarqueeOptions, MarqueeShape, MoveOptions, Preset, ToolOptions, ToolSettings,
-    WandOptions, ZoomOptions,
+    CropOptions, GeneralOptions, LassoOptions, MarqueeOptions, MarqueeShape, MoveOptions, Preset, ToolOptions,
+    ToolSettings, WandOptions, ZoomOptions,
 };
 
 use super::{Combine, Document, History, LayerId, Overlay, View};
 use crate::actions::Mods;
 use crate::cursor::{
     BK_CURSOR_ARROW, BK_CURSOR_CROSSHAIR, BK_CURSOR_GRAB, BK_CURSOR_GRABBING, BK_CURSOR_MOVE, BK_CURSOR_NOT_ALLOWED,
-    BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NS,
+    BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NESW, BK_CURSOR_RESIZE_NS, BK_CURSOR_RESIZE_NWSE,
 };
 use crate::imaging::ImagingError;
 use crate::keys::{
-    BK_K_0, BK_K_1, BK_K_A, BK_K_BACKSPACE, BK_K_D, BK_K_DELETE, BK_K_DOWN, BK_K_EQUALS, BK_K_ESCAPE, BK_K_H, BK_K_I,
-    BK_K_KP_ENTER, BK_K_L, BK_K_LEFT, BK_K_M, BK_K_MINUS, BK_K_R, BK_K_RETURN, BK_K_RIGHT, BK_K_SPACE, BK_K_UP, BK_K_V,
-    BK_K_W, BK_K_Z,
+    BK_K_0, BK_K_1, BK_K_A, BK_K_BACKSPACE, BK_K_C, BK_K_D, BK_K_DELETE, BK_K_DOWN, BK_K_EQUALS, BK_K_ESCAPE, BK_K_H,
+    BK_K_I, BK_K_KP_ENTER, BK_K_L, BK_K_LEFT, BK_K_M, BK_K_MINUS, BK_K_R, BK_K_RETURN, BK_K_RIGHT, BK_K_SPACE, BK_K_T,
+    BK_K_UP, BK_K_V, BK_K_W, BK_K_Z,
 };
 use crate::ui::{Chord, Platform, Scope, Ui, UiError};
 use std::collections::VecDeque;
@@ -49,10 +50,13 @@ pub enum Tool {
     Zoom,
     /// Turns the view.
     RotateView,
+    /// Crops the canvas to a box, turned to straighten it if need be.
+    Crop,
 }
 
 impl Tool {
-    /// The tool's name in text and events: `move`, `marquee`, `lasso`, `wand`, `pan`, `zoom`, `rotate_view`.
+    /// The tool's name in text and events: `move`, `marquee`, `lasso`, `wand`, `pan`, `zoom`, `rotate_view`,
+    /// `crop`.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Move => "move",
@@ -62,6 +66,7 @@ impl Tool {
             Tool::Pan => "pan",
             Tool::Zoom => "zoom",
             Tool::RotateView => "rotate_view",
+            Tool::Crop => "crop",
         }
     }
 
@@ -71,8 +76,8 @@ impl Tool {
     }
 
     /// Every tool.
-    pub const ALL: [Tool; 7] =
-        [Tool::Move, Tool::Marquee, Tool::Lasso, Tool::Wand, Tool::Pan, Tool::Zoom, Tool::RotateView];
+    pub const ALL: [Tool; 8] =
+        [Tool::Move, Tool::Marquee, Tool::Lasso, Tool::Wand, Tool::Pan, Tool::Zoom, Tool::RotateView, Tool::Crop];
 
     fn selects(self) -> bool {
         matches!(self, Tool::Marquee | Tool::Lasso | Tool::Wand)
@@ -330,6 +335,10 @@ pub enum ToolCursor {
     ResizeEw,
     /// A horizontal guide up and down.
     ResizeNs,
+    /// A handle along the top-left to bottom-right diagonal.
+    ResizeNwse,
+    /// A handle along the top-right to bottom-left diagonal.
+    ResizeNesw,
     /// Nothing can be done here (a locked layer, say).
     NotAllowed,
 }
@@ -350,6 +359,8 @@ impl ToolCursor {
             ToolCursor::Grabbing => BK_CURSOR_GRABBING,
             ToolCursor::ResizeEw => BK_CURSOR_RESIZE_EW,
             ToolCursor::ResizeNs => BK_CURSOR_RESIZE_NS,
+            ToolCursor::ResizeNwse => BK_CURSOR_RESIZE_NWSE,
+            ToolCursor::ResizeNesw => BK_CURSOR_RESIZE_NESW,
             ToolCursor::NotAllowed => BK_CURSOR_NOT_ALLOWED,
         }
     }
@@ -438,6 +449,10 @@ enum Gesture {
     },
     /// A guide dragged.
     Guide { pointer: u32, index: usize, old: super::Guide },
+    /// A free transform (open until committed or cancelled).
+    Xform(Box<xform::Xf>),
+    /// A crop box (open until committed or cancelled).
+    Crop(Box<xform::Cropping>),
 }
 
 /// What a move moves.
@@ -491,6 +506,19 @@ enum Hold {
 /// their gesture ends. Escape cancels a gesture (the step is cancelled, the view put back); Enter finishes a
 /// polygonal lasso. Call [`Tools::finish`] or [`Tools::cancel`] before changing the history yourself in the middle of
 /// a gesture.
+///
+/// **Sessions.** A free transform (`edit.free_transform`) and a crop box stay open across clicks until Enter, a
+/// double click inside, a tool chosen or [`Tools::finish`] commits them (one step: `"free transform"`, `"crop"`) or
+/// Escape cancels them (nothing changes). A free transform's box has handles at its corners and edges' middles and a
+/// pivot: a corner scales with the opposite corner fixed (Shift keeps the proportions, Alt scales about the centre,
+/// the primary modifier moves the corner alone: a perspective), an edge moves along the box's other axis, a press
+/// inside moves the box, outside turns it about the pivot (Shift snaps to [`GeneralOptions::snap_angle`]); arrows
+/// move it. While it is open, [`Tools::shown`] is a preview (the layer transformed bilinearly); the commit uses the
+/// document's sampler. A crop box is drawn on whole pixels and changed by its handles (Shift keeps the proportions),
+/// moved from inside, turned from outside; the primary modifier draws a line to straighten (the box turns so the
+/// line becomes level or upright; a whole-canvas box when there was none). Committed, a turned box turns the
+/// canvas the other way ([`History::rotate`]) and crops to the box ([`History::crop`], dropping what falls outside
+/// unless [`CropOptions::delete`] is off). An interruption puts back a session's drag and keeps it open.
 ///
 /// **Interruptions.** Focus lost, the window deactivated, a modal dialog opening or a second pointer pressing cancel
 /// the gesture under way (and release keys held for temporary tools); the pointer leaving the view does not (a drag
@@ -562,7 +590,7 @@ impl Default for Tools {
 }
 
 /// The commands [`Tools::commands`] lists: name, key, modifiers, primary modifier.
-const COMMANDS: [(&str, i32, Mods, bool); 22] = [
+const COMMANDS: [(&str, i32, Mods, bool); 24] = [
     ("tool.move", BK_K_V, Mods::NONE, false),
     ("tool.marquee", BK_K_M, Mods::NONE, false),
     ("tool.marquee_shape", BK_K_M, Mods::SHIFT, false),
@@ -572,6 +600,8 @@ const COMMANDS: [(&str, i32, Mods, bool); 22] = [
     ("tool.pan", BK_K_H, Mods::NONE, false),
     ("tool.zoom", BK_K_Z, Mods::NONE, false),
     ("tool.rotate_view", BK_K_R, Mods::NONE, false),
+    ("tool.crop", BK_K_C, Mods::NONE, false),
+    ("edit.free_transform", BK_K_T, Mods::NONE, true),
     ("view.zoom_in", BK_K_EQUALS, Mods::NONE, true),
     ("view.zoom_out", BK_K_MINUS, Mods::NONE, true),
     ("view.fit", BK_K_0, Mods::NONE, true),
@@ -726,9 +756,13 @@ impl Tools {
         self.events.pop_front()
     }
 
-    /// The document the view should show: the history's (later tools show previews here).
+    /// The document the view should show: a free transform's preview while one is under way (the layer
+    /// transformed bilinearly; the commit uses the document's sampler), else the history's.
     pub fn shown<'a>(&'a self, hist: &'a History) -> &'a Document {
-        hist.document()
+        match &self.gesture {
+            Some(Gesture::Xform(xf)) => xf.preview.as_ref().unwrap_or(hist.document()),
+            _ => hist.document(),
+        }
     }
 
     // ------------------------------------------------------------------ commands
@@ -736,7 +770,7 @@ impl Tools {
     /// The commands the controller runs, with their default shortcuts (none for `view.flip`, `tool.cancel` and
     /// `tool.finish`): `tool.move` V, `tool.marquee` M, `tool.marquee_shape` Shift+M (rectangle or ellipse),
     /// `tool.lasso` L, `tool.lasso_mode` Shift+L (freehand or polygonal), `tool.wand` W, `tool.pan` H, `tool.zoom`
-    /// Z, `tool.rotate_view` R, `view.zoom_in` primary+=, `view.zoom_out` primary+-, `view.fit` primary+0,
+    /// Z, `tool.rotate_view` R, `tool.crop` C, `edit.free_transform` primary+T, `view.zoom_in` primary+=, `view.zoom_out` primary+-, `view.fit` primary+0,
     /// `view.actual_size` primary+1, `view.reset_rotation` Shift+R (also leaves the mirror), `view.flip`,
     /// `select.all` primary+A, `select.none` primary+D, `select.invert` Shift+primary+I, `edit.undo` primary+Z,
     /// `edit.redo` Shift+primary+Z, `tool.cancel`, `tool.finish`.
@@ -781,6 +815,7 @@ impl Tools {
             "tool.pan" => tool(Tool::Pan),
             "tool.zoom" => tool(Tool::Zoom),
             "tool.rotate_view" => tool(Tool::RotateView),
+            "tool.crop" => tool(Tool::Crop),
             _ => None,
         };
         if let Some(t) = pick {
@@ -846,6 +881,10 @@ impl Tools {
                     hist.redo()?;
                 }
             }
+            "edit.free_transform" => {
+                self.finish(hist, view);
+                self.transform_start(hist);
+            }
             "tool.cancel" => self.cancel(hist, view),
             "tool.finish" => self.finish(hist, view),
             _ => return Ok(false),
@@ -874,7 +913,7 @@ impl Tools {
                 self.hover = Some((at.x, at.y));
                 if self.holds(*pointer, *button) {
                     self.drag_to(hist, view, (at.x, at.y));
-                    self.release(hist, view);
+                    self.drag_end(hist, view);
                 }
             }
             Input::Wheel { dx, dy, lines, x, y, .. } => self.wheel(view, *dx, *dy, *lines, (*x, *y))?,
@@ -884,7 +923,7 @@ impl Tools {
                 self.hover = None;
             }
             Input::FocusLost | Input::Deactivated | Input::ModalOpened => {
-                self.cancel(hist, view);
+                self.interrupt(hist, view);
                 self.space = false;
                 self.mods = Mods::NONE;
                 self.end_temp(true);
@@ -915,6 +954,7 @@ impl Tools {
                     let _ = hist.cancel();
                 }
             }
+            Gesture::Xform(_) | Gesture::Crop(_) => {}
             Gesture::Guide { index, old, .. } => {
                 let mut g = view.guides().to_vec();
                 if let Some(slot) = g.get_mut(index) {
@@ -934,6 +974,29 @@ impl Tools {
         self.refresh(hist, view);
     }
 
+    /// Ends the drag under way: a session's drag (the session stays open), else the gesture.
+    fn drag_end(&mut self, hist: &mut History, view: &mut View) {
+        match self.gesture.as_mut() {
+            Some(Gesture::Xform(xf)) => xf.drag = None,
+            Some(Gesture::Crop(_)) => self.crop_up(hist),
+            _ => self.release(hist, view),
+        }
+    }
+
+    /// Interrupted (focus lost, deactivated, a modal dialog, a second pointer): a session's drag goes back to
+    /// where it started (the session stays open); any other gesture is cancelled.
+    fn interrupt(&mut self, hist: &mut History, view: &mut View) {
+        match self.gesture.as_mut() {
+            Some(Gesture::Xform(_)) | Some(Gesture::Crop(_)) => {
+                self.session_undrag(hist);
+                if self.temp.is_some_and(|t| t.2) {
+                    self.end_temp(true);
+                }
+            }
+            _ => self.cancel(hist, view),
+        }
+    }
+
     /// The pointer and button the gesture under way is held by.
     fn holds(&self, pointer: u32, button: Button) -> bool {
         match &self.gesture {
@@ -949,12 +1012,12 @@ impl Tools {
             match g.pointer() {
                 // a press of another pointer interrupts
                 Some(q) if q != pointer => {
-                    self.cancel(hist, view);
+                    self.interrupt(hist, view);
                     return;
                 }
                 // a second press of the same pointer: the release was missed
                 Some(_) => {
-                    self.release(hist, view);
+                    self.drag_end(hist, view);
                 }
                 None => {}
             }
@@ -983,6 +1046,11 @@ impl Tools {
         if button != Button::Primary {
             return;
         }
+        match &self.gesture {
+            Some(Gesture::Xform(_)) => return self.xf_down(hist, view, pointer, p, clicks),
+            Some(Gesture::Crop(_)) => return self.crop_down(hist, view, pointer, p, clicks),
+            _ => {}
+        }
         match self.active_tool() {
             Tool::Pan => {
                 self.gesture = Some(Gesture::Pan { pointer, button, last: p, start: ViewAt::of(view) });
@@ -991,6 +1059,7 @@ impl Tools {
             Tool::RotateView => self.rotate_down(hist, view, pointer, p, clicks),
             Tool::Move => self.move_down(hist, view, pointer, p),
             Tool::Marquee | Tool::Lasso | Tool::Wand => self.select_down(hist, view, pointer, p, clicks),
+            Tool::Crop => self.crop_down(hist, view, pointer, p, clicks),
         }
     }
 
@@ -1007,7 +1076,7 @@ impl Tools {
         };
         if g.pointer().is_some() && buttons & bit == 0 {
             // the release was missed: end where the pointer was last held
-            self.release(hist, view);
+            self.drag_end(hist, view);
             return;
         }
         for s in samples {
@@ -1033,6 +1102,8 @@ impl Tools {
             Gesture::Marquee { .. } | Gesture::Lasso { .. } | Gesture::Polygon { .. } => self.select_drag(view, p),
             Gesture::Moving { .. } => self.move_drag(hist, view, p),
             Gesture::Guide { .. } => self.guide_drag(view, p),
+            Gesture::Xform(_) => self.xf_drag(hist, view, p),
+            Gesture::Crop(_) => self.crop_drag(view, p),
         }
     }
 
@@ -1045,6 +1116,8 @@ impl Tools {
             Gesture::Marquee { .. } | Gesture::Lasso { .. } | Gesture::Polygon { .. } => self.select_up(hist, view, g),
             Gesture::Moving { .. } => self.move_up(hist, g),
             Gesture::Guide { .. } => self.guide_up(view, g),
+            Gesture::Xform(xf) => self.xf_commit(hist, *xf),
+            Gesture::Crop(cr) => self.crop_commit(hist, *cr),
         }
         if self.temp.is_some_and(|t| t.2) {
             self.end_temp(true);
@@ -1123,7 +1196,13 @@ impl Tools {
             }
             BK_K_ESCAPE if down => self.cancel(hist, view),
             BK_K_RETURN | BK_K_KP_ENTER if down => {
-                if matches!(self.gesture, Some(Gesture::Polygon { .. })) {
+                let session = |g: &Gesture| match g {
+                    Gesture::Polygon { .. } => true,
+                    Gesture::Xform(x) => x.drag.is_none(),
+                    Gesture::Crop(c) => c.drag.is_none(),
+                    _ => false,
+                };
+                if self.gesture.as_ref().is_some_and(session) {
                     self.finish(hist, view);
                 }
             }
@@ -1135,7 +1214,9 @@ impl Tools {
                     }
                 }
             }
-            BK_K_LEFT | BK_K_RIGHT | BK_K_UP | BK_K_DOWN if down && self.gesture.is_none() => {
+            BK_K_LEFT | BK_K_RIGHT | BK_K_UP | BK_K_DOWN
+                if down && matches!(self.gesture, None | Some(Gesture::Xform(_)) | Some(Gesture::Crop(_))) =>
+            {
                 let g = &self.settings.options.general;
                 let n = if self.mods.contains(Mods::SHIFT) { g.big_nudge } else { g.nudge } as i32;
                 let (dx, dy) = match key {
@@ -1144,24 +1225,33 @@ impl Tools {
                     BK_K_UP => (0, -n),
                     _ => (0, n),
                 };
-                self.nudge(hist, dx, dy);
+                if self.gesture.is_some() {
+                    self.session_nudge(hist, dx, dy);
+                } else {
+                    self.nudge(hist, dx, dy);
+                }
             }
             _ => {}
         }
         Ok(())
     }
 
-    /// Runs one change as a step (it names itself): a [`ToolEvent::StepMade`] when it changed the document or the
-    /// selection, a [`ToolEvent::Refused`] when it failed.
+    /// Runs one change as one step named `name` (however many commands it makes): a [`ToolEvent::StepMade`] when it
+    /// changed the document or the selection, a [`ToolEvent::Refused`] (and nothing changed) when it failed.
     fn change(&mut self, hist: &mut History, name: &str, f: impl FnOnce(&mut History) -> Result<(), ImagingError>) {
         let before = state_of(hist.document());
+        hist.begin(name);
         match f(hist) {
             Ok(()) => {
+                let _ = hist.end();
                 if state_of(hist.document()) != before {
                     self.events.push_back(ToolEvent::StepMade(name.to_string()));
                 }
             }
-            Err(e) => self.events.push_back(ToolEvent::Refused(e.to_string())),
+            Err(e) => {
+                let _ = hist.cancel();
+                self.events.push_back(ToolEvent::Refused(e.to_string()));
+            }
         }
     }
 
@@ -1201,6 +1291,9 @@ impl Tools {
     }
 
     fn overlay(&self, view: &View) -> Vec<Overlay> {
+        if let Some(v) = self.session_overlay(view) {
+            return v;
+        }
         match &self.gesture {
             Some(g) => self.gesture_overlay(view, g),
             None => Vec::new(),
@@ -1208,6 +1301,9 @@ impl Tools {
     }
 
     fn want_cursor(&self, hist: &History, view: &View) -> ToolCursor {
+        if let Some(c) = self.session_cursor(view) {
+            return c;
+        }
         match &self.gesture {
             Some(Gesture::Pan { .. }) => return ToolCursor::Grabbing,
             Some(Gesture::Moving { .. }) => return ToolCursor::Move,
@@ -1226,6 +1322,7 @@ impl Tools {
                 }
             }
             Tool::RotateView => ToolCursor::Rotate,
+            Tool::Crop => ToolCursor::Crosshair,
             Tool::Move => {
                 if let Some(g) = self.hover.and_then(|p| self.guide_at(view, p)) {
                     return match view.guides()[g] {
@@ -1300,6 +1397,8 @@ impl Gesture {
             | Gesture::Moving { pointer, .. }
             | Gesture::Guide { pointer, .. } => Some(*pointer),
             Gesture::Polygon { .. } => None,
+            Gesture::Xform(x) => x.drag.as_ref().map(|d| d.pointer),
+            Gesture::Crop(c) => c.drag.as_ref().map(|d| d.pointer),
         }
     }
 }

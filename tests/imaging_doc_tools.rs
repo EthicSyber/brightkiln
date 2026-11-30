@@ -1160,3 +1160,344 @@ fn the_overlay_follows_the_gesture() {
     assert!(!changed(&plain, &v.render(&d).unwrap()).is_empty());
     let _ = Rect { x: 0, y: 0, w: 1, h: 1 };
 }
+
+// ------------------------------------------------------------------ free transform (3c2)
+
+use brightkiln::imaging::doc::Resampling;
+use brightkiln::imaging::resample::{Projective, Sampler};
+
+fn quad_map(rect: [f64; 4], q: [(f64, f64); 4]) -> Projective {
+    Projective::quad(rect, q.map(|p| [p.0, p.1])).unwrap()
+}
+
+fn near(a: [(f64, f64); 4], b: [(f64, f64); 4]) -> bool {
+    a.iter().zip(&b).all(|(p, q)| (p.0 - q.0).abs() < 1e-6 && (p.1 - q.1).abs() < 1e-6)
+}
+
+impl Rig {
+    fn command(&mut self, name: &str) {
+        assert!(self.tools.run_command(&mut self.hist, &mut self.view, name).unwrap(), "{name}");
+    }
+
+    /// Starts a free transform of the card.
+    fn transform_card(&mut self) {
+        self.tools.set_layer(Some(self.ids[1]));
+        self.command("edit.free_transform");
+        assert_eq!(self.tools.transform_quad(), Some([(20.0, 20.0), (60.0, 20.0), (60.0, 50.0), (20.0, 50.0)]));
+    }
+
+    /// Commits the transform with Enter and expects the card mapped from its box to `q`.
+    fn commit_card(&mut self, want: [(f64, f64); 4]) {
+        let q = self.tools.transform_quad().unwrap();
+        assert!(near(q, want), "{q:?} {want:?}");
+        // the preview: the card mapped bilinearly
+        let mut pv = self.hist.document().clone();
+        pv.transform(
+            self.ids[1],
+            &quad_map([20.0, 20.0, 40.0, 30.0], q),
+            &Resampling::with(Sampler::Bilinear),
+            Parts::Both,
+        )
+        .unwrap();
+        assert!(self.tools.shown(&self.hist) == &pv, "the preview differs");
+        self.key(BK_K_RETURN, N);
+        assert!(!self.tools.busy());
+        self.want
+            .transform(self.ids[1], &quad_map([20.0, 20.0, 40.0, 30.0], q), &Resampling::default(), Parts::Both)
+            .unwrap();
+        assert_eq!(self.steps(), ["free transform"]);
+        self.check();
+    }
+}
+
+#[test]
+fn free_transform_scales_by_its_handles() {
+    each_look(|r| {
+        r.transform_card();
+        assert!(!r.view.overlay().is_empty());
+        // a corner: the opposite one stays
+        r.drag((60.0, 50.0), (80.0, 65.0), N);
+        assert!(r.tools.busy(), "the transform stays open after a drag");
+        r.commit_card([(20.0, 20.0), (80.0, 20.0), (80.0, 65.0), (20.0, 65.0)]);
+        // Alt from the centre, then Shift keeping the proportions too, changed midway
+        r.transform_card_again([(20.0, 20.0), (80.0, 20.0), (80.0, 65.0), (20.0, 65.0)]);
+    });
+}
+
+impl Rig {
+    fn transform_card_again(&mut self, _: [(f64, f64); 4]) {
+        // the card is now 60 x 45 at (20, 20): a fresh transform's box is its content
+        self.tools.set_layer(Some(self.ids[1]));
+        self.command("edit.free_transform");
+        let q0 = self.tools.transform_quad().unwrap();
+        let (x0, y0, x1, y1) = (q0[0].0, q0[0].1, q0[2].0, q0[2].1);
+        let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        self.press((x1, y0), Mods::ALT);
+        self.move_to((x1 + 10.0, y0 - 5.0), Mods::ALT);
+        let (hw, hh) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
+        let (s, t) = ((hw + 10.0) / hw, (hh + 5.0) / hh);
+        let q = self.tools.transform_quad().unwrap();
+        assert!(near(
+            q,
+            [
+                (mx - s * hw, my - t * hh),
+                (mx + s * hw, my - t * hh),
+                (mx + s * hw, my + t * hh),
+                (mx - s * hw, my + t * hh)
+            ]
+        ));
+        self.move_to((x1 + 10.0, y0 - 5.0), Mods::ALT | Mods::SHIFT);
+        self.release((x1 + 10.0, y0 - 5.0), Mods::ALT | Mods::SHIFT);
+        let m = (s + t) / 2.0;
+        let want = [
+            (mx - m * hw, my - m * hh),
+            (mx + m * hw, my - m * hh),
+            (mx + m * hw, my + m * hh),
+            (mx - m * hw, my + m * hh),
+        ];
+        let q = self.tools.transform_quad().unwrap();
+        assert!(near(q, want), "{q:?}");
+        self.key(BK_K_RETURN, N);
+        self.want
+            .transform(self.ids[1], &quad_map([x0, y0, x1 - x0, y1 - y0], q), &Resampling::default(), Parts::Both)
+            .unwrap();
+        self.check();
+    }
+}
+
+#[test]
+fn free_transform_moves_turns_and_distorts() {
+    each_look(|r| {
+        // inside moves; arrows too
+        r.transform_card();
+        r.drag((30.0, 30.0), (45.0, 40.0), N);
+        r.key(brightkiln::keys::BK_K_RIGHT, N);
+        r.key(brightkiln::keys::BK_K_RIGHT, Mods::SHIFT);
+        r.commit_card([(46.0, 30.0), (86.0, 30.0), (86.0, 60.0), (46.0, 60.0)]);
+        r.hist.undo().unwrap();
+        r.want.undo().unwrap();
+        // outside turns about the pivot, Shift snaps
+        r.transform_card();
+        r.press((80.0, 35.0), N);
+        r.move_to((40.0, 74.0), N);
+        r.move_to((41.0, 75.0), Mods::SHIFT);
+        r.release((41.0, 75.0), Mods::SHIFT);
+        let t = |p: (f64, f64)| {
+            let a = Affine::rotate_about(90.0, 40.0, 35.0);
+            a.apply(p.0, p.1)
+        };
+        r.commit_card([t((20.0, 20.0)), t((60.0, 20.0)), t((60.0, 50.0)), t((20.0, 50.0))]);
+        r.hist.undo().unwrap();
+        r.want.undo().unwrap();
+        // the pivot moved first, then a turn about it
+        r.transform_card();
+        r.drag((40.0, 35.0), (20.0, 20.0), N);
+        r.press((80.0, 20.0), N);
+        r.move_to((20.0, 80.0), Mods::SHIFT);
+        r.release((20.0, 80.0), Mods::SHIFT);
+        let t = |p: (f64, f64)| Affine::rotate_about(90.0, 20.0, 20.0).apply(p.0, p.1);
+        r.commit_card([t((20.0, 20.0)), t((60.0, 20.0)), t((60.0, 50.0)), t((20.0, 50.0))]);
+        r.hist.undo().unwrap();
+        r.want.undo().unwrap();
+        // the primary modifier distorts a corner alone: a perspective
+        r.transform_card();
+        r.drag((20.0, 50.0), (10.0, 62.0), Mods::CTRL);
+        r.drag((60.0, 50.0), (66.0, 58.0), N); // a distorted box's corners move alone
+        r.commit_card([(20.0, 20.0), (60.0, 20.0), (66.0, 58.0), (10.0, 62.0)]);
+        // edges
+        r.hist.undo().unwrap();
+        r.want.undo().unwrap();
+        r.transform_card();
+        r.drag((60.0, 35.0), (70.0, 37.0), N);
+        r.drag((45.0, 20.0), (46.0, 25.0), Mods::ALT);
+        r.commit_card([(20.0, 25.0), (70.0, 25.0), (70.0, 45.0), (20.0, 45.0)]);
+    });
+}
+
+#[test]
+fn free_transform_is_cancelled_interrupted_and_committed() {
+    each_look(|r| {
+        // Escape: nothing changed
+        r.transform_card();
+        r.drag((60.0, 50.0), (90.0, 70.0), N);
+        assert!(r.tools.shown(&r.hist) != r.hist.document());
+        r.key(BK_K_ESCAPE, N);
+        assert!(!r.tools.busy());
+        assert!(r.tools.shown(&r.hist) == r.hist.document());
+        assert!(r.steps().is_empty());
+        r.check();
+        // an interruption puts back the drag, the transform stays open
+        r.transform_card();
+        r.drag((60.0, 50.0), (70.0, 60.0), N);
+        r.press((30.0, 30.0), N);
+        r.move_to((50.0, 50.0), N);
+        r.send(Input::FocusLost);
+        assert!(r.tools.busy());
+        let p = r.at((70.0, 40.0));
+        r.send(Input::Down {
+            pointer: 3,
+            device: Device::Pen,
+            button: Button::Primary,
+            at: Sample::at(p.0, p.1, 0.0),
+            mods: N,
+        });
+        // a tool chosen commits it
+        r.command("tool.marquee");
+        assert!(!r.tools.busy());
+        r.want
+            .transform(
+                r.ids[1],
+                &quad_map([20.0, 20.0, 40.0, 30.0], [(20.0, 20.0), (70.0, 20.0), (70.0, 60.0), (20.0, 60.0)]),
+                &Resampling::default(),
+                Parts::Both,
+            )
+            .unwrap();
+        r.check();
+        // undo with a transform open cancels it
+        r.transform_card_at();
+        r.command("edit.undo");
+        assert!(!r.tools.busy());
+        r.check();
+        // what is selected of a pixel layer
+        r.tools.set_tool(Tool::Marquee);
+        r.drag((25.0, 25.0), (45.0, 40.0), N);
+        r.want
+            .select(SelectOp::Rect { x: 25.0, y: 25.0, w: 20.0, h: 15.0, antialias: false }, Combine::Replace)
+            .unwrap();
+        r.tools.set_layer(Some(r.ids[0]));
+        r.command("edit.free_transform");
+        assert_eq!(r.tools.transform_quad(), Some([(25.0, 25.0), (45.0, 25.0), (45.0, 40.0), (25.0, 40.0)]));
+        r.drag((45.0, 40.0), (55.0, 45.0), N);
+        // a double click inside commits
+        let (p, t) = (r.at((30.0, 30.0)), r.tick());
+        for k in 0..2 {
+            r.send(Input::press(p.0, p.1, t + k as f64 * 0.1, N));
+            r.send(Input::release(p.0, p.1, t + k as f64 * 0.1 + 0.05, N));
+        }
+        assert!(!r.tools.busy());
+        let m = quad_map([25.0, 25.0, 20.0, 15.0], [(25.0, 25.0), (55.0, 25.0), (55.0, 45.0), (25.0, 45.0)]);
+        r.want.transform_selected(r.ids[0], false, &m, &Resampling::default()).unwrap();
+        r.check();
+        // nothing to transform, or no layer
+        r.tools.set_layer(None);
+        r.command("edit.free_transform");
+        assert!(r.events().iter().any(|e| matches!(e, ToolEvent::Refused(_))));
+        assert!(!r.tools.busy());
+    });
+}
+
+impl Rig {
+    fn transform_card_at(&mut self) {
+        self.tools.set_layer(Some(self.ids[1]));
+        self.command("edit.free_transform");
+        assert!(self.tools.busy());
+        let q = self.tools.transform_quad().unwrap();
+        let c = ((q[0].0 + q[2].0) / 2.0, (q[0].1 + q[2].1) / 2.0);
+        self.drag(c, (c.0 + 10.0, c.1), N);
+    }
+}
+
+// ------------------------------------------------------------------ crop (3c2)
+
+/// What a crop of a box (centre, size, turn) does, as the documentation says.
+fn crop_cmds(h: &mut History, centre: (f64, f64), w: u32, hh: u32, theta: f64, delete: bool) {
+    h.begin("crop");
+    let mut c = centre;
+    if theta != 0.0 {
+        let (dw, dh) = (h.document().width(), h.document().height());
+        let t = Affine::rotate_about((-theta).rem_euclid(360.0), dw as f64 / 2.0, dh as f64 / 2.0);
+        let b = t.bounds(dw, dh).unwrap();
+        c = t.then(&Affine::translate(-(b.x as f64), -(b.y as f64))).apply(c.0, c.1);
+        h.rotate(-theta, &Resampling::default()).unwrap();
+    }
+    let r = Rect {
+        x: (c.0 - w as f64 / 2.0).round() as i32,
+        y: (c.1 - hh as f64 / 2.0).round() as i32,
+        w: w as i32,
+        h: hh as i32,
+    };
+    h.crop(r, delete).unwrap();
+    h.end().unwrap();
+}
+
+#[test]
+fn crop_boxes_are_drawn_changed_and_committed() {
+    each_look(|r| {
+        r.tools.set_tool(Tool::Crop);
+        r.drag((10.4, 10.2), (70.6, 50.4), N);
+        assert_eq!(r.tools.crop_box(), Some(((40.5, 30.0), 61, 40, 0.0)));
+        assert!(r.view.overlay().iter().any(|o| matches!(o, Overlay::Shade { .. })));
+        // a corner, then Shift keeping the proportions; inside moves on whole pixels
+        r.drag((71.0, 50.0), (81.2, 60.3), N);
+        assert_eq!(r.tools.crop_box(), Some(((45.5, 35.0), 71, 50, 0.0)));
+        // 81 x 52 kept at the proportions of 71 x 50: the larger factor, 81 / 71
+        r.drag((81.0, 60.0), (91.0, 62.0), Mods::SHIFT);
+        assert_eq!(r.tools.crop_box(), Some(((50.5, 38.5), 81, 57, 0.0)));
+        r.drag((50.0, 40.0), (47.4, 38.6), N);
+        assert_eq!(r.tools.crop_box(), Some(((47.5, 37.5), 81, 57, 0.0)));
+        // an edge
+        r.drag((47.5, 9.0), (47.5, 5.0), N);
+        assert_eq!(r.tools.crop_box(), Some(((47.5, 35.5), 81, 61, 0.0)));
+        r.key(BK_K_RETURN, N);
+        crop_cmds(&mut r.want, (47.5, 35.5), 81, 61, 0.0, true);
+        assert_eq!(r.steps(), ["crop"]);
+        r.check();
+        r.hist.undo().unwrap();
+        r.want.undo().unwrap();
+        // Escape drops the box; a click without one makes none
+        r.drag((10.0, 10.0), (50.0, 50.0), N);
+        r.key(BK_K_ESCAPE, N);
+        assert!(!r.tools.busy());
+        r.click((30.0, 30.0), N);
+        assert!(!r.tools.busy());
+        r.check();
+        // kept pixels, a double click inside
+        let mut o = r.tools.options().clone();
+        o.crop.delete = false;
+        r.tools.set_options(o).unwrap();
+        r.drag((20.0, 20.0), (100.0, 80.0), N);
+        let (p, t) = (r.at((50.0, 50.0)), r.tick());
+        for k in 0..2 {
+            r.send(Input::press(p.0, p.1, t + k as f64 * 0.1, N));
+            r.send(Input::release(p.0, p.1, t + k as f64 * 0.1 + 0.05, N));
+        }
+        crop_cmds(&mut r.want, (60.0, 50.0), 80, 60, 0.0, false);
+        r.check();
+    });
+}
+
+#[test]
+fn crop_boxes_turn_and_straighten() {
+    each_look(|r| {
+        r.tools.set_tool(Tool::Crop);
+        r.drag((20.0, 20.0), (100.0, 70.0), N);
+        // outside turns about the box's centre, Shift snaps
+        let c = (60.0, 45.0);
+        let a = Affine::rotate_about(-20.0, c.0, c.1).apply(110.0, 45.0);
+        r.press((110.0, 45.0), N);
+        r.move_to(a, N);
+        r.move_to(a, Mods::SHIFT);
+        r.release(a, Mods::SHIFT);
+        let (centre, w, h, theta) = r.tools.crop_box().unwrap();
+        assert_eq!((centre, w, h), (c, 80, 50));
+        assert!((theta + 15.0).abs() < 1e-9, "{theta}");
+        r.key(BK_K_RETURN, N);
+        crop_cmds(&mut r.want, c, 80, 50, theta, true);
+        r.check();
+        r.hist.undo().unwrap();
+        r.want.undo().unwrap();
+        // the primary modifier draws a line to straighten: a level line, the box the whole canvas
+        r.drag((10.0, 10.0), (60.0, 20.0), Mods::CTRL);
+        let (centre, w, h, theta) = r.tools.crop_box().unwrap();
+        assert_eq!((centre, w, h), ((60.0, 45.0), 120, 90));
+        assert!((theta - 10f64.atan2(50.0).to_degrees()).abs() < 1e-6);
+        assert!(r.view.overlay().iter().all(|o| !matches!(o, Overlay::Path { closed: false, .. })));
+        // an upright line straightens to vertical
+        r.drag((30.0, 10.0), (36.0, 80.0), Mods::CTRL);
+        let (_, _, _, theta2) = r.tools.crop_box().unwrap();
+        assert!((theta2 - (70f64.atan2(6.0).to_degrees() - 90.0)).abs() < 1e-6, "{theta2}");
+        r.command("tool.finish");
+        crop_cmds(&mut r.want, (60.0, 45.0), 120, 90, theta2, true);
+        r.check();
+    });
+}

@@ -1,5 +1,5 @@
 #![no_main]
-//! The tool controller (0.34 3c1): fuzzed sequences of pointer, pen, wheel, key, modifier and interruption events,
+//! The tool controller (0.34 3c1, 3c2: free transform and crop): fuzzed sequences of pointer, pen, wheel, key, modifier and interruption events,
 //! commands, tool and option changes, through views of fuzzed scale, zoom, rotation and mirror. Every event is
 //! taken (the values are in range), no step is left open between gestures, the overlay draws, a script recorded
 //! from the start plays back to the same document, and undoing every step gets the first document back.
@@ -14,7 +14,7 @@ use brightkiln::keys::{BK_K_BACKSPACE, BK_K_DOWN, BK_K_ESCAPE, BK_K_LEFT, BK_K_R
 use brightkiln::ui::Platform;
 use libfuzzer_sys::fuzz_target;
 
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 24] = [
     "tool.move",
     "tool.marquee",
     "tool.marquee_shape",
@@ -24,6 +24,8 @@ const COMMANDS: [&str; 22] = [
     "tool.pan",
     "tool.zoom",
     "tool.rotate_view",
+    "tool.crop",
+    "edit.free_transform",
     "view.zoom_in",
     "view.zoom_out",
     "view.fit",
@@ -133,6 +135,7 @@ fuzz_target!(|data: &[u8]| {
                 o.wand.merged = a & 16 == 16;
                 o.wand.tolerance = b as f32;
                 o.general.drag_threshold = (c % 8) as f64;
+                o.crop.delete = c & 8 == 8;
                 tools.set_options(o).unwrap();
                 continue;
             }

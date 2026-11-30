@@ -274,7 +274,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    cursor's row or item. 3c the tool controller (events to commands, headless), in four tarballs (from 4944b17): 3c1 the
    controller's core, the event model, commands, overlays, view rotation and flip, the view tools, the selection
    tools, the move tool and guides, fuzz `tool_events`: **Done**; 3c2 free transform (handles, perspective, a live
-   preview) and crop with straighten; 3c3 painting (brush and eraser with pen pressure through a curve and smoothed
+   preview) and crop with straighten: **Done**; 3c3 painting (brush and eraser with pen pressure through a curve and smoothed
    strokes, the stroke latency bench), eyedropper, fill, gradient, text; 3c4 C, Python, the docs and the demo. 3c1
    and 3c2 in one chat, 3c3 and 3c4 in a fresh one. Choices made for 3c (from 4944b17): `Tools` holds no document or
    view (each call takes the `History` and the `View`), its events polled; view rotation and flip go into `View`
@@ -295,7 +295,14 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    a selection moves what is selected of a pixel layer (the layer otherwise); arrows make a step a press (no
    merging); the overlay's points are put on pixel centres (odd widths), solid lines end square, ants are dashes of
    four line widths by distance along the line with the view's phase; a turned view draws the bounds and guides as
-   overlay lines; `Tools::finish` / `cancel` end a gesture before the app changes the history itself.
+   overlay lines; `Tools::finish` / `cancel` end a gesture before the app changes the history itself. Made in 3c2:
+   free transform and crop are sessions (`Gesture::Xform`, `Gesture::Crop`) open across clicks, committed by Enter,
+   a double click inside, a tool chosen or `finish`, cancelled by Escape or undo; corner drags of a parallelogram
+   scale in the box's own axes (from the opposite corner, or Alt the centre), of a distorted box move the corner
+   alone; the pivot is carried with the box when it scales (not when moved or turned); the preview maps the layer
+   bilinearly on every change (the whole layer); a crop box keeps whole-pixel sides and, unturned, whole-pixel
+   corners; a straightening line turns the box by its angle to the nearer axis (within ±45°); several commands one
+   step through `change` (begin and end around them).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -304,7 +311,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3c2** (free transform, crop) in this chat, then 3c3 and 3c4 in a fresh one; `scripts/test_all.sh` once
+Next: **3c3** (painting, eyedropper, fill, gradient, text) and 3c4 (C, Python, docs, demo) in a fresh chat; `scripts/test_all.sh` once
 piece 3 is done (after 3c4).
 
 ## How pieces go (from 0.33)
@@ -604,7 +611,11 @@ Carried as they were at the release; the imaging points are where the editor may
   are drawn after the view is put together on every call (no cache). Moving what is selected twice composites twice
   (no floating selection, as 2d2), each arrow press a step of its own. Guides are dragged but not made (rulers, 5a),
   and nothing snaps to them or to the canvas. Gestures of two pointers (pinch to zoom or turn) cancel what is under
-  way rather than doing anything. Left open for 3c and later (not built): clone and heal, smudge, warp and liquify,
+  way rather than doing anything. 3c2: a free transform's preview maps the whole layer again on every pointer move
+  (no low-resolution or partial preview, no thread); there are no numeric fields (width, height, angle by number:
+  5a's options bar), no warp, skew by edges or flip handles; a crop box has no fixed ratio or size option and a
+  straightened canvas box keeps the transparent corners (no largest inner box); the crop is not previewed turned (the
+  box turns on the screen). Left open for 3c and later (not built): clone and heal, smudge, warp and liquify,
   quick mask, editing text in place with an IME, rulers (5a).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short

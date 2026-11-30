@@ -1,4 +1,4 @@
-# piece 3c1 (0.34): the tool controller's core (Rust), turned and mirrored views, overlays.
+# piece 3c2 (0.34): free transform and crop in the tool controller (Rust).
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
