@@ -15,7 +15,7 @@ until piece 5 makes the windowed app. Choices made: documents are 8 or 16 bits (
 OpenRaster and PSD in and out, PSD's flattened image also through `imaging::decode` (read only); colour management
 applies ICC matrix/TRC profiles; text layers now (one font, size and colour, several lines; redrawn with whatever
 text engine brightkiln has, so 0.35 changes their pixels on purpose); adjustment layers and clipping masks in 1a;
-pen pressure in the library and scripts only (winit 0.29 gives none); encryption of zip archives is for 0.46.
+pen pressure in the library and scripts only (winit 0.29 gives none); encryption of zip archives is for 0.48.
 Choices made for 1b (from f8cc856): `.bkimage` previews are a 256-pixel thumbnail by default (`none` and `full` as
 options); exports to formats without alpha flatten onto a background option (white by default: JPEG's own `alpha`
 option, PFM onto white); each layer to its own file is canvas-sized by default (`trim` for its own rectangle),
@@ -314,6 +314,11 @@ Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 
 Next: **3c3** (painting, eyedropper, fill, gradient, text) and 3c4 (C, Python, docs, demo) in a fresh chat; `scripts/test_all.sh` once
 piece 3 is done (after 3c4).
 
+Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
+data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
+0.38, every later version moves up by two (III and IV at 0.57 and 0.58, V under "Then"). 0.35's proposal must cover
+the rich-text style model aligned one to one with CSS properties (font, size, weight, style, colour, decoration).
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with
@@ -411,7 +416,7 @@ Carried as they were at the release; the imaging points are where the editor may
   are not changed in place: copy entries with `add_raw` into a new one. C and Python write archives in memory only
   (`bk_zip_writer_save` writes the finished bytes; no streaming entries, which are Rust's `add_from`), and their
   entry options have no raw extra fields; a C reader made from bytes copies them. Methods besides stored and
-  deflated, and encryption, are for 0.46 (entries keep what they need). The option text of `EntryOptions` and
+  deflated, and encryption, are for 0.48 (entries keep what they need). The option text of `EntryOptions` and
   `ZipLimits` lives in `imaging::batch::text::zip`, with the other option sets' text machinery.
 - 1b2b: masks baked into alpha round once (the renderer multiplies coverage unrounded), so a file can draw one
   level away where a mask was; each baking with a backdrop merges everything below in its isolated stack, so an

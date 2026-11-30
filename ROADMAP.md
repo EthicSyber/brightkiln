@@ -70,58 +70,78 @@ Each version is about five pieces, agreed at its start; the order can change as 
   applied) and the image browser; 5 the app, its demo in the three languages, and the release.
 - **0.35.0, Type I**: brightkiln's own text engine: an in-house TrueType/OpenType reader and rasterizer replacing the
   outside one, kerning, line breaking and wrapping, rich text (runs of fonts, sizes, colours and styles), and the same
-  pixels on the software and GPU renderers; bk_sans gains accented Latin, Greek, Cyrillic and symbols.
+  pixels on the software and GPU renderers; bk_sans gains accented Latin, Greek, Cyrillic and symbols. Its rich-text
+  style model (font, size, weight, style, colour, decoration) maps one to one onto CSS properties, so Web Kiln II's
+  computed values and Web Kiln III's rendering plug straight in, and UI rich text can later take a small HTML subset
+  as markup.
 - **0.36.0, consolidation**: a pass over the whole library after the editor and the text engine: every guide, the
   tutorial and the references brought up to date, and older APIs brought into line with the conventions set since
   (naming, options as text, controls, errors), with the demos refreshed.
-- **0.37.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node
+- **0.37.0, Web Kiln I: HTML, CSS and URLs as data**: HTML parsed to the WHATWG HTML Standard: the full tokenizer
+  and every tree-construction insertion mode, including the adoption agency algorithm, foster parenting, `<template>`,
+  foreign content (SVG, MathML) and fragment parsing in a context; all named character references; encoding sniffing
+  (BOM, `<meta>`, transport) with the WHATWG Encoding Standard's decoders, the CJK multi-byte ones included; the
+  standard serializer, so parse, write and parse again give the same tree. CSS Syntax Level 3 (tokenizer and parser)
+  and Selectors Level 4 matching for `query` and `query_all`; the WHATWG URL Standard (parsing, relative resolution,
+  percent-encoding). HTML a data format behind an `html` feature on data's `Document` and `Event`, from Rust, C and
+  Python, the rest in `brightkiln::web`. Proven by the whole html5lib-tests suite and the Web Platform Tests subsets
+  for selectors and URLs, used as test data only; fuzz targets for each parser; limits on depth and size against
+  hostile input.
+- **0.38.0, Web Kiln II: pages and sites from code**: elements, attributes and stylesheets as objects; CSS as objects
+  (rules, the cascade, specificity, computed values for the common properties); components and templates; an
+  allowlist HTML sanitizer for untrusted input; a static site builder (pages, navigation, checked links, a sitemap)
+  with assets made through imaging (responsive image sets, sprite sheets with their CSS, favicons). brightkiln's own
+  docs site is built from `docs/*.md` with it, along with HTML reports of golden-image failures, fuzz runs and
+  benches.
+- **0.39.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node
   graph editing, as widgets and as data, shared by animation, video, materials and effects.
-- **0.38.0, Type II**: the bk_sans family grows (weights, italic) and gains a monospaced companion, bk_mono; fontgen
+- **0.40.0, Type II**: the bk_sans family grows (weights, italic) and gains a monospaced companion, bk_mono; fontgen
   learns kerning, ligatures and a variable weight axis; signed-distance-field text for sharp text at any scale and in
   3D scenes; WOFF and WOFF2 fonts, with Brotli in `compress`.
-- **0.39.0, 3D core** (GPU only, tested on a software Vulkan): 3D math, cameras, meshes, the depth buffer, primitives,
+- **0.41.0, 3D core** (GPU only, tested on a software Vulkan): 3D math, cameras, meshes, the depth buffer, primitives,
   picking, `Transform3D` and 3D drawing in the ECS, 3D in a UI viewport.
-- **0.40.0, 3D look**: materials and textures, lights and shadows, environment lighting, transparency, basic
+- **0.42.0, 3D look**: materials and textures, lights and shadows, environment lighting, transparency, basic
   post-processing.
-- **0.41.0, 3D assets**: glTF in and out (on 0.32's JSON), instancing, level of detail, an asset catalogue.
-- **0.42.0, animation**: skeletons and skinning, keyframe clips on 0.37's curves, blending and layers, root motion,
+- **0.43.0, 3D assets**: glTF in and out (on 0.32's JSON), instancing, level of detail, an asset catalogue.
+- **0.44.0, animation**: skeletons and skinning, keyframe clips on 0.39's curves, blending and layers, root motion,
   inverse kinematics (limbs, look-at, feet and hands on surfaces), animation state machines.
-- **0.43.0 and 0.44.0, modeling**: an editable mesh structure; primitives; vertex, edge and face selection; edit tools
+- **0.45.0 and 0.46.0, modeling**: an editable mesh structure; primitives; vertex, edge and face selection; edit tools
   (extrude, inset, bevel, loop cut, merge); then modifiers (mirror, array, subdivision, booleans), UV unwrapping and
   editing, weight painting for skeletons, and export.
-- **0.45.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
+- **0.47.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
   (slopes, steps, ledges) with a collision-aware follow camera.
-- **0.46.0, compression, encryption and signatures**: more compression methods (bzip2, LZMA/xz, Zstandard; Brotli
-  comes with 0.38) as codecs of their own and as zip methods; in-house cryptographic building blocks (SHA-2, and
+- **0.48.0, compression, encryption and signatures**: more compression methods (bzip2, LZMA/xz, Zstandard; Brotli
+  comes with 0.40) as codecs of their own and as zip methods; in-house cryptographic building blocks (SHA-2, and
   SHA-1 only where old formats need it; AES-GCM and ChaCha20-Poly1305; PBKDF2 and Argon2; X25519 and Ed25519),
   written to run in constant time and checked against the standard test vectors (NIST, RFCs, Wycheproof); encrypted
   zip archives (WinZip AES, and reading the old ZipCrypto); and signatures in use: signed asset packs, save games and
   updates, refusing anything altered.
-- **0.47.0 to 0.49.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
+- **0.49.0 to 0.51.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
   machines, behaviour trees, utility scoring); line of sight and cover; terrain; world streaming and level of detail for
   large open worlds; 3D positional audio and an audio sync for the ECS; a save-game layer on 0.32's data formats
   (versioned saves with migration from older versions, save slots, autosave, and saving only what changed since the last
   save) and saves for very large worlds; dialogue, quests, inventory and stats as data-driven systems; fog of war and
   box selection for many units; networking (deterministic lockstep, which brightkiln's bit-identical rule already suits,
   and client-server replication of ECS state).
-- **0.50.0 and 0.51.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
+- **0.52.0 and 0.53.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
   (patented formats only through an optional external encoder program at run time); clips, cutting, compositing,
-  text, transitions, effects and audio on 0.37's timeline, as a scriptable pipeline; then a video editor in its own
+  text, transitions, effects and audio on 0.39's timeline, as a scriptable pipeline; then a video editor in its own
   window.
-- **0.52.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
+- **0.54.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
   for saves, game data and asset catalogues, mapped to ECS components and Python objects.
-- **0.53.0, Type III**: complex-script shaping, bidirectional text, colour emoji, and font fallback across several
+- **0.55.0, Type III**: complex-script shaping, bidirectional text, colour emoji, and font fallback across several
   fonts.
-- **0.54.0, font editor**: a font editing app reusing the image editor's canvas, editing fontgen's `.glyphs` sources
+- **0.56.0, font editor**: a font editing app reusing the image editor's canvas, editing fontgen's `.glyphs` sources
   live (outlines, metrics, kerning, the weight axis) with instant previews in real text.
-- **0.55.0, Web Kiln**: web documents as another kind of media: parsing HTML and querying it with CSS selectors,
-  building pages and whole sites from code objects instead of writing HTML by hand, CSS as objects, and assets made
-  through imaging; later JavaScript, and perhaps rendering pages. Its placement is still open: HTML as a data format
-  (behind a feature) with the rest in `brightkiln::web`, or all of it in `brightkiln::web` on data's `Document` and
-  `Event`.
+- **0.57.0, Web Kiln III: layout and rendering**: the CSS box model, block and inline layout, flexbox and grid, text
+  through brightkiln's own engine (complex scripts and bidi from 0.55's Type III), pages drawn to surfaces and shown in
+  a UI viewport.
+- **0.58.0, Web Kiln IV: JavaScript**: an in-house ECMAScript engine with the DOM and events bound to Web Kiln's tree.
 
 ## Then
 
+- **Web Kiln V: fetching** (optional): an HTTP client with TLS on 0.48's in-house crypto, so pages can load what they
+  link to.
 - **Editors**: a game editor (scenes, prefabs, an asset browser, play mode, the inspector and outliner of 0.30) and a
   modeling and animation app, both built from the layers above.
 - Together these cover third-person action-adventure, turn-based tactics, open-world role-playing and real-time

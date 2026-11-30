@@ -687,6 +687,8 @@
   Escape, interruptions, commits by tool and double click, the selection's contents, crop boxes drawn, resized,
   moved, turned and straightened against the commands they should make, at every scale, zoom and turn; fuzz
   `tool_events` with both.
+- Roadmap: Web Kiln divided into I to V; HTML, CSS and URLs as data (I) and pages and sites from code (II) brought
+  forward to 0.37 and 0.38; later versions renumbered.
 
 ## 0.33.0 (2026-11-25)
 
