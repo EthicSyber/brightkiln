@@ -57,7 +57,9 @@
  * listed, three frames drawn (view_menu.png, context.png, file_menu.png), the shortcuts written as shortcuts.txt,
  * then changed from text and a colliding change refused. Then (3b2) a layer's properties in a modal dialog: the
  * name typed, the box and the slider changed from the keyboard, OK answered by a dialog that holds while a question
- * stacked over it is answered (dialog.png), then a message of the result (message.png); the events listed.
+ * stacked over it is answered (dialog.png), then a message of the result (message.png); the events listed. Then
+ * (3b2b) colours: a colour dialog at 16 bits answered from its hex and hue fields (its codes, floats and the recent
+ * colours listed), and a picker at 8 bits with presets clicked on its square and a preset (picker.png).
  * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -1607,6 +1609,104 @@ static void editor_dialogs(void) {
     check(bk_ui_free(eu), "free");
 }
 
+static uint32_t ec_part(uint32_t picker, uint32_t which) {
+    uint32_t w = 0;
+    check(bk_ui_color_picker_part(eu, picker, which, &w), "part");
+    return w;
+}
+
+static void ec_click(int x, int y) {
+    bk_ui_pointer_moved(eu, x, y);
+    bk_ui_pointer_button(eu, 1, 1, x, y);
+    bk_ui_pointer_button(eu, 1, 0, x, y);
+}
+
+/* The editor's colours (3b2b): a colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by
+ * the pointer; the colours, the recent colours and a drawn frame. */
+static void editor_colours(void) {
+    uint32_t row, picker, d, p;
+    uint16_t c[4], start[4] = {255, 200, 40, 255}, black[4] = {0, 0, 0, 65535};
+    check(bk_ui_new(520, 420, &eu), "ui");
+    check(bk_ui_set_platform(eu, BK_UI_PLATFORM_OTHER), "platform");
+    BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+    check(bk_ui_add_row(eu, BK_UI_ROOT, &row), "row");
+    check(bk_ui_set_size(eu, row, fill, fill), "size");
+    check(bk_ui_add_color_picker(eu, row, start, 8, &picker), "picker");
+    uint32_t presets[3] = {0xC83C32FFu, 0x3CA05AFFu, 0x286ED2C8u};
+    check(bk_ui_set_color_picker_swatches(eu, picker, presets, 3), "swatches");
+
+    check(bk_ui_color_dialog(eu, "Fill colour", 11, black, 16, &d), "dialog");
+    check(bk_ui_dialog_color_picker(eu, d, &p), "dialog picker");
+    const char *texts[2] = {"#3080c0", "200"};
+    uint32_t which[2] = {BK_UI_PICKER_HEX, BK_UI_PICKER_HUE_FIELD};
+    for (int i = 0; i < 2; i++) {
+        check(bk_ui_focus(eu, ec_part(p, which[i])), "focus");
+        bk_ui_key(eu, BK_K_A, 1, BK_UI_MOD_CTRL);
+        bk_ui_type_text(eu, texts[i], strlen(texts[i]));
+    }
+    bk_ui_key(eu, BK_K_RETURN, 1, 0);
+    float f[4];
+    check(bk_ui_color_picker_value(eu, p, c, NULL), "value");
+    check(bk_ui_color_picker_float(eu, p, f), "floats");
+    BkUiEvent e;
+    while (bk_ui_poll(eu, &e) == 1) {
+        if (e.kind == BK_UI_EVENT_CHANGED) {
+            line("colours: changed (widget %u)", e.widget);
+        } else if (e.kind == BK_UI_EVENT_CLICKED) {
+            line("colours: clicked (widget %u)", e.widget);
+        } else if (e.kind == BK_UI_EVENT_DIALOG_CLOSED) {
+            line("colours: dialog_closed %llu (widget %u)", (unsigned long long)e.data, e.widget);
+        } else {
+            line("colours: event %u (widget %u)", e.kind, e.widget);
+        }
+    }
+    line("colours: fill %u %u %u %u at 16 bits", c[0], c[1], c[2], c[3]);
+    line("colours: as floats %.6f %.6f %.6f %.6f", (double)f[0], (double)f[1], (double)f[2], (double)f[3]);
+    char text[512];
+    size_t n = 0;
+    check(bk_ui_recent_colors_text(eu, (uint8_t *)text, sizeof text - 1, &n), "recent");
+    while (n > 0 && text[n - 1] == '\n') n--;
+    text[n] = 0;
+    for (size_t i = 0; i < n; i++)
+        if (text[i] == '\n') text[i] = ' ';
+    line("colours: recent %s", text);
+    check(bk_ui_remove(eu, d), "remove");
+
+    BkUiRect r;
+    check(bk_ui_layout(eu), "layout");
+    if (bk_ui_rect(eu, ec_part(picker, BK_UI_PICKER_SQUARE), &r) != 1) check(BK_ERR_INVALID, "no square");
+    ec_click(r.x + r.w / 2, r.y + r.h / 2);
+    check(bk_ui_color_picker_value(eu, picker, c, NULL), "value");
+    line("colours: square %u %u %u %u", c[0], c[1], c[2], c[3]);
+    /* The third preset: the swatch row holds old, new, then the presets' row. */
+    uint32_t sw_row = 0, kids[8];
+    size_t nk = 0;
+    check(bk_ui_parent(eu, ec_part(picker, BK_UI_PICKER_NEW), &sw_row), "parent");
+    check(bk_ui_children(eu, sw_row, kids, 8, &nk), "children");
+    uint32_t presets_row = kids[nk - 1];
+    check(bk_ui_children(eu, presets_row, kids, 8, &nk), "children");
+    if (bk_ui_rect(eu, kids[2], &r) != 1) check(BK_ERR_INVALID, "no swatch");
+    ec_click(r.x + 2, r.y + 2);
+    check(bk_ui_color_picker_value(eu, picker, c, NULL), "value");
+    check(bk_ui_text(eu, ec_part(picker, BK_UI_PICKER_HEX), (uint8_t *)text, sizeof text - 1, &n), "hex");
+    text[n] = 0;
+    line("colours: preset %u %u %u %u (%s)", c[0], c[1], c[2], c[3], text);
+    int changed = 0;
+    while (bk_ui_poll(eu, &e) == 1)
+        if (e.kind == BK_UI_EVENT_CHANGED) changed++;
+    size_t owned = 0;
+    check(bk_ui_owned_image_count(eu, &owned), "owned");
+    line("colours: %d changes, %zu images owned", changed, owned);
+    BkSurface *s = bk_surface_new(520, 420);
+    BkImgRaster *rr = NULL;
+    check(bk_surface_fill(s, 0x10121AFFu), "fill");
+    check(bk_ui_draw(eu, s), "draw");
+    check(bk_img_raster_from_surface(s, &rr), "raster");
+    bk_surface_free(s);
+    save("ui/picker.png", rr);
+    check(bk_ui_free(eu), "free");
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1696,6 +1796,7 @@ int main(int argc, char **argv) {
     bk_img_doc_free(fresh);
     editor_ui();
     editor_dialogs();
+    editor_colours();
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

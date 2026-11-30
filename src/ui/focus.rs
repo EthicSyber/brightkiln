@@ -61,6 +61,7 @@ impl Ui {
                     | WidgetKind::Tree
                     | WidgetKind::Table => true,
                     WidgetKind::Split => n.parts.iter().any(|p| matches!(p.kind, PartKind::Bar(_))),
+                    WidgetKind::Image => self.picker_focus_part(id),
                     WidgetKind::Tabs => n.parts.iter().any(|p| matches!(p.kind, PartKind::Tab(_))),
                     _ => false,
                 }
@@ -106,7 +107,8 @@ impl Ui {
                 | WidgetKind::List
                 | WidgetKind::Tree
                 | WidgetKind::Table
-        ) {
+        ) && !self.picker_focus_part(id)
+        {
             return Err(UiError::WrongKind);
         }
         if !self.focusable(id) {
@@ -336,6 +338,9 @@ impl Ui {
             return self.focus_step(mods.contains(Mods::SHIFT));
         }
         let Some(f) = self.focus.filter(|_| kind != Some(WidgetKind::Viewport)) else { return false };
+        if kind == Some(WidgetKind::Image) && self.picker_key(f, code, mods.contains(Mods::SHIFT)) {
+            return true;
+        }
         let slider = kind == Some(WidgetKind::Slider);
         let shift = mods.contains(Mods::SHIFT);
         if kind == Some(WidgetKind::Split) {

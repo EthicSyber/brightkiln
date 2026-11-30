@@ -2047,6 +2047,11 @@
 #define BK_UI_KIND_DIALOG 25
 
 /**
+ * A colour picker.
+ */
+#define BK_UI_KIND_COLOR_PICKER 26
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -2414,6 +2419,71 @@
  * No.
  */
 #define BK_UI_ANSWER_NO 4
+
+/**
+ * `bk_ui_color_picker_part`: the HSV square.
+ */
+#define BK_UI_PICKER_SQUARE 0
+
+/**
+ * The hue strip.
+ */
+#define BK_UI_PICKER_HUE 1
+
+/**
+ * The alpha strip.
+ */
+#define BK_UI_PICKER_ALPHA 2
+
+/**
+ * The old colour's swatch.
+ */
+#define BK_UI_PICKER_OLD 3
+
+/**
+ * The new colour's swatch.
+ */
+#define BK_UI_PICKER_NEW 4
+
+/**
+ * The red field.
+ */
+#define BK_UI_PICKER_RED 5
+
+/**
+ * The green field.
+ */
+#define BK_UI_PICKER_GREEN 6
+
+/**
+ * The blue field.
+ */
+#define BK_UI_PICKER_BLUE 7
+
+/**
+ * The alpha field.
+ */
+#define BK_UI_PICKER_OPACITY 8
+
+/**
+ * The hue field (degrees).
+ */
+#define BK_UI_PICKER_HUE_FIELD 9
+
+/**
+ * The saturation field (percent).
+ */
+#define BK_UI_PICKER_SATURATION 10
+
+/**
+ * The value field (percent).
+ */
+#define BK_UI_PICKER_VALUE 11
+
+/**
+ * The hex field.
+ */
+#define BK_UI_PICKER_HEX 12
 
 /**
  * `BkEcsValue.kind` and field kinds: a bool (`i`, 0 or 1).
@@ -5756,6 +5826,10 @@ typedef struct {
    * A dialog's title bar.
    */
   BkUiStyle dialog_title;
+  /**
+   * Colour pickers (`normal.border` frames the square and strips, `normal.text` is the markers' colour).
+   */
+  BkUiStyle color_picker;
   /**
    * The outline drawn on the focused widget (transparent: none).
    */
@@ -13459,6 +13533,141 @@ int32_t bk_ui_question_dialog(BkUi *ui,
                               size_t len,
                               uint32_t kind,
                               uint32_t *id);
+
+/**
+ * Adds a colour picker holding `rgba` (four codes at `depth` bits: 8 or 16) and gives its id.
+ */
+int32_t bk_ui_add_color_picker(BkUi *ui,
+                               uint32_t parent,
+                               const uint16_t *rgba,
+                               uint32_t depth,
+                               uint32_t *id);
+
+/**
+ * A picker's colour: four codes into `rgba`, and its depth into `*depth` (8 or 16; null to skip).
+ */
+int32_t bk_ui_color_picker_value(const BkUi *ui, uint32_t id, uint16_t *rgba, uint32_t *depth);
+
+/**
+ * Sets a picker's colour (four codes at its depth); it also becomes the old colour. Queues nothing.
+ */
+int32_t bk_ui_set_color_picker_value(BkUi *ui, uint32_t id, const uint16_t *rgba);
+
+/**
+ * A picker's colour as four floats from 0 to 1 (code / largest code).
+ */
+int32_t bk_ui_color_picker_float(const BkUi *ui, uint32_t id, float *rgba);
+
+/**
+ * Sets a picker's colour from four floats from 0 to 1 (each rounded to the nearest code; NaN refused).
+ */
+int32_t bk_ui_set_color_picker_float(BkUi *ui,
+                                     uint32_t id,
+                                     const float *rgba);
+
+/**
+ * A picker's hue (degrees), saturation and value (0 to 1) into `hsv[3]`.
+ */
+int32_t bk_ui_color_picker_hsv(const BkUi *ui, uint32_t id, double *hsv);
+
+/**
+ * Changes a picker's depth (8 or 16 bits); its codes convert (16 to 8 rounds to the nearest).
+ */
+int32_t bk_ui_set_color_picker_depth(BkUi *ui, uint32_t id, uint32_t depth);
+
+/**
+ * Sets a picker's preset swatches: `n` colours as `0xRRGGBBAA` (at most 16).
+ */
+int32_t bk_ui_set_color_picker_swatches(BkUi *ui, uint32_t id, const uint32_t *colors, size_t n);
+
+/**
+ * The widget a picker is made of for a `BK_UI_PICKER_*` part (to focus or style it).
+ */
+int32_t bk_ui_color_picker_part(const BkUi *ui, uint32_t id, uint32_t which, uint32_t *widget);
+
+/**
+ * Reads colour text (`#rrggbb`, `#rrggbbaa`, `#rrrrggggbbbb` or `#rrrrggggbbbbaaaa`, `#` optional) into four codes at
+ * `depth` bits.
+ */
+int32_t bk_ui_parse_color(const char *s,
+                          size_t len,
+                          uint32_t depth,
+                          uint16_t *rgba);
+
+/**
+ * The recent colours (16-bit codes, newest first), four codes each, as `(rgba, cap, *count)`: `cap` colours fit
+ * in `rgba` (`4 * cap` values).
+ */
+int32_t bk_ui_recent_colors(const BkUi *ui,
+                            uint16_t *rgba,
+                            size_t cap,
+                            size_t *count);
+
+/**
+ * Puts a colour (16-bit codes) first in the recent colours.
+ */
+int32_t bk_ui_add_recent_color(BkUi *ui, const uint16_t *rgba);
+
+/**
+ * Replaces the recent colours with `n` colours (16-bit codes, four each; at most 16).
+ */
+int32_t bk_ui_set_recent_colors(BkUi *ui, const uint16_t *rgba, size_t n);
+
+/**
+ * The recent colours as text (one `#rrrrggggbbbb[aaaa]` per line, alpha only when not opaque), as `bk_ui_text`
+ * gives text.
+ */
+int32_t bk_ui_recent_colors_text(const BkUi *ui,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+
+/**
+ * Reads the recent colours from text (one colour per line); all or nothing.
+ */
+int32_t bk_ui_set_recent_colors_text(BkUi *ui, const char *s, size_t len);
+
+/**
+ * Opens a colour dialog (a picker holding `rgba` at `depth` bits, OK answering 1 and Cancel 2) and gives its id; read
+ * the colour from `bk_ui_dialog_color_picker` when it closes (OK also adds it to the recent colours). It stays until
+ * removed.
+ */
+int32_t bk_ui_color_dialog(BkUi *ui,
+                           const char *title,
+                           size_t len,
+                           const uint16_t *rgba,
+                           uint32_t depth,
+                           uint32_t *id);
+
+/**
+ * The picker of a colour dialog (0 for other dialogs).
+ */
+int32_t bk_ui_dialog_color_picker(const BkUi *ui, uint32_t dialog, uint32_t *picker);
+
+/**
+ * The size of an image: a registered one, or one the UI owns (ids from `0x80000000`).
+ */
+int32_t bk_ui_image_size(const BkUi *ui, uint32_t image, uint32_t *width, uint32_t *height);
+
+/**
+ * Copies an image's pixels (a registered one, or one the UI owns) into `dst`, which takes its size (for drawing the
+ * draw list yourself).
+ */
+int32_t bk_ui_image_read(const BkUi *ui,
+                         uint32_t image,
+                         BkSurface *dst);
+
+/**
+ * The widget an image the UI owns was made for: 1 with it in `*widget`, or 0 for a registered image or a freed id.
+ */
+int32_t bk_ui_image_owner(const BkUi *ui,
+                          uint32_t image,
+                          uint32_t *widget);
+
+/**
+ * How many images the UI owns now (freed with their widgets; for finding leaks).
+ */
+int32_t bk_ui_owned_image_count(const BkUi *ui, size_t *count);
 
 /**
  * Makes an empty world (with the built-in components and events). Free with `bk_ecs_world_free`.

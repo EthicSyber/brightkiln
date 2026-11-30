@@ -1,7 +1,8 @@
 #![no_main]
-//! Event sequences on the UI's menus (0.34 3b1) and modal dialogs (3b2a; the colour picker and the thumbnail grid
-//! join in 3b2b and 3b3): a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text
-//! input, a checkbox and a context menu of its own, and built-in questions stacked over it, driven by fuzzed pointer
+//! Event sequences on the UI's menus (0.34 3b1), modal dialogs (3b2a) and colour pickers (3b2b; the thumbnail grid
+//! joins in 3b3): a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text input, a
+//! checkbox, a context menu and a colour picker of its own, built-in questions and colour dialogs stacked over it, and
+//! a picker in the main tree, driven by fuzzed pointer
 //! moves, buttons, the wheel, keys with modifiers, typed text, and changes from code (opening menus and dialogs,
 //! closing dialogs, removing, hiding and disabling widgets and commands, the scale, the viewport, the platform).
 //! Nothing may panic, and after every step the open menus are live menus inside the viewport, the highlight is a row
@@ -9,7 +10,9 @@
 //! inside the top dialog (when one is open); the UI is drawn every few steps.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
-use brightkiln::ui::{Buttons, Chord, CommandCheck, CommandId, Platform, Scope, Size, Ui, WidgetId, WidgetKind};
+use brightkiln::ui::{
+    Buttons, Chord, CommandCheck, CommandId, PickerPart, Platform, Scope, Size, Ui, WidgetId, WidgetKind,
+};
 use brightkiln::Surface;
 use libfuzzer_sys::fuzz_target;
 
@@ -84,7 +87,15 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId) {
     ui.bind_shortcut(cmds[4], Chord::parse("primary+d").unwrap(), Scope::Widget(dialog)).unwrap();
     let dctx = menu(&mut ui, body, "Field", &[("&Grid", Some(1))]);
     ui.set_context_menu(field, Some(dctx)).unwrap();
-    ws.extend([dialog, body, field, tick, ok, cancel]);
+    let dpick = ui.add_color_picker(body, [10, 20, 30, 40], 16).unwrap();
+    let main_pick = ui.add_color_picker(col, [255, 128, 0, 255], 8).unwrap();
+    ui.set_color_picker_swatches(main_pick, &[brightkiln::Color::new(1, 2, 3, 255); 3]).unwrap();
+    ws.extend([dialog, body, field, tick, ok, cancel, dpick, main_pick]);
+    for p in [dpick, main_pick] {
+        for part in [PickerPart::Square, PickerPart::Hue, PickerPart::Alpha, PickerPart::Hex, PickerPart::Saturation] {
+            ws.push(ui.color_picker_part(p, part).unwrap());
+        }
+    }
     (ui, ws, cmds, dialog)
 }
 
@@ -180,7 +191,19 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             19 => {
-                let _ = ui.set_dialog_hold(dialog, b(1) & 1 == 0);
+                match b(1) % 4 {
+                    0 => {
+                        let _ = ui.set_dialog_hold(dialog, b(2) & 1 == 0);
+                    }
+                    1 if ui.dialogs().len() < 8 => {
+                        let _ = ui.color_dialog("C", [b(2) as u16, 0, 0, 255], 8);
+                    }
+                    2 => ui.add_recent_color([b(2) as u16 * 257, b(3) as u16, 0, 65535]),
+                    _ => {
+                        let w = ws[b(2) as usize % ws.len()];
+                        let _ = ui.set_color_picker_depth(w, if b(3) & 1 == 0 { 8 } else { 16 });
+                    }
+                }
             }
             _ => {
                 ui.set_platform(if b(1) & 1 == 0 { Platform::Mac } else { Platform::Other });

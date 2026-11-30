@@ -61,7 +61,9 @@
 //! text and a colliding change refused. Then (3b2) a layer's properties in a modal dialog over the UI, in
 //! OUT_FOLDER/ui: the name typed, the visible box and the opacity slider changed from the keyboard, OK answered by a
 //! dialog that holds while a question stacked over it is answered (`dialog.png`), then a message of the result
-//! (`message.png`); the events listed.
+//! (`message.png`); the events listed. Then (3b2b) colours, in OUT_FOLDER/ui: a colour dialog at 16 bits answered
+//! from its hex and hue fields (its codes, floats and the recent colours listed), and a picker at 8 bits with presets
+//! clicked on its square and a preset (`picker.png`).
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -268,6 +270,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     canvas_view(&build().map_err(e)?, out, threads, &mut lines)?;
     editor_ui(out, &mut lines)?;
     editor_dialogs(out, &mut lines)?;
+    editor_colours(out, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1258,6 +1261,75 @@ fn editor_dialogs(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
     for l in text.lines() {
         lines.push(format!("dialogs: {l}"));
     }
+    Ok(())
+}
+
+/// The editor's colours (3b2b): a colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by
+/// the pointer; the colours, the recent colours and a drawn frame.
+fn editor_colours(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::actions::Mods;
+    use brightkiln::keys::{BK_K_A, BK_K_RETURN};
+    use brightkiln::ui::{PickerPart, Platform, Size, Ui, UiEventKind};
+    use brightkiln::{Color, Surface};
+    let dir = out.join("ui");
+    let u = |e: brightkiln::ui::UiError| e.to_string();
+    let mut ui = Ui::new(520, 420);
+    ui.set_platform(Platform::Other);
+    let row = ui.add_row(ui.root()).map_err(u)?;
+    ui.set_size(row, Size::Fill(1.0), Size::Fill(1.0)).map_err(u)?;
+    let picker = ui.add_color_picker(row, [255, 200, 40, 255], 8).map_err(u)?;
+    let presets = [Color::new(200, 60, 50, 255), Color::new(60, 160, 90, 255), Color::new(40, 110, 210, 200)];
+    ui.set_color_picker_swatches(picker, &presets).map_err(u)?;
+    let part = |ui: &Ui, p, which| ui.color_picker_part(p, which).ok_or("no part");
+    let codes = |c: [u16; 4]| format!("{} {} {} {}", c[0], c[1], c[2], c[3]);
+
+    // A fill colour at the document's depth: the hex field (taken when the focus moves on), the hue field, then
+    // Enter: the hue field takes its text and OK closes the dialog.
+    let d = ui.color_dialog("Fill colour", [0, 0, 0, 65535], 16).map_err(u)?;
+    let p = ui.dialog_color_picker(d).ok_or("no picker")?;
+    for (which, text) in [(PickerPart::Hex, "#3080c0"), (PickerPart::HueField, "200")] {
+        let f = part(&ui, p, which)?;
+        ui.focus(f).map_err(u)?;
+        ui.key(BK_K_A, true, Mods::CTRL);
+        ui.type_text(text);
+    }
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+    let fill = ui.color_picker_value(p).ok_or("no colour")?;
+    let floats = ui.color_picker_f32(p).ok_or("no colour")?;
+    while let Some(ev) = ui.poll() {
+        let what = match ev.kind {
+            UiEventKind::Changed => "changed".to_string(),
+            UiEventKind::Clicked => "clicked".to_string(),
+            UiEventKind::DialogClosed { result } => format!("dialog_closed {result}"),
+            other => format!("{other:?}"),
+        };
+        lines.push(format!("colours: {what} (widget {})", ev.widget.0));
+    }
+    lines.push(format!("colours: fill {} at 16 bits", codes(fill)));
+    lines.push(format!("colours: as floats {:.6} {:.6} {:.6} {:.6}", floats[0], floats[1], floats[2], floats[3]));
+    lines.push(format!("colours: recent {}", ui.recent_colors_text().trim_end().replace('\n', " ")));
+    ui.remove(d).map_err(u)?;
+    // The 8-bit picker: a click on its square (the middle), then on the third preset.
+    ui.layout();
+    let sq = ui.rect(part(&ui, picker, PickerPart::Square)?).ok_or("no square")?;
+    let (x, y) = (sq.x + sq.w / 2, sq.y + sq.h / 2);
+    ui.pointer_moved(x, y);
+    ui.pointer_button(1, true, x, y);
+    ui.pointer_button(1, false, x, y);
+    lines.push(format!("colours: square {}", codes(ui.color_picker_value(picker).ok_or("no colour")?)));
+    let swatch = ui.color_picker_swatch_widgets(picker).ok_or("no swatches")?[2];
+    let r = ui.rect(swatch).ok_or("no swatch")?;
+    ui.pointer_moved(r.x + 2, r.y + 2);
+    ui.pointer_button(1, true, r.x + 2, r.y + 2);
+    ui.pointer_button(1, false, r.x + 2, r.y + 2);
+    let hex = ui.text(part(&ui, picker, PickerPart::Hex)?).unwrap_or("").to_string();
+    lines.push(format!("colours: preset {} ({hex})", codes(ui.color_picker_value(picker).ok_or("no colour")?)));
+    let changed = std::iter::from_fn(|| ui.poll()).filter(|e| e.kind == UiEventKind::Changed).count();
+    lines.push(format!("colours: {changed} changes, {} images owned", ui.owned_image_count()));
+    let mut s = Surface::new(520, 420);
+    s.fill(Color::new(16, 18, 26, 255));
+    ui.draw(&mut s);
+    save(&dir.join("picker.png"), &Raster::from_surface(&s).map_err(|e| e.to_string())?)?;
     Ok(())
 }
 

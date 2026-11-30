@@ -134,6 +134,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "ui/dialog.png",
             "ui/file_menu.png",
             "ui/message.png",
+            "ui/picker.png",
             "ui/shortcuts.txt",
             "ui/view_menu.png",
             "view/ants_0.png",
@@ -350,7 +351,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     // the editor's dialogs (3b2)
     assert_eq!(
-        lines[n + 129..],
+        lines[n + 129..n + 148],
         [
             "dialogs: properties 5 (body 6), 0 dialogs open",
             "dialogs: focus on 9 inside 5",
@@ -371,6 +372,22 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "dialogs: Name: Morning sun",
             "dialogs: Visible: false",
             "dialogs: Opacity: 85.0",
+        ]
+    );
+    // the editor's colours (3b2b)
+    assert_eq!(
+        lines[n + 148..],
+        [
+            "colours: changed (widget 37)",
+            "colours: changed (widget 37)",
+            "colours: clicked (widget 65)",
+            "colours: dialog_closed 1 (widget 34)",
+            "colours: fill 12336 37008 49344 65535 at 16 bits",
+            "colours: as floats 0.188235 0.564706 0.752941 1.000000",
+            "colours: recent #30309090c0c0",
+            "colours: square 127 110 63 255",
+            "colours: preset 40 110 210 200 (#286ed2c8)",
+            "colours: 2 changes, 9 images owned",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

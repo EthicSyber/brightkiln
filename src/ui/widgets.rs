@@ -195,6 +195,10 @@ impl Ui {
                 self.next_bar(id);
                 return;
             }
+            Some(WidgetKind::Image) => {
+                self.picker_click(id);
+                return;
+            }
             Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table) if self.view_submit(id) => {
                 self.submits.push(id);
                 UiEventKind::Submitted
@@ -248,6 +252,9 @@ impl Ui {
 
     /// Replace a registered image's pixels (any size), for example a viewport's software render target each frame.
     pub fn update_image(&mut self, image: ImageId, pixels: &Surface) -> Result<(), UiError> {
+        if image.0 >= super::OWNED_BASE {
+            return Err(UiError::InvalidValue("the UI owns that image (its widget redraws it)"));
+        }
         let i = (image.0 as usize).wrapping_sub(1);
         let old = self.images.get_mut(i).ok_or(UiError::NoSuchImage)?;
         if (old.width(), old.height()) != (pixels.width(), pixels.height()) {
@@ -268,6 +275,9 @@ impl Ui {
     /// the registered pixels.
     #[cfg(feature = "gpu")]
     pub fn set_gpu_image(&mut self, image: ImageId, gpu: crate::gpu::GpuImage) -> Result<(), UiError> {
+        if image.0 >= super::OWNED_BASE {
+            return Err(UiError::InvalidValue("the UI owns that image (its widget redraws it)"));
+        }
         let img = self.image(image)?;
         check(
             (gpu.width(), gpu.height()) == (img.width(), img.height()),

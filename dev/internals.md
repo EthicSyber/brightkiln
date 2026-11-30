@@ -168,6 +168,30 @@ module others will reuse.
   `tests/ffi_ui_dialogs.rs` (the scene built through C against Rust, random ops including dialogs opened, stacked and
   closed), `tests/c/ui_dialogs_smoke.c`, `python/tests/test_ui_dialogs.py`; fuzz `ui_events`.
 
+## Colour pickers and the UI's own images (`ui/picker.rs`, `ui/owned.rs`, 0.34 3b2b)
+
+- `OwnedImage` slots in `Ui::owned` (index = id - `OWNED_BASE`, `0x8000_0000`) with `owned_free` (a `BTreeSet`, the
+  lowest first); `image()` (crate-private) and `owned::image_in` look either kind up, and the software and GPU
+  renderers take both tables (an owned slot keeps its own `GpuSlot`, dropped when its pixels change).
+  `free_owned_images` runs at the end of each `remove_raw` (owners that are gone); the table shrinks from its end.
+- `Content::ColorPicker(Box<PickerState>)`: laid out as a column (`layout::measure` and `arrange` treat it as one;
+  `is_container` is false so `add` refuses it, and `in_picker` refuses adding to or removing its parts). `Ui::pickers`
+  lists them; `pickers_sync` (before a layout) rebuilds recent rows whose `recent_gen` is old, `pickers_paint` (in
+  `prepare`) redraws images whose key (physical size, hue bits, colour, checker cell) changed, and `picker_overlay`
+  (a `Visit::Over`) draws the frames and markers.
+- Input: picker images are `interactive` and hit (`picker_hit_part`); the square and strips focus
+  (`picker_focus_part`), capture a press and follow the pointer (`picker_pointer`), take arrows (`picker_key`); a
+  swatch's release activates it (`picker_click`). Its widgets' events are swallowed in `push_event` (`picker_event`):
+  a field's `Submitted` commits it (`picker_commit`), as does the focus leaving it (`picker_focus_check`, from
+  `focus_changing`). The picker queues `Changed` itself.
+- The model: codes (`rgba`, at `bits`) and `hsv` (f64). `codes_to_hsv` keeps the old hue for greys and the old
+  saturation for black; `hsv_to_codes` rounds; field commits compare the text with what the field shows and do
+  nothing when equal. `convert` between depths (×257, or `(v * 255 + 32767) / 65535`).
+- Tests: `tests/ui_picker.rs` (goldens `tests/golden/ui_picker*_*.png`, scene in `tests/support/ui_picker_scene.rs`),
+  `tests/ffi_ui_picker.rs`, `tests/c/ui_picker_smoke.c`, `python/tests/test_ui_picker.py`, the lib tests in
+  `ui/picker.rs` (every 8-bit colour through the model, hex and the HSV fields in release builds; 16-bit per channel
+  and a seeded million); fuzz `color_text`, `ui_events`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

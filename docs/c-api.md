@@ -1749,7 +1749,7 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
 - **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
   padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind and part (panels, splits, tabs, scroll
   boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers, menus, dialogs and
-  their title bars), the focus, selection and `dim` colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
+  their title bars, colour pickers), the focus, selection and `dim` colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
   &theme)`, `bk_ui_set_style` (null goes back to the theme) / `bk_ui_style(ui, id, &style)` (its own style, or the
   theme's for its kind) and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours;
   the built-in font is `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a
@@ -2716,6 +2716,76 @@ int main(void) {
                e.kind == BK_UI_EVENT_DIALOG_CLOSED && e.data == BK_UI_ANSWER_NO;
   bk_ui_free(ui);
   return ok_all ? 0 : 1;
+}
+```
+
+### Colour pickers and the UI's own images
+
+`bk_ui_add_color_picker(ui, parent, rgba, depth, &picker)` adds a colour picker holding `rgba` (four `uint16_t` codes:
+red, green, blue, alpha) at `depth` bits (8 or 16, a document's depth) exactly: an HSV square with hue and alpha
+strips, the old and new colours, preset swatches (`bk_ui_set_color_picker_swatches(ui, picker, colors, n)`, up to 16
+`0xRRGGBBAA` colours) and the recent colours, and R, G, B, A, H, S, V and hex fields. Each change the user makes queues
+`BK_UI_EVENT_CHANGED` on the picker (its own widgets' events stay inside it). The kind is `BK_UI_KIND_COLOR_PICKER`.
+
+- `bk_ui_color_picker_value(ui, picker, rgba, &depth)` reads the codes (and the depth; null to skip),
+  `bk_ui_set_color_picker_value` sets them (they also become the old colour; no event); `bk_ui_color_picker_float` /
+  `bk_ui_set_color_picker_float` give and take four floats from 0 to 1 (code / largest code, exact at both depths;
+  NaN refused), `bk_ui_color_picker_hsv` gives `double hsv[3]` (degrees, 0 to 1, 0 to 1), and
+  `bk_ui_set_color_picker_depth` converts the codes (16 to 8 rounds to the nearest).
+- `bk_ui_color_picker_part(ui, picker, BK_UI_PICKER_*, &widget)` gives the widgets it is made of
+  (`BK_UI_PICKER_SQUARE`, `_HUE`, `_ALPHA`, `_OLD`, `_NEW`, `_RED`, `_GREEN`, `_BLUE`, `_OPACITY`, `_HUE_FIELD`,
+  `_SATURATION`, `_VALUE`, `_HEX`); they cannot be removed or added to.
+- `bk_ui_parse_color(text, len, depth, rgba)` reads colour text (`#rrggbb`, `#rrggbbaa`, `#rrrrggggbbbb`,
+  `#rrrrggggbbbbaaaa`) at a depth, as the hex field does.
+- Recent colours are 16-bit codes shared by every picker of a `BkUi`: `bk_ui_recent_colors(ui, rgba, cap, &count)`
+  (`4 * cap` values), `bk_ui_add_recent_color`, `bk_ui_set_recent_colors(ui, rgba, n)`, and as text (one
+  `#rrrrggggbbbb` per line, `aaaa` after it when not opaque) `bk_ui_recent_colors_text` / `bk_ui_set_recent_colors_text`.
+- `bk_ui_color_dialog(ui, title, len, rgba, depth, &dialog)` opens a colour dialog (OK answers 1, Cancel 2); OK adds
+  its colour to the recent ones, and `bk_ui_dialog_color_picker(ui, dialog, &picker)` gives its picker to read after
+  `BK_UI_EVENT_DIALOG_CLOSED`. It stays until removed.
+- The UI draws its widgets' own pictures (a picker's square, strips and swatches) in images it owns, numbered from
+  `0x80000000` (the lowest free id first) and freed with their widget. Draw lists name them like registered images:
+  `bk_ui_image_size(ui, image, &w, &h)` and `bk_ui_image_read(ui, image, surface)` (the surface takes the image's
+  size and pixels) read both kinds, `bk_ui_image_owner` gives an owned image's widget (1, or 0), and
+  `bk_ui_owned_image_count` counts them. `bk_ui_update_image` refuses them.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t picker, hex, dialog, dp, depth = 0;
+  uint16_t orange[4] = {65535, 32768, 0, 65535}, c[4];
+  BkUiEvent e;
+  if (bk_ui_new(640, 480, &ui) != BK_OK) return 1;
+  bk_ui_add_color_picker(ui, BK_UI_ROOT, orange, 16, &picker);
+  bk_ui_color_picker_part(ui, picker, BK_UI_PICKER_HEX, &hex);
+  bk_ui_focus(ui, hex);
+  bk_ui_set_text(ui, hex, S("#2060a0"));
+  bk_ui_key(ui, BK_K_RETURN, 1, 0);          /* 8-bit digits scale up exactly */
+  bk_ui_color_picker_value(ui, picker, c, &depth);
+  int changed = bk_ui_poll(ui, &e) == 1 && e.kind == BK_UI_EVENT_CHANGED && e.widget == picker;
+  printf("%04x %04x %04x %04x at %u bits\n", c[0], c[1], c[2], c[3], depth);
+
+  bk_ui_color_dialog(ui, S("Fill colour"), c, 16, &dialog);
+  bk_ui_key(ui, BK_K_RETURN, 1, 0);          /* OK */
+  while (bk_ui_poll(ui, &e) == 1 && e.kind != BK_UI_EVENT_DIALOG_CLOSED) {
+  }
+  bk_ui_dialog_color_picker(ui, dialog, &dp);
+  uint16_t recent[64];
+  size_t n = 0;
+  bk_ui_recent_colors(ui, recent, 16, &n);
+  uint32_t w = 0, h = 0;
+  bk_ui_image_size(ui, 0x80000000u, &w, &h); /* the picker's square, drawn at its size */
+  int ok = changed && c[0] == 0x2020 && c[1] == 0x6060 && c[2] == 0xa0a0 && depth == 16 && e.data == 1 && dp != 0 &&
+           n == 1 && recent[0] == 0x2020 && w == 160 && h == 160;
+  bk_ui_free(ui);
+  return ok ? 0 : 1;
 }
 ```
 

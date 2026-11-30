@@ -195,7 +195,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
                 [ui.theme.text_input_length * n.fit_scale, h]
             }
         }
-        Content::Row | Content::Column => {
+        Content::Row | Content::Column | Content::ColorPicker(_) => {
             let a = if matches!(n.content, Content::Row) { 0 } else { 1 };
             let mut c = [0.0f32; 2];
             c[a] = ks.iter().map(|&k| outer(k, a)).sum::<f32>() + gaps(gap, ks.len());
@@ -328,7 +328,7 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
         return;
     }
     let n = get(&ui.nodes, id);
-    if !n.content.kind().is_container() {
+    if !n.content.kind().is_container() && !matches!(n.content, Content::ColorPicker(_)) {
         return;
     }
     let pad = padding(ui, n);
@@ -340,7 +340,7 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
     let ks = kids(&ui.nodes, id);
     let content = n.content.clone();
     match content {
-        Content::Row | Content::Column => {
+        Content::Row | Content::Column | Content::ColorPicker(_) => {
             let a = if matches!(content, Content::Row) { 0 } else { 1 };
             arrange_line(ui, &ks, a, lo, hi, gap, align);
         }

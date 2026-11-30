@@ -3642,7 +3642,7 @@ The anchor names: ``("top_left", "top", "top_right", "left", "center", "right", 
 The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
 ``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``, ``"tabs"``,
 ``"scroll"``, ``"dock"``, ``"float"`` (a dock's floating window), ``"list"``, ``"tree"``, ``"table"``,
-``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``, ``"dialog"``.
+``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``, ``"dialog"``, ``"color_picker"``.
 
 ### ui.EVENT_KINDS
 
@@ -3666,6 +3666,18 @@ name a menu the user opened or that closed. ``"dialog_closed"`` (a dialog closed
 
 The buttons of a question dialog (`Ui.question_dialog`): ``("ok", "ok_cancel", "yes_no", "yes_no_cancel")``, shown
 left to right; the first is the default (Enter) and Escape answers the last.
+
+### ui.PICKER_PARTS
+
+The parts of a colour picker (`Ui.color_picker_part`): ``("square", "hue", "alpha", "old", "new", "red", "green",
+"blue", "opacity", "hue_field", "saturation", "value", "hex")``: the HSV square, the hue and alpha strips, the old
+and new colours' swatches, and the R, G, B, A, H, S, V and hex fields.
+
+### ui.parse_color(text, depth=8)
+
+Read colour text (``#rrggbb``, ``#rrggbbaa``, ``#rrrrggggbbbb`` or ``#rrrrggggbbbbaaaa``; the ``#`` optional, either
+case, spaces around ignored) into four codes at `depth` bits (8 or 16): 8-bit digits scale up exactly (times 257),
+16-bit ones round to the nearest 8-bit code, alpha left out is opaque. ``ValueError`` for text that does not read.
 
 ### ui.ANSWER_OK
 
@@ -4838,7 +4850,8 @@ One `WidgetStyle` per kind of widget (`panel` for rows, columns, grids and ancho
 (view rows), `column_header`, `menu_bar` (the bar and its titles: `hovered` under the pointer, `pressed` while
 open), `menu` (open menus; the border is also the separators' colour) and `menu_item` (rows: `hovered` the
 highlighted one, `disabled` those that cannot be chosen; its padding is also the bar titles'), `dialog` (a dialog's
-background, border and padding) and `dialog_title` (its title bar). Then the `focus` outline and text `selection`
+background, border and padding), `dialog_title` (its title bar) and `color_picker` (a picker's background and
+padding; `normal.border` frames its square and strips, `normal.text` colours its markers). Then the `focus` outline and text `selection`
 colours (transparent for none), `dim` (drawn over everything under the top open dialog; black at 40% by default) and
 the lengths in logical pixels: the `Fit` widths of sliders and text inputs without padding (`slider_length`,
 `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged out before it tears
@@ -5309,6 +5322,112 @@ Where an open menu is, ``(x, y, w, h)`` in physical pixels, or None.
 ### Ui.menu_row_rect(row)
 
 Where a row of an open menu is, ``(x, y, w, h)`` in physical pixels, or None when it does not show (scrolled out).
+
+### Ui.add_color_picker(parent, rgba=(0, 0, 0, 255), depth=8)
+
+Add a colour picker holding `rgba` (four codes at `depth` bits, 8 or 16: a document's depth) exactly, and return its
+id: an HSV square (saturation left to right, value bottom to top) beside a hue strip and an alpha strip (drawn at
+their physical size, in images the UI owns), the old colour (a click goes back to it) and the new one, preset swatches
+and the recent colours, and R, G, B, A fields (codes), H, S, V fields (degrees and percent, with enough decimals that
+typing back what is shown gives the same codes: 2 at 8 bits, 4 at 16) and a hex field. The pointer picks on the square
+and strips (a press, then a drag); the arrow keys step the focused square (1%, 10% with Shift), hue strip (a degree,
+10 with Shift) or alpha strip; fields take their text on Enter or when the focus leaves them, and text that does not
+read goes back. A grey or black keeps its hue (and black its saturation). Each change the user makes queues
+``"changed"`` on the picker; its own widgets' events are its own. Its parts cannot be removed or added to.
+
+### Ui.color_picker_value(picker)
+
+A picker's colour: four codes at its depth.
+
+### Ui.color_picker_depth(picker)
+
+A picker's depth: 8 or 16 bits.
+
+### Ui.set_color_picker_value(picker, rgba)
+
+Set a picker's colour (four codes at its depth); it also becomes the old colour. Queues nothing.
+
+### Ui.color_picker_float(picker)
+
+A picker's colour as four floats from 0 to 1 (code / largest code): what a document's tools take, exact at both
+depths.
+
+### Ui.set_color_picker_float(picker, rgba)
+
+Set a picker's colour from four floats from 0 to 1, each rounded to the nearest code (values outside are clamped;
+NaN and infinities raise ``ValueError``).
+
+### Ui.color_picker_hsv(picker)
+
+A picker's hue (degrees), saturation and value (0 to 1), as it holds them.
+
+### Ui.set_color_picker_depth(picker, depth)
+
+Change a picker's depth (8 or 16 bits): its codes convert (8 to 16 exactly, 16 to 8 to the nearest code) and its
+fields follow.
+
+### Ui.set_color_picker_swatches(picker, colors)
+
+A picker's preset swatches: up to 16 ``(r, g, b[, a])`` 8-bit colours; a click picks one.
+
+### Ui.color_picker_part(picker, part)
+
+The widget a picker is made of for `part` (one of `PICKER_PARTS`): to focus, style or test it.
+
+### Ui.recent_colors()
+
+The recent colours (16-bit codes, newest first, at most 16), shared by every picker of this `Ui` and shown in each.
+A colour dialog closed with OK adds its colour.
+
+### Ui.add_recent_color(rgba)
+
+Put a colour (16-bit codes) first in the recent colours (moved there if it is in them already; past 16 the oldest
+goes).
+
+### Ui.set_recent_colors(colors)
+
+Replace the recent colours (16-bit codes, newest first; at most 16).
+
+### Ui.recent_colors_text()
+
+The recent colours as text for user settings: one ``#rrrrggggbbbb`` per line, with ``aaaa`` after it when not
+opaque.
+
+### Ui.set_recent_colors_text(text)
+
+Read the recent colours from text (one colour per line, as `ui.parse_color` reads them at 16 bits; empty lines
+skipped). ``ValueError`` for a bad line, and nothing changes.
+
+### Ui.color_dialog(title, rgba=(0, 0, 0, 255), depth=8)
+
+Open a colour dialog: a picker holding `rgba` at `depth` bits, OK (answering 1, the default) and Cancel (2, on
+Escape); the square has the focus. Read the colour from `Ui.dialog_color_picker` when ``"dialog_closed"`` comes; OK
+also adds it to the recent colours. Unlike the message and question dialogs it stays after closing: remove it, or open
+it again.
+
+### Ui.dialog_color_picker(dialog)
+
+The picker of a colour dialog, or None for other dialogs.
+
+### Ui.image_size(image)
+
+The size ``(w, h)`` of an image: a registered one, or one the UI made for its widgets (ids from ``0x80000000``: a
+picker's square, strips and swatches). ``ValueError`` for an unknown or freed id.
+
+### Ui.image_pixels(image)
+
+A copy of an image's pixels as a `Surface`, registered or owned by the UI: for apps that draw `Ui.draw_list`
+themselves, whose ``"image"`` steps name both kinds. The UI's own images are drawn 1:1 at their widget's physical
+size, and `Ui.update_image` refuses them.
+
+### Ui.image_owner(image)
+
+The widget an image the UI owns was made for, or None (a registered image, a freed id). Owned images are freed with
+their widget, and their ids (the lowest free one first) given out again.
+
+### Ui.owned_image_count()
+
+How many images the UI owns now.
 
 ### Ui.add_dialog(title)
 

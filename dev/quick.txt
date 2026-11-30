@@ -1,4 +1,5 @@
-# piece 3b2a (0.34): modal dialogs in the UI toolkit (Rust, C, Python), their docs and the editor_lab demo's dialogs.
+# piece 3b2b (0.34): the colour picker and the images the UI owns (Rust, C, Python), their docs and the editor_lab
+# demo's colours.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -10,6 +11,8 @@
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
 lib ui::
 doc ui
+test ui_picker
+test ffi_ui_picker
 test ui_dialogs
 test ffi_ui_dialogs
 test ui_menus
@@ -27,9 +30,11 @@ test ui_anim
 test ui_cursor
 test ffi_ui
 test editor_lab
+c ui_picker_smoke.c
 c ui_dialogs_smoke.c
 c ui_menus_smoke.c
 c ui_smoke.c
+pytest test_ui_picker.py
 pytest test_ui_dialogs.py
 pytest test_ui_menus.py
 pytest test_ui.py

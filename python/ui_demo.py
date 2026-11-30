@@ -48,7 +48,9 @@ How it is built (see the tutorial's UI chapter):
 - The Reset button asks first, in a modal dialog (`question_dialog`, Yes and No): while it is open it holds the
   keyboard and the pointer, the game's keys do nothing and the focus comes back when it closes; its answer is a
   ``"dialog_closed"`` event with `ui.ANSWER_YES` or `ui.ANSWER_NO` (Escape). The context menu's Reset and Ctrl+R
-  reset at once.
+  reset at once. The Ship colour button opens a colour dialog (`color_dialog`): a picker in a dialog with OK and
+  Cancel; OK's ``"dialog_closed"`` reads the picker's codes (`color_picker_value`) and recolours the ship, and the
+  colour joins the picker's recent colours for next time.
 - Results come back as `UiEvent`s from `poll`, read once per frame. Everything is on a fixed 1/60 s step, so the demo
   can be driven without a window (the tests do).
 """
@@ -118,6 +120,7 @@ class Game:
         self.x, self.y, self.face, self.goal, self.boost = WORLD_W / 2, WORLD_H / 2, 0.0, None, 0.0
         self.speed, self.volume, self.trail_on, self.stars_on, self.name = 140.0, 60.0, True, True, ""
         self.trail, self.theme_name, self.spin = [], "dark", 0.0
+        self.ship_color, self.color_dialog = (240, 170, 60), None
         self.scene = self.gpu_scene = self.scene_size = None
         self.base_scale, self.factor = 1.0, 1.0  # the window's scale factor, and F3's on top of it
         self.debug_on, self.frozen, self.orbit, self.phase, self.cheat, self.cheats = False, False, 0.4, 0.0, "", 0
@@ -199,6 +202,7 @@ class Game:
         more = u.add_row(side)
         u.set_gap(more, 8)
         self.reset_btn = u.add_button(more, "Reset")
+        self.color_btn = u.add_button(more, "Ship colour")
         self.online_btn = u.add_button(more, "Online play")
         u.set_enabled(self.online_btn, False)
         self.reset_question = None  # the open "Reset?" dialog, if any
@@ -406,6 +410,8 @@ class Game:
                 self.toggle_theme()
             elif w == self.scale_btn:
                 self.toggle_scale()
+            elif w == self.color_btn:
+                self.color_dialog = u.color_dialog("Ship colour", (*self.ship_color, 255), 8)
             elif w == self.reset_btn:
                 self.reset_question = u.question_dialog("Reset", "Put every setting back as it was?", "yes_no")
             elif w == self.quit_btn:
@@ -432,6 +438,13 @@ class Game:
             u.focus(self.view)
         elif kind == "command":
             self.on_command(ev.command)
+        elif kind == "dialog_closed" and w == self.color_dialog:
+            if ev.result == 1:
+                r, g, b, _ = u.color_picker_value(u.dialog_color_picker(w))
+                self.ship_color = (r, g, b)
+                self.say(f"ship colour #{r:02x}{g:02x}{b:02x}")
+            u.remove(w)  # a colour dialog stays until removed
+            self.color_dialog = None
         elif kind == "dialog_closed" and w == self.reset_question:
             self.reset_question = None
             if ev.result == ui.ANSWER_YES:
@@ -585,7 +598,7 @@ class Game:
         fx, fy = math.cos(a), math.sin(a)
         pts = [(self.x + fx * 14, self.y + fy * 14), (self.x - fx * 9 - fy * 9, self.y - fy * 9 + fx * 9),
                (self.x - fx * 9 + fy * 9, self.y - fy * 9 - fx * 9)]
-        bk.draw.polygon(target, (240, 170, 60), [at(px, py) for px, py in pts])
+        bk.draw.polygon(target, self.ship_color, [at(px, py) for px, py in pts])
 
     def draw(self, target):
         """Draw a frame on a Surface (software) or a gpu.Canvas (GPU): the game into its render target, then the UI."""

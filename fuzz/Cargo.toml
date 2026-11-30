@@ -296,6 +296,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "color_text"
+path = "fuzz_targets/color_text.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "ui_events"
 path = "fuzz_targets/ui_events.rs"
 test = false

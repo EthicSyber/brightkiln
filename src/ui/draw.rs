@@ -115,6 +115,8 @@ pub(super) fn build(ui: &mut Ui) {
                 Visit::Over(id) => {
                     if matches!(ui.node(id).map(|n| &n.content), Ok(Content::Dock(_))) {
                         dock_drag(ui, &mut cmds, id);
+                    } else if matches!(ui.node(id).map(|n| &n.content), Ok(Content::ColorPicker(_))) {
+                        ui.picker_overlay(&mut cmds, id);
                     } else {
                         scrollbars(ui, &mut cmds, id);
                     }
@@ -263,13 +265,14 @@ pub(super) fn build(ui: &mut Ui) {
                 stack.push(Visit::Effect(id, start));
             }
             let n = ui.node(id).expect("the tree holds live widgets");
-            if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_))
+            if matches!(n.content, Content::Scroll(_) | Content::Dock(_) | Content::View(_) | Content::ColorPicker(_))
                 || matches!(&n.content, Content::Text(e) if e.multi)
             {
                 stack.push(Visit::Over(id));
             }
             let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);
-            let holds = n.content.kind().is_container() || matches!(n.content, Content::Dialog(_));
+            let holds =
+                n.content.kind().is_container() || matches!(n.content, Content::Dialog(_) | Content::ColorPicker(_));
             if holds && n.children.iter().any(shown) {
                 cmds.push(DrawCmd::PushClip(n.child_clip));
                 stack.push(Visit::Exit);
@@ -344,7 +347,13 @@ fn font(fonts: &mut [Font], id: FontId) -> Option<&mut Font> {
     fonts.get_mut((id.0 as usize).wrapping_sub(1))
 }
 
-pub(super) fn render_surface(cmds: &[DrawCmd], fonts: &mut [Font], images: &[Surface], dst: &mut Surface) {
+pub(super) fn render_surface(
+    cmds: &[DrawCmd],
+    fonts: &mut [Font],
+    images: &[Surface],
+    owned: &[Option<super::OwnedImage>],
+    dst: &mut Surface,
+) {
     let start = dst.clip();
     replay(cmds, start, |op| match op {
         Op::Clip(r) => dst.set_clip(Some(r)),
@@ -356,7 +365,7 @@ pub(super) fn render_surface(cmds: &[DrawCmd], fonts: &mut [Font], images: &[Sur
             }
         }
         Op::Draw(DrawCmd::Image { rect, image, src, tint }) => {
-            if let Some(img) = images.get((image.0 as usize).wrapping_sub(1)) {
+            if let Some(img) = super::owned::image_in(images, owned, *image) {
                 dst.blit_ex(img, rect.x as f32, rect.y as f32, &image_options(*rect, *src, *tint));
             }
         }
@@ -369,6 +378,7 @@ pub(super) fn render_canvas(
     cmds: &[DrawCmd],
     fonts: &mut [Font],
     images: &[Surface],
+    owned: &mut [Option<super::OwnedImage>],
     gpu_images: &mut super::GpuImages,
     dst: &mut crate::gpu::Canvas,
 ) {
@@ -386,8 +396,17 @@ pub(super) fn render_canvas(
             }
         }
         Op::Draw(DrawCmd::Image { rect, image, src, tint }) => {
-            let i = (image.0 as usize).wrapping_sub(1);
-            let (Some(img), Some(slot)) = (images.get(i), gpu_images.get_mut(i)) else { return };
+            let (img, slot) = match image.0.checked_sub(super::OWNED_BASE) {
+                Some(i) => match owned.get_mut(i as usize) {
+                    Some(Some(o)) => (&o.surface, &mut o.gpu),
+                    _ => return,
+                },
+                None => {
+                    let i = (image.0 as usize).wrapping_sub(1);
+                    let (Some(img), Some(slot)) = (images.get(i), gpu_images.get_mut(i)) else { return };
+                    (img, slot)
+                }
+            };
             // Upload on first use, and again for a canvas on another GPU context (never over a pinned image).
             let pinned = slot.as_ref().is_some_and(|g| g.pinned);
             if !pinned && slot.as_ref().is_none_or(|g| !Arc::ptr_eq(g.image.context(), &ctx)) {

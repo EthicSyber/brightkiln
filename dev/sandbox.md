@@ -927,3 +927,23 @@ GitHub). None of this applies on the maintainer's Mac.
   about 37 minutes on 2 cores (another build running beside it).
 - `tests/editor_lab.rs` slices the summary lines by position (`lines[n + 111..n + 129]` for 3b1's): a section added
   after it needs the slice before it closed, or the earlier assertion sees the new lines.
+
+## Colour pickers (0.34, 3b2b)
+
+- 3b2b was written in a git worktree of the sandbox's own repository (`git worktree add ../bk2`) while 3b2a's checks
+  ran in the first tree, so their builds never touched the sources being edited; the worktree's target dir is its
+  own (a second full build).
+- A colour dialog's Enter in a field takes the field's text and then presses OK, which closes the dialog: a demo that
+  fills two fields moves the focus between them (the first takes its text then) and presses Enter once.
+- The full 8-bit cube through the HSV fields (16.7 million colours, each formatted and read back) takes a few seconds
+  in release; debug runs every third value of each channel.
+- Fuzzing 3b2b (`cargo fuzz build -O` of all targets took about 11 minutes): `color_text` did about 280 runs/s on 40
+  seeds (colour text, field text and recent-colours text; `-max_len=128`): 170 165 runs in 10 minutes, no failure.
+  `ui_events` with two pickers did about 4 runs/s (`-max_len=512`, the same 33 seeds as 3b2a's): 2 507 runs in 10
+  minutes, no failure; its scale op reaches 16, where a picker's square is 2560 pixels a side and every hue change
+  redraws it, which is most of the time (rss stayed near 500 MB). Debug timings: `ui_picker` and `ffi_ui_picker` a few
+  seconds each; the whole `cargo test` about 30 minutes.
+- A second clippy 1.91 run must not share `CARGO_TARGET_DIR` with a run on another checkout of the same crate: the
+  dir from the first tree (`../bk`) made the worktree's tests build against the first tree's library. Give each
+  checkout its own (`t191`, `t191b`); clippy 1.91 checks a configuration in about 1.5 minutes once its dependencies
+  are built.

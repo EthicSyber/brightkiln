@@ -137,6 +137,9 @@ pub struct Theme {
     pub dialog: WidgetStyle,
     /// A dialog's title bar: its background (`normal`, or `disabled` for a disabled dialog), text and padding.
     pub dialog_title: WidgetStyle,
+    /// Colour pickers: their background and padding; `normal.border` frames the square and strips and
+    /// `normal.text` is the markers' colour (with a black edge).
+    pub color_picker: WidgetStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: Color,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -395,6 +398,17 @@ impl Default for Theme {
             text_px: 16.0,
             border_width: 0.0,
         };
+        let picker_colors =
+            StateColors { background: CLEAR, border: rgba(96, 106, 146, 255), text: rgba(255, 255, 255, 255) };
+        let color_picker = WidgetStyle {
+            normal: picker_colors,
+            hovered: picker_colors,
+            pressed: picker_colors,
+            disabled: picker_colors,
+            padding: Edges::all(4.0),
+            text_px: 16.0,
+            border_width: 0.0,
+        };
         Self {
             panel: plain(text, Edges::ZERO),
             label: plain(text, Edges::xy(2.0, 2.0)),
@@ -420,6 +434,7 @@ impl Default for Theme {
             menu_item,
             dialog,
             dialog_title,
+            color_picker,
             focus: rgba(255, 196, 64, 255),
             slider_length: 120.0,
             text_input_length: 160.0,
@@ -462,6 +477,7 @@ impl Theme {
             WidgetKind::Menu => &self.menu,
             WidgetKind::MenuItem | WidgetKind::MenuSeparator => &self.menu_item,
             WidgetKind::Dialog => &self.dialog,
+            WidgetKind::ColorPicker => &self.color_picker,
         }
     }
 
@@ -471,7 +487,7 @@ impl Theme {
         let panels = [&self.split, &self.tabs, &self.tab, &self.scroll, &self.scrollbar];
         let docks = [&self.dock, &self.float, &self.dock_preview];
         let views = [&self.view, &self.row, &self.column_header];
-        let menus = [&self.menu_bar, &self.menu, &self.menu_item, &self.dialog, &self.dialog_title];
+        let menus = [&self.menu_bar, &self.menu, &self.menu_item, &self.dialog, &self.dialog_title, &self.color_picker];
         for s in styles.into_iter().chain(more).chain(panels).chain(docks).chain(views).chain(menus) {
             s.check()?;
         }

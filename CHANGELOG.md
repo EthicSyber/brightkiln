@@ -575,6 +575,33 @@
   context menus inside, the gamepad's actions), C and Python against Rust (events and pixels), hostile values; fuzz
   `ui_events` with dialogs. `tests/ui_theme_text.rs` changed with the theme (two more styles and `dim`), and
   `test_demos.py`'s gamepad test answers the new Reset question.
+- **Image editor**, piece 3b2b: the colour picker and the images the UI owns. A colour picker
+  (`Ui::add_color_picker`, `WidgetKind::ColorPicker`) holds a colour as exact codes at 8 or 16 bits (a document's
+  depths): an HSV square with hue and alpha strips (drag, or arrow-key steps), the old colour (a click goes back) and
+  the new, up to 16 preset swatches (`set_color_picker_swatches`) and the recent colours (`recent_colors`, 16-bit
+  codes shared by every picker of a `Ui`, newest first, saved and read as text), and R, G, B, A (codes), H, S, V
+  (degrees and percent, 2 decimals at 8 bits and 4 at 16) and hex fields (`parse_color_text`: 8- or 16-bit digits at
+  either depth) taking their text on Enter or when the focus leaves. Every 8-bit colour and 16-bit colours (every value
+  per channel and a seeded million) round trip exactly through the model, hex and the HSV fields; a grey keeps its
+  hue and black its saturation. `color_picker_value`, `set_color_picker_value`, `color_picker_f32` /
+  `set_color_picker_f32` (for a document's tools), `color_picker_hsv`, `set_color_picker_depth`,
+  `color_picker_part` (`PickerPart`); each user change queues `Changed` on the picker. `Ui::color_dialog` puts one
+  in a dialog with OK and Cancel (OK adds the colour to the recent ones; `dialog_color_picker` reads it after it
+  closes). The UI's own images: ids from `0x8000_0000` (the lowest free first), drawn by both renderers, freed with
+  their widget, read with `image_pixels`, `image_owner` and `owned_image_count`, refused by `update_image` and
+  `set_gpu_image`. Theme: the `color_picker` style (in theme text and the C `BkUiTheme`, which grows: C callers
+  rebuild). C: `bk_ui_add_color_picker`, `bk_ui_color_picker_value` / `_set_`, `_float` / `_set_..._float`,
+  `bk_ui_color_picker_hsv`, `bk_ui_set_color_picker_depth`, `bk_ui_set_color_picker_swatches`,
+  `bk_ui_color_picker_part` (`BK_UI_PICKER_*`), `bk_ui_parse_color`, `bk_ui_recent_colors`, `bk_ui_add_recent_color`,
+  `bk_ui_set_recent_colors`, `bk_ui_recent_colors_text` / `_set_`, `bk_ui_color_dialog`, `bk_ui_dialog_color_picker`,
+  `bk_ui_image_size`, `bk_ui_image_read`, `bk_ui_image_owner`, `bk_ui_owned_image_count`, `BK_UI_KIND_COLOR_PICKER`.
+  Python: the same on `ui.Ui`, `ui.parse_color`, `ui.PICKER_PARTS`. The tutorial's UI chapter gains "Colour
+  pickers", the C API guide "Colour pickers and the UI's own images" and the ui module's docs "Colour pickers"; the
+  editor_lab demo (three languages, byte for byte) answers a 16-bit colour dialog from its fields and uses an 8-bit
+  picker by the pointer (`ui/picker.png`), and `ui_demo.py`'s ship takes its colour from a colour dialog. Tests:
+  goldens at scales 1, 1.5 and 2 in the default and a custom theme, pointer, keys and fields, depth changes, owned
+  images, C and Python against Rust (events, colours and pixels), hostile values; fuzz `color_text` (new) and
+  `ui_events` with pickers. `tests/ui_theme_text.rs` changed with the theme (one more style).
 
 ## 0.33.0 (2026-11-25)
 

@@ -24,7 +24,7 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "view/zoom_33.png", "view/zoom_50.png", "view/zoom_100.png", "view/zoom_200.png", "view/zoom_800.png",
          "view/retina_200.png", "view/ants_0.png", "view/ants_3.png", "view/overlays.png", "view/changed.png",
          "view/level_2.png", "ui/view_menu.png", "ui/context.png", "ui/file_menu.png", "ui/shortcuts.txt",
-         "ui/dialog.png", "ui/message.png"}
+         "ui/dialog.png", "ui/message.png", "ui/picker.png"}
 
 
 VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 33 24",
@@ -40,6 +40,18 @@ UI_LINES = ["ui: 10 commands, 5 menus", "ui: opened &View (widget 15)", "ui: ope
             "ui: opened &Recent (widget 9)", "ui: closed &Recent (widget 9)", "ui: closed &File (widget 5)",
             "ui: grid false, actual size true, fit false", "ui: save is now F2",
             "ui: refused at line 2: f2 collides with f2 of file.save in that scope"]
+COLOUR_LINES = [
+    "colours: changed (widget 37)",
+    "colours: changed (widget 37)",
+    "colours: clicked (widget 65)",
+    "colours: dialog_closed 1 (widget 34)",
+    "colours: fill 12336 37008 49344 65535 at 16 bits",
+    "colours: as floats 0.188235 0.564706 0.752941 1.000000",
+    "colours: recent #30309090c0c0",
+    "colours: square 127 110 63 255",
+    "colours: preset 40 110 210 200 (#286ed2c8)",
+    "colours: 2 changes, 9 images owned",
+]
 DIALOG_LINES = [
     "dialogs: properties 5 (body 6), 0 dialogs open",
     "dialogs: focus on 9 inside 5",
@@ -143,6 +155,9 @@ def test_the_python_demo_writes_every_file(python_files):
     view_lines, ui_lines = view_lines[:ul], view_lines[ul:]
     dl = next(i for i, l in enumerate(ui_lines) if l.startswith("dialogs: "))  # the editor's dialogs (3b2)
     ui_lines, dialog_lines = ui_lines[:dl], ui_lines[dl:]
+    cl = next(i for i, l in enumerate(dialog_lines) if l.startswith("colours: "))  # the editor's colours (3b2b)
+    dialog_lines, colour_lines = dialog_lines[:cl], dialog_lines[cl:]
+    assert colour_lines == COLOUR_LINES, colour_lines
     assert dialog_lines == DIALOG_LINES, dialog_lines
     assert view_lines == VIEW_LINES, view_lines
     assert ui_lines == UI_LINES, ui_lines

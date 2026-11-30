@@ -128,6 +128,8 @@ pub const BK_UI_KIND_MENU_ITEM: u32 = 23;
 pub const BK_UI_KIND_MENU_SEPARATOR: u32 = 24;
 /// A modal dialog (shown only while open).
 pub const BK_UI_KIND_DIALOG: u32 = 25;
+/// A colour picker.
+pub const BK_UI_KIND_COLOR_PICKER: u32 = 26;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -317,6 +319,8 @@ pub struct BkUiTheme {
     pub dialog: BkUiStyle,
     /// A dialog's title bar.
     pub dialog_title: BkUiStyle,
+    /// Colour pickers (`normal.border` frames the square and strips, `normal.text` is the markers' colour).
+    pub color_picker: BkUiStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: u32,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -618,6 +622,7 @@ fn theme(t: &BkUiTheme) -> Theme {
         menu_item: style(&t.menu_item),
         dialog: style(&t.dialog),
         dialog_title: style(&t.dialog_title),
+        color_picker: style(&t.color_picker),
         dim: rgba(t.dim),
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
@@ -661,6 +666,7 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         menu_item: c_style(&t.menu_item),
         dialog: c_style(&t.dialog),
         dialog_title: c_style(&t.dialog_title),
+        color_picker: c_style(&t.color_picker),
         dim: t.dim.to_u32(),
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
@@ -719,6 +725,7 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::MenuItem => BK_UI_KIND_MENU_ITEM,
         WidgetKind::MenuSeparator => BK_UI_KIND_MENU_SEPARATOR,
         WidgetKind::Dialog => BK_UI_KIND_DIALOG,
+        WidgetKind::ColorPicker => BK_UI_KIND_COLOR_PICKER,
     }
 }
 

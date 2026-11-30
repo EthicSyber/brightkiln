@@ -98,6 +98,8 @@ pub(super) struct DialogState {
     pub hold: bool,
     /// Made by `message_dialog` and friends: removed once closed.
     pub built_in: bool,
+    /// A colour dialog's picker (`color_dialog`): OK adds its colour to the recent ones.
+    pub picker: Option<WidgetId>,
 }
 
 /// The open dialogs, bottom first, each with the focus it saved when it opened.
@@ -139,6 +141,7 @@ impl Ui {
                 cancel: None,
                 hold: false,
                 built_in: false,
+                picker: None,
             })),
         )?;
         self.node_mut(d)?.props.min = [MIN_WIDTH, 0.0];
@@ -395,8 +398,25 @@ impl Ui {
             .is_some_and(|n| super::contains(n.rect, x, y))
     }
 
+    /// The colour picker of a colour dialog ([`Ui::color_dialog`]); `None` for other dialogs.
+    pub fn dialog_color_picker(&self, dialog: WidgetId) -> Option<WidgetId> {
+        self.dialog_state(dialog).ok()?.picker.filter(|&p| self.node(p).is_ok())
+    }
+
+    pub(super) fn dialog_set_picker(&mut self, d: WidgetId, picker: WidgetId) -> Result<(), UiError> {
+        self.dialog_state_mut(d)?.picker = Some(picker);
+        Ok(())
+    }
+
     /// A dialog answers `result`: closes with it, or queues a response while it holds.
     fn dialog_answer(&mut self, d: WidgetId, result: u32) {
+        if result == 1 {
+            // A colour dialog's OK: the colour joins the recent ones.
+            let p = self.dialog_color_picker(d);
+            if let Some((c, bits)) = p.and_then(|p| Some((self.color_picker_value(p)?, self.color_picker_depth(p)?))) {
+                self.add_recent_color(super::picker::convert(c, bits, 16));
+            }
+        }
         if self.dialog_hold(d) {
             self.push_event(UiEvent { widget: d, kind: UiEventKind::DialogResponse { result } });
         } else {

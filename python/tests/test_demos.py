@@ -1393,6 +1393,27 @@ def test_ui_demo_reset_asks_in_a_dialog():
         game.close()
 
 
+def test_ui_demo_ship_colour_from_a_colour_dialog():
+    demo, game = _ui_game()
+    u = game.ui
+    try:
+        _ui_click(game, _centre(game, game.color_btn))
+        d = game.color_dialog
+        p = u.dialog_color_picker(d)
+        assert u.dialogs() == [d] and u.color_picker_value(p) == (240, 170, 60, 255)
+        hex_field = u.color_picker_part(p, "hex")
+        u.focus(hex_field)
+        u.set_text(hex_field, "#40c0ff")
+        _ui_key(game, bk.K_RETURN)                            # the field takes the text, then OK
+        assert game.ship_color == (0x40, 0xc0, 0xff) and game.color_dialog is None and not u.contains(d)
+        assert u.recent_colors()[0] == (0x4040, 0xc0c0, 0xffff, 65535)
+        _ui_click(game, _centre(game, game.color_btn))
+        _ui_key(game, bk.K_ESCAPE)                            # Cancel keeps the colour
+        assert game.ship_color == (0x40, 0xc0, 0xff) and u.dialogs() == []
+    finally:
+        game.close()
+
+
 def test_ui_demo_light_theme_file_reloads(tmp_path):
     demo, game = _ui_game()
     try:

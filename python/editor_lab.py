@@ -53,7 +53,8 @@ a static outline (overlays.png), and after the stripes are hidden, which redraws
 submenu), a context menu on the canvas viewport and shortcuts (one only while the canvas has focus), driven headless
 from the keyboard and the pointer; the events listed, three frames drawn (view_menu.png, context.png, file_menu.png),
 the shortcuts written as shortcuts.txt, then changed from text and a colliding change refused. Then (3b2) a layer's
-properties in a modal dialog (dialog.png with a question stacked over it, message.png).
+properties in a modal dialog (dialog.png with a question stacked over it, message.png). Then (3b2b) colours: a
+colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by the pointer (picker.png).
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -166,6 +167,7 @@ def run(out, threads=0):
     canvas_view(build(), out, control, threads, lines)
     editor_ui(out, lines)
     editor_dialogs(out, lines)
+    editor_colours(out, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -903,6 +905,60 @@ def editor_dialogs(out, lines):
                                                                             len(u.dialogs())))
     for t in text.split("\n"):
         lines.append("dialogs: " + t)
+    u.close()
+
+
+def editor_colours(out, lines):
+    """The editor's colours (3b2b): a colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by
+    the pointer; the colours, the recent colours and a drawn frame."""
+    folder = os.path.join(out, "ui")
+    u = ui.Ui(520, 420)
+    u.platform = "other"
+    row = u.add_row(u.root)
+    u.set_size(row, ui.Size.fill(1), ui.Size.fill(1))
+    picker = u.add_color_picker(row, (255, 200, 40, 255), 8)
+    u.set_color_picker_swatches(picker, [(200, 60, 50, 255), (60, 160, 90, 255), (40, 110, 210, 200)])
+
+    def codes(c):
+        return "%d %d %d %d" % tuple(c)
+
+    d = u.color_dialog("Fill colour", (0, 0, 0, 65535), 16)
+    p = u.dialog_color_picker(d)
+    for part, text in (("hex", "#3080c0"), ("hue_field", "200")):
+        u.focus(u.color_picker_part(p, part))
+        u.key(keys.K_a, True, bk.KMOD_CTRL)
+        u.type_text(text)
+    u.key(keys.K_RETURN, True)
+    fill = u.color_picker_value(p)
+    floats = u.color_picker_float(p)
+    while (e := u.poll()) is not None:
+        what = "%s %d" % (e.kind, e.result) if e.result is not None else e.kind
+        lines.append("colours: %s (widget %d)" % (what, e.widget))
+    lines.append("colours: fill %s at 16 bits" % codes(fill))
+    lines.append("colours: as floats %.6f %.6f %.6f %.6f" % floats)
+    lines.append("colours: recent " + u.recent_colors_text().rstrip("\n").replace("\n", " "))
+    u.remove(d)
+    u.layout()
+    sq = u.rect(u.color_picker_part(picker, "square"))
+    p0 = (sq[0] + sq[2] // 2, sq[1] + sq[3] // 2)
+    u.pointer_moved(p0)
+    u.pointer_button(1, True, p0)
+    u.pointer_button(1, False, p0)
+    lines.append("colours: square " + codes(u.color_picker_value(picker)))
+    presets_row = u.children(u.parent(u.color_picker_part(picker, "new")))[-1]
+    r = u.rect(u.children(presets_row)[2])
+    p1 = (r[0] + 2, r[1] + 2)
+    u.pointer_moved(p1)
+    u.pointer_button(1, True, p1)
+    u.pointer_button(1, False, p1)
+    lines.append("colours: preset %s (%s)" % (codes(u.color_picker_value(picker)),
+                                             u.text(u.color_picker_part(picker, "hex"))))
+    changed = sum(1 for e in iter(u.poll, None) if e.kind == "changed")
+    lines.append("colours: %d changes, %d images owned" % (changed, u.owned_image_count()))
+    s = bk.Surface((520, 420))
+    s.fill((16, 18, 26))
+    u.draw(s)
+    imaging.save(os.path.join(folder, "picker.png"), imaging.Raster.from_surface(s))
     u.close()
 
 

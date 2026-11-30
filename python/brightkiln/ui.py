@@ -29,7 +29,7 @@ the tutorial's section 16); wrong text raises `ThemeParseError` (a ``ValueError`
 """
 import ctypes
 from ctypes import CFUNCTYPE as _CFUNCTYPE
-from ctypes import POINTER, Structure, c_char_p, c_double, c_float, c_int32, c_size_t, c_uint32, c_uint64
+from ctypes import POINTER, Structure, c_char_p, c_double, c_float, c_int32, c_size_t, c_uint16, c_uint32, c_uint64
 from ctypes import c_void_p
 
 from . import BrightkilnError, Event, Surface, _CEvent, _L, _last_error, _rgba
@@ -52,11 +52,13 @@ ALIGNS = ("start", "center", "end", "stretch")
 ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right")
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
          "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector",
-         "menu_bar", "menu", "menu_item", "menu_separator", "dialog")
+         "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
                "dialog_closed", "dialog_response")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
+PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
+                "value", "hex")
 # The results of the built-in dialogs' buttons (`Ui.question_dialog`): `UiEvent.result` of ``"dialog_closed"``.
 ANSWER_OK, ANSWER_CANCEL, ANSWER_YES, ANSWER_NO = 1, 2, 3, 4
 PLATFORMS = ("mac", "other")
@@ -127,7 +129,7 @@ class _CStyle(Structure):
 
 _STYLE_NAMES = ("panel", "label", "button", "image", "checkbox", "slider", "text_input", "viewport", "split", "tabs",
                 "tab", "scroll", "scrollbar", "dock", "float", "dock_preview", "view", "row", "column_header",
-                "menu_bar", "menu", "menu_item", "dialog", "dialog_title")
+                "menu_bar", "menu", "menu_item", "dialog", "dialog_title", "color_picker")
 _LENGTHS = ("slider_length", "text_input_length", "split_width", "scrollbar_width", "dock_tear", "float_border",
             "dock_target", "tree_indent")
 _TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
@@ -477,6 +479,27 @@ for _n, _a in {
     "bk_ui_dialogs": [_P, POINTER(_W)] + _LIST, "bk_ui_is_dialog_open": [_P, _W],
     "bk_ui_message_dialog": [_P] + _TEXT + _TEXT + [POINTER(_W)],
     "bk_ui_question_dialog": [_P] + _TEXT + _TEXT + [c_uint32, POINTER(_W)],
+    "bk_ui_add_color_picker": [_P, _W, POINTER(c_uint16), c_uint32, POINTER(_W)],
+    "bk_ui_color_picker_value": [_P, _W, POINTER(c_uint16), POINTER(c_uint32)],
+    "bk_ui_set_color_picker_value": [_P, _W, POINTER(c_uint16)],
+    "bk_ui_color_picker_float": [_P, _W, POINTER(c_float)],
+    "bk_ui_set_color_picker_float": [_P, _W, POINTER(c_float)],
+    "bk_ui_color_picker_hsv": [_P, _W, POINTER(c_double)],
+    "bk_ui_set_color_picker_depth": [_P, _W, c_uint32],
+    "bk_ui_set_color_picker_swatches": [_P, _W, POINTER(c_uint32), c_size_t],
+    "bk_ui_color_picker_part": [_P, _W, c_uint32, POINTER(_W)],
+    "bk_ui_parse_color": _TEXT + [c_uint32, POINTER(c_uint16)],
+    "bk_ui_recent_colors": [_P, POINTER(c_uint16)] + _LIST,
+    "bk_ui_add_recent_color": [_P, POINTER(c_uint16)],
+    "bk_ui_set_recent_colors": [_P, POINTER(c_uint16), c_size_t],
+    "bk_ui_recent_colors_text": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_set_recent_colors_text": [_P] + _TEXT,
+    "bk_ui_color_dialog": [_P] + _TEXT + [POINTER(c_uint16), c_uint32, POINTER(_W)],
+    "bk_ui_dialog_color_picker": [_P, _W, POINTER(_W)],
+    "bk_ui_image_size": [_P, c_uint32, POINTER(c_uint32), POINTER(c_uint32)],
+    "bk_ui_image_read": [_P, c_uint32, _P],
+    "bk_ui_image_owner": [_P, c_uint32, POINTER(_W)],
+    "bk_ui_owned_image_count": [_P, POINTER(c_size_t)],
 }.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
@@ -536,6 +559,35 @@ def _id(v, what="widget id"):
     if not 0 <= v <= _U32_MAX:
         raise NoSuchWidget(f"no such widget: {v}") if what == "widget id" else ValueError(f"no such {what}: {v}")
     return v
+
+
+def _depth(bits):
+    if isinstance(bits, bool) or not isinstance(bits, int):
+        raise TypeError(f"a depth is an int (8 or 16), not {type(bits).__name__}")
+    if bits not in (8, 16):
+        raise ValueError(f"a depth is 8 or 16 bits, not {bits}")
+    return bits
+
+
+def _codes(rgba, what="colour"):
+    """Four codes (red, green, blue, alpha) as a ctypes array; range checks are the library's."""
+    if isinstance(rgba, (str, bytes)) or len(rgba) != 4:
+        raise TypeError(f"a {what} is four codes (r, g, b, a)")
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in rgba):
+        raise TypeError(f"a {what}'s codes are ints")
+    if any(not 0 <= v <= 65535 for v in rgba):
+        raise ValueError(f"a {what}'s codes are from 0 to 65535")
+    return (c_uint16 * 4)(*rgba)
+
+
+def parse_color(text, depth=8):
+    """Read colour text (``#rrggbb``, ``#rrggbbaa``, ``#rrrrggggbbbb`` or ``#rrrrggggbbbbaaaa``, the ``#`` optional,
+    spaces around ignored) into four codes at `depth` bits (8 or 16): 8-bit digits scale up exactly, 16-bit ones round
+    to the nearest 8-bit code; alpha left out is opaque. ``ValueError`` for text that does not read."""
+    b = _text(text)
+    out = (c_uint16 * 4)()
+    _check(_L.bk_ui_parse_color(b, len(b), _depth(depth), out))
+    return tuple(out)
 
 
 def _u32(v, name):
@@ -2930,6 +2982,137 @@ class Ui:
     def menus_active(self):
         """Whether menus hold the keyboard (one is open, or a menu bar was reached from the keyboard)."""
         return _check(_L.bk_ui_menus_active(self._handle)) == 1
+
+    # ---- colour pickers
+
+    def add_color_picker(self, parent, rgba=(0, 0, 0, 255), depth=8):
+        """Add a colour picker holding `rgba` (four codes at `depth` bits: 8 or 16, a document's depth) exactly: an
+        HSV square, hue and alpha strips, old and new swatches, presets and recent colours, and R, G, B, A, H, S, V
+        and hex fields (text taken on Enter or when the focus leaves). What the user changes queues ``"changed"`` on
+        the picker. Returns its id."""
+        return self._add(_L.bk_ui_add_color_picker, parent, _codes(rgba), _depth(depth))
+
+    def color_picker_value(self, picker):
+        """A picker's colour: four codes at its depth."""
+        out, bits = (c_uint16 * 4)(), c_uint32()
+        _check(_L.bk_ui_color_picker_value(self._handle, _id(picker), out, ctypes.byref(bits)))
+        return tuple(out)
+
+    def color_picker_depth(self, picker):
+        """A picker's depth: 8 or 16 bits."""
+        out, bits = (c_uint16 * 4)(), c_uint32()
+        _check(_L.bk_ui_color_picker_value(self._handle, _id(picker), out, ctypes.byref(bits)))
+        return bits.value
+
+    def set_color_picker_value(self, picker, rgba):
+        """Set a picker's colour (four codes at its depth); it also becomes the old colour. Queues nothing."""
+        _check(_L.bk_ui_set_color_picker_value(self._handle, _id(picker), _codes(rgba)))
+
+    def color_picker_float(self, picker):
+        """A picker's colour as four floats from 0 to 1 (code / largest code), exact for a document's tools."""
+        out = (c_float * 4)()
+        _check(_L.bk_ui_color_picker_float(self._handle, _id(picker), out))
+        return tuple(out)
+
+    def set_color_picker_float(self, picker, rgba):
+        """Set a picker's colour from four floats from 0 to 1 (each rounded to the nearest code)."""
+        if len(rgba) != 4:
+            raise TypeError("a colour is four floats")
+        vals = (c_float * 4)(*[_num(v, "colour") for v in rgba])
+        _check(_L.bk_ui_set_color_picker_float(self._handle, _id(picker), vals))
+
+    def color_picker_hsv(self, picker):
+        """A picker's hue (degrees), saturation and value (0 to 1)."""
+        out = (c_double * 3)()
+        _check(_L.bk_ui_color_picker_hsv(self._handle, _id(picker), out))
+        return tuple(out)
+
+    def set_color_picker_depth(self, picker, depth):
+        """Change a picker's depth (8 or 16 bits): its codes convert (16 to 8 rounds to the nearest)."""
+        _check(_L.bk_ui_set_color_picker_depth(self._handle, _id(picker), _depth(depth)))
+
+    def set_color_picker_swatches(self, picker, colors):
+        """A picker's preset swatches: up to 16 ``(r, g, b[, a])`` 8-bit colours (a click picks one)."""
+        arr = (c_uint32 * max(len(colors), 1))(*[_rgba(c) for c in colors])
+        _check(_L.bk_ui_set_color_picker_swatches(self._handle, _id(picker), arr, len(colors)))
+
+    def color_picker_part(self, picker, part):
+        """The widget a picker is made of for `part` (one of `PICKER_PARTS`), to focus or style it."""
+        out = c_uint32()
+        _check(_L.bk_ui_color_picker_part(self._handle, _id(picker), _choice(part, PICKER_PARTS, "part"),
+                                          ctypes.byref(out)))
+        return out.value
+
+    def recent_colors(self):
+        """The recent colours (16-bit codes, newest first, at most 16), shared by every picker of this Ui."""
+        n = c_size_t()
+        _check(_L.bk_ui_recent_colors(self._handle, None, 0, ctypes.byref(n)))
+        arr = (c_uint16 * max(4 * n.value, 4))()
+        _check(_L.bk_ui_recent_colors(self._handle, arr, n.value, ctypes.byref(n)))
+        return [tuple(arr[i * 4:i * 4 + 4]) for i in range(n.value)]
+
+    def add_recent_color(self, rgba):
+        """Put a colour (16-bit codes) first in the recent colours."""
+        _check(_L.bk_ui_add_recent_color(self._handle, _codes(rgba)))
+
+    def set_recent_colors(self, colors):
+        """Replace the recent colours (16-bit codes, newest first; at most 16)."""
+        flat = [v for c in colors for v in tuple(_codes(c))]
+        arr = (c_uint16 * max(len(flat), 1))(*flat)
+        _check(_L.bk_ui_set_recent_colors(self._handle, arr, len(colors)))
+
+    def recent_colors_text(self):
+        """The recent colours as text: one ``#rrrrggggbbbb`` per line (``aaaa`` after it when not opaque), for user
+        settings."""
+        return _read_text(_L.bk_ui_recent_colors_text, self._handle)
+
+    def set_recent_colors_text(self, text):
+        """Read the recent colours from text (one colour per line); ``ValueError`` and nothing changed on a bad
+        line."""
+        b = _text(text)
+        _check(_L.bk_ui_set_recent_colors_text(self._handle, b, len(b)))
+
+    def color_dialog(self, title, rgba=(0, 0, 0, 255), depth=8):
+        """Open a colour dialog (a picker holding `rgba` at `depth` bits, OK answering 1 and Cancel 2) and return its
+        id. Read the colour from `dialog_color_picker` when ``"dialog_closed"`` comes (OK also adds it to the recent
+        colours). It stays until removed."""
+        b = _text(title, "title")
+        out = c_uint32()
+        _check(_L.bk_ui_color_dialog(self._handle, b, len(b), _codes(rgba), _depth(depth), ctypes.byref(out)))
+        return out.value
+
+    def dialog_color_picker(self, dialog):
+        """The picker of a colour dialog, or None for other dialogs."""
+        out = c_uint32()
+        _check(_L.bk_ui_dialog_color_picker(self._handle, _id(dialog), ctypes.byref(out)))
+        return out.value or None
+
+    # ---- images the UI owns
+
+    def image_size(self, image):
+        """The size of an image: a registered one, or one the UI owns (ids from ``0x80000000``)."""
+        w, h = c_uint32(), c_uint32()
+        _check(_L.bk_ui_image_size(self._handle, _id(image, "image id"), ctypes.byref(w), ctypes.byref(h)))
+        return (w.value, h.value)
+
+    def image_pixels(self, image):
+        """A copy of an image's pixels as a `Surface`: a registered one, or one the UI made for its widgets (for
+        drawing the draw list yourself)."""
+        s = Surface((1, 1))
+        _check(_L.bk_ui_image_read(self._handle, _id(image, "image id"), s._handle))
+        return s
+
+    def image_owner(self, image):
+        """The widget an image the UI owns was made for, or None (registered images, freed ids)."""
+        out = c_uint32()
+        return out.value if _check(_L.bk_ui_image_owner(self._handle, _id(image, "image id"),
+                                                        ctypes.byref(out))) else None
+
+    def owned_image_count(self):
+        """How many images the UI owns now (freed with their widgets)."""
+        n = c_size_t()
+        _check(_L.bk_ui_owned_image_count(self._handle, ctypes.byref(n)))
+        return n.value
 
     # ---- dialogs
 

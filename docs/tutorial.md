@@ -3181,6 +3181,49 @@ app.key(bk.K_ESCAPE, True)                      # Escape answers the last button
 assert [e.result for e in iter(app.poll, None) if e.kind == "dialog_closed"] == [ui.ANSWER_NO]
 ```
 
+### Colour pickers
+
+A **colour picker** (`add_color_picker`) is what a paint program's colour dialog holds: an HSV square (saturation
+left to right, value bottom to top) beside a hue strip and an alpha strip, the old and new colours, preset swatches
+(`set_color_picker_swatches`) and the recent colours, and fields for R, G, B and A, for H, S and V, and for hex. It
+keeps the colour as **codes** at a depth of 8 or 16 bits, the depths documents have, so a colour set and read back is
+exactly the same, and typing back what a field shows changes nothing; `color_picker_float` gives it as floats from 0
+to 1 for a document's tools. Drag on the square and strips, step them with the arrow keys once focused, or type into
+a field and press Enter (or move the focus away): each change queues ``"changed"`` on the picker.
+
+`color_dialog` opens one in a dialog with OK and Cancel; read the colour when its ``"dialog_closed"`` comes with
+result 1. OK also puts the colour first in the recent colours, which every picker of the `Ui` shows; save them with
+`recent_colors_text` and load them with `set_recent_colors_text`.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+app = ui.Ui(640, 480)
+picker = app.add_color_picker(app.root, (65535, 32768, 0, 65535), 16)   # an orange, 16 bits a channel
+app.set_color_picker_swatches(picker, [(230, 60, 50), (60, 170, 90), (50, 120, 220)])
+
+hex_field = app.color_picker_part(picker, "hex")
+app.focus(hex_field)
+app.set_text(hex_field, "#2060a0")                # 8-bit digits scale up exactly
+app.key(bk.K_RETURN, True)
+assert app.color_picker_value(picker) == (0x2020, 0x6060, 0xa0a0, 65535)
+assert [e.kind for e in iter(app.poll, None)] == ["changed"]
+red, green, blue, alpha = app.color_picker_float(picker)   # for a document's tools
+
+fill = app.color_dialog("Fill colour", (40, 120, 200, 255), 8)
+app.key(bk.K_RETURN, True)                        # OK
+closed = [e for e in iter(app.poll, None) if e.kind == "dialog_closed"]
+assert closed[0].result == 1
+assert app.color_picker_value(app.dialog_color_picker(fill)) == (40, 120, 200, 255)
+assert app.recent_colors() == [(40 * 257, 120 * 257, 200 * 257, 65535)]   # kept as 16-bit codes
+app.remove(fill)                                  # a colour dialog stays until removed
+```
+
+The picker draws its square, strips and swatches into images the UI makes and owns, numbered from ``0x80000000``
+and freed with the picker. If you draw `draw_list` yourself, read them like your own images: `image_size` and
+`image_pixels` take either kind.
+
 ### Property inspectors
 
 An editor shows the thing you picked as rows of names and editors: a **property inspector**. You do not build its

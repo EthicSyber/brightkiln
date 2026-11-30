@@ -238,6 +238,15 @@
 //! assert_eq!(ui.focused(), Some(rename_button)); // given back
 //! ```
 //!
+//! **Colour pickers**: a picker ([`Ui::add_color_picker`]) holds a colour as codes at 8 or 16 bits (a document's
+//! depths) exactly: an HSV square with hue and alpha strips, the old and new colours, preset swatches
+//! ([`Ui::set_color_picker_swatches`]) and recent colours ([`Ui::recent_colors`], shared by every picker), and R, G,
+//! B, A, H, S, V and hex fields whose text, typed back as shown, gives the same codes. [`Ui::color_picker_f32`] gives
+//! the colour as floats for a document's tools; each change the user makes queues [`UiEventKind::Changed`] on the
+//! picker. [`Ui::color_dialog`] puts one in a dialog with OK and Cancel. The picker's pictures are images the UI owns
+//! (ids from `0x8000_0000`, freed with their widget), which [`Ui::image_pixels`] reads like registered ones for apps
+//! drawing the draw list themselves.
+//!
 //! **Themes as text**: [`Theme::to_text`] / [`Theme::from_text`] (and [`Theme::save`] / [`Theme::load`] for files)
 //! keep a look in a small text format of brightkiln's own, one `name = value` per line:
 //!
@@ -307,7 +316,9 @@ mod imm;
 mod inspector;
 mod layout;
 mod menus;
+mod owned;
 mod panels;
+mod picker;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
@@ -325,6 +336,7 @@ pub use focus::UiNav;
 pub use inspector::{PropValue, Property, PropertySource};
 pub use menus::{CommandCheck, CommandId, Platform};
 pub use panels::Orientation;
+pub use picker::{parse_color_text, PickerPart};
 pub use shortcuts::{Chord, Scope, ShortcutError};
 pub use text_edit::Clipboard;
 pub use theme::{StateColors, Theme, WidgetStyle};
@@ -530,6 +542,8 @@ pub enum WidgetKind {
     MenuSeparator,
     /// A modal window over the UI: a title, a body and a row of buttons ([`Ui::add_dialog`]).
     Dialog,
+    /// An HSV square, hue and alpha strips, swatches and fields picking a colour ([`Ui::add_color_picker`]).
+    ColorPicker,
 }
 
 impl WidgetKind {
@@ -727,6 +741,7 @@ enum Content {
     MenuItem(Box<menus::ItemState>),
     MenuSeparator,
     Dialog(Box<dialogs::DialogState>),
+    ColorPicker(Box<picker::PickerState>),
 }
 
 impl Content {
@@ -756,6 +771,7 @@ impl Content {
             Content::MenuItem(_) => WidgetKind::MenuItem,
             Content::MenuSeparator => WidgetKind::MenuSeparator,
             Content::Dialog(_) => WidgetKind::Dialog,
+            Content::ColorPicker(_) => WidgetKind::ColorPicker,
         }
     }
 }
@@ -922,6 +938,23 @@ pub struct Ui {
     anim: anim::AnimState,
     menus: menus::MenuSys,
     dialogs: dialogs::DialogSys,
+    owned: Vec<Option<OwnedImage>>, // index = id - OWNED_BASE
+    owned_free: std::collections::BTreeSet<u32>,
+    pickers: std::collections::BTreeSet<WidgetId>,
+    picker_focus: Option<WidgetId>, // the picker field that had focus when last checked
+    recent_colors: Vec<[u16; 4]>,   // 16-bit codes, newest first
+    recent_gen: u64,
+}
+
+/// The first id of the images the UI owns (a colour picker's, a thumbnail grid's).
+const OWNED_BASE: u32 = 0x8000_0000;
+
+/// An image the UI made for one of its widgets, freed with it.
+struct OwnedImage {
+    surface: Surface,
+    owner: WidgetId,
+    #[cfg(feature = "gpu")]
+    gpu: Option<GpuSlot>,
 }
 
 const ROOT: WidgetId = WidgetId(1);
@@ -969,6 +1002,12 @@ impl Ui {
             anim: anim::AnimState::default(),
             menus: menus::MenuSys::default(),
             dialogs: dialogs::DialogSys::default(),
+            owned: Vec::new(),
+            owned_free: std::collections::BTreeSet::new(),
+            pickers: std::collections::BTreeSet::new(),
+            picker_focus: None,
+            recent_colors: Vec::new(),
+            recent_gen: 0,
         }
     }
 
@@ -1038,7 +1077,7 @@ impl Ui {
     }
 
     fn add(&mut self, parent: WidgetId, content: Content) -> Result<WidgetId, UiError> {
-        if !self.node(parent)?.content.kind().is_container() || self.in_inspector(parent) {
+        if !self.node(parent)?.content.kind().is_container() || self.in_inspector(parent) || self.in_picker(parent) {
             return Err(UiError::NotAContainer);
         }
         if self.arranged_by_dock(parent) {
@@ -1135,7 +1174,7 @@ impl Ui {
     /// dock (a panel, or a stack, split or floating window with its panels) the dock's tree is then normalized.
     pub fn remove(&mut self, id: WidgetId) -> Result<(), UiError> {
         let parent = self.node(id)?.parent.ok_or(UiError::Root)?;
-        if (!self.inspectors.contains_key(&id) && self.in_inspector(id)) || self.dialog_part(id) {
+        if (!self.inspectors.contains_key(&id) && self.in_inspector(id)) || self.dialog_part(id) || self.in_picker(id) {
             return Err(UiError::WrongKind);
         }
         let dock = self.up_from(parent).find(|&w| self.kind(w) == Some(WidgetKind::Dock));
@@ -1160,6 +1199,7 @@ impl Ui {
             self.anim.forget(w);
             self.menus_forget(w);
             self.dialogs_forget(w);
+            self.pickers_forget(w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
@@ -1176,6 +1216,7 @@ impl Ui {
         // (the cursor, say) never meet a removed one.
         let nodes = &self.nodes;
         self.order.retain(|w| nodes.get(w.0 as usize - 1).is_some_and(|n| n.is_some()));
+        self.free_owned_images();
         self.dialogs_removed();
         self.layout_dirty = true;
         Ok(())
@@ -1426,15 +1467,11 @@ impl Ui {
 
     /// Register an image (copied) for image widgets.
     pub fn register_image(&mut self, image: &Surface) -> Result<ImageId, UiError> {
-        check(self.images.len() < u32::MAX as usize - 1, "too many images")?;
+        check(self.images.len() < OWNED_BASE as usize - 1, "too many images")?;
         self.images.push(image.clone());
         #[cfg(feature = "gpu")]
         self.gpu_images.push(None);
         Ok(ImageId(self.images.len() as u32))
-    }
-
-    fn image(&self, image: ImageId) -> Result<&Surface, UiError> {
-        self.images.get((image.0 as usize).wrapping_sub(1)).ok_or(UiError::NoSuchImage)
     }
 
     /// Change the image an image widget or viewport shows.
@@ -1463,6 +1500,9 @@ impl Ui {
         if !self.inspectors.is_empty() {
             self.insp_focus_check();
         }
+        if !self.pickers.is_empty() {
+            self.pickers_sync();
+        }
         if self.layout_dirty {
             layout::run(self);
             self.layout_dirty = false;
@@ -1478,6 +1518,10 @@ impl Ui {
             // Widgets may have moved under a still pointer.
             if let Some((x, y)) = self.pointer {
                 self.update_hover(x, y);
+            }
+            // The UI's own images follow their widgets' new sizes.
+            if !self.pickers.is_empty() {
+                self.pickers_paint();
             }
         }
     }
@@ -1506,6 +1550,7 @@ impl Ui {
                 | Content::MenuBar(_)
                 | Content::Float(_)
                 | Content::Dialog(_) => true,
+                Content::Image(..) if self.picker_hit_part(id) => true,
                 Content::Split(_) | Content::Tabs(_) if self.part_at(id, x, y).is_some() => true,
                 Content::Split(_) => false,
                 _ => id != ROOT && n.style.unwrap_or(*self.theme.for_kind(n.content.kind())).normal.background.a > 0,
@@ -1530,7 +1575,7 @@ impl Ui {
                     | WidgetKind::TextInput
                     | WidgetKind::TextArea
             )
-        )
+        ) || self.picker_hit_part(id)
     }
 
     fn update_hover(&mut self, x: i32, y: i32) -> Option<WidgetId> {
@@ -1567,6 +1612,9 @@ impl Ui {
         let hit = self.update_hover(x, y);
         if let Some(c) = self.capture.filter(|&c| self.kind(c) == Some(WidgetKind::Slider)) {
             self.slider_to_pointer(c, x);
+        }
+        if let Some(c) = self.capture.filter(|&c| self.picker_focus_part(c)) {
+            self.picker_pointer(c, x, y);
         }
         if self.drag.is_some() {
             self.drag_to(x, y);
@@ -1633,6 +1681,10 @@ impl Ui {
                     Some(WidgetKind::Slider) => {
                         self.capture = Some(h);
                         self.slider_to_pointer(h, x);
+                    }
+                    Some(WidgetKind::Image) => {
+                        self.capture = Some(h);
+                        self.picker_pointer(h, x, y);
                     }
                     _ => self.capture = Some(h),
                 }
@@ -1711,10 +1763,16 @@ impl Ui {
         if !self.inspectors.is_empty() {
             self.insp_focus_check();
         }
+        if !self.pickers.is_empty() {
+            self.picker_focus_check();
+        }
     }
 
     fn push_event(&mut self, e: UiEvent) {
         self.anim_user(&e);
+        if !self.pickers.is_empty() && self.picker_event(e) {
+            return;
+        }
         if !self.inspectors.is_empty() {
             self.insp_focus_check();
             if self.insp_event(e) {
@@ -1749,6 +1807,9 @@ impl Ui {
 
     fn prepare(&mut self) {
         self.layout();
+        if !self.pickers.is_empty() {
+            self.pickers_paint();
+        }
         self.anim_watch();
         if self.draw_dirty {
             draw::build(self);
@@ -1780,7 +1841,7 @@ impl Ui {
     /// Draw the UI onto `dst` (within its clip rectangle, which is left as it was). Ends the frame.
     pub fn draw(&mut self, dst: &mut Surface) {
         self.prepare();
-        draw::render_surface(&self.cmds, &mut self.fonts, &self.images, dst);
+        draw::render_surface(&self.cmds, &mut self.fonts, &self.images, &self.owned, dst);
     }
 
     /// Draw the UI onto a GPU canvas: the same pixels as [`Ui::draw`], within 2 per channel. Images are uploaded to
@@ -1804,6 +1865,6 @@ impl Ui {
     #[cfg(feature = "gpu")]
     pub fn draw_canvas(&mut self, dst: &mut crate::gpu::Canvas) {
         self.prepare();
-        draw::render_canvas(&self.cmds, &mut self.fonts, &self.images, &mut self.gpu_images, dst);
+        draw::render_canvas(&self.cmds, &mut self.fonts, &self.images, &mut self.owned, &mut self.gpu_images, dst);
     }
 }

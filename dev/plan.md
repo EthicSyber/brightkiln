@@ -221,8 +221,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    picker, a thumbnail grid, in three tarballs in one chat (from 57ae764), each in Rust, C and Python with its docs,
    demo part and tests: 3b1 the popup layer, commands, menus, context menus and shortcuts: **Done**; 3b2 modal
    dialogs and the colour picker, in two tarballs in one chat (from 6328334): 3b2a modal dialogs: **Done**; 3b2b the
-   colour picker and the images the UI owns; 3b3 the thumbnail grid, the `ui_events` fuzzing made whole and the demo
-   finished.
+   colour picker and the images the UI owns: **Done**; 3b3 the thumbnail grid, the `ui_events` fuzzing made whole and the demo
+   finished (in a fresh chat).
    Choices made for 3b (from 57ae764): menu items, separators and menus are widgets never laid out in their parent
    (open menus are popups the UI lays out, draws and gives input first); every item runs a command, and a
    command's state (enabled, checkable, radio group, checked) is shared by its items and shortcuts; on the Mac
@@ -249,8 +249,15 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    reconciliation and the tree walks never meet it); its body and button row are made with it and cannot be removed;
    `hit`, the focus order, `deepest_at` and `first_bar` read `live_order` (the top dialog's part of the drawing
    order); a press outside the top dialog returns early (taken) before hover or focus change; Enter is taken by
-   `dialog_key` after shortcuts and before mnemonics; the owned-image store moved to 3b2b, its first user. 3c the
-   tool controller (events to commands, headless).
+   `dialog_key` after shortcuts and before mnemonics; the owned-image store moved to 3b2b, its first user. Made in
+   3b2b: the picker is a node laid out as a column of widgets it makes (rows, image widgets for the square, strips and
+   swatches, a grid of labelled text inputs, the hex field on a row of its own), which users cannot add to or remove;
+   its images are drawn 1:1 at the parts' physical size after each layout (keyed by size, hue and colour) and the
+   markers over them as draw commands; HSV fields show 2 decimals at 8 bits and 4 at 16; it keeps the HSV it came
+   from (a depth change keeps it too) and changes codes only from codes or by rounding a changed HSV; recent colours are
+   16-bit codes on the `Ui` (16, newest first), their text writes alpha only when not opaque; a colour dialog stays
+   after closing (its picker is read then); owned image ids are the lowest free first, from a free set, the table
+   shrinking at its end. 3c the tool controller (events to commands, headless).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -259,8 +266,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3b2b** (the colour picker, the images the UI owns), in this chat, then 3b3 (the thumbnail grid); then 3c (the
-tool controller) in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
+Next: **3b3** (the thumbnail grid, `ui_events` made whole, the demo finished), in a fresh chat (3b2 filled this one);
+then 3c (the tool controller) in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
 
 ## How pieces go (from 0.33)
 
@@ -541,6 +548,12 @@ Carried as they were at the release; the imaging points are where the editor may
   built-in dialogs becomes one label per line (no wrapping). The dim is one colour over the whole viewport (no blur),
   drawn under the top dialog only. Opening a dialog closes open menus and drops a press held on a widget (its release
   clicks nothing).
+- 3b2b: the picker's square is 160 logical pixels and its strips 16 (no option to size them); there is no wheel and no
+  eyedropper (5a may pick from the canvas). The picker shows sRGB codes as they are (no display transform until 4a).
+  Swatches take the pointer but not the focus; presets are 8-bit colours. Fields take text on Enter or when the focus
+  leaves (not as typed). A colour dialog adds to the recent colours only on its OK (not `close_dialog(d, 1)` from
+  code). The C and Python APIs have no call for the swatch widgets (`Ui::color_picker_swatch_widgets` is Rust's;
+  `bk_ui_children` of the rows reaches them).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.
