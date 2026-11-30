@@ -51,6 +51,11 @@ How it is built (see the tutorial's UI chapter):
   reset at once. The Ship colour button opens a colour dialog (`color_dialog`): a picker in a dialog with OK and
   Cancel; OK's ``"dialog_closed"`` reads the picker's codes (`color_picker_value`) and recolours the ship, and the
   colour joins the picker's recent colours for next time.
+- The Backdrop grid (`add_thumbnail_grid`) picks the sky behind the game from 24 backdrops: a `RowSource` names them,
+  and the grid asks for the pictures of the ones that show by ``"thumbnail_wanted"`` events, which the demo answers
+  one per frame (`set_thumbnail`), as a browser loading files would; until then each shows a placeholder. Clicking a
+  backdrop (or moving the cursor to it with the arrows) picks it; its context menu's "Use as backdrop" acts on the
+  backdrop under the pointer, as a right press moves the grid's cursor there first.
 - Results come back as `UiEvent`s from `poll`, read once per frame. Everything is on a fixed 1/60 s step, so the demo
   can be driven without a window (the tests do).
 """
@@ -70,6 +75,8 @@ W, H = 960, 600
 STEP = 1 / 60
 WORLD_W, WORLD_H = 400.0, 300.0  # the game's world; it is drawn scaled to fit the viewport
 BG, SKY = (12, 14, 22), (16, 20, 38)
+# The backdrops: the sky behind the game (the first is the usual one).
+BACKDROPS = [SKY] + [(16 + (i * 37) % 70, 20 + (i * 53) % 80, 38 + (i * 29) % 110) for i in range(1, 24)]
 SCALES = (1.0, 1.25)
 MIN_SIZE = (800, 500)  # the window's smallest size: the panel and the game still fit at the 1.25x factor
 
@@ -106,6 +113,25 @@ LIGHT_THEME_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "the
 # The dark theme is the default; the light one is a theme file (F5 reloads it, so it can be edited while the demo runs).
 THEMES = {"dark": ui.Theme(), "light": ui.Theme.load(LIGHT_THEME_PATH)}
 PANEL_LOOK = {"dark": ((30, 34, 50), (70, 80, 110)), "light": ((240, 242, 248), (170, 176, 196))}
+
+
+class Backdrops(ui.RowSource):
+    """The Backdrop grid's items: keys are the backdrops' numbers."""
+
+    def count(self, parent):
+        return len(BACKDROPS)
+
+    def row(self, parent, index, row):
+        row.cell("Night" if index == 0 else f"Sky {index}")
+
+
+def backdrop_picture(i):
+    """A backdrop's picture for its thumbnail: its sky with a few stars, as the game draws it."""
+    s = bk.Surface((80, 60))
+    s.fill(BACKDROPS[i])
+    for j in range(6):
+        bk.draw.circle(s, (200, 200, 255), ((j * 29 + i * 7) % 80, (j * 17 + i * 11) % 60), 1)
+    return s
 
 
 class Game:
@@ -208,8 +234,15 @@ class Game:
         self.reset_question = None  # the open "Reset?" dialog, if any
         self.quit_btn = u.add_button(side, "Quit")
         u.set_size(self.quit_btn, ui.Size.fill(), ui.FIT)
-        spacer = u.add_column(side)
-        u.set_size(spacer, ui.FIT, ui.Size.fill())  # pushes the status to the bottom
+        u.add_label(side, "Backdrop")
+        # The backdrops fill what is left of the panel (pushing the status to the bottom) and scroll.
+        self.backdrops = u.add_thumbnail_grid(side)
+        u.set_size(self.backdrops, ui.Size.fill(), ui.Size.fill())
+        u.set_thumbnail_size(self.backdrops, 40)
+        u.set_selection_mode(self.backdrops, "single")
+        u.set_view_source(self.backdrops, Backdrops())
+        u.set_selection(self.backdrops, [0])
+        self.backdrop, self.thumbs_wanted = 0, []  # the sky's backdrop; thumbnails asked for, not made yet
         self.status = u.add_label(side, "")
 
         # The game's context menu: commands as menu items, Reset also on a shortcut.
@@ -228,6 +261,10 @@ class Game:
         u.add_menu_separator(self.game_menu)
         u.add_menu_item(self.game_menu, "&Quit", self.cmd_quit)
         u.set_context_menu(self.view, self.game_menu)
+        self.cmd_backdrop = u.add_command("game.backdrop")
+        self.backdrop_menu = u.add_menu(u.root, "Backdrop")
+        u.add_menu_item(self.backdrop_menu, "Use as &backdrop", self.cmd_backdrop)
+        u.set_context_menu(self.backdrops, self.backdrop_menu)
         self.apply_theme()
         self.show_hud()
         self.fit_target()
@@ -392,6 +429,9 @@ class Game:
             self.running = False
         while (ev := u.poll()) is not None:
             self.on_ui(ev)
+        if self.thumbs_wanted:  # one thumbnail a frame, as a browser loading files would
+            key = self.thumbs_wanted.pop(0)
+            u.set_thumbnail(self.backdrops, key, backdrop_picture(key))
         held = (0.0, 0.0, False) if self.in_panel() else (c.value("move_x"), c.value("move_y"), c.down("boost"))
         clicks, self.clicks = self.clicks, []
         self.acc = min(self.acc + dt, 0.25)
@@ -417,6 +457,10 @@ class Game:
             elif w == self.quit_btn:
                 self.say("quit clicked")
                 self.running = False
+        elif kind == "thumbnail_wanted":
+            self.thumbs_wanted.append(ev.key)
+        elif kind == "changed" and w == self.backdrops:
+            self.pick_backdrop(u.view_cursor(w))
         elif kind == "changed":
             if w == self.speed_slider:
                 self.speed = u.value(w)
@@ -455,10 +499,19 @@ class Game:
             u.focus(self.view)  # Esc or the pad's back button: from the panel back to the game
             self.say("back to the game")
 
+    def pick_backdrop(self, key):
+        """Put backdrop `key` behind the game (and select it in the grid)."""
+        if key is not None and key != self.backdrop:
+            self.backdrop = key
+            self.ui.set_selection(self.backdrops, [key])
+            self.say(f"backdrop {key}")
+
     def on_command(self, cmd):
         """A command from the game's context menu or a shortcut (a checkable one has already flipped)."""
         u = self.ui
-        if cmd == self.cmd_reset:
+        if cmd == self.cmd_backdrop:
+            self.pick_backdrop(u.view_cursor(self.backdrops))
+        elif cmd == self.cmd_reset:
             self.reset_settings()
         elif cmd == self.cmd_trail:
             self.trail_on = u.command_checked(cmd)
@@ -580,7 +633,7 @@ class Game:
             return (int(ox + x * k), int(oy + y * k))
 
         bk.draw.rect(target, BG, (0, 0, w, h))
-        bk.draw.rect(target, SKY, (int(ox), int(oy), int(WORLD_W * k), int(WORLD_H * k)))
+        bk.draw.rect(target, BACKDROPS[self.backdrop], (int(ox), int(oy), int(WORLD_W * k), int(WORLD_H * k)))
         if self.stars_on:
             for i in range(40):
                 sx, sy = (i * 97.0) % WORLD_W, (i * 53.0 + i * i * 7.0) % WORLD_H

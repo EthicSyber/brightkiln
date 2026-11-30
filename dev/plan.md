@@ -222,7 +222,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    demo part and tests: 3b1 the popup layer, commands, menus, context menus and shortcuts: **Done**; 3b2 modal
    dialogs and the colour picker, in two tarballs in one chat (from 6328334): 3b2a modal dialogs: **Done**; 3b2b the
    colour picker and the images the UI owns: **Done**; 3b3 the thumbnail grid, the `ui_events` fuzzing made whole and the demo
-   finished (in a fresh chat).
+   finished (in a fresh chat, from f7ded7a): **Done** (3b is done; 3c is left of piece 3).
    Choices made for 3b (from 57ae764): menu items, separators and menus are widgets never laid out in their parent
    (open menus are popups the UI lays out, draws and gives input first); every item runs a command, and a
    command's state (enabled, checkable, radio group, checked) is shared by its items and shortcuts; on the Mac
@@ -257,7 +257,21 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    from (a depth change keeps it too) and changes codes only from codes or by rounding a changed HSV; recent colours are
    16-bit codes on the `Ui` (16, newest first), their text writes alpha only when not opaque; a colour dialog stays
    after closing (its picker is read then); owned image ids are the lowest free first, from a free set, the table
-   shrinking at its end. 3c the tool controller (events to commands, headless).
+   shrinking at its end. Choices made for 3b3 (from f7ded7a): a right press moves the cursor in every view kind (lists,
+   trees, tables and grids), not only grids; a new scale or box size drops the copies and asks again (the grid keeps
+   no originals); items left-aligned with fixed gaps (`thumbnail_gap`); `set_thumbnail` takes any key (copies that do
+   not show count toward the budget and are dropped first). Made in 3b3: the grid is `Content::View` with
+   `WidgetKind::Thumbnails` and a `Grid` (`views/thumbs.rs`: box size, budget, copies by key with an LRU index by
+   when they last showed, the keys shown and asked for, the physical side the copies were made for, the item
+   metrics); `ViewState` gained `cols` and `pitch` (1 and the row height for the other kinds, so `move_to` scrolls by
+   row); `tree()` is true for trees and tables only. Its selection mode is multiple at first. Wanted thumbnails are
+   collected during layout (`grid_wants`) and queued after it, once per showing (a key that goes out of view is
+   asked again when it comes back without a copy). An item's part is its whole cell (box and label); parts and the
+   shown keys are only items whose cell meets the view. Labels are centred and cut by a binary search on characters
+   with "..." (bk_sans has no ellipsis); a box too narrow for "..." shows no label. Copies are drawn 1:1 centred in a
+   box of side `round(size * scale)` placed at the rounded corner; icons are scaled to fit it (nearest). A context
+   press on an item before the menu opens: Select unless selected, else Only; the Menu key places the menu under the
+   cursor's row or item. 3c the tool controller (events to commands, headless).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -266,8 +280,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3b3** (the thumbnail grid, `ui_events` made whole, the demo finished), in a fresh chat (3b2 filled this one);
-then 3c (the tool controller) in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
+Next: **3c** (the tool controller), in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
 
 ## How pieces go (from 0.33)
 
@@ -554,6 +567,11 @@ Carried as they were at the release; the imaging points are where the editor may
   leaves (not as typed). A colour dialog adds to the recent colours only on its OK (not `close_dialog(d, 1)` from
   code). The C and Python APIs have no call for the swatch widgets (`Ui::color_picker_swatch_widgets` is Rust's;
   `bk_ui_children` of the rows reaches them).
+- 3b3: the grid keeps no original pictures, so a scale or size change asks again for every shown item (an app
+  keeps its own cache, as 4b's browser will); copies are shrunk in the stored sRGB values (no linear light) and
+  never enlarged; there is no rubber-band selection, no dragging items out (for later) and no type-ahead find;
+  Right at a row's end goes on to the next row's first item (the items are one sequence); labels are one line only. A hidden grid keeps the copies that showed when it was last laid out until the budget
+  next drops copies. `thumbnail_rect` gives a box for any cached row, also one cut off by the grid's edge.
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

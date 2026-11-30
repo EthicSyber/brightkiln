@@ -3642,13 +3642,14 @@ The anchor names: ``("top_left", "top", "top_right", "left", "center", "right", 
 The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``"anchor_box"``, ``"label"``,
 ``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``, ``"tabs"``,
 ``"scroll"``, ``"dock"``, ``"float"`` (a dock's floating window), ``"list"``, ``"tree"``, ``"table"``,
-``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``, ``"dialog"``, ``"color_picker"``.
+``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``, ``"dialog"``, ``"color_picker"``,
+``"thumbnails"`` (a thumbnail grid).
 
 ### ui.EVENT_KINDS
 
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
 "expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
-"menu_closed", "dialog_closed", "dialog_response")``. ``"changed"`` comes only from the user (a checkbox
+"menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -3661,6 +3662,8 @@ the property's `key`, and ``"anim_done"`` (an animation ended, not cancelled or 
 widget being the focused one or the root) carries its `UiEvent.command` id; ``"menu_opened"`` and ``"menu_closed"``
 name a menu the user opened or that closed. ``"dialog_closed"`` (a dialog closed: by a button, Enter, Escape or
 `Ui.close_dialog`) and ``"dialog_response"`` (a holding dialog answered) carry its `UiEvent.result`.
+``"thumbnail_wanted"`` (an item shows in a thumbnail grid without a thumbnail: answer with `Ui.set_thumbnail`)
+carries the item's `UiEvent.key`.
 
 ### ui.BUTTONS
 
@@ -4857,8 +4860,11 @@ the lengths in logical pixels: the `Fit` widths of sliders and text inputs witho
 `text_input_length`), `split_width`, `scrollbar_width`, `dock_tear` (how far a tab is dragged out before it tears
 off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`. Last the transition
 times in seconds (0, the default, for none; they run on `Ui.step`): `hover_fade` (state colours blend), `tab_slide`
-(a newly shown tab page slides in) and `float_fade` (a new floating window fades in). `Theme()` is the default dark
-theme.
+(a newly shown tab page slides in) and `float_fade` (a new floating window fades in). Then `thumbnail` (a thumbnail
+grid's items: selected ones `pressed`, the one under the pointer `hovered`, the cursor's outlined in its border
+colour while the grid has focus; the padding is around the thumbnail and under the label, the text size the
+labels'), `placeholder` (what fills a grid's box until its thumbnail comes; transparent for nothing) and
+`thumbnail_gap` (the space between a grid's items, in logical pixels). `Theme()` is the default dark theme.
 
 ### Theme.to_text()
 
@@ -5428,6 +5434,90 @@ their widget, and their ids (the lowest free one first) given out again.
 ### Ui.owned_image_count()
 
 How many images the UI owns now.
+
+### Ui.add_thumbnail_grid(parent)
+
+Add a thumbnail grid and return its id: items from a `RowSource` (`Ui.set_view_source`; the top level only, each
+row's first cell its label and its `icon` shown until the thumbnail comes) as square thumbnails with labels, in rows
+that wrap to the grid's width and scroll down, of which only the rows that show are asked for, laid out and drawn.
+It is a view: `Ui.selection` (``"multi"`` at first), `Ui.view_cursor`, `Ui.view_invalidate` and the events are a
+list's. A click selects an item, Ctrl+click toggles one, Shift+click selects a range; Left and Right move the cursor
+by an item, Up and Down by a row, Page Up and Page Down by the rows that show, Home and End to the ends (Shift
+extends, Ctrl moves only the cursor); Space toggles, Ctrl+A selects all, Enter or a double click queues
+``"submitted"``. A right press on an item moves the cursor there (selecting just it unless it is selected already)
+before a context menu opens; the Menu key opens it at the cursor's item. Labels too wide are cut and end in
+``"..."``. An item that comes into view without a thumbnail queues ``"thumbnail_wanted"`` (its `key`), once while it
+shows: answer with `Ui.set_thumbnail`. Until then its box shows the icon scaled to fit, or the theme's
+`placeholder`.
+
+```python
+from brightkiln import ui
+
+
+class Names(ui.RowSource):
+    def count(self, parent):
+        return 100
+
+    def row(self, parent, index, row):
+        row.cell(f"Item {index}")
+
+
+app = ui.Ui(480, 320)
+grid = app.add_thumbnail_grid(app.root)
+app.set_size(grid, ui.Size.fill(), ui.Size.fill())
+app.set_view_source(grid, Names())
+app.layout()
+assert app.grid_columns(grid) == 4
+assert [e.key for e in iter(app.poll, None)] == list(range(12))
+```
+
+### Ui.set_thumbnail(grid, key, surface)
+
+Give the item with `key` its thumbnail: the grid keeps a copy of `surface` that fits its box at the physical size
+(the picture as it is when it fits, else shrunk keeping its shape by an area average; never enlarged), replacing
+any it had, and drops older copies if the budget is passed. Any key may be given, also one that does not show yet.
+The copy is made for the current scale and size: after a change to either it is dropped and asked for again.
+Nothing is queued. ``ValueError`` for a surface without pixels or a widget that is not a thumbnail grid.
+
+### Ui.forget_thumbnail(grid, key=None)
+
+Drop the copy of one item's thumbnail, or of all with no `key` (the pictures changed): the items that show are
+asked for again at the next layout.
+
+### Ui.set_thumbnail_size(grid, size)
+
+Set the side of a grid's thumbnail boxes in logical pixels, 16 to 1024 (96 at first). The copies made for the old
+size are dropped at the next layout and asked for again.
+
+### Ui.thumbnail_size(grid)
+
+The side of a grid's thumbnail boxes, in logical pixels.
+
+### Ui.set_thumbnail_budget(grid, nbytes)
+
+Set how many bytes a grid's copies may take (4 per pixel; 64 MiB at first), dropping the least recently shown ones
+now if they take more. Copies that show are kept past it, so 0 keeps only those.
+
+### Ui.thumbnail_budget(grid)
+
+How many bytes a grid's copies may take.
+
+### Ui.thumbnail_usage(grid)
+
+``(count, nbytes)``: how many copies a grid keeps now and how many bytes they take.
+
+### Ui.thumbnail_image(grid, key)
+
+The id of the image the UI owns holding an item's copy (read it with `Ui.image_pixels`), or None.
+
+### Ui.thumbnail_rect(grid, key)
+
+An item's thumbnail box, ``(x, y, w, h)`` in physical pixels as of the last layout, or None if the item does not
+show (the box may reach past the grid's edges, which clip it).
+
+### Ui.grid_columns(grid)
+
+How many items a grid shows across, as of the last layout.
 
 ### Ui.add_dialog(title)
 

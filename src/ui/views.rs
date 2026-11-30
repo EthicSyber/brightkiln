@@ -13,6 +13,8 @@ use crate::keys::{
 };
 use crate::surface::Rect;
 
+mod thumbs;
+
 /// The deepest a tree goes (deeper rows are not shown), so a source that loops cannot hang the view.
 const MAX_DEPTH: usize = 256;
 /// The most rows a view shows.
@@ -192,13 +194,18 @@ pub(super) struct ViewState {
     /// Whether rows keep room for an expander before their first cell (trees; tables with rows with children).
     pub slot: bool,
     last_press: Option<(f64, u64)>,
+    /// Items per row (1 but in thumbnail grids) and the distance from one row's top to the next (logical).
+    cols: usize,
+    pitch: f32,
+    /// A thumbnail grid's settings, copies and layout.
+    grid: Option<Box<thumbs::Grid>>,
 }
 
 impl ViewState {
     fn new(kind: WidgetKind) -> Self {
         Self {
             kind,
-            mode: SelectionMode::Single,
+            mode: if kind == WidgetKind::Thumbnails { SelectionMode::Multi } else { SelectionMode::Single },
             scroll: ScrollState { axes: [kind == WidgetKind::Table, true], ..ScrollState::default() },
             columns: Vec::new(),
             sort: None,
@@ -218,11 +225,14 @@ impl ViewState {
             text_h: 0.0,
             slot: false,
             last_press: None,
+            cols: 1,
+            pitch: 1.0,
+            grid: (kind == WidgetKind::Thumbnails).then(|| Box::new(thumbs::Grid::new())),
         }
     }
 
     fn tree(&self) -> bool {
-        self.kind != WidgetKind::List
+        matches!(self.kind, WidgetKind::Tree | WidgetKind::Table)
     }
 
     fn parent_of(&self, src: &mut dyn RowSource, key: u64) -> Option<u64> {
@@ -441,7 +451,8 @@ impl ViewState {
             self.anchor = self.cursor;
         }
         // Scroll the row into view.
-        let (top, h) = (flat as f64 * self.row_h as f64, self.row_h as f64);
+        let row = (flat / self.cols.max(1)) as f64;
+        let (top, h) = (row * self.pitch as f64, self.row_h as f64);
         let view = (self.scroll.view[3] - self.scroll.view[1]) as f64;
         let off = self.scroll.offset[1] as f64;
         if top < off {
@@ -891,6 +902,9 @@ impl Ui {
 
     /// A view's content size for layout's measure pass (`fill`: whether each axis is `Fill`).
     pub(super) fn view_measure(&mut self, id: WidgetId, fill: [bool; 2]) -> [f32; 2] {
+        if self.kind(id) == Some(WidgetKind::Thumbnails) {
+            return self.grid_measure(id, fill);
+        }
         let (_, row_h, header_h, fits) = self.view_metrics(id);
         self.with_view(id, |v, _| {
             let w = match v.kind {
@@ -915,6 +929,9 @@ impl Ui {
     /// Lay a view out in its rectangle: columns, scrollbars, the rows that show (asking the source for new ones)
     /// and the parts the pointer uses.
     pub(super) fn view_arrange(&mut self, id: WidgetId) {
+        if self.kind(id) == Some(WidgetKind::Thumbnails) {
+            return self.grid_arrange(id);
+        }
         let (text_h, row_h, header_h, fits) = self.view_metrics(id);
         let n = self.node(id).expect("a live view");
         let pad = super::layout::padding(self, n);
@@ -926,6 +943,7 @@ impl Ui {
         let mut parts = Vec::new();
         let _ = self.with_view(id, |v, src| {
             v.row_h = row_h;
+            v.pitch = row_h;
             v.text_h = text_h;
             let table = v.kind == WidgetKind::Table;
             let content_h = v.total as f32 * row_h;
@@ -1105,6 +1123,34 @@ impl Ui {
         }
     }
 
+    /// A right press that opens a context menu, on a view: an item or row under it gets the cursor first, and the
+    /// selection becomes just it unless it is selected already.
+    pub(super) fn view_context_press(&mut self, id: WidgetId, x: i32, y: i32) {
+        if !self.kind(id).is_some_and(WidgetKind::is_view) || !self.is_enabled(id) {
+            return;
+        }
+        let Some(PartKind::Row(f) | PartKind::Expander(f) | PartKind::RowCheck(f)) = self.part_at(id, x, y) else {
+            return;
+        };
+        let changed = self.with_view(id, |v, src| {
+            let selected = v.key_at(src, f).is_some_and(|k| v.selection.contains(&k));
+            v.move_to(src, f, if selected { Pick::Only } else { Pick::Select })
+        });
+        if changed == Ok(true) {
+            self.push_event(UiEvent { widget: id, kind: UiEventKind::Changed });
+        }
+        self.layout_dirty = true;
+    }
+
+    /// The rectangle of a view's cursor row or item, as of the last layout, if it shows (where the Menu key opens a
+    /// context menu).
+    pub(super) fn view_cursor_rect(&self, id: WidgetId) -> Option<Rect> {
+        let n = self.node(id).ok().filter(|n| n.shown)?;
+        let Content::View(v) = &n.content else { return None };
+        let c = v.cursor?.1;
+        n.parts.iter().find(|p| p.kind == PartKind::Row(c)).map(|p| p.rect)
+    }
+
     /// A column edge dragged to `lx` (logical).
     pub(super) fn column_drag_to(&mut self, table: WidgetId, column: usize, grab: f32, lx: f32) {
         let resized = self.with_view(table, |v, _| {
@@ -1194,6 +1240,11 @@ impl Ui {
         } else {
             Pick::Select
         };
+        if kind == WidgetKind::Thumbnails {
+            if let Some(used) = self.grid_key(id, code, pick) {
+                return used;
+            }
+        }
         let page = |v: &ViewState| ((v.scroll.view[3] - v.scroll.view[1]) / v.row_h).floor().max(1.0) as usize;
         let cur = |v: &ViewState| v.cursor.map(|c| c.1);
         match code {
@@ -1234,6 +1285,9 @@ impl Ui {
     /// A gamepad (action) direction on a focused view: up and down move the cursor (out of the view past its ends),
     /// left and right expand and collapse tree rows. Whether it used it.
     pub(super) fn view_nav(&mut self, id: WidgetId, dy: i32, dx: i32) -> bool {
+        if self.kind(id) == Some(WidgetKind::Thumbnails) {
+            return self.grid_nav(id, dy, dx);
+        }
         let Ok(Some((f, total))) = self.with_view(id, |v, _| Some((v.cursor.map(|c| c.1), v.total))) else {
             return false;
         };
@@ -1316,6 +1370,9 @@ pub(super) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
     let s = ui.scale;
     let n = ui.node(id).expect("drawn widgets are live");
     let Content::View(v) = &n.content else { return };
+    if v.kind == WidgetKind::Thumbnails {
+        return thumbs::draw(ui, cmds, id);
+    }
     let (enabled, font) = (n.enabled, n.font);
     let (rows, base, kind, slot) = (v.rows.clone(), v.base, v.kind, v.slot);
     let (view, header, row_h, text_h) = (v.scroll.view, v.header, v.row_h, v.text_h);

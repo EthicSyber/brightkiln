@@ -2052,6 +2052,11 @@
 #define BK_UI_KIND_COLOR_PICKER 26
 
 /**
+ * A thumbnail grid.
+ */
+#define BK_UI_KIND_THUMBNAILS 27
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -2148,6 +2153,11 @@
  * The user answered a dialog that holds; `data` is the result. It stays open until `bk_ui_close_dialog`.
  */
 #define BK_UI_EVENT_DIALOG_RESPONSE 18
+
+/**
+ * An item shows in a thumbnail grid without a thumbnail; `data` is its key: give it one with `bk_ui_set_thumbnail`.
+ */
+#define BK_UI_EVENT_THUMBNAIL_WANTED 19
 
 /**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
@@ -5886,6 +5896,18 @@ typedef struct {
    * What is drawn over everything under the top open dialog (`0xRRGGBBAA`; transparent: nothing).
    */
   uint32_t dim;
+  /**
+   * A thumbnail grid's items (selected `pressed`, the cursor's outlined in the border colour while focused).
+   */
+  BkUiStyle thumbnail;
+  /**
+   * What fills a thumbnail grid's box until its thumbnail comes (`0xRRGGBBAA`; transparent: nothing).
+   */
+  uint32_t placeholder;
+  /**
+   * The space between a thumbnail grid's items, in logical pixels (0 to 1e6).
+   */
+  float thumbnail_gap;
 } BkUiTheme;
 
 /**
@@ -5932,8 +5954,8 @@ typedef struct {
   uint32_t kind;
   /**
    * The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
-   * The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`) or the column (`BK_UI_EVENT_SORTED`,
-   * `_COLUMN_RESIZED`); 0 for the other kinds.
+   * The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`; the item's for `_THUMBNAIL_WANTED`) or the
+   * column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`); 0 for the other kinds.
    */
   uint64_t data;
   /**
@@ -13668,6 +13690,89 @@ int32_t bk_ui_image_owner(const BkUi *ui,
  * How many images the UI owns now (freed with their widgets; for finding leaks).
  */
 int32_t bk_ui_owned_image_count(const BkUi *ui, size_t *count);
+
+/**
+ * Adds a thumbnail grid (a view: give it rows with `bk_ui_set_view_source`; each item's first cell is its label
+ * and its icon shows until its thumbnail comes) and gives its id. Multiple selection at first, boxes of 96 logical
+ * pixels, a budget of 64 MiB.
+ */
+int32_t bk_ui_add_thumbnail_grid(BkUi *ui,
+                                 uint32_t parent,
+                                 uint32_t *id);
+
+/**
+ * Gives the item with key `key` its thumbnail: the grid keeps a copy of `picture` that fits its box at the physical
+ * size (shrunk keeping its shape by an area average, never enlarged); `picture` stays the caller's. Any key may be
+ * given. Queues nothing.
+ */
+int32_t bk_ui_set_thumbnail(BkUi *ui,
+                            uint32_t grid,
+                            uint64_t key,
+                            const BkSurface *picture);
+
+/**
+ * Drops the copy of one item's thumbnail; if it shows, it is asked for again at the next layout.
+ */
+int32_t bk_ui_forget_thumbnail(BkUi *ui, uint32_t grid, uint64_t key);
+
+/**
+ * Drops every copy a grid keeps (the pictures changed); the items that show are asked for again.
+ */
+int32_t bk_ui_forget_thumbnails(BkUi *ui, uint32_t grid);
+
+/**
+ * Sets the side of a grid's thumbnail boxes in logical pixels (16 to 1024); copies made for the old size are
+ * dropped at the next layout and asked for again.
+ */
+int32_t bk_ui_set_thumbnail_size(BkUi *ui,
+                                 uint32_t grid,
+                                 float size);
+
+/**
+ * The side of a grid's thumbnail boxes, in logical pixels.
+ */
+int32_t bk_ui_thumbnail_size(const BkUi *ui, uint32_t grid, float *size);
+
+/**
+ * Sets how many bytes a grid's copies may take (4 per pixel), dropping the least recently shown ones now if they
+ * take more; copies that show are kept past it.
+ */
+int32_t bk_ui_set_thumbnail_budget(BkUi *ui,
+                                   uint32_t grid,
+                                   size_t bytes);
+
+/**
+ * How many bytes a grid's copies may take.
+ */
+int32_t bk_ui_thumbnail_budget(const BkUi *ui, uint32_t grid, size_t *bytes);
+
+/**
+ * How many copies a grid keeps now, and how many bytes they take (either pointer may be null).
+ */
+int32_t bk_ui_thumbnail_usage(const BkUi *ui, uint32_t grid, size_t *count, size_t *bytes);
+
+/**
+ * The owned image holding the copy of an item's thumbnail (read it with `bk_ui_image_read`): 1 with its id in
+ * `*image`, or 0 (and 0 there) if the grid keeps none.
+ */
+int32_t bk_ui_thumbnail_image(const BkUi *ui,
+                              uint32_t grid,
+                              uint64_t key,
+                              uint32_t *image);
+
+/**
+ * An item's thumbnail box in physical pixels, as of the last layout: 1 with it in `*rect`, or 0 if the item does
+ * not show.
+ */
+int32_t bk_ui_thumbnail_rect(const BkUi *ui,
+                             uint32_t grid,
+                             uint64_t key,
+                             BkUiRect *rect);
+
+/**
+ * How many items a grid shows across, as of the last layout.
+ */
+int32_t bk_ui_grid_columns(const BkUi *ui, uint32_t grid, size_t *columns);
 
 /**
  * Makes an empty world (with the built-in components and events). Free with `bk_ecs_world_free`.

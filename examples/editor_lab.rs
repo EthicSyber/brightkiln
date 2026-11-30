@@ -271,6 +271,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     editor_ui(out, &mut lines)?;
     editor_dialogs(out, &mut lines)?;
     editor_colours(out, &mut lines)?;
+    editor_thumbs(out, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1330,6 +1331,138 @@ fn editor_colours(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
     s.fill(Color::new(16, 18, 26, 255));
     ui.draw(&mut s);
     save(&dir.join("picker.png"), &Raster::from_surface(&s).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+/// A layer's picture for the browser grid: `48 + 13i % 80` by `36 + 7i % 60`, from integer arithmetic.
+fn layer_picture(i: u32) -> brightkiln::Surface {
+    let (w, h) = (48 + (i * 13) % 80, 36 + (i * 7) % 60);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            px.extend([((x * 255 / (w - 1)) ^ (i * 29)) as u8, (y * 255 / (h - 1)) as u8, ((i * 41) % 256) as u8, 255]);
+        }
+    }
+    brightkiln::Surface::from_rgba(w, h, px).expect("w x h pixels")
+}
+
+/// The browser grid's items: 40 layers, keys their numbers.
+struct LayerItems;
+
+impl brightkiln::ui::RowSource for LayerItems {
+    fn count(&mut self, _parent: Option<u64>) -> usize {
+        40
+    }
+    fn row(&mut self, _parent: Option<u64>, index: usize, row: &mut brightkiln::ui::ViewRow) {
+        if index == 0 {
+            row.cell("The sun over the far hills");
+        } else {
+            row.cell(&format!("Layer {index}"));
+        }
+    }
+}
+
+/// The editor's browser grid (3b3): 40 layer pictures as thumbnails, given late (the even ones first), moved through
+/// by keys, a context menu on an item, the byte budget and the grid's end; the events and two drawn frames.
+fn editor_thumbs(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::actions::Mods;
+    use brightkiln::keys::{BK_K_DOWN, BK_K_END, BK_K_RIGHT};
+    use brightkiln::ui::{Platform, Size, Ui, UiEventKind, WidgetId};
+    use brightkiln::{Color, Surface};
+    let dir = out.join("ui");
+    let u = |e: brightkiln::ui::UiError| e.to_string();
+    let mut ui = Ui::new(400, 260);
+    ui.set_platform(Platform::Other);
+    let grid = ui.add_thumbnail_grid(ui.root()).map_err(u)?;
+    ui.set_size(grid, Size::Fill(1.0), Size::Fill(1.0)).map_err(u)?;
+    ui.set_thumbnail_size(grid, 64.0).map_err(u)?;
+    ui.set_view_source(grid, Box::new(LayerItems)).map_err(u)?;
+    let mut changed = 0;
+    // The keys asked for since the last call (the "changed" events counted).
+    let mut drain = |ui: &mut Ui| {
+        ui.layout();
+        let mut keys = Vec::new();
+        while let Some(e) = ui.poll() {
+            match e.kind {
+                UiEventKind::ThumbnailWanted { key } => keys.push(key),
+                UiEventKind::Changed => changed += 1,
+                _ => {}
+            }
+        }
+        keys
+    };
+    let give = |ui: &mut Ui, keys: &[u64]| -> Result<(), String> {
+        for &k in keys {
+            ui.set_thumbnail(grid, k, &layer_picture(k as u32)).map_err(u)?;
+        }
+        Ok(())
+    };
+    let usage = |ui: &Ui, what: &str| {
+        let (n, b) = (ui.thumbnail_count(grid).unwrap_or(0), ui.thumbnail_bytes(grid).unwrap_or(0));
+        format!("thumbs: {what}: {n} copies, {b} bytes")
+    };
+    let state = |ui: &mut Ui, what: &str| {
+        let sel: Vec<String> = ui.selection(grid).unwrap_or_default().iter().map(|k| k.to_string()).collect();
+        format!(
+            "thumbs: {what}: cursor {}, selection [{}]",
+            ui.view_cursor(grid).map_or(-1, |k| k as i64),
+            sel.join(" ")
+        )
+    };
+    let shot = |ui: &mut Ui, name: &str| -> Result<(), String> {
+        let mut s = Surface::new(400, 260);
+        s.fill(Color::new(16, 18, 26, 255));
+        ui.draw(&mut s);
+        save(&dir.join(name), &Raster::from_surface(&s).map_err(|e| e.to_string())?)
+    };
+    let asked = drain(&mut ui);
+    let cols = ui.grid_columns(grid).unwrap_or(0);
+    lines.push(format!(
+        "thumbs: grid {}, {cols} columns, {} asked for, {} to {}",
+        grid.0,
+        asked.len(),
+        asked[0],
+        asked[asked.len() - 1]
+    ));
+    let even: Vec<u64> = asked.iter().copied().filter(|k| k % 2 == 0).collect();
+    give(&mut ui, &even)?;
+    lines.push(usage(&ui, "the even ones given"));
+    let first = ui.thumbnail_image(grid, 0).ok_or("no copy")?;
+    let p = ui.image_pixels(first).ok_or("no pixels")?;
+    lines.push(format!("thumbs: the first copy {}x{} (image {:#x})", p.width(), p.height(), first.0));
+    shot(&mut ui, "thumbs.png")?;
+    let odd: Vec<u64> = asked.iter().copied().filter(|k| k % 2 == 1).collect();
+    give(&mut ui, &odd)?;
+    ui.focus(grid).map_err(u)?;
+    for k in [BK_K_RIGHT, BK_K_RIGHT, BK_K_DOWN] {
+        ui.key(k, true, Mods::NONE);
+    }
+    lines.push(state(&mut ui, "right, right, down"));
+    ui.key(BK_K_DOWN, true, Mods::SHIFT);
+    lines.push(state(&mut ui, "shift+down"));
+    let menu = ui.add_menu(ui.root(), "Layer").map_err(u)?;
+    ui.add_menu_item(menu, "Show in layers", None).map_err(u)?;
+    ui.set_context_menu(grid, Some(menu)).map_err(u)?;
+    ui.layout();
+    let r = ui.thumbnail_rect(grid, 6).ok_or("item 6 does not show")?;
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    ui.pointer_button(3, true, x, y);
+    let open: Vec<WidgetId> = ui.open_menus();
+    lines.push(state(&mut ui, &format!("right press on 6 (open menus: {})", open.len())));
+    ui.pointer_button(3, false, x, y);
+    ui.close_menus();
+    ui.set_thumbnail_budget(grid, 0).map_err(u)?;
+    lines.push(usage(&ui, "budget 0"));
+    ui.key(BK_K_END, true, Mods::NONE);
+    let end = drain(&mut ui);
+    let ks: Vec<String> = end.iter().map(|k| k.to_string()).collect();
+    lines.push(format!("thumbs: end: asked for {}", ks.join(" ")));
+    give(&mut ui, &end)?;
+    lines.push(usage(&ui, "end given"));
+    lines.push(state(&mut ui, "end"));
+    drain(&mut ui);
+    lines.push(format!("thumbs: {changed} selection changes, {} images owned", ui.owned_image_count()));
+    shot(&mut ui, "thumbs_end.png")?;
     Ok(())
 }
 

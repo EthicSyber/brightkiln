@@ -1,22 +1,27 @@
 #![no_main]
-//! Event sequences on the UI's menus (0.34 3b1), modal dialogs (3b2a) and colour pickers (3b2b; the thumbnail grid
-//! joins in 3b3): a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text input, a
-//! checkbox, a context menu and a colour picker of its own, built-in questions and colour dialogs stacked over it, and
-//! a picker in the main tree, driven by fuzzed pointer
-//! moves, buttons, the wheel, keys with modifiers, typed text, and changes from code (opening menus and dialogs,
-//! closing dialogs, removing, hiding and disabling widgets and commands, the scale, the viewport, the platform).
-//! Nothing may panic, and after every step the open menus are live menus inside the viewport, the highlight is a row
-//! of the innermost one, the open dialogs are live dialogs inside the viewport, and the focus is a live widget
-//! inside the top dialog (when one is open); the UI is drawn every few steps.
+//! Event sequences on all of the UI's 0.34 piece 3b: menus (3b1), modal dialogs (3b2a), colour pickers (3b2b) and
+//! thumbnail grids (3b3): a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text
+//! input, a checkbox, a context menu and a colour picker of its own, built-in questions and colour dialogs stacked
+//! over it, a picker in the main tree, and a thumbnail grid of up to 10 000 items with the context menu too, driven
+//! by fuzzed pointer moves, buttons, the wheel, keys with modifiers, typed text, and changes from code (opening menus
+//! and dialogs, closing dialogs, removing, hiding and disabling widgets and commands, the scale, the viewport, the
+//! platform; thumbnails of any size given for any key, forgotten, the budget, the box size, the selection mode and
+//! the item count). Nothing may panic, and after every step the open menus are live menus inside the viewport, the
+//! highlight is a row of the innermost one, the open dialogs are live dialogs inside the viewport, the focus is a
+//! live widget inside the top dialog (when one is open), the grid's cursor is one of its items, its copies fit its
+//! box and are owned by it, and they pass the budget only by copies that show; the UI is drawn every few steps.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::ui::{
-    Buttons, Chord, CommandCheck, CommandId, PickerPart, Platform, Scope, Size, Ui, WidgetId, WidgetKind,
+    Buttons, Chord, CommandCheck, CommandId, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui, ViewRow,
+    WidgetId, WidgetKind,
 };
 use brightkiln::Surface;
 use libfuzzer_sys::fuzz_target;
 
-const KEYS: [i32; 20] = [
+const KEYS: [i32; 22] = [
+    BK_K_PAGEUP,
+    BK_K_PAGEDOWN,
     BK_K_F10,
     BK_K_DOWN,
     BK_K_UP,
@@ -39,7 +44,26 @@ const KEYS: [i32; 20] = [
     BK_K_F2,
 ];
 
-fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId) {
+/// The grid's items: `n` of them, keys `3 * index`, every third with a long label.
+struct Items(usize);
+
+impl RowSource for Items {
+    fn count(&mut self, _: Option<u64>) -> usize {
+        self.0
+    }
+    fn row(&mut self, _: Option<u64>, index: usize, row: &mut ViewRow) {
+        row.key = 3 * index as u64;
+        row.cell(if index.is_multiple_of(3) { "A label much too long for any thumbnail box" } else { "x" });
+    }
+    fn key(&mut self, _: Option<u64>, index: usize) -> u64 {
+        3 * index as u64
+    }
+    fn find(&mut self, _: Option<u64>, key: u64) -> Option<usize> {
+        (key.is_multiple_of(3) && ((key / 3) as usize) < self.0).then_some((key / 3) as usize)
+    }
+}
+
+fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
     let mut ui = Ui::new(320, 240);
     ui.set_platform(Platform::Other);
     let col = ui.add_column(ui.root()).unwrap();
@@ -76,6 +100,10 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId) {
     menu(&mut ui, bar, "&Long", &long);
     let ctx = menu(&mut ui, col, "Context", &[("&Undo", Some(4)), ("&Grid", Some(1))]);
     ui.set_context_menu(port, Some(ctx)).unwrap();
+    let grid = ui.add_thumbnail_grid(col).unwrap();
+    ui.set_size(grid, Size::Fill(1.0), Size::Fixed(120.0)).unwrap();
+    ui.set_view_source(grid, Box::new(Items(10_000))).unwrap();
+    ui.set_context_menu(grid, Some(ctx)).unwrap();
     let dialog = ui.add_dialog("Dialog").unwrap();
     let body = ui.dialog_body(dialog).unwrap();
     let field = ui.add_text_input(body, "name").unwrap();
@@ -90,16 +118,16 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId) {
     let dpick = ui.add_color_picker(body, [10, 20, 30, 40], 16).unwrap();
     let main_pick = ui.add_color_picker(col, [255, 128, 0, 255], 8).unwrap();
     ui.set_color_picker_swatches(main_pick, &[brightkiln::Color::new(1, 2, 3, 255); 3]).unwrap();
-    ws.extend([dialog, body, field, tick, ok, cancel, dpick, main_pick]);
+    ws.extend([dialog, body, field, tick, ok, cancel, dpick, main_pick, grid]);
     for p in [dpick, main_pick] {
         for part in [PickerPart::Square, PickerPart::Hue, PickerPart::Alpha, PickerPart::Hex, PickerPart::Saturation] {
             ws.push(ui.color_picker_part(p, part).unwrap());
         }
     }
-    (ui, ws, cmds, dialog)
+    (ui, ws, cmds, dialog, grid)
 }
 
-fn check(ui: &Ui) {
+fn check(ui: &mut Ui, grid: WidgetId, given: &[u64]) {
     let (vw, vh) = ui.viewport();
     let open = ui.open_menus();
     for &m in &open {
@@ -127,6 +155,26 @@ fn check(ui: &Ui) {
             assert!(r.x as i64 + r.w as i64 <= vw as i64 && r.y as i64 + r.h as i64 <= vh as i64, "{r:?} in {vw}x{vh}");
         }
     }
+    if ui.contains(grid) {
+        if let Some(c) = ui.view_cursor(grid) {
+            assert!(ui.view_row_index(grid, c).is_some(), "the cursor is an item");
+        }
+        let side = ui.thumbnail_size(grid).map(|s| ((s * ui.scale()).round() as u32).max(1)).unwrap();
+        let (bytes, budget) = (ui.thumbnail_bytes(grid).unwrap(), ui.thumbnail_budget(grid).unwrap());
+        let mut sum = 0;
+        for &k in given {
+            if let Some(img) = ui.thumbnail_image(grid, k) {
+                assert_eq!(ui.image_owner(img), Some(grid));
+                let p = ui.image_pixels(img).expect("a live copy");
+                assert!(p.width() <= side && p.height() <= side, "{}x{} in {side}", p.width(), p.height());
+                sum += p.as_bytes().len();
+                if bytes > budget {
+                    assert!(ui.thumbnail_rect(grid, k).is_some(), "past the budget only by copies that show");
+                }
+            }
+        }
+        assert_eq!(sum, bytes);
+    }
     if let (Some(&top), Some(f)) = (dialogs.last(), ui.focused()) {
         let mut w = Some(f);
         while w.is_some_and(|x| x != top) {
@@ -137,8 +185,9 @@ fn check(ui: &Ui) {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let (mut ui, ws, cmds, dialog) = build();
+    let (mut ui, ws, cmds, dialog, grid) = build();
     let mut surface = Surface::new(64, 48);
+    let mut given: Vec<u64> = Vec::new();
     for (n, op) in data.chunks(4).enumerate() {
         let b = |i: usize| op.get(i).copied().unwrap_or(0);
         let (x, y) = (b(1) as i32 * 2 - 40, b(2) as i32 * 2 - 40);
@@ -178,6 +227,34 @@ fuzz_target!(|data: &[u8]| {
             14 => {
                 ui.set_viewport(b(1) as u32 * 3, b(2) as u32 * 2);
             }
+            15 => match b(1) % 6 {
+                0 => {
+                    let (w, h) = (1 + u32::from(b(3)) * 3 % 300, 1 + u32::from(b(2)) * 7 % 500);
+                    let mut s = Surface::new(w, h);
+                    s.fill(brightkiln::Color::new(b(2), b(3), 9, b(3) | 1));
+                    let key = u64::from(b(2)) * 3 + u64::from(b(3) & 1);
+                    if ui.set_thumbnail(grid, key, &s).is_ok() && !given.contains(&key) {
+                        given.push(key);
+                    }
+                }
+                1 => {
+                    let _ = ui.forget_thumbnail(grid, (b(2) & 1 == 0).then(|| u64::from(b(3)) * 3));
+                }
+                2 => {
+                    let _ = ui.set_thumbnail_budget(grid, usize::from(b(2)) * usize::from(b(3)) * 64);
+                }
+                3 => {
+                    let _ = ui.set_thumbnail_size(grid, 8.0 + f32::from(b(2)) * 4.5);
+                }
+                4 => {
+                    let modes = [SelectionMode::None, SelectionMode::Single, SelectionMode::Multi];
+                    let _ = ui.set_selection_mode(grid, modes[b(2) as usize % 3]);
+                }
+                _ => {
+                    let n = [0, 1, 7, 10_000][b(2) as usize % 4];
+                    let _ = ui.set_view_source(grid, Box::new(Items(n)));
+                }
+            },
             16 => {
                 let _ = ui.open_dialog(dialog);
             }
@@ -190,21 +267,19 @@ fuzz_target!(|data: &[u8]| {
                     let _ = ui.close_dialog(top, b(1) as u32);
                 }
             }
-            19 => {
-                match b(1) % 4 {
-                    0 => {
-                        let _ = ui.set_dialog_hold(dialog, b(2) & 1 == 0);
-                    }
-                    1 if ui.dialogs().len() < 8 => {
-                        let _ = ui.color_dialog("C", [b(2) as u16, 0, 0, 255], 8);
-                    }
-                    2 => ui.add_recent_color([b(2) as u16 * 257, b(3) as u16, 0, 65535]),
-                    _ => {
-                        let w = ws[b(2) as usize % ws.len()];
-                        let _ = ui.set_color_picker_depth(w, if b(3) & 1 == 0 { 8 } else { 16 });
-                    }
+            19 => match b(1) % 4 {
+                0 => {
+                    let _ = ui.set_dialog_hold(dialog, b(2) & 1 == 0);
                 }
-            }
+                1 if ui.dialogs().len() < 8 => {
+                    let _ = ui.color_dialog("C", [b(2) as u16, 0, 0, 255], 8);
+                }
+                2 => ui.add_recent_color([b(2) as u16 * 257, b(3) as u16, 0, 65535]),
+                _ => {
+                    let w = ws[b(2) as usize % ws.len()];
+                    let _ = ui.set_color_picker_depth(w, if b(3) & 1 == 0 { 8 } else { 16 });
+                }
+            },
             _ => {
                 ui.set_platform(if b(1) & 1 == 0 { Platform::Mac } else { Platform::Other });
                 if b(2) & 1 == 0 {
@@ -213,7 +288,7 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         ui.layout();
-        check(&ui);
+        check(&mut ui, grid, &given);
         while ui.poll().is_some() {}
         if n % 8 == 7 {
             ui.draw(&mut surface);

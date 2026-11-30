@@ -130,6 +130,8 @@ pub const BK_UI_KIND_MENU_SEPARATOR: u32 = 24;
 pub const BK_UI_KIND_DIALOG: u32 = 25;
 /// A colour picker.
 pub const BK_UI_KIND_COLOR_PICKER: u32 = 26;
+/// A thumbnail grid.
+pub const BK_UI_KIND_THUMBNAILS: u32 = 27;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -172,6 +174,8 @@ pub const BK_UI_EVENT_MENU_CLOSED: u32 = 16;
 pub const BK_UI_EVENT_DIALOG_CLOSED: u32 = 17;
 /// The user answered a dialog that holds; `data` is the result. It stays open until `bk_ui_close_dialog`.
 pub const BK_UI_EVENT_DIALOG_RESPONSE: u32 = 18;
+/// An item shows in a thumbnail grid without a thumbnail; `data` is its key: give it one with `bk_ui_set_thumbnail`.
+pub const BK_UI_EVENT_THUMBNAIL_WANTED: u32 = 19;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -349,6 +353,12 @@ pub struct BkUiTheme {
     pub float_fade: f32,
     /// What is drawn over everything under the top open dialog (`0xRRGGBBAA`; transparent: nothing).
     pub dim: u32,
+    /// A thumbnail grid's items (selected `pressed`, the cursor's outlined in the border colour while focused).
+    pub thumbnail: BkUiStyle,
+    /// What fills a thumbnail grid's box until its thumbnail comes (`0xRRGGBBAA`; transparent: nothing).
+    pub placeholder: u32,
+    /// The space between a thumbnail grid's items, in logical pixels (0 to 1e6).
+    pub thumbnail_gap: f32,
 }
 
 /// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
@@ -378,8 +388,8 @@ pub struct BkUiEvent {
     /// `BK_UI_EVENT_*`.
     pub kind: u32,
     /// The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
-    /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`) or the column (`BK_UI_EVENT_SORTED`,
-    /// `_COLUMN_RESIZED`); 0 for the other kinds.
+    /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`; the item's for `_THUMBNAIL_WANTED`) or the
+    /// column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`); 0 for the other kinds.
     pub data: u64,
     /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0.
     pub ascending: u32,
@@ -624,6 +634,9 @@ fn theme(t: &BkUiTheme) -> Theme {
         dialog_title: style(&t.dialog_title),
         color_picker: style(&t.color_picker),
         dim: rgba(t.dim),
+        thumbnail: style(&t.thumbnail),
+        placeholder: rgba(t.placeholder),
+        thumbnail_gap: t.thumbnail_gap,
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
         dock_tear: t.dock_tear,
@@ -668,6 +681,9 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         dialog_title: c_style(&t.dialog_title),
         color_picker: c_style(&t.color_picker),
         dim: t.dim.to_u32(),
+        thumbnail: c_style(&t.thumbnail),
+        placeholder: t.placeholder.to_u32(),
+        thumbnail_gap: t.thumbnail_gap,
         split_width: t.split_width,
         scrollbar_width: t.scrollbar_width,
         dock_tear: t.dock_tear,
@@ -726,6 +742,7 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::MenuSeparator => BK_UI_KIND_MENU_SEPARATOR,
         WidgetKind::Dialog => BK_UI_KIND_DIALOG,
         WidgetKind::ColorPicker => BK_UI_KIND_COLOR_PICKER,
+        WidgetKind::Thumbnails => BK_UI_KIND_THUMBNAILS,
     }
 }
 
@@ -750,6 +767,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::MenuClosed => BK_UI_EVENT_MENU_CLOSED,
         UiEventKind::DialogClosed { .. } => BK_UI_EVENT_DIALOG_CLOSED,
         UiEventKind::DialogResponse { .. } => BK_UI_EVENT_DIALOG_RESPONSE,
+        UiEventKind::ThumbnailWanted { .. } => BK_UI_EVENT_THUMBNAIL_WANTED,
     }
 }
 
@@ -759,7 +777,8 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         UiEventKind::Expanded { key }
         | UiEventKind::Collapsed { key }
         | UiEventKind::Toggled { key }
-        | UiEventKind::Edited { key } => (key, 0),
+        | UiEventKind::Edited { key }
+        | UiEventKind::ThumbnailWanted { key } => (key, 0),
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
         UiEventKind::AnimDone { anim } => (anim.0 as u64, 0),
         UiEventKind::ColumnResized { column } => (column as u64, 0),

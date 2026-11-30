@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 
 const HEADER: &str = "brightkiln theme 1";
-const STYLES: [&str; 25] = [
+const STYLES: [&str; 26] = [
     "panel",
     "label",
     "button",
@@ -33,6 +33,7 @@ const STYLES: [&str; 25] = [
     "dialog",
     "dialog_title",
     "color_picker",
+    "thumbnail",
 ];
 const STATES: [&str; 4] = ["normal", "hovered", "pressed", "disabled"];
 const PARTS: [&str; 3] = ["background", "border", "text"];
@@ -167,6 +168,7 @@ fn style_mut<'a>(t: &'a mut Theme, name: &str) -> Option<&'a mut WidgetStyle> {
         "dialog" => &mut t.dialog,
         "dialog_title" => &mut t.dialog_title,
         "color_picker" => &mut t.color_picker,
+        "thumbnail" => &mut t.thumbnail,
         _ => return None,
     })
 }
@@ -197,6 +199,7 @@ fn style_of<'a>(t: &'a Theme, name: &str) -> &'a WidgetStyle {
         "dialog" => &t.dialog,
         "dialog_title" => &t.dialog_title,
         "color_picker" => &t.color_picker,
+        "thumbnail" => &t.thumbnail,
         _ => &t.viewport,
     }
 }
@@ -222,6 +225,8 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "tab_slide" => t.tab_slide = one(name, args)?,
         "float_fade" => t.float_fade = one(name, args)?,
         "dim" => t.dim = color_of(name, args)?,
+        "placeholder" => t.placeholder = color_of(name, args)?,
+        "thumbnail_gap" => t.thumbnail_gap = one(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -293,6 +298,8 @@ impl Theme {
         out += &format!("tree_indent = {}\n", num(self.tree_indent));
         out += &format!("selection = {}\n", color_text(self.selection));
         out += &format!("dim = {}\n", color_text(self.dim));
+        out += &format!("placeholder = {}\n", color_text(self.placeholder));
+        out += &format!("thumbnail_gap = {}\n", num(self.thumbnail_gap));
         out += &format!("hover_fade = {}\n", num(self.hover_fade));
         out += &format!("tab_slide = {}\n", num(self.tab_slide));
         out += &format!("float_fade = {}\n", num(self.float_fade));

@@ -199,7 +199,7 @@ impl Ui {
                 self.picker_click(id);
                 return;
             }
-            Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table) if self.view_submit(id) => {
+            Some(k) if k.is_view() && self.view_submit(id) => {
                 self.submits.push(id);
                 UiEventKind::Submitted
             }

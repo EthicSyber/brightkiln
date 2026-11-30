@@ -947,3 +947,19 @@ GitHub). None of this applies on the maintainer's Mac.
   dir from the first tree (`../bk`) made the worktree's tests build against the first tree's library. Give each
   checkout its own (`t191`, `t191b`); clippy 1.91 checks a configuration in about 1.5 minutes once its dependencies
   are built.
+
+## Thumbnail grids (0.34, 3b3)
+
+- A child module of a module kept in one file goes beside it (`src/ui/views.rs` with `src/ui/views/thumbs.rs`), and
+  `use super::*;` there reaches the parent's private items and its imports.
+- Events queued in the middle of `layout::run` meet `push_event`'s hooks (pickers, inspectors) halfway through a
+  layout: the grid collects the keys it wants and `Ui::layout` queues them after the layout.
+- Tests that drain the events (a `focused` helper, `wanted`) consume the `ThumbnailWanted` ones too: answer before
+  draining, or `forget_thumbnail(grid, None)` to be asked again.
+- An item scrolled partly off the top has a `thumbnail_rect` whose centre is outside the grid: press items in the
+  rows that fully show (the first editor_lab run pressed one off the view and opened no menu).
+- The three editor_lab demos were byte for byte the same on the first run of the thumbs section (pictures from
+  integer arithmetic; Python builds them as bytes, 40 small pictures in well under a second).
+- Fuzzing 3b3 (`cargo fuzz build -O ui_events` alone took about 9 minutes): `ui_events` with the grid did about 7
+  runs/s on 33 random seeds of 23 to 116 bytes (`-max_len=512`): 4 280 runs in 10 minutes, no failure (the pickers'
+  redraws at scale 16 still take most of the time).

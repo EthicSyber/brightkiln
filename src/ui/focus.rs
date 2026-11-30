@@ -59,7 +59,8 @@ impl Ui {
                     | WidgetKind::Viewport
                     | WidgetKind::List
                     | WidgetKind::Tree
-                    | WidgetKind::Table => true,
+                    | WidgetKind::Table
+                    | WidgetKind::Thumbnails => true,
                     WidgetKind::Split => n.parts.iter().any(|p| matches!(p.kind, PartKind::Bar(_))),
                     WidgetKind::Image => self.picker_focus_part(id),
                     WidgetKind::Tabs => n.parts.iter().any(|p| matches!(p.kind, PartKind::Tab(_))),
@@ -107,6 +108,7 @@ impl Ui {
                 | WidgetKind::List
                 | WidgetKind::Tree
                 | WidgetKind::Table
+                | WidgetKind::Thumbnails
         ) && !self.picker_focus_part(id)
         {
             return Err(UiError::WrongKind);
@@ -281,9 +283,7 @@ impl Ui {
                 return true;
             }
         }
-        if let Some(f) =
-            self.focus.filter(|_| matches!(kind, Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table)))
-        {
+        if let Some(f) = self.focus.filter(|_| kind.is_some_and(WidgetKind::is_view)) {
             if self.view_key(f, code, mods) {
                 return true;
             }
@@ -457,9 +457,7 @@ impl Ui {
     }
 
     fn nav_dir(&mut self, dir: Dir) {
-        let view = self
-            .focus
-            .filter(|&f| matches!(self.kind(f), Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table)));
+        let view = self.focus.filter(|&f| self.kind(f).is_some_and(WidgetKind::is_view));
         if let Some(f) = view {
             let (dy, dx) = match dir {
                 Dir::Up => (-1, 0),

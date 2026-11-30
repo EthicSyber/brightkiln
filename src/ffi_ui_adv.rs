@@ -138,7 +138,7 @@ fn kind_in(u: &Ui, id: u32, kinds: &[WidgetKind]) -> Result<WidgetId, i32> {
     }
 }
 
-const VIEWS: &[WidgetKind] = &[WidgetKind::List, WidgetKind::Tree, WidgetKind::Table];
+const VIEWS: &[WidgetKind] = &[WidgetKind::List, WidgetKind::Tree, WidgetKind::Table, WidgetKind::Thumbnails];
 const TEXTS: &[WidgetKind] = &[WidgetKind::TextInput, WidgetKind::TextArea];
 
 fn pair_out<T>(a: *mut T, b: *mut T, v: (T, T)) {

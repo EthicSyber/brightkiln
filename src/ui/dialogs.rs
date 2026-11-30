@@ -451,7 +451,14 @@ impl Ui {
         let kind = self.focus.and_then(|f| self.kind(f));
         if matches!(
             kind,
-            Some(WidgetKind::Button | WidgetKind::TextArea | WidgetKind::List | WidgetKind::Tree | WidgetKind::Table)
+            Some(
+                WidgetKind::Button
+                    | WidgetKind::TextArea
+                    | WidgetKind::List
+                    | WidgetKind::Tree
+                    | WidgetKind::Table
+                    | WidgetKind::Thumbnails
+            )
         ) {
             return false;
         }

@@ -52,10 +52,10 @@ ALIGNS = ("start", "center", "end", "stretch")
 ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right")
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
          "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector",
-         "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker")
+         "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker", "thumbnails")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
-               "dialog_closed", "dialog_response")
+               "dialog_closed", "dialog_response", "thumbnail_wanted")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")
@@ -137,7 +137,8 @@ _TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
 
 class _CTheme(Structure):
     _fields_ = [(n, _CStyle) for n in _STYLE_NAMES] + [("focus", c_uint32)] + [(n, c_float) for n in _LENGTHS] + [
-        ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS] + [("dim", c_uint32)]
+        ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS] + [("dim", c_uint32)] + [
+        ("thumbnail", _CStyle), ("placeholder", c_uint32), ("thumbnail_gap", c_float)]
 
 
 class _CNav(Structure):
@@ -500,6 +501,18 @@ for _n, _a in {
     "bk_ui_image_read": [_P, c_uint32, _P],
     "bk_ui_image_owner": [_P, c_uint32, POINTER(_W)],
     "bk_ui_owned_image_count": [_P, POINTER(c_size_t)],
+    "bk_ui_add_thumbnail_grid": [_P, _W, POINTER(_W)],
+    "bk_ui_set_thumbnail": [_P, _W, c_uint64, _P],
+    "bk_ui_forget_thumbnail": [_P, _W, c_uint64],
+    "bk_ui_forget_thumbnails": [_P, _W],
+    "bk_ui_set_thumbnail_size": [_P, _W, c_float],
+    "bk_ui_thumbnail_size": [_P, _W, POINTER(c_float)],
+    "bk_ui_set_thumbnail_budget": [_P, _W, c_size_t],
+    "bk_ui_thumbnail_budget": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_thumbnail_usage": [_P, _W, POINTER(c_size_t), POINTER(c_size_t)],
+    "bk_ui_thumbnail_image": [_P, _W, c_uint64, POINTER(_W)],
+    "bk_ui_thumbnail_rect": [_P, _W, c_uint64, POINTER(_CRect)],
+    "bk_ui_grid_columns": [_P, _W, POINTER(c_size_t)],
 }.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
@@ -1344,10 +1357,13 @@ class Theme:
     out before it tears off), `float_border` (resize edges), `dock_target` (drop target size) and `tree_indent`.
     Last the transition times in seconds (0, the default, for none; they run on `Ui.step`): `hover_fade` (state
     colours blend), `tab_slide` (a newly shown tab page slides in) and `float_fade` (a new floating window fades in).
-    And `dim`, the colour drawn over everything under the top open dialog (transparent for none).
+    And `dim`, the colour drawn over everything under the top open dialog (transparent for none); `thumbnail`, the
+    style of a thumbnail grid's items (selected ones ``pressed``), `placeholder`, what fills a grid's box until its
+    thumbnail comes (transparent for nothing), and `thumbnail_gap`, the space between a grid's items.
     `Theme()` is the default dark theme."""
 
-    __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS + _TRANSITIONS + ("dim",)
+    __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS + _TRANSITIONS + ("dim", "thumbnail", "placeholder",
+                                                                                   "thumbnail_gap")
 
     def __init__(self):
         c = _CTheme()
@@ -1361,6 +1377,8 @@ class Theme:
         self.dim = _color_out(c.dim)
         for n in _LENGTHS + _TRANSITIONS:
             setattr(self, n, getattr(c, n))
+        self.thumbnail = WidgetStyle._from_c(c.thumbnail)
+        self.placeholder, self.thumbnail_gap = _color_out(c.placeholder), c.thumbnail_gap
 
     @staticmethod
     def _from_c(c):
@@ -1378,6 +1396,10 @@ class Theme:
         c.dim = _rgba(self.dim)
         for n in _LENGTHS + _TRANSITIONS:
             setattr(c, n, _num(getattr(self, n), n))
+        if not isinstance(self.thumbnail, WidgetStyle):
+            raise TypeError("Theme.thumbnail must be a WidgetStyle")
+        c.thumbnail = self.thumbnail._to_c()
+        c.placeholder, c.thumbnail_gap = _rgba(self.placeholder), _num(self.thumbnail_gap, "thumbnail_gap")
         return c
 
     def to_text(self):
@@ -1444,7 +1466,7 @@ class UiEvent:
     ``"clicked"``, ``"changed"``, ``"submitted"``, ``"back"``, ``"scrolled"``, ``"reordered"``, ``"docked"``,
     ``"expanded"``, ``"collapsed"``, ``"toggled"``, ``"sorted"``, ``"column_resized"``, ``"edited"`` or
     ``"anim_done"``) and its data: `key` (the row's, for ``"expanded"``, ``"collapsed"`` and ``"toggled"``; the
-    property's, for ``"edited"`` and an inspector's groups), `column` (for ``"sorted"`` and ``"column_resized"``),
+    item's, for ``"thumbnail_wanted"``; the property's, for ``"edited"`` and an inspector's groups), `column` (for ``"sorted"`` and ``"column_resized"``),
     `ascending` (for ``"sorted"``), `anim` (the animation's id, for ``"anim_done"``) and `command` (the command's id,
     for ``"command"``: a menu item chosen, the widget being the item, or a shortcut pressed, the widget being the
     focused one or the root) and `result` (a dialog's, for ``"dialog_closed"`` and ``"dialog_response"``); None where
@@ -2045,7 +2067,7 @@ class Ui:
         if not _check(_L.bk_ui_poll(self._handle, ctypes.byref(e))):
             return None
         kind = EVENT_KINDS[e.kind] if e.kind < len(EVENT_KINDS) else "unknown"
-        if kind in ("expanded", "collapsed", "toggled", "edited"):
+        if kind in ("expanded", "collapsed", "toggled", "edited", "thumbnail_wanted"):
             return UiEvent(e.widget, kind, key=e.data)
         if kind == "anim_done":
             return UiEvent(e.widget, kind, anim=e.data)
@@ -2291,6 +2313,80 @@ class Ui:
     def add_table(self, parent):
         """Add a table: a tree with columns (`add_table_column`) under a header. Returns its id."""
         return self._add(_L.bk_ui_add_table, parent)
+
+    # ---- thumbnail grids
+
+    def add_thumbnail_grid(self, parent):
+        """Add a thumbnail grid: items from a `RowSource` (`set_view_source`; the top level only, each row's first cell
+        its label and its icon shown until its thumbnail comes) as square thumbnails with labels, in rows that wrap to
+        the width and scroll down; only the rows that show are made. It is a view (selection ``"multi"`` at first,
+        the cursor, `view_invalidate` and the events are a list's): the arrows move by item and row, Page Up and Page
+        Down by the rows that show, Home and End to the ends, and a right press moves the cursor before a context
+        menu opens. An item that shows without a thumbnail queues ``"thumbnail_wanted"`` (its `key`): answer with
+        `set_thumbnail`. Returns its id."""
+        return self._add(_L.bk_ui_add_thumbnail_grid, parent)
+
+    def set_thumbnail(self, grid, key, surface):
+        """Give the item with `key` its thumbnail: the grid keeps a copy of `surface` that fits its box at the physical
+        size (shrunk keeping its shape by an area average, never enlarged), dropping older copies past the budget.
+        Any key may be given; nothing is queued."""
+        if not isinstance(surface, Surface):
+            raise TypeError("set_thumbnail takes a Surface")
+        _check(_L.bk_ui_set_thumbnail(self._handle, _id(grid), _u64(key, "key"), surface._handle))
+
+    def forget_thumbnail(self, grid, key=None):
+        """Drop the copy of one item's thumbnail (or of all, with no key): items that show are asked for again."""
+        if key is None:
+            _check(_L.bk_ui_forget_thumbnails(self._handle, _id(grid)))
+        else:
+            _check(_L.bk_ui_forget_thumbnail(self._handle, _id(grid), _u64(key, "key")))
+
+    def set_thumbnail_size(self, grid, size):
+        """Set the side of a grid's thumbnail boxes in logical pixels (16 to 1024; 96 at first): the copies are made
+        again (asked for) at the next layout."""
+        _check(_L.bk_ui_set_thumbnail_size(self._handle, _id(grid), _num(size, "size")))
+
+    def thumbnail_size(self, grid):
+        """The side of a grid's thumbnail boxes, in logical pixels."""
+        v = c_float()
+        _check(_L.bk_ui_thumbnail_size(self._handle, _id(grid), ctypes.byref(v)))
+        return v.value
+
+    def set_thumbnail_budget(self, grid, nbytes):
+        """Set how many bytes a grid's copies may take (4 per pixel; 64 MiB at first), dropping the least recently
+        shown ones now if they take more; copies that show are kept past it."""
+        _check(_L.bk_ui_set_thumbnail_budget(self._handle, _id(grid), _usize(nbytes, "nbytes")))
+
+    def thumbnail_budget(self, grid):
+        """How many bytes a grid's copies may take."""
+        n = c_size_t()
+        _check(_L.bk_ui_thumbnail_budget(self._handle, _id(grid), ctypes.byref(n)))
+        return n.value
+
+    def thumbnail_usage(self, grid):
+        """``(count, nbytes)``: how many copies a grid keeps now and how many bytes they take."""
+        n, b = c_size_t(), c_size_t()
+        _check(_L.bk_ui_thumbnail_usage(self._handle, _id(grid), ctypes.byref(n), ctypes.byref(b)))
+        return (n.value, b.value)
+
+    def thumbnail_image(self, grid, key):
+        """The id of the owned image holding an item's copy (read it with `image_pixels`), or None."""
+        out = c_uint32()
+        found = _check(_L.bk_ui_thumbnail_image(self._handle, _id(grid), _u64(key, "key"), ctypes.byref(out)))
+        return out.value if found else None
+
+    def thumbnail_rect(self, grid, key):
+        """An item's thumbnail box, ``(x, y, w, h)`` in physical pixels as of the last layout, or None if the item
+        does not show."""
+        r = _CRect()
+        found = _check(_L.bk_ui_thumbnail_rect(self._handle, _id(grid), _u64(key, "key"), ctypes.byref(r)))
+        return _rect_out(r) if found else None
+
+    def grid_columns(self, grid):
+        """How many items a grid shows across, as of the last layout."""
+        n = c_size_t()
+        _check(_L.bk_ui_grid_columns(self._handle, _id(grid), ctypes.byref(n)))
+        return n.value
 
     # ---- property inspectors
 

@@ -765,9 +765,7 @@ impl Ui {
             (1, Some(WidgetKind::Float), Some(part @ (PartKind::Title | PartKind::Edge(_)))) if self.is_enabled(h) => {
                 self.float_press(h, part, lx, ly)
             }
-            (1, Some(WidgetKind::List | WidgetKind::Tree | WidgetKind::Table), part)
-                if !matches!(part, Some(PartKind::Thumb(_) | PartKind::Track(_))) =>
-            {
+            (1, Some(k), part) if k.is_view() && !matches!(part, Some(PartKind::Thumb(_) | PartKind::Track(_))) => {
                 if !self.is_enabled(h) {
                     return true;
                 }

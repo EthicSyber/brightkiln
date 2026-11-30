@@ -136,6 +136,8 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "ui/message.png",
             "ui/picker.png",
             "ui/shortcuts.txt",
+            "ui/thumbs.png",
+            "ui/thumbs_end.png",
             "ui/view_menu.png",
             "view/ants_0.png",
             "view/ants_3.png",
@@ -376,7 +378,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     // the editor's colours (3b2b)
     assert_eq!(
-        lines[n + 148..],
+        lines[n + 148..n + 158],
         [
             "colours: changed (widget 37)",
             "colours: changed (widget 37)",
@@ -388,6 +390,23 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "colours: square 127 110 63 255",
             "colours: preset 40 110 210 200 (#286ed2c8)",
             "colours: 2 changes, 9 images owned",
+        ]
+    );
+    // the editor's browser grid (3b3)
+    assert_eq!(
+        lines[n + 158..],
+        [
+            "thumbs: grid 2, 4 columns, 12 asked for, 0 to 11",
+            "thumbs: the even ones given: 6 copies, 59136 bytes",
+            "thumbs: the first copy 48x36 (image 0x80000000)",
+            "thumbs: right, right, down: cursor 5, selection [5]",
+            "thumbs: shift+down: cursor 9, selection [5 6 7 8 9]",
+            "thumbs: right press on 6 (open menus: 1): cursor 6, selection [5 6 7 8 9]",
+            "thumbs: budget 0: 12 copies, 117244 bytes",
+            "thumbs: end: asked for 28 29 30 31 32 33 34 35 36 37 38 39",
+            "thumbs: end given: 12 copies, 136748 bytes",
+            "thumbs: end: cursor 39, selection [39]",
+            "thumbs: 5 selection changes, 12 images owned",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

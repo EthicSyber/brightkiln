@@ -140,6 +140,10 @@ pub struct Theme {
     /// Colour pickers: their background and padding; `normal.border` frames the square and strips and
     /// `normal.text` is the markers' colour (with a black edge).
     pub color_picker: WidgetStyle,
+    /// A thumbnail grid's items: selected items in the `pressed` colours, the item under the pointer `hovered`, the
+    /// cursor's item outlined `border_width` thick in its state's border colour while the grid has focus; the
+    /// padding is around each item's thumbnail and under its label, the text size is the labels'.
+    pub thumbnail: WidgetStyle,
     /// The outline drawn on the focused widget (transparent: none).
     pub focus: Color,
     /// A slider's `Fit` width in logical pixels, padding not included (0 to 1e6).
@@ -169,6 +173,10 @@ pub struct Theme {
     pub float_fade: f32,
     /// What is drawn over everything under the top open dialog (transparent: nothing).
     pub dim: Color,
+    /// What fills a thumbnail grid's box for an item whose thumbnail has not come (transparent: nothing).
+    pub placeholder: Color,
+    /// The space between a thumbnail grid's items, across and down, in logical pixels (0 to 1e6).
+    pub thumbnail_gap: f32,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -332,6 +340,7 @@ impl Default for Theme {
             text_px: 16.0,
             border_width: 1.0,
         };
+        let thumbnail = WidgetStyle { padding: Edges::all(6.0), text_px: 14.0, ..row };
         let column_header = WidgetStyle {
             normal: StateColors {
                 background: rgba(36, 40, 58, 255),
@@ -449,6 +458,9 @@ impl Default for Theme {
             tab_slide: 0.0,
             float_fade: 0.0,
             dim: rgba(0, 0, 0, 102),
+            thumbnail,
+            placeholder: rgba(44, 48, 68, 255),
+            thumbnail_gap: 4.0,
         }
     }
 }
@@ -469,7 +481,7 @@ impl Theme {
             WidgetKind::Scroll => &self.scroll,
             WidgetKind::Dock => &self.dock,
             WidgetKind::Float => &self.float,
-            WidgetKind::List | WidgetKind::Tree | WidgetKind::Table => &self.view,
+            WidgetKind::List | WidgetKind::Tree | WidgetKind::Table | WidgetKind::Thumbnails => &self.view,
             WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox | WidgetKind::Inspector => {
                 &self.panel
             }
@@ -488,6 +500,7 @@ impl Theme {
         let docks = [&self.dock, &self.float, &self.dock_preview];
         let views = [&self.view, &self.row, &self.column_header];
         let menus = [&self.menu_bar, &self.menu, &self.menu_item, &self.dialog, &self.dialog_title, &self.color_picker];
+        let menus = menus.into_iter().chain([&self.thumbnail]);
         for s in styles.into_iter().chain(more).chain(panels).chain(docks).chain(views).chain(menus) {
             s.check()?;
         }
@@ -500,6 +513,7 @@ impl Theme {
             self.float_border,
             self.dock_target,
             self.tree_indent,
+            self.thumbnail_gap,
         ];
         check(lengths.iter().all(|&v| len_ok(v)), "control lengths and widths from 0 to 1e6")?;
         let times = [self.hover_fade, self.tab_slide, self.float_fade];

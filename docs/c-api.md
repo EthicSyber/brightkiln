@@ -2789,6 +2789,77 @@ int main(void) {
 }
 ```
 
+### Thumbnail grids
+
+`bk_ui_add_thumbnail_grid(ui, parent, &grid)` adds a thumbnail grid: a view (`BK_UI_KIND_THUMBNAILS`) whose items, from
+the `BkUiRowSource` given with `bk_ui_set_view_source` (the top level only), show as square thumbnails with a label
+under each (a row's first cell; its icon shows until the thumbnail comes), in rows that wrap to the width and scroll
+down. Only the rows that show are asked for, laid out and drawn. The views' calls work on it: `bk_ui_selection` and
+`bk_ui_set_selection` (multiple selection at first: `BK_UI_SELECT_MULTI`), `bk_ui_view_cursor`, `bk_ui_scroll_to_row`,
+`bk_ui_view_row_at_point`, `bk_ui_view_invalidate`; and the events are a list's. The arrows move the cursor by an
+item or a row, Page Up and Page Down by the rows that show; a right press on an item moves the cursor there (selecting
+it unless it is selected already) before a context menu opens, and the Menu key opens it at the cursor's item.
+
+- An item that comes into view without a thumbnail queues `BK_UI_EVENT_THUMBNAIL_WANTED` (its key in `data`) after
+  the layout; answer with `bk_ui_set_thumbnail(ui, grid, key, surface)`, now or later. The grid keeps a copy that
+  fits its box at the physical size (shrunk by an area average, never enlarged; the surface stays yours), as an image
+  the UI owns: `bk_ui_thumbnail_image(ui, grid, key, &image)` gives it (1, or 0), read with `bk_ui_image_read`.
+- `bk_ui_set_thumbnail_size` / `bk_ui_thumbnail_size`: the box's side, 16 to 1024 logical pixels (96 at first). After
+  a change of size or scale the copies are dropped and the items that show asked for again.
+- `bk_ui_set_thumbnail_budget` / `bk_ui_thumbnail_budget`: the bytes the copies may take (64 MiB at first), the least
+  recently shown dropped first and never one that shows; `bk_ui_thumbnail_usage(ui, grid, &count, &bytes)` says what
+  they take now. `bk_ui_forget_thumbnail(ui, grid, key)` and `bk_ui_forget_thumbnails(ui, grid)` drop copies whose
+  pictures changed.
+- `bk_ui_thumbnail_rect(ui, grid, key, &rect)` gives an item's box as of the last layout (1, or 0 when it does not
+  show) and `bk_ui_grid_columns` how many items fit across.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+static size_t count(void *user, int32_t has_parent, uint64_t parent) {
+  (void)user, (void)has_parent, (void)parent;
+  return 5000;
+}
+
+static void row(void *user, int32_t has_parent, uint64_t parent, size_t index, BkUiRow *r) {
+  char name[32];
+  (void)user, (void)has_parent, (void)parent;
+  snprintf(name, sizeof name, "IMG_%04zu.png", index);
+  bk_ui_row_add_cell(r, name, strlen(name)); /* the key stays the index */
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t grid, image = 0, w = 0, h = 0;
+  BkUiRowSource src = {NULL, count, row, NULL, NULL, NULL, NULL};
+  BkUiSize fill = {BK_UI_SIZE_FILL, 1.0f};
+  BkUiEvent e;
+  if (bk_ui_new(480, 320, &ui) != BK_OK) return 1;
+  bk_ui_add_thumbnail_grid(ui, BK_UI_ROOT, &grid);
+  bk_ui_set_size(ui, grid, fill, fill);
+  bk_ui_set_view_source(ui, grid, &src);
+  bk_ui_layout(ui);
+  BkSurface *photo = bk_surface_new(640, 480); /* a photo, loaded when asked for */
+  bk_surface_fill(photo, 0x4080c0ffu);
+  int asked = 0;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_THUMBNAIL_WANTED) {
+      bk_ui_set_thumbnail(ui, grid, e.data, photo);
+      asked++;
+    }
+  bk_surface_free(photo);
+  bk_ui_thumbnail_image(ui, grid, 0, &image);
+  bk_ui_image_size(ui, image, &w, &h);
+  printf("%d asked for, the first copy %ux%u\n", asked, w, h);
+  int ok = asked == 12 && w == 96 && h == 72;
+  bk_ui_free(ui);
+  return ok ? 0 : 1;
+}
+```
+
 ## Entities and systems
 
 The ECS (`bk_ecs_*`) works on a `BkEcsWorld` handle. Entities are `uint64_t` (0 is none), component ids and event

@@ -1229,6 +1229,9 @@ impl Ui {
             if down && button == 3 {
                 let target = self.deepest_at(x, y);
                 if let Some((w, m)) = target.and_then(|t| self.context_for(t)) {
+                    if let Some(t) = target {
+                        self.view_context_press(t, x, y);
+                    }
                     self.menus.held.push(button);
                     self.open_context(m, w, pt, false);
                     return Some(true);
@@ -1404,7 +1407,7 @@ impl Ui {
         if (code == BK_K_F10 && mods == Mods::SHIFT) || (code == BK_K_MENU && mods.is_empty()) {
             let target = self.focus.unwrap_or(ROOT);
             if let Some((w, m)) = self.context_for(target) {
-                let at = match self.focus.and_then(|f| self.focus_rect(f)) {
+                let at = match self.focus.and_then(|f| self.view_cursor_rect(f).or_else(|| self.focus_rect(f))) {
                     Some(r) => self.logical(r.x, r.y + r.h),
                     None => [0.0, 0.0],
                 };

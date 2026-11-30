@@ -247,6 +247,39 @@
 //! (ids from `0x8000_0000`, freed with their widget), which [`Ui::image_pixels`] reads like registered ones for apps
 //! drawing the draw list themselves.
 //!
+//! **Thumbnail grids**: a grid ([`Ui::add_thumbnail_grid`]) is a view whose items, from a [`RowSource`], show as
+//! square thumbnails with labels in rows that wrap to its width; only the rows that show are asked for and drawn, and
+//! the selection, cursor and events are a list's (the arrows move by item and row). It asks for pictures by event:
+//! an item that comes into view without one queues [`UiEventKind::ThumbnailWanted`], and [`Ui::set_thumbnail`] keeps
+//! a copy shrunk to the box at the physical size, as an image the UI owns. The copies stay under a byte budget
+//! ([`Ui::set_thumbnail_budget`]), the least recently shown dropped first and those that show kept. A right press on
+//! an item (or a row of any view) moves the cursor there before the context menu opens.
+//!
+//! ```
+//! use brightkiln::ui::{RowSource, Size, Ui, UiEventKind, ViewRow};
+//! use brightkiln::Surface;
+//! struct Files;
+//! impl RowSource for Files {
+//!     fn count(&mut self, _parent: Option<u64>) -> usize {
+//!         1_000_000
+//!     }
+//!     fn row(&mut self, _parent: Option<u64>, index: usize, row: &mut ViewRow) {
+//!         row.cell(&format!("IMG_{index:06}.png"));
+//!     }
+//! }
+//! let mut ui = Ui::new(640, 400);
+//! let grid = ui.add_thumbnail_grid(ui.root()).unwrap();
+//! ui.set_size(grid, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+//! ui.set_view_source(grid, Box::new(Files)).unwrap();
+//! ui.layout();
+//! while let Some(e) = ui.poll() {
+//!     if let UiEventKind::ThumbnailWanted { key } = e.kind {
+//!         ui.set_thumbnail(grid, key, &Surface::new(300, 200)).unwrap(); // load the file's picture here
+//!     }
+//! }
+//! assert_eq!(ui.thumbnail_count(grid), Some(15)); // 5 across, 3 rows: only what shows
+//! ```
+//!
 //! **Themes as text**: [`Theme::to_text`] / [`Theme::from_text`] (and [`Theme::save`] / [`Theme::load`] for files)
 //! keep a look in a small text format of brightkiln's own, one `name = value` per line:
 //!
@@ -264,11 +297,12 @@
 //! The first line that is not blank or a comment is `brightkiln theme 1`; `#` starts a comment that runs to the end
 //! of the line. Each setting may come at most once, in any order. Styles are `panel`, `label`, `button`, `image`,
 //! `checkbox`, `slider`, `text_input`, `viewport`, `split`, `tabs`, `tab`, `scroll`, `scrollbar`, `dock`, `float`,
-//! `dock_preview`, `view`, `row`, `column_header`, `menu_bar`, `menu` and `menu_item`, each with
-//! `STYLE.STATE.PART` colours (states `normal`, `hovered`, `pressed`, `disabled`; parts `background`, `border`,
-//! `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`; theme-wide are `focus`, `slider_length`,
-//! `text_input_length`, `split_width`, `scrollbar_width`, `dock_tear`, `float_border`, `dock_target` and
-//! `tree_indent`. A colour is 3 or 4 whole
+//! `dock_preview`, `view`, `row`, `column_header`, `menu_bar`, `menu`, `menu_item`, `dialog`, `dialog_title`,
+//! `color_picker` and `thumbnail`, each with `STYLE.STATE.PART` colours (states `normal`, `hovered`, `pressed`,
+//! `disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`;
+//! theme-wide are `focus`, `slider_length`, `text_input_length`, `split_width`, `scrollbar_width`, `dock_tear`,
+//! `float_border`, `dock_target`, `tree_indent`, `selection`, `dim`, `placeholder`, `thumbnail_gap`, `hover_fade`,
+//! `tab_slide` and `float_fade`. A colour is 3 or 4 whole
 //! numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be within the
 //! limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
 //! [`ThemeError::Parse`] with its line number (from 1). [`Theme::to_text`] writes every setting in a fixed order with
@@ -544,6 +578,9 @@ pub enum WidgetKind {
     Dialog,
     /// An HSV square, hue and alpha strips, swatches and fields picking a colour ([`Ui::add_color_picker`]).
     ColorPicker,
+    /// Items from a [`RowSource`] as thumbnails with labels in a scrolling grid, only those that show made
+    /// ([`Ui::add_thumbnail_grid`]).
+    Thumbnails,
 }
 
 impl WidgetKind {
@@ -568,8 +605,18 @@ impl WidgetKind {
     fn scrolls(self) -> bool {
         matches!(
             self,
-            WidgetKind::Scroll | WidgetKind::List | WidgetKind::Tree | WidgetKind::Table | WidgetKind::TextArea
+            WidgetKind::Scroll
+                | WidgetKind::List
+                | WidgetKind::Tree
+                | WidgetKind::Table
+                | WidgetKind::Thumbnails
+                | WidgetKind::TextArea
         )
+    }
+
+    /// Whether widgets of this kind are views (lists, trees, tables and thumbnail grids).
+    fn is_view(self) -> bool {
+        matches!(self, WidgetKind::List | WidgetKind::Tree | WidgetKind::Table | WidgetKind::Thumbnails)
     }
 }
 
@@ -663,6 +710,13 @@ pub enum UiEventKind {
     DialogResponse {
         /// The result of the button pressed (or the cancel result on Escape).
         result: u32,
+    },
+    /// The item with this key shows in a thumbnail grid without a thumbnail: give it one with
+    /// [`Ui::set_thumbnail`] (now or later, from another thread's work). Asked once each time the item comes into
+    /// view, and again after its copy was forgotten, dropped by the budget or made stale by a new scale or size.
+    ThumbnailWanted {
+        /// The item's key.
+        key: u64,
     },
 }
 
@@ -944,6 +998,7 @@ pub struct Ui {
     picker_focus: Option<WidgetId>, // the picker field that had focus when last checked
     recent_colors: Vec<[u16; 4]>,   // 16-bit codes, newest first
     recent_gen: u64,
+    grid_wants: Vec<(WidgetId, u64)>, // thumbnails asked for during a layout, queued after it
 }
 
 /// The first id of the images the UI owns (a colour picker's, a thumbnail grid's).
@@ -1008,6 +1063,7 @@ impl Ui {
             picker_focus: None,
             recent_colors: Vec::new(),
             recent_gen: 0,
+            grid_wants: Vec::new(),
         }
     }
 
@@ -1514,6 +1570,9 @@ impl Ui {
             // Scroll a focused widget that keys moved to into view.
             if std::mem::take(&mut self.reveal) && self.focus.is_some_and(|f| self.reveal_widget(f)) {
                 layout::run(self);
+            }
+            if !self.grid_wants.is_empty() {
+                self.grid_wants_flush();
             }
             // Widgets may have moved under a still pointer.
             if let Some((x, y)) = self.pointer {

@@ -1707,6 +1707,162 @@ static void editor_colours(void) {
     check(bk_ui_free(eu), "free");
 }
 
+/* A layer's picture for the browser grid: 48 + 13i % 80 by 36 + 7i % 60, from integer arithmetic. */
+static BkSurface *layer_picture(uint32_t i) {
+    uint32_t w = 48 + (i * 13) % 80, h = 36 + (i * 7) % 60;
+    uint8_t *px = malloc((size_t)w * h * 4);
+    if (!px) check(BK_ERR_INVALID, "memory");
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t *p = px + ((size_t)y * w + x) * 4;
+            p[0] = (uint8_t)(((x * 255 / (w - 1)) ^ (i * 29)) & 255);
+            p[1] = (uint8_t)(y * 255 / (h - 1));
+            p[2] = (uint8_t)((i * 41) % 256);
+            p[3] = 255;
+        }
+    }
+    BkSurface *s = bk_surface_from_rgba(w, h, px, (size_t)w * h * 4);
+    free(px);
+    if (!s) check(BK_ERR_INVALID, "picture");
+    return s;
+}
+
+/* The browser grid's items: 40 layers, keys their numbers. */
+static size_t et_count(void *user, int32_t has_parent, uint64_t parent) {
+    (void)user, (void)has_parent, (void)parent;
+    return 40;
+}
+
+static void et_row(void *user, int32_t has_parent, uint64_t parent, size_t index, BkUiRow *row) {
+    char label[64];
+    (void)user, (void)has_parent, (void)parent;
+    if (index == 0)
+        snprintf(label, sizeof label, "The sun over the far hills");
+    else
+        snprintf(label, sizeof label, "Layer %zu", index);
+    bk_ui_row_add_cell(row, label, strlen(label));
+}
+
+static uint32_t et_grid;
+static int et_changed;
+
+/* Lay out; the keys asked for since the last call into `keys` (the "changed" events counted). */
+static size_t et_drain(uint64_t *keys, size_t cap) {
+    size_t n = 0;
+    BkUiEvent e;
+    check(bk_ui_layout(eu), "layout");
+    while (bk_ui_poll(eu, &e) == 1) {
+        if (e.kind == BK_UI_EVENT_THUMBNAIL_WANTED && n < cap) keys[n++] = e.data;
+        if (e.kind == BK_UI_EVENT_CHANGED) et_changed++;
+    }
+    return n;
+}
+
+static void et_give(const uint64_t *keys, size_t n, int parity) {
+    for (size_t i = 0; i < n; i++) {
+        if (parity >= 0 && (int)(keys[i] % 2) != parity) continue;
+        BkSurface *s = layer_picture((uint32_t)keys[i]);
+        check(bk_ui_set_thumbnail(eu, et_grid, keys[i], s), "thumbnail");
+        bk_surface_free(s);
+    }
+}
+
+static void et_usage(const char *what) {
+    size_t n = 0, b = 0;
+    check(bk_ui_thumbnail_usage(eu, et_grid, &n, &b), "usage");
+    line("thumbs: %s: %zu copies, %zu bytes", what, n, b);
+}
+
+static void et_state(const char *what) {
+    uint64_t sel[64], cur = 0;
+    size_t n = 0;
+    char text[512] = "";
+    check(bk_ui_selection(eu, et_grid, sel, 64, &n), "selection");
+    for (size_t i = 0; i < n && i < 64; i++)
+        snprintf(text + strlen(text), sizeof text - strlen(text), "%s%llu", i ? " " : "", (unsigned long long)sel[i]);
+    long long c = bk_ui_view_cursor(eu, et_grid, &cur) == 1 ? (long long)cur : -1;
+    line("thumbs: %s: cursor %lld, selection [%s]", what, c, text);
+}
+
+static void et_shot(const char *rel) {
+    BkSurface *s = bk_surface_new(400, 260);
+    BkImgRaster *r = NULL;
+    check(bk_surface_fill(s, 0x10121AFFu), "fill");
+    check(bk_ui_draw(eu, s), "draw");
+    check(bk_img_raster_from_surface(s, &r), "raster");
+    bk_surface_free(s);
+    save(rel, r);
+}
+
+/* The editor's browser grid (3b3): 40 layer pictures as thumbnails, given late (the even ones first), moved through
+ * by keys, a context menu on an item, the byte budget and the grid's end; the events and two drawn frames. */
+static void editor_thumbs(void) {
+    uint64_t asked[64], end[64];
+    size_t cols = 0;
+    uint32_t menu, item, first = 0, w = 0, h = 0;
+    BkUiRowSource src = {NULL, et_count, et_row, NULL, NULL, NULL, NULL};
+    BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+    et_changed = 0;
+    check(bk_ui_new(400, 260, &eu), "ui");
+    check(bk_ui_set_platform(eu, BK_UI_PLATFORM_OTHER), "platform");
+    check(bk_ui_add_thumbnail_grid(eu, BK_UI_ROOT, &et_grid), "grid");
+    check(bk_ui_set_size(eu, et_grid, fill, fill), "size");
+    check(bk_ui_set_thumbnail_size(eu, et_grid, 64), "thumbnail size");
+    check(bk_ui_set_view_source(eu, et_grid, &src), "source");
+    size_t n = et_drain(asked, 64);
+    check(bk_ui_grid_columns(eu, et_grid, &cols), "columns");
+    line("thumbs: grid %u, %zu columns, %zu asked for, %llu to %llu", et_grid, cols, n,
+         (unsigned long long)asked[0], (unsigned long long)asked[n - 1]);
+    et_give(asked, n, 0);
+    et_usage("the even ones given");
+    if (bk_ui_thumbnail_image(eu, et_grid, 0, &first) != 1) check(BK_ERR_INVALID, "no copy");
+    check(bk_ui_image_size(eu, first, &w, &h), "size");
+    line("thumbs: the first copy %ux%u (image %#x)", w, h, first);
+    et_shot("ui/thumbs.png");
+    et_give(asked, n, 1);
+    check(bk_ui_focus(eu, et_grid), "focus");
+    bk_ui_key(eu, BK_K_RIGHT, 1, 0);
+    bk_ui_key(eu, BK_K_RIGHT, 1, 0);
+    bk_ui_key(eu, BK_K_DOWN, 1, 0);
+    et_state("right, right, down");
+    bk_ui_key(eu, BK_K_DOWN, 1, BK_UI_MOD_SHIFT);
+    et_state("shift+down");
+    menu = eu_menu(BK_UI_ROOT, "Layer");
+    item = eu_item(menu, "Show in layers", 0);
+    (void)item;
+    check(bk_ui_set_context_menu(eu, et_grid, menu), "context menu");
+    check(bk_ui_layout(eu), "layout");
+    BkUiRect r;
+    if (bk_ui_thumbnail_rect(eu, et_grid, 6, &r) != 1) check(BK_ERR_INVALID, "item 6 does not show");
+    int x = r.x + r.w / 2, y = r.y + r.h / 2;
+    bk_ui_pointer_button(eu, 3, 1, x, y);
+    uint32_t open[8];
+    size_t nopen = 0;
+    check(bk_ui_open_menus(eu, open, 8, &nopen), "open menus");
+    char what[64];
+    snprintf(what, sizeof what, "right press on 6 (open menus: %zu)", nopen);
+    et_state(what);
+    bk_ui_pointer_button(eu, 3, 0, x, y);
+    check(bk_ui_close_menus(eu), "close");
+    check(bk_ui_set_thumbnail_budget(eu, et_grid, 0), "budget");
+    et_usage("budget 0");
+    bk_ui_key(eu, BK_K_END, 1, 0);
+    size_t ne = et_drain(end, 64);
+    char ks[512] = "";
+    for (size_t i = 0; i < ne; i++)
+        snprintf(ks + strlen(ks), sizeof ks - strlen(ks), "%s%llu", i ? " " : "", (unsigned long long)end[i]);
+    line("thumbs: end: asked for %s", ks);
+    et_give(end, ne, -1);
+    et_usage("end given");
+    et_state("end");
+    et_drain(end, 64);
+    size_t owned = 0;
+    check(bk_ui_owned_image_count(eu, &owned), "owned");
+    line("thumbs: %d selection changes, %zu images owned", et_changed, owned);
+    et_shot("ui/thumbs_end.png");
+    check(bk_ui_free(eu), "free");
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1797,6 +1953,7 @@ int main(int argc, char **argv) {
     editor_ui();
     editor_dialogs();
     editor_colours();
+    editor_thumbs();
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

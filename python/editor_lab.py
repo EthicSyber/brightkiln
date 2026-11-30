@@ -168,6 +168,7 @@ def run(out, threads=0):
     editor_ui(out, lines)
     editor_dialogs(out, lines)
     editor_colours(out, lines)
+    editor_thumbs(out, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -959,6 +960,109 @@ def editor_colours(out, lines):
     s.fill((16, 18, 26))
     u.draw(s)
     imaging.save(os.path.join(folder, "picker.png"), imaging.Raster.from_surface(s))
+    u.close()
+
+
+def layer_picture(i):
+    """A layer's picture for the browser grid: 48 + 13i % 80 by 36 + 7i % 60, from integer arithmetic."""
+    w, h = 48 + (i * 13) % 80, 36 + (i * 7) % 60
+    px = bytearray()
+    for y in range(h):
+        g = y * 255 // (h - 1)
+        for x in range(w):
+            px += bytes((((x * 255 // (w - 1)) ^ (i * 29)) & 255, g, (i * 41) % 256, 255))
+    return bk.image.frombytes(bytes(px), (w, h))
+
+
+class LayerItems(ui.RowSource):
+    """The browser grid's items: 40 layers, keys their numbers."""
+
+    def count(self, parent):
+        return 40
+
+    def row(self, parent, index, row):
+        row.cell("The sun over the far hills" if index == 0 else f"Layer {index}")
+
+
+def editor_thumbs(out, lines):
+    """The editor's browser grid (3b3): 40 layer pictures as thumbnails, given late (the even ones first), moved
+    through by keys, a context menu on an item, the byte budget and the grid's end; the events and two drawn
+    frames."""
+    folder = os.path.join(out, "ui")
+    u = ui.Ui(400, 260)
+    u.platform = "other"
+    grid = u.add_thumbnail_grid(u.root)
+    u.set_size(grid, ui.Size.fill(1), ui.Size.fill(1))
+    u.set_thumbnail_size(grid, 64)
+    u.set_view_source(grid, LayerItems())
+    changed = [0]
+
+    def drain():
+        u.layout()
+        keys_ = []
+        for e in iter(u.poll, None):
+            if e.kind == "thumbnail_wanted":
+                keys_.append(e.key)
+            elif e.kind == "changed":
+                changed[0] += 1
+        return keys_
+
+    def give(ks):
+        for k in ks:
+            u.set_thumbnail(grid, k, layer_picture(k))
+
+    def usage(what):
+        n, b = u.thumbnail_usage(grid)
+        lines.append(f"thumbs: {what}: {n} copies, {b} bytes")
+
+    def state(what):
+        cur = u.view_cursor(grid)
+        sel = " ".join(str(k) for k in u.selection(grid))
+        lines.append(f"thumbs: {what}: cursor {-1 if cur is None else cur}, selection [{sel}]")
+
+    def shot(name):
+        s = bk.Surface((400, 260))
+        s.fill((16, 18, 26))
+        u.draw(s)
+        imaging.save(os.path.join(folder, name), imaging.Raster.from_surface(s))
+
+    asked = drain()
+    lines.append(f"thumbs: grid {grid}, {u.grid_columns(grid)} columns, {len(asked)} asked for, "
+                 f"{asked[0]} to {asked[-1]}")
+    give(k for k in asked if k % 2 == 0)
+    usage("the even ones given")
+    first = u.thumbnail_image(grid, 0)
+    w, h = u.image_size(first)
+    lines.append(f"thumbs: the first copy {w}x{h} (image {first:#x})")
+    shot("thumbs.png")
+    give(k for k in asked if k % 2 == 1)
+    u.focus(grid)
+    for k in (keys.K_RIGHT, keys.K_RIGHT, keys.K_DOWN):
+        u.key(k, True)
+    state("right, right, down")
+    u.key(keys.K_DOWN, True, bk.KMOD_SHIFT)
+    state("shift+down")
+    menu = u.add_menu(u.root, "Layer")
+    u.add_menu_item(menu, "Show in layers")
+    u.set_context_menu(grid, menu)
+    u.layout()
+    r = u.thumbnail_rect(grid, 6)
+    p = (r[0] + r[2] // 2, r[1] + r[3] // 2)
+    u.pointer_button(3, True, p)
+    state(f"right press on 6 (open menus: {len(u.open_menus())})")
+    u.pointer_button(3, False, p)
+    u.close_menus()
+    u.set_thumbnail_budget(grid, 0)
+    usage("budget 0")
+    u.key(keys.K_END, True)
+    end = drain()
+    lines.append("thumbs: end: asked for " + " ".join(str(k) for k in end))
+    give(end)
+    usage("end given")
+    state("end")
+    drain()
+    lines.append(f"thumbs: {changed[0]} selection changes, {u.owned_image_count()} images owned")
+    shot("thumbs_end.png")
     u.close()
 
 

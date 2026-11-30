@@ -3224,6 +3224,67 @@ The picker draws its square, strips and swatches into images the UI makes and ow
 and freed with the picker. If you draw `draw_list` yourself, read them like your own images: `image_size` and
 `image_pixels` take either kind.
 
+### Thumbnail grids
+
+A **thumbnail grid** (`add_thumbnail_grid`) shows pictures as an image browser does: square thumbnails with a label
+under each, in rows that wrap to the grid's width and scroll down. It is a view, so it asks the same `RowSource` as a
+list for its items (the top level only: each row's first cell is the label, and its icon shows until the thumbnail
+comes), only for those that show, and it has a list's selection (``"multi"`` at first), cursor and events. A click
+selects an item, Ctrl+click toggles one and Shift+click selects a range; the arrows move the cursor by an item or a
+row, Page Up and Page Down by the rows that show, Home and End to the ends, and Enter or a double click queues
+``"submitted"``. A right press on an item moves the cursor there (and selects it, unless it is selected already)
+before the grid's context menu opens, so the menu acts on what was clicked.
+
+The grid never loads pictures itself. When an item comes into view without a thumbnail it queues
+``"thumbnail_wanted"`` with the item's `key`; answer with `set_thumbnail(grid, key, surface)`, at once or later
+when a thread has made it. The grid keeps a copy that fits its box (`set_thumbnail_size`, 96 logical pixels at
+first) at the screen's pixel size, shrunk by an area average and never enlarged, and drops copies to stay under a
+byte budget (`set_thumbnail_budget`, 64 MiB): the least recently shown first, and never one that shows. Dropped
+items, and all of them after a change of scale or size, are asked for again when they show; `forget_thumbnail`
+drops copies whose pictures changed. The copies are images the UI owns, freed with the grid.
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+
+class Photos(ui.RowSource):
+    """A folder of 5 000 photos: keys are the photos' numbers, labels their names."""
+
+    def count(self, parent):
+        return 5000
+
+    def row(self, parent, index, row):
+        row.cell(f"IMG_{index:04}.png")
+
+
+def load(key):
+    """The photo with this key, at its full size (here, a flat colour)."""
+    s = bk.Surface((640, 480))
+    s.fill((key * 40 % 256, 120, 200))
+    return s
+
+
+app = ui.Ui(480, 320)
+grid = app.add_thumbnail_grid(app.root)
+app.set_size(grid, ui.Size.fill(), ui.Size.fill())
+app.set_view_source(grid, Photos())
+
+app.layout()
+wanted = [e.key for e in iter(app.poll, None) if e.kind == "thumbnail_wanted"]
+assert wanted == list(range(12))                  # 4 across, 3 rows: only what shows
+for key in wanted:
+    app.set_thumbnail(grid, key, load(key))
+assert app.image_size(app.thumbnail_image(grid, 0)) == (96, 72)
+assert app.thumbnail_usage(grid) == (12, 12 * 96 * 72 * 4)
+
+app.focus(grid)
+app.key(bk.K_END, True)                           # the last photo: its row is asked for now
+app.layout()
+assert 4999 in [e.key for e in iter(app.poll, None) if e.kind == "thumbnail_wanted"]
+assert app.view_cursor(grid) == 4999 and app.selection(grid) == [4999]
+```
+
 ### Property inspectors
 
 An editor shows the thing you picked as rows of names and editors: a **property inspector**. You do not build its

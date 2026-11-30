@@ -156,6 +156,8 @@ mod ffi_ui_dialogs;
 pub use ffi_ui_dialogs::*;
 mod ffi_ui_picker;
 pub use ffi_ui_picker::*;
+mod ffi_ui_thumbs;
+pub use ffi_ui_thumbs::*;
 mod ffi_ecs;
 pub use ffi_ecs::*;
 mod ffi_ecs_sync;

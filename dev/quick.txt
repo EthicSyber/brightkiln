@@ -1,5 +1,5 @@
-# piece 3b2b (0.34): the colour picker and the images the UI owns (Rust, C, Python), their docs and the editor_lab
-# demo's colours.
+# piece 3b3 (0.34): the thumbnail grid (Rust, C, Python), its docs, the editor_lab demo's grid, ui_demo.py's
+# backdrops, and context menus moving a view's cursor first.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -11,6 +11,8 @@
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
 lib ui::
 doc ui
+test ui_thumbs
+test ffi_ui_thumbs
 test ui_picker
 test ffi_ui_picker
 test ui_dialogs
@@ -30,14 +32,17 @@ test ui_anim
 test ui_cursor
 test ffi_ui
 test editor_lab
+c ui_thumbs_smoke.c
 c ui_picker_smoke.c
 c ui_dialogs_smoke.c
 c ui_menus_smoke.c
 c ui_smoke.c
+pytest test_ui_thumbs.py
 pytest test_ui_picker.py
 pytest test_ui_dialogs.py
 pytest test_ui_menus.py
 pytest test_ui.py
 pytest test_editor_lab.py
+pytest test_demos.py
 pytest test_resample_reference.py
 pytest test_docs.py

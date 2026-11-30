@@ -1372,6 +1372,42 @@ def test_ui_demo_context_menu_and_shortcut():
         game.close()
 
 
+def test_ui_demo_backdrops_come_one_per_frame_and_pick_the_sky():
+    demo, game = _ui_game()
+    u = game.ui
+    try:
+        u.platform = "other"
+        game.step(1 / 60)                                     # the first layout asks for the backdrops that show
+        asked = len(game.thumbs_wanted) + u.thumbnail_usage(game.backdrops)[0]
+        assert asked > 4 and u.thumbnail_usage(game.backdrops)[0] == 1     # one made this frame
+        for _ in range(asked):
+            game.step(1 / 60)
+        assert game.thumbs_wanted == [] and u.thumbnail_usage(game.backdrops)[0] == asked
+        _ui_click(game, centre_of(u.thumbnail_rect(game.backdrops, 2)))
+        assert game.backdrop == 2 and u.selection(game.backdrops) == [2]
+        surface = bk.Surface((demo.W, demo.H))
+        game.stars_on = False
+        game.draw(surface)                                    # the sky is the backdrop's colour
+        vx, vy, vw, vh = u.rect(game.view)
+        k, ox, oy = demo.Game.fit(vw, vh)
+        assert tuple(surface.get_at((vx + int(ox) + 2, vy + int(oy) + 2)))[:3] == demo.BACKDROPS[2]
+        _ui_key(game, bk.K_RIGHT)                             # the grid has the focus: the arrows move its cursor
+        assert game.backdrop == 3
+        pos = centre_of(u.thumbnail_rect(game.backdrops, 1))
+        for t in (bk.MOUSEBUTTONDOWN, bk.MOUSEBUTTONUP):
+            game.handle(bk.Event(t, button=3, pos=pos))
+        game.step(1 / 60)
+        assert u.open_menus() == [game.backdrop_menu] and u.view_cursor(game.backdrops) == 1
+        _ui_key(game, bk.K_b)                                 # "Use as backdrop", by its mnemonic
+        assert game.backdrop == 1 and u.open_menus() == []
+    finally:
+        game.close()
+
+
+def centre_of(r):
+    return (r[0] + r[2] // 2, r[1] + r[3] // 2)
+
+
 def test_ui_demo_reset_asks_in_a_dialog():
     demo, game = _ui_game()
     u = game.ui

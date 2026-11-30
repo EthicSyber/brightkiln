@@ -192,6 +192,30 @@ module others will reuse.
   `ui/picker.rs` (every 8-bit colour through the model, hex and the HSV fields in release builds; 16-bit per channel
   and a seeded million); fuzz `color_text`, `ui_events`.
 
+## Thumbnail grids (`ui/views/thumbs.rs`, 0.34 3b3)
+
+- A child module of `views` (so it reads `ViewState`'s private fields and calls `fill`, `move_to`, `Pick`):
+  `Content::View` with kind `Thumbnails` and `ViewState::grid: Option<Box<Grid>>`. `ViewState::cols` / `pitch` let
+  `move_to` scroll by row; `view_measure`, `view_arrange`, `view_key` (arrows and pages; Home, End, Space, Enter,
+  Ctrl+A shared), `view_nav` and `views::draw` hand grids to `grid_measure`, `grid_arrange`, `grid_key`, `grid_nav`
+  and `thumbs::draw`. `WidgetKind::is_view` (crate-private) names the four view kinds for focus, keys, dialogs'
+  Enter and presses.
+- `Grid`: box `size` (logical), `budget`, `copies` (key -> owned image, bytes, when last shown) with `lru`
+  ((used, key)), `bytes`, a `tick` per layout or set, `shown` and `asked` (keys), `side` (the physical side the copies
+  were made for: `grid_restale` drops all when it differs, from `set_thumbnail` and each arrange), and the item
+  metrics of the last layout (`cell`, `gap`, `text_h`, `pad`). `grid_arrange` ends with `grid_shown`, which marks
+  shown copies used, pushes missing keys to `Ui::grid_wants` (queued by `Ui::layout` after the layout, as
+  `ThumbnailWanted`) and evicts; `grid_evict` drops the oldest copies not shown (all of them when the grid is hidden)
+  until under the budget.
+- `shrink`: the box fits as is, else `(w * side + m / 2) / m` per axis; each output pixel sums its source overlaps
+  (per-axis integer weights in units of 1/out of a source pixel) premultiplied in `u64` and rounds once; checked
+  against a floating-point area average in the lib tests.
+- Context menus: `menu_pointer_button` calls `view_context_press` on the deepest widget before `open_context`;
+  the Menu key and Shift+F10 place the menu by `view_cursor_rect` (the cursor row's part) before `focus_rect`.
+- Tests: `tests/ui_thumbs.rs` (goldens `tests/golden/ui_thumbs*_*.png`, scene in `tests/support/ui_thumb_scene.rs`),
+  `tests/ffi_ui_thumbs.rs` (the scene through C: random ops against Rust, events, usage and pixels; every call),
+  `tests/c/ui_thumbs_smoke.c`, `python/tests/test_ui_thumbs.py`, the `shrink` lib test; fuzz `ui_events`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

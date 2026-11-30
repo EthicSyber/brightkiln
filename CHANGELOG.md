@@ -602,6 +602,38 @@
   goldens at scales 1, 1.5 and 2 in the default and a custom theme, pointer, keys and fields, depth changes, owned
   images, C and Python against Rust (events, colours and pixels), hostile values; fuzz `color_text` (new) and
   `ui_events` with pickers. `tests/ui_theme_text.rs` changed with the theme (one more style).
+- **Image editor**, piece 3b3: the thumbnail grid, as the base of 4b's browser. A thumbnail grid
+  (`Ui::add_thumbnail_grid`, `WidgetKind::Thumbnails`) is a view: items from a `RowSource` (top level only; the first
+  cell the label, the icon shown until the thumbnail comes) as square thumbnails with labels in rows that wrap to the
+  width and scroll, of which only the rows that show are asked for, laid out and drawn (a million items cost what a
+  screenful does). It shares the views' selection (multiple at first), cursor, anchor and events: a click selects one,
+  Ctrl+click toggles, Shift+click selects a range; Left and Right move by an item, Up and Down by a row, Page Up and
+  Page Down by the rows that show, Home and End to the ends; Space, Ctrl+A, Enter and double clicks as in lists; the
+  gamepad's directions move by item and row. Labels too wide are cut and end in "...". Thumbnails come by event: an
+  item that comes into view without one queues `UiEventKind::ThumbnailWanted { key }` (after the layout, once while
+  it shows), and `set_thumbnail` keeps a copy fitting the box (`set_thumbnail_size`, 96 logical pixels) at the
+  physical size, shrunk by a premultiplied area average with integer weights and never enlarged, as an image the UI
+  owns; until then the box shows the item's icon or the theme's `placeholder`. The copies stay under a byte budget
+  (`set_thumbnail_budget`, 64 MiB), the least recently shown dropped first, never one that shows; a new scale or box
+  size drops them and asks again; `forget_thumbnail` drops changed ones; `thumbnail_image`, `thumbnail_rect`,
+  `thumbnail_count`, `thumbnail_bytes`, `grid_columns`. A right press on a view's row or item (lists, trees, tables
+  and grids) now moves the cursor there first, selecting just it unless it is selected already, before the context
+  menu opens; the Menu key and Shift+F10 open a view's context menu at its cursor's row. Theme: the `thumbnail`
+  style, `placeholder` and `thumbnail_gap` (in theme text and at the end of the C `BkUiTheme`, which grows: C callers
+  rebuild). C: `bk_ui_add_thumbnail_grid`, `bk_ui_set_thumbnail`, `bk_ui_forget_thumbnail(s)`,
+  `bk_ui_set_thumbnail_size` / `bk_ui_thumbnail_size`, `bk_ui_set_thumbnail_budget` / `bk_ui_thumbnail_budget`,
+  `bk_ui_thumbnail_usage`, `bk_ui_thumbnail_image`, `bk_ui_thumbnail_rect`, `bk_ui_grid_columns`,
+  `BK_UI_KIND_THUMBNAILS`, `BK_UI_EVENT_THUMBNAIL_WANTED`. Python: the same on `ui.Ui` (`thumbnail_usage` gives count
+  and bytes), the ``"thumbnails"`` kind and the ``"thumbnail_wanted"`` event. The tutorial's UI chapter gains
+  "Thumbnail grids", the C API guide "Thumbnail grids" and the ui module's docs a part on them; the editor_lab demo
+  (three languages, byte for byte) fills a grid of 40 layer pictures given late, moves through it by keys, opens a
+  context menu on an item and sets the budget (`ui/thumbs.png`, `ui/thumbs_end.png`), and `ui_demo.py` picks the
+  game's sky from a Backdrop grid whose thumbnails come one per frame. Tests: goldens at scales 1, 1.5 and 2 in the
+  default and a custom theme, layout at every scale, 5 000 and a million items drawing only what shows, keys and the
+  pointer, late and forgotten thumbnails, the budget, the area average against a floating-point one, context menus,
+  C and Python against Rust (events, usage and pixels), hostile values, live handle counts; fuzz `ui_events` now covers
+  all of 3b (a grid with thumbnails, the budget, the box size and item counts). `tests/ui_theme_text.rs` changed with
+  the theme (one more style, `placeholder` and `thumbnail_gap`).
 
 ## 0.33.0 (2026-11-25)
 

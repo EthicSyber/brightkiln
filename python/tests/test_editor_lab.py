@@ -24,7 +24,7 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "view/zoom_33.png", "view/zoom_50.png", "view/zoom_100.png", "view/zoom_200.png", "view/zoom_800.png",
          "view/retina_200.png", "view/ants_0.png", "view/ants_3.png", "view/overlays.png", "view/changed.png",
          "view/level_2.png", "ui/view_menu.png", "ui/context.png", "ui/file_menu.png", "ui/shortcuts.txt",
-         "ui/dialog.png", "ui/message.png", "ui/picker.png"}
+         "ui/dialog.png", "ui/message.png", "ui/picker.png", "ui/thumbs.png", "ui/thumbs_end.png"}
 
 
 VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 33 24",
@@ -51,6 +51,19 @@ COLOUR_LINES = [
     "colours: square 127 110 63 255",
     "colours: preset 40 110 210 200 (#286ed2c8)",
     "colours: 2 changes, 9 images owned",
+]
+THUMB_LINES = [
+    "thumbs: grid 2, 4 columns, 12 asked for, 0 to 11",
+    "thumbs: the even ones given: 6 copies, 59136 bytes",
+    "thumbs: the first copy 48x36 (image 0x80000000)",
+    "thumbs: right, right, down: cursor 5, selection [5]",
+    "thumbs: shift+down: cursor 9, selection [5 6 7 8 9]",
+    "thumbs: right press on 6 (open menus: 1): cursor 6, selection [5 6 7 8 9]",
+    "thumbs: budget 0: 12 copies, 117244 bytes",
+    "thumbs: end: asked for 28 29 30 31 32 33 34 35 36 37 38 39",
+    "thumbs: end given: 12 copies, 136748 bytes",
+    "thumbs: end: cursor 39, selection [39]",
+    "thumbs: 5 selection changes, 12 images owned",
 ]
 DIALOG_LINES = [
     "dialogs: properties 5 (body 6), 0 dialogs open",
@@ -157,6 +170,9 @@ def test_the_python_demo_writes_every_file(python_files):
     ui_lines, dialog_lines = ui_lines[:dl], ui_lines[dl:]
     cl = next(i for i, l in enumerate(dialog_lines) if l.startswith("colours: "))  # the editor's colours (3b2b)
     dialog_lines, colour_lines = dialog_lines[:cl], dialog_lines[cl:]
+    tl = next(i for i, l in enumerate(colour_lines) if l.startswith("thumbs: "))  # the browser grid (3b3)
+    colour_lines, thumb_lines = colour_lines[:tl], colour_lines[tl:]
+    assert thumb_lines == THUMB_LINES, thumb_lines
     assert colour_lines == COLOUR_LINES, colour_lines
     assert dialog_lines == DIALOG_LINES, dialog_lines
     assert view_lines == VIEW_LINES, view_lines
