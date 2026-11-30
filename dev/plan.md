@@ -271,7 +271,31 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    with "..." (bk_sans has no ellipsis); a box too narrow for "..." shows no label. Copies are drawn 1:1 centred in a
    box of side `round(size * scale)` placed at the rounded corner; icons are scaled to fit it (nearest). A context
    press on an item before the menu opens: Select unless selected, else Only; the Menu key places the menu under the
-   cursor's row or item. 3c the tool controller (events to commands, headless).
+   cursor's row or item. 3c the tool controller (events to commands, headless), in four tarballs (from 4944b17): 3c1 the
+   controller's core, the event model, commands, overlays, view rotation and flip, the view tools, the selection
+   tools, the move tool and guides, fuzz `tool_events`: **Done**; 3c2 free transform (handles, perspective, a live
+   preview) and crop with straighten; 3c3 painting (brush and eraser with pen pressure through a curve and smoothed
+   strokes, the stroke latency bench), eyedropper, fill, gradient, text; 3c4 C, Python, the docs and the demo. 3c1
+   and 3c2 in one chat, 3c3 and 3c4 in a fresh one. Choices made for 3c (from 4944b17): `Tools` holds no document or
+   view (each call takes the `History` and the `View`), its events polled; view rotation and flip go into `View`
+   (about its centre, the chunks unturned, the view sampling them bilinearly, quarter turns and mirrors exact, the
+   GPU showing what the CPU put together when turned); overlays are `Overlay` shapes in canvas coordinates set on the
+   view, drawn at a fixed size on the screen through the coverage rasterizer, handles hit at a fixed distance; a
+   gesture is one step: moves and gradient ends held in a step that is cancelled and done again from the gesture's
+   start at each change (scripts drop cancelled steps), free transform shown as a preview document, crop as a box
+   turning on the screen, committed as a rotate and a crop in one step; interruptions (focus lost, deactivated, a
+   modal dialog, a second pointer) commit a stroke so far and cancel other drags, leaving the view does not, Escape
+   cancels, a missed release ends a gesture; selection tools combine by the modifiers at the press, Shift and Alt
+   shape the drag, Space moves a marquee; pressure through a monotone curve of up to 8 points, smoothing a
+   pulled string and centripetal Catmull-Rom (3c3); options and presets with a text form like the theme's; cursors
+   as data; guides stay the view's (moving one is not a step). Made in 3c1: the controller is
+   `imaging::doc::tools` (a module of its own: `Tools`, `Input`, `Sample`, `Device`, `Button`, `Tool`, `ToolEvent`,
+   `Status`, `ToolCursor`, the options); a press becomes a drag past `drag_threshold` (3 logical pixels), and a
+   marquee or lasso click without a drag deselects (a wand's click inside the selection selects again); a move with
+   a selection moves what is selected of a pixel layer (the layer otherwise); arrows make a step a press (no
+   merging); the overlay's points are put on pixel centres (odd widths), solid lines end square, ants are dashes of
+   four line widths by distance along the line with the view's phase; a turned view draws the bounds and guides as
+   overlay lines; `Tools::finish` / `cancel` end a gesture before the app changes the history itself.
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -280,7 +304,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3c** (the tool controller), in a fresh chat; `scripts/test_all.sh` once piece 3 is done (after 3c).
+Next: **3c2** (free transform, crop) in this chat, then 3c3 and 3c4 in a fresh one; `scripts/test_all.sh` once
+piece 3 is done (after 3c4).
 
 ## How pieces go (from 0.33)
 
@@ -572,6 +597,15 @@ Carried as they were at the release; the imaging points are where the editor may
   never enlarged; there is no rubber-band selection, no dragging items out (for later) and no type-ahead find;
   Right at a row's end goes on to the next row's first item (the items are one sequence); labels are one line only. A hidden grid keeps the copies that showed when it was last laid out until the budget
   next drops copies. `thumbnail_rect` gives a box for any cached row, also one cut off by the grid's edge.
+- 3c1: a turned view samples its plane bilinearly (the selection's outline turns with it and softens; the bounds
+  and guides are drawn as overlay lines instead), and on the GPU a turned view is put together on the CPU and
+  uploaded whole each frame, as is the box an overlay draws on (no GPU drawing of turned chunks or shapes). Resizing a
+  turned view keeps the canvas point at its centre; a new device scale while turned may move it a little. Overlays
+  are drawn after the view is put together on every call (no cache). Moving what is selected twice composites twice
+  (no floating selection, as 2d2), each arrow press a step of its own. Guides are dragged but not made (rulers, 5a),
+  and nothing snaps to them or to the canvas. Gestures of two pointers (pinch to zoom or turn) cancel what is under
+  way rather than doing anything. Left open for 3c and later (not built): clone and heal, smudge, warp and liquify,
+  quick mask, editing text in place with an IME, rulers (5a).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

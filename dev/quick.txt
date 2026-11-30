@@ -1,5 +1,4 @@
-# piece 3b3 (0.34): the thumbnail grid (Rust, C, Python), its docs, the editor_lab demo's grid, ui_demo.py's
-# backdrops, and context menus moving a view's cursor first.
+# piece 3c1 (0.34): the tool controller's core (Rust), turned and mirrored views, overlays.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -9,40 +8,20 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib ui::
-doc ui
-test ui_thumbs
-test ffi_ui_thumbs
-test ui_picker
-test ffi_ui_picker
-test ui_dialogs
-test ffi_ui_dialogs
-test ui_menus
-test ui_shortcuts
-test ffi_ui_menus
-test ui
-test ui_panels
-test ui_views
-test ui_dock
-test ui_text
-test ui_theme_text
-test ui_inspector
-test ui_imm
-test ui_anim
-test ui_cursor
-test ffi_ui
+lib imaging::doc
+doc tools
+doc View
+doc Overlay
+test imaging_doc_tools
+test imaging_doc_view
+test imaging_doc_cache
+test ffi_imaging_doc_view
+test imaging_doc_select
+test imaging_doc_xform
+test imaging_doc_history
+test imaging_doc_script
 test editor_lab
-c ui_thumbs_smoke.c
-c ui_picker_smoke.c
-c ui_dialogs_smoke.c
-c ui_menus_smoke.c
-c ui_smoke.c
-pytest test_ui_thumbs.py
-pytest test_ui_picker.py
-pytest test_ui_dialogs.py
-pytest test_ui_menus.py
-pytest test_ui.py
+pytest test_imaging_doc_view.py
 pytest test_editor_lab.py
-pytest test_demos.py
 pytest test_resample_reference.py
 pytest test_docs.py

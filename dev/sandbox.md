@@ -963,3 +963,25 @@ GitHub). None of this applies on the maintainer's Mac.
 - Fuzzing 3b3 (`cargo fuzz build -O ui_events` alone took about 9 minutes): `ui_events` with the grid did about 7
   runs/s on 33 random seeds of 23 to 116 bytes (`-max_len=512`): 4 280 runs in 10 minutes, no failure (the pickers'
   redraws at scale 16 still take most of the time).
+
+## The tool controller (0.34, 3c1)
+
+- Tests driving the controller compare the document with a second history given the commands the gesture should
+  make (`Rig` in `tests/imaging_doc_tools.rs`); `#[track_caller]` on the shared `check` makes a failure name the
+  test's line, not the helper's. Points are sent where `view.to_screen` puts canvas points, so expectations that
+  round (marquee corners, moves) must keep away from halves: `to_canvas(to_screen(p))` can come back a hair off.
+- A handle or pivot within `handle_hit` (6 logical pixels) of the point a test presses wins over "inside": at zoom
+  1 points a few canvas pixels from a handle hit it. Work out the distances at the smallest zoom of the looks.
+- A box zoom's canvas box from screen corners must floor and ceil with a little slack (`+ 1e-6`), or rounding error
+  takes a pixel more on one side and moves the centre.
+- Solid overlay lines end square (a line from point a to b covers the pixels of both); ants are butt-ended dashes
+  measured from the line's start pushed out half a width, so dashes start on pixel corners.
+- Debug timings (no default features, debug 0, 2 cores): `imaging_doc_tools` about 30 s; the whole `cargo test`
+  about 36 minutes; clippy in eight configurations about 13 minutes; pytest of the reference, docs, view and
+  editor_lab files about 8 minutes (test_docs.py needs `xvfb-run -a` for its 21 display blocks; 9 GPU blocks skip).
+- 3c2 was written in a git worktree (`git worktree add ../bk2`, its own `CARGO_TARGET_DIR`) while 3c1's checks ran;
+  a lint found in the shared test file was fixed in both trees (the running job had built its tests already).
+- Fuzzing 3c1 (`cargo fuzz build -O` of all targets took about 9 minutes, killed for lack of memory until the 8 GB
+  swap file was on): `tool_events` did about 7 runs/s on 32 random seeds of 40 to 400 bytes (`-max_len=1024`,
+  `-timeout=30`): 4 363 runs in 10 minutes, no failure, the corpus still growing (1 206 units); every run plays its
+  script back and undoes every step, which is most of the time.

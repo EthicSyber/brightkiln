@@ -1,7 +1,9 @@
 //! The canvas view: a document shown zoomed and panned on a screen of physical pixels (see [`View`]).
 
 use super::cache::level_count;
+use super::overlay::{self, Overlay, OverlayLine};
 use super::{Document, LayerId, Rect64, RenderCache, RenderOptions, Renderer};
+use crate::imaging::resample::Affine;
 use crate::imaging::{Depth, ImagingError, Raster, Runner, TILE};
 use crate::surface::{Rect, Surface};
 use std::collections::HashMap;
@@ -386,7 +388,18 @@ impl Geo {
 /// - Guides: a line one logical pixel wide from the first plane pixel at or past its position, across the view.
 ///
 /// Everything but the outline, bounds and guides is part of the chunks; those three are drawn over them in that
-/// order, opaque.
+/// order, opaque. Last come the tools' shapes ([`View::set_overlay`], [`Overlay`]).
+///
+/// **Rotation and flip.** A view can be turned by any angle ([`View::set_rotation`]) and mirrored left to right
+/// ([`View::set_flip`]) about its centre `c = (⌊width / 2⌋, ⌊height / 2⌋)`: the plane is drawn as above (its chunks
+/// do not depend on the rotation, so turning draws nothing again), and the view pixel `s` shows the plane at
+/// `c + F·R(−θ)·(s + ½ − c)` (`F` the mirror, `R` the turn, exact at quarter turns), sampled bilinearly from the
+/// four plane pixels around it, with weights rounded to 1/256 and the result rounded once. At quarter turns and in a
+/// mirror every view pixel's centre falls on a plane pixel's, so the view shows the plane's pixels exactly. A turned
+/// view draws the bounds and guides as overlay lines on the screen (sharp, antialiased), not on the plane; the
+/// selection's outline turns with the plane. Mapping ([`View::to_canvas`] and the others), zooming about a point,
+/// panning (by the screen's move) and fitting (the turned canvas's bounding box) all follow the turn. At 0° without
+/// a mirror a view is exactly as it was before turning existed.
 ///
 /// **Work.** [`View::update`] takes a copy of the document (cheap: tiles are shared) and draws the chunks the view
 /// shows, and one more ring of them, on a thread of its own with the view's thread count; a newer update cancels
@@ -422,6 +435,11 @@ pub struct View {
     settings: ViewSettings,
     guides: Vec<Guide>,
     phase: u8,
+    /// The rotation in degrees, clockwise, in [0, 360).
+    turn: f64,
+    /// Mirrored left to right (before the rotation).
+    flip: bool,
+    overlay: Vec<Overlay>,
     cache: RenderCache,
     threads: usize,
     /// The canvas size and depth last seen.
@@ -485,6 +503,9 @@ impl View {
             settings: ViewSettings::default(),
             guides: Vec::new(),
             phase: 0,
+            turn: 0.0,
+            flip: false,
+            overlay: Vec::new(),
             cache: RenderCache::default(),
             threads: 0,
             canvas: None,
@@ -531,6 +552,16 @@ impl View {
         check_size(width, height, scale)?;
         if scale != self.scale {
             self.rezoom(self.zoom, None, scale);
+        }
+        if self.turned() {
+            // a turned view turns about its centre: keep the canvas point there
+            let (cx, cy) = self.centre();
+            let (px, py) = self.to_canvas_px(cx, cy);
+            (self.w, self.h) = (width, height);
+            let (nx, ny) = self.centre();
+            let zs = self.zoom * self.scale;
+            let o = |c: f64, p: f64| (c - p * zs).round().clamp(-1e15, 1e15) as i64;
+            self.origin = (o(nx, px), o(ny, py));
         }
         (self.w, self.h) = (width, height);
         self.clamp();
@@ -596,18 +627,26 @@ impl View {
 
     /// The canvas point under logical point `(x, y)` of the view.
     pub fn to_canvas(&self, x: f64, y: f64) -> (f64, f64) {
+        if self.turned() {
+            return self.to_canvas_px(x * self.scale, y * self.scale);
+        }
         let zs = self.zoom * self.scale;
         ((x * self.scale - self.origin.0 as f64) / zs, (y * self.scale - self.origin.1 as f64) / zs)
     }
 
     /// The logical point of the view where canvas point `(x, y)` falls.
     pub fn to_screen(&self, x: f64, y: f64) -> (f64, f64) {
+        if self.turned() {
+            let (sx, sy) = self.to_screen_px(x, y);
+            return (sx / self.scale, sy / self.scale);
+        }
         let zs = self.zoom * self.scale;
         ((x * zs + self.origin.0 as f64) / self.scale, (y * zs + self.origin.1 as f64) / self.scale)
     }
 
     /// The canvas point under physical point `(x, y)` of the view.
     pub fn to_canvas_px(&self, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = self.to_plane(x, y);
         let zs = self.zoom * self.scale;
         ((x - self.origin.0 as f64) / zs, (y - self.origin.1 as f64) / zs)
     }
@@ -615,14 +654,120 @@ impl View {
     /// The physical point of the view where canvas point `(x, y)` falls.
     pub fn to_screen_px(&self, x: f64, y: f64) -> (f64, f64) {
         let zs = self.zoom * self.scale;
-        (x * zs + self.origin.0 as f64, y * zs + self.origin.1 as f64)
+        self.onto_view(x * zs + self.origin.0 as f64, y * zs + self.origin.1 as f64)
     }
 
     /// The canvas pixel a physical pixel of the view shows (the one under its centre; it may lie off the canvas).
     pub fn pixel_at(&self, x: i64, y: i64) -> (i64, i64) {
         let zs = self.zoom * self.scale;
+        if self.turned() {
+            let (px, py) = self.to_plane(x as f64 + 0.5, y as f64 + 0.5);
+            let f = |p: f64, o: i64| ((p - o as f64) / zs).floor().clamp(-1e18, 1e18) as i64;
+            return (f(px, self.origin.0), f(py, self.origin.1));
+        }
         let f = |q: i64| ((q as f64 + 0.5) / zs).floor() as i64;
         (f(x.saturating_sub(self.origin.0)), f(y.saturating_sub(self.origin.1)))
+    }
+
+    // ------------------------------------------------------------------ rotation and flip (0.34 3c1)
+
+    /// The rotation, in degrees clockwise, from 0 up to 360.
+    pub fn rotation(&self) -> f64 {
+        self.turn
+    }
+
+    /// Turns the view by `degrees` clockwise (any finite angle, kept as its remainder in [0, 360)) about its centre
+    /// (the physical point `(width / 2, height / 2)`, each rounded down), which keeps the canvas point it shows. The
+    /// chunks are not drawn again: a turned view shows them turned (see [`View`]). Fails for an angle that is not
+    /// finite.
+    pub fn set_rotation(&mut self, degrees: f64) -> Result<(), ImagingError> {
+        if !degrees.is_finite() {
+            return Err(ImagingError::invalid("a view's rotation must be finite"));
+        }
+        let q = degrees.rem_euclid(360.0);
+        self.turn = if q == 0.0 || q >= 360.0 { 0.0 } else { q };
+        self.clamp();
+        Ok(())
+    }
+
+    /// Whether the view is mirrored left to right.
+    pub fn flipped(&self) -> bool {
+        self.flip
+    }
+
+    /// Mirrors the view left to right about its centre (before turning it), or back.
+    pub fn set_flip(&mut self, on: bool) {
+        self.flip = on;
+    }
+
+    /// Whether the view is turned or mirrored.
+    fn turned(&self) -> bool {
+        self.turn != 0.0 || self.flip
+    }
+
+    /// The point a turned view turns about (physical).
+    fn centre(&self) -> (f64, f64) {
+        ((self.w / 2) as f64, (self.h / 2) as f64)
+    }
+
+    /// The plane point (physical, unturned) under view point `(x, y)` (physical).
+    fn to_plane(&self, x: f64, y: f64) -> (f64, f64) {
+        if !self.turned() {
+            return (x, y);
+        }
+        let (cx, cy) = self.centre();
+        let r = Affine::rotate(-self.turn);
+        let (dx, dy) = (x - cx, y - cy);
+        let (mut px, py) = (r.a * dx + r.b * dy, r.d * dx + r.e * dy);
+        if self.flip {
+            px = -px;
+        }
+        (cx + px, cy + py)
+    }
+
+    /// The view point (physical) where plane point `(x, y)` shows.
+    fn onto_view(&self, x: f64, y: f64) -> (f64, f64) {
+        if !self.turned() {
+            return (x, y);
+        }
+        let (cx, cy) = self.centre();
+        let r = Affine::rotate(self.turn);
+        let (mut dx, dy) = (x - cx, y - cy);
+        if self.flip {
+            dx = -dx;
+        }
+        (cx + r.a * dx + r.b * dy, cy + r.d * dx + r.e * dy)
+    }
+
+    /// The plane box (physical, unturned) that view box `b` shows, grown by `m` pixels.
+    fn plane_box(&self, b: Rect64, m: i64) -> Rect64 {
+        if !self.turned() {
+            return Rect64 { x0: b.x0 - m, y0: b.y0 - m, x1: b.x1 + m, y1: b.y1 + m };
+        }
+        let c =
+            [(b.x0, b.y0), (b.x1, b.y0), (b.x0, b.y1), (b.x1, b.y1)].map(|(x, y)| self.to_plane(x as f64, y as f64));
+        let f = |v: f64| v.clamp(-1e15, 1e15);
+        let x0 = c.iter().map(|p| f(p.0)).fold(f64::INFINITY, f64::min).floor() as i64;
+        let x1 = c.iter().map(|p| f(p.0)).fold(f64::NEG_INFINITY, f64::max).ceil() as i64;
+        let y0 = c.iter().map(|p| f(p.1)).fold(f64::INFINITY, f64::min).floor() as i64;
+        let y1 = c.iter().map(|p| f(p.1)).fold(f64::NEG_INFINITY, f64::max).ceil() as i64;
+        Rect64 { x0: x0 - m, y0: y0 - m, x1: x1 + m, y1: y1 + m }
+    }
+
+    // ------------------------------------------------------------------ overlays (0.34 3c1)
+
+    /// The shapes drawn over the canvas.
+    pub fn overlay(&self) -> &[Overlay] {
+        &self.overlay
+    }
+
+    /// Sets the shapes drawn over the canvas, last of all (tools' rubber bands, handles, outlines: see
+    /// [`Overlay`]). They are not part of the chunks: changing them draws nothing again. Fails for coordinates that
+    /// are not finite and past 2²⁰ points in all, changing nothing.
+    pub fn set_overlay(&mut self, shapes: Vec<Overlay>) -> Result<(), ImagingError> {
+        overlay::check(&shapes)?;
+        self.overlay = shapes;
+        Ok(())
     }
 
     // ------------------------------------------------------------------ zoom and pan
@@ -649,10 +794,12 @@ impl View {
 
     fn rezoom(&mut self, zoom: f64, anchor: Option<(f64, f64)>, scale: f64) {
         let (ax, ay) = match anchor {
-            Some((x, y)) => (x * self.scale, y * self.scale),
+            Some((x, y)) => self.to_plane(x * self.scale, y * self.scale),
+            None if self.turned() => self.centre(),
             None => (self.w as f64 / 2.0, self.h as f64 / 2.0),
         };
-        let (cx, cy) = self.to_canvas_px(ax, ay);
+        let zs0 = self.zoom * self.scale;
+        let (cx, cy) = ((ax - self.origin.0 as f64) / zs0, (ay - self.origin.1 as f64) / zs0);
         let ratio = scale / self.scale;
         let (ax, ay) = (ax * ratio, ay * ratio);
         let zs = zoom * scale;
@@ -713,6 +860,20 @@ impl View {
     fn fit_to(&mut self, r: Rect64) {
         let (rw, rh) = ((r.x1 - r.x0) as f64, (r.y1 - r.y0) as f64);
         let s = self.scale;
+        if self.turned() {
+            // the turned rectangle's bounding box fits; its centre goes to the view's
+            let t = Affine::rotate(self.turn);
+            let (bw, bh) = (t.a.abs() * rw + t.b.abs() * rh, t.d.abs() * rw + t.e.abs() * rh);
+            let z =
+                if self.w == 0 || self.h == 0 { 1.0 } else { (self.w as f64 / (bw * s)).min(self.h as f64 / (bh * s)) };
+            self.zoom = z.clamp(MIN_ZOOM, MAX_ZOOM);
+            let zs = self.zoom * s;
+            let (cx, cy) = self.centre();
+            let o = |c: f64, x0: i64, len: f64| (c - (x0 as f64 + len / 2.0) * zs).round() as i64;
+            self.origin = (o(cx, r.x0, rw), o(cy, r.y0, rh));
+            self.clamp();
+            return;
+        }
         let z = if self.w == 0 || self.h == 0 { 1.0 } else { (self.w as f64 / (rw * s)).min(self.h as f64 / (rh * s)) };
         self.zoom = z.clamp(MIN_ZOOM, MAX_ZOOM);
         let zs = self.zoom * s;
@@ -724,6 +885,14 @@ impl View {
     /// Moves the canvas by `(dx, dy)` logical pixels (rounded to physical), clamped.
     pub fn pan_by(&mut self, dx: f64, dy: f64) -> Result<(), ImagingError> {
         finite(&[dx, dy])?;
+        let (dx, dy) = if self.turned() {
+            // the plane moves by the screen's move turned back
+            let (cx, cy) = self.centre();
+            let (px, py) = self.to_plane(cx + dx, cy + dy);
+            (px - cx, py - cy)
+        } else {
+            (dx, dy)
+        };
         let d = |v: f64| (v * self.scale).round().clamp(-1e15, 1e15) as i64;
         self.origin = (self.origin.0.saturating_add(d(dx)), self.origin.1.saturating_add(d(dy)));
         self.clamp();
@@ -741,9 +910,12 @@ impl View {
     fn clamp(&mut self) {
         let Some((cw, ch)) = self.canvas else { return };
         let zs = self.zoom * self.scale;
+        let turned = self.turned();
         let c = |o: i64, v: u32, n: u32| {
-            let hi = (v as f64 / 2.0).floor() as i64;
-            let lo = (v as f64 / 2.0 - n as f64 * zs).ceil() as i64;
+            // the view's centre (a turned view's, which it turns about)
+            let m = if turned { (v / 2) as f64 } else { v as f64 / 2.0 };
+            let hi = m.floor() as i64;
+            let lo = (m - n as f64 * zs).ceil() as i64;
             o.clamp(lo.min(hi), hi)
         };
         self.origin = (c(self.origin.0, self.w, cw), c(self.origin.1, self.h, ch));
@@ -770,8 +942,13 @@ impl View {
             return Vec::new();
         }
         let (ox, oy) = self.origin;
-        let (x0, x1) = ((-ox).div_euclid(CHUNK) - ring, (self.w as i64 - 1 - ox).div_euclid(CHUNK) + ring);
-        let (y0, y1) = ((-oy).div_euclid(CHUNK) - ring, (self.h as i64 - 1 - oy).div_euclid(CHUNK) + ring);
+        // the plane box the view shows (a turned view's, and a pixel more for its sampling)
+        let b = self.plane_box(Rect64::new(0, 0, self.w as i64, self.h as i64), if self.turned() { 1 } else { 0 });
+        let (x0, x1) = ((b.x0 - ox).div_euclid(CHUNK) - ring, (b.x1 - 1 - ox).div_euclid(CHUNK) + ring);
+        let (y0, y1) = ((b.y0 - oy).div_euclid(CHUNK) - ring, (b.y1 - 1 - oy).div_euclid(CHUNK) + ring);
+        if (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > 1 << 20 {
+            return Vec::new();
+        }
         let mut v = Vec::new();
         for j in y0..=y1 {
             for i in x0..=x1 {
@@ -1352,63 +1529,151 @@ fn outline(w: &Work, (i, j): (i64, i64)) -> Result<Option<Vec<u8>>, ImagingError
 impl View {
     /// The view's pixels from the chunks it holds (RGBA8).
     fn compose(&self) -> Vec<u8> {
-        let (vw, vh) = (self.w as usize, self.h as usize);
-        let mut out = vec![0u8; vw * vh * 4];
-        if vw == 0 || vh == 0 {
-            return out;
+        self.compose_box(Rect64::new(0, 0, self.w as i64, self.h as i64))
+    }
+
+    /// The view's pixels in view box `a` (physical, inside the view), RGBA8 row by row.
+    fn compose_box(&self, a: Rect64) -> Vec<u8> {
+        if a.is_empty() {
+            return Vec::new();
         }
+        let (aw, ah) = ((a.x1 - a.x0) as usize, (a.y1 - a.y0) as usize);
         let g = self.geo();
+        let mut out;
+        let mut extra = Vec::new();
+        if !self.turned() {
+            out = self.plane_pixels(a, &g);
+            for (r, c) in self.rects(&g) {
+                let m = r.meet(&a);
+                for y in m.y0..m.y1 {
+                    for x in m.x0..m.x1 {
+                        let k = ((y - a.y0) as usize * aw + (x - a.x0) as usize) * 4;
+                        out[k..k + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                    }
+                }
+            }
+        } else {
+            // the plane's pixels under the box, sampled at each pixel's centre turned back
+            let p = self.plane_box(a, 1);
+            let src = self.plane_pixels(p, &g);
+            let (sw, sh) = (p.x1 - p.x0, p.y1 - p.y0);
+            out = vec![0u8; aw * ah * 4];
+            for y in a.y0..a.y1 {
+                for x in a.x0..a.x1 {
+                    let (px, py) = self.to_plane(x as f64 + 0.5, y as f64 + 0.5);
+                    let (u, v) = (px - 0.5 - p.x0 as f64, py - 0.5 - p.y0 as f64);
+                    let (fu, fv) = (u.floor(), v.floor());
+                    let wx = ((u - fu) * 256.0).round() as u32;
+                    let wy = ((v - fv) * 256.0).round() as u32;
+                    let (iu, iv) = (fu.clamp(-1.0, sw as f64) as i64, fv.clamp(-1.0, sh as f64) as i64);
+                    let at =
+                        |i: i64, j: i64| (j.clamp(0, sh - 1) as usize * sw as usize + i.clamp(0, sw - 1) as usize) * 4;
+                    let (k00, k10, k01, k11) = (at(iu, iv), at(iu + 1, iv), at(iu, iv + 1), at(iu + 1, iv + 1));
+                    let k = ((y - a.y0) as usize * aw + (x - a.x0) as usize) * 4;
+                    for c in 0..3 {
+                        let top = src[k00 + c] as u32 * (256 - wx) + src[k10 + c] as u32 * wx;
+                        let bot = src[k01 + c] as u32 * (256 - wx) + src[k11 + c] as u32 * wx;
+                        out[k + c] = ((top * (256 - wy) + bot * wy + 32768) >> 16) as u8;
+                    }
+                    out[k + 3] = 255;
+                }
+            }
+            extra = self.turned_rects();
+        }
+        let map = |x: f64, y: f64| self.to_screen_px(x, y);
+        let d = overlay::Draw { map: &map, e: g.line(), scale: self.scale, phase: self.phase };
+        if !extra.is_empty() {
+            let _ = d.draw(&mut out, a, &extra);
+        }
+        if !self.overlay.is_empty() {
+            let _ = d.draw(&mut out, a, &self.overlay);
+        }
+        out
+    }
+
+    /// The pixels of plane box `b` (physical, unturned; the view's own pixels when the view is not turned), from
+    /// the chunks: the chunk's base, else the zoom before's or the background, then the outline.
+    fn plane_pixels(&self, b: Rect64, g: &Geo) -> Vec<u8> {
+        let (bw, bh) = ((b.x1 - b.x0) as usize, (b.y1 - b.y0) as usize);
+        let mut out = vec![0u8; bw * bh * 4];
         let (ox, oy) = self.origin;
         let n = CHUNK as usize;
         let bg = self.settings.background;
-        for (i, j) in self.visible(0) {
-            // the part of the view this chunk covers
-            let (vx0, vy0) = (i * CHUNK + ox, j * CHUNK + oy);
-            let (xa, xb) = (vx0.max(0), (vx0 + CHUNK).min(vw as i64));
-            let (ya, yb) = (vy0.max(0), (vy0 + CHUNK).min(vh as i64));
-            let chunk = self.chunks.get(&(i, j));
-            match chunk.and_then(|c| c.base.as_ref()) {
-                Some((_, px)) => {
-                    for y in ya..yb {
-                        let src = ((y - vy0) as usize * n + (xa - vx0) as usize) * 4;
-                        let dst = (y as usize * vw + xa as usize) * 4;
-                        let len = (xb - xa) as usize * 4;
-                        out[dst..dst + len].copy_from_slice(&px[src..src + len]);
+        let (i0, i1) = ((b.x0 - ox).div_euclid(CHUNK), (b.x1 - 1 - ox).div_euclid(CHUNK));
+        let (j0, j1) = ((b.y0 - oy).div_euclid(CHUNK), (b.y1 - 1 - oy).div_euclid(CHUNK));
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                // the part of the box this chunk covers
+                let (vx0, vy0) = (i * CHUNK + ox, j * CHUNK + oy);
+                let (xa, xb) = (vx0.max(b.x0), (vx0 + CHUNK).min(b.x1));
+                let (ya, yb) = (vy0.max(b.y0), (vy0 + CHUNK).min(b.y1));
+                let chunk = self.chunks.get(&(i, j));
+                match chunk.and_then(|c| c.base.as_ref()) {
+                    Some((_, px)) => {
+                        for y in ya..yb {
+                            let src = ((y - vy0) as usize * n + (xa - vx0) as usize) * 4;
+                            let dst = ((y - b.y0) as usize * bw + (xa - b.x0) as usize) * 4;
+                            let len = (xb - xa) as usize * 4;
+                            out[dst..dst + len].copy_from_slice(&px[src..src + len]);
+                        }
+                    }
+                    None => {
+                        // older chunks at the zoom before, scaled; else the background
+                        for y in ya..yb {
+                            for x in xa..xb {
+                                let c = self.old_pixel(g, x - ox, y - oy).unwrap_or([bg[0], bg[1], bg[2], 255]);
+                                out[((y - b.y0) as usize * bw + (x - b.x0) as usize) * 4..][..4].copy_from_slice(&c);
+                            }
+                        }
                     }
                 }
-                None => {
-                    // older chunks at the zoom before, scaled; else the background
+                if let Some((_, Some(mask))) = chunk.and_then(|c| c.outline.as_ref()) {
+                    let e = g.line();
                     for y in ya..yb {
                         for x in xa..xb {
-                            let c = self.old_pixel(&g, x - ox, y - oy).unwrap_or([bg[0], bg[1], bg[2], 255]);
-                            out[(y as usize * vw + x as usize) * 4..][..4].copy_from_slice(&c);
+                            let (lx, ly) = ((x - vx0) as usize, (y - vy0) as usize);
+                            if mask[ly * n + lx] == 1 {
+                                let c = self.outline_color(x - ox, y - oy, e);
+                                out[((y - b.y0) as usize * bw + (x - b.x0) as usize) * 4..][..4].copy_from_slice(&c);
+                            }
                         }
                     }
-                }
-            }
-            if let Some((_, Some(mask))) = chunk.and_then(|c| c.outline.as_ref()) {
-                let e = g.line();
-                for y in ya..yb {
-                    for x in xa..xb {
-                        let (lx, ly) = ((x - vx0) as usize, (y - vy0) as usize);
-                        if mask[ly * n + lx] == 1 {
-                            let c = self.outline_color(x - ox, y - oy, e);
-                            out[(y as usize * vw + x as usize) * 4..][..4].copy_from_slice(&c);
-                        }
-                    }
-                }
-            }
-        }
-        for (r, c) in self.rects(&g) {
-            let (x0, x1) = (r.x0.clamp(0, vw as i64), r.x1.clamp(0, vw as i64));
-            let (y0, y1) = (r.y0.clamp(0, vh as i64), r.y1.clamp(0, vh as i64));
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    out[(y as usize * vw + x as usize) * 4..][..4].copy_from_slice(&[c[0], c[1], c[2], 255]);
                 }
             }
         }
         out
+    }
+
+    /// A turned view's bounds and guides, as overlay lines (drawn on the screen, so they stay sharp).
+    fn turned_rects(&self) -> Vec<Overlay> {
+        let mut v = Vec::new();
+        if let Some(b) = self.bounds.filter(|b| !b.is_empty()) {
+            let (x0, y0, x1, y1) = (b.x0 as f64, b.y0 as f64, b.x1 as f64, b.y1 as f64);
+            let c = self.settings.bounds_color;
+            v.push(Overlay::Path {
+                points: vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+                closed: true,
+                line: OverlayLine::Solid([c[0], c[1], c[2], 255]),
+            });
+        }
+        if !self.guides.is_empty() {
+            // the canvas the view's corners show, so a guide reaches across the view
+            let c = [(0.0, 0.0), (self.w as f64, 0.0), (0.0, self.h as f64), (self.w as f64, self.h as f64)]
+                .map(|(x, y)| self.to_canvas_px(x, y));
+            let lo = |k: usize| c.iter().map(|p| if k == 0 { p.0 } else { p.1 }).fold(f64::INFINITY, f64::min) - 1.0;
+            let hi =
+                |k: usize| c.iter().map(|p| if k == 0 { p.0 } else { p.1 }).fold(f64::NEG_INFINITY, f64::max) + 1.0;
+            let gc = self.settings.guide_color;
+            let line = OverlayLine::Solid([gc[0], gc[1], gc[2], 255]);
+            for gd in &self.guides {
+                let points = match *gd {
+                    Guide::Vertical(x) => vec![(x, lo(1)), (x, hi(1))],
+                    Guide::Horizontal(y) => vec![(lo(0), y), (hi(0), y)],
+                };
+                v.push(Overlay::Path { points, closed: false, line });
+            }
+        }
+        v
     }
 
     /// The ants' (or the static outline's) colour at plane pixel `(qx, qy)`.
@@ -1487,6 +1752,15 @@ impl View {
         use crate::gpu::GpuImage;
         self.install();
         let ctx = canvas.context().clone();
+        if self.turned() {
+            // a turned view is put together on the CPU and shown as one picture (the same pixels)
+            self.gpu.clear();
+            if self.w > 0 && self.h > 0 {
+                let s = Surface::from_rgba(self.w, self.h, self.compose()).expect("the view's pixels");
+                canvas.blit(&GpuImage::from_surface(&ctx, &s)?, x, y);
+            }
+            return Ok(());
+        }
         if self.gpu.values().any(|c| c.base.as_ref().is_some_and(|(_, g)| !Arc::ptr_eq(g.context(), &ctx))) {
             self.gpu.clear();
         }
@@ -1561,6 +1835,17 @@ impl View {
             if x1 > x0 && y1 > y0 {
                 let rect = Rect { x: x0 as i32 + x, y: y0 as i32 + y, w: (x1 - x0) as i32, h: (y1 - y0) as i32 };
                 canvas.fill_rect(rect, crate::surface::Color::new(c[0], c[1], c[2], 255));
+            }
+        }
+        if !self.overlay.is_empty() {
+            // the box the overlay draws on, put together on the CPU (chunks, outline, bounds, guides, overlay)
+            let map = |cx: f64, cy: f64| self.to_screen_px(cx, cy);
+            let d = overlay::Draw { map: &map, e: g.line(), scale: self.scale, phase: self.phase };
+            let b = d.bounds(&self.overlay).map(|b| b.meet(&Rect64::new(0, 0, vw, vh)));
+            if let Some(b) = b.filter(|b| !b.is_empty()) {
+                let px = self.compose_box(b);
+                let s = Surface::from_rgba((b.x1 - b.x0) as u32, (b.y1 - b.y0) as u32, px).expect("a box");
+                canvas.blit(&GpuImage::from_surface(&ctx, &s)?, b.x0 as i32 + x, b.y0 as i32 + y);
             }
         }
         canvas.set_clip(Some(old_clip));

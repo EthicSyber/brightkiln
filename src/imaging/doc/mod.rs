@@ -79,6 +79,7 @@ mod filter;
 mod geom;
 mod history;
 mod ora;
+mod overlay;
 mod paint;
 mod psd;
 mod render;
@@ -87,6 +88,7 @@ mod select;
 #[cfg(test)]
 mod tests;
 mod text;
+pub mod tools;
 mod view;
 mod xform;
 
@@ -102,6 +104,7 @@ pub use filter::{Filter, FilterPreview, PreviewState};
 pub use geom::Resampling;
 pub use history::{Command, History, HistoryLimits, LayerSettings, StepInfo};
 pub use ora::{OraFile, OraOptions};
+pub use overlay::{HandleKind, Overlay, OverlayLine};
 pub(crate) use paint::check_brush;
 pub use paint::{Brush, Stroke, StrokePoint, StrokeTool, Tip};
 pub(crate) use psd::flatten as psd_flatten;

@@ -634,6 +634,39 @@
   C and Python against Rust (events, usage and pixels), hostile values, live handle counts; fuzz `ui_events` now covers
   all of 3b (a grid with thumbnails, the budget, the box size and item counts). `tests/ui_theme_text.rs` changed with
   the theme (one more style, `placeholder` and `thumbnail_gap`).
+- **Image editor**, piece 3c1: the tool controller's core (Rust), and views that turn. `imaging::doc::tools::Tools`
+  turns pointer, pen, wheel, key and modifier events in a view's logical coordinates (sub-pixel, any device scale,
+  mapped through the view's zoom, pan, rotation and mirror) into commands on a `History` and changes of a `View`,
+  headless: `Input` (`Down`, `Move` with coalesced `Sample`s carrying the caller's time, pressure and tilt, `Up`,
+  `Wheel` by lines or pixels, `Key`, `Mods`, `Leave`, `FocusLost`, `Deactivated`, `ModalOpened`), and `ToolEvent`s
+  polled back (`Status` with the canvas position, pixel, the merged colour as codes and the selection's or the box's
+  size; `StepMade`, `ToolChanged`, `CursorChanged` with `ToolCursor` data and its nearest `BK_CURSOR_*`, `LayerChosen`,
+  `GuidesChanged`, `ViewChanged`, `OptionsChanged`, `Refused`). Tools: move (auto-selecting the topmost layer showing
+  a pixel, or its outermost group; what is selected of a pixel layer when something is; guides dragged and dropped
+  off the view; Shift along an axis or diagonal), marquee (rectangle or ellipse on whole pixels; Shift, Alt and Space
+  during the drag), lasso (freehand or polygonal: clicks, Backspace, Enter, a click on the first corner), magic wand
+  (merged or the current layer), pan, zoom (a click, Alt out, scrubby, or a box) and rotate view (Shift snaps, a
+  double click straightens). Selection tools combine by the modifiers at the press and move the outline when pressed
+  inside the selection; arrows nudge (1, Shift 10). Each gesture is at most one step: a move holds a step open and
+  does it again from the start at each new place, so the step, and a session script, hold only the final command;
+  Escape cancels, and focus lost, deactivation, a modal dialog and a second pointer cancel the gesture under way, a
+  missed release ends it. Temporary tools: Space (pan; with the primary modifier zoom), the primary modifier with a
+  selection tool (move); the middle button pans with any tool; the wheel scrolls or zooms. `Tools::commands` (22 with
+  default shortcuts: tool keys, zoom, fit, 100%, rotation, flip, select all, none, invert, undo, redo),
+  `Tools::install` into a `Ui` and `run_command`. Options and presets as data with a text form like the theme's
+  (`ToolSettings`, `brightkiln tools 1`). The view: `View::set_rotation` (any angle, about its centre; the chunks do
+  not depend on it, so turning draws nothing again) and `set_flip`, a turned view sampling its plane bilinearly
+  (quarter turns and mirrors exact; mapping, zooming, panning and fitting follow), and `View::set_overlay` with
+  `Overlay` shapes in canvas coordinates drawn at a fixed size on the screen (lines solid, in ants or black on white,
+  ellipses, square and round handles, shading outside a polygon) through the coverage rasterizer; on the GPU a turned
+  view, and the box an overlay draws on, are put together on the CPU (the same pixels). Unturned views without an
+  overlay draw exactly as before. Tests (`tests/imaging_doc_tools.rs`): turned views against the plane of an unturned
+  one by the rule, mapping and fitting, handles the same size at every zoom and scale, lines, ants and shading; every
+  tool by scripted events at device scales 1, 1.5 and 2, zooms, turns and a mirror against the commands it should
+  make on a second history, with undo and redo after each; modifiers changed midway; cancels and every
+  interruption; temporary tools; commands through a `Ui`; status and cursors; scripts recorded from gestures played
+  back; options text; hostile values. Fuzz `tool_events` (event sequences through fuzzed views: no step left open,
+  scripts play back, undoing every step gives the first document).
 
 ## 0.33.0 (2026-11-25)
 

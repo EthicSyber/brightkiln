@@ -216,6 +216,42 @@ module others will reuse.
   `tests/ffi_ui_thumbs.rs` (the scene through C: random ops against Rust, events, usage and pixels; every call),
   `tests/c/ui_thumbs_smoke.c`, `python/tests/test_ui_thumbs.py`, the `shrink` lib test; fuzz `ui_events`.
 
+## Turned views and overlays (`imaging/doc/view.rs`, `overlay.rs`, 0.34 3c1)
+
+- `View` keeps `turn` (degrees in [0, 360)) and `flip`; `to_plane` / `onto_view` map between view and plane pixels
+  (physical) about `centre()` (`(w / 2, h / 2)` rounded down) with `Affine::rotate` (exact at quarter turns), and
+  return their input untouched when not turned, so every unturned path is bit for bit what it was. `plane_box`
+  gives the plane box a view box shows (grown by a pixel when turned); `visible` uses it.
+- `compose_box(a)` puts together any view box: unturned, `plane_pixels` (the old compose cut to the box) and the
+  bounds and guides as rectangles; turned, `plane_pixels` of the plane box sampled at each pixel's turned-back centre
+  (weights in 1/256, so a whole-pixel centre copies), then the bounds and guides as overlay lines (`turned_rects`).
+  The overlay goes on last. `draw_gpu` shows a turned view as one uploaded picture and, unturned, uploads the
+  overlay's box (`Draw::bounds`) composed the same way over the chunks.
+- `overlay.rs`: `Overlay` and `Draw` (the canvas-to-screen map, the line width `e`, the scale and phase). Points go on
+  pixel centres (odd `e`) or corners; lines are cut to the area grown by 4096 pixels (Liang-Barsky per segment,
+  Sutherland-Hodgman for shading), stroked with `Path::stroked` (square ends; ants in butt-ended dashes split by
+  distance, an open line's ends pushed out half a width first) and filled with `path::rows`; colours mixed with
+  weights in 1/256. Handles are filled rectangles (squares) or two discs (round), `round(7 · scale)` made odd.
+
+## The tool controller (`imaging/doc/tools/`, 0.34 3c1)
+
+- `mod.rs`: the public types, `Tools` (the chosen tool, a temporary one with what holds it and whether its key was
+  released mid-gesture, settings, platform, current layer, modifiers, Space, the `Gesture` under way, the hover
+  point, the last press for double clicks, the event queue, cursor, last status, the selection's bounds cached by
+  stamp, the overlay last set), `event` (check, follow the modifiers, dispatch, then `refresh`: overlay, cursor and
+  status, each queued only when it changed), `down` / `moved` / `drag_to` / `release` dispatching on `Gesture`,
+  `cancel` / `finish`, keys (Space, Escape, Enter, Backspace, arrows), commands (`COMMANDS`, `install`,
+  `run_command`), `change` (a named step around one call: `StepMade` when `state_of` changed, `Refused` and a
+  cancelled step on an error).
+- `nav.rs` (pan, zoom, rotate, wheel), `select.rs` (marquee, lassos, wand, the overlay each gesture shows),
+  `moving.rs` (move: `what_moves`, `apply` in a step held open, cancelled and done again whenever the whole-pixel
+  delta changes; guides; nudges; `pick_layer` walking visible layers top down by alpha and mask).
+- `options.rs`: the option structs, `ToolSettings` and its text (`keys` writes a group, `set` reads one key with its
+  limits; `ToolOptions::check` runs every value through `set`).
+- Tests: `tests/imaging_doc_tools.rs` (a `Rig` holds the controller, the history, a second history the expected
+  commands go to, and the view; `check` compares the documents and undoes and redoes; the turned-view reference
+  renders an unturned view of the plane with a margin and samples it by the rule); fuzz `tool_events`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

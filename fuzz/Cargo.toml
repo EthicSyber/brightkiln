@@ -306,3 +306,9 @@ name = "ui_events"
 path = "fuzz_targets/ui_events.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "tool_events"
+path = "fuzz_targets/tool_events.rs"
+test = false
+doc = false
