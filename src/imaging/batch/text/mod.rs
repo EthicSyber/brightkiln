@@ -218,13 +218,15 @@ pub(super) fn header_up_to(o: &mut Obj<'_, '_, '_>, kind: &'static str, max: u32
     }
 }
 
-/// The newest pipeline version: 2 holds the `project` step (0.34 2d2).
-pub(super) const PIPELINE_VERSION: u32 = 2;
+/// The newest pipeline version: 2 holds the `project` step (0.34 2d2), 3 the `convert_profile` step (0.34 4a1).
+pub(super) const PIPELINE_VERSION: u32 = 3;
 
 /// The version a list of steps is written as: 1 unless a step needs a newer one, so older readers read every
 /// document they can.
 pub(super) fn steps_version(steps: &[Step]) -> u32 {
-    if steps.iter().any(|s| matches!(s, Step::Project { .. })) {
+    if steps.iter().any(|s| matches!(s, Step::ConvertProfile(_))) {
+        3
+    } else if steps.iter().any(|s| matches!(s, Step::Project { .. })) {
         2
     } else {
         1

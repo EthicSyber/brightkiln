@@ -26,7 +26,7 @@ Check jobs record each step's real exit code. All of these must pass:
 
 ## On the Mac: the focused check, and `test_all.sh` once per piece
 
-Until a piece is complete (piece 4 ends with 4j3), each sub-piece is checked on the Mac with
+Until a piece is complete (its last sub-piece says so), each sub-piece is checked on the Mac with
 `scripts/test_quick.sh` only, then committed locally; `scripts/test_all.sh` runs once when the piece is complete,
 and the commits are pushed after it passes. The sandbox still runs every check above for every tarball, so the
 focused check covers what only the Mac shows (NEON code, Metal, timings).

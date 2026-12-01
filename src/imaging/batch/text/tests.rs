@@ -8,8 +8,9 @@ use crate::imaging::adjust::{
     Exposure, Gamma, Greyscale, Hsl, Level, Levels, Posterize, Threshold, Vibrance, WhiteBalance,
 };
 use crate::imaging::batch::{
-    Anchor, ApplyOptions, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Region, Size, Step,
+    Anchor, ApplyOptions, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, ProfileConversion, Region, Size, Step,
 };
+use crate::imaging::color::Profile;
 use crate::imaging::composite::{BlendMode, Composite, Mask, MaskChannel, PorterDuff};
 use crate::imaging::filter::{
     AddNoise, BlurMethod, BoxBlur, Channels, Convolve, EdgeDetect, EdgeOperator, FilterOptions, GaussianBlur, Kernel,
@@ -188,6 +189,7 @@ struct Files {
     logo: Raster,
     mask: Raster,
     icc: Vec<u8>,
+    wide: Vec<u8>,
     map: HashMap<String, Vec<u8>>,
 }
 
@@ -202,10 +204,18 @@ fn files() -> Files {
     map.insert("logo.qoi".to_string(), enc(&logo));
     map.insert("pics/mask.qoi".to_string(), enc(&mask));
     map.insert("p.icc".to_string(), icc.clone());
+    let prim = crate::imaging::color::Primaries {
+        white: [0.3457, 0.3585],
+        red: [0.7347, 0.2653],
+        green: [0.1596, 0.8404],
+        blue: [0.0366, 0.0001],
+    };
+    let wide = Profile::rgb(&prim, crate::imaging::color::Curve::Gamma(1.8), "wide").unwrap().icc().to_vec();
+    map.insert("w.icc".to_string(), wide.clone());
     // the same pictures as read back
     let logo = imaging::decode(&map["logo.qoi"], &Default::default()).unwrap().raster;
     let mask = imaging::decode(&map["pics/mask.qoi"], &Default::default()).unwrap().raster;
-    Files { logo, mask, icc, map }
+    Files { logo, mask, icc, wide, map }
 }
 
 fn load_options(f: &Files) -> LoadOptions {
@@ -265,6 +275,7 @@ fn variant_index(s: &Step) -> usize {
         Step::Meta(_) => 43,
         Step::Custom(_) => 44,
         Step::Project { .. } => 45,
+        Step::ConvertProfile(_) => 46,
     }
 }
 
@@ -601,6 +612,18 @@ fn samples(i: usize, f: &Files) -> Vec<Step> {
                 Transform { sampler: sampler(i), frame: pick(&frames, i), base: fo(i) }
             },
         },
+        Step::ConvertProfile(if def {
+            ProfileConversion::to(Profile::srgb())
+        } else {
+            let wide = Profile::parse(&f.wide).unwrap();
+            ProfileConversion {
+                to: pick(&[Profile::display_p3(), wide.clone(), Profile::linear_srgb()], i),
+                source: pick(&[None, Some(wide.clone()), Some(Profile::srgb())], i),
+                assume: pick(&[Profile::linear_srgb(), wide, Profile::display_p3()], i),
+                embed: i.is_multiple_of(2),
+                keep_unsupported: i % 3 == 1,
+            }
+        }),
     ];
     steps
 }
@@ -612,6 +635,7 @@ fn pipeline(steps: Vec<Step>, f: &Files) -> Pipeline {
     p.sources.image("logo.qoi", &f.logo);
     p.sources.image("pics/mask.qoi", &f.mask);
     p.sources.bytes("p.icc", &f.icc);
+    p.sources.bytes("w.icc", &f.wide);
     p
 }
 
@@ -634,7 +658,7 @@ fn round_trip(p: &Pipeline, o: &LoadOptions) -> String {
 fn every_step_and_option_round_trips() {
     let f = files();
     let o = load_options(&f);
-    let mut seen = [false; 46];
+    let mut seen = [false; 47];
     seen[44] = true; // custom: no text form (see custom_steps_have_no_text_form)
     for i in 0..24 {
         let steps = samples(i, &f);
@@ -645,7 +669,7 @@ fn every_step_and_option_round_trips() {
         round_trip(&pipeline(steps, &f), &o);
     }
     assert!(seen.iter().all(|&s| s), "a step variant has no sample");
-    assert_eq!(STEP_NAMES.len(), 45);
+    assert_eq!(STEP_NAMES.len(), 46);
 }
 
 #[test]
@@ -670,6 +694,7 @@ fn default_steps_are_empty_objects() {
             "alpha_from_grey",
             "meta",
             "project",
+            "convert_profile",
         ];
         if !required.contains(&name.as_str()) {
             assert!(t.contains(&format!("{{\"{name}\": {{}}}}")), "{t}");
@@ -775,7 +800,7 @@ fn reading_errors_name_the_place() {
         ("[]", "line 1, column 1: expected an object, found an array"),
         ("{\"format\": \"brightkiln_pipeline\", \"version\": 1}", "line 1, column 1: missing key \"steps\""),
         ("{\"format\": \"x\", \"version\": 1, \"steps\": []}", "line 1, column 12: format: expected format \"brightkiln_pipeline\", found \"x\""),
-        ("{\"format\": \"brightkiln_pipeline\", \"steps\": []}", "line 1, column 1: missing key \"version\" (this brightkiln reads brightkiln_pipeline versions 1 to 2)"),
+        ("{\"format\": \"brightkiln_pipeline\", \"steps\": []}", "line 1, column 1: missing key \"version\" (this brightkiln reads brightkiln_pipeline versions 1 to 3)"),
         ("{\"format\": \"brightkiln_pipeline\", \"version\": \"1\", \"steps\": []}", "line 1, column 46: version: expected a whole number from 0 to 4294967295, found a string"),
         ("{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": [], \"extra\": 1}", "line 1, column 71: unknown key \"extra\" (known: format, version, steps)"),
         (&doc("\"auto_orient\""), "line 1, column 59: steps[0]: expected a step: an object with one key, the step's name, found a string"),
@@ -1485,6 +1510,37 @@ fn new_steps_are_their_operations() {
     let _ = f;
 }
 
+/// A pipeline holding a `convert_profile` step is written as version 3 (0.34 4a1); built-in profiles by name, others
+/// as the files they were read from; a file that is not a profile brightkiln applies is an error where it is named.
+#[test]
+fn profile_steps_mark_version_3() {
+    let f = files();
+    let mut p = Pipeline::new().then(Step::Project { matrix: Projective::IDENTITY, transform: Transform::default() });
+    p.steps.push(Step::ConvertProfile(ProfileConversion::to(Profile::display_p3())));
+    let t = p.to_text("".as_ref()).unwrap();
+    assert!(t.contains("\"version\": 3") && t.contains("{\"convert_profile\": {\"to\": \"display_p3\"}}"), "{t}");
+    assert_eq!(Pipeline::from_text(&t, &LoadOptions::default()).unwrap(), p);
+    let wide = Profile::parse(&f.wide).unwrap();
+    let q = pipeline(
+        vec![Step::ConvertProfile(ProfileConversion { source: Some(wide), ..ProfileConversion::to(Profile::srgb()) })],
+        &f,
+    );
+    let t = q.to_text("".as_ref()).unwrap();
+    assert!(t.contains("\"source\": {\"file\": \"w.icc\"}"), "{t}");
+    let o = load_options(&f);
+    for (bad, msg) in [
+        (r#"{"convert_profile": {"to": {"file": "p.icc"}}}"#, "ICC profile: "),
+        (r#"{"convert_profile": {"to": "adobe"}}"#, "unknown colour profile \"adobe\""),
+        (r#"{"convert_profile": {}}"#, "missing key \"to\""),
+    ] {
+        let e = Step::from_text(bad, &o, &mut Sources::default()).unwrap_err();
+        assert!(e.to_string().contains(msg), "{bad}: {e}");
+    }
+    // Without a file recorded, a profile not built in has no text.
+    let lone = Pipeline::new().then(Step::ConvertProfile(ProfileConversion::to(Profile::parse(&f.wide).unwrap())));
+    assert!(lone.to_text("".as_ref()).is_err());
+}
+
 /// A pipeline (or batch) holding a `project` step is written as version 2, others as version 1; a newer version
 /// is refused as made by a newer brightkiln. A quad is read and written back as its matrix.
 #[test]
@@ -1500,8 +1556,8 @@ fn project_steps_mark_the_version() {
     // a version 2 document of version 1 steps reads too
     let p1 = Pipeline::from_text(&one.replace("\"version\": 1", "\"version\": 2"), &LoadOptions::default()).unwrap();
     assert_eq!(p1.steps.len(), 1);
-    let e = Pipeline::from_text(&one.replace("\"version\": 1", "\"version\": 3"), &LoadOptions::default()).unwrap_err();
-    assert!(e.to_string().contains("version 3 (made by a newer brightkiln? this one reads versions 1 to 2)"), "{e}");
+    let e = Pipeline::from_text(&one.replace("\"version\": 1", "\"version\": 4"), &LoadOptions::default()).unwrap_err();
+    assert!(e.to_string().contains("version 4 (made by a newer brightkiln? this one reads versions 1 to 3)"), "{e}");
     let b = crate::imaging::batch::Batch::new(p.clone(), crate::imaging::batch::Output::Memory);
     assert!(b.to_text("".as_ref()).unwrap().contains("\"version\": 2"));
     let text = r#"{"project": {"quad": {"rect": [0, 0, 4, 2], "to": [[1, 0], [3, 0], [4, 2], [0, 2]]}}}"#;

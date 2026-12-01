@@ -742,6 +742,24 @@
   outline over it, pictures, and the steps played back from a script. Tests: a session through C against Rust at
   three scales, zooms, turns and depths (documents, events, overlays, steps, view places), the view calls, hostile
   values and live handles; Python's calls; fuzz `tools_ffi_calls` (fuzzed C calls against Rust).
+- **Image editor**, piece 4a1: colour profiles and transforms (`imaging::color`). `Profile::parse` reads ICC
+  version 2 and 4 RGB matrix/TRC and grey TRC profiles (sampled `curv` and all five `para` functions), every offset
+  and size checked; lookup-table, CMYK, Lab, device-link, named-colour and version 5 profiles are recognised and
+  refused (`ErrorKind::Format`, saying which), and `ProfileInfo::read` describes any profile without refusing it.
+  sRGB, linear sRGB and Display P3 are built in; `Profile::rgb` (chromaticities and a `Curve`, Bradford-adapted to
+  D50) and `Profile::grey` build others, written as ICC version 4 profiles with an MD5 profile ID and read back, so
+  `Profile::icc` / `to_meta` embed and read back equal; `Profile::from_meta` finds an image's profile in the PNG
+  order (ICC, sRGB chunk, gamma and chromaticities). `color::Transform` maps between profiles by the relative
+  colorimetric intent at 8, 16 and 32 bits on a `Runner`'s threads, with a documented exact rule (codes decoded
+  through per-code tables, the matrices in float64, codes found by counting the destination curve's thresholds),
+  alpha kept, grey and RGB pixels changing mode with the destination, palettes transformed, equal profiles copying.
+  Pipelines gain `Step::ConvertProfile` (`ProfileConversion`: `to`, `source`, `assume`, `embed`,
+  `keep_unsupported`; text `convert_profile`, profiles by name or as ICC files), written as pipeline version 3;
+  nothing applies a profile unless asked. Tests: every pair of seven profiles (built, and written by hand in
+  versions 2 and 4 with falling curves) on every mode at 8 and 16 bits, code for code against an independent
+  reference (`tests/support/icc_ref.rs`); Little CMS through Pillow's ImageCms within one code
+  (`test_color_reference.py`, `examples/color_reference.rs`); damaged and refused profiles; fuzz `icc_profile`
+  (any bytes, transforms against the reference) and `icc_roundtrip`; a bench (`imaging_color_bench`).
 
 ## 0.33.0 (2026-11-25)
 

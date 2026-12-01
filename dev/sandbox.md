@@ -1046,3 +1046,19 @@ GitHub). None of this applies on the maintainer's Mac.
   any fix, run all eight configurations again.
 - Debug timings (no default features, debug 0, 2 cores): `ffi_imaging_doc_tools` about 6 s; the whole `cargo test`
   about 27 minutes; pytest of the docs, the resample reference, editor_lab, the tools and the view about 2 minutes.
+
+## Colour management (0.34, 4a1)
+
+- Pillow's ImageCms (Little CMS built in) is the test-only reference: `python/tests/test_color_reference.py` runs
+  `examples/color_reference.rs` (about 2 minutes to build in the sandbox, most of the test's time). Little CMS
+  agreed within one code on every pair; brightkiln's own rule is checked exactly by `tests/support/icc_ref.rs`.
+- The transforms call `f64::powf` (the platform's `pow`), so an x86 and an M4 build could round a threshold a ulp
+  apart: the bench's FNV-1a rows are printed to compare machines, not checked across them.
+- A killed check job must be killed by its process group (`kill -- -PGID`) and checked with `ps` before starting it
+  again: in 4a1 a first job left running wrote into the same log and deleted `target/debug` under the second.
+- Fuzzing 4a1 (`cargo fuzz build -O` of all targets took about 12 minutes with the 8 GB swap file): `icc_profile`
+  did about 265 runs/s on 9 seeds (Little CMS's sRGB, Lab and XYZ profiles and hand-written v2/v4 matrix/TRC and
+  grey ones, `-max_len=8192`), its corpus growing to about 280 inputs in 10 minutes with no crash; `icc_roundtrip`
+  did about 5 100 runs/s for 5 minutes from an empty corpus (`-max_len=512`).
+- `python/tests/test_imaging_batch.py` asked that a version 2 pipeline be refused, true only before 2d2 made
+  version 2: it now asks for version 4 (pipelines read versions 1 to 3 since 4a1).

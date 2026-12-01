@@ -225,7 +225,7 @@ pub use run::{
     ProgressSnapshot, RunOptions, SinkFn,
 };
 pub(crate) use step::run as run_step;
-pub use step::{CustomFn, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, Step};
+pub use step::{CustomFn, CustomStep, MetaEdit, MetaParts, Overlay, OverlayScale, ProfileConversion, Step};
 pub use template::{Template, TemplateError};
 pub(crate) use text::doc as text_doc;
 pub(crate) use text::edit as text_edit;

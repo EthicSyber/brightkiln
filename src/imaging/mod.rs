@@ -50,6 +50,7 @@ pub mod adjust;
 mod anim;
 pub mod batch;
 pub mod bmp;
+pub mod color;
 pub mod composite;
 mod convert;
 mod dither;

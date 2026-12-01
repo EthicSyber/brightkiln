@@ -290,6 +290,33 @@ module others will reuse.
   editor_lab's `tools` section in three languages (`ToolRun` in Rust and Python, the `t*` helpers in C); fuzz
   `tools_ffi_calls`.
 
+## Colour management (`imaging/color/`, 0.34 4a1)
+
+- `mod.rs`: `Curve` (`eval` is the documented rule, shared by every path), `Primaries`, `Profile` (an `Arc` of the
+  ICC bytes, name, version, `Colors` and the FNV-1a of the bytes; `PartialEq` compares `Colors`, so equal
+  colours with other names or tags are equal), `ProfileInfo`, and the 3x3 helpers `invert` (adjugate over the
+  determinant), `mul`, `mul_vec`, `bradford`, in the order the documentation gives (the reference repeats them
+  operation for operation, so results agree bit for bit). Built profiles are written by `icc::write` and read back
+  by `Profile::parse`: the fixed point is applied once, and `parse(icc())` always equals the profile. `D50` is the
+  PCS white as 16.16 values.
+- `icc.rs`: `header` (size, `acsp`), `tag` (first entry of a name, bounds checked; the table's length checked
+  against the profile), `refusal` (version, class, space, PCS, lookup tables without matrix tags), `curve`,
+  `xyz`, `name` (`desc` ASCII or `mluc`'s first record; never fails), `parse`, `info`; `write` (v4.4 `mntr`,
+  equal tag data shared, MD5 profile ID through `imaging::md5`). Errors are `ImagingError::format` ("ICC
+  profile: ...").
+- `xform.rs`: `Transform` (`Map`: RGB to RGB `D⁻¹ · S`, grey to RGB `D⁻¹ · D50`, RGB to grey `S`'s second row,
+  grey), `Tables` per depth in a `OnceLock` (8 bits for U8, 16 bits for U16 and encoded F32): input values per code
+  and thresholds per curve (the running maximum of `eval((k - ½) / max)`), equal curves sharing one table; `run`
+  converts packed pixels per depth (decode, `map`, `encode` = `partition_point` of the thresholds), `apply` maps
+  the raster's tiles on the runner (`Raster::shell` / `with_tiles`), palettes through `run`. `COPIED` (cfg(test))
+  counts the equal-profiles copy.
+- Pipelines: `batch::ProfileConversion` (`apply` is the step), `Text for Profile` in `batch/text/steps.rs`
+  (names of the built-ins, else `{"file": ...}` through `FileBytes`), `steps_version` 3.
+- Tests: `tests/imaging_color.rs` with `tests/support/icc_ref.rs` (`IccFix` writes any profile, v2 or v4;
+  `RTransform` the rule), the lib tests in `color/tests.rs`, `examples/color_reference.rs` and
+  `python/tests/test_color_reference.py` (Little CMS), `tests/imaging_color_bench.rs`; fuzz `icc_profile` (with
+  the reference) and `icc_roundtrip`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

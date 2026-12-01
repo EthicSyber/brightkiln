@@ -1726,7 +1726,7 @@ _STEPS = (
     "exposure", "gamma", "levels", "curves", "invert", "posterize", "threshold", "hsl", "vibrance", "color_balance",
     "white_balance", "greyscale", "channel_mixer", "auto_levels", "auto_contrast", "equalize", "set_alpha",
     "multiply_alpha", "overlay", "convert", "quantize", "transform", "resize_by", "crop_subpixel", "alpha_to_grey",
-    "alpha_from_grey", "meta", "project",
+    "alpha_from_grey", "meta", "project", "convert_profile",
 )
 _NO_METHOD = ("convert", "meta")
 

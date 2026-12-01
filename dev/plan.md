@@ -330,14 +330,37 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    class with the fields each kind sets, its `mods` the window's `KMOD_*` bits (turned into `BK_UI_MOD_*`).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
-   a cache, open and save dialogs).
+   a cache, open and save dialogs). In seven tarballs (from d9e3d3a), 4a1 to 4a4 in one chat and 4b in a fresh one:
+   4a1 profiles and transforms on images (`imaging::color`, the codecs' tags, the `convert_profile` step):
+   **Done**; 4a2 documents (working profile, assign, convert, import and export), the view's display transform,
+   the picker's swatches and the eyedropper; 4a3 linear light per document; 4a4 C, Python, docs and demo for 4a;
+   4b1 the folder model, the thumbnailer and its caches; 4b2 the open and save dialogs; 4b3 C, Python, docs and
+   demo for 4b. Choices made (from d9e3d3a): profiles that are not matrix/TRC (lookup tables, CMYK, Lab, links)
+   are recognised and refused, or passed through with a warning where a document or file only keeps them; one
+   intent, relative colorimetric; an exact rule in float64 tested code for code against an independent reference,
+   Little CMS (Pillow's ImageCms, test-only) within one code; nothing applies a profile unless asked; no display
+   profile by default (the app passes one: winit gives none); importing keeps profiles by default; linear light
+   now, as a per-document option (4a3: compositing, painting, gradients and the geometry's resampling in the
+   working profile's linear values; filters keep their own `Light`, adjustments stay on stored values); the
+   browser's disk cache is brightkiln's own (PNG files named by the MD5 of the path and size bucket, with the
+   path, size and mtime as text keys checked on reading), not the freedesktop layout. Made in 4a1: profiles are
+   kept as their ICC bytes and compare equal when they map colours the same (`fingerprint` tells bytes apart);
+   built profiles are written as ICC version 4.4 `mntr` profiles (`desc` and `cprt` as `mluc`, `wtpt` D50,
+   `chad` the Bradford adaptation, equal curves sharing one tag, the MD5 profile ID) and read back, so they hold
+   the fixed point's values (sRGB's curve is a `para` 3 of 16.16 parameters, not the exact IEC curve that
+   `imaging::srgb_to_linear` uses); a raster tagged linear holds linear values of the profile's primaries (no
+   curve), floats in an encoded space come out at 16-bit precision; grey pixels become RGB with an RGB
+   destination (and RGB grey with a grey one), palettes are transformed in place (a grey destination writes grey
+   into red, green and blue); a profile with both lookup tables and matrix/TRC tags is applied by its matrix/TRC
+   tags; unsupported profiles use `ErrorKind::Format` (imaging's `ErrorKind` has no `Unsupported`); the pipeline
+   step is `convert_profile` (`ProfileConversion`: `to`, `source`, `assume` sRGB, `embed` true, `keep_unsupported`
+   false), a pipeline holding it written as version 3 (older builds refuse it as a newer version).
 5. **The app and the release**: 5a the editor app (dock, panels, menus, documents in tabs, layout saved); 5b entry
    points (`editor::run`, `bk_editor_run`, `brightkiln.editor.run`), the demo windowed and scripted, docs and a
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: `scripts/test_all.sh` once (piece 3 is done with 3c4), then piece 4 (4a colour management, 4b the image
-browser) in a fresh chat.
+Next: 4a2 (documents, the display transform, the picker), in this chat.
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -663,6 +686,16 @@ Carried as they were at the release; the imaging points are where the editor may
   (`Tools::commands` is Rust's; `bk_img_tools_install` binds them on a `BkUi`, which lists them). Python events
   are polled one C call each (`events` loops). The C fuzz target compares event counts and the final documents,
   not each event's fields (the C test does, on a scripted session).
+- 4a1: one intent (relative colorimetric: matrix/TRC profiles have no perceptual tables; absolute colorimetric
+  and black-point compensation are not done); profiles built on lookup tables (`A2B` / `B2A`, `mAB` / `mft`),
+  CMYK, Lab, device links, named colours and ICC version 5 are refused (CMYK rasters keep the plain ink formula);
+  `chad` and `wtpt` are not read (colorants are taken as adapted to D50, as both versions require); a sampled
+  output curve is inverted through its rising envelope (flat or falling parts give the first code reaching the
+  value). 8-bit transforms go through float64 matrices and a bisection of 255 thresholds per sample (no 3D lookup
+  table); 16-bit tables take about 2 MB per transform and are built once on first use. TIFF's own colour tags
+  (`WhitePoint`, `PrimaryChromaticities`, `TransferFunction`) and BMP's calibrated endpoints are not read into
+  `ImageMeta`, so `Profile::from_meta` sees only what it holds. A `convert_profile` step's warnings have no
+  place in a batch report (an unsupported profile fails the step, or is kept silently with `keep_unsupported`).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

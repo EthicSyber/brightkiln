@@ -45,7 +45,7 @@ def test_pipelines_from_steps_and_text():
     with pytest.raises(IndexError):
         del p[9]
     with pytest.raises(DataError):
-        Pipeline.from_text('{"format": "brightkiln_pipeline", "version": 2, "steps": []}')
+        Pipeline.from_text('{"format": "brightkiln_pipeline", "version": 4, "steps": []}')
     with pytest.raises(DataError):
         p.append({"blur": {}})
 

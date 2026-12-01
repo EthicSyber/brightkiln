@@ -185,6 +185,8 @@ const STEPS: &[&str] = &[
     r#"{"meta": {"set_text": {"key": "Title", "value": "x"}}}"#,
     r#"{"meta": {"set_icc": {"file": "icc", "name": "mine"}}}"#,
     r#"{"project": {"matrix": [1, 0.1, 0, 0, 1, 0, 0.002, 0.001, 1], "sampler": "mitchell"}}"#,
+    r#"{"convert_profile": {"to": "display_p3", "assume": "linear_srgb"}}"#,
+    r#"{"convert_profile": {"to": "srgb", "source": "display_p3", "embed": false, "keep_unsupported": true}}"#,
 ];
 
 struct Pics {

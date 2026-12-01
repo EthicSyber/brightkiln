@@ -9,7 +9,10 @@ use crate::imaging::adjust::{
     AdjustOptions, AutoLevels, BrightnessContrast, ChannelMixer, ColorBalance, Curve, Curves, Equalize, EqualizeBy,
     Exposure, Gamma, Greyscale, Hsl, Level, Levels, Posterize, Threshold, Vibrance, WhiteBalance,
 };
-use crate::imaging::batch::{Anchor, MetaEdit, MetaParts, Overlay, OverlayScale, Region, Size, Step};
+use crate::imaging::batch::{
+    Anchor, MetaEdit, MetaParts, Overlay, OverlayScale, ProfileConversion, Region, Size, Step,
+};
+use crate::imaging::color::Profile;
 use crate::imaging::composite::{BlendMode, Composite, Mask, MaskChannel, PorterDuff};
 use crate::imaging::filter::{
     AddNoise, BlurMethod, BoxBlur, Channels, Convolve, EdgeDetect, EdgeOperator, FilterOptions, GaussianBlur, Kernel,
@@ -70,6 +73,7 @@ pub(crate) const STEP_NAMES: &[&str] = &[
     "alpha_from_grey",
     "meta",
     "project",
+    "convert_profile",
 ];
 
 // ---- names ----
@@ -1405,6 +1409,7 @@ fn blank(name: &str) -> Option<Step> {
         "alpha_to_grey" => Step::AlphaToGrey,
         "alpha_from_grey" => Step::AlphaFromGrey { grey: placeholder(), base: AdjustOptions::default() },
         "project" => Step::Project { matrix: Projective::IDENTITY, transform: Transform::default() },
+        "convert_profile" => Step::ConvertProfile(ProfileConversion::to(Profile::srgb())),
         _ => return None,
     })
 }
@@ -1523,7 +1528,51 @@ fn step_fields(o: &mut Obj<'_, '_, '_>, st: &mut Step) {
             *grey = pic.0;
             adjust_base(o, base);
         }
+        Step::ConvertProfile(v) => {
+            o.req("to", &mut v.to);
+            o.some("source", &mut v.source);
+            o.opt("assume", &mut v.assume, &Profile::srgb());
+            o.opt("embed", &mut v.embed, &true);
+            o.opt("keep_unsupported", &mut v.keep_unsupported, &false);
+        }
         Step::Meta(_) | Step::Custom(_) => {}
+    }
+}
+
+/// A colour profile: a built-in one by name (`"srgb"`, `"linear_srgb"`, `"display_p3"`) or an ICC file
+/// (`{"file": "path"}`, read as `set_icc`'s file is). A profile written that is not built in must have been read
+/// from a file recorded in the pipeline's sources.
+impl Text for Profile {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<Profile> {
+        let (k, p) = variant(c, n, "colour profile", &["srgb", "linear_srgb", "display_p3"], &["file"])?;
+        Some(match k {
+            "srgb" => Profile::srgb(),
+            "linear_srgb" => Profile::linear_srgb(),
+            "display_p3" => Profile::display_p3(),
+            _ => {
+                let f: FileBytes = payload(c, k, p)?;
+                match Profile::parse(&f.0) {
+                    Ok(pr) => pr,
+                    Err(e) => {
+                        c.fail(n, e.message);
+                        return None;
+                    }
+                }
+            }
+        })
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        for (name, b) in
+            [("srgb", Profile::srgb()), ("linear_srgb", Profile::linear_srgb()), ("display_p3", Profile::display_p3())]
+        {
+            if b.icc() == self.icc() {
+                return Some(s(name));
+            }
+        }
+        put_one(c, "file", &FileBytes(self.icc().to_vec()))
+    }
+    fn same(&self, o: &Profile) -> bool {
+        self.icc() == o.icc()
     }
 }
 

@@ -7273,7 +7273,10 @@ Every step is also a method, with the step's keys as keyword arguments, `meta=` 
 `imaging.Raster.equalize`, `imaging.Raster.set_alpha`, `imaging.Raster.multiply_alpha`,
 `imaging.Raster.alpha_to_grey`, `imaging.Raster.alpha_from_grey`, `imaging.Raster.overlay`,
 `imaging.Raster.quantize`, `imaging.Raster.project` (0.34 2d2: a perspective, `matrix=` an `imaging.Projective` or
-nine numbers, or `quad=`) (`r.resize(long_edge=1200, only_shrink=True)`). `imaging.step_names()` lists every step
+nine numbers, or `quad=`), `imaging.Raster.convert_profile` (0.34 4a1: colours from the image's profile to
+`to=` (`"srgb"`, `"linear_srgb"`, `"display_p3"` or `{"file": icc_bytes}`), and `source=`, `assume=`, `embed=`,
+`keep_unsupported=`)
+(`r.resize(long_edge=1200, only_shrink=True)`). `imaging.step_names()` lists every step
 name in order and `imaging.normalize_step(step)` gives a step's normal form (one line, defaults left out).
 
 ### imaging.Projective

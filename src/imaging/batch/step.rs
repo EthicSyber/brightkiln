@@ -6,6 +6,7 @@ use crate::imaging::adjust::{
     self, AdjustOptions, AutoLevels, BrightnessContrast, ChannelMixer, ColorBalance, Curves, Equalize, Exposure, Gamma,
     Greyscale, Hsl, Levels, Posterize, Threshold, Vibrance, WhiteBalance,
 };
+use crate::imaging::color::{self, Profile};
 use crate::imaging::composite::{self, Composite};
 use crate::imaging::filter::{
     self, AddNoise, BoxBlur, Convolve, EdgeDetect, FilterOptions, GaussianBlur, Median, Morphology, Sharpen,
@@ -203,6 +204,9 @@ pub enum Step {
         /// The sampler, output frame, edge and light.
         transform: Transform,
     },
+    /// Converts the colours from the image's profile to another: see [`ProfileConversion`]. A pipeline holding it
+    /// is written as version 3 (0.34 4a1).
+    ConvertProfile(ProfileConversion),
     /// Code of your own: see [`CustomStep`].
     Custom(CustomStep),
 }
@@ -261,6 +265,7 @@ impl Step {
             Step::AlphaFromGrey { .. } => "alpha_from_grey",
             Step::Meta(_) => "meta",
             Step::Project { .. } => "project",
+            Step::ConvertProfile(_) => "convert_profile",
             Step::Custom(c) => &c.name,
         }
     }
@@ -513,6 +518,67 @@ impl MetaEdit {
 /// The function a [`CustomStep`] runs.
 pub type CustomFn = dyn Fn(Raster, ImageMeta) -> Result<(Raster, ImageMeta), ImagingError> + Send + Sync;
 
+/// [`Step::ConvertProfile`]: the image's colours converted to another profile with
+/// [`color::Transform`].
+///
+/// The source profile is `source` when given, else the image's own ([`Profile::from_meta`]), else `assume` (sRGB by
+/// default). With `embed` (the default) the metadata then holds `to` as its ICC profile, and its gamma,
+/// chromaticities and sRGB intent are cleared. An image whose own profile cannot be applied (malformed, or of a
+/// kind brightkiln does not apply: lookup tables, CMYK, ...) fails the step, or is left as it is with
+/// `keep_unsupported`.
+///
+/// ```
+/// use brightkiln::imaging::batch::{Pipeline, ProfileConversion, Step};
+/// use brightkiln::imaging::color::Profile;
+/// use brightkiln::imaging::{ImageMeta, PixelFormat, Raster};
+///
+/// let p = Pipeline::new().then(Step::ConvertProfile(ProfileConversion::to(Profile::display_p3())));
+/// let red = Raster::from_bytes(1, 1, PixelFormat::RGB8, &[255, 0, 0]).unwrap();
+/// let out = p.apply(&red, &ImageMeta::default(), &Default::default()).unwrap(); // no profile: sRGB assumed
+/// assert_eq!(out.raster.to_bytes(), vec![234, 51, 35]);
+/// assert_eq!(out.meta.icc.unwrap().name, "Display P3");
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProfileConversion {
+    /// The profile converted to.
+    pub to: Profile,
+    /// The source profile, in place of the image's own.
+    pub source: Option<Profile>,
+    /// The source profile of an image that has none.
+    pub assume: Profile,
+    /// Whether the metadata then carries `to`.
+    pub embed: bool,
+    /// Whether an image whose own profile cannot be applied is left as it is (else the step fails).
+    pub keep_unsupported: bool,
+}
+
+impl ProfileConversion {
+    /// To `to`, from the image's own profile (sRGB assumed), embedding `to`.
+    pub fn to(to: Profile) -> ProfileConversion {
+        ProfileConversion { to, source: None, assume: Profile::srgb(), embed: true, keep_unsupported: false }
+    }
+
+    /// Converts one image and its metadata.
+    pub fn apply(&self, r: &Raster, meta: &mut ImageMeta, runner: &Runner) -> Result<Raster, ImagingError> {
+        let src = match &self.source {
+            Some(p) => p.clone(),
+            None => match Profile::from_meta(meta) {
+                Ok(p) => p.unwrap_or_else(|| self.assume.clone()),
+                Err(e) if self.keep_unsupported && e.kind == crate::imaging::ErrorKind::Format => return Ok(r.clone()),
+                Err(e) => return Err(e),
+            },
+        };
+        let out = color::Transform::new(&src, &self.to)?.apply(r, runner)?;
+        if self.embed {
+            meta.icc = Some(self.to.to_meta());
+            meta.gamma = None;
+            meta.chromaticities = None;
+            meta.srgb_intent = None;
+        }
+        Ok(out)
+    }
+}
+
 /// [`Step::Custom`]: code of your own, given each image and its metadata. It has no text form.
 ///
 /// A batch run may call it on several threads at once, for different images. A panic in it is caught and becomes
@@ -668,6 +734,7 @@ pub(crate) fn run(
             let t = Transform { base: fo(&transform.base, o), ..transform.clone() };
             resample::project(&r, matrix, &t)?
         }
+        Step::ConvertProfile(pc) => pc.apply(&r, &mut meta, &o.runner())?,
         Step::Custom(c) => {
             // Code of the caller's own: a panic in it is the step's error, so a batch run never panics.
             return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (c.run)(r, meta))) {

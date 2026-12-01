@@ -318,3 +318,15 @@ name = "tools_ffi_calls"
 path = "fuzz_targets/tools_ffi_calls.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "icc_profile"
+path = "fuzz_targets/icc_profile.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "icc_roundtrip"
+path = "fuzz_targets/icc_roundtrip.rs"
+test = false
+doc = false
