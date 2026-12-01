@@ -276,7 +276,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tools, the move tool and guides, fuzz `tool_events`: **Done**; 3c2 free transform (handles, perspective, a live
    preview) and crop with straighten: **Done**; 3c3 painting (brush and eraser with pen pressure through a curve and smoothed
    strokes, the stroke latency bench), eyedropper, fill, gradient, text: **Done** (from d174633); 3c4 C, Python, the
-   docs and the demo. 3c1
+   docs and the demo: **Done** (**piece 3 is done**). 3c1
    and 3c2 in one chat, 3c3 and 3c4 in a fresh one. Choices made for 3c (from 4944b17): `Tools` holds no document or
    view (each call takes the `History` and the `View`), its events polled; view rotation and flip go into `View`
    (about its centre, the chunks unturned, the view sampling them bilinearly, quarter turns and mirrors exact, the
@@ -321,7 +321,13 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    `Refused`; the brush's default `size_pressure` is 1 (mice press fully, so only pens change it); new text layers
    sit above the current layer, named by their first line (32 characters), their origin on the pixel corner nearest
    the click; brush sizes step 1, 2, 5, 10, 20, 50, 100 pixels as they grow; `f32` options are checked against
-   their limits in `f32`; `Tools::last_stroke` (tests compare points with it), `Tools::gradient_ends`.
+   their limits in `f32`; `Tools::last_stroke` (tests compare points with it), `Tools::gradient_ends`. Made in 3c4:
+   C's tool calls lock the controller, then the document, then the view, and refuse a document whose history is off
+   (an untracked history keeps no records, so a cancelled step could not be undone); `BkImgToolInput` reads only
+   the fields its kind needs; event text lives in the handle until the next poll; tools, cursors and event kinds are
+   numbered in Rust's order (`Tool::ALL`); the overlay's text is a JSON array read and written in
+   `batch/text/view.rs` (`closed`, `kind` and `hot` left out when false or square); Python's `ToolEvent` is one
+   class with the fields each kind sets, its `mods` the window's `KMOD_*` bits (turned into `BK_UI_MOD_*`).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -330,8 +336,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: **3c3** (painting, eyedropper, fill, gradient, text) and 3c4 (C, Python, docs, demo) in a fresh chat; `scripts/test_all.sh` once
-piece 3 is done (after 3c4).
+Next: `scripts/test_all.sh` once (piece 3 is done with 3c4), then piece 4 (4a colour management, 4b the image
+browser) in a fresh chat.
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -652,6 +658,11 @@ Carried as they were at the release; the imaging points are where the editor may
   through the app's field and moved; editing in place (a caret, IME) waits for 0.35. Shift+click lines join strokes
   on one layer only and only from the last stroke this controller made. The bench's 500-pixel rows place a dab only
   every 125 pixels, so most of their events paint nothing (read their mean).
+- 3c4: C and Python tools need the document's history on (no painting into an untracked document through the
+  controller; the document's own calls still work). C has no call listing the commands with their shortcuts
+  (`Tools::commands` is Rust's; `bk_img_tools_install` binds them on a `BkUi`, which lists them). Python events
+  are polled one C call each (`events` loops). The C fuzz target compares event counts and the final documents,
+  not each event's fields (the C test does, on a scripted session).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

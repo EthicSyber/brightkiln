@@ -272,6 +272,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     editor_dialogs(out, &mut lines)?;
     editor_colours(out, &mut lines)?;
     editor_thumbs(out, &mut lines)?;
+    editor_tools(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1463,6 +1464,234 @@ fn editor_thumbs(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
     drain(&mut ui);
     lines.push(format!("thumbs: {changed} selection changes, {} images owned", ui.owned_image_count()));
     shot(&mut ui, "thumbs_end.png")?;
+    Ok(())
+}
+
+/// What a tool event says in the summary (steps, refusals, colours picked, text wanted, layers chosen); the rest
+/// (status, cursor, view changes) is left out.
+fn tool_note(ev: &brightkiln::imaging::doc::tools::ToolEvent) -> Option<String> {
+    use brightkiln::imaging::doc::tools::ToolEvent;
+    match ev {
+        ToolEvent::StepMade(n) => Some(format!("step {n}")),
+        ToolEvent::Refused(w) => Some(format!("refused {w}")),
+        ToolEvent::ColorPicked { color, background } => Some(format!(
+            "picked {} {} {} {}{}",
+            color[0],
+            color[1],
+            color[2],
+            color[3],
+            if *background { " (background)" } else { "" }
+        )),
+        ToolEvent::TextWanted { layer, at, text } => {
+            Some(format!("text wanted for {} at {:.2} {:.2} (\"{text}\")", layer.map_or(0, |l| l.get()), at.0, at.1))
+        }
+        ToolEvent::LayerChosen(id) => Some(format!("layer {}", id.get())),
+        _ => None,
+    }
+}
+
+/// A tool session: the controller, the history, the view, the clock and what the events said.
+struct ToolRun {
+    t: brightkiln::imaging::doc::tools::Tools,
+    h: History,
+    v: View,
+    clock: f64,
+    notes: Vec<String>,
+}
+
+impl ToolRun {
+    fn send(&mut self, i: &brightkiln::imaging::doc::tools::Input) -> Result<(), String> {
+        self.t.event(&mut self.h, &mut self.v, i).map_err(|e| e.to_string())?;
+        self.drain();
+        Ok(())
+    }
+
+    fn drain(&mut self) {
+        while let Some(ev) = self.t.poll() {
+            self.notes.extend(tool_note(&ev));
+        }
+    }
+
+    fn tick(&mut self) -> f64 {
+        self.clock += 1.0;
+        self.clock
+    }
+
+    /// A mouse drag from canvas point `a` to `b` in four moves.
+    fn drag(&mut self, a: (f64, f64), b: (f64, f64)) -> Result<(), String> {
+        use brightkiln::imaging::doc::tools::Input;
+        let n = brightkiln::actions::Mods::NONE;
+        let p = self.v.to_screen(a.0, a.1);
+        let t = self.tick();
+        self.send(&Input::press(p.0, p.1, t, n))?;
+        for k in 1..=4 {
+            let f = k as f64 / 4.0;
+            let q = self.v.to_screen(a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+            let t = self.tick();
+            self.send(&Input::drag(q.0, q.1, t, true, n))?;
+        }
+        let q = self.v.to_screen(b.0, b.1);
+        let t = self.tick();
+        self.send(&Input::release(q.0, q.1, t, n))
+    }
+
+    fn click(&mut self, c: (f64, f64)) -> Result<(), String> {
+        self.drag(c, c)
+    }
+
+    fn command(&mut self, name: &str) -> Result<(), String> {
+        self.t.run_command(&mut self.h, &mut self.v, name).map_err(|e| e.to_string())?;
+        self.drain();
+        Ok(())
+    }
+
+    fn tool(&mut self, tool: brightkiln::imaging::doc::tools::Tool, layer: u64) {
+        self.t.set_tool_with(&mut self.h, &mut self.v, tool);
+        self.t.set_layer(Some(LayerId::from_u64(layer)));
+        self.drain();
+    }
+
+    /// A pen stroke through canvas points with their pressures, `per` samples an event.
+    fn pen(
+        &mut self,
+        device: brightkiln::imaging::doc::tools::Device,
+        pts: &[(f64, f64, f32)],
+        per: usize,
+    ) -> Result<(), String> {
+        use brightkiln::imaging::doc::tools::{Button, Input, Sample};
+        let n = brightkiln::actions::Mods::NONE;
+        let sample = |v: &View, p: &(f64, f64, f32), t: f64| {
+            let s = v.to_screen(p.0, p.1);
+            Sample { pressure: p.2, ..Sample::at(s.0, s.1, t) }
+        };
+        let t = self.tick();
+        let at = sample(&self.v, &pts[0], t);
+        self.send(&Input::Down { pointer: 1, device, button: Button::Primary, at, mods: n })?;
+        for chunk in pts[1..].chunks(per) {
+            let t = self.tick();
+            let samples = chunk.iter().enumerate().map(|(k, p)| sample(&self.v, p, t + k as f64 * 0.01)).collect();
+            self.send(&Input::Move { pointer: 1, device, buttons: 1, samples, mods: n })?;
+        }
+        let t = self.tick();
+        let at = sample(&self.v, &pts[pts.len() - 1], t);
+        self.send(&Input::Up { pointer: 1, button: Button::Primary, at, mods: n })
+    }
+
+    fn line(&mut self, what: &str, lines: &mut Vec<String>) {
+        lines.push(format!("tools: {what}: {}", self.notes.join(", ")));
+        self.notes.clear();
+    }
+
+    fn shot(&mut self, path: &Path) -> Result<(), String> {
+        let shown = self.t.shown(&self.h).clone();
+        save(path, &self.v.render(&shown).map_err(|e| e.to_string())?)
+    }
+}
+
+/// The tool controller (3c3, 3c4): a scripted session through a view at scale 1.5 (selections, a move, a free
+/// transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a gradient with an end dragged, an
+/// eyedropper pick, text, a crop), the view turned and mirrored with the brush's outline over it, the steps played
+/// back from a script.
+fn editor_tools(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::imaging::doc::tools::{Device, Input, Tool, ToolSettings, Tools};
+    use brightkiln::ui::Platform;
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("tools");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.record();
+    let mut v = View::new(480, 300, 1.5).map_err(e)?;
+    v.set_cache(h.render_cache().clone());
+    v.set_threads(threads);
+    v.fit(h.document());
+    let mut t = Tools::new();
+    t.set_platform(Platform::Other);
+    let opts = "brightkiln tools 1\nbrush.size = 14\nbrush.smoothing = 6\neraser.size = 10\npen.pressure = 0 0, 0.5 0.2, 1 1\n";
+    t.set_settings(ToolSettings::from_text(opts).map_err(e)?).map_err(e)?;
+    let mut r = ToolRun { t, h, v, clock: 0.0, notes: Vec::new() };
+    lines.push(format!("tools: view at {:.4}, {} options", r.v.zoom(), opts.lines().count() - 1));
+
+    r.tool(Tool::Marquee, 1);
+    r.drag((40.0, 30.0), (120.0, 90.0))?;
+    let b = r.h.document().selection_bounds().ok_or("nothing selected")?;
+    r.line(&format!("marquee {} {} {} {}", b.x, b.y, b.w, b.h), lines);
+    r.tool(Tool::Move, 1);
+    r.drag((80.0, 60.0), (100.0, 70.0))?;
+    r.command("select.none")?;
+    r.line("move", lines);
+    r.tool(Tool::Move, 2);
+    r.command("edit.free_transform")?;
+    let q = r.t.transform_quad().ok_or("no free transform")?;
+    r.drag(q[2], (q[2].0 + 16.0, q[2].1 + 10.0))?;
+    r.send(&Input::key(brightkiln::keys::BK_K_RETURN, true, brightkiln::actions::Mods::NONE))?;
+    r.line("free transform", lines);
+
+    r.tool(Tool::Brush, 5);
+    r.t.set_foreground([0.9, 0.3, 0.1, 1.0]).map_err(e)?;
+    let stroke: Vec<(f64, f64, f32)> = (0..13)
+        .map(|k| {
+            let f = k as f64;
+            (30.0 + f * 20.0, 150.0 + ((k * 7) % 11) as f64 * 2.0 - 10.0, 0.2 + 0.06 * k as f32)
+        })
+        .collect();
+    r.pen(Device::Pen, &stroke, 4)?;
+    let pts = r.t.last_stroke();
+    let (p0, p1) = (pts[0], pts[pts.len() - 1]);
+    let note = format!("brush {} points, pressure {:.3} to {:.3}", pts.len(), p0.pressure, p1.pressure);
+    r.line(&note, lines);
+    r.pen(Device::Eraser, &[(60.0, 180.0, 1.0), (140.0, 185.0, 1.0), (220.0, 178.0, 1.0)], 1)?;
+    let back = r.t.active_tool().name();
+    r.line(&format!("eraser end ({back})"), lines);
+
+    r.tool(Tool::Fill, 6);
+    r.click((10.5, 190.5))?;
+    r.line("fill", lines);
+    r.tool(Tool::Gradient, 1);
+    r.t.set_foreground([0.2, 0.3, 0.9, 1.0]).map_err(e)?;
+    r.t.set_background([1.0, 0.8, 0.4, 1.0]).map_err(e)?;
+    r.drag((160.0, 0.0), (160.0, 80.0))?;
+    r.shot(&dir.join("gradient_open.png"))?;
+    r.drag((160.0, 80.0), (200.0, 110.0))?;
+    r.send(&Input::key(brightkiln::keys::BK_K_RETURN, true, brightkiln::actions::Mods::NONE))?;
+    r.line("gradient", lines);
+
+    r.tool(Tool::Eyedropper, 1);
+    r.click((150.5, 60.5))?;
+    r.line("eyedropper", lines);
+    r.tool(Tool::Text, 7);
+    r.click((20.0, 20.0))?;
+    r.t.set_text(&mut r.h, &mut r.v, "brightkiln").map_err(e)?;
+    r.drain();
+    r.line("text", lines);
+    r.tool(Tool::Crop, 1);
+    r.drag((8.0, 6.0), (312.0, 194.0))?;
+    r.send(&Input::key(brightkiln::keys::BK_K_RETURN, true, brightkiln::actions::Mods::NONE))?;
+    let (w, h) = (r.h.document().width(), r.h.document().height());
+    r.line(&format!("crop to {w}x{h}"), lines);
+
+    // the view turned and mirrored, the brush's outline over it
+    r.v.fit(r.h.document());
+    r.v.set_rotation(30.0).map_err(e)?;
+    r.v.set_flip(true);
+    r.tool(Tool::Brush, 5);
+    let p = r.v.to_screen(150.0, 90.0);
+    let t = r.tick();
+    r.send(&Input::drag(p.0, p.1, t, false, brightkiln::actions::Mods::NONE))?;
+    r.shot(&dir.join("turned.png"))?;
+    lines.push(format!("tools: turned {:.1}, mirrored, {} overlay shapes", r.v.rotation(), r.v.overlay().len()));
+    let names: Vec<String> = r.h.steps().iter().take(r.h.undo_count()).map(|s| s.name.clone()).collect();
+    lines.push(format!("tools: {} steps: {}", names.len(), names.join(", ")));
+    save(
+        &dir.join("final.png"),
+        &r.h.document().flatten(&RenderOptions { threads, ..Default::default() }).map_err(e)?,
+    )?;
+    let script = r.h.take_script().ok_or("no script")?;
+    let mut again = History::new(doc.clone(), Default::default());
+    again.set_threads(threads);
+    script.play(&mut again, &Default::default()).map_err(|e| e.to_string())?;
+    let same = if again.document() == r.h.document() { "the same document" } else { "a different document" };
+    lines.push(format!("tools: played back: {same}"));
     Ok(())
 }
 

@@ -312,3 +312,9 @@ name = "tool_events"
 path = "fuzz_targets/tool_events.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "tools_ffi_calls"
+path = "fuzz_targets/tools_ffi_calls.rs"
+test = false
+doc = false

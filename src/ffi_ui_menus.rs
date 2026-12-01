@@ -31,7 +31,7 @@ fn chord(s: *const c_char, len: usize) -> Result<Chord, i32> {
     Chord::parse(text(s, len, "shortcut text")?).map_err(invalid)
 }
 
-fn scope(u: &Ui, w: u32) -> Result<Scope, i32> {
+pub(crate) fn scope(u: &Ui, w: u32) -> Result<Scope, i32> {
     Ok(if w == 0 { Scope::Global } else { Scope::Widget(live(u, w)?) })
 }
 

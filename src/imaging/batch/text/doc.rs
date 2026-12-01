@@ -375,7 +375,7 @@ fn no_files(p: &Path) -> std::io::Result<Vec<u8>> {
     Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no file \"{}\" can be read here", p.display())))
 }
 
-fn read_root<T>(bytes: &[u8], f: impl FnOnce(&mut Ctx<'_>, Node<'_>) -> Option<T>) -> Result<T, DataError> {
+pub(super) fn read_root<T>(bytes: &[u8], f: impl FnOnce(&mut Ctx<'_>, Node<'_>) -> Option<T>) -> Result<T, DataError> {
     let doc = Document::read_json(bytes, &ReadOptions::default())?;
     let root = doc.node(doc.root()).ok_or_else(|| DataError::new(data::Pos::default(), "the text holds no value"))?;
     let env =
@@ -389,7 +389,7 @@ fn read_root<T>(bytes: &[u8], f: impl FnOnce(&mut Ctx<'_>, Node<'_>) -> Option<T
     }
 }
 
-fn write_root(f: impl FnOnce(&mut Ctx<'_>) -> Option<Value>) -> Result<Value, DataError> {
+pub(super) fn write_root(f: impl FnOnce(&mut Ctx<'_>) -> Option<Value>) -> Result<Value, DataError> {
     let mut c = Ctx::new(Dir::Write(WriteEnv { base: PathBuf::new(), sources: None }));
     let out = f(&mut c);
     match (c.err, out) {

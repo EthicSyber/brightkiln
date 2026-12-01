@@ -721,6 +721,27 @@
   options text, scripts played back, hostile values; fuzz `tool_events` with every new tool, command and option.
 - **Fixed** (found by 3c3): `Tools::apply_preset` did nothing for a crop preset (its options were read but not
   applied, and it returned false).
+- **Image editor**, piece 3c4: the tool controller from C and Python, the guide and the demo; piece 3 is done. C:
+  `BkImgTools` (`bk_img_tools_*`) takes the document and view handles in each call (the document's history must be
+  on: gestures cancel and redo their steps), events as `BkImgToolInput` with `BkImgToolSample` arrays
+  (`BK_IMG_INPUT_*`, `BK_IMG_DEVICE_*`, `BK_IMG_BUTTON_*`, `BK_UI_MOD_*` bits), polled as `BkImgToolEvent`
+  (`BK_IMG_TOOL_EVENT_*`, their text valid until the next poll), tools as `BK_IMG_TOOL_*`, cursors as
+  `BK_IMG_TOOL_CURSOR_*` with the nearest `BK_CURSOR_*`, options and presets as the `brightkiln tools 1` text,
+  commands by name and `bk_img_tools_install` on a `BkUi`, colours, the mask flag, text answered, the view updated
+  with a free transform's preview (`bk_img_tools_update_view`), the last stroke, a gradient's ends, a transform's
+  quad and a crop box; `BkImgView` gains `bk_img_view_rotation` / `_set_rotation`, `_flipped` / `_set_flip` and
+  `_overlay` / `_set_overlay` (overlay shapes as a JSON array). Python: `imaging.Tools` (`press`, `move`,
+  `release`, `wheel`, `key`, the interruptions, `poll` / `events` giving `imaging.ToolEvent`s, `set_tool`,
+  `run_command`, `install`, `options`, `configure`, `apply_preset`, `layer`, `mask`, `foreground`, `background`,
+  `set_text`, `update_view`, ...), `imaging.TOOLS`, `TOOL_CURSORS`, `TOOL_EVENT_KINDS`, and `View.rotation`,
+  `View.flipped`, `View.overlay`. `docs/editor.md` gains "The tool controller" (Rust, Python and C, run by the
+  tests) and "The canvas view" turned views and overlays; the C API guide and the reference their parts. editor_lab
+  gains a `tools` section in the three languages, byte for byte: a scripted session through a view at scale 1.5
+  (selections, a move, a free transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a
+  gradient with an end dragged, an eyedropper pick, text, a crop), the view turned and mirrored with the brush's
+  outline over it, pictures, and the steps played back from a script. Tests: a session through C against Rust at
+  three scales, zooms, turns and depths (documents, events, overlays, steps, view places), the view calls, hostile
+  values and live handles; Python's calls; fuzz `tools_ffi_calls` (fuzzed C calls against Rust).
 
 ## 0.33.0 (2026-11-25)
 

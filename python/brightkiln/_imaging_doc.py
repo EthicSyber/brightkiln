@@ -2410,3 +2410,530 @@ class View:
             raise RuntimeError("this brightkiln library was built without the gpu feature")
         x, y = pos
         _check(_L.bk_img_view_draw_gpu(self._live(), canvas._h, int(x), int(y)))
+
+    # ---------------------------------------------------------------- turning and overlays (3c4)
+
+    @property
+    def rotation(self):
+        """The view's rotation in degrees, clockwise, from 0 up to 360 (about its centre, keeping the canvas point
+        there; quarter turns exact, others sampled bilinearly). Set any finite angle (taken modulo 360)."""
+        d = ctypes.c_double()
+        _check(_L.bk_img_view_rotation(self._live(), ctypes.byref(d)))
+        return d.value
+
+    @rotation.setter
+    def rotation(self, degrees):
+        _check(_L.bk_img_view_set_rotation(self._live(), float(degrees)))
+
+    @property
+    def flipped(self):
+        """Whether the view shows the canvas mirrored left to right (about its centre)."""
+        return _L.bk_img_view_flipped(self._live()) == 1
+
+    @flipped.setter
+    def flipped(self, on):
+        _check(_L.bk_img_view_set_flip(self._live(), 1 if on else 0))
+
+    @property
+    def overlay(self):
+        """The shapes drawn over the canvas (a `Tools` sets them), a list of dicts in canvas coordinates:
+        ``{"path": {"points": [[x, y], ...], "closed": bool, "line": line}}``, ``{"ellipse": {"rect": [x, y, w, h],
+        "line": line}}``, ``{"handle": {"at": [x, y], "kind": "square" | "round", "hot": bool}}`` and ``{"shade":
+        {"points": [...]}}``, a line being ``"ants"``, ``"contrast"`` or ``{"solid": [r, g, b, a]}`` (``closed``,
+        ``kind`` and ``hot`` may be left out). Set a list (empty: none)."""
+        t = _bytes_out(_L.bk_img_view_overlay, self._live())
+        return _json.loads(t.decode("utf-8"))
+
+    @overlay.setter
+    def overlay(self, shapes):
+        if not isinstance(shapes, (list, tuple)):
+            raise TypeError(f"the overlay is a list of shapes, not {type(shapes).__name__}")
+        t = _text(list(shapes))
+        _check(_L.bk_img_view_set_overlay(self._live(), t, len(t)))
+
+
+_L.bk_img_view_flipped.restype, _L.bk_img_view_flipped.argtypes = c_int32, [_P]
+for _n, _a in {
+    "bk_img_view_rotation": [_P, POINTER(ctypes.c_double)],
+    "bk_img_view_set_rotation": [_P, ctypes.c_double],
+    "bk_img_view_set_flip": [_P, c_int32],
+    "bk_img_view_overlay": [_P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_view_set_overlay": [_P, _B, _S],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+
+
+# -------------------------------------------------------------------- the tool controller (3c3, 3c4)
+
+TOOLS = ("move", "marquee", "lasso", "wand", "pan", "zoom", "rotate_view", "crop", "brush", "eraser", "eyedropper",
+         "fill", "gradient", "text")
+TOOL_CURSORS = ("arrow", "crosshair", "crosshair_add", "crosshair_subtract", "crosshair_intersect", "move", "grab",
+                "grabbing", "zoom_in", "zoom_out", "rotate", "resize_ew", "resize_ns", "resize_nwse", "resize_nesw",
+                "not_allowed", "brush", "eyedropper", "fill", "text")
+TOOL_EVENT_KINDS = (None, "status", "step_made", "tool_changed", "cursor_changed", "layer_chosen", "guides_changed",
+                    "view_changed", "options_changed", "refused", "color_picked", "colors_changed", "text_wanted")
+_DEVICES = {"mouse": 0, "pen": 1, "eraser": 2, "touch": 3}
+_BUTTONS = {"primary": 0, "secondary": 1, "middle": 2}
+_INPUTS = {"down": 1, "move": 2, "up": 3, "wheel": 4, "key": 5, "mods": 6, "leave": 7, "focus_lost": 8,
+           "deactivated": 9, "modal_opened": 10}
+# KMOD_* bits (SHIFT 1, CTRL 2, ALT 4, SUPER 8) to BK_UI_MOD_* bits (CTRL 1, SHIFT 2).
+_KMODS = ((1, 2), (2, 1), (4, 4), (8, 8))
+
+
+def _mods(m):
+    if isinstance(m, bool) or not isinstance(m, int) or not 0 <= m < 16:
+        raise ValueError(f"mods are KMOD_* bits (0 to 15), not {m!r}")
+    return sum(c for k, c in _KMODS if m & k)
+
+
+class _ToolSample(Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("time", ctypes.c_double),
+                ("pressure", c_float), ("tilt", c_float * 2)]
+
+
+class _ToolInput(Structure):
+    _fields_ = [("kind", c_uint32), ("pointer", c_uint32), ("device", c_uint32), ("button", c_uint32),
+                ("buttons", c_uint32), ("mods", c_uint32), ("samples", POINTER(_ToolSample)),
+                ("sample_count", c_size_t), ("dx", ctypes.c_double), ("dy", ctypes.c_double), ("lines", c_int32),
+                ("x", ctypes.c_double), ("y", ctypes.c_double), ("key", c_int32), ("down", c_int32),
+                ("repeat", c_int32), ("time", ctypes.c_double)]
+
+
+class _ToolEvent(Structure):
+    _fields_ = [("kind", c_uint32), ("tool", c_uint32), ("temporary", c_int32), ("cursor", c_uint32),
+                ("cursor_shape", c_uint32), ("layer", c_uint64), ("color", ctypes.c_uint16 * 4),
+                ("background", c_int32), ("x", ctypes.c_double), ("y", ctypes.c_double), ("text", c_void_p),
+                ("text_len", c_size_t), ("has_position", c_int32), ("has_pixel", c_int32),
+                ("pixel_x", ctypes.c_int64), ("pixel_y", ctypes.c_int64), ("has_color", c_int32),
+                ("has_selection", c_int32), ("sel_x", ctypes.c_int64), ("sel_y", ctypes.c_int64),
+                ("sel_w", c_uint32), ("sel_h", c_uint32)]
+
+
+def _sample(s):
+    """A sample from ``(x, y)``, ``(x, y, time)``, ``(x, y, time, pressure)`` or ``(x, y, time, pressure, (tx,
+    ty))``."""
+    s = tuple(s)
+    if not 2 <= len(s) <= 5:
+        raise ValueError(f"a sample is (x, y[, time[, pressure[, (tilt_x, tilt_y)]]]), not {s!r}")
+    x, y = float(s[0]), float(s[1])
+    t = float(s[2]) if len(s) > 2 else 0.0
+    p = float(s[3]) if len(s) > 3 else 1.0
+    tx, ty = s[4] if len(s) > 4 else (0.0, 0.0)
+    return _ToolSample(x, y, t, p, (c_float * 2)(float(tx), float(ty)))
+
+
+class ToolEvent:
+    """Something the tool controller tells the app (`Tools.poll`): `kind` (one of ``"status"``, ``"step_made"``,
+    ``"tool_changed"``, ``"cursor_changed"``, ``"layer_chosen"``, ``"guides_changed"``, ``"view_changed"``,
+    ``"options_changed"``, ``"refused"``, ``"color_picked"``, ``"colors_changed"``, ``"text_wanted"``) and its data:
+    `text` (a step's name, a refusal's reason, a text layer's text), `tool` and `temporary`, `cursor` (a name of
+    `TOOL_CURSORS`) and `shape` (a ``CURSOR_*`` shape), `layer` (an id, or None), `color` (codes at the document's
+    depth) and `background`, `at` (a canvas point: where text is wanted), and for ``"status"`` the `position`
+    (canvas point under the pointer), `pixel`, `color` there and `selection` (``(x, y, w, h)``), each None when
+    absent. Attributes that do not apply are None."""
+
+    __slots__ = ("kind", "text", "tool", "temporary", "cursor", "shape", "layer", "color", "background", "at",
+                 "position", "pixel", "selection")
+
+    def __init__(self, kind, **data):
+        self.kind = kind
+        for n in self.__slots__[1:]:
+            setattr(self, n, data.get(n))
+
+    def __eq__(self, other):
+        return isinstance(other, ToolEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
+
+    def __repr__(self):
+        extra = "".join(f", {n}={getattr(self, n)!r}" for n in self.__slots__[1:] if getattr(self, n) is not None)
+        return f"imaging.ToolEvent({self.kind!r}{extra})"
+
+
+def _tool_event(e):
+    kind = TOOL_EVENT_KINDS[e.kind] if e.kind < len(TOOL_EVENT_KINDS) else None
+    text = ctypes.string_at(e.text, e.text_len).decode("utf-8") if e.text else None
+    if kind == "status":
+        return ToolEvent(kind, position=(e.x, e.y) if e.has_position else None,
+                         pixel=(e.pixel_x, e.pixel_y) if e.has_pixel else None,
+                         color=tuple(e.color) if e.has_color else None,
+                         selection=(e.sel_x, e.sel_y, e.sel_w, e.sel_h) if e.has_selection else None)
+    if kind in ("step_made", "refused"):
+        return ToolEvent(kind, text=text)
+    if kind == "tool_changed":
+        return ToolEvent(kind, tool=TOOLS[e.tool], temporary=bool(e.temporary))
+    if kind == "cursor_changed":
+        return ToolEvent(kind, cursor=TOOL_CURSORS[e.cursor], shape=e.cursor_shape)
+    if kind == "layer_chosen":
+        return ToolEvent(kind, layer=e.layer)
+    if kind == "color_picked":
+        return ToolEvent(kind, color=tuple(e.color), background=bool(e.background))
+    if kind == "text_wanted":
+        return ToolEvent(kind, layer=e.layer or None, at=(e.x, e.y), text=text)
+    return ToolEvent(kind)
+
+
+class Tools:
+    """The tool controller (Rust's `imaging::doc::tools::Tools`): pointer, pen, wheel and key events in a `View`'s
+    logical pixels turned into commands on a `Document`'s history (which must be on: `Document.history_on`) and
+    changes of the view, headless. It holds no document and no view: each call that needs them takes both.
+
+    Events: `press`, `move`, `release`, `wheel`, `key`, `set_mods`, `leave` and the interruptions (`focus_lost`,
+    `deactivated`, `modal_opened`); positions in the view's logical pixels, `mods` as ``KMOD_*`` bits, times in
+    seconds on the caller's clock. What it tells the app is polled (`poll`, `events`: `ToolEvent`s). `set_tool`,
+    `run_command` (``"tool.brush"``, ``"color.swap"``, ...; `install` adds them with their shortcuts to a
+    `brightkiln.ui.Ui`), `options` (``brightkiln tools 1`` text) and `apply_preset`; `foreground`, `background`,
+    `layer`, `mask`; `set_text` answers a ``"text_wanted"``; `update_view` draws what the view should show (a free
+    transform's preview while one is open). `close` (or ``with``, or collection) frees it."""
+
+    def __init__(self, platform=None):
+        h = c_void_p()
+        _check(_L.bk_img_tools_new(ctypes.byref(h)))
+        self._h = h.value
+        if platform is not None:
+            self.set_platform(platform)
+
+    def __del__(self):
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        """Frees the controller; later calls fail."""
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            _L.bk_img_tools_free(h)
+
+    def _live(self):
+        if not self._h:
+            raise ValueError("the tool controller is closed")
+        return self._h
+
+    @staticmethod
+    def _dv(doc, view):
+        if not isinstance(doc, Document):
+            raise TypeError(f"doc must be an imaging.Document, not {type(doc).__name__}")
+        if not isinstance(view, View):
+            raise TypeError(f"view must be an imaging.View, not {type(view).__name__}")
+        return doc._handle, view._live()
+
+    @staticmethod
+    def live_handles():
+        """How many controllers are live (for leak checks)."""
+        return _L.bk_img_tools_live_handles()
+
+    def set_platform(self, platform):
+        """``"mac"`` (the primary modifier is Cmd) or ``"other"`` (Ctrl); the native one by default."""
+        p = {"mac": 0, "other": 1}.get(platform)
+        if p is None:
+            raise ValueError(f"the platform is \"mac\" or \"other\", not {platform!r}")
+        _check(_L.bk_img_tools_set_platform(self._live(), p))
+
+    # ------------------------------------------------------------ events
+
+    def event(self, doc, view, kind, pointer=0, device="mouse", button="primary", buttons=0, samples=(), mods=0,
+              dx=0.0, dy=0.0, lines=False, x=0.0, y=0.0, key=0, down=True, repeat=False, time=0.0):
+        """Gives one event of `kind` (``"down"``, ``"move"``, ``"up"``, ``"wheel"``, ``"key"``, ``"mods"``,
+        ``"leave"``, ``"focus_lost"``, ``"deactivated"``, ``"modal_opened"``) with the fields it reads (`samples`:
+        ``(x, y, time[, pressure[, (tilt_x, tilt_y)]])`` tuples). The named methods are easier."""
+        k = _INPUTS.get(kind)
+        if k is None:
+            raise ValueError(f"unknown event kind {kind!r} (expected one of {', '.join(_INPUTS)})")
+        d, b = _DEVICES.get(device), _BUTTONS.get(button)
+        if d is None:
+            raise ValueError(f"device is one of {', '.join(_DEVICES)}, not {device!r}")
+        if b is None:
+            raise ValueError(f"button is one of {', '.join(_BUTTONS)}, not {button!r}")
+        ss = [_sample(s) for s in samples]
+        arr = (_ToolSample * len(ss))(*ss) if ss else None
+        e = _ToolInput(k, _uint(pointer, "pointer"), d, b, _uint(buttons, "buttons"), _mods(mods),
+                       ctypes.cast(arr, POINTER(_ToolSample)) if arr else None, len(ss), float(dx), float(dy),
+                       1 if lines else 0, float(x), float(y), int(key), 1 if down else 0, 1 if repeat else 0,
+                       float(time))
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_event(self._live(), hd, hv, ctypes.byref(e)))
+
+    def press(self, doc, view, x, y, time=0.0, mods=0, button="primary", pointer=0, device="mouse", pressure=1.0,
+              tilt=(0.0, 0.0)):
+        """A button went down at `(x, y)`."""
+        self.event(doc, view, "down", pointer=pointer, device=device, button=button,
+                   samples=[(x, y, time, pressure, tilt)], mods=mods)
+
+    def move(self, doc, view, samples, buttons=1, mods=0, pointer=0, device="mouse"):
+        """The pointer moved through `samples` (``(x, y, time[, pressure[, tilt]])``, oldest first; one tuple is
+        fine) with `buttons` held (bits: 1 primary, 2 secondary, 4 middle; 0 for hovering)."""
+        samples = list(samples)
+        if samples and not isinstance(samples[0], (tuple, list)):
+            samples = [samples]
+        self.event(doc, view, "move", pointer=pointer, device=device, buttons=buttons, samples=samples, mods=mods)
+
+    def release(self, doc, view, x, y, time=0.0, mods=0, button="primary", pointer=0):
+        """A button went up at `(x, y)`."""
+        self.event(doc, view, "up", pointer=pointer, button=button, samples=[(x, y, time)], mods=mods)
+
+    def wheel(self, doc, view, dx, dy, x, y, lines=True, mods=0):
+        """The wheel turned by `(dx, dy)` lines (`lines`) or logical pixels, the pointer at `(x, y)`."""
+        self.event(doc, view, "wheel", dx=dx, dy=dy, lines=lines, x=x, y=y, mods=mods)
+
+    def key(self, doc, view, key, down=True, time=0.0, mods=0, repeat=False):
+        """Key `key` (a ``K_*`` code) went down (`down`) or up at `time`: Space, Escape, Enter, arrows, Backspace
+        and the number keys (opacity) reach the controller this way; other keys are commands."""
+        self.event(doc, view, "key", key=key, down=down, repeat=repeat, time=time, mods=mods)
+
+    def set_mods(self, doc, view, mods):
+        """The modifiers changed (and nothing else)."""
+        self.event(doc, view, "mods", mods=mods)
+
+    def leave(self, doc, view):
+        """The pointer left the view."""
+        self.event(doc, view, "leave")
+
+    def focus_lost(self, doc, view):
+        """The view lost the keyboard focus (a stroke is kept, other gestures cancelled)."""
+        self.event(doc, view, "focus_lost")
+
+    def deactivated(self, doc, view):
+        """The window was deactivated."""
+        self.event(doc, view, "deactivated")
+
+    def modal_opened(self, doc, view):
+        """A modal dialog opened over the view."""
+        self.event(doc, view, "modal_opened")
+
+    def poll(self):
+        """The next `ToolEvent`, or None."""
+        e = _ToolEvent()
+        r = _L.bk_img_tools_poll(self._live(), ctypes.byref(e))
+        if r == 1:
+            return _tool_event(e)
+        _check(r)
+        return None
+
+    def events(self):
+        """Every waiting `ToolEvent`, oldest first."""
+        out = []
+        while (e := self.poll()) is not None:
+            out.append(e)
+        return out
+
+    # ------------------------------------------------------------ tools, commands, options
+
+    @property
+    def tool(self):
+        """The tool chosen (a name of `TOOLS`); `set_tool` chooses one."""
+        t, a = c_uint32(), c_uint32()
+        _check(_L.bk_img_tools_tool(self._live(), ctypes.byref(t), ctypes.byref(a)))
+        return TOOLS[t.value]
+
+    @property
+    def active_tool(self):
+        """The tool in use: a temporary one while its key is held (Space, Alt, a pen's eraser end), else `tool`."""
+        t, a = c_uint32(), c_uint32()
+        _check(_L.bk_img_tools_tool(self._live(), ctypes.byref(t), ctypes.byref(a)))
+        return TOOLS[a.value]
+
+    def set_tool(self, doc, view, tool):
+        """Chooses a tool by name (`TOOLS`), finishing a gesture under way first."""
+        if tool not in TOOLS:
+            raise ValueError(f"unknown tool {tool!r} (expected one of {', '.join(TOOLS)})")
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_set_tool(self._live(), hd, hv, TOOLS.index(tool)))
+
+    @property
+    def busy(self):
+        """Whether a gesture is under way (a step may be open)."""
+        return _L.bk_img_tools_busy(self._live()) == 1
+
+    def finish(self, doc, view):
+        """Ends the gesture under way as if it finished where it was."""
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_finish(self._live(), hd, hv))
+
+    def cancel(self, doc, view):
+        """Cancels the gesture under way."""
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_cancel(self._live(), hd, hv))
+
+    def run_command(self, doc, view, name):
+        """Runs a command by name (``"tool.brush"``, ``"view.fit"``, ``"color.swap"``, ...): False for a name it
+        does not know."""
+        b = str(name).encode("utf-8")
+        r = c_int32()
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_run_command(self._live(), hd, hv, b, len(b), ctypes.byref(r)))
+        return r.value == 1
+
+    @staticmethod
+    def install(ui, scope=0):
+        """Adds the controller's commands to `ui` (a `brightkiln.ui.Ui`) and binds their default shortcuts in the
+        scope of widget `scope` (0: global) to those that have none there."""
+        _check(_L.bk_img_tools_install(ui._handle, _uint(scope, "scope")))
+
+    @property
+    def options(self):
+        """The options and presets as text (``brightkiln tools 1``, one ``group.key = value`` a line). Set text
+        (keys left out take their defaults; all or nothing)."""
+        return _bytes_out(_L.bk_img_tools_options, self._live()).decode("utf-8")
+
+    @options.setter
+    def options(self, text):
+        b = str(text).encode("utf-8")
+        _check(_L.bk_img_tools_set_options(self._live(), b, len(b)))
+
+    def configure(self, **changes):
+        """Changes the options given as keyword arguments named ``group_key`` (``brush_size=12``,
+        ``gradient_kind="radial"``), keeping the rest."""
+        lines = self.options.splitlines()
+        for name, v in changes.items():
+            group, _, key = name.partition("_")
+            if isinstance(v, bool):
+                v = "true" if v else "false"
+            new = f"{group}.{key} = {v}"
+            for i, line in enumerate(lines):
+                if line.split("=")[0].strip() == f"{group}.{key}":
+                    lines[i] = new
+                    break
+            else:
+                raise ValueError(f"unknown option {group}.{key}")
+        self.options = "\n".join(lines) + "\n"
+
+    def apply_preset(self, name):
+        """Applies a preset (its tool's options set, that tool chosen): False when there is none of that name."""
+        b = str(name).encode("utf-8")
+        r = c_int32()
+        _check(_L.bk_img_tools_apply_preset(self._live(), b, len(b), ctypes.byref(r)))
+        return r.value == 1
+
+    @property
+    def layer(self):
+        """The current layer's id (None: none); set a `Layer`, an id or None."""
+        v = c_uint64()
+        _check(_L.bk_img_tools_layer(self._live(), ctypes.byref(v)))
+        return v.value or None
+
+    @layer.setter
+    def layer(self, value):
+        _check(_L.bk_img_tools_set_layer(self._live(), 0 if value is None else _layer_or_id(value)))
+
+    @property
+    def mask(self):
+        """Whether the painting tools work on the current layer's mask (else its pixels)."""
+        return _L.bk_img_tools_mask(self._live()) == 1
+
+    @mask.setter
+    def mask(self, on):
+        _check(_L.bk_img_tools_set_mask(self._live(), 1 if on else 0))
+
+    def _colors(self):
+        f, b = (c_float * 4)(), (c_float * 4)()
+        _check(_L.bk_img_tools_colors(self._live(), f, b))
+        return tuple(f), tuple(b)
+
+    @property
+    def foreground(self):
+        """The foreground colour, straight ``(r, g, b, a)`` from 0 to 1 (opaque black at first)."""
+        return self._colors()[0]
+
+    @foreground.setter
+    def foreground(self, c):
+        _check(_L.bk_img_tools_set_colors(self._live(), (c_float * 4)(*[float(v) for v in c]), None))
+
+    @property
+    def background(self):
+        """The background colour (opaque white at first)."""
+        return self._colors()[1]
+
+    @background.setter
+    def background(self, c):
+        _check(_L.bk_img_tools_set_colors(self._live(), None, (c_float * 4)(*[float(v) for v in c])))
+
+    def set_text(self, doc, view, text):
+        """Gives the text the last ``"text_wanted"`` asked for: a new text layer, or the layer's new text."""
+        b = str(text).encode("utf-8")
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_set_text(self._live(), hd, hv, b, len(b)))
+
+    @property
+    def cursor(self):
+        """``(name, shape)``: the cursor the tool wants (a name of `TOOL_CURSORS`) and the nearest ``CURSOR_*``."""
+        c, s = c_uint32(), c_uint32()
+        _check(_L.bk_img_tools_cursor(self._live(), ctypes.byref(c), ctypes.byref(s)))
+        return TOOL_CURSORS[c.value], s.value
+
+    def update_view(self, doc, view):
+        """Starts drawing what `view` should show of `doc`: a free transform's preview while one is open, else the
+        document (as `View.update`)."""
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_update_view(self._live(), hd, hv))
+
+    @property
+    def last_stroke(self):
+        """The last brush or eraser stroke's points: ``(x, y, pressure)`` tuples in canvas coordinates."""
+        n = c_size_t()
+        _check(_L.bk_img_tools_last_stroke(self._live(), None, 0, ctypes.byref(n)))
+        arr = (c_float * (3 * n.value))()
+        _check(_L.bk_img_tools_last_stroke(self._live(), arr, n.value, ctypes.byref(n)))
+        return [tuple(arr[3 * i:3 * i + 3]) for i in range(n.value)]
+
+    @property
+    def gradient_ends(self):
+        """A gradient under way: ``((x0, y0), (x1, y1))`` canvas points, or None."""
+        a = (ctypes.c_double * 4)()
+        if _L.bk_img_tools_gradient_ends(self._live(), a) != 1:
+            return None
+        return (a[0], a[1]), (a[2], a[3])
+
+    @property
+    def transform_quad(self):
+        """A free transform under way: its box's four corners (top left, then clockwise), or None."""
+        a = (ctypes.c_double * 8)()
+        if _L.bk_img_tools_transform_quad(self._live(), a) != 1:
+            return None
+        return [(a[2 * i], a[2 * i + 1]) for i in range(4)]
+
+    @property
+    def crop_box(self):
+        """A crop box under way: ``((cx, cy), width, height, degrees)``, or None."""
+        a = (ctypes.c_double * 5)()
+        if _L.bk_img_tools_crop_box(self._live(), a) != 1:
+            return None
+        return (a[0], a[1]), int(a[2]), int(a[3]), a[4]
+
+
+_PD4 = POINTER(ctypes.c_double)
+for _n, _a in {
+    "bk_img_tools_new": [_PP],
+    "bk_img_tools_free": [_P],
+    "bk_img_tools_set_platform": [_P, _U],
+    "bk_img_tools_event": [_P, _P, _P, POINTER(_ToolInput)],
+    "bk_img_tools_poll": [_P, POINTER(_ToolEvent)],
+    "bk_img_tools_tool": [_P, _PU, _PU],
+    "bk_img_tools_set_tool": [_P, _P, _P, _U],
+    "bk_img_tools_finish": [_P, _P, _P],
+    "bk_img_tools_cancel": [_P, _P, _P],
+    "bk_img_tools_busy": [_P],
+    "bk_img_tools_run_command": [_P, _P, _P, _B, _S, POINTER(c_int32)],
+    "bk_img_tools_install": [_P, _U],
+    "bk_img_tools_options": [_P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_tools_set_options": [_P, _B, _S],
+    "bk_img_tools_apply_preset": [_P, _B, _S, POINTER(c_int32)],
+    "bk_img_tools_layer": [_P, _PQ],
+    "bk_img_tools_set_layer": [_P, c_uint64],
+    "bk_img_tools_mask": [_P],
+    "bk_img_tools_set_mask": [_P, c_int32],
+    "bk_img_tools_colors": [_P, POINTER(c_float), POINTER(c_float)],
+    "bk_img_tools_set_colors": [_P, POINTER(c_float), POINTER(c_float)],
+    "bk_img_tools_set_text": [_P, _P, _P, _B, _S],
+    "bk_img_tools_cursor": [_P, _PU, _PU],
+    "bk_img_tools_update_view": [_P, _P, _P],
+    "bk_img_tools_last_stroke": [_P, POINTER(c_float), _S, _PS],
+    "bk_img_tools_gradient_ends": [_P, _PD4],
+    "bk_img_tools_transform_quad": [_P, _PD4],
+    "bk_img_tools_crop_box": [_P, _PD4],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a
+_L.bk_img_tools_live_handles.restype, _L.bk_img_tools_live_handles.argtypes = c_size_t, []

@@ -7647,6 +7647,50 @@ the fits take one, copying it as it is then.
   image of a `brightkiln.ui.Ui`, a viewport's say), `imaging.View.draw_gpu(canvas, pos=(0, 0))` (onto a
   `brightkiln.gpu.Canvas`, with a library built with the `gpu` feature), `imaging.View.close()` (stops the drawing
   and waits for its thread; also at the end of a `with` block and when collected).
+- Turning and overlays (0.34 3c4): `imaging.View.rotation` (degrees clockwise, 0 up to 360, about the view's centre;
+  set any finite angle), `imaging.View.flipped` (mirrored left to right), `imaging.View.overlay` (the shapes drawn
+  over the canvas, a list of dicts in canvas coordinates: `{"path": {"points", "closed", "line"}}`, `{"ellipse":
+  {"rect", "line"}}`, `{"handle": {"at", "kind", "hot"}}`, `{"shade": {"points"}}`, a line `"ants"`, `"contrast"`
+  or `{"solid": [r, g, b, a]}`; a `Tools` sets them; bad shapes raise `brightkiln.data.DataError`).
+
+### imaging.Tools
+
+The tool controller (0.34 3c4; Rust's `imaging::doc::tools::Tools`): `imaging.Tools(platform=None)` turns pointer,
+pen, wheel and key events in a `View`'s logical pixels into commands on a `Document`'s history (which must be on) and
+changes of the view. It holds no document and no view: each call that needs them takes both.
+
+- Events (positions in logical pixels, `mods` as `KMOD_*` bits, times in seconds on the caller's clock):
+  `imaging.Tools.press(doc, view, x, y, time=0.0, mods=0, button="primary", pointer=0, device="mouse",
+  pressure=1.0, tilt=(0.0, 0.0))`, `imaging.Tools.move(doc, view, samples, buttons=1, mods=0, pointer=0,
+  device="mouse")` (`(x, y, time[, pressure[, tilt]])` tuples, oldest first; `buttons` 0 to hover),
+  `imaging.Tools.release(doc, view, x, y, time=0.0, mods=0, button="primary", pointer=0)`,
+  `imaging.Tools.wheel(doc, view, dx, dy, x, y, lines=True, mods=0)`, `imaging.Tools.key(doc, view, key, down=True,
+  time=0.0, mods=0, repeat=False)` (Space, Escape, Enter, arrows, Backspace and the number keys),
+  `imaging.Tools.set_mods(doc, view, mods)`, `imaging.Tools.leave(doc, view)`, `imaging.Tools.focus_lost(doc,
+  view)`, `imaging.Tools.deactivated(doc, view)`, `imaging.Tools.modal_opened(doc, view)` and
+  `imaging.Tools.event(doc, view, kind, ...)` (any of them by kind). Devices `"mouse"`, `"pen"`, `"eraser"` (a pen's
+  eraser end: the eraser while it is used), `"touch"`; buttons `"primary"`, `"secondary"`, `"middle"`.
+- What it tells the app: `imaging.Tools.poll()` (the next `imaging.ToolEvent`, or None), `imaging.Tools.events()`
+  (all waiting). `imaging.ToolEvent` has a `kind` from `imaging.TOOL_EVENT_KINDS` (`"status"`, `"step_made"`,
+  `"tool_changed"`, `"cursor_changed"`, `"layer_chosen"`, `"guides_changed"`, `"view_changed"`,
+  `"options_changed"`, `"refused"`, `"color_picked"`, `"colors_changed"`, `"text_wanted"`) and the data it holds:
+  `text`, `tool`, `temporary`, `cursor`, `shape`, `layer`, `color`, `background`, `at`, `position`, `pixel`,
+  `selection` (None where they do not apply).
+- Tools and commands: `imaging.TOOLS` (the tools' names), `imaging.Tools.tool`, `imaging.Tools.active_tool`,
+  `imaging.Tools.set_tool(doc, view, name)`, `imaging.Tools.busy`, `imaging.Tools.finish(doc, view)`,
+  `imaging.Tools.cancel(doc, view)`, `imaging.Tools.run_command(doc, view, name)` (False for a name it does not
+  know), `imaging.Tools.install(ui, scope=0)` (the commands and their shortcuts on a `brightkiln.ui.Ui`),
+  `imaging.Tools.set_platform(platform)` (`"mac"` or `"other"`), `imaging.Tools.live_handles()`,
+  `imaging.Tools.close()` (also at the end of a `with` block and when collected).
+- Options: `imaging.Tools.options` (the `brightkiln tools 1` text with every option and preset; set text),
+  `imaging.Tools.configure(**changes)` (keyword arguments `group_key`), `imaging.Tools.apply_preset(name)`.
+- State: `imaging.Tools.layer` (the current layer's id, or None; set a `Layer`, an id or None), `imaging.Tools.mask`
+  (painting the layer's mask), `imaging.Tools.foreground`, `imaging.Tools.background` (straight `(r, g, b, a)` 0 to
+  1), `imaging.Tools.cursor` (`(name, shape)`: a name of `imaging.TOOL_CURSORS` and a `CURSOR_*` shape),
+  `imaging.Tools.set_text(doc, view, text)` (answers a `"text_wanted"`), `imaging.Tools.update_view(doc, view)`
+  (draws what the view should show: a free transform's preview while one is open), `imaging.Tools.last_stroke`
+  (`(x, y, pressure)` tuples), `imaging.Tools.gradient_ends`, `imaging.Tools.transform_quad`,
+  `imaging.Tools.crop_box` (None when there is none).
 
 ### imaging.RenderCache
 

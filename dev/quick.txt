@@ -1,4 +1,4 @@
-# piece 3c3 (0.34): painting in the tool controller (Rust): brush, eraser, pen pressure, smoothing, eyedropper, fill, gradient, text.
+# piece 3c4 (0.34): the tool controller from C and Python, the guide and the demo.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -8,20 +8,16 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib imaging::doc
+lib imaging::batch::text::view
 doc tools
-doc View
-doc Overlay
+doc EditorGuide
 test imaging_doc_tools
 test imaging_doc_tools_paint
-test imaging_doc_view
-test imaging_doc_paint
-test imaging_doc_fill
-test imaging_doc_text
-test imaging_doc_history
-test imaging_doc_script
+test ffi_imaging_doc_tools
+test ffi_imaging_doc_view
 test editor_lab
 bench imaging_doc_tools_bench stroke_latency
+pytest test_imaging_doc_tools.py
 pytest test_imaging_doc_view.py
 pytest test_editor_lab.py
 pytest test_resample_reference.py

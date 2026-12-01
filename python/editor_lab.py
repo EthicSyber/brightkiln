@@ -61,6 +61,7 @@ examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and
 import argparse
 import math
 import os
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -169,6 +170,7 @@ def run(out, threads=0):
     editor_dialogs(out, lines)
     editor_colours(out, lines)
     editor_thumbs(out, lines)
+    editor_tools(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -1064,6 +1066,188 @@ def editor_thumbs(out, lines):
     lines.append(f"thumbs: {changed[0]} selection changes, {u.owned_image_count()} images owned")
     shot("thumbs_end.png")
     u.close()
+
+
+def _f32(v):
+    """`v` rounded to a 32-bit float, as the other demos compute pressures."""
+    return struct.unpack("f", struct.pack("f", v))[0]
+
+
+class ToolRun:
+    """A tool session: the controller, the document, the view, the clock and what the events said."""
+
+    def __init__(self, tools, doc, view):
+        self.t, self.d, self.v = tools, doc, view
+        self.clock = 0.0
+        self.notes = []
+
+    def drain(self):
+        for e in self.t.events():
+            if e.kind == "step_made":
+                self.notes.append("step " + e.text)
+            elif e.kind == "refused":
+                self.notes.append("refused " + e.text)
+            elif e.kind == "color_picked":
+                self.notes.append("picked %d %d %d %d%s" % (e.color + (" (background)" if e.background else "",)))
+            elif e.kind == "text_wanted":
+                self.notes.append('text wanted for %d at %.2f %.2f ("%s")' % (e.layer or 0, e.at[0], e.at[1], e.text))
+            elif e.kind == "layer_chosen":
+                self.notes.append("layer %d" % e.layer)
+
+    def tick(self):
+        self.clock += 1.0
+        return self.clock
+
+    def drag(self, a, b):
+        """A mouse drag from canvas point `a` to `b` in four moves."""
+        p = self.v.to_screen(*a)
+        self.t.press(self.d, self.v, p[0], p[1], self.tick())
+        self.drain()
+        for k in range(1, 5):
+            f = k / 4.0
+            q = self.v.to_screen(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+            self.t.move(self.d, self.v, (q[0], q[1], self.tick()))
+            self.drain()
+        q = self.v.to_screen(*b)
+        self.t.release(self.d, self.v, q[0], q[1], self.tick())
+        self.drain()
+
+    def click(self, c):
+        self.drag(c, c)
+
+    def key(self, key):
+        self.t.key(self.d, self.v, key)
+        self.drain()
+
+    def command(self, name):
+        self.t.run_command(self.d, self.v, name)
+        self.drain()
+
+    def tool(self, tool, layer):
+        self.t.set_tool(self.d, self.v, tool)
+        self.t.layer = layer
+        self.drain()
+
+    def pen(self, device, pts, per):
+        """A pen stroke through canvas points with their pressures, `per` samples an event."""
+        def sample(p, t):
+            s = self.v.to_screen(p[0], p[1])
+            return (s[0], s[1], t, p[2])
+        x, y, t, pr = sample(pts[0], self.tick())
+        self.t.press(self.d, self.v, x, y, t, pointer=1, device=device, pressure=pr)
+        self.drain()
+        for i in range(1, len(pts), per):
+            t = self.tick()
+            chunk = [sample(p, t + k * 0.01) for k, p in enumerate(pts[i:i + per])]
+            self.t.move(self.d, self.v, chunk, pointer=1, device=device)
+            self.drain()
+        x, y, t, _ = sample(pts[-1], self.tick())
+        self.t.release(self.d, self.v, x, y, t, pointer=1)
+        self.drain()
+
+    def line(self, what, lines):
+        lines.append("tools: %s: %s" % (what, ", ".join(self.notes)))
+        self.notes = []
+
+    def shot(self, path):
+        self.t.update_view(self.d, self.v)
+        self.v.wait()
+        imaging.save(path, self.v.pixels())
+
+
+def editor_tools(src, out, control, threads, lines):
+    """The tool controller (3c3, 3c4): a scripted session through a view at scale 1.5 (selections, a move, a free
+    transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a gradient with an end dragged, an
+    eyedropper pick, text, a crop), the view turned and mirrored with the brush's outline over it, the steps played
+    back from a script."""
+    folder = os.path.join(out, "tools")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.start_recording()
+    v = imaging.View(480, 300, scale=1.5)
+    v.cache = doc.render_cache
+    v.threads = threads
+    v.fit(doc)
+    t = imaging.Tools(platform="other")
+    opts = ("brightkiln tools 1\nbrush.size = 14\nbrush.smoothing = 6\neraser.size = 10\n"
+            "pen.pressure = 0 0, 0.5 0.2, 1 1\n")
+    t.options = opts
+    r = ToolRun(t, doc, v)
+    lines.append("tools: view at %.4f, %d options" % (v.zoom, len(opts.splitlines()) - 1))
+
+    r.tool("marquee", 1)
+    r.drag((40, 30), (120, 90))
+    r.line("marquee %d %d %d %d" % doc.selection_bounds, lines)
+    r.tool("move", 1)
+    r.drag((80, 60), (100, 70))
+    r.command("select.none")
+    r.line("move", lines)
+    r.tool("move", 2)
+    r.command("edit.free_transform")
+    q = t.transform_quad[2]
+    r.drag(q, (q[0] + 16.0, q[1] + 10.0))
+    r.key(keys.K_RETURN)
+    r.line("free transform", lines)
+
+    r.tool("brush", 5)
+    t.foreground = (_f32(0.9), _f32(0.3), _f32(0.1), 1.0)
+    stroke = [(30.0 + k * 20.0, 150.0 + ((k * 7) % 11) * 2.0 - 10.0, _f32(_f32(0.2) + _f32(_f32(0.06) * k)))
+              for k in range(13)]
+    r.pen("pen", stroke, 4)
+    pts = t.last_stroke
+    r.line("brush %d points, pressure %.3f to %.3f" % (len(pts), pts[0][2], pts[-1][2]), lines)
+    r.pen("eraser", [(60.0, 180.0, 1.0), (140.0, 185.0, 1.0), (220.0, 178.0, 1.0)], 1)
+    r.line("eraser end (%s)" % t.active_tool, lines)
+
+    r.tool("fill", 6)
+    r.click((10.5, 190.5))
+    r.line("fill", lines)
+    r.tool("gradient", 1)
+    t.foreground = (_f32(0.2), _f32(0.3), _f32(0.9), 1.0)
+    t.background = (1.0, _f32(0.8), _f32(0.4), 1.0)
+    r.drag((160, 0), (160, 80))
+    r.shot(os.path.join(folder, "gradient_open.png"))
+    r.drag((160, 80), (200, 110))
+    r.key(keys.K_RETURN)
+    r.line("gradient", lines)
+
+    r.tool("eyedropper", 1)
+    r.click((150.5, 60.5))
+    r.line("eyedropper", lines)
+    r.tool("text", 7)
+    r.click((20, 20))
+    t.set_text(doc, v, "brightkiln")
+    r.drain()
+    r.line("text", lines)
+    r.tool("crop", 1)
+    r.drag((8, 6), (312, 194))
+    r.key(keys.K_RETURN)
+    r.line("crop to %dx%d" % doc.size, lines)
+
+    # the view turned and mirrored, the brush's outline over it
+    v.fit(doc)
+    v.rotation = 30
+    v.flipped = True
+    r.tool("brush", 5)
+    p = v.to_screen(150, 90)
+    t.move(doc, v, (p[0], p[1], r.tick()), buttons=0)
+    r.drain()
+    r.shot(os.path.join(folder, "turned.png"))
+    lines.append("tools: turned %.1f, %s, %d overlay shapes"
+                 % (v.rotation, "mirrored" if v.flipped else "not mirrored", len(v.overlay)))
+    h = doc.history
+    names = [s.name for s in h.steps[:h.undo_steps]]
+    lines.append("tools: %d steps: %s" % (len(names), ", ".join(names)))
+    imaging.save(os.path.join(folder, "final.png"), doc.flatten(control=control))
+    script = doc.take_script()
+    played = src.copy()
+    played.history_on()
+    script.play(played, control=control)
+    lines.append("tools: played back: %s" % ("the same document" if played == doc else "a different document"))
+    t.close()
+    v.close()
 
 
 def main():

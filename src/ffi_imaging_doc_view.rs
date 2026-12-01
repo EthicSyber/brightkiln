@@ -14,7 +14,7 @@ use crate::ffi_imaging::{
     bad, ctl, free_keep, ierr, irun, new_raster, opt_text, terr, BkImgControl, BkImgRaster, BkImgRect,
 };
 use crate::ffi_imaging_doc::{doc, with_doc, with_hist, BkImgDoc, BkImgRenderer, RENDERERS};
-use crate::imaging::batch::text_view::{view_from_text, view_to_text, ViewText};
+use crate::imaging::batch::text_view::{overlay_from_text, overlay_to_text, view_from_text, view_to_text, ViewText};
 use crate::imaging::doc::{view_threads, RenderCache, RenderOptions, Renderer, View, ViewState, ViewWaiter};
 use crate::imaging::{ImagingError, PixelFormat, Raster};
 use crate::surface::{Rect, Surface};
@@ -74,7 +74,7 @@ pub struct BkImgCacheStats {
     pub groups_reused: u64,
 }
 
-static VIEWS: Mutex<Option<Table<View>>> = Mutex::new(None);
+pub(crate) static VIEWS: Mutex<Option<Table<View>>> = Mutex::new(None);
 static CACHES: Mutex<Option<Table<RenderCache>>> = Mutex::new(None);
 
 // ------------------------------------------------------------------ helpers
@@ -478,6 +478,68 @@ pub unsafe extern "C" fn bk_img_view_set_settings(view: *mut BkImgView, text: *c
             let _ = v.set_settings(old);
             return Err(ierr(e));
         }
+        Ok(BK_OK)
+    })
+}
+
+/// The view's rotation in degrees, clockwise, from 0 up to 360 (3c1: the view turns about its centre).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_view_rotation(view: *const BkImgView, degrees: *mut f64) -> i32 {
+    with_view(view, |v| {
+        *out(degrees, "the rotation")? = v.rotation();
+        Ok(BK_OK)
+    })
+}
+
+/// Turns the view to `degrees` clockwise (taken modulo 360) about its centre, keeping the canvas point there; quarter
+/// turns are exact, others sample the view's plane bilinearly. Fails for a value that is not finite.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_view_set_rotation(view: *mut BkImgView, degrees: f64) -> i32 {
+    with_view(view, |v| {
+        v.set_rotation(degrees).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// 1 if the view shows the canvas mirrored left to right, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_view_flipped(view: *const BkImgView) -> i32 {
+    with_view(view, |v| Ok(yes(v.flipped())))
+}
+
+/// Mirrors the view left to right (`on` not 0) or not, about its centre.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_view_set_flip(view: *mut BkImgView, on: i32) -> i32 {
+    with_view(view, |v| {
+        v.set_flip(on != 0);
+        Ok(BK_OK)
+    })
+}
+
+/// The shapes drawn over the canvas (a tool controller sets them) as JSON text, in a buffer to free with
+/// `bk_buffer_free`: an array of `{"path": {"points": [[x, y], ...], "closed": true, "line": ...}}`,
+/// `{"ellipse": {"rect": [x, y, w, h], "line": ...}}`, `{"handle": {"at": [x, y], "kind": "square" | "round", "hot":
+/// true}}` and `{"shade": {"points": [...]}}` in canvas coordinates, a line being `"ants"`, `"contrast"` or
+/// `{"solid": [r, g, b, a]}` (`closed`, `kind` and `hot` left out when false or square).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_view_overlay(view: *const BkImgView, data: *mut *mut u8, len: *mut usize) -> i32 {
+    with_view(view, |v| {
+        let s = overlay_to_text(v.overlay()).map_err(terr)?;
+        bytes_out(s.into_bytes(), data, len)
+    })
+}
+
+/// Sets the shapes drawn over the canvas from JSON text as `bk_img_view_overlay` gives it (`len` bytes; null or
+/// empty: none). Fails, changing nothing, for bad text or more than 2^20 points in all.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_view_set_overlay(view: *mut BkImgView, text: *const c_char, len: usize) -> i32 {
+    irun(|| {
+        let shapes = match opt_text(text, len, "overlay text")? {
+            Some(t) if !t.trim().is_empty() => overlay_from_text(t).map_err(terr)?,
+            _ => Vec::new(),
+        };
+        let s = find(&VIEWS, view as usize, "view")?;
+        lock(&s).set_overlay(shapes).map_err(ierr)?;
         Ok(BK_OK)
     })
 }

@@ -1863,6 +1863,285 @@ static void editor_thumbs(void) {
     check(bk_ui_free(eu), "free");
 }
 
+/* ------------------------------------------------------------------ the tool controller (3c3, 3c4) */
+
+/* A tool session: the controller, the document, the view, the clock and what the events said. */
+static BkImgTools *tt;
+static BkImgDoc *td;
+static BkImgView *tv;
+static double tclock;
+static char tnotes[4096];
+static size_t tnotes_len;
+
+static void tnote(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void tnote(const char *fmt, ...) {
+    if (tnotes_len) tnotes_len += (size_t)snprintf(tnotes + tnotes_len, sizeof tnotes - tnotes_len, ", ");
+    va_list a;
+    va_start(a, fmt);
+    int n = vsnprintf(tnotes + tnotes_len, sizeof tnotes - tnotes_len, fmt, a);
+    va_end(a);
+    if (n > 0) tnotes_len += (size_t)n;
+}
+
+/* What a tool event says (steps, refusals, colours picked, text wanted, layers chosen). */
+static void tdrain(void) {
+    BkImgToolEvent e;
+    while (bk_img_tools_poll(tt, &e) == 1) {
+        switch (e.kind) {
+        case BK_IMG_TOOL_EVENT_STEP_MADE: tnote("step %.*s", (int)e.text_len, e.text); break;
+        case BK_IMG_TOOL_EVENT_REFUSED: tnote("refused %.*s", (int)e.text_len, e.text); break;
+        case BK_IMG_TOOL_EVENT_COLOR_PICKED:
+            tnote("picked %u %u %u %u%s", e.color[0], e.color[1], e.color[2], e.color[3],
+                  e.background ? " (background)" : "");
+            break;
+        case BK_IMG_TOOL_EVENT_TEXT_WANTED:
+            tnote("text wanted for %llu at %.2f %.2f (\"%.*s\")", (unsigned long long)e.layer, e.x, e.y,
+                  (int)e.text_len, e.text);
+            break;
+        case BK_IMG_TOOL_EVENT_LAYER_CHOSEN: tnote("layer %llu", (unsigned long long)e.layer); break;
+        default: break;
+        }
+    }
+}
+
+static double ttick(void) {
+    tclock += 1.0;
+    return tclock;
+}
+
+static void tsend(uint32_t kind, uint32_t device, uint32_t buttons, const BkImgToolSample *s, size_t n) {
+    BkImgToolInput e;
+    memset(&e, 0, sizeof e);
+    e.kind = kind;
+    e.pointer = device == BK_IMG_DEVICE_MOUSE ? 0 : 1;
+    e.device = device;
+    e.button = BK_IMG_BUTTON_PRIMARY;
+    e.buttons = buttons;
+    e.samples = s;
+    e.sample_count = n;
+    check(bk_img_tools_event(tt, td, tv, &e), "an event");
+    tdrain();
+}
+
+static BkImgToolSample tsample(double x, double y, double time, float pressure) {
+    BkImgToolSample s = {0, 0, time, pressure, {0, 0}};
+    check(bk_img_view_to_screen(tv, x, y, &s.x, &s.y), "to the screen");
+    return s;
+}
+
+static void tkey(int32_t key) {
+    BkImgToolInput e;
+    memset(&e, 0, sizeof e);
+    e.kind = BK_IMG_INPUT_KEY;
+    e.key = key;
+    e.down = 1;
+    check(bk_img_tools_event(tt, td, tv, &e), "a key");
+    tdrain();
+}
+
+/* A mouse drag from canvas point a to b in four moves. */
+static void tdrag(double ax, double ay, double bx, double by) {
+    BkImgToolSample s = tsample(ax, ay, ttick(), 1.0f);
+    tsend(BK_IMG_INPUT_DOWN, BK_IMG_DEVICE_MOUSE, 1, &s, 1);
+    for (int k = 1; k <= 4; k++) {
+        double f = k / 4.0;
+        s = tsample(ax + (bx - ax) * f, ay + (by - ay) * f, ttick(), 1.0f);
+        tsend(BK_IMG_INPUT_MOVE, BK_IMG_DEVICE_MOUSE, 1, &s, 1);
+    }
+    s = tsample(bx, by, ttick(), 1.0f);
+    tsend(BK_IMG_INPUT_UP, BK_IMG_DEVICE_MOUSE, 1, &s, 1);
+}
+
+static void tcommand(const char *name) {
+    int32_t ran = 0;
+    check(bk_img_tools_run_command(tt, td, tv, name, strlen(name), &ran), name);
+    tdrain();
+}
+
+static void ttool(uint32_t tool, uint64_t layer) {
+    check(bk_img_tools_set_tool(tt, td, tv, tool), "a tool");
+    check(bk_img_tools_set_layer(tt, layer), "a layer");
+    tdrain();
+}
+
+/* A pen stroke through canvas points (x, y, pressure triples), `per` samples an event. */
+static void tpen(uint32_t device, const double *pts, size_t n, size_t per) {
+    BkImgToolSample s = tsample(pts[0], pts[1], ttick(), (float)pts[2]);
+    tsend(BK_IMG_INPUT_DOWN, device, 1, &s, 1);
+    BkImgToolSample chunk[16];
+    for (size_t i = 1; i < n; i += per) {
+        double t = ttick();
+        size_t m = 0;
+        for (size_t k = i; k < n && k < i + per; k++, m++) {
+            chunk[m] = tsample(pts[3 * k], pts[3 * k + 1], t + (double)m * 0.01, (float)pts[3 * k + 2]);
+        }
+        tsend(BK_IMG_INPUT_MOVE, device, 1, chunk, m);
+    }
+    s = tsample(pts[3 * (n - 1)], pts[3 * (n - 1) + 1], ttick(), (float)pts[3 * (n - 1) + 2]);
+    tsend(BK_IMG_INPUT_UP, device, 1, &s, 1);
+}
+
+static void tline(const char *what) {
+    tnotes[tnotes_len] = 0;
+    line("tools: %s: %s", what, tnotes);
+    tnotes_len = 0;
+}
+
+static void tshot(const char *rel) {
+    check(bk_img_tools_update_view(tt, td, tv), "showing");
+    uint32_t state = 0;
+    check(bk_img_view_wait(tv, -1, &state), "waiting");
+    BkImgRaster *r = NULL;
+    check(bk_img_view_pixels(tv, &r), "the view");
+    save(rel, r);
+}
+
+/* The tool controller (3c3, 3c4): a scripted session through a view at scale 1.5 (selections, a move, a free
+   transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a gradient with an end dragged, an
+   eyedropper pick, text, a crop), the view turned and mirrored with the brush's outline over it, the steps played
+   back from a script. */
+static void editor_tools(BkImgDoc *src, size_t threads) {
+    make_dir(at("tools"));
+    check(bk_img_doc_clone(src, &td), "a copy");
+    check(bk_img_doc_history_on(td, NULL), "history");
+    check(bk_img_doc_set_threads(td, (uint32_t)threads), "threads");
+    check(bk_img_doc_record_start(td), "recording");
+    BkImgCache *cache = NULL;
+    check(bk_img_doc_cache(td, &cache), "the document's cache");
+    check(bk_img_view_new(480, 300, 1.5, &tv), "a view");
+    check(bk_img_view_set_cache(tv, cache), "sharing the cache");
+    check(bk_img_view_set_threads(tv, (uint32_t)threads), "threads");
+    check(bk_img_view_fit(tv, td), "fit");
+    check(bk_img_tools_new(&tt), "the tools");
+    check(bk_img_tools_set_platform(tt, BK_UI_PLATFORM_OTHER), "the platform");
+    const char *opts =
+        "brightkiln tools 1\nbrush.size = 14\nbrush.smoothing = 6\neraser.size = 10\npen.pressure = 0 0, 0.5 0.2, 1 1\n";
+    check(bk_img_tools_set_options(tt, opts, strlen(opts)), "options");
+    double zoom = 0;
+    check(bk_img_view_zoom(tv, &zoom), "zoom");
+    line("tools: view at %.4f, %d options", zoom, 4);
+
+    ttool(BK_IMG_TOOL_MARQUEE, 1);
+    tdrag(40, 30, 120, 90);
+    BkImgRect b;
+    check(bk_img_doc_selection_bounds(td, &b), "bounds");
+    char what[256];
+    snprintf(what, sizeof what, "marquee %u %u %u %u", b.x, b.y, b.w, b.h);
+    tline(what);
+    ttool(BK_IMG_TOOL_MOVE, 1);
+    tdrag(80, 60, 100, 70);
+    tcommand("select.none");
+    tline("move");
+    ttool(BK_IMG_TOOL_MOVE, 2);
+    tcommand("edit.free_transform");
+    double q[8];
+    if (bk_img_tools_transform_quad(tt, q) != 1) check(BK_ERR_INVALID, "no free transform");
+    tdrag(q[4], q[5], q[4] + 16.0, q[5] + 10.0);
+    tkey(BK_K_RETURN);
+    tline("free transform");
+
+    ttool(BK_IMG_TOOL_BRUSH, 5);
+    const float fg1[4] = {0.9f, 0.3f, 0.1f, 1.0f};
+    check(bk_img_tools_set_colors(tt, fg1, NULL), "colours");
+    double stroke[13 * 3];
+    for (int k = 0; k < 13; k++) {
+        double f = (double)k;
+        stroke[3 * k] = 30.0 + f * 20.0;
+        stroke[3 * k + 1] = 150.0 + (double)((k * 7) % 11) * 2.0 - 10.0;
+        stroke[3 * k + 2] = (double)(0.2f + 0.06f * (float)k);
+    }
+    tpen(BK_IMG_DEVICE_PEN, stroke, 13, 4);
+    size_t np = 0;
+    check(bk_img_tools_last_stroke(tt, NULL, 0, &np), "the stroke");
+    float *pts = malloc(np * 3 * sizeof(float));
+    check(bk_img_tools_last_stroke(tt, pts, np, &np), "the stroke");
+    snprintf(what, sizeof what, "brush %zu points, pressure %.3f to %.3f", np, pts[2], pts[3 * np - 1]);
+    free(pts);
+    tline(what);
+    const double erase[9] = {60, 180, 1, 140, 185, 1, 220, 178, 1};
+    tpen(BK_IMG_DEVICE_ERASER, erase, 3, 1);
+    uint32_t chosen = 0, active = 0;
+    check(bk_img_tools_tool(tt, &chosen, &active), "the tool");
+    snprintf(what, sizeof what, "eraser end (%s)", active == BK_IMG_TOOL_ERASER ? "eraser" : "brush");
+    tline(what);
+
+    ttool(BK_IMG_TOOL_FILL, 6);
+    tdrag(10.5, 190.5, 10.5, 190.5);
+    tline("fill");
+    ttool(BK_IMG_TOOL_GRADIENT, 1);
+    const float fg2[4] = {0.2f, 0.3f, 0.9f, 1.0f}, bg2[4] = {1.0f, 0.8f, 0.4f, 1.0f};
+    check(bk_img_tools_set_colors(tt, fg2, bg2), "colours");
+    tdrag(160, 0, 160, 80);
+    tshot("tools/gradient_open.png");
+    tdrag(160, 80, 200, 110);
+    tkey(BK_K_RETURN);
+    tline("gradient");
+
+    ttool(BK_IMG_TOOL_EYEDROPPER, 1);
+    tdrag(150.5, 60.5, 150.5, 60.5);
+    tline("eyedropper");
+    ttool(BK_IMG_TOOL_TEXT, 7);
+    tdrag(20, 20, 20, 20);
+    check(bk_img_tools_set_text(tt, td, tv, "brightkiln", 10), "text");
+    tdrain();
+    tline("text");
+    ttool(BK_IMG_TOOL_CROP, 1);
+    tdrag(8, 6, 312, 194);
+    tkey(BK_K_RETURN);
+    uint32_t w = 0, h = 0, depth = 0;
+    check(bk_img_doc_info(td, &w, &h, &depth), "size");
+    snprintf(what, sizeof what, "crop to %ux%u", w, h);
+    tline(what);
+
+    /* the view turned and mirrored, the brush's outline over it */
+    check(bk_img_view_fit(tv, td), "fit");
+    check(bk_img_view_set_rotation(tv, 30.0), "turn");
+    check(bk_img_view_set_flip(tv, 1), "mirror");
+    ttool(BK_IMG_TOOL_BRUSH, 5);
+    BkImgToolSample s = tsample(150, 90, ttick(), 1.0f);
+    tsend(BK_IMG_INPUT_MOVE, BK_IMG_DEVICE_MOUSE, 0, &s, 1);
+    tshot("tools/turned.png");
+    double rot = 0;
+    check(bk_img_view_rotation(tv, &rot), "rotation");
+    uint8_t *shapes = NULL;
+    size_t len = 0;
+    check(bk_img_view_overlay(tv, &shapes, &len), "the overlay");
+    int count = 0, level = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (shapes[i] == '{' && level++ == 0) count++;
+        if (shapes[i] == '}') level--;
+    }
+    bk_buffer_free(shapes, len);
+    line("tools: turned %.1f, %s, %d overlay shapes", rot, bk_img_view_flipped(tv) == 1 ? "mirrored" : "not mirrored",
+         count);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(td, &hi), "history");
+    char names[1024];
+    size_t nl = 0;
+    names[0] = 0;
+    for (size_t k = 0; k < hi.undo_steps; k++) {
+        uint64_t bytes = 0;
+        nl += (size_t)snprintf(names + nl, sizeof names - nl, "%s%s", k ? ", " : "", step_name(td, k, &bytes));
+    }
+    line("tools: %zu steps: %s", hi.undo_steps, names);
+    BkImgRaster *r = NULL;
+    check(bk_img_doc_flatten(td, ctl, &r), "flatten");
+    save("tools/final.png", r);
+    BkImgScript *script = NULL;
+    check(bk_img_doc_record_take(td, &script), "the script");
+    BkImgDoc *played = NULL;
+    check(bk_img_doc_clone(src, &played), "a copy");
+    check(bk_img_doc_history_on(played, NULL), "history");
+    check(bk_img_script_play(script, played, ctl), "playing");
+    line("tools: played back: %s", bk_img_doc_equal(played, td) == 1 ? "the same document" : "a different document");
+    bk_img_script_free(script);
+    bk_img_doc_free(played);
+    bk_img_tools_free(tt);
+    bk_img_view_free(tv);
+    bk_img_cache_free(cache);
+    bk_img_doc_free(td);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -1954,6 +2233,9 @@ int main(int argc, char **argv) {
     editor_dialogs();
     editor_colours();
     editor_thumbs();
+    fresh = build();
+    editor_tools(fresh, threads);
+    bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

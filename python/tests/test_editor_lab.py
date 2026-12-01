@@ -24,7 +24,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "view/zoom_33.png", "view/zoom_50.png", "view/zoom_100.png", "view/zoom_200.png", "view/zoom_800.png",
          "view/retina_200.png", "view/ants_0.png", "view/ants_3.png", "view/overlays.png", "view/changed.png",
          "view/level_2.png", "ui/view_menu.png", "ui/context.png", "ui/file_menu.png", "ui/shortcuts.txt",
-         "ui/dialog.png", "ui/message.png", "ui/picker.png", "ui/thumbs.png", "ui/thumbs_end.png"}
+         "ui/dialog.png", "ui/message.png", "ui/picker.png", "ui/thumbs.png", "ui/thumbs_end.png",
+         "tools/gradient_open.png", "tools/turned.png", "tools/final.png"}
 
 
 VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 33 24",
@@ -120,6 +121,25 @@ def python_files(tmp_path_factory):
     shutil.rmtree(out, ignore_errors=True)
 
 
+TOOL_LINES = [
+    "tools: view at 1.0000, 4 options",
+    "tools: marquee 40 30 80 60: step select rectangle",
+    "tools: move: step move selected, step deselect",
+    "tools: free transform: step free transform",
+    "tools: brush 82 points, pressure 0.051 to 0.866: step brush",
+    "tools: eraser end (eraser): step eraser",
+    "tools: fill: step fill",
+    "tools: gradient: step gradient",
+    "tools: eyedropper: picked 149 132 175 255",
+    'tools: text: text wanted for 0 at 20.00 20.00 (""), step add text, layer 8',
+    "tools: crop to 304x188: step crop",
+    "tools: turned 30.0, mirrored, 1 overlay shapes",
+    "tools: 10 steps: select rectangle, move selected, deselect, free transform, brush, eraser, fill, gradient, "
+    "add text, crop",
+    "tools: played back: the same document",
+]
+
+
 def test_the_python_demo_writes_every_file(python_files):
     files, stdout = python_files
     assert set(files) == FILES
@@ -172,6 +192,9 @@ def test_the_python_demo_writes_every_file(python_files):
     dialog_lines, colour_lines = dialog_lines[:cl], dialog_lines[cl:]
     tl = next(i for i, l in enumerate(colour_lines) if l.startswith("thumbs: "))  # the browser grid (3b3)
     colour_lines, thumb_lines = colour_lines[:tl], colour_lines[tl:]
+    ol = next(i for i, l in enumerate(thumb_lines) if l.startswith("tools: "))  # the tool controller (3c3, 3c4)
+    thumb_lines, tool_lines = thumb_lines[:ol], thumb_lines[ol:]
+    assert tool_lines == TOOL_LINES, tool_lines
     assert thumb_lines == THUMB_LINES, thumb_lines
     assert colour_lines == COLOUR_LINES, colour_lines
     assert dialog_lines == DIALOG_LINES, dialog_lines

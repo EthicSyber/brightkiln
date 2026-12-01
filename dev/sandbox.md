@@ -1023,3 +1023,26 @@ GitHub). None of this applies on the maintainer's Mac.
   (`-max_len=1024`, `-timeout=30`): 7 579 runs in 10 minutes, no failure (corpus 1 777 units, rss under 600 MB).
 - 3c4 was written in a git worktree (`../bk2`, `CARGO_TARGET_DIR=/home/claude/t2`) while 3c3's checks ran; a test
   added to 3c3 afterwards (the crop preset) went into both trees.
+
+## The tool controller from C and Python (0.34, 3c4)
+
+- The disk filled during the fuzz build (252 GB shown, 14 GB free at 3c3's end): the first tree's `target` (4 GB)
+  and `fuzz/target` (10 GB for every target) and a worktree's `target` (6 GB) together are too much. Delete a
+  delivered tree's build dirs before the next fuzz build (`cargo fuzz build -O --target-dir DIR` puts it where
+  wanted).
+- clippy 1.97 flags `|c, n| Vec::<Overlay>::get(c, n)` as a redundant closure: pass `Vec::<Overlay>::get`.
+- An untracked history (a C or Python document with its history off) keeps no records, so a step the controller
+  cancels cannot be undone: the C calls refuse such a document, and the tests turn the history on first.
+- `Mods` and `BK_UI_MOD_*` share their bits; Python's `KMOD_*` swap Shift and Ctrl (`_KMODS`).
+- The C demo is built with `-Wall -Wextra -Werror` and no `-lm`: the demo's stroke uses integer arithmetic, not
+  `sin`. Pressures are computed in `f32` in all three (`struct.pack("f", ...)` in Python).
+- The three editor_lab demos were byte for byte the same on the first run of the tools section; the test files
+  slice the summary by section (`lines[n + 158..n + 169]` for 3b3's now, the tools' after it).
+- A free transform's pivot sits at the box's centre: tests that drag the box press away from it.
+- Fuzzing 3c4 (`cargo fuzz build -O` of all targets about 8 minutes): `tools_ffi_calls` did about 10 runs/s on 32
+  random seeds of 40 to 400 bytes (`-max_len=1024`, `-timeout=30`): 6 296 runs in 10 minutes, no failure (corpus 1 399
+  units, rss about 600 MB).
+- clippy 1.91 flags `info.undo_steps as usize` (already a `usize`) where 1.97 stopped earlier at another lint: after
+  any fix, run all eight configurations again.
+- Debug timings (no default features, debug 0, 2 cores): `ffi_imaging_doc_tools` about 6 s; the whole `cargo test`
+  about 27 minutes; pytest of the docs, the resample reference, editor_lab, the tools and the view about 2 minutes.

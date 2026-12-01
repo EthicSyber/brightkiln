@@ -2713,9 +2713,11 @@ __all__ += ["Pipeline", "Batch", "Report", "Item", "Output", "Totals", "Progress
 from ._imaging_doc import (BLEND_MODES, Document, FilterPreview, HistoryInfo, HistoryStep, Layer,  # noqa: E402
                            LayerFile, LayerMask, LiveStroke, LoadedDocument, OraFile, PsdFile, Renderer, Script,
                            load_document, open_document, read_preview, View, RenderCache, CacheStats,
-                           VIEW_DEFAULTS, CACHE_DEFAULT_BUDGET)
+                           VIEW_DEFAULTS, CACHE_DEFAULT_BUDGET, Tools, ToolEvent, TOOLS, TOOL_CURSORS,
+                           TOOL_EVENT_KINDS)
 
 __all__ += ["Document", "Layer", "LayerMask", "Renderer", "BLEND_MODES", "LayerFile", "LoadedDocument",
             "OraFile", "PsdFile", "load_document", "open_document", "read_preview", "HistoryInfo", "HistoryStep", "Script",
-            "LiveStroke", "FilterPreview", "View", "RenderCache", "CacheStats", "VIEW_DEFAULTS",
+            "LiveStroke", "FilterPreview", "View", "RenderCache", "CacheStats", "VIEW_DEFAULTS", "Tools", "ToolEvent",
+            "TOOLS", "TOOL_CURSORS", "TOOL_EVENT_KINDS",
             "CACHE_DEFAULT_BUDGET"]

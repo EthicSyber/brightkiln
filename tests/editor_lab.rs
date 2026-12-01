@@ -127,6 +127,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "text/session.json",
             "text/text.bkimage",
             "text/text.png",
+            "tools/final.png",
+            "tools/gradient_open.png",
+            "tools/turned.png",
             "transforms/redone.png",
             "transforms/session.json",
             "transforms/transformed.png",
@@ -394,7 +397,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     // the editor's browser grid (3b3)
     assert_eq!(
-        lines[n + 158..],
+        lines[n + 158..n + 169],
         [
             "thumbs: grid 2, 4 columns, 12 asked for, 0 to 11",
             "thumbs: the even ones given: 6 copies, 59136 bytes",
@@ -407,6 +410,27 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "thumbs: end given: 12 copies, 136748 bytes",
             "thumbs: end: cursor 39, selection [39]",
             "thumbs: 5 selection changes, 12 images owned",
+        ]
+    );
+    // the tool controller (3c3, 3c4)
+    assert_eq!(
+        lines[n + 169..],
+        [
+            "tools: view at 1.0000, 4 options",
+            "tools: marquee 40 30 80 60: step select rectangle",
+            "tools: move: step move selected, step deselect",
+            "tools: free transform: step free transform",
+            "tools: brush 82 points, pressure 0.051 to 0.866: step brush",
+            "tools: eraser end (eraser): step eraser",
+            "tools: fill: step fill",
+            "tools: gradient: step gradient",
+            "tools: eyedropper: picked 149 132 175 255",
+            "tools: text: text wanted for 0 at 20.00 20.00 (\"\"), step add text, layer 8",
+            "tools: crop to 304x188: step crop",
+            "tools: turned 30.0, mirrored, 1 overlay shapes",
+            "tools: 10 steps: select rectangle, move selected, deselect, free transform, brush, eraser, fill, gradient, \
+             add text, crop",
+            "tools: played back: the same document",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

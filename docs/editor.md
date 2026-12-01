@@ -1735,6 +1735,216 @@ int main(void) {
 }
 ```
 
+A view can turn and mirror (`set_rotation(degrees)`, about its centre; `set_flip(true)`, left to right): the chunks
+are drawn unturned and the view samples them, exact at quarter turns and bilinear otherwise, and `to_canvas` /
+`to_screen` follow. Its **overlay** (`set_overlay`) is a list of `Overlay` shapes in canvas coordinates drawn over
+everything at a fixed size on the screen: lines (marching ants, one colour, or black on white), ellipses, handles,
+and shading outside a polygon. The tool controller sets it as its gestures go.
+
+## The tool controller
+
+`imaging::doc::tools::Tools` turns pointer, pen, wheel and key events in a view's logical pixels into commands on
+a `History` and changes of the `View`, headless: it is what an editor's canvas runs on. It holds neither: each
+call takes the history and the view the events happened in. Each gesture makes at most one history step (a brush
+stroke, a fill, a move, a selection, a crop, a free transform), named after what it did; `poll` gives what the app
+should know (`ToolEvent`: steps made, the status bar's contents, the cursor, a colour picked, text wanted, ...),
+and the overlay goes on the view.
+
+The tools: move, marquee, lasso, magic wand, pan, zoom, rotate view, crop, **brush**, **eraser**, **eyedropper**,
+**paint bucket**, **gradient** and **text**, with free transform as a command (primary+T). The brush and eraser
+paint live: each event's points are painted at once, so a view redraws only the chunks over them, and the stroke
+is one step on release. A pen's pressure goes through `PenOptions::pressure`, a monotone curve of up to 8
+points; its eraser end is the eraser while it is used. The pointer's path goes through a stabiliser (a string
+`BrushOptions::smoothing` logical pixels long pulled by the pointer) and curves between its points, with one point
+of lag, depending on the events alone, so a recorded stroke plays back to the same pixels. A gradient stays open
+once drawn, its two ends handles to drag, until Enter (or a press elsewhere, or another tool) keeps it. The text
+tool asks the app for text (`ToolEvent::TextWanted`) and takes it with `set_text`. Options and presets have a text
+form (`ToolSettings::to_text`); `commands` lists the commands with their shortcuts (B brush, E eraser, I
+eyedropper, G fill and gradient, T text, [ and ] the brush's size, X and D the colours, number keys the opacity,
+...) and `install` adds them to a `Ui`.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::imaging::doc::tools::{Device, Input, Sample, Tool, ToolEvent, Tools};
+use brightkiln::imaging::doc::{Document, History, Layer, View};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let mut doc = Document::new(200, 150, Depth::U8).unwrap();
+let mut paper = Raster::new(200, 150, PixelFormat::RGBA8).unwrap();
+paper.fill([1.0, 1.0, 1.0, 1.0]);
+let id = doc.push(Layer::pixels("paper", paper)).unwrap();
+let mut h = History::new(doc, Default::default());
+let mut view = View::new(400, 300, 1.0).unwrap();
+view.set_cache(h.render_cache().clone());
+view.fit(h.document()); // 200%
+view.set_rotation(30.0).unwrap(); // turned: the tools follow the view's mapping
+let mut tools = Tools::new();
+tools.set_layer(Some(id));
+let n = Mods::NONE;
+
+// a pen stroke: painted as the pen moves, one "brush" step when it lifts
+tools.set_tool(Tool::Brush);
+tools.set_foreground([0.8, 0.1, 0.1, 1.0]).unwrap();
+let p = |x: f64, y: f64, t: f64, pressure: f32| {
+    let s = view.to_screen(x, y);
+    Sample { pressure, ..Sample::at(s.0, s.1, t) }
+};
+let (a, b, c) = (p(20.0, 20.0, 0.0, 0.3), p(80.0, 50.0, 0.1, 0.9), p(140.0, 40.0, 0.2, 0.6));
+tools.event(&mut h, &mut view, &Input::Down { pointer: 1, device: Device::Pen, button: Default::default(), at: a, mods: n }).unwrap();
+tools.event(&mut h, &mut view, &Input::Move { pointer: 1, device: Device::Pen, buttons: 1, samples: vec![b, c], mods: n }).unwrap();
+tools.event(&mut h, &mut view, &Input::Up { pointer: 1, button: Default::default(), at: c, mods: n }).unwrap();
+assert_eq!(h.undo_name(), Some("brush"));
+let steps: Vec<ToolEvent> = std::iter::from_fn(|| tools.poll()).collect();
+assert!(steps.contains(&ToolEvent::StepMade("brush".into())));
+
+// the eyedropper picks the colour back
+tools.set_tool(Tool::Eyedropper);
+let s = view.to_screen(80.5, 50.5);
+tools.event(&mut h, &mut view, &Input::press(s.0, s.1, 1.0, n)).unwrap();
+tools.event(&mut h, &mut view, &Input::release(s.0, s.1, 1.1, n)).unwrap();
+assert!(std::iter::from_fn(|| tools.poll())
+    .any(|e| e == ToolEvent::ColorPicked { color: [204, 26, 26, 255], background: false }));
+
+// a gradient: drawn as it is dragged, kept by Enter
+tools.set_tool(Tool::Gradient);
+let (g0, g1) = (view.to_screen(0.0, 140.0), view.to_screen(200.0, 140.0));
+tools.event(&mut h, &mut view, &Input::press(g0.0, g0.1, 2.0, n)).unwrap();
+tools.event(&mut h, &mut view, &Input::drag(g1.0, g1.1, 2.1, true, n)).unwrap();
+tools.event(&mut h, &mut view, &Input::release(g1.0, g1.1, 2.2, n)).unwrap();
+assert!(tools.busy() && tools.gradient_ends().is_some()); // its ends can be dragged now
+tools.event(&mut h, &mut view, &Input::key(brightkiln::keys::BK_K_RETURN, true, n)).unwrap();
+assert_eq!(h.undo_name(), Some("gradient"));
+
+// text: the tool asks, the app answers
+tools.set_tool(Tool::Text);
+let t = view.to_screen(30.0, 90.0);
+tools.event(&mut h, &mut view, &Input::press(t.0, t.1, 3.0, n)).unwrap();
+tools.event(&mut h, &mut view, &Input::release(t.0, t.1, 3.1, n)).unwrap();
+assert!(std::iter::from_fn(|| tools.poll()).any(|e| matches!(e, ToolEvent::TextWanted { layer: None, .. })));
+tools.set_text(&mut h, &mut view, "Hello").unwrap();
+assert_eq!(h.undo_name(), Some("add text"));
+
+// the view shows the document; while a free transform is open, `tools.shown(&h)` is its preview
+view.update(tools.shown(&h));
+view.wait();
+```
+
+From Python, `imaging.Tools()` takes the document and the view in each call; events are `imaging.ToolEvent`s:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(200, 150)
+paper = imaging.Raster.new(200, 150)
+paper.fill((1, 1, 1, 1))
+layer = doc.add_pixels(paper, name="paper")
+doc.history_on()
+with imaging.View(400, 300) as view, imaging.Tools() as tools:
+    view.cache = doc.render_cache
+    view.fit(doc)
+    view.rotation = 30
+    tools.layer = layer
+    tools.set_tool(doc, view, "brush")
+    tools.foreground = (0.8, 0.1, 0.1, 1)
+    a, b, c = view.to_screen(20, 20), view.to_screen(80, 50), view.to_screen(140, 40)
+    tools.press(doc, view, *a, time=0.0, device="pen", pressure=0.3)
+    tools.move(doc, view, [(*b, 0.1, 0.9), (*c, 0.2, 0.6)], device="pen")
+    tools.release(doc, view, *c, time=0.2)
+    assert [e.text for e in tools.events() if e.kind == "step_made"] == ["brush"]
+    tools.set_tool(doc, view, "eyedropper")
+    s = view.to_screen(80.5, 50.5)
+    tools.press(doc, view, *s, time=1.0)
+    tools.release(doc, view, *s, time=1.1)
+    picked = [e for e in tools.events() if e.kind == "color_picked"]
+    assert picked[0].color == (204, 26, 26, 255)
+    tools.set_tool(doc, view, "text")
+    t = view.to_screen(30, 90)
+    tools.press(doc, view, *t, time=3.0)
+    tools.release(doc, view, *t, time=3.1)
+    assert any(e.kind == "text_wanted" for e in tools.events())
+    tools.set_text(doc, view, "Hello")
+    assert doc.history.undo_steps == 2
+    assert "brush.size = 20" in tools.options
+    tools.update_view(doc, view)
+    view.wait()
+```
+
+In C the controller is a `BkImgTools` handle; an event is a `BkImgToolInput` (its samples an array), and the events
+come back from `bk_img_tools_poll` as `BkImgToolEvent`s:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+static int send(BkImgTools *t, BkImgDoc *d, BkImgView *v, uint32_t kind, uint32_t device, double x, double y,
+                double time, float pressure) {
+    BkImgToolSample s = {x, y, time, pressure, {0, 0}};
+    BkImgToolInput e;
+    memset(&e, 0, sizeof e);
+    e.kind = kind;
+    e.pointer = 1;
+    e.device = device;
+    e.buttons = 1;
+    e.samples = &s;
+    e.sample_count = 1;
+    return bk_img_tools_event(t, d, v, &e);
+}
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(200, 150, BK_IMG_DEPTH_U8, &doc);
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *paper = NULL;
+    bk_img_raster_new(200, 150, &rgba, &paper);
+    float white[4] = {1, 1, 1, 1};
+    bk_img_raster_fill(paper, white);
+    BkImgNewLayer place = {0, 0, "paper", 5};
+    uint64_t id = 0;
+    bk_img_doc_add_pixels(doc, &place, paper, 0, 0, &id);
+    BkImgHistoryLimits limits = {1u << 30, 100};
+    bk_img_doc_history_on(doc, &limits); /* the tools need the history on */
+    BkImgView *view = NULL;
+    bk_img_view_new(400, 300, 1.0, &view);
+    bk_img_view_fit(view, doc);
+    bk_img_view_set_rotation(view, 30.0);
+    BkImgTools *tools = NULL;
+    int ok = bk_img_tools_new(&tools) == BK_OK;
+    bk_img_tools_set_layer(tools, id);
+    bk_img_tools_set_tool(tools, doc, view, BK_IMG_TOOL_BRUSH);
+    float red[4] = {0.8f, 0.1f, 0.1f, 1.0f};
+    bk_img_tools_set_colors(tools, red, NULL);
+    double x0, y0, x1, y1;
+    bk_img_view_to_screen(view, 20, 20, &x0, &y0);
+    bk_img_view_to_screen(view, 140, 40, &x1, &y1);
+    ok = ok && send(tools, doc, view, BK_IMG_INPUT_DOWN, BK_IMG_DEVICE_PEN, x0, y0, 0.0, 0.3f) == BK_OK;
+    ok = ok && send(tools, doc, view, BK_IMG_INPUT_MOVE, BK_IMG_DEVICE_PEN, x1, y1, 0.1, 0.9f) == BK_OK;
+    ok = ok && send(tools, doc, view, BK_IMG_INPUT_UP, BK_IMG_DEVICE_PEN, x1, y1, 0.2, 0.9f) == BK_OK;
+    int steps = 0;
+    BkImgToolEvent ev;
+    while (bk_img_tools_poll(tools, &ev) == 1) {
+        if (ev.kind == BK_IMG_TOOL_EVENT_STEP_MADE && ev.text_len == 5 && memcmp(ev.text, "brush", 5) == 0) {
+            steps++;
+        }
+    }
+    ok = ok && steps == 1;
+    /* the overlay the tools set (the brush's outline at the pointer), as JSON */
+    uint8_t *shapes = NULL;
+    size_t len = 0;
+    ok = ok && bk_img_view_overlay(view, &shapes, &len) == BK_OK && len > 2;
+    bk_buffer_free(shapes, len);
+    ok = ok && bk_img_tools_update_view(tools, doc, view) == BK_OK;
+    uint32_t state = 0;
+    bk_img_view_wait(view, -1, &state);
+    ok = ok && state == BK_IMG_VIEW_CURRENT;
+    bk_img_tools_free(tools);
+    bk_img_view_free(view);
+    bk_img_raster_free(paper);
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
+
 ## Files
 
 A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,

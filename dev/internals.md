@@ -273,6 +273,23 @@ module others will reuse.
   second history; `reference` writes the stabiliser and curves again with Neville's form of the curve, `fc` the
   monotone cubic); `tests/imaging_doc_tools_bench.rs` (`stroke_latency`, ignored); fuzz `tool_events`.
 
+## The tool controller in C and Python (`src/ffi_imaging_doc_tools.rs`, 0.34 3c4)
+
+- `TOOLS` holds `Held` (the `Tools` and the text of the event last polled, NUL-ended, which `BkImgToolEvent::text`
+  points at). `with_all` finds the three handles, then locks the controller, the document (refusing an untracked
+  history) and the view, in that order (`ffi_imaging_doc_view::VIEWS` is crate-wide now); no other call locks two of
+  them. `input_of` turns a `BkImgToolInput` into an `Input`, checking only the fields its kind reads; `event_of`
+  writes an event (`status_into` for the status's optional fields).
+- The view's new calls are in `ffi_imaging_doc_view.rs`; the overlay text (`overlay_from_text`,
+  `overlay_to_text`) is in `imaging/batch/text/view.rs` (`ShapeT` holds every kind's fields; `read_root` /
+  `write_root` in `batch/text/doc.rs` are `pub(super)` now).
+- Python: the end of `_imaging_doc.py` (`View.rotation`, `flipped`, `overlay` appended to `View`; `Tools`,
+  `ToolEvent`, `_ToolInput`, `_ToolEvent`, `_ToolSample`, `_KMODS`); exported from `imaging.py`.
+- Tests: `tests/ffi_imaging_doc_tools.rs` (a scripted `session` of `Act`s given to both sides, events compared as
+  text, overlays through the C text, the documents through `.bkimage`), `python/tests/test_imaging_doc_tools.py`,
+  editor_lab's `tools` section in three languages (`ToolRun` in Rust and Python, the `t*` helpers in C); fuzz
+  `tools_ffi_calls`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

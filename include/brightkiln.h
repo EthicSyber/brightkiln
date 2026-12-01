@@ -3527,6 +3527,322 @@
 #define BK_IMG_CACHE_DEFAULT_BUDGET 536870912
 
 /**
+ * `bk_img_tools_set_tool`: the move tool (moves the current layer, what is selected of it, or guides).
+ */
+#define BK_IMG_TOOL_MOVE 0
+
+/**
+ * The marquee (rectangles and ellipses).
+ */
+#define BK_IMG_TOOL_MARQUEE 1
+
+/**
+ * The lasso (freehand or polygonal).
+ */
+#define BK_IMG_TOOL_LASSO 2
+
+/**
+ * The magic wand.
+ */
+#define BK_IMG_TOOL_WAND 3
+
+/**
+ * Pans the view.
+ */
+#define BK_IMG_TOOL_PAN 4
+
+/**
+ * Zooms the view.
+ */
+#define BK_IMG_TOOL_ZOOM 5
+
+/**
+ * Turns the view.
+ */
+#define BK_IMG_TOOL_ROTATE_VIEW 6
+
+/**
+ * Crops the canvas.
+ */
+#define BK_IMG_TOOL_CROP 7
+
+/**
+ * Paints with the foreground colour.
+ */
+#define BK_IMG_TOOL_BRUSH 8
+
+/**
+ * Erases.
+ */
+#define BK_IMG_TOOL_ERASER 9
+
+/**
+ * Picks colours.
+ */
+#define BK_IMG_TOOL_EYEDROPPER 10
+
+/**
+ * The paint bucket.
+ */
+#define BK_IMG_TOOL_FILL 11
+
+/**
+ * Gradients.
+ */
+#define BK_IMG_TOOL_GRADIENT 12
+
+/**
+ * Text layers.
+ */
+#define BK_IMG_TOOL_TEXT 13
+
+/**
+ * `BkImgToolInput::kind`: a button went down (`samples[0]` where and when).
+ */
+#define BK_IMG_INPUT_DOWN 1
+
+/**
+ * The pointer moved (`samples`, oldest first; `buttons` held).
+ */
+#define BK_IMG_INPUT_MOVE 2
+
+/**
+ * A button went up (`samples[0]`).
+ */
+#define BK_IMG_INPUT_UP 3
+
+/**
+ * The wheel turned (`dx`, `dy`, `lines`, at `x`, `y`).
+ */
+#define BK_IMG_INPUT_WHEEL 4
+
+/**
+ * A key went down or up (`key`, `down`, `repeat`, `time`).
+ */
+#define BK_IMG_INPUT_KEY 5
+
+/**
+ * The modifiers changed (and nothing else).
+ */
+#define BK_IMG_INPUT_MODS 6
+
+/**
+ * The pointer left the view.
+ */
+#define BK_IMG_INPUT_LEAVE 7
+
+/**
+ * The view lost the keyboard focus.
+ */
+#define BK_IMG_INPUT_FOCUS_LOST 8
+
+/**
+ * The window was deactivated.
+ */
+#define BK_IMG_INPUT_DEACTIVATED 9
+
+/**
+ * A modal dialog opened over the view.
+ */
+#define BK_IMG_INPUT_MODAL_OPENED 10
+
+/**
+ * `BkImgToolInput::device`: a mouse or trackpad (pressure 1).
+ */
+#define BK_IMG_DEVICE_MOUSE 0
+
+/**
+ * A pen's tip.
+ */
+#define BK_IMG_DEVICE_PEN 1
+
+/**
+ * A pen's eraser end.
+ */
+#define BK_IMG_DEVICE_ERASER 2
+
+/**
+ * A finger.
+ */
+#define BK_IMG_DEVICE_TOUCH 3
+
+/**
+ * `BkImgToolInput::button`: the left button, a pen's tip, a finger (bit 1 in `buttons`).
+ */
+#define BK_IMG_BUTTON_PRIMARY 0
+
+/**
+ * The right button (bit 2).
+ */
+#define BK_IMG_BUTTON_SECONDARY 1
+
+/**
+ * The middle button (bit 4; pans with any tool).
+ */
+#define BK_IMG_BUTTON_MIDDLE 2
+
+/**
+ * `BkImgToolEvent::kind`: what the status bar shows changed (the `has_*` fields and their values).
+ */
+#define BK_IMG_TOOL_EVENT_STATUS 1
+
+/**
+ * A gesture made a history step named `text`.
+ */
+#define BK_IMG_TOOL_EVENT_STEP_MADE 2
+
+/**
+ * The tool in use changed (`tool`, `temporary`).
+ */
+#define BK_IMG_TOOL_EVENT_TOOL_CHANGED 3
+
+/**
+ * The cursor changed (`cursor`, `cursor_shape`).
+ */
+#define BK_IMG_TOOL_EVENT_CURSOR_CHANGED 4
+
+/**
+ * The current layer changed (`layer`).
+ */
+#define BK_IMG_TOOL_EVENT_LAYER_CHOSEN 5
+
+/**
+ * The view's guides changed.
+ */
+#define BK_IMG_TOOL_EVENT_GUIDES_CHANGED 6
+
+/**
+ * The view's zoom, origin, rotation or flip changed.
+ */
+#define BK_IMG_TOOL_EVENT_VIEW_CHANGED 7
+
+/**
+ * The options changed.
+ */
+#define BK_IMG_TOOL_EVENT_OPTIONS_CHANGED 8
+
+/**
+ * A gesture could not be done: why in `text`.
+ */
+#define BK_IMG_TOOL_EVENT_REFUSED 9
+
+/**
+ * The eyedropper picked `color` (codes at the document's depth), for the background colour when `background`.
+ */
+#define BK_IMG_TOOL_EVENT_COLOR_PICKED 10
+
+/**
+ * The foreground or background colour changed otherwise.
+ */
+#define BK_IMG_TOOL_EVENT_COLORS_CHANGED 11
+
+/**
+ * The text tool wants text (`bk_img_tools_set_text`): for text layer `layer` (its text now in `text`), or a new
+ * one at canvas point (`x`, `y`) when `layer` is 0.
+ */
+#define BK_IMG_TOOL_EVENT_TEXT_WANTED 12
+
+/**
+ * `bk_img_tools_cursor`: the usual arrow.
+ */
+#define BK_IMG_TOOL_CURSOR_ARROW 0
+
+/**
+ * A thin cross.
+ */
+#define BK_IMG_TOOL_CURSOR_CROSSHAIR 1
+
+/**
+ * A cross with a plus (adding to the selection).
+ */
+#define BK_IMG_TOOL_CURSOR_CROSSHAIR_ADD 2
+
+/**
+ * With a minus.
+ */
+#define BK_IMG_TOOL_CURSOR_CROSSHAIR_SUBTRACT 3
+
+/**
+ * With an x.
+ */
+#define BK_IMG_TOOL_CURSOR_CROSSHAIR_INTERSECT 4
+
+/**
+ * Moving.
+ */
+#define BK_IMG_TOOL_CURSOR_MOVE 5
+
+/**
+ * An open hand.
+ */
+#define BK_IMG_TOOL_CURSOR_GRAB 6
+
+/**
+ * A closed hand.
+ */
+#define BK_IMG_TOOL_CURSOR_GRABBING 7
+
+/**
+ * A magnifier with a plus.
+ */
+#define BK_IMG_TOOL_CURSOR_ZOOM_IN 8
+
+/**
+ * With a minus.
+ */
+#define BK_IMG_TOOL_CURSOR_ZOOM_OUT 9
+
+/**
+ * Turning the view.
+ */
+#define BK_IMG_TOOL_CURSOR_ROTATE 10
+
+/**
+ * Left and right.
+ */
+#define BK_IMG_TOOL_CURSOR_RESIZE_EW 11
+
+/**
+ * Up and down.
+ */
+#define BK_IMG_TOOL_CURSOR_RESIZE_NS 12
+
+/**
+ * Along the top-left to bottom-right diagonal.
+ */
+#define BK_IMG_TOOL_CURSOR_RESIZE_NWSE 13
+
+/**
+ * Along the top-right to bottom-left diagonal.
+ */
+#define BK_IMG_TOOL_CURSOR_RESIZE_NESW 14
+
+/**
+ * Nothing can be done here.
+ */
+#define BK_IMG_TOOL_CURSOR_NOT_ALLOWED 15
+
+/**
+ * A painting tool (its outline is drawn as an overlay).
+ */
+#define BK_IMG_TOOL_CURSOR_BRUSH 16
+
+/**
+ * The eyedropper.
+ */
+#define BK_IMG_TOOL_CURSOR_EYEDROPPER 17
+
+/**
+ * The paint bucket.
+ */
+#define BK_IMG_TOOL_CURSOR_FILL 18
+
+/**
+ * Placing text.
+ */
+#define BK_IMG_TOOL_CURSOR_TEXT 19
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -4234,6 +4550,11 @@ typedef struct BkImgScript BkImgScript;
  * profile's file) takes the raster or bytes added under that name. Free with `bk_img_sources_free`.
  */
 typedef struct BkImgSources BkImgSources;
+
+/**
+ * A tool controller. Free with `bk_img_tools_free`.
+ */
+typedef struct BkImgTools BkImgTools;
 
 /**
  * A canvas view. Free with `bk_img_view_free` (which stops its drawing and waits for its thread).
@@ -8051,6 +8372,201 @@ typedef struct {
    */
   uint64_t groups_reused;
 } BkImgCacheStats;
+
+/**
+ * Where a pointer was, and when.
+ */
+typedef struct {
+  /**
+   * Logical pixels of the view (sub-pixel), its top-left corner at (0, 0).
+   */
+  double x;
+  /**
+   * See `x`.
+   */
+  double y;
+  /**
+   * Seconds on the caller's clock.
+   */
+  double time;
+  /**
+   * Pen pressure, 0 to 1 (read from pens only).
+   */
+  float pressure;
+  /**
+   * Tilt in degrees along x and y (-90 to 90).
+   */
+  float tilt[2];
+} BkImgToolSample;
+
+/**
+ * An event for `bk_img_tools_event`: `kind` (`BK_IMG_INPUT_*`) says which fields are read.
+ */
+typedef struct {
+  /**
+   * `BK_IMG_INPUT_*`.
+   */
+  uint32_t kind;
+  /**
+   * Which pointer (a mouse is 0).
+   */
+  uint32_t pointer;
+  /**
+   * `BK_IMG_DEVICE_*` (down and move).
+   */
+  uint32_t device;
+  /**
+   * `BK_IMG_BUTTON_*` (down and up).
+   */
+  uint32_t button;
+  /**
+   * The buttons held, bits 1, 2 and 4 (move).
+   */
+  uint32_t buttons;
+  /**
+   * `BK_UI_MOD_*` bits held (every kind but leave and the interruptions).
+   */
+  uint32_t mods;
+  /**
+   * The samples: one for down and up, 1 to 65536 for a move.
+   */
+  const BkImgToolSample *samples;
+  /**
+   * How many.
+   */
+  size_t sample_count;
+  /**
+   * The wheel's amounts (right and down positive).
+   */
+  double dx;
+  /**
+   * See `dx`.
+   */
+  double dy;
+  /**
+   * 1 if the amounts are lines (a mouse's notches), 0 for logical pixels.
+   */
+  int32_t lines;
+  /**
+   * Where the pointer is for the wheel (logical pixels).
+   */
+  double x;
+  /**
+   * See `x`.
+   */
+  double y;
+  /**
+   * `BK_K_*` for a key.
+   */
+  int32_t key;
+  /**
+   * 1 down, 0 up.
+   */
+  int32_t down;
+  /**
+   * 1 for a repeat of a key held down.
+   */
+  int32_t repeat;
+  /**
+   * The key's time, on the samples' clock (number keys need it).
+   */
+  double time;
+} BkImgToolInput;
+
+/**
+ * An event from `bk_img_tools_poll`: `kind` (`BK_IMG_TOOL_EVENT_*`) says which fields are set; the rest are 0.
+ */
+typedef struct {
+  /**
+   * `BK_IMG_TOOL_EVENT_*`.
+   */
+  uint32_t kind;
+  /**
+   * The tool now in use (`BK_IMG_TOOL_*`).
+   */
+  uint32_t tool;
+  /**
+   * 1 if a held key chose it.
+   */
+  int32_t temporary;
+  /**
+   * The cursor (`BK_IMG_TOOL_CURSOR_*`).
+   */
+  uint32_t cursor;
+  /**
+   * The nearest `BK_CURSOR_*` shape.
+   */
+  uint32_t cursor_shape;
+  /**
+   * A layer id (0: none).
+   */
+  uint64_t layer;
+  /**
+   * A colour's codes (picked, or the status's).
+   */
+  uint16_t color[4];
+  /**
+   * 1 if the colour picked went to the background colour.
+   */
+  int32_t background;
+  /**
+   * A canvas point: the status's position, the text's place.
+   */
+  double x;
+  /**
+   * See `x`.
+   */
+  double y;
+  /**
+   * UTF-8 text (a step's name, a refusal's reason, a text layer's text), `text_len` bytes and a NUL; valid until
+   * the next poll or the controller is freed.
+   */
+  const char *text;
+  /**
+   * Its length in bytes.
+   */
+  size_t text_len;
+  /**
+   * The status: 1 when `x`, `y` hold the canvas point under the pointer.
+   */
+  int32_t has_position;
+  /**
+   * 1 when `pixel_x`, `pixel_y` hold the canvas pixel under it.
+   */
+  int32_t has_pixel;
+  /**
+   * See `has_pixel`.
+   */
+  int64_t pixel_x;
+  /**
+   * See `has_pixel`.
+   */
+  int64_t pixel_y;
+  /**
+   * 1 when `color` holds the merged image's codes there.
+   */
+  int32_t has_color;
+  /**
+   * 1 when `sel_*` hold the selection's bounds (or the marquee's box).
+   */
+  int32_t has_selection;
+  /**
+   * See `has_selection`.
+   */
+  int64_t sel_x;
+  /**
+   * See `has_selection`.
+   */
+  int64_t sel_y;
+  /**
+   * See `has_selection`.
+   */
+  uint32_t sel_w;
+  /**
+   * See `has_selection`.
+   */
+  uint32_t sel_h;
+} BkImgToolEvent;
 
 #if defined(BK_WINDOW)
 /**
@@ -18536,6 +19052,48 @@ int32_t bk_img_view_set_settings(BkImgView *view,
                                  size_t len);
 
 /**
+ * The view's rotation in degrees, clockwise, from 0 up to 360 (3c1: the view turns about its centre).
+ */
+int32_t bk_img_view_rotation(const BkImgView *view,
+                             double *degrees);
+
+/**
+ * Turns the view to `degrees` clockwise (taken modulo 360) about its centre, keeping the canvas point there; quarter
+ * turns are exact, others sample the view's plane bilinearly. Fails for a value that is not finite.
+ */
+int32_t bk_img_view_set_rotation(BkImgView *view,
+                                 double degrees);
+
+/**
+ * 1 if the view shows the canvas mirrored left to right, else 0.
+ */
+int32_t bk_img_view_flipped(const BkImgView *view);
+
+/**
+ * Mirrors the view left to right (`on` not 0) or not, about its centre.
+ */
+int32_t bk_img_view_set_flip(BkImgView *view, int32_t on);
+
+/**
+ * The shapes drawn over the canvas (a tool controller sets them) as JSON text, in a buffer to free with
+ * `bk_buffer_free`: an array of `{"path": {"points": [[x, y], ...], "closed": true, "line": ...}}`,
+ * `{"ellipse": {"rect": [x, y, w, h], "line": ...}}`, `{"handle": {"at": [x, y], "kind": "square" | "round", "hot":
+ * true}}` and `{"shade": {"points": [...]}}` in canvas coordinates, a line being `"ants"`, `"contrast"` or
+ * `{"solid": [r, g, b, a]}` (`closed`, `kind` and `hot` left out when false or square).
+ */
+int32_t bk_img_view_overlay(const BkImgView *view,
+                            uint8_t **data,
+                            size_t *len);
+
+/**
+ * Sets the shapes drawn over the canvas from JSON text as `bk_img_view_overlay` gives it (`len` bytes; null or
+ * empty: none). Fails, changing nothing, for bad text or more than 2^20 points in all.
+ */
+int32_t bk_img_view_set_overlay(BkImgView *view,
+                                const char *text,
+                                size_t len);
+
+/**
  * The ants' phase, 0 to 7.
  */
 int32_t bk_img_view_ants_phase(const BkImgView *view, uint8_t *phase);
@@ -18726,6 +19284,202 @@ int32_t bk_img_renderer_render_level(BkImgRenderer *renderer,
                                      const BkImgRect *rect,
                                      const BkImgControl *control,
                                      BkImgRaster **raster);
+
+/**
+ * Makes a controller: the move tool, default options, no current layer, black on white, the native platform. Free
+ * with `bk_img_tools_free`.
+ */
+int32_t bk_img_tools_new(BkImgTools **tools);
+
+/**
+ * Frees a controller (null is fine). A gesture under way is left as it is (finish or cancel it first).
+ */
+int32_t bk_img_tools_free(BkImgTools *tools);
+
+/**
+ * How many controller handles are live (for leak checks).
+ */
+size_t bk_img_tools_live_handles(void);
+
+/**
+ * Sets the platform whose primary modifier the controller follows (`BK_UI_PLATFORM_*`).
+ */
+int32_t bk_img_tools_set_platform(BkImgTools *tools, uint32_t platform);
+
+/**
+ * Handles one event: what it does to the document's history and the view, the overlay set on the view, and
+ * events queued for `bk_img_tools_poll`. Fails, changing nothing, for values out of range (positions past 1e9,
+ * pressures outside 0 to 1, more than 65536 samples, unknown kinds) or a document whose history is off; what a tool
+ * cannot do is a `BK_IMG_TOOL_EVENT_REFUSED`.
+ */
+int32_t bk_img_tools_event(BkImgTools *tools,
+                           BkImgDoc *doc,
+                           BkImgView *view,
+                           const BkImgToolInput *input);
+
+/**
+ * The next event: 1 with it in `*event` (its text valid until the next poll), or 0 when there is none.
+ */
+int32_t bk_img_tools_poll(BkImgTools *tools,
+                          BkImgToolEvent *event);
+
+/**
+ * The tool chosen (`tool`) and the tool in use (`active`, a temporary one while its key is held); nulls skipped.
+ */
+int32_t bk_img_tools_tool(const BkImgTools *tools,
+                          uint32_t *tool,
+                          uint32_t *active);
+
+/**
+ * Chooses a tool (`BK_IMG_TOOL_*`), finishing a gesture under way first.
+ */
+int32_t bk_img_tools_set_tool(BkImgTools *tools, BkImgDoc *doc, BkImgView *view, uint32_t tool);
+
+/**
+ * Ends the gesture under way as if it finished where it was (a session committed, a gradient kept).
+ */
+int32_t bk_img_tools_finish(BkImgTools *tools, BkImgDoc *doc, BkImgView *view);
+
+/**
+ * Cancels the gesture under way (its step cancelled, the view put back).
+ */
+int32_t bk_img_tools_cancel(BkImgTools *tools, BkImgDoc *doc, BkImgView *view);
+
+/**
+ * 1 if a gesture is under way (a step may be open), else 0.
+ */
+int32_t bk_img_tools_busy(const BkImgTools *tools);
+
+/**
+ * Runs a command by name (`len` bytes: `"tool.brush"`, `"view.fit"`, ...; the list is `Tools::commands`'s in
+ * `docs/editor.md`): 1 in `*ran`, or 0 for a name it does not know.
+ */
+int32_t bk_img_tools_run_command(BkImgTools *tools,
+                                 BkImgDoc *doc,
+                                 BkImgView *view,
+                                 const char *name,
+                                 size_t len,
+                                 int32_t *ran);
+
+/**
+ * Adds the controller's commands to `ui` (ones it already has are kept) and binds their default shortcuts in the
+ * scope of widget `scope_widget` (0: global) to those that have none there.
+ */
+int32_t bk_img_tools_install(BkUi *ui,
+                             uint32_t scope_widget);
+
+/**
+ * The options and presets as text (`brightkiln tools 1`, one `group.key = value` a line), in a buffer to free with
+ * `bk_buffer_free`.
+ */
+int32_t bk_img_tools_options(const BkImgTools *tools,
+                             uint8_t **data,
+                             size_t *len);
+
+/**
+ * Sets the options and presets from text (`len` bytes; keys left out take their defaults). All or nothing: an
+ * error names the line.
+ */
+int32_t bk_img_tools_set_options(BkImgTools *tools,
+                                 const char *text,
+                                 size_t len);
+
+/**
+ * Applies the preset named by `len` bytes (its tool's options set, that tool chosen): 1 in `*applied`, or 0 when
+ * there is no such preset.
+ */
+int32_t bk_img_tools_apply_preset(BkImgTools *tools,
+                                  const char *name,
+                                  size_t len,
+                                  int32_t *applied);
+
+/**
+ * The current layer's id (0: none).
+ */
+int32_t bk_img_tools_layer(const BkImgTools *tools, uint64_t *layer);
+
+/**
+ * Sets the current layer (0: none).
+ */
+int32_t bk_img_tools_set_layer(BkImgTools *tools, uint64_t layer);
+
+/**
+ * 1 if the painting tools work on the current layer's mask, else 0.
+ */
+int32_t bk_img_tools_mask(const BkImgTools *tools);
+
+/**
+ * Makes the painting tools work on the current layer's mask (not 0) or its pixels.
+ */
+int32_t bk_img_tools_set_mask(BkImgTools *tools, int32_t on);
+
+/**
+ * The foreground and background colours, straight RGBA from 0 to 1 (four floats each; nulls skipped).
+ */
+int32_t bk_img_tools_colors(const BkImgTools *tools,
+                            float *fg,
+                            float *bg);
+
+/**
+ * Sets the foreground and background colours (four floats each, clamped to 0 to 1; null keeps one). Nothing
+ * changes when a value is not finite.
+ */
+int32_t bk_img_tools_set_colors(BkImgTools *tools,
+                                const float *fg,
+                                const float *bg);
+
+/**
+ * Gives the text the last `BK_IMG_TOOL_EVENT_TEXT_WANTED` asked for (`len` bytes of UTF-8): a new text layer, or
+ * the text layer's new text. Fails when no text is wanted or the text cannot be held (control characters other
+ * than `\n`).
+ */
+int32_t bk_img_tools_set_text(BkImgTools *tools,
+                              BkImgDoc *doc,
+                              BkImgView *view,
+                              const char *text,
+                              size_t len);
+
+/**
+ * The cursor the tool wants (`BK_IMG_TOOL_CURSOR_*`) and its nearest `BK_CURSOR_*` shape (nulls skipped).
+ */
+int32_t bk_img_tools_cursor(const BkImgTools *tools,
+                            uint32_t *cursor,
+                            uint32_t *shape);
+
+/**
+ * Starts drawing what the view should show of the document: a free transform's preview while one is under way,
+ * else the document (as `bk_img_view_update` does).
+ */
+int32_t bk_img_tools_update_view(const BkImgTools *tools,
+                                 const BkImgDoc *doc,
+                                 BkImgView *view);
+
+/**
+ * The points of the last stroke the brush or eraser painted, as `x, y, pressure` floats: at most `cap` points into
+ * `points` (`3 · cap` floats), and how many there are in `count` (`cap` 0 to count them).
+ */
+int32_t bk_img_tools_last_stroke(const BkImgTools *tools,
+                                 float *points,
+                                 size_t cap,
+                                 size_t *count);
+
+/**
+ * A gradient under way: 1 with its ends (`x0, y0, x1, y1`, canvas) in `ends`, or 0 when there is none.
+ */
+int32_t bk_img_tools_gradient_ends(const BkImgTools *tools,
+                                   double *ends);
+
+/**
+ * A free transform under way: 1 with its box's corners (top left, then clockwise: eight doubles) in `quad`, or 0.
+ */
+int32_t bk_img_tools_transform_quad(const BkImgTools *tools,
+                                    double *quad);
+
+/**
+ * A crop box under way: 1 with its centre, width, height and turn (degrees) in `crop` (five doubles), or 0.
+ */
+int32_t bk_img_tools_crop_box(const BkImgTools *tools,
+                              double *crop);
 
 #if defined(BK_GPU)
 /**
