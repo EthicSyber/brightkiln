@@ -40,6 +40,7 @@ impl Tools {
             open: false,
             dragged: false,
             before: state_of(doc),
+            text: false,
         });
     }
 
@@ -99,7 +100,14 @@ impl Tools {
     }
 
     pub(super) fn move_up(&mut self, hist: &mut History, g: Gesture) {
-        let Gesture::Moving { start, what, open, dragged, before, .. } = g else { return };
+        let Gesture::Moving { start, what, open, dragged, before, text, .. } = g else { return };
+        if text && !dragged {
+            // the text tool's click on a text layer: its text is wanted
+            if let Moved::Layer(id) = what {
+                self.text_wanted(hist, Some(id), start);
+            }
+            return;
+        }
         if open {
             let _ = hist.end();
             if state_of(hist.document()) != before {

@@ -50,6 +50,7 @@ impl Tools {
                 open: false,
                 dragged: false,
                 before,
+                text: false,
             });
             return;
         }

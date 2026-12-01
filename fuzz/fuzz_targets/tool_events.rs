@@ -1,5 +1,6 @@
 #![no_main]
-//! The tool controller (0.34 3c1, 3c2: free transform and crop): fuzzed sequences of pointer, pen, wheel, key, modifier and interruption events,
+//! The tool controller (0.34 3c1, 3c2: free transform and crop; 3c3: brush, eraser, eyedropper, fill, gradient,
+//! text): fuzzed sequences of pointer, pen, wheel, key, modifier and interruption events,
 //! commands, tool and option changes, through views of fuzzed scale, zoom, rotation and mirror. Every event is
 //! taken (the values are in range), no step is left open between gestures, the overlay draws, a script recorded
 //! from the start plays back to the same document, and undoing every step gets the first document back.
@@ -7,14 +8,14 @@
 mod doc_fix;
 
 use brightkiln::actions::Mods;
-use brightkiln::imaging::doc::tools::{Button, Device, Input, Sample, Tool, Tools};
+use brightkiln::imaging::doc::tools::{Button, Device, Input, PressureCurve, Sample, Tool, Tools};
 use brightkiln::imaging::doc::{Guide, History, PlayOptions, View};
 use brightkiln::imaging::Depth;
-use brightkiln::keys::{BK_K_BACKSPACE, BK_K_DOWN, BK_K_ESCAPE, BK_K_LEFT, BK_K_RETURN, BK_K_SPACE};
+use brightkiln::keys::{BK_K_0, BK_K_BACKSPACE, BK_K_DOWN, BK_K_ESCAPE, BK_K_LEFT, BK_K_RETURN, BK_K_SPACE};
 use brightkiln::ui::Platform;
 use libfuzzer_sys::fuzz_target;
 
-const COMMANDS: [&str; 24] = [
+const COMMANDS: [&str; 39] = [
     "tool.move",
     "tool.marquee",
     "tool.marquee_shape",
@@ -25,6 +26,21 @@ const COMMANDS: [&str; 24] = [
     "tool.zoom",
     "tool.rotate_view",
     "tool.crop",
+    "tool.brush",
+    "tool.eraser",
+    "tool.eyedropper",
+    "tool.fill_group",
+    "tool.fill_cycle",
+    "tool.fill",
+    "tool.gradient",
+    "tool.text",
+    "brush.smaller",
+    "brush.larger",
+    "brush.softer",
+    "brush.harder",
+    "color.swap",
+    "color.reset",
+    "edit.paint_mask",
     "edit.free_transform",
     "view.zoom_in",
     "view.zoom_out",
@@ -110,9 +126,10 @@ fuzz_target!(|data: &[u8]| {
                 mods,
             },
             9 => {
-                let key = [BK_K_SPACE, BK_K_ESCAPE, BK_K_RETURN, BK_K_BACKSPACE, BK_K_LEFT, BK_K_DOWN, 0, 300]
-                    [a as usize % 8];
-                Input::Key { key, down: b & 1 == 1, repeat: b & 2 == 2, mods }
+                let key = [BK_K_SPACE, BK_K_ESCAPE, BK_K_RETURN, BK_K_BACKSPACE, BK_K_LEFT, BK_K_DOWN, 0, 300, BK_K_0]
+                    [a as usize % 9];
+                let key = if key == BK_K_0 { BK_K_0 + (b >> 2) as i32 % 10 } else { key };
+                Input::Key { key, down: b & 1 == 1, repeat: b & 2 == 2, time: t, mods }
             }
             10 => Input::Mods(mods),
             11 => [Input::Leave, Input::FocusLost, Input::Deactivated, Input::ModalOpened][a as usize % 4].clone(),
@@ -124,6 +141,17 @@ fuzz_target!(|data: &[u8]| {
                 tools.set_tool_with(&mut hist, &mut view, Tool::ALL[a as usize % Tool::ALL.len()]);
                 let id = if ids.is_empty() { None } else { Some(ids[b as usize % ids.len()]) };
                 tools.set_layer(id);
+                tools.set_mask(c & 1 == 1);
+                if c & 2 == 2 {
+                    tools
+                        .set_foreground([a as f32 / 255.0, b as f32 / 255.0, c as f32 / 255.0, (a ^ b) as f32 / 255.0])
+                        .unwrap();
+                }
+                // text the tool asked for (an error when none is wanted, or the layer went away)
+                if c & 4 == 4 {
+                    let text = ["", "a", "Hi\nthere", "x\u{7}"][(c >> 3) as usize % 4];
+                    let _ = tools.set_text(&mut hist, &mut view, text);
+                }
                 continue;
             }
             14 => {
@@ -136,6 +164,19 @@ fuzz_target!(|data: &[u8]| {
                 o.wand.tolerance = b as f32;
                 o.general.drag_threshold = (c % 8) as f64;
                 o.crop.delete = c & 8 == 8;
+                o.brush.size = 0.5 + (b % 64) as f32 * 1.5;
+                o.brush.smoothing = (a % 5) as f64 * 12.0;
+                o.brush.curves = c & 16 == 16;
+                o.brush.size_pressure = (c % 3) as f32 / 2.0;
+                o.eraser.size = 0.5 + (a % 40) as f32;
+                o.eraser.curves = c & 32 == 32;
+                o.eyedropper.size = [1, 3, 5][a as usize % 3];
+                o.eyedropper.merged = b & 1 == 1;
+                o.fill.merged = b & 2 == 2;
+                o.fill.contiguous = b & 4 == 4;
+                o.gradient.reverse = c & 64 == 64;
+                o.pen.pressure = PressureCurve::new(&[(0.0, 0.0), (a as f32 / 256.0, b as f32 / 512.0), (1.0, 1.0)])
+                    .unwrap_or_default();
                 tools.set_options(o).unwrap();
                 continue;
             }

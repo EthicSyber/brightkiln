@@ -689,6 +689,38 @@
   `tool_events` with both.
 - Roadmap: Web Kiln divided into I to V; HTML, CSS and URLs as data (I) and pages and sites from code (II) brought
   forward to 0.37 and 0.38; later versions renumbered.
+- **Image editor**, piece 3c3: painting in the tool controller. New tools: `Tool::Brush` (B) and `Tool::Eraser` (E)
+  paint the current layer's pixels, or its mask (`Tools::set_mask`, `edit.paint_mask`), as a live stroke, one
+  `stroke_add` per event (only the tiles touched change, so a view redraws only the chunks over them) and one
+  `"brush"` / `"eraser"` step on release holding the stroke's points (a script plays them back to the same pixels);
+  the pointer's samples go through a pulled-string stabiliser (`BrushOptions::smoothing`, logical pixels, 0 to 100)
+  and centripetal Catmull-Rom curves (`curves`; steps of at most a quarter of the brush's size, one point of lag,
+  the tail drawn to the real end on release), deterministic from the events alone; a pen's pressure goes through
+  `PenOptions::pressure`, a `PressureCurve` of 2 to 8 points (Fritsch-Carlson's monotone cubic, the identity by
+  default), mice pressing fully, tilt carried but not read; a pen's eraser end is the eraser, with its own options,
+  while its events come; Shift+click draws a line on from the last stroke's end; the overlay shows the brush's
+  outline at the pointer (`OverlayLine::Contrast`; a cross under 4 logical pixels). An interruption keeps a stroke
+  as painted so far, Escape drops it. `Tool::Eyedropper` (I; Alt held with a painting tool) picks the foreground
+  colour (Alt: the background) through `Document::pick` (1, 3 or 5 pixels a side, merged or the current layer),
+  `ToolEvent::ColorPicked` giving codes at the document's depth; `Tools::foreground` / `background` and their
+  setters, `color.swap` (X) and `color.reset` (D), `ToolEvent::ColorsChanged`. `Tool::Fill` (a `"fill"` step:
+  tolerance, contiguous, diagonal, merged, opacity, blend mode) and `Tool::Gradient` (G and Shift+G between them):
+  a gradient is drawn as it is dragged in a step held open and drawn again from the start at each change; once
+  released its ends stay as handles to drag (Shift snaps the angle on the screen), and Enter, a press away, a tool
+  chosen or `finish` keep it as one `"gradient"` step, Escape or undo drop it (`Tools::gradient_ends`; kinds,
+  spread, stops `fg_bg` or `fg_clear`, reverse). `Tool::Text` (T): a click asks the app for text
+  (`ToolEvent::TextWanted`) for a text layer clicked (a drag moves it) or a new one at the point, given with
+  `Tools::set_text` (`"add text"` above the current layer with the text options and the foreground colour, or
+  `"edit text"`). Keys: [ and ] the size, Shift+[ and ] the hardness, number keys the opacity (two within
+  `GeneralOptions::digit_time` an exact percent: `Input::Key` gains `time`, `Input::key_at`). Options text groups
+  `brush`, `eraser`, `eyedropper`, `fill`, `gradient`, `text`, `pen`, with presets for each tool;
+  `Tools::last_stroke`; `ToolCursor::Brush`, `Eyedropper`, `Fill`, `Text`. A stroke latency bench
+  (`tests/imaging_doc_tools_bench.rs`, ignored). Tests: each tool by scripted events against the commands it should
+  make, at every scale, zoom, turn and mirror; the stabiliser and curves against a reference of their rule; the
+  pressure curve against Fritsch-Carlson written again; the eraser end, Shift+click, interruptions, Escape, keys,
+  options text, scripts played back, hostile values; fuzz `tool_events` with every new tool, command and option.
+- **Fixed** (found by 3c3): `Tools::apply_preset` did nothing for a crop preset (its options were read but not
+  applied, and it returned false).
 
 ## 0.33.0 (2026-11-25)
 

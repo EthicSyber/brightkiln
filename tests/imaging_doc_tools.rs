@@ -845,7 +845,7 @@ fn the_wheel_and_temporary_tools() {
     r.events();
     r.send(Input::key(BK_K_SPACE, true, N));
     assert_eq!(r.tools.active_tool(), Tool::Pan);
-    r.send(Input::Key { key: BK_K_SPACE, down: true, repeat: true, mods: N });
+    r.send(Input::Key { key: BK_K_SPACE, down: true, repeat: true, time: 0.0, mods: N });
     assert_eq!(r.tools.cursor(), ToolCursor::Grab);
     // released during a drag: back once the drag ends
     r.send(Input::press(100.0, 100.0, 0.0, N));
@@ -1126,7 +1126,7 @@ fn hostile_values_change_nothing() {
         Input::release(1e9, 1e9, 2.0, N),
         Input::Wheel { dx: 1e9, dy: -1e9, lines: true, x: 1e9, y: 0.0, mods: Mods::CTRL },
         Input::Wheel { dx: 1e9, dy: -1e9, lines: false, x: 1e9, y: 0.0, mods: Mods::CTRL },
-        Input::Key { key: -5, down: true, repeat: false, mods: Mods::ALL },
+        Input::Key { key: -5, down: true, repeat: false, time: 0.0, mods: Mods::ALL },
     ] {
         r.send(e);
     }

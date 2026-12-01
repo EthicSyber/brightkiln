@@ -254,9 +254,24 @@ module others will reuse.
   `drag_end` ends a session's drag only; `interrupt` puts it back (`session_undrag`).
 - `options.rs`: the option structs, `ToolSettings` and its text (`keys` writes a group, `set` reads one key with its
   limits; `ToolOptions::check` runs every value through `set`).
+- 3c3: `brush.rs` (`Live` in `Gesture::Stroke`: `stroke_down` begins the history's live stroke, `stroke_to` runs
+  every sample of an event through the `Smoother` and gives the points in one `stroke_add`, `stroke_up` adds the
+  tail and ends it; `paint` ends the stroke when the history refuses points; `brush_overlay`; `size_step`),
+  `smooth.rs` (`Smoother`: the string's end, the control points and the segments drawn; `catmull` by the
+  Barry-Goldman pyramid; `monotone` for `PressureCurve::apply`), `fills.rs` (`Gesture::Pick` and `pick_at`;
+  `fill_click`; `Grad` in `Gesture::Gradient`, its `redraw` cancelling the open step and drawing again, `regrad`
+  after colour and opacity changes, `grad_undrag` for interruptions, `grad_commit` ending the step; `text_down`
+  reusing `Gesture::Moving` with `text: true`, `text_wanted`, `set_text` / `put_text` against `TextFor`).
+  `mod.rs` keeps the colours, the mask flag, the last stroke's end and points, the pending digit, the fill group's
+  last tool, the text target and the last sample's pressure (after the curve; `pressure_of`, `device` for the pen's
+  eraser end, `Hold::Alt` / `Hold::PenEraser`, `digit_key`, `paint_target`). Moves with a stroke under way go to
+  `stroke_to` with all their samples at once (one `stroke_add` per event); other gestures take them one by one.
 - Tests: `tests/imaging_doc_tools.rs` (a `Rig` holds the controller, the history, a second history the expected
   commands go to, and the view; `check` compares the documents and undoes and redoes; the turned-view reference
-  renders an unturned view of the plane with a margin and samples it by the rule); fuzz `tool_events`.
+  renders an unturned view of the plane with a margin and samples it by the rule); `tests/imaging_doc_tools_paint.rs`
+  (3c3: its own `Rig` noting the canvas points sent; strokes compared through `Tools::last_stroke` and given to the
+  second history; `reference` writes the stabiliser and curves again with Neville's form of the curve, `fc` the
+  monotone cubic); `tests/imaging_doc_tools_bench.rs` (`stroke_latency`, ignored); fuzz `tool_events`.
 
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 

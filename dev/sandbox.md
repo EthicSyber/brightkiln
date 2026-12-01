@@ -1003,3 +1003,23 @@ GitHub). None of this applies on the maintainer's Mac.
   minutes, no failure (corpus 1 502 units).
 - The 8 GB swap file and two worktrees' build dirs filled the disk (252 GB shown, about 22 GB free at the start):
   delete a finished tree's `target` before the next big build.
+
+## Painting in the tool controller (0.34, 3c3)
+
+- An `f32` option checked through text against `f64` limits refused its own lower limit (`0.01 as f32` is below
+  `0.01`): limits of `f32` fields are compared in `f32` (`number32`).
+- `View::set_origin(x, y)` puts canvas (0, 0) at view pixel `(x, y)`: to show canvas point `(1200, 1000)` at the
+  view's corner, the origin is `(-1200, -1000)` (the first bench run drew its stroke off the canvas, every event a
+  few microseconds).
+- The stroke latency bench (release, no LTO, 16 codegen units, 2 cores; ms per event, mean / median / p95):
+  8-bit size 10: 3.6 / 3.4 / 4.4 to tiles, 5.0 / 4.6 / 6.3 to the view's chunks; size 100: 3.3 / 3.7 / 6.8 and 4.6 /
+  5.1 / 9.5; size 500: 2.4 / 0 / 16.5 and 3.3 / 0 / 22.6 (a dab every 125 pixels); 16-bit about three times those.
+- Comparing smoothed strokes: tests read the points through `Tools::last_stroke` and give them to the second history
+  (so the documents compare exactly), and compare the points with a reference of the rule within 1e-3.
+- Debug timings (no default features, debug 0, 2 cores): `imaging_doc_tools_paint` about 5 s (23 tests); the whole
+  `cargo test` about 30 minutes; clippy in eight configurations about 14 minutes.
+- Fuzzing 3c3 (`cargo fuzz build -O` of all targets about 8 minutes with the 8 GB swap file): `tool_events` with
+  the painting tools, their commands and options did about 12 runs/s on 32 random seeds of 40 to 400 bytes
+  (`-max_len=1024`, `-timeout=30`): 7 579 runs in 10 minutes, no failure (corpus 1 777 units, rss under 600 MB).
+- 3c4 was written in a git worktree (`../bk2`, `CARGO_TARGET_DIR=/home/claude/t2`) while 3c3's checks ran; a test
+  added to 3c3 afterwards (the crop preset) went into both trees.

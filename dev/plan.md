@@ -275,7 +275,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    controller's core, the event model, commands, overlays, view rotation and flip, the view tools, the selection
    tools, the move tool and guides, fuzz `tool_events`: **Done**; 3c2 free transform (handles, perspective, a live
    preview) and crop with straighten: **Done**; 3c3 painting (brush and eraser with pen pressure through a curve and smoothed
-   strokes, the stroke latency bench), eyedropper, fill, gradient, text; 3c4 C, Python, the docs and the demo. 3c1
+   strokes, the stroke latency bench), eyedropper, fill, gradient, text: **Done** (from d174633); 3c4 C, Python, the
+   docs and the demo. 3c1
    and 3c2 in one chat, 3c3 and 3c4 in a fresh one. Choices made for 3c (from 4944b17): `Tools` holds no document or
    view (each call takes the `History` and the `View`), its events polled; view rotation and flip go into `View`
    (about its centre, the chunks unturned, the view sampling them bilinearly, quarter turns and mirrors exact, the
@@ -302,7 +303,25 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    alone; the pivot is carried with the box when it scales (not when moved or turned); the preview maps the layer
    bilinearly on every change (the whole layer); a crop box keeps whole-pixel sides and, unturned, whole-pixel
    corners; a straightening line turns the box by its angle to the nearer axis (within ±45°); several commands one
-   step through `change` (begin and end around them).
+   step through `change` (begin and end around them). Choices made for 3c3 and 3c4 (from d174633): two tarballs in
+   one chat; `Input::Key` gains `time` (`Input::key_at`; `Input::key` gives 0) and the number keys come as keys, not
+   shortcuts (two within `general.digit_time`, 0.6 s, an exact percent; `00` none, `0` 100%); a gradient stays open
+   after its drag with draggable ends (kept by Enter, a press away, a tool chosen or `finish`; Escape and undo drop
+   it; an interruption puts an end's drag back); the text tool makes no layer until there is text
+   (`TextWanted`, `Tools::set_text`); a pen's eraser end is a temporary eraser while events come from
+   `Device::Eraser` (hovering too), ending at another device's event or Leave; `Tools::set_mask` for painting
+   masks; smoothing 10 and curves on by default (smoothing 0 without curves is 2c1's straight lines, no lag); a
+   pressure curve of 2 to 8 points, x strictly up from 0 to 1, y never down; Shift+click lines. Made in 3c3:
+   `tools/brush.rs` (`Live`: the smoother, the layer, the last canvas point and pressure, the points given),
+   `tools/smooth.rs` (`Smoother`, `catmull`, `monotone`), `tools/fills.rs` (eyedropper, `fill_click`, `Grad`,
+   text); the stabiliser runs in canvas units with the string scaled by the canvas pixels a logical pixel spans at
+   the press (the view's map is a similarity, so it is the screen's rule); each curve segment is cut into at most
+   1024 steps; the release's own sample pressure is not used (pens report 0 there): the tail takes the last move's;
+   when the history refuses a stroke's points (past 2²⁴, or its limits) the stroke ends as painted with a
+   `Refused`; the brush's default `size_pressure` is 1 (mice press fully, so only pens change it); new text layers
+   sit above the current layer, named by their first line (32 characters), their origin on the pixel corner nearest
+   the click; brush sizes step 1, 2, 5, 10, 20, 50, 100 pixels as they grow; `f32` options are checked against
+   their limits in `f32`; `Tools::last_stroke` (tests compare points with it), `Tools::gradient_ends`.
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
    a cache, open and save dialogs).
@@ -621,7 +640,18 @@ Carried as they were at the release; the imaging points are where the editor may
   5a's options bar), no warp, skew by edges or flip handles; a crop box has no fixed ratio or size option and a
   straightened canvas box keeps the transparent corners (no largest inner box); the crop is not previewed turned (the
   box turns on the screen). Left open for 3c and later (not built): clone and heal, smudge, warp and liquify,
-  quick mask, editing text in place with an IME, rulers (5a).
+  quick mask, editing text in place with an IME, rulers and snapping to guides (5a), pinch and two-finger gestures
+  (zoom and turn), image brush tips in the controller.
+- 3c3: the controller paints round tips only (image tips need a brush library: 5a); pressure changes size and
+  opacity only, tilt and speed are not read. The stabiliser has no catch-up over time (nothing reads the clock), so a
+  pointer at rest leaves the string's length undrawn until it moves or lifts. A stroke's points are recorded as
+  given (a long smoothed stroke makes a long script, as in 2c1). The eyedropper reads `Document::pick` once per
+  move (the merged image through the render cache); it does not pick from outside the canvas or the app's other
+  windows. A gradient's stops come from the two colours only (no gradient editor), and an open gradient holds a step
+  open: the app finishes or cancels it before changing the history itself. Text is placed, edited as a whole string
+  through the app's field and moved; editing in place (a caret, IME) waits for 0.35. Shift+click lines join strokes
+  on one layer only and only from the last stroke this controller made. The bench's 500-pixel rows place a dab only
+  every 125 pixels, so most of their events paint nothing (read their mean).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

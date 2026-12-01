@@ -1,4 +1,4 @@
-# piece 3c2 (0.34): free transform and crop in the tool controller (Rust).
+# piece 3c3 (0.34): painting in the tool controller (Rust): brush, eraser, pen pressure, smoothing, eyedropper, fill, gradient, text.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -13,14 +13,15 @@ doc tools
 doc View
 doc Overlay
 test imaging_doc_tools
+test imaging_doc_tools_paint
 test imaging_doc_view
-test imaging_doc_cache
-test ffi_imaging_doc_view
-test imaging_doc_select
-test imaging_doc_xform
+test imaging_doc_paint
+test imaging_doc_fill
+test imaging_doc_text
 test imaging_doc_history
 test imaging_doc_script
 test editor_lab
+bench imaging_doc_tools_bench stroke_latency
 pytest test_imaging_doc_view.py
 pytest test_editor_lab.py
 pytest test_resample_reference.py

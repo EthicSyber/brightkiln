@@ -1,6 +1,8 @@
 //! Tool options and presets, and their text form (`brightkiln tools 1`).
 
 use super::Tool;
+use crate::imaging::composite::BlendMode;
+use crate::imaging::doc::{GradientKind, Spread, TextAlign};
 use crate::imaging::ImagingError;
 
 /// The shape the marquee draws.
@@ -110,6 +112,208 @@ impl Default for CropOptions {
     }
 }
 
+/// The brush's or the eraser's options (a round tip; see [`Brush`](crate::imaging::doc::Brush)).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct BrushOptions {
+    /// The diameter in canvas pixels (default 20; 0.5 to 4096).
+    pub size: f32,
+    /// How hard the edge is (default 1; 0 to 1).
+    pub hardness: f32,
+    /// The most a stroke covers (default 1; 0 to 1).
+    pub opacity: f32,
+    /// How much each dab adds (default 1; 0 to 1).
+    pub flow: f32,
+    /// The distance between dabs as a fraction of the diameter (default 0.25; 0.01 to 10).
+    pub spacing: f32,
+    /// How much a pen's pressure changes the diameter (default 1; 0 to 1). A mouse presses fully.
+    pub size_pressure: f32,
+    /// How much a pen's pressure changes the opacity (default 0; 0 to 1).
+    pub opacity_pressure: f32,
+    /// The brush's blend mode (default normal; the eraser has none).
+    pub blend: BlendMode,
+    /// The stabiliser's string, in logical pixels of the view (default 10; 0 to 100: none).
+    pub smoothing: f64,
+    /// Curves between the stabilised points (default true); with no smoothing and no curves the stroke goes
+    /// straight between the pointer's samples, with no lag.
+    pub curves: bool,
+}
+
+impl Default for BrushOptions {
+    fn default() -> BrushOptions {
+        BrushOptions {
+            size: 20.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            spacing: 0.25,
+            size_pressure: 1.0,
+            opacity_pressure: 0.0,
+            blend: BlendMode::Normal,
+            smoothing: 10.0,
+            curves: true,
+        }
+    }
+}
+
+/// The eyedropper's options.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct EyedropperOptions {
+    /// The square averaged: 1, 3 or 5 pixels a side (default 1).
+    pub size: u32,
+    /// Reads the merged image (default true) rather than the current layer's own pixels.
+    pub merged: bool,
+}
+
+impl Default for EyedropperOptions {
+    fn default() -> EyedropperOptions {
+        EyedropperOptions { size: 1, merged: true }
+    }
+}
+
+/// The paint bucket's options (see [`Fill`](crate::imaging::doc::Fill)).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct FillOptions {
+    /// The tolerance in 8-bit units (default 32; 0 to 255).
+    pub tolerance: f32,
+    /// Only pixels connected to the one clicked (default true).
+    pub contiguous: bool,
+    /// Connected through corners too (default false).
+    pub diagonal: bool,
+    /// Matches colours in the merged image (default false) rather than in the layer.
+    pub merged: bool,
+    /// The opacity (default 1; 0 to 1).
+    pub opacity: f32,
+    /// The blend mode (default normal).
+    pub blend: BlendMode,
+}
+
+impl Default for FillOptions {
+    fn default() -> FillOptions {
+        FillOptions {
+            tolerance: 32.0,
+            contiguous: true,
+            diagonal: false,
+            merged: false,
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+        }
+    }
+}
+
+/// The colours a gradient goes through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GradientStops {
+    /// From the foreground colour to the background colour.
+    #[default]
+    ForeBack,
+    /// From the foreground colour to the same colour transparent.
+    ForeClear,
+}
+
+/// The gradient tool's options (see [`Gradient`](crate::imaging::doc::Gradient)).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct GradientOptions {
+    /// Linear (default) or radial.
+    pub kind: GradientKind,
+    /// What it does past its ends (default pad).
+    pub spread: Spread,
+    /// Its colours (default foreground to background).
+    pub stops: GradientStops,
+    /// The colours the other way round (default false).
+    pub reverse: bool,
+    /// The opacity (default 1; 0 to 1).
+    pub opacity: f32,
+    /// The blend mode (default normal).
+    pub blend: BlendMode,
+}
+
+impl Default for GradientOptions {
+    fn default() -> GradientOptions {
+        GradientOptions {
+            kind: GradientKind::Linear,
+            spread: Spread::Pad,
+            stops: GradientStops::ForeBack,
+            reverse: false,
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+        }
+    }
+}
+
+/// The text tool's options: how new text layers are set (the built-in font, the foreground colour).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TextOptions {
+    /// The size in pixels per em (default 32; 0.5 to 4096).
+    pub size: f64,
+    /// Where lines start about the point clicked (default left).
+    pub align: TextAlign,
+    /// The line height as a factor of the font's (default 1; 0 to 16).
+    pub line_spacing: f64,
+    /// Antialiased (default true).
+    pub antialias: bool,
+}
+
+impl Default for TextOptions {
+    fn default() -> TextOptions {
+        TextOptions { size: 32.0, align: TextAlign::Left, line_spacing: 1.0, antialias: true }
+    }
+}
+
+/// How a pen's pressure is read: a monotone curve through 2 to 8 points (Fritsch-Carlson's tangents), from the
+/// pressure given (x) to the pressure used (y). The points' x go strictly up from 0 to 1 and their y (0 to 1) never
+/// go down. The default is the identity: (0, 0) and (1, 1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PressureCurve {
+    points: Vec<(f32, f32)>,
+}
+
+impl Default for PressureCurve {
+    fn default() -> PressureCurve {
+        PressureCurve { points: vec![(0.0, 0.0), (1.0, 1.0)] }
+    }
+}
+
+impl PressureCurve {
+    /// A curve through these points (checked as the type says).
+    pub fn new(points: &[(f32, f32)]) -> Result<PressureCurve, ImagingError> {
+        let ok = (2..=8).contains(&points.len())
+            && points.first().is_some_and(|p| p.0 == 0.0)
+            && points.last().is_some_and(|p| p.0 == 1.0)
+            && points.iter().all(|p| p.0.is_finite() && p.1.is_finite() && (0.0..=1.0).contains(&p.1))
+            && points.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 >= w[0].1);
+        if !ok {
+            return Err(ImagingError::invalid(
+                "a pressure curve has 2 to 8 points, x strictly up from 0 to 1, y from 0 to 1 never going down",
+            ));
+        }
+        Ok(PressureCurve { points: points.to_vec() })
+    }
+
+    /// Its points.
+    pub fn points(&self) -> &[(f32, f32)] {
+        &self.points
+    }
+
+    /// The pressure used for a pressure given (clamped to 0 to 1).
+    pub fn apply(&self, pressure: f32) -> f32 {
+        super::smooth::monotone(&self.points, pressure)
+    }
+}
+
+/// A pen's options.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct PenOptions {
+    /// The pressure curve (default the identity).
+    pub pressure: PressureCurve,
+}
+
 /// Options every tool shares. Distances are in logical pixels, times in the seconds of the events' clock.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -132,6 +336,8 @@ pub struct GeneralOptions {
     pub wheel_line: f64,
     /// The angles Shift snaps turns to, in degrees (default 15; 1 to 90).
     pub snap_angle: f64,
+    /// Two number keys this close in time set an exact opacity (default 0.6; 0 to 10).
+    pub digit_time: f64,
 }
 
 impl Default for GeneralOptions {
@@ -146,6 +352,7 @@ impl Default for GeneralOptions {
             guide_hit: 4.0,
             wheel_line: 40.0,
             snap_angle: 15.0,
+            digit_time: 0.6,
         }
     }
 }
@@ -166,6 +373,20 @@ pub struct ToolOptions {
     pub zoom: ZoomOptions,
     /// The crop tool's.
     pub crop: CropOptions,
+    /// The brush's.
+    pub brush: BrushOptions,
+    /// The eraser's (its `blend` is not used).
+    pub eraser: BrushOptions,
+    /// The eyedropper's.
+    pub eyedropper: EyedropperOptions,
+    /// The paint bucket's.
+    pub fill: FillOptions,
+    /// The gradient tool's.
+    pub gradient: GradientOptions,
+    /// The text tool's.
+    pub text: TextOptions,
+    /// A pen's.
+    pub pen: PenOptions,
     /// Every tool's.
     pub general: GeneralOptions,
 }
@@ -176,7 +397,7 @@ pub struct ToolOptions {
 pub struct Preset {
     /// Its name: 1 to 64 ASCII letters, digits, `_` or `-`, unique among the presets.
     pub name: String,
-    /// The tool it is for (one with options: the move tool, marquee, lasso, magic wand, zoom or crop).
+    /// The tool it is for (one with options: every tool but pan and rotate view).
     pub tool: Tool,
     /// The options; only the tool's own are used.
     pub options: ToolOptions,
@@ -210,14 +431,122 @@ pub(super) fn group(tool: Tool) -> Option<&'static str> {
         Tool::Wand => Some("wand"),
         Tool::Zoom => Some("zoom"),
         Tool::Crop => Some("crop"),
+        Tool::Brush => Some("brush"),
+        Tool::Eraser => Some("eraser"),
+        Tool::Eyedropper => Some("eyedropper"),
+        Tool::Fill => Some("fill"),
+        Tool::Gradient => Some("gradient"),
+        Tool::Text => Some("text"),
         _ => None,
     }
 }
 
 fn tool_of(group: &str) -> Option<Tool> {
-    [Tool::Move, Tool::Marquee, Tool::Lasso, Tool::Wand, Tool::Zoom, Tool::Crop]
-        .into_iter()
-        .find(|&t| self::group(t) == Some(group))
+    Tool::ALL.into_iter().find(|&t| self::group(t) == Some(group))
+}
+
+/// Blend modes by name, as the session text writes them.
+const BLENDS: [(BlendMode, &str); 19] = [
+    (BlendMode::Normal, "normal"),
+    (BlendMode::Multiply, "multiply"),
+    (BlendMode::Screen, "screen"),
+    (BlendMode::Overlay, "overlay"),
+    (BlendMode::Darken, "darken"),
+    (BlendMode::Lighten, "lighten"),
+    (BlendMode::ColorDodge, "color_dodge"),
+    (BlendMode::ColorBurn, "color_burn"),
+    (BlendMode::HardLight, "hard_light"),
+    (BlendMode::SoftLight, "soft_light"),
+    (BlendMode::Difference, "difference"),
+    (BlendMode::Exclusion, "exclusion"),
+    (BlendMode::Add, "add"),
+    (BlendMode::Subtract, "subtract"),
+    (BlendMode::Divide, "divide"),
+    (BlendMode::Hue, "hue"),
+    (BlendMode::Saturation, "saturation"),
+    (BlendMode::Color, "color"),
+    (BlendMode::Luminosity, "luminosity"),
+];
+
+fn blend_name(b: BlendMode) -> String {
+    BLENDS.iter().find(|e| e.0 == b).map_or("normal", |e| e.1).to_string()
+}
+
+fn blend(v: &str) -> Result<BlendMode, String> {
+    BLENDS.iter().find(|e| e.1 == v).map(|e| e.0).ok_or_else(|| format!("'{v}' is not a blend mode"))
+}
+
+/// Names of a few enums in the text.
+fn pick<T: Copy + PartialEq>(table: &[(T, &'static str)], v: &str, what: &str) -> Result<T, String> {
+    table.iter().find(|e| e.1 == v).map(|e| e.0).ok_or_else(|| {
+        let names: Vec<&str> = table.iter().map(|e| e.1).collect();
+        format!("'{v}' is not {what} ({})", names.join(", "))
+    })
+}
+
+fn name_of<T: Copy + PartialEq>(table: &[(T, &'static str)], v: T) -> String {
+    table.iter().find(|e| e.0 == v).map_or("", |e| e.1).to_string()
+}
+
+const KINDS: [(GradientKind, &str); 2] = [(GradientKind::Linear, "linear"), (GradientKind::Radial, "radial")];
+const SPREADS: [(Spread, &str); 3] = [(Spread::Pad, "pad"), (Spread::Repeat, "repeat"), (Spread::Reflect, "reflect")];
+const STOPS: [(GradientStops, &str); 2] = [(GradientStops::ForeBack, "fg_bg"), (GradientStops::ForeClear, "fg_clear")];
+const ALIGNS: [(TextAlign, &str); 3] =
+    [(TextAlign::Left, "left"), (TextAlign::Centre, "centre"), (TextAlign::Right, "right")];
+
+fn curve_text(c: &PressureCurve) -> String {
+    let v: Vec<String> = c.points.iter().map(|p| format!("{} {}", p.0, p.1)).collect();
+    v.join(", ")
+}
+
+fn curve(v: &str) -> Result<PressureCurve, String> {
+    let mut pts = Vec::new();
+    for part in v.split(',') {
+        let xy: Vec<&str> = part.split_whitespace().collect();
+        let [x, y] = xy.as_slice() else { return Err(format!("'{}' is not a point 'x y'", part.trim())) };
+        let n = |s: &str| s.parse::<f32>().map_err(|_| format!("'{s}' is not a number"));
+        pts.push((n(x)?, n(y)?));
+        if pts.len() > 8 {
+            break;
+        }
+    }
+    PressureCurve::new(&pts).map_err(|e| e.to_string())
+}
+
+fn brush_keys(o: &BrushOptions, eraser: bool) -> Vec<(&'static str, String)> {
+    let b = |v: bool| if v { "true".to_string() } else { "false".to_string() };
+    let mut v = vec![
+        ("size", num(o.size as f64)),
+        ("hardness", num(o.hardness as f64)),
+        ("opacity", num(o.opacity as f64)),
+        ("flow", num(o.flow as f64)),
+        ("spacing", num(o.spacing as f64)),
+        ("size_pressure", num(o.size_pressure as f64)),
+        ("opacity_pressure", num(o.opacity_pressure as f64)),
+    ];
+    if !eraser {
+        v.push(("blend", blend_name(o.blend)));
+    }
+    v.push(("smoothing", num(o.smoothing)));
+    v.push(("curves", b(o.curves)));
+    v
+}
+
+fn set_brush(o: &mut BrushOptions, eraser: bool, key: &str, v: &str) -> Result<(), String> {
+    match key {
+        "size" => o.size = number32(v, 0.5, 4096.0)?,
+        "hardness" => o.hardness = number32(v, 0.0, 1.0)?,
+        "opacity" => o.opacity = number32(v, 0.0, 1.0)?,
+        "flow" => o.flow = number32(v, 0.0, 1.0)?,
+        "spacing" => o.spacing = number32(v, 0.01, 10.0)?,
+        "size_pressure" => o.size_pressure = number32(v, 0.0, 1.0)?,
+        "opacity_pressure" => o.opacity_pressure = number32(v, 0.0, 1.0)?,
+        "blend" if !eraser => o.blend = blend(v)?,
+        "smoothing" => o.smoothing = number(v, 0.0, 100.0)?,
+        "curves" => o.curves = boolean(v)?,
+        _ => return Err(format!("unknown setting '{}.{key}'", if eraser { "eraser" } else { "brush" })),
+    }
+    Ok(())
 }
 
 fn name_ok(n: &str) -> bool {
@@ -246,6 +575,32 @@ fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
         "move" => vec![("auto_select", b(o.moving.auto_select)), ("groups", b(o.moving.groups))],
         "zoom" => vec![("scrubby", b(o.zoom.scrubby))],
         "crop" => vec![("delete", b(o.crop.delete))],
+        "brush" => brush_keys(&o.brush, false),
+        "eraser" => brush_keys(&o.eraser, true),
+        "eyedropper" => vec![("size", o.eyedropper.size.to_string()), ("merged", b(o.eyedropper.merged))],
+        "fill" => vec![
+            ("tolerance", num(o.fill.tolerance as f64)),
+            ("contiguous", b(o.fill.contiguous)),
+            ("diagonal", b(o.fill.diagonal)),
+            ("merged", b(o.fill.merged)),
+            ("opacity", num(o.fill.opacity as f64)),
+            ("blend", blend_name(o.fill.blend)),
+        ],
+        "gradient" => vec![
+            ("kind", name_of(&KINDS, o.gradient.kind)),
+            ("spread", name_of(&SPREADS, o.gradient.spread)),
+            ("stops", name_of(&STOPS, o.gradient.stops)),
+            ("reverse", b(o.gradient.reverse)),
+            ("opacity", num(o.gradient.opacity as f64)),
+            ("blend", blend_name(o.gradient.blend)),
+        ],
+        "text" => vec![
+            ("size", num(o.text.size)),
+            ("align", name_of(&ALIGNS, o.text.align)),
+            ("line_spacing", num(o.text.line_spacing)),
+            ("antialias", b(o.text.antialias)),
+        ],
+        "pen" => vec![("pressure", curve_text(&o.pen.pressure))],
         "general" => {
             let g = &o.general;
             vec![
@@ -258,13 +613,29 @@ fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
                 ("guide_hit", num(g.guide_hit)),
                 ("wheel_line", num(g.wheel_line)),
                 ("snap_angle", num(g.snap_angle)),
+                ("digit_time", num(g.digit_time)),
             ]
         }
         _ => Vec::new(),
     }
 }
 
-const GROUPS: [&str; 7] = ["move", "marquee", "lasso", "wand", "zoom", "crop", "general"];
+const GROUPS: [&str; 14] = [
+    "move",
+    "marquee",
+    "lasso",
+    "wand",
+    "zoom",
+    "crop",
+    "brush",
+    "eraser",
+    "eyedropper",
+    "fill",
+    "gradient",
+    "text",
+    "pen",
+    "general",
+];
 
 fn boolean(v: &str) -> Result<bool, String> {
     match v {
@@ -280,6 +651,16 @@ fn number(v: &str, lo: f64, hi: f64) -> Result<f64, String> {
         return Err(format!("{v} is not from {lo} to {hi}"));
     }
     Ok(x)
+}
+
+/// A number for an `f32` field, its limits compared in `f32` (so `0.01` reads back within `0.01` to 10).
+fn number32(v: &str, lo: f64, hi: f64) -> Result<f32, String> {
+    let x: f64 = v.parse().map_err(|_| format!("'{v}' is not a number"))?;
+    let y = x as f32;
+    if !(y.is_finite() && (lo as f32..=hi as f32).contains(&y)) {
+        return Err(format!("{v} is not from {lo} to {hi}"));
+    }
+    Ok(y)
 }
 
 fn whole(v: &str, lo: u32, hi: u32) -> Result<u32, String> {
@@ -303,7 +684,7 @@ fn set(o: &mut ToolOptions, g: &str, key: &str, v: &str) -> Result<(), String> {
         ("marquee", "antialias") => o.marquee.antialias = boolean(v)?,
         ("lasso", "polygon") => o.lasso.polygon = boolean(v)?,
         ("lasso", "antialias") => o.lasso.antialias = boolean(v)?,
-        ("wand", "tolerance") => o.wand.tolerance = number(v, 0.0, 255.0)? as f32,
+        ("wand", "tolerance") => o.wand.tolerance = number32(v, 0.0, 255.0)?,
         ("wand", "contiguous") => o.wand.contiguous = boolean(v)?,
         ("wand", "diagonal") => o.wand.diagonal = boolean(v)?,
         ("wand", "merged") => o.wand.merged = boolean(v)?,
@@ -311,6 +692,34 @@ fn set(o: &mut ToolOptions, g: &str, key: &str, v: &str) -> Result<(), String> {
         ("move", "groups") => o.moving.groups = boolean(v)?,
         ("zoom", "scrubby") => o.zoom.scrubby = boolean(v)?,
         ("crop", "delete") => o.crop.delete = boolean(v)?,
+        ("brush", k) => set_brush(&mut o.brush, false, k, v)?,
+        ("eraser", k) => set_brush(&mut o.eraser, true, k, v)?,
+        ("eyedropper", "size") => {
+            o.eyedropper.size = match v {
+                "1" => 1,
+                "3" => 3,
+                "5" => 5,
+                _ => return Err(format!("'{v}' is not 1, 3 or 5")),
+            }
+        }
+        ("eyedropper", "merged") => o.eyedropper.merged = boolean(v)?,
+        ("fill", "tolerance") => o.fill.tolerance = number32(v, 0.0, 255.0)?,
+        ("fill", "contiguous") => o.fill.contiguous = boolean(v)?,
+        ("fill", "diagonal") => o.fill.diagonal = boolean(v)?,
+        ("fill", "merged") => o.fill.merged = boolean(v)?,
+        ("fill", "opacity") => o.fill.opacity = number32(v, 0.0, 1.0)?,
+        ("fill", "blend") => o.fill.blend = blend(v)?,
+        ("gradient", "kind") => o.gradient.kind = pick(&KINDS, v, "a gradient kind")?,
+        ("gradient", "spread") => o.gradient.spread = pick(&SPREADS, v, "a spread")?,
+        ("gradient", "stops") => o.gradient.stops = pick(&STOPS, v, "a set of stops")?,
+        ("gradient", "reverse") => o.gradient.reverse = boolean(v)?,
+        ("gradient", "opacity") => o.gradient.opacity = number32(v, 0.0, 1.0)?,
+        ("gradient", "blend") => o.gradient.blend = blend(v)?,
+        ("text", "size") => o.text.size = number(v, 0.5, 4096.0)?,
+        ("text", "align") => o.text.align = pick(&ALIGNS, v, "an alignment")?,
+        ("text", "line_spacing") => o.text.line_spacing = number(v, 0.0, 16.0)?,
+        ("text", "antialias") => o.text.antialias = boolean(v)?,
+        ("pen", "pressure") => o.pen.pressure = curve(v)?,
         ("general", "nudge") => o.general.nudge = whole(v, 1, 1000)?,
         ("general", "big_nudge") => o.general.big_nudge = whole(v, 1, 1000)?,
         ("general", "double_click_time") => o.general.double_click_time = number(v, 0.0, 10.0)?,
@@ -320,6 +729,7 @@ fn set(o: &mut ToolOptions, g: &str, key: &str, v: &str) -> Result<(), String> {
         ("general", "guide_hit") => o.general.guide_hit = number(v, 1.0, 100.0)?,
         ("general", "wheel_line") => o.general.wheel_line = number(v, 1.0, 1000.0)?,
         ("general", "snap_angle") => o.general.snap_angle = number(v, 1.0, 90.0)?,
+        ("general", "digit_time") => o.general.digit_time = number(v, 0.0, 10.0)?,
         _ => return Err(format!("unknown setting '{g}.{key}'")),
     }
     Ok(())

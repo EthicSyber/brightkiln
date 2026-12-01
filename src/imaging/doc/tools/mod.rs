@@ -1,28 +1,33 @@
 //! The tool controller: pointer, pen, wheel and key events in view coordinates turned into document commands
 //! ([`Tools`]), headless, the base of the editor app.
 
+mod brush;
+mod fills;
 mod moving;
 mod nav;
 mod options;
 mod select;
+mod smooth;
 mod xform;
 
 pub use options::{
-    CropOptions, GeneralOptions, LassoOptions, MarqueeOptions, MarqueeShape, MoveOptions, Preset, ToolOptions,
-    ToolSettings, WandOptions, ZoomOptions,
+    BrushOptions, CropOptions, EyedropperOptions, FillOptions, GeneralOptions, GradientOptions, GradientStops,
+    LassoOptions, MarqueeOptions, MarqueeShape, MoveOptions, PenOptions, Preset, PressureCurve, TextOptions,
+    ToolOptions, ToolSettings, WandOptions, ZoomOptions,
 };
 
 use super::{Combine, Document, History, LayerId, Overlay, View};
 use crate::actions::Mods;
 use crate::cursor::{
     BK_CURSOR_ARROW, BK_CURSOR_CROSSHAIR, BK_CURSOR_GRAB, BK_CURSOR_GRABBING, BK_CURSOR_MOVE, BK_CURSOR_NOT_ALLOWED,
-    BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NESW, BK_CURSOR_RESIZE_NS, BK_CURSOR_RESIZE_NWSE,
+    BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NESW, BK_CURSOR_RESIZE_NS, BK_CURSOR_RESIZE_NWSE, BK_CURSOR_TEXT,
 };
 use crate::imaging::ImagingError;
 use crate::keys::{
-    BK_K_0, BK_K_1, BK_K_A, BK_K_BACKSPACE, BK_K_C, BK_K_D, BK_K_DELETE, BK_K_DOWN, BK_K_EQUALS, BK_K_ESCAPE, BK_K_H,
-    BK_K_I, BK_K_KP_ENTER, BK_K_L, BK_K_LEFT, BK_K_M, BK_K_MINUS, BK_K_R, BK_K_RETURN, BK_K_RIGHT, BK_K_SPACE, BK_K_T,
-    BK_K_UP, BK_K_V, BK_K_W, BK_K_Z,
+    BK_K_0, BK_K_1, BK_K_9, BK_K_A, BK_K_B, BK_K_BACKSPACE, BK_K_C, BK_K_D, BK_K_DELETE, BK_K_DOWN, BK_K_E,
+    BK_K_EQUALS, BK_K_ESCAPE, BK_K_G, BK_K_H, BK_K_I, BK_K_KP_ENTER, BK_K_L, BK_K_LEFT, BK_K_LEFTBRACKET, BK_K_M,
+    BK_K_MINUS, BK_K_R, BK_K_RETURN, BK_K_RIGHT, BK_K_RIGHTBRACKET, BK_K_SPACE, BK_K_T, BK_K_UP, BK_K_V, BK_K_W,
+    BK_K_X, BK_K_Z,
 };
 use crate::ui::{Chord, Platform, Scope, Ui, UiError};
 use std::collections::VecDeque;
@@ -52,11 +57,23 @@ pub enum Tool {
     RotateView,
     /// Crops the canvas to a box, turned to straighten it if need be.
     Crop,
+    /// Paints with the foreground colour ([`BrushOptions`]).
+    Brush,
+    /// Erases (paints transparency, or 0 on a mask).
+    Eraser,
+    /// Picks the foreground colour from the canvas (Alt: the background colour).
+    Eyedropper,
+    /// Fills the region of a colour with the foreground colour (the paint bucket).
+    Fill,
+    /// Draws a gradient from the colours along a line dragged.
+    Gradient,
+    /// Places a text layer, or picks one to edit or move.
+    Text,
 }
 
 impl Tool {
     /// The tool's name in text and events: `move`, `marquee`, `lasso`, `wand`, `pan`, `zoom`, `rotate_view`,
-    /// `crop`.
+    /// `crop`, `brush`, `eraser`, `eyedropper`, `fill`, `gradient`, `text`.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Move => "move",
@@ -67,6 +84,12 @@ impl Tool {
             Tool::Zoom => "zoom",
             Tool::RotateView => "rotate_view",
             Tool::Crop => "crop",
+            Tool::Brush => "brush",
+            Tool::Eraser => "eraser",
+            Tool::Eyedropper => "eyedropper",
+            Tool::Fill => "fill",
+            Tool::Gradient => "gradient",
+            Tool::Text => "text",
         }
     }
 
@@ -76,11 +99,30 @@ impl Tool {
     }
 
     /// Every tool.
-    pub const ALL: [Tool; 8] =
-        [Tool::Move, Tool::Marquee, Tool::Lasso, Tool::Wand, Tool::Pan, Tool::Zoom, Tool::RotateView, Tool::Crop];
+    pub const ALL: [Tool; 14] = [
+        Tool::Move,
+        Tool::Marquee,
+        Tool::Lasso,
+        Tool::Wand,
+        Tool::Pan,
+        Tool::Zoom,
+        Tool::RotateView,
+        Tool::Crop,
+        Tool::Brush,
+        Tool::Eraser,
+        Tool::Eyedropper,
+        Tool::Fill,
+        Tool::Gradient,
+        Tool::Text,
+    ];
 
     fn selects(self) -> bool {
         matches!(self, Tool::Marquee | Tool::Lasso | Tool::Wand)
+    }
+
+    /// The tools Alt turns into the eyedropper while held.
+    fn paints(self) -> bool {
+        matches!(self, Tool::Brush | Tool::Eraser | Tool::Fill | Tool::Gradient)
     }
 }
 
@@ -91,9 +133,9 @@ pub enum Device {
     /// A mouse or a trackpad (pressure 1).
     #[default]
     Mouse,
-    /// A pen's tip.
+    /// A pen's tip (its pressure goes through [`PenOptions::pressure`]).
     Pen,
-    /// A pen's eraser end.
+    /// A pen's eraser end: the eraser is the tool while events come from it.
     Eraser,
     /// A finger.
     Touch,
@@ -132,9 +174,9 @@ pub struct Sample {
     pub y: f64,
     /// The time in seconds, on the caller's clock (only differences matter: double clicks).
     pub time: f64,
-    /// Pen pressure from 0 to 1 (1 for mice).
+    /// Pen pressure from 0 to 1 (read only from pens; mice and fingers press fully).
     pub pressure: f32,
-    /// A pen's tilt in degrees along x and y (-90 to 90; 0 upright).
+    /// A pen's tilt in degrees along x and y (-90 to 90; 0 upright). Carried, not read by any tool yet.
     pub tilt: [f32; 2],
 }
 
@@ -221,7 +263,7 @@ pub enum Input {
     },
     /// A key went down (or repeated) or up: `BK_K_*` codes. Keys bound as shortcuts reach the controller as
     /// commands ([`Tools::run_command`]); these are the keys held or used inside a gesture (Space, Escape, Enter,
-    /// arrows, Backspace).
+    /// arrows, Backspace) and the number keys (opacity: two within [`GeneralOptions::digit_time`] make one value).
     Key {
         /// The key.
         key: i32,
@@ -229,6 +271,8 @@ pub enum Input {
         down: bool,
         /// A repeat of a key held down.
         repeat: bool,
+        /// The time in seconds, on the clock of the pointer's samples.
+        time: f64,
         /// The modifiers held.
         mods: Mods,
     },
@@ -266,9 +310,14 @@ impl Input {
         Input::Up { pointer: 0, button: Button::Primary, at: Sample::at(x, y, time), mods }
     }
 
-    /// A key down (`down`) or up.
+    /// A key down (`down`) or up, at time 0.
     pub fn key(key: i32, down: bool, mods: Mods) -> Input {
-        Input::Key { key, down, repeat: false, mods }
+        Input::Key { key, down, repeat: false, time: 0.0, mods }
+    }
+
+    /// A key down (`down`) or up at `time`.
+    pub fn key_at(key: i32, down: bool, time: f64, mods: Mods) -> Input {
+        Input::Key { key, down, repeat: false, time, mods }
     }
 
     fn check(&self) -> Result<(), ImagingError> {
@@ -287,6 +336,7 @@ impl Input {
                     Err(ImagingError::invalid("a wheel event needs finite amounts and position (at most 1e9)"))
                 }
             }
+            Input::Key { time, .. } if !time.is_finite() => Err(ImagingError::invalid("a key's time must be finite")),
             _ => Ok(()),
         }
     }
@@ -341,6 +391,14 @@ pub enum ToolCursor {
     ResizeNesw,
     /// Nothing can be done here (a locked layer, say).
     NotAllowed,
+    /// A painting tool: a small cross (the brush's outline is drawn as an overlay).
+    Brush,
+    /// The eyedropper.
+    Eyedropper,
+    /// The paint bucket.
+    Fill,
+    /// Placing text.
+    Text,
 }
 
 impl ToolCursor {
@@ -349,6 +407,9 @@ impl ToolCursor {
         match self {
             ToolCursor::Arrow => BK_CURSOR_ARROW,
             ToolCursor::Crosshair
+            | ToolCursor::Brush
+            | ToolCursor::Eyedropper
+            | ToolCursor::Fill
             | ToolCursor::CrosshairAdd
             | ToolCursor::CrosshairSubtract
             | ToolCursor::CrosshairIntersect
@@ -362,6 +423,7 @@ impl ToolCursor {
             ToolCursor::ResizeNwse => BK_CURSOR_RESIZE_NWSE,
             ToolCursor::ResizeNesw => BK_CURSOR_RESIZE_NESW,
             ToolCursor::NotAllowed => BK_CURSOR_NOT_ALLOWED,
+            ToolCursor::Text => BK_CURSOR_TEXT,
         }
     }
 }
@@ -408,6 +470,26 @@ pub enum ToolEvent {
     OptionsChanged,
     /// A gesture could not be done (a locked layer, no layer, ...): why.
     Refused(String),
+    /// The eyedropper picked a colour: codes at the document's depth (0 to 255 or 65535), now the foreground
+    /// colour, or the background colour (`background`).
+    ColorPicked {
+        /// The colour's codes.
+        color: [u16; 4],
+        /// Whether it went to the background colour.
+        background: bool,
+    },
+    /// The foreground or background colour changed otherwise (swapped, reset, set).
+    ColorsChanged,
+    /// The text tool wants text from the app's field: for a new text layer at canvas point `at` (`layer` none), or
+    /// for the text layer `layer` (its text now `text`). The app gives it with [`Tools::set_text`].
+    TextWanted {
+        /// The text layer clicked, or none for a new one.
+        layer: Option<LayerId>,
+        /// The canvas point clicked (a new layer's origin: the top of its first line, at its alignment point).
+        at: (f64, f64),
+        /// The layer's text now (empty for a new one).
+        text: String,
+    },
 }
 
 /// A box on the canvas: left, top, width, height.
@@ -446,6 +528,8 @@ enum Gesture {
         open: bool,
         dragged: bool,
         before: (u64, u64, u32, u32),
+        /// A text layer pressed with the text tool: a click without a drag asks for its text.
+        text: bool,
     },
     /// A guide dragged.
     Guide { pointer: u32, index: usize, old: super::Guide },
@@ -453,6 +537,12 @@ enum Gesture {
     Xform(Box<xform::Xf>),
     /// A crop box (open until committed or cancelled).
     Crop(Box<xform::Cropping>),
+    /// A brush or eraser stroke, live on the history.
+    Stroke(Box<brush::Live>),
+    /// The eyedropper held down.
+    Pick { pointer: u32, background: bool },
+    /// A gradient: drawn in a step held open, its ends draggable until committed or cancelled.
+    Gradient(Box<fills::Grad>),
 }
 
 /// What a move moves.
@@ -488,6 +578,17 @@ impl ViewAt {
 enum Hold {
     Space,
     Primary,
+    /// Alt with a painting tool: the eyedropper.
+    Alt,
+    /// A pen's eraser end: the eraser.
+    PenEraser,
+}
+
+/// What the text tool's field is for ([`Tools::set_text`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TextFor {
+    New((f64, f64)),
+    Layer(LayerId),
 }
 
 /// The tool controller: turns pointer, pen, wheel and key events in view coordinates into document commands on a
@@ -505,7 +606,7 @@ enum Hold {
 /// (so the step, and a script recording it, holds only the final command). Selection tools change nothing until
 /// their gesture ends. Escape cancels a gesture (the step is cancelled, the view put back); Enter finishes a
 /// polygonal lasso. Call [`Tools::finish`] or [`Tools::cancel`] before changing the history yourself in the middle of
-/// a gesture.
+/// a gesture (an open gradient holds a step open).
 ///
 /// **Sessions.** A free transform (`edit.free_transform`) and a crop box stay open across clicks until Enter, a
 /// double click inside, a tool chosen or [`Tools::finish`] commits them (one step: `"free transform"`, `"crop"`) or
@@ -520,10 +621,30 @@ enum Hold {
 /// canvas the other way ([`History::rotate`]) and crops to the box ([`History::crop`], dropping what falls outside
 /// unless [`CropOptions::delete`] is off). An interruption puts back a session's drag and keeps it open.
 ///
+/// **Painting.** The brush and the eraser paint the current layer's pixels (or its mask, [`Tools::set_mask`]) as a
+/// live stroke ([`History::stroke_begin`]): each event's points are painted at once (only the canvas tiles they
+/// touch change, so a view redraws only the chunks over them), and the release makes one step (`"brush"`,
+/// `"eraser"`) holding the stroke's points, which a script plays back to the same pixels. The pointer's samples go
+/// through a stabiliser (a string [`BrushOptions::smoothing`] logical pixels long pulled by the pointer) and
+/// centripetal Catmull-Rom curves between its points (cut into steps of at most a quarter of the brush's size; one
+/// point of lag, the tail drawn to the pointer's last place on release); the points depend on the events alone.
+/// A pen's pressure goes through [`PenOptions::pressure`] (mice and fingers press fully); a pen's eraser end is the
+/// eraser, with its own options, while its events come. Shift+click draws a straight line on from where the last
+/// stroke on the layer ended. The view's overlay shows the brush's outline at the pointer. The eyedropper picks the
+/// foreground colour (Alt: the background) from the merged image or the current layer, averaging 1, 3 or 5 pixels
+/// a side ([`ToolEvent::ColorPicked`], codes at the document's depth); Alt held with a painting tool is the
+/// eyedropper. The paint bucket fills from the pixel clicked (`"fill"`). A gradient is drawn as it is dragged, in a
+/// step held open and drawn again from the start at each change; once released its two ends stay as handles to
+/// drag (Shift snaps the angle), and it is kept (`"gradient"`) by Enter, a press away from its ends (which starts
+/// another), a tool chosen or [`Tools::finish`], dropped by Escape or undo. The text tool asks the app for text
+/// ([`ToolEvent::TextWanted`], answered with [`Tools::set_text`]): a click on a text layer for its text (a drag
+/// moves it), elsewhere for a new layer at the point. [`Tools::foreground`] and [`Tools::background`] are the
+/// colours; number keys set the active painting tool's opacity (two quickly for an exact percent).
+///
 /// **Interruptions.** Focus lost, the window deactivated, a modal dialog opening or a second pointer pressing cancel
-/// the gesture under way (and release keys held for temporary tools); the pointer leaving the view does not (a drag
-/// goes on with positions outside it). A move whose `buttons` no longer hold the gesture's button ends the gesture
-/// as a release where it was last.
+/// the gesture under way (and release keys held for temporary tools), except a stroke, which is kept as painted so
+/// far; the pointer leaving the view does not (a drag goes on with positions outside it). A move whose `buttons` no
+/// longer hold the gesture's button ends the gesture as a release where it was last.
 ///
 /// **Modifiers.** Selection tools combine by the modifiers held at the press (Shift adds, Alt subtracts, both
 /// intersect); during a marquee's drag Shift makes it square (a circle) and Alt draws it from its centre, and holding
@@ -581,6 +702,22 @@ pub struct Tools {
     sel_bounds: Option<(u64, Option<Bounds>)>,
     /// The overlay last set on the view.
     shown: Vec<Overlay>,
+    /// The foreground and background colours, straight RGBA 0 to 1.
+    colors: [[f32; 4]; 2],
+    /// Painting tools work on the current layer's mask.
+    mask: bool,
+    /// Where the last stroke ended (layer, mask, canvas point), for Shift+click lines.
+    stroke_end: Option<(LayerId, bool, (f32, f32))>,
+    /// The points of the last stroke painted.
+    last_points: Vec<super::StrokePoint>,
+    /// A number key waiting for a second: digit, time, tool.
+    digit: Option<(u32, f64, Tool)>,
+    /// The fill tool G chooses (fill or gradient, the last chosen).
+    fill_group: Tool,
+    /// What the text field is for.
+    text_for: Option<TextFor>,
+    /// The pressure of the last sample (after the curve).
+    pressure: f32,
 }
 
 impl Default for Tools {
@@ -590,7 +727,7 @@ impl Default for Tools {
 }
 
 /// The commands [`Tools::commands`] lists: name, key, modifiers, primary modifier.
-const COMMANDS: [(&str, i32, Mods, bool); 24] = [
+const COMMANDS: [(&str, i32, Mods, bool); 39] = [
     ("tool.move", BK_K_V, Mods::NONE, false),
     ("tool.marquee", BK_K_M, Mods::NONE, false),
     ("tool.marquee_shape", BK_K_M, Mods::SHIFT, false),
@@ -601,6 +738,21 @@ const COMMANDS: [(&str, i32, Mods, bool); 24] = [
     ("tool.zoom", BK_K_Z, Mods::NONE, false),
     ("tool.rotate_view", BK_K_R, Mods::NONE, false),
     ("tool.crop", BK_K_C, Mods::NONE, false),
+    ("tool.brush", BK_K_B, Mods::NONE, false),
+    ("tool.eraser", BK_K_E, Mods::NONE, false),
+    ("tool.eyedropper", BK_K_I, Mods::NONE, false),
+    ("tool.fill_group", BK_K_G, Mods::NONE, false),
+    ("tool.fill_cycle", BK_K_G, Mods::SHIFT, false),
+    ("tool.fill", 0, Mods::NONE, false),
+    ("tool.gradient", 0, Mods::NONE, false),
+    ("tool.text", BK_K_T, Mods::NONE, false),
+    ("brush.smaller", BK_K_LEFTBRACKET, Mods::NONE, false),
+    ("brush.larger", BK_K_RIGHTBRACKET, Mods::NONE, false),
+    ("brush.softer", BK_K_LEFTBRACKET, Mods::SHIFT, false),
+    ("brush.harder", BK_K_RIGHTBRACKET, Mods::SHIFT, false),
+    ("color.swap", BK_K_X, Mods::NONE, false),
+    ("color.reset", BK_K_D, Mods::NONE, false),
+    ("edit.paint_mask", 0, Mods::NONE, false),
     ("edit.free_transform", BK_K_T, Mods::NONE, true),
     ("view.zoom_in", BK_K_EQUALS, Mods::NONE, true),
     ("view.zoom_out", BK_K_MINUS, Mods::NONE, true),
@@ -636,6 +788,14 @@ impl Tools {
             status: Status::default(),
             sel_bounds: None,
             shown: Vec::new(),
+            colors: [[0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]],
+            mask: false,
+            stroke_end: None,
+            last_points: Vec::new(),
+            digit: None,
+            fill_group: Tool::Fill,
+            text_for: None,
+            pressure: 1.0,
         }
     }
 
@@ -666,6 +826,9 @@ impl Tools {
     pub fn set_tool(&mut self, tool: Tool) {
         if self.gesture.is_none() && self.tool != tool {
             self.tool = tool;
+            if matches!(tool, Tool::Fill | Tool::Gradient) {
+                self.fill_group = tool;
+            }
             self.temp = None;
             self.events.push_back(ToolEvent::ToolChanged { tool, temporary: false });
         }
@@ -724,6 +887,13 @@ impl Tools {
             Tool::Lasso => o.lasso = p.options.lasso,
             Tool::Wand => o.wand = p.options.wand,
             Tool::Zoom => o.zoom = p.options.zoom,
+            Tool::Crop => o.crop = p.options.crop,
+            Tool::Brush => o.brush = p.options.brush,
+            Tool::Eraser => o.eraser = p.options.eraser,
+            Tool::Eyedropper => o.eyedropper = p.options.eyedropper,
+            Tool::Fill => o.fill = p.options.fill,
+            Tool::Gradient => o.gradient = p.options.gradient,
+            Tool::Text => o.text = p.options.text,
             _ => return false,
         }
         self.events.push_back(ToolEvent::OptionsChanged);
@@ -765,15 +935,72 @@ impl Tools {
         }
     }
 
+    /// The foreground colour, straight RGBA from 0 to 1 (default opaque black): what the brush, the paint bucket,
+    /// new text and gradients use.
+    pub fn foreground(&self) -> [f32; 4] {
+        self.colors[0]
+    }
+
+    /// The background colour (default opaque white): where gradients end.
+    pub fn background(&self) -> [f32; 4] {
+        self.colors[1]
+    }
+
+    /// Sets the foreground colour (values clamped to 0 to 1; not finite ones refused).
+    pub fn set_foreground(&mut self, c: [f32; 4]) -> Result<(), ImagingError> {
+        self.set_color(0, c)
+    }
+
+    /// Sets the background colour.
+    pub fn set_background(&mut self, c: [f32; 4]) -> Result<(), ImagingError> {
+        self.set_color(1, c)
+    }
+
+    fn set_color(&mut self, k: usize, c: [f32; 4]) -> Result<(), ImagingError> {
+        if !c.iter().all(|v| v.is_finite()) {
+            return Err(ImagingError::invalid("a colour's values must be finite"));
+        }
+        let c = c.map(|v| v.clamp(0.0, 1.0));
+        if self.colors[k] != c {
+            self.colors[k] = c;
+            self.events.push_back(ToolEvent::ColorsChanged);
+        }
+        Ok(())
+    }
+
+    /// Whether the painting tools (brush, eraser, paint bucket, gradient) work on the current layer's mask.
+    pub fn mask(&self) -> bool {
+        self.mask
+    }
+
+    /// Makes the painting tools work on the current layer's mask (`true`, as when an app's layers panel picks the
+    /// mask) or its pixels.
+    pub fn set_mask(&mut self, on: bool) {
+        self.mask = on;
+    }
+
+    /// The points of the last stroke the brush or eraser painted, in canvas coordinates with their pressure (as the
+    /// history and a script hold them).
+    pub fn last_stroke(&self) -> &[super::StrokePoint] {
+        &self.last_points
+    }
+
     // ------------------------------------------------------------------ commands
 
-    /// The commands the controller runs, with their default shortcuts (none for `view.flip`, `tool.cancel` and
-    /// `tool.finish`): `tool.move` V, `tool.marquee` M, `tool.marquee_shape` Shift+M (rectangle or ellipse),
-    /// `tool.lasso` L, `tool.lasso_mode` Shift+L (freehand or polygonal), `tool.wand` W, `tool.pan` H, `tool.zoom`
-    /// Z, `tool.rotate_view` R, `tool.crop` C, `edit.free_transform` primary+T, `view.zoom_in` primary+=, `view.zoom_out` primary+-, `view.fit` primary+0,
+    /// The commands the controller runs, with their default shortcuts (none for `view.flip`, `tool.fill`,
+    /// `tool.gradient`, `edit.paint_mask`, `tool.cancel` and `tool.finish`): `tool.move` V, `tool.marquee` M,
+    /// `tool.marquee_shape` Shift+M (rectangle or ellipse), `tool.lasso` L, `tool.lasso_mode` Shift+L (freehand or
+    /// polygonal), `tool.wand` W, `tool.pan` H, `tool.zoom` Z, `tool.rotate_view` R, `tool.crop` C, `tool.brush` B,
+    /// `tool.eraser` E, `tool.eyedropper` I, `tool.fill_group` G (the paint bucket or the gradient, whichever was
+    /// chosen last), `tool.fill_cycle` Shift+G (the other of the two), `tool.fill`, `tool.gradient`, `tool.text` T,
+    /// `brush.smaller` [, `brush.larger` ] (the brush's or the eraser's size: steps of 1, 2, 5, 10 and 20 pixels as
+    /// it grows), `brush.softer` Shift+[, `brush.harder` Shift+] (hardness by a quarter), `color.swap` X,
+    /// `color.reset` D (black and white), `edit.paint_mask` (painting on the mask or the pixels),
+    /// `edit.free_transform` primary+T, `view.zoom_in` primary+=, `view.zoom_out` primary+-, `view.fit` primary+0,
     /// `view.actual_size` primary+1, `view.reset_rotation` Shift+R (also leaves the mirror), `view.flip`,
     /// `select.all` primary+A, `select.none` primary+D, `select.invert` Shift+primary+I, `edit.undo` primary+Z,
-    /// `edit.redo` Shift+primary+Z, `tool.cancel`, `tool.finish`.
+    /// `edit.redo` Shift+primary+Z, `tool.cancel`, `tool.finish`. The number keys are not commands: they come as
+    /// [`Input::Key`] events (they need the time).
     pub fn commands() -> Vec<(&'static str, Option<Chord>)> {
         COMMANDS
             .iter()
@@ -816,6 +1043,14 @@ impl Tools {
             "tool.zoom" => tool(Tool::Zoom),
             "tool.rotate_view" => tool(Tool::RotateView),
             "tool.crop" => tool(Tool::Crop),
+            "tool.brush" => tool(Tool::Brush),
+            "tool.eraser" => tool(Tool::Eraser),
+            "tool.eyedropper" => tool(Tool::Eyedropper),
+            "tool.fill" => tool(Tool::Fill),
+            "tool.gradient" => tool(Tool::Gradient),
+            "tool.fill_group" => tool(self.fill_group),
+            "tool.fill_cycle" => tool(if self.tool == Tool::Fill { Tool::Gradient } else { Tool::Fill }),
+            "tool.text" => tool(Tool::Text),
             _ => None,
         };
         if let Some(t) = pick {
@@ -885,6 +1120,35 @@ impl Tools {
                 self.finish(hist, view);
                 self.transform_start(hist);
             }
+            "brush.smaller" | "brush.larger" | "brush.softer" | "brush.harder" => {
+                let eraser = self.active_tool() == Tool::Eraser;
+                let o = if eraser { &mut self.settings.options.eraser } else { &mut self.settings.options.brush };
+                match name {
+                    "brush.smaller" => o.size = brush::size_step(o.size, false),
+                    "brush.larger" => o.size = brush::size_step(o.size, true),
+                    "brush.softer" => o.hardness = (o.hardness - 0.25).max(0.0),
+                    _ => o.hardness = (o.hardness + 0.25).min(1.0),
+                }
+                self.events.push_back(ToolEvent::OptionsChanged);
+            }
+            "color.swap" => {
+                self.colors.swap(0, 1);
+                self.events.push_back(ToolEvent::ColorsChanged);
+                self.regrad(hist);
+            }
+            "color.reset" => {
+                let c = [[0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]];
+                if self.colors != c {
+                    self.colors = c;
+                    self.events.push_back(ToolEvent::ColorsChanged);
+                    self.regrad(hist);
+                }
+            }
+            "edit.paint_mask" => {
+                self.finish(hist, view);
+                self.mask = !self.mask;
+                self.events.push_back(ToolEvent::OptionsChanged);
+            }
             "tool.cancel" => self.cancel(hist, view),
             "tool.finish" => self.finish(hist, view),
             _ => return Ok(false),
@@ -904,10 +1168,19 @@ impl Tools {
         if let Some(m) = input.mods() {
             self.mods_changed(hist, view, m);
         }
+        // a pen's eraser end chooses the eraser while it is used
         match input {
-            Input::Down { pointer, button, at, .. } => self.down(hist, view, *pointer, *button, at),
-            Input::Move { pointer, buttons, samples, .. } => {
-                self.moved(hist, view, *pointer, *buttons, samples);
+            Input::Down { device, .. } | Input::Move { device, .. } => self.device(*device),
+            Input::Leave => self.device(Device::Mouse),
+            _ => {}
+        }
+        match input {
+            Input::Down { pointer, device, button, at, .. } => {
+                self.pressure = self.pressure_of(*device, at.pressure);
+                self.down(hist, view, *pointer, *button, at)
+            }
+            Input::Move { pointer, device, buttons, samples, .. } => {
+                self.moved(hist, view, *pointer, *device, *buttons, samples);
             }
             Input::Up { pointer, button, at, .. } => {
                 self.hover = Some((at.x, at.y));
@@ -917,7 +1190,7 @@ impl Tools {
                 }
             }
             Input::Wheel { dx, dy, lines, x, y, .. } => self.wheel(view, *dx, *dy, *lines, (*x, *y))?,
-            Input::Key { key, down, repeat, .. } => self.key(hist, view, *key, *down, *repeat)?,
+            Input::Key { key, down, repeat, time, .. } => self.key(hist, view, *key, *down, *repeat, *time)?,
             Input::Mods(_) => {}
             Input::Leave => {
                 self.hover = None;
@@ -954,7 +1227,15 @@ impl Tools {
                     let _ = hist.cancel();
                 }
             }
-            Gesture::Xform(_) | Gesture::Crop(_) => {}
+            Gesture::Xform(_) | Gesture::Crop(_) | Gesture::Pick { .. } => {}
+            Gesture::Stroke(_) => {
+                let _ = hist.stroke_cancel();
+            }
+            Gesture::Gradient(g) => {
+                if g.open {
+                    let _ = hist.cancel();
+                }
+            }
             Gesture::Guide { index, old, .. } => {
                 let mut g = view.guides().to_vec();
                 if let Some(slot) = g.get_mut(index) {
@@ -979,14 +1260,26 @@ impl Tools {
         match self.gesture.as_mut() {
             Some(Gesture::Xform(xf)) => xf.drag = None,
             Some(Gesture::Crop(_)) => self.crop_up(hist),
+            Some(Gesture::Gradient(_)) => self.grad_up(),
             _ => self.release(hist, view),
+        }
+        if self.gesture.is_none() && self.temp.is_some_and(|t| t.2) {
+            self.end_temp(true);
         }
     }
 
-    /// Interrupted (focus lost, deactivated, a modal dialog, a second pointer): a session's drag goes back to
-    /// where it started (the session stays open); any other gesture is cancelled.
+    /// Interrupted (focus lost, deactivated, a modal dialog, a second pointer): a stroke is kept as painted so
+    /// far; a session's drag goes back to where it started (the session stays open); any other gesture is
+    /// cancelled.
     fn interrupt(&mut self, hist: &mut History, view: &mut View) {
         match self.gesture.as_mut() {
+            Some(Gesture::Stroke(_)) => self.release(hist, view),
+            Some(Gesture::Gradient(_)) => {
+                self.grad_undrag(hist);
+                if self.temp.is_some_and(|t| t.2) {
+                    self.end_temp(true);
+                }
+            }
             Some(Gesture::Xform(_)) | Some(Gesture::Crop(_)) => {
                 self.session_undrag(hist);
                 if self.temp.is_some_and(|t| t.2) {
@@ -1049,6 +1342,7 @@ impl Tools {
         match &self.gesture {
             Some(Gesture::Xform(_)) => return self.xf_down(hist, view, pointer, p, clicks),
             Some(Gesture::Crop(_)) => return self.crop_down(hist, view, pointer, p, clicks),
+            Some(Gesture::Gradient(_)) => return self.grad_down(hist, view, pointer, p),
             _ => {}
         }
         match self.active_tool() {
@@ -1060,10 +1354,23 @@ impl Tools {
             Tool::Move => self.move_down(hist, view, pointer, p),
             Tool::Marquee | Tool::Lasso | Tool::Wand => self.select_down(hist, view, pointer, p, clicks),
             Tool::Crop => self.crop_down(hist, view, pointer, p, clicks),
+            Tool::Brush | Tool::Eraser => self.stroke_down(hist, view, pointer, p),
+            Tool::Eyedropper => self.pick_down(hist, view, pointer, p),
+            Tool::Fill => self.fill_click(hist, view, p),
+            Tool::Gradient => self.grad_down(hist, view, pointer, p),
+            Tool::Text => self.text_down(hist, view, pointer, p),
         }
     }
 
-    fn moved(&mut self, hist: &mut History, view: &mut View, pointer: u32, buttons: u8, samples: &[Sample]) {
+    fn moved(
+        &mut self,
+        hist: &mut History,
+        view: &mut View,
+        pointer: u32,
+        device: Device,
+        buttons: u8,
+        samples: &[Sample],
+    ) {
         let last = samples[samples.len() - 1];
         if self.gesture.as_ref().and_then(Gesture::pointer).is_some_and(|q| q != pointer) {
             return;
@@ -1079,7 +1386,18 @@ impl Tools {
             self.drag_end(hist, view);
             return;
         }
+        if matches!(g, Gesture::Stroke(_)) {
+            // a stroke takes every sample at once, painted in one call
+            let pts: Vec<((f64, f64), f32)> =
+                samples.iter().map(|s| ((s.x, s.y), self.pressure_of(device, s.pressure))).collect();
+            if let Some(&(_, p)) = pts.last() {
+                self.pressure = p;
+            }
+            self.stroke_to(hist, view, &pts);
+            return;
+        }
         for s in samples {
+            self.pressure = self.pressure_of(device, s.pressure);
             self.drag_to(hist, view, (s.x, s.y));
         }
     }
@@ -1104,6 +1422,12 @@ impl Tools {
             Gesture::Guide { .. } => self.guide_drag(view, p),
             Gesture::Xform(_) => self.xf_drag(hist, view, p),
             Gesture::Crop(_) => self.crop_drag(view, p),
+            Gesture::Stroke(_) => {
+                let pr = self.pressure;
+                self.stroke_to(hist, view, &[(p, pr)]);
+            }
+            Gesture::Pick { .. } => self.pick_at(hist, view, p),
+            Gesture::Gradient(_) => self.grad_drag(hist, view, p),
         }
     }
 
@@ -1118,6 +1442,9 @@ impl Tools {
             Gesture::Guide { .. } => self.guide_up(view, g),
             Gesture::Xform(xf) => self.xf_commit(hist, *xf),
             Gesture::Crop(cr) => self.crop_commit(hist, *cr),
+            Gesture::Stroke(live) => self.stroke_up(hist, view, *live),
+            Gesture::Pick { .. } => {}
+            Gesture::Gradient(g) => self.grad_commit(hist, *g),
         }
         if self.temp.is_some_and(|t| t.2) {
             self.end_temp(true);
@@ -1141,9 +1468,14 @@ impl Tools {
         }
         self.mods = m;
         let prim = m.contains(self.primary());
+        let alt = m.contains(Mods::ALT);
         match self.temp {
             Some((_, Hold::Primary, _)) if !prim => self.end_temp(self.gesture.is_none()),
+            Some((_, Hold::Alt, _)) if !alt => self.end_temp(self.gesture.is_none()),
             None if prim && self.gesture.is_none() && self.tool.selects() => self.begin_temp(Tool::Move, Hold::Primary),
+            None if alt && !prim && self.gesture.is_none() && self.tool.paints() => {
+                self.begin_temp(Tool::Eyedropper, Hold::Alt)
+            }
             _ => {}
         }
         // a drag follows the new modifiers at once
@@ -1177,8 +1509,12 @@ impl Tools {
         key: i32,
         down: bool,
         repeat: bool,
+        time: f64,
     ) -> Result<(), ImagingError> {
         match key {
+            BK_K_0..=BK_K_9 if down && !repeat && self.mods.is_empty() => {
+                self.digit_key(hist, (key - BK_K_0) as u32, time);
+            }
             BK_K_SPACE => {
                 if down && !repeat && !self.space {
                     self.space = true;
@@ -1200,6 +1536,7 @@ impl Tools {
                     Gesture::Polygon { .. } => true,
                     Gesture::Xform(x) => x.drag.is_none(),
                     Gesture::Crop(c) => c.drag.is_none(),
+                    Gesture::Gradient(g) => g.drag.is_none(),
                     _ => false,
                 };
                 if self.gesture.as_ref().is_some_and(session) {
@@ -1234,6 +1571,77 @@ impl Tools {
             _ => {}
         }
         Ok(())
+    }
+
+    /// A number key: the active painting tool's opacity (1 is 10%, ..., 0 is 100%; two within the digit time an
+    /// exact percent, `00` none).
+    fn digit_key(&mut self, hist: &mut History, n: u32, time: f64) {
+        let tool = self.active_tool();
+        if !tool.paints() {
+            self.digit = None;
+            return;
+        }
+        let quick = self.settings.options.general.digit_time;
+        let value = match self.digit.take() {
+            Some((d, t, t0)) if t0 == tool && time >= t && time - t <= quick => (10 * d + n) as f32 / 100.0,
+            _ => {
+                self.digit = Some((n, time, tool));
+                if n == 0 {
+                    1.0
+                } else {
+                    n as f32 / 10.0
+                }
+            }
+        };
+        let o = &mut self.settings.options;
+        let slot = match tool {
+            Tool::Brush => &mut o.brush.opacity,
+            Tool::Eraser => &mut o.eraser.opacity,
+            Tool::Fill => &mut o.fill.opacity,
+            _ => &mut o.gradient.opacity,
+        };
+        if *slot != value {
+            *slot = value;
+            self.events.push_back(ToolEvent::OptionsChanged);
+            self.regrad(hist);
+        }
+    }
+
+    /// Events from `device`: a pen's eraser end makes the eraser the tool while it is used.
+    fn device(&mut self, device: Device) {
+        let pen_eraser = matches!(self.temp, Some((_, Hold::PenEraser, _)));
+        if device == Device::Eraser {
+            if !pen_eraser && self.gesture.is_none() && self.temp.is_none_or(|t| t.1 == Hold::Alt) {
+                self.temp = None;
+                self.begin_temp(Tool::Eraser, Hold::PenEraser);
+            }
+        } else if pen_eraser {
+            self.end_temp(self.gesture.is_none());
+        }
+    }
+
+    /// The pressure a tool uses for a sample's: through the pen's curve for pens, full for the rest.
+    fn pressure_of(&self, device: Device, p: f32) -> f32 {
+        match device {
+            Device::Pen | Device::Eraser => self.settings.options.pen.pressure.apply(p),
+            _ => 1.0,
+        }
+    }
+
+    /// The layer the painting tools paint (its pixels, or its mask with [`Tools::set_mask`]), or why not.
+    fn paint_target(&self, doc: &Document) -> Result<LayerId, String> {
+        let Some(l) = self.layer.and_then(|id| doc.layer(id)) else { return Err("no layer to paint on".into()) };
+        if l.locked {
+            return Err("the layer is locked".into());
+        }
+        if self.mask {
+            if l.mask.is_none() {
+                return Err("the layer has no mask".into());
+            }
+        } else if !matches!(l.content, super::Content::Pixels { .. }) {
+            return Err("the layer holds no pixels to paint (rasterize text first)".into());
+        }
+        Ok(l.id())
     }
 
     /// Runs one change as one step named `name` (however many commands it makes): a [`ToolEvent::StepMade`] when it
@@ -1294,9 +1702,12 @@ impl Tools {
         if let Some(v) = self.session_overlay(view) {
             return v;
         }
+        if let Some(v) = self.grad_overlay(view) {
+            return v;
+        }
         match &self.gesture {
+            None | Some(Gesture::Stroke(_)) => self.brush_overlay(view),
             Some(g) => self.gesture_overlay(view, g),
-            None => Vec::new(),
         }
     }
 
@@ -1309,6 +1720,9 @@ impl Tools {
             Some(Gesture::Moving { .. }) => return ToolCursor::Move,
             Some(Gesture::Guide { old: super::Guide::Vertical(_), .. }) => return ToolCursor::ResizeEw,
             Some(Gesture::Guide { .. }) => return ToolCursor::ResizeNs,
+            Some(Gesture::Stroke(_)) => return ToolCursor::Brush,
+            Some(Gesture::Pick { .. }) => return ToolCursor::Eyedropper,
+            Some(Gesture::Gradient(_)) => return self.grad_cursor(view),
             _ => {}
         }
         let alt = self.mods.contains(Mods::ALT);
@@ -1323,6 +1737,19 @@ impl Tools {
             }
             Tool::RotateView => ToolCursor::Rotate,
             Tool::Crop => ToolCursor::Crosshair,
+            Tool::Brush | Tool::Eraser | Tool::Fill | Tool::Gradient => {
+                if self.paint_target(hist.document()).is_err() {
+                    ToolCursor::NotAllowed
+                } else if self.active_tool() == Tool::Fill {
+                    ToolCursor::Fill
+                } else if self.active_tool() == Tool::Gradient {
+                    ToolCursor::Crosshair
+                } else {
+                    ToolCursor::Brush
+                }
+            }
+            Tool::Eyedropper => ToolCursor::Eyedropper,
+            Tool::Text => ToolCursor::Text,
             Tool::Move => {
                 if let Some(g) = self.hover.and_then(|p| self.guide_at(view, p)) {
                     return match view.guides()[g] {
@@ -1395,10 +1822,13 @@ impl Gesture {
             | Gesture::Marquee { pointer, .. }
             | Gesture::Lasso { pointer, .. }
             | Gesture::Moving { pointer, .. }
+            | Gesture::Pick { pointer, .. }
             | Gesture::Guide { pointer, .. } => Some(*pointer),
+            Gesture::Stroke(l) => Some(l.pointer),
             Gesture::Polygon { .. } => None,
             Gesture::Xform(x) => x.drag.as_ref().map(|d| d.pointer),
             Gesture::Crop(c) => c.drag.as_ref().map(|d| d.pointer),
+            Gesture::Gradient(g) => g.drag.as_ref().map(|d| d.pointer),
         }
     }
 }
