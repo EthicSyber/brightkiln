@@ -10,6 +10,7 @@ use super::paint::Engine;
 use super::script::{Entry as Entry2, Logged, Recorder};
 use super::xform::Moved;
 use super::*;
+use crate::imaging::color::Profile;
 use crate::imaging::resample::Projective;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
@@ -176,6 +177,10 @@ pub enum Command {
     SetMeta(ImageMeta),
     /// Changes the depth, converting every layer ([`Document::set_depth`]).
     SetDepth(Depth),
+    /// Assigns a colour profile, or none ([`Document::assign_profile`]; 0.34 4a2).
+    AssignProfile(Option<Profile>),
+    /// Converts the document to a colour profile ([`Document::convert_profile`]; 0.34 4a2).
+    ConvertProfile(Profile),
     /// Changes the selection ([`Document::select`]).
     Select {
         /// What to do.
@@ -316,6 +321,8 @@ impl Command {
             Command::Replace { .. } => "edit layer",
             Command::SetMeta(_) => "metadata",
             Command::SetDepth(_) => "depth",
+            Command::AssignProfile(_) => "assign profile",
+            Command::ConvertProfile(_) => "convert to profile",
             Command::Select { op, .. } => op.name(),
             Command::SelectionToMask(_) => "selection to mask",
             Command::SelectionToAlpha(_) => "selection to alpha",
@@ -871,6 +878,16 @@ impl History {
     /// [`Document::set_meta`] as a command.
     pub fn set_meta(&mut self, meta: ImageMeta) -> Result<(), ImagingError> {
         self.apply(Command::SetMeta(meta)).map(|_| ())
+    }
+
+    /// [`Document::assign_profile`] as a command (a step that marks no tiles).
+    pub fn assign_profile(&mut self, p: Option<&Profile>) -> Result<(), ImagingError> {
+        self.apply(Command::AssignProfile(p.cloned())).map(|_| ())
+    }
+
+    /// [`Document::convert_profile`] as a command, on the history's threads.
+    pub fn convert_profile(&mut self, to: &Profile) -> Result<(), ImagingError> {
+        self.apply(Command::ConvertProfile(to.clone())).map(|_| ())
     }
 
     /// [`Document::set_depth`] as a command.
@@ -1620,6 +1637,20 @@ impl History {
                 }
                 let old = std::mem::replace(&mut d.meta, m);
                 (vec![Rec::Meta(old)], None)
+            }
+            Command::AssignProfile(p) => {
+                let old = d.meta.clone();
+                d.assign_profile(p.as_ref())?;
+                if d.meta == old {
+                    return Ok((Vec::new(), None));
+                }
+                (vec![Rec::Meta(old)], None)
+            }
+            Command::ConvertProfile(p) => {
+                let old = (d.meta.clone(), d.depth(), d.layers.clone(), d.sel.clone());
+                d.convert_profile(&p, self.threads)?;
+                let all = Rec::All { size: (d.w, d.h), depth: old.1, layers: old.2, sel: old.3 };
+                (vec![all, Rec::Meta(old.0)], None)
             }
             Command::SetDepth(depth) => {
                 if depth == d.depth() {

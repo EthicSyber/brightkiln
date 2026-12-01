@@ -3,6 +3,7 @@
 use super::cache::level_count;
 use super::overlay::{self, Overlay, OverlayLine};
 use super::{Document, LayerId, Rect64, RenderCache, RenderOptions, Renderer};
+use crate::imaging::color::{Profile, Transform};
 use crate::imaging::resample::Affine;
 use crate::imaging::{Depth, ImagingError, Raster, Runner, TILE};
 use crate::surface::{Rect, Surface};
@@ -201,6 +202,8 @@ struct BaseKey {
     size: (u32, u32),
     depth: Depth,
     stamp: u64,
+    /// The display transform's two profiles (0: none applied).
+    display: u64,
 }
 
 /// What a chunk's outline was drawn from.
@@ -456,6 +459,10 @@ pub struct View {
     error: Option<ImagingError>,
     /// The chunks the last update wanted, and their keys.
     wanted: Vec<Task>,
+    /// The monitor's profile the canvas is drawn through (0.34 4a2).
+    display: Option<Profile>,
+    /// The last display transform made: the document's profile's and the display's fingerprints, and it.
+    display_made: Option<(u64, u64, Transform)>,
     #[cfg(feature = "gpu")]
     gpu: HashMap<(i64, i64), GpuChunk>,
 }
@@ -516,6 +523,8 @@ impl View {
             job: None,
             error: None,
             wanted: Vec::new(),
+            display: None,
+            display_made: None,
             #[cfg(feature = "gpu")]
             gpu: HashMap::new(),
         })
@@ -576,6 +585,83 @@ impl View {
     /// Where canvas point (0, 0) falls, in physical pixels from the view's corner.
     pub fn origin(&self) -> (i64, i64) {
         self.origin
+    }
+
+    /// Draws the canvas through a monitor profile (`None`, the default: the stored codes are shown as they are):
+    /// each chunk's canvas pixels go from the document's profile ([`Document::profile`]) to `p` before they are
+    /// put over the checkerboard; the checkerboard, background, grids, outline and overlay keep their colours. A
+    /// document whose profile cannot be applied is shown as stored. Chunks are keyed by the two profiles, so
+    /// changing either draws them again (the render cache's tiles are kept). The next [`View::update`] shows it.
+    ///
+    /// ```
+    /// use brightkiln::imaging::color::Profile;
+    /// use brightkiln::imaging::doc::View;
+    /// let mut v = View::new(64, 64, 1.0).unwrap();
+    /// v.set_display_profile(Some(Profile::display_p3()));
+    /// assert_eq!(v.display_profile(), Some(&Profile::display_p3()));
+    /// ```
+    pub fn set_display_profile(&mut self, p: Option<Profile>) {
+        self.display = p;
+    }
+
+    /// The monitor profile the canvas is drawn through.
+    pub fn display_profile(&self) -> Option<&Profile> {
+        self.display.as_ref()
+    }
+
+    /// The transform from `doc`'s profile to the display's, and the chunk key part naming it (0 and `None` when
+    /// nothing is applied: no display profile, a document profile that cannot be applied, or equal profiles).
+    fn display_for(&mut self, doc: &Document) -> (u64, Option<Transform>) {
+        let Some(d) = &self.display else { return (0, None) };
+        let Ok(src) = doc.profile() else { return (0, None) };
+        let (a, b) = (src.fingerprint(), d.fingerprint());
+        let t = match &self.display_made {
+            Some((x, y, t)) if (*x, *y) == (a, b) => t.clone(),
+            _ => match Transform::new(&src, d) {
+                Ok(t) => {
+                    self.display_made = Some((a, b, t.clone()));
+                    t
+                }
+                Err(_) => return (0, None),
+            },
+        };
+        if t.is_identity() {
+            return (0, None);
+        }
+        ((a.rotate_left(1) ^ b) | 1, Some(t))
+    }
+
+    /// A document colour (codes at `doc`'s depth, straight RGBA) as the view shows it: 8-bit RGBA through the
+    /// display transform when there is one (alpha kept), else the codes rounded to 8 bits. For a swatch beside the
+    /// stored codes (an eyedropper's pick, say).
+    ///
+    /// ```
+    /// use brightkiln::imaging::color::Profile;
+    /// use brightkiln::imaging::doc::{Document, View};
+    /// use brightkiln::imaging::Depth;
+    /// let d = Document::new(1, 1, Depth::U8).unwrap();
+    /// let mut v = View::new(8, 8, 1.0).unwrap();
+    /// assert_eq!(v.display_color(&d, [255, 0, 0, 255]), [255, 0, 0, 255]);
+    /// v.set_display_profile(Some(Profile::display_p3()));
+    /// assert_eq!(v.display_color(&d, [255, 0, 0, 255]), [234, 51, 35, 255]);
+    /// ```
+    pub fn display_color(&mut self, doc: &Document, codes: [u16; 4]) -> [u8; 4] {
+        let wide = doc.depth() == Depth::U16;
+        let to8 = |v: u16| if wide { ((v as u32 * 255 + 32767) / 65535) as u8 } else { v.min(255) as u8 };
+        let (_, t) = self.display_for(doc);
+        let Some(t) = t else { return codes.map(to8) };
+        let fmt = if wide { crate::imaging::PixelFormat::RGBA16 } else { crate::imaging::PixelFormat::RGBA8 };
+        let mut px: Vec<u8> =
+            if wide { codes.iter().flat_map(|v| v.to_ne_bytes()).collect() } else { codes.map(to8).to_vec() };
+        if t.apply_pixels(fmt, &mut px).is_err() {
+            return codes.map(to8);
+        }
+        if wide {
+            let c: Vec<u16> = px.as_chunks::<2>().0.iter().map(|b| u16::from_ne_bytes(*b)).collect();
+            [to8(c[0]), to8(c[1]), to8(c[2]), to8(c[3])]
+        } else {
+            [px[0], px[1], px[2], px[3]]
+        }
     }
 
     /// The settings.
@@ -990,6 +1076,7 @@ impl View {
         self.bounds = self.settings.bounds.and_then(|id| doc.layer(id)).and_then(|l| l.extent());
         let g = self.geo();
         let look = self.look();
+        let (display, transform) = self.display_for(doc);
         // a new zoom or scale: the chunks drawn so far become the old ones
         let at = (look.zoom, look.scale);
         if self.chunk_at != Some(at) {
@@ -1011,7 +1098,7 @@ impl View {
         for &at in &want {
             let c = self.chunks.get(&at);
             let stamp = View::chunk_stamp(doc, &g, at).unwrap_or(0);
-            let key = BaseKey { look: look.clone(), size, depth: doc.depth(), stamp };
+            let key = BaseKey { look: look.clone(), size, depth: doc.depth(), stamp, display };
             if c.and_then(|c| c.base.as_ref()).is_none_or(|(k, _)| *k != key) {
                 tasks.push(Task::Base(at, key));
             }
@@ -1036,7 +1123,7 @@ impl View {
         LIVE_THREADS.fetch_add(1, Ordering::SeqCst);
         let thread = std::thread::Builder::new().name("bk view".into()).spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let w = Work { doc: &d, cache: &cache, g, s: &settings };
+                let w = Work { doc: &d, cache: &cache, g, s: &settings, display: transform.as_ref() };
                 run(&w, threads, &tasks, &c2, &s2)
             }))
             .unwrap_or_else(|_| Err(ImagingError::invalid("drawing the view failed")));
@@ -1224,6 +1311,8 @@ struct Work<'a> {
     cache: &'a RenderCache,
     g: Geo,
     s: &'a ViewSettings,
+    /// The display transform (none applied when `None`).
+    display: Option<&'a Transform>,
 }
 
 fn run(
@@ -1355,6 +1444,10 @@ fn base(w: &Work, (i, j): (i64, i64), o: &RenderOptions) -> Result<Vec<u8>, Imag
             h: (rows[rows.len() - 1] - cy0 + 1) as i32,
         };
         let r = Renderer::with_cache(w.cache.clone()).render(w.doc, rect, o)?;
+        let r = match w.display {
+            Some(t) => t.apply(&r, &Runner::new(1))?,
+            None => r,
+        };
         let c = codes(&r);
         let rw = rect.w as usize;
         for (y, &ny) in (ya..yb).zip(&rows) {
@@ -1379,6 +1472,10 @@ fn base(w: &Work, (i, j): (i64, i64), o: &RenderOptions) -> Result<Vec<u8>, Imag
         let ky1 = ty.iter().map(|t| t.first + t.n as i64).max().unwrap_or(ky0 + 1);
         let rect = Rect { x: kx0 as i32, y: ky0 as i32, w: (kx1 - kx0) as i32, h: (ky1 - ky0) as i32 };
         let r = Renderer::with_cache(w.cache.clone()).render_level(w.doc, l, rect, o)?;
+        let r = match w.display {
+            Some(t) => t.apply(&r, &Runner::new(1))?,
+            None => r,
+        };
         let c = codes(&r);
         let rw = rect.w as usize;
         let wt = (ONE * ONE) as u128;

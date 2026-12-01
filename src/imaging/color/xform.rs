@@ -322,6 +322,18 @@ impl Transform {
     }
 }
 
+/// A transform shows a colour picker's images (8-bit RGBA, alpha kept) through it
+/// ([`Ui::set_color_picker_display`](crate::ui::Ui::set_color_picker_display)). Pixels it cannot map (a grey
+/// destination) are left as they are.
+impl crate::ui::ColorMap for Transform {
+    fn map_rgba8(&self, px: &mut [u8]) {
+        let _ = self.apply_pixels(PixelFormat::RGBA8, px);
+    }
+    fn key(&self) -> u64 {
+        self.inner.src.fingerprint().rotate_left(1) ^ self.inner.dst.fingerprint()
+    }
+}
+
 /// One linear value as a code: thresholds counted, or rounded when the raster is linear (as a float, `max` at
 /// most).
 #[inline]

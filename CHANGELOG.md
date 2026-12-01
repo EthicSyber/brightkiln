@@ -760,6 +760,24 @@
   reference (`tests/support/icc_ref.rs`); Little CMS through Pillow's ImageCms within one code
   (`test_color_reference.py`, `examples/color_reference.rs`); damaged and refused profiles; fuzz `icc_profile`
   (any bytes, transforms against the reference) and `icc_roundtrip`; a bench (`imaging_color_bench`).
+- **Image editor**, piece 4a2: documents with colour profiles, the view's display transform and the picker's display
+  map. `Document::profile` is the working profile (the metadata's, sRGB when none; a grey one stands as an RGB
+  profile of its curve), `Document::assign_profile` tags (no tile changes) and `Document::convert_profile` converts
+  every pixel layer and text colour (masks and adjustments left alone); both are history commands
+  (`Command::AssignProfile` / `ConvertProfile`, `History::assign_profile` / `convert_profile`, steps "assign
+  profile" and "convert to profile") and script entries (`assign_profile`, `convert_profile`; profiles by name or
+  ICC inline). `LoadOptions::profile` converts what is loaded (each TIFF page from its own profile), and loading
+  keeps a profile it cannot apply (a warning for imported images or when converting; pages with other profiles warn
+  too); `ExportOptions::profile` and
+  `LayerExportOptions::profile` convert the flattened image and embed the target; the option texts take `profile`,
+  and colour profiles in every text form are a built-in name, `{"file": ...}` or `{"icc": base64}` (a pipeline's
+  profile not read from a file is now written inline). `View::set_display_profile` draws the canvas through a
+  monitor profile (chunks keyed by the two profiles; checkerboard, grids and overlays as given; nothing changes
+  without one), `View::display_color` gives a stored colour as shown. The UI gains `ColorMap` (which
+  `color::Transform` implements) and `Ui::set_color_picker_display`: the picker's square, strips and swatches are
+  drawn through it while its colour and fields stay the stored codes. Tests: `tests/imaging_doc_color.rs`
+  (conversion against the transform layer by layer, history and scripts, loading and exporting, the view at whole
+  levels against the transform of the plain view, the picker).
 
 ## 0.33.0 (2026-11-25)
 

@@ -1062,3 +1062,17 @@ GitHub). None of this applies on the maintainer's Mac.
   did about 5 100 runs/s for 5 minutes from an empty corpus (`-max_len=512`).
 - `python/tests/test_imaging_batch.py` asked that a version 2 pipeline be refused, true only before 2d2 made
   version 2: it now asks for version 4 (pipelines read versions 1 to 3 since 4a1).
+
+## Documents with colour profiles (0.34, 4a2)
+
+- 4a2 was written in a git worktree (`git worktree add ../bk2`, its own `CARGO_TARGET_DIR`) while 4a1's checks ran,
+  then carried over as a patch (`git diff --cached` there, `git apply --3way` here), as in 3b2b.
+- The view's display test compares at whole pyramid levels only (zoom 1, 3, 0.5, 0.25): between levels the view
+  averages level pixels already transformed, so the plain view transformed afterwards is a few codes away there.
+- Session scripts write their entries pretty-printed over several lines: tests look for a command in the text with
+  the whitespace taken out.
+- Fuzzing 4a2 (all targets built, about 12 minutes): `session_script`, `options_text`, `canvas_view` and
+  `bkimage_roundtrip` ran 3 minutes each from empty corpora with no crash (`options_text` about 12 000 runs/s,
+  `canvas_view` about 20, `bkimage_roundtrip` about 28).
+- Start a check job only after confirming with `ps` that none is running: 4a2's job was started twice by mistake and
+  the two shared one log (the second copy's kill took only the first process group found).

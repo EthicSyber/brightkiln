@@ -10,6 +10,7 @@ use super::{folder_of, header, layout, read_bytes, read_with, save_file, write_w
 use crate::data::{base64_decode, base64_encode, DataError, Document as DataDoc, Node, NodeId, Value};
 use crate::imaging::batch::Anchor;
 use crate::imaging::batch::{Pipeline, Step};
+use crate::imaging::color::Profile;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     give_ids, meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask,
@@ -384,7 +385,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 34] = [
+const CMDS: [&str; 36] = [
     "insert",
     "remove",
     "move",
@@ -419,11 +420,14 @@ const CMDS: [&str; 34] = [
     "set_text",
     "rasterize",
     "filter",
+    "assign_profile",
+    "convert_profile",
 ];
 
 /// Every field a command may have; each command visits its own.
 #[derive(Clone, Debug, Default)]
 struct F {
+    profile: Option<Profile>,
     id: u64,
     parent: u64,
     index: usize,
@@ -641,11 +645,14 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
             o.req("orientation", &mut f.orientation);
             o.opt("parts", &mut f.parts, &Parts::Both);
         }
+        "assign_profile" => o.some("profile", &mut f.profile),
+        "convert_profile" => req_some(o, "to", &mut f.profile),
         _ => o.req("bits", &mut f.bits),
     }
     o.opt("skip_ids", &mut f.skip, &0);
     let canvas = matches!(k, "crop" | "canvas_size" | "image_size" | "orient" | "rotate");
-    if !canvas && !matches!(k, "insert" | "meta" | "depth" | "select") {
+    let whole = matches!(k, "insert" | "meta" | "depth" | "select" | "assign_profile" | "convert_profile");
+    if !canvas && !whole {
         o.check("id", id_ok(f.id), "a layer id is at least 1");
     }
     let ids_ok = f.ids.iter().all(|&i| i != 0);
@@ -698,6 +705,8 @@ fn build(k: &str, f: F) -> Command {
         "mask" => Command::SetMask { id, mask: f.mask.clone().map(MaskT::mask) },
         "depth" => Command::SetDepth(f.bits.0),
         "meta" => Command::SetMeta(ImageMeta::default()),
+        "assign_profile" => Command::AssignProfile(f.profile.clone()),
+        "convert_profile" => Command::ConvertProfile(f.profile.clone().unwrap_or_else(Profile::srgb)),
         "adjustment" => Command::SetStep { id, step: f.step.clone().unwrap_or(Step::Invert(Default::default())) },
         "select" => Command::Select { op: f.op.clone().unwrap_or(SelectOp::None), combine: f.combine },
         "selection_to_mask" => Command::SelectionToMask(id),
@@ -826,6 +835,14 @@ fn split(r: &Recorded) -> (&'static str, F) {
         Command::SetMeta(m) => {
             (f.fields, f.blobs) = meta_parts(m);
             "meta"
+        }
+        Command::AssignProfile(p) => {
+            f.profile = p.clone();
+            "assign_profile"
+        }
+        Command::ConvertProfile(p) => {
+            f.profile = Some(p.clone());
+            "convert_profile"
         }
         Command::SetDepth(d) => {
             f.bits = Bits(*d);

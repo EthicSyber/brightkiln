@@ -1536,9 +1536,12 @@ fn profile_steps_mark_version_3() {
         let e = Step::from_text(bad, &o, &mut Sources::default()).unwrap_err();
         assert!(e.to_string().contains(msg), "{bad}: {e}");
     }
-    // Without a file recorded, a profile not built in has no text.
+    // Without a file recorded, a profile not built in is written inline.
     let lone = Pipeline::new().then(Step::ConvertProfile(ProfileConversion::to(Profile::parse(&f.wide).unwrap())));
-    assert!(lone.to_text("".as_ref()).is_err());
+    let t = lone.to_text("".as_ref()).unwrap();
+    let flat: String = t.split_whitespace().collect();
+    assert!(flat.contains("{\"to\":{\"icc\":\""), "{t}");
+    assert_eq!(Pipeline::from_text(&t, &LoadOptions::default()).unwrap(), lone);
 }
 
 /// A pipeline (or batch) holding a `project` step is written as version 2, others as version 1; a newer version

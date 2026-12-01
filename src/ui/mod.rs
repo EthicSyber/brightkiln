@@ -370,7 +370,7 @@ pub use focus::UiNav;
 pub use inspector::{PropValue, Property, PropertySource};
 pub use menus::{CommandCheck, CommandId, Platform};
 pub use panels::Orientation;
-pub use picker::{parse_color_text, PickerPart};
+pub use picker::{parse_color_text, ColorMap, PickerPart};
 pub use shortcuts::{Chord, Scope, ShortcutError};
 pub use text_edit::Clipboard;
 pub use theme::{StateColors, Theme, WidgetStyle};

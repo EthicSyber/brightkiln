@@ -11,6 +11,7 @@
 use super::{check, Color, Content, Size, Ui, UiError, UiEvent, UiEventKind, WidgetId, WidgetKind};
 use crate::keys::{BK_K_DOWN, BK_K_LEFT, BK_K_RIGHT, BK_K_UP};
 use crate::surface::{Rect, Surface};
+use std::sync::Arc;
 
 /// The side of the HSV square, in logical pixels.
 const SQUARE: f32 = 160.0;
@@ -91,6 +92,28 @@ pub(super) struct PickerState {
     pub fields: [WidgetId; 8],
     /// What each image was last drawn for (image widget, key), so it is redrawn only when that changes.
     pub painted: Vec<(WidgetId, [u64; 3])>,
+    /// The map its images are shown through (0.34 4a2).
+    pub display: Option<Shown>,
+}
+
+/// Maps 8-bit straight RGBA pixels the way a screen should show them: what a colour picker's images go through
+/// ([`Ui::set_color_picker_display`]). brightkiln's colour transforms
+/// ([`imaging::color::Transform`](crate::imaging::color::Transform)) are one; any other mapping can be given.
+pub trait ColorMap: Send + Sync {
+    /// Maps the pixels in place (red, green, blue, alpha; alpha should be kept).
+    fn map_rgba8(&self, px: &mut [u8]);
+    /// Names the mapping: images drawn through an equal key are not drawn again.
+    fn key(&self) -> u64;
+}
+
+/// A display map held by a picker.
+#[derive(Clone)]
+pub(super) struct Shown(pub Arc<dyn ColorMap>);
+
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ColorMap({:x})", self.0.key())
+    }
 }
 
 /// The largest code at a depth.
@@ -222,12 +245,18 @@ fn field_number(text: &str, lo: f64, hi: f64) -> Option<f64> {
 }
 
 /// A swatch's or strip's pixels: the colour (straight 8-bit RGBA) over a checkerboard of `cell` pixels.
-fn over_checker(w: u32, h: u32, cell: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Surface {
+fn over_checker(w: u32, h: u32, cell: u32, f: impl Fn(u32, u32) -> [u8; 4], map: Option<&dyn ColorMap>) -> Surface {
     let mut s = Surface::new(w.max(1), h.max(1));
     let cell = cell.max(1);
+    let mut row = Vec::with_capacity(w as usize * 4);
     for y in 0..h {
-        for x in 0..w {
-            let [r, g, b, a] = f(x, y);
+        row.clear();
+        row.extend((0..w).flat_map(|x| f(x, y)));
+        if let Some(m) = map {
+            m.map_rgba8(&mut row);
+        }
+        for (x, px) in (0..w).zip(row.as_chunks::<4>().0) {
+            let [r, g, b, a] = *px;
             let bg: u32 = if ((x / cell) + (y / cell)).is_multiple_of(2) { 255 } else { 204 };
             let mix = |c: u8| ((c as u32 * a as u32 + bg * (255 - a as u32) + 127) / 255) as u8;
             s.set(x as i32, y as i32, Color::new(mix(r), mix(g), mix(b), 255));
@@ -312,6 +341,7 @@ impl Ui {
             recent_gen: u64::MAX,
             fields: [none; 8],
             painted: Vec::new(),
+            display: None,
         };
         let p = self.add(parent, Content::ColorPicker(Box::new(state)))?;
         let made = (|| {
@@ -365,6 +395,35 @@ impl Ui {
             return Err(e);
         }
         Ok(p)
+    }
+
+    /// Shows a picker's square, strips and swatches through a display map (a colour transform from the document's
+    /// profile to the monitor's, say); `None`, the default, shows the codes as they are. The colour it holds, its
+    /// fields and its events stay the stored codes: only what is drawn changes (next layout). Errors: `picker` is
+    /// not a colour picker.
+    ///
+    /// ```
+    /// use brightkiln::imaging::color::{Profile, Transform};
+    /// use brightkiln::ui::Ui;
+    /// use std::sync::Arc;
+    /// let mut ui = Ui::new(400, 400);
+    /// let p = ui.add_color_picker(ui.root(), [255, 0, 0, 255], 8).unwrap();
+    /// let t = Transform::new(&Profile::srgb(), &Profile::display_p3()).unwrap();
+    /// ui.set_color_picker_display(p, Some(Arc::new(t))).unwrap();
+    /// assert_eq!(ui.color_picker_value(p), Some([255, 0, 0, 255]));
+    /// ```
+    pub fn set_color_picker_display(
+        &mut self,
+        picker: WidgetId,
+        map: Option<Arc<dyn ColorMap>>,
+    ) -> Result<(), UiError> {
+        self.picker_mut(picker)?.display = map.map(Shown);
+        Ok(())
+    }
+
+    /// Whether a picker has a display map.
+    pub fn color_picker_has_display(&self, picker: WidgetId) -> bool {
+        self.picker(picker).is_ok_and(|p| p.display.is_some())
     }
 
     /// A picker's colour: codes at its depth ([`Ui::color_picker_depth`]); `None` if `picker` is not a picker.
@@ -810,7 +869,7 @@ impl Ui {
         let pickers: Vec<WidgetId> = self.pickers.iter().copied().collect();
         for picker in pickers {
             let Ok(p) = self.picker(picker) else { continue };
-            let (bits, rgba, hsv, old) = (p.bits, p.rgba, p.hsv, p.old);
+            let (bits, rgba, hsv, old, display) = (p.bits, p.rgba, p.hsv, p.old, p.display.clone());
             let mut jobs: Vec<(WidgetId, u8, [u16; 4])> = vec![
                 (p.square, 0, [0; 4]),
                 (p.hue, 1, [0; 4]),
@@ -829,12 +888,14 @@ impl Ui {
                 let (pw, ph) = (r.w.max(1) as u32, r.h.max(1) as u32);
                 let hue_bits = if kind == 0 { hsv[0].to_bits() } else { 0 };
                 let colour = u64::from(c[0]) << 48 | u64::from(c[1]) << 32 | u64::from(c[2]) << 16 | u64::from(c[3]);
-                let key = [u64::from(pw) << 32 | u64::from(ph), hue_bits ^ u64::from(kind), colour ^ u64::from(cell)];
+                let shown = display.as_ref().map_or(0, |m| m.0.key().rotate_left(29));
+                let key =
+                    [u64::from(pw) << 32 | u64::from(ph), hue_bits ^ u64::from(kind), colour ^ u64::from(cell) ^ shown];
                 let known = self.picker(picker).ok().and_then(|p| p.painted.iter().find(|e| e.0 == w).map(|e| e.1));
                 if known == Some(key) {
                     continue;
                 }
-                let surface = paint(kind, pw, ph, hsv[0], c, cell);
+                let surface = paint(kind, pw, ph, hsv[0], c, cell, display.as_ref().map(|m| &*m.0));
                 self.set_owned_image(img, surface);
                 if let Ok(p) = self.picker_mut(picker) {
                     match p.painted.iter_mut().find(|e| e.0 == w) {
@@ -895,38 +956,41 @@ impl Ui {
 
 /// An image of a picker: 0 the square at `hue`, 1 the hue strip, 2 the alpha strip of `c`, 3 a swatch of `c` (16-bit
 /// codes), `w` x `h` physical pixels.
-fn paint(kind: u8, w: u32, h: u32, hue: f64, c: [u16; 4], cell: u32) -> Surface {
+///
+/// With a display map the colours go through it before they are put over the checkerboard (which keeps its
+/// greys); opaque colours are written as they are (mixing at full alpha changes nothing).
+fn paint(kind: u8, w: u32, h: u32, hue: f64, c: [u16; 4], cell: u32, map: Option<&dyn ColorMap>) -> Surface {
     let fx = |x: u32, len: u32| if len > 1 { x as f64 / (len - 1) as f64 } else { 0.0 };
     let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     match kind {
-        0 => {
-            let mut s = Surface::new(w, h);
-            for y in 0..h {
-                for x in 0..w {
-                    let [r, g, b] = hsv_to_rgb(hue, fx(x, w), 1.0 - fx(y, h));
-                    s.set(x as i32, y as i32, Color::new(byte(r), byte(g), byte(b), 255));
-                }
-            }
-            s
-        }
-        1 => {
-            let mut s = Surface::new(w, h);
-            for y in 0..h {
+        0 => over_checker(
+            w,
+            h,
+            cell,
+            |x, y| {
+                let [r, g, b] = hsv_to_rgb(hue, fx(x, w), 1.0 - fx(y, h));
+                [byte(r), byte(g), byte(b), 255]
+            },
+            map,
+        ),
+        1 => over_checker(
+            w,
+            h,
+            cell,
+            |_, y| {
                 let [r, g, b] = hsv_to_rgb(fx(y, h) * 360.0, 1.0, 1.0);
-                for x in 0..w {
-                    s.set(x as i32, y as i32, Color::new(byte(r), byte(g), byte(b), 255));
-                }
-            }
-            s
-        }
+                [byte(r), byte(g), byte(b), 255]
+            },
+            map,
+        ),
         2 => {
             let [r, g, b, _] = to8(c, 16);
-            over_checker(w, h, cell, |_, y| [r, g, b, byte(1.0 - fx(y, h))])
+            over_checker(w, h, cell, |_, y| [r, g, b, byte(1.0 - fx(y, h))], map)
         }
         _ => {
             let c8 = to8(c, 16);
             // The left half opaque, the right half over the checkerboard (so alpha shows).
-            over_checker(w, h, cell, |x, _| if x < w / 2 { [c8[0], c8[1], c8[2], 255] } else { c8 })
+            over_checker(w, h, cell, |x, _| if x < w / 2 { [c8[0], c8[1], c8[2], 255] } else { c8 }, map)
         }
     }
 }

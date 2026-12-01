@@ -1539,19 +1539,31 @@ fn step_fields(o: &mut Obj<'_, '_, '_>, st: &mut Step) {
     }
 }
 
-/// A colour profile: a built-in one by name (`"srgb"`, `"linear_srgb"`, `"display_p3"`) or an ICC file
-/// (`{"file": "path"}`, read as `set_icc`'s file is). A profile written that is not built in must have been read
-/// from a file recorded in the pipeline's sources.
+/// A colour profile: a built-in one by name (`"srgb"`, `"linear_srgb"`, `"display_p3"`), an ICC file
+/// (`{"file": "path"}`, read as `set_icc`'s file is) or the ICC bytes inline (`{"icc": base64}`). Written by name
+/// when built in, as the file it was read from when the sources record one, else inline.
 impl Text for Profile {
     fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<Profile> {
-        let (k, p) = variant(c, n, "colour profile", &["srgb", "linear_srgb", "display_p3"], &["file"])?;
+        let (k, p) = variant(c, n, "colour profile", &["srgb", "linear_srgb", "display_p3"], &["file", "icc"])?;
         Some(match k {
             "srgb" => Profile::srgb(),
             "linear_srgb" => Profile::linear_srgb(),
             "display_p3" => Profile::display_p3(),
             _ => {
-                let f: FileBytes = payload(c, k, p)?;
-                match Profile::parse(&f.0) {
+                let bytes = if k == "file" {
+                    let f: FileBytes = payload(c, k, p)?;
+                    f.0
+                } else {
+                    let s: String = payload(c, k, p)?;
+                    match crate::data::base64_decode(&s) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            c.fail(n, e.message);
+                            return None;
+                        }
+                    }
+                };
+                match Profile::parse(&bytes) {
                     Ok(pr) => pr,
                     Err(e) => {
                         c.fail(n, e.message);
@@ -1569,7 +1581,12 @@ impl Text for Profile {
                 return Some(s(name));
             }
         }
-        put_one(c, "file", &FileBytes(self.icc().to_vec()))
+        let recorded = c.write_env().and_then(|w| w.sources).and_then(|s| s.bytes_path(self.icc())).is_some();
+        if recorded {
+            put_one(c, "file", &FileBytes(self.icc().to_vec()))
+        } else {
+            Some(one("icc", Value::String(crate::data::base64_encode(self.icc()))))
+        }
     }
     fn same(&self, o: &Profile) -> bool {
         self.icc() == o.icc()

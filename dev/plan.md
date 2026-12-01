@@ -333,7 +333,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    a cache, open and save dialogs). In seven tarballs (from d9e3d3a), 4a1 to 4a4 in one chat and 4b in a fresh one:
    4a1 profiles and transforms on images (`imaging::color`, the codecs' tags, the `convert_profile` step):
    **Done**; 4a2 documents (working profile, assign, convert, import and export), the view's display transform,
-   the picker's swatches and the eyedropper; 4a3 linear light per document; 4a4 C, Python, docs and demo for 4a;
+   the picker's swatches and the eyedropper: **Done**; 4a3 linear light per document; 4a4 C, Python, docs and demo for 4a;
    4b1 the folder model, the thumbnailer and its caches; 4b2 the open and save dialogs; 4b3 C, Python, docs and
    demo for 4b. Choices made (from d9e3d3a): profiles that are not matrix/TRC (lookup tables, CMYK, Lab, links)
    are recognised and refused, or passed through with a warning where a document or file only keeps them; one
@@ -354,13 +354,24 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    into red, green and blue); a profile with both lookup tables and matrix/TRC tags is applied by its matrix/TRC
    tags; unsupported profiles use `ErrorKind::Format` (imaging's `ErrorKind` has no `Unsupported`); the pipeline
    step is `convert_profile` (`ProfileConversion`: `to`, `source`, `assume` sRGB, `embed` true, `keep_unsupported`
-   false), a pipeline holding it written as version 3 (older builds refuse it as a newer version).
+   false), a pipeline holding it written as version 3 (older builds refuse it as a newer version). Made in 4a2:
+   a document's working profile is its metadata's (sRGB when none), a grey one standing as an RGB profile of its
+   curve and sRGB's primaries (assigning or loading one stores that RGB profile); assigning marks no tiles (views
+   key their chunks by the profiles instead), converting marks every tile and keeps the old layers (`Rec::All`);
+   converting leaves masks and adjustment settings alone and maps text colours at 16-bit precision (the text drawn
+   again); loading never refuses a profile it cannot apply (kept, with a warning when an image is imported or a
+   conversion asked for, not for `.bkimage`, OpenRaster or PSD documents); exports convert after the
+   background; profiles in text are a built-in name, `{"file": ...}` (pipelines with recorded sources) or
+   `{"icc": base64}` (scripts always inline); the display transform maps each chunk's rendered canvas (or level)
+   at the document's depth before it goes over the checkerboard, so below 100% between levels the view averages
+   transformed level pixels; the eyedropper has no ring of its own, so `View::display_color` gives the colour a
+   swatch should show; the picker's display map is the UI's `ColorMap` trait (ui does not depend on imaging).
 5. **The app and the release**: 5a the editor app (dock, panels, menus, documents in tabs, layout saved); 5b entry
    points (`editor::run`, `bk_editor_run`, `brightkiln.editor.run`), the demo windowed and scripted, docs and a
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4a2 (documents, the display transform, the picker), in this chat.
+Next: 4a3 (linear light per document), in this chat.
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -696,6 +707,13 @@ Carried as they were at the release; the imaging points are where the editor may
   (`WhitePoint`, `PrimaryChromaticities`, `TransferFunction`) and BMP's calibrated endpoints are not read into
   `ImageMeta`, so `Profile::from_meta` sees only what it holds. A `convert_profile` step's warnings have no
   place in a batch report (an unsupported profile fails the step, or is kept silently with `keep_unsupported`).
+- 4a2: the view's display transform runs per chunk on the job's thread (8-bit tables per transform, kept while the
+  two profiles stay); the UI's own colours (checkerboard, chrome, overlays) are not colour-managed; between pyramid
+  levels the view averages transformed pixels; the monitor's profile is the app's to give (no OS query). Converting
+  a document converts each layer on its own (blending in the new profile can differ from converting the flattened
+  image); masks are coverage and are left alone, as are adjustment layers' settings (their effect in the new
+  profile differs). A grey profile kept on import is stored as an RGB profile of its curve, so exporting writes
+  that RGB profile, not the grey one. A TIFF file's pages with other profiles keep page 1's unless converted.
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

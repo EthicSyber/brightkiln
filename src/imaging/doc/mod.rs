@@ -73,6 +73,7 @@
 
 mod bkimage;
 mod cache;
+mod color;
 mod files;
 mod fill;
 mod filter;

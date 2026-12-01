@@ -1,8 +1,9 @@
 //! A document's files: the native `.bkimage` format, importing any image file as a document, and exporting a
 //! document flattened or layer by layer through the codecs.
 
-use super::{bkimage, ora, psd, Content, Document, Layer, LayerId, Rect64, RenderOptions};
+use super::{bkimage, color, ora, psd, Content, Document, Layer, LayerId, Rect64, RenderOptions};
 use crate::compress::zip::ZipLimits;
+use crate::imaging::color::{Profile, Transform};
 use crate::imaging::composite::{composite, BlendMode, Composite};
 use crate::imaging::file::{read_file, write_file};
 use crate::imaging::{
@@ -74,6 +75,11 @@ pub struct LoadOptions {
     /// Checked between tiles and frames: once set, reading stops with
     /// [`ErrorKind::Cancelled`](crate::imaging::ErrorKind).
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Converts the document to this colour profile once read ([`Document::convert_profile`]; each page of a
+    /// TIFF file from its own profile), default none: the document keeps the file's profile (0.34 4a2). Either
+    /// way a grey profile becomes an RGB profile of its curve, and a profile brightkiln does not apply is kept as
+    /// it is, with a warning when an image is imported or a conversion was asked for.
+    pub profile: Option<Profile>,
 }
 
 impl Default for LoadOptions {
@@ -85,6 +91,7 @@ impl Default for LoadOptions {
             frames_as_layers: true,
             zip: ZipLimits::default(),
             cancel: None,
+            profile: None,
         }
     }
 }
@@ -146,20 +153,42 @@ pub struct Loaded {
 /// assert_eq!((back.document.layers().len(), back.format), (1, DocFormat::Image(Format::Qoi)));
 /// ```
 pub fn load(bytes: &[u8], o: &LoadOptions) -> Result<Loaded, ImagingError> {
-    if bytes.starts_with(&bkimage::SIGNATURE) {
+    let mut l = if bytes.starts_with(&bkimage::SIGNATURE) {
         let (document, warnings) = bkimage::read(bytes, o)?;
-        return Ok(Loaded { document, format: DocFormat::BkImage, warnings });
-    }
-    if ora::detect(bytes, o)? {
-        return ora::load(bytes, o);
-    }
-    if Format::detect(bytes) == Some(Format::Psd) {
-        return psd::load(bytes, o);
-    }
-    if Format::detect(bytes).is_none() {
+        Loaded { document, format: DocFormat::BkImage, warnings }
+    } else if ora::detect(bytes, o)? {
+        ora::load(bytes, o)?
+    } else if Format::detect(bytes) == Some(Format::Psd) {
+        psd::load(bytes, o)?
+    } else if Format::detect(bytes).is_none() {
         return Err(ImagingError::format("not a .bkimage file or an image file of a known format").at(0));
+    } else {
+        return Document::import(bytes, o);
+    };
+    settle_profile(&mut l, o, true, o.profile.is_some())?;
+    Ok(l)
+}
+
+/// The profile step of loading: a grey profile becomes an RGB one of its curve, a profile that cannot be applied
+/// is kept (with a warning when `warn`: images imported, or a conversion asked for), and with
+/// [`LoadOptions::profile`] (and `convert`) the document is converted.
+fn settle_profile(l: &mut Loaded, o: &LoadOptions, convert: bool, warn: bool) -> Result<(), ImagingError> {
+    let d = &mut l.document;
+    match Profile::from_meta(&d.meta) {
+        Err(e) => {
+            if warn {
+                let msg = format!("the colour profile is kept as it is but cannot be applied ({})", e.message);
+                l.warnings.push(ImagingError::new(imaging::ErrorKind::Format, msg));
+            }
+            return Ok(());
+        }
+        Ok(Some(p)) if p.is_grey() => d.assign_profile(Some(&p))?,
+        _ => {}
     }
-    Document::import(bytes, o)
+    if let (true, Some(to)) = (convert, &o.profile) {
+        d.convert_profile(to, o.open.threads)?;
+    }
+    Ok(())
 }
 
 /// Reads a document from disk (see [`load`]; the kind comes from the content, not the name).
@@ -188,11 +217,21 @@ pub struct ExportOptions {
     /// Checked while drawing and between layers: once set, exporting stops with
     /// [`ErrorKind::Cancelled`](crate::imaging::ErrorKind).
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Converts the flattened image (after the background) from the working profile to this one, and embeds it
+    /// in place of the document's own (0.34 4a2; default none: the document's colours and profile as they are).
+    /// Errors when the working profile cannot be applied.
+    pub profile: Option<Profile>,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        ExportOptions { encode: EncodeOptions::Png(Default::default()), background: None, threads: 0, cancel: None }
+        ExportOptions {
+            encode: EncodeOptions::Png(Default::default()),
+            background: None,
+            threads: 0,
+            cancel: None,
+            profile: None,
+        }
     }
 }
 
@@ -220,6 +259,8 @@ pub struct LayerExportOptions {
     pub threads: usize,
     /// As [`ExportOptions::cancel`].
     pub cancel: Option<Arc<AtomicBool>>,
+    /// As [`ExportOptions::profile`].
+    pub profile: Option<Profile>,
 }
 
 impl Default for LayerExportOptions {
@@ -233,6 +274,7 @@ impl Default for LayerExportOptions {
             hidden: true,
             threads: 0,
             cancel: None,
+            profile: None,
         }
     }
 }
@@ -322,7 +364,9 @@ impl Document {
                         l.visible = i == 0;
                         d.push(l)?;
                     }
-                    return Ok(Loaded { document: d, format: DocFormat::Image(a.format), warnings: a.warnings });
+                    let mut l = Loaded { document: d, format: DocFormat::Image(a.format), warnings: a.warnings };
+                    settle_profile(&mut l, o, true, true)?;
+                    return Ok(l);
                 }
             }
             if probe.as_ref().is_some_and(|p| p.format == Format::Tiff) {
@@ -350,12 +394,28 @@ impl Document {
                     let first = &opened[0];
                     let mut d = Document::new(first.raster.width(), first.raster.height(), depth)?;
                     d.meta = first.meta.clone();
+                    let mut converted = o.profile.is_some();
                     for (i, p) in opened.iter().enumerate() {
-                        let mut l = Layer::pixels(&format!("Page {}", i + 1), p.raster.clone());
+                        let mut raster = p.raster.clone();
+                        if let Some(to) = &o.profile {
+                            match color::convert_image(&raster, &p.meta, to, o.open.threads) {
+                                Some(r) => raster = r,
+                                None => converted = false,
+                            }
+                        } else if p.meta.icc != first.meta.icc {
+                            let msg = format!("page {} has another colour profile than page 1, whose is kept", i + 1);
+                            warnings.push(ImagingError::new(imaging::ErrorKind::Format, msg));
+                        }
+                        let mut l = Layer::pixels(&format!("Page {}", i + 1), raster);
                         l.visible = i == 0;
                         d.push(l)?;
                     }
-                    return Ok(Loaded { document: d, format: DocFormat::Image(Format::Tiff), warnings });
+                    if let (true, Some(to)) = (converted, &o.profile) {
+                        d.assign_profile(Some(to))?;
+                    }
+                    let mut l = Loaded { document: d, format: DocFormat::Image(Format::Tiff), warnings };
+                    settle_profile(&mut l, o, false, true)?;
+                    return Ok(l);
                 }
             }
         }
@@ -368,7 +428,16 @@ impl Document {
             ));
         }
         let d = Document::from_image(&p.raster, p.meta)?;
-        Ok(Loaded { document: d, format: DocFormat::Image(p.format), warnings })
+        let mut l = Loaded { document: d, format: DocFormat::Image(p.format), warnings };
+        settle_profile(&mut l, o, true, true)?;
+        Ok(l)
+    }
+
+    /// The transform an export's `profile` asks for (none when it asks for none).
+    fn export_profile(&self, to: Option<&Profile>) -> Result<Option<Transform>, ImagingError> {
+        let Some(to) = to else { return Ok(None) };
+        let to = if to.is_grey() { color::rgb_of_grey(to)? } else { to.clone() };
+        Transform::new(&self.profile()?, &to).map(Some)
     }
 
     /// The bytes of pixels of a raster this size in the working format.
@@ -391,7 +460,8 @@ impl Document {
     pub fn export(&self, o: &ExportOptions) -> Result<Vec<u8>, ImagingError> {
         let ro = RenderOptions { threads: o.threads, cancel: o.cancel.clone() };
         let flat = self.flatten(&ro)?;
-        encode_flat(&flat, &self.meta, &o.encode, o.background, o.threads)
+        let to = self.export_profile(o.profile.as_ref())?;
+        encode_flat(&flat, &self.meta, &o.encode, o.background, o.threads, to.as_ref())
     }
 
     /// Writes [`Document::export`]'s file to disk (beside its final name, then renamed onto it).
@@ -418,6 +488,7 @@ impl Document {
     /// ```
     pub fn export_layers(&self, o: &LayerExportOptions) -> Result<Vec<ExportedLayer>, ImagingError> {
         let parts = parse_template(&o.names).map_err(ImagingError::invalid)?;
+        let to = self.export_profile(o.profile.as_ref())?;
         let mut picked = Vec::new();
         pick(&self.layers, o, &mut picked);
         let ext = match &o.encode {
@@ -433,7 +504,7 @@ impl Document {
             index += 1;
             let stem = fill(&parts, index, &l.name, l.id.0);
             let name = unique(&stem, ext, &mut taken);
-            let data = encode_flat(&flat, &self.meta, &o.encode, o.background, o.threads)?;
+            let data = encode_flat(&flat, &self.meta, &o.encode, o.background, o.threads, to.as_ref())?;
             out.push(ExportedLayer { id: l.id, name, data });
         }
         Ok(out)
@@ -538,6 +609,7 @@ fn encode_flat(
     enc: &EncodeOptions,
     background: Option<[u8; 3]>,
     threads: usize,
+    to: Option<&Transform>,
 ) -> Result<Vec<u8>, ImagingError> {
     let bg = match (background, enc) {
         (Some(c), _) => Some(c),
@@ -548,6 +620,11 @@ fn encode_flat(
         Some(c) => onto(flat, c)?,
         None => flat.clone(),
     };
+    if let Some(t) = to {
+        let mut m = meta.clone();
+        color::tag(&mut m, Some(t.destination()));
+        return imaging::encode(&t.apply(&flat, &imaging::Runner::new(threads))?, &m, &enc.with_threads(threads));
+    }
     imaging::encode(&flat, meta, &enc.with_threads(threads))
 }
 

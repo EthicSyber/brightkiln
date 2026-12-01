@@ -312,6 +312,12 @@ module others will reuse.
   counts the equal-profiles copy.
 - Pipelines: `batch::ProfileConversion` (`apply` is the step), `Text for Profile` in `batch/text/steps.rs`
   (names of the built-ins, else `{"file": ...}` through `FileBytes`), `steps_version` 3.
+- Documents (4a2): `imaging/doc/color.rs` (`profile_of`, `rgb_of_grey`, `tag`, `map_color`, `convert_layers`,
+  `convert_image` for TIFF pages; `Document::profile` / `assign_profile` / `convert_profile`); history
+  `Command::AssignProfile` (`Rec::Meta`) and `ConvertProfile` (`Rec::All` and `Rec::Meta`); `files.rs`
+  `settle_profile` after every load path, `export_profile` / `encode_flat`'s transform; the view's `display` and
+  `display_made` (`display_for` keys chunks by `BaseKey::display`, `base` maps the rendered raster before
+  `codes`); the picker's `Shown` (`PickerState::display`, `over_checker` maps each row before the checkerboard).
 - Tests: `tests/imaging_color.rs` with `tests/support/icc_ref.rs` (`IccFix` writes any profile, v2 or v4;
   `RTransform` the rule), the lib tests in `color/tests.rs`, `examples/color_reference.rs` and
   `python/tests/test_color_reference.py` (Little CMS), `tests/imaging_color_bench.rs`; fuzz `icc_profile` (with

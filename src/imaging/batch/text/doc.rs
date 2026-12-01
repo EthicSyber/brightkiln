@@ -521,6 +521,7 @@ fn load_fields(o: &mut Obj<'_, '_, '_>, v: &mut LoadOptions) {
     o.opt("max_document_bytes", &mut v.max_document_bytes, &d.max_document_bytes);
     o.opt("frames_as_layers", &mut v.frames_as_layers, &d.frames_as_layers);
     o.opt("zip", &mut v.zip, &d.zip);
+    o.some("profile", &mut v.profile);
 }
 
 fn ora_fields(o: &mut Obj<'_, '_, '_>, v: &mut OraOptions) {
@@ -533,6 +534,7 @@ fn export_fields(o: &mut Obj<'_, '_, '_>, v: &mut ExportOptions) {
     let d = ExportOptions::default();
     o.opt("format", &mut v.encode, &d.encode);
     o.some("background", &mut v.background);
+    o.some("profile", &mut v.profile);
 }
 
 fn layer_export_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerExportOptions) {
@@ -543,6 +545,7 @@ fn layer_export_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerExportOptions) {
     o.opt("trim", &mut v.trim, &d.trim);
     o.opt("groups", &mut v.groups, &d.groups);
     o.opt("hidden", &mut v.hidden, &d.hidden);
+    o.some("profile", &mut v.profile);
     let ok = crate::imaging::doc::check_template(&v.names);
     o.check("names", ok.is_ok(), ok.as_ref().err().map_or("", String::as_str));
 }
@@ -594,8 +597,9 @@ impl LoadOptions {
     /// Reads loading options from JSON text: [`OpenOptions::from_text`]'s keys (for the codecs, and the limits
     /// and `strict` / `allow_partial` rules of `.bkimage` files too), then `max_layers`, `max_document_bytes`,
     /// `frames_as_layers` and `zip` (an OpenRaster file's [`ZipLimits`](crate::compress::zip::ZipLimits), as
-    /// [`ZipLimits::from_text`](crate::compress::zip::ZipLimits::from_text) reads them). `threads` and `cancel`
-    /// are not part of the text.
+    /// [`ZipLimits::from_text`](crate::compress::zip::ZipLimits::from_text) reads them) and `profile` (a colour
+    /// profile to convert to: `"srgb"`, `"linear_srgb"`, `"display_p3"` or `{"icc": base64}`). `threads` and
+    /// `cancel` are not part of the text.
     ///
     /// ```
     /// use brightkiln::imaging::doc::LoadOptions;
@@ -637,8 +641,8 @@ impl OraOptions {
 
 impl ExportOptions {
     /// Reads export options from JSON text: `format` (an [`EncodeOptions`](crate::imaging::EncodeOptions) text: `{"jpeg": {"quality": 90}}`,
-    /// `"qoi"`; PNG by default) and `background` (`[r, g, b]`, 8-bit sRGB). `threads` and `cancel` are not part
-    /// of the text.
+    /// `"qoi"`; PNG by default), `background` (`[r, g, b]`, 8-bit sRGB) and `profile` (as in
+    /// [`LoadOptions::from_text`]). `threads` and `cancel` are not part of the text.
     ///
     /// ```
     /// use brightkiln::imaging::doc::ExportOptions;
