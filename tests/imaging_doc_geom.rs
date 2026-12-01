@@ -5,6 +5,10 @@
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
+#[path = "support/icc_ref.rs"]
+mod icc_ref;
+#[path = "support/lin_ref.rs"]
+mod lin_ref;
 
 use brightkiln::imaging::batch::Anchor;
 use brightkiln::imaging::doc::{
@@ -159,6 +163,8 @@ fn opts(sampler: Sampler, edge: Edge, frame: Frame) -> Transform {
 /// The reference of a resampling map `m` onto a `w` x `h` canvas: each raster through `transform` into the
 /// rectangle `Affine::bounds` gives, masks with their outside value as the edge, the selection bilinear.
 fn ref_map(d: &Document, m: &Affine, w: u32, h: u32, sampler: Sampler) -> (Vec<Layer>, Option<Raster>) {
+    // linear light: pixels decoded, resampled and encoded (not with the nearest sampler, which only picks)
+    let lin = (d.linear_light() && sampler != Sampler::Nearest).then(|| lin_ref::LinRef::new(&d.profile().unwrap()));
     let layers = each(
         d.layers(),
         &mut |ras, x, y, mask, reveal| {
@@ -168,7 +174,11 @@ fn ref_map(d: &Document, m: &Affine, w: u32, h: u32, sampler: Sampler) -> (Vec<L
             let local = Affine::translate(x as f64, y as f64).then(m);
             let b = local.bounds(ras.width(), ras.height()).unwrap();
             let edge = if mask && reveal { Edge::Constant([1.0; 4]) } else { Edge::Transparent };
-            let t = transform(ras, &local, &opts(sampler, edge, Frame::Rect(Rect { x: b.x, y: b.y, ..b }))).unwrap();
+            let o = opts(sampler, edge, Frame::Rect(Rect { x: b.x, y: b.y, ..b }));
+            let t = match &lin {
+                Some(l) if !mask => l.encode(&transform(&l.decode(ras), &local, &o).unwrap(), ras.format().depth),
+                _ => transform(ras, &local, &o).unwrap(),
+            };
             (t, b.x, b.y)
         },
         m,
@@ -348,6 +358,32 @@ fn image_size_and_rotation_resample_every_raster() {
         let b = turn.bounds(50, 36).unwrap();
         let m = turn.then(&Affine::translate(-b.x as f64, -b.y as f64));
         let what = format!("seed {seed} rotate {deg} {s:?}");
+        same(&d, b.w as u32, b.h as u32, ref_map(&d0, &m, b.w as u32, b.h as u32, s), &what);
+    }
+}
+
+#[test]
+fn image_size_and_rotation_resample_in_linear_light() {
+    for seed in 0..12u64 {
+        let mut d0 = doc(seed + 40, 50, 36);
+        let mut prng = icc_ref::Rng(seed + 2);
+        d0.assign_profile(Some(&lin_ref::random_profile(&mut prng))).unwrap();
+        d0.set_linear_light(true);
+        let mut rng = Lcg(seed + 19);
+        let s = SAMPLERS[seed as usize % 6];
+        let how = Resampling::with(s);
+        let (w, h) = (1 + rng.below(90), 1 + rng.below(70));
+        let mut d = d0.clone();
+        d.image_size(w, h, &how).unwrap();
+        let m = Affine::scale(w as f64 / 50.0, h as f64 / 36.0);
+        same(&d, w, h, ref_map(&d0, &m, w, h, s), &format!("linear seed {seed} image size {w} x {h} {s:?}"));
+        let deg = [12.5, -33.0, 45.0, 179.0][seed as usize % 4];
+        let mut d = d0.clone();
+        d.rotate(deg, &how).unwrap();
+        let turn = Affine::rotate_about(deg.rem_euclid(360.0), 25.0, 18.0);
+        let b = turn.bounds(50, 36).unwrap();
+        let m = turn.then(&Affine::translate(-b.x as f64, -b.y as f64));
+        let what = format!("linear seed {seed} rotate {deg} {s:?}");
         same(&d, b.w as u32, b.h as u32, ref_map(&d0, &m, b.w as u32, b.h as u32, s), &what);
     }
 }

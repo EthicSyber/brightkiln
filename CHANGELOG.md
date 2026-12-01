@@ -793,6 +793,15 @@
   (`tests/imaging_doc.rs`), the pyramid and the view extended with a linear mode on random documents and random
   profiles (`tests/support/lin_ref.rs`, its curves read again by `icc_ref`), `tests/imaging_doc_linear.rs`
   (history, scripts, files).
+- **Image editor**, piece 4a3b: editing in linear light. In a document drawn in linear light, strokes, the clone
+  stamp, fills and shapes composite a pixel layer in linear values (the layer and the paint decoded by the working
+  profile's curves, one `composite`, the result encoded; a pixel left as it was, or copied whole from the paint,
+  keeps its codes exactly, whatever the curve), gradients decode their stops (unrounded) and mix them in linear
+  values, and image size, rotation, free transforms and transformed selections resample pixel layers in linear
+  values (the nearest sampler only picks pixels, so nothing is decoded). Masks and the selection stay coverage;
+  documents without it paint and resample exactly as before. Tests: the stroke, fill, gradient, shape, geometry and
+  layer-transform references gain a linear mode (`LinRef::composite_keeping`), live strokes in linear light, a
+  flat curve's untouched codes kept.
 
 ## 0.33.0 (2026-11-25)
 

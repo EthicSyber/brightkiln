@@ -1,7 +1,7 @@
 //! Layer transforms (0.34 2d2): moving, turning, mirroring and freely transforming (scale, rotation, skew,
 //! perspective) a layer or the selection's contents, and the bounds of a layer's content.
 
-use super::geom::{mapped_by, moved, orientation_map, turned_rect, Resampling};
+use super::geom::{in_light, mapped_by, moved, orientation_map, turned_rect, Resampling};
 use super::paint::{grow_to, pixel, region, sel_codes, Placed};
 use super::select::{locked, sub_code};
 use super::text::each_text;
@@ -9,7 +9,7 @@ use super::{Content, Document, Layer, LayerId};
 use crate::imaging::adjust::AdjustOptions;
 use crate::imaging::composite::{composite, Composite};
 use crate::imaging::resample::{project, Affine, Frame, Projective, Sampler};
-use crate::imaging::{Depth, Edge, ImagingError, Mode, Orientation, PixelFormat, Raster};
+use crate::imaging::{Depth, Edge, ImagingError, Mode, Orientation, PixelFormat, Raster, Runner};
 use crate::surface::Rect;
 
 /// Which parts of a layer a layer transform moves ([`Document::translate`], [`Document::transform`],
@@ -243,7 +243,8 @@ impl Document {
 
     /// Maps `parts` of layer `id` through `m` (canvas to canvas: an [`Affine`] turned into one with `.into()`,
     /// or a perspective from [`Projective::quad`]): every raster is resampled into its fitted bounds as
-    /// [`resample::project`](project) maps it, with `how`'s sampler on the stored values; pixels have a
+    /// [`resample::project`](project) maps it, with `how`'s sampler on the stored values (pixels in linear values in
+    /// a document drawn in linear light, as [`Resampling`] says); pixels have a
     /// transparent edge, masks their outside value. A group maps every layer in it, an adjustment layer only its
     /// mask. A map that moves by whole pixels is [`Document::translate`]. Fails for a locked layer, `parts`
     /// naming nothing that exists, a raster whose corner the map puts behind the horizon, and sizes past the
@@ -289,12 +290,14 @@ impl Document {
             texts(&mut l, parts, &a)?;
         }
         let sampler = how.sampler;
+        let lin = self.light().cloned();
         visit(&mut l, parts, &mut |r, x, y, of| {
             let edge = match of {
                 Of::Mask(true) => Edge::Constant([1.0; 4]),
                 _ => Edge::Transparent,
             };
-            (*r, *x, *y) = mapped_by(r, *x, *y, m, sampler, edge, threads)?;
+            let light = if matches!(of, Of::Pixels) { lin.as_deref() } else { None };
+            (*r, *x, *y) = in_light(light, sampler, r, threads, |r| mapped_by(r, *x, *y, m, sampler, edge, threads))?;
             Ok(())
         })?;
         if l == old {
@@ -375,7 +378,9 @@ impl Document {
     /// `o`, the lifted part is grey `v` with alpha `s` and the remainder `v·(1 − s) + o·s`, so the vacated part
     /// takes the outside value. The lifted part is mapped as [`Document::transform`] maps a raster, into its
     /// fitted bounds, then composited with normal blending over the remainder, which grows by whole tiles of its
-    /// own grid when it does not already hold it. The selection is mapped onto the canvas bilinearly (with the nearest pixel when that is
+    /// own grid when it does not already hold it (in a document drawn in linear light, pixels are mapped and
+    /// composited in linear values, as [`Document::transform`] and [`Fill`](super::Fill) say). The selection is
+    /// mapped onto the canvas bilinearly (with the nearest pixel when that is
     /// the sampler). Fails without a selection (nothing selected), for a locked layer, a layer without pixels (or
     /// mask), and the transform's failures.
     pub fn transform_selected(
@@ -473,7 +478,10 @@ impl Document {
             cur.0.write_rect(Rect { x: a.x - bx, y: a.y - by, w: a.w, h: a.h }, fmt, &buf, a.w as usize * bpp)?;
         }
         // the lifted part mapped, then composited over the remainder grown to hold it
-        let (moved, lx, ly) = mapped_by(&lift, sb.x, sb.y, m, how.sampler, Edge::Transparent, threads)?;
+        let lin = if mask { None } else { self.light().cloned() };
+        let (moved, lx, ly) = in_light(lin.as_deref(), how.sampler, &lift, threads, |r| {
+            mapped_by(r, sb.x, sb.y, m, how.sampler, Edge::Transparent, threads)
+        })?;
         let mut marks = vec![sb];
         if moved.width() > 0 && moved.height() > 0 {
             let mr = Rect { x: lx, y: ly, w: moved.width() as i32, h: moved.height() as i32 };
@@ -489,7 +497,10 @@ impl Document {
                 base: AdjustOptions { threads, ..AdjustOptions::default() },
                 ..Composite::default()
             };
-            cur.0 = composite(&cur.0, &moved, &c)?;
+            cur.0 = match &lin {
+                Some(l) => l.composite_keeping(&cur.0, &moved, &c, &Runner::new(threads))?,
+                None => composite(&cur.0, &moved, &c)?,
+            };
             marks.push(mr);
         }
         // the selection mapped with it

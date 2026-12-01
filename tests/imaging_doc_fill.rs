@@ -4,6 +4,10 @@
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
+#[path = "support/icc_ref.rs"]
+mod icc_ref;
+#[path = "support/lin_ref.rs"]
+mod lin_ref;
 
 use brightkiln::imaging::adjust::AdjustOptions;
 use brightkiln::imaging::composite::{composite, BlendMode, Composite, Mask, MaskChannel, PorterDuff};
@@ -169,7 +173,11 @@ fn check(before: &Document, after: &Document, id: LayerId, mask: bool, passes: &
             base: AdjustOptions { threads: 1, ..Default::default() },
             ..Default::default()
         };
-        e = composite(&e, &p.src, &o).unwrap();
+        e = if before.linear_light() && !mask {
+            lin_ref::LinRef::new(&before.profile().unwrap()).composite_keeping(&e, &p.src, &o)
+        } else {
+            composite(&e, &p.src, &o).unwrap()
+        };
         rect = grown(rect, &p.tiles);
     }
     let (_, ar, ax, ay, _) = target(after, id, mask);
@@ -378,13 +386,40 @@ fn gradient_passes(d: &Document, g: &Gradient) -> Vec<Pass> {
     let (w, h) = (d.width(), d.height());
     let (fmt, ..) = target(d, g.id, g.mask);
     let mut px = Vec::new();
+    let tiles = selected_tiles(d);
+    let how = (PorterDuff::Over, g.blend, g.opacity);
+    if d.linear_light() && !g.mask {
+        // the stops decoded by the curves (not rounded), mixed in linear values, given as floats
+        let l = lin_ref::LinRef::new(&d.profile().unwrap());
+        let mut lg = g.clone();
+        for (_, c) in lg.stops.iter_mut() {
+            for (k, v) in c.iter_mut().take(3).enumerate() {
+                *v = l.curves[k].at(*v as f64) as f32;
+            }
+        }
+        for y in 0..h as i64 {
+            for x in 0..w as i64 {
+                for v in gradient_color(&lg, x, y) {
+                    px.extend_from_slice(&v.to_ne_bytes());
+                }
+            }
+        }
+        let src = Raster::from_bytes(w, h, lin_ref::LIN, &px).unwrap();
+        return vec![Pass { tiles, m: vec![1.0; (w * h) as usize], src, how }];
+    }
     for y in 0..h as i64 {
         for x in 0..w as i64 {
             px.extend(paint(fmt, g.mask, &gradient_color(g, x, y)));
         }
     }
     let src = Raster::from_bytes(w, h, fmt, &px).unwrap();
-    let tiles = tile_rects(w, h)
+    vec![Pass { tiles, m: vec![1.0; (w * h) as usize], src, how }]
+}
+
+/// The canvas tiles holding a selected pixel (all of them with no selection).
+fn selected_tiles(d: &Document) -> Vec<Rect> {
+    let w = d.width();
+    tile_rects(w, d.height())
         .into_iter()
         .filter(|t| match d.selection() {
             None => true,
@@ -397,8 +432,7 @@ fn gradient_passes(d: &Document, g: &Gradient) -> Vec<Pass> {
                 })
             }
         })
-        .collect();
-    vec![Pass { tiles, m: vec![1.0; (w * h) as usize], src, how: (PorterDuff::Over, g.blend, g.opacity) }]
+        .collect()
 }
 
 fn shape_path(k: &ShapeKind) -> Path {
@@ -507,6 +541,72 @@ fn fills_gradients_and_shapes_follow_their_rules() {
             doc = hst.into_document();
         }
     }
+}
+
+#[test]
+fn fills_gradients_and_shapes_follow_their_rules_in_linear_light() {
+    for seed in 0..30u64 {
+        let depth = if seed % 2 == 0 { Depth::U8 } else { Depth::U16 };
+        let (w, h) = (20 + (seed as u32 * 13) % 50, 16 + (seed as u32 * 7) % 40);
+        let mut doc = doc_with_targets(seed + 500, w, h, depth);
+        let mut prng = icc_ref::Rng(seed + 17);
+        doc.assign_profile(Some(&lin_ref::random_profile(&mut prng))).unwrap();
+        doc.set_linear_light(true);
+        let mut rng = Lcg(seed * 37 + 1);
+        if seed % 3 != 0 {
+            let (op, c) = doc_fix::select_op(&mut rng, &doc);
+            let _ = doc.select(op, c);
+        }
+        for k in 0..6 {
+            let (cmd, passes, id, mask) = match k % 3 {
+                0 => {
+                    let Some(f) = doc_fix::fill(&mut rng, &doc) else { continue };
+                    let p = fill_passes(&doc, &f);
+                    let (id, mask) = (f.id, f.mask);
+                    (Command::Fill(f), p, id, mask)
+                }
+                1 => {
+                    let Some(g) = doc_fix::gradient(&mut rng, &doc) else { continue };
+                    let p = gradient_passes(&doc, &g);
+                    let (id, mask) = (g.id, g.mask);
+                    (Command::Gradient(g), p, id, mask)
+                }
+                _ => {
+                    let Some(s) = doc_fix::shape(&mut rng, &doc) else { continue };
+                    let p = shape_passes(&doc, &s);
+                    let (id, mask) = (s.id, s.mask);
+                    (Command::Shape(s), p, id, mask)
+                }
+            };
+            let what: String = format!("linear seed {seed} op {k}: {cmd:?}").chars().take(400).collect();
+            let mut hst = History::new(doc.clone(), Default::default());
+            hst.set_threads(1 + k % 3);
+            hst.apply(cmd).unwrap_or_else(|e| panic!("{what}: {}", e.message));
+            check(&doc, hst.document(), id, mask, &passes, &what);
+            doc = hst.into_document();
+        }
+    }
+}
+
+#[test]
+fn a_gradient_in_linear_light_mixes_light() {
+    let mut doc = Document::new(256, 1, Depth::U16).unwrap();
+    let id = doc.push(Layer::pixels("p", Raster::new(256, 1, PixelFormat::RGBA16).unwrap())).unwrap();
+    doc.set_linear_light(true);
+    let g = Gradient::new(
+        id,
+        GradientKind::Linear,
+        [0.0, 0.0],
+        [256.0, 0.0],
+        vec![(0.0, [0.0, 0.0, 0.0, 1.0]), (1.0, [1.0, 1.0, 1.0, 1.0])],
+    );
+    let mut h = History::new(doc, Default::default());
+    h.apply(Command::Gradient(g)).unwrap();
+    let Content::Pixels { raster, .. } = &h.document().layer(id).unwrap().content else { panic!() };
+    // the middle pixel (t = 128.5 / 256) holds about half the light, far above stored code 0.5
+    let v = raster.get_pixel(128, 0).unwrap()[0] as f64;
+    let l = brightkiln::imaging::color::Curve::srgb().eval(v);
+    assert!((l - 128.5 / 256.0).abs() < 1e-3 && v > 0.7, "{v} {l}");
 }
 
 #[test]

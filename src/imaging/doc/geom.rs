@@ -3,6 +3,7 @@
 
 use super::{new_stamp, Content, Document, Layer, LayerMask};
 use crate::imaging::batch::Anchor;
+use crate::imaging::color::lin::Lin;
 use crate::imaging::filter::{FilterOptions, Light};
 use crate::imaging::resample::{project, transform, Affine, Frame, Projective, Sampler, Transform};
 use crate::imaging::{Edge, ImagingError, Orientation, Raster, Runner, TILE};
@@ -10,9 +11,12 @@ use crate::surface::Rect;
 
 /// How the geometry operations that resample ([`Document::image_size`], [`Document::rotate`]) weigh pixels.
 ///
-/// Layers and masks are resampled with [`sampler`](Resampling::sampler) on their stored values (as every document
-/// operation works: no linear light), without dither, through [`resample::transform`](transform); the selection
-/// with [`Sampler::Bilinear`] (or [`Sampler::Nearest`] when that is the sampler), so it never rings.
+/// Layers and masks are resampled with [`sampler`](Resampling::sampler) on their stored values, without dither,
+/// through [`resample::transform`](transform); the selection with [`Sampler::Bilinear`] (or [`Sampler::Nearest`]
+/// when that is the sampler), so it never rings. In a document drawn in linear light
+/// ([`Document::set_linear_light`]) a pixel layer's raster is decoded by the working profile's curves into linear
+/// floats, resampled, and encoded back (masks and the selection stay coverage; [`Sampler::Nearest`] only picks
+/// pixels, so it gives the same either way and decodes nothing).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Resampling {
@@ -243,6 +247,26 @@ pub(super) fn mapped_by(
     Ok((out, b.x, b.y))
 }
 
+/// A pixel layer's raster mapped by `f`: in linear light (`lin`) decoded into linear floats first and the result
+/// encoded at `r`'s depth; as it is on stored values, and with the nearest sampler (which only picks pixels, the
+/// same either way).
+pub(super) fn in_light(
+    lin: Option<&Lin>,
+    sampler: Sampler,
+    r: &Raster,
+    threads: usize,
+    f: impl FnOnce(&Raster) -> Result<(Raster, i32, i32), ImagingError>,
+) -> Result<(Raster, i32, i32), ImagingError> {
+    match lin {
+        Some(l) if sampler != Sampler::Nearest && r.width() > 0 && r.height() > 0 => {
+            let runner = Runner::new(threads);
+            let (out, x, y) = f(&l.decode(r, &runner)?)?;
+            Ok((l.encode(&out, r.format().depth, &runner)?, x, y))
+        }
+        _ => f(r),
+    }
+}
+
 /// The edge a mask is resampled with: its outside value.
 pub(super) fn mask_edge(m: &LayerMask) -> Edge {
     if m.reveal_outside {
@@ -252,15 +276,23 @@ pub(super) fn mask_edge(m: &LayerMask) -> Edge {
     }
 }
 
-fn map_layers(s: &[Layer], m: &Affine, sampler: Sampler, threads: usize) -> Result<Vec<Layer>, ImagingError> {
+fn map_layers(
+    s: &[Layer],
+    m: &Affine,
+    sampler: Sampler,
+    threads: usize,
+    lin: Option<&Lin>,
+) -> Result<Vec<Layer>, ImagingError> {
     s.iter()
         .map(|l| {
             let mut l = l.clone();
             match &mut l.content {
                 Content::Pixels { raster, x, y } => {
-                    (*raster, *x, *y) = mapped(raster, *x, *y, m, sampler, Edge::Transparent, threads)?
+                    (*raster, *x, *y) = in_light(lin, sampler, raster, threads, |r| {
+                        mapped(r, *x, *y, m, sampler, Edge::Transparent, threads)
+                    })?
                 }
-                Content::Group { children, .. } => *children = map_layers(children, m, sampler, threads)?,
+                Content::Group { children, .. } => *children = map_layers(children, m, sampler, threads, lin)?,
                 Content::Text(t) => t.map(m),
                 _ => {}
             }
@@ -464,7 +496,8 @@ impl Document {
 
     /// Every layer, mask and the selection mapped through `m` onto a `w` x `h` canvas.
     fn remap(&mut self, w: u32, h: u32, m: &Affine, how: &Resampling, threads: usize) -> Result<(), ImagingError> {
-        let mut layers = map_layers(&self.layers, m, how.sampler, threads)?;
+        let lin = self.light().cloned();
+        let mut layers = map_layers(&self.layers, m, how.sampler, threads, lin.as_deref())?;
         super::text::sync_texts(&mut layers, self.format())?;
         let sel = match &self.sel {
             Some(s) => {

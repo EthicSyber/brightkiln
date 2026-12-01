@@ -4,6 +4,7 @@
 use super::paint::{check_color, luma, pixel, solid, Painter, Placed};
 use super::select::region;
 use super::*;
+use crate::imaging::color::lin::LINEAR_F32;
 use crate::imaging::composite::PorterDuff;
 use crate::imaging::path::{LineStyle, Path};
 use std::collections::BTreeMap;
@@ -19,7 +20,10 @@ const MAX_COORD: f32 = 16_777_216.0;
 /// by more than `tolerance` (8-bit units at both depths; pixels of alpha 0 count as all zero; a mask's values as
 /// grey), joined to it through matching pixels by their sides (or also their corners, `diagonal`) when
 /// `contiguous`, else anywhere. The matching pixels are composited with the colour (its Rec. 709 luma on a mask),
-/// the opacity and the blend mode, under the selection.
+/// the opacity and the blend mode, under the selection (colours rounded to the document's codes first). In a document drawn in linear light ([`Document::set_linear_light`]) a pixel layer's composite runs in linear
+/// values: the layer as it was and the source (rounded to codes as above) are decoded by the working profile's
+/// curves, composited as floats and encoded, a pixel left as it was (or copied whole from the source) keeping its
+/// codes; masks stay coverage.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Fill {
@@ -100,7 +104,9 @@ pub enum Spread {
 /// edge, the later one from there): between two stops, the premultiplied colours mixed linearly, then divided by
 /// the mixed alpha. `start` equal to `end` gives the last stop's colour everywhere. Colours are rounded to the
 /// document's codes (no dither) and composited with the opacity and the blend mode; on a mask, their Rec. 709
-/// luma.
+/// luma. In a document drawn in linear light ([`Document::set_linear_light`]) the pixels' stops are decoded by the
+/// working profile's curves first (`curve(v)` of each straight value, not rounded to a code), mixed as above in
+/// linear values, and composited as floats; the result is encoded (see [`Document::set_linear_light`]).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Gradient {
@@ -194,7 +200,10 @@ impl ShapeKind {
 /// A shape filled and stroked: its fill (`fill`, not for lines) composited first, then its outline stroked with
 /// `line` ([`Path::stroked`](crate::imaging::path::Path::stroked)), both by the in-house rasterizer
 /// ([`imaging::path`](crate::imaging::path)), antialiased or not, with the opacity and the blend mode, under the
-/// selection; on a mask, the colours' Rec. 709 luma.
+/// selection; on a mask, the colours' Rec. 709 luma (colours rounded to the document's codes first). In a document drawn in linear light ([`Document::set_linear_light`]) a pixel layer's composite runs in linear
+/// values: the layer as it was and the source (rounded to codes as above) are decoded by the working profile's
+/// curves, composited as floats and encoded, a pixel left as it was (or copied whole from the source) keeping its
+/// codes; masks stay coverage.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Shape {
@@ -421,7 +430,28 @@ pub(super) fn gradient(
         cov.insert(k, values(tr.w as usize * tr.h as usize, 1.0)?);
     }
     let (fmt, mask) = (p.fmt, g.mask);
+    // linear light: the stops' colours decoded by the curves (not rounded) and mixed in linear values, as floats
+    let lin_stops: Option<Vec<(f32, [f32; 4])>> = p.lin.as_ref().map(|l| {
+        g.stops.iter().map(|(t, c)| (*t, [l.linear(0, c[0]), l.linear(1, c[1]), l.linear(2, c[2]), c[3]])).collect()
+    });
     let src = |_: usize, a: Rect| -> Result<Raster, ImagingError> {
+        if let Some(stops) = &lin_stops {
+            let mut v = crate::imaging::raster::alloc_zeroed(a.w as usize * a.h as usize * 16)?;
+            let mut i = 0;
+            for y in a.y as i64..(a.y + a.h) as i64 {
+                for x in a.x as i64..(a.x + a.w) as i64 {
+                    let c = match position(g, x as f64 + 0.5, y as f64 + 0.5) {
+                        Some(t) => color_at(stops, t),
+                        None => stops[stops.len() - 1].1,
+                    };
+                    for (k, ch) in c.iter().enumerate() {
+                        v[i + 4 * k..i + 4 * k + 4].copy_from_slice(&ch.to_ne_bytes());
+                    }
+                    i += 16;
+                }
+            }
+            return Raster::from_bytes(a.w as u32, a.h as u32, LINEAR_F32, &v);
+        }
         let bpp = fmt.bytes_per_pixel();
         let mut v = crate::imaging::raster::alloc_zeroed(a.w as usize * a.h as usize * bpp)?;
         let mut i = 0;

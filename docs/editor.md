@@ -235,6 +235,12 @@ linear light too. Turning it on or off changes no layer and marks every canvas t
 profile with other curves marks every tile as well. A document without it draws exactly as before, and a working
 profile brightkiln cannot apply is read with sRGB's curve.
 
+Editing follows the same setting. Painting, fills and shapes composite a pixel layer in linear light (the layer and
+the paint decoded, one `composite`, the result encoded; a pixel the composite leaves, or copies whole from the
+paint, keeps its codes exactly), gradients mix their stops' colours in linear values, and image size, rotation, free
+transforms and moved selections resample pixel layers in linear values (the nearest sampler picks pixels, so it is
+the same either way). Masks and the selection stay coverage, and filters keep their own light setting.
+
 ## Drawing a part, and only what changed
 
 A view does not draw a whole large image for every change. `render` draws any rectangle of the canvas, and a
@@ -801,8 +807,8 @@ How a stroke paints, exactly (the same on every machine and thread count):
 - the dabs add up in a float **coverage** `m`, 0 at first: each dab makes `m = max(m, min(c, m + flow · v ·
   (1 − m)))`, so a stroke never covers more than its opacity, however often it crosses itself;
 - then the layer as it was before the stroke is composited once with the tool's source under the coverage `m`
-  times the selection (`composite` with the stored values, as everywhere in documents; colours rounded to the
-  document's codes first). Only the canvas tiles the dabs touch are composited and marked changed.
+  times the selection (`composite` with the stored values, or in linear light in a document drawn in it; colours
+  rounded to the document's codes first). Only the canvas tiles the dabs touch are composited and marked changed.
 
 Painting outside a layer's raster (or mask) **grows** it to take in the canvas tiles the dabs touch, by whole tiles
 of its own grid (256 pixels), so its tiles stay shared with the history; a grown raster may reach up to 255 pixels
@@ -1048,8 +1054,8 @@ their masks. Locked layers are moved too: the lock is for tools, and these opera
   corners the old canvas leaves are transparent. Multiples of 90° are `orient`, which is exact. Angles that are not
   finite fail.
 
-Resampling (`Resampling`, default Lanczos 3) works on the stored values, as every document operation does: no linear
-light and no dither. Layers have transparent edges, and masks have their outside value as the edge. The selection is
+Resampling (`Resampling`, default Lanczos 3) works on the stored values (on pixel layers in linear light, in a
+document drawn in it), with no dither. Layers have transparent edges, and masks have their outside value as the edge. The selection is
 resampled bilinearly, or with the nearest pixel when `Sampler::Nearest` is chosen, so it never rings.
 
 Crops and canvas sizes keep the parts of rasters outside the new canvas by default, so no pixel changes. With
@@ -1139,7 +1145,7 @@ layer is refused, and so is a group holding one.
 - **Move** (`Document::translate`, a step named `"move"`) shifts a layer by whole pixels; no pixel is resampled.
 - **Free transform** (`transform`, `"free transform"`) maps a layer through a `Projective`, canvas to canvas.
   Every raster is resampled into its fitted bounds, as `resample::project` maps it, with `Resampling`'s sampler on
-  the stored values. Pixels have a transparent edge, and masks have their outside value as the edge. A map is an
+  the stored values (pixels in linear light, in a document drawn in it). Pixels have a transparent edge, and masks have their outside value as the edge. A map is an
   `Affine` turned into one with `.into()` (a scale, a turn, a skew), or a perspective from `Projective::quad`,
   which takes a rectangle's corners onto four points. A map that only moves by whole pixels is a move.
 - **Flips and turns** (`orient_layer`: `"flip layer horizontal"`, `"rotate layer 90"`, ...) are exact. They pivot on

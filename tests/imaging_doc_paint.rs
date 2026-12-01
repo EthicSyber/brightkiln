@@ -3,6 +3,10 @@
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
+#[path = "support/icc_ref.rs"]
+mod icc_ref;
+#[path = "support/lin_ref.rs"]
+mod lin_ref;
 
 use brightkiln::imaging::adjust::AdjustOptions;
 use brightkiln::imaging::composite::{composite, BlendMode, Composite, Mask, MaskChannel, PorterDuff};
@@ -316,7 +320,11 @@ fn check_stroke(before: &Document, after: &Document, s: &Stroke, what: &str) {
         base: AdjustOptions { threads: 1, ..Default::default() },
         ..Default::default()
     };
-    let want = composite(&dst, &src, &o).unwrap().to_bytes();
+    let want = if before.linear_light() && !s.mask {
+        lin_ref::LinRef::new(&before.profile().unwrap()).composite_keeping(&dst, &src, &o).to_bytes()
+    } else {
+        composite(&dst, &src, &o).unwrap().to_bytes()
+    };
     // the target as painted
     let al = after.layer(s.id).unwrap();
     let (ar, ax, ay) = if s.mask {
@@ -426,6 +434,68 @@ fn strokes_follow_the_documented_rule() {
 }
 
 #[test]
+fn strokes_follow_the_documented_rule_in_linear_light() {
+    for seed in 0..24u64 {
+        let depth = if seed % 2 == 0 { Depth::U8 } else { Depth::U16 };
+        let (w, h) = (24 + (seed as u32 * 13) % 60, 20 + (seed as u32 * 7) % 50);
+        let mut doc = layer_doc(seed + 1000, w, h, depth);
+        let mut prng = icc_ref::Rng(seed + 31);
+        doc.assign_profile(Some(&lin_ref::random_profile(&mut prng))).unwrap();
+        doc.set_linear_light(true);
+        let mut rng = Lcg(seed * 131 + 7);
+        for l in doc.ids() {
+            doc.edit(l, |x| x.locked = false).unwrap();
+        }
+        if seed % 3 != 0 {
+            let (op, c) = doc_fix::select_op(&mut rng, &doc);
+            let _ = doc.select(op, c);
+        }
+        for k in 0..4 {
+            let Some(s) = doc_fix::stroke(&mut rng, &doc) else { continue };
+            let mut h = History::new(doc.clone(), Default::default());
+            h.set_threads(1 + (k % 3));
+            let what = format!("linear seed {seed} stroke {k} ({:?}, mask {})", s.tool, s.mask);
+            h.stroke(s.clone()).unwrap_or_else(|e| panic!("{what}: {}", e.message));
+            check_stroke(&doc, h.document(), &s, &what);
+            doc = h.into_document();
+        }
+    }
+}
+
+#[test]
+fn a_soft_dab_in_linear_light_keeps_untouched_codes() {
+    // a profile whose curve is flat in places: decoding then encoding would merge codes, keeping does not
+    let mut doc = Document::new(40, 30, Depth::U8).unwrap();
+    let mut rng = Lcg(2);
+    let pic = doc_fix::picture(&mut rng, 40, 30, Depth::U8, false);
+    let id = doc.push(Layer::pixels("p", pic.clone())).unwrap();
+    let flat = icc_ref::IccFix::rgb(
+        4,
+        [[0.4361, 0.3851, 0.1431], [0.2225, 0.7169, 0.0606], [0.0139, 0.0971, 0.7141]],
+        [
+            icc_ref::curv(&[0, 0, 30000, 30000, 65535]),
+            icc_ref::curv(&[0, 0, 30000, 30000, 65535]),
+            icc_ref::curv(&[0, 0, 30000, 30000, 65535]),
+        ],
+        "flat",
+    );
+    doc.assign_profile(Some(&brightkiln::imaging::color::Profile::parse(&flat.bytes()).unwrap())).unwrap();
+    doc.set_linear_light(true);
+    let mut b = Brush::round(9.0);
+    b.hardness = 0.0;
+    let s = Stroke::new(id, StrokeTool::paint([1.0, 0.0, 0.0, 1.0]), b, vec![StrokePoint::new(20.0, 15.0)]);
+    let mut h = History::new(doc.clone(), Default::default());
+    h.stroke(s.clone()).unwrap();
+    check_stroke(&doc, h.document(), &s, "flat curve");
+    let Content::Pixels { raster, .. } = &h.document().layer(id).unwrap().content else { panic!() };
+    // far from the dab every pixel is as it was
+    assert_eq!(
+        raster.crop(Rect { x: 0, y: 0, w: 8, h: 30 }).unwrap(),
+        pic.crop(Rect { x: 0, y: 0, w: 8, h: 30 }).unwrap()
+    );
+}
+
+#[test]
 fn a_large_brush_on_a_large_canvas_marks_only_tiles_it_touches() {
     let mut doc = Document::new(1000, 600, Depth::U8).unwrap();
     let id = doc.push(Layer::pixels_at("p", Raster::new(10, 10, doc.format()).unwrap(), 300, 300)).unwrap();
@@ -458,6 +528,11 @@ fn live_strokes_give_what_one_call_gives() {
         let mut doc = layer_doc(seed + 100, w, h, depth);
         for l in doc.ids() {
             doc.edit(l, |x| x.locked = false).unwrap();
+        }
+        if seed % 3 == 2 {
+            // linear light (0.34 4a3)
+            doc.assign_profile(Some(&lin_ref::random_profile(&mut icc_ref::Rng(seed)))).unwrap();
+            doc.set_linear_light(true);
         }
         let mut rng = Lcg(seed + 31);
         if seed % 2 == 1 {

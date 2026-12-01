@@ -6,6 +6,11 @@
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
+#[path = "support/icc_ref.rs"]
+mod icc_ref;
+#[path = "support/lin_ref.rs"]
+mod lin_ref;
+use lin_ref::LinRef;
 
 use brightkiln::imaging::adjust::AdjustOptions;
 use brightkiln::imaging::composite::{composite, Composite};
@@ -106,15 +111,51 @@ fn refused(l: &Layer, parts: Parts) -> bool {
 
 /// A raster at `(x, y)` mapped through `m` into its fitted bounds (the documented rule), an empty one staying at
 /// the origin.
-fn mapped(r: &Raster, x: i32, y: i32, m: &Projective, sampler: Sampler, of: Of) -> Result<Placed, String> {
+/// In linear light (`lin`) pixels (not masks) are decoded, mapped and encoded, except with the nearest sampler.
+fn mapped(
+    r: &Raster,
+    x: i32,
+    y: i32,
+    m: &Projective,
+    sampler: Sampler,
+    of: Of,
+    lin: Option<&LinRef>,
+) -> Result<Placed, String> {
     if r.width() == 0 || r.height() == 0 {
         return Ok((r.clone(), 0, 0));
     }
     let local = Projective::from(Affine::translate(x as f64, y as f64)).then(m);
     let b = local.bounds(r.width(), r.height()).ok_or("behind the horizon or too large")?;
     let edge = if of == Some(true) { Edge::Constant([1.0; 4]) } else { Edge::Transparent };
-    let out = project(r, &local, &opts(sampler, edge, Frame::Rect(b))).map_err(|e| e.message)?;
+    let o = opts(sampler, edge, Frame::Rect(b));
+    let out = match lin {
+        Some(l) if of.is_none() && sampler != Sampler::Nearest => {
+            l.encode(&project(&l.decode(r), &local, &o).map_err(|e| e.message)?, r.format().depth)
+        }
+        _ => project(r, &local, &o).map_err(|e| e.message)?,
+    };
     Ok((out, b.x, b.y))
+}
+
+/// The curves of a document drawn in linear light.
+fn linref(d: &Document) -> Option<LinRef> {
+    d.linear_light().then(|| LinRef::new(&d.profile().unwrap()))
+}
+
+/// A test document, drawn in linear light with a random profile when `linear`.
+fn doc_in(seed: u64, w: u32, h: u32, linear: bool) -> Document {
+    let mut d = doc(seed, w, h);
+    if linear {
+        let mut prng = icc_ref::Rng(seed + 101);
+        d.assign_profile(Some(&lin_ref::random_profile(&mut prng))).unwrap();
+        d.set_linear_light(true);
+    }
+    d
+}
+
+/// Seeds on stored values, then a few in linear light (0.34 4a3).
+fn cases(stored: u64, linear: u64) -> impl Iterator<Item = (u64, bool)> {
+    (0..stored).map(|s| (s, false)).chain((0..linear).map(|s| (s + 500, true)))
 }
 
 /// The document with layer `id` replaced by `l`.
@@ -160,7 +201,8 @@ fn ref_transform(d: &Document, id: LayerId, m: &Projective, s: Sampler, parts: P
     if let Some((dx, dy)) = whole_move(m) {
         return ref_translate(d, id, dx, dy, parts);
     }
-    let mut l = walk(l, parts, &mut |r, x, y, of| mapped(r, x, y, m, s, of))?;
+    let lin = linref(d);
+    let mut l = walk(l, parts, &mut |r, x, y, of| mapped(r, x, y, m, s, of, lin.as_ref()))?;
     if let Some(a) = m.to_affine() {
         map_texts(&mut l, parts, &a);
     }
@@ -351,7 +393,8 @@ fn ref_lifted(
     }
     let lift_fmt = if mask { PixelFormat { mode: brightkiln::imaging::Mode::GreyAlpha, ..fmt } } else { fmt };
     let lift = from_codes(sb.w as u32, sb.h as u32, lift_fmt, &lift);
-    let (lt, lx, ly) = mapped(&lift, sb.x, sb.y, m, s, None)?;
+    let lin = if mask { None } else { linref(d) };
+    let (lt, lx, ly) = mapped(&lift, sb.x, sb.y, m, s, None, lin.as_ref())?;
     // the target grown by whole tiles of its own grid to hold the mapped part
     let (rw, rh) = (t.width() as i64, t.height() as i64);
     let (rx, ry) = (tx as i64, ty as i64);
@@ -388,7 +431,10 @@ fn ref_lifted(
         base: AdjustOptions { threads: 1, ..Default::default() },
         ..Default::default()
     };
-    let out = composite(&grown, &lt, &c).unwrap();
+    let out = match &lin {
+        Some(l) => l.composite_keeping(&grown, &lt, &c),
+        None => composite(&grown, &lt, &c).unwrap(),
+    };
     let ss = if s == Sampler::Nearest { Sampler::Nearest } else { Sampler::Bilinear };
     let local = Projective::from(Affine::translate(sb.x as f64, sb.y as f64)).then(m);
     if local.bounds(sb.w as u32, sb.h as u32).is_none() {
@@ -417,8 +463,8 @@ fn flat(d: &Document) -> Raster {
 #[test]
 fn layer_transforms_follow_their_rules() {
     let mut checked = [0usize; 3];
-    for seed in 0..24u64 {
-        let d = doc(seed, 56, 40);
+    for (seed, linear) in cases(24, 10) {
+        let d = doc_in(seed, 56, 40, linear);
         let mut rng = Lcg(seed * 7 + 1);
         for id in d.ids() {
             let p = parts(&mut rng);
@@ -466,8 +512,8 @@ fn layer_transforms_follow_their_rules() {
 #[test]
 fn selection_contents_follow_their_rule() {
     let mut checked = 0;
-    for seed in 0..24u64 {
-        let mut d = doc(seed, 48, 36);
+    for (seed, linear) in cases(24, 10) {
+        let mut d = doc_in(seed, 48, 36, linear);
         if d.selection().is_none() {
             let op = SelectOp::Polygon {
                 points: vec![[4.0, 3.0], [30.0, 6.5], [20.0, 30.0]],

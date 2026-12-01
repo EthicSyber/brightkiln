@@ -1091,3 +1091,13 @@ GitHub). None of this applies on the maintainer's Mac.
   `render_cache` (documents may start in linear light, sessions toggle it) did about 9 runs/s,
   `bkimage_roundtrip` (linear light from a byte) about 19, `canvas_view` about 12 and `session_script` about 155,
   3 minutes each from empty corpora, with no crash.
+
+## Editing in linear light (0.34, 4a3b)
+
+- 4a3b was written in a worktree (`git worktree add ../bk2`, `CARGO_TARGET_DIR` of its own) while 4a3a's check
+  job ran; a fix 4a3a's clippy asked for (a test support file) was copied into the worktree by hand.
+- The references' linear modes (paint, fill, geometry, layer transforms) take minutes in debug builds: paint 2,
+  fill 1, geometry 1.5, transforms 2.5.
+- Fuzzing 4a3b (all targets built, about 10 minutes): `tool_events` (documents drawn in linear light from a byte)
+  and `session_script` each about 146 runs/s for 3 minutes, with no crash. A check script made by joining two
+  scripts lost the second one's `cd`: give each step's paths in full.

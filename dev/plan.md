@@ -335,7 +335,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    **Done**; 4a2 documents (working profile, assign, convert, import and export), the view's display transform,
    the picker's swatches and the eyedropper: **Done**; 4a3 linear light per document, in two tarballs (4a3a the
    option, drawing, caches, pyramid and files: **Done**; 4a3b painting, fills, gradients, geometry and layer
-   transforms in linear values); 4a4 C, Python, docs and demo for 4a;
+   transforms in linear values: **Done**); 4a4 C, Python, docs and demo for 4a;
    4b1 the folder model, the thumbnailer and its caches; 4b2 the open and save dialogs; 4b3 C, Python, docs and
    demo for 4b. Choices made (from d9e3d3a): profiles that are not matrix/TRC (lookup tables, CMYK, Lab, links)
    are recognised and refused, or passed through with a warning where a document or file only keeps them; one
@@ -374,13 +374,18 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    cut, the region encoded in `finish`), adjustments run on the backdrop encoded to the document's depth; group
    tiles are floats keyed by the curves (`GroupKey::light`); `halve` takes the tables; linear light, and assigning
    other curves while on, mark every tile; `.bkimage` version 3 only when on (refused in versions 1 and 2), a
-   profile it cannot apply read with sRGB's curve and a warning on load; ORA and PSD export warn first.
+   profile it cannot apply read with sRGB's curve and a warning on load; ORA and PSD export warn first. Made in
+   4a3b: `Painter::lin` (pixel targets only) sends `composite_area` through `Lin::composite_keeping` (decode both,
+   one composite, encode, a pixel equal to the decoded backdrop or source keeping its codes, so flat curves lose
+   nothing); gradients give linear floats from stops decoded unrounded (`Lin::linear`); `geom::in_light` wraps
+   resampling of pixel rasters (image size, rotation, free transform, the lifted part), skipping the nearest
+   sampler; the lifted part's composite keeps codes too.
 5. **The app and the release**: 5a the editor app (dock, panels, menus, documents in tabs, layout saved); 5b entry
    points (`editor::run`, `bk_editor_run`, `brightkiln.editor.run`), the demo windowed and scripted, docs and a
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4a3b (painting, fills, gradients, geometry and layer transforms in linear light), in this chat.
+Next: 4a4 (C, Python, docs and demo for 4a).
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -730,6 +735,11 @@ Carried as they were at the release; the imaging points are where the editor may
   give stored documents); a document in linear light flattens about 2 to 3 times slower than on stored values
   (floats throughout; the bench rows are reported, not tuned); a profile whose curve is flat or falls somewhere
   does not give every code back after decoding and encoding (the first code of a flat run is given).
+- 4a3b: fills, shapes and strokes round their colour to the document's codes before decoding it (gradients decode
+  their stops unrounded); the fill matches colours, the wand selects and the eyedropper picks on stored values; the
+  clone stamp's merged source is the encoded merged image decoded again; resampled pixel layers in linear light
+  are encoded once per operation (repeated transforms round each time, as on stored values); a filter's selection
+  mix stays on stored values.
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

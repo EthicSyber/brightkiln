@@ -8,8 +8,10 @@
 
 use super::xform::{inputs, thresholds};
 use super::{fnv, Curve, Profile};
+use crate::imaging::composite::{composite, Composite};
 use crate::imaging::raster::alloc_zeroed;
 use crate::imaging::{ColorSpace, Depth, ImagingError, Mode, PixelFormat, Raster, Runner};
+use crate::surface::Rect;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The working format of linear light: RGBA floats, linear-tagged.
@@ -235,4 +237,97 @@ impl Lin {
         })?;
         Ok(shell.with_tiles(tiles))
     }
+
+    /// Channel `c`'s linear value of a stored value 0 to 1 (not rounded to a code), as `f32`.
+    pub(crate) fn linear(&self, c: usize, v: f32) -> f32 {
+        self.curves[c].eval(v as f64) as f32
+    }
+
+    /// `src` composited onto `dst` (8- or 16-bit RGBA codes) in linear light: `dst` decoded, `src` decoded unless it
+    /// is [`LINEAR_F32`] already, one [`composite`] with `o`, the result encoded at `dst`'s depth. A pixel whose
+    /// linear result is bit for bit `dst`'s decoded pixel keeps `dst`'s codes, and one equal to `src`'s decoded
+    /// pixel there keeps `src`'s codes, so what the composite leaves or copies keeps its bytes whatever the curve.
+    pub(crate) fn composite_keeping(
+        &self,
+        dst: &Raster,
+        src: &Raster,
+        o: &Composite,
+        runner: &Runner,
+    ) -> Result<Raster, ImagingError> {
+        let f = dst.format();
+        if f.mode != Mode::Rgba || f.depth == Depth::F32 {
+            return Err(ImagingError::invalid("linear light composites onto 8- or 16-bit RGBA"));
+        }
+        let dl = self.decode(dst, runner)?;
+        let coded = src.format() != LINEAR_F32;
+        let sl = if coded { self.decode(src, runner)? } else { src.clone() };
+        let out = composite(&dl, &sl, o)?;
+        let t = self.tables(f.depth);
+        let bpp = f.bytes_per_pixel();
+        let srect = Rect { x: o.x, y: o.y, w: src.width() as i32, h: src.height() as i32 };
+        let shell = Raster::shell(dst.width(), dst.height(), f)?;
+        let tiles = runner.items(shell.tile_count(), |k| {
+            let r = shell.tile_rect(k);
+            let (ob, db, dc) = (out.tile(k), dl.tile(k), dst.tile(k));
+            let n = r.w as usize * r.h as usize;
+            // the source's decoded and coded pixels over this tile, where it lies
+            let over = meet(r, srect).filter(|_| coded);
+            let (sv, sc) = match over {
+                Some(a) => {
+                    let at = Rect { x: a.x - srect.x, y: a.y - srect.y, w: a.w, h: a.h };
+                    let mut v = alloc_zeroed(a.w as usize * a.h as usize * 16)?;
+                    sl.read_rect(at, LINEAR_F32, &mut v, a.w as usize * 16)?;
+                    let mut c = alloc_zeroed(a.w as usize * a.h as usize * bpp)?;
+                    src.read_rect(at, f, &mut c, a.w as usize * bpp)?;
+                    (v, c)
+                }
+                None => (Vec::new(), Vec::new()),
+            };
+            let mut px = alloc_zeroed(n * bpp)?;
+            for i in 0..n {
+                let o16 = &ob[16 * i..16 * i + 16];
+                let p = &mut px[bpp * i..bpp * i + bpp];
+                if o16 == &db[16 * i..16 * i + 16] {
+                    p.copy_from_slice(&dc[bpp * i..bpp * i + bpp]);
+                    continue;
+                }
+                if let Some(a) = over {
+                    let (x, y) = (r.x + (i % r.w as usize) as i32, r.y + (i / r.w as usize) as i32);
+                    if x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h {
+                        let j = (y - a.y) as usize * a.w as usize + (x - a.x) as usize;
+                        if o16 == &sv[16 * j..16 * j + 16] {
+                            p.copy_from_slice(&sc[bpp * j..bpp * j + bpp]);
+                            continue;
+                        }
+                    }
+                }
+                let g = |c: usize| f32::from_ne_bytes([o16[4 * c], o16[4 * c + 1], o16[4 * c + 2], o16[4 * c + 3]]);
+                let e = t.enc_px([g(0), g(1), g(2), g(3)]);
+                if f.depth == Depth::U8 {
+                    for (d, v) in p.iter_mut().zip(e) {
+                        *d = v as u8;
+                    }
+                } else {
+                    for (c, v) in e.iter().enumerate() {
+                        p[2 * c..2 * c + 2].copy_from_slice(&(*v as u16).to_ne_bytes());
+                    }
+                }
+            }
+            Ok(Arc::new(px))
+        })?;
+        Ok(shell.with_tiles(tiles))
+    }
+}
+
+/// The overlap of two rectangles, if any.
+fn meet(a: Rect, b: Rect) -> Option<Rect> {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let x1 = (a.x as i64 + a.w as i64).min(b.x as i64 + b.w as i64);
+    let y1 = (a.y as i64 + a.h as i64).min(b.y as i64 + b.h as i64);
+    (x1 > x0 as i64 && y1 > y0 as i64).then(|| Rect {
+        x: x0,
+        y: y0,
+        w: (x1 - x0 as i64) as i32,
+        h: (y1 - y0 as i64) as i32,
+    })
 }

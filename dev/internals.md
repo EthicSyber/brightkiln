@@ -336,6 +336,11 @@ module others will reuse.
 - render.rs: `Ctx::fmt` is `LINEAR_F32` in linear light; `working` decodes a pixel or text layer's cut part (masks
   and coverage are never decoded); `finish` encodes a drawn region (`draw_tile`, `draw_region`, `draw_with`, so
   ORA's baking renders too); `adjust` runs the step on `finish(b)` and decodes the result.
+- 4a3b: `Lin::composite_keeping(dst, src, o, runner)` (codes onto codes, or `LINEAR_F32` sources such as a
+  gradient's), per output tile: bits equal to the decoded `dst` pixel give `dst`'s codes, to the decoded `src`
+  pixel under it `src`'s, else the thresholds; `Painter::lin` is the document's `Lin` for pixel targets
+  (`composite_area` uses it), `xform::lifted` too; `geom::in_light(lin, sampler, r, threads, f)` decodes, runs
+  `f` (`mapped` / `mapped_by`) and encodes, or runs `f` on `r` (stored values, nearest).
 - Tests: `tests/support/lin_ref.rs` (`LinRef` from `icc_ref::read` of the profile's bytes: its own curves and
   thresholds by bisection; `halve` / `levels`; `random_profile` with per-channel curves of every kind, falling
   samples too); the reference `Ref` in `tests/imaging_doc.rs` takes `lin` (layers decoded, adjustments on encoded

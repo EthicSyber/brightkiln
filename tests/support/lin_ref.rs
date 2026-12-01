@@ -6,6 +6,7 @@
 
 use super::icc_ref::{curv, para, read, IccFix, RCurve, Rng};
 use brightkiln::imaging::color::Profile;
+use brightkiln::imaging::composite::{composite, Composite};
 use brightkiln::imaging::{ColorSpace, Depth, Mode, PixelFormat, Raster};
 
 /// Linear floats, as the documents draw in.
@@ -99,6 +100,43 @@ impl LinRef {
         }
         let fmt = PixelFormat::new(Mode::Rgba, depth);
         from_codes(r.width(), r.height(), fmt, &codes)
+    }
+
+    /// `src` (codes, or linear floats already) composited onto `dst` (codes) in linear light by the documented
+    /// rule: both decoded, one `composite`, each pixel equal (bit for bit) to the decoded `dst` keeping `dst`'s
+    /// codes, else equal to the decoded `src` under it keeping `src`'s, else encoded.
+    pub fn composite_keeping(&self, dst: &Raster, src: &Raster, o: &Composite) -> Raster {
+        let depth = dst.format().depth;
+        let dl = self.decode(dst);
+        let coded = src.format() != LIN;
+        let sl = if coded { self.decode(src) } else { src.clone() };
+        let out = composite(&dl, &sl, o).unwrap();
+        let enc = self.encode(&out, depth);
+        let (w, h) = (dst.width() as i32, dst.height() as i32);
+        let (ob, db, eb, dc) = (out.to_bytes(), dl.to_bytes(), codes(&enc), codes(dst));
+        let (sb, sc) = (sl.to_bytes(), if coded { codes(src) } else { Vec::new() });
+        let sw = src.width() as i32;
+        let mut px = Vec::with_capacity(eb.len());
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                let o16 = &ob[16 * i..16 * i + 16];
+                if o16 == &db[16 * i..16 * i + 16] {
+                    px.extend_from_slice(&dc[4 * i..4 * i + 4]);
+                    continue;
+                }
+                let (sx, sy) = (x - o.x, y - o.y);
+                if coded && sx >= 0 && sy >= 0 && sx < sw && sy < src.height() as i32 {
+                    let j = (sy * sw + sx) as usize;
+                    if o16 == &sb[16 * j..16 * j + 16] {
+                        px.extend_from_slice(&sc[4 * j..4 * j + 4]);
+                        continue;
+                    }
+                }
+                px.extend_from_slice(&eb[4 * i..4 * i + 4]);
+            }
+        }
+        from_codes(w as u32, h as u32, dst.format(), &px)
     }
 
     /// The pyramid's halving in linear light: alpha as on stored values, colour the code of the alpha-weighted

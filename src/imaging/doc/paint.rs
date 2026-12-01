@@ -178,7 +178,10 @@ impl StrokeTool {
 /// Diameters under one pixel multiply the values by `d²`. Once all the dabs are placed, the layer as it was before
 /// the stroke is composited once with the tool's source ([`StrokeTool`]) under the coverage `m` times the
 /// selection (one [`composite`](crate::imaging::composite::composite) call per canvas tile; colours rounded to the
-/// document's codes first). Only the canvas tiles the dabs touch are composited and marked changed.
+/// document's codes first). Only the canvas tiles the dabs touch are composited and marked changed. In a document drawn in linear light ([`Document::set_linear_light`]) a pixel layer's composite runs in linear
+/// values: the layer as it was and the source (rounded to codes as above) are decoded by the working profile's
+/// curves, composited as floats and encoded, a pixel left as it was (or copied whole from the source) keeping its
+/// codes; masks stay coverage.
 ///
 /// Painting outside a layer's raster (or mask) grows it to take in the canvas tiles the dabs touch, by whole tiles
 /// of its own grid (so a grown raster may reach up to 255 pixels past the canvas's edge); a mask grows with its
@@ -330,6 +333,8 @@ pub(crate) struct Painter {
     sel: Option<Raster>,
     canvas: (u32, u32),
     pub(crate) threads: usize,
+    /// The document's curves when it is drawn in linear light and the target is pixels (masks stay coverage).
+    pub(crate) lin: Option<std::sync::Arc<crate::imaging::color::lin::Lin>>,
 }
 
 /// How a coverage is composited: the operator, the blend mode and the opacity.
@@ -405,6 +410,7 @@ impl Painter {
             sel: doc.selection().cloned(),
             canvas: (doc.width(), doc.height()),
             threads,
+            lin: if mask { None } else { doc.light().cloned() },
         })
     }
 
@@ -500,7 +506,10 @@ impl Painter {
             base: AdjustOptions { threads: 1, ..AdjustOptions::default() },
             ..Composite::default()
         };
-        composite(&dst, &src, &o)
+        match &self.lin {
+            Some(l) => l.composite_keeping(&dst, &src, &o, &Runner::new(1)),
+            None => composite(&dst, &src, &o),
+        }
     }
 
     /// Grows the target to take in tiles `tiles` of the canvas (cut to it), by whole tiles of its own grid.

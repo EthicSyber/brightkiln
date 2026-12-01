@@ -3,7 +3,8 @@
 //! text): fuzzed sequences of pointer, pen, wheel, key, modifier and interruption events,
 //! commands, tool and option changes, through views of fuzzed scale, zoom, rotation and mirror. Every event is
 //! taken (the values are in range), no step is left open between gestures, the overlay draws, a script recorded
-//! from the start plays back to the same document, and undoing every step gets the first document back.
+//! from the start plays back to the same document, and undoing every step gets the first document back. Documents
+//! may be drawn in linear light (4a3).
 #[path = "../../tests/support/doc_fix.rs"]
 mod doc_fix;
 
@@ -64,7 +65,8 @@ fuzz_target!(|data: &[u8]| {
     let seed = u64::from_le_bytes(data[..8].try_into().unwrap());
     let depth = if data[8] & 1 == 1 { Depth::U16 } else { Depth::U8 };
     let (w, h) = (1 + data[9] as u32 % 60, 1 + data[10] as u32 % 50);
-    let doc = doc_fix::random_doc(seed, w, h, depth, 1 + (data[11] % 4) as u32);
+    let mut doc = doc_fix::random_doc(seed, w, h, depth, 1 + (data[11] % 4) as u32);
+    doc.set_linear_light(data[11] & 0x80 != 0); // painting in linear light (0.34 4a3)
     let first = doc.clone();
     let mut hist = History::new(doc, Default::default());
     hist.set_threads(1);
