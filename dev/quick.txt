@@ -1,4 +1,4 @@
-# piece 4a2 (0.34): documents with colour profiles, the view's display transform, the picker's display map.
+# piece 4a3a (0.34): linear light per document (render, groups, adjustments, caches, pyramid, files).
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -9,18 +9,17 @@
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
 lib imaging::color
-lib imaging::batch::text
-doc color
-doc profile
-doc display
-test imaging_doc_color
-test imaging_color
+lib imaging::doc
+doc set_linear_light
+test imaging_doc
+test imaging_doc_linear
+test imaging_doc_cache
 test imaging_doc_view
+test imaging_doc_color
 test imaging_doc_file
 test imaging_doc_script
-test ui_picker
-test ffi_imaging_doc_file
-pytest test_imaging_doc_file.py
-pytest test_ui_picker.py
+test imaging_doc_ora
+test imaging_doc_psd
+bench imaging_color_bench doc_linear_light
 pytest test_resample_reference.py
 pytest test_docs.py

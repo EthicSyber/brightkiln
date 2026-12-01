@@ -330,10 +330,12 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    class with the fields each kind sets, its `mods` the window's `KMOD_*` bits (turned into `BK_UI_MOD_*`).
 4. **Colour management and the browser**: 4a ICC v2/v4 matrix/TRC and grey TRC profiles read and applied (opt-in:
    0.33's results unchanged), display transform, convert and assign; 4b the image browser (thumbnails on threads,
-   a cache, open and save dialogs). In seven tarballs (from d9e3d3a), 4a1 to 4a4 in one chat and 4b in a fresh one:
+   a cache, open and save dialogs). In eight tarballs (from d9e3d3a; 4a3 split in two), 4a1 to 4a4 in one chat and 4b in a fresh one:
    4a1 profiles and transforms on images (`imaging::color`, the codecs' tags, the `convert_profile` step):
    **Done**; 4a2 documents (working profile, assign, convert, import and export), the view's display transform,
-   the picker's swatches and the eyedropper: **Done**; 4a3 linear light per document; 4a4 C, Python, docs and demo for 4a;
+   the picker's swatches and the eyedropper: **Done**; 4a3 linear light per document, in two tarballs (4a3a the
+   option, drawing, caches, pyramid and files: **Done**; 4a3b painting, fills, gradients, geometry and layer
+   transforms in linear values); 4a4 C, Python, docs and demo for 4a;
    4b1 the folder model, the thumbnailer and its caches; 4b2 the open and save dialogs; 4b3 C, Python, docs and
    demo for 4b. Choices made (from d9e3d3a): profiles that are not matrix/TRC (lookup tables, CMYK, Lab, links)
    are recognised and refused, or passed through with a warning where a document or file only keeps them; one
@@ -365,13 +367,20 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    `{"icc": base64}` (scripts always inline); the display transform maps each chunk's rendered canvas (or level)
    at the document's depth before it goes over the checkerboard, so below 100% between levels the view averages
    transformed level pixels; the eyedropper has no ring of its own, so `View::display_color` gives the colour a
-   swatch should show; the picker's display map is the UI's `ColorMap` trait (ui does not depend on imaging).
+   swatch should show; the picker's display map is the UI's `ColorMap` trait (ui does not depend on imaging). Made in 4a3a: a
+   crate-private `color::lin::Lin` per curves (a few kept process-wide) holds per-depth tables (decoded `f32` and
+   `f64` values, 4a1's thresholds); `Document` keeps `linear` and its `Lin` (made again in `put_meta`, which every
+   metadata change goes through); the render's `Ctx` works in linear-tagged RGBA floats (layers decoded as they are
+   cut, the region encoded in `finish`), adjustments run on the backdrop encoded to the document's depth; group
+   tiles are floats keyed by the curves (`GroupKey::light`); `halve` takes the tables; linear light, and assigning
+   other curves while on, mark every tile; `.bkimage` version 3 only when on (refused in versions 1 and 2), a
+   profile it cannot apply read with sRGB's curve and a warning on load; ORA and PSD export warn first.
 5. **The app and the release**: 5a the editor app (dock, panels, menus, documents in tabs, layout saved); 5b entry
    points (`editor::run`, `bk_editor_run`, `brightkiln.editor.run`), the demo windowed and scripted, docs and a
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4a3 (linear light per document), in this chat.
+Next: 4a3b (painting, fills, gradients, geometry and layer transforms in linear light), in this chat.
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -714,6 +723,13 @@ Carried as they were at the release; the imaging points are where the editor may
   image); masks are coverage and are left alone, as are adjustment layers' settings (their effect in the new
   profile differs). A grey profile kept on import is stored as an RGB profile of its curve, so exporting writes
   that RGB profile, not the grey one. A TIFF file's pages with other profiles keep page 1's unless converted.
+- 4a3a: the view's mix between pyramid levels (below 100% between levels) stays on stored values, as does the
+  display transform's; text layers are drawn (anti-aliased) on stored values and composited in linear light (0.35
+  redraws text); a filter's `Light::Linear` decodes sRGB's curve, not the working profile's; an adjustment layer
+  rounds what is below it to the document's depth; OpenRaster and PSD keep no linear option (and their readers
+  give stored documents); a document in linear light flattens about 2 to 3 times slower than on stored values
+  (floats throughout; the bench rows are reported, not tuned); a profile whose curve is flat or falls somewhere
+  does not give every code back after decoding and encoding (the first code of a flat run is given).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

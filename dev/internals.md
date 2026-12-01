@@ -323,6 +323,24 @@ module others will reuse.
   `python/tests/test_color_reference.py` (Little CMS), `tests/imaging_color_bench.rs`; fuzz `icc_profile` (with
   the reference) and `icc_roundtrip`.
 
+## Linear light (`imaging/color/lin.rs`, `imaging/doc/render.rs`, 0.34 4a3)
+
+- `Lin::of(profile)`: the three curves (a grey profile's one curve thrice), shared through `MADE` (the last 8 by
+  equal curves); `key` is an FNV-1a of the curves (what `GroupKey::light` holds); `tables(depth)` builds
+  `Tables` once per depth (`dec` f32, `dec64` f64, `thr`, equal curves sharing them; `inputs` / `thresholds` are
+  `xform.rs`'s, so the rule is 4a1's exactly); `decode` / `encode` map whole rasters tile by tile (the tile grid is
+  the same at every depth), `dec_px` / `enc_px` one pixel.
+- `Document::light()` gives the `Lin` while `linear` is on; `relight` makes it from `profile()` (sRGB when that
+  fails); `put_meta` is the one way metadata changes (set_meta, assign, convert, `Rec::Meta`) and marks every tile
+  when the curves' key changes. `set_linear_light` marks every tile; history `Rec::Linear`.
+- render.rs: `Ctx::fmt` is `LINEAR_F32` in linear light; `working` decodes a pixel or text layer's cut part (masks
+  and coverage are never decoded); `finish` encodes a drawn region (`draw_tile`, `draw_region`, `draw_with`, so
+  ORA's baking renders too); `adjust` runs the step on `finish(b)` and decodes the result.
+- Tests: `tests/support/lin_ref.rs` (`LinRef` from `icc_ref::read` of the profile's bytes: its own curves and
+  thresholds by bisection; `halve` / `levels`; `random_profile` with per-channel curves of every kind, falling
+  samples too); the reference `Ref` in `tests/imaging_doc.rs` takes `lin` (layers decoded, adjustments on encoded
+  backdrops, the result encoded); `imaging_doc_cache.rs`'s `levels_of` and the view's `Ref` use `LinRef::levels`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

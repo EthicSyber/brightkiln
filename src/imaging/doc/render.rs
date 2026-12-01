@@ -5,6 +5,7 @@ use super::cache::{count_to, fingerprint, level_count, level_size, GroupKey, Pyr
 use super::{Content, Document, Layer, LayerMask, Rect64};
 use crate::imaging::adjust::AdjustOptions;
 use crate::imaging::batch::{run_step, ApplyOptions};
+use crate::imaging::color::lin::{Lin, LINEAR_F32};
 use crate::imaging::composite::{composite, BlendMode, Composite, Mask, MaskChannel, PorterDuff};
 use crate::imaging::convert::ConvertOptions;
 use crate::imaging::{ColorSpace, Depth, ImageMeta, ImagingError, Mode, PixelFormat, Raster, Runner, TILE};
@@ -36,7 +37,11 @@ impl PartialEq for RenderOptions {
 
 /// What every part of drawing one region shares.
 struct Ctx {
+    /// The working format: the document's, or linear floats in linear light.
     fmt: PixelFormat,
+    /// The document's depth, and its curves in linear light.
+    depth: Depth,
+    lin: Option<Arc<Lin>>,
     mask_fmt: PixelFormat,
     /// The region on the canvas.
     region: Rect64,
@@ -100,6 +105,22 @@ impl Ctx {
         raster.read_rect(r, fmt, &mut buf, row)?;
         let out = Raster::from_bytes(r.w as u32, r.h as u32, fmt, &buf)?;
         Ok(Some((out, (at.x0 - self.region.x0) as i32, (at.y0 - self.region.y0) as i32)))
+    }
+
+    /// A layer's pixels cut by [`Ctx::crop`] in the working format (decoded in linear light).
+    fn working(&self, part: Raster) -> Result<Raster, ImagingError> {
+        match &self.lin {
+            Some(l) => l.decode(&part, &Runner::new(1)),
+            None => Ok(part),
+        }
+    }
+
+    /// A drawn region in the document's format (encoded in linear light).
+    fn finish(&self, r: Raster) -> Result<Raster, ImagingError> {
+        match &self.lin {
+            Some(l) => l.encode(&r, self.depth, &Runner::new(1)),
+            None => Ok(r),
+        }
     }
 
     /// A mask's coverage over the whole region, in the mask format (outside the mask: its outside value).
@@ -184,14 +205,18 @@ impl Ctx {
     }
 
     /// An adjustment's step on `b`.
+    /// In linear light the step runs on `b` encoded to the document's depth, and its result is decoded.
     fn adjust(&self, step: &crate::imaging::batch::Step, b: &Raster) -> Result<Raster, ImagingError> {
         let o = ApplyOptions { threads: 1, cancel: self.cancel.clone(), ..ApplyOptions::default() };
-        let (r, _) = run_step(step, b.clone(), ImageMeta::default(), &o)?;
-        if r.format() == self.fmt {
-            Ok(r)
+        let stored = self.finish(b.clone())?;
+        let fmt = stored.format();
+        let (r, _) = run_step(step, stored, ImageMeta::default(), &o)?;
+        let r = if r.format() == fmt {
+            r
         } else {
-            r.convert(self.fmt, &ConvertOptions { threads: 1, ..ConvertOptions::default() })
-        }
+            r.convert(fmt, &ConvertOptions { threads: 1, ..ConvertOptions::default() })?
+        };
+        self.working(r)
     }
 }
 
@@ -237,6 +262,7 @@ fn draw_one(l: &Layer, b: Raster, cx: &Ctx, op: PorterDuff) -> Result<Raster, Im
             let Some((part, px, py)) = cx.crop(raster, x as i64, y as i64, &cx.region)? else {
                 return Ok(b);
             };
+            let part = cx.working(part)?;
             let o =
                 Composite { op, blend: l.blend, opacity: l.opacity, mask: cx.layer_mask(l)?, ..cx.settings(px, py) };
             composite(&b, &part, &o)
@@ -296,17 +322,27 @@ fn clip_result(base: &Layer, run: &[Layer], cx: &Ctx) -> Result<Raster, ImagingE
 
 impl Document {
     fn ctx(&self, region: Rect64, o: &RenderOptions) -> Ctx {
-        Ctx { fmt: self.format(), mask_fmt: self.mask_format(), region, cancel: o.cancel.clone(), groups: None }
+        let lin = self.light().cloned();
+        Ctx {
+            fmt: if lin.is_some() { LINEAR_F32 } else { self.format() },
+            depth: self.depth(),
+            lin,
+            mask_fmt: self.mask_format(),
+            region,
+            cancel: o.cancel.clone(),
+            groups: None,
+        }
     }
 
     /// Canvas tile `t` drawn on the calling thread, its groups' tiles kept in (and taken from) `cache`.
     pub(super) fn draw_tile(&self, t: u32, o: &RenderOptions, cache: &RenderCache) -> Result<Raster, ImagingError> {
         let tx = self.w.div_ceil(TILE) as usize;
         let region = Rect64::of(self.tile_rect(t as usize, tx));
-        let key = GroupKey { size: (self.w, self.h), wide: self.depth == Depth::U16, id: 0, tile: t };
+        let light = self.light().map(|l| l.key());
+        let key = GroupKey { size: (self.w, self.h), wide: self.depth == Depth::U16, light, id: 0, tile: t };
         let cx = Ctx { groups: Some((cache.clone(), key)), ..self.ctx(region, o) };
         cx.check()?;
-        draw_stack(&self.layers, cx.blank()?, &cx)
+        cx.finish(draw_stack(&self.layers, cx.blank()?, &cx)?)
     }
 
     /// The merged image of `rect` for the tools: through the render cache the document carries (a history's), else
@@ -322,7 +358,7 @@ impl Document {
     fn draw_region(&self, region: Rect64, o: &RenderOptions) -> Result<Raster, ImagingError> {
         let cx = self.ctx(region, o);
         cx.check()?;
-        draw_stack(&self.layers, cx.blank()?, &cx)
+        cx.finish(draw_stack(&self.layers, cx.blank()?, &cx)?)
     }
 
     /// The canvas tiles a rectangle meets, by index.
@@ -387,7 +423,7 @@ impl Document {
         let drawn = runner.items(pieces.len(), |k| {
             let cx = self.ctx(pieces[k], o);
             cx.check()?;
-            f(&cx)
+            cx.finish(f(&cx)?)
         })?;
         assemble(rect, fmt, &pieces, &drawn)
     }

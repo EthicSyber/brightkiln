@@ -221,6 +221,20 @@ layers flattens to exactly the bytes of compositing its layers one after another
 The Rust documentation of `brightkiln::imaging::doc` gives each rule as the `composite` call it makes. Results are
 bit-identical for every thread count, and any rectangle of a render is that rectangle of the whole render.
 
+### Linear light
+
+By default a document blends its stored values, as most editors do: half-transparent white over black gives code
+128, which looks darker than half the light. `Document::set_linear_light(true)` (a history command,
+`History::set_linear_light`; the script entry `linear_light` with `"on"`) draws the document in linear light
+instead: every pixel and text layer is decoded by the working profile's curves into linear floats, the layers,
+groups, clipping and masks composite as above on those floats (no rounding between layers, at either depth), and
+the result is encoded back by the same curves, so half white over black gives sRGB code 188. Masks and opacity stay
+coverage. An adjustment layer still works on stored values: what is below it is encoded to the document's depth,
+the step runs as in any document, and its result is mixed back in linear light. The pyramid's levels are halved in
+linear light too. Turning it on or off changes no layer and marks every canvas tile; in linear light, assigning a
+profile with other curves marks every tile as well. A document without it draws exactly as before, and a working
+profile brightkiln cannot apply is read with sRGB's curve.
+
 ## Drawing a part, and only what changed
 
 A view does not draw a whole large image for every change. `render` draws any rectangle of the canvas, and a
@@ -2279,8 +2293,8 @@ A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks
 
 | Chunk | Body |
 |---|---|
-| `HEAD` | first: format version (`u16`: 1, or 2 when the document holds a text layer), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
-| `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group`, `adjustment` (the step in the pipeline text form) or `text` (its `text`, its `font`: `{"builtin": "bk_sans"}` or `{"blob": n, "face": f}`, and the settings that are not their defaults: `size`, `color`, `line_spacing`, `align`, `placement` as six numbers, `antialias`)) |
+| `HEAD` | first: format version (`u16`: 1, 2 when the document holds a text layer, 3 when it is drawn in linear light), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
+| `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `linear_light` (`true`, only in version 3), `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group`, `adjustment` (the step in the pipeline text form) or `text` (its `text`, its `font`: `{"builtin": "bk_sans"}` or `{"blob": n, "face": f}`, and the settings that are not their defaults: `size`, `color`, `line_spacing`, `align`, `placement` as six numbers, `antialias`)) |
 | `PREV` | optional: the flattened document as an 8-bit RGBA PNG, kept right after the manifest so browsers read nothing more |
 | `BLOB` | a byte string (ICC profile, EXIF, kept PNG chunks and JPEG segments, a text layer's font file, each font once): its number (`u32`), then the bytes |
 | `TILE` | one 256-pixel tile of one raster: the raster's number and the tile's (`u32`, row by row), the scheme (1), 3 zero bytes, then the tile's rows, each after a PNG filter byte, compressed with raw DEFLATE; samples are little-endian; tiles all zero are left out |
@@ -2289,7 +2303,8 @@ A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks
 
 Rasters are numbered as the manifest meets them, depth first: a pixel layer's pixels (RGBA at the document's
 depth), then its mask (grey); a text layer's pixels are not stored (they are drawn again on reading). A file is
-version 1, as every brightkiln of 0.34 before text layers reads it, unless it holds a text layer. A reader refuses a newer version, a required chunk it does not know, or a manifest
+version 1, as every brightkiln of 0.34 before text layers reads it, unless it holds a text layer (version 2) or is
+drawn in linear light (version 3). A reader refuses a newer version, a required chunk it does not know, or a manifest
 with keys it does not know, saying the file was made by a newer brightkiln; it skips optional chunks it does not
 know with a warning. A file whose manifest is wrong gives an error with the line, column and key.
 

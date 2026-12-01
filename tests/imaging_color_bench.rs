@@ -1,6 +1,7 @@
 //! Colour transform timings (0.34 4a1): `cargo test --release --no-default-features --test imaging_color_bench --
 //! --ignored --nocapture`. A 6 MP RGBA picture from sRGB to Display P3 at 8 and 16 bits, on one thread and on all
-//! (best of 3, ms, with the output's FNV-1a so machines and versions can be compared), the tables built once first.
+//! (best of 3, ms, with the output's FNV-1a so machines and versions can be compared), the tables built once first;
+//! `doc_linear_light` (4a3) flattens a document on stored values and in linear light.
 
 use brightkiln::imaging::color::{Profile, Transform};
 use brightkiln::imaging::{Depth, Mode, PixelFormat, Raster, Runner};
@@ -56,6 +57,49 @@ fn color_transform() {
                 "srgb_to_p3_{}_{}",
                 if depth == Depth::U8 { "rgba8" } else { "rgba16" },
                 if threads == 1 { "1t" } else { "all" }
+            );
+            println!("{name:<24} {best:9.1} ms  fnv {:016x}", fnv(&out.unwrap().to_bytes()));
+        }
+    }
+}
+
+/// A 6 MP document of four layers (one at 60 %, one multiplied, two in a group) flattened on stored values and in
+/// linear light (0.34 4a3), at 8 and 16 bits on all threads: best of 3, ms, with the output's FNV-1a.
+#[test]
+#[ignore]
+fn doc_linear_light() {
+    use brightkiln::imaging::composite::BlendMode;
+    use brightkiln::imaging::doc::{Content, Document, Layer, RenderOptions};
+    for depth in [Depth::U8, Depth::U16] {
+        let img = picture(depth);
+        let mut d = Document::new(img.width(), img.height(), depth).unwrap();
+        d.push(Layer::pixels("base", img.clone())).unwrap();
+        let mut half = Layer::pixels_at("half", img.clone(), 300, 200);
+        half.opacity = 0.6;
+        d.push(half).unwrap();
+        let mut mul = Layer::pixels_at("mul", img.clone(), -500, 100);
+        mul.blend = BlendMode::Multiply;
+        let mut g = Layer::group("g");
+        g.opacity = 0.8;
+        g.content = Content::Group {
+            children: vec![mul, Layer::pixels_at("top", img.clone(), 700, -300)],
+            pass_through: false,
+        };
+        d.push(g).unwrap();
+        for linear in [false, true] {
+            d.set_linear_light(linear);
+            let mut best = f64::MAX;
+            let mut out = None;
+            for _ in 0..3 {
+                let s = Instant::now();
+                let r = d.flatten(&RenderOptions::default()).unwrap();
+                best = best.min(s.elapsed().as_secs_f64() * 1000.0);
+                out = Some(r);
+            }
+            let name = format!(
+                "doc_{}_{}",
+                if linear { "linear" } else { "stored" },
+                if depth == Depth::U8 { "rgba8" } else { "rgba16" }
             );
             println!("{name:<24} {best:9.1} ms  fnv {:016x}", fnv(&out.unwrap().to_bytes()));
         }

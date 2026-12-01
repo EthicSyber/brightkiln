@@ -50,8 +50,9 @@
 //!   drawn as if not clipped (and is the base of the clipped layers above it).
 //!
 //! A mask is a grey raster in the working depth at its own offset ([`LayerMask`]): coverage is its value, and
-//! outside its rectangle 0 (hidden) or 1 ([`LayerMask::reveal_outside`]). Composites use the stored values (no
-//! linear light), no dither and the Rec. 709 luma weights.
+//! outside its rectangle 0 (hidden) or 1 ([`LayerMask::reveal_outside`]). Composites use the stored values, no
+//! dither and the Rec. 709 luma weights; a document drawn in linear light ([`Document::set_linear_light`]) runs the
+//! same calls on its layers decoded into linear floats, and encodes the result.
 //!
 //! ```
 //! use brightkiln::imaging::composite::BlendMode;
@@ -385,15 +386,21 @@ pub struct Document {
     sel_stamp: u64,
     /// The cache the tools read the merged image through (a history's; not compared, not saved).
     cache: Option<RenderCache>,
+    /// Whether layers composite in the working profile's linear values (0.34 4a3).
+    linear: bool,
+    /// The working profile's curves while `linear` is on (made again whenever the metadata changes).
+    lin: Option<std::sync::Arc<crate::imaging::color::lin::Lin>>,
 }
 
-/// Equal when the size, depth, metadata, layers (ids included) and selection are; change records are left out.
+/// Equal when the size, depth, metadata, linear light, layers (ids included) and selection are; change records are
+/// left out.
 impl PartialEq for Document {
     fn eq(&self, o: &Document) -> bool {
         self.w == o.w
             && self.h == o.h
             && self.depth == o.depth
             && self.meta == o.meta
+            && self.linear == o.linear
             && self.layers == o.layers
             && self.sel == o.sel
     }
@@ -429,6 +436,8 @@ impl Document {
             sel: None,
             sel_stamp: stamp,
             cache: None,
+            linear: false,
+            lin: None,
         })
     }
 
@@ -467,9 +476,11 @@ impl Document {
         &self.meta
     }
 
-    /// Replaces the metadata (it does not change how the document draws).
+    /// Replaces the metadata. It does not change how the document draws, except in a document drawn in linear
+    /// light ([`Document::linear_light`]) when the working profile's curves change: every canvas tile is marked
+    /// changed then.
     pub fn set_meta(&mut self, meta: ImageMeta) {
-        self.meta = meta;
+        self.put_meta(meta);
     }
 
     /// Changes the depth, converting every layer's pixels and masks and the selection (16 to 8 bits rounds to the

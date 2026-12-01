@@ -2,8 +2,10 @@
 
 use super::text::sync_texts;
 use super::{Content, Document, Layer};
+use crate::imaging::color::lin::Lin;
 use crate::imaging::color::{Primaries, Profile, Transform};
 use crate::imaging::{ImageMeta, ImagingError, PixelFormat, Raster, Runner};
+use std::sync::Arc;
 
 /// An RGB profile standing for a grey one: sRGB's primaries and the grey profile's curve on every channel (grey
 /// pixels keep their meaning exactly).
@@ -80,13 +82,16 @@ impl Document {
     /// Assigns a profile (`None`: none, so sRGB): the metadata's ICC profile is set and its gamma,
     /// chromaticities and sRGB intent cleared; the pixels keep their values, so the colours they mean change. A
     /// grey profile is assigned as an RGB profile of its curve. No canvas tile changes (views showing the document
-    /// through a display profile draw it again).
+    /// through a display profile draw it again), except in a document drawn in linear light whose curves change
+    /// ([`Document::set_linear_light`]): every tile is marked then.
     pub fn assign_profile(&mut self, p: Option<&Profile>) -> Result<(), ImagingError> {
         let p = match p {
             Some(p) if p.is_grey() => Some(rgb_of_grey(p)?),
             p => p.cloned(),
         };
-        tag(&mut self.meta, p.as_ref());
+        let mut m = self.meta.clone();
+        tag(&mut m, p.as_ref());
+        self.put_meta(m);
         Ok(())
     }
 
@@ -116,8 +121,73 @@ impl Document {
             self.layers = layers;
             self.mark(vec![None]);
         }
-        tag(&mut self.meta, Some(&to));
+        let mut m = self.meta.clone();
+        tag(&mut m, Some(&to));
+        self.put_meta(m);
         Ok(())
+    }
+
+    /// Whether the document is drawn in linear light: layers, groups and clipping composite in the working
+    /// profile's linear values instead of its stored ones (default off). See [`Document::set_linear_light`].
+    pub fn linear_light(&self) -> bool {
+        self.linear
+    }
+
+    /// Draws the document in linear light, or on its stored values again (the default). Nothing in the layers
+    /// changes; every canvas tile is marked changed when the setting does.
+    ///
+    /// **The rule.** Each pixel and text layer's codes are decoded by the working profile's curves into linear
+    /// floats (`curve.eval(code / max)` as `f32`, alpha `code / max`); the layers, groups, clipping and masks then
+    /// composite as in a stored document but on these floats (no rounding between layers, at either depth); the
+    /// result is encoded back to the document's depth by the curves' thresholds ([`Transform`]'s step 3: the
+    /// number of thresholds at or below the value). Masks and opacity stay coverage. An adjustment layer works on
+    /// stored values as in a stored document: what is below it is encoded to the document's depth, the step runs,
+    /// and its result is decoded and mixed back in linear values by the opacity and mask. A working profile that
+    /// brightkiln cannot apply ([`Document::profile`] fails) is read with sRGB's curve. Filters keep their own
+    /// light setting.
+    ///
+    /// ```
+    /// use brightkiln::imaging::doc::{Document, Layer, RenderOptions};
+    /// use brightkiln::imaging::{Depth, PixelFormat, Raster};
+    /// let mut d = Document::new(1, 1, Depth::U8).unwrap();
+    /// d.push(Layer::pixels("black", Raster::from_bytes(1, 1, PixelFormat::RGBA8, &[0, 0, 0, 255]).unwrap())).unwrap();
+    /// let mut white = Layer::pixels("white", Raster::from_bytes(1, 1, PixelFormat::RGBA8, &[255; 4]).unwrap());
+    /// white.opacity = 0.5;
+    /// d.push(white).unwrap();
+    /// assert_eq!(d.flatten(&RenderOptions::default()).unwrap().to_bytes(), vec![128, 128, 128, 255]);
+    /// d.set_linear_light(true);
+    /// // half the light of white is sRGB code 188
+    /// assert_eq!(d.flatten(&RenderOptions::default()).unwrap().to_bytes(), vec![188, 188, 188, 255]);
+    /// ```
+    pub fn set_linear_light(&mut self, on: bool) {
+        if on != self.linear {
+            self.linear = on;
+            self.relight();
+            self.mark(vec![None]);
+        }
+    }
+
+    /// The working profile's curves while the document is drawn in linear light.
+    pub(crate) fn light(&self) -> Option<&Arc<Lin>> {
+        self.lin.as_ref()
+    }
+
+    /// Makes `lin` again from the metadata.
+    fn relight(&mut self) {
+        self.lin = if self.linear { Some(Lin::of(&self.profile().unwrap_or_else(|_| Profile::srgb()))) } else { None };
+    }
+
+    /// Replaces the metadata, giving the old; in linear light a change of the curves marks every tile.
+    pub(crate) fn put_meta(&mut self, m: ImageMeta) -> ImageMeta {
+        let old = std::mem::replace(&mut self.meta, m);
+        if self.linear && old != self.meta {
+            let before = self.lin.as_ref().map(|l| l.key());
+            self.relight();
+            if before != self.lin.as_ref().map(|l| l.key()) {
+                self.mark(vec![None]);
+            }
+        }
+        old
     }
 }
 

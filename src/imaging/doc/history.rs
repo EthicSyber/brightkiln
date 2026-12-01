@@ -181,6 +181,8 @@ pub enum Command {
     AssignProfile(Option<Profile>),
     /// Converts the document to a colour profile ([`Document::convert_profile`]; 0.34 4a2).
     ConvertProfile(Profile),
+    /// Draws the document in linear light or on stored values ([`Document::set_linear_light`]; 0.34 4a3).
+    SetLinearLight(bool),
     /// Changes the selection ([`Document::select`]).
     Select {
         /// What to do.
@@ -323,6 +325,7 @@ impl Command {
             Command::SetDepth(_) => "depth",
             Command::AssignProfile(_) => "assign profile",
             Command::ConvertProfile(_) => "convert to profile",
+            Command::SetLinearLight(_) => "linear light",
             Command::Select { op, .. } => op.name(),
             Command::SelectionToMask(_) => "selection to mask",
             Command::SelectionToAlpha(_) => "selection to alpha",
@@ -447,6 +450,8 @@ enum Rec {
         layer: Layer,
     },
     Meta(ImageMeta),
+    /// Linear light to set back.
+    Linear(bool),
     /// The whole tree and the selection at a canvas size and depth.
     All {
         size: (u32, u32),
@@ -880,7 +885,7 @@ impl History {
         self.apply(Command::SetMeta(meta)).map(|_| ())
     }
 
-    /// [`Document::assign_profile`] as a command (a step that marks no tiles).
+    /// [`Document::assign_profile`] as a command (a step that marks no tiles, except in linear light).
     pub fn assign_profile(&mut self, p: Option<&Profile>) -> Result<(), ImagingError> {
         self.apply(Command::AssignProfile(p.cloned())).map(|_| ())
     }
@@ -888,6 +893,11 @@ impl History {
     /// [`Document::convert_profile`] as a command, on the history's threads.
     pub fn convert_profile(&mut self, to: &Profile) -> Result<(), ImagingError> {
         self.apply(Command::ConvertProfile(to.clone())).map(|_| ())
+    }
+
+    /// [`Document::set_linear_light`] as a command (no step when the setting is already so).
+    pub fn set_linear_light(&mut self, on: bool) -> Result<(), ImagingError> {
+        self.apply(Command::SetLinearLight(on)).map(|_| ())
     }
 
     /// [`Document::set_depth`] as a command.
@@ -1635,7 +1645,7 @@ impl History {
                 if *d.meta() == m {
                     return Ok((Vec::new(), None));
                 }
-                let old = std::mem::replace(&mut d.meta, m);
+                let old = d.put_meta(m);
                 (vec![Rec::Meta(old)], None)
             }
             Command::AssignProfile(p) => {
@@ -1651,6 +1661,13 @@ impl History {
                 d.convert_profile(&p, self.threads)?;
                 let all = Rec::All { size: (d.w, d.h), depth: old.1, layers: old.2, sel: old.3 };
                 (vec![all, Rec::Meta(old.0)], None)
+            }
+            Command::SetLinearLight(on) => {
+                if on == d.linear_light() {
+                    return Ok((Vec::new(), None));
+                }
+                d.set_linear_light(on);
+                (vec![Rec::Linear(!on)], None)
             }
             Command::SetDepth(depth) => {
                 if depth == d.depth() {
@@ -1888,7 +1905,11 @@ impl History {
                 Rec::Step { id, step: old.ok_or_else(|| ImagingError::invalid("not an adjustment"))? }
             }
             Rec::Replace { id, layer } => Rec::Replace { id, layer: d.replace(id, layer)? },
-            Rec::Meta(m) => Rec::Meta(std::mem::replace(&mut d.meta, m)),
+            Rec::Meta(m) => Rec::Meta(d.put_meta(m)),
+            Rec::Linear(on) => {
+                d.set_linear_light(on);
+                Rec::Linear(!on)
+            }
             Rec::All { size, depth, layers, sel } => {
                 let (size, depth, layers, sel) = d.swap_all(size, depth, layers, sel);
                 Rec::All { size, depth, layers, sel }

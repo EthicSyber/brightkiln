@@ -5,6 +5,7 @@
 
 use super::{Content, Document, Layer, Rect64};
 use crate::imaging::batch::Step;
+use crate::imaging::color::lin::Tables;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::{Depth, ImagingError, PixelFormat, Raster, Runner, TILE};
 use crate::surface::Rect;
@@ -58,7 +59,11 @@ pub struct CacheStats {
 /// the alpha-weighted mean of its colours (0 where the block is clear), each rounded to the nearest code, halves
 /// up. Where a whole block is present this is
 /// [`resize`](crate::imaging::resample::resize) by 2 with [`Sampler::Box`](crate::imaging::resample::Sampler::Box)
-/// on stored values without a dither, exactly.
+/// on stored values without a dither, exactly. A document drawn in linear light
+/// ([`Document::set_linear_light`](super::Document::set_linear_light)) halves its colour in linear values instead:
+/// the code (by the working profile's curve) of `Σ L·a / Σ a` over the block, `L` each pixel's linear value
+/// (`curve(code / max)` in f64) and `a` its alpha code, summed in f64 left to right, then top to bottom; alpha is
+/// halved as above.
 ///
 /// **Groups.** For an isolated group of two or more layers, the renderer keeps the group's layers composed onto a
 /// transparent canvas tile (before the group's own opacity, blend mode and mask are applied), with what it was made
@@ -118,7 +123,7 @@ enum Key {
     Tile { size: (u32, u32), wide: bool, level: u8, at: (u32, u32), stamp: u64 },
     /// A group's composed canvas tile, by a hash of what it was made from (the entry holds all of it: several
     /// states of a group, a history's undone one say, can be kept at once).
-    Group { size: (u32, u32), wide: bool, id: u64, tile: u32, hash: u64 },
+    Group { size: (u32, u32), wide: bool, light: Option<u64>, id: u64, tile: u32, hash: u64 },
 }
 
 struct Entry {
@@ -293,6 +298,8 @@ impl RenderCache {
 pub(crate) struct GroupKey {
     pub(crate) size: (u32, u32),
     pub(crate) wide: bool,
+    /// The curves' key in linear light (the tile is linear floats then), `None` on stored values.
+    pub(crate) light: Option<u64>,
     pub(crate) id: u64,
     pub(crate) tile: u32,
 }
@@ -317,7 +324,14 @@ impl GroupKey {
                 Fp::Up => 2u8.hash(&mut h),
             }
         }
-        Key::Group { size: self.size, wide: self.wide, id: self.id, tile: self.tile, hash: h.finish() }
+        Key::Group {
+            size: self.size,
+            wide: self.wide,
+            light: self.light,
+            id: self.id,
+            tile: self.tile,
+            hash: h.finish(),
+        }
     }
 }
 
@@ -438,7 +452,11 @@ fn tiles_meeting(r: &Raster, x: i32, y: i32, region: &Rect64, out: &mut Vec<Fp>)
 // ------------------------------------------------------------------ halving
 
 /// `src` (RGBA, 8 or 16 bits) halved by the module's rule: `ceil(w / 2)` x `ceil(h / 2)` pixels.
-pub(crate) fn halve(src: &Raster) -> Result<Raster, ImagingError> {
+///
+/// In linear light (`lin`: the document's tables at its depth) the colour is instead the code of
+/// `Σ L(c)·a / Σ a` by the curve's thresholds, `L` each pixel's decoded `f64` value, `a` its alpha code, the sums in
+/// f64 over the pixels in order (left to right, top to bottom); alpha is halved as on stored values.
+pub(crate) fn halve(src: &Raster, lin: Option<&Tables>) -> Result<Raster, ImagingError> {
     let fmt = src.format();
     let (sw, sh) = (src.width() as usize, src.height() as usize);
     let (w, h) = (sw.div_ceil(2), sh.div_ceil(2));
@@ -458,20 +476,39 @@ pub(crate) fn halve(src: &Raster) -> Result<Raster, ImagingError> {
     for y in 0..h {
         for x in 0..w {
             let (mut s, mut a, mut n) = ([0u64; 3], 0u64, 0u64);
+            let mut sl = [0f64; 3];
             for (px, py) in [(2 * x, 2 * y), (2 * x + 1, 2 * y), (2 * x, 2 * y + 1), (2 * x + 1, 2 * y + 1)] {
                 if px < sw && py < sh {
                     let pa = code(px, py, 3);
                     a += pa;
                     n += 1;
-                    for (c, v) in s.iter_mut().enumerate() {
-                        *v += code(px, py, c) * pa;
+                    match lin {
+                        None => {
+                            for (c, v) in s.iter_mut().enumerate() {
+                                *v += code(px, py, c) * pa;
+                            }
+                        }
+                        Some(t) => {
+                            for (c, v) in sl.iter_mut().enumerate() {
+                                *v += t.dec64[c][code(px, py, c) as usize] * pa as f64;
+                            }
+                        }
                     }
                 }
             }
             let mut px = [0u64; 4];
             px[3] = (2 * a + n) / (2 * n);
-            for (p, v) in px[..3].iter_mut().zip(s) {
-                *p = if a > 0 { ((2 * v + a) / (2 * a)).min(max) } else { 0 };
+            match lin {
+                None => {
+                    for (p, v) in px[..3].iter_mut().zip(s) {
+                        *p = if a > 0 { ((2 * v + a) / (2 * a)).min(max) } else { 0 };
+                    }
+                }
+                Some(t) => {
+                    for (c, (p, v)) in px[..3].iter_mut().zip(sl).enumerate() {
+                        *p = if a > 0 { t.enc(c, v / a as f64) as u64 } else { 0 };
+                    }
+                }
             }
             let o = (y * w + x) * 4 * bpc;
             for (c, v) in px.iter().enumerate() {
@@ -668,6 +705,6 @@ impl Pyramid<'_> {
             };
             src.write_rect(rect, fmt, &r.to_bytes(), r.width() as usize * fmt.bytes_per_pixel())?;
         }
-        halve(&src)
+        halve(&src, self.doc.light().map(|l| l.tables(self.doc.depth())))
     }
 }

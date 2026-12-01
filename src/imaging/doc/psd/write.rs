@@ -658,6 +658,10 @@ pub(super) fn write(doc: &Document, o: &PsdOptions) -> Result<PsdFile, ImagingEr
     let mut baker = Baker::for_psd(doc, ro.clone(), &held);
     let layers = baker.bake()?;
     let mut ctx = Ctx { grey, depth, o, warnings: std::mem::take(&mut baker.warnings) };
+    if doc.linear_light() {
+        let w = "linear light: not kept (other apps blend the layers on stored values; the composite is drawn in it)";
+        ctx.warnings.insert(0, ImagingError::new(ErrorKind::Format, w));
+    }
     let mut recs = Vec::new();
     ctx.records(&layers, &mut recs)?;
 

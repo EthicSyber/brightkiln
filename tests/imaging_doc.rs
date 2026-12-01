@@ -4,12 +4,19 @@
 
 use brightkiln::imaging::adjust::{Curve, Curves, Hsl, Level, Levels};
 use brightkiln::imaging::batch::{Pipeline, Size, Step};
+use brightkiln::imaging::color::{Primaries, Profile};
 use brightkiln::imaging::composite::{composite, BlendMode, Composite, Mask, MaskChannel, PorterDuff};
 use brightkiln::imaging::doc::{Content, Document, Layer, LayerId, LayerMask, RenderOptions, Renderer};
 use brightkiln::imaging::{ColorSpace, Depth, Dither, ErrorKind, Mode, PixelFormat, Raster};
 use brightkiln::Rect;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+
+#[path = "support/icc_ref.rs"]
+mod icc_ref;
+#[path = "support/lin_ref.rs"]
+mod lin_ref;
+use lin_ref::{LinRef, LIN};
 
 // ------------------------------------------------------------------ test pictures
 
@@ -138,8 +145,12 @@ fn random_doc(seed: u64, w: u32, h: u32, d: Depth, layers: u32) -> Document {
 struct Ref {
     w: u32,
     h: u32,
+    /// The working format (linear floats in linear light) and the document's.
     fmt: PixelFormat,
+    out: PixelFormat,
     mask_fmt: PixelFormat,
+    /// The curves in linear light.
+    lin: Option<LinRef>,
 }
 
 fn rect64(x: i64, y: i64, w: i64, h: i64) -> (i64, i64, i64, i64) {
@@ -176,6 +187,22 @@ fn extent(l: &Layer) -> Option<Option<(i64, i64, i64, i64)>> {
 }
 
 impl Ref {
+    /// A layer's pixels in the working format.
+    fn dec(&self, r: &Raster) -> Raster {
+        match &self.lin {
+            Some(l) => l.decode(r),
+            None => r.clone(),
+        }
+    }
+
+    /// The working format back to the document's.
+    fn enc(&self, r: Raster) -> Raster {
+        match &self.lin {
+            Some(l) => l.encode(&r, self.out.depth),
+            None => r,
+        }
+    }
+
     fn blank(&self) -> Raster {
         Raster::new(self.w, self.h, self.fmt).unwrap()
     }
@@ -287,7 +314,7 @@ impl Ref {
                     mask: self.layer_mask(l),
                     ..Ref::settings(*x, *y)
                 };
-                composite(&b, raster, &o).unwrap()
+                composite(&b, &self.dec(raster), &o).unwrap()
             }
             Content::Group { children, pass_through } if *pass_through && op == PorterDuff::Over => {
                 let a = self.stack(children, b.clone());
@@ -322,11 +349,14 @@ impl Ref {
                 composite(&b, &g, &o).unwrap()
             }
             Content::Adjustment(step) => {
+                // linear light: the step runs on stored values at the document's depth
                 let a = Pipeline::new()
                     .then(step.clone())
-                    .apply(&b, &Default::default(), &Default::default())
+                    .apply(&self.enc(b.clone()), &Default::default(), &Default::default())
                     .unwrap()
                     .raster;
+                let a = if a.format() == self.out { a } else { a.convert(self.out, &Default::default()).unwrap() };
+                let a = self.dec(&a);
                 if l.blend == BlendMode::Normal && l.opacity == 1.0 && !l.mask.as_ref().is_some_and(|m| m.enabled) {
                     return a;
                 }
@@ -344,8 +374,10 @@ impl Ref {
 }
 
 fn reference(doc: &Document) -> Raster {
-    let r = Ref { w: doc.width(), h: doc.height(), fmt: doc.format(), mask_fmt: doc.mask_format() };
-    r.stack(doc.layers(), r.blank())
+    let lin = doc.linear_light().then(|| LinRef::new(&doc.profile().unwrap()));
+    let fmt = if lin.is_some() { LIN } else { doc.format() };
+    let r = Ref { w: doc.width(), h: doc.height(), fmt, out: doc.format(), mask_fmt: doc.mask_format(), lin };
+    r.enc(r.stack(doc.layers(), r.blank()))
 }
 
 fn one_thread() -> RenderOptions {
@@ -703,5 +735,220 @@ fn a_pass_through_group_draws_as_if_not_grouped() {
     assert_eq!(
         grouped.flatten(&Default::default()).unwrap().to_bytes(),
         flat.flatten(&Default::default()).unwrap().to_bytes()
+    );
+}
+
+// ------------------------------------------------------------------ linear light (0.34 4a3)
+
+fn linear_doc(seed: u64, w: u32, h: u32, d: Depth, layers: u32) -> Document {
+    let mut doc = random_doc(seed, w, h, d, layers);
+    let mut rng = icc_ref::Rng(seed * 7919 + 1);
+    doc.assign_profile(Some(&lin_ref::random_profile(&mut rng))).unwrap();
+    doc.set_linear_light(true);
+    doc
+}
+
+#[test]
+fn every_kind_of_layer_draws_by_the_rules_in_linear_light() {
+    for seed in 0..30u64 {
+        let d = if seed % 3 == 2 { Depth::U16 } else { Depth::U8 };
+        let doc = linear_doc(300 + seed, 70 + (seed as u32 % 5) * 7, 50, d, 5);
+        let want = reference(&doc).to_bytes();
+        assert!(doc.flatten(&one_thread()).unwrap().to_bytes() == want, "seed {seed}");
+        assert!(doc.flatten(&Default::default()).unwrap().to_bytes() == want, "seed {seed}, all threads");
+    }
+}
+
+#[test]
+fn a_rectangle_of_a_linear_render_is_that_rectangle_of_the_whole() {
+    for seed in 0..4u64 {
+        let d = if seed % 2 == 0 { Depth::U8 } else { Depth::U16 };
+        let doc = linear_doc(500 + seed, 600, 330, d, 6);
+        let whole = doc.flatten(&RenderOptions { threads: 3, ..Default::default() }).unwrap();
+        assert!(whole.to_bytes() == reference(&doc).to_bytes(), "seed {seed}");
+        let mut rng = Lcg(seed);
+        for _ in 0..4 {
+            let (x, y) = (rng.below(590) as i32, rng.below(320) as i32);
+            let r = Rect { x, y, w: 1 + rng.below(600 - x as u32) as i32, h: 1 + rng.below(330 - y as u32) as i32 };
+            assert!(doc.render(r, &one_thread()).unwrap().to_bytes() == cut(&whole, r), "seed {seed} {r:?}");
+        }
+    }
+}
+
+#[test]
+fn linear_light_is_opt_in_and_changes_no_layer() {
+    for seed in 0..6u64 {
+        let d = if seed % 2 == 0 { Depth::U8 } else { Depth::U16 };
+        let mut doc = random_doc(700 + seed, 90, 70, d, 5);
+        assert!(!doc.linear_light());
+        let before = doc.flatten(&one_thread()).unwrap().to_bytes();
+        let layers = doc.layers().to_vec();
+        let s = doc.stamp();
+        doc.set_linear_light(true);
+        assert_eq!(doc.changed_since(s), [doc.bounds()]);
+        assert!(doc.layers() == &layers[..]);
+        doc.set_linear_light(true); // no change, nothing marked
+        let s = doc.stamp();
+        doc.set_linear_light(true);
+        assert!(doc.changed_since(s).is_empty());
+        doc.set_linear_light(false);
+        assert!(doc.flatten(&one_thread()).unwrap().to_bytes() == before, "seed {seed}");
+        assert!(reference(&doc).to_bytes() == before);
+    }
+}
+
+#[test]
+fn an_opaque_layer_keeps_its_codes_in_linear_light() {
+    // decoding then encoding gives every code back for the built-in profiles, at both depths
+    for p in [Profile::srgb(), Profile::display_p3(), Profile::linear_srgb()] {
+        for d in [Depth::U8, Depth::U16] {
+            let n: u32 = if d == Depth::U8 { 256 } else { 65536 };
+            let (w, h) = (256u32, n / 256);
+            let codes: Vec<u32> = (0..n).flat_map(|k| [k, n - 1 - k, k, 255.min(n - 1)]).collect();
+            let fmt = PixelFormat::new(Mode::Rgba, d);
+            let bytes: Vec<u8> = if d == Depth::U8 {
+                codes.iter().map(|&v| v as u8).collect()
+            } else {
+                codes
+                    .iter()
+                    .map(|&v| if v == 255 { 65535u16 } else { v as u16 })
+                    .flat_map(|v| v.to_ne_bytes())
+                    .collect()
+            };
+            let px = Raster::from_bytes(w, h, fmt, &bytes).unwrap();
+            let mut doc = Document::new(w, h, d).unwrap();
+            doc.push(Layer::pixels("p", px.clone())).unwrap();
+            doc.assign_profile(Some(&p)).unwrap();
+            doc.set_linear_light(true);
+            assert!(doc.flatten(&one_thread()).unwrap().to_bytes() == px.to_bytes(), "{} {d:?}", p.name());
+        }
+    }
+}
+
+#[test]
+fn half_white_over_black_is_half_the_light() {
+    let mut doc = Document::new(1, 1, Depth::U16).unwrap();
+    doc.push(Layer::pixels("black", Raster::from_bytes(1, 1, PixelFormat::RGBA8, &[0, 0, 0, 255]).unwrap())).unwrap();
+    let mut white = Layer::pixels("white", Raster::from_bytes(1, 1, PixelFormat::RGBA8, &[255; 4]).unwrap());
+    white.opacity = 0.5;
+    doc.push(white).unwrap();
+    doc.set_linear_light(true);
+    let v = doc.flatten(&one_thread()).unwrap().get_pixel(0, 0).unwrap();
+    let l = Curve_eval_srgb(v[0] as f64);
+    assert!((l - 0.5).abs() < 1e-4, "{v:?} {l}");
+    // a gamma 1.0 working profile: linear light changes nothing there
+    doc.assign_profile(Some(&Profile::linear_srgb())).unwrap();
+    let lin = doc.flatten(&one_thread()).unwrap().to_bytes();
+    doc.set_linear_light(false);
+    assert!(doc.flatten(&one_thread()).unwrap().to_bytes() == lin);
+}
+
+#[allow(non_snake_case)]
+fn Curve_eval_srgb(v: f64) -> f64 {
+    brightkiln::imaging::color::Curve::srgb().eval(v)
+}
+
+#[test]
+fn assigning_in_linear_light_marks_every_tile() {
+    let mut doc = random_doc(17, 600, 300, Depth::U8, 3);
+    let s = doc.stamp();
+    doc.assign_profile(Some(&Profile::display_p3())).unwrap();
+    assert!(doc.changed_since(s).is_empty(), "stored: nothing drawn changes");
+    doc.set_linear_light(true);
+    // the same curves (sRGB's and Display P3's are equal): nothing marked
+    let s = doc.stamp();
+    doc.assign_profile(Some(&Profile::srgb())).unwrap();
+    assert!(doc.changed_since(s).is_empty());
+    let s = doc.stamp();
+    doc.assign_profile(Some(&Profile::linear_srgb())).unwrap();
+    assert_eq!(doc.changed_since(s).len(), 6);
+    let s = doc.stamp();
+    let mut m = doc.meta().clone();
+    m.icc = None;
+    doc.set_meta(m);
+    assert_eq!(doc.changed_since(s).len(), 6);
+    assert!(doc.flatten(&one_thread()).unwrap().to_bytes() == reference(&doc).to_bytes());
+}
+
+#[test]
+fn a_cached_renderer_follows_linear_light_and_the_curves() {
+    use brightkiln::imaging::doc::RenderCache;
+    let mut rng = Lcg(91);
+    let mut doc = Document::new(300, 280, Depth::U8).unwrap();
+    // groups of several layers, so their tiles are cached
+    for _ in 0..2 {
+        let mut kids = Vec::new();
+        for _ in 0..3 {
+            let mut l = Layer::pixels_at("p", picture(&mut rng, 200, 150, Depth::U8), rng.below(100) as i32, 30);
+            l.opacity = opacity(&mut rng);
+            l.blend = mode(&mut rng);
+            kids.push(l);
+        }
+        let mut g = Layer::group("g");
+        g.content = Content::Group { children: kids, pass_through: false };
+        doc.push(g).unwrap();
+    }
+    let cache = RenderCache::default();
+    let mut view = Renderer::with_cache(cache.clone());
+    let all = doc.bounds();
+    let o = one_thread();
+    let mut states = Vec::new();
+    let check = |view: &mut Renderer, doc: &Document| {
+        let got = view.render(doc, all, &o).unwrap().to_bytes();
+        assert!(got == doc.flatten(&o).unwrap().to_bytes());
+        assert!(got == reference(doc).to_bytes());
+    };
+    check(&mut view, &doc);
+    states.push(doc.clone());
+    doc.set_linear_light(true);
+    check(&mut view, &doc);
+    states.push(doc.clone());
+    doc.assign_profile(Some(&Profile::linear_srgb())).unwrap();
+    check(&mut view, &doc);
+    states.push(doc.clone());
+    let p = Profile::rgb(&Primaries::SRGB, brightkiln::imaging::color::Curve::Gamma(1.8), "g18").unwrap();
+    doc.assign_profile(Some(&p)).unwrap();
+    check(&mut view, &doc);
+    // every earlier state again, through the same cache (group tiles of other curves are never taken)
+    for s in &states {
+        check(&mut view, s);
+    }
+    assert!(cache.stats().groups > 0);
+}
+
+#[test]
+fn text_layers_draw_in_linear_light() {
+    use brightkiln::imaging::doc::TextLayer;
+    let mut doc = Document::new(120, 50, Depth::U8).unwrap();
+    let mut rng = Lcg(5);
+    doc.push(Layer::pixels("under", picture(&mut rng, 120, 50, Depth::U8))).unwrap();
+    let mut t = TextLayer::new("Light");
+    t.size = 30.0;
+    t.color = [0.9, 0.2, 0.1, 1.0];
+    let id = doc.push(Layer::text("t", t)).unwrap();
+    doc.set_linear_light(true);
+    let (drawn, x, y) = match &doc.layer(id).unwrap().content {
+        Content::Text(t) => {
+            let (r, x, y) = t.drawn().unwrap();
+            (r.clone(), x, y)
+        }
+        _ => unreachable!(),
+    };
+    let l = LinRef::new(&Profile::srgb());
+    let under = match &doc.layers()[0].content {
+        Content::Pixels { raster, .. } => raster.clone(),
+        _ => unreachable!(),
+    };
+    let blank = Raster::new(120, 50, LIN).unwrap();
+    let b = composite(&blank, &l.decode(&under), &Ref::settings(0, 0)).unwrap();
+    let r = composite(&b, &l.decode(&drawn), &Composite { x, y, ..Ref::settings(x, y) }).unwrap();
+    let got = doc.flatten(&one_thread()).unwrap().to_bytes();
+    let want = l.encode(&r, Depth::U8).to_bytes();
+    let bad = got.iter().zip(&want).position(|(a, b)| a != b);
+    assert!(
+        bad.is_none(),
+        "{bad:?} {x} {y} {:?} {:?}",
+        &got[bad.unwrap() / 4 * 4..][..4],
+        &want[bad.unwrap() / 4 * 4..][..4]
     );
 }

@@ -185,6 +185,10 @@ pub(super) fn write(doc: &Document, o: &OraOptions) -> Result<OraFile, ImagingEr
     let mut baker = Baker::new(doc, ro.clone());
     let layers = baker.bake()?;
     let mut out = Out { files: Vec::new(), warnings: baker.warnings };
+    if doc.linear_light() {
+        let w = "linear light: not kept (other apps blend the layers on stored values; mergedimage.png is drawn in it)";
+        out.warnings.insert(0, ImagingError::new(ErrorKind::Format, w));
+    }
     let depth = doc.depth();
     let kids = out.stack(&layers, depth);
 

@@ -6,6 +6,10 @@
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
+#[path = "support/icc_ref.rs"]
+mod icc_ref;
+#[path = "support/lin_ref.rs"]
+mod lin_ref;
 #[path = "support/pyramid_ref.rs"]
 mod pyramid_ref;
 
@@ -46,7 +50,13 @@ fn mix(c: [u8; 3], l: [u8; 4]) -> [u8; 3] {
 impl Ref<'_> {
     fn new<'a>(doc: &'a Document, v: &'a View, guides: &'a [Guide]) -> Ref<'a> {
         let flat = doc.flatten(&Default::default()).unwrap();
-        let levels = pyramid_ref::levels(&flat).iter().map(|l| (l.width(), l.height(), codes(l))).collect();
+        // linear light: the levels halve in linear values (the view's mix between levels stays on stored ones)
+        let lv = if doc.linear_light() {
+            lin_ref::LinRef::new(&doc.profile().unwrap()).levels(&flat)
+        } else {
+            pyramid_ref::levels(&flat)
+        };
+        let levels = lv.iter().map(|l| (l.width(), l.height(), codes(l))).collect();
         Ref {
             doc,
             flat: codes(&flat),
@@ -365,6 +375,30 @@ fn the_view_shows_the_documented_pixels_at_every_zoom() {
         }
         v.fit(&doc);
         check(&mut v, &doc, &guides, &format!("seed {seed} fit"));
+    }
+}
+
+#[test]
+fn a_linear_light_document_shows_its_levels_at_every_zoom() {
+    let zooms = [1.0 / 13.0, 0.25, 0.3, 0.5, 0.61, 1.0, 2.0, 3.0];
+    for seed in 0..3u64 {
+        let depth = if seed == 1 { Depth::U16 } else { Depth::U8 };
+        let mut doc = random_doc(seed + 600, 300 + seed as u32 * 50, 200, depth, 5);
+        let mut prng = icc_ref::Rng(seed + 3);
+        doc.assign_profile(Some(&lin_ref::random_profile(&mut prng))).unwrap();
+        doc.set_linear_light(true);
+        let mut v = View::new(170, 110, 1.0).unwrap();
+        v.set_threads(2);
+        let mut rng = Lcg(seed);
+        for &z in &zooms {
+            v.set_zoom(z, None).unwrap();
+            v.update(&doc);
+            v.pan_by(rng.below(200) as f64 - 100.0, rng.below(100) as f64 - 50.0).unwrap();
+            check(&mut v, &doc, &[], &format!("linear seed {seed} zoom {z}"));
+        }
+        // turning it off shows the stored levels again (every chunk keyed anew)
+        doc.set_linear_light(false);
+        check(&mut v, &doc, &[], &format!("linear seed {seed} off"));
     }
 }
 

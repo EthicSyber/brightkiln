@@ -6,6 +6,10 @@
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
+#[path = "support/icc_ref.rs"]
+mod icc_ref;
+#[path = "support/lin_ref.rs"]
+mod lin_ref;
 #[path = "support/pyramid_ref.rs"]
 mod pyramid_ref;
 
@@ -136,6 +140,16 @@ fn halving_rounds_halves_up_and_clears_clear_blocks() {
     assert_eq!(got.to_bytes(), [10, 20, 30, 128]);
 }
 
+/// The levels by the reference: halved on stored values, or in linear light.
+fn levels_of(d: &Document, flat: &Raster) -> Vec<Raster> {
+    if d.linear_light() {
+        let p = d.profile().unwrap_or_else(|_| brightkiln::imaging::color::Profile::srgb());
+        lin_ref::LinRef::new(&p).levels(flat)
+    } else {
+        pyramid_ref::levels(flat)
+    }
+}
+
 /// Renders the whole canvas and every level through `r`, checking them against fresh renders, and the tiles drawn
 /// against the keys not seen before (`seen`, updated).
 fn check_cached(r: &mut Renderer, d: &Document, seen: &mut HashSet<(u32, u32, u32, u32, u64)>, what: &str) {
@@ -155,7 +169,7 @@ fn check_cached(r: &mut Renderer, d: &Document, seen: &mut HashSet<(u32, u32, u3
         seen.insert((size.0, size.1, k.1, k.2, k.3));
     }
     // the levels: only the tiles over changed canvas tiles are made
-    let want = pyramid_ref::levels(&flat);
+    let want = levels_of(d, &flat);
     let new = keys.iter().filter(|k| k.0 > 0 && !seen.contains(&(size.0, size.1, (k.0 << 24) | k.1, k.2, k.3))).count();
     let before = cache.stats().levels_drawn;
     for (level, lv) in want.iter().enumerate().skip(1) {
@@ -456,5 +470,77 @@ fn the_tools_read_the_merged_image_through_the_historys_cache() {
         }
         assert_eq!(b.render_cache().stats().bytes, 0);
         assert!(!a.render_cache().same(b.render_cache()));
+    }
+}
+
+// ------------------------------------------------------------------ linear light (0.34 4a3)
+
+#[test]
+fn levels_halve_in_linear_light() {
+    for seed in 0..8u64 {
+        let depth = if seed % 2 == 1 { Depth::U16 } else { Depth::U8 };
+        let (w, h) = (300 + seed as u32 * 37, 140 + seed as u32 * 53);
+        let mut doc = random_doc(seed + 40, w, h, depth, 5);
+        let mut rng = icc_ref::Rng(seed + 9);
+        doc.assign_profile(Some(&lin_ref::random_profile(&mut rng))).unwrap();
+        doc.set_linear_light(true);
+        let flat = doc.flatten(&Default::default()).unwrap();
+        let want = levels_of(&doc, &flat);
+        let mut r = Renderer::with_cache(RenderCache::default());
+        for (level, lv) in want.iter().enumerate() {
+            let got = r.render_level(&doc, level as u32, whole(lv), &Default::default()).unwrap();
+            assert!(got == *lv, "seed {seed} level {level}");
+        }
+        // a renderer without a cache too
+        let top = want.len() as u32 - 1;
+        let got = Renderer::new().render_level(&doc, top, whole(&want[top as usize]), &Default::default()).unwrap();
+        assert!(got == want[top as usize], "seed {seed}");
+    }
+}
+
+#[test]
+fn linear_halving_differs_from_stored_where_colours_mix() {
+    // black and white opaque side by side: the stored mean is code 128, the linear one sRGB's half light
+    let mut doc = Document::new(2, 1, Depth::U8).unwrap();
+    let px = [0, 0, 0, 255, 255, 255, 255, 255];
+    doc.push(Layer::pixels("p", Raster::from_bytes(2, 1, PixelFormat::RGBA8, &px).unwrap())).unwrap();
+    let mut r = Renderer::with_cache(RenderCache::default());
+    let one = Rect { x: 0, y: 0, w: 1, h: 1 };
+    assert_eq!(r.render_level(&doc, 1, one, &Default::default()).unwrap().to_bytes(), [128, 128, 128, 255]);
+    doc.set_linear_light(true);
+    let got = r.render_level(&doc, 1, one, &Default::default()).unwrap().to_bytes();
+    let l = brightkiln::imaging::color::Curve::srgb();
+    let k = got[0] as f64;
+    assert!(l.eval((k - 0.5) / 255.0) <= 0.5 && l.eval((k + 0.5) / 255.0) > 0.5, "{got:?}");
+}
+
+#[test]
+fn cached_renders_follow_linear_light_through_sessions() {
+    use brightkiln::imaging::doc::Command;
+    for seed in 0..6u64 {
+        let depth = if seed % 3 == 2 { Depth::U16 } else { Depth::U8 };
+        let start = random_doc(seed + 200, 300 + seed as u32 * 40, 270, depth, 5);
+        let mut h = History::new(start, HistoryLimits { max_bytes: u64::MAX, max_steps: 1000 });
+        let mut r = Renderer::with_cache(RenderCache::new(u64::MAX));
+        let mut seen = HashSet::new();
+        let mut rng = Lcg(seed * 17 + 3);
+        let mut prng = icc_ref::Rng(seed + 77);
+        for k in 0..14 {
+            match rng.below(7) {
+                0 => {
+                    let _ = h.undo();
+                }
+                1 => {
+                    let _ = h.redo();
+                }
+                2 => h.set_linear_light(!h.document().linear_light()).unwrap(),
+                3 => h.apply(Command::AssignProfile(Some(lin_ref::random_profile(&mut prng)))).map(|_| ()).unwrap(),
+                _ => {
+                    let c = command(&mut rng, h.document());
+                    let _ = h.apply(c);
+                }
+            }
+            check_cached(&mut r, h.document(), &mut seen, &format!("seed {seed} step {k}"));
+        }
     }
 }

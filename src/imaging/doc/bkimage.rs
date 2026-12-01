@@ -27,8 +27,11 @@ use std::sync::Arc;
 /// The file's first bytes.
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'B', b'K', b'I', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// The newest format version this brightkiln reads, and the one it writes for documents holding text layers.
-const VERSION: u16 = 2;
+/// The newest format version this brightkiln reads, and the one it writes for documents drawn in linear light.
+const VERSION: u16 = 3;
+
+/// The version of documents holding text layers, not in linear light (what every brightkiln from 2d3 reads).
+const VERSION_2: u16 = 2;
 
 /// The version of documents without text layers (what every brightkiln before 2d3 reads).
 const VERSION_1: u16 = 1;
@@ -263,7 +266,13 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
     let layers: Vec<LayerRec> = doc.layers.iter().map(|l| layer_rec(l, &mut held, &mut blobs, &mut fonts)).collect();
     let mut texts = Vec::new();
     super::text::texts_in(&doc.layers, &mut texts);
-    let version = if texts.is_empty() { VERSION_1 } else { VERSION };
+    let version = if doc.linear {
+        VERSION
+    } else if texts.is_empty() {
+        VERSION_1
+    } else {
+        VERSION_2
+    };
     let m = Manifest {
         format: FORMAT_NAME.to_string(),
         version: version as u32,
@@ -271,6 +280,7 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
         height: doc.h,
         depth: if doc.depth == Depth::U16 { 16 } else { 8 },
         next_id: doc.next_id,
+        linear_light: doc.linear,
         meta,
         rasters: held.iter().map(|h| [h.raster.width(), h.raster.height()]).collect(),
         layers,
@@ -801,6 +811,16 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
         layers.push(layer_of(l, &mut rasters, &mut fonts, mc.at)?);
     }
     let mut doc = Document::assemble(w, h, depth, meta, layers, m.next_id).map_err(|e| e.at(mc.at))?;
+    if m.linear_light {
+        if m.version < 3 {
+            return Err(ImagingError::format("linear light in a version 1 or 2 file").at(mc.at));
+        }
+        if doc.profile().is_err() {
+            let e = "the working profile cannot be applied: linear light reads it with sRGB's curve";
+            warnings.push(ImagingError::format(e).at(mc.at));
+        }
+        doc.set_linear_light(true);
+    }
     if let Some(c) = sel {
         doc.set_selection(Some(selection_of(c, w, h, depth, o.threads)?));
     }

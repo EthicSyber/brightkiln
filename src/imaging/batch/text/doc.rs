@@ -28,6 +28,8 @@ pub(crate) struct Manifest {
     pub(crate) height: u32,
     pub(crate) depth: u8,
     pub(crate) next_id: u64,
+    /// Linear light (version 3; left out when off).
+    pub(crate) linear_light: bool,
     pub(crate) meta: MetaRec,
     /// Each raster's size, `[width, height]`; `TILE` chunks name them by index.
     pub(crate) rasters: Vec<[u32; 2]>,
@@ -216,6 +218,7 @@ fn manifest_fields(o: &mut Obj<'_, '_, '_>, v: &mut Manifest) {
     o.req("height", &mut v.height);
     o.req("depth", &mut v.depth);
     o.req("next_id", &mut v.next_id);
+    o.opt("linear_light", &mut v.linear_light, &false);
     o.opt("meta", &mut v.meta, &MetaRec::default());
     o.opt("rasters", &mut v.rasters, &Vec::new());
     o.opt("layers", &mut v.layers, &Vec::new());

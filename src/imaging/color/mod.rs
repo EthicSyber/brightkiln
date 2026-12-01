@@ -35,6 +35,7 @@
 //! ```
 
 mod icc;
+pub(crate) mod lin;
 mod xform;
 
 pub use xform::Transform;

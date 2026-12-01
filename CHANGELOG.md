@@ -778,6 +778,21 @@
   drawn through it while its colour and fields stay the stored codes. Tests: `tests/imaging_doc_color.rs`
   (conversion against the transform layer by layer, history and scripts, loading and exporting, the view at whole
   levels against the transform of the plain view, the picker).
+- **Image editor**, piece 4a3a: linear light per document. `Document::set_linear_light` (off by default; a history
+  command, `Command::SetLinearLight` / `History::set_linear_light`, step "linear light", script entry
+  `linear_light` with `on`) draws a document in its working profile's linear values: each pixel and text layer is
+  decoded by the profile's own curves (any curve, per channel, not only sRGB's) into linear floats, layers, groups,
+  clipping and masks composite as before on those floats with 0.33's `composite` (no rounding between layers, at
+  either depth), and the result is encoded back by the curves' thresholds (4a1's rule). Adjustment layers still
+  work on stored values (the backdrop encoded to the document's depth, the step run, the result decoded and mixed
+  in linear light); filters keep their own light setting; a working profile brightkiln cannot apply is read with
+  sRGB's curve. The pyramid halves colour in linear values when it is on; group tiles are kept per curves; turning
+  it on or off, and assigning other curves while on, marks every tile. `.bkimage` writes version 3 (manifest
+  `linear_light`) only for such documents, so every other file is as before; OpenRaster and PSD export warn that
+  it is not kept. A document without it draws bit for bit as before. Tests: the drawing reference
+  (`tests/imaging_doc.rs`), the pyramid and the view extended with a linear mode on random documents and random
+  profiles (`tests/support/lin_ref.rs`, its curves read again by `icc_ref`), `tests/imaging_doc_linear.rs`
+  (history, scripts, files).
 
 ## 0.33.0 (2026-11-25)
 

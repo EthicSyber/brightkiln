@@ -130,17 +130,8 @@ impl Transform {
                 }
                 out
             };
-            let m = max as f64;
-            let inp = shared(self.inner.src.curves(), &|c| (0..=max).map(|k| c.eval(k as f64 / m)).collect());
-            let thr = shared(self.inner.dst.curves(), &|c| {
-                let mut top = f64::NEG_INFINITY;
-                (1..=max)
-                    .map(|k| {
-                        top = top.max(c.eval((k as f64 - 0.5) / m));
-                        top
-                    })
-                    .collect()
-            });
+            let inp = shared(self.inner.src.curves(), &|c| inputs(c, max));
+            let thr = shared(self.inner.dst.curves(), &|c| thresholds(c, max));
             Tables { inp, thr }
         })
     }
@@ -337,6 +328,24 @@ impl crate::ui::ColorMap for Transform {
 /// One linear value as a code: thresholds counted, or rounded when the raster is linear (as a float, `max` at
 /// most).
 #[inline]
+/// A curve's linear value of every code `0..=max`: `curve.eval(k / max)`.
+pub(super) fn inputs(c: &Curve, max: u32) -> Vec<f64> {
+    let m = max as f64;
+    (0..=max).map(|k| c.eval(k as f64 / m)).collect()
+}
+
+/// A curve's `max` thresholds: entry `k - 1` is the largest of `curve.eval((j - 0.5) / max)` for `j` in `1..=k`.
+pub(super) fn thresholds(c: &Curve, max: u32) -> Vec<f64> {
+    let m = max as f64;
+    let mut top = f64::NEG_INFINITY;
+    (1..=max)
+        .map(|k| {
+            top = top.max(c.eval((k as f64 - 0.5) / m));
+            top
+        })
+        .collect()
+}
+
 fn encode(thr: &[f64], lin: bool, max: f64, l: f64) -> f64 {
     if lin {
         if l.is_nan() {

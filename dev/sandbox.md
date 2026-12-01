@@ -1076,3 +1076,18 @@ GitHub). None of this applies on the maintainer's Mac.
   `canvas_view` about 20, `bkimage_roundtrip` about 28).
 - Start a check job only after confirming with `ps` that none is running: 4a2's job was started twice by mistake and
   the two shared one log (the second copy's kill took only the first process group found).
+
+## Linear light (0.34, 4a3a)
+
+- Test references that encode 16-bit values must search the 65 535 thresholds by bisection: counting them one by
+  one made `tests/imaging_doc.rs` take over 8 minutes in a debug build (32 s with bisection).
+- To find a key in a `.bkimage` file, search the bytes (`windows().position`): `String::from_utf8_lossy` turns
+  each bad byte into three, so its offsets do not match the file's.
+- A reference built on a document's layers must composite the bottom layer onto a transparent canvas too (a clear
+  pixel of the layer keeps its colour as stored, the render's canvas does not).
+- `tests/imaging_doc_file.rs` asked that a version 3 `.bkimage` header and manifest be refused, true only before
+  4a3a made version 3: it now asks for version 4.
+- Fuzzing 4a3a (`cargo fuzz build -O` of all targets took about 12 minutes with the 8 GB swap file):
+  `render_cache` (documents may start in linear light, sessions toggle it) did about 9 runs/s,
+  `bkimage_roundtrip` (linear light from a byte) about 19, `canvas_view` about 12 and `session_script` about 155,
+  3 minutes each from empty corpora, with no crash.
