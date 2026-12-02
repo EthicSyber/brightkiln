@@ -2,6 +2,7 @@
 //! [batch module documentation](super#the-text-form)).
 
 mod batch;
+mod browse;
 pub(crate) mod doc;
 pub(crate) mod edit;
 pub(crate) mod io;

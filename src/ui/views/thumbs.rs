@@ -91,10 +91,19 @@ fn box_rect(s: f32, side: u32, pad: super::super::Edges, o: [f32; 2]) -> Rect {
 /// A copy of `src` that fits a `side` x `side` box: as it is when it fits, else shrunk keeping its shape by an area
 /// average (premultiplied, integer weights, rounded).
 pub(super) fn shrink(src: &Surface, side: u32) -> Surface {
-    let (sw, sh) = (src.width() as u64, src.height() as u64);
+    match shrink_rgba(src.width(), src.height(), src.as_bytes(), side) {
+        None => src.clone(),
+        Some((w, h, out)) => Surface::from_rgba(w, h, out).expect("a w x h buffer"),
+    }
+}
+
+/// [`shrink`] on 8-bit straight RGBA rows of `sw` x `sh` pixels: `None` when they fit the box as they are, else the
+/// new size and pixels. Also the image browser's thumbnails' rule (`imaging::browse`).
+pub(crate) fn shrink_rgba(sw: u32, sh: u32, px: &[u8], side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let (sw, sh) = (sw as u64, sh as u64);
     let side = side.max(1) as u64;
     if sw <= side && sh <= side {
-        return src.clone();
+        return None;
     }
     let m = sw.max(sh);
     let w = ((sw * side + m / 2) / m).clamp(1, side);
@@ -120,7 +129,6 @@ pub(super) fn shrink(src: &Surface, side: u32) -> Surface {
     };
     let (xs, ys) = (spans(sw, w), spans(sh, h));
     let total = sw * sh; // the weights of one output pixel sum to this
-    let px = src.as_bytes();
     let stride = sw as usize * 4;
     let mut out = vec![0u8; (w * h * 4) as usize];
     for (oy, (y0, wy)) in ys.iter().enumerate() {
@@ -146,7 +154,7 @@ pub(super) fn shrink(src: &Surface, side: u32) -> Surface {
             out[o + 3] = ((acc[3] + total / 2) / total).min(255) as u8;
         }
     }
-    Surface::from_rgba(w as u32, h as u32, out).expect("a w x h buffer")
+    Some((w as u32, h as u32, out))
 }
 
 /// `text` cut to fit `avail` physical pixels, ending in "...", or `None` if not even that fits.

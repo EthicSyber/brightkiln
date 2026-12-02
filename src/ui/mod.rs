@@ -360,6 +360,7 @@ mod text_edit;
 mod theme;
 mod theme_text;
 mod views;
+pub(crate) use views::shrink_rgba;
 mod widgets;
 
 pub use anim::{Anim, AnimId, AnimProp, Ease};

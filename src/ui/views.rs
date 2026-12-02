@@ -14,6 +14,7 @@ use crate::keys::{
 use crate::surface::Rect;
 
 mod thumbs;
+pub(crate) use thumbs::shrink_rgba;
 
 /// The deepest a tree goes (deeper rows are not shown), so a source that loops cannot hang the view.
 const MAX_DEPTH: usize = 256;

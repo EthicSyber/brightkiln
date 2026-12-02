@@ -75,6 +75,7 @@
 mod bkimage;
 mod cache;
 mod color;
+pub(crate) use color::rgb_of_grey as grey_as_rgb;
 mod files;
 mod fill;
 mod filter;
@@ -94,7 +95,7 @@ pub mod tools;
 mod view;
 mod xform;
 
-pub(crate) use bkimage::{meta_of, meta_rec};
+pub(crate) use bkimage::{meta_of, meta_rec, probe as bkimage_probe, SIGNATURE as BKIMAGE_SIGNATURE};
 pub use cache::{CacheStats, RenderCache};
 pub(crate) use files::check_template;
 pub use files::{
@@ -105,6 +106,7 @@ pub use fill::{Fill, Gradient, GradientKind, Shape, ShapeKind, Spread};
 pub use filter::{Filter, FilterPreview, PreviewState};
 pub use geom::Resampling;
 pub use history::{Command, History, HistoryLimits, LayerSettings, StepInfo};
+pub(crate) use ora::MIMETYPE as ORA_MIMETYPE;
 pub use ora::{OraFile, OraOptions};
 pub use overlay::{HandleKind, Overlay, OverlayLine};
 pub(crate) use paint::check_brush;

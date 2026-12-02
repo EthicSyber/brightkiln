@@ -336,3 +336,15 @@ name = "profile_ffi_calls"
 path = "fuzz_targets/profile_ffi_calls.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "browse_info"
+path = "fuzz_targets/browse_info.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "browse_thumbnail"
+path = "fuzz_targets/browse_thumbnail.rs"
+test = false
+doc = false

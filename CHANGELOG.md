@@ -819,6 +819,51 @@
   `python/tests/test_imaging_color.py`; fuzz `profile_ffi_calls`.
 - Roadmap: numerics added as 0.39.0 (arrays, linear algebra, the FFT, statistics, numerical methods and charts, for
   the rest of the library to build on); later versions move up by one, and Type III gains maths typesetting.
+- **Image editor**, piece 4b1a: the image browser's folder model, in Rust (`imaging::browse`; C, Python, the docs
+  and the demo come with 4b3). `Listing::read` lists a folder: `Entry`s with their name as the system gives it
+  (`display_name` with U+FFFD where it is not UTF-8), file, folder or other (a link counts as its target), size,
+  date, hidden flag (a dot name, Windows' attribute, a Mac's `UF_HIDDEN`) and the error of an entry that could not
+  be read; `ListOptions` filter files by extension (`Filter::Images`, `Documents`, `Openable` (the default), `All`,
+  `Formats`), keep hidden entries or not and cap the count (1 000 000, then `truncated`); `Sort` by name in natural
+  order (`IMG_2` before `IMG_10`, letters without case, ties by the name's bytes), size, date, kind or dimensions
+  (given by the caller; unknown last), folders first. Every entry has a key (FNV-1a of its name, moved on past a
+  collision) that stays across sorts and changes. `Watcher` reads the folder again every interval on its own
+  thread (or now, `poll_now`) and gives `Change`s (added, removed, changed, the folder failing and readable again,
+  truncation), which `Listing::apply` takes, keeping keys. `file_info` reads a file's format and size from its first
+  256 KiB (`InfoOptions`; a GIF's frames or a JPEG with long segments before its frame header read whole up to
+  16 MiB): image codecs through `probe`, with the EXIF orientation where the readers apply it (JPEG, PNG, TIFF,
+  WebP), so `FileInfo::size` is what decoding gives; `.bkimage` from its `HEAD` chunk, OpenRaster from
+  `stack.xml` by seeking in the archive, PSD from its header; `extension_matches` tells a misnamed file.
+  `Infos` runs it on worker threads: requests by key and `Priority` (visible, soon, later), moved, cancelled one by
+  one or all at once (a new generation), polled; a panic in a job is caught and answered as an error, and a file
+  still being read after 10 s (a network folder that hangs) is answered "not responding", its worker set aside
+  and replaced (at most 4 set aside at once). `places` gives the home, desktop, documents, downloads and pictures
+  folders (`user-dirs.dirs` on Linux), the volumes and the root; `UserPlaces` holds the app's bookmarks and recent
+  folders, as text. `format_time` shows dates at an offset the app gives. Tests: `tests/imaging_browse.rs` (every
+  format's details against decoding and loading, turned files, damaged files, links, odd names, watching), lib
+  tests of the worker pool, natural order, dates and places; fuzz `browse_info`.
+- Roadmap: platform services (native folder watchers, the local time zone, the monitor's ICC profile, dragging
+  files out to other apps) join 0.36.0's consolidation.
+- **Image editor**, piece 4b1b: thumbnails for the image browser, in Rust (`imaging::browse`; C, Python, the docs
+  and the demo come with 4b3). `thumbnail` / `thumbnail_of_bytes` make an 8-bit sRGB RGBA thumbnail whose long
+  side is at most its `bucket` (128, 256, 512 or 1024 physical pixels, the smallest at least the size asked):
+  from the file's own preview when `ThumbOptions::embedded` allows (`IfLargeEnough` by default: at least the
+  bucket; `.bkimage`'s `PREV` found by seeking from chunk to chunk, OpenRaster's thumbnail, PSD's resource 1036 or
+  1033, a JPEG's EXIF thumbnail when it has the image's shape), else decoded (JPEG at the coarsest DCT scale that
+  still reaches the bucket, OpenRaster's merged image, a document drawn, any codec's image, all turned by their
+  EXIF orientation), shrunk by the thumbnail grid's area average (`ui`'s rule, now shared) and mapped to sRGB by
+  its profile (`ThumbProfile` says whether it was converted, assumed or could not be applied); files over 512 MiB
+  and images over 100 megapixels are refused. `Thumbnail` gives the picture's size as shown and its
+  `ThumbSource`. `DiskCache` keeps them as PNG files named by the MD5 of the path and bucket, with the path, size,
+  date, bucket and rule version as text keys checked on reading (`Stamp`), a hit marking the entry used; `prune`
+  drops entries whose pictures are gone, leftover temporary files, then the least recently used down to 90% of
+  the budget (512 MiB); the folder and files are private to their owner on Unix, and `default_dir` gives each
+  system's usual place. `Thumbnailer` makes them on worker threads by priority, with a memory cache (128 MiB;
+  hits answered at the next poll without a thread) and the disk cache (files under 64 KiB, and files in the cache
+  itself, not kept), pruning at start and every 64 entries written; `forget` drops a changed picture. Tests:
+  `tests/imaging_browse_thumbs.rs` (every codec, size and bucket against a reference built from public calls,
+  profiles, orientation, every embedded preview, limits, damaged files, the disk cache's keys, damage, versions,
+  pruning order and odd paths, the thumbnailer's caches); fuzz `browse_thumbnail`.
 
 ## 0.33.0 (2026-11-25)
 

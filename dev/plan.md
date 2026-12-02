@@ -336,8 +336,38 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    the picker's swatches and the eyedropper: **Done**; 4a3 linear light per document, in two tarballs (4a3a the
    option, drawing, caches, pyramid and files: **Done**; 4a3b painting, fills, gradients, geometry and layer
    transforms in linear values: **Done**); 4a4 C, Python, docs and demo for 4a: **Done**;
-   4b1 the folder model, the thumbnailer and its caches; 4b2 the open and save dialogs; 4b3 C, Python, docs and
-   demo for 4b. Choices made (from d9e3d3a): profiles that are not matrix/TRC (lookup tables, CMYK, Lab, links)
+   4b in four tarballs, 4b1a and 4b1b in one chat (from af2bdaf): 4b1a the folder model (listing, filters, sorting,
+   watching, file details on worker threads, places): **Done**; 4b1b the thumbnailer, the memory cache and the PNG
+   disk cache: **Done**; 4b2 the open and save dialogs and a browser panel; 4b3 C, Python, docs, demo and fuzzing for 4b.
+   Choices made for 4b (from af2bdaf): `imaging::browse` (no window; imaging uses `ui`, never the reverse); watching
+   by reading the folder again every second (native watchers are 0.36's platform services); dates in UTC unless the
+   app gives its offset (Python gives `time.localtime().tm_gmtoff`); thumbnails shrunk (3b3's area average) and
+   then converted to sRGB 8-bit RGBA, in buckets of 128, 256, 512 and 1024 pixels on the long side (the smallest
+   at least the size asked); a memory cache of 128 MiB, a disk cache of 512 MiB (files under 64 KiB and files in
+   the cache itself not cached), thumbnail decodes refusing files over 512 MiB and images over 100 megapixels; an
+   embedded preview (`.bkimage`'s `PREV`, ORA's thumbnail or merged image, PSD's resource 1036 / 1033, EXIF IFD1
+   in a JPEG's APP1) used only when at least the size asked (`IfLargeEnough`), an EXIF thumbnail refused when its
+   shape is not the image's; every job run under `catch_unwind`; a hanging worker (10 s) answered "not
+   responding", set aside and replaced, at most 4 at once; the disk cache prunes entries whose files are gone; the
+   save dialog's format chooser a button opening a menu of radio items (no combo box in `ui`); type-ahead find and
+   rubber-band selection added to every list, table and grid (4b2); the dialog's grid shows thumbnails through the
+   view's display map, as the colour picker does (4b2). Made in 4b1a: `Listing` (keys by FNV-1a of the name, moved
+   on past a collision, given in name-byte order; `apply` keeps keys and gives a removed name's key back to it when
+   it returns), `Watcher` (`poll_now` for tests; one reading at a time; a folder that fails removes its entries and
+   says so once), `file_info` / `info_of_bytes` / `Infos` (a crate-private `browse::pool::Pool<T>` with
+   `Priority`, generations, `cancel`, `again` for a key being read, `live_threads` and `hanging`, which 4b1b's
+   thumbnailer shares), `places` and `UserPlaces` (text in `batch/text/browse.rs`), `format_time`;
+   `doc::bkimage_probe` reads `HEAD` alone. Made in 4b1b: `thumbnail` / `thumbnail_of_bytes` (`ThumbOptions`,
+   `Embedded`, `Thumbnail` with the size shown, `ThumbSource`, `ThumbProfile`), `bucket`, `DiskCache` (`Stamp`,
+   `Pruned`, `default_dir`), `Thumbnailer` (`ThumbnailerOptions`); an embedded preview counts as large enough when
+   its long side reaches the bucket (not merely the size asked), so a bucket's entries are always its size (an
+   EXIF thumbnail of 160 pixels serves bucket 128 only); previews carry no profile and are taken as sRGB
+   (`Assumed`), OpenRaster's merged image keeps the document's; grey profiles are applied as RGB of their curve;
+   the 3b3 grid's shrink is `ui::shrink_rgba` (crate-private), its results unchanged; cache files are written
+   through a temporary file renamed over them, without a sync (a cut entry is made again), named by the MD5 of the
+   path's text (UTF-8, else `hex:` and its bytes), a 0 byte and the bucket in decimal; keys `bk:version` (1),
+   `bk:path`, `bk:size`, `bk:mtime` (nanoseconds from 1970, or `none`), `bk:bucket`, `bk:profile`, `bk:shown`;
+   pruning reads `bk:path` from the text chunks before the image data. Choices made (from d9e3d3a): profiles that are not matrix/TRC (lookup tables, CMYK, Lab, links)
    are recognised and refused, or passed through with a warning where a document or file only keeps them; one
    intent, relative colorimetric; an exact rule in float64 tested code for code against an independent reference,
    Little CMS (Pillow's ImageCms, test-only) within one code; nothing applies a profile unless asked; no display
@@ -394,8 +424,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4b (the image browser), in a fresh chat: 4b1 the folder model, the thumbnailer and its caches; 4b2 the
-open and save dialogs; 4b3 C, Python, docs and demo for 4b.
+Next: 4b2 (the open and save dialogs and a browser panel, type-ahead find, rubber-band selection, the grid's
+display map), in a fresh chat; then 4b3 (C, Python, docs, the demo and fuzzing).
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -764,3 +794,23 @@ Carried as they were at the release; the imaging points are where the editor may
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.
+- 4b1a: folders are watched by reading them again (every second by default), so a file changed twice within the
+  interval, or changed without its size or date changing, may be missed; native watchers, the local time zone and
+  dragging files out to other apps are 0.36's platform services. A folder over `max_entries` lists the first
+  entries the system gives (not the first by the sort). Keys are FNV-1a hashes of names: two names whose hashes
+  collide get keys by name-byte order, so a collision met while watching may give a name another key than a fresh
+  listing would. `file_info` reads a file's first 256 KiB (more only for headers that go past it, up to 16 MiB);
+  a PSD's EXIF orientation is not applied (as its reader does not), and TIFF's is its first directory's. A hanging
+  worker stays a blocked thread until the system answers (at most 4 at once; more hanging files wait their turn).
+  Dimensions sort by area only. Python and C reach the browser with 4b3; until 0.36, paths that are not UTF-8 are
+  reached from C and Python by entry, not by name.
+- 4b1b: previews (`.bkimage`'s, OpenRaster's thumbnail, PSD's, EXIF's) carry no profile and are taken as sRGB, so
+  a document in another profile shows unconverted colours in the buckets its preview serves. Thumbnails are 8-bit,
+  shrunk on stored values (no linear light) and converted after shrinking (a code away, at most, from converting
+  first). A decode cannot be stopped once started (a cancel waits for the file to finish), and each worker may
+  hold a large image decoded whole (JPEG is decoded scaled; other formats up to the 100-megapixel limit, on up to
+  4 workers at once). Animations give their first frame, TIFF its first page. The disk cache is keyed by the path
+  as given (one file reached by two paths is kept twice); on Windows, entries for paths that are not UTF-8 are
+  pruned for room only. `file_info` (4b1a) sees a PNG's `eXIf` only within the first 256 KiB. Video and audio
+  thumbnails wait for 0.53; an encrypted cache for 0.49.
+

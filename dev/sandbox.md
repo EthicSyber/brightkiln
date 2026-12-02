@@ -1117,3 +1117,35 @@ GitHub). None of this applies on the maintainer's Mac.
 - Fuzzing 4a4 (all targets built, about 10 minutes): `profile_ffi_calls` did about 7 000 runs/s for 5 minutes from
   5 seeds (an ICC profile, four curves), `icc_profile` about 670, with no crash. The whole Python suite under
   xvfb-run fails only where this sandbox lacks a GPU build or python-xlib (window and input tests).
+
+## The browser's folder model (0.34, 4b1a)
+
+- The sandbox had no swap at first: `cargo fuzz build -O` was killed (SIGKILL, out of memory) while another build
+  ran. Make the 8 GB swap file first (`fallocate -l 8G /swapfile`, `mkswap`, `swapon`); `cargo fuzz build -O
+  browse_info` alone then took about 7 minutes, all targets about 7.5.
+- 4b1b was written in a worktree (`git worktree add ../bk2`) while 4b1a's checks ran; 4b1a's fixes were carried
+  over by committing them, then `git stash -u`, `git checkout --detach <new>` and `git stash pop` there.
+- `md5::hex_upper` is the MD5 digest's hex, not plain hex: a first disk-cache test found paths written as digests.
+- A file's details must find EXIF where each reader does: the first `browse_info` run found a JPEG whose APP0
+  length was wrong (the reader looks for the next marker past stray bytes; the scan stopped). The JPEG walk is now
+  the reader's `find_marker`, PNG skips `eXIf` chunks with a bad CRC, and every format checks `exif_ok`.
+- Fuzzing 4b1a: `browse_info` (details against decoding and loading, and the places' text) did about 5 800 runs/s
+  on 16 Pillow-made seeds (still and animated images of every format, EXIF orientation 6, a places text;
+  `-max_len=65536`): 3.5 million runs in 10 minutes, no failure (corpus 6 208).
+- `std::fs::File::set_modified` sets a file's date in tests (sorting by date, pruning by use).
+- A Mac's APFS refuses file names that are not UTF-8 (`Illegal byte sequence`, os error 92) where Linux takes
+  them: tests that make such names check whether the write worked and skip that part when it did not.
+
+## Thumbnails (0.34, 4b1b)
+
+- The disk was nearly full (4 GB free) with two trees' `target`s, a fuzz build and a second clippy dir: delete a
+  delivered tree's `target`, `fuzz/target` once its runs end, and the old clippy dir, before the next check job.
+- Fuzz seeds for documents and embedded previews came from a temporary integration test writing files when an
+  environment variable is set (deleted before delivery).
+- Fuzzing 4b1b (all targets built, about 9 minutes): `browse_thumbnail` did about 105 runs/s on 19 seeds (the
+  `browse_info` seeds plus `.bkimage`, OpenRaster and PSD documents and a JPEG with an EXIF thumbnail;
+  `-max_len=65536`, `-timeout=30`) while the check job ran beside it: 63 340 runs in 10 minutes, no failure
+  (corpus 1 661).
+- clippy flags an `if` whose body is only another `if` (`collapsible_if`, both toolchains), and `if d == 0 { 0 }
+  else { n / d }` in test code (`manual_checked_div`): write `n.checked_div(d).map_or(0, ...)`.
+

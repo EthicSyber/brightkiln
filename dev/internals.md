@@ -359,6 +359,41 @@ module others will reuse.
 - Tests: `tests/ffi_imaging_color.rs` (C against Rust), `python/tests/test_imaging_color.py`, editor_lab's `color`
   section (three languages, same bytes), the docs' examples; fuzz `profile_ffi_calls`.
 
+## The browser's model and thumbnails (`imaging/browse/`, 0.34 4b1)
+
+- `folder.rs`: `scan` (one `read_dir`, `entry` per item from `symlink_metadata` then `metadata` for links, the
+  filter by extension, `max_entries`), `Listing` (entries in order, `index` key to place, `names` name to key,
+  `used` keys; `new_key` is FNV-1a moved on past keys in use; `resort` sorts `(area, entry)` pairs by `compare`:
+  folders first, the key (missing dates and dimensions last both ways), then `natural_cmp`, then the name's bytes),
+  `change` (crate-private, the watcher's names to keys). `natural_cmp` is shared (places sort volumes with it).
+- `watch.rs`: `Watcher` keeps a snapshot by name and a queue of `Change`s under one mutex, `rescan` (serialized by
+  `scanning`) diffs a new `scan`; `Listing::apply` lives here.
+- `pool.rs`: `Pool<T>` (crate-private): a `BTreeMap` queue by `(Priority, seq)`, `queued` key to place, slots per
+  worker (`busy` with key, seq, generation and start; `abandoned`; `gone`), `dropped` seqs whose results are not
+  wanted, `done`. `check` (from `request`, `poll`, `wait`) sets aside workers past `stuck_after`, answers their jobs
+  and spawns others while fewer than `MAX_ABANDONED` are set aside; a set-aside worker that wakes rejoins only when
+  the pool is short. Jobs run under `catch_unwind`. 4b1b's thumbnailer uses it as `Infos` does.
+- `info.rs`: `Src` (the head read, the file for seeking or reading whole), `info` (`.bkimage` by
+  `doc::bkimage_probe`, a zip by `ora_size` through `ZipReader::new` on the file, else `probe` and
+  `orientation_of`: JPEG's first EXIF APP1 before SOS, PNG's first `eXIf`, WebP's first `EXIF`, a TIFF's own
+  first directory).
+- `places.rs`: `Env` (the system's by `Env::system`, tests give their own) and `places_in`; `xdg_dirs` reads
+  `user-dirs.dirs`. `UserPlaces`'s text is in `batch/text/browse.rs`.
+- `thumb.rs` (4b1b): `make` reads the head, then by kind: `.bkimage` (`preview::bkimage_preview`, else
+  `document`), a zip (`ora_size`, `ora_entry` thumbnail then `mergedimage.png`, else `document`), PSD
+  (`psd_thumbnail`), JPEG (`jpeg_exif` → `exif_thumbnail`, `same_shape`; else `jpeg_scale`), others
+  `imaging::decode`; `take` applies `Embedded`; `finish` converts to RGBA8, `ui::shrink_rgba` to the bucket, then
+  `to_srgb`. `Memory` is an LRU by bytes keyed by (path, bucket, `Stamp`); `Thumbnailer` answers memory hits into
+  `ready` (polled before the pool's), `work` reads the stamp, the disk cache, else `thumbnail`, then keeps it in
+  both; `prune_soon` runs one pruning at a time on a thread of its own.
+- `disk.rs`: `DiskCache` (`file_for`, `get_kept` / `put_kept` with `Kept`: the size shown and the profile state
+  as text keys, `prune`, `source_of` reads `bk:path` from `tEXt` / `iTXt` before `IDAT`), `Stamp`,
+  `write_private` (0600, temporary name `.<name>.<pid>-<n>.tmp`), `make_dir` (0700). `preview.rs`: the embedded
+  pictures, each read by seeking (`MAX_EMBEDDED`, 64 MiB), and `decode_small`.
+- Tests: `tests/imaging_browse.rs`, `tests/imaging_browse_thumbs.rs` (its `shrink` and `reference` are the rule
+  written again from public calls), the lib tests in `browse/tests.rs`; fuzz `browse_info` (details against
+  decoding and loading, and the places' text), `browse_thumbnail`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

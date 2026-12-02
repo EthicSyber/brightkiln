@@ -560,6 +560,30 @@ fn crc_check(c: &Chunk<'_>, o: &OpenOptions, warnings: &mut Vec<ImagingError>) -
     }
 }
 
+/// The canvas size and depth from the first chunk alone (`HEAD`, its CRC checked): the bytes may stop after it.
+pub(crate) fn probe(bytes: &[u8]) -> Result<(u32, u32, Depth), ImagingError> {
+    if !bytes.starts_with(&SIGNATURE) {
+        return Err(ImagingError::format("not a .bkimage file").at(0));
+    }
+    let at = SIGNATURE.len();
+    let short = || ImagingError::format("the file ends inside its HEAD chunk").at(at as u64);
+    let hdr = bytes.get(at..at + 12).ok_or_else(short)?;
+    let len = u32_at(hdr, 8) as usize;
+    if len > 4096 {
+        return Err(ImagingError::format("the HEAD chunk is too long").at(at as u64));
+    }
+    let end = at + 12 + len;
+    let all = bytes.get(at..end + 4).ok_or_else(short)?;
+    let mut kind = [0u8; 4];
+    kind.copy_from_slice(&hdr[..4]);
+    let crc_ok = crc32_update(0, &all[..12 + len]) == u32_at(all, 12 + len);
+    let c = Chunk { kind, flags: hdr[4], body: &all[12..12 + len], at: (at + 12) as u64, crc_ok };
+    if !c.crc_ok {
+        return Err(ImagingError::format("chunk HEAD is damaged (its CRC does not match)").at(c.at));
+    }
+    head(&c)
+}
+
 /// The header: version, width, height, depth.
 fn head(c: &Chunk<'_>) -> Result<(u32, u32, Depth), ImagingError> {
     let b = c.body;
