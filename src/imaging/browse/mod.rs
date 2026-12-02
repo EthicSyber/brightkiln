@@ -26,6 +26,7 @@
 //! std::fs::remove_dir_all(&dir).unwrap();
 //! ```
 
+mod dialog;
 mod disk;
 mod folder;
 mod info;
@@ -39,14 +40,18 @@ mod watch;
 #[cfg(test)]
 mod tests;
 
+pub use dialog::{
+    Browser, BrowserEvent, BrowserOptions, BrowserParts, BrowserState, BrowserView, FileDialog, FileDialogMode,
+    FileDialogOptions, FileDialogParts, FileDialogResult,
+};
 pub use disk::{DiskCache, Pruned, Stamp};
 pub use folder::{Entry, EntryKind, Filter, ListOptions, Listing, Sort, SortKey};
 pub use info::{file_info, info_of_bytes, FileInfo, InfoOptions, Infos};
 pub use places::{places, Place, PlaceKind, UserPlaces};
 pub use pool::Priority;
 pub use thumb::{
-    bucket, thumbnail, thumbnail_of_bytes, Embedded, ThumbOptions, ThumbProfile, ThumbSource, Thumbnail, Thumbnailer,
-    ThumbnailerOptions,
+    bucket, folder_thumbnail, thumbnail, thumbnail_of_bytes, Embedded, ThumbOptions, ThumbProfile, ThumbSource,
+    Thumbnail, Thumbnailer, ThumbnailerOptions,
 };
 pub use time::format_time;
 pub use watch::{Applied, Change, Watcher};

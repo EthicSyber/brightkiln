@@ -55,7 +55,7 @@ KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "che
          "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker", "thumbnails")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
-               "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved")
+               "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")
@@ -339,6 +339,8 @@ _sig = {
     "bk_ui_row_set_icon": [_P, c_uint32],
     "bk_ui_row_set_check": [_P, POINTER(c_int32)],
     "bk_ui_row_set_has_children": [_P, c_int32],
+    "bk_ui_set_tab_completes": [_P, _W, c_int32],
+    "bk_ui_tab_completes": [_P, _W],
     "bk_ui_row_set_movable": [_P, c_int32],
     "bk_ui_view_invalidate": [_P, _W],
     "bk_ui_view_row_count": [_P, _W, POINTER(c_size_t)],
@@ -1942,6 +1944,15 @@ class Ui:
         """A text input's or text area's character limit, or None."""
         m = c_size_t()
         return m.value if _check(_L.bk_ui_max_chars(self._handle, _id(widget), ctypes.byref(m))) else None
+
+    def set_tab_completes(self, widget, on):
+        """Make Tab in a text input queue ``"complete"`` instead of moving the focus on (True), or not: for
+        completing what was typed, as a path field does. Shift+Tab still moves back."""
+        _check(_L.bk_ui_set_tab_completes(self._handle, _id(widget), _bool(on, "on")))
+
+    def tab_completes(self, widget):
+        """Whether Tab in a text input queues ``"complete"``."""
+        return _check(_L.bk_ui_tab_completes(self._handle, _id(widget))) == 1
 
     def type_text(self, text):
         """Type `text` into the focused text input or text area, replacing its selection (a text area keeps line

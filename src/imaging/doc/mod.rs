@@ -86,6 +86,7 @@ mod overlay;
 mod paint;
 mod psd;
 mod render;
+mod save_format;
 mod script;
 mod select;
 #[cfg(test)]
@@ -114,6 +115,7 @@ pub use paint::{Brush, Stroke, StrokePoint, StrokeTool, Tip};
 pub(crate) use psd::flatten as psd_flatten;
 pub use psd::{PsdCompression, PsdFile, PsdGrey, PsdOptions};
 pub use render::{RenderOptions, Renderer};
+pub use save_format::SaveFormat;
 pub(crate) use script::{give_ids, Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
 pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};

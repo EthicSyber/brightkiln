@@ -2166,6 +2166,11 @@
 #define BK_UI_EVENT_ROW_MOVED 20
 
 /**
+ * Tab was pressed in a text input that completes (`bk_ui_set_tab_completes`): complete its text.
+ */
+#define BK_UI_EVENT_COMPLETE 21
+
+/**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
  */
 #define BK_UI_DRAW_RECT 0
@@ -12765,6 +12770,19 @@ int32_t bk_ui_slider_step(const BkUi *ui, uint32_t id, float *step);
  * Where a text input's or text area's caret is: a character offset into its text.
  */
 int32_t bk_ui_caret(const BkUi *ui, uint32_t id, size_t *caret);
+
+/**
+ * Makes Tab in a text input queue `BK_UI_EVENT_COMPLETE` instead of moving the focus on (`on` 1), or not (0):
+ * for completing what was typed, as a path field does. Shift+Tab still moves back.
+ */
+int32_t bk_ui_set_tab_completes(BkUi *ui,
+                                uint32_t id,
+                                int32_t on);
+
+/**
+ * Whether Tab in a text input queues `BK_UI_EVENT_COMPLETE`: 1 or 0.
+ */
+int32_t bk_ui_tab_completes(const BkUi *ui, uint32_t id);
 
 /**
  * Limits a text input or text area to `*max` characters (longer text is cut at once), or lifts the limit with null.

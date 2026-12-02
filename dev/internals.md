@@ -414,6 +414,30 @@ module others will reuse.
   written again from public calls), the lib tests in `browse/tests.rs`; fuzz `browse_info` (details against
   decoding and loading, and the places' text), `browse_thumbnail`.
 
+## The file dialogs and the browser panel (`imaging/browse/dialog/`, 0.34 4b2b)
+
+- `Panel` (crate-private, `panel.rs`) is the browser: `new` builds a column (top row: back, forward, up, the path
+  bar `[more, crumb_row, filler]`, the hidden path field, View; a split of places tree, a column holding the table,
+  the grid and a message label, and the preview column), the menus (View with a Sort submenu, the entries' and the
+  places' context menus, the crumbs' "..." menu made on first use with a pool of up to 64 commands) and the
+  shortcuts in a scope (the dialog, or the panel's root). `go` reads a `Listing` (cleaned path; `~`), `show`
+  swaps it in: cancels its own thumbnail requests, restarts `Infos` for every file at `Later`, starts a `Watcher`,
+  copies the entries into the shared `Files`, invalidates both views, resets the bar and the preview.
+- `update` takes the watcher's changes (`Listing::apply`, forgetting changed thumbnails), the details (dims; a
+  dimension sort sorts again) and the thumbnails (`poll_where` by the panel's own request keys), then invalidates
+  the views once and fits the path bar. `handle` maps the parts' events and commands and gives an `Activation`
+  (`Entered`, `Files`) for the owner; `activate` is Enter, a double click and the menu's Open.
+- `FileDialog` (`mod.rs`) adds the name field, the chooser button with its radio menu (filters or formats), the
+  Options... dialog (an inspector over `save::OptionProps`, a copy kept only on OK; the dialog removed when
+  closed) and the replace question; `Browser` (`browser.rs`) maps activations to `BrowserEvent`s.
+- `doc::SaveFormat` (`doc/save_format.rs`) and its text (`batch/text/doc.rs`: `text_struct!` for the four
+  option sets, a `FormatRec` of four `Option`s with exactly one set).
+- 4b2c: `folder_thumbnail` and `Thumbnailer::request_folder` (`thumb.rs`); the panel's `NameAsk` (new folder and
+  rename), `complete` / `open_completions` (Tab in the path field, a pool of commands) and `state` / `set_state`
+  (`BrowserState`, text in `batch/text/browse.rs`); `TextEditor::completes` read in `focus.rs`'s `key_down`.
+- Tests: `tests/imaging_browse_dialog.rs` (a `pump` that gives every event and updates until the workers are
+  done), lib tests in `dialog/text.rs` and `dialog/save.rs`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

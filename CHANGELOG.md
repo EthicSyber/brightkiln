@@ -882,6 +882,40 @@
   colour transform), as a colour picker's images do. Dialogs keep a fixed size given by `set_size` (tested; no
   change needed). Tests: `tests/ui_view_gestures.rs` (goldens `ui_gestures_band_*`, `ui_gestures_move_*`),
   `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`; fuzz `ui_events` with the new ops.
+- **Image editor**, piece 4b2b: the open and save dialogs and the browser panel, in Rust (`imaging::browse`; C,
+  Python, the docs and the demo come with 4b3). `FileDialog` (`FileDialogOptions::open()` / `save(name)`,
+  `new`, `open`, `update` each frame, `handle` for every event giving a `FileDialogResult`: `Opened(paths)`,
+  `Saved { path, format }` or `Cancelled`) is a `ui` dialog of a fixed size holding the places (system places,
+  bookmarks that can be dragged and removed, recent folders), a path bar (one button per part, "..." for those that
+  do not fit, Ctrl+L or a click on its empty space for a text field taking a path, `~` for home), the folder as a
+  table (name, size in decimal units, kind, dimensions as the details come, date; sorted by its header) or a grid of
+  thumbnails (Ctrl+1, Ctrl+2; through `BrowserOptions::display`), a preview pane (a 256-pixel thumbnail and the
+  file's details, or a count), a View menu, the entries' and places' context menus, and the keys (Backspace or
+  Alt+Up, Alt+Left, Alt+Right, Ctrl+H, F5, Enter, Escape, type-ahead). The open dialog selects several files and
+  has a filter button; the save dialog has a name field (a typed extension of a format offered picks it, any other
+  name gets the chosen format's), a format button with a menu, Options... (the format's main options in an
+  inspector above it: compression levels, previews, JPEG quality, subsampling and progressive, WebP lossless,
+  quality and effort, TIFF compression, GIF colours and dither, PSD compression and colour) and a question before
+  replacing a file. `Browser` is the same without the buttons, for a dock (`BrowserEvent`: `Activated`,
+  `Selected`, `FolderChanged`). `doc::SaveFormat` (`.bkimage`, OpenRaster, PSD or an image with
+  `ExportOptions`; `all`, `for_extension`, `write`, text `{"jpeg"...}`-style as `{"image": {...}}`) is what the
+  save dialog gives; `Thumbnailer::poll_where` lets parts of an app share one thumbnailer. Tests:
+  `tests/imaging_browse_dialog.rs` (goldens `browse_dialog_*`), the lib tests of the name rules, sizes, paths and
+  options.
+- **Image editor**, piece 4b2c: more for the file dialogs and the browser panel (Rust; C and Python with 4b3).
+  Folders show thumbnails in the grid: `folder_thumbnail` draws a folder holding up to four of its pictures (the
+  first by name that can be made) in a 2 x 2 grid, and `Thumbnailer::request_folder` makes them on the workers
+  (kept in memory by the folder's stamp, not on disk). New folder (the save dialog's button, Ctrl+Shift+N, the
+  entries' menu) and Rename (F2, the menu) ask for a name in a dialog above (refusing names that exist, slashes and
+  the rest `bad_name` refuses, with a message, the dialog kept), then select the result. Tab in the path field
+  completes the part after the last slash from its folder (case ignored; hidden entries only when the part starts
+  with a dot): one match taken whole, a folder with its slash, several to what they share, and Tab again with
+  nothing to add shows them in a menu (at most 32). `BrowserState` (folder, view, sort, hidden files, the panes'
+  weights, the grid's box size; `to_text` / `from_text`) is read and given back by `FileDialog::state` /
+  `set_state` and `Browser::state` / `set_state`. In `ui`: `Ui::set_tab_completes` makes Tab in a text input queue
+  `UiEventKind::Complete` instead of moving the focus (C `bk_ui_set_tab_completes`, `BK_UI_EVENT_COMPLETE`; Python
+  `Ui.set_tab_completes`, ``"complete"``). Tests: `tests/imaging_browse_dialog.rs` (the new parts; goldens with a
+  folder's thumbnail), `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`.
 
 ## 0.33.0 (2026-11-25)
 

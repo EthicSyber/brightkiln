@@ -3649,7 +3649,7 @@ The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``
 
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
 "expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
-"menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved")``. ``"changed"`` comes only from the user (a checkbox
+"menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -3665,7 +3665,7 @@ name a menu the user opened or that closed. ``"dialog_closed"`` (a dialog closed
 ``"thumbnail_wanted"`` (an item shows in a thumbnail grid without a thumbnail: answer with `Ui.set_thumbnail`)
 carries the item's `UiEvent.key`. ``"row_moved"`` (a `ViewRow.movable` row dragged among its siblings) carries the
 row's `UiEvent.key` and its new `UiEvent.index` among them, counted with it taken out: move it in the source's data
-and call `Ui.view_invalidate`.
+and call `Ui.view_invalidate`. ``"complete"`` is Tab in a text input that completes (`Ui.set_tab_completes`).
 
 ### ui.BUTTONS
 
@@ -4046,6 +4046,15 @@ Limit a text input or text area to `max_chars` characters (longer text is cut at
 ### Ui.max_chars(widget)
 
 A text input's or text area's character limit, or None.
+
+### Ui.set_tab_completes(widget, on)
+
+Make Tab in a text input queue ``"complete"`` instead of moving the focus on (True), or not (False): for completing
+what was typed, as a path field does. Shift+Tab still moves back. ``ValueError`` for a widget that is not a text input.
+
+### Ui.tab_completes(widget)
+
+Whether Tab in a text input queues ``"complete"``.
 
 ### Ui.type_text(text)
 

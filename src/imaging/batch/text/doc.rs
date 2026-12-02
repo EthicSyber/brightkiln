@@ -10,7 +10,7 @@ use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     ExportOptions, LayerExportOptions, LoadOptions, OraOptions, Preview, PsdCompression, PsdGrey, PsdOptions,
-    SaveOptions, TextLayer,
+    SaveFormat, SaveOptions, TextLayer,
 };
 use crate::imaging::meta::{ChunkPlace, RenderingIntent, TextKind};
 use crate::imaging::{DensityUnit, OpenOptions};
@@ -703,5 +703,68 @@ impl PsdOptions {
     /// The options as one line of JSON, values equal to their defaults left out.
     pub fn to_text(&self) -> Result<String, DataError> {
         write_obj(self, psd_fields)
+    }
+}
+
+super::io::text_struct!(SaveOptions, save_fields);
+super::io::text_struct!(OraOptions, ora_fields);
+super::io::text_struct!(PsdOptions, psd_fields);
+super::io::text_struct!(ExportOptions, export_fields);
+
+/// A [`SaveFormat`] as read and written: exactly one of the four.
+#[derive(Clone, Default)]
+struct FormatRec {
+    bkimage: Option<SaveOptions>,
+    ora: Option<OraOptions>,
+    psd: Option<PsdOptions>,
+    image: Option<ExportOptions>,
+}
+
+fn format_fields(o: &mut Obj<'_, '_, '_>, v: &mut FormatRec) {
+    o.some("bkimage", &mut v.bkimage);
+    o.some("ora", &mut v.ora);
+    o.some("psd", &mut v.psd);
+    o.some("image", &mut v.image);
+    let n = [v.bkimage.is_some(), v.ora.is_some(), v.psd.is_some(), v.image.is_some()].iter().filter(|b| **b).count();
+    o.check("bkimage", n == 1, "a save format is one of bkimage, ora, psd or image");
+}
+
+impl SaveFormat {
+    /// Reads a format and its options from JSON text: an object of one key, `bkimage` ([`SaveOptions`]' text),
+    /// `ora` ([`OraOptions`]'), `psd` ([`PsdOptions`]') or `image` ([`ExportOptions`]', whose `format` picks the
+    /// codec).
+    ///
+    /// ```
+    /// use brightkiln::imaging::doc::SaveFormat;
+    /// let f = SaveFormat::from_text(r#"{"image": {"format": {"jpeg": {"quality": 80}}}}"#).unwrap();
+    /// assert_eq!((f.name(), f.extension()), ("JPEG", "jpg"));
+    /// assert_eq!(f.to_text().unwrap(), r#"{"image": {"format": {"jpeg": {"quality": 80}}}}"#);
+    /// assert_eq!(SaveFormat::from_text(r#"{"ora": {}}"#).unwrap().name(), "OpenRaster");
+    /// assert!(SaveFormat::from_text(r#"{"ora": {}, "psd": {}}"#).is_err());
+    /// assert!(SaveFormat::from_text("{}").is_err());
+    /// ```
+    pub fn from_text(text: &str) -> Result<SaveFormat, DataError> {
+        let r = read_obj(text, FormatRec::default(), format_fields)?;
+        Ok(match r {
+            FormatRec { bkimage: Some(o), .. } => SaveFormat::BkImage(o),
+            FormatRec { ora: Some(o), .. } => SaveFormat::OpenRaster(o),
+            FormatRec { psd: Some(o), .. } => SaveFormat::Psd(o),
+            FormatRec { image: Some(o), .. } => SaveFormat::Image(o),
+            _ => {
+                return Err(DataError::new(data::Pos::default(), "a save format is one of bkimage, ora, psd or image"))
+            }
+        })
+    }
+
+    /// The format and its options as one line of JSON (options equal to their defaults left out).
+    pub fn to_text(&self) -> Result<String, DataError> {
+        let mut r = FormatRec::default();
+        match self {
+            SaveFormat::BkImage(o) => r.bkimage = Some(o.clone()),
+            SaveFormat::OpenRaster(o) => r.ora = Some(o.clone()),
+            SaveFormat::Psd(o) => r.psd = Some(o.clone()),
+            SaveFormat::Image(o) => r.image = Some(o.clone()),
+        }
+        write_obj(&r, format_fields)
     }
 }

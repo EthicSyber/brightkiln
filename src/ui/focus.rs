@@ -312,6 +312,9 @@ impl Ui {
             match code {
                 BK_K_RETURN | BK_K_KP_ENTER => self.activate(f),
                 BK_K_ESCAPE => self.back(),
+                BK_K_TAB if !mods.contains(Mods::SHIFT) && self.tab_completes(f) => {
+                    self.push_event(UiEvent { widget: f, kind: UiEventKind::Complete });
+                }
                 BK_K_TAB if nav => {
                     self.focus_step(mods.contains(Mods::SHIFT));
                 }

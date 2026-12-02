@@ -1161,4 +1161,25 @@ GitHub). None of this applies on the maintainer's Mac.
 - `bk_ui_type_text` returns 1 (taken), not `BK_OK`; a bogus C handle in a test must not be a small number (other
   tests' handles can be live in the same process): use something like `0x7654_3210`.
 - The C `BkUiEvent` had no field for a second number besides `ascending`: `RowMoved`'s index rides there.
+- The sandbox's disk holds about 43 GB in all (the filesystem says more): a debug `cargo test` of every target with
+  full debug info and incremental files took 18 GB and filled it. Check jobs set `CARGO_INCREMENTAL=0` and
+  `CARGO_PROFILE_DEV_DEBUG=0` / `CARGO_PROFILE_TEST_DEBUG=0` (about 4 GB); a second tree builds into its own
+  `CARGO_TARGET_DIR`, deleted once delivered.
+
+## The file dialogs (0.34, 4b2b)
+
+- A `Command` event from a shortcut comes at the next poll: a test that presses Ctrl+L and types at once types into
+  the list (type-ahead), not the path field. Pump the events between them.
+- Enter in a dialog presses its default button only while the focus is not on another button: a test (or a user)
+  whose last click was the format button presses that button again. The dialog gives the focus back to the name
+  field after its options dialog closes.
+- The dialogs' shortcuts use the platform's primary modifier (Cmd on the Mac): the tests press them through
+  `shortcut`, which reads `Ui::platform`, so they pass on the Mac and here (both conventions were run here by setting
+  `Platform::Mac`).
+- The Mac's temporary folder (`/var/folders/../T/`) is long, so the path bar hides its first parts there and not
+  here: run the dialog tests with `TMPDIR` set to a long folder too. The bar keeps 48 logical pixels empty after its
+  parts (`MIN_EMPTY`) so there is always space to click for the path as text.
+- Option text leaves out values equal to their defaults: a test of a JPEG quality edited to 75 sees `{}`.
+- Goldens of the dialog need a folder at a fixed path (`/tmp/brightkiln-golden-dialog`, Unix only), fixed dates
+  (`File::set_modified`, UTC) and `BrowserOptions::system_places`, so they draw the same on the Mac.
 

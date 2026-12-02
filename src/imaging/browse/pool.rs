@@ -202,6 +202,15 @@ impl<T: Send + 'static> Pool<T> {
         std::mem::take(&mut st.done)
     }
 
+    /// The results whose keys pass `mine`, the others left for a later poll.
+    pub(crate) fn poll_where(&self, mine: &impl Fn(u64) -> bool) -> Vec<Finished<T>> {
+        let mut st = self.shared.lock();
+        self.check(&mut st);
+        let (out, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut st.done).into_iter().partition(|r| mine(r.0));
+        st.done = rest;
+        out
+    }
+
     /// Waits until a result is ready to poll (true), or `timeout` passes (false).
     pub(crate) fn wait(&self, timeout: Duration) -> bool {
         let end = Instant::now() + timeout;

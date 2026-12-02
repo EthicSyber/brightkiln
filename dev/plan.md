@@ -340,8 +340,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    watching, file details on worker threads, places): **Done**; 4b1b the thumbnailer, the memory cache and the PNG
    disk cache: **Done**; 4b2 and 4b3 in six tarballs (from 99dbd17, one chat if it holds): 4b2a type-ahead find,
    rubber-band selection, rows dragged among their siblings and the grid's display map in every view (`ui`, with C
-   and Python): **Done**; 4b2b the open and save dialogs and the browser panel (`imaging::browse`, Rust); 4b2c
-   folder thumbnails, new folder, rename, path completion and the dialog's state as text; 4b3a C and Python for all
+   and Python): **Done**; 4b2b the open and save dialogs and the browser panel (`imaging::browse`, Rust): **Done**; 4b2c
+   folder thumbnails, new folder, rename, path completion and the dialog's state as text: **Done**; 4b3a C and Python for all
    of 4b, fuzz `browse_ffi_calls`; 4b3b the docs and editor_lab's `browser` section. Choices made for 4b2 and 4b3
    (from 99dbd17): a focused view takes plain printable keys (codes 32 to 126 without Ctrl, Cmd or Alt) from
    shortcuts, as a focused text input does; the band is the theme's `selection` colour with a one-pixel outline of
@@ -358,7 +358,25 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    view uses; Space inside a search returns used and lets its text come); `RowSource::find_prefix` asked only while
    the shown rows are the top level in order; `Ui::step` runs `view_autoscroll` (10 px/s per px past the edge,
    40 to 2400); `Grid::display` maps each copy after shrinking it; `UiEventKind::RowMoved` reaches C through
-   `BkUiEvent::ascending` (no struct change).
+   `BkUiEvent::ascending` (no struct change). Made in 4b2b: `browse/dialog/` (`panel.rs` the parts and model the dialogs
+   and `Browser` share: `Panel` builds the widgets, holds the `Listing`, its `Watcher`, its own `Infos` (two
+   threads) and a thumbnailer (its own, two threads and memory only, or the one given), and asks thumbnails under
+   entry key xor a per-panel salt (`poll_where` takes only its own answers; the preview's xor a mark too);
+   `rows.rs` the views' sources (`Files` shared behind a mutex, `find_prefix` on names; the places tree keyed by
+   group in the high half), `save.rs` the name rules and the options' properties, `text.rs` sizes, kinds, cleaned
+   paths and crumbs); the dialog holds its result (`set_dialog_hold`): Enter in the path field or Escape there reach
+   it as the dialog's response and are taken as the field's; paths are cleaned lexically (links kept as named, no
+   `canonicalize`); a folder that cannot be read leaves the dialog where it was (a message dialog), the history
+   skipping folders gone; the path bar fits by hiding its first parts after a layout (one more layout per part
+   hidden); each panel adds about twenty unnamed commands (radio groups from its salt); `BrowserOptions::
+   system_places` replaces the system's places (tests and sandboxed apps); `FileDialog::busy` and `Browser::busy`
+   say whether workers still owe answers. Made in 4b2c: folder thumbnails are composed on the worker (`folder_thumbnail`:
+   `Listing::read` with images only, each picture made by `thumbnail` and shrunk into a cell, blended over the
+   folder's front in 8-bit straight alpha; integer geometry from the bucket); the name dialog is the panel's (it
+   holds its answer, so a refused name keeps it under a message); completion reads the folder with `read_dir` on
+   each Tab (names not UTF-8 left out) and keeps up to 32 commands for its menu; `Ui::set_tab_completes` is a flag
+   on the text editor, read in `key_down` before Tab moves the focus; `BrowserState`'s text lives in
+   `batch/text/browse.rs` (`text_names!` for the view and sort key).
    Choices made for 4b (from af2bdaf): `imaging::browse` (no window; imaging uses `ui`, never the reverse); watching
    by reading the folder again every second (native watchers are 0.36's platform services); dates in UTC unless the
    app gives its offset (Python gives `time.localtime().tm_gmtoff`); thumbnails shrunk (3b3's area average) and
@@ -444,7 +462,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4b2b (the open and save dialogs and the browser panel), then 4b2c, 4b3a and 4b3b.
+Next: 4b3a (C and Python for all of 4b, fuzz `browse_ffi_calls`), then 4b3b (docs and editor_lab's `browser`
+section).
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -839,4 +858,17 @@ Carried as they were at the release; the imaging points are where the editor may
   tables, and computes the keys of every row it covers on each move (a band over a million rows is slow). A row
   moves among its own siblings only (not into another parent, not between views); the dragged row is not drawn
   under the pointer (only the line). Rows are not dragged out to other apps (0.36).
+- 4b2b: a dialog's size is fixed (the user cannot resize it, as 3b2a's dialogs do not move); the path bar's
+  parts are buttons of the theme's style (no separators), the "..." menu holds at most 64 parts; folders show an
+  icon (thumbnails of folders: 4b2c); the table's columns other than the name have fixed widths; dimensions come
+  from `file_info` (the stored size turned by EXIF), a file that cannot be read shows none; the save dialog lists
+  images and documents whatever format is chosen; the options shown are each format's main ones (the rest kept as
+  the app gave them); the watcher reads the folder every second unless told otherwise, and F5 reads it whole again;
+  a typed path is cleaned without asking the system (`a/../b` is `b` even when `a` is a link).
+- 4b2c: a folder's thumbnail is kept in memory only, by the folder's own date, so a picture inside it written again
+  (which leaves the folder's date alone) shows the old one until F5 or the memory cache drops it; it holds images
+  only (no documents) and tries at most 12 files. Renaming moves within the folder only (a slash is refused); there
+  is no delete (0.36's Trash) and no undo of a rename. Completion lists one folder level per Tab, ignores names that
+  are not UTF-8, and its menu shows at most 32 matches. `BrowserState` holds no dialog size (the dialogs are of a
+  fixed size) and no bookmarks (`UserPlaces` has its own text).
 

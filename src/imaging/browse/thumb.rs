@@ -142,6 +142,86 @@ pub fn thumbnail(path: impl AsRef<Path>, side: u32, o: &ThumbOptions) -> Result<
         .map_err(|e| ImagingError { message: format!("{}: {}", path.display(), e.message), ..e })
 }
 
+/// How many of a folder's pictures its thumbnail shows, and how many files are tried for them.
+const FOLDER_PICTURES: usize = 4;
+const FOLDER_TRIES: usize = 12;
+
+/// A folder's thumbnail (0.34 4b2c): a folder drawn at the bucket for `side`, holding up to four of its pictures
+/// (the first by name that can be made, each shrunk into a quarter of its front) in a 2 x 2 grid; an empty folder
+/// shows the folder alone. Hidden files and documents are left out; at most 12 files are tried.
+///
+/// ```
+/// use brightkiln::imaging::browse::{folder_thumbnail, ThumbOptions};
+/// use brightkiln::imaging::{self, EncodeOptions, PixelFormat, Raster};
+///
+/// let dir = std::env::temp_dir().join(format!("bk_folder_thumb_doc_{}", std::process::id()));
+/// std::fs::create_dir_all(&dir).unwrap();
+/// imaging::save(dir.join("a.qoi"), &Raster::new(60, 40, PixelFormat::RGB8).unwrap(), &Default::default(), &EncodeOptions::Qoi)
+///     .unwrap();
+/// let t = folder_thumbnail(&dir, 96, &ThumbOptions::default()).unwrap();
+/// assert_eq!((t.raster.width(), t.raster.height()), (128, 128));
+/// std::fs::remove_dir_all(&dir).unwrap();
+/// ```
+pub fn folder_thumbnail(path: impl AsRef<Path>, side: u32, o: &ThumbOptions) -> Result<Thumbnail, ImagingError> {
+    use super::{EntryKind, Filter, ListOptions, Listing};
+    let path = path.as_ref();
+    let b = bucket(side);
+    let list = Listing::read(path, &ListOptions { filter: Filter::Images, ..ListOptions::default() })?;
+    // The folder: a tab, then the body; the pictures go in a 2 x 2 grid on the body, a margin apart.
+    let (tab, back, front) = ([200u8, 150, 60, 255], [176u8, 128, 48, 255], [228u8, 188, 98, 255]);
+    let body = [b / 16, b / 4, b - b / 16, b - b / 8];
+    let m = (b / 32).max(1);
+    let cw = (body[2] - body[0]).saturating_sub(3 * m) / 2;
+    let ch = (body[3] - body[1]).saturating_sub(3 * m) / 2;
+    let cell = cw.min(ch).max(1);
+    let mut pics: Vec<Raster> = Vec::new();
+    let mut converted = true;
+    for e in list.entries().iter().filter(|e| e.kind == EntryKind::File).take(FOLDER_TRIES) {
+        if pics.len() == FOLDER_PICTURES {
+            break;
+        }
+        let Ok(t) = thumbnail(list.path().join(&e.name), cell, o) else { continue };
+        let px = t.raster.to_bytes();
+        let r = match crate::ui::shrink_rgba(t.raster.width(), t.raster.height(), &px, cell) {
+            None => t.raster,
+            Some((w, h, px)) => Raster::from_bytes(w, h, PixelFormat::RGBA8, &px)?,
+        };
+        converted &= t.profile == ThumbProfile::Converted;
+        pics.push(r);
+    }
+    let mut out = vec![0u8; (b * b * 4) as usize];
+    let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, c: [u8; 4]| {
+        for y in y0..y1.min(b) {
+            for x in x0..x1.min(b) {
+                let o = ((y * b + x) * 4) as usize;
+                out[o..o + 4].copy_from_slice(&c);
+            }
+        }
+    };
+    fill(body[0], b * 3 / 16, b * 7 / 16, body[1] + m, tab);
+    fill(body[0], body[1], body[2], body[3], back);
+    fill(body[0] + m / 2, body[1] + m / 2, body[2] - m / 2, body[3] - m / 2, front);
+    for (i, p) in pics.iter().enumerate() {
+        let (cx, cy) = (body[0] + m + (i as u32 % 2) * (cw + m), body[1] + m + (i as u32 / 2) * (ch + m));
+        let (x0, y0) = (cx + (cw - p.width().min(cw)) / 2, cy + (ch - p.height().min(ch)) / 2);
+        let src = p.to_bytes();
+        for y in 0..p.height().min(ch) {
+            for x in 0..p.width().min(cw) {
+                let s = ((y * p.width() + x) * 4) as usize;
+                let d = (((y0 + y) * b + x0 + x) * 4) as usize;
+                let a = u32::from(src[s + 3]);
+                for c in 0..3 {
+                    let v = u32::from(src[s + c]) * a + u32::from(out[d + c]) * (255 - a);
+                    out[d + c] = ((v + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+    let raster = Raster::from_bytes(b, b, PixelFormat::RGBA8, &out)?;
+    let profile = if converted || pics.is_empty() { ThumbProfile::Converted } else { ThumbProfile::Assumed };
+    Ok(Thumbnail { raster, size: None, source: ThumbSource::Decoded, profile })
+}
+
 /// [`thumbnail`] of a file in memory.
 pub fn thumbnail_of_bytes(bytes: &[u8], side: u32, o: &ThumbOptions) -> Result<Thumbnail, ImagingError> {
     make(Input::Bytes(Cursor::new(bytes)), side, o)
@@ -534,6 +614,30 @@ impl Thumbnailer {
         self.pool.request(key, priority, false, Box::new(move || work(&sh, &path, side)));
     }
 
+    /// Asks for a folder's thumbnail ([`folder_thumbnail`]) at `side` under `key`, as [`Thumbnailer::request`]
+    /// does for a file (kept in memory by the folder's stamp, never on disk: its pictures change without it).
+    pub fn request_folder(&self, key: u64, path: impl Into<PathBuf>, stamp: Stamp, side: u32, priority: Priority) {
+        let path = path.into();
+        let b = bucket(side);
+        if let Some(t) = lock(&self.shared.memory).get(&(path.clone(), b, stamp)) {
+            self.pool.cancel(key);
+            lock(&self.ready).push((key, Ok(t)));
+            return;
+        }
+        let sh = Arc::clone(&self.shared);
+        self.pool.request(
+            key,
+            priority,
+            false,
+            Box::new(move || {
+                let stamp = Stamp::read(&path)?;
+                let t = folder_thumbnail(&path, side, &sh.options.thumb)?;
+                lock(&sh.memory).put((path.clone(), b, stamp), &t);
+                Ok(t)
+            }),
+        );
+    }
+
     /// Moves keys still waiting to another priority, in the order given (what scrolled into view, say).
     pub fn reprioritize(&self, keys: &[u64], priority: Priority) {
         self.pool.reprioritize(keys, priority);
@@ -561,6 +665,22 @@ impl Thumbnailer {
     /// Waits until an answer can be polled (true) or `timeout` passes (false).
     pub fn wait(&self, timeout: Duration) -> bool {
         !lock(&self.ready).is_empty() || self.pool.wait(timeout)
+    }
+
+    /// The answers since the last poll whose keys pass `mine`, leaving the others for another poll: for parts of
+    /// an app sharing one thumbnailer, each asking under keys of its own (0.34 4b2b).
+    pub fn poll_where(&self, mine: impl Fn(u64) -> bool) -> Vec<(u64, Result<Thumbnail, ImagingError>)> {
+        let mut out = Vec::new();
+        lock(&self.ready).retain(|r| {
+            if mine(r.0) {
+                out.push(r.clone());
+                false
+            } else {
+                true
+            }
+        });
+        out.extend(self.pool.poll_where(&mine));
+        out
     }
 
     /// Requests waiting or being made.

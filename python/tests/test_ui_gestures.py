@@ -108,6 +108,21 @@ def test_bands_select_and_escape_puts_back():
     u.pointer_button(1, False, (x + 10, y0 + 1))
 
 
+def test_tab_completes_in_a_text_input():
+    u = ui.Ui(320, 120)
+    t = u.add_text_input(u.root, "/ho")
+    assert not u.tab_completes(t)
+    u.set_tab_completes(t, True)
+    assert u.tab_completes(t)
+    u.layout()
+    u.focus(t)
+    events(u)
+    assert u.key(keys.K_TAB, True)
+    assert events(u) == [ui.UiEvent(t, "complete")]
+    with pytest.raises(ValueError):
+        u.set_tab_completes(u.root, True)
+
+
 def test_a_grid_maps_its_thumbnails():
     u = ui.Ui(480, 320)
     g = u.add_thumbnail_grid(u.root)

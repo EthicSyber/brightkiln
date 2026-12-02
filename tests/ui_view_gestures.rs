@@ -2,7 +2,7 @@
 //! `find_prefix`, Space inside a search, printable keys kept from shortcuts), rubber-band selection (from empty
 //! space and from rows past their text, Shift and Ctrl, Escape, a plain click clearing, scrolling while past the
 //! edge), rows dragged among their siblings (lists, trees, grids, Escape), a thumbnail grid's display map, dialogs
-//! of a fixed size, and the golden images of a band and of a moved row's line. Regenerate the images with
+//! of a fixed size, Tab completing in a text input (4b2c), and the golden images of a band and of a moved row's line. Regenerate the images with
 //! BRIGHTKILN_UPDATE_GOLDEN=1 cargo test --test ui_view_gestures
 
 #[path = "support/ui_thumb_scene.rs"]
@@ -599,6 +599,32 @@ fn a_dialog_of_a_fixed_size_keeps_it_within_the_viewport() {
         let l = ui.rect(list).unwrap();
         assert!(l.h > want.1 / 2, "{l:?}");
     }
+}
+
+#[test]
+fn tab_in_a_completing_text_input_queues_complete() {
+    use brightkiln::keys::BK_K_TAB;
+    let mut ui = Ui::new(320, 120);
+    let col = ui.add_column(ui.root()).unwrap();
+    let a = ui.add_text_input(col, "/ho").unwrap();
+    let b = ui.add_text_input(col, "").unwrap();
+    assert!(!ui.tab_completes(a));
+    ui.set_tab_completes(a, true).unwrap();
+    assert!(ui.tab_completes(a));
+    assert!(ui.set_tab_completes(col, true).is_err());
+    ui.layout();
+    ui.focus(a).unwrap();
+    events(&mut ui);
+    assert!(ui.key(BK_K_TAB, true, Mods::NONE));
+    assert_eq!(events(&mut ui), [UiEvent { widget: a, kind: UiEventKind::Complete }]);
+    assert_eq!(ui.focused(), Some(a));
+    // Shift+Tab still moves the focus; a plain input moves it on.
+    ui.focus(b).unwrap();
+    ui.key(BK_K_TAB, true, Mods::SHIFT);
+    assert_eq!(ui.focused(), Some(a));
+    ui.set_tab_completes(a, false).unwrap();
+    ui.key(BK_K_TAB, true, Mods::NONE);
+    assert_eq!(ui.focused(), Some(b));
 }
 
 // ---- goldens ----

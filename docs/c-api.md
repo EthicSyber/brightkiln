@@ -2197,6 +2197,9 @@ parent, 0 at the top level); `key` and `find` are optional shortcuts, and `relea
 when the Ui lets go of the source. `bk_ui_set_view_source(ui, view, &source)` copies the struct (null: no rows);
 `bk_ui_view_invalidate` makes the view ask again after your data changed.
 
+A text input made to complete with `bk_ui_set_tab_completes(ui, input, 1)` (`bk_ui_tab_completes` reads it) queues
+`BK_UI_EVENT_COMPLETE` for Tab instead of moving the focus on (Shift+Tab still moves back): complete its text there.
+
 Text typed while a view has focus (`bk_ui_type_text`) finds a row: the cursor goes to the first row from it whose
 first cell begins with the text, case ignored, and the same letter again steps on through the rows starting with it;
 a pause of a second of `bk_ui_step` starts again (plain printable keys are not taken as shortcuts while a view has

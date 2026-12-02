@@ -145,6 +145,8 @@ pub(super) struct TextEditor {
     rows_dirty: bool,
     geo: Geo,
     caret_rect: Option<Rect>,
+    /// Tab queues `Complete` instead of moving the focus (text inputs; 0.34 4b2c).
+    pub completes: bool,
 }
 
 /// Byte offset of character `col` in `line` (its length past the end).
@@ -230,6 +232,7 @@ impl TextEditor {
             rows_dirty: true,
             geo: Geo { font: 0, px: 0.0, lh: 1, wrap_w: 0, view: Rect { x: 0, y: 0, w: 0, h: 0 } },
             caret_rect: None,
+            completes: false,
         };
         e.set(text);
         e
@@ -858,6 +861,22 @@ impl Ui {
         }
         self.edited(id, changed, false);
         Ok(())
+    }
+
+    /// Makes Tab in a text input queue [`UiEventKind::Complete`] instead of moving the focus on (0.34 4b2c): for
+    /// completing what was typed, as a path field does. Shift+Tab still moves back. [`UiError::WrongKind`] for
+    /// other widgets.
+    pub fn set_tab_completes(&mut self, id: WidgetId, on: bool) -> Result<(), UiError> {
+        if self.kind(id) != Some(WidgetKind::TextInput) {
+            return Err(UiError::WrongKind);
+        }
+        self.editor_or(id)?.completes = on;
+        Ok(())
+    }
+
+    /// Whether Tab in a text input queues [`UiEventKind::Complete`].
+    pub fn tab_completes(&self, id: WidgetId) -> bool {
+        self.editor(id).is_some_and(|e| e.completes && !e.multi)
     }
 
     /// The most characters a text input or text area holds (`None`, the default, for no limit). Longer text is cut

@@ -728,6 +728,8 @@ pub enum UiEventKind {
         /// Its new index among its siblings.
         index: u32,
     },
+    /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34 4b2c): complete its text.
+    Complete,
 }
 
 /// Why a [`Ui`] call failed.

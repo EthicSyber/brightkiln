@@ -179,6 +179,8 @@ pub const BK_UI_EVENT_THUMBNAIL_WANTED: u32 = 19;
 /// The user dragged a movable row among its siblings; `data` is its key and `ascending` its new index among them
 /// (counted with it taken out): move it in the source's data, then `bk_ui_view_invalidate`.
 pub const BK_UI_EVENT_ROW_MOVED: u32 = 20;
+/// Tab was pressed in a text input that completes (`bk_ui_set_tab_completes`): complete its text.
+pub const BK_UI_EVENT_COMPLETE: u32 = 21;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -772,6 +774,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::DialogResponse { .. } => BK_UI_EVENT_DIALOG_RESPONSE,
         UiEventKind::ThumbnailWanted { .. } => BK_UI_EVENT_THUMBNAIL_WANTED,
         UiEventKind::RowMoved { .. } => BK_UI_EVENT_ROW_MOVED,
+        UiEventKind::Complete => BK_UI_EVENT_COMPLETE,
     }
 }
 
@@ -1512,6 +1515,19 @@ pub unsafe extern "C" fn bk_ui_caret(ui: *const BkUi, id: u32, caret: *mut usize
         *out(caret, "the caret")? = c;
         Ok(BK_OK)
     })
+}
+
+/// Makes Tab in a text input queue `BK_UI_EVENT_COMPLETE` instead of moving the focus on (`on` 1), or not (0):
+/// for completing what was typed, as a path field does. Shift+Tab still moves back.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_tab_completes(ui: *mut BkUi, id: u32, on: i32) -> i32 {
+    with(ui, |u| ok(u.set_tab_completes(WidgetId(id), on != 0)))
+}
+
+/// Whether Tab in a text input queues `BK_UI_EVENT_COMPLETE`: 1 or 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_tab_completes(ui: *const BkUi, id: u32) -> i32 {
+    with(ui, |u| Ok(i32::from(u.tab_completes(WidgetId(id)))))
 }
 
 /// Limits a text input or text area to `*max` characters (longer text is cut at once), or lifts the limit with null.

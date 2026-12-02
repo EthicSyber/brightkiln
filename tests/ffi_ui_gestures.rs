@@ -123,6 +123,18 @@ fn rows_moved_and_type_ahead_through_c() {
         while bk_ui_poll(c, &mut e) == 1 {}
         bk_ui_key(c, brightkiln::keys::BK_K_D, 1, 0);
         assert_eq!(bk_ui_poll(c, &mut e), 0);
+        // Tab completing in a text input.
+        let mut input = 0u32;
+        ok(bk_ui_add_text_input(c, BK_UI_ROOT, null(), 0, &mut input));
+        assert_eq!(bk_ui_tab_completes(c, input), 0);
+        ok(bk_ui_set_tab_completes(c, input, 1));
+        assert_eq!(bk_ui_tab_completes(c, input), 1);
+        assert!(bk_ui_set_tab_completes(c, cl, 1) < 0, "not a text input");
+        ok(bk_ui_focus(c, input));
+        while bk_ui_poll(c, &mut e) == 1 {}
+        bk_ui_key(c, brightkiln::keys::BK_K_TAB, 1, 0);
+        assert_eq!(bk_ui_poll(c, &mut e), 1);
+        assert_eq!((e.widget, e.kind), (input, BK_UI_EVENT_COMPLETE));
         // A null row is refused.
         assert!(bk_ui_row_set_movable(null_mut(), 1) < 0);
         ok(bk_ui_free(c));
